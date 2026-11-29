@@ -241,6 +241,7 @@ Which one? On an iPad with Stage Manager (or TrollPad) on iPadOS 16.1 to 18, a n
 | iPad Pro 10.5" | 16.6.1 | rootless | not reported | Reported working by a user |
 | iPad (5th generation) | 16.7.16 | rootless | not reported | Reported working by a user |
 | iPad mini 4 | 15.8.8 | rootless | not reported | Reported running by a user |
+| iPad Air 2 | 15.8.8 | Dopamine | not reported | Reported running by a user |
 | iPad (6th generation) | 15.7 | rootless | not reported | Reported running by a user |
 | iPad (6th generation) | 17.7.11 | palera1n | Stage Manager | Reported running by a user |
 | iPad Pro (M2, 2022) | 16.0 to 16.6 | Dopamine | Zetsu, Aerial | Reported by users with Zetsu or Aerial. Stage Manager engine: see below |
