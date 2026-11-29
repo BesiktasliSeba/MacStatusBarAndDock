@@ -2,6 +2,11 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.1.1
+
+### Fixes
+- Fixed iPads that stopped charging after an update, even with Charge Limit off.
+
 ## 1.8.9.1
 
 ### Fixes

@@ -20,6 +20,7 @@ static void RunPostinst(int argc, char **argv) {   // the postinst's charge step
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "stop")) SimCommand(601, "--stop");
         else if (!strcmp(argv[i], "kill")) SimKill(gSimJobPid);   // (launchctl unload: the job ends, no SIGTERM it sees)
+        else if (!strcmp(argv[i], "reset")) SimCommand(602, "--reset");
         // ("start", launchctl load: a new job, a new process -- not run here: the check is what the old one left behind)
     }
 }
@@ -35,6 +36,41 @@ int main(int argc, char **argv) {
             RunPostinst(argc, argv);
             Expect("after the postinst's own stop and unload: no hold of the old job left with powerd, the battery allowed to charge",
                    SimOursHeld() == 0 && B.allowCharge);
+            return SimDone();
+        }
+        if (!strcmp(s, "postinst-leftover")) {   // an earlier job died with its hold stuck in powerd (stop missed it): postinst's reset clears it
+            SimM1(); SimSettings(0, 1); B.soc = 17;
+            SimProcStart(541, "msbdcharge"); SimStaleRecord(541, "dasd");
+            SimAddAssertion(541, "ChargeInhibit", "MacStatusBar&Dock Charge Limit (on hold)");
+            SimKill(541);
+            Expect("before postinst: dead job's hold keeps charging off at 17 %", SimOursHeld() == 1 && !SimCharging());
+            RunPostinst(argc, argv);
+            Expect("after postinst configure: dead job's hold cleared, charging again at 17 %",
+                   SimOursHeld() == 0 && B.allowCharge && SimCharging());
+            return SimDone();
+        }
+        if (!strcmp(s, "postinst-cut")) {   // an earlier job died with its adapter cut stuck in powerd: postinst's reset restores inflow
+            SimIPad2(); SimSettings(0, 1); B.soc = 17;
+            SimProcStart(542, "msbdcharge"); SimStaleRecord(542, "backboardd");
+            SimAddAssertion(542, "DisableInflow", "MacStatusBar&Dock Charge Limit (coming down to the limit)");
+            SimKill(542);
+            Expect("before postinst: dead job's cut keeps adapter disconnected at 17 %", SimOursHeld() == 1 && !B.allowInflow && !SimCharging());
+            RunPostinst(argc, argv);
+            Expect("after postinst configure: dead job's cut cleared, adapter back and charging at 17 %",
+                   SimOursHeld() == 0 && B.allowInflow && SimCharging());
+            return SimDone();
+        }
+        if (!strcmp(s, "prerm-dyinglock")) {   // unload's old job still closing its lock fd for 300 ms when --reset starts: --reset waits and clears
+            SimIPad2(); SimSettings(80, 1); B.soc = 80;
+            SimStartJob(543);
+            Expect("PMU job holds with PredictiveChargingInhibit", B.pci == 1);
+            for (int i = 2; i < argc; i++) {
+                if (!strcmp(argv[i], "stop")) SimCommand(601, "--stop");
+                else if (!strcmp(argv[i], "kill")) { B.pci = 1; SimKill(543); gSimDyingLockTicks = 3; }
+                else if (!strcmp(argv[i], "reset")) SimCommand(602, "--reset");
+            }
+            Expect("after prerm with dying lock race: --reset waited out the lock, cleared PredictiveChargingInhibit and state",
+                   !B.pci && SimWord() == 0 && SimCharging());
             return SimDone();
         }
         if (!strcmp(s, "prerm-smc")) {   // the M1 on hold at 80 %, its job on a pid powerd knew as dasd's

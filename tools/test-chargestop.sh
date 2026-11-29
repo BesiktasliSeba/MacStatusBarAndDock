@@ -9,11 +9,11 @@ clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated
   -framework Foundation -o "$W/t" test-chargestop.m
 steps=$(awk '!/^[[:space:]]*#/ { if (/msbdcharge --stop/) print "stop"; else if (/launchctl unload .*chargelimit/) print "kill"; else if (/msbdcharge --reset/) print "reset" }' ../layout/DEBIAN/prerm | tr '\n' ' ')
 echo "prerm's charge steps: $steps"
-psteps=$(awk '/^elif/ {exit} !/^[[:space:]]*#/ { if (/msbdcharge --stop/) print "stop"; else if (/unload .*chargelimit/) print "kill"; else if (/load .*chargelimit/) print "start" }' \
+psteps=$(awk '/^elif/ {exit} !/^[[:space:]]*#/ { if (/msbdcharge --stop/) print "stop"; else if (/unload .*chargelimit/) print "kill"; else if (/msbdcharge --reset/) print "reset"; else if (/load .*chargelimit/) print "start" }' \
   ../layout/DEBIAN/postinst | tr '\n' ' ')
 echo "postinst's charge steps (configure): $psteps"
 fails=0
-for s in "prerm-smc $steps" "prerm-cut $steps" "prerm-pmu $steps" "postinst-smc $psteps" stop-direct stop-nojob; do
+for s in "prerm-smc $steps" "prerm-cut $steps" "prerm-pmu $steps" "prerm-dyinglock $steps" "postinst-smc $psteps" "postinst-leftover $psteps" "postinst-cut $psteps" stop-direct stop-nojob; do
   echo "-- $s"
   rm -rf "$W/state" "$W/msbdcharge.log"
   "$W/t" $s || fails=1

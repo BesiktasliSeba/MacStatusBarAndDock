@@ -8,6 +8,8 @@ cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -O2 -Wall -Wno-unused-function -o "$W/tcl" test-chargelimit.c
 "$W/tcl"
+clang -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wno-unused-function -o "$W/tcl-san" test-chargelimit.c
+"$W/tcl-san" >/dev/null
 M=../chargehelper/main.m; D=../layout/DEBIAN; PL=../layout/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist
 fails=0
 check() { if "${@:2}"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
@@ -76,8 +78,8 @@ leftcut() {
 }
 pool() { grep -q '^static void Evaluate(NSString \*why) { @autoreleasepool {' "$M"; }
 package() {
-  awk '/--is-ipad/{i=NR} /\$L load .*chargelimit/ && !l {l=NR} END{exit !(i && l && i < l)}' "$D/postinst" &&
-  [ "$(grep -c 'com.besiktasliseba.chargelimit.plist' "$D/postinst")" -ge 3 ] &&
+  awk '/--is-ipad/{i=NR} /msbdcharge --stop/{s=NR} /\$L unload .*chargelimit/{u=NR} /msbdcharge --reset/{r=NR} /\$L load .*chargelimit/ && !l {l=NR} END{exit !(i && s && u && r && l && i < s && s < u && u < r && r < l)}' "$D/postinst" &&
+  [ "$(grep -c 'com.besiktasliseba.chargelimit.plist' "$D/postinst")" -ge 2 ] &&
   awk '/launchctl unload .*chargelimit/{u=NR} /msbdcharge --reset/{r=NR} END{exit !(u && r && u < r)}' "$D/prerm" &&
   grep -q 'chargelimit.plist /var/jb/var/log/msbdcharge.log' "$D/postrm"
 }

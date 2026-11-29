@@ -1046,6 +1046,7 @@ static int ForgetPrewarmPrefsAsMobile(const char *testDomain) {
     }
     return left ? 11 : removed ? 10 : 0;
 }
+static void ChargeJobKick(NSString *why);
 static void RestoreForOff(NSString *how, NSString *why) {
     NSString *status = DpkgStatus();
     ELog(@"MSB off (%@): switched off in %@ -- giving the engines back now, so the next respring comes up without Mac Status Bar's changes", why, how);
@@ -1054,6 +1055,7 @@ static void RestoreForOff(NSString *how, NSString *why) {
     mkdir(ESTATEDIR, 0755);
     { FILE *m = fopen(OFFMARKER, "w"); if (m) { fputs(how.UTF8String, m); fclose(m); } chmod(OFFMARKER, 0644); }
     notify_post(MS_AUTOLOCK_CHECK);   // (a stored 2 hours: lowered to 1 hour by the SpringBoard still running our code, given back when switched on -- 1.7.3)
+    notify_post(MSBD_GATE_STATE);
     GiveBackEngineSettings();
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) GiveBackChoicyEngines();
     GiveBackAll(@"Mac Status Bar is switched off");
@@ -1065,9 +1067,11 @@ static void PrepareForOn(NSString *why) {
     unlink(OFFMARKER);
     unlink(ESTATEDIR "/msb-off-alert");   // (plan 3d-7: switched on again, so no "Mac Status Bar Is Off" alert may be shown any more)
     notify_post(MS_AUTOLOCK_CHECK);   // (2 hours lowered at the switch-off: given back by the SpringBoard that keeps it)
+    notify_post(MSBD_GATE_STATE);
     if (!TweakMeantToRun()) { ELog(@"%@: MacStatusBar&Dock is off (untested iPadOS or safe mode) -- no engine choice applied", why); return; }
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) ChoicyApplyChoices(why);
     else ApplyEngines(why);   // (iCleaner Pro setups: the other engines renamed again)
+    ChargeJobKick(@"switched on again");
 }
 // The slow fallback (a switch-off the watcher missed, e.g. a respring before Choicy's change reached the disk): 95 s after SpringBoard starts, if Mac
 // Status Bar is not running and the configuration says it is off, the engines are given back and SpringBoard offers a respring.
@@ -1118,7 +1122,7 @@ static void EvaluateMacStatusBarConfig(NSString *source) {
         BOOL off = MacStatusBarSwitchedOff(statusCache, &how);
         NSString *last = [NSString stringWithContentsOfFile:@ESTATEDIR "/msb-config" encoding:NSUTF8StringEncoding error:nil];
         NSString *now = off ? @"off" : @"on";
-        if (!off && Exists(@OFFMARKER)) { unlink(OFFMARKER); unlink(ESTATEDIR "/msb-off-alert"); notify_post(MS_AUTOLOCK_CHECK); }   // (a stale marker must never keep a running Mac Status Bar from holding its engine)
+        if (!off && Exists(@OFFMARKER)) { unlink(OFFMARKER); unlink(ESTATEDIR "/msb-off-alert"); notify_post(MS_AUTOLOCK_CHECK); notify_post(MSBD_GATE_STATE); }   // (a stale marker must never keep a running Mac Status Bar from holding its engine)
         if ([last isEqualToString:now]) return;
         mkdir(ESTATEDIR, 0755);
         [now writeToFile:@ESTATEDIR "/msb-config" atomically:YES encoding:NSUTF8StringEncoding error:nil];
@@ -2027,7 +2031,14 @@ static BOOL ChargeJobWanted(void) {
     return want;
 }
 static void ChargeJobKick(NSString *why) {
-    if (!ChargeJobWanted()) return;
+    StartOverIfPrefsDaemonRestarted(0);
+    BOOL want = ChargeJobWanted();
+    static int wasWanted = -1;
+    BOOL turnedOff = wasWanted == 1 && !want;
+    wasWanted = want ? 1 : 0;
+    uint64_t state = 0; int stTok = 0;
+    if (!want && notify_register_check(MSBD_CHARGE_STATE, &stTok) == NOTIFY_STATUS_OK) { notify_get_state(stTok, &state); notify_cancel(stTok); }
+    if (!want && !turnedOff && !state) return;
     char *argv[] = { LAUNCHCTL, "start", "com.besiktasliseba.chargelimit", NULL };
     int rc = run(argv);
     if (rc != 0) ELog(@"%@: the Charge Limit's job could not be started (launchctl %d)", why, rc);

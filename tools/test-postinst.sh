@@ -127,7 +127,7 @@ qs "dasd: the helper is asked after the quit set's file is settled (a dasd start
 # prerm before it, and the unload alone ends the job with its hold up (the M1's dead-owner holds, 5-7 Nov)
 printf '#!/bin/sh\necho "msbdcharge $*" >> "%s"\n' "$W/calls" > "$R/usr/libexec/msbdcharge"; chmod +x "$R/usr/libexec/msbdcharge"
 echo 0 > "$W/ipad-rc"; : > "$W/calls"; "$W/postinst" configure 1.8.5 >/dev/null 2>&1
-qs "the Charge Limit's job: msbdcharge --stop before its unload" 'awk "/^msbdcharge --stop/{s=NR} /launchctl unload .*chargelimit/{u=NR} END{exit !(s && u && s < u)}" "$W/calls"'
+qs "the Charge Limit's job: msbdcharge --stop, unload, msbdcharge --reset, then load" 'awk "/^msbdcharge --stop/{s=NR} /launchctl unload .*chargelimit/{u=NR} /^msbdcharge --reset/{r=NR} /launchctl load .*chargelimit/{l=NR} END{exit !(s && u && r && l && s < u && u < r && r < l)}" "$W/calls"'
 rm -f "$R/usr/libexec/msbdcharge"
 echo "postinst: $pass passed, $fail failed"
 [ "$fail" = 0 ]

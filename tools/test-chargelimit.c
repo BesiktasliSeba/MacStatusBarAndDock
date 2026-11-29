@@ -308,6 +308,14 @@ int main(void) {
     Expect("  ... 25 s later: as always", MSBDChargeQuietAfterCut(25, a12z, a12z), 0);
     Expect("  ... no adapter figure now (0 W): ours, skipped", MSBDChargeQuietAfterCut(5, a12z, a12zOut), 1);
     Expect("  ... a clock going backwards: as always", MSBDChargeQuietAfterCut(-1, a12z, a12z), 0);
+    // raw mAh capacity scaling and PMU driver hold detection
+    Expect("capacity scaling: 0-100 with MaxCapacity 100 or missing stays unchanged",
+           MSBDChargePercentFromCapacity(17, 100) == 17 && MSBDChargePercentFromCapacity(80, -1) == 80 && MSBDChargePercentFromCapacity(-1, 6500) == -1, 1);
+    Expect("  ... raw mAh (1105 of 6500 -> 17 %, 5200 of 6500 -> 80 %, clamped at 100 %)",
+           MSBDChargePercentFromCapacity(1105, 6500) == 17 && MSBDChargePercentFromCapacity(5200, 6500) == 80 &&
+           MSBDChargePercentFromCapacity(6600, 6500) == 100 && MSBDChargePercentFromCapacity(0, 6500) == 0, 1);
+    Expect("PMU hold shown: ChargingOverride 2 or NotChargingReason bit 15",
+           MSBDChargePMUHoldShown(2, 0) && MSBDChargePMUHoldShown(0, MSBD_NCR_PREDICTIVE) && !MSBDChargePMUHoldShown(0, 0), 1);
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

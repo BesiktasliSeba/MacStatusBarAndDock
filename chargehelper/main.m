@@ -61,6 +61,12 @@ extern CFRunLoopSourceRef IOPSNotificationCreateRunLoopSource(void (*callback)(v
 #ifndef kLogFile
 #define kLogFile "/var/jb/var/log/msbdcharge.log"
 #endif
+#ifndef kSafeModeFile
+#define kSafeModeFile "/var/mobile/.eksafemode"
+#endif
+#ifndef kOffMarkerFile
+#define kOffMarkerFile "/var/jb/var/lib/sshtoggled-engines/msb-off-restored"
+#endif
 
 // ---- log (a few lines per change; kept under 256 KB, one old copy)
 static void Log(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
@@ -95,6 +101,11 @@ static NSDictionary *BatteryProps(void) {
     return (__bridge_transfer NSDictionary *)p;
 }
 static int Int(NSDictionary *d, NSString *k) { id v = d[k]; return [v respondsToSelector:@selector(intValue)] ? [v intValue] : -1; }
+static int BatterySoc(NSDictionary *b) {
+    int cur = Int(b, @"CurrentCapacity"), max = Int(b, @"MaxCapacity");
+    if (max <= 0 && cur > 100) max = Int(b, @"DesignCapacity");
+    return MSBDChargePercentFromCapacity(cur, max);
+}
 static long long LL(id v) { return [v respondsToSelector:@selector(longLongValue)] ? [v longLongValue] : -1; }
 static NSDictionary *Dict(id v) { return [v isKindOfClass:[NSDictionary class]] ? v : nil; }
 // an adapter cut showing in the battery service (ours or one left behind): common/ChargeLimit.h
@@ -127,7 +138,12 @@ static IOPMAssertionID Raise(NSString *type, NSString *name) {
     if (r != kIOReturnSuccess) { Log(@"%@ not raised: 0x%x", type, r); return 0; }
     return a;
 }
-static void Lower(IOPMAssertionID *a) { if (*a) { IOPMAssertionRelease(*a); *a = 0; } }
+static BOOL Lower(IOPMAssertionID *a) {
+    if (!*a) return NO;
+    IOReturn r = IOPMAssertionRelease(*a);
+    *a = 0;
+    return r == kIOReturnSuccess;
+}
 // What powerd holds for this process now: the kinds and the names of its assertions (a powerd that started again knows none of ours). nil: no
 // answer -- taken as all held, so nothing is raised twice; the next check asks again.
 static NSSet *PowerdHolds(void) {
@@ -199,7 +215,7 @@ static void StayAwake(NSSet *held, double now) {
 // A hold or an adapter cut raised and let go at once: powerd's lower handler writes "charging allowed" (IsCharging) / "adapter connected"
 // (ExternalConnected) back to the battery service -- what clears one that a restarted powerd left in the driver. When another process holds
 // the same kind, nothing changes (powerd only acts when the last one goes).
-static void Pulse(NSString *type) { IOPMAssertionID a = Raise(type, @"MacStatusBar&Dock Charge Limit (reset)"); Lower(&a); }
+static BOOL Pulse(NSString *type) { IOPMAssertionID a = Raise(type, @"MacStatusBar&Dock Charge Limit (reset)"); if (!a) return NO; Lower(&a); return YES; }
 // The same for --reset, where powerd may just have been started over and answers only some seconds later: tried each second until powerd takes
 // it, 10 s at most. NO: never taken.
 static BOOL PulseOncePowerdAnswers(NSString *type) {
@@ -389,10 +405,12 @@ static void HoldOn(NSSet *held) {
         if (!gHold) gHold = Raise(@"ChargeInhibit", @"MacStatusBar&Dock Charge Limit (on hold)");
     }
 }
+static BOOL gLastHoldOffReleased;
 static void HoldOff(void) {
+    BOOL hadSoc = gSocToken != nil;
     SocHoldOff();
-    if (gPMU) { if (gPCIOn) { SetPredictiveInhibit(NO); gPCIOn = NO; } }
-    else Lower(&gHold);
+    if (gPMU) { gLastHoldOffReleased = gPCIOn || hadSoc; if (gPCIOn) { SetPredictiveInhibit(NO); gPCIOn = NO; } }
+    else gLastHoldOffReleased = Lower(&gHold) || hadSoc;
 }
 static double gOwnCutEnded;
 // (SpringBoard is told first: the power coming back is not a new connection, so no charging chime and no Lock Screen lit for it -- statusbar/ChargeQuiet.x)
@@ -405,11 +423,11 @@ static BOOL LiveChargeProcess(int pid) {
     char name[64] = "";
     return pid > 0 && (kill(pid, 0) == 0 || errno == EPERM) && proc_name(pid, name, sizeof name) > 0 && !strcmp(name, "msbdcharge");
 }
-typedef struct { int hold, cut; NSString *what; } Leftovers;
+typedef struct { int hold, cut, failed; NSString *what; } Leftovers;
 static Leftovers FindLeftovers(void) {
-    Leftovers l = { 0, 0, @"" };
+    Leftovers l = { 0, 0, 0, @"" };
     CFDictionaryRef all = NULL;
-    if (IOPMCopyAssertionsByProcess(&all) != kIOReturnSuccess || !all) return l;
+    if (IOPMCopyAssertionsByProcess(&all) != kIOReturnSuccess || !all) { l.failed = 1; return l; }
     NSDictionary *byPID = (__bridge_transfer NSDictionary *)all;
     NSMutableArray *what = [NSMutableArray array];
     for (id pid in byPID) {
@@ -572,9 +590,12 @@ static void ResetCharging(NSString *why, BOOL cuts, BOOL jobRuns) {
     BOOL holdLeft = NO, cutLeft = NO;
     for (int i = 0; i < (cuts ? 4 : 1); i++) {
         if (i) { sleep(5); b = BatteryProps(); }
-        int soc = Int(b, @"CurrentCapacity");
-        BOOL hold = Int(b, @"AppleRawExternalConnected") == 1 && Int(b, @"IsCharging") == 0 && Int(b, @"FullyCharged") != 1 && soc >= 0 && soc < 95, cut = NO;
-        if (hold) { holdLeft = YES; if (cuts) PulseOncePowerdAnswers(@"ChargeInhibit"); else Pulse(@"ChargeInhibit"); }
+        int soc = BatterySoc(b);
+        NSDictionary *cd = Dict(b[@"ChargerData"]);
+        uint64_t ncr = [cd[@"NotChargingReason"] respondsToSelector:@selector(unsignedLongLongValue)] ? [cd[@"NotChargingReason"] unsignedLongLongValue] : 0;
+        BOOL hold = (ncr & MSBD_NCR_INHIBIT) != 0 ||
+                    (Int(b, @"AppleRawExternalConnected") == 1 && Int(b, @"IsCharging") == 0 && Int(b, @"FullyCharged") != 1 && soc >= 0 && soc < 95), cut = NO;
+        if (hold) { holdLeft = YES; if (gPMU && !jobRuns) SetPredictiveInhibit(NO); if (cuts) PulseOncePowerdAnswers(@"ChargeInhibit"); else Pulse(@"ChargeInhibit"); }
         if (cuts) {
             if (!i && !leftCut) for (int j = 0; j < 15 && b && CutShown(b); j++) { sleep(1); b = BatteryProps(); }
             cut = b && CutShown(b);
@@ -706,6 +727,8 @@ static BOOL SettingsFromFreshProcess(ChargeSettings *out) {
     char *argv[] = { (char *)"msbdcharge", (char *)"--settings", NULL };
     pid_t pid = 0;
     int r = posix_spawn(&pid, path, &fa, &at, argv, environ);
+    if (r != 0 && strcmp(path, "/var/jb/usr/libexec/msbdcharge") != 0)
+        r = posix_spawn(&pid, "/var/jb/usr/libexec/msbdcharge", &fa, &at, argv, environ);
     posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&at);
     close(p[1]);
     if (r != 0) { close(p[0]); return NO; }
@@ -749,7 +772,16 @@ static ChargeSettings SettingsRead(BOOL gate) {
     return gFreshGot ? gFresh : SettingsHere(gate);
 }
 // The tweak meant to run (the root helper's TweakMeantToRun): SpringBoard's decision at its start when it has made one, else the switches as mobile.
+static BOOL OffMarkerPresent(void) {
+    struct stat st;
+#ifdef MSBD_CHARGE_LOCK_SIM
+    return lstat(kOffMarkerFile, &st) == 0 && S_ISREG(st.st_mode);
+#else
+    return lstat(kOffMarkerFile, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == 0;
+#endif
+}
 static BOOL TweakMeantToRun(void) {
+    if (access(kSafeModeFile, F_OK) == 0 || OffMarkerPresent()) return NO;
     uint64_t sb = MSBDGateReadState(MSBD_GATE_STATE);
     if (sb) return sb == 2;
     return SettingsRead(YES).meantToRun;
@@ -881,7 +913,7 @@ static MSBDBattWhyIn WhyIn(NSDictionary *b, int onAdapter) {
     NSDictionary *cd = Dict(b[@"ChargerData"]);
     id ncr = cd[@"NotChargingReason"], inhibit = cd[@"ChargerInhibitReason"];
     MSBDBattWhyIn in = { .onAdapter = onAdapter, .charging = Int(b, @"IsCharging"), .ampKnown = [b[@"Amperage"] isKindOfClass:[NSNumber class]], .amp = Int(b, @"Amperage"),
-                         .full = Int(b, @"FullyCharged"), .soc = Int(b, @"CurrentCapacity"), .ext = Int(b, @"ExternalConnected"), .raw = Int(b, @"AppleRawExternalConnected"),
+                         .full = Int(b, @"FullyCharged"), .soc = BatterySoc(b), .ext = Int(b, @"ExternalConnected"), .raw = Int(b, @"AppleRawExternalConnected"),
                          .watts = (int)AdapterNow(b).watts, .ncrKnown = [ncr isKindOfClass:[NSNumber class]], .ncr = [ncr isKindOfClass:[NSNumber class]] ? [ncr unsignedLongLongValue] : 0,
                          .inhibit = [inhibit isKindOfClass:[NSNumber class]] ? [inhibit longLongValue] : -1, .tempKnown = [b[@"Temperature"] isKindOfClass:[NSNumber class]],
                          .tempCC = Int(b, @"Temperature"), .pmu = gPMU, .obc = -1 };
@@ -894,7 +926,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     if (MSBDChargeStopping(gStopAsked, now)) { LetGoForStop(NO); return; }   // (about to be stopped: nothing raised again)
     if (gStopAsked > 0) { gStopAsked = 0; Log(@"still running 2 minutes after --stop (the package step failed?): back at work"); }
     if (!b) { HoldOff(); CutOff(now); StayAwakeOff(); Publish(0); return; }
-    int soc = Int(b, @"CurrentCapacity"), isCharging = Int(b, @"IsCharging") == 1, full = Int(b, @"FullyCharged") == 1, amp = Int(b, @"Amperage");
+    int soc = BatterySoc(b), isCharging = Int(b, @"IsCharging") == 1, full = Int(b, @"FullyCharged") == 1, amp = Int(b, @"Amperage");
     int raw = Int(b, @"AppleRawExternalConnected") == 1;
     // On the cable: the raw reading -- except while our cut is up, and for 30 s after we let it go (the SMC iPads read the cable as out until
     // they settle, ~10 s on the A12Z): then in while the adapter is the one seen when the cut went up (common/ChargeLimit.h).
@@ -1008,6 +1040,11 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     if (gSoc && o.action == kMSBDChargeHold && (gPrev != kMSBDChargeHold || gSocWant < 0 || (gSocAt >= 0 && holdAt != gSocAt && soc >= holdAt)))
         gSocWant = soc >= holdAt ? holdAt : MAX(soc, 1);
     NSSet *held = gHold || gDown || gAwake || gAwakeNext ? PowerdHolds() : [NSSet set];
+    BOOL hadLiveHold = (gHold && (!held || [held containsObject:@"ChargeInhibit"])) || gPCIOn || gSocToken != nil;
+    BOOL hadLiveCut = gDown && (!held || [held containsObject:@"DisableInflow"]);
+    BOOL wantCharge = limitOn || runOnAdapterSet;
+    NSDictionary *cdEval = Dict(b[@"ChargerData"]);
+    uint64_t evalNcr = [cdEval[@"NotChargingReason"] respondsToSelector:@selector(unsignedLongLongValue)] ? [cdEval[@"NotChargingReason"] unsignedLongLongValue] : 0;
     if (held) gNoAnswer = 0;
     else if (++gNoAnswer >= 2 && now - gLastRefresh >= 600) {   // (powerd started again: see RaiseAgainAfter)
         gLastRefresh = now; gNoAnswer = 0;
@@ -1029,7 +1066,17 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
                 gDown = Raise(@"DisableInflow", @"MacStatusBar&Dock Charge Limit (coming down to the limit)");
             }
             HoldOff(); break;
-        default: HoldOff(); CutOff(now); break;
+        default: {
+            BOOL wasHold = gHold != 0;
+            HoldOff();
+            if (wasHold && !gLastHoldOffReleased) hadLiveHold = NO;
+            if (gDown) {
+                notify_post(MSBD_CHARGE_CUT_ENDING);
+                if (Lower(&gDown) && hadLiveCut) gOwnCutEnded = now;
+            }
+            if (gPMU && MSBDChargePMUHoldShown(Int(b, @"ChargingOverride"), evalNcr)) SetPredictiveInhibit(NO);
+            break;
+        }
     }
     if (o.keepAwake) StayAwake(held, now); else StayAwakeOff();
     // A hold or cut of ours that no job holds any more, cleared only while it visibly blocks what this job does with the cable in (common/
@@ -1039,9 +1086,11 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     Leftovers lo = FindLeftovers();
     if (lo.hold || lo.cut) {
         if (!gLeftoverSince) { gLeftoverSince = now; Log(@"a hold or cut of an earlier job is still with powerd: %@", lo.what); }
-    } else if (gLeftoverSince) { gLeftoverSince = 0; Log(@"no hold or cut of an earlier job with powerd any more"); }
-    if (!MSBDChargeLeftoverInTheWay(lo.hold, lo.cut, o.action, raw, adapter.watts > 0 && adapter.familyCode != 0, Int(b, @"IsCharging") == 0 && amp <= 100,
-                                    full, soc, CutShown(b))) { gLeftoverInWaySince = 0; gLeftoverWhy = NULL; }
+    } else if (!lo.failed && gLeftoverSince) { gLeftoverSince = 0; Log(@"no hold or cut of an earlier job with powerd any more"); }
+    BOOL inWay = MSBDChargeLeftoverInTheWay(lo.hold, lo.cut, o.action, raw, adapter.watts > 0 && adapter.familyCode != 0,
+                                            Int(b, @"IsCharging") == 0 && amp <= 100, full, soc, CutShown(b)) != 0;
+    BOOL offLeftover = !wantCharge && (lo.hold || lo.cut || (lo.failed && gLeftoverInWaySince > 0));
+    if (!inWay && !offLeftover && !(lo.failed && gLeftoverInWaySince > 0)) { gLeftoverInWaySince = 0; gLeftoverWhy = NULL; }
     else {
         if (!gLeftoverInWaySince) gLeftoverInWaySince = now;
         NSMutableArray *clears = [NSMutableArray array];
@@ -1050,22 +1099,29 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
         double last = clears.count ? [[clears valueForKeyPath:@"@max.doubleValue"] doubleValue] : 0, oldest = clears.count ? [[clears valueForKeyPath:@"@min.doubleValue"] doubleValue] : 0;
         NSString *liveWhat = nil;
         int live = LiveKeepAwake(&liveWhat);
-        const char *why = "";
-        if (MSBDSGDecide(gLeftoverInWaySince, now, ScreenOff(), live < 0 ? 1 : live, 1, last, (int)clears.count, oldest, &why, NULL) != kMSBDSGClear) {
-            if (now - gLeftoverInWaySince >= 60 && (!gLeftoverWhy || strcmp(why, gLeftoverWhy))) {
-                gLeftoverWhy = why;
-                Log(@"a hold or cut of an earlier job keeps %@: not cleared yet (%s%@)", lo.hold ? @"charging off" : @"the adapter cut", why,
+        BOOL urgentOff = inWay && (!wantCharge || !in.running);
+        double since = urgentOff && [why isEqualToString:@"settings"] ? now - kMSBDSGConfirmSeconds : gLeftoverInWaySince;
+        const char *whyWait = "";
+        if (MSBDSGDecide(since, now, ScreenOff(), live < 0 ? 1 : live, 1, last, (int)clears.count, oldest, &whyWait, NULL) != kMSBDSGClear) {
+            if (now - gLeftoverInWaySince >= 60 && (!gLeftoverWhy || strcmp(whyWait, gLeftoverWhy))) {
+                gLeftoverWhy = whyWait;
+                Log(@"a hold or cut of an earlier job keeps %@: not cleared yet (%s%@)", lo.hold ? @"charging off" : @"the adapter cut", whyWait,
                     live > 0 ? [@": " stringByAppendingString:liveWhat] : live < 0 ? @": powerd did not answer" : @"");
             }
         } else {
             [clears addObject:@(now)]; gState[@"leftoverClears"] = clears; SaveState();   // (counted first: the limits hold even if the job starts over now)
             NSString *r = nil; RestartPowerd(&r);
             PowerdStartedOver();
-            if (lo.hold && !gHold) Pulse(@"ChargeInhibit");   // (the new powerd writes "charging allowed" / "adapter connected" to the battery)
-            if (lo.cut && !gDown) Pulse(@"DisableInflow");
+            if (lo.hold && !gHold && PulseOncePowerdAnswers(@"ChargeInhibit")) gHoldPulsed = YES;   // (the new powerd writes "charging allowed" / "adapter connected" to the battery)
+            if (lo.cut && !gDown && PulseOncePowerdAnswers(@"DisableInflow")) gCutPulsed = YES;
             Leftovers after = FindLeftovers();
+            b = BatteryProps() ?: b;
+            isCharging = Int(b, @"IsCharging") == 1; full = Int(b, @"FullyCharged") == 1; amp = Int(b, @"Amperage");
+            ampRead = [b[@"Amperage"] respondsToSelector:@selector(intValue)]; chargeIn = (ampRead && amp > 100) || isCharging ? 1 : ampRead ? 0 : -1;
+            cdEval = Dict(b[@"ChargerData"]);
+            evalNcr = [cdEval[@"NotChargingReason"] respondsToSelector:@selector(unsignedLongLongValue)] ? [cdEval[@"NotChargingReason"] unsignedLongLongValue] : 0;
             Log(@"cleared what an earlier job left with powerd (%@): %@; left now: %@", lo.what, r, after.hold || after.cut ? after.what : @"nothing");
-            gLeftoverSince = after.hold || after.cut ? now : 0;
+            gLeftoverSince = after.hold || after.cut || after.failed ? [NSDate date].timeIntervalSince1970 : 0;
             gLeftoverInWaySince = 0; gLeftoverWhy = NULL;
         }
     }
@@ -1137,12 +1193,16 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
                  current, wi.watts, wi.ncr, wi.inhibit, wi.tempKnown ? [NSString stringWithFormat:@"%.2f", wi.tempCC / 100.0] : @"-", wi.notChargingFor, wi.drainingFor > 0 ? wi.drainingFor : 0);
     }
     // self-checks. Allowed but not charging well under full (a hold left in the driver): raised and let go, once while it lasts.
-    if (MSBDChargeNeedsPulse(o.action, plugged, isCharging, full, soc, now - gActionSince, now - gLastPulse)) {
+    BOOL explicitHoldOff = o.action == kMSBDChargeAllow && (!wantCharge || !in.running) && !hadLiveHold && !gHold && !gLeftoverSince &&
+                           ((evalNcr & MSBD_NCR_INHIBIT) != 0 ||
+                            (plugged && !isCharging && !full && soc >= 0 && soc < 95 && !MSBDBattWhyOursEnded(gWhyClock.oursEndedAt, now)));
+    if (explicitHoldOff || MSBDChargeNeedsPulse(o.action, plugged, isCharging, full, soc, now - gActionSince, now - gLastPulse)) {
         if (!gHoldPulsed) {
-            gHoldPulsed = YES; gLastPulse = now;
             if (gPMU) SetPredictiveInhibit(NO);
-            Pulse(@"ChargeInhibit");
-            Log(@"self-check: not charging at %d %% though allowed (adapter %d W, %@, reasons 0x%llx; why: %s): hold raised and let go", soc, wi.watts, current, wi.ncr, MSBDBattWhyName(whyNot));
+            if (explicitHoldOff ? PulseOncePowerdAnswers(@"ChargeInhibit") : Pulse(@"ChargeInhibit")) {
+                gHoldPulsed = YES; gLastPulse = [NSDate date].timeIntervalSince1970;
+                Log(@"self-check: not charging at %d %% though allowed (adapter %d W, %@, reasons 0x%llx; why: %s): hold raised and let go", soc, wi.watts, current, wi.ncr, MSBDBattWhyName(whyNot));
+            }
         }
     } else if (o.action != kMSBDChargeAllow || isCharging || !plugged) gHoldPulsed = NO;
     // A cut showing that is not ours (left by a powerd that restarted while ours was up): let go once it has shown for a minute (ours takes some
@@ -1150,12 +1210,18 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     if (!gDown && now - gOwnCutEnded >= 60 && CutShown(b)) {
         if (!gCutSeenSince) gCutSeenSince = now;
         if (now - gCutSeenSince >= 60 && !gCutPulsed) {
-            gCutPulsed = YES; Pulse(@"DisableInflow"); Log(@"self-check: an adapter cut nobody holds was showing: raised and let go");
+            if (Pulse(@"DisableInflow")) { gCutPulsed = YES; Log(@"self-check: an adapter cut nobody holds was showing: raised and let go"); }
         }
-    } else { gCutSeenSince = 0; gCutPulsed = NO; }
+    } else { gCutSeenSince = 0; if (gDown || !CutShown(b)) gCutPulsed = NO; }
+    if ((!wantCharge || !in.running) && !gDown && !gLeftoverSince && (gOwnCutEnded <= 0 || now - gOwnCutEnded >= 30) && CutShown(b) && !gCutPulsed) {
+        if (PulseOncePowerdAnswers(@"DisableInflow")) {
+            gCutPulsed = YES; gCutSeenSince = 0;
+            Log(@"self-check: an adapter cut nobody holds was showing: raised and let go");
+        }
+    }
     SocRemoveLeftovers();   // (a kept policy that is not the hold now: removed, looked at every minute until it is)
     gPrev = o.action;
-    SetTimer((plugged && holdOn) || gCutSeenSince > 0 || gLeftoverInWaySince > 0 || gSocLeft > 0);
+    SetTimer((plugged && holdOn) || gCutSeenSince > 0 || gLeftoverInWaySince > 0 || gSocLeft > 0 || (!wantCharge && (lo.failed || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30))));
     Publish(MSBDChargeStateWord(st, holdAt, plugged) | MSBDChargeWhyBits(whyNot, wi.watts));
     if (gaveUp) Evaluate(@"given up");   // (without what does not take, at once)
 } }
@@ -1199,7 +1265,20 @@ static void EndIdle(NSString *why) {
     double now = [NSDate date].timeIntervalSince1970;
     SocRemoveLeftovers();
     if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;
+    Leftovers idleLo = FindLeftovers();
+    if (idleLo.hold || idleLo.cut || gLeftoverInWaySince > 0 || (gCutSeenSince > 0 && !gCutPulsed)) return;
     if (gPMU) SetPredictiveInhibit(NO);
+    NSDictionary *idleBatt = BatteryProps();
+    if (idleBatt && CutShown(idleBatt) && !gCutPulsed) {
+        if (!PulseOncePowerdAnswers(@"DisableInflow")) return;
+        gCutPulsed = YES;
+        Log(@"charging reset (%@): an adapter cut was showing", why ?: @"idle");
+        if (idleLo.failed) {
+            idleLo = FindLeftovers();
+            if (idleLo.hold || idleLo.cut) return;
+        }
+    }
+    if (idleLo.failed) return;
     if (gStateToken) { notify_set_state(gStateToken, 0); notify_post(MSBD_CHARGE_STATE); }
     if (gState) { [gState removeObjectForKey:@"starts"]; SaveState(); }   // (a clean end is no start loop)
     Log(@"no Charge Limit or Run on Power Adapter set (%@): the job ends", why);
@@ -1225,6 +1304,7 @@ int main(int argc, char **argv) {
             // (run by hand while the job runs: the job lock is taken by it. Its own levers are left to it -- ResetCharging -- and its published state
             // stays: "no job" would stay in Settings and on the battery while it holds, as it publishes only a change)
             BOOL jobRuns = !JobLockTake();
+            for (int i = 0; jobRuns && i < 20; i++) { usleep(100000); jobRuns = !JobLockTake(); }
             ResetCharging(@"--reset", YES, jobRuns);
             int socLeft = 0;
             NSUInteger kept = SocKeptCount([NSDictionary dictionaryWithContentsOfFile:@kStateFile]);
@@ -1235,6 +1315,7 @@ int main(int argc, char **argv) {
             }
             int t = 0;
             if (!jobRuns && notify_register_check(MSBD_CHARGE_STATE, &t) == NOTIFY_STATUS_OK) { notify_set_state(t, 0); notify_post(MSBD_CHARGE_STATE); notify_cancel(t); }
+            if (!jobRuns) JobLockRelease();
             printf(jobRuns ? "charging reset (a job is running: its own hold left to it)\n" : "charging reset\n"); return 0;
         }
         if (argc > 1 && !strcmp(argv[1], "--poke")) { notify_post(MSBD_CHARGE_PREFS_CHANGED); return 0; }
@@ -1259,7 +1340,7 @@ int main(int argc, char **argv) {
             MSBDChargeAdapter a = AdapterNow(b);
             ChargeSettings cs = SettingsRead(NO); BOOL comeDown = cs.comeDown; int limit = cs.limit;
             printf("battery %s (%s): %d %%, cable %d, connected %d, charging %d, full %d, %d mA, adapter %lld W, cut showing %d, reasons 0x%llx / 0x%llx; limit %d, coming down %d, run on power adapter %d; tweak meant to run %d\n",
-                   gBattery ? "found" : "not found", gPMU ? "PMU" : "SMC", Int(b, @"CurrentCapacity"), Int(b, @"AppleRawExternalConnected"), Int(b, @"ExternalConnected"),
+                   gBattery ? "found" : "not found", gPMU ? "PMU" : "SMC", BatterySoc(b), Int(b, @"AppleRawExternalConnected"), Int(b, @"ExternalConnected"),
                    Int(b, @"IsCharging"), Int(b, @"FullyCharged"), Int(b, @"Amperage"), a.watts, b ? CutShown(b) : -1,
                    [cd[@"NotChargingReason"] respondsToSelector:@selector(unsignedLongLongValue)] ? [cd[@"NotChargingReason"] unsignedLongLongValue] : 0ULL,
                    (unsigned long long)(cd[@"ChargerInhibitReason"] ? LL(cd[@"ChargerInhibitReason"]) : 0), limit, comeDown, cs.runOnAdapter, TweakMeantToRun());
@@ -1312,10 +1393,22 @@ int main(int argc, char **argv) {
         // (nothing set: nothing to hold. "No job" published, as --reset does, and no start counted. Unless a kept policy of iPadOS's charge limit
         //  could not be removed yet: the job runs until it is, then ends -- EndIdle)
         if (!ChargeWanted() && !SocKeptCount([NSDictionary dictionaryWithContentsOfFile:@kStateFile])) {
-            JobLockRelease();
-            int t = 0;
-            if (notify_register_check(MSBD_CHARGE_STATE, &t) == NOTIFY_STATUS_OK) { notify_set_state(t, 0); notify_post(MSBD_CHARGE_STATE); notify_cancel(t); }
-            return 0;
+            Leftovers startLo = FindLeftovers();
+            for (int i = 0; startLo.failed && i < 10; i++) { sleep(1); startLo = FindLeftovers(); }
+            if (!startLo.failed && !startLo.hold && !startLo.cut) {
+                NSDictionary *sb = BatteryProps();
+                BOOL cutCleared = YES;
+                if (sb && CutShown(sb)) {
+                    cutCleared = PulseOncePowerdAnswers(@"DisableInflow");
+                    if (cutCleared) Log(@"charging reset (start): an adapter cut was showing");
+                }
+                if (cutCleared) {
+                    JobLockRelease();
+                    int t = 0;
+                    if (notify_register_check(MSBD_CHARGE_STATE, &t) == NOTIFY_STATUS_OK) { notify_set_state(t, 0); notify_post(MSBD_CHARGE_STATE); notify_cancel(t); }
+                    return 0;
+                }
+            }
         }
         // SIGTERM (launchctl unload: the prerm), SIGINT, SIGHUP: handled on the main queue, not inside the signal handler (IOKit and Foundation)
         static dispatch_source_t signals[3];

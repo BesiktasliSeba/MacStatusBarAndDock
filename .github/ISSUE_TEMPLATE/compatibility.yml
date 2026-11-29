@@ -1,5 +1,5 @@
 name: Compatibility report
-description: Tell us whether MacStatusBar&Dock works on your iPad. It helps fill in the compatibility table.
+description: Let me know whether MacStatusBar&Dock works on your iPad. It helps fill in the compatibility table.
 labels: ["compatibility"]
 body:
   - type: markdown

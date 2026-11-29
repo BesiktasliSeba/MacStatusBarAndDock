@@ -10,7 +10,7 @@ By submitting a pull request, you agree to both of the following, for that contr
 
 2. **Relicensing grant.** In addition to licensing your contribution under GPL-3.0-only, you grant the project maintainer (besiktasliseba) a perpetual, worldwide, non-exclusive, royalty-free license to also use, modify, and relicense your contribution under different terms, including in closed-source or differently-licensed versions of this project or its components, at the maintainer's discretion. You keep your own copyright and can do whatever you like with your own contribution elsewhere; this just means the maintainer isn't locked out of using it outside GPL-3.0 later (for example, if a future native rewrite of part of this project isn't open source).
 
-If you're not comfortable granting #2, please say so in your pull request and we can discuss it. Small, mechanical fixes (typos, obvious bugs) may not need it, but anything that becomes a meaningful part of the codebase generally does.
+If you're not comfortable granting #2, please say so in your pull request to discuss it. Small, mechanical fixes (typos, obvious bugs) may not need it, but anything that becomes a meaningful part of the codebase generally does.
 
 ## Reporting bugs
 

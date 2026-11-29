@@ -56,6 +56,15 @@ static inline int MSBDChargeLimitFromPref(int stored) {
     return stored == 80 || stored == 85 || stored == 90 || stored == 95 ? stored : kMSBDChargeLimitOff;
 }
 static inline int MSBDChargeTestLimit(int stored) { return stored >= 1 && stored <= 99 ? stored : 0; }
+// The battery level as 0-100 %, scaled where the battery service reports raw mAh (MaxCapacity > 0 and not 100, as statusbar/BatteryMenu.h scales it).
+static inline int MSBDChargePercentFromCapacity(int cur, int max) {
+    if (cur < 0) return -1;
+    if (max > 0 && max != 100) {
+        long long p = (100LL * cur + max / 2) / max;
+        return p < 0 ? 0 : p > 100 ? 100 : (int)p;
+    }
+    return cur;
+}
 
 // The state word (notify state): bits 0-7 the state, 8-15 the limit (100 = off), bit 16 on power, bit 17 the helper is running; 1.8.8.1: bits
 // 18-21 why iPad is not charging on the adapter and 24-31 the adapter's watts with it (common/ChargeWhy.h MSBDChargeWhyBits, OR-ed in by the job).
@@ -229,6 +238,10 @@ static inline int MSBDChargeHoldSeenTaking(int chargingIn, double upFor, int ful
 // 0x10000 for exactly as long as the cut was up).
 static inline int MSBDChargeCutShown(int raw, int ext, uint64_t notChargingReason, long long chargerInhibitReason) {
     return (raw == 1 && ext == 0) || (notChargingReason & (1ULL << 54)) || (chargerInhibitReason > 0 && (chargerInhibitReason & 0x10000));
+}
+// A PMU hold showing in the charger driver (ChargingOverride 2 or NotChargingReason bit 15 while PredictiveChargingInhibit is active).
+static inline int MSBDChargePMUHoldShown(int chargingOverride, uint64_t notChargingReason) {
+    return chargingOverride == 2 || (notChargingReason & MSBD_NCR_PREDICTIVE) != 0;
 }
 // The cable while the helper's own cut is up. PMU iPads still read it (AppleRawExternalConnected). SMC iPads read it as out, but keep the
 // adapter's details (AdapterDetails: A12Z 13 W before and during the cut); unplugged they change (A12Z: 0 W; M1 on its keyboard: the

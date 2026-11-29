@@ -12,7 +12,7 @@ A MacBook-style desktop for your jailbroken iPad. It brings a Mac menu bar with 
 
 | | |
 |---|---|
-| Device | iPad only. On an iPhone it does nothing, even on one made to look like an iPad. Builds with the iPad check removed are not made or supported by us. |
+| Device | iPad only. On an iPhone it does nothing, even on one made to look like an iPad. Builds with the iPad check removed are not supported. |
 | iPadOS | 15 to 18. On newer versions it stays off until you turn on Enable Anyway. |
 | Jailbreak | Rootless. The test iPads use Dopamine and palera1n. |
 | Needs | A hooking platform (ElleKit, libhooker or Substrate), Choicy or the official iCleaner Pro, and AltList. Sileo installs what's missing. |
@@ -108,7 +108,6 @@ The Mac look is on right after install, and most features have their own switch.
 - A window you move or resize lines up with the screen edges, the menu bar, the Dock and other windows when you let go of it near them. Snap Windows to Edges in Settings > Windows & Multitasking turns it off.
 - Windows can be moved partly off the left, right and bottom edges of the screen to keep them out of the way, with every window engine and on an external display with Stage Manager.
 - When you turn the iPad, a window in a layout (Fill Screen, a half or a quarter) takes the same layout in the new orientation, and any other window goes back to where it last was in that orientation.
-- On iPads with a Home button, windows placed before 1.7.1 with a gap under the menu bar move up under it once.
 - Windows have a smallest size with every engine, as with Stage Manager: the app at least 320 x 300 points.
 - Window Size in Settings > Windows & Multitasking sets the size new windows open at: Small, Default or Large. New windows open and step aside from each other the same way with every engine.
 - App Window Sizes in Settings > Windows & Multitasking, right under Window Size, gives an app a window size of its own: Small, Medium, Large, Fill or iPhone, a tall window the shape of an iPhone where most apps show their iPhone layout. That size wins over Window Size and New Windows Open at Fill, also on an external display, and you can still resize the window. With Fit to Window, these apps open over the tiles instead of taking one, and with Open Apps as Windows off, an app opens full screen and takes its size when you make it a window.
@@ -246,14 +245,13 @@ Which one? On an iPad with Stage Manager (or TrollPad) on iPadOS 16.1 to 18, a n
 | iPad (6th generation) | 15.7 | rootless | not reported | Reported running by a user |
 | iPad (6th generation) | 17.7.11 | palera1n | Stage Manager | Reported running by a user |
 | iPad (7th generation) | 18.2.1 | rootless | not reported | Reported running by a user |
-| iPad Pro (M2, 2022) | 16.0 to 16.6 | Dopamine | Zetsu, Aerial | Reported by users with Zetsu or Aerial. Stage Manager engine: see below |
-| iPad Pro 12.9" (M1, 2021) | 17.0 | rootless | Zetsu 1.6.6 | Reported working since 1.2.4 |
+| iPad Pro (M2, 2022) | 16.0 to 16.6 | Dopamine | Stage Manager, Zetsu, Aerial | Reported by users |
+| iPad Pro 12.9" (M1, 2021) | 17.0 | rootless | Zetsu 1.6.6 | Reported working by a user |
 | iPad Pro 12.9" (M1, 2021) | 16.1.1 | Dopamine | Stage Manager, Zetsu | Reported by a user |
 | iPad Air (5th generation) | 16.3.1 | rootless | Stage Manager | Reported by a user |
 | Other iPads | 15 to 18 | rootless | | Likely to work, not tested |
 | Other iPads | Newer than 18 | | | Off until you turn on Enable Anyway, at your own risk |
 
-- iPad Pro (M2) with the Stage Manager engine: offered on 16.1 and later, and as "Untested" on 16.0, where a user confirmed the basics (windows, resizing, traffic lights). On 16.3.1 a user confirmed it runs.
 - iPadOS 17: tested on 17.5.1 with the Stage Manager engine (Stage Manager through TrollPad), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and the Spotlight extras. The Home Screen options are on the Dock page in Settings there. iPads with Stage Manager of their own on 17 and external displays on 17 haven't been tried yet; reports are welcome.
 - iPadOS 18: tested on 18.5 with the Stage Manager engine (an iPad with Stage Manager of its own), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and RAM & CPU. Settings has no room for tweak rows in its sidebar there, so the tweak's pages and rows are in a group at the top of Settings > General. The tweak's search field in the Settings sidebar is for iPadOS 15 to 17. An external display was tried on 18.5 with the Stage Manager engine.
 
@@ -264,10 +262,10 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 - The tweak's own menus and Settings pages are in English only.
 - Apple's Stage Manager stays off while another window engine runs, because two window systems would fight over the same apps. To use it, pick Stage Manager as the engine.
 - With the Stage Manager engine, a desktop holds up to 7 windows.
-- Some apps, like many games, only run full screen. The camera works only full screen (iPadOS pauses it in a window), and Photos opened from the Camera stays full screen.
+- Some apps, like many games, only run full screen. Except with the Stage Manager engine on iPadOS 18, the Camera app works only full screen (iPadOS pauses it in a window), and Photos opened from the Camera stays full screen.
 - External displays: on iPadOS 15 the iPad is mirrored. On iPadOS 16 to 18 with engines other than Stage Manager, windows stay on the iPad; open apps from the display's App Library to use them there.
 - Over Apple's Lightning Digital AV Adapter, a TV's own display settings and desktops last until you plug it in again. AirPlay and USB-C keep them.
-- Finder can't show iCloud Drive (iPadOS doesn't allow it), drag and drop goes from Finder into apps but not back yet, and drives have been tested on iPadOS 15 only.
+- Finder can't show iCloud Drive (iPadOS doesn't allow it), and drag and drop goes from Finder into apps but not back yet.
 - On iPadOS 15, Safari's sound can stop another app that plays alone, as on a stock iPad. Control Center's Now Playing shows one app at a time.
 - On iPadOS 18, the Control Center size slider doesn't resize the Mac Control Center yet.
 

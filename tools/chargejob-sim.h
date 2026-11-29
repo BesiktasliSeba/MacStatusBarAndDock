@@ -115,12 +115,19 @@ static void SimAdvance(double seconds) {
 }
 unsigned int sleep(unsigned int s) { SimAdvance(s); return 0; }
 int usleep(useconds_t us) { SimAdvance(us / 1e6); return 0; }
-static int gSimNoAmperage, gSimNoIsCharging;   // the battery service without that reading (the key missing)
+static int gSimNoAmperage, gSimNoIsCharging, gSimMaxCapacity, gSimDesignOnly;   // the battery service without that reading, or reporting raw mAh
 static NSDictionary *SimBatteryPropsAll(void);
 static NSDictionary *SimBatteryProps(void) {
     NSMutableDictionary *p = [SimBatteryPropsAll() mutableCopy];
     if (gSimNoAmperage) [p removeObjectForKey:@"Amperage"];
     if (gSimNoIsCharging) [p removeObjectForKey:@"IsCharging"];
+    if (gSimMaxCapacity > 0) {
+        int rawCur = (int)lround(B.soc * gSimMaxCapacity / 100.0);
+        p[@"CurrentCapacity"] = @(rawCur);
+        if (gSimDesignOnly) p[@"DesignCapacity"] = @(gSimMaxCapacity);
+        else p[@"MaxCapacity"] = @(gSimMaxCapacity);
+    }
+    if (!B.smc) p[@"ChargingOverride"] = @(B.pci ? 2 : 0);
     return p;
 }
 static NSDictionary *SimBatteryPropsAll(void) {
@@ -470,8 +477,9 @@ static int SimLogHas(const char *s) {
 }
 
 // ---- the job's one-at-a-time lock (chargehelper/main.m JobLockTake, MSBD_CHARGE_LOCK_SIM): held by a process until it dies, as flock's is
-static int gSimLockPid;
+static int gSimLockPid, gSimDyingLockTicks;
 static BOOL JobLockTake(void) {
+    if (gSimDyingLockTicks > 0) { gSimDyingLockTicks--; return NO; }
     if (gSimLockPid && gSimLockPid != getpid() && SimProcAlive(gSimLockPid)) return NO;
     gSimLockPid = getpid();
     return YES;
