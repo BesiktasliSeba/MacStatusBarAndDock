@@ -194,6 +194,62 @@ int main(int argc, char **argv) {
             int n1 = MSBDBattMenuLine(SimWord(), 100, Why(), 0, l1, sizeof l1), n2 = MSBDBattMenuLineAfter(SimWord(), 100, Why(), 0, l2, sizeof l2);
             Expect("  ... the menu's lines from the same word: \"Fully Charged\", then \"Charging Can't Be Paused\"",
                    n1 && n2 && !strcmp(l1, "Fully Charged") && !strcmp(l2, "Charging Can't Be Paused"));
+        } else if (!strcmp(s, "idletelemetry")) {   // 5 s time-remaining callbacks at rest do not run Evaluate; 60 s timer and real changes do
+            SimM1(); B.soc = 80; SimSettings(80, 1);
+            SimStartJob(700);
+            SimMinutes(4);
+            Expect("settled on hold at 80 % with fast safety timer armed", SimPublishedState() == kMSBDChargeStateOnHold && gTimerFast == 1);
+            int looksBefore = gSimPrefsdLooks;
+            int samples[10] = { 0, 12, 35, 8, 0, 25, 40, 5, 18, 0 };
+            for (int i = 0; i < 10; i++) { gSimShortMA = samples[i]; Look(5); }
+            gSimShortMA = 0;
+            Expect("  ... ten 5 s unchanged telemetry callbacks (small idle current jitter): zero settings/powerd evaluations",
+                   gSimPrefsdLooks == looksBefore && SimPublishedState() == kMSBDChargeStateOnHold);
+            SimMinutes(1);
+            Expect("  ... the 60 s safety timer still runs Evaluate unconditionally", gSimPrefsdLooks > looksBefore && SimPublishedState() == kMSBDChargeStateOnHold);
+            int afterTick = gSimPrefsdLooks;
+            B.soc = 75; Look(5);
+            Expect("  ... a real SOC drop to 75 % evaluates on the very next callback and resumes charging",
+                   gSimPrefsdLooks > afterTick && SimPublishedState() == kMSBDChargeStateCharging && SimCharging());
+        } else if (!strcmp(s, "resumeband")) {   // resume below limit - 5 both via power-source callback and via safety timer alone
+            SimM1(); B.soc = 80; SimSettings(80, 1);
+            SimStartJob(700);
+            SimMinutes(3);
+            B.soc = 76; SimMinutes(1);
+            Expect("at 76 % (above 80 - 5): still held", SimPublishedState() == kMSBDChargeStateOnHold && !SimCharging());
+            B.soc = 75; SimMinutes(1);   // no SimPowerSourceChanged: timer alone catches 75 %
+            Expect("  ... at 75 % with timer alone: hold released, charging to 80 %", SimPublishedState() == kMSBDChargeStateCharging && SimCharging());
+        } else if (!strcmp(s, "silentpowerd")) {   // silent powerd restart (no Sleep Guard note, no power-source post) recovered by 60 s timer
+            SimM1(); B.soc = 80; SimSettings(80, 1);
+            SimStartJob(700);
+            SimMinutes(2);
+            Expect("before restart: powerd holds our ChargeInhibit", SimHeldBy(700, "ChargeInhibit") == 1);
+            SimPowerdRestart();
+            Expect("  ... silent powerd restart drops assertions in powerd", SimHeldBy(700, "ChargeInhibit") == 0);
+            SimMinutes(1);
+            Expect("  ... within one 60 s timer tick: ChargeInhibit raised anew on the restarted powerd", SimHeldBy(700, "ChargeInhibit") == 1 && SimPublishedState() == kMSBDChargeStateOnHold);
+            SimPowerdRestart();
+            notify_post(MSBD_SG_POWERD);
+            Expect("  ... notified powerd restart raises ChargeInhibit at once", SimHeldBy(700, "ChargeInhibit") == 1);
+        } else if (!strcmp(s, "fullnowhold")) {   // Charge to Full Now from a hold, then cancelled back to the limit
+            SimM1(); B.soc = 80; SimSettings(80, 1);
+            SimStartJob(700);
+            SimMinutes(2);
+            notify_post(MSBD_CHARGE_FULL_NOW);
+            Expect("Charge to Full Now from hold: charging allowed at once", SimPublishedState() == kMSBDChargeStateToFull && SimCharging());
+            B.soc = 88; SimMinutes(1);
+            notify_post(MSBD_CHARGE_FULL_CANCEL);
+            Expect("  ... cancelled at 88 %: coming down to 80 %", SimPublishedState() == kMSBDChargeStateComingDown && SimHeldBy(700, "DisableInflow") == 1);
+        } else if (!strcmp(s, "bootnil")) {   // transient nil BatteryProps() arms fast 60 s retry instead of staying on 900 s slow timer
+            SimM1(); B.cable = 0; B.soc = 80; SimSettings(80, 1);
+            SimStartJob(700);
+            Expect("unplugged at start: slow 900 s timer", gTimerFast == 0);
+            gSimBatteryNil = 1;
+            Look(5);
+            Expect("  ... transient nil battery reading arms fast 60 s retry and publishes no-job", gTimerFast == 1 && SimWord() == 0);
+            gSimBatteryNil = 0; B.cable = 1;
+            SimMinutes(1);
+            Expect("  ... next 60 s tick reads battery again and holds at 80 %", SimPublishedState() == kMSBDChargeStateOnHold && SimHeldBy(700, "ChargeInhibit") == 1);
         }
     }
     return SimDone();

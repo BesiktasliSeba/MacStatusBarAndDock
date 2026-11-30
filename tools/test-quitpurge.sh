@@ -1,0 +1,143 @@
+#!/bin/bash
+# test-quitpurge.sh -- Headless Mac C11, ASan/UBSan, ObjC switcher-model simulation, wiring, and mutation tests for QuitPurge.h.
+set -euo pipefail
+cd "$(dirname "$0")"
+W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-quitpurge.XXXXXX")
+trap 'rm -rf "$W"' EXIT
+
+cc -std=c11 -O2 -Wall -Wextra -Werror -o "$W/tqp" test-quitpurge.c
+"$W/tqp"
+
+ASAN_OPTIONS=detect_leaks=0 cc -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -o "$W/tqp-san" test-quitpurge.c
+"$W/tqp-san" >/dev/null
+
+# ObjC switcher model harness: simulates SBMainSwitcherViewController / SBMainSwitcherControllerCoordinator -deleteAppLayoutForDisplayItem:
+# with a solo card {Safari} + a shared Stage Manager / Split View stage {Safari + Notes} + transitionDidEnd re-insertion
+cat > "$W/model.m" <<'EOF'
+#import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include "common/QuitPurge.h"
+
+@interface QPItem : NSObject <NSCopying>
+@property (nonatomic, copy) NSString *bundleIdentifier;
+@property (nonatomic, copy) NSString *uid;
+@end
+@implementation QPItem
+- (id)copyWithZone:(NSZone *)z { return self; }
+- (BOOL)isEqual:(id)o { return [o isKindOfClass:[QPItem class]] && [((QPItem *)o).uid isEqualToString:self.uid]; }
+- (NSUInteger)hash { return self.uid.hash; }
+@end
+
+@interface QPLayout : NSObject
+@property (nonatomic, strong) NSMutableArray<QPItem *> *items;
+- (NSArray *)allItems;
+@end
+@implementation QPLayout
+- (NSArray *)allItems { return [self.items copy]; }
+@end
+
+@interface QPSwitcher : NSObject
+@property (nonatomic, strong) NSMutableArray<QPLayout *> *layouts;
+@property (nonatomic, strong) NSMutableArray<NSString *> *terminated;
+- (NSArray *)recentAppLayouts;
+- (BOOL)deleteAppLayoutForDisplayItem:(QPItem *)item;
+- (void)layoutStateTransitionCoordinator:(id)coord transitionDidEndWithTransitionContext:(id)ctx;
+@end
+@implementation QPSwitcher
+- (NSArray *)recentAppLayouts { return [self.layouts copy]; }
+- (void)layoutStateTransitionCoordinator:(id)coord transitionDidEndWithTransitionContext:(id)ctx { (void)coord; (void)ctx; }
+- (BOOL)deleteAppLayoutForDisplayItem:(QPItem *)item {
+    BOOL changed = NO;
+    for (QPLayout *al in [self.layouts copy]) {
+        if (![al.items containsObject:item]) continue;
+        [al.items removeObject:item];
+        changed = YES;
+        if (al.items.count == 0) [self.layouts removeObjectIdenticalTo:al];
+    }
+    if (changed) [self.terminated addObject:item.bundleIdentifier];
+    return changed;
+}
+@end
+
+int main(void) {
+    @autoreleasepool {
+        QPItem *saf1 = [QPItem new]; saf1.bundleIdentifier = @"com.apple.mobilesafari"; saf1.uid = @"saf-1";
+        QPItem *saf2 = [QPItem new]; saf2.bundleIdentifier = @"com.apple.mobilesafari"; saf2.uid = @"saf-2";
+        QPItem *notes = [QPItem new]; notes.bundleIdentifier = @"com.apple.mobilenotes"; notes.uid = @"notes-1";
+        QPLayout *solo = [QPLayout new]; solo.items = [@[saf1] mutableCopy];
+        QPLayout *shared = [QPLayout new]; shared.items = [@[saf2, notes] mutableCopy];
+        QPSwitcher *sw = [QPSwitcher new];
+        sw.layouts = [@[solo, shared] mutableCopy];
+        sw.terminated = [NSMutableArray array];
+
+        // Purge Safari per-SBDisplayItem: solo layout vanishes, shared layout trims to {Notes} without killing Notes!
+        for (QPLayout *al in [sw.recentAppLayouts copy]) {
+            for (QPItem *it in [al.allItems copy]) {
+                if ([it.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) [sw deleteAppLayoutForDisplayItem:it];
+            }
+        }
+        if (sw.layouts.count != 1 || sw.layouts[0].allItems.count != 1) return 1;
+        QPItem *rem = sw.layouts[0].allItems[0];
+        if (![rem.bundleIdentifier isEqualToString:@"com.apple.mobilenotes"]) return 2;
+        if ([sw.terminated containsObject:@"com.apple.mobilenotes"]) return 3;
+        // Verify 64-bit ObjC encoding digit-stripping matches both transitionDidEnd ("v@:@@") and deleteAppLayoutForDisplayItem: ("B@:@"/"c@:@")
+        Method mTrans = class_getInstanceMethod([QPSwitcher class], @selector(layoutStateTransitionCoordinator:transitionDidEndWithTransitionContext:));
+        Method mDel = class_getInstanceMethod([QPSwitcher class], @selector(deleteAppLayoutForDisplayItem:));
+        NSMutableString *bTrans = [NSMutableString string], *bDel = [NSMutableString string];
+        for (const char *p = method_getTypeEncoding(mTrans); p && *p; p++) if (*p < '0' || *p > '9') [bTrans appendFormat:@"%c", *p];
+        for (const char *p = method_getTypeEncoding(mDel); p && *p; p++) if (*p < '0' || *p > '9') [bDel appendFormat:@"%c", *p];
+        if (![bTrans isEqualToString:@"v@:@@"]) return 4;
+        if (!([bDel isEqualToString:@"B@:@"] || [bDel isEqualToString:@"c@:@"])) return 5;
+        return 0;
+    }
+}
+EOF
+clang -O2 -fobjc-arc -Wall -Werror -I.. -framework Foundation -o "$W/model" "$W/model.m"
+"$W/model"
+echo "PASS  ObjC switcher model simulation: solo card deleted and shared stage trimmed to companion app without collateral kill"
+
+# Site checks
+SB=../statusbar/StatusBar.x
+RS=../statusbar/RecentStrip.h
+MSW=../statusbar/MacSwitcher.h
+AMD=../statusbar/ActMonDock.h
+FQM=../forcequitmenu/ForceQuitMenu.x
+
+grep -q 'DMQuitPurgeSwitcherItems(' "$SB" && grep -q 'DMSwitcherTransitionDidEndPurge' "$SB" && grep -q 'Quit %@' "$SB" && grep -q 'DMSpringBoardTakesCmdQPresses(' "$SB" && grep -q 'DMQuitCommandTabVisible(' "$SB"
+! grep -q 'v40@0:8@16@24' "$SB" && ! grep -q 'wantsPriorityOverSystemBehavior' "$SB"
+grep -q 'MABCmdQTakesKey(' ../appbridge/AppBridge.x
+grep -q 'DMRStripForgetQuitApp(' "$RS"
+grep -q 'DMMSWPurgeOpenTiles(' "$MSW"
+grep -q 'DMQuitPurgeFromCmdTab(' "$AMD"
+grep -q 'deleteAppLayoutForDisplayItem:' "$FQM" && grep -q 'FQMethodHasBareTypes(' "$FQM"
+echo "PASS  site checks across StatusBar.x, AppBridge.x, RecentStrip.h, MacSwitcher.h, ActMonDock.h, and ForceQuitMenu.x"
+
+# Made-to-fail mutation checks on QuitPurge.h
+mtf() {
+    local desc="$1" needle="$2" repl="$3"
+    mkdir -p "$W/mut/common" "$W/mut/tools"
+    cp test-quitpurge.c "$W/mut/tools/"
+    python3 -I - ../common/QuitPurge.h "$W/mut/common/QuitPurge.h" "$needle" "$repl" <<'PY'
+import sys
+src, dst, old, new = sys.argv[1:5]
+s = open(src).read()
+assert old in s, f"missing: {old}"
+open(dst, "w").write(s.replace(old, new, 1))
+PY
+    cc -std=c11 -O2 -Wall -Wextra -Werror -o "$W/mut/tqp" "$W/mut/tools/test-quitpurge.c"
+    if "$W/mut/tqp" >/dev/null 2>&1; then
+        echo "FAIL  mutant survived: $desc"
+        exit 1
+    fi
+    echo "PASS  mutant killed: $desc"
+}
+
+mtf "minimize purges cards too" 'if (!isUserQuit) return d;' '(void)isUserQuit;'
+mtf "foreground non-windowed skips going Home first" 'd.goHomeFirst = isForegroundNonWindowed;' 'd.goHomeFirst = false; (void)isForegroundNonWindowed;'
+mtf "shared stage bails out even with per-item delete" 'd.usePerDisplayItemDelete = (matchingSoloLayouts > 0 || matchingSharedItems > 0);' 'd.usePerDisplayItemDelete = (matchingSharedItems == 0 && matchingSoloLayouts > 0);'
+mtf "Control-Command-Q Lock Screen treated as Quit" '(modifierFlags & kMSBDQuitModMask) != kMSBDQuitModCommand' '!(modifierFlags & kMSBDQuitModCommand)'
+mtf "VM and remote desktop viewers killed by Command-Q" 'if (MSBDQuitHasSubstrCI(bundleID, kRemoteAndVMTokens[i])) return true;' '(void)kRemoteAndVMTokens;'
+mtf "Stock Status Bar or disabled MacStatusBar (state 0) swallows Command-Q in apps" 'return stateWord == kMSBDQuitStateListening;' 'return (stateWord & kMSBDQuitStateCustomYours) == 0;'
+
+echo "test-quitpurge: ALL PASS"

@@ -656,11 +656,17 @@ static void DMAMCmdTabActivate(id self, SEL _cmd, BOOL forward) {
     DMLog(@"[amcmdtab] Command-Tab started on Activity Monitor, the active window: its first pick is the next app");
 }
 // Command-Q on it in the switcher: its window closes (an app is quit there), and it leaves the switcher's list.
+static void DMQuitPurgeFromCmdTab(NSString *bundleID);
 static void (*o_DMAMCmdTabRemove)(id, SEL);
 static void DMAMCmdTabRemove(id self, SEL _cmd) {
     id vc = DMALIvarObj(self, "_commandTabViewController");
     id item = DMCmdTabSelectedItem(vc);
-    if (!DMAMIsRecentsItem(item)) { o_DMAMCmdTabRemove(self, _cmd); return; }
+    if (!DMAMIsRecentsItem(item)) {
+        NSString *bid = [item respondsToSelector:NSSelectorFromString(@"bundleIdentifier")] ? DMCall(item, @"bundleIdentifier") : nil;
+        o_DMAMCmdTabRemove(self, _cmd);
+        if ([bid isKindOfClass:[NSString class]] && bid.length) DMQuitPurgeFromCmdTab(bid);
+        return;
+    }
     DMLog(@"[amcmdtab] Command-Q on Activity Monitor in the switcher: its window closes");
     if ([vc respondsToSelector:NSSelectorFromString(@"removeDisplayItem:")]) ((void (*)(id, SEL, id))objc_msgSend)(vc, NSSelectorFromString(@"removeDisplayItem:"), item);
     for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMActivityMonitorWindow class]]) [w close];

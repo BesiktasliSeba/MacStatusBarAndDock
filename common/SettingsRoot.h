@@ -77,7 +77,7 @@ static inline NSString *MSBDSettingsLinkForRoot(NSString *link, BOOL swiftUI) {
     NSString *rest = [link substringFromIndex:11], *page = nil, *pl = nil;
     for (NSArray<NSString *> *m in @[@[@"MAC_STATUS_BAR", @"MSBD_PL_MacStatusBarPrefs"], @[@"DOCK_MAGNIFICATION", @"MSBD_PL_DockMagnificationPrefs"],
                                      @[@"MAC_KEYBOARD", @"MAC_KEYBOARD"], @[@"MAC_POINTER", @"MAC_POINTER"], @[@"MAC_WINDOWS", @"MAC_WINDOWS"],
-                                     @[@"MAC_DESKTOP", @"MAC_DESKTOP"]])
+                                     @[@"MAC_DESKTOP", @"MAC_DESKTOP"], @[@"MAC_OPTIMIZE_PERFORMANCE", @"MAC_OPTIMIZE_PERFORMANCE"]])
         if ([rest hasPrefix:m[0]]) { page = m[0]; pl = m[1]; }
     if (!pl) return link;
     NSString *tail = [rest substringFromIndex:page.length], *frag = @"", *path = nil;
@@ -121,7 +121,7 @@ static inline BOOL MSBDPageOpenIsWindow(MSBDPageOpen way) { return way == MSBDPa
 // picker, 2 the Window Engine picker on the Windows & Multitasking page, 3 that page itself (Enable Windowing).
 static inline NSString *MSBDPageLink(uint32_t target) {
     return target == 1 ? @"prefs:root=MAC_STATUS_BAR&path=GO_APPS" : target == 2 ? @"prefs:root=MAC_WINDOWS&path=WINDOW_ENGINE"
-         : target == 3 ? @"prefs:root=MAC_WINDOWS" : @"prefs:root=MAC_STATUS_BAR";
+         : target == 3 ? @"prefs:root=MAC_WINDOWS" : target == 4 ? @"prefs:root=MAC_OPTIMIZE_PERFORMANCE" : @"prefs:root=MAC_STATUS_BAR";
 }
 // Where the window settings are, for notices that name the page (Enable Windowing): Settings > Windows & Multitasking (its row in the sidebar), on
 // iPadOS 18 under General (our group there).

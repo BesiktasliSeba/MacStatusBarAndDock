@@ -85,7 +85,7 @@ static id MABFindContainerElement(UIView *v, NSString *keyword, int depth) {
             if (!el) continue;
             NSString *label = [el respondsToSelector:@selector(accessibilityLabel)] ? [el accessibilityLabel] : nil;
             if (MABLabelMatches(label, keyword)) return el;
-            if ([el isKindOfClass:[UIView class]]) { id found = MABFindContainerElement(el, keyword, depth + 1); if (found) return found; }
+            // UIView elements are walked once through v.subviews in MABFindControl; only recurse into non-UIView accessibility containers.
         }
     }
     return nil;
@@ -163,14 +163,18 @@ static void __attribute__((unused)) MABActivate(NSString *keyword) {
 // "square.and.arrow.up", a Print button "printer". So the button is found by its symbol first (then by label, for apps that label their buttons).
 // When an app has no such button at all, the menu row still does something useful instead of nothing: Print… opens the standard print dialog for
 // the app's main content (a web page, a text view, or else a picture of the window), and Share… opens the standard share sheet for the same content.
-static UIView *MABFindSymbolView(UIView *v, NSString *symbol, int depth) {
-    if (!v || v.hidden || v.alpha < 0.05 || depth > 40) return nil;
+static UIView *MABFindSymbolViewBounded(UIView *v, NSString *symbol, int depth, int *budget) {
+    if (!v || v.hidden || v.alpha < 0.05 || depth > 40 || (budget && *budget <= 0)) return nil;
+    if (budget) (*budget)--;
     UIImage *img = nil;
     if ([v isKindOfClass:[UIImageView class]]) img = ((UIImageView *)v).image;
     else if ([v isKindOfClass:[UIButton class]]) img = [(UIButton *)v imageForState:UIControlStateNormal] ?: ((UIButton *)v).currentImage;
     if (img && [img.description containsString:[NSString stringWithFormat:@"symbol(system: %@)", symbol]] && !CGRectIsEmpty(v.bounds)) return v;
-    for (UIView *sub in v.subviews.reverseObjectEnumerator) { UIView *f = MABFindSymbolView(sub, symbol, depth + 1); if (f) return f; }
+    for (UIView *sub in v.subviews.reverseObjectEnumerator) { UIView *f = MABFindSymbolViewBounded(sub, symbol, depth + 1, budget); if (f) return f; }
     return nil;
+}
+static UIView *MABFindSymbolView(UIView *v, NSString *symbol, int depth) {
+    return MABFindSymbolViewBounded(v, symbol, depth, NULL);
 }
 // A toolbar / navigation bar button (UIBarButtonItem, drawn as a private _UIButtonBarButton) does not act on a touch-up-inside sent to its view: Notes'
 // Share button was found and "tapped", and nothing opened (iPad 2, 30 Sep). Its item is found instead (the bar item whose view holds it) and its own
@@ -491,11 +495,11 @@ static void MABRegisterActions(void) {
     });
     // Undo/Redo: the standard UIResponderStandardEditActions selectors, sent the same way the shake-to-undo gesture (or Cmd+Z) reaches an app's own
     // NSUndoManager — works whether or not a hardware keyboard is attached, and needs no button to find.
-    static int tokenUndo = 0, tokenRedo = 0;
+    static int tokenUndo = NOTIFY_TOKEN_INVALID, tokenRedo = NOTIFY_TOKEN_INVALID;
     snprintf(name, sizeof name, "com.besiktasliseba.appbridge.undo.%08x", hash);
-    notify_register_dispatch(name, &tokenUndo, dispatch_get_main_queue(), ^(int t) { [[UIApplication sharedApplication] sendAction:@selector(undo:) to:nil from:nil forEvent:nil]; });
+    notify_register_dispatch(name, &tokenUndo, dispatch_get_main_queue(), ^(int t) { @try { [[UIApplication sharedApplication] sendAction:@selector(undo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} });
     snprintf(name, sizeof name, "com.besiktasliseba.appbridge.redo.%08x", hash);
-    notify_register_dispatch(name, &tokenRedo, dispatch_get_main_queue(), ^(int t) { [[UIApplication sharedApplication] sendAction:@selector(redo:) to:nil from:nil forEvent:nil]; });
+    notify_register_dispatch(name, &tokenRedo, dispatch_get_main_queue(), ^(int t) { @try { [[UIApplication sharedApplication] sendAction:@selector(redo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} });
 }
 // Esc Ends Typing in Windows (Settings > Status Bar > Keyboard, on by default; the owner, 27 Sep): Esc while typing in a windowed app puts the typing away,
 // like clicking the desktop on a Mac. Caught where hardware keys enter the app (-[UIApplication handleKeyUIEvent:]): they reach most text views
@@ -666,6 +670,42 @@ static BOOL MABCSAppHasKeyWindow(void) {
     return NO;
 }
 static void MABCSKeyboardGone(void) { MSBDCSKeyForget(&gMABCSHeld); }
+#include "../common/QuitPurge.h"
+static CFTimeInterval gMABCmdQDownAt = -100.0;
+static int gMABCmdQYoursToken = NOTIFY_TOKEN_INVALID;
+static uint64_t MABQuitReadState(int *token, const char *name) {
+    if (*token == NOTIFY_TOKEN_INVALID && notify_register_check(name, token) != NOTIFY_STATUS_OK) { *token = NOTIFY_TOKEN_INVALID; return 0; }
+    uint64_t st = 0;
+    notify_get_state(*token, &st);
+    return st;
+}
+static BOOL MABAppKeepsCmdQ(void) {
+    static int cached = -1;
+    if (cached >= 0) return cached != 0;
+    NSBundle *mb = [NSBundle mainBundle];
+    NSString *bid = mb.bundleIdentifier ?: @"";
+    NSArray *tags = [mb objectForInfoDictionaryKey:@"SBAppTags"];
+    BOOL hiddenApp = [tags isKindOfClass:[NSArray class]] && [tags containsObject:@"hidden"];
+    cached = (hiddenApp || MSBDQuitAppKeepsCmdQ(bid.UTF8String)) ? 1 : 0;
+    return cached != 0;
+}
+static BOOL MABCmdQTakesKey(int code, BOOL isDown, long long m) {
+    if (code != kMSBDQuitHIDQ) return NO;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (!isDown) {
+        if (now - gMABCmdQDownAt < 2.5) { gMABCmdQDownAt = -100.0; return YES; }
+        return NO;
+    }
+    if (MABAppKeepsCmdQ()) return NO;
+    bool isRec = MABCSState(&gMABCSRecToken, kMSBDCSRecordingNote) != 0;
+    uint64_t qState = MABQuitReadState(&gMABCmdQYoursToken, kMSBDQuitYoursState);
+    bool customOrOff = !MSBDQuitAppBridgeMayForwardCmdQ(qState);
+    if (!MSBDQuitCmdQMatches(code, NULL, (unsigned long long)m, customOrOff, isRec)) return NO;
+    gMABCmdQDownAt = now;
+    if (MABMenuHasKeys()) notify_post(MSBD_MENU_ESC);
+    notify_post(kMSBDQuitFromAppNote);
+    return YES;
+}
 static void MABCSStart(void) {   // (once, in a real app's process with the key hook in)
     static int tokChanged = 0, tokRules = 0;
     notify_register_dispatch(kMSBDCSChanged, &tokChanged, dispatch_get_main_queue(), ^(int t) { MABCSRead(); });
@@ -714,6 +754,7 @@ static void hMABHandleKeyUIEvent(id self, SEL _cmd, id ev) {
         else if (apps && MSTestFlag("/tmp/macstatusbar-debug") && MABMenuHasKeys()) MABLog([NSString stringWithFormat:@"menukeys: key 0x%x %@ left to the app (pressed before the menu opened)", code, isDown ? @"down again (a repeat)" : @"up"]);
 #endif
         if (act != MSBDMenuKeyPass) return;
+        if (MABCmdQTakesKey(code, isDown, m)) return;
         if (isDown && ((m & (UIKeyModifierCommand | UIKeyModifierControl)) || code == 0x28 || code == 0x58)) MABMenusChanged();   // (a new tab, a page loading)
     }
     if ([ev respondsToSelector:kc] && [ev respondsToSelector:down] && ((long long (*)(id, SEL))objc_msgSend)(ev, kc) == 41) {
@@ -2575,6 +2616,364 @@ static void MABRegisterFinderDrops(void) {
         MABDropAt(p, kind);
     });
 }
+#include "../common/EditMenuRule.h"
+#include <unistd.h>
+
+// ---- On-demand Edit menu validation and action execution (asked ONLY when the user opens Edit or clicks an Edit item; zero per-tap/per-key cost) ----
+static BOOL MABEditTargetExists(UIResponder *start, SEL sel) {
+    if (!start || !sel) return NO;
+    id t = nil;
+    @try { t = [start targetForAction:sel withSender:nil]; } @catch (id e) { t = nil; }
+    return t != nil;
+}
+
+static UIKeyCommand *MABResponderCmdKey(UIResponder *start, NSString *letter, id *targetOut) {
+    if (targetOut) *targetOut = nil;
+    if (!start || !letter.length) return nil;
+    int depth = 0;
+    for (UIResponder *x = start; x && depth < 64; x = x.nextResponder, depth++) {
+        NSArray<UIKeyCommand *> *kcs = nil;
+        @try { kcs = x.keyCommands; } @catch (id e) { kcs = nil; }
+        for (UIKeyCommand *c in kcs) {
+            if (![c isKindOfClass:[UIKeyCommand class]] || !c.action) continue;
+            NSString *inp = nil;
+            UIKeyModifierFlags mods = 0;
+            @try { inp = c.input; mods = c.modifierFlags; } @catch (id e) { inp = nil; }
+            if (!inp.length || ![[inp lowercaseString] isEqualToString:letter]) continue;
+            if ((mods & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl)) != UIKeyModifierCommand) continue;
+            id tgt = nil;
+            @try { tgt = [start targetForAction:c.action withSender:c]; } @catch (id e) { tgt = nil; }
+            if (tgt) {
+                @try { if ([tgt respondsToSelector:@selector(validateCommand:)]) [tgt validateCommand:c]; } @catch (id e) {}
+                if (!(c.attributes & (UIMenuElementAttributesDisabled | UIMenuElementAttributesHidden))) {
+                    if (targetOut) *targetOut = tgt;
+                    return c;
+                }
+            }
+        }
+    }
+    return nil;
+}
+
+static UISearchBar *MABVisibleSearchBar(UIView *root, int *budget) {
+    if (!root || root.hidden || root.alpha < 0.05 || *budget <= 0) return nil;
+    (*budget)--;
+    if ([root isKindOfClass:[UISearchBar class]] && root.userInteractionEnabled && root.bounds.size.width > 20.0) return (UISearchBar *)root;
+    for (UIView *sub in root.subviews) {
+        UISearchBar *sb = MABVisibleSearchBar(sub, budget);
+        if (sb) return sb;
+    }
+    return nil;
+}
+
+static UISearchController *MABActiveSearchController(UIViewController *vc, int depth) {
+    if (!vc || depth > 8) return nil;
+    UISearchController *sc = nil;
+    @try { sc = vc.navigationItem.searchController; } @catch (id e) { sc = nil; }
+    if (sc) return sc;
+    if (vc.presentedViewController && !vc.presentedViewController.isBeingDismissed) {
+        sc = MABActiveSearchController(vc.presentedViewController, depth + 1);
+        if (sc) return sc;
+    }
+    for (UIViewController *c in vc.childViewControllers) {
+        sc = MABActiveSearchController(c, depth + 1);
+        if (sc) return sc;
+    }
+    return nil;
+}
+
+static UITextView *MABFindInteractionTextView(UIView *root, int *budget) {
+    if (!root || root.hidden || root.alpha < 0.05 || *budget <= 0) return nil;
+    (*budget)--;
+    if ([root isKindOfClass:[UITextView class]]) {
+        UITextView *tv = (UITextView *)root;
+        SEL en = NSSelectorFromString(@"isFindInteractionEnabled");
+        BOOL ok = NO;
+        @try { ok = [tv respondsToSelector:en] && ((BOOL (*)(id, SEL))objc_msgSend)(tv, en); } @catch (id e) { ok = NO; }
+        if (ok && tv.bounds.size.width > 60.0 && tv.bounds.size.height > 40.0) return tv;
+    }
+    for (UIView *sub in root.subviews) {
+        UITextView *tv = MABFindInteractionTextView(sub, budget);
+        if (tv) return tv;
+    }
+    return nil;
+}
+
+static void MABInspectTextInput(UIResponder *r, BOOL *isTI, BOOL *isStd, BOOL *isEd, BOOL *isSec, BOOL *hasSel, BOOL *hasTxt) {
+    *isTI = NO; *isStd = NO; *isEd = NO; *isSec = NO; *hasSel = NO; *hasTxt = NO;
+    if (!r) return;
+    @try {
+        if (![r conformsToProtocol:@protocol(UITextInput)]) return;
+        if ([r isKindOfClass:[UIView class]]) {
+            UIView *v = (UIView *)r;
+            if (v.hidden || v.alpha < 0.01 || !v.userInteractionEnabled) return;
+        }
+        *isTI = YES;
+        if ([r respondsToSelector:@selector(isSecureTextEntry)]) {
+            *isSec = ((BOOL (*)(id, SEL))objc_msgSend)(r, @selector(isSecureTextEntry));
+        }
+        if ([r isKindOfClass:[UITextField class]]) {
+            UITextField *tf = (UITextField *)r;
+            *isStd = YES;
+            *isEd = tf.isEnabled;
+            *hasTxt = tf.text.length > 0;
+        } else if ([r isKindOfClass:[UITextView class]]) {
+            UITextView *tv = (UITextView *)r;
+            *isStd = YES;
+            *isEd = tv.isEditable;
+            *hasTxt = tv.text.length > 0;
+        } else {
+            NSString *cls = NSStringFromClass([r class]) ?: @"";
+            if ([cls hasPrefix:@"WK"]) {
+                SEL req = NSSelectorFromString(@"_requiresKeyboardWhenFirstResponder");
+                if ([r respondsToSelector:req]) *isEd = ((BOOL (*)(id, SEL))objc_msgSend)(r, req);
+            } else if ([r respondsToSelector:@selector(isEditable)]) {
+                *isEd = ((BOOL (*)(id, SEL))objc_msgSend)(r, @selector(isEditable));
+            } else {
+                *isEd = YES;
+            }
+            if ([r respondsToSelector:@selector(hasText)]) *hasTxt = ((BOOL (*)(id, SEL))objc_msgSend)(r, @selector(hasText));
+        }
+        id<UITextInput> ti = (id<UITextInput>)r;
+        UITextRange *sel = [ti respondsToSelector:@selector(selectedTextRange)] ? ti.selectedTextRange : nil;
+        if (sel && !sel.isEmpty) *hasSel = YES;
+    } @catch (id e) {}
+}
+
+static uint32_t MABEditMaskNow(void) {
+    @try {
+        UIWindow *win = MABMenuKeyWindow();
+        if (!win) return 0u;
+        UIResponder *start = MABMenuStart(win);
+        if (!start) return 0u;
+        MSBDEditProbes p = {0};
+        BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
+        MABInspectTextInput(start, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
+        p.isTextInput = isTI; p.isStandardText = isStd; p.isEditable = isEd;
+        p.isSecure = isSec; p.hasSelection = hasSel; p.hasText = hasTxt;
+        int depth = 0;
+        for (UIResponder *x = start; x && depth < 64; x = x.nextResponder, depth++) {
+            NSUndoManager *um = nil;
+            @try { um = x.undoManager; } @catch (id e) { um = nil; }
+            if (um) {
+                p.hasUndoManager = YES;
+                @try { p.umCanUndo = um.canUndo; p.umCanRedo = um.canRedo; } @catch (id e) {}
+                break;
+            }
+        }
+        if (!p.hasUndoManager) {
+            p.targetUndo = MABEditTargetExists(start, @selector(undo:));
+            p.targetRedo = MABEditTargetExists(start, @selector(redo:));
+        }
+        if (!p.isStandardText) {
+            if (!p.isSecure) {
+                p.targetCut = MABEditTargetExists(start, @selector(cut:));
+                p.targetCopy = MABEditTargetExists(start, @selector(copy:));
+            }
+            p.targetPaste = p.isEditable || MABEditTargetExists(start, @selector(paste:));
+            p.targetSelectAll = p.hasText || MABEditTargetExists(start, @selector(selectAll:));
+        }
+        int sbBudget = 256, tvBudget = 256, symBudget = 256;
+        p.hasFind = MABEditTargetExists(start, @selector(find:)) ||
+                    MABEditTargetExists(start, @selector(useSelectionForFind:)) ||
+                    MABEditTargetExists(start, NSSelectorFromString(@"presentFindNavigatorShowingReplace:")) ||
+                    (MABResponderCmdKey(start, @"f", NULL) != nil) ||
+                    (win.rootViewController && MABActiveSearchController(win.rootViewController, 0) != nil) ||
+                    (MABVisibleSearchBar(win, &sbBudget) != nil) ||
+                    (MABFindInteractionTextView(win, &tvBudget) != nil) ||
+                    (MABFindSymbolViewBounded(win, @"magnifyingglass", 0, &symBudget) != nil);
+        return MSBDEditMaskFromProbes(p);
+    } @catch (id e) {
+        return 0u;
+    }
+}
+
+static BOOL MABPerformEditAction(NSString *cmdLetter, SEL sel) {
+    @try {
+        UIWindow *win = MABMenuKeyWindow();
+        UIResponder *start = MABMenuStart(win);
+        if (sel && start) {
+            id tgt = nil;
+            @try { tgt = [start targetForAction:sel withSender:nil]; } @catch (id e) { tgt = nil; }
+            if (tgt) return [[UIApplication sharedApplication] sendAction:sel to:tgt from:nil forEvent:nil];
+        }
+        if (cmdLetter.length && start) {
+            id cmdTgt = nil;
+            UIKeyCommand *kc = MABResponderCmdKey(start, cmdLetter, &cmdTgt);
+            if (kc && cmdTgt) return [[UIApplication sharedApplication] sendAction:kc.action to:cmdTgt from:kc forEvent:nil];
+            UIMenu *root = MABMenuRoot();
+            if (root) {
+                NSMutableArray<MABMenuFound *> *found = [NSMutableArray array];
+                NSInteger grp = 0;
+                MABMenuWalk(root, nil, &grp, found, 0);
+                for (MABMenuFound *f in found) {
+                    if (![f.cmd isKindOfClass:[UIKeyCommand class]]) continue;
+                    UIKeyCommand *mc = (UIKeyCommand *)f.cmd;
+                    if (!mc.action || ![[mc.input lowercaseString] isEqualToString:cmdLetter]) continue;
+                    if ((mc.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl)) != UIKeyModifierCommand) continue;
+                    id mt = nil;
+                    @try { mt = [start targetForAction:mc.action withSender:mc]; } @catch (id e) { mt = nil; }
+                    if (mt) return [[UIApplication sharedApplication] sendAction:mc.action to:mt from:mc forEvent:nil];
+                }
+            }
+        }
+        if (sel) return [[UIApplication sharedApplication] sendAction:sel to:nil from:nil forEvent:nil];
+    } @catch (id e) {}
+    return NO;
+}
+
+static void MABPerformPaste(void) {
+    NSString *stagedPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-paste.plist"];
+    NSDictionary *staged = [NSDictionary dictionaryWithContentsOfFile:stagedPath];
+    if (staged) unlink(stagedPath.fileSystemRepresentation);
+    if ([staged isKindOfClass:[NSDictionary class]]) {
+        NSString *s = [staged[@"s"] isKindOfClass:[NSString class]] ? staged[@"s"] : nil;
+        double t = [staged[@"t"] respondsToSelector:@selector(doubleValue)] ? [staged[@"t"] doubleValue] : 0;
+        double now = [[NSDate date] timeIntervalSince1970];
+        if (s.length > 0 && s.length <= 256 * 1024 && fabs(now - t) < 5.0) {
+            @try {
+                UIWindow *win = MABMenuKeyWindow();
+                UIResponder *start = MABMenuStart(win);
+                BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
+                MABInspectTextInput(start, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
+                if (MSBDEditCanInsertStagedText(isTI, isEd, isSec)) {
+                    id<UITextInput> ti = (id<UITextInput>)start;
+                    UITextRange *sel = [ti respondsToSelector:@selector(selectedTextRange)] ? ti.selectedTextRange : nil;
+                    if (sel && !sel.isEmpty && [ti respondsToSelector:@selector(replaceRange:withText:)]) {
+                        [ti replaceRange:sel withText:s];
+                        return;
+                    }
+                    if ([ti respondsToSelector:@selector(insertText:)]) {
+                        [ti insertText:s];
+                        return;
+                    }
+                }
+            } @catch (id e) {}
+        }
+    }
+    MABPerformEditAction(@"v", @selector(paste:));
+}
+
+static id MABFindWordControl(UIView *v, int depth) {
+    if (!v || v.hidden || v.alpha < 0.05 || depth > 14) return nil;
+    NSString *lbl = nil;
+    @try { if (v.isAccessibilityElement) lbl = v.accessibilityLabel; } @catch (id e) { lbl = nil; }
+    if (lbl.length && MSBDEditLabelMatchesFind(lbl.UTF8String)) return v;
+    @try {
+        if ([v respondsToSelector:@selector(accessibilityElementCount)]) {
+            NSInteger n = [v accessibilityElementCount];
+            if (n != NSNotFound && n > 0 && n <= 64) {
+                for (NSInteger i = 0; i < n; i++) {
+                    id el = [v accessibilityElementAtIndex:i];
+                    if (!el || [el isKindOfClass:[UIView class]]) continue;
+                    NSString *elLbl = [el respondsToSelector:@selector(accessibilityLabel)] ? [el accessibilityLabel] : nil;
+                    if (elLbl.length && MSBDEditLabelMatchesFind(elLbl.UTF8String)) return el;
+                }
+            }
+        }
+    } @catch (id e) {}
+    for (UIView *sub in v.subviews) {
+        id found = MABFindWordControl(sub, depth + 1);
+        if (found) return found;
+    }
+    return nil;
+}
+
+static id MABFindWordBarButton(UIViewController *vc, int depth) {
+    if (!vc || depth > 6) return nil;
+    NSArray<UIBarButtonItem *> *all = [[vc.navigationItem.rightBarButtonItems ?: @[] arrayByAddingObjectsFromArray:vc.navigationItem.leftBarButtonItems ?: @[]] arrayByAddingObjectsFromArray:vc.toolbarItems ?: @[]];
+    for (UIBarButtonItem *item in all) {
+        NSString *lbl = nil;
+        @try { lbl = item.accessibilityLabel; } @catch (id e) { lbl = nil; }
+        if (lbl.length && MSBDEditLabelMatchesFind(lbl.UTF8String)) return item;
+        if (item.customView) { id found = MABFindWordControl(item.customView, 0); if (found) return found; }
+    }
+    for (UIViewController *c in vc.childViewControllers) { id found = MABFindWordBarButton(c, depth + 1); if (found) return found; }
+    if (vc.presentedViewController) { id found = MABFindWordBarButton(vc.presentedViewController, depth + 1); if (found) return found; }
+    return nil;
+}
+
+static void MABPerformFind(void) {
+    @try {
+        if (MABPerformEditAction(@"f", @selector(find:))) return;
+        UIWindow *win = MABMenuKeyWindow();
+        UIResponder *start = MABMenuStart(win);
+        SEL pfn = NSSelectorFromString(@"presentFindNavigatorShowingReplace:");
+        if (MABEditTargetExists(start, pfn)) { [[UIApplication sharedApplication] sendAction:pfn to:nil from:nil forEvent:nil]; return; }
+        if (win.rootViewController) {
+            UISearchController *sc = MABActiveSearchController(win.rootViewController, 0);
+            if (sc) { sc.active = YES; [sc.searchBar becomeFirstResponder]; return; }
+        }
+        int sbBudget = 256;
+        UISearchBar *sb = win ? MABVisibleSearchBar(win, &sbBudget) : nil;
+        if (sb) { [sb becomeFirstResponder]; return; }
+        int tvBudget = 256;
+        UITextView *tv = win ? MABFindInteractionTextView(win, &tvBudget) : nil;
+        if (tv) {
+            SEL fiSel = NSSelectorFromString(@"findInteraction");
+            id fi = [tv respondsToSelector:fiSel] ? ((id (*)(id, SEL))objc_msgSend)(tv, fiSel) : nil;
+            if ([fi respondsToSelector:pfn]) { ((void (*)(id, SEL, BOOL))objc_msgSend)(fi, pfn, NO); return; }
+        }
+        if (MABTapSymbol(@"magnifyingglass")) return;
+        if (win.rootViewController) {
+            id barItem = MABFindWordBarButton(win.rootViewController, 0);
+            if ([barItem isKindOfClass:[UIBarButtonItem class]]) { if (MABPerformBarItem(barItem)) return; }
+            else if ([barItem isKindOfClass:[UIView class]]) { if (MABTapView(barItem)) return; }
+        }
+        id ctrl = win ? MABFindWordControl(win, 0) : nil;
+        if ([ctrl isKindOfClass:[UIView class]]) { MABTapView(ctrl); return; }
+        if (ctrl) MABAccessibilityTap(ctrl);
+    } @catch (id e) {}
+}
+
+static void MABRegisterEditBridge(void) {
+    NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
+    if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"]) return;
+    unlink([NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-paste.plist"].fileSystemRepresentation);
+    uint32_t hash = 2166136261u;
+    for (const char *c = bundle.UTF8String; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; }
+    static int tokAsk = NOTIFY_TOKEN_INVALID, tokState = NOTIFY_TOKEN_INVALID;
+    static int tokCut = NOTIFY_TOKEN_INVALID, tokCopy = NOTIFY_TOKEN_INVALID, tokPaste = NOTIFY_TOKEN_INVALID;
+    static int tokSelAll = NOTIFY_TOKEN_INVALID, tokFind = NOTIFY_TOKEN_INVALID;
+    static char stateName[96], readyName[96];
+    snprintf(stateName, sizeof stateName, "com.besiktasliseba.appbridge.editstate.%08x", hash);
+    snprintf(readyName, sizeof readyName, "com.besiktasliseba.appbridge.editready.%08x", hash);
+    if (notify_register_check(stateName, &tokState) != NOTIFY_STATUS_OK) tokState = NOTIFY_TOKEN_INVALID;
+    char name[96];
+    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.editask.%08x", hash);
+    notify_register_dispatch(name, &tokAsk, dispatch_get_main_queue(), ^(int t) {
+        uint64_t ask = 0;
+        notify_get_state(t, &ask);
+        uint32_t seq = MSBDEditAskSeq(ask);
+        if (!seq) seq = 1u;
+        uint32_t mask = MABEditMaskNow();
+        if (tokState != NOTIFY_TOKEN_INVALID) {
+            notify_set_state(tokState, MSBDEditStateWord(seq, getpid(), mask));
+            notify_post(readyName);
+        }
+    });
+    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.cut.%08x", hash);
+    notify_register_dispatch(name, &tokCut, dispatch_get_main_queue(), ^(int t) {
+        UIResponder *r = MABMenuStart(MABMenuKeyWindow());
+        BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
+        MABInspectTextInput(r, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
+        if (!isSec) MABPerformEditAction(@"x", @selector(cut:));
+    });
+    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.copy.%08x", hash);
+    notify_register_dispatch(name, &tokCopy, dispatch_get_main_queue(), ^(int t) {
+        UIResponder *r = MABMenuStart(MABMenuKeyWindow());
+        BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
+        MABInspectTextInput(r, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
+        if (!isSec) MABPerformEditAction(@"c", @selector(copy:));
+    });
+    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.paste.%08x", hash);
+    notify_register_dispatch(name, &tokPaste, dispatch_get_main_queue(), ^(int t) { MABPerformPaste(); });
+    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.selectall.%08x", hash);
+    notify_register_dispatch(name, &tokSelAll, dispatch_get_main_queue(), ^(int t) { MABPerformEditAction(@"a", @selector(selectAll:)); });
+    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.find.%08x", hash);
+    notify_register_dispatch(name, &tokFind, dispatch_get_main_queue(), ^(int t) { MABPerformFind(); });
+}
+
 %ctor {
     // MABInstallIdiom();   // (separate experiment, off: an iPhone idiom for universal apps in a compact window; not shown to help SofaScore)
 #if DEBUG
@@ -2630,6 +3029,7 @@ static void MABRegisterFinderDrops(void) {
         MABRegister();
         MABRegisterActions();
         MABRegisterMenus();   // (its own menus for the menu bar: AppMenus.h)
+        MABRegisterEditBridge();
         MABInstallPopupGuard();   // apps with LNPopupController only (Sileo): popup bar present/dismiss one at a time
         MABInstallMessagesBarFix();   // ChatKit only (Messages): the message bar's height in a window shorter than the screen
         MABRegisterScreenCompat();   // no-op for every app except the small allowlist (see above) — registers only, installs much later

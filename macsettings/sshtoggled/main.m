@@ -53,6 +53,7 @@
 #include "../../common/DpkgState.h"
 #include "../../common/StageManagerAvailable.h"
 #include "../../common/PointerAnim.h"       // (DMPtrAnimDecide: Pointer Animations given back as SpringBoard does it, Mac-tested)
+#include "../../common/OptPerfGuard.h"      // (MSBDOptPerfTakeRestores: Reduce Transparency & Reduce Motion given back on removal)
 #include "../../common/PrewarmQuitSet.h"    // (MSBDPrewarmQuitSetKept: whether SpringBoard keeps a prewarm quit set, Mac-tested)
 #include "../../common/PrewarmPartID.h"     // (MSBDPrewarmPartCurrent: whether the running dasd has the prewarm block just installed, Mac-tested)
 #include "../../common/PrefsForget.h"       // (MSBDForgetPrefsDomain: a domain emptied through cfprefsd, at a removal -- Mac-tested)
@@ -1002,6 +1003,43 @@ static int PointerAnimationsGiveBackAsMobile(void) {
     CFPreferencesAppSynchronize(ours);
     return st.set == 2 ? 10 : 11;
 }
+static int OptPerfGiveBackAsMobile(void) {
+    for (int fd = getdtablesize() - 1; fd > 2; fd--) close(fd);
+    if (getuid() == 0) {
+        gid_t g = 501;
+        if (setgroups(1, &g) != 0 || setgid(501) != 0 || setuid(501) != 0) return 3;
+    }
+    if (getuid() != 501 || geteuid() != 501 || getgid() != 501 || getegid() != 501) return 3;
+    setenv("HOME", "/var/mobile", 1); setenv("CFFIXED_USER_HOME", "/var/mobile", 1);
+    NSDictionary *raw = [NSDictionary dictionaryWithContentsOfFile:@MSBD_OPTPERF_STATE_PATH];
+    if (!MSBDOptPerfHasOwnedChanges(raw)) { unlink(MSBD_OPTPERF_STATE_PATH); return 0; }
+    void *ax = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY);
+    unsigned char (*getRT)(void) = ax ? (unsigned char (*)(void))dlsym(ax, "_AXSEnhanceBackgroundContrastEnabled") : NULL;
+    if (!getRT && ax) getRT = (unsigned char (*)(void))dlsym(ax, "_AXSReduceTransparencyEnabled");
+    void (*setRT)(unsigned char) = ax ? (void (*)(unsigned char))dlsym(ax, "_AXSSetEnhanceBackgroundContrastEnabled") : NULL;
+    if (!setRT && ax) setRT = (void (*)(unsigned char))dlsym(ax, "_AXSSetReduceTransparencyEnabled");
+    unsigned char (*getRM)(void) = ax ? (unsigned char (*)(void))dlsym(ax, "_AXSReduceMotionEnabled") : NULL;
+    void (*setRM)(unsigned char) = ax ? (void (*)(unsigned char))dlsym(ax, "_AXSSetReduceMotionEnabled") : NULL;
+    NSMutableDictionary *state = [raw mutableCopy];
+    NSMutableDictionary<NSString *, NSNumber *> *live = [NSMutableDictionary dictionary];
+    if (getRT) live[@"reduceTransparency"] = @(getRT() != 0);
+    if (getRM) live[@"reduceMotion"] = @(getRM() != 0);
+    NSDictionary<NSString *, NSNumber *> *restores = MSBDOptPerfTakeRestores(state, live);
+    if (restores[@"reduceTransparency"] != nil && setRT) setRT(restores[@"reduceTransparency"].boolValue ? 1 : 0);
+    if (restores[@"reduceMotion"] != nil && setRM) setRM(restores[@"reduceMotion"].boolValue ? 1 : 0);
+    unlink(MSBD_OPTPERF_STATE_PATH);
+    return restores.count ? 10 : 11;
+}
+static void GiveBackOptPerf(NSString *why) {
+    char *const argv[] = { gSelfPath, "--optperf-giveback", NULL };
+    pid_t pid;
+    if (posix_spawn(&pid, gSelfPath, NULL, NULL, argv, environ) != 0) return;
+    int status = 0; pid_t done = 0;
+    for (int i = 0; i < 100 && (done = waitpid(pid, &status, WNOHANG)) == 0; i++) usleep(50000);
+    if (done == 0) { kill(pid, SIGKILL); waitpid(pid, &status, 0); return; }
+    int r = WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    if (r == 10) ELog(@"%@: Optimize Performance system settings restored", why);
+}
 // The prewarm quit set's domain (SpringBoard's own record of it, StatusBar.x MSB_PREWARM_DOMAIN) and the debug builds' prewarm diagnostics (dasd,
 // prewarmblock/PrewarmBlock.x) live in cfprefsd: a removal empties them THROUGH it, as mobile, as SpringBoard and dasd use them (1.7.8). The postrm's
 // rm of their files alone left cfprefsd's cached copy, which a reinstall read back as if the files had never gone (1.7.7 fix round); emptied first,
@@ -1730,6 +1768,7 @@ static void Uninstall(void) {
     GiveBackEngineSettings();
     GiveBackStageManager(@"removal");
     GiveBackPointerAnimations(@"removal");   // (after the running SpringBoard's own give-back, posted above: whichever comes first, the other finds nothing to do)
+    GiveBackOptPerf(@"removal");
     ForgetPrewarmPrefs(@"removal");
     TGGiveBack(@"removal");   // (Keep Tailspin Off: our false in com.apple.da taken away, TailspinDaemon.h)
     NSString *status = DpkgStatus();
@@ -2048,6 +2087,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         // (this helper's own child, as mobile: first, so nothing at all -- no preferences read -- runs as root in this process before it drops to mobile)
         if (argc > 1 && strcmp(argv[1], "--ptranim-giveback") == 0) return PointerAnimationsGiveBackAsMobile();
+        if (argc > 1 && strcmp(argv[1], "--optperf-giveback") == 0) return OptPerfGiveBackAsMobile();
         if (argc > 1 && strcmp(argv[1], "--forget-prewarm-prefs") == 0) return ForgetPrewarmPrefsAsMobile(argc > 2 ? argv[2] : NULL);   // (the same: mobile before anything else)
         // Not an iPad (common/DeviceGate.h): nothing but giving back. The daemon stays idle (launchd would restart it if it quit).
         if (argc > 1 && strcmp(argv[1], "--os-major") == 0) { printf("%ld\n", (long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion); return 0; }   // (postinst: the iPadOS 17+ Settings entries)

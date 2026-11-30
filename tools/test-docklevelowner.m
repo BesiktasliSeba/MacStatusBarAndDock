@@ -9,6 +9,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <dlfcn.h>
+#include "../statusbar/KeyboardDock.h" 
 
 static NSMutableArray<NSString *> *gLog;
 static void DMLog(NSString *s) { if (!gLog) gLog = [NSMutableArray array]; [gLog addObject:s]; }
@@ -96,6 +97,18 @@ int main(int argc, char **argv) {
         BOOL stillUnder = fabs(dock.windowLevel + 3.0) < 0.01;
         DMDesktopDockUnder(@"menu", NO, -3.0);
         Check(stillUnder && fabs(dock.windowLevel - 25.0) < 0.01, @"two reasons hold it: under until the last goes, then the panel's saved level");
+
+        // overlapping levels: smKeyboard (5.5) + iconMenu (-3.0) drops to -3.0, then ending iconMenu raises back to 5.5, then ending smKeyboard restores 25.0
+        dock.windowLevel = 25.0;
+        DMDesktopDockUnder(@"smKeyboard", YES, 5.5);
+        BOOL at55 = fabs(dock.windowLevel - 5.5) < 0.01;
+        DMDesktopDockUnder(@"iconMenu", YES, -3.0);
+        BOOL atNeg3 = fabs(dock.windowLevel + 3.0) < 0.01;
+        DMDesktopDockUnder(@"iconMenu", NO, -3.0);
+        BOOL backTo55 = fabs(dock.windowLevel - 5.5) < 0.01;
+        DMDesktopDockUnder(@"smKeyboard", NO, 5.5);
+        Check(at55 && atNeg3 && backTo55 && fabs(dock.windowLevel - 25.0) < 0.01,
+              @"overlapping smKeyboard (5.5) and iconMenu (-3.0): drops to -3.0, returns to 5.5 when iconMenu ends, then 25.0 when smKeyboard ends");
 
         // whose keyboard: the Dock's own window key (the panel's search field) or another window
         memset(gKey, 0, sizeof gKey); gKey[1] = YES;

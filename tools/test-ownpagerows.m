@@ -69,7 +69,7 @@ int main(int argc, char **argv) {
         Shows(base, @"as installed", B, @[@"MacStatusBar", @"Show Seconds", @"Wi-Fi Menu", @"Battery Menu", @"Control Center Style", @"Hide Grabber", @"Report a Problem…", @"Banner Style"], @[@"Control Center"]);
         Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Windows Behind Full-Screen Apps", @"Tint Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
               @[@"Resize Handles", @"Resize Apps to Fit Windows"]);
-        Shows(base, @"as installed", D, @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"], @[]);
+        Shows(base, @"as installed", D, @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"], @[]);
         Shows(base, @"as installed", K, @[@"Mac-Style Dock", @"Magnify Icons", @"Show Finder in Dock", @"Show Trash in Dock"], @[]);
         Expect(Listed(base, @"Battery", @"Sleep Guard") && Listed(base, @"SSH", @"SSH"), @"as installed: Sleep Guard and our main-list rows listed");
         Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 4, [NSString stringWithFormat:@"as installed: only the four rows the pages leave out go (Stage Manager's left-edge swipe among them; %lu of %lu listed)",
@@ -107,7 +107,7 @@ int main(int argc, char **argv) {
         s = base; s.barLine = NO;   // (MacStatusBar off: its switch; Windows & Multitasking's note and Keep Tailspin Off; the Desktop page's note)
         Shows(s, @"MacStatusBar off", B, @[@"MacStatusBar"], @[@"Status Bar Style", @"Show Seconds", @"Finder", @"Report a Problem…", @"Hide Status Bar on Lock Screen"]);
         Shows(s, @"MacStatusBar off", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Size", @"Double-Tap a Title Bar to", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps"]);
-        Shows(s, @"MacStatusBar off", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"Icon Size", @"App Icon Corner Radius"]);
+        Shows(s, @"MacStatusBar off", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius"]);
         Shows(s, @"MacStatusBar off", K, @[@"Mac-Style Dock", @"Magnify Icons"], @[]);
         Expect(Listed(s, W, W) && Listed(s, D, D), @"MacStatusBar off: the pages themselves still listed (each opens, with its note)");
 
@@ -121,7 +121,7 @@ int main(int argc, char **argv) {
         Shows(s, @"Finder off", D, @[@"Show Desktop Icons"], @[]);   // (greyed on the page, not left out)
 
         s = base; s.desktopFailed = YES;   // (17+: the desktop's check failed)
-        Shows(s, @"desktop check failed", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"]);
+        Shows(s, @"desktop check failed", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"]);
         Shows(s, @"desktop check failed", W, @[@"Mac Switcher"], @[]);
         s.focus18Failed = YES;             // (18 without SpringBoard's typed keyboard focus lock: no Mac Switcher, no Wi-Fi Menu either)
         Shows(s, @"18 without the focus lock", W, @[@"Home Minimizes Windows"], @[@"Mac Switcher", @"Go to the App's Desktop"]);

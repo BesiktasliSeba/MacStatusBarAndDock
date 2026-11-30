@@ -121,4 +121,12 @@ static inline double MSBDKeyboardOwnDockLevel(int dockSide, bool nativeFocus, do
 static inline bool MSBDKeyboardSMDockUnder(bool smFree, bool smDockedShown, bool dockOwnsKeyboard, int dockSide) {
     return smFree && smDockedShown && !dockOwnsKeyboard && dockSide != 0;
 }
+// Lowest target window level across all active Dock-under reasons (e.g. smKeyboard 5.5 and iconMenu -3.0): recomputed when reasons are added OR removed
+// so ending iconMenu (-3.0) while smKeyboard (5.5) remains active raises SBFloatingDockWindow back to 5.5 instead of stranding it behind Home (-2.0).
+static inline double MSBDDockUnderLowest(const double *levels, int count) {
+    if (!levels || count <= 0) return 25.0;
+    double want = levels[0];
+    for (int i = 1; i < count; i++) if (levels[i] < want) want = levels[i];
+    return want;
+}
 #endif

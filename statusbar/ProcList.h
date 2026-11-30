@@ -19,6 +19,10 @@ struct MSBDProcTaskInfo {
             pti_syscalls_mach, pti_syscalls_unix, pti_csw, pti_threadnum, pti_numrunning, pti_priority;
 };
 
+#ifndef P_TRACED
+#define P_TRACED 0x00000800
+#endif
+
 @interface DMProcInfo : NSObject
 @property (nonatomic) int pid, ppid, uid;
 @property (nonatomic, copy) NSString *name;          // the executable's last path component (or the short comm name); never nil: "(<pid>)" without one
@@ -26,6 +30,7 @@ struct MSBDProcTaskInfo {
 @property (nonatomic) uint64_t footprint, resident, disk;   // bytes; 0 when not readable
 @property (nonatomic) int threads;                   // -1 when not readable
 @property (nonatomic) BOOL haveStats;                // the figures above were read (else the process shows by name only, "–")
+@property (nonatomic) BOOL isTraced;                 // P_TRACED set in kp_proc.p_flag (debugger attached)
 @property (nonatomic) double cpuPercent;             // filled by the window from two snapshots; -1 until then
 @end
 @implementation DMProcInfo
@@ -55,6 +60,7 @@ static NSArray<DMProcInfo *> *DMProcListSnapshot(void) {
         int pid = procs[i].kp_proc.p_pid; if (pid <= 0) continue;
         DMProcInfo *e = [DMProcInfo new];
         e.pid = pid; e.ppid = procs[i].kp_eproc.e_ppid; e.uid = procs[i].kp_eproc.e_ucred.cr_uid;
+        e.isTraced = (procs[i].kp_proc.p_flag & P_TRACED) != 0;
         e.threads = -1; e.cpuPercent = -1.0;
         char path[1024]; path[0] = 0;
         NSString *name = nil;

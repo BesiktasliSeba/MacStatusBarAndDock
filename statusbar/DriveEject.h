@@ -31,6 +31,7 @@ static NSMutableSet<NSString *> *gDriveEjecting;
 static BOOL DMDriveEjecting(NSString *root) { return root && [gDriveEjecting containsObject:DMFinderNorm(root)]; }
 static void DMDriveEjectingChanged(void) {
     for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]] && ![w isKindOfClass:[DMFinderOpsHost class]]) [(DMFinderWindow *)w dm_reloadSidebar];
+    DMDeskVolEjectStateChanged();
 }
 
 // ---- asking the root helper (a queue of its own: one eject at a time, the answer waited for off the main thread) ----
@@ -88,16 +89,23 @@ static void DMDriveEjectAnswered(NSString *root, NSString *name, NSString *line)
     [gDriveEjecting removeObject:root];
     DMDriveEjectingChanged();
     DMLog([NSString stringWithFormat:@"[eject] %@: \"%@\"", name, line]);
-    if ([line hasPrefix:@"ok"]) { DMFinderDrivesForget(); DMFinderDrivesCheck(@"ejected"); return; }   // (the sidebar and the windows follow at once)
+    if ([line hasPrefix:@"ok"]) { DMDeskVolNoteExpectedEject(root); DMFinderDrivesForget(); DMFinderDrivesCheck(@"ejected"); return; }   // (the sidebar and the windows follow at once)
     NSString *title = nil, *message = nil;
     if (MSBDEjectMessage(line, name, &title, &message)) DMFinderLooseSheet(title, message, @"OK", NO, nil, nil);
 }
+static BOOL gDriveEjectConfirmedMulti = NO;
 // The eject of one drive: root = its volume folder (Finder's spelling), name = what Finder calls it. Main thread.
 static void DMDriveEject(NSString *root, NSString *name) {
     if (!gFinderOn || !DMDriveCanEject() || !root.length || DMGARefuses(@"Eject")) return;
     root = DMFinderNorm(root);
     if (!gDriveEjecting) gDriveEjecting = [NSMutableSet set];
     if ([gDriveEjecting containsObject:root]) return;   // (under way already: a second click does nothing, as on a Mac)
+    if (!gDriveEjectConfirmedMulti && DMDeskVolConfirmMultiPartitionEject(root, name, ^{
+        gDriveEjectConfirmedMulti = YES;
+        DMDriveEject(root, name);
+        gDriveEjectConfirmedMulti = NO;
+    })) return;
+    DMDeskVolNoteExpectedEject(root);
     DM_FEATURE_MARK("finder-drive-eject");
 #if DEBUG
     if (DMTestFlag("/tmp/msb-feject-ok")) { DMLog([NSString stringWithFormat:@"[eject] (test) %@ would be ejected now -- the helper not asked", name]); return; }

@@ -26,9 +26,9 @@ __attribute__((noinline)) static BOOL DMTextViewEditKey(UITextView *text, UIKey 
             if (cmd && text.undoManager.canUndo) { [text.undoManager undo]; return YES; }
             if (cmdShift && text.undoManager.canRedo) { [text.undoManager redo]; return YES; }
             return cmd || cmdShift;
-        case UIKeyboardHIDUsageKeyboardC: if (cmd) { [text copy:nil]; return YES; } break;
+        case UIKeyboardHIDUsageKeyboardC: if (cmd) { [text copy:nil]; DMNoteOwnPasteboardCopy(); return YES; } break;
         case UIKeyboardHIDUsageKeyboardV: if (cmd && editable) { [text paste:nil]; return YES; } break;
-        case UIKeyboardHIDUsageKeyboardX: if (cmd && editable) { [text cut:nil]; return YES; } break;
+        case UIKeyboardHIDUsageKeyboardX: if (cmd && editable) { [text cut:nil]; DMNoteOwnPasteboardCopy(); return YES; } break;
         case UIKeyboardHIDUsageKeyboardA: if (cmd) { [text selectAll:nil]; return YES; } break;
         default: break;
     }
@@ -114,9 +114,14 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
 - (void)show {
     [super show];
     if (_editable && !_gone && !_text.isFirstResponder) {   // (typing goes here at once, with the hardware or the on-screen keyboard)
-        if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow];
+        UIWindow *host = self.window ?: gNativeLayer;
+        if (host && !host.isKeyWindow) [host makeKeyWindow];
         [_text becomeFirstResponder];
     }
+}
+- (void)textViewDidBeginEditing:(UITextView *)tv {
+    UIWindow *host = self.window ?: gNativeLayer;
+    if (host && !host.isKeyWindow) [host makeKeyWindow];
 }
 - (void)textViewDidChange:(UITextView *)tv {
     if (!_edited) { _edited = YES; [self dm_updateTitle]; }

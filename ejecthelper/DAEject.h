@@ -157,3 +157,55 @@ static inline void MSBDDADescribe(const char *bsdName, char *out, size_t len) {
     if (disk) CFRelease(disk);
     if (s) CFRelease(s);
 }
+// Structured DiskArbitration flags for DriveEjectPolicy.h when iPadOS 16 SKDisk lacks isExternal / isRemovable ivars.
+static inline void MSBDDAQueryInfo(const char *bsdName,
+                                   int *outPresent,
+                                   int *outHasInternal,
+                                   int *outIsInternal,
+                                   int *outIsRemovable,
+                                   int *outIsEjectable,
+                                   char *outProto,
+                                   size_t protoCap) {
+    if (outPresent) *outPresent = 0;
+    if (outHasInternal) *outHasInternal = 0;
+    if (outIsInternal) *outIsInternal = 0;
+    if (outIsRemovable) *outIsRemovable = 0;
+    if (outIsEjectable) *outIsEjectable = 0;
+    if (outProto && protoCap) outProto[0] = '\0';
+    MSBDDAFuncs f;
+    if (!bsdName || !bsdName[0] || !MSBDDALoad(&f)) return;
+    MSBDDASession s = f.sessionCreate(kCFAllocatorDefault);
+    MSBDDADisk disk = s ? f.fromBSDName(kCFAllocatorDefault, s, bsdName) : NULL;
+    MSBDDADisk whole = disk ? f.wholeDisk(disk) : NULL;
+    CFDictionaryRef d = disk ? f.describe(disk) : NULL;
+    CFDictionaryRef wd = whole ? f.describe(whole) : NULL;
+    void *h = dlopen("/System/Library/PrivateFrameworks/DiskArbitration.framework/DiskArbitration", RTLD_NOW) ?: dlopen("/System/Library/Frameworks/DiskArbitration.framework/DiskArbitration", RTLD_NOW);
+    if ((d || wd) && h) {
+        if (outPresent) *outPresent = 1;
+        CFTypeRef iv = wd ? CFDictionaryGetValue(wd, *f.internalKey) : NULL;
+        if (!iv && d) iv = CFDictionaryGetValue(d, *f.internalKey);
+        if (iv && CFGetTypeID(iv) == CFBooleanGetTypeID()) {
+            if (outHasInternal) *outHasInternal = 1;
+            if (outIsInternal) *outIsInternal = CFBooleanGetValue((CFBooleanRef)iv) ? 1 : 0;
+        }
+        const CFStringRef *kRem = (const CFStringRef *)dlsym(h, "kDADiskDescriptionMediaRemovableKey");
+        const CFStringRef *kEj = (const CFStringRef *)dlsym(h, "kDADiskDescriptionMediaEjectableKey");
+        const CFStringRef *kPr = (const CFStringRef *)dlsym(h, "kDADiskDescriptionDeviceProtocolKey");
+        CFTypeRef rv = (kRem && d) ? CFDictionaryGetValue(d, *kRem) : NULL;
+        if (!rv && kRem && wd) rv = CFDictionaryGetValue(wd, *kRem);
+        if (rv && CFGetTypeID(rv) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)rv) && outIsRemovable) *outIsRemovable = 1;
+        CFTypeRef ev = (kEj && d) ? CFDictionaryGetValue(d, *kEj) : NULL;
+        if (!ev && kEj && wd) ev = CFDictionaryGetValue(wd, *kEj);
+        if (ev && CFGetTypeID(ev) == CFBooleanGetTypeID() && CFBooleanGetValue((CFBooleanRef)ev) && outIsEjectable) *outIsEjectable = 1;
+        CFTypeRef pv = (kPr && wd) ? CFDictionaryGetValue(wd, *kPr) : NULL;
+        if (!pv && kPr && d) pv = CFDictionaryGetValue(d, *kPr);
+        if (pv && CFGetTypeID(pv) == CFStringGetTypeID() && outProto && protoCap) {
+            CFStringGetCString((CFStringRef)pv, outProto, (CFIndex)protoCap, kCFStringEncodingUTF8);
+        }
+    }
+    if (d) CFRelease(d);
+    if (wd) CFRelease(wd);
+    if (whole) CFRelease(whole);
+    if (disk) CFRelease(disk);
+    if (s) CFRelease(s);
+}

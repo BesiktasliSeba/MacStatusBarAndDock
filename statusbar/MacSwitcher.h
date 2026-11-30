@@ -416,8 +416,14 @@ static void DMMSWArrange(NSArray<DMMSWTile *> *tiles, CGRect area, CGFloat title
         y += tallest + titleH + gap;
     }
 }
+static BOOL DMMSWRectFinite(CGRect r) {
+    return !CGRectIsNull(r) && !CGRectIsInfinite(r) &&
+           isfinite(r.origin.x) && isfinite(r.origin.y) &&
+           isfinite(r.size.width) && isfinite(r.size.height);
+}
 // inner (the root's size, the portal at the window's real place) shown on rect: scaled about its centre and moved.
 static void DMMSWPlace(UIView *inner, CGRect from, CGRect to) {
+    if (!inner || !DMMSWRectFinite(from) || !DMMSWRectFinite(to)) return;
     CGFloat s = from.size.width > 0 ? to.size.width / from.size.width : 1.0;
     CGPoint fc = CGPointMake(CGRectGetMidX(from), CGRectGetMidY(from)), tc = CGPointMake(CGRectGetMidX(to), CGRectGetMidY(to));
     CGPoint bc = CGPointMake(CGRectGetMidX(inner.bounds), CGRectGetMidY(inner.bounds));
@@ -1511,6 +1517,29 @@ static void DMMSWForgetApp(NSString *b) {
     }
     DMLog([NSString stringWithFormat:@"[macswitcher] %@ force quit: its desktop record is forgotten", b]);
     DMMSWSave();
+}
+static void DMMSWLayOutTiles(void);
+static void DMMSWPurgeOpenTiles(NSString *b) {
+    if (!b.length) return;
+    BOOL fitChanged = NO;
+    for (NSString *dk in [gMSWFit allKeys]) {
+        NSDictionary *nf = DMMSWFitWithout(gMSWFit[dk], b);
+        if (nf) { gMSWFit[dk] = nf; fitChanged = YES; }
+    }
+    if (fitChanged) DMMSWSave();
+    if (!gMSWOpen || !gMSWRoot || !gMSWTiles.count) return;
+    NSMutableArray<DMMSWTile *> *drop = [NSMutableArray array];
+    for (DMMSWTile *t in [gMSWTiles copy]) {
+        if (t.kind != DMMSWKindNative && [DMSMKeyBundle(t.bundle) isEqualToString:b]) {
+            [drop addObject:t];
+            [gMSWTiles removeObjectIdenticalTo:t];
+        }
+    }
+    if (!drop.count) return;
+    if (!gMSWQuitHere) gMSWQuitHere = [NSMutableSet set];
+    [gMSWQuitHere addObject:b];
+    for (DMMSWTile *t in drop) { [t.label removeFromSuperview]; [t removeFromSuperview]; }
+    DMMSWLayOutTiles();
 }
 // (MilkyWay4 keeps the window of an app iPadOS closed -- grey, its app gone -- where Aerial and Zetsu take theirs away: an away window whose app is
 //  not running is taken for closed, goes with MilkyWay's own close, and its app opens again at its place, as on the other engines -- it came back as

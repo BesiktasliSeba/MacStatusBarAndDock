@@ -25,13 +25,15 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     [ "$1" = "purge" ] && rm -rf "/var/mobile/Library/Application Support/MacStatusBarAndDock"
     # Mac Lock Screen (1.8.9, F49): its blurred pictures and their keys, the picture copy (the user's photo), its state file for Settings
     rm -f "$P/MacStatusBarAndDock-LockBackdrop-L.png" "$P/MacStatusBarAndDock-LockBackdrop-P.png" "$P/MacStatusBarAndDock-LockBackdrop-L.key" "$P/MacStatusBarAndDock-LockBackdrop-P.key"
-    rm -f "$P/MacStatusBarAndDock-LockPicture.png" "$P/MacStatusBarAndDock-LockParts.plist"
+    rm -f "$P/MacStatusBarAndDock-LockPicture.png" "$P/MacStatusBarAndDock-LockParts.plist" "$P/MacStatusBarAndDock-LockPosterCap.plist"
     rm -f "$P"/MacStatusBarAndDock-Diag-*.txt   # (the diagnostic records, common/Diag.h MSBD_DIAG_NAMES: every one, also those added later)
     rm -f /var/mobile/Library/ControlCenter/MacStatusBarAndDock-ControlsIconState.plist /var/mobile/Library/ControlCenter/MacStatusBarAndDock-ControlsDesiredIconState.plist   # (18: the Mac panel's own layout of tiles, common/CC18MacLayout.h; iPadOS's own was never touched)
     rm -f "$P/MacStatusBarAndDock-CCTile.plist" "$P/MacStatusBarAndDock-CCTile-SSH.plist"   # (18: where RAM & CPU's and SSH's tiles were in Control Center, common/CCTileKeep.h -- a reinstall starts afresh; the prerm's helper took both controls out of the 15-17 lists)
     rm -f /var/jb/Library/PreferenceLoader/Preferences/MacStatusBarAndDock-MacStatusBarPrefs.plist /var/jb/Library/PreferenceLoader/Preferences/MacStatusBarAndDock-DockMagnificationPrefs.plist   # (the iPadOS 17+ entries, postinst)
     # the list of names our Spotlight sections read (statusbar/SpotlightBridge.h; normally gone a few seconds after Spotlight read it) and its folder
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/Spotlight.plist
+    rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemorySnapshot.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemoryAction.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/JetsamHistory.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/OpenCrashReportPath.txt
+    rm -f "$P/com.besiktasliseba.macstatusbar.optperf.plist" "$P/MacStatusBarAndDock-CrashReporterState.plist" "$P/com.besiktasliseba.macstatusbar.windowpin.plist"
     rmdir /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar 2>/dev/null
     # the prewarm quit set (and the debug-only diagnostic domain), its file for dasd (common/PrewarmQuitSet.h), the prewarm block's crash-loop markers
     # (postinst), and the prewarm scheduler restarted so our code leaves it (see postinst). The two domains are cfprefsd's: the prerm's helper has

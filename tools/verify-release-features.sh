@@ -21,10 +21,16 @@ MARKS=$(grep -rhoE --include='*.x' --include='*.m' --include='*.h' --include='*.
 [ -n "$MARKS" ] || { echo "  NO-GO: no DM_FEATURE_MARK in the source tree $TREE"; echo "FEATURES: NO-GO"; exit 1; }
 # every string "msbd-feature:..." in the package's Mach-O files
 FOUND=$(find "$ROOT" -type f | while IFS= read -r f; do file "$f" | grep -q Mach-O && strings -a "$f" | grep -oE 'msbd-feature:[a-z0-9-]+'; done | sed 's/^msbd-feature://' | sort -u)
+# features held out of this release on purpose (tools/held-features.txt): each must be ABSENT from the binaries, and is not counted as missing
+HELD=$( [ -f "$TREE/tools/held-features.txt" ] && grep -v -E '^[[:space:]]*(#|$)' "$TREE/tools/held-features.txt" | awk '{print $1}' | sort -u )
 bad=0; n=0
 for m in $MARKS; do
     n=$((n+1))
-    if printf '%s\n' "$FOUND" | grep -qx -- "$m"; then echo "  ok: $m"; else echo "  NO-GO: '$m' is in the source but NOT in the built binaries (compiled out -- under #if DEBUG, or dead code?)"; bad=$((bad+1)); fi
+    if printf '%s\n' "$HELD" | grep -qx -- "$m"; then
+        if printf '%s\n' "$FOUND" | grep -qx -- "$m"; then echo "  NO-GO: '$m' is held (tools/held-features.txt) but IS in the built binaries"; bad=$((bad+1))
+        else echo "  held: $m (out of this release on purpose: tools/held-features.txt)"; fi
+    elif printf '%s\n' "$FOUND" | grep -qx -- "$m"; then echo "  ok: $m"; else echo "  NO-GO: '$m' is in the source but NOT in the built binaries (compiled out -- under #if DEBUG, or dead code?)"; bad=$((bad+1)); fi
 done
+for h in $HELD; do printf '%s\n' "$MARKS" | grep -qx -- "$h" || { echo "  NO-GO: held marker '$h' is not in the source any more (take its line out of tools/held-features.txt)"; bad=$((bad+1)); }; done
 for f in $FOUND; do printf '%s\n' "$MARKS" | grep -qx -- "$f" || echo "  note: '$f' is in the binaries but no longer in the source (a stale build?)"; done
 if [ $bad = 0 ]; then echo "FEATURES: GO ($n markers)"; exit 0; else echo "FEATURES: NO-GO ($bad of $n missing)"; exit 1; fi

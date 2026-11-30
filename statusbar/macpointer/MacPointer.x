@@ -28,6 +28,7 @@
 #include "../../common/PointerFade.h"   // (1.8.8, D48: the pointer's fade said to SpringBoard -- the traffic lights' hold ends at it)
 #include "MPAside.h"   // (1.8.8.2, GitHub #17: does another library draw the pointer; what the Mac pointer is doing, said: common/MacPointerStatus.h)
 #include "../../common/MacResizeCursor.h"   // (1.8.9, F51: the resize fact, the look, the latch and the glyphs)
+#include "../../common/PointerShake.h"      // (1.8.9.2: Shake Pointer to Locate -- Darwin word, 1.0 s lease)
 @interface PSPointerShape : NSObject
 - (long long)shapeType; - (CGRect)bounds; - (double)cornerRadius; - (CGPathRef)path;
 @end
@@ -125,6 +126,8 @@ static void MPTreeLayer(CALayer *l, int depth, NSMutableString *m) {
         l.backgroundColor ? [UIColor colorWithCGColor:l.backgroundColor] : nil, l.cornerRadius, l.masksToBounds, l.contents != nil, [[l animationKeys] componentsJoinedByString:@","], src];
     if ([l isKindOfClass:[CAShapeLayer class]] && ((CAShapeLayer *)l).path) { CAShapeLayer *sl = (CAShapeLayer *)l; CATransform3D t = l.transform;
         [m appendFormat:@"%*s  path box %@ line %.2f fill %@ stroke %@ transform a%.2f b%.2f c%.2f d%.2f shadow %.2f r%.1f\n", depth * 2, "", NSStringFromCGRect(CGPathGetBoundingBox(sl.path)), sl.lineWidth, sl.fillColor ? [UIColor colorWithCGColor:sl.fillColor] : nil, sl.strokeColor ? [UIColor colorWithCGColor:sl.strokeColor] : nil, t.m11, t.m12, t.m21, t.m22, l.shadowOpacity, l.shadowRadius]; }
+    else if (!CATransform3DIsIdentity(l.transform)) { CATransform3D t = l.transform;
+        [m appendFormat:@"%*s  transform a%.2f b%.2f c%.2f d%.2f\n", depth * 2, "", t.m11, t.m12, t.m21, t.m22]; }
     for (NSString *k in [l animationKeys]) {   // (match-move animations: what they follow and how)
         CAAnimation *an = [l animationForKey:k];
         NSMutableString *d = [NSMutableString stringWithFormat:@"%*s  anim %@ %@", depth * 2, "", k, NSStringFromClass([an class])];
@@ -551,10 +554,12 @@ static BOOL MPAtRest(void) {
     PUIDPointerShapeView *view = gMPShapeView;
     return !view || !view.window || gMPAutoHidden || MPHiddenBySystem(view) || MPState(gMPHideToken) == 1;
 }
+static BOOL MPShakeActiveAny(CFTimeInterval now);
 // One look. -1: it looked; 0: not a plain pointer now (its next update asks again); > 0: its shape is settling, ask again in that many seconds.
 static double MPAsideLook(void) {
     PUIDPointerShapeView *view = gMPShapeView;
     if (!view || !view.window) return 0.0;
+    if (MPShakeActiveAny(CACurrentMediaTime())) return 0.25;
     PSPointerShape *shape = MPIvar(view, "_pointerShape");
     if (!shape) { @try { shape = [(id)view valueForKey:@"pointerShape"]; } @catch (id e) {} }
     BOOL plain = !(shape && shape.shapeType != 1) && !gMPHovering && !MPAtRest();
@@ -740,6 +745,44 @@ static void MPResizeRead(void) {
     if (!on) MPResizeForget();
 }
 static BOOL MPResizeOn(void) { return gMPResizeOnNow; }
+// ---- Shake Pointer to Locate (1.8.9.2, common/PointerShake.h) ----
+static uint64_t gMPShakeWord = 0;
+static CFTimeInterval gMPShakeAt = 0;
+static BOOL gMPShakePressed = NO;
+static const void *kMPShakePrevKey = &kMPShakePrevKey, *kMPNativeScaledKey = &kMPNativeScaledKey;
+static BOOL MPShakeActiveAny(CFTimeInterval now) {
+    return !gMPStandDown && gMPAside != MSBD_MP_V_ASIDE && !gMPAutoHidden && !gMPShakePressed && MSBDPtrShakeLeaseFresh(gMPShakeWord, gMPShakeAt, now);
+}
+static BOOL MPShakeForView(PUIDPointerShapeView *view, CFTimeInterval now) {
+    if (!view || !MPShakeActiveAny(now)) return NO;
+    return (MSBDPtrShakeDisplay(gMPShakeWord) == 1u) == !MPOnOwnDisplay(view);
+}
+static void MPUpdateNativeShake(PUIDPointerShapeView *view, BOOL wantNativeScale) {
+    if (!view) return;
+    if (wantNativeScale && (MPHiddenBySystem(view) || MPState(gMPHideToken) == 1)) wantNativeScale = NO;
+    NSHashTable<UIView *> *prev = objc_getAssociatedObject(view, kMPNativeScaledKey);
+    BOOL was = (prev != nil);
+    NSArray<UIView *> *natives = MPNativeViews(view);
+    if (!wantNativeScale && !was) return;
+    if (wantNativeScale && was) {
+        BOOL allScaled = YES;
+        for (UIView *nv in natives) {
+            if (![prev containsObject:nv]) { allScaled = NO; break; }
+        }
+        if (allScaled) return;
+    }
+    NSHashTable<UIView *> *tracked = prev ?: [NSHashTable weakObjectsHashTable];
+    for (UIView *nv in natives) [tracked addObject:nv];
+    objc_setAssociatedObject(view, kMPNativeScaledKey, wantNativeScale ? tracked : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    NSArray<UIView *> *toUpdate = tracked.allObjects;
+    CGAffineTransform target = wantNativeScale ? CGAffineTransformMakeScale(3.5, 3.5) : CGAffineTransformIdentity;
+    NSTimeInterval dur = wantNativeScale ? 0.10 : (gMPShakePressed ? 0.10 : 0.22);
+    [UIView animateWithDuration:dur delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut animations:^{
+        for (UIView *nv in toUpdate) {
+            if ([nv isKindOfClass:[UIView class]]) nv.transform = target;
+        }
+    } completion:nil];
+}
 // What the pointer shows. The system's pointer shape (PSPointerShape) as seen on 15-17:
 //  - type 1, the round pointer (also while it hovers an icon or our status bar, where the system only lifts or highlights the content): the arrow;
 //  - type 3, a rounded rectangle: a button's or a control's highlight (17.5.1: the Clock tab bar's World Clock, 41 x 182 pt, radius 8; our traffic
@@ -814,6 +857,22 @@ static void MPUpdate(PUIDPointerShapeView *view) {
     NSArray<UIView *> *natives = MPNativeViews(view);
     NSMutableArray *hid = objc_getAssociatedObject(view, kMPHidNativeKey);
     CGAffineTransform t = a ? MPCursorTransform(view) : CGAffineTransformIdentity;
+    BOOL shakeHere = MPShakeForView(view, now);
+    BOOL wasShakeHere = [objc_getAssociatedObject(view, kMPShakePrevKey) boolValue];
+    if (want && a && shakeHere) t = CGAffineTransformScale(t, 4.0, 4.0);
+    if ((want && shakeHere) != wasShakeHere) {
+        objc_setAssociatedObject(view, kMPShakePrevKey, (want && shakeHere) ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (a && want) {
+            CABasicAnimation *sa = [CABasicAnimation animationWithKeyPath:@"transform"];
+            CATransform3D fromT = a.presentationLayer ? a.presentationLayer.transform : a.transform;
+            sa.fromValue = [NSValue valueWithCATransform3D:fromT];
+            sa.toValue = [NSValue valueWithCATransform3D:CATransform3DMakeAffineTransform(t)];
+            sa.duration = shakeHere ? 0.10 : (gMPShakePressed ? 0.10 : 0.22);
+            sa.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [a addAnimation:sa forKey:@"mpshake"];
+        }
+    }
+    MPUpdateNativeShake(view, !want && shakeHere);
     float fadeTarget = gMPAutoHidden ? 0.0f : 1.0f;
     // nothing to change (the usual case: this runs with the pointer's own updates): no transaction at all
     BOOL nativesShown = NO; for (UIView *v in natives) if (!v.layer.hidden) { nativesShown = YES; break; }
@@ -968,6 +1027,13 @@ static void MPApplyVisibility(void) {
         }
     }
 #endif
+    if (MSBDPtrShakeActive(gMPShakeWord) || gMPShakePressed) {
+        BOOL pressedNow = MPStatePressed(state);
+        if (pressedNow != gMPShakePressed) {
+            gMPShakePressed = pressedNow;
+            if (pressedNow && MSBDPtrShakeActive(gMPShakeWord)) { gMPShakeWord = 0; MPUpdateAll(); }
+        }
+    }
     // (1.8.9, F51: iPadOS's arrows and the button, recorded before iPadOS's own update -- MPUpdate runs inside it; the latch from what shows now.
     //  Mac Resize Pointers off: nothing recorded, no latch -- 1.8.8.4's update)
     MPStateInfo *si = MPResizeOn() ? MPRecordState((UIViewController *)self, state) : nil;
@@ -1137,6 +1203,23 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
 #endif
             MPUpdateAll();
         }) == NOTIFY_STATUS_OK) notify_get_state(resizeToken, &gMPResizeWord);
+    int shakeToken = NOTIFY_TOKEN_INVALID;
+    if (notify_register_dispatch(MSBD_SHAKE_NOTE, &shakeToken, dispatch_get_main_queue(), ^(int t) {
+            uint64_t w = 0; notify_get_state(t, &w);
+            if (w == gMPShakeWord) return;
+            gMPShakeWord = w;
+            if (MSBDPtrShakeActive(w)) {
+                gMPShakeAt = CACurrentMediaTime();
+                gMPShakePressed = NO;
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((MSBD_SHAKE_LEASE_S + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (gMPShakeWord == w) MPUpdateAll();
+                });
+            }
+            MPUpdateAll();
+        }) == NOTIFY_STATUS_OK) {
+        notify_get_state(shakeToken, &gMPShakeWord);
+        if (MSBDPtrShakeActive(gMPShakeWord)) gMPShakeAt = CACurrentMediaTime();
+    }
     // (whether we stand down is checked once every tweak is loaded -- a moment after start, on the main queue -- and published for SpringBoard)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MPPublishPresence(); });
 #if DEBUG   // (release plan 3b: this unauthenticated command channel into pointeruid must not exist in a release build)

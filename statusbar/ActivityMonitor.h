@@ -19,6 +19,7 @@ typedef NS_ENUM(NSInteger, DMAMTab) { DMAMTabCPU = 0, DMAMTabMemory, DMAMTabEner
 typedef NS_ENUM(NSInteger, DMAMFilter) { DMAMFilterAll = 0, DMAMFilterMine, DMAMFilterSystem };
 
 @interface DMActivityMonitorWindow : DMNativeWindow <UITableViewDataSource, UITableViewDelegate, UISearchBarDelegate>
+- (void)dm_focusSearch;
 @end
 #if DEBUG
 @interface DMActivityMonitorWindow ()
@@ -445,9 +446,20 @@ static dispatch_queue_t DMAMSampleQueue(void) {
 }
 
 // ---- search ----
+- (void)dm_focusSearch {
+    UIWindow *host = self.window ?: gNativeLayer;
+    if (host && !host.isKeyWindow) [host makeKeyWindow];
+    [_search becomeFirstResponder];
+}
+- (BOOL)dm_handleKey:(UIKey *)key {
+    UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
+    if (m == UIKeyModifierCommand && (long)key.keyCode == UIKeyboardHIDUsageKeyboardF) { [self dm_focusSearch]; return YES; }
+    if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder) { [_search resignFirstResponder]; return YES; }
+    return DMNativeWindowKeys(self, key);
+}
 - (void)searchBar:(UISearchBar *)sb textDidChange:(NSString *)t { _query = t ?: @""; [self dm_rebuildRows]; [self dm_updateSummary]; }
 - (void)searchBarSearchButtonClicked:(UISearchBar *)sb { [sb resignFirstResponder]; }
-- (void)searchBarTextDidBeginEditing:(UISearchBar *)sb { [gNativeLayer makeKeyWindow]; }
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)sb { UIWindow *host = self.window ?: gNativeLayer; if (host) [host makeKeyWindow]; }
 
 // ---- visible-only sampling ----
 - (BOOL)dm_onScreen {

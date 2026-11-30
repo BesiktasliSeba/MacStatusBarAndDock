@@ -57,12 +57,19 @@ static void DMDockTrashRecount(NSString *why) {
 // The folders are watched (a vnode source each: an item put in or taken out writes the folder), whoever changes them -- Finder, Filza, a shell.
 // A Trash not made yet: the folder it will be made in is watched instead (Finder's: /var/mobile; a drive's: its .Trashes, else the volume).
 static NSMutableDictionary<NSString *, dispatch_source_t> *gDockTrashWatch;
+static NSUInteger gDockTrashWatchGen = 0;
 static void DMDockTrashWatchFolders(void) {
     if (!gDockTrashWatch) gDockTrashWatch = [NSMutableDictionary dictionary];
-    NSMutableSet *want = [NSMutableSet set];
-    if (gDockTrashOn) {
-        NSMutableArray *trashes = [NSMutableArray arrayWithObject:kFinderTrash];
-        [trashes addObjectsFromArray:DMFinderDriveTrashes()];
+    NSUInteger gen = ++gDockTrashWatchGen;
+    if (!gDockTrashOn) {
+        for (NSString *d in gDockTrashWatch.allKeys) { dispatch_source_cancel(gDockTrashWatch[d]); [gDockTrashWatch removeObjectForKey:d]; }
+        return;
+    }
+    NSMutableArray<NSString *> *trashes = [NSMutableArray arrayWithObject:kFinderTrash];
+    [trashes addObjectsFromArray:DMFinderDriveTrashes()];
+    NSSet<NSString *> *already = [NSSet setWithArray:gDockTrashWatch.allKeys];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSMutableSet<NSString *> *want = [NSMutableSet set];
         for (NSString *t in trashes) {
             NSString *w = t;
             for (int up = 0; up < 3 && w.length > 1; up++) {   // (the Trash, or the nearest folder above it that is there)
@@ -72,29 +79,40 @@ static void DMDockTrashWatchFolders(void) {
             }
             if (w.length > 1) [want addObject:w];
         }
-    }
-    for (NSString *d in gDockTrashWatch.allKeys) if (![want containsObject:d]) { dispatch_source_cancel(gDockTrashWatch[d]); [gDockTrashWatch removeObjectForKey:d]; }
-    for (NSString *d in want) {
-        if (gDockTrashWatch[d]) continue;
-        int fd = open(d.fileSystemRepresentation, O_EVTONLY);   // (an event-only descriptor: it never keeps a drive from being ejected)
-        if (fd < 0) continue;
-        dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE, dispatch_get_main_queue());
-        if (!src) { close(fd); continue; }
-        NSString *dir = d;
-        dispatch_source_set_event_handler(src, ^{
-            unsigned long flags = dispatch_source_get_data(src);
-            if (flags & (DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE)) {   // (the folder itself went: watched again, or its parent)
-                dispatch_source_cancel(src); [gDockTrashWatch removeObjectForKey:dir];
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMDockTrashWatchFolders(); });
-            } else if (![dir isEqualToString:kFinderTrash] && ![DMFinderDriveTrashes() containsObject:dir]) {
-                DMDockTrashWatchFolders();   // (a folder above a Trash changed: the Trash may have just been made)
+        NSMutableDictionary<NSString *, NSNumber *> *opened = [NSMutableDictionary dictionary];
+        for (NSString *d in want) {
+            if ([already containsObject:d]) continue;
+            int fd = open(d.fileSystemRepresentation, O_EVTONLY);   // (an event-only descriptor: it never keeps a drive from being ejected)
+            if (fd >= 0) opened[d] = @(fd);
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!gDockTrashOn || gen != gDockTrashWatchGen) {
+                for (NSNumber *n in opened.allValues) close(n.intValue);
+                return;
             }
-            DMDockTrashRecount(@"a Trash folder changed");
+            for (NSString *d in gDockTrashWatch.allKeys) if (![want containsObject:d]) { dispatch_source_cancel(gDockTrashWatch[d]); [gDockTrashWatch removeObjectForKey:d]; }
+            for (NSString *d in opened) {
+                int fd = opened[d].intValue;
+                if (gDockTrashWatch[d]) { close(fd); continue; }
+                dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE, dispatch_get_main_queue());
+                if (!src) { close(fd); continue; }
+                NSString *dir = d;
+                dispatch_source_set_event_handler(src, ^{
+                    unsigned long flags = dispatch_source_get_data(src);
+                    if (flags & (DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE)) {   // (the folder itself went: watched again, or its parent)
+                        dispatch_source_cancel(src); [gDockTrashWatch removeObjectForKey:dir];
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMDockTrashWatchFolders(); });
+                    } else if (![dir isEqualToString:kFinderTrash] && ![DMFinderDriveTrashes() containsObject:dir]) {
+                        DMDockTrashWatchFolders();   // (a folder above a Trash changed: the Trash may have just been made)
+                    }
+                    DMDockTrashRecount(@"a Trash folder changed");
+                });
+                dispatch_source_set_cancel_handler(src, ^{ close(fd); });
+                dispatch_resume(src);
+                gDockTrashWatch[d] = src;
+            }
         });
-        dispatch_source_set_cancel_handler(src, ^{ close(fd); });
-        dispatch_resume(src);
-        gDockTrashWatch[d] = src;
-    }
+    });
 }
 // (Finder.h DMFinderDrivesCheck: a drive came or went -- its Trash is watched and counted, or no longer)
 static void DMDockTrashDrivesChanged(void) {

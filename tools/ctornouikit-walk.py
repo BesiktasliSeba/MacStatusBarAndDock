@@ -45,6 +45,10 @@ START = [
      'UIApplication\'s shared instance is nil until SpringBoard\'s main: the Dock\'s hooks answer its first layout (review 1.8.4 Pass 4 H1)'),
     ('cut', 'DMStartRunningIndicatorPoll', 'if (passNow && !blank) RIResyncDock();', 'RIResyncDock',
      'the constructor\'s pass is apply(NO): no resync then; the timer and the notify handlers resync later'),
+    ('ret', 'MLWallpaperController', 'if (![UIApplication sharedApplication]) return nil;', None,
+     'SBWallpaperController +sharedInstance calls +[UIScreen mainScreen] and aborts SpringBoard on 17/18 before UIApplication exists'),
+    ('ret', 'MLProbePosterCap17IfNeeded', 'if (![UIApplication sharedApplication]) {', None,
+     'poster capability probe defers until UIApplicationDidFinishLaunchingNotification when UIApplication is nil'),
 ]
 # the start-time facts the guards above rest on, each a line that must be in that function
 FACTS = [
@@ -55,11 +59,12 @@ FACTS = [
     ('DMFinderApplyPref', 'if (on == gFinderOn) return;'),
     ('DMALApplyPref', 'if (on == gDMALOn) return;'),
     ('DMStartRunningIndicatorPoll', '    apply(NO);'),
+    ('MLWallpaperController', 'if (![UIApplication sharedApplication]) return nil;'),
 ]
 
 # ---- what may not be reached ----
-BAD = re.compile(r'\[\s*UIScreen\s+\w+|\bUIScreen\s*\.\s*\w+|\bDMDispScreens\s*\(|\[\s*\[?\s*UIWindow\s+\w+|initWithWindowScene\s*:|\bMSBDMakeAlertWindow\s*\(')
-BAD_STR = re.compile(r'(NSSelectorFromString\s*\(\s*|sel_registerName\s*\(\s*|DMCall\s*\([^,;]*,\s*)@?"(mainScreen|screens|initWithRole:debugName:|allWindowsIncludingInternalWindows:onlyVisibleWindows:)"')
+BAD = re.compile(r'\[\s*UIScreen\s+\w+|\bUIScreen\s*\.\s*\w+|\bDMDispScreens\s*\(|\[\s*\[?\s*UIWindow\s+\w+|initWithWindowScene\s*:|\bMSBDMakeAlertWindow\s*\(|\[\s*SBWallpaper(?:Controller|PreviewSnapshotCache)\s+\w+')
+BAD_STR = re.compile(r'(NSSelectorFromString\s*\(\s*|sel_registerName\s*\(\s*|DMCall\s*\([^,;]*,\s*)@?"(mainScreen|screens|initWithRole:debugName:|allWindowsIncludingInternalWindows:onlyVisibleWindows:)"|objc_getClass\s*\(\s*"SBWallpaper(?:Controller|PreviewSnapshotCache)"\s*\)')
 # a block handed to one of these runs later, not in the constructor
 ASYNC = re.compile(r'(dispatch_async|dispatch_after|dispatch_barrier_async|dispatch_group_notify|notify_register_dispatch|addObserverForName:[^;]*usingBlock:|'
                    r'Timer\w*:[^;]*block:|dispatch_source_set_\w+_handler|completion(Handler)?:|CompletionHandler:|DMMSWAsync\w*|DMMSWAfter|'

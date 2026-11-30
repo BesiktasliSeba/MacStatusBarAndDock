@@ -920,12 +920,56 @@ static MSBDBattWhyIn WhyIn(NSDictionary *b, int onAdapter) {
     return in;
 }
 
+static NSDictionary *gPrefetchedBatteryProps;
+static MSBDChargePowerSnap gLastPowerSnap;
+static double gLastEvalAt, socOutSince;
+static MSBDChargePowerSnap PowerSnapFrom(NSDictionary *b) {
+    if (!b) return (MSBDChargePowerSnap){0};
+    NSDictionary *cd = Dict(b[@"ChargerData"]);
+    id ncr = cd[@"NotChargingReason"], inhibit = cd[@"ChargerInhibitReason"];
+    int isCharging = Int(b, @"IsCharging") == 1, amp = Int(b, @"Amperage");
+    BOOL ampRead = [b[@"Amperage"] respondsToSelector:@selector(intValue)];
+    BOOL tempKnown = [b[@"Temperature"] isKindOfClass:[NSNumber class]];
+    MSBDChargePowerSnap s = {
+        .valid = 1, .soc = BatterySoc(b), .raw = Int(b, @"AppleRawExternalConnected") == 1,
+        .ext = Int(b, @"ExternalConnected") == 1, .isCharging = isCharging, .full = Int(b, @"FullyCharged") == 1,
+        .chargeIn = (ampRead && amp > 100) || isCharging ? 1 : ampRead ? 0 : -1,
+        .draining = ampRead ? (amp <= MSBD_WHY_DRAIN_MA ? 1 : 0) : -1, .cutShown = CutShown(b) != 0,
+        .ncrKnown = [ncr isKindOfClass:[NSNumber class]], .ncr = [ncr isKindOfClass:[NSNumber class]] ? [ncr unsignedLongLongValue] : 0,
+        .inhibit = [inhibit isKindOfClass:[NSNumber class]] ? [inhibit longLongValue] : -1,
+        .tempBand = MSBDChargeTempBand(tempKnown, Int(b, @"Temperature")), .adapter = AdapterNow(b)
+    };
+    return s;
+}
+static int PowerTimedDue(double now) {
+    if (MSBDChargeStopping(gStopAsked, now) || MSBDChargeThresholdCrossed(gStopAsked, MSBD_CHARGE_STOP_SECONDS, gLastEvalAt, now)) return 1;
+    if (MSBDChargeThresholdCrossed(socOutSince, 15.0, gLastEvalAt, now)) return 1;
+    if (MSBDChargeThresholdCrossed(gOwnCutEnded, 30.0, gLastEvalAt, now) || MSBDChargeThresholdCrossed(gOwnCutEnded, 60.0, gLastEvalAt, now)) return 1;
+    if (MSBDChargeThresholdCrossed(gCutSeenSince, 60.0, gLastEvalAt, now) || MSBDChargeThresholdCrossed(gLeftoverInWaySince, 60.0, gLastEvalAt, now)) return 1;
+    if (MSBDChargeThresholdCrossed(gActionSince, 180.0, gLastEvalAt, now)) return 1;
+    for (int k = 0; k < 2; k++) {
+        if (MSBDChargeThresholdCrossed(gLeverUp[k], 120.0, gLastEvalAt, now) ||
+            MSBDChargeThresholdCrossed(gLeverIn[k], 120.0, gLastEvalAt, now) ||
+            MSBDChargeThresholdCrossed(gLeverAgain[k], 120.0, gLastEvalAt, now)) return 1;
+    }
+    if (!gWhyClock.ours) {
+        if (MSBDChargeThresholdCrossed(gWhyClock.oursEndedAt, MSBD_WHY_WAIT, gLastEvalAt, now)) return 1;
+        if (!MSBDBattWhyOursEnded(gWhyClock.oursEndedAt, now) &&
+            (MSBDChargeThresholdCrossed(gWhyClock.notChargingSince, MSBD_WHY_WAIT, gLastEvalAt, now) ||
+             MSBDChargeThresholdCrossed(gWhyClock.drainingSince, MSBD_WHY_WAIT, gLastEvalAt, now))) return 1;
+    }
+    return 0;
+}
+
 static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callbacks have no pool of their own, and the job runs for weeks)
-    NSDictionary *b = BatteryProps();
+    NSDictionary *b = gPrefetchedBatteryProps ?: BatteryProps();
+    gPrefetchedBatteryProps = nil;
     double now = [NSDate date].timeIntervalSince1970;
+    gLastPowerSnap = PowerSnapFrom(b);
+    gLastEvalAt = now;
     if (MSBDChargeStopping(gStopAsked, now)) { LetGoForStop(NO); return; }   // (about to be stopped: nothing raised again)
     if (gStopAsked > 0) { gStopAsked = 0; Log(@"still running 2 minutes after --stop (the package step failed?): back at work"); }
-    if (!b) { HoldOff(); CutOff(now); StayAwakeOff(); Publish(0); return; }
+    if (!b) { SetTimer(1); HoldOff(); CutOff(now); StayAwakeOff(); Publish(0); return; }
     int soc = BatterySoc(b), isCharging = Int(b, @"IsCharging") == 1, full = Int(b, @"FullyCharged") == 1, amp = Int(b, @"Amperage");
     int raw = Int(b, @"AppleRawExternalConnected") == 1;
     // On the cable: the raw reading -- except while our cut is up, and for 30 s after we let it go (the SMC iPads read the cable as out until
@@ -936,7 +980,6 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     // Under iPadOS's charge limit the A12Z read the cable as out for a moment and in again (18.5, 10 Nov, ~90 s into a hold): taken as a new
     // plug-in, Run on Power Adapter's level was taken again a percent up. While our policy is up, the cable counts as out only once it has read
     // out for 15 s (looked at again then); the policy up for those seconds after a real unplug changes nothing (nothing charges off the cable).
-    static double socOutSince;
     if (gSoc && gSocToken && !plugged && !ourCut) {
         if (!socOutSince) {
             socOutSince = now;
@@ -1226,7 +1269,15 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     if (gaveUp) Evaluate(@"given up");   // (without what does not take, at once)
 } }
 
-static void PowerSourceChanged(void *ctx) { Evaluate(@"power source"); }
+static void PowerSourceChanged(void *ctx) { @autoreleasepool {
+    NSDictionary *b = BatteryProps();
+    double now = [NSDate date].timeIntervalSince1970;
+    MSBDChargePowerSnap cur = PowerSnapFrom(b);
+    if (!MSBDChargePowerShouldEvaluate(&gLastPowerSnap, &cur, gLastEvalAt, now, gTimerFast == 1, PowerTimedDue(now))) return;
+    gPrefetchedBatteryProps = b;
+    Evaluate(@"power source");
+    gPrefetchedBatteryProps = nil;
+} }
 // ---- nothing set: the job ends (1.8.6, the public line: no root job runs for someone who never sets a Charge Limit or Run on Power Adapter).
 // launchd restarts it only after a crash (KeepAlive SuccessfulExit false); the root helper starts it when one of the two is set (sshtoggled
 // ChargeJobKick), and every start lets go of anything an earlier run left first (ResetCharging, main).

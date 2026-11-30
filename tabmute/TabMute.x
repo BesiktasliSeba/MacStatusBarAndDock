@@ -34,6 +34,7 @@
 #import <dlfcn.h>
 #include <notify.h>
 #include "../common/KeyboardChords.h"   // (a bare Tab that is one of your own shortcuts: kMSBDKCYoursState)
+#include "../common/TabMuteRule.h"
 
 #define kHIDTab 43                // HID keyboard usage 0x2B
 #define kBlockingModifiers 0x9E0000   // Shift 0x20000, Control 0x40000, Option 0x80000, Command 0x100000, Globe 0x800000
@@ -41,9 +42,6 @@
 #define kEnabledState       "com.besiktasliseba.tabmutetweak.enabled"        // notification state: 1 = switched on in Settings (unset = off)
 #define kPrefsChanged       "com.besiktasliseba.tabmutetweak/prefsChanged"   // posted by the Settings switch
 #define kPrefsDomain        CFSTR("com.besiktasliseba.tabmutetweak")
-
-// Bundle identifiers of apps in which Tab keeps working as Tab.
-static NSArray<NSString *> *ExcludedApps(void) { return @[]; }
 
 @interface UIPhysicalKeyboardEvent : UIEvent
 - (long long)_keyCode;
@@ -60,17 +58,17 @@ static BOOL InSpringBoard(void) {
 }
 
 static BOOL TabMuteSwitchedOff(void) {   // (off unless SpringBoard has published "on": a new install starts off)
-    static int token = 0;
+    static int token = NOTIFY_TOKEN_INVALID;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ notify_register_check(kEnabledState, &token); });
+    dispatch_once(&once, ^{ if (notify_register_check(kEnabledState, &token) != NOTIFY_STATUS_OK) token = NOTIFY_TOKEN_INVALID; });
     uint64_t state = 0;
-    return !(token != 0 && notify_get_state(token, &state) == NOTIFY_STATUS_OK && state == 1);
+    return !(token != NOTIFY_TOKEN_INVALID && notify_get_state(token, &state) == NOTIFY_STATUS_OK && state == 1);
 }
 
 // A bare Tab is one of your own shortcuts (SpringBoard's state for the key tweaks), asked at a Tab press only.
 static BOOL TabIsYours(void) {
-    static int token = 0;
-    if (!token && notify_register_check(kMSBDKCYoursState, &token) != NOTIFY_STATUS_OK) { token = 0; return NO; }
+    static int token = NOTIFY_TOKEN_INVALID;
+    if (token == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDKCYoursState, &token) != NOTIFY_STATUS_OK) { token = NOTIFY_TOKEN_INVALID; return NO; }
     uint64_t st = 0;
     return notify_get_state(token, &st) == NOTIFY_STATUS_OK && (st & kMSBDKCYoursTab);
 }
@@ -78,7 +76,10 @@ static BOOL TabIsYours(void) {
 static BOOL AppIsExcluded(void) {
     static BOOL excluded;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ excluded = [ExcludedApps() containsObject:NSBundle.mainBundle.bundleIdentifier ?: @""]; });
+    dispatch_once(&once, ^{
+        NSString *bid = NSBundle.mainBundle.bundleIdentifier ?: @"";
+        excluded = MSBDTabMuteBundleTakesTab(bid.UTF8String);
+    });
     return excluded;
 }
 
@@ -103,15 +104,117 @@ static BOOL FullKeyboardAccessOn(void) {
     dispatch_once(&once, ^{ void *h = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY); if (h) fn = (Boolean (*)(void))dlsym(h, "_AXSFullKeyboardAccessEnabled"); });
     return fn && fn();
 }
+
+static UIWindow *TabActiveKeyWindow(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    if (!app) return nil;
+    SEL kbTarget = NSSelectorFromString(@"_isTargetOfKeyboardEventDeferringEnvironment");
+    UIWindowScene *only = nil; NSUInteger active = 0;
+    for (UIScene *sc in app.connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]] || sc.activationState != UISceneActivationStateForegroundActive) continue;
+        UIWindowScene *ws = (UIWindowScene *)sc;
+        active++; only = ws;
+        BOOL target = NO;
+        @try { target = [ws respondsToSelector:kbTarget] && ((BOOL (*)(id, SEL))objc_msgSend)(ws, kbTarget); } @catch (id e) { target = NO; }
+        if (target) for (UIWindow *w in ws.windows) if (!w.hidden && w.isKeyWindow) return w;
+    }
+    if (active == 1) for (UIWindow *w in only.windows) if (!w.hidden && w.isKeyWindow) return w;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    for (UIWindow *w in app.windows) if (!w.hidden && w.isKeyWindow) return w;
+    return app.keyWindow;
+#pragma clang diagnostic pop
+}
+
+static BOOL TabResponderEditableText(UIResponder *r) {
+    if (!r || ![r conformsToProtocol:@protocol(UITextInput)]) return NO;
+    if ([r isKindOfClass:[UIView class]]) {
+        UIView *v = (UIView *)r;
+        if (v.hidden || v.alpha < 0.01 || !v.userInteractionEnabled) return NO;
+    }
+    if ([r isKindOfClass:[UITextView class]]) return ((UITextView *)r).isEditable;
+    if ([r isKindOfClass:[UITextField class]]) return ((UITextField *)r).isEnabled;
+    NSString *cls = NSStringFromClass([r class]) ?: @"";
+    if ([cls hasPrefix:@"WK"]) {
+        // WebKit's content view conforms to UITextInput even while reading a static page; ask its own keyboard-focus getter (never the pasteboard).
+        SEL req = NSSelectorFromString(@"_requiresKeyboardWhenFirstResponder");
+        if ([r respondsToSelector:req]) return ((BOOL (*)(id, SEL))objc_msgSend)(r, req);
+        SEL ed = @selector(isEditable);
+        return [r respondsToSelector:ed] && ((BOOL (*)(id, SEL))objc_msgSend)(r, ed);
+    }
+    SEL ed = @selector(isEditable);
+    if ([r respondsToSelector:ed]) return ((BOOL (*)(id, SEL))objc_msgSend)(r, ed);
+    return YES;
+}
+
+static BOOL TabFocusedTargetKeepsTab(void) {
+    @try {
+        UIWindow *win = TabActiveKeyWindow();
+        if (!win) return NO;
+        SEL frSel = NSSelectorFromString(@"firstResponder");
+        UIResponder *fr = [win respondsToSelector:frSel] ? ((id (*)(id, SEL))objc_msgSend)(win, frSel) : nil;
+        if (![fr isKindOfClass:[UIResponder class]]) fr = nil;
+        BOOL editable = fr ? TabResponderEditableText(fr) : NO;
+        BOOL termOrCode = NO, bareTabCmd = NO;
+        BOOL inSB = InSpringBoard();
+        UIResponder *start = fr ?: (UIResponder *)win.rootViewController ?: (UIResponder *)win;
+        int depth = 0;
+        for (UIResponder *x = start; x && depth < 64; x = x.nextResponder, depth++) {
+            NSString *cls = NSStringFromClass([x class]);
+            if (!termOrCode && cls.length && MSBDTabMuteResponderClassTakesTab(cls.UTF8String)) termOrCode = YES;
+            if (!inSB && !bareTabCmd) {
+                NSArray<UIKeyCommand *> *kcs = nil;
+                @try { kcs = x.keyCommands; } @catch (id e) { kcs = nil; }
+                for (UIKeyCommand *c in kcs) {
+                    if (![c isKindOfClass:[UIKeyCommand class]]) continue;
+                    if ([c.input isEqualToString:@"	"] && (c.modifierFlags & kBlockingModifiers) == 0) { bareTabCmd = YES; break; }
+                }
+            }
+            if (termOrCode && (inSB || bareTabCmd)) break;
+        }
+        return MSBDTabMuteKept(AppIsExcluded(), editable, termOrCode, inSB, bareTabCmd);
+    } @catch (id e) {
+        return NO;
+    }
+}
+
+static MSBDTabMuteState gTMState;
+__attribute__((noinline)) static BOOL TabShouldSwallowKeyEvent(UIEvent *event) {
+    if (!KeyEventAPIPresent() || ![event isKindOfClass:%c(UIPhysicalKeyboardEvent)]) return NO;
+    UIPhysicalKeyboardEvent *key = (UIPhysicalKeyboardEvent *)event;
+    if ([key _keyCode] != kHIDTab || ([key _modifierFlags] & kBlockingModifiers) != 0) return NO;
+    BOOL isDown = [key _isKeyDown];
+    BOOL canTake = NO, keeps = NO;
+    if (isDown && !TabMuteSwitchedOff() && !AppIsExcluded() && !FullKeyboardAccessOn() && !TabIsYours()) {
+        canTake = YES;
+        keeps = TabFocusedTargetKeepsTab();
+    }
+    bool postToggle = false;
+    bool swallow = MSBDTabMuteOnTabEvent(&gTMState, (uintptr_t)(__bridge void *)event, event.timestamp,
+                                         isDown, [key _isARepeat], canTake, keeps, &postToggle);
+    if (postToggle) notify_post(kToggleNotification);
+    return swallow ? YES : NO;
+}
+
+// Hardware keys arrive in -[UIApplication handleKeyUIEvent:] before UIKit's focus system turns bare Tab into a focus-movement UIPressesEvent
+// without calling -[UIApplication sendEvent:] (empty Home Screen in SpringBoard on older iPadOS). Both paths share TabShouldSwallowKeyEvent
+// with event-pointer deduplication so mute never double-toggles when UIKit calls both.
+static void (*oTMHandleKeyUIEvent)(UIApplication *, SEL, UIEvent *);
+static void hTMHandleKeyUIEvent(UIApplication *self, SEL _cmd, UIEvent *event) {
+    if (TabShouldSwallowKeyEvent(event)) return;
+    oTMHandleKeyUIEvent(self, _cmd, event);
+}
+static void InstallHandleKeyUIEvent(void) {
+    Class cls = objc_getClass("UIApplication");
+    SEL sel = NSSelectorFromString(@"handleKeyUIEvent:");
+    Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    if (enc && enc[0] == 'v') MSHookMessageEx(cls, sel, (IMP)hTMHandleKeyUIEvent, (IMP *)&oTMHandleKeyUIEvent);
+}
+
 %hook UIApplication
 - (void)sendEvent:(UIEvent *)event {
-    if ([event isKindOfClass:%c(UIPhysicalKeyboardEvent)] && KeyEventAPIPresent() && !AppIsExcluded() && !TabMuteSwitchedOff()) {
-        UIPhysicalKeyboardEvent *key = (UIPhysicalKeyboardEvent *)event;
-        if ([key _keyCode] == kHIDTab && ([key _modifierFlags] & kBlockingModifiers) == 0 && !FullKeyboardAccessOn() && !TabIsYours()) {
-            if ([key _isKeyDown] && ![key _isARepeat]) notify_post(kToggleNotification);
-            return;   // swallowed: the app never sees this Tab
-        }
-    }
+    if (TabShouldSwallowKeyEvent(event)) return;
     %orig;
 }
 %end
@@ -281,8 +384,8 @@ static void RingerChangedElsewhere(BOOL muted) {
 %end
 
 static void PublishSwitch(void) {
-    static int token = 0;
-    if (!token) notify_register_check(kEnabledState, &token);
+    static int token = NOTIFY_TOKEN_INVALID;
+    if (token == NOTIFY_TOKEN_INVALID && notify_register_check(kEnabledState, &token) != NOTIFY_STATUS_OK) token = NOTIFY_TOKEN_INVALID;
     CFPreferencesAppSynchronize(kPrefsDomain);
     BOOL enabled = NO;   // off until switched on (Settings > Keyboard)
     CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("enabled"), kPrefsDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -290,17 +393,18 @@ static void PublishSwitch(void) {
         if (CFGetTypeID(v) == CFBooleanGetTypeID()) enabled = CFBooleanGetValue(v);
         CFRelease(v);
     }
-    notify_set_state(token, enabled ? 1 : 0);
+    if (token != NOTIFY_TOKEN_INVALID) notify_set_state(token, enabled ? 1 : 0);
 }
 
 %ctor {
     %init;   // the UIApplication hook, in every process
+    InstallHandleKeyUIEvent();
     if (!InSpringBoard()) return;
     %init(SpringBoardHooks);
     Class ringer = objc_getClass("SBRingerControl");
     if (ringer && ![ringer instancesRespondToSelector:NSSelectorFromString(@"setRingerMuted:")] && [ringer instancesRespondToSelector:NSSelectorFromString(@"setRingerMuted:withFeedback:reason:clientType:")]) %init(Ringer17);
     gReadyAt = CACurrentMediaTime() + kReadyDelay;
-    static int toggleToken = 0, prefsToken = 0;
+    static int toggleToken = NOTIFY_TOKEN_INVALID, prefsToken = NOTIFY_TOKEN_INVALID;
     notify_register_dispatch(kToggleNotification, &toggleToken, dispatch_get_main_queue(), ^(int t) { ToggleMute(); });
     notify_register_dispatch(kPrefsChanged, &prefsToken, dispatch_get_main_queue(), ^(int t) { PublishSwitch(); });
     PublishSwitch();

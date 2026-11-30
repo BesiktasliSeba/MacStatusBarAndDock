@@ -8,7 +8,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 H=${MLS_H:-../common/MacLockScreen.h}
 build() {   # $1 header, $2 out
-  mkdir -p "$(dirname "$2")"; cp "$1" "$(dirname "$2")/MacLockScreen.h"; cp ../common/MacLockCoexist.h "$(dirname "$2")/"
+  mkdir -p "$(dirname "$2")"; cp "$1" "$(dirname "$2")/MacLockScreen.h"; cp ../common/MacLockCoexist.h ../common/MacLockMessage.h ../common/MacLockNotifModel.h "$(dirname "$2")/"
   clang -fobjc-arc -Wall -Wno-unused-function -DMLS_HEADER="\"$(dirname "$2")/MacLockScreen.h\"" -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$2" test-maclockscreen.m 2> "$2.cc" || { cat "$2.cc"; return 99; }
   [ -s "$2.cc" ] && { echo "FAIL  warnings:"; cat "$2.cc"; return 98; }
   return 0
@@ -47,6 +47,7 @@ check "the empty-still guard: the still checked before the blur in a zeroed cont
 check "Blurred offered on 17/18 only after a real still: stillRead written to the state file, set only from Blurred's still (made, or from the disk) (1.8.9 pass: the black backdrop)" "grep -qF 'NSDictionary *d = MLStateDict(why, gNoStill, gStillRead);' $X && [ \$(grep -c 'gStillRead = YES' $X) = 2 ] && meth 'static void MLBackdropMake(' | grep -qF 'if (wallpaperStill && gOS >= 17 && gS.enabled && !gStillRead) { gStillRead = YES; MLWriteState(); }' && meth 'static void MLBackdropMake(' | grep -qF 'BOOL wallpaperStill = gS.background == kMLBackBlurred;' && meth 'static void MLBackdropPrepare(' | grep -qF 'if (gS.background == kMLBackBlurred && gOS >= 17 && !gStillRead) { gStillRead = YES; MLWriteState(); }'"
 check "the depth effect hidden only while our picture is up (an empty still leaves iPadOS's wallpaper and its depth effect; review of the black backdrop fix, 5)" "meth 'static void MLLayoutCoverParts(UIView *cv) {' | awk '/if \(MLPart\(kMLPartBackground\) && gBackdropImage\) \{/{a=NR} /MLFloatLayer\(YES\);/{b=NR} /\} else if \(gBackdrop\) MLBackdropDrop\(\);/{c=NR} END{exit !(a && b > a && c > b)}'"
 check "the transient hint by the prominent display (16-18), the clock's method watch with its classes (the two clocks' gate audit)" "meth 'static void MLClockPlace(' | grep -qF 'UIView *th = MLProminentClock() ? MLTransientHint(MLProminent(cv)) : nil;' && meth 'static UIView *MLHintPicked(' | grep -qF 'MLProminentClock() ? MLIvar(MLProminent(cv), \"_transientSubtitleView\") : nil };' && [ \$(grep -c 'MLPartWatchBuild(&gWatch\[p\], p, MLProminentClock());' $X) = 3 ] && ! grep -q 'MLPartWatchBuild(&gWatch\[p\], p, gOS);' $X"
+check "29 Nov 22:20: the user block stacks above where iPadOS SHOWS the hint (15 Face ID: the teachable label's same-size view above it), our line there too" "meth 'static void MLUserLayout(UIView *mainPage) {' | grep -qF 'slot = MLHintShownPlace(tm, cv, parked);' && meth 'static void MLUserLayout(UIView *mainPage) {' | grep -qF 'CGFloat blockBottom = MLUserBlockBottom(fieldR, hintTravels ? slot : CGRectNull, MLHintGap(scr, nameH, effHintH));' && meth 'static CGRect MLHintShownPlace(' | grep -qF 'return MLHintShownSlot(slot, views, n);'"
 echo "== made-to-fail copies"
 mut() {   # $1 name, $2 python replace (old), $3 (new)
   rm -rf "$W/m"; mkdir -p "$W/m"
@@ -72,6 +73,9 @@ mut "the switcher ended by a read that never went YES" 'if (presenting) s->sawPr
 mut "the face formed during the switcher's zoom" 'return masterOn && appearing && !faceUp && !dismissing && !switcherPending && inWindowOnMainScreen;' 'return masterOn && appearing && !faceUp && !dismissing && inWindowOnMainScreen;'
 mut "the first face only at -viewWillAppear: (the first pass)" 'return masterOn && appearing && !faceUp && !dismissing && !switcherPending && inWindowOnMainScreen;' 'return NO;'
 mut "the time over a kept date line (review finding 1)" 'return keptLineBottom > 0 ? MAX(topLimit, keptLineBottom + MAX(2, round(0.006 * S))) : topLimit;' 'return topLimit + 0 * keptLineBottom * S;'
+mut "the shown hint ignored (the earlier layout: the name over Swipe up to open)" 'if (!found || CGRectGetMinY(v) < CGRectGetMinY(best)) { best = v; found = YES; }' 'if (0 && (!found || CGRectGetMinY(v) < CGRectGetMinY(best))) { best = v; found = YES; }'
+mut "the block stacked on our line only (iPadOS's taller drawn hint above it)" 'if (!CGRectIsEmpty(shownSlot)) top = MIN(top, CGRectGetMinY(shownSlot));' '(void)shownSlot;'
+mut "any view above counts as the hint's place (a full-width view taken)" 'if (CGRectIsEmpty(v) || fabs(v.size.width - slot.size.width) > 1 || fabs(v.size.height - slot.size.height) > 1) continue;' 'if (CGRectIsEmpty(v)) continue;'
 mut "no list yield" 'CGFloat top = MAX(listBottom > 0 ? listBottom : 0, topLimit);' 'CGFloat top = topLimit;'
 mut "curly apostrophe kept" '@"\u2019s iPad"' '@"zz iPad"'
 mut "day period kept" "if (!quoted && (c == 'a' || c == 'b' || c == 'B')) continue;" "if (!quoted && (c == 'b')) continue;"

@@ -10,6 +10,7 @@
 // M1, a small window stayed behind a big one clicked before it), the stage put in front by its place among its layer's views, where every engine's
 // front window is read from (DMTopStageOn). Nothing for a window that does not show.
 static void DMKeepCoveredAfterRaise(UIView *w, NSString *why);   // (KeepCovered.h: Keep Covered Windows in Front, 1.8.4.1 item 7 -- off unless switched on)
+static void DMWindowPinNoteStageRaised(UIView *stage);
 static void DMEngineRaise(UIView *stage, NSString *why) {
     if (!stage) return;
     if (DMIsZetsuWindow(stage)) DMZetsuRaise((UIWindow *)stage);
@@ -25,6 +26,7 @@ static void DMEngineRaise(UIView *stage, NSString *why) {
         }
     }
     DMKeepCoveredAfterRaise(stage, why);   // (the windows it covers completely stay above it, while that switch is on)
+    DMWindowPinNoteStageRaised(stage);
 }
 // Stage Manager: every window of the app above the other apps' windows (MSBDOrderAppToFront), in one request as Stage Manager asks it (DMSMBringToFront):
 // each keeps its place among its own, the newest the active one. A full-screen window of the app is left where it is. YES: asked, or in front already.
@@ -96,7 +98,7 @@ static BOOL DMSMBringAllToFront(NSString *bundle) {
     if (start >= m) return YES;
     NSMutableDictionary *times = [NSMutableDictionary dictionary];
     id front = nil; long long t = newest;
-    for (int i = start; i < m; i++) { times[items[order[i]]] = @(++t); front = items[order[i]]; }
+    for (int i = start; i < m; i++) { if (!shown[order[i]]) continue; times[items[order[i]]] = @(++t); front = items[order[i]]; }
     BOOL ok = front && DMSMRequestStageOrderAs(stage, times, front, YES);
     DMLog([NSString stringWithFormat:@"[front] Bring All to Front: %@ (%lu window(s) reordered, %@)", bundle, (unsigned long)times.count, ok ? @"asked" : @"refused"]);
     return ok;

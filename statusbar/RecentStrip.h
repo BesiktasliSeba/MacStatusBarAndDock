@@ -1660,6 +1660,20 @@ static void DMRStripPressed(DMRStripPress *g) {
         default: return;
     }
 }
+// Immediate purge when the user quits an app from anywhere (App menu Quit, Command-Q, Force Quit, Dock Quit, red close button, Mac Switcher):
+// drops kept ghost cards, pending gone entries, cached pictures, and any live card in the Recent Windows Strip without waiting for an exit callback.
+static void DMRStripForgetQuitApp(NSString *k) {
+    if (!k.length || DMRStripIsNativeKey(k)) return;
+    BOOL had = (gRStripGhosts[k] != nil) || (gRStripGone[k] != nil) || (gRStripCards[k] != nil);
+    [gRStripGhosts removeObjectForKey:k];
+    [gRStripGone removeObjectForKey:k];
+    [gRStripPics removeObjectForKey:k];
+    [gRStripPicAt removeObjectForKey:k];
+    for (UIView *st in DMAerialStagesAll()) if ([DMStageBundle(st) isEqualToString:k]) DMRStripClearEntry(st);
+    if (gRStripCards[k]) DMRStripCardGoes(k, NO);
+    if (had && gRStripWindow && !gRStripWindow.hidden) DMRStripRelayout(YES);
+}
+
 // Close Window from the card's menu or VoiceOver: the window's red light's own way (DMForceQuitBundle: the window closes, the app ends -- the
 // user's quit, so its card goes); a kept card is let go.
 static void DMRStripCloseCard(NSString *k) {

@@ -39,6 +39,7 @@
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include "../common/SmoothDrag.h"
 static void DMLog(NSString *s) { (void)s; }
 static BOOL DMTestFlag(const char *path) { (void)path; return NO; }
 #define DM_FEATURE_MARK(name) do { } while (0)

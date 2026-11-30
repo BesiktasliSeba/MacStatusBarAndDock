@@ -74,6 +74,7 @@ static inline BOOL MSBDStripSwipeOS(long major) { return major >= 16 && major <=
 #define kMSBDCCScaleKey     @"controlCenterScale" // Control Center Size: BigSurCenter's panel and ours (1.8.0)
 #define kMSBDCCGrabberRowID @"CC_GRABBER"         // Hide Grabber: iPadOS's own Control Center's line (1.8.0: with that style only)
 #define kMSBDTailspinRowID  @"KEEP_TAILSPIN_OFF"  // Keep Tailspin Off: the root helper applies it whatever the status bar does
+#define kMSBDMoreOptPerfRowID @"MORE_OPTIMIZE_PERFORMANCE"
 #define kMSBDPrewarmRowID   @"PREWARM_APPS"
 #define kMSBDDockFinderRowID @"FINDER"            // the Dock page's Show Finder in Dock (and its group)
 #define kMSBDDockFinderGroupID @"FINDER_GROUP"
@@ -87,8 +88,8 @@ static inline BOOL MSBDCCSizeRowGreyed(int ccStyle, long major) { return ccStyle
 // The desktop's rows, left out where its check failed (17+): Show Desktop Icons, Hide Desktop Icon Names, Show Sticky Notes (1.8.8.1), Icon Size and App Icon Corner Radius
 // with their groups and Match Home Screen Icons (the page keeps DESKTOP_GROUP, whose footer says why). A row by its key or its own identifier.
 static inline BOOL MSBDDesktopCheckRow(NSString *key, NSString *ident) {
-    return (key && [@[@"desktopIcons", @"desktopHideNames", @"desktopIconSize", @"stickyNotes"] containsObject:key])
-        || (ident && [@[@"DESKTOP_SIZE_GROUP", @"DESKTOP_CORNER_GROUP", @"DESKTOP_APP_CORNER", @"DESKTOP_CORNER_MATCH"] containsObject:ident]);
+    return (key && [@[@"desktopIcons", @"desktopHideNames", @"desktopIconSize", @"stickyNotes", @"desktopShowIPadDrive", @"desktopShowExternalDrives"] containsObject:key])
+        || (ident && [@[@"DESKTOP_VOLUMES_GROUP", @"DESKTOP_SIZE_GROUP", @"DESKTOP_CORNER_GROUP", @"DESKTOP_APP_CORNER", @"DESKTOP_CORNER_MATCH"] containsObject:ident]);
 }
 // With Stage Manager as the engine the Windows group keeps the rows that are Stage Manager's own windows' too: the resize handles', Window Size and
 // Double-Tap a Title Bar to (our title bar on its windows does what the row says, statusbar/TitleBarTap.h; until 1.8.3.1 the row was left out of the
@@ -105,7 +106,7 @@ static inline BOOL MSBDStageManagerKeepsRow(NSString *key) {
 static inline BOOL MSBDNoEngineKeepsRow(NSString *key) { return [key isEqualToString:kMSBDTitleDoubleTapRowKey]; }
 // MacStatusBar off: the Windows & Multitasking page keeps, under its note, the rows whose setting the root helper applies whatever the bar does
 // (Keep Tailspin Off, with its group's header: Advanced).
-static inline BOOL MSBDBarOffKeepsRow(NSString *ident) { return [ident isEqualToString:kMSBDTailspinRowID]; }
+static inline BOOL MSBDBarOffKeepsRow(NSString *ident) { return [ident isEqualToString:kMSBDTailspinRowID] || [ident isEqualToString:kMSBDMoreOptPerfRowID]; }
 
 // Whether a row of one of our pages is left out in state s. pane: the page (MAC_STATUS_BAR, MAC_WINDOWS, MAC_DESKTOP, DOCK_MAGNIFICATION); group:
 // its group's identifier (nil: none); stockHides: that group's flag; key, ident: the row's own (nil: none); belowLine: it comes after the page's

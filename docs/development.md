@@ -16,7 +16,7 @@ MacStatusBar&Dock
 │
 ├── SpringBoard (Home Screen, windows, Dock)
 │   ├── MacStatusBarCore    menu bar and app menus, windows and the Window menu, the Stage Manager engine,
-│   │                       Mac Switcher, Finder, the desktop, the TextEdit and Activity Monitor windows, Wi-Fi and battery menus, banners, Today panel, the Mac Control Center
+│   │                       Mac Switcher, Finder, the desktop, the TextEdit and Activity Monitor windows, Wi-Fi and battery menus, banners, Today panel, the Mac Control Center, Mac Lock Screen, Memory Monitor, Crash Reporter
 │   ├── DockMagnification   Dock, magnification, recent apps, Launchpad, Downloads stack, Trash
 │   ├── Home Screen parts   MacIconLabels, MacPageDots, MacFolderMenu, MacAppSizeMenu, ForceQuitMenu, MacAddToFolder
 │   ├── MacRAMCPU, MacSSH   the RAM & CPU and SSH controls, modules Control Center loads from the tweak's folder
@@ -33,7 +33,7 @@ MacStatusBar&Dock
 │   └── MacPopupGuard       keeps their queue bar working in a window: one popup bar change at a time
 │
 ├── Settings app
-│   └── MacSettings, MacEthernetFix, the Status Bar, Desktop, Windows & Multitasking and Dock pages, and the Battery Health page with its Charging and Battery Use groups
+│   └── MacSettings, MacEthernetFix, the Status Bar, Desktop, Windows & Multitasking, Dock and Optimize Performance pages, and the Battery Health page with its Charging and Battery Use groups
 │
 ├── pointeruid (the pointer)
 │   └── MacPointer          the Mac pointer

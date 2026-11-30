@@ -130,6 +130,8 @@ static BOOL DMScrollNone(void) { return NO; }
 - (CGPoint)locationInView:(UIView *)v { (void)[self _windowServerHitTestWindow]; return _tPoint; }   // (UIKit asks the window again for the location)
 @end
 static BOOL DMScrollAlsoToLayer(UIEvent *event, UIWindow *layer) { gDecisions++; return ((UIScrollEvent *)event).tAlsoToLayer; }
+static BOOL DMWindowPinBlocksUnpinnedNativePoint(UIWindow *layer, CGPoint p) { (void)layer; (void)p; return NO; }
+static UIView *DMNativeOverlayHitInLayer(UIWindow *layer, CGPoint p, UIEvent *e) { (void)layer; (void)p; (void)e; return nil; }
 
 #include "scrollhit-real.inc"
 
@@ -313,6 +315,18 @@ static void ScenarioEarly(void) {   // (answered before either test, in both ord
     }
 }
 
+static void ScenarioPinnedLayer(void) {
+    KWorld(NO);   // (gNativeLayer inactive at 2; gNativePinnedLayer sits at 1037 above the apps)
+    UIWindow *pinnedLayer = KWindow(@"MSBNativeLayer", 1037);
+    UIView *pinnedRot = KView(pinnedLayer, @"UIView", pinnedLayer.frame);
+    UIView *leak = DMNativeLayerHitTest(pinnedLayer, @selector(hitTest:withEvent:), CGPointMake(500, 400), nil);
+    CHECK(leak == nil, @"Pin Window: gNativePinnedLayer does not hit-test an unpinned native window that lives in gNativeLayer");
+    [pinnedRot addSubview:gFinder];
+    UIView *pinnedHit = DMNativeLayerHitTest(pinnedLayer, @selector(hitTest:withEvent:), CGPointMake(500, 400), nil);
+    UIView *unpinnedHit = DMNativeLayerHitTest(gNativeLayer, @selector(hitTest:withEvent:), CGPointMake(500, 400), nil);
+    CHECK(pinnedHit == gList && unpinnedHit == nil, @"Pin Window: once moved into gNativePinnedLayer, gNativePinnedLayer hits it and gNativeLayer returns nil");
+}
+
 // ---- random worlds (trace): one line per scroll -- decision, whether our layer's own test hits, window lists, the windows hit-tested
 static double R(void) { return drand48(); }
 static CGRect RRect(void) { CGFloat x = R() * kScreenW, y = R() * kScreenH; return CGRectMake(x - 100, y - 100, 80 + R() * 700, 60 + R() * 600); }
@@ -381,6 +395,7 @@ int main(int argc, char **argv) {
             @"overapp": ^{ ScenarioOverApp(); }, @"overapp120": ^{ ScenarioOverApp120(); }, @"menubar": ^{ ScenarioMenuBar(); },
             @"overlist": ^{ ScenarioOverList(); }, @"inactive": ^{ ScenarioInactive(); }, @"dock": ^{ ScenarioDock(); }, @"menus": ^{ ScenarioMenus(); },
             @"itemmenu": ^{ ScenarioItemMenu(); }, @"sheet": ^{ ScenarioSheet(); }, @"catchalls": ^{ ScenarioCatchAlls(); }, @"early": ^{ ScenarioEarly(); },
+            @"pinned": ^{ ScenarioPinnedLayer(); },
         };
         if (argc < 2 || !strcmp(argv[1], "list")) { for (NSString *k in [all.allKeys sortedArrayUsingSelector:@selector(compare:)]) printf("%s\n", k.UTF8String); return 0; }
         void (^s)(void) = all[@(argv[1])];

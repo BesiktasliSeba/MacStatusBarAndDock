@@ -86,7 +86,7 @@ internal-stage::
 	got=$$(strings -a "$$P/PrewarmBlockTweak.dylib" | sed -n 's/^.*msbd-dasd-part:\([0-9a-f]\{16\}\).*$$/\1/p' | sort -u); \
 	[ -n "$$want" ] && [ "$$got" = "$$want" ] || { echo "the prewarm block's build ID is '$$got', this tree and build kind make '$$want' (common/PrewarmPartID.h)"; exit 1; }; \
 	for s in MSBDKeyPilotLayoutV1 MSBDKeyPilotHomeV1 MSBDKeyPilotHomeEnvironmentV1; do for a in arm64 arm64e; do \
-	  nm -gU -arch $$a "$$P/MacStatusBarCore.dylib" | grep " T _$$s$$" > /dev/null || { echo "the window API's $$s is not exported from MacStatusBarCore ($$a): KeyPilot finds it by that name (statusbar/WindowAPI.h)"; exit 1; }; \
+	  perl -e 'alarm 60; exec @ARGV' -- xcrun nm -gU -arch $$a "$$P/MacStatusBarCore.dylib" | grep " T _$$s$$" > /dev/null || { echo "the window API's $$s is not exported from MacStatusBarCore ($$a): KeyPilot finds it by that name (statusbar/WindowAPI.h)"; exit 1; }; \
 	done; done; \
 	{ echo "commit $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "dirty $$(if [ -n "$$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then echo 1; else echo 0; fi)"; \

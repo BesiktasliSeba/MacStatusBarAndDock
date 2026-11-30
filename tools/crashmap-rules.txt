@@ -56,6 +56,8 @@ target launchpadIcon pref com.besiktasliseba.dockmagnification launchpadIcon 0 1
 target finder pref com.besiktasliseba.macstatusbar finderEnabled 0 1 Finder|Finder
 target showFinder pref com.besiktasliseba.dockmagnification showFinder 0 1 Show Finder in Dock|Finder in the Dock
 target showTrash pref com.besiktasliseba.dockmagnification showTrash 0 1 Show Trash in Dock|the Dock's Trash
+target desktopIPadDrive pref com.besiktasliseba.macstatusbar desktopShowIPadDrive 0 1 iPad|the iPad icon on the desktop
+target desktopExternalDrives pref com.besiktasliseba.macstatusbar desktopShowExternalDrives 0 1 External Disks|the external disk icons on the desktop
 target wifiMenu pref com.besiktasliseba.macstatusbar wifiMenu 0 1 Wi-Fi Menu|the Wi-Fi menu
 target batteryMenu pref com.besiktasliseba.macstatusbar batteryMenu 0 1 Battery Menu|the battery menu
 target airpodsMenu pref com.besiktasliseba.macstatusbar airpodsMenu 0 1 AirPods Menu|the AirPods menu
@@ -72,6 +74,11 @@ target pointerRegion piece the pointer with another display|the pointer's place 
 # nothing of it runs (no fact said, its hook of the windows' hovered edge passes straight through, no recognizer) and the pointer shows the Mac
 # arrow at a window's edges and grips (with the switch off: 1.8.8.4's look); pointeruid's part is MacPointer's, which the crash guard does not map
 target resizePointers piece the resize pointers|macOS's resize pointers at window edges and corners
+target shakePointer pref com.besiktasliseba.macstatusbar shakePointerToLocate 0 1 Shake Pointer to Locate|Shake Pointer to Locate
+target memoryMenu piece Optimize Performance|the Memory Monitor
+target crashReporter pref com.besiktasliseba.macstatusbar crashReporterEnabled 0 1 Crash Reporter|the Crash Reporter
+target aboutClassic pref com.besiktasliseba.macstatusbar aboutWindowStyle 0 0 offtext=modern About This iPad Style|the Classic About This iPad window
+target pinWindow piece Pin Window|pinned windows
 # App Window Sizes (1.8.8, common/AppWindowSize.h; Settings > Windows & Multitasking > Window Size > App Window Sizes) has no switch: a piece. Off,
 # StatusBar.x DMAppSizeOf answers no app (MSBDCrashSkipped, read once) and DMAppSizesLoad reads and forgets nothing: every window opens as in
 # 1.8.7 (Window Size), nothing else goes off, and Turn Back On brings it back
@@ -202,7 +209,7 @@ image VolumeGlobeTweak part map
 sym BrightnessKeyTweak \$UIApplication\$sendEvent\$$ transparent
 sym GraveEscapeTweak \$UIResponder\$pressesBegan\$withEvent\$$ transparent
 sym MacAppBridge \$UIApplication\$sendEvent\$$ transparent
-sym TabMuteTweak \$UIApplication\$sendEvent\$$ transparent
+sym TabMuteTweak (\$UIApplication\$sendEvent\$|^_*hTMHandleKeyUIEvent)$ transparent
 sym VolumeGlobeTweak \$SpringBoard\$pressesBegan\$withEvent\$$ transparent
 sym DockMagnification \$(UIApplication\$sendEvent|UIResponder\$pressesBegan\$withEvent)\$$ transparent
 # MacAppBridge's part of the apps' own menus in the menu bar (appbridge/AppMenus.h, 1.8.5 item 3): Show Apps' Own Menus, not the whole part
@@ -281,6 +288,15 @@ file MacStatusBarCore ^(MoreSpace|DisplayScale)\.h$ displayScale
 file MacStatusBarCore ^(DisplayPrefs|DisplayIdentity|DisplayRows|DisplayRowStore|DisplaySettings)\.h$ displaySettings
 file MacStatusBarCore ^PointerRegion\.h$ pointerRegion
 file MacStatusBarCore ^(ResizeFact|MacResizeCursor)\.h$ resizePointers
+file MacStatusBarCore ^PointerShake(SB)?\.h$ shakePointer
+sym MacStatusBarCore ^_*DMPtrShake[A-Z] shakePointer
+file MacStatusBarCore ^Memory(Menu|MonitorModel)\.h$ memoryMenu
+sym MacStatusBarCore ^(_*DMMem(Mon|Menu|Apply|Fmt|Running)|[-+]\[DMMem(MenuPillView|AppMenuRow)\s) memoryMenu
+file MacStatusBarCore ^CrashReporter(Rule)?\.h$ crashReporter
+sym MacStatusBarCore ^(_*DMCrash|_*MSBDOpenLatestSpringBoardCrashReport|[-+]\[(DMCrashReportWindow|MSBDCrashSummary|MSBDPendingExit|MSBDCrashJoinTracker|MSBDCrashRateLimiter)\s) crashReporter
+sym MacStatusBarCore ^(_*DMAboutAttachSmoothDrag|[-+]\[DMAboutSmoothDragTarget\s) transparent
+file MacStatusBarCore ^AboutClassic(Rule)?\.h$ aboutClassic
+sym MacStatusBarCore ^(_*DM(AboutClassic|ShowClassicAboutWindow)|[-+]\[DMAboutClassicCardView\s) aboutClassic
 # the recent windows strip (1.8.8.2 F29): its functions and methods by name (their compiler-split .cold parts have no line to go by), then all of
 # RecentStrip.h, and its rules where they are not inlined (no section of either file matches a sec rule)
 sym MacStatusBarCore ([-+]\[DMRStrip(Card|Target)\s|^_*DMRStrip[A-Z]|^_*MSBDR(Strip|ecentStrip|MaxX|MaxY)) recentStrip
@@ -336,6 +352,7 @@ file MacStatusBarCore ^LightMagnify\.h$ magnifyTrafficLights
 # desktop's Notes category. Not "DMNote...": DMNoteAppExit, DMNoteAppInFront, MSBDNoteSwitch and others of that name are not the notes'. The shared
 # typing window's helpers (DMDesktopTyping*) stay the desktop's: a name is typed in it too. DMTextViewEditKey (TextWindow.h: TextEdit's and a
 # note's Command editing keys) is passed over, its caller decides.
+sym MacStatusBarCore ^_*DMStickyListLayout$ transparent
 sym MacStatusBarCore ^(_*(DMSticky|MSBDSticky)[A-Z]|[-+]\[DMNote(View|TextView|Editor|sState|Bar|NameField|sPageView)[\s(]|-\[DMDesktop\(Notes\)\sdm_note) stickyNotes
 sym MacStatusBarCore ^_*DMTextViewEditKey$ transparent
 # StatusBar.x's window walk "a text input has the typing" (1.8.8.1, out of line: the desktop's keys, a note's tick and the debug key loggers ask
@@ -351,6 +368,9 @@ sym MacStatusBarCore ^_*DMDesktopTypingPass$ transparent
 # picture of the desktop's folders and of Finder's: a crash in it is its caller's -- the desktop's (Desktop Icons) or Finder's (Finder) --, so
 # transparent, before the desktop's own rule takes it by its name
 sym MacStatusBarCore ^_*DMDesktop(DrawFolder|FolderFill)$ transparent
+sym MacStatusBarCore ^_*DMDeskIPad[A-Z] desktopIPadDrive
+sym MacStatusBarCore ^(_*DMDeskVol[A-Z]|-\[DMDesktop\(Volumes\)\s) desktopExternalDrives
+file MacStatusBarCore ^DesktopVolumes\.h$ desktopExternalDrives
 sym MacStatusBarCore ^_?DMDesktop[A-Z] desktopIcons
 file MacStatusBarCore ^DesktopNotes\.h$ stickyNotes
 file MacStatusBarCore ^Desktop(Names|Corner)?\.h$ desktopIcons
@@ -436,6 +456,12 @@ file MacStatusBarCore ^SpotlightBridge\.h$ spotlightActions
 # Keep Covered Windows in Front (1.8.4.1 item 7): its functions (two kept out of line, so the map always has them) and their blocks
 sym MacStatusBarCore ^_*DMKeepCovered[A-Z] keepCoveredInFront
 file MacStatusBarCore ^KeepCovered\.h$ keepCoveredInFront
+# (1.8.9.2: Pin Window held, statusbar/WindowPin.h MSBD_PIN_WINDOW_SHIPPED 0: its four Stage Manager hook replacements, DMPinSMContentLayout,
+#  DMPinSMContentHitTest, DMPinSMTapForward and DMPinSMClickForward, are never installed, so the compiler leaves them out of the binary and no crash
+#  can come from them; their "transparent" rule comes back with the constant in 1.8.9.3:
+#  sym MacStatusBarCore ^_*DMPinSM(ContentLayout|ContentHitTest|TapForward|ClickForward)$ transparent)
+sym MacStatusBarCore ([-+]\[DMPinBarButtonTarget\s|^_*DM(Window)?Pin[A-Z]) pinWindow
+file MacStatusBarCore ^WindowPin\.h$ pinWindow
 # Window Tiling Shortcuts and Custom Shortcuts (review of 1.8.7): by name, only the code each switch stops. Switched off, SpringBoard's presses and key
 # commands are not hooked at the next start (DMWindowKeysInstall, DMCSInstall: only while on) and the rest asks the switch first. Window Tiling's:
 # a row's run (DMWinKeyRun) and the steps it runs (Return to Previous Size, Center, the arrangements, their blocks), its press and key command hooks
@@ -551,7 +577,8 @@ sym MacStatusBarCore ^_*(DMGA[A-Z]|DMGuidedAccessChanged|DMWatchGuidedAccess|MSB
 # (force quit: the window engines close the app's window first -- the Apple menu's Force Quit and, since 1.3.5, the app icons' menus through
 #  MSBDForceQuitApp; and the windowed apps the Dock asks about. Their sections fell to "part" / "traffic lights" before, 1.3.5 logic test R2-L1;
 #  the force quit's own blocks -- the kill and the switcher clean-up, run after the window closed -- too, 1.3.5 round 2 R3-L3)
-sym MacStatusBarCore ^_*(DMForceQuitBundle(_block_invoke(_[0-9]+)?)?|MSBDForceQuitApp|MSBDAppsWithWindows)$ windowingEnabled
+sym MacStatusBarCore ^_*DMSwitcherTransitionDidEndPurge$ transparent
+sym MacStatusBarCore ^_*(DMForceQuitBundle(_block_invoke(_[0-9]+)?)?|DMQuit[A-Za-z]+(_block_invoke(_[0-9]+)?)?|DMSpringBoardTakesCmdQPresses|DMRunCommandQNow|MSBDForceQuitApp|MSBDAppsWithWindows)$ windowingEnabled
 # (the wait of window changes for a menu to close -- also for SpringBoard's own icon menus since 1.3.6 (R3-L1), whose 2 s cap asks SpringBoard to
 #  close them: its functions and blocks fell to "part" (the whole status bar off), 1.3.6 logic test L-3)
 sym MacStatusBarCore ^_*(DMWaitForMenuToClose|DMWaitForContextMenu|DMWaitForOwnMenus|DMContextMenuPoll|DMDismissIconMenuNow|DMIconMenuOpen|DMDockIconMenuOpen|DMAnyContextMenuVC|DMContextMenuVCInWindow)(_block_invoke(_[0-9]+)?)?$ windowingEnabled

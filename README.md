@@ -153,6 +153,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Desktop Picture in Settings > Desktop puts a picture behind the first Home Screen page, where the desktop is: one from Photos, one from On My iPad > MacStatusBar&Dock > Wallpapers (add your Mac's wallpapers there with the Files app, AirDrop or Add from Files), or one of iPadOS's own still wallpapers. The Lock Screen and the other pages keep your wallpaper.
 - Sticky notes on the desktop: hold the desktop and choose New Sticky Note. Tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it to change its color, rename it or move it to the Trash, where Put Back brings it back. Its top bar shows its name, its first line until you rename it. Show Sticky Notes in Settings > Desktop turns them off.
 - Sticky notes on any Home Screen page: drag a note to the side of the screen and hold it there to take it to the page on that side, or choose Move to Page in its menu. Notes on a hidden page hide with it.
+- In Settings > Desktop, iPad and External Disks (both on by default) show an iPad icon that opens On My iPad and icons for connected USB drives and SD cards on the desktop, with Eject in a drive's menu and by dragging it to the Trash.
 - Text files open in a small TextEdit window and save by themselves.
 - USB drives and SD cards show up under Locations. exFAT and FAT32 work (FAT32 can't hold files over 4 GB). APFS and Mac OS Extended should work but haven't been tested, and iPadOS doesn't read NTFS. An SSD may need a powered hub.
 - On iPadOS 16 to 18, each drive has an Eject button in Finder's sidebar, as on a Mac, and File > Eject and the drive's menu eject it too.
@@ -180,6 +181,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Activity Monitor is also an app in the App Library, in Utilities and in its search. Add to Dock in its menu puts it in the Dock, where it works like an app. While its window is open, also minimized, it shows in the Dock as an open app, with a dot, and leaves when the window closes. Keep in Dock in its menu keeps it there. While its window is open, it's also in Command-Tab with your apps, in the order you last used it. It's never saved with your Home Screen layout. Show in App Library in Settings > Status Bar turns it off.
 - RAM & CPU in Control Center shows the available and used memory and the CPU load, and a tap opens the details, with a button for Activity Monitor. On iPadOS 15 to 17 it's added to Control Center by itself once, where it fits without moving anything, and not again after you take it out. Activity Monitor also opens from the Go menu and from Spotlight's actions.
 - With Memory Magic on iPadOS 15 to 17, a tap on its tile offers to put RAM & CPU in its place.
+- Optimize Performance in Settings (right under Accessibility, and from Settings > Windows & Multitasking) adds a live Memory Monitor with memory pressure, your top memory apps with Relaunch, a 24-hour list of apps iPadOS closed for low memory, an optional menu bar memory item, low-memory banners and reversible performance switches.
 
 ### Battery
 
@@ -196,8 +198,8 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 
 ### Also included
 
-- A Mac pointer, with an I-beam over text and macOS's resize pointers at window edges and corners (on by default on iPadOS 18; on 15 to 17, turn on Mac Resize Pointers in Settings > Pointer)
-- Mac Lock Screen in Settings > Status Bar, off by default: a Mac clock, your picture and name above the unlock hint, Mac-style cards, Wi-Fi and battery at the top right and, on iPadOS 15 and 16, a blurred wallpaper. Each part is optional.
+- A Mac pointer, with an I-beam over text and macOS's resize pointers at window edges and corners (on by default on iPadOS 18; on 15 to 17, turn on Mac Resize Pointers in Settings > Pointer), plus Shake Pointer to Locate in Settings > Pointer
+- Mac Lock Screen in Settings > Status Bar, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
 - Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon
 - A Go menu with the apps you choose, and an auto-hiding menu bar
 - Home Screen options: page dots, app names, the Home Bar, and whether a swipe past the last page opens the App Library
@@ -210,6 +212,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Built to be safe
 
 - If SpringBoard crashes twice in a row because of this tweak, or freezes again shortly after every start, Automatic Crash Recovery turns off what crashed (a larger Menu Bar Size goes back to Small), tells you in Settings and offers Report a Problem. A crash in another tweak doesn't count.
+- Crash Reporter in Settings > Status Bar (on by default) shows a Mac-style problem report when an app crashes, fails to open or closes in front of you for low memory, with Reopen, details and a Copy button that strips personal paths and identifiers.
 - On an iPadOS version it hasn't been tested on, it stays off until you choose Enable Anyway.
 - Package managers, the jailbreak apps and Filza get none of its app parts (Sileo and Zebra get only a small fix that keeps their queue working in a window), so they keep working and you can always remove it.
 - It has no network code. See [Privacy](#privacy).
@@ -303,7 +306,7 @@ Please report security problems privately, as described in [SECURITY.md](./SECUR
 
 Measured on 1.1.9, before Finder, the desktop and the Mac Switcher were added: over a 30 minute check, SpringBoard used 63 to 69 MB on the 2 GB iPad Pro 9.7" with the Stage Manager engine, and about 100 MB on the M1 iPad Pro. Picture caches have size limits and are emptied when memory runs low, and the Mac Switcher lets go of its desktop pictures then too.
 
-Since 1.7.8, the tweak's parts for apps load only into apps, their extensions and SpringBoard, not into background system services, which saves about 1 MB in each of those services.
+The tweak's parts for apps load only into apps, their extensions and SpringBoard, not into background system services, which saves about 1 MB in each of those services.
 
 On iPads with 2 or 3 GB of memory:
 
@@ -366,3 +369,5 @@ Thanks to Duy Tran (khanhduytran0) for [TrollPad](https://github.com/khanhduytra
 Thanks to wanghuangjie ([KeyPilot](https://github.com/wanghuangjie/KeyPilot)) for the window API design and its first version.
 
 Custom Shortcuts is based on [KeyPilot](https://github.com/wanghuangjie/KeyPilot) by wanghuangjie, used under the MIT License. Its license is in Settings > Status Bar > Acknowledgements.
+
+Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https://github.com/ryan-helou/MacMemoryMonitor) by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.

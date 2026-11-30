@@ -2,6 +2,28 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.2
+
+### New
+- Optimize Performance in Settings (right under Accessibility, and from Settings > Windows & Multitasking) adds a live Memory Monitor with memory pressure, top memory apps with Relaunch, a 24-hour list of apps iPadOS closed for low memory, an optional menu bar memory readout, low-memory alerts and reversible performance switches.
+- Crash Reporter in Settings > Status Bar (on by default): when an app crashes, fails to open or closes in front of you for low memory, a Mac-style problem report offers Reopen, Show Details and a Copy button that strips personal paths and identifiers. Recent Crash Reports in Settings > Status Bar and Optimize Performance opens past reports.
+- Desktop drive icons in Settings > Desktop: show an iPad icon that opens On My iPad in Finder and icons for connected USB drives and SD cards on the desktop, with Eject in their menu and by dragging them to the Trash (both on by default).
+- Shake Pointer to Locate in Settings > Pointer (on by default): wiggle your finger on the trackpad or shake the mouse to briefly enlarge the pointer so it's easy to find, as on a Mac.
+- About This iPad Style in Settings > Status Bar: choose between Modern (macOS Ventura's vertical card) and Classic (macOS Monterey's five-tab window with Overview, Displays, Storage, Memory and Support).
+- Mac Lock Screen: Show Message When Locked (off by default) displays a short note of up to two lines, such as contact details if lost, at the bottom of the Lock Screen.
+
+### Improvements
+- Mac Lock Screen's Blurred Wallpaper option now works on iPadOS 17 and 18 too, for photo wallpapers (Wallpaper stays the default on 17 and 18).
+- Dragging a window by its title bar now starts smoothly without a small jump when the window begins to move.
+
+### Fixes
+- Cut, Copy, Paste, Undo, Redo and Select All in the menu bar's Edit menu now work when tapping with a finger or clicking with a mouse or trackpad, without a hardware keyboard attached.
+- Selecting text in Finder's rename field or in a TextEdit window now shows iPadOS's Cut, Copy and Paste menu in front of the window instead of behind it.
+- With Tab Key Toggles Mute on in Settings > Keyboard, pressing Tab while typing in a text field, terminal or virtual machine app now types a tab instead of muting the iPad.
+- On iPadOS 16, ejecting a USB drive or SD card from Finder, its desktop icon or the Dock's Trash now finishes cleanly when iPadOS's main storage service doesn't complete the eject.
+- Quitting an app from its menu, Command-Q, Force Quit or its red close button now removes its card from the App Switcher and window lists, while minimizing keeps it.
+- With Charge Limit or Run on Power Adapter on, the background charge helper now ignores unchanged battery updates at rest instead of waking every few seconds.
+
 ## 1.8.9.1.1
 
 ### Fixes

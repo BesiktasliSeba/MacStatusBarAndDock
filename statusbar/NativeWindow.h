@@ -1,4 +1,5 @@
 // NativeWindow.h -- our own Mac windows, drawn and run inside SpringBoard (2026-09-30), included into StatusBar.x.
+#include "../common/SmoothDrag.h"
 // The first native window is Finder (Finder.h). A native window is not an app and not a window engine's window: it looks and behaves the
 // same whichever engine runs (Stage Manager, Aerial, MilkyWay, Zetsu, or none), and it is always a window.
 //  - All native windows live in ONE layer window (MSBNativeLayer, SpringBoard's own active-interface-orientation window class, like our menu
@@ -120,8 +121,45 @@ static void DMNativeFocus(BOOL take) {
     DMLog([NSString stringWithFormat:@"[native] keyboard focus to SpringBoard: %@%@", gNativeFocusLock ? NSStringFromClass([gNativeFocusLock class]) : @"no lock", how ? [NSString stringWithFormat:@" (the %@ call)", how] : @""]);
 }
 static BOOL DMNativeYes(id self, SEL _cmd) { return YES; }
+#include "../common/EditMenuRule.h"
 static void DMNativeUpdateRotation(void);
 static void DMNativeRelayoutForTurn(void);
+static BOOL DMViewNearlyScreen(UIView *v);
+static void DMNativeSyncTextEffectsLevel(void);
+static UIView *gNativeRotator;
+static UIWindow *gNativePinnedLayer;
+static UIView *gNativePinnedRotator;
+
+static void DMNativeKeepUIKitOverlaysInFront(UIWindow *layer) {
+    if (!layer) return;
+    NSArray<UIView *> *parents = layer.rootViewController.view ? @[layer, layer.rootViewController.view] : @[layer];
+    for (UIView *parent in parents) {
+        NSArray<UIView *> *subs = [parent.subviews copy];
+        for (UIView *sub in subs) {
+            if (sub == gNativeRotator || sub == gNativePinnedRotator || sub == gNativeKeys || sub == layer.rootViewController.view) continue;
+            const char *cn = class_getName([sub class]);
+            if (MSBDNativeIsOverlayClass(cn)) [parent bringSubviewToFront:sub];
+        }
+    }
+}
+
+static UIView *DMNativeOverlayHitInLayer(UIWindow *layer, CGPoint p, UIEvent *e) {
+    if (!layer || gNativeAway) return nil;
+    NSArray<UIView *> *parents = layer.rootViewController.view ? @[layer, layer.rootViewController.view] : @[layer];
+    for (UIView *parent in parents) {
+        for (UIView *sub in [parent.subviews reverseObjectEnumerator]) {
+            if (sub == gNativeRotator || sub == gNativePinnedRotator || sub == gNativeKeys || sub == layer.rootViewController.view) continue;
+            if (sub.hidden || sub.alpha < 0.01 || !sub.userInteractionEnabled) continue;
+            if (!MSBDNativeIsOverlayClass(class_getName([sub class]))) continue;
+            CGPoint q = [layer convertPoint:p toView:sub];
+            UIView *hit = [sub hitTest:q withEvent:e];
+            if (hit && hit != sub && !DMViewNearlyScreen(hit)) return hit;
+            if (hit == sub && !DMViewNearlyScreen(sub)) return hit;
+        }
+    }
+    return nil;
+}
+
 // (the layer's own layout pass: the system turns the window inside its rotation animation, so the container and the windows follow in the same
 //  animation, at once -- not on the next timer tick)
 static void DMNativeLayerLayout(UIWindow *self, SEL _cmd) {
@@ -129,7 +167,9 @@ static void DMNativeLayerLayout(UIWindow *self, SEL _cmd) {
     ((void (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, _cmd);
     DMNativeUpdateRotation();
     DMNativeRelayoutForTurn();
+    DMNativeKeepUIKitOverlaysInFront(self);
 }
+static BOOL DMWindowPinBlocksUnpinnedNativePoint(UIWindow *layer, CGPoint layerPoint);
 static id DMNativeLayerHitTest(UIWindow *self, SEL _cmd, CGPoint p, UIEvent *e) {
     if (gOverlay && gOverlay.superview && [gOverlay isDescendantOfView:self]) {   // (a Finder item menu is open: its catch-all takes every touch, closing it)
         struct objc_super sup = { self, [self superclass] };
@@ -150,8 +190,11 @@ static id DMNativeLayerHitTest(UIWindow *self, SEL _cmd, CGPoint p, UIEvent *e) 
     //  own hit test let them go then, but the window under the point was still returned below, and the layer, over the Home Screen's window, took
     //  every App Library tap over a native window: iPad 2 16.7.7, M1 15.6.1, 1.7.7 fix round)
     if (gNativeAway) return nil;
+    if (DMWindowPinBlocksUnpinnedNativePoint(self, p)) return nil;
+    UIView *overlayHit = DMNativeOverlayHitInLayer(self, p, e);
+    if (overlayHit) return overlayHit;
     for (DMNativeWindow *w in [gNativeWindows reverseObjectEnumerator]) {
-        if (w.hidden) continue;
+        if (w.hidden || ![w isDescendantOfView:self]) continue;
         CGPoint q = [self convertPoint:p toView:w];
         if ([w dm_takesPoint:q]) {
             struct objc_super sup = { self, [self superclass] };
@@ -198,7 +241,6 @@ static UIWindow *DMNativeLayer(void) {
 // The windows live in a container with the screen's shape, turned with the screen. On iPadOS 16 SpringBoard's orientation window keeps its
 // portrait bounds while the scene is turned (our menu window has the same, see DMMenuHost): content put in it directly stayed portrait when the
 // Home Screen turned. The container is turned to how the layer really lies on the screen (UIKit's own conversion), like the menus' rotator.
-static UIView *gNativeRotator;
 static void DMNativeUpdateRotation(void) {
     UIWindow *l = gNativeLayer; if (!l || !gNativeRotator) return;
     // (only measured while the layer is on screen: a hidden window keeps stale bounds -- iPadOS 15 turns this window class itself once it
@@ -212,6 +254,15 @@ static void DMNativeUpdateRotation(void) {
     CGAffineTransform t = fabs(angle) > 0.01 ? CGAffineTransformMakeRotation(angle) : CGAffineTransformIdentity;
     atomic_store(&gDMNativeScrollTurn, MSBDScrollTurnOrientation(angle));   // (a trackpad's scroll in the windows is turned as they are shown: DMScrollDeltaToFixed)
     CGRect b = CGRectMake(0, 0, fabs(angle) > 0.01 ? screen.width : win.width, fabs(angle) > 0.01 ? screen.height : win.height);
+    if (gNativePinnedLayer && !gNativePinnedLayer.hidden && gNativePinnedRotator) {
+        CGSize pwin = gNativePinnedLayer.bounds.size;
+        if (!CGAffineTransformEqualToTransform(gNativePinnedRotator.transform, t) || !CGRectEqualToRect(gNativePinnedRotator.bounds, b)) {
+            gNativePinnedRotator.transform = CGAffineTransformIdentity;
+            gNativePinnedRotator.bounds = b;
+            gNativePinnedRotator.center = CGPointMake(pwin.width / 2.0, pwin.height / 2.0);
+            gNativePinnedRotator.transform = t;
+        }
+    }
     if (CGAffineTransformEqualToTransform(gNativeRotator.transform, t) && CGRectEqualToRect(gNativeRotator.bounds, b)) return;
     gNativeRotator.transform = CGAffineTransformIdentity;
     gNativeRotator.bounds = b;
@@ -253,6 +304,7 @@ static CGFloat DMNativeFrontLevel(void) {
     return want;
 }
 static void DMFinderPublishWindowCount(void);
+static void DMWindowPinSyncNative(void);
 static void DMNativeApplyLevel(void) {
     DMFinderPublishWindowCount();   // (the Dock's Finder dot: a window opened, closed or minimized passes here)
     if (!gNativeLayer) return;
@@ -263,7 +315,76 @@ static void DMNativeApplyLevel(void) {
         gNativeLayer.windowLevel = want;
         DMLog([NSString stringWithFormat:@"[native] layer at level %.1f (%@)", want, gNativeActive ? [@"active: " stringByAppendingString:gNativeActive.title ?: @"?"] : @"inactive"]);
     }
+    DMWindowPinSyncNative();
+    DMNativeSyncTextEffectsLevel();
 }
+static void DMNativeFollowActiveEditMenu(void);
+static NSMapTable<UIWindow *, NSArray<NSNumber *> *> *gNativeTextEffectsSaved;
+static void DMNativeSyncTextEffectsLevel(void) {
+    UIWindow *hostLayer = gNativeActive.window ?: gNativeLayer;
+    BOOL active = gNativeActive != nil && !gNativeActive.hidden;
+    BOOL hidden = !hostLayer || hostLayer.hidden;
+    if (!gNativeTextEffectsSaved) gNativeTextEffectsSaved = [NSMapTable weakToStrongObjectsMapTable];
+    if (!active || gNativeAway || hidden) {
+        for (UIWindow *tew in [[gNativeTextEffectsSaved keyEnumerator] allObjects]) {
+            NSArray<NSNumber *> *pair = [gNativeTextEffectsSaved objectForKey:tew];
+            if (pair.count == 2 && fabs(tew.windowLevel - pair[1].doubleValue) < 0.05) {
+                tew.windowLevel = pair[0].doubleValue;
+            }
+        }
+        [gNativeTextEffectsSaved removeAllObjects];
+        return;
+    }
+    static dispatch_once_t obsOnce;
+    dispatch_once(&obsOnce, ^{
+        for (NSNotificationName nn in @[UIWindowDidBecomeVisibleNotification, UIKeyboardWillShowNotification, UIKeyboardDidShowNotification]) {
+            [[NSNotificationCenter defaultCenter] addObserverForName:nn object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+                if (gNativeActive && !gNativeAway) DMNativeFollowActiveEditMenu();
+            }];
+        }
+    });
+    UIScreen *mainScr = [UIScreen mainScreen];
+    for (UIWindow *w in DMAllWindows()) {
+        if (w.hidden || (w.screen ?: mainScr) != mainScr) continue;
+        NSString *cn = NSStringFromClass([w class]);
+        if (![cn containsString:@"TextEffects"]) continue;
+        NSArray<NSNumber *> *saved = [gNativeTextEffectsSaved objectForKey:w];
+        double baseLevel = saved.count == 2 ? saved[0].doubleValue : w.windowLevel;
+        double raised = baseLevel;
+        if (MSBDNativeTextEffectsLevel(true, gNativeAway, false, hostLayer.windowLevel, kMenuWindowLevel, baseLevel, &raised)) {
+            if (fabs(w.windowLevel - raised) > 0.01) w.windowLevel = raised;
+            [gNativeTextEffectsSaved setObject:@[@(baseLevel), @(raised)] forKey:w];
+        } else if (saved.count == 2) {
+            if (fabs(w.windowLevel - saved[1].doubleValue) < 0.05) w.windowLevel = baseLevel;
+            [gNativeTextEffectsSaved removeObjectForKey:w];
+        }
+    }
+}
+
+__attribute__((unused)) static UIResponder *DMNativeActiveTypingResponder(DMNativeWindow *nw) {
+    if (!nw || nw.hidden) return nil;
+    UIWindow *hostLayer = nw.window ?: gNativeLayer;
+    UIResponder *fr = nil;
+    @try { fr = hostLayer ? [hostLayer valueForKey:@"firstResponder"] : nil; } @catch (id e) { fr = nil; }
+    if ([fr isKindOfClass:[UIView class]] && [(UIView *)fr isDescendantOfView:nw]) return fr;
+    NSMutableArray<UIView *> *q = [NSMutableArray arrayWithObject:nw];
+    int visited = 0;
+    while (q.count && visited < 8192) {
+        UIView *v = q.firstObject; [q removeObjectAtIndex:0];
+        visited++;
+        if (v.isFirstResponder) return v;
+        if (!v.hidden) [q addObjectsFromArray:v.subviews];
+    }
+    return nil;
+}
+
+static void DMNativeFollowActiveEditMenu(void) {
+    if (!gNativeActive || gNativeActive.hidden || gNativeAway) { DMNativeSyncTextEffectsLevel(); return; }
+    UIWindow *hostLayer = gNativeActive.window ?: gNativeLayer;
+    if (hostLayer) DMNativeKeepUIKitOverlaysInFront(hostLayer);
+    DMNativeSyncTextEffectsLevel();
+}
+
 // The native window that acts as the front app for the menu bar, or nil.
 static DMNativeWindow *DMNativeActiveApp(void) { return (gNativeActive && !gNativeActive.hidden && !gNativeLayer.hidden) ? gNativeActive : nil; }
 static BOOL DMNativeAnyActive(void) { return DMNativeActiveApp() != nil; }   // (StatusBar.x's Command-Tab hooks)
@@ -275,14 +396,22 @@ static void DMDesktopYieldKeys(void);   // (Desktop.h)
 static void DMAMCmdTabAppsForward(void);   // (ActMonDock.h: the apps have the screen again, for Command-Tab's order, 1.7.8)
 // The active window has the keys: SpringBoard holds the keyboard focus, the layer is the key window, and our key view its first responder -- unless
 // something is presented over the windows, or a text field of this window has the typing.
+#include "../common/WindowPin.h"
 static void DMNativeTakeKeys(DMNativeWindow *w) {
     DMNativeFocus(YES);
-    if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow];
-    // (typing goes to the active window only: a text field / view of another native window lets go -- the text window's keyboard stayed up
-    //  and kept the keys after a tap brought Finder in front of it, iPad 2 3 Oct)
-    UIResponder *fr = nil; @try { fr = [gNativeLayer valueForKey:@"firstResponder"]; } @catch (id e) {}
-    BOOL typingHere = [UIResponder dm_currentFirstResponderIsIn:gNativeLayer] && [fr isKindOfClass:[UIView class]] && [(UIView *)fr isDescendantOfView:w];
-    if (!gNativeLayer.rootViewController.presentedViewController && !typingHere && !gNativeKeys.isFirstResponder) [gNativeKeys becomeFirstResponder];
+    // (typing goes to the active window only: a text field / view of this window keeps its own host layer -- gNativePinnedLayer when pinned, else
+    //  gNativeLayer -- as keyWindow; otherwise gNativeLayer is keyWindow and gNativeKeys takes first responder for hardware shortcuts)
+    UIWindow *host = w.window ?: gNativeLayer;
+    UIResponder *fr = nil; @try { fr = host ? [host valueForKey:@"firstResponder"] : nil; } @catch (id e) {}
+    BOOL typingHere = host && [UIResponder dm_currentFirstResponderIsIn:host] && [fr isKindOfClass:[UIView class]] && [(UIView *)fr isDescendantOfView:w];
+    BOOL modalUp = gNativeLayer.rootViewController.presentedViewController != nil || (gNativePinnedLayer && gNativePinnedLayer.rootViewController.presentedViewController != nil);
+    MSBDPinNativeKeyFocus kf = MSBDPinDecideNativeKeyFocus(typingHere ? 1 : 0, modalUp ? 1 : 0);
+    if (kf.hostLayerTakesKey) {
+        if (!host.isKeyWindow) [host makeKeyWindow];
+    } else {
+        if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow];
+        if (kf.keyCatcherTakesFirstResponder && !gNativeKeys.isFirstResponder) [gNativeKeys becomeFirstResponder];
+    }
 }
 static void DMNativeSetActive(DMNativeWindow *w) {
     if (!w) DMNativeFocus(NO);   // (no native window active: the keyboard goes back to the apps, whatever the path here)
@@ -292,7 +421,7 @@ static void DMNativeSetActive(DMNativeWindow *w) {
     if (w == gNativeActive) { if (w) DMNativeTakeKeys(w); DMNativeApplyLevel(); return; }
     DMNativeWindow *was = gNativeActive;
     gNativeActive = w;
-    if (was) { [was setNeedsLayout]; if (was.onActiveChanged) was.onActiveChanged(was, NO); }
+    if (was) { [was endEditing:YES]; [was setNeedsLayout]; if (was.onActiveChanged) was.onActiveChanged(was, NO); }
     if (w && !was) { gNativeFrontAtActivation = [DMActiveApp() bundleIdentifier] ?: @""; gNativeActivatedAt = CACurrentMediaTime(); }
     if (w) {
         [gNativeWindows removeObjectIdenticalTo:w]; [gNativeWindows addObject:w];
@@ -301,6 +430,7 @@ static void DMNativeSetActive(DMNativeWindow *w) {
         DMNativeTakeKeys(w);
     } else {
         if ([gNativeLayer isKeyWindow]) [gNativeLayer endEditing:YES];
+        if (gNativePinnedLayer && [gNativePinnedLayer isKeyWindow]) [gNativePinnedLayer endEditing:YES];
         [gNativeKeys resignFirstResponder];
         DMNativeFocus(NO);
     }
@@ -366,9 +496,15 @@ static DMNativeWindow *DMNativeWindowAtScreenPoint(CGPoint p) {
     if (!gNativeLayer || gNativeLayer.hidden || gNativeAway || !gNativeWindows.count || gNativeRotator.alpha < 0.01) return nil;
     CGPoint lp = [gNativeLayer convertPoint:p fromCoordinateSpace:gNativeLayer.screen.coordinateSpace];
     UIView *hit = DMNativeLayerHitTest(gNativeLayer, @selector(hitTest:withEvent:), lp, nil);
+    BOOL hitPinned = NO;
+    if (gNativePinnedLayer && !gNativePinnedLayer.hidden) {
+        CGPoint pp = [gNativePinnedLayer convertPoint:p fromCoordinateSpace:gNativePinnedLayer.screen.coordinateSpace];
+        UIView *ph = DMNativeLayerHitTest(gNativePinnedLayer, @selector(hitTest:withEvent:), pp, nil);
+        if (ph) { hit = ph; hitPinned = YES; }
+    }
     if (!hit) return nil;
     for (UIView *v = hit; v; v = v.superview) if ([v isKindOfClass:[DMNativeWindow class]]) { gNativeLastHitChrome = [(DMNativeWindow *)v dm_isChrome:hit]; break; }
-    if (!gNativeActive && DMNativeWindowTaking(p, gNativeLayer.windowLevel)) return nil;
+    if (!hitPinned && !gNativeActive && DMNativeWindowTaking(p, gNativeLayer.windowLevel)) return nil;
     for (UIView *v = hit; v; v = v.superview) if ([v isKindOfClass:[DMNativeWindow class]]) return (DMNativeWindow *)v;
     return gNativeActive;
 }
@@ -485,7 +621,9 @@ static NSInteger gNativePressButtons;
 static BOOL gNativePressTaken;
 __attribute__((noinline)) static void DMNativeNotePress(UIEvent *e) {   // (a symbol of its own, as DMNativeTouchBegan: a crash here is Finder's)
     for (UITouch *t in e.allTouches) {
+        if (gNativePinnedLayer && t.window == gNativePinnedLayer && t.phase == UITouchPhaseBegan) goto note_it;
         if (t.phase != UITouchPhaseBegan || !gNativeLayer || t.window != gNativeLayer) continue;   // (not the system gestures' copy of it)
+    note_it:;
         NSInteger b = 0;
         if (@available(iOS 13.4, *)) b = (NSInteger)e.buttonMask;
         gNativePressTouch = t; gNativePressButtons = b; gNativePressTaken = NO;
@@ -508,7 +646,7 @@ static BOOL DMDesktopShownAtScreen(CGPoint sp);   // (Desktop.h: the desktop sho
 static BOOL DMDesktopTypingTakes(CGPoint sp, UIScreen *screen);   // (Desktop.h: the desktop types -- a name, a sticky note -- and the point is its typing's)
 static CGFloat DMDesktopWindowLevel(void);          // (Desktop.h: the level of the Home Screen's window the desktop is in)
 __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kept a symbol of its own: the crash guard names it -- tools/test-crashstep.sh)
-    if (!gNativeLayer || gNativeLayer.hidden || !gNativeWindows.count) return;
+    if (!gNativeLayer || (gNativeLayer.hidden && (!gNativePinnedLayer || gNativePinnedLayer.hidden)) || !gNativeWindows.count) return;
     DM_FEATURE_MARK("native-touch-activation");
     // (only a finger (direct) or a pointer click (indirect pointer) decides which window is active, as on a Mac: a trackpad's scroll / movement
     //  arrives as an INDIRECT touch (type 1) -- one of those, 288 ms after a Dock tap and away from the Dock, sent Finder back, M1 30 Sep 13:49)
@@ -550,6 +688,12 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     }
     CGPoint lp = [gNativeLayer convertPoint:p fromCoordinateSpace:gNativeLayer.screen.coordinateSpace];
     UIView *hit = DMNativeLayerHitTest(gNativeLayer, @selector(hitTest:withEvent:), lp, nil);
+    BOOL hitPinned = NO;
+    if (gNativePinnedLayer && !gNativePinnedLayer.hidden) {
+        CGPoint pp = [gNativePinnedLayer convertPoint:p fromCoordinateSpace:gNativePinnedLayer.screen.coordinateSpace];
+        UIView *ph = DMNativeLayerHitTest(gNativePinnedLayer, @selector(hitTest:withEvent:), pp, nil);
+        if (ph) { hit = ph; hitPinned = YES; }
+    }
 #if DEBUG
     if (hit && !gNativeActive && DMTestFlag("/tmp/macstatusbar-debug")) { UIWindow *cov = DMNativeWindowTaking(p, gNativeLayer.windowLevel);
         DMLog([NSString stringWithFormat:@"[native] touch at %@ on an inactive native window (touch window %@, layer level %.1f): %@", NSStringFromCGPoint(p), NSStringFromClass([t.window class]), gNativeLayer.windowLevel,
@@ -558,7 +702,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
 #if DEBUG
     if (gNativeActive && DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[native] touch began at %@ (window %@ point %@): hit %@", NSStringFromCGPoint(p), NSStringFromClass([t.window class]), NSStringFromCGPoint(wp), hit ? NSStringFromClass([hit class]) : @"none"]);
 #endif
-    if (hit && !gNativeActive && DMNativeWindowTaking(p, gNativeLayer.windowLevel)) hit = nil;   // (behind the apps: an app window above covers it there)
+    if (hit && !hitPinned && !gNativeActive && DMNativeWindowTaking(p, gNativeLayer.windowLevel)) hit = nil;   // (behind the apps: an app window above covers it there)
     // (the system gestures' copy of a touch on an inactive native window comes first: raising the layer now put it above the window the touch was
     //  already routed to, and UIKit then never offered the touch to it -- the first touch only activated Finder, iPad 2 30 Sep. The touch itself
     //  follows, let through to the layer by the switcher window (SBMainSwitcherWindow's hit test), and activates the window then.)
@@ -591,7 +735,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     // (the desktop's own chrome keeps Finder active at ANY level: with Aerial the active layer sits at 1034, above the Dock's window (25), so the
     //  Dock was never "above" it -- a tap on the Dock's Finder icon made Finder active and the same touch sent it back, M1 30 Sep 13:27)
     if (!taker) for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || w == gNativeLayer || w.alpha < 0.01) continue;
+        if (w.hidden || w == gNativeLayer || w == gNativePinnedLayer || w.alpha < 0.01) continue;
         NSString *c = NSStringFromClass([w class]);
         if (![c isEqualToString:@"SBFloatingDockWindow"] && ![c hasPrefix:@"MSB"]) continue;
         UIView *h = [w hitTest:[w convertPoint:p fromCoordinateSpace:w.screen.coordinateSpace] withEvent:nil];
@@ -605,6 +749,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     // window gives them back to it (DMNativeSetActive). Typing in a native window's field ends, as a click elsewhere ends it.
     if (DMDesktopShownAtScreen(p) && !DMNativeWindowTaking(p, DMDesktopWindowLevel())) {
         DM_FEATURE_MARK("native-desktop-keeps-active");
+        if (gNativePinnedLayer && [gNativePinnedLayer isKeyWindow]) { [gNativePinnedLayer endEditing:YES]; [gNativeLayer makeKeyWindow]; }
         if ([gNativeLayer isKeyWindow]) { [gNativeLayer endEditing:YES]; if (!gNativeLayer.rootViewController.presentedViewController && !gNativeKeys.isFirstResponder) [gNativeKeys becomeFirstResponder]; }
         DMLog([NSString stringWithFormat:@"[native] a touch on the desktop at %@ (Finder's): the native windows stay active and in front", NSStringFromCGPoint(p)]);
         return;
@@ -621,6 +766,8 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     UILabel *_titleLabel;
     UIView *_gripL, *_gripR;
     CGRect _panStart;
+    MSBDSmoothDrag _moveDrag, _resizeDrag;
+    __weak UITouch *_moveDownTouch, *_resizeDownTouch;
 }
 - (UIView *)titleBar { return _titleBar; }
 - (UIView *)contentView { return _content; }
@@ -675,6 +822,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     [_titleBar addSubview:_lights];
     UIPanGestureRecognizer *move = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dm_move:)];
     move.maximumNumberOfTouches = 1;
+    move.delegate = self;
     [_titleBar addGestureRecognizer:move];
     DMTitleTapAttach(_titleBar, kDMTitleNative);   // (a double tap: Settings > Windows & Multitasking > Double-Tap a Title Bar to -- Zoom unless changed, as before: TitleBarTap.h)
     for (int side = 0; side < 2; side++) {   // resize grips: both bottom corners, as in our other windows
@@ -686,6 +834,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
         g.center = CGPointMake(kNWGrip / 2.0, kNWGrip / 2.0);
         UIPanGestureRecognizer *rs = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dm_resize:)];
         rs.maximumNumberOfTouches = 1;
+        rs.delegate = self;
         [hot addGestureRecognizer:rs];
         [self addSubview:hot];
         if (side == 0) _gripL = hot; else _gripR = hot;
@@ -721,6 +870,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     [(DMLightGroup *)objc_getAssociatedObject(_lights, kLightGroupKey) apply];   // (colored only while this window is the active one, see DMNativeLightsToken)
     _titleLabel.frame = CGRectMake(kLightCell * 3.0 + 16.0, 0, b.size.width - 2.0 * (kLightCell * 3.0 + 16.0), th);
     _titleLabel.alpha = active ? 1.0 : 0.55;
+    DMPinSyncBarButton(_titleBar, [NSString stringWithFormat:@"native:%p", self], NO, active);
     _gripL.frame = CGRectMake(-kNWGrip / 2.0 + 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);
     _gripR.frame = CGRectMake(b.size.width - kNWGrip / 2.0 - 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);
     for (UIView *g in @[_gripL, _gripR]) { UIView *grip = g.subviews.firstObject; grip.backgroundColor = DMResizeGripColor(self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark); }
@@ -742,9 +892,38 @@ static CGRect DMNativeClamp(CGRect f, CGSize minSize) {
     return f;
 }
 static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state);   // (RecentStrip.h: the Recent Windows Strip steps aside for a drag over it)
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
+    UIView *sup = self.superview;
+    if (!sup || !t) return YES;
+    if (g.view == _titleBar) {
+        for (UIView *v = t.view; v && v != _titleBar; v = v.superview) if ([v isKindOfClass:[UIControl class]]) return NO;
+        UITouch *had = _moveDownTouch;
+        if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_moveDrag); _moveDownTouch = t; }
+        CGPoint p = [t locationInView:sup];
+        MSBDSmoothDragNoteDown(&_moveDrag, (uintptr_t)(__bridge void *)t, t.timestamp, p.x, p.y);
+    } else if (g.view == _gripL || g.view == _gripR) {
+        UITouch *had = _resizeDownTouch;
+        if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_resizeDrag); _resizeDownTouch = t; }
+        CGPoint p = [t locationInView:sup];
+        MSBDSmoothDragNoteDown(&_resizeDrag, (uintptr_t)(__bridge void *)t, t.timestamp, p.x, p.y);
+    }
+    return YES;
+}
 - (void)dm_move:(UIPanGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) { _panStart = self.frame; DMNativeSetActive(self); }
-    CGPoint d = [g translationInView:self.superview];
+    UIView *sup = self.superview;
+    if (!sup) return;
+    UITouch *dt = _moveDownTouch;
+    BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+    CGPoint p = [g locationInView:sup], raw = [g translationInView:sup];
+    BOOL end = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _panStart = self.frame;
+        DMNativeSetActive(self);
+        MSBDSmoothDragBegin(&_moveDrag, dtLive ? (uintptr_t)(__bridge void *)dt : 0, dtLive ? dt.timestamp : CACurrentMediaTime(), p.x, p.y, (int)g.numberOfTouches);
+    }
+    double dx = raw.x, dy = raw.y;
+    MSBDSmoothDragStep(&_moveDrag, g.numberOfTouches == 1, p.x, p.y, raw.x, raw.y, end, &dx, &dy);
+    CGPoint d = CGPointMake(dx, dy);
     CGRect f = _panStart; f.origin.x += d.x; f.origin.y += d.y;
     self.frame = DMNativeClamp(f, self.minSize);
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once; let go at its edge, the window goes in and comes back where it was)
@@ -776,8 +955,20 @@ static CGRect DMNativeResized(CGRect start, CGPoint d, int tag, CGSize minSize, 
     return f;
 }
 - (void)dm_resize:(UIPanGestureRecognizer *)g {
-    if (g.state == UIGestureRecognizerStateBegan) { _panStart = self.frame; DMNativeSetActive(self); }
-    CGPoint d = [g translationInView:self.superview];
+    UIView *sup = self.superview;
+    if (!sup) return;
+    UITouch *dt = _resizeDownTouch;
+    BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+    CGPoint p = [g locationInView:sup], raw = [g translationInView:sup];
+    BOOL end = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        _panStart = self.frame;
+        DMNativeSetActive(self);
+        MSBDSmoothDragBegin(&_resizeDrag, dtLive ? (uintptr_t)(__bridge void *)dt : 0, dtLive ? dt.timestamp : CACurrentMediaTime(), p.x, p.y, (int)g.numberOfTouches);
+    }
+    double dx = raw.x, dy = raw.y;
+    MSBDSmoothDragStep(&_resizeDrag, g.numberOfTouches == 1, p.x, p.y, raw.x, raw.y, end, &dx, &dy);
+    CGPoint d = CGPointMake(dx, dy);
     self.frame = DMNativeResized(_panStart, d, (int)g.view.tag, self.minSize, DMNativeDesktop(), NO);
     if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; DMTitleRecordMovedView(self); [self dm_keepOutOfSideDock:(g.view.tag == 0 ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom]; }   // (as a move)
 }
@@ -945,7 +1136,11 @@ __attribute__((noinline)) static BOOL DMNativeHandlePress(UIPress *p) {   // (ke
         BOOL shown = YES; DMNativeWindow *owner = nil;
         for (UIView *v = (UIView *)back; v; v = v.superview) { if (v.hidden || v.alpha < 0.01) shown = NO; if (!owner && [v isKindOfClass:[DMNativeWindow class]]) owner = (DMNativeWindow *)v; }
         BOOL otherSheet = NO; for (UIView *v in owner.subviews) if ([v isKindOfClass:[DMNativeSheet class]] && v != self) otherSheet = YES;   // (a sheet opened by the action keeps its own field)
-        if (shown && owner && owner == gNativeActive && !otherSheet && !back.isFirstResponder) [back becomeFirstResponder];
+        if (shown && owner && owner == gNativeActive && !otherSheet && !back.isFirstResponder) {
+            UIWindow *bh = ((UIView *)back).window ?: gNativeLayer;
+            if (bh && !bh.isKeyWindow) [bh makeKeyWindow];
+            [back becomeFirstResponder];
+        }
     }
 }
 - (void)dm_ok { [self dm_done:YES]; }
@@ -1032,7 +1227,7 @@ static BOOL DMNativeWindowKeys(DMNativeWindow *w, UIKey *key) {
     if (!sh.field) DMAXScreenChanged(t);   // (the question is read first; with a text field, the typing focus takes VoiceOver there by itself)
     sh.alpha = 0; panel.transform = CGAffineTransformMakeTranslation(0, -panel.bounds.size.height);
     MSBAnimate(0.22, 0, 0.9, UIViewAnimationOptionCurveEaseOut, ^{ sh.alpha = 1; panel.transform = CGAffineTransformIdentity; }, nil);
-    if (sh.field) { if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow]; [sh.field becomeFirstResponder]; [sh.field selectAll:nil]; }
+    if (sh.field) { UIWindow *shHost = sh.field.window ?: gNativeLayer; if (shHost && !shHost.isKeyWindow) [shHost makeKeyWindow]; [sh.field becomeFirstResponder]; [sh.field selectAll:nil]; }
 }
 @end
 // The layer turned with the iPad: every native window kept inside the new desktop -- at once (in the rotation's own animation), and once more

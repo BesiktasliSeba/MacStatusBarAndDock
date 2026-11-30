@@ -39,12 +39,25 @@ static NSString *MSBAckLicense(NSString *name) {
 		link.identifier = @"ACK_KEYPILOT_LINK";
 		link.buttonAction = @selector(msb_openKeyPilot:);
 		[s addObject:link];
+
+		PSSpecifier *mm = [PSSpecifier groupSpecifierWithID:@"ACK_MACMEMORYMONITOR"];
+		[mm setProperty:@"MacMemoryMonitor" forKey:@"label"];
+		[mm setName:@"MacMemoryMonitor"];
+		[mm setProperty:@"Memory Monitor in Optimize Performance was inspired by MacMemoryMonitor by ryan-helou (MIT License). No source code from MacMemoryMonitor is included." forKey:@"footerText"];
+		[s addObject:mm];
+		PSSpecifier *mmlink = [PSSpecifier preferenceSpecifierNamed:@"MacMemoryMonitor on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		mmlink.identifier = @"ACK_MACMEMORYMONITOR_LINK";
+		mmlink.buttonAction = @selector(msb_openMacMemoryMonitor:);
+		[s addObject:mmlink];
 		_specifiers = s;
 	}
 	return _specifiers;
 }
 - (void)msb_openKeyPilot:(PSSpecifier *)specifier {
 	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/wanghuangjie/KeyPilot"] options:@{} completionHandler:nil];
+}
+- (void)msb_openMacMemoryMonitor:(PSSpecifier *)specifier {
+	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/ryan-helou/MacMemoryMonitor"] options:@{} completionHandler:nil];
 }
 - (void)viewDidLoad {
 	[super viewDidLoad];

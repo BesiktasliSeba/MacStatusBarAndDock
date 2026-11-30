@@ -153,8 +153,8 @@ int main(int argc, char **argv) {
             WriteText(kSafeModeFile, "1");
             notify_post(MSBD_GATE_STATE);
             SimAdvance(35); SimPowerSourceChanged();
-            SimAdvance(5); SimPowerSourceChanged();
-            SimAdvance(5); SimPowerSourceChanged();
+            SimAdvance(5); B.soc = 91; SimPowerSourceChanged();
+            SimAdvance(5); B.soc = 90; SimPowerSourceChanged();
             Expect("persistent adapter cut 30..59 s after our cut ended: pulsed once, not on every power callback",
                    LogOccurrences("self-check: an adapter cut nobody holds was showing: raised and let go") == 1);
             { int was = gSimPid; gSimPid = 800; IOPMAssertionRelease(extCut); gSimPid = was; }

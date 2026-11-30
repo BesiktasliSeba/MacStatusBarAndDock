@@ -25,10 +25,13 @@
 #import <objc/message.h>
 #include <notify.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <os/log.h>
 #include "../common/MacLockScreen.h"
+#include "../common/MacLockBackdrop.h"
 #include "../common/MacLockCoexist.h"
 #include "../common/MacCardLook.h"
+#include "../common/MacLockNotifView.h"
 #include "../common/OtherTweaks.h"
 #include "../common/DesktopWallpaper.h"
 #include "../common/BannerStyle.h"   // (3.3: with Destra's banners in force, Mac-Style Cards leaves the cells to it)   // (Background "Desktop Picture": the picture Settings > Desktop chose, read as SpringBoard's desktop reads it)
@@ -145,7 +148,7 @@ static BOOL MLPart(int p) {
 static void MLReadPrefs(void) {
     CFPreferencesAppSynchronize(CFSTR(MLS_DOMAIN));
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
-    for (NSString *k in @[ @"enabled", @"clockStyle", @"background", @"cards", @"showUser", @"statusPair", @"picture", @"name" ]) {
+    for (NSString *k in @[ @"enabled", @"clockStyle", @"background", @"cards", @"showUser", @"statusPair", @"picture", @"name", @"showLockMessage", @"lockMessage", @"groupNotifications" ]) {
         id v = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)k, CFSTR(MLS_DOMAIN)));
         if (v) d[k] = v;
     }
@@ -210,6 +213,14 @@ static int MLViewsFind(int p, MLClassCache *cc) {
             }
             break;
         }
+        case kMLPartGroupNotifs: {
+            UIView *mp = MLIvar(cv, "_mainPageView");
+            for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) {
+                if (![NSStringFromClass([x.nextResponder class]) isEqualToString:@"CSCombinedListViewController"]) continue;
+                if (MLLayerWalk(&gTable, cc, x.layer, 3, NO, &f)) { MLLog(@"groupNotifs: %s in the list", class_getName(f.cls)); return kMLWhyView; }
+            }
+            break;
+        }
         case kMLPartUser: {
             UIView *ff = MLIvar(cv, "_fixedFooterView"), *tm = MLIvar(cv, "_teachableMomentsContainerView");
             if ([ff isKindOfClass:[UIView class]] && MLLayerWalk(&gTable, cc, ff.layer, 3, MLPlainRuleProven(), &f)) { MLLog(@"user: %s in the footer%s", class_getName(f.cls), f.plain ? " (plain)" : ""); return kMLWhyView; }
@@ -266,6 +277,7 @@ static void MLCheckAll(BOOL afterLayout) {
 // ---------------------------------------------------------------------------------------------------------------- the backdrop (2.4)
 static UIImageView *gBackdrop;
 static UIImage *gBackdropImage; static NSString *gBackdropKeyShown;
+static uint64_t gBackdropHashShown; static CFTimeInterval gBackdropHashCheckedAt;
 static BOOL gBackdropMaking; static CFTimeInterval gBackdropMakingAt;
 static int gStillFailures;   // (failed answers in a row: three = this iPadOS gives none; a success clears it -- review finding 8)
 static NSMutableSet *gEmptyKeys;   // (keys whose still had no picture in it: not read again until the source changes; the black backdrop, option b)
@@ -347,7 +359,11 @@ static NSString *MLDesktopPicturePath(void) {   // (Settings > Desktop > Desktop
     }
     return nil;
 }
-static id MLWallpaperController(void) { return MLObjCall(objc_getClass("SBWallpaperController"), @selector(sharedInstance)); }
+static id MLWallpaperController(void) {
+    if (![UIApplication sharedApplication]) return nil;
+    Class cls = objc_getClass("SBWallpaperController");
+    return MLObjCall(cls, @selector(sharedInstanceIfExists)) ?: MLObjCall(cls, @selector(sharedInstance));
+}
 // The source's identity, computed at each appearance (a few stats and reads, nothing watches at rest)
 static NSString *MLBackdropSource(void) {
     if (gS.background == kMLBackDesktop) { NSString *p = MLDesktopPicturePath(); return p ? [@"desktop " stringByAppendingString:MLFileStamp(p) ?: p] : nil; }
@@ -362,13 +378,155 @@ static NSString *MLBackdropSource(void) {
     }
     return any ? s : nil;
 }
+#define MLS_CAP_NOTIFY "com.besiktasliseba.maclockscreen/capUpdated"
+static NSString *MLOSBuildString(void) {
+    static NSString *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        char buf[64] = {0}; size_t len = sizeof(buf) - 1;
+        if (sysctlbyname("kern.osversion", buf, &len, NULL, 0) == 0 && buf[0]) s = @(buf);
+        else s = @"unknown";
+    });
+    return s;
+}
+static BOOL MLBacklightScreenIsOn(void) {
+    Class cls = objc_getClass("SBBacklightController");
+    id bl = MLObjCall(cls, @selector(sharedInstanceIfExists)) ?: MLObjCall(cls, @selector(sharedInstance));
+    return MLBoolCall(bl, @selector(screenIsOn), YES);
+}
+static CGImageRef MLTier1PreviewStill(id wc) {
+    id cache = MLObjCall(objc_getClass("SBWallpaperPreviewSnapshotCache"), @selector(sharedInstance)) ?: MLIvar(wc, "_previewSnapshotCache");
+    if (!cache) return NULL;
+    UIImage *img = MLObjCall(cache, NSSelectorFromString(@"lockScreenSnapshot"));
+    if (![img isKindOfClass:[UIImage class]]) {
+        for (NSString *selName in @[ @"snapshotForVariant:", @"imageForVariant:" ]) {
+            SEL sv = NSSelectorFromString(selName);
+            Method m = class_getInstanceMethod(object_getClass(cache), sv);
+            if (m && [cache respondsToSelector:sv] && method_getNumberOfArguments(m) == 3 && MLArgInt(m, 2)) {
+                id r = ((id (*)(id, SEL, long))objc_msgSend)(cache, sv, 0);
+                if ([r isKindOfClass:[UIImage class]]) { img = r; break; }
+            }
+        }
+    }
+    return [img isKindOfClass:[UIImage class]] && img.CGImage ? CGImageRetain(img.CGImage) : NULL;
+}
+static CGImageRef MLTier4WallpaperWindowStill(id wc) {
+    if (![NSThread isMainThread] || !MLBacklightScreenIsOn()) return NULL;
+    UIView *ww = MLIvar(wc, "_wallpaperWindow");
+    if (![ww isKindOfClass:[UIView class]] || ww.hidden || ww.alpha <= 0.01 || ww.bounds.size.width < 2 || ww.bounds.size.height < 2) return NULL;
+    CGSize bs = ww.bounds.size;
+    CGFloat longSide = MAX(bs.width, bs.height);
+    CGFloat k = longSide > 320.0 ? 320.0 / longSide : 1.0;
+    CGSize dst = CGSizeMake(MAX(16.0, round(bs.width * k)), MAX(16.0, round(bs.height * k)));
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = 1.0; fmt.opaque = YES;
+    UIImage *snap = [[[UIGraphicsImageRenderer alloc] initWithSize:dst format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *rc) {
+        [[UIColor blackColor] setFill];
+        UIRectFill(CGRectMake(0, 0, dst.width, dst.height));
+        if (![ww drawViewHierarchyInRect:CGRectMake(0, 0, dst.width, dst.height) afterScreenUpdates:NO]) {
+            CGContextSaveGState(rc.CGContext);
+            CGContextScaleCTM(rc.CGContext, dst.width / bs.width, dst.height / bs.height);
+            [ww.layer renderInContext:rc.CGContext];
+            CGContextRestoreGState(rc.CGContext);
+        }
+    }];
+    return snap.CGImage ? CGImageRetain(snap.CGImage) : NULL;
+}
+static void MLNoStill(NSString *why, BOOL structural);
+// 4-tier still acquisition for 17/18 posters (and 15/16 server fallback): preview cache -> 640px ImageIO original -> 640px ImageIO thumbnail -> 320px window snapshot while lit.
+static void MLFetchLockStill17(id wc, void (^finish)(UIImage *img)) {
+    CGImageRef t1 = MLPickPosterStillWaterfall(^CGImageRef{ return MLTier1PreviewStill(wc); }, nil, nil, nil, MLBacklightScreenIsOn());
+    if (t1) {
+        UIImage *img = [UIImage imageWithCGImage:t1];
+        CGImageRelease(t1);
+        finish(img);
+        return;
+    }
+    SEL origSel = NSSelectorFromString(@"wallpaperServer:fetchOriginalImageDataForVariant:completionHandler:");
+    Method mOrig = wc ? class_getInstanceMethod(object_getClass(wc), origSel) : NULL;
+    BOOL hasOrig = mOrig && [wc respondsToSelector:origSel] && method_getNumberOfArguments(mOrig) == 5 && MLArgInt(mOrig, 3);
+    SEL thSel = NSSelectorFromString(@"wallpaperServer:fetchThumbnailDataForVariant:completionHandler:");
+    Method mThumb = wc ? class_getInstanceMethod(object_getClass(wc), thSel) : NULL;
+    BOOL hasThumb = mThumb && [wc respondsToSelector:thSel] && method_getNumberOfArguments(mThumb) == 5 && MLArgInt(mThumb, 3);
+    if (!hasOrig && !hasThumb && !MLIvar(wc, "_wallpaperWindow")) {
+        if (gS.background == kMLBackBlurred) MLNoStill(@"no wallpaper still source on this iPadOS", YES);
+        finish(nil);
+        return;
+    }
+    void (^runTier3And4)(void) = ^{
+        if (!hasThumb) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                CGImageRef t4 = MLPickPosterStillWaterfall(nil, nil, nil, ^CGImageRef{ return MLTier4WallpaperWindowStill(wc); }, MLBacklightScreenIsOn());
+                UIImage *img = t4 ? [UIImage imageWithCGImage:t4] : nil;
+                if (t4) CGImageRelease(t4);
+                finish(img);
+            });
+            return;
+        }
+        ((void (*)(id, SEL, id, long, id))objc_msgSend)(wc, thSel, nil, 0, ^(id data) {
+            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+                CGImageRef t3 = [data isKindOfClass:[NSData class]] ? MLCreateDownsampledCGImage((__bridge CFDataRef)data, 640) : NULL;
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    CGImageRef chosen = MLPickPosterStillWaterfall(nil, nil, ^CGImageRef{ return t3; }, ^CGImageRef{ return MLTier4WallpaperWindowStill(wc); }, MLBacklightScreenIsOn());
+                    UIImage *img = chosen ? [UIImage imageWithCGImage:chosen] : nil;
+                    if (chosen) CGImageRelease(chosen);
+                    finish(img);
+                });
+            });
+        });
+    };
+    if (!hasOrig) { runTier3And4(); return; }
+    ((void (*)(id, SEL, id, long, id))objc_msgSend)(wc, origSel, nil, 0, ^(id data) {
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            CGImageRef t2 = [data isKindOfClass:[NSData class]] ? MLCreateDownsampledCGImage((__bridge CFDataRef)data, 640) : NULL;
+            if (t2 && !MLStillImageEmpty(t2)) {
+                UIImage *img = [UIImage imageWithCGImage:t2];
+                CGImageRelease(t2);
+                dispatch_async(dispatch_get_main_queue(), ^{ finish(img); });
+                return;
+            }
+            if (t2) CGImageRelease(t2);
+            dispatch_async(dispatch_get_main_queue(), runTier3And4);
+        });
+    });
+}
+static BOOL gProbingPosterCap, gPosterCapLaunchObserved;
+static void MLProbePosterCap17IfNeeded(void) {
+    if (gOS < 17 || !gS.enabled || gProbingPosterCap) return;
+    if (![UIApplication sharedApplication]) {
+        if (!gPosterCapLaunchObserved) {
+            gPosterCapLaunchObserved = YES;
+            [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidFinishLaunchingNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+                MLProbePosterCap17IfNeeded();
+            }];
+        }
+        return;
+    }
+    id wc = MLWallpaperController();
+    if (!wc) return;
+    NSString *posterSrc = MLPosterSource(MLIvar(wc, "_activeLockScreenPosterConfiguration"));
+    if (!posterSrc.length) return;
+    NSString *build = MLOSBuildString();
+    BOOL known = NO;
+    (void)MLPosterCapLoadAt(@MLS_POSTER_CAP_FILE, build, posterSrc, &known);
+    if (known) return;
+    gProbingPosterCap = YES;
+    MLFetchLockStill17(wc, ^(UIImage *img) {
+        gProbingPosterCap = NO;
+        BOOL ok = img.CGImage != NULL && !MLStillImageEmpty(img.CGImage);
+        MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, build, posterSrc, ok);
+        notify_post(MLS_CAP_NOTIFY);
+        MLLog(@"poster capability probed (%@): stillOK %d", posterSrc, ok);
+    });
+}
 static NSString *MLBackdropPath(BOOL landscape, BOOL key) { return [NSString stringWithFormat:key ? @MLS_BACKDROP_KEY_FMT : @MLS_BACKDROP_FILE_FMT, landscape ? 'L' : 'P']; }
 static void MLLayoutCoverParts(UIView *cv);
-static void MLBackdropStore(UIImage *img, NSString *key, BOOL landscape, CGSize still) {
+static void MLBackdropStore(UIImage *img, NSString *key, BOOL landscape, CGSize still, uint64_t srcHash) {
     NSData *png = UIImagePNGRepresentation(img);
     if (!png || !key) return;
     [png writeToFile:MLBackdropPath(landscape, NO) atomically:YES];
-    [MLBackdropStoredKey(key, still) writeToFile:MLBackdropPath(landscape, YES) atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    NSString *sk = [NSString stringWithFormat:@"%@ hash %016llx", MLBackdropStoredKey(key, still), (unsigned long long)srcHash];
+    [sk writeToFile:MLBackdropPath(landscape, YES) atomically:YES encoding:NSUTF8StringEncoding error:nil];
 }
 // (a still picture could not be read on this iPadOS: Settings offers Wallpaper only from now on, SpringBoard draws Wallpaper)
 static void MLNoStill(NSString *why, BOOL structural) {
@@ -379,29 +537,39 @@ static void MLNoStill(NSString *why, BOOL structural) {
 static void MLBackdropMake(NSString *key, BOOL landscape, CGSize screen, BOOL contrast) {
     if (gBackdropMaking && CACurrentMediaTime() - gBackdropMakingAt < 5) return;   // (an answer that never came does not block the next appearance: finding 9)
     gBackdropMaking = YES; gBackdropMakingAt = CACurrentMediaTime();
+    NSString *posterSrcForCap = gOS >= 17 ? MLPosterSource(MLIvar(MLWallpaperController(), "_activeLockScreenPosterConfiguration")) : nil;
     void (^done)(UIImage *) = ^(UIImage *src) {
-        if (!src) { gBackdropMaking = NO; if (gS.background == kMLBackBlurred) MLNoStill(@"no source", NO); return; }
+        if (!src) {
+            gBackdropMaking = NO;
+            if (gS.background == kMLBackBlurred && gOS >= 17 && posterSrcForCap.length) { MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrcForCap, NO); notify_post(MLS_CAP_NOTIFY); }
+            if (gS.background == kMLBackBlurred) MLNoStill(@"no source", NO);
+            return;
+        }
         gStillFailures = 0;
         BOOL wallpaperStill = gS.background == kMLBackBlurred;   // (the wallpaper's or poster's still, not our Desktop Picture)
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{ @autoreleasepool {
             CFTimeInterval t0 = CACurrentMediaTime();
             BOOL empty = NO;
+            uint64_t srcHash = src.CGImage ? MLImageLuminanceHash64(src.CGImage) : 0ULL;
             UIImage *img = MLBlurred(src, screen, contrast, &empty);
             double ms = (CACurrentMediaTime() - t0) * 1000;
             CGSize still = src.CGImage ? CGSizeMake(CGImageGetWidth(src.CGImage), CGImageGetHeight(src.CGImage)) : CGSizeZero;
-            if (img) MLBackdropStore(img, key, landscape, still);
+            if (img) MLBackdropStore(img, key, landscape, still, srcHash);
             dispatch_async(dispatch_get_main_queue(), ^{
                 gBackdropMaking = NO;
                 if (empty) {   // (the black backdrop, option b: not stored, not drawn; this key is not read again until the source changes)
                     if (!gEmptyKeys || gEmptyKeys.count >= 8) gEmptyKeys = [NSMutableSet set];
                     [gEmptyKeys addObject:key];
+                    if (wallpaperStill && gOS >= 17 && posterSrcForCap.length) { MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrcForCap, NO); notify_post(MLS_CAP_NOTIFY); }
                     MLLog(@"the %.0f x %.0f still has no picture in it (every pixel black or clear): no backdrop, the wallpaper stays as iPadOS draws it", still.width, still.height);
                     return;
                 }
                 MLLog(@"backdrop made in %.1f ms (%@) from a %.0f x %.0f still, %@", ms, img ? @"stored" : @"failed", still.width, still.height, landscape ? @"landscape" : @"portrait");
                 if (!img) return;
+                if (wallpaperStill && gOS >= 17 && posterSrcForCap.length) { MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrcForCap, YES); notify_post(MLS_CAP_NOTIFY); }
                 if (wallpaperStill && gOS >= 17 && gS.enabled && !gStillRead) { gStillRead = YES; MLWriteState(); }   // (only 17/18 read it)
                 gBackdropImage = img; gBackdropKeyShown = key;
+                gBackdropHashShown = srcHash; gBackdropHashCheckedAt = CACurrentMediaTime();
                 UIView *cv = MLCoverView();
                 if (cv) MLLayoutCoverParts(cv);
             });
@@ -419,15 +587,7 @@ static void MLBackdropMake(NSString *key, BOOL landscape, CGSize screen, BOOL co
         UIImage *img = MLObjCall(v, NSSelectorFromString(@"_displayedImage"));
         if ([img isKindOfClass:[UIImage class]]) { done(img); return; }
     }
-    // (17/18, and 15/16 without that view: the wallpaper server's thumbnail of the lock variant; B0: 17.5.1 366 x 488, answered on the main thread)
-    SEL th = NSSelectorFromString(@"wallpaperServer:fetchThumbnailDataForVariant:completionHandler:");
-    Method m = wc ? class_getInstanceMethod(object_getClass(wc), th) : NULL;
-    if (!m || method_getNumberOfArguments(m) != 5 || !MLArgInt(m, 3)) { gBackdropMaking = NO; if (gS.background == kMLBackBlurred) MLNoStill(@"no thumbnail call on this iPadOS", YES); return; }
-    void (^answer)(id) = ^(id data) {
-        UIImage *img = [data isKindOfClass:[NSData class]] ? [UIImage imageWithData:data] : nil;
-        if ([NSThread isMainThread]) done(img); else dispatch_async(dispatch_get_main_queue(), ^{ done(img); });
-    };
-    ((void (*)(id, SEL, id, long, id))objc_msgSend)(wc, th, nil, 0, answer);
+    MLFetchLockStill17(wc, done);
 }
 // At an appearance: the picture for this key, from memory, then the disk (decoded before the first frame), else made (shown when ready).
 static void MLBackdropPrepare(UIView *cv) {
@@ -436,22 +596,56 @@ static void MLBackdropPrepare(UIView *cv) {
     BOOL dark = cv.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     NSString *key = MLBackdropKey(MLBackdropSource(), landscape, dark, contrast);
     if (!key) { if (gS.background == kMLBackBlurred) MLNoStill(@"no source identity", NO); return; }
-    if (gBackdropImage && [gBackdropKeyShown isEqualToString:key]) return;
+
+    // Fast path: serve directly from RAM without reading disk when key matches (re-verifying 17/18 poster luminance at most once per 12 s).
+    if (gBackdropImage && [gBackdropKeyShown isEqualToString:key]) {
+        if (gOS < 17 || gS.background != kMLBackBlurred || gBackdropHashShown == 0 || (CACurrentMediaTime() - gBackdropHashCheckedAt) < 12.0) {
+            return;
+        }
+        gBackdropHashCheckedAt = CACurrentMediaTime();
+        BOOL ramHashMismatch = NO;
+        CGImageRef t1 = MLTier1PreviewStill(MLWallpaperController());
+        if (t1 && !MLStillImageEmpty(t1)) {
+            if (MLImageLuminanceHash64(t1) != gBackdropHashShown) ramHashMismatch = YES;
+        }
+        if (t1) CGImageRelease(t1);
+        if (!ramHashMismatch) return;
+    }
+
     if ([gEmptyKeys containsObject:key]) { gBackdropImage = nil; gBackdropKeyShown = nil; return; }   // (its still had no picture in it: the wallpaper as iPadOS draws it)
+
+    BOOL previewHashMismatch = NO;
     NSString *disk = [NSString stringWithContentsOfFile:MLBackdropPath(landscape, YES) encoding:NSUTF8StringEncoding error:nil];
-    if (MLBackdropKeyMatches(disk, key)) {
+    uint64_t parsedDiskHash = 0;
+    if (gOS >= 17 && gS.background == kMLBackBlurred && disk.length) {
+        NSRange hr = [disk rangeOfString:@" hash "];
+        if (hr.location != NSNotFound) {
+            CGImageRef t1 = MLTier1PreviewStill(MLWallpaperController());
+            if (t1 && !MLStillImageEmpty(t1)) {
+                uint64_t curH = MLImageLuminanceHash64(t1);
+                NSString *want = [NSString stringWithFormat:@" hash %016llx", (unsigned long long)curH];
+                if (![[disk substringFromIndex:hr.location] hasPrefix:want]) previewHashMismatch = YES;
+                else parsedDiskHash = curH;
+            }
+            if (t1) CGImageRelease(t1);
+        }
+    }
+    if (!previewHashMismatch && MLBackdropKeyMatches(disk, key)) {
         CFTimeInterval t0 = CACurrentMediaTime();
         UIImage *img = [UIImage imageWithContentsOfFile:MLBackdropPath(landscape, NO)];
         img = [img imageByPreparingForDisplay] ?: img;   // (decoded now, on this pass: whole from the first frame)
         if (img) {
-            gBackdropImage = img; gBackdropKeyShown = key; MLLog(@"backdrop from the disk in %.2f ms", (CACurrentMediaTime() - t0) * 1000);
+            gBackdropImage = img; gBackdropKeyShown = key;
+            gBackdropHashShown = parsedDiskHash; gBackdropHashCheckedAt = CACurrentMediaTime();
+            MLLog(@"backdrop from the disk in %.2f ms", (CACurrentMediaTime() - t0) * 1000);
             if (gS.background == kMLBackBlurred && gOS >= 17 && !gStillRead) { gStillRead = YES; MLWriteState(); }   // (stored only from a still with a picture in it; only 17/18 read it)
             return;
         }
     }
-    gBackdropImage = nil; gBackdropKeyShown = nil;
+    gBackdropImage = nil; gBackdropKeyShown = nil; gBackdropHashShown = 0;
     MLBackdropMake(key, landscape, cv.bounds.size, contrast);
 }
+static unsigned gDepthCheckGen;
 static void MLFloatLayer(BOOL hide) {   // (17/18: the depth effect's floating layer, through SpringBoard's own call, balanced)
     if (gOS < 17) return;
     id pm = MLPresentationManager();
@@ -471,13 +665,14 @@ static void MLFloatLayer(BOOL hide) {   // (17/18: the depth effect's floating l
     }
 }
 static void MLBackdropDrop(void) {
+    ++gDepthCheckGen;
     [gBackdrop removeFromSuperview];
     gBackdrop.image = nil;
     gBackdrop = nil;
     MLFloatLayer(NO);
 }
 // (17/18, 12.7) a depth poster's subject still drawn over our backdrop after SpringBoard's own call: the backdrop stands down for this appearance
-// (the wallpaper and its depth effect as iPadOS draws them; our clock stays). Read a main-queue turn after the call (its animation's end values).
+// (the wallpaper and its depth effect as iPadOS draws them; our clock stays). Read a main-queue turn after the call and re-checked at +0.35 s.
 static BOOL MLDepthLayerDrawn(UIView *cv, BOOL *present) {
     UIView *c = MLIvar(cv, "_wallpaperFloatingLayerContainerView");
     *present = NO;
@@ -492,17 +687,29 @@ static BOOL MLDepthLayerDrawn(UIView *cv, BOOL *present) {
     }
     return NO;
 }
+static BOOL MLDepthStillDrawnNow(void) {
+    UIView *cv = MLCoverView();
+    if (!cv.window || !gBackdrop.superview || gDepthDown) return NO;
+    BOOL present = NO, drawn = MLDepthLayerDrawn(cv, &present);
+    return MLDepthStandsDown(YES, present, drawn);
+}
+static void MLDepthCheckNow(void) {
+    if (!MLDepthStillDrawnNow()) return;
+    gDepthDown = YES;
+    MLLog(@"the depth effect is still drawn over the backdrop after SpringBoard's call: the wallpaper stays as iPadOS draws it for this appearance");
+    MLBackdropDrop();
+    [MLCoverView() setNeedsLayout];
+}
 static void MLDepthCheckSoon(void) {
     if (gOS < 17) return;
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIView *cv = MLCoverView();
-        if (!cv.window || !gBackdrop.superview || gDepthDown) return;
-        BOOL present = NO, drawn = MLDepthLayerDrawn(cv, &present);
-        if (!MLDepthStandsDown(YES, present, drawn)) return;
-        gDepthDown = YES;
-        MLLog(@"the depth effect is still drawn over the backdrop after SpringBoard's call: the wallpaper stays as iPadOS draws it for this appearance");
-        MLBackdropDrop();
-        [cv setNeedsLayout];
+    unsigned gen = ++gDepthCheckGen;
+    // Wait for SpringBoard's setWallpaperFloatingLayerHidden:YES crossfade (~200-300 ms) to finish on warm-cache loads,
+    // then require two consecutive positive checks (+0.40 s and +0.65 s) before standing down.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gen != gDepthCheckGen || !MLDepthStillDrawnNow()) return;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (gen == gDepthCheckGen) MLDepthCheckNow();
+        });
     });
 }
 
@@ -703,6 +910,409 @@ static void MLCardLayout(UIView *platter) {
 }
 static void MLCardsGiveBack(void) { for (UIView *p in [gCards allObjects]) MSBDMacCardRestore(p); [gCards removeAllObjects]; }
 
+// ---------------------------------------------------------------------------------------------------------------- grouped notifications (1.8.9.2)
+static MLNotifModel *gNotifModel;
+static MLNotifStripView *gNotifStrip;
+static MLNotifGroupBar *gNotifBar;
+static NSHashTable *gNotifHiddenCells;
+static NSHashTable *gNotifShiftedCells;
+static NSMutableDictionary<NSString *, id> *gNotifSampleReq;
+static __weak UIViewController *gNotifStructuredVC;
+static __weak UIView *gNotifLastListView;
+static NSString *gNotifLastListSig;
+static NSString *gNotifLastStripSig;
+static CGFloat gNotifMinExpandedTopInCV;
+
+static void MLNotifResetCellShifts(void) {
+    for (UIView *c in [gNotifShiftedCells allObjects]) {
+        c.transform = CGAffineTransformIdentity;
+    }
+    [gNotifShiftedCells removeAllObjects];
+}
+
+static NSString *MLNotifAppName(NSString *secID, id req) {
+    if (secID.length) {
+        Class sbc = objc_getClass("SBApplicationController");
+        id ctl = sbc ? MLObjCall(sbc, @selector(sharedInstance)) : nil;
+        SEL appSel = NSSelectorFromString(@"applicationWithBundleIdentifier:");
+        if (ctl && [ctl respondsToSelector:appSel]) {
+            Method m = class_getInstanceMethod(object_getClass(ctl), appSel);
+            const char *e = m ? method_getTypeEncoding(m) : NULL;
+            if (e && e[0] == '@' && method_getNumberOfArguments(m) == 3) {
+                id app = ((id (*)(id, SEL, id))objc_msgSend)(ctl, appSel, secID);
+                id dn = MLObjCall(app, NSSelectorFromString(@"displayName"));
+                if ([dn isKindOfClass:[NSString class]] && [(NSString *)dn length]) return dn;
+            }
+        }
+    }
+    id content = MLObjCall(req, NSSelectorFromString(@"content"));
+    id hdr = MLObjCall(content, NSSelectorFromString(@"header"));
+    if ([hdr isKindOfClass:[NSString class]] && [(NSString *)hdr length]) return hdr;
+    return secID ?: @"App";
+}
+
+static void MLNotifIngestRequest(id req, NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec) {
+    if (!req) return;
+    id reqID = MLObjCall(req, NSSelectorFromString(@"notificationIdentifier"));
+    id secID = MLObjCall(req, NSSelectorFromString(@"sectionIdentifier"));
+    if (![reqID isKindOfClass:[NSString class]] || ![(NSString *)reqID length]) return;
+    if (![secID isKindOfClass:[NSString class]] || ![(NSString *)secID length]) return;
+    if (MLNotifIsExemptAdjunctOrActivity(@"", secID)) return;
+    if (clearTargetSec.length && [(NSString *)secID isEqualToString:clearTargetSec] && matchReqs && ![matchReqs containsObject:req]) {
+        [matchReqs addObject:req];
+    }
+    id tsObj = MLObjCall(req, NSSelectorFromString(@"timestamp"));
+    double ts = [tsObj isKindOfClass:[NSDate class]] ? [(NSDate *)tsObj timeIntervalSince1970] : 0.0;
+    double now = [[NSDate date] timeIntervalSince1970];
+    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    if ([gNotifModel isRequestSuppressed:reqID sectionID:secID requestTimestamp:ts now:now]) return;
+    if (!gNotifSampleReq) gNotifSampleReq = [NSMutableDictionary dictionary];
+    gNotifSampleReq[secID] = req;
+    [gNotifModel upsertRequestID:reqID sectionID:secID appName:MLNotifAppName(secID, req) timestamp:ts now:now];
+    if (liveIDs) [liveIDs addObject:reqID];
+}
+
+static UIView *MLNotifEnclosingCell(UIView *v, UIView *stopAt) {
+    for (UIView *cur = v; cur && cur != stopAt; cur = cur.superview) {
+        if ([NSStringFromClass([cur class]) isEqualToString:@"NCNotificationListCell"]) return cur;
+    }
+    return v;
+}
+
+static void MLNotifWalkList(UIView *v, UIView *listView, BOOL active, NSString *selectedSec,
+                            NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec,
+                            NSMutableArray<UIView *> *visibleCellsOut, CGFloat *ioFirstAnyMinY, int depth) {
+    if (!v || depth > 7 || MLIsTaggedOurs(v.layer)) return;
+    NSString *cn = NSStringFromClass([v class]);
+    if (MLNotifIsExemptAdjunctOrActivity(cn, @"")) return;
+    if ([cn hasPrefix:@"NCNotificationListCountIndicator"]) {
+        MLHideIn(&gNotifHiddenCells, v, active && MLNotifShouldHideCell(YES, cn, NO, @"", selectedSec));
+        return;
+    }
+    id req = MLObjCall(v, NSSelectorFromString(@"notificationRequest"));
+    if (!req && [v.nextResponder isKindOfClass:[UIViewController class]]) {
+        req = MLObjCall(v.nextResponder, NSSelectorFromString(@"notificationRequest"));
+    }
+    if (req) {
+        MLNotifIngestRequest(req, liveIDs, matchReqs, clearTargetSec);
+        id reqIDObj = MLObjCall(req, NSSelectorFromString(@"notificationIdentifier"));
+        id secObj = MLObjCall(req, NSSelectorFromString(@"sectionIdentifier"));
+        id tsObj = MLObjCall(req, NSSelectorFromString(@"timestamp"));
+        NSString *reqID = [reqIDObj isKindOfClass:[NSString class]] ? reqIDObj : @"";
+        NSString *secID = [secObj isKindOfClass:[NSString class]] ? secObj : @"";
+        double ts = [tsObj isKindOfClass:[NSDate class]] ? [(NSDate *)tsObj timeIntervalSince1970] : 0.0;
+        BOOL suppressed = active && gNotifModel && [gNotifModel isRequestSuppressed:reqID sectionID:secID requestTimestamp:ts now:[[NSDate date] timeIntervalSince1970]];
+        UIView *cell = MLNotifEnclosingCell(v, listView);
+        if (!suppressed && ioFirstAnyMinY && cell.window && listView.window) {
+            CGRect rInList = [listView convertRect:cell.bounds fromView:cell];
+            if (rInList.size.height > 1.0 && rInList.origin.y < *ioFirstAnyMinY) {
+                *ioFirstAnyMinY = rInList.origin.y;
+            }
+        }
+        BOOL hide = suppressed || (active && MLNotifShouldHideCell(YES, NSStringFromClass([cell class]), YES, secID, selectedSec));
+        MLHideIn(&gNotifHiddenCells, cell, hide);
+        if (!hide && visibleCellsOut && ![visibleCellsOut containsObject:cell]) {
+            [visibleCellsOut addObject:cell];
+        }
+        return;
+    }
+    for (UIView *s in v.subviews) {
+        MLNotifWalkList(s, listView, active, selectedSec, liveIDs, matchReqs, clearTargetSec, visibleCellsOut, ioFirstAnyMinY, depth + 1);
+    }
+}
+
+static void MLNotifScanSectionListObject(id listObj, NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec, BOOL invokeSectionClear) {
+    if (!listObj) return;
+    for (NSString *arrGetter in @[ @"allNotificationRequests", @"notificationRequests" ]) {
+        id arr = MLObjCall(listObj, NSSelectorFromString(arrGetter));
+        if ([arr isKindOfClass:[NSArray class]]) {
+            for (id req in (NSArray *)arr) MLNotifIngestRequest(req, liveIDs, matchReqs, clearTargetSec);
+        }
+    }
+    for (NSString *secGetter in @[ @"notificationSections", @"sections", @"sectionLists" ]) {
+        id secs = MLObjCall(listObj, NSSelectorFromString(secGetter));
+        if (![secs isKindOfClass:[NSArray class]]) continue;
+        for (id sec in (NSArray *)secs) {
+            id secID = MLObjCall(sec, NSSelectorFromString(@"sectionIdentifier"));
+            // Collect requests FIRST before invoking clearAll (which mutates sec locally without withdrawing from BBServer)!
+            id reqs = MLObjCall(sec, NSSelectorFromString(@"allNotificationRequests")) ?: MLObjCall(sec, NSSelectorFromString(@"notificationRequests"));
+            if ([reqs isKindOfClass:[NSArray class]]) {
+                for (id req in (NSArray *)reqs) MLNotifIngestRequest(req, liveIDs, matchReqs, clearTargetSec);
+            }
+            if (invokeSectionClear && clearTargetSec.length && [secID isKindOfClass:[NSString class]] && [(NSString *)secID isEqualToString:clearTargetSec]) {
+                for (NSString *clr in @[ @"clearAll", @"clearAllNotificationRequests" ]) {
+                    SEL cs = NSSelectorFromString(clr);
+                    Method m = class_getInstanceMethod(object_getClass(sec), cs);
+                    const char *e = m ? method_getTypeEncoding(m) : NULL;
+                    if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 2) {
+                        ((void (*)(id, SEL))objc_msgSend)(sec, cs);
+                        break;
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void MLNotifScanStructuredVC(UIViewController *vc, NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec, BOOL invokeSectionClear) {
+    if (!vc) return;
+    // iPadOS 18 renamed NCNotificationStructuredListViewController.masterList -> listModel (NCNotificationRootList).
+    for (NSString *prop in @[ @"listModel", @"masterList", @"rootList", @"incomingSectionList", @"historySectionList" ]) {
+        MLNotifScanSectionListObject(MLObjCall(vc, NSSelectorFromString(prop)), liveIDs, matchReqs, clearTargetSec, invokeSectionClear);
+    }
+}
+
+static void MLNotifGiveBack(void) {
+    MLNotifResetCellShifts();
+    for (UIView *v in [gNotifHiddenCells allObjects]) v.hidden = NO;
+    [gNotifHiddenCells removeAllObjects];
+    [gNotifStrip removeFromSuperview]; gNotifStrip = nil;
+    [gNotifBar removeFromSuperview]; gNotifBar = nil;
+    gNotifLastListSig = nil;
+    gNotifLastStripSig = nil;
+    gNotifMinExpandedTopInCV = 0.0;
+}
+
+static void MLNotifClearSection(NSString *secID) {
+    if (!secID.length) return;
+    NSMutableArray *reqs = [NSMutableArray array];
+    UIView *lv = gNotifLastListView;
+    if (lv) MLNotifWalkList(lv, lv, MLPart(kMLPartGroupNotifs), gNotifModel.selectedSection, nil, reqs, secID, nil, NULL, 0);
+    UIViewController *vc = gNotifStructuredVC;
+    MLNotifScanStructuredVC(vc, nil, reqs, secID, YES);
+    NSMutableArray<NSString *> *clearedIDs = [NSMutableArray arrayWithCapacity:reqs.count];
+    for (id r in reqs) {
+        id rid = MLObjCall(r, NSSelectorFromString(@"notificationIdentifier"));
+        if ([rid isKindOfClass:[NSString class]] && [(NSString *)rid length]) [clearedIDs addObject:rid];
+    }
+    if (reqs.count) {
+        SEL reqClear = NSSelectorFromString(@"destination:requestsClearingNotificationRequests:");
+        id appDisp = MLObjCall([UIApplication sharedApplication], NSSelectorFromString(@"notificationDispatcher"));
+        id disp = MLObjCall(appDisp, NSSelectorFromString(@"dispatcher"));
+        id reg = MLObjCall(disp, NSSelectorFromString(@"destinationsRegistry"));
+        NSDictionary *dests = MLObjCall(reg, NSSelectorFromString(@"destinations"));
+        id dest = nil;
+        if ([dests isKindOfClass:[NSDictionary class]]) {
+            for (id x in dests.allValues) if ([NSStringFromClass([x class]) isEqualToString:@"CSNotificationDispatcher"]) { dest = x; break; }
+            if (!dest) for (id x in dests.allValues) if ([NSStringFromClass([x class]) isEqualToString:@"SBNotificationCenterDestination"]) { dest = x; break; }
+        }
+        if (disp && dest && [disp respondsToSelector:reqClear]) {
+            @try { ((void (*)(id, SEL, id, id))objc_msgSend)(disp, reqClear, dest, [NSSet setWithArray:reqs]); }
+            @catch (NSException *e) {}
+        } else if (vc) {
+            id del = MLObjCall(vc, @selector(delegate));
+            if (del && [del respondsToSelector:reqClear]) {
+                Method m = class_getInstanceMethod(object_getClass(del), reqClear);
+                const char *e = m ? method_getTypeEncoding(m) : NULL;
+                if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 4) {
+                    ((void (*)(id, SEL, id, id))objc_msgSend)(del, reqClear, vc, [NSSet setWithArray:reqs]);
+                }
+            }
+        }
+    }
+    double now = [[NSDate date] timeIntervalSince1970];
+    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    [gNotifModel markSectionCleared:secID requestIDs:clearedIDs now:now];
+    [gNotifModel removeAllInSection:secID now:now];
+    MLLog(@"notif clear %@: %lu requests withdrawn (4.0 s tombstone armed)", secID, (unsigned long)reqs.count);
+    [gNotifSampleReq removeObjectForKey:secID];
+    gNotifLastListSig = nil;
+    gNotifLastStripSig = nil;
+    [lv setNeedsLayout];
+    UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
+    [mp setNeedsLayout];
+}
+
+static void MLNotifTapSection(NSString *secID) {
+    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    [gNotifModel toggleSectionSelection:secID];
+    gNotifLastListSig = nil;
+    gNotifLastStripSig = nil;
+    UIViewController *vc = gNotifStructuredVC;
+    if (gNotifModel.selectedSection.length && vc) {
+        SEL revSel = NSSelectorFromString(@"revealNotificationHistory:animated:");
+        if ([vc respondsToSelector:revSel]) {
+            Method m = class_getInstanceMethod(object_getClass(vc), revSel);
+            const char *e = m ? method_getTypeEncoding(m) : NULL;
+            if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 4) {
+                ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, revSel, YES, YES);
+            }
+        }
+    }
+    [gNotifLastListView setNeedsLayout];
+    UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
+    [mp setNeedsLayout];
+}
+
+static void MLNotifPackVisibleCellsInList(UIView *listView, NSArray<UIView *> *visibleCells, CGFloat firstAnyMinY) {
+    if (!listView.window || !visibleCells.count) return;
+    UIView *cv = MLCoverView();
+    if (!cv) return;
+    NSArray<UIView *> *sorted = [visibleCells sortedArrayUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ya = [listView convertRect:a.bounds fromView:a].origin.y;
+        CGFloat yb = [listView convertRect:b.bounds fromView:b].origin.y;
+        if (ya < yb) return NSOrderedAscending;
+        if (ya > yb) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+    size_t n = sorted.count;
+    double *origins = (double *)calloc(n, sizeof(double));
+    double *heights = (double *)calloc(n, sizeof(double));
+    double *dys = (double *)calloc(n, sizeof(double));
+    if (!origins || !heights || !dys) { free(origins); free(heights); free(dys); return; }
+
+    for (size_t i = 0; i < n; i++) {
+        CGRect r = [listView convertRect:sorted[i].bounds fromView:sorted[i]];
+        origins[i] = (double)r.origin.y;
+        heights[i] = (double)r.size.height;
+    }
+    if (!(firstAnyMinY < 1e8)) firstAnyMinY = (CGFloat)origins[0];
+
+    CGFloat scrollDelta = 0.0;
+    if ([listView isKindOfClass:[UIScrollView class]]) {
+        UIScrollView *sv = (UIScrollView *)listView;
+        scrollDelta = sv.contentOffset.y + sv.adjustedContentInset.top;
+    }
+    double unscrolledFirstInCV = (double)([cv convertPoint:CGPointMake(0.0, firstAnyMinY) fromView:listView].y + scrollDelta);
+    double minTopInCV = gNotifMinExpandedTopInCV > 1.0 ? (double)gNotifMinExpandedTopInCV : 186.0;
+
+    MLNotifPackCellTranslations(origins, heights, n, (double)firstAnyMinY, unscrolledFirstInCV, minTopInCV, 10.0, dys);
+    if (!gNotifShiftedCells) gNotifShiftedCells = [NSHashTable weakObjectsHashTable];
+    for (size_t i = 0; i < n; i++) {
+        if (fabs(dys[i]) >= 0.5) {
+            sorted[i].transform = CGAffineTransformMakeTranslation(0.0, (CGFloat)dys[i]);
+            [gNotifShiftedCells addObject:sorted[i]];
+        }
+    }
+    free(origins);
+    free(heights);
+    free(dys);
+}
+
+static void MLNotifListLayout(UIView *listView) {
+    if (!MLPart(kMLPartGroupNotifs)) {
+        if (gNotifHiddenCells.count || gNotifShiftedCells.count || gNotifStrip || gNotifBar) MLNotifGiveBack();
+        return;
+    }
+    gNotifLastListView = listView;
+    for (UIResponder *r = listView.nextResponder; r; r = r.nextResponder) {
+        if ([NSStringFromClass([r class]) isEqualToString:@"NCNotificationStructuredListViewController"] && [r isKindOfClass:[UIViewController class]]) {
+            gNotifStructuredVC = (UIViewController *)r;
+            break;
+        }
+    }
+    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    NSMutableSet<NSString *> *liveIDs = [NSMutableSet set];
+    MLNotifScanStructuredVC(gNotifStructuredVC, liveIDs, nil, nil, NO);
+    NSString *beforeSel = [gNotifModel.selectedSection copy];
+    NSMutableArray<UIView *> *visibleCells = [NSMutableArray array];
+    CGFloat firstAnyMinY = 1e9;
+    MLNotifWalkList(listView, listView, YES, beforeSel, liveIDs, nil, nil, visibleCells, &firstAnyMinY, 0);
+    [gNotifModel reconcileWithLiveRequestIDs:liveIDs];
+    if (beforeSel.length && !gNotifModel.selectedSection) {
+        [visibleCells removeAllObjects];
+        firstAnyMinY = 1e9;
+        MLNotifWalkList(listView, listView, YES, nil, nil, nil, nil, visibleCells, &firstAnyMinY, 0);
+    }
+    if (gNotifModel.selectedSection.length > 0 && visibleCells.count > 0) {
+        MLNotifPackVisibleCellsInList(listView, visibleCells, firstAnyMinY);
+    }
+    NSString *sig = [gNotifModel renderSignature];
+    if (![sig isEqualToString:gNotifLastListSig]) {
+        gNotifLastListSig = [sig copy];
+        UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
+        if ([mp isKindOfClass:[UIView class]]) [mp setNeedsLayout];
+    }
+}
+
+static void MLNotifLayoutMainPage(UIView *mainPage) {
+    UIView *cv = MLCoverView();
+    CSCoverSheetViewController *cs = gCS;
+    MLModal md = { MLBoolCall(cs, @selector(isPasscodeLockVisible), NO), MLBoolCall(cs, @selector(isShowingTodayView), NO), gSw.pending,
+                   MLBoolCall(cs, @selector(isShowingModalView), NO), !MLBoolCall(cs, @selector(isMainPageVisible), YES) };
+    if (!cv || !MLPart(kMLPartGroupNotifs) || md.passcode || md.today || md.posterSwitcher || md.modal || md.mainPageHidden) {
+        if (gNotifStrip) gNotifStrip.hidden = YES;
+        if (gNotifBar) gNotifBar.hidden = YES;
+        if (!MLPart(kMLPartGroupNotifs) && (gNotifHiddenCells.count || gNotifShiftedCells.count)) MLNotifGiveBack();
+        return;
+    }
+    NSArray<MLNotifGroupEntry *> *groups = gNotifModel ? [gNotifModel orderedGroups] : @[];
+    if (groups.count == 0) {
+        if (gNotifStrip) gNotifStrip.hidden = YES;
+        if (gNotifBar) gNotifBar.hidden = YES;
+        gNotifLastStripSig = nil;
+        return;
+    }
+    CGSize S = cv.bounds.size;
+    CGFloat anchorBottom = gClock.superview ? CGRectGetMaxY([cv convertRect:gClock.time.frame fromView:gClock]) : 0.0;
+    if (anchorBottom <= 1.0) {
+        UIView *dv = MLIvar(cv, "_dateView");
+        anchorBottom = MLBottomIn(dv, cv);
+    }
+    CGRect wf[4];
+    int nw = MLWidgetFrames(cv, wf, 4);
+    for (int i = 0; i < nw; i++) {
+        // Inline widget row below clock (not left-hand landscape sidebar)
+        if (wf[i].origin.x > 40.0 || wf[i].size.height < S.height * 0.4) {
+            anchorBottom = MAX(anchorBottom, CGRectGetMaxY(wf[i]));
+        }
+    }
+    CGFloat stripTop = MAX(96.0, anchorBottom + 14.0);
+    CGFloat stripW = MIN(MAX(120.0, S.width - 48.0), 540.0);
+    CGRect stripInCV = CGRectMake(round((S.width - stripW) * 0.5), stripTop, stripW, 46.0);
+
+    if (!gNotifStrip) {
+        gNotifStrip = [[MLNotifStripView alloc] initWithFrame:stripInCV];
+        gNotifStrip.onTapSection = ^(NSString *secID) { MLNotifTapSection(secID); };
+        gNotifStrip.onClearSection = ^(NSString *secID) { MLNotifClearSection(secID); };
+        gNotifLastStripSig = nil;
+    }
+    if (gNotifStrip.superview != mainPage) [mainPage addSubview:gNotifStrip];
+    else [mainPage bringSubviewToFront:gNotifStrip];
+    gNotifStrip.frame = [mainPage convertRect:stripInCV fromView:cv];
+    gNotifStrip.hidden = NO;
+    NSString *selSec = gNotifModel.selectedSection;
+    NSString *stripSig = [gNotifModel renderSignature];
+    if (![stripSig isEqualToString:gNotifLastStripSig]) {
+        gNotifLastStripSig = [stripSig copy];
+        [gNotifStrip reloadWithGroups:groups selectedSection:selSec iconProvider:^UIImage *(NSString *secID) {
+            return MLNotifResolveIcon(secID, gNotifSampleReq[secID]);
+        }];
+    }
+
+    CGFloat prevMinTop = gNotifMinExpandedTopInCV;
+    if (selSec.length) {
+        NSString *selAppName = selSec;
+        for (MLNotifGroupEntry *ge in groups) {
+            if ([ge.sectionID isEqualToString:selSec]) { selAppName = ge.appName; break; }
+        }
+        CGRect barInCV = CGRectMake(stripInCV.origin.x, CGRectGetMaxY(stripInCV) + 6.0, stripW, 28.0);
+        gNotifMinExpandedTopInCV = CGRectGetMaxY(barInCV) + 10.0;
+        if (!gNotifBar) {
+            gNotifBar = [[MLNotifGroupBar alloc] initWithFrame:barInCV];
+            gNotifBar.onShowLess = ^{
+                [gNotifModel collapseSelection];
+                gNotifLastListSig = nil;
+                gNotifLastStripSig = nil;
+                [gNotifLastListView setNeedsLayout];
+                [mainPage setNeedsLayout];
+            };
+            gNotifBar.onClear = ^(NSString *secID) { MLNotifClearSection(secID); };
+        }
+        if (gNotifBar.superview != mainPage) [mainPage addSubview:gNotifBar];
+        else [mainPage bringSubviewToFront:gNotifBar];
+        gNotifBar.frame = [mainPage convertRect:barInCV fromView:cv];
+        [gNotifBar configureWithAppName:selAppName sectionID:selSec];
+        gNotifBar.hidden = NO;
+        if (fabs(prevMinTop - gNotifMinExpandedTopInCV) > 1.0) {
+            [gNotifLastListView setNeedsLayout];
+        }
+    } else {
+        gNotifMinExpandedTopInCV = CGRectGetMaxY(stripInCV) + 10.0;
+        if (gNotifBar) gNotifBar.hidden = YES;
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------- the picture and name (2.5, 2.6; rev 2 12.6)
 // The macOS user block at rest (12.4a, KT's Q28 "exactly like macOS"): a large round picture with a soft shadow, the name under it, and a plain
 // line of ours in iPadOS's own hint slot at the bottom carrying iPadOS's own unlock hint (the one hint view iPadOS draws, mirrored, and that
@@ -869,20 +1479,86 @@ static void MLFieldLookApply(void) {   // (the hint line: plain text, 12.4a)
 }
 // The mirror: iPadOS's words, language and visibility into our field, inside the same call as iPadOS's own change (an animation iPadOS runs
 // around it animates ours too); our field drawn only while it carries a drawn hint; with it, iPadOS's view masked. Returns whether it shows.
+static NSMutableSet<NSString *> *MLRestingLockedCTAs(void) {
+    static NSMutableSet<NSString *> *set;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        set = [NSMutableSet setWithSet:MLDefaultRestingLockedCTAs()];
+        for (NSString *bPath in @[@"/System/Library/PrivateFrameworks/SpringBoardFoundation.framework",
+                                  @"/System/Library/PrivateFrameworks/CoverSheet.framework"]) {
+            NSBundle *b = [NSBundle bundleWithPath:bPath];
+            if (!b) continue;
+            for (NSString *key in @[@"SWIPE_UP_TO_UNLOCK", @"PRESS_HOME_TO_UNLOCK", @"SWIPE_UP_TO_OPEN", @"PRESS_HOME_TO_OPEN"]) {
+                for (NSString *tbl in @[@"SpringBoardFoundation", @"CoverSheet", @"Localizable"]) {
+                    NSString *loc = [b localizedStringForKey:key value:@"__MISS__" table:tbl];
+                    if (loc.length && ![loc isEqualToString:@"__MISS__"] && ![loc isEqualToString:key]) [set addObject:loc];
+                }
+            }
+        }
+    });
+    return set;
+}
+static NSString *MLCustomOrHintText(UIView *cv, UIView *h, BOOL *outIsCustom) {
+    CSCoverSheetViewController *cs = gCS;
+    BOOL passcodeUp = MLBoolCall(cs, @selector(isPasscodeLockVisible), NO);
+    UIView *ff = MLIvar(cv, "_fixedFooterView"), *status = MLIvar(ff, "_statusTextView");
+    BOOL mdmOrLost = MLShown(status) && MLHintText(status).length > 0;
+    NSInteger proudState = 0;
+    if (gPadlock && [gPadlock respondsToSelector:@selector(state)]) {
+        Method m = class_getInstanceMethod(object_getClass(gPadlock), @selector(state));
+        if (m && method_getNumberOfArguments(m) == 2 && MLArgInt(m, 0) == NO) {
+            const char *enc = method_getTypeEncoding(m);
+            if (enc && (enc[0] == 'q' || enc[0] == 'Q' || enc[0] == 'i' || enc[0] == 'l')) {
+                proudState = ((NSInteger (*)(id, SEL))objc_msgSend)(gPadlock, @selector(state));
+            }
+        }
+    }
+    UIView *transView = MLProminentClock() ? MLIvar(MLProminent(cv), "_transientSubtitleView") : nil;
+    NSString *transText = (transView && MLHintAlpha(transView) > 0.01) ? MLHintText(transView) : nil;
+    NSString *ctaText = (h && h != transView && MLHintAlpha(h) > 0.01) ? MLHintText(h) : nil;
+    static BOOL seededFirstResting = NO;
+    if (ctaText.length && proudState <= 1 && !seededFirstResting) {
+        // Seed resting CTA once on first locked/resting observation for any custom locale table.
+        seededFirstResting = YES;
+        [MLRestingLockedCTAs() addObject:ctaText];
+    }
+    NSString *customStr = gS.lockMessage[0] ? @(gS.lockMessage) : @"";
+    return MLResolveBottomText(gS.showLockMessage, customStr, passcodeUp, mdmOrLost, proudState, transText, ctaText, MLRestingLockedCTAs(), outIsCustom);
+}
+// Where iPadOS shows the teachable hint (common/MacLockScreen.h MLHintShownSlot): the empty, plain views of the teachable container, in the
+// Cover Sheet's coordinates, matched against the parked label's slot. (15.6.1 Face ID: one such view, 33 pt above the label.)
+static CGRect gHintShownLast;   // (the debug dump)
+static CGRect MLHintShownPlace(UIView *tm, UIView *cv, CGRect slot) {
+    if (CGRectIsEmpty(slot) || ![tm isKindOfClass:[UIView class]] || !cv) return slot;
+    CGRect views[8];
+    int n = 0;
+    for (UIView *x in tm.subviews) {
+        if (n >= 8) break;
+        if (object_getClass(x) != [UIView class] || x.hidden || x.subviews.count || MLIsTaggedOurs(x.layer)) continue;
+        views[n++] = [cv convertRect:x.bounds fromView:x];
+    }
+    return MLHintShownSlot(slot, views, n);
+}
 static BOOL gFieldYield;
 static BOOL MLFieldMirror(void) {
     UIView *h = gHintLabel;
     MLUserView *u = gUser;
     if (!u) return NO;
-    NSString *t = h ? MLHintText(h) : nil;
-    CGFloat a = MLHintAlpha(h);
-    BOOL show = h && t.length && a > 0.01 && !gFieldOwned && !gFieldYield && !gFieldPaging && !u.hidden;
-    if (show && !MLHintMask(h)) show = NO;   // (a mask of another's on it: iPadOS's line stays, ours does not draw)
+    BOOL isCustom = NO;
+    NSString *t = MLCustomOrHintText(MLCoverView(), h, &isCustom);
+    CGFloat a = isCustom ? 1.0 : MLHintAlpha(h);
+    BOOL show = t.length && a > 0.01 && !gFieldOwned && !gFieldYield && !gFieldPaging && !u.hidden;
+    if (show && h && !MLHintMask(h)) show = NO;   // (a mask of another's on it: iPadOS's line stays, ours does not draw)
     if (!show) { MLHintUnmaskViews(); u.field.hidden = YES; return NO; }   // (no hint of ours: every hint view of iPadOS's draws: one hint drawing, never none)
+    u.fieldText.numberOfLines = isCustom ? 2 : 1;
+    u.fieldText.lineBreakMode = NSLineBreakByTruncatingTail;
     if (![u.fieldText.text isEqualToString:t]) {
         u.fieldText.text = t;
         // (the line is as wide as its words: new words resize it around its centre at once, inside iPadOS's call; the place stays the layout's)
-        CGFloat w = MIN(MLHintLineWidth([t sizeWithAttributes:@{ NSFontAttributeName: u.fieldText.font ?: [UIFont systemFontOfSize:12] }].width), MAX(2, u.bounds.size.width - 48));
+        UIFont *fnt = u.fieldText.font ?: [UIFont systemFontOfSize:12];
+        CGFloat maxW = isCustom ? MIN(400.0, MAX(120.0, round(u.bounds.size.width * 0.56))) : MAX(2, u.bounds.size.width - 48);
+        CGSize fit = isCustom ? [u.fieldText sizeThatFits:CGSizeMake(maxW, ceil(fnt.lineHeight * 2.4))] : [t sizeWithAttributes:@{ NSFontAttributeName: fnt }];
+        CGFloat w = MIN(MLHintLineWidth(fit.width), maxW);
         CGRect f = u.field.frame;
         if (fabs(f.size.width - w) >= 0.5) { u.field.frame = CGRectMake(round(CGRectGetMidX(f) - w / 2), f.origin.y, w, f.size.height); u.fieldText.frame = CGRectMake(0, 0, w, f.size.height); }
     }
@@ -903,6 +1579,11 @@ static void MLUserLayout(UIView *mainPage) {
     UIView *home = MLIvar(tm, "_homeAffordanceView"), *status = MLIvar(ff, "_statusTextView");
     CGRect slot;
     gHintLabel = MLHintPicked(cv, &slot);
+    // (15 Face ID: the teachable hint is drawn above its parked label: our line goes where iPadOS shows it, and the block stacks above that place)
+    CGRect parked = slot;
+    slot = MLHintShownPlace(tm, cv, parked);
+    BOOL hintTravels = !CGRectEqualToRect(slot, parked);
+    gHintShownLast = hintTravels ? slot : CGRectNull;
     CGFloat fallback = MLUserBottom(S.height, 0, MLTopInScreen(home, cv), MLTopInScreen(status, cv), 0) + 12;
     NSString *name = MLShownName(&gS, [UIDevice currentDevice].name);
     if (!gUser) {
@@ -924,17 +1605,26 @@ static void MLUserLayout(UIView *mainPage) {
     // the hint line's size and place: iPadOS's hint slot, as wide as its words (Medium, Semibold with Bold Text)
     UIFont *hf = [UIFont systemFontOfSize:hintSize weight:UIAccessibilityIsBoldTextEnabled() ? UIFontWeightSemibold : UIFontWeightMedium];
     if (![gUser.fieldText.font isEqual:hf]) gUser.fieldText.font = hf;
-    NSString *hintText = gHintLabel ? MLHintText(gHintLabel) : nil;
-    CGFloat textW = hintText.length ? [hintText sizeWithAttributes:@{ NSFontAttributeName: hf }].width : 0;
-    CGFloat fw = MIN(S.width - 48, MLHintLineWidth(textW));
-    CGRect fieldR = MLHintRect(slot, S.width, fw, hintH, fallback, MLTopInScreen(home, cv));
+    BOOL customActive = NO;
+    NSString *hintText = MLCustomOrHintText(cv, gHintLabel, &customActive);
+    CGFloat maxFieldW = customActive ? MIN(400.0, MAX(120.0, round(S.width * 0.56))) : (S.width - 48);
+    gUser.fieldText.numberOfLines = customActive ? 2 : 1;
+    CGSize fitSz = hintText.length
+        ? (customActive ? [hintText boundingRectWithSize:CGSizeMake(maxFieldW, ceil(hf.lineHeight * 2.4))
+                                                 options:NSStringDrawingUsesLineFragmentOrigin
+                                              attributes:@{ NSFontAttributeName: hf } context:nil].size
+                        : [hintText sizeWithAttributes:@{ NSFontAttributeName: hf }])
+        : CGSizeZero;
+    CGFloat fw = MIN(maxFieldW, MLHintLineWidth(fitSz.width));
+    CGFloat effHintH = customActive && fitSz.height > hintH ? ceil(fitSz.height) + 2 : hintH;
+    CGRect fieldR = MLHintRect(slot, S.width, fw, effHintH, fallback, MLTopInScreen(home, cv));
     CGFloat listBottom = 0;
     UIView *mp = MLIvar(cv, "_mainPageView");
-    for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) if (x != gUser) MLListBottomWalk(x, cv, &listBottom, 0);
+    for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) if (x != gUser && x != gNotifStrip && x != gNotifBar) MLListBottomWalk(x, cv, &listBottom, 0);
     gListBottomUsed = listBottom;
     CGFloat topLimit = gClock.superview ? CGRectGetMaxY([cv convertRect:gClock.time.frame fromView:gClock]) : 0;
-    CGFloat blockBottom = CGRectGetMinY(fieldR) - MLHintGap(scr, nameH, hintH);
-    int mode = MLUserMode(blockBottom, listBottom, side, topLimit, nameH, nameGap);
+    CGFloat blockBottom = MLUserBlockBottom(fieldR, hintTravels ? slot : CGRectNull, MLHintGap(scr, nameH, effHintH));
+    int mode = gS.showUser ? MLUserMode(blockBottom, listBottom, side, topLimit, nameH, nameGap) : kMLUserHidden;
     gUser.name.font = [UIFont systemFontOfSize:nameSize weight:UIAccessibilityIsBoldTextEnabled() ? UIFontWeightBold : UIFontWeightSemibold];
     if (![gUser.name.text isEqualToString:name]) gUser.name.text = name;
     CGFloat nw = ceil([gUser.name sizeThatFits:CGSizeMake(S.width, nameH)].width) + 2;
@@ -1208,8 +1898,8 @@ static void MLLayoutCoverParts(UIView *cv) {
     MLBandLayout(cv);
 }
 static void MLDropAll(NSString *why) {
-    BOOL had = gBackdrop || gClock || gUser || gPair || gCards.count || gHiddenByUs.count || gBandHidden.count || LBHReasonIn();
-    MLBackdropDrop(); MLClockDrop(); MLUserDrop(); MLPairDrop(); MLCardsGiveBack(); MLGiveBackHidden(); MLGiveBackBand(); MLHintUnmaskAll();
+    BOOL had = gBackdrop || gClock || gUser || gPair || gCards.count || gNotifStrip || gNotifBar || gNotifHiddenCells.count || gHiddenByUs.count || gBandHidden.count || LBHReasonIn();
+    MLBackdropDrop(); MLClockDrop(); MLUserDrop(); MLPairDrop(); MLCardsGiveBack(); MLNotifGiveBack(); MLGiveBackHidden(); MLGiveBackBand(); MLHintUnmaskAll();
     if (LBHReasonIn()) LBHSet(gCS, NO);   // (iPadOS's own Lock Screen bar back: Q27's give-back)
     gPairShows = NO; gStatusBottom = 0;
     gBackdropImage = nil; gBackdropKeyShown = nil;
@@ -1221,6 +1911,7 @@ static void MLGiveBackParts(void) {
     if (!MLPart(kMLPartBackground) && gBackdrop) MLBackdropDrop();
     if (!MLPart(kMLPartClock) && (gClock || gHiddenByUs.count)) MLClockDrop();
     if (!MLPart(kMLPartCards) && gCards.count) MLCardsGiveBack();
+    if (!MLPart(kMLPartGroupNotifs) && (gNotifStrip || gNotifBar || gNotifHiddenCells.count)) MLNotifGiveBack();
     if (!MLPart(kMLPartUser) && gUser) MLUserDrop();
     if (!MLPart(kMLPartPair) && (gPair || LBHReasonIn())) { gPairShows = NO; MLPairDrop(); if (LBHReasonIn()) LBHSet(gCS, NO); }
     if (!gPairShows && gBandHidden.count) MLGiveBackBand();
@@ -1288,6 +1979,7 @@ static BOOL MLFaceTry(CSCoverSheetViewController *cs, const char *where) {
     gPadlock = MLPart(kMLPartClock) ? MLFindClass(cs.view, @"SBUIProudLockIconView", 4) : nil;
     if (MLPart(kMLPartUser)) gFieldOwned = gFieldOwned || MLHintMethodsForeign(NO);
     MLBackdropPrepare(cs.view);
+    MLProbePosterCap17IfNeeded();
     MLBarNote(YES);
     MLLog(@"appear (%s): lock face %d, parts clock %d background %d cards %d user %d pair %d", where, gM.lockFace, MLPart(0), MLPart(1), MLPart(2), MLPart(3), MLPart(4));
     MLStatusDecide("the appearance");
@@ -1374,11 +2066,13 @@ static const MSBDHookSig kHookSigs_MLCore[] = {
 }
 - (void)setInScreenOffMode:(BOOL)off {
     %orig;
+    if (off && gNotifModel) [gNotifModel onCoverSheetSleep];
     if (off) { MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
     MLWake(self);
 }
 - (void)setInScreenOffMode:(BOOL)off forAutoUnlock:(BOOL)autoUnlock fromUnlockSource:(int)source {
     %orig;
+    if (off && gNotifModel) [gNotifModel onCoverSheetSleep];
     if (off) { MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
     MLWake(self);
 }
@@ -1548,18 +2242,23 @@ static const MSBDHookSig kHookSigs_MLUser[] = {
 - (void)layoutSubviews {
     %orig;
     if (gFaceUp || gUser) MLUserLayout(self);
+    if (gFaceUp || gNotifStrip || gNotifBar || gNotifHiddenCells.count) MLNotifLayoutMainPage(self);
 }
 %end
 // a card arriving or going lays out iPadOS's list, not always the main page: the block is placed again when the list's lowest content moved
 %hook NCNotificationListView
 - (void)layoutSubviews {
+    BOOL isInnerList = [NSStringFromClass([((UIView *)self).superview class]) isEqualToString:@"NCNotificationListView"];
+    UIView *cv = (!isInnerList && (gFaceUp || gNotifHiddenCells.count || gNotifShiftedCells.count)) ? MLCoverView() : nil;
+    UIView *mp = cv ? MLIvar(cv, "_mainPageView") : nil;
+    BOOL onMainPage = !isInnerList && [mp isKindOfClass:[UIView class]] && [(UIView *)self isDescendantOfView:mp];
+    if (onMainPage && gNotifShiftedCells.count) MLNotifResetCellShifts();
     %orig;
+    if (!onMainPage) return;   // (the outermost list view on the Cover Sheet main page only: review finding 14 & NOTE-5)
+    if (gFaceUp || gNotifHiddenCells.count || gNotifShiftedCells.count) MLNotifListLayout((UIView *)self);
     if (!gUser || !gFaceUp) return;
-    UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
-    if ([NSStringFromClass([((UIView *)self).superview class]) isEqualToString:@"NCNotificationListView"]) return;   // (the outermost list view only: review finding 14)
-    if (![mp isKindOfClass:[UIView class]] || ![(UIView *)self isDescendantOfView:mp]) return;
     CGFloat lb = 0;
-    for (UIView *x in mp.subviews) if (x != gUser) MLListBottomWalk(x, cv, &lb, 0);
+    for (UIView *x in mp.subviews) if (x != gUser && x != gNotifStrip && x != gNotifBar) MLListBottomWalk(x, cv, &lb, 0);
     if (fabs(lb - gListBottomUsed) > 1) [mp setNeedsLayout];
 }
 %end
@@ -1706,7 +2405,8 @@ static void MLDebugDump(void) {
             MLLog(@"dump: hint %s = %@, effective alpha %.2f, text length %lu, mask %@, the proud lock's hint %d", names[i], MLDR(h, cv), MLEffAlpha(h), (unsigned long)MLHintText(h).length,
                   h.layer.mask ? (MLHintMaskedByUs(h) ? @"ours" : NSStringFromClass([h.layer.mask class])) : @"none", i == 2 && MLTransientHint(pd) != nil);
         }
-        MLLog(@"dump: hint mirrored %@, hint line %@ (owned by another %d)", gHintLabel ? NSStringFromClass([gHintLabel class]) : @"none", MLDR(gUser.field, cv), gFieldOwned);
+        MLLog(@"dump: hint mirrored %@, hint line %@ (owned by another %d), shown above its parked label at %@", gHintLabel ? NSStringFromClass([gHintLabel class]) : @"none", MLDR(gUser.field, cv), gFieldOwned,
+              CGRectIsEmpty(gHintShownLast) ? @"-" : NSStringFromCGRect(gHintShownLast));
         UIView *lockView = MLIvar(gPadlock, "_lockView");
         MLLog(@"dump: clock zone: padlock %@, prominent %@ time %@ row %@; the Mac clock: S %.0f, top %.0f, zone bottom %.0f -> date %.0f time %.0f, date top %.0f time top %.0f, scale %.2f fits %d (EXPECTED for L33)", MLDR(lockView, cv),
               MLDR(pd, cv), MLDR(MLIvar(pd, "_timeView"), cv), MLDR(MLIvar(pd, "_complicationRowView"), cv), MIN(cv.bounds.size.width, cv.bounds.size.height), gClockTopLast, gClockZoneLast,
@@ -1777,6 +2477,7 @@ static BOOL MLHostTypes(int p) {   // (the classes and selectors a part draws wi
         case kMLPartUser: return objc_getClass("CSMainPageView") != Nil && objc_getClass("NCNotificationListView") != Nil
                                  && class_getInstanceVariable(objc_getClass("CSCoverSheetView"), "_fixedFooterView") != NULL;
         case kMLPartPair: return objc_getClass("CSCoverSheetView") != Nil;
+        case kMLPartGroupNotifs: return objc_getClass("CSMainPageView") != Nil && objc_getClass("NCNotificationListView") != Nil;
     }
     return NO;
 }
@@ -1791,10 +2492,15 @@ static BOOL MLPartTypesOK(int p) {
         case kMLPartClock: return MLProminentClock() ? ML_TYPES_OK(MLClock17) : ML_TYPES_OK(MLClock15);
         case kMLPartCards: return ML_TYPES_OK(MLCards);
         case kMLPartUser: return ML_TYPES_OK(MLUser);
+        case kMLPartGroupNotifs: return ML_TYPES_OK(MLUser);
         default: return YES;
     }
 }
 static BOOL gCoreRefused;   // (the core's methods are not as its hooks are written on this iPadOS: nothing installed in this SpringBoard life)
+static void MLEnsureMLUserInit(void) {
+    static BOOL inited;
+    if (!inited) { %init(MLUser); inited = YES; }
+}
 static BOOL MLInstallWanted(void) {   // returns NO while CoverSheet's classes are not loaded yet (retried at startup)
     if (!MLAnyPartWanted(&gS)) return YES;
     if (!MLCoreTypes()) return NO;
@@ -1826,8 +2532,12 @@ static BOOL MLInstallWanted(void) {   // returns NO while CoverSheet's classes a
         switch (p) {
             case kMLPartClock: if (MLProminentClock()) { %init(MLClock17); } else { %init(MLClock15); } break;   // (16-18 the prominent display, 15 the date view: 1.8.9 pass: two clocks on 16)
             case kMLPartCards: %init(MLCards); break;
+            case kMLPartGroupNotifs: {
+                MLEnsureMLUserInit();
+                break;
+            }
             case kMLPartUser: {
-                %init(MLUser);
+                MLEnsureMLUserInit();
                 // the field's hint hooks: only where no other modification changes iPadOS's hint line (read before ours go in, 12.6)
                 gFieldOwned = MLHintMethodsForeign(YES);
                 // (a hint group not as written for this iPadOS (HookTypes.h): our line stands down and iPadOS's own is drawn: one hint, never a stale one)
@@ -1845,6 +2555,7 @@ static BOOL MLInstallWanted(void) {   // returns NO while CoverSheet's classes a
         MLLog(@"%s hooks in", MLPartKey(p));
     }
     MLWriteState();
+    MLProbePosterCap17IfNeeded();
     return YES;
 }
 static void MLPrefsChanged(void) {

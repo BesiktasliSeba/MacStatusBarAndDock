@@ -25,11 +25,13 @@
 #import "../../common/General18Group.h"
 #import "../../common/SettingsRoot.h"
 #import "../../common/SidebarScroll.h"   // (a page opened at launch keeps its row on screen in the sidebar)
+#import "../../common/OptPerfIcon.h"   // (the Optimize Performance row's icon, 1.8.9.2)
 #import "../../common/MainListRows.h"   // (where the rows go, from the main list read once -- never the row Settings fills in on its own queue: 1.7.9)
 
 #define kRowID        @"MAC_STATUS_BAR"
 #define kWindowsRowID @"MAC_WINDOWS"   // (1.6.0: the Windows & Multitasking page, right after Status Bar -- the same bundle, MSBWindowsListController)
 #define kDesktopRowID @"MAC_DESKTOP"   // (1.7.5: the Desktop page, right after Status Bar, before Windows & Multitasking -- MSBDesktopListController)
+#define kOptPerfRowID @"MAC_OPTIMIZE_PERFORMANCE"   // (1.8.9.2: Optimize Performance & Memory Monitor, directly under Accessibility)
 #define kDockRowID    @"DOCK_MAGNIFICATION"
 #define kBundlePath   @"/var/jb/Library/PreferenceBundles/MacStatusBarPrefs.bundle"
 #define kPSLinkListCell 2
@@ -130,6 +132,31 @@ static PSSpecifier *MakeDesktopRow(Class detail) {
     if (icon) [row setProperty:icon forKey:@"iconImage"];
     return row;
 }
+// The row's icon: our own drawing (common/OptPerfIcon.h: a graphite tile, a white dial with a red zone and needle; 29 Nov 22:15), at the screen's
+// scale, the same in light and dark mode as Apple's tiles.
+static UIImage *MakeOptPerfIcon(void) {
+    static UIImage *cached = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cached = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            MSBDDrawOptPerfIcon(ctx.CGContext, 29.0);
+        }];
+    });
+    return cached;
+}
+static PSSpecifier *MakeOptPerfRow(Class detail) {
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Optimize Performance" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    row.identifier = kOptPerfRowID;
+    [row setProperty:kOptPerfRowID forKey:@"id"];
+    [row setProperty:@YES forKey:@"hasSelectionStyle"];
+    UIImage *icon = MakeOptPerfIcon();
+    if (icon) [row setProperty:icon forKey:@"iconImage"];
+    return row;
+}
+static BOOL gOptPerfRowListed = NO;
+__attribute__((visibility("default"))) BOOL MSBDOptimizePerformanceRowListed(void) {
+    return gOptPerfRowListed;
+}
 // Whether the Desktop row is in Settings' list, as the Windows & Multitasking row's below (MSBRootListController.m MSBDesktopRowListed): where it
 // is not, the Status Bar page links to the page in its Finder group.
 static BOOL gDesktopRowListed = NO;
@@ -182,13 +209,22 @@ static void InsertWindowsRow(PSListController *list) {
     [list insertSpecifier:MakeWindowsRow(detail) atIndex:(desktop != NSNotFound ? desktop : statusBar) + 1 animated:NO];
     SetWindowsRowListed();
 }
+static void InsertOptPerfRow(PSListController *list) {
+    NSArray *ids = MSBDMLIdentifiers(list, [list specifiers]);
+    if (MSBDMLIndexOf(ids, kOptPerfRowID, NO) != NSNotFound) { gOptPerfRowListed = YES; return; }
+    NSInteger at = MSBDMLOptimizePerformanceAnchor(ids);
+    Class detail = PrefsBundle() ? NSClassFromString(@"MSBOptimizePerformanceController") : Nil;
+    if (at == NSNotFound || !detail) return;
+    [list insertSpecifier:MakeOptPerfRow(detail) atIndex:at animated:NO];
+    gOptPerfRowListed = YES;
+}
 static void InsertRow(PSListController *list) {
     NSArray *specs = [list specifiers];
     WatchRowValue(list);
     // (the rows' identifiers read once, never the Apple Account row Settings is filling in on its own queue right after a reload -- reading every
     //  row then crashed Settings, 17.5.1: common/MainListRows.h)
     NSArray *ids = MSBDMLIdentifiers(list, specs);
-    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); return; }   // already there
+    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); return; }   // already there
     NSInteger anchor = MSBDMLAnchor(ids, kDockRowID, nil);
     BOOL newOS = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17;   // (15/16: exactly as before)
     if (anchor == NSNotFound && newOS) anchor = MSBDMLTop(MSBDMLCellTypes(list, specs));   // (only ever the main list: this runs from PSUIPrefsListController alone)
@@ -211,6 +247,7 @@ static void InsertRow(PSListController *list) {
     }
     InsertDesktopRow(list);
     InsertWindowsRow(list);
+    InsertOptPerfRow(list);
 }
 
 %hook PSUIPrefsListController
@@ -228,7 +265,7 @@ static void InsertRow(PSListController *list) {
 - (id)specifierForID:(NSString *)identifier {
     static BOOL inserting = NO;
     id r = %orig;
-    if (!r && !inserting && ([identifier isEqualToString:kRowID] || [identifier isEqualToString:kWindowsRowID] || [identifier isEqualToString:kDesktopRowID])) {
+    if (!r && !inserting && ([identifier isEqualToString:kRowID] || [identifier isEqualToString:kWindowsRowID] || [identifier isEqualToString:kDesktopRowID] || [identifier isEqualToString:kOptPerfRowID])) {
         inserting = YES;
         InsertRow((PSListController *)self);
         inserting = NO;
@@ -252,27 +289,34 @@ static void InsertWindowsRow18(PSListController *page) {   // (right after Statu
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBWindowsListController") : Nil;
     if (detail) MSBDG18Put(page, @[MakeWindowsRow(detail)], @[kPLRowID, kDesktopRowID]);
 }
+static void InsertOptPerfRow18(PSListController *page) {
+    if (MSBDG18Has(page, kOptPerfRowID)) return;
+    Class detail = PrefsBundle() ? NSClassFromString(@"MSBOptimizePerformanceController") : Nil;
+    if (detail) MSBDG18Put(page, @[MakeOptPerfRow(detail)], @[kPLRowID, kDesktopRowID, kWindowsRowID]);
+}
 static void InsertRow18(PSListController *page) {
     gRowID = kPLRowID;
     WatchRowValue(page);
-    if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
+    if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); InsertOptPerfRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBRootListController") : Nil;
     if (detail) MSBDG18PutInPlaceOf(page, MakeRow(detail, kPLRowID), @[], kPLRowID, @"MacStatusBarPrefs");   // (first in the group)
     InsertDesktopRow18(page);
     InsertWindowsRow18(page);
+    InsertOptPerfRow18(page);
 }
 %group General18
 %hook PSGGeneralController
 - (id)specifiers {
     id specs = %orig;
     if (![specs isKindOfClass:[NSArray class]]) return specs;
-    BOOL ours = NO, listed = NO, windows = NO, desktop = NO;   // (ours there and PreferenceLoader's gone: nothing to do -- read from the list handed out, never asked again here)
+    BOOL ours = NO, listed = NO, windows = NO, desktop = NO, optPerf = NO;   // (ours there and PreferenceLoader's gone: nothing to do -- read from the list handed out, never asked again here)
     for (id sp in specs) {
         if ([MSBDG18Ident(sp) isEqualToString:kPLRowID]) { if (MSBDG18IsOurs(sp)) ours = YES; else listed = YES; }
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kWindowsRowID]) windows = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kDesktopRowID]) desktop = YES;
+        if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kOptPerfRowID]) optPerf = YES;
     }
-    if (ours && !listed && windows && desktop) return specs;
+    if (ours && !listed && windows && desktop && optPerf) return specs;
     // (once the list is handed out, on the next turn of the main loop; asked for again and again while it is built: one try a second at most)
     static const void *kTriedKey = &kTriedKey;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
@@ -293,7 +337,7 @@ static void General18TryInit(void) {
     Class c = objc_getClass("PSGGeneralController");
     if (!c) return;
     done = YES;
-    if (MSBDG18PageOK(c)) { %init(General18); gWindowsRowListed = YES; gDesktopRowListed = YES; }   // (the Desktop and Windows & Multitasking rows go in with General's list from now on)
+    if (MSBDG18PageOK(c)) { %init(General18); gWindowsRowListed = YES; gDesktopRowListed = YES; gOptPerfRowListed = YES; }   // (the Desktop, Windows & Multitasking and Optimize Performance rows go in with General's list from now on)
 }
 static void General18ImageAdded(const struct mach_header *mh, intptr_t slide) {
     static atomic_int queued = 0;
@@ -339,8 +383,8 @@ static NSString *StackText(UINavigationController *nav) {
 // on the Windows & Multitasking page (its own row in the main list, MAC_WINDOWS), the others on the Status Bar page. 3 = the Windows & Multitasking
 // page itself (SpringBoard's notices that send to Enable Windowing), no row on it; 0 = the Status Bar page.
 static Class InnerClass(uint32_t target) { return NSClassFromString(target == 2 ? @"MSBEngineListController" : @"MSBGoAppsController"); }
-static Class PageClass(uint32_t target) { return NSClassFromString(target == 2 || target == 3 ? @"MSBWindowsListController" : @"MSBRootListController"); }
-static NSString *PageRowID(uint32_t target) { return target == 2 || target == 3 ? kWindowsRowID : gRowID; }
+static Class PageClass(uint32_t target) { return NSClassFromString(target == 4 ? @"MSBOptimizePerformanceController" : (target == 2 || target == 3 ? @"MSBWindowsListController" : @"MSBRootListController")); }
+static NSString *PageRowID(uint32_t target) { return target == 4 ? kOptPerfRowID : (target == 2 || target == 3 ? kWindowsRowID : gRowID); }
 static BOOL InnerRowMatches(PSSpecifier *sp, uint32_t target) {
     if (target == 2) return [[sp propertyForKey:@"key"] isEqual:@"windowEngine"];
     return [[sp identifier] isEqualToString:@"GO_APPS"];
@@ -423,7 +467,7 @@ static void OpenPage(int attempt, uint32_t target) {
         [list tableView:t didSelectRowAtIndexPath:ip];
     } else {
         ShowSidebarRow(t, ip);   // (the page is shown already: Settings put it back itself as it started, or it was open)
-        if (target == 0 || target == 3) {
+        if (target == 0 || target == 3 || target == 4) {
             // (already there: the page itself on top -- one of its lists put away, as its row's tap shows it: the Window Engine picker on the
             //  Windows & Multitasking page; Go Menu > Apps, Status Bar Style... on the Status Bar page. Until 1.6.0~rc4 the Status Bar page (place 0:
             //  Take Me There, the crash notice's Open Settings) counted as there while one of its lists was on top, and that list stayed: M1

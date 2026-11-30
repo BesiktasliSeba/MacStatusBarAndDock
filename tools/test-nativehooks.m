@@ -72,6 +72,7 @@ static DMNativeWindow *gNativeActive;
 static NSString *gNativeFrontAtActivation;
 static CFTimeInterval gNativeActivatedAt;
 static UIWindow *gNativeLayer;   // (none: the layer's own calls go to nil)
+static UIWindow *gNativePinnedLayer;
 static UIView *gNativeKeys;
 static const CGFloat kNWTitleH = 30.0;
 static UIView *gKHost;

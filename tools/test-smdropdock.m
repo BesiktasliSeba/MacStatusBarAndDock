@@ -10,6 +10,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #include "../statusbar/SMWindowKey.h"
+#include "../common/SmoothDrag.h"
 
 // ---- what the real code logs and asks
 static NSMutableArray<NSString *> *gKLog;

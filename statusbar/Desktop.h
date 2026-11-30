@@ -31,6 +31,7 @@
 #include "../common/DesktopIconSize.h"   // (Settings > Desktop > Icon Size, 1.7.5: the side in force and the cell -- plain C, tools/test-desktopiconsize.sh)
 #include "DesktopCorner.h"  // (Settings > Desktop > App Icon Corner Radius, 1.7.9: the app icons' corners, the Home Screen's shape -- tools/test-desktopcorner.sh)
 #include "../common/StickyNotes.h"   // (1.8.8.2 B74: MSBDStickyTypingAt, when the desktop's typing ends at a layout transition; tools/test-typingends.sh)
+#include "../common/SmoothDrag.h"    // (1.8.9.2: smooth lift catch-up on desktop icon drags)
 
 @interface DMDesktopItemView : UIView
 @property (nonatomic, strong) DMFinderItem *item;
@@ -180,6 +181,7 @@ static BOOL DMRStripHomeBandOn(void);
 - (void)dm_noteTapDown:(UITouch *)t;
 - (void)dm_noteRenameEnd:(BOOL)keep refocus:(BOOL)refocus;
 - (void)dm_notePagesOff;
+- (void)dm_noteMarkPagesDirty;
 - (BOOL)dm_notePageShownFor:(NSString *)key;
 - (BOOL)dm_noteLiftAt:(CGPoint)sp;
 - (void)dm_noteDragTo:(CGPoint)sp;
@@ -193,6 +195,7 @@ static BOOL DMRStripHomeBandOn(void);
 #endif
 @end
 static BOOL DMStickyPref(void);   // (DesktopNotes.h: Show Sticky Notes, read with the desktop's other switches)
+#include "DesktopVolumes.h"   // (1.8.9.2: "iPad" startup disk and External Disks on the desktop)
 // For the Dock (dock/Dock.x, found with dlsym): a gesture of the Home Screen's asks to begin -- is its touch the desktop's? (-dm_touchIsOursFor:)
 __attribute__((visibility("default"))) BOOL MSBDDesktopTouchIsOurs(UIGestureRecognizer *g) { return gDesktop && g && [gDesktop dm_touchIsOursFor:g]; }
 // For the native windows (NativeWindow.h, 1.7.8): the desktop is Finder's -- a touch on it keeps them active and in front, and it has the keys while
@@ -262,21 +265,26 @@ static NSMutableSet<NSString *> *gDockUnderReasons;
 static __weak UIWindow *gDockLowered; static CGFloat gDockLevelWas, gDockLevelLow;
 static BOOL DMDesktopDockIsUnder(void) { return gDockUnderReasons.count > 0; }   // (the status bar's tick keeps the Dock's floor aside meanwhile)
 static void DMDesktopDockUnder(NSString *reason, BOOL on, CGFloat low) {
+    static NSMutableDictionary<NSString *, NSNumber *> *reasonLevels;
     if (!gDockUnderReasons) gDockUnderReasons = [NSMutableSet set];
-    if (on) [gDockUnderReasons addObject:reason]; else [gDockUnderReasons removeObject:reason];
+    if (!reasonLevels) reasonLevels = [NSMutableDictionary dictionary];
+    if (on) { [gDockUnderReasons addObject:reason]; reasonLevels[reason] = @(low); }
+    else { [gDockUnderReasons removeObject:reason]; [reasonLevels removeObjectForKey:reason]; }
     if (gDockUnderReasons.count) {
+        double lvls[16]; int n = 0;
+        for (NSString *r in gDockUnderReasons) { NSNumber *v = reasonLevels[r]; if (v && n < 16) lvls[n++] = v.doubleValue; }
+        CGFloat want = n > 0 ? (CGFloat)MSBDDockUnderLowest(lvls, n) : low;
         // (the Dock part's floor first steps aside -- the Dock above an engine window over it, dock/Dock.x: its level hook turned this -3 into its
         //  1034 when the tick had not yet said a keyboard is up, and the Dock then stayed over our on-screen keyboard, its bottom row covered: Zetsu,
         //  a window over the Dock, Finder's search, Show Keyboard, M1 15.6.1, 1.6.0. The tick keeps it aside while a reason holds: DMDesktopDockIsUnder)
         { static void (*reassert)(BOOL) = NULL; if (!reassert) reassert = (void (*)(BOOL))dlsym(RTLD_DEFAULT, "DMDockReassertLevel"); if (reassert && !DMTestFlag("/tmp/msb-dockunder-old")) reassert(YES); }
         if (gDockLowered) {
-            CGFloat want = [gDockUnderReasons containsObject:@"iconMenu"] ? MIN(low, -3.0) : low;
-            if (on && fabs(gDockLevelLow - want) > 0.01 && fabs(gDockLowered.windowLevel - gDockLevelLow) < 0.01) { gDockLevelLow = want; gDockLowered.windowLevel = want; }
+            if (fabs(gDockLevelLow - want) > 0.01 && fabs(gDockLowered.windowLevel - gDockLevelLow) < 0.01) { gDockLevelLow = want; gDockLowered.windowLevel = want; }
             return;
         }
-        for (UIWindow *w in DMAllWindows()) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] && !w.hidden && w.windowLevel > low) {
-            gDockLowered = w; gDockLevelWas = w.windowLevel; gDockLevelLow = low; w.windowLevel = low;
-            DMLog([NSString stringWithFormat:@"[desktop] %@: the Dock's window from level %.1f to %.1f", reason, gDockLevelWas, low]);
+        for (UIWindow *w in DMAllWindows()) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] && !w.hidden && w.windowLevel > want) {
+            gDockLowered = w; gDockLevelWas = w.windowLevel; gDockLevelLow = want; w.windowLevel = want;
+            DMLog([NSString stringWithFormat:@"[desktop] %@: the Dock's window from level %.1f to %.1f", reason, gDockLevelWas, want]);
             break;
         }
         return;
@@ -704,7 +712,7 @@ __attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onG
 }
 @implementation DMDesktop {
     __weak UIView *_list;                                  // page 1's icon list (SBIconListView), our superview
-    NSArray<DMFinderItem *> *_items;
+    NSArray<DMFinderItem *> *_items, *_volItems;
     NSMutableDictionary<NSString *, DMDesktopItemView *> *_views;   // by name
     NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *_places; // by name: @[fx, fy], the icon's centre as a fraction of the free area
     NSMutableSet<NSString *> *_hiddenNames;                // by name: the icons whose own Hide Name was chosen (DesktopNames.h)
@@ -725,7 +733,7 @@ __attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onG
     NSString *_lastTapPath; CFTimeInterval _lastTapAt; BOOL _lastTapPointer;
     // an icon lifted by a drag (see -dm_event:)
     DMDesktopItemView *_armed; BOOL _lifted;
-    NSArray<DMDesktopItemView *> *_dragViews; CGPoint _dragGrab; CGRect _dragUnion;
+    NSArray<DMDesktopItemView *> *_dragViews; CGPoint _dragGrab, _dragTrueGrab, _dragLiftAt, _dragLiftBefore; double _dragLiftCaught; CGRect _dragUnion;
     DMFDrag *_drag;   // (Finder's drag that lift started: what its drop did, -dm_dragEnded)
     // the selection rectangle on the empty desktop: a pointer's drag, or a finger held 0.35 s and then moved
     UIView *_band; CGPoint _bandStart; NSOrderedSet<NSString *> *_bandBase;
@@ -777,6 +785,7 @@ __attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onG
     // finger held 0.35 s and moved (a quicker swipe still turns the page) -- and its Haptic Touch menu (a held finger, or a right click)
     _bgMenu = [[UIContextMenuInteraction alloc] initWithDelegate:self];
     [self dm_noteInit];   // (its sticky notes' layer, under every icon; the store asked for)
+    [self dm_volumesChanged];
     [self dm_watch];
     [self dm_list];
     return self;
@@ -891,6 +900,7 @@ static void DMDesktopEditHomeScreen(void) {
     BOOL editing = DMDesktopEditing() || guided;
     if (editing != _editing) {
         _editing = editing;
+        [self dm_noteMarkPagesDirty];
         if (editing) { [self dm_endRename:YES]; [_sel removeAllObjects]; [self dm_showSelection]; }
         self.userInteractionEnabled = !editing;
         for (UIGestureRecognizer *m in _menuGRs) if (m.view == _list) m.enabled = !editing;   // (jiggle mode: the empty page's long press is the Home Screen's again)
@@ -1033,7 +1043,7 @@ static void DMDesktopEditHomeScreen(void) {
     __weak DMDesktop *ws = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         DMDesktop *s = ws; if (!s || mine != gen) return;
-        for (DMFinderItem *it in s->_items) { DMDesktopItemView *v = s->_views[it.name]; if (v) v.icon.image = [s dm_imageFor:it view:v] ?: v.icon.image; }
+        for (DMFinderItem *it in [s dm_allItems]) { DMDesktopItemView *v = s->_views[it.name]; if (v) v.icon.image = [s dm_imageFor:it view:v] ?: v.icon.image; }
     });
 }
 // The app icons drawn again (1.7.9 item 4): Settings' App Icon Corner Radius changed (one notification per 1 % step while its slider is dragged --
@@ -1065,6 +1075,8 @@ static void DMDesktopEditHomeScreen(void) {
     return _folderImage;
 }
 - (UIImage *)dm_imageFor:(DMFinderItem *)it view:(DMDesktopItemView *)v {
+    if ([it.name isEqualToString:@MSBD_VOL_KEY_IPAD]) return DMDeskIPadIcon(_side);
+    if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMDeskVolIcon(_side);
     if (it.dir && !it.package && ![it.name hasSuffix:@".app"]) return [self dm_folderImage];
     // (an app, once Settings' App Icon Corner Radius was moved: its picture with that corner -- never set, the Home Screen's look below, as always)
     if (gDesktopAppCorner >= 0) { UIImage *corner = DMDesktopAppCornerIcon(it, _side, gDesktopAppCorner); if (corner) return corner; }
@@ -1128,6 +1140,52 @@ static void DMDesktopEditHomeScreen(void) {
         });
     });
 }
+- (NSArray<DMFinderItem *> *)dm_allItems {
+    if (!_volItems.count) return _items ?: @[];
+    if (!_items.count) return _volItems;
+    return [_volItems arrayByAddingObjectsFromArray:_items];
+}
+- (void)dm_volumesChanged {
+    if (DMWaitForOwnMenus(@"desktop-volumes", ^{ [self dm_volumesChanged]; })) return;
+    NSMutableArray<DMFinderItem *> *vols = [NSMutableArray array];
+    DMFinderItem *ipad = DMDeskIPadMakeItem();
+    if (ipad) [vols addObject:ipad];
+    [vols addObjectsFromArray:DMDeskVolMakeItems()];
+    _volItems = vols;
+    NSSet<NSString *> *volKeys = [NSSet setWithArray:[vols valueForKey:@"name"]];
+    NSSet<NSString *> *volPaths = [NSSet setWithArray:[vols valueForKey:@"path"]];
+    NSSet<NSString *> *filePaths = [NSSet setWithArray:[_items valueForKey:@"path"] ?: @[]];
+    for (NSString *n in [_views allKeys]) {
+        if (MSBDVolIsNonFileKey(n.UTF8String) && ![volKeys containsObject:n]) {
+            [_views[n] removeFromSuperview];
+            [_views removeObjectForKey:n];
+        }
+    }
+    for (NSString *p in [_sel array]) {
+        if (![volPaths containsObject:p] && ![filePaths containsObject:p]) [_sel removeObject:p];
+    }
+    [self dm_measure];
+    for (DMFinderItem *it in vols) {
+        DMDesktopItemView *v = _views[it.name];
+        if (!v) {
+            v = [[DMDesktopItemView alloc] initWithFrame:CGRectMake(0, 0, _cellW, _cellH)];
+            _views[it.name] = v;
+            [self addSubview:v];
+            [self dm_addMenu:[[UIContextMenuInteraction alloc] initWithDelegate:self] to:v];
+        }
+        v.item = it; v.side = _side;
+        v.label.font = _font; v.label.text = it.display;
+        v.textColor = _textColor;
+        v.label.layer.shadowColor = _shadowColor.CGColor; v.label.layer.shadowOffset = CGSizeMake(0, 1); v.label.layer.shadowRadius = 2.0;
+        v.icon.image = [self dm_imageFor:it view:v];
+        v.selected = [_sel containsObject:it.path];
+        v.nameHidden = !DMNameShows(_hiddenNames, it.name, gDesktopHideNames);
+        CGFloat wantAlpha = (MSBDVolIsExternalKey(it.name.UTF8String) && DMDriveEjecting(it.path)) ? 0.55 : 1.0;
+        if (![_dragViews containsObject:v] && fabs(v.alpha - wantAlpha) > 0.01) v.alpha = wantAlpha;
+    }
+    _placeDirty = YES;
+    [self setNeedsLayout];
+}
 - (void)dm_setItems:(NSArray<DMFinderItem *> *)items inodes:(NSDictionary *)inodes returned:(NSDictionary *)returned {
     NSSet *names = [NSSet setWithArray:[items valueForKey:@"name"]];
     // (a rename, wherever it was made: the same file -- its inode -- under a new name keeps its place)
@@ -1153,13 +1211,18 @@ static void DMDesktopEditHomeScreen(void) {
     }
     _fresh = fresh;   // (new since the last listing: a drop's icons go where it was dropped, even where an old place was kept for the name)
     // (an icon's own Hide Name: a rename made elsewhere keeps it -- the same inode under a new name --, an item gone from the desktop is forgotten;
-    //  a listing that failed forgets nothing)
-    if (DMNamesHiddenFollowListing(_hiddenNames, names, inodes, _inodes, _folderMissing || _listFailed)) [self dm_saveNames];
+    //  a listing that failed forgets nothing; slash-prefixed volume keys are preserved across file listings)
+    NSMutableSet<NSString *> *volHidden = [NSMutableSet set];
+    for (NSString *hk in _hiddenNames) if (MSBDVolIsNonFileKey(hk.UTF8String)) [volHidden addObject:hk];
+    BOOL namesDirty = DMNamesHiddenFollowListing(_hiddenNames, names, inodes, _inodes, _folderMissing || _listFailed);
+    for (NSString *hk in volHidden) [_hiddenNames addObject:hk];
+    if (namesDirty) [self dm_saveNames];
     _inodes = inodes;
     _items = items;
-    for (NSString *n in [_views allKeys]) if (![names containsObject:n]) { [_views[n] removeFromSuperview]; [_views removeObjectForKey:n]; }
+    for (NSString *n in [_views allKeys]) if (!MSBDVolIsNonFileKey(n.UTF8String) && ![names containsObject:n]) { [_views[n] removeFromSuperview]; [_views removeObjectForKey:n]; }
     NSSet *paths = [NSSet setWithArray:[items valueForKey:@"path"]];
-    for (NSString *p in [_sel array]) if (![paths containsObject:p]) [_sel removeObject:p];
+    NSSet *volPaths = [NSSet setWithArray:[_volItems valueForKey:@"path"] ?: @[]];
+    for (NSString *p in [_sel array]) if (![paths containsObject:p] && ![volPaths containsObject:p]) [_sel removeObject:p];
     if (_selectWhenListed.count) {   // (after a drop, New Folder, Undo: what was made is the selection, as on a Mac)
         NSMutableArray *got = [NSMutableArray array]; for (NSString *p in _selectWhenListed) if ([paths containsObject:p]) [got addObject:p];
         if (got.count) { _selectWhenListed = nil; [_sel removeAllObjects]; [_sel addObjectsFromArray:got]; }
@@ -1268,7 +1331,7 @@ static void DMDesktopEditHomeScreen(void) {
 - (void)layoutSubviews {
     [super layoutSubviews];
     [self dm_followPage];   // (a turn or a moved list: still its page of the screen before anything is placed)
-    if (!_list || !_items) return;
+    if (!_list || (!_items && !_volItems)) return;
     CGRect area = [self dm_area];
     if (!_placeDirty && CGRectEqualToRect(area, _placedArea) && _placedCell.width == _cellW && _placedCell.height == _cellH) return;
     if (_editing || ![self dm_pageShowing]) { _placeDirty = YES; return; }
@@ -1276,6 +1339,26 @@ static void DMDesktopEditHomeScreen(void) {
     [self dm_noteLayoutIn:area];   // (the sticky notes first: the icons keep clear of them)
     DMPlacer pl; [self dm_placer:&pl area:area];
     BOOL save = NO; NSInteger piled = 0;
+    // ("iPad" startup disk and mounted external volumes claim top-right spots first unless manually placed, matching macOS Finder desktop)
+    for (DMFinderItem *vit in _volItems) {
+        DMDesktopItemView *vv = _views[vit.name];
+        if (!vv) continue;
+        vv.bounds = CGRectMake(0, 0, _cellW, _cellH); vv.side = _side;
+        CGPoint vc; int vfits = 1;
+        NSArray *vf = _places[vit.name];
+        if (vf) vc = DMPlacerPlaceNear(&pl, [self dm_pointFor:vf area:area], &vfits);
+        else {
+            vc = DMPlacerPlaceNext(&pl, &vfits);
+            if (vfits) { _places[vit.name] = [self dm_fractionFor:vc area:area]; save = YES; }
+        }
+        if (!vfits) piled++;
+        if (![_dragViews containsObject:vv]) {
+            vv.center = vc;
+            CGFloat wantA = (MSBDVolIsExternalKey(vit.name.UTF8String) && DMDriveEjecting(vit.path)) ? 0.55 : 1.0;
+            if (fabs(vv.alpha - wantA) > 0.01) vv.alpha = wantA;
+            [vv setNeedsLayout];
+        }
+    }
     // (placed icons first, in name order -- the same result every time --, then the new ones: next to a drop, or the next free spot)
     NSMutableArray<DMFinderItem *> *placed = [NSMutableArray array], *fresh = [NSMutableArray array];
     BOOL arriving = _arriveLeft > 0 && CACurrentMediaTime() < _arriveUntil, cleared = NO;
@@ -1316,8 +1399,25 @@ static void DMDesktopEditHomeScreen(void) {
 }
 - (void)dm_savePlaces {
     NSSet *names = [NSSet setWithArray:[_items valueForKey:@"name"] ?: @[]];
-    // (gone from the desktop: forgotten, as on a Mac -- not while the folder itself is missing: its icons come back to their places with it)
-    if (!_folderMissing) for (NSString *n in [_places allKeys]) if (_items && ![names containsObject:n]) [_places removeObjectForKey:n];
+    NSSet *volKeys = [NSSet setWithArray:[_volItems valueForKey:@"name"] ?: @[]];
+    // (gone from the desktop: forgotten, as on a Mac -- not while the folder itself is missing, and never unplugged volume keys up to MSBD_VOL_MAX_SAVED_PLACES)
+    if (!_folderMissing) {
+        NSMutableArray<NSString *> *unpluggedVols = [NSMutableArray array];
+        for (NSString *n in [_places allKeys]) {
+            if (MSBDVolIsNonFileKey(n.UTF8String)) {
+                if (MSBDVolIsExternalKey(n.UTF8String) && ![volKeys containsObject:n]) [unpluggedVols addObject:n];
+                continue;
+            }
+            if (_items && ![names containsObject:n]) [_places removeObjectForKey:n];
+        }
+        if (unpluggedVols.count > MSBD_VOL_MAX_SAVED_PLACES) {
+            [unpluggedVols sortUsingSelector:@selector(compare:)];
+            while (unpluggedVols.count > MSBD_VOL_MAX_SAVED_PLACES) {
+                [_places removeObjectForKey:unpluggedVols.firstObject];
+                [unpluggedVols removeObjectAtIndex:0];
+            }
+        }
+    }
     CFPreferencesSetValue(CFSTR("places"), (__bridge CFPropertyListRef)[_places copy], kDesktopDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     _saveGen++;
     if (!_syncPending) { _syncPending = YES; [self dm_syncPlaces]; }   // (written out off the main thread, once for a burst of saves)
@@ -1383,7 +1483,7 @@ static void DMDesktopEditHomeScreen(void) {
     // (nothing selected any more -- Esc, a click that deselects -- while an app is in front: the keys go back to it at once, DMDesktopKeysFocus)
     if (!_sel.count && gDesktopKeysLock && !_band && !_renameField) [self dm_setHasKeys:NO];
 }
-- (NSArray<DMFinderItem *> *)dm_selectedItems { NSMutableArray *a = [NSMutableArray array]; for (DMFinderItem *it in _items) if ([_sel containsObject:it.path]) [a addObject:it]; return a; }
+- (NSArray<DMFinderItem *> *)dm_selectedItems { NSMutableArray *a = [NSMutableArray array]; for (DMFinderItem *it in [self dm_allItems]) if ([_sel containsObject:it.path]) [a addObject:it]; return a; }
 - (void)dm_tap:(UITapGestureRecognizer *)g {
     DMDesktopItemView *v = [self dm_viewAt:[g locationInView:self]];
     if (!v) { [self dm_noteTap:g]; return; }   // (a sticky note: typed in)
@@ -1440,8 +1540,14 @@ static void DMDesktopEditHomeScreen(void) {
     UIView *pic = [[UIView alloc] initWithFrame:CGRectMake(0, 0, u.size.width, u.size.height)];   // (the icons themselves ride on the finger, as on a Mac)
     for (UIView *v in views) { UIView *snap = [v snapshotViewAfterScreenUpdates:NO]; if (!snap) continue; snap.frame = CGRectOffset(v.frame, -u.origin.x, -u.origin.y); [pic addSubview:snap]; }
     pic.alpha = 0.85;
-    CGPoint lp = [self convertPoint:sp fromCoordinateSpace:(self.window.screen ?: [UIScreen mainScreen]).coordinateSpace];
-    _dragGrab = CGPointMake(lp.x - CGRectGetMidX(u), lp.y - CGRectGetMidY(u)); _dragUnion = u;
+    id<UICoordinateSpace> scr = (self.window.screen ?: [UIScreen mainScreen]).coordinateSpace;
+    CGPoint lp = [self convertPoint:sp fromCoordinateSpace:scr];
+    CGPoint downLp = _track ? [self convertPoint:_trackDown fromCoordinateSpace:scr] : lp;
+    _dragTrueGrab = CGPointMake(downLp.x - CGRectGetMidX(u), downLp.y - CGRectGetMidY(u));
+    _dragLiftBefore = CGPointMake(lp.x - downLp.x, lp.y - downLp.y);
+    _dragGrab = CGPointMake(_dragTrueGrab.x + _dragLiftBefore.x, _dragTrueGrab.y + _dragLiftBefore.y);
+    _dragUnion = u;
+    _dragLiftAt = sp; _dragLiftCaught = _track ? 0.0 : 1.0;
     _dragViews = views;
     gFDCustomTile = pic; gFDCustomGrab = _dragGrab;
     NSMutableArray *items = [NSMutableArray array]; for (DMDesktopItemView *v in views) [items addObject:v.item];
@@ -1450,6 +1556,19 @@ static void DMDesktopEditHomeScreen(void) {
     _drag = gFD;
     for (UIView *v in views) v.alpha = 0.35;   // (ghosts stay where they were until the drop)
     DMLog([NSString stringWithFormat:@"[desktop] %lu icon(s) lifted", (unsigned long)views.count]);
+}
+- (void)dm_smoothSyncGrabAt:(CGPoint)sp ended:(BOOL)ended {
+    id<UICoordinateSpace> scr = (self.window.screen ?: [UIScreen mainScreen]).coordinateSpace;
+    CGPoint lp = [self convertPoint:sp fromCoordinateSpace:scr];
+    CGPoint liftLp = [self convertPoint:_dragLiftAt fromCoordinateSpace:scr];
+    double gx = _dragGrab.x, gy = _dragGrab.y;
+    MSBDSmoothDesktopGrab(_dragTrueGrab.x, _dragTrueGrab.y, _dragLiftBefore.x, _dragLiftBefore.y,
+                          lp.x - liftLp.x, lp.y - liftLp.y, &_dragLiftCaught, ended, &gx, &gy);
+    _dragGrab = CGPointMake(gx, gy);
+    if (_drag && _drag == gFD) {
+        gFD.grab = _dragGrab;
+        if (ended && !gFD.finished) DMFDPlaceTile(gFD, sp);
+    }
 }
 // The drag is over: its icons, dimmed where they were, come back -- unless the drop moved them off the desktop (into a folder, the Trash): then they
 // stay out of sight until the folder's listing takes them away, as on a Mac. They came back at full strength where they had been picked up for the
@@ -1471,7 +1590,20 @@ static void DMDesktopEditHomeScreen(void) {
     DM_FEATURE_MARK("desktop-drop");
     BOOL copy = DMFDCopies(d, dest), here = !ontoFolder && !copy;
     NSString *real = DMFinderReal(_folder);
-    for (DMFinderItem *it in d.items) if (![DMFinderReal(it.path.stringByDeletingLastPathComponent) isEqualToString:real]) here = NO;
+    BOOL hasVolIcon = NO, allDesktopViews = (d.items.count > 0);
+    for (DMFinderItem *it in d.items) {
+        int kind = [it.name isEqualToString:@MSBD_VOL_KEY_IPAD] ? MSBD_DESKTOP_KIND_IPAD : (MSBDVolIsExternalKey(it.name.UTF8String) ? MSBD_DESKTOP_KIND_VOLUME : MSBD_DESKTOP_KIND_FILE);
+        if (MSBDVolEmptyDesktopDropAction(kind) == MSBD_DROP_MOVE_ICON_ONLY) hasVolIcon = YES;
+        if (!_views[it.name]) allDesktopViews = NO;
+        if (kind == MSBD_DESKTOP_KIND_FILE && ![DMFinderReal(it.path.stringByDeletingLastPathComponent) isEqualToString:real]) here = NO;
+    }
+    if (!ontoFolder && hasVolIcon) {
+        if (allDesktopViews) here = YES;
+        else { DMFDFinish(d, NO); return; }   // (never copy or move an entire volume or startup disk onto the desktop)
+    } else if (ontoFolder && hasVolIcon) {
+        DMFDFinish(d, NO);
+        return;
+    }
     CGPoint p = [self convertPoint:sp fromCoordinateSpace:(self.window.screen ?: [UIScreen mainScreen]).coordinateSpace];
     if (here) {   // (moved on the desktop: new places, nothing changes on the disk)
         // The drop lands where it is let go, as on a Mac: the icons are at once where their picture is, and the picture goes without the shrink of a
@@ -1563,6 +1695,16 @@ static void DMDesktopEditHomeScreen(void) {
 // ---- actions (Finder's) ----
 - (void)dm_openItems:(NSArray<DMFinderItem *> *)items newWindow:(BOOL)newWindow {
     for (DMFinderItem *it in items) {
+        if ([it.name isEqualToString:@MSBD_VOL_KEY_IPAD]) {
+            NSString *dest = DMFinderOnMyIPad() ?: @"/var/mobile/Documents";
+            DMFinderOpen(dest, newWindow || items.count > 1);
+            continue;
+        }
+        if (MSBDVolIsExternalKey(it.name.UTF8String)) {
+            if (DMDriveEjecting(it.path)) continue;
+            DMFinderOpen(it.path, newWindow || items.count > 1);
+            continue;
+        }
         if (it.dir && !it.package && ![it.name hasSuffix:@".app"]) DMFinderOpen(it.path, newWindow || items.count > 1);   // (a folder: in Finder)
         else { DMFinderOps().path = _folder; [(DMFinderWindow *)DMFinderOps() open:it]; }   // (a file: as Finder opens it -- Quick Look)
     }
@@ -1575,13 +1717,20 @@ static void DMDesktopEditHomeScreen(void) {
     DMLog(@"[desktop] icon opened by an assistive feature");
     [self dm_openItems:@[v.item]];
 }
-- (void)dm_trash:(NSArray<DMFinderItem *> *)items { if (!items.count) return; DMFinderOps().path = _folder; [DMFinderOps() dm_trashItems:[items valueForKey:@"path"]]; }
+- (void)dm_trash:(NSArray<DMFinderItem *> *)items {
+    NSMutableArray<DMFinderItem *> *mut = [NSMutableArray array];
+    for (DMFinderItem *x in items) if (MSBDVolKeyAllowsFileMutation(x.name.UTF8String)) [mut addObject:x];
+    if (!mut.count) return;
+    DMFinderOps().path = _folder; [DMFinderOps() dm_trashItems:[mut valueForKey:@"path"]];
+}
 - (void)dm_arriveAt:(CGPoint)p count:(NSInteger)n { _arrivePoint = p; _arriveUntil = CACurrentMediaTime() + 6.0; _arriveLeft = n; }   // (self's coordinates)
 - (void)dm_duplicate:(NSArray<DMFinderItem *> *)items {   // (the copies appear next to the originals and become the selection, as on a Mac)
-    if (!items.count) return;
-    DMDesktopItemView *v = _views[items.firstObject.name];
-    if (v) [self dm_arriveAt:v.center count:(NSInteger)items.count];
-    DMFinderOps().path = _folder; [DMFinderOps() dm_duplicateItems:[items valueForKey:@"path"]];
+    NSMutableArray<DMFinderItem *> *mut = [NSMutableArray array];
+    for (DMFinderItem *x in items) if (MSBDVolKeyAllowsFileMutation(x.name.UTF8String)) [mut addObject:x];
+    if (!mut.count) return;
+    DMDesktopItemView *v = _views[mut.firstObject.name];
+    if (v) [self dm_arriveAt:v.center count:(NSInteger)mut.count];
+    DMFinderOps().path = _folder; [DMFinderOps() dm_duplicateItems:[mut valueForKey:@"path"]];
 }
 - (void)dm_newFolderAt:(CGPoint)sp {
     DMFinderWindow *ops = DMFinderOps();
@@ -1635,31 +1784,68 @@ static void DMDesktopEditHomeScreen(void) {
     if (v) {
         NSArray<DMFinderItem *> *sel = [self dm_selectedItems];
         if (![sel containsObject:v.item]) sel = @[v.item];
-        BOOL many = sel.count > 1, canChange = YES, dirs = YES;
-        for (DMFinderItem *x in sel) { canChange = canChange && DMFinderCanChange(x.path); dirs = dirs && x.dir && !x.package && ![x.name hasSuffix:@".app"]; }
-        [top addObject:A(@"Open", nil, ^{ [ws dm_openItems:sel newWindow:NO]; })];
-        UIMenu *openWith = many ? nil : DMFinderOpenWithMenu(v.item, ops, nil);   // (one file: the apps that open it, as Finder's menu, 1.8.8.1 B67)
-        if (openWith) [top addObject:openWith];
-        if (dirs) [top addObject:A(@"Open in New Window", @"macwindow.badge.plus", ^{ [ws dm_openItems:sel newWindow:YES]; })];
-        [top addObject:A(@"Quick Look", @"eye", ^{ DMQuickLookOpen(sel.firstObject.path); })];
-        [top addObject:A(@"Get Info", @"info.circle", ^{ for (DMFinderItem *x in sel) [ops getInfo:x]; })];
-        if (!many) { UIAction *rn = A(@"Rename", @"pencil", ^{ [ws dm_beginRename:v.item.path]; }); if (!canChange) rn.attributes = UIMenuElementAttributesDisabled; [top addObject:rn]; }
-        {   // (Hide Name / Show Name, 1.7.2 item 16: these icons' own, kept by name -- DesktopNames.h; greyed while Settings hides every name)
-            NSArray<NSString *> *names = [sel valueForKey:@"name"];
-            BOOL hidden = gDesktopHideNames || DMNamesHiddenEvery(_hiddenNames, names);
-            UIAction *hn = A(hidden ? (many ? @"Show Names" : @"Show Name") : (many ? @"Hide Names" : @"Hide Name"), hidden ? @"text.below.photo" : @"photo", ^{ [ws dm_setNamesHidden:!hidden for:names]; });
-            if (gDesktopHideNames) hn.attributes = UIMenuElementAttributesDisabled;
-            [top addObject:hn];
+        BOOL many = sel.count > 1, canChange = YES, dirs = YES, allVolumes = YES;
+        NSMutableArray<DMFinderItem *> *ejectable = [NSMutableArray array];
+        BOOL canEj = DMDriveCanEject();
+        for (DMFinderItem *x in sel) {
+            BOOL isVol = MSBDVolIsNonFileKey(x.name.UTF8String) != 0;
+            allVolumes = allVolumes && isVol;
+            canChange = canChange && !isVol && DMFinderCanChange(x.path);
+            dirs = dirs && x.dir && !x.package && ![x.name hasSuffix:@".app"];
+            if (MSBDVolKeyAllowsEject(x.name.UTF8String, canEj ? 1 : 0)) [ejectable addObject:x];
         }
-        UIAction *du = A(@"Duplicate", @"plus.square.on.square", ^{ [ws dm_duplicate:sel]; }); if (!DMFinderCanWriteInto(folder)) du.attributes = UIMenuElementAttributesDisabled; [top addObject:du];
-        NSMutableArray *targets = [NSMutableArray array];   // (Finder's Share: handed to the app the way a drop on its window is -- a folder as a zip)
-        for (NSString *b in DMFinderShareApps()) [targets addObject:[UIAction actionWithTitle:DMCall(DMProxyForBundle(b), @"localizedName") ?: b image:nil identifier:nil handler:^(UIAction *x) { DMFinderShareTo(sel, b, DMFinderOps()); }]];
-        UIMenu *share = [UIMenu menuWithTitle:@"Share…" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil options:0 children:targets];
-        if (targets.count) [top addObject:share];
-        else { UIAction *none = A(@"Share…", @"square.and.arrow.up", ^{}); none.attributes = UIMenuElementAttributesDisabled; [top addObject:none]; }
-        UIAction *t = A(many ? [NSString stringWithFormat:@"Move %lu Items to Trash", (unsigned long)sel.count] : @"Move to Trash", @"trash", ^{ [ws dm_trash:sel]; });
-        t.attributes = canChange ? UIMenuElementAttributesDestructive : UIMenuElementAttributesDisabled;
-        [end addObject:t];
+        if (allVolumes) {
+            [top addObject:A(@"Open", nil, ^{ [ws dm_openItems:sel newWindow:NO]; })];
+            [top addObject:A(@"Open in New Window", @"macwindow.badge.plus", ^{ [ws dm_openItems:sel newWindow:YES]; })];
+            [top addObject:A(@"Get Info", @"info.circle", ^{ for (DMFinderItem *x in sel) [ops getInfo:x]; })];
+            {
+                NSArray<NSString *> *names = [sel valueForKey:@"name"];
+                BOOL hidden = gDesktopHideNames || DMNamesHiddenEvery(_hiddenNames, names);
+                UIAction *hn = A(hidden ? (many ? @"Show Names" : @"Show Name") : (many ? @"Hide Names" : @"Hide Name"), hidden ? @"text.below.photo" : @"photo", ^{ [ws dm_setNamesHidden:!hidden for:names]; });
+                if (gDesktopHideNames) hn.attributes = UIMenuElementAttributesDisabled;
+                [top addObject:hn];
+            }
+            if (ejectable.count) {
+                NSString *ejTitle = ejectable.count == 1 ? [NSString stringWithFormat:@"Eject “%@”", ejectable.firstObject.display] : [NSString stringWithFormat:@"Eject %lu Disks", (unsigned long)ejectable.count];
+                UIAction *ej = A(ejTitle, @"eject", ^{
+                    for (DMFinderItem *x in ejectable) if (!DMDriveEjecting(x.path)) DMDriveEject(x.path, x.display);
+                });
+                BOOL allBusy = YES;
+                for (DMFinderItem *x in ejectable) if (!DMDriveEjecting(x.path)) allBusy = NO;
+                if (allBusy) ej.attributes = UIMenuElementAttributesDisabled;
+                [end addObject:ej];
+            }
+        } else {
+            NSMutableArray<DMFinderItem *> *fileSel = [NSMutableArray array];
+            for (DMFinderItem *x in sel) if (!MSBDVolIsNonFileKey(x.name.UTF8String)) [fileSel addObject:x];
+            [top addObject:A(@"Open", nil, ^{ [ws dm_openItems:sel newWindow:NO]; })];
+            UIMenu *openWith = many ? nil : DMFinderOpenWithMenu(v.item, ops, nil);   // (one file: the apps that open it, as Finder's menu, 1.8.8.1 B67)
+            if (openWith) [top addObject:openWith];
+            if (dirs) [top addObject:A(@"Open in New Window", @"macwindow.badge.plus", ^{ [ws dm_openItems:sel newWindow:YES]; })];
+            if (fileSel.count) [top addObject:A(@"Quick Look", @"eye", ^{ DMQuickLookOpen(fileSel.firstObject.path); })];
+            [top addObject:A(@"Get Info", @"info.circle", ^{ for (DMFinderItem *x in sel) [ops getInfo:x]; })];
+            if (!many) { UIAction *rn = A(@"Rename", @"pencil", ^{ [ws dm_beginRename:v.item.path]; }); if (!canChange) rn.attributes = UIMenuElementAttributesDisabled; [top addObject:rn]; }
+            {   // (Hide Name / Show Name, 1.7.2 item 16: these icons' own, kept by name -- DesktopNames.h; greyed while Settings hides every name)
+                NSArray<NSString *> *names = [sel valueForKey:@"name"];
+                BOOL hidden = gDesktopHideNames || DMNamesHiddenEvery(_hiddenNames, names);
+                UIAction *hn = A(hidden ? (many ? @"Show Names" : @"Show Name") : (many ? @"Hide Names" : @"Hide Name"), hidden ? @"text.below.photo" : @"photo", ^{ [ws dm_setNamesHidden:!hidden for:names]; });
+                if (gDesktopHideNames) hn.attributes = UIMenuElementAttributesDisabled;
+                [top addObject:hn];
+            }
+            UIAction *du = A(@"Duplicate", @"plus.square.on.square", ^{ [ws dm_duplicate:fileSel]; }); if (!fileSel.count || !DMFinderCanWriteInto(folder)) du.attributes = UIMenuElementAttributesDisabled; [top addObject:du];
+            NSMutableArray *targets = [NSMutableArray array];   // (Finder's Share: handed to the app the way a drop on its window is -- a folder as a zip)
+            if (fileSel.count) for (NSString *b in DMFinderShareApps()) [targets addObject:[UIAction actionWithTitle:DMCall(DMProxyForBundle(b), @"localizedName") ?: b image:nil identifier:nil handler:^(UIAction *x) { DMFinderShareTo(fileSel, b, DMFinderOps()); }]];
+            UIMenu *share = [UIMenu menuWithTitle:@"Share…" image:[UIImage systemImageNamed:@"square.and.arrow.up"] identifier:nil options:0 children:targets];
+            if (targets.count) [top addObject:share];
+            else { UIAction *none = A(@"Share…", @"square.and.arrow.up", ^{}); none.attributes = UIMenuElementAttributesDisabled; [top addObject:none]; }
+            if (ejectable.count) {
+                NSString *ejTitle = ejectable.count == 1 ? [NSString stringWithFormat:@"Eject “%@”", ejectable.firstObject.display] : [NSString stringWithFormat:@"Eject %lu Disks", (unsigned long)ejectable.count];
+                [end addObject:A(ejTitle, @"eject", ^{ for (DMFinderItem *x in ejectable) if (!DMDriveEjecting(x.path)) DMDriveEject(x.path, x.display); })];
+            }
+            UIAction *t = A(many ? [NSString stringWithFormat:@"Move %lu Items to Trash", (unsigned long)sel.count] : @"Move to Trash", @"trash", ^{ [ws dm_trash:sel]; });
+            t.attributes = canChange ? UIMenuElementAttributesDestructive : UIMenuElementAttributesDisabled;
+            [end addObject:t];
+        }
     } else {
         UIAction *nf = A(@"New Folder", @"folder.badge.plus", ^{ [ws dm_newFolderAt:sp]; }); if (!DMFinderCanWriteInto(folder)) nf.attributes = UIMenuElementAttributesDisabled; [top addObject:nf];
         UIAction *nt = A(@"New Text File", @"doc.badge.plus", ^{ [ws dm_newTextFileAt:sp]; }); if (!DMFinderCanWriteInto(folder)) nt.attributes = UIMenuElementAttributesDisabled; [top addObject:nt];
@@ -1984,6 +2170,7 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
                 } else { _track = nil; continue; }
             }
             if (_trackMode == 1) {
+                [self dm_smoothSyncGrabAt:sp ended:NO];
 #if DEBUG
                 CFTimeInterval t0 = CACurrentMediaTime(); DMFinderDragMove(sp, option); DMFDRecMove(CACurrentMediaTime() - t0);   // (/tmp/msb-dragrec: each move's time)
 #else
@@ -1995,7 +2182,13 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
         } else if (t.phase == UITouchPhaseEnded || t.phase == UITouchPhaseCancelled) {
             int mode = _trackMode;
             _track = nil; _trackView = nil; _trackMode = 0; _holdMenu = NO;   // (a menu the hold opened stays: a row is tapped next)
-            if (mode == 1) { _armed = nil; DMFinderDragEnd(sp, t.phase == UITouchPhaseEnded, option); [self dm_dragEnded]; }
+            if (mode == 1) {
+                _armed = nil;
+                BOOL drop = (t.phase == UITouchPhaseEnded);
+                if (drop) [self dm_smoothSyncGrabAt:sp ended:YES];
+                DMFinderDragEnd(sp, drop, option);
+                [self dm_dragEnded];
+            }
             else if (mode == 2) [self dm_bandEnd];
             else if (mode == 3) [self dm_noteDropAt:sp];
         }
@@ -2022,6 +2215,7 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
 }
 // ---- rename in place ----
 - (void)dm_beginRename:(NSString *)path {
+    if ([path isEqualToString:@MSBD_VOL_KEY_IPAD] || DMFinderDriveInfo(DMFinderReal(path)) != nil) return;
     DM_FEATURE_MARK("desktop-rename");
     [self dm_noteEnd:@"a name is edited"];   // (1.8.8.1: one or the other in the typing window -- a new folder's name a moment after a tap on a note ends the note first)
     [self dm_endRename:YES];
@@ -2124,7 +2318,7 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
 // ---- the arrow keys and Quick Look on the desktop (1.8.4.2, KT 9 Nov; the rule: common/DesktopArrows.h) ------------------------------------
 - (NSArray<DMDesktopItemView *> *)dm_arrowViews {   // (the icons that are there to move to, in reading order: not one being dragged or hidden)
     NSMutableArray<DMDesktopItemView *> *shown = [NSMutableArray array];
-    for (DMFinderItem *it in _items) { DMDesktopItemView *v = _views[it.name]; if (v && !v.hidden && v.alpha > 0.5 && ![_dragViews containsObject:v]) [shown addObject:v]; }
+    for (DMFinderItem *it in [self dm_allItems]) { DMDesktopItemView *v = _views[it.name]; if (v && !v.hidden && v.alpha > 0.45 && ![_dragViews containsObject:v]) [shown addObject:v]; }
     long n = (long)shown.count;
     if (n < 2) return shown;
     double *x = malloc(sizeof(double) * n), *y = malloc(sizeof(double) * n); long *o = malloc(sizeof(long) * n);
@@ -2167,16 +2361,19 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
 - (void)dm_quickLookSelected:(NSArray<DMFinderItem *> *)sel {
     DMQuickLookWindow *q = [self dm_quickLookWindow];
     if (q) { [q close]; return; }
-    DMFinderItem *it = sel.firstObject;
-    for (DMFinderItem *x in sel) if ([x.path isEqualToString:_sel.lastObject]) it = x;
+    DMFinderItem *it = nil;
+    for (DMFinderItem *x in sel) {
+        if (MSBDVolIsNonFileKey(x.name.UTF8String)) continue;
+        if (!it || [x.path isEqualToString:_sel.lastObject]) it = x;
+    }
     if (it) DMQuickLookOpenFrom(it.path, self);
 }
 // (DMQuickLookBrowser: Quick Look opened from the desktop moves through its icons as from a Finder window, and hands the keys back when closed by a key)
 - (NSString *)dm_previewStep:(int)move { return [self dm_stepSelection:move]; }
 - (void)dm_previewSelect:(NSString *)path { if (_views[path.lastPathComponent]) [self dm_select:@[path]]; }
-- (NSArray<NSString *> *)dm_previewPaths {   // (files and documents, in reading order; never a folder or an app, as Finder's)
+- (NSArray<NSString *> *)dm_previewPaths {   // (files and documents, in reading order; never a folder, volume or an app, as Finder's)
     NSMutableArray *a = [NSMutableArray array];
-    for (DMDesktopItemView *v in [self dm_arrowViews]) { DMFinderItem *it = v.item; if ((!it.dir || (it.package && ![it.name.pathExtension.lowercaseString isEqualToString:@"app"])) && !it.cloud && !it.app) [a addObject:it.path]; }
+    for (DMDesktopItemView *v in [self dm_arrowViews]) { DMFinderItem *it = v.item; if (!MSBDVolIsNonFileKey(it.name.UTF8String) && (!it.dir || (it.package && ![it.name.pathExtension.lowercaseString isEqualToString:@"app"])) && !it.cloud && !it.app) [a addObject:it.path]; }
     return a;
 }
 - (void)dm_previewClosed { [self dm_setHasKeys:YES]; }
@@ -2201,10 +2398,20 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
         case UIKeyboardHIDUsageKeyboardLeftArrow: if (none) return [self dm_arrow:MSBD_STEP_LEFT]; break;
         case UIKeyboardHIDUsageKeyboardRightArrow: if (none) return [self dm_arrow:MSBD_STEP_RIGHT]; break;
         case UIKeyboardHIDUsageKeyboardDeleteOrBackspace: if (cmd && sel.count) { [self dm_trash:sel]; return YES; } break;
+        case UIKeyboardHIDUsageKeyboardE: if (cmd && sel.count && DMDriveCanEject()) {
+            BOOL any = NO;
+            for (DMFinderItem *x in sel) if (MSBDVolKeyAllowsEject(x.name.UTF8String, 1)) { any = YES; if (!DMDriveEjecting(x.path)) DMDriveEject(x.path, x.display); }
+            if (any) return YES;
+        } break;
         case UIKeyboardHIDUsageKeyboardI: if (cmd && sel.count) { for (DMFinderItem *x in sel) [ops getInfo:x]; return YES; } break;
         case UIKeyboardHIDUsageKeyboardZ: if (cmd && [ops dm_canUndo]) { ops.path = _folder; [ops dm_undo]; return YES; } break;
-        case UIKeyboardHIDUsageKeyboardA: if (cmd) { [self dm_select:[_items valueForKey:@"path"]]; return YES; } break;
-        case UIKeyboardHIDUsageKeyboardC: if (cmd && sel.count) { gFinderClipboard = [[sel valueForKey:@"path"] mutableCopy]; return YES; } break;
+        case UIKeyboardHIDUsageKeyboardA: if (cmd) { [self dm_select:[[self dm_allItems] valueForKey:@"path"]]; return YES; } break;
+        case UIKeyboardHIDUsageKeyboardC: if (cmd && sel.count) {
+            NSMutableArray<NSString *> *cp = [NSMutableArray array];
+            for (DMFinderItem *x in sel) if (!MSBDVolIsNonFileKey(x.name.UTF8String)) [cp addObject:x.path];
+            if (cp.count) gFinderClipboard = cp;
+            return YES;
+        } break;
         case UIKeyboardHIDUsageKeyboardN: if (cmdShift) { [self dm_newFolderAt:[self dm_screen:CGPointMake(CGRectGetMidX(self.bounds), CGRectGetMidY(self.bounds))]]; return YES; } break;
         case UIKeyboardHIDUsageKeyboardD: if (cmdShift) { DMFinderOpen(_folder, YES); return YES; } break;
         case UIKeyboardHIDUsageKeyboardEscape: if (none && sel.count) { [self dm_select:@[]]; return YES; } break;
@@ -2397,6 +2604,14 @@ static NSString *DMDesktopFolderAt(CGPoint sp, UIView **icon) {
     if (!dk || ![dk dm_shownAt:sp]) return nil;
     if (DMDesktopCoveredAt(sp)) { DM_FEATURE_MARK("desktop-drop-not-under-windows"); return nil; }
     DMDesktopItemView *v = [dk dm_itemViewAtScreen:sp];
+    if (v && v.alpha > 0.5 && [v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD]) {
+        if (icon) *icon = v;
+        return DMFinderOnMyIPad() ?: dk.folder;
+    }
+    if (v && v.alpha > 0.5 && MSBDVolIsExternalKey(v.item.name.UTF8String)) {
+        if (icon) *icon = v;
+        return DMDriveEjecting(v.item.path) ? @"/var/empty" : v.item.path;
+    }
     if (v && v.alpha > 0.5 && v.item.dir && !v.item.locked && !v.item.package && ![v.item.name hasSuffix:@".app"]) { if (icon) *icon = v; return v.item.path; }
     return dk.folder;
 }
@@ -2448,6 +2663,12 @@ static void DMDesktopApplyPref(void) {
     gDesktopOn = DMDesktopPrefOn();
     BOOL notes = DMStickyPref();   // (Show Sticky Notes, 1.8.8.1: hides them and their menu row; nothing is deleted)
     if (notes != gDesktopNotesOn) { gDesktopNotesOn = notes; DMLog([NSString stringWithFormat:@"[desktop] Show Sticky Notes %@", notes ? @"on" : @"off"]); [gDesktop dm_notePrefChanged]; }
+    BOOL showIPad = DMDeskIPadPrefOn(), showExt = DMDeskVolPrefOn();
+    if (showIPad != gDesktopShowIPadDrive || showExt != gDesktopShowExternalDrives) {
+        gDesktopShowIPadDrive = showIPad;
+        gDesktopShowExternalDrives = showExt;
+        [gDesktop dm_volumesChanged];
+    }
     BOOL hide = DMDesktopHideNamesPref();
     double size = DMDesktopIconSizePref();
     double corner = DMDesktopCornerPref();

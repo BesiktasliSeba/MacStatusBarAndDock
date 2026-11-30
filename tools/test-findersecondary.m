@@ -72,6 +72,7 @@ static void KTitles(UIMenuElement *e, NSMutableArray<NSString *> *out) {
 
 // ---- the native layer and its windows
 static UIWindow *gNativeLayer;
+static UIWindow *gNativePinnedLayer;
 @interface DMNativeWindow : UIView @end
 @implementation DMNativeWindow @end
 

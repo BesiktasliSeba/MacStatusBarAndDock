@@ -151,6 +151,13 @@ static void NoticeShow(void) {
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { NoticeClose(@"OK", NO); }]];
     UIAlertAction *open = [UIAlertAction actionWithTitle:@"Open Settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { NoticeClose(@"Open Settings", NO); NoticeOpenSettings(); }];
     [a addAction:open];
+    void (*viewReport)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDOpenLatestSpringBoardCrashReport");
+    if (viewReport) {
+        [a addAction:[UIAlertAction actionWithTitle:@"View Crash Report…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+            NoticeClose(@"View Crash Report", NO);
+            viewReport();
+        }]];
+    }
     if (action != 1 || untested) {
         [a addAction:[UIAlertAction actionWithTitle:@"Report a Problem" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
             NoticeClose(@"Report a Problem", NO);

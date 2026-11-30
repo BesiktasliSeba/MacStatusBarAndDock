@@ -224,7 +224,7 @@ int main(void) {
     w = FreshZoom(F_A); DoubleTap(&w);
     if (MSBDTitleRecordFollowsDesktop(MSBDTitleKeepsFrames(w.setting), w.before != F_NONE, w.at == w.keptFill, true)) { w.at = F_M; w.keptFill = F_M; }
     DoubleTap(&w);
-    Int("1.8.9.1 q02: zoomed by double tap, then Dock Left -> Bottom -> Right clamps/shifts the zoomed window (ZoomOf(at) != at): double tap still goes back to A", w.at == F_A && w.before == F_NONE, 1);
+    Int("1.8.9.1: zoomed by double tap, then Dock Left -> Bottom -> Right clamps/shifts the zoomed window (ZoomOf(at) != at): double tap still goes back to A", w.at == F_A && w.before == F_NONE, 1);
     w = Fresh(F_A); DoubleTap(&w); ByHandSnapped(&w, F_FILL); DoubleTap(&w);
     Int("1.8.9.1: filled by double tap, then a tiny title-bar drag snaps straight back onto Fill: record kept, double tap goes back to A", w.at == F_A && w.before == F_NONE, 1);
     w = Fresh(F_A); DoubleTap(&w); ByHandSnapped(&w, F_B); ByHandSnapped(&w, F_FILL); DoubleTap(&w);

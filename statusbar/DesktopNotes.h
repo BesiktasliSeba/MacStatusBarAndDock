@@ -26,6 +26,7 @@
 //    crash in note code turns Show Sticky Notes off, never the whole desktop. So every C function here is out of line and named DMSticky..., never
 //    DMDesktop... (the desktop's rule) nor DMNote... (DMNoteAppExit and others of that name are not the notes').
 #include "../common/StickyNotes.h"
+#include "../common/SmoothDrag.h"
 
 // ---- the store: one per SpringBoard, apart from the desktop view (Finder's Put Back works with the desktop off). Main thread, its file on a queue ----
 static NSMutableArray<NSMutableDictionary *> *gNotes;   // (the notes shown, in stacking order: last on top)
@@ -267,7 +268,7 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
 // The note being typed in, in the desktop's typing window: the paper, its top bar, the one text view, and two resize grips at the bottom corners as
 // our windows have (NativeWindow.h: the pill turned 45 degrees, half outside the paper, 22 pt hot areas, pans named "dm.note.resize"). The bar moves
 // it (1.8.8.2 B78: a pan named "dm.note.move", as the windows' title bar; the typing, the caret and the keyboard stay).
-@interface DMNoteEditor : UIView
+@interface DMNoteEditor : UIView <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *noteId;
 @property (nonatomic, strong) DMNoteTextView *textView;
 @property (nonatomic, strong) DMNoteBar *band;
@@ -276,8 +277,10 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
 @property (nonatomic, strong) UITapGestureRecognizer *barTap;   // (a tap on the bar: twice, its name is edited -- 1.8.8.2 F37)
 @property (nonatomic) BOOL placed;
 - (instancetype)initWithFrame:(CGRect)frame color:(int)color text:(NSString *)text name:(NSString *)name target:(id)target;
+- (CGPoint)dm_smoothMove:(UIPanGestureRecognizer *)g inView:(UIView *)host;
+- (CGPoint)dm_smoothResize:(UIPanGestureRecognizer *)g inView:(UIView *)host;
 @end
-@implementation DMNoteEditor
+@implementation DMNoteEditor { MSBDSmoothDrag _moveDrag, _resizeDrag; __weak UITouch *_moveDownTouch, *_resizeDownTouch; }
 - (instancetype)initWithFrame:(CGRect)frame color:(int)color text:(NSString *)text name:(NSString *)name target:(id)target {
     if (!(self = [super initWithFrame:frame])) return nil;
     self.backgroundColor = DMStickyColor(color, NO);
@@ -286,7 +289,7 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
     _band = [DMNoteBar new]; _band.backgroundColor = DMStickyColor(color, YES); [_band dm_setName:name];
     _band.layer.cornerRadius = kDMNoteCorner; _band.layer.maskedCorners = kCALayerMinXMinYCorner | kCALayerMaxXMinYCorner;
     _movePan = [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(dm_noteMove:)];
-    _movePan.name = @"dm.note.move"; _movePan.maximumNumberOfTouches = 1;
+    _movePan.name = @"dm.note.move"; _movePan.maximumNumberOfTouches = 1; _movePan.delegate = self;
     [_band addGestureRecognizer:_movePan];
     _barTap = [[UITapGestureRecognizer alloc] initWithTarget:target action:@selector(dm_noteBarTap:)];
     _barTap.name = @"dm.note.bartap";
@@ -309,13 +312,41 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
         hot.tag = side;
         [hot addSubview:g]; DMStickySetCenter(g, CGPointMake(kDMNoteGrip / 2.0, kDMNoteGrip / 2.0), "a grip in its hot area");
         UIPanGestureRecognizer *rs = [[UIPanGestureRecognizer alloc] initWithTarget:target action:@selector(dm_noteResize:)];
-        rs.name = @"dm.note.resize"; rs.maximumNumberOfTouches = 1;
+        rs.name = @"dm.note.resize"; rs.maximumNumberOfTouches = 1; rs.delegate = self;
         [hot addGestureRecognizer:rs];
         [self addSubview:hot];
         if (side == 0) _gripL = hot; else _gripR = hot;
     }
     return self;
 }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {
+    UIView *host = self.superview;
+    if (!host || !t) return YES;
+    if (g == _movePan) {
+        UITouch *had = _moveDownTouch;
+        if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_moveDrag); _moveDownTouch = t; }
+        CGPoint p = [t locationInView:host];
+        MSBDSmoothDragNoteDown(&_moveDrag, (uintptr_t)(__bridge void *)t, t.timestamp, p.x, p.y);
+    } else if ([g.name isEqualToString:@"dm.note.resize"]) {
+        UITouch *had = _resizeDownTouch;
+        if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_resizeDrag); _resizeDownTouch = t; }
+        CGPoint p = [t locationInView:host];
+        MSBDSmoothDragNoteDown(&_resizeDrag, (uintptr_t)(__bridge void *)t, t.timestamp, p.x, p.y);
+    }
+    return YES;
+}
+- (CGPoint)dm_smoothStep:(MSBDSmoothDrag *)sd touch:(UITouch *)dt pan:(UIPanGestureRecognizer *)g inView:(UIView *)host {
+    BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+    CGPoint p = [g locationInView:host], raw = [g translationInView:host];
+    BOOL end = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
+    if (g.state == UIGestureRecognizerStateBegan)
+        MSBDSmoothDragBegin(sd, dtLive ? (uintptr_t)(__bridge void *)dt : 0, dtLive ? dt.timestamp : CACurrentMediaTime(), p.x, p.y, (int)g.numberOfTouches);
+    double dx = raw.x, dy = raw.y;
+    MSBDSmoothDragStep(sd, g.numberOfTouches == 1, p.x, p.y, raw.x, raw.y, end, &dx, &dy);
+    return CGPointMake(dx, dy);
+}
+- (CGPoint)dm_smoothMove:(UIPanGestureRecognizer *)g inView:(UIView *)host { return [self dm_smoothStep:&_moveDrag touch:_moveDownTouch pan:g inView:host]; }
+- (CGPoint)dm_smoothResize:(UIPanGestureRecognizer *)g inView:(UIView *)host { return [self dm_smoothStep:&_resizeDrag touch:_resizeDownTouch pan:g inView:host]; }
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGRect b = self.bounds;
@@ -354,7 +385,11 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
 @property (nonatomic) CFTimeInterval tapDownAt;         // (... when it went down)
 @property (nonatomic) CGPoint tapDown;                  // (... and where, screen points)
 @property (nonatomic, weak) DMNoteView *dragging;       // (... held and moved: it follows the finger, over the icons)
-@property (nonatomic) CGPoint grab;
+@property (nonatomic) CGPoint grab, liftAt, liftBefore;
+@property (nonatomic) double liftCaught;
+@property (nonatomic) BOOL liftDropping;
+- (void)dm_markPagesDirty;
+- (BOOL)dm_pagesNeedSyncShown:(BOOL)shown gen:(NSUInteger)gen scroll:(UIScrollView *)scroll area:(CGRect)area;
 @property (nonatomic, strong) DMNoteEditor *editor;     // (the note being typed in)
 @property (nonatomic, copy) NSString *editFront;        // (the app in front when its typing began: another one ends it)
 @property (nonatomic, weak) UIWindow *keyBefore;
@@ -376,7 +411,14 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
 @property (nonatomic) CFTimeInterval edgeSince;
 @property (nonatomic) BOOL edgeTicking;
 @end
-@implementation DMNotesState
+@implementation DMNotesState { MSBDPagesSyncState _pagesSync; }
+- (void)dm_markPagesDirty { MSBDPagesMarkDirty(&_pagesSync); }
+- (BOOL)dm_pagesNeedSyncShown:(BOOL)shown gen:(NSUInteger)gen scroll:(UIScrollView *)scroll area:(CGRect)area {
+    CGPoint off = scroll ? scroll.contentOffset : CGPointZero;
+    CGSize csz = scroll ? scroll.contentSize : CGSizeZero;
+    return MSBDPagesNeedSync(&_pagesSync, shown ? 1 : 0, (uint64_t)gen, (uintptr_t)(__bridge void *)scroll, scroll ? (uint64_t)scroll.subviews.count : 0,
+                             area.origin.x, area.origin.y, area.size.width, area.size.height, off.x, off.y, csz.width, csz.height);
+}
 - (BOOL)textFieldShouldReturn:(UITextField *)tf { if (tf == _nameField) [_desk dm_noteRenameEnd:YES refocus:YES]; return NO; }   // (Return keeps the name)
 - (void)textFieldDidEndEditing:(UITextField *)tf { if (tf == _nameField) [_desk dm_noteRenameEnd:YES refocus:NO]; }   // (a tap in the text, or the typing's end: kept)
 @end
@@ -485,7 +527,25 @@ __attribute__((noinline)) static id DMStickyRootFolder(void) {
 }
 __attribute__((noinline)) static long DMStickyFolderIndex(id rfc, NSString *sel) { return rfc ? (long)((long long (*)(id, SEL))objc_msgSend)(rfc, NSSelectorFromString(sel)) : -1; }
 __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rfc) ((void (*)(id, SEL, long long, BOOL))objc_msgSend)(rfc, NSSelectorFromString(@"setCurrentPageIndex:animated:"), page, YES); }
+typedef void (*DMStickyOrigLayoutFn)(id, SEL);
+static DMStickyOrigLayoutFn o_StickyListLayout = NULL;
+static BOOL gStickyListHooked = NO, gStickyHasOtherPages = NO;
+__attribute__((noinline)) static void DMStickyListLayout(UIView *self, SEL _cmd) {
+    if (o_StickyListLayout) o_StickyListLayout(self, _cmd);
+    if (gStickyHasOtherPages && gDesktop) [gDesktop dm_noteMarkPagesDirty];
+}
+__attribute__((noinline)) static void DMStickyWatchListLayout(void) {
+    if (gStickyListHooked) return;
+    gStickyListHooked = YES;
+    Class lc = objc_getClass("SBIconListView");
+    Method m = lc ? class_getInstanceMethod(lc, @selector(layoutSubviews)) : NULL;
+    if (!m) return;
+    NSMethodSignature *sig = [lc instanceMethodSignatureForSelector:@selector(layoutSubviews)];
+    if (!sig || sig.numberOfArguments != 2 || strcmp(sig.methodReturnType ?: "", "v")) return;
+    MSHookMessageEx(lc, @selector(layoutSubviews), (IMP)DMStickyListLayout, (IMP *)&o_StickyListLayout);
+}
 @implementation DMDesktop (Notes)
+- (void)dm_noteMarkPagesDirty { [_notes dm_markPagesDirty]; }
 - (void)dm_noteInit {
     _notes = [DMNotesState new];
     _notes.desk = self;
@@ -555,6 +615,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     if (_notes.editor && [gone containsObject:_notes.editor.noteId]) { [self dm_noteEnd:@"the note went"]; return; }   // (that ends here again)
     for (NSString *noteId in gone) { [_notes.views[noteId] removeFromSuperview]; [_notes.views removeObjectForKey:noteId]; }
     [_notes.pageLaidOut removeAllObjects];   // (every other page's layer lays out again)
+    [_notes dm_markPagesDirty];
     [self dm_notePagesTick];
     [self dm_placeAgain];
 }
@@ -649,7 +710,11 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
 - (void)dm_notePagesTick {
     BOOL wanted = _notes.pageLayers.count > 0;
     if (!wanted) for (NSDictionary *e in gNotes) if (MSBDStickyPageIdOf(e[@"page"])) { wanted = YES; break; }
+    gStickyHasOtherPages = wanted;
     if (!wanted) return;
+    DMStickyWatchListLayout();
+    UIScrollView * fastScroll = [_list.superview isKindOfClass:[UIScrollView class]] ? (UIScrollView *)_list.superview : nil;
+    if (!_notes.dragging && ![_notes dm_pagesNeedSyncShown:(DMStickyShown() && !_editing) gen:gNotesGen scroll:fastScroll area:[self dm_area]]) return;
     NSArray *before = _notes.pageIds; NSSet *hiddenBefore = _notes.hiddenIds;
     [self dm_noteReadPages];
     BOOL moved = !(before == _notes.pageIds || [before isEqualToArray:_notes.pageIds]) || !(hiddenBefore == _notes.hiddenIds || [hiddenBefore isEqualToSet:_notes.hiddenIds]);
@@ -684,6 +749,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
 - (void)dm_notePagesOff {   // (the desktop leaves its page: every other page's layer goes with it; the next tick puts them back)
     for (DMNotesPageView *l in _notes.pageLayers.allValues) [l removeFromSuperview];
     [_notes.pageLaidOut removeAllObjects];
+    [_notes dm_markPagesDirty];
 }
 - (UIView *)dm_noteHitAt:(CGPoint)p {   // (-hitTest:withEvent:, after the icons: they lie over the notes)
     if (!_notes || _notes.layer.hidden) return nil;
@@ -869,7 +935,8 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     if (g.state == UIGestureRecognizerStateBegan) { _notes.resizeStart = ed.frame; _notes.resizing = YES; DM_FEATURE_MARK("sticky-note-resize"); }
     UIView *lay = [self dm_noteLayerOfEditor];   // (its page's layer, 1.8.8.2 F36)
     CGRect desk = [host convertRect:[lay convertRect:[self dm_area] toCoordinateSpace:(self.window.screen ?: [UIScreen mainScreen]).coordinateSpace] fromCoordinateSpace:scr];
-    CGRect f = MSBDStickyClampInside(DMNativeResized(_notes.resizeStart, [g translationInView:host], (int)g.view.tag, CGSizeMake(MSBD_NOTE_MIN_W, MSBD_NOTE_MIN_H), desk, YES), desk);
+    CGPoint tr = [ed dm_smoothResize:g inView:host];
+    CGRect f = MSBDStickyClampInside(DMNativeResized(_notes.resizeStart, tr, (int)g.view.tag, CGSizeMake(MSBD_NOTE_MIN_W, MSBD_NOTE_MIN_H), desk, YES), desk);
     f = DMStickyResizeClear(_notes.resizeStart, f, (int)g.view.tag, [self dm_noteOccupiedIn:host]);
     DMStickySetFrame(ed, f, "the editor resized");
     if (g.state != UIGestureRecognizerStateEnded && g.state != UIGestureRecognizerStateCancelled && g.state != UIGestureRecognizerStateFailed) return;
@@ -881,7 +948,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     e[@"x"] = c[0]; e[@"y"] = c[1]; e[@"w"] = @(mine.size.width); e[@"h"] = @(mine.size.height);   // (the frame as shown: a rounded size moved a side, B72)
     DMStickyChanged(0.3);
     DMLog([NSString stringWithFormat:@"[notes] note %@ resized to %.0f x %.0f", MSBDStickyShortId(ed.noteId), mine.size.width, mine.size.height]);
-    [_notes.pageLaidOut removeAllObjects]; [self dm_notePagesTick];   // (another page's: laid out again there)
+    [_notes.pageLaidOut removeAllObjects]; [_notes dm_markPagesDirty]; [self dm_notePagesTick];   // (another page's: laid out again there)
     [self dm_placeAgain]; [self layoutIfNeeded];   // (its own place again, kept clear; the icons step aside)
 }
 // The top bar of the note being typed in, pulled (1.8.8.2 B78): the editor follows inside the free area, the typing, the caret and the keyboard stay;
@@ -894,7 +961,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     if (g.state == UIGestureRecognizerStateBegan) { _notes.resizeStart = ed.frame; _notes.resizing = YES; DM_FEATURE_MARK("sticky-note-move-typing"); }
     UIView *lay = [self dm_noteLayerOfEditor];   // (its page's layer, 1.8.8.2 F36)
     CGRect desk = [host convertRect:[lay convertRect:[self dm_area] toCoordinateSpace:(self.window.screen ?: [UIScreen mainScreen]).coordinateSpace] fromCoordinateSpace:scr];
-    CGPoint d = [g translationInView:host];
+    CGPoint d = [ed dm_smoothMove:g inView:host];
     CGRect f = MSBDStickyClampInside(CGRectOffset(_notes.resizeStart, d.x, d.y), desk);
     DMStickySetFrame(ed, f, "the editor moved by its bar");
     if (g.state != UIGestureRecognizerStateEnded && g.state != UIGestureRecognizerStateCancelled && g.state != UIGestureRecognizerStateFailed) return;
@@ -912,7 +979,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     [gNotes removeObjectIdenticalTo:e]; [gNotes addObject:e];   // (moved: on top)
     DMStickyChanged(0.3);
     DMLog([NSString stringWithFormat:@"[notes] note %@ moved by its bar while typed in, to %@ (first responder %d)", MSBDStickyShortId(ed.noteId), NSStringFromCGRect(placed), ed.textView.isFirstResponder]);
-    [_notes.pageLaidOut removeAllObjects]; [self dm_notePagesTick];   // (another page's: laid out again there)
+    [_notes.pageLaidOut removeAllObjects]; [_notes dm_markPagesDirty]; [self dm_notePagesTick];   // (another page's: laid out again there)
     [self dm_placeAgain]; [self layoutIfNeeded];   // (its own place again; the editor goes there, -dm_noteFit)
 }
 // The rects the note being typed in keeps clear of (its page's app icons, widgets and page dots: -dm_occupiedIn:into:, as the layout's), in another
@@ -1042,6 +1109,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     UIView *from = v.superview;   // (its page's layer: page 1's in the desktop, another page's in its list, 1.8.8.2 F36)
     CGPoint p = [from convertPoint:sp fromCoordinateSpace:(self.window.screen ?: [UIScreen mainScreen]).coordinateSpace];
     _notes.grab = CGPointMake(p.x - v.frame.origin.x, p.y - v.frame.origin.y);
+    _notes.liftAt = sp; _notes.liftBefore = _track ? CGPointMake(sp.x - _trackDown.x, sp.y - _trackDown.y) : CGPointZero; _notes.liftCaught = _track ? 0.0 : 1.0; _notes.liftDropping = NO;
     _notes.dragging = v; _notes.dragFrom = from; _notes.edgeSide = 0; _notes.edgeTurns = 0; _notes.turnedTo = -1;
     if (from == _notes.layer) [self addSubview:v]; else [from bringSubviewToFront:v];   // (over the icons while it is dragged)
     if (_notes.cued == v) _notes.cued = nil; else DMStickyLiftLook(v, YES);
@@ -1055,7 +1123,10 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     DMNoteView *rd = _notes.rider;
     UIView *in = rd ? rd.superview : v.superview;   // (a page turned: its picture in our menu window, screen space)
     if (!in) return;
-    CGPoint p = [in convertPoint:sp fromCoordinateSpace:scr];
+    double sx = sp.x, sy = sp.y, lc = _notes.liftCaught;
+    MSBDSmoothLiftPoint(sp.x, sp.y, _notes.liftAt.x, _notes.liftAt.y, _notes.liftBefore.x, _notes.liftBefore.y, &lc, _notes.liftDropping, &sx, &sy);
+    _notes.liftCaught = lc;
+    CGPoint p = [in convertPoint:CGPointMake(sx, sy) fromCoordinateSpace:scr];
     CGRect f = (rd ?: v).frame; f.origin = CGPointMake(p.x - _notes.grab.x, p.y - _notes.grab.y);
     // (a page at rest covers the screen, so the free area in a page's space is the area on the screen: the rider is kept to it as the note is)
     CGRect area = rd ? [in convertRect:[self dm_area] fromCoordinateSpace:scr] : [self dm_area];
@@ -1116,7 +1187,9 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     DMNoteView *v = _notes.dragging;
     _notes.track = nil;
     if (!v) return;
+    _notes.liftDropping = YES;
     [self dm_noteDragTo:sp];
+    _notes.liftDropping = NO;
     _notes.dragging = nil; _notes.edgeSide = 0;
     id<UICoordinateSpace> scr = (self.window.screen ?: [UIScreen mainScreen]).coordinateSpace;
     // (the page it lands on: once a page turned, the page the last turn went to, the one shown when the slide ends -- also let go mid slide,
@@ -1153,6 +1226,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     [UIView animateWithDuration:0.2 animations:^{ DMStickySetFrame(v, f, "a note let go, placed"); }];
     DMLog([NSString stringWithFormat:@"[notes] note %@ let go at %@ on Home Screen page %lu", MSBDStickyShortId(v.noteId), NSStringFromCGRect(f), (unsigned long)page + 1]);
     [_notes.pageLaidOut removeAllObjects];
+    [_notes dm_markPagesDirty];
     [self dm_placeAgain];   // (the icons step aside, keeping their places)
 }
 // ---- its menu: Color, Move to Trash (a finger held still, a click held, a right click) ----
@@ -1328,6 +1402,7 @@ __attribute__((noinline)) static void DMStickyTurnTo(id rfc, long page) { if (rf
     [layer addSubview:v]; DMStickySetFrame(v, f, "a note moved to a page");
     DMLog([NSString stringWithFormat:@"[notes] note %@ moved to Home Screen page %lu (Move to Page) at %@", MSBDStickyShortId(noteId), (unsigned long)page + 1, NSStringFromCGRect(f)]);
     [_notes.pageLaidOut removeAllObjects];
+    [_notes dm_markPagesDirty];
     [self dm_notePagesTick];
     [self dm_placeAgain];
     [self dm_noteShowPage:page];

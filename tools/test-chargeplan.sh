@@ -9,7 +9,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated-declarations -DDEBUG=0 -DkStateDir="\"$W/state\"" -DkLogFile="\"$W/msbdcharge.log\"" \
   -framework Foundation -o "$W/t" test-chargeplan.m
 fails=0
-for s in args help second roaoff roaon roaoffsoc weak weakpmu weakours otherhold holdend holdendsoc holdendpmu holdendweak spike full cantholdfull; do
+for s in args help second roaoff roaon roaoffsoc weak weakpmu weakours otherhold holdend holdendsoc holdendpmu holdendweak spike full cantholdfull idletelemetry resumeband silentpowerd fullnowhold bootnil; do
   echo "-- $s"
   rm -rf "$W/state" "$W/msbdcharge.log"
   "$W/t" $s || fails=1
@@ -32,4 +32,28 @@ why() {   # (1.8.8.1) the reason by the tested rule only, from the look's readin
 }
 check "why iPad is not charging: decided by common/ChargeWhy.h from the look's own reading and its clock (the job's hold ending, how long), published with the state (the one state publish), said by --status" why
 check "no em dash in the reason's files" bash -c "! grep -q \$'\\xe2\\x80\\x94' ../common/ChargeWhy.h test-chargeplan.m"
+check "power-source callbacks filter unchanged readings via MSBDChargePowerShouldEvaluate while keeping IOPSNotificationCreateRunLoopSource and the 60 s / 900 s timer" bash -c "grep -q 'IOPSNotificationCreateRunLoopSource(PowerSourceChanged, NULL)' $M && grep -q 'MSBDChargePowerShouldEvaluate(' $M && ! grep -q 'DISPATCH_TIME_FOREVER' $M && grep -q 'if (!b) { SetTimer(1);' $M"
+
+# made-to-fail copies for callback filter, safety timer, and transient nil retry
+COMMON_DIR=$(cd ../common && pwd)
+mutate_plan() {
+  local name=$1 which=$2 old=$3 new=$4 scen=$5 d="$W/m-$1"
+  mkdir -p "$d/tools" "$d/chargehelper" "$d/common"
+  cp chargejob-sim.h test-chargeplan.m "$d/tools/"
+  cp ../chargehelper/main.m "$d/chargehelper/main.m"
+  for f in "$COMMON_DIR"/*; do ln -s "$f" "$d/common/"; done
+  rm "$d/common/ChargeLimit.h" && cp ../common/ChargeLimit.h "$d/common/ChargeLimit.h"
+  local target="$d/chargehelper/main.m"
+  [ "$which" = ChargeLimit.h ] && target="$d/common/ChargeLimit.h"
+  python3 -I -c 'import sys; s=open(sys.argv[1]).read(); o,n=sys.argv[2],sys.argv[3]
+if s.count(o)!=1: sys.exit(3)
+open(sys.argv[1],"w").write(s.replace(o,n,1))' "$target" "$old" "$new" || { echo "FAIL  mutant $name target missing"; fails=1; return; }
+  clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated-declarations -DDEBUG=0 -DkStateDir="\"$d/state\"" -DkLogFile="\"$d/msbdcharge.log\"" \
+    -framework Foundation -o "$d/t" "$d/tools/test-chargeplan.m" 2>"$d/cc.txt" || { cat "$d/cc.txt"; echo "FAIL  mutant $name did not build"; fails=1; return; }
+  if "$d/t" "$scen" >/dev/null 2>&1; then echo "FAIL  mutant not caught: $name ($scen)"; fails=1; else echo "PASS  made-to-fail copy caught: $name ($scen)"; fi
+}
+mutate_plan unfiltered-telemetry main.m 'if (!MSBDChargePowerShouldEvaluate(&gLastPowerSnap, &cur, gLastEvalAt, now, gTimerFast == 1, PowerTimedDue(now))) return;' 'if (0) return;' idletelemetry
+mutate_plan blind-skip-soc ChargeLimit.h 'a->soc == b->soc && ' '' idletelemetry
+mutate_plan boot-nil-stays-slow main.m 'if (!b) { SetTimer(1); HoldOff();' 'if (!b) { HoldOff();' bootnil
+
 [ $fails = 0 ] && echo "test-chargeplan: all scenarios pass" || { echo "test-chargeplan: FAILED"; exit 1; }

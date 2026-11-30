@@ -12,6 +12,8 @@
 #include <math.h>
 #include <string.h>
 #include "MacLockCoexist.h"   // (the parts, the state file)
+#include "MacLockMessage.h"   // (custom Lock Screen message grapheme trimmer & prompt precedence)
+#include "MacLockNotifModel.h" // (grouped Lock Screen notifications model & filter predicates)
 
 #define MLS_DOMAIN "com.besiktasliseba.maclockscreen"
 #define MLS_NOTIFY "com.besiktasliseba.maclockscreen/prefsChanged"
@@ -31,7 +33,15 @@ typedef struct {
     BOOL cards, showUser, statusPair;   // (absent: on)
     int picture;
     char name[128];        // typed name (empty: automatic)
+    BOOL showLockMessage;  // lock message: Show Message When Locked (absent: off)
+    char lockMessage[580]; // lock message: trimmed <= 140-grapheme custom message (never logged)
+    BOOL groupNotifications; // grouping: Group Notifications by App (absent: off)
 } MLSettings;
+// 1.8.9.2 HOLD (29 Nov 22:30: grouping on, Axon turned off, a respring -> no notifications on the Lock Screen at all): grouping ships in
+// 1.8.9.3. 0 = switched off and hidden: the Settings row is out of MacLockScreen.plist (so out of the Settings search too), a stored YES reads as
+// off, so the part is never wanted: no grouping hook goes in, no cell is hidden, no strip is drawn, and cells an earlier build hid are given back
+// (MLNotifListLayout). 1 = the feature as built (and the row back in the plist). This constant is the only runtime switch.
+#define MLS_GROUP_NOTIFS_SHIPPED 0
 
 // The defaults when the master is turned on (rev 2, 12.3 / 12.8; KT 25 Nov ~11:45 overrides rev 1's 17/18 "own clock and poster kept"): the Mac
 // clock on every iPadOS; the blurred wallpaper on 15 and 16, the wallpaper as iPadOS draws it on 17 and later (1.8.9 pass: the black backdrop, KT 25 Nov ~22:15
@@ -71,6 +81,10 @@ static inline MLSettings MLSettingsFrom(NSDictionary *d, int osMajor) {
     s.picture = [d[@"picture"] isEqual:@"file"] ? kMLPictureFile : kMLPictureInitials;
     NSString *n = [d[@"name"] isKindOfClass:[NSString class]] ? [d[@"name"] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
     if (n.length) strlcpy(s.name, n.UTF8String, sizeof(s.name));
+    s.showLockMessage = MLBoolOr(d[@"showLockMessage"], NO);
+    NSString *lm = MLTrimLockMessage(d[@"lockMessage"]);
+    if (lm.length) strlcpy(s.lockMessage, lm.UTF8String, sizeof(s.lockMessage));
+    s.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d[@"groupNotifications"], NO);   // (held in 1.8.9.2: always off, a stored YES ignored)
     return s;
 }
 
@@ -109,8 +123,9 @@ static inline BOOL MLPartWanted(const MLSettings *s, int part) {
         case kMLPartClock: return s->clockStyle != kMLClockIPadOS;
         case kMLPartBackground: return s->background != kMLBackWallpaper;
         case kMLPartCards: return s->cards;
-        case kMLPartUser: return s->showUser;
+        case kMLPartUser: return s->showUser || (s->showLockMessage && s->lockMessage[0] != '\0');
         case kMLPartPair: return s->statusPair;
+        case kMLPartGroupNotifs: return s->groupNotifications;
     }
     return NO;
 }
@@ -297,6 +312,34 @@ static inline CGRect MLHintRect(CGRect hintSlot, CGFloat screenW, CGFloat width,
     CGFloat y = round(cy - h / 2.0);
     if (homeTop > 0 && y + h > homeTop - 4) y = homeTop - 4 - h;
     return CGRectMake(round((screenW - width) / 2), y, width, h);
+}
+// Where iPadOS SHOWS the hint (29 Nov 22:20: the name under the picture overlapped "Swipe up to ..." when it appeared): iPadOS 15's teachable
+// call-to-action (Face ID) stays parked at its hidden place by the home bar (its frame there, model alpha 0) and is drawn by a layer animation
+// into a same-size, empty positioning view above it, without its frame or alpha ever changing (15.6.1: parked {528.5, 802.5, 137, 20.5}, shown
+// {528.5, 769.5, 137, 20.5}, 33 pt higher; the name sat at 772-791 under the drawn words). The hint's place = that view when there is one (the
+// same size within 1 pt, the same centre x within 1 pt, 0.5 to 80 pt above the parked slot; the highest such), else the slot itself.
+static inline CGRect MLHintShownSlot(CGRect slot, const CGRect *views, int n) {
+    if (CGRectIsEmpty(slot) || !views) return slot;
+    CGRect best = slot;
+    BOOL found = NO;
+    for (int i = 0; i < n; i++) {
+        CGRect v = views[i];
+        if (CGRectIsEmpty(v) || fabs(v.size.width - slot.size.width) > 1 || fabs(v.size.height - slot.size.height) > 1) continue;
+        if (fabs(CGRectGetMidX(v) - CGRectGetMidX(slot)) > 1) continue;
+        CGFloat up = CGRectGetMinY(slot) - CGRectGetMinY(v);
+        if (up < 0.5 || up > 80) continue;
+        if (!found || CGRectGetMinY(v) < CGRectGetMinY(best)) { best = v; found = YES; }
+    }
+    return best;
+}
+// One vertical stack, bottom up: the hint, the gap, the name, the picture. The block's bottom is the gap above the HIGHER of our line and the
+// place iPadOS draws its own hint when that is not its label's parked frame (shownSlot; CGRectNull when the hint is drawn where it is parked:
+// there it is centred on our line, as tall as a line, and masked while ours shows). iPadOS's label draws itself whenever our line does not
+// (another tweak owns the hint, a mask of another's, the label animated with its model alpha 0), so neither hint ever reaches the name.
+static inline CGFloat MLUserBlockBottom(CGRect field, CGRect shownSlot, CGFloat gap) {
+    CGFloat top = CGRectGetMinY(field);
+    if (!CGRectIsEmpty(shownSlot)) top = MIN(top, CGRectGetMinY(shownSlot));
+    return top - gap;
 }
 // The picture and name stack above the field; the field yields last: list content within 8 pt of its rect hides it too (iPadOS's own hint
 // line then unmasked).

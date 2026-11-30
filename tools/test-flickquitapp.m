@@ -107,6 +107,10 @@ static NSDictionary *DMMSWFitWithout(NSDictionary *fit, NSString *b) { return ni
 static void DMMSWSave(void) { gFQSaves++; }
 static NSMutableDictionary<NSString *, NSNumber *> *gAppQuitAt;   // (StatusBar.x's, just above DMForceQuitBundle)
 static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) { return NO; }   // (1.8.8.2, B86: nothing waits for a TV's empty desktop here)
+static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) { return NO; }
+static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void)) { return NO; }
+static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }
+static void DMCrashRecordUserQuitImpl(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 static void DMForceQuitBundle(NSString *bundleID);
 static void DMMSWForgetApp(NSString *b);
 static double DMSMForceQuitWindows(NSString *bundleID, BOOL *windowed);

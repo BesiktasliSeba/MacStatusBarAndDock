@@ -168,8 +168,8 @@ sites "$X0" "$E0" "$C0"; s=$?
 [ $s -gt 0 ] && rc=1
 if [ -z "$SPE_SB_X$SPE_H" ]; then
   echo "-- made-to-fail copies (each must fail)"
-  mtf() {   # $1 what, $2 which file (X StatusBar.x, H SMPastEdge.h, E SMEngineAPI.h, C crashmap-rules.txt, A SMResizeAnchor.h), $3 perl expression on it (-0777: the whole file)
-    local d="$W/m$((++k))" x=$X0 h=$H0 e=$E0 c=$C0 a=$A0 f out m r
+  mtf1() {   # $1 what, $2 which file (X StatusBar.x, H SMPastEdge.h, E SMEngineAPI.h, C crashmap-rules.txt, A SMResizeAnchor.h), $3 perl expression on it (-0777: the whole file)
+    local d="$W/m$k" x=$X0 h=$H0 e=$E0 c=$C0 a=$A0 f out m r
     mkdir -p "$d"
     case $2 in X) f=$X0; out="$d/StatusBar.x"; x=$out;; H) f=$H0; out="$d/SMPastEdge.h.src"; h=$out;; E) f=$E0; out="$d/SMEngineAPI.h"; e=$out;; C) f=$C0; out="$d/crashmap-rules.txt"; c=$out;; A) f=$A0; out="$d/SMResizeAnchor.h"; a=$out;; esac
     perl -0777 -pe "$3" "$f" > "$out"
@@ -178,6 +178,11 @@ if [ -z "$SPE_SB_X$SPE_H" ]; then
     sites "$x" "$e" "$c" q "$a"; m=$?
     if { [ $r -gt 0 ] && [ $r -lt 99 ]; } || [ $m -gt 0 ]; then echo "PASS  caught: $1 ($r check(s), $m site check(s) fail)"; else echo "FAIL  not caught: $1 ($r, $m)"; rc=1; fi
   }
+  # (the made-to-fail copies half the cores at a time, each into its own file, their lines then in order: one after another they took 20 min
+  #  on a virtual Mac and 41 on slower test lanes; 10 min on a fast iPad this way)
+  MJ=$(( $(python3 -c 'import os; print(os.cpu_count() or 2)' 2>/dev/null || echo 2) / 2 )); [ "$MJ" -ge 1 ] || MJ=1
+  MP=""; mtf() { k=$((k + 1)); while :; do n=0; for p in $MP; do kill -0 $p 2>/dev/null && n=$((n + 1)); done; [ $n -lt $MJ ] && break; sleep 0.2; done
+    ( rc=0; mtf1 "$@"; exit $rc ) > "$W/mtf$k.out" 2>&1 & MP="$MP $!"; }
   k=0
   mtf "a grab area held at the sides (112 pt of the window kept on the screen)" H 's/return CGRectMake\(w.origin.x, fmax\(w.origin.y, CGRectGetMinY\(desk\)\), w.size.width, w.size.height\);/return CGRectMake(fmax(fmin(w.origin.x, CGRectGetMaxX(desk) - 112.0), CGRectGetMinX(desk) + 112.0 - w.size.width), fmax(w.origin.y, CGRectGetMinY(desk)), w.size.width, w.size.height);/'
   mtf "the title bar held above the Dock (44 pt above the desktop's bottom)" H 's/return CGRectMake\(w.origin.x, fmax\(w.origin.y, CGRectGetMinY\(desk\)\),/return CGRectMake(w.origin.x, fmax(fmin(w.origin.y, CGRectGetMaxY(desk) - 44.0), CGRectGetMinY(desk)),/'
@@ -186,16 +191,16 @@ if [ -z "$SPE_SB_X$SPE_H" ]; then
   mtf "the same place in any screen size" H 's/return fabs\(scr.width - rscr.width\) < 0.5 && fabs\(scr.height - rscr.height\) < 0.5 && /return /'
   mtf "the drag not held (it goes over the menu bar)" X 's/^    else t = DMSMPastEdgeDragKept\(card, t\);\n//m'
   mtf "the drag by UIKit's translation alone (from where its pan began: the finger's first 12 pt lost)" X 's/^    BOOL followed = _follows;$/    BOOL followed = NO;/m'
-  mtf "the way before the pan taken in at once (a jump as the window starts to move)" X 's/_caught = end \? 1.0 : MAX\(_caught, MIN\(1.0, hypot\(since.x, since.y\) \/ MAX\(24.0, 2.0 \* hypot\(b.x, b.y\)\)\)\);/_caught = 1.0;/'
-  mtf "the way before the pan never taken in during the drag (only at the let go)" X 's/_caught = end \? 1.0 : MAX\(_caught, MIN\(1.0, hypot\(since.x, since.y\) \/ MAX\(24.0, 2.0 \* hypot\(b.x, b.y\)\)\)\);/_caught = end ? 1.0 : 0.0;/'
-  mtf "the way before the pan never taken in (not at the let go either)" X 's/_caught = end \? 1.0 : MAX\(_caught, MIN\(1.0, hypot\(since.x, since.y\) \/ MAX\(24.0, 2.0 \* hypot\(b.x, b.y\)\)\)\);/_caught = 0.0;/'
-  mtf "the way taken in given back as the finger turns back (read from its distance alone)" X 's/_caught = end \? 1.0 : MAX\(_caught, MIN\(1.0, /_caught = end ? 1.0 : MAX(0.0, MIN(1.0, /'
+  mtf "the way before the pan taken in at once (a jump as the window starts to move)" X 's/_caught = MSBDSmoothAdvance\(_caught, since\.x, since\.y, b\.x, b\.y, end\);/_caught = 1.0;/'
+  mtf "the way before the pan never taken in during the drag (only at the let go)" X 's/_caught = MSBDSmoothAdvance\(_caught, since\.x, since\.y, b\.x, b\.y, end\);/_caught = end ? 1.0 : 0.0;/'
+  mtf "the way before the pan never taken in (not at the let go either)" X 's/_caught = MSBDSmoothAdvance\(_caught, since\.x, since\.y, b\.x, b\.y, end\);/_caught = 0.0;/'
+  mtf "the way taken in given back as the finger turns back (read from its distance alone)" X 's/_caught = MSBDSmoothAdvance\(_caught, since\.x, since\.y, b\.x, b\.y, end\);/_caught = end ? 1.0 : MIN(1.0, hypot(since.x, since.y) \/ MAX(24.0, 2.0 * hypot(b.x, b.y)));/'
   mtf "the lifted finger still followed while another goes on (no hand-over to UIKit's translation)" X 's/if \(!end && \(!ft \|\| ft.phase == UITouchPhaseEnded \|\| ft.phase == UITouchPhaseCancelled\)\) \{/if (0) {/'
   mtf "the touch put down last followed, not the drag's own finger" X 's/UITouch \*ft = _followTouch;/UITouch *ft = _downTouch;/'
   mtf "a two-finger pan followed from the first finger" X 's/if \(dt && !_downTwo && _downWindow && _downWindow == sup.window && g.numberOfTouches == 1 && /if (dt \&\& _downWindow \&\& _downWindow == sup.window \&\& /'
   mtf "a touch-down followed after its touch ended" X 's/ && g.numberOfTouches == 1 && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled\) \{/ \&\& g.numberOfTouches == 1) {/'
   mtf "the pan's point followed (the middle of its touches: a second finger moves the window)" X 's/CGPoint now = ft \? \[ft locationInView:sup\] : _lastAt, since/CGPoint now = [g locationInView:sup], since/'
-  mtf "a touch-down followed however far from where the pan began" X 's/ && hypot\(before.x, before.y\) < 60.0\) \{ _follows = YES;/) { _follows = YES;/'
+  mtf "a touch-down followed however far from where the pan began" X 's/ && hypot\(before.x, before.y\) < MSBDSmoothMaxBefore\(YES, dt\.timestamp - _downStamp\)\) \{ _follows = YES;/) { _follows = YES;/'
   mtf "a touch-down in another window followed" X 's/ && _downWindow && _downWindow == sup.window && / \&\& /'
   mtf "a window back at its own place fitted inside (the join as before)" X 's/else DMSMJoinOwnPlace\(key, &pts, &cp, scr, u\); \}/else DMSMFitInDesk(\&pts, \&cp, DMSMCardDesk(u, scr, NO)); }/'
   mtf "a window back at its own place kept past an edge without the rule (its top over a taller menu bar)" X 's/    if \(DMSMPastEdgeHeldAt\(\*cp, \*pts, scr, &keep\)\) \{\n        DM_FEATURE_MARK\("sm-past-edge-join"\);/    if (DMSMPastEdgeHeld(*cp, *pts, scr)) {\n        DM_FEATURE_MARK("sm-past-edge-join");/'
@@ -250,5 +255,6 @@ if [ -z "$SPE_SB_X$SPE_H" ]; then
   mtf "B114, 17: the hook hands the pass no dragged question" X 's/^    pass.dragged = DMSMAppleDragPass17;[^\n]*\n//m'
   mtf "B114, 17: the pass does not ask it (SMEngineAPI.h)" E 's/^        if \(pass->dragged && [^\n]*\n//m'
   mtf "the crash map: the header out of the engine's file rule" C 's/\^\(SMEngineAPI\|SMFit\|SMPastEdge\|/^(SMEngineAPI|SMFit|/'
+  wait; i=0; while [ $i -lt $k ]; do i=$((i + 1)); cat "$W/mtf$i.out"; grep -q "^FAIL" "$W/mtf$i.out" && rc=1; done
 fi
 exit $rc

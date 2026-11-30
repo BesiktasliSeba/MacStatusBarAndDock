@@ -145,5 +145,6 @@ if [ -z "$CT_ROOT" ]; then
   mtf "a start guard gone (our Control Center looks for Apple's at the start)" statusbar/CCPanel.h 's/UIViewController \*ov = gCCPInConstructor \? nil : DMCCPFindOverlay\(\);/UIViewController *ov = DMCCPFindOverlay();/'
   mtf "a new screen ask from the constructor (the display settings' start)" statusbar/DisplayPrefs.h 's/(static void DMDispInit\(void\) \{\n)/$1    (void)[UIScreen mainScreen].bounds;\n/'
   mtf "a window made from another part's constructor (the Dock)" dock/Dock.x 's/(    DMLastPageInit\(\);)/    (void)[[UIWindow alloc] initWithFrame:CGRectZero];\n$1/'
+  mtf "MacLockScreen asks SBWallpaperController before UIApplication exists" macsettings/MacLockScreen.x 's/    if \(!\[UIApplication sharedApplication\]\) return nil;\n//; s/    if \(!\[UIApplication sharedApplication\]\) \{\n.*?        return;\n    \}\n//s'
 fi
 exit $rc

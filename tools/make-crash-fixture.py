@@ -38,9 +38,9 @@ def pick_from_map(path, image, arch, target):
 _syms = {}
 def pick_from_symbol(dsym, regex):
     if dsym not in _syms:   # (read once: --then asks the same symbols again)
-        out = subprocess.run(['dwarfdump', '--uuid', dsym], check=True, capture_output=True, text=True).stdout
+        out = subprocess.run(['xcrun', 'dwarfdump', '--uuid', dsym], check=True, capture_output=True, text=True, timeout=60).stdout
         _syms[dsym] = (re.search(r'UUID: ([0-9A-Fa-f-]+)', out).group(1).lower(),
-                       subprocess.run(['nm', '-n', '-s', '__TEXT', '__text', dsym], check=True, capture_output=True, text=True).stdout.splitlines())
+                       subprocess.run(['xcrun', 'nm', '-n', '-s', '__TEXT', '__text', dsym], check=True, capture_output=True, text=True, timeout=60).stdout.splitlines())
     uuid, syms = _syms[dsym]
     for i, l in enumerate(syms):
         m = re.match(r'([0-9a-f]{16}) [tT] (.*)', l)

@@ -115,7 +115,7 @@ static void SimAdvance(double seconds) {
 }
 unsigned int sleep(unsigned int s) { SimAdvance(s); return 0; }
 int usleep(useconds_t us) { SimAdvance(us / 1e6); return 0; }
-static int gSimNoAmperage, gSimNoIsCharging, gSimMaxCapacity, gSimDesignOnly;   // the battery service without that reading, or reporting raw mAh
+static int gSimNoAmperage, gSimNoIsCharging, gSimBatteryNil, gSimMaxCapacity, gSimDesignOnly;   // the battery service without that reading, or reporting raw mAh
 static NSDictionary *SimBatteryPropsAll(void);
 static NSDictionary *SimBatteryProps(void) {
     NSMutableDictionary *p = [SimBatteryPropsAll() mutableCopy];
@@ -296,7 +296,7 @@ io_service_t IOServiceGetMatchingService(mach_port_t mainPort, CFDictionaryRef m
     return [cls isEqualToString:B.smc ? @"AppleSmartBattery" : @"AppleARMPMUCharger"] ? 77 : 0;
 }
 kern_return_t IORegistryEntryCreateCFProperties(io_registry_entry_t entry, CFMutableDictionaryRef *properties, CFAllocatorRef allocator, IOOptionBits options) {
-    if (entry != 77) return kIOReturnNotFound;
+    if (entry != 77 || gSimBatteryNil) return kIOReturnNotFound;
     *properties = (CFMutableDictionaryRef)CFBridgingRetain([SimBatteryProps() mutableCopy]);
     return KERN_SUCCESS;
 }

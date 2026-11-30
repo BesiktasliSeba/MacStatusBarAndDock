@@ -26,6 +26,8 @@
 #include "../common/PreviewPick.h"  // (Quick Look: our own viewer or iPadOS's for a file -- tools/test-previewpick.sh; 1.8.4.2)
 #include "../common/PreviewStep.h"  // (Quick Look: the arrows and swipes move through the Finder window's items -- tools/test-previewstep.sh; 1.8.4.2)
 #include "../common/FinderSort.h"   // (sorting: the keys, the headers' clicks, the order -- tools/test-findersort.sh; 1.8.4.2)
+#include "../common/DesktopVolumes.h"   // (volume item keys "/ipad" and "/volume/<mnt>": non-file drag/share/copy guards; 1.8.9.2)
+#include "../common/DriveIconDraw.h"    // (Modern macOS internal & external drive artwork: sidebar, drag tiles; 1.8.9.2)
 
 static NSString *const kFinderTrash = @"/var/mobile/.Trash";
 static NSString *const kFinderLiveFiles = @"/var/mobile/Library/LiveFiles";   // (external drives: <LiveFiles>/<provider>/<volume>, see DMFinderDrives)
@@ -166,8 +168,11 @@ static NSArray<NSDictionary *> *DMFinderDrivesScan(void) {   // @[{t: volume nam
 #endif
         NSString *scheme = [from containsString:@"://"] ? [from substringToIndex:[from rangeOfString:@"://"].location].lowercaseString : @"";
         BOOL fat = [@[@"fat", @"msdos", @"vfat", @"fat32"] containsObject:scheme] || [type isEqualToString:@"msdos"];   // (exFAT: "exfat", no 4 GB limit)
+        BOOL ro = (fs[i].f_flags & MNT_RDONLY) != 0;
+        unsigned long long total = (unsigned long long)fs[i].f_blocks * (unsigned long long)fs[i].f_bsize;
+        unsigned long long avail = (unsigned long long)fs[i].f_bavail * (unsigned long long)fs[i].f_bsize;
         NSString *name = MSBDDriveName(on, from, DMFinderDriveLabel(&fs[i])) ?: on.lastPathComponent;
-        [out addObject:@{@"t": name, @"p": on, @"fat": @(fat), @"from": from, @"type": type}];
+        [out addObject:@{@"t": name, @"p": on, @"fat": @(fat), @"from": from, @"type": type, @"ro": @(ro), @"total": @(total), @"avail": @(avail)}];
     }
     free(fs);
 #if DEBUG
@@ -546,6 +551,7 @@ static BOOL DMFinderCanWriteInto(NSString *dir) {
     if (DMFinderInside(r, kFinderTrash) || DMFinderInside(r, [kFinderICloud stringByAppendingPathComponent:@".Trash"])) return NO;
     NSString *drive = DMFinderDriveRoot(r);   // (a drive's .Trashes, every user's: only Move to Trash puts things there)
     if (drive && DMFinderInside(r, [drive stringByAppendingPathComponent:@".Trashes"])) return NO;
+    if (drive && [r isEqualToString:drive]) { NSDictionary *dv = DMFinderDriveInfo(drive); if (dv[@"ro"]) return ![dv[@"ro"] boolValue]; }
     struct stat st; if (lstat(r.fileSystemRepresentation, &st) == 0 && st.st_uid == 0) return NO;
     return access(r.fileSystemRepresentation, W_OK) == 0;
 }
@@ -699,7 +705,24 @@ static UIImage *DMFinderFolderPicture(CGFloat side) {
     DMLog([NSString stringWithFormat:@"[finder] folder picture made: %.1f pt at %.0fx, the desktop's macOS folder", side, made.scale]);
     return made;
 }
+static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) {
+    static NSCache *pictures; static dispatch_once_t once;
+    dispatch_once(&once, ^{ pictures = [NSCache new]; });
+    NSString *k = [NSString stringWithFormat:@"%@|%.1f", external ? @"ext" : @"int", side];
+    UIImage *hit = [pictures objectForKey:k]; if (hit) return hit;
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:fmt];
+    UIImage *made = [[r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        if (external) MSBDDriveIconDrawExternal(ctx.CGContext, side);
+        else MSBDDriveIconDrawInternal(ctx.CGContext, side);
+    }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (made) [pictures setObject:made forKey:k];
+    return made;
+}
 static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side) {
+    if ([it.name isEqualToString:@MSBD_VOL_KEY_IPAD]) return DMFinderDrivePicture(side, NO);
+    if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMFinderDrivePicture(side, YES);
     if (it.app) { UIImage *ai = DMFinderAppIcon(it, side); if (ai) return ai; }
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:side * 0.8 weight:UIImageSymbolWeightRegular];
     if (it.appFolder.length && !it.locked) {   // (an app's folder in On My iPad: the folder with the app's icon on its front, as the Files app draws it; made once per app and size)
@@ -1611,6 +1634,8 @@ static void DMFDTrashSetEject(BOOL on);
 static BOOL DMFDTrashDragEjects(DMFDrag *d);
 static void DMDockTrashInit(void);
 static void DMDockTrashDrivesChanged(void);
+static void DMDeskVolDrivesChanged(NSArray<NSDictionary *> *drives, BOOL first);
+static BOOL DMDeskVolShowGetInfo(DMFinderItem *it, DMFinderWindow *win);
 // A connected drive's eject (1.7.3, statusbar/DriveEject.h, after this file): the sidebar's Eject button and a drive's menus, File > Eject, Command-E.
 static BOOL DMDriveCanEject(void);
 static BOOL DMDriveEjecting(NSString *root);
@@ -2029,6 +2054,7 @@ static BOOL DMFDCopies(DMFDrag *d, NSString *dest) {
     return NO;
 }
 static BOOL DMFDMayDrop(DMFDrag *d, NSString *dest, BOOL copy) {   // (the policy, for the badge: into the user's places only; onto the Trash only what may be trashed)
+    for (DMFinderItem *it in d.items) if (MSBDVolIsNonFileKey(it.name.UTF8String)) return NO;
     if ([DMFinderReal(dest) isEqualToString:kFinderTrash]) { for (DMFinderItem *it in d.items) if (!DMFinderCanChange(it.path)) return NO; return !copy; }
     for (DMFinderItem *it in d.items) if (it.cloud) return NO;
     return DMFinderCanWriteInto(dest);
@@ -2327,6 +2353,11 @@ static void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) {
     }
     if (app && DMFinderAppRefusesFiles(app)) { DMLog(@"[finder] drop: Safari doesn't take files (it would open them as a local page)"); app = nil; }
     if (!app) { DMLog(@"[finder] drop: nothing takes it here"); if (d.app) DMFDSend(d.app, CGPointZero, 8); DMFDFinish(d, NO); return; }
+    for (DMFinderItem *it in d.items) if (MSBDVolIsNonFileKey(it.name.UTF8String)) {
+        if (d.app) DMFDSend(d.app, CGPointZero, 8);
+        DMFDFinish(d, NO);
+        return;
+    }
     if (d.app && (![d.app isEqualToString:app] || ![d.scene ?: @"" isEqualToString:sceneId ?: @""])) DMFDSend(d.app, CGPointZero, 8);
     DMFDHandOver(d, app, sceneId, scene, d.from, 2.0, nil);
 }
@@ -2405,6 +2436,10 @@ static NSArray<NSString *> *DMFinderShareApps(void) {
     return out;
 }
 static void DMFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from) {
+    NSMutableArray<DMFinderItem *> *realItems = [NSMutableArray array];
+    for (DMFinderItem *it in items) if (!MSBDVolIsNonFileKey(it.name.UTF8String)) [realItems addObject:it];
+    if (!realItems.count) return;
+    items = realItems;
     DM_FEATURE_MARK("finder-share-menu");
     DMFDWatchReports();
     if (gFD) DMFDFinish(gFD, NO);
@@ -3223,7 +3258,7 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)refresh { [self dm_list]; }
 - (void)searchBar:(UISearchBar *)sb textDidChange:(NSString *)t { [self applySearch]; }
 - (void)searchBarSearchButtonClicked:(UISearchBar *)sb { [sb resignFirstResponder]; }
-- (void)searchBarTextDidBeginEditing:(UISearchBar *)sb { [gNativeLayer makeKeyWindow]; }
+- (void)searchBarTextDidBeginEditing:(UISearchBar *)sb { UIWindow *host = self.window ?: gNativeLayer; if (host && !host.isKeyWindow) [host makeKeyWindow]; }
 
 // sidebar + list (both tables)
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return tv == _sidebar ? _places.count : 1; }
@@ -3245,7 +3280,12 @@ static void DMFinderDrivesCheck(NSString *why);
     if (tv == _sidebar) {
         NSDictionary *r = _places[ip.section][@"rows"][ip.row];
         cell.textLabel.text = r[@"t"]; cell.textLabel.font = [UIFont systemFontOfSize:13.0];
-        cell.imageView.image = [UIImage systemImageNamed:r[@"i"] withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0]];
+        NSString *sym = r[@"i"];
+        if ([sym isEqualToString:@"internaldrive"] || [sym isEqualToString:@"externaldrive"]) {
+            cell.imageView.image = DMFinderDrivePicture(18.0, [sym isEqualToString:@"externaldrive"]);
+        } else {
+            cell.imageView.image = [UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0]];
+        }
         cell.imageView.tintColor = [UIColor systemBlueColor];
         cell.detailTextLabel.text = nil;
         BOOL here = [self.path isEqualToString:r[@"p"]];
@@ -3324,7 +3364,7 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)dm_endSearchTyping {
     if (![self dm_typingInSearch]) return;
     [_search.searchTextField resignFirstResponder]; [_search resignFirstResponder];
-    if (gNativeActive == self && !gNativeLayer.rootViewController.presentedViewController) [gNativeKeys becomeFirstResponder];
+    if (gNativeActive == self && !gNativeLayer.rootViewController.presentedViewController) { if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow]; [gNativeKeys becomeFirstResponder]; }
 }
 - (void)tableView:(UITableView *)tv didEndDisplayingCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
     if (tv == _list && ip.row < (NSInteger)_items.count) DMFinderThumbCancel(_items[ip.row], 18.0);   // (scrolled away before its thumbnail was made)
@@ -3823,9 +3863,10 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)dm_keyHidden:(id)k { [self dm_toggleHidden]; }
 - (void)dm_keyFind:(id)k { [self dm_focusSearch]; }
 - (void)dm_focusSearch {
-    if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow];
+    UIWindow *host = self.window ?: gNativeLayer;
+    if (host && !host.isKeyWindow) [host makeKeyWindow];
     BOOL ok = [_search.searchTextField becomeFirstResponder];
-    DMLog([NSString stringWithFormat:@"[finder] search focus: %d (layer key %d, can %d)", ok, gNativeLayer.isKeyWindow, _search.searchTextField.canBecomeFirstResponder]);
+    DMLog([NSString stringWithFormat:@"[finder] search focus: %d (layer key %d, can %d)", ok, host.isKeyWindow, _search.searchTextField.canBecomeFirstResponder]);
 }
 - (void)dm_keyClose:(id)k { [self close]; }
 - (void)dm_keyPrev:(id)k { [self dm_selectStep:-1]; }
@@ -4130,6 +4171,10 @@ static void DMFinderDrivesCheck(NSString *why);
             }
             if (!e && dst) e = DMFinderDriveGoneError(DMFinderTransfer(src, dst, copy), @[src, dst]);
             if (!e && dst) {
+                if ((copy || otherVolume) && DMFinderDriveRoot(DMFinderReal(dst.stringByDeletingLastPathComponent)) != nil) {
+                    int sfd = open(dst.fileSystemRepresentation, O_RDONLY);
+                    if (sfd >= 0) { fsync(sfd); close(sfd); }
+                }
                 if ([kind isEqualToString:@"trash"]) { DMFinderSetOrigin(dst, DMFinderNorm(src)); DMFinderSetDesktopPlace(dst, deskPlaces[src]); }
                 if ([kind isEqualToString:@"putback"]) DMFinderSetOrigin(dst, nil);
                 [pairs addObject:@[DMFinderNorm(src), DMFinderNorm(dst)]];
@@ -4327,7 +4372,8 @@ static void DMFinderDrivesCheck(NSString *why);
     tf.text = it.name; tf.delegate = self;
     [v addSubview:tf];
     _renameField = tf; _renamePath = path;
-    if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow];
+    UIWindow *host = self.window ?: gNativeLayer;
+    if (host && !host.isKeyWindow) [host makeKeyWindow];
     [tf becomeFirstResponder];
     NSString *base = (!it.dir && it.name.pathExtension.length && it.name.stringByDeletingPathExtension.length) ? it.name.stringByDeletingPathExtension : it.name;
     UITextPosition *start = tf.beginningOfDocument, *end = [tf positionFromPosition:start offset:(NSInteger)base.length];
@@ -4342,7 +4388,7 @@ static void DMFinderDrivesCheck(NSString *why);
     _renameField = nil; _renamePath = nil;
     NSString *t = [tf.text stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]];
     [tf resignFirstResponder]; [tf removeFromSuperview];
-    if (gNativeActive == self && !gNativeLayer.rootViewController.presentedViewController) [gNativeKeys becomeFirstResponder];
+    if (gNativeActive == self && !gNativeLayer.rootViewController.presentedViewController) { if (!gNativeLayer.isKeyWindow) [gNativeLayer makeKeyWindow]; [gNativeKeys becomeFirstResponder]; }
     BOOL change = commit && t.length && ![t isEqualToString:path.lastPathComponent];
     DMLog([NSString stringWithFormat:@"[finder] rename in place ended: %@", change ? @"renamed" : @"name kept"]);
     if (change) [self dm_renameItem:path to:t];
@@ -4423,6 +4469,7 @@ static NSString *DMFinderResolveTyped(NSString *p) {
 }
 - (void)paste { [self dm_pasteInto:self.path]; }
 - (void)getInfo:(DMFinderItem *)it {
+    if (DMDeskVolShowGetInfo(it, self)) return;
     if (it.dir) {   // (a folder's size: shown at once -- kept, or "Calculating…" until the walk is in, first in line; DMFinderSizeAsk, 1.8.4.2)
         [self showInfo:it sizeText:DMFinderSizeText(it, YES)];
         if (MSBDFolderSizeWanted(it.dir, it.alias, it.locked, it.cloud)) DMFinderSizeAsk(it.path, self, YES);
@@ -5062,6 +5109,7 @@ static void DMFinderDrivesCheck(NSString *why) {
     for (NSDictionary *d in drives) [desc addObject:[NSString stringWithFormat:@"%@/%@ (%@ via %@%@)", [d[@"p"] stringByDeletingLastPathComponent].lastPathComponent, d[@"t"], [d[@"from"] componentsSeparatedByString:@"/"].firstObject, d[@"type"], [d[@"fat"] boolValue] ? @", FAT: 4 GB file limit" : @""]];
     DMLog([NSString stringWithFormat:@"[finder] drives (%@): %lu connected%@%@", why, (unsigned long)drives.count, drives.count ? @": " : @"", [desc componentsJoinedByString:@"; "]]);
     DMDockTrashDrivesChanged();   // (the Dock's Trash: a drive's Trash is counted, or no longer)
+    DMDeskVolDrivesChanged(drives, first);
     if (first) return;
     for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_drivesChanged];
 }

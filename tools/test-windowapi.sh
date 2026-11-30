@@ -20,7 +20,7 @@ check "the three functions, his names and signatures, default visibility (KeyPil
 exportline() {   # $1 a Makefile: the build's check of the three names in both slices, grep reading nm's whole output (B79), and no reader
                  # in a recipe's pipe that leaves before its writer ends (Theos' pipefail: the writer dies of SIGPIPE and the recipe fails)
   grep -q 'for s in MSBDKeyPilotLayoutV1 MSBDKeyPilotHomeV1 MSBDKeyPilotHomeEnvironmentV1; do for a in arm64 arm64e; do' "$1" \
-  && grep -q 'nm -gU -arch \$\$a "\$\$P/MacStatusBarCore\.dylib" | grep " T _\$\$s\$\$" > /dev/null ||' "$1" \
+  && grep -q "perl -e 'alarm 60; exec @ARGV' -- xcrun nm -gU -arch \$\$a \"\$\$P/MacStatusBarCore\\.dylib\" | grep \" T _\$\$s\$\$\" > /dev/null ||" "$1" \
   && ! grep -v '^[[:space:]]*#' "$1" | grep -E '\|[[:space:]]*(grep[[:space:]]+-[A-Za-z]*[qm]|head([[:space:]]|$))' > /dev/null
 }
 check "  ... in MacStatusBarCore (StatusBar.x's own translation unit, at its end), and the build fails when one is not exported in either slice" \
@@ -88,20 +88,20 @@ grep -v '_MSBDKeyPilotHomeV1' "$W/api.s" > "$W/miss.s"
 clang -dynamiclib -arch arm64 -arch arm64e -install_name @rpath/MacStatusBarCore.dylib -o "$W/api/MacStatusBarCore.dylib" "$W/api.s"
 clang -dynamiclib -arch arm64 -install_name @rpath/MacStatusBarCore.dylib -o "$W/miss64.dylib" "$W/api.s"
 clang -dynamiclib -arch arm64e -install_name @rpath/MacStatusBarCore.dylib -o "$W/miss64e.dylib" "$W/miss.s"
-lipo -create "$W/miss64.dylib" "$W/miss64e.dylib" -output "$W/miss/MacStatusBarCore.dylib"
+xcrun lipo -create "$W/miss64.dylib" "$W/miss64e.dylib" -output "$W/miss/MacStatusBarCore.dylib"
 runs() {   # $1 a block, $2 the folder of MacStatusBarCore.dylib, $3 runs: prints how many failed (the last run's output in $W/run.out)
   { echo 'set -o pipefail; ('; echo "set -e; P=\"$2\";"; cat "$1"; echo ')'; } > "$W/run.sh"
   local n=0 i=0; while [ $i -lt $3 ]; do bash "$W/run.sh" > "$W/run.out" 2>&1 || n=$((n + 1)); i=$((i + 1)); done; echo $n
 }
 blockok() {
   [ "$(wc -l < "$W/block" | tr -d ' ')" = 3 ] && grep -qF 'for s in MSBDKeyPilotLayoutV1 MSBDKeyPilotHomeV1 MSBDKeyPilotHomeEnvironmentV1; do for a in arm64 arm64e; do \' "$W/block" \
-  && grep -qF '  nm -gU -arch $a "$P/MacStatusBarCore.dylib" | grep " T _$s$" > /dev/null || { echo "the window API'"'"'s $s is not exported' "$W/block" \
+  && grep -qF '  perl -e '\''alarm 60; exec @ARGV'\'' -- xcrun nm -gU -arch $a "$P/MacStatusBarCore.dylib" | grep " T _$s$" > /dev/null || { echo "the window API'\''s $s is not exported' "$W/block" \
   && [ "$(tail -1 "$W/block")" = 'done; done' ] && ! cmp -s "$W/block" "$W/block.q" && grep -qF '| grep -q " T _$s$" ||' "$W/block.q"
 }
 libok() {
-  local a; [ "$(lipo -archs "$W/api/MacStatusBarCore.dylib")" = "arm64 arm64e" ] || return 1
+  local a; [ "$(xcrun lipo -archs "$W/api/MacStatusBarCore.dylib")" = "arm64 arm64e" ] || return 1
   for a in arm64 arm64e; do
-    nm -gU -arch $a "$W/api/MacStatusBarCore.dylib" > "$W/nm.$a"
+    xcrun nm -gU -arch $a "$W/api/MacStatusBarCore.dylib" > "$W/nm.$a"
     [ "$(sed -n '1,3s/^[0-9a-f]* T //p' "$W/nm.$a" | tr '\n' ' ')" = "_MSBDKeyPilotHomeEnvironmentV1 _MSBDKeyPilotHomeV1 _MSBDKeyPilotLayoutV1 " ] || return 1
     [ "$(sed '1,3d' "$W/nm.$a" | wc -c | tr -d ' ')" -gt 600000 ] || return 1
   done

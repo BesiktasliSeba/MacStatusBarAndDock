@@ -133,6 +133,8 @@ def check(path, classes, sels, out):
             v = it.get(k)
             if isinstance(v, str) and v not in SYSTEM_CLASSES and v not in classes:
                 out.append("%s: %s %s is no class of our pages (nor Preferences' / AltList's)" % (where, k, v))
+        if it.get("detail") == "ATLApplicationListMultiSelectionController" and "get" in it:
+            out.append("%s: ATLApplicationListMultiSelectionController calls performGetter expecting an NSArray (a custom get=%r crashes AltList +[NSSet setWithArray:])" % (where, it.get("get")))
         for k in ("action", "get", "set", "confirmationAction", "titlesDataSource", "valuesDataSource", "bestGuess"):
             v = it.get(k)
             if isinstance(v, str) and v not in sels:

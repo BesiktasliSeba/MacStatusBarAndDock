@@ -122,6 +122,11 @@ static BOOL DMWaitForContextMenu(NSString *key, dispatch_block_t again) { return
 static BOOL DMSMStripHoldsBack(NSString *what, dispatch_block_t act) { return NO; }
 static void DMPrewarmQuitAdd(NSString *bundleID) { [gRQPrewarm addObject:bundleID ?: @"(nil)"]; }
 static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) { return NO; }   // (1.8.8.2, B86: nothing waits for a TV's empty desktop here)
+static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) { return NO; }
+static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void)) { return NO; }
+static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }
+static void DMWindowPinOnKeyLifecycle(NSString *key, BOOL closedOrQuit, BOOL enteredFullScreen) { (void)key; (void)closedOrQuit; (void)enteredFullScreen; }
+static void DMCrashRecordUserQuitImpl(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 static NSString *gRQAerialBundle; static UIView *gRQAerialStage;
 static UIView *DMStageForBundle(NSString *bundleID) { return gRQAerialBundle && [bundleID isEqualToString:gRQAerialBundle] ? gRQAerialStage : nil; }
 static BOOL DMMSWBundleAway(NSString *b) { return NO; }

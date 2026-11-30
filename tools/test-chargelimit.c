@@ -316,6 +316,34 @@ int main(void) {
            MSBDChargePercentFromCapacity(6600, 6500) == 100 && MSBDChargePercentFromCapacity(0, 6500) == 0, 1);
     Expect("PMU hold shown: ChargingOverride 2 or NotChargingReason bit 15",
            MSBDChargePMUHoldShown(2, 0) && MSBDChargePMUHoldShown(0, MSBD_NCR_PREDICTIVE) && !MSBDChargePMUHoldShown(0, 0), 1);
+    // power-source callback filter: unchanged fuel-gauge telemetry skipped, real changes and crossed thresholds evaluated
+    MSBDChargePowerSnap s0 = { .valid = 1, .soc = 80, .raw = 1, .ext = 1, .isCharging = 0, .full = 0, .chargeIn = 0, .draining = 0,
+                               .cutShown = 0, .ncrKnown = 1, .ncr = 0x4000, .inhibit = 0, .tempBand = MSBDChargeTempBand(1, 2850), .adapter = a12z };
+    MSBDChargePowerSnap s1 = s0;
+    s1.tempBand = MSBDChargeTempBand(1, 2910);   // 28.50 C -> 29.10 C: same normal band
+    Expect("power-source filter: steady hold telemetry (same band, 5 s later) skips full Evaluate",
+           MSBDChargePowerSnapEqual(&s0, &s1) && !MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1005.0, 1, 0), 1);
+    Expect("  ... temperature bands separate cold, normal, warm, unknown",
+           MSBDChargeTempBand(0, 2500) == 0 && MSBDChargeTempBand(1, 1000) == 1 && MSBDChargeTempBand(1, 1001) == 2 &&
+           MSBDChargeTempBand(1, 3699) == 2 && MSBDChargeTempBand(1, 3700) == 3, 1);
+    MSBDChargePowerSnap sSoc = s0; sSoc.soc = 75;
+    Expect("  ... SOC change (80 -> 75) evaluates at once", MSBDChargePowerShouldEvaluate(&s0, &sSoc, 1000.0, 1005.0, 1, 0), 1);
+    MSBDChargePowerSnap sChg = s0; sChg.chargeIn = 1;
+    Expect("  ... charge going in (>100 mA / IsCharging) evaluates at once", MSBDChargePowerShouldEvaluate(&s0, &sChg, 1000.0, 1005.0, 1, 0), 1);
+    MSBDChargePowerSnap sPlug = s0; sPlug.raw = 0; sPlug.ext = 0;
+    Expect("  ... cable change evaluates at once", MSBDChargePowerShouldEvaluate(&s0, &sPlug, 1000.0, 1005.0, 1, 0), 1);
+    MSBDChargePowerSnap sNil = {0};
+    Expect("  ... invalid / nil snapshot always evaluates", MSBDChargePowerShouldEvaluate(&s0, &sNil, 1000.0, 1005.0, 1, 0) &&
+           MSBDChargePowerShouldEvaluate(&sNil, &s0, 1000.0, 1005.0, 1, 0), 1);
+    Expect("  ... crossed timing threshold evaluates once, then stays quiet",
+           !MSBDChargeThresholdCrossed(900.0, 180.0, 1070.0, 1079.0) &&
+           MSBDChargeThresholdCrossed(900.0, 180.0, 1070.0, 1080.0) &&
+           !MSBDChargeThresholdCrossed(900.0, 180.0, 1080.0, 1085.0) &&
+           MSBDChargePowerShouldEvaluate(&s0, &s1, 1070.0, 1080.0, 1, 1), 1);
+    Expect("  ... wake after sleep gap (>=150 s fast, >=900 s slow) evaluates",
+           MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1150.0, 1, 0) &&
+           !MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1500.0, 0, 0) &&
+           MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1900.0, 0, 0), 1);
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

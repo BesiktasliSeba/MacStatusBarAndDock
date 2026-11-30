@@ -21,6 +21,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Windows | Your open windows in Spotlight, when what you type matches. | Off |
 | Desktop and Downloads | Files in On My iPad > Desktop and Downloads in Spotlight: right away on iPadOS 15, once iPadOS indexes them on 16. Needs Files allowed in Settings > Siri & Search. | Off |
 | Menu Bar Size | Small is the standard size. Medium and Large make the menu bar taller, with larger text, icons and menus that are easier to tap with a finger. Window title bars keep their size (respring). | Small |
+| About This iPad Style | Modern: the vertical card from macOS Ventura and later. Classic: the horizontal five-tab window (Overview, Displays, Storage, Memory and Support) from macOS Monterey and earlier. | Modern |
 | Automatically Hide and Show the Status Bar | Hides the menu bar until the pointer reaches the top edge. | Off |
 | Show Apps' Own Menus | With an app in front, the menu bar also shows the app's own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would. When they don't all fit, Scroll Menus That Don't Fit (below) lets you reach the rest, and with it off only the menus that fit beside the tweak's own are shown. | On (the update to 1.8.6 turns it on once, also where it was off) |
 | Scroll Menus That Don't Fit | When an app's own menus don't all fit in the menu bar, as in portrait, swipe or scroll them sideways, or click or tap the arrow at their end, to reach the rest. Off: the last menus are left out. | On, also after an update |
@@ -28,6 +29,9 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Go Menu > Apps | Choose and order the apps in the Go menu. | |
 | Finder | Off removes Finder completely, with its Dock icon and the desktop. | On |
 | Activity Monitor > Show in App Library | Activity Monitor as an app in the App Library, in its Utilities category and its search. A tap opens the Activity Monitor window, and Add to Dock in its menu puts it in the Dock. Off also takes it out of the Dock, and on puts it back. | On |
+| Crash Reporter | Shows a Mac-style problem report when an app crashes, fails to open or closes in the foreground for low memory, with Reopen, stack details and a Copy button that removes personal paths and device identifiers. Not shown with Status Bar Style Stock. | On |
+| Recent Crash Reports | Opens recent app crash reports on the iPad. | |
+| Include Background Daemon Crashes | Also shows problem reports when a background system service crashes. | Off |
 | Report a Problem | Opens a filled-in GitHub issue in your browser. The report is part of the link, so GitHub receives it when the page opens. It is only posted if you submit it. | |
 | Background | Automatic: a color behind the menu bar, unless ColorBar15 already colors it. Also Always On or Off. | Automatic |
 | Color and opacity | The background color. A light color turns the menu bar's text and icons dark, as on a Mac, unless its opacity is too low to make the bar light. A dark color is used while the text is light, and a light background goes behind dark text. | 70% |
@@ -56,7 +60,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Hide Status Bar on Lock Screen | No status bar on the Lock Screen, and no Control Center line at its top right. | Off |
 | Skip Lock Screen After Respring | Goes straight to the Home Screen after a respring. Works only without a passcode. | Off |
 | Mac Lock Screen | Opens the Mac Lock Screen page (below). The row shows whether it's on. | Off |
-| Acknowledgements | The work this tweak builds on, with each license: KeyPilot by wanghuangjie, the base of Custom Shortcuts. | |
+| Acknowledgements | The work this tweak builds on or was inspired by, with each license: KeyPilot by wanghuangjie (Custom Shortcuts) and MacMemoryMonitor by ryan-helou (Memory Monitor). | |
 
 ### Mac Lock Screen
 
@@ -66,12 +70,14 @@ The page under the Lock Screen rows of Settings > Status Bar. With Mac Lock Scre
 |---|---|---|
 | Mac Lock Screen | Turns the Mac Lock Screen on. While it's off, the other rows are greyed out. | Off |
 | Clock Style | Mac: the date above a large time, like on a Mac. iPadOS: iPadOS's own clock, on iPadOS 17 and 18 the one you set for your Lock Screen. None: no clock. | Mac |
-| Background | Wallpaper: your Lock Screen wallpaper as iPadOS shows it. Blurred Wallpaper, on iPadOS 15 and 16: your wallpaper blurred, as on a Mac. Desktop Picture, while one is set in Settings > Desktop: that picture, blurred. | Blurred Wallpaper on iPadOS 15 and 16, Wallpaper on 17 and 18 |
+| Background | Wallpaper: your Lock Screen wallpaper as iPadOS shows it. Blurred Wallpaper: your wallpaper blurred, as on a Mac (on iPadOS 17 and 18, for photo wallpapers; hides the depth effect while shown). Desktop Picture, while one is set in Settings > Desktop: that picture, blurred. | Blurred Wallpaper on iPadOS 15 and 16, Wallpaper on 17 and 18 |
 | Mac-Style Cards | Notifications on the Lock Screen get the Mac's card look, in iPadOS's own places. | On |
 | Wi-Fi and Battery | Wi-Fi and battery icons at the top right, as on a Mac, in place of the Lock Screen's own status icons. | On |
 | Picture and Name | Your picture and name at the bottom, like a Mac's login, with iPadOS's unlock hint under them when the Lock Screen shows one. They show to anyone who wakes the iPad. | On |
 | Picture | Your initials in a circle. | Initials |
 | Name | The name under the picture. Left empty, it comes from the iPad's name. | The iPad's name |
+| Show Message When Locked | Shows up to two lines of text at the bottom of the Lock Screen to anyone who wakes the iPad. System prompts always take priority. | Off |
+| Message | The text shown when Show Message When Locked is on. | Empty |
 
 ## Settings > Desktop
 
@@ -83,6 +89,8 @@ The desktop's settings, on their own page between Status Bar and Windows & Multi
 | Show Desktop Icons | Files and folders from On My iPad > Desktop on the first Home Screen page. They are separate from your app icons, which stay as they are. | On |
 | Hide Desktop Icon Names | Hides the names under every desktop icon. VoiceOver still reads them. An icon's own menu has Hide Name for just that icon. Greyed out while Show Desktop Icons is off. | Off |
 | Show Sticky Notes | Sticky notes on your Home Screen pages, under your icons and windows. Hold the desktop and choose New Sticky Note to add one, tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it for its color, Rename, Move to Page or Move to Trash. Its top bar shows its name, its first line until you rename it, and a double tap or double click on the bar renames it. Drag a note to the side of the screen and hold it there to take it to the page on that side. A hidden page's notes hide with it, and a deleted page's go to the first page. Up to 30 notes. Off hides them and deletes none. Greyed out while Show Desktop Icons is off. | On |
+| iPad | Shows an iPad drive icon on the desktop that opens On My iPad in Finder. Greyed out while Show Desktop Icons is off. | On |
+| External Disks | Shows connected USB drives and SD cards on the desktop, with Eject in their menu and by dragging them to the Trash (iPadOS 16 to 18). Greyed out while Show Desktop Icons is off. | On |
 | Icon Size | The size of the desktop icons, from 40 to 96 points. The icons change as you drag the slider, their names and spacing follow, and every icon keeps its place. Home Screen app icons stay as they are. | The Home Screen's icon size |
 | App Icon Corner Radius | How round the corners of the app icons on the desktop are, from square to a circle. The icons change as you drag the slider. Folders, files and Home Screen icons keep their look. Until you move it, desktop app icons have the same shape as your Home Screen icons, icon theme included. | The Home Screen icons' shape |
 | Match Home Screen Icons | Gives desktop app icons your Home Screen icons' shape again, and they follow it from then on. | |
@@ -135,6 +143,7 @@ The window settings, on their own page between Desktop and Dock. After Enable Wi
 | Hide Multitasking Dots | Hides the three dots at the top of apps while windowing runs. | On |
 | Prewarm Apps | iPadOS starts some apps in the background before you open them, so they open faster. Off: no app is started before you open it, which keeps that memory free on an iPad with little RAM. Shown only where the tweak can control prewarming on that iPad. | On, Off on iPads with 2 GB of memory |
 | Keep Tailspin Off | iPadOS turns on tailspin, a performance trace for Apple's diagnostics, for a few days at a time. It holds tens of MB of memory and samples the whole system many times a second. On: iPadOS doesn't turn it on. Shown only where the tweak can control it on that iPad. | Off, On on iPads with 2 GB of memory |
+| More in Optimize Performance | Opens Optimize Performance (below), also in the Settings sidebar right under Accessibility. | |
 
 ### App Window Sizes
 
@@ -193,12 +202,28 @@ These show up only when they apply. While the Pointer and Keyboard rows are ther
 
 | Row | What it does | New install |
 |---|---|---|
+| Optimize Performance | Live memory pressure, top memory apps, recent low-memory reloads, optional menu bar memory readout and reversible performance switches (below). Sits right under Accessibility. | |
 | SSH (when OpenSSH is installed) | Starts or stops OpenSSH. Your choice survives restarts, and installing the tweak never changes it. The SSH control in Control Center does the same. | As it was |
 | Home Bar (iPads with a home bar) | Shows the home indicator line at the bottom edge. The swipe works either way. | Off (hidden) |
 | Pointer (with a trackpad or mouse) | The pointer page below, followed by Apple's Pointer Control and Trackpad & Mouse settings. | |
 | Keyboard (with a hardware keyboard) | The keyboard page below, followed by Apple's Hardware Keyboard settings. | |
 
 On iPadOS 15 to 17, Notifications and Sounds share one row, Notifications & Sounds, and Focus and Screen Time another, Focus & Screen Time. Each opens a page with Apple's two pages on it. Links and search results that lead to one of Apple's four pages open it there.
+
+### Optimize Performance
+
+Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General), and opens from Settings > Windows & Multitasking too. Opening the page changes nothing on its own.
+
+| Setting | What it does | New install |
+|---|---|---|
+| Memory Pressure and Open Activity Monitor | Live available and used memory with the current pressure level, and a shortcut to Activity Monitor. The page updates itself every 2 seconds while it is open. | |
+| Top Memory Apps | The running apps using the most memory (including their WebKit and extension processes), with Relaunch to close and reopen an app cleanly. | |
+| Why Did My App Reload? and Clear Reload History | Lists apps iPadOS closed for low memory in the last 24 hours, leaving out normal idle exits and apps you quit yourself. | |
+| Recent Crash Reports | Opens recent app crash reports on the iPad. | |
+| Show Memory Monitor in Menu Bar and Menu Bar Style | Optional menu bar memory item: Dot + Available RAM, Pressure Dot Only or Dot + Used RAM. | Off (Dot + Available RAM) |
+| Low-Memory Banner | Shows a banner when available memory runs critically low. | Off |
+| Auto-Quit Background Apps on Critical Pressure and Allowed Apps | Closes only background apps you picked in Allowed Apps when memory pressure reaches Critical. Visible apps and apps playing or recording audio or in a call are kept open. | Off |
+| Performance & Memory Savings (Reduce Transparency, Reduce Motion, Prewarm Apps, Keep Tailspin Off, and links to Background App Refresh and Siri) | One-place switches and shortcuts for memory and graphics load. Restore System Settings Changed Here puts back only the system settings you changed on this page. | Your current settings |
 
 ### Pointer
 
@@ -209,6 +234,7 @@ On iPadOS 15 to 17, Notifications and Sounds share one row, Notifications & Soun
 | Mac Resize Pointers | Shown with Pointer Style Mac: macOS's resize pointers at the resize corners of Aerial, Zetsu and MilkyWay4 windows, and on iPadOS 18 at the edges and corners of Stage Manager windows, instead of iPadOS's grey circle with arrows. A change applies at once. | iPadOS 18: On. 15 to 17: Off |
 | Hide in Virtual Mac | Hides the Mac pointer in the VirtualMac app, which draws its own. Shown only on iPads that can run virtual machines (M1 and M2 iPads up to iPadOS 16.3.1). | On |
 | Use Pointer Control Style | The Mac pointer takes Color, Border Width and Increase Contrast from Pointer Control. Off: the classic black and white pointer. | Off |
+| Shake Pointer to Locate | Quickly move your finger back and forth on the trackpad, or shake the mouse, to briefly enlarge the pointer so you can find it. | On |
 | Block Pointer Pull-Down | Stops the pointer at the top edge from pulling down the Lock Screen. | On |
 
 ### Keyboard
@@ -226,7 +252,7 @@ For keyboards without a function row, like the original Magic Keyboard for iPad.
 | Setting | What it does | New install |
 |---|---|---|
 | Top-Left Key as Escape | The key at the top left, next to 1, becomes Escape, whatever your layout types there. | Off |
-| Tab Key Toggles Mute | A plain Tab mutes and unmutes the iPad instead of typing a tab. Full Keyboard Access keeps Tab. | Off |
+| Tab Key Toggles Mute | A plain Tab mutes and unmutes the iPad when you aren't typing. Text fields, terminals, virtual machine apps and Full Keyboard Access keep Tab. | Off |
 | Globe + Option/Control for Volume | Volume keys. Needs the Globe key set to Globe in Modifier Keys. | Off |
 | Shift + =/- for Screen Brightness | Screen brightness keys. | Off |
 | Shift + Option/Control for Backlight | Keyboard backlight keys, on keyboards with a backlight. | Off |

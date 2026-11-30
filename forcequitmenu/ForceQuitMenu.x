@@ -54,9 +54,23 @@ static void ReadSwitch(void) {
 // step we would otherwise skip: deleting that entry. Do the same here. The
 // second call catches SpringBoard re-adding the card as the process dies; it
 // does nothing if the card is already gone.
+#include "../common/QuitPurge.h"
+static BOOL FQMethodHasBareTypes(Class c, SEL s, const char *want) {
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    if (!enc || !want) return NO;
+    char bare[32];
+    size_t j = 0;
+    for (size_t i = 0; enc[i] && j + 1 < sizeof(bare); i++) {
+        if (enc[i] >= '0' && enc[i] <= '9') continue;
+        bare[j++] = enc[i];
+    }
+    bare[j] = '\0';
+    return strcmp(bare, want) == 0;
+}
 static void removeFromAppSwitcher(NSString *bundleID) {
     void (^remove)(void) = ^{
-        // iOS 15: SBMainSwitcherViewController. iOS 16 has no such class; its SBMainSwitcherControllerCoordinator has the same delete call.
+        // iOS 15: SBMainSwitcherViewController. iOS 16+ has SBMainSwitcherControllerCoordinator; both implement -recentAppLayouts and -deleteAppLayoutForDisplayItem:.
         id switcher = [%c(SBMainSwitcherViewController) sharedInstance];
         if (!switcher) {
             Class co = objc_getClass("SBMainSwitcherControllerCoordinator");
@@ -64,7 +78,33 @@ static void removeFromAppSwitcher(NSString *bundleID) {
             if (co && [(id)co respondsToSelector:ifExists]) switcher = ((id (*)(id, SEL))objc_msgSend)(co, ifExists);
             else if (co && [(id)co respondsToSelector:@selector(sharedInstance)]) switcher = ((id (*)(id, SEL))objc_msgSend)(co, @selector(sharedInstance));
         }
-        if ([switcher respondsToSelector:@selector(_deleteAppLayoutsMatchingBundleIdentifier:)]) {
+        SEL recSel = NSSelectorFromString(@"recentAppLayouts"), delItemSel = NSSelectorFromString(@"deleteAppLayoutForDisplayItem:");
+        Class swCls = switcher ? object_getClass(switcher) : Nil;
+        BOOL hasPerItem = swCls && FQMethodHasBareTypes(swCls, recSel, "@@:") &&
+                          (FQMethodHasBareTypes(swCls, delItemSel, "B@:@") || FQMethodHasBareTypes(swCls, delItemSel, "c@:@"));
+        NSMutableArray *itemsToDelete = [NSMutableArray array];
+        int soloCount = 0, sharedCount = 0;
+        if ([switcher respondsToSelector:recSel]) {
+            NSArray *layouts = [((id (*)(id, SEL))objc_msgSend)(switcher, recSel) copy];
+            SEL allSel = NSSelectorFromString(@"allItems"), bidSel = NSSelectorFromString(@"bundleIdentifier");
+            for (id al in ([layouts isKindOfClass:[NSArray class]] ? layouts : @[])) {
+                NSArray *all = [al respondsToSelector:allSel] ? ((id (*)(id, SEL))objc_msgSend)(al, allSel) : nil;
+                if (![all isKindOfClass:[NSArray class]]) continue;
+                for (id it in all) {
+                    NSString *ib = [it respondsToSelector:bidSel] ? ((id (*)(id, SEL))objc_msgSend)(it, bidSel) : nil;
+                    if ([ib isKindOfClass:[NSString class]] && [ib isEqualToString:bundleID]) {
+                        [itemsToDelete addObject:it];
+                        if (all.count > 1) sharedCount++; else soloCount++;
+                    }
+                }
+            }
+        }
+        MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, hasPerItem, false, soloCount, sharedCount);
+        if (plan.usePerDisplayItemDelete) {
+            for (id it in itemsToDelete) {
+                @try { (void)((BOOL (*)(id, SEL, id))objc_msgSend)(switcher, delItemSel, it); } @catch (id e) {}
+            }
+        } else if (plan.useLegacyBundleDelete && [switcher respondsToSelector:@selector(_deleteAppLayoutsMatchingBundleIdentifier:)]) {
             ((void (*)(id, SEL, id))objc_msgSend)(switcher, @selector(_deleteAppLayoutsMatchingBundleIdentifier:), bundleID);
         }
     };

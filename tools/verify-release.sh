@@ -65,7 +65,7 @@ if [ -s "$P/CrashMap.txt" ]; then
     mapok=1
     for img in MacStatusBarCore DockMagnification; do
         for arch in arm64 arm64e; do
-            want=$(dwarfdump --uuid --arch "$arch" "$P/$img.dylib" 2>/dev/null | awk '{print tolower($2)}')
+            want=$(perl -e 'alarm 60; exec @ARGV' -- xcrun dwarfdump --uuid --arch "$arch" "$P/$img.dylib" 2>/dev/null | awk '{print tolower($2)}')
             grep -q "^U $img $want $arch\$" "$P/CrashMap.txt" || { mapok=0; bad "CrashMap.txt has no function map for $img ($arch, UUID ${want:-?})"; }
         done
     done
@@ -82,7 +82,7 @@ PAT='msb-shotmode|unlockpass_|tapsys|dragsys|devorient_|memdump_|mpdump_|a5trace
 ALLOW_CORE='^/tmp/macstatusbar-(restore-guard|menuwindow-guard|aerial5-probation|smrestore-guard|mswtv-guard)$'
 while IFS= read -r f; do
     file "$f" | grep -q Mach-O || continue
-    printf "  %9d  %-66s %s\n" "$(stat -f %z "$f")" "${f#d/}" "$(lipo -archs "$f" 2>/dev/null)"
+    printf "  %9d  %-66s %s\n" "$(stat -f %z "$f")" "${f#d/}" "$(perl -e 'alarm 60; exec @ARGV' -- xcrun lipo -archs "$f" 2>/dev/null)"
     hits=$(strings -a "$f" | grep -E "$PAT" | sort -u)
     [ "$(basename "$f")" = MacStatusBarCore.dylib ] && hits=$(echo "$hits" | grep -v -E "$ALLOW_CORE")
     [ -n "$hits" ] && while IFS= read -r h; do bad "${f##*/}: $h"; done <<< "$hits"

@@ -248,6 +248,36 @@
 			<key>PostNotification</key>
 			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
 			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>modern</string>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>ABOUT_WINDOW_STYLE</string>
+			<key>key</key>
+			<string>aboutWindowStyle</string>
+			<key>label</key>
+			<string>About This iPad Style</string>
+			<key>staticTextMessage</key>
+			<string>Modern: The vertical card from macOS Ventura and later. Classic: The horizontal five-tab window (Overview, Displays, Storage, Memory and Support) from macOS Monterey and earlier.</string>
+			<key>validTitles</key>
+			<array>
+				<string>Modern (macOS Ventura and later)</string>
+				<string>Classic (macOS Monterey and earlier)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>modern</string>
+				<string>classic</string>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
 			<false/>
@@ -429,6 +459,60 @@
 			<string>activityMonitorInLibrary</string>
 			<key>label</key>
 			<string>Show in App Library</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Shows a Mac-style problem report when an app crashes, fails to open, or closes in the foreground for low memory, with symbolicated stack traces and sanitized export. Background daemon crashes stay silent unless enabled.</string>
+			<key>id</key>
+			<string>CRASH_REPORTER_GROUP</string>
+			<key>label</key>
+			<string>Diagnostics</string>
+			<key>stockHides</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>CRASH_REPORTER_ENABLED</string>
+			<key>key</key>
+			<string>crashReporterEnabled</string>
+			<key>label</key>
+			<string>Crash Reporter</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>MSBRecentCrashesController</string>
+			<key>id</key>
+			<string>RECENT_CRASH_REPORTS</string>
+			<key>label</key>
+			<string>Recent Crash Reports</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>CRASH_REPORTER_DAEMONS</string>
+			<key>key</key>
+			<string>crashReporterDaemons</string>
+			<key>label</key>
+			<string>Include Background Daemon Crashes</string>
 		</dict>
 		<dict>
 			<key>cell</key>

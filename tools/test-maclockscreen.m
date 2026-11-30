@@ -102,6 +102,44 @@ int main(void) { @autoreleasepool {
         CHECK(MLPartWanted(&on, kMLPartCards) && MLPartWanted(&on, kMLPartUser), "iPadOS %d: cards and the user block on by default", os);
         CHECK(MLPartWanted(&on, kMLPartPair), "iPadOS %d: Wi-Fi and Battery wanted by its switch alone (what is drawn decides at run time, 12.1)", os);
     }
+    // 1.8.9.2 hold (29 Nov 22:30): Group Notifications by App ships in 1.8.9.3: a stored YES (an earlier build's) reads as off on every iPadOS, so
+    // the part is never wanted (no grouping hook, no cell hidden, no strip)
+    for (int os = 15; os <= 18; os++) {
+        MLSettings g = MLSettingsFrom(@{ @"enabled": @YES, @"groupNotifications": @YES }, os);
+        CHECK(MLS_GROUP_NOTIFS_SHIPPED || (!g.groupNotifications && !MLPartWanted(&g, kMLPartGroupNotifs)), "iPadOS %d: held grouping: groupNotifications YES stored -> off, part not wanted", os);
+    }
+    CHECK(MLS_GROUP_NOTIFS_SHIPPED == 0, "1.8.9.2: grouping held (MLS_GROUP_NOTIFS_SHIPPED 0)");
+    // ---- 29 Nov 22:20: the name over "Swipe up to open" (15.6.1 Face ID, measured 30 Nov on an 11-inch iPad, 1194 x 834 landscape) ----
+    {
+        CGRect parked = CGRectMake(528.5, 802.5, 137, 20.5);          // the teachable label: parked, model alpha 0
+        CGRect views[3] = { CGRectMake(0, 0, 1194, 834), CGRectMake(528.5, 769.5, 137, 20.5), CGRectMake(0, 0, 1194, 834) };   // the container's plain views
+        CGRect shown = MLHintShownSlot(parked, views, 3);
+        CHECK(CGRectEqualToRect(shown, views[1]), "15 Face ID: the hint is shown in the same-size view 33 pt above its parked label");
+        CHECK(CGRectEqualToRect(MLHintShownSlot(parked, views, 1), parked), "no such view: the parked slot itself");
+        CGRect wide = CGRectMake(509, 769.5, 175, 20.5), off = CGRectMake(540, 769.5, 137, 20.5), far = CGRectMake(528.5, 700, 137, 20.5), below = CGRectMake(528.5, 810, 137, 20.5);
+        CHECK(CGRectEqualToRect(MLHintShownSlot(parked, &wide, 1), parked) && CGRectEqualToRect(MLHintShownSlot(parked, &off, 1), parked)
+              && CGRectEqualToRect(MLHintShownSlot(parked, &far, 1), parked) && CGRectEqualToRect(MLHintShownSlot(parked, &below, 1), parked),
+              "only a view of the label's size, centred on it, up to 80 pt above it counts");
+        CHECK(CGRectEqualToRect(MLHintShownSlot(CGRectZero, views, 3), CGRectZero), "no slot: none");
+        // the stack as laid out on that iPad: S 834, hint 12 pt, name 15 pt; the home bar's top 821
+        CGSize scr = CGSizeMake(1194, 834);
+        CGFloat side = MLPictureSide(scr), nameH = MLNameLineH(MLNameSize(scr)), ngap = MLNameGap(scr), hH = MLHintLineH(MLHintSize(scr)), gap = MLHintGap(scr, nameH, hH);
+        CGRect fieldOld = MLHintRect(parked, 1194, 120, hH, 0, 821);   // (the earlier layout: centred on the parked label)
+        CGFloat nameBottomOld = MLUserBlockBottom(fieldOld, CGRectNull, gap), nameTopOld = nameBottomOld - nameH;
+        CHECK(nameTopOld < CGRectGetMaxY(shown) && nameBottomOld > CGRectGetMinY(shown), "made visible: the earlier layout's name (%.0f-%.0f) lay in the drawn hint (%.1f-%.1f)", nameTopOld, nameBottomOld, CGRectGetMinY(shown), CGRectGetMaxY(shown));
+        CGRect field = MLHintRect(shown, 1194, 120, hH, 0, 821);
+        CGFloat nameBottom = MLUserBlockBottom(field, shown, gap);
+        CHECK(nameBottom <= CGRectGetMinY(shown) - gap && nameBottom <= CGRectGetMinY(field) - gap, "the name ends %.1f pt above iPadOS's drawn hint and %.1f pt above our line (the gap, at least)", CGRectGetMinY(shown) - nameBottom, CGRectGetMinY(field) - nameBottom);
+        CHECK(fabs(CGRectGetMidY(field) - CGRectGetMidY(shown)) <= 0.5, "our line sits where iPadOS shows the hint (centre %.2f vs %.2f)", CGRectGetMidY(field), CGRectGetMidY(shown));
+        CHECK(MLUserMode(nameBottom, 231, side, 216, nameH, ngap) == kMLUserWhole, "the whole block still fits under that iPad's list (bottom 231)");
+        // portrait (834 x 1194): the same rule, any size
+        CGRect pParked = CGRectMake(348.5, 1162.5, 137, 20.5), pViews[1] = { CGRectMake(348.5, 1129.5, 137, 20.5) };
+        CGRect pShown = MLHintShownSlot(pParked, pViews, 1), pField = MLHintRect(pShown, 834, 120, hH, 0, 1181);
+        CHECK(CGRectEqualToRect(pShown, pViews[0]) && MLUserBlockBottom(pField, pShown, gap) <= CGRectGetMinY(pShown) - gap, "portrait: the block stacks above the shown hint too");
+        // a hint drawn where it is parked (16-18, Home button): the block as before (no shown slot)
+        CGRect homeSlot = CGRectMake(454, 1307, 117, 15), homeField = MLHintRect(homeSlot, 1024, 117, hH, 0, 0);
+        CHECK(MLUserBlockBottom(homeField, CGRectNull, gap) == CGRectGetMinY(homeField) - gap, "a hint drawn where it is parked: the block's bottom unchanged (the gap above our line)");
+    }
     MLSettings w = MLSettingsFrom(@{ @"enabled": @YES, @"clockStyle": @"ios", @"background": @"wallpaper", @"cards": @NO, @"showUser": @NO, @"statusPair": @NO }, 15);
     CHECK(!MLAnyPartWanted(&w), "every part at its iPadOS value: no part wanted (L25b)");
     MLSettings ipad17 = MLSettingsFrom(@{ @"enabled": @YES, @"clockStyle": @"ios", @"background": @"wallpaper" }, 17);

@@ -15,6 +15,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include "../common/SmoothDrag.h"
 
 #define DM_FEATURE_MARK(name) do { } while (0)
 #define DMTestFlag(path) 0

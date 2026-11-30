@@ -784,7 +784,7 @@ int main(int argc, char **argv) {
         int fails0 = 0;
         int quick = getenv("TB_QUICK") != NULL;   // (a short run while working on it: no Home button, no other region; never the test's verdict)
         for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++)
-        for (int home = 0; home < 2 - quick; home++) for (int rtl = 0; rtl < 2; rtl++) for (int region = 0; region < 2 - quick; region++) for (int startOff = 0; startOff < 2; startOff++) {
+        for (int home = 0; home < 2 - quick; home++) for (int rtl = 0; rtl < 2; rtl++) for (int region = 0; region < 2 - quick; region++) for (int startOff = 0; startOff < 2; startOff++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)
             TScene s = { kWidths[wi], size, home, right, left, rtl, region, startOff, locs[right] };
             TResult rOff; NSString *frOff = nil;
             for (int sm = 0; sm < 2; sm++) {   // (Scroll Menus That Don't Fit off -- the bar as before, C3's dump -- and on)
@@ -834,6 +834,7 @@ int main(int argc, char **argv) {
             else fails0++;
             }
             gScrollMenus = NO;
+            [CATransaction flush]; }   // (the bar's pool; Core Animation's implicit transaction committed too: no run loop runs here to commit it, and it kept every layer of every bar: 8 GB and more)
         }
         if (!strcmp(mode, "table")) return 0;
         // S10: no window engine, no display connected, nothing playing (Window, Display and Audio not ours to show, so where ours join the strip Go,
@@ -846,11 +847,12 @@ int main(int argc, char **argv) {
             gTEngine = DMEngineNone; gTNoExtras = YES;
             for (int pass = 0; pass < 2; pass++)
             for (int size = 0; size < (pass ? 1 : 3); size++) for (int wi = 0; wi < (pass ? 105 : kNW); wi++) for (int right = 0; right < kNR; right++) for (int left = 1; left < 3; left++)
-            for (int home = 0; home < (pass ? 1 : 2); home++) for (int rtl = 0; rtl < (pass ? 1 : 2); rtl++) {
+            for (int home = 0; home < (pass ? 1 : 2); home++) for (int rtl = 0; rtl < (pass ? 1 : 2); rtl++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)
                 TScene s = { pass ? 736.0 + wi : kWidths[wi], size, home, right, left, rtl, 0, 0, locs[right] };
                 gScrollMenus = NO; TResult rOff; NSString *frOff = nil; TRun(s, &rOff, &frOff, NULL, 1);
                 NSString *tag = [NSString stringWithFormat:@"w %.0f size %d home %d right %d left %d rtl %d, no window engine, scroll on", s.w, size, home, right, left, rtl];
                 TStripChecks(s, tag, frOff, rOff); n++;
+                [CATransaction flush]; }   // (the bar's pool; Core Animation's implicit transaction committed too: no run loop runs here to commit it, and it kept every layer of every bar: 8 GB and more)
             }
             gTEngine = DMEngineAerial; gTNoExtras = NO; gScrollMenus = NO;
             int strips = gStripBars - sb, withOurs = gStripOursBars - so, goLast = gStripGoLast - sg, goPair = gStripGoPair - sq;
@@ -861,7 +863,7 @@ int main(int argc, char **argv) {
         }
         // C6: right to left, every frame mirrored; C8: from either date state the same bar after one layout
         for (int sm = 0; sm < 2; sm++)
-        for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++) for (int home = 0; home < 2 - quick; home++) {
+        for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++) for (int home = 0; home < 2 - quick; home++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)
             gScrollMenus = sm;
             TScene a = { kWidths[wi], size, home, right, left, 0, 0, 0, locs[right] }, b = a, o = a; b.rtl = 1; o.startOff = 1;
             TResult ra, rb, ro; NSString *fa, *fb, *fo, *ma, *mb; TRun(a, &ra, &fa, &ma, 1); TRun(b, &rb, &fb, &mb, 1); TRun(o, &ro, &fo, NULL, 1);
@@ -878,6 +880,7 @@ int main(int argc, char **argv) {
                         && !strcmp(ra.names, ro.names) && ra.titlesEnd == ro.titlesEnd;
             if (band && !sm) gBand++;
             TCheck([fa isEqualToString:fo] || band, [NSString stringWithFormat:@"C8 one layout from the other date state gives another bar: %@ (the date's margin %.2f)\n   from on  %@\n   from off %@", tag, margin, fa, fo]);
+            [CATransaction flush]; }   // (the bar's pool; Core Animation's implicit transaction committed too: no run loop runs here to commit it, and it kept every layer of every bar: 8 GB and more)
         }
         if (gBand) printf("NOTE  %d bars within the date's half point either way: each date state held, the titles the same from either (C8)\n", gBand);
         if (gTight) printf("NOTE  %d bars with no title left and the date gone where the right end still comes within a title gap of the logo or the traffic lights (closest %.1f pt: %s)\n", gTight, gTightGap, gTightAt.UTF8String);

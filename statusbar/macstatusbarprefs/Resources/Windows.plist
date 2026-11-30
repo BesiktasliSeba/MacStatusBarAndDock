@@ -543,6 +543,16 @@ Keep Tailspin Off: iPadOS turns on tailspin, a performance trace for Apple's dia
 			<key>label</key>
 			<string>Keep Tailspin Off</string>
 		</dict>
+		<dict>
+			<key>action</key>
+			<string>msb_openOptimizePerformance:</string>
+			<key>cell</key>
+			<string>PSButtonCell</string>
+			<key>id</key>
+			<string>MORE_OPTIMIZE_PERFORMANCE</string>
+			<key>label</key>
+			<string>More in Optimize Performance</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Windows &amp; Multitasking</string>

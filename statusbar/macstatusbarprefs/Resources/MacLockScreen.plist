@@ -105,6 +105,8 @@
 			<string>Notifications, Now Playing and Live Activities get the Mac's card look, in iPadOS's own places.</string>
 			<key>id</key>
 			<string>MLS_CARDS_GROUP</string>
+			<key>label</key>
+			<string>Notifications</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -227,6 +229,52 @@
 			<string>name</string>
 			<key>label</key>
 			<string>Name</string>
+			<key>noAutoCorrect</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Displays up to two lines at the bottom of the Lock Screen. System prompts such as Passcode, Face ID, Touch ID and accessory alerts always take priority.</string>
+			<key>id</key>
+			<string>MLS_MESSAGE_GROUP</string>
+			<key>label</key>
+			<string>Lock Message</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.maclockscreen/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.maclockscreen</string>
+			<key>id</key>
+			<string>MLS_SHOW_MESSAGE</string>
+			<key>key</key>
+			<string>showLockMessage</string>
+			<key>label</key>
+			<string>Show Message When Locked</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.maclockscreen/prefsChanged</string>
+			<key>autoCaps</key>
+			<string>None</string>
+			<key>cell</key>
+			<string>PSEditTextCell</string>
+			<key>default</key>
+			<string></string>
+			<key>defaults</key>
+			<string>com.besiktasliseba.maclockscreen</string>
+			<key>id</key>
+			<string>MLS_MESSAGE</string>
+			<key>key</key>
+			<string>lockMessage</string>
+			<key>label</key>
+			<string>Message</string>
 			<key>noAutoCorrect</key>
 			<true/>
 		</dict>

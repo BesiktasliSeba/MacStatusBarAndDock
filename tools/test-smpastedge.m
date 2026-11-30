@@ -14,6 +14,7 @@
 #include "SMWindowKey.h"
 #include "SMFit.h"
 #include "SMPastEdge.h"
+#include "../common/SmoothDrag.h"
 
 // ---- what the real code logs, marks and asks
 static NSMutableArray<NSString *> *gTLog;

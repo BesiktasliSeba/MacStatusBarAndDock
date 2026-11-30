@@ -102,16 +102,18 @@ int main(void) {
     CHECK(MSBDKeyboardOwnDockLevel(1, true, 1003.0) == 25.0, "our field, left Dock on Zetsu (native 1003, keyboard 1004): stays at 25 above Home, under keyboard");
     CHECK(MSBDKeyboardOwnDockLevel(2, true, 1034.0) == 25.0, "our field, right Dock on Aerial / MilkyWay4 (native 1034, keyboard 1035): stays at 25");
     CHECK(MSBDKeyboardOwnDockLevel(1, false, -2.0) == 25.0, "desktop rename / sticky note (1035, keyboard 1036), left Dock: stays at 25");
-    // 1.8.9.1 q02: 16.7.7 Stage Manager unrotated portrait companion notification ({0, 616, 768, 408} -> {616, 0, 408, 768} on 1024 x 768)
+    // 1.8.9.1: Stage Manager unrotated portrait companion notification ({0, 616, 768, 408} -> {616, 0, 408, 768} on 1024 x 768)
     // is ignored so it cannot clobber gSMKeyboardShown, and Left/Right Dock steps to 5.5 under SBMedusaHostedKeyboardWindow (20.0)
-    CHECK(MSBDKeyboardNoteForeignScene(CGRectMake(0, 616, 768, 408), CGRectMake(616, 0, 408, 768), ipad2), "16.7.7 portrait companion notification ({0,616,768,408}) is foreign-scene");
-    CHECK(MSBDKeyboardNoteForeignScene(CGRectMake(0, 969, 768, 55), CGRectMake(969, 0, 55, 768), ipad2), "16.7.7 portrait companion bar ({0,969,768,55}) is foreign-scene");
+    CHECK(MSBDKeyboardNoteForeignScene(CGRectMake(0, 616, 768, 408), CGRectMake(616, 0, 408, 768), ipad2), "portrait companion notification ({0,616,768,408}) is foreign-scene");
+    CHECK(MSBDKeyboardNoteForeignScene(CGRectMake(0, 969, 768, 55), CGRectMake(969, 0, 55, 768), ipad2), "portrait companion bar ({0,969,768,55}) is foreign-scene");
     CHECK(!MSBDKeyboardNoteForeignScene(CGRectMake(360, 0, 408, 1024), CGRectMake(0, 360, 1024, 408), ipad2), "real landscape keyboard is not foreign-scene");
     CHECK(!MSBDKeyboardNoteForeignScene(goingF, goingG, land) && !MSBDKeyboardNoteForeignScene(goneF, goneG, land), "hide / zero frames are not foreign-scene");
     CHECK(!MSBDKeyboardNoteForeignScene(CGRectMake(0, 1006, 1024, 360), CGRectMake(0, 1006, 1024, 360), port), "portrait screen keyboard is not foreign-scene");
     CHECK(!MSBDKeyboardNoteForeignScene(floatF, floatG, ipad2), "floating keyboard is not foreign-scene");
     CHECK(MSBDKeyboardSMDockUnder(true, true, false, 1) && MSBDKeyboardSMDockUnder(true, true, false, 2), "Stage Manager docked app keyboard lowers Left/Right Dock to 5.5");
     CHECK(!MSBDKeyboardSMDockUnder(true, true, false, 0) && !MSBDKeyboardSMDockUnder(true, false, false, 1) && !MSBDKeyboardSMDockUnder(true, true, true, 1), "Stage Manager bottom Dock, non-docked keyboard, or Dock-owned keyboard does not use smKeyboard under");
+    double both[2] = { 5.5, -3.0 }, smOnly[1] = { 5.5 };
+    CHECK(MSBDDockUnderLowest(both, 2) == -3.0 && MSBDDockUnderLowest(smOnly, 1) == 5.5, "overlapping Dock-under reasons take the lowest (-3.0), then restore to 5.5 when iconMenu ends");
     printf("test-kbdock: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

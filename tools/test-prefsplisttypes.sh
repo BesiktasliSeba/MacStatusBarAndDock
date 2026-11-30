@@ -11,7 +11,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi;
 SRC="statusbar/macstatusbarprefs dock/dockmagnificationprefs common"
 T="python3 -I tools/test-prefsplisttypes.py $SRC --"
 # every plist we ship that is a settings page (a root dictionary with items), wherever it is: a new page is checked without being listed here
-find . \( -path ./tools -o -path ./packages -o -path ./third_party -o -path ./.theos -o -path ./.git \) -prune -o -name '*.plist' -print | sort > "$W/all"
+find . \( -path ./tools -o -path ./packages -o -path ./third_party -o -name .theos -o -path ./.git \) -prune -o -name '*.plist' -print | sort > "$W/all"
 : > "$W/pages"
 while read -r f; do
   plutil -convert json -o - "$f" 2>/dev/null | python3 -I -c 'import json,sys; d=json.load(sys.stdin); sys.exit(0 if isinstance(d, dict) and isinstance(d.get("items"), list) else 1)' && echo "$f" >> "$W/pages"
@@ -58,6 +58,7 @@ bad titles-count "[x for x in items if x.get('id') == 'MLS_CLOCK'][0]['validTitl
 bad values-string "[x for x in items if x.get('id') == 'MLS_CLOCK'][0]['validValues'] = 'mac'" "validValues is not an array of plain values"
 bad list-default "c = [x for x in items if x.get('id') == 'MLS_CLOCK'][0]; c['default'] = 'nosuch'" "default 'nosuch' is not one of its validValues"
 bad switch-default "[x for x in items if x.get('cell') == 'PSSwitchCell'][0]['default'] = 1" "a switch's default is int, not <true/> / <false/>"
+bad altlist-custom-get "items.append({'cell': 'PSLinkCell', 'id': 'BAD_ATL', 'label': 'Apps', 'defaults': 'com.besiktasliseba.macstatusbar', 'key': 'k', 'detail': 'ATLApplicationListMultiSelectionController', 'get': 'msb_jetsamRowReason:'})" "ATLApplicationListMultiSelectionController calls performGetter expecting an NSArray"
 printf '%s\n' '[sp setProperty:@0 forKey:@"autoCaps"];' '[sp setProperty:@"YES" forKey:@"enabled"];' '[sp setProperty:@YES forKey:@"enabled"];' > "$W/c.m"
 check "made to fail: code setting @0 as autoCaps and @\"YES\" as enabled (2 lines; @YES as enabled is right)" \
   "! python3 -I tools/test-prefsplisttypes.py --code $W/c.m > $W/c.out && [ \$(wc -l < $W/c.out) = 2 ] && grep -q 'c.m:1: autoCaps set to @0' $W/c.out && grep -q 'c.m:2: enabled set to the string' $W/c.out"

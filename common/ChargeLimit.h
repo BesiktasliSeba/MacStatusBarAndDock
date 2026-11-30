@@ -345,6 +345,44 @@ static inline int MSBDChargeLeftoverInTheWay(int hold, int cut, int action, int 
 #define MSBD_CHARGE_STOP_SECONDS 120.0
 static inline int MSBDChargeStopping(double stopAsked, double now) { return stopAsked > 0 && now >= stopAsked && now - stopAsked < MSBD_CHARGE_STOP_SECONDS; }
 
+// Power-source callback filter: IOPSNotificationCreateRunLoopSource delivers time-remaining posts every few seconds on SMC chargers as fuel-gauge
+// telemetry (millivolts, small idle milliamps, hundredths of a degree, time estimates) updates while none of the battery fields Evaluate acts on
+// changed. Comparing the quantized battery snapshot lets unchanged callbacks return early without touching cfprefsd, sysctl or powerd, while any
+// change to level, cable or adapter state, charging or drain band, inhibit or not-charging reasons, or temperature band -- or a crossed timing
+// threshold -- runs Evaluate at once, and the 60 s / 900 s dispatch timer still runs Evaluate unconditionally for self-checks and daemon restarts.
+typedef struct {
+    int valid, soc, raw, ext, isCharging, full, chargeIn, draining, cutShown, ncrKnown, tempBand;
+    uint64_t ncr;
+    long long inhibit;
+    MSBDChargeAdapter adapter;
+} MSBDChargePowerSnap;
+
+static inline int MSBDChargeTempBand(int tempKnown, int tempCC) {
+    if (!tempKnown) return 0;
+    return tempCC <= MSBD_WHY_COLD_CC ? 1 : tempCC >= MSBD_WHY_WARM_CC ? 3 : 2;
+}
+
+static inline int MSBDChargePowerSnapEqual(const MSBDChargePowerSnap *a, const MSBDChargePowerSnap *b) {
+    if (!a || !b || !a->valid || !b->valid) return 0;
+    return a->soc == b->soc && a->raw == b->raw && a->ext == b->ext && a->isCharging == b->isCharging &&
+           a->full == b->full && a->chargeIn == b->chargeIn && a->draining == b->draining && a->cutShown == b->cutShown &&
+           a->ncrKnown == b->ncrKnown && a->ncr == b->ncr && a->inhibit == b->inhibit && a->tempBand == b->tempBand &&
+           a->adapter.watts == b->adapter.watts && a->adapter.familyCode == b->adapter.familyCode &&
+           a->adapter.adapterID == b->adapter.adapterID && a->adapter.descriptionHash == b->adapter.descriptionHash;
+}
+
+static inline int MSBDChargeThresholdCrossed(double since, double waitSec, double lastEvalAt, double now) {
+    return since > 0 && now - since >= waitSec && lastEvalAt < since + waitSec;
+}
+
+static inline int MSBDChargePowerShouldEvaluate(const MSBDChargePowerSnap *prev, const MSBDChargePowerSnap *cur,
+                                                double lastEvalAt, double now, int timerFast, int timedDue) {
+    if (timedDue || !MSBDChargePowerSnapEqual(prev, cur)) return 1;
+    if (lastEvalAt <= 0 || now < lastEvalAt) return 1;
+    double wakeGap = timerFast ? MSBD_CHARGE_LEVER_GAP : 900.0;
+    return now - lastEvalAt >= wakeGap;
+}
+
 // A start loop: 5 starts within 10 minutes -> the helper stays idle (holds nothing) for the rest of that run.
 static inline int MSBDChargeStartLoop(const double *starts, int count, double now) {
     int recent = 0;

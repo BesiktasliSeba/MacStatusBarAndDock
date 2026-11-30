@@ -19,8 +19,8 @@
 #   R <start hex> <target>                                   ... address ranges (image offsets), each up to the next R line; "-" = nothing
 import os, re, subprocess, sys
 
-def run(args):
-    return subprocess.run(args, check=True, capture_output=True, text=True).stdout
+def run(args, timeout=60):
+    return subprocess.run(args, check=True, capture_output=True, text=True, timeout=timeout).stdout
 
 def load_rules(path):
     targets, images, rules, titles = {}, {}, [], {}
@@ -50,7 +50,7 @@ def load_rules(path):
 
 def uuids(binary):   # {arch: uuid}
     out = {}
-    for m in re.finditer(r'UUID: ([0-9A-Fa-f-]+) \((\w+)\)', run(['dwarfdump', '--uuid', binary])):
+    for m in re.finditer(r'UUID: ([0-9A-Fa-f-]+) \((\w+)\)', run(['xcrun', 'dwarfdump', '--uuid', binary])):
         out[m.group(2)] = m.group(1).lower()
     return out
 
@@ -60,7 +60,7 @@ def uuids(binary):   # {arch: uuid}
 # MSBDChargeQuietInit VersionGate.h's (Stock status bar mode) -- so those rows are passed over (1.8.8.1, from Dock Background's link order).
 def line_rows(dsym):   # {address: (file name, line)} for the first row at each address
     rows, files = {}, {}
-    for l in run(['dwarfdump', '--debug-line', dsym]).splitlines():
+    for l in run(['xcrun', 'dwarfdump', '--debug-line', dsym]).splitlines():
         if l.startswith('debug_line['):
             files = {}; cur = None
             continue
@@ -79,11 +79,11 @@ def line_rows(dsym):   # {address: (file name, line)} for the first row at each 
 
 def functions(dsym):   # [(start, name)], plus the end of __text
     syms = []
-    for l in run(['nm', '-n', '-s', '__TEXT', '__text', dsym]).splitlines():
+    for l in run(['xcrun', 'nm', '-n', '-s', '__TEXT', '__text', dsym]).splitlines():
         m = re.match(r'([0-9a-f]{16}) [tT] (.*)', l)
         if m and not m.group(2).startswith(('ltmp', 'l_')):
             syms.append((int(m.group(1), 16), m.group(2)))
-    sect = run(['otool', '-l', dsym])
+    sect = run(['xcrun', 'otool', '-l', dsym])
     m = re.search(r'sectname __text\n\s+segname __TEXT\n\s+addr 0x([0-9a-f]+)\n\s+size 0x([0-9a-f]+)', sect)
     end = int(m.group(1), 16) + int(m.group(2), 16) if m else (syms[-1][0] + 4 if syms else 0)
     return syms, end

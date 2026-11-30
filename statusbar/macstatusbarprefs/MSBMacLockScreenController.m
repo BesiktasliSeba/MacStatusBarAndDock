@@ -8,6 +8,7 @@
 #import <UIKit/UIKit.h>
 #import <PhotosUI/PhotosUI.h>
 #import <notify.h>
+#import <sys/sysctl.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <Preferences/PSListController.h>
@@ -15,6 +16,7 @@
 #import <Preferences/PSTableCell.h>
 #import <Preferences/PSSwitchTableCell.h>
 #import "../../common/MacLockScreen.h"
+#import "../../common/MacLockBackdrop.h"
 #import "../../common/DesktopWallpaper.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -63,10 +65,20 @@ static void MLSSetValues(PSSpecifier *sp, NSArray *values, NSArray *titles) {
 	((void (*)(id, SEL, id, id, id))objc_msgSend)(sp, sv, values, titles, titles);
 }
 static int MLSOSMajor(void) { return (int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion; }
+static NSString *MLSOSBuildString(void) {
+	static NSString *s;
+	static dispatch_once_t once;
+	dispatch_once(&once, ^{
+		char buf[64] = {0}; size_t len = sizeof(buf) - 1;
+		if (sysctlbyname("kern.osversion", buf, &len, NULL, 0) == 0 && buf[0]) s = @(buf);
+		else s = @"unknown";
+	});
+	return s;
+}
 static NSDictionary *MLSStored(void) {
 	CFPreferencesAppSynchronize(CFSTR(MLS_DOMAIN));
 	NSMutableDictionary *d = [NSMutableDictionary dictionary];
-	for (NSString *k in @[ @"enabled", @"clockStyle", @"background", @"cards", @"showUser", @"statusPair", @"picture", @"name" ]) {
+	for (NSString *k in @[ @"enabled", @"clockStyle", @"background", @"cards", @"showUser", @"statusPair", @"picture", @"name", @"showLockMessage", @"lockMessage", @"groupNotifications" ]) {
 		id v = CFBridgingRelease(CFPreferencesCopyAppValue((__bridge CFStringRef)k, CFSTR(MLS_DOMAIN)));
 		if (v) d[k] = v;
 	}
@@ -74,7 +86,16 @@ static NSDictionary *MLSStored(void) {
 }
 static NSDictionary *MLSState(void) {
 	NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@MLS_STATE_FILE];
-	return [d isKindOfClass:[NSDictionary class]] ? d : @{};
+	NSMutableDictionary *m = [d isKindOfClass:[NSDictionary class]] ? [d mutableCopy] : [NSMutableDictionary dictionary];
+	if (!MLBoolOr(m[@"noStill"], NO) && !MLBoolOr(m[@"stillRead"], NO)) {
+		NSDictionary *cap = [NSDictionary dictionaryWithContentsOfFile:@MLS_POSTER_CAP_FILE];
+		if ([cap isKindOfClass:[NSDictionary class]] && [cap[@"osBuild"] isEqual:MLSOSBuildString()]
+		    && [cap[@"posterKey"] isKindOfClass:[NSString class]] && [(NSString *)cap[@"posterKey"] length] > 0
+		    && MLBoolOr(cap[@"stillOK"], NO)) {
+			m[@"stillRead"] = @YES;
+		}
+	}
+	return m;
 }
 static BOOL MLSDesktopPictureSet(void) {
 	id v = CFBridgingRelease(CFPreferencesCopyAppValue(CFSTR(kMSBDWallpaperPathKey), CFSTR("com.besiktasliseba.macstatusbar")));
@@ -89,9 +110,17 @@ static NSString *MLSDepthLine(BOOL blurred, BOOL desktop) {
 // The Status Bar page's row: "On" / "Off" (read as SpringBoard reads the switch)
 NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOSMajor()).enabled ? @"On" : @"Off"; }
 
-@interface MSBMacLockScreenController : PSListController <PHPickerViewControllerDelegate>
+@interface MSBMacLockScreenController : PSListController <PHPickerViewControllerDelegate> {
+	int _capToken;
+}
 @end
 @implementation MSBMacLockScreenController
+- (instancetype)init {
+	if ((self = [super init])) {
+		_capToken = NOTIFY_TOKEN_INVALID;
+	}
+	return self;
+}
 - (NSArray *)specifiers {
 	if (_specifiers) return _specifiers;
 	NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"MacLockScreen" target:self] mutableCopy];
@@ -124,16 +153,20 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 			if (desktop) { [v addObject:@"desktop"]; [t addObject:@"Desktop Picture"]; }
 			MLSSetValues(sp, v, t);
 			NSMutableArray *foot = [NSMutableArray array];
-			if (!blurred) [foot addObject:os >= 17 ? @"Blurred Wallpaper is available on iPadOS 15 and 16." : @"Blurred needs a still picture of your Lock Screen, which this iPadOS doesn't give."];
+			if (!blurred) [foot addObject:os >= 17 ? @"Blurred Wallpaper needs a still picture of your current Lock Screen wallpaper; switch from an animated wallpaper to a photo wallpaper to use it." : @"Blurred needs a still picture of your Lock Screen, which this iPadOS doesn't give."];
 			if (os >= 17 && (blurred || desktop)) [foot addObject:MLSDepthLine(blurred, desktop)];
 			if (foot.count) [sp setProperty:[foot componentsJoinedByString:@" "] forKey:@"staticTextMessage"];
 		}
 		if (([i isEqualToString:@"MLS_PICTURE"] || [i isEqualToString:@"MLS_PICK"] || [i isEqualToString:@"MLS_NAME"]) && !s.showUser) [sp setProperty:@NO forKey:@"enabled"];
 		if ([i isEqualToString:@"MLS_PICTURE"] && access(MLS_PICTURE_FILE, R_OK) != 0) MLSSetValues(sp, @[ @"initials" ], @[ @"Initials" ]);
 		if ([i isEqualToString:@"MLS_NAME"]) [sp setProperty:MLAutomaticName([UIDevice currentDevice].name) forKey:@"placeholder"];
+		if ([i isEqualToString:@"MLS_MESSAGE"]) {
+			[sp setProperty:@"If found, please contact..." forKey:@"placeholder"];
+			if (!s.showLockMessage) [sp setProperty:@NO forKey:@"enabled"];
+		}
 		// a part SpringBoard found another modification changing (only while the master is on and that part set to a Mac value)
 		int part = [i isEqualToString:@"MLS_CLOCK"] ? kMLPartClock : [i isEqualToString:@"MLS_BACKGROUND"] ? kMLPartBackground : [i isEqualToString:@"MLS_CARDS"] ? kMLPartCards
-		         : [i isEqualToString:@"MLS_USER"] ? kMLPartUser : [i isEqualToString:@"MLS_PAIR"] ? kMLPartPair : -1;
+		         : [i isEqualToString:@"MLS_USER"] ? kMLPartUser : [i isEqualToString:@"MLS_PAIR"] ? kMLPartPair : [i isEqualToString:@"MLS_GROUP_NOTIFS"] ? kMLPartGroupNotifs : -1;
 		if (part >= 0 && MLPartWanted(&s, part) && MLStateHandled(state, part)) {
 			[sp setProperty:@YES forKey:@"mlsHandled"];
 			[sp setProperty:@58 forKey:@"height"];
@@ -156,12 +189,26 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 	[super setPreferenceValue:value specifier:spec];
 	NSString *k = [spec propertyForKey:@"key"];
 	if ([k isEqualToString:@"picture"] && [value isEqual:@"initials"]) unlink(MLS_PICTURE_FILE);   // (privacy: the copy goes when Initials is picked)
-	if ([k isEqualToString:@"enabled"] || [k isEqualToString:@"showUser"] || [k isEqualToString:@"picture"])
+	if ([k isEqualToString:@"enabled"] || [k isEqualToString:@"showUser"] || [k isEqualToString:@"picture"] || [k isEqualToString:@"showLockMessage"])
 		dispatch_async(dispatch_get_main_queue(), ^{ self->_specifiers = nil; [self reloadSpecifiers]; });
 }
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
+	if (_capToken == NOTIFY_TOKEN_INVALID) {
+		__weak MSBMacLockScreenController *ws = self;
+		notify_register_dispatch("com.besiktasliseba.maclockscreen/capUpdated", &_capToken, dispatch_get_main_queue(), ^(int t) {
+			MSBMacLockScreenController *me = ws;
+			if (me) { me->_specifiers = nil; [me reloadSpecifiers]; }
+		});
+	}
 	_specifiers = nil; [self reloadSpecifiers];   // (SpringBoard's state file may have changed since: the "Handled" lines follow)
+}
+- (void)viewWillDisappear:(BOOL)animated {
+	[super viewWillDisappear:animated];
+	if (_capToken != NOTIFY_TOKEN_INVALID) { notify_cancel(_capToken); _capToken = NOTIFY_TOKEN_INVALID; }
+}
+- (void)dealloc {
+	if (_capToken != NOTIFY_TOKEN_INVALID) { notify_cancel(_capToken); _capToken = NOTIFY_TOKEN_INVALID; }
 }
 // ---- Choose from Photos... ----
 - (void)msb_choosePicture:(PSSpecifier *)spec {

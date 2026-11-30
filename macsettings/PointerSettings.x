@@ -16,6 +16,7 @@
 #import "../common/InputDevices.h"   // (MSBDPointerAttached: read the same way by the Ethernet row's rule, EthernetFix.x -- 1.7.5)
 #import "../common/MacPointerStatus.h"   // (1.8.8.2, GitHub #17: what the Mac pointer is doing, in plain words under Pointer Style)
 #include "../common/MacResizeCursor.h"   // (1.8.9: Mac Resize Pointers -- its key and its default per iPadOS, the same as SpringBoard's)
+#include "../common/PointerShake.h"      // (1.8.9.2: Shake Pointer to Locate -- key shakePointerToLocate, on by default)
 #import <dlfcn.h>
 
 @interface PSSpecifier : NSObject
@@ -164,6 +165,16 @@ NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {
             [ax setProperty:MP_NOTIFY forKey:@"PostNotification"];
             [s addObject:ax];
         }
+        PSSpecifier *gs = [PSSpecifier groupSpecifierWithName:nil];
+        [gs setProperty:@"Quickly move your finger back and forth on the trackpad, or shake the mouse, to temporarily enlarge the pointer so you can find it." forKey:@"footerText"];
+        [s addObject:gs];
+        PSSpecifier *shk = [PSSpecifier preferenceSpecifierNamed:@"Shake Pointer to Locate" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:nil cell:kCellSwitch edit:nil];
+        [shk setIdentifier:@"MAC_SHAKE_POINTER"];
+        [shk setProperty:@MSBD_SHAKE_PREF_KEY forKey:@"key"];
+        [shk setProperty:MP_DOMAIN forKey:@"defaults"];
+        [shk setProperty:@YES forKey:@"default"];
+        [shk setProperty:MP_NOTIFY forKey:@"PostNotification"];
+        [s addObject:shk];
         PSSpecifier *gp = [PSSpecifier groupSpecifierWithName:nil];
         [gp setProperty:@"Stops the pointer at the top edge from pulling down the Lock Screen." forKey:@"footerText"];
         [s addObject:gp];

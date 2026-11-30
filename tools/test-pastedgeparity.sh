@@ -159,11 +159,12 @@ PY
 run "$X0" "$H0" "$W/real"; rc=$?
 # (1.8.8.3 review) one limit for every engine: a touch-down 60 pt or more from where UIKit began the pan is not this drag's (ours, Zetsu's, Aerial's,
 # MilkyWay4's title bar)
-if grep -qF '&& hypot(before.x, before.y) < 60.0) { _follows = YES;' "$X0" && grep -qF 'if (hypot(now.x - down.x, now.y - down.y) >= 60.0 || ' "$X0" \
-   && grep -qF 'if (began && !(hypot(dx, dy) < 60.0)) { objc_setAssociatedObject(g, &kA5DragDownKey, nil,' "$X0" \
-   && [ "$(fn "$X0" "$MW_DRAG" | grep -cF '(hypot(d.x, d.y) >= 0.5 && hypot(d.x, d.y) < 60.0) ?')" = 1 ]; then
-  echo "PASS  site: every engine's title-bar drag follows a touch-down up to 60 pt from where UIKit began the pan (ours, Zetsu, Aerial, MilkyWay4)"
-else echo "FAIL  site: the engines' title-bar drags do not share the 60 pt limit"; rc=1; fi
+if grep -qF '&& hypot(before.x, before.y) < MSBDSmoothMaxBefore(YES, dt.timestamp - _downStamp)) { _follows = YES;' "$X0" \
+   && grep -qF 'if (!(hypot(now.x - down.x, now.y - down.y) < lim) || ' "$X0" \
+   && grep -qF 'if (!(hypot(before.x, before.y) < lim)) {' "$X0" \
+   && [ "$(fn "$X0" "$MW_DRAG" | grep -cF '(hypot(d.x, d.y) >= 0.5 && hypot(d.x, d.y) < lim) ?')" = 1 ]; then
+  echo "PASS  site: every engine's title-bar drag shares MSBDSmoothMaxBefore (60 pt base, 260 pt fast flick on the same live touch: ours, Zetsu, Aerial, MilkyWay4)"
+else echo "FAIL  site: the engines' title-bar drags do not share MSBDSmoothMaxBefore"; rc=1; fi
 echo "-- the same with the menu bar hiding itself (1.8.8.4)"
 run "$X0" "$H0" "$W/real-ah" "" 1; r=$?; [ $r = 0 ] || rc=$r
 if [ -z "$PAR_SB_X$PAR_H" ]; then
@@ -185,8 +186,8 @@ if [ -z "$PAR_SB_X$PAR_H" ]; then
   mtf "our Stage Manager engine's drag by UIKit's translation alone (from where its pan began, 12 pt on)" X 's/^    BOOL followed = _follows;$/    BOOL followed = NO;/m'
   mtf "Zetsu's top not held under the menu bar" X 's/    f\.origin\.y = MAX\(DMTopLimit\(\), f\.origin\.y\);   \/\/ the title bar never goes above/    \/\/ the title bar never goes above/'
   mtf "MilkyWay4's catch-up left out (its window as far behind the finger as its recogniser's start)" X 's/f\.origin\.x \+= d\.x; f\.origin\.y \+= d\.y;/(void)d;/'
-  mtf "Aerial's limit at 40 pt (a quick finger's drag kept inside by Aerial's own step)" X 's/if \(began && !\(hypot\(dx, dy\) < 60\.0\)\)/if (began \&\& !(hypot(dx, dy) < 40))/'
-  mtf "MilkyWay4's limit at 40 pt (a quick finger's drag as far behind as its recogniser's start)" X 's/\(hypot\(d\.x, d\.y\) >= 0\.5 && hypot\(d\.x, d\.y\) < 60\.0\) \? \[NSValue valueWithCGPoint:d\] : \[NSValue valueWithCGPoint:CGPointZero\]/(hypot(d.x, d.y) >= 0.5 \&\& hypot(d.x, d.y) <= 40) ? [NSValue valueWithCGPoint:d] : [NSValue valueWithCGPoint:CGPointZero]/'
+  mtf "Aerial's limit at 40 pt (a quick finger's drag kept inside by Aerial's own step)" X 's/if \(!\(hypot\(before\.x, before\.y\) < lim\)\)/if (!(hypot(before.x, before.y) < 40.0))/'
+  mtf "MilkyWay4's limit at 40 pt (a quick finger's drag as far behind as its recogniser's start)" X 's/\(hypot\(d\.x, d\.y\) >= 0\.5 && hypot\(d\.x, d\.y\) < lim\) \?/\(hypot(d.x, d.y) >= 0.5 \&\& hypot(d.x, d.y) <= 40.0\) ?/g'
   mtf "Aerial 3.0's touch-down not noted (its drag from where UIKit began the pan)" X 's/    if \(gAerialFlavor != 3 \|\| !stage\.superview \|\| !touch\) return;/    return;/'
   # (1.8.8.4: with the menu bar hiding itself)
   mtfah() {   # as mtf, the run with the menu bar hiding itself

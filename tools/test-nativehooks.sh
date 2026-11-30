@@ -28,13 +28,14 @@ sites() {   # $1 StatusBar.x, $2 ActivityMonitor.h, $3 DisplaySettings.h, $4 qui
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: %init(DMNativeHooks) is not once, in DMNativeHooksInit"; n=$((n + 1)); fi
   # every native window is Finder's (closes with it) or made only in an opener that asks DMNativeMayOpen
   c=$(cat ../statusbar/*.h ../statusbar/*.x | sed -n -E 's/^@interface ([A-Za-z0-9_]+) : DMNativeWindow.*/\1/p' | sort | tr '\n' ' ')
-  if [ "$c" = "DMActivityMonitorWindow DMDispSettingsWindow DMFinderWindow DMQuickLookWindow DMTextWindow " ]; then
-    [ -n "$q" ] || echo "PASS  the native windows are the five this test knows: $c"
+  if [ "$c" = "DMActivityMonitorWindow DMCrashReportWindow DMDispSettingsWindow DMFinderWindow DMQuickLookWindow DMTextWindow " ]; then
+    [ -n "$q" ] || echo "PASS  the native windows are the six this test knows: $c"
   else [ -n "$q" ] || echo "FAIL  the native windows are now: $c-- a new one: decide whether it is Finder's (DMNativeIsFinders) or opens through DMNativeMayOpen, and add it here"; n=$((n + 1)); fi
   if [ "$(cat ../statusbar/*.h ../statusbar/*.x | grep -c '\[DMActivityMonitorWindow alloc\]')" = 1 ] && fn "$A" "$A_FN" | grep -q '\[DMActivityMonitorWindow alloc\]' &&
-     [ "$(cat ../statusbar/*.h ../statusbar/*.x | grep -c '\[DMDispSettingsWindow alloc\]')" = 1 ] && fn "$D" "$D_FN" | grep -q '\[DMDispSettingsWindow alloc\]'; then
-    [ -n "$q" ] || echo "PASS  Activity Monitor's and Display Settings' windows are made only in their openers (the ones run above, which ask DMNativeMayOpen)"
-  else [ -n "$q" ] || echo "FAIL  an Activity Monitor or Display Settings window is made outside its opener"; n=$((n + 1)); fi
+     [ "$(cat ../statusbar/*.h ../statusbar/*.x | grep -c '\[DMDispSettingsWindow alloc\]')" = 1 ] && fn "$D" "$D_FN" | grep -q '\[DMDispSettingsWindow alloc\]' &&
+     [ "$(cat ../statusbar/*.h ../statusbar/*.x | grep -c '\[DMCrashReportWindow alloc\]')" = 1 ] && fn ../statusbar/CrashReporter.h "static void DMCrashReportOpen(" | grep -q '\[DMCrashReportWindow alloc\]' && fn ../statusbar/CrashReporter.h "static void DMCrashReportOpen(" | grep -q 'DMNativeMayOpen'; then
+    [ -n "$q" ] || echo "PASS  Activity Monitor's, Display Settings' and Crash Reporter's windows are made only in their openers (which ask DMNativeMayOpen)"
+  else [ -n "$q" ] || echo "FAIL  an Activity Monitor, Display Settings or Crash Reporter window is made outside its opener"; n=$((n + 1)); fi
   # the crash map: the fix's functions are Finder's, like the rest of the native windows' code (the guard's step for them is Finder's switch)
   rule=$(grep -E '^sym MacStatusBarCore \^_\?DM\(Finder\|Native' crashmap-rules.txt | head -1); re=$(echo "$rule" | awk '{print $3}')
   c=0; for name in DMNativeHooksInit DMNativeGuardTookFinder DMNativeMayOpen DMNativeIsFinders; do echo "_$name" | grep -qE "$re" || c=1; done

@@ -96,8 +96,8 @@ if [ -z "$APE_SB_X" ]; then
   mtf "3.0: no follow after Aerial's step" 's/\n    DMAerialPanFollow\(\(UIView \*\)self, gesture, YES\);   \/\/[^\n]*//'
   mtf "3.0: the touch-down not noted (the start where UIKit began the pan, 12 pt on)" 's/    if \(gAerialFlavor != 3 \|\| !stage\.superview \|\| !touch\) return;/    return;/'
   mtf "3.0: the touch-down noted replaced by where UIKit began the pan" 's/\n        if \(\[\(NSArray \*\)objc_getAssociatedObject\(stage, &kA5DragDownKey\) count\] == 2\) return;//'
-  mtf "the limit at 40 pt (a quick finger's pan not followed)" 's/if \(began && !\(hypot\(dx, dy\) < 60\.0\)\)/if (began \&\& !(hypot(dx, dy) < 40))/'
+  mtf "the limit at 40 pt (a quick finger's pan not followed)" 's/if \(!\(hypot\(before\.x, before\.y\) < lim\)\)/if (!(hypot(before.x, before.y) < 40.0))/'
   mtf "the drop past an edge not noted" 's/DMAerialDropNote\(stage, s\);\n\}/;\n}/'
-  mtf "a start 60 pt off taken all the same" 's/if \(began && !\(hypot\(dx, dy\) < 60\.0\)\) \{ objc_setAssociatedObject\(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC\); return; \}/if (0) { }/'
+  mtf "a start 60 pt off taken all the same" 's/if \(!\(hypot\(before\.x, before\.y\) < lim\)\) \{\n            objc_setAssociatedObject\(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC\);\n            objc_setAssociatedObject\(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC\);\n            return;\n        \}/if (0) { }/'
 fi
 exit $rc

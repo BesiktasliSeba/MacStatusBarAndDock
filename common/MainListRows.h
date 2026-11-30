@@ -80,6 +80,15 @@ static inline NSInteger MSBDMLAccessibilityGroupIndex(NSArray *ids, NSInteger in
     return index;
 }
 
+// Where Optimize Performance goes (1.8.9.2, 26 Nov): directly under Accessibility in Settings' sidebar on 15-17 (NSNotFound when it is
+// already there, else right after ACCESSIBILITY, else after Windows & Multitasking / Status Bar via MSBDMLAnchor).
+static inline NSInteger MSBDMLOptimizePerformanceAnchor(NSArray *ids) {
+    if (MSBDMLIndexOf(ids, @"MAC_OPTIMIZE_PERFORMANCE", NO) != NSNotFound) return NSNotFound;
+    NSInteger acc = MSBDMLIndexOf(ids, @"ACCESSIBILITY", YES);
+    if (acc != NSNotFound) return acc + 1;
+    return MSBDMLAnchor(ids, nil, @"MAC_WINDOWS");
+}
+
 // ---- the identifiers, read from the list on the iPad ----
 // The row Settings is filling in (or may fill in) on its own queue: the list's -_appleAccountSpecifier (a plain getter of its ivar), when the
 // list has that call with its type; else nil (nothing to leave out). Main thread.

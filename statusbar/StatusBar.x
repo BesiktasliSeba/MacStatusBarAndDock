@@ -68,6 +68,7 @@
 #import "../common/HomeFolderRule.h" // (a Home Screen folder the user is looking at: the windows step aside for it -- from its opening until it closes or an app comes to the front, Mac-tested, 1.7.9)
 #import "../common/BatteryHealthLink.h"   // (the battery menu's settings rows: the link to Settings' Battery Health page at their group -- Mac-tested, 1.7.9)
 #import "../common/ScrollTurn.h"     // (a trackpad's scroll in our turned containers: the orientation UIKit turns its delta by -- Mac-tested, 1.7.9)
+#include "../common/SmoothDrag.h"    // (1.8.9.2: smooth drag and resize start, fast-flick catch-up and multi-touch handoff across every engine)
 #import <stdatomic.h>
 
 extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
@@ -630,8 +631,11 @@ static BOOL DMSMEngine(void);
 static void DMWatchDockChanges(void);
 static void DMRZFollow(BOOL styleMac);   // (ResizeFact.h, 1.8.9 F51: macOS's resize pointers on or off with the Mac pointer)
 static void DMRZGripDrag(CGPoint p, UIScreen *s, UIGestureRecognizerState st);   // (ResizeFact.h, 1.8.9 F51b: a grip's drag point, from our engines' drags)
+#include "../common/PointerShake.h"
+static void DMPtrShakeFollow(BOOL prefOn);   // (PointerShakeSB.h, 1.8.9.2: Shake Pointer to Locate)
 #if DEBUG
 static void DMRZInfo(void);   // (ResizeFact.h, 1.8.9 F51b: the rzinfo trigger)
+static BOOL DMPtrShakeTrigger(NSString *cmd);   // (PointerShakeSB.h, 1.8.9.2: ptrshake_info / ptrshake_sim)
 #endif
 @class DMNativeWindow;
 static DMNativeWindow *DMNativeActiveApp(void);           // (NativeWindow.h: a native window acting as the front app, or nil)
@@ -1569,7 +1573,19 @@ static void DMPrewarmQuitClear(NSString *bundleID) {   // the user opened this a
 // the front because the one in front was quit came there by itself. (SpringBoard's exit callback, DMAppJustExited, comes only after that change.)
 static NSMutableDictionary<NSString *, NSNumber *> *gAppQuitAt;
 static BOOL DMAppQuitRecently(NSString *b) { NSNumber *t = b.length ? gAppQuitAt[b] : nil; return t && CACurrentMediaTime() - t.doubleValue < 3.0; }
+static void DMCrashRecordUserQuitImpl(NSString *bundleID, int pid);
+static void DMWindowPinOnBundleClosed(NSString *bundle);
+static void DMWindowPinOnKeyLifecycle(NSString *key, BOOL closedOrQuit, BOOL enteredFullScreen);
+static BOOL DMWindowPinHasVisibleStageOnEngine(void);
+static void DMWindowPinApplyZetsuLevels(NSArray<UIWindow *> *ordered, CGFloat unpinnedTop);
+static UIView *DMWindowPinActiveStage(UIView *top);
+static NSString *DMPinStageKeyForBundle(NSString *bundle);
+static void DMPinSyncAerial5Stage(UIView *stage, CGRect lightsFrame, BOOL hide);
+static void DMWindowPinTick(void);
+#include "../common/QuitPurge.h"
 #include "SMWindowKey.h"   // (DMSMKeyBundle: a Stage Manager window's key names its app, just below)
+static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID);
+static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void));
 static void DMForceQuitBundle(NSString *bundleID) {
     // (a force quit ends an app, every window of it: handed a Stage Manager window's key, "<bundle>|<scene>", it is that window's app. The key
     //  itself named no app -- the terminate request and the switcher's clean-up found none, the app ran on -- and the quit records went under it:
@@ -1582,8 +1598,10 @@ static void DMForceQuitBundle(NSString *bundleID) {
     //  windows leave their stages, hidden ones too (DMSMTakeOutOfHiddenStages: the very stages the strip shows as cards), and the app's stage is
     //  deleted: review 1.8.4.4 L2. A key's Force Quit (Spotlight's row, Return) has no touch that put the strip away)
     if (DMSMStripHoldsBack([@"force quit " stringByAppendingString:bundleID], ^{ DMForceQuitBundle(bundleID); })) return;
+    DMWindowPinOnBundleClosed(bundleID);
     if (!gAppQuitAt) gAppQuitAt = [NSMutableDictionary dictionary];
     gAppQuitAt[bundleID] = @(CACurrentMediaTime());
+    DMCrashRecordUserQuitImpl(bundleID, 0);
     DMPrewarmQuitAdd(bundleID);   // (our red light / Force Quit, going ahead now -- not one Guided Access refused, logic test W3: not prewarmed again
                                   //  until the user opens it)
     DMMSWForgetApp(bundleID);   // (quit on purpose: its window does not come back on its desktop, as one iPadOS closed would)
@@ -1630,9 +1648,8 @@ static void DMForceQuitBundle(NSString *bundleID) {
     // (The card goes too -- deleted again 0.6 s later, to catch SpringBoard re-adding it.)
     void (^remove)(void) = ^{
         id sw = DMSwitcherController();
-        // (a stage that still holds other windows is never deleted: only layouts where the app is alone -- SpringBoard quits every app of a deleted
-        //  layout. With any engine or none (1.8.8.2): with Enable Windowing off iPadOS's own Stage Manager stages had no such check, and Force Quit
-        //  of Clock quit Settings, its stage's other window, which crashed in its own teardown (iPadOS 18.5); a Split View pair the same)
+        if (DMQuitPurgeSwitcherItems(sw, bundleID)) return;
+        // (fallback when -deleteAppLayoutForDisplayItem: is absent, e.g. stand-in test switchers: never delete a shared stage whole)
         for (id al in DMCall(DMCall(objc_getClass("SBMainSwitcherControllerCoordinator"), @"sharedInstance"), @"recentAppLayouts")) {
             id m = sm ? DMCall(al, @"itemsToLayoutAttributesMap") : DMCall(al, @"allItems");   // (the stage's windows: the map 16-18, the items 15-18)
             if (![m isKindOfClass:[NSDictionary class]] && ![m isKindOfClass:[NSArray class]]) continue;
@@ -1649,7 +1666,12 @@ static void DMForceQuitBundle(NSString *bundleID) {
     BKSTerminateApplicationForReasonAndReportWithDescription(bundleID, 1, false, @"killed from app switcher");   // (the same request: 0xDEADFA11, graceful)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (!DMSMAfterTVEmptyHolds(bundleID, remove)) remove(); });
     };
-    if (windowed) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((sm ? 0.45 + smWait : MAX(0.15, closeAnim)) * NSEC_PER_SEC)), dispatch_get_main_queue(), kill); else kill();
+    if (windowed) {
+        (void)DMQuitPurgePrepare(bundleID, YES, nil);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((sm ? 0.45 + smWait : MAX(0.15, closeAnim)) * NSEC_PER_SEC)), dispatch_get_main_queue(), kill);
+    } else if (!DMQuitPurgePrepare(bundleID, NO, kill)) {
+        kill();
+    }
 }
 static void DMForceQuit(SBApplication *app) { DMForceQuitBundle([app bundleIdentifier]); }
 
@@ -2756,7 +2778,7 @@ static CGFloat DMDesiredWindowLevel(void) {
     if (typing != wasTyping) { wasTyping = typing; DMLog([NSString stringWithFormat:@"[focus] the full-screen app %@ its on-screen keyboard: the windows in front of it %@", typing ? @"brought up" : @"put away", typing ? @"step behind it" : @"come forward again"]); }
     if (typing) return kMilkyWayBackLevel;
     BOOL raised = gFullScreenRaised && !gWindowsPinnedForward;   // (DMBringFullScreenAppForward: until windows are brought over it again or the front app changes)
-    if ((!gWindowsBehindApps && !raised) || gWindowsPinnedForward || !DMFullScreenAppInFront()) {
+    if ((!gWindowsBehindApps && !raised) || gWindowsPinnedForward || !DMFullScreenAppInFront() || DMWindowPinHasVisibleStageOnEngine()) {
         if (gDockMenuOpen) return kBelowDockLevel;
         // A status bar menu opens in the window that hosts the status bar (level 999 on the Home Screen, an app-level window inside
         // an app). While it is open the windows drop to just under that window so the menu is not hidden behind them.
@@ -4163,12 +4185,7 @@ static void DMZetsuApplyLevels(void) {
     NSArray<UIWindow *> *ordered = DMZetsuOrdered();
     if (!ordered.count) return;
     CGFloat top = MIN(DMDesiredWindowLevel(), kZetsuFrontLevel);
-    for (NSUInteger i = 0; i < ordered.count; i++) {
-        UIWindow *w = ordered[i];
-        CGFloat want = top - 0.01 * (CGFloat)(ordered.count - 1 - i);
-        if (fabs(w.windowLevel - want) > 0.0001) w.windowLevel = want;
-        objc_setAssociatedObject(w, kZetsuLevelKey, @(want), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
+    DMWindowPinApplyZetsuLevels(ordered, top);
 }
 static void DMZetsuFixScale(UIWindow *w);
 // Zetsu's own title-bar pill (its minimize) is undone only by a tap on the pill: -ZetsuTapView: is what Zetsu's own tap recognizer on the title
@@ -4415,6 +4432,8 @@ static UIColor *DMResizeGripColorFor(NSString *bundleID, BOOL dark);
 @property (nonatomic) BOOL left;
 @property (nonatomic) CGRect startFrame;
 @property (nonatomic) CGPoint startPoint;
+@property (nonatomic) CGPoint beforeDelta;
+@property (nonatomic) CGFloat caught;
 @property (nonatomic) BOOL atMinimum;   // (this drag has reached the smallest a window may be: logged once)
 @end
 static void DMZetsuFitStack(UIWindow *w);
@@ -4428,6 +4447,13 @@ static void DMSaveWindowState(void);
 // with the window's frame at that moment (Zetsu's own title drag already moves the window a little before ours is recognized: measured from
 // the touch-down with the later frame, a (+40, +60) title drag moved it by (+47.5, +71.5)). A point that is old or far away (another touch)
 // is not used: the drag is then measured from the recognition point and frame, as before.
+@interface DMWeakTouchBox : NSObject
+@property (nonatomic, weak) UITouch *touch;
++ (instancetype)boxWithTouch:(UITouch *)t;
+@end
+@implementation DMWeakTouchBox
++ (instancetype)boxWithTouch:(UITouch *)t { DMWeakTouchBox *b = [DMWeakTouchBox new]; b.touch = t; return b; }
+@end
 static const void *kZetsuTouchDownKey = &kZetsuTouchDownKey;
 static const void *kZetsuTouchNowKey = &kZetsuTouchNowKey;
 static void DMZetsuNoteTouchDown(UIWindow *w, NSSet<UITouch *> *touches) {
@@ -4435,7 +4461,7 @@ static void DMZetsuNoteTouchDown(UIWindow *w, NSSet<UITouch *> *touches) {
     UITouch *t = touches.anyObject;
     if (!w || !t || touches.count != 1) { if (w) objc_setAssociatedObject(w, kZetsuTouchDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
     CGPoint p = [w convertPoint:[t locationInView:w] toCoordinateSpace:w.screen.coordinateSpace];
-    objc_setAssociatedObject(w, kZetsuTouchDownKey, @[[NSValue valueWithCGPoint:p], @(CACurrentMediaTime()), [NSValue valueWithCGRect:w.frame]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(w, kZetsuTouchDownKey, @[[NSValue valueWithCGPoint:p], @(CACurrentMediaTime()), [NSValue valueWithCGRect:w.frame], [DMWeakTouchBox boxWithTouch:t], @(t.timestamp)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 // Where the finger is now, in screen space. A pan only reports a move when the finger's point IN THE WINDOW changed; while the window follows the
 // finger 1:1, two equal steps in a row look like no move at all, so the pan skipped the last step(s) and the window stopped one step short (iPad 2,
@@ -4466,9 +4492,13 @@ static CGPoint DMPanDownPointOnScreen(UIPanGestureRecognizer *g, UIWindow *w, CG
     CGPoint now = [w convertPoint:[g locationInView:w] toCoordinateSpace:w.screen.coordinateSpace];
     NSArray *d = objc_getAssociatedObject(w, kZetsuTouchDownKey);
     objc_setAssociatedObject(w, kZetsuTouchDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (d.count != 3 || CACurrentMediaTime() - [d[1] doubleValue] > 1.5) return now;
+    if (d.count < 3 || CACurrentMediaTime() - [d[1] doubleValue] > MSBD_SMOOTH_MAX_AGE) return now;
     CGPoint down = [d[0] CGPointValue]; CGRect f = [d[2] CGRectValue];
-    if (hypot(now.x - down.x, now.y - down.y) >= 60.0 || f.size.width < 50.0 || f.size.height < 50.0) return now;
+    UITouch *dt = (d.count >= 5 && [d[3] isKindOfClass:[DMWeakTouchBox class]]) ? ((DMWeakTouchBox *)d[3]).touch : nil;
+    double downTs = d.count >= 5 ? [d[4] doubleValue] : 0.0;
+    BOOL same = dt && g.numberOfTouches == 1 && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+    double lim = MSBDSmoothMaxBefore(same, same ? (dt.timestamp - downTs) : 0.0);
+    if (!(hypot(now.x - down.x, now.y - down.y) < lim) || f.size.width < 50.0 || f.size.height < 50.0) return now;
     if (frame) *frame = f;
     return down;
 }
@@ -4480,13 +4510,18 @@ static CGPoint DMPanDownPointOnScreen(UIPanGestureRecognizer *g, UIWindow *w, CG
     CGPoint p = DMZetsuPanPointOnScreen(g, w);
     DMRZGripDrag(p, w.screen, g.state);   // (1.8.9 F51b: macOS's resize pointers follow the drag's own point -- no hovers come while it runs)
     if (g.state == UIGestureRecognizerStateBegan) {
-        CGRect f0 = w.frame; CGPoint p0 = DMPanDownPointOnScreen(g, w, &f0);
-        self.startFrame = f0; self.startPoint = p0; self.atMinimum = NO;
+        CGRect cur = w.frame, f0 = cur; CGPoint p0 = DMPanDownPointOnScreen(g, w, &f0);
+        self.startFrame = cur; self.startPoint = p;
+        self.beforeDelta = CGPointMake((p.x - p0.x) + (self.left ? (cur.origin.x - f0.origin.x) : (f0.size.width - cur.size.width)), (p.y - p0.y) + (f0.size.height - cur.size.height));
+        self.caught = 0.0; self.atMinimum = NO;
         objc_setAssociatedObject(w, kStageGestureKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         DMZetsuRaise(w);   // (iPad 2, 2026-09-24: a window resized by its grip stayed behind its neighbours; like macOS, it comes to the front)
         return;
     }
-    CGRect s0 = self.startFrame; CGFloat dx = p.x - self.startPoint.x, dy = p.y - self.startPoint.y;
+    BOOL end = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
+    CGRect s0 = self.startFrame; CGPoint since = CGPointMake(p.x - self.startPoint.x, p.y - self.startPoint.y), b = self.beforeDelta;
+    self.caught = MSBDSmoothAdvance(self.caught, since.x, since.y, b.x, b.y, end);
+    CGFloat dx = since.x + b.x * self.caught, dy = since.y + b.y * self.caught;
     CGSize sc = w.screen.bounds.size;
     // (never smaller than a window may be -- WindowMinSize.h, as Stage Manager's: 320 x 324 since 1.7.0, 320 x 260 before -- nor past the screen's
     //  edges; the top edge and the side not dragged stay)
@@ -4528,17 +4563,22 @@ static const void *kZetsuBarPanKey = &kZetsuBarPanKey, *kZetsuBarStartKey = &kZe
     if (!w) return;
     CGPoint p = DMZetsuPanPointOnScreen(g, w);
     if (g.state == UIGestureRecognizerStateBegan) {
-        CGRect f0 = w.frame; CGPoint p0 = DMPanDownPointOnScreen(g, w, &f0);
-        objc_setAssociatedObject(w, kZetsuBarStartKey, @[[NSValue valueWithCGRect:f0], [NSValue valueWithCGPoint:p0]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CGRect cur = w.frame, f0 = cur; CGPoint p0 = DMPanDownPointOnScreen(g, w, &f0);
+        CGPoint b = CGPointMake((f0.origin.x + p.x - p0.x) - cur.origin.x, (f0.origin.y + p.y - p0.y) - cur.origin.y);
+        objc_setAssociatedObject(w, kZetsuBarStartKey, @[[NSValue valueWithCGRect:cur], [NSValue valueWithCGPoint:p], [NSValue valueWithCGPoint:b], @0.0], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(w, kStageGestureKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         DMZetsuRaise(w);
         DMRStripWindowDrag(w, g, g.state);   // (the Recent Windows Strip, 1.8.8.4: a drag begins)
         return;
     }
     NSArray *start = objc_getAssociatedObject(w, kZetsuBarStartKey);
-    if (start.count != 2) return;
-    CGRect f0 = [start[0] CGRectValue]; CGPoint p0 = [start[1] CGPointValue];
-    CGRect f = CGRectOffset(f0, p.x - p0.x, p.y - p0.y);
+    if (start.count != 4) return;
+    BOOL end = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
+    CGRect f0 = [start[0] CGRectValue]; CGPoint p0 = [start[1] CGPointValue], b = [start[2] CGPointValue];
+    CGPoint since = CGPointMake(p.x - p0.x, p.y - p0.y);
+    double caught = MSBDSmoothAdvance([start[3] doubleValue], since.x, since.y, b.x, b.y, end);
+    if (!end) objc_setAssociatedObject(w, kZetsuBarStartKey, @[start[0], start[1], start[2], @(caught)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    CGRect f = CGRectOffset(f0, since.x + b.x * caught, since.y + b.y * caught);
     f.origin.y = MAX(DMTopLimit(), f.origin.y);   // the title bar never goes above the screen's top edge, nor under the status bar while it shows (24 pt; 0 while it hides itself)
     [UIView performWithoutAnimation:^{ w.frame = f; }];
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once, at its edge it opens a slot; let go there, the window goes in -- its
@@ -4592,6 +4632,7 @@ static const void *kZetsuBarPanKey = &kZetsuBarPanKey, *kZetsuBarStartKey = &kZe
 @end
 static const void *kZetsuTopClampKey = &kZetsuTopClampKey;
 static const void *kZetsuGripLKey = &kZetsuGripLKey, *kZetsuGripRKey = &kZetsuGripRKey;
+static void DMPinSyncBarButton(UIView *bar, NSString *pinKey, BOOL lightsOnRight, BOOL activeLook);
 static void DMZetsuMacShape(UIWindow *w, UIView *menu, UIView *toolbar) {
     if (DMTestFlag("/tmp/msb-zetsu-nomacshape")) return;
     for (UIView *v in menu.subviews) {   // the app's name and icon: not on a Mac title bar; nor Zetsu's frosted layer (it lightened our bar colour: 110 vs 3.0's 48)
@@ -4646,6 +4687,7 @@ static void DMZetsuMacShape(UIWindow *w, UIView *menu, UIView *toolbar) {
         UIView *g = box.subviews.firstObject; UIColor *gc = DMResizeGripColorFor(DMZetsuWindowBundle(w), dark);
         if (![g.backgroundColor isEqual:gc]) g.backgroundColor = gc;
     }
+    DMPinSyncBarButton(menu, DMPinStageKeyForBundle(DMZetsuWindowBundle(w)), NO, w == DMZetsuOrdered().lastObject);
 }
 static void DMZetsuInstallLights(UIWindow *w) {
     id ctl = DMZetsuController(w);
@@ -5090,6 +5132,7 @@ static SBApplication *DMActiveApp(void) {
     }
     if (DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu) {
         UIView *stage = DMWindowsOwnStatusBar() ? DMKeepCoveredActive(DMTopStage()) : nil;   // (the top window; with Keep Covered Windows in Front, the one that came forward under the windows it kept above it)
+        stage = DMWindowPinActiveStage(stage);
         SBApplication *staged = stage ? DMAppForBundle(DMStageBundle(stage)) : nil;
         if (staged) return staged;
         SBApplication *front = DMFrontApp();
@@ -5104,6 +5147,7 @@ static SBApplication *DMActiveApp(void) {
         return nil;
     }
     UIView *top = DMWindowsOwnStatusBar() ? DMKeepCoveredActive(DMTopWindow()) : nil;   // (as above, MilkyWay4)
+    top = DMWindowPinActiveStage(top);
     if (top) {
         SBApplication *windowed = DMAppForBundle([(AXWindowView *)top bundleIdentifier]);
         if (windowed) return windowed;
@@ -9190,25 +9234,35 @@ static char kMWDownKey, kMWWatchedKey, kMWOffsetKey;
 + (instancetype)shared { static DMMWResizeCatchUp *c; static dispatch_once_t once; dispatch_once(&once, ^{ c = [DMMWResizeCatchUp new]; }); return c; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
     UIView *win = g.view.superview;
-    if (win.superview) objc_setAssociatedObject(g.view, &kMWDownKey, [NSValue valueWithCGPoint:[touch locationInView:win.superview]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (win.superview) objc_setAssociatedObject(g.view, &kMWDownKey, @[[NSValue valueWithCGPoint:[touch locationInView:win.superview]], [DMWeakTouchBox boxWithTouch:touch], @(touch.timestamp), @(CACurrentMediaTime())], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (DMTestFlag("/tmp/msb-a5-dragtrace")) DMLog([NSString stringWithFormat:@"[mwresize] touch down on %@ at %@", NSStringFromClass([g.view class]), NSStringFromCGPoint([touch locationInView:g.view])]);
     return NO;
 }
 - (void)resized:(UIPanGestureRecognizer *)g {
     UIView *handle = g.view, *win = handle.superview;
     if (!win.superview) return;
+    CGPoint now = [g locationInView:win.superview];
     if (g.state == UIGestureRecognizerStateBegan) {
-        NSValue *down = objc_getAssociatedObject(handle, &kMWDownKey);
-        CGPoint now = [g locationInView:win.superview];
-        CGPoint d = down ? CGPointMake(now.x - down.CGPointValue.x, now.y - down.CGPointValue.y) : CGPointZero;
-        objc_setAssociatedObject(g, &kMWOffsetKey, (hypot(d.x, d.y) >= 0.5 && hypot(d.x, d.y) <= 40) ? [NSValue valueWithCGPoint:d] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSArray *down = objc_getAssociatedObject(handle, &kMWDownKey);
+        objc_setAssociatedObject(handle, &kMWDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        BOOL fresh = down.count >= 4 && (CACurrentMediaTime() - [down[3] doubleValue]) <= MSBD_SMOOTH_MAX_AGE;
+        UITouch *dt = (fresh && [down[1] isKindOfClass:[DMWeakTouchBox class]]) ? ((DMWeakTouchBox *)down[1]).touch : nil;
+        double downTs = fresh ? [down[2] doubleValue] : 0.0;
+        BOOL same = dt && g.numberOfTouches == 1 && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+        double lim = fresh ? MSBDSmoothMaxBefore(same, same ? (dt.timestamp - downTs) : 0.0) : 0.0;
+        CGPoint d = fresh ? CGPointMake(now.x - [down[0] CGPointValue].x, now.y - [down[0] CGPointValue].y) : CGPointZero;
+        objc_setAssociatedObject(g, &kMWOffsetKey, (hypot(d.x, d.y) >= 0.5 && hypot(d.x, d.y) < lim) ? @[[NSValue valueWithCGPoint:d], [NSValue valueWithCGPoint:now], @0.0] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSValue *dv = objc_getAssociatedObject(g, &kMWOffsetKey);
-    if (DMTestFlag("/tmp/msb-a5-dragtrace")) DMLog([NSString stringWithFormat:@"[mwresize] state %ld location %@ window %@ catch-up %@", (long)g.state, NSStringFromCGPoint([g locationInView:win.superview]), NSStringFromCGRect(win.frame), dv ? NSStringFromCGPoint(dv.CGPointValue) : @"-"]);
+    NSArray *dv = objc_getAssociatedObject(g, &kMWOffsetKey);
+    if (DMTestFlag("/tmp/msb-a5-dragtrace")) DMLog([NSString stringWithFormat:@"[mwresize] state %ld location %@ window %@ catch-up %@", (long)g.state, NSStringFromCGPoint(now), NSStringFromCGRect(win.frame), dv.count >= 1 ? NSStringFromCGPoint([dv[0] CGPointValue]) : @"-"]);
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) DMMWRememberSoon(win);   // (resized by hand: kept as its place)
     if (g.state == UIGestureRecognizerStateBegan) return;
-    if (dv && (g.state == UIGestureRecognizerStateChanged || g.state == UIGestureRecognizerStateEnded)) {   // (MilkyWay sizes from where its recogniser started)
-        CGRect f = win.frame; f.size.width += dv.CGPointValue.x; f.size.height += dv.CGPointValue.y;
+    if (dv.count == 3 && (g.state == UIGestureRecognizerStateChanged || g.state == UIGestureRecognizerStateEnded)) {   // (MilkyWay sizes from where its recogniser started)
+        CGPoint d = [dv[0] CGPointValue], began = [dv[1] CGPointValue];
+        BOOL end = g.state != UIGestureRecognizerStateChanged;
+        double caught = MSBDSmoothAdvance([dv[2] doubleValue], now.x - began.x, now.y - began.y, d.x, d.y, end);
+        if (!end) objc_setAssociatedObject(g, &kMWOffsetKey, @[dv[0], dv[1], @(caught)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        CGRect f = win.frame; f.size.width += d.x * caught; f.size.height += d.y * caught;
         win.frame = f;
         DMMWKeepMinSize(win);   // (never smaller than a window may be, the catch-up included; before 1.7.0: not applied below 200 x 150)
         DMMWKeepStepRecord(win);   // (and MilkyWay's record of the step not smaller than the window: above)
@@ -9227,17 +9281,27 @@ static char kMWDownKey, kMWWatchedKey, kMWOffsetKey;
 - (void)dragged:(UIPanGestureRecognizer *)g {
     UIView *bar = g.view, *win = bar; while (win && ![NSStringFromClass([win class]) isEqualToString:@"AXWindowView"]) win = win.superview;
     if (!win.superview) return;
+    CGPoint now = [g locationInView:win.superview];
     if (g.state == UIGestureRecognizerStateBegan) {
-        NSValue *down = objc_getAssociatedObject(bar, &kMWDownKey);
-        CGPoint now = [g locationInView:win.superview];
-        CGPoint d = down ? CGPointMake(now.x - down.CGPointValue.x, now.y - down.CGPointValue.y) : CGPointZero;
-        // (up to 60 pt, every engine's limit -- 1.8.8.3 review: 40, while UIKit begins a pan up to 52 pt after the touch-down for a quick finger)
-        objc_setAssociatedObject(g, &kMWOffsetKey, (hypot(d.x, d.y) >= 0.5 && hypot(d.x, d.y) < 60.0) ? [NSValue valueWithCGPoint:d] : [NSValue valueWithCGPoint:CGPointZero], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        NSArray *down = objc_getAssociatedObject(bar, &kMWDownKey);
+        objc_setAssociatedObject(bar, &kMWDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        BOOL fresh = down.count >= 4 && (CACurrentMediaTime() - [down[3] doubleValue]) <= MSBD_SMOOTH_MAX_AGE;
+        UITouch *dt = (fresh && [down[1] isKindOfClass:[DMWeakTouchBox class]]) ? ((DMWeakTouchBox *)down[1]).touch : nil;
+        double downTs = fresh ? [down[2] doubleValue] : 0.0;
+        BOOL same = dt && g.numberOfTouches == 1 && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+        double lim = fresh ? MSBDSmoothMaxBefore(same, same ? (dt.timestamp - downTs) : 0.0) : 0.0;
+        CGPoint d = fresh ? CGPointMake(now.x - [down[0] CGPointValue].x, now.y - [down[0] CGPointValue].y) : CGPointZero;
+        objc_setAssociatedObject(g, &kMWOffsetKey, (hypot(d.x, d.y) >= 0.5 && hypot(d.x, d.y) < lim) ? @[[NSValue valueWithCGPoint:d], [NSValue valueWithCGPoint:now], @0.0] : @[[NSValue valueWithCGPoint:CGPointZero], [NSValue valueWithCGPoint:now], @0.0], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSValue *dv = objc_getAssociatedObject(g, &kMWOffsetKey);
-    if (DMTestFlag("/tmp/msb-a5-dragtrace")) DMLog([NSString stringWithFormat:@"[mwdrag] state %ld location %@ window %@ catch-up %@", (long)g.state, NSStringFromCGPoint([g locationInView:win.superview]), NSStringFromCGRect(win.frame), dv ? NSStringFromCGPoint(dv.CGPointValue) : @"-"]);
+    NSArray *dv = objc_getAssociatedObject(g, &kMWOffsetKey);
+    if (DMTestFlag("/tmp/msb-a5-dragtrace")) DMLog([NSString stringWithFormat:@"[mwdrag] state %ld location %@ window %@ catch-up %@", (long)g.state, NSStringFromCGPoint(now), NSStringFromCGRect(win.frame), dv.count >= 1 ? NSStringFromCGPoint([dv[0] CGPointValue]) : @"-"]);
     if (g.state == UIGestureRecognizerStateChanged || g.state == UIGestureRecognizerStateEnded) {
-        CGRect f = win.frame; CGPoint d = dv.CGPointValue;
+        CGRect f = win.frame; CGPoint d = dv.count >= 1 ? [dv[0] CGPointValue] : CGPointZero;
+        CGPoint began = dv.count >= 2 ? [dv[1] CGPointValue] : now;
+        BOOL end = g.state != UIGestureRecognizerStateChanged;
+        double caught = dv.count == 3 ? MSBDSmoothAdvance([dv[2] doubleValue], now.x - began.x, now.y - began.y, d.x, d.y, end) : 1.0;
+        if (!end && dv.count == 3) objc_setAssociatedObject(g, &kMWOffsetKey, @[dv[0], dv[1], @(caught)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        d = CGPointMake(d.x * caught, d.y * caught);
         f.origin.x += d.x; f.origin.y += d.y;
         if (f.origin.y < DMTopLimit()) f.origin.y = DMTopLimit();
         if (!CGRectEqualToRect(f, win.frame)) win.frame = f;
@@ -9286,6 +9350,7 @@ static void DMRestyleWindowButtons(AXWindowView *w) {
         if ([bar isKindOfClass:[UIView class]]) bar.backgroundColor = dark ? [UIColor colorWithWhite:0.19 alpha:1.0] : [UIColor colorWithWhite:0.91 alpha:1.0];
         if ([bar isKindOfClass:[UIView class]]) [DMMWResizeCatchUp watchTitleBar:bar];
         DMTitleTapAttach(bar, kDMTitleMilkyWay);   // (its double tap ours, MilkyWay4's own switched off: TitleBarTap.h)
+        if ([bar isKindOfClass:[UIView class]]) DMPinSyncBarButton(bar, DMPinStageKeyForBundle([w bundleIdentifier]), NO, [DMActiveBundleForLights() isEqualToString:[w bundleIdentifier]]);
         if ([label isKindOfClass:[UIView class]]) { label.hidden = YES; label.alpha = 0.0; }
     } @catch (id e) {}
     NSArray *names = @[@"closeButton", @"minButton", @"maxButton"];
@@ -10893,6 +10958,7 @@ static void DMStyleStage(UIView *stage) {
     DMTitleTapAttach(stage, kDMTitleAerial);   // (Aerial 3.0's title strip: its double tap, TitleBarTap.h)
     lights.frame = CGRectMake(4.0, 0, 3 * kLightCell, kStageBarHeight);
     [stage bringSubviewToFront:lights];
+    DMPinSyncBarButton(stage, DMPinStageKeyForBundle(DMStageBundle(stage)), NO, [DMActiveBundleForLights() isEqualToString:DMStageBundle(stage)]);
     if ([objc_getAssociatedObject(stage, kStageDropKey) boolValue]) {   // the lights arrive from the status bar
         objc_setAssociatedObject(stage, kStageDropKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         lights.alpha = 0.0;
@@ -16116,13 +16182,18 @@ static void DMAXMenuPanel(UIView *panel, NSString *title) {
     _label.userInteractionEnabled = NO;
     [self addSubview:_label];
 
-    self.enabled = enabled;
-    if (enabled) {
+    if (handler) {
         [self addTarget:self action:@selector(fire:forEvent:) forControlEvents:UIControlEventTouchUpInside];
         [self addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
     }
+    self.enabled = enabled;
     [self refresh];
     return self;
+}
+- (void)setEnabled:(BOOL)enabled {
+    [super setEnabled:enabled];
+    if (!enabled) self.hovering = NO;
+    [self refresh];
 }
 - (void)setChecked:(BOOL)checked {
     _checked = checked;
@@ -16150,12 +16221,14 @@ static void DMAXMenuPanel(UIView *panel, NSString *title) {
     [self refresh];
 }
 - (void)fire:(id)sender forEvent:(UIEvent *)event {
+    if (!self.enabled) return;
     UITouch *t = [event.allTouches anyObject];
     // touch type: 0 = finger, 3 = trackpad/mouse click, 2 = Pencil
     DMLog([NSString stringWithFormat:@"[row] tapped \"%@\" (touch type %ld)", self.label.text, (long)t.type]);
     if (self.handler) self.handler();
 }
 - (void)hover:(UIHoverGestureRecognizer *)g {
+    if (!self.enabled) { if (self.hovering) { self.hovering = NO; [self refresh]; } return; }
     self.hovering = (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged);
     [self refresh];
 }
@@ -16846,6 +16919,7 @@ static BOOL DMCC18PanelEscape(NSSet<UIPress *> *presses);   // (CC18Shape.h: the
 static BOOL DMDispPanelEscape(NSSet<UIPress *> *presses);   // (DisplaySettings.h: Esc on the TV's Display Settings panel, 1.8.7)
 static void DMDispPanelClose(NSString *why);   // (DisplaySettings.h: the TV's Display Settings panel closed, 1.8.7)
 static BOOL DMRStripKeys(NSSet<UIPress *> *presses);   // (RecentStrip.h: Up, Down, Return, Escape while Window > Show Recent Windows brought the strip out, 1.8.8.4)
+static BOOL DMSpringBoardTakesCmdQPresses(NSSet<UIPress *> *presses);
 static void DMOverlayPressesBegan(id self, SEL _cmd, NSSet<UIPress *> *presses, UIPressesEvent *event) {
     // (the Dock's Downloads panel holds the keys while it is open, dock/Downloads.m -holdKeys:: its Esc is here too, not only in the native
     //  windows' hook, which is there only while Finder is on)
@@ -16858,6 +16932,7 @@ static void DMOverlayPressesBegan(id self, SEL _cmd, NSSet<UIPress *> *presses, 
     if (!gOverlay && DMCCPanelEscape(presses)) return;
     if (!gOverlay && DMCC18PanelEscape(presses)) return;
     if (!gOverlay && DMRStripKeys(presses)) return;
+    if (DMSpringBoardTakesCmdQPresses(presses)) return;
     o_OverlayPressesBegan(self, _cmd, presses, event);
 }
 static void DMInstallOverlayEsc(void) {
@@ -17611,10 +17686,31 @@ static void DMNoteAppQuitting(NSString *bid) {   // (the kill for the user's qui
     if ([NSThread isMainThread]) note();
     else dispatch_async(dispatch_get_main_queue(), note);   // (in order with the exit's own note, which comes after the kill)
 }
+static void DMMemMonNoteAppExit(SBApplication *app, NSString *bid, unsigned domain, unsigned long long code, BOOL wasVoluntaryQuit);
+static void DMCrashNoteAppExit(SBApplication *app, NSString *bid, id context, unsigned domain, unsigned long long code, BOOL wasVoluntaryQuit);
+static void DMSharedAppDidExit(SBApplication *app, id context) {
+    NSString *bid = [app bundleIdentifier];
+    if (!bid.length) return;
+    SEL under = NSSelectorFromString(@"underlyingContext"), stSel = NSSelectorFromString(@"status");
+    SEL domSel = NSSelectorFromString(@"domain"), codeSel = NSSelectorFromString(@"code");
+    id rbs = [context respondsToSelector:under] ? ((id (*)(id, SEL))objc_msgSend)(context, under) : nil;
+    id st = [rbs respondsToSelector:stSel] ? ((id (*)(id, SEL))objc_msgSend)(rbs, stSel) : nil;
+    unsigned domain = [st respondsToSelector:domSel] ? ((unsigned (*)(id, SEL))objc_msgSend)(st, domSel) : 0;
+    unsigned long long code = [st respondsToSelector:codeSel] ? ((unsigned long long (*)(id, SEL))objc_msgSend)(st, codeSel) : 0ULL;
+    NSString *b = [bid copy];
+    dispatch_block_t run = ^{
+        BOOL wasQuitting = [gAppsEndedByQuit containsObject:b];
+        DMMemMonNoteAppExit(app, b, domain, code, wasQuitting);
+        DMCrashNoteAppExit(app, b, context, domain, code, wasQuitting);
+    };
+    if ([NSThread isMainThread]) run();
+    else dispatch_async(dispatch_get_main_queue(), run);
+}
 %group SwitcherExitKind
 %hook SBApplication
 - (void)_didExitWithContext:(id)context {
     DMNoteAppExit([(SBApplication *)self bundleIdentifier], context);
+    DMSharedAppDidExit((SBApplication *)self, context);
     %orig;
 }
 %end
@@ -17698,10 +17794,139 @@ static void DMCleanStaleSwitcherCardsSoon(void) {
 }
 %end
 %end
+static NSMutableDictionary<NSString *, NSNumber *> *gQuitPurgeUntil;
+static void DMRStripForgetQuitApp(NSString *k);
+static void DMMSWPurgeOpenTiles(NSString *b);
+static int DMSMTakeOutOfHiddenStages(NSString *bundle);
+
+static BOOL DMQuitLayoutContainsBundle(id al, NSString *bundleID, int *itemCountOut) {
+    if (!al || !bundleID.length) return NO;
+    NSArray *all = [al respondsToSelector:NSSelectorFromString(@"allItems")] ? DMCall(al, @"allItems") : nil;
+    if ([all isKindOfClass:[NSArray class]]) {
+        if (itemCountOut) *itemCountOut = (int)all.count;
+        for (id it in all) if ([DMCall(it, @"bundleIdentifier") isEqual:bundleID]) return YES;
+        return NO;
+    }
+    NSDictionary *map = [al respondsToSelector:NSSelectorFromString(@"itemsToLayoutAttributesMap")] ? DMCall(al, @"itemsToLayoutAttributesMap") : nil;
+    if ([map isKindOfClass:[NSDictionary class]]) {
+        if (itemCountOut) *itemCountOut = (int)map.count;
+        for (id it in map) if ([DMCall(it, @"bundleIdentifier") isEqual:bundleID]) return YES;
+    }
+    return NO;
+}
+
+static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) {
+    if (!sw || !bundleID.length) return NO;
+    SEL recSel = NSSelectorFromString(@"recentAppLayouts"), delItemSel = NSSelectorFromString(@"deleteAppLayoutForDisplayItem:");
+    if (![sw respondsToSelector:recSel] || ![sw respondsToSelector:delItemSel]) return NO;
+    Method dm = class_getInstanceMethod(object_getClass(sw), delItemSel);
+    if (dm && strcmp(method_getTypeEncoding(dm), "B24@0:8@16") != 0 && strcmp(method_getTypeEncoding(dm), "c24@0:8@16") != 0) return NO;
+    NSArray *layouts = [DMCall(sw, @"recentAppLayouts") copy];
+    if (![layouts isKindOfClass:[NSArray class]]) return YES;
+    NSMutableArray *items = [NSMutableArray array];
+    int soloCount = 0, sharedCount = 0;
+    for (id al in layouts) {
+        NSArray *all = [al respondsToSelector:NSSelectorFromString(@"allItems")] ? DMCall(al, @"allItems") : nil;
+        if (![all isKindOfClass:[NSArray class]]) {
+            NSDictionary *map = [al respondsToSelector:NSSelectorFromString(@"itemsToLayoutAttributesMap")] ? DMCall(al, @"itemsToLayoutAttributesMap") : nil;
+            if ([map isKindOfClass:[NSDictionary class]]) all = map.allKeys;
+        }
+        if (![all isKindOfClass:[NSArray class]]) continue;
+        for (id it in all) {
+            if ([DMCall(it, @"bundleIdentifier") isEqual:bundleID] && ![items containsObject:it]) {
+                [items addObject:it];
+                if (all.count > 1) sharedCount++; else soloCount++;
+            }
+        }
+    }
+    MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, false, soloCount, sharedCount);
+    if (plan.usePerDisplayItemDelete) {
+        for (id it in items) {
+            @try { (void)((BOOL (*)(id, SEL, id))objc_msgSend)(sw, delItemSel, it); }
+            @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[quitpurge] deleteAppLayoutForDisplayItem for %@ failed: %@", bundleID, e.reason]); }
+        }
+    }
+    return YES;
+}
+
+static void DMQuitPurgeOurLists(NSString *bundleID) {
+    if (!bundleID.length) return;
+    if (!gAppsEndedByQuit) gAppsEndedByQuit = [NSMutableSet set];
+    [gAppsEndedByQuit addObject:bundleID];
+    [gAppsEndedInCrash removeObject:bundleID];
+    if (!gQuitPurgeUntil) gQuitPurgeUntil = [NSMutableDictionary dictionary];
+    gQuitPurgeUntil[bundleID] = @(CACurrentMediaTime() + 5.0);
+    DMRStripForgetQuitApp(bundleID);
+    DMMSWPurgeOpenTiles(bundleID);
+}
+
+static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void)) {
+    DMQuitPurgeOurLists(bundleID);
+    BOOL fgNonWin = !windowed && bundleID.length && [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID];
+    MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, fgNonWin, 1, 0);
+    if (!plan.goHomeFirst || !afterHome) return NO;
+    DMLog([NSString stringWithFormat:@"[quitpurge] %@ is foreground non-windowed: going Home before switcher removal", bundleID]);
+    DMMinimize();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), afterHome);
+    return YES;
+}
+
+static void DMQuitPurgeFromCmdTab(NSString *bundleID) {
+    NSString *b = DMSMKeyBundle(bundleID);
+    if (!b.length) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        DMForceQuitBundle(b);
+    });
+}
+
+static void (*o_DMSwitcherTransitionDidEndPurge)(id, SEL, id, id);
+static void DMSwitcherTransitionDidEndPurge(id self, SEL _cmd, id coordinator, id ctx) {
+    o_DMSwitcherTransitionDidEndPurge(self, _cmd, coordinator, ctx);
+    if (!gQuitPurgeUntil.count) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    id toState = [ctx respondsToSelector:NSSelectorFromString(@"toLayoutState")] ? DMCall(ctx, @"toLayoutState") : nil;
+    id toLayout = [toState respondsToSelector:NSSelectorFromString(@"appLayout")] ? DMCall(toState, @"appLayout") : nil;
+    id sw = DMSwitcherController() ?: self;
+    NSArray *recents = [sw respondsToSelector:NSSelectorFromString(@"recentAppLayouts")] ? DMCall(sw, @"recentAppLayouts") : nil;
+    for (NSString *b in [gQuitPurgeUntil.allKeys copy]) {
+        double until = [gQuitPurgeUntil[b] doubleValue];
+        if (now >= until) { [gQuitPurgeUntil removeObjectForKey:b]; continue; }
+        BOOL inTo = DMQuitLayoutContainsBundle(toLayout, b, NULL);
+        BOOL inRecents = NO;
+        for (id al in ([recents isKindOfClass:[NSArray class]] ? recents : @[])) {
+            if (DMQuitLayoutContainsBundle(al, b, NULL)) { inRecents = YES; break; }
+        }
+        if (MSBDQuitShouldPurgeAfterTransition(now, until, inTo, inRecents)) {
+            NSString *bid = [b copy];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                id swNow = DMSwitcherController();
+                if (!DMSMAfterTVEmptyHolds(bid, ^{ DMQuitPurgeSwitcherItems(DMSwitcherController(), bid); })) {
+                    DMQuitPurgeSwitcherItems(swNow, bid);
+                }
+            });
+        }
+    }
+}
+
+static BOOL DMMSWHasMethod(Class c, NSString *sel, NSString *types);
+static void DMQuitInstallTransitionHook(void) {
+    static BOOL hooked = NO;
+    if (hooked) return;
+    hooked = YES;
+    Class c = objc_getClass("SBMainSwitcherControllerCoordinator") ?: objc_getClass("SBMainSwitcherViewController");
+    SEL s = sel_registerName("layoutStateTransitionCoordinator:transitionDidEndWithTransitionContext:");
+    if (!DMMSWHasMethod(c, @"layoutStateTransitionCoordinator:transitionDidEndWithTransitionContext:", @"v@:@@")) return;
+    MSHookMessageEx(c, s, (IMP)DMSwitcherTransitionDidEndPurge, (IMP *)&o_DMSwitcherTransitionDidEndPurge);
+}
+
+static void DMQuitInstallCmdQShortcut(void);
+
 static void DMSwitcherHooksInit(void) {
     %init(SwitcherExitKind);   // (how each app last ended, for the clean-up: every engine and none, DMNoteAppExit)
     if (!objc_getClass("SBMainSwitcherViewController") && objc_getClass("SBMainSwitcherControllerCoordinator")) %init(SwitcherCoordinator16);
     if ([objc_getClass("SBMainSwitcherControllerCoordinator") instancesRespondToSelector:NSSelectorFromString(@"switcherControllerViewWillAppear:animated:")]) %init(SwitcherCoordinator18);
+    DMQuitInstallTransitionHook();
+    dispatch_async(dispatch_get_main_queue(), ^{ DMQuitInstallCmdQShortcut(); });
 }
 
 
@@ -18178,6 +18403,7 @@ static UILabel *DMAboutLabelAt(NSString *text, UIFont *font, UIColor *color, NST
 - (void)hover:(UIHoverGestureRecognizer *)g { self.glyph.hidden = !(g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged); }
 @end
 static const void *kAboutHoverKey = &kAboutHoverKey;
+static void DMAboutAttachSmoothDrag(UIView *win, UIView *handle, UIView *boundsHost);
 static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, NSString *subtitle, NSArray<NSArray *> *groups, NSAttributedString *note, dispatch_block_t moreInfo) {
     const MSBDAboutMetrics *M = &kMSBDAboutMac;
     const CGFloat W = M->width;
@@ -18316,11 +18542,17 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
     objc_setAssociatedObject(close, kAboutHoverKey, hover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [close addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:hover action:@selector(hover:)]];
     [card addSubview:close];
+    UIView *dragTop = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, 44.0)];
+    dragTop.backgroundColor = [UIColor clearColor];
+    [card insertSubview:dragTop belowSubview:close];
+    DMAboutAttachSmoothDrag(win, dragTop, o);
 
     [o addSubview:win];
     win.alpha = 0.0;
     [UIView animateWithDuration:0.12 animations:^{ win.alpha = 1.0; }];
 }
+
+#include "AboutClassic.h"   // (Classic OS X Yosemite - macOS Monterey 5-tab About This iPad: 1.8.9.2)
 
 static void DMShowAbout(UIView *host) {
     NSArray *hw = DMAboutHardwareRows(), *jb = DMAboutJailbreakRows();
@@ -18334,7 +18566,11 @@ static void DMShowAbout(UIView *host) {
            homeButton ? @"a Home button" : @"a Face ID", homeButton, DMMG(@"HomeButtonType") ?: @"-", front ?: @"-", edge ?: @"-"]);
     NSString *title = nil, *subtitle = nil;
     DMAboutNames(&title, &subtitle);
-    DMShowAboutWindow(host, DMAboutIPadPicture(homeButton, frontLight, edgeLight), title, subtitle, @[hw, jb], DMAboutVirtualizationNote(), ^{ DMAbout(); });
+    if (gAboutStyleClassic && !DMCtorSkip("aboutClassic")) {
+        DMShowClassicAboutWindow(host, DMAboutIPadPicture(homeButton, frontLight, edgeLight), title, subtitle, @[hw, jb], DMAboutVirtualizationNote(), ^{ DMAbout(); });
+    } else {
+        DMShowAboutWindow(host, DMAboutIPadPicture(homeButton, frontLight, edgeLight), title, subtitle, @[hw, jb], DMAboutVirtualizationNote(), ^{ DMAbout(); });
+    }
 }
 
 // ---- About <App> ----
@@ -19595,9 +19831,16 @@ static void DMNativeStepBackForOpen(NSString *what) {
 }
 #include "WiFiMenu.h"       // (the Wi-Fi menu: Settings > Status Bar > Wi-Fi Menu, 2 Oct 2026)
 #include "BatteryMenu.h"    // (the battery menu and the Control Center icon: Settings > Status Bar > Battery Menu, 1.7.9)
+static NSInteger gDMOurPasteChangeCount = -1;
+static void DMNoteOwnPasteboardCopy(void) {
+    @try { gDMOurPasteChangeCount = [UIPasteboard generalPasteboard].changeCount; } @catch (id e) {}
+}
+#include "../common/EditMenuRule.h"
 #include "TextWindow.h"     // (plain text files: a TextEdit-style window)
 #include "ProcList.h"       // (the process snapshot for Activity Monitor: the same stats reads as the RAM & CPU tile)
 #include "ActivityMonitor.h"   // (the Activity Monitor window: CPU and Memory tabs, 1.7.0)
+#include "MemoryMenu.h"     // (Memory Monitor engine, optional menu bar pill & alerts, Jetsam history: 1.8.9.2)
+#include "CrashReporter.h"  // (Mac-style Crash Reporter alert, symbolicated Problem Report window, Recent Crash Reports: 1.8.9.2)
 #include "Desktop.h"        // (Finder's desktop: the Desktop folder's icons on the Home Screen's first page)
 #include "DesktopWallpaper.h"   // (Settings > Desktop > Desktop Picture: our picture behind page 1, 1.8.6)
 #include "MoreSpace.h"   // (1.8.7 commit 13: More Space -- a display's scales, Apple's own call; kept or reverted)
@@ -19723,7 +19966,10 @@ static void DMOpenFinderViewMenu(UIButton *btn) {
 }
 static NSString *DMNativeActiveAppName(void) { return DMNativeActiveApp().appName; }
 // (every tick: the native windows' level follows the engine's window layer, which moves; after a turn they are kept inside the new desktop)
+static BOOL DMSMFree(void);
+static void DMSMSyncKeyboardDockLevel(void);
 static void DMNativeTick(void) {
+    if ([gDockUnderReasons containsObject:@"smKeyboard"] && !DMSMFree()) DMSMSyncKeyboardDockLevel();
     DMDesktopTick();   // (the desktop: on page 1 while wanted, out of the way in jiggle mode)
     DMWPTick();        // (the desktop picture: behind page 1 while one is chosen -- DesktopWallpaper.h)
     DMWPBarBackdropTick();   // (what the menu bar is over: the bars laid out again when it changes -- DesktopWallpaper.h, 1.8.7.5)
@@ -19737,8 +19983,16 @@ static void DMNativeTick(void) {
             gNativeAway = away;
             if (away && gNativeActive) DMNativeSetActive(nil);
             gNativeRotator.userInteractionEnabled = !away;
+            if (gNativePinnedRotator) gNativePinnedRotator.userInteractionEnabled = !away;
+            if (!away) DMWindowPinSyncNative();
+            DMNativeSyncTextEffectsLevel();
             [UIView animateWithDuration:away ? 0.16 : 0.22 delay:0 options:UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState
-                             animations:^{ gNativeRotator.alpha = away ? 0.0 : 1.0; } completion:nil];
+                             animations:^{
+                                 gNativeRotator.alpha = away ? 0.0 : 1.0;
+                                 if (gNativePinnedRotator) gNativePinnedRotator.alpha = away ? 0.0 : 1.0;
+                             } completion:^(BOOL fin) {
+                                 if (gNativeAway) DMWindowPinSyncNative();
+                             }];
             DMLog([NSString stringWithFormat:@"[native] %@", away ? (MSBDGuidedAccessActive() ? @"Guided Access: native windows faded out" : @"App Library / App Switcher / a Home Screen menu or folder up: native windows faded out") : @"back: native windows shown"]);
         }
     }
@@ -19763,7 +20017,7 @@ static void DMNativeTick(void) {
     }
     static CGSize last;
     CGSize now = [UIScreen mainScreen].bounds.size;
-    if (!CGSizeEqualToSize(now, last)) { last = now; [gNativeLayer setNeedsLayout]; }   // (backup: the layer's own layout pass does the turn)
+    if (!CGSizeEqualToSize(now, last)) { last = now; [gNativeLayer setNeedsLayout]; if (gNativePinnedLayer && !gNativePinnedLayer.hidden) [gNativePinnedLayer setNeedsLayout]; }   // (backup: the layer's own layout pass does the turn)
     DMNativeApplyLevel();
 }
 // Guided Access (1.3.7, audit M-7). A session keeps the iPad in one app. SpringBoard's own ways out are Guided Access's to stop (GAXSpringboardServer: app and URL opens, Spotlight, the
@@ -19834,10 +20088,15 @@ static void DMWatchGuidedAccess(void) {
     BOOL active = MSBDGuidedAccessActive();
     if (active || gGAApplied) DMGuidedAccessChanged(active);
 }
+static DMRow *DMWindowPinMenuRow(NSString *barKey, BOOL otherBar);
 static void DMOpenFinderMenu(UIButton *btn) {
     NSMutableArray *finder = [NSMutableArray array];
     if (gFinderOn) [finder addObject:[[DMRow alloc] initWithTitle:@"New Finder Window" enabled:YES handler:DMCloseThen(^{ DMFinderOpen(nil, YES); })]];
     if (DMFinderFront()) [finder addObject:[[DMRow alloc] initWithTitle:@"Empty Trash…" enabled:YES handler:DMCloseThen(^{ DMFinderWindow *f = DMFinderFront(); [f go:kFinderTrash]; [f emptyTrash]; })]];
+    {
+        DMRow *pinRow = DMWindowPinMenuRow(nil, NO);
+        if (pinRow) [finder addObject:pinRow];
+    }
     NSMutableArray *apps = [NSMutableArray array];
     for (NSString *bid in @[@"com.tigisoftware.Filza", @"com.apple.DocumentsApp"]) {
         if (!DMAppInstalled(bid)) continue;   // only what is really on this iPad
@@ -19895,31 +20154,262 @@ static void DMOpenFinderEditMenu(UIButton *btn, DMFinderWindow *f) {
     DMPresentMenu(btn, kEditLabelKey, kEditPillKey, items);
     DMLog(@"[edit] Finder's Edit menu opened");
 }
+static UIResponder *DMFirstResponderInWindow(UIWindow *win) {
+    if (!win) return nil;
+    UIResponder *fr = nil;
+    @try { fr = [win valueForKey:@"firstResponder"]; } @catch (id e) { fr = nil; }
+    if ([fr isKindOfClass:[UIResponder class]]) return fr;
+    NSMutableArray<UIView *> *q = [NSMutableArray arrayWithObject:win];
+    int seen = 0;
+    while (q.count && seen < 1024) {
+        UIView *v = q.firstObject; [q removeObjectAtIndex:0]; seen++;
+        if (v.isFirstResponder) return v;
+        if (!v.hidden) [q addObjectsFromArray:v.subviews];
+    }
+    return nil;
+}
+
+static void DMOpenNativeEditMenu(UIButton *btn, DMNativeWindow *nw, BOOL hasClip) {
+    UIResponder *fr = DMFirstResponderInWindow(nw.window ?: gNativeLayer);
+    if ([fr isKindOfClass:[UIView class]] && ![(UIView *)fr isDescendantOfView:nw]) fr = nil;
+    MSBDEditProbes p = {0};
+    if (fr && [fr conformsToProtocol:@protocol(UITextInput)]) {
+        p.isTextInput = YES;
+        if ([fr isKindOfClass:[UITextField class]]) {
+            UITextField *tf = (UITextField *)fr;
+            p.isStandardText = YES; p.isEditable = tf.isEnabled && !tf.hidden; p.isSecure = tf.isSecureTextEntry; p.hasText = tf.text.length > 0;
+        } else if ([fr isKindOfClass:[UITextView class]]) {
+            UITextView *tv = (UITextView *)fr;
+            p.isStandardText = YES; p.isEditable = tv.isEditable && !tv.hidden; p.isSecure = tv.isSecureTextEntry; p.hasText = tv.text.length > 0;
+        }
+        @try {
+            UITextRange *sel = ((id<UITextInput>)fr).selectedTextRange;
+            p.hasSelection = sel && !sel.isEmpty;
+        } @catch (id e) {}
+    }
+    NSUndoManager *um = nil;
+    @try { um = fr.undoManager; } @catch (id e) { um = nil; }
+    if (um) { p.hasUndoManager = YES; @try { p.umCanUndo = um.canUndo; p.umCanRedo = um.canRedo; } @catch (id e) {} }
+    BOOL isAM = [nw isKindOfClass:[DMActivityMonitorWindow class]];
+    p.hasFind = isAM;
+    uint32_t mask = MSBDEditEffectiveMask(true, MSBDEditMaskFromProbes(p), hasClip, false, true);
+    __weak UIResponder *wfr = fr;
+    __weak DMNativeWindow *wnw = nw;
+    DMRow *(^mk)(NSString *, NSString *, uint32_t, dispatch_block_t) = ^DMRow *(NSString *t, NSString *h, uint32_t bit, dispatch_block_t act) {
+        DMRow *r = [[DMRow alloc] initWithTitle:t enabled:(mask & bit) != 0 handler:DMCloseThen(act)];
+        r.hint = h;
+        return r;
+    };
+    NSArray *items = @[
+        mk(@"Undo", @"⌘Z", kMSBDEditUndo, ^{ @try { [wfr.undoManager undo]; } @catch (id e) {} }),
+        mk(@"Redo", @"⇧⌘Z", kMSBDEditRedo, ^{ @try { [wfr.undoManager redo]; } @catch (id e) {} }),
+        [NSNull null],
+        mk(@"Cut", @"⌘X", kMSBDEditCut, ^{ @try { UIResponder *r = wfr; if ([r respondsToSelector:@selector(cut:)]) { [(id)r cut:nil]; DMNoteOwnPasteboardCopy(); } } @catch (id e) {} }),
+        mk(@"Copy", @"⌘C", kMSBDEditCopy, ^{ @try { UIResponder *r = wfr; if ([r respondsToSelector:@selector(copy:)]) { [(id)r copy:nil]; DMNoteOwnPasteboardCopy(); } } @catch (id e) {} }),
+        mk(@"Paste", @"⌘V", kMSBDEditPaste, ^{ @try { UIResponder *r = wfr; if ([r respondsToSelector:@selector(paste:)]) [(id)r paste:nil]; } @catch (id e) {} }),
+        mk(@"Select All", @"⌘A", kMSBDEditSelectAll, ^{ @try { UIResponder *r = wfr; if ([r respondsToSelector:@selector(selectAll:)]) [(id)r selectAll:nil]; } @catch (id e) {} }),
+        [NSNull null],
+        mk(@"Find…", @"⌘F", kMSBDEditFind, ^{ DMNativeWindow *w = wnw; if ([w isKindOfClass:[DMActivityMonitorWindow class]]) [(DMActivityMonitorWindow *)w dm_focusSearch]; }),
+        [NSNull null],
+        [[DMRow alloc] initWithTitle:DMClipboardSummary() enabled:NO handler:nil],
+        [[DMRow alloc] initWithTitle:@"Clear Clipboard" enabled:hasClip handler:DMCloseThen(^{
+            [UIPasteboard generalPasteboard].items = @[];
+            DMLog(@"[edit] clipboard cleared");
+        })],
+    ];
+    DMPresentMenu(btn, kEditLabelKey, kEditPillKey, items);
+    DMLog([NSString stringWithFormat:@"[edit] native Edit menu opened for %@ (mask 0x%02x)", nw.appName ?: nw.title, mask]);
+}
+
+// Off-main-thread paste staging for Edit > Paste without a hardware keyboard (or from SpringBoard's own windows): never reads pb.string on
+// SpringBoard's main thread (a hung item provider in another app blocked SpringBoard's main thread for 60 s), caps staging wait at 120 ms,
+// skips rich-text pasteboards from other apps so formatting stays intact, and writes 0600 with complete-unless-open protection.
+static dispatch_queue_t DMEditPasteQueue(void) {
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.besiktasliseba.edit.paste", DISPATCH_QUEUE_SERIAL); });
+    return q;
+}
+static void DMEditDispatchAppAction(NSString *bundle, NSString *barKey, NSString *action) {
+    if (!bundle.length) return;
+    void (^send)(void) = ^{ DMPostAppBridgeAction(bundle, action); };
+    if (barKey.length) DMBarFrontWhenActive(barKey, YES, send); else send();
+}
+static void DMEditDispatchAppPaste(NSString *bundle, NSString *barKey) {
+    if (!bundle.length) return;
+    BOOL hwkb = DMHardwareKeyboardAttached();
+    NSInteger cc = -2;
+    BOOL hasStrings = NO, hasRich = NO;
+    @try {
+        UIPasteboard *pb = [UIPasteboard generalPasteboard];
+        cc = pb.changeCount;
+        hasStrings = pb.hasStrings;
+        hasRich = [pb containsPasteboardTypes:@[@"public.rtf", @"com.apple.flat-rtfd", @"com.apple.notes.richtext", @"public.html"]];
+    } @catch (id e) {}
+    BOOL ours = (cc >= 0 && cc == gDMOurPasteChangeCount);
+    if (hwkb && !ours) {
+        if (barKey.length) DMBarFrontWhenActive(barKey, YES, ^{ DMSendShortcut(HID_KEY_V, NO); });
+        else DMSendShortcut(HID_KEY_V, NO);
+        return;
+    }
+    if (!MSBDEditShouldStagePaste(hwkb, ours, hasStrings, hasRich)) {
+        DMEditDispatchAppAction(bundle, barKey, @"paste");
+        return;
+    }
+    NSString *container = DMFDContainer(bundle).path;
+    if (!container.length) { DMEditDispatchAppAction(bundle, barKey, @"paste"); return; }
+    NSString *b = [bundle copy], *bk = [barKey copy], *dir = [container copy];
+    dispatch_async(DMEditPasteQueue(), ^{
+        __block NSString *text = nil;
+        dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            @try { text = [[UIPasteboard generalPasteboard].string copy]; } @catch (id e) { text = nil; }
+            dispatch_semaphore_signal(sem);
+        });
+        long timedOut = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 * NSEC_PER_MSEC)));
+        NSString *stagedPath = nil;
+        if (timedOut == 0 && text.length > 0 && [text lengthOfBytesUsingEncoding:NSUTF8StringEncoding] <= 256 * 1024) {
+            NSString *tmpDir = [dir stringByAppendingPathComponent:@"tmp"];
+            mkdir(tmpDir.fileSystemRepresentation, 0700);
+            NSString *p = [tmpDir stringByAppendingPathComponent:@"msb-paste.plist"];
+            NSDictionary *payload = @{@"s": text, @"t": @([[NSDate date] timeIntervalSince1970])};
+            NSData *plist = [NSPropertyListSerialization dataWithPropertyList:payload format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+            if ([plist writeToFile:p options:NSDataWritingAtomic | NSDataWritingFileProtectionCompleteUnlessOpen error:nil]) {
+                chmod(p.fileSystemRepresentation, 0600);
+                stagedPath = p;
+            }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            DMEditDispatchAppAction(b, bk, @"paste");
+        });
+        if (stagedPath.length) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), DMEditPasteQueue(), ^{
+                unlink(stagedPath.fileSystemRepresentation);
+            });
+        }
+    });
+}
+
+// On-demand Edit menu query state (main thread only): asks ONLY when DMOpenEditMenu runs, waits up to 3.2 ms via shared-memory notify_check for
+// Frame-1 accuracy, and live-updates the open menu's rows if a busy app answers after 3.2 ms.
+static uint32_t gDMEditAskSeq = 0;
+static NSString *gDMEditLiveBundle = nil;
+static uint32_t gDMEditLiveSeq = 0;
+static int gDMEditLivePid = 0;
+static BOOL gDMEditLiveHasClip = NO, gDMEditLiveStuck = NO;
+static __weak UIView *gDMEditLiveOverlay = nil;
+static NSPointerArray *gDMEditLiveRows = nil;
+
+static void DMEditApplyMaskToRows(NSArray<DMRow *> *rows, uint32_t eff) {
+    static const uint32_t kBits[7] = {
+        kMSBDEditUndo, kMSBDEditRedo, kMSBDEditCut, kMSBDEditCopy, kMSBDEditPaste, kMSBDEditSelectAll, kMSBDEditFind
+    };
+    for (NSUInteger i = 0; i < 7 && i < rows.count; i++) {
+        DMRow *r = rows[i];
+        if ([r isKindOfClass:[DMRow class]]) r.enabled = (eff & kBits[i]) != 0;
+    }
+}
+
+static BOOL DMEditQueryAppOnDemand(NSString *bundle, int pid, uint32_t *seqOut, uint32_t *maskOut) {
+    if (seqOut) *seqOut = 0;
+    if (maskOut) *maskOut = 0;
+    if (!bundle.length || pid <= 0) return NO;
+    static NSMutableDictionary<NSString *, NSNumber *> *askTokens, *stateTokens, *readyTokens;
+    if (!askTokens) {
+        askTokens = [NSMutableDictionary dictionary];
+        stateTokens = [NSMutableDictionary dictionary];
+        readyTokens = [NSMutableDictionary dictionary];
+    }
+    uint32_t h = DMAMHash(bundle);
+    int askTok = askTokens[bundle] ? askTokens[bundle].intValue : NOTIFY_TOKEN_INVALID;
+    if (askTok == NOTIFY_TOKEN_INVALID) {
+        char n[96]; snprintf(n, sizeof n, "com.besiktasliseba.appbridge.editask.%08x", h);
+        if (notify_register_check(n, &askTok) == NOTIFY_STATUS_OK) askTokens[bundle] = @(askTok); else askTok = NOTIFY_TOKEN_INVALID;
+    }
+    int stateTok = stateTokens[bundle] ? stateTokens[bundle].intValue : NOTIFY_TOKEN_INVALID;
+    if (stateTok == NOTIFY_TOKEN_INVALID) {
+        char n[96]; snprintf(n, sizeof n, "com.besiktasliseba.appbridge.editstate.%08x", h);
+        if (notify_register_check(n, &stateTok) == NOTIFY_STATUS_OK) stateTokens[bundle] = @(stateTok); else stateTok = NOTIFY_TOKEN_INVALID;
+    }
+    if (!readyTokens[bundle]) {
+        char n[96]; snprintf(n, sizeof n, "com.besiktasliseba.appbridge.editready.%08x", h);
+        int rt = NOTIFY_TOKEN_INVALID; NSString *b = [bundle copy];
+        if (notify_register_dispatch(n, &rt, dispatch_get_main_queue(), ^(int t) {
+            if (!gOverlay || gOverlay != gDMEditLiveOverlay || ![gDMEditLiveBundle isEqualToString:b]) return;
+            int stTok = stateTokens[b] ? stateTokens[b].intValue : NOTIFY_TOKEN_INVALID;
+            uint64_t w = 0; uint32_t liveMask = 0;
+            if (stTok == NOTIFY_TOKEN_INVALID || notify_get_state(stTok, &w) != NOTIFY_STATUS_OK) return;
+            if (!MSBDEditStateMatches(w, gDMEditLiveSeq, gDMEditLivePid, &liveMask)) return;
+            NSMutableArray<DMRow *> *liveRows = [NSMutableArray arrayWithCapacity:7];
+            for (NSUInteger i = 0; i < gDMEditLiveRows.count; i++) {
+                id obj = (__bridge id)[gDMEditLiveRows pointerAtIndex:i];
+                if ([obj isKindOfClass:[DMRow class]]) [liveRows addObject:obj];
+            }
+            if (liveRows.count == 7) {
+                uint32_t eff = MSBDEditEffectiveMask(true, liveMask, gDMEditLiveHasClip, gDMEditLiveStuck, true);
+                DMEditApplyMaskToRows(liveRows, eff);
+            }
+        }) == NOTIFY_STATUS_OK) readyTokens[bundle] = @(rt);
+    }
+    if (askTok == NOTIFY_TOKEN_INVALID || stateTok == NOTIFY_TOKEN_INVALID) return NO;
+    uint32_t seq = ++gDMEditAskSeq;
+    if (!(seq & 0xffffffu)) seq = ++gDMEditAskSeq;
+    if (seqOut) *seqOut = seq;
+    notify_set_state(askTok, MSBDEditAskWord(seq));
+    char askName[96]; snprintf(askName, sizeof askName, "com.besiktasliseba.appbridge.editask.%08x", h);
+    notify_post(askName);
+    for (int i = 0; i < 8; i++) {
+        usleep(400);
+        uint64_t w = 0;
+        if (notify_get_state(stateTok, &w) == NOTIFY_STATUS_OK && MSBDEditStateMatches(w, seq, pid, maskOut)) return YES;
+    }
+    return NO;
+}
+
 static void DMOpenEditMenu(UIButton *btn) {
+    (void)DMShortcutRow;
     if (DMTitleTapWithMenuOpen(btn)) return;
     BOOL onTV = DMExternalScreenOf(btn) != nil;   // (B69: our own windows are the iPad's; another display's bar is about its own app)
-    { DMNativeWindow *nw = onTV ? nil : DMNativeActiveApp(); if ([nw isKindOfClass:[DMFinderWindow class]]) { DMOpenFinderEditMenu(btn, (DMFinderWindow *)nw); return; } }
     UIPasteboard *pb = [UIPasteboard generalPasteboard];
     BOOL hasClip = pb.numberOfItems > 0;
+    {
+        DMNativeWindow *nw = onTV ? nil : DMNativeActiveApp();
+        if ([nw isKindOfClass:[DMFinderWindow class]]) { DMOpenFinderEditMenu(btn, (DMFinderWindow *)nw); return; }
+        if (nw) { DMOpenNativeEditMenu(btn, nw, hasClip); return; }
+    }
     NSString *barKey = nil; BOOL otherBar = NO;
     SBApplication *barApp = onTV || DMBarFrontTV() ? DMBarFrontOfTitle(btn, &barKey, &otherBar) : nil;
+    SBApplication *targetApp = otherBar ? barApp : DMActiveApp();
     NSString *activeBundle = otherBar ? [barApp bundleIdentifier] : [DMActiveApp() bundleIdentifier];
     gDMRowsBarKey = otherBar && barKey.length ? barKey : nil; gDMRowsBarStuck = otherBar && !barKey.length;
-    DMRow *undoRow = [[DMRow alloc] initWithTitle:@"Undo" enabled:activeBundle.length handler:DMCloseThen(^{ DMPostAppBridgeAction(activeBundle, @"undo"); })];
+    NSString *actBarKey = [gDMRowsBarKey copy];
+    BOOL barStuck = gDMRowsBarStuck;
+    int pid = DMAMPid(targetApp);
+    uint32_t seq = 0, appMask = 0;
+    BOOL answered = !barStuck && activeBundle.length && pid > 0 && DMEditQueryAppOnDemand(activeBundle, pid, &seq, &appMask);
+    uint32_t eff = MSBDEditEffectiveMask(answered, appMask, hasClip, barStuck, activeBundle.length > 0);
+
+    NSString *b = [activeBundle copy];
+    DMRow *undoRow = [[DMRow alloc] initWithTitle:@"Undo" enabled:(eff & kMSBDEditUndo) != 0 handler:DMCloseThen(^{ DMEditDispatchAppAction(b, actBarKey, @"undo"); })];
     undoRow.hint = @"⌘Z";
-    DMRow *redoRow = [[DMRow alloc] initWithTitle:@"Redo" enabled:activeBundle.length handler:DMCloseThen(^{ DMPostAppBridgeAction(activeBundle, @"redo"); })];
+    DMRow *redoRow = [[DMRow alloc] initWithTitle:@"Redo" enabled:(eff & kMSBDEditRedo) != 0 handler:DMCloseThen(^{ DMEditDispatchAppAction(b, actBarKey, @"redo"); })];
     redoRow.hint = @"⇧⌘Z";
+    DMRow *cutRow = [[DMRow alloc] initWithTitle:@"Cut" enabled:(eff & kMSBDEditCut) != 0 handler:DMCloseThen(^{ DMEditDispatchAppAction(b, actBarKey, @"cut"); })];
+    cutRow.hint = @"⌘X";
+    DMRow *copyRow = [[DMRow alloc] initWithTitle:@"Copy" enabled:(eff & kMSBDEditCopy) != 0 handler:DMCloseThen(^{ DMEditDispatchAppAction(b, actBarKey, @"copy"); })];
+    copyRow.hint = @"⌘C";
+    DMRow *pasteRow = [[DMRow alloc] initWithTitle:@"Paste" enabled:(eff & kMSBDEditPaste) != 0 handler:DMCloseThen(^{ DMEditDispatchAppPaste(b, actBarKey); })];
+    pasteRow.hint = @"⌘V";
+    DMRow *selAllRow = [[DMRow alloc] initWithTitle:@"Select All" enabled:(eff & kMSBDEditSelectAll) != 0 handler:DMCloseThen(^{ DMEditDispatchAppAction(b, actBarKey, @"selectall"); })];
+    selAllRow.hint = @"⌘A";
+    DMRow *findRow = [[DMRow alloc] initWithTitle:@"Find…" enabled:(eff & kMSBDEditFind) != 0 handler:DMCloseThen(^{ DMEditDispatchAppAction(b, actBarKey, @"find"); })];
+    findRow.hint = @"⌘F";
+
     NSArray *items = @[
-        // Real Undo/Redo (the standard UIResponderStandardEditActions selectors, the same as a shake or a Cmd+Z would reach), not a keystroke: works with
-        // no hardware keyboard attached, unlike the shortcut rows below.
         undoRow, redoRow,
         [NSNull null],
-        DMShortcutRow(@"Cut", @"⌘X", YES, HID_KEY_X, NO),
-        DMShortcutRow(@"Copy", @"⌘C", YES, HID_KEY_C, NO),
-        DMShortcutRow(@"Paste", @"⌘V", hasClip, HID_KEY_V, NO),
-        DMShortcutRow(@"Select All", @"⌘A", YES, HID_KEY_A, NO),
+        cutRow, copyRow, pasteRow, selAllRow,
         [NSNull null],
-        DMShortcutRow(@"Find…", @"⌘F", YES, HID_KEY_F, NO),
+        findRow,
         [NSNull null],
         [[DMRow alloc] initWithTitle:DMClipboardSummary() enabled:NO handler:nil],
         [[DMRow alloc] initWithTitle:@"Clear Clipboard" enabled:hasClip handler:DMCloseThen(^{
@@ -19929,7 +20419,7 @@ static void DMOpenEditMenu(UIButton *btn) {
     ];
     {   // (the app's own Edit commands that ours doesn't have -- Find Next, Paste and Match Style... --: under Find, as a Mac app's Edit menu has them; AppMenus.h)
         NSArray *extras = DMAMEditExtras(activeBundle);
-        NSUInteger at = [items indexOfObjectPassingTest:^BOOL(id o, NSUInteger i, BOOL *stop) { return [o isKindOfClass:[DMRow class]] && [((DMRow *)o).label.text isEqualToString:@"Find…"]; }];
+        NSUInteger at = [items indexOfObjectPassingTest:^BOOL(id o, NSUInteger i, BOOL *stop) { return o == findRow; }];
         if (extras.count && at != NSNotFound) {
             NSMutableArray *m = [items mutableCopy];
             [m insertObject:[NSNull null] atIndex:at + 1];
@@ -19940,7 +20430,15 @@ static void DMOpenEditMenu(UIButton *btn) {
     }
     gDMRowsBarKey = nil; gDMRowsBarStuck = NO;
     DMPresentMenu(btn, kEditLabelKey, kEditPillKey, items);
-    DMLog(@"[edit] menu opened");
+    gDMEditLiveOverlay = gOverlay;
+    gDMEditLiveBundle = [activeBundle copy];
+    gDMEditLiveSeq = seq;
+    gDMEditLivePid = pid;
+    gDMEditLiveHasClip = hasClip;
+    gDMEditLiveStuck = barStuck;
+    gDMEditLiveRows = [NSPointerArray weakObjectsPointerArray];
+    for (DMRow *r in @[undoRow, redoRow, cutRow, copyRow, pasteRow, selAllRow, findRow]) [gDMEditLiveRows addPointer:(__bridge void *)r];
+    DMLog([NSString stringWithFormat:@"[edit] menu opened for %@ (answered=%d mask=0x%02x eff=0x%02x)", activeBundle ?: @"none", answered, appMask, eff]);
 }
 
 
@@ -21570,6 +22068,8 @@ static void DMOpenAppMenu(UIButton *btn) {
     {   // (another display's bar: its own window, by its key -- the Stage Manager engine; the other engines can't reach a TV's app: greyed)
         NSString *own = otherBar ? barKey : nil;
         [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })]];
+        DMRow *pinRow = DMWindowPinMenuRow(barKey, otherBar);
+        if (pinRow) [items addObject:pinRow];
     }
     [items addObject:[NSNull null]];
     // "Print…" and "Share…", like macOS's own App menu: found in the app's own UI (a Share button is close to universal; a dedicated Print button is
@@ -21581,6 +22081,10 @@ static void DMOpenAppMenu(UIButton *btn) {
     [items addObject:[NSNull null]];
     {   // (another display's bar: its app quits there, the display in use stays as it is -- B81, as Minimize)
         NSString *own = otherBar ? barKey : nil;
+        DMRow *quitRow = [[DMRow alloc] initWithTitle:[NSString stringWithFormat:@"Quit %@", name] enabled:YES
+                                              handler:DMCloseThen(^{ if (own.length) DMBarFrontInUseBarAction(own); DMForceQuit(app); })];
+        quitRow.hint = @"⌘Q";
+        [items addObject:quitRow];
         [items addObject:[[DMRow alloc] initWithTitle:[NSString stringWithFormat:@"Force Quit %@", name] enabled:YES
                                               handler:DMCloseThen(^{ if (own.length) DMBarFrontInUseBarAction(own); DMForceQuit(app); })]];
     }
@@ -22371,6 +22875,8 @@ static void DMApplyBarItemColor(UIView *fg, UIColor *c, BOOL background) {
     {   // (our own headphones icon, as our other icons: AirPodsMenu.h, 1.8.8.2)
         UIView *v = objc_getAssociatedObject(fg, kAirPodsIconKey);
         if ([v isKindOfClass:[UIView class]] && ![v.tintColor isEqual:c]) v.tintColor = c;
+        UILabel *ml = objc_getAssociatedObject(fg, kMemMenuTextKey);
+        if ([ml isKindOfClass:[UILabel class]] && ![ml.textColor isEqual:c]) ml.textColor = c;
     }
     BOOL shown = background ? DMApplyBackground(fg, c) : bgView && !bgView.hidden;
     if (fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0) gStatusTextColor = c;   // (the bar on screen: the keyboard pill's colour, DMPlaceKeyboardPillIn)
@@ -24294,6 +24800,14 @@ static void DMLoadPrefs(void) {
            gBgMode == DMBackgroundOn ? @"on" : (gBgMode == DMBackgroundOff ? @"off" : @"auto"), colorText ?: @"(default)", gBgOpacity, gBgColorLight ? @"light" : @"dark",
            gBgTextDark ? @"black" : gBgColorLight ? @"by what is behind" : @"iPadOS's"]);
 
+    DMMemMonLoadPrefs();
+    DMCrashReporterLoadPrefs();
+    {
+        CFPropertyListRef aboutSt = CFPreferencesCopyValue(CFSTR("aboutWindowStyle"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        const char *aboutC = (aboutSt && CFGetTypeID(aboutSt) == CFStringGetTypeID()) ? [(__bridge NSString *)aboutSt UTF8String] : NULL;
+        gAboutStyleClassic = MSBDAboutStyleIsClassic(aboutC) != 0;
+        if (aboutSt) CFRelease(aboutSt);
+    }
     // The picker in Settings (AltList) stores the choice as an ARRAY of bundle ids. First run: pre-tick the apps the
     // Go menu has always shown, so the picker matches the menu. An older build saved a dictionary, which crashes the
     // picker, so convert that to an array too.
@@ -24314,11 +24828,13 @@ static void DMLoadPrefs(void) {
     }
 }
 
+static void DMQuitPublishCmdQYours(void);
 static void DMPrefsChanged(CFNotificationCenterRef c, void *o, CFNotificationName n, const void *obj, CFDictionaryRef info) {
     DMInvalidateFitCache();
     DMInvalidateEngineCache();
     dispatch_async(dispatch_get_main_queue(), ^{ DMAutoHideRefreshTimerIfStarted(); });
     DMLoadPrefs();
+    DMQuitPublishCmdQYours();
     DMCCPPrefsChanged();   // (Control Center Style: Mac and iPadOS switch while running, applied once Control Center is closed -- CCPanel.h)
     DMCC18PrefsChanged();  // (... the same on 18: CC18Shape.h)
     for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];   // show the new format right away
@@ -25660,6 +26176,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         // Wi-Fi icon (Settings > Status Bar > Wi-Fi Menu): our own item nearest the status icons, like a Mac's Wi-Fi menu extra beside Control
         // Center; iOS's own Wi-Fi item is left out of our bars then (DMHideStockWiFi). It stays with Wi-Fi off (the empty fan). Tapping it opens its menu.
         left = DMWiFiLayoutIcon(fg, left, timeCentre.y, k);
+        left = DMMemMonLayoutIcon(fg, left, timeCentre.y, timeFont, k);
         // VPN icon: its own item right next to the status icons, like a Mac's VPN menu extra next to Control Center, only while a
         // tunnel is connected; iOS's own VPN badge is taken out of the status icons group in our bars (DMHideStockVPN). Tapping it opens its menu.
         UIImageView *vpnIcon = objc_getAssociatedObject(fg, kVPNIconKey);
@@ -32787,6 +33304,7 @@ static void DMRunTrigger(NSString *cmd) {
     else if ([cmd hasPrefix:@"smcards"] && DMSMCardsTrigger(cmd)) {}   // the App Switcher's cards with the Stage Manager engine (SMCards.h)
     else if ([cmd hasPrefix:@"dset_"] && DMDispSettingsTrigger(cmd)) {}   // Display Settings: dset_open_ipad / _tv, dset_state, dset_set_<ROW>_<v>, dset_reset_<ROW>, dset_useipad_ask / _ok, dset_close (DisplaySettings.h)
     else if ([cmd isEqualToString:@"rzinfo"]) DMRZInfo();   // rzinfo: macOS's resize pointers -- the engines' grips, the recognizers, the fact (ResizeFact.h; read-only)
+    else if ([cmd hasPrefix:@"ptrshake"] && DMPtrShakeTrigger(cmd)) {}   // ptrshake_info / ptrshake_sim (PointerShakeSB.h)
     else if ([cmd isEqualToString:@"ptrinfo"]) DMPtrInfo();   // ptrinfo: the pointer's place with another display -- the iPad's region, the hovers (PointerRegion.h; read-only)
     else if (([cmd hasPrefix:@"disp"] || [cmd hasPrefix:@"tvdesk_"] || [cmd hasPrefix:@"dockhide_"] || [cmd hasPrefix:@"tvhover_"]) && DMDispSpikeTrigger(cmd)) {}   // the 1.8.7 per-display spike: dispinfo, dispscale_, tvdesk_, dockhide_, tvhover_ (DisplaySpike.h)
 #endif
@@ -35942,7 +36460,25 @@ static void DMAerial5Theme(UIView *stage) {
 // above the app) or off (touch anywhere else). Aerial's recogniser is only switched back on if we were the ones who switched it off, so its own
 // "lock window" mode keeps working. Trackpad two-finger scrolling never drags a window (its scroll types are cleared).
 static const void *kA5DragGuardKey = &kA5DragGuardKey, *kA5DragOffByUsKey = &kA5DragOffByUsKey;
-static char kA5DragDownKey;   // (on the stage: where the finger went down and where the window was then; on a drag recogniser, from its start: DMA5DragFollow)
+static char kA5DragDownKey, kA5DragSmoothKey;   // (on the stage: where the finger went down and where the window was then; on a drag recogniser, from its start: DMA5DragFollow)
+@interface DMA5DragState : NSObject
+@property (nonatomic, weak) UITouch *downTouch, *followTouch;
+@property (nonatomic) NSTimeInterval downStamp;
+@property (nonatomic) CGPoint began, before, lastAt, lastWay, handOff;
+@property (nonatomic) double caught;
+@property (nonatomic) BOOL downTwo, follows, hadMulti, handed;
+@end
+@implementation DMA5DragState
+@end
+static void DMA5NoteSmoothTouch(UIView *stage, UITouch *touch) {
+    if (!stage || !touch) return;
+    DMA5DragState *st = objc_getAssociatedObject(stage, &kA5DragSmoothKey);
+    UITouch *had = st.downTouch;
+    if (st && had && had != touch && had.phase != UITouchPhaseEnded && had.phase != UITouchPhaseCancelled) { st.downTwo = YES; return; }
+    st = [DMA5DragState new];
+    st.downTouch = touch; st.downStamp = touch.timestamp;
+    objc_setAssociatedObject(stage, &kA5DragSmoothKey, st, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
 static UIPanGestureRecognizer *DMA5AerialDrag(UIView *stage) {
     for (UIGestureRecognizer *g in stage.gestureRecognizers)
         if ([g isMemberOfClass:[UIPanGestureRecognizer class]] && g != objc_getAssociatedObject(stage, kA5DragGuardKey)) return (UIPanGestureRecognizer *)g;
@@ -35992,7 +36528,9 @@ static BOOL DMAerialLockedDrag(UIView *stage, UIGestureRecognizer *g) {
     UIGestureRecognizerState s = g.state;
     if (s != UIGestureRecognizerStateBegan && s != UIGestureRecognizerStateChanged) {
         objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(stage, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(stage, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (s == UIGestureRecognizerStateEnded) DMAerialLockedNote(stage);
     }
     return YES;
@@ -36025,25 +36563,62 @@ static void DMAerialDropNote(UIView *stage, UIGestureRecognizerState s) {
 static void DMA5DragFollow(UIView *stage, UIPanGestureRecognizer *g, BOOL began) {
     if (!stage.superview) return;
     NSArray *down = objc_getAssociatedObject(began ? stage : g, &kA5DragDownKey);
+    DMA5DragState *st = objc_getAssociatedObject(began ? stage : g, &kA5DragSmoothKey);
     if (began) {   // (taken by this drag: another finger touching the window meanwhile does not move its start)
         objc_setAssociatedObject(stage, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(stage, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(g, &kA5DragDownKey, down, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (down.count != 2 || DMAerialStageLocked(stage)) return;   // (Aerial's Lock: its step moved nothing, nor does this)
-    CGPoint d = [down[0] CGPointValue], c0 = [down[1] CGPointValue], now = [g locationInView:stage.superview];
-    CGFloat dx = now.x - d.x, dy = now.y - d.y;
-    // (not this drag's start: 60 pt or more from where the pan began, every engine's limit -- ours, Zetsu's, MilkyWay4's. 1.8.8.3 review: 40 pt
-    //  here, while UIKit begins a pan up to 52 pt after the touch-down for a quick finger (17.5.1 device pass): such a drag was not followed, and
-    //  Aerial's own step kept the window inside the screen where the other engines took it past the edge)
-    if (began && !(hypot(dx, dy) < 60.0)) { objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); return; }
+    CGPoint d = [down[0] CGPointValue], c0 = [down[1] CGPointValue], panNow = [g locationInView:stage.superview];
+    UIGestureRecognizerState s = g.state;
+    BOOL end = (s == UIGestureRecognizerStateEnded || s == UIGestureRecognizerStateCancelled);
+    if (began) {
+        UITouch *dt = st.downTouch;
+        BOOL same = st && dt && !st.downTwo && g.numberOfTouches == 1 && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
+        double lim = MSBDSmoothMaxBefore(same, same ? (dt.timestamp - st.downStamp) : 0.0);
+        CGPoint before = CGPointMake(panNow.x - d.x, panNow.y - d.y);
+        if (!(hypot(before.x, before.y) < lim)) {
+            objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            return;
+        }
+        if (!st) st = [DMA5DragState new];
+        st.began = st.lastAt = panNow; st.before = before; st.caught = 0.0;
+        st.follows = same; st.followTouch = same ? dt : nil;
+        st.lastWay = CGPointZero; st.hadMulti = NO; st.handed = NO; st.handOff = CGPointZero;
+        objc_setAssociatedObject(g, &kA5DragSmoothKey, st, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!st) return;
+    CGPoint now = panNow;
+    if (st.follows && !st.handed) {
+        UITouch *ft = st.followTouch;
+        BOOL live = ft && ft.phase != UITouchPhaseEnded && ft.phase != UITouchPhaseCancelled;
+        if (g.numberOfTouches >= 2) {
+            st.hadMulti = YES;
+            if (live) now = [ft locationInView:stage.superview];
+            else { st.handed = YES; st.handOff = CGPointMake(st.lastWay.x - (panNow.x - st.began.x), st.lastWay.y - (panNow.y - st.began.y)); }
+        } else if (st.hadMulti && !live && !end) {
+            st.handed = YES;
+            st.handOff = CGPointMake(st.lastWay.x - (panNow.x - st.began.x), st.lastWay.y - (panNow.y - st.began.y));
+        }
+    }
+    CGPoint since = CGPointMake(now.x - st.began.x, now.y - st.began.y);
+    CGFloat dx = 0, dy = 0;
+    if (st.handed) {
+        dx = since.x + st.handOff.x; dy = since.y + st.handOff.y;
+    } else {
+        st.caught = MSBDSmoothAdvance(st.caught, since.x, since.y, st.before.x, st.before.y, end);
+        dx = since.x + st.before.x * st.caught; dy = since.y + st.before.y * st.caught;
+        st.lastAt = now; st.lastWay = CGPointMake(dx, dy);
+    }
     CGPoint c = stage.center, want = CGPointMake(c0.x + dx, MAX(c0.y + dy, DMAerialDragTop() + stage.frame.size.height / 2.0));   // (the top only: under the menu bar)
     if (!isfinite(want.x) || !isfinite(want.y)) return;
+    if (began) DM_FEATURE_MARK("a5-drag-follows-finger");
     if (fabs(want.x - c.x) > 0.25 || fabs(want.y - c.y) > 0.25) {
         stage.center = want;
         DMAerialTrimFollow(stage, want.x - c.x, want.y - c.y);
-        if (began) DM_FEATURE_MARK("a5-drag-follows-finger");
     }
-    UIGestureRecognizerState s = g.state;
     if (s == UIGestureRecognizerStateEnded || s == UIGestureRecognizerStateCancelled) DMAerialDropNote(stage, s);
 }
 // Aerial 3.0 (its -handlePan: hooked; the 5.0 reference h5_pan the same): before Aerial's step, where a drag taken at its start (DMAerialPanBefore)
@@ -36064,7 +36639,10 @@ static void DMAerialPanFollow(UIView *stage, UIPanGestureRecognizer *g, BOOL aft
     }
     if (s == UIGestureRecognizerStateBegan || s == UIGestureRecognizerStateChanged || s == UIGestureRecognizerStateEnded || s == UIGestureRecognizerStateCancelled)
         DMA5DragFollow(stage, g, s == UIGestureRecognizerStateBegan);
-    if (s != UIGestureRecognizerStateBegan && s != UIGestureRecognizerStateChanged) objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (s != UIGestureRecognizerStateBegan && s != UIGestureRecognizerStateChanged) {
+        objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
 }
 // Aerial 3.0: where a finger goes down on a window -- every touch its title strip's double tap of ours is offered (TitleBarTap.h), the window's
 // whole stage, as Aerial 5's guard notes it (DMA5DragGuard) --, and where the window was then: the start of a drag that touch begins
@@ -36075,6 +36653,7 @@ __attribute__((noinline)) static void DMAerial30NoteDown(UIView *stage, UITouch 
     CGPoint p = [touch locationInView:stage.superview], c = stage.center;
     if (!isfinite(p.x) || !isfinite(p.y) || !isfinite(c.x) || !isfinite(c.y)) return;
     objc_setAssociatedObject(stage, &kA5DragDownKey, @[[NSValue valueWithCGPoint:p], [NSValue valueWithCGPoint:c]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    DMA5NoteSmoothTouch(stage, touch);
 }
 @interface DMA5DragGuard : NSObject <UIGestureRecognizerDelegate>
 + (instancetype)shared;
@@ -36089,13 +36668,15 @@ __attribute__((noinline)) static void DMAerial30NoteDown(UIView *stage, UITouch 
     if (stage && guard != objc_getAssociatedObject(stage, kA5DragGuardKey)) {
         BOOL ok = DMTestFlag("/tmp/msb-a5-dragall") || DMA5DragAllowedAt(stage, [touch locationInView:stage]);
         if (ok && DMAutoHideTopEdgeTouch(touch) && !DMTopEdgeTitleBarTouch(touch)) ok = NO;   // (the top edge swipe for Notification Center / Control Center wins -- not on a window's title bar: the pulls leave those to the window, 1.7.4 item 17)
-        if (ok && stage.superview) objc_setAssociatedObject(stage, &kA5DragDownKey, @[[NSValue valueWithCGPoint:[touch locationInView:stage.superview]], [NSValue valueWithCGPoint:stage.center]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // where the finger went down
+        if (ok && stage.superview) { objc_setAssociatedObject(stage, &kA5DragDownKey, @[[NSValue valueWithCGPoint:[touch locationInView:stage.superview]], [NSValue valueWithCGPoint:stage.center]], OBJC_ASSOCIATION_RETAIN_NONATOMIC); DMA5NoteSmoothTouch(stage, touch); }   // where the finger went down
         return ok;
     }
     // (every touch in the window also comes here, to the guard: one on Aerial 5.1's drag area over the title strip starts that area's own drag, which
     //  follows the finger the same way -- DMA5DragFollow from -areaDrag:)
-    if (stage && stage.superview && DMA5DragAllowedAt(stage, [touch locationInView:stage]))
+    if (stage && stage.superview && DMA5DragAllowedAt(stage, [touch locationInView:stage])) {
         objc_setAssociatedObject(stage, &kA5DragDownKey, @[[NSValue valueWithCGPoint:[touch locationInView:stage.superview]], [NSValue valueWithCGPoint:stage.center]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        DMA5NoteSmoothTouch(stage, touch);
+    }
     UIPanGestureRecognizer *drag = stage ? DMA5AerialDrag(stage) : nil;
     if (!drag || DMTestFlag("/tmp/msb-a5-dragall")) return NO;   // debug: Aerial's own behaviour
     CGPoint p = [touch locationInView:stage];
@@ -36121,7 +36702,7 @@ __attribute__((noinline)) static void DMAerial30NoteDown(UIView *stage, UITouch 
     if (DMAerialLockedDrag(stage, g)) return;   // (Aerial's Lock: no move by hand, nothing of one's end -- the snap, the records -- follows: 1.8.8.4)
     if (st == UIGestureRecognizerStateBegan || st == UIGestureRecognizerStateChanged || st == UIGestureRecognizerStateEnded || st == UIGestureRecognizerStateCancelled)   // (cut short too: Aerial's step clamps that one as well, 1.8.8.3)
         DMA5DragFollow(stage, g, st == UIGestureRecognizerStateBegan);
-    if (st != UIGestureRecognizerStateBegan && st != UIGestureRecognizerStateChanged) objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (st != UIGestureRecognizerStateBegan && st != UIGestureRecognizerStateChanged) { objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); objc_setAssociatedObject(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     // Like a macOS window under the menu bar, a window's title bar is kept below our status bar (a drag could take it up over the status bar:
     // stage y 0, the window's title bar drawn over the menu titles). Aerial moves by deltas, so it simply goes on from the kept position.
     if ((g.state == UIGestureRecognizerStateChanged || g.state == UIGestureRecognizerStateEnded) && stage.frame.origin.y < DMTopLimit() && DMA5MacGeometry()) {
@@ -36152,6 +36733,7 @@ __attribute__((noinline)) static void DMAerial30NoteDown(UIView *stage, UITouch 
     if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) { DMA5DragFollow(stage, g, g.state == UIGestureRecognizerStateBegan); DMRStripWindowDrag(stage, g, g.state); return; }   // (as -dragTrace:)
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) DMA5DragFollow(stage, g, NO);
     objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     if (DMRStripWindowDrag(stage, g, g.state)) return;   // (the Recent Windows Strip, 1.8.8.4: let go at its edge, the window goes in, as -dragTrace:)
     if (g.state == UIGestureRecognizerStateCancelled) DMTitleRecordHandEnded(stage, g.state);   // (a move by hand cut short: review 1.8.3 L2)
     if (g.state == UIGestureRecognizerStateCancelled) DMBehindDockMoveEnded(stage);   // (... and left behind the Dock or not, as one let go: 1.8.7.5)
@@ -37779,6 +38361,7 @@ static void DMAerial5Lights(void) {
         f.origin.y += DMAutoHideTitleShiftOf(stage);   // (the auto-hiding status bar has slid this title bar down for a moment)
         if (fabs(cur.origin.x - f.origin.x) > 0.25 || fabs(cur.origin.y - f.origin.y) > 0.25 || fabs(cur.size.width - f.size.width) > 0.25 || fabs(cur.size.height - f.size.height) > 0.25) lights.frame = f;
         if (stage.subviews.lastObject != lights && DMA5ViewCovered(stage, lights)) [stage bringSubviewToFront:lights];   // (see DMA5ViewCovered)
+        DMPinSyncAerial5Stage(stage, f, hide);
     }
 }
 // ---- an installed window engine that cannot be used: tell the user once (2026-09-24) ----
@@ -38320,6 +38903,7 @@ static void DMTickBody(void) {
     if (gHomeMinimizes && DMProcessAge() > 8.0) DMHomeAwayScanKeys();   // (once: SpringBoard's other Home key commands, Globe-H's, marked as Cmd-H's)
     DMWindowKeysPublish();   // (Window Tiling Keys offered or not, told to the volume and backlight chords when it changes: the engine settles after a respring)
     DMKeepCoveredTick();   // (Keep Covered Windows in Front, off unless switched on: a window the engine brought forward itself, Stage Manager's front window)
+    DMWindowPinTick();
     static BOOL engineLogged = NO;   // once per SpringBoard start: which engine is picked, and which engine libraries really loaded (engine exclusivity check)
     if (!engineLogged && CACurrentMediaTime() > 0) {
         engineLogged = YES;
@@ -39320,6 +39904,7 @@ void DMPointerAnimTestReset(void) {   // (the ptranimreset trigger)
 // state changes.
 static BOOL gDMPtrStyleMac = YES;   // (Pointer Style, from the bridge's preferences read)
 static BOOL gDMPtrResizeOn = NO;    // (Settings > Pointer > Mac Resize Pointers, the same read: never set, on on iPadOS 18 and off on 15-17 -- 1.8.9, KT 25 Nov)
+static BOOL gDMPtrShakeOn = YES;    // (Settings > Pointer > Shake Pointer to Locate, on by default -- 1.8.9.2)
 // MacPointer's last word kept over a reboot (common/MacPointerActive.h MSBDMacPointerStateKept, P1): "standing down" stored when it says 2, removed
 // when it says 1; a 0 (not said since the boot) changes nothing. Written only on a change.
 static void DMMacPointerKeepState(uint64_t said) {
@@ -39421,6 +40006,10 @@ static void DMPointerBridgeTick(void) {
         config = (on ? 1 : 0) | (pct << 8) | (DMAutoHideActive() ? 4 : 0) | (useAX ? 8 : 0) | (on && resize ? MSBD_RZ_CONFIG_BIT : 0);   // (bit 2: the auto-hiding status bar wants to know where the pointer is; bit 3: Use Pointer Control Style; bit 4: Mac Resize Pointers, with the Mac pointer)
         gDMPtrStyleMac = on; gDMPtrResizeOn = resize; DMPointerAnimTick();   // (Pointer Animations: at once after a Pointer Style change)
         DMRZFollow(on);   // (macOS's resize pointers, ResizeFact.h: at once too)
+        v = CFPreferencesCopyValue(CFSTR(MSBD_SHAKE_PREF_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        gDMPtrShakeOn = MSBDPtrShakeOn(MSBDPtrShakeStored(v)) != 0;
+        if (v) CFRelease(v);
+        DMPtrShakeFollow(gDMPtrShakeOn);
     }
     config = (config & ~(uint64_t)4) | (DMAutoHideActive() ? 4 : 0);
     uint64_t orient = (uint64_t)DMRealInterfaceOrientation();
@@ -39435,6 +40024,8 @@ static void DMPointerBridgeTick(void) {
     if (CACurrentMediaTime() - lastDeviceCheck > 1.9) { lastDeviceCheck = CACurrentMediaTime(); DMPointerDeviceCheck(); DMPointerAnimTick(); DMMacPointerProcessCheck(); }   // every 2 s, at either pace
     static CFTimeInterval lastResizeFollow = -10;   // (macOS's resize pointers, ResizeFact.h: on / off with the Mac pointer, a gone owner's fact cleared -- every 2 s too)
     if (CACurrentMediaTime() - lastResizeFollow > 1.9) { lastResizeFollow = CACurrentMediaTime(); DMRZFollow(gDMPtrStyleMac); }
+    static CFTimeInterval lastShakeFollow = -10;
+    if (CACurrentMediaTime() - lastShakeFollow > 1.9) { lastShakeFollow = CACurrentMediaTime(); DMPtrShakeFollow(gDMPtrShakeOn); }
 }
 // The bridge's pace (performance audit P4): every 0.25 s while a trackpad or mouse is attached (or the auto-hiding status bar is on), otherwise
 // once a second -- its per-tick work (orientation, front app, settings for MacPointer) matters only with a pointer, and the 2 s device check still
@@ -42521,6 +43112,7 @@ static CGVector DMScrollDeltaToFixed(id self, SEL _cmd, CGVector d) {
     int to = 0;
     if (w && w == gMenuWindow) to = atomic_load(&gDMMenuScrollTurn);
     else if (w && w == gNativeLayer) to = atomic_load(&gDMNativeScrollTurn);
+    else if (w && w == gNativePinnedLayer) to = atomic_load(&gDMNativeScrollTurn);
     if (!to || !gDMScrollTurnOwnOverridden) return o_DMScrollDeltaToFixed(self, _cmd, d);   // (not turned, or the window class could not answer it)
 #if DEBUG
     if (gDMScrollTurnTestOff || DMTestFlag("/tmp/msb-scrollturn-off")) return o_DMScrollDeltaToFixed(self, _cmd, d);   // (tests: UIKit's own turn, to compare)
@@ -42556,11 +43148,22 @@ static void DMScrollTurnInit(void) {
 static BOOL DMNativeScrollMove(UIEvent *event) {
     UIWindow *layer = gNativeLayer;
     SEL locSel = @selector(locationInView:), adjSel = NSSelectorFromString(@"_adjustedAcceleratedDeltaInView:"), wsSel = NSSelectorFromString(@"_windowServerHitTestWindow");
-    if (!layer || ![event respondsToSelector:adjSel] || ![event respondsToSelector:wsSel]) return NO;
+    if ((!layer && !gNativePinnedLayer) || ![event respondsToSelector:adjSel] || ![event respondsToSelector:wsSel]) return NO;
     UIWindow *named = ((id (*)(id, SEL))objc_msgSend)(event, wsSel);
-    if (!DMNativeScrollIsOurs(event, named)) return NO;
-    CGPoint p = ((CGPoint (*)(id, SEL, id))objc_msgSend)(event, locSel, layer);
-    UIView *hit = DMNativeLayerHitTest(layer, @selector(hitTest:withEvent:), p, nil);
+    UIView *hit = nil;
+    if (gNativePinnedLayer && !gNativePinnedLayer.hidden && !gNativeAway && (!named || [NSStringFromClass([named class]) isEqualToString:@"_UISystemGestureWindow"])) {
+        CGPoint pp = ((CGPoint (*)(id, SEL, id))objc_msgSend)(event, locSel, gNativePinnedLayer);
+        UIView *ph = DMNativeLayerHitTest(gNativePinnedLayer, @selector(hitTest:withEvent:), pp, nil);
+        if (ph && !DMNativeWindowTaking([gNativePinnedLayer convertPoint:pp toCoordinateSpace:gNativePinnedLayer.screen.coordinateSpace], gNativePinnedLayer.windowLevel)) {
+            layer = gNativePinnedLayer;
+            hit = ph;
+        }
+    }
+    if (!hit) {
+        if (!DMNativeScrollIsOurs(event, named)) return NO;
+        CGPoint p = ((CGPoint (*)(id, SEL, id))objc_msgSend)(event, locSel, layer);
+        hit = DMNativeLayerHitTest(layer, @selector(hitTest:withEvent:), p, nil);
+    }
     UIScrollView *sv = nil;
     for (UIView *v = hit; v && v != layer; v = v.superview) if ([v isKindOfClass:[UIScrollView class]] && ((UIScrollView *)v).scrollEnabled) { sv = (UIScrollView *)v; break; }
     if (!sv) return YES;   // (over a native window (or its modal) but nothing scrollable there: the scroll is ours, nothing moves)
@@ -42603,11 +43206,12 @@ static BOOL DMDownloadsPanelTakesEsc(NSSet<UIPress *> *presses) {
 %group DMNativeHooks
 %hook SpringBoard
 - (void)sendEvent:(UIEvent *)event {
-    if ((long)event.type == 10 && gNativeLayer && !gNativeLayer.hidden && DMNativeScrollEvent(event)) return;   // (UIEventTypeScroll: a mouse wheel / trackpad over a native window)
+    if ((long)event.type == 10 && ((gNativeLayer && !gNativeLayer.hidden) || (gNativePinnedLayer && !gNativePinnedLayer.hidden)) && DMNativeScrollEvent(event)) return;   // (UIEventTypeScroll: a mouse wheel / trackpad over a native window)
     if (event.type == UIEventTypeTouches && gNativeLayer && !gNativeLayer.hidden) DMNativeNotePress(event);   // (a press's buttons as it begins: a secondary click's menu, NativeWindow.h)
-    if (event.type == UIEventTypeTouches && ((gNativeLayer && !gNativeLayer.hidden) || gDesktop))
+    else if (event.type == UIEventTypeTouches && gNativePinnedLayer && !gNativePinnedLayer.hidden) DMNativeNotePress(event);
+    if (event.type == UIEventTypeTouches && ((gNativeLayer && !gNativeLayer.hidden) || (gNativePinnedLayer && !gNativePinnedLayer.hidden) || gDesktop))
         for (UITouch *t in event.allTouches) if (t.phase == UITouchPhaseBegan) {
-            if (gNativeLayer && !gNativeLayer.hidden) DMNativeTouchBegan(t);
+            if ((gNativeLayer && !gNativeLayer.hidden) || (gNativePinnedLayer && !gNativePinnedLayer.hidden)) DMNativeTouchBegan(t);
             if (gDesktop) [gDesktop dm_touchBegan:t];   // (a touch away from the desktop's icons ends its selection, as a click elsewhere on a Mac)
             break;
         }
@@ -43810,6 +44414,7 @@ static double DMSMForceQuitWindows(NSString *bundleID, BOOL *windowed) {
 static BOOL DMSMRedLight(NSString *key) {
     NSString *bundle = DMSMKeyBundle(key);
     if (!bundle.length) return NO;
+    DMWindowPinOnKeyLifecycle(key, YES, NO);
     id ipad = DMSMIPadStageShown();
     id mine = nil;
     NSMutableArray *others = [NSMutableArray array];
@@ -44745,6 +45350,7 @@ static BOOL DMSMForgetPlacesOf(NSString *bundle) {
 static void DMSMForgetApp(NSString *bundle) {   // (the app quit: its windows' places from before full screen go -- every window of it)
     bundle = DMSMKeyBundle(bundle);
     if (!bundle.length) return;
+    DMWindowPinOnBundleClosed(bundle);
     if (DMSMForgetPlacesOf(bundle)) DMSMStateWrite();
     // (and its minimized windows' pictures, first: none of its windows comes back. They stayed until eight others pushed them out, and with windows
     //  told apart by app -- the picture kept under the app's key -- the mark taken below could grow the closed window's picture out of the Dock: 1.8.7.5,
@@ -45060,6 +45666,7 @@ static BOOL DMSMToggleZoom(NSString *key) {
             DMSMPreZoomPrune(wk);   // (never more than the windows still around, past 64)
             DMSMStateWrite();
         }
+        DMWindowPinOnKeyLifecycle(wk, NO, YES);
         return DMSMSetFullScreenInStage(wk, YES);   // (full screen inside the stage: the other windows can come over it, as with our other engines)
     }
     NSString *preKey = DMSMKeyLookup(gSMPreZoom, wk), *placeKey = DMSMKeyLookup(DMSMPreZoomPlaces(), wk);
@@ -45189,6 +45796,7 @@ static void DMSMBringToFront(NSString *key) {   // (newest interaction time in t
 @property (nonatomic, weak) UITouch *downTouch, *followTouch;
 @property (nonatomic, weak) UIWindow *downWindow;
 @property (nonatomic) CGPoint downAt, panBegan, panBefore, lastAt, lastWay, handOff;
+@property (nonatomic) NSTimeInterval downStamp;
 @property (nonatomic) CGFloat caught;
 @property (nonatomic) BOOL downTwo, follows, handed;
 @end
@@ -45269,6 +45877,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
     CGFloat w = self.bounds.size.width;
     for (UIButton *b in _lights) b.frame = CGRectMake(8.0 + b.tag * 20.0, (kSMBarH - 20.0) / 2.0, 20.0, 20.0);
     _title.frame = CGRectMake(72.0, 0, MAX(0, w - 144.0), kSMBarH);   // (no light refresh here: every frame of a resize, logic review P1 -- the
+    DMPinSyncBarButton(self, _key ?: _bundle, NO, [(_key ?: _bundle) isEqualToString:DMSMFrontWindowKey()]);
 }                                                                     //  lights follow front changes and card changes, DMSMChrome)
 // (Dark Mode switched: our resize grips have a colour of their own, DMResizeGripColorFor, not one that follows the style. The card is laid out
 //  again, where the grips' look is compared (DMSMChrome), and Stage Manager's own grabbers draw their tint again: 1.8.7.5, audit L41)
@@ -45283,6 +45892,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
     BOOL front = [(_key ?: _bundle) isEqualToString:DMSMFrontWindowKey()];
     [objc_getAssociatedObject(self, kLightGroupKey) apply];
     _title.textColor = front ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    DMPinSyncBarButton(self, _key ?: _bundle, NO, front);
 }
 - (void)dm_light:(UIButton *)b {
     if (DMGARefuses(@"window traffic light")) return;   // (Guided Access: see DMGALightsContainerInert -- also when an assistive feature presses it)
@@ -45305,7 +45915,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
     //  pan, its middle no finger's point -- that drag goes by UIKit's translation, as before)
     UITouch *had = _downTouch;
     if (had && had != t && had.phase != UITouchPhaseEnded && had.phase != UITouchPhaseCancelled) _downTwo = YES;
-    else { _downTouch = t; _downWindow = t.window; _downAt = [t locationInView:nil]; _downTwo = NO; }
+    else { _downTouch = t; _downWindow = t.window; _downAt = [t locationInView:nil]; _downStamp = t.timestamp; _downTwo = NO; }
     return YES;
 }
 - (void)dm_pan:(UIPanGestureRecognizer *)g {
@@ -45320,14 +45930,9 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
     if (!card || !sup) return;
     CGPoint t = [g translationInView:sup];
     NSString *w = _key ?: _bundle;
-    // (1.8.8.3: the window follows the finger -- or the pointer -- from where it went down on the bar, as Zetsu's, Aerial's and MilkyWay4's windows
-    //  do (DMZetsuBarPan, DMA5DragFollow, DMMWResizeCatchUp). UIKit begins a pan only once the finger has moved its hysteresis, about 10 pt and more
-    //  for a quick finger, and counts the translation from there: the window trailed the finger by that for the whole drag and was let go 9 to 52 pt
-    //  short of where the finger took it, where Zetsu's ended exactly there with the same finger (17.5.1 and 16.7.7 device passes). The way before
-    //  the pan began is taken in over the finger's next 24 pt (at least twice that way): no jump as the window starts to move, then exactly with
-    //  the finger; at the let go, the whole way. Not followed -- UIKit's translation, as before -- for a pan begun with two touches, a touch-down
-    //  that was not this touch's (it ended, or was never seen), another window's, or one 60 pt or more from where the pan began (every engine's
-    //  limit: Zetsu's, Aerial's, MilkyWay4's).)
+    // (1.8.8.3, extended in 1.8.9.2: the window follows the finger -- or the pointer -- from where it went down on the bar, as Zetsu's, Aerial's and
+    //  MilkyWay4's windows do (DMZetsuBarPan, DMA5DragFollow, DMMWResizeCatchUp). The way before the pan began is blended smoothly via SmoothDrag.h
+    //  over MAX(24 pt, 2 * before), with fast-flick strokes on the same live touch allowed up to MSBD_SMOOTH_FLICK_LIMIT.)
     BOOL end = g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged;
     if (g.state == UIGestureRecognizerStateBegan) {
         UITouch *dt = _downTouch;
@@ -45335,7 +45940,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
         if (dt && !_downTwo && _downWindow && _downWindow == sup.window && g.numberOfTouches == 1 && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled) {
             CGPoint down = [sup convertPoint:_downAt fromView:nil], now = [dt locationInView:sup];
             CGPoint before = CGPointMake(now.x - down.x, now.y - down.y);
-            if (isfinite(before.x) && isfinite(before.y) && hypot(before.x, before.y) < 60.0) { _follows = YES; _followTouch = dt; _panBegan = _lastAt = now; _panBefore = before; _lastWay = CGPointZero; }
+            if (isfinite(before.x) && isfinite(before.y) && hypot(before.x, before.y) < MSBDSmoothMaxBefore(YES, dt.timestamp - _downStamp)) { _follows = YES; _followTouch = dt; _panBegan = _lastAt = now; _panBefore = before; _lastWay = CGPointZero; }
         }
     }
     BOOL followed = _follows;
@@ -45352,10 +45957,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
             _handOff = CGPointMake(_lastWay.x - t.x, _lastWay.y - t.y);
         } else {
             CGPoint now = ft ? [ft locationInView:sup] : _lastAt, since = CGPointMake(now.x - _panBegan.x, now.y - _panBegan.y), b = _panBefore;
-            // (taken in as the finger goes from where the pan began, and never given back: a finger that turns back toward there keeps the
-            //  window with it -- review: read from its distance alone, the way came back, the window moving up to half as fast again as the
-            //  finger on its way back and the rest at the let go)
-            _caught = end ? 1.0 : MAX(_caught, MIN(1.0, hypot(since.x, since.y) / MAX(24.0, 2.0 * hypot(b.x, b.y))));
+            _caught = MSBDSmoothAdvance(_caught, since.x, since.y, b.x, b.y, end);
             if (isfinite(since.x) && isfinite(since.y) && isfinite(_caught)) { t = CGPointMake(since.x + b.x * _caught, since.y + b.y * _caught); _lastAt = now; _lastWay = t; }
             if (end) _follows = NO;
         }
@@ -48649,17 +49251,25 @@ static BOOL DMSMStageHasFullScreenWindow(void) {
 // it, the Dock took the Downloads panel with it the moment the panel's keyboard came up, so its search could never be typed in (17.5.1 with the
 // Stage Manager engine, round 2 of the port: "keyboard up" -> "in-app Dock hidden 1 (keyboard 1)" -> "the Dock left the screen: the panel closes
 // with it" within 0.1 s). Apple's flag counts every software keyboard; the Dock's own one is left out here.
+static uint32_t gSMKeyboardOwnsGen = 1;
 static BOOL DMSMDockOwnsKeyboard(void) {
+    if (!gSMKeyboardShown) return NO;
+    static CFTimeInterval cachedAt = -1.0; static uint32_t cachedGen = 0; static BOOL cachedVal = NO;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (cachedGen == gSMKeyboardOwnsGen && now - cachedAt < 0.05) return cachedVal;
+    BOOL ans = NO;
     Class dw = objc_getClass("SBFloatingDockWindow");
-    if (!dw) return NO;
-    SEL frSel = NSSelectorFromString(@"firstResponder");
-    for (UIWindow *w in DMAllWindows()) {
-        if (![w isKindOfClass:dw] || w.hidden || !w.isKeyWindow || ![w respondsToSelector:frSel]) continue;   // (and key: an app's keyboard while the search field
-                                                                                                         //  stays first responder is the app's, logic test F5)
-        id fr = ((id (*)(id, SEL))objc_msgSend)(w, frSel);
-        if ([fr isKindOfClass:[UIResponder class]] && [fr isFirstResponder] && [fr conformsToProtocol:@protocol(UITextInput)]) return YES;
+    if (dw) {
+        SEL frSel = NSSelectorFromString(@"firstResponder");
+        for (UIWindow *w in DMAllWindows()) {
+            if (![w isKindOfClass:dw] || w.hidden || !w.isKeyWindow || ![w respondsToSelector:frSel]) continue;   // (and key: an app's keyboard while the search field
+                                                                                                             //  stays first responder is the app's, logic test F5)
+            id fr = ((id (*)(id, SEL))objc_msgSend)(w, frSel);
+            if ([fr isKindOfClass:[UIResponder class]] && [fr isFirstResponder] && [fr conformsToProtocol:@protocol(UITextInput)]) { ans = YES; break; }
+        }
     }
-    return NO;
+    cachedAt = now; cachedGen = gSMKeyboardOwnsGen; cachedVal = ans;
+    return ans;
 }
 static NSHashTable *gSMSwitcherKBVCs;
 static void DMSMSyncKeyboardDockLevel(void) {
@@ -48681,6 +49291,7 @@ static BOOL DMSMUpdateKeyboardFromNotification(id n, CGRect *rawOut) {
         return gSMKeyboardShown;
     }
     gSMKeyboardShown = docked;
+    gSMKeyboardOwnsGen++;
     gSMKeyboardFrame = docked ? MSBDKeyboardNoteOnScreen(f, g, scr) : CGRectZero;
     DMSMSyncKeyboardDockLevel();
     return docked;
@@ -49639,6 +50250,7 @@ static void DMAutoHideSMRetop(BOOL layout, BOOL active, BOOL modeChanged) {
 #include "SMCards.h"         // (iPadOS's App Switcher shows each window of a desktop as a card of its own, as the other engines: 1.7.1 item 6)
 #include "SMResizeEdges.h"   // (a window's top resize zone at the title bar's outer edge, pointer: 1.5.2 item 7)
 #include "ResizeFact.h"      // (macOS's resize pointers, SpringBoard's half: which resize place is under the pointer, 1.8.9 F51)
+#include "PointerShakeSB.h"  // (Shake Pointer to Locate, SpringBoard's half: per-screen hover detector, 1.8.9.2)
 #include "SMResizeAnchor.h"   // (a corner or side drag keeps the window's opposite corner, iPadOS 16 and 17: 1.7.0)
 #include "SpotlightBridge.h"   // (our sections in Apple's Spotlight -- Actions, Windows -- SpringBoard's half: 1.4.3, S-3)
 // The windows' corner radius (Stage Manager's own: rounder than a Mac window): under whichever name this iPadOS has (stageCornerRaddii, sic,
@@ -49867,6 +50479,7 @@ static void DMPrewarmQuitAddFromKill(id process, long long reason) {
     if (![b isKindOfClass:[NSString class]]) return;
     NSString *bid = [b copy];
     DMNoteAppQuitting(bid);   // (the App Switcher clean-up: the app's next end is this quit)
+    dispatch_async(dispatch_get_main_queue(), ^{ DMWindowPinOnBundleClosed(bid); });
     dispatch_block_t quit = ^{ DMPrewarmQuitAdd(bid); DMMSWForgetApp(bid); dispatch_async(dispatch_get_main_queue(), ^{ DMMSWMWCloseQuitAway(bid); }); };
     if ([NSThread isMainThread]) quit();
     else dispatch_async(dispatch_get_main_queue(), quit);
@@ -50713,7 +51326,87 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
 #include "WindowAPI.h"
 #include "WindowKeys.h"
 #include "CustomShortcuts.h"   // (Custom Shortcuts, on for new installs since 1.8.7: 1.8.5 item 2, based on KeyPilot by wanghuangjie)
+static BOOL DMQuitCommandTabVisible(void) {
+    id ct = DMSBManager("SBCommandTabController");
+    if (!ct) return NO;
+    if (DMALIvarObj(ct, "_commandTabViewController") != nil) return YES;
+    if (DMMSWHasMethod(object_getClass(ct), @"isVisible", @"B@:")) {
+        return ((BOOL (*)(id, SEL))objc_msgSend)(ct, NSSelectorFromString(@"isVisible"));
+    }
+    return NO;
+}
+static BOOL DMQuitAppIsExcluded(SBApplication *app) {
+    if (!app) return NO;
+    NSString *bid = app.bundleIdentifier;
+    return bid.length > 0 && MSBDQuitAppKeepsCmdQ(bid.UTF8String);
+}
+static BOOL DMRunCommandQNow(void) {
+    if (gStockBar || DMStockBarPending() || DMBeingSwitchedOff()) return NO;
+    if (DMCSRecording() || MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand)) return NO;
+    if (DMQuitCommandTabVisible()) return NO;
+    id lm = DMSBManager("SBLockScreenManager");
+    if (DMLockUp(lm) || DMCoverSheetShown() || DMSwitcherVisible()) return NO;
+    if (DMGARefuses(@"Command-Q")) return NO;
+    static CFTimeInterval lastAt = -100.0;
+    CFTimeInterval now = CACurrentMediaTime();
+    DMNativeWindow *nw = DMNativeActiveApp();
+    if (nw) {
+        if ([nw isKindOfClass:[DMFinderWindow class]]) return NO;   // Mac Finder does not quit on Command-Q
+        if (now - lastAt < 0.25) return YES;
+        lastAt = now;
+        [nw close];
+        return YES;
+    }
+    SBApplication *app = DMActiveApp();
+    if (!app || DMQuitAppIsExcluded(app)) return NO;
+    if (now - lastAt < 0.25) return YES;
+    lastAt = now;
+    DMForceQuit(app);
+    return YES;
+}
+static BOOL DMSpringBoardTakesCmdQPresses(NSSet<UIPress *> *presses) {
+    if (DMQuitCommandTabVisible()) return NO;
+    for (UIPress *p in presses) {
+        if (!p.key) continue;
+        SBApplication *fg = DMActiveApp();
+        if (!DMNativeActiveApp() && DMQuitAppIsExcluded(fg)) continue;
+        bool yours = MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand);
+        if (MSBDQuitCmdQMatches((long)p.key.keyCode, p.key.charactersIgnoringModifiers.UTF8String, (unsigned long long)p.key.modifierFlags, yours, DMCSRecording())) {
+            if (gOverlay) DMOverlayEscape(nil);
+            return DMRunCommandQNow();
+        }
+    }
+    return NO;
+}
+static void DMQuitPublishCmdQYours(void) {
+    static int tok = NOTIFY_TOKEN_INVALID;
+    if (tok == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDQuitYoursState, &tok) != NOTIFY_STATUS_OK) { tok = NOTIFY_TOKEN_INVALID; return; }
+    bool barListening = !gStockBar && !DMStockBarPending() && !DMBeingSwitchedOff();
+    uint64_t want = MSBDQuitStateWord(barListening, MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand));
+    uint64_t cur = UINT64_MAX;
+    if (notify_get_state(tok, &cur) == NOTIFY_STATUS_OK && cur == want) return;
+    notify_set_state(tok, want);
+    notify_post(kMSBDQuitYoursState);
+}
+static void DMQuitInstallCmdQShortcut(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    static int fromAppTok = NOTIFY_TOKEN_INVALID, recTok = NOTIFY_TOKEN_INVALID, yoursTok = NOTIFY_TOKEN_INVALID;
+    notify_register_dispatch(kMSBDQuitFromAppNote, &fromAppTok, dispatch_get_main_queue(), ^(int t) {
+        if (!DMHardwareKeyboardAttached() && !DMTestFlag("/tmp/macstatusbar-debug")) return;
+        if (DMQuitCommandTabVisible()) return;
+        SBApplication *fg = DMActiveApp();
+        if (!DMNativeActiveApp() && DMQuitAppIsExcluded(fg)) return;
+        if (gOverlay) DMOverlayEscape(nil);
+        (void)DMRunCommandQNow();
+    });
+    notify_register_dispatch(kMSBDCSRecordingNote, &recTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); });
+    notify_register_dispatch(kMSBDKCYoursState, &yoursTok, dispatch_get_main_queue(), ^(int t) { DMQuitPublishCmdQYours(); });
+    DMQuitPublishCmdQYours();
+}
 #include "TitleBarTap.h"
 #include "WindowFront.h"   // (windows brought to the front as on a Mac, on every engine: 1.8.4.1 item 6)
+#include "WindowPin.h"     // (Pin Window across every engine and built-in Mac windows: 1.8.9.2)
 #include "KeepCovered.h"   // (Keep Covered Windows in Front, off unless switched on: 1.8.4.1 item 7)
 #include "BarReveal.h"   // (the menu bar over a full-screen app that hides it: the pointer at the top edge or a swipe down, 1.8.4.3 item 12)

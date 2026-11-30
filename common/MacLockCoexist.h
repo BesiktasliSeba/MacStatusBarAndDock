@@ -291,10 +291,10 @@ static inline int MLWholeFaceFind(const MLTable *t, MLClassCache *cc, CALayer *c
 }
 
 // ---- the parts and the state file (3.4 5) ----
-enum { kMLPartClock = 0, kMLPartBackground, kMLPartCards, kMLPartUser, kMLPartPair, kMLPartCount };
+enum { kMLPartClock = 0, kMLPartBackground, kMLPartCards, kMLPartUser, kMLPartPair, kMLPartGroupNotifs, kMLPartCount };
 enum { kMLWhyNone = 0, kMLWhyMethod = 1, kMLWhyView = 2, kMLWhyWholeFace = 3, kMLWhyOutcome = 4 };
 static inline const char *MLPartKey(int part) {
-    static const char *k[] = { "clock", "background", "cards", "user", "pair" };
+    static const char *k[] = { "clock", "background", "cards", "user", "pair", "groupNotifs" };
     return part >= 0 && part < kMLPartCount ? k[part] : "?";
 }
 static inline const char *MLWhyWord(int why) {
@@ -337,12 +337,15 @@ static inline int MLWatchNames(int part, BOOL prominentClock, MLWatchName *out, 
                                            {"CSProminentSubtitleDateView", NULL}, {"CSProminentTextElementView", NULL} };
     static const MLWatchName back[] = { {"SBFWallpaperView", "arallax"}, {"SBFStaticWallpaperView", "arallax"}, {"SBUIBackgroundView", NULL} };
     static const MLWatchName cards[] = { {"PLPlatterView", NULL}, {"NCNotificationShortLookView", "NumberOf"} };
+    static const MLWatchName groupNotifs[] = { {"NCNotificationStructuredListViewController", NULL}, {"NCNotificationListView", NULL},
+                                               {"NCNotificationMasterList", NULL}, {"NCNotificationRootList", NULL}, {"CSCombinedListViewController", NULL} };
     int n = 0;
     #define MLADD(arr) for (size_t i = 0; i < sizeof(arr) / sizeof(arr[0]) && n < max; i++) out[n++] = arr[i]
     switch (part) {
         case kMLPartClock: MLADD(clock); if (prominentClock) { MLADD(clock17); } break;
         case kMLPartBackground: MLADD(back); break;
         case kMLPartCards: MLADD(cards); break;
+        case kMLPartGroupNotifs: MLADD(groupNotifs); break;
         default: break;
     }
     #undef MLADD

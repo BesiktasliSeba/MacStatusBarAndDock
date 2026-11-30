@@ -22,6 +22,7 @@
 #include <errno.h>
 #include <stdlib.h>
 #include "../common/DriveEject.h"
+#include "../common/DriveEjectPolicy.h"
 #include "DAEject.h"
 
 static id Call(id o, NSString *sel) { SEL s = NSSelectorFromString(sel); return [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil; }
@@ -54,10 +55,29 @@ static BOOL BusyError(NSError *e) {   // (in use: a file open on it -- the kerne
     }
     return NO;
 }
-// Where StorageKit is not there (iPadOS 15): DiskArbitration (DAEject.h). One line and the exit code, as for StorageKit's eject.
+// Where StorageKit is not there (iPadOS 15): DiskArbitration (DAEject.h), gated through the same MSBDEjectEvaluatePolicy boot/internal checks.
 static int EjectWithoutStorageKit(NSString *vol, NSString *from) {
     NSString *bsd = MSBDDriveBSDName(from);
     if (!bsd) { printf("error: the system doesn't know that drive's disk\n"); return 1; }
+    int daPres = 0, daHasInt = 0, daInt = 0, daRem = 0, daEj = 0; char daProto[64] = "";
+    MSBDDAQueryInfo(bsd.UTF8String, &daPres, &daHasInt, &daInt, &daRem, &daEj, daProto, sizeof(daProto));
+    char canon[PATH_MAX];
+    const char *canonPath = realpath(vol.fileSystemRepresentation, canon) ? canon : vol.fileSystemRepresentation;
+    MSBDEjectCheckInput pol = {
+        .canonicalMountPath = canonPath,
+        .bsdName = bsd.UTF8String,
+        .skPresent = 0,
+        .skIsInternal = 0,
+        .skIsExternal = 0,
+        .skIsRemovable = 0,
+        .daPresent = daPres,
+        .daHasInternalKey = daHasInt,
+        .daIsInternal = daInt,
+        .daIsRemovable = daRem,
+        .daIsEjectable = daEj,
+        .daProtocol = daProto
+    };
+    if (MSBDEjectEvaluatePolicy(&pol) != MSBD_EJECT_ALLOW) { printf("refused: it is the iPad's own storage\n"); return 2; }
     MSBDDAResult r = MSBDDAEject(bsd.UTF8String, vol.fileSystemRepresentation);
     if (r.code == 0) { printf("ok\n"); return 0; }
     if (r.code == 3) { printf("busy: %s\n", r.why[0] ? r.why : "in use"); return 3; }
@@ -101,9 +121,27 @@ int main(int argc, char **argv) {
         if (!m) return EjectWithoutStorageKit(vol, from);
         id disk = DiskForPath(m, vol);
         if (!disk) { printf("error: the system doesn't know that drive\n"); return 1; }
-        if (CallB(disk, @"isInternal") || !(CallB(disk, @"isExternal") || CallB(disk, @"isRemovable"))) { printf("refused: it is the iPad's own storage\n"); return 2; }
         id whole = WholeDisk(m, disk) ?: disk;
-        if (CallB(whole, @"isInternal")) { printf("refused: it is the iPad's own storage\n"); return 2; }
+        NSString *bsd = [Call(disk, @"diskIdentifier") description] ?: MSBDDriveBSDName(from);
+        int daPres = 0, daHasInt = 0, daInt = 0, daRem = 0, daEj = 0; char daProto[64] = "";
+        MSBDDAQueryInfo(bsd.UTF8String, &daPres, &daHasInt, &daInt, &daRem, &daEj, daProto, sizeof(daProto));
+        char canon[PATH_MAX];
+        const char *canonPath = realpath(vol.fileSystemRepresentation, canon) ? canon : vol.fileSystemRepresentation;
+        MSBDEjectCheckInput pol = {
+            .canonicalMountPath = canonPath,
+            .bsdName = bsd.UTF8String,
+            .skPresent = 1,
+            .skIsInternal = (CallB(disk, @"isInternal") || CallB(whole, @"isInternal")) ? 1 : 0,
+            .skIsExternal = (CallB(disk, @"isExternal") || CallB(whole, @"isExternal")) ? 1 : 0,
+            .skIsRemovable = (CallB(disk, @"isRemovable") || CallB(whole, @"isRemovable")) ? 1 : 0,
+            .daPresent = daPres,
+            .daHasInternalKey = daHasInt,
+            .daIsInternal = daInt,
+            .daIsRemovable = daRem,
+            .daIsEjectable = daEj,
+            .daProtocol = daProto
+        };
+        if (MSBDEjectEvaluatePolicy(&pol) != MSBD_EJECT_ALLOW) { printf("refused: it is the iPad's own storage\n"); return 2; }
         SEL ej = NSSelectorFromString(@"ejectWithError:");
         if (![whole respondsToSelector:ej]) { printf("error: this iPadOS can't eject it here\n"); return 1; }
         NSError *e = nil;

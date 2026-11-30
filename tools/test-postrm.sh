@@ -23,6 +23,8 @@ $M/Library/Caches/com.besiktasliseba.macsettings.landscapeicons.plist
 $P/com.besiktasliseba.macstatusbar.prewarm.plist $P/com.besiktasliseba.macstatusbar.prewarm.diag.plist $P/MacStatusBarAndDock-PrewarmQuitSet.plist
 $P/MacStatusBarAndDock-PrewarmBlockOff.txt $P/MacStatusBarAndDock-PrewarmBlockStarts.txt $P/MacStatusBarAndDock-CCTile.plist $P/MacStatusBarAndDock-CCTile-SSH.plist
 $P/MacStatusBarAndDock-PrewarmBlockArmed.txt $P/MacStatusBarAndDock-PrewarmBlockArmed.txt.new $P/MacStatusBarAndDock-NoPrewarmBlock.txt
+$P/com.besiktasliseba.macstatusbar.optperf.plist $P/MacStatusBarAndDock-CrashReporterState.plist $P/MacStatusBarAndDock-LockPosterCap.plist $P/com.besiktasliseba.macstatusbar.windowpin.plist
+$J/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemorySnapshot.plist $J/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemoryAction.plist $J/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/JetsamHistory.plist $J/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/OpenCrashReportPath.txt
 $J/var/lib/macstatusbaranddock/chargelimit.plist $J/var/log/msbdcharge.log $J/var/log/msbdcharge.log.old"
 KEPT="$P/com.besiktasliseba.macstatusbaranddock.plist $P/com.besiktasliseba.macstatusbar.plist $P/com.opa334.choicyprefs.plist $J/var/lib/macstatusbaranddock/migrated
 $J/var/log/other.log $M/Library/Caches/other.plist"

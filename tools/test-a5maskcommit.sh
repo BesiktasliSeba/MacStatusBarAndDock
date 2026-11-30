@@ -98,10 +98,13 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # light, the same making-active of the window behind), and -minimize and -show ask it for the rect a window flies into or grows out of
   # and tell it a window landed: an animation's target, no focus, key window or level change;
   # 1.8.9.1: NativeWindow.h raises main-screen UITextEffectsWindows over an active native window and restores their saved levels at rest, routes in-layer
-  # UIKit edit-menu overlay hits, orders visible native windows in DMNativeBringAllToFront, and follows Fill/Zoom title records on desktop relayouts:
-  # no change to MSBNativeLayer's own focus, key window or level on Aerial 5
-  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = a943d6d69abff38b ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 75f2a400732e9efb ] \
-     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.1 (no focus, key window or MSBNativeLayer level change)"
+  # UIKit edit-menu overlay hits, orders visible native windows in DMNativeBringAllToFront, and follows Fill/Zoom title records on desktop relayouts;
+  # 1.8.9.2: smooth drag/resize start catch-up (_moveDrag, _resizeDrag, -gestureRecognizer:shouldReceiveTouch:) with no change to MSBNativeLayer's
+  # own focus, key window or level on Aerial 5; the Cut/Copy/Paste callout raised over an active native window (UITextEffectsWindow level, as
+  # 1.8.9.1's), and the pinned-window layer with its typing-focus keep (NativeWindow.h + Finder.h: Pin Window, held off in 1.8.9.2, so inert):
+  # reviewed in the three 1.8.9.2 reviews and on Aerial 5 in the device passes; MSBNativeLayer's own focus, key window and level unchanged
+  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = c2e4b7d2806a4f17 ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = bc7e301bc93fe2eb ] \
+     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.2 (no focus, key window or MSBNativeLayer level change)"
   else no "NativeWindow.h, Finder.h or KeyboardBehind.h changed"; fi
   # the trace and the kill switch are debug only
   [ "$(ifdebug "$X" 'return DMTestFlag("/tmp/msb-a5-maskold");')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskDebugAtCommit(void) {')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskTrace(UIView *stage, CGSize was, CGSize now) {')" = yes ] \

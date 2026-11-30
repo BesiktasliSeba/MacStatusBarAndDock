@@ -66,7 +66,7 @@ MacAddToFolder_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls
 
 MacLockScreen_FILES = MacLockScreen.x
 MacLockScreen_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls
-MacLockScreen_FRAMEWORKS = UIKit QuartzCore CoreGraphics
+MacLockScreen_FRAMEWORKS = UIKit QuartzCore CoreGraphics ImageIO
 
 SUBPROJECTS += sshtoggled
 

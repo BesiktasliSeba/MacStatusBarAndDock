@@ -108,6 +108,7 @@ static NSMutableSet<NSString *> *gAppsEndedInCrash, *gAppsEndedByQuit, *gAppsQui
 static void DMPrewarmQuitAdd(NSString *b) { if (b.length && ![gPrewarmQuitSet containsObject:b]) [gPrewarmQuitSet addObject:b]; }
 static void DMMSWForgetApp(NSString *b) {}
 static void DMMSWMWCloseQuitAway(NSString *b) {}
+static void DMWindowPinOnBundleClosed(NSString *b) { (void)b; }
 // (SBMainSwitcherViewController: its cards as app layouts of display items, and the delete it is asked for)
 @interface SSTItem : NSObject
 @property (nonatomic, copy) NSString *bundleIdentifier;

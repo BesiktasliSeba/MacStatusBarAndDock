@@ -13,8 +13,10 @@
 #import "../../common/LineSwitch.h"
 #import "../../common/SliderCells.h"   // (our slider rows: value labels that fit, live sliders; shared with the Dock page)
 #import "MSBAcknowledgementsController.h"   // (Acknowledgements, 1.8.5: KeyPilot)
+#import "MSBOptimizePerformanceController.h"   // (Optimize Performance & Memory Monitor, 1.8.9.2)
 #import "MSBAppSizesController.h"   // (App Window Sizes, 1.8.8: the Windows & Multitasking row's value)
 NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Screen group's row value, MSBMacLockScreenController.m)
+#import "../../common/SettingsRoot.h"
 #import "../../common/AppleMultitasking.h"   // (Apple's multitasking settings on the Windows & Multitasking page, 1.6.0: AppleMultitaskingTable.h)
 #import "../../common/EngineBuilds.h"
 #import "../../common/StageManagerAvailable.h"
@@ -566,6 +568,10 @@ static BOOL MSBDesktopRowListed(void) {
 	BOOL (*listed)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDDesktopRowListed");
 	return listed && listed();
 }
+static BOOL MSBOptimizePerformanceRowListed(void) {
+	BOOL (*listed)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDOptimizePerformanceRowListed");
+	return listed && listed();
+}
 static UIImage *MSBDesktopIcon(void) { return [UIImage imageNamed:@"desktop" inBundle:[NSBundle bundleForClass:[MSBRootListController class]] compatibleWithTraitCollection:nil]; }
 // Finder as stored (finderEnabled, on unless set): the desktop is Finder's, so its page notes when Finder is off.
 static BOOL MSBFinderStored(void) { return MSBDFinderStored(); }   // (as SpringBoard reads it: common/OwnPageState.h, the Dock page's and the search's too)
@@ -747,6 +753,15 @@ MSBD_LINE_SWITCH_METHODS
 	[self presentViewController:alert animated:YES completion:nil];
 }
 
+- (void)msb_openOptimizePerformance:(PSSpecifier *)specifier {
+	if (self.navigationController) {
+		[self.navigationController pushViewController:[MSBOptimizePerformanceController new] animated:YES];
+		return;
+	}
+	NSURL *u = [NSURL URLWithString:MSBDSettingsLink(@"prefs:root=MAC_OPTIMIZE_PERFORMANCE")];
+	if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+}
+
 - (void)msb_reportProblem:(PSSpecifier *)specifier {
 	NSString *engine = MSBEngineShownWithoutRow();   // (the engine that really runs, as the Window Engine row shows it: -readPreferenceValue: below)
 	MSBDOpenReport(MSBDReportProblemURL([engine isKindOfClass:[NSString class]] && ![engine isEqualToString:@"none"] ? engine : nil));
@@ -922,6 +937,15 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				NSMutableArray *all = [_specifiers mutableCopy];
 				if (at != NSNotFound) [all insertObject:link atIndex:at];
 				else { [all addObject:[PSSpecifier groupSpecifierWithID:@"DESKTOP_LINK_GROUP"]]; [all addObject:link]; }
+				_specifiers = all;
+			}
+			if (!MSBOptimizePerformanceRowListed()) {
+				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"OPTPERF_LINK_GROUP"];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Optimize Performance" target:self set:NULL get:NULL detail:[MSBOptimizePerformanceController class] cell:PSLinkCell edit:Nil];
+				link.identifier = @"MAC_OPTIMIZE_PERFORMANCE";
+				NSMutableArray *all = [_specifiers mutableCopy];
+				[all addObject:g];
+				[all addObject:link];
 				_specifiers = all;
 			}
 		}
@@ -1433,7 +1457,8 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 	for (PSSpecifier *spec in _specifiers) {
 		BOOL icons = [spec.identifier isEqualToString:@"DESKTOP_ICONS"];
 		if (!icons && ![spec.identifier isEqualToString:@"DESKTOP_HIDE_NAMES"] && ![spec.identifier isEqualToString:@"DESKTOP_ICON_SIZE"]
-		    && ![spec.identifier isEqualToString:@"DESKTOP_APP_CORNER"] && ![spec.identifier isEqualToString:@"DESKTOP_STICKY_NOTES"]) continue;   // (Show Sticky Notes, 1.8.8.1: the notes live on the desktop)
+		    && ![spec.identifier isEqualToString:@"DESKTOP_APP_CORNER"] && ![spec.identifier isEqualToString:@"DESKTOP_STICKY_NOTES"]
+		    && ![spec.identifier isEqualToString:@"DESKTOP_SHOW_IPAD_DRIVE"] && ![spec.identifier isEqualToString:@"DESKTOP_SHOW_EXTERNAL_DRIVES"]) continue;   // (Show Sticky Notes & volume switches: live on the desktop)
 		if (icons && ![self msb_desktopPage]) continue;
 		[spec setProperty:@(icons ? finder : on) forKey:@"enabled"];
 		if (reload) [self reloadSpecifier:spec animated:YES];
