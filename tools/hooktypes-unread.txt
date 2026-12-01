@@ -1,0 +1,168 @@
+# hooktypes-unread.txt -- hooked methods whose iPadOS types are not read yet (test-hooktypes.sh, all .x files, 1.8.9.3): each is a SKIP
+# while it is not in hooktypes-ipados.txt; one read there now, or hooked nowhere any more, fails, so this list only shrinks. A NEW hook
+# must have its method read (or be another tweak's class: hooktypes-thirdparty.txt), never be added here.
+# -[Class selector] <TAB> why it is not read
++[BatteryUIResourceClass genuineBatteryStatus]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[BatteryUIResourceClass getBatteryHealthServiceState]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[BatteryUIResourceClass getBatteryMaximumCapacityPercentWithError:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[BatteryUIResourceClass getBatteryMaximumCapacityPercent]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[BatteryUIResourceClass getManagementState]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[BatteryUIResourceClass isQMaxUnknown]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[PLModelingUtilities isiPhone]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[SBHLibraryCategoryPodIconView activateShortcut:withBundleIdentifier:forIconView:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
++[STUIStatusBarVisualProvider_Pad baselineOffset]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[STUIStatusBarVisualProvider_Pad height]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[STUIStatusBarVisualProvider_RoundedPad baselineOffset]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
++[STUIStatusBarVisualProvider_RoundedPad height]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setActive:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setActive:withOptions:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setCategory:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setCategory:mode:options:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setCategory:mode:routeSharingPolicy:options:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setCategory:withOptions:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AVAudioSession setMode:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AppleEthernetSettingsController viewDidLayoutSubviews]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AppleEthernetSettingsController viewDidLoad]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[AppleEthernetSettingsController viewWillAppear:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController aboutBatteriesGroupSpecifier]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController chargeCapacityGroupSpecifier]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController cleanEnergyChargingGroupSpecifier]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController handleURL:withCompletion:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController peakPowerCapacityGroupSpecifier]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController setUpChargingOptionsSpecifiers]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController smartChargingGroupSpecifier]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController specifiers]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryHealthUIController viewWillAppear:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryUIController handleURL:withCompletion:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryUIController prepareHandlingURLForSpecifierID:resourceDictionary:animatePush:withCompletion:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryUIController setUpBatteryHealthGroup]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[BatteryUIController setUpBatteryHealthSpecifiers]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[DBSHomeScreenPadListController specifiers]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[DBSSettingsController _localizeAutoLockTitlesWithSpecifiers:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[DBSSettingsController _updateAutoLockSpecifiers:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[DBSSettingsController updateAutoLockSpecifier]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[FBScene accessibilitySceneFrame]	the class is in FrontBoard/SpringBoard/UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[MTLumaDodgePillView didMoveToWindow]	the class is in MaterialKit, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[MTLumaDodgePillView setHidden:]	the class is in MaterialKit, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[MTStaticColorPillView didMoveToWindow]	the class is in MaterialKit, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[MTStaticColorPillView layoutSubviews]	the class is in MaterialKit, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[MTStaticColorPillView setHidden:]	the class is in MaterialKit, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[NCNotificationDispatcher modifyNotificationWithRequest:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[NCNotificationDispatcher postNotificationWithRequest:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[NCNotificationDispatcher withdrawNotificationWithRequest:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PSGGeneralController specifiers]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PSUIPrefsListController addSpecifier:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController addSpecifiersFromArray:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController dm_homeBarEnabled:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController dm_setHomeBar:specifier:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController dm_setSSH:specifier:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController dm_sshEnabled:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController handleURL:withCompletion:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertContiguousSpecifiers:afterSpecifier:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertContiguousSpecifiers:afterSpecifierID:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertContiguousSpecifiers:atEndOfGroup:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertContiguousSpecifiers:atIndex:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertSpecifier:afterSpecifier:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertSpecifier:afterSpecifierID:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertSpecifier:atEndOfGroup:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController insertSpecifier:atIndex:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController msbd_searchEscape:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController msbd_searchFind:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController msbd_searchOpen:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController removeSpecifier:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController removeSpecifierID:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController replaceContiguousSpecifiers:withSpecifiers:animated:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController setSpecifiers:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController specifierForID:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController viewWillAppear:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PSUIPrefsListController viewWillDisappear:]	the class is in PreferencesUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[PUIDPointerController _handleAccessibilityPointerSizePreferencesDidChange]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PUIDPointerRenderingRootViewController hidePointer]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PUIDPointerRenderingRootViewController setPointerState:options:updateHandlerCollection:error:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PUIDPointerShapeView layoutSubviews]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PUIDPointerShapeView setIntensity:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PUIDPointerShapeView setPointerShape:animated:completion:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PreferencesAppController processURL:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[PreferencesAppController processURL:animated:fromSearch:withCompletion:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[SBAppResizeGrabberView setAlpha:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBApplication isMedusaCapable]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBBootDefaults dontLockAfterCrash]	the class is in SpringBoardFoundation, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _compactSpacingHorizontallyForModel:withColumns:layoutAttributes:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _compactSpacingVerticallyForModel:withColumns:layoutAttributes:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _dodgeFullyOccludedWindowsToNearestVisibleEdgeInModel:layoutAttributes:draggingItem:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _expandSpacingHorizontallyForModel:withColumns:previousResolvedModelIfAny:layoutAttributes:draggingItem:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _expandSpacingVerticallyForModel:withColumns:layoutAttributes:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _horizontallyCenterModel:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController _verticallyCenterModel:withColumns:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBChamoisOverlappingController modelForPreferredModel:initialStageFrame:layoutAttributes:draggingItem:modelBeforeDragging:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBContinuousExposeModuleViewController _toggleSelected]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[SBControlCenterWindow setHidden:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBDisplayItemLayoutAttributesCalculator initialStageFrameForAppLayout:containerOrientation:chamoisLayoutAttributes:floatingDockHeight:screenScale:bounds:prefersStripHidden:prefersDockHidden:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBDisplayItemLayoutGrid nearestGridSizeForProposedSize:inBounds:contentOrientation:layoutRestrictionInfo:screenScale:chamoisLayoutAttributes:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBDockIconListView layoutIconsIfNeededUsingAnimator:options:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBDockSuggestionsIconListView layoutSubviews]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[SBFloatingDockPlatterView didMoveToWindow]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView dm_apply]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView dm_hover:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView dm_startLink]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView dm_stopLink]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView dm_tick:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView setAlpha:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockPlatterView setHidden:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockView setAlpha:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockView setHidden:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFloatingDockWindow setWindowLevel:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBFolderContainerView didMoveToSuperview]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconBadgeView didMoveToSuperview]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconBadgeView setAlpha:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconBadgeView setHidden:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconListPageControl layoutSubviews]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconListPageControl setHidden:]	the class is in SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconView didMoveToSuperview]	the class is in SpringBoard/SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBIconView setTransform:]	the class is in SpringBoard/SpringBoardHome, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBReusableSnapshotItemContainer didMoveToWindow]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBReusableSnapshotItemContainer hitTest:withEvent:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBReusableSnapshotItemContainer layoutSubviews]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBReusableSnapshotItemContainer pointInside:withEvent:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBReusableSnapshotItemContainer setAccessibilityIdentifier:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SBTopAffordanceDotsView setAlpha:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SCContentViewController heightConstraint]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[SCContentViewController setiPadHeight:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[STUIStatusBarVisualProvider_Pad clockFont]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[STUIStatusBarVisualProvider_Pad normalFont]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[STUIStatusBarVisualProvider_Pad styleAttributesForStyle:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[SpringBoard pressesBegan:withEvent:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SpringBoard pressesCancelled:withEvent:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[SpringBoard pressesEnded:withEvent:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[UIStatusBarWindow setAlpha:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[UIStatusBarWindow setHidden:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[UIStatusBar_Modern setAlpha:]	the class is in SpringBoard/UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[UIStatusBar_Modern setHidden:]	the class is in SpringBoard/UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[UIViewController tableView:didSelectRowAtIndexPath:]	the class is in BannerKit/ControlCenterUI/PlatterKit/Preferences/SpringBoard/SpringBoardHome/SpringBoardUIServices/UIKitCore/UserNotificationsUIKit, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[WFNetworkSettingsViewController viewDidAppear:]	the class is in WiFiKitUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[WFNetworkSettingsViewController viewDidLayoutSubviews]	the class is in WiFiKitUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[WFNetworkSettingsViewController viewWillAppear:]	the class is in WiFiKitUI, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_SBTopAffordanceView layoutSubviews]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_SBTopAffordanceView setAlpha:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_SBTopAffordanceView setHidden:]	the class is in SpringBoard, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIContextMenuCell preferredLayoutAttributesFittingAttributes:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIKeyboardLayerHostView didMoveToWindow]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBar didMoveToSuperview]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBar hitTest:withEvent:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBar setAlpha:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBar setHidden:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarActivityItem canEnableDisplayItem:fromData:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarForegroundView didAddSubview:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarForegroundView didMoveToWindow]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarForegroundView dm_layoutLogoBody]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarForegroundView dm_layoutLogo]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarForegroundView layoutSubviews]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarForegroundView setAlpha:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarForegroundView setHidden:]	its class is in no image read yet (Settings bundles, apps and daemons outside the dyld cache, or images not pulled)
+-[_UIStatusBarIndicatorVPNItem canEnableDisplayItem:fromData:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarPillBackgroundActivityItem _backgroundColorForActivityWithIdentifier:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarStringView didMoveToSuperview]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarStringView setAlpha:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarStringView setTextColor:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarStringView setTransform:]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent
+-[_UIStatusBarStringView tintColorDidChange]	the class is in UIKitCore, which defines no such method on 15.6.1-18.5: inherited from a superclass not read, or absent

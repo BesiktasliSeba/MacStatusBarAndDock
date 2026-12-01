@@ -18,6 +18,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
+#import <pthread.h>
 #import "../common/OtherTweaks.h"
 #import "../common/InputDevices.h"   // (the pointer and keyboard as our rows show them, and the rule: MSBDEthernetListed)
 
@@ -28,6 +29,8 @@ static void MLog(NSString *line) {   // (debug builds only: release builds write
     fprintf(f, "%s\n", line.UTF8String); fclose(f);
 #endif
 }
+
+static void EthernetInstallDetailFixIfLoaded(void);
 
 // AppleEthernetSettingsController lives in a plugin bundle Settings only loads once you actually navigate to Ethernet — it almost
 // certainly does not exist yet when this dylib's %ctor runs at Preferences' launch, so hooking it directly (objc_getClass would return
@@ -46,6 +49,7 @@ static void MLog(NSString *line) {   // (debug builds only: release builds write
 // lifecycle the crash actually happens — it is simply never reached.
 %hook UIViewController
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    EthernetInstallDetailFixIfLoaded();
     Class listClass = objc_getClass("AppleEthernetController");
     MLog([NSString stringWithFormat:@"[ethernetfix] didSelectRow on %@ (listClass %@, match %d)", NSStringFromClass([self class]), listClass ? @"found" : @"NOT found", listClass && [self isKindOfClass:listClass]]);
     if (listClass && [self isKindOfClass:listClass]) {
@@ -278,6 +282,28 @@ static void EthernetFollowDevices(void) {
     notify_register_dispatch(MSBD_KEYBOARD_CHANGED, &t2, dispatch_get_main_queue(), later);
 }
 
+static pthread_mutex_t gEthernetDetailLock = PTHREAD_MUTEX_INITIALIZER;
+static BOOL gEthernetDetailInstalled = NO;
+static id gEthernetBundleObserver = nil;
+
+// AppleEthernetSettingsController lives in a Settings plugin bundle loaded only when navigating to Ethernet, so it does not exist at
+// cold launch (%init resolves a class once). Listening to NSBundleDidLoadNotification (plus checking on row selection) installs the
+// EthernetDetailFix group synchronously as soon as that bundle loads and removes the observer, with zero timers at rest (1.8.9.3).
+static void EthernetInstallDetailFixIfLoaded(void) {
+    pthread_mutex_lock(&gEthernetDetailLock);
+    if (gEthernetDetailInstalled || !objc_getClass("AppleEthernetSettingsController")) {
+        pthread_mutex_unlock(&gEthernetDetailLock);
+        return;
+    }
+    gEthernetDetailInstalled = YES;
+    id obs = gEthernetBundleObserver;
+    gEthernetBundleObserver = nil;
+    pthread_mutex_unlock(&gEthernetDetailLock);
+    %init(EthernetDetailFix);
+    MLog(@"[ethernetfix] AppleEthernetSettingsController became available -- EthernetDetailFix hook installed");
+    if (obs) [[NSNotificationCenter defaultCenter] removeObserver:obs];
+}
+
 %ctor {
     %init;
     if (MSBDOtherTweakDoing(kMSBDDupEthernetSection, NO)) MLog(@"[ethernetfix] Lynx shows the Ethernet section already: ours is not added");
@@ -286,20 +312,13 @@ static void EthernetFollowDevices(void) {
         EthernetFollowDevices();
         MLog(@"[ethernetfix] Ethernet is listed without an adapter unless a pointer and a keyboard are attached (PSSystemConfigurationDynamicStoreEthernetWatcher hooked)");
     } else MLog(@"[ethernetfix] PSSystemConfigurationDynamicStoreEthernetWatcher not found: the Ethernet section shows only with an adapter");
-    // AppleEthernetSettingsController does not exist yet at this point (confirmed live, see the EthernetDetailFix group's
-    // own comment above) -- poll for it rather than %init'ing that group immediately, since %init only ever resolves the
-    // class ONCE, at the moment it's called; a class that shows up later would be silently missed forever otherwise.
-    // Every 0.5s is cheap (a single objc_getClass call) and the timer cancels itself the instant the class is found, so
-    // this costs nothing once Settings has actually been navigated deep enough to load it.
-    static dispatch_source_t ethernetPoll;
-    ethernetPoll = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(ethernetPoll, dispatch_time(DISPATCH_TIME_NOW, 0), (uint64_t)(0.5 * NSEC_PER_SEC), 100 * NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(ethernetPoll, ^{
-        if (objc_getClass("AppleEthernetSettingsController")) {
-            %init(EthernetDetailFix);
-            MLog(@"[ethernetfix] AppleEthernetSettingsController became available -- EthernetDetailFix hook installed");
-            dispatch_source_cancel(ethernetPoll);
-        }
-    });
-    dispatch_resume(ethernetPoll);
+    EthernetInstallDetailFixIfLoaded();
+    pthread_mutex_lock(&gEthernetDetailLock);
+    if (!gEthernetDetailInstalled && !gEthernetBundleObserver) {
+        gEthernetBundleObserver = [[NSNotificationCenter defaultCenter] addObserverForName:NSBundleDidLoadNotification object:nil queue:nil usingBlock:^(NSNotification *note) {
+            (void)note;
+            EthernetInstallDetailFixIfLoaded();
+        }];
+    }
+    pthread_mutex_unlock(&gEthernetDetailLock);
 }

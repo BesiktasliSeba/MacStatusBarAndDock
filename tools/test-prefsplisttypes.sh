@@ -62,4 +62,46 @@ bad altlist-custom-get "items.append({'cell': 'PSLinkCell', 'id': 'BAD_ATL', 'la
 printf '%s\n' '[sp setProperty:@0 forKey:@"autoCaps"];' '[sp setProperty:@"YES" forKey:@"enabled"];' '[sp setProperty:@YES forKey:@"enabled"];' > "$W/c.m"
 check "made to fail: code setting @0 as autoCaps and @\"YES\" as enabled (2 lines; @YES as enabled is right)" \
   "! python3 -I tools/test-prefsplisttypes.py --code $W/c.m > $W/c.out && [ \$(wc -l < $W/c.out) = 2 ] && grep -q 'c.m:1: autoCaps set to @0' $W/c.out && grep -q 'c.m:2: enabled set to the string' $W/c.out"
+
+# 1.8.9.3: the contracts of our getters and setters (1.8.9.2's first test build: Allowed Apps' getter, declared (id), answered @"None" /
+# "%lu Selected" to AltList's multiple selection, which sends the answer -count: Settings crashed) and prefs: links sent with openURL: from
+# inside Settings (More in Optimize Performance did nothing). A page of the test's own, with a class of its own: each wrong one is caught,
+# each right one passes.
+mkdir -p "$W/fx/macstatusbarprefs"
+cat > "$W/fx/macstatusbarprefs/Fx.m" <<'OBJC'
+@implementation MSBFxController
+- (id)fx_count:(PSSpecifier *)spec { NSUInteger n = 0; return n == 0 ? @"None" : [NSString stringWithFormat:@"%lu Selected", (unsigned long)n]; }
+- (NSArray *)fx_list:(PSSpecifier *)spec { return @[]; }
+- (id)fx_apps:(PSSpecifier *)spec { return [self fx_list:spec] ?: @[]; }
+- (BOOL)fx_flag:(PSSpecifier *)spec { return YES; }
+- (void)fx_setFlag:(BOOL)on specifier:(PSSpecifier *)spec { }
+- (void)fx_setValue:(id)value specifier:(PSSpecifier *)spec { }
+- (id)fx_num:(PSSpecifier *)spec { return @(3); }
+- (void)fx_open:(PSSpecifier *)spec { NSURL *u = [NSURL URLWithString:@"prefs:root=SIRI"]; [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil]; }
+- (void)fx_openPushed:(PSSpecifier *)spec { if (self.navigationController) { [self.navigationController pushViewController:[UIViewController new] animated:YES]; return; } [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"prefs:root=SIRI"] options:@{} completionHandler:nil]; }
+- (void)fx_web:(PSSpecifier *)spec { [[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://example.com"] options:@{} completionHandler:nil]; }
+@end
+OBJC
+python3 -I -c "
+import plistlib, sys
+L = 'ATLApplicationListMultiSelectionController'
+items = [{'cell': 'PSLinkCell', 'id': 'FX_COUNT', 'label': 'A', 'detail': L, 'get': 'fx_count:'},
+         {'cell': 'PSLinkCell', 'id': 'FX_LIST', 'label': 'B', 'detail': L, 'get': 'fx_list:'},
+         {'cell': 'PSLinkCell', 'id': 'FX_APPS', 'label': 'C', 'detail': L, 'get': 'fx_apps:'},
+         {'cell': 'PSSwitchCell', 'id': 'FX_FLAG', 'label': 'D', 'get': 'fx_flag:', 'set': 'fx_setFlag:specifier:'},
+         {'cell': 'PSSwitchCell', 'id': 'FX_OK', 'label': 'E', 'get': 'fx_num:', 'set': 'fx_setValue:specifier:'},
+         {'cell': 'PSEditTextCell', 'id': 'FX_TEXT', 'label': 'F', 'get': 'fx_num:', 'set': 'fx_setValue:specifier:'}]
+plistlib.dump({'title': 'Fx', 'items': items}, open(sys.argv[1], 'wb'))" "$W/fx.plist"
+python3 -I tools/test-prefsplisttypes.py $SRC "$W/fx" -- "$W/fx.plist" > "$W/fx.out" || :
+check "made to fail: a getter answering a string to AltList's multiple selection (1.8.9.2's Allowed Apps, an (id) getter, both sides of its ?:)" \
+  "grep -q 'FX_COUNT): get fx_count: (-\[MSBFxController fx_count:\], Fx.m:2) can answer string; detail=ATLApplicationListMultiSelectionController needs array' $W/fx.out"
+check "made to fail: a switch's getter returning BOOL, and its setter taking BOOL (Preferences passes objects both ways)" \
+  "grep -q 'FX_FLAG): get fx_flag: (-\[MSBFxController fx_flag:\], Fx.m:5) returns BOOL' $W/fx.out && grep -q 'FX_FLAG): set fx_setFlag:specifier: (-\[MSBFxController fx_setFlag:specifier:\], Fx.m:6) takes BOOL' $W/fx.out"
+check "made to fail: a text field's getter answering a number" \
+  "grep -q 'FX_TEXT): get fx_num: (-\[MSBFxController fx_num:\], Fx.m:8) can answer number; cell=PSEditTextCell needs string' $W/fx.out"
+check "  ... and nothing else of these contracts: an array getter, an (id) getter answering an array, a switch read from a number, object setters pass" \
+  "[ \$(grep -c 'can answer\|) returns \|) takes ' $W/fx.out) = 4 ] && ! grep 'FX_LIST\|FX_APPS\|FX_OK' $W/fx.out | grep -q 'can answer\|) returns \|) takes '"
+python3 -I tools/test-prefsplisttypes.py --code "$W/fx/macstatusbarprefs/Fx.m" > "$W/fxl.out" || :
+check "made to fail: a prefs: link sent with openURL: from inside Settings (1.8.9.2's More in Optimize Performance), and only that one (the page pushed first, a web link: pass)" \
+  "[ \$(wc -l < $W/fxl.out) = 1 ] && grep -q 'Fx.m:9: a prefs: link sent with openURL: from inside Settings' $W/fxl.out"
 exit $fails

@@ -78,8 +78,9 @@ static void Log(NSString *fmt, ...) {
     if (stat(kLogFile, &st) == 0 && st.st_size > 256 * 1024) rename(kLogFile, kLogFile ".old");
     FILE *f = fopen(kLogFile, "a");
     if (!f) return;
-    NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-    fprintf(f, "%s %s\n", [df stringFromDate:[NSDate date]].UTF8String, line.UTF8String);
+    char when[32]; time_t now = (time_t)[NSDate date].timeIntervalSince1970; struct tm tm; localtime_r(&now, &tm);
+    strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);   // (no date formatter made for every line)
+    fprintf(f, "%s %s\n", when, line.UTF8String);
     fclose(f);
 }
 
@@ -1335,6 +1336,33 @@ static void EndIdle(NSString *why) {
     Log(@"no Charge Limit or Run on Power Adapter set (%@): the job ends", why);
     MSBD_CHARGE_IDLE_EXIT();
 }
+// ---- the copy old for good no more (1.8.9.3): once cfprefsd started over, the job read its settings through a fresh process of its own at
+// every look until the next reboot (a process started every minute while it holds, every few seconds of power events on 1.8.9.1). As the root
+// helper does (sshtoggled's start-over), the job starts over as a fresh process itself (exec: the same pid, launchd keeps the job) -- only when that
+// changes nothing: nothing of ours held (as EndIdle), no self-check or --stop under way, the cable out (nothing of a plug-in to keep), not idle
+// for a start loop, and at most once every 10 minutes (cfprefsd may still be starting over). The fresh job (--fresh-copy) lets go of nothing
+// (this one held nothing) and counts no start. Where it cannot start over, the settings stay read by a fresh process, as before.
+#ifndef MSBD_CHARGE_FRESH_START
+#define MSBD_CHARGE_FRESH_START(path, argv) execv(path, argv)   // (tools/chargejob-sim.h plays it)
+#endif
+static double gFreshStartAt;   // (this job's own fresh start, or one that failed: when; 0: none)
+static void FreshCopyIfIdle(NSString *why) {
+    if (!gPrefsCopyOld || !gIsJob || !gRunning) return;
+    double now = [NSDate date].timeIntervalSince1970;
+    if (gFreshStartAt > 0 && now - gFreshStartAt < 600) return;
+    if (gStopAsked > 0 || MSBDChargeStopping(gStopAsked, now)) return;
+    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;   // (as EndIdle)
+    if (gCutSeenSince > 0 || gLeftoverInWaySince > 0) return;   // (a self-check under way)
+    NSDictionary *b = BatteryProps();
+    if (!b || Int(b, @"AppleRawExternalConnected") != 0) return;
+    char path[PATH_MAX]; uint32_t size = sizeof path;
+    if (_NSGetExecutablePath(path, &size) != 0) snprintf(path, sizeof path, "%s", "/var/jb/usr/libexec/msbdcharge");
+    Log(@"%@: the settings copy is old (cfprefsd started over) and nothing is held, the cable out: the job starts over as a fresh process", why);
+    char *argv[] = { (char *)"msbdcharge", (char *)"--fresh-copy", NULL };
+    MSBD_CHARGE_FRESH_START(path, argv);
+    Log(@"starting over failed (%s): the settings stay read by a fresh process (tried again in 10 minutes)", strerror(errno));
+    gFreshStartAt = now;
+}
 static void Terminate(int sig) {
     // launchctl unload (the prerm) or a shutdown: nothing of ours left behind (the assertions would end with us anyway; the PMU key would not)
     if (gPMU) SetPredictiveInhibit(NO);
@@ -1427,7 +1455,8 @@ int main(int argc, char **argv) {
                         key.UTF8String);
             return 0;
         }
-        if (argc > 1) {   // (any other word: how to use it, and nothing touched -- an unknown one used to start a second job, A12Z 10 Nov)
+        BOOL fresh = argc > 1 && !strcmp(argv[1], "--fresh-copy");   // (the job started over as a fresh process: FreshCopyIfIdle)
+        if (argc > 1 && !fresh) {   // (any other word: how to use it, and nothing touched -- an unknown one used to start a second job, 10 Nov)
             BOOL help = !strcmp(argv[1], "--help") || !strcmp(argv[1], "-h");
             fprintf(help ? stdout : stderr, "usage: msbdcharge [--status | --stop | --reset | --poke]\n"
                     "  with no argument: the Charge Limit's job, as launchd runs it (one at a time)\n");
@@ -1439,8 +1468,10 @@ int main(int argc, char **argv) {
             return 3;
         }
         gIsJob = YES;   // (its reads of the settings follow cfprefsd's restarts: PrefsCopyOld)
-        // First of all, before anything that could fail: what an earlier run can have left (the PMU key, a hold in the driver) is let go.
-        ResetCharging(nil, NO, NO);
+        // First of all, before anything that could fail: what an earlier run can have left (the PMU key, a hold in the driver) is let go. (A fresh
+        // start of this job: the one before held nothing, FreshCopyIfIdle.)
+        if (fresh) { gFreshStartAt = [NSDate date].timeIntervalSince1970; Log(@"started over as a fresh process (cfprefsd had started over): settings read anew"); }
+        else ResetCharging(nil, NO, NO);
         // (nothing set: nothing to hold. "No job" published, as --reset does, and no start counted. Unless a kept policy of iPadOS's charge limit
         //  could not be removed yet: the job runs until it is, then ends -- EndIdle)
         if (!ChargeWanted() && !SocKeptCount([NSDictionary dictionaryWithContentsOfFile:@kStateFile])) {
@@ -1474,10 +1505,10 @@ int main(int argc, char **argv) {
         gState = [NSMutableDictionary dictionaryWithContentsOfFile:@kStateFile] ?: [NSMutableDictionary dictionary];
         double now = [NSDate date].timeIntervalSince1970;
         if (!StateDouble(@"firstStart")) gState[@"firstStart"] = @(now);
-        // a start loop (5 starts in 10 minutes): idle for this run, holding nothing
+        // a start loop (5 starts in 10 minutes): idle for this run, holding nothing (a fresh start is no new start)
         NSMutableArray *starts = [NSMutableArray array];
         for (id s in [gState[@"starts"] isKindOfClass:[NSArray class]] ? gState[@"starts"] : @[]) if ([s respondsToSelector:@selector(doubleValue)] && now - [s doubleValue] <= 600) [starts addObject:s];
-        [starts addObject:@(now)];
+        if (!fresh) [starts addObject:@(now)];
         gState[@"starts"] = starts;
         SaveState();
         double times[8] = {0}; int n = 0;
@@ -1509,7 +1540,7 @@ int main(int argc, char **argv) {
             PowerdStartedOver(); Log(@"powerd was started over (the Sleep Guard, or msbdcharge --reset): ours raised anew"); Evaluate(@"powerd started over");
         });
         gTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-        dispatch_source_set_event_handler(gTimer, ^{ Evaluate(nil); if (!ChargeWanted()) EndIdle(@"tick"); });
+        dispatch_source_set_event_handler(gTimer, ^{ Evaluate(nil); if (!ChargeWanted()) EndIdle(@"tick"); FreshCopyIfIdle(@"tick"); });
         SetTimer(1);
         dispatch_resume(gTimer);
         Evaluate(@"start");

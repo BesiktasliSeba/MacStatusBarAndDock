@@ -738,7 +738,8 @@ static void (*oMABHandleKeyUIEvent)(id, SEL, id);
 static BOOL gMABEscSwallowRelease = NO;
 static void MABMenusChanged(void);   // (AppMenus.h: a shortcut or Return the app got may change what it offers now)
 static void hMABHandleKeyUIEvent(id self, SEL _cmd, id ev) {
-    SEL kc = NSSelectorFromString(@"_keyCode"), down = NSSelectorFromString(@"_isKeyDown"), mods = NSSelectorFromString(@"_modifierFlags");
+    static SEL kc, down, mods;   // (looked up once, not at every key)
+    if (!kc) { down = NSSelectorFromString(@"_isKeyDown"); mods = NSSelectorFromString(@"_modifierFlags"); kc = NSSelectorFromString(@"_keyCode"); }
     if ([ev respondsToSelector:kc] && [ev respondsToSelector:down] && !MABInSpringBoard()) {   // (SpringBoard's own keys: its key handler, DMOverlayPressesBegan)
         int code = (int)((long long (*)(id, SEL))objc_msgSend)(ev, kc);
         BOOL isDown = ((BOOL (*)(id, SEL))objc_msgSend)(ev, down);
@@ -2979,7 +2980,12 @@ static void MABRegisterEditBridge(void) {
 #if DEBUG
     MABLog([NSString stringWithFormat:@"%%ctor fired, bundle=%@", [NSBundle mainBundle].bundleIdentifier]);
 #endif
-    %init;   // the touch hook above
+    // SpringBoard (1.8.9.3): none of the app-side hooks. MacAppBridge is there to publish the App Store's switch (below); its touch
+    // hook kept a record of every touch there and told no one (MABTouched leaves SpringBoard out), its key hook asked notifyd at each Esc and could
+    // never act (Esc Ends Typing needs a window smaller than its screen, and SpringBoard's scenes are their screens); the menus' keys and Custom
+    // Shortcuts already left SpringBoard out.
+    BOOL hooks = !MABInSpringBoard();
+    if (hooks) %init;   // the touch hook above
 #if DEBUG
     {   // (debug: /tmp/mab-launchwatch-<bundle id> exists: its window scene's size, orientation and size classes from the very start, every 0.1 s
         //  for 6 s, plus every size / trait callback -- Reddit's Home feed laid out for a portrait-shaped window at launch, M1 27 Sep)
@@ -2999,7 +3005,7 @@ static void MABRegisterEditBridge(void) {
         }
     }
 #endif
-    MABInstallEscEndsTyping();   // (Esc Ends Typing in Windows)
+    if (hooks) MABInstallEscEndsTyping();   // (Esc Ends Typing in Windows)
     MABStartTintReports();   // (Tint Resize Handles)
     MABInstallRedditFix();   // (Reddit's Home screen in a resized window)
     MABInstallSofaPhone();   // SofaScore only: its phone layout when it starts in a narrow window (runtime calls only, safe this early)

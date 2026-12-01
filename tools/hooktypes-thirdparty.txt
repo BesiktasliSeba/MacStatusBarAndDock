@@ -1,0 +1,11 @@
+# hooktypes-thirdparty.txt -- classes of other tweaks our hooks hook (the window engines we work with): not in Apple's IPSWs, so
+# tools/test-hooktypes.sh does not look for their types (it says SKIP). Only another tweak's class goes here, never one of Apple's.
+# <class> <TAB> whose
+AerialStage	Aerial (a window engine)
+AerialCore	Aerial (a window engine)
+AerialWindow	Aerial (a window engine)
+ZetsuWindow	Zetsu (a window engine)
+ZetsuHost	Zetsu (a window engine)
+ZetsuAppController	Zetsu (a window engine)
+AXWindowView	MilkyWay4 (a window engine)
+AXPassthroughWindow	MilkyWay4 (a window engine)

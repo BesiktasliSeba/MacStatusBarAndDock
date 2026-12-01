@@ -84,7 +84,8 @@ static BOOL GEHIDWanted(void) {
 	return NO;
 #endif
 }
-static void ReadState(int token) { uint64_t v = 0; gEnabled = notify_get_state(token, &v) == NOTIFY_STATUS_OK && v == 1; }
+static void GEFollowSwitch(void);   // (the hooks, at the switch's first "on": below)
+static void ReadState(int token) { uint64_t v = 0; gEnabled = notify_get_state(token, &v) == NOTIFY_STATUS_OK && v == 1; GEFollowSwitch(); }
 static void ReadHIDActive(int token) { uint64_t v = 0; gHIDActive = notify_get_state(token, &v) == NOTIFY_STATUS_OK && v == 1; }
 static void ReadLayout(int token) { uint64_t v = 0; gLayout = notify_get_state(token, &v) == NOTIFY_STATUS_OK && v <= 3 ? (long long)v : 0; }
 static void ReadYours(int token) { uint64_t v = 0; gYours = notify_get_state(token, &v) == NOTIFY_STATUS_OK ? v : 0; }
@@ -98,6 +99,7 @@ static void PublishSwitch(void) {   // (SpringBoard)
     CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("enabled"), kPrefsDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (v) { if (CFGetTypeID(v) == CFBooleanGetTypeID()) enabled = CFBooleanGetValue(v); CFRelease(v); }
     gEnabled = enabled;   // SpringBoard is the authority: set it before the mapping is applied, not only via the async handler
+    GEFollowSwitch();
     notify_set_state(token, enabled ? 1 : 0);
     notify_post(kEnabledState);
     GEUpdateMapping();   // apply or remove the HID mapping for this switch, and publish whether it is the mechanism
@@ -248,6 +250,7 @@ static void GEUpdateMapping(void) {
 // ---------------------------------------------------------------------------
 // Layer 1: UIPhysicalKeyboardEvent
 // ---------------------------------------------------------------------------
+%group GEKeys
 %hook UIPhysicalKeyboardEvent
 
 - (long long)_keyCode {
@@ -354,6 +357,7 @@ static void GEUpdateMapping(void) {
 }
 
 %end
+%end   // (GEKeys)
 
 // ---------------------------------------------------------------------------
 // Dock menus (SpringBoard only)
@@ -376,6 +380,7 @@ static id iconManagerOf(id iconController) {
 	@catch (NSException *e) { return nil; }
 }
 
+%group GESpringBoard
 %hook UIResponder
 
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
@@ -408,9 +413,20 @@ static id iconManagerOf(id iconController) {
 }
 
 %end
+%end   // (GESpringBoard)
+
+// The hooks go in when the switch is first seen on in this process (1.8.9.3): off, the default, none at all -- the key getters ran for
+// every key of every app, and the UIResponder hook for every key press in every process although only SpringBoard's Dock menus need it. Off again:
+// they stay and pass every key through (GEOn / GEUIKitRemap), as before. (Main queue: the switch's handler, or SpringBoard's PublishSwitch.)
+static BOOL gGEHooksIn = NO;
+static void GEFollowSwitch(void) {
+	if (!gEnabled || gGEHooksIn) return;
+	gGEHooksIn = YES;
+	%init(GEKeys);
+	if (inSpringBoard()) %init(GESpringBoard);
+}
 
 %ctor {
-	%init;
 	static int token = 0, hidToken = 0, layoutToken = 0;
 	if (notify_register_dispatch(kEnabledState, &token, dispatch_get_main_queue(), ^(int t) { ReadState(t); }) == NOTIFY_STATUS_OK) ReadState(token);
 	// every process keeps a copy of "is the HID mapping the mechanism": while it is, the getter hooks stand down (the key is already Escape)

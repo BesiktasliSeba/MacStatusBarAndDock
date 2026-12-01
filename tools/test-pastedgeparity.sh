@@ -61,6 +61,7 @@ Z_LINES=('static const void *kZetsuTouchDownKey = &kZetsuTouchDownKey;' 'static 
 Z_FN=('static void DMZetsuNoteTouchDown(UIWindow *w, NSSet<UITouch *> *touches) {' 'static CGPoint DMZetsuPanPointOnScreen(UIPanGestureRecognizer *g, UIWindow *w) {'
       'static CGPoint DMPanDownPointOnScreen(UIPanGestureRecognizer *g, UIWindow *w, CGRect *frame) {')
 Z_IFACE='@interface DMZetsuBarPan : NSObject'
+Z_BOX='@interface DMWeakTouchBox : NSObject'
 MW_LINE='static char kMWDownKey, kMWWatchedKey, kMWOffsetKey;'
 # (the top: DMTopLimit; ours: its desktop, the _statusBarHeight answer's globals and the hook, DMSMStageTopByDisplay)
 TOP_FN='static CGFloat DMTopLimit(void) {'; DESK_FN='static CGRect DMSMUsableAreaForIdentity(id identity, CGSize *screenOut) {'
@@ -95,8 +96,9 @@ run() {   # $1 StatusBar.x, $2 SMPastEdge.h, $3 work dir, $4 quiet, $5 the menu 
   for h in "${A_LIVE[@]}"; do fn "$X" "$h"; done > "$d/ape-live.inc"
   awk -v h="$A_PAN" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$X" | sed 's/^\( *\)%orig;/\1[self k_origPan:gesture];/' > "$d/ape-hook.inc"
   grep -q '%orig' "$d/ape-hook.inc" && { echo "FAIL  $X: a %orig left in the hook cut out"; return 99; }
-  # (Zetsu and MilkyWay4)
-  { for h in "${Z_LINES[@]}"; do line "$X" "$h"; done; for h in "${Z_FN[@]}"; do fn "$X" "$h"; done
+  # (Zetsu and MilkyWay4; 1.8.9.2: their touch-down notes keep the touch in DMWeakTouchBox, the real one where the source has it)
+  { awk -v h="$Z_BOX" 'index($0, h) == 1 {f=1} f {print} f && /^@end/ {n++} n == 2 {exit}' "$X"
+    for h in "${Z_LINES[@]}"; do line "$X" "$h"; done; for h in "${Z_FN[@]}"; do fn "$X" "$h"; done
     awk -v h="$Z_IFACE" 'index($0, h) == 1 {f=1} f {print} f && /^@end/ {n++} n == 2 {exit}' "$X"; } > "$d/par-zetsu.inc"
   { line "$X" "$MW_LINE"; echo '@implementation TMWCatchUp'; mwtouch "$X"; fn "$X" "$MW_DRAG"; echo '@end'; } > "$d/par-mw.inc"
   # (every engine's top: StatusBar.x's DMTopLimit with the bar hiding itself or not; ours also its desktop and Stage Manager's stage top)

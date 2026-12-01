@@ -3,7 +3,9 @@
 // (tools/test-displayscale.c) share it.
 //  - Apple's own call, no hooks: SpringBoard's external display service lists the scales a display supports as a bitmask (SBSConnectedDisplayInfo
 //    -supportedScales: bit n = scale n) and the one in use (-displayModeSettings: "scale: .Standard; overscan: .None"). Only a listed scale is ever
-//    made: SpringBoardServices asserts on any other (0 aborted SpringBoard, S2 on the A12Z, 11 Nov). The A12Z's 4K TV and the iPad 2's 1080p TV list
+//    made: SpringBoardServices asserts on any other (11 Nov: a read of the names that made 0-5 aborted SpringBoard). Its scales are 0
+//    .LargerText, 1 .Standard, 2 .MoreSpace (masks 1, 2, 4), and it asserts on 3 and up ("invalid scale: 3", read on iPadOS 17.5.1), so scale 0
+//    is offered where it is listed (1.8.7 to 1.8.9.2 left Larger Text out) and nothing above 2 ever is. A 4K TV and a 1080p TV seen so far list
 //    one (mask 2, .Standard): no row there.
 //  - The row (Resolution) only where two or more are listed; its choices in the scales' order, named from Apple's own names (.Standard = Default;
 //    a name with Larger or Zoom = Larger Text, with Space or Dense = More Space; any other: Apple's name as it is).
@@ -15,7 +17,9 @@
 #include <stdbool.h>
 #include <stdio.h>
 
-#define MSBD_DISP_SCALE_MAX 15            // (bits 1-15: scale 0 is no scale, SpringBoardServices asserts on it)
+#define MSBD_DISP_SCALE_FIRST 0           // (.LargerText)
+#define MSBD_DISP_SCALE_LAST 2            // (.MoreSpace: SpringBoardServices asserts on any scale above it)
+#define MSBD_DISP_SCALE_MAX (MSBD_DISP_SCALE_LAST - MSBD_DISP_SCALE_FIRST + 1)   // (how many there can be: the callers' lists are this long)
 #define MSBD_DISP_SCALE_KEEP_SECONDS 15   // (the keep-or-revert question reverts by itself after this)
 #define MSBD_DISP_SCALE_CRASH_WINDOW 120  // (a start this soon after an unresolved change: the change is taken back)
 #define MSBD_DISP_SCALE_DROP_AFTER 60     // (an unresolved record older than this, SpringBoard still running: dropped)
@@ -25,10 +29,10 @@
 // The scales listed in a mask, in order (at most max into out): how many.
 static inline int MSBDDispScaleListed(unsigned long long mask, int *out, int max) {
     int n = 0;
-    for (int v = 1; v <= MSBD_DISP_SCALE_MAX; v++) if (mask & (1ULL << v)) { if (out && n < max) out[n] = v; n++; }
+    for (int v = MSBD_DISP_SCALE_FIRST; v <= MSBD_DISP_SCALE_LAST; v++) if (mask & (1ULL << v)) { if (out && n < max) out[n] = v; n++; }
     return n;
 }
-static inline bool MSBDDispScaleIsListed(unsigned long long mask, int scale) { return scale >= 1 && scale <= MSBD_DISP_SCALE_MAX && (mask & (1ULL << scale)) != 0; }
+static inline bool MSBDDispScaleIsListed(unsigned long long mask, int scale) { return scale >= MSBD_DISP_SCALE_FIRST && scale <= MSBD_DISP_SCALE_LAST && (mask & (1ULL << scale)) != 0; }
 // The Resolution row: only where there is a choice (two or more listed).
 static inline bool MSBDDispScaleRowWanted(unsigned long long mask) { return MSBDDispScaleListed(mask, NULL, 0) >= 2; }
 // May `want` be set: listed and not the one in use (an unlisted value is never made).

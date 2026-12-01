@@ -316,8 +316,11 @@ int main(void) {
         gBusy = YES;
         r = DMSMWindowActionAs(kTips, @"close", YES);
         TKill(@"com.apple.tips");
-        Spin(4.7);
-        Check([gStages containsObject:gTipsStage] && gRaised == 0, [NSString stringWithFormat:@"queued past 4 s: the stage stays while the TV still shows it (%@)", [gOrder componentsJoinedByString:@", "]]);
+        // (ended 4.35 s on: past the 4 s look -- which must have seen the stage on the TV and left it -- and the 0.3 s transition then over before
+        //  the next look 1 s after it, at 5 s, past this build's 4.5 s longest wait. Ended at 4.7 s, that transition ended at that next look itself:
+        //  a race the release build won and the DEBUG build lost, on 1.8.9.2's code as on 1.8.9.1's)
+        Spin(4.35);
+        Check([gStages containsObject:gTipsStage] && gRaised == 0 && Logged(@"not taken out, it waits on"), [NSString stringWithFormat:@"queued past 4 s: the 4 s look ran and the stage stays while the TV still shows it (%@)", [gOrder componentsJoinedByString:@", "]]);
         TBusyEnds();
         Spin(1.6);
         Check(gRaised == 0 && TLaunch(), [NSString stringWithFormat:@"queued past 4 s: the TV's transition began from a state SpringBoard can begin from; launches work (%d raised)", gRaised]);

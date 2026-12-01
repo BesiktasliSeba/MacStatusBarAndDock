@@ -95,8 +95,9 @@ import plistlib,sys
 items=plistlib.load(open('$P/Resources/Root.plist','rb'))['items']
 i=[n for n,x in enumerate(items) if x.get('key')=='menuBarSize'][0]; r=items[i]
 g=[x for x in items[:i] if x.get('cell')=='PSGroupCell'][-1]
-ok=r['cell']=='PSLinkListCell' and r['detail']=='PSListItemsController' and r['validTitles']==['Small','Medium','Large'] and r['validValues']==[0,1,2] and r['default']==0 and g.get('label')=='Status Bar' and g.get('stockHides') is True and items[i+1].get('key')=='autoHideStatusBar'
+ok=r['cell']=='PSLinkListCell' and r['detail']=='PSListItemsController' and r['validTitles']==['Small','Medium','Large'] and r['validValues']==[0,1,2] and r['default']==0 and g.get('label')=='Status Bar' and g.get('stockHides') is True and items[i-1] is g and [x.get('key') for x in items[i+1:i+3]]==['aboutWindowStyle','autoHideStatusBar']
 sys.exit(0 if ok else 1)\""
+# (1.8.9.2 put About This iPad Style between it and Automatically Hide and Show the Status Bar: the group's first row, then those two, in that order)
 check "Settings: a change offers the respring; anything stored that is not 1 or 2 shows as Small, as SpringBoard reads it" \
   "grep -q 'if (\\[\\[specifier propertyForKey:@\"key\"\\] isEqual:@(kMSBDMenuBarSizeKey)\\]) return @(MSBMenuBarSizeStored());' $P/MSBRootListController.m && grep -q '\\[self msb_menuBarSizeChanged:size\\];' $P/MSBRootListController.m && grep -q 'return MSBDMenuBarSizeFrom(isNumber, d);' $P/MSBRootListController.m"
 check "crash guard: a crash in the size's hooks (iOS's battery's too) sets it back to Small (menuBarSize 0), not the stock status bar" \

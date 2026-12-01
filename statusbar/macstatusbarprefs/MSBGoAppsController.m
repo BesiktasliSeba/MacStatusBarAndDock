@@ -27,8 +27,11 @@ static NSString *const kGATerminal = @"@terminal";
 	UITableView *_table;
 	NSMutableArray<NSString *> *_chosen;   // the Go menu, in order
 	NSArray<NSString *> *_others;          // everything else, by name (Reynard not installed: last)
+	NSDictionary<NSString *, NSString *> *_visibleApps;   // (1.8.9.3: queried once per screen load / foreground return, not on every + / Remove tap)
 	NSMutableDictionary<NSString *, NSString *> *_names;
 	NSMutableDictionary<NSString *, UIImage *> *_icons;
+	UIImage *_placeholderIcon;
+	id _fgObserver;
 	NSSet<NSString *> *_installed;
 	NSString *_terminal;                   // the app "Terminal" stands for (nil: none installed)
 }
@@ -90,7 +93,11 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 }
 
 - (void)reloadLists {
-	NSDictionary *visible = GAVisibleApps();
+	NSDictionary *visible = _visibleApps;
+	if (!visible) {
+		visible = GAVisibleApps() ?: @{};
+		_visibleApps = [visible copy];
+	}
 	_installed = [NSSet setWithArray:visible.allKeys];
 	_names = [visible mutableCopy];
 	if (!_names[kGAReynard]) _names[kGAReynard] = @"Reynard";
@@ -119,9 +126,26 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 	[super viewDidLoad];
 	self.title = @"Apps";
 	_icons = [NSMutableDictionary dictionary];
+	_visibleApps = nil;
 	[self reloadLists];
 	CFPropertyListRef o = CFPreferencesCopyValue(CFSTR("goAppsOrdered"), kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	if (o) CFRelease(o); else [self save];   // (the order the menu had, written down once)
+	__weak typeof(self) ws = self;
+	_fgObserver = [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+		(void)note;
+		__strong typeof(ws) s = ws;
+		if (!s) return;
+		s->_visibleApps = nil;
+		[s reloadLists];
+		[s->_table reloadData];
+	}];
+}
+- (void)dealloc {
+	if (_fgObserver) [[NSNotificationCenter defaultCenter] removeObserver:_fgObserver];
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+	[super traitCollectionDidChange:previousTraitCollection];
+	if (previousTraitCollection && [self.traitCollection hasDifferentColorAppearanceComparedToTraitCollection:previousTraitCollection]) _placeholderIcon = nil;
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
@@ -147,12 +171,17 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 		icon = [UIImage _applicationIconImageForBundleIdentifier:b format:0 scale:[UIScreen mainScreen].scale];
 		if (icon) _icons[b] = icon;
 	}
-	if (!icon) {   // (not installed: a plain placeholder the size of an app icon)
-		UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)];
-		icon = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
-			[[UIColor tertiarySystemFillColor] setFill];
-			[[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] fill];
-		}];
+	if (!icon) {   // (not installed: a plain placeholder the size of an app icon, cached in 32-bit standard range)
+		if (!_placeholderIcon) {
+			UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+			fmt.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+			UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29) format:fmt];
+			_placeholderIcon = [r imageWithActions:^(UIGraphicsImageRendererContext *c) {
+				[[UIColor tertiarySystemFillColor] setFill];
+				[[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] fill];
+			}];
+		}
+		icon = _placeholderIcon;
 	}
 	cell.imageView.image = icon;
 	cell.showsReorderControl = ip.section == 0;

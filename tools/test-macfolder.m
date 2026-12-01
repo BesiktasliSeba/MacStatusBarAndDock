@@ -30,6 +30,10 @@ static void MFCountedDraw(CGContextRef c, CGFloat s) { gMFPaints++; DMDesktopDra
 #define DMDesktopDrawFolder MFCountedDraw
 
 // ---- Finder's icons (the real code)
+// (1.8.9.2: DMFinderIcon gives the desktop's drives their drive picture first: the drive keys are DesktopVolumes.h's real rule, the picture a
+//  stand-in; no item here is a drive -- drives are test-desktopvolumes')
+#include "../common/DesktopVolumes.h"
+static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) { (void)side; (void)external; return nil; }
 static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side);
 #include "mf-finder.inc"
 #ifdef MF_REF

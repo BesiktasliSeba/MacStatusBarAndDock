@@ -23,6 +23,8 @@
 // Assistive features: each part is one element with its name, its value and what using it does (a Connectivity row switches, its "Show Details"
 // action opens its page; the sliders are adjustable, 1/16 a step; the player's buttons), and the panel reads them in its order on the screen.
 #pragma once
+#include "../common/StandardRenderer.h"
+#include "../common/MemoryPressure.h"
 #include <os/lock.h>
 #include "../common/CCTileLogic.h"
 
@@ -148,11 +150,12 @@ static CGFloat DMCCTCorner(void) { return MIN(18.0, round(gCCPMetrics.unit * 0.2
 // Bluetooth's rune, drawn (SF Symbols has none), as a template image for a round button, cached by height.
 static UIImage *DMCCTBluetoothGlyph(CGFloat height) {
     static NSMutableDictionary<NSString *, UIImage *> *cache;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!cache) { cache = [NSMutableDictionary dictionary]; MSBDOnMemoryPressure(^{ [cache removeAllObjects]; }); }
     NSString *key = [NSString stringWithFormat:@"%.1f", height];
     if (cache[key]) return cache[key];
+    if (cache.count >= 16) [cache removeAllObjects];
     CGFloat H = height, W = ceil(H * 0.62);
-    UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(W, H)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+    UIImage *img = [MSBDStandardImageRenderer(CGSizeMake(W, H)) imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [[UIColor blackColor] setStroke];
         UIBezierPath *p = [UIBezierPath bezierPath];
         CGFloat lw = MAX(1.4, H * 0.11), cx = W / 2.0, l = lw / 2.0 + W * 0.06, r = W - lw / 2.0 - W * 0.06;
@@ -170,10 +173,14 @@ static UIImage *DMCCTBluetoothGlyph(CGFloat height) {
 // speaker's waves, 1.8.0~t05): the same image every time after, so a view given it again changes nothing.
 static UIImage *DMCCTSymbol(NSString *name, CGFloat pt, UIImageSymbolWeight w) {
     static NSMutableDictionary<NSString *, UIImage *> *cache;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!cache) { cache = [NSMutableDictionary dictionary]; MSBDOnMemoryPressure(^{ [cache removeAllObjects]; }); }
     NSString *key = [NSString stringWithFormat:@"%@/%.1f/%ld", name, pt, (long)w];
     UIImage *img = cache[key];
-    if (!img) { img = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:pt weight:w]]; if (img) cache[key] = img; }
+    if (!img) {
+        if (cache.count >= 64) [cache removeAllObjects];
+        img = [UIImage systemImageNamed:name withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:pt weight:w]];
+        if (img) cache[key] = img;
+    }
     return img;
 }
 
@@ -1334,6 +1341,7 @@ static void DMCCTPanelDidDismiss(void) {
     DMCCTAirplaneWatch(NO);
     if (gWiFiScanning && !gWiFiPanel.window) DMWiFiStopScanning(@"Control Center closed");   // (never past Control Center; a menu of the bar keeps its own)
     DMCCTRunAfterClose(@"Control Center closed");
+    MSBDReclaimHeapSoon();
 }
 // The screen went off (StatusBar.x DMCloseOverlaysForScreenOff): Control Center goes away with it; nothing of ours keeps going meanwhile.
 static void DMCCTScreenOff(void) {

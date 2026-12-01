@@ -13,6 +13,11 @@
 # infrastructure becomes OtherTweakA.dylib, OtherTweakB.dylib, ... (in the order first seen; a framework or bundle keeps its kind of path), its frames'
 # symbols and its threads' and queues' names go, and app paths become /var/containers/Bundle/Application/X/App.app. --keep-names keeps a name (none
 # by default). --pid sets the body's pid (a report without one).
+# An app's report (1.8.9.3, the Crash Reporter): the crashing process's own code (its bundle from procPath: the executable, Frameworks/, PlugIns/;
+# a tool: its executable) is the app's, not another tweak's -- unless it is Apple's (/System/..., /Applications/...) it becomes App.app/App and
+# App.app/Frameworks/AppPartA.framework/AppPartA, ... (its kind of path kept, its frames' symbols and every thread or queue name not Apple's gone),
+# procName and the header's name "App", and procPath is kept in that form (the Crash Reporter reads it). The app's name and bundle id never reach a fixture.
+# Its images' UUIDs are made up too (App 00000000-0000-4000-8000-00000000a0a0, AppPartA ...a0a1, ... in the parts' order): a build's UUID names it.
 import json, re, sys
 
 OURS = re.compile(r'/MacStatusBarAndDock/|/(TweakInject|DynamicLibraries)/(MacStatusBar|MacDock)\.dylib$')
@@ -29,9 +34,37 @@ def clean_path(p):
     p = re.sub(r'^/var/containers/Bundle/Application/[^/]+/', '/var/containers/Bundle/Application/X/', p)
     return p
 
+def norm(p):
+    return re.sub(r'^/private/var/', '/var/', p or '')
+
+def own_root(proc):   # (the crashing process's own code: its outermost .app, or a tool's executable; as CrashReporterRule.h's MSBDCrashOwnCodeRoot)
+    p = norm(proc)
+    i = p.find('.app/')
+    return p[:i + 5] if i >= 0 else p
+
 class Names:
-    def __init__(self, keep):
-        self.map, self.keep = {}, set(keep)
+    def __init__(self, keep, proc=''):
+        self.map, self.keep, self.parts = {}, set(keep), {}
+        self.exe, self.root, self.newroot = norm(proc), own_root(proc), None
+        if self.root and not self.root.startswith(APPLE + ('/Applications/',)):
+            cp = clean_path(proc)
+            i = cp.find('.app/')
+            self.newroot = cp[:i].rsplit('/', 1)[0] + '/App.app/' if i >= 0 else cp.rsplit('/', 1)[0] + '/App'
+    def own(self, path):   # (an image of the app's own code: its generic path and name, else None)
+        p = norm(path)
+        if not self.newroot or not p or not (p.startswith(self.root) if self.root.endswith('/') else p == self.root): return None
+        if p == self.exe: return (self.newroot + 'App' if self.newroot.endswith('/') else self.newroot), 'App'
+        rel = p[len(self.root):]
+        if rel not in self.parts: self.parts[rel] = 'AppPart' + chr(65 + len(self.parts) % 26) + ('' if len(self.parts) < 26 else str(len(self.parts)))
+        n = self.parts[rel]
+        if '.framework/' in rel: return self.newroot + 'Frameworks/%s.framework/%s' % (n, n), n
+        if '.appex/' in rel: return self.newroot + 'PlugIns/%s.appex/%s' % (n, n), n
+        if rel.endswith('.dylib'): return self.newroot + 'Frameworks/%s.dylib' % n, n + '.dylib'
+        return self.newroot + n, n
+    def own_uuid(self, name):   # (the made-up UUID of one of the app's own images, by its generic name)
+        n = name[:-len('.dylib')] if name.endswith('.dylib') else name
+        k = 0 if n == 'App' else 1 + list(self.parts.values()).index(n)
+        return '00000000-0000-4000-8000-%012x' % (0xa0a0 + k)
     def other(self, path, name):
         n = (name or path.rsplit('/', 1)[-1]).strip()
         if not path or OURS.search(path) or n in ENGINES or n in INFRA or n in self.keep or n.startswith('MSBD'):
@@ -44,8 +77,13 @@ class Names:
         return self.map[n]
     def rename(self, img):
         path, name = img.get('path') or '', img.get('name') or ''
-        new = self.other(path, name)
         out = {k: img[k] for k in ('source', 'arch', 'base', 'size', 'uuid') if k in img}
+        mine = self.own(path)
+        if mine:
+            out['path'], out['name'] = mine
+            if 'uuid' in out: out['uuid'] = self.own_uuid(mine[1])
+            return out, True
+        new = self.other(path, name)
         if new is None:
             if path: out['path'] = clean_path(path)
             if name: out['name'] = name
@@ -76,10 +114,15 @@ def main():
     head = json.loads(raw[:nl])
     try: body = json.loads(raw[nl + 1:])
     except ValueError: body, _ = json.JSONDecoder().raw_decode(raw[nl + 1:].decode('utf8', 'replace').lstrip())
-    names = Names(keep)
+    names = Names(keep, body.get('procPath') if isinstance(body.get('procPath'), str) else '')
     out = {}
     for k in ('procName', 'pid', 'procLaunch', 'captureTime', 'faultingThread', 'exception', 'asi', 'termination', 'exceptionReason', 'osVersion'):
         if k in body: out[k] = body[k]
+    if names.newroot:
+        out['procName'] = 'App'
+        out['procPath'] = names.own(body['procPath'])[0]
+        head['name'] = 'App'
+        head.pop('app_name', None)
     if pid is not None: out['pid'] = pid
     hidden = set()
     for key in ('usedImages', 'binaryImages'):
@@ -99,8 +142,8 @@ def main():
         for t in body['threads']:
             if not isinstance(t, dict): continue
             u = {k: t[k] for k in ('id', 'triggered') if k in t}
-            for k in ('queue', 'name'):   # (Apple's queue names stay; a reverse-DNS name of anyone else's goes)
-                if k in t: u[k] = t[k] if str(t[k]).startswith('com.apple.') or not re.match(r'^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.', str(t[k])) else 'other.' + k
+            for k in ('queue', 'name'):   # (Apple's queue names stay; a reverse-DNS name of anyone else's goes; in an app's report every other name)
+                if k in t: u[k] = t[k] if str(t[k]).startswith('com.apple.') or not (names.newroot or re.match(r'^[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.', str(t[k]))) else 'other.' + k
             u['frames'] = frames(t.get('frames'), hidden)
             th.append(u)
         out['threads'] = th
@@ -118,6 +161,7 @@ def main():
     hdr['note'] = 'a real report, trimmed by tools/trim-crash-report.py (other tweaks renamed, nothing that identifies the device)'
     with open(dst, 'w') as f:
         f.write(json.dumps(hdr) + '\n' + json.dumps(out, indent=0, separators=(',', ':')) + '\n')
-    print('%s -> %s: %d other tweak(s) renamed' % (src.rsplit('/', 1)[-1], dst.rsplit('/', 1)[-1], len(names.map)))
+    print('%s -> %s: %d other tweak(s) renamed%s' % (src.rsplit('/', 1)[-1], dst.rsplit('/', 1)[-1], len(names.map),
+          ', the app\'s own code as App (%d part(s))' % len(names.parts) if names.newroot else ''))
 
 main()

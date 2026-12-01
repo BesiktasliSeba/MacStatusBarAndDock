@@ -59,6 +59,7 @@ static NSMutableDictionary<NSString *, NSString *> *DMSMTurnLayouts(void) { retu
 static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSValue *> *> *gSMTurnFrames;
 static NSMutableSet<NSString *> *gSMBehindDock;   // (1.8.8 H5: DMSMForgetApp hands the app's behind-the-Dock marks to DMSMTurnForget too -- test-smturnclosed)
 static void DMSMTurnForget(NSSet<NSString *> *keys, NSString *why) { }
+static void DMWindowPinOnBundleClosed(NSString *bundle) { }   // (1.8.9.2 Pin Window's marks of the app, WindowPin.h: held, it returns at once)
 // ---- a window card: its picture is a fresh view (counted)
 static int gKShots;
 @interface KCard : UIView

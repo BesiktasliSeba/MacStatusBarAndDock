@@ -497,6 +497,7 @@ static void DMDispSettingsOpenTV(NSString *display) {
     CGFloat H = MIN(MAX(300.0, [v dm_contentHeightForWidth:W] + T), w.bounds.size.height - 120.0);
     UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(round((w.bounds.size.width - W) / 2.0), round((w.bounds.size.height - H) / 2.0), W, H)];
     panel.layer.shadowColor = [UIColor blackColor].CGColor; panel.layer.shadowOpacity = 0.3; panel.layer.shadowRadius = 24.0; panel.layer.shadowOffset = CGSizeMake(0, 12.0);
+    panel.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:panel.bounds cornerRadius:kNWCorner].CGPath;
     panel.accessibilityViewIsModal = YES;
     UIView *card = [[UIView alloc] initWithFrame:panel.bounds];
     card.backgroundColor = [UIColor systemBackgroundColor];

@@ -73,6 +73,9 @@ has() { grep -qF "$2" "$1"; }
   else echo 'static dispatch_queue_t DMSMStateWriteQueue(void) { static dispatch_queue_t q; static dispatch_once_t once; dispatch_once(&once, ^{ q = dispatch_queue_create("old", DISPATCH_QUEUE_SERIAL); }); return q; }   // (not in this source: written at once)'; fi
   fn "$S" 'static void DMSMStateWrite(void) {'
   if has "$S" 'static BOOL DMSMForgetPlacesOf(NSString *bundle) {'; then fn "$S" 'static BOOL DMSMForgetPlacesOf(NSString *bundle) {'; fi   # (1.8.8: DMSMForgetApp's first lines, shared with App Window Sizes' forget)
+  if fn "$S" 'static void DMSMForgetApp(NSString *bundle) {' | grep -qF 'DMWindowPinOnBundleClosed(bundle);'; then   # (1.8.9.2: Pin Window's marks of the app go too)
+    echo 'static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }   // (Pin Window, WindowPin.h: held, it returns at once; its marks are test-windowpin'"'"'s)'
+  fi
   fn "$S" 'static void DMSMForgetApp(NSString *bundle) {'
   # (1.8.4 F2 and the review of its fixes, H1 and M1: the start's step for Stage Manager, and Stage Manager's start tick, as the source has them)
   if has "$S" 'static BOOL DMDockRoomChangedSinceSave(void) {'; then cutfn "$S" 'static BOOL DMDockRoomChangedSinceSave(void) {'

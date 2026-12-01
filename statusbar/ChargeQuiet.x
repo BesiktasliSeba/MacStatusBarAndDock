@@ -72,7 +72,7 @@ static BOOL CQQuiet(NSString *what) {
 
 %group CQWake
 %hook SBUIController
-- (void)possiblyWakeForPowerStatusChangeWithUnlockSource:(long long)source {   // (read as one integer argument: see MSBDChargeQuietInit)
+- (void)possiblyWakeForPowerStatusChangeWithUnlockSource:(int)source {   // (an int on 15.6.1-18.5, IPSW-read; the run-time check takes any one integer: MSBDChargeQuietInit)
     if (CQQuiet(@"the screen wake for a power change")) return;
     %orig;
 }

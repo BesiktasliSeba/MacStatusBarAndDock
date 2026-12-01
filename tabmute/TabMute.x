@@ -22,8 +22,9 @@
 // own shortcuts is on (KeyPilot's: Custom Shortcuts need a modifier) is left to it (common/KeyboardChords.h, SpringBoard's kMSBDKCYoursState).
 //
 // The Settings switch (Settings > Keyboard, shown while a hardware keyboard is attached; off for a new install): apps cannot easily read
-// Settings' data, so SpringBoard reads the switch and publishes it as Darwin notification state (kEnabledState, 1 = on; unset = off); every app
-// checks that on each Tab press. Flipping the switch therefore takes effect at once, in every app, with no respring.
+// Settings' data, so SpringBoard reads the switch and publishes it as Darwin notification state (kEnabledState, 1 = on; unset = off) and, since
+// 1.8.9.3, posts that name; every process keeps its copy, read again at that post (common/NotifyCache.h), so a key never waits on notifyd (one
+// message to notifyd on every key before). Flipping the switch therefore takes effect at once, in every app, with no respring.
 //
 // Apps that need Tab (a terminal, a virtual machine) can be excluded below.
 
@@ -35,6 +36,7 @@
 #include <notify.h>
 #include "../common/KeyboardChords.h"   // (a bare Tab that is one of your own shortcuts: kMSBDKCYoursState)
 #include "../common/TabMuteRule.h"
+#include "../common/NotifyCache.h"      // (1.8.9.3: the switch kept in the process, gTMSwitch)
 
 #define kHIDTab 43                // HID keyboard usage 0x2B
 #define kBlockingModifiers 0x9E0000   // Shift 0x20000, Control 0x40000, Option 0x80000, Command 0x100000, Globe 0x800000
@@ -57,12 +59,9 @@ static BOOL InSpringBoard(void) {
     return v;
 }
 
+static MSBDNotifyWord gTMSwitch;   // (kEnabledState, watched from the constructor: read again at each post of it)
 static BOOL TabMuteSwitchedOff(void) {   // (off unless SpringBoard has published "on": a new install starts off)
-    static int token = NOTIFY_TOKEN_INVALID;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{ if (notify_register_check(kEnabledState, &token) != NOTIFY_STATUS_OK) token = NOTIFY_TOKEN_INVALID; });
-    uint64_t state = 0;
-    return !(token != NOTIFY_TOKEN_INVALID && notify_get_state(token, &state) == NOTIFY_STATUS_OK && state == 1);
+    return MSBDNotifyWordLive(&gTMSwitch) != 1;
 }
 
 // A bare Tab is one of your own shortcuts (SpringBoard's state for the key tweaks), asked at a Tab press only.
@@ -212,12 +211,22 @@ static void InstallHandleKeyUIEvent(void) {
     if (enc && enc[0] == 'v') MSHookMessageEx(cls, sel, (IMP)hTMHandleKeyUIEvent, (IMP *)&oTMHandleKeyUIEvent);
 }
 
+%group TMKeys
 %hook UIApplication
 - (void)sendEvent:(UIEvent *)event {
     if (TabShouldSwallowKeyEvent(event)) return;
     %orig;
 }
 %end
+%end
+// The key hooks (sendEvent: and handleKeyUIEvent:) go in when the switch is first seen on in this process (1.8.9.3): off, the
+// default, no hook at all -- they ran for every event of every app, touches too. Off again: they stay and let every key through
+// (TabMuteSwitchedOff), as before. (Main queue: the switch's handler, or SpringBoard's PublishSwitch.)
+static BOOL gTMKeysIn = NO;
+static void TMFollowSwitch(void) {
+    BOOL on = !TabMuteSwitchedOff();
+    if (on && !gTMKeysIn) { gTMKeysIn = YES; %init(TMKeys); InstallHandleKeyUIEvent(); }
+}
 
 // ---- SpringBoard: do the muting ---------------------------------------------------------------------------
 #define kReadyDelay 20.0   // seconds after launch during which ringer changes are treated as the startup restore
@@ -394,11 +403,14 @@ static void PublishSwitch(void) {
         CFRelease(v);
     }
     if (token != NOTIFY_TOKEN_INVALID) notify_set_state(token, enabled ? 1 : 0);
+    gTMSwitch.value = enabled ? 1 : 0;   // (SpringBoard's own copy at once; the apps' at the post)
+    notify_post(kEnabledState);
+    TMFollowSwitch();
 }
 
 %ctor {
-    %init;   // the UIApplication hook, in every process
-    InstallHandleKeyUIEvent();
+    MSBDNotifyWordWatch(&gTMSwitch, kEnabledState, NULL, dispatch_get_main_queue(), ^(uint64_t v) { (void)v; TMFollowSwitch(); });   // (the switch, kept: TabMuteSwitchedOff)
+    TMFollowSwitch();   // the UIApplication hook, in every process where the switch is on (else at its first "on")
     if (!InSpringBoard()) return;
     %init(SpringBoardHooks);
     Class ringer = objc_getClass("SBRingerControl");

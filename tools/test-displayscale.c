@@ -14,12 +14,19 @@ int main(void) {
     EXPECT(MSBDDispScaleListed(2, out, 16) == 1 && out[0] == 1, "mask 2 (the A12Z's 4K TV and the iPad 2's 1080p TV, S2): scale 1 only");
     EXPECT(!MSBDDispScaleRowWanted(2), "... one scale: no Resolution row");
     EXPECT(!MSBDDispScaleRowWanted(0), "nothing read: no row");
-    EXPECT(MSBDDispScaleListed(1, out, 16) == 0 && !MSBDDispScaleIsListed(1, 0), "bit 0 (scale 0) is never a scale: SpringBoardServices asserts on it");
-    EXPECT(MSBDDispScaleListed(2 | 4 | 8, out, 16) == 3 && out[0] == 1 && out[1] == 2 && out[2] == 3, "three listed: in order");
-    EXPECT(MSBDDispScaleRowWanted(2 | 8), "two listed: the row");
-    EXPECT(MSBDDispScaleListed(1ULL << 16, out, 16) == 0, "a bit past 15: not a scale");
+    // (SpringBoardServices' scales are 0 .LargerText, 1 .Standard, 2 .MoreSpace -- masks 1, 2, 4 -- and it asserts on 3 and up, "invalid
+    //  scale: 3", read on iPadOS 17.5.1: scale 0 is a scale where it is listed, nothing above 2 is ever one)
+    EXPECT(MSBDDispScaleListed(1, out, 16) == 1 && out[0] == 0 && MSBDDispScaleIsListed(1, 0), "bit 0 (scale 0, .LargerText) is a scale where it is listed");
+    EXPECT(MSBDDispScaleListed(7, out, 16) == 3 && out[0] == 0 && out[1] == 1 && out[2] == 2, "mask 7 (all three): Larger Text, Default, More Space, in order");
+    EXPECT(MSBDDispScaleListed(0x1F, out, 16) == 3 && out[2] == 2 && !MSBDDispScaleIsListed(0x1F, 3) && !MSBDDispScaleIsListed(0x1F, 4), "mask 0x1F: only 0-2 (SpringBoardServices asserts on 3)");
+    EXPECT(MSBDDispScaleRowWanted(1 | 2), "Larger Text and Default listed: the row (1.8.7 to 1.8.9.2 showed none there)");
+    EXPECT(!MSBDDispScaleRowWanted(2 | 8), "scale 1 and a bit past 2: one scale, no row (3 is never offered)");
+    EXPECT(MSBDDispScaleListed(1ULL << 16, out, 16) == 0 && MSBDDispScaleListed(1ULL << 3, out, 16) == 0, "a bit past 2: not a scale");
+    { int worst = 0; for (unsigned m = 0; m < 65536; m++) { int n = MSBDDispScaleListed(m, NULL, 0); if (n > worst) worst = n; }
+      EXPECT(worst == MSBD_DISP_SCALE_MAX && MSBD_DISP_SCALE_MAX == 3, "no mask lists more than MSBD_DISP_SCALE_MAX (3): the callers' lists of that length never overflow"); }
     EXPECT(MSBDDispScaleCanSet(2 | 4, 1, 2) && !MSBDDispScaleCanSet(2 | 4, 1, 1) && !MSBDDispScaleCanSet(2 | 4, 1, 3) && !MSBDDispScaleCanSet(2 | 4, 1, 0),
            "a scale is set only when listed and not in use (an unlisted value is never made)");
+    EXPECT(MSBDDispScaleCanSet(7, 1, 0) && !MSBDDispScaleCanSet(0xF, 1, 3) && !MSBDDispScaleCanSet(7, 0, 0), "Larger Text set where listed; 3 never, even with its bit");
     // ---- Apple's names
     char n[32];
     const char *desc = "<SBSDisplayModeSettings: 0xd6611b080; scale: .Standard; overscan: .None>";

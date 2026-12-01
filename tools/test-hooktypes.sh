@@ -112,5 +112,60 @@ mut "a declaration whose { is on the next line passed over" m '- (void)setStatus
 {'
 mut "an array's length dropped" h '        if (ch >= '"'"'0'"'"' && ch <= '"'"'9'"'"' && !arrayLength) continue;' '        if (ch >= '"'"'0'"'"' && ch <= '"'"'9'"'"') continue;'
 mut "offsets kept" h '        if (ch >= '"'"'0'"'"' && ch <= '"'"'9'"'"' && !arrayLength) continue;' ''
+
+# 5. (1.8.9.3) every other .x file: each hook declaration (class methods too) compiled in a Mac Catalyst probe, so UIKit's types and our own
+#    structs read as on the iPad, against iPadOS 15.6.1 / 16.7.7 / 17.5.1 / 18.5's own types (hooktypes-ipados.txt). Another tweak's classes
+#    (hooktypes-thirdparty.txt: Aerial, Zetsu, MilkyWay) and the methods not read yet (hooktypes-unread.txt) are SKIPs; that list only
+#    shrinks: an entry read now or hooked nowhere fails, and a new hook whose method is not read fails. MSBD_TEST_ROOT: another tree.
+echo "== every other .x file"
+AR=$(cd "${MSBD_TEST_ROOT:-..}" && pwd)
+SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk); FWK="$SDK/System/iOSSupport/System/Library/Frameworks"
+xfiles() { (cd "$1" && find . \( -name '*.x' -o -name '*.xm' \) -not -path './.theos/*' -not -path './packages/*' -not -path './tools/*' | sed 's|^\./||' \
+  | grep -v -x -e 'macsettings/LockStatusBar.x' -e 'macsettings/MacLockScreen.x' | sort); }
+allx() {   # $1 tree, $2 dir: the check; status 0 = all pass
+  local r=$1 d=$2 files
+  mkdir -p "$d"; files=$(xfiles "$r")
+  (cd "$r" && python3 -I tools/hooktypes.py gen --plus "$d/all.m" $files) || return 97
+  clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FWK" -F "$FWK" -L"$SDK/System/iOSSupport/usr/lib" -fobjc-arc -Wall \
+        -Wno-unused-function -U__OBJC_BOOL_IS_BOOL -D__OBJC_BOOL_IS_BOOL=1 -DHT_UIKIT=1 -DHT_HEADER="\"$r/common/HookTypes.h\"" \
+        -framework UIKit -framework QuartzCore -framework AVFoundation -o "$d/all" "$d/all.m" 2> "$d/cca" || { cat "$d/cca"; return 99; }
+  [ -s "$d/cca" ] && { echo "FAIL  probe warnings:"; cat "$d/cca"; return 1; }
+  "$d/all" > "$d/alltypes.txt" || { cat "$d/alltypes.txt"; return 98; }
+  (cd "$r" && python3 -I tools/hooktypes.py check "$d/alltypes.txt" tools/hooktypes-ipados.txt $files --third-party tools/hooktypes-thirdparty.txt \
+     --unread tools/hooktypes-unread.txt)
+}
+t0=$(date +%s)
+allx "$AR" "$W/allreal" > "$W/allreal.out"; arc=$?
+echo "$(grep -c '^PASS' "$W/allreal.out") hook declarations as iPadOS types them, $(grep -c '^SKIP' "$W/allreal.out") skipped (other tweaks' classes, not read yet), $(( $(date +%s) - t0 )) s"
+grep '^FAIL' "$W/allreal.out"
+if [ $arc = 0 ]; then echo "PASS  every other .x file: each hook declared with iPadOS's types where they are read"; else echo "FAIL  every other .x file (status $arc)"; rc=1; fi
+amut() {   # $1 name, $2 file (in the tree), then old / new pairs (each old must be there): a copy of the tree's hooks with one change, must fail
+  local name="$1" f="$2" d="$W/am"
+  rm -rf "$d"; mkdir -p "$d/t/tools" "$d/t/common"
+  (cd "$AR" && xfiles . | while read -r x; do mkdir -p "$d/t/$(dirname "$x")"; cp "$x" "$d/t/$x"; done)
+  cp "$AR/tools/hooktypes.py" "$AR"/tools/hooktypes-*.txt "$d/t/tools/"; cp "$AR/common/HookTypes.h" "$d/t/common/"
+  shift 2
+  python3 -I -c "
+import sys
+s = open(sys.argv[1]).read()
+for i in range(2, len(sys.argv), 2):
+    assert s.count(sys.argv[i]) >= 1, 'gone'
+    s = s.replace(sys.argv[i], sys.argv[i + 1], 1)
+open(sys.argv[1], 'w').write(s)" "$d/t/$f" "$@" 2>/dev/null || { echo "FAIL  made to fail ($name): the line to change is gone"; rc=1; return; }
+  if allx "$d/t" "$d/b" > "$d/out" 2>&1; then echo "FAIL  made to fail ($name): the test still passes"; rc=1
+  else echo "PASS  made to fail ($name): caught ($(grep '^FAIL' "$d/out" | head -1 | cut -c7-150))"; fi
+}
+amut "an int argument declared long long (StatusBar.x, -lockUIFromSource:withOptions:)" statusbar/StatusBar.x '- (void)lockUIFromSource:(int)source withOptions:(id)options {' '- (void)lockUIFromSource:(long long)source withOptions:(id)options {'
+amut "a long long argument declared int (StatusBar.x, -setInterfaceOrientation:)" statusbar/StatusBar.x '- (void)setInterfaceOrientation:(long long)o {' '- (void)setInterfaceOrientation:(int)o {'
+amut "a BOOL argument declared id (StatusBar.x, -setRingerMuted:)" statusbar/StatusBar.x '- (void)setRingerMuted:(BOOL)muted {' '- (void)setRingerMuted:(id)muted {'
+amut "an object argument declared double (StatusBar.x, -[_UIStatusBarStringView setText:])" statusbar/StatusBar.x '- (void)setText:(NSString *)text {' '- (void)setText:(double)text {'
+amut "a BOOL argument declared int (Dock.x, -setRecentsEnabled:)" dock/Dock.x '- (void)setRecentsEnabled:(BOOL)enabled {' '- (void)setRecentsEnabled:(int)enabled {'
+amut "a double answer declared float (Dock.x, -platterVerticalMargin)" dock/Dock.x '- (CGFloat)platterVerticalMargin {' '- (float)platterVerticalMargin {'
+amut "a struct pointer declared id (Dock.x, -getMetrics:forBounds:)" dock/Dock.x '- (void)getMetrics:(DMDockMetrics *)m forBounds:(CGRect)bounds {' '- (void)getMetrics:(id)m forBounds:(CGRect)bounds {'
+amut "a new hook whose method is not read (Dock.x)" dock/Dock.x '- (CGFloat)platterVerticalMargin {' '- (void)msbdNotAMethod:(id)x { %orig; }
+- (CGFloat)platterVerticalMargin {'
+amut "an entry of the not-read list that nothing hooks" tools/hooktypes-unread.txt '# -[Class selector]' '-[SBNoSuchClass noSuchMethod:]	(test)
+# -[Class selector]'
+amut "another tweak's class taken off its list (Aerial)" tools/hooktypes-thirdparty.txt 'AerialStage	' 'NotAerialStage	'
 [ $rc = 0 ] && echo "test-hooktypes: all pass" || echo "test-hooktypes: FAILED"
 exit $rc

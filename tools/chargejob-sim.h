@@ -15,6 +15,8 @@ static void SimJobIdleEnd(void);   // (the job's clean end when nothing is set: 
 #define MSBD_CHARGE_SOC_SIM   // (powerd's SOC-limit service is played below)
 #define MSBD_CHARGE_LOCK_SIM  // (the job's one-at-a-time lock is played below: every simulated process is this one real process)
 #define MSBD_CHARGE_PREFSD_SIM   // (cfprefsd's processes are played below: SimPrefsdRestart)
+static int gSimFreshStarts;   // the job asked to start over as a fresh process (chargehelper/main.m FreshCopyIfIdle): played as an exec that failed
+#define MSBD_CHARGE_FRESH_START(path, argv) do { (void)(path); (void)(argv); gSimFreshStarts++; errno = ENOEXEC; } while (0)
 #define main msbdcharge_main
 #include "../chargehelper/main.m"
 #undef main
@@ -463,7 +465,7 @@ static void SimMinutes(int n) {
     for (int i = 0; i < n; i++) {
         SimAdvance(60);
         if (!SimProcAlive(gSimJobPid)) continue;
-        int was = gSimPid; gSimPid = gSimJobPid; Evaluate(nil); if (!ChargeWanted()) EndIdle(@"tick"); gSimPid = was;
+        int was = gSimPid; gSimPid = gSimJobPid; Evaluate(nil); if (!ChargeWanted()) EndIdle(@"tick"); if (SimProcAlive(gSimJobPid)) FreshCopyIfIdle(@"tick"); gSimPid = was;
     }
 }
 static void SimPowerSourceChanged(void) {

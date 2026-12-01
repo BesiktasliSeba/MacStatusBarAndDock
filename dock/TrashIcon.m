@@ -15,6 +15,8 @@
 #import "../common/ReduceMotion.h"
 #import "../common/MacPointerActive.h"   // (the Mac pointer: no lift under it, as the Dock's other icons)
 #import "DMIconTheme.h"   // (1.7.5 item 7: the empty and the full bin as app icons of their own that an icon theme can change)
+#include "../common/StandardRenderer.h"
+#include "../common/MemoryPressure.h"
 static BOOL DMTrashIconLift(void) { return MSBDIPadPointerEffects(); }
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -184,10 +186,11 @@ static void DMTrashDrawEject(CGContextRef c, CGFloat s, CGFloat ox, CGFloat oy) 
 }
 static UIImage *DMTrashImage(CGSize size, DMTrashLook look, BOOL dark) {
     if (size.width < 4 || size.height < 4) return nil;
-    static NSCache *cache; if (!cache) { cache = [NSCache new]; cache.countLimit = 24; }
+    static NSCache *cache; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = MSBDMakeBoundedCache(24, 1024 * 1024); });
     NSString *key = [NSString stringWithFormat:@"%@|%d|%d", NSStringFromCGSize(size), look, dark];
     UIImage *hit = [cache objectForKey:key]; if (hit) return hit;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];   // (the screen's scale: sharp at 2x and 3x)
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat(0.0, NO);   // (the screen's scale: sharp at 2x and 3x, 32-bit standard range)
     UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGContextRef c = ctx.CGContext;
         CGFloat s = MIN(size.width, size.height), ox = (size.width - s) / 2.0, oy = (size.height - s) / 2.0;
@@ -199,7 +202,7 @@ static UIImage *DMTrashImage(CGSize size, DMTrashLook look, BOOL dark) {
         }
         CGContextEndTransparencyLayer(c);
     }];
-    if (img) [cache setObject:img forKey:key];
+    if (img) [cache setObject:img forKey:key cost:MSBDImageByteCost(img)];
     return img;
 }
 // Any picture darkened where it is drawn (a drag over the bin), as DMTrashImage's own dark one: for an app-icon picture (a theme's, 1.7.5).

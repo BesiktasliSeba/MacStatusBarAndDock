@@ -2,6 +2,19 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.3
+
+### New
+- The Dock's Downloads stack now shows download progress on its icon and in the stack, where an x cancels downloads from Safari and Finder copies into Downloads.
+
+### Improvements
+- The Window menu now only shows what you can use when no windows are open.
+- Background helpers and widgets now get only the small part of the tweak they need, or none of it, so they use less memory.
+- Moving the pointer now takes less background work, and Tab Key Toggles Mute, Top-Left Key as Escape and the brightness keys stay idle until you turn them on.
+
+### Fixes
+- Crash Reporter no longer lists an app's own files as tweaks.
+
 ## 1.8.9.2
 
 ### New

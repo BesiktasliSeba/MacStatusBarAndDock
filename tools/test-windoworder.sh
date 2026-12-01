@@ -14,7 +14,7 @@ fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' 
 has() { grep -qF -- "$1" "$W/fn"; }   # (a line, as written, in the function fn read last)
 before() { awk -v a="$1" -v b="$2" 'index($0, a) && !x {x=NR} index($0, b) && !y {y=NR} END{exit !(x && y && x < y)}' "$W/fn"; }
 check "WindowFront.h is part of SpringBoard's code (after TitleBarTap.h), its rules from common/WindowOrder.h" \
-  "tail -3 $S | grep -qF '#include \"WindowFront.h\"' && grep -qF '#include \"../common/WindowOrder.h\"' $F \
+  "grep -A1 -F '#include \"TitleBarTap.h\"' $S | tail -1 | grep -qF '#include \"WindowFront.h\"' && grep -qF '#include \"../common/WindowOrder.h\"' $F \
    && grep -qF 'static void DMEngineRaise(UIView *stage, NSString *why);' $S && grep -qF 'static void DMBringAllToFrontNow(void);' $S && grep -qF 'static NSArray *DMWindowListRows(void);' $S"
 check "one window to the front on every engine: Zetsu's order (ours), MilkyWay4's view order, Aerial's own raise and then -- where it did not take -- its place among the layer's views, never for a window that does not show" \
   "fn 'static void DMEngineRaise(UIView *stage, NSString *why) {' $F && has 'if (DMIsZetsuWindow(stage)) DMZetsuRaise((UIWindow *)stage);' \

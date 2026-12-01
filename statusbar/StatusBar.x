@@ -21203,6 +21203,26 @@ __attribute__((noinline)) static void DMHomeAwayScanKeys(void) {   // (once, wit
 static void DMBringAllToFrontNow(void);   // (WindowFront.h: Window > Bring All to Front, as on a Mac -- 1.8.4.1 item 6)
 static NSArray *DMWindowListRows(void);   // (... the Window menu's list of the front app's windows)
 static BOOL gDMWinMenuAfterActive = NO;   // (B69 D: the Window menu opened again once another display's window is the active one)
+// The Window menu (1.8.9.3): with no app or window in front on the bar's display, the Window menu offers only
+// the rows that act -- the layouts, the swaps, Minimize All Windows with nothing to minimize are left out, not greyed; their separators go with
+// them. With an app or a window in front, every row as before. The rule: common/WindowMenuRule.h (tools/test-windowmenu.sh).
+#include "../common/WindowMenuRule.h"
+static void DMWindowMenuOnlyActing(NSMutableArray *items, BOOL onlyActing) {
+    NSUInteger n = items.count;
+    if (!onlyActing || n == 0 || n > 4096) return;
+    int *kinds = calloc(n, sizeof(int)), *keep = calloc(n, sizeof(int));
+    if (!kinds || !keep) { free(kinds); free(keep); return; }
+    for (NSUInteger i = 0; i < n; i++) {
+        id it = items[i];
+        kinds[i] = it == [NSNull null] ? kMSBDWinMenuSeparator : ([it isKindOfClass:[DMRow class]] && ((DMRow *)it).enabled ? kMSBDWinMenuRowActs : kMSBDWinMenuRowGreyed);
+    }
+    int shown = MSBDWinMenuKeep(kinds, (int)n, 1, keep);
+    NSMutableIndexSet *out = [NSMutableIndexSet indexSet];
+    for (NSUInteger i = 0; i < n; i++) if (!keep[i]) [out addIndex:i];
+    free(kinds); free(keep);
+    [items removeObjectsAtIndexes:out];
+    DMLog([NSString stringWithFormat:@"[window] no app or window in front: %d row(s) that act of %lu entries", shown, (unsigned long)n]);
+}
 static void DMOpenWindowMenu(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
     BOOL onTV = DMExternalScreenOf(btn) != nil;
@@ -21211,8 +21231,11 @@ static void DMOpenWindowMenu(UIButton *btn) {
     //  window is made the active one first (the Stage Manager engine) and the menu opens once it is, about it; the other engines can't make a TV's app
     //  active: its window layouts greyed, as with no app)
     NSString *barKey = nil; BOOL otherBar = NO;
-    SBApplication *barApp = (onTV || DMBarFrontTV()) && !gDMWinMenuAfterActive ? DMBarFrontOfTitle(btn, &barKey, &otherBar) : nil;
-    (void)barApp;
+    BOOL perBar = (onTV || DMBarFrontTV()) && !gDMWinMenuAfterActive;
+    SBApplication *barApp = perBar ? DMBarFrontOfTitle(btn, &barKey, &otherBar) : nil;
+    // (the app this bar names -- with another display, that display's own front; the iPad alone, or this bar's window made the active
+    //  one just now, the active app -- none: the desktop is in front there, Finder with no window)
+    BOOL namesApp = perBar ? barApp != nil : DMActiveApp() != nil;
     if (otherBar && barKey.length) {
         __weak UIButton *weakBtn = btn;
         DMBarFrontWhenActive(barKey, NO, ^{
@@ -21309,6 +21332,7 @@ static void DMOpenWindowMenu(UIButton *btn) {
     }
     NSArray *listed = DMWindowListRows();   // (the front app's windows, as a Mac's Window menu lists them: a pick brings one to the front -- WindowFront.h)
     if (listed.count && aboutActive) { [items addObject:[NSNull null]]; [items addObjectsFromArray:listed]; }
+    DMWindowMenuOnlyActing(items, MSBDWinMenuOnlyActing(namesApp, !onTV && DMNativeActiveApp() != nil));   // (only the rows that act)
     DMPresentMenu(btn, kWinLabelKey, kWinPillKey, items);
     DMLog([NSString stringWithFormat:@"[window] menu opened (active app %@)", [DMActiveApp() bundleIdentifier]]);
 }

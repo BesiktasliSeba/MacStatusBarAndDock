@@ -60,7 +60,9 @@ check "Share keeps nothing once it is over: its wait for the app's window is hel
 check "the menus: Share for a file or an app, alone or several selected; a plain folder still has none in Finder's menus" \
   "grep -q 'if ((!it.dir || DMFDIsApp(it)) && !it.cloud) {' $F && grep -q 'files = files && (!x.dir || DMFDIsApp(x)) && !x.cloud;' $F && [ \$(grep -c 'DMFinderShareTo(@\[it\], b, w)\|DMFinderShareTo(many, b, w)' $F) = 2 ]"
 check "the desktop's menu shares every icon as before (an .app icon now as an .ipa: the same hand-over)" \
-  "grep -q 'DMFinderShareTo(sel, b, DMFinderOps());' $D"
+  "grep -q 'if (fileSel.count) for (NSString \*b in DMFinderShareApps())' $D && grep -q 'DMFinderShareTo(fileSel, b, DMFinderOps());' $D \
+   && grep -qF 'for (DMFinderItem *x in sel) if (!MSBDVolIsNonFileKey(x.name.UTF8String)) [fileSel addObject:x];' $D && [ \$(grep -c 'DMFinderShareTo(' $D) = 1 ]"
+# (1.8.9.2: the selection minus the drives the desktop shows -- a drive is no file to hand over -- every file and app icon as before)
 check "nothing is decrypted: the executable is only opened for reading, no cryptid written, no mapping of it" \
   "grep -q 'open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC)' $I && ! grep -n 'O_RDWR\|O_WRONLY\|mmap\|mremap_encrypted\|cryptid = \|pwrite\|fwrite' $I"
 check "an app's entry names its types: the .ipa's own, then a zip named .ipa (Files takes archives, names the file by the type); both entry forms carry them" \

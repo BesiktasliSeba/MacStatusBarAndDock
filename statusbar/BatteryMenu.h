@@ -15,6 +15,7 @@
 // Battery page); a live list from here would be a CPU sample called energy.
 
 #import <IOKit/IOKitLib.h>   // (the battery read from the battery service, DMBattNow and DMBattWhyRead; IOKit is linked)
+#include "../common/StandardRenderer.h"
 static UIView *DMTrailingContainer(UIView *fg);   // (StatusBar.x: the status icons' region of a bar copy)
 static const void *kBattMenuLabelKey = &kBattMenuLabelKey, *kBattMenuPillKey = &kBattMenuPillKey;   // (DMPresentMenu: no title label or pill, as the Wi-Fi menu)
 static const void *kBattAXWasKey = &kBattAXWasKey;   // (an iOS battery view under our button: its own accessibility element setting, given back)
@@ -656,7 +657,8 @@ static void DMBattCoverAX(UIView *fg, NSArray<UIView *> *views, BOOL cover) {
 // pixels, the one on top masked to the fill's rect as the battery view draws it now (its own fill layer) and the other to the rest; their
 // colours: common/BatteryInside.h MSBDBattInsideInksFor, from the icon's colour and the fill's as iPadOS draws it (red, green, yellow).
 static BOOL gBattInsideOn = NO;
-static const void *kBattInsideLabelKey = &kBattInsideLabelKey, *kBattInsideBoltKey = &kBattInsideBoltKey, *kBattInsideFillLabelKey = &kBattInsideFillLabelKey, *kBattInsideToldKey = &kBattInsideToldKey;
+static const void *kBattInsideLabelKey = &kBattInsideLabelKey, *kBattInsideBoltKey = &kBattInsideBoltKey, *kBattInsideFillLabelKey = &kBattInsideFillLabelKey, *kBattInsideToldKey = &kBattInsideToldKey, *kBattInsideStateKey = &kBattInsideStateKey;
+typedef struct { double w, h; int percent; BOOL split, restDark, fillDark, hasFill; MSBDBattInsideBox part; } DMBattInsideApplied;
 static CFTimeInterval gBattInsideReadAt = -100;   // (set back by the power state's changes, DMBattInsideApplyPref)
 static DMBattInfo DMBattInsideNow(void) {   // (a bar is laid out often: asked once every 5 s, or when the power state says so)
     static DMBattInfo cached;
@@ -670,7 +672,8 @@ static UILabel *DMBattInsideLabel(UIView *v) {   // (one copy of the number, mas
     [v addSubview:label];
     return label;
 }
-static CAShapeLayer *DMBattInsideSide(UILabel *label, CGPathRef path) {   // (its mask: the fill's rect, or the rest -- the label's bounds less that rect)
+static CAShapeLayer *DMBattInsideSide(UILabel *label, CGPathRef path) {   // (its mask: the fill's rect, or the rest -- the label's bounds less that rect; nil when unsplit)
+    if (!path) { if (label.layer.mask) label.layer.mask = nil; return nil; }
     CAShapeLayer *m = (CAShapeLayer *)label.layer.mask;
     if (![m isKindOfClass:[CAShapeLayer class]]) { m = [CAShapeLayer layer]; m.fillRule = kCAFillRuleEvenOdd; label.layer.mask = m; }
     m.frame = label.layer.bounds; m.path = path;
@@ -705,6 +708,7 @@ __attribute__((noinline)) static void DMBattInsideOne(UIView *v, BOOL shown, DMB
     if (!show) { label.hidden = YES; onFill.hidden = YES; return; }
     if (!label || !onFill) {
         [label removeFromSuperview];
+        objc_setAssociatedObject(v, kBattInsideStateKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         label = DMBattInsideLabel(v); onFill = DMBattInsideLabel(v);   // (the copy over the fill on top)
         objc_setAssociatedObject(v, kBattInsideLabelKey, label, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(v, kBattInsideFillLabelKey, onFill, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -712,38 +716,56 @@ __attribute__((noinline)) static void DMBattInsideOne(UIView *v, BOOL shown, DMB
     }
     CGSize size = v.bounds.size;
     double level = b.percent / 100.0;
-    char text[8]; MSBDBattInsideText(level, text, sizeof text);
     UIColor *icon = DMBattTypes(v, @"fillColor", "@16@0:8") ? ((UIColor *(*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"fillColor")) : v.tintColor;
     UIColor *fillColour = DMBattTypes(v, @"_batteryFillColor", "@16@0:8") ? ((UIColor *(*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"_batteryFillColor")) : nil;   // (the fill's, as iPadOS draws it)
     double ic[4], fc[4];
     DMBattInsideRGBA(icon, v.traitCollection, ic); DMBattInsideRGBA(fillColour ?: icon, v.traitCollection, fc);
     MSBDBattInsideInks inks = MSBDBattInsideInksFor(ic[0], ic[1], ic[2], fc[0], fc[1], fc[2], fc[3]);
-    UIFont *font = [UIFont systemFontOfSize:MAX(6.0, size.height * MSBD_BATT_INSIDE_FONT_SHARE) weight:UIFontWeightBold];
-    NSString *number = [NSString stringWithUTF8String:text];
     CGRect frame = CGRectMake(0, 0, size.width * MSBD_BATT_INSIDE_BODY_SHARE, size.height);
-    for (UILabel *l in @[label, onFill]) { l.font = font; l.text = number; l.frame = frame; }
     // the fill's rect in the number's coordinates (right to left too: the battery draws its fill from the right there), its corners as the battery
     // rounds them (on the static battery they are drawn into its image, not set on the layer)
     CALayer *fill = DMBattInsideFillLayer(v);
     MSBDBattInsideBox part = { 0, 0, 0, 0, 0 };
     if (fill && !fill.hidden) {
+        if (!CGRectEqualToRect(label.frame, frame)) label.frame = frame;
         CGRect r = [label.layer convertRect:fill.bounds fromLayer:fill], own = CGRectZero;
         double radius = fill.cornerRadius;
         if (DMBattTypes(v, @"_fillLayerFrame:cornerRadius:", "v32@0:8^{CGRect={CGPoint=dd}{CGSize=dd}}16^d24")) ((void (*)(id, SEL, CGRect *, double *))objc_msgSend)(v, NSSelectorFromString(@"_fillLayerFrame:cornerRadius:"), &own, &radius);
         part = MSBDBattInsideFillPart((MSBDBattInsideBox){ r.origin.x, r.origin.y, r.size.width, r.size.height, radius }, frame.size.width, frame.size.height);
     }
     BOOL split = part.w > 0, restDark = fill ? inks.emptyDark : MSBDBattInsideOneInk(level, inks);   // (no fill to read: one colour, by the level)
-    label.textColor = restDark ? [UIColor blackColor] : [UIColor whiteColor];
-    onFill.textColor = inks.fillDark ? [UIColor blackColor] : [UIColor whiteColor];
-    CGPathRef over = split ? CGPathCreateWithRoundedRect(CGRectMake(part.x, part.y, part.w, part.h), part.r, part.r, NULL) : NULL;
-    CGMutablePathRef rest = CGPathCreateMutable();
-    CGPathAddRect(rest, NULL, CGRectMake(0, 0, frame.size.width, frame.size.height));
-    if (over) CGPathAddPath(rest, NULL, over);   // (even-odd: the fill's rect left out)
-    [CATransaction begin]; [CATransaction setDisableActions:YES];   // (the masks are layers of their own: no animation of theirs)
-    DMBattInsideSide(label, rest); DMBattInsideSide(onFill, over);
-    [CATransaction commit];
-    CGPathRelease(rest); if (over) CGPathRelease(over);
-    label.hidden = NO; onFill.hidden = !split;
+    DMBattInsideApplied cur = { size.width, size.height, b.percent, split, restDark, (BOOL)inks.fillDark, fill != nil, part };
+    NSValue *prevVal = objc_getAssociatedObject(v, kBattInsideStateKey);
+    DMBattInsideApplied prev;
+    BOOL same = NO;
+    if (prevVal && strcmp(prevVal.objCType, @encode(DMBattInsideApplied)) == 0) {
+        [prevVal getValue:&prev];
+        same = prev.percent == cur.percent && prev.split == cur.split && prev.restDark == cur.restDark && prev.fillDark == cur.fillDark && prev.hasFill == cur.hasFill
+            && fabs(prev.w - cur.w) < 1e-4 && fabs(prev.h - cur.h) < 1e-4
+            && (!cur.split || (fabs(prev.part.x - cur.part.x) < 1e-4 && fabs(prev.part.y - cur.part.y) < 1e-4 && fabs(prev.part.w - cur.part.w) < 1e-4 && fabs(prev.part.h - cur.part.h) < 1e-4 && fabs(prev.part.r - cur.part.r) < 1e-4))
+            && !label.hidden && onFill.hidden == !split && (!split || (label.layer.mask != nil && onFill.layer.mask != nil));
+    }
+    if (!same) {
+        char text[8]; MSBDBattInsideText(level, text, sizeof text);
+        UIFont *font = [UIFont systemFontOfSize:MAX(6.0, size.height * MSBD_BATT_INSIDE_FONT_SHARE) weight:UIFontWeightBold];
+        NSString *number = [NSString stringWithUTF8String:text];
+        for (UILabel *l in @[label, onFill]) { l.font = font; l.text = number; l.frame = frame; }
+        label.textColor = restDark ? [UIColor blackColor] : [UIColor whiteColor];
+        onFill.textColor = inks.fillDark ? [UIColor blackColor] : [UIColor whiteColor];
+        CGPathRef over = split ? CGPathCreateWithRoundedRect(CGRectMake(part.x, part.y, part.w, part.h), part.r, part.r, NULL) : NULL;
+        CGMutablePathRef rest = split ? CGPathCreateMutable() : NULL;
+        if (rest) {
+            CGPathAddRect(rest, NULL, CGRectMake(0, 0, frame.size.width, frame.size.height));
+            CGPathAddPath(rest, NULL, over);   // (even-odd: the fill's rect left out)
+        }
+        [CATransaction begin]; [CATransaction setDisableActions:YES];   // (the masks are layers of their own: no animation of theirs)
+        DMBattInsideSide(label, rest); DMBattInsideSide(onFill, over);
+        [CATransaction commit];
+        if (rest) CGPathRelease(rest);
+        if (over) CGPathRelease(over);
+        label.hidden = NO; onFill.hidden = !split;
+        objc_setAssociatedObject(v, kBattInsideStateKey, [NSValue valueWithBytes:&cur objCType:@encode(DMBattInsideApplied)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     int told = (fill ? 1 : 0) | (split ? 2 : 0) | (inks.fillDark ? 4 : 0) | (restDark ? 8 : 0);   // (each change of how it is drawn, once)
     NSNumber *was = objc_getAssociatedObject(v, kBattInsideToldKey);
     if (was && was.intValue == told) return;
@@ -952,7 +974,36 @@ __attribute__((noinline)) static BOOL DMBattHoldOne(UIView *v, BOOL hold) {
     MSBDBattPlugBox b = MSBDBattPlugPlace(size.width, size.height);
     if ((number && !number.hidden) || b.w <= 0) { DMBattHoldUnmask(v); return changed; }   // (the number inside the icon takes the plug's place)
     CGRect plugRect = CGRectMake(b.x, b.y, b.w, b.h);
-    UIBezierPath *path = DMBattPlugPath(plugRect);
+    CGFloat scale = v.window.screen.scale ?: 2.0;
+    // Cache the plug path and 32-bit standard-range cutout mask across bar layouts (up to 4 geometry/scale slots for iPad + external display bars).
+    typedef struct { CGSize size; CGFloat scale; MSBDBattPlugBox b; UIBezierPath *path; UIImage *img; } DMBattHoldCacheSlot;
+    static DMBattHoldCacheSlot holdCache[4];
+    static int holdNext = 0;
+    UIBezierPath *path = nil;
+    UIImage *img = nil;
+    for (int i = 0; i < 4; i++) {
+        if (holdCache[i].img && fabs(holdCache[i].size.width - size.width) < 1e-4 && fabs(holdCache[i].size.height - size.height) < 1e-4 && fabs(holdCache[i].scale - scale) < 1e-4) {
+            path = holdCache[i].path;
+            img = holdCache[i].img;
+            break;
+        }
+    }
+    if (!img) {
+        path = DMBattPlugPath(plugRect);
+        UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+        fmt.scale = scale; fmt.opaque = NO; fmt.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+        img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+            [[UIColor whiteColor] setFill]; UIRectFill(CGRectMake(0, 0, size.width, size.height));
+            UIBezierPath *cut = DMBattPlugPath(plugRect);
+            cut.lineWidth = b.halo * 2; cut.lineJoinStyle = kCGLineJoinRound;
+            CGContextSetBlendMode(c.CGContext, kCGBlendModeClear);
+            [[UIColor whiteColor] setStroke]; [cut stroke];   // (the band, on both sides of the outline...)
+            CGContextSetBlendMode(c.CGContext, kCGBlendModeNormal);
+            [cut fill];                                       // (... the plug's inside back: the band stays only outside it)
+        }];
+        holdCache[holdNext] = (DMBattHoldCacheSlot){ size, scale, b, path, img };
+        holdNext = (holdNext + 1) & 3;
+    }
     CAShapeLayer *plug = objc_getAssociatedObject(v, kBattHoldPlugKey);
     if (!plug) {
         plug = [CAShapeLayer layer];
@@ -960,26 +1011,22 @@ __attribute__((noinline)) static BOOL DMBattHoldOne(UIView *v, BOOL hold) {
         DMLog([NSString stringWithFormat:@"[battplug] %@: a plug where the bolt goes while the battery is on hold", NSStringFromClass([v class])]);
     }
     UIColor *icon = DMBattTypes(v, @"fillColor", "@16@0:8") ? ((UIColor *(*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"fillColor")) : v.tintColor;
-    plug.fillColor = (icon ?: [UIColor whiteColor]).CGColor;
-    plug.path = path.CGPath; plug.frame = v.layer.bounds; plug.contentsScale = v.window.screen.scale ?: 2.0; plug.hidden = NO;
+    CGColorRef wantFill = (icon ?: [UIColor whiteColor]).CGColor;
+    if (!plug.fillColor || !CGColorEqualToColor(plug.fillColor, wantFill)) plug.fillColor = wantFill;
+    if (plug.path != path.CGPath) plug.path = path.CGPath;
+    if (!CGRectEqualToRect(plug.frame, v.layer.bounds)) plug.frame = v.layer.bounds;
+    if (fabs(plug.contentsScale - scale) > 1e-4) plug.contentsScale = scale;
+    if (plug.hidden) plug.hidden = NO;
     if (plug.superlayer != v.layer || v.layer.sublayers.lastObject != plug) [v.layer addSublayer:plug];   // (on top of iOS's layers)
     // the gap: one mask on the battery view's own layer -- everything shown but a band around the plug, the plug itself kept -- so it outlives iOS's
     // redraws of its own layers (a level change dropped masks set on them: the plug, the fill's colour, disappeared into the fill at 83 %, iPad 2)
     CALayer *m = objc_getAssociatedObject(v, kBattHoldMaskKey);
     if (v.layer.mask && v.layer.mask != m) { DMBattHoldUnmask(v); return changed; }   // (a mask of iOS's own on the view: left as it is, no plug)
-    CGFloat scale = plug.contentsScale;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat]; fmt.scale = scale; fmt.opaque = NO;
-    UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *c) {
-        [[UIColor whiteColor] setFill]; UIRectFill(CGRectMake(0, 0, size.width, size.height));
-        UIBezierPath *cut = DMBattPlugPath(plugRect);
-        cut.lineWidth = b.halo * 2; cut.lineJoinStyle = kCGLineJoinRound;
-        CGContextSetBlendMode(c.CGContext, kCGBlendModeClear);
-        [[UIColor whiteColor] setStroke]; [cut stroke];   // (the band, on both sides of the outline...)
-        CGContextSetBlendMode(c.CGContext, kCGBlendModeNormal);
-        [cut fill];                                       // (... the plug's inside back: the band stays only outside it)
-    }];
     if (!m) { m = [CALayer layer]; objc_setAssociatedObject(v, kBattHoldMaskKey, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
-    m.frame = v.layer.bounds; m.contents = (__bridge id)img.CGImage; m.contentsScale = scale;
+    id wantContents = (__bridge id)img.CGImage;
+    if (!CGRectEqualToRect(m.frame, v.layer.bounds)) m.frame = v.layer.bounds;
+    if (m.contents != wantContents) m.contents = wantContents;
+    if (fabs(m.contentsScale - scale) > 1e-4) m.contentsScale = scale;
     if (v.layer.mask != m) v.layer.mask = m;
     return changed;
 }

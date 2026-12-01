@@ -71,7 +71,7 @@ sites() {
         && grep -qF 'if (appSwitcher) DMCloseMenusForSwitcher(systemUI);' $W/t && [ \$(grep -c 'DMCloseOverlay();' $W/t) = 1 ]"
     ck "the Dock part exports its stack panel's close (default visibility, in Downloads.m: the crash map's showDownloads), its own animated close" \
        "fnf '__attribute__((visibility(\"default\"))) BOOL MSBDDownloadsPanelSwitcherClose(const char *which) {' $D > $W/d && grep -qF 'if (![p isOpen]) return NO;' $W/d && grep -qF '[p dismissAnimated:YES];' $W/d \
-        && grep -q '^file DockMagnification \\^Downloads\\\\.m\\$ showDownloads$' crashmap-rules.txt"
+        && grep '^file DockMagnification ' crashmap-rules.txt | grep -F 'Downloads\\.m' | grep -q ' showDownloads\$'"
     ck "1.8.8.3: iPadOS's App Switcher on its way closes them at its transition event: the hook calls DMSwitcherEnvCloseMenus with the mode it sets, the close is out of line in the close's section" \
        "fnf '- (void)setToEnvironmentMode:(long long)mode {' $SB | grep -q '^    DMSwitcherEnvCloseMenus(mode);' \
         && awk '/^__attribute__\\(\\(noinline\\)\\) static BOOL DMMenusOfOursShown\\(/{s=NR} /^__attribute__\\(\\(noinline\\)\\) static void DMSwitcherEnvCloseMenus\\(long long mode\\) \\{/{e=NR} /^static void DMCloseOverlaysForScreenOff\\(void\\) \\{/{d=NR} END{exit !(s && e > s && d > e)}' $SB \

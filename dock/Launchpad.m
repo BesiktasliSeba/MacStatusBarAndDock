@@ -10,6 +10,8 @@
 
 #import "DMLog.h"
 #import "DMIconTheme.h"   // (1.7.5 item 7: Launchpad as an app icon of its own that an icon theme can change)
+#include "../common/StandardRenderer.h"
+#include "../common/MemoryPressure.h"
 
 static const void *kOverlayKey = &kOverlayKey;
 
@@ -19,10 +21,11 @@ static UIColor *DMRGB(CGFloat r, CGFloat g, CGFloat b) { return [UIColor colorWi
 // with its thin inner edge (the Dock's picture); NO: the whole square, for a theme engine to shape like an app's own icon (1.7.5 item 7).
 static UIImage *DMLaunchpadDrawGrid(CGSize size, BOOL rounded) {
     static NSMutableDictionary *cache = nil;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!cache) { cache = [NSMutableDictionary dictionary]; MSBDOnMemoryPressure(^{ [cache removeAllObjects]; }); }
     NSString *key = [NSStringFromCGSize(size) stringByAppendingString:rounded ? @"" : @"|square"];
     if (cache[key]) return cache[key];
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    if (cache.count >= 12) [cache removeAllObjects];
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat(0.0, NO);
     UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGFloat w = size.width, h = size.height;
         CGContextRef c = ctx.CGContext;
@@ -87,10 +90,11 @@ static void DMAddOutline(UIBezierPath *path, const double *pts, int count, CGPoi
 
 static UIImage *DMLaunchpadRocketImage(CGSize size) {
     static NSMutableDictionary *cache = nil;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!cache) { cache = [NSMutableDictionary dictionary]; MSBDOnMemoryPressure(^{ [cache removeAllObjects]; }); }
     NSString *key = NSStringFromCGSize(size);
     if (cache[key]) return cache[key];
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    if (cache.count >= 12) [cache removeAllObjects];
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat(0.0, NO);
     UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGFloat D = MIN(size.width, size.height);
         CGFloat R = D / 2.0;

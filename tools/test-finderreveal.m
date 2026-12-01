@@ -74,6 +74,7 @@ static NSArray *gFinderAppFoldersCache;
 static BOOL DMFinderCanWriteInto(NSString *p) { return YES; }
 static BOOL DMFinderInOwnTrash(NSString *p) { return NO; }
 static UIImage *DMFinderIconWithAlias(DMFinderItem *it, CGFloat side) { return nil; }
+static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) { return nil; }   // (1.8.9.2: the sidebar's drive rows' picture, Finder.h)
 static NSString *DMFinderDate(NSDate *d) { return @"Today"; }
 static NSString *DMFinderSize(DMFinderItem *it) { return @"2 bytes"; }
 static BOOL MSBDFolderSizeWanted(BOOL dir, BOOL alias, BOOL locked, BOOL cloud) { return NO; }

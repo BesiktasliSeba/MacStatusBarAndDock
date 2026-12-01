@@ -1,5 +1,6 @@
 #!/bin/bash
-# test-crashreporter.sh -- Headless Mac logic, strip -x selector recovery, ASan/UBSan, wiring, and made-to-fail mutation tests for the Crash Reporter (1.8.9.2).
+# test-crashreporter.sh -- Headless Mac logic, strip -x selector recovery, ASan/UBSan, wiring, and made-to-fail mutation tests for the Crash Reporter
+# (1.8.9.2; 1.8.9.3: only tweaks named as tweaks, L1g + L8).
 set -u
 cd "$(dirname "$0")" || exit 1
 ulimit -c 0 2>/dev/null || true
@@ -52,6 +53,37 @@ if [ -f ../statusbar/CrashReporter.h ]; then
         "! grep -q '__objc_classlist' ../common/CrashReporterRule.h && grep -q 'objc_copyClassNamesForImage' ../common/CrashReporterRule.h && grep -q 'DMCrashBuildLoadedUUIDMap' ../statusbar/CrashReporter.h && grep -q 'MSBDCrashSummaryAllowedForUserPopup' ../statusbar/CrashReporter.h && ! grep -q 'dispatch_sync(dispatch_get_main_queue()' ../statusbar/CrashReporter.h"
 fi
 
+echo "-- 3b. Fixture privacy: an app's report names no build of the app (its own images' UUIDs made up by trim-crash-report.py)"
+fix_uuids() {   # $1 a trimmed app report: 0 when every App / AppPart image has a made-up UUID (...-8000-00000000a0a<n>) and nothing else has one
+    python3 -I - "$1" <<'EOF'
+import json, re, sys
+raw = open(sys.argv[1]).read(); body = json.loads(raw[raw.index('\n') + 1:])
+own = [i for i in body['usedImages'] if re.fullmatch(r'App(Part[A-Z]\d*)?(\.dylib)?', i.get('name', ''))]
+made = lambda u: re.fullmatch(r'00000000-0000-4000-8000-00000000a0[0-9a-f]{2}', u or '') is not None
+sys.exit(0 if own and all(made(i.get('uuid')) for i in own) and not any(made(i.get('uuid')) for i in body['usedImages'] if i not in own) else 1)
+EOF
+}
+if fix_uuids "$FIXTURES/real-156-app-own-code.ips"; then echo "PASS  real-156-app-own-code.ips: the app's 6 own images carry made-up UUIDs, every other image its own"
+else echo "FAIL  real-156-app-own-code.ips: an app image keeps its real UUID"; rc=1; fi
+python3 -I - "$W/trimsrc.ips" <<'EOF'
+import json, sys
+app = '/private/var/containers/Bundle/Application/0A1B2C3D-0000-0000-0000-000000000000/Some Real App.app/'
+imgs = [{'source': 'P', 'base': 4096, 'size': 4096, 'uuid': '11111111-2222-3333-4444-555555555555', 'path': app + 'Some Real App', 'name': 'Some Real App'},
+        {'source': 'P', 'base': 8192, 'size': 4096, 'uuid': '66666666-7777-8888-9999-aaaaaaaaaaaa', 'path': app + 'Frameworks/Real.framework/Real', 'name': 'Real'},
+        {'source': 'P', 'base': 12288, 'size': 4096, 'uuid': '6b22dd81-3585-3be6-bc77-ba19810ec0f2', 'path': '/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation', 'name': 'CoreFoundation'}]
+body = {'procName': 'Some Real App', 'procPath': app + 'Some Real App', 'pid': 7, 'faultingThread': 0, 'usedImages': imgs,
+        'threads': [{'id': 1, 'triggered': True, 'frames': [{'imageIndex': 1, 'imageOffset': 16, 'symbol': 'x'}]}]}
+open(sys.argv[1], 'w').write(json.dumps({'bug_type': '309', 'name': 'Some Real App'}) + '\n' + json.dumps(body))
+EOF
+if python3 -I trim-crash-report.py "$W/trimsrc.ips" "$W/trimmed.ips" > /dev/null && fix_uuids "$W/trimmed.ips" \
+   && ! grep -qE '11111111-2222|66666666-7777|Some Real App|0A1B2C3D' "$W/trimmed.ips" && grep -q '6b22dd81-3585-3be6-bc77-ba19810ec0f2' "$W/trimmed.ips"; then
+    echo "PASS  trim-crash-report.py: an app's own executable and framework get made-up UUIDs (and generic names); Apple's images keep theirs"
+else echo "FAIL  trim-crash-report.py keeps an app's own UUID or name"; rc=1; fi
+sed 's/            if .uuid. in out: out\[.uuid.\] = self.own_uuid(mine\[1\])//' trim-crash-report.py > "$W/trim-mtf.py"
+if ! cmp -s trim-crash-report.py "$W/trim-mtf.py" && python3 -I "$W/trim-mtf.py" "$W/trimsrc.ips" "$W/trimmed-mtf.ips" > /dev/null && ! fix_uuids "$W/trimmed-mtf.ips"; then
+    echo "PASS  made to fail: the trimmer without its UUID step is caught (the real UUIDs come back)"
+else echo "FAIL  made to fail: the trimmer without its UUID step is not caught"; rc=1; fi
+
 echo "-- 4. Made-to-fail mutation copies (each must fail)"
 mtf() { # $1 label, $2 flags, $3 perl expr
     local d="$W/m$((++k))"
@@ -80,6 +112,13 @@ mtf "allowing system-wide JetsamEvent header through MSBDCrashHeaderAcceptsBytes
 mtf "allowing unlisted daemon / .appex extension through MSBDCrashSummaryAllowedForUserPopup (BLOCKER-4)" "-O2" 's/if \(knownUserBundles\.count > 0 \|\| knownUserNames\.count > 0\) \{.*?\n    \}/return YES;/s'
 mtf "failing to skip dyld shared-cache system frameworks in Tier 2 ObjC resolver (BLOCKER-5)" "-O2" 's/static inline BOOL MSBDPathIsInDyldSharedCache\(const char \*path\) \{.*?\n\}/static inline BOOL MSBDPathIsInDyldSharedCache(const char *path) { (void)path; return NO; }/s'
 mtf "narrow container UUID regex missing AppGroup / PluginKitPlugin / lowercase containers (SHOULD-FIX-5)" "-O2" 's/\(\/\[Cc\]ontainers\/\(\?:Data\|Bundle\|Shared\)\/\(\?:Application\|AppGroup\|PluginKitPlugin\|SystemGroup\|InternalDaemon\)\/\)/(\/Containers\/Data\/Application\/)/'
+# 1.8.9.3 (1.8.9.2 showed an app's own framework and the app itself as "Tweaks on stack"): each part of the tweak rule (L1g, L8)
+mtf "naming any non-Apple image on the stack a tweak again (the app's own code listed)" "-O2" 's/ && MSBDCrashImageIsTweak\(path, ownRoot, procInJailbreak\)\) \{/) {/'
+mtf "the loaded list taking every non-Apple image again (the app's frameworks as loaded tweaks)" "-O2" 's/if \(other && MSBDCrashImageIsTweak\(p, ownRoot, procInJailbreak\) && /if (other && /'
+mtf "a jailbreak app's own jailbreak libraries counted as tweaks" "-O2" 's/return MSBDCrashPathInJailbreakRoot\(p\) && !procInJailbreak;/return MSBDCrashPathInJailbreakRoot(p);/'
+mtf "/private/var and /var paths not seen as the same place" "-O2" 's/return \[p hasPrefix:\@"\/private\/var\/"\] \? \[p substringFromIndex:8\] : p;/return p;/'
+mtf "dropping the own-bundle check" "-O2" 's/    if \(ownRoot\.length && \(\[ownRoot hasSuffix:\@"\/"\] \? \[p hasPrefix:ownRoot\] : \[p isEqualToString:ownRoot\]\)\) return NO;\n//'
+mtf "the app's own recursion hiding the tweak below it" "-O2" 's/ && \(ck != kMSBDImgOther \|\| MSBDCrashImageIsTweak\(p, ownRoot, procInJailbreak\)\)//'
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-crashreporter" || echo "FAILED: test-crashreporter"
 exit "$rc"

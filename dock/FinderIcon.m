@@ -12,6 +12,7 @@
 // (and while the Mac pointer stands down for another pointer tweak: then the pointer is iPadOS's -- common/MacPointerActive.h, logic test W5)
 #import "../common/MacPointerActive.h"
 #import "DMIconTheme.h"   // (1.7.5 item 7: the face as an app icon of its own, com.besiktasliseba.finder, that an icon theme can change)
+#include "../common/StandardRenderer.h"
 static BOOL DMDockIconLift(void) { return MSBDIPadPointerEffects(); }
 
 #define kFinderDockTap   "com.besiktasliseba.macstatusbar.finder.dock"
@@ -25,7 +26,7 @@ static BOOL DMDockIconLift(void) { return MSBDIPadPointerEffects(); }
 // 76 vs 85 px on the iPad 2 and 74 vs 82 px on the M1). Its corners are cut by the view's layer with SpringBoard's own app icon corner (below).
 static UIImage *DMFinderFaceImage(CGSize size) {
     if (size.width < 4 || size.height < 4) return nil;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size];
+    UIGraphicsImageRenderer *r = MSBDStandardImageRenderer(size);
     return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGContextRef c = ctx.CGContext;
         CGFloat w = size.width, h = size.height, s = MIN(w, h), ox = (w - s) / 2.0, oy = (h - s) / 2.0;
@@ -82,8 +83,7 @@ CGFloat gDMIconCornerRatio = 0.2253;
 static UIImage *DMFinderShaped(CGSize size, CGFloat scale, CGFloat radius, BOOL masked) {
     UIImage *face = DMFinderFaceImage(size);
     if (!masked || !face || radius <= 0.0) return face;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.scale = scale; fmt.opaque = NO;
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat(scale, NO);
     return [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:radius] addClip];
         [face drawInRect:CGRectMake(0, 0, size.width, size.height)];

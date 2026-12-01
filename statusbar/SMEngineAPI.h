@@ -82,6 +82,27 @@ static void DMSMAPIFail(NSString *what, NSString *why) {
 // "{CGRect={CGPoint=dd}{CGSize=dd}}40@0:8d16" and ours built from @encode(CGRect), @encode(id), ... both become "{{dd}{dd}}@:d".
 static NSString *DMSMNormEncoding(const char *e) {
     if (!e) return nil;
+    char stack[256];
+    size_t n = 0;
+    for (const char *p = e; *p; p++) {
+        char ch = *p;
+        if (ch >= '0' && ch <= '9') continue;
+        if (ch == 'r' || ch == 'n' || ch == 'N' || ch == 'o' || ch == 'O' || ch == 'R' || ch == 'V') continue;
+        if (ch == '"') { p++; while (*p && *p != '"') p++; if (!*p) break; continue; }
+        if (ch == '{' || ch == '(') {
+            if (n + 1 >= sizeof(stack)) goto slow;
+            stack[n++] = ch;
+            const char *q = p + 1;
+            while (*q && *q != '=' && *q != '}' && *q != ')' && *q != '{') q++;
+            if (*q == '=') p = q;
+            continue;
+        }
+        if (ch == '?' && n > 0 && stack[n - 1] == '@') continue;
+        if (n + 1 >= sizeof(stack)) goto slow;
+        stack[n++] = ch;
+    }
+    return (__bridge_transfer NSString *)CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)stack, (CFIndex)n, kCFStringEncodingASCII, false);
+slow:;
     NSMutableString *o = [NSMutableString string];
     for (const char *p = e; *p; p++) {
         char ch = *p;
@@ -102,23 +123,97 @@ static NSString *DMSMNormEncoding(const char *e) {
 }
 // The signature we call a method with: return type, then the arguments after self and _cmd (NULL-terminated @encode strings).
 static NSString *DMSMExpect(const char *ret, ...) {
+    char stack[256];
+    size_t n = 0;
+    va_list ap;
+    va_start(ap, ret);
+    const char *part = ret;
+    for (int step = 0; ; step++) {
+        if (part) {
+            for (const char *p = part; *p; p++) {
+                char ch = *p;
+                if (ch >= '0' && ch <= '9') continue;
+                if (ch == 'r' || ch == 'n' || ch == 'N' || ch == 'o' || ch == 'O' || ch == 'R' || ch == 'V') continue;
+                if (ch == '"') { p++; while (*p && *p != '"') p++; if (!*p) break; continue; }
+                if (ch == '{' || ch == '(') {
+                    if (n + 1 >= sizeof(stack)) { va_end(ap); goto slow; }
+                    stack[n++] = ch;
+                    const char *q = p + 1;
+                    while (*q && *q != '=' && *q != '}' && *q != ')' && *q != '{') q++;
+                    if (*q == '=') p = q;
+                    continue;
+                }
+                if (ch == '?' && n > 0 && stack[n - 1] == '@') continue;
+                if (n + 1 >= sizeof(stack)) { va_end(ap); goto slow; }
+                stack[n++] = ch;
+            }
+        }
+        if (step == 0) {
+            if (n + 2 >= sizeof(stack)) { va_end(ap); goto slow; }
+            stack[n++] = '@'; stack[n++] = ':';
+        }
+        part = va_arg(ap, const char *);
+        if (!part) break;
+    }
+    va_end(ap);
+    return (__bridge_transfer NSString *)CFStringCreateWithBytes(kCFAllocatorDefault, (const UInt8 *)stack, (CFIndex)n, kCFStringEncodingASCII, false);
+slow:;
     NSMutableString *s = [NSMutableString stringWithString:DMSMNormEncoding(ret) ?: @""];
     [s appendString:@"@:"];
-    va_list ap; va_start(ap, ret);
+    va_start(ap, ret);
     for (const char *a = va_arg(ap, const char *); a; a = va_arg(ap, const char *)) [s appendString:DMSMNormEncoding(a) ?: @""];
     va_end(ap);
     return s;
 }
 static NSString *DMSMSigOfMethod(Method m) { return m ? DMSMNormEncoding(method_getTypeEncoding(m)) : nil; }
-// Does obj answer sel with exactly this signature? Cached per class and selector (a handful of pairs, main thread; elsewhere uncached).
-typedef struct { Class cls; SEL sel; const void *want; BOOL ok; } DMSMSigCacheEntry;
-static DMSMSigCacheEntry gSMSigCache[128];
+// Does obj answer sel with exactly this signature? Value-keyed O(1) open-addressed table on the main thread (512 slots, inline ASCII signature copy
+// so inline DMSMExpect(...) callers hit at 100 % without retaining or dangling pointers); elsewhere uncached.
+#include <pthread.h>
+typedef struct {
+    Class cls;
+    SEL sel;
+    uint16_t wantLen;   // 0xFFFF when want == nil
+    uint8_t used;
+    uint8_t ok;
+    char wantBuf[84];
+} DMSMSigCacheEntry;
+enum { kSMSigCacheMask = 511, kSMSigCacheMaxFill = 384 };
+static DMSMSigCacheEntry gSMSigCache[kSMSigCacheMask + 1];
 static int gSMSigCacheN = 0;
 static BOOL DMSMSigOK(id obj, SEL sel, NSString *want, const char *what) {
     if (!obj) return NO;
     Class c = object_getClass(obj);
-    BOOL main = [NSThread isMainThread];
-    if (main) for (int i = 0; i < gSMSigCacheN; i++) if (gSMSigCache[i].cls == c && gSMSigCache[i].sel == sel && gSMSigCache[i].want == (__bridge const void *)want) return gSMSigCache[i].ok;
+    BOOL main = pthread_main_np() != 0;
+    const char *wptr = NULL;
+    char wtmp[84];
+    uint16_t wlen = 0xFFFFu;
+    uint32_t h = 2166136261u;
+    BOOL cacheable = main;
+    if (cacheable && want) {
+        CFIndex cflen = CFStringGetLength((__bridge CFStringRef)want);
+        if (cflen >= 0 && (size_t)cflen < sizeof(wtmp)) {
+            wptr = CFStringGetCStringPtr((__bridge CFStringRef)want, kCFStringEncodingASCII);
+            if (!wptr) {
+                if (CFStringGetCString((__bridge CFStringRef)want, wtmp, (CFIndex)sizeof(wtmp), kCFStringEncodingASCII)) wptr = wtmp;
+                else cacheable = NO;
+            }
+            wlen = (uint16_t)cflen;
+        } else cacheable = NO;
+    }
+    if (cacheable) {
+        uintptr_t kc = (uintptr_t)(__bridge const void *)c, ks = (uintptr_t)sel_getName(sel);
+        h ^= (uint32_t)(kc ^ (kc >> 32)); h *= 16777619u;
+        h ^= (uint32_t)(ks ^ (ks >> 32)); h *= 16777619u;
+        if (wlen == 0xFFFFu) { h ^= 0xA5A5A5A5u; h *= 16777619u; }
+        else for (uint16_t i = 0; i < wlen; i++) { h ^= (uint8_t)wptr[i]; h *= 16777619u; }
+        uint32_t idx = h & kSMSigCacheMask;
+        for (int probe = 0; probe <= kSMSigCacheMask; probe++) {
+            const DMSMSigCacheEntry *e = &gSMSigCache[idx];
+            if (!e->used) break;
+            if (e->cls == c && e->sel == sel && e->wantLen == wlen && (wlen == 0xFFFFu || memcmp(e->wantBuf, wptr, wlen) == 0)) return (BOOL)e->ok;
+            idx = (idx + 1u) & kSMSigCacheMask;
+        }
+    }
     BOOL ok = NO; NSString *why = nil;
     Method m = class_getInstanceMethod(c, sel);
     if (!m || ![obj respondsToSelector:sel]) why = [NSString stringWithFormat:@"-[%@ %@] missing", NSStringFromClass(c), NSStringFromSelector(sel)];
@@ -127,11 +222,25 @@ static BOOL DMSMSigOK(id obj, SEL sel, NSString *want, const char *what) {
         ok = [have isEqualToString:want];
         if (!ok) why = [NSString stringWithFormat:@"-[%@ %@] is %@, we call it as %@", NSStringFromClass(c), NSStringFromSelector(sel), have, want];
     } else ok = YES;
-    if (main && gSMSigCacheN < (int)(sizeof(gSMSigCache) / sizeof(gSMSigCache[0]))) gSMSigCache[gSMSigCacheN++] = (DMSMSigCacheEntry){ c, sel, (__bridge const void *)want, ok };
+    if (cacheable && gSMSigCacheN < kSMSigCacheMaxFill) {
+        uint32_t idx = h & kSMSigCacheMask;
+        for (int probe = 0; probe <= kSMSigCacheMask; probe++) {
+            DMSMSigCacheEntry *e = &gSMSigCache[idx];
+            if (!e->used) {
+                e->cls = c; e->sel = sel; e->wantLen = wlen; e->ok = (uint8_t)(ok ? 1 : 0);
+                if (wlen != 0xFFFFu && wlen > 0) memcpy(e->wantBuf, wptr, wlen);
+                if (wlen != 0xFFFFu) e->wantBuf[wlen] = '\0';
+                e->used = 1;
+                gSMSigCacheN++;
+                break;
+            }
+            idx = (idx + 1u) & kSMSigCacheMask;
+        }
+    }
     if (!ok) DMSMAPIFail(@(what), why);
     return ok;
 }
-// The signatures, made once (static strings: their identity is the cache key above).
+// The signatures, made once (and inline DMSMExpect callers hit the value-keyed table above as well).
 #define DMSM_SIG(name, ...) static NSString *name(void) { static NSString *s; if (!s) s = DMSMExpect(__VA_ARGS__, NULL); return s; }
 DMSM_SIG(DMSMSigTime, @encode(long long))                                              // -lastInteractionTime, -sizingPolicy, -layoutRoleForItem: (+arg)
 DMSM_SIG(DMSMSigRole, @encode(long long), @encode(id))                                 // -[SBAppLayout layoutRoleForItem:]
@@ -153,6 +262,7 @@ DMSM_SIG(DMSMSigInBounds, @encode(CGSize), @encode(CGRect))                     
 DMSM_SIG(DMSMSigRequestOnDisplay, @encode(BOOL), @encode(unsigned long long), @encode(id), @encode(id))   // -requestTransitionWithOptions:displayConfiguration:builder: (YES = taken)
 DMSM_SIG(DMSMSigRequest, @encode(BOOL), @encode(id))                                  // -requestTransitionWithBuilder: (YES = taken; B@:@? on 16.7.7)
 DMSM_SIG(DMSMSigWithBool, @encode(id), @encode(BOOL))                                  // -attributesByModifyingPositionIsSystemManaged: (iPadOS 17+)
+DMSM_SIG(DMSMSigULongLong, @encode(unsigned long long))                                 // -_selectedAppLayoutIndex
 DMSM_SIG(DMSMSigSizeForAttr, @encode(CGSize), @encode(DMSMAttributedSize), @encode(CGRect), @encode(CGSize), @encode(double))   // -_sizeForAttributedSize:inBounds:defaultSize:screenEdgePadding: (iPadOS 17+)
 
 // ---- sense checks ------------------------------------------------------------------------------------------------------------------------------

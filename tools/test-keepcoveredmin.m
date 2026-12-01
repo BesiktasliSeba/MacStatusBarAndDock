@@ -104,6 +104,9 @@ static void DMMinimizeWindow(UIView *window) {
     objc_setAssociatedObject(window, kKMinKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); window.hidden = YES;
 }
 static void DMMinimize(void) { [gKMinimized addObject:@"home"]; }
+// (1.8.9.2: DMActiveApp and DMMinimizeActiveApp ask Pin Window for the window under a pinned one, WindowPin.h; held in this release, it returns
+//  the window it is given at once, as here; pinned windows are test-windowpin's)
+static UIView *DMWindowPinActiveStage(UIView *top) { return top; }
 
 #include "kcm-real.inc"
 

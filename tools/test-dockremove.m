@@ -229,6 +229,9 @@ __attribute__((visibility("default"), used)) BOOL MSBDActMonDockRemove(void) { g
 - (void)dm_setDropHover:(BOOL)on;
 @end
 
+// (1.8.9.3: DMLoadPrefs hands Show Downloads in Dock to the Downloads stack's folder watch -- Downloads.m, a stand-in here; outside the constructor)
+static BOOL gDMInCtor;
+static void DMDownloadsSyncWatch(BOOL show) { (void)show; }
 #include "dr-globals.inc"   // (Dock.x's settings, with their defaults)
 #include "dr-dock.inc"      // (the real DMObj ... DMRemoveFromDock, DMIsOwnAppIcon, the shared test where the file has it, DMTrashRemoveIconFromDock,
                             //  DMTrashIconDragInfo, DMLoadPrefs)

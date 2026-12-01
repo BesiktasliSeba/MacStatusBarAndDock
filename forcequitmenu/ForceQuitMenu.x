@@ -196,7 +196,7 @@ static void FQForceQuit(NSString *bundleID) {
 
 - (UIMenuElementAttributes)attributes {
 	UIMenuElementAttributes attrs = %orig;
-	if ([self.title isEqualToString:kForceQuitTitle]) {
+	if (gEnabled && [self.title isEqualToString:kForceQuitTitle]) {   // (switched off there is no row of ours: an action of that name is left as it is)
 		attrs |= UIMenuElementAttributesDestructive;
 	}
 	return attrs;

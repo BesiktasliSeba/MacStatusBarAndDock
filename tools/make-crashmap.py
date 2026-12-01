@@ -137,6 +137,12 @@ def classify(image, name, fname, sec, rules, default, hits):
                     found = tgt
     return found
 
+# The compiler splits a function's rarely run end off into its own symbol, "<function>.cold.<n>" (error and assertion paths, a dispatch_once's
+# first run). Such a part often has no line of its own in the line table, so no rule named it and it fell to the image's target ("stock" for the
+# whole menu bar: about 40 of them in 1.8.7.7) while a crash there is a crash in its function. So a cold part no rule names by itself takes
+# its function's target; one a rule names keeps that rule's.
+COLD = re.compile(r'^(.+)\.cold\.\d+$')
+
 def main():
     rules_path, objdir, partdir, srcroot, out = sys.argv[1:6]
     report = os.environ.get('CRASHMAP_REPORT')   # (optional: a file listing every function and its target, for review)
@@ -164,11 +170,32 @@ def main():
                 continue
             rows = line_rows(dsym)
             syms, end = functions(dsym)
-            ranges = []
-            for i, (start, name) in enumerate(syms):
+            fallback = object()   # (no rule named it: the image's target, unless it is a cold part of a function a rule named)
+            found, of = {}, {}
+            for i, (start, name) in enumerate(syms):   # (every function first, then the cold parts: a part's function may sit after it)
+                if COLD.match(name):
+                    continue
                 fname, line = rows.get(start, ('', 0))
                 sec = section_of(srcroot, fname, line) if fname else ''
-                tgt = classify(image, name, fname, sec, rules, im['target'], hits)
+                found[i] = (classify(image, name, fname, sec, rules, fallback, hits), fname, line, sec)
+                of.setdefault(name, i)
+            for i, (start, name) in enumerate(syms):
+                m = COLD.match(name)
+                if not m:
+                    continue
+                fname, line = rows.get(start, ('', 0))
+                sec = section_of(srcroot, fname, line) if fname else ''
+                tgt = classify(image, name, fname, sec, rules, fallback, hits)
+                base = of.get(m.group(1))
+                if tgt is fallback and base is not None:
+                    tgt = found[base][0]
+                    sec = 'cold part of %s' % m.group(1)
+                found[i] = (tgt, fname, line, sec)
+            ranges = []
+            for i, (start, name) in enumerate(syms):
+                tgt, fname, line, sec = found[i]
+                if tgt is fallback:
+                    tgt = im['target']
                 rep.append('%s %s %06x %-18s %s:%d [%s] %s' % (image, arch, start, tgt, fname, line, sec[:60], name))
                 if not ranges or ranges[-1][1] != tgt:
                     ranges.append((start, tgt))

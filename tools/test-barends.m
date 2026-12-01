@@ -90,6 +90,8 @@ static void DMOpenSSHMenu(UIButton *b) {} static void DMOpenWiFiMenu(UIButton *b
 static void DMBattInsideBar(UIView *fg) {}
 static void DMBattHoldBar(UIView *fg) {}
 static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k) { return left; }   // (theirs: never before 12 pt past the middle, MSBDLARoom)
+static CGFloat DMMemMonLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, UIFont *timeFont, CGFloat k) { return left; }   // (1.8.9.2's Memory Monitor
+                                                                    //  item, MemoryMenu.h: off by default, where it returns left as it is)
 static BOOL DMSBUseSTUI(void) { return YES; }   // (SystemStatusUI's names: the Mac has none of them, so the stand-ins below are the only ones)
 static void DMAPCheck(void) {} static void DMAPStartSources(void) {} static void DMOpenAirPodsMenu(UIButton *b) {} static void DMOpenBatteryMenu(UIButton *b) {}
 static BOOL gAPWatchStarted = YES; static int gAPHeadphonesOn = 0; static void DMAPWatchStart(void) {}   // (1.8.8.2: our own headphones icon, none here: no headphones)

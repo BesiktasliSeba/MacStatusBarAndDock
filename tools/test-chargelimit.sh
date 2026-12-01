@@ -114,7 +114,7 @@ quiet() {   # the end of our cut kept quiet: the job tells SpringBoard first, Sp
   fn 'static void CutOff(double now) {' | grep -q 'if (gDown) { notify_post(MSBD_CHARGE_CUT_ENDING); Lower(&gDown);' &&
   awk '/^static void Terminate\(int sig\) \{/{x=1} x && /notify_post\(MSBD_CHARGE_CUT_ENDING\)/ && !a {a=NR} x && /Lower\(&gDown\)/ && !b {b=NR} END{exit !(a && b && a < b)}' "$M" &&
   grep -q 'if (!MSBDChargeQuietAfterCut(since, gCQAdapterAtEnd, now)) {' $Q && grep -q -- '- (void)playChargingChimeIfAppropriate {' $Q &&
-  grep -q -- '- (void)possiblyWakeForPowerStatusChangeWithUnlockSource:(long long)source {' $Q && grep -q 'if (chime) %init(CQChime);' $Q && grep -q 'if (wake) %init(CQWake);' $Q &&
+  grep -q -- '- (void)possiblyWakeForPowerStatusChangeWithUnlockSource:(int)source {' $Q && grep -q 'if (chime) %init(CQChime);' $Q && grep -q 'if (wake) %init(CQWake);' $Q &&
   grep -q 'notify_register_dispatch(MSBD_CHARGE_CUT_ENDING' $Q && grep -q '^MacStatusBarCore_FILES = .* ChargeQuiet.x' ../statusbar/Makefile &&
   awk '/^%ctor \{/{c=1} c && /tweakEnabled/ && !t {t=NR} c && /MSBDChargeQuietInit\(\);/ && !q {q=NR} c && /if \(gStockBar\) \{ DMSpotPublishOff/ && !s {s=NR} END{exit !(t && q && s && t < q && q < s)}' $SB &&
   grep -q '^file MacStatusBarCore ^ChargeQuiet\\.x\$ part' crashmap-rules.txt

@@ -102,9 +102,13 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # 1.8.9.2: smooth drag/resize start catch-up (_moveDrag, _resizeDrag, -gestureRecognizer:shouldReceiveTouch:) with no change to MSBNativeLayer's
   # own focus, key window or level on Aerial 5; the Cut/Copy/Paste callout raised over an active native window (UITextEffectsWindow level, as
   # 1.8.9.1's), and the pinned-window layer with its typing-focus keep (NativeWindow.h + Finder.h: Pin Window, held off in 1.8.9.2, so inert):
-  # reviewed in the three 1.8.9.2 reviews and on Aerial 5 in the device passes; MSBNativeLayer's own focus, key window and level unchanged
-  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = c2e4b7d2806a4f17 ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = bc7e301bc93fe2eb ] \
-     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.2 (no focus, key window or MSBNativeLayer level change)"
+  # reviewed in the three 1.8.9.2 reviews and on Aerial 5 in the device passes; MSBNativeLayer's own focus, key window and level unchanged;
+  # 1.8.9.3: Finder.h's Downloads stack copy progress (a cancellable tracked copy into Downloads, its progress calls looked up once): file work
+  # only, no focus, key window, first responder or MSBNativeLayer level change (NativeWindow.h and KeyboardBehind.h unchanged); the review's fix
+  # (that copy's cancel flag a plain _Atomic int handed out by pointer, inside DMFinderTransferTracked only): file work again, nothing else;
+  # then one comment's text in Finder.h (the progress bridge's note, its internal label taken out before the release): no code changed
+  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = c2e4b7d2806a4f17 ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 233cb8f21a454d8d ] \
+     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.3 (no focus, key window or MSBNativeLayer level change)"
   else no "NativeWindow.h, Finder.h or KeyboardBehind.h changed"; fi
   # the trace and the kill switch are debug only
   [ "$(ifdebug "$X" 'return DMTestFlag("/tmp/msb-a5-maskold");')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskDebugAtCommit(void) {')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskTrace(UIView *stage, CGSize was, CGSize now) {')" = yes ] \

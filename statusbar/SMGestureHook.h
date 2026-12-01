@@ -73,7 +73,7 @@ static id DMSMSwipeTarget(id modifier, long long dest, BOOL fromHome) {
     if (dest != 1 && dest != 2) return nil;
     SEL list = NSSelectorFromString(@"appLayouts"), sel = NSSelectorFromString(@"_selectedAppLayoutIndex");
     if (![modifier respondsToSelector:list] || ![modifier respondsToSelector:sel] || !DMSMSigOK(modifier, list, DMSMSigObj(), "appLayouts")
-        || !DMSMSigOK(modifier, sel, DMSMExpect(@encode(unsigned long long), NULL), "_selectedAppLayoutIndex")) return nil;   // (both checked: logic test L5)
+        || !DMSMSigOK(modifier, sel, DMSMSigULongLong(), "_selectedAppLayoutIndex")) return nil;   // (both checked: logic test L5)
     id layouts = ((id (*)(id, SEL))objc_msgSend)(modifier, list);
     unsigned long long i = ((unsigned long long (*)(id, SEL))objc_msgSend)(modifier, sel);
     if (![layouts isKindOfClass:[NSArray class]]) return nil;

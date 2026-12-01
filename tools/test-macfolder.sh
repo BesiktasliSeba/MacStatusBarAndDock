@@ -131,7 +131,8 @@ if [ -z "$MF_FOLDER_H$MF_FINDER_H$MF_DESKTOP_H$MF_SB_X$MF_RULES$MF_REF_FINDER_H$
   mtf "the front panel shorter (another folder)" folder 's/CGRectMake\(26 \* k, 68 \* k, 209 \* k, 145\.5 \* k\)/CGRectMake(26 * k, 90 * k, 209 * k, 123.5 * k)/'
   mtf "the painter may be inlined away (noinline taken out)" folder 's/static __attribute__\(\(noinline\)\) void DMDesktopDrawFolder/static void DMDesktopDrawFolder/'
   mtf "the crash map without the painter's rule (the desktop takes Finder's crash)" rules 's/\nsym MacStatusBarCore \^_\*DMDesktop\(DrawFolder\|FolderFill\)\$ transparent//'
-  mtf "the painter's rule after the desktop's (the desktop's wins)" rules 's/\n(sym MacStatusBarCore \^_\*DMDesktop\(DrawFolder\|FolderFill\)\$ transparent)(\nsym MacStatusBarCore \^_\?DMDesktop\[A-Z\] desktopIcons)/$2\n$1/'
+  # (1.8.9.2 put the drives' rules between the two: the painter's rule moved to right after the desktop's, over them)
+  mtf "the painter's rule after the desktop's (the desktop's wins)" rules 's/\n(sym MacStatusBarCore \^_\*DMDesktop\(DrawFolder\|FolderFill\)\$ transparent)((?:\n(?!sym MacStatusBarCore \^_\?DMDesktop\[A-Z\] )[^\n]*)*)(\nsym MacStatusBarCore \^_\?DMDesktop\[A-Z\] desktopIcons)/$2$3\n$1/'
   mtf "MacFolder.h included after Finder.h" sbx 's/(#include "MacFolder\.h"[^\n]*\n)(#include "Finder\.h"[^\n]*\n)/$2$1/'
   mtf "the desktop draws its own copy again" desktop 's/(- \(UIImage \*\)dm_folderImage \{)/static void DMDesktopFolderFillCopy(void) { (void)(unsigned[]){ 0x41A2D6, 0x2F96D2, 0x007AC9 }; }\n$1/'
 fi

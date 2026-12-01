@@ -249,7 +249,9 @@ ck "the keys on a Window menu reveal: the keyboard's focus held only then (with 
    "fn $H 'static void DMRStripKeysTake(BOOL take) {' > \"$W/keys\" && grep -qF 'gRStripFocusLock = MSBDFocusLock(gRStripWindow.windowScene, ' \"$W/keys\" && grep -qF 'if (!DMHardwareKeyboardAttached() || !gRStripWindow.windowScene) return;' \"$W/keys\" \
     && grep -qF 'MSBDFocusUnlock(l);' \"$W/keys\" && grep -qF 'if (gRStripReveal == MSBDRStripRevealMenu) DMRStripKeysTake(YES);' $H && grep -A4 -F 'gRStripReveal = 0; gRStripPointerOutAt = 0;' $H | grep -qF 'DMRStripKeysTake(NO);' \
     && grep -qF 'gRStripKeySel = MSBDRStripKeyStep(gRStripKeySel, (int)gRStripItems.count, code == UIKeyboardHIDUsageKeyboardDownArrow ? 1 : -1);' $H \
-    && grep -B1 -F 'o_OverlayPressesBegan(self, _cmd, presses, event);' $S | grep -qF 'if (!gOverlay && DMRStripKeys(presses)) return;'"
+    && [ \"\$(grep -c -F 'o_OverlayPressesBegan(self, _cmd, presses, event);' $S)\" = 1 ] && grep -B2 -F 'o_OverlayPressesBegan(self, _cmd, presses, event);' $S | head -1 | grep -qxF '    if (!gOverlay && DMRStripKeys(presses)) return;' \
+    && grep -B1 -F 'o_OverlayPressesBegan(self, _cmd, presses, event);' $S | head -1 | grep -qxF '    if (DMSpringBoardTakesCmdQPresses(presses)) return;'"
+# (1.8.9.2 put SpringBoard's own Command-Q presses between the strip's keys and the original handler: the strip's keys still come first, then that)
 ck "a file, text or picture held over a card: UIKit's own spring loading brings its window back with no swap (KT's choice), no timer of ours" \
    "grep -qF '[c addInteraction:[[UISpringLoadedInteraction alloc] initWithActivationHandler:^(UISpringLoadedInteraction *i, id<UISpringLoadedInteractionContext> ctx) {' \"$W/card\" \
     && grep -qF 'if (x) { DM_FEATURE_MARK(\"recent-strip-spring-load\"); DMRStripPick(x, YES, @\"a drag held over it\"); }' \"$W/card\""

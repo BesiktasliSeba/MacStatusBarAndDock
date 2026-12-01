@@ -204,8 +204,8 @@ onb = up[up.find('    else {', up.find('if (!rzOn) look = MSBDPointerLook1884(ty
 check('W1 pointeruid: the switch from SpringBoard\'s config word (bit 4), read at the start and at each "changed" note (never per pointer update); switched off, the drag\'s latch and every controller\'s record go at once',
       'BOOL on = (MPState(gMPConfigToken) & MSBD_RZ_CONFIG_BIT) != 0;' in ro and before(ro, 'if (on == gMPResizeOnNow) return;', 'if (!on) MPResizeForget();')
       and 'static BOOL MPResizeOn(void) { return gMPResizeOnNow; }' in M and M.count('MPResizeRead();') == 2
-      and before(ct, 'notify_register_check("com.besiktasliseba.macpointer.config", &gMPConfigToken);', 'MPResizeRead();')
-      and '^(int t) { MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); });' in ct and 'MPState(gMPConfigToken) & MSBD_RZ_CONFIG_BIT' not in up
+      and before(ct, 'MSBDNotifyWordOpen(&gMPWords[0], "com.besiktasliseba.macpointer.config"); gMPConfigToken = gMPWords[0].token;', 'MPResizeRead();')
+      and '^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); })' in ct and 'MPState(gMPConfigToken) & MSBD_RZ_CONFIG_BIT' not in up
       and 'memset(&gMPResizeLatch, 0, sizeof gMPResizeLatch);' in rf and rf.count('objc_setAssociatedObject(') == 2 and 'kMPStateInfoKey, nil' in rf
       and 'static BOOL gMPResizeOnNow = NO;' in M)
 check('W2 pointeruid off: MPUpdate\'s look is 1.8.8.4\'s (MSBDPointerLook1884) and nothing of F51 is read -- the record, the beam rule, the latch, the fact, the evidence only in the on branch',
@@ -304,7 +304,7 @@ mtf "Mac Resize Pointers: the default ignores the iPadOS" statusbar/StatusBar.x 
 mtf "Mac Resize Pointers: pointeruid's off look not 1.8.8.4's" statusbar/macpointer/MacPointer.x 's/if \(!rzOn\) look = MSBDPointerLook1884\(type, sb\);/if (!rzOn) look = MSBDPointerLook(MSBDPointerBeamShape(type, sb.size.width, sb.size.height), 0, NO, NO, NO);/'
 mtf "Mac Resize Pointers: the record kept while off" statusbar/macpointer/MacPointer.x 's/MPStateInfo \*si = MPResizeOn\(\) \? MPRecordState\(\(UIViewController \*\)self, state\) : nil;/MPStateInfo *si = MPRecordState((UIViewController *)self, state);/'
 mtf "Mac Resize Pointers: nothing forgotten when switched off" statusbar/macpointer/MacPointer.x 's/    if \(!on\) MPResizeForget\(\);\n//'
-mtf "Mac Resize Pointers: pointeruid never reads a change" statusbar/macpointer/MacPointer.x 's/\^\(int t\) \{ MPResizeRead\(\); MPUpdateAll\(\);/^(int t) { MPUpdateAll();/'
+mtf "Mac Resize Pointers: pointeruid never reads a change" statusbar/macpointer/MacPointer.x 's/\^\(int t\) \{ MPReadWords\(\); MPResizeRead\(\); MPUpdateAll\(\);/^(int t) { MPReadWords(); MPUpdateAll();/'
 mtf "Mac Resize Pointers: a word drawn while off" statusbar/macpointer/MacPointer.x 's/            if \(!MPResizeOn\(\)\) return;[^\n]*\n//'
 mtf "Mac Resize Pointers: the latch read while off" statusbar/macpointer/MacPointer.x 's/    BOOL held = NO;\n/    BOOL held = MSBDResizeLatchHolds(&gMPResizeLatch, now);\n/'
 mtf "Mac Resize Pointers: Settings' default the same on every iPadOS" macsettings/PointerSettings.x 's/\[rz setProperty:\@\(MSBDResizePointersDefault\(osMajor\)\) forKey:\@"default"\];/[rz setProperty:\@YES forKey:\@"default"];/'

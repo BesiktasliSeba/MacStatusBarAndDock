@@ -214,10 +214,14 @@ sym VolumeGlobeTweak \$SpringBoard\$pressesBegan\$withEvent\$$ transparent
 sym DockMagnification \$(UIApplication\$sendEvent|UIResponder\$pressesBegan\$withEvent)\$$ transparent
 # MacAppBridge's part of the apps' own menus in the menu bar (appbridge/AppMenus.h, 1.8.5 item 3): Show Apps' Own Menus, not the whole part
 file MacAppBridge ^AppMenus\.h$ appOwnMenus
+# MacAppBridge's Safari/Files download progress bridge (appbridge/DownloadBridge.m, 1.8.9.3): Show Downloads in Dock, not the whole part
+sym MacAppBridge ^_*(MABDL|MABDownloadBridge|MSBDDL) showDownloads
+file MacAppBridge ^(DownloadBridge\.m|DownloadProgressRule\.h)$ showDownloads
 
 # ---- the Dock (MacDock line): by source file; the Dock itself = the part ----
 image DockMagnification part map
-file DockMagnification ^Downloads\.m$ showDownloads
+sym DockMagnification ([-+]\[DMDownload|^_*(DMDL|DMDownload|MSBDDL)) showDownloads
+file DockMagnification ^(Downloads\.m|DownloadProgress\.h|DownloadProgressRule\.h)$ showDownloads
 file DockMagnification ^Launchpad\.m$ launchpadIcon
 file DockMagnification ^RunningIndicator\.m$ runningIndicator
 file DockMagnification ^FinderIcon\.m$ showFinder

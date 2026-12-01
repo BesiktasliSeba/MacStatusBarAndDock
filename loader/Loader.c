@@ -181,11 +181,19 @@ __attribute__((constructor)) static void MSBDLoad(void) {
     int rowsOnly = kind && !MSBDVersionAllowed((kind & kSpringBoard) != 0);   // (untested without "Enable Anyway", or the crash guard's safe mode)
     unsigned loaded = 0;
     int coreLoaded = 0;   // (MacStatusBarCore in SpringBoard: the part that keeps the prewarm quit set)
+#if !MSBD_LINE_DOCK
+    int bundleRead = 0;
+    char bid[256] = "", ext[128] = "";
+#endif
     for (size_t i = 0; i < sizeof(kPayloads) / sizeof(kPayloads[0]); i++) {
         if (!(kPayloads[i].where & kind)) continue;
         if (rowsOnly && !(kPayloads[i].where & kRow)) continue;
 #if !MSBD_LINE_DOCK
         if (strcmp(kPayloads[i].name, "MixAudio") == 0 && (MSBDAppExtension(path) || MSBDStockBar())) continue;   // (and never in app extensions: widgets and keyboards would only pay for AVFoundation, audio audit F15c)
+        if (kPayloads[i].where == kUIKit) {
+            if (!bundleRead) { bundleRead = 1; MSBDReadMainBundleInfo(path, bid, sizeof(bid), ext, sizeof(ext)); }
+            if (!MSBDPartWantedInProcess(kPayloads[i].name, path, bid, ext)) continue;   // (MixAudio: every bundled process but an extension, as in 1.8.9.2)
+        }
 #endif
 #if DEBUG
         if (MSBDSkipped(kPayloads[i].name)) continue;

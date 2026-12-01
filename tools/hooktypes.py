@@ -1,7 +1,7 @@
 """hooktypes.py -- the types our Logos hooks are written for, against iPadOS's own (test-hooktypes.sh; 1.8.9, after a test build's Lock Screen
 crash: a hook declared a double where iPadOS passes an NSNumber).
 
-  hooktypes.py gen OUT.m FILE...            an Objective-C probe: every hook declaration of FILE's %hook blocks, compiled into a class of its own,
+  hooktypes.py gen [--plus] OUT.m FILE...   an Objective-C probe (--plus: class methods too, printed as +selector): every hook declaration of FILE's %hook blocks, compiled into a class of its own,
                                             prints "file<TAB>group<TAB>class<TAB>selector<TAB>types" with the types as common/HookTypes.h reduces
                                             them (the runtime's string of the compiled declaration)
   hooktypes.py check PROBE_OUT DATA FILE... the checks (PASS / FAIL lines; exit 1 on a FAIL):
@@ -9,7 +9,8 @@ crash: a hook declared a double where iPadOS passes an NSNumber).
         the types its declarations compile to;
      2. every hook declaration of FILE has the types iPadOS's method has on every version DATA reads it on (DATA: hooktypes-ipados.txt);
         a hooked method DATA does not have on any version fails ("not read"), except in a group named by --unread-ok (published before
-        1.8.9 and unchanged: said as SKIP).
+        1.8.9 and unchanged: said as SKIP), a class --third-party LIST names (another tweak's: Aerial, Zetsu, MilkyWay) or a method
+        --unread LIST names (not read yet); a method on --unread that DATA has now, or that nothing hooks any more, fails (1.8.9.3).
 Reads only the files it is given; runs nothing."""
 import re
 import sys
@@ -94,40 +95,55 @@ def tables(fn):
     return out
 
 
-def gen(outm, files):
+def gen(outm, files, plus=False):
     names = set()
     rows = []
+    structs = []   # (all-files mode) the files' own C struct typedefs a declaration may name: not classes
     for fn in files:
+        if plus:
+            for m in re.finditer(r"(?ms)^typedef\s+struct\s*\w*\s*\{[^{}]*\}\s*(\w+)\s*;", open(fn, encoding="utf-8", errors="replace").read()):
+                if m.group(1) not in [n for n, _ in structs]:
+                    structs.append((m.group(1), m.group(0)))
         for i, (g, c, sign, sel, decl) in enumerate(hooks(fn)):
             if sel is None:
                 continue
             rows.append((fn, g, c, sign, sel, decl))
             for t in re.findall(r"\b([A-Z]\w+)\s*\*", decl):
                 names.add(t)
-    known = {"NSString", "NSDate", "NSNumber", "NSArray", "NSDictionary", "NSSet", "NSObject"}
+    known = {"NSString", "NSDate", "NSNumber", "NSArray", "NSDictionary", "NSSet", "NSObject",
+             "BOOL", "CGFloat", "NSInteger", "NSUInteger", "SEL", "IMP", "Class", "CGRect", "CGPoint", "CGSize", "NSRange"}   # (types, not classes)
     with open(outm, "w") as f:
         f.write("#import <Foundation/Foundation.h>\n#import <CoreGraphics/CoreGraphics.h>\n#include HT_HEADER\n")
-        fw = sorted(n for n in names if n not in known)
+        structs = [(n, body) for n, body in structs if n in names]   # (only those a declaration names)
+        f.write("#ifdef HT_UIKIT\n#import <UIKit/UIKit.h>\n#import <QuartzCore/QuartzCore.h>\n#import <AVFoundation/AVFoundation.h>\n%s#endif\n"
+                % "".join(body + "\n" for _, body in structs))
+        fw = sorted(n for n in names if n not in known and not n.endswith("Ref") and n not in [x for x, _ in structs])
         if fw:
             f.write("@class %s;\n" % ", ".join(fw))
         for k, (fn, g, c, sign, sel, decl) in enumerate(rows):
-            if sign != "-":
+            if sign != "-" and not plus:
                 continue
             f.write("@interface HTProbe%d : NSObject @end\n@implementation HTProbe%d\n#pragma clang diagnostic push\n"
                     "#pragma clang diagnostic ignored \"-Wreturn-type\"\n%s {}\n#pragma clang diagnostic pop\n@end\n" % (k, k, decl))
         f.write("int main(void) { @autoreleasepool {\n")
         f.write('    if (strcmp(@encode(BOOL), "B") != 0) { printf("!! BOOL is not B here\\n"); return 2; }\n')
         for k, (fn, g, c, sign, sel, decl) in enumerate(rows):
-            if sign != "-":
+            if sign != "-" and not plus:
                 continue
-            f.write('    { Method m = class_getInstanceMethod([HTProbe%d class], sel_registerName("%s")); char b[160]; '
+            f.write('    { Method m = class_get%sMethod([HTProbe%d class], sel_registerName("%s")); char b[160]; '
                     'if (!m || !MSBDHookBareTypes(method_getTypeEncoding(m), b, sizeof b)) { printf("!! %s %s\\n"); return 3; } '
-                    'printf("%s\\t%s\\t%s\\t%s\\t%%s\\n", b); }\n' % (k, sel, c, sel, fn, g, c, sel))
+                    'printf("%s\\t%s\\t%s\\t%s%s\\t%%s\\n", b); }\n' % ("Instance" if sign == "-" else "Class", k, sel, c, sel, fn, g, c,
+                                                                       "" if sign == "-" else "+", sel))
         f.write("    return 0;\n} }\n")
 
 
-def check(probe_out, data, files, guarded, unread_ok=()):
+def check(probe_out, data, files, guarded, unread_ok=(), third_party=None, baseline=None):
+    """third_party: {class: why} hooked classes of other tweaks (not in Apple's IPSWs): SKIP. baseline: {"-[C s]": why} hooked methods not
+    read yet: SKIP while they are not read; one read now, or no longer hooked, fails (the list only shrinks)."""
     fails = 0
+    third_party = third_party or {}
+    baseline = baseline or {}
+    hooked = set()
 
     def res(ok, what):
         nonlocal fails
@@ -167,10 +183,16 @@ def check(probe_out, data, files, guarded, unread_ok=()):
                     res(got == ty, "%s %s: -[%s %s] table %s = the declaration's %s" % (fn, g, c, s, ty, got))
         for g, c, sign, sel, decl in hs:
             key = "%s[%s %s]" % (sign, c, sel)
-            got = compiled.get((fn, g, c, sel))
+            hooked.add(key)
+            got = compiled.get((fn, g, c, sel if sign == "-" else "+" + sel))
             rows = real.get(key)
+            if c in third_party:
+                print("SKIP  %s %s: %s is another tweak's class (%s): not in Apple's IPSWs" % (fn, g, key, third_party[c]))
+                continue
             if not rows:
-                if g in unread_ok:
+                if key in baseline:
+                    print("SKIP  %s %s: %s not read yet (hooktypes-unread.txt: %s)" % (fn, g, key, baseline[key]))
+                elif g in unread_ok:
                     print("SKIP  %s %s: %s not read (a group published before 1.8.9, its declaration unchanged)" % (fn, g, key))
                 else:
                     res(False, "%s %s: %s is not read on any version (hooktypes-ipados.txt)" % (fn, g, key))
@@ -181,20 +203,47 @@ def check(probe_out, data, files, guarded, unread_ok=()):
         for g in gs:
             if g not in tables(fn):
                 res(False, "%s: the guarded group %s has no table" % (fn, g))
+    for key in sorted(baseline):
+        if key in real:
+            res(False, "hooktypes-unread.txt: %s is read now (hooktypes-ipados.txt): take it off the list" % key)
+        elif key not in hooked:
+            res(False, "hooktypes-unread.txt: %s is hooked nowhere now: take it off the list" % key)
     return fails
+
+
+def read_list(fn):
+    """{name: why} of a list file: "<name> <TAB> <why>" lines, # comments"""
+    out = {}
+    for line in open(fn, encoding="utf-8"):
+        if line.strip() and not line.startswith("#"):
+            p = line.rstrip("\n").split("\t")
+            out[p[0].strip()] = p[1].strip() if len(p) > 1 else ""
+    return out
 
 
 def main():
     if sys.argv[1] == "gen":
-        gen(sys.argv[2], sys.argv[3:])
+        if sys.argv[2] == "--plus":
+            gen(sys.argv[3], sys.argv[4:], plus=True)
+        else:
+            gen(sys.argv[2], sys.argv[3:])
         return 0
     if sys.argv[1] == "check":
         args = sys.argv[2:]
         guarded = {}
         unread_ok = []
         files = []
+        third_party, baseline = {}, {}
         i = 2
         while i < len(args):
+            if args[i] == "--third-party":
+                third_party.update(read_list(args[i + 1]))
+                i += 2
+                continue
+            if args[i] == "--unread":
+                baseline.update(read_list(args[i + 1]))
+                i += 2
+                continue
             if args[i] == "--unread-ok":
                 unread_ok += args[i + 1].split(",")
                 i += 2
@@ -206,7 +255,7 @@ def main():
                 continue
             files.append(args[i])
             i += 1
-        return 1 if check(args[0], args[1], files, guarded, unread_ok) else 0
+        return 1 if check(args[0], args[1], files, guarded, unread_ok, third_party, baseline) else 0
     return 2
 
 

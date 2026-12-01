@@ -33,6 +33,7 @@ START = [
     ('cut', 'DMCC18ApplyStyle', 'UIViewController *m = gCC18InConstructor ? nil : DMCC18FindMain();', 'DMCC18FindMain',
      'DMCC18Init sets gCC18InConstructor around its apply'),
     ('cut', 'DMCC18ApplyStyle', 'if (m.isViewLoaded) DMCC18Relayout(', 'DMCC18Relayout', 'm is nil there (above)'),
+    ('cut', 'DMCC18ApplyStyle', 'if (m.isViewLoaded) DMCC18LayoutFollowsStyle(m);', 'DMCC18LayoutFollowsStyle', 'm is nil there (above)'),
     ('cut', 'DMBarSizeInstall', 'if (late && DMTVBarDisplayKey()) gDMTVBarSize = MSBDMenuBarSmall;', 'DMTVBarDisplayKey',
      'the constructor installs with late NO (DMBarSizeInit: DMBarSizeInstall(want, NO)); late YES only from a notify handler'),
     ('cut', 'DMFinderApplyPref', '    if (on) return;', 'DMNativeSetActive',
@@ -71,6 +72,77 @@ ASYNC = re.compile(r'(dispatch_async|dispatch_after|dispatch_barrier_async|dispa
                    r'CFRunLoopPerformBlock|performBlock:)\s*\(?[^;]*$')
 KEYWORDS = {'if', 'for', 'while', 'switch', 'return', 'sizeof', 'do', 'else', 'catch', '__attribute__', 'defined', 'typeof', '__typeof__', 'case', 'alignof'}
 problems = []
+
+# ---- the structural rule (1.8.9.3; a Lock Screen constructor's SBWallpaperController +sharedInstance passed the names above: SpringBoard aborted
+# on 17/18 at its start). Not a list of known bad names: nothing reached may MESSAGE a class of SpringBoard's side (SB, CS, PBUI, FB, CCUI, NC,
+# BB: their +initialize and singletons set up screens and windows), however the class is named (written out, %c(), objc_getClass,
+# objc_lookUpClass, NSClassFromString, or a variable set from one of them), nor hand such a class to a function that messages it (our DMCall,
+# MLObjCall...); only the runtime's own look-ups (CLASS_SAFE: they never message the class) may have it. Nor may it make a UIKit view, window or
+# controller, or ask a UIKit singleton (UIApplication's shared instance excepted: nil at the start, the guard used everywhere).
+SBCLS = r'(?:SB|CS|PBUI|FB|CCUI|NC|BB)[A-Z]\w*'
+LOOKUP = r'(?:(?:objc_getClass|objc_lookUpClass|NSClassFromString)\s*\(\s*@?"' + SBCLS + r'"\s*\)|%c\(\s*' + SBCLS + r'\s*\))'
+SB_MSG = re.compile(r'\[\s*(?:' + LOOKUP + r'|' + SBCLS + r'\b)\s+[A-Za-z_]\w*')
+SB_ARG = re.compile(r'\b([A-Za-z_]\w*)\s*\(\s*(?:\(\s*(?:id|Class)\s*\)\s*)?' + LOOKUP + r'\s*[,)]')
+SB_VAR = re.compile(r'\b(?:Class|id)\s+(\w+)\s*=\s*(?:\(\s*(?:id|Class)\s*\)\s*)?' + LOOKUP)
+UI_NEW = re.compile(r'\[\s*UI\w*(?:View|Window|Controller|Label|Button|Field|Bar|Control|Switch|Slider|Cell)\w*\s+(?:alloc|new|allocWithZone)\b')
+UI_SHARED = re.compile(r'\[\s*UI\w+\s+shared(?!Application\b)\w*')
+NO_APP = re.compile(r'(?:^|[;{}\n])\s*if\s*\(\s*(?:!\s*\[\s*UIApplication\s+sharedApplication\s*\]|!\s*UIApplication\s*\.\s*sharedApplication|'
+                    r'\[\s*UIApplication\s+sharedApplication\s*\]\s*==\s*nil)\s*\)\s*(\{|return\b)')
+CLASS_SAFE = {'class_getInstanceMethod', 'class_getClassMethod', 'class_getInstanceVariable', 'class_getClassVariable', 'class_getMethodImplementation',
+              'class_respondsToSelector', 'class_getSuperclass', 'class_conformsToProtocol', 'class_getName', 'class_isMetaClass', 'class_copyMethodList',
+              'class_copyIvarList', 'class_copyPropertyList', 'class_getProperty', 'class_addMethod', 'class_replaceMethod', 'class_addIvar',
+              'class_addProtocol', 'class_addProperty', 'class_getVersion', 'class_getImageName', 'object_getClass', 'MSHookMessageEx',
+              'method_getTypeEncoding', 'NSStringFromClass', 'objc_allocateClassPair', 'if', 'while', 'return', 'sizeof'}
+# a class asked only about itself (no instance, no singleton made): its +initialize runs, nothing else of it
+INTROSPECT = {'class', 'superclass', 'instancesRespondToSelector', 'respondsToSelector', 'isSubclassOfClass', 'instanceMethodForSelector',
+              'methodForSelector', 'conformsToProtocol', 'instanceMethodSignatureForSelector', 'isKindOfClass', 'isMemberOfClass'}
+# what must run at the start and is safe there: (function, the line it is, why); each line must still be in its function (else: look again)
+EARLY = [
+    ('DMSMProbeSizedThreshold', 'id a = [[c alloc] init];',
+     'a fresh SBDisplayItemLayoutAttributes is a plain value object (no screen, window or singleton): Stage Manager\'s read-only check asks Apple\'s '
+     'own size arithmetic of one (window model "sized", iPadOS 16.0 / 16.1), from the constructor too when the stock status bar is on'),
+]
+
+def first_param(s, fa):
+    # the name of a function's (or macro's) first parameter: the last word of its first one, in the head before its body at fa
+    m = re.search(r'\(([^()]*(?:\([^()]*\)[^()]*)*)\)[^(){};]*$', s[max(0, fa - 600):fa])
+    if not m or not m.group(1).strip() or m.group(1).strip() == 'void': return None
+    w = re.findall(r'[A-Za-z_]\w*', m.group(1).split(',')[0])
+    return w[-1] if w else None
+
+def messages_param(callee, funcs, s, depth=0, seen=None):
+    # does our function (or macro) callee message the class it is handed first (or hand it on to one that does)?
+    if callee in CLASS_SAFE: return False
+    if callee not in funcs or depth > 5: return True
+    seen = seen or set()
+    if callee in seen: return False
+    seen.add(callee)
+    for fa, fz in funcs[callee]:
+        p = first_param(s, fa)
+        if p is None: return True
+        body = s[fa:fz]
+        if re.search(r'\[\s*' + re.escape(p) + r'\s+[A-Za-z_]\w*', body): return True
+        if re.search(r'objc_msgSend\w*\s*\)?\s*\(\s*(?:\(\s*\w+\s*\)\s*)?' + re.escape(p) + r'\b', body): return True
+        for m in re.finditer(r'\b([A-Za-z_]\w*)\s*\(\s*(?:\(\s*(?:id|Class)\s*\)\s*)?' + re.escape(p) + r'\s*[,)]', body):
+            if m.group(1) != callee and messages_param(m.group(1), funcs, s, depth + 1, seen): return True
+    return False
+
+def structural_hits(name, t, funcs, s):
+    # [(offset in t, what)] of the structural rule in one function's start-time text t (comments out, strings kept)
+    out = [(m.start(), m.group(0)) for m in SB_MSG.finditer(t) if m.group(0).split()[-1] not in INTROSPECT]
+    out += [(m.start(), m.group(0)) for m in UI_NEW.finditer(t)]
+    out += [(m.start(), m.group(0)) for m in UI_SHARED.finditer(t)]
+    for m in SB_ARG.finditer(t):
+        if messages_param(m.group(1), funcs, s): out.append((m.start(), m.group(0)))
+    for v in set(m.group(1) for m in SB_VAR.finditer(t)):
+        for m in re.finditer(r'\[\s*' + re.escape(v) + r'\s+([A-Za-z_]\w*)', t):
+            if m.group(1) not in INTROSPECT: out.append((m.start(), m.group(0) + ' (' + v + ' is a SpringBoard class)'))
+        for m in re.finditer(r'\b([A-Za-z_]\w*)\s*\(\s*(?:\(\s*(?:id|Class)\s*\)\s*)?' + re.escape(v) + r'\s*[,)]', t):
+            if messages_param(m.group(1), funcs, s): out.append((m.start(), m.group(0) + ' (' + v + ' is a SpringBoard class)'))
+    for fn, line, why in EARLY:
+        k = t.find(line) if fn == name else -1
+        if k >= 0: out = [(o, w) for o, w in out if not k <= o < k + len(line)]
+    return out
 
 def expand(path, seen, out):
     path = os.path.normpath(path)
@@ -154,6 +226,11 @@ def sync_part(name, body, base, s):
         e = match_brace(t, t.index('{', m.start())) if m.group(1) == '{' else t.index(';', m.start())
         if re.search(r'\breturn\b', t[m.start():e + 1]): t = t[:e + 1]
     for g in re.finditer(r'!\s*gDMInCtor\s*&&\s*([A-Za-z_]\w*)\s*\(', t): cut.add(g.group(1))
+    # UIApplication's shared instance is nil until SpringBoard's main: "if (![UIApplication sharedApplication]) ... return" ends the function there
+    m = NO_APP.search(t)
+    if m:
+        e = match_brace(t, t.index('{', m.end() - 1)) if m.group(1) == '{' else t.find(';', m.start())
+        if e >= 0 and re.search(r'\breturn\b', t[m.start():e + 1]): t = t[:e + 1]
     for kind, fn, guard, callee, why in START:
         if fn != name: continue
         raw = s[base:base + len(body)]
@@ -213,6 +290,7 @@ def walk_part(pname, files):
             tb = re.sub(r'(?<!@)"[^"\n]*"', lambda q: '"' + ' ' * (len(q.group(0)) - 2) + '"', t)
             for mm in BAD.finditer(tb): hits.append((name, where(a + mm.start()), mm.group(0), path))
             for mm in BAD_STR.finditer(t): hits.append((name, where(a + mm.start()), mm.group(0), path))
+            for off, what in structural_hits(name, t, funcs, s): hits.append((name, where(a + off), what, path))
             for cmm in re.finditer(r'\b([A-Za-z_]\w*)\s*\(', tb):
                 callee = cmm.group(1)
                 if callee == name or callee in cut or callee not in funcs: continue
@@ -232,6 +310,8 @@ for pname, files in parts():
     n += h; nctor += c
     for name in funcs:
         allfuncs.setdefault(name, []).extend(s[a:z] for a, z in funcs[name])
+for fn, line, why in EARLY:
+    if not any(line in b for b in allfuncs.get(fn, [])): problems.append('the start allowlist\'s line "%s" is not in %s (%s) -- look again' % (line, fn, why))
 for fn, fact in FACTS:
     if not any(fact in b for b in allfuncs.get(fn, [])): problems.append('the start fact "%s" is not in %s: a START guard rests on it -- look again' % (fact, fn))
 # the flag itself: set first thing in StatusBar.x's and Dock.x's %ctor, cleared at every way out of them (cleanup), read where the walk reads it

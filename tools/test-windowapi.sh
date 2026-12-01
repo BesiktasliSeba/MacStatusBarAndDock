@@ -24,7 +24,10 @@ exportline() {   # $1 a Makefile: the build's check of the three names in both s
   && ! grep -v '^[[:space:]]*#' "$1" | grep -E '\|[[:space:]]*(grep[[:space:]]+-[A-Za-z]*[qm]|head([[:space:]]|$))' > /dev/null
 }
 check "  ... in MacStatusBarCore (StatusBar.x's own translation unit, at its end), and the build fails when one is not exported in either slice" \
-  "tail -12 $S | grep -q '#include \"WindowAPI.h\"' && exportline $M"
+  "[ \$(grep -c '^#include \"WindowAPI.h\"\$' $S) = 1 ] && grep -B1 '^#include \"WindowAPI.h\"\$' $S | head -1 | grep -q '^// The window API (1.8.3 item 1: KeyPilot' \
+   && ! awk 'f {print} /^#include \"WindowAPI.h\"\$/ {f=1}' $S | grep -vE '^([[:space:]]|\$)' | grep -qvE '^(#include \"[A-Za-z]+\\.h\"|static [A-Za-z_ *]+\\(.*\\) \\{\$|\\}\$|//)' && exportline $M"
+# (1.8.9.2 put the Command-Q helpers between Custom Shortcuts and the last headers, so the include is no longer in the last 12 lines: still once, under
+#  its own note, and after it only headers and plain static functions -- no hook, constructor or data -- so it is still at the end of the unit)
 sed 's/| grep " T _\$\$s\$\$" > \/dev\/null ||/| grep -q " T _$$s$$" ||/' $M > "$W/Makefile.q"
 sed 's/| sed -n /| head -1 | sed -n /' $M > "$W/Makefile.head"
 check "  ... made to fail (B79): that check refuses the 1.8.3 form (nm | grep -q) and a reader that leaves early in another of the recipe's pipes" \

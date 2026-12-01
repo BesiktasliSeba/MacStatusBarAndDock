@@ -243,6 +243,33 @@ static void StartOverIfPrefsDaemonRestarted(unsigned work) {
     ELog(@"settings: starting over failed (%s) -- carrying on with the settings as this process has them", strerror(errno));
     gPrefsDaemons = now;   // (not tried again for this restart)
 }
+// The cfprefsd processes this helper's settings copy belongs to are watched, not polled (1.8.9.3: a process list every 10 s, screen on, read
+// the whole kernel process table four times over, with SpringBoard's look below): the kernel tells the moment one ends (a dispatch source on its
+// pid: no wakeups until then). Then, a few seconds later (launchd has started the next one by then, as the 10 s check found it), the same check as
+// before: a fresh process if they changed. One that only appears is seen by that check at the next request, screen-on or SpringBoard start, as
+// before (it never makes the copy old: the job's own cfprefsd ending does). Not started over (an eject under way, or the exec failed): the ones
+// listed now are watched in turn.
+static void PrefsDaemonsLook(NSString *why);
+static void WatchPrefsDaemons(NSString *signature) {
+    static NSMutableDictionary<NSNumber *, dispatch_source_t> *watched;
+    if (!watched) watched = [NSMutableDictionary dictionary];
+    for (NSString *one in [signature componentsSeparatedByString:@","]) {   // ("pid@start/uid", PrefsDaemonSignature)
+        pid_t pid = (pid_t)[one intValue];
+        if (pid <= 0 || watched[@(pid)]) continue;
+        dispatch_source_t w = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+        if (!w) continue;
+        dispatch_source_set_event_handler(w, ^{
+            dispatch_source_cancel(watched[@(pid)]); [watched removeObjectForKey:@(pid)];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ PrefsDaemonsLook([NSString stringWithFormat:@"cfprefsd %d ended", (int)pid]); });
+        });
+        watched[@(pid)] = w;
+        dispatch_resume(w);
+    }
+}
+static void PrefsDaemonsLook(NSString *why) { @autoreleasepool {
+    StartOverIfPrefsDaemonRestarted(0);   // (a fresh process before the next request; pending work is resumed)
+    WatchPrefsDaemons(gPrefsDaemons);     // (still this process: what it notes now is watched)
+} }
 // Hardening (release plan 3d-5): a burst of posts runs the work at most once per 2 s (the last request wins; later ones are coalesced into one run).
 static void Debounced(CFAbsoluteTime *last, BOOL *pending, void (^work)(void)) {
     if (*pending) return;
@@ -270,8 +297,8 @@ static void ELog(NSString *fmt, ...) {
     struct stat st;
     if (stat(ELOGFILE, &st) == 0 && st.st_size > 64 * 1024) rename(ELOGFILE, ELOGFILE ".old");
     FILE *f = fopen(ELOGFILE, "a"); if (!f) return;
-    NSDateFormatter *df = [NSDateFormatter new]; df.dateFormat = @"yyyy-MM-dd HH:mm:ss";
-    fprintf(f, "%s %s\n", [df stringFromDate:[NSDate date]].UTF8String, line.UTF8String); fclose(f);
+    char when[32]; time_t now = time(NULL); struct tm tm; localtime_r(&now, &tm); strftime(when, sizeof when, "%Y-%m-%d %H:%M:%S", &tm);   // (no date formatter made per line)
+    fprintf(f, "%s %s\n", when, line.UTF8String); fclose(f);
 }
 // engine key (Mac Status Bar's windowEngine preference) -> its libraries, and its package (the table, common/ExclusiveChoice.h)
 static NSDictionary<NSString *, NSArray<NSString *> *> *EngineLibs(void) { return MSBDExValues(@"windowEngine"); }
@@ -1198,7 +1225,8 @@ static void WatchChoicyFile(void) {
     double wait = MSBDChoicyRetryDelay(++gChoicyRetries);
     if (wait > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WatchChoicyFile(); });
 }
-static dispatch_source_t gConfigTimer, gSpringBoardTimer;   // (the 2 s and 10 s checks: paused while the screen is off, see WatchScreen)
+static dispatch_source_t gConfigTimer;   // (the 2 s check: paused while the screen is off, see WatchScreen)
+static BOOL gChecksResting, gSpringBoardLookDue;   // (screen off: SpringBoard's look waits for the screen to come on, as the 10 s check did)
 static void WatchMacStatusBarConfig(void) {
     static dispatch_source_t prefsDir, tweakDir;
     // (an atomic replace of Choicy's file changes the folder; so does its first save: the file's own watch is armed then if it is not)
@@ -1211,23 +1239,38 @@ static void WatchMacStatusBarConfig(void) {
     dispatch_resume(t);
     gConfigTimer = t; (void)prefsDir; (void)tweakDir;
 }
-static void WatchForMacStatusBarOff(void) {   // SpringBoard's pid is looked at every 30 s; each new SpringBoard gets a check 95 s after it started
-    static int lastPid = 0;
-    dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), 10 * NSEC_PER_SEC, 2 * NSEC_PER_SEC);
-    dispatch_source_set_event_handler(t, ^{
-        @autoreleasepool {
-            StartOverIfPrefsDaemonRestarted(0);   // (a cfprefsd restart noticed while nothing was asked: a fresh process before the next request; pending work is resumed)
-            time_t started = 0; int pid = SpringBoardPid(&started);
-            if (!pid) return;
-            if (pid != lastPid && time(NULL) - started >= 25 && !DpkgBusy()) { lastPid = pid; CheckMacStatusBarOff(@"SpringBoard started"); }
-        }
-    });
-    dispatch_resume(t);
-    gSpringBoardTimer = t;   // (kept for the life of the daemon)
+// Each new SpringBoard gets the switch-off check once it is 25 s old. Its pid was looked for every 10 s (a whole process list each time, screen on);
+// now SpringBoard's end is watched (a dispatch source on its pid: the kernel tells, no wakeups meanwhile) and a look is made 5 s after it ends (a
+// new one is up by then), when the new one is 25 s old, and again 10 s later while none runs or a package transaction is under way -- the same
+// decision as before at about the same moments. A watch that cannot be made: looked at every 10 s, as before.
+static void SpringBoardLookIn(double seconds);
+static void SpringBoardLook(void) { @autoreleasepool {
+    static int checkedPid = 0, watchedPid = 0;
+    static dispatch_source_t exitWatch;
+    if (gChecksResting) { gSpringBoardLookDue = YES; return; }   // (screen off: when it comes on)
+    gSpringBoardLookDue = NO;
+    PrefsDaemonsLook(@"SpringBoard's look");   // (as the 10 s check did first: a fresh process if cfprefsd changed meanwhile)
+    time_t started = 0; int pid = SpringBoardPid(&started);
+    if (!pid) { SpringBoardLookIn(10); return; }   // (none running: looked for again)
+    if (pid != watchedPid) {
+        if (exitWatch) { dispatch_source_cancel(exitWatch); exitWatch = nil; }
+        exitWatch = dispatch_source_create(DISPATCH_SOURCE_TYPE_PROC, (uintptr_t)pid, DISPATCH_PROC_EXIT, dispatch_get_main_queue());
+        if (exitWatch) { dispatch_source_set_event_handler(exitWatch, ^{ SpringBoardLookIn(5); }); dispatch_resume(exitWatch); }
+        watchedPid = pid;
+    }
+    long age = (long)(time(NULL) - started);
+    if (pid != checkedPid) {
+        if (age >= 25 && !DpkgBusy()) { checkedPid = pid; CheckMacStatusBarOff(@"SpringBoard started"); }
+        else SpringBoardLookIn(age < 25 ? 26 - age : 10);   // (too young yet, or a package transaction: looked at again)
+    } else if (!exitWatch) SpringBoardLookIn(10);   // (no watch could be made: as before)
+} }
+static void SpringBoardLookIn(double seconds) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SpringBoardLook(); });
 }
-// Screen off (SpringBoard's own com.apple.springboard.hasBlankedScreen, state 1 = blank): the two checks rest, so the helper does not wake every
-// 2 s all night. The kernel file events stay armed (they cost nothing until something changes). Screen on: one look at once, then the checks go on.
+static void WatchForMacStatusBarOff(void) { SpringBoardLookIn(5); }   // (the first look 5 s after the helper's start, as the 10 s check's first)
+// Screen off (SpringBoard's own com.apple.springboard.hasBlankedScreen, state 1 = blank): the 2 s check and SpringBoard's look rest, so the helper
+// does not wake every 2 s all night. The kernel file and process events stay armed (they cost nothing until something changes). Screen on: one
+// look at once (the configuration, cfprefsd, and SpringBoard's look if one waited), then the check goes on.
 #include "SleepGuardDaemon.h"   // (battery drain F1: the screen-off look at powerd's assertions)
 #include "TailspinDaemon.h"      // (Keep Tailspin Off, 1.7.9: HangTracer's PDSEPrefAllowEnableTailspin kept false)
 static void WatchScreen(void) {
@@ -1235,8 +1278,11 @@ static void WatchScreen(void) {
     void (^apply)(int) = ^(int t) {
         uint64_t blank = 0; notify_get_state(t, &blank);
         if ((blank != 0) != gSGScreenOff) SGScreenChanged(blank != 0);   // (the Sleep Guard: a look once the screen is off; its first state at the start too)
-        if (blank && !paused) { paused = YES; if (gConfigTimer) dispatch_suspend(gConfigTimer); if (gSpringBoardTimer) dispatch_suspend(gSpringBoardTimer); }
-        else if (!blank && paused) { paused = NO; if (gConfigTimer) dispatch_resume(gConfigTimer); if (gSpringBoardTimer) dispatch_resume(gSpringBoardTimer); EvaluateMacStatusBarConfig(@"the screen came on"); }
+        if (blank && !paused) { paused = YES; gChecksResting = YES; if (gConfigTimer) dispatch_suspend(gConfigTimer); }
+        else if (!blank && paused) {
+            paused = NO; gChecksResting = NO; if (gConfigTimer) dispatch_resume(gConfigTimer); EvaluateMacStatusBarConfig(@"the screen came on");
+            if (gSpringBoardLookDue) SpringBoardLook(); else PrefsDaemonsLook(@"the screen came on");
+        }
     };
     if (notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &token, dispatch_get_main_queue(), ^(int t) { apply(t); }) == NOTIFY_STATUS_OK) apply(token);
 }
@@ -2161,6 +2207,7 @@ int main(int argc, char **argv) {
         ChargeJobKick(@"daemon start");   // (a job that ended while this helper was away, a setting made then: started)
         ICleanRequest(@"daemon start");   // (a request left while the helper was not running: answered, or refused as too old)
         EjectRequest(@"daemon start");   // (a request left while the helper was not running -- an install's restart: answered now, Finder may still wait)
+        WatchPrefsDaemons(gPrefsDaemons);   // (the cfprefsd processes noted at the start: their end is a restart)
         WatchForMacStatusBarOff();
         WatchMacStatusBarConfig();
         SGStart();

@@ -7,6 +7,8 @@
 // stops it 30 s after the menu was opened. Logs never name a network: "<ssid>" or a short hash only.
 
 static const void *kWiFiMenuLabelKey = &kWiFiMenuLabelKey, *kWiFiMenuPillKey = &kWiFiMenuPillKey;
+#include "../common/StandardRenderer.h"
+#include "../common/MemoryPressure.h"
 static const CGFloat kWiFiHeaderH = 24.0, kWiFiSwitchRowH = 34.0;
 static NSMutableArray<NSString *> *gWiFiMenuOrder = nil;   // (the nearby networks in the order the open menu shows them, DMWiFiMenuItems)
 static NSArray<NSString *> *gWiFiLastOrder = nil;          // (the order the last menu built showed them)
@@ -270,12 +272,26 @@ static void DMWiFiMenuGone(NSString *why) {
 // The Wi-Fi fan, 0-3 bars lit (unlit bars faint), as a template image: the rows' signal glyph, and the menu bar icon if iOS's own signal view is missing.
 static UIImage *DMWiFiFanImage(NSInteger bars, CGFloat height) {
     static NSMutableDictionary<NSString *, UIImage *> *cache = nil;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!cache) {
+        cache = [NSMutableDictionary dictionary];
+#ifdef MSBD_HAS_MEMORY_PRESSURE
+        MSBDOnMemoryPressure(^{ [cache removeAllObjects]; });
+#endif
+    }
     NSString *key = [NSString stringWithFormat:@"%ld/%.1f", (long)bars, height];
     if (cache[key]) return cache[key];
+    if (cache.count >= 24) [cache removeAllObjects];
     CGFloat R = height - 1.0, w = ceil(R * 2.0 * 0.7071) + 2.0;
     CGSize size = CGSizeMake(w, height);
-    UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+#ifdef MSBD_HAS_STANDARD_RENDERER
+    UIGraphicsImageRenderer *ren = MSBDStandardImageRenderer(size);
+#else
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    fmt.preferredRange = UIGraphicsImageRendererFormatRangeStandard;
+    fmt.opaque = NO;
+    UIGraphicsImageRenderer *ren = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
+#endif
+    UIImage *img = [ren imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGPoint c = CGPointMake(w / 2.0, height - 0.5);
         CGFloat a0 = M_PI * 1.25, a1 = M_PI * 1.75;
         CGFloat edges[3][2] = { { 0.0, 0.36 }, { 0.48, 0.68 }, { 0.80, 1.0 } };

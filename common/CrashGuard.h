@@ -46,6 +46,8 @@
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
+#include <fcntl.h>
+#include <sys/file.h>
 #include "VersionGate.h"
 
 #ifndef MSBD_GUARD_FILE   // (overridable for the Mac test)
@@ -133,11 +135,40 @@ static inline void MSBDGuardWrite(const MSBDGuardState *s) {
     rename(MSBD_GUARD_FILE ".new", MSBD_GUARD_FILE);
 }
 
-// A function of MacCrashBlame.dylib (opened on first use; NULL if it is missing).
+// A function of MacCrashBlame.dylib (opened on first use; NULL if it is missing). The library is opened once per image: a dlopen at every lookup
+// took one more reference each time and never gave it back.
 static inline void *MSBDGuardHelper(const char *symbol) {
-    void *h = dlopen(MSBD_GUARD_BLAME_LIB, RTLD_NOW | RTLD_LOCAL);
+    static void *handle;
+    void *h = __atomic_load_n(&handle, __ATOMIC_ACQUIRE);
+    if (!h) {   // (opened once per image; a missing library is looked for again next time)
+        h = dlopen(MSBD_GUARD_BLAME_LIB, RTLD_NOW | RTLD_LOCAL);
+        void *none = NULL;
+        if (h && !__atomic_compare_exchange_n(&handle, &none, h, 0, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) { dlclose(h); h = none; }   // (another thread was first)
+    }
     return h ? dlsym(h, symbol) : NULL;
 }
+// The guard's files are written by more than one thread and more than one image in SpringBoard: the verdict file by the loader (its start, its
+// 8 s look) and by StatusBar's Aerial 5.0 check (MSBDGuardCrashes), the record by the loader and the notice (loader/CrashNotice.m). Each image has
+// its own copy of these functions, so a lock in memory would not do: an exclusive flock on the file itself, taken on the file its path names now
+// (renamed over while waiting: taken again on the new one), held for a read-modify-write or an added line. A rewrite renames a whole new file over
+// it under the same lock, so a line is never added to a file a rewrite has just replaced, and no rewrite loses what another just wrote. Waits 2 s
+// at most (contention only: these take milliseconds); then the work goes on without it, as before. -1: no lock (`create` 0 and no file there).
+static inline int MSBDGuardFileLock(const char *path, int create) {
+    for (int tries = 0; tries < 400; tries++) {
+        int fd = open(path, O_RDONLY | O_CLOEXEC | (create ? O_CREAT : 0), 0644);
+        if (fd < 0) return -1;
+        if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+            struct stat a, b;
+            if (fstat(fd, &a) == 0 && stat(path, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino) return fd;
+            close(fd);   // (renamed over while waiting: the file there now)
+            continue;
+        }
+        close(fd);
+        usleep(5000);
+    }
+    return -1;
+}
+static inline void MSBDGuardFileUnlock(int fd) { if (fd >= 0) close(fd); }   // (the lock goes with the descriptor)
 // A text cut to a buffer ends on a whole UTF-8 character (1.8.7.7: a cause in another language cut mid-character made the verdict file and the
 // record unreadable for Settings, whose readers want UTF-8): a last character left incomplete is taken off.
 static inline void MSBDGuardUTF8Whole(char *s) {
@@ -176,11 +207,13 @@ static inline int MSBDGuardWeak(int v) { return v == kMSBDVerdictUnpinned; }
 // other tweaks 300 and their count (CrashBlame.h MSBD_CAUSE_BYTES, MSBD_WHERE_BYTES, MSBD_OTHERS_BYTES: bytes, not characters), two tabs.
 #define MSBD_GUARD_CAUSE_MAX 1024
 #define MSBD_GUARD_LINE_MAX (600 + MSBD_GUARD_CAUSE_MAX)   // (a verdict line: report, verdict, blamed (< 256), then the cause line)
-// Kept: the last 40 verdicts plus this one (written whole and renamed; a name per thread, as the 8 s look and the Aerial check may overlap).
+// Kept: the last 40 verdicts plus this one (written whole and renamed; a name per thread, as the 8 s look and the Aerial check may overlap; under
+// the file's lock, MSBDGuardFileLock: two at once each kept the file as they had read it, and the later rename dropped the other's verdict).
 // `cause`: the helper's "<cause>\t<where>\t<others>" (NULL or "": none).
 static inline void MSBDGuardKeepVerdict(const char *name, int v, const char *blamed, const char *cause) {
     char line[MSBD_GUARD_LINE_MAX], *keep = (char *)calloc(40, MSBD_GUARD_LINE_MAX); int k = 0;
     if (!keep) return;
+    int lk = MSBDGuardFileLock(MSBD_GUARD_VERDICTS, 1);
     FILE *f;
     if ((f = fopen(MSBD_GUARD_VERDICTS, "r"))) {
         while (fgets(line, sizeof(line), f)) if (strchr(line, '\n')) { strlcpy(keep + (k % 40) * MSBD_GUARD_LINE_MAX, line, MSBD_GUARD_LINE_MAX); k++; }
@@ -197,6 +230,7 @@ static inline void MSBDGuardKeepVerdict(const char *name, int v, const char *bla
         fclose(f);
         rename(tmp, MSBD_GUARD_VERDICTS);
     }
+    MSBDGuardFileUnlock(lk);
     free(keep);
 }
 // The crash the guard's record tells about (only used when it acts): the latest counted crash of a look, one of ours before any other, a strong
@@ -472,8 +506,9 @@ static inline void MSBDGuardWriteRecord(int action, int tested, const char *swit
         int (*get)(const char *, char *, size_t) = (int (*)(const char *, char *, size_t))MSBDGuardHelper("MSBDCrashFrames");
         if (get) get(c.path, frames, sizeof(frames));
     }
+    int lk = MSBDGuardFileLock(MSBD_GUARD_RECORD, 0);   // (no record yet: nothing to keep a line of; see MSBDGuardFileLock)
     FILE *f = fopen(MSBD_GUARD_RECORD ".new", "w");
-    if (!f) return;
+    if (!f) { MSBDGuardFileUnlock(lk); return; }
 #if DEBUG
     const char *kind = " (test build)";
 #else
@@ -499,6 +534,34 @@ static inline void MSBDGuardWriteRecord(int action, int tested, const char *swit
     }
     fclose(f);
     rename(MSBD_GUARD_RECORD ".new", MSBD_GUARD_RECORD);
+    MSBDGuardFileUnlock(lk);
+}
+// One line added to the guard's record (the notice's "ran" and "shown", the loader's "load"): to the record there is now, under its lock, never
+// to one a rewrite has just replaced. 0: no record (nothing added, none made).
+static inline int MSBDGuardRecordAppend(const char *line) {
+    int lk = MSBDGuardFileLock(MSBD_GUARD_RECORD, 0);
+    if (lk < 0) return 0;
+    FILE *f = fopen(MSBD_GUARD_RECORD, "a");
+    if (f) { fprintf(f, "%s\n", line); fclose(f); }
+    MSBDGuardFileUnlock(lk);
+    return f != NULL;
+}
+// The 8 s look's cause line (MSBDGuardClassLook): "cause <now>" added only when the record's last "cause" line (whole lines only) is <first>, read
+// and added under one lock -- read, then added on its own, the line could land under a record rewritten in between for another crash. 1: added.
+static inline int MSBDGuardRecordAddCause(const char *first, const char *now) {
+    int lk = MSBDGuardFileLock(MSBD_GUARD_RECORD, 0);
+    if (lk < 0) return 0;   // (no record: nothing to add to)
+    FILE *f = fopen(MSBD_GUARD_RECORD, "r");
+    char rl[MSBD_GUARD_CAUSE_MAX + 16], last[MSBD_GUARD_CAUSE_MAX + 16] = ""; int start = 1, has = 0, added = 0;
+    while (f && fgets(rl, sizeof(rl), f)) {
+        int whole = start;
+        start = strchr(rl, '\n') != NULL;
+        if (whole && start && strncmp(rl, "cause ", 6) == 0) { strlcpy(last, rl + 6, sizeof(last)); last[strcspn(last, "\r\n")] = 0; has = 1; }
+    }
+    if (f) fclose(f);
+    if (has && strcmp(last, first) == 0 && (f = fopen(MSBD_GUARD_RECORD, "a"))) { fprintf(f, "cause %s\n", now); fclose(f); added = 1; }
+    MSBDGuardFileUnlock(lk);
+    return added;
 }
 // The library of a class a cause names, asked again 8 s after an early start (MSBDGuardClassNote above; the helper's MSBDCrashCauseClass, when every
 // tweak has loaded): each noted report's verdict line again, the cause now ending "(that class is in <library>)" (readers take a report's last line),
@@ -525,15 +588,7 @@ static inline void MSBDGuardClassLook(void) {
         MSBDGuardUTF8Whole(next);
         MSBDGuardKeepVerdict(names[i], v, blamed, next);
         MSBDGuardLog("report %s: %s", names[i], now);
-        FILE *f = fopen(MSBD_GUARD_RECORD, "r");   // (the record's last "cause" line, whole lines only)
-        char rl[MSBD_GUARD_CAUSE_MAX + 16], last[MSBD_GUARD_CAUSE_MAX + 16] = ""; int start = 1, has = 0;
-        while (f && fgets(rl, sizeof(rl), f)) {
-            int whole = start;
-            start = strchr(rl, '\n') != NULL;
-            if (whole && start && strncmp(rl, "cause ", 6) == 0) { strlcpy(last, rl + 6, sizeof(last)); last[strcspn(last, "\r\n")] = 0; has = 1; }
-        }
-        if (f) fclose(f);
-        if (has && strcmp(last, first) == 0 && (f = fopen(MSBD_GUARD_RECORD, "a"))) { fprintf(f, "cause %s\n", now); fclose(f); }
+        MSBDGuardRecordAddCause(first, now);   // (when the record tells that cause: read and added under its lock)
     }
 }
 static inline void MSBDGuardClassLookAt(void *ctx) { (void)ctx; MSBDGuardClassLook(); }
@@ -640,8 +695,9 @@ static inline void MSBDGuardSave(MSBDGuardState *s) {
 static inline void MSBDGuardNoticeLoad(void) {
     void *h = dlopen(MSBD_GUARD_NOTICE_LIB, RTLD_LAZY | RTLD_NOLOAD);
     if (h) { dlclose(h); return; }   // (the other loader loaded it already)
+    int lk = MSBDGuardFileLock(MSBD_GUARD_RECORD, 0);   // (the count read and the "load" line added under one lock)
     FILE *f = fopen(MSBD_GUARD_RECORD, "r");
-    if (!f) return;
+    if (!f) { MSBDGuardFileUnlock(lk); return; }
     char line[512]; int shown = 0, loads = 0, ran = 0; long t = 0;
     while (fgets(line, sizeof(line), f)) {
         if (strncmp(line, "shown", 5) == 0) shown = 1;
@@ -651,8 +707,9 @@ static inline void MSBDGuardNoticeLoad(void) {
     }
     fclose(f);
     long age = (long)time(NULL) - t;
-    if (shown || ran >= 3 || loads >= 6 || !t || age < 0 || age > 7 * 86400) return;
+    if (shown || ran >= 3 || loads >= 6 || !t || age < 0 || age > 7 * 86400) { MSBDGuardFileUnlock(lk); return; }
     if ((f = fopen(MSBD_GUARD_RECORD, "a"))) { fprintf(f, "load %ld\n", (long)time(NULL)); fclose(f); }
+    MSBDGuardFileUnlock(lk);
     MSBDGuardLog("loading the notice (load %d)", loads + 1);
     dlopen(MSBD_GUARD_NOTICE_LIB, RTLD_NOW);
 }

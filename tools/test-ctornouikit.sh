@@ -9,7 +9,10 @@
 #      StatusBar.x runs it, then one turn of the main queue: Finder on / off x Show Trash in Dock off / on / not set x no TV / a TV / a TV with its
 #      own off. Pass: UIScreen never asked while the constructor runs, the bin decided by the Dock's switch then, right after one main-queue turn.
 #  (b) static (ctornouikit-walk.py): every constructor of every part that runs in SpringBoard, walked through what it calls at once (blocks
-#      handed to the main queue, a notification or a timer left out): no UIScreen, DMDispScreens, window made or UIWindow asked.
+#      handed to the main queue, a notification or a timer left out): no UIScreen, DMDispScreens, window made or UIWindow asked; and (1.8.9.3,
+#      after 1.8.9.2's first test build aborted SpringBoard at its start on 17/18 through SBWallpaperController +sharedInstance) no class of
+#      SpringBoard's side messaged, however it is named, nor handed to a helper that messages it, no UIKit view or controller made and no
+#      UIKit singleton asked (UIApplication's excepted); a function stops at "if (![UIApplication sharedApplication]) ... return".
 #  (c) behaviour (test-ctornouikit-back.m, release and DEBUG): the Mac Switcher on at the start with desktops kept from its last off
 #      (statusbar/MacSwitcher.h DMMSWBringBack and what it runs, cut out, with the real MSWKept.h): no screen asked from the constructor, and after
 #      one main-queue turn what it brought back from the constructor in 1.8.7.5 -- the engine as read there, nothing told, no stage or window read,
@@ -130,6 +133,14 @@ if [ -z "$CT_ROOT" ]; then
     rm -rf "$d"
   }
   k=0
+  mtf "a SpringBoard singleton asked from the Lock Screen's constructor through a call helper (1.8.9.2's first test build: the call, and the helper without its start guard)" macsettings/MacLockScreen.x 's/(static BOOL MLInstallWanted\(void\) \{[^\n]*\n)/$1    (void)MLWallpaperController();\n/; s/(static id MLWallpaperController\(void\) \{\n)    if \(!\[UIApplication sharedApplication\]\) return nil;\n/$1/'
+  mtf "objc_getClass(\"SBIconController\") +sharedInstance from the Dock's constructor" dock/Dock.x 's/(    DMLastPageInit\(\);)/    (void)[objc_getClass("SBIconController") sharedInstance];\n$1/'
+  mtf "NSClassFromString(@\"SBMainSwitcherViewController\") messaged from the display settings' start" statusbar/DisplayPrefs.h 's/(static void DMDispInit\(void\) \{\n)/$1    (void)[NSClassFromString(\@"SBMainSwitcherViewController") sharedInstance];\n/'
+  mtf "a SpringBoard class kept in a variable and handed to DMCall from the display settings' start" statusbar/DisplayPrefs.h 's/(static void DMDispInit\(void\) \{\n)/$1    Class sbc = objc_getClass("SBMainSwitcherControllerCoordinator"); (void)DMCall(sbc, \@"sharedInstance");\n/'
+  mtf "a UIView made from the display settings' start" statusbar/DisplayPrefs.h 's/(static void DMDispInit\(void\) \{\n)/$1    (void)[UIView new];\n/'
+  mtf "a UIKit singleton asked from the display settings' start" statusbar/DisplayPrefs.h 's/(static void DMDispInit\(void\) \{\n)/$1    (void)[UIPasteboard sharedPasteboard];\n/'
+  mtf "a start guard gone (Control Center's tiles follow the style from the constructor)" statusbar/CC18Shape.h 's/    if \(m\.isViewLoaded\) DMCC18LayoutFollowsStyle\(m\);/    DMCC18LayoutFollowsStyle(m);/'
+  mtf "the start allowlist's line changed (Stage Manager's probe makes its object another way)" statusbar/SMEngineAPI.h 's/(static double DMSMProbeSizedThreshold\(void\) \{.*?)        id a = \[\[c alloc\] init\];/$1        id a = [c new];/s'
   mtf "the displays asked at the start again (issue #16 as shipped)" statusbar/DockTrash.h 's/\(!gDMInCtor && DMDockTrashExternalDisplay\(\)\)/DMDockTrashExternalDisplay()/'
   mtf "no apply after the start (a TV's bin left off)" statusbar/DockTrash.h 's/if \(!queued\) \{ queued = YES; dispatch_async\(dispatch_get_main_queue\(\), \^\{ DMDockTrashApplyPref\(\); \}\); \}/(void)queued;/'
   mtf "the apply after the start run inside the constructor" statusbar/DockTrash.h 's/dispatch_async\(dispatch_get_main_queue\(\), \^\{ DMDockTrashApplyPref\(\); \}\);/gDMInCtor = NO; DMDockTrashApplyPref(); gDMInCtor = YES;/'

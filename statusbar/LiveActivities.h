@@ -1360,6 +1360,7 @@ static UIView *DMLAMakeCard(NSArray<NSString *> *uids, CGFloat maxH, NSString **
     CGFloat shownH = MIN(h, MAX(120.0, maxH));
     UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, shownH)];
     host.layer.shadowColor = [UIColor blackColor].CGColor; host.layer.shadowOpacity = 0.35; host.layer.shadowRadius = 16.0; host.layer.shadowOffset = CGSizeMake(0, 8);
+    host.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:host.bounds cornerRadius:14.0].CGPath;
     UIVisualEffectView *blur = DMMakeBlur(14.0);
     blur.frame = host.bounds;
     [host addSubview:blur];

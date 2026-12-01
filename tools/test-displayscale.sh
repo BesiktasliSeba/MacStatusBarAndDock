@@ -17,6 +17,9 @@ check "only a listed scale is ever made (SpringBoardServices asserts on any othe
   "fn 'static id DMMoreSpaceMake(unsigned long long mask, int scale, long long overscan) {' $MS && grep -q 'if (!MSBDDispScaleIsListed(mask, scale)) return nil;' \$W/fn \
    && grep -q 'strcmp(method_getTypeEncoding(im) ?: \"\", \"@32@0:8Q16q24\") != 0' \$W/fn && grep -q '@try' \$W/fn \
    && [ \$(grep -c 'initWithScale:overscanCompensation:' $MS) = 1 ] && ! grep -rn 'initWithScale:overscanCompensation:' ../statusbar/*.h ../statusbar/StatusBar.x | grep -v 'MoreSpace.h\|DisplaySpike.h' | grep -q ."
+check "  ... the store's scale in use is -1 when not read (0 is Larger Text now, never taken for 'none')" \
+  "grep -q 'if (now) \*now = \[info\[@\"scaleNow\"\] isKindOfClass:\[NSNumber class\]\] ? \[info\[@\"scaleNow\"\] intValue\] : -1;' $ST \
+   && grep -q 'int listed\[MSBD_DISP_SCALE_MAX\];' $ST && grep -q 'int listed\[MSBD_DISP_SCALE_MAX\];' $MS"
 check "  ... names made only for a choice (one scale listed -- the A12Z's and the iPad 2's TVs -- makes none: only read)" \
   "fn 'static void DMMoreSpaceRead(NSString *why) {' $MS && grep -q 'for (int k = 0; k < n && n >= 2; k++) {' \$W/fn && grep -q 'DMMoreSpaceMake(mask, listed\[k\], ov)' \$W/fn"
 check "  ... a set only when listed and not in use (MSBDDispScaleCanSet), through Apple's setter of the read shape" \
@@ -72,7 +75,10 @@ mutant() {
   clang -O2 -Wall -Wno-unused-function -o "$M2/t" "$M2/tools/test-displayscale.c" 2>/dev/null || return 1
   ! bash -c '"$0" > "$1" 2>&1' "$M2/t" "$M2/out" 2>/dev/null   # (a copy may crash: that is a failure too)
 }
-check "made to fail: scale 0 listed (SpringBoardServices' assertion)" "mutant zero 'for (int v = 1; v <= MSBD_DISP_SCALE_MAX; v++)' 'for (int v = 0; v <= MSBD_DISP_SCALE_MAX; v++)'"
+check "made to fail: scales above 2 offered (SpringBoardServices' assertion, invalid scale: 3)" "mutant above 'for (int v = MSBD_DISP_SCALE_FIRST; v <= MSBD_DISP_SCALE_LAST; v++)' 'for (int v = MSBD_DISP_SCALE_FIRST; v <= 15; v++)'"
+check "made to fail: Larger Text (scale 0) left out (1.8.7 to 1.8.9.2)" "mutant zero 'for (int v = MSBD_DISP_SCALE_FIRST; v <= MSBD_DISP_SCALE_LAST; v++)' 'for (int v = 1; v <= MSBD_DISP_SCALE_LAST; v++)'"
+check "made to fail: a set of scale 3 allowed when its bit is there" "mutant isl 'return scale >= MSBD_DISP_SCALE_FIRST && scale <= MSBD_DISP_SCALE_LAST && (mask & (1ULL << scale)) != 0;' 'return scale >= MSBD_DISP_SCALE_FIRST && scale <= 15 && (mask & (1ULL << scale)) != 0;'"
+check "made to fail: the callers' lists one short" "mutant count '#define MSBD_DISP_SCALE_MAX (MSBD_DISP_SCALE_LAST - MSBD_DISP_SCALE_FIRST + 1)' '#define MSBD_DISP_SCALE_MAX (MSBD_DISP_SCALE_LAST - MSBD_DISP_SCALE_FIRST)'"
 check "made to fail: a row with one scale" "mutant one 'return MSBDDispScaleListed(mask, NULL, 0) >= 2;' 'return MSBDDispScaleListed(mask, NULL, 0) >= 1;'"
 check "made to fail: an unlisted scale set" "mutant unlisted 'return MSBDDispScaleIsListed(mask, want) && want != current;' 'return want != current;'"
 check "made to fail: the start reverts a change of any age" "mutant age 'return (age >= 0 && age <= MSBD_DISP_SCALE_CRASH_WINDOW) ? kMSBDDispScaleStartRevert : kMSBDDispScaleStartDrop;' 'return kMSBDDispScaleStartRevert;'"

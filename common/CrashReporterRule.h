@@ -141,6 +141,40 @@ static inline BOOL MSBDCrashHeaderAcceptsBytes(const uint8_t *bytes, size_t len,
 @end
 #endif
 
+// ---- 2a. Which images are tweaks (1.8.9.3) ----
+// CrashBlame.h's image kinds were made for SpringBoard, where every image that is not Apple's got there by injection. In an app they are not
+// enough: 1.8.9.2 listed a virtual machine app's own emulator framework and the app itself as "Tweaks on stack". A tweak here is a non-Apple
+// image that is not ours, not jailbreak infrastructure, not inside the crashing process's own bundle (its executable, Frameworks/, PlugIns/), and
+// either in a tweak folder (TweakInject, MobileSubstrate DynamicLibraries) or anywhere in the jailbreak's root while the process itself is not
+// from there: an App Store, TrollStore or system app only gets jailbreak code through a tweak (a tweak's framework, a library it loads, its
+// settings page). In a process from the jailbreak's root (Sileo, a tool), its jailbreak libraries are its own linked code. Anything else (an app
+// container, /Applications) is not a tweak.
+static inline NSString *MSBDCrashNormPath(NSString *p) {
+    if (![p isKindOfClass:[NSString class]]) return @"";
+    return [p hasPrefix:@"/private/var/"] ? [p substringFromIndex:8] : p;   // (reports name /private/var/..., /var is its link)
+}
+static inline BOOL MSBDCrashPathInJailbreakRoot(NSString *p) {   // (p normalized; rootless: Dopamine, palera1n, roothide)
+    return [p hasPrefix:@"/var/jb/"] || ([p hasPrefix:@"/private/preboot/"] && [p containsString:@"/procursus/"]) || [p containsString:@"/.jbroot-"];
+}
+static inline BOOL MSBDCrashPathInTweakFolder(NSString *p) {
+    return [p containsString:@"/TweakInject/"] || [p containsString:@"/MobileSubstrate/DynamicLibraries/"];
+}
+// The crashing process's own code: its outermost bundle ("/var/.../X.app/", an extension's host app too) or, for a tool, its executable; nil
+// when the report names no process path.
+static inline NSString *MSBDCrashOwnCodeRoot(NSDictionary *body) {
+    NSString *proc = [body isKindOfClass:[NSDictionary class]] ? MSBDCrashNormPath(body[@"procPath"]) : @"";
+    if (!proc.length) return nil;
+    NSRange r = [proc rangeOfString:@".app/"];
+    return r.location != NSNotFound ? [proc substringToIndex:NSMaxRange(r)] : proc;
+}
+static inline BOOL MSBDCrashImageIsTweak(NSString *path, NSString *ownRoot, BOOL procInJailbreak) {
+    NSString *p = MSBDCrashNormPath(path);
+    if (!p.length) return NO;
+    if (ownRoot.length && ([ownRoot hasSuffix:@"/"] ? [p hasPrefix:ownRoot] : [p isEqualToString:ownRoot])) return NO;
+    if (MSBDCrashPathInTweakFolder(p)) return YES;
+    return MSBDCrashPathInJailbreakRoot(p) && !procInJailbreak;
+}
+
 static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *body, NSString *crashMapText, NSString *deathRecordReason) {
     if (![body isKindOfClass:[NSDictionary class]]) return nil;
     MSBDCrashSummary *sum = [MSBDCrashSummary new];
@@ -184,6 +218,8 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
         }
     }
     NSArray *excFrames = [body[@"lastExceptionBacktrace"] isKindOfClass:[NSArray class]] ? body[@"lastExceptionBacktrace"] : nil;
+    NSString *ownRoot = MSBDCrashOwnCodeRoot(body);
+    BOOL procInJailbreak = ownRoot.length && MSBDCrashPathInJailbreakRoot(ownRoot);
 
     NSMutableOrderedSet<NSString *> *onStack = [NSMutableOrderedSet orderedSet];
     NSMutableSet<NSString *> *onStackRawNames = [NSMutableSet set];
@@ -199,7 +235,8 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
                 NSUInteger idx = [f[@"imageIndex"] isKindOfClass:[NSNumber class]] ? [f[@"imageIndex"] unsignedIntegerValue] : NSNotFound;
                 if (idx >= imageCount) continue;
                 NSString *p = nil, *n = MSBDBlameImageAt(images, extra, idx, &p);
-                if (MSBDBlameImageKind(p, n) != kMSBDImgApple && !MSBDBlameIsInfra(p, n)) { nonAppleInCycle = YES; break; }
+                MSBDImgKind ck = MSBDBlameImageKind(p, n);   // (the app's own code recursing is not a tweak's cycle: it must not hide tweaks below it)
+                if (ck != kMSBDImgApple && !MSBDBlameIsInfra(p, n) && (ck != kMSBDImgOther || MSBDCrashImageIsTweak(p, ownRoot, procInJailbreak))) { nonAppleInCycle = YES; break; }
             }
             if (!nonAppleInCycle) cycle = nil;
         }
@@ -220,7 +257,7 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
                                    cycle ? @", recursion cycle" : @""];
                 [onStack addObject:label];
                 if (name.length) [onStackRawNames addObject:name];
-            } else if (kind == kMSBDImgOther && !MSBDBlameIsInfra(path, name)) {
+            } else if (kind == kMSBDImgOther && !MSBDBlameIsInfra(path, name) && MSBDCrashImageIsTweak(path, ownRoot, procInJailbreak)) {
                 NSString *clean = [(name.length ? name : path.lastPathComponent) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
                 if (!clean.length) continue;
                 if (MSBDBlameIsEngine(clean)) {
@@ -251,10 +288,16 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
         }
     }
 
-    // Other tweaks loaded in process but NOT on crashing stacks.
+    // Other tweaks loaded in process but NOT on crashing stacks (MSBDBlameOthersInReport's names, by the same rule as the stack: not the app's own).
     NSMutableOrderedSet<NSString *> *loadedOnly = [NSMutableOrderedSet orderedSet];
-    for (NSString *other in MSBDBlameOthersInReport(body)) {
-        if (![onStackRawNames containsObject:other]) [loadedOnly addObject:other];
+    for (NSUInteger i = 0; i < imageCount && i < 4096; i++) {
+        NSString *p = nil, *n = MSBDBlameImageAt(images, extra, i, &p);
+        NSString *other = MSBDBlameOtherTweakName(p, n);
+        if (other && MSBDCrashImageIsTweak(p, ownRoot, procInJailbreak) && ![onStackRawNames containsObject:other]) [loadedOnly addObject:other];
+    }
+    NSArray *stackshotOthers = [body[@"msbdStackshotOthers"] isKindOfClass:[NSArray class]] ? body[@"msbdStackshotOthers"] : nil;
+    for (id other in stackshotOthers) {
+        if ([other isKindOfClass:[NSString class]] && ![onStackRawNames containsObject:other]) [loadedOnly addObject:other];
     }
     for (NSUInteger i = 0; i < imageCount; i++) {
         NSString *p = nil, *n = MSBDBlameImageAt(images, extra, i, &p);

@@ -42,6 +42,8 @@
 // (and while the Mac pointer stands down for another pointer tweak: then the pointer is iPadOS's -- common/MacPointerActive.h, logic test W5)
 #import "../common/MacPointerActive.h"
 #import "DMIconTheme.h"   // (1.7.5 item 7: the folder as an app icon of its own, com.besiktasliseba.macstatusbar.downloads, that an icon theme can change)
+#include "../common/StandardRenderer.h"
+#include "../common/MemoryPressure.h"
 static BOOL DMDockIconLift(void) { return MSBDIPadPointerEffects(); }
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -56,6 +58,14 @@ static BOOL DMDockIconLift(void) { return MSBDIPadPointerEffects(); }
 @property (nonatomic) BOOL directory;
 @property (nonatomic) BOOL viaFiles;   // open with Files (Safari) rather than Filza
 @property (nonatomic, copy) NSString *folded;   // (search) the name without case, accents or width, made once off the main thread
+// Download progress (1.8.9.3): active / temporary in-progress download fields (pure Foundation/C types so test-downloadsstack.sh builds without UIKit)
+@property (nonatomic) BOOL active;
+@property (nonatomic) BOOL cancellable;
+@property (nonatomic) BOOL indeterminate;
+@property (nonatomic) double progress;
+@property (nonatomic) long long totalBytes;
+@property (nonatomic, copy) NSString *activeKey;
+@property (nonatomic, strong) id activeEntry;
 @end
 @implementation DMDownload
 @end
@@ -177,6 +187,35 @@ static NSArray<DMDownloadSource *> *DMSources(void) {
         safari.folder = [NSURL fileURLWithPath:@"/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Downloads" isDirectory:YES];
         safari.viaFiles = YES;
         [sources addObject:safari];
+        // Also include On My iPad > Downloads when Safari/Files saved items there
+        static NSString *localDL = nil; static dispatch_once_t localOnce;
+        dispatch_once(&localOnce, ^{
+            NSString *root = @"/var/mobile/Containers/Shared/AppGroup";
+            for (NSString *uuid in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:root error:nil]) {
+                NSString *dir = [root stringByAppendingPathComponent:uuid];
+                NSDictionary *meta = [NSDictionary dictionaryWithContentsOfFile:[dir stringByAppendingPathComponent:@".com.apple.mobile_container_manager.metadata.plist"]];
+                if ([meta[@"MCMMetadataIdentifier"] isEqual:@"group.com.apple.FileProvider.LocalStorage"]) {
+                    localDL = [[dir stringByAppendingPathComponent:@"File Provider Storage"] stringByAppendingPathComponent:@"Downloads"];
+                    break;
+                }
+            }
+        });
+        if (localDL.length) {
+            DIR *ld = opendir(localDL.fileSystemRepresentation);
+            BOOL hasVisible = NO;
+            if (ld) {
+                struct dirent *de;
+                while ((de = readdir(ld)) != NULL) { if (de->d_name[0] != '.') { hasVisible = YES; break; } }
+                closedir(ld);
+            }
+            if (hasVisible) {
+                DMDownloadSource *onPad = [DMDownloadSource new];
+                onPad.name = @"On My iPad";
+                onPad.folder = [NSURL fileURLWithPath:localDL isDirectory:YES];
+                onPad.viaFiles = YES;
+                [sources addObject:onPad];
+            }
+        }
     }
     NSMutableArray<DMDownloadSource *> *apps = [NSMutableArray array];
     for (NSString *bundleID in DMChosenApps()) {
@@ -268,6 +307,51 @@ static NSArray<DMDownload *> *DMSearchIndex(NSArray<DMDownloadSource *> *sources
     return all;
 }
 
+#import "DownloadProgress.h"
+
+static NSArray<DMDownload *> *DMActiveDownloadsSnapshot(void) {
+    if (!gDLMainActiveEntries.count) return @[];
+    NSMutableArray<DMDownload *> *out = [NSMutableArray arrayWithCapacity:gDLMainActiveEntries.count];
+    for (DMDownloadActiveEntry *e in gDLMainActiveEntries) {
+        DMDownload *d = [DMDownload new];
+        NSString *p = e.destPath.length ? e.destPath : [@"/tmp" stringByAppendingPathComponent:e.displayName ?: @"Download"];
+        // Keep clean display filename on url.lastPathComponent even when raw path has .crdownload/.part
+        if (e.displayName.length && ![p.lastPathComponent isEqualToString:e.displayName]) {
+            p = [p.stringByDeletingLastPathComponent stringByAppendingPathComponent:e.displayName];
+        }
+        d.url = [NSURL fileURLWithPath:p];
+        d.source = e.sourceLabel ?: @"Downloads";
+        d.date = e.startedAt ?: [NSDate date];
+        d.modified = d.date;
+        d.size = e.completedBytes > 0 ? e.completedBytes : 0;
+        d.totalBytes = e.totalBytes;
+        d.directory = NO;
+        d.viaFiles = YES;
+        d.folded = DMFold(e.displayName ?: d.url.lastPathComponent);
+        d.active = YES;
+        d.cancellable = e.cancellable;
+        d.indeterminate = e.indeterminate;
+        d.progress = e.fraction;
+        d.activeKey = e.key;
+        d.activeEntry = e;
+        [out addObject:d];
+    }
+    return out;
+}
+
+static NSArray<DMDownload *> *DMMergeActiveAndCompleted(NSArray<DMDownload *> *completed) {
+    NSArray<DMDownload *> *active = DMActiveDownloadsSnapshot();
+    NSSet<NSString *> *hidePaths = gDLMainActivePaths;
+    if (!active.count && !hidePaths.count) return completed ?: @[];
+    NSMutableArray<DMDownload *> *merged = [NSMutableArray arrayWithArray:active];
+    for (DMDownload *c in completed) {
+        NSString *np = DMDLNormPath(c.url.path);
+        if (np.length && [hidePaths containsObject:np]) continue;
+        [merged addObject:c];
+    }
+    return merged;
+}
+
 #pragma mark - opening
 
 // Asking LaunchServices to open a URL can block for seconds while the target app (Files, Filza) launches, so it is done off
@@ -305,10 +389,11 @@ static UIColor *DMBlue(CGFloat r, CGFloat g, CGFloat b) { return [UIColor colorW
 // `rounded`: the Dock's tile; NO: the whole square, for a theme engine to shape like an app's own icon (1.7.5 item 7).
 static UIImage *DMFolderDraw(CGSize size, BOOL rounded) {
     static NSMutableDictionary *cache = nil;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!cache) { cache = [NSMutableDictionary dictionary]; MSBDOnMemoryPressure(^{ [cache removeAllObjects]; }); }
     NSString *key = [NSStringFromCGSize(size) stringByAppendingString:rounded ? @"" : @"|square"];
     if (cache[key]) return cache[key];
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
+    if (cache.count >= 12) [cache removeAllObjects];
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat(0.0, NO);
     UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGFloat w = size.width, h = size.height;
         CGContextRef c = ctx.CGContext;
@@ -376,7 +461,11 @@ static NSString *DMSymbolFor(DMDownload *d, UIColor **tint) {
 // Real thumbnails for pictures, PDFs and videos (decoded small, off the main thread); everything else keeps its symbol.
 static NSCache *DMThumbCache(void) {
     static NSCache *c = nil;
-    if (!c) { c = [NSCache new]; c.countLimit = 60; }
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        c = MSBDMakeBoundedCache(32, 2 * 1024 * 1024);
+        c.totalCostLimit = 2 * 1024 * 1024;
+    });
     return c;
 }
 static void DMLoadThumbnail(DMDownload *d, void (^done)(UIImage *image)) {
@@ -425,7 +514,7 @@ static void DMLoadThumbnail(DMDownload *d, void (^done)(UIImage *image)) {
                 if (cg) { result = [UIImage imageWithCGImage:cg]; CGImageRelease(cg); }
             }
         } @catch (NSException *e) { result = nil; }
-        if (result) [DMThumbCache() setObject:result forKey:key];
+        if (result) [DMThumbCache() setObject:result forKey:key cost:MSBDImageByteCost(result)];
         dispatch_async(dispatch_get_main_queue(), ^{ if (result) done(result); });
     });
 }
@@ -492,9 +581,33 @@ static void DMDLItemMenuClose(void) { DMDLItemMenuLook(); if (gDLItemMenuClose) 
 
 #pragma mark - panel
 
+@interface DMDownloadCancelButton : UIButton
+@end
+@implementation DMDownloadCancelButton
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    return CGRectContainsPoint(CGRectInset(self.bounds, -8.0, -10.0), point);
+}
+@end
+
+static NSString *DMActiveSubText(DMDownload *d) {
+    NSString *doneStr = d.size > 0 ? [NSByteCountFormatter stringFromByteCount:d.size countStyle:NSByteCountFormatterCountStyleFile] : nil;
+    if (!d.indeterminate && d.totalBytes > 0) {
+        NSString *totStr = [NSByteCountFormatter stringFromByteCount:d.totalBytes countStyle:NSByteCountFormatterCountStyleFile];
+        return [NSString stringWithFormat:@"%@  \u00b7  %@ of %@", d.source ?: @"Downloads", doneStr ?: @"0 KB", totStr];
+    }
+    if (doneStr) return [NSString stringWithFormat:@"%@  \u00b7  %@  \u00b7  Downloading\u2026", d.source ?: @"Downloads", doneStr];
+    return [NSString stringWithFormat:@"%@  \u00b7  Downloading\u2026", d.source ?: @"Downloads"];
+}
+
 @interface DMDownloadRow : UIControl
 @property (nonatomic, strong) DMDownload *download;
 @property (nonatomic, strong) UIImageView *thumb;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, strong) UIView *progressTrack;
+@property (nonatomic, strong) UIView *progressFill;
+@property (nonatomic, strong) DMDownloadCancelButton *cancelButton;
+- (void)dm_updateActiveFromDownload:(DMDownload *)d;
 @end
 @implementation DMDownloadRow
 - (instancetype)initWithDownload:(DMDownload *)d width:(CGFloat)width {
@@ -510,36 +623,132 @@ static void DMDLItemMenuClose(void) { DMDLItemMenuLook(); if (gDLItemMenuClose) 
     NSString *symbol = DMSymbolFor(d, &tint);
     self.thumb.contentMode = UIViewContentModeCenter;
     self.thumb.tintColor = tint;
+    self.thumb.alpha = d.active ? 0.86 : 1.0;
     self.thumb.image = [UIImage systemImageNamed:symbol withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:26 weight:UIImageSymbolWeightRegular]];
     [self addSubview:self.thumb];
-    __weak DMDownloadRow *weakSelf = self;
-    DMLoadThumbnail(d, ^(UIImage *image) { weakSelf.thumb.contentMode = UIViewContentModeScaleAspectFill; weakSelf.thumb.image = image; weakSelf.thumb.backgroundColor = [UIColor clearColor]; });
-    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(64, 9, width - 64 - 12, 20)];
+    if (!d.active) {
+        __weak DMDownloadRow *weakSelf = self;
+        DMLoadThumbnail(d, ^(UIImage *image) { weakSelf.thumb.contentMode = UIViewContentModeScaleAspectFill; weakSelf.thumb.image = image; weakSelf.thumb.backgroundColor = [UIColor clearColor]; });
+    }
+    CGFloat rightInset = (d.active && d.cancellable) ? 42.0 : 12.0;
+    CGFloat bodyW = MAX(40.0, width - 64.0 - rightInset);
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(64, d.active ? 6 : 9, bodyW, 19)];
     title.text = d.url.lastPathComponent;
     title.font = [UIFont systemFontOfSize:14.5 weight:UIFontWeightMedium];
     title.textColor = [UIColor labelColor];
     title.lineBreakMode = NSLineBreakByTruncatingMiddle;
     title.userInteractionEnabled = NO;
     [self addSubview:title];
-    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(64, 30, width - 64 - 12, 17)];
-    sub.text = [NSString stringWithFormat:@"%@  ·  %@  ·  %@", d.source, DMSizeText(d), DMAgeText(d.date)];
-    sub.font = [UIFont systemFontOfSize:12];
+    self.titleLabel = title;
+
+    if (d.active) {
+        UIView *track = [[UIView alloc] initWithFrame:CGRectMake(64, 27.5, bodyW, 5.0)];
+        track.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.24];
+        track.layer.cornerRadius = 2.5;
+        track.layer.borderWidth = 0.5;
+        track.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.18].CGColor;
+        track.clipsToBounds = YES;
+        track.userInteractionEnabled = NO;
+        [self addSubview:track];
+        self.progressTrack = track;
+
+        UIView *fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 5.0)];
+        fill.backgroundColor = [UIColor systemBlueColor];
+        fill.layer.cornerRadius = 2.5;
+        fill.userInteractionEnabled = NO;
+        [track addSubview:fill];
+        self.progressFill = fill;
+
+        if (d.cancellable) {
+            DMDownloadCancelButton *cancel = [DMDownloadCancelButton buttonWithType:UIButtonTypeSystem];
+            cancel.frame = CGRectMake(width - 36.0, 14.0, 28.0, 28.0);
+            UIImage *xImg = [UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16 weight:UIImageSymbolWeightMedium]];
+            [cancel setImage:xImg forState:UIControlStateNormal];
+            cancel.tintColor = [UIColor secondaryLabelColor];
+            cancel.pointerInteractionEnabled = YES;
+            cancel.accessibilityIdentifier = @"DMDownloadCancel";
+            [cancel addTarget:self action:@selector(dm_cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+            [self addSubview:cancel];
+            self.cancelButton = cancel;
+        }
+    }
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(64, d.active ? 35 : 30, bodyW, 16)];
+    sub.text = d.active ? DMActiveSubText(d) : [NSString stringWithFormat:@"%@  ·  %@  ·  %@", d.source, DMSizeText(d), DMAgeText(d.date)];
+    sub.font = d.active ? [UIFont monospacedDigitSystemFontOfSize:11.5 weight:UIFontWeightRegular] : [UIFont systemFontOfSize:12];
     sub.textColor = [UIColor secondaryLabelColor];
     sub.userInteractionEnabled = NO;
     [self addSubview:sub];
+    self.subLabel = sub;
+
+    if (d.active) [self dm_updateActiveFromDownload:d];
     return self;
 }
+- (void)dm_cancelTapped {
+    if ([self.download.activeEntry isKindOfClass:[DMDownloadActiveEntry class]]) {
+        DMDLSendCancelForEntry((DMDownloadActiveEntry *)self.download.activeEntry);
+    }
+}
+- (void)dm_updateActiveFromDownload:(DMDownload *)d {
+    self.download = d;
+    self.titleLabel.text = d.url.lastPathComponent;
+    self.subLabel.text = DMActiveSubText(d);
+    if (!self.progressTrack || !self.progressFill) return;
+    CGFloat tw = self.progressTrack.bounds.size.width, th = self.progressTrack.bounds.size.height;
+    if (d.indeterminate) {
+        CGFloat segW = round(tw * 0.38);
+        if (MSBReduceMotion()) {
+            [self.progressFill.layer removeAnimationForKey:@"msbd.indet"];
+            self.progressFill.frame = CGRectMake((tw - segW) * 0.5, 0, segW, th);
+        } else if (![self.progressFill.layer animationForKey:@"msbd.indet"]) {
+            self.progressFill.frame = CGRectMake(0, 0, segW, th);
+            CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"position.x"];
+            a.fromValue = @(segW * 0.5);
+            a.toValue = @(tw - segW * 0.5);
+            a.duration = 0.85;
+            a.autoreverses = YES;
+            a.repeatCount = HUGE_VALF;
+            a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [self.progressFill.layer addAnimation:a forKey:@"msbd.indet"];
+        }
+    } else {
+        [self.progressFill.layer removeAnimationForKey:@"msbd.indet"];
+        CGFloat fw = MSBDDLIconPillFillWidth(tw, th, d.progress);
+        [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction animations:^{
+            self.progressFill.frame = CGRectMake(0, 0, fw, th);
+        } completion:nil];
+    }
+}
 - (void)setHighlighted:(BOOL)highlighted {
+    if (self.download.active) { [super setHighlighted:NO]; self.backgroundColor = [UIColor clearColor]; return; }
     [super setHighlighted:highlighted];
     self.backgroundColor = highlighted ? [UIColor colorWithWhite:0.5 alpha:0.28] : [UIColor clearColor];
 }
 // Assistive features (1.3.7, audit M-3): a download is one element -- its name, then where it came from, its size and age --; using it opens it,
-// as a tap does; the escape gesture closes the panel.
+// as a tap does; the escape gesture closes the panel. Active downloads expose progress and a "Cancel Download" custom action when cancellable.
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString *)accessibilityLabel { return self.download.url.lastPathComponent; }
-- (NSString *)accessibilityValue { return MSBDAXJoin(@[self.download.source ?: @"", DMSizeText(self.download) ?: @"", DMAgeText(self.download.date) ?: @""]); }
-- (UIAccessibilityTraits)accessibilityTraits { return UIAccessibilityTraitButton; }
-- (BOOL)accessibilityActivate { [self sendActionsForControlEvents:UIControlEventTouchUpInside]; return YES; }
+- (NSString *)accessibilityValue {
+    if (self.download.active) {
+        NSString *pct = (!self.download.indeterminate && self.download.totalBytes > 0) ? [NSString stringWithFormat:@"%d percent", (int)llround(self.download.progress * 100.0)] : @"In progress";
+        return MSBDAXJoin(@[self.download.source ?: @"", pct, DMActiveSubText(self.download) ?: @""]);
+    }
+    return MSBDAXJoin(@[self.download.source ?: @"", DMSizeText(self.download) ?: @"", DMAgeText(self.download.date) ?: @""]);
+}
+- (UIAccessibilityTraits)accessibilityTraits { return self.download.active ? UIAccessibilityTraitUpdatesFrequently : UIAccessibilityTraitButton; }
+- (NSArray<UIAccessibilityCustomAction *> *)accessibilityCustomActions {
+    if (!self.download.active || !self.download.cancellable) return nil;
+    __weak DMDownloadRow *ws = self;
+    return @[[[UIAccessibilityCustomAction alloc] initWithName:@"Cancel Download" actionHandler:^BOOL(UIAccessibilityCustomAction *a) {
+        [ws dm_cancelTapped];
+        return YES;
+    }]];
+}
+- (BOOL)accessibilityActivate {
+    if (self.download.active) return NO;
+    [self sendActionsForControlEvents:UIControlEventTouchUpInside];
+    return YES;
+}
 @end
 // The panel itself: the escape gesture of assistive features closes it, as Esc and a tap outside do; while it is open they stay inside it.
 @interface DMDownloadsPanelView : UIVisualEffectView
@@ -565,9 +774,11 @@ static void DMDLItemMenuClose(void) { DMDLItemMenuLook(); if (gDLItemMenuClose) 
 - (void)startDockWatch;
 - (void)touchBeganOnView:(UIView *)v;
 // search
-@property (nonatomic, strong) NSArray<DMDownload *> *items;        // what the panel opened with (shown while the field is empty)
+@property (nonatomic, strong) NSArray<DMDownload *> *completedItems; // completed items scanned from disk
+@property (nonatomic, strong) NSArray<DMDownload *> *items;        // merged active + completed items (shown while the field is empty)
 @property (nonatomic, strong) NSArray<DMDownload *> *searchIndex;  // everything searchable (DMSearchIndex), nil until built
 @property (nonatomic, strong) NSArray<DMDownload *> *results;      // what the list shows now, newest first
+- (void)activeDownloadsDidChange:(BOOL)completedChanged;
 @property (nonatomic, strong) DMDownloadsSearchField *searchField;
 @property (nonatomic, strong) UIScrollView *list;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -870,14 +1081,16 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     if (field.isFirstResponder) [field resignFirstResponder];
     [self searchFieldDidUnfocus];
     [self holdKeys:NO];   // (the keys go back to whoever had them: the app's window, or SpringBoard's own windows)
-    self.searchField = nil; self.list = nil; self.emptyLabel = nil; self.items = nil; self.searchIndex = nil; self.results = nil;
+    self.searchField = nil; self.list = nil; self.emptyLabel = nil; self.completedItems = nil; self.items = nil; self.searchIndex = nil; self.results = nil;
     UIView *panel = self.panel, *shield = self.shield, *arrow = self.arrow;
     UITapGestureRecognizer *outsideTap = self.outsideTap;
     [self.dockWatch invalidate]; self.dockWatch = nil;
     self.panel = nil; self.shield = nil; self.outsideTap = nil; self.arrow = nil;
+    DMDLPanelOpenedOrClosed(NO);
     [shield removeFromSuperview];
     [outsideTap.view removeGestureRecognizer:outsideTap];
     if (!panel) { [arrow removeFromSuperview]; [self restoreHostWindowIfIdle]; return; }
+    MSBDReclaimHeapSoon();
     if (!animated) { [panel removeFromSuperview]; [arrow removeFromSuperview]; [self restoreHostWindowIfIdle]; return; }
     BOOL rm = MSBReduceMotion();   // (Reduce Motion: a fade with only a tiny scale)
     CGAffineTransform away = rm ? CGAffineTransformMakeScale(kMSBRMScale, kMSBRMScale) : CGAffineTransformMakeScale(0.94, 0.94);
@@ -930,6 +1143,9 @@ static BOOL DMDownloadsSwitcherVisible(void) {
 - (void)presentItems:(NSArray<DMDownload *> *)items sources:(NSArray<DMDownloadSource *> *)sources fromIcon:(UIView *)icon {
     UIWindow *window = icon.window;
     self.sources = sources;
+    self.completedItems = items ?: @[];
+    items = DMMergeActiveAndCompleted(self.completedItems);
+    DMDLPanelOpenedOrClosed(YES);
     [self raiseHostWindow:window];
     DMLog([NSString stringWithFormat:@"[downloads] panel with %lu items from %lu sources", (unsigned long)items.count, (unsigned long)sources.count]);
 
@@ -1145,6 +1361,10 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
     [self dismissAnimated:YES];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer shouldReceiveTouch:(UITouch *)touch {
+    // Row long-press recognizer ignores taps inside child controls (such as the macOS 'x' cancel button on active downloads).
+    if (gestureRecognizer != self.outsideTap) {
+        return !([touch.view isKindOfClass:[UIControl class]] && touch.view != gestureRecognizer.view);
+    }
     // A tap that lands on the panel itself is a row/folder-button tap, not a dismiss — the panel's own buttons already handle it.
     CGPoint p = [touch locationInView:self.panel];
     return !CGRectContainsPoint(self.panel.bounds, p);
@@ -1158,6 +1378,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 // An item opened: by its tap, a hold let go before its menu, its menu's Open, an assistive feature.
 - (void)openDownload:(DMDownload *)d {
     if (!d) return;
+    if (d.active) return;   // (an incomplete download cannot be opened until it finishes)
     DMLog(@"[downloads] closes: a file was picked");
     [self dismissAnimated:YES];
     // (a plain text file opens in Mac Status Bar's TextEdit-style window, statusbar/TextWindow.h, found with dlsym; anything else as before)
@@ -1174,6 +1395,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 - (BOOL)openItemMenu:(DMDownloadRow *)row at:(CGPoint)sp how:(NSString *)how {
     DMDLItemMenuCall menu = DMDLItemMenuFn();
     DMDownload *d = row.download;
+    if (d.active) return NO;
     if (!menu || !d.url.path.length || ![self isOpen] || !row.window) { DMLog([NSString stringWithFormat:@"[downloads] %@ on an item: no menu (no Finder here)", how]); return NO; }
     DM_FEATURE_MARK("downloads-item-menu");
     dispatch_block_t open = ^{ [[DMDownloadsPanel shared] openDownload:d]; };
@@ -1225,6 +1447,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 // item comes out; let go, the menu stays and nothing opens.
 - (void)rowPress:(UILongPressGestureRecognizer *)g {
     DMDownloadRow *row = (DMDownloadRow *)g.view;
+    if (row.download.active) return;   // (an active download cannot be dragged out while incomplete)
     UIWindow *w = row.window;
     id<UICoordinateSpace> scr = (w.screen ?: [UIScreen mainScreen]).coordinateSpace;
     CGPoint sp = [row convertPoint:[g locationInView:row] toCoordinateSpace:scr];
@@ -1301,6 +1524,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
         [row addTarget:self action:@selector(rowTapped:event:) forControlEvents:UIControlEventTouchUpInside];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowPress:)];
         lp.minimumPressDuration = 0.25; lp.allowableMovement = CGFLOAT_MAX;   // (press and move: the item comes out of the stack, as on a Mac)
+        lp.delegate = self;
         [row addGestureRecognizer:lp];
         [scroll addSubview:row];
         [rows addObject:row];
@@ -1316,14 +1540,93 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
     scroll.contentInset = UIEdgeInsetsMake(MAX(0.0, h - content), 0, 0, 0);
     scroll.contentOffset = CGPointMake(0, MAX(-scroll.contentInset.top, content - h));   // start at the newest
 }
-// The panel's height for what it shows now: the list as tall as the results need (never shorter than it opened, at most 10 rows), the bottom
+// Live progress updates while the panel is open: updates active rows in-place when structure matches, or rebuilds cleanly when items start/finish/cancel.
+- (void)activeDownloadsDidChange:(BOOL)completedChanged {
+    if (![self isOpen] || !self.panel) return;
+    UIView *panelSnap = self.panel;
+    if (completedChanged) {
+        NSArray<DMDownloadSource *> *srcs = self.sources ?: @[];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSArray<DMDownload *> *fresh = DMScan(srcs, 40);
+#if DEBUG
+            if (access("/tmp/dockmag-empty", F_OK) == 0) fresh = @[];
+#endif
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if (self.panel != panelSnap || ![self isOpen]) return;
+                self.completedItems = fresh;
+                [self dm_applyMergedItemsInOpenPanel];
+            });
+        });
+        return;
+    }
+    [self dm_applyMergedItemsInOpenPanel];
+}
+- (void)dm_applyMergedItemsInOpenPanel {
+    if (![self isOpen] || !self.panel) return;
+    self.items = DMMergeActiveAndCompleted(self.completedItems);
+    NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
+    NSArray<DMDownload *> *wantResults = self.items;
+    if (q.length) {
+        NSString *fq = DMFold(q);
+        NSMutableArray<DMDownload *> *found = [NSMutableArray array];
+        for (DMDownload *d in DMActiveDownloadsSnapshot()) {
+            NSString *name = d.folded ?: (d.folded = DMFold(d.url.lastPathComponent));
+            if ([name containsString:fq]) [found addObject:d];
+        }
+        NSSet<NSString *> *hidePaths = gDLMainActivePaths;
+        for (DMDownload *d in self.searchIndex ?: self.completedItems) {
+            if (hidePaths.count && [hidePaths containsObject:DMDLNormPath(d.url.path)]) continue;
+            NSString *name = d.folded ?: (d.folded = DMFold(d.url.lastPathComponent));
+            if ([name containsString:fq]) { [found addObject:d]; if (found.count >= kSearchShown) break; }
+        }
+        wantResults = found;
+    }
+
+    // Check if existing DMDownloadRows match 1:1 by activeKey / url.path so progress ticks update in-place with zero scroll/gesture disruption
+    NSMutableArray<DMDownloadRow *> *liveRows = [NSMutableArray array];
+    for (UIView *v in self.list.subviews) if ([v isKindOfClass:[DMDownloadRow class]]) [liveRows addObject:(DMDownloadRow *)v];
+    // Sort bottom-up (k=0 at largest y) to match wantResults order
+    [liveRows sortUsingComparator:^NSComparisonResult(DMDownloadRow *a, DMDownloadRow *b) {
+        return a.frame.origin.y > b.frame.origin.y ? NSOrderedAscending : a.frame.origin.y < b.frame.origin.y ? NSOrderedDescending : NSOrderedSame;
+    }];
+    BOOL sameStructure = (liveRows.count == wantResults.count);
+    if (sameStructure) {
+        for (NSUInteger i = 0; i < wantResults.count; i++) {
+            DMDownload *oldD = liveRows[i].download, *newD = wantResults[i];
+            if (oldD.active != newD.active || oldD.cancellable != newD.cancellable) { sameStructure = NO; break; }
+            if (newD.active) {
+                if (![oldD.activeKey ?: @"" isEqualToString:newD.activeKey ?: @""]) { sameStructure = NO; break; }
+            } else {
+                if (![oldD.url.path ?: @"" isEqualToString:newD.url.path ?: @""]) { sameStructure = NO; break; }
+            }
+        }
+    }
+    if (sameStructure || self.dragRow || self.dragLifted || DMDLItemMenuOpen()) {
+        if (sameStructure) {
+            self.results = wantResults;
+            for (NSUInteger i = 0; i < wantResults.count; i++) {
+                if (wantResults[i].active) [liveRows[i] dm_updateActiveFromDownload:wantResults[i]];
+            }
+        }
+        return;
+    }
+
+    self.results = wantResults;
+    [self fillList:wantResults];
+    self.list.hidden = !wantResults.count;
+    self.emptyLabel.hidden = wantResults.count > 0;
+    self.emptyLabel.text = q.length ? @"No Results" : @"No recent downloads";
+    [self relayoutAnimated:YES];
+}
+// The panel's height for what it shows now: the list as tall as the results need (at most 10 rows), the bottom
 // where it opened -- or above the on-screen keyboard while that covers it -- and the top never under the status bar.
 - (void)relayoutAnimated:(BOOL)animated {
     UIView *panel = self.panel;
     if (!panel) return;
     const CGFloat rowH = 56.0, chrome = 42.0 + 8.0 + 8.0 + 30.0 + kSearchRowH;
     BOOL searching = self.searchField.text.length > 0;
-    CGFloat want = searching ? MAX(self.openListH, (self.results.count ? MIN(self.results.count, (NSUInteger)10) * rowH : 64.0)) : self.openListH;
+    CGFloat fitRowsH = self.results.count ? MIN(self.results.count, (NSUInteger)10) * rowH : 64.0;
+    CGFloat want = searching ? MAX(self.openListH, fitRowsH) : fitRowsH;
     CGFloat bottom = MIN(self.openBottom, self.keyboardTop - 10.0);
     CGFloat listH = MAX(rowH, MIN(want, bottom - 54.0 - chrome));
     CGFloat height = listH + chrome;
@@ -1376,7 +1679,14 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
         DM_FEATURE_MARK("dock-downloads-search");
         NSString *fq = DMFold(q);
         NSMutableArray<DMDownload *> *found = [NSMutableArray array];
-        for (DMDownload *d in self.searchIndex ?: self.items) {
+        for (DMDownload *d in DMActiveDownloadsSnapshot()) {
+            NSString *name = d.folded ?: (d.folded = DMFold(d.url.lastPathComponent));
+            if ([name containsString:fq]) [found addObject:d];
+        }
+        NSSet<NSString *> *hidePaths = gDLMainActivePaths;
+        for (DMDownload *d in self.searchIndex ?: self.completedItems ?: self.items) {
+            if (d.active) continue;
+            if (hidePaths.count && [hidePaths containsObject:DMDLNormPath(d.url.path)]) continue;
             NSString *name = d.folded ?: (d.folded = DMFold(d.url.lastPathComponent));
             if ([name containsString:fq]) { [found addObject:d]; if (found.count >= kSearchShown) break; }
         }
@@ -1394,7 +1704,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
     DMDownload *d = textField.text.length ? self.results.firstObject : nil;
     DMLog([NSString stringWithFormat:@"[downloads] search: Return -> %@", d ? @"opens the first result" : @"nothing to open"]);
-    if (!d) return NO;
+    if (!d || d.active) return NO;
     [self dismissAnimated:YES];
     DMOpenPath(d.url, d.viaFiles);
     return NO;
@@ -1534,7 +1844,12 @@ static BOOL DMDLHardwareKeyboard(void) {
 @property (nonatomic) CGSize drawnSize;          // (the size the drawn folder was made for: an image's own size is rounded to whole pixels, 1.8.7.2)
 @property (nonatomic) CGSize themeSize;          // (the size and theme-engine generation the shown app-icon picture was asked for)
 @property (nonatomic) NSUInteger themeGeneration;
+@property (nonatomic, strong) CALayer *pillTrackLayer;
+@property (nonatomic, strong) CALayer *pillFillLayer;
+@property (nonatomic) MSBDDLIconBarState progressState;
+@property (nonatomic) BOOL pillReportedShown;
 - (void)tapped;
+- (void)dm_applyProgressState:(MSBDDLIconBarState)state;
 @end
 @implementation DMDownloadsIconView
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1553,12 +1868,97 @@ static BOOL DMDLHardwareKeyboard(void) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(setNeedsLayout) name:DMIconThemeChangedNotification object:nil];
     return self;
 }
+- (NSString *)accessibilityValue {
+    MSBDDLIconBarState st = self.progressState;
+    if (!st.visible || st.activeCount <= 0) return nil;
+    if (st.indeterminate) {
+        return st.activeCount == 1 ? @"1 download in progress" : [NSString stringWithFormat:@"%d downloads in progress", st.activeCount];
+    }
+    return [NSString stringWithFormat:@"%d percent downloaded", (int)llround(st.fraction * 100.0)];
+}
 - (BOOL)accessibilityActivate { DM_FEATURE_MARK("ax-dock-items"); [self tapped]; return YES; }
 - (void)layoutSubviews {
     [super layoutSubviews];
     UIImage *was = self.image.image;
     [self dm_layoutPicture];
     if (self.image.image != was) DMDockItemPictureChanged(self);   // (its reflection and its Edit Home Screen stand-in follow: regression 1.8.4)
+    [self dm_layoutProgressPill];
+}
+- (void)dm_applyProgressState:(MSBDDLIconBarState)state {
+    DM_FEATURE_MARK("downloads-icon-progress");
+    self.progressState = state;
+    [self dm_layoutProgressPill];
+}
+- (void)dm_layoutProgressPill {
+    MSBDDLIconBarState st = self.progressState;
+    BOOL showPill = (st.visible != 0) && !DMEditProxiesOn(self.superview) && self.bounds.size.width >= 16.0;
+    if (!showPill) {
+        if (self.pillTrackLayer) {
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            [self.pillFillLayer removeAnimationForKey:@"msbd.dlpill.indet"];
+            self.pillTrackLayer.hidden = YES;
+            [CATransaction commit];
+        }
+        if (self.pillReportedShown) {
+            self.pillReportedShown = NO;
+            DMDockItemPictureChanged(self);
+        }
+        return;
+    }
+    if (!self.pillTrackLayer) {
+        CALayer *track = [CALayer layer];
+        track.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.46].CGColor;
+        track.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+        track.borderWidth = 0.5;
+        track.masksToBounds = YES;
+        CALayer *fill = [CALayer layer];
+        fill.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.95].CGColor;
+        [track addSublayer:fill];
+        [self.layer addSublayer:track];
+        self.pillTrackLayer = track;
+        self.pillFillLayer = fill;
+    }
+    MSBDDLPillRect r = MSBDDLIconPillLayout(self.bounds.size.width, self.bounds.size.height);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    self.pillTrackLayer.hidden = NO;
+    self.pillTrackLayer.frame = CGRectMake(r.x, r.y, r.width, r.height);
+    self.pillTrackLayer.cornerRadius = r.radius;
+    self.pillFillLayer.cornerRadius = r.radius;
+    [CATransaction commit];
+
+    if (st.indeterminate) {
+        CGFloat segW = round(r.width * 0.38);
+        if (MSBReduceMotion()) {
+            [self.pillFillLayer removeAnimationForKey:@"msbd.dlpill.indet"];
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            self.pillFillLayer.frame = CGRectMake((r.width - segW) * 0.5, 0, segW, r.height);
+            [CATransaction commit];
+        } else if (![self.pillFillLayer animationForKey:@"msbd.dlpill.indet"]) {
+            [CATransaction begin]; [CATransaction setDisableActions:YES];
+            self.pillFillLayer.frame = CGRectMake(0, 0, segW, r.height);
+            [CATransaction commit];
+            CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"position.x"];
+            a.fromValue = @(segW * 0.5);
+            a.toValue = @(r.width - segW * 0.5);
+            a.duration = 0.85;
+            a.autoreverses = YES;
+            a.repeatCount = HUGE_VALF;
+            a.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+            [self.pillFillLayer addAnimation:a forKey:@"msbd.dlpill.indet"];
+        }
+    } else {
+        [self.pillFillLayer removeAnimationForKey:@"msbd.dlpill.indet"];
+        CGFloat fw = MSBDDLIconPillFillWidth(r.width, r.height, st.fraction);
+        [CATransaction begin];
+        [CATransaction setAnimationDuration:0.15];
+        self.pillFillLayer.frame = CGRectMake(0, 0, fw, r.height);
+        [CATransaction commit];
+    }
+
+    if (!self.pillReportedShown) {
+        self.pillReportedShown = YES;
+        DMDockItemPictureChanged(self);
+    }
 }
 - (void)dm_layoutPicture {
     self.image.frame = self.bounds;
@@ -1632,6 +2032,8 @@ void DMDownloadsAttach(UIView *platter, CGRect slot, BOOL show) {
         icon = [[DMDownloadsIconView alloc] initWithFrame:CGRectMake(0, 0, slot.size.width, slot.size.height)];
         objc_setAssociatedObject(platter, kKey, icon, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [platter addSubview:icon];
+        if (!gDLIconViews) gDLIconViews = [NSHashTable weakObjectsHashTable];
+        [gDLIconViews addObject:icon];
         // warm up the caches (LaunchServices lookups, the download folders) so the first tap does not wait
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ DMScan(DMSources(), 40); });
     }
@@ -1639,6 +2041,7 @@ void DMDownloadsAttach(UIView *platter, CGRect slot, BOOL show) {
     icon.transform = CGAffineTransformIdentity;   // hover magnification re-applies its own
     icon.bounds = CGRectMake(0, 0, slot.size.width, slot.size.height);
     icon.center = CGPointMake(CGRectGetMidX(slot), CGRectGetMidY(slot));
+    [icon dm_applyProgressState:gDLMainIconState];
     [platter bringSubviewToFront:icon];
 }
 UIView *DMDownloadsIcon(UIView *platter) {
@@ -1712,6 +2115,20 @@ void DMDownloadsStartDebugPolling(void) {
         lastSearch = st.st_mtimespec;
         NSString *cmd = [[NSString stringWithContentsOfFile:@"/tmp/dockmag-search" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet newlineCharacterSet]] ?: @"";
         DMDownloadsPanel *p = [DMDownloadsPanel shared];
+        if ([cmd isEqualToString:@"dlrewatch"]) {
+            DMDownloadsSyncWatch(YES);
+            DMLog(@"[downloads] debug dlrewatch triggered");
+            return;
+        }
+        if ([cmd isEqualToString:@"dlstate"]) {
+            NSUInteger cRows = 0, aRows = 0;
+            for (DMDownload *it in p.results) { if (it.active) aRows++; else cRows++; }
+            DMLog([NSString stringWithFormat:@"[downloads] debug dlstate: visible=%d indet=%d frac=%.3f active=%d open=%d rows=%lu arows=%lu crows=%lu timer=%d subs=%lu",
+                   gDLMainIconState.visible, gDLMainIconState.indeterminate, gDLMainIconState.fraction, gDLMainIconState.activeCount,
+                   [p isOpen] ? 1 : 0, (unsigned long)p.results.count, (unsigned long)aRows, (unsigned long)cRows,
+                   gDLSampleTimer != nil ? 1 : 0, (unsigned long)gDLProgressSubscriberTokens.count]);
+            return;
+        }
         DMDownloadsSearchField *f = p.searchField;
         if (!f) { DMLog(@"[downloads] debug search: no panel"); return; }
         if ([cmd isEqualToString:@"focus"]) DMLog([NSString stringWithFormat:@"[downloads] debug search: becomeFirstResponder %d", [f becomeFirstResponder]]);
@@ -1734,6 +2151,13 @@ void DMDownloadsStartDebugPolling(void) {
             for (UIView *v in p.list.subviews) if ([v isKindOfClass:[DMDownloadRow class]] && k < p.results.count && ((DMDownloadRow *)v).download == p.results[k]) row = (DMDownloadRow *)v;
             CGPoint mid = row ? [row convertPoint:CGPointMake(CGRectGetMidX(row.bounds), CGRectGetMidY(row.bounds)) toCoordinateSpace:(row.window.screen ?: [UIScreen mainScreen]).coordinateSpace] : CGPointZero;
             DMLog([NSString stringWithFormat:@"[downloads] debug menu %lu: %@", (unsigned long)k, row ? ([p openItemMenu:row at:mid how:@"debug"] ? @"open" : @"none") : @"no such row"]);
+        }
+        else if ([cmd hasPrefix:@"dlcancel:"]) {
+            NSUInteger k = (NSUInteger)[[cmd substringFromIndex:9] integerValue];
+            DMDownloadRow *row = nil;
+            for (UIView *v in p.list.subviews) if ([v isKindOfClass:[DMDownloadRow class]] && k < p.results.count && ((DMDownloadRow *)v).download == p.results[k]) row = (DMDownloadRow *)v;
+            DMLog([NSString stringWithFormat:@"[downloads] debug dlcancel %lu: row=%d cancellable=%d", (unsigned long)k, row != nil, row.cancelButton != nil]);
+            if (row.cancelButton) [row.cancelButton sendActionsForControlEvents:UIControlEventTouchUpInside];
         }
         else if ([cmd isEqualToString:@"light"] || [cmd isEqualToString:@"dark"] || [cmd isEqualToString:@"system"])   // (the panel's look in the other mode, no setting changed)
             p.panel.overrideUserInterfaceStyle = [cmd isEqualToString:@"light"] ? UIUserInterfaceStyleLight : [cmd isEqualToString:@"dark"] ? UIUserInterfaceStyleDark : UIUserInterfaceStyleUnspecified;

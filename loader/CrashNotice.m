@@ -97,8 +97,8 @@ static NSString *NoticeBlocker(void) {
     return nil;
 }
 static void NoticeMarkShown(void) {
-    FILE *f = fopen(MSBD_GUARD_RECORD, "a");
-    if (f) { fprintf(f, "shown %ld\n", (long)time(NULL)); fclose(f); }
+    char line[48]; snprintf(line, sizeof line, "shown %ld", (long)time(NULL));
+    MSBDGuardRecordAppend(line);   // (CrashGuard.h: to the record there is now, under its lock)
 }
 static void NoticeClose(NSString *how, BOOL putAway) {
     if (!gNoticeWindow) return;
@@ -214,8 +214,8 @@ __attribute__((constructor)) static void MSBDCrashNoticeInit(void) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ NoticePoll(); });
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 10 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{   // (a real start: it counts)
                 if (gNoticeDone) return;
-                FILE *f = fopen(MSBD_GUARD_RECORD, "a");
-                if (f) { fprintf(f, "ran %ld\n", (long)time(NULL)); fclose(f); }
+                char line[48]; snprintf(line, sizeof line, "ran %ld", (long)time(NULL));
+                MSBDGuardRecordAppend(line);
             });
         });
     }

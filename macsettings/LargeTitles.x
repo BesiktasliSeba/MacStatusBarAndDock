@@ -63,10 +63,14 @@ static const void *kUnifiedAppearanceKey = &kUnifiedAppearanceKey;
 %end
 
 %ctor {
-    %init;
     if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.springboard"]) {   // (publishes the switch for the apps)
         LTPublish();
         int token = 0;
         notify_register_dispatch("com.besiktasliseba.maclargetitles/prefsChanged", &token, dispatch_get_main_queue(), ^(int t) { LTPublish(); });
+        return;
     }
+    // Hooked only where it acts (1.8.9.3): an Apple app, the switch on as it starts (DMIsStockApp, decided once, as before). The hooks
+    // were in every process it loads in (SpringBoard, an app with the switch off) and asked DMIsStockApp at every navigation bar layout there.
+    if (!DMIsStockApp()) return;   // (the loader already keeps this part out of third-party apps and Notes: common/BundledPath.h)
+    %init;
 }

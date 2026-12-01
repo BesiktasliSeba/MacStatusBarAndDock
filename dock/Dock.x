@@ -136,6 +136,9 @@ static CFPropertyListRef DMCopySpotlightPref(CFStringRef key) {
     return CFPreferencesCopyValue(key, DM_SPOTLIGHT_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
 
+static BOOL gDMInCtor;
+extern void DMDownloadsSyncWatch(BOOL showDownloads);
+
 static void DMLoadPrefs(void) {
     CFPreferencesAppSynchronize(DM_DOMAIN);
     CFPreferencesAppSynchronize(DM_SPOTLIGHT_DOMAIN);
@@ -202,6 +205,7 @@ static void DMLoadPrefs(void) {
         CFRelease(dl);
     }
     gShowDownloads = downloads;
+    if (!gDMInCtor) DMDownloadsSyncWatch(gShowDownloads && gTweakOn);
     BOOL finder = YES;
     CFPropertyListRef fi = DMCopyPref(CFSTR("showFinder"));
     if (fi) { if (CFGetTypeID(fi) == CFBooleanGetTypeID()) finder = CFBooleanGetValue(fi); CFRelease(fi); }
@@ -345,6 +349,7 @@ static void DMReadIconCornerRatio(UIView *dockView) {
 }
 extern void DMDownloadsAttach(UIView *platter, CGRect slot, BOOL show);
 extern UIView *DMDownloadsIcon(UIView *platter);
+extern void DMDownloadsSyncWatch(BOOL showDownloads);
 static CGRect gTrashSlot = {{0, 0}, {0, 0}};       // where the Trash goes: after Downloads, the Dock's right end (set by getMetrics)
 extern void DMTrashAttach(UIView *platter, CGRect slot, BOOL show);
 extern UIView *DMTrashIcon(UIView *platter);
@@ -3932,6 +3937,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ %init(SwipeUpFix); });
     DMDispInit();   // (1.8.7: the per-display settings' cache, DisplayPrefs.h; DMLoadPrefs reads it again)
     DMLoadPrefs();
+    dispatch_async(dispatch_get_main_queue(), ^{ DMDownloadsSyncWatch(gShowDownloads && gTweakOn); });
     if (gDockPosition != MSBDDockBottom) DMDockSideChoose();   // (Position: its hooks before the Dock is laid out)
     DMLastPageInit();   // (after the switch is read: the App Library's last page, KT 1.7.8)
     DMStartRunningIndicatorPoll();   // periodic dot resync (RunningIndicator.m) -- catches Force Quit All / 3D-Touch quit / App Switcher, not just layoutSubviews

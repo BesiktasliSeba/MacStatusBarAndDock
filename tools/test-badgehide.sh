@@ -38,7 +38,7 @@ run() {   # $1 Badge.x, $2 work dir, $3 quiet, $4 builds ("rel dbg"); the number
   # (the debug build's log and switch in the test's own folder: on an iPad's test lane /tmp is the iPad's own, where Settings' debug log lives)
   /usr/bin/sed -i '' "s#\"/tmp/macsettings#\"$d/macsettings#g" "$d/badge.m"
   # (a path in the test's own folder ($W: the moved log and switch, a made-to-fail copy's own Badge.x in logos' #line) is the test's, also where that
-  #  folder is itself under /tmp: the iPads' and macpad's test lanes put TMPDIR there)
+  #  folder is itself under /tmp: the iPads' and Mac's test runs put TMPDIR there)
   left=$(grep -o '"/tmp/[^"]*"' "$d/badge.m" | grep -v -F "\"$W/" | sort -u | tr '\n' ' ')
   [ -n "$left" ] && { echo "FAIL  Badge.x names a /tmp path the test does not move: $left"; return 99; }
   for b in ${4:-rel dbg}; do

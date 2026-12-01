@@ -26,6 +26,8 @@
 // and overrides no image method; its picture is our drawing, given by a data source as an app's own icon. Where that chain is not as read
 // (iPadOS 18, ...) it stays the SBLeafIcon of before with its own picture methods.
 #include "../common/IconTheme.h"
+#include "../common/StandardRenderer.h"
+#include "../common/MemoryPressure.h"
 #define kDMALActMonIdentifier @"com.besiktasliseba.macstatusbar.activitymonitor"
 #define kDMALActMonName @"Activity Monitor"
 // iPadOS's prediction category of "Utilities": the App Library's own group 1010 (16.7.7 and 17.5.1), or the App Store's genre 6002 where a
@@ -41,13 +43,13 @@ static __weak id gDMALDataSource;   // (the App Library's categories, last seen:
 // ---- the picture: an activity graph -- a dark tile, a faint grid, a green line with a soft glow over a light fill (drawn here, no image file) ----
 static UIImage *DMALActMonImage(CGSize size, double scale, double radius) {
     if (!(size.width >= 4.0) || !(size.height >= 4.0) || !isfinite(size.width) || !isfinite(size.height)) return nil;
-    static NSCache *cache; static dispatch_once_t once; dispatch_once(&once, ^{ cache = [NSCache new]; });
+    static NSCache *cache; static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = MSBDMakeBoundedCache(16, 1024 * 1024); });
     NSString *key = [NSString stringWithFormat:@"%.1f %.1f %.1f %.2f", size.width, size.height, scale, radius];
     UIImage *hit = [cache objectForKey:key];
     if (hit) return hit;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.scale = scale > 0.5 && scale < 5.0 ? scale : [UIScreen mainScreen].scale;
-    fmt.opaque = NO;
+    CGFloat sc = scale > 0.5 && scale < 5.0 ? (CGFloat)scale : [UIScreen mainScreen].scale;
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat(sc, NO);
     UIImage *img = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         CGContextRef c = ctx.CGContext;
         CGFloat w = size.width, h = size.height, s = MIN(w, h);
@@ -88,7 +90,7 @@ static UIImage *DMALActMonImage(CGSize size, double scale, double radius) {
         CGColorSpaceRelease(cs);
         CGContextRestoreGState(c);
     }];
-    if (img) [cache setObject:img forKey:key];
+    if (img) [cache setObject:img forKey:key cost:MSBDImageByteCost(img)];
     return img;
 }
 
@@ -512,8 +514,7 @@ static UIImage *DMALMacTilesImage(void) {   // (kept here: a section holds its i
     static UIImage *picture;
     if (picture) return picture;
     CGSize size = CGSizeMake(40.0, 40.0);
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.scale = [UIScreen mainScreen].scale; fmt.opaque = NO;
+    UIGraphicsImageRendererFormat *fmt = MSBDStandardRendererFormat([UIScreen mainScreen].scale, NO);
     UIImage *symbol = [[UIImage systemImageNamed:@"switch.2" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIImageSymbolWeightSemibold]] imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
     picture = [[[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, size.width, size.height) cornerRadius:9.0] addClip];

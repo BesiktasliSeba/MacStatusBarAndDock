@@ -186,7 +186,10 @@ check "  ... Finder: Put Back of a note's file is not a move; Undo of a note's M
 # ---- the notes: Settings and the package ----
 check "Settings > Desktop: Show Sticky Notes under Hide Desktop Icon Names (stickyNotes, on by default, the desktop's notification), greyed with the desktop's rows, left out with them" \
   "python3 -c \"import plistlib,sys; it=plistlib.load(open('$PL','rb'))['items']; ids=[i.get('id') for i in it]; k=ids.index('DESKTOP_STICKY_NOTES'); r=it[k]; sys.exit(not (ids[k-1]=='DESKTOP_HIDE_NAMES' and r['key']=='stickyNotes' and r['default'] is True and r['cell']=='PSSwitchCell' and r['label']=='Show Sticky Notes' and r['PostNotification']=='com.besiktasliseba.macstatusbar.finder.pref' and r['defaults']=='com.besiktasliseba.macstatusbar' and 'New Sticky Note' in it[ids.index('DESKTOP_GROUP')]['footerText']))\" \
-   && grep -qF '![spec.identifier isEqualToString:@\"DESKTOP_STICKY_NOTES\"]) continue;' $RL && grep -qF '@\"desktopIconSize\", @\"stickyNotes\"] containsObject:key]' ../common/OwnPageRows.h && grep -qF '@\"DESKTOP_STICKY_NOTES\", @\"Show Sticky Notes\"];' ../common/SettingsRoot.h"
+   && awk '/^- \\(void\\)msb_updateDesktopNamesRow:\\(BOOL\\)reload \\{/{f=1} f && /if \\(!icons && /{c=1} c {printf \"%s \", \$0} c && /\\) continue;/{exit}' $RL | grep -qF '&& ![spec.identifier isEqualToString:@\"DESKTOP_STICKY_NOTES\"]' \
+   && grep -qF 'return (key && [@[@\"desktopIcons\", @\"desktopHideNames\", @\"desktopIconSize\", @\"stickyNotes\", ' ../common/OwnPageRows.h && grep -qF '@\"DESKTOP_STICKY_NOTES\", @\"Show Sticky Notes\"];' ../common/SettingsRoot.h"
+# (1.8.9.2 added the two drive switches to the same lists: the row is still one of the desktop's rows the names row's update greys (its skip test, now
+#  over two lines) and one of the rows the desktop's check leaves out (MSBDDesktopCheckRow's keys))
 check "the package: removing it keeps the notes (the user's writing), purge deletes them" \
   "grep -qxF '    [ \"\$1\" = \"purge\" ] && rm -rf \"/var/mobile/Library/Application Support/MacStatusBarAndDock\"' $PR && [ \$(grep -c 'Application Support/MacStatusBarAndDock' $PR) = 1 ]"
 [ $fails = 0 ] && echo "test-stickynotes: all checks pass" || { echo "test-stickynotes: checks FAILED"; exit 1; }

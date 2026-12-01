@@ -25,6 +25,7 @@
 #endif
 #include <notify.h>
 #include "MPDisplayGeometry.h"
+#include "../../common/NotifyCache.h"   // (1.8.9.3: SpringBoard's states read once per change, MPState)
 #include "../../common/PointerFade.h"   // (1.8.8, D48: the pointer's fade said to SpringBoard -- the traffic lights' hold ends at it)
 #include "MPAside.h"   // (1.8.8.2, GitHub #17: does another library draw the pointer; what the Mac pointer is doing, said: common/MacPointerStatus.h)
 #include "../../common/MacResizeCursor.h"   // (1.8.9, F51: the resize fact, the look, the latch and the glyphs)
@@ -195,7 +196,16 @@ static const void *kMPClientTurnKey = &kMPClientTurnKey;
 static __weak UIViewController *gMPController;
 static BOOL gMPWeHidRoot = NO;
 static const void *kMPCursorKey = &kMPCursorKey, *kMPHidNativeKey = &kMPHidNativeKey;
-static uint64_t MPState(int token) { uint64_t v = 0; if (token) notify_get_state(token, &v); return v; }
+// SpringBoard's three states (config, orientation, hide; gMPWords in that order) are read at the start and again at each "changed" note SpringBoard
+// posts after setting them (MPReadWords, common/NotifyCache.h), and kept between: MPState runs on every pointer update and every position iPadOS
+// asks while the pointer rests on a target (up to 120 a second), and was one message to notifyd each until 1.8.9.3. Without the
+// note watched (its registration failed) each read asks notifyd, as before.
+static MSBDNotifyWord gMPWords[3];
+static void MPReadWords(void) { for (int i = 0; i < 3; i++) MSBDNotifyWordRead(&gMPWords[i]); }
+static uint64_t MPState(int token) {
+    for (int i = 0; i < 3; i++) if (token && gMPWords[i].token == token) return MSBDNotifyWordLive(&gMPWords[i]);
+    return 0;
+}
 // 0 = Mac Status Bar's bridge in SpringBoard is not publishing (not started yet, or Mac Status Bar switched off in Choicy/iCleaner): the stock pointer.
 // (Its orientation comes from the same bridge; without it the Mac pointer would be drawn sideways -- seen with Mac Status Bar switched off in Choicy.)
 // Another pointer drawn in pointeruid would fight the Mac pointer (two pointers at once). pointeruid's pointer classes are read once, at the first
@@ -1171,12 +1181,14 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
 %ctor {
     MPPublishStatus();   // (1.8.8.2: "loaded in this pointeruid" at once, its pid; SpringBoard compares it with the pointeruid that runs)
     MPInstallNoMagnetism();
-    notify_register_check("com.besiktasliseba.macpointer.config", &gMPConfigToken);
-    notify_register_check("com.besiktasliseba.macpointer.orient", &gMPOrientToken);
-    notify_register_check("com.besiktasliseba.macpointer.hide", &gMPHideToken);
+    MSBDNotifyWordOpen(&gMPWords[0], "com.besiktasliseba.macpointer.config"); gMPConfigToken = gMPWords[0].token;
+    MSBDNotifyWordOpen(&gMPWords[1], "com.besiktasliseba.macpointer.orient"); gMPOrientToken = gMPWords[1].token;
+    MSBDNotifyWordOpen(&gMPWords[2], "com.besiktasliseba.macpointer.hide"); gMPHideToken = gMPWords[2].token;
     int changed = 0;
+    BOOL watched = notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;
+    for (int i = 0; i < 3; i++) gMPWords[i].watched = watched;
+    MPReadWords();    // (1.8.9.3: once the note is watched -- a change from here on reads them again)
     MPResizeRead();   // (1.8.9: Mac Resize Pointers, from the config word as it stands)
-    notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); });
     // (1.8.9, F51: SpringBoard's resize fact, kept at each change -- the order of it and the pointer's own update does not matter, whichever
     //  comes last decides)
     int resizeToken = 0;

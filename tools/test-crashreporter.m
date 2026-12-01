@@ -1,7 +1,8 @@
 // test-crashreporter.m -- Headless Mac logic & security tests for CrashReporterRule.h (1.8.9.2).
 // Covers L1 (34-fixture .ips corpus), L2 (512-byte header noise gate), L3 (launch refusal & 900 ms join + user-quit suppression),
 // L4 (rate limiter & loop breaker), L5 (spinsym PAC strip + __objc_classlist IMP recovery + Mach-O pread),
-// L6 (privacy sanitizer), and L7 (corrupt/truncated Mach-O pread bounds safety).
+// L6 (privacy sanitizer), L7 (corrupt/truncated Mach-O pread bounds safety), and L8 (1.8.9.3: only tweaks are named as tweaks, never the
+// crashing app's own code).
 #import <Foundation/Foundation.h>
 #include <mach-o/dyld.h>
 #include <sys/resource.h>
@@ -36,7 +37,7 @@ static void test_L1_corpus_fixtures(NSString *fixturesDir) {
     NSString *mapText = [NSString stringWithContentsOfFile:mapPath encoding:NSUTF8StringEncoding error:nil];
     NSArray<NSString *> *files = [[fm contentsOfDirectoryAtPath:fixturesDir error:nil] sortedArrayUsingSelector:@selector(compare:)];
     NSUInteger ipsCount = 0;
-    BOOL checkedOursExc = NO, checkedOursReason = NO, checkedRecursion = NO, checkedWatchdog = NO, checkedOther = NO;
+    BOOL checkedOursExc = NO, checkedOursReason = NO, checkedRecursion = NO, checkedWatchdog = NO, checkedOther = NO, checkedAppOwn = NO;
 
     for (NSString *f in files) {
         if (![f hasSuffix:@".ips"]) continue;
@@ -58,6 +59,9 @@ static void test_L1_corpus_fixtures(NSString *fixturesDir) {
             checkedWatchdog = sum.isWatchdog;
         } else if ([f isEqualToString:@"other-tweak.ips"]) {
             checkedOther = !sum.oursInvolved && sum.tweaksOnStack.count > 0;
+        } else if ([f isEqualToString:@"real-156-app-own-code.ips"]) {
+            // 1.8.9.3: for this real app crash 1.8.9.2 said "Tweaks on stack: <its own framework>, <the app>"; only the app's own code is on it.
+            checkedAppOwn = [sum.headline isEqualToString:@"App quit unexpectedly."] && !sum.oursInvolved && sum.tweaksOnStack.count == 0 && sum.tweaksLoaded.count == 0;
         }
     }
     CHECK(ipsCount >= 30, "L1a: scanned full >= 30 .ips fixture corpus");
@@ -66,6 +70,7 @@ static void test_L1_corpus_fixtures(NSString *fixturesDir) {
     CHECK(checkedRecursion, "L1d: stack-overflow-desktop-recursion collapses recursion cycle");
     CHECK(checkedWatchdog, "L1e: real-issue16-watchdog classified as watchdog");
     CHECK(checkedOther, "L1f: other-tweak attributes third-party tweak without false self-blame");
+    CHECK(checkedAppOwn, "L1g: real-156-app-own-code: the app's own executable and frameworks are neither on-stack nor loaded tweaks");
 }
 
 static void test_L2_header_noise_gate(void) {
@@ -306,6 +311,110 @@ static void test_L7_corrupt_macho_pread_safety(NSString *workDir) {
     CHECK(MSBDMachOPreadResolve(oobPath, nil, 0x20) == nil, "L7b: out-of-bounds symoff=0x7fffffff rejected safely without OOB read");
 }
 
+// ---- L8 (1.8.9.3): "Tweaks on stack" names only tweaks, never the app's own code (1.8.9.2 listed an app's own framework and the app) ----
+// Variants of the real app report (real-156-app-own-code.ips): its body, with images and frames added or its process moved.
+static NSMutableDictionary *L8Body(NSString *fixturesDir) {
+    NSData *d = [NSData dataWithContentsOfFile:[fixturesDir stringByAppendingPathComponent:@"real-156-app-own-code.ips"]];
+    const char *b = d.bytes;
+    const char *nl = d.length ? memchr(b, '\n', d.length) : NULL;
+    if (!nl) return nil;
+    NSData *bodyData = [d subdataWithRange:NSMakeRange((NSUInteger)(nl - b) + 1, d.length - (NSUInteger)(nl - b) - 1)];
+    id body = [NSJSONSerialization JSONObjectWithData:bodyData options:NSJSONReadingMutableContainers error:nil];
+    return [body isKindOfClass:[NSMutableDictionary class]] ? body : nil;
+}
+static NSUInteger L8AddImage(NSMutableDictionary *body, NSString *path) {
+    NSMutableArray *imgs = body[@"usedImages"];
+    [imgs addObject:[@{@"source": @"P", @"arch": @"arm64e", @"base": @(0x110000000ULL + 0x100000ULL * imgs.count), @"size": @(0x10000),
+                       @"uuid": @"00000000-0000-4000-8000-000000000012", @"path": path, @"name": path.lastPathComponent} mutableCopy]];
+    return imgs.count - 1;
+}
+static NSMutableArray *L8Fault(NSMutableDictionary *body) {
+    return body[@"threads"][[body[@"faultingThread"] unsignedIntegerValue]][@"frames"];
+}
+static void L8PutOnStack(NSMutableDictionary *body, NSUInteger image, NSUInteger at) {   // (a frame of that image, called from the frame below it)
+    [L8Fault(body) insertObject:[@{@"imageIndex": @(image), @"imageOffset": @(0x1234 + at)} mutableCopy] atIndex:at];
+}
+static void L8MoveProcess(NSMutableDictionary *body, NSString *newRoot, NSString *newExe) {   // (the app's bundle and executable elsewhere)
+    NSString *oldRoot = @"/private/var/containers/Bundle/Application/X/App.app/";
+    for (NSMutableDictionary *img in body[@"usedImages"]) {
+        NSString *p = img[@"path"];
+        if (![p hasPrefix:oldRoot]) continue;
+        img[@"path"] = [p isEqualToString:body[@"procPath"]] ? newExe : [newRoot stringByAppendingString:[p substringFromIndex:oldRoot.length]];
+    }
+    body[@"procPath"] = newExe;
+}
+static NSString *L8Join(NSArray<NSString *> *a) { return [a componentsJoinedByString:@" | "]; }
+
+static void test_L8_app_own_code_not_tweaks(NSString *fixturesDir) {
+    NSMutableDictionary *base = L8Body(fixturesDir);
+    CHECK(base != nil && [base[@"procPath"] isEqualToString:@"/private/var/containers/Bundle/Application/X/App.app/App"], "L8a: real app report loads with its procPath");
+    if (!base) return;
+    MSBDCrashSummary *s;
+
+    // b) a rootless tweak (Dopamine's real path form) on the crashing stack under the app's own frames, a second one only loaded
+    NSMutableDictionary *b = L8Body(fixturesDir);
+    NSUInteger ta = L8AddImage(b, @"/private/preboot/X/dopamine-X/procursus/usr/lib/TweakInject/OtherTweakA.dylib");
+    L8AddImage(b, @"/var/jb/usr/lib/TweakInject/OtherTweakB.dylib");
+    L8PutOnStack(b, ta, 3);
+    s = MSBDCrashReporterSummarizeBody(b, nil, nil);
+    CHECK([L8Join(s.tweaksOnStack) isEqualToString:@"OtherTweakA.dylib"] && [L8Join(s.tweaksLoaded) isEqualToString:@"OtherTweakB.dylib"],
+          "L8b: an injected tweak on the stack is named, the app's own code is not; a loaded-only tweak is listed as loaded");
+
+    // c) a tweak's framework from the jailbreak's root in an App Store / TrollStore app: tweak code
+    NSMutableDictionary *c = L8Body(fixturesDir);
+    L8PutOnStack(c, L8AddImage(c, @"/private/preboot/X/dopamine-X/procursus/Library/Frameworks/OtherTweakF.framework/OtherTweakF"), 3);
+    s = MSBDCrashReporterSummarizeBody(c, nil, nil);
+    CHECK([L8Join(s.tweaksOnStack) isEqualToString:@"OtherTweakF"], "L8c: a jailbreak-root framework in a non-jailbreak app counts as tweak code");
+
+    // d) a jailbreak app (its bundle in the jailbreak's root, /private/var form): its own code and its jailbreak libraries are not tweaks;
+    //    a TweakInject tweak injected into it still is
+    NSMutableDictionary *d = L8Body(fixturesDir);
+    L8MoveProcess(d, @"/var/jb/Applications/App.app/", @"/private/var/jb/Applications/App.app/App");
+    L8PutOnStack(d, L8AddImage(d, @"/var/jb/usr/lib/libotherdep.dylib"), 3);
+    s = MSBDCrashReporterSummarizeBody(d, nil, nil);
+    CHECK(s.tweaksOnStack.count == 0 && s.tweaksLoaded.count == 0, "L8d: a jailbreak app's own code and its linked jailbreak libraries are not tweaks");
+    L8PutOnStack(d, L8AddImage(d, @"/var/jb/usr/lib/TweakInject/OtherTweakA.dylib"), 3);
+    s = MSBDCrashReporterSummarizeBody(d, nil, nil);
+    CHECK([L8Join(s.tweaksOnStack) isEqualToString:@"OtherTweakA.dylib"], "L8e: a tweak injected into a jailbreak app is still named");
+
+    // f) a jailbreak tool (no bundle): its executable is its own code
+    NSMutableDictionary *f = L8Body(fixturesDir);
+    L8MoveProcess(f, @"/var/jb/usr/libexec/", @"/private/preboot/X/dopamine-X/procursus/usr/libexec/apptool");
+    s = MSBDCrashReporterSummarizeBody(f, nil, nil);
+    CHECK(s.tweaksOnStack.count == 0 && s.tweaksLoaded.count == 0, "L8f: a jailbreak tool's own executable is not a tweak");
+
+    // g) an app extension: its host app's frameworks are the app's own code
+    NSMutableDictionary *g = L8Body(fixturesDir);
+    g[@"procPath"] = @"/var/containers/Bundle/Application/X/App.app/PlugIns/AppExt.appex/AppExt";
+    L8PutOnStack(g, L8AddImage(g, @"/private/var/containers/Bundle/Application/X/App.app/PlugIns/AppExt.appex/AppExt"), 3);
+    s = MSBDCrashReporterSummarizeBody(g, nil, nil);
+    CHECK(s.tweaksOnStack.count == 0 && s.tweaksLoaded.count == 0 &&
+          [MSBDCrashOwnCodeRoot(g) isEqualToString:@"/var/containers/Bundle/Application/X/App.app/"],
+          "L8g: an extension's own code and its host app's frameworks are not tweaks (outermost bundle, /var and /private/var alike)");
+
+    // h) a stack overflow in the app's own code must not hide the tweak that started it
+    NSMutableDictionary *h = L8Body(fixturesDir);
+    NSUInteger th = L8AddImage(h, @"/var/jb/usr/lib/TweakInject/OtherTweakA.dylib");
+    NSMutableArray *fr = L8Fault(h);
+    NSUInteger app = 5;   // (the app's executable in the real report)
+    CHECK([[h[@"usedImages"][app] objectForKey:@"path"] hasSuffix:@"/App.app/App"], "L8h0: image 5 is the app's executable");
+    for (int i = 0; i < 150; i++) {
+        [fr insertObject:[@{@"imageIndex": @(app), @"imageOffset": @(0x4000)} mutableCopy] atIndex:3];
+        [fr insertObject:[@{@"imageIndex": @(app), @"imageOffset": @(0x4100)} mutableCopy] atIndex:3];
+    }
+    [fr insertObject:[@{@"imageIndex": @(th), @"imageOffset": @(0x2222)} mutableCopy] atIndex:fr.count - 2];
+    s = MSBDCrashReporterSummarizeBody(h, nil, nil);
+    CHECK([L8Join(s.tweaksOnStack) isEqualToString:@"OtherTweakA.dylib"], "L8h: the app's own recursion does not hide the tweak below it, nor is the app named");
+
+    // i) the rule itself: the own bundle wins even over a tweak-folder-looking path inside it; Apple and container paths are never tweaks
+    CHECK(!MSBDCrashImageIsTweak(@"/var/jb/Applications/App.app/Frameworks/TweakInject/X.dylib", @"/var/jb/Applications/App.app/", NO) &&
+          !MSBDCrashImageIsTweak(@"/private/var/containers/Bundle/Application/Y/Other.app/Other", nil, NO) &&
+          !MSBDCrashImageIsTweak(@"/Applications/MobileSafari.app/MobileSafari", nil, NO) &&
+          MSBDCrashImageIsTweak(@"/var/containers/Bundle/Application/.jbroot-0123/usr/lib/libdep.dylib", nil, NO) &&
+          MSBDCrashImageIsTweak(@"/private/preboot/X/jb-X/procursus/Library/MobileSubstrate/DynamicLibraries/T.dylib", @"/var/jb/Applications/S.app/", YES),
+          "L8i: MSBDCrashImageIsTweak: own bundle first, then tweak folders, then the jailbreak root only for a non-jailbreak process");
+}
+
 int main(int argc, const char **argv) {
     struct rlimit rl = {0, 0};
     setrlimit(RLIMIT_CORE, &rl);
@@ -320,6 +429,7 @@ int main(int argc, const char **argv) {
         test_L5_symbolicator_tiers(selfBin);
         test_L6_privacy_sanitizer();
         test_L7_corrupt_macho_pread_safety(workDir);
+        test_L8_app_own_code_not_tweaks(fixturesDir);
         if (gFails == 0) {
             printf("PASS: test-crashreporter (%d checks)\n", gChecks);
             return 0;

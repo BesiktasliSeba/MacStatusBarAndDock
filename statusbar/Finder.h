@@ -2743,6 +2743,120 @@ static void DMFinderSetDesktopPlace(NSString *p, NSString *place) {
     else removexattr(p.fileSystemRepresentation, kFinderDesktopPlaceAttr, XATTR_NOFOLLOW);
 }
 static NSError *DMFinderError(NSString *text) { return [NSError errorWithDomain:@"Finder" code:1 userInfo:@{NSLocalizedDescriptionKey: text}]; }
+// Downloads stack progress bridge (1.8.9.3, dock/DownloadProgress.h; resolved via dlsym -- zero cost when not copying into Downloads).
+typedef int (*DMFinderDLWatchedFn)(const char *);
+typedef uint64_t (*DMFinderDLBeginFn)(const char *, const char *, const char *, int64_t, _Atomic int *);
+typedef void (*DMFinderDLUpdateFn)(uint64_t, int64_t, int64_t);
+typedef void (*DMFinderDLEndFn)(uint64_t, int, const char *);
+typedef void (*DMFinderDLICloudFn)(const char *);
+static DMFinderDLWatchedFn gFinderDLWatched;
+static DMFinderDLBeginFn gFinderDLBegin;
+static DMFinderDLUpdateFn gFinderDLUpdate;
+static DMFinderDLEndFn gFinderDLEnd;
+static DMFinderDLICloudFn gFinderDLICloud;
+static os_unfair_lock gFinderDLLock = OS_UNFAIR_LOCK_INIT;
+static BOOL gFinderDLLooked;
+static void DMFinderDLLook(void) {
+    os_unfair_lock_lock(&gFinderDLLock);
+    if (!gFinderDLLooked) {
+        gFinderDLLooked = YES;
+        gFinderDLWatched = (DMFinderDLWatchedFn)dlsym(RTLD_DEFAULT, "MSBDDownloadsIsWatchedPath");
+        gFinderDLBegin = (DMFinderDLBeginFn)dlsym(RTLD_DEFAULT, "MSBDDownloadsFinderBegin");
+        gFinderDLUpdate = (DMFinderDLUpdateFn)dlsym(RTLD_DEFAULT, "MSBDDownloadsFinderUpdate");
+        gFinderDLEnd = (DMFinderDLEndFn)dlsym(RTLD_DEFAULT, "MSBDDownloadsFinderEnd");
+        gFinderDLICloud = (DMFinderDLICloudFn)dlsym(RTLD_DEFAULT, "MSBDDownloadsNoteICloudStart");
+    }
+    os_unfair_lock_unlock(&gFinderDLLock);
+}
+static void DMFinderNoteICloudDownload(NSString *path) {
+    if (!path.length) return;
+    DMFinderDLLook();
+    if (gFinderDLICloud && gFinderDLWatched && gFinderDLWatched(path.UTF8String)) gFinderDLICloud(path.UTF8String);
+}
+// Cancellable copy of one file or directory tree: tries APFS clonefile(2) first (instant CoW on the same volume), then streams in 256 KB chunks
+// checking cancelPtr at every step so clicking 'x' in the Downloads stack stops mid-file within < 1 ms and cleans up partial output.
+static NSError *DMFinderCopyTreeTracked(NSString *src, NSString *dst, uint64_t dlTok, int64_t *doneBytes, int64_t totalBytes, _Atomic int *cancelPtr) {
+    if (cancelPtr && atomic_load(cancelPtr)) return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+    struct stat st;
+    if (lstat(src.fileSystemRepresentation, &st) != 0) {
+        return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+    }
+    if (S_ISLNK(st.st_mode)) {
+        char lnk[PATH_MAX];
+        ssize_t n = readlink(src.fileSystemRepresentation, lnk, sizeof(lnk) - 1);
+        if (n < 0) return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        lnk[n] = '\0';
+        if (symlink(lnk, dst.fileSystemRepresentation) != 0) return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        return nil;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (clonefile(src.fileSystemRepresentation, dst.fileSystemRepresentation, 0) == 0) {
+            if (doneBytes && totalBytes > 0) *doneBytes = totalBytes;
+            if (gFinderDLUpdate && dlTok) gFinderDLUpdate(dlTok, doneBytes ? *doneBytes : 0, totalBytes);
+            return nil;
+        }
+        if (mkdir(dst.fileSystemRepresentation, st.st_mode & 07777) != 0 && errno != EEXIST) {
+            return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        }
+        NSError *le = nil;
+        NSArray<NSString *> *kids = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:src error:&le];
+        if (!kids) return le ?: [NSError errorWithDomain:NSPOSIXErrorDomain code:EIO userInfo:nil];
+        for (NSString *k in kids) {
+            if (cancelPtr && atomic_load(cancelPtr)) return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+            NSError *ce = DMFinderCopyTreeTracked([src stringByAppendingPathComponent:k], [dst stringByAppendingPathComponent:k], dlTok, doneBytes, totalBytes, cancelPtr);
+            if (ce) return ce;
+        }
+        copyfile(src.fileSystemRepresentation, dst.fileSystemRepresentation, NULL, COPYFILE_METADATA);
+        return nil;
+    }
+    if (clonefile(src.fileSystemRepresentation, dst.fileSystemRepresentation, 0) == 0) {
+        if (doneBytes) *doneBytes += (int64_t)st.st_size;
+        if (gFinderDLUpdate && dlTok) gFinderDLUpdate(dlTok, doneBytes ? *doneBytes : (int64_t)st.st_size, totalBytes);
+        return nil;
+    }
+    int inFd = open(src.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    if (inFd < 0) return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+    int outFd = open(dst.fileSystemRepresentation, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, st.st_mode & 07777);
+    if (outFd < 0) {
+        int err = errno; close(inFd);
+        return [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil];
+    }
+    const size_t kChunk = 256 * 1024;
+    uint8_t *buf = (uint8_t *)malloc(kChunk);
+    if (!buf) {
+        close(outFd); close(inFd); unlink(dst.fileSystemRepresentation);
+        return [NSError errorWithDomain:NSPOSIXErrorDomain code:ENOMEM userInfo:nil];
+    }
+    int ioErr = 0; BOOL cancelled = NO;
+    for (;;) {
+        if (cancelPtr && atomic_load(cancelPtr)) { cancelled = YES; break; }
+        ssize_t nr = read(inFd, buf, kChunk);
+        if (nr < 0) { if (errno == EINTR) continue; ioErr = errno; break; }
+        if (nr == 0) break;
+        ssize_t off = 0;
+        while (off < nr) {
+            if (cancelPtr && atomic_load(cancelPtr)) { cancelled = YES; break; }
+            ssize_t nw = write(outFd, buf + off, (size_t)(nr - off));
+            if (nw < 0) { if (errno == EINTR) continue; ioErr = errno; break; }
+            off += nw;
+        }
+        if (cancelled || ioErr) break;
+        if (doneBytes) *doneBytes += (int64_t)nr;
+        if (gFinderDLUpdate && dlTok) gFinderDLUpdate(dlTok, doneBytes ? *doneBytes : 0, totalBytes);
+    }
+    free(buf);
+    if (!cancelled && !ioErr) fcopyfile(inFd, outFd, NULL, COPYFILE_METADATA);
+    close(outFd); close(inFd);
+    if (cancelled) {
+        unlink(dst.fileSystemRepresentation);
+        return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+    }
+    if (ioErr) {
+        unlink(dst.fileSystemRepresentation);
+        return [NSError errorWithDomain:NSPOSIXErrorDomain code:ioErr userInfo:nil];
+    }
+    return nil;
+}
 // One move or copy (dst: a free name, worked out on this queue).
 static NSError *DMFinderTransfer(NSString *src, NSString *dst, BOOL copy) {
     NSFileManager *fm = [NSFileManager defaultManager];
@@ -2757,6 +2871,52 @@ static NSError *DMFinderTransfer(NSString *src, NSString *dst, BOOL copy) {
     else [fc coordinateWritingItemAtURL:su options:NSFileCoordinatorWritingForMoving writingItemAtURL:du options:NSFileCoordinatorWritingForReplacing error:&ce byAccessor:^(NSURL *a, NSURL *b) {
         if ([fm moveItemAtURL:a toURL:b error:&e]) [fc itemAtURL:a didMoveToURL:b]; }];
     return e ?: ce;
+}
+static NSError *DMFinderTransferTracked(NSString *src, NSString *dst, BOOL copy, BOOL otherVolume) {
+    if (!copy && !otherVolume) return DMFinderTransfer(src, dst, NO);
+    DMFinderDLLook();
+    if (!gFinderDLWatched || !gFinderDLBegin || !gFinderDLEnd || !gFinderDLWatched(dst.UTF8String)) {
+        return DMFinderTransfer(src, dst, copy);
+    }
+    struct stat st;
+    int64_t total = -1;
+    if (lstat(src.fileSystemRepresentation, &st) == 0) {
+        total = S_ISDIR(st.st_mode) ? (int64_t)MAX(0LL, DMFDFolderSize(src, INT64_MAX)) : (int64_t)st.st_size;
+    }
+    // (the x's flag: a plain _Atomic int, never __block -- the Dock gets its address before any block exists, and a __block variable moves to
+    //  the heap when Foundation copies the accessor block: the x then wrote the old stack slot. The blocks capture the pointer by value; the
+    //  coordinate calls return after their accessor ran, and MSBDDownloadsFinderEnd drops the Dock's copy of the pointer before this returns.)
+    _Atomic int cancelFlag = 0;
+    _Atomic int *cancelPtr = &cancelFlag;
+    __block int64_t doneBytes = 0;
+    uint64_t dlTok = gFinderDLBegin(dst.lastPathComponent.UTF8String, dst.stringByDeletingLastPathComponent.UTF8String, dst.UTF8String, total, cancelPtr);
+    NSFileManager *fm = [NSFileManager defaultManager];
+    __block NSError *e = nil; NSError *ce = nil;
+    if (!DMFinderCoordinated(src) && !DMFinderCoordinated(dst)) {
+        e = DMFinderCopyTreeTracked(src, dst, dlTok, &doneBytes, total, cancelPtr);
+        if (e) [fm removeItemAtPath:dst error:nil];
+        else if (!copy) [fm removeItemAtPath:src error:&e];
+    } else {
+        NSFileCoordinator *fc = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
+        NSURL *su = [NSURL fileURLWithPath:src], *du = [NSURL fileURLWithPath:dst];
+        if (copy) {
+            [fc coordinateReadingItemAtURL:su options:0 writingItemAtURL:du options:NSFileCoordinatorWritingForReplacing error:&ce byAccessor:^(NSURL *r, NSURL *w) {
+                e = DMFinderCopyTreeTracked(r.path, w.path, dlTok, &doneBytes, total, cancelPtr);
+                if (e) [fm removeItemAtURL:w error:nil];
+            }];
+        } else {
+            [fc coordinateWritingItemAtURL:su options:NSFileCoordinatorWritingForMoving writingItemAtURL:du options:NSFileCoordinatorWritingForReplacing error:&ce byAccessor:^(NSURL *a, NSURL *b) {
+                e = DMFinderCopyTreeTracked(a.path, b.path, dlTok, &doneBytes, total, cancelPtr);
+                if (e) [fm removeItemAtURL:b error:nil];
+                else if ([fm removeItemAtURL:a error:&e]) [fc itemAtURL:a didMoveToURL:b];
+            }];
+        }
+        if (!e && ce) e = ce;
+    }
+    BOOL cancelled = (e && [e.domain isEqualToString:NSCocoaErrorDomain] && e.code == NSUserCancelledError) || atomic_load(cancelPtr);
+    if (cancelled && !e) e = [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
+    gFinderDLEnd(dlTok, (e || cancelled) ? 1 : 0, dst.UTF8String);
+    return e;
 }
 // Finder's Trash is a real folder of its own: were /var/mobile/.Trash ever a link (another tool made it one), Move to Trash would move the user's
 // files through it and Empty Trash would erase wherever it points. Then the Trash is not used at all.
@@ -4045,7 +4205,7 @@ static void DMFinderDrivesCheck(NSString *why);
     NSError *e = nil;
     BOOL ok = [[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:[NSURL fileURLWithPath:it.path] error:&e];
     DMLog([NSString stringWithFormat:@"[finder] iCloud download of a file: %@", ok ? @"started" : e.localizedDescription]);
-    if (ok) { _status.text = [NSString stringWithFormat:@"Downloading “%@” from iCloud…", it.name]; return; }
+    if (ok) { DMFinderNoteICloudDownload(it.path); _status.text = [NSString stringWithFormat:@"Downloading “%@” from iCloud…", it.name]; return; }
     [self sheetTitle:[NSString stringWithFormat:@"“%@” is in iCloud", it.name] message:@"It isn't downloaded to this iPad yet, and Finder can't download it. Open it once in the Files app to download it." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
 }
 - (void)quickLook:(DMFinderItem *)it { if (it.cloud) { [self dm_download:it]; return; } DMQuickLookOpenFrom(it.path, self); }
@@ -4169,7 +4329,11 @@ static void DMFinderDrivesCheck(NSString *why);
                 unsigned long long margin = DMFinderDriveRoot(DMFinderReal(dst.stringByDeletingLastPathComponent)) ? 0 : 200ULL * 1024 * 1024;
                 if (need + margin > DMFinderFreeSpace(dst.stringByDeletingLastPathComponent)) e = DMFinderError([NSString stringWithFormat:@"There isn't enough free space for “%@”.", name]);
             }
-            if (!e && dst) e = DMFinderDriveGoneError(DMFinderTransfer(src, dst, copy), @[src, dst]);
+            if (!e && dst) e = DMFinderDriveGoneError(DMFinderTransferTracked(src, dst, copy, otherVolume), @[src, dst]);
+            if (e && [e.domain isEqualToString:NSCocoaErrorDomain] && e.code == NSUserCancelledError) {
+                [touched addObject:dst.stringByDeletingLastPathComponent];
+                break;
+            }
             if (!e && dst) {
                 if ((copy || otherVolume) && DMFinderDriveRoot(DMFinderReal(dst.stringByDeletingLastPathComponent)) != nil) {
                     int sfd = open(dst.fileSystemRepresentation, O_RDONLY);

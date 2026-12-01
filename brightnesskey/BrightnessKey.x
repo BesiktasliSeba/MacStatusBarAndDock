@@ -20,8 +20,9 @@
 //    "Keyboard Brightness" slider uses).
 //
 // Settings > Keyboard (shown while a hardware keyboard is attached) has one switch per function (both off for a new install). SpringBoard reads
-// the switches and publishes them as Darwin notification STATE (1 = on; unset = off); every process checks
-// the state on each key press, so a switch takes effect at once, in every app, with no respring. A switched-off
+// the switches and publishes them as Darwin notification STATE (1 = on; unset = off) and, since 1.8.9.3, posts their names; every process keeps
+// its copy, read again at that post (common/NotifyCache.h: a key press never waits on notifyd -- SpringBoard asked it on every key
+// before), so a switch takes effect at once, in every app, with no respring. A switched-off
 // combination is not touched at all: the key reaches the app as usual (so + and _ type normally again).
 //
 // Debug: `touch /tmp/brightnesskey-debug` makes SpringBoard write /tmp/brightnesskey.log (keys seen, backlight state
@@ -34,6 +35,7 @@
 #include <sys/stat.h>
 #include "../common/ModifierTap.h"   // (1.8.3: while Window Tiling Keys are offered, Shift + Option / Control act at their key's release, never inside a shortcut)
 #include "../common/KeyboardChords.h"   // (1.8.7: the same while one of your own shortcuts starts with them; Shift + =/- left to yours)
+#include "../common/NotifyCache.h"      // (1.8.9.3: the switches kept in the process, gBKScreen / gBKBacklight)
 #include <unistd.h>
 
 @interface UIPhysicalKeyboardEvent : UIEvent
@@ -76,14 +78,12 @@ static BOOL InSpringBoard(void) {
     return v;
 }
 
-// Is this function switched off in Settings? Checked on every key press, in whichever process sees the key.
-static BOOL SwitchedOff(const char *stateName, int *token) {   // (off unless SpringBoard has published "on": a new install starts off)
-    if (*token == 0) notify_register_check(stateName, token);
-    uint64_t state = 0;
-    return !(*token != 0 && notify_get_state(*token, &state) == NOTIFY_STATUS_OK && state == 1);
-}
-static BOOL ScreenKeysOff(void)   { static int t = 0; return SwitchedOff(kScreenOnState, &t); }
-static BOOL BacklightKeysOff(void) { static int t = 0; return SwitchedOff(kBacklightOnState, &t); }
+// Is this function switched off in Settings? Checked on every key press, in whichever process sees the key: the copy kept here (off unless
+// SpringBoard has published "on": a new install starts off). The screen keys' switch in every process, the backlight keys' in SpringBoard only
+// (their keys are SpringBoard's); watched from the constructor.
+static MSBDNotifyWord gBKScreen, gBKBacklight;
+static BOOL ScreenKeysOff(void)   { return MSBDNotifyWordLive(&gBKScreen) != 1; }
+static BOOL BacklightKeysOff(void) { return MSBDNotifyWordLive(&gBKBacklight) != 1; }
 // SpringBoard's state for the key tweaks (common/KeyboardChords.h kMSBDKCYoursState), read where it is asked: at a Shift + =/- press.
 static uint64_t YoursState(void) {
     static int t = 0;
@@ -251,6 +251,7 @@ static BOOL KeyEventAPIPresent(void) {
     return ok;
 }
 
+%group BKKeys
 %hook UIApplication
 - (void)sendEvent:(UIEvent *)event {
     if ([event isKindOfClass:%c(UIPhysicalKeyboardEvent)] && KeyEventAPIPresent()) {
@@ -302,6 +303,16 @@ static BOOL KeyEventAPIPresent(void) {
     %orig;
 }
 %end
+%end
+// The key hook goes in when a switch this process acts on is first seen on (1.8.9.3): the screen keys' in any process, the backlight
+// keys' in SpringBoard (their keys are SpringBoard's). Both off, the default: no hook at all -- it ran for every event of every app, touches too.
+// Off again: it stays and lets the keys through (ScreenKeysOff / BacklightKeysOff), as before. (Main queue: a switch's handler, or SpringBoard's
+// PublishSwitches.)
+static BOOL gBKKeysIn = NO;
+static void BKFollowSwitches(void) {
+    BOOL want = !ScreenKeysOff() || (InSpringBoard() && !BacklightKeysOff());
+    if (want && !gBKKeysIn) { gBKKeysIn = YES; %init(BKKeys); }
+}
 
 // What Control Center's own Keyboard Brightness slider does (debug only): log every call to the client.
 // (Compiled and installed only in DEBUG builds: a named group whose %init is also under DEBUG, see the release hardening plan.)
@@ -344,11 +355,16 @@ static void PublishSwitches(void) {
     if (v) { if (CFGetTypeID(v) == CFBooleanGetTypeID()) backlightOn = CFBooleanGetValue(v); CFRelease(v); }
     notify_set_state(screenToken, screenOn ? 1 : 0);
     notify_set_state(backlightToken, backlightOn ? 1 : 0);
+    gBKScreen.value = screenOn ? 1 : 0; gBKBacklight.value = backlightOn ? 1 : 0;   // (SpringBoard's own copies at once: read right after this)
+    notify_post(kScreenOnState); notify_post(kBacklightOnState);   // (the apps' copies)
+    BKFollowSwitches();
     Debug([NSString stringWithFormat:@"[prefs] screen keys %@, backlight keys %@", screenOn ? @"on" : @"off", backlightOn ? @"on" : @"off"]);
 }
 
 %ctor {
-    %init;
+    MSBDNotifyWordWatch(&gBKScreen, kScreenOnState, NULL, dispatch_get_main_queue(), ^(uint64_t v) { (void)v; BKFollowSwitches(); });   // (the switches, kept: ScreenKeysOff, BacklightKeysOff)
+    if (InSpringBoard()) MSBDNotifyWordWatch(&gBKBacklight, kBacklightOnState, NULL, dispatch_get_main_queue(), ^(uint64_t v) { (void)v; BKFollowSwitches(); });
+    BKFollowSwitches();   // (the key hook where a switch is on already; else at its first "on")
     if (!InSpringBoard()) return;
     static int upToken = 0, downToken = 0, prefsToken = 0;
     notify_register_dispatch(kPrefsChanged, &prefsToken, dispatch_get_main_queue(), ^(int t) { PublishSwitches(); if (BacklightKeysOff()) GiveBackAutoBrightness(); });

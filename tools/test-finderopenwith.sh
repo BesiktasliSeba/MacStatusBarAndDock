@@ -29,8 +29,9 @@ check "Finder's menu for one item: Open With right after Open, the item's own su
 check "  ... not in the menu for several selected items (an Open With is for one file, as Share's list is the same for all)" \
   "! awk '/if \(many\) \{/{m=1} /\} else if \(it\) \{/{m=0} m && /DMFinderOpenWithMenu/{print}' <<< \"\$MENU\" | grep -q . && awk '/if \(many\) \{/{m=1} /\} else if \(it\) \{/{m=0; e=1} e && /DMFinderOpenWithMenu\(it, w, nil\)/{print}' <<< \"\$MENU\" | grep -q ."
 check "the desktop's menu: Open With for one icon (none for several selected), after Open, with Finder's operations host for its sheets" \
-  "seq3 \"\$(cat $D)\" '        [top addObject:A(@\"Open\", nil, ^{ [ws dm_openItems:sel newWindow:NO]; })];' '        UIMenu *openWith = many ? nil : DMFinderOpenWithMenu(v.item, ops, nil);   // (one file: the apps that open it, as Finder'\\''s menu, 1.8.8.1 B67)' '        if (openWith) [top addObject:openWith];' \
+  "seq3 \"\$(cat $D)\" '            [top addObject:A(@\"Open\", nil, ^{ [ws dm_openItems:sel newWindow:NO]; })];' '            UIMenu *openWith = many ? nil : DMFinderOpenWithMenu(v.item, ops, nil);   // (one file: the apps that open it, as Finder'\\''s menu, 1.8.8.1 B67)' '            if (openWith) [top addObject:openWith];' \
    && [ \$(grep -c 'DMFinderOpenWithMenu(' $D) = 1 ] && grep -qF 'DMFinderWindow *ops = DMFinderOps();' $D"
+# (1.8.9.2: these lines sit one block deeper, in the menu's branch for file and app icons; the drives' own menu has no Open With: the count of 1)
 SM=$(fn '__attribute__((visibility("default"))) BOOL MSBDFinderStackItemMenu(NSString *path, CGPoint sp, UIView *from, dispatch_block_t open, dispatch_block_t closeStack) {' $F)
 check "the Dock's Downloads stack's item menu (B66): Open With right after its Open, one file's submenu, its rows closing the stack first (1.8.8.1 integration)" \
   "has \"\$SM\" '        if (r == kDMFSMOpen) { UIMenu *ow = DMFinderOpenWithMenu(it, DMFinderOps(), close); if (ow) [group addObject:ow]; }   // (B67: the apps that open the file, after Open, as in Finder'\\''s own menu; its rows close the stack first)' \

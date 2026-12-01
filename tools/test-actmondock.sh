@@ -82,10 +82,16 @@ check "the engine's unchanged answers: the library's callback hooked, the shared
    && grep -q 'DMALResults(list, NSSelectorFromString(@\"iconLibrary:hasUpdatedQueryResult:\"), library, result);' $A && ! grep -q 'MSBDALRecheck' $A"
 check "a result with ours is made anew only when neither text is empty (the 18.5 crash of the empty search stays fixed)" \
   "grep -q 'if (!r && !MSBDALMayMakeAnew(DMCall(query, @\"searchString\"), DMCall(decide, @\"searchString\"))) return nil;' $A"
+AMKEYS=$(awk '/^- \(BOOL\)dm_handleKey:\(UIKey \*\)key \{/{f=1} f {print} f && /^\}/ {exit}' ../statusbar/ActivityMonitor.h)
 check "Command-W / Command-M for every native window without keys of its own (Activity Monitor), a sheet's Return / Esc first" \
   "grep -q 'own ? ((BOOL (\*)(id, SEL, id))objc_msgSend)(w, @selector(dm_handleKey:), p.key) : DMNativeWindowKeys(w, p.key);' $N \
    && grep -q 'UIKeyboardHIDUsageKeyboardW) { DM_FEATURE_MARK(\"native-window-keys\"); \[w close\]; return YES; }' $N && grep -q 'UIKeyboardHIDUsageKeyboardM) { \[w minimize\]; return YES; }' $N \
-   && ! grep -q 'dm_handleKey' ../statusbar/ActivityMonitor.h"
+   && [ \$(grep -c 'dm_handleKey' ../statusbar/ActivityMonitor.h) = 1 ] && [ \$(echo \"\$AMKEYS\" | grep -c 'return YES;') = 2 ] \
+   && echo \"\$AMKEYS\" | grep -q 'if (m == UIKeyModifierCommand && (long)key.keyCode == UIKeyboardHIDUsageKeyboardF) { \[self dm_focusSearch\]; return YES; }' \
+   && echo \"\$AMKEYS\" | grep -q 'if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder) { \[_search resignFirstResponder\]; return YES; }' \
+   && echo \"\$AMKEYS\" | tail -2 | head -1 | grep -q '^    return DMNativeWindowKeys(self, key);$'"
+# (1.8.9.2: Activity Monitor has keys of its own now -- Command-F to its search, Esc out of it -- and hands every other key to the same
+#  DMNativeWindowKeys, so its Command-W / Command-M (and a sheet's Return / Esc) are the shared ones, as before)
 check "the window keys never swallow the system's Command shortcuts while a sheet is up" "grep -q 'if (m & (UIKeyModifierCommand | UIKeyModifierControl)) return NO;' $N"
 # 1.7.8 item 10: iPadOS's Command-Tab, while its window exists
 check "Command-Tab: the switcher's view controller gets the recents with ours added -- a copy, where its last use puts it (the shared rule) -- never SpringBoard's recents controller" \

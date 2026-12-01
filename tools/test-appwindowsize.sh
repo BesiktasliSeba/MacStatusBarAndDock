@@ -394,7 +394,7 @@ c3_forgetof() {
     && grep -qxF '    for (NSString *k in [gSMPreZoom allKeys]) if ([DMSMKeyBundle(k) isEqualToString:bundle]) [gSMPreZoom removeObjectForKey:k];' "$W/fo3" \
     && grep -qxF '    for (NSString *k in [DMSMPreZoomPlaces() allKeys]) if ([DMSMKeyBundle(k) isEqualToString:bundle]) { [gSMPreZoomPlaces removeObjectForKey:k]; placesGone = YES; }' "$W/fo3" \
     && grep -qxF '    return placesGone;' "$W/fo3" && ! grep -q 'DMSMStateWrite\|dispatch_\|writeToFile\|Minimized\|gSMTurn\|DMSMTurn\|gSMFit\|gSMFree' "$W/fo3" \
-    && f1 'static void DMSMForgetApp(NSString *bundle) {' "$1" > "$W/fa3" && awk 'NR == 4' "$W/fa3" | grep -qxF '    if (DMSMForgetPlacesOf(bundle)) DMSMStateWrite();' \
+    && f1 'static void DMSMForgetApp(NSString *bundle) {' "$1" | pindrop > "$W/fa3" && awk 'NR == 4' "$W/fa3" | grep -qxF '    if (DMSMForgetPlacesOf(bundle)) DMSMStateWrite();' \
     && ! grep -q 'gSMPreZoom' "$W/fa3" && [ -s "$W/base-S" ] \
     && diff <(sed -n '/DMSMSetMinimized(bundle, NO);/,$p' "$W/fa3" | h5drop) <(f1 'static void DMSMForgetApp(NSString *bundle) {' "$W/base-S" | sed -n '/DMSMSetMinimized(bundle, NO);/,$p') > /dev/null \
     && [ "$(grep -c 'DMSMForgetPlacesOf(bundle)' "$1")" = 2 ]
@@ -569,12 +569,15 @@ for new, old in [
 sys.stdout.write(s)
 EOF
 h5drop() { python3 -I "$W/h5drop.py"; }
+# (a function without Pin Window's lifecycle calls, 1.8.9.2: DMSMToggleZoom's DMWindowPinOnKeyLifecycle and DMSMForgetApp's
+#  DMWindowPinOnBundleClosed, each one line, the pin's own state only; tools/test-windowpin.sh checks them)
+pindrop() { /usr/bin/grep -vE '^ +DMWindowPinOn(KeyLifecycle\(wk, NO, YES\)|BundleClosed\(bundle\));$'; }
 c3_unchanged() {
   [ -s "$W/base-S" ] || return 1
   for h in 'static id DMSMNoFitPlace(id stage) {' 'static id DMSMOwnAttrsFor(NSString *key, BOOL windowed, id *ownItemOut) {' 'static void DMSMTurnForgetClosed(void) {' 'static void DMSMFitTick(BOOL force) {' \
            'static BOOL DMSMToggleZoom(NSString *key) {' 'static BOOL DMSMAttrsOwnSize(id attrs) {' 'static void DMLaunchIntoTile(NSString *bundleID, CGRect frame) {' \
            'static void DMPromptBeforeLaunch(NSString *newBundle, NSString *leftBundle, NSString *rightBundle, void (^launch)(CGRect frame)) {'; do
-    f1 "$h" "$1" | h2drop | f3drop | g1drop | h3drop | h5drop > "$W/u1"; f1 "$h" "$W/base-S" > "$W/u0"; [ -s "$W/u0" ] && cmp -s "$W/u0" "$W/u1" || return 1
+    f1 "$h" "$1" | h2drop | f3drop | g1drop | h3drop | h5drop | pindrop > "$W/u1"; f1 "$h" "$W/base-S" > "$W/u0"; [ -s "$W/u0" ] && cmp -s "$W/u0" "$W/u1" || return 1
   done
 }
 c3_debug() {

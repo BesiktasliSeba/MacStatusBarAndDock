@@ -459,11 +459,12 @@ void DMDockStyleFollow(UIView *platter) {
 }
 
 // ---- the open apps' lights: the running dot as each style draws it ----
+#include "../common/StandardRenderer.h"
 static UIImage *DMStyleGlowImage(BOOL blue) {
     static UIImage *img[2];
     if (!img[blue]) {
         CGSize z = blue ? CGSizeMake(64, 38) : CGSizeMake(44, 44);
-        img[blue] = [[[UIGraphicsImageRenderer alloc] initWithSize:z] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        img[blue] = [MSBDStandardImageRenderer(z) imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
             MSBDDrawGlowDot(ctx.CGContext, CGRectMake(0, 0, z.width, z.height), blue);
         }];
     }

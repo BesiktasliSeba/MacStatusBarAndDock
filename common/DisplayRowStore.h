@@ -139,7 +139,7 @@ static inline BOOL MSBDDispStoreSwitchOn(NSDictionary *all, const char *key) { i
 static inline BOOL MSBDDispStoreScaleOn(NSDictionary *all) { return MSBDDispStoreLayerOn(all) && MSBDDispStoreSwitchOn(all, MSBD_DISP_SCALE_SWITCH_KEY); }
 static inline NSArray<NSArray *> *MSBDDispStoreScaleChoices(NSDictionary *all, NSDictionary *info, int *now) {
     unsigned long long mask = [info[@"scales"] isKindOfClass:[NSNumber class]] ? [info[@"scales"] unsignedLongLongValue] : 0;
-    if (now) *now = [info[@"scaleNow"] isKindOfClass:[NSNumber class]] ? [info[@"scaleNow"] intValue] : 0;
+    if (now) *now = [info[@"scaleNow"] isKindOfClass:[NSNumber class]] ? [info[@"scaleNow"] intValue] : -1;   // (-1: not read; 0 is Larger Text)
     if (!MSBDDispScaleRowWanted(mask) || !MSBDDispStoreScaleOn(all)) return @[];
     NSDictionary *names = [info[@"scaleNames"] isKindOfClass:[NSDictionary class]] ? info[@"scaleNames"] : @{};
     int listed[MSBD_DISP_SCALE_MAX];
