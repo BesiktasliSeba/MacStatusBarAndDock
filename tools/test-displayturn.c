@@ -4,6 +4,13 @@
 // iPads: the M1 (834 x 1194 points; its panel drawn landscape, interface orientation 3 up), the iPad 2 (768 x 1024; panel drawn portrait), the 17.5
 // (1024 x 1366). Frames seen on the M1: Settings' and Maps' windows (1 Nov), a Bottom Half window (8fa2b25), the S1 double turn. Run by
 // test-displayturn.sh.
+// 1.8.9.4: the two forms a window engine's frame comes in (DisplayTurn.h "the terms a window engine's frame comes in"): the frames of a
+// device's own log for windows opened over the Home Screen and over a full-screen app (iPadOS 15.6.1, 1 Dec 2026), then every window, display and landscape side with
+// the engine's two forms built from first principles (UIKit's conversion to a key window in the interface's or in the display's space, then
+// the engine's turn of the size). AsBuilt is the frame the app gets; built against a header from before 1.8.9.4 (no MSBD_WINDOW_FRAME_TERMS)
+// it is the old path, and the rows of the windows opened over a full-screen app fail with the log's own numbers.
+// The engine's first frame comes in two sizes as well: the window's app area (an app that starts), or the whole window at the engine's opening
+// scale (an app that already runs: 97 % of the window, the same log); both are in every sweep, up to a window as wide as the screen.
 #include <stdio.h>
 #include <math.h>
 #include "../statusbar/DisplayTurn.h"
@@ -30,6 +37,16 @@ static CGPoint FromFixed(CGPoint p, long o, double w, double h) {
     return p;
 }
 static const struct { const char *name; double w, h; } kDisplays[3] = { { "M1", 834, 1194 }, { "iPad 2", 768, 1024 }, { "17.5", 1024, 1366 } };
+// The frame a window's app gets for a frame the engine sent (f; o: the scene's orientation; window: the window's own size on the screen), as
+// StatusBar.x's scene hooks do it: put in the screen's terms where it comes in when it is in the display's, turned for the app once at the end.
+#ifdef MSBD_WINDOW_FRAME_TERMS
+static CGRect AsBuilt(CGRect f, long o, double w, double h, CGSize window) {
+    if (MSBDWindowFrameInDisplayTerms(f, o, window)) f = MSBDWindowFrameFromDisplayTerms(f, o, w, h);
+    return MSBDFrameForApp(f, o, w, h);
+}
+#else   // (a header from before 1.8.9.4: every frame turned as it came)
+static CGRect AsBuilt(CGRect f, long o, double w, double h, CGSize window) { (void)window; return MSBDFrameForApp(f, o, w, h); }
+#endif
 
 int main(void) {
     char what[256];
@@ -94,6 +111,86 @@ int main(void) {
     }
     Check("the quarter-turn rule: a quarter either way is one, none and a half turn either way are not", MSBDStillQuarter(M_PI_2) && MSBDStillQuarter(-M_PI_2) && !MSBDStillQuarter(0) && !MSBDStillQuarter(M_PI) && !MSBDStillQuarter(-M_PI));
     Check("  ... and the M1 in its keyboard's landscape (3) needs no turn at all (its panel is drawn that way up)", near(MSBDStillAngle(3, 1194, 834), 0) && !MSBDStillQuarter(MSBDStillAngle(3, 1194, 834)));
+    // ---- 1.8.9.4: the engine's frame over the Home Screen and over a full-screen app (the device's log: landscape 3, display 834 x 1194) ----
+    {
+        CGSize win = CGSizeMake(943, 668);   // (the window on the screen: Aerial's stage {{125, 42}, {943, 668}}, its app area 931 x 643)
+        CGRect home = CGRectMake(125, 42, 643, 931), over = CGRectMake(149, 125, 931, 643), laid = CGRectMake(131, 66, 643, 931);
+        Frame("over the Home Screen: the engine's {{125, 42}, {643, 931}} reaches the app as {{149, 125}, {643, 931}} (as before)", AsBuilt(home, 3, 834, 1194, win), CGRectMake(149, 125, 643, 931));
+        Frame("the engine's layout pass, either way: {{131, 66}, {643, 931}} reaches the app as {{125, 131}, {643, 931}} (as before)", AsBuilt(laid, 3, 834, 1194, win), CGRectMake(125, 131, 643, 931));
+        CGRect got = AsBuilt(over, 3, 834, 1194, win);
+        Frame("over a full-screen app (Photos, Music, 05:22): the engine's {{149, 125}, {931, 643}} reaches the app as {{149, 125}, {643, 931}}, not {{-222, 149}, {931, 643}}", got, CGRectMake(149, 125, 643, 931));
+        Check("  ... so the app's interface stays 931 x 643, the window's (a landscape scene's interface is its frame's size turned)", near(got.size.height, 931) && near(got.size.width, 643));
+        Check("  ... and both forms of the same window reach the app as one frame", sameRect(got, AsBuilt(home, 3, 834, 1194, win)));
+        Frame("over a full-screen app, the window placed at {{175, 86}} (Safari, 05:26): {{105, 175}, {931, 643}} reaches the app as {{105, 175}, {643, 931}}, not {{-272, 105}, {931, 643}}",
+              AsBuilt(CGRectMake(105, 175, 931, 643), 3, 834, 1194, win), CGRectMake(105, 175, 643, 931));
+        Frame("a taller window over the Home Screen (943 x 676, 1 Dec 19:19): {{125, 42}, {651, 931}} reaches the app as {{141, 125}, {651, 931}}", AsBuilt(CGRectMake(125, 42, 651, 931), 3, 834, 1194, CGSizeMake(943, 676)), CGRectMake(141, 125, 651, 931));
+#ifdef MSBD_WINDOW_FRAME_TERMS
+        Check("the form is read from the frame and the window: over a full-screen app in the display's terms, over the Home Screen and from the layout pass not",
+              MSBDWindowFrameInDisplayTerms(over, 3, win) && !MSBDWindowFrameInDisplayTerms(home, 3, win) && !MSBDWindowFrameInDisplayTerms(laid, 3, win));
+        Frame("  ... and in the screen's terms it is the Home Screen's form: {{125, 42}, {643, 931}}", MSBDWindowFrameFromDisplayTerms(over, 3, 834, 1194), home);
+        Check("  ... which is not taken for the display's terms again (put there once)", !MSBDWindowFrameInDisplayTerms(MSBDWindowFrameFromDisplayTerms(over, 3, 834, 1194), 3, win));
+        Check("a portrait scene (1, 2) has one form: never the display's terms", !MSBDWindowFrameInDisplayTerms(over, 1, win) && !MSBDWindowFrameInDisplayTerms(over, 2, win) && !MSBDWindowFrameInDisplayTerms(CGRectMake(40, 60, 643, 931), 1, CGSizeMake(655, 956)));
+        Check("a frame that is not this window's size either way (a window being resized, a trimmed one, a minimized one) keeps its form",
+              !MSBDWindowFrameInDisplayTerms(over, 3, CGSizeMake(700, 500)) && !MSBDWindowFrameInDisplayTerms(over, 3, CGSizeMake(1100, 700)) && !MSBDWindowFrameInDisplayTerms(over, 3, CGSizeMake(72, 72))
+              && !MSBDWindowFrameInDisplayTerms(over, 3, CGSizeMake(1100, 660)) && !MSBDWindowFrameInDisplayTerms(over, 3, CGSizeMake(943, 760)));   // (wider only, taller only)
+        Check("a window too near a square to tell (680 x 668) keeps its form: its shape is the same both ways",
+              !MSBDWindowFrameInDisplayTerms(CGRectMake(149, 125, 668, 643), 3, CGSizeMake(680, 668)) && !MSBDWindowFrameInDisplayTerms(CGRectMake(125, 42, 643, 668), 3, CGSizeMake(680, 668)));
+#endif
+        // (an app that already runs, opened over a full-screen app, 21:29: the engine's first frame is the whole window at its opening scale, 97 %)
+        CGRect warm = CGRectMake(134.02, 139.145, 914.71, 647.96);
+        Frame("over a full-screen app, an app that already runs (Music, 21:29): the engine's {{134.02, 139.145}, {914.71, 647.96}} reaches the app as {{134.02, 139.145}, {647.96, 914.71}}",
+              AsBuilt(warm, 3, 834, 1194, win), CGRectMake(134.02, 139.145, 647.96, 914.71));
+        // (the same on the largest display, 1024 x 1366, with a window nearly as wide as the screen: 97 % of 1340 x 900 at its middle, the window at {{13, 62}})
+        CGSize wide = CGSizeMake(1340, 900);
+        CGRect wideWarm = CGRectMake(1024 - (62 + 13.5) - 873, 13 + 20.1, 1299.8, 873);   // (the display's terms: x = w - y - height, y = x; the size as on the screen)
+        CGRect wideGot = AsBuilt(wideWarm, 3, 1024, 1366, wide);
+        Frame("  ... a 1340 x 900 window on a 1024 x 1366 display: {{75.5, 33.1}, {1299.8, 873}} reaches the app as {{75.5, 33.1}, {873, 1299.8}}", wideGot, CGRectMake(75.5, 33.1, 873, 1299.8));
+        Check("  ... so that app's interface stays 1299.8 x 873, the window's shape", near(wideGot.size.height, 1299.8) && near(wideGot.size.width, 873));
+    }
+    // ---- every display, landscape side and window: the engine's two forms from first principles reach the app as iOS's own frame of that window ----
+    {
+        static const double chrome[3][2] = { { 12, 25 }, { 12, 33 }, { 0, 24 } };   // (Aerial 5's two builds and 3.0: what the app area is smaller than the window)
+        for (int k = 0; k < 3; k++) {
+            double w = kDisplays[k].w, h = kDisplays[k].h;
+            for (long o = 3; o <= 4; o++) {
+                int same = 1, shape = 1, n = 0, told = 1, square = 1, nsq = 0;
+                for (double x = 0; x <= 300; x += 75) for (double y = 24; y <= 200; y += 44) for (double W = 300; W <= h; W += 53) for (double H = 260; H <= 760; H += 47) for (int c = 0; c < 4; c++) {
+                    // (c 0-2: the app area on the screen, at the window's corner as the engine's first frame has it; c 3: the whole window at the
+                    // engine's opening scale, 97 %, about its middle: an app that already runs)
+                    double cw = c < 3 ? W - chrome[c][0] : W * 0.97, ch = c < 3 ? H - chrome[c][1] : H * 0.97;
+                    CGRect onScreen = c < 3 ? CGRectMake(x, y, cw, ch) : CGRectMake(x + (W - cw) / 2, y + (H - ch) / 2, cw, ch);
+                    CGRect screenForm = CGRectMake(onScreen.origin.x, onScreen.origin.y, ch, cw);   // (key window in the interface's space: the rect as it is, its size turned by the engine)
+                    double minX = 1e9, minY = 1e9, maxX = -1e9, maxY = -1e9;
+                    CGPoint p4[4] = { onScreen.origin, CGPointMake(CGRectGetMaxX(onScreen), onScreen.origin.y), CGPointMake(onScreen.origin.x, CGRectGetMaxY(onScreen)), CGPointMake(CGRectGetMaxX(onScreen), CGRectGetMaxY(onScreen)) };
+                    for (int i = 0; i < 4; i++) { CGPoint p = ToFixed(p4[i], o, w, h); minX = fmin(minX, p.x); minY = fmin(minY, p.y); maxX = fmax(maxX, p.x); maxY = fmax(maxY, p.y); }
+                    CGRect fixed = CGRectMake(minX, minY, maxX - minX, maxY - minY);   // (iOS's own frame of that window: what UIKit's conversion to a key window in the display's space gives)
+                    CGRect displayForm = CGRectMake(fixed.origin.x, fixed.origin.y, fixed.size.height, fixed.size.width);   // (... its size turned back by the engine)
+                    CGSize win = CGSizeMake(W, H);
+                    if (fabs(W - H) <= 40.0 + (c < 3 ? fabs(chrome[c][0] - chrome[c][1]) : 0.03 * fmax(W, H))) {   // (too near a square to tell: no form may be taken for the other with a changed shape)
+                        nsq++;
+                        CGRect a = AsBuilt(screenForm, o, w, h, win);
+                        if (!sameRect(a, fixed)) square = 0;
+                        continue;
+                    }
+                    n++;
+                    CGRect a = AsBuilt(screenForm, o, w, h, win), b = AsBuilt(displayForm, o, w, h, win);
+                    if (!sameRect(a, fixed) || !sameRect(b, fixed)) same = 0;
+                    if (!near(b.size.height, cw) || !near(b.size.width, ch)) shape = 0;
+#ifdef MSBD_WINDOW_FRAME_TERMS
+                    if (!MSBDWindowFrameInDisplayTerms(displayForm, o, win) || MSBDWindowFrameInDisplayTerms(screenForm, o, win) || !sameRect(MSBDWindowFrameFromDisplayTerms(displayForm, o, w, h), screenForm)) told = 0;
+#endif
+                }
+                snprintf(what, sizeof what, "%s, orientation %ld: the engine's frame made against a key window in the interface's space or in the display's reaches the app as iOS's own frame of the window (%d windows)", kDisplays[k].name, o, n);
+                Check(what, same && n > 1000);
+                snprintf(what, sizeof what, "%s, orientation %ld: ... the app's interface is the window's app area either way", kDisplays[k].name, o);
+                Check(what, shape);
+                snprintf(what, sizeof what, "%s, orientation %ld: ... each form told from the other, and the display's put in the screen's terms is the other form", kDisplays[k].name, o);
+                Check(what, told);
+                snprintf(what, sizeof what, "%s, orientation %ld: a near-square window's screen form is left as it is (%d windows)", kDisplays[k].name, o, nsq);
+                Check(what, square && nsq > 50);
+            }
+        }
+    }
     printf("%s: %d of %d checks pass\n", fails ? "test-displayturn FAILED" : "test-displayturn", checks - fails, checks);
     return fails ? 1 : 0;
 }

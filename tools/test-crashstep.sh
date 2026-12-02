@@ -261,6 +261,14 @@ got = [first(sym, n) for n in ('_DMDispPanelSendEvent', '_DMDispPanelTouch', '_D
 check(got == ['transparent', 'displaySettings', 'displaySettings'], 'the TV panel\'s -[SpringBoard sendEvent:] pass-through is passed over (on every touch stack), what it calls is Display Settings\' (got %s)' % got)
 got = [first(fil, n) for n in ('MSWDisplays.h', 'MacSwitcher.h', 'MacSwitcherSM.h', 'MacSwitcherButton.h')]
 check(got == ['macSwitcher'] * 4, 'the Mac Switcher\'s desktops per display (MSWDisplays.h) are the Mac Switcher\'s, with its other files (got %s)' % got)
+got = [first(sym, n) for n in ('_DMPinSMContentLayout', '_DMPinSMTapForward', '_DMPinSMClickForward', '_DMPinSMTapCard', '_DMPinTouchInsideHigherPinnedCard', '_DMPinAfterSMClickForward')]
+check(got == ['transparent'] * 3 + ['pinWindow'] * 3, 'Pin Window\'s three Stage Manager hook wrappers are passed over, while DMPinSMTapCard, DMPinTouchInsideHigherPinnedCard and DMPinAfterSMClickForward map to pinWindow (got %s)' % got)
+wp = open('../statusbar/WindowPin.h').read()
+ok_pin_noinline = ('__attribute__((noinline)) static BOOL DMPinTouchInsideHigherPinnedCard(' in wp
+                   and '__attribute__((noinline)) static void DMPinAfterSMClickForward(' in wp
+                   and '__attribute__((noinline)) static UIView *DMPinSMTapCard(' in wp
+                   and 'DMPinAfterSMClickForward(gesture);' in wp)
+check(ok_pin_noinline, 'Pin Window\'s tap/click helpers under transparent Stage Manager hooks are __attribute__((noinline)) so release builds cannot inline them into transparent frames')
 sys.exit(1 if bad else 0)
 PY
 echo "== Window Tiling Shortcuts and Custom Shortcuts in the rules (review of 1.8.7: on for new installs, no rule named them; crashmap-keys-check.py)"
@@ -534,6 +542,13 @@ if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
   for f in DMFitIfNeeded DMFitWindowContent; do
     echo "$TEXT" | grep -q " _$f\$" && real "core-flex-$f" "pref MacStatusBarCore $D flexResizeWindows 0 *" --symbol "$DSYM" MacStatusBarCore "^_?$f\$"
   done
+  if echo "$TEXT" | grep -q " _DMPinAfterSMClickForward\$"; then
+    real core-pin-higher "part pinWindow - - 0 Pin Window|pinned windows" --symbol "$DSYM" MacStatusBarCore '^_?DMPinTouchInsideHigherPinnedCard$' --then '^_?DMPinSMTapForward$'
+    real core-pin-afterclick "part pinWindow - - 0 Pin Window|pinned windows" --symbol "$DSYM" MacStatusBarCore '^_?DMPinAfterSMClickForward$' --then '^_?DMPinSMClickForward$'
+    real core-pin-tapcard "part pinWindow - - 0 Pin Window|pinned windows" --symbol "$DSYM" MacStatusBarCore '^_?DMPinSMTapCard$' --then '^_?DMPinSMTapForward$'
+  else
+    echo "SKIP  Pin Window out-of-line helper built-map cases: the map was built before DMPinAfterSMClickForward"
+  fi
 else
   echo "== (no built map: build the package to test it)"
 fi

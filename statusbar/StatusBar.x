@@ -484,10 +484,14 @@ static const void *kShotKey = &kShotKey;
 // left in English and the right in Hebrew -- and each frame and sideways shift is turned into the view's own through these helpers (before 1.3.3
 // the bar looked for the clock in the left half only: with a right-to-left language it took the battery percentage for the clock, or found nothing
 // and kept every new status bar copy invisible for 30 s). Left-to-right languages: each helper hands back its input.
+#include "../common/PixelGrid.h"
 static inline BOOL DMBarRTL(UIView *v) { return v.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft; }
 static inline CGRect DMBarRect(UIView *fg, BOOL rtl, CGRect r) {   // leading coordinates <-> the view's own (the same turn both ways)
     if (rtl) r.origin.x = fg.bounds.size.width - r.origin.x - r.size.width;
     return r;
+}
+static inline CGRect DMBarSnapRect(UIView *fg, BOOL rtl, CGRect r) {
+    return DMBarRect(fg, rtl, MSBDPixelSnapRect(r, MSBDScreenScaleForView(fg)));
 }
 static inline CGFloat DMBarLead(UIView *fg, BOOL rtl, CGRect r) { return DMBarRect(fg, rtl, r).origin.x; }          // a rect's edge nearest the leading end
 static inline CGFloat DMBarTrail(UIView *fg, BOOL rtl, CGRect r) { return CGRectGetMaxX(DMBarRect(fg, rtl, r)); }   // its edge nearest the trailing end
@@ -5974,6 +5978,34 @@ static id DMWindowSettingsForApp(id scene, id settings) {
 #endif
     return copy;
 }
+// The window engine's own terms (1.8.9.4; DisplayTurn.h has the rule and where it comes from). Aerial works a window's frame out against
+// SpringBoard's key window. With a full-screen app in front that is the App Switcher's window, in the display's space, and the frame comes with
+// its place in the display's terms and its size not turned: a 643 x 931 interface for a 931 x 643 window until Aerial's next layout pass, in
+// which Photos and Music aborted (iPadOS 15.6.1, Aerial 5.1, a window opened over a full-screen app, every time). Such a frame is put in the
+// screen's terms where the engine's updates come in, the two-argument hook, before anything reads it: so it is kept as the last sane frame,
+// passed on to the scene its window shows and turned for its app like every other frame of the window, once, at the end. Not a frame the scene
+// already has (SpringBoard's own resend), and never our own sends: they go past that hook, in the screen's terms by construction.
+// Kill switch (debug builds): /tmp/msb-noengineterms.
+static id DMWindowSettingsInScreenTerms(id scene, id settings) {
+    SEL fs = NSSelectorFromString(@"frame"), os = NSSelectorFromString(@"interfaceOrientation"), setF = NSSelectorFromString(@"setFrame:");
+    if (![settings respondsToSelector:fs] || ![settings respondsToSelector:os]) return settings;
+    CGRect f = ((CGRect (*)(id, SEL))objc_msgSend)(settings, fs);
+    long o = ((long (*)(id, SEL))objc_msgSend)(settings, os);
+    if (!DMWindowFrameTurns(scene, f, o) || DMTestFlag("/tmp/msb-noengineterms")) return settings;   // (iPadOS 15, Aerial, a landscape scene, a live window's frame)
+    NSString *bundle = DMBundleOfSceneID(scene);
+    UIView *stage = bundle.length ? DMStageForBundle(bundle) : nil;
+    if (!stage || !MSBDWindowFrameInDisplayTerms(f, o, stage.bounds.size)) return settings;
+    CGRect cur = CGRectNull; @try { cur = ((CGRect (*)(id, SEL))objc_msgSend)([scene valueForKey:@"settings"], fs); } @catch (id e) {}
+    if (CGRectEqualToRect(cur, f)) return settings;   // (the frame the scene has: nothing new for its app)
+    id copy = [settings respondsToSelector:@selector(mutableCopy)] ? [settings mutableCopy] : nil;
+    if (![copy respondsToSelector:setF]) return settings;
+    CGSize sc = [UIScreen mainScreen].bounds.size;
+    CGRect s = MSBDWindowFrameFromDisplayTerms(f, o, MIN(sc.width, sc.height), MAX(sc.width, sc.height));
+    ((void (*)(id, SEL, CGRect))objc_msgSend)(copy, setF, s);
+    DM_FEATURE_MARK("window-scene-frame-engine-terms");
+    DMLog([NSString stringWithFormat:@"[sceneframe] %@: the engine's frame %@ is in the display's terms (window %@ on the screen, orientation %ld): %@ in the screen's", bundle, NSStringFromCGRect(f), NSStringFromCGSize(stage.bounds.size), o, NSStringFromCGRect(s)]);
+    return copy;
+}
 // A scene has the window frame f (the screen's terms) as it was sent: as it is, or turned into the display's space where a window's frame turns
 // (DMWindowSettingsForApp) -- the frame read back from the scene is the one its app got.
 static BOOL DMSceneHasWindowFrame(id scene, CGRect has, CGRect f, long o) {
@@ -6244,6 +6276,7 @@ static void DMPassWindowFrameToShownScene(id scene, id settings) {
     settings = DMZetsuHoldBackWhileLocked(self, settings, context);
     settings = DMHoldBackUnwantedForeground(self, settings, context);
     settings = DMZetsuFlexSettings(self, settings);
+    settings = DMWindowSettingsInScreenTerms(self, settings);   // (the engine's frame made over a full-screen app: in the screen's terms before anything reads it)
     settings = DMSaneSceneSettings(self, settings);
     settings = DMPortraitWindowSettings(self, settings);
     // SpringBoard sends the scenes of apps that are not in its layout to the background when the App Switcher closes or a full-screen app opens. A windowed
@@ -19843,6 +19876,7 @@ static void DMNoteOwnPasteboardCopy(void) {
 #include "CrashReporter.h"  // (Mac-style Crash Reporter alert, symbolicated Problem Report window, Recent Crash Reports: 1.8.9.2)
 #include "Desktop.h"        // (Finder's desktop: the Desktop folder's icons on the Home Screen's first page)
 #include "DesktopWallpaper.h"   // (Settings > Desktop > Desktop Picture: our picture behind page 1, 1.8.6)
+#include "LockFirstPage.h"  // (Settings > Desktop > Fix View to First Page and the desktop's own View menu, 1.8.9.4)
 #include "MoreSpace.h"   // (1.8.7 commit 13: More Space -- a display's scales, Apple's own call; kept or reverted)
 #include "DisplaySettings.h"   // (1.8.7 commit 11: the Display menu and the Display Settings window, on the iPad and on the TV)
 static void DMDesktopAreaChanged(void) { [gDesktop setNeedsLayout]; }
@@ -19950,6 +19984,9 @@ static void DMOpenFinderViewMenu(UIButton *btn) {
         DMFinderRow(@"as List", @"⌘2", f, f != nil, ^(DMFinderWindow *w) { [w dm_setIcons:NO]; }),
         [NSNull null],
     ]];
+#ifdef MSBD_LOCK_FIRST_PAGE_MENU_ROW
+    MSBD_LOCK_FIRST_PAGE_MENU_ROW(items, btn);
+#endif
     // Sort By (1.8.4.2 item 4): the front window's folder, its choice ticked; the list's and the icons' alike. Our bar menus have no submenus, so
     // its keys are a group under a "Sort By" heading (the window's own menu on empty space has the Mac's Sort By submenu, Finder.h).
     [items addObject:[[DMRow alloc] initWithTitle:@"Sort By" enabled:NO handler:nil]];
@@ -22139,7 +22176,7 @@ static void DMOpenMenuForButton(UIButton *b) {
     else if (b == objc_getAssociatedObject(fg, kDispButtonKey)) DMDispMenuOpen(b);
     else if (b == objc_getAssociatedObject(fg, kAudioButtonKey)) DMOpenAudioMenu(b);
     else if (b == objc_getAssociatedObject(fg, kFileButtonKey)) DMOpenFinderFileMenu(b);
-    else if (b == objc_getAssociatedObject(fg, kViewButtonKey)) DMOpenFinderViewMenu(b);
+    else if (b == objc_getAssociatedObject(fg, kViewButtonKey)) { if (DMFinderNamedInBar()) DMOpenFinderViewMenu(b); else DMFinderDesktopViewMenuOpen(b); }
     else if (DMAMSlotOf(b) >= 0) DMOpenAppOwnMenu(b);   // (one of the app's own menus: AppMenus.h)
 }
 
@@ -22557,9 +22594,9 @@ static CGFloat DMLayoutTitle(UIView *fg, BOOL rtl, const void *labelKey, const v
     }
     CGFloat w = MIN(natural.CGSizeValue.width, maxW), h = natural.CGSizeValue.height;   // (its colour: DMApplyBarItemColor, with every other item)
     CGFloat k = DMBarItemScale(fg);   // (Menu Bar Size, 1.7.3: its touch area and the open menu's highlight x the size's scale; 1 at Small)
-    label.frame = DMBarRect(fg, rtl, CGRectMake(x, centreY + kTitleDrop * k - h / 2.0, w, h));
+    label.frame = DMBarSnapRect(fg, rtl, CGRectMake(x, centreY + kTitleDrop * k - h / 2.0, w, h));
     btn.frame = DMBarRect(fg, rtl, CGRectMake(x - 8.0 * k, 0, w + 16.0 * k, DMBarCopyHeight(fg)));
-    pill.frame = CGRectInset(btn.frame, 3.0 * k, 3.0 * k);
+    pill.frame = MSBDPixelSnapRect(CGRectInset(btn.frame, 3.0 * k, 3.0 * k), MSBDScreenScaleForView(fg));
     pill.layer.cornerRadius = 5.0 * k;
     [fg bringSubviewToFront:label];
     [fg bringSubviewToFront:btn];
@@ -23313,7 +23350,8 @@ static DMTNRow *DMTNMakeRow(id r, CGFloat W) {
         UIButton *x = [UIButton buttonWithType:UIButtonTypeCustom];
         x.frame = CGRectMake(4.0, 4.0, 20.0, 20.0);
         x.backgroundColor = [UIColor secondarySystemBackgroundColor]; x.layer.cornerRadius = 10.0;
-        x.layer.borderWidth = 1.0 / [UIScreen mainScreen].scale; x.layer.borderColor = [UIColor separatorColor].CGColor;
+        CGFloat tnHair = MSBDPixelHairline(MSBDScreenScaleForView(gTNBox ?: gTNToday));
+        x.layer.borderWidth = tnHair; x.layer.borderColor = [UIColor separatorColor].CGColor;
         UIImageSymbolConfiguration *xc = [UIImageSymbolConfiguration configurationWithPointSize:8.0 weight:UIImageSymbolWeightBold];
         [x setImage:[UIImage systemImageNamed:@"xmark" withConfiguration:xc] forState:UIControlStateNormal];
         x.tintColor = [UIColor secondaryLabelColor]; x.alpha = 0.0; x.accessibilityLabel = @"Clear";
@@ -23322,7 +23360,7 @@ static DMTNRow *DMTNMakeRow(id r, CGFloat W) {
         UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:[DMTNTarget shared] action:NSSelectorFromString(@"rowHover:")];
         [row addGestureRecognizer:hover];
     }
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(kTNPad, 0, W - 2.0 * kTNPad, 1.0 / [UIScreen mainScreen].scale)];
+    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(kTNPad, 0, W - 2.0 * kTNPad, MSBDPixelHairline(MSBDScreenScaleForView(gTNBox ?: gTNToday)))];
     sep.backgroundColor = [UIColor separatorColor]; sep.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     [row addSubview:sep]; row.separator = sep;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:[DMTNTarget shared] action:NSSelectorFromString(@"rowTap:")];
@@ -23442,7 +23480,7 @@ static UIView *DMTNMakeBox(UIStackView *column, CGFloat W) {
     [header addSubview:clear];
     [box addSubview:header]; gTNHeader = header;
     UIView *more = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, kTNMoreH)]; more.autoresizingMask = UIViewAutoresizingFlexibleWidth;
-    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(kTNPad, 0, W - 2.0 * kTNPad, 1.0 / [UIScreen mainScreen].scale)];
+    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(kTNPad, 0, W - 2.0 * kTNPad, MSBDPixelHairline(MSBDScreenScaleForView(column)))];
     sep.backgroundColor = [UIColor separatorColor]; sep.autoresizingMask = UIViewAutoresizingFlexibleWidth; [more addSubview:sep];
     UILabel *ml = DMTNLabel(14, UIFontWeightMedium, [UIColor systemBlueColor]); ml.frame = CGRectMake(kTNPad, 0, W - 2.0 * kTNPad, kTNMoreH);
     ml.accessibilityTraits = UIAccessibilityTraitButton;
@@ -25897,7 +25935,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     } else {
         lf = CGRectMake(baseLeft, timeCentre.y - logo.bounds.size.height / 2.0, logo.bounds.size.width, logo.bounds.size.height);
     }
-    logo.frame = DMBarRect(fg, rtl, lf);
+    logo.frame = DMBarSnapRect(fg, rtl, lf);
     logo.hidden = NO;
     [fg bringSubviewToFront:logo];
 
@@ -25929,7 +25967,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     btn.hidden = NO;
     btn.frame = DMBarRect(fg, rtl, CGRectMake(MAX(0.0, lf.origin.x - kLogoHitSlop * k), 0, lf.size.width + 2.0 * kLogoHitSlop * k, barH));
     UIView *pillView = objc_getAssociatedObject(fg, kPillKey);
-    pillView.frame = CGRectInset(btn.frame, 3.0 * k, 3.0 * k);
+    pillView.frame = MSBDPixelSnapRect(CGRectInset(btn.frame, 3.0 * k, 3.0 * k), MSBDScreenScaleForView(fg));
     pillView.layer.cornerRadius = 5.0 * k;
     [fg bringSubviewToFront:btn];
 
@@ -26078,7 +26116,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     MSBDBattRightSide side = DMBattCCLayout(fg, rtl, clockEdge, timeCentre.y, timeFont, k, gShowSpotlight, spotW, kSpotHitSlop * k, kSpotClockGap * k);
     CGFloat spotLeft = side.spotLead;
     if (gShowSpotlight) {
-        spotIcon.frame = DMBarRect(fg, rtl, CGRectMake(spotLeft, timeCentre.y - spotH / 2.0, spotW, spotH));
+        spotIcon.frame = DMBarSnapRect(fg, rtl, CGRectMake(spotLeft, timeCentre.y - spotH / 2.0, spotW, spotH));
         spotBtn.frame = DMBarRect(fg, rtl, CGRectMake(side.spotBtnLead, 0, side.spotBtnTrail - side.spotBtnLead, barH));
         [fg bringSubviewToFront:spotIcon];
         [fg bringSubviewToFront:spotBtn];
@@ -26086,7 +26124,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     CGFloat iconsEnd = side.iconsEnd;
 
     if (needProxy && !dateOff) {
-        dateProxy.frame = DMBarRect(fg, rtl, CGRectMake(clockLeft, timeCentre.y - proxyH / 2.0, proxyW, proxyH));
+        dateProxy.frame = DMBarSnapRect(fg, rtl, CGRectMake(clockLeft, timeCentre.y - proxyH / 2.0, proxyW, proxyH));
         [fg bringSubviewToFront:dateProxy];
     }
     {   // the clock (date + time) opens the Today View (DMToggleTodayView)
@@ -26226,7 +26264,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         if (gVPNActive && left < CGFLOAT_MAX && vpnIcon.image) {
             CGFloat w = ceil(vpnIcon.image.size.width * k), h = ceil(vpnIcon.image.size.height * k);   // (iOS's own badge picture: drawn x k, aspect fit)
             left -= 8.0 * k + w;
-            vpnIcon.frame = DMBarRect(fg, rtl, CGRectMake(left, timeCentre.y - h / 2.0, w, h));
+            vpnIcon.frame = DMBarSnapRect(fg, rtl, CGRectMake(left, timeCentre.y - h / 2.0, w, h));
             vpnButton.frame = DMBarRect(fg, rtl, CGRectMake(left - 6.0 * k, 0, w + 12.0 * k, barH));
             [fg bringSubviewToFront:vpnIcon]; [fg bringSubviewToFront:vpnButton];
         }
@@ -26248,7 +26286,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
             if (show) {
                 CGFloat w = ceil(muteIcon.image.size.width), h = ceil(muteIcon.image.size.height);
                 left -= 8.0 * k + w;
-                muteIcon.frame = DMBarRect(fg, rtl, CGRectMake(left, round(timeCentre.y - h / 2.0), w, h));   // (rounded like the Wi-Fi icon's: the same line)
+                muteIcon.frame = DMBarSnapRect(fg, rtl, CGRectMake(left, timeCentre.y - h / 2.0, w, h));   // (snapped like the Wi-Fi icon's: the same line)
                 [fg bringSubviewToFront:muteIcon];
             }
         }
@@ -26277,7 +26315,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         if (gSSHActive && left < CGFLOAT_MAX && sshIcon.image) {
             CGFloat w = ceil(sshIcon.image.size.width), h = ceil(sshIcon.image.size.height);
             left -= 8.0 * k + w;
-            sshIcon.frame = DMBarRect(fg, rtl, CGRectMake(left, timeCentre.y - h / 2.0, w, h));
+            sshIcon.frame = DMBarSnapRect(fg, rtl, CGRectMake(left, timeCentre.y - h / 2.0, w, h));
             sshButton.frame = DMBarRect(fg, rtl, CGRectMake(left - 6.0 * k, 0, w + 12.0 * k, barH));
             [fg bringSubviewToFront:sshIcon]; [fg bringSubviewToFront:sshButton];
         }
@@ -26303,7 +26341,9 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
                                      ^(UIButton *b) { DMLog(@"[appbutton] tapped"); DMOpenAppMenu(b); });
     BOOL finderTitles = !barTV && DMFinderNamedInBar() && appRight > 0;   // (our Finder in front, a Finder window or its Quick Look: File and View too, like a Mac's Finder;
                                                                   //  not for TextEdit, Activity Monitor or Display Settings, our other windows -- audit M7 of 1.8.7.2)
-    if (!finderTitles) for (NSValue *k in @[[NSValue valueWithPointer:kFileLabelKey], [NSValue valueWithPointer:kFileButtonKey], [NSValue valueWithPointer:kViewLabelKey], [NSValue valueWithPointer:kViewButtonKey]])
+    BOOL desktopView = !barTV && gFinderOn && !finderTitles && !frontApp && !DMNativeActiveApp() && appRight > 0;   // (1.8.9.4: the desktop's own View menu on the iPad's bar)
+    BOOL viewShown = NO;
+    if (!finderTitles) for (NSValue *k in @[[NSValue valueWithPointer:kFileLabelKey], [NSValue valueWithPointer:kFileButtonKey]])
         ((UIView *)objc_getAssociatedObject(fg, k.pointerValue)).hidden = YES;
     // The app's own menus (1.8.5 item 3, AppMenus.h): File before Edit, the others after it, in the room our own titles after them leave (Go,
     // Window while windowing, Audio while something plays). A title that doesn't fit whole is left out with the ones after it. Not for our Finder
@@ -26338,10 +26378,11 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         CGFloat editRight = DMLayoutTitle(fg, rtl, kEditLabelKey, kEditButtonKey, kEditPillKey, @"Edit", UIFontWeightRegular, timeFont,
                                           timeCentre.y, editStart, titleMaxRight,
                                           ^(UIButton *b) { DMLog(@"[editbutton] tapped"); DMOpenEditMenu(b); });
-        if (editRight > 0 && finderTitles) {
+        if (editRight > 0 && (finderTitles || desktopView)) {
             CGFloat viewRight = DMLayoutTitle(fg, rtl, kViewLabelKey, kViewButtonKey, kViewPillKey, @"View", UIFontWeightRegular, timeFont,
-                                              timeCentre.y, editRight + kTitleGap * k, titleMaxRight, ^(UIButton *b) { DMOpenFinderViewMenu(b); });
-            if (viewRight > 0) editRight = viewRight;
+                                              timeCentre.y, editRight + kTitleGap * k, titleMaxRight,
+                                              ^(UIButton *b) { if (DMFinderNamedInBar()) DMOpenFinderViewMenu(b); else DMFinderDesktopViewMenuOpen(b); });
+            if (viewRight > 0) { editRight = viewRight; viewShown = YES; }
         }
         if (editRight > 0) {
             for (NSString *t in amWant) {
@@ -26418,6 +26459,10 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         ((UIView *)objc_getAssociatedObject(fg, kDispButtonKey)).hidden = YES;
         ((UIView *)objc_getAssociatedObject(fg, kAudioLabelKey)).hidden = YES;
         ((UIView *)objc_getAssociatedObject(fg, kAudioButtonKey)).hidden = YES;
+    }
+    if (!viewShown) {
+        ((UIView *)objc_getAssociatedObject(fg, kViewLabelKey)).hidden = YES;
+        ((UIView *)objc_getAssociatedObject(fg, kViewButtonKey)).hidden = YES;
     }
     // (Scroll Menus That Don't Fit, 1.8.8.2: where the rule above left the app's last menus out, the titles between its name and our Go are a strip
     //  that scrolls instead, ours at the place kept for them -- statusbar/MenuStrip.h; anywhere else it changes nothing)
@@ -33327,6 +33372,7 @@ static void DMRunTrigger(NSString *cmd) {
     else if ([cmd hasPrefix:@"rstrip"] && DMRStripTrigger(cmd)) {}   // the recent windows strip: rstrip, rstrip_reveal, rstrip_edge, rstrip_pick_<n> (RecentStrip.h)
     else if ([cmd hasPrefix:@"smcards"] && DMSMCardsTrigger(cmd)) {}   // the App Switcher's cards with the Stage Manager engine (SMCards.h)
     else if ([cmd hasPrefix:@"dset_"] && DMDispSettingsTrigger(cmd)) {}   // Display Settings: dset_open_ipad / _tv, dset_state, dset_set_<ROW>_<v>, dset_reset_<ROW>, dset_useipad_ask / _ok, dset_close (DisplaySettings.h)
+    else if (([cmd hasPrefix:@"lockpage_"] || [cmd hasPrefix:@"deskview_"]) && DMLockFirstPageTrigger(cmd)) {}   // Fix View to First Page and Desktop View menu tests (LockFirstPage.h)
     else if ([cmd isEqualToString:@"rzinfo"]) DMRZInfo();   // rzinfo: macOS's resize pointers -- the engines' grips, the recognizers, the fact (ResizeFact.h; read-only)
     else if ([cmd hasPrefix:@"ptrshake"] && DMPtrShakeTrigger(cmd)) {}   // ptrshake_info / ptrshake_sim (PointerShakeSB.h)
     else if ([cmd isEqualToString:@"ptrinfo"]) DMPtrInfo();   // ptrinfo: the pointer's place with another display -- the iPad's region, the hovers (PointerRegion.h; read-only)
@@ -40115,6 +40161,7 @@ static BOOL DMAutoHideActive(void) {   // the bar may hide right now
 // (Menu Bar Size, 1.7.3: at Medium and Large the provider's +height is the size's -- DMBarSizeInit below --, so this reads 30 / 37 pt; until a bar is
 //  known, the size's height instead of 24)
 static CGFloat gDMMenuBarH = 0;
+static void DMSyncDockMenuBarState(void);
 static CGFloat gDMMenuBarStockH = 0;        // (iOS's own height of that bar, the size left out: 24 / 20 -- what the size added is gDMMenuBarH less this)
 static __thread int gDMBarStockDepth = 0;   // (Menu Bar Size: while > 0 the providers give iOS's own +height, on this thread only -- DMBarSizeHeightFor)
 static __thread int gDMBarAskExternal = 0;   // (Menu Bar Size per display: while > 0 a bar's height is asked for a scene on another display, on this thread only -- the MenuBarSizeManager hooks, R6)
@@ -40141,12 +40188,13 @@ static CGFloat DMMenuBarHeight(void) {
         if (!(gDMMenuBarStockH > 0)) gDMMenuBarStockH = h;   // (no provider read: the bar's own height, nothing added)
         DMLog([NSString stringWithFormat:@"[menubar] the menu bar is %.1f pt tall on this iPad (%@; Menu Bar Size %@; iOS's own %.1f)", h, provided > 0 ? [NSString stringWithFormat:@"iOS's %@", NSStringFromClass(vc)] : @"its laid-out height",
                gDMBarSize == MSBDMenuBarLarge ? @"Large" : gDMBarSize == MSBDMenuBarMedium ? @"Medium" : @"Small", gDMMenuBarStockH]);
+        DMSyncDockMenuBarState();
         return h;
     }
     return DMMenuBarUnknownHeight();
 }
 static CGFloat DMMenuBarKnownHeight(void) { return gDMMenuBarH; }
-__attribute__((visibility("default"))) double MSBDMenuBarHeightNow(void) { return DMMenuBarHeight(); }   // (the Dock part: a side Dock keeps off the bar, Settings > Dock > Position)
+__attribute__((visibility("default"))) double MSBDMenuBarHeightNow(void) { return gStockBar ? -1.0 : DMMenuBarHeight(); }   // (the Dock part: a side Dock keeps off the bar, Settings > Dock > Position)
 static CGFloat DMMenuBarStockHeight(void) { return gDMMenuBarStockH; }
 
 // ===== Menu Bar Size (1.7.3; Settings > Status Bar > Menu Bar Size, common/MenuBarSize.h) =========================================================
@@ -41359,6 +41407,7 @@ static void DMStatusBarSetHidden(BOOL hide, NSString *why) {
     // windows: moved down only while the bar may hide (on the Lock Screen / Cover Sheet the windows are left exactly as they are: moving them there
     // made SpringBoard close a Notification Center being pulled down; seen)
     if (DMAutoHideActive() || hide) DMStatusBarMoveWindows(!hide && DMAutoHideLayout(), h, YES);
+    DMSyncDockMenuBarState();
     DMLog([NSString stringWithFormat:@"[autohide] status bar %@ (%@; %lu bar copies)", hide ? @"hidden" : @"shown", why, (unsigned long)bars.count]);
 }
 // 1.8.7 row 14: the menu bar of another display hides by its own setting and pointer (common/BarAutoHide.h).
@@ -42120,7 +42169,8 @@ static void DMCtxPlaceArrow(UIView *menu) {
         }
     }
     BOOL sideways = dir == MSBDArrowRight || dir == MSBDArrowLeft;
-    CGRect f = sideways ? CGRectMake(dir == MSBDArrowRight ? sz.width - o : -H, round((off - W / 2.0) * 2.0) / 2.0, H + o, W) : CGRectMake(round((off - W / 2.0) * 2.0) / 2.0, dir == MSBDArrowDown ? sz.height - o : -H, W, H + o);
+    CGFloat asc = MSBDScreenScaleForView(menu);
+    CGRect f = sideways ? CGRectMake(dir == MSBDArrowRight ? sz.width - o : -H, MSBDPixelRound(off - W / 2.0, asc), H + o, W) : CGRectMake(MSBDPixelRound(off - W / 2.0, asc), dir == MSBDArrowDown ? sz.height - o : -H, W, H + o);
     NSNumber *was = objc_getAssociatedObject(arrow, &kCtxArrowRecKey);
     if (redraw || arrow.hidden || !CGRectEqualToRect(arrow.frame, f) || was.intValue != dir) {
         arrow.hidden = NO;
@@ -42490,9 +42540,42 @@ static NSString *DMBarFrontBundle(void) {
     if (DMSMEngine() && DMSMFrontIsFullScreen()) { NSString *b = DMSMFullScreenBundle(); if (b.length) return b; }
     return [DMFrontApp() bundleIdentifier];
 }
+// 1.8.9.4: the iPad's live menu bar state for a side Dock (`MSBDMenuBarStateForDock`): `layoutBar` is the persistent bar height (`0` while the bar
+// auto-hides or a full-screen app hides its status bar with no persistent window bar over it), `revealBar` is the height visible on screen right now (`0` while
+// hidden, `barH` while shown). Returns 0 in stock status bar mode (`gStockBar`), so the Dock part reads UIKit's status bar manager itself and Crash Guard's
+// `stock` target stops all of this on step 1b.
+static BOOL DMBarAppHidesBar(NSString *bundle);
+__attribute__((visibility("default"))) int MSBDMenuBarStateForDock(double *layoutBarOut, double *revealBarOut) {
+    if (gStockBar) return 0;
+    double barH = DMMenuBarHeight();
+    BOOL sysUI = [NSThread isMainThread] && (DMSwitcherVisible() || gWindowsHiddenForLibrary);
+    NSString *fb = ([NSThread isMainThread] && !sysUI) ? DMBarFrontBundle() : nil;
+    BOOL full = fb.length && (DMSMEngine() ? DMSMFrontIsFullScreen() : DMFullScreenAppInFront());
+    BOOL appHides = full && gHiddenBarProviders.count && DMBarAppHidesBar(fb);
+    BOOL forcedOverApp = appHides && [gBarOverHidingApp isEqualToString:fb];
+    BOOL transientOverApp = forcedOverApp && DMBarRevealWants(fb);
+    double lb = MSBDDockSideEffectiveBar(barH, DMAutoHideLayout() || (appHides && (!forcedOverApp || transientOverApp)));
+    double rb = MSBDDockSideEffectiveBar(barH, gSBHidden || (appHides && !forcedOverApp));
+    if (layoutBarOut) *layoutBarOut = lb;
+    if (revealBarOut) *revealBarOut = rb;
+    return 1;
+}
+static void DMSyncDockMenuBarState(void) {
+    if (gDMInCtor) return;
+    if (gStockBar) return;
+    double lb = 0.0, rb = 0.0;
+    if (!MSBDMenuBarStateForDock(&lb, &rb)) return;
+    static double lastLB = -2.0, lastRB = -2.0;
+    if (fabs(lb - lastLB) <= 0.25 && fabs(rb - lastRB) <= 0.25) return;
+    lastLB = lb; lastRB = rb;
+    static void (*fn)(void) = NULL; static int tries = 0;
+    if (!fn && tries < 40) { tries++; fn = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDDockMenuBarChanged"); }
+    if (fn) fn();
+}
 static void DMWatchBarOverHidingApp(void) {   // every tick
     DMBarRevealTick(DMBarFrontBundle());   // (a bar shown by a gesture over such an app: whether it goes, and the pointer watched)
     DMBarOverHidingApply();
+    DMSyncDockMenuBarState();
 }
 static void DMBarOverHidingApply(void) {
     NSString *want = nil;
@@ -43523,10 +43606,12 @@ static void DMFinderApplyPref(void) {
         DMFinderDockInit();     // (the Dock's Finder icon: its taps, and Finder's window count for its dot)
     }
     DMDesktopApplyPref();   // (Show Desktop Icons: the same notification -- the tick puts the desktop up or takes it away)
+    DMLockFirstPageApplyPref();   // (Fix View to First Page: the same notification -- lazy Home Screen page-lock hooks, 1.8.9.4)
     DMFinderSortChanged();  // (Keep Folders on Top: the same notification -- Finder's windows sort again, 1.8.4.2 item 4)
     if (on == gFinderOn) return;
     gFinderOn = on;
     DMDockTrashApplyPref();   // (the Dock's Trash follows Finder: DockTrash.h)
+    DMNativeMenuBarChanged(); // (1.8.9.4: the desktop's View title follows Finder on the iPad's bar)
     DMLog([NSString stringWithFormat:@"[finder] Finder %@", on ? @"on" : @"off: its windows close"]);
     if (on) return;
     // (a close makes the last native window active, so one that was not -- Activity Monitor behind the apps while Finder is switched off in

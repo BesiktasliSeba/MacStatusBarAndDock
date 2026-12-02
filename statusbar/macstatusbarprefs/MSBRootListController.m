@@ -36,6 +36,7 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 #import "../../common/WindowSize.h"   // (Window Size, 1.8.0 item 4: the stored text read as SpringBoard reads it; Default is never written)
 #import "../../common/DisplayRowStore.h"   // (Settings > Desktop > Displays, 1.8.7: the displays SpringBoard remembers, their rows and the one writer of a display's change)
 #import "../../common/CCLayout.h"   // (Control Center Size, 1.8.0: the slider's value never set -- ours 1, BigSurCenter's 0.82 -- as SpringBoard reads it)
+#import "../../common/LockFirstPageRule.h"   // (Fix View to First Page and the desktop View menu's Settings sync, 1.8.9.4)
 @interface PSListController (MSBURL)
 - (void)handleURL:(NSDictionary *)url withCompletion:(id)completion;   // (Settings' link to a place on a page: -handleURL:withCompletion: below)
 @end
@@ -1930,7 +1931,8 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 @interface MSBDesktopListController : MSBRootListController
 @end
 @implementation MSBDesktopListController {
-	int _msbDispToken;   // (1.8.7: the displays domain's note, while the page lives)
+	int _msbDispToken;       // (1.8.7: the displays domain's note, while the page lives)
+	int _msbViewMenuToken;   // (1.8.9.4: the desktop View menu's note, while the page lives)
 }
 - (NSString *)msb_plistName { return @"Desktop"; }
 - (BOOL)msb_desktopPage { return YES; }
@@ -1959,8 +1961,9 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 	[super viewDidLoad];
 	__weak MSBDesktopListController *weakSelf = self;
 	notify_register_dispatch(MSBD_DISP_NOTIFY, &_msbDispToken, dispatch_get_main_queue(), ^(int t) { MSBDesktopListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
+	notify_register_dispatch(MSBD_DESKTOP_VIEWMENU_NOTIFY, &_msbViewMenuToken, dispatch_get_main_queue(), ^(int t) { MSBDesktopListController *me = weakSelf; if (me) { gMSBDesktopIconWritten = -1; me->_specifiers = nil; [me reloadSpecifiers]; } });
 }
-- (void)dealloc { if (_msbDispToken) notify_cancel(_msbDispToken); }
+- (void)dealloc { if (_msbDispToken) notify_cancel(_msbDispToken); if (_msbViewMenuToken) notify_cancel(_msbViewMenuToken); }
 // The displays domain's switches (Display Settings, More Space): written through the store, the crash guard's RecentlyOn line for one turned on, as every
 // switch of Settings (LineSwitch.h MSBDNoteSwitch).
 - (id)msb_displaySwitch:(PSSpecifier *)spec { return @(MSBDDispStoreSwitchOn(MSBDDispStoreAll(), [[spec propertyForKey:@"msbdSwitch"] UTF8String])); }
@@ -1998,6 +2001,8 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 	if (size) [self reloadSpecifier:size animated:NO];
 	PSSpecifier *corner = [self specifierForID:@"DESKTOP_APP_CORNER"];   // (never set: where the Home Screen's shape is now -- a theme may have changed it)
 	if (corner) [self reloadSpecifier:corner animated:NO];
+	PSSpecifier *lockPage = [self specifierForID:@"DESKTOP_LOCK_FIRST_PAGE"];
+	if (lockPage) [self reloadSpecifier:lockPage animated:NO];
 }
 @end
 

@@ -2,5 +2,3 @@
 # their code out of the release binaries. tools/verify-release-features.sh then requires each one listed here to be ABSENT from the binaries (a
 # held feature never ships by accident) and every other marker to be present. Take a line out when its feature ships (and flip its constant).
 # <marker> <release it comes back in> <why>
-pin-window 1.8.9.4 Pin Window (statusbar/WindowPin.h MSBD_PIN_WINDOW_SHIPPED 0; 29 Nov 21:10)
-pin-window-sm-hooks 1.8.9.4 Pin Window's Stage Manager hooks (same constant)

@@ -16,6 +16,7 @@
 #import "DMLog.h"
 #include "../common/DockStyle.h"
 #include "../common/DockSide.h"
+#include "../common/PixelGrid.h"
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
 extern int DMDockStylePlatterSide(UIView *platter);   // (Dock.x: the side this platter's Dock stands on -- in the turned view; 0 the bottom or a TV's Dock)
@@ -218,6 +219,7 @@ static BOOL DMStylePlaceReflection(DMDockStyleView *sv, UIView *icon, UIView *re
     if (!pic || !refl || !refl.subviews.count) { refl.hidden = YES; return NO; }   // (no picture now, or no snapshot yet)
     CGRect r = [pic convertRect:pic.bounds toView:sv];
     CGRect f = MSBDReflectionFrame(r, sv.shelf);
+    if (MSBDViewIsResting(icon)) f = MSBDPixelSnapRect(f, MSBDScreenScaleForView(sv));
     if (f.size.height <= 0 || !isfinite(r.origin.x)) { refl.hidden = YES; return NO; }
     refl.hidden = NO;
     refl.frame = f;

@@ -64,13 +64,14 @@ static void DMDesktopAXOpen(DMDesktopItemView *v);   // (below, with DMDesktop)
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
+    CGFloat sc = MSBDScreenScaleForView(self);
     CGFloat w = self.bounds.size.width, s = self.side;
-    _icon.frame = CGRectMake((w - s) / 2.0, 2.0, s, s);
-    _back.frame = CGRectInset(_icon.frame, -4.0, -4.0);
+    _icon.frame = MSBDPixelSnapRect(CGRectMake((w - s) / 2.0, 2.0, s, s), sc);
+    _back.frame = MSBDPixelSnapRect(CGRectInset(_icon.frame, -4.0, -4.0), sc);
     CGFloat lh = ceil(_label.font.lineHeight) + 2.0;
     CGFloat tw = MIN(w - 2.0, ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, lh)].width) + 10.0);
-    _label.frame = CGRectMake(1.0, CGRectGetMaxY(_icon.frame) + 4.0, w - 2.0, lh);
-    _labelBack.frame = CGRectMake((w - tw) / 2.0, _label.frame.origin.y, tw, lh);
+    _label.frame = MSBDPixelSnapRect(CGRectMake(1.0, CGRectGetMaxY(_icon.frame) + 4.0, w - 2.0, lh), sc);
+    _labelBack.frame = MSBDPixelSnapRect(CGRectMake((w - tw) / 2.0, _label.frame.origin.y, tw, lh), sc);
     _labelBack.layer.cornerRadius = lh / 2.0;
 }
 - (void)setSelected:(BOOL)sel { _selected = sel; [self dm_look]; }
@@ -1353,7 +1354,7 @@ static void DMDesktopEditHomeScreen(void) {
         }
         if (!vfits) piled++;
         if (![_dragViews containsObject:vv]) {
-            vv.center = vc;
+            vv.center = MSBDPixelSnapCenterForSize(vc, CGSizeMake(_cellW, _cellH), MSBDScreenScaleForView(self));
             CGFloat wantA = (MSBDVolIsExternalKey(vit.name.UTF8String) && DMDriveEjecting(vit.path)) ? 0.55 : 1.0;
             if (fabs(vv.alpha - wantA) > 0.01) vv.alpha = wantA;
             [vv setNeedsLayout];
@@ -1385,7 +1386,7 @@ static void DMDesktopEditHomeScreen(void) {
         }
         if (!fits) piled++;
         if ([_dragViews containsObject:v]) continue;   // (being dragged: stays put; its spot is taken all the same)
-        v.center = c;
+        v.center = MSBDPixelSnapCenterForSize(c, CGSizeMake(_cellW, _cellH), MSBDScreenScaleForView(self));
         [v setNeedsLayout];
     }
     DMPlacerFree(&pl);
@@ -1630,8 +1631,9 @@ static void DMDesktopEditHomeScreen(void) {
             int fits = 1; CGPoint c = DMPlacerPlaceNear(&pl, want, &fits);
             if (!fits) { k++; continue; }   // (no room anywhere: it stays where it was)
             _places[it.name] = [self dm_fractionFor:c area:area];
+            CGPoint cs = MSBDPixelSnapCenterForSize(c, CGSizeMake(_cellW, _cellH), MSBDScreenScaleForView(self));
             if (tile) [UIView performWithoutAnimation:^{ v.center = want; v.alpha = 1.0; }];
-            [UIView animateWithDuration:0.2 animations:^{ v.center = c; }];
+            [UIView animateWithDuration:0.2 animations:^{ v.center = cs; }];
             k++;
         }
         DMPlacerFree(&pl);
@@ -1767,7 +1769,8 @@ static void DMDesktopEditHomeScreen(void) {
     for (DMDesktopItemView *v in views) {
         int fits = 1; CGPoint c = DMPlacerPlaceNext(&pl, &fits);
         if (fits) _places[v.item.name] = [self dm_fractionFor:c area:area]; else [_places removeObjectForKey:v.item.name];   // (no room: the pile, no place)
-        [UIView animateWithDuration:0.25 animations:^{ v.center = c; }];
+        CGPoint cs = MSBDPixelSnapCenterForSize(c, CGSizeMake(_cellW, _cellH), MSBDScreenScaleForView(self));
+        [UIView animateWithDuration:0.25 animations:^{ v.center = cs; }];
     }
     DMPlacerFree(&pl);
     [self dm_savePlaces];

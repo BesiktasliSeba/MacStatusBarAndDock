@@ -49,12 +49,12 @@ int main(void) {
     Int("  ... an icon we turned that left the side Dock (dragged out): given back the same way", MSBDDockSideIconTurnStep(true, true, 0), MSBDIconTurnGiveBack);
     Int("  ... the left side too", MSBDDockSideIconTurnStep(false, false, MSBDDockLeft), MSBDIconTurnApply);
     // ---- its length: kept off the menu bar ----
-    Num("the A12Z, a 24 pt bar: 1024 - 24 - 12 for the Dock", MSBDDockSideLength(1024, 24), 988);
-    Num("the iPad 2, a 20 pt bar: 768 - 20 - 12", MSBDDockSideLength(768, 20), 736);
-    Num("no bar: the height less the two margins", MSBDDockSideLength(768, 0), 756);
-    Num("  ... a nonsense negative bar counts as none", MSBDDockSideLength(768, -3), 756);
+    Num("12.9-inch, a 24 pt bar: 1024 - 24 - 8 for the Dock", MSBDDockSideLength(1024, 24), 992);
+    Num("9.7-inch, a 20 pt bar: 768 - 20 - 8", MSBDDockSideLength(768, 20), 740);
+    Num("no bar: the height less the two margins", MSBDDockSideLength(768, 0), 760);
+    Num("  ... a nonsense negative bar counts as none", MSBDDockSideLength(768, -3), 760);
     Num("a Dock in the middle of the room under the bar", MSBDDockSidePlatterX(1024, 24, 600), 24 + 200);
-    Num("  ... as long as the room can take: the margin", MSBDDockSidePlatterX(1024, 24, 988), 24 + 6);
+    Num("  ... as long as the room can take: the margin", MSBDDockSidePlatterX(1024, 24, 992), 24 + 4);
     // ---- the strip, read from the platter as drawn ----
     Num("Right: from the platter's inner edge to the screen's", MSBDDockSideStripOf(CGRectMake(1266, 100, 94, 800), a12z, MSBDDockRight), 100);
     Num("Left: to the platter's inner edge", MSBDDockSideStripOf(CGRectMake(6, 100, 94, 800), a12z, MSBDDockLeft), 100);

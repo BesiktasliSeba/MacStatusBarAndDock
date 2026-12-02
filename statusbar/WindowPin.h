@@ -7,10 +7,10 @@
 #include "../common/HookTypes.h"
 
 #define MSBD_PIN_PIECE "pinWindow"
-// 1.8.9.2 HOLD (29 Nov 21:10): Pin Window ships in 1.8.9.3 (with its tap crash fixed first). 0 = switched off and hidden: no menu row, no title-bar pin
+// 1.8.9.4: Pin Window shipped (its Stage Manager tap-to-front card lookup fixed in DMPinSMTapCard). 0 = switched off and hidden: no menu row, no title-bar pin
 // button or pill, no saved pins read, no Stage Manager hooks, no tick or native-layer work; every entry point below returns at its first line
 // (and the Zetsu levels are the plain unpinned order, as before Pin Window). 1 = the feature as built. This constant is the only switch.
-#define MSBD_PIN_WINDOW_SHIPPED 0
+#define MSBD_PIN_WINDOW_SHIPPED 1
 
 static MSBDPinState gWindowPinState;
 static BOOL gWindowPinLoaded = NO;
@@ -278,9 +278,19 @@ static int DMPinSMEnvForCard(UIView *card) {
     return 3;
 }
 
+// The Stage Manager content views ordered while a window is pinned (by the layout hook, and by the pin itself before any layout: the first tap after
+// a pin needs its stage too, 1.8.9.4 device check): DMPinSMCardAtTouch looks for the tapped card there.
+static NSHashTable *gPinSMContentViews;
+static void DMPinSMNoteContentView(UIView *contentView) {
+    if (!contentView) return;
+    if (!gPinSMContentViews) gPinSMContentViews = [NSHashTable weakObjectsHashTable];
+    [gPinSMContentViews addObject:contentView];
+}
+
 __attribute__((noinline)) static void DMPinApplySMContentLayout(UIView *contentView) {
     if (!MSBD_PIN_WINDOW_SHIPPED || !contentView) return;
     BOOL hasPins = gWindowPinLoaded && !DMWindowPinSkipped() && gWindowPinState.count > 0;
+    if (hasPins) DMPinSMNoteContentView(contentView);
     Class cardCls = objc_getClass("SBFluidSwitcherItemContainer");
     NSArray<UIView *> *subs = [contentView.subviews copy];
     NSMutableArray<UIView *> *pinnedCards = hasPins ? [NSMutableArray array] : nil;
@@ -350,40 +360,7 @@ __attribute__((noinline)) static void DMPinApplySMContentLayout(UIView *contentV
     }
 }
 
-__attribute__((noinline)) static UIView *DMPinSMHitTestOverride(UIView *contentView, CGPoint point, UIEvent *event) {
-    if (!gWindowPinLoaded || DMWindowPinSkipped() || gWindowPinState.count == 0 || !contentView || gMSWOpen || gMSWSwitching) return nil;
-    Class cardCls = objc_getClass("SBFluidSwitcherItemContainer");
-    UIView *bestHit = nil;
-    int bestRank = 0;
-    for (UIView *sub in contentView.subviews) {
-        if ((cardCls && ![sub isKindOfClass:cardCls]) || sub.hidden || sub.alpha < 0.01) continue;
-        int env = DMPinSMEnvForCard(sub);
-        if (env != 3) continue;
-        NSString *ck = DMSMCardKey(sub);
-        if (!ck.length || !DMPinKeyVisibleNow(ck, DMSnapScreenOf(sub))) continue;
-        int rank = MSBDPinRank(&gWindowPinState, ck.UTF8String);
-        if (rank <= bestRank) continue;
-        CGPoint lp = [contentView convertPoint:point toView:sub];
-        // Check our title bar above the card (y in [-kSMBarH, 0]) first when SM engine is active
-        for (DMSMTitleBar *bar in gSMBars.allObjects) {
-            if (bar.card == sub && !bar.hidden && bar.alpha > 0.01) {
-                CGPoint bp = [contentView convertPoint:point toView:bar];
-                if ([bar pointInside:bp withEvent:event]) {
-                    UIView *bh = [bar hitTest:bp withEvent:event];
-                    if (bh) { bestHit = bh; bestRank = rank; }
-                }
-            }
-        }
-        if (bestRank == rank) continue;
-        if ([sub pointInside:lp withEvent:event]) {
-            UIView *ch = [sub hitTest:lp withEvent:event];
-            if (ch) { bestHit = ch; bestRank = rank; }
-        }
-    }
-    return bestHit;
-}
-
-static BOOL DMPinTouchInsideHigherPinnedCard(UIView *candidateCard, UITouch *touch) {
+__attribute__((noinline)) static BOOL DMPinTouchInsideHigherPinnedCard(UIView *candidateCard, UITouch *touch) {
     if (!gWindowPinLoaded || DMWindowPinSkipped() || gWindowPinState.count == 0 || !touch || !touch.window) return NO;
     UIScreen *scr = touch.window.screen ?: [UIScreen mainScreen];
     CGPoint sp = [touch.window convertPoint:[touch locationInView:nil] toCoordinateSpace:scr.coordinateSpace];
@@ -412,36 +389,74 @@ __attribute__((noinline)) static void DMPinSMContentLayout(UIView *self, SEL _cm
     DMPinApplySMContentLayout(self);
 }
 
-static UIView *(*o_DMPinSMContentHitTest)(UIView *, SEL, CGPoint, UIEvent *);
-__attribute__((noinline)) static UIView *DMPinSMContentHitTest(UIView *self, SEL _cmd, CGPoint point, UIEvent *event) {
-    if (gWindowPinLoaded && gWindowPinState.count > 0) {
-        UIView *pinnedHit = DMPinSMHitTestOverride(self, point, event);
-        if (pinnedHit) return pinnedHit;
+// The window card at a touch's point (1.8.9.4, read on the 17.5.1 iPad: the tap-to-front recognizer and the touch are both on SpringBoard's
+// UISystemGestureView, in the system gesture window, so neither view is in a card): among the cards of the content views ordered with a pin, on
+// the touch's screen and on the stage (not the App Switcher), the one on top there -- the highest zPosition, then the later subview --, our title
+// bar above a card counted with it (Stage Manager engine). nil when none.
+__attribute__((noinline)) static UIView *DMPinSMCardAtTouch(UITouch *t) {
+    if (!t.window) return nil;
+    UIScreen *scr = t.window.screen ?: [UIScreen mainScreen];
+    CGPoint sp = [t.window convertPoint:[t locationInView:nil] toCoordinateSpace:scr.coordinateSpace];
+    Class cardCls = objc_getClass("SBFluidSwitcherItemContainer");
+    UIView *best = nil;
+    double bestZ = 0.0;
+    for (UIView *content in gPinSMContentViews.allObjects) {
+        if (!content.window || content.window.hidden || content.hidden || DMSnapScreenOf(content) != scr) continue;   // (a stage shown on the touch's screen)
+        for (UIView *card in content.subviews) {
+            if ((cardCls && ![card isKindOfClass:cardCls]) || card.hidden || card.alpha < 0.01 || DMPinSMEnvForCard(card) != 3) continue;
+            CGRect r = [card convertRect:card.bounds toCoordinateSpace:scr.coordinateSpace];
+            if (!DMPinRectIsFinite(r)) continue;
+            if (DMSMEngine()) r = CGRectMake(r.origin.x, r.origin.y - kSMBarH, r.size.width, r.size.height + kSMBarH);
+            if (!CGRectContainsPoint(r, sp)) continue;
+            double z = card.layer.zPosition;
+            if (!best || z >= bestZ) { best = card; bestZ = z; }
+        }
     }
-    return o_DMPinSMContentHitTest(self, _cmd, point, event);
+    return best;
 }
 
-static BOOL (*o_DMPinSMTapForward)(id, SEL, UIView *, UITouch *);
-__attribute__((noinline)) static BOOL DMPinSMTapForward(id self, SEL _cmd, UIView *container, UITouch *touch) {
+// The window card a tap-to-front question is about (1.8.9.4; on iPadOS 17.5.1, 16.7.7 and 18.5: with a window pinned, a tap on a window
+// behind it aborted SpringBoard into Safe Mode, "-[_UIPassthroughTapGestureRecognizer superview]: unrecognized selector"). iPadOS asks
+// -[SBFluidSwitcherGestureManager _shouldTapToBringItemContainerForward:receiveTouch:] from gestureRecognizer:shouldReceiveTouch: with the tap's
+// recognizer and the touch (the Stage Manager engine's and the Dock's own hooks of it take it so); its bare types, "B@:@@", cannot tell a recognizer
+// from a view, so each argument's class is asked here. The card is the one the touch is in (what the tap brings forward), else the one the recognizer
+// sits in, else the one under the touch's point; a view passed is read as its own card. nil when none: no card is ranked, noted or ordered then.
+__attribute__((noinline)) static UIView *DMPinSMTapCard(id arg, UITouch *t) {   // (out of line: a fault here is Pin Window's)
+    if ([arg isKindOfClass:[UIView class]]) return DMSMCardOfView((UIView *)arg);
+    UIView *card = t ? DMSMCardOfView(t.view) : nil;
+    if (!card && [arg isKindOfClass:[UIGestureRecognizer class]]) card = DMSMCardOfView(((UIGestureRecognizer *)arg).view);
+    if (!card && t) card = DMPinSMCardAtTouch(t);   // (the touch's point: the 17.5.1 iPad gives both views as UISystemGestureView)
+    return card;
+}
+
+static BOOL (*o_DMPinSMTapForward)(id, SEL, id, id);
+__attribute__((noinline)) static BOOL DMPinSMTapForward(id self, SEL _cmd, id gesture, id touch) {
+    UIView *card = nil;
     if (gWindowPinLoaded && gWindowPinState.count > 0) {
-        if (DMPinTouchInsideHigherPinnedCard(container, touch)) return NO;
-        NSString *ck = container ? DMSMCardKey(container) : nil;
+        UITouch *t = [touch isKindOfClass:[UITouch class]] ? (UITouch *)touch : nil;
+        card = DMPinSMTapCard(gesture, t);
+        if (DMPinTouchInsideHigherPinnedCard(card, t)) return NO;   // (a pinned window above the card covers the touch: it stays the touch's)
+        NSString *ck = card ? DMSMCardKey(card) : nil;
         if (ck.length && MSBDPinTouch(&gWindowPinState, ck.UTF8String)) DMWindowPinSave();
     }
-    BOOL res = o_DMPinSMTapForward(self, _cmd, container, touch);
-    if (res && gWindowPinLoaded && gWindowPinState.count > 0 && container.superview) {
-        __weak UIView *wsv = container.superview;
+    BOOL res = o_DMPinSMTapForward(self, _cmd, gesture, touch);   // (Apple's question with its own arguments)
+#if DEBUG
+    if (gWindowPinLoaded && gWindowPinState.count > 0 && DMTestFlag("/tmp/macstatusbar-debug"))
+        DMLog([NSString stringWithFormat:@"[pin] tap to front: %@ on %@, touch in %@, card %@ -> %d", NSStringFromClass([gesture class]),
+               [gesture isKindOfClass:[UIGestureRecognizer class]] ? NSStringFromClass([((UIGestureRecognizer *)gesture).view class]) : @"-",
+               [touch isKindOfClass:[UITouch class]] ? NSStringFromClass([((UITouch *)touch).view class]) : @"-", card ? (DMSMCardKey(card) ?: @"?") : @"none", res]);
+#endif
+    UIView *content = res && gWindowPinLoaded && gWindowPinState.count > 0 ? card.superview : nil;
+    if (content) {   // (the card Apple brings forward goes over the pinned ones: they are put back on top)
+        __weak UIView *wsv = content;
         dispatch_async(dispatch_get_main_queue(), ^{ if (wsv) DMPinApplySMContentLayout(wsv); });
     }
     return res;
 }
 
-static BOOL (*o_DMPinSMClickForward)(id, SEL, UIGestureRecognizer *);
-__attribute__((noinline)) static BOOL DMPinSMClickForward(id self, SEL _cmd, UIGestureRecognizer *gesture) {
-    BOOL orig = o_DMPinSMClickForward(self, _cmd, gesture);
-    if (!orig || !gWindowPinLoaded || gWindowPinState.count == 0) return orig;
-    UIView *v = gesture.view;
-    UIView *card = DMSMCardOfView(v);
+__attribute__((noinline)) static void DMPinAfterSMClickForward(id gesture) {
+    UIView *v = [gesture isKindOfClass:[UIGestureRecognizer class]] ? ((UIGestureRecognizer *)gesture).view : ([gesture isKindOfClass:[UIView class]] ? (UIView *)gesture : nil);
+    UIView *card = v ? DMSMCardOfView(v) : nil;
     if (card) {
         NSString *ck = DMSMCardKey(card);
         if (ck.length && MSBDPinTouch(&gWindowPinState, ck.UTF8String)) DMWindowPinSave();
@@ -450,6 +465,12 @@ __attribute__((noinline)) static BOOL DMPinSMClickForward(id self, SEL _cmd, UIG
             dispatch_async(dispatch_get_main_queue(), ^{ if (wsv) DMPinApplySMContentLayout(wsv); });
         }
     }
+}
+
+static BOOL (*o_DMPinSMClickForward)(id, SEL, id);
+__attribute__((noinline)) static BOOL DMPinSMClickForward(id self, SEL _cmd, id gesture) {
+    BOOL orig = o_DMPinSMClickForward(self, _cmd, gesture);
+    if (orig && gWindowPinLoaded && gWindowPinState.count > 0) DMPinAfterSMClickForward(gesture);
     return orig;
 }
 
@@ -470,10 +491,8 @@ __attribute__((noinline)) static void DMPinEnsureSMHooks(void) {
     if (DMPinMethodTypesOK(contentCls, sLayout, "v@:")) {
         MSHookMessageEx(contentCls, sLayout, (IMP)DMPinSMContentLayout, (IMP *)&o_DMPinSMContentLayout);
     }
-    SEL sHit = @selector(hitTest:withEvent:);
-    if (DMPinMethodTypesOK(contentCls, sHit, "@@:{{dd}}@")) {
-        MSHookMessageEx(contentCls, sHit, (IMP)DMPinSMContentHitTest, (IMP *)&o_DMPinSMContentHitTest);
-    }
+    // (no hit-test hook: the pinned cards are the content view's last subviews, in rank order (DMPinApplySMContentLayout), so UIKit's own
+    //  hit test reaches them first. The one written for 1.8.9.2 checked "@@:{{dd}}@", which no iPadOS has ("@@:{dd}@"), and never went in.)
     if (gmCls) {
         SEL sTap = NSSelectorFromString(@"_shouldTapToBringItemContainerForward:receiveTouch:");
         if ([gmCls instancesRespondToSelector:sTap] && DMPinMethodTypesOK(gmCls, sTap, "B@:@@")) {
@@ -548,8 +567,27 @@ __attribute__((noinline)) static void DMWindowPinKeepStagesOnTop(void) {
         int rb = MSBDPinRank(&gWindowPinState, DMPinKeyForEngineStage(b).UTF8String);
         return ra < rb ? NSOrderedAscending : (ra > rb ? NSOrderedDescending : NSOrderedSame);
     }];
+    // (per parent, moved only when its pinned stages do not already end its subviews in rank order: then each brought up once, lowest first.
+    //  Each one asked alone before, two pinned stages in one parent were swapped on every tick: MSBDPinTailInOrder)
+    NSMutableArray<UIView *> *parents = [NSMutableArray array];
     for (UIView *pv in pinnedViews) {
-        if (pv.superview && pv.superview.subviews.lastObject != pv) [pv.superview bringSubviewToFront:pv];
+        if (pv.superview && [parents indexOfObjectIdenticalTo:pv.superview] == NSNotFound) [parents addObject:pv.superview];
+    }
+    for (UIView *parent in parents) {
+        NSArray<UIView *> *subs = parent.subviews;
+        long idx[MSBD_PIN_MAX];
+        int n = 0;
+        BOOL over = NO;
+        for (UIView *pv in pinnedViews) {
+            if (pv.superview != parent) continue;
+            if (n >= MSBD_PIN_MAX) { over = YES; break; }
+            NSUInteger i = [subs indexOfObjectIdenticalTo:pv];
+            idx[n++] = i == NSNotFound ? -1 : (long)i;
+        }
+        if (!over && MSBDPinTailInOrder(idx, n, (long)subs.count)) continue;
+        for (UIView *pv in pinnedViews) {
+            if (pv.superview == parent) [parent bringSubviewToFront:pv];
+        }
     }
     gWindowPinSyncing = NO;
 }
@@ -596,17 +634,20 @@ __attribute__((noinline)) static void DMWindowPinApplyZetsuLevels(NSArray<UIWind
         int rb = MSBDPinRank(&gWindowPinState, DMPinKeyForEngineStage(b).UTF8String);
         return ra < rb ? NSOrderedAscending : (ra > rb ? NSOrderedDescending : NSOrderedSame);
     }];
+    CGFloat pTop = MIN(kZetsuFrontLevel, kMenuWindowLevel - 2.5);
+    if (pinned.count) {
+        UIWindow *menuHost = gOverlay.window;
+        if (menuHost) pTop = MIN(pTop, menuHost.windowLevel - 0.5);
+        if (gDockMenuOpen) pTop = MIN(pTop, kBelowDockLevel);
+    }
+    CGFloat uTop = pinned.count ? MIN(unpinnedTop, pTop - 0.01 * (CGFloat)pinned.count) : unpinnedTop;
     for (NSUInteger i = 0; i < unpinned.count; i++) {
         UIWindow *w = unpinned[i];
-        CGFloat want = unpinnedTop - 0.01 * (CGFloat)(unpinned.count - 1 - i);
+        CGFloat want = uTop - 0.01 * (CGFloat)(unpinned.count - 1 - i);
         if (fabs(w.windowLevel - want) > 0.0001) w.windowLevel = want;
         objc_setAssociatedObject(w, kZetsuLevelKey, @(want), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     if (pinned.count) {
-        CGFloat pTop = MIN(kZetsuFrontLevel, kMenuWindowLevel - 2.5);
-        UIWindow *menuHost = gOverlay.window;
-        if (menuHost) pTop = MIN(pTop, menuHost.windowLevel - 0.5);
-        if (gDockMenuOpen) pTop = MIN(pTop, kBelowDockLevel);
         for (NSUInteger i = 0; i < pinned.count; i++) {
             UIWindow *w = pinned[i];
             CGFloat want = pTop - 0.01 * (CGFloat)(pinned.count - 1 - i);

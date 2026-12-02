@@ -115,6 +115,24 @@ int main(void) {
     CHECK(kfModal.hostLayerTakesKey == 0 && kfModal.keyCatcherTakesFirstResponder == 0,
           "T7c: modal presentedViewController prevents gNativeKeys from stealing firstResponder");
 
+    // T8: the engines' pinned stages of one parent, ascending rank, already at the end of its subviews in that order (1.8.9.4): nothing moved
+    long one[1] = { 4 };
+    CHECK(MSBDPinTailInOrder(NULL, 0, 3) == 1, "T8a: no pinned stage in the parent: nothing to move");
+    CHECK(MSBDPinTailInOrder(one, 1, 5) == 1, "T8b: the one pinned stage is the last subview: nothing to move");
+    one[0] = 2;
+    CHECK(MSBDPinTailInOrder(one, 1, 5) == 0, "T8c: the one pinned stage under another subview: brought up");
+    long two[2] = { 3, 4 };
+    CHECK(MSBDPinTailInOrder(two, 2, 5) == 1, "T8d: two pinned stages last, lower rank under higher: nothing to move (no swap every tick)");
+    two[0] = 4; two[1] = 3;
+    CHECK(MSBDPinTailInOrder(two, 2, 5) == 0, "T8e: two pinned stages last but the higher rank under the lower: put in order");
+    two[0] = 1; two[1] = 4;
+    CHECK(MSBDPinTailInOrder(two, 2, 5) == 0, "T8f: one of two pinned stages under an unpinned one: brought up");
+    two[0] = -1; two[1] = 4;
+    CHECK(MSBDPinTailInOrder(two, 2, 5) == 0, "T8g: a pinned stage not found among the subviews: not called in order");
+    long three[3] = { 0, 1, 2 };
+    CHECK(MSBDPinTailInOrder(three, 3, 2) == 0, "T8h: more pinned stages than subviews: not called in order");
+    CHECK(MSBDPinTailInOrder(three, 3, 3) == 1, "T8i: only pinned stages, in rank order: nothing to move");
+
     if (gFails == 0) {
         printf("PASS: test-windowpin (%d checks)\n", gChecks);
         return 0;

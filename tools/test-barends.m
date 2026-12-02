@@ -25,6 +25,7 @@
 #define DEBUG 0
 #include "BarEnds.h"                    // (the tree's, a made-to-fail copy, or empty: before 1.8.8.1 there is none)
 #include "../common/MenuBarSize.h"
+#include "../common/PixelGrid.h"
 #include "../common/BatteryMenu.h"
 #include "../common/AppMenuRules.h"
 #include "../common/AirPodsMenu.h"
@@ -52,7 +53,7 @@ static CGFloat DMBarItemScale(UIView *fg) { return gK; }
 static CGFloat DMBarCopyHeight(UIView *fg) { return gBarH; }
 static NSString *MSBDAXJoin(NSArray *a) { return [a componentsJoinedByString:@", "]; }
 static NSString *MSBDAXWiFiDetails(BOOL a, NSInteger b, NSInteger c) { return @""; }
-static BOOL gAMOn = YES, gShowSpotlight = YES, gClockOpensToday = YES, gVPNActive = NO, gSSHActive = NO, gAudioTabShown = NO, gBattMenuOn = YES;
+static BOOL gAMOn = YES, gFinderOn = YES, gShowSpotlight = YES, gClockOpensToday = YES, gVPNActive = NO, gSSHActive = NO, gAudioTabShown = NO, gBattMenuOn = YES;
 static BOOL gAirPodsMenuOn = YES, gAPSourcesStarted = NO;
 static BOOL gWiFiMenuOn = YES, gMuteOn = NO, gDispWanted = NO, gShowSeconds = YES, gMuteIconShown = NO, gCCIconLit = NO;
 static NSString *gVPNConfigName = @"";
@@ -84,7 +85,7 @@ static void DMAMFrontSeenOn(SBApplication *app, int display) {}   // (B69, 1.8.8
 static NSArray<NSString *> *DMAMTitlesToLay(UIView *fg, NSString *bundle) { return bundle.length ? gAppMenus : @[]; }
 static void DMOpenAppMenu(UIButton *b) {} static void DMOpenAppOwnMenu(UIButton *b) {} static void DMOpenEditMenu(UIButton *b) {}
 static void DMOpenGoMenu(UIButton *b) {} static void DMOpenWindowMenu(UIButton *b) {} static void DMDispMenuOpen(UIButton *b) {}
-static void DMOpenAudioMenu(UIButton *b) {} static void DMOpenFinderFileMenu(UIButton *b) {} static void DMOpenFinderViewMenu(UIButton *b) {}
+static void DMOpenAudioMenu(UIButton *b) {} static void DMOpenFinderFileMenu(UIButton *b) {} static void DMOpenFinderViewMenu(UIButton *b) {} static void DMFinderDesktopViewMenuOpen(UIButton *b) {}
 static void DMOpenSpotlight(void) {} static void DMToggleTodayViewFrom(UIButton *b) {} static void DMOpenVPNMenu(UIButton *b) {}
 static void DMOpenSSHMenu(UIButton *b) {} static void DMOpenWiFiMenu(UIButton *b) {} static void DMBattOpenControlCenter(UIButton *b) {}
 static void DMBattInsideBar(UIView *fg) {}

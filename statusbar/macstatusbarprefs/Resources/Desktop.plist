@@ -26,6 +26,30 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>Keeps the Home Screen on its first page so horizontal swipes do not leave the desktop. Today View, Edit Home Screen, Spotlight, the Dock and App Library stay available.</string>
+			<key>id</key>
+			<string>DESKTOP_LOCK_FIRST_PAGE_GROUP</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>DESKTOP_LOCK_FIRST_PAGE</string>
+			<key>key</key>
+			<string>lockFirstPage</string>
+			<key>label</key>
+			<string>Fix View to First Page</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Desktop icons show the files and folders in On My iPad &gt; Desktop on the first page of the Home Screen. They are separate from your app icons, which stay as they are. Drag files and folders from Finder or the Downloads stack in the Dock straight onto the desktop to add them there. Hold the desktop and choose New Sticky Note to add a note.</string>
 			<key>id</key>
 			<string>DESKTOP_GROUP</string>

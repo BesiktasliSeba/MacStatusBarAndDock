@@ -215,6 +215,18 @@ static inline double MSBDPinSafeStagePlaneZ(double maxUnpinnedStageZ, double m34
     return maxUnpinnedStageZ;
 }
 
+// The pinned views of one parent, in ascending pin rank (idx[i]: the i-th one's index among the parent's `count` subviews, -1 when not among them),
+// already end its subviews in that order -> 1: nothing to move (1.8.9.4). Asked per parent before any bringSubviewToFront:, so two pinned stages in
+// one parent are not swapped on every tick (each one brought up put the other below it, and the next tick brought that one up again).
+static inline int MSBDPinTailInOrder(const long *idx, int n, long count) {
+    if (n <= 0) return 1;
+    if (!idx || count < n) return 0;
+    for (int i = 0; i < n; i++) {
+        if (idx[i] != count - n + i) return 0;
+    }
+    return 1;
+}
+
 // Partitions an input window list `inKeys[0..n-1]` (ordered back-to-front by user focus/recency, so inKeys[n-1] has keyboard focus)
 // into visual z-order `outVisual[0..n-1]` (back-to-front: unpinned in focus order, followed by visible pinned windows sorted by pin order),
 // while returning the active keyboard-focused window in `*outFocusedKey` (which remains `inKeys[n-1]`, decoupled from pin tier!).

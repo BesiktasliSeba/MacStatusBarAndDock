@@ -25,6 +25,7 @@
 #include "../common/DockAppLibrary.h"   // (Apple's Show App Library in Dock from our Dock page, at once: 1.8.4.1 item 2)
 #include "../common/DockHover.h"   // (the hover magnification held through UIKit's cancel under a resting pointer: 1.8.4.1)
 #include "../common/DockColor.h"   // (Settings > Dock > Dock Background, 1.8.8.1 DOCKCOLOR -- DockColor.m draws it)
+#include "../common/PixelGrid.h"   // (1.8.9.4: resting layout slots snapped to 1/scale on the Dock's own screen)
 extern void DMDockStyleApply(UIView *platter);
 extern void DMDockStyleFollow(UIView *platter);
 extern void DMDockStyleSetChoice(int style);
@@ -347,6 +348,25 @@ static void DMReadIconCornerRatio(UIView *dockView) {
     if (isfinite(i.size.width) && i.size.width >= 8.0 && isfinite(i.continuousCornerRadius) && i.continuousCornerRadius > 0.0 && i.continuousCornerRadius < i.size.width / 2.0)
         gDMIconCornerRatio = i.continuousCornerRadius / i.size.width;
 }
+static CGFloat DMDockRefIconHeight(UIView *dockView) {   // (1.8.9.4: the Dock's unshrunk reference icon height on this iPad, 15-18)
+    if (!dockView) return 0.0;
+    SEL sel = NSSelectorFromString(@"_iconImageInfo");
+    Method m = class_getInstanceMethod(object_getClass(dockView), sel);
+    if (m && method_getNumberOfArguments(m) == 2) {
+        char t[128] = {0}; method_getReturnType(m, t, sizeof(t));
+        if (!strcmp(t, "{SBIconImageInfo={CGSize=dd}dd}")) {
+            DMIconImageInfo i = ((DMIconImageInfo (*)(id, SEL))objc_msgSend)(dockView, sel);
+            if (isfinite(i.size.height) && i.size.height >= 8.0 && i.size.height <= 128.0) return i.size.height;
+        }
+    }
+    SEL ms = NSSelectorFromString(@"maximumIconSize");
+    Method mm = class_getInstanceMethod(object_getClass(dockView), ms);
+    if (mm && !strcmp(method_getTypeEncoding(mm) ?: "", "{CGSize=dd}16@0:8")) {
+        CGSize s = ((CGSize (*)(id, SEL))objc_msgSend)(dockView, ms);
+        if (isfinite(s.height) && s.height >= 8.0 && s.height <= 128.0) return s.height;
+    }
+    return 0.0;
+}
 extern void DMDownloadsAttach(UIView *platter, CGRect slot, BOOL show);
 extern UIView *DMDownloadsIcon(UIView *platter);
 extern void DMDownloadsSyncWatch(BOOL showDownloads);
@@ -556,11 +576,73 @@ static inline int DMDockSideOf(UIView *dockView) {
 // (a view in the Dock that stands at a side, the host: never in a TV's Dock, which has a platter of its own and stays at its bottom -- code review 1.8.2, 4)
 static inline BOOL DMDockSideInHost(UIView *v) { UIView *host = gDockSideHost; return host && [v isDescendantOfView:host]; }
 int DMDockStylePlatterSide(UIView *platter) { return gDockSideApplied && platter && DMDockSideInHost(platter) ? gDockSideApplied : 0; }   // (DockStyle.m: Glass Shelf's side look)
-static double DMDockSideBar(void) {   // (the menu bar's height: MacStatusBar's, while it runs)
-    static double (*f)(void) = NULL; static int tries = 0;
-    if (!f && tries < 40) { tries++; f = (double (*)(void))dlsym(RTLD_DEFAULT, "MSBDMenuBarHeightNow"); }
-    double h = f ? f() : 24.0;
-    return isfinite(h) && h > 0 ? h : 24.0;
+static double gDockSideLaidLayoutBar = -2.0, gDockSideLaidRevealBar = -2.0;
+static BOOL gDockSideBarPending = NO;
+static BOOL DMDockSwitcherOrCCUp(void);
+static id DMDockSideController(void);
+static UIView *DMDockSideDockViewIn(UIView *host);
+extern BOOL gKeepDockVisible;
+static void DMDockSideBars(UIView *dockView, double *layoutBarOut, double *revealBarOut) {   // (1.8.9.4: the menu bar's persistent and currently visible heights)
+    static int (*stateFn)(double *, double *) = NULL; static int stateTries = 0;
+    if (!stateFn && stateTries < 40) { stateTries++; stateFn = (int (*)(double *, double *))dlsym(RTLD_DEFAULT, "MSBDMenuBarStateForDock"); }
+    double lb = -1.0, rb = -1.0;
+    if (stateFn && stateFn(&lb, &rb)) {
+        double cleanL = isfinite(lb) && lb >= 0.0 ? lb : 24.0;
+        double cleanR = isfinite(rb) && rb >= 0.0 ? rb : cleanL;
+        if (layoutBarOut) *layoutBarOut = cleanL;
+        if (revealBarOut) *revealBarOut = cleanR;
+        return;
+    }
+    if (gDMInCtor || ![NSThread isMainThread]) {
+        if (layoutBarOut) *layoutBarOut = 24.0;
+        if (revealBarOut) *revealBarOut = 24.0;
+        return;
+    }
+    UIWindowScene *ws = (dockView ? dockView.window.windowScene : nil) ?: gDockWindow.windowScene;
+    UIStatusBarManager *sbm = ws.statusBarManager;
+    double h = sbm ? sbm.statusBarFrame.size.height : 0.0;
+    if (!(isfinite(h) && h >= 16.0 && h <= 50.0) && [sbm respondsToSelector:@selector(defaultStatusBarHeight)])
+        h = ((double (*)(id, SEL))objc_msgSend)(sbm, @selector(defaultStatusBarHeight));
+    if (!(isfinite(h) && h >= 16.0 && h <= 50.0)) h = 24.0;
+    BOOL hidden = sbm && sbm.statusBarHidden && !DMDockSwitcherOrCCUp();
+    double eff = MSBDDockSideEffectiveBar(h, hidden);
+    if (layoutBarOut) *layoutBarOut = eff;
+    if (revealBarOut) *revealBarOut = eff;
+}
+static BOOL DMDockSideHoldOpenNow(void) {
+    if (gKeepDockVisible) return YES;
+    id ctrl = DMDockSideController();
+    SEL hcp = NSSelectorFromString(@"homeScreenContextProvider"), menus = NSSelectorFromString(@"areAnyIconViewContextMenusShowing");
+    id ctx = [ctrl respondsToSelector:hcp] ? ((id (*)(id, SEL))objc_msgSend)(ctrl, hcp) : nil;
+    return [ctx respondsToSelector:menus] && ((BOOL (*)(id, SEL))objc_msgSend)(ctx, menus);
+}
+static void DMDockSideSyncBarIfNeeded(void) {
+    if (gDMInCtor) return;
+    if (!gDockSideApplied || !gDockSideHost) return;
+    UIView *dockView = DMDockSideDockViewIn(gDockSideHost);
+    if (!dockView) return;
+    double lb = 0.0, rb = 0.0;
+    DMDockSideBars(dockView, &lb, &rb);
+    if (fabs(lb - gDockSideLaidLayoutBar) <= 0.25 && fabs(rb - gDockSideLaidRevealBar) <= 0.25) { gDockSideBarPending = NO; return; }
+    if (DMDockSideHoldOpenNow()) {
+        if (!gDockSideBarPending) {
+            gDockSideBarPending = YES;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ gDockSideBarPending = NO; DMDockSideSyncBarIfNeeded(); });
+        }
+        return;
+    }
+    gDockSideBarPending = NO;
+    DM_FEATURE_MARK("dock-side-bar-live");
+    [UIView performWithoutAnimation:^{ [dockView setNeedsLayout]; [dockView.superview setNeedsLayout]; [dockView layoutIfNeeded]; }];
+}
+__attribute__((visibility("default"))) void MSBDDockMenuBarChanged(void) {
+    if (gDMInCtor) return;
+    if ([NSThread isMainThread]) DMDockSideSyncBarIfNeeded();
+    else dispatch_async(dispatch_get_main_queue(), ^{ DMDockSideSyncBarIfNeeded(); });
+}
+static void DMDockStatusBarPrefsNote(CFNotificationCenterRef c, void *o, CFNotificationName n, const void *obj, CFDictionaryRef info) {
+    (void)c; (void)o; (void)n; (void)obj; (void)info;
+    MSBDDockMenuBarChanged();
 }
 // 1.8.7: backboardd's pointer position in the iPad's own region (MacStatusBar's statusbar/PointerRegion.h, MSBDPointerOnIPad): with another display
 // sharing the pointer the iPad's region is not at the space's origin (the TV above the iPad put it at negative x), so a position was read off the iPad.
@@ -732,6 +814,7 @@ static void DMDockSideApplyToRoot(UIViewController *root) {
             [dockView setNeedsLayout]; [dockView layoutIfNeeded];
         }
     }];
+    if (!changed && side) DMDockSideSyncBarIfNeeded();
     DMDockSideFoldersUpright(host, side);
     if (changed) {
         DM_FEATURE_MARK("dock-side");
@@ -862,6 +945,7 @@ static void DMDockSideHomeLaidOut(CGFloat room) {
     else gDockSideHomeRoomAway = room;
 }
 static void DMDockSideHomeDockBack(void) {
+    if (gDockSideApplied) DMDockSideSyncBarIfNeeded();
     if (!(gDockSideHomeRoomAway > 0.0) || !gDockSideApplied || !DMDockSidePresentedNow()) return;
     CGFloat room = gDockSideHomeRoomAway; gDockSideHomeRoomAway = 0;
     DMDockSideHomeRoomSeen(room);
@@ -1092,6 +1176,7 @@ static void DMDockSidePointerSeen(CGPoint native) {
         case MSBDDockPointerComeOut:
             DM_FEATURE_MARK("dock-side-pointer");
             gDockSidePointerApp = [DMDockSideFrontApp() copy];
+            DMDockSideSyncBarIfNeeded();
             DMLog([NSString stringWithFormat:@"[dockside] the pointer at %@ reached the Dock's side: the Dock comes out (over %@)", NSStringFromCGPoint(p), gDockSidePointerApp.length ? gDockSidePointerApp : @"the Home Screen"]);
             DMDockSideSend(ctrl, @"presentFloatingDockIfDismissedAnimated:completionHandler:");
             break;
@@ -1171,6 +1256,7 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
         DMDockSideStyleAll(platter, side);
         if (side) DMDockSideMeasureStep(platter);   // (the side Dock's own rows: a TV's Dock lays out with its own, wider step)
         if (side) {   // (the Home Screen keeps out of the Dock at rest)
+            DMDockSideBars((UIView *)self, &gDockSideLaidLayoutBar, &gDockSideLaidRevealBar);
 #if DEBUG
             CGFloat r = DMDockSideRestingRoom((UIView *)self, platter);
             if (fabs(r - gDockSideHomeRoom) > 0.25) DMLog([NSString stringWithFormat:@"[dockside] room %.1f from: dock view bounds %@ center %@ transform %@, platter %@ in %@, host bounds %@, presented %d", r, NSStringFromCGRect(((UIView *)self).bounds),
@@ -1241,8 +1327,21 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     // size (the App Library icon's, or the first app's), at the apps' start and height.
     CGRect finderSlot = CGRectZero;
     CGFloat hiddenSide = DMDockHiddenLibrarySide(m);   // (no App Library icon in the Dock: the Dock's icon size, else 0)
+    CGFloat refIconH = dockSide ? DMDockRefIconHeight((UIView *)self) : 0.0;
+    CGFloat stockIconW = m->libraryIcon.size.width >= 8.0 ? m->libraryIcon.size.width : hiddenSide > 0.0 ? hiddenSide : (refIconH >= 8.0 && isfinite(m->iconScale) && m->iconScale > 0.05 && m->iconScale <= 2.5 ? refIconH * m->iconScale : 0.0);
+    if (dockSide && stockIconW >= 8.0) {   // (1.8.9.4: macOS-like tight spacing along a side Dock, keeping cross-axis vertical padding intact)
+        NSUInteger uc = 0, rc = 0;
+        BOOL haveCounts = DMDockIconCounts((UIView *)self, &uc, &rc);
+        MSBDDockSideRawMetrics raw = { m->userList, m->recentsList, m->libraryIcon, m->divider, m->platter, m->padding.top, m->padding.left, m->padding.bottom, m->padding.right, m->iconScale, m->spacing };
+        if (MSBDDockSideCompactRaw(&raw, stockIconW, kMSBDDockSideSpacingShare, haveCounts ? (int)uc : -1, haveCounts ? (int)rc : -1)) {
+            DM_FEATURE_MARK("dock-side-fill");
+            m->userList = raw.userList; m->recentsList = raw.recentsList; m->libraryIcon = raw.libraryIcon; m->divider = raw.divider; m->platter = raw.platter;
+            m->padding = UIEdgeInsetsMake(raw.padTop, raw.padLeft, raw.padBottom, raw.padRight);
+            m->spacing = raw.spacing;
+        }
+    }
     {
-        CGSize icon = m->libraryIcon.size.width >= 1.0 ? m->libraryIcon.size : hiddenSide > 0.0 ? CGSizeMake(hiddenSide, hiddenSide) : CGSizeMake(m->userList.size.height, m->userList.size.height);
+        CGSize icon = m->libraryIcon.size.width >= 1.0 ? m->libraryIcon.size : hiddenSide > 0.0 ? CGSizeMake(hiddenSide, hiddenSide) : stockIconW >= 8.0 ? CGSizeMake(stockIconW, stockIconW) : CGSizeMake(m->userList.size.height, m->userList.size.height);
         if (gShowFinder && icon.width >= 8.0 && m->userList.size.height >= 8.0) {
             DM_FEATURE_MARK("dock-finder-icon");
             CGFloat extra = icon.width + m->spacing;
@@ -1288,13 +1387,14 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     // everything Downloads-related in this layout is left out (no widening, no second divider, no slot): the Dock only grows for a stack it shows.
     CGFloat ownExtra = -1.0;   // (>= 0: the platter's growth for a Downloads slot of its own, instead of one icon + one spacing)
     gDownloadsOwnSlot = NO;
-    if (!lpLeft && wantEnd && hiddenSide > 0.0 && slot.size.width < 1.0) {
+    CGFloat ownSlotSide = hiddenSide > 0.0 ? hiddenSide : (dockSide ? stockIconW : 0.0);
+    if (!lpLeft && wantEnd && ownSlotSide > 0.0 && slot.size.width < 1.0) {
         CGFloat listsEnd = MAX(CGRectGetMaxX(m->userList), m->recentsList.size.width >= 1.0 ? CGRectGetMaxX(m->recentsList) : 0.0);
         CGFloat after = m->platter.size.width - listsEnd;
         if (isfinite(listsEnd) && listsEnd > 0.0 && isfinite(after) && after > -1.0) {
             DM_FEATURE_MARK("dock-downloads-own-slot");
-            slot = CGRectMake(listsEnd, m->userList.origin.y + (m->userList.size.height - hiddenSide) / 2.0, hiddenSide, hiddenSide);
-            ownExtra = MAX(hiddenSide, hiddenSide + m->spacing - MAX(0.0, after));
+            slot = CGRectMake(listsEnd, m->userList.origin.y + (m->userList.size.height - ownSlotSide) / 2.0, ownSlotSide, ownSlotSide);
+            ownExtra = MAX(ownSlotSide, ownSlotSide + m->spacing - MAX(0.0, after));
             gDownloadsOwnSlot = YES;
         }
     }
@@ -1326,19 +1426,29 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     CGFloat f = iconSize;
     if (dockSide) {
         // (Settings > Dock > Position: the host's short width gets Apple's smaller Dock, A12Z 46 pt icons against 62 at the long width. Icon Size means the same icon as at
-        //  the bottom: Apple's answer for the long width gives the share, and the fit below takes over when a Dock that big doesn't fit)
+        //  the bottom: Apple's answer for the long width gives the share, and the fit below takes over when a Dock that big doesn't fit; 1.8.9.4 adds refIconH + slight boost)
         DMDockMetrics longDock; memset(&longDock, 0, sizeof(longDock));
         CGRect longBounds = CGRectMake(0, 0, gDockSideHost.bounds.size.height, gDockSideHost.bounds.size.width);
         %orig(&longDock, longBounds);
         CGFloat share = m->userList.size.height >= 8.0 ? longDock.userList.size.height / m->userList.size.height : 1.0;
-        if (isfinite(share) && share > 1.0 && share < 2.0) f *= share;
+        CGFloat sideRefH = refIconH;
+        if (!(sideRefH >= 8.0)) {
+            CGFloat lh = longDock.libraryIcon.size.width >= 8.0 ? longDock.libraryIcon.size.height : DMDockHiddenLibrarySide(&longDock);
+            if (lh >= 8.0) sideRefH = lh;
+        }
+        f = MSBDDockSideTargetScale(iconSize, gTweakOn, share, sideRefH, stockIconW);
     }
     // Auto-fit, like macOS (2026-09-25): the Icon Size is the largest the Dock gets; when the whole Dock (apps, divider, recents, Downloads, App
     // Library) would not fit the screen minus the side margins, it gets just small enough to fit -- in both orientations, re-worked out at every
     // layout (apps or recents added or removed, a turn). Room is kept at both ends for the magnification: the end icons grow in place by
     // (magnification - 1) x their width, half on each side, and must stay on the screen.
-    CGFloat headroom = DMDockMagOn(dockScreen) ? MAX(0.0, DMDockMagOf(dockScreen) - 1.0) * (slot.size.width >= 1.0 ? slot.size.width : hiddenSide) : 0.0;   // (no end icon: the icon size)
-    CGFloat room = (dockSide ? MSBDDockSideLength(bounds.size.width, DMDockSideBar()) : bounds.size.width - 50.0) / (m->platter.size.width + headroom);
+    CGFloat magIconW = slot.size.width >= 1.0 ? slot.size.width : (hiddenSide > 0.0 ? hiddenSide : stockIconW);
+    CGFloat headroom = DMDockMagOn(dockScreen) ? MAX(0.0, DMDockMagOf(dockScreen) - 1.0) * magIconW : 0.0;   // (no end icon: the icon size)
+    double sideLayoutBar = 0.0, sideRevealBar = 0.0;
+    if (dockSide) DMDockSideBars((UIView *)self, &sideLayoutBar, &sideRevealBar);
+    CGFloat fixedLineW = (dockSide && divider2) ? nativeDivider.size.width : 0.0;
+    MSBDDockSidePlace sidePlace = dockSide ? MSBDDockSidePlacement(bounds.size.width, sideLayoutBar, sideRevealBar, m->platter.size.width, fixedLineW, unscaledSpacing, headroom, f) : (MSBDDockSidePlace){ 1.0, 1.0, 0.0, false };
+    CGFloat room = dockSide ? MSBDDockSideRoomFor(bounds.size.width, sideRevealBar, m->platter.size.width, fixedLineW, unscaledSpacing, headroom) : (bounds.size.width - 50.0) / (m->platter.size.width + headroom);
     // Portrait: the screen is narrower, so a Dock this tweak has shrunk looks small. It grows to the widest size that still fits (at most
     // 1.2 times the stock size). Only while the tweak is shrinking the Dock at all; a size of 1.0 or more is left alone.
     // Portrait is read from the bounds asked about (the Dock spans its screen's width: narrower than the screen's long side = portrait), never from
@@ -1347,28 +1457,36 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     BOOL portraitBounds = bounds.size.width < MAX(dockScreen.bounds.size.width, dockScreen.bounds.size.height) - 1.0;
     if (dockSide) portraitBounds = NO;   // (the short side of a landscape screen is no portrait Dock)
     if (gPortraitLarger && f < 1.0 && portraitBounds) f = MIN(room, 1.2);
-    if (f > room) f = room;
+    if (dockSide) f = sidePlace.scaleLong;
+    else if (f > room) f = room;
+    CGFloat fCross = dockSide ? sidePlace.scaleCross : f;
     static CGFloat lastF = -1; static CGFloat lastW = -1;
     if (fabs(f - lastF) > 0.001 || fabs(bounds.size.width - lastW) > 0.5) {
         lastF = f; lastW = bounds.size.width;
         DMLog([NSString stringWithFormat:@"[fit] screen %.0f, dock %.0f + %.0f magnification room at size 1: icon size %.3f (setting %.2f, fits up to %.3f)", bounds.size.width, m->platter.size.width, headroom, f, iconSize, room]);
     }
-    gFinderSlot = CGRectMake(finderSlot.origin.x * f, finderSlot.origin.y * f, finderSlot.size.width * f, finderSlot.size.height * f);
-    if (!endOn && fabs(f - 1.0) < 0.001) {
+    CGFloat dockScale = MSBDLayoutScaleForScreen(dockScreen);
+    CGRect (^scaledIcon)(CGRect) = ^CGRect(CGRect r) {
+        return CGRectMake(r.origin.x * f, r.origin.y * fCross + r.size.height * (fCross - f) / 2.0, r.size.width * f, r.size.height * f);
+    };
+    gFinderSlot = scaledIcon(finderSlot);
+    if (!endOn && fabs(f - 1.0) < 0.001 && fabs(fCross - 1.0) < 0.001) {
         if (gTweakOn && isfinite(gBottomGap)) m->platter.origin.y = CGRectGetMaxY(bounds) - gBottomGap - m->platter.size.height;   // (Gap to Screen Edge, below)
 #if DEBUG
         if (CACurrentMediaTime() < gDMMetricsLogUntil) DMLog([NSString stringWithFormat:@"[metricslog] view %p bounds %@: f 1 (no Downloads, no Trash), platter %@", self, NSStringFromCGRect(bounds), NSStringFromCGRect(m->platter)]);
 #endif
         gDownloadsSlot = CGRectZero; gTrashSlot = CGRectZero; gDivider2Rect = CGRectZero;
         if (rtl) { DMDockMirrorMetrics(m); if (gFinderSlot.size.width > 0.0) gFinderSlot = DMDockMirrorRect(gFinderSlot, m->platter.size.width); }
-        if (dockSide) m->platter.origin.x = MSBDDockSidePlatterX(bounds.size.width, DMDockSideBar(), m->platter.size.width);
+        if (dockSide) m->platter.origin.x = MSBDDockSideFinalPlatterX(sidePlace, bounds.size.width, sideLayoutBar, sideRevealBar, m->platter.size.width);
+        m->platter = MSBDPixelSnapRect(m->platter, dockScale);
+        if (gFinderSlot.size.width > 0.0) gFinderSlot = MSBDPixelSnapRect(gFinderSlot, dockScale);
         return;
     }
-    CGRect (^scaled)(CGRect) = ^CGRect(CGRect r) { return CGRectMake(r.origin.x * f, r.origin.y * f, r.size.width * f, r.size.height * f); };
+    CGRect (^scaledList)(CGRect) = ^CGRect(CGRect r) { return CGRectMake(r.origin.x * f, r.origin.y * fCross, r.size.width * f, r.size.height * fCross); };
     CGRect slotD = slot, slotT = slot;
     slotD.origin.x = endLayout.downloadsX; slotT.origin.x = endLayout.trashX;
-    gDownloadsSlot = downloadsOn ? scaled(slotD) : CGRectZero;
-    gTrashSlot = trashOn ? scaled(slotT) : CGRectZero;
+    gDownloadsSlot = downloadsOn ? scaledIcon(slotD) : CGRectZero;
+    gTrashSlot = trashOn ? scaledIcon(slotT) : CGRectZero;
     if (trashOn) DM_FEATURE_MARK("dock-trash-slot");
     gDivider2Rect = CGRectZero;
     gDivider2Alone = !hasRecents;
@@ -1382,21 +1500,22 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
         CGFloat off = hasRecents ? m->recentsList.origin.x * f - (nativeDivider.origin.x * f + lineW) : 0.0;
         if (fabs(off) > 2.0) off = 0.0;   // (only that hair: never a big jump if the Dock's own layout ever differs)
         CGFloat pull = lineW - lineW * f + off;
-        gDivider2Rect = CGRectMake(slot.origin.x * f, nativeDivider.origin.y * f, lineW, nativeDivider.size.height * f);
+        gDivider2Rect = CGRectMake(slot.origin.x * f, nativeDivider.origin.y * fCross + nativeDivider.size.height * (fCross - f) / 2.0, lineW, nativeDivider.size.height * f);
         if (downloadsOn) gDownloadsSlot.origin.x += unscaledSpacing * f + lineW + off;
         if (trashOn) gTrashSlot.origin.x += unscaledSpacing * f + lineW + off;
         if (!lpLeft) m->libraryIcon.origin.x += pull / f;   // (in unscaled units: scaled below; Launchpad at the start stays next to Finder)
         m->platter.size.width += pull / f;
         m->platter.origin.x -= pull / f / 2.0;
     }
-    m->userList = scaled(m->userList);
-    m->recentsList = scaled(m->recentsList);
-    m->libraryIcon = scaled(m->libraryIcon);
+    m->userList = scaledList(m->userList);
+    m->recentsList = scaledList(m->recentsList);
+    m->libraryIcon = scaledIcon(m->libraryIcon);
     CGRect d = m->divider;
-    m->divider = CGRectMake(d.origin.x * f, d.origin.y * f, d.size.width, d.size.height * f);   // stays a 1 pt line
-    m->padding = UIEdgeInsetsMake(m->padding.top * f, m->padding.left * f, m->padding.bottom * f, m->padding.right * f);
+    m->divider = CGRectMake(d.origin.x * f, d.origin.y * fCross + d.size.height * (fCross - f) / 2.0, d.size.width, d.size.height * f);   // stays a 1 pt line
+    CGFloat extraPadY = (dockSide && fCross > f && stockIconW >= 8.0) ? stockIconW * (fCross - f) / 2.0 : 0.0;
+    m->padding = UIEdgeInsetsMake(m->padding.top * fCross + extraPadY, m->padding.left * f, m->padding.bottom * fCross + extraPadY, m->padding.right * f);
     CGRect p = m->platter;
-    CGFloat w = p.size.width * f, h = p.size.height * f;
+    CGFloat w = p.size.width * f, h = p.size.height * fCross;
     m->platter = CGRectMake(p.origin.x + (p.size.width - w) / 2.0, p.origin.y + p.size.height - h, w, h);
     m->iconScale *= f;
     m->spacing *= f;
@@ -1414,7 +1533,17 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     // It is its own setting (Settings: its own group, not under Magnification): applied whenever the Dock part is on, with Magnify Icons on or off -- it
     // used to wait for magnification, so with Magnify Icons off the Dock stayed at iPadOS's own height whatever the slider said (K-2 report: 18.5 pt).
     if (gTweakOn && isfinite(gBottomGap)) { DM_FEATURE_MARK("dock-bottom-gap"); m->platter.origin.y = CGRectGetMaxY(bounds) - gBottomGap - m->platter.size.height; }
-    if (dockSide) m->platter.origin.x = MSBDDockSidePlatterX(bounds.size.width, DMDockSideBar(), m->platter.size.width);   // (in the room under the menu bar)
+    if (dockSide) m->platter.origin.x = MSBDDockSideFinalPlatterX(sidePlace, bounds.size.width, sideLayoutBar, sideRevealBar, m->platter.size.width);   // (in the room under the menu bar)
+    m->platter = MSBDPixelSnapRect(m->platter, dockScale);
+    m->userList = MSBDPixelSnapRect(m->userList, dockScale);
+    m->recentsList = MSBDPixelSnapRect(m->recentsList, dockScale);
+    if (m->libraryIcon.size.width > 0.0) m->libraryIcon = MSBDPixelSnapRect(m->libraryIcon, dockScale);
+    if (m->divider.size.height > 0.0) m->divider = CGRectMake(MSBDPixelRound(m->divider.origin.x, dockScale), MSBDPixelRound(m->divider.origin.y, dockScale), m->divider.size.width, MSBDPixelRound(m->divider.size.height, dockScale));
+    if (gDivider2Rect.size.height > 0.0) gDivider2Rect = CGRectMake(MSBDPixelRound(gDivider2Rect.origin.x, dockScale), MSBDPixelRound(gDivider2Rect.origin.y, dockScale), gDivider2Rect.size.width, MSBDPixelRound(gDivider2Rect.size.height, dockScale));
+    if (gFinderSlot.size.width > 0.0) gFinderSlot = MSBDPixelSnapRect(gFinderSlot, dockScale);
+    if (gDownloadsSlot.size.width > 0.0) gDownloadsSlot = MSBDPixelSnapRect(gDownloadsSlot, dockScale);
+    if (gTrashSlot.size.width > 0.0) gTrashSlot = MSBDPixelSnapRect(gTrashSlot, dockScale);
+    m->padding = UIEdgeInsetsMake(MSBDPixelRound(m->padding.top, dockScale), MSBDPixelRound(m->padding.left, dockScale), MSBDPixelRound(m->padding.bottom, dockScale), MSBDPixelRound(m->padding.right, dockScale));
 #if DEBUG
     if (CACurrentMediaTime() < gDMMetricsLogUntil) {
         NSArray *st = [NSThread callStackSymbols];
@@ -3952,6 +4081,9 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
                                     CFNotificationSuspensionBehaviorCoalesce);
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,   // (Apple's App Library switch on our Dock page: 1.8.4.1 item 2)
                                     DMAppLibraryInDockChanged, CFSTR(kMSBDDockAppLibraryNote), NULL,
+                                    CFNotificationSuspensionBehaviorCoalesce);
+    CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,   // (1.8.9.4: a status bar setting changed -- auto-hide, stock mode)
+                                    DMDockStatusBarPrefsNote, CFSTR("com.besiktasliseba.macstatusbar/prefsChanged"), NULL,
                                     CFNotificationSuspensionBehaviorCoalesce);
 }
 

@@ -680,7 +680,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     twFooter.font = [UIFont systemFontOfSize:11.0];
     twFooter.textColor = DMAboutCCol(secondaryText);
     twFooter.textAlignment = NSTextAlignmentCenter;
-    NSString *msbdVer = DMPackageVersion(@"com.besiktasliseba.macstatusbaranddock") ?: @"1.8.9.3";
+    NSString *msbdVer = DMPackageVersion(@"com.besiktasliseba.macstatusbaranddock") ?: @"(unknown)";
     twFooter.text = [NSString stringWithFormat:@"MacStatusBar&Dock %@  •  %@", msbdVer, DMJailbreakTitle() ?: @"Rootless"];
     [pSupport addSubview:twFooter];
     [card addSubview:pSupport];

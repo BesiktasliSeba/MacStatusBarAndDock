@@ -30,6 +30,7 @@
 #include "MPAside.h"   // (1.8.8.2, GitHub #17: does another library draw the pointer; what the Mac pointer is doing, said: common/MacPointerStatus.h)
 #include "../../common/MacResizeCursor.h"   // (1.8.9, F51: the resize fact, the look, the latch and the glyphs)
 #include "../../common/PointerShake.h"      // (1.8.9.2: Shake Pointer to Locate -- Darwin word, 1.0 s lease)
+#include "../../common/PixelGrid.h"         // (1.8.9.4: pointer shape layer contentsScale follows its own window's screen)
 @interface PSPointerShape : NSObject
 - (long long)shapeType; - (CGRect)bounds; - (double)cornerRadius; - (CGPathRef)path;
 @end
@@ -320,8 +321,9 @@ static CGPathRef MPCursorPath(void) {
     return path;
 }
 static CAShapeLayer *MPCursorLayer(UIView *view) {
+    CGFloat sc = MSBDScreenScale(MSBDScreenOfWindow(view.window));
     CAShapeLayer *a = objc_getAssociatedObject(view, kMPCursorKey);
-    if (a) return a;
+    if (a) { if (fabs(a.contentsScale - sc) > 0.01) a.contentsScale = sc; return a; }
     a = [CAShapeLayer layer];
     a.path = MPCursorPath();
     a.fillColor = [UIColor blackColor].CGColor;
@@ -333,7 +335,7 @@ static CAShapeLayer *MPCursorLayer(UIView *view) {
     a.shadowRadius = 1.6;
     a.shadowOffset = CGSizeZero;   // (no offset: the layer is turned with the screen, an offset would point sideways in landscape)
     a.shadowPath = MPCursorPath();   // (the shadow from the path itself: without it Core Animation works the shadow out of the drawn pixels, off screen, every frame)
-    a.contentsScale = [UIScreen mainScreen].scale;
+    a.contentsScale = sc;
     a.zPosition = 1000;
     a.anchorPoint = CGPointZero;   // (its origin, the cursor's tip, sits on the pointer view's origin, the pointer position: set once, the layer rides the view)
     a.bounds = CGRectZero;

@@ -82,7 +82,7 @@ __attribute__((noinline)) static void DMStripChevron(UIView *fg, BOOL rtl, BOOL 
     }
     if (icon.image != img) icon.image = img;
     CGSize s = img.size;
-    icon.frame = DMBarRect(fg, rtl, CGRectMake(x, round(midY + kTitleDrop * k - s.height / 2.0), s.width, s.height));
+    icon.frame = DMBarSnapRect(fg, rtl, CGRectMake(x, midY + kTitleDrop * k - s.height / 2.0, s.width, s.height));
     btn.frame = DMBarRect(fg, rtl, CGRectMake(x - 8.0 * k, 0, s.width + 16.0 * k, DMBarCopyHeight(fg)));
     icon.hidden = btn.hidden = NO;
     [fg bringSubviewToFront:icon];
@@ -145,7 +145,7 @@ __attribute__((noinline)) static BOOL DMStripLayout(UIView *fg, BOOL rtl, UIFont
     in.n = (int)names.count;
     for (int i = 0; i < in.n; i++) in.w[i] = DMAMTitleWidth(names[i], timeFont);
     in.gap = kTitleGap * k; in.chev = DMStripChevronWidth(timeFont); in.minShown = kTitleMinShown;
-    in.start = appRight + kTitleGap * k; in.end = stripEnd;
+    { CGFloat sc = MSBDScreenScaleForView(fg); in.start = MSBDPixelRound(appRight, sc) + kTitleGap * k; in.end = floor(stripEnd * sc) / sc; }
     BOOL withOurs = NO;
     if (!MSBDStripRoomOK(&in)) {   // (no room beside ours: ours in the strip, to the titles' end)
         int want = DMStripOursWanted();

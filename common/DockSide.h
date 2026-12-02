@@ -63,14 +63,158 @@ static inline int MSBDDockSideIconTurnStep(bool turned, bool still, int side) {
 // What lies under a turn applied: the kept value while our turn is still there (never a turn on a turn), else what the layer has now (its owner's newest).
 static inline bool MSBDDockSideIconTurnUnderKept(bool turned, bool still) { return turned && still; }
 
-// ---- how long the Dock may be: kept off the menu bar ----
-#define kMSBDDockSideEndMargin 6.0   // (between the Dock's ends and the menu bar / the screen's bottom edge)
+// ---- how long the Dock may be: kept off the menu bar (1.8.9.4: full height below the live menu bar, tighter side packing) ----
+#define kMSBDDockSideEndMargin 4.0      // (between the Dock's ends and the menu bar / the screen's bottom edge, balanced on both ends)
+#define kMSBDDockSideMagClear 2.0       // (minimum clearance kept from the menu bar and bottom edge when an end icon is fully magnified)
+#define kMSBDDockSideSpacingShare 0.45  // (inter-icon spacing along a side Dock as a share of iPadOS's wide tablet spacing: ~4-5.5 pt scaled, as on macOS)
+#define kMSBDDockSideScaleBoost 1.06    // (slight inner-edge extension on a side Dock, capped by the bottom Dock's max-size rule below)
+#define kMSBDDockSideMaxIconSize 1.20   // (Settings' maximum Icon Size; per-display overrides above 1.20 keep their own cap)
 // The length the Dock may take along the screen's height, the bar's height kept free.
 static inline double MSBDDockSideLength(double screenHeight, double bar) { return screenHeight - fmax(0.0, bar) - 2.0 * kMSBDDockSideEndMargin; }
 // Where the platter starts along its local x (down the screen): in the middle of the room under the bar.
 static inline double MSBDDockSidePlatterX(double screenHeight, double bar, double platterLength) {
     double b = fmax(0.0, bar);
     return b + (screenHeight - b - platterLength) / 2.0;
+}
+// The menu bar's current height for a side Dock: 0 while hidden / auto-hidden / hidden in full screen, else its height now.
+static inline double MSBDDockSideEffectiveBar(double barHeight, bool barHidden) {
+    if (barHidden || !isfinite(barHeight) || !(barHeight > 0.0)) return 0.0;
+    return barHeight;
+}
+// Height-limited scale along the side Dock. End icons already sit `endInset` inside the platter's ends and have `kMSBDDockSideEndMargin` outside it, so
+// magnification only shrinks the resting platter when `0.5 * headroom` exceeds `endInset + (kMSBDDockSideEndMargin - kMSBDDockSideMagClear)`. `fixedLineW`
+// accounts for the unscaled 1 pt second divider (0 when none), so the final platter never exceeds MSBDDockSideLength.
+static inline double MSBDDockSideRoomFor(double screenHeight, double bar, double platterLength, double fixedLineW, double endInset, double headroom) {
+    if (!isfinite(screenHeight) || screenHeight <= 0.0 || !isfinite(platterLength) || platterLength <= 0.0) return 1.0;
+    double b = isfinite(bar) && bar > 0.0 ? bar : 0.0;
+    double fw = isfinite(fixedLineW) && fixedLineW > 0.0 && fixedLineW < platterLength * 0.25 ? fixedLineW : 0.0;
+    double ei = isfinite(endInset) && endInset > 0.0 ? endInset : 0.0;
+    double hr = isfinite(headroom) && headroom > 0.0 ? headroom : 0.0;
+    double fullRest = fmax(8.0, MSBDDockSideLength(screenHeight, b));
+    double scalable = fmax(1.0, platterLength - fw);
+    double restLen = fmax(8.0, fullRest - fw);
+    double magSpan = fmax(8.0, screenHeight - b - 2.0 * kMSBDDockSideMagClear - fw);
+    double magExtra = fmax(0.0, hr - 2.0 * ei);
+    double fRest = fmin(fullRest / platterLength, restLen / scalable);
+    double fMag = magSpan / (scalable + magExtra);
+    return fmax(0.1, fmin(fRest, fMag));
+}
+// The reference icon-size share on a side Dock: compares the unshrunk Dock icon height (`refIconH`) as well as `longDock`'s share (`share`), so a Dock with
+// many apps does not get shrunk twice when iPadOS's wide bottom spacing already shrank `longDock`. Clamped smoothly (no cliff on 25-30 icon Docks).
+static inline double MSBDDockSideRefShare(double share, double refIconH, double baseIconW) {
+    double s = (isfinite(share) && share > 1.0) ? fmin(share, 4.5) : 1.0;
+    if (isfinite(refIconH) && refIconH >= 8.0 && isfinite(baseIconW) && baseIconW >= 8.0) {
+        double r = fmin(refIconH / baseIconW, 4.5);
+        if (isfinite(r) && r > s) s = r;
+    }
+    return s;
+}
+// Thickness-limited target scale (`Icon size = min(height-limited, thickness-limited)`): grows the inner edge slightly (+6%) within the max-size rule (1.20).
+static inline double MSBDDockSideTargetScale(double iconSize, bool tweakOn, double share, double refIconH, double baseIconW) {
+    double base = (isfinite(iconSize) && iconSize > 0.0) ? iconSize : 0.85;
+    if (!tweakOn) return base * ((isfinite(share) && share > 1.0 && share < 2.0) ? share : 1.0);
+    double cap = fmax(kMSBDDockSideMaxIconSize, base);
+    double boosted = fmin(base * kMSBDDockSideScaleBoost, cap);
+    return boosted * MSBDDockSideRefShare(share, refIconH, baseIconW);
+}
+// Full placement for `(layoutBar, revealBar)`. When an auto-hidden or full-screen-hidden menu bar (`layoutBar == 0`) transiently reveals (`revealBar > 0`),
+// short Docks stay completely still, medium Docks slide clear without changing scale, and full-height Docks clamp their long-axis scale (`scaleLong`) to
+// `revealBar` while keeping their cross-axis platter thickness at `scaleCross` (`0.0 pt` thickness change, so windows and Home Screen pages never re-tile).
+typedef struct { double scaleLong, scaleCross, platterX; bool transientClamp; } MSBDDockSidePlace;
+static inline MSBDDockSidePlace MSBDDockSidePlacement(double screenHeight, double layoutBar, double revealBar, double platterLength, double fixedLineW, double endInset, double headroom, double targetScale) {
+    double lb = isfinite(layoutBar) && layoutBar > 0.0 ? layoutBar : 0.0;
+    double rb = isfinite(revealBar) && revealBar > 0.0 ? revealBar : 0.0;
+    double fw = isfinite(fixedLineW) && fixedLineW > 0.0 && fixedLineW < platterLength * 0.25 ? fixedLineW : 0.0;
+    double ei = isfinite(endInset) && endInset > 0.0 ? endInset : 0.0;
+    double hr = isfinite(headroom) && headroom > 0.0 ? headroom : 0.0;
+    double ts = isfinite(targetScale) && targetScale > 0.0 ? targetScale : 1.0;
+    double f0 = fmin(ts, MSBDDockSideRoomFor(screenHeight, lb, platterLength, fw, ei, hr));
+    double w0 = fmax(platterLength * f0, (platterLength - fw) * f0 + fw);
+    double x0 = MSBDDockSidePlatterX(screenHeight, lb, w0);
+    if (!(rb > lb + 0.25)) return (MSBDDockSidePlace){ f0, f0, x0, false };
+    double magExtra = 0.5 * fmax(0.0, hr - 2.0 * ei) * f0;
+    double needMargin = fmax(kMSBDDockSideEndMargin, kMSBDDockSideMagClear + magExtra);
+    double minTopX = rb + needMargin, maxBotX = screenHeight - needMargin;
+    if (x0 >= minTopX) return (MSBDDockSidePlace){ f0, f0, x0, false };
+    if (minTopX + w0 <= maxBotX) return (MSBDDockSidePlace){ f0, f0, minTopX, false };
+    double fR = fmin(f0, MSBDDockSideRoomFor(screenHeight, rb, platterLength, fw, ei, hr));
+    double wR = fmax(platterLength * fR, (platterLength - fw) * fR + fw);
+    double xR = MSBDDockSidePlatterX(screenHeight, rb, wR);
+    return (MSBDDockSidePlace){ fR, f0, xR, true };
+}
+static inline double MSBDDockSideFinalPlatterX(MSBDDockSidePlace place, double screenHeight, double layoutBar, double revealBar, double actualPlatterW) {
+    double lb = isfinite(layoutBar) && layoutBar > 0.0 ? layoutBar : 0.0;
+    double rb = isfinite(revealBar) && revealBar > 0.0 ? revealBar : 0.0;
+    if (!(rb > lb + 0.25)) return MSBDDockSidePlatterX(screenHeight, lb, actualPlatterW);
+    if (place.transientClamp) return MSBDDockSidePlatterX(screenHeight, rb, actualPlatterW);
+    double x0 = MSBDDockSidePlatterX(screenHeight, lb, actualPlatterW);
+    return fmax(x0, place.platterX);
+}
+// Stock horizontal metric compaction along a side Dock (before Finder / Launchpad / Downloads / Trash slots are placed). Cross-axis vertical numbers stay
+// untouched so SBDockIconListView, DockStyle, DockColor and running indicators keep their exact centring. Any unexpected metric shape returns false untouched.
+typedef struct {
+    CGRect userList, recentsList, libraryIcon, divider, platter;
+    double padTop, padLeft, padBottom, padRight, iconScale, spacing;
+} MSBDDockSideRawMetrics;
+static inline bool MSBDDockSideCompactRaw(MSBDDockSideRawMetrics *m, double iconW, double share, int knownUser, int knownRec) {
+    if (!m || !isfinite(m->spacing) || m->spacing <= 1.0 || !isfinite(iconW) || iconW < 8.0) return false;
+    if (!isfinite(share) || share <= 0.2 || share >= 1.0 || !isfinite(m->platter.size.width)) return false;
+    double sp0 = m->spacing, sp1 = sp0 * share, ds = sp0 - sp1;
+    double uw = m->userList.size.width, rw = m->recentsList.size.width;
+    bool hasLib = m->libraryIcon.size.width >= 1.0;
+    if (uw < 1.0 && rw < 1.0 && !hasLib) {
+        if (m->platter.size.width > 0.5) { double nw = m->platter.size.width * share; m->platter.origin.x += (m->platter.size.width - nw) / 2.0; m->platter.size.width = nw; }
+        m->padLeft *= share; m->padRight *= share; m->spacing = sp1;
+        return true;
+    }
+    if (m->platter.size.width < iconW) return false;
+    int nu = 0, nr = 0;
+    if (knownUser >= 0) {
+        nu = knownUser;
+        if (nu >= 1 && (uw < iconW * 0.5 || fabs(uw - (sp0 + (double)nu * (iconW + sp0))) > 3.0 + 0.8 * (double)nu)) return false;
+    } else if (uw >= sp0 + iconW * 0.5) {
+        double est = (uw - sp0) / (iconW + sp0);
+        if (!isfinite(est) || est < 0.5 || est > 64.0) return false;
+        nu = (int)llround(est);
+        double tol = fmin(2.0 + 0.6 * (double)nu, 0.45 * (iconW + sp0));
+        if (nu < 1 || fabs(uw - (sp0 + (double)nu * (iconW + sp0))) > tol) return false;
+    }
+    if (rw < 1.0) nr = 0;
+    else if (knownRec >= 0) {
+        nr = knownRec;
+        if (nr >= 1 && fabs(rw - (sp0 + (double)nr * (iconW + sp0))) > 3.0 + 0.8 * (double)nr) return false;
+    } else if (rw >= sp0 + iconW * 0.5) {
+        double est = (rw - sp0) / (iconW + sp0);
+        if (!isfinite(est) || est < 0.5 || est > 32.0) return false;
+        nr = (int)llround(est);
+        double tol = fmin(2.0 + 0.6 * (double)nr, 0.45 * (iconW + sp0));
+        if (nr < 1 || fabs(rw - (sp0 + (double)nr * (iconW + sp0))) > tol) return false;
+    }
+    double origUserX = m->userList.origin.x;
+    double origListsEnd = fmax(CGRectGetMaxX(m->userList), rw >= 1.0 ? CGRectGetMaxX(m->recentsList) : 0.0);
+    double origLibX = m->libraryIcon.origin.x;
+    double origLastMaxX = hasLib ? CGRectGetMaxX(m->libraryIcon) : origListsEnd;
+    double origTrail = m->platter.size.width - origLastMaxX;
+    if (!isfinite(origTrail) || origTrail < -2.0) return false;
+    double shift = 0.0;
+    if (origUserX > 0.5) { double nx = origUserX * share; shift += origUserX - nx; m->userList.origin.x = nx; }
+    if (nu >= 1) { double shrink = (double)(nu + 1) * ds; m->userList.size.width -= shrink; shift += shrink; }
+    else if (uw > 0.5) { double nw = uw * share; shift += uw - nw; m->userList.size.width = nw; }
+    m->divider.origin.x -= shift;
+    m->recentsList.origin.x -= shift;
+    if (nr >= 1) { double shrink = (double)(nr + 1) * ds; m->recentsList.size.width -= shrink; shift += shrink; }
+    else if (rw > 0.5) { double nw = rw * share; shift += rw - nw; m->recentsList.size.width = nw; }
+    m->libraryIcon.origin.x -= shift;
+    if (hasLib && (origLibX - origListsEnd) >= sp0 - 1.5) { m->libraryIcon.origin.x -= ds; shift += ds; }
+    if (origTrail >= sp0 - 1.5) shift += ds;
+    else if (origTrail > 1.5) shift += origTrail * (1.0 - share);
+    if (!(m->platter.size.width - shift >= iconW)) return false;
+    m->platter.size.width -= shift;
+    m->platter.origin.x += shift / 2.0;
+    m->padLeft *= share;
+    m->padRight *= share;
+    m->spacing = sp1;
+    return true;
 }
 
 // ---- the strip and the desktop ----

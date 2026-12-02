@@ -2,6 +2,19 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.4
+
+### New
+- Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows while you work in the windows behind it, across every window engine. Nothing is pinned until you pick it, and a pin button on the window's title bar unpins it.
+- Fix View to First Page in the desktop's new View menu and Settings > Desktop (off by default) keeps the Home Screen on its first page so sideways swipes stay on the desktop, while downward Spotlight search and the App Library icon in the Dock keep working. On the Home Screen, the menu bar now keeps a View menu for your desktop icons, icon size, names and sticky notes.
+
+### Improvements
+- A Dock on the left or right (Settings > Dock > Position on Screen) now uses the full height below the menu bar so it fits more apps at a larger icon size, expanding when the menu bar auto-hides while the bottom Dock keeps its floating look.
+- Menu bar items, the Dock, desktop icons and window borders now line up with each display's pixel grid for a sharper look on both the iPad and external displays.
+
+### Fixes
+- On iPadOS 15 with Aerial, opening Photos, Music or another app as a window over a full-screen app no longer crashes the app on launch.
+
 ## 1.8.9.3
 
 ### New

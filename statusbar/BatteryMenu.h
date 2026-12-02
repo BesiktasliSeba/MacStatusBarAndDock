@@ -1195,10 +1195,10 @@ static MSBDBattRightSide DMBattCCLayout(UIView *fg, BOOL rtl, CGFloat clockEdge,
     MSBDBattRightSide side = MSBDBattRightSideLayout(clockEdge, show, w, spot, spotW, gap, spotSlop);
     icon.hidden = btn.hidden = !show;
     if (show) {
-        icon.frame = DMBarRect(fg, rtl, CGRectMake(side.ccLead, round(midY - h / 2.0), w, h));
+        icon.frame = DMBarSnapRect(fg, rtl, CGRectMake(side.ccLead, midY - h / 2.0, w, h));
         btn.frame = DMBarRect(fg, rtl, CGRectMake(side.ccBtnLead, 0, side.ccBtnTrail - side.ccBtnLead, DMBarCopyHeight(fg)));
         // (the highlight: the glyph and 5 pt at each side, the bar's height less 3 pt top and bottom -- a title pill's insets -- x Menu Bar Size)
-        pill.frame = DMBarRect(fg, rtl, CGRectMake(side.ccLead - 5.0 * k, 3.0 * k, w + 10.0 * k, MAX(0.0, DMBarCopyHeight(fg) - 6.0 * k)));
+        pill.frame = DMBarSnapRect(fg, rtl, CGRectMake(side.ccLead - 5.0 * k, 3.0 * k, w + 10.0 * k, MAX(0.0, DMBarCopyHeight(fg) - 6.0 * k)));
         pill.layer.cornerRadius = 5.0 * k;
         [fg bringSubviewToFront:pill]; [fg bringSubviewToFront:icon]; [fg bringSubviewToFront:btn];
     }

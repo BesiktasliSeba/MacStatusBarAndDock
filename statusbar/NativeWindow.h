@@ -772,7 +772,8 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
 - (UIView *)titleBar { return _titleBar; }
 - (UIView *)contentView { return _content; }
 - (instancetype)initWithTitle:(NSString *)title frame:(CGRect)frame {
-    self = [super initWithFrame:frame];
+    CGFloat sc = MSBDScreenScaleForWindow(gNativeLayer);
+    self = [super initWithFrame:MSBDPixelSnapRect(frame, sc)];
     if (!self) return nil;
     _title = [title copy];
     _appName = @"Finder";
@@ -786,7 +787,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     _chrome = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
     _chrome.layer.cornerRadius = kNWCorner; _chrome.layer.cornerCurve = kCACornerCurveContinuous;
     _chrome.clipsToBounds = YES;
-    _chrome.layer.borderWidth = 0.5;
+    _chrome.layer.borderWidth = MSBDPixelHairline(sc);
     _chrome.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.35].CGColor;
     [self addSubview:_chrome];
     _content = [UIView new];
@@ -882,7 +883,11 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     else [self zoom];
 }
 // The desktop a native window may use: under the menu bar, above the Dock (the same area the Window menu's layouts use).
-static CGRect DMNativeDesktop(void) { CGRect u = DMUsableArea(); return CGRectIsEmpty(u) ? CGRectInset([UIScreen mainScreen].bounds, 0, 30) : u; }
+static CGRect DMNativeDesktop(void) {
+    CGRect u = DMUsableArea();
+    CGRect d = CGRectIsEmpty(u) ? CGRectInset([UIScreen mainScreen].bounds, 0, 30) : u;
+    return MSBDPixelSnapRect(d, MSBDScreenScaleForWindow(gNativeLayer));
+}
 static CGRect DMNativeClamp(CGRect f, CGSize minSize) {
     CGRect d = DMNativeDesktop();
     f.size.width = MIN(MAX(f.size.width, minSize.width), d.size.width);
@@ -925,14 +930,16 @@ static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRec
     MSBDSmoothDragStep(&_moveDrag, g.numberOfTouches == 1, p.x, p.y, raw.x, raw.y, end, &dx, &dy);
     CGPoint d = CGPointMake(dx, dy);
     CGRect f = _panStart; f.origin.x += d.x; f.origin.y += d.y;
-    self.frame = DMNativeClamp(f, self.minSize);
+    CGRect clamped = DMNativeClamp(f, self.minSize);
+    if (end) clamped = MSBDPixelSnapRect(clamped, MSBDScreenScaleForView(self));
+    self.frame = clamped;
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once; let go at its edge, the window goes in and comes back where it was)
     if (DMRStripWindowDrag(self, g, g.state)) return;
     if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; DMTitleRecordMovedView(self); [self dm_keepOutOfSideDock:MSBDSnapMove]; }   // (moved by hand: no way back of the title bar's from before it, P4-1)
 }
 // (Settings > Dock > Position: let go under a Dock at a screen side it comes out of it, as an engine's window does: DMDockSideKept. On the bottom nothing changes.)
 - (void)dm_keepOutOfSideDock:(unsigned)how {
-    CGRect kept = DMDockSideKept(self.frame, how);
+    CGRect kept = MSBDPixelSnapRect(DMDockSideKept(self.frame, how), MSBDScreenScaleForView(self));
     if (CGRectEqualToRect(kept, self.frame)) return;
     MSBAnimate(0.25, 0, 1.0, UIViewAnimationOptionCurveEaseOut, ^{ self.frame = kept; }, nil);
 }
@@ -969,7 +976,9 @@ static CGRect DMNativeResized(CGRect start, CGPoint d, int tag, CGSize minSize, 
     double dx = raw.x, dy = raw.y;
     MSBDSmoothDragStep(&_resizeDrag, g.numberOfTouches == 1, p.x, p.y, raw.x, raw.y, end, &dx, &dy);
     CGPoint d = CGPointMake(dx, dy);
-    self.frame = DMNativeResized(_panStart, d, (int)g.view.tag, self.minSize, DMNativeDesktop(), NO);
+    CGRect rf = DMNativeResized(_panStart, d, (int)g.view.tag, self.minSize, DMNativeDesktop(), NO);
+    if (end) rf = MSBDPixelSnapRect(rf, MSBDScreenScaleForView(self));
+    self.frame = rf;
     if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; DMTitleRecordMovedView(self); [self dm_keepOutOfSideDock:(g.view.tag == 0 ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom]; }   // (as a move)
 }
 static CGRect DMRStripNativeFlight(DMNativeWindow *w, BOOL into);   // (RecentStrip.h: the Recent Windows Strip's card a window flies into or comes out of)

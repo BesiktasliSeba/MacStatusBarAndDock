@@ -1,0 +1,132 @@
+#!/bin/bash
+# test-lockfirstpage.sh -- Mac test suite for "Fix View to First Page" and the Desktop View menu (1.8.9.4).
+# 1. Pure C11 rules (common/LockFirstPageRule.h) compiled with -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic
+# 2. Pure C11 rules under AddressSanitizer + UndefinedBehaviorSanitizer
+# 3. Mac Catalyst UIKit simulation running real statusbar/LockFirstPage.h, DMLayoutTitle, DMOpenFinderViewMenu & Desktop.plist
+# 4. 14 made-to-fail (mtf) mutants across LockFirstPageRule.h, LockFirstPage.h, StatusBar.x and Desktop.plist (each must fail)
+set -u
+cd "$(dirname "$0")" || exit 1
+SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
+FW="$SDK/System/iOSSupport/System/Library/Frameworks"
+[ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+
+R0=../common/LockFirstPageRule.h
+H0=../statusbar/LockFirstPage.h
+X0=../statusbar/StatusBar.x
+P0=../statusbar/macstatusbarprefs/Resources/Desktop.plist
+
+fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
+
+run_suite() {   # $1 Rule.h, $2 LockFirstPage.h, $3 StatusBar.x, $4 Desktop.plist, $5 workdir, $6 mode (full|mtf)
+  local R=$1 H=$2 X=$3 P=$4 d=$5 mode=$6 out rc
+  mkdir -p "$d/common" "$d/statusbar"
+  cp ../common/*.h "$d/common/"
+  cp "$R" "$d/common/LockFirstPageRule.h"
+  cp "$H" "$d/statusbar/LockFirstPage.h"
+  fn "$X" 'static void DMOpenFinderViewMenu(UIButton *btn) {' > "$d/statusbar/lfp-finderview.inc"
+  [ -s "$d/statusbar/lfp-finderview.inc" ] || { echo "FAIL  could not extract DMOpenFinderViewMenu"; return 99; }
+  {
+    echo '#define kTitleMinShown 30.0'
+    fn "$X" 'static CGFloat DMLayoutTitle(UIView *fg,'
+    echo 'static BOOL TLayOutRealViewTitle(UIView *fg, BOOL finderTitles, BOOL desktopView) {'
+    echo '    BOOL rtl = NO, viewShown = NO;'
+    echo '    CGFloat editRight = 100.0, k = 1.0, titleMaxRight = 800.0;'
+    echo '    CGPoint timeCentre = CGPointMake(0.0, 12.0);'
+    echo '    UIFont *timeFont = [UIFont systemFontOfSize:13.0 weight:UIFontWeightRegular];'
+    awk '/if \(editRight > 0 && \(finderTitles \|\| desktopView\)\) \{/{f=1} f{print; if ($0 ~ /^        \}$/) exit}' "$X"
+    echo '    (void)editRight;'
+    echo '    return viewShown;'
+    echo '}'
+  } > "$d/statusbar/lfp-viewlayout.inc"
+  grep -q 'kViewButtonKey' "$d/statusbar/lfp-viewlayout.inc" || { echo "FAIL  could not extract View title layout"; return 99; }
+
+  # 1. Strict C11
+  xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -I"$d/common" -o "$d/tc11" test-lockfirstpage.c 2>"$d/cc1.txt" || {
+    [ "$mode" = full ] && cat "$d/cc1.txt"; return 99;
+  }
+  out=$("$d/tc11" 2>&1); rc=$?
+  [ "$mode" = full ] && echo "$out"
+  [ $rc -eq 0 ] || return $rc
+
+  # 2. ASan + UBSan (full pass)
+  if [ "$mode" = full ]; then
+    xcrun clang -std=c11 -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wextra -Werror -I"$d/common" -o "$d/tasan" test-lockfirstpage.c 2>"$d/cc2.txt" || {
+      cat "$d/cc2.txt"; echo "FAIL  ASan+UBSan build failed"; return 99;
+    }
+    out=$("$d/tasan" 2>&1); rc=$?
+    echo "PASS  ASan+UBSan ($out)"
+    [ $rc -eq 0 ] || return $rc
+  fi
+
+  # 3. Default Crash Guard RecentlyOn path check (unoverridden MSBD_RECENT_SWITCH_PATH == MSBD_GUARD_RECENT)
+  local rc_path rc_sim
+  xcrun clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
+        -fobjc-arc -DMSBD_CHECK_DEFAULT_RECENT_PATH=1 -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Werror -I"$d/statusbar" -I"$d/common" \
+        -framework UIKit -framework CoreGraphics -o "$d/tpath" test-lockfirstpage-sim.m 2>"$d/cc_path.txt" || {
+    [ "$mode" = full ] && cat "$d/cc_path.txt"; return 99;
+  }
+  out=$("$d/tpath" 2>&1); rc_path=$?
+  [ "$mode" = full ] && echo "$out"
+  [ "$mode" != full ] && [ $rc_path -ne 0 ] && return $rc_path
+
+  # 4. Mac Catalyst UIKit simulation
+  xcrun clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
+        -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Werror -I"$d/statusbar" -I"$d/common" \
+        -framework UIKit -framework CoreGraphics -o "$d/tsim" test-lockfirstpage-sim.m 2>"$d/cc3.txt" || {
+    [ "$mode" = full ] && cat "$d/cc3.txt"; return 99;
+  }
+  out=$("$d/tsim" "$P" 2>&1); rc_sim=$?
+  [ "$mode" = full ] && echo "$out"
+  [ $rc_path -ne 0 ] && return $rc_path
+  return $rc_sim
+}
+
+run_suite "$R0" "$H0" "$X0" "$P0" "$W/real" full; rc=$?
+if [ $rc -ne 0 ]; then
+  echo "FAIL  real code failed ($rc)"
+  exit 1
+fi
+
+echo "-- made-to-fail mutants (each must fail)"
+k=0
+mtf() {   # $1 label, $2 target (rule|hdr|sbx|plist), $3 perl expr
+  local label=$1 kind=$2 expr=$3 d="$W/m$((++k))" R=$R0 H=$H0 X=$X0 P=$P0 src dst mrc
+  mkdir -p "$d"
+  case $kind in
+    rule)  src=$R0; dst="$d/LockFirstPageRule.h"; R=$dst;;
+    hdr)   src=$H0; dst="$d/LockFirstPage.h";     H=$dst;;
+    sbx)   src=$X0; dst="$d/StatusBar.x";         X=$dst;;
+    plist) src=$P0; dst="$d/Desktop.plist";       P=$dst;;
+  esac
+  perl -pe "$expr" "$src" > "$dst"
+  if cmp -s "$src" "$dst"; then
+    echo "FAIL  mutant did not modify $kind: $label"
+    rc=1
+    return
+  fi
+  run_suite "$R" "$H" "$X" "$P" "$d/w" mtf; mrc=$?
+  if [ $mrc -gt 0 ] && [ $mrc -lt 99 ]; then
+    echo "PASS  caught: $label"
+  else
+    echo "FAIL  escaped ($mrc): $label"
+    rc=1
+  fi
+}
+
+mtf "1. default ON instead of OFF"                       hdr   's/BOOL on = NO;/BOOL on = YES;/'
+mtf "2. hooks installed unconditionally while OFF"       hdr   's/if \(on\) DMLockFirstPageInstallHooks\(\);/DMLockFirstPageInstallHooks();/'
+mtf "3. Today View swipe blocked with page 2+"           rule  's/return rtl \? \(mx > 0\.0 \? 1 : 0\) : \(mx < 0\.0 \? 1 : 0\);/return 1;/'
+mtf "4. jiggle mode still locked to page 1"              rule  's/!isEditing && /(isEditing >= -1) && /'
+mtf "5. iPadOS 18 Control Center folder view caught"     rule  's/strcmp\(base, "SpringBoard"\) == 0/1/'
+mtf "6. open Home Screen folder (SBFloatyFolderView) caught" hdr 's/isKindOfClass:gLFPRootFolderViewClass/isKindOfClass:[UIView class]/g; s/return fv == mainRFV;/return YES;/'
+mtf "7. RTL swipe direction inverted"                    rule  's/return rtl \? \(mx > 0\.0 \? 1 : 0\) : \(mx < 0\.0 \? 1 : 0\);/return mx < 0.0 ? 1 : 0;/'
+mtf "8. Today View return fling overshoots into page 2"  hdr   's/target->x = MSBDLockFirstPageClampOffsetX\(target->x, page1X, rtl\);/(void)page1X; (void)rtl;/'
+mtf "9. exiting jiggle mode stays on page 3"             hdr   's/DMLockFirstPageSnapIfNeeded\(YES\);/(void)0;/'
+mtf "10. page dots tap escapes page 1"                   hdr   's/if \(DMLockFirstPageShouldBlockPageControlGesture\(self, gr\)\) return NO;/(void)0;/'
+mtf "11. Finder window View menu omits Fix View to First Page" sbx 's/MSBD_LOCK_FIRST_PAGE_MENU_ROW\(items, btn\);/(void)0;/'
+mtf "12. Desktop.plist default true instead of false"    plist 's/<false\/>/<true\/>/'
+mtf "13. View button tap handler frozen at creation time" sbx  's/\^\(UIButton \*b\) \{ if \(DMFinderNamedInBar\(\)\) DMOpenFinderViewMenu\(b\); else DMFinderDesktopViewMenuOpen\(b\); \}/finderTitles ? ^(UIButton *b) { DMOpenFinderViewMenu(b); } : ^(UIButton *b) { DMFinderDesktopViewMenuOpen(b); }/'
+mtf "14. LockFirstPage Recent path diverges from MSBD_GUARD_RECENT" hdr 's/#define MSBD_RECENT_SWITCH_PATH MSBD_GUARD_RECENT/#define MSBD_RECENT_SWITCH_PATH "\/var\/jb\/var\/mobile\/Library\/Preferences\/com.besiktasliseba.macstatusbar.recent"/'
+
+exit $rc

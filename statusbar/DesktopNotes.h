@@ -576,7 +576,7 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
         DMNoteView *v = _notes.views[e[@"id"]];
         if (!v || v == _notes.dragging || v.superview != _notes.layer) continue;   // (page 1's notes: another page's lay out in their own layer, 1.8.8.2 F36)
         CGRect f = MSBDStickyFrameAt(area, [self dm_pointFor:@[e[@"x"], e[@"y"]] area:area], CGSizeMake([e[@"w"] doubleValue], [e[@"h"] doubleValue]));
-        f = DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId);
+        f = MSBDPixelSnapRect(DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId), MSBDScreenScaleForView(self));
         if (!CGRectEqualToRect(v.frame, f)) DMStickySetFrame(v, f, "a note laid out on page 1");
     }
     free(r);
@@ -699,7 +699,7 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
         DMNoteView *v = _notes.views[e[@"id"]];
         if (!v || v == _notes.dragging || v.superview != layer) continue;
         CGRect f = MSBDStickyFrameAt(area, [self dm_pointFor:@[e[@"x"], e[@"y"]] area:area], CGSizeMake([e[@"w"] doubleValue], [e[@"h"] doubleValue]));
-        f = DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId);
+        f = MSBDPixelSnapRect(DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId), MSBDScreenScaleForView(layer));
         if (!CGRectEqualToRect(v.frame, f)) DMStickySetFrame(v, f, "a note laid out on its page");
     }
     free(r);

@@ -106,9 +106,11 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # 1.8.9.3: Finder.h's Downloads stack copy progress (a cancellable tracked copy into Downloads, its progress calls looked up once): file work
   # only, no focus, key window, first responder or MSBNativeLayer level change (NativeWindow.h and KeyboardBehind.h unchanged); the review's fix
   # (that copy's cancel flag a plain _Atomic int handed out by pointer, inside DMFinderTransferTracked only): file work again, nothing else;
-  # then one comment's text in Finder.h (the progress bridge's note, its internal label taken out before the release): no code changed
-  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = c2e4b7d2806a4f17 ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 233cb8f21a454d8d ] \
-     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.3 (no focus, key window or MSBNativeLayer level change)"
+  # then one comment's text in Finder.h (the progress bridge's note, its internal label taken out before the release): no code changed;
+  # 1.8.9.4: NativeWindow.h snaps resting window frames, desktop bounds and hairline borders to 1/scale per screen (MSBDPixelSnapRect,
+  # MSBDPixelHairline): geometry rounding only, no focus, key window, first responder or MSBNativeLayer level change
+  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = ed0bb2aa0407f63b ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 233cb8f21a454d8d ] \
+     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.4 (no focus, key window or MSBNativeLayer level change)"
   else no "NativeWindow.h, Finder.h or KeyboardBehind.h changed"; fi
   # the trace and the kill switch are debug only
   [ "$(ifdebug "$X" 'return DMTestFlag("/tmp/msb-a5-maskold");')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskDebugAtCommit(void) {')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskTrace(UIView *stage, CGSize was, CGSize now) {')" = yes ] \

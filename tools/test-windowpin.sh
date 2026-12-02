@@ -47,6 +47,8 @@ mtf "clearing pin on minimize instead of keeping pin for Dock restore" 's/if \(d
 mtf "prefix collision unpinning com.foo.app.pro when com.foo.app closes" 's/return \(next == \x27\\0\x27 \|\| next == \x27\|\x27 \|\| next == \x27:\x27\) \? 1 : 0;/return (next != 127) ? 1 : 0;/'
 mtf "stealing keyWindow/firstResponder from typing field in pinned native window (NEW-SHOULD-FIX-1)" 's/r\.hostLayerTakesKey = 1;\n        r\.keyCatcherTakesFirstResponder = 0;/r.hostLayerTakesKey = 0;\n        r.keyCatcherTakesFirstResponder = 1;/'
 mtf "stealing firstResponder while modal presentedViewController is up" 's/hasPresentedModal \? 0 : 1/1; (void)hasPresentedModal/'
+mtf "two pinned stages' order ignored at the parent's end (the higher rank left under the lower)" 's/if \(idx\[i\] != count - n \+ i\) return 0;/if (idx[i] < count - n) return 0;/'
+mtf "only the top pinned stage looked at (the lower one left under unpinned windows)" 's/for \(int i = 0; i < n; i\+\+\) \{\n        if \(idx\[i\] != count - n \+ i\) return 0;/for (int i = n - 1; i < n; i++) {\n        if (idx[i] != count - 1) return 0;/'
 
 echo "-- 4. Wiring & BLOCKER-2 / SHOULD-FIX-7 / NEW-SHOULD-FIX-1 / Cross-Branch Invariants site checks"
 check_site() {
@@ -99,32 +101,34 @@ check_site "Stage Manager bringSubviewToFront + finite rect guards + Aerial sing
      && grep -qF 'DMMSWRectFinite(' ../statusbar/MacSwitcher.h \
      && grep -qF 'DMPinSyncBarButtonFrame(stage, pk, f,' ../statusbar/WindowPin.h"
 
-# 1.8.9.2 hold (29 Nov 21:10): Pin Window off and hidden, one constant; every entry point StatusBar.x / NativeWindow.h / WindowFront.h call
-# (and the menu row, the hooks, the tick) returns at its first line while it is 0, so nothing of Pin Window runs or shows.
-check_pin_hold() {
-    grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 0' ../statusbar/WindowPin.h || return 1
+# 1.8.9.4: Pin Window shipped (MSBD_PIN_WINDOW_SHIPPED 1), while keeping the single-constant gate at the first line of all 20 entry points,
+# the live Stage Manager transparent crash-map rule, and agreement with held-features.txt.
+check_pin_shipped() {
+    local wp=${1:-../statusbar/WindowPin.h} cm=${2:-crashmap-rules.txt} hf=${3:-held-features.txt}
+    grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 1' "$wp" || return 1
     local f
     for f in DMWindowPinSkipped DMWindowPinEnsureLoaded DMPinSyncBarButtonFrame DMPinSyncBarButton DMPinSyncAerial5Stage DMPinSyncStockSMBadge \
              DMPinApplySMContentLayout DMPinEnsureSMHooks DMWindowPinHasVisibleStageOnEngine DMWindowPinKeepStagesOnTop DMWindowPinNoteStageRaised \
              DMWindowPinActiveStage DMWindowPinBlocksUnpinnedNativePoint DMWindowPinSyncNative DMWindowPinOnBundleClosed DMWindowPinOnKeyLifecycle \
              DMWindowPinRefreshAll DMWindowPinMenuTarget DMWindowPinMenuRow DMWindowPinTick; do
-        awk -v fn="$f" 'index($0, "static") && $0 ~ ("[ *]" fn "[(]") && /\{$/ {getline; print; exit}' ../statusbar/WindowPin.h | grep -q 'MSBD_PIN_WINDOW_SHIPPED' \
+        awk -v fn="$f" 'index($0, "static") && $0 ~ ("[ *]" fn "[(]") && /\{$/ {getline; print; exit}' "$wp" | grep -q 'MSBD_PIN_WINDOW_SHIPPED' \
             || { echo "      (not gated at its first line: $f)"; return 1; }
     done
-    grep -qF 'BOOL pinsOn = MSBD_PIN_WINDOW_SHIPPED &&' ../statusbar/WindowPin.h || return 1
-    # (the held hook replacements are left out of the binary: no live crash-map rule may name them, or the package step stops)
-    ! grep -qE '^sym MacStatusBarCore .*DMPinSM' crashmap-rules.txt
+    grep -qF 'BOOL pinsOn = MSBD_PIN_WINDOW_SHIPPED &&' "$wp" || return 1
+    grep -qxF 'sym MacStatusBarCore ^_*DMPinSM(ContentLayout|TapForward|ClickForward)$ transparent' "$cm" || return 1
+    ! grep -q '^pin-window' "$hf"
 }
-check_site "1.8.9.2 hold: MSBD_PIN_WINDOW_SHIPPED 0 gates all 20 Pin Window entry points (no menu row, button, hook, load or tick)" "check_pin_hold"
-# made to fail: a copy with one entry point's gate removed must fail the hold check
-pin_hold_mtf() {
-    local d="$W/pinhold" real=../statusbar/WindowPin.h
+check_site "1.8.9.4: MSBD_PIN_WINDOW_SHIPPED 1 enabled, 20 entry-point gates preserved, DMPinSM* crashmap rule active, held-features cleared" "check_pin_shipped"
+pin_shipped_mtf() {
+    local d="$W/pinship" real=../statusbar/WindowPin.h
     mkdir -p "$d/statusbar" "$d/tools"
     perl -0777 -pe 's/(static DMRow \*DMWindowPinMenuRow\(NSString \*barKey, BOOL otherBar\) \{\n    if \()!MSBD_PIN_WINDOW_SHIPPED \|\| /$1/' "$real" > "$d/statusbar/WindowPin.h"
-    cmp -s "$d/statusbar/WindowPin.h" "$real" && { echo "FAIL  pin hold mutation unchanged"; rc=1; return; }
-    if (cd "$d/tools" && check_pin_hold >/dev/null 2>&1); then echo "FAIL  not caught: Pin Window menu row ungated"; rc=1; else echo "PASS  caught: Pin Window menu row ungated (hold check made to fail)"; fi
+    cmp -s "$d/statusbar/WindowPin.h" "$real" && { echo "FAIL  pin gate mutation unchanged"; rc=1; return; }
+    if check_pin_shipped "$d/statusbar/WindowPin.h" crashmap-rules.txt held-features.txt >/dev/null 2>&1; then echo "FAIL  not caught: Pin Window menu row ungated"; rc=1; else echo "PASS  caught: Pin Window menu row ungated (made to fail)"; fi
+    sed 's/^#define MSBD_PIN_WINDOW_SHIPPED 1$/#define MSBD_PIN_WINDOW_SHIPPED 0/' "$real" > "$d/statusbar/WindowPin0.h"
+    if check_pin_shipped "$d/statusbar/WindowPin0.h" crashmap-rules.txt held-features.txt >/dev/null 2>&1; then echo "FAIL  not caught: MSBD_PIN_WINDOW_SHIPPED 0 without held-features entry"; rc=1; else echo "PASS  caught: MSBD_PIN_WINDOW_SHIPPED 0 disagrees with held-features.txt (made to fail)"; fi
 }
-pin_hold_mtf
+pin_shipped_mtf
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-windowpin" || echo "FAILED: test-windowpin"
 exit "$rc"

@@ -283,7 +283,7 @@ static UILabel *DMDispLabel(NSString *t, UIFont *f, UIColor *c) {
             const MSBDDispRow *dep = MSBDDispRowFor(r->part, r->dependsOn);
             if (dep && ![MSBDDispRowShownValue(all, _display, dep, NULL) boolValue]) enabled = NO;
         }
-        if (shown++) { UIView *sep = [UIView new]; sep.backgroundColor = [UIColor separatorColor]; [sep.heightAnchor constraintEqualToConstant:0.5].active = YES; [_stack addArrangedSubview:sep]; }
+        if (shown++) { UIView *sep = [UIView new]; sep.backgroundColor = [UIColor separatorColor]; [sep.heightAnchor constraintEqualToConstant:MSBDPixelHairline(MSBDScreenScaleForView(self))].active = YES; [_stack addArrangedSubview:sep]; }
         [_stack addArrangedSubview:[self dm_row:r all:all enabled:enabled]];
     }
     if (ctx.extended && MSBDDispStoreOverscanTip(info)) {   // (More Space's reading, commit 13: iPadOS does not shrink the picture for this TV)
@@ -387,8 +387,9 @@ static void DMDispSettingsOpenIPad(NSString *display) {
     if (!w) {
         if (!DMNativeMayOpen(@"Display Settings")) return;   // (a native window of its own, with Finder off too: NativeWindow.h, audit M12 of 1.8.7.2)
         CGRect d = DMNativeDesktop();
+        CGFloat sc = MSBDScreenScaleForWindow(gNativeLayer);
         CGFloat width = 460, height = MIN(MAX(320.0, d.size.height - 60.0), 640.0);
-        w = [[DMDispSettingsWindow alloc] initWithTitle:@"Display Settings" frame:CGRectMake(round(CGRectGetMidX(d) - width / 2.0), round(CGRectGetMidY(d) - height / 2.0), width, height)];
+        w = [[DMDispSettingsWindow alloc] initWithTitle:@"Display Settings" frame:MSBDPixelSnapRect(CGRectMake(CGRectGetMidX(d) - width / 2.0, CGRectGetMidY(d) - height / 2.0, width, height), sc)];
         w.appName = @"Display Settings";
         w.minSize = CGSizeMake(380, 300);
         DMDispSettingsView *v = [[DMDispSettingsView alloc] initWithDisplay:display];
@@ -396,7 +397,7 @@ static void DMDispSettingsOpenIPad(NSString *display) {
         [w.contentView addSubview:v];
         w.settings = v;
         CGFloat want = [v dm_contentHeightForWidth:width] + kNWTitleH;
-        if (want < height) { CGRect f = w.frame; f.size.height = MAX(300.0, want); f.origin.y = round(CGRectGetMidY(d) - f.size.height / 2.0); w.frame = f; }
+        if (want < height) { CGRect f = w.frame; f.size.height = MAX(300.0, want); f.origin.y = MSBDPixelRound(CGRectGetMidY(d) - f.size.height / 2.0, sc); w.frame = MSBDPixelSnapRect(f, sc); }
         w.onClose = ^(DMNativeWindow *x) { if (gDMDispSettingsWindow == x) gDMDispSettingsWindow = nil; DMLog(@"[dispsettings] the iPad's window closed"); };
         gDMDispSettingsWindow = w;
     }
@@ -428,7 +429,9 @@ static BOOL DMDispPanelAXEscape(UIWindow *self, SEL _cmd) { if (!gDMDispPanel) r
     if (g.state == UIGestureRecognizerStateBegan) self.start = p.center;
     CGPoint t = [g translationInView:w];
     CGFloat hw = p.bounds.size.width / 2.0, hh = p.bounds.size.height / 2.0;
-    p.center = CGPointMake(MIN(MAX(self.start.x + t.x, hw), w.bounds.size.width - hw), MIN(MAX(self.start.y + t.y, hh + 24.0), w.bounds.size.height - 40.0));
+    CGPoint nc = CGPointMake(MIN(MAX(self.start.x + t.x, hw), w.bounds.size.width - hw), MIN(MAX(self.start.y + t.y, hh + 24.0), w.bounds.size.height - 40.0));
+    if (g.state != UIGestureRecognizerStateBegan && g.state != UIGestureRecognizerStateChanged) nc = MSBDPixelSnapCenterForSize(nc, p.bounds.size, MSBDScreenScaleForView(w));
+    p.center = nc;
 }
 @end
 static DMDispPanelMover *gDMDispPanelMover;
@@ -493,16 +496,23 @@ static void DMDispSettingsOpenTV(NSString *display) {
     gDMDispPanelWindow = w;
     w.overrideUserInterfaceStyle = DMSystemInterfaceStyle();
     const CGFloat W = 480.0, T = 30.0;
+    CGFloat sc = MSBDLayoutScaleForScreen(screen);
+    NSDictionary *dinfo = MSBDDispStoreInfo(MSBDDispStoreAll(), display);
+    NSString *pxStr = dinfo[@"px"];
+    if ([pxStr isKindOfClass:[NSString class]]) {
+        NSArray<NSString *> *parts = [pxStr componentsSeparatedByString:@"x"];
+        if (parts.count == 2) sc = MSBDEffectiveScaleFromOutput(sc, w.bounds.size, CGSizeMake(parts[0].doubleValue, parts[1].doubleValue));
+    }
     DMDispSettingsView *v = [[DMDispSettingsView alloc] initWithDisplay:display];
     CGFloat H = MIN(MAX(300.0, [v dm_contentHeightForWidth:W] + T), w.bounds.size.height - 120.0);
-    UIView *panel = [[UIView alloc] initWithFrame:CGRectMake(round((w.bounds.size.width - W) / 2.0), round((w.bounds.size.height - H) / 2.0), W, H)];
+    UIView *panel = [[UIView alloc] initWithFrame:MSBDPixelSnapRect(CGRectMake((w.bounds.size.width - W) / 2.0, (w.bounds.size.height - H) / 2.0, W, H), sc)];
     panel.layer.shadowColor = [UIColor blackColor].CGColor; panel.layer.shadowOpacity = 0.3; panel.layer.shadowRadius = 24.0; panel.layer.shadowOffset = CGSizeMake(0, 12.0);
     panel.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:panel.bounds cornerRadius:kNWCorner].CGPath;
     panel.accessibilityViewIsModal = YES;
     UIView *card = [[UIView alloc] initWithFrame:panel.bounds];
     card.backgroundColor = [UIColor systemBackgroundColor];
     card.layer.cornerRadius = kNWCorner; card.layer.cornerCurve = kCACornerCurveContinuous; card.clipsToBounds = YES;
-    card.layer.borderWidth = 0.5; card.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.35].CGColor;
+    card.layer.borderWidth = MSBDPixelHairline(sc); card.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.35].CGColor;
     [panel addSubview:card];
     UIView *bar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, T)];
     bar.backgroundColor = [UIColor secondarySystemBackgroundColor];

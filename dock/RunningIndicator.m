@@ -15,6 +15,7 @@
 #import "../common/OtherTweaks.h"   // (Lynx 2 drawing its own Dock indicators: ours steps aside)
 #import "DMLog.h"
 #include "../common/DockSide.h"   // (Settings > Dock > Position: the dot at the screen's edge side of the picture)
+#include "../common/PixelGrid.h"  // (1.8.9.4: resting dot frame snapped to 1/scale on the icon's screen)
 #include "RunningDotRule.h"   // (which running app has the dot: its process seen on screen, or a window of it away -- Mac test tools/test-runningdot.sh)
 
 @interface UIWindow (DMPrivate)
@@ -247,7 +248,9 @@ static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {   // (runni
     }
     extern int MSBDDockSideIconTurnSide(UIView *icon);
     int dockSide = MSBDDockSideIconTurnSide(iconView);   // (Settings > Dock > Position: beside the picture where its content is turned upright -- by that turn itself, Dock.x: 1.8.2.2 M1 F5)
-    dot.frame = dockSide ? MSBDDockSideDotFrame(dockSide, iconView.bounds.size.width, iconView.bounds.size.height, y, d) : CGRectMake((iconView.bounds.size.width - d) / 2.0, y, d, d);
+    CGRect df = dockSide ? MSBDDockSideDotFrame(dockSide, iconView.bounds.size.width, iconView.bounds.size.height, y, d) : CGRectMake((iconView.bounds.size.width - d) / 2.0, y, d, d);
+    if (MSBDViewIsResting(iconView)) { df = MSBDPixelSnapRect(df, MSBDScreenScaleForView(iconView)); d = df.size.width; }
+    dot.frame = df;
     dot.layer.cornerRadius = d / 2.0;
     extern void DMDockStyleDot(UIView *dot, UIView *iconView, CGFloat d);
     DMDockStyleDot(dot, iconView, d);   // (Dock Style, 1.8.4: Glass Shelf's lights; Default and Frosted keep this dot)

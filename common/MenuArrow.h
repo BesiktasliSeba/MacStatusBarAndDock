@@ -10,6 +10,7 @@
 #include <CoreGraphics/CoreGraphics.h>
 #include <stdbool.h>
 #include <math.h>
+#include "PixelGrid.h"
 
 #define kMSBDArrowWidth 20.0        // along the menu's edge, the shoulders included
 #define kMSBDArrowHeight 9.0        // from the edge to the tip
@@ -24,7 +25,7 @@ enum { MSBDArrowNone = 0, MSBDArrowDown = 1, MSBDArrowUp = 2, MSBDArrowRight = 3
 // source (the bottom when the menu opened above it, as UIKit put it: menu.midY above source.midY) arrowH + tipGap from the source, the menu's
 // height kept, or shortened by what it would cross bounds by (it scrolls), down to kMSBDArrowMinMenuHeight. *dir: MSBDArrowDown / MSBDArrowUp,
 // or MSBDArrowNone with the menu returned unchanged (no source, no room, nonsense numbers).
-static inline CGRect MSBDArrowMenuFrame(CGRect menu, CGRect source, CGRect bounds, CGFloat arrowH, CGFloat tipGap, int *dir) {
+static inline CGRect MSBDArrowMenuFrameScaled(CGRect menu, CGRect source, CGRect bounds, CGFloat arrowH, CGFloat tipGap, CGFloat scale, int *dir) {
     if (dir) *dir = MSBDArrowNone;
     if (CGRectIsNull(menu) || CGRectIsEmpty(menu) || CGRectIsNull(source) || CGRectIsNull(bounds) || CGRectIsEmpty(bounds)) return menu;
     if (!isfinite(menu.origin.x + menu.origin.y + menu.size.width + menu.size.height + source.origin.x + source.origin.y + source.size.width + source.size.height)) return menu;
@@ -42,14 +43,17 @@ static inline CGRect MSBDArrowMenuFrame(CGRect menu, CGRect source, CGRect bound
     }
     if (h < kMSBDArrowMinMenuHeight - 0.001) return menu;   // (no room: as it was, without an arrow)
     if (dir) *dir = above ? MSBDArrowDown : MSBDArrowUp;
-    return CGRectMake(round(x * 2.0) / 2.0, round(y * 2.0) / 2.0, w, round(h * 2.0) / 2.0);
+    return CGRectMake(MSBDPixelRound(x, scale), MSBDPixelRound(y, scale), w, MSBDPixelRound(h, scale));
+}
+static inline CGRect MSBDArrowMenuFrame(CGRect menu, CGRect source, CGRect bounds, CGFloat arrowH, CGFloat tipGap, int *dir) {
+    return MSBDArrowMenuFrameScaled(menu, source, bounds, arrowH, tipGap, 2.0, dir);
 }
 
 // The same with the Dock at the screen's side (1.8.2, common/DockSide.h), as a Mac's side Dock: the menu beside its source, on the side the screen has room
 // (dockAtRight: to its left, the arrow on the menu's right edge pointing right; else to its right, the arrow on its left edge), level with the source's
 // middle and kept inside bounds up and down (taller than bounds: its top at theirs, shortened, it scrolls). The menu's facing edge arrowH + tipGap from the
 // source. *dir: MSBDArrowRight / MSBDArrowLeft, or MSBDArrowNone with the menu returned unchanged.
-static inline CGRect MSBDArrowSideMenuFrame(CGRect menu, CGRect source, CGRect bounds, CGFloat arrowH, CGFloat tipGap, bool dockAtRight, int *dir) {
+static inline CGRect MSBDArrowSideMenuFrameScaled(CGRect menu, CGRect source, CGRect bounds, CGFloat arrowH, CGFloat tipGap, bool dockAtRight, CGFloat scale, int *dir) {
     if (dir) *dir = MSBDArrowNone;
     if (CGRectIsNull(menu) || CGRectIsEmpty(menu) || CGRectIsNull(source) || CGRectIsNull(bounds) || CGRectIsEmpty(bounds)) return menu;
     if (!isfinite(menu.origin.x + menu.origin.y + menu.size.width + menu.size.height + source.origin.x + source.origin.y + source.size.width + source.size.height)) return menu;
@@ -58,7 +62,10 @@ static inline CGRect MSBDArrowSideMenuFrame(CGRect menu, CGRect source, CGRect b
     if (h < kMSBDArrowMinMenuHeight - 0.001 || x < CGRectGetMinX(bounds) - 0.5 || x + w > CGRectGetMaxX(bounds) + 0.5) return menu;   // (no room: as it was, without an arrow)
     CGFloat y = fmax(CGRectGetMinY(bounds), fmin(CGRectGetMidY(source) - h / 2.0, CGRectGetMaxY(bounds) - h));
     if (dir) *dir = dockAtRight ? MSBDArrowRight : MSBDArrowLeft;
-    return CGRectMake(round(x * 2.0) / 2.0, round(y * 2.0) / 2.0, w, round(h * 2.0) / 2.0);
+    return CGRectMake(MSBDPixelRound(x, scale), MSBDPixelRound(y, scale), w, MSBDPixelRound(h, scale));
+}
+static inline CGRect MSBDArrowSideMenuFrame(CGRect menu, CGRect source, CGRect bounds, CGFloat arrowH, CGFloat tipGap, bool dockAtRight, int *dir) {
+    return MSBDArrowSideMenuFrameScaled(menu, source, bounds, arrowH, tipGap, dockAtRight, 2.0, dir);
 }
 
 // The same, with the arrow reaching the source's middle at the Dock's two ends (1.8.2.2, iPad 2 F2): kept inside bounds, a menu or panel level with an icon near

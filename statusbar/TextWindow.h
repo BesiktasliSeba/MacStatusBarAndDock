@@ -78,7 +78,8 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
     CGRect d = DMNativeDesktop();
     CGFloat w = MIN(620.0, d.size.width - 60.0), h = MIN(460.0, d.size.height - 60.0);
     NSUInteger n = gNativeWindows.count;
-    if (!(self = [super initWithTitle:path.lastPathComponent frame:CGRectMake(CGRectGetMidX(d) - w / 2.0 + 20.0 * (n % 6), CGRectGetMidY(d) - h / 2.0 + 20.0 * (n % 6), w, h)])) return nil;
+    CGRect initFrame = MSBDPixelSnapRect(CGRectMake(CGRectGetMidX(d) - w / 2.0 + 20.0 * (n % 6), CGRectGetMidY(d) - h / 2.0 + 20.0 * (n % 6), w, h), MSBDScreenScaleForWindow(gNativeLayer));
+    if (!(self = [super initWithTitle:path.lastPathComponent frame:initFrame])) return nil;
     _file = [path copy]; _enc = enc; _bom = bom; _editable = editable; _fileFD = -1;
     self.appName = @"TextEdit";
     self.minSize = CGSizeMake(280.0, 180.0);

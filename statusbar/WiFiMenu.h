@@ -358,7 +358,7 @@ static CGFloat DMWiFiLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, CGFloat 
     CGFloat w = ceil(s.width), h = ceil(s.height);
     left -= 8.0 * k + w;
     BOOL rtl = DMBarRTL(fg);
-    icon.frame = DMBarRect(fg, rtl, CGRectMake(left, round(midY - h / 2.0), w, h));
+    icon.frame = DMBarSnapRect(fg, rtl, CGRectMake(left, midY - h / 2.0, w, h));
     btn.frame = DMBarRect(fg, rtl, CGRectMake(left - 6.0 * k, 0, w + 12.0 * k, DMBarCopyHeight(fg)));
     icon.hidden = btn.hidden = NO;
     [fg bringSubviewToFront:icon]; [fg bringSubviewToFront:btn];

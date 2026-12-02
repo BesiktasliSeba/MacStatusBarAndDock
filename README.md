@@ -107,6 +107,7 @@ The Mac look is on right after install, and most features have their own switch.
 - The Window menu has layouts (halves, quarters, Fill Screen, Center) and Fit to Window, which tiles your windows side by side and keeps each one in its place when another closes or joins. Layouts and tiles reach the screen's edges, from right under the menu bar down to the Dock. With no app or window in front, the menu shows only the items you can use.
 - A window you move or resize lines up with the screen edges, the menu bar, the Dock and other windows when you let go of it near them. Snap Windows to Edges in Settings > Windows & Multitasking turns it off.
 - Windows can be moved partly off the left, right and bottom edges of the screen to keep them out of the way, with every window engine and on an external display with Stage Manager.
+- Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows on that display and desktop while you work in the windows behind it, with a pin button on its title bar to unpin it.
 - When you turn the iPad, a window in a layout (Fill Screen, a half or a quarter) takes the same layout in the new orientation, and any other window goes back to where it last was in that orientation.
 - Windows have a smallest size with every engine, as with Stage Manager: the app at least 320 x 300 points.
 - Window Size in Settings > Windows & Multitasking sets the size new windows open at: Small, Default or Large. New windows open and step aside from each other the same way with every engine.
@@ -154,6 +155,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Sticky notes on the desktop: hold the desktop and choose New Sticky Note. Tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it to change its color, rename it or move it to the Trash, where Put Back brings it back. Its top bar shows its name, its first line until you rename it. Show Sticky Notes in Settings > Desktop turns them off.
 - Sticky notes on any Home Screen page: drag a note to the side of the screen and hold it there to take it to the page on that side, or choose Move to Page in its menu. Notes on a hidden page hide with it.
 - In Settings > Desktop, iPad and External Disks (both on by default) show an iPad icon that opens On My iPad and icons for connected USB drives and SD cards on the desktop, with Eject in a drive's menu and by dragging it to the Trash.
+- On the Home Screen, a View menu in the menu bar controls desktop icons, icon size, names and sticky notes, and Fix View to First Page there and in Settings > Desktop (off by default) keeps the Home Screen on its first page while keeping downward Spotlight search and the App Library icon in the Dock.
 - Text files open in a small TextEdit window and save by themselves.
 - USB drives and SD cards show up under Locations. exFAT and FAT32 work (FAT32 can't hold files over 4 GB). APFS and Mac OS Extended should work but haven't been tested, and iPadOS doesn't read NTFS. An SSD may need a powered hub.
 - On iPadOS 16 to 18, each drive has an Eject button in Finder's sidebar, as on a Mac, and File > Eject and the drive's menu eject it too.
@@ -163,7 +165,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Dock
 
 - Magnification, dots under open apps, recent apps, and Finder and Launchpad at its start, like on a Mac.
-- Position on Screen in Settings > Dock puts the Dock on the left or right in landscape, and in portrait it stays at the bottom. Windows, Home Screen icons, the clock's Today drop-down and Mac-style banners keep clear of a side Dock, and over a full-screen app the pointer brings it out at that edge.
+- Position on Screen in Settings > Dock puts the Dock on the left or right in landscape, and in portrait it stays at the bottom. Windows, Home Screen icons, the clock's Today drop-down and Mac-style banners keep clear of a side Dock, and over a full-screen app the pointer brings it out at that edge. A side Dock spans the full height below the menu bar so it fits more apps, and expands when the menu bar auto-hides.
 - Dock Style in Settings > Dock: Default, Glass Shelf (the glass Dock of Mac OS X 10.5 to 10.9, with its reflections) or Frosted (the flat Dock of 10.10 to 10.15).
 - Dock Background in Settings > Dock: any color and opacity for the Default or Frosted Dock, from see-through to solid. The dots and dividers turn dark or light to stay readable.
 - Automatically Hide and Show the Dock in Settings > Dock hides it until you swipe up from the bottom or move the pointer to its edge, with every window engine. It replaces Stage Manager's own Dock option.

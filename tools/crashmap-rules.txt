@@ -93,6 +93,9 @@ target barPerDisplay piece the menu bar with another display|each display's own 
 target editMenuRoom piece the edit menu's place|the edit menu's place above the keyboard in landscape
 target batteryPercentInside pref com.besiktasliseba.macstatusbar batteryPercentInside 0 0 Battery Percentage in Icon|the number inside the battery icon
 target desktopIcons pref com.besiktasliseba.macstatusbar desktopIcons 0 1 Show Desktop Icons|the desktop
+# Fix View to First Page (1.8.9.4; statusbar/LockFirstPage.h, common/LockFirstPageRule.h): off unless switched on; a crash in its Home Screen
+# page-lock code turns its switch off (0), leaving Finder and the desktop running
+target lockFirstPage pref com.besiktasliseba.macstatusbar lockFirstPage 0 0 Fix View to First Page|Fix View to First Page
 # Sticky Notes on the desktop (1.8.8.1, statusbar/DesktopNotes.h): their own switch, so a crash in note code turns off the notes, never the desktop
 target stickyNotes pref com.besiktasliseba.macstatusbar stickyNotes 0 1 Show Sticky Notes|the sticky notes
 # Desktop Picture (1.8.6, statusbar/DesktopWallpaper.h): a path, not a switch -- the guard stores "none", which SpringBoard and Settings read as None
@@ -345,6 +348,13 @@ file MacStatusBarCore ^ChargeQuiet\.x$ part
 file MacStatusBarCore ^IconTheme\.h$ actmonLibrary
 sym MacStatusBarCore ^_?DMWP[A-Z] desktopWallpaper
 file MacStatusBarCore ^DesktopWallpaper\.h$ desktopWallpaper
+# Fix View to First Page and the desktop's own View menu (1.8.9.4; statusbar/LockFirstPage.h, common/LockFirstPageRule.h): its thin pass-through
+# hooks (DMLFPHook...) are transparent; its desktop View menu functions and blocks (DMFinderDesktopView...) belong to Finder (whose switch removes the
+# View title when lockFirstPage is off); its page-lock decisions and helpers belong to lockFirstPage
+sym MacStatusBarCore ^_*DMLFPHook[A-Z] transparent
+sym MacStatusBarCore ^_*DMFinderDesktopView[A-Z] finder
+sym MacStatusBarCore ^_*(DMLockFirstPage|MSBDLockFirstPage)[A-Z] lockFirstPage
+file MacStatusBarCore ^LockFirstPage(Rule)?\.h$ lockFirstPage
 # Magnify Traffic Lights' pointer (1.8.8): its pass-through of -[SpringBoard sendEvent:] (DMLightMagnifySendEvent, hooked once at the first hover over a
 # set of lights, then on every touch stack) is transparent like the other sendEvent: hooks; what it calls to note the touch (DMLightMagnifyTouchNote) and
 # the rest of LightMagnify.h are Magnify Traffic Lights' by the file rule below
@@ -460,10 +470,9 @@ file MacStatusBarCore ^SpotlightBridge\.h$ spotlightActions
 # Keep Covered Windows in Front (1.8.4.1 item 7): its functions (two kept out of line, so the map always has them) and their blocks
 sym MacStatusBarCore ^_*DMKeepCovered[A-Z] keepCoveredInFront
 file MacStatusBarCore ^KeepCovered\.h$ keepCoveredInFront
-# (1.8.9.2: Pin Window held, statusbar/WindowPin.h MSBD_PIN_WINDOW_SHIPPED 0: its four Stage Manager hook replacements, DMPinSMContentLayout,
-#  DMPinSMContentHitTest, DMPinSMTapForward and DMPinSMClickForward, are never installed, so the compiler leaves them out of the binary and no crash
-#  can come from them; their "transparent" rule comes back with the constant in 1.8.9.3:
-#  sym MacStatusBarCore ^_*DMPinSM(ContentLayout|ContentHitTest|TapForward|ClickForward)$ transparent)
+# (1.8.9.4: Pin Window's three Stage Manager pass-through hook replacements, DMPinSMContentLayout, DMPinSMTapForward and DMPinSMClickForward,
+#  are transparent so a crash in SpringBoard under them is decided by the frame below, while DMPinSMTapCard, DMPinTouchInsideHigherPinnedCard, DMPinAfterSMClickForward and the rest of WindowPin.h map to pinWindow)
+sym MacStatusBarCore ^_*DMPinSM(ContentLayout|TapForward|ClickForward)$ transparent
 sym MacStatusBarCore ([-+]\[DMPinBarButtonTarget\s|^_*DM(Window)?Pin[A-Z]) pinWindow
 file MacStatusBarCore ^WindowPin\.h$ pinWindow
 # Window Tiling Shortcuts and Custom Shortcuts (review of 1.8.7): by name, only the code each switch stops. Switched off, SpringBoard's presses and key
