@@ -2,6 +2,11 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.5.1
+
+### Fixes
+- The Home Screen no longer crashes when you swipe between pages while a tweak animates the pages in 3D.
+
 ## 1.8.9.5
 
 ### New

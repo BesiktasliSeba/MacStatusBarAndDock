@@ -33,6 +33,17 @@
 #include "../common/StickyNotes.h"   // (1.8.8.2 B74: MSBDStickyTypingAt, when the desktop's typing ends at a layout transition; tools/test-typingends.sh)
 #include "../common/SmoothDrag.h"    // (1.8.9.2: smooth lift catch-up on desktop icon drags)
 
+// Finite geometry checks for desktop views: rejects CGRectNull, CGRectInfinite (DBL_MAX), NaN, infinities, and empty or out-of-range rects.
+static inline BOOL DMDesktopRectFinite(CGRect r) {
+    return !CGRectIsNull(r) && !CGRectIsInfinite(r)
+        && isfinite(r.origin.x) && isfinite(r.origin.y) && isfinite(r.size.width) && isfinite(r.size.height)
+        && fabs(r.origin.x) <= 1e6 && fabs(r.origin.y) <= 1e6 && r.size.width >= 0.0 && r.size.height >= 0.0
+        && r.size.width <= 1e6 && r.size.height <= 1e6;
+}
+static inline BOOL DMDesktopFrameOK(CGRect r) {
+    return DMDesktopRectFinite(r) && !CGRectIsEmpty(r) && r.size.width > 0.0 && r.size.height > 0.0;
+}
+
 @interface DMDesktopItemView : UIView
 @property (nonatomic, strong) DMFinderItem *item;
 @property (nonatomic, strong) UIImageView *icon;
@@ -66,13 +77,19 @@ static void DMDesktopAXOpen(DMDesktopItemView *v);   // (below, with DMDesktop)
     [super layoutSubviews];
     CGFloat sc = MSBDScreenScaleForView(self);
     CGFloat w = self.bounds.size.width, s = self.side;
-    _icon.frame = MSBDPixelSnapRect(CGRectMake((w - s) / 2.0, 2.0, s, s), sc);
-    _back.frame = MSBDPixelSnapRect(CGRectInset(_icon.frame, -4.0, -4.0), sc);
+    if (!(isfinite(w) && isfinite(s) && w > 4.0 && s > 0.0)) return;
+    CGRect icf = MSBDPixelSnapRect(CGRectMake((w - s) / 2.0, 2.0, s, s), sc);
+    CGRect bkf = MSBDPixelSnapRect(CGRectInset(icf, -4.0, -4.0), sc);
+    if (DMDesktopFrameOK(icf)) _icon.frame = icf;
+    if (DMDesktopFrameOK(bkf)) _back.frame = bkf;
     CGFloat lh = ceil(_label.font.lineHeight) + 2.0;
-    CGFloat tw = MIN(w - 2.0, ceil([_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, lh)].width) + 10.0);
-    _label.frame = MSBDPixelSnapRect(CGRectMake(1.0, CGRectGetMaxY(_icon.frame) + 4.0, w - 2.0, lh), sc);
-    _labelBack.frame = MSBDPixelSnapRect(CGRectMake((w - tw) / 2.0, _label.frame.origin.y, tw, lh), sc);
-    _labelBack.layer.cornerRadius = lh / 2.0;
+    CGFloat fitW = [_label sizeThatFits:CGSizeMake(CGFLOAT_MAX, lh)].width;
+    CGFloat tw = MIN(w - 2.0, (isfinite(fitW) ? ceil(fitW) : 0.0) + 10.0);
+    CGRect lbf = MSBDPixelSnapRect(CGRectMake(1.0, CGRectGetMaxY(_icon.frame) + 4.0, w - 2.0, lh), sc);
+    CGRect lbb = MSBDPixelSnapRect(CGRectMake((w - tw) / 2.0, _label.frame.origin.y, tw, lh), sc);
+    if (DMDesktopFrameOK(lbf)) _label.frame = lbf;
+    if (DMDesktopFrameOK(lbb)) _labelBack.frame = lbb;
+    if (isfinite(lh) && lh > 0.0) _labelBack.layer.cornerRadius = lh / 2.0;
 }
 - (void)setSelected:(BOOL)sel { _selected = sel; [self dm_look]; }
 - (void)setNameHidden:(BOOL)h { if (h == _nameHidden) return; _nameHidden = h; [self dm_look]; }
@@ -795,12 +812,40 @@ __attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onG
 // ---- where it is: page 1 of the Home Screen ----
 // The desktop covers its page of the screen: the list's own bounds, or, where the list lies off its page (the Dock at a screen side moves each page's icon list
 // away from it, dock/Dock.x DMDockSideHomeFrame), the page's place in the list -- so the files keep to the screen, and to the Dock's own rule, as ever.
+// Worked out from `bounds`, `center`, and the scroll view's `bounds` and `contentOffset`, never through `list.frame` or `-convertRect:...` (`frame` and view
+// conversions are undefined and become non-finite or CGRectInfinite when a 3D page-scroll tweak applies a perspective transform to `list.layer`).
+static inline CGRect DMDesktopUntransformedFrameInSuperview(UIView *v) {
+    if (!v) return CGRectZero;
+    CGRect b = v.bounds;
+    CGPoint c = v.center;
+    if (!DMDesktopFrameOK(b) || !isfinite(c.x) || !isfinite(c.y) || fabs(c.x) > 1e6 || fabs(c.y) > 1e6) return CGRectZero;
+    CGPoint a = v.layer ? v.layer.anchorPoint : CGPointMake(0.5, 0.5);
+    CGFloat ax = (isfinite(a.x) && a.x >= 0.0 && a.x <= 1.0) ? a.x : 0.5;
+    CGFloat ay = (isfinite(a.y) && a.y >= 0.0 && a.y <= 1.0) ? a.y : 0.5;
+    CGRect r = CGRectMake(c.x - b.size.width * ax, c.y - b.size.height * ay, b.size.width, b.size.height);
+    return DMDesktopFrameOK(r) ? r : CGRectZero;
+}
 static CGRect DMDesktopPageFrameIn(UIView *list) {
+    if (!list) return CGRectZero;
+    CGRect lb = list.bounds;
+    if (!DMDesktopFrameOK(lb)) return CGRectZero;
     UIView *scroll = list.superview;
-    CGFloat pw = scroll.bounds.size.width;
-    if (!list || ![scroll isKindOfClass:[UIScrollView class]] || pw < 100.0) return list.bounds;
-    CGRect page = CGRectMake(round(list.frame.origin.x / pw) * pw, list.frame.origin.y, pw, list.frame.size.height);
-    return CGRectEqualToRect(page, list.frame) ? list.bounds : [list convertRect:page fromView:scroll];
+    if (![scroll isKindOfClass:[UIScrollView class]]) return lb;
+    CGRect sb = scroll.bounds;
+    CGFloat pw = sb.size.width;
+    if (!DMDesktopFrameOK(sb) || !(pw >= 100.0)) return lb;
+    CGRect lf = DMDesktopUntransformedFrameInSuperview(list);
+    if (!DMDesktopFrameOK(lf)) return lb;
+    CGPoint co = [(UIScrollView *)scroll contentOffset];
+    CGFloat off = (isfinite(co.x) && fabs(co.x) <= 1e6) ? co.x : sb.origin.x;
+    CGFloat lx = lf.origin.x;
+    if (list.layer && !CATransform3DIsIdentity(list.layer.transform) && fabs(lx - off) < 1.0) {
+        CGRect pinned = CGRectMake(lb.origin.x, lb.origin.y, pw, lb.size.height);
+        return DMDesktopFrameOK(pinned) ? pinned : lb;
+    }
+    CGFloat px = round(lx / pw) * pw;
+    CGRect r = CGRectMake(lb.origin.x + (px - lx), lb.origin.y, pw, lb.size.height);
+    return DMDesktopFrameOK(r) ? r : lb;
 }
 // Page 1's icon list: the root folder view's own first icon list (-iconListViewAtIndex:0; the Today View page, when it is a page, is no icon list).
 // Where that is not answered, the icon list (SBIconListView) in the root folder's scroll view (SBIconScrollView) nearest the start: the leftmost, the
@@ -829,7 +874,12 @@ static UIView *DMDesktopFindPageOne(void) {
     }
     UIView *first = nil;
     BOOL rtl = scroll.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
-    for (UIView *l in scroll.subviews) if ([l isKindOfClass:lc] && !l.hidden && (!first || (rtl ? l.frame.origin.x > first.frame.origin.x : l.frame.origin.x < first.frame.origin.x))) first = l;
+    for (UIView *l in scroll.subviews) {
+        if (![l isKindOfClass:lc] || l.hidden) continue;
+        CGRect lf = DMDesktopUntransformedFrameInSuperview(l), ff = first ? DMDesktopUntransformedFrameInSuperview(first) : CGRectZero;
+        if (!DMDesktopFrameOK(lf)) continue;
+        if (!first || !DMDesktopFrameOK(ff) || (rtl ? lf.origin.x > ff.origin.x : lf.origin.x < ff.origin.x)) first = l;
+    }
     return first;
 }
 static BOOL DMDesktopEditing(void) {
@@ -879,14 +929,19 @@ static void DMDesktopEditHomeScreen(void) {
     BOOL ok = list && self.superview == list && list.window && list.superview;
     if (ok) {   // (still page 1: no list further left in the same scroll view -- a page was added, moved or hidden)
         static CFTimeInterval checked; if (CACurrentMediaTime() - checked > 2.0) { checked = CACurrentMediaTime();
-            for (UIView *o in list.superview.subviews) if (o != list && [o isKindOfClass:[list class]] && !o.hidden && o.frame.origin.x < list.frame.origin.x) ok = NO; }
+            CGRect lf = DMDesktopUntransformedFrameInSuperview(list);
+            if (DMDesktopFrameOK(lf)) for (UIView *o in list.superview.subviews) if (o != list && [o isKindOfClass:[list class]] && !o.hidden) {
+                CGRect of = DMDesktopUntransformedFrameInSuperview(o);
+                if (DMDesktopFrameOK(of) && of.origin.x < lf.origin.x) ok = NO;
+            }
+        }
     }
     if (!ok) {
         UIView *found = DMDesktopFindPageOne();
         if (found && found != list) {
             [self dm_detach];
             _list = found;
-            self.frame = DMDesktopPageFrameIn(found);
+            if (DMDesktopFrameOK(DMDesktopPageFrameIn(found))) self.frame = DMDesktopPageFrameIn(found);
             [found insertSubview:self atIndex:0];   // (behind the app icons and widgets)
             [self dm_addMenu:_bgMenu to:found];
             _iconSig = nil;
@@ -937,7 +992,25 @@ static void DMDesktopEditHomeScreen(void) {
     }
     [self dm_noteTick];   // (a note being typed in: the ways that end it, the window's level; a store not readable yet)
 }
-- (void)dm_followPage { if (_list && self.superview == _list) { CGRect f = DMDesktopPageFrameIn(_list); if (!CGRectEqualToRect(self.frame, f)) self.frame = f; } }
+- (void)setFrame:(CGRect)frame {
+    if (!DMDesktopFrameOK(frame)) {
+        if (CGRectIsEmpty(self.bounds) && DMDesktopRectFinite(frame)) [super setFrame:CGRectZero];
+        return;
+    }
+    [super setFrame:frame];
+}
+- (void)dm_followPage {
+    if (!_list || self.superview != _list) return;
+    UIView *scroll = _list.superview;
+    if ([scroll isKindOfClass:[UIScrollView class]] && _list.layer && !CATransform3DIsIdentity(_list.layer.transform) && DMDesktopFrameOK(self.frame)) {
+        CGRect sb = scroll.bounds, lf = DMDesktopUntransformedFrameInSuperview(_list);
+        CGPoint co = [(UIScrollView *)scroll contentOffset];
+        CGFloat pw = sb.size.width, off = (isfinite(co.x) && fabs(co.x) <= 1e6) ? co.x : sb.origin.x;
+        if (pw >= 100.0 && DMDesktopFrameOK(lf) && fabs(lf.origin.x - off) < 1.0) return;
+    }
+    CGRect f = DMDesktopPageFrameIn(_list);
+    if (DMDesktopFrameOK(f) && !CGRectEqualToRect(self.frame, f)) self.frame = f;
+}
 - (NSArray<NSValue *> *)dm_occupied { return [self dm_occupiedIn:_list into:self]; }   // page 1's app icons, folders and widgets (icon views), a little larger: never under a desktop icon
 // (any Home Screen page's, in any view's space: a page's sticky notes keep clear of that page's own, 1.8.8.2 F36)
 - (NSArray<NSValue *> *)dm_occupiedIn:(UIView *)list into:(UIView *)space {
@@ -1326,8 +1399,9 @@ static void DMDesktopEditHomeScreen(void) {
 - (void)dm_placeAgain { _placeDirty = YES; [self setNeedsLayout]; }
 - (BOOL)dm_pageShowing {
     UIView *list = _list, *scroll = list.superview;
-    if (!list.window || !scroll) return NO;
-    return CGRectIntersectsRect([list convertRect:list.bounds toView:scroll], scroll.bounds);
+    if (!list.window || !scroll || !DMDesktopFrameOK(scroll.bounds)) return NO;
+    CGRect lf = DMDesktopUntransformedFrameInSuperview(list);
+    return DMDesktopFrameOK(lf) && CGRectIntersectsRect(lf, scroll.bounds);
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -1537,9 +1611,10 @@ static void DMDesktopEditHomeScreen(void) {
     NSMutableArray<DMDesktopItemView *> *views = [NSMutableArray array];
     for (DMFinderItem *it in [self dm_selectedItems]) { DMDesktopItemView *v = _views[it.name]; if (v) [views addObject:v]; }
     if (![views containsObject:held]) views = [NSMutableArray arrayWithObject:held];
-    CGRect u = CGRectNull; for (UIView *v in views) u = CGRectUnion(u, v.frame);
+    CGRect u = CGRectNull; for (UIView *v in views) if (DMDesktopFrameOK(v.frame)) u = CGRectUnion(u, v.frame);
+    if (!DMDesktopFrameOK(u)) { _lifted = NO; return; }
     UIView *pic = [[UIView alloc] initWithFrame:CGRectMake(0, 0, u.size.width, u.size.height)];   // (the icons themselves ride on the finger, as on a Mac)
-    for (UIView *v in views) { UIView *snap = [v snapshotViewAfterScreenUpdates:NO]; if (!snap) continue; snap.frame = CGRectOffset(v.frame, -u.origin.x, -u.origin.y); [pic addSubview:snap]; }
+    for (UIView *v in views) { UIView *snap = [v snapshotViewAfterScreenUpdates:NO]; if (!snap) continue; CGRect sf = CGRectOffset(v.frame, -u.origin.x, -u.origin.y); if (DMDesktopFrameOK(sf)) snap.frame = sf; [pic addSubview:snap]; }
     pic.alpha = 0.85;
     id<UICoordinateSpace> scr = (self.window.screen ?: [UIScreen mainScreen]).coordinateSpace;
     CGPoint lp = [self convertPoint:sp fromCoordinateSpace:scr];
@@ -1659,9 +1734,9 @@ static void DMDesktopEditHomeScreen(void) {
     [self dm_setHasKeys:YES];
 }
 - (void)dm_bandTo:(CGPoint)p {
-    if (!_band) return;
+    if (!_band || !isfinite(p.x) || !isfinite(p.y) || !isfinite(_bandStart.x) || !isfinite(_bandStart.y)) return;
     CGRect r = CGRectMake(MIN(p.x, _bandStart.x), MIN(p.y, _bandStart.y), fabs(p.x - _bandStart.x), fabs(p.y - _bandStart.y));
-    _band.frame = r;
+    if (DMDesktopFrameOK(r)) _band.frame = r;
     NSMutableOrderedSet *sel = [_bandBase mutableCopy] ?: [NSMutableOrderedSet orderedSet];
     for (NSString *n in _views) if (CGRectIntersectsRect(r, _views[n].frame)) [sel addObject:_views[n].item.path];
     [_sel removeAllObjects]; [_sel unionOrderedSet:sel]; [self dm_showSelection];
@@ -2268,10 +2343,11 @@ static NSInteger DMDesktopTouchFinger(UITouch *t) {
     }
     CGRect f = MSBDRenameFieldFrame(_renameHome, gOwnKeyboardFrame);   // (DesktopRename.h; both in screen points)
     CGRect local = [host convertRect:f fromCoordinateSpace:(host.window.screen ?: [UIScreen mainScreen]).coordinateSpace];
+    if (!DMDesktopFrameOK(local)) return;
     CGRect now = tf.frame;
     if (_renamePlaced && fabs(now.origin.x - local.origin.x) < 0.5 && fabs(now.origin.y - local.origin.y) < 0.5 && fabs(now.size.width - local.size.width) < 0.5 && fabs(now.size.height - local.size.height) < 0.5) return;
-    if (!_renamePlaced) { _renamePlaced = YES; tf.frame = local; return; }
-    [UIView animateWithDuration:0.2 animations:^{ tf.frame = local; }];
+    if (!_renamePlaced) { _renamePlaced = YES; if (DMDesktopFrameOK(local)) tf.frame = local; return; }
+    [UIView animateWithDuration:0.2 animations:^{ if (DMDesktopFrameOK(local)) tf.frame = local; }];
     DMLog([NSString stringWithFormat:@"[desktop] rename field %@ (keyboard %@, field on the screen %@)", CGRectEqualToRect(f, _renameHome) ? @"under its icon" : @"above the keyboard", NSStringFromCGRect(gOwnKeyboardFrame), NSStringFromCGRect(f)]);
 }
 - (void)dm_endRename:(BOOL)commit {
