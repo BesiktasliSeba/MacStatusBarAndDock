@@ -24770,6 +24770,12 @@ static void DMLoadPrefs(void) {
         DMBattApplyPref(MSBDBattMenuOn(isBool, isBool && CFBooleanGetValue(bmRef)));
         if (bmRef) CFRelease(bmRef);
     }
+    {   // Show Time Until Full: off unless switched on (BatteryMenu.h gBattEstOn: the battery menu's "1 hour 20 minutes until 100%")
+        CFPropertyListRef ttf = CFPreferencesCopyValue(CFSTR(MSBD_EST_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        BOOL on = ttf && CFGetTypeID(ttf) == CFBooleanGetTypeID() && CFBooleanGetValue(ttf);
+        if (on != gBattEstOn) { gBattEstOn = on; MSBDEstTrackerReset(&gBattEstTrack); dispatch_async(dispatch_get_main_queue(), ^{ DMBattMenuChanged(); }); }
+        if (ttf) CFRelease(ttf);
+    }
     {   // AirPods Menu (1.8.8.1): on unless switched off, updaters too (AirPodsMenu.h DMAirPodsApplyPref; common/AirPodsMenu.h MSBDAirPodsMenuOn)
         CFPropertyListRef apRef = CFPreferencesCopyValue(CFSTR(MSBD_AIRPODS_MENU_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         BOOL isBool = apRef && CFGetTypeID(apRef) == CFBooleanGetTypeID();

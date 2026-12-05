@@ -189,6 +189,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 
 ### Battery
 
+- While iPad charges, with Show Time Until Full turned on in Settings > Status Bar, the battery menu shows how long until it's full, such as "1 hour 20 minutes until 100%". It learns how long each percent takes on your iPad, so the estimate gets more accurate after a few charges.
 - Settings > Battery > Battery Health (Battery Health & Charging on iPadOS 16 to 18) opens on every iPad, as on an iPhone, with the battery's Maximum Capacity and Cycle Count, Charge Limit and Run on Power Adapter, also while another battery health tweak is installed.
 - Sleep Guard, in the page's Battery Use group and on unless you turn it off, lets the iPad sleep when a hold left behind by a process that's gone is the only thing keeping it awake with the screen off.
 - While the screen is off, the tweak's own timers stop, such as Activity Monitor's refresh and the RAM & CPU tile's.
@@ -373,5 +374,9 @@ Thanks to Duy Tran (khanhduytran0) for [TrollPad](https://github.com/khanhduytra
 Thanks to wanghuangjie ([KeyPilot](https://github.com/wanghuangjie/KeyPilot)) for the window API design and its first version.
 
 Custom Shortcuts is based on [KeyPilot](https://github.com/wanghuangjie/KeyPilot) by wanghuangjie, used under the MIT License. Its license is in Settings > Status Bar > Acknowledgements.
+
+The battery menu's time until full is ported from the charging estimator in [Jikan](https://github.com/waruhachi/Jikan) by waruhachi (GPL-3.0).
+
+Show Time Until Full was added by [Poyrik](https://github.com/Poyrik), with help from Claude.
 
 Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https://github.com/ryan-helou/MacMemoryMonitor) by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.
