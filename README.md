@@ -89,7 +89,7 @@ The Mac look is on right after install, and most features have their own switch.
 - Live Activities in Menu Bar in Settings > Status Bar shows what's playing and your calls as small pills next to the status icons, as on a Mac. A tap on one opens a card to control it. On iPadOS 15.6.1, 16.7.7, 17.5.1 and 18.5, Clock timers show there too.
 - Battery Percentage in Icon in Settings > Status Bar shows the battery level as a number inside the battery icon.
 - Over a full-screen app or game that hides the menu bar, push the pointer to the top edge or swipe down from the very top to show it, with the app's red, yellow and green buttons. The red one leaves the app, and the bar hides again by itself.
-- Show Apps' Own Menus in Settings > Status Bar: with an app in front, the menu bar also shows the app's own menus, such as Safari's File, View, History, Bookmarks and Tabs, as on a Mac. A command you tap runs in the app, as its keyboard shortcut would. When they don't all fit, as in portrait, swipe or scroll them sideways, or tap the arrow at their end, to reach the rest. Scroll Menus That Don't Fit turns that off.
+- Show Apps' Own Menus in Settings > Status Bar: with an app in front, the menu bar also shows the app's own menus, such as Safari's File, View, History, Bookmarks and Tabs, as on a Mac. A command you tap runs in the app, as its keyboard shortcut would. When they don't all fit, as in portrait, only the ones that fit are shown.
 - While a display is connected, the menu bar has a Display menu with the display's name and resolution, whether it mirrors the iPad or is a desktop of its own, and, on iPadOS 16 to 18, Display Settings.
 
 ### Control Center
@@ -102,6 +102,7 @@ The Mac look is on right after install, and most features have their own switch.
 ### Windows
 
 - Title bars, traffic lights, rounded corners and resize handles, on the engine you already use.
+- Show Resize Handles in Settings > Windows & Multitasking > Resize Handles shows the resize handles on every window, only on the front window or never, and windows still resize from their corners.
 - Magnify Traffic Lights in Settings > Windows & Multitasking: touch a window's red, yellow and green buttons with a finger and they grow, with their symbols, so the one you want is easy to hit. Slide to another, lift to use it, or lift away to cancel, and a finger drag that starts on the buttons opens them instead of moving the window. With a trackpad or mouse, the button under the pointer grows a little, and a click stays a plain click.
 - Swiping up from the bottom or pressing the Home button minimizes your windows so the Home Screen shows, and opening an app brings its window back. With a trackpad or mouse connected, going Home leaves your windows where they are, as on a Mac, unless you turn off Adapt to Trackpad & Mouse. Home Minimizes Windows in Settings > Windows & Multitasking turns it off.
 - The Window menu has layouts (halves, quarters, Fill Screen, Center) and Fit to Window, which tiles your windows side by side and keeps each one in its place when another closes or joins. Layouts and tiles reach the screen's edges, from right under the menu bar down to the Dock. With no app or window in front, the menu shows only the items you can use.
@@ -154,7 +155,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Desktop Picture in Settings > Desktop puts a picture behind the first Home Screen page, where the desktop is: one from Photos, one from On My iPad > MacStatusBar&Dock > Wallpapers (add your Mac's wallpapers there with the Files app, AirDrop or Add from Files), or one of iPadOS's own still wallpapers. The Lock Screen and the other pages keep your wallpaper.
 - Sticky notes on the desktop: hold the desktop and choose New Sticky Note. Tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it to change its color, rename it or move it to the Trash, where Put Back brings it back. Its top bar shows its name, its first line until you rename it. Show Sticky Notes in Settings > Desktop turns them off.
 - Sticky notes on any Home Screen page: drag a note to the side of the screen and hold it there to take it to the page on that side, or choose Move to Page in its menu. Notes on a hidden page hide with it.
-- In Settings > Desktop, iPad and External Disks (both on by default) show an iPad icon that opens On My iPad and icons for connected USB drives and SD cards on the desktop, with Eject in a drive's menu and by dragging it to the Trash.
+- In Settings > Desktop, iPad and External Disks (both on by default) show an iPad icon that opens On My iPad and icons for connected USB drives and SD cards on the desktop, with Eject in a drive's menu and by dragging it to the Trash. Disk Icon Style there picks a Modern or Classic Mac look for the disk icons, on the desktop and in Finder.
 - On the Home Screen, a View menu in the menu bar controls desktop icons, icon size, names and sticky notes, and Fix View to First Page there and in Settings > Desktop (off by default) keeps the Home Screen on its first page while keeping downward Spotlight search and the App Library icon in the Dock.
 - Text files open in a small TextEdit window and save by themselves.
 - USB drives and SD cards show up under Locations. exFAT and FAT32 work (FAT32 can't hold files over 4 GB). APFS and Mac OS Extended should work but haven't been tested, and iPadOS doesn't read NTFS. An SSD may need a powered hub.
@@ -202,7 +203,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Also included
 
 - A Mac pointer, with an I-beam over text and macOS's resize pointers at window edges and corners (on by default on iPadOS 18; on 15 to 17, turn on Mac Resize Pointers in Settings > Pointer), plus Shake Pointer to Locate in Settings > Pointer
-- Mac Lock Screen in Settings > Status Bar, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
+- Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
 - Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon
 - A Go menu with the apps you choose, and an auto-hiding menu bar
 - Home Screen options: page dots, app names, the Home Bar, and whether a swipe past the last page opens the App Library

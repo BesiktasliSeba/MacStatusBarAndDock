@@ -33,12 +33,13 @@ int main(int argc, char **argv) {
         c.own = @[@{@"id": @"MAC_STATUS_BAR", @"title": @"Status Bar", @"bundle": sb},
                   @{@"id": @"MAC_DESKTOP", @"title": @"Desktop", @"bundle": sb, @"plist": @"Desktop"},
                   @{@"id": @"MAC_WINDOWS", @"title": @"Windows & Multitasking", @"bundle": sb, @"plist": @"Windows"},
+                  @{@"id": @"MAC_LOCK_SCREEN", @"title": @"Lock Screen", @"bundle": sb, @"plist": @"MacLockScreen"},
                   @{@"id": @"DOCK_MAGNIFICATION", @"title": @"Dock", @"bundle": dock}];
         c.extras = @[@{@"id": @"SSH_TOGGLE", @"title": @"SSH"}];
         c.ownRows = @[@{@"pane": @"BATTERY_USAGE", @"paneTitle": @"Battery", @"page": @"BATTERY_HEALTH", @"pageTitle": @"Battery Health", @"row": @"MSBD_SLEEP_GUARD",
                         @"title": @"Sleep Guard", @"group": @"Battery Use", @"link": @"BATTERY_HEALTH/MSBD_BATTERY_USE_GROUP"}];
         gAll = MTIBuild(c);
-        NSString *B = @"Status Bar", *W = @"Windows & Multitasking", *D = @"Desktop", *K = @"Dock";
+        NSString *B = @"Status Bar", *W = @"Windows & Multitasking", *D = @"Desktop", *L = @"Lock Screen", *K = @"Dock";
 
         // what the index records of each row: its group, the group's stockHides, its key, whether it is below the page's line switch
         MTIEntry *e = Row(B, @"Show Seconds");
@@ -56,6 +57,16 @@ int main(int argc, char **argv) {
         e = Row(W, @"Double-Tap a Title Bar to");   // (1.8.3 item 8: a picker in the Windows group, by its key and id)
         Expect([e.groupID isEqualToString:@"WINDOWS_GROUP"] && [e.key isEqualToString:@"titleBarDoubleTap"] && !e.opensPage && [e.path.lastObject isEqualToString:@"TITLE_BAR_DOUBLE_TAP"],
                [NSString stringWithFormat:@"index: Double-Tap a Title Bar to in the Windows group, a picker by its key (TITLE_BAR_DOUBLE_TAP: %@)", e.uid]);
+        e = Row(W, @"Resize Handles");   // (1.8.9.5: one link row in WINDOWS_GROUP opening ResizeHandles.plist)
+        Expect(e && e.opensPage && e.depth == 2 && [e.groupID isEqualToString:@"WINDOWS_GROUP"] && !e.key && [e.path.lastObject isEqualToString:kMSBDResizeHandlesPageRowID]
+               && [e.uid isEqualToString:@"msbd-tweaksetting:root=MAC_WINDOWS&path=RESIZE_HANDLES_PAGE"],
+               [NSString stringWithFormat:@"index: Resize Handles in the Windows group opens its sub-page (%@)", e.uid]);
+        e = Row(W, @"Show Resize Handles");   // (1.8.9.5: on ResizeHandles.plist, depth 3 under RESIZE_HANDLES_PAGE)
+        Expect(e && !e.opensPage && e.depth == 3 && [e.groupID isEqualToString:@"RESIZE_HANDLES_GROUP"] && e.stockHides
+               && [e.key isEqualToString:kMSBDShowResizeHandlesKey] && [e.path isEqualToArray:@[@"RESIZE_HANDLES_PAGE", @"SHOW_RESIZE_HANDLES"]]
+               && [e.crumb isEqualToString:@"Windows & Multitasking → Resize Handles"]
+               && [e.uid isEqualToString:@"msbd-tweaksetting:root=MAC_WINDOWS&path=RESIZE_HANDLES_PAGE#SHOW_RESIZE_HANDLES"],
+               [NSString stringWithFormat:@"index: Show Resize Handles on ResizeHandles.plist (%@, crumb %@)", e.uid, e.crumb]);
         e = Row(K, @"Magnify Icons"); MTIEntry *dl = Row(K, @"Mac-Style Dock");
         Expect(e.belowLine && dl && !dl.belowLine && !e.stockHides, @"index: the Dock page's rows below its Mac-Style Dock switch, the switch itself not");
         Expect(Row(D, @"Icon Size") && [Row(D, @"Icon Size").key isEqualToString:@"desktopIconSize"], @"index: the desktop's Icon Size slider, by its key");
@@ -67,9 +78,11 @@ int main(int argc, char **argv) {
         base.laAppsListed = YES;            // (... and other apps' activities: its Apps row)
         base.recentStripOS = YES;           // (15: the recent windows strip's iPadOS, whatever the Mac running this test is)
         Shows(base, @"as installed", B, @[@"MacStatusBar", @"Show Seconds", @"Wi-Fi Menu", @"Battery Menu", @"Control Center Style", @"Hide Grabber", @"Report a Problem…", @"Banner Style"], @[@"Control Center"]);
-        Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Windows Behind Full-Screen Apps", @"Tint Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
-              @[@"Resize Handles", @"Resize Apps to Fit Windows"]);
+        Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
+              @[@"Handle Style", @"Resize Apps to Fit Windows"]);
         Shows(base, @"as installed", D, @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"], @[]);
+        Shows(base, @"as installed", L, @[@"Mac Lock Screen", @"Clock Style", @"Background", @"Mac-Style Cards", @"Wi-Fi and Battery", @"Picture and Name", @"Show Message When Locked", @"Hide Status Bar on Lock Screen", @"Skip Lock Screen After Respring"], @[]);
+        Expect(Row(B, @"Hide Status Bar on Lock Screen") == nil && Row(B, @"Skip Lock Screen After Respring") == nil, @"index: Lock Screen rows moved off Status Bar to Mac Lock Screen");
         Shows(base, @"as installed", K, @[@"Mac-Style Dock", @"Magnify Icons", @"Show Finder in Dock", @"Show Trash in Dock"], @[]);
         Expect(Listed(base, @"Battery", @"Sleep Guard") && Listed(base, @"SSH", @"SSH"), @"as installed: Sleep Guard and our main-list rows listed");
         Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 4, [NSString stringWithFormat:@"as installed: only the four rows the pages leave out go (Stage Manager's left-edge swipe among them; %lu of %lu listed)",
@@ -93,23 +106,25 @@ int main(int argc, char **argv) {
         Expect([Row(B, @"Hide Grabber").path.lastObject isEqualToString:@"CC_GRABBER"], @"index: Hide Grabber by its id (CC_GRABBER)");
 
         s = base; s.stockBar = YES;   // (the stockHides groups go; Report a Problem stays in a group of its own)
-        Shows(s, @"stock status bar", B, @[@"MacStatusBar", @"Status Bar Style", @"Banner Style", @"Finder", @"Hide Grabber", @"Report a Problem…", @"Hide Status Bar on Lock Screen"],
+        Shows(s, @"stock status bar", B, @[@"MacStatusBar", @"Status Bar Style", @"Banner Style", @"Finder", @"Hide Grabber", @"Report a Problem…"],
               @[@"Show Seconds", @"Show Spotlight Search", @"Tweak Settings", @"Menu Bar Size", @"Apps", @"Show in App Library", @"Wi-Fi Menu", @"Battery Menu", @"Mix Audio Between Apps"]);
-        Shows(s, @"stock status bar", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Engine", @"Window Size", @"Double-Tap a Title Bar to", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps", @"Tint Resize Handles"]);
+        Shows(s, @"stock status bar", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Engine", @"Window Size", @"Double-Tap a Title Bar to", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles"]);
         // (1.8.4: the Activities page opens from a group the stock status bar hides: its rows go with it -- the index gives a page's rows the
         //  stockHides of the group its link is in)
         Shows(s, @"stock status bar", B, @[], @[@"Live Activities in Menu Bar", @"Activities", @"Now Playing", @"Timers", @"Calls"]);
         Expect(Row(B, @"Calls").stockHides && [Row(B, @"Calls").groupID isEqualToString:@"LIVE_ACTIVITIES_KINDS"],
                @"index: the Activities page's rows carry the stockHides of the group their page opens from (their own group's id kept)");
         Shows(s, @"stock status bar", D, @[@"Show Desktop Icons", @"Icon Size"], @[]);
+        Shows(s, @"stock status bar", L, @[@"Mac Lock Screen", @"Clock Style", @"Hide Status Bar on Lock Screen", @"Skip Lock Screen After Respring"], @[]);
         Shows(s, @"stock status bar", K, @[@"Magnify Icons"], @[]);
 
-        s = base; s.barLine = NO;   // (MacStatusBar off: its switch; Windows & Multitasking's note and Keep Tailspin Off; the Desktop page's note)
-        Shows(s, @"MacStatusBar off", B, @[@"MacStatusBar"], @[@"Status Bar Style", @"Show Seconds", @"Finder", @"Report a Problem…", @"Hide Status Bar on Lock Screen"]);
-        Shows(s, @"MacStatusBar off", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Size", @"Double-Tap a Title Bar to", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps"]);
+        s = base; s.barLine = NO;   // (MacStatusBar off: its switch; Windows & Multitasking's note and Keep Tailspin Off; the Desktop and Mac Lock Screen pages' notes)
+        Shows(s, @"MacStatusBar off", B, @[@"MacStatusBar"], @[@"Status Bar Style", @"Show Seconds", @"Finder", @"Report a Problem…"]);
+        Shows(s, @"MacStatusBar off", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps"]);
         Shows(s, @"MacStatusBar off", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius"]);
+        Shows(s, @"MacStatusBar off", L, @[], @[@"Clock Style", @"Background", @"Mac-Style Cards", @"Wi-Fi and Battery", @"Hide Status Bar on Lock Screen", @"Skip Lock Screen After Respring"]);
         Shows(s, @"MacStatusBar off", K, @[@"Mac-Style Dock", @"Magnify Icons"], @[]);
-        Expect(Listed(s, W, W) && Listed(s, D, D), @"MacStatusBar off: the pages themselves still listed (each opens, with its note)");
+        Expect(Listed(s, W, W) && Listed(s, D, D) && Listed(s, L, L), @"MacStatusBar off: the pages themselves still listed (each opens, with its note)");
 
         s = base; s.dockLine = NO;
         Shows(s, @"Mac-Style Dock off", K, @[@"Mac-Style Dock"], @[@"Magnify Icons", @"Number of Recent Apps", @"Show Finder in Dock", @"Show Downloads in Dock", @"Show Trash in Dock"]);
@@ -129,31 +144,31 @@ int main(int argc, char **argv) {
 
         s = base; s.stageManagerEngine = YES;   // (Stage Manager as the engine: the Windows group keeps the rows of Stage Manager's own windows -- the resize
                                                 //  handles', Window Size and Double-Tap a Title Bar to: GitHub #11, it was left out of the page and the search)
-        Shows(s, @"Stage Manager engine", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Tint Resize Handles", @"Home Minimizes Windows", @"New Windows Open at Fill"],
+        Shows(s, @"Stage Manager engine", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"New Windows Open at Fill"],
               @[@"Windows Behind Full-Screen Apps", @"Resize Apps to Fit Windows"]);
         Expect(MSBDStageManagerKeepsRow(@"titleBarDoubleTap") && MSBDStageManagerKeepsRow(@"windowSize") && MSBDStageManagerKeepsRow(@"resizeHandleStyle")
-               && MSBDStageManagerKeepsRow(@"tintResizeHandles") && !MSBDStageManagerKeepsRow(@"windowsBehindApps") && !MSBDStageManagerKeepsRow(nil),
+               && MSBDStageManagerKeepsRow(@"tintResizeHandles") && MSBDStageManagerKeepsRow(kMSBDShowResizeHandlesKey) && !MSBDStageManagerKeepsRow(@"windowsBehindApps") && !MSBDStageManagerKeepsRow(nil),
                @"Stage Manager keeps the Windows group's rows its own windows use (Window Size, Double-Tap a Title Bar to, the handles'), not Windows Behind Full-Screen Apps (the other engines' window layer's)");
         {   // (every row of the real Windows group decided on purpose for Stage Manager: a row added there later fails here until it is)
             NSArray<MTIEntry *> *shown = MSBDOwnRowsShown(gAll, s);
             NSMutableArray<NSString *> *kept = [NSMutableArray array], *left = [NSMutableArray array];
-            for (MTIEntry *r in gAll) if (r.ours && r.depth >= 2 && [r.paneTitle isEqualToString:W] && [r.groupID isEqualToString:@"WINDOWS_GROUP"]) [[shown containsObject:r] ? kept : left addObject:r.title];
-            Expect([kept isEqualToArray:@[@"Window Size", @"App Window Sizes", @"Double-Tap a Title Bar to", @"Resize Handles", @"Tint Resize Handles"]] && [left isEqualToArray:@[@"Windows Behind Full-Screen Apps"]],
+            for (MTIEntry *r in gAll) if (r.ours && r.depth == 2 && [r.paneTitle isEqualToString:W] && [r.groupID isEqualToString:@"WINDOWS_GROUP"]) [[shown containsObject:r] ? kept : left addObject:r.title];
+            Expect([kept isEqualToArray:@[@"Window Size", @"App Window Sizes", @"Double-Tap a Title Bar to", @"Resize Handles"]] && [left isEqualToArray:@[@"Windows Behind Full-Screen Apps"]],
                    [NSString stringWithFormat:@"Stage Manager engine: each row of the Windows group kept or left out on purpose (kept %@; left out %@)", [kept componentsJoinedByString:@", "], [left componentsJoinedByString:@", "]]);
         }
         s = base; s.engineWorks = NO;           // (no tested engine installed, or it runs on its own: the Windows group goes but for Double-Tap a Title Bar to,
                                                 //  which our own windows -- Finder, TextEdit -- use without an engine too; 1.8.3.1)
-        Shows(s, @"no working engine", W, @[@"Window Engine", @"Double-Tap a Title Bar to", @"Home Minimizes Windows"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Tint Resize Handles", @"Resize Handles"]);
+        Shows(s, @"no working engine", W, @[@"Window Engine", @"Double-Tap a Title Bar to", @"Home Minimizes Windows"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles"]);
         Shows(s, @"no working engine", W, @[], @[@"New Windows Open at Fill"]);   // (every window it sizes is an engine's: nothing to fill -- audit 1.8.3 M4)
         {   // (every row of the real Windows group decided on purpose with no working engine)
             NSArray<MTIEntry *> *shown = MSBDOwnRowsShown(gAll, s);
             NSMutableArray<NSString *> *kept = [NSMutableArray array], *left = [NSMutableArray array];
-            for (MTIEntry *r in gAll) if (r.ours && r.depth >= 2 && [r.paneTitle isEqualToString:W] && [r.groupID isEqualToString:@"WINDOWS_GROUP"]) [[shown containsObject:r] ? kept : left addObject:r.title];
-            Expect([kept isEqualToArray:@[@"Double-Tap a Title Bar to"]] && [left isEqualToArray:@[@"Window Size", @"App Window Sizes", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles"]],
+            for (MTIEntry *r in gAll) if (r.ours && r.depth == 2 && [r.paneTitle isEqualToString:W] && [r.groupID isEqualToString:@"WINDOWS_GROUP"]) [[shown containsObject:r] ? kept : left addObject:r.title];
+            Expect([kept isEqualToArray:@[@"Double-Tap a Title Bar to"]] && [left isEqualToArray:@[@"Window Size", @"App Window Sizes", @"Windows Behind Full-Screen Apps", @"Resize Handles"]],
                    [NSString stringWithFormat:@"no working engine: each row of the Windows group kept or left out on purpose (kept %@; left out %@)", [kept componentsJoinedByString:@", "], [left componentsJoinedByString:@", "]]);
         }
         s.stageManagerEngine = YES;             // (Stage Manager shown but not working: the same, our own windows' row stays)
-        Shows(s, @"Stage Manager, not working", W, @[@"Double-Tap a Title Bar to"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Tint Resize Handles", @"New Windows Open at Fill"]);
+        Shows(s, @"Stage Manager, not working", W, @[@"Double-Tap a Title Bar to"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"New Windows Open at Fill"]);
         {   // (1.8.8: App Window Sizes, right under Window Size, is left out exactly where Window Size is: every state, the page's rule and the search's)
             MTIEntry *ws = Row(W, @"Window Size"), *aws = Row(W, @"App Window Sizes");
             Expect(aws && aws.opensPage && [aws.groupID isEqualToString:@"WINDOWS_GROUP"] && !aws.key && [aws.path.lastObject isEqualToString:kMSBDAppWindowSizesRowID]
@@ -169,11 +184,28 @@ int main(int argc, char **argv) {
                 states++; same += a == w;
             }
             Expect(ws && aws && same == states, [NSString stringWithFormat:@"App Window Sizes left out exactly where Window Size is (%d of %d states)", same, states]);
-            Expect([MSBDRowRuleKey(nil, kMSBDAppWindowSizesRowID) isEqualToString:kMSBDWindowSizeRowKey] && [MSBDRowRuleKey(@"x", @"OTHER") isEqualToString:@"x"] && !MSBDRowRuleKey(nil, nil),
+            Expect([MSBDRowRuleKey(nil, kMSBDAppWindowSizesRowID) isEqualToString:kMSBDWindowSizeRowKey]
+                   && [MSBDRowRuleKey(@"x", @"OTHER") isEqualToString:@"x"] && !MSBDRowRuleKey(nil, nil),
                    @"the rule's key: App Window Sizes by Window Size's, every other row by its own");
         }
+        {   // (1.8.9.5: Resize Handles sub-page link and its three sub-page rows agree across all 256 states)
+            MTIEntry *rhp = Row(W, @"Resize Handles"), *rhs = Row(W, @"Handle Style"), *srh = Row(W, @"Show Resize Handles"), *trh = Row(W, @"Tint Resize Handles");
+            int same = 0, states = 0;
+            for (int m = 0; m < 256; m++) {
+                MSBDOwnPages t = base;
+                t.stockBar = m & 1; t.barLine = !(m & 2); t.engineWorks = !(m & 4); t.stageManagerEngine = (m & 8) != 0; t.milkyWayEngine = (m & 16) != 0;
+                t.focus18Failed = (m & 32) != 0; t.desktopFailed = (m & 64) != 0; t.dockLine = !(m & 128);
+                BOOL hp = MSBDOwnRowHidden(t, rhp.paneID, rhp.groupID, rhp.stockHides, rhp.key, rhp.path.lastObject, rhp.belowLine);
+                BOOL hs = MSBDOwnRowHidden(t, rhs.paneID, rhs.groupID, rhs.stockHides, rhs.key, rhs.path.lastObject, rhs.belowLine);
+                BOOL sh = MSBDOwnRowHidden(t, srh.paneID, srh.groupID, srh.stockHides, srh.key, srh.path.lastObject, srh.belowLine);
+                BOOL th = MSBDOwnRowHidden(t, trh.paneID, trh.groupID, trh.stockHides, trh.key, trh.path.lastObject, trh.belowLine);
+                states++;
+                same += (hp == sh && hp == th && hs == (hp || !t.stageManagerEngine));
+            }
+            Expect(rhp && rhs && srh && trh && same == states, [NSString stringWithFormat:@"Resize Handles page link and its 3 sub-page rows agree in %d of %d states", same, states]);
+        }
         s = base; s.milkyWayEngine = YES;       // (MilkyWay4, 15 only)
-        Shows(s, @"MilkyWay4", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Apps to Fit Windows", @"Windows Behind Full-Screen Apps"], @[@"Resize Handles"]);
+        Shows(s, @"MilkyWay4", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Show Resize Handles", @"Tint Resize Handles", @"Resize Apps to Fit Windows", @"Windows Behind Full-Screen Apps"], @[@"Handle Style"]);
 
         s = base; s.laTimersListed = NO;   // (1.8.4, review P2-L3: this iPadOS not in Live Activities' timers list -- every version but the device pass's)
         e = Row(B, @"Timers");

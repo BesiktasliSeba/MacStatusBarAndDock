@@ -34,6 +34,11 @@ static void MFCountedDraw(CGContextRef c, CGFloat s) { gMFPaints++; DMDesktopDra
 //  stand-in; no item here is a drive -- drives are test-desktopvolumes')
 #include "../common/DesktopVolumes.h"
 static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) { (void)side; (void)external; return nil; }
+// (since the disk icon style, cead8baf: the drive picture is DriveStyle.h's DMDrivePicture(kind, side) and Finder.h's DMFinderDriveKind -- the
+//  kinds are DriveIconStyle.h's real enum, the picture and the kind stand-ins; the old name above stays for MF_REF copies from before)
+#include "../common/DriveIconStyle.h"
+static UIImage *DMDrivePicture(int kind, CGFloat side) { (void)kind; (void)side; return nil; }
+static int DMFinderDriveKind(NSString *mountPoint) { (void)mountPoint; return MSBD_DRIVE_KIND_EXTERNAL; }
 static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side);
 #include "mf-finder.inc"
 #ifdef MF_REF

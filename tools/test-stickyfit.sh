@@ -21,8 +21,8 @@ check "DMStickyPlaceFit: MSBDStickyPlaceClearFit with the note's minimum and the
 check "  ... every place a note is put goes through it: no MSBDStickyPlaceClear left in DesktopNotes.h" \
   "! grep -q 'MSBDStickyPlaceClear(' '$DN' && [ \$(grep -c 'DMStickyPlaceFit(' '$DN') = 6 ]"
 check "  ... page 1's layout and every other page's" \
-  "fnf '- (void)dm_noteLayoutIn:(CGRect)area {' '$DN' | grep -qF 'f = DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId);' \
-   && fnf '- (void)dm_noteLayoutPage:(NSUInteger)page layer:(UIView *)layer {' '$DN' | grep -qF 'f = DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId);'"
+  "fnf '- (void)dm_noteLayoutIn:(CGRect)area {' '$DN' | grep -qF 'f = MSBDPixelSnapRect(DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId), MSBDScreenScaleForView(self));' \
+   && fnf '- (void)dm_noteLayoutPage:(NSUInteger)page layer:(UIView *)layer {' '$DN' | grep -qF 'f = MSBDPixelSnapRect(DMStickyPlaceFit(f, area, r, (int)occ.count, NULL, v.noteId), MSBDScreenScaleForView(layer));'"
 DR=$(fnf '- (void)dm_noteDropAt:(CGPoint)sp {' "$DN"); MV=$(fnf '- (void)dm_noteMove:(UIPanGestureRecognizer *)g {' "$DN"); TP=$(fnf '- (void)dm_noteToPage:(NSUInteger)page of:(NSString *)noteId {' "$DN")
 check "  ... the drop, the top bar's move and Move to Page: the note at its own stored size where it was put (DMStickyAtItsSize), its own size's centre stored" \
   "printf '%s\n' \"\$DR\" | grep -qF 'CGRect anchor, f = DMStickyPlaceFit(DMStickyAtItsSize(e, start, area), area, r, (int)occ.count, &anchor, v.noteId);' \

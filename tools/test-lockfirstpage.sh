@@ -3,7 +3,7 @@
 # 1. Pure C11 rules (common/LockFirstPageRule.h) compiled with -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic
 # 2. Pure C11 rules under AddressSanitizer + UndefinedBehaviorSanitizer
 # 3. Mac Catalyst UIKit simulation running real statusbar/LockFirstPage.h, DMLayoutTitle, DMOpenFinderViewMenu & Desktop.plist
-# 4. 14 made-to-fail (mtf) mutants across LockFirstPageRule.h, LockFirstPage.h, StatusBar.x and Desktop.plist (each must fail)
+# 4. 18 made-to-fail (mtf) mutants across LockFirstPageRule.h, LockFirstPage.h, StatusBar.x and Desktop.plist (each must fail)
 set -u
 cd "$(dirname "$0")" || exit 1
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
@@ -116,11 +116,11 @@ mtf() {   # $1 label, $2 target (rule|hdr|sbx|plist), $3 perl expr
 
 mtf "1. default ON instead of OFF"                       hdr   's/BOOL on = NO;/BOOL on = YES;/'
 mtf "2. hooks installed unconditionally while OFF"       hdr   's/if \(on\) DMLockFirstPageInstallHooks\(\);/DMLockFirstPageInstallHooks();/'
-mtf "3. Today View swipe blocked with page 2+"           rule  's/return rtl \? \(mx > 0\.0 \? 1 : 0\) : \(mx < 0\.0 \? 1 : 0\);/return 1;/'
+mtf "3. Today View swipe blocked with page 2+"           rule  's/return todayOnHome \? 0 : 1;/return todayOnHome ? 1 : 1;/'   # (keeps the parameter used, as 15)
 mtf "4. jiggle mode still locked to page 1"              rule  's/!isEditing && /(isEditing >= -1) && /'
 mtf "5. iPadOS 18 Control Center folder view caught"     rule  's/strcmp\(base, "SpringBoard"\) == 0/1/'
 mtf "6. open Home Screen folder (SBFloatyFolderView) caught" hdr 's/isKindOfClass:gLFPRootFolderViewClass/isKindOfClass:[UIView class]/g; s/return fv == mainRFV;/return YES;/'
-mtf "7. RTL swipe direction inverted"                    rule  's/return rtl \? \(mx > 0\.0 \? 1 : 0\) : \(mx < 0\.0 \? 1 : 0\);/return mx < 0.0 ? 1 : 0;/'
+mtf "7. RTL swipe direction inverted"                    rule  's/int towardPage2 = rtl \? \(mx > 0\.0\) : \(mx < 0\.0\);/int towardPage2 = mx < 0.0;/'
 mtf "8. Today View return fling overshoots into page 2"  hdr   's/target->x = MSBDLockFirstPageClampOffsetX\(target->x, page1X, rtl\);/(void)page1X; (void)rtl;/'
 mtf "9. exiting jiggle mode stays on page 3"             hdr   's/DMLockFirstPageSnapIfNeeded\(YES\);/(void)0;/'
 mtf "10. page dots tap escapes page 1"                   hdr   's/if \(DMLockFirstPageShouldBlockPageControlGesture\(self, gr\)\) return NO;/(void)0;/'
@@ -128,5 +128,9 @@ mtf "11. Finder window View menu omits Fix View to First Page" sbx 's/MSBD_LOCK_
 mtf "12. Desktop.plist default true instead of false"    plist 's/<false\/>/<true\/>/'
 mtf "13. View button tap handler frozen at creation time" sbx  's/\^\(UIButton \*b\) \{ if \(DMFinderNamedInBar\(\)\) DMOpenFinderViewMenu\(b\); else DMFinderDesktopViewMenuOpen\(b\); \}/finderTitles ? ^(UIButton *b) { DMOpenFinderViewMenu(b); } : ^(UIButton *b) { DMFinderDesktopViewMenuOpen(b); }/'
 mtf "14. LockFirstPage Recent path diverges from MSBD_GUARD_RECENT" hdr 's/#define MSBD_RECENT_SWITCH_PATH MSBD_GUARD_RECENT/#define MSBD_RECENT_SWITCH_PATH "\/var\/jb\/var\/mobile\/Library\/Preferences\/com.besiktasliseba.macstatusbar.recent"/'
+mtf "15. Today-side swipe moves while Today View is in the menu bar" rule 's/return todayOnHome \? 0 : 1;/return todayOnHome ? 0 : 0;/'   # (keeps the parameter used: -Wextra -Werror refused a plain return 0)
+mtf "16. Today View state not asked at gesture begin"    hdr   's/DMLockFirstPageTodayOnHomeScreen\(fv\) \? 1 : 0/1/'
+mtf "17. iPadOS 15 Today View page on the Home Screen ignored" hdr 's/if \(page && !DMLockFirstPageAskBool/if (0 && page && !DMLockFirstPageAskBool/'
+mtf "18. unknown iPadOS (no allowsHomeScreenOverlay) fails closed" hdr 's/isEqualToString:DMSMExpect\(\@encode\(BOOL\), NULL\)\]\) return YES;/isEqualToString:DMSMExpect(\@encode(BOOL), NULL)]) return NO;/'
 
 exit $rc

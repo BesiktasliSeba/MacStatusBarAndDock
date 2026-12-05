@@ -78,6 +78,9 @@ target shakePointer pref com.besiktasliseba.macstatusbar shakePointerToLocate 0 
 target memoryMenu piece Optimize Performance|the Memory Monitor
 target crashReporter pref com.besiktasliseba.macstatusbar crashReporterEnabled 0 1 Crash Reporter|the Crash Reporter
 target aboutClassic pref com.besiktasliseba.macstatusbar aboutWindowStyle 0 0 offtext=modern About This iPad Style|the Classic About This iPad window
+# Show Resize Handles (1.8.9.5; statusbar/ShowResizeHandles.h, common/ShowResizeHandlesRule.h): Always ("always", or never set) reads as off; Front
+# Window Only ("front") and Never ("never") read as on, and a crash pinned here resets the choice to "always"
+target showResizeHandles pref com.besiktasliseba.macstatusbar showResizeHandles 0 0 offtext=always Show Resize Handles|Show Resize Handles
 target pinWindow piece Pin Window|pinned windows
 # App Window Sizes (1.8.8, common/AppWindowSize.h; Settings > Windows & Multitasking > Window Size > App Window Sizes) has no switch: a piece. Off,
 # StatusBar.x DMAppSizeOf answers no app (MSBDCrashSkipped, read once) and DMAppSizesLoad reads and forgets nothing: every window opens as in
@@ -141,9 +144,6 @@ target customShortcuts pref com.besiktasliseba.customshortcuts enabled 0 1 Custo
 # the apps' own menus in the menu bar (1.8.5 item 3: statusbar/AppMenus.h in SpringBoard; appbridge/AppMenus.h, whose snapshots run in the apps and
 # which in SpringBoard only registers): its switch, off unless switched on (owner's rule for new behaviour): a crash in it sets it off (0)
 target appOwnMenus pref com.besiktasliseba.macstatusbar appOwnMenus 0 1 Show Apps' Own Menus|the apps' own menus in the menu bar
-# the menu titles that scroll when they do not all fit (1.8.8.2, statusbar/MenuStrip.h): its switch, on unless switched off: a crash in it sets it
-# off (0), and off the bar is as the rule of its two ends lays it out (the app's last menus left out, as before)
-target scrollMenus pref com.besiktasliseba.macstatusbar scrollMenus 0 1 Scroll Menus That Don't Fit|the scrolling menus in the menu bar
 # Home Minimizes Windows (1.7.9, statusbar/StatusBar.x "Home Minimizes Windows" and HomeAway.h): its switch, on unless switched off: a crash in
 # its code sets it off (0), and off none of it runs (its hooks go in only while it is on; the Home button's, there for the Mac Switcher too,
 # then return at once). Up to 1.8.8 no rule named it, so a crash there took Stock status bar mode, the whole Mac menu bar (B13, found by the
@@ -223,8 +223,11 @@ file MacAppBridge ^(DownloadBridge\.m|DownloadProgressRule\.h)$ showDownloads
 
 # ---- the Dock (MacDock line): by source file; the Dock itself = the part ----
 image DockMagnification part map
+# Stack Style Mac: the Mac style's folder picture is the macOS folder (statusbar/MacFolder.h, drawn by Downloads.m): a crash in its painter is its caller's (Show
+# Downloads in Dock), as in Mac Status Bar's part; the style's plain-C rules (common/DownloadsStackStyle.h) are the stack's
+sym DockMagnification ^_*DMDesktop(DrawFolder|FolderFill)$ transparent
 sym DockMagnification ([-+]\[DMDownload|^_*(DMDL|DMDownload|MSBDDL)) showDownloads
-file DockMagnification ^(Downloads\.m|DownloadProgress\.h|DownloadProgressRule\.h)$ showDownloads
+file DockMagnification ^(Downloads\.m|DownloadProgress\.h|DownloadProgressRule\.h|DownloadsStackStyle\.h)$ showDownloads
 file DockMagnification ^Launchpad\.m$ launchpadIcon
 file DockMagnification ^RunningIndicator\.m$ runningIndicator
 file DockMagnification ^FinderIcon\.m$ showFinder
@@ -452,10 +455,10 @@ file MacStatusBarCore ^LiveActivities\.h$ liveActivities
 # the apps' own menus in the menu bar (AppMenus.h, 1.8.5 item 3: the app's answers, its titles' slots, its menus and rows): Show Apps' Own Menus off,
 # not Stock status bar mode (their glue in StatusBar.x's layout and Edit menu stays the status bar's)
 file MacStatusBarCore ^AppMenus\.h$ appOwnMenus
-# the scrolling menu titles (MenuStrip.h, 1.8.8.2: the strip's layout, its chevrons, its gestures; common/MenuStrip.h's numbers, which a release build
-# keeps partly out of line, MSBDStripAt at -Os): Scroll Menus That Don't Fit off, not Stock status bar mode (the call in StatusBar.x's layout stays
-# the status bar's)
-file MacStatusBarCore ^MenuStrip\.h$ scrollMenus
+# the scrolling menu titles (MenuStrip.h, 1.8.8.2; common/MenuStrip.h's numbers): Scroll Menus That Don't Fit is not offered from 1.8.9.5 (no row
+# in Settings, the bar reads it as off), so it has no target and no rule here: a target with no row would name a switch Settings does not show,
+# and storing it off would change nothing. With the switch off the strip's code only takes its chevrons away inside the bar's layout, so a crash
+# there is the status bar's (the image's target), as the layout that calls it (test-menustrip.sh)
 # Spotlight (statusbar/SpotlightFiles.x): the tweak settings part (its own functions, its PreferenceLoader watcher, the shared index / donation headers), then the files part
 sym MacStatusBarCore ^_*SF(Tweak|WatchTweaks) spotlightTweakSettings
 file MacStatusBarCore ^Tweak(Index|Spotlight)\.h$ spotlightTweakSettings
@@ -475,6 +478,9 @@ file MacStatusBarCore ^KeepCovered\.h$ keepCoveredInFront
 sym MacStatusBarCore ^_*DMPinSM(ContentLayout|TapForward|ClickForward)$ transparent
 sym MacStatusBarCore ([-+]\[DMPinBarButtonTarget\s|^_*DM(Window)?Pin[A-Z]) pinWindow
 file MacStatusBarCore ^WindowPin\.h$ pinWindow
+# Show Resize Handles (1.8.9.5): its SpringBoard glue and pure rules (kept out of line on DMShowResizeHandles* so both rules always match)
+sym MacStatusBarCore ^_*(DMShowResizeHandles|MSBDShowHandles|MSBDGrabber)[A-Z] showResizeHandles
+file MacStatusBarCore ^ShowResizeHandles(Rule)?\.h$ showResizeHandles
 # Window Tiling Shortcuts and Custom Shortcuts (review of 1.8.7): by name, only the code each switch stops. Switched off, SpringBoard's presses and key
 # commands are not hooked at the next start (DMWindowKeysInstall, DMCSInstall: only while on) and the rest asks the switch first. Window Tiling's:
 # a row's run (DMWinKeyRun) and the steps it runs (Return to Previous Size, Center, the arrangements, their blocks), its press and key command hooks

@@ -58,6 +58,8 @@ static void MLLog(NSString *fmt, ...) {
 @interface SBLockScreenManager : NSObject
 + (instancetype)sharedInstance;
 @end
+@interface SBCoverSheetPresentationManager : NSObject
+@end
 @interface CSCoverSheetViewController : UIViewController
 @end
 @interface CSCoverSheetView : UIView
@@ -190,6 +192,7 @@ static BOOL MLDebugForeign(int p) {
 }
 static int MLWidgetFrames(UIView *cv, CGRect *out, int max);
 static BOOL MLPairBlocked(UIView *cv, CGRect r);
+static UIView *MLNotifAdjunctStackViewForCoexist(void);
 static int MLViewsFind(int p, MLClassCache *cc) {
     UIView *cv = MLCoverView();
     if (!cv) return kMLWhyNone;
@@ -214,10 +217,10 @@ static int MLViewsFind(int p, MLClassCache *cc) {
             break;
         }
         case kMLPartGroupNotifs: {
-            UIView *mp = MLIvar(cv, "_mainPageView");
-            for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) {
-                if (![NSStringFromClass([x.nextResponder class]) isEqualToString:@"CSCombinedListViewController"]) continue;
-                if (MLLayerWalk(&gTable, cc, x.layer, 3, NO, &f)) { MLLog(@"groupNotifs: %s in the list", class_getName(f.cls)); return kMLWhyView; }
+            UIView *sv = MLNotifAdjunctStackViewForCoexist();
+            if ([sv isKindOfClass:[UIView class]] && MLLayerWalk(&gTable, cc, sv.layer, 2, NO, &f)) {
+                MLLog(@"groupNotifs: %s in the adjunct stack", class_getName(f.cls));
+                return kMLWhyView;
             }
             break;
         }
@@ -269,8 +272,8 @@ static void MLCheckAll(BOOL afterLayout) {
         else gWhy[p] = why;
     }
     gChecked = YES;
-    MLLog(@"checks%s in %.3f ms: clock %s background %s cards %s user %s pair %s", afterLayout ? " (after the first layout)" : "", (CACurrentMediaTime() - t0) * 1000,
-          MLWhyFor(0), MLWhyFor(1), MLWhyFor(2), MLWhyFor(3), MLWhyFor(4));
+    MLLog(@"checks%s in %.3f ms: clock %s background %s cards %s user %s pair %s groupNotifs %s", afterLayout ? " (after the first layout)" : "", (CACurrentMediaTime() - t0) * 1000,
+          MLWhyFor(0), MLWhyFor(1), MLWhyFor(2), MLWhyFor(3), MLWhyFor(4), MLWhyFor(5));
     MLWriteState();
 }
 
@@ -281,7 +284,7 @@ static uint64_t gBackdropHashShown; static CFTimeInterval gBackdropHashCheckedAt
 static BOOL gBackdropMaking; static CFTimeInterval gBackdropMakingAt;
 static int gStillFailures;   // (failed answers in a row: three = this iPadOS gives none; a success clears it -- review finding 8)
 static NSMutableSet *gEmptyKeys;   // (keys whose still had no picture in it: not read again until the source changes; the black backdrop, option b)
-static BOOL gFloatHidden, gFloatWas;      // (17/18) we hid the depth-effect layer, and what it was before
+static MLFloatState gFloat;               // (17/18) our hold on the depth-effect floating layer and SpringBoard's wish under it
 static BOOL gDismissing;                  // (from the dismissal's start: the depth effect stays given back)
 typedef struct { void *data; size_t height, width, rowBytes; } MLBuf;
 static void MLBoxLine(uint8_t *p, size_t n, size_t step, int r, uint8_t *tmp) {   // (Lock9's box blur: our own, no Accelerate in SpringBoard)
@@ -646,22 +649,31 @@ static void MLBackdropPrepare(UIView *cv) {
     MLBackdropMake(key, landscape, cv.bounds.size, contrast);
 }
 static unsigned gDepthCheckGen;
+static void MLDepthCheckSoon(void);
 static void MLFloatLayer(BOOL hide) {   // (17/18: the depth effect's floating layer, through SpringBoard's own call, balanced)
     if (gOS < 17) return;
     id pm = MLPresentationManager();
     SEL set = @selector(setWallpaperFloatingLayerHidden:), get = @selector(wallpaperFloatingLayerHidden);
     if (![pm respondsToSelector:set]) return;
-    if (hide && gDismissing) return;
-    if (hide && !gFloatHidden) {
-        gFloatWas = MLBoolCall(pm, get, NO);
-        ((void (*)(id, SEL, BOOL))objc_msgSend)(pm, set, YES);
-        gFloatHidden = YES;
-        MLLog(@"depth effect hidden (was %d)", gFloatWas);
-    } else if (!hide && gFloatHidden) {
-        // (only while it is still our YES: SpringBoard may have changed it since -- review finding 13)
-        if (MLBoolCall(pm, get, YES)) ((void (*)(id, SEL, BOOL))objc_msgSend)(pm, set, gFloatWas);
-        gFloatHidden = NO;
-        MLLog(@"depth effect given back (%d)", gFloatWas);
+    if (hide) {
+        bool needCall = false;
+        BOOL cur = MLBoolCall(pm, get, NO);
+        if (!MLFloatWantHide(&gFloat, gDismissing, cur, &needCall)) return;
+        if (needCall) {
+            gFloat.inOurSet = true;
+            @try { ((void (*)(id, SEL, BOOL))objc_msgSend)(pm, set, YES); } @finally { gFloat.inOurSet = false; }
+        }
+        MLLog(@"depth effect hidden (was %d)", gFloat.sbHidden);
+        MLDepthCheckSoon();
+    } else {
+        bool restore = false, needCall = false;
+        BOOL cur = MLBoolCall(pm, get, YES);
+        if (!MLFloatGiveBack(&gFloat, cur, &restore, &needCall)) return;
+        if (needCall) {
+            gFloat.inOurSet = true;
+            @try { ((void (*)(id, SEL, BOOL))objc_msgSend)(pm, set, restore ? YES : NO); } @finally { gFloat.inOurSet = false; }
+        }
+        MLLog(@"depth effect given back (%d)", restore);
     }
 }
 static void MLBackdropDrop(void) {
@@ -910,24 +922,127 @@ static void MLCardLayout(UIView *platter) {
 }
 static void MLCardsGiveBack(void) { for (UIView *p in [gCards allObjects]) MSBDMacCardRestore(p); [gCards removeAllObjects]; }
 
-// ---------------------------------------------------------------------------------------------------------------- grouped notifications (1.8.9.2)
+// ---------------------------------------------------------------------------------------------------------------- grouped notifications (Group Notifications by App)
+// Axon-parity horizontal icon strip in CSNotificationAdjunctListViewController._stackView with a strong request store and
+// strict fail-open guarantee: no notification may ever be withheld unless the strip is mounted, visible, in a live window,
+// and laid out with valid bounds; on any failure, stand-down, or switch-off, every held request returns to iPadOS's list.
 static MLNotifModel *gNotifModel;
 static MLNotifStripView *gNotifStrip;
-static MLNotifGroupBar *gNotifBar;
-static NSHashTable *gNotifHiddenCells;
-static NSHashTable *gNotifShiftedCells;
-static NSMutableDictionary<NSString *, id> *gNotifSampleReq;
+static NSArray<NSLayoutConstraint *> *gNotifStripConstraints;
+static NSMutableDictionary<NSString *, id> *gNotifHeldReqs;   // reqID -> NCNotificationRequest (strongly held while owned)
+static NSMutableSet<NSString *> *gNotifShownInSLVC;           // reqIDs currently inserted in NCNotificationStructuredListViewController
+static NSHashTable *gNotifHiddenChrome;                       // weak: section headers & reveal hint hidden while strip owns list
+static NSHashTable *gNotifRevealHints;                        // weak: every reveal hint view laid out (the debug dump lists their state)
+static BOOL gNotifInOwnSync;
+static __weak UIViewController *gNotifAdjunctVC;
+static __weak UIViewController *gNotifCombinedVC;
 static __weak UIViewController *gNotifStructuredVC;
-static __weak UIView *gNotifLastListView;
-static NSString *gNotifLastListSig;
 static NSString *gNotifLastStripSig;
-static CGFloat gNotifMinExpandedTopInCV;
+static NSString *gNotifLastGroupsSig;
+static BOOL gNotifStripWasVisible;
 
-static void MLNotifResetCellShifts(void) {
-    for (UIView *c in [gNotifShiftedCells allObjects]) {
-        c.transform = CGAffineTransformIdentity;
+static BOOL MLNotifDebugFault(void) {
+#if DEBUG
+    return access("/tmp/msb-notif-strip-fail", F_OK) == 0;
+#else
+    return NO;
+#endif
+}
+
+static BOOL MLNotifFeatureEnabled(void) {
+    return MLPartWanted(&gS, kMLPartGroupNotifs) && gInstalled[kMLPartGroupNotifs]
+        && !gInstallWhy[kMLPartGroupNotifs] && gWhy[kMLPartGroupNotifs] == kMLWhyNone;
+}
+
+static UIViewController *MLNotifFindChildVC(UIViewController *root, NSString *clsName, int depth) {
+    if (!root || depth > 6) return nil;
+    if ([NSStringFromClass([root class]) isEqualToString:clsName]) return root;
+    for (UIViewController *c in root.childViewControllers) {
+        UIViewController *found = MLNotifFindChildVC(c, clsName, depth + 1);
+        if (found) return found;
     }
-    [gNotifShiftedCells removeAllObjects];
+    return nil;
+}
+
+static void MLNotifDiscoverControllers(void) {
+    CSCoverSheetViewController *cs = gCS;
+    if (!cs) return;
+    id mainPageVC = MLObjCall(cs, NSSelectorFromString(@"mainPageContentViewController"));
+    id combVC = MLObjCall(mainPageVC, NSSelectorFromString(@"combinedListViewController"));
+    if (!gNotifCombinedVC) {
+        if ([combVC isKindOfClass:[UIViewController class]]) gNotifCombinedVC = combVC;
+        else gNotifCombinedVC = MLNotifFindChildVC(cs, @"CSCombinedListViewController", 0);
+    }
+    UIViewController *cvc = gNotifCombinedVC;
+    if (!gNotifAdjunctVC) {
+        id adj = MLObjCall(cvc, NSSelectorFromString(@"adjunctListViewController")) ?: MLIvar(cvc, "_adjunctListViewController");
+        if ([adj isKindOfClass:[UIViewController class]]) gNotifAdjunctVC = adj;
+        else gNotifAdjunctVC = MLNotifFindChildVC(cvc ?: (UIViewController *)cs, @"CSNotificationAdjunctListViewController", 0);
+    }
+    if (!gNotifStructuredVC) {
+        id sl = MLObjCall(cvc, NSSelectorFromString(@"structuredListViewController")) ?: MLIvar(cvc, "_structuredListViewController");
+        if ([sl isKindOfClass:[UIViewController class]]) gNotifStructuredVC = sl;
+        else gNotifStructuredVC = MLNotifFindChildVC(cvc ?: (UIViewController *)cs, @"NCNotificationStructuredListViewController", 0);
+    }
+}
+
+static UIStackView *MLNotifAdjunctStackView(UIViewController *adjunctVC) {
+    if (!adjunctVC) return nil;
+    id sv = MLObjCall(adjunctVC, NSSelectorFromString(@"_stackView")) ?: MLIvar(adjunctVC, "_stackView");
+    return [sv isKindOfClass:[UIStackView class]] ? (UIStackView *)sv : nil;
+}
+
+static UIView *MLNotifAdjunctStackViewForCoexist(void) {
+    MLNotifDiscoverControllers();
+    return MLNotifAdjunctStackView(gNotifAdjunctVC);
+}
+
+static BOOL MLNotifModalSuppressed(void) {
+    CSCoverSheetViewController *cs = gCS;
+    if (!cs) return NO;
+    return MLBoolCall(cs, @selector(isPasscodeLockVisible), NO)
+        || MLBoolCall(cs, @selector(isShowingTodayView), NO)
+        || gSw.pending
+        || MLBoolCall(cs, @selector(isShowingModalView), NO)
+        || !MLBoolCall(cs, @selector(isMainPageVisible), YES);
+}
+
+static void MLNotifCallSLVCRequest(UIViewController *vc, SEL sel, id req) {
+    if (!vc || !req || ![vc respondsToSelector:sel]) return;
+    Method m = class_getInstanceMethod(object_getClass(vc), sel);
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    if (!e || e[0] != 'v' || method_getNumberOfArguments(m) != 3) return;
+    ((void (*)(id, SEL, id))objc_msgSend)(vc, sel, req);
+}
+
+static void MLNotifCallSLVCReveal(UIViewController *vc, BOOL reveal, BOOL animated) {
+    if (!vc) return;
+    SEL revSel = NSSelectorFromString(@"revealNotificationHistory:animated:");
+    if (![vc respondsToSelector:revSel]) return;
+    Method m = class_getInstanceMethod(object_getClass(vc), revSel);
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    if (!e || e[0] != 'v' || method_getNumberOfArguments(m) != 4) return;
+    ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, revSel, reveal, animated);
+}
+
+static void MLNotifNotifyAdjunctLayout(void) {
+    UIViewController *adj = gNotifAdjunctVC;
+    if (adj && adj.isViewLoaded) {
+        SEL upd = NSSelectorFromString(@"_didUpdateDisplay");
+        if ([adj respondsToSelector:upd]) {
+            Method m = class_getInstanceMethod(object_getClass(adj), upd);
+            const char *e = m ? method_getTypeEncoding(m) : NULL;
+            if (e && e[0] == 'v' && method_getNumberOfArguments(m) == 2) {
+                ((void (*)(id, SEL))objc_msgSend)(adj, upd);
+            }
+        }
+        [adj.view setNeedsLayout];
+        if (adj.view.window) [adj.view layoutIfNeeded];
+    }
+    UIViewController *comb = gNotifCombinedVC;
+    if (comb && comb.isViewLoaded) {
+        [comb.view setNeedsLayout];
+    }
 }
 
 static NSString *MLNotifAppName(NSString *secID, id req) {
@@ -951,366 +1066,529 @@ static NSString *MLNotifAppName(NSString *secID, id req) {
     return secID ?: @"App";
 }
 
-static void MLNotifIngestRequest(id req, NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec) {
-    if (!req) return;
+static BOOL MLNotifRequestIsGroupable(id req, NSString **outReqID, NSString **outSecID) {
+    if (!req) return NO;
     id reqID = MLObjCall(req, NSSelectorFromString(@"notificationIdentifier"));
     id secID = MLObjCall(req, NSSelectorFromString(@"sectionIdentifier"));
-    if (![reqID isKindOfClass:[NSString class]] || ![(NSString *)reqID length]) return;
-    if (![secID isKindOfClass:[NSString class]] || ![(NSString *)secID length]) return;
-    if (MLNotifIsExemptAdjunctOrActivity(@"", secID)) return;
-    if (clearTargetSec.length && [(NSString *)secID isEqualToString:clearTargetSec] && matchReqs && ![matchReqs containsObject:req]) {
-        [matchReqs addObject:req];
-    }
+    NSString *r = [reqID isKindOfClass:[NSString class]] ? reqID : nil;
+    NSString *s = [secID isKindOfClass:[NSString class]] ? secID : nil;
+    id opts = MLObjCall(req, NSSelectorFromString(@"options"));
+    BOOL fullScreen = MLBoolCall(opts, NSSelectorFromString(@"requestsFullScreenPresentation"), NO);
+    if (!MLNotifCanGroupRequest(r.length > 0, s.length > 0, s, fullScreen)) return NO;
+    if (outReqID) *outReqID = r;
+    if (outSecID) *outSecID = s;
+    return YES;
+}
+
+static double MLNotifRequestTimestamp(id req) {
     id tsObj = MLObjCall(req, NSSelectorFromString(@"timestamp"));
-    double ts = [tsObj isKindOfClass:[NSDate class]] ? [(NSDate *)tsObj timeIntervalSince1970] : 0.0;
+    return [tsObj isKindOfClass:[NSDate class]] ? [(NSDate *)tsObj timeIntervalSince1970] : 0.0;
+}
+
+static BOOL MLNotifIngestRequest(id req, BOOL alreadyInSLVC) {
+    NSString *reqID = nil, *secID = nil;
+    if (!MLNotifRequestIsGroupable(req, &reqID, &secID)) return NO;
+    double ts = MLNotifRequestTimestamp(req);
     double now = [[NSDate date] timeIntervalSince1970];
     if (!gNotifModel) gNotifModel = [MLNotifModel new];
-    if ([gNotifModel isRequestSuppressed:reqID sectionID:secID requestTimestamp:ts now:now]) return;
-    if (!gNotifSampleReq) gNotifSampleReq = [NSMutableDictionary dictionary];
-    gNotifSampleReq[secID] = req;
+    if ([gNotifModel isRequestSuppressed:reqID sectionID:secID requestTimestamp:ts now:now]) return NO;
+    if (!gNotifHeldReqs) gNotifHeldReqs = [NSMutableDictionary dictionary];
+    if (!gNotifShownInSLVC) gNotifShownInSLVC = [NSMutableSet set];
+    gNotifHeldReqs[reqID] = req;
+    if (alreadyInSLVC) [gNotifShownInSLVC addObject:reqID];
     [gNotifModel upsertRequestID:reqID sectionID:secID appName:MLNotifAppName(secID, req) timestamp:ts now:now];
-    if (liveIDs) [liveIDs addObject:reqID];
+    return YES;
 }
 
-static UIView *MLNotifEnclosingCell(UIView *v, UIView *stopAt) {
-    for (UIView *cur = v; cur && cur != stopAt; cur = cur.superview) {
-        if ([NSStringFromClass([cur class]) isEqualToString:@"NCNotificationListCell"]) return cur;
-    }
-    return v;
-}
-
-static void MLNotifWalkList(UIView *v, UIView *listView, BOOL active, NSString *selectedSec,
-                            NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec,
-                            NSMutableArray<UIView *> *visibleCellsOut, CGFloat *ioFirstAnyMinY, int depth) {
-    if (!v || depth > 7 || MLIsTaggedOurs(v.layer)) return;
-    NSString *cn = NSStringFromClass([v class]);
-    if (MLNotifIsExemptAdjunctOrActivity(cn, @"")) return;
-    if ([cn hasPrefix:@"NCNotificationListCountIndicator"]) {
-        MLHideIn(&gNotifHiddenCells, v, active && MLNotifShouldHideCell(YES, cn, NO, @"", selectedSec));
-        return;
-    }
-    id req = MLObjCall(v, NSSelectorFromString(@"notificationRequest"));
-    if (!req && [v.nextResponder isKindOfClass:[UIViewController class]]) {
-        req = MLObjCall(v.nextResponder, NSSelectorFromString(@"notificationRequest"));
-    }
-    if (req) {
-        MLNotifIngestRequest(req, liveIDs, matchReqs, clearTargetSec);
-        id reqIDObj = MLObjCall(req, NSSelectorFromString(@"notificationIdentifier"));
-        id secObj = MLObjCall(req, NSSelectorFromString(@"sectionIdentifier"));
-        id tsObj = MLObjCall(req, NSSelectorFromString(@"timestamp"));
-        NSString *reqID = [reqIDObj isKindOfClass:[NSString class]] ? reqIDObj : @"";
-        NSString *secID = [secObj isKindOfClass:[NSString class]] ? secObj : @"";
-        double ts = [tsObj isKindOfClass:[NSDate class]] ? [(NSDate *)tsObj timeIntervalSince1970] : 0.0;
-        BOOL suppressed = active && gNotifModel && [gNotifModel isRequestSuppressed:reqID sectionID:secID requestTimestamp:ts now:[[NSDate date] timeIntervalSince1970]];
-        UIView *cell = MLNotifEnclosingCell(v, listView);
-        if (!suppressed && ioFirstAnyMinY && cell.window && listView.window) {
-            CGRect rInList = [listView convertRect:cell.bounds fromView:cell];
-            if (rInList.size.height > 1.0 && rInList.origin.y < *ioFirstAnyMinY) {
-                *ioFirstAnyMinY = rInList.origin.y;
-            }
-        }
-        BOOL hide = suppressed || (active && MLNotifShouldHideCell(YES, NSStringFromClass([cell class]), YES, secID, selectedSec));
-        MLHideIn(&gNotifHiddenCells, cell, hide);
-        if (!hide && visibleCellsOut && ![visibleCellsOut containsObject:cell]) {
-            [visibleCellsOut addObject:cell];
+static void MLNotifScanObject(id obj, NSHashTable *visited, int depth) {
+    if (!obj || depth > 4) return;
+    if ([visited containsObject:obj]) return;
+    [visited addObject:obj];
+    if ([obj isKindOfClass:[NSArray class]] || [obj isKindOfClass:[NSSet class]] || [obj isKindOfClass:[NSOrderedSet class]]) {
+        for (id item in obj) {
+            if (MLNotifIngestRequest(item, YES)) continue;
+            MLNotifScanObject(item, visited, depth + 1);
         }
         return;
     }
-    for (UIView *s in v.subviews) {
-        MLNotifWalkList(s, listView, active, selectedSec, liveIDs, matchReqs, clearTargetSec, visibleCellsOut, ioFirstAnyMinY, depth + 1);
+    for (NSString *prop in @[ @"allNotificationRequests", @"notificationRequests", @"listModel", @"masterList", @"rootList",
+                              @"incomingSectionList", @"historySectionList", @"notificationSections", @"sections",
+                              @"sectionLists", @"allNotificationGroups", @"notificationGroups" ]) {
+        id child = MLObjCall(obj, NSSelectorFromString(prop));
+        if (child) MLNotifScanObject(child, visited, depth + 1);
     }
 }
 
-static void MLNotifScanSectionListObject(id listObj, NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec, BOOL invokeSectionClear) {
-    if (!listObj) return;
-    for (NSString *arrGetter in @[ @"allNotificationRequests", @"notificationRequests" ]) {
-        id arr = MLObjCall(listObj, NSSelectorFromString(arrGetter));
-        if ([arr isKindOfClass:[NSArray class]]) {
-            for (id req in (NSArray *)arr) MLNotifIngestRequest(req, liveIDs, matchReqs, clearTargetSec);
-        }
-    }
-    for (NSString *secGetter in @[ @"notificationSections", @"sections", @"sectionLists" ]) {
-        id secs = MLObjCall(listObj, NSSelectorFromString(secGetter));
-        if (![secs isKindOfClass:[NSArray class]]) continue;
-        for (id sec in (NSArray *)secs) {
-            id secID = MLObjCall(sec, NSSelectorFromString(@"sectionIdentifier"));
-            // Collect requests FIRST before invoking clearAll (which mutates sec locally without withdrawing from BBServer)!
-            id reqs = MLObjCall(sec, NSSelectorFromString(@"allNotificationRequests")) ?: MLObjCall(sec, NSSelectorFromString(@"notificationRequests"));
-            if ([reqs isKindOfClass:[NSArray class]]) {
-                for (id req in (NSArray *)reqs) MLNotifIngestRequest(req, liveIDs, matchReqs, clearTargetSec);
-            }
-            if (invokeSectionClear && clearTargetSec.length && [secID isKindOfClass:[NSString class]] && [(NSString *)secID isEqualToString:clearTargetSec]) {
-                for (NSString *clr in @[ @"clearAll", @"clearAllNotificationRequests" ]) {
-                    SEL cs = NSSelectorFromString(clr);
-                    Method m = class_getInstanceMethod(object_getClass(sec), cs);
-                    const char *e = m ? method_getTypeEncoding(m) : NULL;
-                    if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 2) {
-                        ((void (*)(id, SEL))objc_msgSend)(sec, cs);
-                        break;
-                    }
-                }
-            }
-        }
-    }
-}
-
-static void MLNotifScanStructuredVC(UIViewController *vc, NSMutableSet<NSString *> *liveIDs, NSMutableArray *matchReqs, NSString *clearTargetSec, BOOL invokeSectionClear) {
+static void MLNotifScanStructuredVC(UIViewController *vc) {
     if (!vc) return;
-    // iPadOS 18 renamed NCNotificationStructuredListViewController.masterList -> listModel (NCNotificationRootList).
-    for (NSString *prop in @[ @"listModel", @"masterList", @"rootList", @"incomingSectionList", @"historySectionList" ]) {
-        MLNotifScanSectionListObject(MLObjCall(vc, NSSelectorFromString(prop)), liveIDs, matchReqs, clearTargetSec, invokeSectionClear);
+    NSHashTable *visited = [NSHashTable hashTableWithOptions:NSPointerFunctionsObjectPointerPersonality];
+    MLNotifScanObject(vc, visited, 0);
+}
+
+static void MLNotifEnsureStripLast(UIStackView *sv) {
+    if (!sv || !gNotifStrip || gNotifStrip.superview != sv) return;
+    if (sv.arrangedSubviews.lastObject != gNotifStrip) {
+        [sv removeArrangedSubview:gNotifStrip];
+        [sv addArrangedSubview:gNotifStrip];
     }
 }
 
-static void MLNotifGiveBack(void) {
-    MLNotifResetCellShifts();
-    for (UIView *v in [gNotifHiddenCells allObjects]) v.hidden = NO;
-    [gNotifHiddenCells removeAllObjects];
-    [gNotifStrip removeFromSuperview]; gNotifStrip = nil;
-    [gNotifBar removeFromSuperview]; gNotifBar = nil;
-    gNotifLastListSig = nil;
+static void MLNotifTapSection(NSString *secID);
+static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIView *sourceView);
+
+static BOOL MLNotifEnsureStripMounted(void) {
+    if (!MLNotifFeatureEnabled() || MLNotifDebugFault()) return NO;
+    MLNotifDiscoverControllers();
+    UIStackView *sv = MLNotifAdjunctStackView(gNotifAdjunctVC);
+    if (!sv) return NO;
+    if (!gNotifStrip) {
+        gNotifStrip = [[MLNotifStripView alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, MLS_NOTIF_STRIP_H)];
+        gNotifStrip.hidden = YES;
+        gNotifStrip.onTapSection = ^(NSString *secID) { MLNotifTapSection(secID); };
+        gNotifStrip.onLongPressSection = ^(NSString *secID, NSString *appName, UIView *srcView) {
+            MLLog(@"notif options sheet: a hold");
+            MLNotifPresentLongPressMenu(secID, appName, srcView);
+        };
+        // (1.8.9.5: a pointer's secondary click on a group, the same sheet by the same path; common/MacLockNotifView.h)
+        gNotifStrip.onSecondaryClickSection = ^(NSString *secID, NSString *appName, UIView *srcView) {
+            DM_FEATURE_MARK("lock-notif-secondary-click");
+            MLLog(@"notif options sheet: a secondary click");
+            MLNotifPresentLongPressMenu(secID, appName, srcView);
+        };
+    }
+    if (gNotifStrip.superview != sv) {
+        if (gNotifStripConstraints.count) {
+            [NSLayoutConstraint deactivateConstraints:gNotifStripConstraints];
+            gNotifStripConstraints = nil;
+        }
+        if ([gNotifStrip.superview isKindOfClass:[UIStackView class]]) {
+            [(UIStackView *)gNotifStrip.superview removeArrangedSubview:gNotifStrip];
+        }
+        [gNotifStrip removeFromSuperview];
+        gNotifStrip.translatesAutoresizingMaskIntoConstraints = NO;
+        [sv addArrangedSubview:gNotifStrip];
+        NSLayoutConstraint *cx = [gNotifStrip.centerXAnchor constraintEqualToAnchor:sv.centerXAnchor];
+        NSLayoutConstraint *lead = [gNotifStrip.leadingAnchor constraintEqualToAnchor:sv.leadingAnchor constant:10.0];
+        NSLayoutConstraint *trail = [gNotifStrip.trailingAnchor constraintEqualToAnchor:sv.trailingAnchor constant:-10.0];
+        NSLayoutConstraint *ht = [gNotifStrip.heightAnchor constraintEqualToConstant:MLS_NOTIF_STRIP_H];
+        // Priority 999 avoids Auto Layout conflict with UIStackView's required UISV-hiding height=0 constraint when hidden=YES.
+        cx.priority = UILayoutPriorityRequired - 1;
+        lead.priority = UILayoutPriorityRequired - 1;
+        trail.priority = UILayoutPriorityRequired - 1;
+        ht.priority = UILayoutPriorityRequired - 1;
+        gNotifStripConstraints = @[ cx, lead, trail, ht ];
+        [NSLayoutConstraint activateConstraints:gNotifStripConstraints];
+        gNotifLastStripSig = nil;
+        gNotifLastGroupsSig = nil;
+    } else {
+        MLNotifEnsureStripLast(sv);
+    }
+    return gNotifStrip.superview == sv;
+}
+
+static void MLNotifUnmountStrip(void) {
+    if (gNotifStripConstraints.count) {
+        [NSLayoutConstraint deactivateConstraints:gNotifStripConstraints];
+        gNotifStripConstraints = nil;
+    }
+    if (gNotifStrip) {
+        if ([gNotifStrip.superview isKindOfClass:[UIStackView class]]) {
+            [(UIStackView *)gNotifStrip.superview removeArrangedSubview:gNotifStrip];
+        }
+        [gNotifStrip removeFromSuperview];
+        gNotifStrip.hidden = YES;
+    }
+    gNotifStripWasVisible = NO;
     gNotifLastStripSig = nil;
-    gNotifMinExpandedTopInCV = 0.0;
+    gNotifLastGroupsSig = nil;
+    MLNotifNotifyAdjunctLayout();
+}
+
+static void MLNotifUnhideChrome(void) {
+    for (UIView *v in [gNotifHiddenChrome allObjects]) v.hidden = NO;
+    [gNotifHiddenChrome removeAllObjects];
+}
+
+static MLNotifFailOpenFacts MLNotifReadFacts(NSString *secIDOrNil) {
+    MLNotifFailOpenFacts f;
+    memset(&f, 0, sizeof(f));
+    f.featureActive = MLPart(kMLPartGroupNotifs);
+    f.faultInjected = MLNotifDebugFault();
+    f.modalSuppressed = MLNotifModalSuppressed();
+    UIStackView *sv = MLNotifAdjunctStackView(gNotifAdjunctVC);
+    f.stripMounted = (gNotifStrip != nil && sv != nil && gNotifStrip.superview == sv);
+    f.stripVisible = (gNotifStrip != nil && !gNotifStrip.hidden && gNotifStrip.alpha > 0.5);
+    f.stripInLiveWindow = (gNotifStrip != nil && gNotifStrip.window != nil && !gNotifStrip.window.hidden);
+    f.stripWidth = gNotifStrip ? (double)gNotifStrip.bounds.size.width : 0.0;
+    f.stripHeight = gNotifStrip ? (double)gNotifStrip.bounds.size.height : 0.0;
+    if (secIDOrNil.length) {
+        f.sectionInModel = (gNotifModel != nil && [gNotifModel countForSection:secIDOrNil] > 0);
+    } else {
+        f.sectionInModel = (gNotifModel != nil && gNotifModel.totalNotificationCount > 0);
+    }
+    return f;
+}
+
+static BOOL MLNotifCanOwnListForSection(NSString *secIDOrNil) {
+    return MLNotifCanWithholdFromList(MLNotifReadFacts(secIDOrNil));
+}
+
+static NSArray *MLNotifSortedRequests(NSArray *reqs) {
+    return [reqs sortedArrayUsingComparator:^NSComparisonResult(id a, id b) {
+        double ta = MLNotifRequestTimestamp(a), tb = MLNotifRequestTimestamp(b);
+        if (ta < tb) return NSOrderedAscending;
+        if (ta > tb) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+}
+
+static id MLNotifSampleRequestForSection(NSString *secID) {
+    if (!secID.length) return nil;
+    for (id req in gNotifHeldReqs.allValues) {
+        id s = MLObjCall(req, NSSelectorFromString(@"sectionIdentifier"));
+        if ([s isKindOfClass:[NSString class]] && [(NSString *)s isEqualToString:secID]) return req;
+    }
+    return nil;
+}
+
+static void MLNotifRefreshStrip(BOOL forceLayout) {
+    if (!MLNotifFeatureEnabled() || MLNotifDebugFault()) {
+        if (gNotifStrip && !gNotifStrip.hidden) {
+            gNotifStrip.hidden = YES;
+            gNotifStripWasVisible = NO;
+            MLNotifNotifyAdjunctLayout();
+        }
+        return;
+    }
+    if (!MLNotifEnsureStripMounted()) return;
+    NSArray<MLNotifGroupEntry *> *groups = gNotifModel ? [gNotifModel orderedGroups] : @[];
+    BOOL wantVisible = (groups.count > 0) && !MLNotifModalSuppressed();
+    gNotifStrip.hidden = !wantVisible;
+    gNotifStrip.alpha = 1.0;
+
+    NSString *selSec = gNotifModel.selectedSection;
+    NSString *fullSig = gNotifModel ? [gNotifModel renderSignature] : @"";
+    NSMutableString *gSig = [NSMutableString string];
+    for (MLNotifGroupEntry *g in groups) {
+        [gSig appendFormat:@"%@:%lu;", g.sectionID ?: @"", (unsigned long)g.count];
+    }
+    if (![gSig isEqualToString:gNotifLastGroupsSig]) {
+        gNotifLastGroupsSig = [gSig copy];
+        gNotifLastStripSig = [fullSig copy];
+        [gNotifStrip reloadWithGroups:groups selectedSection:selSec iconProvider:^UIImage *(NSString *secID) {
+            return MLNotifResolveIcon(secID, MLNotifSampleRequestForSection(secID));
+        }];
+    } else if (![fullSig isEqualToString:gNotifLastStripSig]) {
+        gNotifLastStripSig = [fullSig copy];
+        [gNotifStrip updateSelectedSection:selSec animated:YES];
+    }
+
+    if (wantVisible != gNotifStripWasVisible || forceLayout) {
+        gNotifStripWasVisible = wantVisible;
+        MLNotifNotifyAdjunctLayout();
+    }
+}
+
+static void MLNotifFailOpenRestore(const char *reason, BOOL unmountStrip, BOOL clearModel) {
+    MLNotifDiscoverControllers();
+    UIViewController *slvc = gNotifStructuredVC;
+    NSMutableArray *toRestore = [NSMutableArray array];
+    for (NSString *rid in gNotifHeldReqs) {
+        if (![gNotifShownInSLVC containsObject:rid]) {
+            id req = gNotifHeldReqs[rid];
+            if (req) [toRestore addObject:req];
+        }
+    }
+    NSUInteger restored = 0;
+    if (slvc && toRestore.count) {
+        gNotifInOwnSync = YES;
+        for (id req in MLNotifSortedRequests(toRestore)) {
+            NSString *rid = nil;
+            if (MLNotifRequestIsGroupable(req, &rid, nil) && rid.length) {
+                MLNotifCallSLVCRequest(slvc, @selector(insertNotificationRequest:), req);
+                [gNotifShownInSLVC addObject:rid];
+                restored++;
+            }
+        }
+        MLNotifCallSLVCReveal(slvc, YES, NO);
+        gNotifInOwnSync = NO;
+    }
+    MLNotifUnhideChrome();
+    if (unmountStrip) {
+        MLNotifUnmountStrip();
+    } else if (gNotifStrip && !gNotifStrip.hidden) {
+        gNotifStrip.hidden = YES;
+        gNotifStripWasVisible = NO;
+        MLNotifNotifyAdjunctLayout();
+    }
+    if (clearModel) {
+        [gNotifHeldReqs removeAllObjects];
+        [gNotifShownInSLVC removeAllObjects];
+        [gNotifModel clearAll];
+    }
+    MLLog(@"notif fail-open (%s): restored %lu requests, unmount %d, clear %d", reason ?: "?", (unsigned long)restored, unmountStrip, clearModel);
+}
+
+// "No Older Notifications" (iPadOS's reveal hint under the list): hidden with its label while the strip owns the list, as Axon hides the
+// label (an ivar of the view on 15.6.1-18.5: tools/hostivars-ipados.txt); both come back with the fail-open (MLNotifUnhideChrome).
+// iPadOS lays the view out once at SpringBoard's start, before the strip can own the list, and later shows it by its alpha alone, with no
+// new layout (seen under Tips' cards on iPadOS 15.6.1), so each sync that owns the list hides every hint view laid out so far as well.
+static UIView *MLNotifRevealHintLabel(UIView *hint) {
+    Ivar ti = class_getInstanceVariable(objc_getClass("NCNotificationListSectionRevealHintView"), "_revealHintTitle");
+    id title = ti ? object_getIvar(hint, ti) : nil;
+    return [title isKindOfClass:[UIView class]] ? (UIView *)title : nil;
+}
+
+static void MLNotifHideRevealHint(UIView *hint, const char *why) {
+    UIView *label = MLNotifRevealHintLabel(hint);
+    if (!gNotifHiddenChrome) gNotifHiddenChrome = [NSHashTable weakObjectsHashTable];
+    if (![gNotifHiddenChrome containsObject:hint]) MLLog(@"notif hint %p hidden (%s; label %p)", hint, why, label);
+    [gNotifHiddenChrome addObject:hint];
+    hint.hidden = YES;
+    if (label) {
+        [gNotifHiddenChrome addObject:label];
+        label.hidden = YES;
+    }
+}
+
+static void MLNotifSyncSLVC(const char *why) {
+    MLNotifDiscoverControllers();
+    if (!MLNotifFeatureEnabled()) {
+        if (gNotifHeldReqs.count || gNotifStrip.superview || gNotifHiddenChrome.count) {
+            MLNotifFailOpenRestore(why ?: "feature-off", YES, YES);
+        }
+        return;
+    }
+    MLNotifRefreshStrip(NO);
+    if (!gNotifModel || gNotifModel.totalNotificationCount == 0) {
+        MLNotifUnhideChrome();
+        if (MLNotifDebugFault() && gNotifStrip.superview) MLNotifUnmountStrip();
+        return;
+    }
+    MLNotifFailOpenFacts facts = MLNotifReadFacts(nil);
+    if (!MLNotifCanWithholdFromList(facts)) {
+        BOOL hasWithheld = (gNotifHeldReqs.count > gNotifShownInSLVC.count);
+        if (hasWithheld || gNotifHiddenChrome.count || (facts.faultInjected && gNotifStrip.superview)) {
+            MLNotifFailOpenRestore(MLNotifFailOpenReason(facts), facts.faultInjected, NO);
+        }
+        return;
+    }
+    for (UIView *h in [gNotifRevealHints allObjects]) MLNotifHideRevealHint(h, "sync");   // (shown by its alpha alone: no layout)
+    UIViewController *slvc = gNotifStructuredVC;
+    if (!slvc) return;
+    NSString *selSec = gNotifModel.selectedSection;
+    gNotifInOwnSync = YES;
+    NSMutableArray<NSString *> *removeIDs = [NSMutableArray array];
+    for (NSString *rid in gNotifShownInSLVC) {
+        id req = gNotifHeldReqs[rid];
+        if (!req) continue;
+        NSString *sec = nil;
+        if (!MLNotifRequestIsGroupable(req, nil, &sec)) continue;
+        if (!selSec.length || ![sec isEqualToString:selSec]) {
+            [removeIDs addObject:rid];
+        }
+    }
+    for (NSString *rid in removeIDs) {
+        id req = gNotifHeldReqs[rid];
+        if (req) MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), req);
+        [gNotifShownInSLVC removeObject:rid];
+    }
+    if (selSec.length) {
+        NSMutableArray *toInsert = [NSMutableArray array];
+        for (NSString *rid in gNotifHeldReqs) {
+            if ([gNotifShownInSLVC containsObject:rid]) continue;
+            id req = gNotifHeldReqs[rid];
+            NSString *sec = nil;
+            if (MLNotifRequestIsGroupable(req, nil, &sec) && [sec isEqualToString:selSec]) {
+                [toInsert addObject:req];
+            }
+        }
+        for (id req in MLNotifSortedRequests(toInsert)) {
+            NSString *rid = nil;
+            if (MLNotifRequestIsGroupable(req, &rid, nil) && rid.length) {
+                MLNotifCallSLVCRequest(slvc, @selector(insertNotificationRequest:), req);
+                [gNotifShownInSLVC addObject:rid];
+            }
+        }
+        MLNotifCallSLVCReveal(slvc, YES, NO);
+    } else {
+        MLNotifCallSLVCReveal(slvc, NO, NO);
+    }
+    gNotifInOwnSync = NO;
+}
+
+static void MLNotifCollapseExpandedCards(void) {
+    if (gNotifModel) [gNotifModel onCoverSheetSleep];
+    if (gNotifStrip) [gNotifStrip updateSelectedSection:nil animated:NO];
+    gNotifLastStripSig = gNotifModel ? [[gNotifModel renderSignature] copy] : nil;
+    UIViewController *slvc = gNotifStructuredVC;
+    if (slvc && gNotifShownInSLVC.count && MLNotifFeatureEnabled() && !MLNotifDebugFault()) {
+        gNotifInOwnSync = YES;
+        NSArray<NSString *> *shown = [gNotifShownInSLVC allObjects];
+        for (NSString *rid in shown) {
+            id req = gNotifHeldReqs[rid];
+            if (req) MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), req);
+            [gNotifShownInSLVC removeObject:rid];
+        }
+        MLNotifCallSLVCReveal(slvc, NO, NO);
+        gNotifInOwnSync = NO;
+    }
+}
+
+static void MLNotifOnAppear(void) {
+    if (!MLNotifFeatureEnabled()) {
+        if (gNotifHeldReqs.count || gNotifStrip.superview || gNotifHiddenChrome.count) {
+            MLNotifFailOpenRestore("appear-off", YES, YES);
+        }
+        return;
+    }
+    MLNotifDiscoverControllers();
+    MLNotifScanStructuredVC(gNotifStructuredVC);
+    MLNotifRefreshStrip(YES);
+    MLNotifSyncSLVC("appear");
+}
+
+static void MLNotifOnScreenOff(void) {
+    MLNotifCollapseExpandedCards();
+}
+
+static void MLNotifOnCoverSheetGone(void) {
+    if (!MLNotifFeatureEnabled()) {
+        MLNotifFailOpenRestore("gone-off", YES, YES);
+        return;
+    }
+    MLNotifCollapseExpandedCards();
+}
+
+static void MLNotifWithdrawRequestsFromDispatcher(NSArray *reqs) {
+    if (!reqs.count) return;
+    UIViewController *vc = gNotifStructuredVC;
+    SEL reqClear = NSSelectorFromString(@"destination:requestsClearingNotificationRequests:");
+    id appDisp = MLObjCall([UIApplication sharedApplication], NSSelectorFromString(@"notificationDispatcher"));
+    id disp = MLObjCall(appDisp, NSSelectorFromString(@"dispatcher"));
+    id reg = MLObjCall(disp, NSSelectorFromString(@"destinationsRegistry"));
+    NSDictionary *dests = MLObjCall(reg, NSSelectorFromString(@"destinations"));
+    id dest = nil;
+    if ([dests isKindOfClass:[NSDictionary class]]) {
+        for (id x in dests.allValues) if ([NSStringFromClass([x class]) isEqualToString:@"CSNotificationDispatcher"]) { dest = x; break; }
+        if (!dest) for (id x in dests.allValues) if ([NSStringFromClass([x class]) isEqualToString:@"SBNotificationCenterDestination"]) { dest = x; break; }
+    }
+    if (disp && dest && [disp respondsToSelector:reqClear]) {
+        @try { ((void (*)(id, SEL, id, id))objc_msgSend)(disp, reqClear, dest, [NSSet setWithArray:reqs]); }
+        @catch (NSException *e) {}
+    } else if (vc) {
+        id del = MLObjCall(vc, @selector(delegate));
+        if (del && [del respondsToSelector:reqClear]) {
+            Method m = class_getInstanceMethod(object_getClass(del), reqClear);
+            const char *e = m ? method_getTypeEncoding(m) : NULL;
+            if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 4) {
+                ((void (*)(id, SEL, id, id))objc_msgSend)(del, reqClear, vc, [NSSet setWithArray:reqs]);
+            }
+        }
+    }
 }
 
 static void MLNotifClearSection(NSString *secID) {
     if (!secID.length) return;
+    MLNotifDiscoverControllers();
     NSMutableArray *reqs = [NSMutableArray array];
-    UIView *lv = gNotifLastListView;
-    if (lv) MLNotifWalkList(lv, lv, MLPart(kMLPartGroupNotifs), gNotifModel.selectedSection, nil, reqs, secID, nil, NULL, 0);
-    UIViewController *vc = gNotifStructuredVC;
-    MLNotifScanStructuredVC(vc, nil, reqs, secID, YES);
-    NSMutableArray<NSString *> *clearedIDs = [NSMutableArray arrayWithCapacity:reqs.count];
-    for (id r in reqs) {
-        id rid = MLObjCall(r, NSSelectorFromString(@"notificationIdentifier"));
-        if ([rid isKindOfClass:[NSString class]] && [(NSString *)rid length]) [clearedIDs addObject:rid];
-    }
-    if (reqs.count) {
-        SEL reqClear = NSSelectorFromString(@"destination:requestsClearingNotificationRequests:");
-        id appDisp = MLObjCall([UIApplication sharedApplication], NSSelectorFromString(@"notificationDispatcher"));
-        id disp = MLObjCall(appDisp, NSSelectorFromString(@"dispatcher"));
-        id reg = MLObjCall(disp, NSSelectorFromString(@"destinationsRegistry"));
-        NSDictionary *dests = MLObjCall(reg, NSSelectorFromString(@"destinations"));
-        id dest = nil;
-        if ([dests isKindOfClass:[NSDictionary class]]) {
-            for (id x in dests.allValues) if ([NSStringFromClass([x class]) isEqualToString:@"CSNotificationDispatcher"]) { dest = x; break; }
-            if (!dest) for (id x in dests.allValues) if ([NSStringFromClass([x class]) isEqualToString:@"SBNotificationCenterDestination"]) { dest = x; break; }
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    for (NSString *rid in [gNotifHeldReqs allKeys]) {
+        id req = gNotifHeldReqs[rid];
+        NSString *sec = nil;
+        if (MLNotifRequestIsGroupable(req, nil, &sec) && [sec isEqualToString:secID]) {
+            [reqs addObject:req];
+            [ids addObject:rid];
         }
-        if (disp && dest && [disp respondsToSelector:reqClear]) {
-            @try { ((void (*)(id, SEL, id, id))objc_msgSend)(disp, reqClear, dest, [NSSet setWithArray:reqs]); }
-            @catch (NSException *e) {}
-        } else if (vc) {
-            id del = MLObjCall(vc, @selector(delegate));
-            if (del && [del respondsToSelector:reqClear]) {
-                Method m = class_getInstanceMethod(object_getClass(del), reqClear);
-                const char *e = m ? method_getTypeEncoding(m) : NULL;
-                if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 4) {
-                    ((void (*)(id, SEL, id, id))objc_msgSend)(del, reqClear, vc, [NSSet setWithArray:reqs]);
-                }
+    }
+    UIViewController *slvc = gNotifStructuredVC;
+    if (slvc && reqs.count) {
+        gNotifInOwnSync = YES;
+        for (NSString *rid in ids) {
+            if ([gNotifShownInSLVC containsObject:rid]) {
+                MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), gNotifHeldReqs[rid]);
+                [gNotifShownInSLVC removeObject:rid];
             }
         }
+        gNotifInOwnSync = NO;
     }
+    MLNotifWithdrawRequestsFromDispatcher(reqs);
     double now = [[NSDate date] timeIntervalSince1970];
     if (!gNotifModel) gNotifModel = [MLNotifModel new];
-    [gNotifModel markSectionCleared:secID requestIDs:clearedIDs now:now];
+    [gNotifModel markSectionCleared:secID requestIDs:ids now:now];
     [gNotifModel removeAllInSection:secID now:now];
-    MLLog(@"notif clear %@: %lu requests withdrawn (4.0 s tombstone armed)", secID, (unsigned long)reqs.count);
-    [gNotifSampleReq removeObjectForKey:secID];
-    gNotifLastListSig = nil;
-    gNotifLastStripSig = nil;
-    [lv setNeedsLayout];
-    UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
-    [mp setNeedsLayout];
+    [gNotifHeldReqs removeObjectsForKeys:ids];
+    MLLog(@"notif clear section: %lu requests withdrawn (4.0 s tombstone armed)", (unsigned long)reqs.count);
+    MLNotifSyncSLVC("clear-section");
+}
+
+static void MLNotifClearAll(void) {
+    MLNotifDiscoverControllers();
+    NSArray *reqs = [gNotifHeldReqs allValues] ?: @[];
+    UIViewController *slvc = gNotifStructuredVC;
+    if (slvc && gNotifShownInSLVC.count) {
+        gNotifInOwnSync = YES;
+        for (NSString *rid in [gNotifShownInSLVC allObjects]) {
+            id req = gNotifHeldReqs[rid];
+            if (req) MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), req);
+        }
+        [gNotifShownInSLVC removeAllObjects];
+        MLNotifCallSLVCReveal(slvc, NO, NO);
+        gNotifInOwnSync = NO;
+    }
+    MLNotifWithdrawRequestsFromDispatcher(reqs);
+    double now = [[NSDate date] timeIntervalSince1970];
+    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    [gNotifModel clearAllWithTombstonesAt:now];
+    [gNotifHeldReqs removeAllObjects];
+    MLLog(@"notif clear all: %lu requests withdrawn (4.0 s tombstone armed)", (unsigned long)reqs.count);
+    MLNotifSyncSLVC("clear-all");
 }
 
 static void MLNotifTapSection(NSString *secID) {
-    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    if (!gNotifModel || !secID.length) return;
     [gNotifModel toggleSectionSelection:secID];
-    gNotifLastListSig = nil;
-    gNotifLastStripSig = nil;
-    UIViewController *vc = gNotifStructuredVC;
-    if (gNotifModel.selectedSection.length && vc) {
-        SEL revSel = NSSelectorFromString(@"revealNotificationHistory:animated:");
-        if ([vc respondsToSelector:revSel]) {
-            Method m = class_getInstanceMethod(object_getClass(vc), revSel);
-            const char *e = m ? method_getTypeEncoding(m) : NULL;
-            if (m && e && e[0] == 'v' && method_getNumberOfArguments(m) == 4) {
-                ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, revSel, YES, YES);
-            }
-        }
-    }
-    [gNotifLastListView setNeedsLayout];
-    UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
-    [mp setNeedsLayout];
+    MLNotifSyncSLVC("tap");
 }
 
-static void MLNotifPackVisibleCellsInList(UIView *listView, NSArray<UIView *> *visibleCells, CGFloat firstAnyMinY) {
-    if (!listView.window || !visibleCells.count) return;
-    UIView *cv = MLCoverView();
-    if (!cv) return;
-    NSArray<UIView *> *sorted = [visibleCells sortedArrayUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
-        CGFloat ya = [listView convertRect:a.bounds fromView:a].origin.y;
-        CGFloat yb = [listView convertRect:b.bounds fromView:b].origin.y;
-        if (ya < yb) return NSOrderedAscending;
-        if (ya > yb) return NSOrderedDescending;
-        return NSOrderedSame;
-    }];
-    size_t n = sorted.count;
-    double *origins = (double *)calloc(n, sizeof(double));
-    double *heights = (double *)calloc(n, sizeof(double));
-    double *dys = (double *)calloc(n, sizeof(double));
-    if (!origins || !heights || !dys) { free(origins); free(heights); free(dys); return; }
-
-    for (size_t i = 0; i < n; i++) {
-        CGRect r = [listView convertRect:sorted[i].bounds fromView:sorted[i]];
-        origins[i] = (double)r.origin.y;
-        heights[i] = (double)r.size.height;
+static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIView *sourceView) {
+    if (!secID.length || !sourceView) return;
+    UIViewController *presenter = gNotifAdjunctVC ?: (UIViewController *)gCS;
+    while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
+        if ([presenter.presentedViewController isKindOfClass:[UIAlertController class]]) return;
+        presenter = presenter.presentedViewController;
     }
-    if (!(firstAnyMinY < 1e8)) firstAnyMinY = (CGFloat)origins[0];
-
-    CGFloat scrollDelta = 0.0;
-    if ([listView isKindOfClass:[UIScrollView class]]) {
-        UIScrollView *sv = (UIScrollView *)listView;
-        scrollDelta = sv.contentOffset.y + sv.adjustedContentInset.top;
-    }
-    double unscrolledFirstInCV = (double)([cv convertPoint:CGPointMake(0.0, firstAnyMinY) fromView:listView].y + scrollDelta);
-    double minTopInCV = gNotifMinExpandedTopInCV > 1.0 ? (double)gNotifMinExpandedTopInCV : 186.0;
-
-    MLNotifPackCellTranslations(origins, heights, n, (double)firstAnyMinY, unscrolledFirstInCV, minTopInCV, 10.0, dys);
-    if (!gNotifShiftedCells) gNotifShiftedCells = [NSHashTable weakObjectsHashTable];
-    for (size_t i = 0; i < n; i++) {
-        if (fabs(dys[i]) >= 0.5) {
-            sorted[i].transform = CGAffineTransformMakeTranslation(0.0, (CGFloat)dys[i]);
-            [gNotifShiftedCells addObject:sorted[i]];
+    if (!presenter) return;
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"Notification Option" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    NSString *clearAppTitle = [NSString stringWithFormat:@"Clear All %@ notifications", appName.length ? appName : @"App"];
+    [sheet addAction:[UIAlertAction actionWithTitle:clearAppTitle style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        MLNotifClearSection(secID);
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Clear All notifications" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+        MLNotifClearAll();
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    UIPopoverPresentationController *pop = sheet.popoverPresentationController;
+    if (pop) {
+        // Where Axon's sheet opens (iPadOS 15.6.1): Axon names no place, and UIKit puts its sheet under the presenting controller's view (the
+        // strip's own controller), centred on it, with no arrow. Ours is presented the same way from the same controller: UIKit only logs a
+        // sheet with no place once told so (-[UIPopoverPresentationController _setSoftAssertWhenNoSourceViewOrBarButtonItemSpecified:]).
+        // Without that method the sheet names the same view and hides UIKit's arrow (_setShouldHideArrow:; both on iPadOS 15.6.1 to 18.5,
+        // tools/hostivars-ipados.txt); the cell only when the presenting controller is not the strip's.
+        BOOL onList = (presenter == gNotifAdjunctVC && presenter.isViewLoaded && presenter.view.window);
+        SEL softAssert = NSSelectorFromString(@"_setSoftAssertWhenNoSourceViewOrBarButtonItemSpecified:");
+        SEL hideArrow = NSSelectorFromString(@"_setShouldHideArrow:");
+        if (onList && [pop respondsToSelector:softAssert]) {
+            ((void (*)(id, SEL, BOOL))objc_msgSend)(pop, softAssert, YES);
+        } else {
+            UIView *anchor = onList ? presenter.view : sourceView;
+            pop.sourceView = anchor;
+            pop.sourceRect = anchor.bounds;
+            pop.permittedArrowDirections = UIPopoverArrowDirectionAny;
+            if (onList && [pop respondsToSelector:hideArrow]) ((void (*)(id, SEL, BOOL))objc_msgSend)(pop, hideArrow, YES);
         }
     }
-    free(origins);
-    free(heights);
-    free(dys);
-}
-
-static void MLNotifListLayout(UIView *listView) {
-    if (!MLPart(kMLPartGroupNotifs)) {
-        if (gNotifHiddenCells.count || gNotifShiftedCells.count || gNotifStrip || gNotifBar) MLNotifGiveBack();
-        return;
-    }
-    gNotifLastListView = listView;
-    for (UIResponder *r = listView.nextResponder; r; r = r.nextResponder) {
-        if ([NSStringFromClass([r class]) isEqualToString:@"NCNotificationStructuredListViewController"] && [r isKindOfClass:[UIViewController class]]) {
-            gNotifStructuredVC = (UIViewController *)r;
-            break;
-        }
-    }
-    if (!gNotifModel) gNotifModel = [MLNotifModel new];
-    NSMutableSet<NSString *> *liveIDs = [NSMutableSet set];
-    MLNotifScanStructuredVC(gNotifStructuredVC, liveIDs, nil, nil, NO);
-    NSString *beforeSel = [gNotifModel.selectedSection copy];
-    NSMutableArray<UIView *> *visibleCells = [NSMutableArray array];
-    CGFloat firstAnyMinY = 1e9;
-    MLNotifWalkList(listView, listView, YES, beforeSel, liveIDs, nil, nil, visibleCells, &firstAnyMinY, 0);
-    [gNotifModel reconcileWithLiveRequestIDs:liveIDs];
-    if (beforeSel.length && !gNotifModel.selectedSection) {
-        [visibleCells removeAllObjects];
-        firstAnyMinY = 1e9;
-        MLNotifWalkList(listView, listView, YES, nil, nil, nil, nil, visibleCells, &firstAnyMinY, 0);
-    }
-    if (gNotifModel.selectedSection.length > 0 && visibleCells.count > 0) {
-        MLNotifPackVisibleCellsInList(listView, visibleCells, firstAnyMinY);
-    }
-    NSString *sig = [gNotifModel renderSignature];
-    if (![sig isEqualToString:gNotifLastListSig]) {
-        gNotifLastListSig = [sig copy];
-        UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
-        if ([mp isKindOfClass:[UIView class]]) [mp setNeedsLayout];
-    }
-}
-
-static void MLNotifLayoutMainPage(UIView *mainPage) {
-    UIView *cv = MLCoverView();
-    CSCoverSheetViewController *cs = gCS;
-    MLModal md = { MLBoolCall(cs, @selector(isPasscodeLockVisible), NO), MLBoolCall(cs, @selector(isShowingTodayView), NO), gSw.pending,
-                   MLBoolCall(cs, @selector(isShowingModalView), NO), !MLBoolCall(cs, @selector(isMainPageVisible), YES) };
-    if (!cv || !MLPart(kMLPartGroupNotifs) || md.passcode || md.today || md.posterSwitcher || md.modal || md.mainPageHidden) {
-        if (gNotifStrip) gNotifStrip.hidden = YES;
-        if (gNotifBar) gNotifBar.hidden = YES;
-        if (!MLPart(kMLPartGroupNotifs) && (gNotifHiddenCells.count || gNotifShiftedCells.count)) MLNotifGiveBack();
-        return;
-    }
-    NSArray<MLNotifGroupEntry *> *groups = gNotifModel ? [gNotifModel orderedGroups] : @[];
-    if (groups.count == 0) {
-        if (gNotifStrip) gNotifStrip.hidden = YES;
-        if (gNotifBar) gNotifBar.hidden = YES;
-        gNotifLastStripSig = nil;
-        return;
-    }
-    CGSize S = cv.bounds.size;
-    CGFloat anchorBottom = gClock.superview ? CGRectGetMaxY([cv convertRect:gClock.time.frame fromView:gClock]) : 0.0;
-    if (anchorBottom <= 1.0) {
-        UIView *dv = MLIvar(cv, "_dateView");
-        anchorBottom = MLBottomIn(dv, cv);
-    }
-    CGRect wf[4];
-    int nw = MLWidgetFrames(cv, wf, 4);
-    for (int i = 0; i < nw; i++) {
-        // Inline widget row below clock (not left-hand landscape sidebar)
-        if (wf[i].origin.x > 40.0 || wf[i].size.height < S.height * 0.4) {
-            anchorBottom = MAX(anchorBottom, CGRectGetMaxY(wf[i]));
-        }
-    }
-    CGFloat stripTop = MAX(96.0, anchorBottom + 14.0);
-    CGFloat stripW = MIN(MAX(120.0, S.width - 48.0), 540.0);
-    CGRect stripInCV = CGRectMake(round((S.width - stripW) * 0.5), stripTop, stripW, 46.0);
-
-    if (!gNotifStrip) {
-        gNotifStrip = [[MLNotifStripView alloc] initWithFrame:stripInCV];
-        gNotifStrip.onTapSection = ^(NSString *secID) { MLNotifTapSection(secID); };
-        gNotifStrip.onClearSection = ^(NSString *secID) { MLNotifClearSection(secID); };
-        gNotifLastStripSig = nil;
-    }
-    if (gNotifStrip.superview != mainPage) [mainPage addSubview:gNotifStrip];
-    else [mainPage bringSubviewToFront:gNotifStrip];
-    gNotifStrip.frame = [mainPage convertRect:stripInCV fromView:cv];
-    gNotifStrip.hidden = NO;
-    NSString *selSec = gNotifModel.selectedSection;
-    NSString *stripSig = [gNotifModel renderSignature];
-    if (![stripSig isEqualToString:gNotifLastStripSig]) {
-        gNotifLastStripSig = [stripSig copy];
-        [gNotifStrip reloadWithGroups:groups selectedSection:selSec iconProvider:^UIImage *(NSString *secID) {
-            return MLNotifResolveIcon(secID, gNotifSampleReq[secID]);
-        }];
-    }
-
-    CGFloat prevMinTop = gNotifMinExpandedTopInCV;
-    if (selSec.length) {
-        NSString *selAppName = selSec;
-        for (MLNotifGroupEntry *ge in groups) {
-            if ([ge.sectionID isEqualToString:selSec]) { selAppName = ge.appName; break; }
-        }
-        CGRect barInCV = CGRectMake(stripInCV.origin.x, CGRectGetMaxY(stripInCV) + 6.0, stripW, 28.0);
-        gNotifMinExpandedTopInCV = CGRectGetMaxY(barInCV) + 10.0;
-        if (!gNotifBar) {
-            gNotifBar = [[MLNotifGroupBar alloc] initWithFrame:barInCV];
-            gNotifBar.onShowLess = ^{
-                [gNotifModel collapseSelection];
-                gNotifLastListSig = nil;
-                gNotifLastStripSig = nil;
-                [gNotifLastListView setNeedsLayout];
-                [mainPage setNeedsLayout];
-            };
-            gNotifBar.onClear = ^(NSString *secID) { MLNotifClearSection(secID); };
-        }
-        if (gNotifBar.superview != mainPage) [mainPage addSubview:gNotifBar];
-        else [mainPage bringSubviewToFront:gNotifBar];
-        gNotifBar.frame = [mainPage convertRect:barInCV fromView:cv];
-        [gNotifBar configureWithAppName:selAppName sectionID:selSec];
-        gNotifBar.hidden = NO;
-        if (fabs(prevMinTop - gNotifMinExpandedTopInCV) > 1.0) {
-            [gNotifLastListView setNeedsLayout];
-        }
-    } else {
-        gNotifMinExpandedTopInCV = CGRectGetMaxY(stripInCV) + 10.0;
-        if (gNotifBar) gNotifBar.hidden = YES;
-    }
+    [presenter presentViewController:sheet animated:YES completion:nil];
 }
 
 // ---------------------------------------------------------------------------------------------------------------- the picture and name (2.5, 2.6; rev 2 12.6)
@@ -1365,7 +1643,7 @@ static void MLListBottomWalk(UIView *v, UIView *cv, CGFloat *bottom, int depth) 
     if (depth > 9 || v.hidden || v.alpha < 0.01) return;
     NSString *c = NSStringFromClass([v class]);
     BOOL content = [c isEqualToString:@"NCNotificationListCell"] || [c isEqualToString:@"NCNotificationListCountIndicatorView"] || [c hasPrefix:@"CSAdjunctItem"]
-                || [c isEqualToString:@"PLPlatterView"];
+                || [c isEqualToString:@"PLPlatterView"] || [c isEqualToString:@"MLNotifStripView"];
     if (content && v.bounds.size.height > 1) {
         CGRect r = [cv convertRect:v.bounds fromView:v];
         if (CGRectIntersectsRect(r, cv.bounds)) *bottom = MAX(*bottom, CGRectGetMaxY(r));
@@ -1620,7 +1898,7 @@ static void MLUserLayout(UIView *mainPage) {
     CGRect fieldR = MLHintRect(slot, S.width, fw, effHintH, fallback, MLTopInScreen(home, cv));
     CGFloat listBottom = 0;
     UIView *mp = MLIvar(cv, "_mainPageView");
-    for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) if (x != gUser && x != gNotifStrip && x != gNotifBar) MLListBottomWalk(x, cv, &listBottom, 0);
+    for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) if (x != gUser) MLListBottomWalk(x, cv, &listBottom, 0);
     gListBottomUsed = listBottom;
     CGFloat topLimit = gClock.superview ? CGRectGetMaxY([cv convertRect:gClock.time.frame fromView:gClock]) : 0;
     CGFloat blockBottom = MLUserBlockBottom(fieldR, hintTravels ? slot : CGRectNull, MLHintGap(scr, nameH, effHintH));
@@ -1889,17 +2167,15 @@ static void MLLayoutCoverParts(UIView *cv) {
         if (gBackdrop.superview != cv) [cv insertSubview:gBackdrop atIndex:0];
         else if (cv.subviews.firstObject != gBackdrop) [cv sendSubviewToBack:gBackdrop];
         gBackdrop.frame = cv.bounds;
-        BOOL wasHidden = gFloatHidden;
         MLFloatLayer(YES);
-        if (!wasHidden && gFloatHidden) MLDepthCheckSoon();
     } else if (gBackdrop) MLBackdropDrop();
     MLStatusDecide("a layout pass");
     MLPairLayout(cv);
     MLBandLayout(cv);
 }
 static void MLDropAll(NSString *why) {
-    BOOL had = gBackdrop || gClock || gUser || gPair || gCards.count || gNotifStrip || gNotifBar || gNotifHiddenCells.count || gHiddenByUs.count || gBandHidden.count || LBHReasonIn();
-    MLBackdropDrop(); MLClockDrop(); MLUserDrop(); MLPairDrop(); MLCardsGiveBack(); MLNotifGiveBack(); MLGiveBackHidden(); MLGiveBackBand(); MLHintUnmaskAll();
+    BOOL had = gBackdrop || gClock || gUser || gPair || gCards.count || gNotifStrip.superview || gNotifHiddenChrome.count || gHiddenByUs.count || gBandHidden.count || LBHReasonIn();
+    MLBackdropDrop(); MLClockDrop(); MLUserDrop(); MLPairDrop(); MLCardsGiveBack(); MLNotifOnCoverSheetGone(); MLGiveBackHidden(); MLGiveBackBand(); MLHintUnmaskAll();
     if (LBHReasonIn()) LBHSet(gCS, NO);   // (iPadOS's own Lock Screen bar back: Q27's give-back)
     gPairShows = NO; gStatusBottom = 0;
     gBackdropImage = nil; gBackdropKeyShown = nil;
@@ -1911,7 +2187,9 @@ static void MLGiveBackParts(void) {
     if (!MLPart(kMLPartBackground) && gBackdrop) MLBackdropDrop();
     if (!MLPart(kMLPartClock) && (gClock || gHiddenByUs.count)) MLClockDrop();
     if (!MLPart(kMLPartCards) && gCards.count) MLCardsGiveBack();
-    if (!MLPart(kMLPartGroupNotifs) && (gNotifStrip || gNotifBar || gNotifHiddenCells.count)) MLNotifGiveBack();
+    if (!MLPart(kMLPartGroupNotifs) && (gNotifStrip.superview || gNotifHiddenChrome.count || gNotifHeldReqs.count > gNotifShownInSLVC.count)) {
+        MLNotifFailOpenRestore(MLNotifFeatureEnabled() ? "stand-down" : "part-off", YES, !MLNotifFeatureEnabled() || gWhy[kMLPartGroupNotifs] != kMLWhyNone);
+    }
     if (!MLPart(kMLPartUser) && gUser) MLUserDrop();
     if (!MLPart(kMLPartPair) && (gPair || LBHReasonIn())) { gPairShows = NO; MLPairDrop(); if (LBHReasonIn()) LBHSet(gCS, NO); }
     if (!gPairShows && gBandHidden.count) MLGiveBackBand();
@@ -1981,8 +2259,9 @@ static BOOL MLFaceTry(CSCoverSheetViewController *cs, const char *where) {
     MLBackdropPrepare(cs.view);
     MLProbePosterCap17IfNeeded();
     MLBarNote(YES);
-    MLLog(@"appear (%s): lock face %d, parts clock %d background %d cards %d user %d pair %d", where, gM.lockFace, MLPart(0), MLPart(1), MLPart(2), MLPart(3), MLPart(4));
+    MLLog(@"appear (%s): lock face %d, parts clock %d background %d cards %d user %d pair %d groupNotifs %d", where, gM.lockFace, MLPart(0), MLPart(1), MLPart(2), MLPart(3), MLPart(4), MLPart(5));
     MLStatusDecide("the appearance");
+    MLNotifOnAppear();
     MLRelayoutAll();
     MLStatusSoon();
     return YES;
@@ -2002,8 +2281,10 @@ static void MLWake(CSCoverSheetViewController *cs) {
     BOOL was = gM.lockFace; MLOnScreenOn(&gM, MLDismissedRead());
     if (gOS >= 17 && MLBoolCall(cs, @selector(_isPresentingPosterSwitcher), NO)) { MLSwitcherBegin(&gSw); MLSwitcherRead(&gSw, YES); }
     if (!gFaceUp) { MLFaceTry(cs, "the wake"); return; }
+    if (gBackdrop.superview && MLPart(kMLPartBackground)) MLFloatLayer(YES);
     BOOL pairWas = gPairShows;
     MLStatusDecide("the wake");
+    MLNotifSyncSLVC("wake");
     if (gM.lockFace != was) MLRelayoutAll();
     else if (pairWas != gPairShows) [MLCoverView() setNeedsLayout];
 }
@@ -2051,6 +2332,10 @@ static const MSBDHookSig kHookSigs_MLCore[] = {
     MLCheckAll(YES);   // (views a tweak adds in its own viewDidAppear or layout)
     if (MLPart(kMLPartUser) && !gFieldOwned) gFieldOwned = MLHintMethodsForeign(NO);
     MLRelayoutAll();
+    MLNotifSyncSLVC("cs-viewDidAppear");
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gFaceUp) MLNotifSyncSLVC("post-appear-check");
+    });
 }
 - (void)viewWillDisappear:(BOOL)animated {
     %orig;
@@ -2066,13 +2351,13 @@ static const MSBDHookSig kHookSigs_MLCore[] = {
 }
 - (void)setInScreenOffMode:(BOOL)off {
     %orig;
-    if (off && gNotifModel) [gNotifModel onCoverSheetSleep];
+    if (off) MLNotifOnScreenOff();
     if (off) { MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
     MLWake(self);
 }
 - (void)setInScreenOffMode:(BOOL)off forAutoUnlock:(BOOL)autoUnlock fromUnlockSource:(int)source {
     %orig;
-    if (off && gNotifModel) [gNotifModel onCoverSheetSleep];
+    if (off) MLNotifOnScreenOff();
     if (off) { MLOnScreenOff(&gM); MLSwitcherEnd(&gSw); return; }
     MLWake(self);
 }
@@ -2168,6 +2453,30 @@ static const MSBDHookSig kHookSigs_MLSwitcher[] = {
 %end
 %end
 
+// (17/18) CoverSheet unhides its poster floating layer during presentation (~50-150 ms after -viewWillAppear:): while our backdrop holds it hidden,
+// record SpringBoard's wish and keep the floating layer hidden across warm-cache wakes (common/MacLockFloatOrder.h).
+static const MSBDHookSig kHookSigs_MLFloatWatch[] = {
+    {"SBCoverSheetPresentationManager", "setWallpaperFloatingLayerHidden:", "v@:B"},
+};
+%group MLFloatWatch
+%hook SBCoverSheetPresentationManager
+- (void)setWallpaperFloatingLayerHidden:(BOOL)hidden {
+    if ((id)self != MLPresentationManager()) {
+        %orig;
+        return;
+    }
+    bool pass = hidden;
+    bool held = MLFloatOnSBSet(&gFloat, gDismissing, hidden, &pass);
+    BOOL passArg = pass ? YES : NO;
+    %orig(passArg);
+    if (held) {
+        MLLog(@"depth effect kept hidden (CoverSheet asked %d)", hidden);
+        MLDepthCheckSoon();
+    }
+}
+%end
+%end
+
 static const MSBDHookSig kHookSigs_MLClock15[] = {
     {"SBFLockScreenDateView", "layoutSubviews", "v@:"},
     {"SBFLockScreenDateView", "setDate:", "v@:@"},
@@ -2242,24 +2551,221 @@ static const MSBDHookSig kHookSigs_MLUser[] = {
 - (void)layoutSubviews {
     %orig;
     if (gFaceUp || gUser) MLUserLayout(self);
-    if (gFaceUp || gNotifStrip || gNotifBar || gNotifHiddenCells.count) MLNotifLayoutMainPage(self);
 }
 %end
 // a card arriving or going lays out iPadOS's list, not always the main page: the block is placed again when the list's lowest content moved
 %hook NCNotificationListView
 - (void)layoutSubviews {
-    BOOL isInnerList = [NSStringFromClass([((UIView *)self).superview class]) isEqualToString:@"NCNotificationListView"];
-    UIView *cv = (!isInnerList && (gFaceUp || gNotifHiddenCells.count || gNotifShiftedCells.count)) ? MLCoverView() : nil;
-    UIView *mp = cv ? MLIvar(cv, "_mainPageView") : nil;
-    BOOL onMainPage = !isInnerList && [mp isKindOfClass:[UIView class]] && [(UIView *)self isDescendantOfView:mp];
-    if (onMainPage && gNotifShiftedCells.count) MLNotifResetCellShifts();
     %orig;
-    if (!onMainPage) return;   // (the outermost list view on the Cover Sheet main page only: review finding 14 & NOTE-5)
-    if (gFaceUp || gNotifHiddenCells.count || gNotifShiftedCells.count) MLNotifListLayout((UIView *)self);
     if (!gUser || !gFaceUp) return;
+    if ([NSStringFromClass([((UIView *)self).superview class]) isEqualToString:@"NCNotificationListView"]) return;
+    UIView *cv = MLCoverView(), *mp = MLIvar(cv, "_mainPageView");
+    if (![mp isKindOfClass:[UIView class]] || ![(UIView *)self isDescendantOfView:mp]) return;
     CGFloat lb = 0;
-    for (UIView *x in mp.subviews) if (x != gUser && x != gNotifStrip && x != gNotifBar) MLListBottomWalk(x, cv, &lb, 0);
+    for (UIView *x in mp.subviews) if (x != gUser) MLListBottomWalk(x, cv, &lb, 0);
     if (fabs(lb - gListBottomUsed) > 1) [mp setNeedsLayout];
+}
+%end
+%end
+
+static const MSBDHookSig kHookSigs_MLGroupNotifs[] = {
+    {"CSNotificationAdjunctListViewController", "viewDidLoad", "v@:"},
+    {"CSNotificationAdjunctListViewController", "viewDidLayoutSubviews", "v@:"},
+    {"CSNotificationAdjunctListViewController", "isPresentingContent", "B@:"},
+    {"CSNotificationAdjunctListViewController", "_insertItem:atPreferredIndex:animated:", "v@:@qB"},
+    {"CSCombinedListViewController", "viewDidLoad", "v@:"},
+    {"CSCombinedListViewController", "hasContent", "B@:"},
+    {"NCNotificationStructuredListViewController", "viewDidLoad", "v@:"},
+    {"NCNotificationStructuredListViewController", "viewDidAppear:", "v@:B"},
+    {"NCNotificationStructuredListViewController", "insertNotificationRequest:", "v@:@"},
+    {"NCNotificationStructuredListViewController", "removeNotificationRequest:", "v@:@"},
+    {"NCNotificationStructuredListViewController", "modifyNotificationRequest:", "v@:@"},
+    {"NCNotificationStructuredListViewController", "revealNotificationHistory:animated:", "v@:BB"},
+    {"NCNotificationListSectionHeaderView", "layoutSubviews", "v@:"},
+    {"NCNotificationListSectionRevealHintView", "layoutSubviews", "v@:"},
+    {"NCNotificationListView", "_headerViewHeight", "d@:"},
+    {"UIApplication", "sendEvent:", "v@:@"},
+};
+%group MLGroupNotifs
+// Every event SpringBoard gets, before UIKit handles it: a press that begins in the strip's window is noted with its event's buttons, and
+// forgotten after the event that ends it (a pointer's secondary click on a group opens its options sheet from UIKit's ask; its release opens
+// or closes nothing: common/MacLockNotifView.h, 1.8.9.5).
+%hook UIApplication
+- (void)sendEvent:(UIEvent *)event {
+    BOOL touches = event.type == UIEventTypeTouches;
+    if (touches && gNotifStrip && !gNotifStrip.hidden && gNotifStrip.window) MLNotifNotePress(event, gNotifStrip.window);
+    %orig;
+    if (touches) MLNotifNotePressOver();
+}
+%end
+%hook CSNotificationAdjunctListViewController
+- (void)viewDidLoad {
+    %orig;
+    gNotifAdjunctVC = (UIViewController *)self;
+    if (MLNotifFeatureEnabled() && !MLNotifDebugFault()) {
+        MLNotifEnsureStripMounted();
+        MLNotifRefreshStrip(NO);
+    }
+}
+- (void)viewDidLayoutSubviews {
+    %orig;
+    gNotifAdjunctVC = (UIViewController *)self;
+    if (!MLNotifFeatureEnabled()) return;
+    UIStackView *sv = MLNotifAdjunctStackView((UIViewController *)self);
+    if (sv && gNotifStrip.superview == sv) MLNotifEnsureStripLast(sv);
+    if (gFaceUp && !gNotifInOwnSync) MLNotifSyncSLVC("adjunct-layout");
+}
+- (BOOL)isPresentingContent {
+    if (MLNotifFeatureEnabled() && !MLNotifDebugFault()) return YES;
+    return %orig;
+}
+- (void)_insertItem:(id)item atPreferredIndex:(long long)index animated:(BOOL)animated {
+    %orig;
+    if (MLNotifFeatureEnabled() && !MLNotifDebugFault()) {
+        MLNotifEnsureStripLast(MLNotifAdjunctStackView((UIViewController *)self));
+    }
+}
+%end
+%hook CSCombinedListViewController
+- (void)viewDidLoad {
+    %orig;
+    gNotifCombinedVC = (UIViewController *)self;
+}
+- (BOOL)hasContent {
+    if (MLNotifFeatureEnabled() && !MLNotifDebugFault() && gNotifModel && gNotifModel.totalNotificationCount > 0) return YES;
+    return %orig;
+}
+%end
+%hook NCNotificationStructuredListViewController
+- (void)viewDidLoad {
+    %orig;
+    gNotifStructuredVC = (UIViewController *)self;
+    if (MLNotifFeatureEnabled()) {
+        MLNotifScanStructuredVC((UIViewController *)self);
+        MLNotifRefreshStrip(NO);
+    }
+}
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    gNotifStructuredVC = (UIViewController *)self;
+    if (!MLNotifFeatureEnabled()) return;
+    MLNotifScanStructuredVC((UIViewController *)self);
+    MLNotifRefreshStrip(YES);
+    if (gFaceUp) MLNotifSyncSLVC("slvc-viewDidAppear");
+}
+- (void)insertNotificationRequest:(id)req {
+    gNotifStructuredVC = (UIViewController *)self;
+    if (gNotifInOwnSync || !MLNotifFeatureEnabled()) {
+        %orig;
+        return;
+    }
+    NSString *reqID = nil, *secID = nil;
+    if (!MLNotifRequestIsGroupable(req, &reqID, &secID)) {
+        %orig;
+        return;
+    }
+    double ts = MLNotifRequestTimestamp(req);
+    double now = [[NSDate date] timeIntervalSince1970];
+    if (!gNotifModel) gNotifModel = [MLNotifModel new];
+    if ([gNotifModel isRequestSuppressed:reqID sectionID:secID requestTimestamp:ts now:now]) return;
+    MLNotifIngestRequest(req, NO);
+    MLNotifRefreshStrip(YES);
+    // Strict fail-open: withhold from iPadOS's list ONLY if the strip is proven visible and laid out for this section.
+    if (!MLNotifCanOwnListForSection(secID)) {
+        [gNotifShownInSLVC addObject:reqID];
+        %orig;
+        return;
+    }
+    if ([gNotifModel.selectedSection isEqualToString:secID]) {
+        [gNotifShownInSLVC addObject:reqID];
+        %orig;
+    }
+}
+- (void)removeNotificationRequest:(id)req {
+    gNotifStructuredVC = (UIViewController *)self;
+    if (gNotifInOwnSync) {
+        %orig;
+        return;
+    }
+    NSString *reqID = nil;
+    if (MLNotifRequestIsGroupable(req, &reqID, nil) && reqID.length) {
+        [gNotifHeldReqs removeObjectForKey:reqID];
+        [gNotifShownInSLVC removeObject:reqID];
+        [gNotifModel removeRequestID:reqID];
+        MLNotifRefreshStrip(NO);
+    }
+    %orig;
+}
+- (void)modifyNotificationRequest:(id)req {
+    gNotifStructuredVC = (UIViewController *)self;
+    if (gNotifInOwnSync || !MLNotifFeatureEnabled()) {
+        %orig;
+        return;
+    }
+    NSString *reqID = nil, *secID = nil;
+    if (!MLNotifRequestIsGroupable(req, &reqID, &secID)) {
+        %orig;
+        return;
+    }
+    MLNotifIngestRequest(req, [gNotifShownInSLVC containsObject:reqID]);
+    MLNotifRefreshStrip(NO);
+    if ([gNotifShownInSLVC containsObject:reqID] || !MLNotifCanOwnListForSection(secID)) {
+        [gNotifShownInSLVC addObject:reqID];
+        %orig;
+    }
+}
+- (void)revealNotificationHistory:(BOOL)reveal animated:(BOOL)animated {
+    if (!gNotifInOwnSync && reveal && MLNotifCanOwnListForSection(nil) && !gNotifModel.selectedSection.length) {
+        %orig(NO, animated);
+        return;
+    }
+    %orig;
+}
+%end
+%hook NCNotificationListView
+- (CGFloat)_headerViewHeight {
+    CGFloat h = %orig;
+    // The section header (iPadOS's "Notification Center" over older notifications) is hidden while the strip owns the list, and Axon also
+    // gives it no size, so an older group's cards start right under the strip; hidden only, its space stayed (50 pt lower than Axon's on
+    // iPadOS 15.6.1 after a respring). A group's own header and every header while the strip cannot own the list keep their height.
+    SEL hvSel = NSSelectorFromString(@"headerView");
+    if (h <= 0.0 || ![(id)self respondsToSelector:hvSel]) return h;
+    id hv = ((id (*)(id, SEL))objc_msgSend)((id)self, hvSel);
+    Class hc = objc_getClass("NCNotificationListSectionHeaderView");
+    return (hc && [hv isKindOfClass:hc] && MLNotifCanOwnListForSection(nil)) ? 0.0 : h;
+}
+%end
+%hook NCNotificationListSectionHeaderView
+- (void)layoutSubviews {
+    %orig;
+    if (MLNotifCanOwnListForSection(nil)) {
+        if (!gNotifHiddenChrome) gNotifHiddenChrome = [NSHashTable weakObjectsHashTable];
+        [gNotifHiddenChrome addObject:(UIView *)self];
+        ((UIView *)self).hidden = YES;
+    } else if ([gNotifHiddenChrome containsObject:(UIView *)self]) {
+        ((UIView *)self).hidden = NO;
+        [gNotifHiddenChrome removeObject:(UIView *)self];
+    }
+}
+%end
+%hook NCNotificationListSectionRevealHintView
+- (void)layoutSubviews {
+    %orig;
+    // "No Older Notifications": hidden with its label while the strip owns the list (MLNotifHideRevealHint, also at each owning sync).
+    if (!gNotifRevealHints) gNotifRevealHints = [NSHashTable weakObjectsHashTable];
+    [gNotifRevealHints addObject:(UIView *)self];
+    UIView *label = MLNotifRevealHintLabel((UIView *)self);
+    if (MLNotifCanOwnListForSection(nil)) {
+        MLNotifHideRevealHint((UIView *)self, "layout");
+    } else if ([gNotifHiddenChrome containsObject:(UIView *)self]) {
+        MLLog(@"notif hint %p shown again (the strip cannot own the list: %s)", self, MLNotifFailOpenReason(MLNotifReadFacts(nil)));
+        ((UIView *)self).hidden = NO;
+        [gNotifHiddenChrome removeObject:(UIView *)self];
+        if (label && [gNotifHiddenChrome containsObject:label]) {
+            label.hidden = NO;
+            [gNotifHiddenChrome removeObject:label];
+        }
+    }
 }
 %end
 %end
@@ -2377,7 +2883,7 @@ static void MLDebugDump(void) {
           gOS, gFaceUp, gChecked, gAppearing, gDismissing, gM.lockFace, gM.down, gM.pendingLock, gSw.pending, gSw.sawPresenting, gDestra, gNoStill, gStillRead, (unsigned long)gEmptyKeys.count, gDepthDown);
     id pm = MLPresentationManager();
     MLLog(@"dump: iPadOS's clock drawn by %s", MLClockPath() == kMLClockPathProminent ? "the prominent display (MLClock17)" : MLClockPath() == kMLClockPathDate ? "the date view's labels (MLClock15)" : "nothing we draw with");
-    MLLog(@"dump: dismissed since keybag lock %d, floating layer hidden %d (ours %d)", MLBoolCall(pm, @selector(hasBeenDismissedSinceKeybagLock), NO), MLBoolCall(pm, @selector(wallpaperFloatingLayerHidden), NO), gFloatHidden);
+    MLLog(@"dump: dismissed since keybag lock %d, floating layer hidden %d (ours %d)", MLBoolCall(pm, @selector(hasBeenDismissedSinceKeybagLock), NO), MLBoolCall(pm, @selector(wallpaperFloatingLayerHidden), NO), gFloat.oursHidden);
     for (int p = 0; p < kMLPartCount; p++) MLLog(@"dump: part %s wanted %d installed %d install-why %s why %s PART %d", MLPartKey(p), MLPartWanted(&gS, p), gInstalled[p], MLWhyWord(gInstallWhy[p]), MLWhyWord(gWhy[p]), MLPart(p));
     if (!cv) { MLLog(@"dump: no Cover Sheet view"); return; }
     // ---- rev 2 B0 (12.10): the status census, the page's wish, the poster switcher, the hint views, the clock zone ----
@@ -2412,7 +2918,7 @@ static void MLDebugDump(void) {
               MLDR(pd, cv), MLDR(MLIvar(pd, "_timeView"), cv), MLDR(MLIvar(pd, "_complicationRowView"), cv), MIN(cv.bounds.size.width, cv.bounds.size.height), gClockTopLast, gClockZoneLast,
               gClockLast.dateSize, gClockLast.timeSize, gClockLast.top, gClockLast.timeTop, gClockLast.scale, gClockLast.fits);
         BOOL present = NO, drawn = MLDepthLayerDrawn(cv, &present);
-        MLLog(@"dump: depth layer present %d drawn %d (ours hidden %d); backdrop %@ key %@", present, drawn, gFloatHidden, MLDR(gBackdrop, cv), gBackdropKeyShown ?: @"-");
+        MLLog(@"dump: depth layer present %d drawn %d (ours hidden %d); backdrop %@ key %@", present, drawn, gFloat.oursHidden, MLDR(gBackdrop, cv), gBackdropKeyShown ?: @"-");
         MLLog(@"dump: wallpaper preview classes: SBWallpaperPreviewSnapshotCache %d, PRSPosterSnapshot %d", objc_getClass("SBWallpaperPreviewSnapshotCache") != Nil, objc_getClass("PRSPosterSnapshot") != Nil);
     }
     for (NSString *iv in @[ @"_dateView", @"_backgroundView", @"_mainPageView", @"_fixedFooterView", @"_teachableMomentsContainerView", @"_statusBarLegibilityView", @"_sidebarComplicationContainerView", @"_wallpaperFloatingLayerContainerView" ])
@@ -2433,6 +2939,22 @@ static void MLDebugDump(void) {
     for (UIView *x in [mp isKindOfClass:[UIView class]] ? mp.subviews : @[]) if (x != gUser) MLListBottomWalk(x, cv, &lb, 0);
     CGRect wf[4]; int nw = MLWidgetFrames(cv, wf, 4);
     MLLog(@"dump: list bottom %.1f, widgets %d%@%@, user %@, clock %@", lb, nw, nw > 0 ? NSStringFromCGRect(wf[0]) : @"", nw > 1 ? NSStringFromCGRect(wf[1]) : @"", MLDR(gUser, cv), MLDR(gClock, cv));
+    {
+        MLNotifFailOpenFacts nf = MLNotifReadFacts(nil);
+        MLLog(@"dump: groupNotifs: strip %@, mounted %d visible %d win %d groups %lu held %lu shown %lu sel %d canOwn %d reason %s fault %d adjVC %d combVC %d slvc %d",
+              MLDR(gNotifStrip, cv), nf.stripMounted, nf.stripVisible, nf.stripInLiveWindow,
+              (unsigned long)(gNotifStrip ? gNotifStrip.displayedGroupCount : 0),
+              (unsigned long)gNotifHeldReqs.count, (unsigned long)gNotifShownInSLVC.count,
+              gNotifModel.selectedSection.length > 0, MLNotifCanWithholdFromList(nf), MLNotifFailOpenReason(nf),
+              nf.faultInjected, gNotifAdjunctVC != nil, gNotifCombinedVC != nil, gNotifStructuredVC != nil);
+        Ivar hti = class_getInstanceVariable(objc_getClass("NCNotificationListSectionRevealHintView"), "_revealHintTitle");
+        for (UIView *h in [gNotifRevealHints allObjects]) {
+            id t = hti ? object_getIvar(h, hti) : nil;
+            UIView *tv = [t isKindOfClass:[UIView class]] ? (UIView *)t : nil;
+            MLLog(@"dump: reveal hint %p %@ ours %d; label %@ ours %d", h, MLDR(h, cv), [gNotifHiddenChrome containsObject:h], MLDR(tv, cv),
+                  tv ? [gNotifHiddenChrome containsObject:tv] : 0);
+        }
+    }
     // the plain base-class census of the watched containers (3.4 3b: where iPadOS never puts one, a plain child counts)
     for (UIView *c in @[ dv ?: cv, ff ?: cv, tm ?: cv, cv, mp ?: cv ]) {
         NSMutableString *line = [NSMutableString string];
@@ -2477,7 +2999,11 @@ static BOOL MLHostTypes(int p) {   // (the classes and selectors a part draws wi
         case kMLPartUser: return objc_getClass("CSMainPageView") != Nil && objc_getClass("NCNotificationListView") != Nil
                                  && class_getInstanceVariable(objc_getClass("CSCoverSheetView"), "_fixedFooterView") != NULL;
         case kMLPartPair: return objc_getClass("CSCoverSheetView") != Nil;
-        case kMLPartGroupNotifs: return objc_getClass("CSMainPageView") != Nil && objc_getClass("NCNotificationListView") != Nil;
+        case kMLPartGroupNotifs: return objc_getClass("CSNotificationAdjunctListViewController") != Nil
+                                        && objc_getClass("CSCombinedListViewController") != Nil
+                                        && objc_getClass("NCNotificationStructuredListViewController") != Nil
+                                        && [objc_getClass("CSNotificationAdjunctListViewController") instancesRespondToSelector:NSSelectorFromString(@"_stackView")];
+                                        // (_stackView is a method on 15.6.1-18.5, no ivar: tools/hostivars-ipados.txt)
     }
     return NO;
 }
@@ -2492,15 +3018,11 @@ static BOOL MLPartTypesOK(int p) {
         case kMLPartClock: return MLProminentClock() ? ML_TYPES_OK(MLClock17) : ML_TYPES_OK(MLClock15);
         case kMLPartCards: return ML_TYPES_OK(MLCards);
         case kMLPartUser: return ML_TYPES_OK(MLUser);
-        case kMLPartGroupNotifs: return ML_TYPES_OK(MLUser);
+        case kMLPartGroupNotifs: return ML_TYPES_OK(MLGroupNotifs);
         default: return YES;
     }
 }
 static BOOL gCoreRefused;   // (the core's methods are not as its hooks are written on this iPadOS: nothing installed in this SpringBoard life)
-static void MLEnsureMLUserInit(void) {
-    static BOOL inited;
-    if (!inited) { %init(MLUser); inited = YES; }
-}
 static BOOL MLInstallWanted(void) {   // returns NO while CoverSheet's classes are not loaded yet (retried at startup)
     if (!MLAnyPartWanted(&gS)) return YES;
     if (!MLCoreTypes()) return NO;
@@ -2531,13 +3053,15 @@ static BOOL MLInstallWanted(void) {   // returns NO while CoverSheet's classes a
         }
         switch (p) {
             case kMLPartClock: if (MLProminentClock()) { %init(MLClock17); } else { %init(MLClock15); } break;   // (16-18 the prominent display, 15 the date view: 1.8.9 pass: two clocks on 16)
-            case kMLPartCards: %init(MLCards); break;
-            case kMLPartGroupNotifs: {
-                MLEnsureMLUserInit();
+            case kMLPartBackground: {
+                Class pmc = objc_getClass("SBCoverSheetPresentationManager");
+                if (gOS >= 17 && [pmc instancesRespondToSelector:@selector(setWallpaperFloatingLayerHidden:)] && ML_TYPES_OK(MLFloatWatch)) %init(MLFloatWatch);
                 break;
             }
+            case kMLPartCards: %init(MLCards); break;
+            case kMLPartGroupNotifs: %init(MLGroupNotifs); break;
             case kMLPartUser: {
-                MLEnsureMLUserInit();
+                %init(MLUser);
                 // the field's hint hooks: only where no other modification changes iPadOS's hint line (read before ours go in, 12.6)
                 gFieldOwned = MLHintMethodsForeign(YES);
                 // (a hint group not as written for this iPadOS (HookTypes.h): our line stands down and iPadOS's own is drawn: one hint, never a stale one)
@@ -2565,12 +3089,16 @@ static void MLPrefsChanged(void) {
     for (int p = 0; p < kMLPartCount; p++) if (!MLPartWanted(&gS, p)) gWhy[p] = kMLWhyNone;
     if (wasOn != gS.enabled) MLOnMasterSwitch(&gM);   // (no lock seen while off ever reaches a later appearance: 12.2 (3))
     if (!gS.enabled) {
+        if (gNotifHeldReqs.count || gNotifStrip.superview || gNotifHiddenChrome.count) MLNotifFailOpenRestore("master-off", YES, YES);
         if (wasOn) { MLDropAll(@"switched off"); gFaceUp = NO; gAppearing = NO; MLBarNote(NO); }
         if (access(MLS_STATE_FILE, F_OK) == 0) unlink(MLS_STATE_FILE);
         gLastState = @{};
         // (the backdrop's cache goes with the feature, 2.4)
         for (int i = 0; i < 2; i++) { unlink(MLBackdropPath(i, NO).UTF8String); unlink(MLBackdropPath(i, YES).UTF8String); }
         return;
+    }
+    if (!MLPartWanted(&gS, kMLPartGroupNotifs) && (gNotifHeldReqs.count || gNotifStrip.superview || gNotifHiddenChrome.count)) {
+        MLNotifFailOpenRestore("groupNotifs-off", YES, YES);
     }
     if (gS.background == kMLBackWallpaper && was.background != kMLBackWallpaper)
         for (int i = 0; i < 2; i++) { unlink(MLBackdropPath(i, NO).UTF8String); unlink(MLBackdropPath(i, YES).UTF8String); }
@@ -2582,7 +3110,7 @@ static void MLPrefsChanged(void) {
     //  Cover Sheet -- unlocked, its window stays hidden: 12.2 (3) b)
     if (!MLInMainWindow(cs)) return;
     if (!wasOn) { MLAppearMachine(cs); MLFaceTry(cs, "switched on"); }
-    else if (gFaceUp) { MLCheckAll(NO); MLBackdropPrepare(cs.view); MLStatusDecide("a setting changed"); MLRelayoutAll(); }
+    else if (gFaceUp) { MLCheckAll(NO); MLBackdropPrepare(cs.view); MLStatusDecide("a setting changed"); MLNotifOnAppear(); MLRelayoutAll(); }
     else if (gAppearing) MLFaceTry(cs, "a setting changed");
 }
 
@@ -2599,7 +3127,7 @@ static void MLPrefsChanged(void) {
     notify_register_dispatch("com.besiktasliseba.maclockscreen.debugcheck", &dbgToken, dispatch_get_main_queue(), ^(int t) {
         CSCoverSheetViewController *cs = gCS;
         if (!gFaceUp || !cs.view.window) { MLLog(@"debug check: no face up"); return; }
-        MLCheckAll(NO); MLGiveBackParts(); MLRelayoutAll();
+        MLCheckAll(NO); MLGiveBackParts(); MLNotifSyncSLVC("debugcheck"); MLRelayoutAll();
     });
     int dumpToken = 0;
     notify_register_dispatch("com.besiktasliseba.maclockscreen.debugdump", &dumpToken, dispatch_get_main_queue(), ^(int t) { MLDebugDump(); });

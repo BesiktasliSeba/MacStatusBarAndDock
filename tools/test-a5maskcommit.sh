@@ -108,9 +108,18 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # (that copy's cancel flag a plain _Atomic int handed out by pointer, inside DMFinderTransferTracked only): file work again, nothing else;
   # then one comment's text in Finder.h (the progress bridge's note, its internal label taken out before the release): no code changed;
   # 1.8.9.4: NativeWindow.h snaps resting window frames, desktop bounds and hairline borders to 1/scale per screen (MSBDPixelSnapRect,
-  # MSBDPixelHairline): geometry rounding only, no focus, key window, first responder or MSBNativeLayer level change
-  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = ed0bb2aa0407f63b ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 233cb8f21a454d8d ] \
-     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.4 (no focus, key window or MSBNativeLayer level change)"
+  # MSBDPixelHairline): geometry rounding only, no focus, key window, first responder or MSBNativeLayer level change;
+  # 1.8.9.5: Finder.h's Disk Icon Style disk pictures (a drive's kind read once per mount, the pictures by kind and style): drawing only, the
+  # same: no focus, key window, first responder or MSBNativeLayer level change;
+  # Finder.h also exports Open in Finder for the Downloads stack's Mac style (MSBDFinderStackOpenFolder: Finder's own DMFinderOpen, as the
+  # stack's Show in Enclosing Folder already opens a window): no new focus, key window, first responder or level code;
+  # 1.8.9.5 (GitHub #22): NativeWindow.h turns each native windows' container from its own layer window's measured lie (DMNativeTurnRotator,
+  # common/NativeTurn.h): the containers' bounds, centre and transform only, no focus, key window, first responder or MSBNativeLayer level change;
+  # 1.8.9.5: Finder.h and NativeWindow.h keep 1.8.9.4's other lines,
+  # so these are the pins of the GitHub #22 change alone; then one comment's text in Finder.h (the Downloads stack's Open in Finder note, its
+  # internal label taken out before the release): no code changed
+  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = ae245c9b45025c04 ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 533d1722488fe118 ] \
+     && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.5 (no focus, key window or MSBNativeLayer level change)"
   else no "NativeWindow.h, Finder.h or KeyboardBehind.h changed"; fi
   # the trace and the kill switch are debug only
   [ "$(ifdebug "$X" 'return DMTestFlag("/tmp/msb-a5-maskold");')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskDebugAtCommit(void) {')" = yes ] && [ "$(ifdebug "$X" 'static void DMA5MaskTrace(UIView *stage, CGSize was, CGSize now) {')" = yes ] \

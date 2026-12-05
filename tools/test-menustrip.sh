@@ -1,8 +1,8 @@
 #!/bin/bash
-# test-menustrip.sh: Scroll Menus That Don't Fit (1.8.8.2; the owner, 21 Nov: "And going forward maybe we can make them scrollable in portrait with a
-# toggle in settings"). (1) common/MenuStrip.h's numbers on many strips (test-menustrip.c, R1-R11): which titles show from each first, the
-# chevrons, a page on and back, a wheel's notch, a swipe, reveal; (2) the sites: the switch in Settings > Status Bar and its read, the crash guard's
-# rule, the bar's layout calling the strip, the strip's room as ours, the chevrons in every list of the bar's items, the gestures (fingers only for a
+# test-menustrip.sh: Scroll Menus That Don't Fit (1.8.8.2, not offered from 1.8.9.5: the switch's removal is checked here too; the owner, 21 Nov: "And going forward maybe we can make them scrollable in portrait with a
+# toggle in settings"). (1) common/MenuStrip.h's numbers on many strips (test-menustrip.c, R1-R12): which titles show from each first, the
+# chevrons, a page on and back, a wheel's notch, a swipe, reveal, where the page's items end (R12, 1.8.9.5: ours follow there); (2) the sites: the switch in Settings > Status Bar and its read, the crash guard (no
+# rule since 1.8.9.5), the bar's layout calling the strip, the strip's room as ours, the chevrons in every list of the bar's items, the gestures (fingers only for a
 # swipe, never under an open menu, never locked), every function the layout or a gesture calls out of line; (3) made-to-fail copies of
 # common/MenuStrip.h. The real layout with this code, every bar with the switch off and on: test-barends.sh (S0-S8).
 cd "$(dirname "$0")" || exit 1
@@ -21,15 +21,100 @@ echo "$out" | tail -32
 [ $rc = 0 ] || fails=1
 fn() { awk -v h="$2" 'f == 0 && index($0, h) == 1 { f = 1 } f { print; n = gsub(/[{]/, "{"); m = gsub(/[}]/, "}"); d += n - m; if (n > 0) o = 1; if (o && d <= 0) exit }' "$1"; }
 
-# the switch: Settings > Status Bar, right under Show Apps' Own Menus, on by default, its group's words; read in DMLoadPrefs, on unless switched off
-check "Settings: Scroll Menus That Don't Fit, a switch on by default, right under Show Apps' Own Menus, posting the bar's prefsChanged" \
-  "plutil -convert json -o - $P | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; i=[n for n,x in enumerate(it) if x.get(\"key\")==\"scrollMenus\"]; a=[n for n,x in enumerate(it) if x.get(\"key\")==\"appOwnMenus\"]; r=it[i[0]] if len(i)==1 else {}; sys.exit(0 if len(i)==1 and len(a)==1 and i[0]==a[0]+1 and r.get(\"cell\")==\"PSSwitchCell\" and r.get(\"default\") is True and r.get(\"label\")==\"Scroll Menus That Don\x27t Fit\" and r.get(\"defaults\")==\"com.besiktasliseba.macstatusbar\" and r.get(\"PostNotification\")==\"com.besiktasliseba.macstatusbar/prefsChanged\" and r.get(\"id\")==\"SCROLL_MENUS\" else 1)'"
-check "  ... its group's footer says what it does and what off does" \
-  "plutil -convert json -o - $P | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; g=[x for x in it if x.get(\"id\")==\"APP_OWN_MENUS_GROUP\"]; t=g[0].get(\"footerText\",\"\") if g else \"\"; sys.exit(0 if \"Scroll Menus That Don’t Fit\" in t and \"Off, the last menus are left out.\" in t else 1)'"
-check "  ... read with the other preferences: on unless switched off (gScrollMenus)" \
-  "grep -qF 'CFPreferencesCopyValue(CFSTR(\"scrollMenus\"), MSB_DOMAIN' $SB && grep -qxF 'static BOOL gScrollMenus = YES;   // (Settings > Status Bar > Scroll Menus That Don'\\''t Fit: on unless switched off, DMLoadPrefs)' $SB && grep -qF '        gScrollMenus = scroll;' $SB && [ \$(grep -c 'gScrollMenus = ' $SB) = 2 ]"
-check "the crash guard: a crash in statusbar/MenuStrip.h turns the switch off (0), not the whole status bar" \
-  "grep -qxF \"target scrollMenus pref com.besiktasliseba.macstatusbar scrollMenus 0 1 Scroll Menus That Don't Fit|the scrolling menus in the menu bar\" $R && grep -qxF 'file MacStatusBarCore ^MenuStrip\\.h\$ scrollMenus' $R"
+# the switch (1.8.9.5, the owner, 4 Dec: the menu bar arrows removed): not offered. MSBD_SCROLL_MENUS_SHIPPED 0 in StatusBar.x: no row in
+# Settings > Status Bar (so none in its search), the group's footer back to 1.8.8.1's words (no switch, no arrow), and the bar reads the switch
+# as off whatever is stored (key YES, NO, absent or not a boolean): the menus that do not fit are not shown, as with the switch off since 1.8.8.2.
+# The strip's code below stays checked (the real layout with it on and off: test-barends.sh); it goes when the bar's layout is replaced.
+FOOTER_1881="With an app in front, the menu bar also shows the app’s own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would."
+row_gone() {   # $1 Root.plist: 0 = no Scroll Menus row, Show Apps' Own Menus kept, the group's footer 1.8.8.1's
+  plutil -convert json -o - "$1" | FOOTER="$FOOTER_1881" python3 -I -c '
+import json, os, sys
+it = json.load(sys.stdin)["items"]
+assert not [x for x in it if x.get("key") == "scrollMenus" or x.get("id") == "SCROLL_MENUS" or "Scroll Menus" in str(x.get("label", ""))]
+assert len([x for x in it if x.get("key") == "appOwnMenus"]) == 1
+g = [x for x in it if x.get("id") == "APP_OWN_MENUS_GROUP"]
+assert len(g) == 1 and g[0].get("footerText") == os.environ["FOOTER"]
+assert not [x for x in it if "Scroll Menus" in str(x.get("footerText", "")) or "arrow at their end" in str(x.get("footerText", ""))]
+' 2>/dev/null
+}
+read_off() {   # $1 StatusBar.x, $2 work dir: the real declaration and DMLoadPrefs block, run on the Mac with each stored value: 0 = off every time
+  mkdir -p "$2"
+  grep -E '^#define MSBD_SCROLL_MENUS_SHIPPED |^static BOOL gScrollMenus = ' "$1" > "$2/decl.inc"
+  awk '/^    \{   \/\/ Scroll Menus That Don.t Fit \(1\.8\.8\.2, MenuStrip\.h\)/{f=1} f{print} f&&/^    \}$/{exit}' "$1" > "$2/block.inc"
+  [ "$(grep -c '' "$2/decl.inc")" = 2 ] && grep -q 'CFPreferencesCopyValue(CFSTR("scrollMenus")' "$2/block.inc" && grep -q 'gScrollMenus = ' "$2/block.inc" || return 97
+  cat > "$2/t.m" <<'EOM'
+#import <Foundation/Foundation.h>
+static CFPropertyListRef gStored;
+static CFPropertyListRef StubCopyValue(CFStringRef k, CFStringRef a, CFStringRef u, CFStringRef h) { (void)k; (void)a; (void)u; (void)h; return gStored ? CFRetain(gStored) : NULL; }
+#define CFPreferencesCopyValue StubCopyValue
+#define MSB_DOMAIN CFSTR("com.besiktasliseba.macstatusbar")
+static void DMLog(NSString *s) { (void)s; }
+#include "decl.inc"
+static void Load(void) {
+#include "block.inc"
+}
+int main(void) { @autoreleasepool {
+    int fails = 0;
+    if (gScrollMenus) { printf("FAIL  the switch is on before the preferences are read\n"); fails++; }
+    CFPropertyListRef cases[4] = { NULL, kCFBooleanTrue, kCFBooleanFalse, CFSTR("yes") };
+    const char *names[4] = { "absent", "YES", "NO", "a string" };
+    for (int i = 0; i < 4; i++) {
+        gStored = cases[i]; gScrollMenus = YES; Load();
+        if (gScrollMenus) { printf("FAIL  scrollMenus %s: gScrollMenus YES\n", names[i]); fails++; } else printf("PASS  scrollMenus %s: gScrollMenus NO\n", names[i]);
+    }
+    return fails ? 1 : 0;
+} }
+EOM
+  clang -fobjc-arc -Wall -Werror -framework Foundation -o "$2/t" "$2/t.m" 2> "$2/cc.txt" || { cat "$2/cc.txt"; return 98; }
+  "$2/t"
+}
+check "Settings: no Scroll Menus That Don't Fit row (1.8.9.5), Show Apps' Own Menus kept, its group's footer 1.8.8.1's (no switch, no arrow)" "row_gone $P"
+check "  ... the switch's read: MSBD_SCROLL_MENUS_SHIPPED 0, off before the preferences are read, the stored value gated by it (gScrollMenus)" \
+  "grep -qxF '#define MSBD_SCROLL_MENUS_SHIPPED 0' $SB && grep -qxF 'static BOOL gScrollMenus = NO;   // (Settings > Status Bar > Scroll Menus That Don'\''t Fit: on unless switched off where it is offered, DMLoadPrefs)' $SB && grep -qxF '        scroll = MSBD_SCROLL_MENUS_SHIPPED && scroll;' $SB && grep -qF '        gScrollMenus = scroll;' $SB && [ \$(grep -c 'gScrollMenus = ' $SB) = 2 ]"
+echo "-- the real read, run here (StatusBar.x's declaration and DMLoadPrefs block)"
+read_off $SB "$W/off" || { echo "FAIL  the switch's read: gScrollMenus not NO for every stored value"; fails=1; }
+# made-to-fail copies of the removal: each must fail
+offmtf() {   # $1 what, $2 file (sb | plist), $3 old, $4 new
+  local d="$W/offm$((++ok))"; mkdir -p "$d"; cp $SB "$d/sb.x"; cp $P "$d/root.plist"
+  local t="$d/sb.x"; [ "$2" = plist ] && t="$d/root.plist"
+  python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2]) == 1; open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3]))' "$t" "$3" "$4" \
+    || { echo "FAIL  made to fail ($1): the line to change is gone"; fails=1; return; }
+  if row_gone "$d/root.plist" && read_off "$d/sb.x" "$d/w" > "$d/out" 2>&1; then echo "FAIL  made to fail ($1): not caught"; fails=1; else echo "PASS  made to fail ($1): caught"; fi
+}
+ok=0
+offmtf "offered again (the ship flag 1)" sb '#define MSBD_SCROLL_MENUS_SHIPPED 0' '#define MSBD_SCROLL_MENUS_SHIPPED 1'
+offmtf "the stored value read past the ship flag (1.8.9.4's read)" sb '        scroll = MSBD_SCROLL_MENUS_SHIPPED && scroll;
+' ''
+offmtf "on before the preferences are read" sb 'static BOOL gScrollMenus = NO;' 'static BOOL gScrollMenus = YES;'
+offmtf "the row back in Settings" plist '<string>Show Apps'"'"' Own Menus</string>
+		</dict>' '<string>Show Apps'"'"' Own Menus</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>SCROLL_MENUS</string>
+			<key>key</key>
+			<string>scrollMenus</string>
+			<key>label</key>
+			<string>Scroll Menus That Don'"'"'t Fit</string>
+		</dict>'
+offmtf "the footer's arrow words back" plist 'as its keyboard shortcut would.</string>' 'as its keyboard shortcut would. Scroll Menus That Don’t Fit: when there isn’t room for all of them, swipe or click the arrow at their end.</string>'
+# the crash guard (1.8.9.5): no target for the switch that is not offered and no rule for MenuStrip.h, so a crash there is the status bar's (the
+# image's target), as the layout that calls it; a target with no row would name a switch Settings does not show (test-crashstep.sh checks that
+# every target the guard can set off has its row)
+crash_rule_gone() { ! grep -qE '^target scrollMenus |^(sym|sec|file) [^ ]+ .*MenuStrip|^(sym|sec|file) .* scrollMenus$' "$1"; }
+check "the crash guard: no Scroll Menus That Don't Fit target and no MenuStrip.h rule (a crash there is the status bar's, as the layout calling it)" "crash_rule_gone $R"
+for back in "target scrollMenus pref com.besiktasliseba.macstatusbar scrollMenus 0 1 Scroll Menus That Don't Fit|the scrolling menus in the menu bar" \
+            'file MacStatusBarCore ^MenuStrip\.h$ scrollMenus'; do
+  cp $R "$W/rules-back"; printf '%s\n' "$back" >> "$W/rules-back"
+  if crash_rule_gone "$W/rules-back"; then echo "FAIL  made to fail (the crash guard's ${back%% *} back): not caught"; fails=1
+  else echo "PASS  made to fail (the crash guard's ${back%% *} back): caught"; fi
+done
 check "  ... MenuStrip.h has no section headers (the guard's sec rules read those) and every function the layout or a gesture calls is its own (noinline)" \
   "! grep -qE '^// (====|----)' $MS && for f in DMStripChevron DMStripOff DMStripInRoom DMStripLayout DMStripGo DMStripReveal DMStripMoved DMStripWheel DMStripBeganAt DMStripCanBegin DMStripAttach; do grep -qE \"^__attribute__\\(\\(noinline\\)\\) static [A-Za-z]+ \\\\*?\$f\\(\" $MS || exit 1; done"
 # the layout: the strip after the two ends' rule laid the titles out (test-barends.sh checks the place in the layout); the room is ours
@@ -55,7 +140,7 @@ check "  ... made once per copy, only the first time it has a strip; a touch out
   "grep -qF 'if (objc_getAssociatedObject(fg, kStripHandlerKey)) return;' $MS && [ \$(grep -c 'DMStripAttach(fg);' $MS) = 1 ] && grep -qF 'return fg && DMStripInRoom(fg, [touch locationInView:fg]);' $MS"
 check "  ... never under one of our menus open on that screen (F-7), never locked, a finger only sideways (up and down are iPadOS's pulls); a trackpad scroll from where the pointer is (DMStripBeganAt: its location less its translation), a wheel's location as UIKit gives it, inside the room itself" \
   "fn $MS '__attribute__((noinline)) static BOOL DMStripCanBegin(UIView *fg, CGPoint p, CGPoint velocity, BOOL finger) {' > $W/cb.txt; grep -qF 'if (!DMStripInRoom(fg, p) || DMBarLockedNow() || fg.hidden || !fg.window) return NO;' $W/cb.txt && grep -qF 'if (gOverlay && (fg.window.screen ?: ms) == (gOverlay.window.screen ?: ms)) return NO;' $W/cb.txt && grep -qF 'return !finger || fabs(velocity.x) > fabs(velocity.y);' $W/cb.txt && grep -qF 'if (!DMStripCanBegin(fg, DMStripBeganAt(fg, (UIPanGestureRecognizer *)g, g == self.swipe, !finger && self.pointerIn, self.pointerAt), v, finger)) return NO;' $MS \
-   && grep -qF 'if (lead < st->in.start || lead > st->in.end) return NO;' $W/cb.txt && fn $MS '__attribute__((noinline)) static CGPoint DMStripBeganAt(UIView *fg, UIPanGestureRecognizer *g, BOOL moving, BOOL pointerIn, CGPoint pointerAt) {' > $W/ba.txt && grep -qF 'if (!moving) return p;' $W/ba.txt && grep -qF 'return CGPointMake(p.x - t.x, p.y - t.y);' $W/ba.txt"
+   && grep -qF 'if (lead < st->in.start || lead > st->shownEnd) return NO;' $W/cb.txt && fn $MS '__attribute__((noinline)) static CGPoint DMStripBeganAt(UIView *fg, UIPanGestureRecognizer *g, BOOL moving, BOOL pointerIn, CGPoint pointerAt) {' > $W/ba.txt && grep -qF 'if (!moving) return p;' $W/ba.txt && grep -qF 'return CGPointMake(p.x - t.x, p.y - t.y);' $W/ba.txt"
 check "  ... 1.8.8.3: a scroll (two fingers or a wheel) begins where the pointer is, as the copy's own hover sees it -- the pan's location less its translation leaves out its first ~10 pt (a sideways scroll 3 to 7 pt past the room's end, at Go, moved the strip); a finger's swipe as before" \
   "grep -qF 'if (pointerIn) return pointerAt;' $W/ba.txt && awk '/if \\(pointerIn\\) return pointerAt;/{a=NR} /CGPoint p = \\[g locationInView:fg\\];/{b=NR} END{exit !(a && b > a)}' $W/ba.txt \
    && fn $MS '__attribute__((noinline)) static void DMStripAttach(UIView *fg) {' | grep -qF 'UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:h action:@selector(hovered:)];' \
@@ -71,7 +156,16 @@ check "  ... a move lays that copy out again at once and the other copies of its
 check "common/MenuStrip.h is plain C (this test runs it), statusbar/MenuStrip.h is included by StatusBar.x, and no em or en dash in the new files" \
   "! grep -qE '@|UIKit|UIView|NSString' $MC && grep -qF '#include \"MenuStrip.h\"   // (Scroll Menus That Don'\\''t Fit, 1.8.8.2' $SB && ! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' $MC $MS test-menustrip.c test-menustrip.sh && ! LC_ALL=C grep -q '[^ -~	]' $MC $MS test-menustrip.c"
 
-# made-to-fail copies of common/MenuStrip.h: each must fail R1-R11 (or not build)
+# 1.8.9.5 (the owner, 4 Dec: "put the arrow after the last item"): ours a title gap after the page's last item, the strip's room ending there, the
+# date by the page that reaches furthest (the real layout with them: test-barends.sh S2, S8, S11, C2)
+check "1.8.9.5: ours start a title gap after the strip's shown end (the chevron after the titles, or the last title), not at a fixed place" \
+  "fn $MS '__attribute__((noinline)) static BOOL DMStripLayout(' > $W/sl2.txt; grep -qF 'CGFloat shownEnd = MSBDStripShownEnd(&in, &o), stableEnd = withOurs ? in.end : MSBDStripWidestEnd(&in);' $W/sl2.txt && grep -qF 'CGFloat x = shownEnd + in.gap, sx = stableEnd + in.gap;' $W/sl2.txt && ! grep -qF 'in.end + in.gap' $W/sl2.txt"
+check "  ... the strip's room (touches, region actions, a scroll) ends at its shown end; the titles' end for the date's turn is the same from every page" \
+  "grep -qF 'st->shownEnd = withOurs ? in.end : shownEnd; st->stableEnd = stableEnd;' $W/sl2.txt && grep -qF 'if (leftEnd) *leftEnd = stableEnd;' $W/sl2.txt && fn $MS '__attribute__((noinline)) static BOOL DMStripInRoom(UIView *fg, CGPoint p) {' | grep -qF 'lead <= st->shownEnd + 8.0 * st->k;'"
+check "  ... the chevron after the titles slides with ours when the page changes (DMStripMovers), recorded before the move and read after it" \
+  "fn $MS '__attribute__((noinline)) static void DMStripGo(UIView *fg, int f, NSString *why) {' | grep -qF 'NSDictionary<NSString *, UIView *> *movers = DMStripMovers(fg);' && grep -qF 'if (ni && !ni.hidden) m[@\"<chevron after>\"] = ni;' $MS && grep -qF 'NSDictionary<NSString *, UIView *> *now = DMStripMovers(fg);' $MS"
+
+# made-to-fail copies of common/MenuStrip.h: each must fail R1-R12 (or not build)
 mi=0
 mtf() {   # $1 what, $2 sed
   local d="$W/m$((++mi))"; mkdir -p "$d"
@@ -89,4 +183,7 @@ mtf "a page back to the title before only" 's/^    int want = o\.first - 1, best
 mtf "a swipe the wrong way" 's/^    double want = MSBDStripOffsetOf\(s, first\) - moved, maxO = MSBDStripOffsetOf\(s, last\);$/    double want = MSBDStripOffsetOf(s, first) + moved, maxO = MSBDStripOffsetOf(s, last);/'
 mtf "a first title too wide never cut short (nothing shows)" 's/^    if \(o\.count == 0 && limit - x >= s->minShown - 1e-6\) \{.*$/    if (0) {/'
 mtf "reveal of a title after the strip stops short" 's/^    for \(int f = o\.first \+ 1; f <= last; f\+\+\) \{ MSBDStripOut p = MSBDStripAt\(s, f\); if \(i < f \+ p\.count\) return f; \}$/    return o.first;/'
+mtf "the shown end at the room's end (ours at the fixed place, the empty gap back)" 's/^    if \(o->next\) return o->nextX \+ s->chev;$/    if (o->next) return s->end;/'
+mtf "the shown end after the last title only (the chevron after it not counted)" 's/^    if \(o->next\) return o->nextX \+ s->chev;$//'
+mtf "the widest end from the first page only (the date comes and goes as the strip moves)" 's/^    for \(int f = 0; f <= last; f\+\+\) \{ MSBDStripOut o = MSBDStripAt\(s, f\); double x = MSBDStripShownEnd\(s, &o\);/    for (int f = 0; f <= last * 0; f++) { MSBDStripOut o = MSBDStripAt(s, f); double x = MSBDStripShownEnd(s, \&o);/'
 [ "$fails" = 0 ] && echo "test-menustrip: all pass" || { echo "test-menustrip: FAILED"; exit 1; }

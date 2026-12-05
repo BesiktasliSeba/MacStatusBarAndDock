@@ -12,6 +12,7 @@
 #include <math.h>
 #include <string.h>
 #include "MacLockCoexist.h"   // (the parts, the state file)
+#include "MacLockFloatOrder.h" // (the 17/18 floating-layer hold and CoverSheet transition order)
 #include "MacLockMessage.h"   // (custom Lock Screen message grapheme trimmer & prompt precedence)
 #include "MacLockNotifModel.h" // (grouped Lock Screen notifications model & filter predicates)
 
@@ -37,10 +38,12 @@ typedef struct {
     char lockMessage[580]; // lock message: trimmed <= 140-grapheme custom message (never logged)
     BOOL groupNotifications; // grouping: Group Notifications by App (absent: off)
 } MLSettings;
-// 1.8.9.2 HOLD (29 Nov 22:30: grouping on, Axon turned off, a respring -> no notifications on the Lock Screen at all): grouping ships in
-// 1.8.9.3. 0 = switched off and hidden: the Settings row is out of MacLockScreen.plist (so out of the Settings search too), a stored YES reads as
-// off, so the part is never wanted: no grouping hook goes in, no cell is hidden, no strip is drawn, and cells an earlier build hid are given back
-// (MLNotifListLayout). 1 = the feature as built (and the row back in the plist). This constant is the only runtime switch.
+// Group Notifications by App (adjunct-list icon strip + strong request store + strict fail-open verification; if the strip cannot draw,
+// all held notifications return to iPadOS's regular list immediately; a pointer's secondary click on a group opens its options sheet).
+// 1.8.9.5: switched off until it is proven on every iPadOS it supports. 0 = switched off and hidden: the Settings row and its footer
+// words are out of MacLockScreen.plist (so out of the Settings search too), a stored YES reads as off, so the part is never wanted: no grouping
+// hook goes in (the MLGroupNotifs group, its secondary-click watch included), no cell is hidden and no strip is drawn. 1 = the feature as
+// built (and the row and footer words back in the plist). This constant is the only runtime switch.
 #define MLS_GROUP_NOTIFS_SHIPPED 0
 
 // The defaults when the master is turned on (rev 2, 12.3 / 12.8; KT 25 Nov ~11:45 overrides rev 1's 17/18 "own clock and poster kept"): the Mac
@@ -84,7 +87,7 @@ static inline MLSettings MLSettingsFrom(NSDictionary *d, int osMajor) {
     s.showLockMessage = MLBoolOr(d[@"showLockMessage"], NO);
     NSString *lm = MLTrimLockMessage(d[@"lockMessage"]);
     if (lm.length) strlcpy(s.lockMessage, lm.UTF8String, sizeof(s.lockMessage));
-    s.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d[@"groupNotifications"], NO);   // (held in 1.8.9.2: always off, a stored YES ignored)
+    s.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d[@"groupNotifications"], NO);   // (held in 1.8.9.5: always off, a stored YES ignored)
     return s;
 }
 

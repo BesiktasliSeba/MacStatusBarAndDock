@@ -455,20 +455,20 @@ static void MABRegisterActions(void) {
         MABShareOrPrint(YES);   // a Print button if the app has one, else the standard print dialog for the app's content (see MABShareOrPrint)
     });
     // "Check for Updates…": the App Store's own Updates tab has had no working itms-apps:// deep link since its iOS 13 redesign, and its tab bar
-    // exposes nothing to VoiceOver at all (every button ax=0, no label, nothing through the container protocol either — confirmed by a full class
+    // exposes nothing to VoiceOver at all (every button ax=0, no label, nothing through the container protocol either; confirmed by a full class
     // dump), so it can't be found or tapped that way. The account/profile avatar in the nav bar opens the same Updates screen (this is what Lynx's
     // own "Updates" tab actually does under the hood too, and it is why a manual tap on that avatar reaches Updates even in windowed App Store,
-    // where Lynx's replacement tab bar button does nothing) — it is a real control, AppStore.AccountButton, just with no accessibility label of its
+    // where Lynx's replacement tab bar button does nothing): it is a real control, AppStore.AccountButton, just with no accessibility label of its
     // own either, so it is found by class name instead and activated directly, bypassing accessibility entirely.
     static int tokenUpdates = 0;
     snprintf(name, sizeof name, "com.besiktasliseba.appbridge.updates.%08x", hash);
     notify_register_dispatch(name, &tokenUpdates, dispatch_get_main_queue(), ^(int t) {
         // Mac Status Bar reposts this several times to survive a cold launch, since a post that arrives before this app's own registration has
-        // finished is simply lost (Darwin notifications are not queued) — but the button is a toggle: tapping it again once Updates is already open
+        // finished is simply lost (Darwin notifications are not queued), but the button is a toggle: tapping it again once Updates is already open
         // closes it, and a further post reopens it, which is what made this visibly bounce open/closed/open a few times in a row. A time check alone
         // is not enough to stop that: several of the reposts typically arrive before the very first one has actually found the button and tapped it
         // (that takes a moment on a cold launch), so each starts its own independent retry chain and more than one can succeed within the same
-        // instant. gInFlight closes that gap — only one retry chain is ever allowed to be waiting at a time; every post that arrives while one is
+        // instant. gInFlight closes that gap: only one retry chain is ever allowed to be waiting at a time; every post that arrives while one is
         // already in progress, or within a few seconds of the last successful tap, is ignored outright rather than starting a chain of its own.
         static BOOL gInFlight = NO;
         static CFTimeInterval lastActivated = 0;
@@ -494,7 +494,7 @@ static void MABRegisterActions(void) {
         attempt(8);
     });
     // Undo/Redo: the standard UIResponderStandardEditActions selectors, sent the same way the shake-to-undo gesture (or Cmd+Z) reaches an app's own
-    // NSUndoManager — works whether or not a hardware keyboard is attached, and needs no button to find.
+    // NSUndoManager: works whether or not a hardware keyboard is attached, and needs no button to find.
     static int tokenUndo = NOTIFY_TOKEN_INVALID, tokenRedo = NOTIFY_TOKEN_INVALID;
     snprintf(name, sizeof name, "com.besiktasliseba.appbridge.undo.%08x", hash);
     notify_register_dispatch(name, &tokenUndo, dispatch_get_main_queue(), ^(int t) { @try { [[UIApplication sharedApplication] sendAction:@selector(undo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} });

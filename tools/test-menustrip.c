@@ -1,5 +1,5 @@
 // test-menustrip.c: the numbers of Scroll Menus That Don't Fit (common/MenuStrip.h, plain C), on many strips: a few titles to the most, narrow
-// and wide titles, each Menu Bar Size's gap, rooms from too small to room for all. R1-R11 below; test-menustrip.sh builds it on the tree's
+// and wide titles, each Menu Bar Size's gap, rooms from too small to room for all. R1-R12 below; test-menustrip.sh builds it on the tree's
 // common/MenuStrip.h and on made-to-fail copies of it, and runs it. The real layout with this code: test-barends.sh (S0-S8).
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,6 +47,7 @@ int main(void) {
         check(MSBDStripFitsFrom(&s, last, s.start + s.chev + s.gap) || last == s.n - 1, "R4 the rest fits from the last first", t, last);
         if (last >= 2) check(!MSBDStripFitsFrom(&s, last - 1, s.start + s.chev + s.gap), "R4 the last first is the earliest", t, last);
         int seen[kMSBDStripMax]; memset(seen, 0, sizeof seen);
+        double widest = MSBDStripWidestEnd(&s), furthest = -1e9;
         for (int f = -2; f <= last + 2; f++) {
             MSBDStripOut o = MSBDStripAt(&s, f);
             int want = f < 0 ? 0 : f > last ? last : f;
@@ -79,6 +80,19 @@ int main(void) {
                 // (as many as fit: the next title would not, with the chevron after it)
                 int i = f + o.count;
                 if (o.lastW >= s.w[f + o.count - 1] - 1e-9) check(x + s.w[i] > s.end - s.gap - s.chev + 1e-9 || (i == s.n - 1 && x + s.w[i] > s.end + 1e-9), "R2 a title left out that fits", t, f);
+            }
+            // R12 (1.8.9.5, the owner, 4 Dec: the chevron right after the last title, ours right after it): (a) the shown end is where the page's last
+            //  item ends -- the chevron after the titles, else the last title --, so ours, a title gap after it, leave no empty room before Go; (b) the
+            //  room the page leaves past it is less than the next whole title needs (the one after the page, or on the last page the one before it),
+            //  so no more of the strip could show there; (c) the widest end: never before a page's end, reached by one, inside the room
+            {
+                double se = MSBDStripShownEnd(&s, &o), lastEnd = o.count ? o.x[o.count - 1] + o.lastW : s.start;
+                check(o.next ? (se >= o.nextX + s.chev - 1e-9 && se <= o.nextX + s.chev + 1e-9) : (se >= lastEnd - 1e-9 && se <= lastEnd + 1e-9), "R12 the shown end is the page's last item's end", t, f);
+                check(se <= s.end + 1e-6, "R12 the shown end inside the room", t, f);
+                int nx = o.next ? f + o.count : f > 0 ? f - 1 : -1, whole = o.count > 0 && o.lastW >= s.w[f + o.count - 1] - 1e-9;
+                if (nx >= 0 && whole) check(s.end - se < s.w[nx] + s.gap + 1e-9, "R12 the page leaves room for the next whole title unused", t, f);
+                check(widest >= se - 1e-9, "R12 the widest end before a page's end", t, f);
+                if (se > furthest) furthest = se;
             }
             // R5: a page on: past the titles shown now (to the last first at most), and it shows the first one not shown now unless at the end
             if (f < last) {
@@ -117,6 +131,7 @@ int main(void) {
             }
             check(MSBDStripReveal(&s, f, -1) == -1 && MSBDStripReveal(&s, f, s.n) == -1, "R9 reveal of no title of the strip", t, f);
         }
+        check(widest <= furthest + 1e-9 && widest <= s.end + 1e-6, "R12 the widest end is not a page's end", t, -1);
         // R3: every title shows from one of the firsts
         int all = 1; for (int i = 0; i < s.n; i++) all &= seen[i];
         check(all, "R3 every title reachable", t, -1);
@@ -124,7 +139,7 @@ int main(void) {
     // R11: more titles than a strip holds: no strip
     MSBDStripIn big; memset(&big, 0, sizeof big); big.n = kMSBDStripMax + 1; big.gap = 16; big.chev = 8; big.minShown = 30; big.start = 0; big.end = 2000;
     check(!MSBDStripRoomOK(&big), "R11 more titles than the strip holds: no strip", -1, -1);
-    printf("%s  %d checks on %d strips with room (%d with room for every title, %d to scroll: %d firsts, %d first titles cut short) and %d without (R1-R11)\n",
+    printf("%s  %d checks on %d strips with room (%d with room for every title, %d to scroll: %d firsts, %d first titles cut short) and %d without (R1-R12)\n",
            fails ? "FAIL" : "PASS", checks, strips, allFit, scrolled, firsts, cut, tooSmall);
     return fails ? 1 : 0;
 }

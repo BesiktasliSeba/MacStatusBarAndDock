@@ -3,17 +3,13 @@
 // Pure-C key/drop/unplug rules: common/DesktopVolumes.h (tested by tools/test-desktopvolumes.sh).
 #pragma once
 #include "../common/DesktopVolumes.h"
-#include "../common/DriveIconDraw.h"
+#include "DriveStyle.h"   // (the disk pictures in the chosen Disk Icon Style, 1.8.9.3)
 
 #define MSBD_VOL_EXT_PIECE  "desktopExternalDrives"
 #define MSBD_VOL_IPAD_PIECE "desktopIPadDrive"
 
 static BOOL gDesktopShowIPadDrive = YES;
 static BOOL gDesktopShowExternalDrives = YES;
-static UIImage *gDeskIPadImage = nil;
-static CGFloat gDeskIPadImageSide = 0.0;
-static UIImage *gDeskVolImage = nil;
-static CGFloat gDeskVolImageSide = 0.0;
 static NSMutableDictionary<NSString *, NSDictionary *> *gDeskVolPrevMounts = nil;
 static NSMutableDictionary<NSString *, NSNumber *> *gDeskVolExpectedUnmounts = nil;
 
@@ -45,35 +41,28 @@ __attribute__((noinline)) static BOOL DMDeskVolPrefOn(void) {
     return on;
 }
 
-// Crisp Modern macOS internal silver/aluminium & external amber drive artwork (common/DriveIconDraw.h), cached per icon side.
-__attribute__((noinline)) static void DMDeskIPadDrawDrive(CGContextRef c, CGFloat s) {
-    MSBDDriveIconDrawInternal(c, s);
-}
-
-__attribute__((noinline)) static void DMDeskVolDrawDrive(CGContextRef c, CGFloat s) {
-    MSBDDriveIconDrawExternal(c, s);
-}
-
+// The desktop's disk pictures: the iPad's internal disk, and each connected drive as an external disk or removable media, in the chosen Disk
+// Icon Style (DriveStyle.h; one bounded cache with Finder's).
 __attribute__((noinline)) static UIImage *DMDeskIPadIcon(CGFloat side) {
     if (side < 16.0) side = 64.0;
-    if (gDeskIPadImage && fabs(gDeskIPadImageSide - side) < 0.5) return gDeskIPadImage;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:fmt];
-    gDeskIPadImage = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { DMDeskIPadDrawDrive(ctx.CGContext, side); }];
-    gDeskIPadImageSide = side;
-    return gDeskIPadImage;
+    return DMDrivePicture(MSBD_DRIVE_KIND_INTERNAL, side);
 }
 
-__attribute__((noinline)) static UIImage *DMDeskVolIcon(CGFloat side) {
+__attribute__((noinline)) static UIImage *DMDeskVolIcon(CGFloat side, NSString *mountPoint) {
     if (side < 16.0) side = 64.0;
-    if (gDeskVolImage && fabs(gDeskVolImageSide - side) < 0.5) return gDeskVolImage;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:fmt];
-    gDeskVolImage = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { DMDeskVolDrawDrive(ctx.CGContext, side); }];
-    gDeskVolImageSide = side;
-    return gDeskVolImage;
+    return DMDrivePicture(DMFinderDriveKind(mountPoint), side);
+}
+
+// Settings > Desktop > Disk Icon Style changed (read at each Finder settings post, DMDesktopApplyPref): the pictures of the other style are
+// dropped, and the desktop's disks and every Finder window's sidebar are drawn again at once. Nothing is kept or watched while it stays.
+__attribute__((noinline)) static void DMDriveIconStyleApply(void) {
+    int style = DMDriveIconStyleStored();
+    if (style == gDriveIconStyle) return;
+    gDriveIconStyle = style;
+    DMDrivePicturesForget();
+    DMLog([NSString stringWithFormat:@"[desktop] Disk Icon Style %@", style == MSBD_DRIVE_STYLE_CLASSIC ? @"Classic" : @"Modern"]);
+    if (gDesktop) [gDesktop dm_volumesChanged];
+    for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_drivesChanged];
 }
 
 __attribute__((noinline)) static DMFinderItem *DMDeskIPadMakeItem(void) {

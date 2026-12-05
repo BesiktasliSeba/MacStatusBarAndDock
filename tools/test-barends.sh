@@ -14,6 +14,9 @@
 # 1.8.8.2 (Scroll Menus That Don't Fit): statusbar/MenuStrip.h and common/MenuStrip.h are the real code too, and every bar runs with the switch off
 # and on (test-barends.m S0-S8: where the two ends' rule left the app's menus out, the strip). With BE_SB_X a StatusBar.x without the strip's call
 # (1.8.8.1.1's) fails S0: the app's menus left out with the switch on.
+# 1.8.9.5 (the owner, 4 Dec: Safari on the 11" in landscape, a wide empty gap before our Go): no half-bar cap (C2: the titles use the room up to the
+# right end, no gap inside them wider than a title gap), the Live Activities' pills part of the right end, the strip's chevron right after its last
+# title with ours right after it (S2, S8, S11, S12), the real title sets of Safari, Maps and Settings. Made-to-fail copies put each back.
 cd "$(dirname "$0")" || exit 1
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
@@ -154,8 +157,8 @@ fi
 S=$X0; E=$E0
 fnb() { awk 'index($0, "- (void)dm_layoutLogoBody {") == 1 { f = 1 } f { print } f && /^[}]/ { exit }' "$S"; }
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-check "the titles are laid out after the right end (its icons and ours), before the items' colour; the left half's line as before (D62)" \
-  "fnb | awk '/left = DMLALayoutPills\\(fg, left, timeCentre.y, k\\);/{a=NR} /^    titleMaxRight = MSBDBarTitlesEnd\\(titleMaxRight, dateOff \\? rightLead : rightLeadOther, endsGap\\);/{b=NR} /CGFloat appRight = DMLayoutTitle\\(/{c=NR} /^    DMApplyBarItemColor\\(fg, barColor, YES\\);/{e=NR} END{exit !(a && a < b && b < c && c < e)}' && [ \$(grep -cF 'CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width / 2.0 - 24.0;   // stay in the left half' $S) = 1 ]"
+check "the titles are laid out after the right end (its icons and ours, the Live Activities' pills), before the items' colour; up to the bar's end, no left half (1.8.9.5, D62)" \
+  "fnb | awk '/left = DMLALayoutPills\\(fg, left, timeCentre.y, k\\);/{a=NR} /^        if \\(left < pillsFrom\\) \\{ rightLead = MSBDBarEndWithPills\\(rightLead, left\\); rightLeadOther = MSBDBarEndWithPills\\(rightLeadOther, left\\); \\}$/{p=NR} /^    titleMaxRight = MSBDBarTitlesEnd\\(titleMaxRight, dateOff \\? rightLead : rightLeadOther, endsGap\\);/{b=NR} /CGFloat appRight = DMLayoutTitle\\(/{c=NR} /^    DMApplyBarItemColor\\(fg, barColor, YES\\);/{e=NR} END{exit !(a && a < p && p < b && b < c && c < e)}' && [ \$(grep -cF 'CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width;   // (the bar' $S) = 1 ] && ! grep -qF 'width / 2.0 - 24.0;   // stay in the left half' $S"
 check "the date's turn lays the copy out again once, at once (never from inside that layout), and clears its mark on the way out" \
   "fnb | grep -qxF '        if (!gDMBarDateTurn) {' && fnb | grep -qxF '            @try { [self dm_layoutLogoBody]; } @finally { gDMBarDateTurn = NO; }' && [ \$(grep -c 'gDMBarDateTurn = YES;' $S) = 1 ] && [ \$(grep -c 'dm_layoutLogoBody\\]' $S) = 2 ]"
 check "the copy's date mark: set in one place (the turn), read in one (the clock), only while the time shows" \
@@ -195,14 +198,18 @@ mtf "no gap kept before the right end" ends 's/^    double e = leadNoDate - gap;
 mtf "our icons not counted in the right end" ends '/^    if \(icons < DBL_MAX\) icons -= ours;$/d'
 mtf "iPadOS's other region's items not counted" sbx '/^                if \(x > fg\.bounds\.size\.width \/ 2\.0 && x < regionLead\) regionLead = x;$/d'
 mtf "the date's room without the gap before the time" sbx 's/^            CGFloat dateRoom = tw > 0 && proxyW > 0 \? proxyW \+ kClockGap \* k : 0\.0;$/            CGFloat dateRoom = tw > 0 \&\& proxyW > 0 ? proxyW : 0.0;/'
-mtf "the left half wider (D62 is the owner's)" sbx 's|^    CGFloat titleMaxRight = locked \? 0\.0 : fg\.bounds\.size\.width / 2\.0 - 24\.0;|    CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width / 2.0 + 24.0;|'
+mtf "the half-bar cap back (the titles kept in the left half, D62: 1.8.9.4)" sbx 's|^    CGFloat titleMaxRight = locked \? 0\.0 : fg\.bounds\.size\.width;|    CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width / 2.0 - 24.0;|'
+mtf "the Live Activities' pills not part of the right end (the titles run into them)" sbx '/^        if \(left < pillsFrom\) \{ rightLead = MSBDBarEndWithPills\(rightLead, left\); rightLeadOther = MSBDBarEndWithPills\(rightLeadOther, left\); \}$/d'
+mtf "the pills judged where they would go with the date the other way (it comes and goes)" ends 's/^static inline double MSBDBarEndWithPills\(double lead, double pillsLead\) \{ return pillsLead < lead \? pillsLead : lead; \}$/static inline double MSBDBarEndWithPills(double lead, double pillsLead) { return lead; }/'
 mtf "the date hidden but still taking its room" sbx 's/^    CGFloat dw = dateOff \? 0\.0 : needProxy/    CGFloat dw = 0 ? 0.0 : needProxy/'
 mtf "the AirPods button not placed again in the date's turn layout (F3's button left where the icons were)" sbx 's/^        DMAirPodsLayoutButton\(fg, left, k\);$/        if (!gDMBarDateTurn) DMAirPodsLayoutButton(fg, left, k);/'
 mtf "the AirPods button reaching 12 pt x k before its item (into a title's touch area)" ap 's/MSBDAirPodsButtonSpan\(lead, trail, 4\.0 \* k, left - 2\.0 \* k, /MSBDAirPodsButtonSpan(lead, trail, 12.0 * k, left - 12.0 * k, /'
 # (Scroll Menus That Don't Fit: each of these must be caught by S0-S8 or the two ends' checks)
 mtf "the strip never laid out (the app's menus left out with the switch on)" sbx '/^    DMStripLayout\(fg, rtl, timeFont, timeCentre\.y, k, amBundle, barTV \? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd\);$/d'
 mtf "the strip's room up to the titles' end (no room kept for ours)" sbx 's/^    DMStripLayout\(fg, rtl, timeFont, timeCentre\.y, k, amBundle, barTV \? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd\);$/    DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, amBundle, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight, titleMaxRight, \&leftEnd);/'
-mtf "ours right after the strip's last item (they move as it scrolls)" strip 's/^        CGFloat x = in\.end \+ in\.gap;$/        CGFloat x = end + in.gap;/'
+mtf "ours at the fixed place after the strip's room (1.8.9.4: the empty gap before Go back)" strip 's/^        CGFloat x = shownEnd \+ in\.gap, sx = stableEnd \+ in\.gap;$/        CGFloat x = in.end + in.gap, sx = stableEnd + in.gap;/'
+mtf "the strip's room for touches up to its layout's end (a swipe or a scroll over Go moves the strip)" strip 's/^    return lead >= st->in\.start - 8\.0 \* st->k && lead <= st->shownEnd \+ 8\.0 \* st->k;$/    return lead >= st->in.start - 8.0 * st->k \&\& lead <= st->in.end + 8.0 * st->k;/'
+mtf "the titles' end for the date's turn from the page shown (the date comes and goes as the strip moves)" strip 's/^    if \(leftEnd\) \*leftEnd = stableEnd;(.*)$/    if (leftEnd) *leftEnd = withOurs ? in.end : MAX(shownEnd, stableEnd - (MSBDStripWidestEnd(\&in) - shownEnd));\1/'
 mtf "no chevron after the titles" stripc 's/^    if \(o\.count > 0\) \{ o\.next = first \+ o\.count < s->n; o\.nextX = x; \}$/    if (o.count > 0) { o.next = 0; o.nextX = x; }/'
 mtf "no room kept for the chevron after the titles" stripc 's/^    double limit = s->end - s->gap - s->chev;(.*)$/    double limit = s->end;\1/'
 mtf "another app keeps the strip's place" strip 's/^    if \(bundle\.length && display >= 0 && display <= 1 && !\[gStripBundle\[display\] isEqualToString:bundle\]\) \{ gStripBundle\[display\] = \[bundle copy\]; gStripFirst\[display\] = nil; \}$/    if (bundle.length \&\& display >= 0 \&\& display <= 1 \&\& !gStripBundle[display]) gStripBundle[display] = [bundle copy];/'
@@ -212,10 +219,10 @@ mtf "a mouse wheel's place taken less its translation, as the continuous scroll'
 mtf "a scroll's place from the pan with the pointer over the copy (its first 10 pt left out: a scroll 7 pt past the room moved the strip, 17.5.1; 1.8.8.3)" strip 's/^    if \(pointerIn\) return pointerAt;.*$//'
 mtf "the copy's hover given touches in the room only (a pointer that came on past it never followed: its scroll judged from the pan; review 1.8.8.3)" strip 's/^    if \(g == self\.hover\) return YES;$//'
 mtf "the copy's hover with UIKit's defaults (it may hold back a click's end on a title; review 1.8.8.3)" strip 's/^    hover\.cancelsTouchesInView = NO; hover\.delaysTouchesBegan = NO; hover\.delaysTouchesEnded = NO;.*$//'
-mtf "a scroll begun in the chevrons' touch areas past the strip's room (Go's button)" strip 's/^        if \(lead < st->in\.start \|\| lead > st->in\.end\) return NO;$//'
-mtf "the strip's room not ours (iPadOS's region actions in it)" strip 's/^    return lead >= st->in\.start - 8\.0 \* st->k && lead <= st->in\.end \+ 8\.0 \* st->k;$/    return NO;/'
+mtf "a scroll begun in the chevrons' touch areas past the strip's room (Go's button)" strip 's/^        if \(lead < st->in\.start \|\| lead > st->shownEnd\) return NO;$//'
+mtf "the strip's room not ours (iPadOS's region actions in it)" strip 's/^    return lead >= st->in\.start - 8\.0 \* st->k && lead <= st->shownEnd \+ 8\.0 \* st->k;$/    return NO;/'
 mtf "no room beside ours: still the two ends' rule (ours never join the strip)" strip 's/^        if \(!MSBDStripRoomOK\(&in\)\) \{ MSBD_STRIP_REFUSED\(fg, &in\); DMStripOff\(fg\); return NO; \}   \/\/ \(too little room even for that(.*)$/        MSBD_STRIP_REFUSED(fg, \&in); DMStripOff(fg); return NO;   \/\/ (\1/'
-mtf "ours in the strip, the titles' end from the page shown (the date comes and goes as it moves)" strip 's/^    if \(leftEnd\) \*leftEnd = withOurs \? in\.end : end;(.*)$/    if (leftEnd) *leftEnd = end;\1/'
+mtf "ours in the strip, the titles' end from the page shown (the date comes and goes as it moves)" strip 's/^    if \(leftEnd\) \*leftEnd = stableEnd;(.*)$/    if (leftEnd) *leftEnd = withOurs ? shownEnd : stableEnd;\1/'
 mtf "a page on by one title" stripc 's/^    int f = o\.first \+ \(o\.count > 0 \? o\.count : 1\), last = MSBDStripLastFirst\(s\);$/    int f = o.first + 1, last = MSBDStripLastFirst(s);/'
 # (review: no move under one of our menus open on its screen, F-7 -- each of these is the code before the review's fix, and must be caught by S9)
 mtf "a chevron used with a menu open moves the strip under it" strip 's/^    if \(gOverlay\) \{ DMLog\(@"\[menustrip\] a chevron used while a menu is open: the menu closes, the strip stays"\); DMCloseOverlay\(\); return; \}$//'

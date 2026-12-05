@@ -26,6 +26,7 @@ mut "a jailbreak folder read as iPadOS's" 'if (strstr(path, "/var/jb/") || strst
 mut "no _objc_msgForward rule" 'if (MLStrip((const void *)imp) == MLStrip((const void *)_objc_msgForward)) {' 'if (0) {'
 mut "blocks judged by their trampoline" 'id block = imp_getBlock(imp);' 'id block = nil;'
 mut "no skip words" 'if (MLSelSkipped(sel_getName(sel), w->skip)) continue;' ''
+mut "no only-selector allowlist (false stand-down on unrelated methods)" 'if (!MLSelAllowed(sel_getName(sel), w->only)) continue;' ''
 mut "the main executable not iPadOS's" 'if (isMain) return kMLKindSystem;' ''
 mut "our tag ignored" 'if (MLIsTaggedOurs(s)) continue;' ''
 mut "our folder not ours" 'if (strstr(path, "/MacStatusBarAndDock/")) return kMLKindOurs;' ''

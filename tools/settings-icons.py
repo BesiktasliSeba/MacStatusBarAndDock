@@ -156,6 +156,34 @@ def desktop(px):
     lay = c.layer(); lay.paste(wall.im, (0, 0), mask); c.over(lay)
     return c.out(px)
 
+def lockscreen(px):
+    # the Mac Lock Screen page (1.8.9.5): macOS dusk wallpaper tile with top lock glyph, Lock Screen clock, user avatar and password pill
+    c = Canvas(px)
+    base(c, hexc('#E86C60'), hexc('#402666'))
+    hills = c.layer()
+    ImageDraw.Draw(hills).ellipse(c.box(-8.7, 15.6, 23.8, 38.2), fill=hexc('#FFCCC0', 41))
+    ImageDraw.Draw(hills).ellipse(c.box(4.6, 17.4, 38.3, 39.4), fill=hexc('#472470', 76))
+    c.over(Image.composite(hills, c.layer(), squircle_mask(c.n)))
+    w = hexc('#FFFFFF')
+    lay = c.layer()
+    ImageDraw.Draw(lay).rounded_rectangle(c.box(13.5, 3.2, 15.5, 5.5), radius=c.p(1.0), outline=w, width=max(1, int(round(c.p(0.58)))))
+    c.over(lay)
+    c.rrect(12.9, 4.9, 16.1, 7.2, 0.6, w)                                    # padlock body
+    adv = c.font(7.1, 700).getlength('9:41') / c.k
+    c.text(14.5 - adv / 2, 13.4, '9:41', 7.1, 700, w)                         # clock
+    av = c.layer()
+    ImageDraw.Draw(av).ellipse(c.box(11.4, 15.2, 17.6, 21.4), fill=hexc('#FFFFFF', 66))
+    ImageDraw.Draw(av).ellipse(c.box(13.45, 16.8, 15.55, 18.9), fill=hexc('#FFFFFF', 245))
+    ImageDraw.Draw(av).ellipse(c.box(12.4, 19.2, 16.6, 22.1), fill=hexc('#FFFFFF', 245))
+    av_mask = Image.new('L', (c.n, c.n), 0)
+    ImageDraw.Draw(av_mask).ellipse(c.box(11.4, 15.2, 17.6, 21.4), fill=255)
+    clipped = c.layer(); clipped.paste(av, (0, 0), av_mask); c.over(clipped)
+    ring = c.layer()
+    ImageDraw.Draw(ring).ellipse(c.box(11.4, 15.2, 17.6, 21.4), outline=hexc('#FFFFFF', 148), width=max(1, int(round(c.p(0.32)))))
+    c.over(ring)
+    c.rrect(7.4, 22.7, 21.6, 24.9, 1.1, hexc('#FFFFFF', 220))                 # password pill
+    return c.out(px)
+
 ICONS = {
     'statusbar/macstatusbarprefs/Resources/icon': status_bar,
     'dock/dockmagnificationprefs/Resources/icon': dock,
@@ -163,6 +191,7 @@ ICONS = {
     'ccmodule/SSHResources/SettingsIcon': ssh,   # (the SSH control, 1.7.6: its row in Settings > Control Center on 15-17)
     'statusbar/macstatusbarprefs/Resources/windows': windows,   # the Windows & Multitasking page (its row's icon, from the Status Bar page's bundle)
     'statusbar/macstatusbarprefs/Resources/desktop': desktop,   # the Desktop page (1.7.5; its row's icon, from the same bundle)
+    'statusbar/macstatusbarprefs/Resources/lockscreen': lockscreen,   # the Mac Lock Screen page (1.8.9.5; its row's icon, from the same bundle)
 }
 
 root = sys.argv[1]

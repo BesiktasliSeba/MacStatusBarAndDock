@@ -7,7 +7,7 @@
 #include "../common/SmoothDrag.h"
 #include "../common/MemoryMonitorModel.h"
 #include "../common/CrashExplain.h"
-#include "../common/DriveIconDraw.h"
+#include "DriveStyle.h"   // (the Storage tab's disk: the chosen Disk Icon Style, 1.8.9.3)
 
 static BOOL gAboutStyleClassic = NO;
 static void DMDispSettingsOpenIPad(NSString *display);
@@ -170,12 +170,7 @@ static UIImage *DMAboutClassicEmblem(int major, CGFloat diameter) {
 }
 
 static UIImage *DMAboutClassicDriveIcon(CGFloat size) {
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size) format:fmt];
-    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        MSBDDriveIconDrawInternal(ctx.CGContext, size);
-    }];
+    return DMDrivePictureInStyle(MSBD_DRIVE_KIND_INTERNAL, size, DMDriveIconStyleStored());   // (read as the tab is drawn: the chosen style)
 }
 
 @interface DMAboutClassicButtonFace : UIView

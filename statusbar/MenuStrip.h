@@ -5,8 +5,9 @@
 // When: Settings > Status Bar > Scroll Menus That Don't Fit on (gScrollMenus: on unless switched off), an app in front showing its own menus (Show
 // Apps' Own Menus), and the two ends' rule left one or more of them out (a narrow bar in portrait, a larger Menu Bar Size, many status icons).
 // Then the titles between the app's name and our Go -- File, Edit and the app's own -- are a strip: whole titles from its first one, a chevron at
-// each cut edge, our Go, Window, Display and Audio at a fixed place after it. Anywhere else (room for every title, the switch off, our Finder, the
-// Lock Screen) this does nothing and the bar is exactly as before.
+// each cut edge, the one after them a title gap after the last title shown, our Go, Window, Display and Audio a title gap after that (1.8.9.5;
+// before, ours sat at a fixed place and the room the next whole title could not use stayed empty before Go). Anywhere else (room for every title,
+// the switch off, our Finder, the Lock Screen) this does nothing and the bar is exactly as before.
 // How it moves: a finger swiped sideways on it (fingers only: the pointer's click and drag stays a click), a trackpad's two-finger scroll and a mouse
 // wheel over it, and a click or tap on a chevron (the next or the previous page; an assistive feature uses the chevrons as buttons too, "More
 // Menus" and "Previous Menus"). Never while one of our menus is open on that screen: no title moves under an open menu (F-7, AppMenus.h
@@ -14,7 +15,8 @@
 // strip of each starts is kept per display, for the app in front there, until another app comes to the front, one with a strip or not (back
 // at its start).
 // The bar's region actions (iPadOS's Notification Center and Control Center from the bar) never start in the strip's room: it is ours
-// (StatusBar.x DMPointOverOurControl), as the titles are.
+// (StatusBar.x DMPointOverOurControl), as the titles are. That room ends where its items shown end (shownEnd: ours follow there, with their own
+// buttons; a swipe or a scroll over Go never moves the strip).
 #include "../common/MenuStrip.h"
 
 #ifndef MSBD_STRIP_REFUSED
@@ -31,6 +33,8 @@ static NSString *gStripBundle[2], *gStripFirst[2];
     int first, count, display;
     BOOL rtl, ours;   // (ours: our Go, Window, Display and Audio are titles of the strip too -- no room beside it for them)
     CGFloat k;
+    CGFloat shownEnd;   // (where its room ends now: its items shown, ours after them; with ours in it, its whole room, in.end)
+    CGFloat stableEnd;  // (the titles' end the date goes by: ours after the page that reaches furthest; with ours in it, in.end)
 }
 @property (nonatomic, copy) NSArray<NSString *> *names;
 @property (nonatomic, copy) NSString *bundle;
@@ -104,7 +108,7 @@ __attribute__((noinline)) static BOOL DMStripInRoom(UIView *fg, CGPoint p) {
     DMStripState *st = objc_getAssociatedObject(fg, kStripStateKey);
     if (!st || p.y < 0.0 || p.y > fg.bounds.size.height || fg.bounds.size.width < 300.0 || [objc_getAssociatedObject(fg, kBarLookLockedKey) boolValue]) return NO;
     CGFloat lead = st->rtl ? fg.bounds.size.width - p.x : p.x;
-    return lead >= st->in.start - 8.0 * st->k && lead <= st->in.end + 8.0 * st->k;
+    return lead >= st->in.start - 8.0 * st->k && lead <= st->shownEnd + 8.0 * st->k;
 }
 
 // Our titles after the app's, as the bar lays them (the same rules as the room kept for them, AppMenus.h's reserve in -dm_layoutLogoBody): Go
@@ -127,7 +131,8 @@ static void DMStripAttach(UIView *fg);
 // starts, titleMaxRight less it; titleMaxRight: the titles' end). amShown, the app's own titles shown, in their slots' order, is made again here.
 // No room for a strip beside ours (a narrow bar at a larger size, a long app name with the traffic lights, many of ours, many icons): ours join it,
 // every title after the app's name scrolls, nothing is left out. Not even room for that: the two ends' rule as it is.
-// YES: the strip is in use, and leftEnd is the titles' new end (our last title's, or the strip's). NO: nothing changed (the chevrons hidden, if any).
+// YES: the strip is in use, and leftEnd is the titles' end for the date's turn (the same from every page: ours after the page that reaches
+// furthest, or with ours in it the strip's whole room). NO: nothing changed (the chevrons hidden, if any).
 __attribute__((noinline)) static BOOL DMStripLayout(UIView *fg, BOOL rtl, UIFont *timeFont, CGFloat centreY, CGFloat k, NSString *bundle, int display,
                                                     NSArray<NSString *> *amWant, NSMutableArray<NSString *> *amShown, CGFloat appRight,
                                                     CGFloat stripEnd, CGFloat titleMaxRight, CGFloat *leftEnd) {
@@ -187,47 +192,54 @@ __attribute__((noinline)) static BOOL DMStripLayout(UIView *fg, BOOL rtl, UIFont
     }
     DMStripChevron(fg, rtl, YES, o.prev, o.prevX, centreY, k, timeFont);
     DMStripChevron(fg, rtl, NO, o.next, o.nextX, centreY, k, timeFont);
-    CGFloat end = o.next ? o.nextX + in.chev : (o.count ? o.x[o.count - 1] + o.lastW : in.start);
+    CGFloat shownEnd = MSBDStripShownEnd(&in, &o), stableEnd = withOurs ? in.end : MSBDStripWidestEnd(&in);
     if (!withOurs) {
-        // ours after the strip, where the room kept for them starts: the same place whichever titles the strip shows (each as the two ends' rule
-        // laid it out: shown, or not wanted)
+        // ours a title gap after the strip's last item (the chevron after the titles, or the last title), each a title gap after the one before:
+        // no empty room before Go (1.8.9.5; each as the two ends' rule laid it out: shown, or not wanted). They move with the page shown; the date
+        // goes by the page that reaches furthest (stableEnd), so it stays as it is while the strip moves.
         const void *ours[4][3] = { { kGoLabelKey, kGoButtonKey, kGoPillKey }, { kWinLabelKey, kWinButtonKey, kWinPillKey },
                                    { kDispLabelKey, kDispButtonKey, kDispPillKey }, { kAudioLabelKey, kAudioButtonKey, kAudioPillKey } };
-        CGFloat x = in.end + in.gap;
+        CGFloat x = shownEnd + in.gap, sx = stableEnd + in.gap;
         for (int i = 0; i < 4; i++) {
             UILabel *l = objc_getAssociatedObject(fg, ours[i][0]);
             if (!l || l.hidden || !l.text.length) continue;
             CGFloat r = DMLayoutTitle(fg, rtl, ours[i][0], ours[i][1], ours[i][2], l.text, UIFontWeightRegular, timeFont, centreY, x, titleMaxRight, ^(UIButton *b) {});
-            if (r > 0) { end = r; x = r + in.gap; }
+            if (r > 0) { stableEnd = sx + (r - x); sx = stableEnd + in.gap; x = r + in.gap; }
         }
     }
     DMStripState *was = objc_getAssociatedObject(fg, kStripStateKey), *st = [DMStripState new];
     st->in = in; st->first = o.first; st->count = o.count; st->display = display; st->rtl = rtl; st->k = k; st->ours = withOurs;
+    st->shownEnd = withOurs ? in.end : shownEnd; st->stableEnd = stableEnd;
     st.names = names; st.bundle = bundle;
     if ((!was || was->first != st->first || was->count != st->count || ![was.names isEqualToArray:names]) && DMTestFlag("/tmp/macstatusbar-debug"))
         DMLog([NSString stringWithFormat:@"[menustrip] %p: %@ shows %@ of %@ (room %.1f..%.1f, chevrons %d %d)", fg, bundle,
                [[names subarrayWithRange:NSMakeRange(o.first, o.count)] componentsJoinedByString:@" "], [names componentsJoinedByString:@" "], in.start, in.end, o.prev, o.next]);
     objc_setAssociatedObject(fg, kStripStateKey, st, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMStripAttach(fg);
-    if (leftEnd) *leftEnd = withOurs ? in.end : end;   // (ours in the strip: its whole room, the same from every page, so the date does not come and go as it moves)
+    if (leftEnd) *leftEnd = stableEnd;   // (the same from every page, so the date does not come and go as it moves: ours in the strip, its whole room)
     return YES;
 }
 
-// The strip's titles' labels (ours and the app's own slots), for the slide.
-static NSArray<UILabel *> *DMStripLabels(UIView *fg) {
-    NSMutableArray *a = [NSMutableArray array];
+// What moves with the strip, shown now: its titles' labels (ours and the app's own slots) by their text, and the chevrons' pictures (the one
+// after the titles moves with the page, ours after it: 1.8.9.5), for the slide.
+static NSDictionary<NSString *, UIView *> *DMStripMovers(UIView *fg) {
+    NSMutableDictionary<NSString *, UIView *> *m = [NSMutableDictionary dictionary];
     const void *keys[] = { kEditLabelKey, kGoLabelKey, kWinLabelKey, kDispLabelKey, kAudioLabelKey };
-    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) { UILabel *l = objc_getAssociatedObject(fg, keys[i]); if (l) [a addObject:l]; }
-    for (unsigned i = 0; i < kMSBDAppMenuSlots; i++) { UILabel *l = objc_getAssociatedObject(fg, &gAMLabelKeys[i]); if (l) [a addObject:l]; }
-    return a;
+    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) { UILabel *l = objc_getAssociatedObject(fg, keys[i]); if (l && !l.hidden && l.text.length) m[l.text] = l; }
+    for (unsigned i = 0; i < kMSBDAppMenuSlots; i++) { UILabel *l = objc_getAssociatedObject(fg, &gAMLabelKeys[i]); if (l && !l.hidden && l.text.length) m[l.text] = l; }
+    UIView *pi = objc_getAssociatedObject(fg, kStripPrevIconKey), *ni = objc_getAssociatedObject(fg, kStripNextIconKey);
+    if (pi && !pi.hidden) m[@"<chevron before>"] = pi;
+    if (ni && !ni.hidden) m[@"<chevron after>"] = ni;
+    return m;
 }
-// After a move: a title that stays slides from where it was (inside the strip's room both times, so over nothing else); one that comes in fades
-// in once the slide is over (so nothing slides over it); one that goes is gone at once. Reduce Motion: no slide, the titles fade in.
+// After a move: an item that stays slides from where it was (ours and the chevron after the titles together, a title gap apart all the way); one
+// that comes in fades in once the slide is over (so nothing slides over it); one that goes is gone at once. Reduce Motion: no slide, they fade in.
 static void DMStripSlide(UIView *fg, NSDictionary<NSString *, NSValue *> *was) {
     BOOL still = MSBReduceMotion();
-    for (UILabel *l in DMStripLabels(fg)) {
-        if (l.hidden || !l.text.length) continue;
-        NSValue *old = was[l.text];
+    NSDictionary<NSString *, UIView *> *now = DMStripMovers(fg);
+    for (NSString *key in now) {
+        UIView *l = now[key];
+        NSValue *old = was[key];
         if (old && !still) {
             CGFloat dx = CGRectGetMidX(old.CGRectValue) - CGRectGetMidX(l.frame);
             if (fabs(dx) < 0.5) continue;
@@ -256,7 +268,8 @@ __attribute__((noinline)) static void DMStripGo(UIView *fg, int f, NSString *why
     gStripBundle[d] = [st.bundle copy];
     gStripFirst[d] = f > 0 ? st.names[f] : nil;
     NSMutableDictionary<NSString *, NSValue *> *was = [NSMutableDictionary dictionary];
-    for (UILabel *l in DMStripLabels(fg)) if (!l.hidden && l.text.length) was[l.text] = [NSValue valueWithCGRect:l.frame];
+    NSDictionary<NSString *, UIView *> *movers = DMStripMovers(fg);
+    for (NSString *key in movers) was[key] = [NSValue valueWithCGRect:movers[key].frame];
     [fg setNeedsLayout];
     [fg layoutIfNeeded];
     DMStripSlide(fg, was);
@@ -324,7 +337,7 @@ __attribute__((noinline)) static BOOL DMStripCanBegin(UIView *fg, CGPoint p, CGP
     if (!finger) {   // (a scroll: the strip's room itself, not the chevrons' touch areas past its ends, where Go's button begins, 1.8.8.2)
         DMStripState *st = objc_getAssociatedObject(fg, kStripStateKey);
         CGFloat lead = st->rtl ? fg.bounds.size.width - p.x : p.x;
-        if (lead < st->in.start || lead > st->in.end) return NO;
+        if (lead < st->in.start || lead > st->shownEnd) return NO;
     }
     UIScreen *ms = [UIScreen mainScreen];
     if (gOverlay && (fg.window.screen ?: ms) == (gOverlay.window.screen ?: ms)) return NO;

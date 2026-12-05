@@ -102,13 +102,18 @@ int main(void) { @autoreleasepool {
         CHECK(MLPartWanted(&on, kMLPartCards) && MLPartWanted(&on, kMLPartUser), "iPadOS %d: cards and the user block on by default", os);
         CHECK(MLPartWanted(&on, kMLPartPair), "iPadOS %d: Wi-Fi and Battery wanted by its switch alone (what is drawn decides at run time, 12.1)", os);
     }
-    // 1.8.9.2 hold (29 Nov 22:30): Group Notifications by App ships in 1.8.9.3: a stored YES (an earlier build's) reads as off on every iPadOS, so
-    // the part is never wanted (no grouping hook, no cell hidden, no strip)
+    // 1.8.9.5 (as 1.8.9.2): Group Notifications by App stays switched off: off by default, and a stored YES (an
+    // earlier build's or a test build's) reads as off on every iPadOS with the master on or off, so the part is never wanted (no grouping hook,
+    // no cell hidden, no strip, no secondary-click watch)
     for (int os = 15; os <= 18; os++) {
+        MLSettings defOn = MLSettingsFrom(@{ @"enabled": @YES }, os);
+        CHECK(!defOn.groupNotifications && !MLPartWanted(&defOn, kMLPartGroupNotifs), "iPadOS %d: groupNotifications defaults OFF even when master is ON", os);
         MLSettings g = MLSettingsFrom(@{ @"enabled": @YES, @"groupNotifications": @YES }, os);
-        CHECK(MLS_GROUP_NOTIFS_SHIPPED || (!g.groupNotifications && !MLPartWanted(&g, kMLPartGroupNotifs)), "iPadOS %d: held grouping: groupNotifications YES stored -> off, part not wanted", os);
+        CHECK(!g.groupNotifications && !MLPartWanted(&g, kMLPartGroupNotifs), "iPadOS %d: held grouping: groupNotifications YES stored, master ON -> off, part not wanted", os);
+        MLSettings gOff = MLSettingsFrom(@{ @"enabled": @NO, @"groupNotifications": @YES }, os);
+        CHECK(!gOff.groupNotifications && !MLPartWanted(&gOff, kMLPartGroupNotifs), "iPadOS %d: held grouping: groupNotifications YES stored, master OFF -> off, part not wanted", os);
     }
-    CHECK(MLS_GROUP_NOTIFS_SHIPPED == 0, "1.8.9.2: grouping held (MLS_GROUP_NOTIFS_SHIPPED 0)");
+    CHECK(MLS_GROUP_NOTIFS_SHIPPED == 0, "1.8.9.5: grouping held (MLS_GROUP_NOTIFS_SHIPPED 0)");
     // ---- 29 Nov 22:20: the name over "Swipe up to open" (15.6.1 Face ID, measured 30 Nov on an 11-inch iPad, 1194 x 834 landscape) ----
     {
         CGRect parked = CGRectMake(528.5, 802.5, 137, 20.5);          // the teachable label: parked, model alpha 0

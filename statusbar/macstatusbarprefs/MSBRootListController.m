@@ -37,6 +37,7 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 #import "../../common/DisplayRowStore.h"   // (Settings > Desktop > Displays, 1.8.7: the displays SpringBoard remembers, their rows and the one writer of a display's change)
 #import "../../common/CCLayout.h"   // (Control Center Size, 1.8.0: the slider's value never set -- ours 1, BigSurCenter's 0.82 -- as SpringBoard reads it)
 #import "../../common/LockFirstPageRule.h"   // (Fix View to First Page and the desktop View menu's Settings sync, 1.8.9.4)
+#include "../../common/ShowResizeHandlesRule.h"   // (Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, 1.8.9.5)
 @interface PSListController (MSBURL)
 - (void)handleURL:(NSDictionary *)url withCompletion:(id)completion;   // (Settings' link to a place on a page: -handleURL:withCompletion: below)
 @end
@@ -552,6 +553,7 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs);   // (1.8.6: the 
 - (BOOL)msb_windowsPage;
 - (BOOL)msb_desktopPage;
 - (BOOL)msb_liveActivitiesPage;
+- (BOOL)msb_resizeHandlesPage;
 - (BOOL)msb_rootPage;
 - (void)msb_prewarmMaybeChanged;
 - (void)msb_tailspinMaybeChanged;
@@ -573,7 +575,12 @@ static BOOL MSBOptimizePerformanceRowListed(void) {
 	BOOL (*listed)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDOptimizePerformanceRowListed");
 	return listed && listed();
 }
+static BOOL MSBLockScreenRowListed(void) {
+	BOOL (*listed)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDLockScreenRowListed");
+	return listed && listed();
+}
 static UIImage *MSBDesktopIcon(void) { return [UIImage imageNamed:@"desktop" inBundle:[NSBundle bundleForClass:[MSBRootListController class]] compatibleWithTraitCollection:nil]; }
+static UIImage *MSBLockScreenIcon(void) { return [UIImage imageNamed:@"lockscreen" inBundle:[NSBundle bundleForClass:[MSBRootListController class]] compatibleWithTraitCollection:nil]; }
 // Finder as stored (finderEnabled, on unless set): the desktop is Finder's, so its page notes when Finder is off.
 static BOOL MSBFinderStored(void) { return MSBDFinderStored(); }   // (as SpringBoard reads it: common/OwnPageState.h, the Dock page's and the search's too)
 
@@ -593,6 +600,7 @@ static BOOL MSBFinderStored(void) { return MSBDFinderStored(); }   // (as Spring
 - (BOOL)msb_windowsPage { return NO; }
 - (BOOL)msb_desktopPage { return NO; }
 - (BOOL)msb_liveActivitiesPage { return NO; }
+- (BOOL)msb_resizeHandlesPage { return NO; }
 - (BOOL)msb_rootPage { return ![self msb_windowsPage] && ![self msb_desktopPage] && ![self msb_liveActivitiesPage]; }   // (the Status Bar page itself)
 
 MSBD_LINE_SWITCH_METHODS
@@ -940,6 +948,17 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				else { [all addObject:[PSSpecifier groupSpecifierWithID:@"DESKTOP_LINK_GROUP"]]; [all addObject:link]; }
 				_specifiers = all;
 			}
+			if (!MSBLockScreenRowListed()) {
+				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"LOCK_LINK_GROUP"];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Lock Screen" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBMacLockScreenController") cell:PSLinkCell edit:Nil];
+				link.identifier = @"MAC_LOCK_SCREEN";
+				UIImage *icon = MSBLockScreenIcon();
+				if (icon) [link setProperty:icon forKey:@"iconImage"];
+				NSMutableArray *all = [_specifiers mutableCopy];
+				[all addObject:g];
+				[all addObject:link];
+				_specifiers = all;
+			}
 			if (!MSBOptimizePerformanceRowListed()) {
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"OPTPERF_LINK_GROUP"];
 				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Optimize Performance" target:self set:NULL get:NULL detail:[MSBOptimizePerformanceController class] cell:PSLinkCell edit:Nil];
@@ -1124,6 +1143,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				// (the window handles, Window Size and Double-Tap a Title Bar to are Stage Manager's own windows' too: their style and tint, the size new
 				//  windows open at and what a double tap on a title bar does stay -- the last was left out until 1.8.3.1, GitHub #11)
 				BOOL itsToo = MSBDStageManagerKeepsRow(MSBDRowRuleKey([sp propertyForKey:@"key"], sp.identifier));   // (common/OwnPageRows.h; App Window Sizes with Window Size)
+				if ([sp.identifier isEqualToString:kMSBDResizeHandlesPageRowID]) itsToo = YES;   // (Resize Handles sub-page link: kept with Stage Manager too)
 				if (!hiding || itsToo || (sp.cellType == PSGroupCell && [sp.identifier isEqualToString:kMSBDWindowsGroupID])) [kept addObject:sp];
 				// (Stage Manager off -- the user said Not Now, declined Apple's introduction, or switched it off: nothing is written for them; this button is
 				//  their yes, and SpringBoard turns it on -- 1.5.1, consent)
@@ -1177,6 +1197,19 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				if (![sp.identifier isEqualToString:kMSBDStripSwipeRowID] && ![[sp propertyForKey:@"key"] isEqual:kMSBDResizeHandlesKey]) [kept addObject:sp];
 			_specifiers = kept;
 			break;
+		}
+		// Resize Handles sub-page (1.8.9.5, ResizeHandles.plist): Handle Style (Mac / Stage Manager) only with Stage Manager as the engine; no working
+		// engine leaves the handle rows out, matching OwnPageRows.h MSBDOwnRowHidden.
+		if ([self msb_resizeHandlesPage]) {
+			NSString *engine = MSBEngineShownWithoutRow();
+			BOOL works = ![engine isEqualToString:@"none"] && MSBEngineState(engine) == 2;
+			if (!works) {
+				_specifiers = [NSMutableArray array];
+			} else if (![engine isEqualToString:@"stagemanager"]) {
+				NSMutableArray *kept = [NSMutableArray array];
+				for (PSSpecifier *sp in _specifiers) if (![[sp propertyForKey:@"key"] isEqual:kMSBDResizeHandlesKey]) [kept addObject:sp];
+				_specifiers = kept;
+			}
 		}
 		// Recent Windows Strip (1.8.8.2 F29): Aerial's, Zetsu's and MilkyWay4's windows, on the iPadOS where it runs (common/RecentStripRule.h
 		// MSBDRecentStripOS, the rule of common/OwnPageRows.h too); never with Stage Manager as the engine (its strip: Recent Apps with Left-Edge Swipe)
@@ -1234,10 +1267,6 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		NSString *muteBy = MSBDOtherTweakDoing(kMSBDDupMuteIcon, NO);
 		if (muteBy) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"AUDIO_GROUP"])
 			[spec setProperty:[NSString stringWithFormat:@"%@ is showing the mute icon.", muteBy] forKey:@"footerText"];
-		// Lynx hiding the Lock Screen status bar: ours steps aside (LockStatusBar.x), so the group says who does it.
-		NSString *lockBy = MSBDOtherTweakDoing(kMSBDDupLockStatusBar, NO);
-		if (lockBy) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"LOCK_GROUP"])
-			[spec setProperty:[NSString stringWithFormat:@"%@ is hiding the Lock Screen status bar. %@", lockBy, [spec propertyForKey:@"footerText"] ?: @""] forKey:@"footerText"];
 		if (MSBStockBarStored()) {   // stock status bar: what only our status bar and windows use is hidden
 			NSMutableArray *kept = [NSMutableArray array];
 			BOOL hiding = NO;
@@ -1256,6 +1285,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		}
 		_specifiers = [self msbd_hideRowsWhenLineOff:_specifiers offFooter:@"Everything except the Dock is off. Turn it on to change its settings. Takes effect after a respring."];
 		if ([self msb_windowsPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
+		if ([self msb_resizeHandlesPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_windowsPage]) _specifiers = MSBComposeGroupFooters(_specifiers);   // (1.8.6: the grouped rows' footers, from the rows shown)
 		if ([self msb_desktopPage]) _specifiers = [self msb_desktopPageNotes:_specifiers];
 		// The Activities page's Timers row only where SpringBoard runs the timers source, its Apps row (and the group's footer about apps) only where
@@ -1459,9 +1489,11 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 		BOOL icons = [spec.identifier isEqualToString:@"DESKTOP_ICONS"];
 		if (!icons && ![spec.identifier isEqualToString:@"DESKTOP_HIDE_NAMES"] && ![spec.identifier isEqualToString:@"DESKTOP_ICON_SIZE"]
 		    && ![spec.identifier isEqualToString:@"DESKTOP_APP_CORNER"] && ![spec.identifier isEqualToString:@"DESKTOP_STICKY_NOTES"]
-		    && ![spec.identifier isEqualToString:@"DESKTOP_SHOW_IPAD_DRIVE"] && ![spec.identifier isEqualToString:@"DESKTOP_SHOW_EXTERNAL_DRIVES"]) continue;   // (Show Sticky Notes & volume switches: live on the desktop)
+		    && ![spec.identifier isEqualToString:@"DESKTOP_SHOW_IPAD_DRIVE"] && ![spec.identifier isEqualToString:@"DESKTOP_SHOW_EXTERNAL_DRIVES"]
+		    && ![spec.identifier isEqualToString:@"DESKTOP_DRIVE_ICON_STYLE"]) continue;   // (Show Sticky Notes, the volume switches and Disk Icon Style: live on the desktop)
 		if (icons && ![self msb_desktopPage]) continue;
-		[spec setProperty:@(icons ? finder : on) forKey:@"enabled"];
+		BOOL style = [spec.identifier isEqualToString:@"DESKTOP_DRIVE_ICON_STYLE"];   // (also Finder's sidebar: on with Finder, desktop icons or not)
+		[spec setProperty:@(icons || style ? finder : on) forKey:@"enabled"];
 		if (reload) [self reloadSpecifier:spec animated:YES];
 	}
 	[self msb_setCornerMatchRow:MSBDesktopCornerStored() != nil reload:reload];
@@ -1514,6 +1546,10 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 	if ([[specifier propertyForKey:@"key"] isEqual:@kMSBDCCStyleKey]) return @(MSBDCCStyleValue(MSBCCStyleShown()));   // (never set: the rule's default, CCStyle.h)
 	if ([[specifier propertyForKey:@"key"] isEqual:@kMSBDBannerStyleKey]) return @(MSBDBannerStyleValue(MSBBannerStyleShown()));   // (never set: the rule's default, BannerStyle.h)
 	if ([[specifier propertyForKey:@"key"] isEqual:@kMSBDWindowSizeKey]) return @(MSBDWindowSizeName(MSBWindowSizeStored(NULL)));   // (never set, or anything but small / large: Default)
+	if ([[specifier propertyForKey:@"key"] isEqual:kMSBDShowResizeHandlesKey]) {
+		id raw = [super readPreferenceValue:specifier];
+		return @(MSBDShowHandlesModeText(MSBDShowHandlesModeFromText([raw isKindOfClass:[NSString class]] ? [(NSString *)raw UTF8String] : NULL)));
+	}
 	if ([[specifier propertyForKey:@"key"] isEqual:kMSBDCCScaleKey]) return @(MSBCCSizeShown());   // (never set: the chosen Control Center's own size, as SpringBoard reads it)
 	id value = [super readPreferenceValue:specifier];
 	if (![[specifier propertyForKey:@"key"] isEqual:@"windowEngine"]) return value;
@@ -1580,6 +1616,15 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 		CFPreferencesSetValue(CFSTR(kMSBDWindowSizeKey), NULL, kMSBBarDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 		CFPreferencesSynchronize(kMSBBarDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 		notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
+		return;
+	}
+	if ([[specifier propertyForKey:@"key"] isEqual:kMSBDShowResizeHandlesKey]) {   // (1.8.9.5: Always / Front Window Only / Never on ResizeHandles.plist)
+		MSBDShowHandlesMode next = MSBDShowHandlesModeFromText([value isKindOfClass:[NSString class]] ? [(NSString *)value UTF8String] : NULL);
+		MSBDShowHandlesMode prev = MSBDShowHandlesModeFromText([[self readPreferenceValue:specifier] UTF8String]);
+		if (next == prev) return;
+		MSBDNoteSwitch(@"com.besiktasliseba.macstatusbar", kMSBDShowResizeHandlesKey, @"Show Resize Handles", prev != kMSBDShowHandlesAlways, next != kMSBDShowHandlesAlways);
+		[self msbd_guardNoteMaybeGone];
+		[super setPreferenceValue:@(MSBDShowHandlesModeText(next)) specifier:specifier];
 		return;
 	}
 	if ([[specifier propertyForKey:@"key"] isEqual:@MSBD_DESKTOP_ICON_KEY]) {   // (1.7.5: the slider, while it is dragged -- SpringBoard resizes the icons live)
@@ -2013,4 +2058,13 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 @implementation MSBLiveActivitiesListController
 - (NSString *)msb_plistName { return @"LiveActivities"; }
 - (BOOL)msb_liveActivitiesPage { return YES; }
+@end
+
+// ---- The Resize Handles page (1.8.9.5): Settings > Windows & Multitasking > Resize Handles (ResizeHandles.plist) ----
+@interface MSBResizeHandlesListController : MSBRootListController
+@end
+@implementation MSBResizeHandlesListController
+- (NSString *)msb_plistName { return @"ResizeHandles"; }
+- (BOOL)msb_resizeHandlesPage { return YES; }
+- (BOOL)msb_rootPage { return NO; }
 @end

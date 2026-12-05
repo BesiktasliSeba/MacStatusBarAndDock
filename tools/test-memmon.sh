@@ -59,6 +59,19 @@ if [ -f ../statusbar/MemoryMenu.h ]; then
         "grep -q 'BOOL wasQuitting = \[gAppsEndedByQuit containsObject:b\];' ../statusbar/StatusBar.x"
 fi
 
+# 1.8.9.5: the Top Memory Apps row's Quit / Relaunch buttons take touches: Preferences' refresh leaves a PSStaticTextCell row with
+# userInteractionEnabled NO (measured on 18.5), so MSBMemoryAppRowCell turns it back on right after [super refreshCellContentsWithSpecifier:].
+rowcell_ok() { perl -0777 -ne 'exit(/\@implementation MSBMemoryAppRowCell\b.*?-\s*\(void\)refreshCellContentsWithSpecifier:\(PSSpecifier \*\)specifier \{\s*\[super refreshCellContentsWithSpecifier:specifier\];\s*self\.userInteractionEnabled = YES;/s ? 0 : 1)' "$1"; }
+RC=../statusbar/macstatusbarprefs/MSBOptimizePerformanceController.m
+if rowcell_ok "$RC"; then echo "PASS  3 Dec: app rows take touches again (userInteractionEnabled YES right after super's refresh)"; else echo "FAIL  3 Dec: app rows take touches again (userInteractionEnabled YES right after super's refresh)"; rc=1; fi
+perl -0777 -pe 's/(\@implementation MSBMemoryAppRowCell\b.*?\[super refreshCellContentsWithSpecifier:specifier\];\s*)self\.userInteractionEnabled = YES;/$1/s' "$RC" > "$W/rowcell-gone.m"
+perl -0777 -pe 's/(\@implementation MSBMemoryAppRowCell\b.*?)(\[super refreshCellContentsWithSpecifier:specifier\];)(\s*)self\.userInteractionEnabled = YES;/$1self.userInteractionEnabled = YES; $2$3/s' "$RC" > "$W/rowcell-before.m"
+for m in gone before; do
+    if cmp -s "$RC" "$W/rowcell-$m.m"; then echo "FAIL  made-to-fail copy ($m) did not change the file"; rc=1
+    elif rowcell_ok "$W/rowcell-$m.m"; then echo "FAIL  not caught: app row interaction $m"; rc=1
+    else echo "PASS  caught: app row interaction $m (the buttons would get no touch)"; fi
+done
+
 echo "-- 4. Made-to-fail mutation copies (each must fail)"
 mtf() { # $1 label, $2 target (m|g|l), $3 perl expr
     local d="$W/m$((++k))" M=$M0 G=$G0 L=$L0

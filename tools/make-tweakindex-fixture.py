@@ -128,3 +128,8 @@ raw(os.path.join(PB, 'MacStatusBarPrefs.bundle', 'windows@2x.png'), PNG)
 w(os.path.join(PB, 'MacStatusBarPrefs.bundle', 'Desktop.plist'), {'title': 'Desktop', 'items': [group(None), sw('Show Desktop Icons', 'desktopIcons'), group('Icon Size'),
   {'cell': 'PSSliderCell', 'id': 'DESKTOP_ICON_SIZE', 'key': 'desktopIconSize', 'min': 40, 'max': 96, 'defaults': 'com.besiktasliseba.macstatusbar'}]})
 raw(os.path.join(PB, 'MacStatusBarPrefs.bundle', 'desktop@2x.png'), PNG)
+# ... and its fourth (1.8.9.5: Lock Screen, MacLockScreen.plist, its own icon)
+w(os.path.join(PB, 'MacStatusBarPrefs.bundle', 'MacLockScreen.plist'), {'title': 'Lock Screen', 'items': [
+  group('Notifications'), sw('Mac-Style Cards', 'cards', id='MLS_CARDS'),
+  group('Options'), sw('Hide Status Bar on Lock Screen', 'hideStatusBar', id='HIDE_LOCK_STATUS_BAR')]})
+raw(os.path.join(PB, 'MacStatusBarPrefs.bundle', 'lockscreen@2x.png'), PNG)

@@ -45,6 +45,7 @@ static inline void DMCrashNoteUserQuit(NSString *bundleID, int pid) { if (gMemCr
 static void DMOpenStatusBarSettings(uint32_t target);   // defined in StatusBar.x
 static void DMMemMonScheduleFollow(void);
 static void DMMemMonTriggerSample(BOOL writeSnapshot);
+static void DMMemRelaunchBegin(NSString *bid, int pid);   // (Relaunch: a whole quit, then an open -- below, with DMMemMonNoteAppExit)
 static void DMOpenMemMenu(UIButton *btn);
 
 static BOOL DMMemMonSkipped(void) { return DMCtorSkip("memoryMenu"); }
@@ -294,17 +295,7 @@ static void DMMemMonEvaluateAlertsOnMain(MSBDMemDetailed det, NSArray<MSBDMemApp
 - (void)dm_relaunch {
     NSString *bid = _bundleID; int pid = _rootPid;
     DMCloseOverlay();
-    if (!bid.length) return;
-    if (!gMemPendingRelaunch) gMemPendingRelaunch = [NSMutableDictionary dictionary];
-    gMemPendingRelaunch[bid] = @(CACurrentMediaTime());
-    DMCrashNoteUserQuit(bid, pid);
-    DMForceQuitBundle(bid);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (gMemPendingRelaunch[bid]) {
-            [gMemPendingRelaunch removeObjectForKey:bid];
-            DMOpenApp(bid);
-        }
-    });
+    DMMemRelaunchBegin(bid, pid);
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
@@ -625,16 +616,7 @@ static void DMMemMonHandleActionFile(void) {
         DMForceQuitBundle(bid);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemMonTriggerSample(YES); });
     } else if ([cmd isEqualToString:@"relaunch"] && bid.length) {
-        if (!gMemPendingRelaunch) gMemPendingRelaunch = [NSMutableDictionary dictionary];
-        gMemPendingRelaunch[bid] = @(CACurrentMediaTime());
-        DMCrashNoteUserQuit(bid, 0);
-        DMForceQuitBundle(bid);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (gMemPendingRelaunch[bid]) {
-                [gMemPendingRelaunch removeObjectForKey:bid];
-                DMOpenApp(bid);
-            }
-        });
+        DMMemRelaunchBegin(bid, 0);
     } else if ([cmd isEqualToString:@"openActivityMonitor"]) {
         DMActivityMonitorOpen();
     } else if ([cmd isEqualToString:@"clearJetsamHistory"]) {
@@ -698,16 +680,72 @@ static void DMMemMonLoadPrefs(void) {
     }
 }
 
+// Relaunch (the Memory menu's row, Optimize Performance's page) is a whole quit, then an open, in that order (QuitPurge.h MSBDRelaunchNextStep):
+// the app is opened again only when its process has ended AND its window engine has no window of it any more. It was opened 0.18 s after the
+// process ended, whatever was left of the quit: the force quit's second switcher removal (0.6 s after the kill) then took the new instance's scene
+// away -- the relaunched app quit again with the other window of its stage (Stage Manager, iPadOS 18.5), and with Aerial 5 SpringBoard aborted
+// when Aerial let go of the new window's scene host (iPadOS 15.6.1). The removal is now the quit instance's own (StatusBar.x
+// DMQuitActsOn; DMOpenApp ends the quit, DMQuitOpenedAgain), and the open waits for the old window: seen gone by the window watcher's
+// tick (DMMemRelaunchTick, nothing to do unless a relaunch waits), not after a time.
+static NSMutableDictionary<NSString *, NSNumber *> *gMemRelaunchWaiting = nil;   // app -> since when its relaunch waits for its old window to go
+static BOOL DMMemEngineWindowLeft(NSString *bid) {   // a window of the app still in its engine's list: closing or not, on any desktop
+    for (UIView *st in DMAerialStagesAll()) if ([DMStageBundle(st) isEqualToString:bid]) return YES;
+    return NO;
+}
+// exitSeen: SpringBoard's exit callback for the app came (the process has ended, whatever its record still says); NO: asked now.
+static void DMMemRelaunchStep(NSString *bid, BOOL exitSeen) {
+    if (!bid.length) return;
+    NSNumber *since = gMemRelaunchWaiting[bid];
+    if (since && CACurrentMediaTime() - since.doubleValue > 10.0) {   // (a window that never went, or a watcher that slept: given up, the app stays quit)
+        [gMemRelaunchWaiting removeObjectForKey:bid];
+        DMLog([NSString stringWithFormat:@"[memory] relaunch of %@: its old window had not gone after 10 s: not opened again", bid]);
+        return;
+    }
+    MSBDRelaunchStep step = MSBDRelaunchNextStep(exitSeen || DMAppPid(bid) == 0, DMMemEngineWindowLeft(bid));
+    if (step == MSBDRelaunchWaitsForExit) {   // (no exit seen and still running -- its quit was refused or put off: nothing is opened over it)
+        [gMemRelaunchWaiting removeObjectForKey:bid];
+        DMLog([NSString stringWithFormat:@"[memory] relaunch of %@: the app has not ended: left as it is", bid]);
+        return;
+    }
+    if (step == MSBDRelaunchWaitsForWindow) {
+        if (!gMemRelaunchWaiting) gMemRelaunchWaiting = [NSMutableDictionary dictionary];
+        if (!since) {
+            gMemRelaunchWaiting[bid] = @(CACurrentMediaTime());
+            DMLog([NSString stringWithFormat:@"[memory] relaunch of %@: its process has ended, its old window is still closing: opened once that has gone", bid]);
+        }
+        return;
+    }
+    [gMemRelaunchWaiting removeObjectForKey:bid];
+    DMLog([NSString stringWithFormat:@"[memory] relaunch of %@: its quit is over (process ended, no window of it left): opened again", bid]);
+    DMOpenApp(bid);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemMonTriggerSample(YES); });
+}
+static void DMMemRelaunchTick(void) {   // (the window watcher's tick, StatusBar.x DMSyncWindowsForLibraryBody)
+    if (!gMemRelaunchWaiting.count) return;
+    for (NSString *b in gMemRelaunchWaiting.allKeys) DMMemRelaunchStep(b, YES);   // (they wait here only after their process ended)
+}
+static void DMMemRelaunchBegin(NSString *bid, int pid) {
+    if (!bid.length) return;
+    if (!gMemPendingRelaunch) gMemPendingRelaunch = [NSMutableDictionary dictionary];
+    gMemPendingRelaunch[bid] = @(CACurrentMediaTime());
+    DMCrashNoteUserQuit(bid, pid);
+    DMForceQuitBundle(bid);
+    // (no exit was seen -- the app was not running, or its quit was refused or put off: the same ordered step decides)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gMemPendingRelaunch[bid]) {
+            [gMemPendingRelaunch removeObjectForKey:bid];
+            DMMemRelaunchStep(bid, NO);
+        }
+    });
+}
+
 // Called from DMSharedAppDidExit in SwitcherExitKind.
 static void DMMemMonNoteAppExit(SBApplication *app, NSString *bid, unsigned domain, unsigned long long code, BOOL wasVoluntaryQuit) {
     if (!bid.length) return;
     // Complete pending Relaunch once the old process has exited cleanly!
     if (gMemPendingRelaunch[bid]) {
         [gMemPendingRelaunch removeObjectForKey:bid];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            DMOpenApp(bid);
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemMonTriggerSample(YES); });
-        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemRelaunchStep(bid, YES); });
         return;
     }
     BOOL wasUserOpened = [gAppsInFrontSinceStart containsObject:bid];

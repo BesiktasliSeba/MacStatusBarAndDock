@@ -792,12 +792,10 @@ __attribute__((noinline)) static void DMWindowPinSyncNative(void) {
             if (pl.hidden) pl.hidden = NO;
             gNativePinnedRotator.userInteractionEnabled = YES;
             gNativePinnedRotator.alpha = gNativeRotator ? gNativeRotator.alpha : 1.0;
-            if (gNativeLayer && gNativeRotator) {
-                gNativePinnedRotator.transform = CGAffineTransformIdentity;
-                gNativePinnedRotator.bounds = gNativeRotator.bounds;
-                gNativePinnedRotator.center = CGPointMake(pl.bounds.size.width / 2.0, pl.bounds.size.height / 2.0);
-                gNativePinnedRotator.transform = gNativeRotator.transform;
-            }
+            // (its container undoes THIS layer's own lie, measured now that it is on screen: on iPadOS 16 it can lie unlike the native layer
+            //  -- made hidden, it kept 768 x 1024 in landscape while the native layer was 1024 x 768 -- and the native layer's turn and size
+            //  copied here drew pinned Finder / Trash windows sideways, GitHub #22. common/NativeTurn.h, NativeWindow.h DMNativeTurnRotator)
+            DMNativeUpdateRotation();
             [pinnedNative sortUsingComparator:^NSComparisonResult(DMNativeWindow *a, DMNativeWindow *b) {
                 int ra = MSBDPinRank(&gWindowPinState, DMPinNativeKey(a).UTF8String);
                 int rb = MSBDPinRank(&gWindowPinState, DMPinNativeKey(b).UTF8String);

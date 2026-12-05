@@ -17,6 +17,10 @@
 // with the switch off (the checks above, the bar as the two ends' rule lays it out) and on (the same checks, and S1-S9 on the strip where that rule
 // left the app's last menus out: every title reachable, whole and inside its room, ours fixed, the chevrons, the moves, none under an open menu,
 // as before where it did not); S10 the same with no window engine, no Display and no Audio (Go then the strip's last title).
+// 1.8.9.5 (the owner, 4 Dec: Safari on the 11" in landscape, its titles stopped at the middle, a wide empty gap before our Go): no half-bar cap, the
+// titles use the room up to the right end (C2: where one is left out, the room left before the right end is less than the next one needs; no gap
+// inside the menus wider than one title gap), the Live Activities' pills part of the right end (a stand-in pill with the most right end), and the
+// strip's chevron right after its last title shown with ours right after it (S2), the strip's room ending there (S8, S11).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -90,7 +94,7 @@ static void DMOpenSpotlight(void) {} static void DMToggleTodayViewFrom(UIButton 
 static void DMOpenSSHMenu(UIButton *b) {} static void DMOpenWiFiMenu(UIButton *b) {} static void DMBattOpenControlCenter(UIButton *b) {}
 static void DMBattInsideBar(UIView *fg) {}
 static void DMBattHoldBar(UIView *fg) {}
-static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k) { return left; }   // (theirs: never before 12 pt past the middle, MSBDLARoom)
+static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k);   // (a stand-in pill, below: never before 12 pt past the middle, MSBDLARoom)
 static CGFloat DMMemMonLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, UIFont *timeFont, CGFloat k) { return left; }   // (1.8.9.2's Memory Monitor
                                                                     //  item, MemoryMenu.h: off by default, where it returns left as it is)
 static BOOL DMSBUseSTUI(void) { return YES; }   // (SystemStatusUI's names: the Mac has none of them, so the stand-ins below are the only ones)
@@ -217,20 +221,42 @@ static BOOL gTFGLayout = NO;
 typedef struct {
     double w; int size; int home;      // the bar's width (pt), Menu Bar Size 0 Default 1 Medium 2 Large, a Home-button iPad (a 20 pt bar at Default)
     int right;                         // the right end: 0 light, 1 heavy, 2 the most iPadOS 15-18 shows at once with ours, 3 the AirPods item first, 4 its glyph alone first (TB_AP_GLYPH)
-    int left;                          // the titles: 0 Home Screen (Finder, Edit, Go, Window), 1 an app with 4 menus, 2 a full-screen app, its 7 menus, Display, Audio
+    int left;                          // the titles: 0 Home Screen (Finder, Edit, Go, Window), 1 an app with 4 menus, 2 a full-screen app, its 7 menus, Display, Audio;
+                                       //  1.8.9.5, the real sets as iPadOS's apps give them (as recorded for 1.8.8), a display connected: 3 Safari (File, View,
+                                       //  History, Bookmarks, Tabs), 4 Maps (File, View, Bookmarks, Actions), 5 Settings (none of its own)
     int rtl, region, startOff;         // right to left; an item in iPadOS's other region in the right half; the copy starting with its date given up
     const char *locale;                // the date's and time's language and region
 } TScene;
 typedef struct { double rightLead, titlesEnd, leftEnd, half, dateW, room, timeLead, timeSlack; int dateShown, titles, oursCut, amShown; char names[400];
                  int stripOurs;                                                                // (Scroll Menus That Don't Fit: ours are titles of the strip)
                  double titleBtnEnd, rightBtnLead; const char *rightBtn;                      // (C9: the titles' touch areas' end, the right end's first touch area and whose)
-                 int apItem, apBtn, apCovers, battBtn, battCovers, apOverBatt; double apA, apB, itemA, itemB; } TResult;   // (C10: the two buttons over their items)
+                 int apItem, apBtn, apCovers, battBtn, battCovers, apOverBatt; double apA, apB, itemA, itemB;   // (C10: the two buttons over their items)
+                 double visEnd, innerMin, innerMax; int inner, leftOut, pill; double need; char nextName[40]; } TResult;   // (C2, 1.8.9.5: the room used, the gaps inside)
 static TScene gS;
 static double gLeftEnd;   // (where the left end stops without titles: the logo, or the traffic lights)
 static UIView *gTrailing, *gContainer, *gTimeLabel, *gRegion;
 static UIView *gAPGlyph, *gAPBatt, *gBattPct, *gBattBody;   // (iPadOS's AirPods item, its glyph and headset battery; the battery item's two views)
 static TBar *gBar;
 static UIView *DMTrailingContainer(UIView *fg) { return gTrailing; }
+// (1.8.9.5: a Live Activity's pill with the most right end, 64 pt x k, placed as LiveActivities.h's DMLALayoutPills places its pills -- left of the
+//  status icons and ours, 10 pt x k before them, only where the room from 12 pt x k past the middle holds it (MSBDLARoom) --; with the left half's
+//  cap gone, the titles end a title gap before it: C1, C9)
+#include "../common/LiveActivities.h"
+@interface TLAPill : UIView
+@end
+@implementation TLAPill
+@end
+static const void *kTLAPillKey = &kTLAPillKey;
+static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k) {
+    UIView *p = objc_getAssociatedObject(fg, kTLAPillKey);
+    if (!p) { p = [TLAPill new]; p.hidden = YES; [fg addSubview:p]; objc_setAssociatedObject(fg, kTLAPillKey, p, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    double w = 64.0 * k, end = left - round(10.0 * k);
+    if (gS.right != 2 || left >= CGFLOAT_MAX || MSBDLARoom(end, fg.bounds.size.width, round(12.0 * k)) < w) { p.hidden = YES; return left; }
+    CGFloat H = MIN(round(18.0 * k), DMBarCopyHeight(fg) - 4.0);
+    p.frame = DMBarRect(fg, DMBarRTL(fg), CGRectMake(end - w, round(midY - H / 2.0), w, H));
+    p.hidden = NO;
+    return end - w;
+}
 #include "buttons.inc"
 
 static UIImage *TArt(NSString *n) { return ((id (*)(id, SEL, id))objc_msgSend)([UIImage class], NSSelectorFromString(@"kitImageNamed:"), [@"Black_" stringByAppendingString:n]); }
@@ -273,8 +299,9 @@ static UIView *TBuild(void) {
     gK = MSBDMenuBarSizeScale(gS.size);
     gBarH = gS.size ? MSBDMenuBarSizeHeight(gS.size, 0) : (gS.home ? 20.0 : 24.0);
     gVPNActive = gS.right == 2; gSSHActive = gS.right == 2; gMuteOn = gS.right == 1 || gS.right == 2; gWiFiMenuOn = gS.right < 3;
-    gDispWanted = gS.left >= 2 && !gTNoExtras; gAudioTabShown = gS.left >= 2 && !gTNoExtras;
-    gAppMenus = gS.left >= 2 ? @[@"File", @"View", @"Insert", @"Format", @"Arrange", @"Bookmarks", @"Help"] : gS.left == 1 ? @[@"File", @"View", @"History", @"Bookmarks"] : @[];
+    gDispWanted = gS.left >= 2 && !gTNoExtras; gAudioTabShown = gS.left == 2 && !gTNoExtras;
+    gAppMenus = gS.left == 2 ? @[@"File", @"View", @"Insert", @"Format", @"Arrange", @"Bookmarks", @"Help"] : gS.left == 1 ? @[@"File", @"View", @"History", @"Bookmarks"]
+              : gS.left == 3 ? @[@"File", @"View", @"History", @"Bookmarks", @"Tabs"] : gS.left == 4 ? @[@"File", @"View", @"Bookmarks", @"Actions"] : @[];
     TSetLocale(gS.locale);
     double inset = gS.home ? 12.0 : 20.0;   // (the bar's own edge room, either end)
     gBar = [[TBar alloc] initWithFrame:CGRectMake(0, 0, gS.w, gBarH)];   // (the status bar; the copy, fg, its foreground view)
@@ -341,13 +368,13 @@ static UIView *TBuild(void) {
     if (DMLogoInkAt100(&ink100)) logoSize = MSBDMenuBarLogoInk(gS.size, barH, timeFont.pointSize) / (ink100.size.height / 100.0);
     UILabel *logo = [UILabel new]; logo.text = [NSString stringWithFormat:@"%C", (unichar)0xF8FF]; logo.font = [UIFont systemFontOfSize:logoSize weight:UIFontWeightSemibold]; [logo sizeToFit];
     CGRect lf = CGRectMake(baseLeft, 0, logo.bounds.size.width, logo.bounds.size.height);
-    BOOL wantLights = gS.left >= 2;
+    BOOL wantLights = gS.left == 2;
     CGRect lightsL = CGRectZero;
     CGFloat titlesStart = CGRectGetMaxX(lf) + kAppGap * k;
     if (wantLights) { lightsL = CGRectMake(CGRectGetMaxX(lf) + (kAppGap - 4.0) * k, 0, 20.0 * k * 3.0, barH); titlesStart = CGRectGetMaxX(lightsL) + (kAppGap - 4.0) * k; }
     gLeftEnd = wantLights ? CGRectGetMaxX(lightsL) - 4.0 * k : CGRectGetMaxX(lf);
     SBApplication *frontApp = nil;
-    if (gS.left) { frontApp = [SBApplication new]; frontApp.bundleIdentifier = gTFrontBundle; frontApp.displayName = gS.left >= 2 ? @"Microsoft PowerPoint" : @"Safari"; }
+    if (gS.left) { frontApp = [SBApplication new]; frontApp.bundleIdentifier = gTFrontBundle; frontApp.displayName = gS.left == 2 ? @"Microsoft PowerPoint" : gS.left == 4 ? @"Maps" : gS.left == 5 ? @"Settings" : @"Safari"; }
     NSString *appName = frontApp ? frontApp.displayName : @"Finder";
     UIScreen *barTV = nil;   // (B69, 1.8.8.2: the bar's TV, none: the iPad's own bar; unused before it)
 #include "region.inc"
@@ -387,14 +414,49 @@ static TResult TMeasure(UIView *fg) {
     }
     snprintf(r.names, sizeof r.names, "%s", [[names componentsJoinedByString:@","] UTF8String]);
     if (r.titles == 0) r.titlesEnd = 0;
+    DMStripState *sw = objc_getAssociatedObject(fg, kStripStateKey);
+    NSMutableArray<UIView *> *items = [NSMutableArray arrayWithArray:shown];
     {   // (the strip's chevrons end the titles too; with ours in the strip, the titles take its whole room, the same from every page)
         UIView *pi = objc_getAssociatedObject(fg, kStripPrevIconKey), *ni = objc_getAssociatedObject(fg, kStripNextIconKey);
-        if (TShown(pi)) r.titlesEnd = MAX(r.titlesEnd, TTrail(fg, pi));
-        if (TShown(ni)) r.titlesEnd = MAX(r.titlesEnd, TTrail(fg, ni));
-        DMStripState *sw = objc_getAssociatedObject(fg, kStripStateKey);
+        if (TShown(pi)) { r.titlesEnd = MAX(r.titlesEnd, TTrail(fg, pi)); [items addObject:pi]; }
+        if (TShown(ni)) { r.titlesEnd = MAX(r.titlesEnd, TTrail(fg, ni)); [items addObject:ni]; }
+        r.visEnd = r.titlesEnd;
         if (sw && sw->ours && r.titles) r.titlesEnd = MAX(r.titlesEnd, sw->in.end);
     }
     r.leftEnd = r.titles ? r.titlesEnd : gLeftEnd;
+    if (sw && !sw->ours && r.titles) r.leftEnd = MAX(r.leftEnd, sw->stableEnd);   // (the date goes by the page that reaches furthest: MenuStrip.h)
+    {   // (C2b: the gaps between the menus' items -- the app's name, the titles, the strip's chevrons -- in leading order)
+        [items sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) { return TLead(fg, a) < TLead(fg, b) ? NSOrderedAscending : NSOrderedDescending; }];
+        r.innerMin = 1e9; r.innerMax = -1e9;
+        for (NSUInteger i = 1; i < items.count; i++) {
+            double g = TLead(fg, items[i]) - TTrail(fg, items[i - 1]);
+            r.innerMin = MIN(r.innerMin, g); r.innerMax = MAX(r.innerMax, g); r.inner++;
+        }
+    }
+    {   // (C2a: something left out -- by the two ends' rule, or past the strip's page -- and the room the next item would need)
+        CGFloat k = gK, gap = 16.0 * k, slack = 0.0, nextW = 0.0;
+        const void *oursK[] = { kGoLabelKey, kWinLabelKey, kDispLabelKey, kAudioLabelKey };
+        BOOL oursW[] = { YES, gTEngine != DMEngineNone, gDispWanted, gAudioTabShown };
+        for (int i = 0; i < 4 && gS.left && !(sw && sw->ours); i++) { UILabel *l = objc_getAssociatedObject(fg, oursK[i]); if (TShown(l)) slack += MAX(0.0, kTitleMinShown - l.bounds.size.width); }
+        if (sw) {
+            MSBDStripOut o = MSBDStripAt(&sw->in, sw->first);
+            int nx = o.next ? sw->first + o.count : sw->first > 0 ? sw->first - 1 : -1;
+            if (nx >= 0) { r.leftOut = 1; nextW = sw->in.w[nx]; snprintf(r.nextName, sizeof r.nextName, "%s", [sw.names[nx] UTF8String]); }
+        } else if (gS.left && r.titles) {
+            UIFont *f = TBarFont(); BOOL fileOut = NO;
+            NSMutableSet *on = [NSMutableSet set]; for (UILabel *l in shown) [on addObject:l.text ?: @""];
+            for (NSString *t in gAppMenus) if (![on containsObject:t]) { r.leftOut = 1; nextW = MAX(nextW, DMAMTitleWidth(t, f)); if ([t isEqualToString:@"File"]) fileOut = YES; snprintf(r.nextName, sizeof r.nextName, "%s", t.UTF8String); }
+            for (int i = 0; i < 4; i++) {
+                if (!oursW[i]) continue;
+                UILabel *l = objc_getAssociatedObject(fg, oursK[i]);
+                NSString *t = @[@"Go", @"Window", @"Display", @"Audio"][i];
+                CGFloat nat = ceil([t sizeWithAttributes:@{NSFontAttributeName: l.font ?: [UIFont systemFontOfSize:f.pointSize weight:UIFontWeightRegular]}].width);   // (as the bar draws it)
+                if (!TShown(l) || l.bounds.size.width + 0.5 < nat) { r.leftOut = 1; nextW = MAX(nextW, MAX(nat, kTitleMinShown)); snprintf(r.nextName, sizeof r.nextName, "%s", t.UTF8String); }
+            }
+            if (fileOut) nextW += gap + MAX(DMAMTitleWidth(@"Edit", f), kTitleMinShown);   // (File only with room for Edit after it: StatusBar.x)
+        }
+        r.need = gap + nextW + slack;
+    }
     // the right end: every item of it that shows (ours and iPadOS's), the Live Activities' pills apart
     NSMutableArray<UIView *> *right = [NSMutableArray array];
     const void *rk[] = { kDateProxyKey, kSpotIconKey, kCCIconKey, kWiFiIconKey, kVPNIconKey, kMuteIconKey, kSSHIconKey };
@@ -403,6 +465,7 @@ static TResult TMeasure(UIView *fg) {
     for (UIView *v in gTrailing.subviews) if (TShown(v)) [right addObject:v];
     for (UIView *v in gContainer.subviews) if (TShown(v)) [right addObject:v];
     if (gRegion) [right addObject:gRegion];
+    UIView *pillV = objc_getAssociatedObject(fg, kTLAPillKey); if (TShown(pillV)) [right addObject:pillV];
     for (UIView *v in right) r.rightLead = MIN(r.rightLead, TLead(fg, v));
     UILabel *date = objc_getAssociatedObject(fg, kDateProxyKey);
     r.dateShown = TShown(date);
@@ -418,6 +481,9 @@ static TResult TMeasure(UIView *fg) {
     const char *rightNames[] = { "AirPods", "battery", "Wi-Fi", "VPN", "SSH", "Spotlight", "Control Center", "clock" };
     r.rightBtnLead = DBL_MAX; r.rightBtn = "none";
     for (int i = 0; i < 8; i++) { UIView *b = objc_getAssociatedObject(fg, rightBtns[i]); if (TShown(b) && TLead(fg, b) < r.rightBtnLead) { r.rightBtnLead = TLead(fg, b); r.rightBtn = rightNames[i]; } }
+    UIView *lap = objc_getAssociatedObject(fg, kTLAPillKey);   // (a Live Activity's pill: its card's touch area, DMLAPillAt)
+    r.pill = TShown(lap);
+    if (r.pill && TLead(fg, lap) < r.rightBtnLead) { r.rightBtnLead = TLead(fg, lap); r.rightBtn = "Live Activity"; }
     // the AirPods button and the battery's over their items (C10), in leading coordinates
     UIView *ap = objc_getAssociatedObject(fg, kAirPodsButtonKey), *bb = objc_getAssociatedObject(fg, kBattButtonKey);
     r.apItem = gAPGlyph != nil; r.apBtn = TShown(ap); r.battBtn = TShown(bb);
@@ -464,12 +530,24 @@ static int TRun(TScene s, TResult *out, NSString **frames, NSString **masked, in
     if (masked) *masked = TFramesM(fg, YES);
     return 0;
 }
-static int gFails = 0, gTight = 0, gBand = 0, gAPBars = 0, gAPGlyphBars = 0;
+static int gFails = 0, gTight = 0, gBand = 0, gAPBars = 0, gAPGlyphBars = 0, gPillBars = 0;
 static double gTightGap = 1e9; static NSString *gTightAt;
 static void TCheck(BOOL ok, NSString *what) {   // (TB_FIRST: stop at the first failure -- the made-to-fail copies)
     if (ok) return;
     gFails++; if (gFails <= 40) printf("FAIL  %s\n", what.UTF8String);
     if (getenv("TB_FIRST")) { fflush(stdout); exit(1); }
+}
+// C2 (1.8.9.5, no half-bar cap; the owner, 4 Dec): (a) where a title is left out -- by the two ends' rule, or past the strip's page shown -- the
+// room left before the right end is less than the next one needs (its width, a title gap, the room kept for ours past their own widths: one
+// point of rounding); (b) no gap inside the menus (the app's name, the titles, the strip's chevrons) wider than one title gap, nor narrower (the
+// labels on the pixel grid, a chevron's picture narrower than the room counted for it: up to 1.5 pt over, 1 under)
+static int gC2LeftOut = 0, gC2Inner = 0; static double gC2MaxUnused = -1e9; static NSString *gC2MaxAt;
+static void TC2(TResult r, double k, NSString *tag) {
+    double gap = 16.0 * k, unused = r.rightLead - gap - r.visEnd;
+    if (r.titles && r.leftOut) { gC2LeftOut++; if (unused > gC2MaxUnused) { gC2MaxUnused = unused; gC2MaxAt = tag; } }
+    if (r.inner) gC2Inner++;
+    TCheck(!r.titles || !r.leftOut || unused <= r.need + 1.0, [NSString stringWithFormat:@"C2 room left unused with %s left out: %@ (titles to %.1f, right end from %.1f: %.1f pt unused, the next needs %.1f) [%s]", r.nextName, tag, r.visEnd, r.rightLead, unused, r.need, r.names]);
+    TCheck(r.inner == 0 || (r.innerMax <= gap + 1.5 && r.innerMin >= gap - 1.0), [NSString stringWithFormat:@"C2 a gap inside the menus is not one title gap: %@ (%.2f..%.2f, a title gap %.1f) [%s]", tag, r.innerMin, r.innerMax, gap, r.names]);
 }
 
 // ---- the strip (Scroll Menus That Don't Fit, 1.8.8.2): one bar with the switch on, where the two ends' rule left the app's last menus out ----
@@ -529,7 +607,8 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
     TCheck(fabs(in.start - (TTrail(fg, app) + gap)) < 0.01, [NSString stringWithFormat:@"S2 the strip does not start a title gap after the app's name: %@", tag]);
     // S5: from its start the strip shows the titles the two ends' rule showed, less at most its last one (the chevron's room)
     int offShown = 0; for (NSString *t in [[NSString stringWithUTF8String:rOff.names] componentsSeparatedByString:@","]) if ([names containsObject:[t stringByReplacingOccurrencesOfString:@"~" withString:@""]]) offShown++;
-    NSString *pinned = nil; NSMutableSet *seen = [NSMutableSet set];
+    NSMutableSet *seen = [NSMutableSet set];
+    int date0 = -1;
     for (int f = 0; f <= last; f++) {
         gStripBundle[0] = @"com.example.app"; gStripFirst[0] = f ? names[f] : nil;
         [fg dm_layoutLogoBody];
@@ -576,12 +655,14 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
             TCheck(TLead(fg, nb) >= prevBtn - 1e-6, [NSString stringWithFormat:@"S2 the chevron's touch area meets the last title's: %@", at]);
             prevEnd = TTrail(fg, ni); prevBtn = TTrail(fg, nb);
         }
-        // ours: at the place kept for them, the same whichever titles show, whole, after the strip's room (or titles of the strip: checked above)
+        // ours (1.8.9.5, the owner, 4 Dec: the chevron after the last title, ours right after it): Go a title gap after the strip's last item -- the
+        //  chevron after the titles, or the last title --, its touch area clear of that item's, the strip's room ending there (or titles of the
+        //  strip: checked above)
         UILabel *go = objc_getAssociatedObject(fg, kGoLabelKey); UIView *goBtn = objc_getAssociatedObject(fg, kGoButtonKey);
         if (!ours) {
-            NSString *p = TOursFrames(fg);
-            if (!pinned) pinned = p; else TCheck([p isEqualToString:pinned], [NSString stringWithFormat:@"S2 our titles moved with the strip: %@\n   %@\n   %@", at, pinned, p]);
-            TCheck(TShown(go) && TLead(fg, go) >= in.end + gap - 0.01 && TLead(fg, goBtn) >= prevBtn - 1e-6, [NSString stringWithFormat:@"S2 Go not after the strip's room, a title gap on: %@", at]);
+            double lastEnd = TShown(ni) ? TLead(fg, ni) + in.chev : prevEnd;
+            TCheck(TShown(go) && TLead(fg, go) - prevEnd >= gap - 0.5 && TLead(fg, go) - prevEnd <= gap + 1.5 && fabs(now->shownEnd - lastEnd) <= 0.5 && TLead(fg, goBtn) >= prevBtn - 1e-6,
+                   [NSString stringWithFormat:@"S2 Go not a title gap after the strip's last item (Go from %.1f, the last item to %.1f, the room to %.1f): %@", TShown(go) ? TLead(fg, go) : -1.0, prevEnd, now->shownEnd, at]);
         } else {   // (ours in the strip: Go shows exactly when the strip shows it)
             BOOL goIn = NO; for (UILabel *l in shown) if (l == go) goIn = YES;
             TCheck(TShown(go) == goIn, [NSString stringWithFormat:@"S2 Go shown outside the strip that holds it: %@", at]);
@@ -589,10 +670,14 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
         // the two ends' checks on this bar too (C1, C2, C9)
         TResult r = TMeasure(fg);
         double g2 = r.rightLead - r.titlesEnd;
-        TCheck(g2 >= gap - 0.5 - 1e-6 && r.titlesEnd <= r.half + 1e-6 && r.titleBtnEnd <= r.rightBtnLead + 1e-6 && (ours || !r.oursCut),
-               [NSString stringWithFormat:@"S2 the strip's bar meets the right end, passes the left half or cuts one of ours: %@ (gap %.1f)", at, g2]);
+        TCheck(g2 >= gap - 0.5 - 1e-6 && r.titleBtnEnd <= r.rightBtnLead + 1e-6 && (ours || !r.oursCut),
+               [NSString stringWithFormat:@"S2 the strip's bar meets the right end or cuts one of ours: %@ (gap %.1f)", at, g2]);
+        TC2(r, k, at);
+        // S12 (1.8.9.5): the date the same on every page (ours move with the page; the date goes by the page that reaches furthest, MenuStrip.h)
+        if (f == 0) date0 = r.dateShown;
+        else TCheck(r.dateShown == date0, [NSString stringWithFormat:@"S12 the date %s on this page, not on the first: %@", r.dateShown ? "shows" : "is gone", at]);
         // S8: the strip's room is the strip's (iPadOS's region actions stay out of it), the app's name and Go are not
-        TCheck(DMStripInRoom(fg, TAtLead(fg, (in.start + in.end) / 2.0)) && !DMStripInRoom(fg, TAtLead(fg, (TLead(fg, app) + TTrail(fg, app)) / 2.0))
+        TCheck(DMStripInRoom(fg, TAtLead(fg, (in.start + now->shownEnd) / 2.0)) && !DMStripInRoom(fg, TAtLead(fg, (TLead(fg, app) + TTrail(fg, app)) / 2.0))
                && (ours || !DMStripInRoom(fg, TAtLead(fg, (TLead(fg, go) + TTrail(fg, go)) / 2.0))), [NSString stringWithFormat:@"S8 the strip's room as DMStripInRoom reads it: %@", at]);
     }
     // S1: every title of the strip shows from one of its firsts
@@ -673,13 +758,14 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
         UIPanGestureRecognizer *realSwipe = h.swipe, *realWheel = h.wheel;
         h.swipe = pan; h.wheel = wpan;   // (the handler tells its pans apart by which they are)
         BOOL begins[4], wbegins[3];
-        double leads[2] = { (TLead(fg, go) + TTrail(fg, go)) / 2.0, in.end + 7.0 };
+        double se = ((DMStripState *)objc_getAssociatedObject(fg, kStripStateKey))->shownEnd;   // (the strip's room's end: ours follow there, 1.8.9.5)
+        double leads[2] = { (TLead(fg, go) + TTrail(fg, go)) / 2.0, se + 7.0 };
         for (int i = 0; i < 2; i++) {
             CGPoint at = TAtLead(fg, leads[i]);
             pan.tMove = CGPointMake(-40.0 * dir, 0); pan.tLoc = CGPointMake(at.x + pan.tMove.x, at.y);
             begins[i] = [h gestureRecognizerShouldBegin:pan];
         }
-        CGPoint mid = TAtLead(fg, (in.start + in.end) / 2.0);
+        CGPoint mid = TAtLead(fg, (in.start + se) / 2.0);
         pan.tMove = CGPointMake(0, -40.0); pan.tLoc = CGPointMake(mid.x, mid.y - 40.0);
         begins[2] = [h gestureRecognizerShouldBegin:pan];
         int beganWith = h.began;
@@ -697,7 +783,7 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
         //  room (at Go's button), read as its location less its translation, came out 3 pt inside the room and moved the strip. With the pointer
         //  over the copy (its hover), a scroll begins where the pointer is: never past the room; over the strip as before, the wheel too.
         BOOL hb[3];
-        CGPoint past = TAtLead(fg, in.end + 7.0);
+        CGPoint past = TAtLead(fg, se + 7.0);
         pan.tMove = CGPointMake(-30.0 * dir, 0); pan.tLoc = CGPointMake(past.x - 40.0 * dir, past.y);
         h.pointerIn = YES; h.pointerAt = past; hb[0] = [h gestureRecognizerShouldBegin:pan];
         pan.tLoc = CGPointMake(mid.x - 40.0 * dir, mid.y); h.pointerAt = mid; hb[1] = [h gestureRecognizerShouldBegin:pan];
@@ -706,7 +792,7 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
         // S11c (review 1.8.8.3): the copy's hover follows the pointer wherever it comes onto the copy -- a pointer that came on past the room's touch
         //  area (over Go, the clock) and stays there is where a scroll must be judged; the pans still take touches in the room only
         TTouchAt *tt = [TTouchAt new];
-        CGPoint far = TAtLead(fg, in.end + 8.0 * MAX(1.0, ((DMStripState *)objc_getAssociatedObject(fg, kStripStateKey))->k) + 12.0);
+        CGPoint far = TAtLead(fg, se + 8.0 * MAX(1.0, ((DMStripState *)objc_getAssociatedObject(fg, kStripStateKey))->k) + 12.0);
         tt.tAt = far;
         BOOL farOut = !DMStripInRoom(fg, far), hoverFar = [h gestureRecognizer:h.hover shouldReceiveTouch:tt], touchFar = [h gestureRecognizer:h.touch shouldReceiveTouch:tt];
         tt.tAt = mid;
@@ -808,8 +894,9 @@ int main(int argc, char **argv) {
             }
             // C1: the two ends never meet: a title gap (16 pt x the size's scale; half a point of the date's slack) between the last title and the right end
             TCheck(!r.titles || gap >= 16.0 * k - 0.5 - 1e-6, [NSString stringWithFormat:@"C1 the titles reach the right end: %@ (titles to %.1f, right end from %.1f, gap %.1f)", tag, r.titlesEnd, r.rightLead, gap]);
-            // C2: the left half, as before (D62)
-            TCheck(r.titlesEnd <= r.half + 1e-6, [NSString stringWithFormat:@"C2 past the left half: %@ (%.1f > %.1f)", tag, r.titlesEnd, r.half]);
+            // C2: the titles use the room up to the right end, no gap inside them wider than a title gap (1.8.9.5: the left half's cap gone, D62)
+            TC2(r, k, tag);
+            if (r.pill && !sm) gPillBars++;
             // C4: the date goes only when the titles need its room (with it, they would reach the right end), and the time stays
             if (!r.dateShown && !region) TCheck(r.leftEnd + 16.0 * k > (r.rightLead - r.dateW - 10.0 * k) - 0.5 - 1e-6,
                                                 [NSString stringWithFormat:@"C4 the date gone with room for it: %@ (titles or the logo / lights to %.1f, with the date the right end from %.1f)", tag, r.leftEnd, r.rightLead - r.dateW - 10.0 * k]);
@@ -864,6 +951,41 @@ int main(int argc, char **argv) {
                    gFails > f0 ? "FAIL" : "PASS", n, strips, withOurs, goLast, goPair);
             gStripBars = sb; gStripSame = ss; gStripNoRoom = sn; gStripPages = sp; gStripCut = sc; gStripOursBars = so; gStripGoLast = sg; gStripGoPair = sq; gStripNoRoomMax = snm; gStripNoRoomAt = sna;
         }
+        // Real title sets (1.8.9.5): Safari's, Maps' and Settings' real title sets, a display connected (our Display title), on every width
+        //  (each iPad in portrait and landscape, a TV) x Menu Bar Size x right end x Home button or not x right to left, the switch off and on: C1,
+        //  C2 (the room used, no gap wider than a title gap), C5, C9, C10, C7, and S0-S11 on every strip; then the owner's case on its own: the 11"
+        //  in landscape (1194 pt), Default, Safari in front
+        {
+            int f0 = gFails, n = 0, strips0 = gStripBars, same0 = gStripSame;
+            for (int left = 3; left < 6; left++) for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++)
+            for (int home = 0; home < 2 - quick; home++) for (int rtl = 0; rtl < 2; rtl++) { @autoreleasepool {
+                TScene s = { kWidths[wi], size, home, right, left, rtl, 0, 0, locs[right] };
+                double k = MSBDMenuBarSizeScale(size);
+                gScrollMenus = NO; TResult rOff; NSString *frOff = nil; TRun(s, &rOff, &frOff, NULL, 1);
+                NSString *tag = [NSString stringWithFormat:@"w %.0f size %d home %d right %d %s rtl %d", s.w, size, home, right, left == 3 ? "Safari" : left == 4 ? "Maps" : "Settings", rtl];
+                for (int sm = 0; sm < 2; sm++) {
+                    gScrollMenus = sm; TResult r; TRun(s, &r, NULL, NULL, 1);
+                    NSString *t2 = sm ? [tag stringByAppendingString:@" scroll on"] : tag;
+                    TCheck(!r.titles || r.rightLead - r.titlesEnd >= 16.0 * k - 0.5 - 1e-6, [NSString stringWithFormat:@"C1 the titles reach the right end: %@ (titles to %.1f, right end from %.1f)", t2, r.titlesEnd, r.rightLead]);
+                    TC2(r, k, t2);
+                    TCheck(!r.oursCut || r.amShown == 0 || r.stripOurs, [NSString stringWithFormat:@"C5 one of ours cut while %d of the app's own show: %@ [%s]", r.amShown, t2, r.names]);
+                    TCheck(!r.titles || r.titleBtnEnd <= r.rightBtnLead + 1e-6, [NSString stringWithFormat:@"C9 a title's touch area meets the %s button's: %@", r.rightBtn, t2]);
+                    TCheck((r.apItem ? r.apCovers : !r.apBtn) && r.battCovers && !r.apOverBatt, [NSString stringWithFormat:@"C10 the AirPods or battery button not over its item: %@", t2]);
+                    { UIView *fg = TBuild(); [fg dm_layoutLogoBody]; NSString *a1 = TFrames(fg); [fg dm_layoutLogoBody]; TCheck([a1 isEqualToString:TFrames(fg)], [NSString stringWithFormat:@"C7 a second layout moved something: %@", t2]); }
+                    if (sm) TStripChecks(s, t2, frOff, rOff);
+                    n++;
+                }
+                gScrollMenus = NO;
+                [CATransaction flush]; }
+            }
+            // the owner's case (4 Dec): the 11" in landscape, Default, the light right end, Safari in front, a display connected
+            TScene own = { 1194, 0, 0, 0, 3, 0, 0, 0, "en_US" };
+            gScrollMenus = YES; TResult rm; TRun(own, &rm, NULL, NULL, 1); gScrollMenus = NO;
+            TCheck(rm.amShown == 5 && !rm.leftOut && !rm.oursCut, [NSString stringWithFormat:@"real title sets: the 11\" in landscape, Safari in front: not every title shows (%s)", rm.names]);
+            printf("%s  the real title sets (Safari, Maps, Settings; a display connected): %d bars, %d strips, %d as with the switch off; the 11\" in landscape at Default with Safari: %s (right end from %.1f, titles to %.1f, date %s)\n",
+                   gFails > f0 ? "FAIL" : "PASS", n, gStripBars - strips0, gStripSame - same0, rm.names, rm.rightLead, rm.titlesEnd, rm.dateShown ? "shown" : "gone");
+            gStripBars = strips0; gStripSame = same0;
+        }
         // C6: right to left, every frame mirrored; C8: from either date state the same bar after one layout
         for (int sm = 0; sm < 2; sm++)
         for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++) for (int home = 0; home < 2 - quick; home++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)
@@ -889,7 +1011,8 @@ int main(int argc, char **argv) {
         if (gTight) printf("NOTE  %d bars with no title left and the date gone where the right end still comes within a title gap of the logo or the traffic lights (closest %.1f pt: %s)\n", gTight, gTightGap, gTightAt.UTF8String);
         char glyph[80] = "";   // (TB_AP_GLYPH: how many of those show the AirPods item as its glyph alone)
         if (TB_AP_GLYPH) snprintf(glyph, sizeof glyph, ", %d of them its glyph alone", gAPGlyphBars);
-        printf("%s  %d bars (11 widths: 6 portrait, 4 landscape, a TV x 3 sizes x %d right ends x 3 title sets x Home button or not x right to left x from either date state, + iPadOS's other-region item): C1 never meet, C2 left half, C4 the date only when needed and the time stays, C5 ours last, C9 no two touch areas meet, C10 the AirPods and battery buttons over their items (%d bars with the AirPods item%s), C7 a second layout the same; C6 mirrored, C8 one layout from either state\n",
+        printf("C2: %d bars with a title left out (the most room left unused %.1f pt: %s), %d bars' gaps inside the menus checked; %d bars with a Live Activity's pill\n", gC2LeftOut, gC2MaxUnused, gC2MaxAt ? gC2MaxAt.UTF8String : "-", gC2Inner, gPillBars);
+        printf("%s  %d bars (11 widths: 6 portrait, 4 landscape, a TV x 3 sizes x %d right ends x 3 title sets x Home button or not x right to left x from either date state, + iPadOS's other-region item): C1 never meet, C2 the room up to the right end used and no gap wider than a title gap, C4 the date only when needed and the time stays, C5 ours last, C9 no two touch areas meet, C10 the AirPods and battery buttons over their items (%d bars with the AirPods item%s), C7 a second layout the same; C6 mirrored, C8 one layout from either state\n",
                gFails ? "FAIL" : "PASS", fails0, kNR, gAPBars, glyph);
         gScrollMenus = NO;
         printf("%s  Scroll Menus That Don't Fit on, the same %d bars: C1-C10 as above, and where the two ends' rule left the app's menus out (%d bars) S1-S8: %d strips, every title reachable, whole and in the strip's room (S1, S2; %d first titles cut short, wider alone than the room), ours at one place, the chevrons (S3), from its start the rule's titles less at most one (S5), %d pages on and back, a swipe and the wheel (S6), another app and the switch off (S7), the room ours (S8), nothing moved under an open menu (S9); %d bars without a strip, too little room for one (S0, the widest %.1f pt: %s); %d bars as with the switch off (S4)\n",

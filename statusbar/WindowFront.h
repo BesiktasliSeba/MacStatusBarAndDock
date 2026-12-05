@@ -27,6 +27,7 @@ static void DMEngineRaise(UIView *stage, NSString *why) {
     }
     DMKeepCoveredAfterRaise(stage, why);   // (the windows it covers completely stay above it, while that switch is on)
     DMWindowPinNoteStageRaised(stage);
+    if (DMShowResizeHandlesTickNeeded()) DMShowResizeHandlesFollow();
 }
 // Stage Manager: every window of the app above the other apps' windows (MSBDOrderAppToFront), in one request as Stage Manager asks it (DMSMBringToFront):
 // each keeps its place among its own, the newest the active one. A full-screen window of the app is left where it is. YES: asked, or in front already.

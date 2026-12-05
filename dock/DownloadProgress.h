@@ -1080,10 +1080,12 @@ static void DMDLRebuildDirWatchesOnQueue(void) {
                     DMDLRebuildDirWatchesOnQueue();
                     DMDLQueueEvaluate(@"watched folder recreated/moved");
                 });
+                DMDLSnapshotStale();   // (the stack's warm list and the Mac style's pile, Downloads.m)
                 return;
             }
             DMDLAttachSubscribersOnQueue();
             DMDLQueueEvaluate(@"watched folder vnode write");
+            DMDLSnapshotStale();   // (an item came, went or was renamed: the warm list is read again, Downloads.m)
         });
         dispatch_source_set_cancel_handler(src, ^{
             close(fd);
@@ -1112,6 +1114,8 @@ static void DMDLEnsureObserversInstalled(void) {
 void DMDownloadsSyncWatch(BOOL showDownloads) {
     DMDLEnsureObserversInstalled();
     DMDLPublishWatchState(showDownloads);
+    gDLSnapWanted = showDownloads;   // (the warm list, Downloads.m: kept only while the stack is in the Dock; read again after a settings change)
+    if (showDownloads) DMDLSnapshotStale(); else { gDLSnapSources = nil; gDLSnapItems = nil; }
     dispatch_async(DMDLEngineQueue(), ^{
         gDLWatchWanted = showDownloads;
         DMDLRebuildDirWatchesOnQueue();

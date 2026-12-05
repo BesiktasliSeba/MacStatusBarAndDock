@@ -42,13 +42,20 @@ static inline int MSBDSettingsRootVerdict(void) {
 // label: -[PSSpecifier identifier]).
 static inline NSArray<NSString *> *MSBDWindowsPageRowIDs(void) {
     return @[@"WINDOW_ENGINE", @"Windowing", @"Enable Windowing", @"ENGINE_GROUP", @"Window Engine", @"MSB_SM_TURN_ON", @"WINDOWS_GROUP",
-             @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles", @"RESIZE_GROUP", @"Resize Apps to Fit Windows", @"Traffic Lights",
+             @"Windows Behind Full-Screen Apps", @"RESIZE_HANDLES_PAGE", @"Resize Handles", @"RESIZE_HANDLE_STYLE", @"Handle Style",
+             @"TINT_RESIZE_HANDLES", @"Tint Resize Handles", @"SHOW_RESIZE_HANDLES", @"Show Resize Handles", @"RESIZE_GROUP", @"Resize Apps to Fit Windows", @"Traffic Lights",
              @"Turn Off Traffic Lights", @"Multitasking", @"Hide Multitasking Dots", @"Mac Switcher"];
 }
 // 1.7.5: Show Desktop Icons and Hide Desktop Icon Names moved from the Status Bar page's Finder group to the Desktop page (MAC_DESKTOP, right after
 // Status Bar): links to them go there the same way.
 static inline NSArray<NSString *> *MSBDDesktopPageRowIDs(void) {
     return @[@"DESKTOP_ICONS", @"Show Desktop Icons", @"DESKTOP_HIDE_NAMES", @"Hide Desktop Icon Names", @"DESKTOP_STICKY_NOTES", @"Show Sticky Notes"];
+}
+// 1.8.9.5: the Lock Screen rows moved from the Status Bar page to the Mac Lock Screen page (MAC_LOCK_SCREEN, directly above Home Screen in the
+// sidebar on 15-17, our group in General on 18): links to them on the Status Bar page go there on every iPadOS version.
+static inline NSArray<NSString *> *MSBDLockScreenPageRowIDs(void) {
+    return @[@"LOCK_GROUP", @"MAC_LOCK_SCREEN", @"Lock Screen", @"Mac Lock Screen", @"HIDE_LOCK_STATUS_BAR", @"Hide Status Bar on Lock Screen", @"hideStatusBar",
+             @"SKIP_LOCK_AFTER_RESPRING", @"Skip Lock Screen After Respring", @"skipLockAfterRespring"];
 }
 static inline NSString *MSBDSettingsLinkMoved(NSString *link) {
     NSString *pre = @"prefs:root=MAC_STATUS_BAR";
@@ -62,6 +69,14 @@ static inline NSString *MSBDSettingsLinkMoved(NSString *link) {
     for (NSString *mark in @[@"/", @"#", @"%23", @"&"]) { NSRange r = [name rangeOfString:mark]; if (r.location != NSNotFound) cut = MIN(cut, r.location); }
     name = [name substringToIndex:cut];
     NSString *plain = name.stringByRemovingPercentEncoding ?: name;
+    if ([MSBDLockScreenPageRowIDs() containsObject:plain]) {
+        if ([plain isEqualToString:@"MAC_LOCK_SCREEN"] && [tail hasPrefix:@"&path="]) {
+            NSString *after = [tail substringFromIndex:6 + name.length];
+            if ([after hasPrefix:@"/"]) after = [@"&path=" stringByAppendingString:[after substringFromIndex:1]];
+            return [@"prefs:root=MAC_LOCK_SCREEN" stringByAppendingString:after];
+        }
+        return [@"prefs:root=MAC_LOCK_SCREEN" stringByAppendingString:tail];
+    }
     if ([MSBDDesktopPageRowIDs() containsObject:plain]) return [@"prefs:root=MAC_DESKTOP" stringByAppendingString:tail];
     if (![MSBDWindowsPageRowIDs() containsObject:plain]) return link;
     return [@"prefs:root=MAC_WINDOWS" stringByAppendingString:tail];
@@ -70,14 +85,15 @@ static inline NSString *MSBDSettingsLinkMoved(NSString *link) {
 // MSBD_PL_MacStatusBarPrefs[/X][#Y] (DOCK_MAGNIFICATION likewise); our Keyboard and Pointer pages, the sidebar's MAC_KEYBOARD and MAC_POINTER rows on
 // 15-17, are rows of the same identifiers in our group at the top of General there (macsettings/MacSettings.x): prefs:root=MAC_KEYBOARD[...] ->
 // prefs:root=General&path=MAC_KEYBOARD[...]; Windows & Multitasking (MAC_WINDOWS) and Desktop (MAC_DESKTOP, 1.7.5) likewise. Any other link, or one
-// with something else after the page, as it is. (The moved window and desktop rows first, on every version: MSBDSettingsLinkMoved.)
+// with something else after the page, as it is. (The moved window, desktop and Lock Screen rows first, on every version: MSBDSettingsLinkMoved.)
 static inline NSString *MSBDSettingsLinkForRoot(NSString *link, BOOL swiftUI) {
     link = MSBDSettingsLinkMoved(link);
     if (!swiftUI || ![link isKindOfClass:[NSString class]] || ![link hasPrefix:@"prefs:root="]) return link;
     NSString *rest = [link substringFromIndex:11], *page = nil, *pl = nil;
     for (NSArray<NSString *> *m in @[@[@"MAC_STATUS_BAR", @"MSBD_PL_MacStatusBarPrefs"], @[@"DOCK_MAGNIFICATION", @"MSBD_PL_DockMagnificationPrefs"],
                                      @[@"MAC_KEYBOARD", @"MAC_KEYBOARD"], @[@"MAC_POINTER", @"MAC_POINTER"], @[@"MAC_WINDOWS", @"MAC_WINDOWS"],
-                                     @[@"MAC_DESKTOP", @"MAC_DESKTOP"], @[@"MAC_OPTIMIZE_PERFORMANCE", @"MAC_OPTIMIZE_PERFORMANCE"]])
+                                     @[@"MAC_DESKTOP", @"MAC_DESKTOP"], @[@"MAC_OPTIMIZE_PERFORMANCE", @"MAC_OPTIMIZE_PERFORMANCE"],
+                                     @[@"MAC_LOCK_SCREEN", @"MAC_LOCK_SCREEN"]])
         if ([rest hasPrefix:m[0]]) { page = m[0]; pl = m[1]; }
     if (!pl) return link;
     NSString *tail = [rest substringFromIndex:page.length], *frag = @"", *path = nil;
@@ -121,7 +137,8 @@ static inline BOOL MSBDPageOpenIsWindow(MSBDPageOpen way) { return way == MSBDPa
 // picker, 2 the Window Engine picker on the Windows & Multitasking page, 3 that page itself (Enable Windowing).
 static inline NSString *MSBDPageLink(uint32_t target) {
     return target == 1 ? @"prefs:root=MAC_STATUS_BAR&path=GO_APPS" : target == 2 ? @"prefs:root=MAC_WINDOWS&path=WINDOW_ENGINE"
-         : target == 3 ? @"prefs:root=MAC_WINDOWS" : target == 4 ? @"prefs:root=MAC_OPTIMIZE_PERFORMANCE" : @"prefs:root=MAC_STATUS_BAR";
+         : target == 3 ? @"prefs:root=MAC_WINDOWS" : target == 4 ? @"prefs:root=MAC_OPTIMIZE_PERFORMANCE"
+         : target == 5 ? @"prefs:root=MAC_LOCK_SCREEN" : @"prefs:root=MAC_STATUS_BAR";
 }
 // Where the window settings are, for notices that name the page (Enable Windowing): Settings > Windows & Multitasking (its row in the sidebar), on
 // iPadOS 18 under General (our group there).

@@ -8,7 +8,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 H=${MLS_H:-../common/MacLockScreen.h}
 build() {   # $1 header, $2 out
-  mkdir -p "$(dirname "$2")"; cp "$1" "$(dirname "$2")/MacLockScreen.h"; cp ../common/MacLockCoexist.h ../common/MacLockMessage.h ../common/MacLockNotifModel.h "$(dirname "$2")/"
+  mkdir -p "$(dirname "$2")"; cp "$1" "$(dirname "$2")/MacLockScreen.h"; cp ../common/MacLockCoexist.h ../common/MacLockFloatOrder.h ../common/MacLockMessage.h ../common/MacLockNotifModel.h "$(dirname "$2")/"
   clang -fobjc-arc -Wall -Wno-unused-function -DMLS_HEADER="\"$(dirname "$2")/MacLockScreen.h\"" -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$2" test-maclockscreen.m 2> "$2.cc" || { cat "$2.cc"; return 99; }
   [ -s "$2.cc" ] && { echo "FAIL  warnings:"; cat "$2.cc"; return 98; }
   return 0
@@ -101,5 +101,8 @@ mut "rev 2's poster route only (-posterUUID, missing on 17.5.1 and 18.5: 1.8.9 p
                   ?: MLUUIDText(MLTypedObj(ident, sel_registerName("posterUUID")));' ';'
 mut "the poster's version not in its source (an edited poster kept its old picture)" 'BOOL hasVer = MLTypedUInt(cfg, sel_registerName("version"), &ver) || MLTypedUInt(ident, sel_registerName("version"), &ver);' 'BOOL hasVer = MLTypedUInt(cfg, sel_registerName("version"), &ver);'
 mut "the date view's labels where the prominent display draws the clock (rev 2 on 16: two clocks, 1.8.9 pass: two clocks on 16)" '    if (prominent) return class_getInstanceVariable(prominent, "_timeView")' '    if (prominent && !dateView) return class_getInstanceVariable(prominent, "_timeView")'
+# 1.8.9.5 hold of Group Notifications by App: shipped again, or a stored YES read past the constant
+mut "the held grouping shipped again (1.8.9.5 hold)" '#define MLS_GROUP_NOTIFS_SHIPPED 0' '#define MLS_GROUP_NOTIFS_SHIPPED 1'
+mut "a stored Group Notifications YES read past the hold constant" 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(' 's.groupNotifications = MLBoolOr('
 [ $rc = 0 ] && echo "test-maclockscreen: all pass" || echo "test-maclockscreen: FAILED"
 exit $rc

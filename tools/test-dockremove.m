@@ -229,9 +229,12 @@ __attribute__((visibility("default"), used)) BOOL MSBDActMonDockRemove(void) { g
 - (void)dm_setDropHover:(BOOL)on;
 @end
 
-// (1.8.9.3: DMLoadPrefs hands Show Downloads in Dock to the Downloads stack's folder watch -- Downloads.m, a stand-in here; outside the constructor)
+// (1.8.9.3 / 1.8.9.5: DMLoadPrefs hands Show Downloads in Dock to the Downloads stack's folder watch and Stack Style to the stack -- both Downloads.m,
+//  stand-ins here; outside the constructor; the style's rule is the real one)
+#include "../common/DownloadsStackStyle.h"
 static BOOL gDMInCtor;
 static void DMDownloadsSyncWatch(BOOL show) { (void)show; }
+static void DMDownloadsSetStyle(int style) { (void)style; }
 #include "dr-globals.inc"   // (Dock.x's settings, with their defaults)
 #include "dr-dock.inc"      // (the real DMObj ... DMRemoveFromDock, DMIsOwnAppIcon, the shared test where the file has it, DMTrashRemoveIconFromDock,
                             //  DMTrashIconDragInfo, DMLoadPrefs)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # test-heldfeatures.sh -- tools/verify-release-features.sh with tools/held-features.txt:
 #  1. Live tree check (whether held-features.txt currently holds features or is empty when all features ship):
-#     a package with all non-held markers is GO; a missing non-held marker is NO-GO; Pin Window constant agrees with held-features.txt.
+#     a package with all non-held markers is GO; a missing non-held marker is NO-GO; the Pin Window and Stack Style constants agree with held-features.txt.
 #  2. Synthetic held-marker check: a temp tree holding one marker requires that marker to be absent (GO when absent, NO-GO when leaked).
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -49,6 +49,14 @@ elif grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 0' ../statusbar/WindowPin.h && gr
     echo "PASS  Pin Window held in code and in held-features.txt together"
 else
     echo "FAIL  Pin Window constant and held-features.txt disagree"; rc=1
+fi
+# Stack Style (common/DownloadsStackStyle.h): switched off = its two markers (the Mac fan / grid, the Mac pile) held; shipped = neither held
+if grep -qx '#define MSBD_DL_STYLE_SHIPPED 0' ../common/DownloadsStackStyle.h && grep -q '^downloads-mac-style ' held-features.txt && grep -q '^downloads-mac-pile ' held-features.txt; then
+    echo "PASS  Stack Style switched off in code (MSBD_DL_STYLE_SHIPPED 0) and its two markers held in held-features.txt together"
+elif grep -qx '#define MSBD_DL_STYLE_SHIPPED 1' ../common/DownloadsStackStyle.h && ! grep -q '^downloads-mac-' held-features.txt; then
+    echo "PASS  Stack Style shipped in code (MSBD_DL_STYLE_SHIPPED 1) and absent from held-features.txt"
+else
+    echo "FAIL  Stack Style constant and held-features.txt disagree"; rc=1
 fi
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-heldfeatures" || echo "FAILED: test-heldfeatures"
 exit "$rc"

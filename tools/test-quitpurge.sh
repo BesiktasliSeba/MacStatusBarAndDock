@@ -113,6 +113,29 @@ grep -q 'DMQuitPurgeFromCmdTab(' "$AMD"
 grep -q 'deleteAppLayoutForDisplayItem:' "$FQM" && grep -q 'FQMethodHasBareTypes(' "$FQM"
 echo "PASS  site checks across StatusBar.x, AppBridge.x, RecentStrip.h, MacSwitcher.h, ActMonDock.h, and ForceQuitMenu.x"
 
+# Site checks, 1.8.9.5 Relaunch: what a quit does to its app is the quit instance's own, and Relaunch is a whole quit, then an open
+MM=../statusbar/MemoryMenu.h
+grep -q 'gQuitInstancePid\[bundleID\] = @(DMAppPid(bundleID));' "$SB"                               # the quit records its instance
+grep -q '^    DMQuitNoteInstance(bundleID);' "$SB"                                                   # (in DMForceQuitBundle, once it goes ahead)
+grep -A1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -q 'DMQuitOpenedAgain(bundleID);'   # an open ends the quit
+grep -A1 'void (^removeLate)(void) = ^{' "$SB" | grep -q 'if (!DMQuitActsOn(bundleID))'            # a removal that runs later asks the rule:
+grep -q '^    if (!DMSMAfterTVEmptyHolds(bundleID, removeLate)) remove();' "$SB"                        # the first one when it is held,
+grep -q 'if (!DMSMAfterTVEmptyHolds(bundleID, removeLate)) removeLate();' "$SB"                     # and the second one, 0.6 s on
+grep -q 'if (!MSBDQuitEndsAtOpen(quitPid.intValue, DMAppPid(bundleID))) return;' "$SB"              # an open ends the quit only for a later instance
+! grep -q 'DMSMAfterTVEmptyHolds(bundleID, remove))' "$SB"                                         # (no unguarded removal is held or run later)
+grep -q 'if (!DMQuitActsOn(b)) { \[gQuitPurgeUntil removeObjectForKey:b\];' "$SB"                     # the transition purge asks it too
+[ "$(grep -c 'if (DMQuitActsOn(bid)) DMQuitPurgeSwitcherItems(' "$SB")" = 2 ]
+grep -q 'return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bundleID));' "$SB"
+grep -A3 'void (^kill)(void) = ^{' "$SB" | grep -q 'if (!DMQuitActsOn(bundleID))'                   # the kill asks, before anything else
+[ "$(grep -c 'DMQuitActsOn(' "$SB")" = 6 ]                                                          # (its definition + the five places that ask)
+grep -B1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -qx '}'                # (test-switcherquit's copy needs the two functions next to each other)
+grep -q 'DMMemRelaunchTick();' "$SB"
+[ "$(grep -c 'DMOpenApp(bid)' "$MM")" = 1 ]                                                         # Relaunch opens in one place only,
+grep -B3 'DMOpenApp(bid);' "$MM" | grep -q 'removeObjectForKey:bid'                                 # after the ordered step,
+grep -q 'MSBDRelaunchStep step = MSBDRelaunchNextStep(exitSeen || DMAppPid(bid) == 0, DMMemEngineWindowLeft(bid));' "$MM"
+[ "$(grep -c 'DMMemRelaunchBegin(bid, ' "$MM")" = 2 ]                                               # from the menu's row and the page's action
+echo "PASS  site checks (Relaunch): the quit's kill and removals ask MSBDQuitActsOnApp, an open ends the quit, Relaunch opens only through MSBDRelaunchNextStep"
+
 # Made-to-fail mutation checks on QuitPurge.h
 mtf() {
     local desc="$1" needle="$2" repl="$3"
@@ -139,5 +162,17 @@ mtf "shared stage bails out even with per-item delete" 'd.usePerDisplayItemDelet
 mtf "Control-Command-Q Lock Screen treated as Quit" '(modifierFlags & kMSBDQuitModMask) != kMSBDQuitModCommand' '!(modifierFlags & kMSBDQuitModCommand)'
 mtf "VM and remote desktop viewers killed by Command-Q" 'if (MSBDQuitHasSubstrCI(bundleID, kRemoteAndVMTokens[i])) return true;' '(void)kRemoteAndVMTokens;'
 mtf "Stock Status Bar or disabled MacStatusBar (state 0) swallows Command-Q in apps" 'return stateWord == kMSBDQuitStateListening;' 'return (stateWord & kMSBDQuitStateCustomYours) == 0;'
+mtf "relaunch: Relaunch opens while the engine's old window is still there" 'if (engineWindowLeft) return MSBDRelaunchWaitsForWindow;' '(void)engineWindowLeft;'
+mtf "relaunch: Relaunch opens while the old process still runs" 'if (!processEnded) return MSBDRelaunchWaitsForExit;' '(void)processEnded;'
+mtf "relaunch: the quit acts although the app was opened again" 'if (!quitOpen) return false;' '(void)quitOpen;'
+mtf "relaunch: the quit acts on a new process" 'return quitPid > 0 && pidNow == quitPid;' 'return true;'
+mtf "relaunch: a starting process is taken for none" 'if (pidNow == 0 || quitPid < 0) return true;' 'if (pidNow <= 0 || quitPid < 0) return true;'
+mtf "relaunch: the kill never ends the running app" 'return quitPid > 0 && pidNow == quitPid;' 'return false;'
+mtf "relaunch: the quit leaves an app with no process alone (a plain Quit keeps its ghost card)" 'if (pidNow == 0 || quitPid < 0) return true;' 'if (quitPid < 0) return true;'
+mtf "relaunch: an app that was only starting when it was quit is not ended" 'if (pidNow == 0 || quitPid < 0) return true;' 'if (pidNow == 0) return true;'
+mtf "relaunch: an open ends the quit while the instance that was quit still runs (the kill never comes)" 'if (quitPid > 0) return pidNow != quitPid;' 'if (quitPid > 0) return true;'
+mtf "relaunch: an open after the exit does not end the quit" 'if (pidNow == 0) return true;
+    if (quitPid > 0) return pidNow != quitPid;' 'if (pidNow == 0) return false;
+    if (quitPid > 0) return pidNow != quitPid;'
 
 echo "test-quitpurge: ALL PASS"

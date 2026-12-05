@@ -42,7 +42,7 @@ check "the Cover Sheet's alpha request is hooked as iPadOS has it (the alpha an 
 check "a crash in a B113 hook (installed whatever the switch says) turns the part off at once, the rest the switch (crash map)" \
   "grep -qx 'image MacLockStatusBar hideLockStatusBar map' crashmap-rules.txt && grep -qxF 'sym MacLockStatusBar \\\$LSBReal(Alpha)?\\\$ part' crashmap-rules.txt && grep -q '^%group LSBReal\$' $X && grep -q '^%group LSBRealAlpha\$' $X"
 check "the switch's row posts its note" \
-  "python3 -I -c \"import plistlib,sys; d=plistlib.load(open('../statusbar/macstatusbarprefs/Resources/Root.plist','rb')); r=[i for i in d['items'] if i.get('key')=='hideStatusBar']; sys.exit(0 if r and r[0].get('PostNotification')=='com.besiktasliseba.maclockstatusbar/prefsChanged' else 1)\""
+  "python3 -I -c \"import plistlib,sys; d=plistlib.load(open('../statusbar/macstatusbarprefs/Resources/MacLockScreen.plist','rb')); r=[i for i in d['items'] if i.get('key')=='hideStatusBar']; sys.exit(0 if r and r[0].get('PostNotification')=='com.besiktasliseba.maclockstatusbar/prefsChanged' else 1)\""
 check "the log claims \"hidden\" only from what is read (LSBTruth), never from the switch" \
   "[ \$(grep -c 'status bar is hidden' $X) = 1 ] && fn $X 'static void LSBTruth(UIViewController *cs, const char *when) {' | grep -qF 'status bar is hidden: nothing drawn'"
 echo "== made-to-fail copies"

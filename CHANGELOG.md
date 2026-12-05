@@ -2,6 +2,23 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.5
+
+### New
+- Disk Icon Style in Settings > Desktop gives the disk icons on the desktop and in Finder a Modern or Classic Mac look, and USB drives and SD cards now look like they do on a Mac.
+- Show Resize Handles in Settings > Windows & Multitasking > Resize Handles shows the handles on every window, only on the front window or never, and windows still resize from their corners.
+
+### Improvements
+- Lock Screen settings now have their own page in Settings, which also holds Hide Status Bar on Lock Screen and Skip Lock Screen After Respring.
+- An app's menus in the menu bar now use the room up to the status icons, and Go and Window follow right after the last one.
+- Scroll Menus That Don't Fit and its arrow are removed: when an app's menus don't all fit in the menu bar, only the ones that fit are shown, as on a Mac.
+
+### Fixes
+- Fix View to First Page now keeps the first page still when you swipe, instead of letting it move and bounce back.
+- Quit and Relaunch for the top memory apps in Optimize Performance now work when you tap them.
+- On iPadOS 16, pinned Finder and Trash windows now stay upright when you turn the iPad.
+- On iPadOS 17 and 18, Blurred Wallpaper on the Mac Lock Screen now shows every time you wake the iPad.
+
 ## 1.8.9.4
 
 ### New

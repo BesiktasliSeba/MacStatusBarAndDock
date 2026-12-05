@@ -18,6 +18,7 @@
 #include <notify.h>
 #include <dlfcn.h>
 #include "../common/DockSide.h"
+#include "../common/PixelGrid.h"
 #include "../dock/RunningDotRule.h"
 
 // ---- the real file's other headers, as far as it uses them

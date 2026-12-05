@@ -61,7 +61,16 @@ int main(void) {
             NSMutableArray *withDock = [ids mutableCopy]; [withDock insertObject:@"DOCK_MAGNIFICATION" atIndex:(NSUInteger)MSBDMLAnchor(ids, nil, @"MAC_STATUS_BAR")];
             NSInteger sb2 = MSBDMLAnchor(withDock, @"DOCK_MAGNIFICATION", nil);
             Check([At(withDock, sb2) isEqualToString:@"DOCK_MAGNIFICATION"], [NSString stringWithFormat:@"Status Bar in front of the Dock row (got %@)", At(withDock, sb2)]);
+            // Mac Lock Screen (1.8.9.5): directly above iPadOS's Home Screen row (HOME_SCREEN_DOCK on 15/16, HOME_SCREEN on 17), in the same group
+            NSInteger ls = MSBDMLLockScreenAnchor(withSB);
+            NSString *wantHS = [list isEqualToString:m1] ? @"HOME_SCREEN_DOCK" : @"HOME_SCREEN";
+            Check([At(withSB, ls) isEqualToString:wantHS] && [At(withSB, ls - 1) isEqualToString:@"DISPLAY"],
+                  [NSString stringWithFormat:@"Mac Lock Screen directly above %@ (got %@ after %@)", wantHS, At(withSB, ls), At(withSB, ls - 1)]);
+            [withSB insertObject:@"MAC_LOCK_SCREEN" atIndex:(NSUInteger)ls];
+            Check(MSBDMLLockScreenAnchor(withSB) == NSNotFound, @"Mac Lock Screen already present: NSNotFound");
         }
+        Check(MSBDMLLockScreenAnchor(Ids(@"GENERAL_GROUP General DISPLAY ACCESSIBILITY")) == 3, @"no Home Screen row: right after DISPLAY");
+        Check(MSBDMLLockScreenAnchor(Ids(@"GENERAL_GROUP General MAC_SETTINGS_ACCESSIBILITY_GROUP ACCESSIBILITY")) == 2, @"no Home Screen or DISPLAY: before Accessibility group");
         // no Control Center: right after General; neither: in front of Accessibility; none of them: NSNotFound
         Check(MSBDMLAnchor(Ids(@"GENERAL_GROUP General DISPLAY ACCESSIBILITY"), nil, @"MAC_STATUS_BAR") == 2, @"no Control Center: right after General");
         Check(MSBDMLAnchor(Ids(@"DISPLAY HOME_SCREEN ACCESSIBILITY"), nil, nil) == 2, @"no Control Center, no General: in front of Accessibility");

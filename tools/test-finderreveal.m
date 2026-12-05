@@ -75,6 +75,12 @@ static BOOL DMFinderCanWriteInto(NSString *p) { return YES; }
 static BOOL DMFinderInOwnTrash(NSString *p) { return NO; }
 static UIImage *DMFinderIconWithAlias(DMFinderItem *it, CGFloat side) { return nil; }
 static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) { return nil; }   // (1.8.9.2: the sidebar's drive rows' picture, Finder.h)
+// (since the disk icon style, cead8baf: the sidebar's drive rows' picture is DriveStyle.h's DMDrivePicture(kind, side), the kind Finder.h's
+//  DMFinderDriveKind -- the kinds are DriveIconStyle.h's real enum, the picture and the kind stand-ins; the old name above stays for FR_FINDER_H
+//  copies from before)
+#include "../common/DriveIconStyle.h"
+static UIImage *DMDrivePicture(int kind, CGFloat side) { return nil; }
+static int DMFinderDriveKind(NSString *mountPoint) { return MSBD_DRIVE_KIND_EXTERNAL; }
 static NSString *DMFinderDate(NSDate *d) { return @"Today"; }
 static NSString *DMFinderSize(DMFinderItem *it) { return @"2 bytes"; }
 static BOOL MSBDFolderSizeWanted(BOOL dir, BOOL alias, BOOL locked, BOOL cloud) { return NO; }

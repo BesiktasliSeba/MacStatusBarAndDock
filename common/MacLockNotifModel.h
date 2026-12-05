@@ -1,10 +1,27 @@
-// MacLockNotifModel.h -- Grouped Lock Screen Notifications pure model & view-filter predicates (1.8.9.2).
+// MacLockNotifModel.h -- Grouped Lock Screen Notifications pure model, layout metrics & fail-open predicates (1.8.9.5).
 // Foundation-only header shared by MacLockScreen.x, MSBMacLockScreenController.m, and tools/test-locknotif.m.
 #pragma once
 #import <Foundation/Foundation.h>
+#include <math.h>
+#include <stdint.h>
 
 #define MLS_KEY_GROUP_NOTIFS @"groupNotifications"
 #define MLS_NOTIF_CLEAR_TOMBSTONE_S 4.0
+
+// Measured Axon-parity geometry constants (pt)
+#define MLS_NOTIF_STRIP_H 90.0
+#define MLS_NOTIF_CELL_W 64.0
+#define MLS_NOTIF_CELL_H 90.0
+#define MLS_NOTIF_ICON_SIZE 44.0
+#define MLS_NOTIF_ICON_X 10.0
+#define MLS_NOTIF_ICON_Y 10.5
+#define MLS_NOTIF_BADGE_MIN_W 30.0
+#define MLS_NOTIF_BADGE_MAX_W 56.0
+#define MLS_NOTIF_BADGE_H 20.0
+#define MLS_NOTIF_BADGE_Y 60.0
+#define MLS_NOTIF_BADGE_RADIUS 10.0
+#define MLS_NOTIF_CELL_SPACING 10.0
+#define MLS_NOTIF_CELL_RADIUS 13.0
 
 @interface MLNotifGroupEntry : NSObject
 @property (nonatomic, copy) NSString *sectionID;
@@ -26,10 +43,12 @@
 - (BOOL)isRequestSuppressed:(NSString *)reqID sectionID:(NSString *)sectionID requestTimestamp:(double)reqTS now:(double)now;
 - (void)removeAllInSection:(NSString *)sectionID;
 - (void)removeAllInSection:(NSString *)sectionID now:(double)now;
+- (void)clearAllWithTombstonesAt:(double)now;
 - (void)clearAll;
 - (void)toggleSectionSelection:(NSString *)sectionID;
 - (void)collapseSelection;
 - (void)onCoverSheetSleep;
+- (NSUInteger)countForSection:(NSString *)sec;
 - (NSArray<MLNotifGroupEntry *> *)orderedGroups;
 - (NSUInteger)totalNotificationCount;
 - (NSString *)renderSignature;
@@ -172,6 +191,19 @@
     [self autoCollapseIfEmpty];
 }
 
+- (void)clearAllWithTombstonesAt:(double)now {
+    NSMutableSet<NSString *> *secs = [NSMutableSet set];
+    for (NSDictionary *r in _requests.allValues) {
+        NSString *s = r[@"sectionID"];
+        if (s.length) [secs addObject:s];
+    }
+    for (NSString *s in secs) {
+        [self markSectionCleared:s requestIDs:nil now:now];
+    }
+    [_requests removeAllObjects];
+    _selectedSection = nil;
+}
+
 - (void)clearAll {
     [_requests removeAllObjects];
     [_clearedReqUntil removeAllObjects];
@@ -243,20 +275,6 @@
 }
 @end
 
-// Packs visible matching notification cells vertically starting cleanly below the grouping strip + group bar (minTopInCV),
-// eliminating hidden-cell vertical gaps while preserving smooth UIScrollView contentOffset scrolling.
-static inline void MLNotifPackCellTranslations(const double *cellOriginY, const double *cellHeight, size_t count,
-                                               double firstAnyCellMinY, double unscrolledFirstInCV,
-                                               double minTopInCV, double gap, double *outDY) {
-    if (!cellOriginY || !cellHeight || !outDY || count == 0) return;
-    double headroom = (minTopInCV > unscrolledFirstInCV) ? (minTopInCV - unscrolledFirstInCV) : 0.0;
-    double yCursor = firstAnyCellMinY + headroom;
-    for (size_t i = 0; i < count; i++) {
-        outDY[i] = round(yCursor - cellOriginY[i]);
-        yCursor += cellHeight[i] + gap;
-    }
-}
-
 // Formats badge count: 0 -> nil, 1..99 -> "N", >=100 -> "99+"
 static inline NSString *MLNotifBadgeText(NSUInteger count) {
     if (count == 0) return nil;
@@ -264,7 +282,37 @@ static inline NSString *MLNotifBadgeText(NSUInteger count) {
     return [NSString stringWithFormat:@"%lu", (unsigned long)count];
 }
 
-// Determines whether a CoverSheet list subview is Now Playing / Live Activity (which must NEVER be hidden by grouping).
+// Horizontal section inset to center items in the strip when they fit, or 0 when scrolling horizontally.
+static inline double MLNotifCenteredHorizontalInset(double stripWidth, NSUInteger itemCount, double cellW, double spacing) {
+    if (stripWidth <= 0.0 || itemCount == 0 || cellW <= 0.0) return 0.0;
+    double contentW = (double)itemCount * cellW + (double)(itemCount > 1 ? itemCount - 1 : 0) * spacing;
+    if (contentW >= stripWidth) return 0.0;
+    return floor((stripWidth - contentW) * 0.5);
+}
+
+// Badge pill width: minimum 30 pt (matches Axon), grows smoothly for 2-3 char badges ("99+"), capped at 56 pt inside a 64 pt cell.
+static inline double MLNotifBadgePillWidth(double textWidth) {
+    double w = ceil(textWidth > 0.0 ? textWidth : 0.0) + 10.0;
+    if (w < MLS_NOTIF_BADGE_MIN_W) w = MLS_NOTIF_BADGE_MIN_W;
+    if (w > MLS_NOTIF_BADGE_MAX_W) w = MLS_NOTIF_BADGE_MAX_W;
+    return w;
+}
+
+// The pill as Axon draws it (its iOS 13+ path, iPadOS 15.6.1): the icon drawn into a 1x1 premultiplied context, and that pixel's RGB is the pill
+// colour as it is. An icon's transparent corners darken it: Tips (244, 190, 55) unpremultiplied, (211, 164, 48) with Axon.
+static inline void MLNotifBadgePillRGB(const uint8_t px[4], uint8_t rgb[3]) {
+    rgb[0] = px[0];
+    rgb[1] = px[1];
+    rgb[2] = px[2];
+}
+
+// The pill's text is white on every pill, as Axon's (its contrast test compares 0..1 values with 255 and never picks black).
+static inline BOOL MLNotifBadgeNeedsDarkText(uint8_t r, uint8_t g, uint8_t b) {
+    (void)r; (void)g; (void)b;
+    return NO;
+}
+
+// Determines whether a CoverSheet list subview or section is Now Playing / Live Activity (which must NEVER be hidden by grouping).
 static inline BOOL MLNotifIsExemptAdjunctOrActivity(NSString *className, NSString *sectionID) {
     if ([className hasPrefix:@"CSAdjunct"] || [className containsString:@"MediaControls"] ||
         [className containsString:@"MRUPlatter"] || [className containsString:@"ActivityHost"] ||
@@ -277,17 +325,64 @@ static inline BOOL MLNotifIsExemptAdjunctOrActivity(NSString *className, NSStrin
     return NO;
 }
 
-// Returns YES if a notification cell/indicator should be hidden given current grouping state.
-static inline BOOL MLNotifShouldHideCell(BOOL groupFeatureOn,
-                                         NSString *className,
-                                         BOOL hasNotificationRequest,
-                                         NSString *cellSectionID,
-                                         NSString *selectedSection) {
-    if (!groupFeatureOn) return NO;
-    if (MLNotifIsExemptAdjunctOrActivity(className ?: @"", cellSectionID ?: @"")) return NO;
-    // Hide stock iPadOS 16-18 bottom "N Notifications" count pill while our strip owns grouping.
-    if ([className hasPrefix:@"NCNotificationListCountIndicator"]) return YES;
-    if (!hasNotificationRequest) return NO;
-    if (!selectedSection.length) return YES; // Collapsed: hide all regular notification cells
-    return ![cellSectionID isEqualToString:selectedSection];
+// Returns YES only for requests eligible for grouping (never exempt adjuncts, Live Activities, or full-screen alarms).
+static inline BOOL MLNotifCanGroupRequest(BOOL hasReqID, BOOL hasSecID, NSString *sectionID, BOOL requestsFullScreen) {
+    if (!hasReqID || !hasSecID || requestsFullScreen) return NO;
+    return !MLNotifIsExemptAdjunctOrActivity(@"", sectionID ?: @"");
+}
+
+// Fail-open invariant ("no notification may ever be lost: if our strip cannot draw, the regular list shows").
+// Every condition must hold before a request may be withheld from NCNotificationStructuredListViewController.
+typedef struct {
+    BOOL featureActive;     // master ON, groupNotifications ON, hooks installed, not standing down
+    BOOL stripMounted;      // strip is an arranged subview in adjunct _stackView
+    BOOL stripVisible;      // !strip.hidden && strip.alpha > 0.5
+    BOOL stripInLiveWindow; // strip.window != nil && !strip.window.hidden
+    double stripWidth;      // strip.bounds.size.width (>= 64 pt)
+    double stripHeight;     // strip.bounds.size.height (>= 40 pt)
+    BOOL modalSuppressed;   // passcode / today / posterSwitcher / modal / mainPageHidden
+    BOOL faultInjected;     // DEBUG test fault (/tmp/msb-notif-strip-fail)
+    BOOL sectionInModel;    // model holds the target section (or >= 1 group for general list ownership)
+} MLNotifFailOpenFacts;
+
+static inline const char *MLNotifFailOpenReason(MLNotifFailOpenFacts f) {
+    if (!f.featureActive) return "inactive";
+    if (f.faultInjected) return "fault";
+    if (f.modalSuppressed) return "modal";
+    if (!f.stripMounted) return "unmounted";
+    if (!f.stripVisible) return "hidden";
+    if (!f.stripInLiveWindow) return "no-window";
+    if (f.stripWidth < MLS_NOTIF_CELL_W) return "narrow";
+    if (f.stripHeight < 40.0) return "short";
+    if (!f.sectionInModel) return "missing-section";
+    return "ok";
+}
+
+// Which input opens a group's options sheet (1.8.9.5: a trackpad's hold already opened the options to clear and more; its double tap should
+// open them too): a finger's or a primary click's hold, as before (the cell's own long press), and now a pointer's
+// secondary click -- a mouse's right button, a trackpad's two-finger click or its two-finger tap with Tap to Click. UIKit asks the strip's context
+// menu interaction about every press as it goes down (common/MacLockNotifView.h); the press's buttons are noted as -[UIApplication sendEvent:]
+// gets it (MacLockScreen.x). Plain C, run by tools/test-locknotif.sh.
+#define MLS_NOTIF_BUTTON_SECONDARY 2L   // (UIEventButtonMaskSecondary)
+// UIKit's ask for the press now down: YES once, for a press that began with the secondary button, is still down and began on that group.
+// A finger (no button) or a primary click: NO -- their sheet comes from the hold.
+static inline int MLNotifPressTakesSheet(long buttons, int *taken, int down, int onGroup) {
+    if (!taken || *taken || !(buttons & MLS_NOTIF_BUTTON_SECONDARY) || !down || !onGroup) return 0;
+    *taken = 1;
+    return 1;
+}
+// A group let go: a tap or a primary click opens or closes it, as before; a secondary click's release is its sheet's, never an open or a close.
+// (No press noted, as with VoiceOver's activate: buttons 0, it selects.)
+static inline int MLNotifReleaseSelects(long buttons) { return !(buttons & MLS_NOTIF_BUTTON_SECONDARY); }
+
+static inline BOOL MLNotifCanWithholdFromList(MLNotifFailOpenFacts f) {
+    return f.featureActive
+        && !f.faultInjected
+        && !f.modalSuppressed
+        && f.stripMounted
+        && f.stripVisible
+        && f.stripInLiveWindow
+        && f.stripWidth >= MLS_NOTIF_CELL_W
+        && f.stripHeight >= 40.0
+        && f.sectionInModel;
 }

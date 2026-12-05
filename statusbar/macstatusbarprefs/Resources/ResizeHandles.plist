@@ -1,0 +1,97 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>items</key>
+	<array>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Windows can still be resized from their corners when the handles are hidden.</string>
+			<key>id</key>
+			<string>RESIZE_HANDLES_GROUP</string>
+			<key>stockHides</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>ours</string>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>RESIZE_HANDLE_STYLE</string>
+			<key>key</key>
+			<string>resizeHandleStyle</string>
+			<key>label</key>
+			<string>Handle Style</string>
+			<key>validTitles</key>
+			<array>
+				<string>Mac</string>
+				<string>Stage Manager</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>ours</string>
+				<string>stagemanager</string>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>always</string>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>SHOW_RESIZE_HANDLES</string>
+			<key>key</key>
+			<string>showResizeHandles</string>
+			<key>label</key>
+			<string>Show Resize Handles</string>
+			<key>staticTextMessage</key>
+			<string>Windows can still be resized from their corners when the handles are hidden.</string>
+			<key>validTitles</key>
+			<array>
+				<string>Always</string>
+				<string>Front Window Only</string>
+				<string>Never</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>always</string>
+				<string>front</string>
+				<string>never</string>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>TINT_RESIZE_HANDLES</string>
+			<key>key</key>
+			<string>tintResizeHandles</string>
+			<key>label</key>
+			<string>Tint Resize Handles</string>
+		</dict>
+	</array>
+	<key>title</key>
+	<string>Resize Handles</string>
+</dict>
+</plist>

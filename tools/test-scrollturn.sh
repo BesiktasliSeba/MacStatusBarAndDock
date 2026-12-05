@@ -15,8 +15,10 @@ check "the menus' container: its turn noted where it is turned, 0 when the windo
   "fn $X 'static UIView *DMMenuHost(' | grep -q 'gMenuRotator.transform = CGAffineTransformMakeRotation(angle);' \
    && fn $X 'static UIView *DMMenuHost(' | grep -q 'atomic_store(&gDMMenuScrollTurn, MSBDScrollTurnOrientation(angle));' \
    && fn $X 'static UIView *DMMenuHost(' | grep -q 'atomic_store(&gDMMenuScrollTurn, 0);'"
-check "the native windows' container: its turn noted on every measure, before the unchanged-turn return" \
-  "fn $N 'static void DMNativeUpdateRotation(' | awk '/atomic_store\(&gDMNativeScrollTurn, MSBDScrollTurnOrientation\(angle\)\);/ {a=NR} /CGAffineTransformEqualToTransform/ {b=NR} END {exit !(a && b && a < b)}'"
+check "the native windows' containers: each one's turn noted on every measure, before the unchanged-turn return (1.8.9.5: per layer, GitHub #22)" \
+  "fn $N 'static BOOL DMNativeTurnRotator(' | awk '/if \(scrollTurn\) atomic_store\(scrollTurn, MSBDScrollTurnOrientation\(g\.angle\)\);/ {a=NR} /CGAffineTransformEqualToTransform/ {b=NR} END {exit !(a && b && a < b)}' \
+   && fn $N 'static void DMNativeUpdateRotation(' | grep -qF 'DMNativeTurnRotator(gNativeLayer, gNativeRotator, &gDMNativeScrollTurn,' \
+   && fn $N 'static void DMNativeUpdateRotation(' | grep -qF 'DMNativeTurnRotator(gNativePinnedLayer, gNativePinnedRotator, &gDMNativePinnedScrollTurn,'"
 check "both window classes answer the turn (MSBMenuWindow, MSBNativeLayer), added before the class is registered" \
   "fn $X 'static void DMCreateMenuWindow(' | awk '/DMScrollTurnWindowClass\(sub\);/ {a=NR} /objc_registerClassPair\(sub\);/ {b=NR} END {exit !(a && b && a < b)}' \
    && grep -A2 'class_addMethod(sub, NSSelectorFromString(@\"_canBecomeKeyWindow\"), (IMP)DMNativeYes, \"B@:\");' $N | grep -q 'DMScrollTurnWindowClass(sub);'"
@@ -27,6 +29,7 @@ check "  ... only with getters of the expected shape (q@:), from one base class,
 check "UIKit's turn of the delta: told the orientation for our two windows only, only during the call, put back after" \
   "fn $X 'static CGVector DMScrollDeltaToFixed(' | grep -q 'if (w && w == gMenuWindow) to = atomic_load(&gDMMenuScrollTurn);' \
    && fn $X 'static CGVector DMScrollDeltaToFixed(' | grep -q 'else if (w && w == gNativeLayer) to = atomic_load(&gDMNativeScrollTurn);' \
+   && fn $X 'static CGVector DMScrollDeltaToFixed(' | grep -q 'else if (w && w == gNativePinnedLayer) to = atomic_load(&gDMNativePinnedScrollTurn);' \
    && fn $X 'static CGVector DMScrollDeltaToFixed(' | grep -q 'if (!to || !gDMScrollTurnOwnOverridden) return o_DMScrollDeltaToFixed(self, _cmd, d);' \
    && fn $X 'static CGVector DMScrollDeltaToFixed(' | grep -q 'gDMScrollTurnFor = wasFor; gDMScrollTurnTo = wasTo;'"
 check "the hook: shape-checked ({CGVector=dd}@:{CGVector=dd}, the window getter @@:), from 17 (15 turns its windows, 16 asks the window scene), installed at start" \

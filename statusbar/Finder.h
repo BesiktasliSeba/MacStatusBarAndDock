@@ -27,7 +27,7 @@
 #include "../common/PreviewStep.h"  // (Quick Look: the arrows and swipes move through the Finder window's items -- tools/test-previewstep.sh; 1.8.4.2)
 #include "../common/FinderSort.h"   // (sorting: the keys, the headers' clicks, the order -- tools/test-findersort.sh; 1.8.4.2)
 #include "../common/DesktopVolumes.h"   // (volume item keys "/ipad" and "/volume/<mnt>": non-file drag/share/copy guards; 1.8.9.2)
-#include "../common/DriveIconDraw.h"    // (Modern macOS internal & external drive artwork: sidebar, drag tiles; 1.8.9.2)
+#include "DriveStyle.h"   // (the disk pictures, Modern or Classic, and a drive's kind -- external disk or removable media: Disk Icon Style, 1.8.9.3)
 
 static NSString *const kFinderTrash = @"/var/mobile/.Trash";
 static NSString *const kFinderLiveFiles = @"/var/mobile/Library/LiveFiles";   // (external drives: <LiveFiles>/<provider>/<volume>, see DMFinderDrives)
@@ -148,7 +148,23 @@ static BOOL DMFinderFromLocalDisk(NSString *from) {   // "fat://disk2s1/NO NAME"
     NSRange r = [from rangeOfString:@"://"];
     return r.location != NSNotFound && r.location > 0 && [[from substringFromIndex:r.location + 3] hasPrefix:@"disk"];
 }
-static NSArray<NSDictionary *> *DMFinderDrivesScan(void) {   // @[{t: volume name, p: mount point (normalised), fat: FAT12/16/32, from, type}]
+// A mounted drive's medium removable or not (DriveStyle.h DMDriveMediumRemovable), read once per mount -- its source and file system id: a disk
+// name is used again by the next drive plugged in. 1 / 0 / -1 (unknown: the external disk picture).
+static NSMutableDictionary<NSString *, NSNumber *> *gFinderDriveRemovable;
+static int DMFinderDriveRemovable(NSString *from, const struct statfs *fs) {
+    NSString *key = [NSString stringWithFormat:@"%@|%08x:%08x", from, (unsigned)fs->f_fsid.val[0], (unsigned)fs->f_fsid.val[1]];
+    os_unfair_lock_lock(&gFinderDrivesLock);
+    NSNumber *have = gFinderDriveRemovable[key];
+    os_unfair_lock_unlock(&gFinderDrivesLock);
+    if (have) return have.intValue;
+    int removable = DMDriveMediumRemovable(from);
+    os_unfair_lock_lock(&gFinderDrivesLock);
+    if (!gFinderDriveRemovable || gFinderDriveRemovable.count > 32) gFinderDriveRemovable = [NSMutableDictionary dictionary];
+    gFinderDriveRemovable[key] = @(removable);
+    os_unfair_lock_unlock(&gFinderDrivesLock);
+    return removable;
+}
+static NSArray<NSDictionary *> *DMFinderDrivesScan(void) {   // @[{t: volume name, p: mount point (normalised), fat: FAT12/16/32, from, type, rem: removable 1/0/-1}]
     int n = getfsstat(NULL, 0, MNT_NOWAIT);
     if (n <= 0) return @[];
     n += 8;
@@ -172,7 +188,8 @@ static NSArray<NSDictionary *> *DMFinderDrivesScan(void) {   // @[{t: volume nam
         unsigned long long total = (unsigned long long)fs[i].f_blocks * (unsigned long long)fs[i].f_bsize;
         unsigned long long avail = (unsigned long long)fs[i].f_bavail * (unsigned long long)fs[i].f_bsize;
         NSString *name = MSBDDriveName(on, from, DMFinderDriveLabel(&fs[i])) ?: on.lastPathComponent;
-        [out addObject:@{@"t": name, @"p": on, @"fat": @(fat), @"from": from, @"type": type, @"ro": @(ro), @"total": @(total), @"avail": @(avail)}];
+        int rem = DMFinderDriveRemovable(from, &fs[i]);
+        [out addObject:@{@"t": name, @"p": on, @"fat": @(fat), @"from": from, @"type": type, @"ro": @(ro), @"total": @(total), @"avail": @(avail), @"rem": @(rem)}];
     }
     free(fs);
 #if DEBUG
@@ -185,7 +202,8 @@ static NSArray<NSDictionary *> *DMFinderDrivesScan(void) {   // @[{t: volume nam
         NSString *label = lines.count > 1 ? [lines[1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] : nil;
         BOOL isDir = NO;
         if (fp.length > 1 && [[NSFileManager defaultManager] fileExistsAtPath:fp isDirectory:&isDir] && isDir)
-            [out addObject:@{@"t": MSBDDriveName(fp, @"fake://disk99s1", label) ?: fp.lastPathComponent, @"p": DMFinderNorm(fp), @"fat": @NO, @"from": @"fake://disk99s1", @"type": @"fake"}];
+            [out addObject:@{@"t": MSBDDriveName(fp, @"fake://disk99s1", label) ?: fp.lastPathComponent, @"p": DMFinderNorm(fp), @"fat": @NO, @"from": @"fake://disk99s1", @"type": @"fake",
+                             @"rem": @(DMTestFlag("/tmp/msb-fdrive-removable") ? 1 : -1)}];   // (tests: the fake drive as removable media, Disk Icon Style)
     }
 #endif
     [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"t"] localizedStandardCompare:b[@"t"]]; }];
@@ -705,24 +723,14 @@ static UIImage *DMFinderFolderPicture(CGFloat side) {
     DMLog([NSString stringWithFormat:@"[finder] folder picture made: %.1f pt at %.0fx, the desktop's macOS folder", side, made.scale]);
     return made;
 }
-static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) {
-    static NSCache *pictures; static dispatch_once_t once;
-    dispatch_once(&once, ^{ pictures = [NSCache new]; });
-    NSString *k = [NSString stringWithFormat:@"%@|%.1f", external ? @"ext" : @"int", side];
-    UIImage *hit = [pictures objectForKey:k]; if (hit) return hit;
-    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat preferredFormat];
-    fmt.opaque = NO;
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:fmt];
-    UIImage *made = [[r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        if (external) MSBDDriveIconDrawExternal(ctx.CGContext, side);
-        else MSBDDriveIconDrawInternal(ctx.CGContext, side);
-    }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
-    if (made) [pictures setObject:made forKey:k];
-    return made;
+// A connected drive's picture kind: removable media or an external disk (DriveStyle.h), by its mount point.
+static int DMFinderDriveKind(NSString *mountPoint) {
+    NSDictionary *d = mountPoint.length ? DMFinderDriveInfo(mountPoint) : nil;
+    return MSBDDriveKindFor(0, d[@"rem"] ? [d[@"rem"] intValue] : -1);
 }
 static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side) {
-    if ([it.name isEqualToString:@MSBD_VOL_KEY_IPAD]) return DMFinderDrivePicture(side, NO);
-    if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMFinderDrivePicture(side, YES);
+    if ([it.name isEqualToString:@MSBD_VOL_KEY_IPAD]) return DMDrivePicture(MSBD_DRIVE_KIND_INTERNAL, side);
+    if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMDrivePicture(DMFinderDriveKind(it.path), side);
     if (it.app) { UIImage *ai = DMFinderAppIcon(it, side); if (ai) return ai; }
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:side * 0.8 weight:UIImageSymbolWeightRegular];
     if (it.appFolder.length && !it.locked) {   // (an app's folder in On My iPad: the folder with the app's icon on its front, as the Files app draws it; made once per app and size)
@@ -3442,7 +3450,7 @@ static void DMFinderDrivesCheck(NSString *why);
         cell.textLabel.text = r[@"t"]; cell.textLabel.font = [UIFont systemFontOfSize:13.0];
         NSString *sym = r[@"i"];
         if ([sym isEqualToString:@"internaldrive"] || [sym isEqualToString:@"externaldrive"]) {
-            cell.imageView.image = DMFinderDrivePicture(18.0, [sym isEqualToString:@"externaldrive"]);
+            cell.imageView.image = DMDrivePicture([sym isEqualToString:@"externaldrive"] ? DMFinderDriveKind(r[@"p"]) : MSBD_DRIVE_KIND_INTERNAL, 18.0);
         } else {
             cell.imageView.image = [UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0]];
         }
@@ -5255,6 +5263,17 @@ __attribute__((visibility("default"))) BOOL MSBDFinderStackItemMenu(NSString *pa
 }
 __attribute__((visibility("default"))) BOOL MSBDFinderStackMenuIsOpen(void) { UIView *o = gFinderStackMenu; return o && o == gOverlay && o.superview; }
 __attribute__((visibility("default"))) void MSBDFinderStackMenuClose(void) { if (MSBDFinderStackMenuIsOpen()) DMCloseOverlay(); }
+// The Dock's Downloads stack (Stack Style Mac): its Open in Finder -- a Finder window on the stack's folder. NO: Finder is off, Guided Access
+// runs, or the folder is not there; the stack then opens the folder as its folder buttons do.
+__attribute__((visibility("default"))) BOOL MSBDFinderStackOpenFolder(NSString *path) {
+    if (!gFinderOn || ![path isKindOfClass:[NSString class]] || !path.length || DMGARefuses(@"Finder window")) return NO;
+    BOOL dir = NO;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path isDirectory:&dir] || !dir) return NO;
+    DM_FEATURE_MARK("finder-downloads-stack-open");
+    DMFinderOpen(path, YES);
+    DMLog(@"[finder] Downloads stack: Open in Finder");
+    return YES;
+}
 
 // ---- opening Finder -------------------------------------------------------------------------------------------------------------------------
 // A new Finder window (File > New Finder Window, the Go menu with nothing open), or the front one showing `path`.

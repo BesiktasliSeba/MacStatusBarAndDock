@@ -45,7 +45,17 @@ ends=$(awk '/^(static|__attribute__)/ && /\{ *$/ {body=""; name=$0; inf=1} inf {
 if [ "$(echo "$ends" | grep -c '^clears|')" -ge 2 ] && ! echo "$ends" | grep -q '^KEEPS|'; then
   pass "every way the view ends clears the marks ($(echo "$ends" | grep -c '^clears|') places: $(echo "$ends" | sed 's/.*static void \([A-Za-z]*\).*/\1/' | tr '\n' ' '))"
 else fail "$f: a place that ends the view keeps gMSWQuitHere: $(echo "$ends" | grep '^KEEPS|' | cut -d'|' -f2 | tr '\n' ' ')"; fi
-[ "$(grep -c 'gMSWQuitHere addObject' "$f" "$h" ../statusbar/*.x | awk -F: '{s+=$2} END {print s}')" = 1 ] && pass "only Swipe Up to Quit marks an app as quit from the view" || fail "gMSWQuitHere is added to elsewhere"
+# (who marks an app as quit from the view: Swipe Up to Quit, and the user-quit purge -- StatusBar.x DMQuitPurgeOurLists, every quit of ours
+#  (DMForceQuitBundle: the App menu's Quit / Force Quit, Command-Q), takes the app's windows out of the open view in DMMSWPurgeOpenTiles: that quit's
+#  Home is the view's own too. The purge marks only while the view is open and only an app whose windows it took out. Nowhere else)
+adds=$(grep -c 'gMSWQuitHere addObject' "$f" "$h" ../statusbar/*.x | awk -F: '{s+=$2} END {print s}')
+pu=$(body "$f" 'static void DMMSWPurgeOpenTiles(NSString *b) {')
+pl() { echo "$pu" | grep -n -F -- "$1" | head -1 | cut -d: -f1; }
+po=$(pl 'if (!gMSWOpen || !gMSWRoot || !gMSWTiles.count) return;'); pd=$(pl 'if (!drop.count) return;'); pm=$(pl '[gMSWQuitHere addObject:b];')
+if [ "$adds" = 2 ] && [ "$(echo "$q" | grep -c 'gMSWQuitHere addObject')" = 1 ] && [ "$(echo "$pu" | grep -c 'gMSWQuitHere addObject')" = 1 ] \
+   && [ -n "$po" ] && [ -n "$pd" ] && [ -n "$pm" ] && [ "$po" -lt "$pd" ] && [ "$pd" -lt "$pm" ]; then
+  pass "only Swipe Up to Quit and the user-quit purge of an open view's windows mark an app as quit from the view (the purge: view open $po, windows taken out $pd, mark $pm)"
+else fail "gMSWQuitHere is added to elsewhere, or DMMSWPurgeOpenTiles marks with the view closed or without windows taken out ($adds adds; purge: open $po, taken out $pd, mark $pm)"; fi
 # the Home tick
 k=$(awk '/^static void DMMSWHomeTick\(void\) \{/,/^\}/' "$h")
 if echo "$k" | grep -qF 'BOOL quitHere = was.length && [gMSWQuitHere containsObject:was];' && echo "$k" | grep -qF 'NSString *was = lastFront;' \

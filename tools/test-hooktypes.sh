@@ -11,23 +11,23 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 LSB=${MSBD_TEST_LSB:-../macsettings/LockStatusBar.x}; MLS=${MSBD_TEST_MLS:-../macsettings/MacLockScreen.x}; HT=${MSBD_TEST_HT:-../common/HookTypes.h}
 DATA=hooktypes-ipados.txt
 GLSB="LSBReal,LSBRealAlpha"
-GMLS="MLCore,MLStatusWatch,MLPages,MLSwitcher,MLClock15,MLClock17,MLCards,MLUser,MLHint,MLHintCTA,MLHint17,MLHint17b"
+GMLS="MLCore,MLStatusWatch,MLPages,MLSwitcher,MLFloatWatch,MLClock15,MLClock17,MLCards,MLUser,MLGroupNotifs,MLHint,MLHintCTA,MLHint17,MLHint17b"
 wiring() {   # $1 LockStatusBar.x, $2 MacLockScreen.x: PASS / FAIL lines
   local l="$1" m="$2" g
   if [ "$(grep -c "%init(LSBRealAlpha);" "$l")" -ge 1 ] && ! grep "%init(LSBRealAlpha);" "$l" | grep -vqF "LSB_TYPES_OK(LSBRealAlpha)"; then echo "PASS  wiring: every %init(LSBRealAlpha) is behind LSB_TYPES_OK(LSBRealAlpha)"; else echo "FAIL  wiring: a %init(LSBRealAlpha) without LSB_TYPES_OK(LSBRealAlpha)"; fi
   if [ "$(grep -c '%init(LSBReal);' "$l")" = 1 ] && awk '/&& LSB_TYPES_OK\(LSBReal\)\) \{$/{a=NR} /%init\(LSBReal\);/{b=NR} END{exit !(a && b == a + 1)}' "$l"; then
     echo "PASS  wiring: %init(LSBReal) (and with it the alpha hook and the switch's note) only behind LSB_TYPES_OK(LSBReal)"
   else echo "FAIL  wiring: %init(LSBReal) not behind LSB_TYPES_OK(LSBReal)"; fi
-  for g in MLStatusWatch MLPages MLSwitcher MLHint MLHintCTA MLHint17 MLHint17b; do
+  for g in MLStatusWatch MLPages MLSwitcher MLFloatWatch MLHint MLHintCTA MLHint17 MLHint17b; do
     if [ "$(grep -c "%init($g);" "$m")" -ge 1 ] && ! grep "%init($g);" "$m" | grep -vqF "ML_TYPES_OK($g)"; then echo "PASS  wiring: every %init($g) is behind ML_TYPES_OK($g)"; else echo "FAIL  wiring: a %init($g) without ML_TYPES_OK($g)"; fi
   done
   if [ "$(grep -c '%init(MLCore);' "$m")" = 1 ] && awk '/if \(!ML_TYPES_OK\(MLCore\)\) \{ gCoreRefused = YES; .*return YES; \}/{a=NR} /%init\(MLCore\);/{b=NR} END{exit !(a && b == a + 1)}' "$m" \
      && awk '/^static BOOL MLInstallWanted\(void\)/{f=1} f&&/if \(gCoreRefused\) return YES;/{x=1} f&&x&&/MLTableBuild\(&gTable\);/{print "ok"; exit}' "$m" | grep -q ok; then
     echo "PASS  wiring: the core goes in only behind its check; refused, nothing of Mac Lock Screen is installed in this SpringBoard life"
   else echo "FAIL  wiring: the core's %init is not behind ML_TYPES_OK(MLCore), or a refused core is tried again"; fi
-  if awk '/^static BOOL MLPartTypesOK\(int p\)/{f=1} f&&/case kMLPartClock: return MLProminentClock\(\) \? ML_TYPES_OK\(MLClock17\) : ML_TYPES_OK\(MLClock15\);/{a=1} f&&/case kMLPartCards: return ML_TYPES_OK\(MLCards\);/{b=1} f&&/case kMLPartUser: return ML_TYPES_OK\(MLUser\);/{c=1} f&&/^}/{exit !(a&&b&&c)}' "$m" \
+  if awk '/^static BOOL MLPartTypesOK\(int p\)/{f=1} f&&/case kMLPartClock: return MLProminentClock\(\) \? ML_TYPES_OK\(MLClock17\) : ML_TYPES_OK\(MLClock15\);/{a=1} f&&/case kMLPartCards: return ML_TYPES_OK\(MLCards\);/{b=1} f&&/case kMLPartUser: return ML_TYPES_OK\(MLUser\);/{c=1} f&&/case kMLPartGroupNotifs: return ML_TYPES_OK\(MLGroupNotifs\);/{d=1} f&&/^}/{exit !(a&&b&&c&&d)}' "$m" \
      && awk '/if \(!MLPartTypesOK\(p\)\) \{ .*gInstallWhy\[p\] = kMLWhyNone; continue; \}/{a=NR} /switch \(p\) \{/{if (a && !b) b=NR} END{exit !(a && b > a)}' "$m"; then
-    echo "PASS  wiring: a part's own groups (clock, cards, user) go in only behind their checks, before the part's switch"
+    echo "PASS  wiring: a part's own groups (clock, cards, user, groupNotifs) go in only behind their checks, before the part's switch"
   else echo "FAIL  wiring: a part's group without its check"; fi
   if grep -qE 'setStatusBarAlpha:\(double\)' "$l" "$m"; then echo "FAIL  the test build's declaration (a double alpha) is still there"; else echo "PASS  no hook declares the alpha as a double"; fi
 }

@@ -31,22 +31,22 @@ check "  ... and the area is the desktop's free area (-dm_area) in the note's ow
 # a native window (Finder, TextEdit): -dm_resize:'s frame line, over the native desktop, and its let go
 fnf '- (void)dm_resize:(UIPanGestureRecognizer *)g {' "$NW" > "$W/winresize.txt"
 grep -F 'DMNativeResized(' "$W/winresize.txt" > "$W/winline.txt" || true
-check "-dm_resize: (a native window) sets its frame in one line from DMNativeResized over the native desktop, nothing after it in the drag" \
-  "[ \$(wc -l < '$W/winline.txt') -eq 1 ] && grep -q '^    self.frame = DMNativeResized(_panStart, d, (int)g.view.tag, self.minSize, DMNativeDesktop()' '$W/winline.txt' && [ \$(grep -cF 'self.frame = ' '$W/winresize.txt') -eq 1 ]"
+check "-dm_resize: (a native window) sets its frame in one line from DMNativeResized over the native desktop, nothing after it in the drag (pixel snap on gesture end only)" \
+  "[ \$(wc -l < '$W/winline.txt') -eq 1 ] && grep -qxF '    CGRect rf = DMNativeResized(_panStart, d, (int)g.view.tag, self.minSize, DMNativeDesktop(), NO);' '$W/winline.txt' && awk '/^    CGRect rf = DMNativeResized\\(_panStart, d, \\(int\\)g\\.view\\.tag, self\\.minSize, DMNativeDesktop\\(\\), NO\\);/{a=NR} /^    if \\(end\\) rf = MSBDPixelSnapRect\\(rf, MSBDScreenScaleForView\\(self\\)\\);/{b=NR} /^    self\\.frame = rf;/{c=NR} END{exit !(a && b == a + 1 && c == b + 1)}' '$W/winresize.txt' && [ \$(grep -cF 'self.frame = ' '$W/winresize.txt') -eq 1 ]"
 { echo 'static CGRect TWindowResized(CGRect start, CGPoint d, int tag, CGSize mn, CGRect desk) {'
-  sed -e 's/self\.frame = /return /' -e 's/_panStart/start/g' -e 's/(int)g\.view\.tag/tag/g' -e 's/self\.minSize/mn/g' -e 's/DMNativeDesktop()/desk/g' "$W/winline.txt"
+  sed -e 's/CGRect rf = /return /' -e 's/_panStart/start/g' -e 's/(int)g\.view\.tag/tag/g' -e 's/self\.minSize/mn/g' -e 's/DMNativeDesktop()/desk/g' "$W/winline.txt"
   echo '}'; } > "$W/winresize.h"
-check "  ... it is let go through -dm_keepOutOfSideDock: with the moved side and the bottom, which takes DMDockSideKept's frame" \
-  "grep -qF '[self dm_keepOutOfSideDock:(g.view.tag == 0 ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom];' '$W/winresize.txt' && fnf '- (void)dm_keepOutOfSideDock:(unsigned)how {' '$NW' | grep -qF 'CGRect kept = DMDockSideKept(self.frame, how);'"
+check "  ... it is let go through -dm_keepOutOfSideDock: with the moved side and the bottom, which takes DMDockSideKept's frame (pixel-snapped)" \
+  "grep -qF '[self dm_keepOutOfSideDock:(g.view.tag == 0 ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom];' '$W/winresize.txt' && fnf '- (void)dm_keepOutOfSideDock:(unsigned)how {' '$NW' | grep -qF 'CGRect kept = MSBDPixelSnapRect(DMDockSideKept(self.frame, how), MSBDScreenScaleForView(self));'"
 fnf 'static CGRect DMDockSideKept(CGRect window, unsigned how) {' "$SB" > "$W/kept.txt"
 grep -F 'unsigned sides = ' "$W/kept.txt" > "$W/sidesline.txt" || true
 check "DMDockSideKept picks the sides in one line, only with the Dock at a side, and keeps them out with MSBDDockSideKeepOut over the usable desktop" \
-  "[ \$(wc -l < '$W/sidesline.txt') -eq 1 ] && grep -qF 'if (!DMDockSideKeepsOut() || CGRectIsNull(window)) return window;' '$W/kept.txt' && grep -qF 'CGRect s = MSBDDockSideKeepOut(window, DMUsableArea(), sides);' '$W/kept.txt' && grep -qF 'static CGRect DMNativeDesktop(void) { CGRect u = DMUsableArea();' '$NW'"
+  "[ \$(wc -l < '$W/sidesline.txt') -eq 1 ] && grep -qF 'if (!DMDockSideKeepsOut() || CGRectIsNull(window)) return window;' '$W/kept.txt' && grep -qF 'CGRect s = MSBDDockSideKeepOut(window, DMUsableArea(), sides);' '$W/kept.txt' && fnf 'static CGRect DMNativeDesktop(void) {' '$NW' | grep -qF 'CGRect u = DMUsableArea();' && fnf 'static CGRect DMNativeDesktop(void) {' '$NW' | grep -qF 'return MSBDPixelSnapRect(d, MSBDScreenScaleForWindow(gNativeLayer));'"
 { echo 'static unsigned TSidesFor(unsigned how) {'; cat "$W/sidesline.txt"; echo '    return sides;'; echo '}'; } > "$W/sides.h"
 check "a native window's grips: 22 pt, their middle 6 pt in from its bottom corners (so a finger on the screen takes its side at most 17 pt past the screen's side)" \
   "grep -qF 'static const CGFloat kNWGrip = 22.0;' '$NW' && grep -qF '_gripL.frame = CGRectMake(-kNWGrip / 2.0 + 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);' '$NW' && grep -qF '_gripR.frame = CGRectMake(b.size.width - kNWGrip / 2.0 - 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);' '$NW'"
 
-clang -O2 -fobjc-arc -Wall -Wno-unused-function -I"$W" -framework Foundation -framework CoreGraphics -o "$W/tsg" test-stickygrip.m
+clang -O2 -fobjc-arc -Wall -Werror=return-type -Wno-unused-function -I"$W" -framework Foundation -framework CoreGraphics -o "$W/tsg" test-stickygrip.m
 "$W/tsg" || fails=1
 [ $fails = 0 ] && echo "test-stickygrip: all passed" || echo "test-stickygrip: FAILED"
 exit $fails

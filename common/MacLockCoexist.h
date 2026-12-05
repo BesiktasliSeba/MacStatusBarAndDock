@@ -174,6 +174,7 @@ typedef struct { Method m; SEL sel; uintptr_t imp; int kind; const char *img; } 
 typedef struct {
     const char *className;
     const char *skip;             // '|'-separated words: own methods whose selector holds one belong to another iPadOS piece (not watched)
+    const char *only;             // optional '|'-separated exact selectors: when non-empty, only those own methods are watched
     Class cls;                    // (resolved when the class exists; Nil = not loaded / not on this iPadOS: nothing to judge)
     MLMethodSeen *seen; unsigned n;
     uint32_t copiedFor;           // _dyld_image_count() when the method list was copied
@@ -192,6 +193,18 @@ static inline int MLSelSkipped(const char *sel, const char *skip) {
     }
     return 0;
 }
+static inline int MLSelAllowed(const char *sel, const char *only) {
+    if (!only || !*only) return 1;
+    if (!sel) return 0;
+    const char *p = only;
+    while (*p) {
+        const char *e = strchr(p, '|'); size_t n = e ? (size_t)(e - p) : strlen(p);
+        if (n && strlen(sel) == n && memcmp(sel, p, n) == 0) return 1;
+        if (!e) break;
+        p = e + 1;
+    }
+    return 0;
+}
 static inline void MLWatchedRecopy(MLWatchedClass *w) {
     free(w->seen); w->seen = NULL; w->n = 0;
     if (!w->cls) return;
@@ -200,6 +213,7 @@ static inline void MLWatchedRecopy(MLWatchedClass *w) {
     w->seen = (MLMethodSeen *)calloc(n ? n : 1, sizeof(MLMethodSeen));
     for (unsigned i = 0; i < n && w->seen; i++) {
         SEL sel = method_getName(ms[i]);
+        if (!MLSelAllowed(sel_getName(sel), w->only)) continue;
         if (MLSelSkipped(sel_getName(sel), w->skip)) continue;
         w->seen[k++] = (MLMethodSeen){ ms[i], sel, 0, -1, NULL };
     }
@@ -327,18 +341,22 @@ static inline BOOL MLStateHandled(NSDictionary *state, int part) {
 // _addCallToActionLabel, controlCenterGrabberView); our block reads that line's frame at each layout, so they never collide with it. It is
 // judged by the views in its containers (3.4 3b) and the whole-face rule. Wi-Fi and Battery is judged by its outcome (our own Hide Status Bar on
 // Lock Screen hides the bar, or it is left to whatever does).
-typedef struct { const char *cls, *skip; } MLWatchName;
+typedef struct { const char *cls, *skip, *only; } MLWatchName;
 // prominentClock: iPadOS draws its clock with CoverSheetKit's prominent display (16-18; MacLockScreen.h MLClockPathOf, 1.8.9 pass: two clocks on 16): its classes
 // are watched too (rev 2 watched them from 17 only, while 16.7.7 draws its clock with them as well).
+// groupNotifs (1.8.9.5 root-cause fix): watch only the grouping/filtering ownership methods (notification request insertion/removal/modification and
+// adjunct-list presentation), not unrelated methods on those controllers (e.g. startup/refresh hooks from passcode or general Lock Screen tweaks).
 static inline int MLWatchNames(int part, BOOL prominentClock, MLWatchName *out, int max) {
-    static const MLWatchName clock[] = { {"SBFLockScreenDateView", NULL}, {"SBFLockScreenDateSubtitleView", NULL}, {"SBFLockScreenDateSubtitleDateView", NULL},
-                                         {"SBFLockScreenDateViewController", NULL} };
-    static const MLWatchName clock17[] = { {"CSProminentDisplayView", NULL}, {"CSProminentDisplayViewController", NULL}, {"CSProminentTimeView", NULL},
-                                           {"CSProminentSubtitleDateView", NULL}, {"CSProminentTextElementView", NULL} };
-    static const MLWatchName back[] = { {"SBFWallpaperView", "arallax"}, {"SBFStaticWallpaperView", "arallax"}, {"SBUIBackgroundView", NULL} };
-    static const MLWatchName cards[] = { {"PLPlatterView", NULL}, {"NCNotificationShortLookView", "NumberOf"} };
-    static const MLWatchName groupNotifs[] = { {"NCNotificationStructuredListViewController", NULL}, {"NCNotificationListView", NULL},
-                                               {"NCNotificationMasterList", NULL}, {"NCNotificationRootList", NULL}, {"CSCombinedListViewController", NULL} };
+    static const MLWatchName clock[] = { {"SBFLockScreenDateView", NULL, NULL}, {"SBFLockScreenDateSubtitleView", NULL, NULL}, {"SBFLockScreenDateSubtitleDateView", NULL, NULL},
+                                         {"SBFLockScreenDateViewController", NULL, NULL} };
+    static const MLWatchName clock17[] = { {"CSProminentDisplayView", NULL, NULL}, {"CSProminentDisplayViewController", NULL, NULL}, {"CSProminentTimeView", NULL, NULL},
+                                           {"CSProminentSubtitleDateView", NULL, NULL}, {"CSProminentTextElementView", NULL, NULL} };
+    static const MLWatchName back[] = { {"SBFWallpaperView", "arallax", NULL}, {"SBFStaticWallpaperView", "arallax", NULL}, {"SBUIBackgroundView", NULL, NULL} };
+    static const MLWatchName cards[] = { {"PLPlatterView", NULL, NULL}, {"NCNotificationShortLookView", "NumberOf", NULL} };
+    static const MLWatchName groupNotifs[] = {
+        {"NCNotificationStructuredListViewController", NULL, "insertNotificationRequest:|removeNotificationRequest:|modifyNotificationRequest:"},
+        {"CSNotificationAdjunctListViewController", NULL, "isPresentingContent|_insertItem:atPreferredIndex:animated:"},
+    };
     int n = 0;
     #define MLADD(arr) for (size_t i = 0; i < sizeof(arr) / sizeof(arr[0]) && n < max; i++) out[n++] = arr[i]
     switch (part) {
@@ -359,7 +377,7 @@ static inline void MLPartWatchBuild(MLPartWatch *pw, int part, BOOL prominentClo
     MLWatchName names[ML_WATCH_MAX];
     int n = MLWatchNames(part, prominentClock, names, ML_WATCH_MAX);
     memset(pw, 0, sizeof(*pw));
-    for (int i = 0; i < n; i++) { pw->w[i].className = names[i].cls; pw->w[i].skip = names[i].skip; }
+    for (int i = 0; i < n; i++) { pw->w[i].className = names[i].cls; pw->w[i].skip = names[i].skip; pw->w[i].only = names[i].only; }
     pw->n = n; pw->built = 1;
 }
 // 1 when one of the part's watched own methods is another's; *cls / *sel / *image say which (the DEBUG log only).

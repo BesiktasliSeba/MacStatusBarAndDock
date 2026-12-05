@@ -220,6 +220,7 @@ static void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL b
 @property (nonatomic, assign) BOOL editing;
 @property (nonatomic, assign) BOOL displayingPageManagementUI;
 @property (nonatomic, assign) BOOL rtl;
+@property (nonatomic, strong) UIView *leadingCustomView;   // (iPadOS 15 "Keep on Home Screen": the Today View as a page)
 - (CGPoint)contentOffsetForPageAtIndex:(long long)idx;
 - (BOOL)setCurrentPageIndex:(long long)idx animated:(BOOL)anim;
 - (BOOL)setCurrentPageIndex:(long long)idx animated:(BOOL)anim completion:(id)comp;
@@ -281,6 +282,7 @@ static void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL b
 @interface SBRootFolderController : UIViewController
 @property (nonatomic, strong) SBRootFolderView *rootFolderView;
 @property (nonatomic, assign) BOOL displayingPageManagementUI;
+@property (nonatomic, assign, getter=isLeadingCustomViewPageHidden) BOOL leadingCustomViewPageHidden;
 - (long long)currentPageIndex;
 - (BOOL)setCurrentPageIndex:(long long)idx animated:(BOOL)anim;
 - (BOOL)setCurrentPageIndex:(long long)idx animated:(BOOL)anim completion:(id)comp;
@@ -329,11 +331,21 @@ static void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL b
 
 @interface SBIconController : NSObject
 @property (nonatomic, strong) SBHIconManager *iconManager;
+@property (nonatomic, assign) BOOL overlayRefused;   // (StatusBar.x's hook answers NO while the menu bar's clock has the Today View)
 + (instancetype)sharedInstance;
+- (BOOL)allowsHomeScreenOverlay;
 @end
 static SBIconController *gSharedIC = nil;
 @implementation SBIconController
 + (instancetype)sharedInstance { return gSharedIC; }
+- (BOOL)allowsHomeScreenOverlay { return !self.overlayRefused; }
+@end
+
+// An iPadOS whose icon controller has no -allowsHomeScreenOverlay (unknown): the Today View's swipe is kept as before
+@interface TOldIconController : NSObject
+@property (nonatomic, strong) SBHIconManager *iconManager;
+@end
+@implementation TOldIconController
 @end
 
 static id DMSBManager(const char *cls) {
@@ -455,6 +467,37 @@ int main(int argc, char **argv) {
         TCheck([sv gestureRecognizerShouldBegin:pan], @"LTR horizontal swipe toward Today View allowed");
         pan.mockTranslation = CGPointMake(-4, 28); pan.mockVelocity = CGPointMake(-20, 350);
         TCheck([sv gestureRecognizerShouldBegin:pan], @"vertical pull-down for Spotlight allowed");
+
+        // 3b. Today View in the menu bar (Clock Opens Today View: no overlay allowed, no leading page): the swipe toward its old side is refused at
+        //     gesture begin too, so the page neither follows the finger nor bounces back; page 2 stays refused; vertical pulls still begin (1.8.9.5).
+        gSharedIC.overlayRefused = YES;
+        pan.mockTranslation = CGPointMake(30, 2); pan.mockVelocity = CGPointMake(400, 10);
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"Today View in the menu bar: LTR swipe right on page 1 refused at gesture begin");
+        pan.mockTranslation = CGPointZero; pan.mockVelocity = CGPointMake(2600, 40);
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"Today View in the menu bar: fast flick right refused");
+        pan.mockTranslation = CGPointMake(-30, 2); pan.mockVelocity = CGPointMake(-400, 10);
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"Today View in the menu bar: swipe toward page 2 still refused");
+        pan.mockTranslation = CGPointMake(4, 28); pan.mockVelocity = CGPointMake(20, 350);
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"Today View in the menu bar: vertical pull still begins");
+        UIView *todayPage = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 768)];
+        rfv.leadingCustomView = todayPage;
+        pan.mockTranslation = CGPointMake(30, 2); pan.mockVelocity = CGPointMake(400, 10);
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"iPadOS 15 Today View page kept on the Home Screen: swipe right begins (opens it)");
+        rfc.leadingCustomViewPageHidden = YES;
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"iPadOS 15 Today View page hidden (the clock has it): swipe right refused");
+        rfc.leadingCustomViewPageHidden = NO;
+        rfv.leadingCustomView = nil;
+        rfv.editing = YES;
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"Today View in the menu bar: jiggle mode still moves pages freely");
+        rfv.editing = NO;
+        SBIconController *realIC = gSharedIC;
+        TOldIconController *oldIC = [[TOldIconController alloc] init];
+        oldIC.iconManager = im;
+        gSharedIC = (SBIconController *)oldIC;
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"iPadOS without allowsHomeScreenOverlay: Today-side swipe kept as before");
+        gSharedIC = realIC;
+        gSharedIC.overlayRefused = NO;
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"Today View back on the Home Screen: swipe right begins again");
 
         // 4. Returning from Today View (x=200 -> page 1 at x=1024): pan begins, overshoot to x=2048 clamped at 1024!
         sv.contentOffset = CGPointMake(200, 0);

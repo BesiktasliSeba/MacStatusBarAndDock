@@ -68,6 +68,7 @@
 #import "../common/HomeFolderRule.h" // (a Home Screen folder the user is looking at: the windows step aside for it -- from its opening until it closes or an app comes to the front, Mac-tested, 1.7.9)
 #import "../common/BatteryHealthLink.h"   // (the battery menu's settings rows: the link to Settings' Battery Health page at their group -- Mac-tested, 1.7.9)
 #import "../common/ScrollTurn.h"     // (a trackpad's scroll in our turned containers: the orientation UIKit turns its delta by -- Mac-tested, 1.7.9)
+#import "../common/NativeTurn.h"     // (each native windows' layer's container turned to undo that layer's own lie -- Mac-tested, 1.8.9.5, GitHub #22)
 #include "../common/SmoothDrag.h"    // (1.8.9.2: smooth drag and resize start, fast-flick catch-up and multi-touch handoff across every engine)
 #import <stdatomic.h>
 
@@ -410,9 +411,19 @@ static DMLightGroup *DMLightGroupAttach(UIView *container, NSArray<UIControl *> 
     DMLightMagnifyAttach(container, buttons, dots);   // (a finger on the lights grows them into a pill to pick from: LightMagnify.h, 1.8.6)
     return g;
 }
+static BOOL DMShowResizeHandlesTickNeeded(void);
+static void DMShowResizeHandlesFollow(void);
+static void DMShowResizeHandlesLoadPref(void);
+static BOOL DMShowResizeHandlesForStage(UIView *w);
+static BOOL DMShowResizeHandlesForSMCard(UIView *card);
+static void DMShowResizeHandlesSyncSMCards(void);
+#if DEBUG
+static void DMShowResizeHandlesInfo(void);
+#endif
 static void DMLightGroupsRefresh(void) {
     gLightsActiveBundle = DMActiveBundleForLights(); gLightsActiveKnown = YES;
     for (DMLightGroup *g in gLightGroups.allObjects) [g apply];
+    if (DMShowResizeHandlesTickNeeded()) DMShowResizeHandlesFollow();
 }
 
 static const void *kLogoKey = &kLogoKey;
@@ -427,7 +438,11 @@ static const void *kDateProxyKey = &kDateProxyKey;
 static const void *kBarDateOffKey = &kBarDateOffKey;   // (a copy whose date gave way to the menu titles: common/BarEnds.h, -dm_layoutLogoBody)
 static BOOL gDMBarDateTurn = NO;   // (while a copy is laid out again for its date going or coming back: its icons move at once)
 // Scroll Menus That Don't Fit (1.8.8.2, statusbar/MenuStrip.h): the switch, a copy's strip record and gestures, its two chevrons' pictures and buttons
-static BOOL gScrollMenus = YES;   // (Settings > Status Bar > Scroll Menus That Don't Fit: on unless switched off, DMLoadPrefs)
+// 1.8.9.5: the scrolling menus (the arrows at the menus' end) are not offered: MSBD_SCROLL_MENUS_SHIPPED 0 takes the switch out of Settings > Status
+// Bar (Root.plist) and reads it as off whatever is stored, the state anyone could choose since 1.8.8.2: the menus that do not fit are not shown, as
+// on a Mac. 1 = the switch back (and its row in Root.plist). MenuStrip.h's code stays until the menu bar's layout is replaced.
+#define MSBD_SCROLL_MENUS_SHIPPED 0
+static BOOL gScrollMenus = NO;   // (Settings > Status Bar > Scroll Menus That Don't Fit: on unless switched off where it is offered, DMLoadPrefs)
 static const void *kStripStateKey = &kStripStateKey, *kStripHandlerKey = &kStripHandlerKey;
 static const void *kStripPrevIconKey = &kStripPrevIconKey, *kStripPrevButtonKey = &kStripPrevButtonKey;
 static const void *kStripNextIconKey = &kStripNextIconKey, *kStripNextButtonKey = &kStripNextButtonKey;
@@ -1557,6 +1572,7 @@ static void DMPrewarmBlockOff(NSString *why) {
     if (had) notify_post(MSB_PREWARM_CHANGED);
     DMLog([NSString stringWithFormat:@"[prewarm] %@: the prewarm block is off%@", why, had ? @", the quit set cleared" : @""]);
 }
+static void DMQuitOpenedAgain(NSString *bundleID);   // (below, with DMForceQuitBundle: an app opened again ends its quit)
 static void DMPrewarmQuitAdd(NSString *bundleID) {   // the user quit this app
     if (!bundleID.length || !gPrewarmQuitSet) return;
     if ([bundleID isEqualToString:@"com.apple.springboard"]) return;
@@ -1567,6 +1583,7 @@ static void DMPrewarmQuitAdd(NSString *bundleID) {   // the user quit this app
     DMPrewarmQuitPublish();
 }
 static void DMPrewarmQuitClear(NSString *bundleID) {   // the user opened this app again
+    DMQuitOpenedAgain(bundleID);
     if (!bundleID.length || !gPrewarmQuitSet || ![gPrewarmQuitSet containsObject:bundleID]) return;
     [gPrewarmQuitSet removeObject:bundleID];
     DMLog([NSString stringWithFormat:@"[prewarm] %@ opened by the user: off the quit set", bundleID]);
@@ -1590,6 +1607,28 @@ static void DMWindowPinTick(void);
 #include "SMWindowKey.h"   // (DMSMKeyBundle: a Stage Manager window's key names its app, just below)
 static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID);
 static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void));
+static int DMAppPid(NSString *bundleID);   // (below, with DMAppForBundle)
+// A quit by us (DMForceQuitBundle) stays "open" for its app until the app is opened again: what it does to the app -- the kill, the switcher
+// removals that run later, the purge at a transition's end -- is for the instance that was quit and never for a later one (QuitPurge.h
+// MSBDQuitActsOnApp). app -> the process the quit ends (DMAppPid: 0 none, -1 starting); no entry: not quit by us since it was last opened.
+static NSMutableDictionary<NSString *, NSNumber *> *gQuitInstancePid;
+static void DMQuitOpenedAgain(NSString *bundleID) {   // the app is being opened, or is in front again (the user, Relaunch): is its quit over?
+    NSNumber *quitPid = bundleID.length ? gQuitInstancePid[bundleID] : nil;
+    if (!quitPid) return;
+    // (not while the instance that was quit still runs -- its kill comes a moment after its window's close: the quit goes on, as it always did)
+    if (!MSBDQuitEndsAtOpen(quitPid.intValue, DMAppPid(bundleID))) return;
+    [gQuitInstancePid removeObjectForKey:bundleID];
+    DMLog([NSString stringWithFormat:@"[action] %@ opened again after its quit: the quit is over for it", bundleID]);
+}
+static void DMQuitNoteInstance(NSString *bundleID) {   // a quit by us begins: the instance it ends, until the app is opened again (DMQuitOpenedAgain)
+    if (!bundleID.length) return;
+    if (!gQuitInstancePid) gQuitInstancePid = [NSMutableDictionary dictionary];
+    gQuitInstancePid[bundleID] = @(DMAppPid(bundleID));
+}
+static BOOL DMQuitActsOn(NSString *bundleID) {   // may this quit still act on the app -- its kill, its switcher removals?
+    NSNumber *quitPid = bundleID.length ? gQuitInstancePid[bundleID] : nil;
+    return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bundleID));
+}
 static void DMForceQuitBundle(NSString *bundleID) {
     // (a force quit ends an app, every window of it: handed a Stage Manager window's key, "<bundle>|<scene>", it is that window's app. The key
     //  itself named no app -- the terminate request and the switcher's clean-up found none, the app ran on -- and the quit records went under it:
@@ -1603,6 +1642,7 @@ static void DMForceQuitBundle(NSString *bundleID) {
     //  deleted: review 1.8.4.4 L2. A key's Force Quit (Spotlight's row, Return) has no touch that put the strip away)
     if (DMSMStripHoldsBack([@"force quit " stringByAppendingString:bundleID], ^{ DMForceQuitBundle(bundleID); })) return;
     DMWindowPinOnBundleClosed(bundleID);
+    DMQuitNoteInstance(bundleID);   // (the instance this quit ends: the kill and the removals below are never for a later one)
     if (!gAppQuitAt) gAppQuitAt = [NSMutableDictionary dictionary];
     gAppQuitAt[bundleID] = @(CACurrentMediaTime());
     DMCrashRecordUserQuitImpl(bundleID, 0);
@@ -1642,6 +1682,9 @@ static void DMForceQuitBundle(NSString *bundleID) {
         DMLog([NSString stringWithFormat:@"[action] force quit %@ (%@)", bundleID, windowed ? @"windowed" : @"full screen"]);   // (logic test L-4: read after the windows closed)
     }
     void (^kill)(void) = ^{
+    // (the kill is for the instance that was quit: an app that ended with its window's close and was opened again before this moment --
+    //  Relaunch, the user's tap -- keeps its card and is not ended a second time, QuitPurge.h MSBDQuitActsOnApp)
+    if (!DMQuitActsOn(bundleID)) { DMLog([NSString stringWithFormat:@"[action] force quit %@: it has ended and was opened again since, the new one is left alone", bundleID]); return; }
     // The app is ended exactly as the App Switcher's swipe-up ends it, so iOS takes it as quit by the user: SpringBoard's own deletion of its switcher
     // entry first (-_deleteAppLayoutsMatchingBundleIdentifier: -> SBWorkspaceTerminateApplication -> -[FBApplicationProcess killForReason:1 ...]
     // "killed from app switcher", a graceful "User Initiated Quit (0xDEADFA11)"), then the same request through BackBoardServices for an app with no
@@ -1666,9 +1709,16 @@ static void DMForceQuitBundle(NSString *bundleID) {
     DM_FEATURE_MARK("force-quit-as-user-quit");
     // (the TV desktop's last window of the app: its stages leave the switcher once the TV's empty desktop came -- a stage taken out before that
     //  transition began made SpringBoard raise inside it and hold every later launch, 1.8.8.2 B86; SMAfterHome.h DMSMAfterTVEmptyHolds)
-    if (!DMSMAfterTVEmptyHolds(bundleID, remove)) remove();   // (SpringBoard's own swipe-up kill, where the app has a card of its own)
+    // (a removal that runs later -- held for the TV's empty desktop, or the second one 0.6 s on -- is for the instance that was quit: the app
+    //  opened again meanwhile -- the user's tap, Relaunch -- has a card and a scene of its own, and removing those ended it again, or took the
+    //  scene from under its new window: QuitPurge.h MSBDQuitActsOnApp)
+    void (^removeLate)(void) = ^{
+        if (!DMQuitActsOn(bundleID)) { DMLog([NSString stringWithFormat:@"[action] force quit %@: opened again since, its late switcher removal is not run", bundleID]); return; }
+        remove();
+    };
+    if (!DMSMAfterTVEmptyHolds(bundleID, removeLate)) remove();   // (SpringBoard's own swipe-up kill, where the app has a card of its own)
     BKSTerminateApplicationForReasonAndReportWithDescription(bundleID, 1, false, @"killed from app switcher");   // (the same request: 0xDEADFA11, graceful)
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (!DMSMAfterTVEmptyHolds(bundleID, remove)) remove(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (!DMSMAfterTVEmptyHolds(bundleID, removeLate)) removeLate(); });
     };
     if (windowed) {
         (void)DMQuitPurgePrepare(bundleID, YES, nil);
@@ -3431,6 +3481,7 @@ static void DMAMCmdTabTick(void);   // (ActMonDock.h: the apps seen in front sin
 static void DMWindowedGripsFollow(void);   // (every engine's resize grips in the colour their inputs give now -- with the Stage Manager engine's grips, below)
 static BOOL DMRStripTickNeeded(void);   // (RecentStrip.h: YES only while the strip is on or a cleanup tick is due)
 static void DMRStripTick(void);   // (RecentStrip.h: the recent windows strip, 1.8.8.2 F29)
+static void DMMemRelaunchTick(void);   // (MemoryMenu.h: Relaunch opens its app once the quit is over)
 static void DMSyncWindowsForLibraryBody(void) {
     DM_PERF("guided", DMWatchGuidedAccess());
     DM_PERF("stagemgr", DMStageManagerWatch());
@@ -3451,6 +3502,7 @@ static void DMSyncWindowsForLibraryBody(void) {
     DM_PERF("audio", DMWatchAudioPlaying());
     DM_PERF("fittoggle", DMWatchFitToggle());
     DM_PERF("fitclosures", DMWatchFitClosures());
+    DMMemRelaunchTick();   // (MemoryMenu.h: a Relaunch that waits for its app's old window to go -- nothing to do unless one waits)
     DM_PERF("focuscatch", DMUpdateFocusCatchers());
     DM_PERF("sofa", DMWatchSofaScore());   // SofaScore only: quick relaunch into its phone/iPad layout when its window crosses 700 pt
     DM_PERF("kbpill", DMPlaceKeyboardPill());
@@ -3461,6 +3513,7 @@ static void DMSyncWindowsForLibraryBody(void) {
     if (DMRStripTickNeeded()) DM_PERF("rstrip", DMRStripTick());   // (the recent windows strip, RecentStrip.h: skipped while off)
     DM_PERF("zetsu", DMWatchZetsu());
     DM_PERF("grips", DMWindowedGripsFollow());   // (Tint Resize Handles, light or dark, an app's tint: every engine's grips at once, 1.8.7.5)
+    if (DMShowResizeHandlesTickNeeded()) DM_PERF("handles", DMShowResizeHandlesFollow());   // (Show Resize Handles, ShowResizeHandles.h: skipped at rest when Always)
     DM_PERF("gamebar", DMWatchBarOverHidingApp());
     DM_PERF("fade", DMSyncWindowFade());
 }
@@ -3908,6 +3961,16 @@ static SBApplication *DMAppForBundle(NSString *bundleID) {
     id controller = [c respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)((id)c, shared) : nil;
     SEL lookup = NSSelectorFromString(@"applicationWithBundleIdentifier:");
     return bundleID.length && [controller respondsToSelector:lookup] ? ((id (*)(id, SEL, id))objc_msgSend)(controller, lookup, bundleID) : nil;
+}
+// The app's process now, as SpringBoard has it: its pid; 0: none; -1: one that is starting (SpringBoard keeps a process record for the app from
+// -[SBApplication _processWillLaunch:] on, before the process has its pid).
+static int DMAppPid(NSString *bundleID) {
+    SBApplication *app = DMAppForBundle(bundleID);
+    SEL stateSel = NSSelectorFromString(@"processState"), pidSel = NSSelectorFromString(@"pid");
+    id ps = [app respondsToSelector:stateSel] ? ((id (*)(id, SEL))objc_msgSend)(app, stateSel) : nil;
+    if (!ps) return 0;
+    int pid = [ps respondsToSelector:pidSel] ? ((int (*)(id, SEL))objc_msgSend)(ps, pidSel) : 0;
+    return pid > 0 ? pid : -1;
 }
 static UIView *DMTopStage(void);
 static NSString *DMStageBundle(UIView *stage);
@@ -4688,7 +4751,10 @@ static void DMZetsuMacShape(UIWindow *w, UIView *menu, UIView *toolbar) {
         CGSize rs = root.bounds.size;
         CGRect bf = CGRectMake(side == 0 ? 0 : rs.width - 32.0, rs.height - 32.0, 32.0, 32.0);
         if (fabs(box.frame.origin.x - bf.origin.x) > 0.25 || fabs(box.frame.origin.y - bf.origin.y) > 0.25) box.frame = bf;
-        UIView *g = box.subviews.firstObject; UIColor *gc = DMResizeGripColorFor(DMZetsuWindowBundle(w), dark);
+        UIView *g = box.subviews.firstObject;
+        BOOL showGrip = DMShowResizeHandlesForStage(w);
+        if (g && g.hidden == showGrip) g.hidden = !showGrip;
+        UIColor *gc = DMResizeGripColorFor(DMZetsuWindowBundle(w), dark);
         if (![g.backgroundColor isEqual:gc]) g.backgroundColor = gc;
     }
     DMPinSyncBarButton(menu, DMPinStageKeyForBundle(DMZetsuWindowBundle(w)), NO, w == DMZetsuOrdered().lastObject);
@@ -9177,7 +9243,7 @@ UIColor *DMIconAccent(NSString *bundleID) {
 // notify state "com.besiktasliseba.appbridge.tint.<hash>" (bit 32 set = valid, then 8-bit R, G, B, A). An app with no tint yet, or a white, black or
 // grey one (X), keeps the neutral grip.
 static BOOL gTintGrips = YES;
-static BOOL gSMAppleHandles = NO;   // (Stage Manager engine: Settings > Resize Handles = Stage Manager)
+static BOOL gSMAppleHandles = NO; static BOOL (*gDMShowHandlesSMCardFn)(UIView *) = NULL;   // (Stage Manager engine: Settings > Resize Handles = Stage Manager; ShowResizeHandles.h)
 static BOOL gSMStripSwipe = NO;     // (Stage Manager engine: Settings > Recent Apps with Left-Edge Swipe, off unless switched on)
 static void DMSMStripClearSlowEnd(void);   // (below, by DMSMStripRevealBegin: review 1.8.4.5 M1's stop for a slow end, cleared when the switch is turned on)
 static UIColor *DMResizeGripColorFor(NSString *bundleID, BOOL dark) {
@@ -9449,7 +9515,7 @@ static void DMRestyleWindowButtons(AXWindowView *w) {
             SEL opaque = NSSelectorFromString(@"setHitTestsAsOpaque:");
             if ([sizeChanger.layer respondsToSelector:opaque]) ((void (*)(id, SEL, BOOL))objc_msgSend)(sizeChanger.layer, opaque, YES);
             [DMMWResizeCatchUp watch:sizeChanger];
-            grip.hidden = sizeChanger.hidden;
+            grip.hidden = sizeChanger.hidden || !DMShowResizeHandlesForStage(w);
             grip.backgroundColor = DMResizeGripColorFor([w bundleIdentifier], darkStyle);
             grip.transform = CGAffineTransformMakeRotation(M_PI_4);   // "\" — points into the bottom-right corner
             grip.center = CGPointMake(32.0 - kMilkyWayCorner, 32.0 - kMilkyWayCorner);   // 12 pt in from the corner, like Aerial 3.0
@@ -10972,7 +11038,7 @@ static void DMStyleStage(UIView *stage) {
                 [stage insertSubview:grip aboveSubview:inner];
             }
             BOOL handleLive = [handle isKindOfClass:[UIView class]] && !handle.hidden;
-            grip.hidden = !handleLive;
+            grip.hidden = !handleLive || !DMShowResizeHandlesForStage(stage);
             if (handleLive) {
                 grip.backgroundColor = DMResizeGripColorFor(DMStageBundle(stage), dark);
                 grip.transform = CGAffineTransformMakeRotation(side == 0 ? -M_PI_4 : M_PI_4);   // "/" bottom-left, "\" bottom-right
@@ -12575,6 +12641,7 @@ static void DMSofaRelaunch(UIView *window, CGFloat width, int layout) {
         waitGone = nil;
         CFTimeInterval t1 = CACurrentMediaTime();
         DMSendWindowSize(kSofaBundle, CGSizeMake(width, MAX(1.0, frame.size.height - 33.0)));   // the size MacAppBridge decides the layout from
+        DMQuitOpenedAgain(kSofaBundle);   // (opened again by us: the quit's late switcher clean-up is not for the new instance)
         if (e == DMEngineAerial) DMAerialTrigger(kSofaBundle, frame);
         else if (e == DMEngineMilkyWay) {
             gPendingWindowFrame = frame;
@@ -16476,7 +16543,7 @@ static CGSize gMenuBuiltForScreen = {0, 0};         // the screen size at that s
 // A trackpad's or mouse's scroll into the menu window, and into the native windows' layer, while their container is turned with the screen (16 and
 // later): the orientation UIKit turns its delta by, set where each container is turned, 0 while it is not (common/ScrollTurn.h, DMScrollDeltaToFixed).
 // Read from any thread.
-static _Atomic int gDMMenuScrollTurn = 0, gDMNativeScrollTurn = 0;
+static _Atomic int gDMMenuScrollTurn = 0, gDMNativeScrollTurn = 0, gDMNativePinnedScrollTurn = 0;   // (the pinned windows' layer lies by itself: GitHub #22)
 static void DMScrollTurnWindowClass(Class sub);   // (our two window classes answer it for that turn: near DMScrollRoutingInit)
 static IMP gDMScrollTurnOwnOverridden = NULL, gDMScrollTurnOwnWindowOrient = NULL;   // (the windows' own answers, their base class's: DMScrollTurnWindowClass)
 static CGVector (*o_DMScrollDeltaToFixed)(id, SEL, CGVector) = NULL;   // (UIKit's turn of a scroll's delta, hooked once its shape is checked: DMScrollTurnInit)
@@ -17924,6 +17991,8 @@ static void DMSwitcherTransitionDidEndPurge(id self, SEL _cmd, id coordinator, i
     for (NSString *b in [gQuitPurgeUntil.allKeys copy]) {
         double until = [gQuitPurgeUntil[b] doubleValue];
         if (now >= until) { [gQuitPurgeUntil removeObjectForKey:b]; continue; }
+        // (opened again since its quit: the card in the list is the new instance's, and this purge window is over -- MSBDQuitActsOnApp)
+        if (!DMQuitActsOn(b)) { [gQuitPurgeUntil removeObjectForKey:b]; DMLog([NSString stringWithFormat:@"[quitpurge] %@ opened again since its quit: no purge at this transition's end", b]); continue; }
         BOOL inTo = DMQuitLayoutContainsBundle(toLayout, b, NULL);
         BOOL inRecents = NO;
         for (id al in ([recents isKindOfClass:[NSArray class]] ? recents : @[])) {
@@ -17933,8 +18002,8 @@ static void DMSwitcherTransitionDidEndPurge(id self, SEL _cmd, id coordinator, i
             NSString *bid = [b copy];
             dispatch_async(dispatch_get_main_queue(), ^{
                 id swNow = DMSwitcherController();
-                if (!DMSMAfterTVEmptyHolds(bid, ^{ DMQuitPurgeSwitcherItems(DMSwitcherController(), bid); })) {
-                    DMQuitPurgeSwitcherItems(swNow, bid);
+                if (!DMSMAfterTVEmptyHolds(bid, ^{ if (DMQuitActsOn(bid)) DMQuitPurgeSwitcherItems(DMSwitcherController(), bid); })) {
+                    if (DMQuitActsOn(bid)) DMQuitPurgeSwitcherItems(swNow, bid);
                 }
             });
         }
@@ -20052,9 +20121,16 @@ static void DMNativeTick(void) {
             DMNativeSetActive(nil);
         }
     }
-    static CGSize last;
+    static CGSize last; static long lastOrientation;
     CGSize now = [UIScreen mainScreen].bounds.size;
-    if (!CGSizeEqualToSize(now, last)) { last = now; [gNativeLayer setNeedsLayout]; if (gNativePinnedLayer && !gNativePinnedLayer.hidden) [gNativePinnedLayer setNeedsLayout]; }   // (backup: the layer's own layout pass does the turn)
+    long orientationNow = DMRealInterfaceOrientation();
+    // (backup: the layer's own layout pass does the turn. A turn to the other landscape (3 <-> 4) or upside down keeps the screen's size, and on
+    //  iPadOS 16 a layer that keeps its own shape gets no layout pass then: its container kept the old half turn and the windows in it showed
+    //  upside down -- iPadOS 16.7.7, Finder after 3 -> 4, 4 Dec, GitHub #22's round. The orientation counts too.)
+    if (!CGSizeEqualToSize(now, last) || orientationNow != lastOrientation) {
+        last = now; lastOrientation = orientationNow;
+        [gNativeLayer setNeedsLayout]; if (gNativePinnedLayer && !gNativePinnedLayer.hidden) [gNativePinnedLayer setNeedsLayout];
+    }
     DMNativeApplyLevel();
 }
 // Guided Access (1.3.7, audit M-7). A session keeps the iPad in one app. SpringBoard's own ways out are Guided Access's to stop (GAXSpringboardServer: app and URL opens, Spotlight, the
@@ -24651,6 +24727,7 @@ static void DMLoadPrefs(void) {
         uint64_t want = tint ? 1 : 2;
         if (tintToken && want != tintPublished) { notify_set_state(tintToken, want); tintPublished = want; }
     }
+    DMShowResizeHandlesLoadPref();   // (Show Resize Handles: Always / Front Window Only / Never, ShowResizeHandles.h)
     {   // Esc Ends Typing in Windows (on unless switched off): published for MacAppBridge in every app (apps cannot read these preferences), state 1 on / 2 off
         BOOL esc = YES;
         CFPropertyListRef escRef = CFPreferencesCopyValue(CFSTR("escEndsTyping"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -24666,10 +24743,11 @@ static void DMLoadPrefs(void) {
         if (amRef) { if (CFGetTypeID(amRef) == CFBooleanGetTypeID()) amOn = CFBooleanGetValue(amRef); CFRelease(amRef); }
         DMAMApplyPref(amOn);
     }
-    {   // Scroll Menus That Don't Fit (1.8.8.2, MenuStrip.h): on unless switched off
+    {   // Scroll Menus That Don't Fit (1.8.8.2, MenuStrip.h): on unless switched off; not offered in 1.8.9.5 (MSBD_SCROLL_MENUS_SHIPPED 0): off, a stored YES ignored
         BOOL scroll = YES;
         CFPropertyListRef scrollRef = CFPreferencesCopyValue(CFSTR("scrollMenus"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         if (scrollRef) { if (CFGetTypeID(scrollRef) == CFBooleanGetTypeID()) scroll = CFBooleanGetValue(scrollRef); CFRelease(scrollRef); }
+        scroll = MSBD_SCROLL_MENUS_SHIPPED && scroll;
         if (scroll != gScrollMenus) DMLog([NSString stringWithFormat:@"[menustrip] Scroll Menus That Don't Fit %@", scroll ? @"on" : @"off"]);
         gScrollMenus = scroll;
     }
@@ -26326,15 +26404,19 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
             rightLeadOther = MSBDBarEndLead(iconsEnd, trailLead, regionLead, ours, dateOff ? -dateRoom : dateRoom);
         }
         // Live Activities (Settings > Status Bar > Live Activities in Menu Bar, 1.8.4): their pills left of the status icons and ours, as a Mac's
-        // (LiveActivities.h); the keyboard button and Control Center's pull region go by where they start.
+        // (LiveActivities.h); the keyboard button and Control Center's pull region go by where they start. Where they show they are part of the
+        // right end for the titles (1.8.9.5, common/BarEnds.h MSBDBarEndWithPills: the left half no longer keeps the titles off them).
+        CGFloat pillsFrom = left;
         left = DMLALayoutPills(fg, left, timeCentre.y, k);
         if (left < CGFLOAT_MAX && fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0) gStatusIconsLeft = rtl ? 0.0 : left;   // (the keyboard button's place: left-to-right only, see DMPlaceKeyboardPill)
+        if (left < pillsFrom) { rightLead = MSBDBarEndWithPills(rightLead, left); rightLeadOther = MSBDBarEndWithPills(rightLeadOther, left); }
     }
 
     // ---- the menu titles: the app's name (or "Finder" with no app open), File, Edit, the app's own menus, Go, Window, Display, Audio ----
-    // In the left half (D62), and since 1.8.8.1 never up to the right end: they end a title gap before where it starts without the date
-    // (common/BarEnds.h: the owner, 21 Nov, a narrow bar in portrait with many status icons). What does not fit goes from the end, the app's own first.
-    CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width / 2.0 - 24.0;   // stay in the left half (locked: no room, so every title hides)
+    // Up to the right end: they end a title gap before where it starts without the date (common/BarEnds.h, since 1.8.8.1: the owner, 21 Nov, a
+    // narrow bar in portrait with many status icons). Since 1.8.9.5 no longer in the bar's left half (D62; the owner, 4 Dec, Safari on the 11" in
+    // landscape: its last menus scrolled away with half the bar empty). What does not fit goes from the end, the app's own first.
+    CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width;   // (the bar's end; locked: no room, so every title hides)
     titleMaxRight = MSBDBarTitlesEnd(titleMaxRight, dateOff ? rightLead : rightLeadOther, endsGap);
     CGFloat appRight = DMLayoutTitle(fg, rtl, kAppLabelKey, kAppButtonKey, kAppPillKey, appName, UIFontWeightBold, timeFont,
                                      timeCentre.y, titlesStart, titleMaxRight,
@@ -26465,7 +26547,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         ((UIView *)objc_getAssociatedObject(fg, kViewButtonKey)).hidden = YES;
     }
     // (Scroll Menus That Don't Fit, 1.8.8.2: where the rule above left the app's last menus out, the titles between its name and our Go are a strip
-    //  that scrolls instead, ours at the place kept for them -- statusbar/MenuStrip.h; anywhere else it changes nothing)
+    //  that scrolls instead, ours right after it (1.8.9.5) -- statusbar/MenuStrip.h; anywhere else it changes nothing)
     DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, amBundle, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd);
     objc_setAssociatedObject(fg, kAMShownKey, [amShown copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMAMHideSlots(fg, amShown.count);   // (the slots not used now: an app with fewer menus, another app, no room)
@@ -33374,6 +33456,7 @@ static void DMRunTrigger(NSString *cmd) {
     else if ([cmd hasPrefix:@"dset_"] && DMDispSettingsTrigger(cmd)) {}   // Display Settings: dset_open_ipad / _tv, dset_state, dset_set_<ROW>_<v>, dset_reset_<ROW>, dset_useipad_ask / _ok, dset_close (DisplaySettings.h)
     else if (([cmd hasPrefix:@"lockpage_"] || [cmd hasPrefix:@"deskview_"]) && DMLockFirstPageTrigger(cmd)) {}   // Fix View to First Page and Desktop View menu tests (LockFirstPage.h)
     else if ([cmd isEqualToString:@"rzinfo"]) DMRZInfo();   // rzinfo: macOS's resize pointers -- the engines' grips, the recognizers, the fact (ResizeFact.h; read-only)
+    else if ([cmd isEqualToString:@"handlesinfo"]) DMShowResizeHandlesInfo();   // handlesinfo: Show Resize Handles -- every window's handle mark and touch box (ShowResizeHandles.h; read-only)
     else if ([cmd hasPrefix:@"ptrshake"] && DMPtrShakeTrigger(cmd)) {}   // ptrshake_info / ptrshake_sim (PointerShakeSB.h)
     else if ([cmd isEqualToString:@"ptrinfo"]) DMPtrInfo();   // ptrinfo: the pointer's place with another display -- the iPad's region, the hovers (PointerRegion.h; read-only)
     else if (([cmd hasPrefix:@"disp"] || [cmd hasPrefix:@"tvdesk_"] || [cmd hasPrefix:@"dockhide_"] || [cmd hasPrefix:@"tvhover_"]) && DMDispSpikeTrigger(cmd)) {}   // the 1.8.7 per-display spike: dispinfo, dispscale_, tvdesk_, dockhide_, tvhover_ (DisplaySpike.h)
@@ -36488,6 +36571,8 @@ static void DMAerial5Theme(UIView *stage) {
             if (box.hidden == live) box.hidden = !live;
             if (!live) continue;
             UIView *grip = box.subviews.firstObject;
+            BOOL showGrip = DMShowResizeHandlesForStage(stage);
+            if (grip && grip.hidden == showGrip) grip.hidden = !showGrip;
             UIColor *gc = DMResizeGripColorFor(DMStageBundle(stage), dark);
             if (![grip.backgroundColor isEqual:gc]) grip.backgroundColor = gc;
             CGRect bf = CGRectMake(side == 0 ? cf.origin.x : CGRectGetMaxX(cf) - 32.0, CGRectGetMaxY(cf) - 32.0, 32.0, 32.0);
@@ -43219,7 +43304,7 @@ static CGVector DMScrollDeltaToFixed(id self, SEL _cmd, CGVector d) {
     int to = 0;
     if (w && w == gMenuWindow) to = atomic_load(&gDMMenuScrollTurn);
     else if (w && w == gNativeLayer) to = atomic_load(&gDMNativeScrollTurn);
-    else if (w && w == gNativePinnedLayer) to = atomic_load(&gDMNativeScrollTurn);
+    else if (w && w == gNativePinnedLayer) to = atomic_load(&gDMNativePinnedScrollTurn);   // (its own turn: it can lie unlike the native layer, GitHub #22)
     if (!to || !gDMScrollTurnOwnOverridden) return o_DMScrollDeltaToFixed(self, _cmd, d);   // (not turned, or the window class could not answer it)
 #if DEBUG
     if (gDMScrollTurnTestOff || DMTestFlag("/tmp/msb-scrollturn-off")) return o_DMScrollDeltaToFixed(self, _cmd, d);   // (tests: UIKit's own turn, to compare)
@@ -46416,6 +46501,7 @@ static UIView *DMSMCardOfView(UIView *v);   // (below, with the title bars)
 void DMSMRefreshBars(void) {
     DMLightGroupsRefresh();   // (the active app as the lights see it, first: every bar's lights from it)
     for (DMSMTitleBar *b in gSMBars.allObjects) { [b dm_updateLights]; [b.card setNeedsLayout]; if (b.card) DMSMReapplyGrabbers(b.card); }
+    DMShowResizeHandlesSyncSMCards();
     // (the window order changed: which full-screen card's status bar copy is the menu bar may have too -- every copy in a window card, dressed or not
     //  yet: the one that is the menu bar now may never have been, its card was below another until now; a hold ends once it is dressed, as at its
     //  own layout)
@@ -48116,7 +48202,8 @@ static void DMSMPlaceGrips(UIView *card, NSString *bundle, BOOL show) {
     for (int side = 0; side < 2; side++) {
         char *key = side == 0 ? &kSMGripLKey : &kSMGripRKey;
         UIView *grip = objc_getAssociatedObject(card, key);
-        if (!show || gSMAppleHandles) { grip.hidden = YES; continue; }
+        BOOL allow = !gDMShowHandlesSMCardFn || gDMShowHandlesSMCardFn(card);
+        if (!show || !allow || gSMAppleHandles) { grip.hidden = YES; continue; }
         if (!grip) {
             grip = DMMakeResizeGrip();
             objc_setAssociatedObject(card, key, grip, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -49711,7 +49798,8 @@ static void DMSMReapplyGrabbers(UIView *card) {   // (Settings > Resize Handles 
 %hook SBAppResizeGrabberView
 - (void)setAlpha:(CGFloat)a {
     if (!gSMGrabberOwnAlpha) objc_setAssociatedObject(self, &kSMGrabberAppleAlphaKey, @(a), OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (what Apple wants: back when the style changes -- never our own write)
-    %orig((DMSMEngine() && !gSMAppleHandles) ? 0.0 : a);
+    BOOL hide = DMSMEngine() && (!gSMAppleHandles || (gDMShowHandlesSMCardFn && !gDMShowHandlesSMCardFn(DMSMCardOfView((UIView *)self))));
+    %orig(hide ? 0.0 : a);
 }
 - (void)layoutSubviews {
     %orig;
@@ -49725,10 +49813,12 @@ static void DMSMReapplyGrabbers(UIView *card) {   // (Settings > Resize Handles 
     if (!pill && DMNewOS()) for (UIView *v in me.subviews) for (UIView *w in v.subviews) if ([NSStringFromClass([w class]) containsString:@"Pill"]) pill = w;
     UIView *tint = objc_getAssociatedObject(me, &kSMGrabberTintKey);
     UIView *card = DMSMCardOfView(me);
+    BOOL showGrabber = gSMAppleHandles && (!gDMShowHandlesSMCardFn || gDMShowHandlesSMCardFn(card));
+    if (!showGrabber && me.alpha > 0) DMSMGrabberAlphaOurs(me, 0);
     BOOL dark = me.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
     UIColor *tc = card ? DMResizeGripColorFor(DMSMCardBundle(card), dark) : nil;
     BOOL tinted = tc && ![tc isEqual:DMResizeGripColor(dark)];   // (an app with no tint of its own keeps Apple's white arc)
-    BOOL want = gSMAppleHandles && gTintGrips && pill && card && tinted;
+    BOOL want = showGrabber && gTintGrips && pill && card && tinted;
     pill.hidden = want;
     if (!want) { tint.hidden = YES; return; }
     if (!tint) {
@@ -51337,6 +51427,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         });
     }
 #endif
+    gDMShowHandlesSMCardFn = DMShowResizeHandlesForSMCard;
     if (!DMCtorSkip("loadprefs")) DMLoadPrefs();
     if (!DMCtorSkip("dispprefs")) DMDispInit();   // (1.8.7: the per-display settings' registry and caches, DisplayPrefs.h)
     if (!DMCtorSkip("dispsettings")) DMDispSettingsInit();
@@ -51517,5 +51608,6 @@ static void DMQuitInstallCmdQShortcut(void) {
 #include "TitleBarTap.h"
 #include "WindowFront.h"   // (windows brought to the front as on a Mac, on every engine: 1.8.4.1 item 6)
 #include "WindowPin.h"     // (Pin Window across every engine and built-in Mac windows: 1.8.9.2)
+#include "ShowResizeHandles.h"   // (Show Resize Handles: Always / Front Window Only / Never across every engine: 1.8.9.5)
 #include "KeepCovered.h"   // (Keep Covered Windows in Front, off unless switched on: 1.8.4.1 item 7)
 #include "BarReveal.h"   // (the menu bar over a full-screen app that hides it: the pointer at the top edge or a swipe down, 1.8.4.3 item 12)

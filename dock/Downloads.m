@@ -44,7 +44,14 @@
 #import "DMIconTheme.h"   // (1.7.5 item 7: the folder as an app icon of its own, com.besiktasliseba.macstatusbar.downloads, that an icon theme can change)
 #include "../common/StandardRenderer.h"
 #include "../common/MemoryPressure.h"
+#include "../common/DownloadsStackStyle.h"   // (Stack Style: the tweak's own or the Mac's fan / grid; its plain-C rules)
+#include "../statusbar/MacFolder.h"          // (Stack Style: a folder in the Mac style's fan, grid and pile is the macOS folder Finder and the desktop draw)
 static BOOL DMDockIconLift(void) { return MSBDIPadPointerEffects(); }
+// Stack Style: Settings > Dock > Downloads > Stack Style -- the tweak's own stack (default) or a Mac one. Read with the Dock's other settings
+// (Dock.x DMLoadPrefs -> DMDownloadsSetStyle), so a change is live: an open stack closes, the Dock icon is drawn again.
+// 1.8.9.5: switched off (MSBD_DL_STYLE_SHIPPED 0, common/DownloadsStackStyle.h): the style stays the tweak's own whatever is stored, and the Mac
+// style's three entry points (the fan or grid from -presentItems:, the pile in -dm_layoutPile, the pile following the warm list) test the constant.
+static int gDLStyle = MSBD_DL_STYLE_TWEAK;
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
 #pragma mark - model
@@ -307,6 +314,89 @@ static NSArray<DMDownload *> *DMSearchIndex(NSArray<DMDownloadSource *> *sources
     return all;
 }
 
+// ---- Warm list (a cached open in 0 ms): the stack's list kept warm. The sources and their newest items are read in the
+// background when a watched Downloads folder changes (the download progress vnode watch, DownloadProgress.h: an item came, went or was renamed -- not as a file
+// grows), when the Dock's settings change, and once at the first layout; a tap then opens at once from them and reads the folders again behind
+// the open stack (-dm_refreshOpenFromDisk), which updates in place what changed (also a Downloads From choice, whose rows post nothing). The Mac
+// style's Dock icon piles its newest items from them (Stack Style Mac). Nothing runs at rest: no timer; one read at a time, one more if asked meanwhile.
+static NSArray<DMDownloadSource *> *gDLSnapSources;   // (main thread)
+static NSArray<DMDownload *> *gDLSnapItems;
+static BOOL gDLSnapReading, gDLSnapAgain, gDLSnapSoon, gDLSnapWanted = YES;
+static void DMDLPileItemsChanged(void);
+// The stack's sources and items as a tap reads them (debug builds: a test's own folder only, or an empty stack -- never the user's downloads).
+static NSArray<DMDownloadSource *> *DMDLStackSources(void) {
+    NSArray<DMDownloadSource *> *sources = DMSources();
+#if DEBUG
+    {   // (test: the stack shows only a folder of the test's own made-up files, never the user's downloads: /tmp/dockmag-dlfolder holds its path, 1.8.8.1)
+        NSString *f = [[NSString stringWithContentsOfFile:@"/tmp/dockmag-dlfolder" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (f.length) { DMDownloadSource *t = [DMDownloadSource new]; t.name = @"Test"; t.folder = [NSURL fileURLWithPath:f isDirectory:YES]; sources = @[t]; }
+    }
+#endif
+    return sources;
+}
+static NSArray<DMDownload *> *DMDLStackItems(NSArray<DMDownloadSource *> *sources) {
+    NSArray<DMDownload *> *items = DMScan(sources, 40);
+#if DEBUG
+    if (access("/tmp/dockmag-empty", F_OK) == 0) items = @[];   // (test: the panel as it looks with no downloads)
+#endif
+    return items;
+}
+// The same list? (by place, date and size: a file replaced under its name counts as changed; the sources by their folders)
+static BOOL DMDLSameItems(NSArray<DMDownload *> *a, NSArray<DMDownload *> *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++)
+        if (![a[i].url.path isEqualToString:b[i].url.path ?: @""] || ![a[i].date isEqualToDate:b[i].date] || a[i].size != b[i].size) return NO;
+    return YES;
+}
+static BOOL DMDLSameSources(NSArray<DMDownloadSource *> *a, NSArray<DMDownloadSource *> *b) {
+    if (a.count != b.count) return NO;
+    for (NSUInteger i = 0; i < a.count; i++) if (![a[i].folder.path isEqualToString:b[i].folder.path ?: @""] || ![a[i].name isEqualToString:b[i].name ?: @""]) return NO;
+    return YES;
+}
+static BOOL gDLStackOpen;   // (a stack is open: set by -presentItems:..., cleared by -dismissAnimated:)
+static void DMDLOpenStackFollows(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items);
+static void DMDLSnapshotSet(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items) {
+    BOOL same = gDLSnapItems && DMDLSameItems(gDLSnapItems, items);
+    gDLSnapSources = sources; gDLSnapItems = items ?: @[];
+    if (same) return;
+    DMDLPileItemsChanged();
+    if (gDLStackOpen) DMDLOpenStackFollows(sources, items ?: @[]);   // (an item came, went or finished while a stack is open: it shows it -- both styles)
+}
+static void DMDLSnapshotRefresh(void) {
+    if (!gDLSnapWanted) return;
+    if (gDLSnapReading) { gDLSnapAgain = YES; return; }
+    gDLSnapReading = YES;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSArray<DMDownloadSource *> *sources = DMDLStackSources();
+        NSArray<DMDownload *> *items = DMDLStackItems(sources);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            gDLSnapReading = NO;
+            DMDLSnapshotSet(sources, items);
+            if (gDLSnapAgain) { gDLSnapAgain = NO; DMDLSnapshotRefresh(); }
+        });
+    });
+}
+// The warm list can open the stack now. (Debug builds: not when a test's own folder -- or an empty stack -- was set since it was read, so a test
+// never shows the user's downloads, not even for the moment before the read behind the open stack.)
+static BOOL DMDLWarmUsable(void) {
+    if (!gDLSnapItems || !gDLSnapSources) return NO;
+#if DEBUG
+    NSString *f = [[NSString stringWithContentsOfFile:@"/tmp/dockmag-dlfolder" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    BOOL testNow = f.length > 0, testThen = gDLSnapSources.count == 1 && [gDLSnapSources.firstObject.name isEqualToString:@"Test"];
+    if (testNow != testThen || (testNow && ![gDLSnapSources.firstObject.folder.path isEqualToString:f])) return NO;
+    if (access("/tmp/dockmag-empty", F_OK) == 0 && gDLSnapItems.count) return NO;
+#endif
+    return YES;
+}
+// A watched folder changed (the download progress watch, on its queue) or the settings did: one read 0.25 s later for a burst of changes.
+static void DMDLSnapshotStale(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gDLSnapSoon || !gDLSnapWanted) return;
+        gDLSnapSoon = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ gDLSnapSoon = NO; DMDLSnapshotRefresh(); });
+    });
+}
+
 #import "DownloadProgress.h"
 
 static NSArray<DMDownload *> *DMActiveDownloadsSnapshot(void) {
@@ -468,8 +558,15 @@ static NSCache *DMThumbCache(void) {
     });
     return c;
 }
-static void DMLoadThumbnail(DMDownload *d, void (^done)(UIImage *image)) {
-    NSString *key = [NSString stringWithFormat:@"%@|%f", d.url.path, (d.modified ?: d.date).timeIntervalSince1970];   // (the content's date: a file changed in place gets a new one)
+// Smoothness: a picture asked for by a panel that has closed since is not decoded -- the panel's close moves gDLThumbGen on (main thread);
+// a request remembers the one it was made in and its decode, on a worker, gives up first if that is gone (gen 0: the Dock icon's pile, always made).
+static _Atomic unsigned long gDLThumbGen = 1;
+static NSString *DMThumbKey(DMDownload *d) { return [NSString stringWithFormat:@"%@|%f", d.url.path, (d.modified ?: d.date).timeIntervalSince1970]; }   // (the content's date: a file changed in place gets a new one)
+static UIImage *DMThumbCached(DMDownload *d) { return d.url.path.length ? [DMThumbCache() objectForKey:DMThumbKey(d)] : nil; }
+static void DMLoadThumbnailIn(DMDownload *d, unsigned long gen, void (^done)(UIImage *image));
+static void DMLoadThumbnail(DMDownload *d, void (^done)(UIImage *image)) { DMLoadThumbnailIn(d, gDLThumbGen, done); }
+static void DMLoadThumbnailIn(DMDownload *d, unsigned long gen, void (^done)(UIImage *image)) {
+    NSString *key = DMThumbKey(d);
     UIImage *cached = [DMThumbCache() objectForKey:key];
     if (cached) { done(cached); return; }
     if (d.directory) return;
@@ -479,6 +576,7 @@ static void DMLoadThumbnail(DMDownload *d, void (^done)(UIImage *image)) {
     BOOL video = [@[@"mp4", @"mov", @"m4v"] containsObject:ext];
     if (!image && !pdf && !video) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        if (gen && gen != gDLThumbGen) return;   // (its panel closed before its turn: nothing decoded)
         UIImage *result = nil;
         @try {
             if (image) {
@@ -527,6 +625,77 @@ static NSString *DMAgeText(NSDate *date) {
     static NSRelativeDateTimeFormatter *f = nil;
     if (!f) { f = [NSRelativeDateTimeFormatter new]; f.unitsStyle = NSRelativeDateTimeFormatterUnitsStyleAbbreviated; f.dateTimeStyle = NSRelativeDateTimeFormatterStyleNumeric; }
     return [f localizedStringForDate:date relativeToDate:[NSDate date]];
+}
+
+// ---- Stack Style Mac: the Mac style's pictures. An item as Finder shows it (statusbar/Finder.h DMFinderIcon): a folder is the macOS folder (MacFolder.h, as
+// the desktop and Finder draw it), a file its type's document icon (iPadOS's, as Finder's list and icons show it), an app bundle its own icon; a
+// picture, a PDF or a video then its thumbnail (DMLoadThumbnail, the same bounded cache as the tweak's rows). Main thread; made once per kind and
+// size (bounded caches, emptied under memory pressure).
+static NSCache *DMDLIconCache(void) {
+    static NSCache *c; static dispatch_once_t once;
+    dispatch_once(&once, ^{ c = MSBDMakeBoundedCache(48, 3 * 1024 * 1024); });
+    return c;
+}
+static UIImage *DMDLItemIcon(DMDownload *d, CGFloat side) {
+    if (!(side >= 8.0)) side = 48.0;
+    BOOL folder = d.directory && ![d.url.pathExtension.lowercaseString isEqualToString:@"app"];
+    NSString *ext = d.url.pathExtension.lowercaseString ?: @"";
+    NSString *key = [NSString stringWithFormat:@"%@|%.0f", folder ? @"/folder" : ext, side];
+    UIImage *hit = [DMDLIconCache() objectForKey:key];
+    if (hit) return hit;
+    UIImage *made = nil;
+    if (folder) {
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:MSBDStandardRendererFormat(0.0, NO)];
+        made = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { DMDesktopDrawFolder(ctx.CGContext, side); }];
+    } else {
+        UIDocumentInteractionController *dic = d.url ? [UIDocumentInteractionController interactionControllerWithURL:d.url] : nil;
+        for (UIImage *i in dic.icons) if (!made || fabs(i.size.width - side) < fabs(made.size.width - side)) made = i;
+        if (!made) {   // (no type icon: the row's symbol, in its colour)
+            UIColor *tint = nil; NSString *sym = DMSymbolFor(d, &tint);
+            made = [[UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:side * 0.62 weight:UIImageSymbolWeightRegular]]
+                    imageWithTintColor:tint ?: [UIColor systemGrayColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+        }
+    }
+    if (made) [DMDLIconCache() setObject:made forKey:key cost:MSBDImageByteCost(made)];
+    return made;
+}
+// One item's picture drawn into a square (pile, fan, grid): a thumbnail with a thin white edge and a shadow, as a Mac draws a picture's icon; an
+// icon as it is, fitted.
+static void DMDLDrawItemPicture(CGContextRef c, UIImage *img, BOOL thumb, CGRect box) {
+    if (!img || img.size.width < 1 || img.size.height < 1) return;
+    CGFloat k = MIN(box.size.width / img.size.width, box.size.height / img.size.height);
+    CGSize s = CGSizeMake(img.size.width * k, img.size.height * k);
+    CGRect r = CGRectMake(CGRectGetMidX(box) - s.width / 2.0, CGRectGetMidY(box) - s.height / 2.0, s.width, s.height);
+    CGContextSaveGState(c);
+    CGContextSetShadowWithColor(c, CGSizeMake(0, box.size.width * 0.012), box.size.width * 0.03, [UIColor colorWithWhite:0 alpha:0.32].CGColor);
+    if (thumb) {
+        CGFloat e = MAX(1.0, box.size.width * 0.03);
+        [[UIColor whiteColor] setFill];
+        UIRectFill(CGRectInset(r, -e, -e));
+        CGContextSetShadowWithColor(c, CGSizeZero, 0, NULL);
+    }
+    [img drawInRect:r];
+    CGContextRestoreGState(c);
+}
+// The Dock icon as a stack (macOS's Display as Stack): the newest items piled, at most three (MSBDDLPileCount), the newest on top and straight, the
+// ones under it a little turned (MSBDDLPileAngleDeg). nil when there is nothing to pile (the folder is shown then, as a Mac shows an empty stack).
+static UIImage *DMDLPilePicture(NSArray<DMDownload *> *items, CGSize size) {
+    int n = MSBDDLPileCount(items.count);
+    if (!n || size.width < 8.0 || size.height < 8.0) return nil;
+    CGFloat side = MIN(size.width, size.height), box = round(side * 0.80);
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:size format:MSBDStandardRendererFormat(0.0, NO)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGContextRef c = ctx.CGContext;
+        for (int k = n - 1; k >= 0; k--) {   // (the oldest of the pile first: the newest lies on top)
+            DMDownload *d = items[(NSUInteger)k];
+            UIImage *thumb = DMThumbCached(d), *pic = thumb ?: DMDLItemIcon(d, box);
+            CGContextSaveGState(c);
+            CGContextTranslateCTM(c, size.width / 2.0, size.height / 2.0 - k * side * 0.02);
+            CGContextRotateCTM(c, MSBDDLPileAngleDeg(k) * M_PI / 180.0);
+            DMDLDrawItemPicture(c, pic, thumb != nil, CGRectMake(-box / 2.0, -box / 2.0, box, box));
+            CGContextRestoreGState(c);
+        }
+    }];
 }
 
 #pragma mark - an item's menu
@@ -607,12 +776,87 @@ static NSString *DMActiveSubText(DMDownload *d) {
 @property (nonatomic, strong) UIView *progressTrack;
 @property (nonatomic, strong) UIView *progressFill;
 @property (nonatomic, strong) DMDownloadCancelButton *cancelButton;
+@property (nonatomic) int look;                    // (Stack Style: 0 the tweak's row; DMDLLookGrid a Mac grid tile; DMDLLookFan a Mac fan item)
+@property (nonatomic, copy) NSString *poolKey;     // (smoothness: the item it shows, for its re-use by the next listing)
+- (instancetype)initWithDownload:(DMDownload *)d width:(CGFloat)width look:(int)look;
 - (void)dm_updateActiveFromDownload:(DMDownload *)d;
 @end
+enum { DMDLLookRow = 0, DMDLLookGrid = 1, DMDLLookFan = 2 };
 @implementation DMDownloadRow
-- (instancetype)initWithDownload:(DMDownload *)d width:(CGFloat)width {
+- (instancetype)initWithDownload:(DMDownload *)d width:(CGFloat)width { return [self initWithDownload:d width:width look:DMDLLookRow]; }
+// Stack Style Mac, the Mac style's item: a grid tile (the picture, its name under it in two lines) or a fan item (the picture, its name in a dark pill at its
+// left, the view as wide as both). The same control as the row: its tap, hold, menu, drag, cancel and assistive features are the row's.
+- (void)dm_buildMacLook:(DMDownload *)d width:(CGFloat)width {
+    BOOL fan = self.look == DMDLLookFan;
+    CGFloat pic = fan ? MSBD_DL_FAN_ICON : MSBD_DL_GRID_ICON;
+    CGFloat h = fan ? MSBD_DL_FAN_STEP : MSBD_DL_GRID_CELL_H;
+    UILabel *title = [UILabel new];
+    title.text = d.url.lastPathComponent;
+    title.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    title.userInteractionEnabled = NO;
+    CGRect picFrame;
+    if (fan) {
+        title.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium]; title.textColor = [UIColor whiteColor]; title.textAlignment = NSTextAlignmentCenter;
+        title.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.78]; title.layer.cornerRadius = 11.0; title.layer.cornerCurve = kCACornerCurveContinuous; title.clipsToBounds = YES;
+        CGFloat lw = MIN(200.0, ceil([title sizeThatFits:CGSizeMake(400.0, 22.0)].width) + 20.0);
+        CGFloat w = lw + 8.0 + pic;
+        self.frame = CGRectMake(0, 0, w, h);
+        title.frame = CGRectMake(0, round((h - 22.0) / 2.0), lw, 22.0);
+        picFrame = CGRectMake(w - pic, round((h - pic) / 2.0), pic, pic);
+    } else {
+        self.frame = CGRectMake(0, 0, width, h);
+        title.font = [UIFont systemFontOfSize:11.5]; title.textColor = [UIColor labelColor]; title.textAlignment = NSTextAlignmentCenter; title.numberOfLines = 2;
+        picFrame = CGRectMake(round((width - pic) / 2.0), 6.0, pic, pic);
+        title.frame = CGRectMake(3.0, CGRectGetMaxY(picFrame) + 4.0, width - 6.0, 30.0);
+    }
+    self.layer.cornerRadius = fan ? 0.0 : 9.0;
+    self.thumb = [[UIImageView alloc] initWithFrame:picFrame];
+    self.thumb.accessibilityIgnoresInvertColors = YES;
+    self.thumb.contentMode = UIViewContentModeScaleAspectFit;
+    self.thumb.userInteractionEnabled = NO;
+    self.thumb.image = DMDLItemIcon(d, pic);
+    self.thumb.alpha = d.active ? 0.86 : 1.0;
+    [self addSubview:self.thumb];
+    [self addSubview:title];
+    self.titleLabel = title;
+    if (!d.active) {   // (its thumbnail, drawn with a white edge as a Mac draws a picture's icon)
+        __weak DMDownloadRow *weakSelf = self; CGFloat side = pic;
+        DMLoadThumbnail(d, ^(UIImage *image) {
+            DMDownloadRow *me = weakSelf; if (!me || me.download.url != d.url) return;
+            UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side) format:MSBDStandardRendererFormat(0.0, NO)];
+            me.thumb.image = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { DMDLDrawItemPicture(ctx.CGContext, image, YES, CGRectMake(side * 0.06, side * 0.06, side * 0.88, side * 0.88)); }];
+        });
+        return;
+    }
+    // a download still coming: a bar across the bottom of its picture (macOS), and the x to stop it where its source can be told to
+    UIView *track = [[UIView alloc] initWithFrame:CGRectMake(CGRectGetMinX(picFrame) + 4.0, CGRectGetMaxY(picFrame) - 9.0, pic - 8.0, 5.0)];
+    track.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.46]; track.layer.cornerRadius = 2.5;
+    track.layer.borderWidth = 0.5; track.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.30].CGColor;
+    track.clipsToBounds = YES; track.userInteractionEnabled = NO;
+    [self addSubview:track];
+    self.progressTrack = track;
+    UIView *fill = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 0, 5.0)];
+    fill.backgroundColor = [UIColor systemBlueColor]; fill.layer.cornerRadius = 2.5; fill.userInteractionEnabled = NO;
+    [track addSubview:fill];
+    self.progressFill = fill;
+    if (d.cancellable) {
+        DMDownloadCancelButton *cancel = [DMDownloadCancelButton buttonWithType:UIButtonTypeSystem];
+        cancel.frame = CGRectMake(CGRectGetMaxX(picFrame) - 14.0, CGRectGetMinY(picFrame) - 6.0, 22.0, 22.0);
+        [cancel setImage:[UIImage systemImageNamed:@"xmark.circle.fill" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+        cancel.tintColor = fan ? [UIColor colorWithWhite:0.92 alpha:1.0] : [UIColor secondaryLabelColor];
+        cancel.pointerInteractionEnabled = YES;
+        cancel.accessibilityIdentifier = @"DMDownloadCancel";
+        [cancel addTarget:self action:@selector(dm_cancelTapped) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:cancel];
+        self.cancelButton = cancel;
+    }
+    [self dm_updateActiveFromDownload:d];
+}
+- (instancetype)initWithDownload:(DMDownload *)d width:(CGFloat)width look:(int)look {
     if (!(self = [super initWithFrame:CGRectMake(0, 0, width, 56)])) return nil;
     self.download = d;
+    self.look = look;
+    if (look != DMDLLookRow) { [self dm_buildMacLook:d width:width]; return self; }
     self.layer.cornerRadius = 10.0;
     self.thumb = [[UIImageView alloc] initWithFrame:CGRectMake(10, 6, 44, 44)];
     self.thumb.accessibilityIgnoresInvertColors = YES;   // (Smart Invert leaves pictures as they are, like Apple's own icons: 1.3.3, audit L-3)
@@ -721,6 +965,7 @@ static NSString *DMActiveSubText(DMDownload *d) {
 }
 - (void)setHighlighted:(BOOL)highlighted {
     if (self.download.active) { [super setHighlighted:NO]; self.backgroundColor = [UIColor clearColor]; return; }
+    if (self.look == DMDLLookFan) { [super setHighlighted:highlighted]; self.thumb.alpha = highlighted ? 0.55 : 1.0; return; }   // (Stack Style Mac: a fan item darkens its picture, as a Mac's)
     [super setHighlighted:highlighted];
     self.backgroundColor = highlighted ? [UIColor colorWithWhite:0.5 alpha:0.28] : [UIColor clearColor];
 }
@@ -779,6 +1024,7 @@ static NSString *DMActiveSubText(DMDownload *d) {
 @property (nonatomic, strong) NSArray<DMDownload *> *searchIndex;  // everything searchable (DMSearchIndex), nil until built
 @property (nonatomic, strong) NSArray<DMDownload *> *results;      // what the list shows now, newest first
 - (void)activeDownloadsDidChange:(BOOL)completedChanged;
+- (void)dm_applyMergedItemsInOpenPanel;
 @property (nonatomic, strong) DMDownloadsSearchField *searchField;
 @property (nonatomic, strong) UIScrollView *list;
 @property (nonatomic, strong) UILabel *emptyLabel;
@@ -795,6 +1041,7 @@ static NSString *DMActiveSubText(DMDownload *d) {
 - (void)holdKeys:(BOOL)hold;
 - (void)searchEscape;
 - (void)searchChanged;
+- (void)searchTyped;
 - (NSArray<UIView *> *)fillList:(NSArray<DMDownload *> *)items;
 // dragging an item out (Finder's own drag, see -rowPress:)
 @property (nonatomic, weak) DMDownloadRow *dragRow;   // the row held (armed), or nil
@@ -806,6 +1053,17 @@ static NSString *DMActiveSubText(DMDownload *d) {
 @property (nonatomic) BOOL holdMenuOpened;               // (the press held now opened its item's menu: its release opens nothing)
 - (void)openDownload:(DMDownload *)d;
 - (BOOL)openItemMenu:(DMDownloadRow *)row at:(CGPoint)sp how:(NSString *)how;
+// The Mac style (Stack Style: Mac) -- a fan or a grid, macOS's View Content As Automatic (MSBDDLMacView); 0 while the tweak's own list is open
+@property (nonatomic) int macView;
+@property (nonatomic) CGRect macIconFrame;                          // (the stack in the panel's window, as it opened)
+@property (nonatomic) int macDockSide;                              // (Settings > Dock > Position, as it opened: a side Dock gets the grid)
+@property (nonatomic) CGRect macPlatterFrame;                       // (the Dock's platter in the panel's window: beside a side Dock the grid's arrow clears it)
+@property (nonatomic, strong) UILabel *macMore;                     // (the fan's top pill: Open in Finder, or N More in Finder)
+// Smoothness: the search waits for a pause in the typing (MSBD_DL_SEARCH_PAUSE_MS), and the rows of items shown before are used again
+@property (nonatomic) unsigned long searchEdits;                    // (every edit of the field counts one; a pending search runs only if it is still the last)
+@property (nonatomic) BOOL searchPending;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, DMDownloadRow *> *rowPool;
+@property (nonatomic) unsigned long rowsMade;                       // (rows made since the panel opened: the test channel's count, not a setting)
 @end
 
 @implementation DMDownloadsSearchField
@@ -859,6 +1117,17 @@ static UIView *DMPanelArrowMake(int dir) {
     return arrow;
 }
 @implementation DMDownloadsPanelView
+- (BOOL)accessibilityPerformEscape { DMLog(@"[downloads] closes: escape (assistive feature)"); [[DMDownloadsPanel shared] dismissAnimated:YES]; return YES; }
+@end
+// Stack Style Mac: the Mac style's fan. Its view covers the panel's window and is see-through: a touch on none of its items (or its top pill) goes through to what
+// is under it, and so closes the stack as any touch outside does -- a Mac's fan is only its items. (The items sit in a list that does not scroll.)
+@interface DMDownloadsFanView : UIView
+@end
+@implementation DMDownloadsFanView
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    UIView *v = [super hitTest:point withEvent:event];
+    return (v == self || [v isKindOfClass:[UIScrollView class]]) ? nil : v;
+}
 - (BOOL)accessibilityPerformEscape { DMLog(@"[downloads] closes: escape (assistive feature)"); [[DMDownloadsPanel shared] dismissAnimated:YES]; return YES; }
 @end
 @implementation DMDownloadsPanel
@@ -1082,6 +1351,9 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     [self searchFieldDidUnfocus];
     [self holdKeys:NO];   // (the keys go back to whoever had them: the app's window, or SpringBoard's own windows)
     self.searchField = nil; self.list = nil; self.emptyLabel = nil; self.completedItems = nil; self.items = nil; self.searchIndex = nil; self.results = nil;
+    self.rowPool = nil; self.macView = 0; self.macMore = nil; self.searchPending = NO; self.searchEdits++;   // (a search still waiting for its pause never runs)
+    gDLStackOpen = NO;
+    gDLThumbGen++;   // (smoothness: thumbnails asked for by this panel and not begun are not decoded)
     UIView *panel = self.panel, *shield = self.shield, *arrow = self.arrow;
     UITapGestureRecognizer *outsideTap = self.outsideTap;
     [self.dockWatch invalidate]; self.dockWatch = nil;
@@ -1105,37 +1377,62 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     if (MSBDGuidedAccessActive()) { DM_FEATURE_MARK("downloads-guided-access"); DMLog(@"[downloads] not opened: Guided Access runs"); return; }   // (1.3.7, audit M-7)
     UIWindow *window = icon.window;
     if (!window) return;
+    // (smoothness: open at once from the warm list, then read the folders again behind the open stack -- -dm_refreshOpenFromDisk)
+    if (DMDLWarmUsable()) {
+        DM_FEATURE_MARK("downloads-warm-open");
+        CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+        [self presentItems:gDLSnapItems sources:gDLSnapSources fromIcon:icon];
+        DMLog([NSString stringWithFormat:@"[downloads] opened from the warm list in %.1f ms (%lu items)", (CFAbsoluteTimeGetCurrent() - t0) * 1000.0, (unsigned long)gDLSnapItems.count]);
+        [self dm_refreshOpenFromDisk];
+        return;
+    }
     __weak UIView *weakIcon = icon;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
-        NSArray<DMDownloadSource *> *sources = DMSources();
-#if DEBUG
-        {   // (test: the stack shows only a folder of the test's own made-up files, never the user's downloads: /tmp/dockmag-dlfolder holds its path, 1.8.8.1)
-            NSString *f = [[NSString stringWithContentsOfFile:@"/tmp/dockmag-dlfolder" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (f.length) { DMDownloadSource *t = [DMDownloadSource new]; t.name = @"Test"; t.folder = [NSURL fileURLWithPath:f isDirectory:YES]; sources = @[t]; DMLog(@"[downloads] debug: the test folder only"); }
-        }
-#endif
-        NSArray<DMDownload *> *items = DMScan(sources, 40);
-#if DEBUG
-        if (access("/tmp/dockmag-empty", F_OK) == 0) items = @[];   // (test: the panel as it looks with no downloads)
-#endif
+        NSArray<DMDownloadSource *> *sources = DMDLStackSources();
+        NSArray<DMDownload *> *items = DMDLStackItems(sources);
         DMLog([NSString stringWithFormat:@"[downloads] scan took %.2f s", CFAbsoluteTimeGetCurrent() - started]);
         dispatch_async(dispatch_get_main_queue(), ^{
+            DMDLSnapshotSet(sources, items);   // (the warm list from now on)
             UIView *strongIcon = weakIcon;
             if (!strongIcon.window || [self isOpen] || MSBDGuidedAccessActive()) return;   // (a session that started during the scan: not opened)
             [self presentItems:items sources:sources fromIcon:strongIcon];
-            // the search index, built while the panel is opening (typing before it is ready searches what the panel shows)
-            UIView *panel = self.panel;
-            dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-                CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
-                NSArray<DMDownload *> *index = DMSearchIndex(sources);
-                DMLog([NSString stringWithFormat:@"[downloads] search index: %lu items in %.2f s", (unsigned long)index.count, CFAbsoluteTimeGetCurrent() - t0]);
-                dispatch_async(dispatch_get_main_queue(), ^{
-                    if (self.panel != panel || !panel) return;   // (closed, or another panel since)
-                    self.searchIndex = index;
-                    if (self.searchField.text.length) [self searchChanged];
-                });
-            });
+            [self dm_buildSearchIndex:sources];
+        });
+    });
+}
+// The search index, built while the panel is opening (typing before it is ready searches what the panel shows). The Mac style has no search field.
+- (void)dm_buildSearchIndex:(NSArray<DMDownloadSource *> *)sources {
+    UIView *panel = self.panel;
+    if (!panel || self.macView) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+        NSArray<DMDownload *> *index = DMSearchIndex(sources);
+        DMLog([NSString stringWithFormat:@"[downloads] search index: %lu items in %.2f s", (unsigned long)index.count, CFAbsoluteTimeGetCurrent() - t0]);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.panel != panel || !panel) return;   // (closed, or another panel since)
+            self.searchIndex = index;
+            if (self.searchField.text.length) [self searchChanged];
+        });
+    });
+}
+// Opened from the warm list: the folders read again behind it. What changed is updated in place (-dm_applyMergedItemsInOpenPanel); another choice in
+// Downloads From (its rows post nothing) gives the tweak's panel its folder buttons again. Then the search index, from what was read.
+- (void)dm_refreshOpenFromDisk {
+    UIView *panel = self.panel;
+    if (!panel) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<DMDownloadSource *> *sources = DMDLStackSources();
+        NSArray<DMDownload *> *items = DMDLStackItems(sources);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            DMDLSnapshotSet(sources, items);
+            if (self.panel != panel || ![self isOpen]) return;
+            BOOL sourcesChanged = !DMDLSameSources(self.sources, sources), itemsChanged = !DMDLSameItems(self.completedItems, items);
+            DMLog([NSString stringWithFormat:@"[downloads] read again behind the open stack: %@, %@", sourcesChanged ? @"other sources" : @"same sources", itemsChanged ? @"other items" : @"same items"]);
+            self.sources = sources;
+            if (sourcesChanged && !self.macView) [self dm_buildHeader];
+            if (itemsChanged) { self.completedItems = items; [self dm_applyMergedItemsInOpenPanel]; }
+            [self dm_buildSearchIndex:sources];
         });
     });
 }
@@ -1146,6 +1443,7 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     self.completedItems = items ?: @[];
     items = DMMergeActiveAndCompleted(self.completedItems);
     DMDLPanelOpenedOrClosed(YES);
+    gDLStackOpen = YES;
     [self raiseHostWindow:window];
     DMLog([NSString stringWithFormat:@"[downloads] panel with %lu items from %lu sources", (unsigned long)items.count, (unsigned long)sources.count]);
 
@@ -1165,6 +1463,7 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     outsideTap.delegate = self;
     [window addGestureRecognizer:outsideTap];
     self.outsideTap = outsideTap;
+    if (MSBD_DL_STYLE_SHIPPED && gDLStyle == MSBD_DL_STYLE_MAC) { [self dm_presentMacItems:items fromIcon:icon window:window]; return; }   // (Stack Style Mac: the fan or the grid)
 
     // A list that grows upward from the icon: newest at the bottom (closest to the icon), older ones above it, scrollable.
     // It gets as tall as the room above the Dock allows (never under the status bar), at most 10 rows before it scrolls.
@@ -1202,19 +1501,7 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     UIView *content = panel.contentView;
 
     // header: one button per download folder (Safari, Reynard, ...)
-    CGFloat count = sources.count, bw = (width - 2 * pad) / MAX(count, 1);
-    for (NSUInteger k = 0; k < sources.count; k++) {
-        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-        b.frame = CGRectMake(pad + k * bw, 4, bw, headerH - 8);
-        [b setTitle:[@" " stringByAppendingString:((DMDownloadSource *)sources[k]).name] forState:UIControlStateNormal];   // folder symbol + browser name
-        b.accessibilityLabel = [NSString stringWithFormat:@"%@ Downloads", ((DMDownloadSource *)sources[k]).name ?: @""];   // (the folder it opens)
-        [b setImage:[UIImage systemImageNamed:@"folder" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
-        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
-        b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
-        b.tag = (NSInteger)k;
-        [b addTarget:self action:@selector(folderTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [content addSubview:b];
-    }
+    [self dm_buildHeaderIn:content width:width];
     UIView *line = [[UIView alloc] initWithFrame:CGRectMake(pad, headerH - 0.5, width - 2 * pad, 0.5)];
     line.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.35];
     [content addSubview:line];
@@ -1274,7 +1561,7 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     field.returnKeyType = UIReturnKeySearch; field.enablesReturnKeyAutomatically = YES;
     field.accessibilityIdentifier = @"DMDownloadsSearch";
     field.delegate = self;
-    [field addTarget:self action:@selector(searchChanged) forControlEvents:UIControlEventEditingChanged];
+    [field addTarget:self action:@selector(searchTyped) forControlEvents:UIControlEventEditingChanged];   // (smoothness: after a pause in the typing)
     [foot addSubview:field];
     self.searchField = field;
     UIView *searchLine2 = [[UIView alloc] initWithFrame:CGRectMake(pad, footerH + searchH - 6.5, width - 2 * pad, 0.5)];
@@ -1329,6 +1616,302 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     }
 }
 
+// The tweak's header: one button per download folder (Safari, Reynard, ...), each opening its folder. Built again when the sources changed behind an
+// open panel (-dm_refreshOpenFromDisk: a Downloads From choice made since the warm list was read).
+- (void)dm_buildHeaderIn:(UIView *)content width:(CGFloat)width {
+    const CGFloat pad = 8.0, headerH = 42.0;
+    for (UIView *v in [content.subviews copy]) if ([v.accessibilityIdentifier isEqualToString:@"DMDownloadsFolder"]) [v removeFromSuperview];
+    NSArray<DMDownloadSource *> *sources = self.sources;
+    CGFloat count = sources.count, bw = (width - 2 * pad) / MAX(count, 1);
+    for (NSUInteger k = 0; k < sources.count; k++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(pad + k * bw, 4, bw, headerH - 8);
+        [b setTitle:[@" " stringByAppendingString:((DMDownloadSource *)sources[k]).name] forState:UIControlStateNormal];   // folder symbol + browser name
+        b.accessibilityLabel = [NSString stringWithFormat:@"%@ Downloads", ((DMDownloadSource *)sources[k]).name ?: @""];   // (the folder it opens)
+        b.accessibilityIdentifier = @"DMDownloadsFolder";
+        [b setImage:[UIImage systemImageNamed:@"folder" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightMedium]] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
+        b.titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        b.tag = (NSInteger)k;
+        [b addTarget:self action:@selector(folderTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [content addSubview:b];
+    }
+}
+- (void)dm_buildHeader {
+    UIView *content = [self.panel isKindOfClass:[UIVisualEffectView class]] ? ((UIVisualEffectView *)self.panel).contentView : nil;
+    if (content) [self dm_buildHeaderIn:content width:self.panel.bounds.size.width];
+}
+
+#pragma mark Stack Style Mac: the Mac style
+
+// Stack Style Mac: the stack opens as a Mac's does with View Content As Automatic (MSBDDLMacView) -- a fan out of a bottom Dock for up to nine items,
+// else a grid (none, more, or a Dock at a side) --, the newest first (the fan's lowest, the grid's first), Open in Finder at its end. Everything else is
+// the tweak's own stack's: the same items and download progress, the item's tap, hold, menu, drag out and cancel (the same DMDownloadRow in a
+// Mac look), the Dock held while it is open, Esc, a touch outside, the switchers, Guided Access. No search field: a Mac's stack has none.
+- (void)dm_presentMacItems:(NSArray<DMDownload *> *)items fromIcon:(UIView *)icon window:(UIWindow *)window {
+#if MSBD_DL_STYLE_SHIPPED
+    DM_FEATURE_MARK("downloads-mac-style");
+#endif
+    CGRect iconFrame = [icon.superview convertRect:icon.frame toView:window];
+    extern int gDockSideApplied;
+    int dockSide = window.screen == [UIScreen mainScreen] ? gDockSideApplied : 0;
+    self.macIconFrame = iconFrame; self.macDockSide = dockSide;
+    self.macPlatterFrame = [icon.superview convertRect:icon.superview.bounds toView:window];
+    self.macView = MSBDDLMacView(items.count, dockSide != 0);
+    self.items = items; self.results = items; self.searchIndex = nil;
+    self.keyboardTop = CGFLOAT_MAX; self.stackMidY = CGRectGetMidY(iconFrame); self.arrowDir = MSBDArrowDown;
+    gDLPressTouch = nil; gDLPressButtons = 0; gDLPressTaken = 0; self.holdMenuOpened = NO;
+    BOOL fan = self.macView == MSBD_DL_VIEW_FAN, rm = MSBReduceMotion();
+    NSArray<UIView *> *rows = fan ? [self dm_buildFanIn:window] : [self dm_buildGridIn:window];
+    DMLog([NSString stringWithFormat:@"[downloads] Mac style: a %@ with %lu items (%lu shown) from %lu sources", fan ? @"fan" : @"grid", (unsigned long)items.count, (unsigned long)rows.count, (unsigned long)self.sources.count]);
+    UIView *panel = self.panel, *arrow = self.arrow;
+    [self startDockWatch];
+    [self holdKeys:YES];   // (Esc closes it while it is open, as the tweak's: see -holdKeys:)
+    {   // (assistive features: the focus goes into the stack once it is up)
+        __weak UIView *wp = panel;
+        dispatch_async(dispatch_get_main_queue(), ^{ if (wp && wp == self.panel && (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning())) UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, nil); });
+    }
+    if (!fan) {   // the grid pops up from the stack, as the tweak's panel (Reduce Motion: a fade with a tiny scale)
+        panel.alpha = 0.0; arrow.alpha = 0.0;
+        panel.transform = arrow.transform = rm ? CGAffineTransformMakeScale(kMSBRMScale, kMSBRMScale) : CGAffineTransformMakeScale(0.9, 0.9);
+        MSBAnimate(0.24, 0, 0.86, 0, ^{ panel.alpha = 1.0; panel.transform = CGAffineTransformIdentity; arrow.alpha = 1.0; arrow.transform = CGAffineTransformIdentity; }, nil);
+        return;
+    }
+    // the fan: the items spring out of the stack one after another, the newest first (macOS's bloom; Reduce Motion: they fade in where they stay)
+    CGPoint stack = CGPointMake(CGRectGetMidX(iconFrame), CGRectGetMinY(iconFrame) + iconFrame.size.height * 0.3);
+    NSMutableArray<UIView *> *all = [rows mutableCopy];
+    if (self.macMore.superview) [all addObject:self.macMore.superview];   // (Open in Finder, on top)
+    for (NSUInteger k = 0; k < all.count; k++) {
+        UIView *v = all[k];
+        v.alpha = 0.0;
+        if (!rm) { CGPoint c = [v.superview convertPoint:v.center toView:panel]; v.transform = CGAffineTransformScale(CGAffineTransformMakeTranslation(stack.x - c.x, stack.y - c.y), 0.35, 0.35); }
+        [UIView animateWithDuration:rm ? 0.2 : 0.34 delay:rm ? 0.0 : 0.012 * k usingSpringWithDamping:rm ? 1.0 : 0.78 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+            v.alpha = 1.0; v.transform = CGAffineTransformIdentity;
+        } completion:nil];
+    }
+}
+// The row's tap and hold, as the tweak's rows have them (-fillList:): its release opens it (-rowTapped:event:), a 0.25 s press that may move holds it.
+- (void)dm_wireMacRow:(DMDownloadRow *)row {
+    [row addTarget:self action:@selector(rowTapped:event:) forControlEvents:UIControlEventTouchUpInside];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowPress:)];
+    lp.minimumPressDuration = 0.25; lp.allowableMovement = CGFLOAT_MAX;
+    lp.delegate = self;
+    [row addGestureRecognizer:lp];
+}
+- (NSArray<UIView *> *)dm_buildFanIn:(UIWindow *)window {
+    DMDownloadsFanView *fan = [[DMDownloadsFanView alloc] initWithFrame:window.bounds];
+    fan.accessibilityViewIsModal = YES;   // (assistive features stay in the fan while it is open; the escape gesture closes it)
+    // (a scroll view set up as the tweak's list -- scrolling on, its touches delayed as UIKit's default -- that has nothing to scroll and never bounces, so
+    //  the item's hold, its menu and the drag out meet the same gestures as in the tweak's list and the grid: a finger's hold opened the menu 4 of 4 times on
+    //  iPadOS 16.7.7, 30 Nov. The one miss seen before, with scrolling off, was the first touch the test tool sent after a SpringBoard start: not shown to be the cause)
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:fan.bounds];
+    list.bounces = NO; list.alwaysBounceVertical = NO; list.alwaysBounceHorizontal = NO; list.clipsToBounds = NO; list.backgroundColor = [UIColor clearColor];
+    list.showsVerticalScrollIndicator = NO; list.showsHorizontalScrollIndicator = NO; list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
+    [fan addSubview:list];
+    self.list = list;
+    if (DMDLItemMenuFn()) [list addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];   // (a secondary click's menu, as the tweak's list)
+    // (it closes toward the stack: its anchor at the stack's top)
+    CGRect iconFrame = self.macIconFrame;
+    fan.layer.anchorPoint = CGPointMake(CGRectGetMidX(iconFrame) / MAX(1.0, fan.bounds.size.width), CGRectGetMinY(iconFrame) / MAX(1.0, fan.bounds.size.height));
+    fan.frame = window.bounds;
+    [window addSubview:fan];
+    self.panel = fan;
+    return [self dm_fillFan];
+}
+// The fan's items on its curve (MSBDDLFanSlot), as many as fit over the stack (MSBDDLFanFit), and on top "Open in Finder" -- "N More in Finder" when
+// more are there than it shows --, the whole fan moved to stay on the screen (MSBDDLFanShift). Built again when items come or go while it is open.
+- (NSArray<UIView *> *)dm_fillFan {
+    UIScrollView *list = self.list; UIView *fan = self.panel;
+    for (UIView *v in [list.subviews copy]) if ([v isKindOfClass:[DMDownloadRow class]]) [v removeFromSuperview];
+    [self.macMore.superview removeFromSuperview]; self.macMore = nil;
+    CGRect iconFrame = self.macIconFrame;
+    const CGFloat step = MSBD_DL_FAN_STEP, pic = MSBD_DL_FAN_ICON;
+    CGFloat foot = CGRectGetMinY(iconFrame) - 6.0, cx = CGRectGetMidX(iconFrame);
+    NSArray<DMDownload *> *items = self.results;
+    NSUInteger shown = MIN(items.count, (NSUInteger)MAX(0, MSBDDLFanFit(foot - 54.0, step)));
+    NSMutableArray<DMDownloadRow *> *rows = [NSMutableArray array];
+    CGFloat minX = CGFLOAT_MAX, maxX = -CGFLOAT_MAX;
+    for (NSUInteger i = 0; i < shown; i++) {
+        DMDownloadRow *row = [[DMDownloadRow alloc] initWithDownload:items[i] width:0 look:DMDLLookFan];
+        [self dm_wireMacRow:row];
+        double dx = 0, dy = 0; MSBDDLFanSlot((int)i, step, MSBD_DL_FAN_CURVE, &dx, &dy);
+        CGRect f = row.frame;
+        f.origin.x = cx + dx + pic / 2.0 - f.size.width; f.origin.y = foot + dy - f.size.height / 2.0;
+        row.frame = f;
+        minX = MIN(minX, f.origin.x); maxX = MAX(maxX, CGRectGetMaxX(f));
+        [rows addObject:row];
+    }
+    // the top: its round button in the pictures' column, its name in the same dark pill at its left
+    NSUInteger more = items.count > shown ? items.count - shown : 0;
+    NSString *title = more ? [NSString stringWithFormat:@"%lu More in Finder", (unsigned long)more] : @"Open in Finder";
+    UIButton *top = [UIButton buttonWithType:UIButtonTypeCustom];
+    UILabel *pill = [UILabel new];
+    pill.text = title; pill.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium]; pill.textColor = [UIColor whiteColor]; pill.textAlignment = NSTextAlignmentCenter;
+    pill.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.78]; pill.layer.cornerRadius = 11.0; pill.layer.cornerCurve = kCACornerCurveContinuous; pill.clipsToBounds = YES;
+    pill.userInteractionEnabled = NO;
+    CGFloat lw = ceil([pill sizeThatFits:CGSizeMake(400.0, 22.0)].width) + 20.0, bw = lw + 8.0 + pic;
+    double tdx = 0, tdy = 0; MSBDDLFanSlot((int)shown, step, MSBD_DL_FAN_CURVE, &tdx, &tdy);
+    top.frame = CGRectMake(cx + tdx + pic / 2.0 - bw, foot + tdy - step / 2.0, bw, step);
+    pill.frame = CGRectMake(0, round((step - 22.0) / 2.0), lw, 22.0);
+    [top addSubview:pill];
+    UIView *disc = [[UIView alloc] initWithFrame:CGRectMake(bw - pic + 6.0, round((step - (pic - 12.0)) / 2.0), pic - 12.0, pic - 12.0)];
+    disc.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.78]; disc.layer.cornerRadius = (pic - 12.0) / 2.0; disc.userInteractionEnabled = NO;
+    UIImageView *arrowPic = [[UIImageView alloc] initWithImage:[[UIImage systemImageNamed:@"arrow.up.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:15 weight:UIImageSymbolWeightSemibold]]
+                                                                imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal]];
+    arrowPic.center = CGPointMake(disc.bounds.size.width / 2.0, disc.bounds.size.height / 2.0);
+    [disc addSubview:arrowPic];
+    [top addSubview:disc];
+    top.accessibilityLabel = title; top.accessibilityIdentifier = @"DMDownloadsOpenInFinder";
+    top.pointerInteractionEnabled = YES;
+    [top addTarget:self action:@selector(dm_openInFinder) forControlEvents:UIControlEventTouchUpInside];
+    minX = MIN(minX, top.frame.origin.x); maxX = MAX(maxX, CGRectGetMaxX(top.frame));
+    CGFloat shift = MSBDDLFanShift(minX, maxX, fan.bounds.size.width, 8.0);
+    for (DMDownloadRow *row in rows) { row.frame = CGRectOffset(row.frame, shift, 0); [list addSubview:row]; }
+    top.frame = CGRectOffset(top.frame, shift, 0);
+    [fan addSubview:top];
+    self.macMore = pill;
+    list.contentSize = list.bounds.size;
+    return rows;
+}
+// The grid: a panel over the stack with its arrow (the tweak's panel's look and place, beside a side Dock too), "Downloads" on top, the pictures in
+// rows of MSBDDLGridCols with their names under them (scrolling past MSBDDLGridRowsShown rows), Open in Finder at the bottom.
+- (NSArray<UIView *> *)dm_buildGridIn:(UIWindow *)window {
+    CGRect iconFrame = self.macIconFrame; int dockSide = self.macDockSide;
+    NSUInteger n = self.results.count;
+    const CGFloat cw = MSBD_DL_GRID_CELL_W, ch = MSBD_DL_GRID_CELL_H, pad = 10.0, titleH = 34.0, footH = 38.0, gap = kMSBDArrowHeight + kMSBDArrowTipGap;
+    int cols = MSBDDLGridCols(n);
+    CGFloat width = cols * cw + 2 * pad;
+    CGFloat room = dockSide ? window.bounds.size.height - 12.0 - 54.0 : CGRectGetMinY(iconFrame) - gap - 54.0;
+    int maxRows = MIN(4, MAX(1, (int)floor((room - titleH - footH) / ch)));
+    CGFloat listH = MSBDDLGridRowsShown(n, cols, maxRows) * ch;
+    CGFloat height = titleH + listH + footH;
+    CGFloat x = MIN(MAX(CGRectGetMidX(iconFrame) - width / 2.0, 12.0), window.bounds.size.width - width - 12.0);
+    CGFloat y = iconFrame.origin.y - gap - height;
+    int arrowDir = MSBDArrowDown;
+    if (dockSide) {   // (beside a side Dock, level with the stack, as the tweak's panel: MenuArrow.h)
+        CGRect platter = self.macPlatterFrame, source = iconFrame;   // (from the Dock's inner edge, as the tweak's panel: the arrow clear of the Dock)
+        source.origin.x = dockSide == MSBDDockRight ? CGRectGetMinX(platter) : CGRectGetMaxX(platter) - source.size.width;
+        CGRect place = MSBDArrowSideMenuFrameReaching(CGRectMake(0, 0, width, height), source, CGRectMake(12.0, 54.0, window.bounds.size.width - 24.0, window.bounds.size.height - 66.0),
+                                                      CGRectMake(12.0, 54.0, window.bounds.size.width - 24.0, window.bounds.size.height - kMSBDDockSideEndMargin - 54.0), kMSBDArrowHeight, kMSBDArrowTipGap, kPanelCorner, kMSBDArrowWidth, dockSide == MSBDDockRight, &arrowDir);
+        if (arrowDir != MSBDArrowNone) { x = CGRectGetMinX(place); y = CGRectGetMinY(place); }
+        else { arrowDir = MSBDArrowDown; x = dockSide == MSBDDockRight ? source.origin.x - gap - width : CGRectGetMaxX(source) + gap; y = MAX(54.0, window.bounds.size.height - 12.0 - height); }
+    }
+    self.arrowDir = arrowDir; self.openListH = listH; self.openBottom = y + height;
+    UIVisualEffectView *panel = [[DMDownloadsPanelView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
+    panel.accessibilityViewIsModal = YES;
+    panel.layer.cornerRadius = kPanelCorner; panel.layer.cornerCurve = kCACornerCurveContinuous; panel.clipsToBounds = YES;
+    panel.layer.borderWidth = 0.5; panel.layer.borderColor = [UIColor colorWithWhite:0.5 alpha:0.35].CGColor;
+    panel.frame = CGRectMake(x, y, width, height);
+    UIView *content = panel.contentView;
+    UILabel *title = [[UILabel alloc] initWithFrame:CGRectMake(pad, 0, width - 2 * pad, titleH)];
+    title.text = @"Downloads"; title.textAlignment = NSTextAlignmentCenter; title.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]; title.textColor = [UIColor labelColor];
+    title.accessibilityTraits = UIAccessibilityTraitHeader;
+    [content addSubview:title];
+    UILabel *empty = [[UILabel alloc] initWithFrame:CGRectMake(0, titleH, width, listH)];
+    empty.text = @"No Items"; empty.textAlignment = NSTextAlignmentCenter; empty.font = [UIFont systemFontOfSize:13]; empty.textColor = [UIColor secondaryLabelColor];
+    empty.hidden = n > 0;
+    [content addSubview:empty];
+    self.emptyLabel = empty;
+    UIScrollView *list = [[UIScrollView alloc] initWithFrame:CGRectMake(pad, titleH, width - 2 * pad, listH)];
+    list.showsVerticalScrollIndicator = YES; list.alwaysBounceVertical = NO;
+    [content addSubview:list];
+    self.list = list;
+    if (DMDLItemMenuFn()) [list addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
+    UIView *footLine = [[UIView alloc] initWithFrame:CGRectMake(pad, height - footH, width - 2 * pad, 0.5)];
+    footLine.backgroundColor = [UIColor colorWithWhite:0.5 alpha:0.35];
+    [content addSubview:footLine];
+    UIButton *open = [UIButton buttonWithType:UIButtonTypeSystem];
+    [open setTitle:@"Open in Finder" forState:UIControlStateNormal];
+    open.titleLabel.font = [UIFont systemFontOfSize:13];
+    [open setImage:[UIImage systemImageNamed:@"arrow.up.right.circle" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightRegular]] forState:UIControlStateNormal];
+    open.semanticContentAttribute = UISemanticContentAttributeForceRightToLeft;   // (the arrow after the words, as a Mac's; arrow.up.right: a "forward" arrow turns round in a right-to-left layout)
+    [open sizeToFit];
+    CGFloat ow = open.bounds.size.width + 16.0;
+    open.frame = CGRectMake(width - pad - ow, height - footH + 4.0, ow, footH - 8.0);
+    open.pointerInteractionEnabled = YES; open.accessibilityIdentifier = @"DMDownloadsOpenInFinder";
+    [open addTarget:self action:@selector(dm_openInFinder) forControlEvents:UIControlEventTouchUpInside];
+    [content addSubview:open];
+    // (the point it pops up from: the arrow's tip, level with the stack -- as the tweak's panel)
+    panel.layer.anchorPoint = arrowDir == MSBDArrowDown ? CGPointMake((CGRectGetMidX(iconFrame) - x) / width, 1.0) : CGPointMake(arrowDir == MSBDArrowRight ? 1.0 : 0.0, (CGRectGetMidY(iconFrame) - y) / height);
+    panel.frame = CGRectMake(x, y, width, height);
+    [window addSubview:panel];
+    self.panel = panel;
+    [self dm_addArrowTo:panel dir:arrowDir iconFrame:iconFrame window:window];
+    return [self dm_fillGrid];
+}
+- (NSArray<UIView *> *)dm_fillGrid {
+    UIScrollView *list = self.list;
+    for (UIView *v in [list.subviews copy]) if ([v isKindOfClass:[DMDownloadRow class]]) [v removeFromSuperview];
+    const CGFloat cw = MSBD_DL_GRID_CELL_W, ch = MSBD_DL_GRID_CELL_H;
+    NSUInteger cols = (NSUInteger)MAX(1.0, round(list.bounds.size.width / cw));
+    NSArray<DMDownload *> *items = self.results;
+    NSMutableArray<UIView *> *rows = [NSMutableArray array];
+    for (NSUInteger i = 0; i < items.count; i++) {   // (the newest first, at the top left, as a Mac's grid sorted by Date Added)
+        DMDownloadRow *row = [[DMDownloadRow alloc] initWithDownload:items[i] width:cw look:DMDLLookGrid];
+        [self dm_wireMacRow:row];
+        row.frame = CGRectMake((i % cols) * cw, (i / cols) * ch, cw, ch);
+        [list addSubview:row];
+        [rows addObject:row];
+    }
+    list.contentSize = CGSizeMake(cols * cw, ((items.count + cols - 1) / cols) * ch);
+    self.emptyLabel.hidden = items.count > 0;
+    return rows;
+}
+// The arrow under (or beside) the grid, pointing at the stack: the tweak's panel's arrow (DMPanelArrowMake), placed the same way.
+- (void)dm_addArrowTo:(UIView *)panel dir:(int)arrowDir iconFrame:(CGRect)iconFrame window:(UIWindow *)window {
+    CGRect pf = CGRectMake(panel.layer.position.x - panel.layer.anchorPoint.x * panel.bounds.size.width, panel.layer.position.y - panel.layer.anchorPoint.y * panel.bounds.size.height, panel.bounds.size.width, panel.bounds.size.height);
+    CGFloat x = pf.origin.x, y = pf.origin.y, width = pf.size.width, height = pf.size.height;
+    UIView *arrow = DMPanelArrowMake(arrowDir);
+    BOOL sideways = arrowDir != MSBDArrowDown;
+    CGFloat off = sideways ? MSBDArrowOffsetY(pf, CGRectGetMidY(iconFrame), kPanelCorner, kMSBDArrowWidth) : MSBDArrowOffset(pf, CGRectGetMidX(iconFrame), kPanelCorner, kMSBDArrowWidth);
+    CGRect af = !sideways ? CGRectMake(x + off - kMSBDArrowWidth / 2.0, y + height - kPanelArrowBand, kMSBDArrowWidth, kMSBDArrowHeight + kPanelArrowBand)
+              : arrowDir == MSBDArrowRight ? CGRectMake(x + width - kPanelArrowBand, y + off - kMSBDArrowWidth / 2.0, kMSBDArrowHeight + kPanelArrowBand, kMSBDArrowWidth)
+              : CGRectMake(x - kMSBDArrowHeight, y + off - kMSBDArrowWidth / 2.0, kMSBDArrowHeight + kPanelArrowBand, kMSBDArrowWidth);
+    CGPoint anchorAt = sideways ? CGPointMake(arrowDir == MSBDArrowRight ? x + width : x, CGRectGetMidY(iconFrame)) : CGPointMake(CGRectGetMidX(iconFrame), y + height);
+    arrow.layer.anchorPoint = CGPointMake((anchorAt.x - af.origin.x) / af.size.width, (anchorAt.y - af.origin.y) / af.size.height);
+    arrow.frame = af;
+    [window insertSubview:arrow aboveSubview:panel];
+    self.arrow = arrow;
+}
+// Open in Finder (the fan's top, the grid's bottom): the stack closes, then a Finder window on its folder (Finder.h MSBDFinderStackOpenFolder; the
+// first of the stack's folders that is there); without Finder, the folder opens as the tweak's folder buttons open it (the Files app or Filza).
+- (void)dm_openInFinder {
+    DMLog(@"[downloads] closes: Open in Finder");
+    NSArray<DMDownloadSource *> *sources = self.sources;
+    [self dismissAnimated:YES];
+    DMDownloadSource *src = nil;
+    for (DMDownloadSource *x in sources) { BOOL dir = NO; if (x.folder.path.length && [[NSFileManager defaultManager] fileExistsAtPath:x.folder.path isDirectory:&dir] && dir) { src = x; break; } }
+    if (!src) { DMLog(@"[downloads] Open in Finder: no folder of the stack is there"); return; }
+    BOOL (*open)(NSString *) = (BOOL (*)(NSString *))dlsym(RTLD_DEFAULT, "MSBDFinderStackOpenFolder");
+    BOOL ok = NO;
+    @try { ok = open && open(src.folder.path); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[downloads] Open in Finder: %@", e.reason]); }
+    DMLog([NSString stringWithFormat:@"[downloads] Open in Finder: %@", ok ? @"a Finder window" : @"no Finder here: the folder opens as the tweak's folder button"]);
+    if (!ok) DMOpenPath(src.folder, src.viaFiles);
+}
+// Items came or went while the Mac stack is open (a download started, finished, was cancelled; the folders read again): the same items update in place
+// (a download's bar), others build the fan or the grid again -- it stays a fan or a grid while it is open, as a Mac's does.
+- (void)dm_applyMac:(NSArray<DMDownload *> *)want {
+    NSArray<DMDownload *> *had = self.results ?: @[];
+    BOOL same = had.count == want.count;
+    for (NSUInteger i = 0; same && i < want.count; i++) {
+        DMDownload *a = had[i], *b = want[i];
+        if (a.active != b.active || a.cancellable != b.cancellable) same = NO;
+        else if (b.active ? ![a.activeKey ?: @"" isEqualToString:b.activeKey ?: @""] : ![a.url.path ?: @"" isEqualToString:b.url.path ?: @""]) same = NO;
+    }
+    if (same) {
+        self.results = want;
+        for (UIView *v in self.list.subviews) {
+            if (![v isKindOfClass:[DMDownloadRow class]]) continue;
+            DMDownloadRow *row = (DMDownloadRow *)v;
+            if (!row.download.active) continue;
+            for (DMDownload *d in want) if (d.active && [d.activeKey ?: @"" isEqualToString:row.download.activeKey ?: @""]) { [row dm_updateActiveFromDownload:d]; break; }
+        }
+        return;
+    }
+    if (self.dragRow || self.dragLifted || DMDLItemMenuOpen()) return;   // (an item held, carried or its menu open: rebuilt at the next change)
+    self.results = want;
+    if (self.macView == MSBD_DL_VIEW_FAN) [self dm_fillFan]; else [self dm_fillGrid];
+}
 - (void)debugTapFolder:(NSInteger)index {   // test helper: press the header button with this index
     UIView *found = nil;
     NSMutableArray *stack = [NSMutableArray arrayWithObject:self.panel ?: [UIView new]];
@@ -1367,6 +1950,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
     }
     // A tap that lands on the panel itself is a row/folder-button tap, not a dismiss — the panel's own buttons already handle it.
     CGPoint p = [touch locationInView:self.panel];
+    if (self.macView == MSBD_DL_VIEW_FAN) return [self.panel hitTest:p withEvent:nil] == nil;   // (Stack Style Mac: the fan is only its items)
     return !CGRectContainsPoint(self.panel.bounds, p);
 }
 // A row let go (its tap; `event` nil: an assistive feature used it, or a hold let go before its menu): the item opens -- not on a secondary click's
@@ -1513,22 +2097,42 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 #pragma mark search
 
 // The list's rows for these items (newest first; the newest at the bottom, next to the icon). Returns the rows in the items' order.
+// Smoothness: a row is made once per item while the panel is open and used again by every later listing that shows the item (a search
+// narrowing, widening or cleared) -- the item's place, date, size and source the same (DMDLRowPoolKey); a download still coming gets a new row each
+// time (its bar is live). At most MSBD_DL_ROW_POOL_MAX are kept, the ones not shown now let go first.
+static NSString *DMDLRowPoolKey(DMDownload *d) {
+    if (d.active || !d.url.path.length) return nil;
+    return [NSString stringWithFormat:@"%@|%.3f|%lld|%@|%d", d.url.path, d.date.timeIntervalSince1970, d.size, d.source ?: @"", d.directory ? 1 : 0];
+}
 - (NSArray<UIView *> *)fillList:(NSArray<DMDownload *> *)items {
     UIScrollView *scroll = self.list;
     for (UIView *v in [scroll.subviews copy]) if ([v isKindOfClass:[DMDownloadRow class]]) [v removeFromSuperview];
     const CGFloat rowH = 56.0, rowW = scroll.bounds.size.width;
+    if (!self.rowPool) self.rowPool = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *used = [NSMutableSet set];
     NSMutableArray<UIView *> *rows = [NSMutableArray array];
     for (NSUInteger k = 0; k < items.count; k++) {
-        DMDownloadRow *row = [[DMDownloadRow alloc] initWithDownload:items[k] width:rowW];
-        row.frame = CGRectMake(0, DMDownloadRowTop(k, items.count, rowH), rowW, rowH);   // (the newest at the bottom, next to the stack)
+        NSString *pk = DMDLRowPoolKey(items[k]);
+        DMDownloadRow *row = pk && ![used containsObject:pk] ? self.rowPool[pk] : nil;
+        if (row && row.bounds.size.width == rowW) { row.download = items[k]; row.highlighted = NO; row.alpha = 1.0; row.transform = CGAffineTransformIdentity; }
+        else {
+        row = [[DMDownloadRow alloc] initWithDownload:items[k] width:rowW];
+        self.rowsMade++;
+        row.poolKey = pk;
+        if (pk) self.rowPool[pk] = row;
         [row addTarget:self action:@selector(rowTapped:event:) forControlEvents:UIControlEventTouchUpInside];
         UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(rowPress:)];
         lp.minimumPressDuration = 0.25; lp.allowableMovement = CGFLOAT_MAX;   // (press and move: the item comes out of the stack, as on a Mac)
         lp.delegate = self;
         [row addGestureRecognizer:lp];
+        }
+        if (pk) [used addObject:pk];
+        row.frame = CGRectMake(0, DMDownloadRowTop(k, items.count, rowH), rowW, rowH);   // (the newest at the bottom, next to the stack)
         [scroll addSubview:row];
         [rows addObject:row];
     }
+    if (self.rowPool.count > MSBD_DL_ROW_POOL_MAX)
+        for (NSString *key in self.rowPool.allKeys) { if (self.rowPool.count <= MSBD_DL_ROW_POOL_MAX) break; if (![used containsObject:key]) [self.rowPool removeObjectForKey:key]; }
     scroll.contentSize = CGSizeMake(rowW, items.count * rowH);
     [self pinListToBottom];
     return rows;
@@ -1581,6 +2185,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
         }
         wantResults = found;
     }
+    if (self.macView) { [self dm_applyMac:wantResults]; return; }   // (Stack Style Mac: the fan or grid)
 
     // Check if existing DMDownloadRows match 1:1 by activeKey / url.path so progress ticks update in-place with zero scroll/gesture disruption
     NSMutableArray<DMDownloadRow *> *liveRows = [NSMutableArray array];
@@ -1671,7 +2276,22 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 }
 // Every change of the text: the items whose name contains it, case, accents and width ignored (a search for "cafe" finds "Café"), newest
 // first, at most kSearchShown of them. Searches the index once it is built, before that what the panel shows.
+// Smoothness (search): the field's edits list again only after a pause of MSBD_DL_SEARCH_PAUSE_MS with no other key (a word typed
+// lists once, not once per letter); a field cleared lists at once. Return, Esc, the index arriving and the test channel list at once (-searchChanged).
+- (void)searchTyped {
+    unsigned long serial = ++self.searchEdits;
+    NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
+    if (!q.length) { [self searchChanged]; return; }
+    self.searchPending = YES;
+    __weak DMDownloadsPanel *wp = self; UIView *panel = self.panel;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MSBD_DL_SEARCH_PAUSE_MS * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
+        DMDownloadsPanel *p = wp;
+        if (!p || p.panel != panel || !p.searchPending || !MSBDDLSearchPauseFires(serial, p.searchEdits)) return;   // (another key since, or closed)
+        [p searchChanged];
+    });
+}
 - (void)searchChanged {
+    self.searchPending = NO;
     NSString *q = [self.searchField.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]] ?: @"";
     NSArray<DMDownload *> *results;
     if (!q.length) results = self.items;
@@ -1702,6 +2322,7 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
 }
 // Return opens the first result (the newest match), as a tap on it would.
 - (BOOL)textFieldShouldReturn:(UITextField *)textField {
+    if (self.searchPending) [self searchChanged];   // (typed and Return before the pause: the list for what was typed first)
     DMDownload *d = textField.text.length ? self.results.firstObject : nil;
     DMLog([NSString stringWithFormat:@"[downloads] search: Return -> %@", d ? @"opens the first result" : @"nothing to open"]);
     if (!d || d.active) return NO;
@@ -1848,6 +2469,7 @@ static BOOL DMDLHardwareKeyboard(void) {
 @property (nonatomic, strong) CALayer *pillFillLayer;
 @property (nonatomic) MSBDDLIconBarState progressState;
 @property (nonatomic) BOOL pillReportedShown;
+@property (nonatomic, copy) NSString *pileKey;   // (Stack Style Mac: what the Mac style's pile shows now -- its size, items and their thumbnails --, nil when not a pile)
 - (void)tapped;
 - (void)dm_applyProgressState:(MSBDDLIconBarState)state;
 @end
@@ -1960,8 +2582,31 @@ static BOOL DMDLHardwareKeyboard(void) {
         DMDockItemPictureChanged(self);
     }
 }
+// Stack Style Mac: the icon is the stack (macOS's Display as Stack): the newest items piled (DMDLPilePicture), from the warm list; drawn again only
+// when what it shows changed (its size, its items, a thumbnail that came). No items: the folder, as the tweak's (a Mac shows an empty stack's folder).
+- (BOOL)dm_layoutPile {
+    NSArray<DMDownload *> *items = gDLSnapItems;
+    int n = MSBDDLPileCount(items.count);
+    if (!MSBD_DL_STYLE_SHIPPED || gDLStyle != MSBD_DL_STYLE_MAC || !n || self.bounds.size.width < 16.0) return NO;
+    NSMutableString *key = [NSMutableString stringWithFormat:@"%.2fx%.2f", self.bounds.size.width, self.bounds.size.height];
+    for (int k = 0; k < n; k++) [key appendFormat:@"|%@|%.3f|%d", items[k].url.path, items[k].date.timeIntervalSince1970, DMThumbCached(items[k]) != nil];
+    if (self.image.image && [key isEqualToString:self.pileKey]) return YES;
+    NSArray<DMDownload *> *top = [items subarrayWithRange:NSMakeRange(0, (NSUInteger)n)];
+    UIImage *pic = DMDLPilePicture(top, self.bounds.size);
+    if (!pic) return NO;
+#if MSBD_DL_STYLE_SHIPPED
+    DM_FEATURE_MARK("downloads-mac-pile");
+#endif
+    self.image.image = pic; self.pileKey = key;
+    self.themeSize = CGSizeZero; self.drawnSize = CGSizeZero;   // (the folder is drawn again when the pile goes)
+    __weak DMDownloadsIconView *wself = self;
+    for (DMDownload *d in top) if (!DMThumbCached(d)) DMLoadThumbnailIn(d, 0, ^(UIImage *img) { [wself setNeedsLayout]; });   // (asked once per drawing)
+    return YES;
+}
 - (void)dm_layoutPicture {
     self.image.frame = self.bounds;
+    if ([self dm_layoutPile]) return;
+    if (self.pileKey) { self.pileKey = nil; self.image.image = nil; self.themeSize = CGSizeZero; self.drawnSize = CGSizeZero; }   // (the pile went: the folder again)
     // (1.7.5: the app icon's picture -- a theme's, or the folder as SpringBoard / a theme engine shapes an app's own icon; else drawn here)
     if (!CGSizeEqualToSize(self.themeSize, self.bounds.size) || self.themeGeneration != DMIconThemeGeneration() || !self.image.image) {
         UIImage *pic = DMIconThemePicture(MSBDIconDownloads, self.bounds.size, NULL);
@@ -2019,6 +2664,34 @@ static BOOL DMDLHardwareKeyboard(void) {
 }
 @end
 
+// The warm list changed while a stack is open (DMDLSnapshotSet: a watched folder changed): the open stack shows the folders as they are now, in place
+// (-dm_applyMergedItemsInOpenPanel), in either style -- before, it followed only the download progress's own "finished" signal, and a download that finished as that
+// signal missed it stayed out of the open fan until it was opened again (iPadOS 16.7.7, 30 Nov). Same sources only (another choice: -dm_refreshOpenFromDisk).
+static void DMDLOpenStackFollows(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items) {
+    DMDownloadsPanel *p = [DMDownloadsPanel shared];
+    if (![p isOpen] || !DMDLSameSources(p.sources, sources) || DMDLSameItems(p.completedItems, items)) return;
+    DMLog([NSString stringWithFormat:@"[downloads] the open stack follows the folders: %lu -> %lu items", (unsigned long)p.completedItems.count, (unsigned long)items.count]);
+    p.completedItems = items;
+    [p dm_applyMergedItemsInOpenPanel];
+}
+// Stack Style: the warm list changed (DMDLSnapshotSet): the Mac style's pile follows.
+static void DMDLPileItemsChanged(void) {
+    if (!MSBD_DL_STYLE_SHIPPED || gDLStyle != MSBD_DL_STYLE_MAC) return;
+    for (UIView *v in gDLIconViews.allObjects) [v setNeedsLayout];
+}
+// Stack Style: Settings > Dock > Downloads > Stack Style (Dock.x DMLoadPrefs, at start and at each settings change): an open stack closes (it opens in the
+// chosen style next time), the Dock icon is drawn again (the pile or the folder). Live: no respring.
+void DMDownloadsSetStyle(int style) {
+    style = MSBD_DL_STYLE_SHIPPED && style == MSBD_DL_STYLE_MAC ? MSBD_DL_STYLE_MAC : MSBD_DL_STYLE_TWEAK;   // (switched off: the tweak's own, whatever was read)
+    if (style == gDLStyle) return;
+    gDLStyle = style;
+    if (!gDLIconViews.count) return;   // (at the start, before the Dock is laid out -- its constructor: nothing drawn or open yet, no UIKit asked)
+    DMLog([NSString stringWithFormat:@"[downloads] Stack Style %@", style == MSBD_DL_STYLE_MAC ? @"Mac" : @"Tweak"]);
+    DMDownloadsPanel *p = [DMDownloadsPanel shared];
+    if ([p isOpen]) { DMLog(@"[downloads] closes: the Stack Style changed"); [p dismissAnimated:NO]; }
+    for (UIView *v in gDLIconViews.allObjects) [v setNeedsLayout];
+}
+
 // ---- called from Tweak.x ----
 void DMDownloadsAttach(UIView *platter, CGRect slot, BOOL show) {
     static const void *kKey = &kKey;
@@ -2034,8 +2707,8 @@ void DMDownloadsAttach(UIView *platter, CGRect slot, BOOL show) {
         [platter addSubview:icon];
         if (!gDLIconViews) gDLIconViews = [NSHashTable weakObjectsHashTable];
         [gDLIconViews addObject:icon];
-        // warm up the caches (LaunchServices lookups, the download folders) so the first tap does not wait
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ DMScan(DMSources(), 40); });
+        // warm up the caches (LaunchServices lookups, the download folders) so the first tap does not wait: the warm list
+        DMDLSnapshotRefresh();
     }
     icon.hidden = NO;
     icon.transform = CGAffineTransformIdentity;   // hover magnification re-applies its own
@@ -2129,8 +2802,40 @@ void DMDownloadsStartDebugPolling(void) {
                    gDLSampleTimer != nil ? 1 : 0, (unsigned long)gDLProgressSubscriberTokens.count]);
             return;
         }
+        if ([cmd isEqualToString:@"macstate"]) {   // (Stack Style Mac: counts and places only, no names)
+            NSUInteger rows = 0, actives = 0; CGRect u = CGRectNull;
+            for (UIView *v in p.list.subviews) if ([v isKindOfClass:[DMDownloadRow class]]) { rows++; if (((DMDownloadRow *)v).download.active) actives++; u = CGRectUnion(u, [v.superview convertRect:v.frame toView:nil]); }
+            DMDownloadsIconView *icon = nil; for (DMDownloadsIconView *v in gDLIconViews.allObjects) if (v.window) icon = v;
+            DMLog([NSString stringWithFormat:@"[downloads] debug macstate: style=%@ open=%d view=%@ items=%lu rows=%lu activeRows=%lu top=%@ rowsBox=%@ panel=%@ arrow=%d warm=%ld pile=%d",
+                   gDLStyle == MSBD_DL_STYLE_MAC ? @"mac" : @"tweak", [p isOpen], p.macView == MSBD_DL_VIEW_FAN ? @"fan" : p.macView == MSBD_DL_VIEW_GRID ? @"grid" : @"-",
+                   (unsigned long)p.results.count, (unsigned long)rows, (unsigned long)actives, p.macMore.text ?: @"-", NSStringFromCGRect(u), NSStringFromCGRect(p.panel.frame), p.arrow != nil,
+                   gDLSnapItems ? (long)gDLSnapItems.count : -1L, icon.pileKey != nil]);
+            return;
+        }
+        if ([cmd isEqualToString:@"rowstats"]) {   // (smoothness: rows made since the panel opened, kept for re-use, shown now)
+            NSUInteger shownRows = 0; for (UIView *v in p.list.subviews) if ([v isKindOfClass:[DMDownloadRow class]]) shownRows++;
+            DMLog([NSString stringWithFormat:@"[downloads] debug rowstats: made=%lu pool=%lu shown=%lu results=%lu pending=%d edits=%lu",
+                   p.rowsMade, (unsigned long)p.rowPool.count, (unsigned long)shownRows, (unsigned long)p.results.count, p.searchPending, p.searchEdits]);
+            return;
+        }
+        if ([cmd hasPrefix:@"type:"]) {   // (smoothness: types the text one key every 125 ms -- 8 keys a second -- through the field's own edit path)
+            NSString *t = [cmd substringFromIndex:5];
+            DMDownloadsSearchField *tf = p.searchField;
+            if (!tf) { DMLog(@"[downloads] debug type: no field"); return; }
+            for (NSUInteger i = 1; i <= t.length; i++) {
+                NSString *part = [t substringToIndex:i];
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.125 * (i - 1) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (p.searchField != tf) return;
+                    CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+                    tf.text = part; [p searchTyped];
+                    DMLog([NSString stringWithFormat:@"[downloads] debug type: key %lu on the main thread %.2f ms", (unsigned long)part.length, (CFAbsoluteTimeGetCurrent() - t0) * 1000.0]);
+                });
+            }
+            return;
+        }
         DMDownloadsSearchField *f = p.searchField;
-        if (!f) { DMLog(@"[downloads] debug search: no panel"); return; }
+        BOOL itemCmd = [cmd isEqualToString:@"order"] || [cmd hasPrefix:@"menu:"] || [cmd hasPrefix:@"dlcancel:"];   // (Stack Style Mac: its items have no field)
+        if (!f && !(itemCmd && [p isOpen])) { DMLog(@"[downloads] debug search: no panel"); return; }
         if ([cmd isEqualToString:@"focus"]) DMLog([NSString stringWithFormat:@"[downloads] debug search: becomeFirstResponder %d", [f becomeFirstResponder]]);
         else if ([cmd hasPrefix:@"q:"]) { f.text = [cmd substringFromIndex:2]; [p searchChanged]; }
         else if ([cmd isEqualToString:@"return"]) [p textFieldShouldReturn:f];
@@ -2243,6 +2948,11 @@ BOOL DMDownloadsPanelContainsTouch(UITouch *touch) {
     // (the Dock's dismiss gesture sees the touch in SpringBoard's system gesture window, not in the keyboard's: where the keyboard is, it is typing)
     if (p.searchField.isFirstResponder && CGRectContainsPoint(p.keyboardFrame, [panel.window convertPoint:onScreen fromCoordinateSpace:panel.window.screen.coordinateSpace])) return YES;
     CGPoint inPanel = [panel convertPoint:onScreen fromCoordinateSpace:panel.window.screen.coordinateSpace];
+    if (p.macView == MSBD_DL_VIEW_FAN) {   // (Stack Style Mac: the fan covers the window but is only its items -- 8 pt around each, as the panel's edge)
+        for (UIView *v in [p.list.subviews arrayByAddingObjectsFromArray:panel.subviews])
+            if (![v isKindOfClass:[UIScrollView class]] && !v.hidden && CGRectContainsPoint(CGRectInset([v.superview convertRect:v.frame toView:panel], -8.0, -8.0), inPanel)) return YES;
+        return NO;
+    }
     return CGRectContainsPoint(CGRectInset(panel.bounds, -8.0, -8.0), inPanel);
 }
 void DMDownloadsTouchBegan(UIView *view) { [[DMDownloadsPanel shared] touchBeganOnView:view]; }

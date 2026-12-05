@@ -132,6 +132,36 @@
 			<key>PostNotification</key>
 			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
 			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>modern</string>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>DESKTOP_DRIVE_ICON_STYLE</string>
+			<key>key</key>
+			<string>desktopDriveIconStyle</string>
+			<key>label</key>
+			<string>Disk Icon Style</string>
+			<key>staticTextMessage</key>
+			<string>Modern: the disk icons of macOS Tahoe. Classic: the disk icons of macOS Sequoia and earlier. Used for iPad and for connected drives on the desktop and in Finder.</string>
+			<key>validTitles</key>
+			<array>
+				<string>Modern (macOS Tahoe)</string>
+				<string>Classic (macOS Sequoia and earlier)</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>modern</string>
+				<string>classic</string>
+			</array>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
+			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
 			<true/>

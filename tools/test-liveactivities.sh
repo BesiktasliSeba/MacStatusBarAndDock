@@ -17,7 +17,7 @@ fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print
 # ---- Settings: the switch, its page, the search
 check "Settings > Status Bar: Live Activities in Menu Bar (liveActivities, on by default, hidden with the stock status bar), then the Activities link" \
   "python3 -I -c \"import plistlib,sys; it=plistlib.load(open('$P','rb'))['items']; ids=[x.get('id') for x in it]; i=ids.index('LIVE_ACTIVITIES'); s=it[i]; g=it[i-1]; l=it[i+1]
-sys.exit(0 if s['key']=='liveActivities' and s['default'] is True and s['cell']=='PSSwitchCell' and s['label']=='Live Activities in Menu Bar' and s['defaults']=='com.besiktasliseba.macstatusbar' and s['PostNotification']=='com.besiktasliseba.macstatusbar/prefsChanged' and g['cell']=='PSGroupCell' and g.get('stockHides') is True and l['cell']=='PSLinkCell' and l['detail']=='MSBLiveActivitiesListController' and l['label']=='Activities' and ids.index('BATTERY_MENU') < i < ids.index('LOCK_GROUP') else 1)\""
+sys.exit(0 if s['key']=='liveActivities' and s['default'] is True and s['cell']=='PSSwitchCell' and s['label']=='Live Activities in Menu Bar' and s['defaults']=='com.besiktasliseba.macstatusbar' and s['PostNotification']=='com.besiktasliseba.macstatusbar/prefsChanged' and g['cell']=='PSGroupCell' and g.get('stockHides') is True and l['cell']=='PSLinkCell' and l['detail']=='MSBLiveActivitiesListController' and l['label']=='Activities' and ids.index('BATTERY_MENU') < i and 'LOCK_GROUP' not in ids else 1)\""
 check "  ... its page: Now Playing, Timers, Calls, Apps (KT's list), each on by default, each telling SpringBoard" \
   "python3 -I -c \"import plistlib,sys; d=plistlib.load(open('$LP','rb')); it=[x for x in d['items'] if x['cell']=='PSSwitchCell']
 want=[('Now Playing','liveActivitiesNowPlaying'),('Timers','liveActivitiesTimers'),('Calls','liveActivitiesCalls'),('Apps','liveActivitiesApps')]
@@ -58,9 +58,9 @@ check "SpringBoard reads the switch and the four kinds as stored (a boolean, els
 # ---- the bar
 check "the pills are laid out left of the status icons and ours (after the SSH icon), and the keyboard button's place goes by them" \
   "awk '/left = DMLALayoutPills\\(fg, left, timeCentre.y, k\\);/{a=NR} /gStatusIconsLeft = rtl \\? 0.0 : left;   \\/\\/ \\(the keyboard button/{b=NR} /\\[fg bringSubviewToFront:sshIcon\\]; \\[fg bringSubviewToFront:sshButton\\];/{c=NR} END{exit !(a && b == a + 1 && c && c < a)}' $X"
-check "  ... in KT's order with the \"+N\" pill for the rest (MSBDLAFit), never past 12 pt beyond the bar's middle (the menus keep the left half)" \
+check "  ... in the set order with the \"+N\" pill for the rest (MSBDLAFit), never past 12 pt beyond the bar's middle; where they show, the menus end a title gap before them (1.8.9.5: no left half any more, common/BarEnds.h MSBDBarEndWithPills)" \
   "fn $L 'static CGFloat DMLALayoutPills(' | grep -q 'MSBDLAFit(widths, n, MSBDLARoom(end, fg.bounds.size.width, round(12.0 \\* k)), gap, plusW, &plus);' \
-   && fn $L 'static NSArray<DMLAItem \\*> \\*DMLAShownItems(' | grep -q 'return (NSComparisonResult)DMLAOrder(a, b);' && grep -q 'CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width / 2.0 - 24.0;' $X"
+   && fn $L 'static NSArray<DMLAItem \\*> \\*DMLAShownItems(' | grep -q 'return (NSComparisonResult)DMLAOrder(a, b);' && grep -qF 'if (left < pillsFrom) { rightLead = MSBDBarEndWithPills(rightLead, left); rightLeadOther = MSBDBarEndWithPills(rightLeadOther, left); }' $X && grep -qF 'CGFloat pillsFrom = left;' $X"
 check "  ... gone on the Lock Screen's layout and from a copy that collapsed" \
   "fn $X 'static BOOL DMLayoutWithoutClock(' | grep -q '^    DMLAHidePills(fg);' && grep -q '        DMLAHidePills(fg);   // (the Live Activities. pills too)' $X"
 check "  ... the bar's touch rules know them: not the status bar's own action, a menu switch, the first-touch fix, Control Center's pull region" \

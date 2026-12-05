@@ -1,5 +1,5 @@
-// MSBMacLockScreenController.m -- Settings > MacStatusBar&Dock > Status Bar > Lock Screen > Mac Lock Screen (F49, 1.8.9; KT 25 Nov ~02:35: "lets
-// make it a submenu since its a lot of switches"). Its rows are MacLockScreen.plist's (so the Settings search finds them, common/TweakIndex.h);
+// MSBMacLockScreenController.m -- Settings > Mac Lock Screen (1.8.9, own sidebar row in 1.8.9.5).
+// Its rows are MacLockScreen.plist's (so the Settings search finds them, common/TweakIndex.h);
 // this controller only sets what depends on the iPad: the per-version defaults (common/MacLockScreen.h, the same function SpringBoard uses), the
 // Background choices this iPadOS can draw, the footers, the greyed rows, and "Handled by another tweak" under a part SpringBoard found another
 // modification already changing (its state file: part labels only, never a name). The picture: Initials by default; "Choose from Photos..." is the
@@ -20,7 +20,9 @@
 #import "../../common/DesktopWallpaper.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
-#import "../../common/LineSwitch.h"   // (MSBDNoteSwitch: a switch turned on here is in the crash guard's RecentlyOn list, as every switch of ours)
+#pragma clang diagnostic ignored "-Wunused-variable"
+#import "../../common/LineSwitch.h"   // (MSBDNoteSwitch, MSBDLineEnabled, MSBDGateWanted)
+#import "../../common/OtherTweaks.h"  // (MSBDOtherTweakDoing: Lynx hiding the Lock Screen status bar)
 #pragma clang diagnostic pop
 
 // ---- the "Handled by another tweak" line under a row (grey, no name) ----
@@ -121,18 +123,38 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 	}
 	return self;
 }
+- (NSBundle *)bundle {
+	return [NSBundle bundleForClass:[MSBMacLockScreenController class]];
+}
+- (PSSpecifier *)specifierForID:(NSString *)identifier {
+	PSSpecifier *sp = [super specifierForID:identifier];
+	if (!sp && [identifier isEqualToString:@"Hide Status Bar on Lock Screen"]) sp = [super specifierForID:@"HIDE_LOCK_STATUS_BAR"];
+	if (!sp && [identifier isEqualToString:@"Skip Lock Screen After Respring"]) sp = [super specifierForID:@"SKIP_LOCK_AFTER_RESPRING"];
+	return sp;
+}
 - (NSArray *)specifiers {
 	if (_specifiers) return _specifiers;
+	if (!MSBDLineEnabled(@"MacStatusBar")) {
+		self.title = @"Lock Screen";
+		PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MLS_NOTE_GROUP"];
+		[note setProperty:@"MacStatusBar is off, and with it the Lock Screen features. Turn it on in Status Bar to change these settings. Takes effect after a respring." forKey:@"footerText"];
+		_specifiers = [NSMutableArray arrayWithObject:note];
+		return _specifiers;
+	}
+	BOOL gateOff = !MSBDGateWanted();
 	NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"MacLockScreen" target:self] mutableCopy];
 	int os = MLSOSMajor();
 	NSDictionary *stored = MLSStored(), *state = MLSState();
 	MLSettings s = MLSettingsFrom(stored, os);
 	BOOL blurred = MLBlurredOffered(os, state), desktop = MLSDesktopPictureSet();
+	NSString *lockBy = MSBDOtherTweakDoing(kMSBDDupLockStatusBar, NO);
 	BOOL anyHandled = NO;
 	for (PSSpecifier *sp in specs) {
 		NSString *i = sp.identifier;
-		BOOL afterMaster = ![i isEqualToString:@"MLS_MASTER_GROUP"] && ![i isEqualToString:@"MLS_ENABLED"];
-		if (afterMaster && sp.cellType != PSGroupCell && !s.enabled) [sp setProperty:@NO forKey:@"enabled"];   // (greyed, their values kept)
+		BOOL mlsSubRow = [i hasPrefix:@"MLS_"] && ![i isEqualToString:@"MLS_MASTER_GROUP"] && ![i isEqualToString:@"MLS_ENABLED"];
+		if ((gateOff || (mlsSubRow && !s.enabled)) && sp.cellType != PSGroupCell) [sp setProperty:@NO forKey:@"enabled"];   // (greyed, their values kept; Hide Status Bar & Skip Lock stay usable when Mac Lock Screen is off)
+		if (lockBy && [i isEqualToString:@"LOCK_GROUP"])
+			[sp setProperty:[NSString stringWithFormat:@"%@ is hiding the Lock Screen status bar. %@", lockBy, [sp propertyForKey:@"footerText"] ?: @""] forKey:@"footerText"];
 		// (rev 2, 12.8: each footer true on its iPadOS with every pick, from the same version table SpringBoard uses)
 		if ([i isEqualToString:@"MLS_MASTER_GROUP"])
 			[sp setProperty:[NSString stringWithFormat:@"A Mac lock screen: the Mac clock, your picture and name, and Mac-style cards%@. Each part can go back to iPadOS's own, and your widgets and notifications always stay where iPadOS puts them.",
@@ -174,6 +196,11 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 			anyHandled = YES;
 		}
 	}
+	if (gateOff) {
+		PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MLS_NOTE_GROUP"];
+		[note setProperty:@"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar." forKey:@"footerText"];
+		[specs insertObject:note atIndex:0];
+	}
 	if (anyHandled) {
 		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MLS_HANDLED_GROUP"];
 		[g setProperty:@"A part another tweak already changes stays off here, so the two never draw over each other." forKey:@"footerText"];
@@ -184,8 +211,11 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 }
 // the master, Picture and Name, or a choice that changes what the page offers: the rows follow at once
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
-	if (spec.cellType == PSSwitchCell)
-		MSBDNoteSwitch([spec propertyForKey:@"defaults"], [spec propertyForKey:@"key"], [@"Mac Lock Screen: " stringByAppendingString:spec.name ?: @""], [[self readPreferenceValue:spec] boolValue], [value boolValue]);
+	if (spec.cellType == PSSwitchCell) {
+		NSString *noteTitle = ([spec.identifier hasPrefix:@"MLS_"] && ![spec.identifier isEqualToString:@"MLS_ENABLED"])
+			? [@"Mac Lock Screen: " stringByAppendingString:spec.name ?: @""] : (spec.name ?: @"");
+		MSBDNoteSwitch([spec propertyForKey:@"defaults"], [spec propertyForKey:@"key"], noteTitle, [[self readPreferenceValue:spec] boolValue], [value boolValue]);
+	}
 	[super setPreferenceValue:value specifier:spec];
 	NSString *k = [spec propertyForKey:@"key"];
 	if ([k isEqualToString:@"picture"] && [value isEqual:@"initials"]) unlink(MLS_PICTURE_FILE);   // (privacy: the copy goes when Initials is picked)

@@ -1,6 +1,6 @@
 Package: com.besiktasliseba.macstatusbaranddock
 Name: MacStatusBar&Dock
-Version: 1.8.9.4
+Version: 1.8.9.5
 Architecture: iphoneos-arm64
 Description: A macOS-style status bar, menus, windows and Dock for iPadOS. iPad only.
 Maintainer: besiktasliseba
@@ -8,3 +8,4 @@ Author: besiktasliseba
 Section: Tweaks
 Depends: firmware (>= 15.0), mobilesubstrate | org.coolstar.libhooker | ellekit, com.opa334.altlist, com.opa334.choicy | com.exile90.icleanerpro
 Conflicts: com.mikiyan1978.macdock
+Replaces: com.besiktasliseba.macdesktop

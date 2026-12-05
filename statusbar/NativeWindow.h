@@ -241,34 +241,38 @@ static UIWindow *DMNativeLayer(void) {
 // The windows live in a container with the screen's shape, turned with the screen. On iPadOS 16 SpringBoard's orientation window keeps its
 // portrait bounds while the scene is turned (our menu window has the same, see DMMenuHost): content put in it directly stayed portrait when the
 // Home Screen turned. The container is turned to how the layer really lies on the screen (UIKit's own conversion), like the menus' rotator.
-static void DMNativeUpdateRotation(void) {
-    UIWindow *l = gNativeLayer; if (!l || !gNativeRotator) return;
-    // (only measured while the layer is on screen: a hidden window keeps stale bounds -- iPadOS 15 turns this window class itself once it
-    //  shows, and a turn worked out while hidden launched Finder sideways on the M1)
-    if (l.hidden) return;
+// Each layer is measured BY ITSELF (common/NativeTurn.h): on 16 such a window keeps the shape it was made or last shown in, so the native
+// windows' layer and the pinned windows' layer can lie differently at the same moment (made in landscape: 1024 x 768 in portrait; made hidden:
+// 768 x 1024 in landscape -- iPadOS 16.7.7). The pinned layer's container was given the native layer's turn and size, and a pinned Finder or
+// Trash window was drawn a quarter or half turn off wherever the two lay differently (GitHub #22, 1.8.9.5).
+// (only measured while the layer is on screen: a hidden window keeps stale bounds -- iPadOS 15 turns this window class itself once it
+//  shows, and a turn worked out while hidden launched Finder sideways on iPadOS 15)
+static BOOL DMNativeTurnRotator(UIWindow *l, UIView *rot, _Atomic int *scrollTurn, CGFloat *outAngle) {
+    if (!l || !rot || l.hidden) return NO;
     CGSize screen = [UIScreen mainScreen].bounds.size, win = l.bounds.size;
-    CGFloat angle = 0;
     id<UICoordinateSpace> scr = [UIScreen mainScreen].coordinateSpace;
     CGPoint o = [l convertPoint:CGPointZero toCoordinateSpace:scr], x = [l convertPoint:CGPointMake(100, 0) toCoordinateSpace:scr];
-    if (hypot(x.x - o.x, x.y - o.y) > 50.0) angle = -round(atan2(x.y - o.y, x.x - o.x) / M_PI_2) * M_PI_2;
-    CGAffineTransform t = fabs(angle) > 0.01 ? CGAffineTransformMakeRotation(angle) : CGAffineTransformIdentity;
-    atomic_store(&gDMNativeScrollTurn, MSBDScrollTurnOrientation(angle));   // (a trackpad's scroll in the windows is turned as they are shown: DMScrollDeltaToFixed)
-    CGRect b = CGRectMake(0, 0, fabs(angle) > 0.01 ? screen.width : win.width, fabs(angle) > 0.01 ? screen.height : win.height);
-    if (gNativePinnedLayer && !gNativePinnedLayer.hidden && gNativePinnedRotator) {
-        CGSize pwin = gNativePinnedLayer.bounds.size;
-        if (!CGAffineTransformEqualToTransform(gNativePinnedRotator.transform, t) || !CGRectEqualToRect(gNativePinnedRotator.bounds, b)) {
-            gNativePinnedRotator.transform = CGAffineTransformIdentity;
-            gNativePinnedRotator.bounds = b;
-            gNativePinnedRotator.center = CGPointMake(pwin.width / 2.0, pwin.height / 2.0);
-            gNativePinnedRotator.transform = t;
-        }
-    }
-    if (CGAffineTransformEqualToTransform(gNativeRotator.transform, t) && CGRectEqualToRect(gNativeRotator.bounds, b)) return;
-    gNativeRotator.transform = CGAffineTransformIdentity;
-    gNativeRotator.bounds = b;
-    gNativeRotator.center = CGPointMake(win.width / 2.0, win.height / 2.0);
-    gNativeRotator.transform = t;
-    DMLog([NSString stringWithFormat:@"[native] turned: container %@ angle %.0f (layer %@, screen %@)", NSStringFromCGRect(b), angle * 180.0 / M_PI, NSStringFromCGSize(win), NSStringFromCGSize(screen)]);
+    MSBDNativeRotator g = MSBDNativeRotatorFor(win.width, win.height, screen.width, screen.height, o.x, o.y, x.x, x.y);
+    CGAffineTransform t = fabs(g.angle) > 0.01 ? CGAffineTransformMakeRotation(g.angle) : CGAffineTransformIdentity;
+    if (scrollTurn) atomic_store(scrollTurn, MSBDScrollTurnOrientation(g.angle));   // (a trackpad's scroll in the windows is turned as they are shown: DMScrollDeltaToFixed)
+    if (outAngle) *outAngle = g.angle;
+    CGRect b = CGRectMake(0, 0, g.bw, g.bh);
+    CGPoint c = CGPointMake(g.cx, g.cy);
+    if (CGAffineTransformEqualToTransform(rot.transform, t) && CGRectEqualToRect(rot.bounds, b) && hypot(rot.center.x - c.x, rot.center.y - c.y) < 0.5) return NO;
+    rot.transform = CGAffineTransformIdentity;
+    rot.bounds = b;
+    rot.center = c;
+    rot.transform = t;
+    return YES;
+}
+static void DMNativeUpdateRotation(void) {
+    CGFloat angle = 0;
+    if (DMNativeTurnRotator(gNativePinnedLayer, gNativePinnedRotator, &gDMNativePinnedScrollTurn, &angle))
+        DMLog([NSString stringWithFormat:@"[native] turned: pinned container %@ angle %.0f (pinned layer %@, screen %@)", NSStringFromCGRect(gNativePinnedRotator.bounds), angle * 180.0 / M_PI,
+               NSStringFromCGSize(gNativePinnedLayer.bounds.size), NSStringFromCGSize([UIScreen mainScreen].bounds.size)]);
+    if (DMNativeTurnRotator(gNativeLayer, gNativeRotator, &gDMNativeScrollTurn, &angle))
+        DMLog([NSString stringWithFormat:@"[native] turned: container %@ angle %.0f (layer %@, screen %@)", NSStringFromCGRect(gNativeRotator.bounds), angle * 180.0 / M_PI,
+               NSStringFromCGSize(gNativeLayer.bounds.size), NSStringFromCGSize([UIScreen mainScreen].bounds.size)]);
 }
 static UIView *DMNativeHost(void) {
     UIWindow *l = DMNativeLayer(); if (!l) return nil;

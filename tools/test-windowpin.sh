@@ -79,10 +79,10 @@ check_site "Cross-branch invariant 4: DMForceQuitBundle & DMPrewarmQuitAddFromKi
     "awk 'index(\$0, \"static void DMForceQuitBundle(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' ../statusbar/StatusBar.x | grep -qF 'DMWindowPinOnBundleClosed(bundleID);' \
      && awk 'index(\$0, \"static void DMForceQuitBundle(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' ../statusbar/StatusBar.x | grep -qF 'DMQuitPurgePrepare(bundleID,' \
      && awk 'index(\$0, \"static void DMPrewarmQuitAddFromKill(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' ../statusbar/StatusBar.x | grep -qF 'DMWindowPinOnBundleClosed(bid);'"
-check_rotation_site() {
-    awk 'index($0, "static void DMNativeUpdateRotation(void) {") == 1 {f=1} f {print} f && index($0, "}") == 1 {exit}' ../statusbar/NativeWindow.h | grep -qF 'gNativePinnedRotator.transform = t;'
+check_rotation_site() {   # (1.8.9.5, GitHub #22: from the pinned layer's OWN lie -- tools/test-nativeturn.sh has the geometry and its made-to-fail copies)
+    awk 'index($0, "static void DMNativeUpdateRotation(void) {") == 1 {f=1} f {print} f && index($0, "}") == 1 {exit}' ../statusbar/NativeWindow.h | grep -qF 'DMNativeTurnRotator(gNativePinnedLayer, gNativePinnedRotator,'
 }
-check_site "NativeWindow.h: DMNativeUpdateRotation transforms gNativePinnedRotator alongside gNativeRotator" \
+check_site "NativeWindow.h: DMNativeUpdateRotation turns gNativePinnedRotator alongside gNativeRotator, each from its own layer" \
     "check_rotation_site"
 check_site "WindowPin.h & StatusBar.x: gNativePinnedLayer respects gNativeAway and saves asynchronously on gWindowPinSaveQueue" \
     "grep -qF 'if (pinnedNative.count > 0 && !gNativeAway)' ../statusbar/WindowPin.h \

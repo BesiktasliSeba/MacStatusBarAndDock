@@ -4,10 +4,12 @@
 //  - The strip: the menu titles between the app's name and our Go -- File, Edit and the app's own menus (View, History, Bookmarks, Tabs...) -- when
 //    the bar has no room for all of them, so the rule of the bar's two ends (common/BarEnds.h) would leave the app's last menus out. With the
 //    switch on, nothing is left out: the strip shows whole titles from its first one, and the others are a swipe, a scroll or a click away.
-//  - Pinned: the Apple logo, the traffic lights and the app's name before it; our Go, Window, Display and Audio at a fixed place after it (where
-//    the room kept for them starts, so they never move while the strip scrolls); the right end.
+//  - Pinned: the Apple logo, the traffic lights and the app's name before it; the right end.
 //  - A chevron at a cut edge says there are more menus that way; a click or tap on it shows the next ones (a page). The first title shown may be
-//    cut short only when it alone is wider than the room.
+//    cut short only when it alone is wider than the room. The chevron after the titles sits a title gap after the last one shown, and our Go,
+//    Window, Display and Audio follow a title gap after it (MSBDStripShownEnd; 1.8.9.5, the owner, 4 Dec: "Simpler and better option would have
+//    been to put the arrow after the last item"): no empty room inside the menus. Before, ours sat at a fixed place where the room kept for
+//    them starts, and the room the next whole title could not use stayed empty between the chevron and Go.
 //  - A finger swipe or a trackpad's two-finger scroll moves the strip with the fingers, a whole title at a time (the nearest title's start to where
 //    the fingers took it); each notch of a mouse wheel moves it one title.
 #ifndef MSBD_MENU_STRIP_H
@@ -83,6 +85,21 @@ static inline MSBDStripOut MSBDStripAt(const MSBDStripIn *s, int first) {
     }
     if (o.count > 0) { o.next = first + o.count < s->n; o.nextX = x; }
     return o;
+}
+// Where the strip's items end, shown as o: the chevron after the titles, else the last title (nothing shown: the chevron before them, or the
+// room's start). Our titles start a title gap after it.
+static inline double MSBDStripShownEnd(const MSBDStripIn *s, const MSBDStripOut *o) {
+    if (o->next) return o->nextX + s->chev;
+    if (o->count > 0) return o->x[o->count - 1] + o->lastW;
+    return o->prev ? o->prevX + s->chev : s->start;
+}
+// The furthest of those over every first (the page whose items reach furthest): the bar's two ends judge the date by it (common/BarEnds.h
+// MSBDBarDateShows), so the date neither comes nor goes as the strip moves, and every page leaves it room when it shows.
+static inline double MSBDStripWidestEnd(const MSBDStripIn *s) {
+    double e = s->start;
+    int last = MSBDStripLastFirst(s);
+    for (int f = 0; f <= last; f++) { MSBDStripOut o = MSBDStripAt(s, f); double x = MSBDStripShownEnd(s, &o); if (x > e) e = x; }
+    return e;
 }
 // The next page: the first title not shown now becomes the first (kept by the last first); the one before: the earliest first that still
 // shows the title before the first shown now.

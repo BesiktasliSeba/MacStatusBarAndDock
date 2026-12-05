@@ -15,6 +15,7 @@ static MTIConfig *Config(NSString *root, NSArray *langs) {
     c.own = @[@{@"id": @"MAC_STATUS_BAR", @"title": @"Status Bar", @"bundle": [root stringByAppendingPathComponent:@"PreferenceBundles/MacStatusBarPrefs.bundle"]},
               @{@"id": @"MAC_DESKTOP", @"title": @"Desktop", @"bundle": [root stringByAppendingPathComponent:@"PreferenceBundles/MacStatusBarPrefs.bundle"], @"plist": @"Desktop", @"icon": @"desktop"},
               @{@"id": @"MAC_WINDOWS", @"title": @"Windows & Multitasking", @"bundle": [root stringByAppendingPathComponent:@"PreferenceBundles/MacStatusBarPrefs.bundle"], @"plist": @"Windows", @"icon": @"windows"},
+              @{@"id": @"MAC_LOCK_SCREEN", @"title": @"Lock Screen", @"bundle": [root stringByAppendingPathComponent:@"PreferenceBundles/MacStatusBarPrefs.bundle"], @"plist": @"MacLockScreen", @"icon": @"lockscreen"},
               @{@"id": @"DOCK_MAGNIFICATION", @"title": @"Dock", @"bundle": [root stringByAppendingPathComponent:@"PreferenceBundles/NotInstalled.bundle"]}];
     c.skipBundles = @[@"MacStatusBarPrefs", @"DockMagnificationPrefs"];
     c.extras = @[@{@"id": @"SSH_TOGGLE", @"title": @"SSH"}, @{@"id": @"MAC_POINTER", @"title": @"Pointer", @"page": @YES}];
@@ -32,7 +33,7 @@ int main(int argc, char **argv) {
         NSString *root = @(argv[1]);
         NSArray<MTIEntry *> *all = MTIBuild(Config(root, @[@"en-US"]));
         NSMutableOrderedSet *panes = [NSMutableOrderedSet orderedSet]; for (MTIEntry *e in all) [panes addObject:e.paneTitle];
-        NSArray *wantPanes = @[@"Status Bar", @"Desktop", @"Windows & Multitasking", @"SSH", @"Pointer", @"Alpha", @"Delta", @"Epsilon", @"Eta", @"Gamma Tweak", @"Iota", @"Theta", @"Zeta"];
+        NSArray *wantPanes = @[@"Status Bar", @"Desktop", @"Windows & Multitasking", @"Lock Screen", @"SSH", @"Pointer", @"Alpha", @"Delta", @"Epsilon", @"Eta", @"Gamma Tweak", @"Iota", @"Theta", @"Zeta"];
         Expect([panes.array isEqualToArray:wantPanes], [NSString stringWithFormat:@"pages in order: %@", [panes.array componentsJoinedByString:@", "]]);
 
         // our own page, read from its Root.plist; its PreferenceLoader entry (iPadOS 17) left out
@@ -55,6 +56,12 @@ int main(int argc, char **argv) {
         Expect([MTIPrefsURL(e.uid) isEqualToString:@"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE"], [NSString stringWithFormat:@"the Icon Size slider, named by its group: %@", e.uid]);
         Expect([Find(all, @"Desktop", @"Desktop").iconPath hasSuffix:@"desktop@2x.png"], @"desktop page icon found");
         Expect(Find(all, @"Status Bar", @"Show Desktop Icons") == nil && Find(all, @"Windows & Multitasking", @"Show Desktop Icons") == nil, @"its rows on no other page");
+        // the fourth page of the same bundle (1.8.9.5: Lock Screen, MacLockScreen.plist): its rows, Settings URL and icon
+        e = Find(all, @"Lock Screen", @"Hide Status Bar on Lock Screen");
+        Expect([e.uid isEqualToString:@"msbd-tweaksetting:root=MAC_LOCK_SCREEN#HIDE_LOCK_STATUS_BAR"] && [e.crumb isEqualToString:@"Lock Screen"], [NSString stringWithFormat:@"lock screen page row uid %@", e.uid]);
+        Expect([MTIPrefsURL(e.uid) isEqualToString:@"prefs:root=MAC_LOCK_SCREEN#HIDE_LOCK_STATUS_BAR"] && [MTIPaneOf(e.uid) isEqualToString:@"MAC_LOCK_SCREEN"], @"lock screen page Settings URL");
+        Expect([Find(all, @"Lock Screen", @"Lock Screen").iconPath hasSuffix:@"lockscreen@2x.png"], @"lock screen page icon found");
+        Expect(Find(all, @"Status Bar", @"Hide Status Bar on Lock Screen") == nil && Find(all, @"Status Bar", @"Mac-Style Cards") == nil, @"its rows not on Status Bar");
         BOOL plOurs = NO; for (MTIEntry *x in all) if ([x.paneID isEqualToString:@"MSBD_PL_MacStatusBarPrefs"]) plOurs = YES;
         Expect(!plOurs, @"our page's PreferenceLoader entry left out");
         // our rows of the main list
@@ -121,6 +128,7 @@ int main(int argc, char **argv) {
         Expect([Titles(MTIMatch(all, @"show sp", 10)) isEqualToArray:@[@"Show Spotlight Search"]], @"every word must match");
         NSArray *ga = Titles(MTIMatch(all, @"gamma", 10));
         Expect([ga isEqualToArray:@[@"Gamma Tweak"]], [NSString stringWithFormat:@"page name finds the page (not all its rows): %@", ga]);
+        Expect([Titles(MTIMatch(all, @"lock screen", 10)) containsObject:@"Lock Screen"], @"search for Lock Screen finds the Lock Screen page");
         Expect([Titles(MTIMatch(tr, @"ETKİN", 10)) containsObject:@"Etkin"] || [Titles(MTIMatch(tr, @"etkin", 10)) containsObject:@"Etkin"], @"case-insensitive match");
         Expect(MTIMatch(all, @"s", 0).count > 3 && MTIMatch(all, @"s", 3).count == 3, @"limit");
         Expect([Titles(MTIMatch(all, @"labels dots", 10)) isEqualToArray:@[@"Hide Labels & Dots"]], @"punctuation ignored");
@@ -184,7 +192,7 @@ int main(int argc, char **argv) {
         Expect([e3.uid isEqualToString:@"msbd-tweaksetting:root=BATTERY_USAGE#MSBD_TOP"] && e3.depth == 2, @"  ... a link without a page inside: not taken (the row on the pane itself, as before)");
         Expect(MTIWithout(withPage, @"BATTERY_USAGE", @"MSBD_SLEEP_GUARD").count == withPage.count - 1 && withPage.count == all.count + 3, @"  ... left out by its row's identifier like any row");
         // 1.7.9 (KT): the Settings search lists our own pages and rows always, other tweaks' only with Include Tweak Settings -- each row says whose
-        NSSet *ourPanes = [NSSet setWithArray:@[@"Status Bar", @"Desktop", @"Windows & Multitasking", @"SSH", @"Pointer"]];
+        NSSet *ourPanes = [NSSet setWithArray:@[@"Status Bar", @"Desktop", @"Windows & Multitasking", @"Lock Screen", @"SSH", @"Pointer"]];
         NSUInteger oursN = 0, wrong = 0;
         for (MTIEntry *x in all) { if (x.ours) oursN++; if (x.ours != [ourPanes containsObject:x.paneTitle]) wrong++; }
         Expect(oursN > 0 && oursN < all.count && !wrong, [NSString stringWithFormat:@"ours: every row of our pages and our main-list rows, no other tweak's (%lu of %lu, %lu wrong)", (unsigned long)oursN, (unsigned long)all.count, (unsigned long)wrong]);

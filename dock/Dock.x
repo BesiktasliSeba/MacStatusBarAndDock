@@ -139,6 +139,8 @@ static CFPropertyListRef DMCopySpotlightPref(CFStringRef key) {
 
 static BOOL gDMInCtor;
 extern void DMDownloadsSyncWatch(BOOL showDownloads);
+extern void DMDownloadsSetStyle(int style);   // (Downloads.m: Stack Style)
+#include "../common/DownloadsStackStyle.h"
 
 static void DMLoadPrefs(void) {
     CFPreferencesAppSynchronize(DM_DOMAIN);
@@ -207,6 +209,13 @@ static void DMLoadPrefs(void) {
     }
     gShowDownloads = downloads;
     if (!gDMInCtor) DMDownloadsSyncWatch(gShowDownloads && gTweakOn);
+    {   // Settings > Dock > Downloads > Stack Style -- the tweak's own stack ("tweak", never set) or the Mac's fan / grid ("mac"); live (Downloads.m).
+        // Switched off in 1.8.9.5 (MSBD_DL_STYLE_SHIPPED 0): no row, and MSBDDLStyleFromPref reads every stored value as the tweak's own.
+        char st[16] = { 0 };
+        CFPropertyListRef sv = DMCopyPref(CFSTR(MSBD_DL_STYLE_KEY));
+        if (sv) { if (CFGetTypeID(sv) == CFStringGetTypeID()) CFStringGetCString((CFStringRef)sv, st, sizeof st, kCFStringEncodingUTF8); CFRelease(sv); }
+        DMDownloadsSetStyle(MSBDDLStyleFromPref(st[0] ? st : NULL));
+    }
     BOOL finder = YES;
     CFPropertyListRef fi = DMCopyPref(CFSTR("showFinder"));
     if (fi) { if (CFGetTypeID(fi) == CFBooleanGetTypeID()) finder = CFBooleanGetValue(fi); CFRelease(fi); }

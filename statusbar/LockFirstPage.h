@@ -153,6 +153,23 @@ static BOOL DMLockFirstPageMetricsForRootView(UIView *fv, UIScrollView *sv, doub
     return NO;
 }
 
+// Whether the Today View is on the Home Screen, at page 1's leading side, where a swipe from page 1 opens it: as a page (iPadOS 15's "Keep on Home
+// Screen": the root folder view's leading custom view, not hidden) or as SpringBoard's overlay (iPadOS 15 without it, 16-18), which SpringBoard shows
+// only while -[SBIconController allowsHomeScreenOverlay] says yes. With Clock Opens Today View on (StatusBar.x) the menu bar's clock has it: that
+// page is hidden and that answer is no, so nothing is at that side. An iPadOS that answers neither question keeps the swipe as before.
+__attribute__((noinline)) static BOOL DMLockFirstPageTodayOnHomeScreen(UIView *fv) {
+    SEL lv = NSSelectorFromString(@"leadingCustomView"), hid = NSSelectorFromString(@"isLeadingCustomViewPageHidden");
+    Method pm = (fv && [fv respondsToSelector:lv]) ? class_getInstanceMethod(object_getClass(fv), lv) : NULL;
+    const char *pt = pm ? method_getTypeEncoding(pm) : NULL;
+    id page = (pt && pt[0] == '@') ? ((id (*)(id, SEL))objc_msgSend)(fv, lv) : nil;
+    if (page && !DMLockFirstPageAskBool(DMLockFirstPageRootFolderController(), hid) && !DMLockFirstPageAskBool(fv, hid)) return YES;
+    id ic = DMSBManager("SBIconController");
+    SEL al = NSSelectorFromString(@"allowsHomeScreenOverlay");
+    Method am = (ic && [ic respondsToSelector:al]) ? class_getInstanceMethod(object_getClass(ic), al) : NULL;
+    if (!am || ![DMSMSigOfMethod(am) isEqualToString:DMSMExpect(@encode(BOOL), NULL)]) return YES;
+    return ((BOOL (*)(id, SEL))objc_msgSend)(ic, al);
+}
+
 // ---- Out-of-line decision & snap helpers (attributed to lockFirstPage in CrashMap) --------------------------------------------------------------
 __attribute__((noinline)) static BOOL DMLockFirstPageShouldBlockScrollGesture(UIScrollView *sv, UIGestureRecognizer *gr) {
     if (!gLockFirstPage || !sv || !gr || gr != sv.panGestureRecognizer) return NO;
@@ -163,7 +180,7 @@ __attribute__((noinline)) static BOOL DMLockFirstPageShouldBlockScrollGesture(UI
     UIPanGestureRecognizer *pan = (UIPanGestureRecognizer *)gr;
     CGPoint tr = [pan translationInView:sv];
     CGPoint vel = [pan velocityInView:sv];
-    if (MSBDLockFirstPageBlockPanBegin(sv.contentOffset.x, page1X, rtl, tr.x, tr.y, vel.x, vel.y)) {
+    if (MSBDLockFirstPageBlockPanBegin(sv.contentOffset.x, page1X, rtl, tr.x, tr.y, vel.x, vel.y, DMLockFirstPageTodayOnHomeScreen(fv) ? 1 : 0)) {
         DM_FEATURE_MARK("lock-first-page-pan");
         return YES;
     }

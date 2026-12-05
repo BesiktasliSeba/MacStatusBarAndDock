@@ -94,6 +94,8 @@ static MTIConfig *MTSBaseConfig(void) {
                 @"plist": @"Desktop", @"icon": @"desktop"},   // (1.7.5: the desktop's own page, from the Status Bar page's bundle)
               @{@"id": @"MAC_WINDOWS", @"title": @"Windows & Multitasking", @"bundle": [kMTSBundleDir stringByAppendingPathComponent:@"MacStatusBarPrefs.bundle"],
                 @"plist": @"Windows", @"icon": @"windows"},   // (1.6.0: the window rows' own page, from the Status Bar page's bundle)
+              @{@"id": @"MAC_LOCK_SCREEN", @"title": @"Lock Screen", @"bundle": [kMTSBundleDir stringByAppendingPathComponent:@"MacStatusBarPrefs.bundle"],
+                @"plist": @"MacLockScreen", @"icon": @"lockscreen"},   // (1.8.9.5: the Lock Screen rows' own page, from the Status Bar page's bundle)
               @{@"id": @"MAC_OPTIMIZE_PERFORMANCE", @"title": @"Optimize Performance", @"bundle": [kMTSBundleDir stringByAppendingPathComponent:@"MacStatusBarPrefs.bundle"],
                 @"plist": @"OptimizePerformance"},   // (1.8.9.2: Optimize Performance & Memory Monitor)
               @{@"id": @"DOCK_MAGNIFICATION", @"title": @"Dock", @"bundle": [kMTSBundleDir stringByAppendingPathComponent:@"DockMagnificationPrefs.bundle"]}];

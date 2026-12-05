@@ -14,6 +14,7 @@
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
+#include "../common/PixelGrid.h"
 
 // ---- what the real code logs, and its debug-only and start-up switches
 static NSMutableArray<NSString *> *gKLog;
@@ -38,6 +39,7 @@ static BOOL gKFinderPref;
 static BOOL DMFinderPrefOn(void) { return gKFinderPref; }
 static BOOL gFinderOn = NO;
 static void DMDesktopApplyPref(void) {}
+static void DMLockFirstPageApplyPref(void) {}
 static void DMFinderSortChanged(void) {}
 static void DMDockTrashApplyPref(void) {}
 

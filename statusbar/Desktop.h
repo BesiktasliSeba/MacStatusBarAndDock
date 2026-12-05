@@ -1077,7 +1077,7 @@ static void DMDesktopEditHomeScreen(void) {
 }
 - (UIImage *)dm_imageFor:(DMFinderItem *)it view:(DMDesktopItemView *)v {
     if ([it.name isEqualToString:@MSBD_VOL_KEY_IPAD]) return DMDeskIPadIcon(_side);
-    if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMDeskVolIcon(_side);
+    if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMDeskVolIcon(_side, it.path);
     if (it.dir && !it.package && ![it.name hasSuffix:@".app"]) return [self dm_folderImage];
     // (an app, once Settings' App Icon Corner Radius was moved: its picture with that corner -- never set, the Home Screen's look below, as always)
     if (gDesktopAppCorner >= 0) { UIImage *corner = DMDesktopAppCornerIcon(it, _side, gDesktopAppCorner); if (corner) return corner; }
@@ -2666,6 +2666,7 @@ static void DMDesktopApplyPref(void) {
     gDesktopOn = DMDesktopPrefOn();
     BOOL notes = DMStickyPref();   // (Show Sticky Notes, 1.8.8.1: hides them and their menu row; nothing is deleted)
     if (notes != gDesktopNotesOn) { gDesktopNotesOn = notes; DMLog([NSString stringWithFormat:@"[desktop] Show Sticky Notes %@", notes ? @"on" : @"off"]); [gDesktop dm_notePrefChanged]; }
+    DMDriveIconStyleApply();   // (Disk Icon Style, 1.8.9.3: the desktop's disks and Finder's sidebar drawn again when it changes)
     BOOL showIPad = DMDeskIPadPrefOn(), showExt = DMDeskVolPrefOn();
     if (showIPad != gDesktopShowIPadDrive || showExt != gDesktopShowExternalDrives) {
         gDesktopShowIPadDrive = showIPad;

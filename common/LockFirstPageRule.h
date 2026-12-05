@@ -73,9 +73,11 @@ static inline double MSBDLockFirstPageClampOffsetX(double x, double page1X, int 
     return x > page1X ? page1X : x;
 }
 
-// Whether SBIconScrollView's panGestureRecognizer should refuse to begin so horizontal swipes toward page 2+ neither rubber-band nor steal touches
-// from DMDesktop / Sticky Notes / icons, while Today View swipes (and swipes returning from Today View) and vertical Spotlight pulls still begin.
-static inline int MSBDLockFirstPageBlockPanBegin(double currentX, double page1X, int rtl, double dx, double dy, double vx, double vy) {
+// Whether SBIconScrollView's panGestureRecognizer should refuse to begin, so the page never follows the finger and bounces back. Toward page 2+:
+// always refused (no rubber band, no touches taken from DMDesktop / Sticky Notes / icons). Toward the Today View's side (left of page 1, right in
+// RTL): refused as well when the Today View is not on the Home Screen (todayOnHome 0: the menu bar's clock has it, so nothing is there), allowed
+// while it is (todayOnHome 1: the swipe opens it, as in iPadOS). Vertical pulls (Spotlight) and a swipe back from the Today View's side always begin.
+static inline int MSBDLockFirstPageBlockPanBegin(double currentX, double page1X, int rtl, double dx, double dy, double vx, double vy, int todayOnHome) {
     if (!isfinite(currentX) || !isfinite(page1X) || !isfinite(dx) || !isfinite(dy) || !isfinite(vx) || !isfinite(vy)) return 0;
     // If currently on the Today View side of page 1, allow the pan to begin so the user can swipe back to page 1 (Layer B clamps at page1X).
     if (!rtl && currentX < page1X - 1.0) return 0;
@@ -84,7 +86,9 @@ static inline int MSBDLockFirstPageBlockPanBegin(double currentX, double page1X,
     double my = (dx != 0.0 || dy != 0.0) ? dy : vy;
     if (fabs(mx) <= fabs(my)) return 0;   // vertical or zero movement: let Spotlight pull-down or vertical gestures run
     // Finger moving left (mx < 0) scrolls toward higher offset.x (page 2+ in LTR); finger moving right (mx > 0) scrolls toward lower offset.x (page 2+ in RTL).
-    return rtl ? (mx > 0.0 ? 1 : 0) : (mx < 0.0 ? 1 : 0);
+    int towardPage2 = rtl ? (mx > 0.0) : (mx < 0.0);
+    if (towardPage2) return 1;
+    return todayOnHome ? 0 : 1;
 }
 
 // VoiceOver / Switch Control accessibilityScroll: block page-2+ scroll when at/past page 1 while allowing Today View and returning to page 1.

@@ -26,6 +26,19 @@ static int gFail, gPass;
 @implementation PLPlatterView - (void)layoutSubviews {} - (void)didMoveToWindow {} @end
 @interface NCNotificationShortLookView : NSObject @end
 @implementation NCNotificationShortLookView - (unsigned long)maximumNumberOfPrimaryTextLines { return 1; } - (void)layoutSubviews {} @end
+@interface NCNotificationStructuredListViewController : NSObject @end
+@implementation NCNotificationStructuredListViewController
+- (void)updateStartup {}
+- (void)insertNotificationRequest:(id)r { (void)r; }
+- (void)removeNotificationRequest:(id)r { (void)r; }
+- (void)modifyNotificationRequest:(id)r { (void)r; }
+@end
+@interface CSNotificationAdjunctListViewController : NSObject @end
+@implementation CSNotificationAdjunctListViewController
+- (void)viewDidLoad {}
+- (BOOL)isPresentingContent { return NO; }
+- (void)_insertItem:(id)item atPreferredIndex:(long long)idx animated:(BOOL)anim { (void)item; (void)idx; (void)anim; }
+@end
 @interface MLKVOThing : NSObject @property (nonatomic) int value; @end
 @implementation MLKVOThing @end
 
@@ -106,6 +119,22 @@ int main(int argc, char **argv) { @autoreleasepool {
     was = sw([NCNotificationShortLookView class], @selector(layoutSubviews));
     CHECK(Foreign(kMLPartCards), "...but its layout: Mac-Style Cards stands down");
     method_setImplementation(class_getInstanceMethod([NCNotificationShortLookView class], @selector(layoutSubviews)), was);
+    // groupNotifs selective watch (only): unrelated methods (e.g. passcode/general tweaks) do NOT cause stand-down; grouping-ownership methods DO.
+    was = sw([NCNotificationStructuredListViewController class], @selector(updateStartup));
+    CHECK(!Foreign(kMLPartGroupNotifs), "a hook on NCNotificationStructuredListViewController -updateStartup does not stand groupNotifs down");
+    method_setImplementation(class_getInstanceMethod([NCNotificationStructuredListViewController class], @selector(updateStartup)), was);
+    was = sw([CSNotificationAdjunctListViewController class], @selector(viewDidLoad));
+    CHECK(!Foreign(kMLPartGroupNotifs), "a hook on CSNotificationAdjunctListViewController -viewDidLoad alone does not stand groupNotifs down");
+    method_setImplementation(class_getInstanceMethod([CSNotificationAdjunctListViewController class], @selector(viewDidLoad)), was);
+    was = sw([NCNotificationStructuredListViewController class], @selector(insertNotificationRequest:));
+    CHECK(Foreign(kMLPartGroupNotifs), "a hook on NCNotificationStructuredListViewController -insertNotificationRequest: stands groupNotifs down");
+    method_setImplementation(class_getInstanceMethod([NCNotificationStructuredListViewController class], @selector(insertNotificationRequest:)), was);
+    was = sw([CSNotificationAdjunctListViewController class], @selector(isPresentingContent));
+    CHECK(Foreign(kMLPartGroupNotifs), "a hook on CSNotificationAdjunctListViewController -isPresentingContent stands groupNotifs down");
+    method_setImplementation(class_getInstanceMethod([CSNotificationAdjunctListViewController class], @selector(isPresentingContent)), was);
+    was = ours([NCNotificationStructuredListViewController class], @selector(insertNotificationRequest:));
+    CHECK(!Foreign(kMLPartGroupNotifs), "our own hook on -insertNotificationRequest: is ours, not another's");
+    method_setImplementation(class_getInstanceMethod([NCNotificationStructuredListViewController class], @selector(insertNotificationRequest:)), was);
     // our own hook: never another's
     was = ours([SBFWallpaperView class], @selector(setFrame:));
     CHECK(!Foreign(kMLPartBackground), "our own part's hook (.../MacStatusBarAndDock/) is ours, not another's");

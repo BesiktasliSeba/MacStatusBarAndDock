@@ -110,6 +110,8 @@ static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) { re
 static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) { return NO; }
 static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void)) { return NO; }
 static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }
+static void DMQuitNoteInstance(NSString *bundleID) { (void)bundleID; }   // (the quit's own instance and its late clean-up: test-quitpurge has the rule)
+static BOOL DMQuitActsOn(NSString *bundleID) { (void)bundleID; return YES; }
 static void DMCrashRecordUserQuitImpl(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 static void DMForceQuitBundle(NSString *bundleID);
 static void DMMSWForgetApp(NSString *b);

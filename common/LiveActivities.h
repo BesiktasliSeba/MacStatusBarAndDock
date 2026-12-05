@@ -100,7 +100,8 @@ static inline int MSBDLAFit(const double *w, int n, double room, double gap, dou
     return shown;
 }
 // Where the pills start (leading coordinates, x from the bar's leading edge) for a `room` that ends at `end` -- the status icons' start less the gap
-// before them -- and starts no closer than `minGap` past the bar's middle (the menus keep the leading half: StatusBar.x titleMaxRight).
+// before them -- and starts no closer than `minGap` past the bar's middle (as since 1.8.4; since 1.8.9.5 the menus may come past the middle,
+// and they end a title gap before the pills: common/BarEnds.h MSBDBarEndWithPills).
 static inline double MSBDLARoom(double end, double barWidth, double minGap) {
     double r = end - (barWidth / 2.0 + minGap);
     return r > 0.0 ? r : 0.0;

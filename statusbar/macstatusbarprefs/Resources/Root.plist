@@ -292,7 +292,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>With an app in front, the menu bar also shows the app’s own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would. Scroll Menus That Don’t Fit: when there isn’t room for all of them, as in portrait, swipe or scroll the menus sideways, or click the arrow at their end, to reach the rest. Off, the last menus are left out.</string>
+			<string>With an app in front, the menu bar also shows the app’s own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would.</string>
 			<key>id</key>
 			<string>APP_OWN_MENUS_GROUP</string>
 			<key>stockHides</key>
@@ -313,22 +313,6 @@
 			<string>appOwnMenus</string>
 			<key>label</key>
 			<string>Show Apps' Own Menus</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>SCROLL_MENUS</string>
-			<key>key</key>
-			<string>scrollMenus</string>
-			<key>label</key>
-			<string>Scroll Menus That Don't Fit</string>
 		</dict>
 		<dict>
 			<key>cell</key>
@@ -1051,56 +1035,6 @@
 			<string>LIVE_ACTIVITIES_PAGE</string>
 			<key>label</key>
 			<string>Activities</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Skipping the Lock Screen only works when no passcode is set.</string>
-			<key>id</key>
-			<string>LOCK_GROUP</string>
-			<key>label</key>
-			<string>Lock Screen</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.maclockstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.maclockstatusbar</string>
-			<key>key</key>
-			<string>hideStatusBar</string>
-			<key>label</key>
-			<string>Hide Status Bar on Lock Screen</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>key</key>
-			<string>skipLockAfterRespring</string>
-			<key>label</key>
-			<string>Skip Lock Screen After Respring</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>detail</key>
-			<string>MSBMacLockScreenController</string>
-			<key>get</key>
-			<string>msb_macLockValue:</string>
-			<key>id</key>
-			<string>MAC_LOCK_SCREEN</string>
-			<key>label</key>
-			<string>Mac Lock Screen</string>
 		</dict>
 	</array>
 	<key>title</key>

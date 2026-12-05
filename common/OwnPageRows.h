@@ -64,7 +64,10 @@ static inline BOOL MSBDStripSwipeOS(long major) { return major >= 16 && major <=
 #define kMSBDRecentStripRowID @"RECENT_STRIP"     // Recent Windows Strip (1.8.8.2 F29): Aerial's, Zetsu's and MilkyWay4's windows (never Stage Manager's: its
                                                  // strip is Recent Apps with Left-Edge Swipe's), on the iPadOS where it runs (RecentStripRule.h MSBDRecentStripOS)
 #define kMSBDKeepCoveredRowID @"KEEP_COVERED"     // Keep Covered Windows in Front (1.8.4.1 item 7): the engines' windows, every engine's (none without one)
-#define kMSBDResizeHandlesKey @"resizeHandleStyle" // Resize Handles: ours or Stage Manager's (a choice with Stage Manager only)
+#define kMSBDResizeHandlesPageRowID @"RESIZE_HANDLES_PAGE" // Resize Handles (1.8.9.5): one link row in WINDOWS_GROUP opening ResizeHandles.plist
+#define kMSBDResizeHandlesKey @"resizeHandleStyle" // Handle Style on ResizeHandles.plist: ours or Stage Manager's (a choice with Stage Manager only)
+#define kMSBDShowResizeHandlesKey @"showResizeHandles" // Show Resize Handles (1.8.9.5): Always, Front Window Only or Never (every working engine)
+#define kMSBDTintResizeHandlesKey @"tintResizeHandles" // Tint Resize Handles (every working engine)
 #define kMSBDWindowSizeRowKey @"windowSize"      // Window Size (1.8.0 item 4, common/WindowSize.h kMSBDWindowSizeKey): every engine's, Stage Manager's too
 #define kMSBDAppWindowSizesRowID @"APP_WINDOW_SIZES" // App Window Sizes (1.8.8): Window Size's list of apps with a size of their own, right under it.
                                                  // No stored value of its own: the rules take it as Window Size's row (MSBDRowRuleKey), so it is
@@ -88,7 +91,7 @@ static inline BOOL MSBDCCSizeRowGreyed(int ccStyle, long major) { return ccStyle
 // The desktop's rows, left out where its check failed (17+): Show Desktop Icons, Hide Desktop Icon Names, Show Sticky Notes (1.8.8.1), Icon Size and App Icon Corner Radius
 // with their groups and Match Home Screen Icons (the page keeps DESKTOP_GROUP, whose footer says why). A row by its key or its own identifier.
 static inline BOOL MSBDDesktopCheckRow(NSString *key, NSString *ident) {
-    return (key && [@[@"desktopIcons", @"desktopHideNames", @"desktopIconSize", @"stickyNotes", @"desktopShowIPadDrive", @"desktopShowExternalDrives"] containsObject:key])
+    return (key && [@[@"desktopIcons", @"desktopHideNames", @"desktopIconSize", @"stickyNotes", @"desktopShowIPadDrive", @"desktopShowExternalDrives", @"desktopDriveIconStyle"] containsObject:key])
         || (ident && [@[@"DESKTOP_VOLUMES_GROUP", @"DESKTOP_SIZE_GROUP", @"DESKTOP_CORNER_GROUP", @"DESKTOP_APP_CORNER", @"DESKTOP_CORNER_MATCH"] containsObject:ident]);
 }
 // With Stage Manager as the engine the Windows group keeps the rows that are Stage Manager's own windows' too: the resize handles', Window Size and
@@ -97,7 +100,7 @@ static inline BOOL MSBDDesktopCheckRow(NSString *key, NSString *ident) {
 // DMDesiredWindowLevel); Stage Manager keeps its own order.
 // The key a row is ruled by: its own, but App Window Sizes goes with Window Size (1.8.8).
 static inline NSString *MSBDRowRuleKey(NSString *key, NSString *ident) { return [ident isEqualToString:kMSBDAppWindowSizesRowID] ? kMSBDWindowSizeRowKey : key; }
-static inline BOOL MSBDHandlesRow(NSString *key) { return [key isEqualToString:kMSBDResizeHandlesKey] || [key isEqualToString:@"tintResizeHandles"]; }
+static inline BOOL MSBDHandlesRow(NSString *key) { return [key isEqualToString:kMSBDResizeHandlesKey] || [key isEqualToString:kMSBDTintResizeHandlesKey] || [key isEqualToString:kMSBDShowResizeHandlesKey]; }
 static inline BOOL MSBDStageManagerKeepsRow(NSString *key) {
     return MSBDHandlesRow(key) || [key isEqualToString:kMSBDWindowSizeRowKey] || [key isEqualToString:kMSBDTitleDoubleTapRowKey];
 }
@@ -108,19 +111,20 @@ static inline BOOL MSBDNoEngineKeepsRow(NSString *key) { return [key isEqualToSt
 // (Keep Tailspin Off, with its group's header: Advanced).
 static inline BOOL MSBDBarOffKeepsRow(NSString *ident) { return [ident isEqualToString:kMSBDTailspinRowID] || [ident isEqualToString:kMSBDMoreOptPerfRowID]; }
 
-// Whether a row of one of our pages is left out in state s. pane: the page (MAC_STATUS_BAR, MAC_WINDOWS, MAC_DESKTOP, DOCK_MAGNIFICATION); group:
-// its group's identifier (nil: none); stockHides: that group's flag; key, ident: the row's own (nil: none); belowLine: it comes after the page's
-// line switch. Rows of other pages: NO (they show as their page shows them).
+// Whether a row of one of our pages is left out in state s. pane: the page (MAC_STATUS_BAR, MAC_WINDOWS, MAC_DESKTOP, MAC_LOCK_SCREEN,
+// DOCK_MAGNIFICATION); group: its group's identifier (nil: none); stockHides: that group's flag; key, ident: the row's own (nil: none); belowLine:
+// it comes after the page's line switch. Rows of other pages: NO (they show as their page shows them).
 static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *group, BOOL stockHides, NSString *key, NSString *ident, BOOL belowLine) {
     key = MSBDRowRuleKey(key, ident);   // (App Window Sizes: Window Size's rules)
+    if ([ident isEqualToString:kMSBDResizeHandlesPageRowID]) key = kMSBDShowResizeHandlesKey;   // (Resize Handles sub-page link: Show Resize Handles' rules)
     if ([pane isEqualToString:@"DOCK_MAGNIFICATION"])
         return (!s.dockLine && belowLine) || (!s.finder && ([ident isEqualToString:kMSBDDockFinderRowID] || [group isEqualToString:kMSBDDockFinderGroupID]));
-    BOOL bar = [pane isEqualToString:@"MAC_STATUS_BAR"], windows = [pane isEqualToString:@"MAC_WINDOWS"], desk = [pane isEqualToString:@"MAC_DESKTOP"];
-    if (!bar && !windows && !desk) return NO;
-    if (!s.barLine) {   // (MacStatusBar off: the Status Bar page keeps its switch; Windows & Multitasking its note and Keep Tailspin Off; Desktop its note)
+    BOOL bar = [pane isEqualToString:@"MAC_STATUS_BAR"], windows = [pane isEqualToString:@"MAC_WINDOWS"], desk = [pane isEqualToString:@"MAC_DESKTOP"], lock = [pane isEqualToString:@"MAC_LOCK_SCREEN"];
+    if (!bar && !windows && !desk && !lock) return NO;
+    if (!s.barLine) {   // (MacStatusBar off: the Status Bar page keeps its switch; Windows & Multitasking its note and Keep Tailspin Off; Desktop and Mac Lock Screen their notes)
         if (bar && belowLine) return YES;
         if (windows && !MSBDBarOffKeepsRow(ident)) return YES;
-        if (desk) return YES;
+        if (desk || lock) return YES;
     }
     if (s.stockBar && stockHides && ![ident isEqualToString:kMSBDReportRowID]) return YES;
     if ([key isEqualToString:kMSBDCCScaleKey] && !MSBDCCSizeRowShown(s.ccStyle, s.stockBar)) return YES;
@@ -134,6 +138,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
     if ([ident isEqualToString:kMSBDStripSwipeRowID] && (!s.engineWorks || !s.stageManagerEngine || !MSBDStripSwipeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion))) return YES;   // (Stage Manager's own strip: statusbar/StatusBar.x DMSMStripRevealBegin)
     if ([ident isEqualToString:kMSBDRecentStripRowID] && (!s.engineWorks || s.stageManagerEngine || !s.recentStripOS)) return YES;   // (statusbar/RecentStrip.h)
     if ([ident isEqualToString:kMSBDKeepCoveredRowID] && (!s.engineWorks || s.stageManagerEngine)) return YES;   // (every window it keeps in front is an engine's: statusbar/KeepCovered.h; not Stage Manager for now, kDMKeepCoveredOnStageManager says why)
+    if (!s.engineWorks && MSBDHandlesRow(key)) return YES;   // (ResizeHandles.plist's own rows leave with RESIZE_HANDLES_PAGE when no engine works)
     if ([key isEqualToString:kMSBDResizeHandlesKey] && !s.stageManagerEngine) return YES;
     if ([key isEqualToString:kMSBDResizeRowKey] && !s.milkyWayEngine) return YES;
     return NO;

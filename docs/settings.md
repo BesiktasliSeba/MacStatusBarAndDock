@@ -23,8 +23,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Menu Bar Size | Small is the standard size. Medium and Large make the menu bar taller, with larger text, icons and menus that are easier to tap with a finger. Window title bars keep their size (respring). | Small |
 | About This iPad Style | Modern: the vertical card from macOS Ventura and later. Classic: the horizontal five-tab window (Overview, Displays, Storage, Memory and Support) from macOS Monterey and earlier. | Modern |
 | Automatically Hide and Show the Status Bar | Hides the menu bar until the pointer reaches the top edge. | Off |
-| Show Apps' Own Menus | With an app in front, the menu bar also shows the app's own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would. When they don't all fit, Scroll Menus That Don't Fit (below) lets you reach the rest, and with it off only the menus that fit beside the tweak's own are shown. | On (the update to 1.8.6 turns it on once, also where it was off) |
-| Scroll Menus That Don't Fit | When an app's own menus don't all fit in the menu bar, as in portrait, swipe or scroll them sideways, or click or tap the arrow at their end, to reach the rest. Off: the last menus are left out. | On, also after an update |
+| Show Apps' Own Menus | With an app in front, the menu bar also shows the app's own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would. When they don't all fit, only the menus that fit beside the tweak's own are shown. | On (the update to 1.8.6 turns it on once, also where it was off) |
 | Banner Style | Mac: notification banners come in at the top right, like on a Mac. iPadOS: Apple's own banners. Destra: Destra's banners, while Destra is installed (a switch to or from it takes a respring). Only the chosen style loads. | Mac, or iPadOS if you had turned off Mac-Style Banners |
 | Go Menu > Apps | Choose and order the apps in the Go menu. | |
 | Finder | Off removes Finder completely, with its Dock icon and the desktop. | On |
@@ -57,18 +56,15 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | AirPods Menu | A click or tap on the AirPods icon in the menu bar opens an AirPods menu, as on a Mac: the battery of each AirPod and the case, Noise Control while they play your audio, Disconnect and Bluetooth Settings. iPadOS keeps showing its own icon. On iPadOS 15 and 16, where iPadOS shows no icon for connected AirPods, the menu bar shows a headphones icon of its own that opens the menu. Not shown with Status Bar Style Stock. | On, also after an update |
 | Live Activities in Menu Bar | What's playing and your calls show as small pills next to the status icons, like on a Mac, and on iPadOS 15.6.1, 16.7.7, 17.5.1 and 18.5 Clock timers too. A tap on one opens a card to control it, and the card's title opens the app. One that has ended stays greyed out for a few minutes, then goes. Not shown with Status Bar Style Stock. | On, also after an update |
 | Activities | Turns Now Playing and Calls off one by one, and Timers on iPadOS 15.6.1, 16.7.7, 17.5.1 and 18.5, where timers show. | All on |
-| Hide Status Bar on Lock Screen | No status bar on the Lock Screen, and no Control Center line at its top right. | Off |
-| Skip Lock Screen After Respring | Goes straight to the Home Screen after a respring. Works only without a passcode. | Off |
-| Mac Lock Screen | Opens the Mac Lock Screen page (below). The row shows whether it's on. | Off |
 | Acknowledgements | The work this tweak builds on or was inspired by, with each license: KeyPilot by wanghuangjie (Custom Shortcuts) and MacMemoryMonitor by ryan-helou (Memory Monitor). | |
 
-### Mac Lock Screen
+## Settings > Lock Screen
 
-The page under the Lock Screen rows of Settings > Status Bar. With Mac Lock Screen on, the Lock Screen looks like a Mac's. Each part can go back to iPadOS's own, and your notifications stay where iPadOS puts them. If another tweak already changes a part of the Lock Screen, such as its clock, Mac Lock Screen leaves that part to the other tweak.
+Its own row in the Settings sidebar, right above Home Screen (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General). With Mac Lock Screen on, the Lock Screen looks like a Mac's. Each part can go back to iPadOS's own, and your notifications stay where iPadOS puts them. If another tweak already changes a part of the Lock Screen, such as its clock, Mac Lock Screen leaves that part to the other tweak.
 
 | Setting | What it does | New install |
 |---|---|---|
-| Mac Lock Screen | Turns the Mac Lock Screen on. While it's off, the other rows are greyed out. | Off |
+| Mac Lock Screen | Turns the Mac Lock Screen on. While it's off, the other rows are greyed out, except Hide Status Bar on Lock Screen and Skip Lock Screen After Respring under Options. | Off |
 | Clock Style | Mac: the date above a large time, like on a Mac. iPadOS: iPadOS's own clock, on iPadOS 17 and 18 the one you set for your Lock Screen. None: no clock. | Mac |
 | Background | Wallpaper: your Lock Screen wallpaper as iPadOS shows it. Blurred Wallpaper: your wallpaper blurred, as on a Mac (on iPadOS 17 and 18, for photo wallpapers; hides the depth effect while shown). Desktop Picture, while one is set in Settings > Desktop: that picture, blurred. | Blurred Wallpaper on iPadOS 15 and 16, Wallpaper on 17 and 18 |
 | Mac-Style Cards | Notifications on the Lock Screen get the Mac's card look, in iPadOS's own places. | On |
@@ -78,6 +74,8 @@ The page under the Lock Screen rows of Settings > Status Bar. With Mac Lock Scre
 | Name | The name under the picture. Left empty, it comes from the iPad's name. | The iPad's name |
 | Show Message When Locked | Shows up to two lines of text at the bottom of the Lock Screen to anyone who wakes the iPad. System prompts always take priority. | Off |
 | Message | The text shown when Show Message When Locked is on. | Empty |
+| Hide Status Bar on Lock Screen | No status bar on the Lock Screen, and no Control Center line at its top right. | Off |
+| Skip Lock Screen After Respring | Goes straight to the Home Screen after a respring. Works only without a passcode. | Off |
 
 ## Settings > Desktop
 
@@ -91,6 +89,7 @@ The desktop's settings, on their own page between Status Bar and Windows & Multi
 | Hide Desktop Icon Names | Hides the names under every desktop icon. VoiceOver still reads them. An icon's own menu has Hide Name for just that icon. Greyed out while Show Desktop Icons is off. | Off |
 | Show Sticky Notes | Sticky notes on your Home Screen pages, under your icons and windows. Hold the desktop and choose New Sticky Note to add one, tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it for its color, Rename, Move to Page or Move to Trash. Its top bar shows its name, its first line until you rename it, and a double tap or double click on the bar renames it. Drag a note to the side of the screen and hold it there to take it to the page on that side. A hidden page's notes hide with it, and a deleted page's go to the first page. Up to 30 notes. Off hides them and deletes none. Greyed out while Show Desktop Icons is off. | On |
 | iPad | Shows an iPad drive icon on the desktop that opens On My iPad in Finder. Greyed out while Show Desktop Icons is off. | On |
+| Disk Icon Style | Modern (macOS Tahoe) or Classic (macOS Sequoia and earlier): the look of the iPad's disk icon and of connected drives, on the desktop and in Finder. In both, USB drives and SD cards look like a Mac's external disks and removable media. | Modern (macOS Tahoe) |
 | External Disks | Shows connected USB drives and SD cards on the desktop, with Eject in their menu and by dragging them to the Trash (iPadOS 16 to 18). Greyed out while Show Desktop Icons is off. | On |
 | Icon Size | The size of the desktop icons, from 40 to 96 points. The icons change as you drag the slider, their names and spacing follow, and every icon keeps its place. Home Screen app icons stay as they are. | The Home Screen's icon size |
 | App Icon Corner Radius | How round the corners of the app icons on the desktop are, from square to a circle. The icons change as you drag the slider. Folders, files and Home Screen icons keep their look. Until you move it, desktop app icons have the same shape as your Home Screen icons, icon theme included. | The Home Screen icons' shape |
@@ -126,8 +125,7 @@ The window settings, on their own page between Desktop and Dock. After Enable Wi
 | App Window Sizes | Opens the page of apps that open at a size of their own instead of Window Size's (below). The row shows how many apps have one. Hidden while no window engine runs. | No apps |
 | Double-Tap a Title Bar to | What a double tap on a window's title bar does, as on a Mac, with every engine. Fill: the window fills the desktop. Zoom: the window becomes as large as it fits while keeping its shape, centred. After Fill or Zoom, a second double tap gives it its size from before. Minimize: the window goes into its app's icon in the Dock. With no window engine, it sets Finder and TextEdit windows. | Do Nothing (Finder and TextEdit windows zoom until you pick one) |
 | Windows Behind Full-Screen Apps | A full-screen app comes in front of your windows, and Window > Bring All to Front brings them back. Off: windows stay in front. | On |
-| Resize Handles (Stage Manager engine only) | Mac handles, or Stage Manager's own. | Mac |
-| Tint Resize Handles | Resize handles take a soft version of each app's color. | Off |
+| Resize Handles | Opens the Resize Handles page (below): Handle Style, Show Resize Handles and Tint Resize Handles. Hidden while no window engine runs. | |
 | Mac Switcher | Desktops and Mission Control in place of the App Switcher. Turning it off keeps your desktops for when you turn it on again. | Off |
 | Go to the App's Desktop | With the Mac Switcher on, opening an app whose window is on another desktop takes you to that desktop. Off: the window comes to the desktop you're on. | Off |
 | Swipe Up to Quit | With the Mac Switcher on, flicking a window up quits its app, as in the App Switcher, and so does swiping it up with two fingers on a trackpad. Dragging a window onto a desktop still moves it there, and a hold before you move or a slow drag doesn't quit. The tweak's own windows, such as Finder's, aren't quit this way. Greyed out while the Mac Switcher is off. | On |
@@ -158,6 +156,16 @@ The page under Window Size in Settings > Windows & Multitasking. An app you add 
 | Remove App, on an app's page | Takes the app off the list, so its windows open at Window Size again. | |
 
 With Fit to Window on, these apps open over the tiles without asking where they go, and the tiles stay as they are. If you give an app a size while its window is full screen, the window comes back at that size over the tiles, and the other windows fill its tile. With Open Apps as Windows off, the app still opens full screen and takes its size when you make it a window.
+
+### Resize Handles
+
+The page under Windows Behind Full-Screen Apps in Settings > Windows & Multitasking. Every change applies at once.
+
+| Setting | What it does | New install |
+|---|---|---|
+| Handle Style (Stage Manager engine only) | Mac handles, or Stage Manager's own. | Mac |
+| Show Resize Handles | Always: the handles show on every window. Front Window Only: only on the window in front on that desktop. Never: on no window. Windows can still be resized from their corners by finger or pointer when the handles are hidden. | Always |
+| Tint Resize Handles | Resize handles take a soft version of each app's color. | Off |
 
 ## Settings > Dock
 

@@ -1,7 +1,9 @@
-// MacLockNotifView.h -- UIKit strip & expanded group bar for grouped Lock Screen notifications (1.8.9.2).
-// Included by macsettings/MacLockScreen.x. Uses MLTagOurs on all custom views so MacLockCoexist.h skips them cleanly.
+// MacLockNotifView.h -- Axon-parity UIKit icon strip for grouped Lock Screen notifications (1.8.9.5).
+// Included by macsettings/MacLockScreen.x. Uses MLTagOurs on all custom layers so MacLockCoexist.h skips them cleanly.
 #pragma once
 #import <UIKit/UIKit.h>
+#include <objc/runtime.h>
+#include <objc/message.h>
 #include "MacLockNotifModel.h"
 
 @interface UIImage (MSBDLockAppIcon)
@@ -13,7 +15,17 @@ static NSCache<NSString *, UIImage *> *MLNotifIconCache(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         c = [NSCache new];
-        c.countLimit = 32;
+        c.countLimit = 48;
+    });
+    return c;
+}
+
+static NSCache<NSString *, NSArray *> *MLNotifColorCache(void) {
+    static NSCache *c;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        c = [NSCache new];
+        c.countLimit = 48;
     });
     return c;
 }
@@ -22,24 +34,112 @@ static UIImage *MLNotifFallbackBellIcon(void) {
     static UIImage *bell;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(34.0, 34.0)];
+        CGFloat side = MLS_NOTIF_ICON_SIZE;
+        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(side, side)];
         bell = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [[UIColor colorWithWhite:0.16 alpha:0.92] setFill];
-            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 34.0, 34.0) cornerRadius:8.0] fill];
+            [[UIColor colorWithWhite:0.18 alpha:0.94] setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, side, side) cornerRadius:10.0] fill];
             UIImage *sym = [UIImage systemImageNamed:@"bell.badge.fill"
-                                   withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:16.0 weight:UIFontWeightSemibold]];
-            [[UIColor whiteColor] setFill];
+                                   withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:20.0 weight:UIFontWeightSemibold]];
             UIImage *tinted = [sym imageWithTintColor:[UIColor whiteColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
-            [tinted drawAtPoint:CGPointMake(round((34.0 - tinted.size.width) * 0.5), round((34.0 - tinted.size.height) * 0.5))];
+            [tinted drawAtPoint:CGPointMake(round((side - tinted.size.width) * 0.5), round((side - tinted.size.height) * 0.5))];
         }];
     });
     return bell;
+}
+
+// SpringBoard's SBIconImageInfo (iPadOS 15-18: size, scale, continuous corner radius).
+typedef struct { CGSize size; double scale; double continuousCornerRadius; } MLNotifIconImageInfo;
+
+// Safely asks SpringBoard's icon model for the active (possibly themed) app icon before falling back to UIImage private API.
+// The image as Axon asks for it: -getIconImage:2 where an SBIcon has it (none of iPadOS 15.6.1-18.5 does), else -iconImageWithInfo: with
+// {60 x 60, scale 2, radius 0} (15.6.1-18.5). Clock's is SpringBoard's drawn clock face, not the app's white placeholder picture.
+static UIImage *MLNotifSpringBoardIcon(NSString *sectionID) {
+    if (!sectionID.length) return nil;
+    Class icCls = objc_getClass("SBIconController");
+    if (!icCls || ![icCls respondsToSelector:@selector(sharedInstance)]) return nil;
+    id ic = ((id (*)(id, SEL))objc_msgSend)(icCls, @selector(sharedInstance));
+    if (!ic) return nil;
+    id model = nil;
+    SEL modelSel = NSSelectorFromString(@"model");
+    if ([ic respondsToSelector:modelSel]) {
+        Method m = class_getInstanceMethod(object_getClass(ic), modelSel);
+        const char *e = m ? method_getTypeEncoding(m) : NULL;
+        if (e && e[0] == '@' && method_getNumberOfArguments(m) == 2) {
+            model = ((id (*)(id, SEL))objc_msgSend)(ic, modelSel);
+        }
+    }
+    if (!model) {
+        SEL mapSel = NSSelectorFromString(@"homescreenIconViewMap");
+        if ([ic respondsToSelector:mapSel]) {
+            Method m = class_getInstanceMethod(object_getClass(ic), mapSel);
+            const char *e = m ? method_getTypeEncoding(m) : NULL;
+            if (e && e[0] == '@' && method_getNumberOfArguments(m) == 2) {
+                id map = ((id (*)(id, SEL))objc_msgSend)(ic, mapSel);
+                SEL imSel = NSSelectorFromString(@"iconModel");
+                if (map && [map respondsToSelector:imSel]) {
+                    Method im = class_getInstanceMethod(object_getClass(map), imSel);
+                    const char *ie = im ? method_getTypeEncoding(im) : NULL;
+                    if (ie && ie[0] == '@' && method_getNumberOfArguments(im) == 2) {
+                        model = ((id (*)(id, SEL))objc_msgSend)(map, imSel);
+                    }
+                }
+            }
+        }
+    }
+    if (!model) return nil;
+    SEL appIconSel = NSSelectorFromString(@"applicationIconForBundleIdentifier:");
+    if (![model respondsToSelector:appIconSel]) return nil;
+    Method am = class_getInstanceMethod(object_getClass(model), appIconSel);
+    const char *ae = am ? method_getTypeEncoding(am) : NULL;
+    if (!ae || ae[0] != '@' || method_getNumberOfArguments(am) != 3) return nil;
+    id sbIcon = ((id (*)(id, SEL, id))objc_msgSend)(model, appIconSel, sectionID);
+    if (!sbIcon) return nil;
+    SEL getImgSel = NSSelectorFromString(@"getIconImage:");
+    if ([sbIcon respondsToSelector:getImgSel]) {
+        Method gm = class_getInstanceMethod(object_getClass(sbIcon), getImgSel);
+        const char *ge = gm ? method_getTypeEncoding(gm) : NULL;
+        if (ge && ge[0] == '@' && method_getNumberOfArguments(gm) == 3) {
+            char argT[16] = {0};
+            method_getArgumentType(gm, 2, argT, sizeof(argT));
+            if (argT[0] == 'i' || argT[0] == 'I') {
+                id img = ((id (*)(id, SEL, int))objc_msgSend)(sbIcon, getImgSel, 2);
+                if ([img isKindOfClass:[UIImage class]] && [(UIImage *)img size].width > 1.0) return img;
+            } else if (argT[0] == 'q' || argT[0] == 'Q') {
+                id img = ((id (*)(id, SEL, long long))objc_msgSend)(sbIcon, getImgSel, 2);
+                if ([img isKindOfClass:[UIImage class]] && [(UIImage *)img size].width > 1.0) return img;
+            }
+        }
+    }
+    SEL infoSel = NSSelectorFromString(@"iconImageWithInfo:");
+    if ([sbIcon respondsToSelector:infoSel]) {
+        Method im = class_getInstanceMethod(object_getClass(sbIcon), infoSel);
+        const char *ie = im ? method_getTypeEncoding(im) : NULL;
+        if (ie && ie[0] == '@' && method_getNumberOfArguments(im) == 3) {
+            char argT[64] = {0};
+            method_getArgumentType(im, 2, argT, sizeof(argT));
+            NSUInteger argSize = 0;
+            if (argT[0] == '{') NSGetSizeAndAlignment(argT, &argSize, NULL);
+            if (argSize == sizeof(MLNotifIconImageInfo)) {   // (a struct of four doubles, as SBIconImageInfo on 15.6.1-18.5)
+                MLNotifIconImageInfo info = { CGSizeMake(60.0, 60.0), 2.0, 0.0 };
+                id img = nil;
+                @try { img = ((id (*)(id, SEL, MLNotifIconImageInfo))objc_msgSend)(sbIcon, infoSel, info); } @catch (NSException *e) { img = nil; }
+                if ([img isKindOfClass:[UIImage class]] && [(UIImage *)img size].width > 1.0) return img;
+            }
+        }
+    }
+    return nil;
 }
 
 static UIImage *MLNotifResolveIcon(NSString *sectionID, id notifRequest) {
     if (sectionID.length) {
         UIImage *cached = [MLNotifIconCache() objectForKey:sectionID];
         if (cached) return cached;
+        UIImage *sbIco = MLNotifSpringBoardIcon(sectionID);
+        if (sbIco) {
+            [MLNotifIconCache() setObject:sbIco forKey:sectionID];
+            return sbIco;
+        }
         if ([UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
             CGFloat sc = [UIScreen mainScreen].scale ?: 2.0;
             UIImage *ico = [UIImage _applicationIconImageForBundleIdentifier:sectionID format:2 scale:sc];
@@ -82,259 +182,347 @@ static UIImage *MLNotifResolveIcon(NSString *sectionID, id notifRequest) {
     return MLNotifFallbackBellIcon();
 }
 
-@interface MLNotifItemButton : UIControl <UIContextMenuInteractionDelegate>
+// The pill's colour as Axon's (iPadOS 15.6.1): the icon drawn into a 1x1 premultiplied context, that pixel as it is (MLNotifBadgePillRGB), so the
+// icon's transparent corners darken it as they do Axon's; white text (MLNotifBadgeNeedsDarkText).
+static UIColor *MLNotifBadgeColorForIcon(UIImage *icon, NSString *cacheKey, BOOL *outDarkText) {
+    if (cacheKey.length) {
+        NSArray *cached = [MLNotifColorCache() objectForKey:cacheKey];
+        if (cached.count == 2) {
+            if (outDarkText) *outDarkText = [cached[1] boolValue];
+            return cached[0];
+        }
+    }
+    uint8_t r = 68, g = 68, b = 72;
+    CGImageRef cg = icon.CGImage;
+    if (cg) {
+        uint8_t px[4] = {0, 0, 0, 0};
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGContextRef ctx = CGBitmapContextCreate(px, 1, 1, 8, 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+        CGColorSpaceRelease(cs);
+        if (ctx) {
+            CGContextSetInterpolationQuality(ctx, kCGInterpolationMedium);
+            CGContextDrawImage(ctx, CGRectMake(0, 0, 1, 1), cg);
+            CGContextRelease(ctx);
+            if (px[3] > 8) {
+                uint8_t rgb[3];
+                MLNotifBadgePillRGB(px, rgb);
+                r = rgb[0];
+                g = rgb[1];
+                b = rgb[2];
+            }
+        }
+    }
+    BOOL darkText = MLNotifBadgeNeedsDarkText(r, g, b);
+    UIColor *col = [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:1.0];
+    if (cacheKey.length) [MLNotifColorCache() setObject:@[ col, @(darkText) ] forKey:cacheKey];
+    if (outDarkText) *outDarkText = darkText;
+    return col;
+}
+
+@interface MLNotifAppCell : UICollectionViewCell
 @property (nonatomic, copy) NSString *sectionID;
 @property (nonatomic, copy) NSString *appName;
 @property (nonatomic) NSUInteger badgeCount;
-@property (nonatomic, copy) void (^onClearSection)(NSString *secID);
-- (void)configureWithEntry:(MLNotifGroupEntry *)entry icon:(UIImage *)icon selectedSection:(NSString *)selectedSec;
+@property (nonatomic, copy) void (^onLongPress)(MLNotifAppCell *cell);
+- (void)configureWithEntry:(MLNotifGroupEntry *)entry icon:(UIImage *)icon selected:(BOOL)selected;
+- (void)setSelectedAppearance:(BOOL)selected animated:(BOOL)animated;
 @end
 
-@implementation MLNotifItemButton {
+@implementation MLNotifAppCell {
     UIImageView *_iconView;
-    UIView *_pillView;
-    UILabel *_pillLabel;
+    UILabel *_badgeLabel;
+    BOOL _isMarkedSelected;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.layer.cornerRadius = MLS_NOTIF_CELL_RADIUS;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.masksToBounds = YES;
         MLTagOurs(self.layer);
-        _iconView = [[UIImageView alloc] initWithFrame:CGRectMake(5.0, 6.0, 34.0, 34.0)];
-        _iconView.layer.cornerRadius = 8.0;
-        _iconView.layer.cornerCurve = kCACornerCurveContinuous;
-        _iconView.clipsToBounds = YES;
-        _iconView.contentMode = UIViewContentModeScaleAspectFill;
+        MLTagOurs(self.contentView.layer);
+
+        _iconView = [[UIImageView alloc] initWithFrame:CGRectMake(MLS_NOTIF_ICON_X, MLS_NOTIF_ICON_Y, MLS_NOTIF_ICON_SIZE, MLS_NOTIF_ICON_SIZE)];
+        _iconView.contentMode = UIViewContentModeScaleAspectFit;
+        _iconView.userInteractionEnabled = NO;
         MLTagOurs(_iconView.layer);
-        [self addSubview:_iconView];
+        [self.contentView addSubview:_iconView];
 
-        _pillView = [UIView new];
-        _pillView.backgroundColor = [UIColor colorWithRed:28/255.0 green:28/255.0 blue:30/255.0 alpha:0.88];
-        _pillView.layer.cornerRadius = 9.0;
-        _pillView.layer.cornerCurve = kCACornerCurveContinuous;
-        _pillView.layer.borderWidth = 0.5;
-        _pillView.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.28].CGColor;
-        _pillView.userInteractionEnabled = NO;
-        MLTagOurs(_pillView.layer);
-        [self addSubview:_pillView];
+        _badgeLabel = [[UILabel alloc] initWithFrame:CGRectMake(round((MLS_NOTIF_CELL_W - MLS_NOTIF_BADGE_MIN_W) * 0.5), MLS_NOTIF_BADGE_Y, MLS_NOTIF_BADGE_MIN_W, MLS_NOTIF_BADGE_H)];
+        _badgeLabel.font = [UIFont boldSystemFontOfSize:14.0];
+        _badgeLabel.textAlignment = NSTextAlignmentCenter;
+        _badgeLabel.layer.cornerRadius = MLS_NOTIF_BADGE_RADIUS;
+        _badgeLabel.layer.masksToBounds = YES;
+        _badgeLabel.userInteractionEnabled = NO;
+        MLTagOurs(_badgeLabel.layer);
+        [self.contentView addSubview:_badgeLabel];
 
-        _pillLabel = [UILabel new];
-        _pillLabel.font = [UIFont monospacedDigitSystemFontOfSize:11.0 weight:UIFontWeightSemibold];
-        _pillLabel.textColor = [UIColor whiteColor];
-        _pillLabel.textAlignment = NSTextAlignmentCenter;
-        MLTagOurs(_pillLabel.layer);
-        [_pillView addSubview:_pillLabel];
-
-        [self addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(ml_handleLongPress:)];
+        lp.minimumPressDuration = 0.5;
+        [self addGestureRecognizer:lp];
     }
     return self;
 }
 
-- (void)configureWithEntry:(MLNotifGroupEntry *)entry icon:(UIImage *)icon selectedSection:(NSString *)selectedSec {
+- (void)ml_handleLongPress:(UILongPressGestureRecognizer *)gr {
+    if (gr.state == UIGestureRecognizerStateBegan && self.onLongPress && self.sectionID.length) {
+        self.onLongPress(self);
+    }
+}
+
+- (void)configureWithEntry:(MLNotifGroupEntry *)entry icon:(UIImage *)icon selected:(BOOL)selected {
     self.sectionID = entry.sectionID;
     self.appName = entry.appName;
-    NSUInteger prevCount = self.badgeCount;
     self.badgeCount = entry.count;
-    _iconView.image = icon ?: MLNotifFallbackBellIcon();
+    UIImage *useIcon = icon ?: MLNotifFallbackBellIcon();
+    _iconView.image = useIcon;
+    _iconView.frame = CGRectMake(MLS_NOTIF_ICON_X, MLS_NOTIF_ICON_Y, MLS_NOTIF_ICON_SIZE, MLS_NOTIF_ICON_SIZE);
 
-    BOOL anySelected = selectedSec.length > 0;
-    BOOL isSelected = anySelected && [selectedSec isEqualToString:entry.sectionID];
-    self.alpha = (!anySelected || isSelected) ? 1.0 : 0.55;
-    _iconView.layer.borderWidth = isSelected ? 1.5 : 0.0;
-    _iconView.layer.borderColor = isSelected ? [UIColor colorWithWhite:1.0 alpha:0.85].CGColor : NULL;
-
-    NSString *btxt = MLNotifBadgeText(entry.count);
-    _pillView.hidden = (btxt == nil);
-    if (btxt) {
-        _pillLabel.text = btxt;
-        [_pillLabel sizeToFit];
-        CGFloat pw = MAX(18.0, ceil(_pillLabel.bounds.size.width) + 10.0);
-        _pillView.frame = CGRectMake(39.0 - pw + 5.0, 2.0, pw, 18.0);
-        _pillLabel.frame = _pillView.bounds;
-        if (prevCount > 0 && entry.count > prevCount) {
-            _pillView.transform = CGAffineTransformMakeScale(1.16, 1.16);
-            [UIView animateWithDuration:0.18 animations:^{ self->_pillView.transform = CGAffineTransformIdentity; }];
-        }
+    NSString *txt = MLNotifBadgeText(entry.count);
+    _badgeLabel.hidden = (txt == nil);
+    if (txt) {
+        _badgeLabel.text = txt;
+        BOOL darkText = NO;
+        UIColor *bg = MLNotifBadgeColorForIcon(useIcon, entry.sectionID, &darkText);
+        _badgeLabel.backgroundColor = bg;
+        _badgeLabel.textColor = darkText ? [UIColor colorWithWhite:0.1 alpha:1.0] : [UIColor whiteColor];
+        CGSize fit = [txt sizeWithAttributes:@{ NSFontAttributeName: _badgeLabel.font }];
+        CGFloat pw = (CGFloat)MLNotifBadgePillWidth((double)fit.width);
+        _badgeLabel.frame = CGRectMake(round((MLS_NOTIF_CELL_W - pw) * 0.5), MLS_NOTIF_BADGE_Y, pw, MLS_NOTIF_BADGE_H);
     }
+
+    self.alpha = 1.0;
+    [self setSelectedAppearance:selected animated:NO];
+    self.isAccessibilityElement = YES;
     self.accessibilityLabel = [NSString stringWithFormat:@"%@, %lu notifications", entry.appName ?: @"App", (unsigned long)entry.count];
 }
 
-- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)interaction configurationForMenuAtLocation:(CGPoint)location {
-    NSString *sec = self.sectionID;
-    NSString *title = [NSString stringWithFormat:@"Clear %@ (%lu)", self.appName ?: @"Notifications", (unsigned long)self.badgeCount];
-    __weak MLNotifItemButton *weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggested) {
-        UIAction *clearAct = [UIAction actionWithTitle:title image:[UIImage systemImageNamed:@"xmark.circle"] identifier:nil handler:^(__kindof UIAction *action) {
-            MLNotifItemButton *me = weakSelf;
-            if (me && me.onClearSection && sec.length) me.onClearSection(sec);
-        }];
-        clearAct.attributes = UIMenuElementAttributesDestructive;
-        return [UIMenu menuWithTitle:@"" children:@[clearAct]];
-    }];
+- (void)setSelectedAppearance:(BOOL)selected animated:(BOOL)animated {
+    _isMarkedSelected = selected;
+    UIColor *target = selected ? [UIColor colorWithWhite:1.0 alpha:0.5] : [UIColor clearColor];
+    if (animated) {
+        [UIView animateWithDuration:0.15 delay:0.0 options:UIViewAnimationOptionCurveEaseInOut animations:^{
+            self.backgroundColor = target;
+        } completion:nil];
+    } else {
+        self.backgroundColor = target;
+    }
+}
+
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.sectionID = nil;
+    self.appName = nil;
+    self.badgeCount = 0;
+    self.onLongPress = nil;
+    self.backgroundColor = [UIColor clearColor];
+    _isMarkedSelected = NO;
 }
 @end
 
-@interface MLNotifStripView : UIView
+// A pointer's secondary click on a group opens its options sheet, the one a held finger or click opens (1.8.9.5; the rules: MLNotifPressTakesSheet,
+// MLNotifReleaseSelects). That click reaches SpringBoard as a DIRECT touch whose event has the secondary button, and UIKit offers that touch to one
+// kind of recognizer only, a context menu interaction's own (as in statusbar/NativeWindow.h): a tap or a long press set to the secondary button
+// never sees it. So the strip's collection view has a context menu interaction. UIKit asks it for a configuration as the button goes down; it
+// answers nil (UIKit's own menu never opens, and a finger's or a click's hold keeps the cell's long press, as before) and the sheet opens from
+// that ask, once UIKit is done with the press. UIKit asks at a finger's and a primary click's press too, so -[UIApplication sendEvent:]
+// (MacLockScreen.x, MLGroupNotifs) notes each press that begins in the strip's window, with its event's buttons, before UIKit handles it, and
+// forgets it once that press is over.
+static __weak UITouch *gNotifPressTouch;
+static long gNotifPressButtons;
+static int gNotifPressTaken;
+__attribute__((noinline)) static void MLNotifNotePress(UIEvent *e, UIWindow *stripWindow) {
+    if (!stripWindow) return;
+    for (UITouch *t in e.allTouches) {
+        if (t.phase != UITouchPhaseBegan || t.window != stripWindow) continue;   // (not the system gestures' copy of it: another window)
+        long b = 0;
+        if (@available(iOS 13.4, *)) b = (long)e.buttonMask;
+        gNotifPressTouch = t; gNotifPressButtons = b; gNotifPressTaken = 0;
+        return;
+    }
+}
+// After UIKit handled the event: the noted press, once over (or gone), is forgotten (its release has been handled).
+__attribute__((noinline)) static void MLNotifNotePressOver(void) {
+    UITouch *t = gNotifPressTouch;
+    if (!t && !gNotifPressButtons) return;
+    if (!t || t.phase == UITouchPhaseEnded || t.phase == UITouchPhaseCancelled) { gNotifPressTouch = nil; gNotifPressButtons = 0; gNotifPressTaken = 0; }
+}
+// YES, once, when the press now down began on that group with the secondary button: the sheet is the caller's to open. A finger (no button), a
+// primary click, a press that is over, or one on another group: NO.
+static BOOL MLNotifTakeSecondaryPress(UIView *group) {
+    UITouch *t = gNotifPressTouch;
+    if (!t || !group) return NO;
+    int down = t.phase != UITouchPhaseEnded && t.phase != UITouchPhaseCancelled;
+    UIView *hit = t.view;   // (the view it came down on; a pointer's press can come with none: then by its place)
+    int on = hit ? [hit isDescendantOfView:group] : (t.window && t.window == group.window && [group pointInside:[t locationInView:group] withEvent:nil]);
+    return MLNotifPressTakesSheet(gNotifPressButtons, &gNotifPressTaken, down, on) != 0;
+}
+
+@interface MLNotifStripView : UIView <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UIContextMenuInteractionDelegate>
 @property (nonatomic, copy) void (^onTapSection)(NSString *sectionID);
-@property (nonatomic, copy) void (^onClearSection)(NSString *sectionID);
+@property (nonatomic, copy) void (^onLongPressSection)(NSString *sectionID, NSString *appName, UIView *sourceView);
+@property (nonatomic, copy) void (^onSecondaryClickSection)(NSString *sectionID, NSString *appName, UIView *sourceView);   // (the same sheet, MacLockScreen.x)
+@property (nonatomic, readonly) NSUInteger displayedGroupCount;
+@property (nonatomic, readonly) NSUInteger visibleCellCount;
+// CSAdjunctItemView compatibility properties (iPadOS 15-18 _stackView iterates arrangedSubviews)
+@property (nonatomic, weak) id contentHost;
+@property (nonatomic) CGSize sizeToMimic;
+@property (nonatomic, copy) NSString *materialGroupNameBase;
+@property (nonatomic, strong) UIView *platterView;
 - (void)reloadWithGroups:(NSArray<MLNotifGroupEntry *> *)groups selectedSection:(NSString *)selectedSec iconProvider:(UIImage *(^)(NSString *secID))iconProvider;
+- (void)updateSelectedSection:(NSString *)selectedSec animated:(BOOL)animated;
 @end
 
 @implementation MLNotifStripView {
-    UIScrollView *_scroll;
-    NSMutableArray<MLNotifItemButton *> *_buttons;
+    UICollectionView *_collectionView;
+    UICollectionViewFlowLayout *_flowLayout;
+    NSArray<MLNotifGroupEntry *> *_groups;
+    NSString *_selectedSection;
+    UIImage *(^_iconProvider)(NSString *secID);
+    CGFloat _lastLaidOutWidth;
 }
+
+static NSString *const kMLNotifCellReuseID = @"MLNotifAppCell";
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor clearColor];
+        self.clipsToBounds = NO;
         MLTagOurs(self.layer);
-        _scroll = [[UIScrollView alloc] initWithFrame:self.bounds];
-        _scroll.showsHorizontalScrollIndicator = NO;
-        _scroll.showsVerticalScrollIndicator = NO;
-        _scroll.alwaysBounceHorizontal = NO;
-        MLTagOurs(_scroll.layer);
-        [self addSubview:_scroll];
-        _buttons = [NSMutableArray array];
+
+        _flowLayout = [UICollectionViewFlowLayout new];
+        _flowLayout.scrollDirection = UICollectionViewScrollDirectionHorizontal;
+        _flowLayout.itemSize = CGSizeMake(MLS_NOTIF_CELL_W, MLS_NOTIF_CELL_H);
+        _flowLayout.minimumInteritemSpacing = MLS_NOTIF_CELL_SPACING;
+        _flowLayout.minimumLineSpacing = MLS_NOTIF_CELL_SPACING;
+
+        _collectionView = [[UICollectionView alloc] initWithFrame:self.bounds collectionViewLayout:_flowLayout];
+        _collectionView.backgroundColor = [UIColor clearColor];
+        _collectionView.showsHorizontalScrollIndicator = NO;
+        _collectionView.showsVerticalScrollIndicator = NO;
+        _collectionView.alwaysBounceHorizontal = NO;
+        _collectionView.scrollsToTop = NO;
+        _collectionView.clipsToBounds = NO;
+        _collectionView.allowsMultipleSelection = NO;
+        _collectionView.dataSource = self;
+        _collectionView.delegate = self;
+        [_collectionView registerClass:[MLNotifAppCell class] forCellWithReuseIdentifier:kMLNotifCellReuseID];
+        MLTagOurs(_collectionView.layer);
+        [self addSubview:_collectionView];
+        [_collectionView addInteraction:[[UIContextMenuInteraction alloc] initWithDelegate:self]];   // (a secondary click's sheet: the ask below)
+
+        _groups = @[];
     }
     return self;
+}
+
+- (NSUInteger)displayedGroupCount {
+    return _groups.count;
+}
+
+- (NSUInteger)visibleCellCount {
+    return _collectionView.visibleCells.count;
+}
+
+- (CGSize)intrinsicContentSize {
+    return CGSizeMake(UIViewNoIntrinsicMetric, MLS_NOTIF_STRIP_H);
+}
+
+- (CGSize)sizeThatFits:(CGSize)size {
+    return CGSizeMake(size.width > 0.0 ? size.width : 320.0, MLS_NOTIF_STRIP_H);
+}
+
+// CSAdjunctItemView compatibility stubs so CSNotificationAdjunctListViewController._stackView never throws
+- (void)_updateSizeToMimic {}
+- (void)_setPlatterView:(UIView *)platter { self.platterView = platter; }
+- (void)_layoutContentHost {}
+- (unsigned long long)_optionsForMainOverlay { return 0; }
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _collectionView.frame = self.bounds;
+    if (fabs(_lastLaidOutWidth - self.bounds.size.width) > 0.5) {
+        _lastLaidOutWidth = self.bounds.size.width;
+        [_flowLayout invalidateLayout];
+    }
 }
 
 - (void)reloadWithGroups:(NSArray<MLNotifGroupEntry *> *)groups selectedSection:(NSString *)selectedSec iconProvider:(UIImage *(^)(NSString *secID))iconProvider {
-    while (_buttons.count > groups.count) {
-        [_buttons.lastObject removeFromSuperview];
-        [_buttons removeLastObject];
+    _groups = [groups copy] ?: @[];
+    _selectedSection = [selectedSec copy];
+    _iconProvider = [iconProvider copy];
+    [_flowLayout invalidateLayout];
+    [_collectionView reloadData];
+    [self setNeedsLayout];
+}
+
+- (void)updateSelectedSection:(NSString *)selectedSec animated:(BOOL)animated {
+    _selectedSection = [selectedSec copy];
+    for (UICollectionViewCell *c in _collectionView.visibleCells) {
+        if ([c isKindOfClass:[MLNotifAppCell class]]) {
+            MLNotifAppCell *ac = (MLNotifAppCell *)c;
+            BOOL sel = _selectedSection.length > 0 && [_selectedSection isEqualToString:ac.sectionID];
+            [ac setSelectedAppearance:sel animated:animated];
+        }
     }
-    while (_buttons.count < groups.count) {
-        MLNotifItemButton *b = [[MLNotifItemButton alloc] initWithFrame:CGRectMake(0, 0, 44.0, 46.0)];
-        [b addTarget:self action:@selector(ml_btnTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_scroll addSubview:b];
-        [_buttons addObject:b];
-    }
-    __weak MLNotifStripView *weakSelf = self;
-    for (NSUInteger i = 0; i < groups.count; i++) {
-        MLNotifGroupEntry *g = groups[i];
-        MLNotifItemButton *b = _buttons[i];
-        b.onClearSection = ^(NSString *secID) {
+}
+
+- (NSInteger)collectionView:(UICollectionView *)collectionView numberOfItemsInSection:(NSInteger)section {
+    return (NSInteger)_groups.count;
+}
+
+- (UICollectionViewCell *)collectionView:(UICollectionView *)collectionView cellForItemAtIndexPath:(NSIndexPath *)indexPath {
+    MLNotifAppCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:kMLNotifCellReuseID forIndexPath:indexPath];
+    if ((NSUInteger)indexPath.item < _groups.count) {
+        MLNotifGroupEntry *g = _groups[(NSUInteger)indexPath.item];
+        UIImage *ico = _iconProvider ? _iconProvider(g.sectionID) : MLNotifResolveIcon(g.sectionID, nil);
+        BOOL sel = _selectedSection.length > 0 && [_selectedSection isEqualToString:g.sectionID];
+        [cell configureWithEntry:g icon:ico selected:sel];
+        __weak MLNotifStripView *weakSelf = self;
+        cell.onLongPress = ^(MLNotifAppCell *pressedCell) {
             MLNotifStripView *me = weakSelf;
-            if (me && me.onClearSection) me.onClearSection(secID);
+            if (me && me.onLongPressSection && pressedCell.sectionID.length) {
+                me.onLongPressSection(pressedCell.sectionID, pressedCell.appName ?: pressedCell.sectionID, pressedCell);
+            }
         };
-        UIImage *ico = iconProvider ? iconProvider(g.sectionID) : MLNotifResolveIcon(g.sectionID, nil);
-        [b configureWithEntry:g icon:ico selectedSection:selectedSec];
     }
-    [self setNeedsLayout];
+    return cell;
 }
 
-- (void)ml_btnTapped:(MLNotifItemButton *)sender {
-    if (self.onTapSection && sender.sectionID.length) self.onTapSection(sender.sectionID);
+- (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)collectionViewLayout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
+    return CGSizeMake(MLS_NOTIF_CELL_W, MLS_NOTIF_CELL_H);
 }
 
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    _scroll.frame = self.bounds;
-    NSUInteger n = _buttons.count;
-    CGFloat itemW = 44.0, step = 44.0; // 34 pt icon + 10 pt spacing = 44 pt pitch
-    CGFloat contentW = n > 0 ? (n * step) : 0.0;
-    _scroll.contentSize = CGSizeMake(contentW, self.bounds.size.height);
-    CGFloat insetX = contentW < self.bounds.size.width ? floor((self.bounds.size.width - contentW) * 0.5) : 4.0;
-    _scroll.contentInset = UIEdgeInsetsMake(0, insetX, 0, insetX);
-    for (NSUInteger i = 0; i < n; i++) {
-        _buttons[i].frame = CGRectMake(i * step, 0, itemW, 46.0);
-    }
-}
-@end
-
-@interface MLHitSlopButton : UIButton
-@end
-
-@implementation MLHitSlopButton
-- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
-    CGRect b = self.bounds;
-    CGFloat dx = b.size.width < 44.0 ? (b.size.width - 44.0) * 0.5 : 0.0;
-    CGFloat dy = b.size.height < 32.0 ? (b.size.height - 32.0) * 0.5 : 0.0;
-    return CGRectContainsPoint(CGRectInset(b, dx, dy), point);
-}
-@end
-
-@interface MLNotifGroupBar : UIView
-@property (nonatomic, copy) NSString *sectionID;
-@property (nonatomic, copy) void (^onShowLess)(void);
-@property (nonatomic, copy) void (^onClear)(NSString *sectionID);
-- (void)configureWithAppName:(NSString *)appName sectionID:(NSString *)secID;
-@end
-
-@implementation MLNotifGroupBar {
-    UILabel *_titleLbl;
-    UIButton *_lessBtn;
-    UIButton *_clearBtn;
+- (UIEdgeInsets)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)collectionViewLayout insetForSectionAtIndex:(NSInteger)section {
+    CGFloat inset = (CGFloat)MLNotifCenteredHorizontalInset((double)collectionView.bounds.size.width, _groups.count, MLS_NOTIF_CELL_W, MLS_NOTIF_CELL_SPACING);
+    return UIEdgeInsetsMake(0.0, inset, 0.0, inset);
 }
 
-static UIButton *MLMakeCapsuleBarButton(NSString *title) {
-    UIButton *b = [MLHitSlopButton buttonWithType:UIButtonTypeCustom];
-    UIVisualEffectView *blur = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
-    blur.userInteractionEnabled = NO;
-    blur.layer.cornerRadius = 12.0;
-    blur.layer.cornerCurve = kCACornerCurveContinuous;
-    blur.clipsToBounds = YES;
-    blur.tag = 901;
-    MLTagOurs(blur.layer);
-    [b addSubview:blur];
-    [b setTitle:title forState:UIControlStateNormal];
-    [b setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.92] forState:UIControlStateNormal];
-    b.titleLabel.font = [UIFont systemFontOfSize:12.0 weight:UIFontWeightMedium];
-    [b bringSubviewToFront:b.titleLabel];
-    MLTagOurs(b.layer);
-    return b;
+- (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    [collectionView deselectItemAtIndexPath:indexPath animated:NO];
+    if ((NSUInteger)indexPath.item >= _groups.count) return;
+    if (!MLNotifReleaseSelects(gNotifPressButtons)) return;   // (a secondary click's release: its sheet's, never an open or a close)
+    MLNotifGroupEntry *g = _groups[(NSUInteger)indexPath.item];
+    if (self.onTapSection && g.sectionID.length) self.onTapSection(g.sectionID);
 }
 
-- (instancetype)initWithFrame:(CGRect)frame {
-    if ((self = [super initWithFrame:frame])) {
-        MLTagOurs(self.layer);
-        _titleLbl = [UILabel new];
-        _titleLbl.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightSemibold];
-        _titleLbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.94];
-        _titleLbl.layer.shadowColor = [UIColor blackColor].CGColor;
-        _titleLbl.layer.shadowOpacity = 0.35;
-        _titleLbl.layer.shadowRadius = 3.0;
-        _titleLbl.layer.shadowOffset = CGSizeZero;
-        MLTagOurs(_titleLbl.layer);
-        [self addSubview:_titleLbl];
-
-        _lessBtn = MLMakeCapsuleBarButton(@"Show Less");
-        [_lessBtn addTarget:self action:@selector(ml_lessTapped) forControlEvents:UIControlEventTouchUpInside];
-        [self addSubview:_lessBtn];
-
-        _clearBtn = MLMakeCapsuleBarButton(@"Clear");
-        [_clearBtn addTarget:self action:@selector(ml_clearTapped) forControlEvents:UIControlEventTouchUpInside];
-        [self addSubview:_clearBtn];
-
-        UISwipeGestureRecognizer *up = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(ml_lessTapped)];
-        up.direction = UISwipeGestureRecognizerDirectionUp;
-        [self addGestureRecognizer:up];
-    }
-    return self;
-}
-
-- (void)configureWithAppName:(NSString *)appName sectionID:(NSString *)secID {
-    self.sectionID = secID;
-    _titleLbl.text = appName ?: @"Notifications";
-    [self setNeedsLayout];
-}
-
-- (void)ml_lessTapped {
-    if (self.onShowLess) self.onShowLess();
-}
-
-- (void)ml_clearTapped {
-    if (self.onClear && self.sectionID.length) self.onClear(self.sectionID);
-}
-
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat w = self.bounds.size.width, h = self.bounds.size.height;
-    CGFloat clearW = 56.0, lessW = 82.0;
-    _clearBtn.frame = CGRectMake(w - clearW, (h - 28.0) * 0.5, clearW, 28.0);
-    [_clearBtn viewWithTag:901].frame = CGRectMake(0, 2.0, clearW, 24.0);
-    _lessBtn.frame = CGRectMake(w - clearW - 8.0 - lessW, (h - 28.0) * 0.5, lessW, 28.0);
-    [_lessBtn viewWithTag:901].frame = CGRectMake(0, 2.0, lessW, 24.0);
-    _titleLbl.frame = CGRectMake(4.0, 0, MAX(40.0, CGRectGetMinX(_lessBtn.frame) - 12.0), h);
+// UIKit's ask, as a press goes down on the strip: nil always (UIKit's own menu never opens). A pointer's secondary click on a group, once: its
+// options sheet opens right after, when UIKit is done with the press, as the hold's does (onSecondaryClickSection).
+- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)cmi configurationForMenuAtLocation:(CGPoint)loc {
+    NSIndexPath *ip = [_collectionView indexPathForItemAtPoint:loc];
+    UICollectionViewCell *c = ip ? [_collectionView cellForItemAtIndexPath:ip] : nil;
+    MLNotifAppCell *cell = [c isKindOfClass:[MLNotifAppCell class]] ? (MLNotifAppCell *)c : nil;
+    if (!cell.sectionID.length || !MLNotifTakeSecondaryPress(cell)) return nil;   // (a finger's press, a primary click: their sheet comes from the hold)
+    NSString *sec = [cell.sectionID copy], *name = [(cell.appName ?: cell.sectionID) copy];
+    __weak MLNotifStripView *ws = self;
+    __weak MLNotifAppCell *wc = cell;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        MLNotifStripView *me = ws;
+        MLNotifAppCell *pressed = wc;
+        if (!me || !pressed || !me.window || me.hidden || ![pressed.sectionID isEqualToString:sec]) return;   // (gone, or the cell now shows another group)
+        if (me.onSecondaryClickSection) me.onSecondaryClickSection(sec, name, pressed);
+    });
+    return nil;
 }
 @end

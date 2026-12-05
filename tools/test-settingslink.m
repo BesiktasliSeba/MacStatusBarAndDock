@@ -59,6 +59,22 @@ int main(void) {
         Expect(@"prefs:root=MAC_DESKTOP", YES, @"prefs:root=General&path=MAC_DESKTOP");
         Expect(@"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE", YES, @"prefs:root=General&path=MAC_DESKTOP#DESKTOP_ICON_SIZE");
         Expect(@"prefs:root=MAC_DESKTOPS", YES, @"prefs:root=MAC_DESKTOPS");
+        // 1.8.9.5: the Lock Screen rows moved to the Mac Lock Screen page (MAC_LOCK_SCREEN): old links to them on Status Bar go there, on every version
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=MAC_LOCK_SCREEN", NO, @"prefs:root=MAC_LOCK_SCREEN");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Lock%20Screen", NO, @"prefs:root=MAC_LOCK_SCREEN#Lock%20Screen");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Lock%20Screen", YES, @"prefs:root=General&path=MAC_LOCK_SCREEN#Lock%20Screen");
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=MAC_LOCK_SCREEN/MLS_CLOCK", NO, @"prefs:root=MAC_LOCK_SCREEN&path=MLS_CLOCK");
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=MAC_LOCK_SCREEN#MLS_CARDS", NO, @"prefs:root=MAC_LOCK_SCREEN#MLS_CARDS");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Hide%20Status%20Bar%20on%20Lock%20Screen", NO, @"prefs:root=MAC_LOCK_SCREEN#Hide%20Status%20Bar%20on%20Lock%20Screen");
+        Expect(@"prefs:root=MAC_STATUS_BAR%23Skip%20Lock%20Screen%20After%20Respring", NO, @"prefs:root=MAC_LOCK_SCREEN%23Skip%20Lock%20Screen%20After%20Respring");
+        Expect(@"prefs:root=MAC_LOCK_SCREEN", NO, @"prefs:root=MAC_LOCK_SCREEN");
+        Expect(@"prefs:root=MAC_LOCK_SCREEN#MLS_CARDS", NO, @"prefs:root=MAC_LOCK_SCREEN#MLS_CARDS");
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=MAC_LOCK_SCREEN", YES, @"prefs:root=General&path=MAC_LOCK_SCREEN");
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=MAC_LOCK_SCREEN/MLS_CLOCK", YES, @"prefs:root=General&path=MAC_LOCK_SCREEN/MLS_CLOCK");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Hide%20Status%20Bar%20on%20Lock%20Screen", YES, @"prefs:root=General&path=MAC_LOCK_SCREEN#Hide%20Status%20Bar%20on%20Lock%20Screen");
+        Expect(@"prefs:root=MAC_LOCK_SCREEN", YES, @"prefs:root=General&path=MAC_LOCK_SCREEN");
+        Expect(@"prefs:root=MAC_LOCK_SCREEN#HIDE_LOCK_STATUS_BAR", YES, @"prefs:root=General&path=MAC_LOCK_SCREEN#HIDE_LOCK_STATUS_BAR");
+        Expect(@"prefs:root=MAC_LOCK_SCREENS", YES, @"prefs:root=MAC_LOCK_SCREENS");
         // 18: anything else as it is
         Expect(@"prefs:root=General&path=About", YES, @"prefs:root=General&path=About");
         Expect(@"prefs:root=MAC_STATUS_BAR_OTHER", YES, @"prefs:root=MAC_STATUS_BAR_OTHER");
@@ -78,9 +94,11 @@ int main(void) {
         }
         // ... and the page opener's places as Settings' links on 18, through General
         NSArray *places = @[@"prefs:root=General&path=MSBD_PL_MacStatusBarPrefs", @"prefs:root=General&path=MSBD_PL_MacStatusBarPrefs/GO_APPS",
-                            @"prefs:root=General&path=MAC_WINDOWS/WINDOW_ENGINE", @"prefs:root=General&path=MAC_WINDOWS"];
+                            @"prefs:root=General&path=MAC_WINDOWS/WINDOW_ENGINE", @"prefs:root=General&path=MAC_WINDOWS",
+                            @"prefs:root=General&path=MAC_OPTIMIZE_PERFORMANCE", @"prefs:root=General&path=MAC_LOCK_SCREEN"];
         for (uint32_t target = 0; target < places.count; target++) Expect(MSBDPageLink(target), YES, places[target]);
         Expect(MSBDPageLink(2), NO, @"prefs:root=MAC_WINDOWS&path=WINDOW_ENGINE");
+        Expect(MSBDPageLink(5), NO, @"prefs:root=MAC_LOCK_SCREEN");
     }
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

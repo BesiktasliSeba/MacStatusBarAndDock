@@ -89,6 +89,21 @@ static inline NSInteger MSBDMLOptimizePerformanceAnchor(NSArray *ids) {
     return MSBDMLAnchor(ids, nil, @"MAC_WINDOWS");
 }
 
+// Where Mac Lock Screen goes (1.8.9.5): directly above iPadOS's Home Screen row in Settings' sidebar on 15-17 (HOME_SCREEN_DOCK on 15/16,
+// HOME_SCREEN on 17), in the same group as it; NSNotFound when it is already there, else right after Display & Brightness, else via MSBDMLAnchor
+// kept before MacSettings' Accessibility group.
+static inline NSInteger MSBDMLLockScreenAnchor(NSArray *ids) {
+    if (MSBDMLIndexOf(ids, @"MAC_LOCK_SCREEN", NO) != NSNotFound) return NSNotFound;
+    for (NSString *hs in @[@"HOME_SCREEN_DOCK", @"HOME_SCREEN", @"com.apple.HomeScreenSettings"]) {
+        NSInteger i = MSBDMLIndexOf(ids, hs, YES);
+        if (i != NSNotFound) return i;
+    }
+    NSInteger disp = MSBDMLIndexOf(ids, @"DISPLAY", YES);
+    if (disp != NSNotFound) return disp + 1;
+    NSInteger fb = MSBDMLAnchor(ids, nil, @"MAC_WINDOWS");
+    return fb == NSNotFound ? NSNotFound : MSBDMLAccessibilityGroupIndex(ids, fb, @"MAC_SETTINGS_ACCESSIBILITY_GROUP");
+}
+
 // ---- the identifiers, read from the list on the iPad ----
 // The row Settings is filling in (or may fill in) on its own queue: the list's -_appleAccountSpecifier (a plain getter of its ivar), when the
 // list has that call with its type; else nil (nothing to leave out). Main thread.

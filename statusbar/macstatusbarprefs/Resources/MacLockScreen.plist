@@ -278,8 +278,50 @@
 			<key>noAutoCorrect</key>
 			<true/>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Skipping the Lock Screen only works when no passcode is set.</string>
+			<key>id</key>
+			<string>LOCK_GROUP</string>
+			<key>label</key>
+			<string>Options</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.maclockstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.maclockstatusbar</string>
+			<key>id</key>
+			<string>HIDE_LOCK_STATUS_BAR</string>
+			<key>key</key>
+			<string>hideStatusBar</string>
+			<key>label</key>
+			<string>Hide Status Bar on Lock Screen</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>SKIP_LOCK_AFTER_RESPRING</string>
+			<key>key</key>
+			<string>skipLockAfterRespring</string>
+			<key>label</key>
+			<string>Skip Lock Screen After Respring</string>
+		</dict>
 	</array>
 	<key>title</key>
-	<string>Mac Lock Screen</string>
+	<string>Lock Screen</string>
 </dict>
 </plist>

@@ -301,6 +301,9 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 
 - (void)refreshCellContentsWithSpecifier:(PSSpecifier *)specifier {
 	[super refreshCellContentsWithSpecifier:specifier];
+	self.userInteractionEnabled = YES;   // (Quit / Relaunch did nothing, 3 Dec: the refresh above leaves a PSStaticTextCell row switched off, cellEnabled NO
+	                                     // and userInteractionEnabled NO, measured on 18.5, so no touch reached the row's buttons. Turned back on here, after
+	                                     // super, as the root list does for its GET buttons; the row itself still cannot be picked, cellEnabled stays NO.)
 	// One set of labels per row, all ours (29 Nov 22:10: every row's name drawn twice): the row's specifier carries no name, so
 	// Settings' own title label stays empty; the name, process count and size live in msbdMemApp and only this cell draws them. A cell given a
 	// row without that data (reused or reloaded) shows nothing rather than an earlier row's words.

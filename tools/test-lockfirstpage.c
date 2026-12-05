@@ -77,20 +77,33 @@ static void test_page_indices_and_offsets(void) {
 
 static void test_pan_and_ax_directions(void) {
     // LTR on page 1 (x=1024): finger left (dx<0) -> page 2 blocked; finger right (dx>0) -> Today View allowed; vertical -> Spotlight allowed.
-    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -24.0, 3.0, -300.0, 10.0) == 1, "LTR swipe left toward page 2 blocked");
-    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 24.0, 3.0, 300.0, 10.0) == 0, "LTR swipe right toward Today View allowed");
-    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -5.0, 26.0, -20.0, 400.0) == 0, "LTR vertical Spotlight pull-down allowed");
-    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -12.0, 12.0, 0.0, 0.0) == 0, "45-degree diagonal defaults to vertical/allowed");
-    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 0.0, 0.0, -280.0, 20.0) == 1, "LTR zero-translation velocity fallback blocks left");
-    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 0.0, 0.0, 280.0, 20.0) == 0, "LTR zero-translation velocity fallback allows right");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -24.0, 3.0, -300.0, 10.0, 1) == 1, "LTR swipe left toward page 2 blocked");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 24.0, 3.0, 300.0, 10.0, 1) == 0, "LTR swipe right toward Today View allowed");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -5.0, 26.0, -20.0, 400.0, 1) == 0, "LTR vertical Spotlight pull-down allowed");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -12.0, 12.0, 0.0, 0.0, 1) == 0, "45-degree diagonal defaults to vertical/allowed");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 0.0, 0.0, -280.0, 20.0, 1) == 1, "LTR zero-translation velocity fallback blocks left");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 0.0, 0.0, 280.0, 20.0, 1) == 0, "LTR zero-translation velocity fallback allows right");
     // LTR returning from Today View (currentX=200 < page1X=1024): swipe left (dx<0) MUST begin so user can return to page 1!
-    check(MSBDLockFirstPageBlockPanBegin(200.0, 1024.0, 0, -40.0, 0.0, -400.0, 0.0) == 0, "LTR swipe back from Today View to page 1 allowed");
+    check(MSBDLockFirstPageBlockPanBegin(200.0, 1024.0, 0, -40.0, 0.0, -400.0, 0.0, 1) == 0, "LTR swipe back from Today View to page 1 allowed");
 
     // RTL on page 1 (x=2048): finger right (dx>0) -> page 2 blocked; finger left (dx<0) -> Today View allowed.
-    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, 24.0, 3.0, 300.0, 10.0) == 1, "RTL swipe right toward page 2 blocked");
-    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, -24.0, 3.0, -300.0, 10.0) == 0, "RTL swipe left toward Today View allowed");
-    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, 4.0, 25.0, 10.0, 300.0) == 0, "RTL vertical Spotlight pull-down allowed");
-    check(MSBDLockFirstPageBlockPanBegin(2800.0, 2048.0, 1, 40.0, 0.0, 400.0, 0.0) == 0, "RTL swipe back from Today View to page 1 allowed");
+    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, 24.0, 3.0, 300.0, 10.0, 1) == 1, "RTL swipe right toward page 2 blocked");
+    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, -24.0, 3.0, -300.0, 10.0, 1) == 0, "RTL swipe left toward Today View allowed");
+    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, 4.0, 25.0, 10.0, 300.0, 1) == 0, "RTL vertical Spotlight pull-down allowed");
+    check(MSBDLockFirstPageBlockPanBegin(2800.0, 2048.0, 1, 40.0, 0.0, 400.0, 0.0, 1) == 0, "RTL swipe back from Today View to page 1 allowed");
+
+    // Today View in the menu bar (todayOnHome 0, 1.8.9.5): nothing at page 1's leading side, so that swipe never begins either (the page
+    // stays still: no follow, no bounce back); page 2+ stays refused, vertical pulls and a way back from the Today View's side still begin.
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 24.0, 3.0, 300.0, 10.0, 0) == 1, "LTR swipe right toward the menu bar's Today View refused");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 3.0, 0.5, 40.0, 2.0, 0) == 1, "LTR slow small drag right refused at its first report");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 0.0, 0.0, 2400.0, 30.0, 0) == 1, "LTR fast flick right (velocity only) refused");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, -24.0, 3.0, -300.0, 10.0, 0) == 1, "LTR swipe left toward page 2 still refused");
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 5.0, 26.0, 20.0, 400.0, 0) == 0, "LTR vertical pull still allowed with Today View in the menu bar");
+    check(MSBDLockFirstPageBlockPanBegin(200.0, 1024.0, 0, -40.0, 0.0, -400.0, 0.0, 0) == 0, "LTR way back to page 1 from the Today View's side still allowed");
+    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, -24.0, 3.0, -300.0, 10.0, 0) == 1, "RTL swipe left toward the menu bar's Today View refused");
+    check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, 24.0, 3.0, 300.0, 10.0, 0) == 1, "RTL swipe right toward page 2 still refused");
+    check(MSBDLockFirstPageBlockPanBegin(2800.0, 2048.0, 1, 40.0, 0.0, 400.0, 0.0, 0) == 0, "RTL way back to page 1 from the Today View's side still allowed");
+    check(MSBDLockFirstPageBlockPanBegin(NAN, 1024.0, 0, 24.0, 0.0, 300.0, 0.0, 0) == 0, "NaN offset never blocks");
 
     // VoiceOver / Switch Control accessibilityScroll:
     check(MSBDLockFirstPageBlockAXScroll(kMSBDLockAXScrollNext, 1024.0, 1024.0, 0) == 1, "AX Next blocked on page 1");

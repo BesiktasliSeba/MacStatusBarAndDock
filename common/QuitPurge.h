@@ -57,6 +57,42 @@ static inline bool MSBDQuitShouldPurgeAfterTransition(double now, double purgeUn
     return true;
 }
 
+// What a quit does to its app -- the kill a moment after the window's own close, the second switcher removal 0.6 s after the kill, and the
+// removal at the end of a layout transition while the quit's purge window is open -- belongs to the instance that was quit.
+// -deleteAppLayoutForDisplayItem: ends in SpringBoard's scene destruction for the item (iPadOS 15.6.1:
+// -_performSceneDestructionForModelRemovalResults:), so run against the card of the app's NEXT instance -- the user opened it again, or Relaunch
+// did -- it took that instance's scene away under it: the relaunched app quit again, with the other window of its stage (Stage Manager, iPadOS
+// 18.5), and with Aerial 5 SpringBoard aborted when Aerial let go of the new window's scene host, which was never invalidated ("Must be
+// invalidated before deallocating", iPadOS 15.6.1).
+// quitOpen: the app was quit by us and has not been opened again since; quitPid: its process when it was quit; pidNow: its process now -- a
+// pid, 0: none, below 0: one that is starting (SpringBoard has a process record for the app from -_processWillLaunch: on, before the process has
+// its pid). The quit acts while it is open and the app has no process at all, or still the one that was quit (one that was only starting when
+// it was quit is known by no pid: any process is taken for it).
+static inline bool MSBDQuitActsOnApp(bool quitOpen, int quitPid, int pidNow) {
+    if (!quitOpen) return false;
+    if (pidNow == 0 || quitPid < 0) return true;
+    return quitPid > 0 && pidNow == quitPid;
+}
+// The app is opened, or comes to the front, while a quit of it is open: is that quit over? Only when the open makes, or shows, a later instance.
+// While the process that was quit still runs the quit goes on (its kill comes a moment after its window's close; a window of the app in front
+// for that moment is not "opened again"), as it always did. An app that was only starting when it was quit is known by no pid: whatever runs or
+// starts is taken for it.
+static inline bool MSBDQuitEndsAtOpen(int quitPid, int pidNow) {
+    if (pidNow == 0) return true;
+    if (quitPid > 0) return pidNow != quitPid;
+    return quitPid == 0;
+}
+
+// Relaunch (Optimize Performance, the Memory menu) is a whole quit, then an open, in that order: the app is opened again only when nothing of
+// the quit is left -- its process has ended, and its window engine has no window of it any more (the window closes with its engine's own close
+// before the app is ended; a new window asked for while the old one was still on its way out met the engine's teardown of the old one).
+typedef enum { MSBDRelaunchWaitsForExit = 0, MSBDRelaunchWaitsForWindow = 1, MSBDRelaunchOpens = 2 } MSBDRelaunchStep;
+static inline MSBDRelaunchStep MSBDRelaunchNextStep(bool processEnded, bool engineWindowLeft) {
+    if (!processEnded) return MSBDRelaunchWaitsForExit;
+    if (engineWindowLeft) return MSBDRelaunchWaitsForWindow;
+    return MSBDRelaunchOpens;
+}
+
 static inline char MSBDQuitLower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
 
 static inline bool MSBDQuitHasSubstrCI(const char *hay, const char *needle) {
