@@ -16,6 +16,7 @@
 
 #import <IOKit/IOKitLib.h>   // (the battery read from the battery service, DMBattNow and DMBattWhyRead; IOKit is linked)
 #include "../common/StandardRenderer.h"
+#include "../common/ChargeEstimate.h"   // (the time until full: Jikan's per-percent estimator, DMBattEstLine)
 static UIView *DMTrailingContainer(UIView *fg);   // (StatusBar.x: the status icons' region of a bar copy)
 static const void *kBattMenuLabelKey = &kBattMenuLabelKey, *kBattMenuPillKey = &kBattMenuPillKey;   // (DMPresentMenu: no title label or pill, as the Wi-Fi menu)
 static const void *kBattAXWasKey = &kBattAXWasKey;   // (an iOS battery view under our button: its own accessibility element setting, given back)
@@ -467,6 +468,59 @@ static void DMBattOpenSettings(NSString *group, NSString *why) { DMOpenURL(MSBDB
 }
 @end
 
+// ---- time until full (common/ChargeEstimate.h, Jikan's estimator): every percent iPad charges is timed (DMBattEstNote, on the power sources note
+// and each menu read) and kept in SpringBoard's own preferences folder; the menu adds up what is left, with the live rate where a percent has no
+// history yet. Off unless switched on (Show Time Until Full: gBattEstOn), and then nothing is timed or kept. Only on the battery service (the raw capacities and the current are its keys); elsewhere the history alone.
+#define MSBD_EST_KEY "batteryTimeToFull"   // (Settings > Status Bar > Show Time Until Full: off unless switched on; StatusBar.x reads it)
+static BOOL gBattEstOn = NO;
+#define MSBD_EST_FILE @"/var/mobile/Library/Preferences/com.besiktasliseba.macstatusbar.chargetimes.plist"
+static MSBDEstHistory gBattEst;
+static MSBDEstTracker gBattEstTrack = { -1, 0, 0 };
+static void DMBattEstLoad(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:MSBD_EST_FILE];
+        NSArray *s = [d[@"secs"] isKindOfClass:[NSArray class]] ? d[@"secs"] : nil, *c = [d[@"count"] isKindOfClass:[NSArray class]] ? d[@"count"] : nil;
+        for (NSUInteger i = 0; i < 100 && i < s.count && i < c.count; i++) {
+            if (![s[i] isKindOfClass:[NSNumber class]] || ![c[i] isKindOfClass:[NSNumber class]]) continue;
+            double v = [s[i] doubleValue]; int n = [c[i] intValue];
+            if (isfinite(v) && v > 0 && n > 0) { gBattEst.secs[i] = v; gBattEst.count[i] = n; }
+        }
+    });
+}
+static void DMBattEstSave(void) {
+    NSMutableArray *s = [NSMutableArray arrayWithCapacity:100], *c = [NSMutableArray arrayWithCapacity:100];
+    for (int i = 0; i < 100; i++) { [s addObject:@(gBattEst.secs[i])]; [c addObject:@(gBattEst.count[i])]; }
+    NSDictionary *d = @{ @"secs": s, @"count": c };
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ [d writeToFile:MSBD_EST_FILE atomically:YES]; });
+}
+static void DMBattEstNote(DMBattInfo b) {
+    if (!gBattEstOn || !b.known) return;
+    DMBattEstLoad();
+    if (MSBDEstObserve(&gBattEstTrack, &gBattEst, b.charging, b.percent, CACurrentMediaTime())) DMBattEstSave();
+}
+static double DMBattEstLive(DMBattInfo b) {   // (seconds a percent takes at the current going in now; NAN without the battery service)
+    if (gBattFrom != kDMBattFromService) return NAN;
+    io_service_t s = DMBattService(NULL);
+    int k1 = 0, k2 = 0, k3 = 0;
+    int rawMax = DMBattPropInt(DMBattProp(s, @"AppleRawMaxCapacity"), &k1), rawCur = DMBattPropInt(DMBattProp(s, @"AppleRawCurrentCapacity"), &k2);
+    int amp = DMBattPropInt(DMBattProp(s, @"InstantAmperage"), &k3);
+    if (!k3 || amp == 0) amp = DMBattPropInt(DMBattProp(s, @"Amperage"), &k3);
+    if (!k1 || rawMax <= 0 || !k2) {   // (PMU iPads: the design capacity, filled to the level shown)
+        rawMax = DMBattPropInt(DMBattProp(s, @"DesignCapacity"), &k1);
+        if (!k1 || rawMax <= 0) return NAN;
+        rawCur = (int)lround(rawMax * b.percent / 100.0);
+    }
+    if (!k3 || amp <= 0) return NAN;   // (not going in: nothing to measure)
+    return MSBDEstLiveSecondsPerPercent(rawMax, rawCur, amp, b.percent);
+}
+// The line: while charging under 100 %. 0: no line (not charging, or nothing to estimate from yet).
+static int DMBattEstLine(DMBattInfo b, char *buf, size_t n) {
+    if (!gBattEstOn || !b.known || !b.charging || b.percent >= 100) return 0;
+    DMBattEstLoad();
+    return MSBDEstLine(MSBDEstSecondsTo(&gBattEst, b.percent, DMBattEstLive(b), 100), 100, buf, n);
+}
+
 // ---- the menu ----
 static NSArray *DMBattMenuItems(NSString **signatureOut) {
     NSMutableArray *items = [NSMutableArray array];
@@ -475,6 +529,10 @@ static NSArray *DMBattMenuItems(NSString **signatureOut) {
     [items addObject:[[DMBattHeaderRow alloc] initWithLevel:DMBattPercentText(b)]];
     [items addObject:[[DMBattInfoRow alloc] initWithText:b.onAC ? @"Power Source: Power Adapter" : @"Power Source: Battery"]];
     [sig appendFormat:@"%d%d%d|", b.percent, b.onAC, b.known];
+    DMBattEstNote(b);
+    char est[96] = "";
+    if (DMBattEstLine(b, est, sizeof est)) [items addObject:[[DMBattInfoRow alloc] initWithText:@(est)]];   // ("1 hour 20 minutes until 100%")
+    [sig appendFormat:@"%s|", est];
     BOOL job = NO; uint64_t word = 0;
 #if MSBD_BATT_CHARGE
     job = DMBattChargeJob();
@@ -1220,7 +1278,7 @@ static void DMBattApplyPref(BOOL on) {
         }];
         int t = 0;
         // (and how long the battery has not charged on the adapter: DMBattWhyNote, one key read per note on the adapter -- what the menu says why from)
-        notify_register_dispatch("com.apple.system.powersources", &t, dispatch_get_main_queue(), ^(int tok) { DMBattWhyNote(); DMBattMenuChanged(); });
+        notify_register_dispatch("com.apple.system.powersources", &t, dispatch_get_main_queue(), ^(int tok) { DMBattWhyNote(); DMBattEstNote(DMBattNow()); DMBattMenuChanged(); });
         notify_register_dispatch(MSBD_SG_UPDATED, &t, dispatch_get_main_queue(), ^(int tok) { DMBattMenuChanged(); });
 #if MSBD_BATT_CHARGE
         // (and when the job's own hold or cut ends: no reason decided for 3 minutes after it, MSBDBattWhyOursEnded -- seen as its word changes)

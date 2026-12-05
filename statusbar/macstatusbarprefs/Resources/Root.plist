@@ -952,6 +952,32 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
+			<string>While iPad charges, the battery menu shows how long until it's full, such as "1 hour 20 minutes until 100%". It learns how long each percent takes on your iPad, so it gets more accurate after a few charges.</string>
+			<key>id</key>
+			<string>BATTERY_TIME_TO_FULL_GROUP</string>
+			<key>stockHides</key>
+			<true/>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>BATTERY_TIME_TO_FULL</string>
+			<key>key</key>
+			<string>batteryTimeToFull</string>
+			<key>label</key>
+			<string>Show Time Until Full</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
 			<string>Shows the battery level as a number inside the battery icon. It replaces the number beside the icon, whatever Battery Percentage in Settings &gt; Battery is set to.</string>
 			<key>id</key>
 			<string>BATTERY_INSIDE_GROUP</string>
