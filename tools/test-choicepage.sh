@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/t" test-choicepage.m
 "$W/t"
 fails=0
@@ -43,12 +44,13 @@ check "  ... OPEN off the main queue with its answer taken; when Settings cannot
 check "  ... GET or OPEN read again each time Settings comes to the front (an install meanwhile), on our page and Apple's 18 page alike (review 1.8.3 F9)" \
   "grep -q 'w.token = \[\[NSNotificationCenter defaultCenter\] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:\[NSOperationQueue mainQueue\] usingBlock:' $KB \
    && grep -q 'if (c && \[objc_getAssociatedObject(c, kMSKPShownKey) boolValue\] != MSKeyPilotInstalled())' $KB && grep -q '(void)dealloc { if (_token) \[\[NSNotificationCenter defaultCenter\] removeObserver:_token\]; }' $KB"
+awk '/^\/\/ ==== SECTION: WindowAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowAPI\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowAPI.h"
 check "  ... SpringBoard opens it when Settings cannot (kMSBDKeyPilotOpenNote, DMOpenApp), watched from the start -- only an app it has (review 1.8.3 P2-8)" \
-  "awk '/^static void DMKeyPilotOpenWatch\(void\) \{/{f=1} f{print} f && /^}/{exit}' ../statusbar/WindowAPI.h | grep -q 'NSString \*app = kMSBDKeyPilotApp;' \
-   && awk '/^static void DMKeyPilotOpenWatch\(void\) \{/{f=1} f{print} f && /^}/{exit}' ../statusbar/WindowAPI.h | awk '/if \(!DMAppForBundle\(app\)\)/{a=NR} /DMOpenApp\(app\);/{b=NR} END{exit !(a && b && a < b)}' \
-   && awk '/^static void DMKeyPilotOpenWatch\(void\) \{/{f=1} f{print} f && /^}/{exit}' ../statusbar/WindowAPI.h | grep -q 'DMOpenApp(app);' \
-   && grep -q 'notify_register_dispatch(kMSBDKeyPilotOpenNote, &token, dispatch_get_main_queue(), ^(int t) {' ../statusbar/WindowAPI.h \
-   && grep -q '    DMKeyPilotOpenWatch();   // (Settings > Keyboard' ../statusbar/StatusBar.x"
+  "awk '/^static void DMKeyPilotOpenWatch\(void\) \{/{f=1} f{print} f && /^}/{exit}' \"$W/WindowAPI.h\" | grep -q 'NSString \*app = kMSBDKeyPilotApp;' \
+   && awk '/^static void DMKeyPilotOpenWatch\(void\) \{/{f=1} f{print} f && /^}/{exit}' \"$W/WindowAPI.h\" | awk '/if \(!DMAppForBundle\(app\)\)/{a=NR} /DMOpenApp\(app\);/{b=NR} END{exit !(a && b && a < b)}' \
+   && awk '/^static void DMKeyPilotOpenWatch\(void\) \{/{f=1} f{print} f && /^}/{exit}' \"$W/WindowAPI.h\" | grep -q 'DMOpenApp(app);' \
+   && grep -q 'notify_register_dispatch(kMSBDKeyPilotOpenNote, &token, dispatch_get_main_queue(), ^(int t) {' \"$W/WindowAPI.h\" \
+   && grep -q '    DMKeyPilotOpenWatch();   // (Settings > Keyboard' $W/m02/StatusBar.x"
 check "  ... an enabled row its button can be tapped in (a static text row is drawn grey and takes no touch: iPad 2, 16.7.7)" \
   "grep -q 'PSSpecifier \*kp = \[PSSpecifier preferenceSpecifierNamed:@\"KeyPilot\" target:target set:nil get:nil detail:nil cell:kCellTitleValue edit:nil\];' $KB \
    && grep -q '\[kp setProperty:@YES forKey:@\"enabled\"\];' $KB && grep -q 'cell.userInteractionEnabled = YES;' $KB"

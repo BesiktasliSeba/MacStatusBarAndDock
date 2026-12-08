@@ -26,5 +26,5 @@ check "  ... while writes wait, a look every half second lets them go at the cap
    && grep -q 'if (gSMAfterGesture.count && DMSMGestureLive()) DMSMGestureWatchCap();' \$W/fn \
    && fn 'static void DMSMGestureFlushSoon(void) {' && grep -q 'if (gSMGestureHooked) { if (!DMSMGestureLive()) dispatch_async(dispatch_get_main_queue(), ^{ DMSMGestureFlush(); }); else DMSMGestureWatchCap(); return; }' \$W/fn"
 check "the hold's hooks are as before: SpringBoard's begin and end of the base gesture transaction (every subclass, the live resize's too)" \
-  "grep -q 'Class c = objc_getClass(\"SBFluidSwitcherGestureWorkspaceTransaction\");' ../statusbar/SMGestureHook.h && grep -q 'MSHookMessageEx(c, d, (IMP)DMSMGTDidComplete, (IMP \*)&o_SMGTDidComplete);' ../statusbar/SMGestureHook.h"
+  "grep -q 'Class c = objc_getClass(\"SBFluidSwitcherGestureWorkspaceTransaction\");' ../statusbar/MSBDStageManager.x && grep -q 'MSHookMessageEx(c, d, (IMP)DMSMGTDidComplete, (IMP \*)&o_SMGTDidComplete);' ../statusbar/MSBDStageManager.x"
 [ $fails = 0 ] && echo "test-smgesturecap wiring: all passed" || { echo "test-smgesturecap wiring: FAILED"; exit 1; }

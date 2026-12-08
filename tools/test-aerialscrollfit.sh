@@ -9,7 +9,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${ASF_SB_X:-../statusbar/StatusBar.x}
+if [ -n "$ASF_SB_X" ]; then X0="$ASF_SB_X"; else { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' ../statusbar/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' ../statusbar/StatusBar.x; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; X0="$W/m07/StatusBar.x"; fi
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }    # one function of a file, from its first line
 mth() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one method of a %hook, from its first line
 line() { awk -v h="$2" 'index($0, h) == 1 {print; exit}' "$1"; }                       # one line of a file (a global)
@@ -19,6 +19,7 @@ blockcut() { awk 'index($0, "// A drag by hand. NO: the drag was cancelled here"
 ONE=('static const CGFloat kStageBarHeight = ' 'static NSMutableArray<NSString *> *gFitGroup = nil;' 'static NSMutableDictionary<NSString *, NSString *> *gFitSlots = nil;')
 FORGET='static void DMFitGroupForget(NSString *bundleID) {'   # (one line before 1.8.8 H2, a function since: cut by its braces)
 ALONE='static const void *kStageFitAloneKey = &kStageFitAloneKey;'   # (1.8.8 H2: the mark DMFitGroupForget takes)
+LOCKED='static BOOL DMAerialStageLocked(UIView *stage);'   # (the forward declaration that sat in the drag's block until Wave 2 M07 moved the block)
 cutfn() { awk -v s="$2" '!f && index($0, s) == 1 {f=1} f {print; n += gsub(/\{/, "{"); n -= gsub(/\}/, "}"); if (n <= 0) exit}' "$1"; }   # one function, by its braces
 TRE='static void DMTitleRecordHandEnded(UIView *v, UIGestureRecognizerState s) {'
 PAN='- (void)handlePan:(id)gesture {'; RES='- (void)handleResizeBR:(id)gesture {'
@@ -32,7 +33,7 @@ run() {   # $1 StatusBar.x, $2 work dir, $3 quiet; the number of failed checks (
   [ -n "$(cutfn "$X" "$FORGET")" ] || { echo "FAIL  $X: no \"$FORGET\""; return 99; }
   for h in "$PAN" "$RES"; do [ "$(grep -cF -e "$h" "$X")" = 1 ] || { echo "FAIL  $X: not one \"$h\""; return 99; }; done
   [ -n "$(blockcut "$X")" ] || { echo "FAIL  $X: no DMAerialPanBefore ... DMAerialGestureAfter"; return 99; }
-  { for h in "${ONE[@]}"; do line "$X" "$h"; done; if /usr/bin/grep -qF -e "$ALONE" "$X"; then line "$X" "$ALONE"; fi; cutfn "$X" "$FORGET"; fn "$X" "$TRE"; blockcut "$X"; } > "$d/asf-real.inc"
+  { for h in "${ONE[@]}"; do line "$X" "$h"; done; if /usr/bin/grep -qF -e "$ALONE" "$X"; then line "$X" "$ALONE"; fi; cutfn "$X" "$FORGET"; fn "$X" "$TRE"; blockcut "$X" | grep -qF "$LOCKED" || line "$X" "$LOCKED"; blockcut "$X"; } > "$d/asf-real.inc"   # (Wave 2 M07: the block's forward declaration of DMAerialStageLocked stays in StatusBar.x with that function)
   { fn "$X" "$H5P"; fn "$X" "$H5R"; } > "$d/asf-h5.inc"
   { mth "$X" "$PAN" | sed 's/^\( *\)%orig;/\1[self k_origPan:gesture];/'; mth "$X" "$RES" | sed 's/^\( *\)%orig;/\1[self k_origResize:gesture];/'; } > "$d/asf-hooks.inc"
   grep -q '%orig' "$d/asf-hooks.inc" && { echo "FAIL  $X: a %orig left in the hooks cut out"; return 99; }

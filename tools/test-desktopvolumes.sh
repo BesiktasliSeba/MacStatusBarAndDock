@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # test-desktopvolumes.sh -- Headless Mac logic, ASan/UBSan, and made-to-fail mutation tests for DesktopVolumes & DriveEjectPolicy (1.8.9.2).
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -64,15 +65,15 @@ wcheck "ejecthelper uses MSBDEjectEvaluatePolicy + MSBDDAQueryInfo" \
 wcheck "Desktop.plist defines desktopShowIPadDrive and desktopShowExternalDrives default ON" \
   "python3 -c \"import plistlib,sys; it=plistlib.load(open('../statusbar/macstatusbarprefs/Resources/Desktop.plist','rb'))['items']; m={x.get('key'):x.get('default') for x in it if 'key' in x}; sys.exit(0 if m.get('desktopShowIPadDrive') is True and m.get('desktopShowExternalDrives') is True else 1)\""
 wcheck "Finder.h notifies DMDeskVolDrivesChanged on first scan too and routes volume Get Info" \
-  "grep -q 'DMDeskVolDrivesChanged(drives, first);' ../statusbar/Finder.h && grep -q 'if (DMDeskVolShowGetInfo(it, self)) return;' ../statusbar/Finder.h"
+  "grep -q 'DMDeskVolDrivesChanged(drives, first);' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'if (DMDeskVolShowGetInfo(it, self)) return;' ../statusbar/MSBDNativeWindowFinder.m"
 wcheck "Desktop.h guards empty-desktop drops via MSBDVolEmptyDesktopDropAction and binds Cmd-E" \
-  "grep -q 'MSBDVolEmptyDesktopDropAction' ../statusbar/Desktop.h && grep -q 'case UIKeyboardHIDUsageKeyboardE:' ../statusbar/Desktop.h"
+  "grep -q 'MSBDVolEmptyDesktopDropAction' ../statusbar/MSBDDesktopNotes.m && grep -q 'case UIKeyboardHIDUsageKeyboardE:' ../statusbar/MSBDDesktopNotes.m"
 wcheck "crashmap-rules.txt defines desktopIPadDrive and desktopExternalDrives" \
   "grep -q '^target desktopIPadDrive pref ' crashmap-rules.txt && grep -q '^target desktopExternalDrives pref ' crashmap-rules.txt"
 wcheck "Desktop.h, Finder.h, DesktopVolumes.h, and ejecthelper guard volume drops/copies/shares, alpha > 0.5, iPadOS 15 DA policy, and coalesced unplug warning" \
-  "grep -q 'v && v.alpha > 0.5 && \[v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD\]' ../statusbar/Desktop.h && grep -q 'MSBDVolIsNonFileKey(it.name.UTF8String)' ../statusbar/Finder.h && grep -q 'improperNames' ../statusbar/DesktopVolumes.h && [ \"\$(grep -c 'MSBDEjectEvaluatePolicy(&pol)' ../ejecthelper/main.m)\" -ge 2 ]"
+  "grep -q 'v && v.alpha > 0.5 && \[v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD\]' ../statusbar/MSBDDesktopNotes.m && grep -q 'MSBDVolIsNonFileKey(it.name.UTF8String)' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'improperNames' ../statusbar/MSBDDesktopNotes.m && [ \"\$(grep -c 'MSBDEjectEvaluatePolicy(&pol)' ../ejecthelper/main.m)\" -ge 2 ]"
 wcheck "desktopShowIPadDrive & desktopIcons ship ON by default on fresh installs and upgrades (absent from OldDefaults)" \
-  "grep -q 'static BOOL gDesktopShowIPadDrive = YES;' ../statusbar/DesktopVolumes.h && ! awk '/OldDefaults\\(void\\)/,/\\};/' ../macsettings/sshtoggled/main.m | grep -qE 'desktopShowIPadDrive|desktopIcons'"
+  "grep -q 'static BOOL gDesktopShowIPadDrive = YES;' ../statusbar/MSBDDesktopNotes.m && ! awk '/OldDefaults\\(void\\)/,/\\};/' ../macsettings/sshtoggled/main.m | grep -qE 'desktopShowIPadDrive|desktopIcons'"
 wcheck "Desktop.plist DESKTOP_GROUP footer documents dragging from Finder or the Downloads stack onto the desktop" \
   "python3 -I -c \"import plistlib,sys; it=plistlib.load(open('../statusbar/macstatusbarprefs/Resources/Desktop.plist','rb'))['items']; g=[x for x in it if x.get('id')=='DESKTOP_GROUP']; want='Desktop icons show the files and folders in On My iPad > Desktop on the first page of the Home Screen. They are separate from your app icons, which stay as they are. Drag files and folders from Finder or the Downloads stack in the Dock straight onto the desktop to add them there. Hold the desktop and choose New Sticky Note to add a note.'; sys.exit(0 if len(g)==1 and g[0].get('footerText')==want else 1)\""
 

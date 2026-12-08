@@ -52,7 +52,7 @@ typedef struct { CGSize normalizedSize; CGRect referenceBounds; long long type; 
 @end
 #include "../common/StageManagerAvailable.h"
 static NSSet *DMSMCardsHeld(void) { return nil; }   // (SMCards.h's: no gesture modifier holds a stage here)
-#include "../statusbar/SMEngineAPI.h"
+#include "SMEngineAPI.h"
 #include "../statusbar/SMPastEdge.h"   // (1.8.8.3: the rule a window let go past the screen's edge is kept by, StatusBar.x's callback for the pass)
 static int gDiagSoon = 0;
 static void DMSM17DiagSoon(void) { gDiagSoon++; }

@@ -1,6 +1,7 @@
 // test-dlstackstyle.c -- Downloads Stack Style (Tweak / Mac): the plain-C rules of common/DownloadsStackStyle.h (see test-dlstackstyle.sh).
 #include <stdio.h>
 #include <math.h>
+#include <string.h>
 #include "DownloadsStackStyle.h"
 
 static int fails, checks;
@@ -13,9 +14,9 @@ int main(void) {
     CK(MSBDDLStyleRule("tweak") == MSBD_DL_STYLE_TWEAK, "tweak -> Tweak");
     CK(MSBDDLStyleRule("mac") == MSBD_DL_STYLE_MAC, "mac -> Mac");
     CK(MSBDDLStyleRule("Mac") == MSBD_DL_STYLE_TWEAK && MSBDDLStyleRule("macx") == MSBD_DL_STYLE_TWEAK, "only the exact value");
-    // the style in effect: 1.8.9.5 switches Stack Style off (MSBD_DL_STYLE_SHIPPED 0): the tweak's own for EVERY stored value, a stored "mac"
-    // (from a test or an earlier build) included; where it ships, the stored choice as built
-    CK(MSBD_DL_STYLE_SHIPPED == 0, "1.8.9.5: Stack Style switched off (MSBD_DL_STYLE_SHIPPED 0)");
+    // the style in effect: 1.8.9.5 switched Stack Style off (MSBD_DL_STYLE_SHIPPED 0: the tweak's own for EVERY stored value); 1.8.9.6 ships it
+    // again (1): the stored choice as built
+    CK(MSBD_DL_STYLE_SHIPPED == 1, "1.8.9.6: Stack Style ships (MSBD_DL_STYLE_SHIPPED 1)");
     {
         static const char *const stored[] = { NULL, "", "tweak", "mac", "Mac", "MAC", "macx", " mac", "mac ", "grid", "fan", "1", "0", "true" };
         for (unsigned i = 0; i < sizeof stored / sizeof stored[0]; i++) {
@@ -74,6 +75,26 @@ int main(void) {
     CK(MSBDDLPileCount(0) == 0 && MSBDDLPileCount(2) == 2 && MSBDDLPileCount(3) == 3 && MSBDDLPileCount(40) == 3, "pile count");
     CK(MSBDDLPileAngleDeg(0) == 0.0 && MSBDDLPileAngleDeg(1) < 0.0 && MSBDDLPileAngleDeg(2) > 0.0, "pile angles");
     CK(fabs(MSBDDLPileAngleDeg(1)) <= 10.0 && fabs(MSBDDLPileAngleDeg(2)) <= 10.0, "a little turned");
+
+    // 1.8.9.6: an open Mac stack whose count changes is built again when the count calls for another shape (the three cases the 1.8.9.5 hold was for)
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_FAN, 0, 0, 0, 0, 4) == 1, "a fan of 5 that lost them all -> built again (the No Items grid, never an empty fan)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 3, 1, 5, 0, 4) == 1, "the No Items grid that got 5, bottom Dock -> built again (a fan)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 5, 4, 5, 0, 4) == 1, "a grid of more than 16 that went down to 5, bottom Dock -> built again (a fan)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 3, 1, 5, 1, 4) == 1, "beside a side Dock, the No Items grid that got 5 -> built again (2 rows, none clipped)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 4, 3, 5, 1, 4) == 1, "beside a side Dock, a 4-column grid of 12 down to 5 -> built again (3 columns)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 4, 3, 11, 0, 4) == 0, "a grid of 12 down to 11 (4 columns, 3 rows either way) -> filled in again only");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_FAN, 0, 0, 6, 0, 4) == 0 && MSBDDLMacRebuild(MSBD_DL_VIEW_FAN, 0, 0, 9, 0, 4) == 0, "a fan that keeps 1..9 -> filled in again only");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_FAN, 0, 0, 10, 0, 4) == 1, "a fan that got a tenth -> built again (a grid)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 5, 4, 31, 0, 4) == 0, "a grid at its 4-row limit that grew (30 -> 31) -> filled in again only (it scrolls)");
+    CK(MSBDDLMacRebuild(MSBD_DL_VIEW_GRID, 3, 1, 0, 1, 4) == 0, "the No Items grid that stays empty -> nothing to rebuild");
+    for (unsigned long a = 0; a <= 40; a++) for (unsigned long b = 0; b <= 40; b++) for (int side = 0; side <= 1; side++) {   // (built for a, then b came)
+        int view = MSBDDLMacView(a, side), cols = MSBDDLGridCols(a), rows = MSBDDLGridRowsShown(a, cols, 3);
+        int again = MSBDDLMacRebuild(view, view == MSBD_DL_VIEW_GRID ? cols : 0, view == MSBD_DL_VIEW_GRID ? rows : 0, b, side, 3);
+        int bview = MSBDDLMacView(b, side), bcols = MSBDDLGridCols(b), brows = MSBDDLGridRowsShown(b, bcols, 3);
+        int differs = bview != view || (bview == MSBD_DL_VIEW_GRID && (bcols != cols || brows != rows));
+        CK(again == differs, "%lu -> %lu items (%s Dock): built again exactly when the shape differs", a, b, side ? "side" : "bottom");
+    }
+    CK(!strcmp(MSBD_DL_SOURCES_NOTIFY, "com.besiktasliseba.dockmagnification/downloadsSourcesChanged"), "Downloads From's note: the Dock's own domain");
 
     // the search's pause: runs only if no key came after it
     CK(MSBDDLSearchPauseFires(5, 5) && !MSBDDLSearchPauseFires(5, 6) && !MSBDDLSearchPauseFires(5, 4), "pause rule");

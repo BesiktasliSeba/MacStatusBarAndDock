@@ -22,8 +22,13 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 if [ -n "$BE_KEEP" ]; then W=$BE_KEEP; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi
-X0=${BE_SB_X:-../statusbar/StatusBar.x}; E0=${BE_ENDS:-../common/BarEnds.h}; AP0=../statusbar/AirPodsMenu.h; MS0=../statusbar/MenuStrip.h; MC0=../common/MenuStrip.h
-AM=../statusbar/AppMenus.h; BM=../statusbar/BatteryMenu.h; WM=../statusbar/WiFiMenu.h; BU=../statusbar/BarUnlock.h
+awk '/^\/\/ ==== SECTION: AirPodsMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: AirPodsMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/AirPodsMenu.h"
+awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.h"
+awk '/^\/\/ ==== SECTION: WiFiMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: WiFiMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/WiFiMenu.h"
+awk '/^\/\/ ==== SECTION: MenuStrip\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: MenuStrip\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/MenuStrip.h"
+awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/AppMenus.h"
+if [ -n "${BE_SB_X:-}" ]; then X0="$BE_SB_X"; else mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi; E0=${BE_ENDS:-../common/BarEnds.h}; AP0="$W/AirPodsMenu.h"; MS0="$W/MenuStrip.h"; MC0=../common/MenuStrip.h
+AM="$W/AppMenus.h"; BM="$W/BatteryMenu.h"; WM="$W/WiFiMenu.h"; BU=../statusbar/BarUnlock.h; SM0=../statusbar/MSBDSystemMenus.m
 fn() { awk -v h="$2" 'f == 0 && index($0, h) == 1 { f = 1 } f { print; n = gsub(/[{]/, "{"); m = gsub(/[}]/, "}"); d += n - m; if (n > 0) o = 1; if (o && d <= 0) exit }' "$1"; }   # a function by its first line
 line() { awk -v h="$2" 'index($0, h) == 1 { print; exit }' "$1"; }
 
@@ -61,8 +66,13 @@ build() {   # $1 StatusBar.x, $2 BarEnds.h, $3 dir, $4 quiet, $5 statusbar/AirPo
     fn "$WM" 'static CGSize DMWiFiApplyIconState(UIView *icon, CGFloat k) {'
     fn "$WM" 'static CGFloat DMWiFiLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, CGFloat k) {'; } > "$d/wifi.inc"
   { fn "$BU" 'static inline double MSBDTimeLabelWidth('
-    fn "$X" 'static UIImage *DMMuteGlyph(CGFloat iconH) {'
-    fn "$X" 'static UIImageView *DMMuteIcon(UIView *fg, CGFloat k) {'; } > "$d/late.inc"
+    if grep -q '^static UIImage \*DMMuteGlyph(' "$X"; then
+      fn "$X" 'static UIImage *DMMuteGlyph(CGFloat iconH) {'
+      fn "$X" 'static UIImageView *DMMuteIcon(UIView *fg, CGFloat k) {'
+    else
+      fn "$SM0" 'static UIImage *DMMuteGlyph(CGFloat iconH) {'
+      fn "$SM0" 'static UIImageView *DMMuteIcon(UIView *fg, CGFloat k) {'
+    fi; } > "$d/late.inc"
   # (1.8.8.2: the right end's two buttons over iPadOS's own items, as the layout places them -- the AirPods button, F3, then the battery's --
   #  the real code, cut as test-airpodsmenu cuts it, on iPadOS's bar as their readers see it: test-barends.m TBar)
   { line "$BM" 'static const void *kBattAXWasKey = '
@@ -170,7 +180,7 @@ check "F3's AirPods button, then the battery's, placed after the status icons' m
 check "Scroll Menus That Don't Fit: the strip is laid out once, after the titles and before the app's titles' slots are recorded, in the room left before ours (titleMaxRight less the room kept for them)" \
   "fnb | awk '/^    \\/\\/ \\(Scroll Menus That Don.t Fit, 1\\.8\\.8\\.2:/{a=NR} /^    DMStripLayout\\(fg, rtl, timeFont, timeCentre\\.y, k, amBundle, barTV \\? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd\\);$/{b=NR} /^    objc_setAssociatedObject\\(fg, kAMShownKey, \\[amShown copy\\]/{c=NR} /^    if \\(MSBDBarDateShows\\(/{e=NR} END{exit !(a && a < b && b < c && c < e)}' && [ \$(grep -c 'DMStripLayout(fg, ' $S) = 1 ]"
 check "  ... statusbar/MenuStrip.h included before the bar's layout hook, common/MenuStrip.h plain C" \
-  "awk '/^#include \"MenuStrip.h\"/{a=NR} /^- \\(void\\)dm_layoutLogoBody \\{/{b=NR} END{exit !(a && a < b)}' $S && ! grep -qE '@|UIKit|UIView|NSString' $MC0 && grep -qF '#include \"../common/MenuStrip.h\"' $MS0"
+  "awk '/^(#include \"MenuStrip.h\"|\\/\\/ ==== SECTION: MenuStrip\\.h ====$)/{a=NR} /^- \\(void\\)dm_layoutLogoBody \\{/{b=NR} END{exit !(a && a < b)}' ../statusbar/MSBDMenuBar.x && ! grep -qE '@|UIKit|UIView|NSString' $MC0 && grep -qF '#include \"../common/MenuStrip.h\"' $MS0"
 check "BarEnds.h is plain C (the Mac test runs its numbers) and StatusBar.x includes it" \
   "! grep -qE '@|UIKit|UIView|NSString' $E && grep -qF '#include \"../common/BarEnds.h\"' $S"
 check "no em or en dash in the test or BarEnds.h" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' test-barends.m test-barends.sh $E $MS0 $MC0"

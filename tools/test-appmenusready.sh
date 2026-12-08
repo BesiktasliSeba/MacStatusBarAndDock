@@ -17,13 +17,13 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 if [ -n "$AMR_KEEP" ]; then W=$AMR_KEEP; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi   # (AMR_KEEP=<dir>: the builds kept there)
-SB0=${AMR_SB:-../statusbar/AppMenus.h}; APP0=${AMR_APP:-../appbridge/AppMenus.h}; RULES=${AMR_RULES:-../common/AppMenuRules.h}
+if [ -n "${AMR_SB:-}" ]; then SB0="$AMR_SB"; else awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/orig-AppMenus.h"; SB0="$W/orig-AppMenus.h"; fi; APP0=${AMR_APP:-../appbridge/AppMenus.h}; RULES=${AMR_RULES:-../common/AppMenuRules.h}
 fnst() { awk -v n="$2(" '(index($0, "static ") == 1 || index($0, "__attribute__((noinline)) static ") == 1) && index($0, n) {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # a static function by its name
 SCEN="cold warm early notfront otherbar otherbargone off once partial relaunch grows moves filesrebuild filesstart steady idle nomenus flap openmenu away offlater flapnotfront flapmenu offstill backswitch backtap frontafterword frontlate fronttap focustap plaintap menuopenclose"
 DSCEN="grows flapnotfront offstill backswitch frontafterword"   # (DEBUG: the lines p08 and p10 read)
 
 build() {   # $1 SpringBoard's AppMenus.h, $2 the app's, $3 dir, $4 quiet
-  local d=$3 fl; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"
+  local d=$3 fl; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"; cp "${AMR_ROUTE:-../common/AppBridgeRoute.h}" "$d/AppBridgeRoute.h"
   # (the names under this run's prefix; the app's bundle id and its tmp folder are the test's)
   # (the switch's name per process: the scenarios run side by side, and one of them publishes it off)
   local sub='s/"com\.besiktasliseba\.appbridge\.appmenus"/TSwitchName()/g; s/"com\.besiktasliseba\.appbridge\./TPFX "/g; s/\[NSBundle mainBundle\]\.bundleIdentifier/TBundle()/g'
@@ -34,7 +34,7 @@ build() {   # $1 SpringBoard's AppMenus.h, $2 the app's, $3 dir, $4 quiet
        !skip && index($0, "static ") == 1 && /\{$/ { for (i = 1; i <= n; i++) if (index($0, "*" a[i] "(") || index($0, " " a[i] "(")) skip = 1 }
        skip { if ($0 ~ /^[}]/) skip = 0; next } { print }' "$2" \
     | sed -E "$sub"'; s#^\#include "\.\./common/AppMenuRules\.h"#\#include "AppMenuRules.h"#; s/NSTemporaryDirectory\(\)/TTmp()/g' > "$d/app-block.inc"
-  grep -q 'DMAMFrontSeen' "$d/sb-block.inc" && grep -q 'static void MABRegisterMenus(void) {' "$d/app-block.inc" && grep -q 'static BOOL MABMenuSnapshot(void) {' "$d/app-block.inc" \
+  grep -q 'DMAMFrontSeen' "$d/sb-block.inc" && grep -q 'static void MABRegisterMenus(void) {' "$d/app-block.inc" && grep -q 'static NSData \*MABMenuSnapshot(void) {' "$d/app-block.inc" \
     && ! grep -q 'static UIWindow \*MABMenuKeyWindow(void) {' "$d/app-block.inc" && ! grep -q 'static UIMenu \*MABMenuRoot(void) {' "$d/app-block.inc" \
     || { echo "FAIL  the code was not found in $1 / $2"; return 99; }
   for fl in t td; do
@@ -60,8 +60,10 @@ runall "$W/real" > "$W/real.txt"; sed '$d' "$W/real.txt"; [ "$(tail -1 "$W/real.
 
 # site checks (what the scenarios can't see: the order in the app, one name on both sides, where the looks start, what they read, the crash map)
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-check "the app's word comes after both of its handlers are registered (an ask sent for it then reaches them), with the switch on" \
-  "fnst $APP0 MABRegisterMenus | awk '/notify_register_dispatch\\(name, &tokenAsk/{a=NR} /notify_register_dispatch\\(name, &tokenAct/{b=NR} /if \\(MABMenusOn\\(\\)\\) \\{/{c=NR} /notify_post\\(here\\);/{p=NR} END{exit !(a && b && c && p && a < p && b < p && c < p && p == c + 2)}'"
+check "the app's word comes after its scene hook is in (MABRouteStart before MABRegisterMenus in the constructor), with the switch on" \
+  "awk '/^        MABRouteStart\\(\\);/{a=NR} /^        MABRegisterMenus\\(\\);/{b=NR} END{exit !(a && b && a < b)}' ../appbridge/AppBridge.x && fnst $APP0 MABRegisterMenus | awk '/if \\(MABMenusOn\\(\\)\\) \\{/{c=NR} /notify_post\\(here\\);/{p=NR} END{exit !(c && p && p == c + 2)}' && ! fnst $APP0 MABRegisterMenus | grep -qE 'tokenAsk|tokenAct|menusready'"
+check "the menus' question and its answer: the app's answer is its snapshot (switch on), SpringBoard takes it from the action's response" \
+  "fnst $APP0 MABMenusAnswer | grep -qF 'if (now - last > 0.1) answer = MABMenuSnapshot();' && fnst $APP0 MABMenusAnswer | grep -qF 'if (!MABMenusOn()) return nil;' && grep -qF 'BOOL sent = DMBridgeSend(bundle, MSBDABChanMenusAsk, 0, nil, nil, ^(NSArray<NSNumber *> *reports, NSData *data) { (void)reports; DMAMAskTake(ab, data); });' $SB0"
 check "one name on both sides: menushere.<hash>" \
   "[ \$(grep -cF '\"com.besiktasliseba.appbridge.menushere.%08x\"' $APP0) = 1 ] && [ \$(grep -cF '\"com.besiktasliseba.appbridge.menushere.%08x\"' $SB0) = 1 ]"
 check "SpringBoard listens for it with the app's other names (once per app, when it first asks it), and asks at once, forced, only while it is the app in front (1.8.8.2: or on a display's bar, DMAMInFront)" \
@@ -92,6 +94,7 @@ check "no em dash in the test" "! grep -q \$'\\xe2\\x80\\x94' test-appmenusready
 
 # made-to-fail copies: each must make at least one scenario fail
 mtf() {   # $1 what, $2 file (sb|app), $3 sed
+  [ -n "$AMR_NO_MTF" ] && return
   local d="$W/m$((++mi))" s=$SB0 a=$APP0
   mkdir -p "$d"
   if [ "$2" = sb ]; then sed -E "$3" "$SB0" > "$d/AppMenus-sb.h"; s="$d/AppMenus-sb.h"; cmp -s "$s" "$SB0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
@@ -133,5 +136,7 @@ mtf "an answer no look asked for leaves the looks backed off (8cd44f8a)" app 's/
 mtf "every answer puts the looks back to once a second (no back-off)" app 's/^    BOOL lookAsked = !gMABLookUnheard && gMABLookSaidAt > gMABAnsweredAt && now - gMABLookSaidAt < 3\.0;$/    BOOL lookAsked = NO;/'
 mtf "an answer after a word no answer followed counts as that word's (1.8.8: brought forward with no tap, the looks stayed at 8 s)" app '/^        gMABLookUnheard = YES;$/d'
 mtf "a word no answer followed, once, puts the looks back at every answer after it (its mark never cleared)" app 's/^    gMABAnsweredAt = now; gMABLookUnheard = NO;$/    gMABAnsweredAt = now;/'
+mtf "the app answers its menus question with nothing" app 's/^    if \(now - last > 0\.1\) answer = MABMenuSnapshot\(\);$/    answer = nil;/'
+mtf "SpringBoard drops the answer" sb 's/\{ \(void\)reports; DMAMAskTake\(ab, data\); \}\);$/{ (void)reports; (void)ab; });/'
 mtf "SpringBoard asks under one of our open menus" sb '/^        if \(gOverlay\) \{ DMAMAskSoon\(b, 1\.0\); return; \}$/d'
 [ "$fails" = 0 ] && echo "test-appmenusready: all pass" || { echo "test-appmenusready: FAILED"; exit 1; }

@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-battinsideone.sh: Battery Percentage in Icon with one switch (1.8.7.4 round 2, KT 14 Nov: "currently I have to toggle it on first and
 # then turn off the battery percentage in the battery settings") -- see test-battinsideone.m. With the switch on, our bars leave iPadOS's own
 # number beside the icon out at its source (the battery item's -canEnableDisplayItem:fromData:, so the bar lays the battery out alone and the items
@@ -13,7 +14,11 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-M0=${BO_MENU_H:-../statusbar/BatteryMenu.h}; I0=${BO_INSIDE_H:-../common/BatteryInside.h}; S0=${BO_SB_X:-../statusbar/StatusBar.x}; R0=crashmap-rules.txt
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+if [ -n "$BO_MENU_H" ]; then M0="$BO_MENU_H"; else
+  awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.h"
+  M0="$W/BatteryMenu.h"
+fi; I0=${BO_INSIDE_H:-../common/BatteryInside.h}; if [ -n "${BO_SB_X:-}" ]; then S0="$BO_SB_X"; else mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' $W/m02/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' $W/m02/StatusBar.x; } > "$W/sb0/StatusBar.x"; S0="$W/sb0/StatusBar.x"; fi; R0=crashmap-rules.txt
 fndef() {   # $1 file, $2 name: a static function's definition (not a declaration), whole, by its braces
   awk -v n="$2" '
     !f && $0 ~ ("^(__attribute__\\(\\(noinline\\)\\) )?static [^(=]*[ *]" n "\\(") && index($0, "{") { f = 1 }
@@ -78,7 +83,7 @@ targets, images, rules, titles = g['load_rules'](sys.argv[1]); hits = [0] * len(
 for name in ['_DMBattInsideOwnCan', '_DMBattInsideBarOurs', '_DMBattInsideOwnOut', '_DMBattInsideCanEnable', '_DMBattInsideOwnHookInit', '_DMBattInsideOwnAskAgain',
              '_DMBattInsideLockLayout', '___DMBattInsideLockLayout_block_invoke', '___DMBattInsideApplyPref_block_invoke',
              '_DMBattInsideLeftToIOS', '___DMBattInsideLeftToIOS_block_invoke', '_DMBattInsideNumberIn']:
-    print(g['classify']('MacStatusBarCore', name, 'BatteryMenu.h', '', rules, im, hits), end=' ')
+    print(g['classify']('MacStatusBarCore', name, 'MSBDSystemMenus.m', '', rules, im, hits), end=' ')
 EOF
 )
   if [ "$o" = "batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside " ]; then

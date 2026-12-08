@@ -33,6 +33,7 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     # the list of names our Spotlight sections read (statusbar/SpotlightBridge.h; normally gone a few seconds after Spotlight read it) and its folder
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/Spotlight.plist
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemorySnapshot.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemoryAction.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/JetsamHistory.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/OpenCrashReportPath.txt
+    rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/ChargeEstimateHistory.plist   # (Show Time Until Full's history, statusbar/MSBDSystemMenus.m MSBD_EST_PATH)
     rm -f "$P/com.besiktasliseba.macstatusbar.optperf.plist" "$P/MacStatusBarAndDock-CrashReporterState.plist" "$P/com.besiktasliseba.macstatusbar.windowpin.plist" "$P/com.besiktasliseba.macstatusbar.recent"
     rmdir /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar 2>/dev/null
     # the prewarm quit set (and the debug-only diagnostic domain), its file for dasd (common/PrewarmQuitSet.h), the prewarm block's crash-loop markers

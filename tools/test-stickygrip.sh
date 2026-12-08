@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of a sticky note's resize grips at its free area's sides (1.8.8.2 B72), and of our own windows' resize, which keeps 1.8.8.1's maths.
 # Built from the source as written: DMNativeResized cut out of statusbar/NativeWindow.h; the frame line of -dm_noteResize: (statusbar/DesktopNotes.h)
 # and the one of -dm_resize: (NativeWindow.h) made into functions; the sides DMDockSideKept (statusbar/StatusBar.x) keeps out of a side Dock when a
@@ -10,7 +11,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-NW=${MSB_NW:-../statusbar/NativeWindow.h}; DN=${MSB_DN:-../statusbar/DesktopNotes.h}; SB=${MSB_SB:-../statusbar/StatusBar.x}
+[ -n "${MSB_SB:-}" ] || { mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; }; NW=${MSB_NW:-../statusbar/MSBDNativeWindowFinder.m}; DN=${MSB_DN:-../statusbar/MSBDDesktopNotes.m}; SB=${MSB_SB:-"$W/m07/StatusBar.x"}   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 
 awk '/^static CGRect DMNativeResized\(/{f=1} f{print} f&&/^}/{exit}' "$NW" > "$W/resized.h"
 check "DMNativeResized is in NativeWindow.h as one function (the test builds it from there)" "[ \$(wc -l < '$W/resized.h') -ge 8 ] && grep -q 'return f;' '$W/resized.h'"

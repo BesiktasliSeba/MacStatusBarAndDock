@@ -1,12 +1,6 @@
-// test-findercancel.m -- Finder's tracked copy into a watched Downloads folder (statusbar/Finder.h) stops when the Downloads stack's x is
-// clicked, with the REAL code: test-findercancel.sh cuts DMFinderCopyTreeTracked, DMFinderTransfer and DMFinderTransferTracked out of Finder.h
-// into fc-slice.inc. The Dock keeps the pointer Finder hands to MSBDDownloadsFinderBegin and writes 1 through it at the x (DMDLSendCancelForEntry);
-// here the Begin stub keeps that pointer and the Update stub writes through it after the second 256 KB chunk.
-// The copy runs three ways: no file coordination (a drive or the iPad's own folders), coordinated by Foundation's real NSFileCoordinator, and
-// coordinated by a coordinator that COPIES the accessor block before calling it, as Foundation may (the review before the device pass: a __block flag whose address
-// was handed out before the block existed moves to the heap with that copy; the x then wrote the old stack slot and the copy ran to its end).
-// clonefile(2) is refused as between two volumes (EXDEV), the only case the tracked copy streams.
-#import <Foundation/Foundation.h>
+// test-findercancel.m -- Direct-linked Mac Catalyst test of Finder's tracked copy cancellation (statusbar/MSBDNativeWindowFinder.m).
+#import "MSBDNativeTestStubs.h"
+#import <objc/runtime.h>
 #include <sys/stat.h>
 #include <sys/clonefile.h>
 #include <copyfile.h>
@@ -22,22 +16,10 @@ static void Check(BOOL ok, NSString *what) {
     if (ok) gPass++; else gFail++;
 }
 
-// ---- what the cut-out functions call
 static BOOL gCoordinated = NO;
-static BOOL DMFinderCoordinated(NSString *p) { (void)p; return gCoordinated; }
-static void DMFinderDLLook(void) {}
-static long long DMFDFolderSize(NSString *path, unsigned long long stop) {
-    NSDirectoryEnumerator *en = [[NSFileManager defaultManager] enumeratorAtURL:[NSURL fileURLWithPath:path] includingPropertiesForKeys:@[NSURLFileSizeKey] options:0 errorHandler:nil];
-    if (!en) return -1;
-    unsigned long long total = 0;
-    for (NSURL *u in en) { NSNumber *n = nil; [u getResourceValue:&n forKey:NSURLFileSizeKey error:nil]; total += n.unsignedLongLongValue; if (total > stop) break; }
-    return (long long)total;
-}
+static BOOL FCCoordinated(NSString *p) { (void)p; return gCoordinated; }
 static int FCNoClone(const char *s, const char *d, uint32_t f) { (void)s; (void)d; (void)f; errno = EXDEV; return -1; }
-#define clonefile FCNoClone
-#include "fc-hooks.inc"   // (Finder.h's own typedefs and gFinderDL* pointers)
 
-// ---- the Dock's side: keeps the cancel pointer, writes 1 through it at the x
 static _Atomic int *gRegistered = NULL;
 static int gUpdates = 0, gCancelAtUpdate = 0, gEndStatus = -1, gEnds = 0;
 static int FCWatched(const char *p) { (void)p; return 1; }
@@ -45,35 +27,38 @@ static uint64_t FCBegin(const char *n, const char *f, const char *p, int64_t t, 
 static void FCUpdate(uint64_t tok, int64_t done, int64_t total) {
     (void)tok; (void)done; (void)total;
     gUpdates++;
-    if (gCancelAtUpdate && gUpdates == gCancelAtUpdate && gRegistered) atomic_store(gRegistered, 1);   // (the x, through the pointer the Dock kept)
+    if (gCancelAtUpdate && gUpdates == gCancelAtUpdate && gRegistered) atomic_store(gRegistered, 1);
 }
 static void FCEnd(uint64_t tok, int status, const char *p) { (void)tok; (void)p; gEndStatus = status; gEnds++; gRegistered = NULL; }
 
-// ---- the file coordinator: Foundation's own, or one that copies the accessor block first
 static int gCopyBlocks = 0, gBlockCopies = 0;
-@interface FCCoordinator : NSObject
-- (instancetype)initWithFilePresenter:(id<NSFilePresenter>)p;
-- (void)coordinateReadingItemAtURL:(NSURL *)r options:(NSFileCoordinatorReadingOptions)ro writingItemAtURL:(NSURL *)w options:(NSFileCoordinatorWritingOptions)wo error:(NSError **)e byAccessor:(void (^)(NSURL *, NSURL *))a;
-- (void)coordinateWritingItemAtURL:(NSURL *)u1 options:(NSFileCoordinatorWritingOptions)o1 writingItemAtURL:(NSURL *)u2 options:(NSFileCoordinatorWritingOptions)o2 error:(NSError **)e byAccessor:(void (^)(NSURL *, NSURL *))a;
-- (void)itemAtURL:(NSURL *)a didMoveToURL:(NSURL *)b;
-@end
-@implementation FCCoordinator { NSFileCoordinator *_real; }
-- (instancetype)initWithFilePresenter:(id<NSFilePresenter>)p { if ((self = [super init])) _real = [[NSFileCoordinator alloc] initWithFilePresenter:p]; return self; }
-- (void)coordinateReadingItemAtURL:(NSURL *)r options:(NSFileCoordinatorReadingOptions)ro writingItemAtURL:(NSURL *)w options:(NSFileCoordinatorWritingOptions)wo error:(NSError **)e byAccessor:(void (^)(NSURL *, NSURL *))a {
+static void (*gOrigReadWrite)(id, SEL, NSURL *, NSFileCoordinatorReadingOptions, NSURL *, NSFileCoordinatorWritingOptions, NSError **, void (^)(NSURL *, NSURL *));
+static void (*gOrigWriteWrite)(id, SEL, NSURL *, NSFileCoordinatorWritingOptions, NSURL *, NSFileCoordinatorWritingOptions, NSError **, void (^)(NSURL *, NSURL *));
+static void (*gOrigDidMove)(id, SEL, NSURL *, NSURL *);
+
+static void SwizReadWrite(id self, SEL _cmd, NSURL *r, NSFileCoordinatorReadingOptions ro, NSURL *w, NSFileCoordinatorWritingOptions wo, NSError **e, void (^a)(NSURL *, NSURL *)) {
     if (gCopyBlocks) { void (^b)(NSURL *, NSURL *) = [a copy]; gBlockCopies++; b(r, w); return; }
-    [_real coordinateReadingItemAtURL:r options:ro writingItemAtURL:w options:wo error:e byAccessor:a];
+    gOrigReadWrite(self, _cmd, r, ro, w, wo, e, a);
 }
-- (void)coordinateWritingItemAtURL:(NSURL *)u1 options:(NSFileCoordinatorWritingOptions)o1 writingItemAtURL:(NSURL *)u2 options:(NSFileCoordinatorWritingOptions)o2 error:(NSError **)e byAccessor:(void (^)(NSURL *, NSURL *))a {
+static void SwizWriteWrite(id self, SEL _cmd, NSURL *u1, NSFileCoordinatorWritingOptions o1, NSURL *u2, NSFileCoordinatorWritingOptions o2, NSError **e, void (^a)(NSURL *, NSURL *)) {
     if (gCopyBlocks) { void (^b)(NSURL *, NSURL *) = [a copy]; gBlockCopies++; b(u1, u2); return; }
-    [_real coordinateWritingItemAtURL:u1 options:o1 writingItemAtURL:u2 options:o2 error:e byAccessor:a];
+    gOrigWriteWrite(self, _cmd, u1, o1, u2, o2, e, a);
 }
-- (void)itemAtURL:(NSURL *)a didMoveToURL:(NSURL *)b { if (!gCopyBlocks) [_real itemAtURL:a didMoveToURL:b]; }   // (only inside a real coordinate call)
-@end
-#define NSFileCoordinator FCCoordinator
+static void SwizDidMove(id self, SEL _cmd, NSURL *a, NSURL *b) {
+    if (!gCopyBlocks) gOrigDidMove(self, _cmd, a, b);
+}
 
-#include "fc-slice.inc"   // (the real DMFinderCopyTreeTracked, DMFinderTransfer, DMFinderTransferTracked)
+static void InstallCoordinatorSwizzles(void) {
+    Class cls = [NSFileCoordinator class];
+    Method m1 = class_getInstanceMethod(cls, @selector(coordinateReadingItemAtURL:options:writingItemAtURL:options:error:byAccessor:));
+    gOrigReadWrite = (void *)method_setImplementation(m1, (IMP)SwizReadWrite);
+    Method m2 = class_getInstanceMethod(cls, @selector(coordinateWritingItemAtURL:options:writingItemAtURL:options:error:byAccessor:));
+    gOrigWriteWrite = (void *)method_setImplementation(m2, (IMP)SwizWriteWrite);
+    Method m3 = class_getInstanceMethod(cls, @selector(itemAtURL:didMoveToURL:));
+    gOrigDidMove = (void *)method_setImplementation(m3, (IMP)SwizDidMove);
+}
 
-static const int64_t kSize = 8 * 1024 * 1024;   // 32 chunks of 256 KB
+static const int64_t kSize = 8 * 1024 * 1024;
 static NSString *MakeFile(NSString *path) {
     NSMutableData *d = [NSMutableData dataWithLength:(NSUInteger)kSize];
     uint8_t *b = d.mutableBytes;
@@ -87,10 +72,14 @@ static BOOL IsCancel(NSError *e) { return e && [e.domain isEqualToString:NSCocoa
 int main(int argc, const char **argv) {
     @autoreleasepool {
         if (argc < 2) { fprintf(stderr, "usage: %s <empty work dir>\n", argv[0]); return 2; }
+        InstallCoordinatorSwizzles();
+        gMSBDTestClonefileFn = FCNoClone;
+        gMSBDTestCoordinatedFn = FCCoordinated;
+        MSBDTestSetFinderDLHooks(FCWatched, FCBegin, FCUpdate, FCEnd);
+
         NSString *root = [NSString stringWithUTF8String:argv[1]];
         NSFileManager *fm = [NSFileManager defaultManager];
         [fm createDirectoryAtPath:root withIntermediateDirectories:YES attributes:nil error:nil];
-        gFinderDLWatched = FCWatched; gFinderDLBegin = FCBegin; gFinderDLUpdate = FCUpdate; gFinderDLEnd = FCEnd;
         const char *modeName[3] = { "no coordination (a drive)", "Foundation's NSFileCoordinator", "a coordinator that copies the accessor block" };
         int run = 0;
         for (int mode = 0; mode < 3; mode++) {
@@ -111,7 +100,7 @@ int main(int argc, const char **argv) {
                         NSString *dst = [dstDir stringByAppendingPathComponent:src.lastPathComponent];
                         gCoordinated = mode > 0; gCopyBlocks = mode == 2;
                         gUpdates = 0; gEnds = 0; gEndStatus = -1; gCancelAtUpdate = cancel ? 2 : 0; gBlockCopies = 0;
-                        NSError *e = DMFinderTransferTracked(src, dst, !move, YES);
+                        NSError *e = MSBDTestFinderTransferTracked(src, dst, !move, YES);
                         NSString *what = [NSString stringWithFormat:@"%s, %s of a %s", modeName[mode], move ? "move" : "copy", folder ? "folder (2 x 8 MB)" : "file (8 MB)"];
                         if (mode == 2) Check(gBlockCopies == 1, [NSString stringWithFormat:@"%@: the accessor block was copied before it ran", what]);
                         if (cancel) {

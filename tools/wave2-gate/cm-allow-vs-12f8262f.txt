@@ -1,0 +1,17 @@
+# crashmap-diff allow file for the Wave 2 module stack's cumulative crash-map row: base = 12f8262f (the last head before Wave 2), new = the
+# stack's head, both CRASHMAP_REPORT files of a FINALPACKAGE build. Format (crashmap-diff): <image> <symbol regex> <from> <to>   # why
+# The regex is searched in "<base name> -> <new name>" for a renumbered pair, and the line is split on spaces, so a space is written \s.
+# Every line names exactly the pair it explains; a later module that edits the constructor renumbers its blocks and re-confirms the line.
+#
+# Custom Shortcuts' start: the base's constructor block 30 held only DMCustomShortcutsStart, inlined (its first line CustomShortcuts.h:422, stock).
+# That code is now inlined only into its bridge _MSBDInput_DMCustomShortcutsStart, which crashmap-rules.txt maps to stock, so a crash in it
+# keeps Stock status bar mode as its step. With Wave 2 M02 moving %ctor to MSBDCoreInit.x, crashmap-diff pairs base block 30 directly with its
+# true successor, MSBDCoreInit.x's block 30 (MSBDCoreInit.x:1959), whose only code is the framed call to the bridge (stp/mov/bl/ldp/ret):
+# windowingEnabled like every constructor block in MSBDCoreInit.x, under the bridge's stock frame.
+MacStatusBarCore logosLocalCtor_[0-9a-f]+_block_invoke_30\s->\s____logosLocalCtor_[0-9a-f]+_block_invoke_30$ stock windowingEnabled   # Custom Shortcuts' start moved into its bridge (stock); MSBDCoreInit.x's ctor block 30 is the framed call to it (windowingEnabled)
+#
+# Single-caller helpers inlined into core bridges after Wave 2 M02: at 12f8262f _MSBDCoreDeskDiagWrite and _MSBDCoreSMKeyBundle were
+# pass-through bridges (transparent) while _MSBDDiagWrite (stock) and _DMSMKeyBundle (windowingEnabled) were out of line. After M02
+# StatusBar.x keeps one caller of each, so clang inlines each helper into its bridge and crashmap-rules.txt gives each bridge its helper's target.
+MacStatusBarCore ^_MSBDCoreDeskDiagWrite$ transparent stock   # MSBDDiagWrite inlined into its 12f8262f pass-through bridge (restores stock)
+MacStatusBarCore ^_MSBDCoreSMKeyBundle$ transparent windowingEnabled   # DMSMKeyBundle inlined into its 12f8262f pass-through bridge (restores windowingEnabled)

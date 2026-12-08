@@ -6,7 +6,8 @@
 # same layout, the unlock lays out copies not ours yet, DMEnsureLogo's look); then made-to-fail copies: each takes one part of the fix out and must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${SW_SB_X:-../statusbar/StatusBar.x}
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+if [ -n "${SW_SB_X:-}" ]; then X0="$SW_SB_X"; else mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' $W/m02/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' $W/m02/StatusBar.x; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi
 # one function of a file, from its first line to its closing brace
 fn() { awk -v h="$2" 'index($0, h) == 1 { f = 1; print; next } f { print } f && /^[}]/ { exit }' "$1"; }
 SW_FN=('static void DMHoldStatusBarCopy(UIView *fg) {' 'static void DMReleaseStatusBarCopy(UIView *fg) {' 'static UIView *DMFindForegroundView(UIView *v) {'

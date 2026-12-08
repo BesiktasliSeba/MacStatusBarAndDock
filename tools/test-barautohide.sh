@@ -10,7 +10,14 @@ fails=0
 clang -O2 -Wall -Wno-unused-function -o "$W/t" test-barautohide.c && "$W/t" || fails=1
 check() { if (eval "$2"); then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-S=../statusbar/StatusBar.x
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
+mkdir -p "$W/m07"; { cat "$W/sb-m08/StatusBar.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"
 c_split() {   # the iPad's machine moves the iPad's copies only; a TV's copies by the TV's state
   fn 'static NSArray<UIView *> *DMStatusBarsToMoveOn(int which) {' "$1" | grep -qF 'if ((which == 0 && other) || (which == 1 && !other)) continue;' \
     && grep -qF 'static NSArray<UIView *> *DMStatusBarsToMove(void) { return DMStatusBarsToMoveOn(0); }' "$1" \
@@ -77,7 +84,7 @@ c_sm_slide() {   # ... its title bars slide down with the bar as the other engin
     && fn 'static CGRect DMSMBarFrameNow(UIView *card, UIView *bar) {' "$1" | grep -qF 'f.origin.y += DMAutoHideSMSlideFor(card, bar);' \
     && fn 'static void DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated) {' "$1" | grep -qF 'gSMSlideBarH = show && DMSMFree() && h > 0 ? h : 0.0;' \
     && awk '/^- \(void\)dm_pan:\(UIPanGestureRecognizer \*\)g \{$/{f=1} f' "$1" | awk '{print} /^}/{exit}' > "$W/dp" && grep -qF 'if (g.state == UIGestureRecognizerStateBegan) gSMDragSlid = DMAutoHideSMBake(self);' "$W/dp" && grep -qF '    t.y += gSMDragSlid;' "$W/dp" \
-    && grep -qF 'CGRectMake(0, -kSMBarH + DMAutoHideSMSlideDrawn(bar), card.bounds.size.width, kSMBarH)' ../statusbar/MacSwitcherSM.h
+    && grep -qF 'CGRectMake(0, -kSMBarH + DMAutoHideSMSlideDrawn(bar), card.bounds.size.width, kSMBarH)' ../statusbar/MSBDMacSwitcher.m
 }
 c_sm_rule() {   # ... and the crash guard's rule for its new functions: the auto-hide's (^_?DMAutoHide), not the whole window code
   # (review of 1.8.8.4: the slide and the drag's bake are their own functions -- inlined, the slide was DMSMBarFrameNow's, the window code's switch,

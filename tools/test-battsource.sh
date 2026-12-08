@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-battsource.sh: where the battery menu, the battery's VoiceOver value and the number in the icon read the battery (issue #15, 1.8.7.6) --
 # see test-battsource.m. Up to 1.8.7.5 they read SpringBoard's SBUIController, whose feed (UIKit's battery monitoring, one switch for the whole
 # process) stops when code in SpringBoard switches it off: the menu said 43 % and "Power Source: Battery" while the bar said 47 % charging, until a
@@ -13,7 +14,10 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-M0=${BS_MENU_H:-../statusbar/BatteryMenu.h}; R0=crashmap-rules.txt
+if [ -n "$BS_MENU_H" ]; then M0="$BS_MENU_H"; else
+  awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.h"
+  M0="$W/BatteryMenu.h"
+fi; R0=crashmap-rules.txt
 fnst() { awk -v n="$2(" 'index($0, "static ") == 1 && index($0, n) {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # a static function by its name
 
 build() {   # $1 BatteryMenu.h, $2 dir, $3 quiet: the test built on that code, release (t) and DEBUG (td)
@@ -75,7 +79,7 @@ assert src.endswith('main()'); g = {'__name__': 'bs'}; exec(compile(src[:-len('m
 targets, images, rules, titles = g['load_rules'](sys.argv[1]); hits = [0] * len(rules); im = images['MacStatusBarCore']['target']
 for name in ['_DMBattService', '_DMBattServiceForget', '_DMBattProp', '_DMBattReadKey', '_DMBattServiceRead', '_DMBattSBUI', '_DMBattPowerSources',
              '_DMBattNow', '_DMBattFromSaid', '_DMBattSBUIApart', '_DMBattAXValue']:
-    print(g['classify']('MacStatusBarCore', name, 'BatteryMenu.h', '', rules, im, hits), end=' ')
+    print(g['classify']('MacStatusBarCore', name, 'MSBDSystemMenus.m', '', rules, im, hits), end=' ')
 EOF
 )
   if [ "$o" = "batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu batteryMenu " ]; then

@@ -6,7 +6,8 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-H=../statusbar/SMGestureHook.h; G=../statusbar/SMGestureHold.h; D=../statusbar/SMDesktop.h; A=../statusbar/SMEngineAPI.h
+awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMGestureHook.h"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMDesktop.h"; awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"
+H="$W/SMGestureHook.h"; G=../statusbar/SMGestureHold.h; D="$W/SMDesktop.h"; A="$W/SMEngineAPI.h"
 fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; }
 gen() {   # gen <SMGestureHook.h>: the guard and its install as built, the install's iPadOS version and class made the test's
   local h="$1"

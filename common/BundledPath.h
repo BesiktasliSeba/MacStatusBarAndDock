@@ -24,8 +24,15 @@ static inline int MSBDPathEndsWith(const char *s, const char *suf) {
 static inline int MSBDBundledProcess(const char *path) {
     return MSBDPathHas(path, ".app/") || MSBDPathHas(path, ".appex/") || MSBDPathHas(path, ".xpc/");
 }
-// An app extension (widgets, keyboards, share sheets, posters): no MixAudio there -- it would only pay for AVFoundation (audio audit F15c).
+// An app extension (widgets, keyboards, share sheets, posters): no MixAudio there -- it would only pay for AVFoundation (an audio audit),
+// with one exception: on iPadOS 17-18 WebKit's GPU process (which plays Safari's web audio) moved from com.apple.WebKit.GPU.xpc to ExtensionKit's
+// GPUExtension.appex (com.apple.WebKit.GPU). It gets MixAudio alone and zero UI parts.
 static inline int MSBDAppExtension(const char *path) { return MSBDPathHas(path, ".appex/"); }
+static inline int MSBDWebKitGPUProcess(const char *path, const char *bid) {
+    if (!MSBDAppExtension(path)) return 0;
+    if (MSBDPathHas(path, "/GPUExtension.appex/")) return 1;
+    return bid && strcmp(bid, "com.apple.WebKit.GPU") == 0;
+}
 
 // Extension points that present an interactive UIKit view controller where keyboard / bridge / navigation-bar parts apply.
 // Non-UI extension points (widgets, posters, intents, notifications, fileprovider-nonui, quicklook.thumbnail, spotlight.import,
@@ -63,7 +70,7 @@ static inline int MSBDInteractiveUIExtensionPoint(const char *ext) {
 // 1.8.9.2.
 static inline int MSBDPartWantedInProcess(const char *part, const char *path, const char *bid, const char *ext) {
     if (!part || !path || !MSBDBundledProcess(path)) return 0;
-    if (strcmp(part, "MixAudio") == 0) return !MSBDAppExtension(path);
+    if (strcmp(part, "MixAudio") == 0) return !MSBDAppExtension(path) || MSBDWebKitGPUProcess(path, bid);
     const char *b = bid ? bid : "";
     const char *e = ext ? ext : "";
 
@@ -78,7 +85,7 @@ static inline int MSBDPartWantedInProcess(const char *part, const char *path, co
     // App extensions (.appex): skip Reynard's helper processes, ExtensionKit WebKit helpers, and all non-UI extension points.
     if (MSBDAppExtension(path)) {
         if (MSBDPathHas(path, "/Reynard Helper.appex/") || strcmp(b, "com.minh-ton.Reynard.Helper") == 0) return 0;
-        if (MSBDPathHas(path, "/WebContentExtension.appex/") || MSBDPathHas(path, "/NetworkingExtension.appex/") || MSBDPathHas(path, "/GPUExtension.appex/")) return 0;
+        if (MSBDPathHas(path, "/WebContentExtension.appex/") || MSBDPathHas(path, "/NetworkingExtension.appex/") || MSBDPathHas(path, "/GPUExtension.appex/") || MSBDWebKitGPUProcess(path, b)) return 0;
         if (!MSBDInteractiveUIExtensionPoint(e)) return 0;
     }
 

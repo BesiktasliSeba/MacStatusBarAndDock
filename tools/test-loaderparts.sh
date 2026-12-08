@@ -23,8 +23,8 @@ check "Loader.c queries MSBDPartWantedInProcess for kUIKit payloads" \
   "grep -q 'if (!MSBDPartWantedInProcess(kPayloads\[i\]\.name, path, bid, ext)) continue;' '$L'"
 check "no audio test left: Loader.c and BundledPath.h never read the app's own Mach-O for audio (in 1.8.9.3's device tests it took MixAudio from Apple apps that play sound)" \
   "! grep -q 'linksAudio\|MSBDProcessUsesAudio\|MachHeaderLinksAudio\|_dyld_get_image_header' '$L' '$H'"
-check "MixAudio's one rule in BundledPath.h: every bundled process but an app extension (1.8.9.2's)" \
-  "grep -q 'if (strcmp(part, \"MixAudio\") == 0) return !MSBDAppExtension(path);' '$H'"
+check "MixAudio's one rule in BundledPath.h: every bundled process but an app extension, plus WebKit's GPUExtension.appex on 17-18" \
+  "grep -q 'if (strcmp(part, \"MixAudio\") == 0) return !MSBDAppExtension(path) || MSBDWebKitGPUProcess(path, bid);' '$H' && ! grep -q 'MSBDAppExtension(path)' '$L'"
 check "Loader.c links zero Objective-C or bundle path literals" \
   "! grep -q '#import\\|objc/runtime.h\\|\"\\.app/\"\\|\"\\.appex/\"\\|\"\\.xpc/\"' '$L'"
 
@@ -43,10 +43,11 @@ mtf() {
 mtf "reynard-helper-allowed" 's/if \(MSBDPathHas\(path, "\/Reynard Helper\.appex\/"\) \|\| strcmp\(b, "com\.minh-ton\.Reynard\.Helper"\) == 0\) return 0;//'
 mtf "widgets-allowed" 's/if \(!MSBDInteractiveUIExtensionPoint\(e\)\) return 0;//'
 mtf "xpc-all-allowed" 's/    if \(MSBDPathHas\(path, "\.xpc\/"\)\) return 0;\n//'
-mtf "mixaudio-skipped-in-apple-apps" 's/return !MSBDAppExtension\(path\);/return !MSBDAppExtension(path) \&\& strncmp(path, "\/Applications\/", 14) != 0;/'
-mtf "mixaudio-skipped-in-springboard" 's/return !MSBDAppExtension\(path\);/return !MSBDAppExtension(path) \&\& strcmp(bid ? bid : "", "com.apple.springboard") != 0;/'
-mtf "mixaudio-pruned-from-xpc" 's/return !MSBDAppExtension\(path\);/return !MSBDAppExtension(path) \&\& !MSBDPathHas(path, ".xpc\/");/'
-mtf "mixaudio-in-extensions" 's/return !MSBDAppExtension\(path\);/return 1;/'
-mtf "mixaudio-under-ui-rules" 's/    if \(strcmp\(part, "MixAudio"\) == 0\) return !MSBDAppExtension\(path\);\n//'
+mtf "mixaudio-skipped-in-apple-apps" 's/return !MSBDAppExtension\(path\) \|\| MSBDWebKitGPUProcess\(path, bid\);/return (!MSBDAppExtension(path) || MSBDWebKitGPUProcess(path, bid)) \&\& strncmp(path, "\/Applications\/", 14) != 0;/'
+mtf "mixaudio-skipped-in-springboard" 's/return !MSBDAppExtension\(path\) \|\| MSBDWebKitGPUProcess\(path, bid\);/return (!MSBDAppExtension(path) || MSBDWebKitGPUProcess(path, bid)) \&\& strcmp(bid ? bid : "", "com.apple.springboard") != 0;/'
+mtf "mixaudio-pruned-from-xpc" 's/return !MSBDAppExtension\(path\) \|\| MSBDWebKitGPUProcess\(path, bid\);/return (!MSBDAppExtension(path) || MSBDWebKitGPUProcess(path, bid)) \&\& !MSBDPathHas(path, ".xpc\/");/'
+mtf "mixaudio-in-extensions" 's/return !MSBDAppExtension\(path\) \|\| MSBDWebKitGPUProcess\(path, bid\);/return 1;/'
+mtf "mixaudio-under-ui-rules" 's/    if \(strcmp\(part, "MixAudio"\) == 0\) return !MSBDAppExtension\(path\) \|\| MSBDWebKitGPUProcess\(path, bid\);\n//'
+mtf "webkit-gpu-appex-excluded" 's/ \|\| MSBDWebKitGPUProcess\(path, bid\)//'
 
 [ $fails = 0 ] && echo "test-loaderparts: all checks pass" || { echo "test-loaderparts: FAILED"; exit 1; }

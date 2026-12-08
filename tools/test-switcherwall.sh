@@ -13,7 +13,12 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-M0=${SW_MSW_H:-../statusbar/MacSwitcher.h}; D0=${SW_WP_H:-../statusbar/DesktopWallpaper.h}; S0=${SW_SM_H:-../statusbar/MacSwitcherSM.h}; X0=../statusbar/StatusBar.x
+M0=${SW_MSW_H:-../statusbar/MSBDMacSwitcher.m}; D0=${SW_WP_H:-../statusbar/MSBDDesktopNotes.m}; S0=${SW_SM_H:-../statusbar/MSBDMacSwitcher.m}; X0=../statusbar/StatusBar.x
+# (Wave 1 M13: MacSwitcher.h, MacSwitcherButton.h and MacSwitcherSM.h are parts of MSBDMacSwitcher.m: each part is read as the file it was)
+part() { sed -n "/^\/\/ ==== $2 (moved/,/^\/\/ ==== $3/p" ../statusbar/MSBDMacSwitcher.m > "$W/$1"; echo "$W/$1"; }   # part <name> <first header> <next header>
+[ -n "$SW_MSW_H" ] || M0=$(part MacSwitcher.h 'MacSwitcher\.h' 'WindowCards\.h')
+[ -n "$SW_SM_H" ] || S0=$(part MacSwitcherSM.h 'MacSwitcherSM\.h' 'the trampolines')
+B0=$(part MacSwitcherButton.h 'MacSwitcherButton\.h' 'MacSwitcherSM\.h')
 fn() { awk -v h="$2" 'index($0, h) == 1 { f = 1; print; next } f { print } f && /^[}]/ { exit }' "$1"; }   # one function, by its first line
 
 build() {   # $1 MacSwitcher.h, $2 DesktopWallpaper.h, $3 dir, $4 quiet
@@ -60,7 +65,7 @@ sites() {   # $1 MacSwitcher.h, $2 DesktopWallpaper.h, $3 quiet, $4 MacSwitcherS
   # every reader of the wallpaper takes ours first: the two places that read iPadOS's view, and nothing else reads it
   if [ "$(grep -c 'DMMSWWallpaperView()' "$M")" = "$(grep -c '?: DMMSWWallpaperView()' "$M")" ] && fn "$M" 'static UIView *DMMSWWallpaperBackground(UIView *root, NSString **why) {' | grep -qF 'UIView *wall = ours ?: DMMSWWallpaperView();' \
      && fn "$M" 'static void DMMSWWallLazy(void) {' | grep -qF 'UIView *wall = DMWPDesktopPictureView() ?: DMMSWWallpaperView();' \
-     && ! grep -q 'DMMSWWallpaperView()' "$S" ../statusbar/MacSwitcherButton.h "$X0"; then
+     && ! grep -q 'DMMSWWallpaperView()' "$S" "$B0" "$X0"; then
     [ -n "$q" ] || echo "PASS  MacSwitcher.h: every reader of the wallpaper (the background, the desktops drawn from their parts, the debug read-out) takes our Desktop Picture first"
   else [ -n "$q" ] || echo "FAIL  MacSwitcher.h: a reader of the wallpaper does not take our Desktop Picture first"; n=$((n + 1)); fi
   # our picture changed or gone: the switcher told at each place its picture changes (decoded, unreadable, removed); the open switcher's background
@@ -80,10 +85,10 @@ sites() {   # $1 MacSwitcher.h, $2 DesktopWallpaper.h, $3 quiet, $4 MacSwitcherS
      && [ "$(cat "$M" "$S" | grep -c 'contents = gMSWWallContents')" = 2 ] && [ "$(cat "$M" "$S" | grep -c 'DMMSWApplyWall(')" = 3 ]; then
     [ -n "$q" ] || echo "PASS  MacSwitcher.h / MacSwitcherSM.h: every desktop drawn from its parts (every engine) and the strip's wallpaper tile take the picture through DMMSWWallView, nothing else gives it to a layer"
   else [ -n "$q" ] || echo "FAIL  a view is given the wallpaper's picture outside DMMSWWallView (it would keep the picture before when ours changes)"; n=$((n + 1)); fi
-  # DesktopWallpaper.h comes before MacSwitcher.h in StatusBar.x (its view is asked for there)
-  if awk 'index($0, "#include \"DesktopWallpaper.h\"") == 1 {d = NR} index($0, "#include \"MacSwitcher.h\"") == 1 {m = NR} END {exit !(d && m > d)}' "$X0"; then
-    [ -n "$q" ] || echo "PASS  StatusBar.x: DesktopWallpaper.h is included before MacSwitcher.h"
-  else [ -n "$q" ] || echo "FAIL  StatusBar.x: DesktopWallpaper.h is not included before MacSwitcher.h"; n=$((n + 1)); fi
+  # DesktopWallpaper.h is StatusBar.x's; the Mac Switcher (its own unit since Wave 1 M13, MSBDMacSwitcher.m) asks for its view by its trampoline
+  if grep -q '^#import "MSBDDesktopNotes.h"' "$X0" && grep -q '^#define DMWPDesktopPictureView MSBDMSWCore_DMWPDesktopPictureView$' "$(dirname "$X0")/MSBDMacSwitcherCore.h"; then
+    [ -n "$q" ] || echo "PASS  StatusBar.x: DesktopWallpaper.h is included, the Mac Switcher reaches its view by its trampoline"
+  else [ -n "$q" ] || echo "FAIL  StatusBar.x: DesktopWallpaper.h is not included, or the Mac Switcher does not reach its view by its trampoline"; n=$((n + 1)); fi
   # the crash map: the switcher's new function is the Mac Switcher's, the picture's the Desktop Picture's
   o=$(python3 -I - crashmap-rules.txt <<'EOF'
 import sys

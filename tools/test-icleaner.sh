@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: finder-native
 # Mac test of iCleaner in Finder (1.8.5 item 1): the shared rules (common/ICleaner.h, test-icleaner.m) and the wiring -- SpringBoard never starts
 # iCleaner (the root helper's launchd job runs it, as a drive's eject); only the official package, only its own program, only `-clean -printresults`;
 # the sidebar row only while it is installed and never a place (no path, not in Go); the respring is ours.
@@ -9,9 +10,9 @@ clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework
 "$W/tic"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-P=../statusbar/ICleanerPanel.h; F=../statusbar/Finder.h; S=../macsettings/sshtoggled/main.m; C=../common/ICleaner.h
+P=../statusbar/MSBDNativeWindowFinder.m; F=../statusbar/MSBDNativeWindowFinder.m; S=../macsettings/sshtoggled/main.m; C=../common/ICleaner.h
 check "SpringBoard never starts iCleaner (no spawn and no iCleaner path in Finder's side)" \
-  "! grep -n 'posix_spawn\|MSBDRunHelperTimed\|NSTask\|kMSBDICleanBinary, args' $P $F && ! grep -n 'iCleaner.app/iCleaner\|usr/bin/icleaner' $P $F ../statusbar/StatusBar.x"
+  "! grep -n 'posix_spawn\|MSBDRunHelperTimed\|NSTask\|kMSBDICleanBinary, args' $P $F && ! grep -n 'iCleaner.app/iCleaner\|usr/bin/icleaner' $P $F ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x"
 check "the helper runs exactly iCleaner -clean -printresults, the binary from the shared path, never stopped halfway (no time limit: dpkg may be at work)" \
   "grep -q 'char \*args\[\] = { \"iCleaner\", \"-clean\", \"-printresults\", NULL };' $S && grep -q 'MSBDRunHelperTimed(kMSBDICleanBinary, args, kMSBDICleanTimeout, &out, &status, &late)' $S && [ \$(grep -c 'kMSBDICleanBinary' $S) -ge 3 ] && grep -q 'static const double kMSBDICleanTimeout = 0.0;' $C"
 check "the official package only (the shared name; no other iCleaner package named in the new code)" \
@@ -27,7 +28,7 @@ check "the dry run is debug-only and needs a root-owned flag (no clean of a test
 check "Finder takes only root's own answer file, and only the answer with its request's id" \
   "grep -q 'S_ISREG(st.st_mode) || st.st_uid != 0' $P && grep -q 'MSBDEjectAnswerLine(\[NSData dataWithContentsOfFile:@kMSBDICleanAnswerFile\], rid)' $P"
 check "the row: only while iCleaner Pro is installed, in the window's sidebar only (not DMFinderSidebar, so not in Go), with no path" \
-  "grep -q 'if (!DMICleanAvailable() || !s.count) return s;' $P && grep -q '@\"tool\": @\"iclean\"}' $P && [ \$(grep -c '_places = DMFinderSidebarForWindow();' $F) = 2 ] && ! grep -q 'iclean' <(awk '/^static NSArray<NSDictionary \*> \*DMFinderSidebar\(void\)/,/^}/' $F)"
+  "grep -q 'if (!DMICleanAvailable() || !s.count) return s;' $P && grep -q '@\"tool\": @\"iclean\"}' $P && [ \$(grep -c '_places = DMFinderSidebarForWindow();' $F) = 2 ] && ! awk '/^static NSArray<NSDictionary \*> \*DMFinderSidebar\(void\)/,/^}/' $F | grep -q 'iclean'"
 check "the row's tap opens the panel; a tool row is never gone to or dropped onto as a place" \
   "grep -q 'if (\[r\[@\"tool\"\] isEqualToString:@\"iclean\"\]) { DMICleanOpenPanel(); return; }' $F && grep -q 'return rows\[r\]\[@\"p\"\] ?: self.path;' $F"
 check "the panel says a clean can remove packages (iCleaner's unused dependencies) and Finder's give-up line says it is still cleaning" \

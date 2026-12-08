@@ -12,9 +12,14 @@ clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/t" test-ccti
 "$W/t"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-S=../statusbar/StatusBar.x; P=../statusbar/CCPanel.h; T=../statusbar/CCTiles.h; F=../statusbar/WiFiMenu.h
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"
+mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"; M06=../statusbar/MSBDControlCenterToday.x; F=../statusbar/MSBDSystemMenus.m
+for h in CCPanel.h CCTiles.h; do
+  awk -v s="// ==== SECTION: $h ====" -v e="// ==== END SECTION: $h ====" '$0 == s {f=1;next} $0 == e {exit} f{print}' "$M06" > "$W/$h"
+done
+P="$W/CCPanel.h"; T="$W/CCTiles.h"
 check "StatusBar.x includes the tiles right after the panel; the panel makes them at its build (a role none took keeps its placeholder)" \
-  "awk '/^#include \"CCPanel.h\" /{a=NR} /^#include \"CCTiles.h\" /{b=NR} END{exit !(a && b == a + 1)}' $S && grep -q '    DMCCTMakeTiles();   // (our Mac tiles, CCTiles.h' $P \
+  "grep -qxF '#import \"MSBDControlCenterToday.h\"' $S && awk '/^\/\/ ==== SECTION: CCPanel\.h ====$/{a=NR} /^\/\/ ==== END SECTION: CCPanel\.h ====$/{e=NR} /^\/\/ ==== SECTION: CCTiles\.h ====$/{b=NR} END{exit !(a && e && b == e + 1)}' $M06 && grep -q '    DMCCTMakeTiles();   // (our Mac tiles, CCTiles.h' $P \
    && grep -q 'if (!have\[MSBDCCRoleTileSound\]) \[gCCPTiles addObject:' $P && grep -q 'DMCCPanelAddTile(t); }' $T"
 check "  ... told at each presentation (before each tile's tileWillPresent) and after each close (after each tileDidDismiss)" \
   "awk '/^static void DMCCPWillPresent\(void\)/{f=1} f&&/DMCCTPanelWillPresent\(\);/{a=1} f&&a&&/\[t tileWillPresent\];/{print \"ok\"; exit}' $P | grep -q ok \
@@ -63,7 +68,7 @@ check "AirDrop is gone from the block: no AirDrop row, page, controller or test 
   "! grep -n 'SFAirDrop\|kMSBDCCTRowAirDrop\|AirDropPage\|DMCCTAirDrop\|gCCTFakeAirDrop\|cct_adfake' $T ../common/CCTileLogic.h && grep -qF 'BOOL opened = DMCCPanelExpandModule(@\"com.apple.control-center.ConnectivityModule\");' $T"
 check "  ... the frameworks opened only at the panel's build (when Apple builds Control Center), never earlier" \
   "awk '/^static void DMCCTMakeTiles/{f=1} f&&/DMCCTCheck\(\);/{print \"ok\"; exit}' $T | grep -q ok && [ \$(grep -c 'dlopen(\"/System/Library/PrivateFrameworks/BluetoothManager' $T) = 1 ] \
-   && ! grep -q 'DMCCTCheck();' $S"
+   && ! grep -q 'DMCCTCheck();' $S && ! awk '/^\/\/ ==== SECTION: (CCTiles|CC18Tiles)\.h ====$/{skip=1;next} /^\/\/ ==== END SECTION: (CCTiles|CC18Tiles)\.h ====$/{skip=0;next} !skip' $M06 | grep -q 'DMCCTCheck();'"
 check "a page's rows close Control Center, not a menu: DMCloseThen asks the rows' host, our builder sets it around a menu's own builder and puts it back" \
   "grep -q '    if (gDMRowsHost != kDMRowsHostMenu) return DMCCTCloseThen(action);' $S \
    && awk '/^static NSArray \*DMCCTRows/{f=1} f&&/int was = gDMRowsHost;/{a=1} f&&a&&/NSArray \*items = builder\(\);/{b=1} f&&b&&/gDMRowsHost = was;/{print \"ok\"; exit}' $T | grep -q ok"
@@ -79,7 +84,7 @@ check "the Wi-Fi page is the Wi-Fi menu's own rows, scanning only while it shows
 check "  ... with the Wi-Fi Menu switched off its chevron opens Apple's own Connectivity (the crash guard's switch for that code holds)" \
   "grep -q 'if (kind == kMSBDCCTRowWiFi && !(gWiFiMenuOn && DMWiFiSupported())) {' $T"
 check "the Audio menu and the Sound page have one builder (DMAudioMenuItems); the page adds Sound Settings…" \
-  "grep -q '^static NSArray \*DMAudioMenuItems(NSUInteger \*countOut) {' $S && awk '/^static void DMOpenAudioMenu/{f=1} f&&/NSArray \*items = DMAudioMenuItems\(&n\);/{print \"ok\"; exit}' $S | grep -q ok \
+  "grep -q '^static NSArray \*DMAudioMenuItems(NSUInteger \*countOut) {' $F && awk '/^static void DMOpenAudioMenu/{f=1} f&&/NSArray \*items = DMAudioMenuItems\(&n\);/{print \"ok\"; exit}' $F | grep -q ok \
    && grep -q 'NSMutableArray \*it = \[DMAudioMenuItems(&n) mutableCopy\];' $T"
 check "nothing runs while Control Center is closed: the observers only mark a tile's state old (a change of the volume asks the level again, off the main thread; Airplane Mode's preferences tell nothing then), no timer or display link of the tiles' own" \
   "grep -q 'if (!gCCTShown) { c.old = YES; continue; }' $T && grep -q 'if (!gCCTShown) { for (DMCCTTile \*c in conn) c.old = YES; return; }' $T && [ \$(grep -c 'if (!gCCTShown) { t.old = YES; continue; }' $T) = 2 ] \

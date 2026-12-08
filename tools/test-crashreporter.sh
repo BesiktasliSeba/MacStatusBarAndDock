@@ -1,13 +1,17 @@
 #!/bin/bash
-# test-crashreporter.sh -- Headless Mac logic, strip -x selector recovery, ASan/UBSan, wiring, and made-to-fail mutation tests for the Crash Reporter
-# (1.8.9.2; 1.8.9.3: only tweaks named as tweaks, L1g + L8).
+# FEATURE: crash-reporter, crash-guard
+# test-crashreporter.sh -- Headless Mac logic, strip -x selector recovery, ASan/UBSan, direct-linked MSBDCrashReporter.m Mac Catalyst unit tests,
+# wiring checks, and made-to-fail mutation tests for the Crash Reporter (1.8.9.2; 1.8.9.3: only tweaks named as tweaks; Wave 0 Pilot: direct link).
 set -u
 cd "$(dirname "$0")" || exit 1
 ulimit -c 0 2>/dev/null || true
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-crashrep.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 R0=../common/CrashReporterRule.h
+M0=../statusbar/MSBDCrashReporter.m
 FIXTURES="$(pwd)/crash-fixtures"
+SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
+FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 rc=0
 
 build_and_run() { # $1 RuleHeader, $2 workdir, $3 extra_flags, $4 quiet, $5 also_strip
@@ -17,7 +21,7 @@ build_and_run() { # $1 RuleHeader, $2 workdir, $3 extra_flags, $4 quiet, $5 also
     cp ../common/CrashBlame.h "$d/common/CrashBlame.h" || return 99
     cp ../common/CauseHide.h "$d/common/CauseHide.h" || return 99
     cp test-crashreporter.m "$d/tools/test-crashreporter.m" || return 99
-    clang -fobjc-arc -Wall -Werror $flags -framework Foundation -o "$d/t" "$d/tools/test-crashreporter.m" 2>"$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
+    xcrun clang -fobjc-arc -Wall -Werror $flags -framework Foundation -o "$d/t" "$d/tools/test-crashreporter.m" 2>"$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     local out
     out=$("$d/t" "$FIXTURES" "$d")
     local st=$?
@@ -32,26 +36,59 @@ build_and_run() { # $1 RuleHeader, $2 workdir, $3 extra_flags, $4 quiet, $5 also
     return "$st"
 }
 
+build_and_run_module() { # $1 MSBDCrashReporter.m path, $2 workdir, $3 quiet
+    local M=$1 d=$2 q=$3
+    [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; return 99; }
+    mkdir -p "$d/statusbar" "$d/logs"
+    ln -s "$(cd ../common && pwd)" "$d/common" || return 99
+    cp "$M" "$d/statusbar/MSBDCrashReporter.m" || return 99
+    cp ../statusbar/MSBDCrashReporter.h "$d/statusbar/MSBDCrashReporter.h" || return 99
+    cp ../statusbar/MSBDCoreInternal.h "$d/statusbar/MSBDCoreInternal.h" || return 99
+    local mflags=(-target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -fobjc-arc -Wall -Werror)
+    if [ ! -f "$W/unit.o" ]; then
+        xcrun clang "${mflags[@]}" -c test-crashreporter-unit.m -o "$W/unit.o" 2>"$d/cc-unit.txt" \
+            || { [ -n "$q" ] || cat "$d/cc-unit.txt"; return 99; }
+    fi
+    xcrun clang "${mflags[@]}" \
+        -DMSBD_CRASH_LOGS_PATH="\"$d/logs\"" \
+        -DMSBD_CRASH_REP_STATE_PATH="\"$d/state.plist\"" \
+        -DMSBD_CRASH_PICK_CACHE_PATH="\"$d/pick.txt\"" \
+        -DMSBD_INSTALLED_CRASHMAP_PATH="\"$d/CrashMap.txt\"" \
+        -c "$d/statusbar/MSBDCrashReporter.m" -o "$d/MSBDCrashReporter.o" 2>"$d/cc-mod.txt" \
+        || { [ -n "$q" ] || cat "$d/cc-mod.txt"; return 99; }
+    xcrun clang "${mflags[@]}" -L"$SDK/System/iOSSupport/usr/lib" \
+        -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore \
+        "$d/MSBDCrashReporter.o" "$W/unit.o" -o "$d/t_unit" 2>"$d/cc-link.txt" \
+        || { [ -n "$q" ] || cat "$d/cc-link.txt"; return 99; }
+    local out
+    out=$("$d/t_unit" "$FIXTURES" "$d")
+    local st=$?
+    [ -n "$q" ] || echo "$out"
+    return "$st"
+}
+
 echo "-- 1. Full suite + strip -x local ObjC IMP recovery (-O2)"
 build_and_run "$R0" "$W/o2" "-O2" "" "1" || rc=1
 
 echo "-- 2. Full suite (ASan + UBSan)"
 ASAN_OPTIONS=detect_leaks=0 build_and_run "$R0" "$W/san" "-O1 -g -fsanitize=address,undefined" "" "0" || rc=1
 
-if [ -f ../statusbar/CrashReporter.h ]; then
-    echo "-- 3. Wiring site checks"
-    check_site() {
-        if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi
-    }
-    check_site "CrashReporter.h: uses dormant O_EVTONLY DISPATCH_VNODE_WRITE without dlopen" \
-        "grep -q 'O_EVTONLY' ../statusbar/CrashReporter.h && grep -q 'DISPATCH_VNODE_WRITE' ../statusbar/CrashReporter.h && ! grep -q 'dlopen(' ../statusbar/CrashReporter.h"
-    check_site "Root.plist: Crash Reporter switch defaults to ON (<true/>) and Include Background Daemon Crashes defaults OFF (<false/>)" \
-        "plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Root.plist | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; sw={x[\"key\"]:x.get(\"default\") for x in it if x.get(\"key\") in (\"crashReporterEnabled\",\"crashReporterDaemons\")}; sys.exit(0 if sw=={\"crashReporterEnabled\":True,\"crashReporterDaemons\":False} else 1)'"
-    check_site "postrm: removes MacStatusBarAndDock-CrashReporterState.plist" \
-        "grep -q 'MacStatusBarAndDock-CrashReporterState.plist' ../layout/DEBIAN/postrm"
-    check_site "CrashReporterRule.h & CrashReporter.h: avoid raw __objc_classlist pointer deref, cache UUIDs/symtabs, always return on MSBDRateCoalesceUpdate, and avoid per-file dispatch_sync(main)" \
-        "! grep -q '__objc_classlist' ../common/CrashReporterRule.h && grep -q 'objc_copyClassNamesForImage' ../common/CrashReporterRule.h && grep -q 'DMCrashBuildLoadedUUIDMap' ../statusbar/CrashReporter.h && grep -q 'MSBDCrashSummaryAllowedForUserPopup' ../statusbar/CrashReporter.h && ! grep -q 'dispatch_sync(dispatch_get_main_queue()' ../statusbar/CrashReporter.h"
-fi
+echo "-- 3. Wiring & module boundary site checks"
+check_site() {
+    if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi
+}
+check_site "Wave 0 extraction: CrashReporter.h retired, MSBDCrashReporter.m linked in statusbar/Makefile" \
+    "[ ! -e ../statusbar/CrashReporter.h ] && [ -f ../statusbar/MSBDCrashReporter.m ] && [ -f ../statusbar/MSBDCrashReporter.h ] && grep -q 'MSBDCrashReporter.m' ../statusbar/Makefile"
+check_site "MSBDCrashReporter.m: clean module boundary (no monolith statics gDMInCtor/gMemCrashUserQuitHook/gNativeLayer)" \
+    "! grep -qE 'gDMInCtor|gMemCrashUserQuitHook|gNativeLayer' ../statusbar/MSBDCrashReporter.m && grep -q 'MSBD_EXPORT void MSBDOpenLatestSpringBoardCrashReport' ../statusbar/MSBDCrashReporter.m"
+check_site "MSBDCrashReporter.m: uses dormant O_EVTONLY DISPATCH_VNODE_WRITE without dlopen" \
+    "grep -q 'O_EVTONLY' ../statusbar/MSBDCrashReporter.m && grep -q 'DISPATCH_VNODE_WRITE' ../statusbar/MSBDCrashReporter.m && ! grep -q 'dlopen(' ../statusbar/MSBDCrashReporter.m"
+check_site "Root.plist: Crash Reporter switch defaults to ON (<true/>) and Include Background Daemon Crashes defaults OFF (<false/>)" \
+    "plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Root.plist | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; sw={x[\"key\"]:x.get(\"default\") for x in it if x.get(\"key\") in (\"crashReporterEnabled\",\"crashReporterDaemons\")}; sys.exit(0 if sw=={\"crashReporterEnabled\":True,\"crashReporterDaemons\":False} else 1)'"
+check_site "postrm: removes MacStatusBarAndDock-CrashReporterState.plist" \
+    "grep -q 'MacStatusBarAndDock-CrashReporterState.plist' ../layout/DEBIAN/postrm"
+check_site "CrashReporterRule.h & MSBDCrashReporter.m: avoid raw __objc_classlist pointer deref, cache UUIDs/symtabs, always return on MSBDRateCoalesceUpdate, and avoid per-file dispatch_sync(main)" \
+    "! grep -q '__objc_classlist' ../common/CrashReporterRule.h && grep -q 'objc_copyClassNamesForImage' ../common/CrashReporterRule.h && grep -q 'DMCrashBuildLoadedUUIDMap' ../statusbar/MSBDCrashReporter.m && grep -q 'MSBDCrashSummaryAllowedForUserPopup' ../statusbar/MSBDCrashReporter.m && ! grep -q 'dispatch_sync(dispatch_get_main_queue()' ../statusbar/MSBDCrashReporter.m"
 
 echo "-- 3b. Fixture privacy: an app's report names no build of the app (its own images' UUIDs made up by trim-crash-report.py)"
 fix_uuids() {   # $1 a trimmed app report: 0 when every App / AppPart image has a made-up UUID (...-8000-00000000a0a<n>) and nothing else has one
@@ -84,7 +121,10 @@ if ! cmp -s trim-crash-report.py "$W/trim-mtf.py" && python3 -I "$W/trim-mtf.py"
     echo "PASS  made to fail: the trimmer without its UUID step is caught (the real UUIDs come back)"
 else echo "FAIL  made to fail: the trimmer without its UUID step is not caught"; rc=1; fi
 
-echo "-- 4. Made-to-fail mutation copies (each must fail)"
+echo "-- 3c. Direct-linked Mac Catalyst unit tests against statusbar/MSBDCrashReporter.m"
+build_and_run_module "$M0" "$W/mod" "" || rc=1
+
+echo "-- 4. Made-to-fail mutation copies on CrashReporterRule.h (each must fail)"
 mtf() { # $1 label, $2 flags, $3 perl expr
     local d="$W/m$((++k))"
     mkdir -p "$d"
@@ -119,6 +159,31 @@ mtf "a jailbreak app's own jailbreak libraries counted as tweaks" "-O2" 's/retur
 mtf "/private/var and /var paths not seen as the same place" "-O2" 's/return \[p hasPrefix:\@"\/private\/var\/"\] \? \[p substringFromIndex:8\] : p;/return p;/'
 mtf "dropping the own-bundle check" "-O2" 's/    if \(ownRoot\.length && \(\[ownRoot hasSuffix:\@"\/"\] \? \[p hasPrefix:ownRoot\] : \[p isEqualToString:ownRoot\]\)\) return NO;\n//'
 mtf "the app's own recursion hiding the tweak below it" "-O2" 's/ && \(ck != kMSBDImgOther \|\| MSBDCrashImageIsTweak\(p, ownRoot, procInJailbreak\)\)//'
+mtf "Crash Reporter showing binary procName instead of localized displayName" "-O2" 's/sum\.headline = \[NSString stringWithFormat:\@"%\@ quit unexpectedly\.", trimmed\];/(void)trimmed;/'
+
+echo "-- 4b. Made-to-fail mutation copies on direct-linked MSBDCrashReporter.m (each must fail)"
+mtf_mod() { # $1 label, $2 perl expr
+    local d="$W/mm$((++mk))"
+    mkdir -p "$d"
+    perl -0777 -pe "$2" "$M0" > "$d/MSBDCrashReporter.m"
+    if cmp -s "$d/MSBDCrashReporter.m" "$M0"; then
+        echo "FAIL  module mutation unchanged: $1"
+        rc=1
+        return
+    fi
+    build_and_run_module "$d/MSBDCrashReporter.m" "$d/w" "q"
+    local st=$?
+    if [ "$st" -gt 0 ] && [ "$st" -lt 99 ]; then
+        echo "PASS  caught: $1"
+    else
+        echo "FAIL  not caught ($st): $1"
+        rc=1
+    fi
+}
+mk=0
+mtf_mod "dropping MSBDMemorySetUserQuitCallback registration in MSBDCrashReporterLoadPrefs" 's/MSBDMemorySetUserQuitCallback\(MSBDCrashReporterRecordUserQuit\);//'
+mtf_mod "running SpringBoard/UIKit queries synchronously inside %ctor (dropping MSBDIsInCtor guard)" 's/if \(MSBDIsInCtor\(\)\) \{/if (0) {/'
+mtf_mod "ignoring MSBDNativeMayOpen crash-guard check in DMCrashReportOpen" 's/if \(!MSBDNativeMayOpen\(\@"Crash Reporter"\)\) \{/if (0) {/'
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-crashreporter" || echo "FAILED: test-crashreporter"
 exit "$rc"

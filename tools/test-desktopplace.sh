@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the desktop's icon placement (statusbar/DesktopPlace.h, test-desktopplace.m): where icons go, and the cost of a layout pass.
 set -e
 cd "$(dirname "$0")"

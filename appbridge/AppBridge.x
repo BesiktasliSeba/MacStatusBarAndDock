@@ -4,26 +4,15 @@
 #else
 #define MSTestFlag(path) 0
 #endif
-// MacAppBridge: runs inside every app. Mac Status Bar (in SpringBoard) posts the Darwin notification "com.besiktasliseba.appbridge.resign.<hash>" (hash = FNV-1a of the app's
-// bundle id, 8 hex digits) and the app with that hash sends "resign first responder" to whatever is typing, which puts its on-screen keyboard away. SpringBoard
-// cannot do that itself: the keyboard belongs to the app.
+// MacAppBridge: runs inside every app. Requests from SpringBoard (resign keyboard, Share, Print, Edit commands, picked menu rows, Finder drops,
+// Edit state queries and menu snapshots) arrive as scene actions on the client scene and reply on that action (common/AppBridgeRoute.h;
+// MABRouteStart and MABRouteAction at the end of this file). SpringBoard cannot put the keyboard away itself: it belongs to the app.
 #import <UIKit/UIKit.h>
 #import <notify.h>
 #import <objc/message.h>
 #import <dlfcn.h>   // Dl_info/dladdr — used by the (still-off) idiom experiment below in both debug and release builds; only ever imported inside
                      // the #if DEBUG block before, which a real FINALPACKAGE=1 DEBUG=0 build of this exact file had apparently never caught.
-
-static void MABRegister(void) {
-    NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
-    if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"] || ![UIApplication sharedApplication]) return;
-    uint32_t hash = 2166136261u;
-    for (const char *c = bundle.UTF8String; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; }
-    char name[64]; snprintf(name, sizeof name, "com.besiktasliseba.appbridge.resign.%08x", hash);
-    static int token = 0;
-    notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int t) {
-        [[UIApplication sharedApplication] sendAction:@selector(resignFirstResponder) to:nil from:nil forEvent:nil];
-    });
-}
+#include "../common/AppBridgeRoute.h"
 
 // Tells SpringBoard when this app was tapped or clicked (a click of a trackpad or a mouse at once, a finger tap when it did not move), so its window can be
 // raised; scrolling and dragging do not count. SpringBoard listens for "com.besiktasliseba.appbridge.touched.<hash>". What a tap is: common/TapRule.h,
@@ -392,15 +381,44 @@ static void MABDumpControls(void) {
     MABLog(out);
 }
 #endif
+// "Check for Updates…": the App Store's Updates tab has had no working itms-apps:// deep link since its iOS 13 redesign, and its tab bar
+// exposes nothing to VoiceOver at all (every button ax=0, no label, nothing through the container protocol either; confirmed by a full class
+// dump), so it can't be found or tapped that way. The account/profile avatar in the nav bar opens the same Updates screen (this is what Lynx's
+// "Updates" tab actually does under the hood too, and it is why a manual tap on that avatar reaches Updates even in windowed App Store,
+// where Lynx's replacement tab bar button does nothing): it is a real control, AppStore.AccountButton, just with no accessibility label of its
+// own either, so it is found by class name instead and activated directly, bypassing accessibility entirely. (MSBDABChanUpdates, MABRouteAction)
+static void MABStoreUpdates(void) {
+    // Mac Status Bar asks several times to survive a cold launch (an ask before the App Store's scene is valid and active is not sent),
+    // and the button is a toggle: tapping it again once Updates is already open closes it, and a further ask reopens it. gInFlight ensures only
+    // one retry chain waits at a time; every ask that arrives while one is already in progress, or within 8 s of the last tap, is skipped.
+    static BOOL gInFlight = NO;
+    static CFTimeInterval lastActivated = 0;
+    if (gInFlight || CACurrentMediaTime() - lastActivated < 8.0) {
+#if DEBUG
+        MABLog(@"updates: skipped, already in flight or activated recently");
+#endif
+        return;
+    }
+    gInFlight = YES;
+    __block void (^attempt)(int);
+    attempt = ^(int tries) {
+        id btn = MABFindClassAnywhere(@"AccountButton");
+#if DEBUG
+        MABLog([NSString stringWithFormat:@"updates: try %d -> %@", tries, btn ? NSStringFromClass([btn class]) : @"not found"]);
+#endif
+        if (btn) { lastActivated = CACurrentMediaTime(); gInFlight = NO; MABActivateControl(btn); attempt = nil; return; }
+        if (tries <= 0) { gInFlight = NO; attempt = nil; return; }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ attempt(tries - 1); });
+    };
+    attempt(8);
+}
+#if DEBUG
+// Debug builds only: test helpers triggered from SpringBoard's debug triggers (dumpctrl, dumpcls, newwindow, taptabbutton).
 static void MABRegisterActions(void) {
     NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
     if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"]) return;
     uint32_t hash = 2166136261u; for (const char *c = bundle.UTF8String; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; }
-    static int tokenShare = 0, tokenPrint = 0;
     char name[64];
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.share.%08x", hash);
-    notify_register_dispatch(name, &tokenShare, dispatch_get_main_queue(), ^(int t) { MABShareOrPrint(NO); });
-#if DEBUG
     static int tokenDump = 0;
     snprintf(name, sizeof name, "com.besiktasliseba.appbridge.dumpctrl.%08x", hash);
     notify_register_dispatch(name, &tokenDump, dispatch_get_main_queue(), ^(int t) { MABDumpControls(); });
@@ -449,58 +467,8 @@ static void MABRegisterActions(void) {
         MABLog([NSString stringWithFormat:@"taptabbutton: %@ (%@)", found ? @"found, tapping" : @"not found", found ? NSStringFromClass([found class]) : @""]);
         if (found && [found isKindOfClass:[UIControl class]]) [(UIControl *)found sendActionsForControlEvents:UIControlEventTouchUpInside];
     });
-#endif
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.print.%08x", hash);
-    notify_register_dispatch(name, &tokenPrint, dispatch_get_main_queue(), ^(int t) {
-        MABShareOrPrint(YES);   // a Print button if the app has one, else the standard print dialog for the app's content (see MABShareOrPrint)
-    });
-    // "Check for Updates…": the App Store's own Updates tab has had no working itms-apps:// deep link since its iOS 13 redesign, and its tab bar
-    // exposes nothing to VoiceOver at all (every button ax=0, no label, nothing through the container protocol either; confirmed by a full class
-    // dump), so it can't be found or tapped that way. The account/profile avatar in the nav bar opens the same Updates screen (this is what Lynx's
-    // own "Updates" tab actually does under the hood too, and it is why a manual tap on that avatar reaches Updates even in windowed App Store,
-    // where Lynx's replacement tab bar button does nothing): it is a real control, AppStore.AccountButton, just with no accessibility label of its
-    // own either, so it is found by class name instead and activated directly, bypassing accessibility entirely.
-    static int tokenUpdates = 0;
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.updates.%08x", hash);
-    notify_register_dispatch(name, &tokenUpdates, dispatch_get_main_queue(), ^(int t) {
-        // Mac Status Bar reposts this several times to survive a cold launch, since a post that arrives before this app's own registration has
-        // finished is simply lost (Darwin notifications are not queued), but the button is a toggle: tapping it again once Updates is already open
-        // closes it, and a further post reopens it, which is what made this visibly bounce open/closed/open a few times in a row. A time check alone
-        // is not enough to stop that: several of the reposts typically arrive before the very first one has actually found the button and tapped it
-        // (that takes a moment on a cold launch), so each starts its own independent retry chain and more than one can succeed within the same
-        // instant. gInFlight closes that gap: only one retry chain is ever allowed to be waiting at a time; every post that arrives while one is
-        // already in progress, or within a few seconds of the last successful tap, is ignored outright rather than starting a chain of its own.
-        static BOOL gInFlight = NO;
-        static CFTimeInterval lastActivated = 0;
-        if (gInFlight || CACurrentMediaTime() - lastActivated < 8.0) {
-#if DEBUG
-            MABLog(@"updates: skipped, already in flight or activated recently");
-#endif
-            return;
-        }
-        gInFlight = YES;
-        // A cold launch of the App Store can still be finishing its own startup when this arrives; retried every half second for a few seconds rather
-        // than given up on after one try. A plain self-capturing __block recursive block: safe here since it always terminates within 8 tries.
-        __block void (^attempt)(int);
-        attempt = ^(int tries) {
-            id btn = MABFindClassAnywhere(@"AccountButton");
-#if DEBUG
-            MABLog([NSString stringWithFormat:@"updates: try %d -> %@", tries, btn ? NSStringFromClass([btn class]) : @"not found"]);
-#endif
-            if (btn) { lastActivated = CACurrentMediaTime(); gInFlight = NO; MABActivateControl(btn); attempt = nil; return; }
-            if (tries <= 0) { gInFlight = NO; attempt = nil; return; }
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ attempt(tries - 1); });
-        };
-        attempt(8);
-    });
-    // Undo/Redo: the standard UIResponderStandardEditActions selectors, sent the same way the shake-to-undo gesture (or Cmd+Z) reaches an app's own
-    // NSUndoManager: works whether or not a hardware keyboard is attached, and needs no button to find.
-    static int tokenUndo = NOTIFY_TOKEN_INVALID, tokenRedo = NOTIFY_TOKEN_INVALID;
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.undo.%08x", hash);
-    notify_register_dispatch(name, &tokenUndo, dispatch_get_main_queue(), ^(int t) { @try { [[UIApplication sharedApplication] sendAction:@selector(undo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.redo.%08x", hash);
-    notify_register_dispatch(name, &tokenRedo, dispatch_get_main_queue(), ^(int t) { @try { [[UIApplication sharedApplication] sendAction:@selector(redo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} });
 }
+#endif
 // Esc Ends Typing in Windows (Settings > Status Bar > Keyboard, on by default; the owner, 27 Sep): Esc while typing in a windowed app puts the typing away,
 // like clicking the desktop on a Mac. Caught where hardware keys enter the app (-[UIApplication handleKeyUIEvent:]): they reach most text views
 // through the keyboard system, not through the text view's own pressesBegan: or sendEvent: (earlier versions hooked those and missed Notes, Messages, Reddit).
@@ -826,7 +794,7 @@ static void MABPublishStoreUpdatesTab(void) {   // (SpringBoard only)
 // The Arcade tab, relabelled Updates — the same idea as Lynx's own "useArcadeUpdates" feature (Arcade is the tab App Store itself makes least use
 // of, so it is repointed at Updates instead of adding a sixth tab), done here so it also works in windowed App Store, where Lynx's own replacement
 // button does nothing at all (confirmed: Lynx's relabelled tab opens Updates only when App Store is full screen). Selecting it activates the same
-// account/profile button "Check for Updates…" does (com.besiktasliseba.appbridge.updates above, found by class name since it has no accessibility label of
+// account/profile button "Check for Updates…" does (MABStoreUpdates above, found by class name since it has no accessibility label of
 // its own), so both paths behave identically and share the one place that knows how to reach Updates. Scoped to the App Store's own process only:
 // this group is not %init'd at all unless the running bundle is com.apple.AppStore (decided once, in %ctor).
 %group MABAppStoreTabs
@@ -2266,17 +2234,16 @@ static void MABStartTintReports(void) {
         for (int i = 1; i <= 3; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPublishTint(); });
     });
 }
-// ---- Finder drops: files handed to this app by SpringBoard's Finder (statusbar/Finder.h, DMFDHandOver) ----------------------------------------
-// SpringBoard stages the files in this app's own container (tmp/msb-drop/<token>/, only once they are dropped) and describes them in
-// tmp/msb-drop.plist: the drag's token, the SCENE (window) under the finger, and the files (names and types while the finger passes over;
-// staged paths once dropped). It then posts "com.besiktasliseba.appbridge.tvtap.<hash of this bundle id>" with the point in that scene in the
-// notify state (x*4 bits 0-23, y*4 bits 24-47, kind bits 48-55: 6 over, 7 drop, 8 left; a sequence number in bits 56-63). Here the files become
-// real UIDragItems in a drop session of ours (the public UIDropSession protocol), and the app's own UIDropInteraction at that point is asked and
-// given the drop exactly as UIKit would: canHandleSession -> sessionDidEnter -> sessionDidUpdate (its proposal decides the badge on the finger)
-// -> performDrop -> the drop animation's completions -> concludeDrop / sessionDidEnd. Answers go back on "com.besiktasliseba.appbridge.report"
-// (kind 10 the proposal, kind 11 the result), with the drag's token.
+// ---- Finder drops: files handed to this app by SpringBoard's Finder (DMFDHandOver) -----------------------------------------------------------
+// SpringBoard stages the files in this app's container (tmp/msb-drop/<token>/, only once they are dropped) and carries the descriptor inside the
+// scene action (MSBDABChanFinderDrop, common/AppBridgeRoute.h): the drag's token, the SCENE (window) under the finger, and the files (names and
+// types while the finger passes over; staged paths once dropped), with the point in that scene (x*4 bits 0-23, y*4 bits 24-47, kind bits 48-55:
+// 6 over, 7 drop, 8 left). Here the files become real UIDragItems in a drop session of ours (the public UIDropSession protocol), and the app's
+// UIDropInteraction at that point is asked and given the drop as UIKit would: canHandleSession -> sessionDidEnter -> sessionDidUpdate (its proposal
+// decides the badge on the finger) -> performDrop -> the drop animation's completions -> concludeDrop / sessionDidEnd. Answers go back on the same
+// action (kind 10 the proposal, kind 11 the result), with the drag's token.
 // Only the named scene is searched: an app with several windows (Aerial keeps several Notes scenes in the foreground) once took a drop in a
-// window nobody saw. Only kinds 6-8 are accepted here: nothing in this handler can make touches (any process can post a Darwin notification).
+// window nobody saw. Only kinds 6-8 are handled here, and nothing in this handler synthesizes touches.
 #ifndef DM_FEATURE_MARK
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 #endif
@@ -2286,17 +2253,11 @@ static void MABStartTintReports(void) {
 #else
 #define MABDropLog(...) do { } while (0)
 #endif
-// Report back to SpringBoard (a sandbox-proof channel: some apps, Clock among them, cannot create a log file): notify state of
-// "com.besiktasliseba.appbridge.report" = bundle hash << 32 | kind << 24 | value.
-static void MABReport(uint32_t kind, uint32_t value) {
-    static int t = 0; static uint32_t hash = 0;
-    if (!t) notify_register_check("com.besiktasliseba.appbridge.report", &t);
-    if (!hash) { hash = 2166136261u; for (const char *c = [NSBundle mainBundle].bundleIdentifier.UTF8String ?: ""; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; } }
-    notify_set_state(t, ((uint64_t)hash << 32) | ((uint64_t)(kind & 0xFF) << 24) | (value & 0xFFFFFF));
-    notify_post("com.besiktasliseba.appbridge.report");
-}
+// Report back to SpringBoard: appended into the response of the scene action being handled (MABRouteSay, at the end of this file).
+static void MABRouteSay(uint32_t kind, uint32_t value);
+static NSDictionary *gMABDropDesc;   // (the descriptor carried by the active drop scene action, MABRouteAction)
 static uint32_t gMABDropToken;   // (the token of the drag being dropped: in bits 12-23 of every answer)
-static void MABDropReport(uint32_t kind, uint32_t value) { MABReport(kind, (value & 0xFFF) | ((gMABDropToken & 0xFFF) << 12)); }
+static void MABDropReport(uint32_t kind, uint32_t value) { MABRouteSay(kind, (value & 0xFFF) | ((gMABDropToken & 0xFFF) << 12)); }
 @interface MABDropSession : NSObject <UIDropSession>
 @property (nonatomic, strong) NSArray<UIDragItem *> *items;
 @property (nonatomic) CGPoint windowPoint;
@@ -2431,8 +2392,8 @@ static void MABDropEnd(void) {
 static BOOL gMABDropTapped;   // (the text view under the drop was put into editing: the drop comes next)
 static void MABDropAt(CGPoint scenePoint, int kind) {   // kind 6 over, 7 drop, 8 left / cancelled
     DM_FEATURE_MARK("appbridge-drop");
-    if (kind == 8) { MABDropEnd(); gMABDrop = nil; return; }
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-drop.plist"]];
+    if (kind == 8) { MABDropEnd(); gMABDrop = nil; gMABDropDesc = nil; return; }
+    NSDictionary *d = [gMABDropDesc isKindOfClass:[NSDictionary class]] ? gMABDropDesc : nil;
     gMABDropToken = [d[@"token"] unsignedIntValue];
     if (!d) { MABDropLog(@"tvdrop: no descriptor"); MABDropReport(10, 0x100); if (kind == 7) MABDropReport(11, 0); return; }
     NSString *sceneId = [d[@"scene"] isKindOfClass:[NSString class]] ? d[@"scene"] : nil;
@@ -2596,26 +2557,10 @@ static void MABDropAt(CGPoint scenePoint, int kind) {   // kind 6 over, 7 drop, 
     MABDropLog([NSString stringWithFormat:@"tvdrop: drop %@", done ? @"performed" : @"not performed"]);
     MABDropReport(11, done ? 1 : 0);
 }
-static void MABRegisterFinderDrops(void) {
+static void MABRegisterFinderDrops(void) {   // (once: remove any leftover 1.8.9.4 drop plist in this app's tmp folder)
     NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
     if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"]) return;
-    uint32_t hash = 2166136261u;
-    for (const char *c = bundle.UTF8String; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; }
-    char name[80]; snprintf(name, sizeof name, "com.besiktasliseba.appbridge.tvtap.%08x", hash);
-    static int token = 0;
-    notify_register_dispatch(name, &token, dispatch_get_main_queue(), ^(int t) {
-        uint64_t st = 0; notify_get_state(t, &st);
-        int kind = (int)((st >> 48) & 0xFF);
-        if (kind < 6 || kind > 8) return;   // (drops only: kinds 1-5 make touches and belong to the debug TV desktop, never here)
-        // (a message read twice -- two posts coalesced into one state -- never drops twice. The WHOLE message is compared, not only its sequence
-        //  number: SpringBoard counts 1-255 across every app, so after 255 messages to other apps this app's next one could carry the number of
-        //  its last one, and a drop (or a "left") that was new was ignored)
-        static uint64_t lastState = 0; int seq = (int)((st >> 56) & 0xFF);
-        if (seq && st == lastState) return;
-        lastState = st;
-        CGPoint p = CGPointMake((double)(st & 0xFFFFFF) / 4.0, (double)((st >> 24) & 0xFFFFFF) / 4.0);
-        MABDropAt(p, kind);
-    });
+    unlink([NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-drop.plist"].fileSystemRepresentation);
 }
 #include "../common/EditMenuRule.h"
 #include <unistd.h>
@@ -2823,34 +2768,27 @@ static BOOL MABPerformEditAction(NSString *cmdLetter, SEL sel) {
     return NO;
 }
 
-static void MABPerformPaste(void) {
-    NSString *stagedPath = [NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-paste.plist"];
-    NSDictionary *staged = [NSDictionary dictionaryWithContentsOfFile:stagedPath];
-    if (staged) unlink(stagedPath.fileSystemRepresentation);
-    if ([staged isKindOfClass:[NSDictionary class]]) {
-        NSString *s = [staged[@"s"] isKindOfClass:[NSString class]] ? staged[@"s"] : nil;
-        double t = [staged[@"t"] respondsToSelector:@selector(doubleValue)] ? [staged[@"t"] doubleValue] : 0;
-        double now = [[NSDate date] timeIntervalSince1970];
-        if (s.length > 0 && s.length <= 256 * 1024 && fabs(now - t) < 5.0) {
-            @try {
-                UIWindow *win = MABMenuKeyWindow();
-                UIResponder *start = MABMenuStart(win);
-                BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
-                MABInspectTextInput(start, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
-                if (MSBDEditCanInsertStagedText(isTI, isEd, isSec)) {
-                    id<UITextInput> ti = (id<UITextInput>)start;
-                    UITextRange *sel = [ti respondsToSelector:@selector(selectedTextRange)] ? ti.selectedTextRange : nil;
-                    if (sel && !sel.isEmpty && [ti respondsToSelector:@selector(replaceRange:withText:)]) {
-                        [ti replaceRange:sel withText:s];
-                        return;
-                    }
-                    if ([ti respondsToSelector:@selector(insertText:)]) {
-                        [ti insertText:s];
-                        return;
-                    }
+static void MABPerformPaste(NSData *textData) {   // (textData: UTF-8 text sent inside the paste action; nil: standard paste:)
+    NSString *s = textData.length && textData.length <= 256 * 1024 ? [[NSString alloc] initWithData:textData encoding:NSUTF8StringEncoding] : nil;
+    if (s.length > 0) {
+        @try {
+            UIWindow *win = MABMenuKeyWindow();
+            UIResponder *start = MABMenuStart(win);
+            BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
+            MABInspectTextInput(start, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
+            if (MSBDEditCanInsertStagedText(isTI, isEd, isSec)) {
+                id<UITextInput> ti = (id<UITextInput>)start;
+                UITextRange *sel = [ti respondsToSelector:@selector(selectedTextRange)] ? ti.selectedTextRange : nil;
+                if (sel && !sel.isEmpty && [ti respondsToSelector:@selector(replaceRange:withText:)]) {
+                    [ti replaceRange:sel withText:s];
+                    return;
                 }
-            } @catch (id e) {}
-        }
+                if ([ti respondsToSelector:@selector(insertText:)]) {
+                    [ti insertText:s];
+                    return;
+                }
+            }
+        } @catch (id e) {}
     }
     MABPerformEditAction(@"v", @selector(paste:));
 }
@@ -2927,52 +2865,118 @@ static void MABPerformFind(void) {
     } @catch (id e) {}
 }
 
-static void MABRegisterEditBridge(void) {
+// Edit menu commands and state query (MSBDABChanUndo ... MSBDABChanEditAsk, MABRouteAction). Cut and Copy are skipped on secure text fields.
+static void MABEditCutOrCopy(BOOL cut) {
+    UIResponder *r = MABMenuStart(MABMenuKeyWindow());
+    BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
+    MABInspectTextInput(r, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
+    if (!isSec) MABPerformEditAction(cut ? @"x" : @"c", cut ? @selector(cut:) : @selector(copy:));
+}
+static uint64_t MABEditAnswer(uint64_t askWord) {
+    uint32_t seq = MSBDEditAskSeq(askWord);
+    if (!seq) seq = 1u;
+    return MSBDEditStateWord(seq, getpid(), MABEditMaskNow());
+}
+static void MABRegisterEditBridge(void) {   // (once: remove any leftover 1.8.9.4 staged paste plist in this app's tmp folder)
     NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
     if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"]) return;
     unlink([NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-paste.plist"].fileSystemRepresentation);
-    uint32_t hash = 2166136261u;
-    for (const char *c = bundle.UTF8String; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; }
-    static int tokAsk = NOTIFY_TOKEN_INVALID, tokState = NOTIFY_TOKEN_INVALID;
-    static int tokCut = NOTIFY_TOKEN_INVALID, tokCopy = NOTIFY_TOKEN_INVALID, tokPaste = NOTIFY_TOKEN_INVALID;
-    static int tokSelAll = NOTIFY_TOKEN_INVALID, tokFind = NOTIFY_TOKEN_INVALID;
-    static char stateName[96], readyName[96];
-    snprintf(stateName, sizeof stateName, "com.besiktasliseba.appbridge.editstate.%08x", hash);
-    snprintf(readyName, sizeof readyName, "com.besiktasliseba.appbridge.editready.%08x", hash);
-    if (notify_register_check(stateName, &tokState) != NOTIFY_STATUS_OK) tokState = NOTIFY_TOKEN_INVALID;
-    char name[96];
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.editask.%08x", hash);
-    notify_register_dispatch(name, &tokAsk, dispatch_get_main_queue(), ^(int t) {
-        uint64_t ask = 0;
-        notify_get_state(t, &ask);
-        uint32_t seq = MSBDEditAskSeq(ask);
-        if (!seq) seq = 1u;
-        uint32_t mask = MABEditMaskNow();
-        if (tokState != NOTIFY_TOKEN_INVALID) {
-            notify_set_state(tokState, MSBDEditStateWord(seq, getpid(), mask));
-            notify_post(readyName);
-        }
-    });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.cut.%08x", hash);
-    notify_register_dispatch(name, &tokCut, dispatch_get_main_queue(), ^(int t) {
-        UIResponder *r = MABMenuStart(MABMenuKeyWindow());
-        BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
-        MABInspectTextInput(r, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
-        if (!isSec) MABPerformEditAction(@"x", @selector(cut:));
-    });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.copy.%08x", hash);
-    notify_register_dispatch(name, &tokCopy, dispatch_get_main_queue(), ^(int t) {
-        UIResponder *r = MABMenuStart(MABMenuKeyWindow());
-        BOOL isTI = NO, isStd = NO, isEd = NO, isSec = NO, hasSel = NO, hasTxt = NO;
-        MABInspectTextInput(r, &isTI, &isStd, &isEd, &isSec, &hasSel, &hasTxt);
-        if (!isSec) MABPerformEditAction(@"c", @selector(copy:));
-    });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.paste.%08x", hash);
-    notify_register_dispatch(name, &tokPaste, dispatch_get_main_queue(), ^(int t) { MABPerformPaste(); });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.selectall.%08x", hash);
-    notify_register_dispatch(name, &tokSelAll, dispatch_get_main_queue(), ^(int t) { MABPerformEditAction(@"a", @selector(selectAll:)); });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.find.%08x", hash);
-    notify_register_dispatch(name, &tokFind, dispatch_get_main_queue(), ^(int t) { MABPerformFind(); });
+}
+
+// ---- Scene-action receiver (common/AppBridgeRoute.h) ------------------------------------------------------------------------------------------
+// UIKit delivers incoming scene actions to -[UIScene scene:didReceiveActions:fromTransitionContext:] on the main thread (iPadOS 15-18).
+// Matching BSActions are handled and removed from the set before forwarding remaining actions to UIKit.
+static id gMABReply; static NSMutableArray<NSNumber *> *gMABReplyReports; static int gMABReplyCloses;
+static void MABReplyFlush(void) {
+    id a = gMABReply; NSArray<NSNumber *> *r = gMABReplyReports;
+    gMABReply = nil; gMABReplyReports = nil; gMABReplyCloses = 0;
+    if (a) MSBDABRespond(a, r ?: @[], nil);
+}
+static void MABReplyBegin(id action, unsigned long channel, uint64_t word) {
+    SEL can = sel_registerName("canSendResponse");
+    if (![action respondsToSelector:can] || !((BOOL (*)(id, SEL))objc_msgSend)(action, can)) return;
+    MABReplyFlush();
+    gMABReply = action; gMABReplyReports = [NSMutableArray array]; gMABReplyCloses = MSBDABClosingReport(channel, word);
+}
+static void MABRouteSay(uint32_t kind, uint32_t value) {
+    if (!gMABReply) return;
+    [gMABReplyReports addObject:@(MSBDABReportWord(kind, value))];
+    if (gMABReplyCloses && (int)kind == gMABReplyCloses) MABReplyFlush();
+}
+static BOOL MABAppProcess(void) {
+    static int app = -1;
+    if (app < 0) app = !MABInSpringBoard() && [[NSBundle mainBundle].bundlePath.pathExtension isEqualToString:@"app"];
+    return app == 1;
+}
+static BOOL MABAppSceneRole(UIScene *sc) {
+    NSString *role = nil;
+    @try { role = sc.session.role; } @catch (NSException *e) { role = nil; }
+    return [role isEqualToString:UIWindowSceneSessionRoleApplication] || [role hasPrefix:@"UIWindowSceneSessionRoleExternalDisplay"];
+}
+static void MABRouteAction(UIScene *scene, id action, unsigned long channel, uint64_t word, NSData *data) {
+    if (!MSBDABAccept(channel, MABAppProcess(), MABAppSceneRole(scene), data.length)) {
+#if DEBUG
+        static int n = 0; if (n++ < 5) MABLog([NSString stringWithFormat:@"route: channel %lu refused", channel]);
+#endif
+        MSBDABRespond(action, @[], nil);
+        return;
+    }
+    switch (channel) {
+        case MSBDABChanResign: [[UIApplication sharedApplication] sendAction:@selector(resignFirstResponder) to:nil from:nil forEvent:nil]; break;
+        case MSBDABChanShare: MABShareOrPrint(NO); break;
+        case MSBDABChanPrint: MABShareOrPrint(YES); break;
+        case MSBDABChanUpdates: if ([[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.AppStore"]) MABStoreUpdates(); break;
+        case MSBDABChanUndo: @try { [[UIApplication sharedApplication] sendAction:@selector(undo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} break;
+        case MSBDABChanRedo: @try { [[UIApplication sharedApplication] sendAction:@selector(redo:) to:nil from:nil forEvent:nil]; } @catch (id e) {} break;
+        case MSBDABChanCut: MABEditCutOrCopy(YES); break;
+        case MSBDABChanCopy: MABEditCutOrCopy(NO); break;
+        case MSBDABChanPaste: MABPerformPaste(data); break;
+        case MSBDABChanSelectAll: MABPerformEditAction(@"a", @selector(selectAll:)); break;
+        case MSBDABChanFind: MABPerformFind(); break;
+        case MSBDABChanEditAsk: MSBDABRespond(action, @[@(MABEditAnswer(word))], nil); break;
+        case MSBDABChanMenusAsk: MSBDABRespond(action, @[], MABMenusAnswer()); break;
+        case MSBDABChanMenuAct: MABMenuPerform(word); break;
+        case MSBDABChanFinderDrop: {
+            int kind = MSBDABDropKind(word);
+            if (kind < MSBDABDropOver || kind > MSBDABDropLeft) { MSBDABRespond(action, @[], nil); break; }
+            MABReplyBegin(action, channel, word);
+            if (kind != MSBDABDropLeft) {
+                id d = data.length ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:nil] : nil;
+                gMABDropDesc = [d isKindOfClass:[NSDictionary class]] ? d : nil;
+            }
+            MABDropAt(CGPointMake(MSBDABDropX(word), MSBDABDropY(word)), kind);
+            if (gMABReply == action && !(kind == MSBDABDrop && gMABDropTapped)) MABReplyFlush();
+            break; }
+        default: MSBDABRespond(action, @[], nil); break;
+    }
+    if (channel != MSBDABChanFinderDrop) MSBDABRespond(action, @[], nil);   // (acknowledge when a probe attached a reply handler)
+}
+static void (*oMABRouteActions)(id, SEL, id, id, id);
+static void hMABRouteActions(UIScene *self, SEL _cmd, id fbs, NSSet *actions, id ctx) {
+    NSSet *rest = actions;
+    if ([NSThread isMainThread] && [actions isKindOfClass:[NSSet class]] && actions.count) {
+        @try {
+            NSMutableSet *left = nil;
+            for (id a in actions.allObjects) {
+                unsigned long channel = 0; uint64_t word = 0; NSData *data = nil;
+                if (!MSBDABRead(a, &channel, &word, &data, NULL, NULL)) continue;
+                if (!left) left = [actions mutableCopy];
+                [left removeObject:a];
+                @try { MABRouteAction(self, a, channel, word, data); }
+                @catch (NSException *e) { if (gMABReply == a) MABReplyFlush(); else MSBDABRespond(a, @[], nil); }
+            }
+            if (left) rest = left;
+        } @catch (NSException *e) {}
+        if (!rest.count) return;
+    }
+    oMABRouteActions(self, _cmd, fbs, rest, ctx);
+}
+static void MABRouteStart(void) {
+    if (!MABAppProcess()) return;
+    static BOOL started; if (started) return; started = YES;
+    Class sc = [UIScene class];
+    SEL act = NSSelectorFromString(@"scene:didReceiveActions:fromTransitionContext:");
+    if (class_getInstanceMethod(sc, act)) MSHookMessageEx(sc, act, (IMP)hMABRouteActions, (IMP *)&oMABRouteActions);
 }
 
 %ctor {
@@ -3032,14 +3036,16 @@ static void MABRegisterEditBridge(void) {
         gMainScreen = [UIScreen mainScreen];
         if (oMABHandleKeyUIEvent) MABPublishMenuKeys();   // (the menus' keys can stay here: the key hook is in)
         if (oMABHandleKeyUIEvent && !MABInSpringBoard()) MABCSStart();   // (Custom Shortcuts in the app with the keyboard; SpringBoard has its own ways)
-        MABRegister();
-        MABRegisterActions();
+        MABRouteStart();   // (scene actions from SpringBoard, common/AppBridgeRoute.h)
+#if DEBUG
+        MABRegisterActions();   // (debug builds' test helpers only)
+#endif
         MABRegisterMenus();   // (its own menus for the menu bar: AppMenus.h)
         MABRegisterEditBridge();
         MABInstallPopupGuard();   // apps with LNPopupController only (Sileo): popup bar present/dismiss one at a time
         MABInstallMessagesBarFix();   // ChatKit only (Messages): the message bar's height in a window shorter than the screen
         MABRegisterScreenCompat();   // no-op for every app except the small allowlist (see above) — registers only, installs much later
-        MABRegisterFinderDrops();   // files dropped on this app's window from Finder (SpringBoard), and Finder's Share
+        MABRegisterFinderDrops();   // files dropped on this app's window from Finder (SpringBoard), and Finder's Share: leftover descriptor removed
 #if DEBUG
         MABRegisterFocus();
 #endif

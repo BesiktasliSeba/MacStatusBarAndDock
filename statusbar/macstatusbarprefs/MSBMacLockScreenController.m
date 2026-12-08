@@ -16,6 +16,7 @@
 #import <Preferences/PSTableCell.h>
 #import <Preferences/PSSwitchTableCell.h>
 #import "../../common/MacLockScreen.h"
+#import "../../common/MacLockNotifHostKind.h"   // (MLNotifGroupsOffered: Group Notifications by App's iPadOS, 1.8.9.6)
 #import "../../common/MacLockBackdrop.h"
 #import "../../common/DesktopWallpaper.h"
 #pragma clang diagnostic push
@@ -148,7 +149,15 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 	MLSettings s = MLSettingsFrom(stored, os);
 	BOOL blurred = MLBlurredOffered(os, state), desktop = MLSDesktopPictureSet();
 	NSString *lockBy = MSBDOtherTweakDoing(kMSBDDupLockStatusBar, NO);
-	BOOL anyHandled = NO;
+	BOOL anyHandled = NO, anyUnavailable = NO;
+	if (!MLNotifGroupsOffered(os)) {   // (1.8.9.6: no Group Notifications by App on this iPadOS: its row and its footer words go, as in the search: OwnPageRows.h)
+		for (PSSpecifier *sp in [specs copy]) {
+			if ([sp.identifier isEqualToString:@"MLS_GROUP_NOTIFS"]) [specs removeObject:sp];
+			NSString *f = [sp.identifier isEqualToString:@"MLS_CARDS_GROUP"] ? [sp propertyForKey:@"footerText"] : nil;
+			NSRange r = f ? [f rangeOfString:@" Group Notifications by App"] : NSMakeRange(NSNotFound, 0);
+			if (r.location != NSNotFound) [sp setProperty:[f substringToIndex:r.location] forKey:@"footerText"];
+		}
+	}
 	for (PSSpecifier *sp in specs) {
 		NSString *i = sp.identifier;
 		BOOL mlsSubRow = [i hasPrefix:@"MLS_"] && ![i isEqualToString:@"MLS_MASTER_GROUP"] && ![i isEqualToString:@"MLS_ENABLED"];
@@ -195,11 +204,18 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 			[sp setProperty:(sp.cellType == PSSwitchCell ? [MSBMLSwitchCell class] : [MSBMLLinkCell class]) forKey:@"cellClass"];
 			anyHandled = YES;
 		}
+		// (F50R: Group Notifications by App's place on this iPadOS never showed it in this SpringBoard life: it stood down, notifications as usual)
+		if (part == kMLPartGroupNotifs && MLPartWanted(&s, part) && MLStateUnavailable(state, part)) anyUnavailable = YES;
 	}
 	if (gateOff) {
 		PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MLS_NOTE_GROUP"];
 		[note setProperty:@"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar." forKey:@"footerText"];
 		[specs insertObject:note atIndex:0];
+	}
+	if (anyUnavailable) {
+		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MLS_UNAVAILABLE_GROUP"];
+		[g setProperty:@"Group Notifications by App could not be shown on this iPad, so notifications appear as usual until the next respring." forKey:@"footerText"];
+		[specs addObject:g];
 	}
 	if (anyHandled) {
 		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"MLS_HANDLED_GROUP"];

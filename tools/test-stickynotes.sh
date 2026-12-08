@@ -1,13 +1,15 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of Sticky Notes on the desktop (1.8.8.1): the rules (common/StickyNotes.h, test-stickynotes.m -- with DMNativeResized cut out of
 # statusbar/NativeWindow.h as written), and site checks of the places the notes plug into. Each file a check reads can be given as a copy
 # (MSB_<NAME>=<path>, below): that is how made-to-fail copies of the sources are run against it, each of which must fail its check.
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-awk '/^static CGRect DMNativeResized\(/{f=1} f{print} f&&/^}/{exit}' ../statusbar/NativeWindow.h > "$W/resized.h"
+awk '/^static CGRect DMNativeResized\(/{f=1} f{print} f&&/^}/{exit}' ../statusbar/MSBDNativeWindowFinder.m > "$W/resized.h"
 check "DMNativeResized is in NativeWindow.h as one function (the test builds it from there)" "[ \$(wc -l < '$W/resized.h') -ge 8 ] && grep -q 'return f;' '$W/resized.h'"
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -I"$W" -framework Foundation -framework CoreGraphics -o "$W/tsn" test-stickynotes.m
 "$W/tsn" || fails=1
@@ -15,12 +17,12 @@ N=${MSB_N:-../common/StickyNotes.h}
 check "the rules never log or format a note's text (no DMLog, NSLog, printf or format in StickyNotes.h but the ids' and numbers')" \
   "! grep -nE 'DMLog|NSLog|printf|os_log' $N && [ \$(grep -c 'stringWithFormat' $N) -eq 2 ] && grep -q 'stringWithFormat:@\"StickyNotes-unreadable %d.plist\", n' $N && grep -q 'stringWithFormat:@\"1 %@ %.0f %.0f\", MSBDStickyColorName' $N"
 # (the files read below: MSB_<NAME>=<copy> points a check at a made-to-fail copy -- the builder's mtf.sh)
-SB=${MSB_SB:-../statusbar/StatusBar.x}; TW=${MSB_TW:-../statusbar/TextWindow.h}; MS=${MSB_MS:-../statusbar/MacSwitcher.h}; MSM=${MSB_MSM:-../statusbar/MacSwitcherSM.h}
-D=${MSB_D:-../statusbar/Desktop.h}; NW=${MSB_NW:-../statusbar/NativeWindow.h}; SK=${MSB_SK:-../statusbar/SMSpotKeyboard.h}
+[ -n "${MSB_SB:-}" ] || { mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; }; SB=${MSB_SB:-"$W/sb0/StatusBar.x"}; DT=${MSB_DT:-../statusbar/MSBDDebugTriggers.x}; TW=${MSB_TW:-../statusbar/MSBDNativeWindowFinder.m}; MS=${MSB_MS:-../statusbar/MSBDMacSwitcher.m}; MSM=${MSB_MSM:-../statusbar/MSBDMacSwitcher.m}
+if [ -z "${MSB_D:-}" ]; then awk '/^\/\/ ==== Desktop \(/,/^\/\/ ==== end Desktop ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-desk.h"; D="$W/sec-desk.h"; else D="$MSB_D"; fi; NW=${MSB_NW:-../statusbar/MSBDNativeWindowFinder.m}; if [ -z "${MSB_SK:-}" ]; then awk '/^\/\/ ==== SECTION: SMSpotKeyboard\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMSpotKeyboard\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/sec-sk.h"; SK="$W/sec-sk.h"; else SK="$MSB_SK"; fi
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
 check "the debug key loggers ([keys], [keyrecv], [mswkey]) log a key typed into a text input only as 'a typed key'" \
-  "grep -q 'DMLog(DMKeyLogHides(p) ? @\"\\[keys\\] SpringBoard -pressesBegan: a typed key' $SB && grep -q 'DMLog(DMKeyLogHides(p) ? @\"\\[keyrecv\\] SpringBoard got a typed key' $SB && grep -q 'DMLog(DMKeyLogHides(p) ? @\"\\[mswkey\\] SpringBoard press: a typed key' $MS \
-   && [ \$(grep -c '\\[keys\\] SpringBoard -pressesBegan: key 0x' $SB) = 1 ] && [ \$(grep -c '\\[keyrecv\\] SpringBoard got key usage' $SB) = 1 ] && [ \$(grep -c '\\[mswkey\\] SpringBoard press: key 0x' $MS) = 1 ]"
+  "grep -q 'DMLog(DMKeyLogHides(p) ? @\"\\[keys\\] SpringBoard -pressesBegan: a typed key' $SB && grep -q 'DMLog(DMKeyLogHides(p) ? @\"\\[keyrecv\\] SpringBoard got a typed key' $DT && grep -q 'DMLog(DMKeyLogHides(p) ? @\"\\[mswkey\\] SpringBoard press: a typed key' $MS \
+   && [ \$(grep -c '\\[keys\\] SpringBoard -pressesBegan: key 0x' $SB) = 1 ] && [ \$(grep -c '\\[keyrecv\\] SpringBoard got key usage' $DT) = 1 ] && [ \$(grep -c '\\[mswkey\\] SpringBoard press: key 0x' $MS) = 1 ]"
 check "  ... hidden: neither Command nor Control held (Esc aside) while any text input of a key window has the typing (debug builds only)" \
   "fnf 'static BOOL DMKeyLogHides(UIPress *p) {' $SB | grep -qF 'if ((m & (UIKeyModifierCommand | UIKeyModifierControl)) || p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape) return NO;' \
    && fnf 'static BOOL DMKeyLogHides(UIPress *p) {' $SB | grep -qF 'return DMSBTextInputTypingBut(nil, nil);' && awk '/^#if DEBUG/{d=1} /^#endif/{d=0} /^static BOOL DMKeyLogHides/{print d; exit}' $SB | grep -qx 1"
@@ -41,9 +43,10 @@ check "  ... the native windows: a touch that is the typing's activates nothing 
    && grep -q '^static BOOL DMDesktopTypingTakes(CGPoint sp, UIScreen \\*screen);' $NW"
 check "  ... the desktop: a name being typed ends only for a touch that is not the typing's (the edit menu over it is)" \
   "fnf '- (void)dm_touchBegan:(UITouch *)t {' $D | grep -qF 'if (_renameField && DMDesktopTypingTakes(sp, t.window.screen)) return;' && ! fnf '- (void)dm_touchBegan:(UITouch *)t {' $D | grep -qF 'if (_renameField && DMPointOnOwnKeyboard(sp)) return;'"
+IR=${MSB_IR:-../statusbar/MSBDInputRouter.x}
 check "  ... Stage Manager's window gestures leave the typing's touches (by the window's hit test: the edit menu too), the screen-edge pulls a note's grip" \
-  "grep -qF 'BOOL typing = DMDesktopTypingTouch(touch, NULL);' $SB && grep -qF 'DMNativeWindow *w = typing ? nil : DMNativeWindowForTouch(touch, NULL);' $SB && grep -qF 'if ((w || typing) && !DMNativeSystemGestureStays(self, g)) {' $SB \
-   && grep -qF 'if ((DMNativeWindowForTouch(touch, &chrome) && chrome) || (DMDesktopTypingTouch(touch, &chrome) && chrome)) {' $SB && ! grep -q 'DMDesktopRenameFieldTouch' $SB $D \
+  "grep -qF 'BOOL typing = DMDesktopTypingTouch(touch, NULL);' $IR && grep -qF 'DMNativeWindow *w = typing ? nil : DMNativeWindowForTouch(touch, NULL);' $IR && grep -qF 'if ((w || typing) && !DMNativeSystemGestureStays(self, g)) {' $IR \
+   && grep -qF 'if ((DMNativeWindowForTouch(touch, &chrome) && chrome) || (DMDesktopTypingTouch(touch, &chrome) && chrome)) {' $IR && ! grep -q 'DMDesktopRenameFieldTouch' $SB $IR $D \
    && fnf '__attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onGrip) {' $D | grep -q 'DMDesktopTypingWindowTakes(p, screen)' && ! fnf '__attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onGrip) {' $D | grep -q 'DMPointOnOwnKeyboard'"
 check "  ... the engines' keyboard gate: no app window takes the keys while the desktop types (both of its lines)" \
   "[ \$(grep -cF 'NSString *active = (DMNativeActiveApp() || DMDesktopTypingNow()) ? nil : [DMActiveApp() bundleIdentifier];' $SB) = 2 ] && ! grep -qF 'NSString *active = DMNativeActiveApp() ? nil : [DMActiveApp() bundleIdentifier];' $SB"
@@ -59,10 +62,10 @@ check "  ... the desktop's own typing window never counts as another text field 
 check "  ... the shared typing helpers are the desktop's (DMDesktopTyping*), each out of line: inlined into Finder's or the engines' code a crash would turn those off" \
   "ok=1; for f in 'static BOOL DMDesktopTypingWindowTakes(CGPoint sp, UIScreen \\*screen)' 'static BOOL DMDesktopTypingTakes(CGPoint sp, UIScreen \\*screen)' 'static BOOL DMDesktopTypingTouch(UITouch \\*t, BOOL \\*onGrip)' 'static BOOL DMDesktopTypingNow(void)' 'static void DMDesktopTypingEnd(NSString \\*why)'; do grep -q \"^__attribute__((noinline)) \$f {\" $D || ok=0; done; [ \$ok = 1 ]"
 # ---- the notes (C3): the desktop's one-line branches ----
-DN=${MSB_DN:-../statusbar/DesktopNotes.h}; FI=${MSB_FI:-../statusbar/Finder.h}; CR=${MSB_CR:-crashmap-rules.txt}; PL=${MSB_PL:-../statusbar/macstatusbarprefs/Resources/Desktop.plist}
+if [ -z "${MSB_DN:-}" ]; then awk '/^\/\/ ==== DesktopNotes \(/,/^\/\/ ==== end DesktopNotes ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-notes.h"; DN="$W/sec-notes.h"; else DN="$MSB_DN"; fi; FI=${MSB_FI:-../statusbar/MSBDNativeWindowFinder.m}; CR=${MSB_CR:-crashmap-rules.txt}; PL=${MSB_PL:-../statusbar/macstatusbarprefs/Resources/Desktop.plist}
 RL=${MSB_RL:-../statusbar/macstatusbarprefs/MSBRootListController.m}; PR=${MSB_PR:-../layout/DEBIAN/postrm}
 check "DesktopNotes.h is included at the end of Desktop.h, its methods declared as DMDesktop's Notes category before the desktop's code" \
-  "[ \"\$(grep -v '^\$' $D | tail -1)\" = '#include \"DesktopNotes.h\"   // (Sticky Notes on the desktop, 1.8.8.1: the -dm_note... methods, their views and store)' ] && grep -q '^@interface DMDesktop (Notes) <UITextViewDelegate>' $D && grep -q '^@implementation DMDesktop (Notes)' $DN"
+  "awk '/^\\/\\/ ==== Desktop \\(/{d=NR} /^\\/\\/ ==== DesktopNotes \\(/{n=NR} END{exit !(d && n && n > d)}' ../statusbar/MSBDDesktopNotes.m && grep -q '^@interface DMDesktop (Notes) <UITextViewDelegate>' $D && grep -q '^@implementation DMDesktop (Notes)' $DN"
 check "  ... each branch in Desktop.h is a one-line call into a -dm_note... method (a crash there is the notes', not the desktop's)" \
   "grep -qF '    [self dm_noteInit];   // (its sticky notes' $D && fnf '- (void)dm_detach {' $D | grep -qF '[self dm_noteEnd:@\"the desktop was taken off its page\"];' && fnf '- (void)dm_tick {' $D | grep -qF '[self dm_noteTick];' \
    && fnf '- (void)dm_placer:(DMPlacer *)pl area:(CGRect)area {' $D | awk '/DMPlacerInitDir\\(/{a=NR} /\\[self dm_noteTakeInto:pl\\];/{b=NR} END{exit !(a && b > a)}' \
@@ -119,10 +122,10 @@ EOF
 check "  ... no log line names a note's text, its text view or the store's notes (ids, counts, lengths, frames only): lint of every DMLog line" "[ ! -s '$W/lint.txt' ]"
 [ -s "$W/lint.txt" ] && sed 's/^/        /' "$W/lint.txt"
 check "  ... axdump prints a note's value as its length (StatusBar.x), the crash cause hides a note's details (CauseHide.h, C1)" \
-  "grep -qF 'DMStickyAXDumpValue(v) ?: v.accessibilityValue ?: @\"\"' $SB && fnf '__attribute__((noinline)) static NSString *DMStickyAXDumpValue(UIView *v) {' $DN | grep -c 'characters)\"' | grep -qx 2"
+  "grep -qF 'DMStickyAXDumpValue(v) ?: v.accessibilityValue ?: @\"\"' $DT && fnf '__attribute__((noinline)) static NSString *DMStickyAXDumpValue(UIView *v) {' $DN | grep -c 'characters)\"' | grep -qx 2"
 check "the crash guard: Show Sticky Notes is the notes' target; the notes' sym rule before the desktop's, their file rule before Desktop.h's; DMTextViewEditKey passed over" \
   "grep -qx 'target stickyNotes pref com.besiktasliseba.macstatusbar stickyNotes 0 1 Show Sticky Notes|the sticky notes' $CR \
-   && awk '/^sym MacStatusBarCore \\^\\(_\\*\\(DMSticky\\|MSBDSticky\\)\\[A-Z\\]/{a=NR} /^sym MacStatusBarCore \\^_\\?DMDesktop\\[A-Z\\] desktopIcons/{b=NR} /^file MacStatusBarCore \\^DesktopNotes\\\\.h\\$ stickyNotes/{c=NR} /^file MacStatusBarCore \\^Desktop\\(Names\\|Corner\\)\\?/{d=NR} /^sym MacStatusBarCore \\^_\\*DMTextViewEditKey\\$ transparent/{e=NR} END{exit !(a && b > a && c && d > c && e && e < b)}' $CR"
+   && awk '/^sym MacStatusBarCore \\^\\(_\\*\\(DMSticky\\|MSBDSticky\\)\\[A-Z\\]/{a=NR} /^sym MacStatusBarCore \\^_\\?DMDesktop\\[A-Z\\] desktopIcons/{b=NR} /^file MacStatusBarCore \\^StickyNotes\\\\.h\\$ stickyNotes/{c=NR} /^file MacStatusBarCore \\^\\(DesktopNames\\\\.h\\|DesktopPlace\\\\.h\\|MSBDDesktopNotes\\\\.m\\)\\$ desktopIcons/{d=NR} /^sym MacStatusBarCore \\^_\\*DMTextViewEditKey\\$ transparent/{e=NR} END{exit !(a && b > a && c && d > c && e && e < b)}' $CR"
 python3 - "$CR" > "$W/rules.txt" 2>&1 <<'EOF' || true
 import re, sys
 rules = []

@@ -25,8 +25,14 @@ sites() {   # sites <root>: 0 when every site is as built
 python3 -I - "$1" <<'PY'
 import sys, re
 R = sys.argv[1]
-def rd(p): return open(R + '/' + p, errors='replace').read()
-M, S, F, C, P, H = rd('statusbar/macpointer/MacPointer.x'), rd('statusbar/StatusBar.x'), rd('statusbar/ResizeFact.h'), rd('tools/crashmap-rules.txt'), rd('macsettings/PointerSettings.x'), rd('common/MacResizeCursor.h')
+import os
+def rd(p): return open(R + '/' + p, errors='replace').read() if os.path.exists(R + '/' + p) else ''
+def sec(txt, nm):
+    m = re.search(r'^// ==== SECTION: ' + re.escape(nm) + r' ====\n([\s\S]*?)^// ==== END SECTION: ' + re.escape(nm) + r' ====$', txt, re.M)
+    return m.group(1) if m else ''
+IR, IRH, DT, LE = rd('statusbar/MSBDInputRouter.x'), rd('statusbar/MSBDInputRouter.h'), rd('statusbar/MSBDDebugTriggers.x'), rd('statusbar/MSBDLegacyEngines.x')
+M, S, SM, C, P, H = rd('statusbar/macpointer/MacPointer.x'), rd('statusbar/StatusBar.x'), rd('statusbar/MSBDStageManager.x'), rd('tools/crashmap-rules.txt'), rd('macsettings/PointerSettings.x'), rd('common/MacResizeCursor.h')
+F = rd('statusbar/ResizeFact.h') or sec(IR, 'ResizeFact.h')
 def fn(src, head):
     i = src.find(head)
     if i < 0: return ''
@@ -74,14 +80,14 @@ check('M8 the getters found once per class (a method, else the ivar; no key-valu
       'static void MPGetterFind(MPGetter *g, Class c, const char *sel, const char *ivarName, char want) {' in M and 'valueForKey' not in fn(M, 'static MPStateInfo *MPRecordState(UIViewController *c, id state) {')
       and 'valueForKey' not in fn(M, 'static NSArray *MPStateAccessories(id state) {') and 'valueForKey' not in fn(M, 'static BOOL MPStatePressed(id state) {'))
 # SpringBoard
-check('S1 StatusBar.x: ResizeFact.h right after SMResizeEdges.h; DMRZFollow declared before its use',
-      before(S, '#include "SMResizeEdges.h"', '#include "ResizeFact.h"') and S.find('#include "ResizeFact.h"') - S.find('#include "SMResizeEdges.h"') < 200
-      and before(S, 'static void DMRZFollow(BOOL styleMac);', 'DMRZFollow(on);'))
-tick = fn(S, 'static void DMPointerBridgeTick(void) {')
+check('S1 MSBDInputRouter.x / StatusBar.x: ResizeFact.h section in MSBDInputRouter.x; DMRZFollow declared before its use',
+      '// ==== SECTION: ResizeFact.h ====' in IR and ('#include "SMResizeEdges.h"' in S or '// ==== SECTION: SMResizeEdges.h ====' in SM)
+      and before(IR, 'static void DMRZFollow(BOOL styleMac);', 'DMRZFollow(on);'))
+tick = fn(IR, 'static void DMPointerBridgeTick(void) {')
 check('S2 on / off with the Mac pointer: at once after a Pointer Style change and every 2 s at either pace, inside the MacPointer bridge',
       'gDMPtrStyleMac = on; gDMPtrResizeOn = resize; DMPointerAnimTick();' in tick and before(tick, 'gDMPtrStyleMac = on; gDMPtrResizeOn = resize; DMPointerAnimTick();', 'DMRZFollow(on);')
       and 'if (CACurrentMediaTime() - lastResizeFollow > 1.9) { lastResizeFollow = CACurrentMediaTime(); DMRZFollow(gDMPtrStyleMac); }' in tick
-      and S.find('// ===== MacPointer bridge') < S.find('static void DMPointerBridgeTick(void) {') < S.find('// ===== end MacPointer bridge'))
+      and IR.find('// ===== MacPointer bridge') < IR.find('static void DMPointerBridgeTick(void) {') < IR.find('// ===== end MacPointer bridge'))
 fo = fn(F, 'static void DMRZFollow(BOOL styleMac) {')
 check('S3 on only with Mac Resize Pointers, Pointer Style Mac, a trackpad or mouse, MacPointer drawing and the crash guard\'s piece not off (the switch read before anything else); the hook goes in at the first switch-on; each switch says 0 first (off: the fact goes; on: an earlier SpringBoard\'s word goes)',
       'BOOL on = styleMac && gDMPtrResizeOn && gDMPointerAttached && !DMRZSkipped() && MSBDMPVerdictDraws(MSBDMPVerdict(DMRZPointerStatus()));' in fo
@@ -116,14 +122,14 @@ check('S9 no pointer interaction or holder on the grips (B0: the pointer never r
       'UIPointerInteraction' not in F and len(gsec) > 1000 and 'MSHookMessageEx' not in gsec and '%hook' not in F)
 # F51b: the engines' grips (SpringBoard, ResizeFact.h)
 gf = fn(F, 'static void DMRZGripsFollow(void) {')
-PR = rd('statusbar/PointerRegion.h')
+PR = rd('statusbar/PointerRegion.h') or sec(IR, 'PointerRegion.h')
 check('G1 the hover is watched on each display\'s system gestures window by PointerRegion.h\'s recognizer (prevents nothing, prevented by nothing), its own key; only while the Mac pointer draws and an engine has a shown grip; removed when off',
       'h = [[DMPtrHoverRecognizer alloc] initWithTarget:sink action:@selector(hover:)];' in gf and 'h.cancelsTouchesInView = NO; h.delaysTouchesBegan = NO; h.delaysTouchesEnded = NO;' in gf
       and "if (![NSStringFromClass([w class]) isEqualToString:@\"_UISystemGestureWindow\"]) continue;" in gf and 'objc_getAssociatedObject(w, kDMRZHoverKey)' in gf
       and 'if (!gRZOn || DMActiveEngine() == DMEngineNone) want = NO;' in gf and 'want = ts.count > 0;' in gf and '[w removeGestureRecognizer:h];' in gf
       and 'else { DMRZGripClear(); DMRZGripTimerSet(NO); gRZTakers = nil; gRZGripDragging = NO; }' in gf
       and '- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other { return NO; }' in PR and '- (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other { return NO; }' in PR
-      and before(S, '#include "PointerRegion.h"', '#include "ResizeFact.h"'))
+      and before(IR, '// ==== SECTION: PointerRegion.h ====', '// ==== SECTION: ResizeFact.h ===='))
 fo2 = fn(F, 'static void DMRZFollow(BOOL styleMac) {')
 check('G2 the grips follow the Mac pointer\'s switch at once and every 2 s (while on)', fo2.count('DMRZGripsFollow();') == 2 and before(fo2, 'if (on) DMRZInstall(); else gRZOwner = nil;', 'DMRZGripsFollow();')
       and before(fo2, 'if (!gRZOn) return;', 'if (gRZSaid) {'))
@@ -162,10 +168,10 @@ gdr = fn(F, 'static void DMRZGripDrag(CGPoint p, UIScreen *s, UIGestureRecognize
 check('G8 a grip\'s drag feeds its own point (no hovers then) from our three engines\' drag code, only for a drag that began with a grip\'s fact; its end decides at the release point (review F51b finding 1)',
       'if (st == UIGestureRecognizerStateBegan) gRZGripDragging = DMRZGripFactStands();' in gdr and before(gdr, 'gRZGripDragging = NO;', 'DMRZGripDecide(p, s, NO, YES);')
       and 'DMRZGripPointSet(p, s);' in gdr
-      and 'DMRZGripDrag(p, w.screen, g.state);' in fn(S, '- (void)pan:(UIPanGestureRecognizer *)g {')
-      and 'if (sc) DMRZGripDrag([sup convertPoint:[g locationInView:sup] toCoordinateSpace:sc.coordinateSpace], sc, s);' in fn(S, '- (void)step:(UIPanGestureRecognizer *)g {')
-      and 'DMRZGripDrag([g.view convertPoint:[g locationInView:g.view] toCoordinateSpace:me.window.screen.coordinateSpace], me.window.screen, g.state);' in S
-      and 'static void DMRZGripDrag(CGPoint p, UIScreen *s, UIGestureRecognizerState st);' in S)
+      and 'DMRZGripDrag(p, w.screen, g.state);' in fn(LE, '- (void)pan:(UIPanGestureRecognizer *)g {')
+      and 'if (sc) DMRZGripDrag([sup convertPoint:[g locationInView:sup] toCoordinateSpace:sc.coordinateSpace], sc, s);' in fn(LE, '- (void)step:(UIPanGestureRecognizer *)g {')
+      and 'DMRZGripDrag([g.view convertPoint:[g locationInView:g.view] toCoordinateSpace:me.window.screen.coordinateSpace], me.window.screen, g.state);' in LE
+      and '#define DMRZGripDrag MSBDInput_DMRZGripDrag' in IRH)
 check('G9 cost: most hovers end at the quick no in the window\'s own space (no conversion); the follow walks no windows at rest (on: only after a hover; off: only with windows)',
       'if (!near && !DMRZGripFactStands()) { gRZGripShown = nil; DMRZGripTimerSet(NO); }' in gh and before(gh, 'CGRectContainsPoint(CGRectInset(t->local, -4.0, -4.0), lp)', 'CGPoint p = [v convertPoint:lp toCoordinateSpace:s.coordinateSpace];')
       and 'else if (!gRZGripsOn ? DMWindowWorkNeeded() : gRZHoverAt > lookedAt) {' in gf)
@@ -194,7 +200,7 @@ check('M12 a grip\'s word starts its lease and draws again when it ends with no 
 check('M13 the latch\'s grace after the button-up holds the glyph until SpringBoard\'s word, and its end draws again',
       'held = MSBDResizeLatchHolds(&gMPResizeLatch, now);' in up and 'look = MSBDPointerLook(beamShape, accessories, factHere, evidence, held);' in up
       and 'dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((MSBD_RZ_LATCH_GRACE + 0.02) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MPUpdateAll(); });' in sps)
-check('S11 rzinfo (debug): the grips, the recognizers, the fact', 'else if ([cmd isEqualToString:@"rzinfo"]) DMRZInfo();' in S and '#if DEBUG\nstatic void DMRZInfo(void);' in S)
+check('S11 rzinfo (debug): the grips, the recognizers, the fact', 'else if ([cmd isEqualToString:@"rzinfo"]) DMRZInfo();' in (S + '\n' + DT) and '#if DEBUG\n#define DMRZInfo MSBDInput_DMRZInfo' in IRH)
 # Settings > Pointer > Mac Resize Pointers (1.8.9, KT 25 Nov): on by default on iPadOS 18, off on 15-17; off, nothing of F51 / F51b runs
 ro = fn(M, 'static void MPResizeRead(void) {')
 rf = fn(M, 'static void MPResizeForget(void) {')
@@ -226,8 +232,8 @@ check('W5 SpringBoard: the switch read with Pointer Style (never set: per iPadOS
       'v = CFPreferencesCopyValue(CFSTR(MSBD_RZ_PREF_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);' in tick
       and 'BOOL resize = MSBDResizePointersOn(MSBDResizePointersStored(v), osMajor);' in tick and 'osMajor = (long)[[NSProcessInfo processInfo] operatingSystemVersion].majorVersion;' in tick
       and '| (on && resize ? MSBD_RZ_CONFIG_BIT : 0);' in tick and before(tick, 'BOOL resize = MSBDResizePointersOn(', 'gDMPtrResizeOn = resize;') and before(tick, 'gDMPtrResizeOn = resize;', 'DMRZFollow(on);')
-      and before(tick, 'if (gDMPointerPrefsStale || CACurrentMediaTime() - lastPrefs > 30.0) {', 'BOOL resize = ') and 'static BOOL gDMPtrResizeOn = NO;' in S
-      and before(S, '#include "../common/MacResizeCursor.h"', 'static void DMPointerBridgeTick(void) {') and before(S, 'static BOOL gDMPtrResizeOn = NO;', '#include "ResizeFact.h"'))
+      and before(tick, 'if (gDMPointerPrefsStale || CACurrentMediaTime() - lastPrefs > 30.0) {', 'BOOL resize = ') and 'static BOOL gDMPtrResizeOn = NO;' in IR
+      and before(IR, '#include "../common/MacResizeCursor.h"', 'static void DMPointerBridgeTick(void) {') and before(IR, 'static BOOL gDMPtrResizeOn = NO;', '// ==== SECTION: ResizeFact.h ===='))
 check('W6 SpringBoard off: the follow ends before anything is read, said or walked (off from the start: no word, no hook, no recognizer)',
       'if (!gRZOn) return;   // (off: nothing more' in fo and before(fo, 'if (!gRZOn) return;', 'if (gRZSaid) {') and before(fo, 'return;\n    }\n    if (!gRZOn) return;', 'DMRZGripsFollow();   // (F51b: an engine window'))
 rz = mac[mac.find('PSSpecifier *gr = [PSSpecifier groupSpecifierWithName:nil];'):mac.find('if (MSBDHypervisorCapable()) {')]
@@ -245,12 +251,16 @@ echo "== 2. sites"
 R=$(cd .. && pwd)
 if sites "$R"; then :; else FAILS=$((FAILS + 1)); fi
 echo "== 3. made-to-fail copies (each must fail)"
+awk '/^\/\/ ==== SECTION: ResizeFact\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: ResizeFact\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/orig-ResizeFact.h"
+awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/orig-PointerRegion.h"
 mtf() {   # mtf <label> <file> <perl substitution>: a copy of the tree with that change must fail the sites (or, for the header, the unit test)
-  local d="$W/m"; rm -rf "$d"; mkdir -p "$d/statusbar/macpointer" "$d/common" "$d/tools" "$d/macsettings"
-  cp ../statusbar/macpointer/MacPointer.x ../statusbar/macpointer/MPAside.h "$d/statusbar/macpointer/"; cp ../statusbar/StatusBar.x ../statusbar/ResizeFact.h ../statusbar/PointerRegion.h "$d/statusbar/"; cp ../tools/crashmap-rules.txt "$d/tools/"
+  local d="$W/m" orig="../$2"; rm -rf "$d"; mkdir -p "$d/statusbar/macpointer" "$d/common" "$d/tools" "$d/macsettings"
+  [ "$2" = "statusbar/ResizeFact.h" ] && orig="$W/orig-ResizeFact.h"
+  [ "$2" = "statusbar/PointerRegion.h" ] && orig="$W/orig-PointerRegion.h"
+  cp ../statusbar/macpointer/MacPointer.x ../statusbar/macpointer/MPAside.h "$d/statusbar/macpointer/"; cp ../statusbar/StatusBar.x ../statusbar/MSBDStageManager.x ../statusbar/MSBDLegacyEngines.x ../statusbar/MSBDInputRouter.x ../statusbar/MSBDInputRouter.h ../statusbar/MSBDDebugTriggers.x "$d/statusbar/"; cp "$W/orig-ResizeFact.h" "$d/statusbar/ResizeFact.h"; cp "$W/orig-PointerRegion.h" "$d/statusbar/PointerRegion.h"; cp ../tools/crashmap-rules.txt "$d/tools/"
   cp ../macsettings/PointerSettings.x "$d/macsettings/"; cp ../common/MacResizeCursor.h "$d/common/"
   perl -0pi -e "$3" "$d/$2"
-  if cmp -s "$d/$2" "../$2"; then echo "FAIL  made-to-fail ($1): the change did not apply"; FAILS=$((FAILS + 1)); return; fi
+  if cmp -s "$d/$2" "$orig"; then echo "FAIL  made-to-fail ($1): the change did not apply"; FAILS=$((FAILS + 1)); return; fi
   if Q=1 sites "$d" > /dev/null 2>&1; then echo "FAIL  made-to-fail ($1): not caught"; FAILS=$((FAILS + 1)); else [ -n "$Q" ] || echo "PASS  made-to-fail ($1): caught"; fi
 }
 mtf "the old beam rule (any type 4 is text) on 18 too" statusbar/macpointer/MacPointer.x 's/look = MSBDPointerLook\(beamShape,/look = MSBDPointerLook(beamShape || type == 4,/'
@@ -258,7 +268,7 @@ mtf "the arrows recorded after iPadOS's update" statusbar/macpointer/MacPointer.
 mtf "the fact read at rest" statusbar/macpointer/MacPointer.x 's/if \(fact.kind && !held\) \{/if (!held) {/'
 mtf "the shadow left on the arrow's path" statusbar/macpointer/MacPointer.x 's/a.path = wantPath; a.shadowPath = wantPath;/a.path = wantPath;/'
 mtf "the fact's note never registered" statusbar/macpointer/MacPointer.x 's/notify_register_dispatch\(MSBD_RZ_NOTE, &resizeToken/notify_register_check(MSBD_RZ_NOTE, &resizeToken/'
-mtf "the 2 s follow left out" statusbar/StatusBar.x 's/ DMRZFollow\(gDMPtrStyleMac\); \}/ }/'
+mtf "the 2 s follow left out" statusbar/MSBDInputRouter.x 's/ DMRZFollow\(gDMPtrStyleMac\); \}/ }/'
 mtf "on whatever MacPointer says" statusbar/ResizeFact.h 's/ && MSBDMPVerdictDraws\(MSBDMPVerdict\(DMRZPointerStatus\(\)\)\);/;/'
 mtf "on with no trackpad or mouse (reads at rest)" statusbar/ResizeFact.h 's/ && gDMPointerAttached && !DMRZSkipped\(\)/ \&\& !DMRZSkipped()/'
 mtf "edge 0 clears another window's fact" statusbar/ResizeFact.h 's/    if \(owner && cur && owner != cur\) return;\n//'
@@ -281,7 +291,7 @@ mtf "F51b: no check while a grip's fact stands" statusbar/ResizeFact.h 's/    gR
 mtf "F51b: the lease never said again" statusbar/ResizeFact.h 's/case MSBD_RZ_GRIP_SAY_AGAIN: DMRZSetAgain\(t->view, f, YES\); break;/case MSBD_RZ_GRIP_SAY_AGAIN: break;/'
 mtf "F51b: the fade does not clear" statusbar/ResizeFact.h 's/v == MSBDPointerFadeHidden && gRZGripsOn\) \{ DMRZGripClear\(\); DMRZGripTimerSet\(NO\); \}/v == MSBDPointerFadeHidden \&\& gRZGripsOn) { }/'
 mtf "F51b: a covered grip shows" statusbar/ResizeFact.h 's/if \(DMRZCoveredAt\(p, s, w.windowLevel\)\) \{ gRZCovered = t; return nil; \}//'
-mtf "F51b: Zetsu's drag point not fed" statusbar/StatusBar.x 's/    DMRZGripDrag\(p, w.screen, g.state\);[^\n]*\n//'
+mtf "Zetsu's drag point not fed" statusbar/MSBDLegacyEngines.x 's/    DMRZGripDrag\(p, w.screen, g.state\);[^\n]*\n//'
 mtf "F51b: a drag's end not decided" statusbar/ResizeFact.h 's/        gRZGripDragging = NO;\n        DMRZGripDecide\(p, s, NO, YES\);/        gRZGripDragging = NO;/'
 mtf "F51b: a finger's drag fed too" statusbar/ResizeFact.h 's/gRZGripDragging = DMRZGripFactStands\(\);/gRZGripDragging = YES;/'
 mtf "F51b: a throwing hit test not caught" statusbar/ResizeFact.h 's/        if \(threw\) return YES;\n//'
@@ -298,9 +308,9 @@ mtf "F51b: minimized windows' grips" statusbar/ResizeFact.h 's/ \|\| DMStageMini
 # Mac Resize Pointers (1.8.9)
 mtf "Mac Resize Pointers: the follow does not read the switch" statusbar/ResizeFact.h 's/BOOL on = styleMac && gDMPtrResizeOn && gDMPointerAttached/BOOL on = styleMac \&\& gDMPointerAttached/'
 mtf "Mac Resize Pointers: off walks on after the transition" statusbar/ResizeFact.h 's/    if \(!gRZOn\) return;   \/\/ \(off: nothing more[^\n]*\n//'
-mtf "Mac Resize Pointers: not said to pointeruid" statusbar/StatusBar.x 's/ \| \(on && resize \? MSBD_RZ_CONFIG_BIT : 0\);/;/'
-mtf "Mac Resize Pointers: read once, not live" statusbar/StatusBar.x 's/gDMPtrStyleMac = on; gDMPtrResizeOn = resize;/gDMPtrStyleMac = on; static BOOL rzOnce; if (!rzOnce) { rzOnce = YES; gDMPtrResizeOn = resize; }/'
-mtf "Mac Resize Pointers: the default ignores the iPadOS" statusbar/StatusBar.x 's/MSBDResizePointersOn\(MSBDResizePointersStored\(v\), osMajor\)/MSBDResizePointersOn(MSBDResizePointersStored(v), 18)/'
+mtf "Mac Resize Pointers: not said to pointeruid" statusbar/MSBDInputRouter.x 's/ \| \(on && resize \? MSBD_RZ_CONFIG_BIT : 0\);/;/'
+mtf "Mac Resize Pointers: read once, not live" statusbar/MSBDInputRouter.x 's/gDMPtrStyleMac = on; gDMPtrResizeOn = resize;/gDMPtrStyleMac = on; static BOOL rzOnce; if (!rzOnce) { rzOnce = YES; gDMPtrResizeOn = resize; }/'
+mtf "Mac Resize Pointers: the default ignores the iPadOS" statusbar/MSBDInputRouter.x 's/MSBDResizePointersOn\(MSBDResizePointersStored\(v\), osMajor\)/MSBDResizePointersOn(MSBDResizePointersStored(v), 18)/'
 mtf "Mac Resize Pointers: pointeruid's off look not 1.8.8.4's" statusbar/macpointer/MacPointer.x 's/if \(!rzOn\) look = MSBDPointerLook1884\(type, sb\);/if (!rzOn) look = MSBDPointerLook(MSBDPointerBeamShape(type, sb.size.width, sb.size.height), 0, NO, NO, NO);/'
 mtf "Mac Resize Pointers: the record kept while off" statusbar/macpointer/MacPointer.x 's/MPStateInfo \*si = MPResizeOn\(\) \? MPRecordState\(\(UIViewController \*\)self, state\) : nil;/MPStateInfo *si = MPRecordState((UIViewController *)self, state);/'
 mtf "Mac Resize Pointers: nothing forgotten when switched off" statusbar/macpointer/MacPointer.x 's/    if \(!on\) MPResizeForget\(\);\n//'
@@ -360,13 +370,13 @@ swrun() {   # swrun <tree> <label> <quiet>: the harness built on that tree's Res
 }
 if [ ! -d "$FW/UIKit.framework" ]; then echo "FAIL  no Mac Catalyst UIKit in $SDK"; FAILS=$((FAILS + 1))
 else
-  mkdir -p "$W/now/statusbar" "$W/now/common"; cp ../statusbar/ResizeFact.h "$W/now/statusbar/"; cp ../common/MacResizeCursor.h ../common/PointerFade.h ../common/MacPointerStatus.h "$W/now/common/"
+  mkdir -p "$W/now/statusbar" "$W/now/common"; cp "$W/orig-ResizeFact.h" "$W/now/statusbar/ResizeFact.h"; cp ../common/MacResizeCursor.h ../common/PointerFade.h ../common/MacPointerStatus.h "$W/now/common/"
   swrun "$W/now" "this tree" || FAILS=$((FAILS + 1))
   RZT_SKIPPED=1 swrun "$W/now" "this tree, the crash guard's piece off" || FAILS=$((FAILS + 1))
   # made-to-fail: no clear of an earlier SpringBoard's word while the piece is off (pointeruid would draw it: the switch's review, finding 1)
-  mkdir -p "$W/nc/statusbar"; cp -R "$W/now/common" "$W/nc/"; cp ../statusbar/ResizeFact.h "$W/nc/statusbar/"
+  mkdir -p "$W/nc/statusbar"; cp -R "$W/now/common" "$W/nc/"; cp "$W/orig-ResizeFact.h" "$W/nc/statusbar/ResizeFact.h"
   perl -0pi -e 's/    if \(!cleared && gDMPtrResizeOn\) \{ cleared = YES; DMRZSay\(0\); \}\n//' "$W/nc/statusbar/ResizeFact.h"
-  if cmp -s "$W/nc/statusbar/ResizeFact.h" ../statusbar/ResizeFact.h; then echo "FAIL  made-to-fail (no clear with the piece off): the change did not apply"; FAILS=$((FAILS + 1))
+  if cmp -s "$W/nc/statusbar/ResizeFact.h" "$W/orig-ResizeFact.h"; then echo "FAIL  made-to-fail (no clear with the piece off): the change did not apply"; FAILS=$((FAILS + 1))
   elif RZT_SKIPPED=1 swrun "$W/nc" "no clear with the piece off" 1; then echo "FAIL  made-to-fail (no clear with the piece off): not caught"; FAILS=$((FAILS + 1))
   else [ -n "$Q" ] || echo "PASS  made-to-fail (no clear of an earlier SpringBoard's word with the crash guard's piece off): caught"; fi
   # the follow before the switch (1.8.9's F51b head): its off rows must fail; without that commit here, a note
@@ -377,9 +387,9 @@ else
     else echo "FAIL  made-to-fail (1.8.9's follow before the switch): not caught (rc $r)"; FAILS=$((FAILS + 1)); fi
   else echo "NOTICE 1.8.9's ResizeFact.h before the switch (8303088d) is not in this checkout's history: not played"; fi
   # made-to-fail: the switch read after MacPointer's word (it must stop the follow before anything is read)
-  mkdir -p "$W/late/statusbar"; cp -R "$W/now/common" "$W/late/"; cp ../statusbar/ResizeFact.h "$W/late/statusbar/"
+  mkdir -p "$W/late/statusbar"; cp -R "$W/now/common" "$W/late/"; cp "$W/orig-ResizeFact.h" "$W/late/statusbar/ResizeFact.h"
   perl -0pi -e 's/BOOL on = styleMac && gDMPtrResizeOn && gDMPointerAttached && !DMRZSkipped\(\) && MSBDMPVerdictDraws\(MSBDMPVerdict\(DMRZPointerStatus\(\)\)\);/BOOL on = styleMac \&\& gDMPointerAttached \&\& !DMRZSkipped() \&\& MSBDMPVerdictDraws(MSBDMPVerdict(DMRZPointerStatus())) \&\& gDMPtrResizeOn;/' "$W/late/statusbar/ResizeFact.h"
-  if cmp -s "$W/late/statusbar/ResizeFact.h" ../statusbar/ResizeFact.h; then echo "FAIL  made-to-fail (the switch read last): the change did not apply"; FAILS=$((FAILS + 1))
+  if cmp -s "$W/late/statusbar/ResizeFact.h" "$W/orig-ResizeFact.h"; then echo "FAIL  made-to-fail (the switch read last): the change did not apply"; FAILS=$((FAILS + 1))
   elif swrun "$W/late" "the switch read last" 1; then echo "FAIL  made-to-fail (the switch read last): not caught"; FAILS=$((FAILS + 1))
   else [ -n "$Q" ] || echo "PASS  made-to-fail (the switch read last, MacPointer's word read while off): caught"; fi
 fi

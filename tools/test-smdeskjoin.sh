@@ -12,7 +12,8 @@ clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tdj
 # desktop, no new iPad desktop for a full TV desktop, nothing recorded on the iPad's current desktop after the join.
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-D=../statusbar/SMDesktop.h
+awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMDesktop.h"
+D="$W/SMDesktop.h"
 body() { awk '/^__attribute__\(\(noinline\)\) static void DMSMJoinStageAsked\(/,/^}/' $D; }
 check "tv: the asked join knows its display before any flag is read" \
   "body | awk '/BOOL tv = !DMSMIsMainIdentity\\(identity\\);/{a=NR} /flags \\|= DMSMJoinOtherDesk;/{if(!b)b=NR} END{exit !(a && b && a < b)}'"

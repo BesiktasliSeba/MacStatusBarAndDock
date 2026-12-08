@@ -267,9 +267,21 @@ static inline BOOL MSBDFileStampOf(const char *path, MSBDFileStamp *out) {
     *out = (MSBDFileStamp){(long long)st.st_mtimespec.tv_sec, (long long)st.st_mtimespec.tv_nsec, (long long)st.st_size};
     return YES;
 }
+// (87, split-brain check: MacStatusBarCore's units -- StatusBar.x and its Wave 1 modules, built with -DMSBD_CORE_SHARED_STATE -- share ONE copy,
+// defined in StatusBar.x (MSBD_CORE_SHARED_STATE_OWNER); every other image keeps its own static copy as before)
+#if defined(MSBD_CORE_SHARED_STATE) && !defined(MSBD_CORE_SHARED_STATE_OWNER)
+__attribute__((visibility("hidden"))) extern NSMutableDictionary *gMSBDDpkgAnswers;
+__attribute__((visibility("hidden"))) extern MSBDFileStamp gMSBDDpkgStamp;
+__attribute__((visibility("hidden"))) extern int gMSBDDpkgReads;
+#elif defined(MSBD_CORE_SHARED_STATE)
+__attribute__((visibility("hidden"))) NSMutableDictionary *gMSBDDpkgAnswers;
+__attribute__((visibility("hidden"))) MSBDFileStamp gMSBDDpkgStamp = {0, 0, -2};
+__attribute__((visibility("hidden"))) int gMSBDDpkgReads;
+#else
 static NSMutableDictionary *gMSBDDpkgAnswers;   // "<package>\n<field>" -> value or NSNull, for the file as stamped below
 static MSBDFileStamp gMSBDDpkgStamp = {0, 0, -2};
 static int gMSBDDpkgReads;                      // (how often the file was really read: the Mac test counts it)
+#endif
 static inline NSString *MSBDPackageFieldCached(NSString *package, NSString *field, BOOL readIfNeeded, BOOL *known) {
     static NSObject *lock; static dispatch_once_t once; dispatch_once(&once, ^{ lock = [NSObject new]; });
     if (known) *known = NO;

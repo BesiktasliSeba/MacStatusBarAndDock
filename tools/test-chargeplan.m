@@ -119,12 +119,14 @@ int main(int argc, char **argv) {
             SimProcStart(900, "otherapp"); SimAddAssertion(900, "ChargeInhibit", "another app's charge hold");
             SimStartJob(700);
             Expect("the M1 at 60 %, an 80 % limit, charging held by another process (reasons 0x4000): the job lets it charge, \"on hold\" at once",
-                   SimPublishedState() == kMSBDChargeStateCharging && !SimCharging() && Why() == kMSBDWhyOnHold && MSBDChargeWordWatts(SimWord()) == 0);
+                   SimPublishedState() == kMSBDChargeStateCharging && !SimCharging() && Why() == kMSBDWhyOnHold && MSBDChargeWordWatts(SimWord()) == 0
+                   && !SimHeldBy(700, "PreventUserIdleSystemSleep"));
             Expect("  ... the footer: \"Charging is on hold.\"; the self-check's log line says why", [Footer() hasPrefix:@"Charging is on hold.\n\n"]
                    && SimLogHas("though allowed (adapter 17 W, 0 mA, reasons 0x4000; why: on hold (not ours)): hold raised and let go"));
             for (int i = 0; i < gSAN; i++) if (gSA[i].pid == 900) { SimRemoveAt(i); break; }
             Look(1);
-            Expect("  ... the other hold let go: charging, no reason", SimCharging() && Why() == kMSBDWhyNone);
+            Expect("  ... the other hold let go: charging, no reason, stay-awake back up",
+                   SimCharging() && Why() == kMSBDWhyNone && SimHeldBy(700, "PreventUserIdleSystemSleep"));
         } else if (!strcmp(s, "holdend") || !strcmp(s, "holdendsoc") || !strcmp(s, "holdendpmu")) {   // (1.8.8.1 review) the job's own hold ends
             // Charge to Full Now at the 80 % limit after 5 minutes on hold (the M1: ChargeInhibit; the A12Z: iPadOS's charge limit; the iPad 2: PMU),
             // the battery as the iPads showed it: the hold's bit read 20 s more, charging again 120 s after the hold ends (PostChargeWaitSeconds)
@@ -250,6 +252,66 @@ int main(int argc, char **argv) {
             gSimBatteryNil = 0; B.cable = 1;
             SimMinutes(1);
             Expect("  ... next 60 s tick reads battery again and holds at 80 %", SimPublishedState() == kMSBDChargeStateOnHold && SimHeldBy(700, "ChargeInhibit") == 1);
+        } else if (!strcmp(s, "weaksleep")) {   // 17.5.1 PMU iPad on 2 W "usb host" below 80 % limit drops stay-awake at 180 s, keeps hysteresis, resumes on trickle/brick
+            SimIPad17(0); B.watts = 2; B.desc = "usb host"; B.soc = 75; gSimWeakMA = 380; SimSettings(80, 1);
+            SimStartJob(700);
+            Expect("17.5.1 on 2 W usb host at 75 % (-380 mA): stay-awake held during initial settle",
+                   SimPublishedState() == kMSBDChargeStateCharging && SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            gSimWeakMA = 22;   // display blanks while waiting: drain drops to -22 mA (constant from 10 s to 180 s, testing PowerTimedDue too)
+            Look(10);
+            Look(169);
+            Expect("  ... 179 s on at steady -22 mA: stay-awake still held", SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            Look(1);
+            Expect("  ... 180 s on: PreventUserIdleSystemSleep dropped so iPad can idle-sleep, state stays Charging, logged once",
+                   SimHeldBy(700, "PreventUserIdleSystemSleep") == 0 && SimPublishedState() == kMSBDChargeStateCharging &&
+                   SimLogCount("stay-awake paused:") == 1);
+            gSimWeakMA = 380; Look(15); gSimWeakMA = 22; Look(15); SimMinutes(5);
+            Expect("  ... hysteresis across -380 mA <-> -22 mA fluctuations: stay-awake never flaps back on, not logged again",
+                   SimHeldBy(700, "PreventUserIdleSystemSleep") == 0 && SimLogCount("stay-awake paused:") == 1 && SimLogCount("stay-awake resumed:") == 0);
+            gSimWeakMA = -87;   // PMU trickle charge: IsCharging 0, Amperage +87 mA
+            Look(5);
+            Expect("  ... PMU trickle (+87 mA, IsCharging 0) on 5 s callback: stay-awake raised at once to catch the limit, logged once",
+                   !SimCharging() && SimAmperage() == 87 && SimHeldBy(700, "PreventUserIdleSystemSleep") == 1 &&
+                   SimLogCount("stay-awake resumed:") == 1);
+            SimMinutes(10);
+            Expect("  ... 10 minutes of +87 mA PMU trickle: stay-awake kept up all along", SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            gSimWeakMA = 22; Look(5);
+            Expect("  ... trickle stops (-22 mA): 180 s settle starts over before dropping stay-awake", SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            Look(90); Look(89);
+            Expect("  ... 179 s without charge again: stay-awake still held before 180 s threshold", SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            Look(1);
+            Expect("  ... 180 s without charge again: PowerTimedDue fires on gNoChargeSince and stay-awake pauses", SimHeldBy(700, "PreventUserIdleSystemSleep") == 0);
+            gSimWeakMA = 0; B.watts = 10; B.desc = "usb brick"; Look(5);
+            Expect("  ... moved to 10 W brick (+1300 mA, IsCharging 1): stay-awake raised at once",
+                   SimCharging() && SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            SimMinutes(30);
+            Expect("  ... reaches 80 % limit and holds cleanly (stay-awake off on hold)",
+                   SimPublishedState() == kMSBDChargeStateOnHold && B.pci == 1 && SimHeldBy(700, "PreventUserIdleSystemSleep") == 0);
+        } else if (!strcmp(s, "weaksleepfloor")) {   // Below the 20 % floor: 2 W USB port pauses stay-awake at 180 s instead of draining to 0 %
+            SimIPad17(0); B.watts = 2; B.desc = "usb host"; B.soc = 18; gSimWeakMA = 250; SimSettings(80, 1);
+            SimStartJob(700);
+            Look(179);
+            Expect("at 18 % on 2 W usb host, 179 s: stay-awake still up during settle", SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            Look(1);
+            Expect("  ... 180 s at <20 % with -250 mA: stay-awake dropped so nearly empty battery can sleep",
+                   SimHeldBy(700, "PreventUserIdleSystemSleep") == 0 && SimPublishedState() == kMSBDChargeStateCharging);
+            gSimWeakMA = 0; B.watts = 10; Look(5);
+            Expect("  ... charger supplies current at <20 %: stay-awake raised at once", SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+        } else if (!strcmp(s, "weaksleepposthold")) {   // Post-hold linger: our own 0x4000 bit + 120 s wait after resuming at 75 % never drops stay-awake
+            SimM1(); B.soc = 80; SimSettings(80, 1); gSimHoldBitLinger = 20; gSimPostHoldWait = 120;
+            SimStartJob(700);
+            SimMinutes(3);
+            Expect("on hold at 80 %: ChargeInhibit up, stay-awake off", SimPublishedState() == kMSBDChargeStateOnHold && SimHeldBy(700, "PreventUserIdleSystemSleep") == 0);
+            B.soc = 75; Look(5);
+            Expect("  ... drops to 75 %, hold ends while 0x4000 lingers: stay-awake raised and NOT paused by our own lingering bit",
+                   ([Dict(SimBatteryProps()[@"ChargerData"])[@"NotChargingReason"] unsignedLongLongValue] & 0x4000) &&
+                   SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            Look(15); Look(90);
+            Expect("  ... 105 s into battery's 120 s post-hold wait (0 mA): stay-awake still held",
+                   !SimCharging() && SimHeldBy(700, "PreventUserIdleSystemSleep") == 1);
+            Look(25);
+            Expect("  ... 130 s on: charging at +2500 mA with stay-awake held continuously",
+                   SimCharging() && SimHeldBy(700, "PreventUserIdleSystemSleep") == 1 && SimLogCount("stay-awake paused:") == 0);
         }
     }
     return SimDone();

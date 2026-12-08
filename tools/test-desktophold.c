@@ -2,7 +2,7 @@
 // review's m2: a finger wobbling in place got no menu), and whose a touch is, decided once (review N1: the Dock's swipe down and the desktop's
 // rectangle both acted on one finger); and which pointer presses are the desktop's from the touch-down (1.8.8.4). Run by test-desktophold.sh.
 #include <stdio.h>
-#include "../statusbar/DesktopHold.h"
+#include "../common/DesktopHold.h"
 static int fails = 0, checks = 0;
 static void Int(const char *what, int got, int want) { checks++; if (got == want) printf("PASS  %s\n", what); else { fails++; printf("FAIL  %s (got %d, want %d)\n", what, got, want); } }
 int main(void) {

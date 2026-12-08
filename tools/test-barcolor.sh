@@ -5,7 +5,10 @@
 # some of them). Run from anywhere; reads ../statusbar/StatusBar.x and ../statusbar/WiFiMenu.h.
 set -e
 cd "$(dirname "$0")"
-python3 -I - ../statusbar/StatusBar.x ../statusbar/WiFiMenu.h <<'PY'
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+awk '/^\/\/ ==== SECTION: (WiFiMenu|MuteIcon) ====$/{f=1;next} /^\/\/ ==== END SECTION: (WiFiMenu|MuteIcon) ====$/{f=0;next} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/WiFiAndMute.inc"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/StatusBar.x"
+python3 -I - "$W/StatusBar.x" "$W/WiFiAndMute.inc" <<'PY'
 import re, sys
 sb = open(sys.argv[1], encoding='utf-8').read(); wf = open(sys.argv[2], encoding='utf-8').read()
 fails = 0

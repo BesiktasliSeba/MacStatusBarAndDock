@@ -196,16 +196,53 @@ static void DMDLSendCancelForEntry(DMDownloadActiveEntry *entry) {
     uint64_t h40 = entry.hash40;
     NSString *entryKey = entry.key;
     NSString *cancelPath = entry.destPath.length ? DMDLNormPath(entry.destPath) : nil;
+    NSString *dispName = entry.displayName;
+    int entrySrc = entry.source;
     int64_t entryTotal = entry.totalBytes;
+    os_unfair_lock_lock(&gDLStateLock);
+    NSArray<NSString *> *watchedFolders = [gDLWatchedFolderPaths copy];
+    os_unfair_lock_unlock(&gDLStateLock);
+    NSMutableOrderedSet<NSString *> *cancelPaths = [NSMutableOrderedSet orderedSet];
+    if (cancelPath.length) {
+        [cancelPaths addObject:cancelPath];
+        if (entrySrc == MSBDDLSourceSafari && ![cancelPath.lowercaseString hasSuffix:@".download"]) {
+            [cancelPaths addObject:[cancelPath stringByAppendingString:@".download"]];
+        }
+    }
+    if (entrySrc == MSBDDLSourceSafari && dispName.length) {
+        NSString *phName = [dispName.lowercaseString hasSuffix:@".download"] ? dispName : [dispName stringByAppendingString:@".download"];
+        for (NSString *f in watchedFolders) {
+            if (f.length) [cancelPaths addObject:DMDLNormPath([f stringByAppendingPathComponent:phName])];
+        }
+    }
+    NSArray<NSString *> *pathsToClean = [cancelPaths array];
     dispatch_async(DMDLEngineQueue(), ^{
         if (entryKey.length) [gDLBridgeActive removeObjectForKey:entryKey];
-        if (cancelPath.length) {
+        if (pathsToClean.count) {
             if (!gDLRecentlyCancelledPaths) gDLRecentlyCancelledPaths = [NSMutableDictionary dictionary];
-            gDLRecentlyCancelledPaths[cancelPath] = @(CACurrentMediaTime());
-            DMDownloadVnodeFile *vf = gDLVnodeActive[cancelPath];
-            if (vf) {
-                if (vf.fileSource) dispatch_source_cancel(vf.fileSource);
-                [gDLVnodeActive removeObjectForKey:cancelPath];
+            CFTimeInterval cAt = CACurrentMediaTime();
+            for (NSString *cp in pathsToClean) {
+                gDLRecentlyCancelledPaths[cp] = @(cAt);
+                DMDownloadVnodeFile *vf = gDLVnodeActive[cp];
+                if (vf) {
+                    if (vf.fileSource) dispatch_source_cancel(vf.fileSource);
+                    [gDLVnodeActive removeObjectForKey:cp];
+                }
+            }
+            if (entrySrc == MSBDDLSourceSafari) {
+                void (^cleanPlaceholders)(void) = ^{
+                    for (NSString *cp in pathsToClean) {
+                        struct stat st;
+                        if (lstat(cp.fileSystemRepresentation, &st) != 0) continue;
+                        NSString *dir = cp.stringByDeletingLastPathComponent;
+                        BOOL inBase = gDLFolderBaselines[dir][@(DMDLInodeKey(&st))] != nil;
+                        if (MSBDDLMayUnlinkCancelledPlaceholder(S_ISREG(st.st_mode) ? 1 : 0, (int64_t)st.st_size, inBase ? 1 : 0, cp.lastPathComponent.UTF8String)) {
+                            unlink(cp.fileSystemRepresentation);
+                        }
+                    }
+                };
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), DMDLEngineQueue(), cleanPlaceholders);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.20 * NSEC_PER_SEC)), DMDLEngineQueue(), cleanPlaceholders);
             }
         }
         MSBDDLWaveNoteTaskEnded(&gDLWave, entryTotal, /*wasCancelled=*/1);
@@ -482,8 +519,14 @@ static void DMDLReadBridgePlistsOnQueue(BOOL *completedEdgeOut, BOOL *chosenComp
                     MSBDDLWaveNoteTaskEnded(&gDLWave, prevTotal, /*wasCancelled=*/0);
 
                     if (!gDLRecentCompletedStems) gDLRecentCompletedStems = [NSMutableDictionary dictionary];
-                    size_t sl = MSBDDLStemLength(name.UTF8String);
-                    NSString *stem = sl > 0 ? [[name substringToIndex:sl] lowercaseString] : [name lowercaseString];
+                    char normBuf[256];
+                    const char *cleanC = name.UTF8String;
+                    if (MSBDDLClassifyFilename(cleanC, /*allowICloudStub=*/1, normBuf, sizeof(normBuf), NULL) && normBuf[0]) cleanC = normBuf;
+                    NSString *cleanName = cleanC ? [NSString stringWithUTF8String:cleanC] : name;
+                    size_t sl = MSBDDLStemLength(cleanName.UTF8String);
+                    NSString *stem = sl > 0 ? [[cleanName substringToIndex:sl] lowercaseString] : [cleanName lowercaseString];
+                    NSNumber *prevStemAt = gDLRecentCompletedStems[stem];
+                    BOOL alreadyBounced = prevStemAt && (nowMono - prevStemAt.doubleValue) < 4.0;
                     gDLRecentCompletedStems[stem] = @(nowMono);
 
                     if (path.length) {
@@ -499,8 +542,10 @@ static void DMDLReadBridgePlistsOnQueue(BOOL *completedEdgeOut, BOOL *chosenComp
                             [gDLVnodeActive removeObjectForKey:path];
                         }
                     }
-                    if (completedEdgeOut) *completedEdgeOut = YES;
-                    if (chosenCompletedOut && (src != MSBDDLSourceSafari || safariChosen)) *chosenCompletedOut = YES;
+                    if (!alreadyBounced) {
+                        if (completedEdgeOut) *completedEdgeOut = YES;
+                        if (chosenCompletedOut && (src != MSBDDLSourceSafari || safariChosen)) *chosenCompletedOut = YES;
+                    }
                 }
                 continue;
             }
@@ -837,11 +882,18 @@ static void DMDLQueueEvaluate(NSString *reason) {
         } @catch (id ex) { continue; }
 
         NSString *pPath = ([furl isKindOfClass:[NSURL class]] && furl.path.length) ? DMDLNormPath(furl.path) : @"";
-        NSString *pName = pPath.length ? pPath.lastPathComponent : @"Download";
-        if ([pName hasPrefix:@"."] && [pName.lowercaseString hasSuffix:@".icloud"] && pName.length > 8) {
-            pName = [pName substringWithRange:NSMakeRange(1, pName.length - 8)];
+        NSString *rawName = pPath.length ? pPath.lastPathComponent : @"Download";
+        char dispBuf[256] = {0};
+        int isPart = 0;
+        if (pPath.length && !MSBDDLClassifyFilename(rawName.UTF8String, /*allowICloudStub=*/1, dispBuf, sizeof(dispBuf), &isPart)) {
+            continue;
         }
+        NSString *pName = dispBuf[0] ? [NSString stringWithUTF8String:dispBuf] : rawName;
         NSString *pFolder = pPath.length ? pPath.stringByDeletingLastPathComponent : @"";
+        if (pPath.length) {
+            [activePaths addObject:pPath];
+            if (isPart && pFolder.length && pName.length) [activePaths addObject:DMDLNormPath([pFolder stringByAppendingPathComponent:pName])];
+        }
 
         // Skip if already covered by Safari or Finder entry
         BOOL dup = NO;
@@ -1095,6 +1147,7 @@ static void DMDLRebuildDirWatchesOnQueue(void) {
     }
 }
 
+void DMDownloadsSyncWatch(BOOL showDownloads);   // (below; the Downloads From note calls it)
 static void DMDLEnsureObserversInstalled(void) {
     static BOOL installed = NO;
     if (installed) return;
@@ -1109,6 +1162,9 @@ static void DMDLEnsureObserversInstalled(void) {
             [gDLAppContainers removeAllObjects];
         });
     });
+    // (1.8.9.6: Settings > Dock > Downloads From changed: the warm list read again and the folders watched again, at once -- as a Dock setting does)
+    static int srcTok = NOTIFY_TOKEN_INVALID;
+    notify_register_dispatch(MSBD_DL_SOURCES_NOTIFY, &srcTok, dispatch_get_main_queue(), ^(int t) { DMDownloadsSyncWatch(gDLSnapWanted); });
 }
 
 void DMDownloadsSyncWatch(BOOL showDownloads) {

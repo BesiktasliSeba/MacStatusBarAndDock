@@ -8,7 +8,7 @@ clang -O2 -Wall -Wno-unused-function -fobjc-arc -framework Foundation -o "$W/twc
 "$W/twc"
 # The title bar on a window's card, as built (WindowCards.h; 1.8.1 item 7): never with the Stage Manager engine (its cards have theirs, DMSMChrome),
 # placed on every layout of a card and on the tick, taking no touch, the picture's top corners square under it and back without it.
-C=../statusbar/WindowCards.h
+C=../statusbar/MSBDMacSwitcher.m
 fails=0
 check() { if eval "$2"; then echo "PASS  wiring: $1"; else echo "FAIL  wiring: $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }

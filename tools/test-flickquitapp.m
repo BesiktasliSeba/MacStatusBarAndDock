@@ -112,7 +112,9 @@ static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHo
 static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }
 static void DMQuitNoteInstance(NSString *bundleID) { (void)bundleID; }   // (the quit's own instance and its late clean-up: test-quitpurge has the rule)
 static BOOL DMQuitActsOn(NSString *bundleID) { (void)bundleID; return YES; }
-static void DMCrashRecordUserQuitImpl(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
+static void MSBDCrashReporterRecordUserQuit(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
+static int DMAppPid(NSString *bundleID) { (void)bundleID; return 0; }
+static int DMQuitOrphanProcessesForBundle(NSString *bundleID) { (void)bundleID; return 0; }
 static void DMForceQuitBundle(NSString *bundleID);
 static void DMMSWForgetApp(NSString *b);
 static double DMSMForceQuitWindows(NSString *bundleID, BOOL *windowed);

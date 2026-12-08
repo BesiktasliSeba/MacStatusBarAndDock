@@ -35,9 +35,9 @@ check "Windows.plist: the switch is in Advanced (1.8.6) with Keep Tailspin Off, 
 S=../common/TweakSpotlight.h
 check "search: MTSShownRows leaves out MAC_WINDOWS's PREWARM_APPS exactly while the page does (MSBDPrewarmAppsShown)" \
   "grep -q 'if (rows.count && !MSBDPrewarmAppsShown()) rows = MTIWithout(rows, @\"MAC_WINDOWS\", @\"PREWARM_APPS\");' $S"
+F=../statusbar/MSBDSystemUtilities.m
 check "  ... the Settings search lists only those (its cap after them), Spotlight's Tweak Settings donates only those (Settings and SpringBoard)" \
-  "grep -q 'for (MTIEntry \\*e in MTSShownRows(MTIListed(MTIMatch(MTSIndex(), q, 0), gMTSOwnOn, atomic_load(&gMTSTweaksOn)))) { if (added >= kMTSMaxResults) break;' ../macsettings/TweakSearch.x && grep -q 'MTSSyncSpotlight(spot ? MTSShownRows(same ? all : MTIBuild(donated)) : nil, spot, why);' ../macsettings/TweakSearch.x && grep -q 'NSArray<MTIEntry \\*> \\*all = MTSShownRows(MTIBuild(MTSBaseConfig()));' ../statusbar/SpotlightFiles.x"
-F=../statusbar/SpotlightFiles.x
+  "grep -q 'for (MTIEntry \\*e in MTSShownRows(MTIListed(MTIMatch(MTSIndex(), q, 0), gMTSOwnOn, atomic_load(&gMTSTweaksOn)))) { if (added >= kMTSMaxResults) break;' ../macsettings/TweakSearch.x && grep -q 'MTSSyncSpotlight(spot ? MTSShownRows(same ? all : MTIBuild(donated)) : nil, spot, why);' ../macsettings/TweakSearch.x && grep -q 'NSArray<MTIEntry \\*> \\*all = MTSShownRows(MTIBuild(MTSBaseConfig()));' $F"
 check "dasd says when it wrote a record (after the rename: the new record is there), and SpringBoard follows it: Spotlight's Tweak Settings rows made again when Prewarm Apps' row comes or goes (1.7.7 review: a later first record)" \
   "awk '/^static void WriteArmedRecord/,/^}/' $B | awk '/rename\\(kMSBDPrewarmArmedFile \".new\", kMSBDPrewarmArmedFile\\)/{r=1} r&&/if \\(ok\\) notify_post\\(kMSBDPrewarmArmedNote\\);/{print \"ok\"; exit}' | grep -q ok \
    && grep -q 'notify_register_dispatch(kMSBDPrewarmArmedNote, &t4, dispatch_get_main_queue(), ^(int t) { SFArmedChanged(); });' $F \

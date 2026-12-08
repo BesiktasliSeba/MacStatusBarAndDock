@@ -8,7 +8,15 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if (eval "$2"); then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-D=../dock/Dock.x; DP=../dock/DisplayPrefs.h; T=../statusbar/DockTrash.h; L=../statusbar/DisplayPrefs.h; S=../statusbar/StatusBar.x; P=../common/DisplayPrefs.h; WF=../statusbar/WiFiMenu.h; SL=../statusbar/SceneLayer.h
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
+D=../dock/Dock.x; DP=../dock/DisplayPrefs.h; T=../statusbar/MSBDNativeWindowFinder.m; L=../statusbar/DisplayPrefs.h; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"; P=../common/DisplayPrefs.h; awk '/^\/\/ ==== SECTION: WiFiMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: WiFiMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/WiFiMenu.h"; WF="$W/WiFiMenu.h"; awk '/^\/\/ ==== SECTION: SceneLayer\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SceneLayer\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/SceneLayer.h"; SL="$W/SceneLayer.h"; awk '/^\/\/ ==== SECTION: DisplaySpike\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySpike\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySpike.h"; SP="$W/DisplaySpike.h"
 
 # ---- commit 5: the Dock part's own layer ----------------------------------------------------------------------------------------------------------
 c_dock_getters() {   # <dock/DisplayPrefs.h>: the iPad's own screen (or none) returns the iPad's value at once, no key, no lookup
@@ -214,18 +222,19 @@ c_layer() {   # <SceneLayer.h>: one window per scene and role, in SpringBoard's 
     && fn 'static void DMSceneLayersRelease(id what, NSString *why) {' "$1" | grep -qF 'if (before) before(gone);'
 }
 c_one_maker() {   # <StatusBar.x>: the external display's menu window is the helper's menu role (its class, level, hit test kept); no other maker of windows in a scene but the iPad's own shield
-  [ "$(grep -c 'initWithWindowScene:' "$1")" = 1 ] && grep 'initWithWindowScene:' "$1" | grep -q 'shield = scene ? \[\[UIWindow alloc\] initWithWindowScene:scene\]' \
-    && grep -qF 'UIWindowScene *scene = MSBDMainWindowScene();   // (on the iPad' "$1" && ! grep -q 'objc_allocateClassPair(\[UIWindow class\], "MSBExtMenuWindow"' "$1" \
+  [ "$(cat "$1" ../statusbar/MSBDDebugTriggers.x | grep -c 'initWithWindowScene:')" = 1 ] && cat "$1" ../statusbar/MSBDDebugTriggers.x | grep 'initWithWindowScene:' | grep -q 'shield = scene ? \[\[UIWindow alloc\] initWithWindowScene:scene\]' \
+    && grep -qF 'UIWindowScene *scene = MSBDMainWindowScene();   // (on the iPad' ../statusbar/MSBDDebugTriggers.x && ! grep -q 'objc_allocateClassPair(\[UIWindow class\], "MSBExtMenuWindow"' "$1" \
     && fn 'static UIWindow *DMExtMenuWindowFor(UIView *fg) {' "$1" | grep -qF 'return DMSceneLayerInScene(scene, @"menu", kMenuWindowLevel, (DMSceneLayerKind){ "MSBExtMenuWindow", (IMP)DMMenuWindowHitTest, (IMP)DMMenuWindowAXEscape, "extmenu" },' \
-    && grep -qF '#include "SceneLayer.h"' "$1"
+    && grep -qF '// ==== SECTION: SceneLayer.h ====' ../statusbar/MSBDDisplayRegistry.m
 }
 check "the per-scene layer helper: one window per scene and role in another display's scene (by its scene's screen, S1), let go when the display or scene goes (its disconnect observers registered once by their own flag, whoever made the role's list)" "c_layer $SL"
 check "  ... the external display's menu window is its menu role (class, level, hit test, escape kept); the only other window in a scene is the iPad's own shield" "c_one_maker $S"
-check "  ... no other part of the status bar makes a window in a scene" "[ -z \"\$(grep -l 'initWithWindowScene:' ../statusbar/*.h | grep -v '/SceneLayer.h\$')\" ]"
+check "  ... no other part of the status bar makes a window in a scene" "[ -z \"\$(grep -l 'initWithWindowScene:' ../statusbar/*.h)\" ] && [ \"\$(grep -c 'initWithWindowScene:' ../statusbar/MSBDDisplayRegistry.m)\" = 1 ]"
 # The getters' callers: only the reader sites listed here (each converted reader asks with its screen or its stage's display).
 check "no other code calls the getters: the layers, the Dock's readers (Dock.x), Finder's bin (DockTrash.h), the Dock's auto-hide on a display (StatusBar.x DMDockAutoHideWantOn, commit 6), the TV's window defaults (commit 7), the TV's Menu Bar Size (commit 8), the TV's menu bar auto-hide (commit 10)" \
   "grep -rnE --include='*.x' --include='*.h' --include='*.m' --include='*.xm' '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' .. | cut -d: -f1 | sort -u > \$W/callers \
-   && printf '%s\n' ../dock/Dock.x ../dock/DisplayPrefs.h ../statusbar/DisplayPrefs.h ../statusbar/DockTrash.h ../statusbar/StatusBar.x | sort > \$W/allowed && diff \$W/allowed \$W/callers \
+   && printf '%s\n' ../dock/DisplayPrefs.h ../dock/Dock.x ../statusbar/DisplayPrefs.h ../statusbar/MSBDDisplayRegistry.m ../statusbar/MSBDMenuBar.x ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDStageManager.x ../statusbar/MSBDWindowCore.x | sort > \$W/allowed && diff \$W/allowed \$W/callers \
+   && [ \$(grep -E '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' ../statusbar/MSBDDisplayRegistry.m | grep -Evc 'MSBDDisp_DMDisp|^static BOOL DMDispBool\(') = 0 ] \
    && grep -nE '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' $S | grep -v '^[0-9]*:static BOOL DMDispBool(UIScreen \*s, const char \*part, const char \*key, BOOL ipad);' > \$W/sb; [ \$(wc -l < \$W/sb) = 5 ] \
    && grep -q 'DMDispBool(s, \"dock\", kMSBDAutoHideKey, ipadWant != 0)' \$W/sb && grep -q 'DMDispValueForIdentity(identity, \"msb\", kMSBDWindowSizeKey, nil)' \$W/sb && grep -q 'DMDispBoolForIdentity(identity, \"msb\", kMSBDNewWindowsFillKey, gNewWindowsFill)' \$W/sb && grep -q 'DMDispNumForKey(key, \"msb\", kMSBDMenuBarSizeKey, -1.0, 0.0, 2.0)' \$W/sb && grep -q 'DMDispBool(tv, \"msb\", \"autoHideStatusBar\", DMAutoHidePref())' \$W/sb"
 
@@ -322,8 +331,8 @@ c_barhtrace() {   # <DisplaySpike.h>: the debug +height trace touches its set of
     && awk '/dispatch_async\(dispatch_get_main_queue\(\), \^\{   \/\/ \(the set is touched here only\)/{a=NR} /gDMDSBarHSeen/{n++; if (!f) f=NR} END{exit !(a && n == 3 && f > a)}' "$W/bt" \
     && grep -qF 'dispatch_once(&once, ^{ gDMDSBarHFlag = DMTestFlagNow("/tmp/msb-barhtrace") ? 1 : 0; });' "$W/bt" && [ "$(grep -c 'DMTestFlagNow' "$W/bt")" = 1 ]
 }
-check "debug only: the +height trace changes its set of callers on the main queue only (a +height asked on another thread hands them over), its flag file read once" "c_barhtrace ../statusbar/DisplaySpike.h"
-check "made to fail: the trace's set changed on the asking thread" "mutant barhset ../statusbar/DisplaySpike.h '    NSString *key = [sig copy];
+check "debug only: the +height trace changes its set of callers on the main queue only (a +height asked on another thread hands them over), its flag file read once" "c_barhtrace "$SP""
+check "made to fail: the trace's set changed on the asking thread" "mutant barhset "$SP" '    NSString *key = [sig copy];
     dispatch_async(dispatch_get_main_queue(), ^{   // (the set is touched here only)
         if (!gDMDSBarHSeen) gDMDSBarHSeen = [NSMutableSet set];
         if ([gDMDSBarHSeen containsObject:key] || gDMDSBarHSeen.count >= 80) return;

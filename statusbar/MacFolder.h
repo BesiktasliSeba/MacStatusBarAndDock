@@ -18,6 +18,10 @@ static void DMDesktopFolderFill(CGContextRef c, CGPathRef p, CGFloat k, int n, c
     CGContextRestoreGState(c); CGGradientRelease(g); CGColorSpaceRelease(cs);
 }
 static __attribute__((noinline)) void DMDesktopDrawFolder(CGContextRef c, CGFloat s) {   // (out of line: tools/crashmap-rules.txt passes over it)
+#ifdef MSBD_M11_UNIT_TEST
+    extern void (*gMSBDTestDrawFolderObserver)(void);   // (tools/test-macfolder.m: each drawing counted; never in a tweak build)
+    if (gMSBDTestDrawFolderObserver) gMSBDTestDrawFolderObserver();
+#endif
     CGFloat k = s / 256.0;
     CGPathRef front = CGPathCreateWithRoundedRect(CGRectMake(26 * k, 68 * k, 209 * k, 145.5 * k), 12.5 * k, 12.5 * k, NULL);
     // back: the tab and the panel behind the front

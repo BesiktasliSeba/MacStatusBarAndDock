@@ -8,6 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include "RecentSwitchNote.h"
 
 #define MSBD_LOCK_FIRST_PAGE_KEY      "lockFirstPage"
 #define MSBD_LOCK_FIRST_PAGE_TITLE    "Fix View to First Page"
@@ -91,6 +92,24 @@ static inline int MSBDLockFirstPageBlockPanBegin(double currentX, double page1X,
     return todayOnHome ? 0 : 1;
 }
 
+// A pointer's scroll (a mouse wheel, a trackpad's two fingers) on SBIconScrollView's pan (1.8.9.6): UIKit moves that pan by the scroll's own
+// deltas, no finger on it, so the finger's rule above let a vertical or still begin through ("Spotlight") and the icon scroll view could take it as a
+// page move. The icon scroll view has no vertical travel and Spotlight's pull and Swipe Down are the search view's own pan (SBSearchScrollView), so at
+// or past page 1 a pointer's scroll on it is refused unless it goes toward the Today View while that is on the Home Screen: always with nothing on that
+// side (todayOnHome 0), vertical or toward page 2+ with it; still (no direction yet) with it: allowed, the scroll clamp holds page 1. From the Today
+// View's side: allowed, as the finger's way back.
+static inline int MSBDLockFirstPagePanIsPointerScroll(int scrollAskable, int scrollEvent) { return scrollAskable && scrollEvent ? 1 : 0; }
+static inline int MSBDLockFirstPageBlockPointerScrollBegin(double currentX, double page1X, int rtl, double dx, double dy, double vx, double vy, int todayOnHome) {
+    if (!isfinite(currentX) || !isfinite(page1X) || !isfinite(dx) || !isfinite(dy) || !isfinite(vx) || !isfinite(vy)) return 0;
+    if (!rtl && currentX < page1X - 1.0) return 0;
+    if (rtl && currentX > page1X + 1.0) return 0;
+    if (!todayOnHome) return 1;
+    double mx = (dx != 0.0 || dy != 0.0) ? dx : vx;
+    double my = (dx != 0.0 || dy != 0.0) ? dy : vy;
+    if (mx == 0.0 && my == 0.0) return 0;
+    if (fabs(mx) <= fabs(my)) return 1;
+    return rtl ? (mx > 0.0) : (mx < 0.0);
+}
 // VoiceOver / Switch Control accessibilityScroll: block page-2+ scroll when at/past page 1 while allowing Today View and returning to page 1.
 static inline int MSBDLockFirstPageBlockAXScroll(long long direction, double currentX, double page1X, int rtl) {
     if (!isfinite(currentX) || !isfinite(page1X)) return 0;
@@ -173,38 +192,7 @@ static inline const char *MSBDDesktopViewRowTitle(int rowId) {
 
 // Crash Guard RecentlyOn writer for menu-bar switch toggles (same "<time> <domain> <key> <title>" format as Settings' LineSwitch.h MSBDNoteSwitch).
 static inline int MSBDLockFirstPageNoteRecent(const char *path, long now, const char *domain, const char *key, const char *title, int on, int pid) {
-    if (!path || !*path || !domain || !*domain || !key || !*key) return 0;
-    char keep[64][512];
-    int kept = 0;
-    FILE *f = fopen(path, "r");
-    if (f) {
-        char line[512], d[128], k[128];
-        long t = 0;
-        while (fgets(line, sizeof line, f)) {
-            if (!strchr(line, '\n') || sscanf(line, "%ld %127s %127s", &t, d, k) < 3) continue;
-            if (now - t >= 600 || (strcmp(d, domain) == 0 && strcmp(k, key) == 0)) continue;
-            if (kept < 63) memcpy(keep[kept++], line, sizeof line);
-        }
-        fclose(f);
-    }
-    if (on) {
-        const char *src = title ? title : "";
-        char clean[81];
-        size_t len = 0;
-        for (const char *c = src; *c && len < 80; c++) clean[len++] = (*c == '\n' || *c == '\r' || *c == '\t') ? ' ' : *c;
-        while (len > 0 && ((unsigned char)src[len] & 0xC0) == 0x80) len--;
-        clean[len] = '\0';
-        snprintf(keep[kept++], sizeof keep[0], "%ld %s %s%s%s\n", now, domain, key, len ? " " : "", clean);
-    }
-    if (!kept) { unlink(path); return 1; }
-    char tmp[600];
-    snprintf(tmp, sizeof tmp, "%s.%d.lfp", path, pid);
-    f = fopen(tmp, "w");
-    if (!f) return 0;
-    for (int i = 0; i < kept; i++) fputs(keep[i], f);
-    fclose(f);
-    if (rename(tmp, path) != 0) { unlink(tmp); return 0; }
-    return 1;
+    return MSBDRecentSwitchNoteWrite(path, now, domain, key, title, on, pid);
 }
 
 #endif

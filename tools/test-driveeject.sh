@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: finder-native
 # Mac test of a drive's eject and name (1.7.3): the shared rules (common/DriveEject.h, test-driveeject.m) and the wiring -- SpringBoard never starts
 # the eject helper (iPadOS 18 refuses that spawn): every way to eject asks the root helper's launchd job, which checks the request and the volume
 # itself and runs msbdeject with that one argument; Finder takes only root's answer to its own request; a drive is named by its volume's label.
@@ -10,13 +11,13 @@ clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework
 "$W/tde"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-D=../statusbar/DriveEject.h; T=../statusbar/DockTrash.h; F=../statusbar/Finder.h; S=../macsettings/sshtoggled/main.m; E=../ejecthelper/main.m
+D=../statusbar/MSBDNativeWindowFinder.m; T=../statusbar/MSBDNativeWindowFinder.m; F=../statusbar/MSBDNativeWindowFinder.m; S=../macsettings/sshtoggled/main.m; E=../ejecthelper/main.m
 check "SpringBoard never starts a process for the eject (no spawn in Finder's, the bin's or the eject's code)" \
-  "! grep -n 'posix_spawn\|MSBDRunHelperTimed\|NSTask' $D $T $F && ! grep -n 'kMSBDEjectHelperPath\|usr/libexec/msbdeject' $D $T $F ../statusbar/StatusBar.x"
+  "! grep -n 'posix_spawn\|MSBDRunHelperTimed\|NSTask' $D $T $F && ! grep -n 'kMSBDEjectHelperPath\|usr/libexec/msbdeject' $D $T $F ../statusbar/StatusBar.x ../statusbar/MSBDMenuBar.x ../statusbar/MSBDCoreInit.x"
 check "every way to eject goes through DMDriveEject: the bin, the sidebar's button, its VoiceOver action, its menu, a list item's menu" \
   "grep -q 'DMDriveEject(d\[@\"p\"\], d\[@\"t\"\]);' $T && [ \$(grep -c 'DMDriveEject(root, name)' $F) -ge 4 ]"
 check "File > Eject (Command-E): the File menu's row, the key command and the key itself" \
-  "grep -q 'items = DMDriveEjectMenuWith(items, f);' ../statusbar/StatusBar.x && grep -q 'if (!DMDriveCanEject()) return items;' $D && grep -q 'K(@\"e\", UIKeyModifierCommand, @\"dm_keyEject:\")' $F && grep -q 'case UIKeyboardHIDUsageKeyboardE: if (cmd) { DMDriveEjectFromWindow(self); return YES; }' $F"
+  "grep -q 'items = DMDriveEjectMenuWith(items, f);' ../statusbar/MSBDMenuBar.x && grep -q 'if (!DMDriveCanEject()) return items;' $D && grep -q 'K(@\"e\", UIKeyModifierCommand, @\"dm_keyEject:\")' $F && grep -q 'case UIKeyboardHIDUsageKeyboardE: if (cmd) { DMDriveEjectFromWindow(self); return YES; }' $F"
 check "Eject is offered only where this iPadOS can eject (button, menus, File > Eject, the bin); 15's DiskArbitration eject waits for its device test" \
   "grep -q 'static const BOOL kDMDriveEject15Ready = NO;' $D && grep -q 'static BOOL DMDockTrashCanEject(void) { return DMDriveCanEject(); }' $T && grep -q 'DMDriveCanEject()) {' $F && grep -q 'if (!f || !DMDriveCanEject()) return @\[\];' $D"
 check "Finder asks: the request in our preferences, then the post; the helper looked for first, the answer waited for with a limit" \
@@ -48,7 +49,7 @@ check "a drive is named by its volume's label (read once per mount), its folder'
   "grep -q 'NSString \*name = MSBDDriveName(on, from, DMFinderDriveLabel(&fs\[i\])) ?: on.lastPathComponent;' $F && grep -q 'if (inLiveFiles && it.dir) { NSDictionary \*dv = DMFinderDriveInfo(it.path); if (dv) it.display = dv\[@\"t\"\]; }' $F && grep -q 'DMFinderDriveNameFor(root)' $F"
 check "  ... the label is never read on the main thread (a slow drive's server must not hold SpringBoard): a queue reads it, then the drives are looked at again" \
   "grep -q 'if (!\[NSThread isMainThread\]) return DMFinderDriveLabelRead(key, mountPoint, failed);' $F && awk '/^static NSString \*DMFinderDriveLabel\(const struct statfs/,/^}/' $F | awk '/dispatch_async\(dispatch_get_global_queue/{q=1} q && /DMFinderDriveLabelRead\(key, mountPoint, failed\);/{r=1} r && /DMFinderDrivesCheck\(@\"a drive.s name read\"\)/{print \"ok\"; exit}' | grep -q ok"
-check "a crash in the eject's code turns Finder off, not the whole status bar" "grep -q '^file MacStatusBarCore ^DriveEject\\\\.h\$ finder' crashmap-rules.txt"
+check "a crash in the eject's code turns Finder off, not the whole status bar" "grep -qF 'file MacStatusBarCore ^DriveEject\.h$ finder' crashmap-rules.txt && grep -qF 'file MacStatusBarCore ^MSBDNativeWindowFinder\.[hm]$ finder' crashmap-rules.txt"
 check "the answer file goes at removal" "grep -q 'rm -f \"\$S/eject-answer\" \"\$S\"/.eject-answer.\* \"\$S/eject-dryrun\"' ../layout/DEBIAN/postrm"
 # made-to-fail copies of the timed run's pipe (audit L80 of 1.8.7.2): each must fail the compiled checks
 H=../common/DriveEject.h; DUPF='for (int i = 0; i < 2; i++) { int f = fcntl(out[i], F_DUPFD_CLOEXEC, 3); close(out[i]); out[i] = f; }'

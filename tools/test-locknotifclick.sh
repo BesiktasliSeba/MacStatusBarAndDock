@@ -16,7 +16,7 @@ V0=${MLC_VIEW_H:-../common/MacLockNotifView.h}; M0=${MLC_MODEL_H:-../common/MacL
 run() {   # $1 view header, $2 model header, $3 MacLockScreen.x, $4 work dir, $5 quiet: the number of failed checks (99: not built or crashed)
   local V=$1 M=$2 X=$3 d=$4 q=$5 s=0 n out hook blk menu
   mkdir -p "$d/common"
-  cp "$V" "$d/common/MacLockNotifView.h" && cp "$M" "$d/common/MacLockNotifModel.h" || return 99
+  cp "$V" "$d/common/MacLockNotifView.h" && cp "$M" "$d/common/MacLockNotifModel.h" && cp ../common/MacLockNotifHostKind.h "$d/common/" || return 99
   ok() { if [ "$2" = 0 ]; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; s=$((s + 1)); fi; }
   hook=$(awk '/^%group MLGroupNotifs$/{g=1} g&&/^%hook UIApplication$/{f=1} f{print} f&&/^%end$/{exit}' "$X")
   printf '%s\n' "$hook" | awk '/^- \(void\)sendEvent:\(UIEvent \*\)event \{/{h=NR} /MLNotifNotePress\(event, gNotifStrip\.window\);/{a=NR} /^    %orig;/{o=NR} /MLNotifNotePressOver\(\);/{z=NR} END{exit !(h && a > h && o > a && z > o)}'

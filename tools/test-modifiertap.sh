@@ -33,5 +33,6 @@ check "BrightnessKey: with the keys on the chord waits at its key's down and act
 check "both chord keys held (Globe-Control-Option) is no tap at either site, told by the press's own modifier flags, so a press handed over twice (the M1) cannot wait again (1.8.3 regression F1, M1)" \
   "grep -q 'MSBDModTapOtherHeld((int)key.keyCode, (unsigned long long)key.modifierFlags)' $V && grep -q 'MSBDModTapOtherHeld(code, flags)' $B \
    && grep -q 'static inline int MSBDModTapDown(MSBDModTap \*t, int key, bool chord, bool otherHeld, bool defer) {' ../common/ModifierTap.h"
-check "the window keys tell them, each time one runs" "grep -q 'notify_post(kMSBDModTapUsedNote);' ../statusbar/WindowKeys.h"
+awk '/^\/\/ ==== SECTION: WindowKeys\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowKeys\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowKeys.h"
+check "the window keys tell them, each time one runs" "grep -q 'notify_post(kMSBDModTapUsedNote);' \"$W/WindowKeys.h\""
 exit $fails

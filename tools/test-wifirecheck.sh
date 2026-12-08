@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-wifirecheck.sh: the menu bar after a respring onto the Lock Screen (GitHub issue #14, iPad Air 5 16.3.1, 1.8.7.5: two Wi-Fi icons after the
 # unlock, one going a while later, whether unlocked at once or after a minute, and sometimes iPadOS's stock bar instead of ours). See
 # test-wifirecheck.m. The real code is cut out of statusbar/StatusBar.x (WR_SB_X: another copy, e.g. the code before the fix) and run on the Mac,
@@ -17,7 +18,14 @@
 # no animation, and no frame may show our icons at the old place.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${WR_SB_X:-../statusbar/StatusBar.x}
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"; cp ../statusbar/MSBDStageManager.x "$W/m02/"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+if [ -n "${WR_SB_X:-}" ]; then X0="$WR_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar.x"; mkdir -p "$W/m07"; { cat "$W/sb-m08/StatusBar.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi
 # a static function's definition, whole, by its braces (the first line has its name and "{")
 fndef() {
   awk -v n="$2" '
@@ -52,7 +60,7 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # the logo's creation always reaches the newlyOurs block (no return between), and the logo is never taken off: ours once, ours for good
   if awk 'index($0, "- (void)dm_layoutLogoBody {") == 1 { b = 1 } b && index($0, "        objc_setAssociatedObject(fg, kLogoKey, logo, OBJC_ASSOCIATION_RETAIN_NONATOMIC);") == 1 { f = 1 }
           f && /return/ { bad = 1 } f && index($0, "    BOOL newlyOurs = ![gCopies containsObject:fg];") == 1 { ok = 1; exit } END { exit !(ok && !bad) }' "$X" &&
-     ! /usr/bin/grep -q 'kLogoKey, nil' "$X" $(ls "$(dirname "$X")"/*.h 2>/dev/null); then
+     ! /usr/bin/grep -q 'kLogoKey, nil' "$X" $(d=$(dirname "$X"); [ "$X" != "$W/m07/StatusBar.x" ] || d=../statusbar; ls "$d"/*.h "$d"/*.m 2>/dev/null); then   # (Wave 2 M07: the concatenation's folder has no headers: statusbar's)
     [ -n "$q" ] || echo "PASS  StatusBar.x: the logo's creation reaches the newlyOurs block (no return between) and is never taken off"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: the logo can be made without the newlyOurs block, or taken off"; n=$((n + 1)); fi
   # the full layout's marks as the model sets them after the newlyOurs block
@@ -66,7 +74,7 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # Sheet's dismissal start (CoverSheetLeaving), DMWatchLock from the 0.2 s library timer started 8 s in
   lib=$(awk 'index($0, "static void DMSyncWindowsForLibraryBody(void) {") == 1 { f = 1 } f { print } f && /^[}]/ { exit }' "$X")
   if awk '/^%group SBClockBack/ { g = 1 } g && /^%end/ { exit } g && index($0, "    DMClockBackNow(((UIView *)self).superview.superview);") { ok = 1 } END { exit !ok }' "$X" &&
-     /usr/bin/grep -qF '    if (!DMSBUseSTUI() && !DMCtorSkip("clockback")) %init(SBClockBack' "$X" &&
+     ( /usr/bin/grep -qF '    if (!DMSBUseSTUI() && !DMCtorSkip("clockback")) %init(SBClockBack' "$X" || { /usr/bin/grep -qF '    if (!DMSBUseSTUI() && !DMCtorSkip("clockback")) MSBDMenuBar_SBClockBackInit();' "$X" && /usr/bin/grep -qF '%init(SBClockBack, _UIStatusBarStringView = DMSBClass("_UIStatusBarStringView"));' "$X"; } ) &&
      awk '/^%group SBAttach17$/ { g = 1 } g && /^%end/ { exit } g && index($0, "    DMAttachIfFilledNow(((UIView *)self).superview.superview, \"a label arrived\", YES);") { ok = 1 } END { exit !ok }' "$X" &&
      awk '/^%group StockVPNItem/ { g = 1 } g && /^%end/ { exit } g && index($0, "- (void)_updateWithAggregatedData:(id)data {") { a = 1 } a && index($0, "    %orig;") { b = 1 } b && index($0, "    DMStatusIconsUpdated(self);") { ok = 1; exit } END { exit !ok }' "$X" &&
      awk '/^%group CoverSheetLeaving/ { g = 1 } g && /^%end/ { exit } g && index($0, "    DMBarCoverLeaving();") { ok = 1 } END { exit !ok }' "$X" &&

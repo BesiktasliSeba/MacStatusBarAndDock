@@ -8,11 +8,23 @@ cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated-declarations -DDEBUG=0 -DkStateDir="\"$W/state\"" -DkLogFile="\"$W/msbdcharge.log\"" \
   -framework Foundation -o "$W/t" test-chargeplan.m
+SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined"
+if printf 'int main(void){return 0;}\n' | clang -x c - -O1 -fsanitize=address,undefined -o "$W/san_probe" >/dev/null 2>&1 && "$W/san_probe" >/dev/null 2>&1; then
+  SAN_FLAGS="-fsanitize=address,undefined"
+fi
+clang -O1 -g $SAN_FLAGS -fno-omit-frame-pointer -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated-declarations -DDEBUG=0 \
+  -DkStateDir="\"$W/state\"" -DkLogFile="\"$W/msbdcharge.log\"" -framework Foundation -o "$W/t-san" test-chargeplan.m
+clang -fobjc-arc -DMSBD_CHARGE_WEAK_SLEEP_SHIPPED=0 -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated-declarations -DDEBUG=0 \
+  -DkStateDir="\"$W/state\"" -DkLogFile="\"$W/msbdcharge.log\"" -framework Foundation -o "$W/t-held" test-chargeplan.m
 fails=0
-for s in args help second roaoff roaon roaoffsoc weak weakpmu weakours otherhold holdend holdendsoc holdendpmu holdendweak spike full cantholdfull idletelemetry resumeband silentpowerd fullnowhold bootnil; do
+for s in args help second roaoff roaon roaoffsoc weak weakpmu weakours otherhold holdend holdendsoc holdendpmu holdendweak spike full cantholdfull idletelemetry resumeband silentpowerd fullnowhold bootnil weaksleep weaksleepfloor weaksleepposthold; do
   echo "-- $s"
   rm -rf "$W/state" "$W/msbdcharge.log"
   "$W/t" $s || fails=1
+done
+for s in weaksleep weaksleepfloor weaksleepposthold otherhold; do
+  rm -rf "$W/state" "$W/msbdcharge.log"
+  "$W/t-san" $s >/dev/null || { echo "FAIL  ASAN/UBSAN $s"; fails=1; }
 done
 M=../chargehelper/main.m
 check() { if "${@:2}"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
@@ -31,7 +43,8 @@ why() {   # (1.8.8.1) the reason by the tested rule only, from the look's readin
   [ "$(grep -c 'Publish(MSBDChargeStateWord(' "$M")" = 1 ] && fn 'int main(' | grep -qF 'MSBDBattWhyName(MSBDChargeWordWhy(w))'
 }
 check "why iPad is not charging: decided by common/ChargeWhy.h from the look's own reading and its clock (the job's hold ending, how long), published with the state (the one state publish), said by --status" why
-check "no em dash in the reason's files" bash -c "! grep -q \$'\\xe2\\x80\\x94' ../common/ChargeWhy.h test-chargeplan.m"
+check "no em dash in the reason's files" bash -c "! grep -q \$'\\xe2\\x80\\x94' ../common/ChargeWhy.h ../common/ChargeLimit.h ../chargehelper/main.m test-chargeplan.m"
+check "weak power: feature marker present when MSBD_CHARGE_WEAK_SLEEP_SHIPPED=1 and compiled out when 0" bash -c "LC_ALL=C grep -qaF 'msbd-feature:charge-weak-adapter-sleep' '$W/t' && ! LC_ALL=C grep -qaF 'msbd-feature:charge-weak-adapter-sleep' '$W/t-held'"
 check "power-source callbacks filter unchanged readings via MSBDChargePowerShouldEvaluate while keeping IOPSNotificationCreateRunLoopSource and the 60 s / 900 s timer" bash -c "grep -q 'IOPSNotificationCreateRunLoopSource(PowerSourceChanged, NULL)' $M && grep -q 'MSBDChargePowerShouldEvaluate(' $M && ! grep -q 'DISPATCH_TIME_FOREVER' $M && grep -q 'if (!b) { SetTimer(1);' $M"
 
 # made-to-fail copies for callback filter, safety timer, and transient nil retry
@@ -55,5 +68,13 @@ open(sys.argv[1],"w").write(s.replace(o,n,1))' "$target" "$old" "$new" || { echo
 mutate_plan unfiltered-telemetry main.m 'if (!MSBDChargePowerShouldEvaluate(&gLastPowerSnap, &cur, gLastEvalAt, now, gTimerFast == 1, PowerTimedDue(now))) return;' 'if (0) return;' idletelemetry
 mutate_plan blind-skip-soc ChargeLimit.h 'a->soc == b->soc && ' '' idletelemetry
 mutate_plan boot-nil-stays-slow main.m 'if (!b) { SetTimer(1); HoldOff();' 'if (!b) { HoldOff();' bootnil
+mutate_plan weak-never-sleeps ChargeLimit.h 'if (!MSBD_CHARGE_WEAK_SLEEP_SHIPPED) return 0;' 'return 0;' weaksleep
+mutate_plan weak-flaps-at-22ma ChargeLimit.h 'return charging == 1 || (ampKnown && amp > 0);' 'return charging == 1 || (ampKnown && amp > MSBD_WHY_DRAIN_MA);' weaksleep
+mutate_plan pmu-trickle-sleeps ChargeLimit.h 'return charging == 1 || (ampKnown && amp > 0);' 'return charging == 1;' weaksleep
+mutate_plan pmu-trickle-missed-by-filter ChargeLimit.h 'a->positiveAmp == b->positiveAmp &&' '1 &&' weaksleep
+mutate_plan weak-timed-due-missing main.m 'if (gNoChargeSince > 0 && MSBDChargeThresholdCrossed(gNoChargeSince, MSBD_WHY_WAIT, gLastEvalAt, now)) return 1;' '' weaksleep
+mutate_plan weak-floor-stays-awake ChargeLimit.h 'if (in.soc < 20) { o.keepAwake = (!MSBD_CHARGE_WEAK_SLEEP_SHIPPED || !in.noChargePause) ? 1 : 0;' 'if (in.soc < 20) { o.keepAwake = 1;' weaksleepfloor
+mutate_plan posthold-linger-false-pause main.m 'wiAwake.ourHold = oursNow || MSBDBattWhyOursEnded(oursEndedPreview, now);' 'wiAwake.ourHold = 0;' weaksleepposthold
+mutate_plan otherhold-stays-awake ChargeLimit.h 'if (MSBDBattWhyDecide(w0) != kMSBDWhyNone) return 1;' '' otherhold
 
 [ $fails = 0 ] && echo "test-chargeplan: all scenarios pass" || { echo "test-chargeplan: FAILED"; exit 1; }

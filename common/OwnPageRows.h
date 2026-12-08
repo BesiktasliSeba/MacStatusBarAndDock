@@ -12,6 +12,7 @@
 #include "CCStyle.h"   // (the Control Center Style's values: the rows that go with a style, 1.8.0)
 #include "LiveActivities.h"   // (Live Activities' Timers row: its key, and the versions where timers run -- 1.8.4, plain C)
 #include "RecentStripRule.h"   // (the recent windows strip's iPadOS: MSBDRecentStripOS, 1.8.8.2 F29)
+#include "MacLockNotifHostKind.h"   // (Group Notifications by App's iPadOS: MLNotifGroupsOffered, 1.8.9.6; plain C)
 // (no TweakIndex.h here: the pages include this, and its helpers are plain static functions; MSBDOwnRowsShown below is there for an includer that
 //  has the index already -- common/TweakSpotlight.h, the Mac test)
 
@@ -35,6 +36,8 @@ typedef struct {
     BOOL laAppsListed;        // ... in the other apps' listing's list (kMSBDLAAppsListChecked, 17 and later only): else no Apps row
     BOOL recentStripOS;       // this iPadOS runs the recent windows strip (RecentStripRule.h MSBDRecentStripOS): else no Recent Windows Strip row
                               //  (a fact of the state, as the two above: the rule never reads the running system's version itself)
+    BOOL lockGroupNotifsOff;  // this iPadOS offers no Group Notifications by App (MacLockNotifHostKind.h MLNotifGroupsOffered: 18, 1.8.9.6): the Lock
+                              //  Screen page has no such row (a fact of the state too)
 } MSBDOwnPages;
 
 // The rows each condition takes, by the identifiers and keys in our plists (the pages and the rule below ask these).
@@ -81,6 +84,7 @@ static inline BOOL MSBDStripSwipeOS(long major) { return major >= 16 && major <=
 #define kMSBDPrewarmRowID   @"PREWARM_APPS"
 #define kMSBDDockFinderRowID @"FINDER"            // the Dock page's Show Finder in Dock (and its group)
 #define kMSBDDockFinderGroupID @"FINDER_GROUP"
+#define kMSBDLockGroupNotifsRowID @"MLS_GROUP_NOTIFS" // the Lock Screen page's Group Notifications by App (1.8.9.6: left out where MLNotifGroupsOffered says no)
 #define kMSBDLATimersRowKey @MSBD_LA_TIMERS_KEY  // the Activities page's Timers (Live Activities in Menu Bar, 1.8.4)
 #define kMSBDLAAppsRowKey   @MSBD_LA_APPS_KEY    // ... and its Apps (other apps' Live Activities, 17 and later)
 // Control Center Size (1.8.0, KT 3 Nov): with BigSurCenter (its drop-down panel from our status bar) and with ours (Mac), never with the stock
@@ -127,6 +131,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
         if (desk || lock) return YES;
     }
     if (s.stockBar && stockHides && ![ident isEqualToString:kMSBDReportRowID]) return YES;
+    if (lock && s.lockGroupNotifsOff && [ident isEqualToString:kMSBDLockGroupNotifsRowID]) return YES;   // (statusbar/macstatusbarprefs/MSBMacLockScreenController.m)
     if ([key isEqualToString:kMSBDCCScaleKey] && !MSBDCCSizeRowShown(s.ccStyle, s.stockBar)) return YES;
     if ([ident isEqualToString:kMSBDCCGrabberRowID] && (s.ccStyle == kMSBDCCStyleMac || s.ccStyle == kMSBDCCStyleBigSurCenter)) return YES;
     if (s.desktopFailed && MSBDDesktopCheckRow(key, ident)) return YES;

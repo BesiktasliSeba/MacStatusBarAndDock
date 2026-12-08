@@ -10,8 +10,7 @@
 // - statusbar/Finder.h's rows of a stack item's menu (ds-finder.inc): DMFinderStackMenuRows, DMFinderStackMenuTitle.
 // Where the code has none of these, the script says so (DS_NO_*) and those checks fail. No file of the user's: every file here is made up, in a
 // folder of the test's own, removed after.
-#import <Foundation/Foundation.h>
-#import <CoreGraphics/CoreGraphics.h>
+#import "MSBDNativeTestStubs.h"
 #include <sys/time.h>
 #include <unistd.h>
 #include <stdio.h>
@@ -19,12 +18,28 @@
 
 static int gKFails, gKPasses;
 static void KCheck(BOOL ok, NSString *what) { printf("%s  %s\n", ok ? "PASS" : "FAIL", what.UTF8String); if (ok) gKPasses++; else gKFails++; }
+#undef DMLog
 #define DMLog(...) do { } while (0)
+#undef DM_FEATURE_MARK
 #define DM_FEATURE_MARK(name) do { } while (0)
 
 #include "ds-model.inc"
 #include "ds-press.inc"
-#include "ds-finder.inc"
+#define kDMFSMDivider kMSBDTestFSMDivider
+#define kDMFSMOpen kMSBDTestFSMOpen
+#define kDMFSMQuickLook kMSBDTestFSMQuickLook
+#define kDMFSMEnclosing kMSBDTestFSMEnclosing
+#define kDMFSMInfo kMSBDTestFSMInfo
+#define kDMFSMRename kMSBDTestFSMRename
+#define kDMFSMShare kMSBDTestFSMShare
+#define kDMFSMTrash kMSBDTestFSMTrash
+#define kDMFSMDir kMSBDTestFSMDir
+#define kDMFSMApp kMSBDTestFSMApp
+#define kDMFSMCloud kMSBDTestFSMCloud
+#define kDMFSMCanChange kMSBDTestFSMCanChange
+#define kDMFSMShareApps kMSBDTestFSMShareApps
+#define DMFinderStackMenuRows MSBDTestFinderStackMenuRows
+#define DMFinderStackMenuTitle MSBDTestFinderStackMenuTitle
 
 // ---- the made-up folders
 static NSString *gRoot;

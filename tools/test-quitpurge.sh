@@ -98,14 +98,22 @@ clang -O2 -fobjc-arc -Wall -Werror -I.. -framework Foundation -o "$W/model" "$W/
 echo "PASS  ObjC switcher model simulation: solo card deleted and shared stage trimmed to companion app without collateral kill"
 
 # Site checks
-SB=../statusbar/StatusBar.x
-RS=../statusbar/RecentStrip.h
-MSW=../statusbar/MacSwitcher.h
-AMD=../statusbar/ActMonDock.h
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"; { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; SB="$W/m07/StatusBar.x"
+RS=../statusbar/MSBDMacSwitcher.m
+MSW=../statusbar/MSBDMacSwitcher.m
+AMD=../statusbar/MSBDSystemUtilities.m
+[ -f "$AMD" ] || AMD=../statusbar/ActMonDock.h
 FQM=../forcequitmenu/ForceQuitMenu.x
 
-grep -q 'DMQuitPurgeSwitcherItems(' "$SB" && grep -q 'DMSwitcherTransitionDidEndPurge' "$SB" && grep -q 'Quit %@' "$SB" && grep -q 'DMSpringBoardTakesCmdQPresses(' "$SB" && grep -q 'DMQuitCommandTabVisible(' "$SB"
-! grep -q 'v40@0:8@16@24' "$SB" && ! grep -q 'wantsPriorityOverSystemBehavior' "$SB"
+IR=../statusbar/MSBDInputRouter.x
+grep -q 'DMQuitPurgeSwitcherItems(' "$SB" && grep -q 'DMSwitcherTransitionDidEndPurge' "$SB" && grep -q 'Quit %@' "$SB" && grep -q 'DMSpringBoardTakesCmdQPresses(' "$SB" && grep -q 'DMQuitCommandTabVisible(' "$IR"
+! grep -q 'v40@0:8@16@24' "$SB" "$IR" && ! grep -q 'wantsPriorityOverSystemBehavior' "$SB" "$IR"
 grep -q 'MABCmdQTakesKey(' ../appbridge/AppBridge.x
 grep -q 'DMRStripForgetQuitApp(' "$RS"
 grep -q 'DMMSWPurgeOpenTiles(' "$MSW"
@@ -114,7 +122,8 @@ grep -q 'deleteAppLayoutForDisplayItem:' "$FQM" && grep -q 'FQMethodHasBareTypes
 echo "PASS  site checks across StatusBar.x, AppBridge.x, RecentStrip.h, MacSwitcher.h, ActMonDock.h, and ForceQuitMenu.x"
 
 # Site checks, 1.8.9.5 Relaunch: what a quit does to its app is the quit instance's own, and Relaunch is a whole quit, then an open
-MM=../statusbar/MemoryMenu.h
+MM=../statusbar/MSBDSystemUtilities.m
+[ -f "$MM" ] || MM=../statusbar/MemoryMenu.h
 grep -q 'gQuitInstancePid\[bundleID\] = @(DMAppPid(bundleID));' "$SB"                               # the quit records its instance
 grep -q '^    DMQuitNoteInstance(bundleID);' "$SB"                                                   # (in DMForceQuitBundle, once it goes ahead)
 grep -A1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -q 'DMQuitOpenedAgain(bundleID);'   # an open ends the quit
@@ -129,7 +138,7 @@ grep -q 'return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bun
 grep -A3 'void (^kill)(void) = ^{' "$SB" | grep -q 'if (!DMQuitActsOn(bundleID))'                   # the kill asks, before anything else
 [ "$(grep -c 'DMQuitActsOn(' "$SB")" = 6 ]                                                          # (its definition + the five places that ask)
 grep -B1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -qx '}'                # (test-switcherquit's copy needs the two functions next to each other)
-grep -q 'DMMemRelaunchTick();' "$SB"
+grep -qE '(DMMemRelaunchTick|MSBDMemoryRelaunchTick)\(\);' "$SB" ../statusbar/MSBDStageManager.x
 [ "$(grep -c 'DMOpenApp(bid)' "$MM")" = 1 ]                                                         # Relaunch opens in one place only,
 grep -B3 'DMOpenApp(bid);' "$MM" | grep -q 'removeObjectForKey:bid'                                 # after the ordered step,
 grep -q 'MSBDRelaunchStep step = MSBDRelaunchNextStep(exitSeen || DMAppPid(bid) == 0, DMMemEngineWindowLeft(bid));' "$MM"

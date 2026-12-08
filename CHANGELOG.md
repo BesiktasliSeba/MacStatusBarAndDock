@@ -2,6 +2,35 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.6
+
+### New
+- Show Time Until Full, on by default under Battery Menu in Settings > Status Bar, shows how long until the battery is full under the percentage in the battery menu while the iPad charges, as on a Mac. Contributed by Poyrik and based on Jikan by waruhachi.
+- Group Notifications by App, a new Mac Lock Screen option on iPadOS 15 to 17 in Settings > Lock Screen (off by default), shows your notifications as app icons with a count: tap one to see that app's notifications, or hold it or click it with two fingers to clear them.
+- Stack Style under Downloads in Settings > Dock chooses between Tweak (List and Search) and Mac (Fan and Grid), which shows the Downloads stack as a Mac fan or grid and piles your newest downloads on its Dock icon.
+
+### Improvements
+- Pinned windows now stay on screen when going Home minimizes your other windows.
+- Magnify Icons in Settings > Dock is now off for new installs, and an update keeps your current setting.
+- The Lock Screen page in Settings has a new icon.
+- Home Minimizes Windows in Settings now shows off while a trackpad or mouse is connected and Adapt to Trackpad & Mouse keeps your windows in place.
+- Crash reports now show the app's name in their window title.
+
+### Fixes
+- With Fix View to First Page on, a mouse wheel or trackpad scroll no longer moves the first page or opens the App Library, and a finger's swipe down still opens it.
+- With Zetsu, SpringBoard no longer crashes when you close the multitasking shelf, swipe an app away in the App Switcher or quit an app from the menu bar.
+- In Stage Manager with several desktops, reopening an app that was full screen, from Spotlight, a link or the Dock, no longer leaves the menu bar without its traffic lights.
+- With Aerial 5, a window no longer stays black after it returns from full screen with the green button.
+- With Aerial, dragging near the bottom edge of a window now scrolls instead of resizing the window.
+- With Charge Limit on, an iPad plugged into a USB port that doesn't charge it, such as a Mac's, can sleep again instead of staying awake and using its battery.
+- Safari downloads now always show as finished in the Downloads stack, and a cancelled download no longer leaves an empty file.
+- On iPadOS 17 and 18, per-app volume and audio mixing in the Audio menu now cover video and audio in Safari and web views too.
+- Prewarm Apps stays off after the tweak is reinstalled without a respring.
+- Force Quit and Activity Monitor now show and quit an app that keeps running after iPadOS loses track of it.
+
+### Under the Hood
+- The core of the tweak used to be one file of over 51,000 lines. It is now split into 15 separate modules, with the main file down to about 1,700 lines. Nothing changes in how anything works, and each part was checked to behave exactly as before. It makes fixes and new features faster and safer to build, and lets a problem in one area be fixed without touching the rest.
+
 ## 1.8.9.5.1
 
 ### Fixes

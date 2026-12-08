@@ -12,7 +12,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-M0=${MSW_H:-../statusbar/MacSwitcher.h}; SM0=${MSW_SM_H:-../statusbar/MacSwitcherSM.h}
+M0=${MSW_H:-../statusbar/MSBDMacSwitcher.m}; SM0=${MSW_SM_H:-../statusbar/MSBDMacSwitcher.m}
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function of a file, from its first line
 
 OS_M=('static void DMMSWSwitchRun(NSUInteger to, NSString *why, CGFloat v, void (^done)(void)) {' 'static void DMMSWRunPendingLaunch(NSString *why) {'
@@ -42,8 +42,9 @@ run() {   # $1 MacSwitcher.h, $2 MacSwitcherSM.h, $3 work dir, $4 quiet; the num
   c "DMMSWChangeDesktop begins by reading both desktop places (as its stand-in in the test does)" \
     "fn '$M' 'static NSString *DMMSWChangeDesktop(NSUInteger from, NSUInteger to) {' | sed -n 2p | grep -qxF '    NSInteger fromId = gMSWDesks[from].integerValue, toId = gMSWDesks[to].integerValue;'"
   # (no other way makes the desktops one under a running switch: the off block is DMMSWCollapse's only caller)
+  # (Wave 1 M13: MacSwitcher.h is MSBDMacSwitcher.m: the .m files are read too)
   c "the desktops become one only in the off block (DMMSWCollapse has no other caller)" \
-    "[ \$(cat ../statusbar/*.h ../statusbar/*.x | grep -cF 'DMMSWCollapse();') = 1 ] && fn '$M' 'static void DMMSWApplyPref(BOOL want) {' | grep -qF 'DMMSWCollapse();'"
+    "[ \$(cat ../statusbar/*.h ../statusbar/*.x ../statusbar/*.m | grep -cF 'DMMSWCollapse();') = 1 ] && fn '$M' 'static void DMMSWApplyPref(BOOL want) {' | grep -qF 'DMMSWCollapse();'"
   return $n
 }
 

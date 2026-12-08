@@ -10,6 +10,7 @@ FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 T0=${TE_TREE:-..}
+mkdir -p "$W/m07"; { cat "$T0/statusbar/StatusBar.x"; [ ! -f "$T0/statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "$T0/statusbar/MSBDWindowCore.h"; [ ! -f "$T0/statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$T0/statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 cutfn() { awk -v s="$2" '!f && index($0, s) == 1 {f=1} f {print; n += gsub(/\{/, "{"); n -= gsub(/\}/, "}"); if (n <= 0) exit}' "$1"; }   # one function, by its braces
 has() { /usr/bin/grep -qF -e "$2" "$1"; }
 ACT='static BOOL DMSMWindowActionAs(NSString *key, NSString *name, BOOL users) {'
@@ -27,6 +28,7 @@ run() {   # $1 StatusBar.x, $2 MacSwitcherSM.h, $3 SMAfterHome.h, $4 work dir, $
   [ -n "$(cutfn "$M" "$REQ")" ] || { echo "FAIL  $M: no \"$REQ\""; return 99; }
   has "$A" 'static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) {' && holds=1
   {
+    if has "$M" "$STAGE"; then echo 'static id DMMSWSMStateStage(id identity);   // (Wave 1 M13: the forward declaration SMAfterHome.h had is at the top of MSBDMacSwitcher.m)'; fi
     /usr/bin/grep -v '^#pragma once' "$A"
     /usr/bin/grep -m1 '^static BOOL gMSWSMEmptyTaken = NO;' "$M"
     if has "$M" "$STAGE"; then cutfn "$M" "$STAGE"; fi
@@ -50,12 +52,23 @@ run() {   # $1 StatusBar.x, $2 MacSwitcherSM.h, $3 SMAfterHome.h, $4 work dir, $
   return $n
 }
 
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+if [ -f "$T0/statusbar/SMAfterHome.h" ]; then X0="$T0/statusbar/StatusBar.x"; A0="$T0/statusbar/SMAfterHome.h"; else msbd_m08_sb "$T0/statusbar" "$W/orig-StatusBar.x"; awk '/^\/\/ ==== SECTION: SMAfterHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMAfterHome\.h ====$/{exit} f' "$T0/statusbar/MSBDStageManager.x" > "$W/orig-SMAfterHome.h"; X0="$W/orig-StatusBar.x"; A0="$W/orig-SMAfterHome.h"; fi
+M0=$T0/statusbar/MSBDMacSwitcher.m
 rc=0
-run "$T0/statusbar/StatusBar.x" "$T0/statusbar/MacSwitcherSM.h" "$T0/statusbar/SMAfterHome.h" "$W/real"; n=$?; [ $n = 0 ] || rc=1
+if [ -f "$T0/statusbar/SMAfterHome.h" ]; then X_BASE="$T0/statusbar/StatusBar.x"; A0="$T0/statusbar/SMAfterHome.h"; else msbd_m08_sb "$T0/statusbar" "$W/orig-StatusBar.x"; awk '/^\/\/ ==== SECTION: SMAfterHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMAfterHome\.h ====$/{exit} f' "$T0/statusbar/MSBDStageManager.x" > "$W/orig-SMAfterHome.h"; X_BASE="$W/orig-StatusBar.x"; A0="$W/orig-SMAfterHome.h"; fi
+if [ -f "$T0/statusbar/MSBDWindowCore.x" ]; then mkdir -p "$W/m07"; { cat "$X_BASE"; [ ! -f "$T0/statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "$T0/statusbar/MSBDWindowCore.h"; [ ! -f "$T0/statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$T0/statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; X0="$W/m07/StatusBar.x"; else X0="$X_BASE"; fi
+M0=$T0/statusbar/MSBDMacSwitcher.m
+rc=0
+run "$X0" "$M0" "$A0" "$W/real"; n=$?; [ $n = 0 ] || rc=1
 
 # ---- the sites (the code the harness cannot reach: the force quit's own clean-up, the hook's TV branch, the crash map's names) ----
 site() { if /usr/bin/grep -Eq -- "$2" "$3"; then echo "PASS  site: $1"; else echo "FAIL  site: $1"; rc=1; fi; }
-X0=$T0/statusbar/StatusBar.x; A0=$T0/statusbar/SMAfterHome.h; M0=$T0/statusbar/MacSwitcherSM.h
 site "the force quit's switcher clean-up waits for the TV's empty desktop" '^    if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) remove\(\);' "$X0"
 site "... and so does its second clean-up 0.6 s on" 'dispatch_get_main_queue\(\), \^\{ if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) removeLate\(\); \}\);' "$X0"
 site "the TV desktop's last window: its empty desktop first, before the 1.8.6 close" '^        if \(DMSMTVEmptyFirst\(ownIdentity, ownItem, wk\)\) return YES;' "$X0"

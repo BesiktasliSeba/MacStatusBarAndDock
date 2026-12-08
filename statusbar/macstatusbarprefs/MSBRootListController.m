@@ -38,6 +38,11 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 #import "../../common/CCLayout.h"   // (Control Center Size, 1.8.0: the slider's value never set -- ours 1, BigSurCenter's 0.82 -- as SpringBoard reads it)
 #import "../../common/LockFirstPageRule.h"   // (Fix View to First Page and the desktop View menu's Settings sync, 1.8.9.4)
 #include "../../common/ShowResizeHandlesRule.h"   // (Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, 1.8.9.5)
+#include "../HomeAway.h"   // (Home Minimizes Windows + Adapt to Trackpad & Mouse row rules, 1.8.9.6 H68: DMHomeAwayRowFor, DMHomeAdaptRowFor)
+#import "../../common/InputDevices.h"   // (... with the trackpad or mouse SpringBoard publishes: MSBDPointerAttached, MSBD_POINTER_CHANGED)
+#ifndef DM_FEATURE_MARK
+#define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)
+#endif
 @interface PSListController (MSBURL)
 - (void)handleURL:(NSDictionary *)url withCompletion:(id)completion;   // (Settings' link to a place on a page: -handleURL:withCompletion: below)
 @end
@@ -557,6 +562,8 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs);   // (1.8.6: the 
 - (BOOL)msb_rootPage;
 - (void)msb_prewarmMaybeChanged;
 - (void)msb_tailspinMaybeChanged;
+- (void)msb_updateHomeRows:(BOOL)reload;
+- (void)msb_updateHomeShownRow:(BOOL)reload;
 @end
 // The Windows & Multitasking row is in Settings' list next to ours (StatusBarSettingsRow.x: the sidebar on 15-17, General's group on 18). Where it is
 // not -- the row tweak not loaded, or Settings' list not as expected, so this page came from PreferenceLoader's entry --, a link to that page takes
@@ -1394,6 +1401,36 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 	}
 	return out;
 }
+// Home Minimizes Windows and Adapt to Trackpad & Mouse as shown (1.8.9.6 H68, -msb_updateHomeRows:): the two switches as SpringBoard reads them
+// (never set, or not a boolean: on), the trackpad or mouse it publishes, and whether our code runs (statusbar/HomeAway.h DMHomeAwayRowFor,
+// DMHomeAdaptRowFor).
+static int MSBHomePrefOn(CFStringRef key) {
+	CFPropertyListRef v = CFPreferencesCopyAppValue(key, kMSBBarDomain);
+	int on = !(v && CFGetTypeID(v) == CFBooleanGetTypeID() && !CFBooleanGetValue(v));   // (never set: on)
+	if (v) CFRelease(v);
+	return on;
+}
+static DMHomeAwayRow MSBHomeRowNow(void) {
+	CFPreferencesAppSynchronize(kMSBBarDomain);
+	return DMHomeAwayRowFor(MSBHomePrefOn(CFSTR("homeMinimizesWindows")), MSBHomePrefOn(CFSTR("homeMinimizesAdapt")), MSBDPointerAttached(), MSBDGateWanted());
+}
+static DMHomeAdaptRow MSBHomeAdaptRowNow(void) {
+	CFPreferencesAppSynchronize(kMSBBarDomain);
+	return DMHomeAdaptRowFor(MSBHomePrefOn(CFSTR("homeMinimizesWindows")), MSBHomePrefOn(CFSTR("homeMinimizesAdapt")), MSBDPointerAttached(), MSBDGateWanted());
+}
+// Window Behavior's footer with the line that says why Home Minimizes Windows shows off (right after Adapt to Trackpad & Mouse's sentence, else
+// Home Minimizes Windows', else last), or without it.
+#define kMSBHomeAdaptedLine @"Home Minimizes Windows is off while a trackpad or mouse is connected, because Adapt to Trackpad & Mouse is on."
+static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
+	NSMutableArray *paras = footer.length ? [[footer componentsSeparatedByString:@"\n\n"] mutableCopy] : [NSMutableArray array];
+	[paras removeObject:kMSBHomeAdaptedLine];
+	if (adapted) {
+		NSUInteger at = [paras indexOfObject:MSBGroupedRowSentence(@"homeMinimizesAdapt") ?: @""];
+		if (at == NSNotFound) at = [paras indexOfObject:MSBGroupedRowSentence(@"homeMinimizesWindows") ?: @""];
+		[paras insertObject:kMSBHomeAdaptedLine atIndex:at == NSNotFound ? paras.count : at + 1];
+	}
+	return [paras componentsJoinedByString:@"\n\n"];
+}
 // The Windows & Multitasking page when its rows cannot work: MacStatusBar off (its switch is on the Status Bar page) -- only a note, as that page
 // shows only its switch then; the stock status bar -- its rows are left out as on the Status Bar page (stockHides), and a note says what runs;
 // MacStatusBar&Dock not running on this iPadOS version or in safe mode -- the rows are greyed (msbd_hideRowsWhenLineOff), a note says where to look.
@@ -1459,19 +1496,47 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 	}
 }
 
-// "Adapt to Trackpad & Mouse" (1.8.8.1) is Home Minimizes Windows': greyed while that switch is off (on unless set, as SpringBoard reads it), live
-// when it changes -- as Go to the App's Desktop above. Greyed, not hidden: the page does not jump, and the search lists what the page shows.
+// "Adapt to Trackpad & Mouse" (1.8.8.1; 1.8.9.6 H68): decided by DMHomeAdaptRowFor so the overriding control stays tappable whenever our code runs
+// (never trapping the user out of any pair of stored values when a pointer is connected), and updates Home Minimizes Windows with it.
 - (void)msb_updateHomeAdaptRow:(BOOL)reload {
-	CFPreferencesAppSynchronize(kMSBBarDomain);
-	CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("homeMinimizesWindows"), kMSBBarDomain);
-	BOOL on = !(v && CFGetTypeID(v) == CFBooleanGetTypeID() && !CFBooleanGetValue(v));   // (never set: on)
-	if (v) CFRelease(v);
-	if (!MSBDGateWanted()) on = NO;   // (untested iPadOS / safe mode: every row greyed, LineSwitch.h -- this one stays so)
+	DMHomeAdaptRow a = MSBHomeAdaptRowNow();
+	BOOL on = (BOOL)a.enabled;
 	for (PSSpecifier *spec in _specifiers) {
 		if (![spec.identifier isEqualToString:@"HOME_MINIMIZES_ADAPT"]) continue;
+		NSNumber *was = [spec propertyForKey:@"enabled"];
 		[spec setProperty:@(on) forKey:@"enabled"];
-		if (reload) [self reloadSpecifier:spec animated:YES];
+		if (reload && (!was || was.boolValue != on)) [self reloadSpecifier:spec animated:YES];
 		break;
+	}
+	[self msb_updateHomeShownRow:reload];   // (Home Minimizes Windows itself: what Home does now, 1.8.9.6 H68)
+}
+- (void)msb_updateHomeRows:(BOOL)reload {
+	[self msb_updateHomeAdaptRow:reload];
+}
+// "Home Minimizes Windows" (1.8.9.6: nothing changes for the user, the row only shows better) shows what
+// Home does now: off and greyed while Adapt to Trackpad & Mouse and a trackpad or mouse keep the windows (statusbar/HomeAway.h DMHomeAwayRowFor,
+// SpringBoard's own rule with the pointer it publishes: common/InputDevices.h), with a line in Window Behavior's footer saying why; the stored
+// choice again when the pointer goes or Adapt is switched off. Live: the pointer's note while the Windows page is visible (MSBWindowsListController
+// below), Adapt's and this switch's own change (-setPreferenceValue:specifier:). Only what is shown: nothing is ever written for it.
+- (void)msb_updateHomeShownRow:(BOOL)reload {
+#if MSBD_HOME_SHOWN_SHIPPED
+	DM_FEATURE_MARK("home-minimizes-shown");
+#endif
+	DMHomeAwayRow r = MSBHomeRowNow();
+	for (PSSpecifier *spec in _specifiers) {
+		if ([spec.identifier isEqualToString:kMSBDWindowBehaviorGroupID]) {
+			NSString *was = [spec propertyForKey:@"footerText"], *now = MSBHomeAdaptedFooter(was, r.adapted);
+			if ([now isEqualToString:was ?: @""]) continue;
+			if (now.length) [spec setProperty:now forKey:@"footerText"];
+			else [spec removePropertyForKey:@"footerText"];
+			if (reload) [self reloadSpecifier:spec animated:NO];
+			continue;
+		}
+		if (![spec.identifier isEqualToString:@"HOME_MINIMIZES_WINDOWS"]) continue;
+		NSNumber *shown = [spec propertyForKey:@"msbHomeShown"], *enabled = [spec propertyForKey:@"enabled"];
+		[spec setProperty:@((BOOL)r.enabled) forKey:@"enabled"];
+		[spec setProperty:@((BOOL)r.shown) forKey:@"msbHomeShown"];
+		if (reload && (!shown || shown.boolValue != (BOOL)r.shown || !enabled || enabled.boolValue != (BOOL)r.enabled)) [self reloadSpecifier:spec animated:YES];
 	}
 }
 
@@ -1550,6 +1615,9 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 		id raw = [super readPreferenceValue:specifier];
 		return @(MSBDShowHandlesModeText(MSBDShowHandlesModeFromText([raw isKindOfClass:[NSString class]] ? [(NSString *)raw UTF8String] : NULL)));
 	}
+#if MSBD_HOME_SHOWN_SHIPPED
+	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) return @((BOOL)MSBHomeRowNow().shown);   // (1.8.9.6 H68: what Home does now; the stored value is never written for it)
+#endif
 	if ([[specifier propertyForKey:@"key"] isEqual:kMSBDCCScaleKey]) return @(MSBCCSizeShown());   // (never set: the chosen Control Center's own size, as SpringBoard reads it)
 	id value = [super readPreferenceValue:specifier];
 	if (![[specifier propertyForKey:@"key"] isEqual:@"windowEngine"]) return value;
@@ -1559,6 +1627,9 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 // Picking a Window Engine: Mac Status Bar's own preference is saved as before, then the other engines are stopped from loading (see above).
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)specifier {
 	[self msbd_noteSwitch:value specifier:specifier];   // (crash guard: LineSwitch.h)
+#if MSBD_HOME_SHOWN_SHIPPED
+	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) [specifier setProperty:@([value boolValue]) forKey:@"msbHomeShown"];   // (the switch shows the tap: reloaded below only if Home does otherwise)
+#endif
 	if ([[specifier propertyForKey:@"key"] isEqual:@"stockStatusBar"]) {   // "mac"/"stock" from the picker page; still stored under the same bool key
 		BOOL on = [value isKindOfClass:[NSString class]] && [value isEqualToString:@"stock"];
 		if (on == MSBStockBarStored()) return;   // the already-picked choice was tapped again
@@ -1658,7 +1729,10 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 	if ([[specifier propertyForKey:@"key"] isEqual:@"desktopIcons"]) { [self msb_updateDesktopNamesRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"sidebarSearch"]) { [self msb_updateSearchTweaksRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"macSwitcher"]) { [self msb_updateGoToDesktopRow:YES]; return; }
-	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) { [self msb_updateHomeAdaptRow:YES]; return; }   // (Adapt to Trackpad & Mouse greyed or not)
+	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows and Adapt to Trackpad & Mouse, 1.8.9.6 H68)
+#if MSBD_HOME_SHOWN_SHIPPED
+	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesAdapt"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows shows what Home does now, 1.8.9.6 H68)
+#endif
 	// Enable Windowing off = no window engine loads at all (MacSettings' root helper denies them all in Choicy / renames them for iCleaner Pro; on
 	// again, only the chosen one comes back). Its footer says it takes effect after a respring. An engine picked while windowing is off is only
 	// saved; the helper applies it when windowing is on again.
@@ -1755,15 +1829,38 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs) {
 // ---- The Windows & Multitasking page (1.6.0): the Status Bar page's controller with Windows.plist ----
 @interface MSBWindowsListController : MSBRootListController
 @end
-@implementation MSBWindowsListController
+@implementation MSBWindowsListController {
+	int _msbPointerToken;   // (SpringBoard's note that a trackpad or mouse came or went, watched only while the Windows page is visible: 1.8.9.6 H68)
+}
 - (NSString *)msb_plistName { return @"Windows"; }
 - (BOOL)msb_windowsPage { return YES; }
+- (void)msb_stopPointerWatch {
+	if (_msbPointerToken) {
+		notify_cancel(_msbPointerToken);
+		_msbPointerToken = 0;
+	}
+}
+- (void)dealloc {
+	[self msb_stopPointerWatch];
+}
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
+#if MSBD_HOME_SHOWN_SHIPPED
+	if (!_msbPointerToken) {
+		__weak MSBWindowsListController *weakSelf = self;
+		if (notify_register_dispatch(MSBD_POINTER_CHANGED, &_msbPointerToken, dispatch_get_main_queue(), ^(int t) { [weakSelf msb_updateHomeRows:YES]; }) != NOTIFY_STATUS_OK)
+			_msbPointerToken = 0;
+	}
+#endif
+	[self msb_updateHomeRows:YES];   // (back on the page: what Home does now -- a switch or the pointer may have changed elsewhere)
 	[self msb_prewarmMaybeChanged];   // (Prewarm Apps where the prewarm block is armed now)
 	[self msb_tailspinMaybeChanged];   // (Keep Tailspin Off where the root helper found it doing something now)
 	PSSpecifier *sizes = [self specifierForID:@"APP_WINDOW_SIZES"];   // (1.8.8: back from App Window Sizes, its count as stored now)
 	if (sizes) [self reloadSpecifier:sizes animated:NO];
+}
+- (void)viewDidDisappear:(BOOL)animated {
+	[super viewDidDisappear:animated];
+	[self msb_stopPointerWatch];
 }
 // App Window Sizes' value (Windows.plist's get): how many apps have a size of their own, "2 Apps", "1 App"; none: nothing (MSBAppSizesController.m).
 - (id)msb_appWindowSizesValue:(PSSpecifier *)spec { return MSBAppSizesRowValue(); }

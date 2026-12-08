@@ -4,7 +4,9 @@
 #define MSBD_QUIT_PURGE_H
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 typedef struct {
     bool purgeOurLists;          // Mac Switcher records/tiles, Recent Windows Strip live + kept cards, Stage Manager hidden stages
@@ -133,6 +135,28 @@ static inline uint64_t MSBDQuitStateWord(bool macBarListening, bool customTakesC
 
 static inline bool MSBDQuitAppBridgeMayForwardCmdQ(uint64_t stateWord) {
     return stateWord == kMSBDQuitStateListening;
+}
+
+// Normalizes /private/var/... -> /var/... for proc_pidpath vs executableURL comparisons; never matches .appex bundles.
+static inline const char *MSBDQuitNormExecPath(const char *path) {
+    if (!path || !path[0]) return "";
+    if (strncmp(path, "/private/var/", 13) == 0) return path + 8;
+    return path;
+}
+
+static inline bool MSBDQuitOrphanExecMatches(const char *procPath, const char *appExecPath) {
+    const char *a = MSBDQuitNormExecPath(procPath);
+    const char *b = MSBDQuitNormExecPath(appExecPath);
+    if (!a[0] || !b[0]) return false;
+    if (strstr(a, ".appex/") != NULL || strstr(b, ".appex/") != NULL) return false;
+    if (strstr(a, ".app/") == NULL) return false;
+    return strcmp(a, b) == 0;
+}
+
+static inline bool MSBDQuitSameProcessInstance(int pid, int selfPid, unsigned uid, unsigned selfUid,
+                                               long startSec, long startUsec, long wantSec, long wantUsec) {
+    if (pid <= 1 || pid == selfPid || uid != selfUid) return false;
+    return startSec == wantSec && startUsec == wantUsec;
 }
 
 #endif

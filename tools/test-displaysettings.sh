@@ -6,6 +6,7 @@ set -e
 cd "$(dirname "$0")"
 P=com.besiktasliseba.msbdtest.displays.$$
 W=$(mktemp -d)
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 cleanpf() { for d in "$P" "$P.msb" "$P.dock"; do defaults delete "$d" >/dev/null 2>&1 || true; rm -f "$HOME/Library/Preferences/$d.plist"; done; }
 trap 'rm -rf "$W"; cleanpf' EXIT
 build() {   # <out> <store header dir>: the ObjC test with the scratch domains
@@ -17,7 +18,8 @@ cleanpf; "$W/tds"; cleanpf
 fails=0
 check() { if (eval "$2"); then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
-M=../statusbar/macstatusbarprefs/MSBRootListController.m; DP=../statusbar/macstatusbarprefs/Resources/Desktop.plist; R=../common/DisplayRows.h; D=../statusbar/DisplaySettings.h
+awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.h"
+M=../statusbar/macstatusbarprefs/MSBRootListController.m; DP=../statusbar/macstatusbarprefs/Resources/Desktop.plist; R=../common/DisplayRows.h; D="$W/DisplaySettings.h"
 python3 -I - "$DP" "$R" > "$W/plist" <<'PY'
 import plistlib,re,sys
 items=plistlib.load(open(sys.argv[1],'rb'))['items']
@@ -72,8 +74,8 @@ check "  ... the page follows the window and the iPad's settings live, and leave
    && fn '- (void)msb_follow {' $M && grep -q 'popViewControllerAnimated:YES' \$W/fn"
 check "Settings: no screens and no private display calls" "! awk '/^static MSBDDispCtx MSBDispCtxFor/{f=1} f' $M | grep -q 'UIScreen\|CADisplay\|SBSExternalDisplayService'"
 check "\"connected\" let go wherever SpringBoard's part does not keep it: Mac Status Bar off, the stock bar (%ctor), Display Settings off at the start, switched off, or when the registry would run" \
-  "grep -q 'if (!DMCtorSkip(\"dispprefs\")) MSBDDispStoreDropConnected();   // (1.8.7: the displays' ../statusbar/StatusBar.x \
-   && grep -q 'DMPrewarmBlockOff(@\"Use Stock Status Bar\"); if (!DMCtorSkip(\"dispprefs\")) MSBDDispStoreDropConnected(); if (!DMCtorSkip(\"ccstyle\"))' ../statusbar/StatusBar.x \
+  "grep -q 'if (!DMCtorSkip(\"dispprefs\")) MSBDDispStoreDropConnected();   // (1.8.7: the displays' $W/m02/StatusBar.x \
+   && grep -q 'DMPrewarmBlockOff(@\"Use Stock Status Bar\"); if (!DMCtorSkip(\"dispprefs\")) MSBDDispStoreDropConnected(); if (!DMCtorSkip(\"ccstyle\"))' $W/m02/StatusBar.x \
    && fn 'static void DMDispInit(void) {' ../statusbar/DisplayPrefs.h && grep -q 'MSBDDispStoreDropConnected() ? @\"; the connected list let go\"' \$W/fn \
    && grep -q 'if (was && !gDMDispLayerOn) DMDispRegistryUpdate(@\"Display Settings switched off\");' \$W/fn \
    && fn '__attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {' ../statusbar/DisplayPrefs.h \

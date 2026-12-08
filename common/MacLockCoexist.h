@@ -306,23 +306,29 @@ static inline int MLWholeFaceFind(const MLTable *t, MLClassCache *cc, CALayer *c
 
 // ---- the parts and the state file (3.4 5) ----
 enum { kMLPartClock = 0, kMLPartBackground, kMLPartCards, kMLPartUser, kMLPartPair, kMLPartGroupNotifs, kMLPartCount };
-enum { kMLWhyNone = 0, kMLWhyMethod = 1, kMLWhyView = 2, kMLWhyWholeFace = 3, kMLWhyOutcome = 4 };
+// kMLWhyHost (F50R, 1.8.9.6): not another modification: the part's place on this iPadOS never showed it (Group Notifications by App's host
+// dead: MacLockNotifHostKind.h); it stands down for the SpringBoard life and the state file lists it as unavailable, not as handled.
+enum { kMLWhyNone = 0, kMLWhyMethod = 1, kMLWhyView = 2, kMLWhyWholeFace = 3, kMLWhyOutcome = 4, kMLWhyHost = 5 };
 static inline const char *MLPartKey(int part) {
     static const char *k[] = { "clock", "background", "cards", "user", "pair", "groupNotifs" };
     return part >= 0 && part < kMLPartCount ? k[part] : "?";
 }
 static inline const char *MLWhyWord(int why) {
-    static const char *w[] = { "", "method", "view", "whole face", "outcome" };
-    return why >= 0 && why <= 4 ? w[why] : "?";
+    static const char *w[] = { "", "method", "view", "whole face", "outcome", "host" };
+    return why >= 0 && why <= kMLWhyHost ? w[why] : "?";
 }
 // The state file SpringBoard writes and Settings reads (labels and yes/no only: no names, no paths): { "handled": { "<part>": true, ... },
-// "noStill": true, "stillRead": true }. stillRead (1.8.9 pass: the black backdrop): a still with a picture in it was read on this iPad in this SpringBoard life
+// "unavailable": { "<part>": true }, "noStill": true, "stillRead": true } (unavailable: kMLWhyHost, its place never showed it on this iPadOS). stillRead (1.8.9 pass: the black backdrop): a still with a picture in it was read on this iPad in this SpringBoard life
 // (Settings offers Blurred on 17/18 only then: MacLockScreen.h MLBlurredOffered). An empty dictionary when nothing is handled elsewhere.
 static inline NSDictionary *MLStateDict(const int why[kMLPartCount], BOOL noStill, BOOL stillRead) {
-    NSMutableDictionary *h = [NSMutableDictionary dictionary];
-    for (int p = 0; p < kMLPartCount; p++) if (why[p]) h[@(MLPartKey(p))] = @YES;
+    NSMutableDictionary *h = [NSMutableDictionary dictionary], *u = [NSMutableDictionary dictionary];
+    for (int p = 0; p < kMLPartCount; p++) {
+        if (why[p] == kMLWhyHost) u[@(MLPartKey(p))] = @YES;
+        else if (why[p]) h[@(MLPartKey(p))] = @YES;
+    }
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     if (h.count) d[@"handled"] = h;
+    if (u.count) d[@"unavailable"] = u;
     if (noStill) d[@"noStill"] = @YES;
     if (stillRead) d[@"stillRead"] = @YES;
     return d;
@@ -330,6 +336,11 @@ static inline NSDictionary *MLStateDict(const int why[kMLPartCount], BOOL noStil
 static inline BOOL MLStateHandled(NSDictionary *state, int part) {
     NSDictionary *h = [state isKindOfClass:[NSDictionary class]] ? state[@"handled"] : nil;
     id v = [h isKindOfClass:[NSDictionary class]] ? h[@(MLPartKey(part))] : nil;
+    return [v respondsToSelector:@selector(boolValue)] && [v boolValue];
+}
+static inline BOOL MLStateUnavailable(NSDictionary *state, int part) {
+    NSDictionary *u = [state isKindOfClass:[NSDictionary class]] ? state[@"unavailable"] : nil;
+    id v = [u isKindOfClass:[NSDictionary class]] ? u[@(MLPartKey(part))] : nil;
     return [v respondsToSelector:@selector(boolValue)] && [v boolValue];
 }
 

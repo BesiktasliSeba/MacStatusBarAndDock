@@ -12,7 +12,7 @@ clang -O0 -Wall -o "$W/tfs" test-foldersize.c && "$W/tfs" "$W/tree" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
 m() { awk -v h="$2" '!p && index($0, h) == 1 {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one method of a file, from its first line
-H=../statusbar/Finder.h; C=../common/FolderSize.h
+H=../statusbar/MSBDNativeWindowFinder.m; C=../common/FolderSize.h
 check "the walk: links never followed, the folder's volume only, the folder itself never a link" \
   "grep -q 'fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR | FTS_XDEV, NULL)' $C && grep -q 'lstat(path, &st) != 0 || !S_ISDIR(st.st_mode)' $C"
 check "Finder includes the rules" "grep -q '#include \"../common/FolderSize.h\"' $H"

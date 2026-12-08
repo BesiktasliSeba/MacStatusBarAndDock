@@ -8,7 +8,7 @@ cd "$(dirname "$0")" || exit 1
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
-M=../statusbar/MacSwitcher.h
+M=../statusbar/MSBDMacSwitcher.m
 A='static id DMMSWActivateWith(id self, SEL _cmd, long long dest, id (*orig)(id, SEL, long long)) {'
 check "SpringBoard's decision is its own: nothing hooks its final destination, its acceleration dip or Reduce Motion's move handling" \
   "! grep -rqE --include='*.h' --include='*.x' --include='*.m' 'MSHookMessageEx\([^;]*(currentFinalDestination|hasSeenAccelerationDipForAppSwitcher|_updateForGestureDidChangeWithEvent:)' ../statusbar ../common ../dock"

@@ -8,43 +8,20 @@
 // With MF_REF, a second copy of Finder's functions (mf-ref.inc, renamed ...Ref: the code before the change) is built in too, for the proof that
 // every other kind of item keeps its picture. One scenario per process: `t <scenario>`, `t list`; `t png <side> <file>` and `t pngapp <side>
 // <file>` save Finder's picture of a folder / an app's folder (for the notes' pictures); `t sheet <out> <side> <png>...` lays pictures side by side.
-#import <UIKit/UIKit.h>
+#import "MSBDNativeTestStubs.h"
 #import <objc/runtime.h>
 #import <objc/message.h>
+#include "../common/DesktopVolumes.h"
 
-// ---- Finder's item (Finder.h DMFinderItem): what DMFinderIcon reads
-@interface DMFinderItem : NSObject
-@property (nonatomic, copy) NSString *path, *name, *display, *app, *appFolder;
-@property (nonatomic) BOOL dir, locked, package, alias;
-@end
-@implementation DMFinderItem @end
-static NSUInteger gFinderAppIconGen;
-static NSMutableArray<NSString *> *gMFLog;   // (what the real code logs: DMLog, debug-only in the tweak)
+static NSMutableArray<NSString *> *gMFLog;
 static void MFLogLine(NSString *line) { [gMFLog addObject:line ?: @""]; }
+#undef DMLog
 #define DMLog(...) MFLogLine(__VA_ARGS__)
 
-// ---- the painter, counted (every picture of a folder Finder or the desktop makes draws it once)
-#include "mf-painter.inc"
 static int gMFPaints;
-static void MFCountedDraw(CGContextRef c, CGFloat s) { gMFPaints++; DMDesktopDrawFolder(c, s); }
-#define DMDesktopDrawFolder MFCountedDraw
-
-// ---- Finder's icons (the real code)
-// (1.8.9.2: DMFinderIcon gives the desktop's drives their drive picture first: the drive keys are DesktopVolumes.h's real rule, the picture a
-//  stand-in; no item here is a drive -- drives are test-desktopvolumes')
-#include "../common/DesktopVolumes.h"
-static UIImage *DMFinderDrivePicture(CGFloat side, BOOL external) { (void)side; (void)external; return nil; }
-// (since the disk icon style, cead8baf: the drive picture is DriveStyle.h's DMDrivePicture(kind, side) and Finder.h's DMFinderDriveKind -- the
-//  kinds are DriveIconStyle.h's real enum, the picture and the kind stand-ins; the old name above stays for MF_REF copies from before)
-#include "../common/DriveIconStyle.h"
-static UIImage *DMDrivePicture(int kind, CGFloat side) { (void)kind; (void)side; return nil; }
-static int DMFinderDriveKind(NSString *mountPoint) { (void)mountPoint; return MSBD_DRIVE_KIND_EXTERNAL; }
-static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side);
-#include "mf-finder.inc"
-#ifdef MF_REF
-static UIImage *DMFinderIconRef(DMFinderItem *it, CGFloat side);
-#include "mf-ref.inc"
-#endif
+static void MFNotePaint(void) { gMFPaints++; }
+static inline void DMDesktopDrawFolder(CGContextRef c, CGFloat s) { MSBDNativeDrawMacFolder(c, s); }
+static inline UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side) { return MSBDFinderIcon(it, side); }
 
 // ---- the desktop (the real -dm_folderImage on a stand-in DMDesktop)
 static int gDesktopFolderFrom;
@@ -52,7 +29,6 @@ static int gDesktopFolderFrom;
 @implementation DMDesktop
 #include "mf-desktop.inc"
 @end
-#undef DMDesktopDrawFolder
 #ifdef MF_REF_DESKTOP
 // (the desktop before the change: Desktop.h's own painter and -dm_folderImage, renamed ...Ref)
 #include "mf-refpainter.inc"
@@ -313,7 +289,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         Method m = class_getClassMethod([UIImage class], NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:"));
         if (!m) class_addMethod(object_getClass([UIImage class]), NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:"), (IMP)MFAppIcon, "@@:@id");
-        gMFLog = [NSMutableArray array];
+        gMFLog = [NSMutableArray array]; gMSBDStubLogHook = MFLogLine; gMSBDTestDrawFolderObserver = MFNotePaint;
         NSString *s = argc > 1 ? @(argv[1]) : @"list";
         if ([s isEqualToString:@"list"]) { printf("same\nnoline\nlook\ncache\nkinds\nappfolder\n"); return 0; }
         if ([s isEqualToString:@"png"] && argc > 3) return MFSavePNG(DMFinderIcon(MFItem(@"/tmp/Projects", YES), atof(argv[2])), @(argv[3])) ? 0 : 1;

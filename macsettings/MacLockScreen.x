@@ -38,6 +38,7 @@
 #define LBH_REASON @"com.besiktasliseba.maclockscreen"   // (Wi-Fi and Battery's own reason in SpringBoard's set, Q27)
 #include "../common/LockBarHide.h"
 #include "../common/HookTypes.h"
+#include "MacLockNotifHost.h"   // (Group Notifications by App's host per iPadOS: MacLockNotifHostStack.x 15-17, MacLockNotifHost18.m 18)
 
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -192,7 +193,7 @@ static BOOL MLDebugForeign(int p) {
 }
 static int MLWidgetFrames(UIView *cv, CGRect *out, int max);
 static BOOL MLPairBlocked(UIView *cv, CGRect r);
-static UIView *MLNotifAdjunctStackViewForCoexist(void);
+static UIView *MLNotifCoexistRoot(void);
 static int MLViewsFind(int p, MLClassCache *cc) {
     UIView *cv = MLCoverView();
     if (!cv) return kMLWhyNone;
@@ -217,7 +218,7 @@ static int MLViewsFind(int p, MLClassCache *cc) {
             break;
         }
         case kMLPartGroupNotifs: {
-            UIView *sv = MLNotifAdjunctStackViewForCoexist();
+            UIView *sv = MLNotifCoexistRoot();   // (the adjunct stack on every iPadOS: where another strip goes, MacLockNotifHost.h)
             if ([sv isKindOfClass:[UIView class]] && MLLayerWalk(&gTable, cc, sv.layer, 2, NO, &f)) {
                 MLLog(@"groupNotifs: %s in the adjunct stack", class_getName(f.cls));
                 return kMLWhyView;
@@ -923,12 +924,16 @@ static void MLCardLayout(UIView *platter) {
 static void MLCardsGiveBack(void) { for (UIView *p in [gCards allObjects]) MSBDMacCardRestore(p); [gCards removeAllObjects]; }
 
 // ---------------------------------------------------------------------------------------------------------------- grouped notifications (Group Notifications by App)
-// Axon-parity horizontal icon strip in CSNotificationAdjunctListViewController._stackView with a strong request store and
-// strict fail-open guarantee: no notification may ever be withheld unless the strip is mounted, visible, in a live window,
-// and laid out with valid bounds; on any failure, stand-down, or switch-off, every held request returns to iPadOS's list.
+// Axon-parity horizontal icon strip with a strong request store and strict fail-open guarantee: no notification may ever be withheld unless
+// the strip is mounted in this iPadOS's host, the host has it alive, and it is visible, in a live window, and laid out with valid bounds; on
+// any failure, stand-down, or switch-off, every held request returns to iPadOS's list. Where the strip lives is the host's (MacLockNotifHost.h:
+// 15-17 the adjunct list's stack view, 18 an item of the notification list itself); everything else here is the same on every iPadOS.
 static MLNotifModel *gNotifModel;
 static MLNotifStripView *gNotifStrip;
-static NSArray<NSLayoutConstraint *> *gNotifStripConstraints;
+static const MLNotifHost *gNotifHost;   // (picked once per SpringBoard life from the iPadOS version: %ctor; NULL = none here)
+// One Cover Sheet appearance's host facts (the host-dead verdict at its end: MacLockNotifHostKind.h)
+static struct { BOOL open, mounted, alive, hadGroups; CFTimeInterval since; } gNotifShown;
+static int gNotifHostDead;   // appearances in a row with the strip mounted and groups to show but its host never alive
 static NSMutableDictionary<NSString *, id> *gNotifHeldReqs;   // reqID -> NCNotificationRequest (strongly held while owned)
 static NSMutableSet<NSString *> *gNotifShownInSLVC;           // reqIDs currently inserted in NCNotificationStructuredListViewController
 static NSHashTable *gNotifHiddenChrome;                       // weak: section headers & reveal hint hidden while strip owns list
@@ -950,8 +955,16 @@ static BOOL MLNotifDebugFault(void) {
 }
 
 static BOOL MLNotifFeatureEnabled(void) {
-    return MLPartWanted(&gS, kMLPartGroupNotifs) && gInstalled[kMLPartGroupNotifs]
+    return gNotifHost && MLPartWanted(&gS, kMLPartGroupNotifs) && gInstalled[kMLPartGroupNotifs]
         && !gInstallWhy[kMLPartGroupNotifs] && gWhy[kMLPartGroupNotifs] == kMLWhyNone;
+}
+
+static BOOL MLNotifDebugHostDead(void) {   // (H4: the host found dead in every sync, as an iPadOS change could leave it)
+#if DEBUG
+    return access("/tmp/msb-notif-host-dead", F_OK) == 0;
+#else
+    return NO;
+#endif
 }
 
 static UIViewController *MLNotifFindChildVC(UIViewController *root, NSString *clsName, int depth) {
@@ -986,15 +999,9 @@ static void MLNotifDiscoverControllers(void) {
     }
 }
 
-static UIStackView *MLNotifAdjunctStackView(UIViewController *adjunctVC) {
-    if (!adjunctVC) return nil;
-    id sv = MLObjCall(adjunctVC, NSSelectorFromString(@"_stackView")) ?: MLIvar(adjunctVC, "_stackView");
-    return [sv isKindOfClass:[UIStackView class]] ? (UIStackView *)sv : nil;
-}
-
-static UIView *MLNotifAdjunctStackViewForCoexist(void) {
+static UIView *MLNotifCoexistRoot(void) {
     MLNotifDiscoverControllers();
-    return MLNotifAdjunctStackView(gNotifAdjunctVC);
+    return gNotifHost ? gNotifHost->coexistRoot() : nil;
 }
 
 static BOOL MLNotifModalSuppressed(void) {
@@ -1025,24 +1032,9 @@ static void MLNotifCallSLVCReveal(UIViewController *vc, BOOL reveal, BOOL animat
     ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, revSel, reveal, animated);
 }
 
-static void MLNotifNotifyAdjunctLayout(void) {
-    UIViewController *adj = gNotifAdjunctVC;
-    if (adj && adj.isViewLoaded) {
-        SEL upd = NSSelectorFromString(@"_didUpdateDisplay");
-        if ([adj respondsToSelector:upd]) {
-            Method m = class_getInstanceMethod(object_getClass(adj), upd);
-            const char *e = m ? method_getTypeEncoding(m) : NULL;
-            if (e && e[0] == 'v' && method_getNumberOfArguments(m) == 2) {
-                ((void (*)(id, SEL))objc_msgSend)(adj, upd);
-            }
-        }
-        [adj.view setNeedsLayout];
-        if (adj.view.window) [adj.view layoutIfNeeded];
-    }
-    UIViewController *comb = gNotifCombinedVC;
-    if (comb && comb.isViewLoaded) {
-        [comb.view setNeedsLayout];
-    }
+// (after the strip was shown, hidden or changed: its host lays it out again; 15-17 the adjunct's display update, 18 the list item in or out)
+static void MLNotifNotifyHostLayout(void) {
+    if (gNotifHost) gNotifHost->relayout(gNotifStrip);
 }
 
 static NSString *MLNotifAppName(NSString *secID, id req) {
@@ -1125,22 +1117,12 @@ static void MLNotifScanStructuredVC(UIViewController *vc) {
     MLNotifScanObject(vc, visited, 0);
 }
 
-static void MLNotifEnsureStripLast(UIStackView *sv) {
-    if (!sv || !gNotifStrip || gNotifStrip.superview != sv) return;
-    if (sv.arrangedSubviews.lastObject != gNotifStrip) {
-        [sv removeArrangedSubview:gNotifStrip];
-        [sv addArrangedSubview:gNotifStrip];
-    }
-}
-
 static void MLNotifTapSection(NSString *secID);
 static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIView *sourceView);
 
 static BOOL MLNotifEnsureStripMounted(void) {
     if (!MLNotifFeatureEnabled() || MLNotifDebugFault()) return NO;
     MLNotifDiscoverControllers();
-    UIStackView *sv = MLNotifAdjunctStackView(gNotifAdjunctVC);
-    if (!sv) return NO;
     if (!gNotifStrip) {
         gNotifStrip = [[MLNotifStripView alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, MLS_NOTIF_STRIP_H)];
         gNotifStrip.hidden = YES;
@@ -1156,52 +1138,25 @@ static BOOL MLNotifEnsureStripMounted(void) {
             MLNotifPresentLongPressMenu(secID, appName, srcView);
         };
     }
-    if (gNotifStrip.superview != sv) {
-        if (gNotifStripConstraints.count) {
-            [NSLayoutConstraint deactivateConstraints:gNotifStripConstraints];
-            gNotifStripConstraints = nil;
-        }
-        if ([gNotifStrip.superview isKindOfClass:[UIStackView class]]) {
-            [(UIStackView *)gNotifStrip.superview removeArrangedSubview:gNotifStrip];
-        }
-        [gNotifStrip removeFromSuperview];
-        gNotifStrip.translatesAutoresizingMaskIntoConstraints = NO;
-        [sv addArrangedSubview:gNotifStrip];
-        NSLayoutConstraint *cx = [gNotifStrip.centerXAnchor constraintEqualToAnchor:sv.centerXAnchor];
-        NSLayoutConstraint *lead = [gNotifStrip.leadingAnchor constraintEqualToAnchor:sv.leadingAnchor constant:10.0];
-        NSLayoutConstraint *trail = [gNotifStrip.trailingAnchor constraintEqualToAnchor:sv.trailingAnchor constant:-10.0];
-        NSLayoutConstraint *ht = [gNotifStrip.heightAnchor constraintEqualToConstant:MLS_NOTIF_STRIP_H];
-        // Priority 999 avoids Auto Layout conflict with UIStackView's required UISV-hiding height=0 constraint when hidden=YES.
-        cx.priority = UILayoutPriorityRequired - 1;
-        lead.priority = UILayoutPriorityRequired - 1;
-        trail.priority = UILayoutPriorityRequired - 1;
-        ht.priority = UILayoutPriorityRequired - 1;
-        gNotifStripConstraints = @[ cx, lead, trail, ht ];
-        [NSLayoutConstraint activateConstraints:gNotifStripConstraints];
+    BOOL was = gNotifHost->mounted(gNotifStrip);
+    BOOL now = gNotifHost->mount(gNotifStrip);
+    if (now && !was) {   // (newly in its place: drawn afresh)
         gNotifLastStripSig = nil;
         gNotifLastGroupsSig = nil;
-    } else {
-        MLNotifEnsureStripLast(sv);
     }
-    return gNotifStrip.superview == sv;
+    return now;
 }
 
 static void MLNotifUnmountStrip(void) {
-    if (gNotifStripConstraints.count) {
-        [NSLayoutConstraint deactivateConstraints:gNotifStripConstraints];
-        gNotifStripConstraints = nil;
-    }
     if (gNotifStrip) {
-        if ([gNotifStrip.superview isKindOfClass:[UIStackView class]]) {
-            [(UIStackView *)gNotifStrip.superview removeArrangedSubview:gNotifStrip];
-        }
+        if (gNotifHost) gNotifHost->unmount(gNotifStrip);
         [gNotifStrip removeFromSuperview];
         gNotifStrip.hidden = YES;
     }
     gNotifStripWasVisible = NO;
     gNotifLastStripSig = nil;
     gNotifLastGroupsSig = nil;
-    MLNotifNotifyAdjunctLayout();
+    MLNotifNotifyHostLayout();
 }
 
 static void MLNotifUnhideChrome(void) {
@@ -1215,10 +1170,12 @@ static MLNotifFailOpenFacts MLNotifReadFacts(NSString *secIDOrNil) {
     f.featureActive = MLPart(kMLPartGroupNotifs);
     f.faultInjected = MLNotifDebugFault();
     f.modalSuppressed = MLNotifModalSuppressed();
-    UIStackView *sv = MLNotifAdjunctStackView(gNotifAdjunctVC);
-    f.stripMounted = (gNotifStrip != nil && sv != nil && gNotifStrip.superview == sv);
+    f.stripMounted = (gNotifStrip != nil && gNotifHost != NULL && gNotifHost->mounted(gNotifStrip));
+    f.hostAlive = (f.stripMounted && !MLNotifDebugHostDead() && gNotifHost->alive(gNotifStrip));
     f.stripVisible = (gNotifStrip != nil && !gNotifStrip.hidden && gNotifStrip.alpha > 0.5);
-    f.stripInLiveWindow = (gNotifStrip != nil && gNotifStrip.window != nil && !gNotifStrip.window.hidden);
+    // (18: a list item scrolled out of the list's visible rect is out of the window and still reachable: its host's alive says so)
+    f.stripInLiveWindow = (gNotifStrip != nil && gNotifStrip.window != nil && !gNotifStrip.window.hidden)
+        || (gNotifStrip != nil && gNotifHost != NULL && gNotifHost->listItem && f.hostAlive);
     f.stripWidth = gNotifStrip ? (double)gNotifStrip.bounds.size.width : 0.0;
     f.stripHeight = gNotifStrip ? (double)gNotifStrip.bounds.size.height : 0.0;
     if (secIDOrNil.length) {
@@ -1256,7 +1213,7 @@ static void MLNotifRefreshStrip(BOOL forceLayout) {
         if (gNotifStrip && !gNotifStrip.hidden) {
             gNotifStrip.hidden = YES;
             gNotifStripWasVisible = NO;
-            MLNotifNotifyAdjunctLayout();
+            MLNotifNotifyHostLayout();
         }
         return;
     }
@@ -1285,7 +1242,7 @@ static void MLNotifRefreshStrip(BOOL forceLayout) {
 
     if (wantVisible != gNotifStripWasVisible || forceLayout) {
         gNotifStripWasVisible = wantVisible;
-        MLNotifNotifyAdjunctLayout();
+        MLNotifNotifyHostLayout();
     }
 }
 
@@ -1319,7 +1276,7 @@ static void MLNotifFailOpenRestore(const char *reason, BOOL unmountStrip, BOOL c
     } else if (gNotifStrip && !gNotifStrip.hidden) {
         gNotifStrip.hidden = YES;
         gNotifStripWasVisible = NO;
-        MLNotifNotifyAdjunctLayout();
+        MLNotifNotifyHostLayout();
     }
     if (clearModel) {
         [gNotifHeldReqs removeAllObjects];
@@ -1351,6 +1308,15 @@ static void MLNotifHideRevealHint(UIView *hint, const char *why) {
     }
 }
 
+// This appearance's host facts, at each sync with the face up (the verdict comes at its end: MLNotifHostVerdict). Alive counts only when the
+// strip itself is in a window then: a host that keeps it out of every window for a whole appearance is dead whatever it says.
+static void MLNotifNoteHostFacts(MLNotifFailOpenFacts f) {
+    if (!gNotifShown.open || !gFaceUp) return;
+    if (f.stripMounted) gNotifShown.mounted = YES;
+    if (f.stripVisible && f.sectionInModel && !f.modalSuppressed) gNotifShown.hadGroups = YES;
+    if (f.hostAlive && gNotifStrip.window != nil && !gNotifStrip.window.hidden) gNotifShown.alive = YES;
+}
+
 static void MLNotifSyncSLVC(const char *why) {
     MLNotifDiscoverControllers();
     if (!MLNotifFeatureEnabled()) {
@@ -1360,6 +1326,7 @@ static void MLNotifSyncSLVC(const char *why) {
         return;
     }
     MLNotifRefreshStrip(NO);
+    MLNotifNoteHostFacts(MLNotifReadFacts(nil));
     if (!gNotifModel || gNotifModel.totalNotificationCount == 0) {
         MLNotifUnhideChrome();
         if (MLNotifDebugFault() && gNotifStrip.superview) MLNotifUnmountStrip();
@@ -1435,6 +1402,32 @@ static void MLNotifCollapseExpandedCards(void) {
     }
 }
 
+// The end of an appearance: its host verdict (MacLockNotifHostKind.h). A host dead for MLS_NOTIF_HOST_DEAD_LIMIT appearances in a row stands
+// the part down for this SpringBoard life: everything held goes back to iPadOS's list, the log says it once, Settings says so (kMLWhyHost).
+static void MLNotifHostVerdict(const char *why) {
+    if (!gNotifShown.open) return;
+    gNotifShown.open = NO;
+    if (!MLNotifFeatureEnabled()) return;
+    double shown = CACurrentMediaTime() - gNotifShown.since;
+    int was = gNotifHostDead;
+    gNotifHostDead = MLNotifHostDeadNext(gNotifHostDead, gNotifShown.mounted, gNotifShown.alive, gNotifShown.hadGroups, shown);
+    if (gNotifHostDead != was) MLLog(@"groupNotifs host %s: %s after %.1f s (mounted %d alive %d groups %d): dead %d", gNotifHost ? gNotifHost->name : "-", why,
+                                      shown, gNotifShown.mounted, gNotifShown.alive, gNotifShown.hadGroups, gNotifHostDead);
+    if (!MLNotifHostStandsDown(gNotifHostDead)) return;
+    gInstallWhy[kMLPartGroupNotifs] = kMLWhyHost;
+    os_log(OS_LOG_DEFAULT, "Mac Lock Screen: groupNotifs stands down: its place on this iPadOS never showed it (%{public}s)", gNotifHost ? gNotifHost->name : "-");
+    MLNotifFailOpenRestore("host-dead", YES, YES);
+    MLWriteState();
+}
+
+// An appearance's start (the face formed, or a wake with it still up); an open one goes on (a setting changed with the face up).
+static void MLNotifShownBegin(void) {
+    if (gNotifShown.open || !MLNotifFeatureEnabled()) return;
+    memset(&gNotifShown, 0, sizeof(gNotifShown));
+    gNotifShown.open = YES;
+    gNotifShown.since = CACurrentMediaTime();
+}
+
 static void MLNotifOnAppear(void) {
     if (!MLNotifFeatureEnabled()) {
         if (gNotifHeldReqs.count || gNotifStrip.superview || gNotifHiddenChrome.count) {
@@ -1442,6 +1435,7 @@ static void MLNotifOnAppear(void) {
         }
         return;
     }
+    MLNotifShownBegin();
     MLNotifDiscoverControllers();
     MLNotifScanStructuredVC(gNotifStructuredVC);
     MLNotifRefreshStrip(YES);
@@ -1449,10 +1443,12 @@ static void MLNotifOnAppear(void) {
 }
 
 static void MLNotifOnScreenOff(void) {
+    MLNotifHostVerdict("screen-off");
     MLNotifCollapseExpandedCards();
 }
 
 static void MLNotifOnCoverSheetGone(void) {
+    MLNotifHostVerdict("gone");
     if (!MLNotifFeatureEnabled()) {
         MLNotifFailOpenRestore("gone-off", YES, YES);
         return;
@@ -1553,7 +1549,8 @@ static void MLNotifTapSection(NSString *secID) {
 
 static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIView *sourceView) {
     if (!secID.length || !sourceView) return;
-    UIViewController *presenter = gNotifAdjunctVC ?: (UIViewController *)gCS;
+    UIViewController *hostPresenter = gNotifHost ? gNotifHost->presenter() : nil;   // (15-17 the adjunct list's controller, 18 our list item's)
+    UIViewController *presenter = hostPresenter ?: (UIViewController *)gCS;
     while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
         if ([presenter.presentedViewController isKindOfClass:[UIAlertController class]]) return;
         presenter = presenter.presentedViewController;
@@ -1575,7 +1572,7 @@ static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIVi
         // sheet with no place once told so (-[UIPopoverPresentationController _setSoftAssertWhenNoSourceViewOrBarButtonItemSpecified:]).
         // Without that method the sheet names the same view and hides UIKit's arrow (_setShouldHideArrow:; both on iPadOS 15.6.1 to 18.5,
         // tools/hostivars-ipados.txt); the cell only when the presenting controller is not the strip's.
-        BOOL onList = (presenter == gNotifAdjunctVC && presenter.isViewLoaded && presenter.view.window);
+        BOOL onList = (hostPresenter != nil && presenter == hostPresenter && presenter.isViewLoaded && presenter.view.window);
         SEL softAssert = NSSelectorFromString(@"_setSoftAssertWhenNoSourceViewOrBarButtonItemSpecified:");
         SEL hideArrow = NSSelectorFromString(@"_setShouldHideArrow:");
         if (onList && [pop respondsToSelector:softAssert]) {
@@ -1590,6 +1587,46 @@ static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIVi
     }
     [presenter presentViewController:sheet animated:YES completion:nil];
 }
+
+// ---- what the hosts read and call (MacLockNotifHost.h) ----
+BOOL MLNotifHostFeatureEnabled(void) { return MLNotifFeatureEnabled(); }
+BOOL MLNotifHostFaultInjected(void) { return MLNotifDebugFault(); }
+BOOL MLNotifHostHasGroups(void) { return gNotifModel != nil && gNotifModel.totalNotificationCount > 0; }
+UIView *MLNotifHostCurrentStrip(void) { return gNotifStrip; }
+BOOL MLNotifHostInOwnSync(void) { return gNotifInOwnSync; }
+BOOL MLNotifHostFaceUp(void) { return gFaceUp; }
+void MLNotifHostNoteAdjunctVC(UIViewController *vc) { gNotifAdjunctVC = vc; }
+void MLNotifHostNoteCombinedVC(UIViewController *vc) { gNotifCombinedVC = vc; }
+UIViewController *MLNotifHostAdjunctVC(void) { if (!gNotifAdjunctVC) MLNotifDiscoverControllers(); return gNotifAdjunctVC; }
+UIViewController *MLNotifHostStructuredVC(void) { if (!gNotifStructuredVC) MLNotifDiscoverControllers(); return gNotifStructuredVC; }
+UIViewController *MLNotifHostCombinedVC(void) { if (!gNotifCombinedVC) MLNotifDiscoverControllers(); return gNotifCombinedVC; }
+CGFloat MLNotifHostStripHeight(void) { return MLS_NOTIF_STRIP_H; }
+void MLNotifHostMountAndRefresh(void) {   // (1.8.9.5's adjunct viewDidLoad: the strip into its place and drawn, no sync)
+    if (!MLNotifFeatureEnabled() || MLNotifDebugFault()) return;
+    MLNotifEnsureStripMounted();
+    MLNotifRefreshStrip(NO);
+}
+void MLNotifHostSync(const char *why) {
+    if (gFaceUp && !gNotifInOwnSync) MLNotifSyncSLVC(why);
+}
+void MLNotifHostSyncSoon(const char *why) {
+    static BOOL queued;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ queued = NO; MLNotifHostSync(why); });
+}
+BOOL MLNotifHostTypesOK(const MSBDHookSig *sigs, size_t n, const char *group) {
+    NSString *wrong = nil;
+    if (MSBDHookGroupTypesOK(sigs, n, "Mac Lock Screen", group, &wrong)) return YES;
+    MLLog(@"%s not hooked: %@", group, wrong);
+    return NO;
+}
+#if DEBUG
+void MLNotifHostLogLine(NSString *fmt, ...) {
+    va_list a; va_start(a, fmt); NSString *line = [[NSString alloc] initWithFormat:fmt arguments:a]; va_end(a);
+    MLLog(@"%@", line);
+}
+#endif
 
 // ---------------------------------------------------------------------------------------------------------------- the picture and name (2.5, 2.6; rev 2 12.6)
 // The macOS user block at rest (12.4a, KT's Q28 "exactly like macOS"): a large round picture with a soft shadow, the name under it, and a plain
@@ -2284,6 +2321,7 @@ static void MLWake(CSCoverSheetViewController *cs) {
     if (gBackdrop.superview && MLPart(kMLPartBackground)) MLFloatLayer(YES);
     BOOL pairWas = gPairShows;
     MLStatusDecide("the wake");
+    MLNotifShownBegin();   // (a wake is an appearance of its own for the host verdict: MLNotifOnScreenOff closed the last one)
     MLNotifSyncSLVC("wake");
     if (gM.lockFace != was) MLRelayoutAll();
     else if (pairWas != gPairShows) [MLCoverView() setNeedsLayout];
@@ -2568,13 +2606,9 @@ static const MSBDHookSig kHookSigs_MLUser[] = {
 %end
 %end
 
+// (the part's hooks on every iPadOS; the strip's place is its host's: MacLockNotifHostStack.x has 15-17's adjunct hooks, 18 needs none)
 static const MSBDHookSig kHookSigs_MLGroupNotifs[] = {
-    {"CSNotificationAdjunctListViewController", "viewDidLoad", "v@:"},
-    {"CSNotificationAdjunctListViewController", "viewDidLayoutSubviews", "v@:"},
-    {"CSNotificationAdjunctListViewController", "isPresentingContent", "B@:"},
-    {"CSNotificationAdjunctListViewController", "_insertItem:atPreferredIndex:animated:", "v@:@qB"},
     {"CSCombinedListViewController", "viewDidLoad", "v@:"},
-    {"CSCombinedListViewController", "hasContent", "B@:"},
     {"NCNotificationStructuredListViewController", "viewDidLoad", "v@:"},
     {"NCNotificationStructuredListViewController", "viewDidAppear:", "v@:B"},
     {"NCNotificationStructuredListViewController", "insertNotificationRequest:", "v@:@"},
@@ -2598,42 +2632,10 @@ static const MSBDHookSig kHookSigs_MLGroupNotifs[] = {
     if (touches) MLNotifNotePressOver();
 }
 %end
-%hook CSNotificationAdjunctListViewController
-- (void)viewDidLoad {
-    %orig;
-    gNotifAdjunctVC = (UIViewController *)self;
-    if (MLNotifFeatureEnabled() && !MLNotifDebugFault()) {
-        MLNotifEnsureStripMounted();
-        MLNotifRefreshStrip(NO);
-    }
-}
-- (void)viewDidLayoutSubviews {
-    %orig;
-    gNotifAdjunctVC = (UIViewController *)self;
-    if (!MLNotifFeatureEnabled()) return;
-    UIStackView *sv = MLNotifAdjunctStackView((UIViewController *)self);
-    if (sv && gNotifStrip.superview == sv) MLNotifEnsureStripLast(sv);
-    if (gFaceUp && !gNotifInOwnSync) MLNotifSyncSLVC("adjunct-layout");
-}
-- (BOOL)isPresentingContent {
-    if (MLNotifFeatureEnabled() && !MLNotifDebugFault()) return YES;
-    return %orig;
-}
-- (void)_insertItem:(id)item atPreferredIndex:(long long)index animated:(BOOL)animated {
-    %orig;
-    if (MLNotifFeatureEnabled() && !MLNotifDebugFault()) {
-        MLNotifEnsureStripLast(MLNotifAdjunctStackView((UIViewController *)self));
-    }
-}
-%end
 %hook CSCombinedListViewController
 - (void)viewDidLoad {
     %orig;
     gNotifCombinedVC = (UIViewController *)self;
-}
-- (BOOL)hasContent {
-    if (MLNotifFeatureEnabled() && !MLNotifDebugFault() && gNotifModel && gNotifModel.totalNotificationCount > 0) return YES;
-    return %orig;
 }
 %end
 %hook NCNotificationStructuredListViewController
@@ -2947,6 +2949,9 @@ static void MLDebugDump(void) {
               (unsigned long)gNotifHeldReqs.count, (unsigned long)gNotifShownInSLVC.count,
               gNotifModel.selectedSection.length > 0, MLNotifCanWithholdFromList(nf), MLNotifFailOpenReason(nf),
               nf.faultInjected, gNotifAdjunctVC != nil, gNotifCombinedVC != nil, gNotifStructuredVC != nil);
+        MLLog(@"dump: groupNotifs host %s: alive %d dead %d appearance open %d mounted %d alive %d groups %d; %@", gNotifHost ? gNotifHost->name : "none",
+              nf.hostAlive, gNotifHostDead, gNotifShown.open, gNotifShown.mounted, gNotifShown.alive, gNotifShown.hadGroups,
+              gNotifHost && gNotifHost->debugLine ? gNotifHost->debugLine() : @"-");
         Ivar hti = class_getInstanceVariable(objc_getClass("NCNotificationListSectionRevealHintView"), "_revealHintTitle");
         for (UIView *h in [gNotifRevealHints allObjects]) {
             id t = hti ? object_getIvar(h, hti) : nil;
@@ -2999,11 +3004,9 @@ static BOOL MLHostTypes(int p) {   // (the classes and selectors a part draws wi
         case kMLPartUser: return objc_getClass("CSMainPageView") != Nil && objc_getClass("NCNotificationListView") != Nil
                                  && class_getInstanceVariable(objc_getClass("CSCoverSheetView"), "_fixedFooterView") != NULL;
         case kMLPartPair: return objc_getClass("CSCoverSheetView") != Nil;
-        case kMLPartGroupNotifs: return objc_getClass("CSNotificationAdjunctListViewController") != Nil
+        case kMLPartGroupNotifs: return gNotifHost != NULL && gNotifHost->available()   // (this iPadOS's host: MacLockNotifHost.h)
                                         && objc_getClass("CSCombinedListViewController") != Nil
-                                        && objc_getClass("NCNotificationStructuredListViewController") != Nil
-                                        && [objc_getClass("CSNotificationAdjunctListViewController") instancesRespondToSelector:NSSelectorFromString(@"_stackView")];
-                                        // (_stackView is a method on 15.6.1-18.5, no ivar: tools/hostivars-ipados.txt)
+                                        && objc_getClass("NCNotificationStructuredListViewController") != Nil;
     }
     return NO;
 }
@@ -3059,7 +3062,7 @@ static BOOL MLInstallWanted(void) {   // returns NO while CoverSheet's classes a
                 break;
             }
             case kMLPartCards: %init(MLCards); break;
-            case kMLPartGroupNotifs: %init(MLGroupNotifs); break;
+            case kMLPartGroupNotifs: %init(MLGroupNotifs); gNotifHost->install(); break;   // (the shared group first: the host's code calls into it)
             case kMLPartUser: {
                 %init(MLUser);
                 // the field's hint hooks: only where no other modification changes iPadOS's hint line (read before ours go in, 12.6)
@@ -3117,6 +3120,7 @@ static void MLPrefsChanged(void) {
 %ctor {
     if (![[NSBundle mainBundle].bundleIdentifier isEqualToString:@"com.apple.springboard"]) return;
     gOS = (int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion;
+    gNotifHost = MLNotifHostForOS(gOS);   // (Group Notifications by App's place on this iPadOS, once per SpringBoard life)
     // (a stale "Handled by another tweak" never stays: decided afresh in this SpringBoard life; nothing written when there is nothing to clear)
     if (access(MLS_STATE_FILE, F_OK) == 0) unlink(MLS_STATE_FILE);
     gLastState = @{};

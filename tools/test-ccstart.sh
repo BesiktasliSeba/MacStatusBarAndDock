@@ -5,8 +5,15 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-P=${MSBD_TEST_CCPANEL:-../statusbar/CCPanel.h}
-Q=${MSBD_TEST_CC18:-../statusbar/CC18Shape.h}
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+if [ -n "$MSBD_TEST_CCPANEL" ]; then P="$MSBD_TEST_CCPANEL"; else
+  awk '/^\/\/ ==== SECTION: CCPanel\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CCPanel\.h ====$/{exit} f{print}' ../statusbar/MSBDControlCenterToday.x > "$W/CCPanel.h"
+  P="$W/CCPanel.h"
+fi
+if [ -n "$MSBD_TEST_CC18" ]; then Q="$MSBD_TEST_CC18"; else
+  awk '/^\/\/ ==== SECTION: CC18Shape\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CC18Shape\.h ====$/{exit} f{print}' ../statusbar/MSBDControlCenterToday.x > "$W/CC18Shape.h"
+  Q="$W/CC18Shape.h"
+fi
 fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
 {
   fn "$P" 'static UIViewController *DMCCPFindOverlay(void) {'
@@ -31,6 +38,6 @@ check "the lookups: only the style's apply (and the debug read-outs) ask, never 
   "[ \$(nodebug $P | grep -c 'DMCCPFindOverlay()') = 1 ] && [ \$(nodebug $Q | grep -c 'DMCC18FindMain()') = 1 ]"
 check "  ... and Control Center's window flag stays what it was for: DMControlCenterActive's question, not the lookups'" \
   "! fn $P 'static UIViewController *DMCCPFindOverlay(void) {' | grep -qE 'gCCWindowSeen|DMStarting' && ! fn $Q 'static UIViewController *DMCC18FindMain(void) {' | grep -qE 'gCCWindowSeen|DMStarting' \
-   && grep -qF 'if (!gCCWindowSeen) return NO;' ../statusbar/StatusBar.x"
+   && grep -qF 'if (!gCCWindowSeen) return NO;' $W/m02/StatusBar.x"
 check "no em dashes in the new files" "! grep -n \$'\\xe2\\x80\\x94' test-ccstart.m test-ccstart.sh"
 exit $fails

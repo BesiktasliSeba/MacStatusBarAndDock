@@ -36,7 +36,7 @@ clang -fobjc-arc -O2 -Wall -Werror -framework Foundation -o "$W/throw-test" "$W/
 "$W/throw-test"
 
 AB=../appbridge/AppBridge.x
-SB=../statusbar/StatusBar.x
+mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; SB="$W/sb0/StatusBar.x"
 R=../common/EditMenuRule.h
 fails=0
 check() { if "${@:2}"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
@@ -47,8 +47,8 @@ check "AppBridge.x never walks accessibility elements inside MABEditMaskNow (on-
   bash -c "! (awk '/^static uint32_t MABEditMaskNow\(void\) \{/,/^}/' $AB | grep -qE 'MABFindWordControl|MABFindAnywhere|MABFindControl|MABMenuRoot')"
 check "MABFindContainerElement does not recurse into UIView subtrees already traversed by MABFindControl" \
   bash -c "! grep -q 'MABFindContainerElement(el, keyword, depth + 1)' $AB"
-check "SpringBoard never reads UIPasteboard.string on the main thread; staging runs on DMEditPasteQueue with a 120 ms timeout and 0600 permissions" \
-  bash -c "grep -q 'dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 \* NSEC_PER_MSEC)))' $SB && grep -q 'NSDataWritingFileProtectionCompleteUnlessOpen' $SB && grep -q 'chmod(p.fileSystemRepresentation, 0600)' $SB"
+check "SpringBoard never reads UIPasteboard.string on the main thread; staging runs on DMEditPasteQueue with a 120 ms timeout and sends UTF-8 bytes in the paste scene action" \
+  bash -c "awk '/^static void DMEditDispatchAppPaste\(/{f=1} f{print} f && /^}/{exit}' $SB | grep -q 'dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120 \* NSEC_PER_MSEC)))' && awk '/^static void DMEditDispatchAppPaste\(/{f=1} f{print} f && /^}/{exit}' $SB | grep -qF 'DMEditDispatchAppAction(b, bk, MSBDABChanPaste, staged);' && ! awk '/^static void DMEditDispatchAppPaste\(/{f=1} f{print} f && /^}/{exit}' $SB | grep -qE 'msb-paste\.plist|chmod\('"
 check "DMRow supports live -setEnabled: updates and guards disabled firing" \
   bash -c "grep -q -- '- (void)setEnabled:(BOOL)enabled {' $SB && awk '/^- \\(void\\)fire:\\(id\\)sender forEvent:/,/^}/' $SB | grep -q 'if (!self.enabled) return;'"
 
@@ -68,7 +68,7 @@ mutate rich-text-clobbered 'if (hasRichText && !ourClipboard) return false;' 'if
 mutate find-my-matched 'if (MSBDEditLower(q[0]) == '\''m'\'' && MSBDEditLower(q[1]) == '\''y'\'' && !MSBDEditIsAlpha(q[2])) return false;' '(void)q;'
 mutate native-away-still-raises 'if (!nativeActive || nativeAway || layerHidden) return false;' 'if (!nativeActive || layerHidden) return false;'
 
-NW=../statusbar/NativeWindow.h
+NW=../statusbar/MSBDNativeWindowFinder.m
 check "NativeWindow.h uses gNativeActive.window ?: gNativeLayer, checks gNativeAway, and caps BFS at 8192 after firstResponder fast-path" \
   bash -c "grep -qF 'gNativeActive.window ?: gNativeLayer' $NW && grep -qF 'visited < 8192' $NW && grep -qF 'firstResponder' $NW"
 

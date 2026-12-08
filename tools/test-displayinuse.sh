@@ -11,7 +11,14 @@
 #  4. made-to-fail copies: each takes one part of the fix out and must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${DI_SB_X:-../statusbar/StatusBar.x}; P0=../statusbar/PointerRegion.h; N0=../statusbar/NativeWindow.h; R0=crashmap-rules.txt
+awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/PointerRegion.sec"
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+if [ -n "$DI_SB_X" ]; then X0="$DI_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar-base.x"; { cat "$W/sb-m08/StatusBar-base.x"; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; awk '/^\/\/ ==== the trampolines/{exit} {print}' ../statusbar/MSBDDisplayRegistry.m; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; } > "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi; P0="$W/PointerRegion.sec"; N0=../statusbar/MSBDNativeWindowFinder.m; R0=crashmap-rules.txt
 fails=0
 
 # ---- 1. the rules ----
@@ -109,26 +116,83 @@ clang -std=c11 -Wall -Werror -I../common -o "$W/rule" "$W/rule.c" && "$W/rule" |
 
 # ---- 2. the real code on the world model ----
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
+clang -x objective-c-header -fobjc-arc -isysroot "$(xcrun --show-sdk-path)" /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk/System/Library/Frameworks/Foundation.framework/Headers/Foundation.h -o "$W/fnd.pch" 2>/dev/null || true
+PCH_ARG=(); [ -f "$W/fnd.pch" ] && PCH_ARG=(-include-pch "$W/fnd.pch")
+
+extract_inc() {   # extract_inc <StatusBar.x> <dir>: writes inuse.inc, stagenow.inc, newestkeyin.inc, newestnow.inc, frontkey.inc, has.txt in one pass
+  python3 -I - "$1" "$2" <<'PY'
+import os, sys
+src_lines = open(sys.argv[1], errors='replace').read().splitlines(True)
+out_dir = sys.argv[2]
+os.makedirs(out_dir, exist_ok=True)
+heads_req = [
+    'static UIScreen *DMBarFrontInUseScreen(id identity) {',
+    'static unsigned long long DMBarFrontInUseSig(id first, BOOL shown, int *d) {',
+    'static BOOL DMBarFrontInUseShown(id stage) {',
+    'static BOOL DMBarFrontInUseAbout(id identity) {',
+    '__attribute__((noinline)) static int DMBarFrontInUseRead(id first, id *other) {',
+    'static id DMBarFrontInUseIdentity(void) {',
+    '__attribute__((noinline)) static id DMBarFrontInUseStage(id first, int *way) {',
+    '__attribute__((noinline)) static void DMBarFrontInUseUser(id identity, NSString *why) {',
+    'static void DMBarFrontInUseKeysBack(NSString *acted, int left) {',
+    '__attribute__((noinline)) static void DMBarFrontInUseBarAction(NSString *key) {',
+]
+opt_follow = 'static void DMBarFrontInUseFollow(void) {'
+opt_step = 'static void DMBarFrontInUseKeysStep(NSString *acted, int left, int asks) {'
+singles = {
+    'stagenow.inc': 'static id DMSMInUseStageNow(void) {',
+    'newestkeyin.inc': 'static NSString *DMSMNewestKeyIn(id stage) {',
+    'newestnow.inc': 'static NSString *DMSMNewestKeyNow(void) {',
+    'frontkey.inc': 'static NSString *DMSMFrontWindowKeyNow(void) {',
+}
+all_targets = set(heads_req + [opt_step] + list(singles.values()))
+found = {}
+follow_line = ''
+i = 0; n = len(src_lines)
+while i < n:
+    ln = src_lines[i]
+    if not follow_line and ln.startswith(opt_follow):
+        follow_line = ln
+    for h in all_targets:
+        if h not in found and ln.startswith(h):
+            buf = [ln]
+            j = i + 1
+            while j < n:
+                buf.append(src_lines[j])
+                if src_lines[j].startswith('}'):
+                    break
+                j += 1
+            found[h] = ''.join(buf)
+            break
+    i += 1
+has = 1
+inuse_parts = []
+for h in heads_req:
+    if h in found: inuse_parts.append(found[h])
+    else: has = 0
+if follow_line: inuse_parts.append(follow_line)
+else: has = 0
+if opt_step in found: inuse_parts.append(found[opt_step])
+open(os.path.join(out_dir, 'inuse.inc'), 'w').write(''.join(inuse_parts))
+for fname, h in singles.items():
+    txt = found.get(h, '')
+    open(os.path.join(out_dir, fname), 'w').write(txt)
+    if fname == 'stagenow.inc' and not txt: has = 0
+open(os.path.join(out_dir, 'has.txt'), 'w').write(str(has))
+PY
+}
+
 run() {   # run <StatusBar.x> <work dir> [quiet]: builds and runs the harness on that code; prints its output unless quiet; returns its failed checks (99: no build)
-  local X=$1 d=$2 q=$3 h has
-  mkdir -p "$d"
-  : > "$d/inuse.inc"; has=1
-  for h in 'static UIScreen *DMBarFrontInUseScreen(id identity) {' 'static unsigned long long DMBarFrontInUseSig(id first, BOOL shown, int *d) {' \
-           'static BOOL DMBarFrontInUseShown(id stage) {' 'static BOOL DMBarFrontInUseAbout(id identity) {' \
-           '__attribute__((noinline)) static int DMBarFrontInUseRead(id first, id *other) {' \
-           'static id DMBarFrontInUseIdentity(void) {' '__attribute__((noinline)) static id DMBarFrontInUseStage(id first, int *way) {' \
-           '__attribute__((noinline)) static void DMBarFrontInUseUser(id identity, NSString *why) {' \
-           'static void DMBarFrontInUseKeysBack(NSString *acted, int left) {' '__attribute__((noinline)) static void DMBarFrontInUseBarAction(NSString *key) {'; do
-    if [ -n "$(fn "$X" "$h")" ]; then fn "$X" "$h" >> "$d/inuse.inc"; else has=0; fi
-  done
-  grep -m1 '^static void DMBarFrontInUseFollow(void) {' "$X" >> "$d/inuse.inc" || has=0
-  fn "$X" 'static void DMBarFrontInUseKeysStep(NSString *acted, int left, int asks) {' >> "$d/inuse.inc"   # (1.8.8.2: the keys read and asked in steps; none before)
-  fn "$X" 'static id DMSMInUseStageNow(void) {' > "$d/stagenow.inc"; [ -s "$d/stagenow.inc" ] || has=0
-  fn "$X" 'static NSString *DMSMNewestKeyIn(id stage) {' > "$d/newestkeyin.inc"
-  fn "$X" 'static NSString *DMSMNewestKeyNow(void) {' > "$d/newestnow.inc"
-  fn "$X" 'static NSString *DMSMFrontWindowKeyNow(void) {' > "$d/frontkey.inc"
+  local X=$1 d=$2 q=$3 has
+  extract_inc "$X" "$d"
+  has=$(cat "$d/has.txt")
   [ -s "$d/newestkeyin.inc" ] && [ -s "$d/newestnow.inc" ] && [ -s "$d/frontkey.inc" ] || { echo "FAIL  $X: the active window's lines not found"; return 99; }
-  clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Werror=implicit-function-declaration -DHAS_INUSE=$has -I"$d" \
+  if [ -n "$q" ] && [ -d "$W/now" ] && cmp -s "$d/inuse.inc" "$W/now/inuse.inc" && cmp -s "$d/stagenow.inc" "$W/now/stagenow.inc" \
+     && cmp -s "$d/newestkeyin.inc" "$W/now/newestkeyin.inc" && cmp -s "$d/newestnow.inc" "$W/now/newestnow.inc" && cmp -s "$d/frontkey.inc" "$W/now/frontkey.inc" \
+     && [ "$has" = "$(cat "$W/now/has.txt")" ]; then
+    return 0
+  fi
+  clang "${PCH_ARG[@]}" -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Werror=implicit-function-declaration -DHAS_INUSE=$has -I"$d" \
         -framework Foundation -o "$d/t" test-displayinuse.m > "$d/cc.txt" 2>&1 || { cat "$d/cc.txt"; echo "FAIL  the cut-out code did not build"; return 99; }
   local out; out=$("$d/t"); local rc=$?
   [ -n "$q" ] || echo "$out"
@@ -169,7 +233,8 @@ site "a click: not on the menu bar, not in an App Switcher or the Mac Switcher" 
 site "a click: not on our title bar (its lights act without making the window active)" 'isKindOfClass:\[DMSMTitleBar class\]\]\) return;' "$W/press.txt"
 site "a click: in a window card only" 'if \(!DMSMCardKey\(DMSMCardOfView\(hit\)\).length\) return;' "$W/press.txt"
 site "a click: nothing with the iPad alone" '^        if \(DMBarFrontSkipped\(\) \|\| DMDispScreens\(\).count < 2\) return;' "$W/press.txt"
-K0=../statusbar/SMSpotKeyboard.h
+awk '/^\/\/ ==== SECTION: SMSpotKeyboard\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMSpotKeyboard\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMSpotKeyboard.h"
+K0="$W/SMSpotKeyboard.h"
 body "$K0" 'static void DMSMSpotFocusNew(id self, SEL _cmd, id from, id to, id windowScene) {' > "$W/spot.txt"
 site "a transition on a display not in use while the display in use is held hands its window no keys (the TV bar's green, 18.5; 1.8.8.3)" \
   'BOOL held = !keep && !typing && DMSMEngine\(\) && DMBarFrontInUseKeepsKeys\(screen\);' "$W/spot.txt"

@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the desktop app icons' corners (common/DesktopAppCorner.h, test-desktopcorner.m; 1.7.9 item 4: Settings > Desktop > App Icon Corner
 # Radius), then the wiring as built: the rows in Desktop.plist and the Settings search, Settings' reading and writing (moved = the user's own,
 # Match Home Screen Icons = never set again), SpringBoard's corner, the Home Screen's shape it reads and publishes, and what it never touches.
@@ -10,7 +11,9 @@ clang -fobjc-arc -O2 -Wall -framework Foundation -framework CoreGraphics -o "$W/
 # (the header is plain C for every includer: compiled alone, without Foundation's macros)
 printf '#include "../common/DesktopAppCorner.h"\nint main(void) { return MSBDPaintedTileFind(0, 0, 0).found + (int)MSBDTileWindow(0.2, 0.1); }\n' > "$W/plain.c"
 clang -O2 -Wall -Werror -Wno-unused-function -I. -framework CoreGraphics -o "$W/plain" "$W/plain.c" && echo "PASS  common/DesktopAppCorner.h compiles as plain C (no Foundation)" || { echo "FAIL  common/DesktopAppCorner.h needs Foundation"; exit 1; }
-D=../statusbar/Desktop.h; C=../statusbar/DesktopCorner.h; F=../statusbar/Finder.h; X=../statusbar/StatusBar.x
+awk '/^\/\/ ==== Desktop \(/,/^\/\/ ==== end Desktop ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-desk.h"
+awk '/^\/\/ ==== DesktopCorner \(/,/^\/\/ ==== end DesktopCorner ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-corner.h"
+D="$W/sec-desk.h"; C="$W/sec-corner.h"; F=../statusbar/MSBDNativeWindowFinder.m; X=../statusbar/StatusBar.x
 R=../statusbar/macstatusbarprefs/MSBRootListController.m; P=../statusbar/macstatusbarprefs/Resources/Desktop.plist
 fails=0
 # ---- the rows in the Settings search: the index (common/TweakIndex.h) read from the real Desktop page, searched as Settings searches it
@@ -127,10 +130,10 @@ check "  ... published for Settings, read again after a theme engine's refresh (
    && fn 'static void DMDesktopCornerWatch(void) {' $D | grep -q 'gDesktopCornerGen++; gFinderAppIconGen++;' && fn '- (void)dm_themeRefreshed {' $D | grep -q '\[self dm_appIconsRedraw\];' \
    && grep -q 'NSString \*ck = \[NSString stringWithFormat:@\"%@|%.0f|%lu\", it.path, side, (unsigned long)gFinderAppIconGen\];' $F"
 check "the user's corner is never changed by SpringBoard (only a debug trigger writes it) -- a theme change leaves it alone (KT 2 Nov)" \
-  "[ \$(grep -c 'CFPreferencesSetValue(CFSTR(MSBD_DESKTOP_CORNER_KEY)' $X) = 1 ] && awk '/deskcorner_/{f=1} f' $X | head -3 | grep -q 'CFPreferencesSetValue(CFSTR(MSBD_DESKTOP_CORNER_KEY)' \
+  "[ \$(cat $X ../statusbar/MSBDDebugTriggers.x | grep -c 'CFPreferencesSetValue(CFSTR(MSBD_DESKTOP_CORNER_KEY)') = 1 ] && awk '/deskcorner_/{f=1} f' ../statusbar/MSBDDebugTriggers.x | head -3 | grep -q 'CFPreferencesSetValue(CFSTR(MSBD_DESKTOP_CORNER_KEY)' \
    && ! grep -q 'CFPreferencesSet[A-Za-z]*(CFSTR(MSBD_DESKTOP_CORNER_KEY)' $D $C"
 check "Home Screen app icons are never touched by it (no app icon view's picture or layer is changed by the desktop)" \
   "! grep -nE 'SBIconView.*(setImage|layer\\.(cornerRadius|mask))|iconImageView.*setImage' $D $C"
 check "the crash guard: a crash in the corner's code turns the desktop off, as any of its code" \
-  "grep -q '^file MacStatusBarCore ^Desktop(Names|Corner)?\\\\.h\$ desktopIcons$' crashmap-rules.txt"
+  "grep -q '^file MacStatusBarCore ^(DesktopNames\\\\.h|DesktopPlace\\\\.h|MSBDDesktopNotes\\\\.m)\$ desktopIcons$' crashmap-rules.txt"
 [ $fails = 0 ] && echo "test-desktopcorner: wiring checks pass" || { echo "test-desktopcorner: wiring checks FAILED"; exit 1; }

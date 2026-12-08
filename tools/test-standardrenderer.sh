@@ -18,8 +18,8 @@ prep() {
   { fnst "$root/dock/Downloads.m" DMFolderDraw
     fnst "$root/dock/Downloads.m" DMThumbCache; } > "$dir/dl.inc"
   fnst "$root/dock/FinderIcon.m" DMFinderFaceImage > "$dir/fi.inc"
-  fnst "$root/statusbar/WiFiMenu.h" DMWiFiFanImage > "$dir/wf.inc"
-  fnst "$root/statusbar/CCTiles.h" DMCCTBluetoothGlyph > "$dir/cc.inc"
+  fnst "$root/statusbar/MSBDSystemMenus.m" DMWiFiFanImage > "$dir/wf.inc"
+  fnst "$root/statusbar/MSBDControlCenterToday.x" DMCCTBluetoothGlyph > "$dir/cc.inc"
 }
 
 ARCH=$(uname -m)
@@ -30,10 +30,12 @@ CC="xcrun clang -target ${ARCH}-apple-ios14.0-macabi -isysroot $SDK -iframework 
 prep "$T" "$W/real"
 
 echo "== wiring checks"
-check "TrashIcon.m, DockStyle.m, AppLibraryApps.h, and BatteryMenu.h use 32-bit standard range" \
-  "grep -q 'MSBDStandard' '$T/dock/TrashIcon.m' && grep -q 'MSBDStandard' '$T/dock/DockStyle.m' && grep -q 'MSBDStandard' '$T/statusbar/AppLibraryApps.h' && grep -q 'UIGraphicsImageRendererFormatRangeStandard' '$T/statusbar/BatteryMenu.h'"
+AL_SRC="$T/statusbar/MSBDSystemUtilities.m"; [ -f "$AL_SRC" ] || AL_SRC="$T/statusbar/AppLibraryApps.h"
+BM_SRC="$T/statusbar/MSBDSystemMenus.m"; [ -f "$BM_SRC" ] || BM_SRC="$T/statusbar/BatteryMenu.h"
+check "TrashIcon.m, DockStyle.m, MSBDSystemUtilities.m, and BatteryMenu use 32-bit standard range" \
+  "grep -q 'MSBDStandard' '$T/dock/TrashIcon.m' && grep -q 'MSBDStandard' '$T/dock/DockStyle.m' && grep -q 'MSBDStandard' '$AL_SRC' && grep -q 'UIGraphicsImageRendererFormatRangeStandard' '$BM_SRC'"
 check "Downloads.m and CCTiles.h schedule MSBDReclaimHeapSoon() on close" \
-  "grep -q 'MSBDReclaimHeapSoon()' '$T/dock/Downloads.m' && grep -q 'MSBDReclaimHeapSoon()' '$T/statusbar/CCTiles.h'"
+  "grep -q 'MSBDReclaimHeapSoon()' '$T/dock/Downloads.m' && grep -q 'MSBDReclaimHeapSoon()' '$T/statusbar/MSBDControlCenterToday.x'"
 
 echo "== behaviour (-O2)"
 $CC -O2 -I"$W/real" -o "$W/t" test-standardrenderer.m
@@ -50,7 +52,7 @@ mtf() {
   local d="$W/mtf-$name"; mkdir -p "$d/common" "$d/dock" "$d/statusbar"
   cp "$T/common/StandardRenderer.h" "$T/common/MemoryPressure.h" "$d/common/"
   cp "$T/dock/Launchpad.m" "$T/dock/Downloads.m" "$T/dock/FinderIcon.m" "$d/dock/"
-  cp "$T/statusbar/WiFiMenu.h" "$T/statusbar/CCTiles.h" "$d/statusbar/"
+  cp "$T/statusbar/MSBDSystemMenus.m" "$T/statusbar/MSBDControlCenterToday.x" "$d/statusbar/"
   perl -0777 -pi -e "$expr" "$d/$rel"
   if cmp -s "$T/$rel" "$d/$rel"; then echo "FAIL  mtf $name: substitution did not apply"; fails=1; return; fi
   prep "$d" "$d/inc"

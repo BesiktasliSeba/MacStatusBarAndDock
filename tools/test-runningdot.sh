@@ -9,7 +9,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 clang -O2 -Wall -Wno-unused-function -o "$W/trd" test-runningdot.c && "$W/trd" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-R=../dock/RunningIndicator.m; S=../statusbar/StatusBar.x; L=../dock/RunningDotRule.h
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; R=../dock/RunningIndicator.m; S="$W/m07/StatusBar.x"; L=../dock/RunningDotRule.h   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 fnr() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$R"; }
 fns() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$S"; }
 check "the rule is the header's (the Mac test runs the same code)" \

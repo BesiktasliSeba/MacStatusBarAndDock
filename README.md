@@ -81,7 +81,7 @@ The Mac look is on right after install, and most features have their own switch.
 - The Apple menu has About This iPad, App Store, Force Quit, Respring, Safe Mode, Lock Screen, Sleep and Shut Down. The app in front gets App, Edit, Go and Window menus.
 - Tap the clock to drop down your Today View widgets, with your notifications above them.
 - The Wi-Fi icon opens a Wi-Fi menu, so you can join a network without Control Center. The Audio menu gives each app its own volume, and apps can play at the same time. While a VPN is connected, it gets its own menu with Disconnect.
-- The battery opens a battery menu, as on a Mac, with Low Power Mode, Charge Limit, Sleep Guard and Battery Settings, and a Control Center icon next to the clock opens Control Center. Battery Menu in Settings > Status Bar turns both off.
+- The battery opens a battery menu, as on a Mac, with Low Power Mode, Charge Limit, Sleep Guard and Battery Settings, and a Control Center icon next to the clock opens Control Center. While the iPad charges, the top of the menu shows how long until the battery is full, as on a Mac. Battery Menu in Settings > Status Bar turns both off.
 - When the iPad is plugged in but not charging, the battery menu says why, such as a hold by iPadOS, a power adapter too weak for what the iPad is using, a battery too warm or too cold, or a full battery. Its Battery Settings row opens Battery Health.
 - Click or tap the AirPods icon in the menu bar for an AirPods menu, as on a Mac: the battery of each AirPod and the case, Noise Control and Disconnect. On iPadOS 15 and 16, where iPadOS shows no icon for connected AirPods, the menu bar shows a headphones icon of its own that opens the menu. AirPods Menu in Settings > Status Bar turns it off.
 - Right-to-left languages get a mirrored menu bar, as on a Mac. Status Bar Style switches back to the stock iPadOS bar.
@@ -108,7 +108,7 @@ The Mac look is on right after install, and most features have their own switch.
 - The Window menu has layouts (halves, quarters, Fill Screen, Center) and Fit to Window, which tiles your windows side by side and keeps each one in its place when another closes or joins. Layouts and tiles reach the screen's edges, from right under the menu bar down to the Dock. With no app or window in front, the menu shows only the items you can use.
 - A window you move or resize lines up with the screen edges, the menu bar, the Dock and other windows when you let go of it near them. Snap Windows to Edges in Settings > Windows & Multitasking turns it off.
 - Windows can be moved partly off the left, right and bottom edges of the screen to keep them out of the way, with every window engine and on an external display with Stage Manager.
-- Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows on that display and desktop while you work in the windows behind it, with a pin button on its title bar to unpin it.
+- Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows on that display and desktop while you work in the windows behind it, with a pin button on its title bar to unpin it. A pinned window stays on screen when going Home minimizes your other windows.
 - When you turn the iPad, a window in a layout (Fill Screen, a half or a quarter) takes the same layout in the new orientation, and any other window goes back to where it last was in that orientation.
 - Windows have a smallest size with every engine, as with Stage Manager: the app at least 320 x 300 points.
 - Window Size in Settings > Windows & Multitasking sets the size new windows open at: Small, Default or Large. New windows open and step aside from each other the same way with every engine.
@@ -173,6 +173,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - An app's icon bounces in the Dock while the app opens, as on a Mac, except while Reduce Motion is on. Animate Opening Applications in Settings > Dock turns it off.
 - A Downloads stack with search, which you can drag files into and out of. Your newest download is at the bottom, and a hold or a two-finger click on an item opens its menu: Open, Open With, Quick Look, Show in Enclosing Folder, Get Info, Rename, Share and Move to Trash.
 - While something downloads, its progress shows on the stack's icon and in the stack, where an x cancels downloads from Safari and Finder copies into Downloads.
+- Stack Style in Settings > Dock keeps this list with search or picks a Mac fan or grid, which piles the newest downloads on the stack's Dock icon.
 - A Trash at its end, on for new installs (Show Trash in Dock in Settings > Dock). Drop files on it to move them to the Trash, a Dock app to take it out of the Dock, or a drive to eject it (iPadOS 16 to 18).
 - Haptic Touch menus get Force Quit, App Size and Add App to Folder on app icons, and a folder's menu lists its apps. Add App to Folder moves the app into a Home Screen folder or a new one, as a drag would, also from the App Library.
 - Menus that open from the Dock and the Downloads stack sit over their icon with the Mac's arrow pointing at it.
@@ -203,7 +204,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Also included
 
 - A Mac pointer, with an I-beam over text and macOS's resize pointers at window edges and corners (on by default on iPadOS 18; on 15 to 17, turn on Mac Resize Pointers in Settings > Pointer), plus Shake Pointer to Locate in Settings > Pointer
-- Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
+- Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, notifications grouped by app on iPadOS 15 to 17, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
 - Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon
 - A Go menu with the apps you choose, and an auto-hiding menu bar
 - Home Screen options: page dots, app names, the Home Bar, and whether a swipe past the last page opens the App Library
@@ -375,3 +376,7 @@ Thanks to wanghuangjie ([KeyPilot](https://github.com/wanghuangjie/KeyPilot)) fo
 Custom Shortcuts is based on [KeyPilot](https://github.com/wanghuangjie/KeyPilot) by wanghuangjie, used under the MIT License. Its license is in Settings > Status Bar > Acknowledgements.
 
 Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https://github.com/ryan-helou/MacMemoryMonitor) by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.
+
+Thanks to Poyrik for Show Time Until Full in the battery menu ([pull request #25](https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25)).
+
+Show Time Until Full estimates the charging time with code derived from [Jikan](https://github.com/waruhachi/Jikan) by waruhachi, used under the GNU General Public License version 3 (GPL-3.0). Both are credited in Settings > Status Bar > Acknowledgements.

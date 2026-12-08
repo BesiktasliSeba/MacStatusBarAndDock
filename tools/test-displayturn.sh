@@ -34,7 +34,7 @@ mtf "any smaller frame fits the window (one of a window being resized taken for 
 mtf "... or any less tall one" 's/ && sh >= window\.height \* MSBD_WINDOW_OPEN_SCALE - MSBD_WINDOW_CHROME_MAX//'
 mtf "the engine's opening scale not allowed for (an app that already runs: a window nearly as wide as a 12.9-inch screen left in the display's terms)" 's/#define MSBD_WINDOW_OPEN_SCALE 0\.97/#define MSBD_WINDOW_OPEN_SCALE 1.0/'
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-S=../statusbar/StatusBar.x
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; S="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$S"; }
 check "StatusBar.x takes the turn from DisplayTurn.h: a window's frame for its app and back, with the screen's sides" \
   "grep -q '^#include \"DisplayTurn.h\"' $S && fn 'static CGRect DMWindowFrameForApp(CGRect f, long o) {' | grep -q 'return MSBDFrameForApp(f, o, MIN(sc.width, sc.height), MAX(sc.width, sc.height));' \
@@ -51,7 +51,7 @@ check "S1: a window's frame is turned once -- the scene hook with a completion t
 check "S1: the pass-on's two looks compare a frame read back from the scene in the space it holds it in (DMSceneHasWindowFrame), not the screen's" \
   "[ \$(fn 'static void DMPassWindowFrameToShownScene(id scene, id settings) {' | grep -c 'DMSceneHasWindowFrame(') = 2 ] && ! fn 'static void DMPassWindowFrameToShownScene(id scene, id settings) {' | grep -q 'CGRectEqualToRect(now, f)'"
 check "the passon_ debug trigger is debug only and uses the pass-on's own check" \
-  "awk '/^#if DEBUG/{d=1} /^#endif/{d=0} /hasPrefix:@\"passon_\"/{print d}' $S | grep -qx 1 && grep -q 'BOOL (^has)(CGRect) = ^BOOL(CGRect r) { return DMSceneHasWindowFrame(sc, r, f, o); };' $S"
+  "awk '/^#if DEBUG/{d=1} /^#endif/{d=0} /hasPrefix:@\"passon_\"/{print d}' ../statusbar/MSBDDebugTriggers.x | grep -qx 1 && grep -q 'BOOL (^has)(CGRect) = ^BOOL(CGRect r) { return DMSceneHasWindowFrame(sc, r, f, o); };' ../statusbar/MSBDDebugTriggers.x"
 check "1.8.9.4: the engine's frame is put in the screen's terms where its updates come in: the two-argument hook, before the last sane frame is kept and before anything else reads it" \
   "[ \$(grep -c 'settings = DMWindowSettingsInScreenTerms(self, settings);' $S) = 1 ] \
    && fn '- (void)updateSettings:(id)settings withTransitionContext:(id)context {' | awk '/settings = DMZetsuFlexSettings\\(self, settings\\);/{a=NR} /settings = DMWindowSettingsInScreenTerms\\(self, settings\\);/{b=NR} /settings = DMSaneSceneSettings\\(self, settings\\);/{c=NR} /settings = DMPortraitWindowSettings\\(self, settings\\);/{d=NR} /DMPassWindowFrameToShownScene\\(self, settings\\);/{e=NR} END{exit !(a && b && c && d && e && a < b && b < c && c < d && d < e)}'"

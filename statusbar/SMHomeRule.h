@@ -15,6 +15,11 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #include <math.h>
+#if __has_include("../common/WindowPin.h")
+#include "../common/WindowPin.h"
+#else
+#include "WindowPin.h"
+#endif
 
 // What the transition is besides "the Home Screen" (any of these: left as SpringBoard built it).
 enum {
@@ -43,8 +48,8 @@ enum {
 // (noinline: its own range in the release crash map, tools/test-crashstep.sh)
 // (the one refusal SMHome.h acts on besides leaving it: a desktop of full-screen windows alone -- with Mac Switcher desktops they go to the background)
 static NSString *const kDMSMHomeOnlyFullScreen = @"only a full-screen window: it goes Home as Apple has it";
-__attribute__((noinline)) static NSDictionary *DMSMHomePlan(NSArray<NSDictionary *> *desk, const long long *roles, size_t nRoles, int flags, long long requestedEnv,
-                                  long long prevEnv, BOOL prevShowsDesk, NSString **why) {
+__attribute__((noinline)) static NSDictionary *DMSMHomePlanPinned(NSArray<NSDictionary *> *desk, const long long *roles, size_t nRoles, int flags, long long requestedEnv,
+                                  long long prevEnv, BOOL prevShowsDesk, NSSet<NSString *> *pinnedIds, NSString **why) {
     #define DMSM_HOME_LEAVE(text) do { if (why) *why = (text); return nil; } while (0)
     if (flags & DMSMHomeOurs) DMSM_HOME_LEAVE(@"our own request");
     if (flags & DMSMHomeRealHome) DMSM_HOME_LEAVE(@"a real Home asked for by our own code");
@@ -72,7 +77,62 @@ __attribute__((noinline)) static NSDictionary *DMSMHomePlan(NSArray<NSDictionary
         if ([w[@"p"] longLongValue] == 2) [away addObject:ident]; else [kept addObject:w];
     }
     if (!kept.count) DMSM_HOME_LEAVE(kDMSMHomeOnlyFullScreen);
-    if (flags & DMSMHomeHide) {   // (nothing is written: the windows go with SpringBoard's own Home, each by its identifier, in the desktop's order)
+    if (flags & DMSMHomeHide) {
+#if MSBD_PIN_HOME_SHIPPED
+        if (pinnedIds.count) {
+            NSMutableArray<NSDictionary *> *pinnedKept = [NSMutableArray array];
+            NSMutableSet<NSString *> *pinnedSet = [NSMutableSet set];
+            for (NSDictionary *w in kept) {
+                if ([pinnedIds containsObject:w[@"id"]]) {
+                    [pinnedKept addObject:w];
+                    [pinnedSet addObject:w[@"id"]];
+                }
+            }
+            if (pinnedKept.count) {
+                if (pinnedKept.count > nRoles) DMSM_HOME_LEAVE(@"more windows than window roles");
+                NSMutableArray<NSString *> *hide = [NSMutableArray array];
+                for (NSDictionary *w in desk) if (![pinnedSet containsObject:w[@"id"]]) [hide addObject:w[@"id"]];
+                NSArray<NSDictionary *> *byRole = [pinnedKept sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+                    long long ra = [a[@"r"] longLongValue], rb = [b[@"r"] longLongValue];
+                    return ra < rb ? NSOrderedAscending : (ra > rb ? NSOrderedDescending : NSOrderedSame);
+                }];
+                BOOL own = hide.count == 0;
+                if (own) {
+                    NSMutableSet<NSNumber *> *seen = [NSMutableSet set];
+                    BOOL primary = NO;
+                    for (NSDictionary *w in byRole) {
+                        long long r = [w[@"r"] longLongValue];
+                        BOOL isRole = NO;
+                        for (size_t i = 0; i < nRoles; i++) if (roles[i] == r) isRole = YES;
+                        if (!isRole || [seen containsObject:@(r)]) { own = NO; break; }
+                        [seen addObject:@(r)];
+                        if (r == roles[0]) primary = YES;
+                    }
+                    if (!primary) own = NO;
+                }
+                NSMutableArray<NSArray *> *keep = [NSMutableArray array];
+                NSMutableSet<NSNumber *> *used = [NSMutableSet set];
+                for (NSUInteger i = 0; i < byRole.count; i++) {
+                    long long r = own ? [byRole[i][@"r"] longLongValue] : roles[i];
+                    [keep addObject:@[byRole[i][@"id"], @(r)]];
+                    [used addObject:@(r)];
+                }
+                NSMutableArray<NSNumber *> *empty = [NSMutableArray array];
+                for (size_t i = 0; i < nRoles; i++) if (![used containsObject:@(roles[i])]) [empty addObject:@(roles[i])];
+                if (hide.count) {
+                    if (why) *why = [NSString stringWithFormat:@"Home Minimizes Windows: %lu pinned window(s) stay%@, %lu window(s) go with Home",
+                                     (unsigned long)keep.count, own ? @" in their own roles" : @" (roles closed up)", (unsigned long)hide.count];
+                    return @{@"keep": keep, @"empty": empty, @"hide": hide, @"away": @[], @"atHome": @(away.count == 0)};
+                }
+                if (why) *why = [NSString stringWithFormat:@"Home Minimizes Windows: %lu pinned window(s) stay%@",
+                                 (unsigned long)keep.count, own ? @" in their own roles" : @" (roles closed up)"];
+                return @{@"keep": keep, @"empty": empty, @"away": @[], @"atHome": @YES};
+            }
+        }
+#else
+        (void)pinnedIds;
+#endif
+        // (nothing is written: the windows go with SpringBoard's own Home, each by its identifier, in the desktop's order)
         NSMutableArray<NSString *> *all = [NSMutableArray array];
         for (NSDictionary *w in desk) [all addObject:w[@"id"]];
         if (why) *why = [NSString stringWithFormat:@"Home Minimizes Windows: %lu window(s) go with Home", (unsigned long)all.count];
@@ -115,6 +175,10 @@ __attribute__((noinline)) static NSDictionary *DMSMHomePlan(NSArray<NSDictionary
                      own ? @" in their own roles" : @" (roles closed up)"];
     return @{@"keep": keep, @"empty": empty, @"front": front[@"id"], @"away": away, @"atHome": @(away.count == 0)};
     #undef DMSM_HOME_LEAVE
+}
+__attribute__((noinline)) static NSDictionary *DMSMHomePlan(NSArray<NSDictionary *> *desk, const long long *roles, size_t nRoles, int flags, long long requestedEnv,
+                                  long long prevEnv, BOOL prevShowsDesk, NSString **why) {
+    return DMSMHomePlanPinned(desk, roles, nRoles, flags, requestedEnv, prevEnv, prevShowsDesk, nil, why);
 }
 // After a Home the plan acted on, the Home Screen's own Home press (SMHome.h DMSMHomeAfterKeep: an open folder, the App Library, jiggle mode,
 // Spotlight or the Today View close; with nothing open, the first page) is for a person on the Home Screen already, behind the windows -- the

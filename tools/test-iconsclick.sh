@@ -11,7 +11,8 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-S0=${IC_SB_X:-../statusbar/StatusBar.x}; M0=${IC_MENU_H:-../statusbar/BatteryMenu.h}
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+[ -n "${IC_SB_X:-}" ] || { mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; }; S0=${IC_SB_X:-"$W/sb0/StatusBar.x"}; M0=${IC_MENU_H:-../statusbar/MSBDSystemMenus.m}   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 fndef() {   # $1 file, $2 name: a static function's definition (not a declaration), whole, by its braces
   awk -v n="$2" '
     !f && $0 ~ ("^(__attribute__\\(\\(noinline\\)\\) )?static [^(=]*[ *]" n "\\(") && index($0, "{") { f = 1 }
@@ -87,12 +88,13 @@ sites() {   # $1 StatusBar.x, $2 BatteryMenu.h, $3 quiet: the number of site che
     && ok "StatusBar.x: DMPointOverOurControl (our controls) unchanged but for the AirPods button (1.8.8.1) and the scrolling titles' room (1.8.8.2)" || no "StatusBar.x: DMPointOverOurControl changed"
   [ "$(fndef "$B" DMBattOpenControlCenter | shasum | cut -c1-16)" = "$SUM_OPEN" ] && ok "BatteryMenu.h: DMBattOpenControlCenter (our icon's call) unchanged" || no "BatteryMenu.h: DMBattOpenControlCenter changed"
   # nothing of ours hooks SpringBoard's region handler or Control Center's indirect action (our icon calls the latter)
-  if ! cat "$X" ../statusbar/*.h ../common/*.h | grep -E '^- \([^)]*\)(handleStatusBarHoverActionForRegion:|handleIndirectStatusBarAction)' >/dev/null \
-     && ! cat "$X" ../statusbar/*.h ../common/*.h | grep -E '(MSHookMessageEx|method_setImplementation|class_replaceMethod|method_exchangeImplementations)[^;]*(handleStatusBarHoverActionForRegion|handleIndirectStatusBarAction)' >/dev/null; then
+  if ! cat "$X" ../statusbar/*.h ../statusbar/*.m ../common/*.h | grep -E '^- \([^)]*\)(handleStatusBarHoverActionForRegion:|handleIndirectStatusBarAction)' >/dev/null \
+     && ! cat "$X" ../statusbar/*.h ../statusbar/*.m ../common/*.h | grep -E '(MSHookMessageEx|method_setImplementation|class_replaceMethod|method_exchangeImplementations)[^;]*(handleStatusBarHoverActionForRegion|handleIndirectStatusBarAction)' >/dev/null; then
     ok "nothing hooks -handleStatusBarHoverActionForRegion: or -handleIndirectStatusBarAction"
   else no "something hooks -handleStatusBarHoverActionForRegion: or -handleIndirectStatusBarAction"; fi
   # the kill switch and the Bluetooth overlay trigger are debug only
-  [ "$(ifdebug "$X" 'old = DMTestFlag("/tmp/msb-iconscc");')" = yes ] && [ "$(ifdebug "$X" 'else if ([cmd hasPrefix:@"sbfakebt_"]) {')" = yes ] && [ "$(ifdebug "$X" 'static void DMIconsLog(UIView *bar')" = yes ] \
+  local DT=../statusbar/MSBDDebugTriggers.x; [ -n "$IC_SB_X" ] && DT="$X"
+  [ "$(ifdebug "$X" 'old = DMTestFlag("/tmp/msb-iconscc");')" = yes ] && [ "$(ifdebug "$DT" 'else if ([cmd hasPrefix:@"sbfakebt_"]) {')" = yes ] && [ "$(ifdebug "$X" 'static void DMIconsLog(UIView *bar')" = yes ] \
     && ok "StatusBar.x: the kill switch /tmp/msb-iconscc, DMIconsLog and the sbfakebt_ trigger are inside #if DEBUG" || no "StatusBar.x: the kill switch, DMIconsLog or sbfakebt_ is not debug only"
   return $n
 }

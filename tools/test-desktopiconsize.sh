@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the desktop icons' size (common/DesktopIconSize.h, test-desktopiconsize.c; 1.7.5 item 4: Settings > Desktop > Icon Size), then the
 # wiring as built: the slider in Desktop.plist, Settings' reading and writing of it, SpringBoard's side, cell and live change, places kept.
 set -e
@@ -6,7 +7,7 @@ cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/tdis" test-desktopiconsize.c
 "$W/tdis"
-D=../statusbar/Desktop.h
+D=../statusbar/MSBDDesktopNotes.m
 R=../statusbar/macstatusbarprefs/MSBRootListController.m
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }

@@ -56,22 +56,22 @@ sys.exit(0 if ok else 1)'"
 wcheck "the row's key is the one the tweak reads" "grep -q '#define MSBD_DRIVE_STYLE_KEY \"desktopDriveIconStyle\"' ../common/DriveIconStyle.h"
 wcheck "the Desktop page's row rules know the row (left out with the other desktop rows; enabled with Finder)" \
   "grep -q '@\"desktopDriveIconStyle\"' ../common/OwnPageRows.h && grep -q 'isEqualToString:@\"DESKTOP_DRIVE_ICON_STYLE\"\]) continue;' ../statusbar/macstatusbarprefs/MSBRootListController.m && grep -q '@(icons || style ? finder : on)' ../statusbar/macstatusbarprefs/MSBRootListController.m"
-wcheck "only DriveStyle.h draws disk pictures: no surface calls the drawing directly" \
-  "[ \"\$(grep -l 'MSBDDriveIconDraw' ../statusbar/*.h ../statusbar/*.x | xargs -n1 basename | tr '\n' ' ')\" = 'DriveStyle.h ' ]"
+wcheck "only MSBDNativeWindowFinder.m (DriveStyle) draws disk pictures: no surface calls the drawing directly" \
+  "[ \"\$(grep -l 'MSBDDriveIconDraw' ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | xargs -n1 basename | tr '\n' ' ')\" = 'MSBDNativeWindowFinder.m ' ]"
 wcheck "desktop: the iPad and each drive by its mount point (its kind); the style applied at each Finder settings post" \
-  "grep -q 'return DMDeskVolIcon(_side, it.path);' ../statusbar/Desktop.h && grep -q 'DMDriveIconStyleApply();' ../statusbar/Desktop.h && grep -q 'return DMDrivePicture(DMFinderDriveKind(mountPoint), side);' ../statusbar/DesktopVolumes.h && grep -q 'return DMDrivePicture(MSBD_DRIVE_KIND_INTERNAL, side);' ../statusbar/DesktopVolumes.h"
+  "grep -q 'return DMDeskVolIcon(_side, it.path);' ../statusbar/MSBDDesktopNotes.m && grep -q 'DMDriveIconStyleApply();' ../statusbar/MSBDDesktopNotes.m && grep -q 'return DMDrivePicture(DMFinderDriveKind(mountPoint), side);' ../statusbar/MSBDDesktopNotes.m && grep -q 'return DMDrivePicture(MSBD_DRIVE_KIND_INTERNAL, side);' ../statusbar/MSBDDesktopNotes.m"
 wcheck "a style change empties the pictures and redraws the desktop's disks and Finder's sidebars" \
-  "awk '/static void DMDriveIconStyleApply/,/^}/' ../statusbar/DesktopVolumes.h | grep -q 'DMDrivePicturesForget();' && awk '/static void DMDriveIconStyleApply/,/^}/' ../statusbar/DesktopVolumes.h | grep -q 'dm_volumesChanged' && awk '/static void DMDriveIconStyleApply/,/^}/' ../statusbar/DesktopVolumes.h | grep -q 'dm_drivesChanged'"
+  "awk '/static void DMDriveIconStyleApply/,/^}/' ../statusbar/MSBDDesktopNotes.m | grep -q 'DMDrivePicturesForget();' && awk '/static void DMDriveIconStyleApply/,/^}/' ../statusbar/MSBDDesktopNotes.m | grep -q 'dm_volumesChanged' && awk '/static void DMDriveIconStyleApply/,/^}/' ../statusbar/MSBDDesktopNotes.m | grep -q 'dm_drivesChanged'"
 wcheck "Finder: its icons (desktop drags, lists) and the sidebar's 18 pt rows by kind" \
-  "grep -q 'if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMDrivePicture(DMFinderDriveKind(it.path), side);' ../statusbar/Finder.h && grep -q 'DMDrivePicture(\[sym isEqualToString:@\"externaldrive\"\] ? DMFinderDriveKind(r\[@\"p\"\]) : MSBD_DRIVE_KIND_INTERNAL, 18.0)' ../statusbar/Finder.h"
+  "grep -q 'if (MSBDVolIsExternalKey(it.name.UTF8String)) return DMDrivePicture(DMFinderDriveKind(it.path), side);' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'DMDrivePicture(\[sym isEqualToString:@\"externaldrive\"\] ? DMFinderDriveKind(r\[@\"p\"\]) : MSBD_DRIVE_KIND_INTERNAL, 18.0)' ../statusbar/MSBDNativeWindowFinder.m"
 wcheck "a drive's kind: its medium's Removable property, read once per mount (source and file system id)" \
-  "grep -q 'IORegistryEntryCreateCFProperty(media, CFSTR(\"Removable\")' ../statusbar/DriveStyle.h && grep -q 'IOBSDNameMatching(MACH_PORT_NULL, 0, whole)' ../statusbar/DriveStyle.h && grep -q 'int rem = DMFinderDriveRemovable(from, &fs\[i\]);' ../statusbar/Finder.h && grep -q '@\"rem\": @(rem)' ../statusbar/Finder.h"
+  "grep -q 'IORegistryEntryCreateCFProperty(media, CFSTR(\"Removable\")' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'IOBSDNameMatching(MACH_PORT_NULL, 0, whole)' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'int rem = DMFinderDriveRemovable(from, &fs\[i\]);' ../statusbar/MSBDNativeWindowFinder.m && grep -q '@\"rem\": @(rem)' ../statusbar/MSBDNativeWindowFinder.m"
 wcheck "Classic About This iPad's Storage shows the iPad's disk in the stored style" \
-  "grep -q 'DMDrivePictureInStyle(MSBD_DRIVE_KIND_INTERNAL, size, DMDriveIconStyleStored())' ../statusbar/AboutClassic.h"
+  "grep -q 'DMDrivePictureInStyle(MSBD_DRIVE_KIND_INTERNAL, size, DMDriveIconStyleStored())' ../statusbar/MSBDSystemMenus.m"
 wcheck "the pictures: one bounded cache, 32-bit sRGB renderers" \
-  "grep -q 'pictures.countLimit = 16;' ../statusbar/DriveStyle.h && grep -q 'format:MSBDStandardRendererFormat(0.0, NO)' ../statusbar/DriveStyle.h"
+  "grep -q 'pictures.countLimit = 16;' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'format:MSBDStandardRendererFormat(0.0, NO)' ../statusbar/MSBDNativeWindowFinder.m"
 wcheck "Modern on fresh installs and upgrades (not in sshtoggled's OldDefaults; starts Modern)" \
-  "grep -q 'static int gDriveIconStyle = MSBD_DRIVE_STYLE_MODERN;' ../statusbar/DriveStyle.h && ! awk '/OldDefaults\\(void\\)/,/\\};/' ../macsettings/sshtoggled/main.m | grep -q 'desktopDriveIconStyle'"
+  "grep -q 'static int gDriveIconStyle = MSBD_DRIVE_STYLE_MODERN;' ../statusbar/MSBDNativeWindowFinder.m && ! awk '/OldDefaults\\(void\\)/,/\\};/' ../macsettings/sshtoggled/main.m | grep -q 'desktopDriveIconStyle'"
 wcheck "the classic label is our own: its title is iPad, none of Apple's label wording" \
   "grep -q 'MSBDDriveDrawLabelText(c, \"iPad\",' ../common/DriveIconDraw.h && [ \"\$(grep -c 'MSBDDriveDrawLabelText(c, ' ../common/DriveIconDraw.h)\" = 1 ] && ! grep -qE 'Internal Hard Disk|Handle the hard drive|[Cc]ircuit board|properly grounded' ../common/DriveIconDraw.h"
 

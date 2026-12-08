@@ -1,0 +1,287 @@
+// test-crashreporter-unit.m -- Direct-linked Mac Catalyst test harness for statusbar/MSBDCrashReporter.m (Wave 0 Pilot).
+// Compiles as a separate translation unit and links directly against MSBDCrashReporter.o (no file slicing, no #include of .m).
+// Verifies:
+//  1. MSBDCrashReporterLoadPrefs() wires MSBDCrashReporterRecordUserQuit via MSBDMemorySetUserQuitCallback and defers SB/IPC work while MSBDIsInCtor() is YES;
+//  2. MSBDCrashReporterOpen() respects MSBDNativeMayOpen(@"Crash Reporter") == NO (does not open DMCrashReportWindow);
+//  3. MSBDCrashReporterOpen() with MSBDNativeMayOpen == YES allocates and shows 620x520 DMCrashReportWindow : DMNativeWindow, lays out Summary / Backtrace / Raw .ips tabs, runs background 3-tier symbolication, and routes Reopen to MSBDOpenApp();
+//  4. Exported MSBDOpenLatestSpringBoardCrashReport() discovers the newest SpringBoard-*.ips in MSBD_CRASH_LOGS_PATH and opens DMCrashReportWindow.
+
+#import "../statusbar/MSBDCrashReporter.h"
+#define MSBD_CRASH_RULE_NO_IMPL 1
+#include "../common/CrashReporterRule.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+
+static int gFails = 0;
+static void Check(BOOL cond, NSString *label) {
+    if (cond) {
+        printf("  PASS  %s\n", label.UTF8String);
+    } else {
+        printf("  FAIL  %s\n", label.UTF8String);
+        gFails++;
+    }
+}
+
+static void SpinMainRunLoop(double seconds) {
+    NSDate *until = [NSDate dateWithTimeIntervalSinceNow:seconds];
+    while ([until timeIntervalSinceNow] > 0.0) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, false);
+    }
+}
+
+// ---- Stand-in SBLockScreenManager so AlertQueue's MSBDAlertLockedOrCovered() stays headless (never opens a Mac desktop UIWindow) ----
+static BOOL gTestUILocked = YES;
+@interface SBLockScreenManager : NSObject
++ (instancetype)sharedInstance;
++ (instancetype)sharedInstanceIfExists;
+- (BOOL)isUILocked;
+@end
+@implementation SBLockScreenManager
++ (instancetype)sharedInstance {
+    static SBLockScreenManager *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [SBLockScreenManager new]; });
+    return s;
+}
++ (instancetype)sharedInstanceIfExists { return [self sharedInstance]; }
+- (BOOL)isUILocked { return gTestUILocked; }
+@end
+
+// ---- Stand-in SBApplication & SBApplicationController ----
+@interface SBApplication ()
+@property (nonatomic, copy) NSString *testBundleID;
+@property (nonatomic, copy) NSString *testDisplayName;
+@end
+@implementation SBApplication
+- (NSString *)bundleIdentifier { return _testBundleID; }
+- (NSString *)displayName { return _testDisplayName; }
+@end
+
+@interface TestSBAppController : NSObject
+@property (nonatomic, strong) NSArray<SBApplication *> *apps;
+- (NSArray *)allApplications;
+@end
+@implementation TestSBAppController
+- (NSArray *)allApplications { return _apps ?: @[]; }
+@end
+
+// ---- Stand-in DMNativeWindow matching MSBDCoreInternal.h ----
+static NSMutableArray<DMNativeWindow *> *gShownWindows = nil;
+@implementation DMNativeWindow {
+    UIView *_titleBar;
+    UIView *_contentView;
+}
+@synthesize title = _title;
+@synthesize appName = _appName;
+@synthesize titleBar = _titleBar;
+@synthesize contentView = _contentView;
+@synthesize minSize = _minSize;
+@synthesize titleBarHeight = _titleBarHeight;
+@synthesize fullSizeContent = _fullSizeContent;
+@synthesize showsTitle = _showsTitle;
+@synthesize restoreFrame = _restoreFrame;
+@synthesize onClose = _onClose;
+@synthesize dm_wasMinimized = _dm_wasMinimized;
+@synthesize onActiveChanged = _onActiveChanged;
+@synthesize layoutName = _layoutName;
+
+- (instancetype)initWithTitle:(NSString *)title frame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _title = [title copy];
+    _titleBarHeight = 38.0;
+    _titleBar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, _titleBarHeight)];
+    _contentView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, frame.size.width, frame.size.height)];
+    [self addSubview:_contentView];
+    [self addSubview:_titleBar];
+    return self;
+}
+- (BOOL)dm_takesPoint:(CGPoint)q { return CGRectContainsPoint(self.frame, q); }
+- (void)show {
+    if (!gShownWindows) gShownWindows = [NSMutableArray array];
+    if (![gShownWindows containsObject:self]) [gShownWindows addObject:self];
+}
+- (void)activate {}
+- (void)close {
+    [gShownWindows removeObjectIdenticalTo:self];
+    [self removeFromSuperview];
+    if (_onClose) _onClose(self);
+}
+- (void)minimize { _dm_wasMinimized = YES; }
+- (void)dm_minimizeNow { _dm_wasMinimized = YES; }
+- (void)zoom {}
+- (BOOL)dm_isChrome:(UIView *)v { return v == _titleBar; }
+@end
+
+@implementation DMNativeWindow (Sheet)
+- (void)sheetTitle:(NSString *)title message:(NSString *)message field:(NSString *)field action:(NSString *)action destructive:(BOOL)destructive then:(void (^)(NSString *text))then {}
+- (void)sheetTitle:(NSString *)title message:(NSString *)message field:(NSString *)field action:(NSString *)action destructive:(BOOL)destructive then:(void (^)(NSString *text))then cancel:(void (^)(void))cancel {}
+- (BOOL)hasSheet { return NO; }
+@end
+
+// ---- MSBDCoreInternal.h bridge stand-ins ----
+static BOOL gTestInCtor = NO;
+static BOOL gTestSkipCrashRep = NO;
+static BOOL gTestNativeMayOpen = YES;
+static CGRect gTestDesktop = { {0.0, 28.0}, {1194.0, 730.0} };
+static int gSBManagerCallsWhileInCtor = 0;
+static int gSBManagerCallsAfterCtor = 0;
+static NSMutableArray<NSString *> *gOpenedBundles = nil;
+static NSMutableArray<NSString *> *gNativeMayOpenArgs = nil;
+static MSBDUserQuitCallbackFn gRegisteredQuitFn = NULL;
+static TestSBAppController *gAppCtrl = nil;
+static SBApplication *gFrontApp = nil;
+
+MSBD_INTERNAL BOOL MSBDIsInCtor(void) { return gTestInCtor; }
+MSBD_INTERNAL BOOL MSBDCtorSkip(const char *step) {
+    return step && strcmp(step, "crashReporter") == 0 ? gTestSkipCrashRep : NO;
+}
+MSBD_INTERNAL id MSBDCall(id obj, NSString *name) {
+    SEL sel = NSSelectorFromString(name);
+    if (!obj || ![obj respondsToSelector:sel]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+}
+MSBD_INTERNAL id MSBDSBManager(const char *cls) {
+    if (gTestInCtor) gSBManagerCallsWhileInCtor++;
+    else gSBManagerCallsAfterCtor++;
+    if (cls && strcmp(cls, "SBApplicationController") == 0) return gAppCtrl;
+    return nil;
+}
+MSBD_INTERNAL SBApplication *MSBDFrontApp(void) { return gFrontApp; }
+MSBD_INTERNAL UIView *MSBDStageForBundle(NSString *bundleID) { (void)bundleID; return nil; }
+MSBD_INTERNAL void MSBDOpenApp(NSString *bundleID) {
+    if (!gOpenedBundles) gOpenedBundles = [NSMutableArray array];
+    if (bundleID) [gOpenedBundles addObject:bundleID];
+}
+MSBD_INTERNAL void MSBDOpenStatusBarSettings(uint32_t target) { (void)target; }
+MSBD_INTERNAL BOOL MSBDNativeMayOpen(NSString *what) {
+    if (!gNativeMayOpenArgs) gNativeMayOpenArgs = [NSMutableArray array];
+    [gNativeMayOpenArgs addObject:(what ?: @"")];
+    return gTestNativeMayOpen;
+}
+MSBD_INTERNAL CGRect MSBDNativeDesktop(void) { return gTestDesktop; }
+MSBD_INTERNAL UIWindow *MSBDNativeLayerWindow(void) { return nil; }
+MSBD_INTERNAL void MSBDMemorySetUserQuitCallback(MSBDUserQuitCallbackFn fn) { gRegisteredQuitFn = fn; }
+
+static UITextView *FindTextView(UIView *root) {
+    if ([root isKindOfClass:[UITextView class]]) return (UITextView *)root;
+    for (UIView *sub in root.subviews) {
+        UITextView *hit = FindTextView(sub);
+        if (hit) return hit;
+    }
+    return nil;
+}
+
+static UISegmentedControl *FindSegmented(UIView *root) {
+    if ([root isKindOfClass:[UISegmentedControl class]]) return (UISegmentedControl *)root;
+    for (UIView *sub in root.subviews) {
+        UISegmentedControl *hit = FindSegmented(sub);
+        if (hit) return hit;
+    }
+    return nil;
+}
+
+int main(int argc, const char *argv[]) {
+    @autoreleasepool {
+        if (argc < 3) {
+            fprintf(stderr, "usage: test-crashreporter-unit <fixtures-dir> <work-dir>\n");
+            return 2;
+        }
+        NSString *fixturesDir = [NSString stringWithUTF8String:argv[1]];
+        NSString *workDir = [NSString stringWithUTF8String:argv[2]];
+        NSString *logsDir = [workDir stringByAppendingPathComponent:@"logs"];
+        [[NSFileManager defaultManager] createDirectoryAtPath:logsDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+        SBApplication *sampleApp = [SBApplication new];
+        sampleApp.testBundleID = @"com.example.App";
+        sampleApp.testDisplayName = @"App";
+        gAppCtrl = [TestSBAppController new];
+        gAppCtrl.apps = @[sampleApp];
+        gFrontApp = sampleApp;
+
+        // 1. Constructor deferral + MemoryMenu quit callback registration
+        gTestInCtor = YES;
+        MSBDCrashReporterLoadPrefs();
+        Check(gRegisteredQuitFn == MSBDCrashReporterRecordUserQuit,
+              @"MSBDCrashReporterLoadPrefs registers MSBDCrashReporterRecordUserQuit via MSBDMemorySetUserQuitCallback");
+        Check(gSBManagerCallsWhileInCtor == 0,
+              @"MSBDCrashReporterLoadPrefs defers SpringBoard/UIKit queries while MSBDIsInCtor() is YES");
+
+        gTestInCtor = NO;
+        SpinMainRunLoop(0.06);
+        Check(gSBManagerCallsAfterCtor >= 1,
+              @"deferred main-queue block runs DMCrashRefreshAppSnapshotOnMain after %ctor exits");
+
+        // Invoke the wired callback directly to verify cross-TU linkage
+        if (gRegisteredQuitFn) gRegisteredQuitFn(@"com.example.App", 777);
+
+        // 2. Native-window crash guard refusal (!MSBDNativeMayOpen)
+        NSString *ipsFixture = [fixturesDir stringByAppendingPathComponent:@"real-156-app-own-code.ips"];
+        NSData *ipsData = [NSData dataWithContentsOfFile:ipsFixture];
+        Check(ipsData.length > 0, @"loaded real-156-app-own-code.ips fixture");
+        MSBDCrashSummary *sum = MSBDCrashReporterSummarizeData(ipsData, @"", nil);
+        Check(sum != nil, @"summarized fixture for MSBDCrashReporterOpen");
+        sum.canReopen = YES;
+        if (!sum.bundleID.length) sum.bundleID = @"com.example.App";
+
+        gShownWindows = [NSMutableArray array];
+        gNativeMayOpenArgs = [NSMutableArray array];
+        gTestNativeMayOpen = NO;
+        MSBDCrashReporterOpen(sum, ipsFixture, ipsData);
+        Check(gShownWindows.count == 0 && [gNativeMayOpenArgs containsObject:@"Crash Reporter"],
+              @"MSBDCrashReporterOpen honors MSBDNativeMayOpen(@\"Crash Reporter\") == NO");
+
+        // 3. Direct DMCrashReportWindow creation, layout, tabs, symbolication, and Reopen
+        gTestNativeMayOpen = YES;
+        MSBDCrashReporterOpen(sum, ipsFixture, ipsData);
+        Check(gShownWindows.count == 1, @"MSBDCrashReporterOpen allocates and shows DMCrashReportWindow when allowed");
+        DMNativeWindow *win = gShownWindows.firstObject;
+        Check(win && [NSStringFromClass([win class]) isEqualToString:@"DMCrashReportWindow"],
+              @"window class is DMCrashReportWindow : DMNativeWindow");
+        Check(win && CGRectEqualToRect(win.frame, CGRectMake(287.0, 133.0, 620.0, 520.0)),
+              @"DMCrashReportWindow centers 620x520 inside MSBDNativeDesktop()");
+        Check(win && [win.appName isEqualToString:@"Crash Reporter"] && [win.title hasPrefix:@"Problem Report"],
+              @"DMCrashReportWindow sets appName and Problem Report title");
+
+        [win layoutSubviews];
+        UITextView *tv = FindTextView(win);
+        UISegmentedControl *tabs = FindSegmented(win);
+        Check(tv != nil && tabs != nil && tabs.numberOfSegments == 3,
+              @"DMCrashReportWindow builds 3-tab UISegmentedControl and UITextView");
+        Check([tv.text containsString:sum.bundleID],
+              @"Summary tab displays bundle ID and crash details");
+
+        // Switch to Raw .ips tab (index 2)
+        tabs.selectedSegmentIndex = 2;
+        SEL tabSel = NSSelectorFromString(@"dm_tabChanged");
+        if ([win respondsToSelector:tabSel]) ((void (*)(id, SEL))objc_msgSend)(win, tabSel);
+        Check([tv.text containsString:@"usedImages"],
+              @"Raw .ips tab populates sanitized raw .ips JSON");
+
+        // Switch to Backtrace tab (index 1) and let async symbolication complete
+        tabs.selectedSegmentIndex = 1;
+        if ([win respondsToSelector:tabSel]) ((void (*)(id, SEL))objc_msgSend)(win, tabSel);
+        SpinMainRunLoop(0.18);
+        Check([tv.text containsString:@"Crashed Thread"] || [tv.text containsString:@"Last Exception Backtrace"],
+              @"Backtrace tab finishes off-main-thread 3-tier symbolication");
+
+        // Trigger Reopen action -> closes window and calls MSBDOpenApp
+        gOpenedBundles = [NSMutableArray array];
+        SEL reopenSel = NSSelectorFromString(@"dm_reopenApp");
+        if ([win respondsToSelector:reopenSel]) ((void (*)(id, SEL))objc_msgSend)(win, reopenSel);
+        Check(gShownWindows.count == 0 && [gOpenedBundles containsObject:sum.bundleID],
+              @"Reopen button closes DMCrashReportWindow and calls MSBDOpenApp(bundleID)");
+
+        // 4. Exported MSBDOpenLatestSpringBoardCrashReport()
+        NSString *sbFixture = [fixturesDir stringByAppendingPathComponent:@"real-156-sb-unrec-selector.ips"];
+        if (![[NSFileManager defaultManager] fileExistsAtPath:sbFixture]) sbFixture = ipsFixture;
+        NSString *sbDest = [logsDir stringByAppendingPathComponent:@"SpringBoard-2026-12-05-120000.ips"];
+        [[NSFileManager defaultManager] copyItemAtPath:sbFixture toPath:sbDest error:nil];
+        MSBDOpenLatestSpringBoardCrashReport();
+        SpinMainRunLoop(0.08);
+        Check(gShownWindows.count == 1 && [gShownWindows.firstObject.title hasPrefix:@"Problem Report"],
+              @"exported MSBDOpenLatestSpringBoardCrashReport opens newest SpringBoard-*.ips");
+        [gShownWindows.firstObject close];
+
+        return gFails == 0 ? 0 : 1;
+    }
+}

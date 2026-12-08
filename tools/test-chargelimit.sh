@@ -10,6 +10,8 @@ clang -O2 -Wall -Wno-unused-function -o "$W/tcl" test-chargelimit.c
 "$W/tcl"
 clang -O1 -g -fsanitize=address,undefined -fno-omit-frame-pointer -Wall -Wno-unused-function -o "$W/tcl-san" test-chargelimit.c
 "$W/tcl-san" >/dev/null
+clang -O2 -DMSBD_CHARGE_WEAK_SLEEP_SHIPPED=0 -Wall -Wno-unused-function -o "$W/tcl-held" test-chargelimit.c
+"$W/tcl-held" >/dev/null
 M=../chargehelper/main.m; D=../layout/DEBIAN; PL=../layout/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist
 fails=0
 check() { if "${@:2}"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
@@ -110,13 +112,13 @@ norestart() {   # a powerd that started again answers nothing for us: two looks 
 }
 check "a restarted powerd (no answer for our assertions twice): each raised anew, the new one before the old one goes (a cut never blinks off)" norestart
 quiet() {   # the end of our cut kept quiet: the job tells SpringBoard first, SpringBoard skips the chime and the power wake by the tested rule
-  local Q=../statusbar/ChargeQuiet.x SB=../statusbar/StatusBar.x
+  local Q=../statusbar/ChargeQuiet.x SB=../statusbar/StatusBar.x; [ ! -f ../statusbar/MSBDCoreInit.x ] || SB=../statusbar/MSBDCoreInit.x   # (Wave 2 M02: the one %ctor is MSBDCoreInit.x's)
   fn 'static void CutOff(double now) {' | grep -q 'if (gDown) { notify_post(MSBD_CHARGE_CUT_ENDING); Lower(&gDown);' &&
   awk '/^static void Terminate\(int sig\) \{/{x=1} x && /notify_post\(MSBD_CHARGE_CUT_ENDING\)/ && !a {a=NR} x && /Lower\(&gDown\)/ && !b {b=NR} END{exit !(a && b && a < b)}' "$M" &&
   grep -q 'if (!MSBDChargeQuietAfterCut(since, gCQAdapterAtEnd, now)) {' $Q && grep -q -- '- (void)playChargingChimeIfAppropriate {' $Q &&
   grep -q -- '- (void)possiblyWakeForPowerStatusChangeWithUnlockSource:(int)source {' $Q && grep -q 'if (chime) %init(CQChime);' $Q && grep -q 'if (wake) %init(CQWake);' $Q &&
   grep -q 'notify_register_dispatch(MSBD_CHARGE_CUT_ENDING' $Q && grep -q '^MacStatusBarCore_FILES = .* ChargeQuiet.x' ../statusbar/Makefile &&
-  awk '/^%ctor \{/{c=1} c && /tweakEnabled/ && !t {t=NR} c && /MSBDChargeQuietInit\(\);/ && !q {q=NR} c && /if \(gStockBar\) \{ DMSpotPublishOff/ && !s {s=NR} END{exit !(t && q && s && t < q && q < s)}' $SB &&
+  awk '/^%ctor \{/{c=1} c && /tweakEnabled/ && !t {t=NR} c && /MSBDChargeQuietInit\(\);/ && !q {q=NR} c && /if \(gStockBar\) \{ (DMSpotPublishOff|MSBDSpotlightPublishOff)/ && !s {s=NR} END{exit !(t && q && s && t < q && q < s)}' $SB &&
   grep -q '^file MacStatusBarCore ^ChargeQuiet\\.x\$ part' crashmap-rules.txt
 }
 check "the end of our cut kept quiet: the job tells SpringBoard before it lets go; SpringBoard skips the chime and the power wake for 20 s unless another adapter is in" quiet

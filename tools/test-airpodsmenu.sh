@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-airpodsmenu.sh: the AirPods menu (1.8.8.1; plans/airpods-menu.md, design v2 and its check). A click or a finger tap on iPadOS's own AirPods
 # item in the menu bar opens a Mac-style AirPods menu (statusbar/AirPodsMenu.h; its rules in plain C, common/AirPodsMenu.h).
 #  (1) the rules (test-airpodsmenu.c, -Wall -Wextra -Werror): the button's place beside the battery's, which battery records are which
@@ -17,6 +18,7 @@
 cd "$(dirname "$0")" || exit 1
 R0=$(cd "${AP_ROOT:-..}" && pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat "$R0/statusbar/StatusBar.x"; [ ! -f "$R0/statusbar/MSBDCoreInit.x" ] || awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' "$R0/statusbar/StatusBar.x" "$R0/statusbar/MSBDCoreInit.x"; } > "$W/m02/StatusBar.x"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too)
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 fails=0
@@ -107,15 +109,15 @@ PY
 
 # ---- (4) the wiring, Settings, the crash guard, the calls never made, debug, privacy ----
 pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 common/AirPodsMenu.h, $4 Root.plist, $5 crashmap-rules.txt, $6 quiet: the number that fail
-  local X=$1 A=$2 C=$3 P=$4 R=$5 q=$6 n=0
+  local X=$1 A=$2 C=$3 P=$4 R=$5 q=$6 DT=${7:-$(dirname "$1")/MSBDDebugTriggers.x} n=0; [ -f "$DT" ] || DT=$X
   ok() { [ -n "$q" ] || echo "PASS  $1"; }
   no() { [ -n "$q" ] || echo "FAIL  $1"; n=$((n + 1)); }
   ck() { if eval "$2"; then ok "$1"; else no "$1"; fi; }
   fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
-  ck "StatusBar.x: AirPodsMenu.h included right after CC18Tiles.h (it uses nothing of the tiles)" \
-     "awk 'index(\$0, \"#include \\\"CC18Tiles.h\\\"\") == 1 { a = NR } index(\$0, \"#include \\\"AirPodsMenu.h\\\"\") == 1 { b = NR } END { exit !(a && b == a + 1) }' $X"
-  ck "StatusBar.x: the switch, the button's key and the close paths' noinline declaration with the other status items' globals" \
-     "grep -qF 'static BOOL gAirPodsMenuOn = NO;' $X && grep -qF 'static const void *kAirPodsButtonKey = &kAirPodsButtonKey;' $X && grep -qF '__attribute__((noinline)) static void DMAirPodsMenuGone(NSString *why);' $X"
+  ck "StatusBar.x + MSBDSystemMenus.m: MSBDSystemMenus.h imported and AirPodsMenu section independent of Control Center tiles" \
+     "grep -qF '#import \"MSBDSystemMenus.h\"' $X && ! grep -q 'DMCCT' $A"
+  ck "StatusBar.x + MSBDSystemMenus.h: the switch, the button's key and the close paths' declaration with the other status items' globals" \
+     "grep -qF 'static BOOL gAirPodsMenuOn = NO;' $X && grep -qF 'static const void *kAirPodsButtonKey = &kAirPodsButtonKey;' $X && grep -qF 'MSBD_INTERNAL void MSBDAirPodsMenuGone(NSString *why);' $R0/statusbar/MSBDSystemMenus.h"
   ck "the button laid out right before the battery's (its comment between), so the battery's is in front and its pins hold" \
      "awk 'index(\$0, \"        DMAirPodsLayoutButton(fg, left, k);\") == 1 { a = NR } index(\$0, \"        DMBattLayoutButton(fg, left, k);\") == 1 { b = NR } END { exit !(a && b == a + 2) }' $X"
   ck "our control: the bar's own region action refused over it (DMPointOverOurControl, between the Wi-Fi and Spotlight buttons)" \
@@ -124,7 +126,7 @@ pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 common/AirPodsMenu.h
      "fn $X 'static UIView *DMBarControlAtScreenPoint(' | grep -qF 'kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kAirPodsButtonKey,' && fn $X 'static UIView *DMBarControlAtScreenPoint(' | grep -qF 'kVPNButtonKey, kWiFiButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };'"
   ck "with another menu open, a touch on it switches to the AirPods menu (DMTitleTapSwitch -titleAt: and both openers)" \
      "awk 'index(\$0, \"- (UIButton *)titleAt:(CGPoint)p {\") == 1 { f = 1 } f && index(\$0, \"kAirPodsButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };\") { ok = 1 } f && /^}/ { exit } END { exit !ok }' $X \
-      && [ \$(grep -cF 'else if (b == objc_getAssociatedObject(bfg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);' $X) = 1 ] && [ \$(grep -cF 'else if (b == objc_getAssociatedObject(fg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);' $X) = 2 ]"
+      && [ \$(grep -cF 'else if (b == objc_getAssociatedObject(bfg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);' $X) = 1 ] && [ \$(cat $X $([ "$DT" = "$X" ] || echo $DT) | grep -cF 'else if (b == objc_getAssociatedObject(fg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);') = 2 ]"
   ck "every way a menu closes forgets the AirPods menu's state (DMRemoveOverlayNow, DMCloseOverlay)" \
      "fn $X 'static void DMRemoveOverlayNow(' | grep -qF 'DMAirPodsMenuGone(@\"removed\");' && fn $X 'static void DMCloseOverlay(' | grep -qF 'DMAirPodsMenuGone(@\"closed\");'"
   ck "the Lock Screen's layout and copies with no clock: no button (DMAirPodsLockLayout right after DMBattLockLayout)" \
@@ -140,12 +142,12 @@ pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 common/AirPodsMenu.h
      "fn $X 'static void DMLoadPrefs(' | grep -qF 'CFPreferencesCopyValue(CFSTR(MSBD_AIRPODS_MENU_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);' \
       && fn $X 'static void DMLoadPrefs(' | grep -qF 'DMAirPodsApplyPref(MSBDAirPodsMenuOn(isBool, isBool && CFBooleanGetValue(apRef)));' && grep -qF '#define MSBD_AIRPODS_MENU_KEY \"airpodsMenu\"' $C"
   ck "menutitles and menucheck know it (one name per key; menucheck opens it)" \
-     "grep -qF 'kBattButtonKey, kAirPodsButtonKey, kCCButtonKey, kSpotButtonKey, DM_AM_BUTTONS };' $X && grep -qF '\"wifi\", \"clock\", \"battery\", \"airpods\", \"cc\", \"spotlight\",' $X \
-      && grep -qF '_Static_assert(sizeof(names) / sizeof(names[0]) == sizeof(keys) / sizeof(keys[0]), \"menutitles: one name per key\");' $X && grep -qF 'kVPNButtonKey, kWiFiButtonKey, kBattButtonKey, kAirPodsButtonKey, DM_AM_BUTTONS };' $X"
+     "grep -qF 'kBattButtonKey, kAirPodsButtonKey, kCCButtonKey, kSpotButtonKey, DM_AM_BUTTONS };' $DT && grep -qF '\"wifi\", \"clock\", \"battery\", \"airpods\", \"cc\", \"spotlight\",' $DT \
+      && grep -qF '_Static_assert(sizeof(names) / sizeof(names[0]) == sizeof(keys) / sizeof(keys[0]), \"menutitles: one name per key\");' $DT && grep -qF 'kVPNButtonKey, kWiFiButtonKey, kBattButtonKey, kAirPodsButtonKey, DM_AM_BUTTONS };' $DT"
   ck "Settings > Status Bar: AIRPODS_MENU (airpodsMenu, on by default, PSSwitchCell \"AirPods Menu\", prefsChanged) in its group (hidden with the stock status bar, its footer), right after Battery Percentage in Icon" \
      "python3 -I -c \"import plistlib,sys; it=plistlib.load(open('$P','rb'))['items']; ids=[x.get('id') for x in it]; i=ids.index('AIRPODS_MENU'); s=it[i]; g=it[i-1]; sys.exit(0 if s['key']=='airpodsMenu' and s['default'] is True and s['cell']=='PSSwitchCell' and s['label']=='AirPods Menu' and s['defaults']=='com.besiktasliseba.macstatusbar' and s['PostNotification']=='com.besiktasliseba.macstatusbar/prefsChanged' and g.get('id')=='AIRPODS_MENU_GROUP' and g['cell']=='PSGroupCell' and g.get('stockHides') is True and g['footerText'].startswith('Click or tap the AirPods icon in the status bar') and ids[i-2]=='BATTERY_INSIDE' else 1)\""
   ck "the crash guard: a crash in its code turns AirPods Menu off (its target, a sym rule for its names, a file rule for both headers)" \
-     "grep -qx 'target airpodsMenu pref com.besiktasliseba.macstatusbar airpodsMenu 0 1 AirPods Menu|the AirPods menu' $R && grep -qxF 'sym MacStatusBarCore ^_*([0-9]*[-+]\\[)?(DMAP|DMAirPods|MSBDAirPods)[A-Z] airpodsMenu' $R && grep -qx 'file MacStatusBarCore ^AirPodsMenu\\\\.h\$ airpodsMenu' $R"
+     "grep -qx 'target airpodsMenu pref com.besiktasliseba.macstatusbar airpodsMenu 0 1 AirPods Menu|the AirPods menu' $R && grep -qxF 'sym MacStatusBarCore ^_*([0-9]*[-+]\\[)?(DMAP|DMAirPods|DMOpenAirPodsMenu|MSBDAirPods) airpodsMenu' $R"
   ck "  ... the entry points StatusBar.x calls stay functions of their own in a release build (noinline)" \
      "( for f in 'void DMAirPodsLayoutButton(UIView \\*fg, CGFloat left, CGFloat k)' 'void DMAirPodsLockLayout(UIView \\*fg)' 'void DMAirPodsMenuGone(NSString \\*why)' 'void DMAirPodsApplyPref(BOOL on)' 'void DMOpenAirPodsMenu(UIButton \\*btn)'; do grep -q \"^__attribute__((noinline)) static \$f {\" $A || exit 1; done )"
   ck "no hook, no timer; never called: BatteryCenter's shared instance or notification name, BluetoothDevice's battery status struct, the leader device, key-value reads, a shared-instance queue" \
@@ -161,11 +163,11 @@ pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 common/AirPodsMenu.h
       && [ \$(nocomments $A | grep -c 'DMAPPartsStart();') = 2 ] && fn $A 'static void DMAPStartSources(' | grep -qF '    DMAPPartsStart();'"
   ck "debug only: every podfake_ and podmenu trigger, DMAPTrigger and its dispatch, and sbfakebt_" \
      "[ \"\$(ifdebug $A '@\"podfake_')\" = yes ] && [ \"\$(ifdebug $A '@\"podmenu')\" = yes ] && [ \"\$(ifdebug $A 'static BOOL DMAPTrigger(NSString *cmd) {')\" = yes ] \
-      && [ \"\$(ifdebug $X 'else if ([cmd hasPrefix:@\"pod\"] && DMAPTrigger(cmd)) {}')\" = yes ] && [ \"\$(ifdebug $X 'else if ([cmd hasPrefix:@\"sbfakebt_\"]) {')\" = yes ]"
+      && [ \"\$(ifdebug $DT 'else if ([cmd hasPrefix:@\"pod\"] && DMAPTrigger(cmd)) {}')\" = yes ] && [ \"\$(ifdebug $DT 'else if ([cmd hasPrefix:@\"sbfakebt_\"]) {')\" = yes ]"
   ck "  ... the made-up Bluetooth item (1.8.8.1.1) and its writes into iPadOS's data objects, debug only: DMAPFakeBarItem, DMAPFakeSet, the instance variable writes" \
      "[ \"\$(ifdebug $A 'static void DMAPFakeBarItem(NSString *args) {')\" = yes ] && [ \"\$(ifdebug $A 'static NSString *DMAPFakeSet(id o, NSString *key, id obj, long long num, char kind) {')\" = yes ] \
       && [ \"\$(ifdebug $A 'object_setIvarWithStrongDefault(')\" = yes ] && [ \"\$(ifdebug $A 'ivar_getOffset(')\" = yes ] && [ \"\$(ifdebug $A '@\"setOverlayData:\"')\" = yes ] \
-      && [ \"\$(ifdebug $X 'DMAPFakeBarItem([cmd substringFromIndex:9]);')\" = yes ] && [ \"\$(ifdebug $A 'static void DMAPFakeBarRecheck(UIView *bar) {')\" = yes ] \
+      && [ \"\$(ifdebug $DT 'DMAPFakeBarItem([cmd substringFromIndex:9]);')\" = yes ] && [ \"\$(ifdebug $A 'static void DMAPFakeBarRecheck(UIView *bar) {')\" = yes ] \
       && [ \"\$(ifdebug $X 'DMAPFakeBarRecheck((UIView *)bar);')\" = yes ]"
   ck "logs never name a device: names, addresses and uids in a log line only through DMWiFiTag or the uid's shape" \
      "! nocomments $A | grep -E 'DMLog\\(|appendFormat:' | grep -E '\\.(name|address|uid)\\b|groupName|matchId' | grep -vE 'DMWiFiTag\\(|DMAPUIDShape\\(|strcmp\\(|[^A-Za-z]e\\.name\\b' | grep -q . \
@@ -202,7 +204,7 @@ names = ['_DMAirPodsLayoutButton', '_DMAirPodsLockLayout', '_DMAirPodsMenuGone',
          '___DMAPStartSources_block_invoke', '___DMAPStartSources_block_invoke_2', '_DMAPReadHeadsets', '_DMAPPartsCopy', '_DMAPTrigger', '___DMOpenAirPodsMenu_block_invoke',
          '_MSBDAirPodsBlocks', '_MSBDAirPodsMenuRows', '-[DMAPStripRow layoutSubviews]', '-[DMAPBatteryWatch connectedDevicesDidChange:]',
          '___39-[DMAPBatteryWatch connectedDevicesDidChange:]_block_invoke', '-[DMAPHeaderRow refresh]', '_DMAPPartsStart.cold.1']
-wrong = ['%s %s' % (n, first(sym, n) or first(fil, 'AirPodsMenu.h')) for n in names if (first(sym, n) or first(fil, 'AirPodsMenu.h')) != 'airpodsMenu']
+wrong = ['%s %s' % (n, first(sym, n) or first(fil, 'MSBDSystemMenus.m')) for n in names if (first(sym, n) or first(fil, 'MSBDSystemMenus.m')) != 'airpodsMenu']
 check(not wrong, 'its functions, blocks and methods resolve to airpodsMenu (DMOpenAirPodsMenu and the methods by the file rule)' + (' -- not: ' + ', '.join(wrong) if wrong else ''))
 symonly = ['-[DMAPSectionRow dmRowHeight]', '-[DMAPStripRow dmRowHeight]', '-[DMAPBatteryWatch connectedDevicesDidChange:].cold.1', '___39-[DMAPBatteryWatch connectedDevicesDidChange:]_block_invoke',
            '_DMAPConnect.cold.1', '___DMAirPodsApplyPref_block_invoke.cold.1', '+[DMAPHeadsetRec new]', '_MSBDAirPodsCellsAXText.names']
@@ -215,7 +217,9 @@ PY
 }
 
 # ---- the run ----
-X0=$R0/statusbar/StatusBar.x; A0=$R0/statusbar/AirPodsMenu.h; C0=$R0/common/AirPodsMenu.h; B0=$R0/statusbar/BatteryMenu.h
+awk '/^\/\/ ==== SECTION: AirPodsMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: AirPodsMenu ====$/{exit} f{print}' "$R0/statusbar/MSBDSystemMenus.m" | sed '/^$/N;/^\n$/D' > "$W/AirPodsMenu.h"
+awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' "$R0/statusbar/MSBDSystemMenus.m" > "$W/BatteryMenu.h"
+mkdir -p "$W/m07"; { cat "$W/m02/StatusBar.x"; [ ! -f "$R0/statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "$R0/statusbar/MSBDWindowCore.h"; [ ! -f "$R0/statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$R0/statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; X0="$W/m07/StatusBar.x"; if [ -f "$R0/statusbar/MSBDMenuBar.x" ]; then mkdir -p "$W/sb0"; cp "$R0/statusbar/MSBDDebugTriggers.x" "$W/sb0/" 2>/dev/null || true; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$X0"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$R0/statusbar/MSBDMenuBar.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$X0"; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi; DT0=$R0/statusbar/MSBDDebugTriggers.x; [ -f "$DT0" ] || DT0=$X0; A0="$W/AirPodsMenu.h"; C0=$R0/common/AirPodsMenu.h; B0="$W/BatteryMenu.h"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 P0=$R0/statusbar/macstatusbarprefs/Resources/Root.plist; RR0=$R0/tools/crashmap-rules.txt
 echo "== (1) the rules (plain C)"
 plainc "$C0" "$W/c" "" || fails=1
@@ -224,7 +228,7 @@ harness "$X0" "$A0" "$B0" "$W/h" "" "t-0 t-1 t17-0 t17-1 tn-0" || fails=1
 echo "== (3) the type table against this Mac's frameworks"
 if [ -f "$A0" ]; then table "$A0" || fails=1; else echo "FAIL  no statusbar/AirPodsMenu.h"; fails=1; fi
 echo "== (4) wiring, Settings, crash guard, calls never made, debug, privacy"
-pins "$X0" "$A0" "$C0" "$P0" "$RR0" "" || fails=1
+pins "$X0" "$A0" "$C0" "$P0" "$RR0" "" "$DT0" || fails=1   # (Wave 2 M07: X0 is the concatenation in a work folder: MSBDDebugTriggers.x given, as the made-to-fail calls give it)
 crashnames "$RR0" "$A0" "$C0" "" || { [ -f "$A0" ] || echo "FAIL  no statusbar/AirPodsMenu.h"; fails=1; }
 mkdir -p "$W/lib/PreferenceBundles/MacStatusBarPrefs.bundle" "$W/lib/PreferenceLoader/Preferences"; cp "$P0" "$W/lib/PreferenceBundles/MacStatusBarPrefs.bundle/Root.plist"
 cat > "$W/tidx.m" <<'OBJC'
@@ -262,11 +266,11 @@ if [ -z "$AP_ROOT" ]; then
     if [ $r = 0 ]; then echo "FAIL  not caught: $1"; fails=1; elif [ $r = 99 ]; then echo "FAIL  made-to-fail copy \"$1\": did not build"; fails=1; else echo "PASS  caught: $1"; fi
   }
   mp() {   # $1 what, $2 which file (X A C P R), $3 perl expression: the site checks or the crash names must fail
-    local d="$W/mp$((++k))" x=$X0 a=$A0 c=$C0 p=$P0 r=$RR0 src; mkdir -p "$d"
-    case $2 in X) src=$X0; x=$d/f;; A) src=$A0; a=$d/f;; C) src=$C0; c=$d/f;; P) src=$P0; p=$d/f;; R) src=$RR0; r=$d/f;; esac
+    local d="$W/mp$((++k))" x=$X0 dt=$DT0 a=$A0 c=$C0 p=$P0 r=$RR0 src; mkdir -p "$d"
+    case $2 in X) src=$X0; x=$d/f;; DT) src=$DT0; dt=$d/f;; A) src=$A0; a=$d/f;; C) src=$C0; c=$d/f;; P) src=$P0; p=$d/f;; R) src=$RR0; r=$d/f;; esac
     perl -0777 -pe "$3" "$src" > "$d/f"
     cmp -s "$d/f" "$src" && { echo "FAIL  made-to-fail copy \"$1\": nothing changed"; fails=1; return; }
-    pins "$x" "$a" "$c" "$p" "$r" q; local n=$?
+    pins "$x" "$a" "$c" "$p" "$r" q "$dt"; local n=$?
     crashnames "$r" "$a" "$c" q 2>/dev/null || n=$((n + 1))
     if [ $n -gt 0 ]; then echo "PASS  caught: $1 ($n)"; else echo "FAIL  not caught: $1"; fails=1; fi
   }
@@ -332,7 +336,7 @@ if [ -z "$AP_ROOT" ]; then
   mp "the switch not read at the start" X 's/        DMAirPodsApplyPref\(MSBDAirPodsMenuOn\(isBool, isBool && CFBooleanGetValue\(apRef\)\)\);\n//'
   mp "Settings' row off by default" P 's/(<key>default<\/key>\n\t\t\t<)true(\/>\n\t\t\t<key>defaults<\/key>\n\t\t\t<string>com.besiktasliseba.macstatusbar<\/string>\n\t\t\t<key>id<\/key>\n\t\t\t<string>AIRPODS_MENU<\/string>)/$1false$2/'
   mp "Settings' group shown with the stock status bar" P 's/(<string>AIRPODS_MENU_GROUP<\/string>\n\t\t\t<key>stockHides<\/key>\n\t\t\t<)true/$1false/'
-  mp "the crash map's sym rule out" R 's/sym MacStatusBarCore \^_\*\(\[0-9\]\*\[-\+\]\\\[\)\?\(DMAP\|DMAirPods\|MSBDAirPods\)\[A-Z\] airpodsMenu\n//'
+  mp "the crash map's sym rule out" R 's/sym MacStatusBarCore \^_\*\(\[0-9\]\*\[-\+\]\\\[\)\?\(DMAP\|DMAirPods\|DMOpenAirPodsMenu\|MSBDAirPods\) airpodsMenu\n//'
   mp "the crash map's sym rule without the methods (their first line can be StatusBar.x's)" R 's/\^_\*\(\[0-9\]\*\[-\+\]\\\[\)\?\(DMAP/^_*(DMAP/'
   mp "the crash map's target out" R 's/target airpodsMenu pref [^\n]*\n//'
   mp "a section header a sec rule takes" A 's/\/\/ ---- the menu ----/\/\/ ---- the menu (Aerial) ----/'
@@ -345,6 +349,6 @@ if [ -z "$AP_ROOT" ]; then
   mp "a borrowed Control Center tile helper" A 's/DMAPFrameworkString\(DMAP_MP, "MPAVRouteDidChangeNotification"\)/DMCCTFrameworkString(DMAP_MP, "MPAVRouteDidChangeNotification")/'
   mp "a device named in a log" A 's/DMLog\(\[NSString stringWithFormat:\@"\[podmenu\] headphones %\@: %\@", DMWiFiTag\(h\.name\)/DMLog([NSString stringWithFormat:@"[podmenu] headphones %@: %@", h.name/'
   mp "a test trigger in a release build" A 's/\n#endif\n\z/\n#endif\nstatic NSString *kAPLeft = \@"podfake_left";\n/'
-  mp "menutitles without its name" X 's/"battery", "airpods", "cc"/"battery", "cc"/'
+  mp "menutitles without its name" DT 's/"battery", "airpods", "cc"/"battery", "cc"/'
 fi
 [ $fails = 0 ] && echo "test-airpodsmenu: all pass" || { echo "test-airpodsmenu: FAILED"; exit 1; }

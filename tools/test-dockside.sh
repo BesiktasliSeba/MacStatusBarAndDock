@@ -7,7 +7,17 @@ clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/tds" test-do
 "$W/tds"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-S=../statusbar/StatusBar.x
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
+awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"
+mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"
+M06=../statusbar/MSBDControlCenterToday.x
 D=../dock/Dock.x
 P=../dock/dockmagnificationprefs/Resources/Root.plist
 check "the row: Settings > Dock, Bottom by default, Left and Right, posts the Dock's prefsChanged" \
@@ -30,7 +40,7 @@ check "the pointer: the bottom edge's reveal stands down at a side, the look nam
 check "nothing is hooked until Left or Right is chosen" \
   "grep -q 'if (gDockPosition != MSBDDockBottom) {' $D && grep -q '%init(DockSideRoot);' $D"
 check "Finder's windows too: the drop keeps out, a position change lays them out again" \
-  "grep -q 'dm_keepOutOfSideDock:MSBDSnapMove' ../statusbar/NativeWindow.h && grep -q 'DMNativeLayoutForDesktop(NO);' $S"
+  "grep -q 'dm_keepOutOfSideDock:MSBDSnapMove' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'DMNativeLayoutForDesktop(NO);' $S"
 check "the Home Screen's icons stay: it asks the height the Dock would have at the bottom" \
   "grep -q '%group DockSideHome' $D && grep -q 'return h > 0.0 ? h : apple;' $D && grep -q 'gDockSideAsAtBottom = YES;' $D"
 check "a folder in the Dock opens upright and an app icon lifts: the host's turn taken back, the real size given to UIKit" \
@@ -40,7 +50,7 @@ check "Icon Size means the same icon as at the bottom, the fit taking over" \
 check "the Dock's real root: a child of the window's own on 15.6.1" \
   "grep -q 'if (\[vc isKindOfClass:rc\]) { DMDockSideApplyToRoot(vc);' $D"
 check "the desktop's files stay too: their saved places are shares of the area as at the bottom" \
-  "grep -q 'a = \[self dm_placesArea:a\]; return CGPointMake' ../statusbar/Desktop.h && grep -q 'a = \[self dm_placesArea:a\]; return @\[' ../statusbar/Desktop.h && grep -q 'double MSBDDockHeightAtBottom(void)' $D"
+  "grep -q 'a = \[self dm_placesArea:a\]; return CGPointMake' ../statusbar/MSBDDesktopNotes.m && grep -q 'a = \[self dm_placesArea:a\]; return @\[' ../statusbar/MSBDDesktopNotes.m && grep -q 'double MSBDDockHeightAtBottom(void)' $D"
 check "the Home Screen keeps out of the Dock: each page's list placed beside it by SpringBoard's own frame method, shape-checked, hooked with a side chosen or the Recent Windows Strip's band only (its room 0: the side Dock's own frame)" \
   "grep -q 'return DMDockSideHomeFrame((UIView \*)self, f, index);' $D && grep -q '{ %init(DockSideHomeLists); gDockSideHomeHooked = YES; }' $D && grep -q 'return MSBDHomeListFrameTwoSided(f, side, side ? gDockSideHomeRoom : 0.0, MSBDHomeStripOnRight(gDockPosition, f.size.width, f.size.height), gHomeStripRoom, fl, fr);' $D"
 check "  ... in portrait and at the bottom iPadOS's own frames: decided by the page's own shape" \
@@ -48,7 +58,7 @@ check "  ... in portrait and at the bottom iPadOS's own frames: decided by the p
 check "  ... the room is the Dock's at rest, measured where the side Dock lays out (never the magnified icons), and moves the pages at once" \
   "grep -q 'DMDockSideHomeLaidOut(DMDockSideRestingRoom((UIView \*)self, platter));' $D && grep -q 'if (DMDockSidePresentedNow() || !(gDockSideHomeRoom > 0.0))' $D && grep -q 'DMDockSideHomeDockBack();' $D && grep -q 'DMDockSideHomeRelayout(@\"the Dock.s size\");' $D && grep -q 'DMDockSideHomeRelayout(side ? @\"the Dock at a side\" : @\"the Dock at the bottom\");' $D"
 check "  ... the desktop's files stay on their page of the screen when page 1's list moves" \
-  "grep -q 'self.frame = DMDesktopPageFrameIn(found);' ../statusbar/Desktop.h && grep -q 'void MSBDDesktopFollowPage(void)' ../statusbar/Desktop.h && grep -q 'CGRectInset(\[list convertRect:v.frame toView:space\], -4.0, -4.0)' ../statusbar/Desktop.h && grep -qF -e '- (NSArray<NSValue *> *)dm_occupied { return [self dm_occupiedIn:_list into:self]; }' ../statusbar/Desktop.h"
+  "grep -q 'self.frame = DMDesktopPageFrameIn(found);' ../statusbar/MSBDDesktopNotes.m && grep -q 'void MSBDDesktopFollowPage(void)' ../statusbar/MSBDDesktopNotes.m && grep -q 'CGRectInset(\[list convertRect:v.frame toView:space\], -4.0, -4.0)' ../statusbar/MSBDDesktopNotes.m && grep -qF -e '- (NSArray<NSValue *> *)dm_occupied { return [self dm_occupiedIn:_list into:self]; }' ../statusbar/MSBDDesktopNotes.m"
 check "  ... MacSettings' portrait places are never learnt from a list laid out again beside the Dock" \
   "grep -q 'fabs(list.bounds.size.width - page.bounds.size.width) > 0.5) return;' ../macsettings/IconLayout.x"
 check "  ... the safety check after a Home Screen layout is in debug builds only" \
@@ -56,11 +66,11 @@ check "  ... the safety check after a Home Screen layout is in debug builds only
 check "a change of side lays the Dock itself out again: portrait and a side give its view the same bounds, so UIKit wouldn't" \
   "grep -A12 'if (changed) {' $D | grep -q 'UIView \*dockView = DMDockSideDockViewIn(host);' && grep -q '\[dockView setNeedsLayout\]; \[dockView layoutIfNeeded\];' $D"
 check "the clock's Today panel keeps out of a side Dock: hung from the clock inside the span the desktop leaves, the narrowed panel too" \
-  "grep -q 'MSBDPanelSpan span = MSBDDockSidePanelSpan(host.bounds.size.width, DMIsExtMenuHost(host) ? MSBDDockBottom : DMDockSideNow(\[UIScreen mainScreen\].bounds.size), DMUsableArea());' $S && grep -q 'CGFloat x = MSBDPanelHungX(anchor.origin.x, CGRectGetMaxX(anchor), W, span, DMBarRTL(fg));' $S && grep -q 'pf.origin.x = MAX(span.lo, right - pf.size.width);' $S"
-check "no prototype flags left" "! grep -q 'msb-dockside' $S $D"
+  "grep -q 'MSBDPanelSpan span = MSBDDockSidePanelSpan(host.bounds.size.width, DMIsExtMenuHost(host) ? MSBDDockBottom : DMDockSideNow(\[UIScreen mainScreen\].bounds.size), DMUsableArea());' $M06 && grep -q 'CGFloat x = MSBDPanelHungX(anchor.origin.x, CGRectGetMaxX(anchor), W, span, DMBarRTL(fg));' $M06 && grep -q 'pf.origin.x = MAX(span.lo, right - pf.size.width);' $M06"
+check "no prototype flags left" "! grep -q 'msb-dockside' $S $M06 $D"
 # (a function's body as built: from its first line to its closing brace)
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-M=../statusbar/MacSwitcher.h
+M=../statusbar/MSBDMacSwitcher.m
 moved() { fn 'static void DMDockPositionMoved(NSDictionary<NSString *, NSString *> *layouts) {' $S; }
 check "a Position change places every desktop's windows on every engine (code review 1.8.2, 6): Aerial, Zetsu and MilkyWay4 over all their windows, not this desktop's only" \
   "moved | grep -q 'for (UIView \*st in DMAerialStagesAll()) {' && ! moved | grep -q 'DMAerialStages()' \
@@ -75,7 +85,7 @@ check "  ... what the Mac Switcher keeps of the other desktops follows on every 
   "[ \$(moved | grep -c 'DMMSWDockMovedRecords();') = 2 ] && fn 'static void DMMSWDockMovedRecords(void) {' $M | grep -q 'gMSWWinFrame\[b\] = NSStringFromCGRect(t); gMSWDesksDirty = YES;' \
    && fn 'static void DMMSWDockMovedRecords(void) {' $M | grep -q 'CGRect t = alive\[b\] ? alive\[b\].frame : CGRectIsNull(usable) ? f : MSBDDockSideKeepOut(f, usable, MSBDDockKeepMove);' \
    && fn 'static void DMMSWDockMovedRecords(void) {' $M | grep -q 'for (DMNativeWindow \*w in gMSWAwayNatives) DMNativeLayoutOneForDesktop(w, desk);' \
-   && fn 'static void DMNativeLayoutForDesktop(BOOL log) {' ../statusbar/NativeWindow.h | grep -q 'for (DMNativeWindow \*w in gNativeWindows) DMNativeLayoutOneForDesktop(w, desk);'"
+   && fn 'static void DMNativeLayoutForDesktop(BOOL log) {' ../statusbar/MSBDNativeWindowFinder.m | grep -q 'for (DMNativeWindow \*w in gNativeWindows) DMNativeLayoutOneForDesktop(w, desk);'"
 check "the Dock's height as at the bottom asks a host it holds, and with none Apple's height, before its views are looked through (code review 1.8.2, 3: an array of nil)" \
   "fn 'static CGFloat DMDockSideHeightAtBottom(void) {' $D | awk '/UIView \*host = gDockSideHost;/{a=NR} /if \(!host\) return -1.0;/{b=NR} /UIView \*dockView = DMDockSideDockViewIn\(host\);/{c=NR} /arrayWithObject:/{bad=1} END{exit !(a && b == a + 1 && c > b && !bad)}' \
    && ! fn 'static CGFloat DMDockSideHeightAtBottom(void) {' $D | grep -q 'gDockSideHost\.' \
@@ -121,9 +131,9 @@ check "  ... and MacSettings' landscape places are learnt at the bottom as befor
   "grep -q 'if (ILDockPosition() != 0 && \[page isKindOfClass:\[UIScrollView class\]\] && fabs(list.bounds.size.width - page.bounds.size.width) > 0.5) return;' ../macsettings/IconLayout.x \
    && grep -q 'dlsym(RTLD_DEFAULT, \"MSBDDockPositionChosen\")' ../macsettings/IconLayout.x && grep -q 'int MSBDDockPositionChosen(void) { return gDockPosition; }' $D"
 check "the Mac-style banners keep out of a side Dock as the Today panel does, with its rule (MSBDBannerX on MSBDDockSideSpanWithin); on the iPad's own screen, as before elsewhere" \
-  "fn 'static CGRect DMBannerPresentedFrame(CGRect stock, CGRect cb) {' $S | grep -q 'int side = fabs(cb.size.width - main.width) < 0.5 && fabs(cb.size.height - main.height) < 0.5 ? DMDockSideNow(main) : MSBDDockBottom;' \
-   && fn 'static CGRect DMBannerPresentedFrame(CGRect stock, CGRect cb) {' $S | grep -q 'double x = MSBDBannerX(cb.size.width, side, side ? DMUsableArea() : CGRectNull, kDMBannerWidth, DMBannerRTL(), &w);' \
-   && fn 'static CGRect DMBannerPresentedFrame(CGRect stock, CGRect cb) {' $S | grep -q 'return CGRectMake(CGRectGetMinX(cb) + x, CGRectGetMinY(cb) + DMBannerTop(), w, stock.size.height);' \
+  "fn 'static CGRect DMBannerPresentedFrame(CGRect stock, CGRect cb) {' $M06 | grep -q 'int side = fabs(cb.size.width - main.width) < 0.5 && fabs(cb.size.height - main.height) < 0.5 ? DMDockSideNow(main) : MSBDDockBottom;' \
+   && fn 'static CGRect DMBannerPresentedFrame(CGRect stock, CGRect cb) {' $M06 | grep -q 'double x = MSBDBannerX(cb.size.width, side, side ? DMUsableArea() : CGRectNull, kDMBannerWidth, DMBannerRTL(), &w);' \
+   && fn 'static CGRect DMBannerPresentedFrame(CGRect stock, CGRect cb) {' $M06 | grep -q 'return CGRectMake(CGRectGetMinX(cb) + x, CGRectGetMinY(cb) + DMBannerTop(), w, stock.size.height);' \
    && grep -q 'static inline MSBDPanelSpan MSBDDockSidePanelSpan(double screenWidth, int side, CGRect area) { return MSBDDockSideSpanWithin(screenWidth, side, area, kMSBDPanelScreenMargin); }' ../common/DockSide.h \
    && grep -q 'MSBDPanelSpan s = MSBDDockSideSpanWithin(screenWidth, side, area, kMSBDBannerScreenMargin);' ../common/DockSide.h"
 check "an icon's turn is ours alone (1.8.2 engines check, M1: Atria's icon scale lost): set on top of what the layer has, given back exactly, an icon never turned never written" \
@@ -184,7 +194,7 @@ check "1.8.2.2 (code review 3): a Dock setting of ours or a change of its own ap
   "relay | grep -qF 'BOOL side = !moved && gDMDockPosition >= 0 && MSBDDockSideFor(position, scrNow.width, scrNow.height) != MSBDDockBottom;' \
    && relay | grep -qF 'if (moved || ahChanged) DMLayoutNoteHold(2.4);' && ! relay | grep -qF 'moved || side' \
    && relay | awk '/\(void\)DMUsableArea\(\);/{n++; if (n == 2) a=NR} /if \(side && !ahChanged\) return;/{b=NR} /if \(DMSMEngine\(\)\) \{ if \(layouts.count\) DMSMApplyLayouts\(layouts\); else if \(ahChanged\) DMDockAutoHideSMPass\(\); \}/{c=NR} /if \(moved \|\| ahChanged\) DMDockPositionMoved\(layouts\);/{d=NR} END{exit !(a && b == a + 1 && c == b + 2 && d > c)}' \
-   && relay | awk '/if \(gDMDockPosition >= 0 && position != gDMDockPosition\) gDMDockPlaceGen\+\+;/{a=NR} /if \(gDMDockPosition >= 0\) \{ gDMDockPosition = position;/{b=NR} END{exit !(a && b == a + 1)}' \
+   && relay | awk '/BOOL posChanged = gDMDockPosition >= 0 && position != gDMDockPosition;/{p=NR} /if \(posChanged\) gDMDockPlaceGen\+\+;/{a=NR} /if \(gDMDockPosition >= 0\) \{ gDMDockPosition = position;/{b=NR} /if \(posChanged\) DMDockNotePositionResetForBarSync\(\);/{c=NR} END{exit !(p && a == p + 1 && b == a + 1 && c == b + 1)}' \
    && strip2 | grep -qF 'if (seenPlace != gDMDockPlaceGen || seenSide != side) { seenPlace = gDMDockPlaceGen; seenSide = side; gDMDockSideStrip = 0; st->settled = 0; st->cand = -1.0; st->placed = 0; }' \
    && ! strip2 | grep -qF 'seenGen != gDMDockGen' && [ \$(grep -c 'gDMDockPlaceGen' $S) = 3 ]"
 check "1.8.2.2 17.5 F1 / A12Z F2: an app's zoom into its side Dock icon goes to the place SpringBoard works out: no match-move to an icon of the turned side Dock (-shouldMatchMoveIconZoomingView: NO there), shape-checked, hooked with a side chosen only; SpringBoard's own icon frame untouched" \
@@ -207,7 +217,7 @@ check "1.8.2.2 (code review 2, second pass 1-3) 15-17: the switcher's match-move
    && ! grep -q 'gDMZoomUnmatchedLayout' $D \
    && grep -qF 'else if (zp && zl && ra && rk && !strcmp(method_getTypeEncoding(zp) ?: \"\", \"v24@0:8@16\") && !strcmp(method_getTypeEncoding(zl) ?: \"\", \"@24@0:8@16\")' $D \
    && grep -qF '&& !strcmp(method_getTypeEncoding(ra) ?: \"\", \"@16@0:8\") && !strcmp(method_getTypeEncoding(rk) ?: \"\", \"B16@0:8\")) {   // (15, 16, 17)' $D && grep -qF '%init(DockSideZoom17);' $D \
-   && grep -qF 'return c && ![c instancesRespondToSelector:sel_registerName(sel)] && [c instancesRespondToSelector:sel_registerName(other)];' ../statusbar/SMEngineAPI.h"
+   && grep -qF 'return c && ![c instancesRespondToSelector:sel_registerName(sel)] && [c instancesRespondToSelector:sel_registerName(other)];' '$W/SMEngineAPI.h'"
 check "1.8.2.2 (second pass 4): the windows placed against SpringBoard's figure while the Dock was away (no thickness taken since the Position changed) follow the Dock's first measured thickness: the strip keeps what they stand against, DMDockPositionMoved notes it" \
   "fn 'static void DMDockPositionMoved(NSDictionary<NSString *, NSString *> *layouts) {' $S | grep -qF 'if (DMDockSideNow([UIScreen mainScreen].bounds.size) && gDMDockStrip.settled <= 0) gDMDockStrip.placed = gDMDockSideStripUsed;' \
    && strip2 | grep -qF 'st->settled = 0; st->cand = -1.0; st->placed = 0; }' && [ \$(strip2 | grep -c 'gDMDockSideStripUsed = ') = 2 ] \

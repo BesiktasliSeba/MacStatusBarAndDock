@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of a sticky note's resize against the page's app icons, widgets and page dots (1.8.8.2 B72 full fix; B83's corner findings): the
 # grip's moving side and the bottom stop where the note would meet them, so the let go (the layout's MSBDStickyPlaceClear, MSBDStickyPlaceClearFit
 # where the tree has it) never moves the note.
@@ -12,7 +13,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-NW=${MSB_NW:-../statusbar/NativeWindow.h}; DN=${MSB_DN:-../statusbar/DesktopNotes.h}; N=${MSB_N:-../common/StickyNotes.h}
+NW=${MSB_NW:-../statusbar/MSBDNativeWindowFinder.m}; DN=${MSB_DN:-../statusbar/MSBDDesktopNotes.m}; N=${MSB_N:-../common/StickyNotes.h}
 mkdir -p "$W/common"; cp "$N" "$W/common/StickyNotes.h"
 
 awk '/^static CGRect DMNativeResized\(/{f=1} f{print} f&&/^}/{exit}' "$NW" > "$W/resized.h"

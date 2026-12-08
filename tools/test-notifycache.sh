@@ -3,7 +3,7 @@
 # notifyd, -O2 and ASan + UBSan; the site checks of its users (MacPointer.x, TabMute.x, BrightnessKey.x: what they read, who posts); made-to-fail
 # copies of the header (each must fail).
 cd "$(dirname "$0")" || exit 1
-H=../common/NotifyCache.h; M=../statusbar/macpointer/MacPointer.x; TM=../tabmute/TabMute.x; B=../brightnesskey/BrightnessKey.x; S=../statusbar/StatusBar.x
+H=../common/NotifyCache.h; M=../statusbar/macpointer/MacPointer.x; TM=../tabmute/TabMute.x; B=../brightnesskey/BrightnessKey.x; S=../statusbar/MSBDInputRouter.x   # (SpringBoard's pointer states: the input router module keeps them since Wave 2 M10)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }

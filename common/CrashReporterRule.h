@@ -122,6 +122,7 @@ static inline BOOL MSBDCrashHeaderAcceptsBytes(const uint8_t *bytes, size_t len,
 // ---- 2. Report Summary & Tweak Attribution (reusing CrashBlame.h) ----
 @interface MSBDCrashSummary : NSObject
 @property (nonatomic, copy) NSString *procName;
+@property (nonatomic, copy) NSString *appName;
 @property (nonatomic, copy) NSString *bundleID;
 @property (nonatomic) int pid;
 @property (nonatomic, copy) NSString *headline;
@@ -185,6 +186,7 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
         bid = body[@"bundleInfo"][@"CFBundleIdentifier"];
     }
     sum.procName = proc;
+    sum.appName = proc;
     sum.bundleID = bid;
     sum.pid = [body[@"pid"] respondsToSelector:@selector(intValue)] ? [body[@"pid"] intValue] : 0;
     sum.isWatchdog = MSBDBlameIsWatchdog(body);
@@ -310,6 +312,16 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
     sum.tweaksOnStack = onStack.array;
     sum.tweaksLoaded = loadedOnly.array;
     return sum;
+}
+
+static inline void MSBDCrashReporterApplyDisplayName(MSBDCrashSummary *sum, NSString *displayName) {
+    if (!sum || ![displayName isKindOfClass:[NSString class]]) return;
+    NSString *trimmed = [displayName stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) return;
+    sum.appName = trimmed;
+    if (!sum.isLaunchRefusal && !sum.isForegroundJetsam) {
+        sum.headline = [NSString stringWithFormat:@"%@ quit unexpectedly.", trimmed];
+    }
 }
 
 static inline MSBDCrashSummary *MSBDCrashReporterSummarizeData(NSData *ipsData, NSString *crashMapText, NSString *deathRecordReason) {
@@ -464,6 +476,9 @@ enum {
             if (!ips.bundleID.length && e.bundleID.length) {
                 ips.bundleID = e.bundleID;
                 ips.canReopen = ![e.bundleID isEqualToString:@"com.apple.springboard"];
+            }
+            if (e.appName.length && ![e.appName isEqualToString:e.bundleID]) {
+                MSBDCrashReporterApplyDisplayName(ips, e.appName);
             }
             [_pending removeObjectAtIndex:i];
             return YES;

@@ -9,7 +9,7 @@ fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
 
-D=${MSB_D:-../statusbar/Desktop.h}
+D=${MSB_D:-../statusbar/MSBDDesktopNotes.m}
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
 
 cut_desktop() { # $1 source Desktop.h, $2 dest dir
@@ -63,7 +63,7 @@ check "DMDesktopPageFrameIn never reads list.frame or calls convertRect:" \
   "! printf '%s\n' \"\$PF\" | grep -qE '(\.frame\b|convertRect:)'"
 check "dm_pageShowing never calls convertRect: on a potentially transformed list" \
   "! printf '%s\n' \"\$PS\" | grep -q 'convertRect:'"
-UNSAFE_FRAMES=$(grep -n '\.frame = ' "$D" | grep -v 'DMDesktopFrameOK')
+UNSAFE_FRAMES=$( { if grep -q '^// ==== Desktop (' "$D"; then awk '/^\/\/ ==== Desktop \(/,/^\/\/ ==== end Desktop ====/' "$D"; else cat "$D"; fi; } | grep -n '\.frame = ' | grep -v 'DMDesktopFrameOK' )
 check "every computed .frame = assignment in Desktop.h is guarded by DMDesktopFrameOK" \
   "[ -z \"\$UNSAFE_FRAMES\" ]" || printf '%s\n' "$UNSAFE_FRAMES"
 

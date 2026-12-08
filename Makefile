@@ -88,6 +88,7 @@ internal-stage::
 	for s in MSBDKeyPilotLayoutV1 MSBDKeyPilotHomeV1 MSBDKeyPilotHomeEnvironmentV1; do for a in arm64 arm64e; do \
 	  perl -e 'alarm 60; exec @ARGV' -- xcrun nm -gU -arch $$a "$$P/MacStatusBarCore.dylib" | grep " T _$$s$$" > /dev/null || { echo "the window API's $$s is not exported from MacStatusBarCore ($$a): KeyPilot finds it by that name (statusbar/WindowAPI.h)"; exit 1; }; \
 	done; done; \
+	python3 -I tools/check-crosspart-exports.py . "$$P"; \
 	{ echo "commit $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "dirty $$(if [ -n "$$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then echo 1; else echo 0; fi)"; \
 	  echo "debug $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),1,0)"; echo "version $(MSBD_BUILD_VERSION)"; } > "$$P/BuildInfo.txt"$(ECHO_END)

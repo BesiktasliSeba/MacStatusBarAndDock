@@ -7,11 +7,13 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -o "$W/twa" test-windowapi.c
 "$W/twa"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-A=../statusbar/WindowAPI.h; S=../statusbar/StatusBar.x; M=../Makefile
+awk '/^\/\/ ==== SECTION: WindowAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowAPI\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowAPI.h"
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; [ ! -f "../statusbar/MSBDMenuBar.x" ] || awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "../statusbar/MSBDMenuBar.x"; } > "$W/m07/StatusBar.x"; A="$W/WindowAPI.h"; S="$W/m07/StatusBar.x"; IR=../statusbar/MSBDInputRouter.x; M=../Makefile   # (Wave 2 M07+M04: StatusBar.x + the code moved to MSBDWindowCore.x and MSBDMenuBar.x)
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
 check "the three functions, his names and signatures, default visibility (KeyPilot's dlsym finds them)" \
   "grep -q '^__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotLayoutV1(const char \*layout) {' $A \
@@ -23,9 +25,10 @@ exportline() {   # $1 a Makefile: the build's check of the three names in both s
   && grep -q "perl -e 'alarm 60; exec @ARGV' -- xcrun nm -gU -arch \$\$a \"\$\$P/MacStatusBarCore\\.dylib\" | grep \" T _\$\$s\$\$\" > /dev/null ||" "$1" \
   && ! grep -v '^[[:space:]]*#' "$1" | grep -E '\|[[:space:]]*(grep[[:space:]]+-[A-Za-z]*[qm]|head([[:space:]]|$))' > /dev/null
 }
-check "  ... in MacStatusBarCore (StatusBar.x's own translation unit, at its end), and the build fails when one is not exported in either slice" \
-  "[ \$(grep -c '^#include \"WindowAPI.h\"\$' $S) = 1 ] && grep -B1 '^#include \"WindowAPI.h\"\$' $S | head -1 | grep -q '^// The window API (1.8.3 item 1: KeyPilot' \
-   && ! awk 'f {print} /^#include \"WindowAPI.h\"\$/ {f=1}' $S | grep -vE '^([[:space:]]|\$)' | grep -qvE '^(#include \"[A-Za-z]+\\.h\"|static [A-Za-z_ *]+\\(.*\\) \\{\$|\\}\$|//)' && exportline $M"
+check "  ... in MacStatusBarCore (MSBDInputRouter.x's translation unit, near its end), and the build fails when one is not exported in either slice" \
+  "[ \$(grep -c '^// ==== SECTION: WindowAPI.h ====$' $IR) = 1 ] \
+   && ! awk 'f {print} /^\/\/ ==== END SECTION: CustomShortcuts\.h ====$/ {f=1}' $IR | grep -vE '^([[:space:]]|\$)' | grep -qvE '^(static [A-Za-z_ *]+\\(.*\\) \\{\$|MSBD_INTERNAL [^=;]*\\) \\{|#(if|endif|else)( |\$)|\\}\$|//)' && exportline $M"
+# (87: Wave 1's cross-unit bridges (MSBD_INTERNAL functions, under #if DEBUG where debug only) follow too: functions, no data)
 # (1.8.9.2 put the Command-Q helpers between Custom Shortcuts and the last headers, so the include is no longer in the last 12 lines: still once, under
 #  its own note, and after it only headers and plain static functions -- no hook, constructor or data -- so it is still at the end of the unit)
 sed 's/| grep " T _\$\$s\$\$" > \/dev\/null ||/| grep -q " T _$$s$$" ||/' $M > "$W/Makefile.q"
@@ -55,10 +58,11 @@ check "a Home that waited reads the lock and Guided Access again at every step a
 check "the front window: our own (Finder) as the Window menu lays it out, else the Window menu's DMWindowLayout -- one way for its rows, the API and the keys" \
   "fn 'static void DMLayoutFrontWindow(NSString *name, NSString *why) {' $A && grep -q 'if (nw) { DMNativeLayout(nw, name); return; }' \$W/fn && grep -q 'DMWindowLayout(name);' \$W/fn \
    && grep -q '\[items addObject:R(e\[0\], nil, ^{ DMNativeLayout(w, name); })\];' $S"
-check "Home: dispatched only on the main thread and unlocked; every engine's windows minimized -- Stage Manager's marked, as its Home rule does for Home Minimizes Windows -- then a real Home" \
+check "Home: dispatched only on the main thread and unlocked; unpinned windows minimized -- Stage Manager's marked, as its Home rule does for Home Minimizes Windows -- then a real Home" \
   "fn '__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotHomeV1(void) {' $A && grep -q 'int status = MSBDWinAPIHomeStatus(main, main && (DMSMHomeUILocked() || MSBDGuidedAccessActive()));' \$W/fn \
-   && fn 'static void DMWindowAPIHome(NSString *why) {' $A && grep -q 'DMSMSetMinimized(k, YES);' \$W/fn && grep -q 'DMSMGoHomeForReal(why);' \$W/fn \
-   && grep -q 'DMMinimizeAllWindows();' \$W/fn && grep -q 'DMMinimize();' \$W/fn"
+   && fn 'static void DMWindowAPIHome(NSString *why) {' $A && grep -q 'DMSMMinimizeUnpinnedForHome(why);' \$W/fn \
+   && grep -q 'DMMinimizeAllForHome();' \$W/fn && grep -q 'DMMinimize();' \$W/fn \
+   && fn '__attribute__((noinline)) static void DMSMMinimizeUnpinnedForHome(NSString *why) {' ../statusbar/MSBDStageManager.x && grep -q 'DMSMSetMinimized(k, YES);' \$W/fn && grep -q 'DMSMGoHomeForReal(why);' \$W/fn"
 check "  ... once (review 1.8.3 F10): again within a second, or while one waits, is the same Home; SpringBoard busy (iPadOS's own Cmd-H among it), it waits; at Home already, the windows only" \
   "fn '__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotHomeV1(void) {' $A && grep -q 'if (gWinAPIHomeWaiting || MSBDWinAPIHomeAgain(now - gWinAPIHomeAt)) {' \$W/fn \
    && grep -q 'DMWindowAPIHomeWhenFree(@\"the window API.s Home\", 0);' \$W/fn \
@@ -73,7 +77,7 @@ check "the environment: read only, SpringBoard's own word on every engine and iP
 check "the debug caller: as KPWindowController.m -- the library by its path with RTLD_NOLOAD, dlsym, RTLD_DEFAULT too; debug builds only" \
   "awk '/^#if DEBUG/{d=1} d && /^static void DMWindowAPITestCall\(NSString \*what\) \{/{f=1} END{exit !f}' $A \
    && grep -q 'void \*h = dlopen(\"/var/jb/usr/lib/MacStatusBarAndDock/MacStatusBarCore.dylib\", RTLD_LAZY | RTLD_NOLOAD);' $A \
-   && grep -q 'dlsym(RTLD_DEFAULT, \"MSBDKeyPilotLayoutV1\")' $A && grep -q 'kpapi_' $S"
+   && grep -q 'dlsym(RTLD_DEFAULT, \"MSBDKeyPilotLayoutV1\")' $A && grep -q 'kpapi_' ../statusbar/MSBDDebugTriggers.x"
 
 # B79 (1.8.8.1.1): the build's export check never fails with the names there. Its block is cut out of the Makefile as make hands it to the
 # shell and run as make runs that recipe when Theos shows the commands (messages=yes: set -o pipefail, then the recipe's set -e), on a

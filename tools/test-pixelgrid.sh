@@ -66,19 +66,19 @@ check "DockStyle.m and RunningIndicator.m guard snapping with MSBDViewIsResting"
     "grep -qF 'if (MSBDViewIsResting(icon)) f = MSBDPixelSnapRect(f, MSBDScreenScaleForView(sv));' ../dock/DockStyle.m \
      && grep -qF 'if (MSBDViewIsResting(iconView))' ../dock/RunningIndicator.m"
 check "StatusBar.x, WiFiMenu.h, BatteryMenu.h and MenuStrip.h snap visible bar items via DMBarSnapRect (leaving hit-target buttons untouched)" \
-    "grep -qF 'label.frame = DMBarSnapRect(fg, rtl,' ../statusbar/StatusBar.x \
-     && grep -qF 'logo.frame = DMBarSnapRect(fg, rtl, lf);' ../statusbar/StatusBar.x \
-     && grep -qF 'icon.frame = DMBarSnapRect(fg, rtl,' ../statusbar/WiFiMenu.h \
-     && grep -qF 'icon.frame = DMBarSnapRect(fg, rtl,' ../statusbar/BatteryMenu.h \
-     && grep -qF 'icon.frame = DMBarSnapRect(fg, rtl,' ../statusbar/MenuStrip.h"
+    "grep -qF 'label.frame = DMBarSnapRect(fg, rtl,' ../statusbar/MSBDMenuBar.x \
+     && grep -qF 'logo.frame = DMBarSnapRect(fg, rtl, lf);' ../statusbar/MSBDMenuBar.x \
+     && [ "$(grep -cF 'icon.frame = DMBarSnapRect(fg, rtl,' ../statusbar/MSBDSystemMenus.m)" -ge 2 ] \
+     && (awk '/^\/\/ ==== SECTION: MenuStrip\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: MenuStrip\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x | grep -qF 'icon.frame = DMBarSnapRect(fg, rtl,')"
 check "NativeWindow.h snaps initial frames and gesture-end settle only (if (end)), never live SmoothDrag" \
-    "grep -qF 'if (end) clamped = MSBDPixelSnapRect(clamped, MSBDScreenScaleForView(self));' ../statusbar/NativeWindow.h \
-     && grep -qF 'if (end) rf = MSBDPixelSnapRect(rf, MSBDScreenScaleForView(self));' ../statusbar/NativeWindow.h"
+    "grep -qF 'if (end) clamped = MSBDPixelSnapRect(clamped, MSBDScreenScaleForView(self));' ../statusbar/MSBDNativeWindowFinder.m \
+     && grep -qF 'if (end) rf = MSBDPixelSnapRect(rf, MSBDScreenScaleForView(self));' ../statusbar/MSBDNativeWindowFinder.m"
 check "Desktop.h snaps resting and settled icon centers via MSBDPixelSnapCenterForSize while skipping _dragViews" \
-    "grep -qF 'MSBDPixelSnapCenterForSize(c, CGSizeMake(_cellW, _cellH), MSBDScreenScaleForView(self))' ../statusbar/Desktop.h"
+    "grep -qF 'MSBDPixelSnapCenterForSize(c, CGSizeMake(_cellW, _cellH), MSBDScreenScaleForView(self))' ../statusbar/MSBDDesktopNotes.m"
+awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.h"
 check "DisplaySettings.h uses MSBDPixelHairline + MSBDEffectiveScaleFromOutput for TV card border and row separators" \
-    "grep -qF 'card.layer.borderWidth = MSBDPixelHairline(sc);' ../statusbar/DisplaySettings.h \
-     && grep -qF 'constraintEqualToConstant:MSBDPixelHairline(MSBDScreenScaleForView(self))' ../statusbar/DisplaySettings.h"
+    "grep -qF 'card.layer.borderWidth = MSBDPixelHairline(sc);' \"$W/DisplaySettings.h\" \
+     && grep -qF 'constraintEqualToConstant:MSBDPixelHairline(MSBDScreenScaleForView(self))' \"$W/DisplaySettings.h\""
 check "MacPointer.x reads contentsScale from the pointer view's own window screen instead of mainScreen" \
     "grep -qF 'CGFloat sc = MSBDScreenScale(MSBDScreenOfWindow(view.window));' ../statusbar/macpointer/MacPointer.x \
      && ! grep -qF '[UIScreen mainScreen].scale' ../statusbar/macpointer/MacPointer.x"

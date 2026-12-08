@@ -5,7 +5,7 @@
 # Motion, it fades as before. As built.
 set -e
 cd "$(dirname "$0")"
-S=../statusbar/StatusBar.x
+S=../statusbar/MSBDLegacyEngines.x
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fns() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$S"; }

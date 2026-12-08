@@ -8,6 +8,7 @@ cd "$(dirname "$0")" || exit 1
 TREE=$(cd .. && pwd)
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-heldfeat.XXXXXX")
 trap 'rm -rf "$W"' EXIT
+awk '/^\/\/ ==== SECTION: WindowPin\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowPin\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/WindowPin.h"   # (Wave 2 M07: WindowPin.h is folded into MSBDWindowCore.x)
 rc=0
 MARKS=$(grep -rhoE --include='*.x' --include='*.m' --include='*.h' --include='*.xm' --exclude-dir=.theos --exclude-dir=packages \
         'DM_FEATURE_MARK\("[a-z0-9-]+"\)' "$TREE" | sed -E 's/.*\("([^"]+)"\).*/\1/' | sort -u)
@@ -43,9 +44,9 @@ case "$(verdict "$W/hleak" "$W/htree")" in "FEATURES: NO-GO"*) echo "PASS  made 
 pkg "$W/missing" $(printf '%s\n' $NOTHELD | sed 1d)
 case "$(verdict "$W/missing")" in "FEATURES: NO-GO"*) echo "PASS  made to fail: a non-held marker missing -> NO-GO";; *) echo "FAIL  a missing marker was not caught"; rc=1;; esac
 
-if grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 1' ../statusbar/WindowPin.h && ! grep -q '^pin-window' held-features.txt; then
+if grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 1' "$W/WindowPin.h" && ! grep -q '^pin-window' held-features.txt; then
     echo "PASS  Pin Window shipped in code (MSBD_PIN_WINDOW_SHIPPED 1) and absent from held-features.txt"
-elif grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 0' ../statusbar/WindowPin.h && grep -q '^pin-window ' held-features.txt; then
+elif grep -qx '#define MSBD_PIN_WINDOW_SHIPPED 0' "$W/WindowPin.h" && grep -q '^pin-window ' held-features.txt; then
     echo "PASS  Pin Window held in code and in held-features.txt together"
 else
     echo "FAIL  Pin Window constant and held-features.txt disagree"; rc=1

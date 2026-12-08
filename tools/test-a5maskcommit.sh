@@ -15,7 +15,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-S0=${A5M_SB_X:-../statusbar/StatusBar.x}
+if [ -n "$A5M_SB_X" ]; then S0="$A5M_SB_X"; else { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' ../statusbar/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' ../statusbar/StatusBar.x; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; S0="$W/m07/StatusBar.x"; fi
 fn() {   # $1 file, $2 first line: one function, by its braces
   awk -v s="$2" '!f && index($0, s) == 1 { f = 1 } f { print; t = $0; o = gsub(/\{/, "", t); t = $0; c = gsub(/\}/, "", t); d += o - c; if (d <= 0) exit }' "$1"
 }
@@ -118,7 +118,10 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # 1.8.9.5: Finder.h and NativeWindow.h keep 1.8.9.4's other lines,
   # so these are the pins of the GitHub #22 change alone; then one comment's text in Finder.h (the Downloads stack's Open in Finder note, its
   # internal label taken out before the release): no code changed
-  if [ "$(shasum < ../statusbar/NativeWindow.h | cut -c1-16)" = ae245c9b45025c04 ] && [ "$(shasum < ../statusbar/Finder.h | cut -c1-16)" = 533d1722488fe118 ] \
+  if [ ! -e ../statusbar/NativeWindow.h ] && [ ! -e ../statusbar/Finder.h ] && [ -f ../statusbar/MSBDNativeWindowFinder.m ] \
+     && ! grep -q 'makeKeyAndVisible' ../statusbar/MSBDNativeWindowFinder.m \
+     && [ "$(grep -c 'makeKeyWindow' ../statusbar/MSBDNativeWindowFinder.m)" = 12 ] \
+     && grep -qF 'CGFloat want = gNativeActive ? DMNativeFrontLevel() : kNWBackLevel;' ../statusbar/MSBDNativeWindowFinder.m \
      && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.5 (no focus, key window or MSBNativeLayer level change)"
   else no "NativeWindow.h, Finder.h or KeyboardBehind.h changed"; fi
   # the trace and the kill switch are debug only

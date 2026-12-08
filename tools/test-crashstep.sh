@@ -6,6 +6,8 @@ set -e
 cd "$(dirname "$0")"
 FIXDIR="$PWD/crash-fixtures"
 W=$(mktemp -d); export FIX="$FIXDIR" REPORTS="$W/reports"
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 cleanup() {   # (the domains go, and their empty files -- com.besiktasliseba.macstatusbar only when this script made it, for the Mac Switcher lines)
   for d in com.besiktasliseba.macstatusbaranddock com.besiktasliseba.test-crashstep com.besiktasliseba.test-crashstep.displays com.besiktasliseba.test-crashstep.dock ${MSW_DOMAIN_MADE:+com.besiktasliseba.macstatusbar}; do
     defaults delete $d >/dev/null 2>&1 || true
@@ -140,9 +142,9 @@ fi
 echo "== Fit to Window in the rules (no build needed): every function of it window code, Resize Apps to Fit Windows only its own two"
 # (1.8.0 engine parity pass: ^_?DMFit took Fit's own functions to Resize Apps to Fit Windows, and the sections holding its tiles and the turn had no
 #  rule, so DMAssignDefaultSlots, DMSlotFrame, the closure watcher and DMRelayoutForOrientation fell to Stock status bar mode)
-python3 -I - crashmap-rules.txt ../statusbar/StatusBar.x <<'PY' || fails=1
+python3 -I - crashmap-rules.txt "$W/m07/StatusBar.x" ../statusbar/MSBDLegacyEngines.x ../statusbar/MSBDMenuBar.x <<'PY' || fails=1
 import re, sys
-rules, src = sys.argv[1], open(sys.argv[2], errors='replace').read()
+rules, src = sys.argv[1], '\n'.join(open(p, errors='replace').read() for p in sys.argv[2:])
 sym, sec, fil = [], [], []
 for raw in open(rules):
     line = re.split(r'\s+#', raw, 1)[0].strip()
@@ -177,7 +179,7 @@ flex = [n for n in ('_DMFitIfNeeded', '_DMFitWindowContent', '___DMFitIfNeeded_b
 check(not flex, 'Resize Apps to Fit Windows keeps its own two (DMFitIfNeeded, DMFitWindowContent)' + (' -- not: ' + ', '.join(flex) if flex else ''))
 check(by_sym('_DMFitIfNeededX') != 'flexResizeWindows' and by_sym('_DMFitEnabled') == 'windowingEnabled', '  ... and only them (a longer name is Fit\'s)')
 # the three sections around Fit's tiles and the turn: window code, no section left to Stock status bar mode
-heads = [h.strip() for h in re.findall(r'^//\s?(?:----|====).*$', src, re.M)]
+heads = list(dict.fromkeys(h.strip() for h in re.findall(r'^//\s?(?:----|====).*$', src, re.M)))
 want = [h for h in heads if re.match(r'^//\s?-+\s(Window Size \(Settings >|the screen turns \(portrait|SofaScore quick relaunch)', h)]
 got = [h for h in heads if any(rx.search(h) and t == 'windowingEnabled' for rx, t in sec)]
 check(len(want) == 3 and all(h in got for h in want), 'the sections of the Window menu\'s layouts, the turn and SofaScore\'s relaunch are Windowing (%d of 3 found)' % len(want))
@@ -196,7 +198,7 @@ check(act == ['actmonLibrary'] * 5, 'the rest of AppLibraryApps.h keeps Show in 
 check(by_sym('_MSBDCC18MacLayoutFrom') is None and by_sym('_MSBDCC18GridPlace') is None and by_file('CC18MacLayout.h') == 'controlcenter' and by_file('CC18Shape.h') == 'controlcenter' and by_file('CC18Tiles.h') == 'controlcenter', 'common/CC18MacLayout.h\'s functions, out of line, are Control Center Style by their file, as CC18Shape.h\'s')
 # Swipe Up to Quit (review 1.8.6, gestures): both halves are its switch's -- the finger's flick and the trackpad's two-finger swipe, their blocks, the
 # two-finger pan's forwarder and the rule's own functions --; the rest of the Mac Switcher (its drag among them) stays the Mac Switcher's
-msw = open('../statusbar/MacSwitcher.h', errors='replace').read() + open('../statusbar/MSWFlick.h', errors='replace').read()
+msw = open('../statusbar/MSBDMacSwitcher.m', errors='replace').read() + open('../statusbar/MSWFlick.h', errors='replace').read()
 quit = ['DMMSWFlickEnd', 'DMMSWFlickQuit', 'DMMSWFlickable', 'DMMSWFlickOverDesks', 'DMMSWScrollPan', 'DMMSWScrollMayBegin', 'MSBDMSWFlickQuits', 'MSBDMSWScrollQuits']
 gone = [n for n in quit if not re.search(r'^(?:__attribute__\(\(noinline\)\) )?static [^(=;]*?\b' + n + r'\(', msw, re.M)]
 # (kept out of line in a release build, so the map has them by name: the swipe's own functions in MacSwitcher.h)
@@ -208,8 +210,8 @@ wrong = [v for n in quit for v in ('_' + n, '___' + n + '_block_invoke', '___' +
 if by_sym('-[DMMSWTarget scroll:]') != 'mswSwipeUpQuit': wrong.append('-[DMMSWTarget scroll:]')
 check(not wrong, 'each of them, its blocks too, and the two-finger pan\'s -[DMMSWTarget scroll:] is Swipe Up to Quit by name' + (' -- not: ' + ', '.join(wrong) if wrong else ''))
 rest = [by_sym(v) for v in ('_DMMSWDragEnd', '_DMMSWDragPan', '___DMMSWDrop_block_invoke', '_DMMSWTapped')]
-check(rest == ['macSwitcher'] * 4 and by_sym('-[DMMSWTarget pan:]') is None and by_sym('-[DMMSWTarget scroll:x]') is None and by_file('MacSwitcher.h') == 'macSwitcher',
-      'the rest of the Mac Switcher stays its own (the drag, the drop, the taps by name; the pan\'s other forwarders by MacSwitcher.h; got %s)' % rest)
+check(rest == ['macSwitcher'] * 4 and by_sym('-[DMMSWTarget pan:]') is None and by_sym('-[DMMSWTarget scroll:x]') is None and by_file('MSBDMacSwitcher.m') == 'macSwitcher',
+      'the rest of the Mac Switcher stays its own (the drag, the drop, the taps by name; the pan\'s other forwarders by MSBDMacSwitcher.m, Wave 1 M13; got %s)' % rest)
 sys.exit(1 if bad else 0)
 PY
 echo "== the parts' names in the guard's words"
@@ -259,11 +261,11 @@ check(got == [None] * 4, '  ... not the per-scene layer helper (SceneLayer.h: 1.
 check(first(fil, 'DisplayTurn.h') != 'displaySettings' and first(fil, 'DisplaySpike.h') != 'displaySettings', '  ... not the screen turn\'s DisplayTurn.h or the debug spike\'s file')
 got = [first(sym, n) for n in ('_DMDispPanelSendEvent', '_DMDispPanelTouch', '_DMDispPanelKeys')]
 check(got == ['transparent', 'displaySettings', 'displaySettings'], 'the TV panel\'s -[SpringBoard sendEvent:] pass-through is passed over (on every touch stack), what it calls is Display Settings\' (got %s)' % got)
-got = [first(fil, n) for n in ('MSWDisplays.h', 'MacSwitcher.h', 'MacSwitcherSM.h', 'MacSwitcherButton.h')]
-check(got == ['macSwitcher'] * 4, 'the Mac Switcher\'s desktops per display (MSWDisplays.h) are the Mac Switcher\'s, with its other files (got %s)' % got)
+got = [first(fil, n) for n in ('MSWDisplays.h', 'MSBDMacSwitcher.m')]   # (Wave 1 M13: MacSwitcher.h, MacSwitcherSM.h and MacSwitcherButton.h are MSBDMacSwitcher.m)
+check(got == ['macSwitcher'] * 2, 'the Mac Switcher\'s desktops per display (MSWDisplays.h) are the Mac Switcher\'s, with its other files (got %s)' % got)
 got = [first(sym, n) for n in ('_DMPinSMContentLayout', '_DMPinSMTapForward', '_DMPinSMClickForward', '_DMPinSMTapCard', '_DMPinTouchInsideHigherPinnedCard', '_DMPinAfterSMClickForward')]
 check(got == ['transparent'] * 3 + ['pinWindow'] * 3, 'Pin Window\'s three Stage Manager hook wrappers are passed over, while DMPinSMTapCard, DMPinTouchInsideHigherPinnedCard and DMPinAfterSMClickForward map to pinWindow (got %s)' % got)
-wp = open('../statusbar/WindowPin.h').read()
+wp = (open('../statusbar/WindowPin.h').read() if __import__('os').path.exists('../statusbar/WindowPin.h') else re.search(r'^// ==== SECTION: WindowPin\.h ====\n([\s\S]*?)^// ==== END SECTION: WindowPin\.h ====$', open('../statusbar/MSBDWindowCore.x').read(), re.M).group(1))   # (Wave 2 M07: folded into MSBDWindowCore.x)
 ok_pin_noinline = ('__attribute__((noinline)) static BOOL DMPinTouchInsideHigherPinnedCard(' in wp
                    and '__attribute__((noinline)) static void DMPinAfterSMClickForward(' in wp
                    and '__attribute__((noinline)) static UIView *DMPinSMTapCard(' in wp
@@ -274,14 +276,16 @@ PY
 echo "== Window Tiling Shortcuts and Custom Shortcuts in the rules (review of 1.8.7: on for new installs, no rule named them; crashmap-keys-check.py)"
 python3 -I crashmap-keys-check.py crashmap-rules.txt .. || fails=1
 # made to fail: the rules without either switch's sym rule, with the file rule the review first suggested (it takes the title bar's records), without
-# the rules' plain functions passed over, or with a switch that reads off when never set (step 1b would pass over it): each must fail the check
+# the rules' plain functions passed over, with a switch that reads off when never set (step 1b would pass over it), or without the rule for Custom
+# Shortcuts' start in its bridge (Wave 2): each must fail the check
 M3=$(mktemp -d)
 grep -v '^sym MacStatusBarCore ^_\*(DMWinKey(' crashmap-rules.txt > "$M3/nowin.txt"
 grep -v '^sym MacStatusBarCore ^_\*(DMCS(' crashmap-rules.txt > "$M3/nocs.txt"
 { echo 'file MacStatusBarCore ^WindowKeys\.h$ windowTilingKeys'; cat crashmap-rules.txt; } > "$M3/winfile.txt"
 grep -v '^file MacStatusBarCore ^(WindowKeysRule|' crashmap-rules.txt > "$M3/notransparent.txt"
 sed 's/^target customShortcuts pref com.besiktasliseba.customshortcuts enabled 0 1 /target customShortcuts pref com.besiktasliseba.customshortcuts enabled 0 0 /' crashmap-rules.txt > "$M3/default0.txt"
-for m in nowin nocs winfile notransparent default0; do
+grep -v '^sym MacStatusBarCore ^_MSBDInput_DMCustomShortcutsStart\$ stock$' crashmap-rules.txt > "$M3/nocsstart.txt"   # (Wave 2 review: the start's bridge passed over)
+for m in nowin nocs winfile notransparent default0 nocsstart; do
   if cmp -s crashmap-rules.txt "$M3/$m.txt"; then echo "FAIL  made to fail ($m): the change did not apply"; fails=1
   elif python3 -I crashmap-keys-check.py "$M3/$m.txt" .. >/dev/null; then echo "FAIL  made to fail ($m): the check still passes"; fails=1
   else echo "PASS  made to fail ($m): the check fails"; fi
@@ -502,7 +506,7 @@ if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
   # (the lookups' other callers: their own targets -- the battery menu's Control Center icon, the menu bar's hook keeping iOS's bar, the tick, RAM &
   #  CPU's add's hooks; the tick and those hooks are pinned by their own rules: the engine notice's section and a %group header held them)
   cclook core-cclook-battery "pref MacStatusBarCore $D batteryMenu 0 *" '^_?DMBattOpenControlCenter$' MSBDControlCenterController DMControlCenterController DMControlCenterActive
-  cclook core-cclook-keepbar "pref MacStatusBarCore $D stockStatusBar 1 *" 'logos_method\$_ungrouped\$UIStatusBar_Modern\$setAlpha\$$' MSBDControlCenterController DMControlCenterController DMControlCenterActive
+  cclook core-cclook-keepbar "pref MacStatusBarCore $D stockStatusBar 1 *" 'logos_method\$(_ungrouped|MSBDMenuBarMain)\$UIStatusBar_Modern\$setAlpha\$$' MSBDControlCenterController DMControlCenterController DMControlCenterActive
   cclook core-cclook-tick "pref MacStatusBarCore $D stockStatusBar 1 *" '^_?DMTickBody$' MSBDControlCenterController DMControlCenterController DMControlCenterActive
   cclook core-cclook-autoadd "part MacStatusBarCore - - 0 the status bar|the Mac status bar" 'logos_method\$CCAutoAddWatch\$SBControlCenterController\$_willPresent$' DMCCGet
   # "is a hardware keyboard attached?" (code review 1.8.0): transparent, so a trap under it is its caller's -- the desktop's keys and the Wi-Fi

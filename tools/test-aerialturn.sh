@@ -4,7 +4,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 clang -O2 -Wall -Wno-unused-function -o "$W/tat" test-aerialturn.c -lm && "$W/tat" || fails=1
-S=../statusbar/StatusBar.x
+S=../statusbar/MSBDLegacyEngines.x
 check() { if eval "$2"; then echo "PASS  wiring: $1"; else echo "FAIL  wiring: $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
 check "UIKit's window setters are hooked, never a class of Aerial's (it kills SpringBoard then): the frame on every iPadOS, the transform only on 16 and later" \

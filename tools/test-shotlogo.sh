@@ -37,12 +37,17 @@ sites() {   # sites <StatusBar.x> <BatteryMenu.h> <WiFiMenu.h> <LiveActivities.h
   check "the battery's and Control Center's buttons and pill, the Wi-Fi button, the Live Activities' pills: DMBarCopyHeight(fg)" \
     "[ \$(grep -c 'DMBarCopyHeight(fg)' $B) = 3 ] && grep -q 'w + 12.0 \\* k, DMBarCopyHeight(fg)));' $F && grep -q 'CGFloat H = MIN(round(18.0 \\* k), DMBarCopyHeight(fg) - 4.0);' $L"
 }
-sites ../statusbar/StatusBar.x ../statusbar/BatteryMenu.h ../statusbar/WiFiMenu.h ../statusbar/LiveActivities.h
+mkdir -p "$W/sec"
+awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/sec/BatteryMenu.h"
+awk '/^\/\/ ==== SECTION: WiFiMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: WiFiMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/sec/WiFiMenu.h"
+awk '/^\/\/ ==== SECTION: LiveActivities ====$/{f=1;next} /^\/\/ ==== END SECTION: LiveActivities ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/sec/LiveActivities.h"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sec/StatusBar.x"
+sites "$W/sec/StatusBar.x" "$W/sec/BatteryMenu.h" "$W/sec/WiFiMenu.h" "$W/sec/LiveActivities.h"
 [ $fails = 0 ] || exit 1
 # made-to-fail copy of the sites: the logo's ink from the copy's own height again (1.8.7 before the fix) -- the site checks must fail
-mkdir -p "$W/mtf/statusbar"; cp ../statusbar/StatusBar.x ../statusbar/BatteryMenu.h ../statusbar/WiFiMenu.h ../statusbar/LiveActivities.h "$W/mtf/statusbar/"
+mkdir -p "$W/mtf/statusbar"; cp "$W/sec/StatusBar.x" "$W/sec/BatteryMenu.h" "$W/sec/WiFiMenu.h" "$W/sec/LiveActivities.h" "$W/mtf/statusbar/"
 sed -i '' 's/    CGFloat targetInk = MSBDMenuBarLogoInk(copySize, barH, timeFont.pointSize);/    CGFloat targetInk = MSBDMenuBarLogoInk(copySize, fg.bounds.size.height, timeFont.pointSize);/' "$W/mtf/statusbar/StatusBar.x"
-cmp -s ../statusbar/StatusBar.x "$W/mtf/statusbar/StatusBar.x" && { echo "made-to-fail site copy: the change did not apply"; exit 1; }
+cmp -s "$W/sec/StatusBar.x" "$W/mtf/statusbar/StatusBar.x" && { echo "made-to-fail site copy: the change did not apply"; exit 1; }
 sites "$W/mtf/statusbar/StatusBar.x" "$W/mtf/statusbar/BatteryMenu.h" "$W/mtf/statusbar/WiFiMenu.h" "$W/mtf/statusbar/LiveActivities.h" > "$W/mtf/sites.out"
 if [ $fails = 0 ]; then echo "made-to-fail site copy PASSED (it must fail)"; exit 1; else echo "made-to-fail site copy fails, as it must"; fi
 echo "test-shotlogo: all passed"

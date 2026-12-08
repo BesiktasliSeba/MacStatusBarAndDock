@@ -6,10 +6,12 @@
 # 2. Mac Catalyst UIKit: the real -fillList:, DMDLRowPoolKey and -searchTyped cut out of dock/Downloads.m, run on stand-ins (rows made, listings run).
 # 3. The wiring, read from Downloads.m, DownloadProgress.h, Dock.x, the Dock's settings page, Finder.h and the crash map.
 # 4. Made-to-fail copies: each takes one part out and must fail.
-# 1.8.9.5: Stack Style is switched off (MSBD_DL_STYLE_SHIPPED 0, common/DownloadsStackStyle.h): part 1 checks that every stored value reads as the
-# tweak's own (the rules as built are still checked), part 3 that the row and its words are off the Dock's settings page, that the Mac style's
-# entry points test the constant, and that its two feature markers are compiled out and held in tools/held-features.txt. The Mac style's code
-# stays in the tree, inert, and is still checked below.
+# The hold switch MSBD_DL_STYLE_SHIPPED (common/DownloadsStackStyle.h): 0 in 1.8.9.5 (switched off: the first open after a Downloads From change
+# could show the old layout), 1 again in 1.8.9.6 with that fixed at its three causes, each checked here: Downloads From's rows post
+# MSBD_DL_SOURCES_NOTIFY and the Dock reads the warm list again on it (part 3); the warm list keeps the Downloads From settings it was read with and
+# never opens the stack under others (part 2, the real DMDLSourcesKeyFrom / DMDLWarmUsable); an open fan or grid is built again when its new count
+# calls for another shape (part 1, MSBDDLMacRebuild; part 3, -dm_applyMac:). Part 3 also checks the switch's three places stay one switch: the
+# entry points test the constant, the markers sit under it, the row and held-features.txt follow it.
 set -u
 cd "$(dirname "$0")" || exit 1
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
@@ -24,7 +26,7 @@ run() {
   local R=$1 d=$2 q=$3 n=0 out
   mkdir -p "$d"
   local H=$R/common/DownloadsStackStyle.h D=$R/dock/Downloads.m P=$R/dock/DownloadProgress.h X=$R/dock/Dock.x
-  local PL=$R/dock/dockmagnificationprefs/Resources/Root.plist F=$R/statusbar/Finder.h C=$R/tools/crashmap-rules.txt HF=$R/tools/held-features.txt
+  local PL=$R/dock/dockmagnificationprefs/Resources/Root.plist F=$R/statusbar/MSBDNativeWindowFinder.m C=$R/tools/crashmap-rules.txt HF=$R/tools/held-features.txt
   mkdir -p "$d/common"; cp "$H" "$d/common/" 2>/dev/null || { [ -n "$q" ] || echo "FAIL  no DownloadsStackStyle.h"; return 99; }
   # 1. rules
   xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -I"$d/common" -o "$d/tc" test-dlstackstyle.c 2>"$d/cc1.txt" || { [ -n "$q" ] || cat "$d/cc1.txt"; return 99; }
@@ -38,7 +40,9 @@ run() {
   fn "$D" 'static NSString *DMDLRowPoolKey(' > "$d/ds-poolkey.inc"
   fn "$D" '- (NSArray<UIView *> *)fillList:(NSArray<DMDownload *> *)items {' > "$d/ds-fill.inc"
   fn "$D" '- (void)searchTyped {' > "$d/ds-typed.inc"
-  for f in ds-model ds-rowtop ds-poolkey ds-fill ds-typed; do [ -s "$d/$f.inc" ] || { [ -n "$q" ] || echo "FAIL  $f not found in Downloads.m"; return 99; }; done
+  fn "$D" 'static NSString *DMDLSourcesKeyFrom(id safari, id apps) {' > "$d/ds-srckey.inc"
+  fn "$D" 'static BOOL DMDLWarmUsable(void) {' > "$d/ds-warm.inc"
+  for f in ds-model ds-rowtop ds-poolkey ds-fill ds-typed ds-srckey ds-warm; do [ -s "$d/$f.inc" ] || { [ -n "$q" ] || echo "FAIL  $f not found in Downloads.m"; return 99; }; done
   xcrun clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
         -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -Werror -I"$d" -I"$d/common" \
         -framework UIKit -framework CoreGraphics -o "$d/tsim" test-dlstackstyle-sim.m 2>"$d/cc3.txt" || { [ -n "$q" ] || cat "$d/cc3.txt"; return 99; }
@@ -58,14 +62,22 @@ run() {
   applym=$(fn "$D" '- (void)dm_applyMergedItemsInOpenPanel {')
   hasin() { printf '%s\n' "$1" | grep -qF -- "$2"; }
   order() { local t=$1 last=0 ln p; shift; for p in "$@"; do ln=$(printf '%s\n' "$t" | grep -nF -m1 -- "$p" | cut -d: -f1); [ -n "$ln" ] && [ "$ln" -gt "$last" ] || return 1; last=$ln; done; }
-  ck "1.8.9.5, switched off: no Stack Style row and none of its words on the Dock's settings page (so none in the Settings search)" \
-     'plutil -lint -s "$PL" >/dev/null && ! grep -qiE "downloadsStackStyle|DOWNLOADS_STACK_STYLE|Stack Style|Fan and Grid|List and Search|piled on its Dock icon" "$PL"'
-  ck "  ... MSBD_DL_STYLE_SHIPPED 0, and the stored value read through it: every stored value (a stored \"mac\" too) is the tweak's own" \
-     'grep -qx "#define MSBD_DL_STYLE_SHIPPED 0" "$H" && grep -qxF "static inline int MSBDDLStyleFromPref(const char *v) { return MSBD_DL_STYLE_SHIPPED ? MSBDDLStyleRule(v) : MSBD_DL_STYLE_TWEAK; }" "$H"'
-  ck "  ... the stack never takes the Mac style: the setter, the fan or grid, the pile and the pile's follow each test the constant" \
+  ck "1.8.9.6, shipped: the Stack Style row on the Dock's settings page right after Show Downloads in Dock, Tweak (List and Search) by default or Mac (Fan and Grid)" \
+     'plutil -lint -s "$PL" >/dev/null && [ "$(plutil -convert json -o - "$PL" | /usr/bin/python3 -I -c "import json,sys; s=json.load(sys.stdin)[\"items\"]; i=[k for k,x in enumerate(s) if x.get(\"id\")==\"DOWNLOADS_STACK_STYLE\"]; r=s[i[0]] if len(i)==1 else {}; print(len(i)==1 and s[i[0]-1].get(\"label\")==\"Show Downloads in Dock\" and r.get(\"key\")==\"downloadsStackStyle\" and r.get(\"default\")==\"tweak\" and r.get(\"validValues\")==[\"tweak\",\"mac\"] and r.get(\"defaults\")==\"com.besiktasliseba.dockmagnification\" and r.get(\"PostNotification\")==\"com.besiktasliseba.dockmagnification/prefsChanged\")")" = True ]'
+  ck "  ... MSBD_DL_STYLE_SHIPPED 1 (the one switch), and the stored value read through it" \
+     '[ $(grep -c "^#define MSBD_DL_STYLE_SHIPPED " "$H") = 1 ] && grep -qx "#define MSBD_DL_STYLE_SHIPPED 1" "$H" && grep -qxF "static inline int MSBDDLStyleFromPref(const char *v) { return MSBD_DL_STYLE_SHIPPED ? MSBDDLStyleRule(v) : MSBD_DL_STYLE_TWEAK; }" "$H"'
+  ck "  ... the switch kept in place for a later hold: the setter, the fan or grid, the pile and the pile's follow each still test the constant" \
      'hasin "$setstyle" "style = MSBD_DL_STYLE_SHIPPED && style == MSBD_DL_STYLE_MAC ? MSBD_DL_STYLE_MAC : MSBD_DL_STYLE_TWEAK;" && hasin "$present" "if (MSBD_DL_STYLE_SHIPPED && gDLStyle == MSBD_DL_STYLE_MAC) { [self dm_presentMacItems:items fromIcon:icon window:window]; return; }" && fn "$D" "- (BOOL)dm_layoutPile {" | grep -qF "if (!MSBD_DL_STYLE_SHIPPED || gDLStyle != MSBD_DL_STYLE_MAC || !n" && fn "$D" "static void DMDLPileItemsChanged(void) {" | grep -qF "if (!MSBD_DL_STYLE_SHIPPED || gDLStyle != MSBD_DL_STYLE_MAC) return;" && [ $(grep -cE "gDLStyle [!=]= MSBD_DL_STYLE_MAC" "$D") = 4 ]'
-  ck "  ... the Mac style's two feature markers compiled out (#if MSBD_DL_STYLE_SHIPPED) and held in tools/held-features.txt" \
-     '( for m in downloads-mac-style downloads-mac-pile; do [ $(grep -cF "DM_FEATURE_MARK(\"$m\")" "$D") = 1 ] && grep --before-context=1 -F "DM_FEATURE_MARK(\"$m\")" "$D" | head -1 | grep -qx "#if MSBD_DL_STYLE_SHIPPED" && grep --after-context=1 -F "DM_FEATURE_MARK(\"$m\")" "$D" | tail -1 | grep -qx "#endif" && grep -q "^$m - " "$HF" || exit 1; done )'
+  ck "  ... the Mac style's two feature markers under the switch (#if MSBD_DL_STYLE_SHIPPED) and no longer held in tools/held-features.txt (the release must carry them)" \
+     '( for m in downloads-mac-style downloads-mac-pile; do [ $(grep -cF "DM_FEATURE_MARK(\"$m\")" "$D") = 1 ] && grep --before-context=1 -F "DM_FEATURE_MARK(\"$m\")" "$D" | head -1 | grep -qx "#if MSBD_DL_STYLE_SHIPPED" && grep --after-context=1 -F "DM_FEATURE_MARK(\"$m\")" "$D" | tail -1 | grep -qx "#endif" && ! grep -q "^$m " "$HF" || exit 1; done )'
+  ck "1.8.9.6 cause 1: Downloads From's two rows (Safari, Other Apps) post MSBD_DL_SOURCES_NOTIFY when changed" \
+     '[ "$(plutil -convert json -o - "$PL" | /usr/bin/python3 -I -c "import json,sys; s=json.load(sys.stdin)[\"items\"]; r=[x for x in s if x.get(\"key\") in (\"downloadsSafari\",\"downloadApps\")]; print(len(r)==2 and all(x.get(\"PostNotification\")==\"com.besiktasliseba.dockmagnification/downloadsSourcesChanged\" for x in r))")" = True ] && grep -qF "#define MSBD_DL_SOURCES_NOTIFY \"com.besiktasliseba.dockmagnification/downloadsSourcesChanged\"" "$H"'
+  ck "  ... the Dock hears it: the folders watched again and the warm list read again, on the main queue" \
+     'fn "$P" "static void DMDLEnsureObserversInstalled(void) {" | grep -qF "notify_register_dispatch(MSBD_DL_SOURCES_NOTIFY, &srcTok, dispatch_get_main_queue(), ^(int t) { DMDownloadsSyncWatch(gDLSnapWanted); });" && fn "$P" "void DMDownloadsSyncWatch(BOOL showDownloads) {" | grep -qF "DMDLSnapshotStale();"'
+  ck "1.8.9.6 cause 2: the warm list keeps the Downloads From settings it was read with (read before the sources, every read) and never opens the stack under others" \
+     '[ $(grep -cF "NSString *key = DMDLSourcesKeyNow();" "$D") = 3 ] && [ $(grep -cE "DMDLSnapshotSet\\([a-z]+, [a-z]+, key\\);" "$D") = 3 ] && fn "$D" "static void DMDLSnapshotSet(" | grep -qF "gDLSnapKey = key;" && fn "$D" "static BOOL DMDLWarmUsable(void) {" | grep -qF "if (![gDLSnapKey isEqualToString:DMDLSourcesKeyNow()]) return NO;" && ( for f in "static void DMDLSnapshotRefresh(void) {" "- (void)toggleFromIcon:(UIView *)icon {" "- (void)dm_refreshOpenFromDisk {"; do order "$(fn "$D" "$f")" "NSString *key = DMDLSourcesKeyNow();" "DMDLStackSources();" || exit 1; done )'
+  ck "1.8.9.6 cause 3: an open fan or grid whose count calls for another shape is built again (MSBDDLMacRebuild), with the grid's columns and rows as built" \
+     'order "$(fn "$D" "- (void)dm_applyMac:")" "self.results = want;" "if (MSBDDLMacRebuild(self.macView, self.macGridCols, self.macGridRows, want.count, self.macDockSide != 0, self.macGridMaxRows)) { [self dm_rebuildMac]; return; }" "if (self.macView == MSBD_DL_VIEW_FAN) [self dm_fillFan]; else [self dm_fillGrid];" && fn "$D" "- (NSArray<UIView *> *)dm_buildGridIn:(UIWindow *)window {" | grep -qF "self.macGridCols = cols; self.macGridRows = MSBDDLGridRowsShown(n, cols, maxRows); self.macGridMaxRows = maxRows;" && fn "$D" "- (void)dm_rebuildMac {" | grep -qF "self.macView = MSBDDLMacView(self.results.count, self.macDockSide != 0);" && fn "$D" "- (void)dm_rebuildMac {" | grep -qF "[self dm_buildFanIn:window] : [self dm_buildGridIn:window];"'
   ck "Dock.x reads Stack Style with its settings (start and every change) and hands it to the stack" \
      'grep -qF "CFPropertyListRef sv = DMCopyPref(CFSTR(MSBD_DL_STYLE_KEY));" "$X" && grep -qF "DMDownloadsSetStyle(MSBDDLStyleFromPref(st[0] ? st : NULL));" "$X"'
   ck "  ... live: an open stack closes, the icon is drawn again; at the start (no icon yet) nothing of UIKit is asked" \
@@ -110,7 +122,7 @@ mtf() {   # name, file (relative to the root), perl substitution
   local name=$1 file=$2 sub=$3 d=$W/mtf-$RANDOM
   MT=$((MT + 1))
   mkdir -p "$d/root"
-  for f in common/DownloadsStackStyle.h dock/Downloads.m dock/DownloadProgress.h dock/Dock.x dock/dockmagnificationprefs/Resources/Root.plist statusbar/Finder.h tools/crashmap-rules.txt tools/held-features.txt; do
+  for f in common/DownloadsStackStyle.h dock/Downloads.m dock/DownloadProgress.h dock/Dock.x dock/dockmagnificationprefs/Resources/Root.plist statusbar/MSBDNativeWindowFinder.m tools/crashmap-rules.txt tools/held-features.txt; do
     mkdir -p "$d/root/$(dirname "$f")"; cp "../$f" "$d/root/$f"
   done
   perl -0pi -e "$sub" "$d/root/$file"
@@ -136,16 +148,23 @@ mtf "the warm list not read again on a folder change" dock/DownloadProgress.h 's
 mtf "the grid's arrow turning round again" dock/Downloads.m 's/systemImageNamed:\@"arrow.up.right.circle"/systemImageNamed:\@"arrow.up.forward.circle"/' || m=$((m + 1))
 mtf "the fan's list not scrolling (the hold cancelled)" dock/Downloads.m 's/    list.bounces = NO; list.alwaysBounceVertical = NO;/    list.scrollEnabled = NO; list.alwaysBounceVertical = NO;/' || m=$((m + 1))
 mtf "the open stack not following the folders" dock/Downloads.m 's/    if \(gDLStackOpen\) DMDLOpenStackFollows\(sources, items \?: @\[\]\);/    (void)gDLStackOpen;/' || m=$((m + 1))
-mtf "the row back on the settings page while switched off" dock/dockmagnificationprefs/Resources/Root.plist 's/(<string>Show Downloads in Dock<\/string>\n\t\t<\/dict>\n)/$1\t\t<dict>\n\t\t\t<key>id<\/key>\n\t\t\t<string>DOWNLOADS_STACK_STYLE<\/string>\n\t\t\t<key>key<\/key>\n\t\t\t<string>downloadsStackStyle<\/string>\n\t\t<\/dict>\n/' || m=$((m + 1))
-mtf "its words back on the settings page (a footer)" dock/dockmagnificationprefs/Resources/Root.plist 's/(<string>Downloads From<\/string>)/$1\n\t\t\t<key>footerText<\/key>\n\t\t\t<string>Stack Style: Tweak (List and Search) or Mac (Fan and Grid).<\/string>/' || m=$((m + 1))
-mtf "shipped again (the constant 1)" common/DownloadsStackStyle.h 's/#define MSBD_DL_STYLE_SHIPPED 0/#define MSBD_DL_STYLE_SHIPPED 1/' || m=$((m + 1))
+mtf "the row left off the settings page while shipped" dock/dockmagnificationprefs/Resources/Root.plist 's/\t\t<dict>\n\t\t\t<key>PostNotification<\/key>\n\t\t\t<string>com.besiktasliseba.dockmagnification\/prefsChanged<\/string>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSLinkListCell<\/string>\n\t\t\t<key>default<\/key>\n\t\t\t<string>tweak<\/string>\n(.*?\n)*?\t\t\t<string>DOWNLOADS_STACK_STYLE<\/string>\n(.*?\n)*?\t\t<\/dict>\n//' || m=$((m + 1))
+mtf "the row's default Mac" dock/dockmagnificationprefs/Resources/Root.plist 's/(<key>default<\/key>\n\t\t\t<string>)tweak(<\/string>\n\t\t\t<key>defaults<\/key>\n\t\t\t<string>com.besiktasliseba.dockmagnification<\/string>\n\t\t\t<key>detail<\/key>\n\t\t\t<string>PSListItemsController<\/string>\n\t\t\t<key>id<\/key>\n\t\t\t<string>DOWNLOADS_STACK_STYLE)/${1}mac$2/' || m=$((m + 1))
+mtf "held again (the constant 0)" common/DownloadsStackStyle.h 's/#define MSBD_DL_STYLE_SHIPPED 1/#define MSBD_DL_STYLE_SHIPPED 0/' || m=$((m + 1))
 mtf "a stored mac read past the constant" common/DownloadsStackStyle.h 's/\{ return MSBD_DL_STYLE_SHIPPED \? MSBDDLStyleRule\(v\) : MSBD_DL_STYLE_TWEAK; \}/{ return MSBDDLStyleRule(v); }/' || m=$((m + 1))
-mtf "the setter lets the Mac style through" dock/Downloads.m 's/    style = MSBD_DL_STYLE_SHIPPED && style == MSBD_DL_STYLE_MAC \?/    style = style == MSBD_DL_STYLE_MAC ?/' || m=$((m + 1))
 mtf "the fan or grid opened past the constant" dock/Downloads.m 's/if \(MSBD_DL_STYLE_SHIPPED && gDLStyle == MSBD_DL_STYLE_MAC\) \{ \[self dm_presentMacItems/if (gDLStyle == MSBD_DL_STYLE_MAC) { [self dm_presentMacItems/' || m=$((m + 1))
-mtf "the pile drawn past the constant" dock/Downloads.m 's/if \(!MSBD_DL_STYLE_SHIPPED \|\| gDLStyle != MSBD_DL_STYLE_MAC \|\| !n/if (gDLStyle != MSBD_DL_STYLE_MAC || !n/' || m=$((m + 1))
-mtf "the pile following the warm list past the constant" dock/Downloads.m 's/    if \(!MSBD_DL_STYLE_SHIPPED \|\| gDLStyle != MSBD_DL_STYLE_MAC\) return;/    if (gDLStyle != MSBD_DL_STYLE_MAC) return;/' || m=$((m + 1))
-mtf "the Mac style's marker not compiled out" dock/Downloads.m 's/#if MSBD_DL_STYLE_SHIPPED\n(    DM_FEATURE_MARK\("downloads-mac-style"\);\n)#endif\n/$1/' || m=$((m + 1))
-mtf "the pile's marker not held in held-features.txt" tools/held-features.txt 's/^downloads-mac-pile .*\n//m' || m=$((m + 1))
+mtf "the Mac style's marker not under the switch" dock/Downloads.m 's/#if MSBD_DL_STYLE_SHIPPED\n(    DM_FEATURE_MARK\("downloads-mac-style"\);\n)#endif\n/$1/' || m=$((m + 1))
+mtf "the pile's marker still held in held-features.txt" tools/held-features.txt 's/\z/downloads-mac-pile - held again\n/' || m=$((m + 1))
+mtf "cause 1: Safari's row posts nothing again" dock/dockmagnificationprefs/Resources/Root.plist 's/\t\t\t<key>PostNotification<\/key>\n\t\t\t<string>com.besiktasliseba.dockmagnification\/downloadsSourcesChanged<\/string>\n//' || m=$((m + 1))
+mtf "cause 1: Other Apps' row posts the general note (no warm list read)" dock/dockmagnificationprefs/Resources/Root.plist 's/(<string>com.besiktasliseba.dockmagnification\/downloadsSourcesChanged<\/string>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSLinkListCell)/<string>com.besiktasliseba.dockmagnification\/prefsChanged<\/string>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSLinkListCell/' || m=$((m + 1))
+mtf "cause 1: the Dock never hears Downloads From" dock/DownloadProgress.h 's/    notify_register_dispatch\(MSBD_DL_SOURCES_NOTIFY, .*\n//' || m=$((m + 1))
+mtf "cause 2: the warm list used under any settings (the 1.8.9.5 check)" dock/Downloads.m 's/    if \(!\[gDLSnapKey isEqualToString:DMDLSourcesKeyNow\(\)\]\) return NO;\n//' || m=$((m + 1))
+mtf "cause 2: the settings key read after the sources (a change meanwhile wrongly usable)" dock/Downloads.m 's/(        )NSString \*key = DMDLSourcesKeyNow\(\);   \/\/ \(before the sources[^\n]*\n(        NSArray<DMDownloadSource \*> \*sources = DMDLStackSources\(\);\n)/$1$2${1}NSString *key = DMDLSourcesKeyNow();\n/' || m=$((m + 1))
+mtf "cause 2: Safari's switch left out of the settings key" dock/Downloads.m 's/return \[NSString stringWithFormat:\@"safari=%\@ apps=%\@", s, a\];/(void)s; return [NSString stringWithFormat:@"apps=%@", a];/' || m=$((m + 1))
+mtf "cause 2: the apps' order counted (the same settings read as others)" dock/Downloads.m 's/a = \[\[ids sortedArrayUsingSelector:\@selector\(compare:\)\] componentsJoinedByString:\@","\];/a = [ids componentsJoinedByString:@","];/' || m=$((m + 1))
+mtf "cause 3: the open stack never rebuilt (the 1.8.9.5 in-place fill)" dock/Downloads.m 's/    if \(MSBDDLMacRebuild\(self.macView, .*\n//' || m=$((m + 1))
+mtf "cause 3: the rule rebuilds a grid only when the view changes" common/DownloadsStackStyle.h 's/return c != cols \|\| MSBDDLGridRowsShown\(count, c, maxRows\) != rows;/(void)c; return 0;/' || m=$((m + 1))
+mtf "cause 3: the grid's rows as built not kept" dock/Downloads.m 's/self.macGridRows = MSBDDLGridRowsShown\(n, cols, maxRows\);/self.macGridRows = 1;/' || m=$((m + 1))
 [ $m -eq 0 ] || { echo "FAIL  $m made-to-fail copies not caught"; exit 1; }
 echo "PASS  test-dlstackstyle ($MT/$MT made-to-fail copies caught)"
 exit 0

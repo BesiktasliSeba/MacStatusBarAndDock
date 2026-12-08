@@ -7,6 +7,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -framework CoreFoundation -o "$W/t" test-bannerstyle.c
 "$W/t"
 # the readers, on this Mac: a domain of our own for the old switch and Destra's own one, nothing of Destra's in TweakInject (not installed)
@@ -35,8 +36,11 @@ own() {   # own <python literal or empty> <FMT_XML|FMT_BINARY>: the switch as re
 }
 OWN="$(own '' FMT_XML)$(own "{'enabled': False, 'alignRight': '2'}" FMT_XML)$(own "{'enabled': True}" FMT_XML)$(own "{'enabled': False}" FMT_BINARY)$(own "{'enabled': 0}" FMT_XML)$(own "{'enabled': 1}" FMT_BINARY)$(own "{'enabled': 'no'}" FMT_XML)"
 check "Destra's own switch, read from its file: never set on; its page's XML off / on; cfprefsd's binary off; a number 0 off, 1 on; another kind: on (its default)" "[ '$OWN' = '1010011' ]"
-N=../common/BannerStyleNow.h; P=../statusbar/macstatusbarprefs/MSBRootListController.m; SB=../statusbar/StatusBar.x; B=../statusbar/BannerStyleSB.h
-H=../macsettings/sshtoggled/main.m; R=../statusbar/macstatusbarprefs/Resources/Root.plist; K=../statusbar/StockBar.h; C=../common/ChoicePage.h
+M06=../statusbar/MSBDControlCenterToday.x
+awk '/^\/\/ ==== SECTION: BannerStyleSB\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: BannerStyleSB\.h ====$/{exit} f{print}' "$M06" > "$W/BannerStyleSB.h"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' $W/m02/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' $W/m02/StatusBar.x; } > "$W/StatusBar-m09.x"
+N=../common/BannerStyleNow.h; P=../statusbar/macstatusbarprefs/MSBRootListController.m; SB="$W/StatusBar-m09.x"; B="$W/BannerStyleSB.h"
+H=../macsettings/sshtoggled/main.m; R=../statusbar/macstatusbarprefs/Resources/Root.plist; K=$W/m02/StockBar.h; C=../common/ChoicePage.h
 check "the readers: the stored style, the old switch, Destra installed (ExclusiveChoice.h) -- one rule; Destra's own switch read only when asked for (SpringBoard's style in force), the user's switch-off not at all (never set is ours, KT 3 Nov)" \
   "awk '/^static inline int MSBDBannerStyleNowFor/,/^}/' $N > \$W/nowfor && ! grep -q 'MSBDExUserOffNow' \$W/nowfor \
    && grep -q 'if (ownOn) \*ownOn = destra && MSBDDestraOwnOn();' \$W/nowfor \
@@ -72,20 +76,20 @@ ok=ok and r.get(\"PostNotification\")==\"com.besiktasliseba.macstatusbar/prefsCh
 ok=ok and not [x for x in it if x.get(\"key\")==\"macBanners\"] and it[g].get(\"footerText\")==\"Only the chosen banner style is loaded.\"
 sys.exit(0 if ok else 1)'"
 check "SpringBoard: ours shown only with Mac in force (Destra still loaded and on when it loaded: ours steps aside), the style from the real files (no pretend)" \
-  "grep -q '^static BOOL DMBannersOn(void) { return DMBannerStyleInForceNow() == kMSBDBannerMac; }$' $SB && ! grep -q 'kMSBDDupBanners' $SB ../common/OtherTweaks.h \
+  "grep -q '^static BOOL DMBannersOn(void) { return DMBannerStyleInForceNow() == kMSBDBannerMac; }$' $M06 && ! grep -q 'kMSBDDupBanners' $SB $M06 ../common/OtherTweaks.h \
    && grep -q 'int chosen = MSBDBannerStyleNowFor(kCFPreferencesCurrentUser, NO, &installed, &ownOn);' $B && grep -q 'if (loaded && gDMBannerDestraOnAtLoad < 0) gDMBannerDestraOnAtLoad = ownOn;' $B \
    && grep -q 'int inForce = MSBDBannerInForce(chosen, loaded, loaded && gDMBannerDestraOnAtLoad == 1);' $B && grep -q 'gDMBannerChosen = chosen; gDMBannerInForce = inForce;' $B \
-   && grep -q 'notify_set_state(token, state)' $B && grep -q '#include \"BannerStyleSB.h\" ' $SB"
+   && grep -q 'notify_set_state(token, state)' $B && grep -q '^#import \"MSBDControlCenterToday.h\"$' $SB && grep -q '^// ==== SECTION: BannerStyleSB.h ====' $M06"
 check "  ... Destra's own settings not followed (they decide nothing now: never set is ours, KT 3 Nov); a burst of our changes is one look, when the stored style or the old switch changed" \
   "awk '/^static void DMBannerStyleChanged/,/^}/' $B > \$W/chd && grep -q 'if (MSBDBannerStyleStoredFor(kCFPreferencesCurrentUser) != gDMBannerStored || MSBDBannerLegacyFor(kCFPreferencesCurrentUser) != gDMBannerLegacy)' \$W/chd \
    && grep -q 'DMBannerStyleLook(@\"our settings changed\");' \$W/chd \
-   && ! grep -q 'macosnotifications.reloadprefs' $B $SB && ! grep -q 'DMBannerStyleDestraChanged' $B $SB"
+   && ! grep -q 'macosnotifications.reloadprefs' $B $SB $M06 && ! grep -q 'DMBannerStyleDestraChanged' $B $SB $M06"
 check "  ... a change of what should load while running (a pick) asks the root helper at once" \
   "grep -q 'if (gDMBannerChosen != kMSBDBannerNone && installed && MSBDBannerLoadsDestra(chosen) != MSBDBannerLoadsDestra(gDMBannerChosen))' $B \
    && awk '/^static void DMBannerStyleLook/,/^}/' $B | grep -q 'notify_post(\"com.besiktasliseba.msb.engines.apply\");'"
 check "  ... our banners hooked only while Destra is not the style, with either status bar style (the start, StockBar.h); followed as our settings change" \
   "grep -q 'if (gDMBannerHooksAllowed && !MSBDBannerLoadsDestra(chosen)) DMBannersInit();' $B && grep -q 'DMBannerStyleInit(!DMCtorSkip(\"banners\"));' $SB \
-   && grep -q 'DMBannerStyleInit(YES);' $K && ! grep -q 'DMBannersInit();' $K && [ \$(grep -c 'DMBannersInit();' $SB) = 0 ] \
+   && grep -q 'DMBannerStyleInit(YES);' $K && ! grep -q 'DMBannersInit();' $K && [ \$(grep -c 'DMBannersInit();' $SB) = 0 ] && [ \$(grep -c 'DMBannersInit();' $M06) = 1 ] \
    && grep -q 'CFSTR(\"com.besiktasliseba.macstatusbar/prefsChanged\")' $B"
 check "  ... at the start: the helper's word awaited when Destra loaded the wrong way, the question only for what the helper changed (4), Destra's own words" \
   "grep -q 'gEngineAskBanners = DMBannerStyleSwitchDue();' $SB && grep -q 'if ((engineAsk || gEngineAskCC || gEngineAskBanners) && DMEngineHelperInstalled()) {' $SB \
@@ -102,5 +106,5 @@ check "the crash guard: a crash in our banners (their hooks, DMBanner..., Banner
   "grep -q '^target macBanners pref com.besiktasliseba.macstatusbar bannerStyle 0 1 offtext=stock Banner Style|the Mac-style banners$' crashmap-rules.txt \
    && grep -q '^file MacStatusBarCore \\^BannerStyleSB\\\\\\.h\\$ macBanners$' crashmap-rules.txt && grep -q '^sym MacStatusBarCore \\^_?DMBanner macBanners$' crashmap-rules.txt"
 check "nothing writes the default: no bannerStyle or macBanners written by SpringBoard, the helper or our Settings code (only the row's own store, at a tap)" \
-  "! grep -n 'CFPreferencesSet[A-Za-z]*Value(CFSTR(\"bannerStyle\")\\|CFPreferencesSet[A-Za-z]*Value(CFSTR(kMSBDBannerStyleKey)\\|CFPreferencesSet[A-Za-z]*Value(CFSTR(\"macBanners\")\\|CFPreferencesSet[A-Za-z]*Value(CFSTR(kMSBDBannerLegacyKey)' $SB $B $H $P $K ../common/*.h"
+  "! grep -n 'CFPreferencesSet[A-Za-z]*Value(CFSTR(\"bannerStyle\")\\|CFPreferencesSet[A-Za-z]*Value(CFSTR(kMSBDBannerStyleKey)\\|CFPreferencesSet[A-Za-z]*Value(CFSTR(\"macBanners\")\\|CFPreferencesSet[A-Za-z]*Value(CFSTR(kMSBDBannerLegacyKey)' $SB $M06 $B $H $P $K ../common/*.h"
 [ $fails = 0 ] && echo "test-bannerstyle: wiring checks pass" || { echo "test-bannerstyle: wiring checks FAILED"; exit 1; }

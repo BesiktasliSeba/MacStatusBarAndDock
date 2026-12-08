@@ -1,16 +1,18 @@
 #!/bin/bash
-# test-locknotif.sh -- Headless Mac logic, ASan/UBSan, wiring, and made-to-fail mutation tests for grouped Lock Screen notifications (Group Notifications by App; held in 1.8.9.5).
+# test-locknotif.sh -- Headless Mac logic, ASan/UBSan, wiring, and made-to-fail mutation tests for grouped Lock Screen notifications (Group Notifications by App; held in 1.8.9.5, shown again in 1.8.9.6).
 set -u
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-locknotif.XXXXXX")
 trap 'rm -rf "$W"' EXIT
 R0=../common/MacLockNotifModel.h
+K0=../common/MacLockNotifHostKind.h   # (F50R, 1.8.9.6: the host per iPadOS and the host-dead rule, included by the model)
 rc=0
 
-build_and_run() {
-    local R=$1 d=$2 flags=$3 q=$4
+build_and_run() {   # $5: the host-kind header (default K0)
+    local R=$1 d=$2 flags=$3 q=$4 K=${5:-$K0}
     mkdir -p "$d/common" "$d/tools"
     cp "$R" "$d/common/MacLockNotifModel.h" || return 99
+    cp "$K" "$d/common/MacLockNotifHostKind.h" || return 99
     cp test-locknotif.m "$d/tools/test-locknotif.m" || return 99
     clang -fobjc-arc -Wall -Werror $flags -framework Foundation -o "$d/t" "$d/tools/test-locknotif.m" 2>"$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     local out
@@ -28,66 +30,107 @@ ASAN_OPTIONS=detect_leaks=0 build_and_run "$R0" "$W/san" "-O1 -g -fsanitize=addr
 
 if [ -f ../statusbar/macstatusbarprefs/Resources/MacLockScreen.plist ]; then
     echo "-- 3. Wiring check"
-    # 1.8.9.5 HOLD (an item ships only when proven on every iPadOS): Group Notifications by App is off and hidden on every iPadOS by
-    # MLS_GROUP_NOTIFS_SHIPPED 0, as in 1.8.9.2: no row and no footer words about it in MacLockScreen.plist (so none in the Settings search),
-    # the constant 0 and the stored value read through it (a stored YES reads as off, so the part and its hooks never go in). The feature's own
-    # code (this model, the strip, the secondary click) stays in the tree, inert, and is still checked below.
-    hold_ok() {   # $1 MacLockScreen.plist, $2 MacLockScreen.h; 0 = held as written
+    # 1.8.9.6: Group Notifications by App shown again on every iPadOS it supports (MLS_GROUP_NOTIFS_SHIPPED 1; held in 1.8.9.5): its row in
+    # MacLockScreen.plist (off by default, its own domain and notification), the footer words about it, the constant 1 and the stored value read
+    # through it. Should it be held again, the constant goes back to 0 and the row and footer words leave the plist (1.8.9.5's hold).
+    shipped_ok() {   # $1 MacLockScreen.plist, $2 MacLockScreen.h; 0 = shown as written
         plutil -convert json -o - "$1" | python3 -I -c '
 import json, sys
 items = json.load(sys.stdin)["items"]
-assert all(x.get("id") != "MLS_GROUP_NOTIFS" for x in items), "MLS_GROUP_NOTIFS row present"
-assert all(x.get("key") != "groupNotifications" for x in items), "groupNotifications row present"
-assert all("Group Notifications" not in str(x.get("footerText", "")) + str(x.get("label", "")) for x in items), "footer or label words present"
+by_id = {x["id"]: x for x in items if "id" in x}
+row = by_id.get("MLS_GROUP_NOTIFS")
+assert row is not None, "MLS_GROUP_NOTIFS missing"
+assert row.get("key") == "groupNotifications"
+assert row.get("defaults") == "com.besiktasliseba.maclockscreen"
+assert row.get("default") is False, "default must be OFF"
+assert row.get("label") == "Group Notifications by App"
+assert row.get("PostNotification") == "com.besiktasliseba.maclockscreen/prefsChanged"
+ft = str(by_id.get("MLS_CARDS_GROUP", {}).get("footerText", ""))
+assert "Group Notifications by App" in ft and "\u2014" not in ft
 ' 2>/dev/null || return 1
-        grep -q '^#define MLS_GROUP_NOTIFS_SHIPPED 0$' "$2" && \
-        grep -q 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr' "$2"
+        grep -q '^#define MLS_GROUP_NOTIFS_SHIPPED 1$' "$2" && \
+        grep -q 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d\[@"groupNotifications"\], NO);' "$2"
     }
     PL=../statusbar/macstatusbarprefs/Resources/MacLockScreen.plist
-    if hold_ok "$PL" ../common/MacLockScreen.h; then
-        echo "PASS  1.8.9.5 hold: no Group Notifications by App row or footer words in MacLockScreen.plist, MLS_GROUP_NOTIFS_SHIPPED 0 gates the stored value"
+    host_ok() {   # $1 MacLockScreen.x, $2 MacLockNotifHostStack.x, $3 MacLockNotifHost18.m, $4 macsettings/Makefile; 0 = wired as written
+        grep -q -F '    gNotifHost = MLNotifHostForOS(gOS);' "$1" && \
+        grep -q -F 'case kMLPartGroupNotifs: %init(MLGroupNotifs); gNotifHost->install(); break;' "$1" && \
+        grep -q -F 'f.hostAlive = (f.stripMounted && !MLNotifDebugHostDead() && gNotifHost->alive(gNotifStrip));' "$1" && \
+        grep -q -F 'f.stripMounted = (gNotifStrip != nil && gNotifHost != NULL && gNotifHost->mounted(gNotifStrip));' "$1" && \
+        grep -q -F '    gInstallWhy[kMLPartGroupNotifs] = kMLWhyHost;' "$1" && \
+        ! grep -q '^%hook CSNotificationAdjunctListViewController$' "$1" && \
+        ! grep -q '"CSNotificationAdjunctListViewController", "isPresentingContent"' "$1" && \
+        grep -q '^%group MLNotifHostStack$' "$2" && grep -q '^%hook CSNotificationAdjunctListViewController$' "$2" && \
+        grep -q -F '    if (done || !ML_STACK_TYPES_OK()) return;' "$2" && \
+        grep -q -F '(slvc, ins, (NSUInteger)0, ML18_SECTION_ID' "$3" && \
+        grep -q -F 'if (sec || !create || !ML18TypesOK()) return sec;' "$3" && \
+        grep -q -F '    if (was && (was != sec || !want)) ML18Remove(was);' "$3" && \
+        ! grep -q -E '^%(hook|group|init)' "$3" && \
+        grep -q '^MacLockScreen_FILES = MacLockScreen.x MacLockNotifHostStack.x MacLockNotifHost18.m$' "$4"
+    }
+    if shipped_ok "$PL" ../common/MacLockScreen.h; then
+        echo "PASS  1.8.9.6: the Group Notifications by App row (default OFF) and its footer words in MacLockScreen.plist, MLS_GROUP_NOTIFS_SHIPPED 1 gates the stored value"
     else
-        echo "FAIL  1.8.9.5 hold: the Group Notifications by App row, its footer words or the hold constant / its gate"
+        echo "FAIL  1.8.9.6: the Group Notifications by App row, its footer words or the constant / its gate"
         rc=1
     fi
-    hmtf() {   # $1 name, $2 file (plist | header), $3 old, $4 new: the copy must NOT pass hold_ok
+    smtf() {   # $1 name, $2 file (plist | header), $3 old, $4 new: the copy must NOT pass shipped_ok
         local d="$W/h$((++hk))"; mkdir -p "$d"; cp "$PL" "$d/p.plist"; cp ../common/MacLockScreen.h "$d/h.h"
         local t="$d/p.plist"; [ "$2" = header ] && t="$d/h.h"
         python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2]) == 1; open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3]))' "$t" "$3" "$4" \
-            || { echo "FAIL  hold made to fail ($1): the line to change is gone"; rc=1; return; }
-        if hold_ok "$d/p.plist" "$d/h.h"; then echo "FAIL  hold made to fail ($1): not caught"; rc=1; else echo "PASS  hold made to fail ($1): caught"; fi
+            || { echo "FAIL  shown made to fail ($1): the line to change is gone"; rc=1; return; }
+        if shipped_ok "$d/p.plist" "$d/h.h"; then echo "FAIL  shown made to fail ($1): not caught"; rc=1; else echo "PASS  shown made to fail ($1): caught"; fi
     }
     hk=0
-    hmtf "the row back" plist "<string>Mac-Style Cards</string>
-		</dict>" "<string>Mac-Style Cards</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>defaults</key>
-			<string>com.besiktasliseba.maclockscreen</string>
-			<key>id</key>
-			<string>MLS_GROUP_NOTIFS</string>
-			<key>key</key>
-			<string>groupNotifications</string>
-			<key>label</key>
-			<string>Group Notifications by App</string>
-		</dict>"
-    hmtf "the footer words back" plist "in iPadOS's own places.</string>" "in iPadOS's own places. Group Notifications by App shows each app's icon with its count.</string>"
-    hmtf "shipped again" header "#define MLS_GROUP_NOTIFS_SHIPPED 0" "#define MLS_GROUP_NOTIFS_SHIPPED 1"
-    hmtf "a stored YES read past the constant" header "s.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(" "s.groupNotifications = MLBoolOr("
+    smtf "the row gone" plist "<string>MLS_GROUP_NOTIFS</string>" "<string>MLS_GROUP_NOTIFS_GONE</string>"
+    smtf "the footer words gone" plist " Group Notifications by App shows each app's icon with its count;" ""
+    smtf "held again" header "#define MLS_GROUP_NOTIFS_SHIPPED 1" "#define MLS_GROUP_NOTIFS_SHIPPED 0"
+    smtf "a stored YES read past the constant" header "s.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(" "s.groupNotifications = MLBoolOr("
     if grep -q 'kHookSigs_MLGroupNotifs' ../macsettings/MacLockScreen.x && \
        grep -q 'MLNotifCanWithholdFromList' ../macsettings/MacLockScreen.x && \
        grep -q 'MLNotifFailOpenRestore' ../macsettings/MacLockScreen.x && \
-       grep -q 'CSNotificationAdjunctListViewController' ../macsettings/MacLockScreen.x && \
        grep -q 'CSNotificationDispatcher' ../macsettings/MacLockScreen.x && \
        grep -q 'popoverPresentationController' ../macsettings/MacLockScreen.x && \
        grep -q 'insertNotificationRequest:|removeNotificationRequest:|modifyNotificationRequest:' ../common/MacLockCoexist.h; then
-        echo "PASS  MacLockScreen.x & MacLockCoexist.h (inert while held): adjunct host, fail-open restore, iPad popover clear, selective coexist watch wired"
+        echo "PASS  MacLockScreen.x & MacLockCoexist.h (inert while held): fail-open restore, iPad popover clear, selective coexist watch wired"
     else
         echo "FAIL  MacLockScreen.x or MacLockCoexist.h: missing grouped notifications root-cause/fail-open wiring"
         rc=1
     fi
+    # F50R (1.8.9.6): the strip's place is one host per iPadOS (macsettings/MacLockNotifHost.h), picked once from the version: 15-17 the adjunct
+    # stack with 1.8.9.5's hooks (their own group, in their own file), 18 the notification list's own section with no hook; the facts read the
+    # host (mounted, alive); a host never alive for whole appearances stands the part down; both hosts are built into the one dylib.
+    if host_ok ../macsettings/MacLockScreen.x ../macsettings/MacLockNotifHostStack.x ../macsettings/MacLockNotifHost18.m ../macsettings/Makefile; then
+        echo "PASS  F50R hosts: picked per iPadOS once, 15-17 the adjunct stack's own hook group, 18 the list's own section at position 0 with no hook, facts and the host-dead stand-down read from the host, both built in"
+    else
+        echo "FAIL  F50R hosts: the host pick, a host's wiring, the facts' host reads, the host-dead stand-down or the build line"
+        rc=1
+    fi
+    hk2=0
+    host_mtf() {   # $1 name, $2 which (mls|stack|h18|make), $3 old, $4 new: the copy must NOT pass host_ok
+        local d="$W/hh$((++hk2))"; mkdir -p "$d"
+        cp ../macsettings/MacLockScreen.x "$d/mls.x"; cp ../macsettings/MacLockNotifHostStack.x "$d/stack.x"; cp ../macsettings/MacLockNotifHost18.m "$d/h18.m"; cp ../macsettings/Makefile "$d/Makefile"
+        local t; case $2 in mls) t="$d/mls.x";; stack) t="$d/stack.x";; h18) t="$d/h18.m";; make) t="$d/Makefile";; esac
+        python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2]) == 1; open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3]))' "$t" "$3" "$4" \
+            || { echo "FAIL  hosts made to fail ($1): the line to change is gone"; rc=1; return; }
+        if host_ok "$d/mls.x" "$d/stack.x" "$d/h18.m" "$d/Makefile"; then echo "FAIL  hosts made to fail ($1): not caught"; rc=1; else echo "PASS  hosts made to fail ($1): caught"; fi
+    }
+    host_mtf "the 15-17 hooks back in the shared group" mls '%group MLGroupNotifs
+' '%group MLGroupNotifs
+%hook CSNotificationAdjunctListViewController
+- (BOOL)isPresentingContent { return YES; }
+%end
+'
+    host_mtf "the host never picked" mls '    gNotifHost = MLNotifHostForOS(gOS);' '    gNotifHost = NULL;'
+    host_mtf "the host's hooks never installed" mls 'case kMLPartGroupNotifs: %init(MLGroupNotifs); gNotifHost->install(); break;' 'case kMLPartGroupNotifs: %init(MLGroupNotifs); break;'
+    host_mtf "the facts not asking the host if it is alive" mls 'f.hostAlive = (f.stripMounted && !MLNotifDebugHostDead() && gNotifHost->alive(gNotifStrip));' 'f.hostAlive = f.stripMounted;'
+    host_mtf "a dead host never standing down" mls '    gInstallWhy[kMLPartGroupNotifs] = kMLWhyHost;' '    (void)0;'
+    host_mtf "the stack host's group not checked for its types" stack '    if (done || !ML_STACK_TYPES_OK()) return;' '    if (done) return;'
+    host_mtf "18's section at the top (over Now Playing)" h18 '(slvc, ins, (NSUInteger)0, ML18_SECTION_ID' '(slvc, ins, (NSUInteger)1, ML18_SECTION_ID'
+    host_mtf "18's calls made unchecked" h18 'if (sec || !create || !ML18TypesOK()) return sec;' 'if (sec || !create) return sec;'
+    host_mtf "18's item left in the list with the strip hidden" h18 '    if (was && (was != sec || !want)) ML18Remove(was);' '    if (was && was != sec) ML18Remove(was);'
+    host_mtf "18's host not built" make 'MacLockScreen_FILES = MacLockScreen.x MacLockNotifHostStack.x MacLockNotifHost18.m' 'MacLockScreen_FILES = MacLockScreen.x MacLockNotifHostStack.x'
+
     # The look as Axon's on iPadOS 15.6.1 (3 Dec): SpringBoard's own icon image (Clock's drawn face), the pill from MLNotifBadgePillRGB,
     # the sheet presented as Axon's (no place named; else the list's view without UIKit's arrow), the hidden section header given no
     # space as Axon gives it (older groups' cards right under the strip), "No Older Notifications" hidden by its label
@@ -95,7 +138,7 @@ assert all("Group Notifications" not in str(x.get("footerText", "")) + str(x.get
        grep -q 'MLNotifIconImageInfo info = { CGSizeMake(60.0, 60.0), 2.0, 0.0 };' ../common/MacLockNotifView.h && \
        grep -q 'MLNotifBadgePillRGB(px, rgb);' ../common/MacLockNotifView.h && \
        ! grep -q 'invA' ../common/MacLockNotifView.h && \
-       grep -q -F 'BOOL onList = (presenter == gNotifAdjunctVC && presenter.isViewLoaded && presenter.view.window);' ../macsettings/MacLockScreen.x && \
+       grep -q -F 'BOOL onList = (hostPresenter != nil && presenter == hostPresenter && presenter.isViewLoaded && presenter.view.window);' ../macsettings/MacLockScreen.x && \
        grep -q -F 'if (onList && [pop respondsToSelector:softAssert]) {' ../macsettings/MacLockScreen.x && \
        grep -q -F 'UIView *anchor = onList ? presenter.view : sourceView;' ../macsettings/MacLockScreen.x && \
        grep -q 'pop.sourceRect = anchor.bounds;' ../macsettings/MacLockScreen.x && \
@@ -136,6 +179,28 @@ mtf "omitting 4.0 s tombstone check on upsertRequestID" 's/if \(\[self isRequest
 mtf "allowing withholding when strip is unmounted (fail-closed bug)" 's/&& f\.stripMounted//'
 mtf "allowing withholding when debug fault is injected (fail-open broken)" 's/&& !f\.faultInjected//'
 mtf "allowing withholding when strip bounds are zero/collapsed" 's/&& f\.stripWidth >= MLS_NOTIF_CELL_W//'
+mtf "allowing withholding when the host does not have the strip alive" 's/&& f\.hostAlive//'
+# (F50R, 1.8.9.6: the host per iPadOS and the host-dead rule, common/MacLockNotifHostKind.h)
+mtfk() {
+    local d="$W/k$((++kk))"
+    mkdir -p "$d"
+    perl -0777 -pe "$2" "$K0" > "$d/MacLockNotifHostKind.h"
+    if cmp -s "$d/MacLockNotifHostKind.h" "$K0"; then
+        echo "FAIL  mutation unchanged: $1"; rc=1; return
+    fi
+    build_and_run "$R0" "$d/w" "-O2" "q" "$d/MacLockNotifHostKind.h"
+    local st=$?
+    if [ "$st" -gt 0 ] && [ "$st" -lt 99 ]; then echo "PASS  caught: $1"; else echo "FAIL  not caught ($st): $1"; rc=1; fi
+}
+kk=0
+mtfk "iPadOS 18 given the 15-17 stack host again (1.8.9.5's never-shown strip)" 's/if \(major >= 15 && major <= 17\)/if (major >= 15 \&\& major <= 18)/'
+mtfk "an unknown iPadOS given a host" 's/    return kMLNotifHostNone;\n/    return kMLNotifHost18;\n/'
+mtfk "iPadOS 18 given its list item host again (it did not show the strip on 18.5)" 's/    return kMLNotifHostNone;\n/    if (major == 18) return kMLNotifHost18;\n    return kMLNotifHostNone;\n/'
+mtfk "the Settings row offered where no host is" 's/MLNotifHostKindForOS\(\(int\)major\) != kMLNotifHostNone;/MLNotifHostKindForOS((int)major) != kMLNotifHostStack + 9;/'
+mtfk "standing down after one dead appearance" 's/#define MLS_NOTIF_HOST_DEAD_LIMIT 2/#define MLS_NOTIF_HOST_DEAD_LIMIT 1/'
+mtfk "a short appearance counted as dead" 's/ \|\| !\(shownSeconds >= MLS_NOTIF_HOST_MIN_SHOWN\)//'
+mtfk "an alive appearance not starting the count again" 's/return aliveThisAppearance \? 0 : dead \+ 1;/return aliveThisAppearance ? dead : dead + 1;/'
+mtfk "an appearance with nothing to group counted" 's/!mountedThisAppearance \|\| !hadGroups \|\|/!mountedThisAppearance ||/'
 # (1.8.9.5: which input opens a group's options sheet)
 mtf "a primary click taking the options sheet (any button)" 's/!\(buttons & MLS_NOTIF_BUTTON_SECONDARY\) \|\| !down/!buttons || !down/'
 mtf "a finger's press taking the options sheet (no button check)" 's/ \|\| !\(buttons & MLS_NOTIF_BUTTON_SECONDARY\)//'

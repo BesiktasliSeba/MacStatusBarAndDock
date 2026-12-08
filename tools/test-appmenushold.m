@@ -18,6 +18,7 @@
 #include <notify.h>
 #include <sys/stat.h>
 #include "AppMenuRules.h"
+#include "AppBridgeRoute.h"
 
 static NSString *gBundle, *gContainer;
 static const char *TSwitchName(void) { static char n[96]; if (!n[0]) snprintf(n, sizeof n, TPFX "%d.appmenus", getpid()); return n; }
@@ -60,6 +61,7 @@ static SBApplication *DMActiveApp(void) { return gFront; }
 static id DMCall(id obj, NSString *name) { SEL s = NSSelectorFromString(name); return obj && [obj respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(obj, s) : nil; }
 static NSURL *DMFDContainer(NSString *bundle) { return [bundle isEqualToString:gBundle] ? [NSURL fileURLWithPath:gContainer] : nil; }
 __attribute__((unused)) static UIScreen *DMBarFrontTV(void) { return nil; }   // (1.8.8.2, B69: no other display here -- the asks for the active app only, as before)
+static BOOL DMBridgeSend(NSString *bundle, unsigned long channel, uint64_t word, NSData *data, dispatch_queue_t queue, void (^answer)(NSArray<NSNumber *> *, NSData *));
 #include "sb-block.inc"
 // The bar's layout of a copy, as -dm_layoutLogoBody runs it for the app's titles: its app in front, not our Finder window, room for the app's name;
 // then its own lines (layout.inc) to the titles it lays out
@@ -147,9 +149,20 @@ static void Check(BOOL ok, NSString *what) { gChecks++; if (!ok) gFails++; print
 static void Run(double s) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, s, false); }
 static uint32_t Hash(NSString *b) { uint32_t h = 2166136261u; for (const char *c = b.UTF8String; *c; c++) { h ^= (uint8_t)*c; h *= 16777619u; } return h; }
 static int gAsks;
-static void CountAsks(void) {   // (a listener of our own, as nwatch on the iPads: the asks of the app under test)
-    char name[128]; snprintf(name, sizeof name, TPFX "menus.%08x", Hash(gBundle));
-    int t = 0; notify_register_dispatch(name, &t, dispatch_get_main_queue(), ^(int tok) { gAsks++; });
+static BOOL gRouteUp;
+#define MABRegisterMenus() (gRouteUp = YES, MABRegisterMenus())
+static BOOL DMBridgeSend(NSString *bundle, unsigned long channel, uint64_t word, NSData *data, dispatch_queue_t queue, void (^answer)(NSArray<NSNumber *> *, NSData *)) {
+    (void)data; (void)queue;
+    if (![bundle isEqualToString:gBundle]) return NO;
+    if (channel == MSBDABChanMenusAsk) gAsks++;
+    if (!gRouteUp) return YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (channel == MSBDABChanMenusAsk) {
+            NSData *d = MABMenusAnswer();
+            if (answer) dispatch_async(dispatch_get_main_queue(), ^{ answer(@[], d); });
+        } else if (channel == MSBDABChanMenuAct) MABMenuPerform(word);
+    });
+    return YES;
 }
 static NSString *Text(NSArray *a) { return a.count ? [a componentsJoinedByString:@", "] : @"none"; }
 static NSArray<NSString *> *Snap(void) { return DMAMTitles(gBundle); }   // (what SpringBoard has from the app, as the bar would show it)
@@ -192,7 +205,6 @@ int main(int argc, char **argv) {
         TView *bar = [[TView alloc] initWithFrame:CGRectMake(0, 0, 1000, 24)], *tv = [[TView alloc] initWithFrame:CGRectMake(0, 0, 1000, 24)];   // (two copies of the bar on one screen)
         [gCopies addObject:bar]; [gCopies addObject:tv];
         UIWindow *barWin = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 1000, 24)]; [barWin addSubview:bar];   // (the first copy in a window of its own)
-        CountAsks();
         gWin = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];
         UIResponder *appR = Resp(nil, nil, nil);
         NSArray *maps = @[@"newWindow:", @"printMap:", @"dropPin:", @"exploreMap:", @"zoomIn:", @"seeAll:"];

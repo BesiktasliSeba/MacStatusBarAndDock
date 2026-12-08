@@ -13,7 +13,10 @@ clang -O2 -Wall -Wno-unused-function -o "$W/t" test-ccgiveback.c
 "$W/t"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-P=${MSBD_TEST_CCPANEL:-../statusbar/CCPanel.h}   # (MSBD_TEST_CCPANEL: another copy of the panel, to see these checks fail on the old one)
+if [ -n "$MSBD_TEST_CCPANEL" ]; then P="$MSBD_TEST_CCPANEL"; else
+  awk '/^\/\/ ==== SECTION: CCPanel\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CCPanel\.h ====$/{exit} f{print}' ../statusbar/MSBDControlCenterToday.x > "$W/CCPanel.h"
+  P="$W/CCPanel.h"
+fi   # (MSBD_TEST_CCPANEL: another copy of the panel, to see these checks fail on the old one)
 check "the panel uses the rules of CCGiveBack.h" \
   "grep -q '^#include \"../common/CCGiveBack.h\" ' $P"
 check "the header: Apple's own status bar alpha kept on the header before ours first sets 0 (its getter, in the API table as the sensor part's: no getter, no 0), and once kept never read again (what is there is ours)" \

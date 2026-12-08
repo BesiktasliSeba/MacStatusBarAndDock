@@ -198,19 +198,9 @@ static void MSBDNoteSwitch(NSString *domain, NSString *key, NSString *title, BOO
 		CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	}
 	if ([key rangeOfCharacterFromSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].location != NSNotFound) return;
-	NSString *entry = [NSString stringWithFormat:@" %@ %@", domain, key];
-	title = [[([title isKindOfClass:[NSString class]] ? title : @"") componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
-	if (title.length > 80) title = [title substringToIndex:80];
-	long now = (long)time(NULL);
-	NSMutableArray *lines = [NSMutableArray array];
-	for (NSString *l in [[NSString stringWithContentsOfFile:@MSBD_GUARD_RECENT encoding:NSUTF8StringEncoding error:nil] componentsSeparatedByString:@"\n"]) {
-		NSArray *p = [l componentsSeparatedByString:@" "];   // "<time> <domain> <key> <title...>"
-		BOOL same = p.count >= 3 && [p[1] isEqualToString:domain] && [p[2] isEqualToString:key];
-		if (l.length && !same && now - (long)[l longLongValue] < 600) [lines addObject:l];
-	}
-	if (on) [lines addObject:[NSString stringWithFormat:@"%ld%@%@%@", now, entry, title.length ? @" " : @"", title]];
-	if (lines.count) [[[lines componentsJoinedByString:@"\n"] stringByAppendingString:@"\n"] writeToFile:@MSBD_GUARD_RECENT atomically:YES encoding:NSUTF8StringEncoding error:nil];
-	else unlink(MSBD_GUARD_RECENT);
+	NSString *cleanTitle = [[([title isKindOfClass:[NSString class]] ? title : @"") componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
+	if (cleanTitle.length > 80) cleanTitle = [cleanTitle substringToIndex:80];
+	MSBDRecentSwitchNoteWrite(MSBD_GUARD_RECENT, (long)time(NULL), domain.UTF8String, key.UTF8String, cleanTitle.UTF8String, on ? 1 : 0, (int)getpid());
 }
 
 // Opens the Report a Problem link (test builds: logged, and with /tmp/msb-report-dryrun not opened).

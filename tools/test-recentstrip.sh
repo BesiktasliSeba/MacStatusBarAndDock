@@ -8,8 +8,18 @@
 cd "$(dirname "$0")" || exit 1
 TOOLS=$(pwd)
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"; cp ../statusbar/MSBDStageManager.x "$W/m02/"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 rc=0
-R=../common/RecentStripRule.h; H=../statusbar/RecentStrip.h; S=../statusbar/StatusBar.x; P=../statusbar/macstatusbarprefs/MSBRootListController.m
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar.x"
+R=../common/RecentStripRule.h; H=../statusbar/MSBDMacSwitcher.m; { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"; P=../statusbar/macstatusbarprefs/MSBRootListController.m
+# (Wave 1 M13: RecentStrip.h is a part of MSBDMacSwitcher.m, between WindowCards.h's and MacSwitcherButton.h's: read as the file it was)
+MSW=../statusbar/MSBDMacSwitcher.m; sed -n '/^\/\/ ==== RecentStrip\.h (moved/,/^\/\/ ==== MacSwitcherButton\.h (moved/p' "$MSW" | sed '$d' > "$W/RecentStrip.h"; H="$W/RecentStrip.h"
 PL=../statusbar/macstatusbarprefs/Resources/Windows.plist; O=../common/OwnPageRows.h; C=crashmap-rules.txt
 [ -f "$R" ] && [ -f "$H" ] || { echo "FAIL  no recent windows strip: $R or $H is missing"; exit 1; }
 
@@ -40,7 +50,7 @@ fn "$H" '__attribute__((noinline)) static void DMRStripWillMinimize(UIView *stag
 fn "$H" 'static NSArray<NSString *> *DMRStripCollect(NSDictionary<NSString *, UIView *> **stageOfOut, BOOL *anyShownOut) {' > "$W/collect"
 fn "$H" 'static BOOL DMRStripRelayout(BOOL animated) {' > "$W/relayout"
 fn "$H" 'static void DMRStripGoneStep(CFTimeInterval now) {' > "$W/gone"
-fn "$H" '__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBegin(void) {' > "$W/burst"
+{ fn "$H" '__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBegin(void) {'; fn "$H" '__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBeginForViews(NSArray<UIView *> *taking) {'; } > "$W/burst"   # (1.8.9.6: the slots are set in ...ForViews, which Home's pinned-window path calls too)
 fn "$H" '__attribute__((noinline)) static void DMRStripSwitchedOff(void) {' > "$W/off"
 fn "$H" 'static DMRStripCard *DMRStripCardFor(NSString *k) {' > "$W/card"
 fn "$H" 'static BOOL DMRStripCoveredNow(BOOL laid) {' > "$W/cover"
@@ -90,7 +100,7 @@ ck "  ... and its card shown where its flight landed (after its window is hidden
 ck "Minimize All and Home: every window's slot set first (the rules' times, the one in front newest), each flight 30 ms after the one before, the burst ended on every way out" \
    "grep -qF 'NSArray<UIView *> *burst = DMRStripBurstBegin();' \"$W/minall\" && [ \"\$(grep -c 'DMRStripBurstEnd(burst);' \"$W/minall\")\" = 2 ] \
     && grep -B1 -F 'return;' \"$W/minall\" | grep -qF 'DMRStripBurstEnd(burst);' \
-    && grep -qF '@[@(MSBDRStripBurstAt(now, (int)i)), @(MSBDRStripWhyMinimized)]' \"$W/burst\" && grep -qF '@(MSBDRStripBurstDelay((int)i))' \"$W/burst\" \
+    && grep -qF 'return DMRStripBurstBeginForViews(out);' \"$W/burst\" && grep -qF '@[@(MSBDRStripBurstAt(now, (int)i)), @(MSBDRStripWhyMinimized)]' \"$W/burst\" && grep -qF '@(MSBDRStripBurstDelay((int)i))' \"$W/burst\" \
     && grep -qF 'double delay = DMRStripFlightDelay(window);' \"$W/mina\" && grep -qF 'animateKeyframesWithDuration:0.36 delay:delay options:' \"$W/mina\""
 ck "a pick is taken by the rules (settled, one at a time), the window in front read before the picked one comes back, the swap by the rules, the front one into the card's slot (its time)" \
    "grep -qF 'if (!MSBDRStripPickTakes(now, card.settledAt, gRStripLastPickAt))' \"$W/pick\" && grep -qF 'BOOL swaps = MSBDRStripPickSwaps(YES, shift, front != nil, frontJoins, front == st);' \"$W/pick\" \
@@ -147,8 +157,8 @@ ck "a window's drag over it, at every engine's drag and our own windows': Zetsu'
     && fn $S '- (void)dragTrace:(UIPanGestureRecognizer *)g {' | grep -A3 -F 'if (DMRStripWindowDrag(stage, g, st)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded && stage.superview) DMSnapMoveEnded(stage);' \
     && fn $S '- (void)areaDrag:(UIPanGestureRecognizer *)g {' > \"$W/area\" && grep -qF 'DMRStripWindowDrag(stage, g, g.state); return; }   // (as -dragTrace:)' \"$W/area\" \
     && grep -A1 -F 'if (DMRStripWindowDrag(stage, g, g.state)) return;' \"$W/area\" | grep -qF 'if (g.state == UIGestureRecognizerStateCancelled) DMTitleRecordHandEnded(stage, g.state);' \
-    && fn ../statusbar/NativeWindow.h '- (void)dm_move:(UIPanGestureRecognizer *)g {' | grep -qF 'if (DMRStripWindowDrag(self, g, g.state)) return;' \
-    && [ \"\$(grep -c 'DMRStripWindowDrag(' $S)\" = 8 ] && ! grep -q 'DMRStripTouchOnScreen' $S ../statusbar/NativeWindow.h"
+    && fn ../statusbar/MSBDNativeWindowFinder.m '- (void)dm_move:(UIPanGestureRecognizer *)g {' | grep -qF 'if (DMRStripWindowDrag(self, g, g.state)) return;' \
+    && [ \"\$(grep -c 'DMRStripWindowDrag(' $S)\" = 8 ] && grep -q '^#define DMRStripWindowDrag MSBDMSW_DMRStripWindowDrag$' ../statusbar/MSBDMacSwitcher.h && ! grep -q 'DMRStripTouchOnScreen' $S ../statusbar/MSBDNativeWindowFinder.m"   # (Wave 1 M13: its forward declaration is MSBDMacSwitcher.h's trampoline now: 7 calls + 87's MSBDCoreRStripWindowDrag bridge = 8)
 ck "  ... never for a window in Aerial's Lock: in -dragTrace: and -areaDrag: the lock check comes before the strip's first call (else a locked drag steps the cards aside or opens the slot, and its end, stopped by the lock, never closes it)" \
    "( for h in '- (void)dragTrace:(UIPanGestureRecognizer *)g {' '- (void)areaDrag:(UIPanGestureRecognizer *)g {'; do fn $S \"\$h\" > \"$W/lk\"; \
       l=\$(grep -nF 'if (DMAerialLockedDrag(stage, g)) return;' \"$W/lk\" | head -1 | cut -d: -f1); r=\$(grep -nF 'DMRStripWindowDrag(' \"$W/lk\" | head -1 | cut -d: -f1); \
@@ -203,8 +213,8 @@ ck "  ... the Dock part: one export, its page frames two-sided (no band: the sid
     && grep -qF 'if (gHomeStripRoom > 0.0 && !stripRight && CGRectGetMinX(f) < gHomeStripRoom) f.origin.x += gHomeStripRoom;' \$D \
     && grep -qF 'if (room > 0.0 && !gDMInCtor) DMDockSideHomeHook();' \$D"
 ck "  ... the desktop's files and sticky notes shown beside the band (the rules' area), their saved places shares of the area without it (never rewritten by it)" \
-   "grep -qF -e '- (CGRect)dm_area { return DMRStripHomeAreaBeside([self dm_areaBeforeStrip]); }' ../statusbar/Desktop.h \
-    && fn ../statusbar/Desktop.h '- (CGRect)dm_placesArea:(CGRect)a {' | sed -n 2p | grep -qF 'if (DMRStripHomeBandOn()) a = [self dm_areaBeforeStrip];' \
+   "grep -qF -e '- (CGRect)dm_area { return DMRStripHomeAreaBeside([self dm_areaBeforeStrip]); }' ../statusbar/MSBDDesktopNotes.m \
+    && fn ../statusbar/MSBDDesktopNotes.m '- (CGRect)dm_placesArea:(CGRect)a {' | sed -n 2p | grep -qF 'if (DMRStripHomeBandOn()) a = [self dm_areaBeforeStrip];' \
     && grep -qF 'return DMRStripCGRect(MSBDRStripAreaBeside(DMRStripRectOf(area), band, right));' $H && grep -qF 'if (gDesktop) [gDesktop dm_placeAgain];' \"$W/band\""
 ck "review 1.8.8.4: with the Dock at Left a turn lays the Home Screen out once: the pages, Edit Home Screen's buttons and the desktop's files take the band's side from their own shape (DockSide.h MSBDHomeStripOnRight, the strip's own rule); a new side alone places nothing again" \
    "D=../dock/Dock.x; grep -qF 'BOOL stripRight = MSBDHomeStripOnRight(gDockPosition, b.width, b.height);' \$D && ! grep -q 'gHomeStripRight' \$D \
@@ -255,7 +265,7 @@ ck "the keys on a Window menu reveal: the keyboard's focus held only then (with 
 ck "a file, text or picture held over a card: UIKit's own spring loading brings its window back with no swap (KT's choice), no timer of ours" \
    "grep -qF '[c addInteraction:[[UISpringLoadedInteraction alloc] initWithActivationHandler:^(UISpringLoadedInteraction *i, id<UISpringLoadedInteractionContext> ctx) {' \"$W/card\" \
     && grep -qF 'if (x) { DM_FEATURE_MARK(\"recent-strip-spring-load\"); DMRStripPick(x, YES, @\"a drag held over it\"); }' \"$W/card\""
-NW=../statusbar/NativeWindow.h
+NW=../statusbar/MSBDNativeWindowFinder.m
 ck "our own windows (Finder, TextEdit, Activity Monitor, Display Settings) wait in it too: the ones our minimize hid, one card per app, its time its most recent window's, its windows most recent first" \
    "grep -qF 'if (!going && (!nw.hidden || !nw.dm_wasMinimized)) { if (!nw.hidden && nw.superview && nw.alpha > 0.05) anyShown = YES; continue; }' \"$W/collect\" \
     && grep -qF 'NSString *k = DMRStripNativeKey(nw);' \"$W/collect\" && grep -qF 'if (!at[k] || at[k].doubleValue < t) at[k] = @(t);' \"$W/collect\" && grep -qF 'gRStripGroups = groups;' \"$W/collect\" \
@@ -303,7 +313,7 @@ ck "  ... the one that left the front once SpringBoard is calm (the window cards
 ck "the pointer: a hover recognizer that only watches (PointerRegion.h's), on the iPad's system gestures window, only while wanted" \
    "grep -qF 'UIHoverGestureRecognizer *h = [[DMPtrHoverRecognizer alloc] initWithTarget:[DMRStripTarget shared] action:@selector(sysHover:)];' \"$W/hover\" \
     && grep -qF 'h.cancelsTouchesInView = NO; h.delaysTouchesBegan = NO; h.delaysTouchesEnded = NO;' \"$W/hover\" && grep -qF 'if (x.screen != [UIScreen mainScreen] || ![NSStringFromClass([x class]) isEqualToString:@\"_UISystemGestureWindow\"]) continue;' \"$W/hover\" \
-    && grep -qF 'DMRStripSysHoverUpdate(gDMPointerAttached && (gRStripMayRevealNow || gRStripReveal == MSBDRStripRevealPointer));' \"$W/tick\" && grep -qF '@interface DMPtrHoverRecognizer : UIHoverGestureRecognizer' ../statusbar/PointerRegion.h"
+    && grep -qF 'DMRStripSysHoverUpdate(gDMPointerAttached && (gRStripMayRevealNow || gRStripReveal == MSBDRStripRevealPointer));' \"$W/tick\" && awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{p=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} p{print}' ../statusbar/MSBDInputRouter.x | grep -qF '@interface DMPtrHoverRecognizer : UIHoverGestureRecognizer'"
 ck "  ... the edge and the leaving are the rules'" "fn $H 'static void DMRStripSysHoverSeen(UIHoverGestureRecognizer *g) {' > \"$W/seen\" && grep -qF 'if (!gRStripMayRevealNow || !MSBDRStripPointerAtEdge(p.x, s.bounds.size.width, gRStripRight)) return;' \"$W/seen\" \
    && grep -qF 'if (MSBDRStripPointerLeft(p.x, gRStripBand, gRStripRight)) { if (!gRStripPointerOutAt) gRStripPointerOutAt = now; }' \"$W/seen\""
 ck "Window > Move to Strip (the window in front, Command-M's way) and Show Recent Windows with Aerial, Zetsu and MilkyWay4 (the engines' branch of the menu)" \
@@ -326,7 +336,7 @@ t=re.findall(r\"^target recentStrip pref com.besiktasliseba.macstatusbar recentS
 ok = a==[\"NO\"] and len(b)==1 and b[0].startswith(\"(rs\") and \"!CFBooleanGetValue\" not in b[0] and len(row)==1 and row[0][\"default\"] is False and t==[\"0\"]
 sys.exit(0 if ok else 1)'"
 ck "the include: after the window cards (their calm check, the Mac Switcher's pictures)" \
-   "grep -A1 -F '#include \"WindowCards.h\"' $S | grep -qF '#include \"RecentStrip.h\"' && grep -qF '#include \"../common/RecentStripRule.h\"' $H"
+   "awk '/^\\/\\/ ==== WindowCards\\.h \\(moved/ {w = NR} /^\\/\\/ ==== RecentStrip\\.h \\(moved/ {r = NR} END {exit !(w && r > w)}' $MSW && grep -qF '#include \"../common/RecentStripRule.h\"' $H"   # (Wave 1 M13: in MSBDMacSwitcher.m, right after WindowCards.h's part)
 ck "Settings: Recent Windows Strip right after Recent Apps with Left-Edge Swipe in the Mac Switcher's group, off by default (1.8.8.2.1), its sentence in the footer and the page's words" \
    "plutil -convert json -o - $PL | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; ids=[x.get(\"id\") for x in it]; i=ids.index(\"RECENT_STRIP\"); s=it[i]
 g=[x for x in it[:i] if x.get(\"cell\")==\"PSGroupCell\"][-1]
@@ -352,7 +362,7 @@ ck "  ... shown only with a working Aerial, Zetsu or MilkyWay4 on the rules' iPa
 ck "the crash guard: its own switch, the whole strip and its rules (a crash there turns the strip off, nothing else)" \
    "grep -qxF 'target recentStrip pref com.besiktasliseba.macstatusbar recentStrip 0 0 Recent Windows Strip|the recent windows strip' $C \
     && grep -qxF 'file MacStatusBarCore ^RecentStrip(Rule)?\\.h\$ recentStrip' $C \\
-    && grep -qxF 'sym MacStatusBarCore ([-+]\\[DMRStrip(Card|Target)\\s|^_*DMRStrip[A-Z]|^_*MSBDR(Strip|ecentStrip|MaxX|MaxY)) recentStrip' $C"
+    && grep -qxF 'sym MacStatusBarCore ([-+]\\[DMRStrip(Card|Target|Press|Drag)\\s|^_*DMRStrip[A-Z]|^_*MSBDR(Strip|ecentStrip|MaxX|MaxY)) recentStrip' $C"
 ck "  ... no section of the strip's files names a section rule (they would take its functions first)" \
    "python3 -I -c 'import re,sys
 rules=[re.compile(l.split()[2]) for l in open(\"$C\") if l.startswith(\"sec MacStatusBarCore \")]
@@ -383,7 +393,7 @@ ck "review 1.8.8.4: one of our own windows dropped into the strip comes back whe
 ck "review 1.8.8.4: Finder's own Window menu has the strip's rows as the engines' has (Move to Strip, Show Recent Windows)" \
    "grep -qF 'if (w && DMRStripOn()) [items addObject:R(@\"Move to Strip\", nil, ^{ [w minimize]; })];' \"$W/nwmenu\" \
     && grep -qF 'if (DMRStripMenuOffered()) [items addObject:[[DMRow alloc] initWithTitle:@\"Show Recent Windows\" enabled:YES handler:DMCloseThen(^{ DMRStripMenuReveal(); })]];' \"$W/nwmenu\" \
-    && [ \"\$(grep -n '^#include \"RecentStrip.h\"' $S | cut -d: -f1)\" -lt \"\$(grep -n '^static void DMOpenNativeWindowMenu(UIButton \*btn) {' $S | cut -d: -f1)\" ]"
+    && [ \"\$(grep -n '^#import \"MSBDMacSwitcher.h\"' $S | cut -d: -f1)\" -lt \"\$(grep -n '^static void DMOpenNativeWindowMenu(UIButton \*btn) {' $S | cut -d: -f1)\" ]"
 # (review of 1.8.8.4: the press, the ends of a reveal, the drop zone on a turn, jiggle mode, rest)
 fn "$H" 'static void DMRStripTapOutside(void) {' > "$W/outside"
 fn "$H" 'static BOOL DMRStripCalm(void) {' > "$W/calm2"

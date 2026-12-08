@@ -433,11 +433,7 @@ static NSString *const kMLNotifCellReuseID = @"MLNotifAppCell";
     return CGSizeMake(size.width > 0.0 ? size.width : 320.0, MLS_NOTIF_STRIP_H);
 }
 
-// CSAdjunctItemView compatibility stubs so CSNotificationAdjunctListViewController._stackView never throws
-- (void)_updateSizeToMimic {}
-- (void)_setPlatterView:(UIView *)platter { self.platterView = platter; }
-- (void)_layoutContentHost {}
-- (unsigned long long)_optionsForMainOverlay { return 0; }
+// (CSAdjunctItemView's calls the adjunct stack makes on its arranged subviews: the 15-17 host's own category, macsettings/MacLockNotifHostStack.x)
 
 - (void)layoutSubviews {
     [super layoutSubviews];

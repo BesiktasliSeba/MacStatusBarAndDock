@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the geometry a sticky note gives its views (1.8.8.2). Rename from an idle note's menu raised in SpringBoard in 1.8.8.2's test build
 # (CALayerInvalidGeometry: a selection grabber dot at a NaN position, on an iPad with the on-screen keyboard): the name field was made from the
 # note's top bar with CGRectInset before the bar was laid out (CGRectNull: an infinite origin). The rules (common/StickyNotes.h, test-stickygeometry.m);
@@ -11,7 +12,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-DN=${MSB_DN:-../statusbar/DesktopNotes.h}; N=${MSB_N:-../common/StickyNotes.h}; D=${MSB_D:-../statusbar/Desktop.h}
+if [ -z "${MSB_DN:-}" ]; then awk '/^\/\/ ==== DesktopNotes \(/,/^\/\/ ==== end DesktopNotes ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-notes.h"; DN="$W/sec-notes.h"; else DN="$MSB_DN"; fi; N=${MSB_N:-../common/StickyNotes.h}; D=${MSB_D:-../statusbar/MSBDDesktopNotes.m}
 mkdir -p "$W/common"; cp "$N" "$W/common/StickyNotes.h"
 # (-dm_area as Desktop.h has it, up to its closing brace: run by test-stickygeometry.m in a stand-in desktop)
 fnf '- (CGRect)dm_area {' "$D" > "$W/sg-area.inc"

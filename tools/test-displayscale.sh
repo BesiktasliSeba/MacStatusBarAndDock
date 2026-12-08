@@ -5,18 +5,22 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -o "$W/tds" test-displayscale.c
 "$W/tds"
 fails=0
 check() { if (eval "$2"); then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
-C=../common/DisplayScale.h; MS=../statusbar/MoreSpace.h; ST=../common/DisplayRowStore.h; D=../statusbar/DisplaySettings.h; L=../statusbar/DisplayPrefs.h
-M=../statusbar/macstatusbarprefs/MSBRootListController.m; S=../statusbar/StatusBar.x; R=../common/DisplayRows.h
+awk '/^\/\/ ==== SECTION: MoreSpace\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: MoreSpace\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/MoreSpace.h"
+awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.h"
+awk '/^\/\/ ==== SECTION: DisplaySpike\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySpike\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySpike.h"
+C=../common/DisplayScale.h; MS="$W/MoreSpace.h"; ST=../common/DisplayRowStore.h; D="$W/DisplaySettings.h"; SP="$W/DisplaySpike.h"; L=../statusbar/DisplayPrefs.h
+M=../statusbar/macstatusbarprefs/MSBRootListController.m; S=$W/m02/StatusBar.x; R=../common/DisplayRows.h
 check "DisplayScale.h is plain C: no ObjC, no CoreFoundation" "! grep -E '^#(import|include) <(UIKit|Foundation|CoreFoundation)' $C && ! grep -q '@interface\|@\"\|NSString' $C"
 check "only a listed scale is ever made (SpringBoardServices asserts on any other: S2), its initializer shape-checked, in @try" \
   "fn 'static id DMMoreSpaceMake(unsigned long long mask, int scale, long long overscan) {' $MS && grep -q 'if (!MSBDDispScaleIsListed(mask, scale)) return nil;' \$W/fn \
    && grep -q 'strcmp(method_getTypeEncoding(im) ?: \"\", \"@32@0:8Q16q24\") != 0' \$W/fn && grep -q '@try' \$W/fn \
-   && [ \$(grep -c 'initWithScale:overscanCompensation:' $MS) = 1 ] && ! grep -rn 'initWithScale:overscanCompensation:' ../statusbar/*.h ../statusbar/StatusBar.x | grep -v 'MoreSpace.h\|DisplaySpike.h' | grep -q ."
+   && [ \$(grep -c 'initWithScale:overscanCompensation:' $MS) = 1 ] && ! grep -rn 'initWithScale:overscanCompensation:' ../statusbar/*.h ../statusbar/*.m $W/m02/StatusBar.x | grep -v 'MSBDDisplayRegistry.m' | grep -q ."
 check "  ... the store's scale in use is -1 when not read (0 is Larger Text now, never taken for 'none')" \
   "grep -q 'if (now) \*now = \[info\[@\"scaleNow\"\] isKindOfClass:\[NSNumber class\]\] ? \[info\[@\"scaleNow\"\] intValue\] : -1;' $ST \
    && grep -q 'int listed\[MSBD_DISP_SCALE_MAX\];' $ST && grep -q 'int listed\[MSBD_DISP_SCALE_MAX\];' $MS"
@@ -41,9 +45,9 @@ check "review: one client of Apple's service per call, held by its own answer (n
    && fn 'static void DMMoreSpaceApply(NSString *display, int want, BOOL record, DMMoreSpaceThen then) {' $MS && grep -q 'Method m = client ? class_getInstanceMethod(object_getClass(client), set) : NULL;' \$W/fn && grep -q '(void)keep;' \$W/fn"
 check "  ... the set's completion takes no parameters (their shape never read) and the outcome is read back from the scale in use" \
   "fn 'static void DMMoreSpaceApply(NSString *display, int want, BOOL record, DMMoreSpaceThen then) {' $MS && grep -q 'void (^answered)(void) = ^{' \$W/fn && grep -q 'DMMoreSpaceReadBack(display, want, cur, 0, then);' \$W/fn \
-   && ! grep -q '\^(id err)' $MS ../statusbar/DisplaySpike.h && ! grep -q 'err == nil' $MS \
+   && ! grep -q '\^(id err)' $MS "$SP" && ! grep -q 'err == nil' $MS \
    && fn 'static void DMMoreSpaceReadBack(NSString *display, int want, int was, int tries, DMMoreSpaceThen then) {' $MS && grep -q 'BOOL took = MSBDDispScaleSetTook(info != nil, now, want);' \$W/fn \
-   && grep -q 'dispscale_shape' ../statusbar/DisplaySpike.h && grep -q '_protocol_getMethodTypeEncoding' ../statusbar/DisplaySpike.h"
+   && grep -q 'dispscale_shape' "$SP" && grep -q '_protocol_getMethodTypeEncoding' "$SP""
 check "  ... the start's revert keeps its record until taken (or nothing to take back, or 2 min over), tried again when a display connects" \
   "fn 'static void DMMoreSpaceStartRevert(NSString *why) {' $MS && grep -q 'if (MSBDDispScaleStartRevertDrop(took, listed, mask, was, old, (long)time(NULL), at)) {' \$W/fn \
    && [ \$(grep -c 'DMMoreSpaceDropRecord(display, at)' \$W/fn) = 2 ] && ! grep -q 'DMMoreSpacePending(display, nil)' \$W/fn \

@@ -10,6 +10,9 @@
 #define MSBD_PIN_MAX 16
 #define MSBD_PIN_KEY_CAP 160
 #define MSBD_PIN_PLIST "/var/jb/var/mobile/Library/Preferences/com.besiktasliseba.macstatusbar.windowpin.plist"
+#ifndef MSBD_PIN_HOME_SHIPPED
+#define MSBD_PIN_HOME_SHIPPED 1
+#endif
 
 typedef struct {
     char key[MSBD_PIN_KEY_CAP];
@@ -69,6 +72,15 @@ static inline int MSBDPinVisibleOnDesktop(const MSBDPinEntry *e, unsigned displa
     if (e->display != display) return 0;
     if (e->desktopIndex >= 0 && activeDesktop >= 0 && e->desktopIndex != activeDesktop) return 0;
     return 1;
+}
+
+// Whether a pinned window stays over the Home Screen when Home Minimizes Windows runs:
+// 1 when pinned-at-Home is shipped and not skipped by the crash guard, and `key` is pinned on `display` and `activeDesktop`.
+static inline int MSBDPinKeepsAtHome(const MSBDPinState *s, const char *key, unsigned display, int activeDesktop, int pinHomeSkipped) {
+    if (!MSBD_PIN_HOME_SHIPPED || pinHomeSkipped || !s || !key || !key[0]) return 0;
+    int idx = MSBDPinFindIndex(s, key);
+    if (idx < 0) return 0;
+    return MSBDPinVisibleOnDesktop(&s->items[idx], display, activeDesktop);
 }
 
 // Bumps an already-pinned window to the top of the floating tier without affecting unpinned windows.

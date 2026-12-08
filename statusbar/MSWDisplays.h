@@ -37,8 +37,10 @@ static const NSUInteger kMSWDispMaxDisplays = 8;   // (other displays remembered
 @property (nonatomic, copy) NSString *key;        // "main", or the display's key
 @property (nonatomic, assign) double lastSeen;    // (seconds since 1970: when its Mac Switcher was last used)
 @end
+#ifndef MSBD_MSW_DISPLAYS_NO_IMPL   // (Wave 1 M13: MSBDMacSwitcher.h includes this header in the core TU for the interface only; one @implementation per binary)
 @implementation DMMSWModel
 @end
+#endif
 
 // A display key a model may have: "any" or "u-<id>" (never "main", which is the iPad's).
 static BOOL MSWDispKeyOK(id k) {

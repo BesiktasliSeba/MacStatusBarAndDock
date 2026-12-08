@@ -55,6 +55,7 @@
 #include "../../common/PointerAnim.h"       // (DMPtrAnimDecide: Pointer Animations given back as SpringBoard does it, Mac-tested)
 #include "../../common/OptPerfGuard.h"      // (MSBDOptPerfTakeRestores: Reduce Transparency & Reduce Motion given back on removal)
 #include "../../common/PrewarmQuitSet.h"    // (MSBDPrewarmQuitSetKept: whether SpringBoard keeps a prewarm quit set, Mac-tested)
+#include "../../common/PrewarmDefault.h"    // (MSBDPrewarmAppsOn: Prewarm Apps' stored value or RAM default, Mac-tested)
 #include "../../common/PrewarmPartID.h"     // (MSBDPrewarmPartCurrent: whether the running dasd has the prewarm block just installed, Mac-tested)
 #include "../../common/PrefsForget.h"       // (MSBDForgetPrefsDomain: a domain emptied through cfprefsd, at a removal -- Mac-tested)
 #include "../../statusbar/SMSwitchOn.h"     // (DMSMConsentFrom: the Stage Manager consent values)
@@ -767,9 +768,38 @@ static NSDictionary *MobilePlist(NSString *path) {   // (as NSDictionary's dicti
 // 0 copied; 1 nothing to do (dasd's file is there already -- SpringBoard's own, or anything at its name, a link too, is left alone --, or there is
 // no plain file of the set); 2 not written.
 #define QUITSETPREFS PREFSDIR "/com.besiktasliseba.macstatusbar.prewarm.plist"
+static BOOL PrewarmAppsOffForMobile(void) {
+    CFStringRef dom = CFSTR("com.besiktasliseba.macstatusbar");
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("prewarmApps"), dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    int stored = MSBDPrewarmAppsStored(v);
+    if (v) CFRelease(v);
+    if (stored < 0) {
+        NSDictionary *msb = MobilePlist(@PREFSDIR "/com.besiktasliseba.macstatusbar.plist");
+        id pv = msb[@"prewarmApps"];
+        if (pv) stored = MSBDPrewarmAppsStored((__bridge CFTypeRef)pv);
+    }
+    return !MSBDPrewarmAppsOn(stored, MSBDPrewarmRAM());
+}
+static NSData *EnrichQuitSetDataForDasd(NSData *raw) {
+    notify_post("com.besiktasliseba.macstatusbar.prewarm.republish");
+    if (!PrewarmAppsOffForMobile()) return raw;
+    NSMutableArray<NSString *> *apps = [NSMutableArray array];
+    if (raw.length) {
+        id plist = [NSPropertyListSerialization propertyListWithData:raw options:NSPropertyListImmutable format:NULL error:NULL];
+        id list = [plist isKindOfClass:[NSDictionary class]] ? ((NSDictionary *)plist)[@"quitSet"] : nil;
+        if ([list isKindOfClass:[NSArray class]]) {
+            for (id b in (NSArray *)list) if ([b isKindOfClass:[NSString class]] && [(NSString *)b length]) [apps addObject:b];
+        }
+    }
+    return MSBDPrewarmQuitSetPlist(apps, YES);
+}
 static int CopyQuitSetForDasd(void) {
     if (Exists(@kMSBDPrewarmQuitSetFile)) return 1;
     NSData *d = MobileFileData(@QUITSETPREFS);
+#ifdef MSBD_PREWARM_DEFAULT_H
+    d = EnrichQuitSetDataForDasd(d);
+#endif
     if (!d) return 1;
     return AsMobile(^BOOL{ return [d writeToFile:@kMSBDPrewarmQuitSetFile atomically:YES] && chmod(kMSBDPrewarmQuitSetFile, 0644) == 0; }) ? 0 : 2;
 }
@@ -1639,8 +1669,9 @@ static void EnableAnywayClearIfTested(void) {
 // it had already settled (v2 keys are not written again on a device that ran v2; a v2 first install keeps its new v2 defaults). A device that
 // settled a version before is an update whatever dpkg says (a reinstall after a removal: common/DefaultsRule.h). Some versions also bring a value
 // for EVERY device (DefaultsForAll), written once over what is stored, first install or update.
-#define DEFAULTSVERSION 5   // (4: 1.8.6, Show Trash in Dock on for new installs, KT 10 Nov; Show Apps' Own Menus on for everyone, KT 10 Nov ~00:02;
-                            //  5: 1.8.7, Window Tiling Shortcuts and Custom Shortcuts on for new installs, KT 11 Nov ~02:10)
+#define DEFAULTSVERSION 6   // (4: 1.8.6, Show Trash in Dock on for new installs; Show Apps' Own Menus on for everyone;
+                            //  5: 1.8.7, Window Tiling Shortcuts and Custom Shortcuts on for new installs;
+                            //  6: 1.8.9.6, Magnify Icons off for new installs: common/MagnifyIconsDefault.h)
 #define DEFAULTSDECISION MIGDIR "/defaults-decision"
 static NSArray<NSArray *> *OldDefaults(void) {   // domain, key, the value it had before, the version that changed it
     // (the Go menu's old app list is not frozen: the only devices that ever had it have their list stored, so new installs get the neutral seed)
@@ -1654,7 +1685,9 @@ static NSArray<NSArray *> *OldDefaults(void) {   // domain, key, the value it ha
               // (1.8.7: Window Tiling Shortcuts and Custom Shortcuts on for new installs; an update keeps what it had, off where never set. The five
               //  key extras -- Top-Left Key as Escape, Tab, Globe volume, the two brightness pairs -- stay off for everyone: their default is unchanged)
               @[@"com.besiktasliseba.macstatusbar", @"windowTilingKeys", @NO, @5],
-              @[@"com.besiktasliseba.customshortcuts", @"enabled", @NO, @5] ];
+              @[@"com.besiktasliseba.customshortcuts", @"enabled", @NO, @5],
+              // (1.8.9.6: Magnify Icons off for new installs; an update keeps it on where it was never set -- the amount is unchanged)
+              @[@"com.besiktasliseba.dockmagnification", @"enabled", @YES, @6] ];
 }
 static NSArray<NSArray *> *DefaultsForAll(void) {   // domain, key, the value every device gets once (over what is stored), the version that brought it
     // (1.8.6: Show Apps' Own Menus on for everyone, also where 1.8.5 had it off -- it shipped off; switched off after that, it stays off)

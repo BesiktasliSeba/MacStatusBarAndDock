@@ -43,6 +43,15 @@ static unsigned long gListings;
 #include "ds-typed.inc"          // (-searchTyped)
 @end
 
+// the warm list and the Downloads From settings it was read with (1.8.9.6): the real DMDLSourcesKeyFrom and DMDLWarmUsable, the settings stored stood in
+static NSArray<DMDownloadSource *> *gDLSnapSources;
+static NSArray<DMDownload *> *gDLSnapItems;
+static NSString *gDLSnapKey;
+static id gStoredSafari, gStoredApps;   // (what CFPreferences would give for downloadsSafari / downloadApps)
+#include "ds-srckey.inc"         // (DMDLSourcesKeyFrom)
+static NSString *DMDLSourcesKeyNow(void) { return DMDLSourcesKeyFrom(gStoredSafari, gStoredApps); }
+#include "ds-warm.inc"           // (DMDLWarmUsable)
+
 static DMDownload *Item(NSString *name, double when, long long size) {
     DMDownload *d = [DMDownload new];
     d.url = [NSURL fileURLWithPath:[@"/sim/Downloads" stringByAppendingPathComponent:name]];
@@ -133,6 +142,28 @@ int main(void) {
         p.searchEdits++; p.panel = nil;   // (the panel closes: -dismissAnimated:)
         Spin(0.3);
         CK(gListings == 0, "the panel closed: a waiting search never lists (%lu)", gListings);
+    }
+    @autoreleasepool {   // the warm list opens the stack only under the Downloads From settings it was read with
+        CK([DMDLSourcesKeyFrom(nil, nil) isEqualToString:@"safari=- apps=-"], "never set: its own key (%s)", DMDLSourcesKeyFrom(nil, nil).UTF8String);
+        CK([DMDLSourcesKeyFrom(@YES, @[@"b.app", @"a.app"]) isEqualToString:DMDLSourcesKeyFrom(@YES, @[@"a.app", @"b.app"])], "the apps in another order: the same settings");
+        CK(![DMDLSourcesKeyFrom(@YES, @[]) isEqualToString:DMDLSourcesKeyFrom(@NO, @[])], "Safari's switch turned: other settings");
+        CK(![DMDLSourcesKeyFrom(nil, @[]) isEqualToString:DMDLSourcesKeyFrom(@NO, @[])], "Safari never set and Safari off: other settings");
+        CK(![DMDLSourcesKeyFrom(@YES, @[@"a.app"]) isEqualToString:DMDLSourcesKeyFrom(@YES, @[@"a.app", @"b.app"])], "an app added: other settings");
+        CK(![DMDLSourcesKeyFrom(@YES, nil) isEqualToString:DMDLSourcesKeyFrom(@YES, @[])], "no apps ever chosen and none chosen now: other settings");
+        CK([DMDLSourcesKeyFrom(@"x", @[@"a.app", @3]) isEqualToString:DMDLSourcesKeyFrom(nil, @[@"a.app"])], "values of another type: read as never set / skipped");
+        DMDownloadSource *src = [DMDownloadSource new]; src.name = @"Safari"; src.folder = [NSURL fileURLWithPath:@"/tmp/x" isDirectory:YES];
+        gStoredSafari = @YES; gStoredApps = @[@"a.app"];
+        CK(!DMDLWarmUsable(), "nothing read yet: not usable");
+        gDLSnapSources = @[src]; gDLSnapItems = @[Item(@"one.pdf", 100, 10)]; gDLSnapKey = DMDLSourcesKeyNow();
+        CK(DMDLWarmUsable(), "read under the settings there are now: usable (the stack opens at once)");
+        gStoredApps = @[@"a.app", @"b.app"];
+        CK(!DMDLWarmUsable(), "an app added to Downloads From since: not usable (the tap reads the folders first)");
+        gStoredApps = @[@"a.app"]; gStoredSafari = @NO;
+        CK(!DMDLWarmUsable(), "Safari turned off since: not usable");
+        gStoredSafari = @YES;
+        CK(DMDLWarmUsable(), "the settings back as they were read: usable again");
+        gDLSnapKey = nil;
+        CK(!DMDLWarmUsable(), "a warm list without its settings: not usable");
     }
     printf("%s  %d/%d simulation checks\n", fails ? "FAIL" : "PASS", checks - fails, checks);
     return fails ? 1 : 0;

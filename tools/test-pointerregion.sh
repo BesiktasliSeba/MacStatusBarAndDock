@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -o "$W/tpr" test-pointerregion.c
 "$W/tpr"
 # the lift of a push from another display: its stay comes before Home and the App Switcher go through (1, 2, 3 and 4), SpringBoard given 0 there
@@ -18,7 +19,11 @@ fromother_lift() {
     f && /^}/ {print (a && b && o > 0 && b < o && o < a && !old) ? "ok" : "no"; exit}' "$1"
 }
 sites() {   # sites <root>: 0 when every site is as it must be
-  local R="$1" S="$1/statusbar/StatusBar.x" P="$1/statusbar/PointerRegion.h" M="$1/statusbar/MacSwitcher.h" B="$1/statusbar/BarReveal.h" D="$1/dock/Dock.x" f=0
+  local R="$1" S="$1/statusbar/StatusBar.x" P="$1/statusbar/PointerRegion.h" M="$1/statusbar/MSBDMacSwitcher.m" B="$1/statusbar/BarReveal.h" D="$1/dock/Dock.x" f=0
+  local SBX="$1/statusbar/StatusBar.x"; [ "$R" = ".." ] && SBX="$W/m02/StatusBar.x"; S="$SBX"   # (Wave 2 M02: the real tree's StatusBar.x + the code moved to MSBDCoreInit.x; a made-to-fail root holds that file already)
+  if [ ! -f "$P" ]; then awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{p=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} p{print}' "$1/statusbar/MSBDInputRouter.x" > "$W/pr-sites.h"; P="$W/pr-sites.h"; fi
+  if [ ! -f "$B" ]; then awk '/^\/\/ ==== SECTION: BarReveal\.h ====$/{p=1;next} /^\/\/ ==== END SECTION: BarReveal\.h ====$/{exit} p{print}' "$1/statusbar/MSBDMenuBar.x" > "$W/br-sites.h"; B="$W/br-sites.h"; fi
+  if [ -f "$1/statusbar/MSBDMenuBar.x" ]; then mkdir -p "$W/sb-sites-dir"; cp "$1/statusbar/MSBDMacSwitcherCore.h" "$W/sb-sites-dir/"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$SBX"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$1/statusbar/MSBDMenuBar.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$SBX"; } > "$W/sb-sites-dir/StatusBar.x"; S="$W/sb-sites-dir/StatusBar.x"; fi
   fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
   c() { if eval "$2"; then [ -n "$Q" ] || echo "PASS  $1"; else [ -n "$Q" ] || echo "FAIL  $1"; f=1; fi; }
   c "the iPad's hidden bar: the poll reads the pointer in the iPad's own region, 1.8.6's drop of every negative place gone" \
@@ -43,8 +48,9 @@ sites() {   # sites <root>: 0 when every site is as it must be
     "grep -qF '    if (screensChanged || (other ? 1 : 0) != gDMPtrRegion.other) {' $P && grep -qF '        MSBDPtrRegionReset(&gDMPtrRegion, other);' $P && grep -qF 'static MSBDPtrRegion gDMPtrRegion = { 1, 0, 0.0, 0.0, 0, 0.0, 0.0 };' $P"
   c "a piece for the crash guard: off, nothing of it runs (the start, the hovers, the readings)" \
     "[ \$(grep -c 'DMPtrSkipped()' $P) -ge 3 ] && grep -qF 'if (started || DMPtrSkipped()) return;' $P && grep -qF '    if (DMPtrSkipped()) return;' $P && grep -qF 'if (busy || DMPtrSkipped() ||' $P && grep -q '^target pointerRegion piece ' $R/tools/crashmap-rules.txt && grep -qF 'file MacStatusBarCore ^PointerRegion\\.h\$ pointerRegion' $R/tools/crashmap-rules.txt"
-  c "started with the status bar, included before the Mac Switcher" \
-    "grep -qF '^{ DMPtrStart(); });' $S && [ \$(grep -n '#include \"PointerRegion.h\"' $S | cut -d: -f1) -lt \$(grep -n '#include \"MacSwitcher.h\"' $S | cut -d: -f1) ]"
+  # (Wave 1 M13: the Mac Switcher is its own unit, MSBDMacSwitcher.m: it reaches the pointer region's functions by their trampolines)
+  c "started with the status bar, before the Mac Switcher reaches it (its own unit, by its trampoline)" \
+    "grep -qF '^{ DMPtrStart(); });' $S && grep -q '^// ==== SECTION: PointerRegion.h ====$' $R/statusbar/MSBDInputRouter.x && grep -q '^#define DMPtrStart MSBDInput_DMPtrStart$' $R/statusbar/MSBDInputRouter.h && grep -q '^#define DMPtrOtherDisplayAt MSBDMSWCore_DMPtrOtherDisplayAt$' \$(dirname $S)/MSBDMacSwitcherCore.h"
   c "the Mac Switcher: a gesture that is iPadOS's pointer push (its indirect bottom-edge pan) and began right after the pointer left another display is not followed" \
     "grep -qF 'iv = class_getInstanceVariable(c, \"_indirectBottomEdgePanGestureRecognizer\");' $M && grep -qF 'BOOL other = !gMSWGestureScreen && DMMSWGesturesOn() && MSBDPtrArrivedFromOther(DMPtrOtherDisplayAt(), now) && DMMSWPointerPush(self);' $M && grep -qF '        if (!other && !gMSWGestureScreen && DMMSWForMain()) @try { DMMSWTrackBegin(gesture); }' $M"
   c "  ... only a push at the iPad's own bottom edge: another display's own (its gesture manager, its pan on its screen) is that display's (review)" \
@@ -56,22 +62,26 @@ sites() {   # sites <root>: 0 when every site is as it must be
 }
 sites ..
 echo "-- made-to-fail copies:"
-mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar" "$W/r/dock" "$W/r/tools" "$W/r/common"; cp ../statusbar/StatusBar.x ../statusbar/PointerRegion.h ../statusbar/MacSwitcher.h ../statusbar/BarReveal.h "$W/r/statusbar/"; cp ../dock/Dock.x "$W/r/dock/"; cp crashmap-rules.txt "$W/r/tools/"; }
+awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/orig-PointerRegion.h"
+awk '/^\/\/ ==== SECTION: BarReveal\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: BarReveal\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/orig-BarReveal.h"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' $W/m02/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' $W/m02/StatusBar.x; } > "$W/orig-StatusBar.x"
+mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar" "$W/r/dock" "$W/r/tools" "$W/r/common"; cp "$W/orig-StatusBar.x" "$W/r/statusbar/StatusBar.x"; cp ../statusbar/MSBDInputRouter.x ../statusbar/MSBDInputRouter.h ../statusbar/MSBDMacSwitcher.m ../statusbar/MSBDMacSwitcherCore.h "$W/r/statusbar/"; cp "$W/orig-BarReveal.h" "$W/r/statusbar/BarReveal.h"; cp "$W/orig-PointerRegion.h" "$W/r/statusbar/PointerRegion.h"; cp ../dock/Dock.x "$W/r/dock/"; cp crashmap-rules.txt "$W/r/tools/"; }
 mtf() {   # mtf <name> <file> <perl substitution>: that change must make the sites fail
-  mk; perl -0pi -e "$3" "$W/r/$2"
-  cmp -s "../$2" "$W/r/$2" && { echo "made-to-fail copy $1: the change did not apply"; exit 1; }
+  mk; local orig="../$2"; [ "$2" = "statusbar/PointerRegion.h" ] && orig="$W/orig-PointerRegion.h"; [ "$2" = "statusbar/BarReveal.h" ] && orig="$W/orig-BarReveal.h"; [ "$2" = "statusbar/StatusBar.x" ] && orig="$W/orig-StatusBar.x"
+  perl -0pi -e "$3" "$W/r/$2"
+  cmp -s "$orig" "$W/r/$2" && { echo "made-to-fail copy $1: the change did not apply"; exit 1; }
   if Q=1 sites "$W/r"; then echo "made-to-fail copy $1 PASSED (it must fail)"; exit 1; else echo "made-to-fail copy $1 fails, as it must"; fi
 }
 mtf "1.8.6's drop of negative places" statusbar/StatusBar.x 's/int on = p\.x == -1 && p\.y == -1 \? 0 : DMPtrIPadNative\(p, &n\);/int on = (p.x < 0 || p.y < 0) ? 0 : 1; n = p;/'
 mtf "the reveal over a full-screen app reading the space's origin" statusbar/BarReveal.h 's/known && DMPtrIPadNative\(p, &n\) > 0 \?/known \&\& p.x >= 0 ?/'
 mtf "a reading taken while the pointer moved" statusbar/PointerRegion.h 's/if \(gDMPtrAnyAt != t0 \|\| isnan\(g\.x\)/if (isnan(g.x)/'
 mtf "the hovers left on with the iPad alone" statusbar/PointerRegion.h 's/        \} else if \(!other && h\) \{/        } else if (0 \&\& h) {/'
-mtf "the push followed whatever display it came from" statusbar/MacSwitcher.h 's/        if \(!other && !gMSWGestureScreen && DMMSWForMain\(\)\) \@try \{ DMMSWTrackBegin/        if (!gMSWGestureScreen \&\& DMMSWForMain()) \@try { DMMSWTrackBegin/'
-mtf "review: the TV's own push (its gesture manager) taken for one from another display" statusbar/MacSwitcher.h 's/BOOL other = !gMSWGestureScreen && DMMSWGesturesOn\(\)/BOOL other = DMMSWGesturesOn()/'
-mtf "review: the TV's own push (its pan on the TV) taken for one from another display" statusbar/MacSwitcher.h 's/    if \(on && on != \[UIScreen mainScreen\]\) return NO;\n//'
-mtf "the Mac Switcher opened at the lift of a push from another display" statusbar/MacSwitcher.h 's/ && DMMSWGesturesOn\(\) && DMMSWFromOtherNow\(\)\) \{/ \&\& DMMSWGesturesOn() \&\& 0) {/'
-mtf "row 6.6 (d39): a push from another display that iPadOS ends on Home took the iPad Home" statusbar/MacSwitcher.h 's/if \(!inside && eff >= 1 && eff <= 4 && gMSWGestHooked/if (!inside \&\& eff >= 1 \&\& eff <= 3 \&\& gMSWGestHooked/'
-mtf "the stay after Home and the App Switcher went through (1.8.7 d27's place)" statusbar/MacSwitcher.h 's/(    if \(!inside && eff >= 1 && eff <= 4 && gMSWGestHooked.*?\n    \}\n)(    if \(inside \|\| \(eff != 3.*?\n)/$2$1/s'
+mtf "the push followed whatever display it came from" statusbar/MSBDMacSwitcher.m 's/        if \(!other && !gMSWGestureScreen && DMMSWForMain\(\)\) \@try \{ DMMSWTrackBegin/        if (!gMSWGestureScreen \&\& DMMSWForMain()) \@try { DMMSWTrackBegin/'
+mtf "review: the TV's own push (its gesture manager) taken for one from another display" statusbar/MSBDMacSwitcher.m 's/BOOL other = !gMSWGestureScreen && DMMSWGesturesOn\(\)/BOOL other = DMMSWGesturesOn()/'
+mtf "review: the TV's own push (its pan on the TV) taken for one from another display" statusbar/MSBDMacSwitcher.m 's/    if \(on && on != \[UIScreen mainScreen\]\) return NO;\n//'
+mtf "the Mac Switcher opened at the lift of a push from another display" statusbar/MSBDMacSwitcher.m 's/ && DMMSWGesturesOn\(\) && DMMSWFromOtherNow\(\)\) \{/ \&\& DMMSWGesturesOn() \&\& 0) {/'
+mtf "row 6.6 (d39): a push from another display that iPadOS ends on Home took the iPad Home" statusbar/MSBDMacSwitcher.m 's/if \(!inside && eff >= 1 && eff <= 4 && gMSWGestHooked/if (!inside \&\& eff >= 1 \&\& eff <= 3 \&\& gMSWGestHooked/'
+mtf "the stay after Home and the App Switcher went through (1.8.7 d27's place)" statusbar/MSBDMacSwitcher.m 's/(    if \(!inside && eff >= 1 && eff <= 4 && gMSWGestHooked.*?\n    \}\n)(    if \(inside \|\| \(eff != 3.*?\n)/$2$1/s'
 mtf "the strip not watched" statusbar/StatusBar.x 's/\[strip addGestureRecognizer:\[\[UIHoverGestureRecognizer alloc\] initWithTarget:sink action:\@selector\(hover:\)\]\]; \}/}/'
 mtf "a system gestures window's hover dropped (its -window is nil)" statusbar/PointerRegion.h 's/UIWindow \*w = \[v isKindOfClass:\[UIWindow class\]\] \? \(UIWindow \*\)v : v\.window;/UIWindow *w = v.window;/'
 mtf "the turned strip's point taken for a reading" statusbar/PointerRegion.h 's/    if \(!learn\) return;\n//'

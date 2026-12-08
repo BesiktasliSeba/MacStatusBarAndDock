@@ -16,13 +16,14 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 if [ -n "$AMH_KEEP" ]; then W=$AMH_KEEP; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi   # (AMH_KEEP=<dir>: the builds kept there)
-SB0=${AMH_SB:-../statusbar/AppMenus.h}; SBX0=${AMH_SBX:-../statusbar/StatusBar.x}; APP0=${AMH_APP:-../appbridge/AppMenus.h}; RULES=../common/AppMenuRules.h
+if [ -n "${AMH_SB:-}" ]; then SB0="$AMH_SB"; else awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/orig-AppMenus.h"; SB0="$W/orig-AppMenus.h"; fi
+if [ -n "${AMH_SBX:-}" ]; then SBX0="$AMH_SBX"; else mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; SBX0="$W/sb0/StatusBar.x"; fi; APP0=${AMH_APP:-../appbridge/AppMenus.h}; RULES=../common/AppMenuRules.h
 fnst() { awk -v n="$2(" '(index($0, "static ") == 1 || index($0, "__attribute__((noinline)) static ") == 1) && index($0, n) {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # a static function by its name
 fnx() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }                             # a function by its first line
 SCEN="word switch tap minute gone front nohold touch touchend"
 
 build() {   # $1 SpringBoard's AppMenus.h, $2 its StatusBar.x, $3 the app's AppMenus.h, $4 dir, $5 quiet
-  local d=$4; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"
+  local d=$4; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"; cp ../common/AppBridgeRoute.h "$d/AppBridgeRoute.h"
   local sub='s/"com\.besiktasliseba\.appbridge\.appmenus"/TSwitchName()/g; s/"com\.besiktasliseba\.appbridge\./TPFX "/g; s/\[NSBundle mainBundle\]\.bundleIdentifier/TBundle()/g'
   { awk '/^static BOOL gAMOn = YES;/ {f=1} f {print} f && /^static void DMAMFrontSeen(On)?\(SBApplication \*app(, int display)?\) \{/ {g=1} g && /^[}]/ {exit}' "$1"
     fnst "$1" DMAMApplyPref
@@ -82,6 +83,7 @@ check "no em dash in the test" "! grep -q \$'\\xe2\\x80\\x94' test-appmenushold.
 
 # made-to-fail copies: each must make at least one scenario fail
 mtf() {   # $1 what, $2 file (sb|sbx|app), $3 sed
+  [ -n "$AMH_NO_MTF" ] && return
   local d="$W/m$((++mi))" s=$SB0 x=$SBX0 a=$APP0 src out
   mkdir -p "$d"
   case $2 in sb) src=$SB0; s="$d/AppMenus-sb.h"; out=$s;; sbx) src=$SBX0; x="$d/StatusBar.x"; out=$x;; *) src=$APP0; a="$d/AppMenus-app.h"; out=$a;; esac

@@ -3,5 +3,3 @@
 # held feature never ships by accident) and every other marker to be present. Take a line out when its feature ships (and flip its constant).
 # <marker> <release it comes back in> <why>
 scroll-menus - Scroll Menus That Don't Fit, the menu bar arrows (statusbar/StatusBar.x MSBD_SCROLL_MENUS_SHIPPED 0): removed in 1.8.9.5; this line goes when its code is taken out
-downloads-mac-style - Stack Style (Mac fan and grid): switched off (common/DownloadsStackStyle.h MSBD_DL_STYLE_SHIPPED 0): the first open after a Downloads From change can show the old layout
-downloads-mac-pile - Stack Style (the Mac pile on the Downloads Dock icon): switched off with the fan and grid (MSBD_DL_STYLE_SHIPPED 0)

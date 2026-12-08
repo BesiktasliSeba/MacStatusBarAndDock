@@ -189,10 +189,10 @@ __attribute__((constructor)) static void MSBDLoad(void) {
         if (!(kPayloads[i].where & kind)) continue;
         if (rowsOnly && !(kPayloads[i].where & kRow)) continue;
 #if !MSBD_LINE_DOCK
-        if (strcmp(kPayloads[i].name, "MixAudio") == 0 && (MSBDAppExtension(path) || MSBDStockBar())) continue;   // (and never in app extensions: widgets and keyboards would only pay for AVFoundation, audio audit F15c)
+        if (strcmp(kPayloads[i].name, "MixAudio") == 0 && MSBDStockBar()) continue;
         if (kPayloads[i].where == kUIKit) {
             if (!bundleRead) { bundleRead = 1; MSBDReadMainBundleInfo(path, bid, sizeof(bid), ext, sizeof(ext)); }
-            if (!MSBDPartWantedInProcess(kPayloads[i].name, path, bid, ext)) continue;   // (MixAudio: every bundled process but an extension, as in 1.8.9.2)
+            if (!MSBDPartWantedInProcess(kPayloads[i].name, path, bid, ext)) continue;   // (MixAudio: every bundled process but an extension, plus WebKit's GPU process on 17-18)
         }
 #endif
 #if DEBUG

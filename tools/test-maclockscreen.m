@@ -102,18 +102,17 @@ int main(void) { @autoreleasepool {
         CHECK(MLPartWanted(&on, kMLPartCards) && MLPartWanted(&on, kMLPartUser), "iPadOS %d: cards and the user block on by default", os);
         CHECK(MLPartWanted(&on, kMLPartPair), "iPadOS %d: Wi-Fi and Battery wanted by its switch alone (what is drawn decides at run time, 12.1)", os);
     }
-    // 1.8.9.5 (as 1.8.9.2): Group Notifications by App stays switched off: off by default, and a stored YES (an
-    // earlier build's or a test build's) reads as off on every iPadOS with the master on or off, so the part is never wanted (no grouping hook,
-    // no cell hidden, no strip, no secondary-click watch)
+    // 1.8.9.6: Group Notifications by App shown again (MLS_GROUP_NOTIFS_SHIPPED 1, hosted per iPadOS): off by default; a stored YES wants the
+    // part while the master is on, never with the master off
     for (int os = 15; os <= 18; os++) {
         MLSettings defOn = MLSettingsFrom(@{ @"enabled": @YES }, os);
         CHECK(!defOn.groupNotifications && !MLPartWanted(&defOn, kMLPartGroupNotifs), "iPadOS %d: groupNotifications defaults OFF even when master is ON", os);
         MLSettings g = MLSettingsFrom(@{ @"enabled": @YES, @"groupNotifications": @YES }, os);
-        CHECK(!g.groupNotifications && !MLPartWanted(&g, kMLPartGroupNotifs), "iPadOS %d: held grouping: groupNotifications YES stored, master ON -> off, part not wanted", os);
+        CHECK(g.groupNotifications && MLPartWanted(&g, kMLPartGroupNotifs), "iPadOS %d: groupNotifications YES with master ON -> part wanted", os);
         MLSettings gOff = MLSettingsFrom(@{ @"enabled": @NO, @"groupNotifications": @YES }, os);
-        CHECK(!gOff.groupNotifications && !MLPartWanted(&gOff, kMLPartGroupNotifs), "iPadOS %d: held grouping: groupNotifications YES stored, master OFF -> off, part not wanted", os);
+        CHECK(gOff.groupNotifications && !MLPartWanted(&gOff, kMLPartGroupNotifs), "iPadOS %d: groupNotifications YES with master OFF -> part not wanted", os);
     }
-    CHECK(MLS_GROUP_NOTIFS_SHIPPED == 0, "1.8.9.5: grouping held (MLS_GROUP_NOTIFS_SHIPPED 0)");
+    CHECK(MLS_GROUP_NOTIFS_SHIPPED == 1, "1.8.9.6: Group Notifications by App shown (MLS_GROUP_NOTIFS_SHIPPED 1)");
     // ---- 29 Nov 22:20: the name over "Swipe up to open" (15.6.1 Face ID, measured 30 Nov on an 11-inch iPad, 1194 x 834 landscape) ----
     {
         CGRect parked = CGRectMake(528.5, 802.5, 137, 20.5);          // the teachable label: parked, model alpha 0
@@ -413,6 +412,16 @@ int main(void) { @autoreleasepool {
     CHECK(pl.length && [txt rangeOfString:@".dylib"].location == NSNotFound && [txt rangeOfString:@"Lynx"].location == NSNotFound, "the state file holds part labels only, no file or tweak name");
     int none5[kMLPartCount] = {0};
     CHECK([MLStateDict(none5, NO, NO) count] == 0 && !MLStateHandled(@{}, 0) && !MLStateHandled(nil, 0) && !MLStateHandled((id)@"x", 0), "nothing handled: an empty file; junk reads as nothing");
+    {   // (F50R, 1.8.9.6: Group Notifications by App's place never showed it: unavailable, never "another tweak changes it")
+        int hd[kMLPartCount] = {0};
+        hd[kMLPartGroupNotifs] = kMLWhyHost; hd[kMLPartClock] = kMLWhyView;
+        NSDictionary *sh = MLStateDict(hd, NO, NO);
+        CHECK(MLStateUnavailable(sh, kMLPartGroupNotifs) && !MLStateHandled(sh, kMLPartGroupNotifs) && MLStateHandled(sh, kMLPartClock) && !MLStateUnavailable(sh, kMLPartClock),
+              "a dead host: its part unavailable in the state file, not handled by another modification (others unchanged)");
+        CHECK(!strcmp(MLWhyWord(kMLWhyHost), "host") && !strcmp(MLWhyWord(kMLWhyHost + 1), "?") && !strcmp(MLWhyWord(kMLWhyOutcome), "outcome"), "the words: host, and nothing past it");
+        CHECK(!MLStateUnavailable(@{}, kMLPartGroupNotifs) && !MLStateUnavailable(nil, kMLPartGroupNotifs) && !MLStateUnavailable((id)@"x", kMLPartGroupNotifs)
+              && !MLStateUnavailable(MLStateDict(none5, NO, NO), kMLPartGroupNotifs), "nothing unavailable: an empty file; junk reads as available");
+    }
     // ---- the 17/18 poster's identity (1.8.9 pass: the black backdrop): the routes 17.5.1 and 18.5 answer, typed, a new source when the poster or its version changes ----
     NSUUID *pa = [[NSUUID alloc] initWithUUIDString:@"6F0C2B1E-1111-4A2B-9C3D-000000000001"], *pb = [[NSUUID alloc] initWithUUIDString:@"6F0C2B1E-2222-4A2B-9C3D-000000000002"];
     TPosterConfig18 *c18 = TConfig(pa, 1, 0);

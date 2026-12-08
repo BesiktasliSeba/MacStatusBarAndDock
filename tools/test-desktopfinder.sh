@@ -1,11 +1,12 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the desktop as Finder's (1.7.8, the 1.7.7 regression's bug 4): a touch on the desktop keeps the native windows (Finder, Activity
 # Monitor) active and in front of the app windows -- it sent them behind them, so a desktop icon dragged to a Finder window that had been in front
 # of an app window found it gone (17.5) --, and the keys follow what was clicked last: the desktop while it has them (an icon, a selection, a name
 # edited on it), the native window once it is touched again. As built: statusbar/NativeWindow.h, Desktop.h, StatusBar.x.
 set -e
 cd "$(dirname "$0")"
-N=../statusbar/NativeWindow.h; D=../statusbar/Desktop.h; S=../statusbar/StatusBar.x
+N=../statusbar/MSBDNativeWindowFinder.m; D=../statusbar/MSBDDesktopNotes.m; S=../statusbar/MSBDInputRouter.x
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$N"; }

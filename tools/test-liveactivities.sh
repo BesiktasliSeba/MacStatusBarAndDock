@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # Mac test of Live Activities in the menu bar (1.8.4 item 1): the plain C (common/LiveActivities.h, test-liveactivities.c), and the wiring in
 # SpringBoard (statusbar/LiveActivities.h, LiveActivityApps.h, StatusBar.x), Settings (the switch and its Activities page, found by the Settings
 # search) and the crash guard's map. The private calls: every one in a table of the types it was read with, and the 17/18 path off on every
@@ -6,10 +7,13 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 fails=0
 clang -O2 -Wall -o "$W/tla" test-liveactivities.c && "$W/tla" || fails=1
 
-L=../statusbar/LiveActivities.h; A=../statusbar/LiveActivityApps.h; X=../statusbar/StatusBar.x; P=../statusbar/macstatusbarprefs/Resources/Root.plist
+awk '/^\/\/ ==== SECTION: LiveActivities ====$/{f=1;next} /^\/\/ ==== END SECTION: LiveActivities ====$/{f=0} /^\/\/ ==== SECTION: LiveActivityApps ====$/{a=1;next} /^\/\/ ==== END SECTION: LiveActivityApps ====$/{a=0;next} f && !a {print}' ../statusbar/MSBDSystemMenus.m > "$W/LiveActivities.h"
+awk '/^\/\/ ==== SECTION: LiveActivityApps ====$/{a=1;next} /^\/\/ ==== END SECTION: LiveActivityApps ====$/{exit} a{print}' ../statusbar/MSBDSystemMenus.m > "$W/LiveActivityApps.h"
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; L="$W/LiveActivities.h"; A="$W/LiveActivityApps.h"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; X="$W/sb0/StatusBar.x"; P=../statusbar/macstatusbarprefs/Resources/Root.plist   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 LP=../statusbar/macstatusbarprefs/Resources/LiveActivities.plist; C=../statusbar/macstatusbarprefs/MSBRootListController.m
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
@@ -181,8 +185,8 @@ check "L9: a change that keeps the state (Now Playing's art or words, a timer re
 check "the crash guard: a crash in the feature's code turns Live Activities in Menu Bar off; in the apps' path only Apps" \
   "grep -q '^target liveActivities pref com.besiktasliseba.macstatusbar liveActivities 0 1 Live Activities in Menu Bar|' crashmap-rules.txt \
    && grep -q '^target liveActivitiesApps pref com.besiktasliseba.macstatusbar liveActivitiesApps 0 1 Apps|' crashmap-rules.txt \
-   && grep -q '^sym MacStatusBarCore ^_\\*DMLA(?!Apps)\\[A-Z\\] liveActivities$' crashmap-rules.txt && grep -q '^file MacStatusBarCore ^LiveActivityApps\\\\.h\$ liveActivitiesApps$' crashmap-rules.txt \
-   && grep -q '^file MacStatusBarCore ^LiveActivities\\\\.h\$ liveActivities$' crashmap-rules.txt"
+   && grep -Eq '^sym MacStatusBarCore .*(DMLAApps|DMLAActivityObserver|DMLAHost).* liveActivitiesApps$' crashmap-rules.txt \
+   && grep -Eq '^sym MacStatusBarCore .*(DMLA\(\?!Apps\)|MSBDLA).* liveActivities$' crashmap-rules.txt"
 check "logs never name a track, a caller or a timer (short ids, kinds and counts only)" \
   "! grep -E 'DMLog\\(.*(it\\.title|it\\.subtitle|displayName|\\.title\\]|title\\])' $L $A"
 check "no em dash in the feature's code, test or Settings texts" "! grep -q \$'\\xe2\\x80\\x94' $L $A ../common/LiveActivities.h test-liveactivities.c $LP"

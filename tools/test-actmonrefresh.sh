@@ -1,5 +1,6 @@
 #!/bin/bash
-# Mac test of Activity Monitor's in-place refresh (statusbar/ActivityMonitor.h, -dm_rebuildRowsInPlace:), as built. 1.7.7 RC, A12Z 18.5: opened
+# FEATURE: system-utils
+# Mac test of Activity Monitor's in-place refresh (statusbar/MSBDSystemUtilities.m, -dm_rebuildRowsInPlace:), as built. 1.7.7 RC, iPadOS 18.5: opened
 # from the App Library's search over a Finder window, the window's quick second reading put the new rows in the data source BEFORE
 # -performBatchUpdates:; the list, whose rows were not up to date (its first layout still to come), read the data source again as the updates
 # began, found the new count, and the added rows counted twice: "invalid batch updates", SpringBoard aborted (Safe Mode). Now the work UIKit
@@ -8,7 +9,7 @@
 # is reloaded.
 set -e
 cd "$(dirname "$0")"
-A=../statusbar/ActivityMonitor.h
+A=../statusbar/MSBDSystemUtilities.m
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$A"; }

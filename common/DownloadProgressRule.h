@@ -226,6 +226,8 @@ static inline size_t MSBDDLStemLength(const char *name) {
 
 // Deduplicates a vnode-watched entry against an active supported task (Safari, Finder, Files):
 // Returns 1 if the supported task covers this filesystem entry so no duplicate temporary row or double bounce occurs.
+// Partial suffixes (.download, .crdownload, .part, .partial, .tmp, leading-dot .icloud) are stripped on both sides first
+// so Safari's "<name>" row covers an NSProgress or vnode entry named "<name>.download".
 static inline int MSBDDLSupportedCoversVnode(const char *supFolder, const char *supDestPath, const char *supDisplayName,
                                              const char *vnodeFolder, const char *vnodePath, const char *vnodeDisplayName) {
     if (supDestPath && supDestPath[0] && vnodePath && vnodePath[0] && strcmp(supDestPath, vnodePath) == 0) {
@@ -234,18 +236,49 @@ static inline int MSBDDLSupportedCoversVnode(const char *supFolder, const char *
     // Safari downloads stream inside Safari's container before import into Downloads (so supFolder may be empty or Safari's container).
     int folderMatch = (!supFolder || !supFolder[0]) || (vnodeFolder && strcmp(supFolder, vnodeFolder) == 0);
     if (folderMatch && supDisplayName && supDisplayName[0] && vnodeDisplayName && vnodeDisplayName[0]) {
-        if (MSBDDLStrCaseEq(supDisplayName, vnodeDisplayName)) return 1;
-        size_t sLen = MSBDDLStemLength(supDisplayName);
-        size_t vLen = MSBDDLStemLength(vnodeDisplayName);
+        char supBuf[256], vnodeBuf[256];
+        const char *sName = supDisplayName;
+        const char *vName = vnodeDisplayName;
+        if (MSBDDLClassifyFilename(supDisplayName, /*allowICloudStub=*/1, supBuf, sizeof(supBuf), NULL) && supBuf[0]) {
+            sName = supBuf;
+        }
+        if (MSBDDLClassifyFilename(vnodeDisplayName, /*allowICloudStub=*/1, vnodeBuf, sizeof(vnodeBuf), NULL) && vnodeBuf[0]) {
+            vName = vnodeBuf;
+        }
+        if (MSBDDLStrCaseEq(sName, vName)) return 1;
+        size_t sLen = MSBDDLStemLength(sName);
+        size_t vLen = MSBDDLStemLength(vName);
         if (sLen > 0 && sLen == vLen) {
             int eq = 1;
             for (size_t i = 0; i < sLen; i++) {
-                if (MSBDDLLower(supDisplayName[i]) != MSBDDLLower(vnodeDisplayName[i])) { eq = 0; break; }
+                if (MSBDDLLower(sName[i]) != MSBDDLLower(vName[i])) { eq = 0; break; }
             }
             if (eq) return 1;
         }
     }
     return 0;
+}
+
+// Detects when an active Safari _SFDownload transitions to finished even on iPadOS versions where _SFDownload uses
+// WKDownloadDelegate (-downloadDidFinish:) or transitions to isIdle before _downloadDidFinish: runs.
+static inline int MSBDDLSafariIdleCompleted(int wasActive, int wasCancelledOrFailed, int isIdleNow, int hasCompletedPath,
+                                            int64_t bytesLoaded, int64_t bytesExpected, double progress) {
+    if (!wasActive || wasCancelledOrFailed) return 0;
+    if (hasCompletedPath) return 1;
+    if (!isIdleNow) return 0;
+    if (bytesExpected > 0 && bytesLoaded >= bytesExpected) return 1;
+    if (progress >= 0.999) return 1;
+    if (bytesExpected <= 0 && bytesLoaded > 0) return 1;
+    return 0;
+}
+
+// Guard for unlinking Safari's leftover 0-byte "<name>.download" placeholder after user cancellation:
+// allows unlink ONLY for a newly-created (not present at baseline), regular, 0-byte file ending in ".download".
+static inline int MSBDDLMayUnlinkCancelledPlaceholder(int isRegularFile, int64_t fileSize, int existedAtBaseline, const char *filename) {
+    if (!isRegularFile || fileSize != 0 || existedAtBaseline || !filename) return 0;
+    size_t len = strlen(filename);
+    if (len <= 9) return 0;   // must have a non-empty stem before ".download"
+    return MSBDDLHasSuffixCase(filename, len, ".download");
 }
 
 // Evaluates an inode-tracked vnode file's state at time `now`:

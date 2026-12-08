@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of where a sticky note is shown when its Home Screen page has no clear frame of its size (1.8.8.2): the rules (common/StickyNotes.h
 # MSBDStickyPlaceClearFit and MSBDStickyTrimClear, test-stickyfit.m, with the numbers of a device pass where the Dock set at a side left a note
 # under an app icon) and site checks that every place a note is put uses it (page 1's and the other pages' layouts, the drop, the top bar's move,
@@ -8,7 +9,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-DN=${MSB_DN:-../statusbar/DesktopNotes.h}; N=${MSB_N:-../common/StickyNotes.h}
+if [ -z "${MSB_DN:-}" ]; then awk '/^\/\/ ==== DesktopNotes \(/,/^\/\/ ==== end DesktopNotes ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-notes.h"; DN="$W/sec-notes.h"; else DN="$MSB_DN"; fi; N=${MSB_N:-../common/StickyNotes.h}
 mkdir -p "$W/common"; cp "$N" "$W/common/StickyNotes.h"
 if clang -O2 -fobjc-arc -Wall -Wno-unused-function -I"$W" -framework Foundation -framework CoreGraphics -o "$W/tsf" test-stickyfit.m 2> "$W/cc.txt"; then
   "$W/tsf" || fails=1

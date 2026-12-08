@@ -127,8 +127,10 @@ static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHo
 static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }
 static void DMQuitNoteInstance(NSString *bundleID) { (void)bundleID; }   // (the quit's own instance and its late clean-up: test-quitpurge has the rule)
 static BOOL DMQuitActsOn(NSString *bundleID) { (void)bundleID; return YES; }
+static int DMAppPid(NSString *bundleID) { return bundleID && gRQRunning[bundleID] ? gRQRunning[bundleID].intValue : 0; }   // (the app's process as the model has it: its pid, 0 once ended)
+static int DMQuitOrphanProcessesForBundle(NSString *bundleID) { (void)bundleID; return 0; }   // (1.8.9.6: the app's leftover processes after the quit; this model keeps none)
 static void DMWindowPinOnKeyLifecycle(NSString *key, BOOL closedOrQuit, BOOL enteredFullScreen) { (void)key; (void)closedOrQuit; (void)enteredFullScreen; }
-static void DMCrashRecordUserQuitImpl(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
+static void MSBDCrashReporterRecordUserQuit(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 static NSString *gRQAerialBundle; static UIView *gRQAerialStage;
 static UIView *DMStageForBundle(NSString *bundleID) { return gRQAerialBundle && [bundleID isEqualToString:gRQAerialBundle] ? gRQAerialStage : nil; }
 static BOOL DMMSWBundleAway(NSString *b) { return NO; }

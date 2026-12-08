@@ -35,25 +35,27 @@ FEATURES = [
     ('DMHomeAdapt', 'homeAdapt', ['pref', 'com.besiktasliseba.macstatusbar', 'homeMinimizesAdapt', '0', '1'], ['Pointer', 'Minimizes']),
 ]
 HEAD = re.compile(r'^(__attribute__\(\(noinline\)\) )?static [^;=(]*?\b(\w+)\((.*)\)\s*\{')   # (a function's first line, at column 0)
-files = [os.path.join(sbdir, 'StatusBar.x')] + sorted(glob.glob(os.path.join(sbdir, '*.h')))
+srcx = [f for f in (os.path.join(sbdir, 'StatusBar.x'), os.path.join(sbdir, 'MSBDWindowCore.x')) if os.path.exists(f)]   # (Wave 2 M07: the code moved to MSBDWindowCore.x is read where it is now)
+files = srcx + sorted(glob.glob(os.path.join(sbdir, '*.h')))
 text = {f: open(f, errors='replace').read().split('\n') for f in files}
 sbx = files[0]
 for prefix, target, spec, names in FEATURES:
     # where StatusBar.x defines them (their first lines are what the build's line table gives make-crashmap.py)
     defs = {}
-    for i, t in enumerate(text[sbx]):
-        m = HEAD.match(t)
-        if m and m.group(2).startswith(prefix): defs.setdefault(m.group(2), []).append((i + 1, bool(m.group(1))))
+    for fx in srcx:
+        for i, t in enumerate(text[fx]):
+            m = HEAD.match(t)
+            if m and m.group(2).startswith(prefix): defs.setdefault(m.group(2), []).append((i + 1, bool(m.group(1)), fx))
     want = sorted(prefix + n for n in names)
     check(sorted(defs) == want and all(len(v) == 1 for v in defs.values()),
-          '%s: StatusBar.x defines %s, each once (found: %s)' % (target, ', '.join(want), ', '.join('%s:%s' % (n, [l for l, _ in v]) for n, v in sorted(defs.items()))))
+          '%s: StatusBar.x defines %s, each once (found: %s)' % (target, ', '.join(want), ', '.join('%s:%s' % (n, [l for l, *_ in v]) for n, v in sorted(defs.items()))))
     # by their real place: file StatusBar.x, the section their first line sits under (make-crashmap.py's section_of), their blocks too
     hits = [0] * len(rules)
     wrong = []
     for n, v in sorted(defs.items()):
-        sec = g['section_of'](os.path.dirname(os.path.abspath(sbx)), os.path.basename(sbx), v[0][0])
+        sec = g['section_of'](os.path.dirname(os.path.abspath(v[0][2])), os.path.basename(v[0][2]), v[0][0])
         for s in ('_' + n, '___' + n + '_block_invoke', '___' + n + '_block_invoke_2'):
-            t = g['classify']('MacStatusBarCore', s, os.path.basename(sbx), sec, rules, im, hits)
+            t = g['classify']('MacStatusBarCore', s, os.path.basename(v[0][2]), sec, rules, im, hits)
             if t != target: wrong.append('%s -> %s [%s]' % (s, t, sec[:40]))
     check(defs and not wrong, '%s: every one of them and its blocks is %s at its real place in StatusBar.x, not Stock status bar mode' % (prefix, target) + (' -- not: ' + '; '.join(wrong) if wrong else ''))
     byname = sorted(set(g['classify']('MacStatusBarCore', '_' + n, '', '', rules, im, [0] * len(rules)) for n in defs))
@@ -142,7 +144,8 @@ if [ -z "$HAM_RULES$HAM_SB_DIR" ]; then
   mtf() {   # $1 what, $2 r (the rules) or x (StatusBar.x), $3 perl expression on that file (the whole file at once)
     local d="$W/m$((++k))" r=$R0 x=$D0; mkdir -p "$d"
     if [ "$2" = r ]; then r=$d/crashmap-rules.txt; perl -0777 -pe "$3" "$R0" > "$r"; cmp -s "$r" "$R0" && { echo "FAIL  made to fail ($1): the copy did not change"; fails=1; return; }
-    else x=$d/sb; mkdir -p "$x"; cp "$D0"/*.h "$x/"; perl -0777 -pe "$3" "$D0/StatusBar.x" > "$x/StatusBar.x"; cmp -s "$x/StatusBar.x" "$D0/StatusBar.x" && { echo "FAIL  made to fail ($1): the copy did not change"; fails=1; return; }; fi
+    else x=$d/sb; mkdir -p "$x"; cp "$D0"/*.h "$x/"; perl -0777 -pe "$3" "$D0/StatusBar.x" > "$x/StatusBar.x"; [ ! -f "$D0/MSBDWindowCore.x" ] || perl -0777 -pe "$3" "$D0/MSBDWindowCore.x" > "$x/MSBDWindowCore.x"   # (Wave 2 M07: the expression on both files, the moved code's too)
+      cmp -s "$x/StatusBar.x" "$D0/StatusBar.x" && { [ ! -f "$D0/MSBDWindowCore.x" ] || cmp -s "$x/MSBDWindowCore.x" "$D0/MSBDWindowCore.x"; } && { echo "FAIL  made to fail ($1): the copy did not change"; fails=1; return; }; fi
     if python3 -I "$W/check.py" "$r" "$x" > "$d/out.txt" 2>&1; then echo "FAIL  made to fail ($1): still passes"; fails=1
     else echo "PASS  made to fail ($1): caught ($(grep -c '^FAIL' "$d/out.txt") check(s) fail)"; fi
   }
@@ -156,7 +159,8 @@ if [ -z "$HAM_RULES$HAM_SB_DIR" ]; then
   mtf "the key scan inlined into the tick" x 's/^__attribute__\(\(noinline\)\) (static void DMHomeAwayScanKeys\(void\) \{)/$1/m'
   mtf "the hooks' install inlined into the preferences' read" x 's/^__attribute__\(\(noinline\)\) (static void DMHomeAwayHookKeys\(void\) \{)/$1/m'
   mtf "the gesture's lift inlined into the Mac Switcher's" x 's/^__attribute__\(\(noinline\)\) (static void DMHomeAwayLift\(void\) \{)/$1/m'
-  mtf "a new function of it (the tick calls it), not in the list" x 's/^(static void DMTickBody\(void\) \{\n)/static void DMHomeAwayNewOne(void) { }\n$1    DMHomeAwayNewOne();\n/m'
+  # (Wave 2 M02: DMTickBody is in MSBDCoreInit.x now, which this map check does not read: the new function sits before the key scan the tick calls)
+  mtf "a new function of it (the tick's key scan calls it), not in the list" x 's/^(__attribute__\(\(noinline\)\) static void DMHomeAwayScanKeys\(void\) \{[^\n]*\n)/static void DMHomeAwayNewOne(void) { }\n$1    DMHomeAwayNewOne();\n/m'
   mtf "the rules without Adapt to Trackpad & Mouse's rule" r 's/^sym MacStatusBarCore \^_\*DMHomeAdapt\[A-Z\] homeAdapt\n//m'
   mtf "Adapt's rule taking Home Minimizes Windows' target" r 's/^(sym MacStatusBarCore \^_\*DMHomeAdapt\[A-Z\]) homeAdapt$/$1 homeMinimizes/m'
   mtf "Adapt's target never set read as off" r 's/^(target homeAdapt pref com\.besiktasliseba\.macstatusbar homeMinimizesAdapt) 0 1 /$1 0 0 /m'

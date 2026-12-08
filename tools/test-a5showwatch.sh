@@ -4,7 +4,7 @@
 # there. Asked among the current desktop's windows, first found, it ended at once for a restored window of another desktop (DMMSWNewStage marks it away first) and for a
 # window opened again while the one it replaces was still on its way out: invisible for good, a real Dock tap did not bring it back (M1, Aerial 5.1, 5 Nov).
 cd "$(dirname "$0")"
-S=../statusbar/StatusBar.x
+S=../statusbar/MSBDLegacyEngines.x
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$S"; }

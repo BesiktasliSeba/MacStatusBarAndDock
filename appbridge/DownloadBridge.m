@@ -50,6 +50,7 @@ static NSString *MABDLPlistPath(void) {
 static int gMABDLMode = 0;   // 1 = Safari, 2 = Files
 static NSHashTable *gSafariObserved = nil;                              // weak<_SFDownload *>
 static NSMapTable<id, NSNumber *> *gSafariFinishWaitAt = nil;           // weak<_SFDownload *> -> @(CACurrentMediaTime) waiting for completedFileURL
+static NSMutableSet<NSString *> *gSafariActiveSeen = nil;               // active download IDs seen before idle transition
 static NSMutableSet<NSString *> *gSafariSilentIDs = nil;                // cancelled / failed UUID strings
 static NSMutableArray<NSDictionary *> *gSafariRecentDone = nil;         // recent finished items kept 3.0 s so SpringBoard sees completion edge
 static BOOL gSafariFlushScheduled = NO;
@@ -174,19 +175,36 @@ static void MABDLSafariFlushNow(void) {
 
     for (id dl in all) {
         NSString *ident = MABDLSafariID(dl);
-        if ([gSafariSilentIDs containsObject:ident]) continue;
+        if ([gSafariSilentIDs containsObject:ident]) { [gSafariActiveSeen removeObject:ident]; continue; }
         BOOL failed = MABDLCallBool(dl, sel_registerName("hasFailedURL"));
-        if (failed) continue;
+        if (failed) { [gSafariActiveSeen removeObject:ident]; continue; }
 
         NSURL *compURL = MABDLCallObj(dl, sel_registerName("completedFileURL"));
         if (![compURL isKindOfClass:[NSURL class]]) compURL = nil;
         NSNumber *waitStart = [gSafariFinishWaitAt objectForKey:dl];
         BOOL isIdle = MABDLCallBool(dl, sel_registerName("isIdle"));
+        uint64_t loaded = MABDLCallU64(dl, sel_registerName("bytesLoaded"));
+        int64_t expected = MABDLCallI64(dl, sel_registerName("bytesExpected"));
+        double prog = MABDLCallDouble(dl, sel_registerName("progress"));
+        int64_t loadedI64 = loaded > (uint64_t)INT64_MAX ? INT64_MAX : (int64_t)loaded;
+
+        if (!waitStart && MSBDDLSafariIdleCompleted([gSafariActiveSeen containsObject:ident] ? 1 : 0, 0, isIdle ? 1 : 0,
+                                                    compURL.path.length > 0 ? 1 : 0, loadedI64, expected, prog)) {
+            [gSafariActiveSeen removeObject:ident];
+            if (compURL.path.length) {
+                MABDLSafariRecordDone(dl, compURL);
+                continue;
+            }
+            if (!gSafariFinishWaitAt) gSafariFinishWaitAt = [NSMapTable weakToStrongObjectsMapTable];
+            waitStart = @(now);
+            [gSafariFinishWaitAt setObject:waitStart forKey:dl];
+        }
 
         if (waitStart) {
             // Download finished streaming; keep at 100% until completedFileURL is imported into Downloads (up to 2.2 s)
             if (compURL.path.length || (now - waitStart.doubleValue) >= 2.2) {
                 [gSafariFinishWaitAt removeObjectForKey:dl];
+                [gSafariActiveSeen removeObject:ident];
                 MABDLSafariRecordDone(dl, compURL);
                 continue;
             }
@@ -195,12 +213,12 @@ static void MABDLSafariFlushNow(void) {
             continue;
         }
 
-        uint64_t loaded = MABDLCallU64(dl, sel_registerName("bytesLoaded"));
-        int64_t expected = MABDLCallI64(dl, sel_registerName("bytesExpected"));
-        double prog = MABDLCallDouble(dl, sel_registerName("progress"));
         if (waitStart) {
             if (expected > 0) loaded = (uint64_t)expected;
             prog = 1.0;
+        } else {
+            if (!gSafariActiveSeen) gSafariActiveSeen = [NSMutableSet set];
+            [gSafariActiveSeen addObject:ident];
         }
         NSString *name = MABDLSafariFilename(dl);
         NSString *dlPath = @"";
@@ -290,8 +308,10 @@ static void (*gOrigSFDidCancel)(id, SEL, id) = NULL;
 static void MABDLSFDidCancel(id self, SEL _cmd, id arg) {
     if (gOrigSFDidCancel) gOrigSFDidCancel(self, _cmd, arg);
     dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *ident = MABDLSafariID(self);
         if (!gSafariSilentIDs) gSafariSilentIDs = [NSMutableSet set];
-        [gSafariSilentIDs addObject:MABDLSafariID(self)];
+        [gSafariSilentIDs addObject:ident];
+        [gSafariActiveSeen removeObject:ident];
         [gSafariFinishWaitAt removeObjectForKey:self];
         MABDLSafariScheduleFlush(YES);
     });
@@ -299,8 +319,10 @@ static void MABDLSFDidCancel(id self, SEL _cmd, id arg) {
 
 static void (*gOrigSFCancel)(id, SEL) = NULL;
 static void MABDLSFCancel(id self, SEL _cmd) {
+    NSString *ident = MABDLSafariID(self);
     if (!gSafariSilentIDs) gSafariSilentIDs = [NSMutableSet set];
-    [gSafariSilentIDs addObject:MABDLSafariID(self)];
+    [gSafariSilentIDs addObject:ident];
+    [gSafariActiveSeen removeObject:ident];
     [gSafariFinishWaitAt removeObjectForKey:self];
     if (gOrigSFCancel) gOrigSFCancel(self, _cmd);
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -312,8 +334,23 @@ static void (*gOrigSFDidFail)(id, SEL, id, id) = NULL;
 static void MABDLSFDidFail(id self, SEL _cmd, id dl, id err) {
     if (gOrigSFDidFail) gOrigSFDidFail(self, _cmd, dl, err);
     dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *ident = MABDLSafariID(self);
         if (!gSafariSilentIDs) gSafariSilentIDs = [NSMutableSet set];
-        [gSafariSilentIDs addObject:MABDLSafariID(self)];
+        [gSafariSilentIDs addObject:ident];
+        [gSafariActiveSeen removeObject:ident];
+        [gSafariFinishWaitAt removeObjectForKey:self];
+        MABDLSafariScheduleFlush(YES);
+    });
+}
+
+static void (*gOrigSFDidFailWK)(id, SEL, id, id, id) = NULL;
+static void MABDLSFDidFailWK(id self, SEL _cmd, id dl, id err, id resumeData) {
+    if (gOrigSFDidFailWK) gOrigSFDidFailWK(self, _cmd, dl, err, resumeData);
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *ident = MABDLSafariID(self);
+        if (!gSafariSilentIDs) gSafariSilentIDs = [NSMutableSet set];
+        [gSafariSilentIDs addObject:ident];
+        [gSafariActiveSeen removeObject:ident];
         [gSafariFinishWaitAt removeObjectForKey:self];
         MABDLSafariScheduleFlush(YES);
     });
@@ -428,8 +465,13 @@ static void MABDLRegisterCancelReceiver(void) {
                     if (MSBDDLHash40(ident.UTF8String) == h40 && MABDLHasMethod(object_getClass(dl), cancelSel, "v16@0:8")) {
                         if (!gSafariSilentIDs) gSafariSilentIDs = [NSMutableSet set];
                         [gSafariSilentIDs addObject:ident];
+                        [gSafariActiveSeen removeObject:ident];
                         [gSafariFinishWaitAt removeObjectForKey:dl];
                         @try { ((void (*)(id, SEL))objc_msgSend)(dl, cancelSel); } @catch (id e) {}
+                        SEL rmSel = sel_registerName("removeDataAndPlaceholderFromDisk");
+                        if (MABDLHasMethod(object_getClass(dl), rmSel, "v16@0:8")) {
+                            @try { ((void (*)(id, SEL))objc_msgSend)(dl, rmSel); } @catch (id e) {}
+                        }
                         MABDLSafariScheduleFlush(YES);
                         break;
                     }
@@ -456,6 +498,7 @@ static void MABDLInstallSafariHooks(void) {
     installed = YES;
 
     SEL sFin = sel_registerName("_downloadDidFinish:");
+    if (!MABDLHasMethod(dlCls, sFin, "v24@0:8@16")) sFin = sel_registerName("downloadDidFinish:");
     if (MABDLHasMethod(dlCls, sFin, "v24@0:8@16")) {
         Method m = class_getInstanceMethod(dlCls, sFin);
         gOrigSFDidFinish = (void (*)(id, SEL, id))method_setImplementation(m, (IMP)MABDLSFDidFinish);
@@ -474,6 +517,12 @@ static void MABDLInstallSafariHooks(void) {
     if (MABDLHasMethod(dlCls, sFail, "v32@0:8@16@24")) {
         Method m = class_getInstanceMethod(dlCls, sFail);
         gOrigSFDidFail = (void (*)(id, SEL, id, id))method_setImplementation(m, (IMP)MABDLSFDidFail);
+    } else {
+        SEL sFailWK = sel_registerName("download:didFailWithError:resumeData:");
+        if (MABDLHasMethod(dlCls, sFailWK, "v40@0:8@16@24@32")) {
+            Method m = class_getInstanceMethod(dlCls, sFailWK);
+            gOrigSFDidFailWK = (void (*)(id, SEL, id, id, id))method_setImplementation(m, (IMP)MABDLSFDidFailWK);
+        }
     }
 
     NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];

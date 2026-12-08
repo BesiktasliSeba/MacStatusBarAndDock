@@ -1,10 +1,12 @@
 #!/bin/bash
+# FEATURE: system-menus
 # Mac test of the battery menu and the Control Center icon (1.7.9 items 1-2): the plain C (common/BatteryMenu.h, test-batterymenu.c) -- built
 # twice where the Charge Limit's job is in the tree: with its rows, and as a tree without the job (its header out of reach) builds it --, and
 # the wiring in SpringBoard (statusbar/BatteryMenu.h, StatusBar.x), Settings (the switch) and the crash guard's map.
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 fails=0
 clang -O2 -Wall -o "$W/tbm" test-batterymenu.c && "$W/tbm" || fails=1
 if [ -f ../common/ChargeLimit.h ]; then   # (the same, as a tree without the job compiles it: BatteryMenu.h and ChargeWhy.h, no ChargeLimit.h beside them)
@@ -13,7 +15,9 @@ if [ -f ../common/ChargeLimit.h ]; then   # (the same, as a tree without the job
     && echo "PASS  without the job's header: no charge rows compiled, the rest as above" || { echo "FAIL  without the job's header"; fails=1; }
 fi
 
-B=../statusbar/BatteryMenu.h; X=../statusbar/StatusBar.x; P=../statusbar/macstatusbarprefs/Resources/Root.plist
+awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.h"
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"
+B="$W/BatteryMenu.h"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; X="$W/sb0/StatusBar.x"; M06=../statusbar/MSBDControlCenterToday.x; P=../statusbar/macstatusbarprefs/Resources/Root.plist
 # ---- the switch in the Settings search: the index (common/TweakIndex.h) read from the real Status Bar page, searched as Settings searches it
 mkdir -p "$W/lib/PreferenceBundles/MacStatusBarPrefs.bundle" "$W/lib/PreferenceLoader/Preferences"; cp "$P" "$W/lib/PreferenceBundles/MacStatusBarPrefs.bundle/Root.plist"
 cat > "$W/tidx.m" <<'OBJC'
@@ -43,14 +47,14 @@ check "the switch: Settings' Battery Menu (batteryMenu, on by default, hidden wi
   "python3 -I -c \"import plistlib,sys; it=plistlib.load(open('$P','rb'))['items']; i=[x.get('id') for x in it].index('BATTERY_MENU'); s=it[i]; g=it[i-1]; sys.exit(0 if s['key']=='batteryMenu' and s['default'] is True and s['cell']=='PSSwitchCell' and s['label']=='Battery Menu' and s['PostNotification']=='com.besiktasliseba.macstatusbar/prefsChanged' and g['cell']=='PSGroupCell' and g.get('stockHides') is True else 1)\" \
    && grep -q 'CFPreferencesCopyValue(CFSTR(MSBD_BATT_MENU_KEY), MSB_DOMAIN' $X && grep -q 'DMBattApplyPref(MSBDBattMenuOn(isBool, isBool && CFBooleanGetValue(bmRef)));' $X"
 check "the crash guard: a crash in the menu's code turns Battery Menu off" \
-  "grep -q '^target batteryMenu pref com.besiktasliseba.macstatusbar batteryMenu 0 1 Battery Menu|the battery menu$' crashmap-rules.txt && grep -q '^file MacStatusBarCore ^(BatteryMenu|ChargeWhy)\\\\.h\$ batteryMenu$' crashmap-rules.txt"
+  "grep -q '^target batteryMenu pref com.besiktasliseba.macstatusbar batteryMenu 0 1 Battery Menu|the battery menu$' crashmap-rules.txt && grep -q '^sym MacStatusBarCore .*(DMBatt|DMOpenBatteryMenu|MSBDBatt).* batteryMenu$' crashmap-rules.txt && grep -q '^file MacStatusBarCore ^(BatteryMenu|ChargeWhy)\\\\.h\$ batteryMenu$' crashmap-rules.txt"
 check "  ... (1.8.8.1) why iPad is not charging too: common/ChargeWhy.h's functions a release build keeps out of line (MSBDBattWhyLine at -Os) are Battery Menu's, not the whole bar's (make-crashmap.py's own code)" \
   "[ \"\$(python3 -I - crashmap-rules.txt <<'PYEOF'
 import sys
 src = open('make-crashmap.py').read().rstrip()
 assert src.endswith('main()'); g = {'__name__': 'bm'}; exec(compile(src[:-len('main()')], 'make-crashmap.py', 'exec'), g)
 targets, images, rules, titles = g['load_rules'](sys.argv[1]); hits = [0] * len(rules); im = images['MacStatusBarCore']['target']
-print(' '.join(g['classify']('MacStatusBarCore', n, f, '', rules, im, hits) for n, f in [('_MSBDBattWhyLine', 'ChargeWhy.h'), ('_MSBDBattWhyDecide', 'ChargeWhy.h'), ('_MSBDBattChargeLine', 'BatteryMenu.h'), ('_MSBDChargeQuietAfterCut', 'ChargeQuiet.x')]))
+print(' '.join(g['classify']('MacStatusBarCore', n, f, '', rules, im, hits) for n, f in [('_MSBDBattWhyLine', 'ChargeWhy.h'), ('_MSBDBattWhyDecide', 'ChargeWhy.h'), ('_MSBDBattChargeLine', 'MSBDSystemMenus.m'), ('_MSBDChargeQuietAfterCut', 'ChargeQuiet.x')]))
 PYEOF
 )\" = 'batteryMenu batteryMenu batteryMenu part' ]"
 check "the battery and the icon are our controls: the status bar's own region action (Control Center for a click) is not run on them" \
@@ -100,7 +104,7 @@ check "Sleep Guard's state as Settings shows it; the helper's notifications the 
 check "1.8.0 (KT 3 Nov): the Control Center icon shows with Battery Menu on, or with our own Control Center the style in force (CCPanel.h DMCCPanelWanted), Battery Menu off too" \
   "fn $B 'static MSBDBattRightSide DMBattCCLayout(' | grep -q 'BOOL want = gBattMenuOn || DMCCPanelWanted();' && fn $B 'static MSBDBattRightSide DMBattCCLayout(' | grep -q 'BOOL show = want && icon.image != nil;' && fn $B 'static MSBDBattRightSide DMBattCCLayout(' | grep -q 'if (want && !icon) {'"
 check "  ... lit while Control Center is open (a highlight behind it, the title pills' 25 %), from its -_willPresent to its -_didDismiss, out again if a close was missed (the tick); gone with the icon (the Lock Screen's layout, a collapsed copy)" \
-  "awk '/^%group CCPresentSeen/,/^%end/' $X | grep -q 'DMBattCCLight(YES);' && awk '/^%group CCIconLight/,/^%end/' $X | grep -q 'DMBattCCLight(NO);' && grep -q '        DMBattCCLight(NO);   // (a close whose -_didDismiss we did not see' $X && fn $B 'static void DMBattCCLightCopy(' | grep -q 'BOOL on = gCCIconLit && icon && !icon.hidden;' && fn $B 'static void DMBattLockLayout(' | grep -q 'kCCPillKey' && grep -q 'kCCButtonKey, kCCPillKey, kMuteIconKey' $X"
+  "awk '/^%group CCPresentSeen/,/^%end/' $M06 | grep -q 'DMBattCCLight(YES);' && awk '/^%group CCIconLight/,/^%end/' $M06 | grep -q 'DMBattCCLight(NO);' && grep -q '        DMBattCCLight(NO);   // (a close whose -_didDismiss we did not see' $X && fn $B 'static void DMBattCCLightCopy(' | grep -q 'BOOL on = gCCIconLit && icon && !icon.hidden;' && fn $B 'static void DMBattLockLayout(' | grep -q 'kCCPillKey' && grep -q 'kCCButtonKey, kCCPillKey, kMuteIconKey' $X"
 check "1.8.6: during a charge hold the bars' batteries show a plug, not iOS's bolt: kept at state 0 (iOS's state given back after), drawn at each bar layout and when the job's state changes" \
   "grep -qF 'DMBattHoldBar(fg);     // (a plug in the battery' $X && grep -qF 'static BOOL DMBattHoldTakes(id battery, long long *state)' $B && grep -qF 'notify_register_dispatch(MSBD_CHARGE_STATE, &t, dispatch_get_main_queue(), ^(int tok) { DMBattHoldEveryBar(); });' $B && grep -qF 'MSBDBattHoldPlug(DMBattChargeWord())' $B"
 check "  ... -setChargingState: hooked only where its types are as read, on each class with its own, the first time a hold is seen" \

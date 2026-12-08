@@ -232,6 +232,7 @@ __attribute__((visibility("default"), used)) BOOL MSBDActMonDockRemove(void) { g
 // (1.8.9.3 / 1.8.9.5: DMLoadPrefs hands Show Downloads in Dock to the Downloads stack's folder watch and Stack Style to the stack -- both Downloads.m,
 //  stand-ins here; outside the constructor; the style's rule is the real one)
 #include "../common/DownloadsStackStyle.h"
+#include "../common/MagnifyIconsDefault.h"   // (1.8.9.6: Magnify Icons' value when never set, Dock.x's gEnabled and DMLoadPrefs)
 static BOOL gDMInCtor;
 static void DMDownloadsSyncWatch(BOOL show) { (void)show; }
 static void DMDownloadsSetStyle(int style) { (void)style; }

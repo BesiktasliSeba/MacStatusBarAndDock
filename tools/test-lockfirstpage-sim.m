@@ -5,9 +5,15 @@
 #include <notify.h>
 
 static int gPass = 0, gFail = 0;
-static void TCheck(BOOL ok, NSString *what) {
-    if (ok) gPass++;
-    else { gFail++; fprintf(stderr, "FAIL: %s\n", what.UTF8String); }
+static void TCheck(BOOL ok, NSString *what, ...) NS_FORMAT_FUNCTION(2, 3);
+static void TCheck(BOOL ok, NSString *what, ...) {
+    if (ok) { gPass++; return; }
+    gFail++;
+    va_list ap;
+    va_start(ap, what);
+    NSString *s = [[NSString alloc] initWithFormat:what arguments:ap];
+    va_end(ap);
+    fprintf(stderr, "FAIL: %s\n", s.UTF8String);
 }
 
 // Isolated test CFPreferences domain & recent file so nothing on the host Mac is touched.
@@ -187,10 +193,12 @@ static void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL b
 // Mock SpringBoard Home Screen classes matching iPadOS 15-18 method encodings
 @interface TPanGesture : UIPanGestureRecognizer
 @property (nonatomic, assign) CGPoint mockTranslation, mockVelocity;
+@property (nonatomic, assign) BOOL mockScrollEvent;   // (a pointer's scroll drives it: UIKit's scroll event, UIEventTypeScroll 10)
 @end
 @implementation TPanGesture
 - (CGPoint)translationInView:(UIView *)v { (void)v; return self.mockTranslation; }
 - (CGPoint)velocityInView:(UIView *)v { (void)v; return self.mockVelocity; }
+- (id)_activeEventOfType:(long long)type { return (self.mockScrollEvent && type == 10) ? [NSObject new] : nil; }
 @end
 
 @interface SBIconScrollView : UIScrollView
@@ -215,6 +223,7 @@ static void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL b
 
 @interface SBRootFolderView : UIView <UIScrollViewDelegate>
 @property (nonatomic, strong) SBIconScrollView *scrollView;
+@property (nonatomic, strong) UIPageControl *pageControl;
 @property (nonatomic, assign) long long firstIconPageIndex;
 @property (nonatomic, assign) long long currentPageIndex;
 @property (nonatomic, assign) BOOL editing;
@@ -229,7 +238,9 @@ static void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL b
 - (void)scrollViewDidScroll:(UIScrollView *)sv;
 - (void)pageControl:(UIPageControl *)pc didMoveCurrentPageToPage:(long long)page;
 @end
+static const void *kTWindowKey = &kTWindowKey;   // (the window a view says it is in; a real UIWindow cannot take subviews in this process)
 @implementation SBRootFolderView
+- (UIWindow *)window { return objc_getAssociatedObject(self, kTWindowKey) ?: [super window]; }
 - (BOOL)isEditing { return self.editing; }
 - (BOOL)isDisplayingPageManagementUI { return self.displayingPageManagementUI; }
 - (CGPoint)contentOffsetForPageAtIndex:(long long)idx {
@@ -348,12 +359,19 @@ static SBIconController *gSharedIC = nil;
 @implementation TOldIconController
 @end
 
+@interface TWindowedView : UIView
+@end
+@implementation TWindowedView
+- (UIWindow *)window { return objc_getAssociatedObject(self, kTWindowKey) ?: [super window]; }
+@end
+
 static id DMSBManager(const char *cls) {
     if (!strcmp(cls, "SBIconController")) return [SBIconController sharedInstance];
     return nil;
 }
 
 #include "LockFirstPage.h"
+#include "lfp-export.inc"   // (MSBDLockFirstPageHoldsHome as MSBDDesktopNotes.m defines it, outside the LockFirstPage section: test-lockfirstpage.sh)
 
 // Stand-ins for extracted real DMOpenFinderViewMenu from StatusBar.x
 typedef struct { int key; int asc; } MSBDSortChoice;
@@ -436,6 +454,7 @@ int main(int argc, char **argv) {
         pc.numberOfPages = 3;
         pc.currentPage = 2;
         pc.delegate = rfv;
+        rfv.pageControl = pc;
         [rfv addSubview:pc];
 
         SBRootFolderController *rfc = [[SBRootFolderController alloc] init];
@@ -514,6 +533,97 @@ int main(int argc, char **argv) {
         [rfv scrollViewDidScroll:sv];
         TCheck(fabs(sv.contentOffset.x - 1024.0) < 0.5, @"interactive scrollViewDidScroll clamps overshoot at page 1");
         sv.mockTracking = NO;
+
+        // 4b. 1.8.9.6 (iPadOS 16.7.7: one mouse wheel click slid page 1 away). A pointer's scroll on the icon scroll view's pan at page 1:
+        //     refused unless toward the Today View on the Home Screen; a finger's pans as before.
+        pan.mockScrollEvent = YES;
+        pan.mockTranslation = CGPointMake(0, -12); pan.mockVelocity = CGPointMake(0, -300);
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"pointer scroll: a vertical wheel click on page 1 refused (Today View on the Home Screen)");
+        pan.mockTranslation = CGPointMake(0, 12); pan.mockVelocity = CGPointMake(0, 300);
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"pointer scroll: the other wheel direction refused too");
+        pan.mockTranslation = CGPointMake(-20, 1); pan.mockVelocity = CGPointMake(-300, 0);
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"pointer scroll: a trackpad's two fingers toward page 2 refused");
+        pan.mockTranslation = CGPointMake(20, 1); pan.mockVelocity = CGPointMake(300, 0);
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"pointer scroll: toward the Today View on the Home Screen begins");
+        gSharedIC.overlayRefused = YES;
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"pointer scroll: toward the menu bar's Today View refused");
+        pan.mockTranslation = CGPointZero; pan.mockVelocity = CGPointZero;
+        TCheck(![sv gestureRecognizerShouldBegin:pan], @"pointer scroll with no direction yet, nothing on the Today side: refused");
+        gSharedIC.overlayRefused = NO;
+        pan.mockScrollEvent = NO;
+        pan.mockTranslation = CGPointMake(0, 12); pan.mockVelocity = CGPointMake(0, 300);
+        TCheck([sv gestureRecognizerShouldBegin:pan], @"a finger's vertical pull still begins (no scroll event on the pan)");
+        //     A move with no finger on it (neither tracking, dragging nor decelerating: the wheel's slide) is held at page 1 too ...
+        TCheck(!sv.isTracking && !sv.isDragging && !sv.isDecelerating, @"(no finger on the scroll view)");
+        sv.contentOffset = CGPointMake(2048, 0);
+        TCheck(fabs(sv.contentOffset.x - 1024.0) < 0.5, @"no finger: a move to page 2 held at page 1 (%.0f)", sv.contentOffset.x);
+        sv.contentOffset = CGPointMake(600, 0);
+        TCheck(fabs(sv.contentOffset.x - 600.0) < 0.5, @"no finger: a move toward the Today View left as it is");
+        sv.contentOffset = CGPointMake(1024, 0);
+        //     ... in every frame of an animated move (UIScrollView's animation sets the offset frame by frame, no finger on it; stepped here: this
+        //     process has no app or screen to run a display link)
+        double maxX = sv.contentOffset.x;
+        for (int f = 1; f <= 32; f++) { sv.contentOffset = CGPointMake(1024.0 + 64.0 * f, 0); maxX = MAX(maxX, sv.contentOffset.x); }
+        TCheck(maxX < 1024.5 && fabs(sv.contentOffset.x - 1024.0) < 0.5, @"no finger: an animated move to page 3 held at page 1 in every frame (max %.0f)", maxX);
+        //     another scroll view the root folder view is the delegate of is never moved
+        UIScrollView *otherSV = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];
+        otherSV.contentSize = CGSizeMake(4096, 768);
+        otherSV.delegate = rfv;
+        otherSV.contentOffset = CGPointMake(3000, 0);
+        TCheck(fabs(otherSV.contentOffset.x - 3000.0) < 0.5, @"another scroll view of the root folder view's left as it is (%.0f)", otherSV.contentOffset.x);
+        otherSV.delegate = nil;
+        //     jiggle mode moves freely
+        rfv.editing = YES;
+        sv.contentOffset = CGPointMake(2048, 0);
+        TCheck(fabs(sv.contentOffset.x - 2048.0) < 0.5, @"jiggle mode: a move with no finger to page 2 allowed");
+        sv.contentOffset = CGPointMake(1024, 0);
+        rfv.editing = NO;
+
+        // 4c. 1.8.9.6: the Dock's Swipe Down asks MacStatusBar (MSBDLockFirstPageHoldsHome) whether Fix View
+        //     holds the Home Screen its search view is on; held, a pointer's scroll down opens no App Library there (dock/SwipeDownRule.h).
+        UIView *searchWrapV = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];
+        UIView *searchV = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];
+        [rfv addSubview:searchWrapV];
+        [searchWrapV addSubview:searchV];
+        TCheck(DMLockFirstPageHoldsHomeOf(searchV), @"a search view in the Home Screen's root folder view (one view between): held (Fix View on, page 1)");
+        TCheck(MSBDLockFirstPageHoldsHome(searchV), @"the export gives the same answer");
+        TCheck(!DMLockFirstPageHoldsHomeOf(nil), @"no view: not held");
+        rfv.editing = YES;
+        TCheck(!DMLockFirstPageHoldsHomeOf(searchV), @"jiggle mode: not held (the wheel's swipe down as before)");
+        rfv.editing = NO;
+        rfc.displayingPageManagementUI = YES;
+        TCheck(!DMLockFirstPageHoldsHomeOf(searchV), @"page management: not held");
+        rfc.displayingPageManagementUI = NO;
+        im.iconDragManager.trackingActiveOrDroppingIconDrags = YES;
+        TCheck(!DMLockFirstPageHoldsHomeOf(searchV), @"an icon drag: not held");
+        im.iconDragManager.trackingActiveOrDroppingIconDrags = NO;
+        objc_setAssociatedObject(rfv, kExtKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        TCheck(!DMLockFirstPageHoldsHomeOf(searchV), @"an external screen's Home Screen: not held");
+        objc_setAssociatedObject(rfv, kExtKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        UIView *looseV = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
+        TCheck(!DMLockFirstPageHoldsHomeOf(looseV), @"a view in no root folder view and no window: not held");
+        CCIconListRootFolderView *ccHold = [[CCIconListRootFolderView alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];
+        UIView *ccSearchV = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
+        [ccHold addSubview:ccSearchV];
+        TCheck(!DMLockFirstPageHoldsHomeOf(ccSearchV), @"iPadOS 18's Control Center root folder view: not the Home Screen, not held");
+        //     a search view beside the root folder view (not inside it): the Home Screen's when it shares its window, else not
+        UIWindow *homeWin = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];   // (identities only: never shown, no subviews)
+        UIWindow *otherWin = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];
+        TWindowedView *besideV = [[TWindowedView alloc] initWithFrame:CGRectMake(0, 0, 1024, 768)];
+        objc_setAssociatedObject(rfv, kTWindowKey, homeWin, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(besideV, kTWindowKey, homeWin, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        TCheck(rfv.window == homeWin && besideV.window == homeWin, @"(the Home Screen's window holds both)");
+        TCheck(DMLockFirstPageHoldsHomeOf(besideV), @"a search view in the Home Screen's window, beside its root folder view: held");
+        objc_setAssociatedObject(besideV, kTWindowKey, otherWin, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        TCheck(!DMLockFirstPageHoldsHomeOf(besideV), @"the same view in another window: not held");
+        objc_setAssociatedObject(besideV, kTWindowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        TCheck(!DMLockFirstPageHoldsHomeOf(besideV), @"... in no window: not held");
+        objc_setAssociatedObject(rfv, kTWindowKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [searchWrapV removeFromSuperview];
+        //     switched off: not held; on again for the rows below
+        gLockFirstPage = NO;
+        TCheck(!DMLockFirstPageHoldsHomeOf(searchV) && !MSBDLockFirstPageHoldsHome(searchV), @"Fix View off: not held");
+        gLockFirstPage = YES;
 
         // 5. Programmatic page changes: page 2+ redirected to page 1 (with completion still invoked!), Today View (0) allowed
         __block BOOL compCalled = NO;
@@ -690,6 +800,10 @@ int main(int argc, char **argv) {
         gMockFinderWin = [[DMFinderWindow alloc] init];
 
         // Toggle OFF from row 0 -> clears lockFirstPage and unlinks empty recent file
+        pc.currentPage = 2;
+        [rfv setCurrentPageIndex:102 animated:YES];
+        TCheck(rfv.currentPageIndex == 100 && pc.currentPage == 0,
+               @"programmatic setCurrentPageIndex:102 clamps both page index and pageControl dot back to 0");
         DMOpenFinderViewMenu(barBtn);
         ((DMRow *)gLastMenuItems[0]).handler();
         TCheck(!gLockFirstPage && !DMLockFirstPagePrefOn(), @"tapping Fix View to First Page turns lockFirstPage OFF");
@@ -700,10 +814,14 @@ int main(int argc, char **argv) {
         NSDictionary *plist = [NSDictionary dictionaryWithContentsOfFile:plistPath];
         NSArray *pItems = plist[@"items"];
         NSDictionary *foundSwitch = nil;
+        NSDictionary *foundGroup = nil;
         for (NSDictionary *d in pItems) {
+            if ([d[@"id"] isEqualToString:@"DESKTOP_LOCK_FIRST_PAGE_GROUP"]) foundGroup = d;
             if ([d[@"id"] isEqualToString:@"DESKTOP_LOCK_FIRST_PAGE"]) { foundSwitch = d; break; }
         }
-        TCheck(foundSwitch != nil, @"Desktop.plist has DESKTOP_LOCK_FIRST_PAGE row");
+        TCheck(foundSwitch != nil && foundGroup != nil, @"Desktop.plist has DESKTOP_LOCK_FIRST_PAGE group and row");
+        TCheck([foundGroup[@"footerText"] containsString:@"the App Library icon in the Dock stay available"],
+               @"Desktop.plist Fix View to First Page footer clarifies App Library is reached via its Dock icon");
         TCheck([foundSwitch[@"cell"] isEqualToString:@"PSSwitchCell"]
                && [foundSwitch[@"key"] isEqualToString:@"lockFirstPage"]
                && [foundSwitch[@"default"] isEqual:@NO]

@@ -26,6 +26,7 @@
 #include "../common/DockHover.h"   // (the hover magnification held through UIKit's cancel under a resting pointer: 1.8.4.1)
 #include "../common/DockColor.h"   // (Settings > Dock > Dock Background, 1.8.8.1 DOCKCOLOR -- DockColor.m draws it)
 #include "../common/PixelGrid.h"   // (1.8.9.4: resting layout slots snapped to 1/scale on the Dock's own screen)
+#include "../common/MagnifyIconsDefault.h"   // (Settings > Dock > Magnify Icons when never set: off for new installs, 1.8.9.6)
 extern void DMDockStyleApply(UIView *platter);
 extern void DMDockStyleFollow(UIView *platter);
 extern void DMDockStyleSetChoice(int style);
@@ -60,7 +61,7 @@ static const CGFloat kOutTau   = 0.130;   // s: ease-out when it leaves
 // Separate domain for the swipe-down-opens-App-Library feature (our own replacement for Lynx's "replace Spotlight"):
 // kept apart from DM_DOMAIN since it is a standalone feature, not a Dock setting.
 #define DM_SPOTLIGHT_DOMAIN CFSTR("com.besiktasliseba.macspotlightreplace")
-static BOOL    gEnabled       = YES;
+static BOOL    gEnabled       = MSBD_MAGNIFY_ICONS_DEFAULT;   // (Magnify Icons, until DMLoadPrefs reads it)
 static CGFloat gMagnification = 1.22;   // scale of the icon at the cursor
 static CGFloat gIconSize = 0.85;        // multiplier on the Dock's own icon size (1.0 = as the system/other tweaks set it)
 static CGFloat gBottomGap = 6.0;        // points between the Dock and the bottom screen edge (stock is 20.5)
@@ -152,12 +153,12 @@ static void DMLoadPrefs(void) {
     CFPropertyListRef t = DMCopyPref(CFSTR("tweakEnabled"));
     if (t) { if (CFGetTypeID(t) == CFBooleanGetTypeID()) tweakOn = CFBooleanGetValue(t); CFRelease(t); }
 
-    BOOL enabled = YES;
+    // Magnify Icons: off when never set (1.8.9.6, new installs); an update had its old default (on) written in by the postinst where nothing was
+    // stored, so it keeps what it had (common/MagnifyIconsDefault.h)
     CFPropertyListRef e = DMCopyPref(CFSTR("enabled"));
-    if (e) {
-        if (CFGetTypeID(e) == CFBooleanGetTypeID()) enabled = CFBooleanGetValue(e);
-        CFRelease(e);
-    }
+    BOOL eBool = e && CFGetTypeID(e) == CFBooleanGetTypeID();
+    BOOL enabled = MSBDMagnifyIconsOn(eBool, eBool && CFBooleanGetValue(e));
+    if (e) CFRelease(e);
     enabled = enabled && tweakOn;
     gTweakOn = tweakOn;
 
@@ -210,7 +211,7 @@ static void DMLoadPrefs(void) {
     gShowDownloads = downloads;
     if (!gDMInCtor) DMDownloadsSyncWatch(gShowDownloads && gTweakOn);
     {   // Settings > Dock > Downloads > Stack Style -- the tweak's own stack ("tweak", never set) or the Mac's fan / grid ("mac"); live (Downloads.m).
-        // Switched off in 1.8.9.5 (MSBD_DL_STYLE_SHIPPED 0): no row, and MSBDDLStyleFromPref reads every stored value as the tweak's own.
+        // Held in 1.8.9.5, back in 1.8.9.6 (MSBD_DL_STYLE_SHIPPED, the one switch: 0 = no row, every stored value read as the tweak's own).
         char st[16] = { 0 };
         CFPropertyListRef sv = DMCopyPref(CFSTR(MSBD_DL_STYLE_KEY));
         if (sv) { if (CFGetTypeID(sv) == CFStringGetTypeID()) CFStringGetCString((CFStringRef)sv, st, sizeof st, kCFStringEncodingUTF8); CFRelease(sv); }
@@ -1434,16 +1435,20 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     CGFloat iconSize = DMDockIconSizeOn(dockScreen);
     CGFloat f = iconSize;
     if (dockSide) {
-        // (Settings > Dock > Position: the host's short width gets Apple's smaller Dock, A12Z 46 pt icons against 62 at the long width. Icon Size means the same icon as at
-        //  the bottom: Apple's answer for the long width gives the share, and the fit below takes over when a Dock that big doesn't fit; 1.8.9.4 adds refIconH + slight boost)
-        DMDockMetrics longDock; memset(&longDock, 0, sizeof(longDock));
-        CGRect longBounds = CGRectMake(0, 0, gDockSideHost.bounds.size.height, gDockSideHost.bounds.size.width);
-        %orig(&longDock, longBounds);
-        CGFloat share = m->userList.size.height >= 8.0 ? longDock.userList.size.height / m->userList.size.height : 1.0;
+        // (Settings > Dock > Position: the host's short width gets Apple's smaller Dock, 46 pt icons against 62 at the long width. Icon Size means the same icon as at
+        //  the bottom: refIconH / stockIconW gives the share directly when the tweaks' reference icon height is measured, avoiding a second metrics query; the long-width
+        //  fallback runs only when refIconH is absent or the tweak is off)
+        CGFloat share = 1.0;
         CGFloat sideRefH = refIconH;
-        if (!(sideRefH >= 8.0)) {
-            CGFloat lh = longDock.libraryIcon.size.width >= 8.0 ? longDock.libraryIcon.size.height : DMDockHiddenLibrarySide(&longDock);
-            if (lh >= 8.0) sideRefH = lh;
+        if (!gTweakOn || !(sideRefH >= 8.0 && stockIconW >= 8.0)) {
+            DMDockMetrics longDock; memset(&longDock, 0, sizeof(longDock));
+            CGRect longBounds = CGRectMake(0, 0, gDockSideHost.bounds.size.height, gDockSideHost.bounds.size.width);
+            %orig(&longDock, longBounds);
+            share = m->userList.size.height >= 8.0 ? longDock.userList.size.height / m->userList.size.height : 1.0;
+            if (!(sideRefH >= 8.0)) {
+                CGFloat lh = longDock.libraryIcon.size.width >= 8.0 ? longDock.libraryIcon.size.height : DMDockHiddenLibrarySide(&longDock);
+                if (lh >= 8.0) sideRefH = lh;
+            }
         }
         f = MSBDDockSideTargetScale(iconSize, gTweakOn, share, sideRefH, stockIconW);
     }
@@ -2618,6 +2623,14 @@ static BOOL DMOurWindowOnScreen(void) {
     if (!shown && tries < 40) { tries++; shown = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDWindowOnScreen"); }
     return shown && shown();
 }
+// 1.8.9.6: whether Fix View to First Page holds the Home Screen this search view is on -- MacStatusBar's
+// answer (statusbar/MSBDDesktopNotes.m MSBDLockFirstPageHoldsHome: on, not in jiggle mode, page management, an icon drag or on an external screen), found
+// with dlsym like the window's; without MacStatusBar, no. Asked only for a pointer's scroll (SwipeDownRule.h).
+static BOOL DMFixViewHoldsHome(UIView *searchView) {
+    static BOOL (*holds)(UIView *) = NULL; static int tries = 0;
+    if (!holds && tries < 40) { tries++; holds = (BOOL (*)(UIView *))dlsym(RTLD_DEFAULT, "MSBDLockFirstPageHoldsHome"); }
+    return holds && holds(searchView);
+}
 #if DEBUG
 static BOOL DMSwipeScrollOld(void) { return access("/tmp/msb-swipescroll-old", F_OK) == 0; }   // (tests: as before 1.8.2, to compare)
 #else
@@ -2646,14 +2659,22 @@ static BOOL DMSwipeScrollOld(void) { return NO; }
         Method aem = class_getInstanceMethod([gesture class], ae);
         BOOL askable = aem && !strcmp(method_getTypeEncoding(aem) ?: "", "@24@0:8q16");
         id scroll = askable ? ((id (*)(id, SEL, long long))objc_msgSend)(gesture, ae, 10) : nil;
+        BOOL pointer = DMPanIsPointerScroll(gesture.numberOfTouches, askable, scroll != nil) != 0;
+        BOOL window = DMOurWindowOnScreen();
+        BOOL fixed = pointer && !window && DMFixViewHoldsHome((UIView *)self);   // (Fix View's page 1 is asked for a pointer's scroll only)
 #if DEBUG
-        DMLog([NSString stringWithFormat:@"[swipe-down] debug: a downward pan on the search view: touches %lu, scroll event %@, a window of ours on screen %d",
-               (unsigned long)gesture.numberOfTouches, scroll ? NSStringFromClass([scroll class]) : (askable ? @"none" : @"(not askable)"), DMOurWindowOnScreen()]);
+        DMLog([NSString stringWithFormat:@"[swipe-down] debug: a downward pan on the search view: touches %lu, scroll event %@, a window of ours on screen %d, Fix View holds the Home Screen %d (asked for a pointer's scroll with no window only)",
+               (unsigned long)gesture.numberOfTouches, scroll ? NSStringFromClass([scroll class]) : (askable ? @"none" : @"(not askable)"), window, fixed]);
 #endif
-        if (!DMSwipeDownTakesPan(gesture.numberOfTouches, askable, scroll != nil, DMOurWindowOnScreen()) && !DMSwipeScrollOld()) {   // (a pointer's scroll beside a window of ours: nothing)
-            DM_FEATURE_MARK("swipe-down-scroll-beside-window");
+        if (!DMSwipeDownTakesPan(gesture.numberOfTouches, askable, scroll != nil, window, fixed) && !DMSwipeScrollOld()) {   // (a pointer's scroll beside a window of ours, or on Fix View's page 1: nothing)
             static int skipped = 0;
-            if (skipped++ < 20) DMLog(@"[swipe-down] a pointer's scroll down over the Home Screen with a window of ours on screen: not a swipe down, no App Library");
+            if (window) {
+                DM_FEATURE_MARK("swipe-down-scroll-beside-window");
+                if (skipped++ < 20) DMLog(@"[swipe-down] a pointer's scroll down over the Home Screen with a window of ours on screen: not a swipe down, no App Library");
+            } else {
+                DM_FEATURE_MARK("swipe-down-scroll-fixed-view");
+                if (skipped++ < 20) DMLog(@"[swipe-down] a pointer's scroll down on the Home Screen while Fix View to First Page holds it: not a swipe down, no App Library");
+            }
             return NO;   // (nor Spotlight's pull)
         }
         static int logged = 0;

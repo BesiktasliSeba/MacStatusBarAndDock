@@ -5,19 +5,33 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"; cp ../statusbar/MSBDStageManager.x "$W/m02/"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+awk '/^\/\/ ==== SECTION: TitleBarTap\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: TitleBarTap\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/TitleBarTap.h"   # (Wave 2 M07: TitleBarTap.h is folded into MSBDWindowCore.x)
 clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/ttb" test-titlebar.c
 "$W/ttb"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-B=../statusbar/TitleBarTap.h; S=../statusbar/StatusBar.x; N=../statusbar/NativeWindow.h; K=../statusbar/WindowKeys.h; PL=../statusbar/macstatusbarprefs/Resources/Windows.plist
+awk '/^\/\/ ==== SECTION: WindowKeys\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowKeys\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowKeys.h"
+awk '/^\/\/ ==== SECTION: WindowAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowAPI\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowAPI.h"
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar.x"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
+B="$W/TitleBarTap.h"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"; N=../statusbar/MSBDNativeWindowFinder.m; K="$W/WindowKeys.h"; PL=../statusbar/macstatusbarprefs/Resources/Windows.plist
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
 has() { grep -qF -- "$1" "$W/fn"; }   # (a line, as written, in the function fn read last)
 before() { awk -v a="$1" -v b="$2" 'index($0, a) && !x {x=NR} index($0, b) && !y {y=NR} END{exit !(x && y && x < y)}' "$W/fn"; }   # (line $1 before line $2 there)
-A=../statusbar/WindowAPI.h; R=../statusbar/SMResizeAnchor.h
+awk '/^\/\/ ==== SECTION: SMResizeAnchor\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMResizeAnchor\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMResizeAnchor.h"
+A="$W/WindowAPI.h"; R="$W/SMResizeAnchor.h"
 check "a recogniser of ours on each title bar: our windows (their zoom-only double tap gone), Stage Manager's (ours), Aerial 5.x and 3.0's stage, MilkyWay4's bar, Zetsu's top bar" \
   "grep -q 'DMTitleTapAttach(_titleBar, kDMTitleNative);' $N && ! grep -q 'initWithTarget:self action:@selector(zoom)' $N && grep -q 'DMTitleTapAttach(self, kDMTitleSM);' $S \
    && [ \$(grep -c 'DMTitleTapAttach(stage, kDMTitleAerial);' $S) = 2 ] && grep -q 'DMTitleTapAttach(bar, kDMTitleMilkyWay);' $S && grep -q 'DMTitleTapAttach(menu, kDMTitleZetsu);' $S \
-   && grep -q '#include \"TitleBarTap.h\"' $S"
+   && grep -q '^// ==== SECTION: TitleBarTap.h ====$' ../statusbar/MSBDWindowCore.x"
 check "  ... two taps, waiting for nothing and letting every other recogniser go on (the window's drag, a tap that brings it forward); never a touch on a light or a button; Aerial's stage in its title strip only" \
   "fn 'static void DMTitleTapAttach(UIView *bar, int kind) {' $B && grep -q 't.numberOfTapsRequired = 2;' \$W/fn && grep -q 't.cancelsTouchesInView = NO; t.delaysTouchesBegan = NO; t.delaysTouchesEnded = NO;' \$W/fn \
    && grep -q 'shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer \*)other { return YES; }' $B \

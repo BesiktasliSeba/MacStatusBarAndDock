@@ -8,7 +8,7 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/test-mswquithome.XXXXXX") || exit 1
 trap 'rm -rf "$W"' EXIT
 clang -std=c11 -O1 -Wall -Werror -o "$W/rule" test-mswquithome.c || exit 1
 "$W/rule"; rc=$?
-f=../statusbar/MacSwitcher.h; h=../statusbar/MacSwitcherButton.h
+f=../statusbar/MSBDMacSwitcher.m; h=../statusbar/MSBDMacSwitcher.m
 awk '/^static void DMMSWHomeTick\(void\) \{/,/^\}/' "${HT_BUTTON_H:-$h}" > "$W/hometick.inc"
 if [ -s "$W/hometick.inc" ] && clang -O1 -fobjc-arc -Wall -Wno-unused-function -I"$W" -framework Foundation -o "$W/tick" test-mswquithome.m; then
   "$W/tick" || rc=1
@@ -48,7 +48,7 @@ else fail "$f: a place that ends the view keeps gMSWQuitHere: $(echo "$ends" | g
 # (who marks an app as quit from the view: Swipe Up to Quit, and the user-quit purge -- StatusBar.x DMQuitPurgeOurLists, every quit of ours
 #  (DMForceQuitBundle: the App menu's Quit / Force Quit, Command-Q), takes the app's windows out of the open view in DMMSWPurgeOpenTiles: that quit's
 #  Home is the view's own too. The purge marks only while the view is open and only an app whose windows it took out. Nowhere else)
-adds=$(grep -c 'gMSWQuitHere addObject' "$f" "$h" ../statusbar/*.x | awk -F: '{s+=$2} END {print s}')
+adds=$(grep -c 'gMSWQuitHere addObject' "$f" ../statusbar/*.x | awk -F: '{s+=$2} END {print s}')   # (Wave 1 M13: $h is $f now, MSBDMacSwitcher.m: counted once)
 pu=$(body "$f" 'static void DMMSWPurgeOpenTiles(NSString *b) {')
 pl() { echo "$pu" | grep -n -F -- "$1" | head -1 | cut -d: -f1; }
 po=$(pl 'if (!gMSWOpen || !gMSWRoot || !gMSWTiles.count) return;'); pd=$(pl 'if (!drop.count) return;'); pm=$(pl '[gMSWQuitHere addObject:b];')

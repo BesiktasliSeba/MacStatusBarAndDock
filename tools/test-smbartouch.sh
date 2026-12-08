@@ -6,7 +6,13 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X=${MSBD_TEST_STATUSBAR:-../statusbar/StatusBar.x}
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+if [ -n "${MSBD_TEST_STATUSBAR:-}" ]; then X="$MSBD_TEST_STATUSBAR"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"; X="$W/sb-m08/StatusBar.x"; fi
 fn() { awk -v s="$2" 'index($0, s) == 1 && !f {f=1; print; if ($0 !~ /\{ *(\/\/.*)?$/) exit; next} f {print} f && /^}/ {exit}' "$1"; }   # one function of a file, from its first line (a one-line one too)
 {
   fn "$X" 'static UIView *DMSMMainBarOn(UIScreen *scr, UIView *strip) {'
@@ -26,8 +32,9 @@ clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -I"$W" -framewo
 fails=0
 "$W/t" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
+IR=${MSBD_TEST_STATUSBAR:-../statusbar/MSBDInputRouter.x}
 check "the hook of the manager's touch question asks the window drag's gate, before Apple's answer" \
-  "awk '/^%group DMNativeSysGestures/{f=1} f&&/DMSMWindowDragLeavesTouch\(self, g, touch\)\) return NO;/{a=NR} f&&/return %orig;/{b=NR; exit} END{exit !(a && b > a)}' $X"
+  "awk '/^%group DMNativeSysGestures/{f=1} f&&/DMSMWindowDragLeavesTouch\(self, g, touch\)\) return NO;/{a=NR} f&&/return %orig;/{b=NR; exit} END{exit !(a && b > a)}' $IR"
 check "the gate for the touch asks the two questions the tap and click ask" \
   "fn $X 'static BOOL DMSMWindowDragLeavesTouch(id manager, UIGestureRecognizer *g, UITouch *t) {' | grep -qF 'BOOL onBar = DMSMTouchOnMenuBar(t), own = !onBar && DMSMTouchFullScreenOwn(t);'"
 check "our title bar's touch and that gate name the same recogniser" \

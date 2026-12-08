@@ -49,8 +49,9 @@
 static BOOL DMDockIconLift(void) { return MSBDIPadPointerEffects(); }
 // Stack Style: Settings > Dock > Downloads > Stack Style -- the tweak's own stack (default) or a Mac one. Read with the Dock's other settings
 // (Dock.x DMLoadPrefs -> DMDownloadsSetStyle), so a change is live: an open stack closes, the Dock icon is drawn again.
-// 1.8.9.5: switched off (MSBD_DL_STYLE_SHIPPED 0, common/DownloadsStackStyle.h): the style stays the tweak's own whatever is stored, and the Mac
-// style's three entry points (the fan or grid from -presentItems:, the pile in -dm_layoutPile, the pile following the warm list) test the constant.
+// The hold switch MSBD_DL_STYLE_SHIPPED (common/DownloadsStackStyle.h; 0 in 1.8.9.5, 1 again in 1.8.9.6): at 0 the style stays the tweak's own whatever
+// is stored, and the Mac style's three entry points (the fan or grid from -presentItems:, the pile in -dm_layoutPile, the pile following the warm list)
+// test the constant.
 static int gDLStyle = MSBD_DL_STYLE_TWEAK;
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -316,13 +317,33 @@ static NSArray<DMDownload *> *DMSearchIndex(NSArray<DMDownloadSource *> *sources
 
 // ---- Warm list (a cached open in 0 ms): the stack's list kept warm. The sources and their newest items are read in the
 // background when a watched Downloads folder changes (the download progress vnode watch, DownloadProgress.h: an item came, went or was renamed -- not as a file
-// grows), when the Dock's settings change, and once at the first layout; a tap then opens at once from them and reads the folders again behind
-// the open stack (-dm_refreshOpenFromDisk), which updates in place what changed (also a Downloads From choice, whose rows post nothing). The Mac
-// style's Dock icon piles its newest items from them (Stack Style Mac). Nothing runs at rest: no timer; one read at a time, one more if asked meanwhile.
+// grows), when the Dock's settings change (Downloads From's rows too: MSBD_DL_SOURCES_NOTIFY, 1.8.9.6), and once at the first layout; a tap then opens at
+// once from them and reads the folders again behind the open stack (-dm_refreshOpenFromDisk), which updates in place what changed. The list keeps the
+// Downloads From settings it was read with (gDLSnapKey): under other settings it never opens the stack -- a tap reads the folders first, so the first open
+// after a Downloads From change shows the new sources' items in their own layout (1.8.9.5 held the Mac style for that). The Mac style's Dock icon piles
+// its newest items from them (Stack Style Mac). Nothing runs at rest: no timer; one read at a time, one more if asked meanwhile.
 static NSArray<DMDownloadSource *> *gDLSnapSources;   // (main thread)
 static NSArray<DMDownload *> *gDLSnapItems;
+static NSString *gDLSnapKey;   // (the Downloads From settings the warm list was read with: DMDLSourcesKeyNow)
 static BOOL gDLSnapReading, gDLSnapAgain, gDLSnapSoon, gDLSnapWanted = YES;
 static void DMDLPileItemsChanged(void);
+// Downloads From as one text: Safari's switch and the apps chosen ("-" never set; the apps in any order the same), from the values stored. Any thread.
+static NSString *DMDLSourcesKeyFrom(id safari, id apps) {
+    NSString *s = [safari isKindOfClass:[NSNumber class]] ? ([safari boolValue] ? @"1" : @"0") : @"-";
+    NSString *a = @"-";
+    if ([apps isKindOfClass:[NSArray class]]) {
+        NSMutableArray<NSString *> *ids = [NSMutableArray array];
+        for (id x in (NSArray *)apps) if ([x isKindOfClass:[NSString class]]) [ids addObject:x];
+        a = [[ids sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@","];
+    }
+    return [NSString stringWithFormat:@"safari=%@ apps=%@", s, a];
+}
+static NSString *DMDLSourcesKeyNow(void) {   // (two settings read: about 0.1 ms, no file of the user's read)
+    CFPreferencesAppSynchronize(DM_DOMAIN);
+    id s = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("downloadsSafari"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    id a = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("downloadApps"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    return DMDLSourcesKeyFrom(s, a);
+}
 // The stack's sources and items as a tap reads them (debug builds: a test's own folder only, or an empty stack -- never the user's downloads).
 static NSArray<DMDownloadSource *> *DMDLStackSources(void) {
     NSArray<DMDownloadSource *> *sources = DMSources();
@@ -355,9 +376,9 @@ static BOOL DMDLSameSources(NSArray<DMDownloadSource *> *a, NSArray<DMDownloadSo
 }
 static BOOL gDLStackOpen;   // (a stack is open: set by -presentItems:..., cleared by -dismissAnimated:)
 static void DMDLOpenStackFollows(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items);
-static void DMDLSnapshotSet(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items) {
+static void DMDLSnapshotSet(NSArray<DMDownloadSource *> *sources, NSArray<DMDownload *> *items, NSString *key) {
     BOOL same = gDLSnapItems && DMDLSameItems(gDLSnapItems, items);
-    gDLSnapSources = sources; gDLSnapItems = items ?: @[];
+    gDLSnapSources = sources; gDLSnapItems = items ?: @[]; gDLSnapKey = key;
     if (same) return;
     DMDLPileItemsChanged();
     if (gDLStackOpen) DMDLOpenStackFollows(sources, items ?: @[]);   // (an item came, went or finished while a stack is open: it shows it -- both styles)
@@ -367,19 +388,22 @@ static void DMDLSnapshotRefresh(void) {
     if (gDLSnapReading) { gDLSnapAgain = YES; return; }
     gDLSnapReading = YES;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *key = DMDLSourcesKeyNow();   // (before the sources: a change meanwhile leaves the list unusable, never wrongly usable)
         NSArray<DMDownloadSource *> *sources = DMDLStackSources();
         NSArray<DMDownload *> *items = DMDLStackItems(sources);
         dispatch_async(dispatch_get_main_queue(), ^{
             gDLSnapReading = NO;
-            DMDLSnapshotSet(sources, items);
+            DMDLSnapshotSet(sources, items, key);
             if (gDLSnapAgain) { gDLSnapAgain = NO; DMDLSnapshotRefresh(); }
         });
     });
 }
-// The warm list can open the stack now. (Debug builds: not when a test's own folder -- or an empty stack -- was set since it was read, so a test
-// never shows the user's downloads, not even for the moment before the read behind the open stack.)
+// The warm list can open the stack now: it was read under the Downloads From settings there are now (1.8.9.6: else the first open showed the old
+// sources' items in their layout until the read behind it). (Debug builds: not when a test's own folder -- or an empty stack -- was set since it
+// was read, so a test never shows the user's downloads, not even for the moment before the read behind the open stack.)
 static BOOL DMDLWarmUsable(void) {
-    if (!gDLSnapItems || !gDLSnapSources) return NO;
+    if (!gDLSnapItems || !gDLSnapSources || !gDLSnapKey) return NO;
+    if (![gDLSnapKey isEqualToString:DMDLSourcesKeyNow()]) return NO;
 #if DEBUG
     NSString *f = [[NSString stringWithContentsOfFile:@"/tmp/dockmag-dlfolder" encoding:NSUTF8StringEncoding error:nil] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     BOOL testNow = f.length > 0, testThen = gDLSnapSources.count == 1 && [gDLSnapSources.firstObject.name isEqualToString:@"Test"];
@@ -1059,6 +1083,7 @@ enum { DMDLLookRow = 0, DMDLLookGrid = 1, DMDLLookFan = 2 };
 @property (nonatomic) int macDockSide;                              // (Settings > Dock > Position, as it opened: a side Dock gets the grid)
 @property (nonatomic) CGRect macPlatterFrame;                       // (the Dock's platter in the panel's window: beside a side Dock the grid's arrow clears it)
 @property (nonatomic, strong) UILabel *macMore;                     // (the fan's top pill: Open in Finder, or N More in Finder)
+@property (nonatomic) int macGridCols, macGridRows, macGridMaxRows;  // (the grid as built: its columns, rows shown and limit on this screen -- MSBDDLMacRebuild)
 // Smoothness: the search waits for a pause in the typing (MSBD_DL_SEARCH_PAUSE_MS), and the rows of items shown before are used again
 @property (nonatomic) unsigned long searchEdits;                    // (every edit of the field counts one; a pending search runs only if it is still the last)
 @property (nonatomic) BOOL searchPending;
@@ -1389,11 +1414,12 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     __weak UIView *weakIcon = icon;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         CFAbsoluteTime started = CFAbsoluteTimeGetCurrent();
+        NSString *key = DMDLSourcesKeyNow();
         NSArray<DMDownloadSource *> *sources = DMDLStackSources();
         NSArray<DMDownload *> *items = DMDLStackItems(sources);
         DMLog([NSString stringWithFormat:@"[downloads] scan took %.2f s", CFAbsoluteTimeGetCurrent() - started]);
         dispatch_async(dispatch_get_main_queue(), ^{
-            DMDLSnapshotSet(sources, items);   // (the warm list from now on)
+            DMDLSnapshotSet(sources, items, key);   // (the warm list from now on)
             UIView *strongIcon = weakIcon;
             if (!strongIcon.window || [self isOpen] || MSBDGuidedAccessActive()) return;   // (a session that started during the scan: not opened)
             [self presentItems:items sources:sources fromIcon:strongIcon];
@@ -1422,10 +1448,11 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     UIView *panel = self.panel;
     if (!panel) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSString *key = DMDLSourcesKeyNow();
         NSArray<DMDownloadSource *> *sources = DMDLStackSources();
         NSArray<DMDownload *> *items = DMDLStackItems(sources);
         dispatch_async(dispatch_get_main_queue(), ^{
-            DMDLSnapshotSet(sources, items);
+            DMDLSnapshotSet(sources, items, key);
             if (self.panel != panel || ![self isOpen]) return;
             BOOL sourcesChanged = !DMDLSameSources(self.sources, sources), itemsChanged = !DMDLSameItems(self.completedItems, items);
             DMLog([NSString stringWithFormat:@"[downloads] read again behind the open stack: %@, %@", sourcesChanged ? @"other sources" : @"same sources", itemsChanged ? @"other items" : @"same items"]);
@@ -1797,6 +1824,7 @@ static BOOL DMDownloadsSwitcherVisible(void) {
         else { arrowDir = MSBDArrowDown; x = dockSide == MSBDDockRight ? source.origin.x - gap - width : CGRectGetMaxX(source) + gap; y = MAX(54.0, window.bounds.size.height - 12.0 - height); }
     }
     self.arrowDir = arrowDir; self.openListH = listH; self.openBottom = y + height;
+    self.macGridCols = cols; self.macGridRows = MSBDDLGridRowsShown(n, cols, maxRows); self.macGridMaxRows = maxRows;
     UIVisualEffectView *panel = [[DMDownloadsPanelView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThickMaterial]];
     panel.accessibilityViewIsModal = YES;
     panel.layer.cornerRadius = kPanelCorner; panel.layer.cornerCurve = kCACornerCurveContinuous; panel.clipsToBounds = YES;
@@ -1889,7 +1917,8 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     if (!ok) DMOpenPath(src.folder, src.viaFiles);
 }
 // Items came or went while the Mac stack is open (a download started, finished, was cancelled; the folders read again): the same items update in place
-// (a download's bar), others build the fan or the grid again -- it stays a fan or a grid while it is open, as a Mac's does.
+// (a download's bar), others fill the fan or the grid again; when the new count calls for another shape (MSBDDLMacRebuild, 1.8.9.6: a fan of 5 that
+// lost them all is the "No Items" grid, a grid of 0 that got 5 a fan, a grid whose columns or rows change its size), it is built again in that shape.
 - (void)dm_applyMac:(NSArray<DMDownload *> *)want {
     NSArray<DMDownload *> *had = self.results ?: @[];
     BOOL same = had.count == want.count;
@@ -1910,7 +1939,22 @@ static BOOL DMDownloadsSwitcherVisible(void) {
     }
     if (self.dragRow || self.dragLifted || DMDLItemMenuOpen()) return;   // (an item held, carried or its menu open: rebuilt at the next change)
     self.results = want;
+    if (MSBDDLMacRebuild(self.macView, self.macGridCols, self.macGridRows, want.count, self.macDockSide != 0, self.macGridMaxRows)) { [self dm_rebuildMac]; return; }
     if (self.macView == MSBD_DL_VIEW_FAN) [self dm_fillFan]; else [self dm_fillGrid];
+}
+// The open Mac stack built again in the shape its items call for now, where it is: the fan or the grid (with its arrow) replaced at once, the rest of
+// the open stack kept (the touch outside, the Dock held, Esc, the Dock watch).
+- (void)dm_rebuildMac {
+    UIWindow *window = self.panel.window;
+    if (!window) return;
+    int was = self.macView;
+    [self.panel removeFromSuperview]; [self.arrow removeFromSuperview];
+    self.panel = nil; self.arrow = nil; self.macMore = nil; self.emptyLabel = nil; self.list = nil;
+    self.macView = MSBDDLMacView(self.results.count, self.macDockSide != 0);
+    NSArray<UIView *> *rows = self.macView == MSBD_DL_VIEW_FAN ? [self dm_buildFanIn:window] : [self dm_buildGridIn:window];
+    DMLog([NSString stringWithFormat:@"[downloads] Mac style: built again as a %@ (was a %@) for %lu items (%lu shown)", self.macView == MSBD_DL_VIEW_FAN ? @"fan" : @"grid",
+                                     was == MSBD_DL_VIEW_FAN ? @"fan" : @"grid", (unsigned long)self.results.count, (unsigned long)rows.count]);
+    if (UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning()) UIAccessibilityPostNotification(UIAccessibilityLayoutChangedNotification, nil);
 }
 - (void)debugTapFolder:(NSInteger)index {   // test helper: press the header button with this index
     UIView *found = nil;

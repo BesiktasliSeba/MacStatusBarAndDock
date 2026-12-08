@@ -26,19 +26,20 @@ build_and_run "$H0" "$W/o2" "-O2" "" || rc=1
 echo "-- 2. Trajectory tests (ASan + UBSan)"
 ASAN_OPTIONS=detect_leaks=0 build_and_run "$H0" "$W/san" "-O1 -g -fsanitize=address,undefined" "" || rc=1
 
-if [ -f ../statusbar/PointerShakeSB.h ]; then
+awk '/^\/\/ ==== SECTION: PointerShakeSB\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: PointerShakeSB\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/PointerShakeSB.h"
+if [ -s "$W/PointerShakeSB.h" ]; then
     echo "-- 3. Wiring site checks"
     check_site() {
         if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi
     }
     check_site "PointerShakeSB.h: installs hover recognizer only when pref on, not crash-skipped, and resolves UIScreen when g.view is a UIWindow" \
-        "grep -q 'MSBDPtrShakeStep(' ../statusbar/PointerShakeSB.h && grep -q 'DMPtrHoverRecognizer' ../statusbar/PointerShakeSB.h && grep -q 'MSBDCrashSkipped(\"shakePointer\")' ../statusbar/PointerShakeSB.h && grep -q '\[v isKindOfClass:\[UIWindow class\]\]' ../statusbar/PointerShakeSB.h"
-    check_site "StatusBar.x: includes PointerShakeSB.h and drives DMPtrShakeFollow from MacPointer bridge" \
-        "grep -q '#include \"PointerShakeSB.h\"' ../statusbar/StatusBar.x && grep -q 'DMPtrShakeFollow(' ../statusbar/StatusBar.x"
+        "grep -q 'MSBDPtrShakeStep(' \"$W/PointerShakeSB.h\" && grep -q 'DMPtrHoverRecognizer' \"$W/PointerShakeSB.h\" && grep -q 'MSBDCrashSkipped(\"shakePointer\")' \"$W/PointerShakeSB.h\" && grep -q '\[v isKindOfClass:\[UIWindow class\]\]' \"$W/PointerShakeSB.h\""
+    check_site "MSBDInputRouter.x: folds PointerShakeSB.h and drives DMPtrShakeFollow from MacPointer bridge" \
+        "grep -q '^// ==== SECTION: PointerShakeSB.h ====$' ../statusbar/MSBDInputRouter.x && grep -q 'DMPtrShakeFollow(' ../statusbar/MSBDInputRouter.x"
     check_site "MacPointer.x: listens to MSBD_SHAKE_NOTE with 1.0 s lease check, immediate press shrink, and scales all MPNativeViews(view)" \
         "grep -q 'MSBD_SHAKE_NOTE' ../statusbar/macpointer/MacPointer.x && grep -q 'MSBDPtrShakeLeaseFresh(' ../statusbar/macpointer/MacPointer.x && grep -q 'MPNativeViews(view)' ../statusbar/macpointer/MacPointer.x && grep -q '_pointerShapeMorphingView' ../statusbar/macpointer/MacPointer.x && grep -q '_axCenterDot' ../statusbar/macpointer/MacPointer.x"
     check_site "PointerShakeSB.h: initializes notify tokens to NOTIFY_TOKEN_INVALID" \
-        "! grep -qE 'token = 0|fadeToken = 0' ../statusbar/PointerShakeSB.h && grep -q 'NOTIFY_TOKEN_INVALID' ../statusbar/PointerShakeSB.h"
+        "! grep -qE 'token = 0|fadeToken = 0' \"$W/PointerShakeSB.h\" && grep -q 'NOTIFY_TOKEN_INVALID' \"$W/PointerShakeSB.h\""
     check_site "PointerSettings.x: exposes Shake Pointer to Locate switch (default @YES) in pointer settings" \
         "grep -q 'Shake Pointer to Locate' ../macsettings/PointerSettings.x && grep -q 'shakePointerToLocate' ../macsettings/PointerSettings.x"
 fi

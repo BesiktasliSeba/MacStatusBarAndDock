@@ -9,12 +9,17 @@
 
 #define MSBD_DL_STYLE_KEY "downloadsStackStyle"   // (com.besiktasliseba.dockmagnification: "tweak" or "mac"; never set = "tweak")
 enum { MSBD_DL_STYLE_TWEAK = 0, MSBD_DL_STYLE_MAC = 1 };
-// 1.8.9.5: Stack Style is switched off: the first open after a Downloads From change could show the old layout of the Mac style's fan or grid.
+// The hold switch. 1.8.9.5 switched Stack Style off (0): the first open after a Downloads From change could show the old layout of the Mac style's
+// fan or grid. 1.8.9.6 fixes that at its three causes and ships it again (1): Downloads From's rows post MSBD_DL_SOURCES_NOTIFY (the warm list is read
+// again, the folders watched again), the warm list keeps the Downloads From settings it was read with and never opens the stack under others
+// (dock/Downloads.m DMDLWarmUsable), and an open fan or grid takes the shape its new count calls for (MSBDDLMacRebuild).
 // 0 = switched off and hidden: the row and its words are out of the Dock's settings page (Root.plist, so out of the Settings search too), every
 // stored value reads as the tweak's own (a stored "mac" is left as it is, never rewritten), so the Mac style's fan, grid and pile never run
-// (dock/Downloads.m: their entry points test this constant, their feature markers are compiled out). 1 = the feature as built (and the row back in
-// Root.plist). This constant is the only switch.
-#define MSBD_DL_STYLE_SHIPPED 0
+// (dock/Downloads.m: their entry points test this constant, their feature markers are compiled out and listed in tools/held-features.txt).
+// 1 = the feature as built, its row in Root.plist. This constant is the only switch.
+#define MSBD_DL_STYLE_SHIPPED 1
+// Settings > Dock > Downloads From (Safari, Other Apps) post this: the stack's warm list is read again and its folders watched again at once.
+#define MSBD_DL_SOURCES_NOTIFY "com.besiktasliseba.dockmagnification/downloadsSourcesChanged"
 // The stored choice as built: "mac", anything else (never set included) = the tweak's own.
 static inline int MSBDDLStyleRule(const char *v) { return v && !strcmp(v, "mac") ? MSBD_DL_STYLE_MAC : MSBD_DL_STYLE_TWEAK; }
 // The style in effect: the stored choice where Stack Style ships; while it is switched off, the tweak's own for every stored value.
@@ -67,6 +72,17 @@ static inline int MSBDDLGridRowsShown(unsigned long count, int cols, int maxRows
     int rows = count ? (int)((count + (unsigned long)cols - 1) / (unsigned long)cols) : 1;
     if (maxRows < 1) maxRows = 1;
     return rows < maxRows ? rows : maxRows;
+}
+// Items came or went while the Mac stack is open (1.8.9.6): 1 = it is built again in the shape the new count calls for -- a fan that becomes a grid
+// (none, or more than nine) or the other way round, or a grid whose columns or rows shown change (its panel and arrow sized for the new count);
+// 0 = the same shape, only its items filled in again. view / cols / rows: what is open (cols and rows: the grid's, as built); maxRows: the grid's
+// limit on this screen, as built.
+static inline int MSBDDLMacRebuild(int view, int cols, int rows, unsigned long count, int sideDock, int maxRows) {
+    int want = MSBDDLMacView(count, sideDock);
+    if (want != view) return 1;
+    if (want != MSBD_DL_VIEW_GRID) return 0;
+    int c = MSBDDLGridCols(count);
+    return c != cols || MSBDDLGridRowsShown(count, c, maxRows) != rows;
 }
 
 // ---- The Dock icon as a stack (macOS's Display as Stack): the newest items' pictures piled up, at most three, the newest on top and straight, the

@@ -8,11 +8,14 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/tkc" test-keyboardchords.c
 "$W/tkc"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-KC=../common/KeyboardChords.h; K=../statusbar/WindowKeys.h; M=../statusbar/MacSwitcher.h; C=../statusbar/CustomShortcuts.h; S=../statusbar/StatusBar.x
+awk '/^\/\/ ==== SECTION: WindowKeys\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowKeys\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowKeys.h"
+awk '/^\/\/ ==== SECTION: CustomShortcuts\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CustomShortcuts\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/CustomShortcuts.h"
+KC=../common/KeyboardChords.h; K="$W/WindowKeys.h"; M=../statusbar/MSBDMacSwitcher.m; C="$W/CustomShortcuts.h"; S=$W/m02/StatusBar.x
 V=../volumeglobe/VolumeGlobe.x; B=../brightnesskey/BrightnessKey.x; G=../graveescape/GraveEscape.x; TM=../tabmute/TabMute.x
 KB=../macsettings/KeyboardSettings.x; P=../macsettings/CustomShortcuts.x; G18=../macsettings/AppleGroups18.x
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
@@ -43,8 +46,9 @@ check "review 1.8.7: while Settings records a shortcut Window Tiling's rows are 
    && awk '/if \\(row >= 0 && DMCSRecording\\(\\)\\) row = -1;/{a=NR} /if \\(!DMWinKeyRun\\(\\(size_t\\)row\\)\\)/{b=NR} END{exit !(a && b > a)}' \$W/fn \
    && fn 'static void DMWindowKeysPublish(void) {' $K && grep -q 'int told = now && DMCSRecording() ? 2 : now;' \$W/fn && grep -q 'if (told != registered && DMWindowKeysRegister(told)) gWinKeysRegistered = told;' \$W/fn \
    && grep -q '    DMWindowKeysPublish();   // (Window Tiling Keys offered or not' $S"
+# (Wave 1 M13: MacSwitcher.h's forward declaration of DMCSRecording stays where MacSwitcher.h was included; MSBDMacSwitcher.m reaches it by its trampoline)
 check "  ... the Mac Switcher's Control-arrows the same (key commands out, none run, the recording in what backboardd was told), and Custom Shortcuts' recording post tells both" \
-  "grep -q '^static BOOL DMCSRecording(void);' $M && fn 'static NSArray *DMMSWKeyCommands(id self, SEL _cmd) {' $M && grep -q 'if (!want || DMCSRecording()) return orig;' \$W/fn \
+  "grep -q '^static BOOL DMCSRecording(void);' ../statusbar/MSBDInputRouter.x && grep -q '^#define DMCSRecording MSBDInput_DMCSRecording$' ../statusbar/MSBDInputRouter.h && grep -q '^#define DMCSRecording MSBDMSWCore_DMCSRecording$' ../statusbar/MSBDMacSwitcherCore.h && fn 'static NSArray *DMMSWKeyCommands(id self, SEL _cmd) {' $M && grep -q 'if (!want || DMCSRecording()) return orig;' \$W/fn \
    && fn 'static void DMMSWControlKey(id self, SEL _cmd, id sender) {' $M && grep -q 'if (!DMMSWGesturesOn() || DMCSRecording()) return;' \$W/fn \
    && fn 'static void DMMSWKeysRefresh(void) {' $M && grep -q '(DMCSRecording() ? 1 << 8 : 0);' \$W/fn \
    && grep -q 'notify_register_dispatch(kMSBDCSRecordingNote, &rec, dispatch_get_main_queue(), ^(int t) { DMCSPublish(); DMWindowKeysYoursChanged(); DMMSWKeysRefresh(); DMCSRecordingCheck(); });' $C"

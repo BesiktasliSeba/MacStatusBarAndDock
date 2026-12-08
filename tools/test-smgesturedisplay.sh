@@ -6,7 +6,8 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-H=../statusbar/SMGestureHook.h
+awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMGestureHook.h"
+H="$W/SMGestureHook.h"
 fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; }
 rule() {   # rule <SMGestureHook.h> <dir>: the C test built on that file's rule; its exit code
   mkdir -p "$2"; fn "$1" 'static BOOL DMSMGestureTakesOnIPad(int controller, int request, int screen, BOOL otherDisplay) {' > "$2/smgesturedisplay-gen.h"

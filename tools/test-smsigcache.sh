@@ -2,9 +2,11 @@
 # Mac test of SMEngineAPI.h's value-keyed O(1) signature cache and SMGestureHook.h's DMSMSigULongLong wiring (1.8.9.3).
 set -e
 cd "$(dirname "$0")"
-A="../statusbar/SMEngineAPI.h"
-G="../statusbar/SMGestureHook.h"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"
+awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMGestureHook.h"
+A="$W/SMEngineAPI.h"
+G="$W/SMGestureHook.h"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 

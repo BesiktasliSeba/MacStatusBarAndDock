@@ -19,8 +19,10 @@ check "  ... the first-install extras (Stage Manager engine) only for a first in
 check "1.8.6: Show Apps' Own Menus on for every device once (written over what is stored, by the rule), and the v4 step it rides on" \
   "grep -qF '    return @[ @[@\"com.besiktasliseba.macstatusbar\", @\"appOwnMenus\", @YES, @4] ];' $H && fn | grep -qF 'if (MSBDDefaultsForAll([e[3] integerValue], (long)done) && WriteMobilePrefsKey(e[0], e[1], e[2], NO))' && grep -qE '^#define DEFAULTSVERSION ([4-9]|[1-9][0-9]) ' $H && ! awk '/^static NSArray<NSArray \*> \*OldDefaults\(void\) \{/,/^}/' $H | grep -q appOwnMenus"
 check "1.8.7 (v5): Window Tiling Shortcuts and Custom Shortcuts written off where never set on an update (new installs: on), the key extras untouched" \
-  "grep -q '^#define DEFAULTSVERSION 5 ' $H && awk '/^static NSArray<NSArray \*> \*OldDefaults\(void\) \{/,/^}/' $H > \$W/od \
+  "grep -qE '^#define DEFAULTSVERSION ([5-9]|[1-9][0-9]) ' $H && awk '/^static NSArray<NSArray \*> \*OldDefaults\(void\) \{/,/^}/' $H > \$W/od \
    && grep -qF '@[@\"com.besiktasliseba.macstatusbar\", @\"windowTilingKeys\", @NO, @5]' \$W/od && grep -qF '@[@\"com.besiktasliseba.customshortcuts\", @\"enabled\", @NO, @5]' \$W/od \
    && ! grep -q 'graveescapetweak\|tabmutetweak\|volumeglobetweak\|brightnesskeytweak' \$W/od \
    && grep -qF '@[@\"com.besiktasliseba.dockmagnification\", @\"showTrash\", @NO, @4],' \$W/od"
+check "1.8.9.6 (v6): Magnify Icons written on where never set on an update (new installs: off, common/MagnifyIconsDefault.h; test-magnifydefault.sh)" \
+  "grep -qE '^#define DEFAULTSVERSION ([6-9]|[1-9][0-9]) ' $H && awk '/^static NSArray<NSArray \*> \*OldDefaults\(void\) \{/,/^}/' $H | grep -qF '@[@\"com.besiktasliseba.dockmagnification\", @\"enabled\", @YES, @6]'"
 [ $fails = 0 ] && echo "test-defaultsrule: site checks pass" || { echo "test-defaultsrule: site checks FAILED"; exit 1; }

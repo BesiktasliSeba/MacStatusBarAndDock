@@ -33,7 +33,7 @@ if [ -f "../dock/DownloadProgress.h" ] && [ -f "../appbridge/DownloadBridge.m" ]
   D="../dock/Downloads.m"
   P="../dock/DownloadProgress.h"
   X="../dock/Dock.x"
-  F="../statusbar/Finder.h"
+  F="../statusbar/MSBDNativeWindowFinder.m"
   B="../appbridge/DownloadBridge.m"
   M="../appbridge/Makefile"
   R="crashmap-rules.txt"
@@ -53,7 +53,9 @@ if [ -f "../dock/DownloadProgress.h" ] && [ -f "../appbridge/DownloadBridge.m" ]
   check "Finder.h reports copy/move-across-volumes progress via clonefile + 256 KB cancellable stream with COPYFILE_METADATA and NSUserCancelledError" \
     "grep -q 'DMFinderTransferTracked' '$F' && grep -q 'COPYFILE_METADATA' '$F' && grep -q 'NSUserCancelledError' '$F'"
   check "AppBridge Makefile builds DownloadBridge.m for Safari (_SFDownload) and Files (FPProgressManager) with atomic plist writes" \
-    "grep -q 'DownloadBridge.m' '$M' && grep -q '_SFDownload' '$B' && grep -q 'FPProgressManager' '$B' && grep -q 'NSDataWritingAtomic' '$B'"
+    "grep -q 'DownloadBridge.m' '$M' && grep -q '_SFDownload' '$B' && grep -q 'downloadDidFinish:' '$B' && grep -q 'removeDataAndPlaceholderFromDisk' '$B' && grep -q 'FPProgressManager' '$B' && grep -q 'NSDataWritingAtomic' '$B'"
+  check "DownloadProgress.h strips partial suffixes on NSProgress rows, deduplicates completion stems, and cleans 0-byte cancelled Safari placeholders" \
+    "grep -q 'MSBDDLMayUnlinkCancelledPlaceholder' '$P' && grep -q 'alreadyBounced' '$P' && grep -q 'MSBDDLClassifyFilename(rawName.UTF8String' '$P'"
   check "crashmap-rules.txt maps DownloadProgress.h/DownloadBridge.m to showDownloads and Finder's rule to finder" \
     "grep -qF 'DownloadProgress' '$R' && grep -qF 'DownloadBridge' '$R'"
   check "No raw UTF-8 em dashes in the download progress files" \
@@ -95,5 +97,8 @@ mtf "reduce-motion-still-bounces" 's/if \(reduceMotion \|\| editingHomeScreen \|
 mtf "open-panel-collision-bounces" 's/ \|\| panelOpenOnThisDock\) return 0;/) return 0;/'
 mtf "pill-covers-folder-arrow" 's/double y = iconH \* 0\.855 - h \* 0\.5;/double y = iconH * 0.55 - h * 0.5;/'
 mtf "cancelled-partial-shown-as-completed" 's/if \(cancelledAgoSec >= 0\.0 && cancelledAgoSec < MSBD_DL_CANCEL_HIDE_SEC\) return 1;/if (0) return 1;/'
+mtf "unstripped-nsprogress-download-spawns-duplicate-files-row" 's/if \(MSBDDLClassifyFilename\(vnodeDisplayName, \/\*allowICloudStub=\*\/1, vnodeBuf, sizeof\(vnodeBuf\), NULL\) && vnodeBuf\[0\]\) \{\n            vName = vnodeBuf;\n        \}//'
+mtf "safari-idle-completion-missed" 's/if \(bytesExpected > 0 && bytesLoaded >= bytesExpected\) return 1;/if (0) return 1;/'
+mtf "cancelled-placeholder-unlinks-baseline-file" 's/if \(!isRegularFile \|\| fileSize != 0 \|\| existedAtBaseline \|\| !filename\) return 0;/if (!isRegularFile || fileSize != 0 || !filename) { (void)existedAtBaseline; return 0; }/'
 
 [ "$fails" = 0 ] && echo "test-downloadprogress: ALL PASSED" || { echo "test-downloadprogress: FAILED"; exit 1; }

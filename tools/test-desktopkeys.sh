@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the desktop's keys and menus (statusbar/Desktop.h, 1.7.2 items 14 and 15), as built. 14: while the desktop has the keys (an icon
 # clicked or selected, a selection drawn, an icon's menu) and an app is in front, SpringBoard holds the keyboard focus -- Space on a selected icon
 # reached the app behind (KT: it paused the music); the focus goes back on a touch elsewhere, another app in front, a cleared selection, the
@@ -10,7 +11,7 @@
 # hold's menu never opens under a finger already on its way.
 set -e
 cd "$(dirname "$0")"
-D=../statusbar/Desktop.h
+D=../statusbar/MSBDDesktopNotes.m
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$D"; }
@@ -38,7 +39,7 @@ check "a click held still: our menu from our own hold check, as a finger's, neve
   "fn '- (UIContextMenuConfiguration *)contextMenuInteraction:(UIContextMenuInteraction *)i configurationForMenuAtLocation:(CGPoint)loc {' | grep -q 'if (_track && !_trackSecondary && DMDesktopFingerOwnMenu()) return nil;' && grep -q 'if (DMDesktopFingerOwnMenu() && !_trackSecondary) {   // (a finger, or a click, held still' $D && ! grep -q 'pointerHold' $D"
 check "  ... held still as a drag tells it: within 4 pt for a pointer, 10 pt for a finger (the shared hold rule, DesktopHold.h, 1.7.8)" \
   "fn '- (void)dm_holdCheck:(UITouch *)t since:(CFTimeInterval)at {' | grep -q 'hypot(_trackLast.x - _trackDown.x, _trackLast.y - _trackDown.y), _trackPointer, kDMDesktopRestTime);' \
-   && grep -q 'if (fromDown > (pointer ? 4.0 : 10.0)) return MSBDHoldNone;' ../statusbar/DesktopHold.h"
+   && grep -q 'if (fromDown > (pointer ? 4.0 : 10.0)) return MSBDHoldNone;' ../common/DesktopHold.h"
 check "  ... the secondary button read where the press begins" \
   "grep -q '_trackSecondary = pointer && (DMDesktopButtons(e) & UIEventButtonMaskSecondary) != 0;' $D"
 check "a finger's hold: our menu (KT's choice; one constant, the debug file only flips it in debug builds)" \
@@ -60,5 +61,5 @@ check "1.7.7 fix round: the search view's gestures (the Dock's swipe down, Spotl
 check "  ... the desktop answers for the touch it follows (the gesture among its recognizers), by the very hold rule its own drag and rectangle use" \
   "grep -q '^__attribute__((visibility(\"default\"))) BOOL MSBDDesktopTouchIsOurs(UIGestureRecognizer \\*g) { return gDesktop && g && \\[gDesktop dm_touchIsOursFor:g\\]; }' $D && fn '- (BOOL)dm_touchIsOursFor:(UIGestureRecognizer *)g {' | grep -q 'if (!t || !\\[t.gestureRecognizers containsObject:g\\]) return NO;' && fn '- (BOOL)dm_touchIsOursFor:(UIGestureRecognizer *)g {' | grep -q 'CACurrentMediaTime() - _trackAt, \\[self dm_noteTracked\\] ? \\[self dm_noteHoldToMove\\] : DMDesktopHoldToTake(_trackView != nil));' && grep -q 'held < (\\[self dm_noteTracked\\] ? \\[self dm_noteHoldToMove\\] : DMDesktopHoldToTake(_trackView != nil)) && !_menuOpen' $D && ! grep -q '_trackView ? 0.3 : 0.35' $D"
 check "  ... the hold's menu never under a finger on its way: at rest (4 pt, 0.1 s) before it opens, the press taken meanwhile (no jiggle mode), looked at again while it moves" \
-  "fn '- (void)dm_holdCheck:(UITouch *)t since:(CFTimeInterval)at {' | awk '/if \\(step == MSBDHoldWait\\) \\{/{a=NR} a&&!g&&/o.enabled = NO; o.enabled = YES;/{g=NR} /\\[ws dm_holdCheck:wt since:at\\]/{b=NR} /DMFinderShowMenuIn\\(host, menu, _trackDown\\)/{c=NR} END{exit !(a && g > a && b > g && c > b)}' && grep -q 'if (restFor >= restTime) return MSBDHoldMenu;' ../statusbar/DesktopHold.h && grep -q '^static const double kDMDesktopRestRadius = 4.0, kDMDesktopRestTime = 0.1;' $D && grep -q 'if (hypot(sp.x - _trackRest.x, sp.y - _trackRest.y) > kDMDesktopRestRadius) { _trackRest = sp; _trackRestAt = CACurrentMediaTime(); }' $D && grep -q '_trackRest = sp; _trackRestAt = _trackAt;' $D"
+  "fn '- (void)dm_holdCheck:(UITouch *)t since:(CFTimeInterval)at {' | awk '/if \\(step == MSBDHoldWait\\) \\{/{a=NR} a&&!g&&/o.enabled = NO; o.enabled = YES;/{g=NR} /\\[ws dm_holdCheck:wt since:at\\]/{b=NR} /DMFinderShowMenuIn\\(host, menu, _trackDown\\)/{c=NR} END{exit !(a && g > a && b > g && c > b)}' && grep -q 'if (restFor >= restTime) return MSBDHoldMenu;' ../common/DesktopHold.h && grep -q '^static const double kDMDesktopRestRadius = 4.0, kDMDesktopRestTime = 0.1;' $D && grep -q 'if (hypot(sp.x - _trackRest.x, sp.y - _trackRest.y) > kDMDesktopRestRadius) { _trackRest = sp; _trackRestAt = CACurrentMediaTime(); }' $D && grep -q '_trackRest = sp; _trackRestAt = _trackAt;' $D"
 [ $fails = 0 ] && echo "test-desktopkeys: all checks pass" || { echo "test-desktopkeys: checks FAILED"; exit 1; }

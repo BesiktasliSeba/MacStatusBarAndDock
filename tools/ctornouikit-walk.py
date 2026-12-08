@@ -155,53 +155,53 @@ def expand(path, seen, out):
                 out.append((path, i, '\n')); expand(os.path.join(os.path.dirname(path), m.group(1)), seen, out); continue
             out.append((path, i, line))
 
+STRIP_RE = re.compile(r'//[^\n]*|/\*[\s\S]*?\*/|"(?:\\[\s\S]|[^"\\\n])*["\n]?|\'(?:\\[\s\S]|[^\'\\\n])*[\'\n]?')
+CHARS_TRANS = str.maketrans('{}()^;[]', '        ')
+BRACE_RE = re.compile(r'[{}]')
+TOP_RE = re.compile(r'[;{}\n]')
+FN_HEAD_RE = re.compile(r'\b([A-Za-z_]\w*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(?:__attribute__\s*\(\([^)]*\)\)\s*)*$')
+OBJC_HEAD_RE = re.compile(r'(^|\n)\s*[-+]\s*\(')
+
 def strip(text, keep_strings):
     # comments out; string contents kept (keep_strings) or blanked; newlines kept, so offsets map to lines
-    res = []; i = 0; n = len(text)
-    while i < n:
-        c = text[i]
-        if text.startswith('//', i):
-            j = text.find('\n', i); j = n if j < 0 else j; res.append(' ' * (j - i)); i = j; continue
-        if text.startswith('/*', i):
-            j = text.find('*/', i + 2); j = n if j < 0 else j + 2
-            res.append(''.join('\n' if ch == '\n' else ' ' for ch in text[i:j])); i = j; continue
-        if c in '"\'':
-            j = i + 1
-            while j < n and text[j] != c and text[j] != '\n':
-                if text[j] == '\\': j += 1
-                j += 1
-            seg = text[i + 1:j]
-            seg = ''.join(' ' if ch in '{}()^;[]' else ch for ch in seg) if (keep_strings and c == '"') else ' ' * len(seg)
-            res.append(c + seg + (c if j < n else '')); i = j + 1; continue
-        res.append(c); i += 1
-    return ''.join(res)
+    def repl(m):
+        s = m.group(0)
+        c0 = s[0]
+        if c0 == '/':
+            if s[1] == '/': return ' ' * len(s)
+            return (' ' * len(s)) if '\n' not in s else ''.join('\n' if ch == '\n' else ' ' for ch in s)
+        has_end = len(s) >= 2 and (s[-1] == '\n' or (s[-1] == c0 and (len(s[1:-1]) - len(s[1:-1].rstrip('\\'))) % 2 == 0))
+        seg = s[1:-1] if has_end else s[1:]
+        seg = seg.translate(CHARS_TRANS) if (keep_strings and c0 == '"') else (' ' * len(seg))
+        return (c0 + seg + c0) if has_end else (c0 + seg)
+    return STRIP_RE.sub(repl, text)
 
 def match_brace(s, b):
     d = 0
-    for j in range(b, len(s)):
-        if s[j] == '{': d += 1
-        elif s[j] == '}':
-            d -= 1
-            if d == 0: return j
+    for m in BRACE_RE.finditer(s, b):
+        d += 1 if m.group(0) == '{' else -1
+        if d == 0: return m.start()
     return len(s) - 1
 
 def find_functions(s, funcs):
-    i = 0; n = len(s); last = 0
-    while i < n:
-        c = s[i]
+    n = len(s); last = 0; pos = 0
+    while pos < n:
+        m_top = TOP_RE.search(s, pos)
+        if not m_top: break
+        i = m_top.start(); c = m_top.group(0)
         if c == '{':
             head = s[last:i].strip()
             j = match_brace(s, i)
-            m = re.search(r'\b([A-Za-z_]\w*)\s*\(([^()]*(?:\([^()]*\)[^()]*)*)\)\s*(?:__attribute__\s*\(\([^)]*\)\)\s*)*$', head)
+            m = FN_HEAD_RE.search(head)
             lastline = head.split('\n')[-1].strip() if head else ''
-            if m and m.group(1) not in KEYWORDS and not re.search(r'(^|\n)\s*[-+]\s*\(', head) and not lastline.startswith(('@', '%')) and not head.endswith('='):
+            if m and m.group(1) not in KEYWORDS and not OBJC_HEAD_RE.search(head) and not lastline.startswith(('@', '%')) and not head.endswith('='):
                 funcs.setdefault(m.group(1), []).append((i, j + 1))
-            i = j + 1; last = i; continue
-        if c in ';}': last = i + 1
-        elif c == '\n':
+            pos = j + 1; last = pos; continue
+        if c in ';}': last = i + 1; pos = i + 1
+        else:
             k = s.find('\n', i + 1); k = n if k < 0 else k
             if s[i + 1:k].lstrip().startswith(('#', '%', '@')): last = k
-        i += 1
+            pos = i + 1
 
 def blocks(body):
     out = []
@@ -212,6 +212,8 @@ def blocks(body):
         out.append((m.start(), e + 1, pre))
     return out
 
+FWD_BODY = re.compile(r'^\{ (return )?MSBD\w+\([^;{}]*\); \}$')
+
 def sync_part(name, body, base, s):
     # the body as it runs at the start: async blocks blanked; "if (gDMInCtor) ... return" ends it; START's guards applied
     keep = list(body)
@@ -221,11 +223,11 @@ def sync_part(name, body, base, s):
                 if keep[k] != '\n': keep[k] = ' '
     t = ''.join(keep)
     cut = set()
-    m = re.search(r'\n\s*if\s*\(\s*gDMInCtor\s*\)\s*(\{|return\b)', t)
+    m = re.search(r'\n\s*if\s*\(\s*(?:gDMInCtor|MSBDIsInCtor\s*\(\s*\))\s*\)\s*(\{|return\b)', t)
     if m:
         e = match_brace(t, t.index('{', m.start())) if m.group(1) == '{' else t.index(';', m.start())
         if re.search(r'\breturn\b', t[m.start():e + 1]): t = t[:e + 1]
-    for g in re.finditer(r'!\s*gDMInCtor\s*&&\s*([A-Za-z_]\w*)\s*\(', t): cut.add(g.group(1))
+    for g in re.finditer(r'!\s*(?:gDMInCtor|MSBDIsInCtor\s*\(\s*\))\s*&&\s*([A-Za-z_]\w*)\s*\(', t): cut.add(g.group(1))
     # UIApplication's shared instance is nil until SpringBoard's main: "if (![UIApplication sharedApplication]) ... return" ends the function there
     m = NO_APP.search(t)
     if m:
@@ -235,7 +237,11 @@ def sync_part(name, body, base, s):
         if fn != name: continue
         raw = s[base:base + len(body)]
         k = raw.find(guard)
-        if k < 0: problems.append('the start guard of %s is gone (%r): %s -- look again' % (name, guard, why)); continue
+        if k < 0:
+            # (Wave 1: StatusBar.x reaches a function moved into a module .m through a one-line forwarder, the header's
+            #  static inline DMFoo(void) { MSBDFoo(); }: the walk goes on through it to the moved body, where the guard is checked)
+            if FWD_BODY.match(' '.join(raw.split())): continue
+            problems.append('the start guard of %s is gone (%r): %s -- look again' % (name, guard, why)); continue
         if kind == 'ret': t = t[:k + len(guard)]
         else: cut.add(callee)
     return t, cut
@@ -314,13 +320,43 @@ for fn, line, why in EARLY:
     if not any(line in b for b in allfuncs.get(fn, [])): problems.append('the start allowlist\'s line "%s" is not in %s (%s) -- look again' % (line, fn, why))
 for fn, fact in FACTS:
     if not any(fact in b for b in allfuncs.get(fn, [])): problems.append('the start fact "%s" is not in %s: a START guard rests on it -- look again' % (fact, fn))
-# the flag itself: set first thing in StatusBar.x's and Dock.x's %ctor, cleared at every way out of them (cleanup), read where the walk reads it
-for f in ('statusbar/StatusBar.x', 'dock/Dock.x'):
+# the flag itself: set first thing in the SpringBoard core's %ctor (MSBDCoreInit.x since Wave 2 M02, StatusBar.x before) and Dock.x's %ctor,
+# cleared at every way out of them (cleanup), and shared without duplication when the core's %ctor and gDMInCtor sit in separate units.
+sb_ctor = 'statusbar/MSBDCoreInit.x' if os.path.exists(os.path.join(ROOT, 'statusbar/MSBDCoreInit.x')) else 'statusbar/StatusBar.x'
+for f in (sb_ctor, 'dock/Dock.x'):
     src = strip(open(os.path.join(ROOT, f)).read(), True)
     m = re.search(r'%ctor\s*\{\s*BOOL inCtor __attribute__\(\(cleanup\(DMCtorOver\), unused\)\) = gDMInCtor = YES;', src)
     if not m: problems.append('%s: its %%ctor does not set gDMInCtor first thing (BOOL inCtor __attribute__((cleanup(DMCtorOver), unused)) = gDMInCtor = YES;)' % f)
     if not re.search(r'static void DMCtorOver\(BOOL \*inCtor\) \{ gDMInCtor = NO; \}', src): problems.append('%s: no DMCtorOver clearing gDMInCtor' % f)
-    if not re.search(r'static BOOL gDMInCtor = NO;', src): problems.append('%s: no gDMInCtor' % f)
+    if f == 'statusbar/MSBDCoreInit.x':
+        sb_path = os.path.join(ROOT, 'statusbar/StatusBar.x')
+        sb_src = strip(open(sb_path).read(), True) if os.path.exists(sb_path) else ''
+        if re.search(r'%ctor\s*\{', sb_src):
+            problems.append('statusbar/StatusBar.x: unexpected second %%ctor while statusbar/MSBDCoreInit.x hosts %%ctor')
+        in_init = bool(re.search(r'static BOOL gDMInCtor = NO;', src))
+        in_sb = bool(re.search(r'static BOOL gDMInCtor = NO;', sb_src))
+        if in_init and in_sb:
+            problems.append('statusbar/MSBDCoreInit.x: duplicate static BOOL gDMInCtor (also in statusbar/StatusBar.x)')
+        elif in_sb:
+            if not re.search(r'#\s*(?:import|include)\s+"MSBDCoreInitCore\.h"', src):
+                problems.append('statusbar/MSBDCoreInit.x: missing #import "MSBDCoreInitCore.h" for gDMInCtor bridge')
+            core_h_path = os.path.join(ROOT, 'statusbar/MSBDCoreInitCore.h')
+            core_h = strip(open(core_h_path).read(), True) if os.path.exists(core_h_path) else ''
+            if not re.search(r'#\s*define\s+gDMInCtor\s+\(\*MSBDInitCore_gDMInCtor_ref\(\)\)', core_h):
+                problems.append('statusbar/MSBDCoreInitCore.h: missing #define gDMInCtor (*MSBDInitCore_gDMInCtor_ref())')
+            if not re.search(r'MSBDInitCore_gDMInCtor_ref\(void\)\s*\{\s*return &gDMInCtor;\s*\}', sb_src):
+                problems.append('statusbar/StatusBar.x: missing MSBDInitCore_gDMInCtor_ref() returning &gDMInCtor')
+            if not re.search(r'\bBOOL MSBDIsInCtor\(void\)\s*\{\s*return gDMInCtor;\s*\}', sb_src):
+                problems.append('statusbar/StatusBar.x: no MSBDIsInCtor() returning gDMInCtor')
+        elif in_init:
+            if not re.search(r'\bBOOL MSBDIsInCtor\(void\)\s*\{\s*return gDMInCtor;\s*\}', src):
+                problems.append('%s: no MSBDIsInCtor() returning gDMInCtor' % f)
+        else:
+            problems.append('%s: no gDMInCtor' % f)
+    else:
+        if not re.search(r'static BOOL gDMInCtor = NO;', src): problems.append('%s: no gDMInCtor' % f)
+        if f == 'statusbar/StatusBar.x' and not re.search(r'\bBOOL MSBDIsInCtor\(void\)\s*\{\s*return gDMInCtor;\s*\}', src):
+            problems.append('%s: no MSBDIsInCtor() returning gDMInCtor' % f)
 for p in problems: print('FAIL  ' + p)
 print('ctornouikit-walk: %d constructor(s), %d hit(s), %d other problem(s)' % (nctor, n, len(problems)))
 sys.exit(min(n + len(problems), 99))

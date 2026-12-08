@@ -5,7 +5,13 @@
 # MSBD_TEST_STATUSBAR: another copy of the source.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${MSBD_TEST_STATUSBAR:-../statusbar/StatusBar.x}
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+if [ -n "${MSBD_TEST_STATUSBAR:-}" ]; then X0="$MSBD_TEST_STATUSBAR"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi
 fn() { awk -v s="$2" 'index($0, s) == 1 && !f {f=1; print; if ($0 !~ /\{ *(\/\/.*)?$/) exit; next} f {print} f && /^}/ {exit}' "$1"; }   # one function of a file, from its first line (a one-line one too)
 FNS=('static BOOL DMSMScreenPointOnDock(CGPoint sp, UIScreen *screen) {' 'static BOOL DMSMTouchOnDock(UITouch *t) {' 'static BOOL DMSMGestureOnDock(UIGestureRecognizer *g) {'
      'static BOOL DMSMScreenPointOnDockPlatter(CGPoint sp, UIScreen *screen) {' 'static BOOL DMSMGestureStartOnDock(UIGestureRecognizer *g) {'
@@ -35,7 +41,8 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
      && grep -qF '@"_shouldTapToBringItemContainerForward:receiveTouch:"' "$X" && grep -qF '@"_shouldBeginTapToBringItemContainerForwardGesture:"' "$X"; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: the gates are the hooks of Stage Manager's tap and click to front and live resize"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: Stage Manager's gesture hooks are not as built"; n=$((n + 1)); fi
-  if awk '/^%group DMNativeSysGestures/{f=1} f&&/DMSMWindowDragLeavesTouch\(self, g, touch\)\) return NO;/{a=NR} f&&/return %orig;/{b=NR; exit} END{exit !(a && b > a)}' "$X"; then
+  local IR="$X"; [ -z "$MSBD_TEST_STATUSBAR" ] && [ -f ../statusbar/MSBDInputRouter.x ] && IR=../statusbar/MSBDInputRouter.x
+  if awk '/^%group DMNativeSysGestures/{f=1} f&&/DMSMWindowDragLeavesTouch\(self, g, touch\)\) return NO;/{a=NR} f&&/return %orig;/{b=NR; exit} END{exit !(a && b > a)}' "$IR"; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: the window drag's touch question asks the gate before Apple's answer"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: the window drag's touch question does not ask the gate"; n=$((n + 1)); fi
   # (the Dock's question asks a shown Dock window of that screen: SpringBoard's floating Dock, the iPad's and a TV's)

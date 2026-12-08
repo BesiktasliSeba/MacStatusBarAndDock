@@ -1,12 +1,15 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of Settings > Desktop > Desktop Picture (1.8.6): the rules (test-desktopwallpaper.m on common/DesktopWallpaper.h), then the wiring as
 # built: where SpringBoard puts the picture and what it never touches, page 1 only, the prefs it reads, the Settings page; no pictures shipped.
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework CoreGraphics -o "$W/twp" test-desktopwallpaper.m
 "$W/twp"
-D=../statusbar/DesktopWallpaper.h; P=../statusbar/macstatusbarprefs/MSBWallpaperController.m; X=../statusbar/StatusBar.x
+awk '/^\/\/ ==== DesktopWallpaper \(/,/^\/\/ ==== end DesktopWallpaper ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-wp.h"
+D="$W/sec-wp.h"; P=../statusbar/macstatusbarprefs/MSBWallpaperController.m; X=$W/m02/StatusBar.x
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$D"; }
@@ -39,7 +42,7 @@ check "  ... never more than twice the screen's pixels decoded (a panorama: revi
 check "prefs: only allowed paths are read; None removes the view and the picture" \
   "fn 'static NSString *DMWPReadPath(const char *key) {' | grep -q 'MSBDWallpaperPathAllowed(s)' && fn 'static void DMWPApplyPref(void) {' | grep -q 'DMWPRemove(@\"None\")'"
 check "wired: the 0.2 s tick and the notification" \
-  "grep -q '^    DMWPTick();' $X && grep -q 'notify_register_dispatch(kMSBDWallpaperNotify' $X && grep -q '#include \"DesktopWallpaper.h\"' $X"
+  "grep -q '^    DMWPTick();' $X && grep -q 'notify_register_dispatch(kMSBDWallpaperNotify' $X && grep -q '#import \"MSBDDesktopNotes.h\"' $X"
 check "crash guard: a crash in it sets Desktop Picture to None" \
   "grep -q '^target desktopWallpaper pref com.besiktasliseba.macstatusbar desktopWallpaperPath 0 0 offtext=none' crashmap-rules.txt && grep -q '^sym MacStatusBarCore \\^_?DMWP\\[A-Z\\] desktopWallpaper' crashmap-rules.txt"
 check "Settings: the Desktop page's Desktop Picture row opens the gallery" \

@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: finder-native
 # Mac test of Share for an app (1.7.7 item 7, KT: an Applications row -- any .app -- shares as an .ipa): statusbar/FinderIPA.h's name, staged name, types, layout
 # and FairPlay check (test-finderipa.m, with an iOS executable from the real linker when an iOS SDK is here), the .ipa that Foundation's zip makes of the
 # staged Payload folder (listed: Payload/<Name>.app at its root, permissions kept, nothing else), then the wiring as built: the hand name and type,
@@ -6,13 +7,20 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework UniformTypeIdentifiers -o "$W/tfi" test-finderipa.m
+MSDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
+FW="$MSDK/System/iOSSupport/System/Library/Frameworks"
+MFLAGS=(-target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$MSDK" -iframework "$FW" -F "$FW" -fobjc-arc -Wall -Werror -DDEBUG=1 -DMSBD_M11_UNIT_TEST=1)
+LFLAGS=(-L"$MSDK/System/iOSSupport/usr/lib" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework QuickLook -framework UniformTypeIdentifiers -framework ImageIO -framework AudioToolbox -framework CoreText -framework IOKit)
+clang "${MFLAGS[@]}" -c ../statusbar/MSBDNativeWindowFinder.m -o "$W/m11.o"
+clang "${MFLAGS[@]}" -c MSBDNativeTestStubs.m -o "$W/stubs.o"
+clang "${MFLAGS[@]}" "${LFLAGS[@]}" "$W/m11.o" "$W/stubs.o" test-finderipa.m -o "$W/tfi"
 SDK=$(ls -d "$HOME"/theos/sdks/iPhoneOS*.sdk 2>/dev/null | tail -1)
 if [ -n "$SDK" ] && printf 'int main(void) { return 0; }\n' > "$W/m.c" && clang -target arm64-apple-ios15.0 -isysroot "$SDK" -o "$W/ios-exe" "$W/m.c" 2>/dev/null; then export IOS_EXE="$W/ios-exe"; fi
 IPA_OUT="$W/Fix It 1.2.ipa" "$W/tfi"
-F=../statusbar/Finder.h
-I=../statusbar/FinderIPA.h
-D=../statusbar/Desktop.h
+F=../statusbar/MSBDNativeWindowFinder.m
+awk '/^\/\/ ==== SECTION: FinderIPA ====$/{f=1; next} /^\/\/ ==== END SECTION: FinderIPA ====$/{exit} f' "$F" > "$W/ipa.sec"
+I="$W/ipa.sec"
+D=../statusbar/MSBDDesktopNotes.m
 B=../appbridge/AppBridge.x
 fails=0
 EMDASH=$(printf '\342\200\224')   # (the em dash, made from its bytes: public files carry none)
@@ -28,7 +36,7 @@ check "  ... permissions kept: the executable and a framework's binary 755, a re
   "echo \"\$LIST\" | grep -q '^-rwxr-xr-x .* Payload/Fix.app/Fix\$' && echo \"\$LIST\" | grep -q '^-rwxr-xr-x .* Payload/Fix.app/Frameworks/A.framework/A\$' && echo \"\$LIST\" | grep -q '^-r--r--r-- .* Payload/Fix.app/Base.lproj/ro.strings\$' && echo \"\$LIST\" | grep -q '^-rw-r--r-- .* Payload/Fix.app/Info.plist\$'"
 check "  ... and it unzips as an app: Payload/Fix.app/Info.plist names the executable that is there" \
   "mkdir \"\$W/u\" && (cd \"\$W/u\" && unzip -q \"\$Z\") && [ \"\$(plutil -extract CFBundleExecutable raw -o - \"\$W/u/Payload/Fix.app/Info.plist\")\" = Fix ] && [ -x \"\$W/u/Payload/Fix.app/Fix\" ]"
-check "Finder.h includes FinderIPA.h" "grep -q '^#include \"FinderIPA.h\"' $F"
+check "FinderIPA.h retired into MSBDNativeWindowFinder.m" "[ ! -e ../statusbar/FinderIPA.h ] && grep -q '^// ==== SECTION: FinderIPA ====\$' $F"
 check "an app is an Applications row or any .app folder (Finder's own rule for Show Package Contents)" \
   "grep -q '^static BOOL DMFDIsApp(DMFinderItem \*it) { return it.dir && (it.app.length || \[it.name hasSuffix:@\".app\"\]); }' $F"
 check "its hand name is the .ipa's: the app's shown name (LaunchServices', for an installed bundle id only), its version" \

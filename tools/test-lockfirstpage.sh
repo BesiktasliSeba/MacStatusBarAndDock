@@ -1,9 +1,10 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # test-lockfirstpage.sh -- Mac test suite for "Fix View to First Page" and the Desktop View menu (1.8.9.4).
 # 1. Pure C11 rules (common/LockFirstPageRule.h) compiled with -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic
 # 2. Pure C11 rules under AddressSanitizer + UndefinedBehaviorSanitizer
 # 3. Mac Catalyst UIKit simulation running real statusbar/LockFirstPage.h, DMLayoutTitle, DMOpenFinderViewMenu & Desktop.plist
-# 4. 18 made-to-fail (mtf) mutants across LockFirstPageRule.h, LockFirstPage.h, StatusBar.x and Desktop.plist (each must fail)
+# 4. 31 made-to-fail (mtf) mutants across LockFirstPageRule.h, LockFirstPage.h, StatusBar.x and Desktop.plist (each must fail)
 set -u
 cd "$(dirname "$0")" || exit 1
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
@@ -12,8 +13,8 @@ FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 
 R0=../common/LockFirstPageRule.h
-H0=../statusbar/LockFirstPage.h
-X0=../statusbar/StatusBar.x
+H0=../statusbar/MSBDDesktopNotes.m
+mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"
 P0=../statusbar/macstatusbarprefs/Resources/Desktop.plist
 
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
@@ -23,7 +24,13 @@ run_suite() {   # $1 Rule.h, $2 LockFirstPage.h, $3 StatusBar.x, $4 Desktop.plis
   mkdir -p "$d/common" "$d/statusbar"
   cp ../common/*.h "$d/common/"
   cp "$R" "$d/common/LockFirstPageRule.h"
-  cp "$H" "$d/statusbar/LockFirstPage.h"
+  if grep -q '^// ==== LockFirstPage (' "$H"; then
+    awk '/^\/\/ ==== LockFirstPage \(/,/^\/\/ ==== end LockFirstPage ====/' "$H" > "$d/statusbar/LockFirstPage.h"
+  else
+    cp "$H" "$d/statusbar/LockFirstPage.h"
+  fi
+  grep '^__attribute__((visibility("default"))) BOOL MSBDLockFirstPageHoldsHome(UIView \*v) {' "$H" > "$d/statusbar/lfp-export.inc"
+  [ -s "$d/statusbar/lfp-export.inc" ] || { [ "$mode" = full ] && echo "FAIL  could not find MSBDLockFirstPageHoldsHome"; return 98; }
   fn "$X" 'static void DMOpenFinderViewMenu(UIButton *btn) {' > "$d/statusbar/lfp-finderview.inc"
   [ -s "$d/statusbar/lfp-finderview.inc" ] || { echo "FAIL  could not extract DMOpenFinderViewMenu"; return 99; }
   {
@@ -132,5 +139,18 @@ mtf "15. Today-side swipe moves while Today View is in the menu bar" rule 's/ret
 mtf "16. Today View state not asked at gesture begin"    hdr   's/DMLockFirstPageTodayOnHomeScreen\(fv\) \? 1 : 0/1/'
 mtf "17. iPadOS 15 Today View page on the Home Screen ignored" hdr 's/if \(page && !DMLockFirstPageAskBool/if (0 && page && !DMLockFirstPageAskBool/'
 mtf "18. unknown iPadOS (no allowsHomeScreenOverlay) fails closed" hdr 's/isEqualToString:DMSMExpect\(\@encode\(BOOL\), NULL\)\]\) return YES;/isEqualToString:DMSMExpect(\@encode(BOOL), NULL)]) return NO;/'
+mtf "19. the clamp only while a finger moves (the 1.8.9.5 gate)" hdr 's/if \(!sv \|\| !DMLockFirstPageActiveForRootView\(fv\) \|\| !DMLockFirstPageIsPagingScrollView\(fv, sv\)\) return;/if (!sv || !(sv.isTracking || sv.isDragging || sv.isDecelerating) || !DMLockFirstPageActiveForRootView(fv) || !DMLockFirstPageIsPagingScrollView(fv, sv)) return;/'
+mtf "20. the clamp moves any scroll view of the root folder view's" hdr 's/if \(own\) return own == sv;/if (own) return YES;/'
+mtf "21. a pointer's vertical scroll taken as a finger's pull" rule 's/if \(fabs\(mx\) <= fabs\(my\)\) return 1;/if (fabs(mx) <= fabs(my)) return 0;/'
+mtf "22. the pan never asked for UIKit's scroll event" hdr 's/int askable = m && /int askable = 0 && m && /'
+mtf "23. a pointer's scroll toward the menu bar's Today View begins" rule 's/    if \(!todayOnHome\) return 1;/    (void)todayOnHome;/'
+mtf "24. the pointer rule's RTL inverted" rule 's/return rtl \? \(mx > 0\.0\) : \(mx < 0\.0\);/return mx < 0.0;/'
+mtf "25. any view above the search view taken for its root folder view" hdr 's/if \(gLFPRootFolderViewClass && \[p isKindOfClass:gLFPRootFolderViewClass\]\) fv = p;/fv = p;/'
+mtf "26. held in jiggle mode / page management / on an external screen" hdr 'if (/static BOOL DMLockFirstPageHoldsHomeOf\(UIView \*v\) \{/ .. /^\}/) { s/return DMLockFirstPageActiveForRootView\(fv\);/return fv != nil;/ }'
+mtf "27. a search view in another window taken for the Home Screen's" hdr 's/if \(home && v.window && home.window == v.window\) fv = home;/if (home) fv = home;/'
+mtf "28. the search view's own root folder view never looked for" hdr 's/for \(UIView \*p = v.superview; p && !fv; p = p.superview\)/for (UIView *p = nil; p \&\& !fv; p = p.superview)/'
+mtf "29. the export answers something else" hdr 's/BOOL MSBDLockFirstPageHoldsHome\(UIView \*v\) \{ return DMLockFirstPageHoldsHomeOf\(v\); \}/BOOL MSBDLockFirstPageHoldsHome(UIView *v) { return v != nil; }/'
+mtf "30. programmatic page clamp leaves page dots on dot 2+" hdr 's/\(\(UIPageControl \*\)pc\)\.currentPage = 0;/(void)pc;/'
+mtf "31. Desktop.plist footer omits App Library Dock icon wording" plist 's/the App Library icon in the Dock stay available/App Library stay available/'
 
 exit $rc

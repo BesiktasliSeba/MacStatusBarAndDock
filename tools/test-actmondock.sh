@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-utils
 # Mac test of Activity Monitor in the Dock (1.7.3 item 5) and the App Library search's rules and window keys (item 13): the shared rules
 # (common/ActMonDock.h, test-actmondock.m), and the wiring in the sources -- never in the Dock without the store's hook, nothing of ours in a layout
 # file, the Dock-only rule, the record, its menus, the Dock's dot and Trash, the crash guard's rule, the search following the list's own text,
@@ -6,13 +7,17 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} {print}' $W/m02/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' $W/m02/StatusBar.x; } > "$W/StatusBar-m09.x"
+mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tam" test-actmondock.m
 "$W/tam"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-D=../statusbar/ActMonDock.h; A=../statusbar/AppLibraryApps.h; N=../statusbar/NativeWindow.h
-check "the Dock part is part of the App Library's file (one include, the shared rules first)" \
-  "grep -q '#include \"ActMonDock.h\"' $A && grep -q '#include \"../common/ActMonDock.h\"' $A && ! grep -q '#include \"ActMonDock.h\"' ../statusbar/StatusBar.x"
+D=../statusbar/MSBDSystemUtilities.m; A=../statusbar/MSBDSystemUtilities.m; N=../statusbar/MSBDNativeWindowFinder.m
+[ -f "$N" ] || N=../statusbar/NativeWindow.h
+check "the Dock and App Library parts live in MSBDSystemUtilities.m (shared rules included, legacy headers retired)" \
+  "[ -f $A ] && [ ! -e ../statusbar/ActMonDock.h ] && [ ! -e ../statusbar/AppLibraryApps.h ] && grep -q '#include \"../common/ActMonDock.h\"' $A && grep -q 'MSBDSystemUtilities.m' ../statusbar/Makefile"
 check "every layout SpringBoard writes goes through our hook: the current and the desired one, each store class with its own save" \
   "grep -q 'saveCurrentIconState:error:' $D && grep -q 'saveDesiredIconState:error:' $D && grep -q 'SBIconModelPropertyListFileStore' $D && grep -q 'SBDefaultIconModelStore' $D \
    && grep -q 'MSBDLayoutWithout(state, kDMALActMonIdentifier, &n)' $D && grep -q 'orig(self, _cmd, clean, err)' $D"
@@ -21,7 +26,7 @@ check "each store class gets its own trampoline (a subclass's super call never r
 check "never in the Dock without the layout kept clean and the Dock-only rule (ready = save && desired && allowed; put in only when ready)" \
   "grep -q 'gDMAMReady = save && desired && allowed;' $D && grep -q 'if (!gDMAMReady || !gDMALOn || !dock || !icon || !icons) return NO;' $D"
 check "we never write SpringBoard's layout file ourselves (only SpringBoard's own save, through its store)" \
-  "! grep -q '@\"[^\"]*IconState\.plist' $D && ! grep -q 'writeToFile\|writeToURL\|NSPropertyListSerialization' $D"
+  "! awk '/^\/\/ ==== ActMonDock/,/^\/\/ ---- its icon view:/' $D | grep -q '@\"[^\"]*IconState\.plist' && ! awk '/^\/\/ ==== ActMonDock/,/^\/\/ ---- its icon view:/' $D | grep -q 'writeToFile\|writeToURL\|NSPropertyListSerialization'"
 check "the record is our own preference (activityMonitorDock in MacStatusBar's domain), read through the shared rule" \
   "grep -q 'CFSTR(\"activityMonitorDock\")' $D && grep -q 'MSBDActMonDockRecord((__bridge id)v)' $D && grep -q 'CFPreferencesSetValue(kDMAMDockKey' $D"
 check "a save before the start's look never changes the record; SpringBoard taking it out of our list is not fought" \
@@ -45,8 +50,8 @@ check "the Dock's running dot asks MacStatusBar (dlsym), and the Dock's Trash ta
    && grep -q 'dlsym(RTLD_DEFAULT, \"MSBDActMonDockRemove\")' ../dock/Dock.x && grep -q 'BOOL MSBDActMonDockRemove(void)' $D && grep -q 'DMIsOwnAppIcon(icon)' ../dock/Dock.x"
 # its running entry (1.7.7 item 1b)
 check "its running entry follows the window: the window's own move into or out of a window (opened, closed, another desktop) asks for it; a window on another desktop still runs (the dot too)" \
-  "grep -q 'DMAMWindowChanged(); }' ../statusbar/ActivityMonitor.h && grep -q 'static void DMAMWindowChanged(void);' ../statusbar/ActivityMonitor.h \
-   && grep -q 'for (DMNativeWindow \*w in gMSWAwayNatives) if (\[w isKindOfClass:\[DMActivityMonitorWindow class\]\]) return YES;' $D \
+  "grep -q 'DMAMWindowChanged(); }' $A && grep -q 'static void DMAMWindowChanged(void);' $A \
+   && grep -q 'for (DMNativeWindow \*w in MSBDCoreMSWAwayNatives()) if (\[w isKindOfClass:\[DMActivityMonitorWindow class\]\]) return YES;' $D \
    && grep -q 'return DMAMWindowExists() ? \[NSSet setWithObject:kDMALActMonIdentifier\] : nil;' $D"
 check "its running entry is never recorded and never saved (SpringBoard's saves skip the record; it goes in and out without a save of ours)" \
   "grep -q 'if (gDMAMTemp) return;   // (its running entry: never recorded' $D && grep -q 'DMAMDockLeave(\[NSString stringWithFormat:@\"the running entry leaves the Dock.s list: %@\", why\], NO, NO);' $D \
@@ -71,7 +76,7 @@ check "an open Activity Monitor's running entry is never taken out by a drag or 
   "grep -q '|| gDMAMTemp) return NO;' $D && grep -q 'if (gDMAMTemp) DMLog(@\"\[amdock\] its running entry stays in the Dock: its window is open\");' $D \
    && grep -q 'MSBDActMonUnkeptStaysInPlace(gDMAMReady && gDMALOn, DMAMWindowExists(), recents)' $D"
 check "the crash guard: a crash in the Dock part turns Show in App Library off (the same icon)" "grep -q '^file MacStatusBarCore ^ActMonDock\\\\.h\$ actmonLibrary' crashmap-rules.txt"
-check "the debug triggers are debug only" "awk '/^#if DEBUG/{d=1} /^#endif/{d=0} /DMAMDebugTrigger\\(NSString/{print d}' $D | grep -qx 1 && grep -q 'amdbg_' ../statusbar/StatusBar.x"
+check "the debug triggers are debug only" "awk '/^#if DEBUG/{d=1} /^#endif/{d=0} /static void DMAMDebugTrigger\(NSString/{print d}' $D | grep -qx 1 && awk '/^#if DEBUG/{s[++n]=1;next} /^#if/{s[++n]=0;next} /^#else/{if(s[n]==1)s[n]=2;next} /^#endif/{n--;next} /amdbg_/{for(i=1;i<=n;i++)if(s[i]==1){print 1;exit}}' ../statusbar/MSBDDebugTriggers.x | grep -qx 1"
 # item 13: the search follows the list's own text; the empty search is never made anew (1d4ac5a); the window keys
 check "a result is decided by the search field's text (the list's query made from it), then the one it asks for, then the one it keeps" \
   "grep -q 'withOurs = DMALResultWithOurs(result, DMALFieldQuery(self));' $A && grep -q '_queryForCurrentSearchTextField' $A && grep -q 'return q ?: (gDMALAsked ?: DMALIvarObj(list, \"_currentQuery\"));' $A \
@@ -82,11 +87,11 @@ check "the engine's unchanged answers: the library's callback hooked, the shared
    && grep -q 'DMALResults(list, NSSelectorFromString(@\"iconLibrary:hasUpdatedQueryResult:\"), library, result);' $A && ! grep -q 'MSBDALRecheck' $A"
 check "a result with ours is made anew only when neither text is empty (the 18.5 crash of the empty search stays fixed)" \
   "grep -q 'if (!r && !MSBDALMayMakeAnew(DMCall(query, @\"searchString\"), DMCall(decide, @\"searchString\"))) return nil;' $A"
-AMKEYS=$(awk '/^- \(BOOL\)dm_handleKey:\(UIKey \*\)key \{/{f=1} f {print} f && /^\}/ {exit}' ../statusbar/ActivityMonitor.h)
+AMKEYS=$(awk '/^- \(BOOL\)dm_handleKey:\(UIKey \*\)key \{/{f=1} f {print} f && /^\}/ {exit}' $A)
 check "Command-W / Command-M for every native window without keys of its own (Activity Monitor), a sheet's Return / Esc first" \
   "grep -q 'own ? ((BOOL (\*)(id, SEL, id))objc_msgSend)(w, @selector(dm_handleKey:), p.key) : DMNativeWindowKeys(w, p.key);' $N \
    && grep -q 'UIKeyboardHIDUsageKeyboardW) { DM_FEATURE_MARK(\"native-window-keys\"); \[w close\]; return YES; }' $N && grep -q 'UIKeyboardHIDUsageKeyboardM) { \[w minimize\]; return YES; }' $N \
-   && [ \$(grep -c 'dm_handleKey' ../statusbar/ActivityMonitor.h) = 1 ] && [ \$(echo \"\$AMKEYS\" | grep -c 'return YES;') = 2 ] \
+   && [ \$(grep -c 'dm_handleKey' $A) = 1 ] && [ \$(echo \"\$AMKEYS\" | grep -c 'return YES;') = 2 ] \
    && echo \"\$AMKEYS\" | grep -q 'if (m == UIKeyModifierCommand && (long)key.keyCode == UIKeyboardHIDUsageKeyboardF) { \[self dm_focusSearch\]; return YES; }' \
    && echo \"\$AMKEYS\" | grep -q 'if (m == 0 && (long)key.keyCode == UIKeyboardHIDUsageKeyboardEscape && _search.isFirstResponder) { \[_search resignFirstResponder\]; return YES; }' \
    && echo \"\$AMKEYS\" | tail -2 | head -1 | grep -q '^    return DMNativeWindowKeys(self, key);$'"
@@ -100,16 +105,16 @@ check "Command-Tab: the switcher's view controller gets the recents with ours ad
 check "  ... only while its window exists, with its icon and the pick hooked (SpringBoard would launch a bundle that is no app)" \
   "grep -q 'gDMAMCmdTabReady && DMAMWindowExists() && DMALIcon() ? DMAMRecentsItem() : nil;' $D && grep -q 'gDMAMCmdTabReady = init && view && picks && lookups > 0 && DMAMRecentsItem() != nil;' $D"
 check "  ... its order: the recents noted when its window becomes the active one (the window's onActiveChanged), the apps seen in front since emptied" \
-  "grep -q 'self.onActiveChanged = ^(DMNativeWindow \\*w, BOOL active) { if (active) DMAMCmdTabNoteActive(); };' ../statusbar/ActivityMonitor.h \
+  "grep -q 'self.onActiveChanged = ^(DMNativeWindow \\*w, BOOL active) { if (active) DMAMCmdTabNoteActive(); };' $A \
    && grep -q '^static void DMAMCmdTabNoteActive(void) { if (gDMAMCmdTabReady) { gDMAMCmdTabSnapshot = DMAMRecentsNow(); gDMAMCmdTabUsed = \\[NSMutableArray array\\]; } }' $D"
 check "  ... and the apps seen in front since (what the recents can't tell: the app behind it brought forward again): every 0.2 s by the watcher, once SpringBoard has settled" \
-  "grep -q '^    DMAMCmdTabTick();' ../statusbar/StatusBar.x && awk '/^static void DMSyncWindowsForLibraryBody\\(void\\) \\{/{f=1} f&&/^    DMAMCmdTabTick\\(\\);/{print \"in\"} f&&/^}/{exit}' ../statusbar/StatusBar.x | grep -q in \
-   && grep -q 'if (!gDMAMCmdTabReady || !gDMAMCmdTabUsed || gNativeActive || !DMAMWindowExists()) return;' $D \
-   && grep -q 'if (now < gDMAMCmdTabQuietUntil || DMSMWorkspaceBusy() || now - gSwitcherEventAt < 0.35 || DMSwitcherVisible() || DMLibraryVisible()) return;' $D \
+  "grep -q '^    MSBDActMonCmdTabTick();' ../statusbar/MSBDStageManager.x && awk '/^static void DMSyncWindowsForLibraryBody\\(void\\) \\{/{f=1} f&&/^    MSBDActMonCmdTabTick\\(\\);/{print \"in\"} f&&/^}/{exit}' ../statusbar/MSBDStageManager.x | grep -q in \
+   && grep -q 'if (!gDMAMCmdTabReady || !gDMAMCmdTabUsed || MSBDCoreNativeActiveWindow() || !DMAMWindowExists()) return;' $D \
+   && grep -q 'if (now < gDMAMCmdTabQuietUntil || DMSMWorkspaceBusy() || now - MSBDCoreSwitcherEventAt() < 0.35 || DMSwitcherVisible() || DMLibraryVisible()) return;' $D \
    && grep -q 'DMAMCmdTabUsedApp(\\[DMActiveApp() bundleIdentifier\\]);' $D"
 check "  ... not in the first 0.5 s after the native windows hand the screen back (a touch on another app's window brings it forward as the finger lifts)" \
   "grep -q 'static void DMAMCmdTabAppsForward(void) { gDMAMCmdTabQuietUntil = CACurrentMediaTime() + 0.5; }' $D \
-   && awk '/^static void DMNativeSetActive\\(DMNativeWindow \\*w\\) \\{/{f=1} f&&/^    if \\(!w\\) DMAMCmdTabAppsForward\\(\\);/{print \"in\"} f&&/^}/{exit}' $N | grep -q in"
+   && awk '/^static void DMNativeSetActive\\(DMNativeWindow \\*w\\) \\{/{f=1} f&&/^    if \\(!w\\) (DMAMCmdTabAppsForward|MSBDActMonCmdTabAppsForward)\\(\\);/{print \"in\"} f&&/^}/{exit}' $N | grep -q in"
 check "  ... its icon: the icon model answers ours for our identifier only while the switcher builds (its list, its view, a model change)" \
   "grep -q 'if (gDMAMCmdTabBuilding && \\[ident isEqual:kDMALActMonIdentifier\\]) { id i = DMALIcon();' $D && [ \$(grep -c 'gDMAMCmdTabBuilding++;' $D) = 3 ] && [ \$(grep -c 'gDMAMCmdTabBuilding--;' $D) = 3 ]"
 check "  ... picked (a tap, or Command let go on it): the switcher goes and its window comes forward, never SpringBoard's launch -- hooked whatever the engine" \
@@ -117,8 +122,8 @@ check "  ... picked (a tap, or Command let go on it): the switcher goes and its 
    && awk '/^static void DMAMCmdTabLaunch\\(/{f=1} f' $D | head -6 | tr -d '\\n' | grep -q 'id item = DMCmdTabSelectedItem(DMALIvarObj(self, \"_commandTabViewController\"));    if (DMAMCmdTabPicked(self, item)) return;    o_DMAMCmdTabLaunch(self, _cmd);    DMAMCmdTabOtherPicked(item);}' \
    && grep -q 'dispatch_async(dispatch_get_main_queue(), ^{ DMAMBringForward(@\"Command-Tab\"); });' $D && grep -q 'DMMSWSwitchTo(at, @\"Command-Tab\", then);' $D"
 check "  ... Command-Q on it closes its window and takes it out of the switcher; an app picked while a native window is active comes forward over it" \
-  "grep -q 'for (DMNativeWindow \\*w in \\[gNativeWindows copy\\]) if (\\[w isKindOfClass:\\[DMActivityMonitorWindow class\\]\\]) \\[w close\\];' $D \
-   && [ \$(grep -c 'DMNativeStepBack(@\"an app picked in Command-Tab\");' ../statusbar/StatusBar.x) = 2 ] && grep -q 'if (DMNativeAnyActive()) return item;' ../statusbar/StatusBar.x"
+  "grep -q 'for (DMNativeWindow \\*w in \\[MSBDCoreNativeWindows() copy\\]) if (\\[w isKindOfClass:\\[DMActivityMonitorWindow class\\]\\]) \\[w close\\];' $D \
+   && [ \$(grep -c 'DMNativeStepBack(@\"an app picked in Command-Tab\");' $W/m07/StatusBar.x) = 2 ] && grep -qE 'if \\((DMNativeAnyActive|MSBDNativeAnyActive)\\(\\)\\) return item;' $W/m07/StatusBar.x"
 check "  ... another app picked: after SpringBoard's own pick the native windows step back and it counts as used -- every engine (with Stage Manager the app in front behind them stayed covered, iPad 2)" \
   "grep -q 'static void DMAMCmdTabOtherPicked(id item) { if (!item) return; DMNativeStepBack(@\"an app picked in Command-Tab\"); DMAMCmdTabUsedApp(DMCall(item, @\"bundleIdentifier\")); }' $D"
 check "  ... Command-Tab brought up while its window is the active one: the first pick skips it, as SpringBoard's skips the app in front (with an engine SpringBoard starts on the first app: ours)" \
@@ -126,11 +131,11 @@ check "  ... Command-Tab brought up while its window is the active one: the firs
    && awk '/^static void DMAMCmdTabActivate\\(/{f=1} f' $D | head -10 | tr -d '\\n' | grep -q 'id before = DMALIvarObj(self, \"_commandTabViewController\");    o_DMAMCmdTabActivate(self, _cmd, forward);    id vc = DMALIvarObj(self, \"_commandTabViewController\");    if (before || !vc || !forward || !gDMAMCmdTabReady || !DMAMActiveNow() || !DMAMIsRecentsItem(DMCmdTabSelectedItem(vc))) return;' \
    && awk '/^static void DMAMCmdTabActivate\\(/{f=1} f' $D | head -10 | grep -q '((void (\\*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@\"next\"));'"
 check "  ... the engines' own Command-Tab hooks hand its item to its pick (the next app they take after the front window's can be it): never SpringBoard's launch" \
-  "[ \$(grep -c 'if (DMAMCmdTabPicked((id)self, pick)) return;' ../statusbar/StatusBar.x) = 2 ] \
-   && awk '/^%hook SBCommandTabController/{f=1} f&&/DMAMCmdTabPicked\\(\\(id\\)self, pick\\)/{p++} f&&/DMNativeStepBack\\(@\"an app picked in Command-Tab\"\\)/{if (p <= s) bad=1; s++} f&&/^%end/{exit} END{exit !(p == 2 && s == 2 && !bad)}' ../statusbar/StatusBar.x"
+  "[ \$(grep -c 'if (MSBDActMonCmdTabPicked((id)self, pick)) return;' $W/m07/StatusBar.x) = 2 ] \
+   && awk '/^%hook SBCommandTabController/{f=1} f&&/MSBDActMonCmdTabPicked\\(\\(id\\)self, pick\\)/{p++} f&&/DMNativeStepBack\\(@\"an app picked in Command-Tab\"\\)/{if (p <= s) bad=1; s++} f&&/^%end/{exit} END{exit !(p == 2 && s == 2 && !bad)}' $W/m07/StatusBar.x"
 check "  ... whatever Show in App Library says (KT, review m2): its hooks go in at the start from the preferences' first read, outside that switch -- never with the App Library's and the Dock's on its first on -- and the list never asks that switch" \
-  "awk '/Activity Monitor in the App Library: on unless switched off/{f=1} f&&/DMALApplyPref\\(al && !DMCtorSkip\\(\"applib\"\\)\\);/{a=NR} f&&/^        if \\(!DMCtorSkip\\(\"cmdtab\"\\)\\) DMAMCmdTabInstall\\(\\);/{b=NR} f&&/^    }/{exit} END{exit !(a && b > a)}' ../statusbar/StatusBar.x \
-   && [ \$(grep -c 'DMAMCmdTabInstall();' $D ../statusbar/StatusBar.x ../statusbar/AppLibraryApps.h | awk -F: '{n+=\$2} END{print n}') = 1 ] \
+  "awk '/Activity Monitor in the App Library: on unless switched off/{f=1} f&&/MSBDAppLibraryApplyPref\\(al && !DMCtorSkip\\(\"applib\"\\)\\);/{a=NR} f&&/^        if \\(!DMCtorSkip\\(\"cmdtab\"\\)\\) MSBDActMonCmdTabInstall\\(\\);/{b=NR} f&&/^    }/{exit} END{exit !(a && b > a)}' $W/m07/StatusBar.x \
+   && [ \$(grep -c 'MSBDActMonCmdTabInstall();' $W/m07/StatusBar.x) = 1 ] && [ \$(grep -c 'DMAMCmdTabInstall();' $D) = 1 ] \
    && ! awk '/^static id DMAMCmdTabInit\\(/{f=1} f&&/gDMALOn/{print \"bad\"} f&&/^}/{exit}' $D | grep -q bad"
 check "  ... installed from our constructor (inside SpringBoard's start): SpringBoard's classes by name only, never its instances (sharedInstance there hung SpringBoard before its first frame, M1 ui01)" \
   "! awk '/^static void DMAMCmdTabInstall\\(void\\) \\{/{f=1} f&&/DMAMModel\\(\\)|sharedInstance|DMAMCmdTabController\\(\\)|DMAMRecentsNow\\(\\)|DMAMCmdTabNoteActive\\(\\)/&&!/\\/\\//{print \"bad\"} f&&/^}/{exit}' $D | grep -q bad \

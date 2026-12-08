@@ -1,10 +1,9 @@
 // appbridge/AppMenus.h -- the app's own menus in the menu bar (1.8.5 item 3), the app's side. Included by AppBridge.x (every app).
 //
-// SpringBoard asks ("com.besiktasliseba.appbridge.menus.<hash>", hash = FNV-1a of the bundle id as everywhere in MacAppBridge); the app looks at
-// what it really offers right now and writes it to tmp/msb-menus.plist in its own container (SpringBoard reads it there, as Finder's drops do the
-// other way), then posts "com.besiktasliseba.appbridge.menusready.<hash>". A row picked in the bar comes back as
-// "com.besiktasliseba.appbridge.menuact.<hash>" with the row in the name's notify state (its key and this process's nonce: AppMenuRules.h
-// MSBDAppMenuActState), and the app performs the command with that key it offers now, the way its own shortcut would.
+// SpringBoard asks over a scene action on an active client scene (MSBDABChanMenusAsk, common/AppBridgeRoute.h); the app inspects what it
+// offers right now and replies on that action with a binary property list (MABMenusAnswer). A row picked in the bar arrives as another scene
+// action (MSBDABChanMenuAct) with the row in its word (its key and this process's nonce: AppMenuRules.h MSBDAppMenuActState), and the app
+// performs the command with that key it offers now, the way its own shortcut would.
 //
 // What the app offers: its main menu (UIKit's main menu system, the menus the app builds with UIMenuBuilder -- iPadOS 15 on; Safari's commands are
 // only there, its responders list no key commands) and every key command of its responders, from the one typing (or the key window's root view
@@ -14,7 +13,7 @@
 //
 // Only with Settings > Status Bar > Show Apps' Own Menus on (on unless switched off, 1.8.6). The app can't read our preferences (sandbox): SpringBoard
 // publishes the switch as the notify state of "com.besiktasliseba.appbridge.appmenus" (1 on, 2 off; 0, never published, is on), as it does for
-// Esc Ends Typing. Off, an ask or a pick does nothing at all: no snapshot, no file, no answer.
+// Esc Ends Typing. Off, an ask or a pick does nothing at all: no snapshot, no answer.
 #include "../common/AppMenuRules.h"
 
 // (SpringBoard posts the name each time it publishes it, so the state is read again only after a post: notify_check looks at notifyd's shared
@@ -272,8 +271,8 @@ static void MABMenusAnswered(UIResponder *start, NSArray<UIKeyCommand *> *kcs, u
     MABMenusWatch();
 }
 
-// Builds the snapshot and writes it (YES: written); the commands are kept, by key, for the rows picked from it.
-static BOOL MABMenuSnapshot(void) {
+// Builds the snapshot and returns its binary plist bytes (nil: none); the commands are kept, by key, for the rows picked from it.
+static NSData *MABMenuSnapshot(void) {
     NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
     UIWindow *win = MABMenuKeyWindow();
     UIResponder *start = MABMenuStart(win);
@@ -350,8 +349,9 @@ static BOOL MABMenuSnapshot(void) {
     // (partial: no window of the app in front yet -- it is still coming forward --, so SpringBoard asks again a moment later: review M5)
     BOOL partial = !win || win.windowScene.activationState != UISceneActivationStateForegroundActive;
     NSDictionary *snap = @{@"n": @(MABMenuNonce()), @"p": @(getpid()), @"b": bundle ?: @"", @"m": ordered, @"partial": @(partial), @"at": @([[NSDate date] timeIntervalSince1970])};
-    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-menus.plist"];
-    BOOL wrote = [snap writeToFile:path atomically:YES];
+    NSData *data = [NSPropertyListSerialization dataWithPropertyList:snap format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+    if (data.length > MSBD_AB_MAX_DATA) data = nil;
+    BOOL wrote = data != nil;
 #if DEBUG
     MABLog([NSString stringWithFormat:@"appmenus: snapshot: %d kept, %d without a target, %d hidden, %d destructive with no key, %lu found (main menu %@), start %@, menus %@, written %d",
             kept, noTarget, hidden, destructive, (unsigned long)found.count, root ? @"yes" : @"none", NSStringFromClass([start class]),
@@ -368,7 +368,7 @@ static BOOL MABMenuSnapshot(void) {
     (void)kept; (void)noTarget; (void)hidden; (void)destructive; (void)fromMenu;
 #endif
     if (wrote) MABMenusAnswered(start, keyCmds, chain, ordered);   // (B12: what it rests on, for the looks)
-    return wrote;
+    return data;
 }
 
 // A row picked in the bar: the command with its key that the app offers now -- the last snapshot's, else a new one's (a row shown from an older
@@ -401,29 +401,21 @@ static void MABMenuPerform(uint64_t state) {
     DM_FEATURE_MARK("app-own-menus");
 }
 
+// SpringBoard's question (MSBDABChanMenusAsk): the snapshot, as the answer's bytes; nil = no answer (the switch off, or none could be made).
+static NSData *MABMenusAnswer(void) {
+    if (!MABMenusOn()) return nil;   // (Show Apps' Own Menus off: no snapshot work at all)
+    static CFTimeInterval last = 0;   // (asked again within 0.1 s -- two layouts of the bar --: the snapshot just made is still the answer)
+    static NSData *answer = nil;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - last > 0.1) answer = MABMenuSnapshot();
+    last = now;
+    return answer;
+}
 static void MABRegisterMenus(void) {
     NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
     if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"]) return;
     uint32_t hash = 2166136261u; for (const char *c = bundle.UTF8String; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; }
-    static int tokenAsk = 0, tokenAct = 0;
-    static char ready[96];
-    snprintf(ready, sizeof ready, "com.besiktasliseba.appbridge.menusready.%08x", hash);
-    char name[96];
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.menus.%08x", hash);
-    notify_register_dispatch(name, &tokenAsk, dispatch_get_main_queue(), ^(int t) {
-        if (!MABMenusOn()) return;   // (Show Apps' Own Menus off: no snapshot work at all)
-        static CFTimeInterval last = 0;   // (asked again within 0.1 s -- two layouts of the bar --: the snapshot just made is still the answer)
-        static BOOL wrote = NO;
-        CFTimeInterval now = CACurrentMediaTime();
-        if (now - last > 0.1) wrote = MABMenuSnapshot();
-        last = now;
-        if (wrote) notify_post(ready);   // (not written: no answer -- SpringBoard would read an older one, maybe another process's)
-    });
-    snprintf(name, sizeof name, "com.besiktasliseba.appbridge.menuact.%08x", hash);
-    notify_register_dispatch(name, &tokenAct, dispatch_get_main_queue(), ^(int t) {
-        uint64_t st = 0;
-        if (notify_get_state(t, &st) == NOTIFY_STATUS_OK) MABMenuPerform(st);
-    });
+    unlink([NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-menus.plist"].fileSystemRepresentation);   // (1.8.9.4 and older leftover removed)
     // (another of its windows key, or one of its windows closed, sent away or brought back: each scene keeps its own key window, so closing one of
     //  two Safari windows from the bar made no window key -- its scene went to the background and disconnected; A12Z 18.5, m05)
     for (NSNotificationName nn in @[UIWindowDidBecomeKeyNotification, UISceneDidActivateNotification, UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification])
@@ -440,11 +432,11 @@ static void MABRegisterMenus(void) {
             }];
     }
 #endif
-    // (B12: it can answer from now on, and says so. An ask posted before the handlers above were registered was lost -- a Darwin notification is
-    //  not kept for a name nobody listens to --, and SpringBoard asks when the app comes to the front, 0.1-0.3 s after a cold launch, while this runs
-    //  only once UIApplicationMain does (Reynard ~1.1 s, after Gecko's start; its scene already active, so no menuschanged either): the titles
-    //  waited for the next minute's layout of the bar. SpringBoard asks again at once while it is the app in front. Once per process, after both
-    //  handlers (an ask SpringBoard sends for this reaches them), only with the switch on)
+    // (it can answer from now on, and says so. An ask that came before the scene hook was installed went to UIKit, which ignores it, and
+    //  SpringBoard asks when the app comes to the front, 0.1-0.3 s after a cold launch, while this runs only once UIApplicationMain does (Reynard
+    //  ~1.1 s, after Gecko's start; its scene already active, so no menuschanged either): the titles waited for the next minute's layout of the
+    //  bar. SpringBoard asks again at once while it is the app in front. Once per process, after the scene hook (MABRouteStart runs before this),
+    //  only with the switch on)
     if (MABMenusOn()) {
         char here[96]; snprintf(here, sizeof here, "com.besiktasliseba.appbridge.menushere.%08x", hash);
         notify_post(here);

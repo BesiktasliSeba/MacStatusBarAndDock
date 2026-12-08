@@ -67,4 +67,41 @@ mutant() {   # $1 name, $2 site, $3 replacement: a copy of make-crashmap.py with
 check "made to fail: cold parts never take their function's target (the code before the fix)" "mutant noinherit '                if tgt is fallback and base is not None:' '                if False:'"
 check "made to fail: a cold part's own rule overridden by its function's target" "mutant override '                if tgt is fallback and base is not None:' '                if base is not None:'"
 check "made to fail: the cold parts' names not recognised (.cold.<n>)" "mutant pattern \"COLD = re.compile(r'^(.+)\\\\.cold\\\\.\\\\d+\$')\" \"COLD = re.compile(r'^(.+)\\\\.cold\$')\""
+# the real rules (Wave 2 review): a module's bridge catch-all (transparent: the caller decides) must not name its bridges' cold parts, so a cold part
+# takes its bridge's target as above (_MSBDInput_DMSysTouch.cold.1 was passed over while its bridge is Stock status bar mode's). Probes: an unnamed
+# bridge of each module prefix is still passed over, its cold part named by no sym rule (a cold part has no line of its own: only sym rules apply)
+rules_check() {   # $1 a rules file; exit 0 when every probe holds
+  python3 -I - "$1" <<'PY'
+import re, sys
+sym = []
+for raw in open(sys.argv[1], errors='replace'):
+    line = re.split(r'\s+#', raw, 1)[0].strip()
+    if not line or line.startswith('#'): continue
+    f = line.split()
+    if len(f) == 4 and f[0] == 'sym' and f[1] == 'MacStatusBarCore': sym.append((re.compile(f[2]), f[3]))
+first = lambda n: next((t for rx, t in sym if rx.search(n)), None)
+bad = []
+# every module's catch-all (a transparent rule over MSBD<Module>(Core)?_), also of a module added later, carries the lookahead, and its
+# prefixes are probed with the known ones
+mods = set()
+for rx, t in sym:
+    m = re.search(r'(MSBD[A-Za-z]+)\((?:\?:)?Core\)\?_', rx.pattern)
+    if t == 'transparent' and m:
+        mods.add(m.group(1))
+        if not rx.pattern.startswith(r'^(?!.*\.cold\.\d+$)'): bad.append('catch-all without the cold-part lookahead: ' + rx.pattern)
+for p in sorted({'MSBDMSW_', 'MSBDMSWCore_', 'MSBDDisp_', 'MSBDDispCore_', 'MSBDInput_', 'MSBDInputCore_', 'MSBDCC_', 'MSBDCCCore_', 'MSBDStage_',
+                 'MSBDStageCore_', 'MSBDCore'} | {m + '_' for m in mods} | {m + 'Core_' for m in mods}):
+    probe = '_' + p + 'Zz98Probe'
+    if first(probe) != 'transparent': bad.append('%s: %s, not passed over' % (probe, first(probe)))
+    if first(probe + '.cold.1') is not None: bad.append('%s.cold.1 named by a rule (%s)' % (probe, first(probe + '.cold.1')))
+if first('_MSBDInput_DMSysTouch') != 'stock' or first('_MSBDInput_DMSysTouch.cold.1') is not None:
+    bad.append('_MSBDInput_DMSysTouch %s, its cold part %s' % (first('_MSBDInput_DMSysTouch'), first('_MSBDInput_DMSysTouch.cold.1')))
+print('\n'.join(bad))
+sys.exit(1 if bad else 0)
+PY
+}
+RULES=${CRASHMAP_RULES:-$PWD/crashmap-rules.txt}
+check "the real rules: no module's bridge catch-all names a cold part; unnamed bridges still passed over ($(basename "$RULES"))" "rules_check '$RULES'"
+sed 's/^\(sym MacStatusBarCore \^\)(?!\.\*\\\.cold\\\.\\d+\$)/\1/' "$RULES" > "$W/rules-noanchor.txt"
+check "made to fail: the catch-alls without their cold-part lookahead (the rules before the fix)" "! cmp -s '$RULES' '$W/rules-noanchor.txt' && ! rules_check '$W/rules-noanchor.txt' >/dev/null"
 [ $fails = 0 ] && echo "test-crashmapcold: all checks pass" || { echo "test-crashmapcold: FAILED"; exit 1; }

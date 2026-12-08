@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: finder-native
 # test-downloadsstack.sh: the Dock's Downloads stack (1.8.8.1, KT 21 Nov) -- the newest item at the bottom, as a Mac's Downloads stack sorted by
 # Date Added, and a menu on every item (Open, Quick Look, Show in Enclosing Folder, Get Info, Rename, Share, Move to Trash) by a finger's hold or a
 # pointer's secondary click. See test-downloadsstack.m: the real code is cut out of dock/Downloads.m and statusbar/Finder.h (DS_DL_M / DS_FINDER_H /
@@ -7,7 +8,28 @@
 # copies: each takes one part of the fix out and must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-D0=${DS_DL_M:-../dock/Downloads.m}; F0=${DS_FINDER_H:-../statusbar/Finder.h}; X0=${DS_DOCK_X:-../dock/Dock.x}; R0=crashmap-rules.txt
+SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
+FW="$SDK/System/iOSSupport/System/Library/Frameworks"
+MFLAGS=(-target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -fobjc-arc -Wall -Wno-unused-function -Wno-unused-const-variable -Wno-unused-variable -Werror=implicit-function-declaration -DDEBUG=1 -DMSBD_M11_UNIT_TEST=1)
+LFLAGS=(-L"$SDK/System/iOSSupport/usr/lib" -framework UIKit -framework Foundation -framework CoreGraphics -framework QuartzCore -framework QuickLook -framework UniformTypeIdentifiers -framework ImageIO -framework AudioToolbox -framework CoreText -framework IOKit)
+cat > "$W/pch.h" <<'PCHEOF'
+#import <UIKit/UIKit.h>
+#import <Foundation/Foundation.h>
+#import <QuartzCore/QuartzCore.h>
+#import <CoreGraphics/CoreGraphics.h>
+#import <QuickLook/QuickLook.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ImageIO/ImageIO.h>
+#import <AudioToolbox/AudioToolbox.h>
+#import <CoreText/CoreText.h>
+#import <IOKit/IOKitLib.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+PCHEOF
+xcrun clang "${MFLAGS[@]}" -O0 -x objective-c-header "$W/pch.h" -o "$W/pch.h.pch"
+D0=${DS_DL_M:-../dock/Downloads.m}; F0=${DS_FINDER_H:-../statusbar/MSBDNativeWindowFinder.m}; X0=${DS_DOCK_X:-../dock/Dock.x}; R0=crashmap-rules.txt
+clang "${MFLAGS[@]}" -O0 -c "$F0" -o "$W/m11_base.o"
+clang "${MFLAGS[@]}" -O0 -c MSBDNativeTestStubs.m -o "$W/stubs.o"
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function or method of a file, from its first line
 line() { awk -v h="$2" 'index($0, h) == 1 {print; exit}' "$1"; }                    # one line of a file (a global, a one-line function)
 has() { grep -qF -- "$2" "$1"; }
@@ -30,9 +52,7 @@ run() {   # $1 Downloads.m, $2 Finder.h, $3 Dock.x, $4 work dir, $5 quiet; the n
     { line "$D" 'static const double kDMDLHoldMenu'; line "$D" 'static const long kDMDLSecondaryButton'; fn "$D" 'static int DMDLPressTake('
       line "$D" 'static int DMDLReleaseOpens('; line "$D" 'static int DMDLHoldEndOpens('; } > "$d/run/ds-press.inc"
   else : > "$d/run/ds-press.inc"; defs="$defs -DDS_NO_PRESS"; fi
-  if [ -n "$(fn "$F" 'static int DMFinderStackMenuRows(')" ]; then
-    { line "$F" 'enum { kDMFSMDivider'; line "$F" 'enum { kDMFSMDir'; fn "$F" 'static int DMFinderStackMenuRows('; fn "$F" 'static const char *DMFinderStackMenuTitle('; } > "$d/run/ds-finder.inc"
-  else : > "$d/run/ds-finder.inc"; defs="$defs -DDS_NO_FINDER"; fi
+  [ -n "$(fn "$F" 'static int DMFinderStackMenuRows(')" ] || defs="$defs -DDS_NO_FINDER"
 
   # ---- the wiring
   ck() { if eval "$2"; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; s=$((s + 1)); fi; }
@@ -119,7 +139,7 @@ for image, path, want, names in (('DockMagnification', dl, 'showDownloads', [('_
                                     ('_MSBDFinderStackMenuIsOpen', '__attribute__((visibility("default"))) BOOL MSBDFinderStackMenuIsOpen('),
                                     ('_MSBDFinderStackMenuClose', '__attribute__((visibility("default"))) void MSBDFinderStackMenuClose('),
                                     ('_DMFinderStackMenuRows', 'static int DMFinderStackMenuRows('), ('_DMFinderStackReveal', 'static void DMFinderStackReveal(')])):
-    fname = {'DockMagnification': 'Downloads.m', 'MacStatusBarCore': 'Finder.h'}[image]
+    fname = {'DockMagnification': 'Downloads.m', 'MacStatusBarCore': 'MSBDNativeWindowFinder.m'}[image]
     for sym, head in names:
         n = where(path, head)
         if not n: print('MISSING %s' % sym); bad += 1; continue
@@ -132,8 +152,15 @@ PY
   ck "crashmap-rules.txt: the new functions of Downloads.m fall under Show Downloads in Dock, Finder.h's under Finder ($(printf '%s' "$cm" | tr '\n' ' '))" \
      "printf '%s\n' \"\$cm\" | grep -qx 'BAD 0'"
   # ---- the real code, run
-  clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-const-variable -Wno-unused-variable -Werror=implicit-function-declaration $defs -I"$d/run" \
-        -framework Foundation -framework CoreGraphics -o "$d/t" test-downloadsstack.m 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  the real code did not build"; return 99; }
+  local m11_o="$W/m11_base.o"
+  if [ "$F" != "$F0" ]; then
+    mkdir -p "$d/statusbar"; ln -s "$(cd ../common && pwd)" "$d/common"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
+    cp "$F" "$d/statusbar/MSBDNativeWindowFinder.m"
+    clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
+    m11_o="$d/m11.o"
+  fi
+  PCH_T=(); [ -z "$defs" ] && PCH_T=(-O0 -include-pch "$W/pch.h.pch"); clang "${MFLAGS[@]}" "${PCH_T[@]}" $defs -I"$d/run" "${LFLAGS[@]}" "$m11_o" "$W/stubs.o" test-downloadsstack.m -o "$d/t" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  the real code did not build"; return 99; }
   mkdir -p "$d/files"
   out=$("$d/t" "$d/files"); n=$?
   [ -n "$q" ] || echo "$out"

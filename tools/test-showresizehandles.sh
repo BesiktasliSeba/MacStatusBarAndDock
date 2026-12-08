@@ -6,10 +6,21 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"; cp ../statusbar/MSBDStageManager.x "$W/m02/"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 
 R0=../common/ShowResizeHandlesRule.h
-H0=../statusbar/ShowResizeHandles.h
-X0=../statusbar/StatusBar.x
+awk '/^\/\/ ==== SECTION: ShowResizeHandles\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: ShowResizeHandles\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/ShowResizeHandles.h"
+H0="$W/ShowResizeHandles.h"
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar.x"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
+{ cat "$W/StatusBar-m09.x"; awk '/^\/\/ ==== SECTION: /{s=1} !s{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/StatusBar+M07.x"
+X0="$W/StatusBar+M07.x"
 PL0=../statusbar/macstatusbarprefs/Resources/Windows.plist
 RHP0=../statusbar/macstatusbarprefs/Resources/ResizeHandles.plist
 RC0=../statusbar/macstatusbarprefs/MSBRootListController.m
@@ -96,7 +107,7 @@ run_suite() {   # $1 rule.h, $2 sb.h, $3 StatusBar.x, $4 workdir, $5 quiet
        && cutfn "$X" 'static void DMZetsuMacShape(UIWindow *w, UIView *menu, UIView *toolbar) {' | /usr/bin/grep -qF 'DMShowResizeHandlesForStage(w)' \
        && cutfn "$X" 'static void DMRestyleWindowButtons(AXWindowView *w) {' | /usr/bin/grep -qF '!DMShowResizeHandlesForStage(w)' \
        && /usr/bin/grep -qF 'gDMShowHandlesSMCardFn = DMShowResizeHandlesForSMCard;' "$X" \
-       && /usr/bin/grep -qF '#include "ShowResizeHandles.h"' "$X"; then
+       && /usr/bin/grep -qx '// ==== SECTION: ShowResizeHandles.h ====' ../statusbar/MSBDWindowCore.x; then
         [ -n "$q" ] || echo "PASS  StatusBar.x: all engines, DMLoadPrefs, DMLightGroupsRefresh, DMSMRefreshBars, and watcher wired"
     else
         [ -n "$q" ] || echo "FAIL  StatusBar.x: missing Show Resize Handles site wiring"

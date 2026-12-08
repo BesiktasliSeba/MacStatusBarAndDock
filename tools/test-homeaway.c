@@ -73,6 +73,17 @@ int main(void) {
     CHECK(DMHomeAwayWhat(DMHomeAwayOn(1, 1, 0), 0, 0, 0, 0, 0, 3, 0) == DMHomeAwayAll, "  ... the same by hand: every window minimized");
     CHECK(DMHomeAwayWhat(DMHomeAwayOn(1, 1, 1), 0, 0, 0, 0, 1, 0, 1) == DMHomeAwayNone, "Stage Manager engine with a Finder window and a mouse: the Finder window stays too");
     CHECK(DMHomeAwayWhat(DMHomeAwayOn(1, 1, 0), 0, 1, 0, 0, 0, 3, 0) == DMHomeAwayNone, "Cmd-H by hand: still nothing (the keyboard's Home)");
+    // 6. Pinned windows stay at Home (1.8.9.6): DMHomeAwayRun feeds unpinned counts only, so a desktop with only pinned windows on screen is a no-op
+    //    (the Home Screen gets its own Home press) while any unpinned engine or native window triggers DMMinimizeAllForHome / DMMinimizeNativeWindowsForHome.
+    for (unsigned pinnedE = 0; pinnedE <= 2; pinnedE++) for (unsigned unpinnedE = 0; unpinnedE <= 2; unpinnedE++)
+    for (unsigned pinnedO = 0; pinnedO <= 2; pinnedO++) for (unsigned unpinnedO = 0; unpinnedO <= 2; unpinnedO++) {
+        int legacy = DMHomeAwayWhat(1, 0, 0, 0, 0, 0, unpinnedE, unpinnedO);
+        int wantLegacy = (unpinnedE + unpinnedO > 0) ? DMHomeAwayAll : DMHomeAwayNone;
+        CHECK(legacy == wantLegacy, "pinned %u/%u unpinned %u/%u (legacy): got %d, want %d", pinnedE, pinnedO, unpinnedE, unpinnedO, legacy, wantLegacy);
+        int smAns = DMHomeAwayWhat(1, 0, 0, 0, 0, 1, 0, unpinnedO);
+        int wantSM = (unpinnedO > 0) ? DMHomeAwayOurs : DMHomeAwayNone;
+        CHECK(smAns == wantSM, "pinned %u/%u unpinned %u/%u (SM): got %d, want %d", pinnedE, pinnedO, unpinnedE, unpinnedO, smAns, wantSM);
+    }
     printf("test-homeaway: %d passed, %d failed\n", pass, fail);
     return fail ? 1 : 0;
 }

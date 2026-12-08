@@ -12,7 +12,15 @@
 #  4. made-to-fail copies: each takes one part of the fix out and must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${BF_SB_X:-../statusbar/StatusBar.x}; M0=../statusbar/AppMenus.h; R0=crashmap-rules.txt
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"; cp ../statusbar/MSBDStageManager.x "$W/m02/"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/AppMenus.h"
+if [ -n "$BF_SB_X" ]; then X0="$BF_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar-base.x"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/sb-m08/StatusBar-base.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x | grep -v '^#include "\.\.\/common\/BarFront\.h"'; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/sb-m08/StatusBar-base.x"; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; awk '/^\/\/ ==== the trampolines/{exit} /^#include "\.\.\/common\/BarFront\.h"/{next} {print}' ../statusbar/MSBDDisplayRegistry.m; } > "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi; M0="$W/AppMenus.h"; R0=crashmap-rules.txt
 fails=0
 
 # ---- 1. the rule ----
@@ -183,7 +191,7 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
   local S=$1 M=$2 R=$3 q=$4 f=0
   ck() { if eval "$2"; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; f=$((f+1)); fi; return 0; }
   ck "the rule is included ahead of every user, with the helpers declared there" \
-    "awk '/^#include \"..\/common\/BarFront.h\"/{i=NR} /^static int DMBarFrontOn\(UIScreen \*tv, SBApplication \*\*app, NSString \*\*key, BOOL \*noLights, BOOL \*native\);/{d=NR} /^- \(void\)dm_layoutLogoBody \{/{l=NR} END{exit !(i && d > i && l > d)}' '$S' && [ \$(grep -c '^#include \"../common/BarFront.h\"' '$S') = 1 ]"
+    "{ awk '!d && /^#import \"MSBDDisplayRegistry.h\"/{d=NR} !i && /^#include \"..\/common\/BarFront.h\"/{i=NR} !l && /^- \(void\)dm_layoutLogoBody \{/{l=NR} END{exit !(i && d && l > i && l > d)}' '$S' && grep -q '^MSBD_INTERNAL int MSBDDisp_DMBarFrontOn(' ../statusbar/MSBDDisplayRegistry.h || awk '/^#include \"..\/common\/BarFront.h\"/{i=NR} /^static int DMBarFrontOn\(UIScreen \*tv, SBApplication \*\*app, NSString \*\*key, BOOL \*noLights, BOOL \*native\);/{d=NR} /^- \(void\)dm_layoutLogoBody \{/{l=NR} END{exit !(i && d > i && l > d)}' '$S'; } && [ \$(grep -c '^#include \"../common/BarFront.h\"' '$S') = 1 ]"
   ck "the layout: the front of the copy's own display (DMBarFrontOn), the name from it, our own windows' name on the iPad's bar only" \
     "grep -qxF '    UIScreen *barTV = DMExternalScreenOf(fg);' '$S' && grep -qxF '    int barWay = DMBarFrontOn(barTV, &frontApp, &barKey, &activeIsWindow, &barNative);' '$S' \
      && grep -qF 'NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @\"Finder\");' '$S' \

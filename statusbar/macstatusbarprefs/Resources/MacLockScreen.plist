@@ -102,7 +102,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Notifications, Now Playing and Live Activities get the Mac's card look, in iPadOS's own places.</string>
+			<string>Notifications, Now Playing and Live Activities get the Mac's card look, in iPadOS's own places. Group Notifications by App shows each app's icon with its count; tap an icon to view that app's notifications, tap again to hide them, or touch and hold to clear.</string>
 			<key>id</key>
 			<string>MLS_CARDS_GROUP</string>
 			<key>label</key>
@@ -123,6 +123,22 @@
 			<string>cards</string>
 			<key>label</key>
 			<string>Mac-Style Cards</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.maclockscreen/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.maclockscreen</string>
+			<key>id</key>
+			<string>MLS_GROUP_NOTIFS</string>
+			<key>key</key>
+			<string>groupNotifications</string>
+			<key>label</key>
+			<string>Group Notifications by App</string>
 		</dict>
 		<dict>
 			<key>cell</key>

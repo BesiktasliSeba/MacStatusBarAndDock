@@ -5,7 +5,17 @@
 import re, sys, os
 rules, root = sys.argv[1], sys.argv[2]
 src = lambda f: open(os.path.join(root, f), errors='replace').read()
-wk, cs, sb = src('statusbar/WindowKeys.h'), src('statusbar/CustomShortcuts.h'), src('statusbar/StatusBar.x')
+def sec_block(txt, name):
+    m = re.search(r'^// ==== SECTION: ' + re.escape(name) + r' ====\n([\s\S]*?)^// ==== END SECTION: ' + re.escape(name) + r' ====$', txt, re.M)
+    return m.group(1) if m else ''
+_m10 = src('statusbar/MSBDInputRouter.x')
+wk = src('statusbar/WindowKeys.h') if os.path.exists(os.path.join(root, 'statusbar/WindowKeys.h')) else sec_block(_m10, 'WindowKeys.h')
+cs = src('statusbar/CustomShortcuts.h') if os.path.exists(os.path.join(root, 'statusbar/CustomShortcuts.h')) else sec_block(_m10, 'CustomShortcuts.h')
+sb = src('statusbar/StatusBar.x')
+if os.path.exists(os.path.join(root, 'statusbar/MSBDCoreInit.x')):   # (Wave 2 M02: the %ctor and DMLoadPrefs are in MSBDCoreInit.x: StatusBar.x without its M02
+    sb = sb.split('\n// ==== Wave 2 M02: the %init wrappers', 1)[0] + '\n'   #  wrappers and trampolines, then MSBDCoreInit.x's moved code without its prelude,
+    _m02 = src('statusbar/MSBDCoreInit.x').split('\n#import "MSBDCoreInit.h"\n', 1)[-1].split('\n// ==== the trampolines', 1)[0]   #  folded headers and trampolines)
+    sb += re.sub(r'^// ==== SECTION: (.*) ====\n[\s\S]*?^// ==== END SECTION: \1 ====\n', '', _m02, flags=re.M)
 targets, sym, sec, fil = {}, [], [], []
 for raw in open(rules):
     line = re.split(r'\s+#', raw, 1)[0].strip()
@@ -72,11 +82,13 @@ stay = [('_DMTitleRecordView', 'WindowKeys.h'), ('_DMTitleRecordSMAt', 'WindowKe
         ('_DMCSStateGet', 'CustomShortcuts.h'), ('_DMCSLiveSlot', 'CustomShortcuts.h'), ('_DMCSKeySignature', 'CustomShortcuts.h'), ('_DMCSRecordingCheck', 'CustomShortcuts.h'),
         ('_DMCSKeyboardTick', 'CustomShortcuts.h'), ('_DMCSWanted', 'CustomShortcuts.h'), ('_DMCSKeyPilotInstalled', 'CustomShortcuts.h'), ('_DMCustomShortcutsStart', 'CustomShortcuts.h'),
         ('___DMCustomShortcutsStart_block_invoke_3', 'CustomShortcuts.h'), ('____logosLocalCtor_9bb7c60c_block_invoke_29', 'CustomShortcuts.h'),
+        ('_MSBDInput_DMCustomShortcutsStart', 'MSBDInputRouter.x'),   # (Wave 2: the start is inlined only into its bridge, which carries its code)
         ('_DMKCYoursLoad', 'CustomShortcuts.h'), ('_DMKCKeyPilotRules', 'CustomShortcuts.h'), ('_DMKCYoursPublish', 'CustomShortcuts.h'), ('___DMKCYoursLoad_block_invoke', 'CustomShortcuts.h')]
 got = ['%s %s' % (n, by(n, f)) for n, f in stay if by(n, f) != 'stock']
 check(not got, 'the rest stays with the status bar: the title bar\'s Fill / Zoom records, the tile test, the keys\' publish on the tick, the shortcuts\' load, states, tick and '
       'Yours over a built-in (KeyPilot\'s too)' + (' -- not: ' + ', '.join(got) if got else ''))
-ret = sb.find('if (gStockBar) { DMSpotPublishOff();')
+m_ret = re.search(r'if \(gStockBar\) \{ (?:DMSpotPublishOff|MSBDSpotlightPublishOff)\(\);', sb)
+ret = m_ret.start() if m_ret else -1
 check(ret > 0 and sb.find('DMCustomShortcutsStart();', ret) > ret and sb.rfind('DMCustomShortcutsStart();', 0, ret) < 0 and re.search(r'DMWindowKeysApply\(\);', sb[sb.find('static void DMLoadPrefs('):]) is not None
       and sb.find('DMLoadPrefs()', ret) > ret, '  ... which Stock status bar mode stops (the prefs\' read and the shortcuts\' start come after its return)')
 check(first(fil, 'WindowKeys.h') is None and first(fil, 'CustomShortcuts.h') is None,

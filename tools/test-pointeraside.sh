@@ -58,6 +58,7 @@ def rd(p):
     try: return open(os.path.join(root, p)).read()
     except OSError: return ''
 M, P, S, C, L = rd('statusbar/macpointer/MacPointer.x'), rd('macsettings/PointerSettings.x'), rd('statusbar/StatusBar.x'), rd('common/CrashExplain.h'), rd('loader/Loader.c')
+IR = rd('statusbar/MSBDInputRouter.x') or S
 H = rd('macsettings/sshtoggled/main.m')
 def fn(text, head):   # one function or method, from its first line, by its braces
     i = text.find(head)
@@ -142,11 +143,11 @@ check('S11 ... the open page follows both words, listening only while it is show
       'notify_register_dispatch(MSBD_MP_STATUS, &_msStatusToken' in fn(P, '- (void)viewDidAppear:(BOOL)animated {') and 'notify_register_dispatch(MSBD_MP_PROCESS, &_msProcessToken' in fn(P, '- (void)viewDidAppear:(BOOL)animated {')
       and '[self msStopPointerStatus];' in fn(P, '- (void)viewDidDisappear:(BOOL)animated {') and '[self msStopPointerStatus];' in fn(P, '- (void)dealloc {')
       and before(fn(P, '- (void)msPointerStatusChanged {'), 'if (now == _msNote || [now isEqualToString:_msNote]) return;', '[self reloadSpecifiers];'))
-bs, be = S.find('// ===== MacPointer bridge'), S.find('// ===== end MacPointer bridge')
-pc = fn(S, 'static void DMMacPointerProcessCheck(void) {')
+bs, be = IR.find('// ===== MacPointer bridge'), IR.find('// ===== end MacPointer bridge')
+pc = fn(IR, 'static void DMMacPointerProcessCheck(void) {')
 check('S12 SpringBoard: the pointer process word at every 2 s device check, inside the MacPointer bridge (the crash map answers it as the bridge tick around it)',
-      'DMPointerDeviceCheck(); DMPointerAnimTick(); DMMacPointerProcessCheck(); }   // every 2 s, at either pace' in S and S.count('DMMacPointerProcessCheck();') == 1
-      and bs < S.find('static void DMMacPointerProcessCheck(void) {') < be and bs < S.find('static BOOL DMPointerProcRead(int pid') < be and bs < S.find('static int DMPointerProcFind(void) {') < be
+      'DMPointerDeviceCheck(); DMPointerAnimTick(); DMMacPointerProcessCheck(); }   // every 2 s, at either pace' in IR and IR.count('DMMacPointerProcessCheck();') == 1
+      and bs < IR.find('static void DMMacPointerProcessCheck(void) {') < be and bs < IR.find('static BOOL DMPointerProcRead(int pid') < be and bs < IR.find('static int DMPointerProcFind(void) {') < be
       and 'uint64_t want = MSBDMPProcessWord(gDMPointerAttached, mp, mpRuns, mpRuns ? 0 : procPid, age, said);' in pc and 'if (CACurrentMediaTime() - lastFind >= 10.0)' in pc)
 rp = fn(C, 'static inline NSURL *MSBDReportProblemURL(NSString *engine) {')
 check('S13 Report a Problem: the Mac pointer line in the part that is never shortened',
@@ -195,7 +196,7 @@ mut_h() {   # $1 what, $2 file (MPAside.h or MacPointerStatus.h), $3 perl substi
 }
 mut_s() {   # $1 what, $2 file of the tree, $3 perl substitution: the site checks on a copy with it applied must fail
   local d="$W/s$RANDOM"; mkdir -p "$d"
-  for f in statusbar/macpointer/MacPointer.x macsettings/PointerSettings.x statusbar/StatusBar.x common/CrashExplain.h loader/Loader.c macsettings/sshtoggled/main.m; do mkdir -p "$d/$(dirname $f)"; cp "$T/$f" "$d/$f"; done
+  for f in statusbar/macpointer/MacPointer.x macsettings/PointerSettings.x statusbar/StatusBar.x statusbar/MSBDInputRouter.x common/CrashExplain.h loader/Loader.c macsettings/sshtoggled/main.m; do [ -f "$T/$f" ] && { mkdir -p "$d/$(dirname $f)"; cp "$T/$f" "$d/$f"; }; done
   cp "$d/$2" "$d/$2.orig"; perl -0pi -e "$3" "$d/$2"
   if cmp -s "$d/$2" "$d/$2.orig"; then echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; fi
   if sites "$d" 1 > /dev/null; then echo "FAIL  made-to-fail ($1): the site checks still pass"; fails=1; else echo "PASS  made-to-fail ($1): caught"; fi
@@ -225,13 +226,13 @@ mut_s "SpringBoard told while waiting" statusbar/macpointer/MacPointer.x 's/    
 mut_s "Hide in Virtual Mac keeps the root hidden when standing aside" statusbar/macpointer/MacPointer.x 's/UIViewController \*c = gMPController; if \(!c\) return;\n    BOOL hide = !gMPStandDown && /UIViewController *c = gMPController; if (!c || gMPStandDown) return;\n    BOOL hide = /'
 mut_s "the standing-aside log line debug only" statusbar/macpointer/MacPointer.x 's/(    \/\/ \(release builds too: one line at each change)/#if DEBUG\n$1/; s/(#if DEBUG\n    MPLog\(\[NSString stringWithFormat:@"%.3f aside: verdict)/#endif\n$1/'
 mut_s "no note on the page" macsettings/PointerSettings.x 's/\[gn setProperty:note forKey:@"footerText"\];//'
-mut_s "the process word never said" statusbar/StatusBar.x 's/ DMMacPointerProcessCheck\(\); \}   \/\/ every 2 s/ }   \/\/ every 2 s/'
+mut_s "the process word never said" statusbar/MSBDInputRouter.x 's/ DMMacPointerProcessCheck\(\); \}   \/\/ every 2 s/ }   \/\/ every 2 s/'
 mut_s "no Mac pointer line in Report a Problem" common/CrashExplain.h 's/\\n- Mac pointer: %@\\n",/\\n",/'
 mut_s "Restart Pointer posts nothing" macsettings/PointerSettings.x 's/- \(void\)msRestartPointer:\(id\)specifier \{ notify_post\(MSBD_MP_RESTART\); \}/- (void)msRestartPointer:(id)specifier { }/'
 mut_s "the root helper does not listen for Restart Pointer" macsettings/sshtoggled/main.m 's/\^\(int t\) \{ PointerRestartRequest\(\); \}\);/^(int t) { });/'
 mut_s "the root helper stops any pointeruid" macsettings/sshtoggled/main.m 's/        if \(!MSBDMPRestartTarget\(comm, path\)\) \{[^\n]*\n//'
 mut_s "the root helper restarts whatever the words say" macsettings/sshtoggled/main.m 's/    if \(!MSBDMPRestartWanted\(status, process\)\) \{\n[^\n]*\n        return;\n    \}\n//'
-mut_s "SpringBoard reads the words with no pointer attached" statusbar/StatusBar.x 's/    if \(!gDMPointerAttached && !said\) return;[^\n]*\n//'
+mut_s "SpringBoard reads the words with no pointer attached" statusbar/MSBDInputRouter.x 's/    if \(!gDMPointerAttached && !said\) return;[^\n]*\n//'
 mut_s "no timer of its own while standing aside (looks only after updates)" statusbar/macpointer/MacPointer.x 's/    MPAsideTimerFollow\(\);   \/\/ \(standing aside: its own look[^\n]*\n//'
 mut_s "an update's look dropped inside the 2 s" statusbar/macpointer/MacPointer.x 's/    MPAsideLookIn\(MSBDMPAsideLookDelay\(gMPAside, CACurrentMediaTime\(\), gMPLookedAt\)\);/    if (MSBDMPAsideLookDelay(gMPAside, CACurrentMediaTime(), gMPLookedAt) > 0) return; MPAsideLookIn(0);/'
 mut_s "the shape's change time never kept" statusbar/macpointer/MacPointer.x 's/    gMPShapeAt = CACurrentMediaTime\(\);[^\n]*\n//'

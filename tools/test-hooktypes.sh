@@ -50,17 +50,17 @@ all "$LSB" "$MLS" "$HT" "$W/real" || rc=1
 # the MSHookMessageEx hooks 1.8.9 added or changed (F51's hovered edge, GitHub #20's Stage Manager gates) check their methods' types themselves
 # (statusbar/SMEngineAPI.h DMSMSigOfMethod): the types they check for are iPadOS's on every version that has the method
 echo "== F51 and #20's own checks"
-python3 -I - "$DATA" ../statusbar/ResizeFact.h ../statusbar/StatusBar.x <<'PY' || rc=1
+python3 -I - "$DATA" ../statusbar/MSBDInputRouter.x ../statusbar/MSBDMenuBar.x ../statusbar/StatusBar.x ../statusbar/MSBDStageManager.x <<'PY' || rc=1
 import sys
 sys.path.insert(0, ".")
 from hooktypes import bare
-data, rz, sb = sys.argv[1:4]
+data = sys.argv[1]
 real = {}
 for line in open(data):
     if line.strip() and not line.startswith("#"):
         p = line.rstrip("\n").split("\t")
         real.setdefault(p[1], []).append((p[0], bare(p[2])))
-src = open(rz).read() + open(sb).read()
+src = "".join(open(p).read() for p in sys.argv[2:])
 fails = 0
 for key, want, line in [
     ("-[SBFluidSwitcherItemContainer _updateForPointerHoveringOverEdge:]", "v@:Q", "DMSMExpect(@encode(void), @encode(unsigned long long), NULL)"),
@@ -75,6 +75,70 @@ for key, want, line in [
     print("%s  %s checks for %s: iPadOS's on %s" % ("PASS" if ok else "FAIL", key, want, ", ".join(v for v, _ in rows) or "no version"))
 sys.exit(1 if fails else 0)
 PY
+# F50R (1.8.9.6): Group Notifications by App's hosts (macsettings/MacLockNotifHost.h). The 15-17 host's hooks (their own group, in their own file,
+# checked with every other .x file below) go in only behind their check; the iPadOS 18 host hooks nothing and checks the eight list calls it
+# makes (kCallSigs_MLNotifHost18) before the first one: each with the types iPadOS 18.5 has (and 16.7.7 / 17.5.1 where read).
+echo "== Group Notifications by App's hosts"
+STK=${MSBD_TEST_STK:-../macsettings/MacLockNotifHostStack.x}; H18=${MSBD_TEST_H18:-../macsettings/MacLockNotifHost18.m}
+hosts() {   # $1 MacLockNotifHostStack.x, $2 MacLockNotifHost18.m, $3 the type data: PASS / FAIL lines; status 0 = all pass
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import re, sys
+sys.path.insert(0, ".")
+from hooktypes import bare
+stk, h18, data = open(sys.argv[1]).read(), open(sys.argv[2]).read(), sys.argv[3]
+fails = 0
+def say(ok, msg):
+    global fails
+    print(("PASS  " if ok else "FAIL  ") + msg)
+    fails += 0 if ok else 1
+inst = re.search(r"static void MLStackInstall\(void\) \{(.*?)\n\}", stk, re.S)
+inst = inst.group(1) if inst else ""
+say(stk.count("%init(MLNotifHostStack);") == 1 and re.search(r"if \(done \|\| !ML_STACK_TYPES_OK\(\)\) return;.*%init\(MLNotifHostStack\);", inst, re.S) is not None,
+    "the 15-17 host's %init(MLNotifHostStack) only behind ML_STACK_TYPES_OK(), once")
+av = re.search(r"static BOOL MLStackAvailable\(void\) \{(.*?)\n\}", stk, re.S)
+say(av is not None and "ML_STACK_TYPES_OK()" in av.group(1), "the 15-17 host is available only with its hooks' types as written")
+say(re.search(r"^\s*%(hook|group|init|ctor)", h18, re.M) is None, "the iPadOS 18 host hooks nothing")
+real = {}
+for line in open(data):
+    if line.strip() and not line.startswith("#"):
+        p = line.rstrip("\n").split("\t")
+        real.setdefault(p[1], {})[p[0]] = bare(p[2])
+t = re.search(r"static const MSBDHookSig kCallSigs_MLNotifHost18\[\] = \{(.*?)\n\};", h18, re.S)
+rows = re.findall(r'\{"(\w+)", "([^"]+)", "([^"]+)"\}', t.group(1)) if t else []
+say(len(rows) == 8, "the iPadOS 18 host's call table: %d calls" % len(rows))
+for c, sel, ty in rows:
+    have = real.get("-[%s %s]" % (c, sel), {})
+    bad = [v for v, b in sorted(have.items()) if b != ty]
+    say("18.5" in have and not bad, "-[%s %s] called as %s: iPadOS's on %s%s" % (c, sel, ty, ", ".join(sorted(have)) or "no version",
+        " (NOT on %s)" % ", ".join(bad) if bad else ""))
+    say(('NSSelectorFromString(@"%s")' % sel) in h18, "-[%s %s] is the selector the host calls" % (c, sel))
+say(re.search(r"if \(sec \|\| !create \|\| !ML18TypesOK\(\)\) return sec;", h18) is not None
+    and re.search(r"static void ML18Insert\(id sec\) \{[^}]*!ML18TypesOK\(\)\) return;", h18, re.S) is not None
+    and re.search(r"static void ML18Remove\(id sec\) \{[^}]*!ML18TypesOK\(\)\) return;", h18, re.S) is not None,
+    "the iPadOS 18 host makes no list call before its table is checked (section, insert, remove)")
+sys.exit(1 if fails else 0)
+PY
+}
+hosts "$STK" "$H18" "$DATA" > "$W/hosts.out" 2>&1 || rc=1
+cat "$W/hosts.out"
+hmut() {   # $1 name, $2 which (stk|h18|data), $3 old, $4 new: the copy must fail
+  rm -rf "$W/hm"; mkdir -p "$W/hm"; cp "$STK" "$W/hm/s.x"; cp "$H18" "$W/hm/h.m"; cp "$DATA" "$W/hm/d.txt"
+  local f; case $2 in stk) f="$W/hm/s.x";; h18) f="$W/hm/h.m";; data) f="$W/hm/d.txt";; esac
+  python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2]) >= 1; open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3], 1))' "$f" "$3" "$4" 2>/dev/null \
+    || { echo "FAIL  made to fail ($1): the line to change is gone"; rc=1; return; }
+  if hosts "$W/hm/s.x" "$W/hm/h.m" "$W/hm/d.txt" > "$W/hm/out" 2>&1; then echo "FAIL  made to fail ($1): the test still passes"; rc=1
+  else echo "PASS  made to fail ($1): caught ($(grep '^FAIL' "$W/hm/out" | head -1 | cut -c7-150))"; fi
+}
+hmut "the 15-17 host's hooks in without their check" stk '    if (done || !ML_STACK_TYPES_OK()) return;' '    if (done) return;'
+hmut "the 15-17 host available with its types unchecked" stk '        && ML_STACK_TYPES_OK();' ';'
+hmut "a hook in the iPadOS 18 host" h18 '// ---------------------------------------------------------------------------------------------------------------- the host' '%hook NCNotificationListView
+%end'
+hmut "a list call with a type iPadOS does not have (the position as an int)" h18 '"@@:Q@@"}' '"@@:i@@"}'
+hmut "a list call missing from the table" h18 '    {"NCNotificationListSupplementaryViewsSection", "removeSupplementaryViewController:", "v@:@"},
+' ''
+hmut "the insert made before the table is checked" h18 '    if (!sec || !g18Item || !cfgCls || !ML18TypesOK()) return;' '    if (!sec || !g18Item || !cfgCls) return;'
+hmut "iPadOS 18.5's own types changed under the table" data '18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16' '18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8i16'
+
 echo "== made-to-fail copies"
 mut() {   # $1 name, $2 which (l|m|h), then old / new pairs (each old must be there)
   rm -rf "$W/m"; mkdir -p "$W/m"
@@ -155,10 +219,10 @@ open(sys.argv[1], 'w').write(s)" "$d/t/$f" "$@" 2>/dev/null || { echo "FAIL  mad
   if allx "$d/t" "$d/b" > "$d/out" 2>&1; then echo "FAIL  made to fail ($name): the test still passes"; rc=1
   else echo "PASS  made to fail ($name): caught ($(grep '^FAIL' "$d/out" | head -1 | cut -c7-150))"; fi
 }
-amut "an int argument declared long long (StatusBar.x, -lockUIFromSource:withOptions:)" statusbar/StatusBar.x '- (void)lockUIFromSource:(int)source withOptions:(id)options {' '- (void)lockUIFromSource:(long long)source withOptions:(id)options {'
-amut "a long long argument declared int (StatusBar.x, -setInterfaceOrientation:)" statusbar/StatusBar.x '- (void)setInterfaceOrientation:(long long)o {' '- (void)setInterfaceOrientation:(int)o {'
-amut "a BOOL argument declared id (StatusBar.x, -setRingerMuted:)" statusbar/StatusBar.x '- (void)setRingerMuted:(BOOL)muted {' '- (void)setRingerMuted:(id)muted {'
-amut "an object argument declared double (StatusBar.x, -[_UIStatusBarStringView setText:])" statusbar/StatusBar.x '- (void)setText:(NSString *)text {' '- (void)setText:(double)text {'
+amut "an int argument declared long long (MSBDLegacyEngines.x, -lockUIFromSource:withOptions:)" statusbar/MSBDLegacyEngines.x '- (void)lockUIFromSource:(int)source withOptions:(id)options {' '- (void)lockUIFromSource:(long long)source withOptions:(id)options {'
+amut "a long long argument declared int (MSBDLegacyEngines.x, -setInterfaceOrientation:)" statusbar/MSBDLegacyEngines.x '- (void)setInterfaceOrientation:(long long)o {' '- (void)setInterfaceOrientation:(int)o {'
+amut "a BOOL argument declared id (MSBDMenuBar.x, -setRingerMuted:)" statusbar/MSBDMenuBar.x '- (void)setRingerMuted:(BOOL)muted {' '- (void)setRingerMuted:(id)muted {'
+amut "an object argument declared double (MSBDMenuBar.x, -[_UIStatusBarStringView setText:])" statusbar/MSBDMenuBar.x '- (void)setText:(NSString *)text {' '- (void)setText:(double)text {'
 amut "a BOOL argument declared int (Dock.x, -setRecentsEnabled:)" dock/Dock.x '- (void)setRecentsEnabled:(BOOL)enabled {' '- (void)setRecentsEnabled:(int)enabled {'
 amut "a double answer declared float (Dock.x, -platterVerticalMargin)" dock/Dock.x '- (CGFloat)platterVerticalMargin {' '- (float)platterVerticalMargin {'
 amut "a struct pointer declared id (Dock.x, -getMetrics:forBounds:)" dock/Dock.x '- (void)getMetrics:(DMDockMetrics *)m forBounds:(CGRect)bounds {' '- (void)getMetrics:(id)m forBounds:(CGRect)bounds {'

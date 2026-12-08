@@ -10,7 +10,9 @@ clang -O0 -Wall -o "$W/tps" test-previewstep.c && "$W/tps" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
 m() { awk -v h="$2" '!p && index($0, h) == 1 {p=1} p {print} p && /^}/ {exit}' "$1"; }
-H=../statusbar/Finder.h
+H=../statusbar/MSBDNativeWindowFinder.m
+# (M11: NativeWindow.h's methods come first in the module: Quick Look's own methods are read from its @implementation)
+HQ="$W/quicklook.m"; awk '/^@implementation DMQuickLookWindow/{p=1} p{print} p && /^@end/{exit}' $H > "$HQ"
 QK='- (BOOL)dm_handleKey:(UIKey *)key {   // (Space, Esc or Command-W close it again, as on a Mac; the arrows'
 check "Finder includes the rule" "grep -q '#include \"../common/PreviewStep.h\"' $H"
 check "Quick Look's keys: the four arrows, no modifier, step through the Finder window" \
@@ -32,12 +34,12 @@ check "  ... Quick Look from a Finder window knows it (one Quick Look window per
 check "  ... Space in Finder while it is open closes it, as on a Mac" \
   "m $H '- (void)dm_quickLookSelected {' | grep -q 'if (q) { \[q close\]; \[self activate\]; return; }'"
 check "swipes: left and right on the content, never over a control or content that scrolls sideways; with Quick Look's viewer, only if it didn't page itself" \
-  "m $H '- (instancetype)initWithFile:(NSString *)path browser:' | grep -q '@\[@(UISwipeGestureRecognizerDirectionLeft), @(UISwipeGestureRecognizerDirectionRight)\]' \
-   && m $H '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -q 'if (\[v isKindOfClass:\[UIControl class\]\]) return NO;' \
-   && m $H '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -q 's.contentSize.width > s.bounds.size.width + 1.0' \
-   && m $H '- (void)dm_swipe:(UISwipeGestureRecognizer *)g {' | grep -q 'if (!s || s->_qlPagedAt >= at - 0.2) return;'"
+  "m $HQ '- (instancetype)initWithFile:(NSString *)path browser:' | grep -q '@\[@(UISwipeGestureRecognizerDirectionLeft), @(UISwipeGestureRecognizerDirectionRight)\]' \
+   && m $HQ '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -q 'if (\[v isKindOfClass:\[UIControl class\]\]) return NO;' \
+   && m $HQ '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -q 's.contentSize.width > s.bounds.size.width + 1.0' \
+   && m $HQ '- (void)dm_swipe:(UISwipeGestureRecognizer *)g {' | grep -q 'if (!s || s->_qlPagedAt >= at - 0.2) return;'"
 check "  ... only our two swipes change: every other recognizer keeps UIKit's defaults" \
-  "m $H '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -q 'if (!\[g.name isEqualToString:kDMQLSwipe\]) return YES;' \
+  "m $HQ '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t {' | grep -q 'if (!\[g.name isEqualToString:kDMQLSwipe\]) return YES;' \
    && grep -q 'shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer \*)o { return \[g.name isEqualToString:kDMQLSwipe\]; }' $H"
 check "Quick Look's multi-item data source: the Finder window's files (never a folder or an app); its own paging moves the selection" \
   "m $H '- (UIView *)dm_quickLookView:(NSString *)path {' | grep -q 'for (NSString \*p in \[self.browser dm_previewPaths\] ?: @\[\])' \

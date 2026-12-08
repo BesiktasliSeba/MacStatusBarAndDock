@@ -7,7 +7,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 clang -std=c11 -O1 -Wall -Werror -Wno-unused-function -o "$W/talc" test-a5lockcatch.c && "$W/talc" || fails=1
-X=../statusbar/StatusBar.x
+X=../statusbar/MSBDLegacyEngines.x
 wire() { if grep -q -- "$2" "$X"; then echo "PASS  wiring: $1"; else echo "FAIL  wiring: $1"; fails=1; fi; }
 wire "the header is included" '#include "A5LockCatch.h"'
 wire "the catch asks the rule (with whether we hide it already)" 'int role = MSBDA5CatchRole(hiddenOurs, away,'

@@ -25,6 +25,49 @@ static inline int DMHomeAwayWhat(int on, int ours, int keys, int covered, int gu
 // minimizes them. Neither switch is ever written for it: what Home does follows the input, the switches stay as the user set them. Every place
 // that read the switch for a Home's decision takes this instead (StatusBar.x DMHomeAdaptMinimizes); the pointer is read only with both on.
 static inline int DMHomeAwayOn(int on, int adapt, int pointer) { return on && !(adapt && pointer); }
+// Hold switch for Settings' adapted display of Home Minimizes Windows (1.8.9.6, H68): 1 = shipped (Home Minimizes Windows shows off and greyed while
+// Adapt and a connected pointer keep the windows at Home, and Adapt stays tappable whenever our code runs so every pair of stored values is always
+// reachable); 0 = 1.8.9.5's page (stored values, Adapt greyed while Home Minimizes Windows is off; list home-minimizes-shown in tools/held-features.txt).
+#ifndef MSBD_HOME_SHOWN_SHIPPED
+#define MSBD_HOME_SHOWN_SHIPPED 1
+#endif
+// The Home Minimizes Windows switch in Settings (nothing changes for the user, the switch only shows better what Home does,
+// redesigned in 1.8.9.6 so the two rows never trap each other): it shows what Home does now, DMHomeAwayOn with the trackpad or mouse SpringBoard
+// publishes (the same pointer manager's answer, a keyboard alone is not one). stored: the switch as stored (never set: on); adapt: Adapt to Trackpad
+// & Mouse as stored (the same); running: our code runs (MacStatusBar&Dock's gate; without it every row is greyed and shows what is stored, as before).
+// adapted: on, but Adapt and a pointer keep the windows at Home now: the switch shows off, greyed (only Adapt or the pointer changes that), and its
+// group's footer says why. Off as stored is the user's own off: shown as it is and tappable, whatever the pointer. Nothing is ever written.
+typedef struct { int shown, enabled, adapted; } DMHomeAwayRow;
+static inline DMHomeAwayRow DMHomeAwayRowFor(int stored, int adapt, int pointer, int running) {
+    DMHomeAwayRow r;
+#if MSBD_HOME_SHOWN_SHIPPED
+    r.adapted = (running && stored && !DMHomeAwayOn(stored, adapt, pointer)) ? 1 : 0;
+    r.shown = (stored && !r.adapted) ? 1 : 0;
+    r.enabled = (running && !r.adapted) ? 1 : 0;
+#else
+    (void)adapt; (void)pointer;
+    r.adapted = 0;
+    r.shown = stored ? 1 : 0;
+    r.enabled = running ? 1 : 0;
+#endif
+    return r;
+}
+// Adapt to Trackpad & Mouse in Settings (1.8.9.6): as the overriding control (like iOS Low Power Mode for Auto-Lock), Adapt stays tappable
+// whenever our code runs, even while Home Minimizes Windows is stored off, so tapping enabled switches reaches every pair of stored values with or
+// without a pointer connected (greyed while HM is off trapped the user out of (HM off, Adapt on) whenever a pointer was connected).
+typedef struct { int shown, enabled; } DMHomeAdaptRow;
+static inline DMHomeAdaptRow DMHomeAdaptRowFor(int storedHM, int adapt, int pointer, int running) {
+    DMHomeAdaptRow r;
+    (void)pointer;
+    r.shown = adapt ? 1 : 0;
+#if MSBD_HOME_SHOWN_SHIPPED
+    (void)storedHM;
+    r.enabled = running ? 1 : 0;
+#else
+    r.enabled = (running && storedHM) ? 1 : 0;
+#endif
+    return r;
+}
 // One Home per gesture: SpringBoard activates the lift's destination once per root modifier that holds the gesture (two on 15.6.1, at the same
 // moment). 1 = this one counts (it is *last's new time); 0 = the same lift again.
 static inline int DMHomeAwayOnce(double now, double *last) {

@@ -124,6 +124,25 @@ def section_of(srcroot, fname, line):   # the header text governing a source lin
         text = t
     return text
 
+_blocks = {}
+def origin_of(srcroot, fname, line):   # the file name the file rules see: a module's "// ==== SECTION: X ====" block is X.h's (X.x's: "X.x")
+    if fname not in _blocks:   # (Wave 1 folds files into modules, e.g. DriveStyle.h into MSBDNativeWindowFinder.m, each in its own SECTION block
+        section_of(srcroot, fname, 0)   # up to "// ==== END SECTION: X ====": their code keeps its old file's rule; the report keeps the real name)
+        bs, open_ = [], []   # (blocks nest -- LiveActivityApps.h was included in LiveActivities.h: the innermost one names the line)
+        if fname in _paths:
+            for i, t in enumerate(open(_paths[fname], errors='replace'), 1):
+                m = re.match(r'// ==== (END )?SECTION: ([\w.]+) ====$', t.rstrip())
+                if m and not m.group(1):
+                    open_.append((i, m.group(2)))
+                elif m and open_ and open_[-1][1] == m.group(2):
+                    a, n = open_.pop(); bs.append((a, i, n if '.' in n else n + '.h'))
+        _blocks[fname] = bs
+    inner = None
+    for a, b, n in _blocks[fname]:
+        if a < line < b and (inner is None or b - a < inner[1] - inner[0]):
+            inner = (a, b, n)
+    return inner[2] if inner else fname
+
 def classify(image, name, fname, sec, rules, default, hits):
     found = default
     for kind in ('sym', 'sec', 'file'):
@@ -177,7 +196,7 @@ def main():
                     continue
                 fname, line = rows.get(start, ('', 0))
                 sec = section_of(srcroot, fname, line) if fname else ''
-                found[i] = (classify(image, name, fname, sec, rules, fallback, hits), fname, line, sec)
+                found[i] = (classify(image, name, origin_of(srcroot, fname, line), sec, rules, fallback, hits), fname, line, sec)
                 of.setdefault(name, i)
             for i, (start, name) in enumerate(syms):
                 m = COLD.match(name)
@@ -185,7 +204,7 @@ def main():
                     continue
                 fname, line = rows.get(start, ('', 0))
                 sec = section_of(srcroot, fname, line) if fname else ''
-                tgt = classify(image, name, fname, sec, rules, fallback, hits)
+                tgt = classify(image, name, origin_of(srcroot, fname, line), sec, rules, fallback, hits)
                 base = of.get(m.group(1))
                 if tgt is fallback and base is not None:
                     tgt = found[base][0]

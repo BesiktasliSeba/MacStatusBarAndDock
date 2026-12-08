@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of sticky notes on other Home Screen pages (1.8.8.2 F36): the rules (common/StickyNotes.h, test-stickypages.m) and site checks: a page's
 # own layer of notes (made only for a page that holds notes), which page a note shows on and where its page went (a hidden page's notes hide with it), the press, the tap and the
 # typing on any page, the turn at the screen's side (only through the root folder's own checked call) with the note riding in our menu window, Move
@@ -10,7 +11,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-D=${MSB_D:-../statusbar/Desktop.h}; DN=${MSB_DN:-../statusbar/DesktopNotes.h}; N=${MSB_N:-../common/StickyNotes.h}; CR=crashmap-rules.txt
+if [ -z "${MSB_D:-}" ]; then awk '/^\/\/ ==== Desktop \(/,/^\/\/ ==== end Desktop ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-desk.h"; D="$W/sec-desk.h"; else D="$MSB_D"; fi; if [ -z "${MSB_DN:-}" ]; then awk '/^\/\/ ==== DesktopNotes \(/,/^\/\/ ==== end DesktopNotes ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-notes.h"; DN="$W/sec-notes.h"; else DN="$MSB_DN"; fi; N=${MSB_N:-../common/StickyNotes.h}; CR=crashmap-rules.txt
 mkdir -p "$W/common" "$W/tools"; cp "$N" "$W/common/StickyNotes.h"; cp test-stickypages.m "$W/tools/"
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework CoreGraphics -o "$W/tsp" "$W/tools/test-stickypages.m"
 "$W/tsp" || fails=1

@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-battinsideink.sh: the battery number inside the icon reads at every level (1.8.7.4 round 2, KT 14 Nov: "after lower than like 70% the
 # number start to become illegible") -- see test-battinsideink.m. One colour for the whole number left part of it on the wrong side of the fill's
 # edge; now two copies, split exactly at the edge of UIKit's own fill, each in the ink that reads on its side. The real code is cut out of
@@ -12,7 +13,10 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-M0=${BI_MENU_H:-../statusbar/BatteryMenu.h}; I0=${BI_INSIDE_H:-../common/BatteryInside.h}; R0=crashmap-rules.txt
+if [ -n "$BI_MENU_H" ]; then M0="$BI_MENU_H"; else
+  awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.h"
+  M0="$W/BatteryMenu.h"
+fi; I0=${BI_INSIDE_H:-../common/BatteryInside.h}; R0=crashmap-rules.txt
 fnst() { awk -v n="$2(" 'index($0, "static ") == 1 && index($0, n) {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # a static function by its name
 
 build() {   # $1 BatteryMenu.h, $2 BatteryInside.h, $3 dir, $4 quiet: the test built on that code
@@ -46,7 +50,7 @@ sites() {   # $1 BatteryMenu.h, $2 rules, $3 quiet: the number of site checks th
     [ -n "$q" ] || echo "PASS  BatteryMenu.h: both power state notifications run DMBattInsidePowerChanged (now, and again after the bars redraw)"
   else [ -n "$q" ] || echo "FAIL  BatteryMenu.h: a power state notification does not look again after the bars redraw"; n=$((n + 1)); fi
   # the bar's layout as the hold scenarios play it (LayoutPass): the number's pass, then the hold's; the job's notification runs the hold's alone
-  if awk '/^        DMBattInsideBar\(fg\);   \/\/ \(Battery Percentage in Icon/ {a=NR} /^        DMBattHoldBar\(fg\);/ {b=NR} END {exit !(a && b == a + 2)}' ../statusbar/StatusBar.x \
+  if awk '/^        DMBattInsideBar\(fg\);   \/\/ \(Battery Percentage in Icon/ {a=NR} /^        DMBattHoldBar\(fg\);/ {b=NR} END {exit !(a && b == a + 2)}' ../statusbar/MSBDMenuBar.x \
      && grep -qF 'notify_register_dispatch(MSBD_CHARGE_STATE, &t, dispatch_get_main_queue(), ^(int tok) { DMBattHoldEveryBar(); });' "$B"; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: the bar's layout places the number, then the charge hold's glyph (as the test plays it); the job's notification runs the hold's alone"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x / BatteryMenu.h: the layout's or the notification's order is not as the test plays it"; n=$((n + 1)); fi
@@ -58,7 +62,7 @@ assert src.endswith('main()'); g = {'__name__': 'bi'}; exec(compile(src[:-len('m
 targets, images, rules, titles = g['load_rules'](sys.argv[1]); hits = [0] * len(rules); im = images['MacStatusBarCore']['target']
 for name in ['_DMBattInsideOne', '_DMBattInsideLabel', '_DMBattInsideSide', '_DMBattInsideFillLayer', '_DMBattInsideRGBA', '_DMBattInsidePowerChanged',
              '___DMBattInsidePowerChanged_block_invoke', '___DMBattInsideApplyPref_block_invoke']:
-    print(g['classify']('MacStatusBarCore', name, 'BatteryMenu.h', '', rules, im, hits), end=' ')
+    print(g['classify']('MacStatusBarCore', name, 'MSBDSystemMenus.m', '', rules, im, hits), end=' ')
 EOF
 )
   if [ "$o" = "batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside " ]; then

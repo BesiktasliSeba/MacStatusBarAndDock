@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-airpodsownicon.sh: our own headphones icon where iPadOS draws no item for connected headphones (1.8.8.2). iPadOS 15.6.1 shows no
 # Bluetooth item at all for real AirPods, so the AirPods button over iPadOS's item (1.8.8.1.1) had nothing to sit on there: the bar now draws a
 # headphones icon of its own where the status icons start, the same button over it, never two icons (common/AirPodsMenu.h MSBDAirPodsOwnIcon,
@@ -116,7 +117,8 @@ pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 crashmap-rules.txt, 
   return $n
 }
 
-X0=$R0/statusbar/StatusBar.x; A0=$R0/statusbar/AirPodsMenu.h; C0=$R0/common/AirPodsMenu.h; RR0=$R0/tools/crashmap-rules.txt
+awk '/^\/\/ ==== SECTION: AirPodsMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: AirPodsMenu ====$/{exit} f{print}' "$R0/statusbar/MSBDSystemMenus.m" > "$W/AirPodsMenu.h"
+mkdir -p "$W/m07"; { cat "$R0/statusbar/StatusBar.x"; [ ! -f "$R0/statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "$R0/statusbar/MSBDWindowCore.h"; [ ! -f "$R0/statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$R0/statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; X0="$W/m07/StatusBar.x"; if [ -f "$R0/statusbar/MSBDMenuBar.x" ]; then mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$X0"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$R0/statusbar/MSBDMenuBar.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$X0"; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi; A0="$W/AirPodsMenu.h"; C0=$R0/common/AirPodsMenu.h; RR0=$R0/tools/crashmap-rules.txt   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 echo "== (1) the rules (plain C)"
 plainc "$C0" "$W/c" "" || fails=1
 echo "== (2) the wiring"

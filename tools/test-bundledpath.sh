@@ -11,8 +11,8 @@ L=../loader/Loader.c
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 check "the app-side parts: UIKit loaded (RTLD_NOLOAD, only a look) and MSBDBundledProcess" \
   "grep -q 'void \\*uikit = dlopen(\"/System/Library/Frameworks/UIKit.framework/UIKit\", RTLD_LAZY | RTLD_NOLOAD);' $L && grep -q 'if (uikit) { if (MSBDBundledProcess(path)) kind |= kUIKit; dlclose(uikit); }' $L"
-check "MixAudio: never in an app extension (MSBDAppExtension), nor with Use Stock Status Bar" \
-  "grep -q 'if (strcmp(kPayloads\\[i\\].name, \"MixAudio\") == 0 && (MSBDAppExtension(path) || MSBDStockBar())) continue;' $L"
+check "MixAudio: never in an app extension except WebKit's GPU process (MSBDPartWantedInProcess), nor with Use Stock Status Bar" \
+  "grep -q 'if (strcmp(kPayloads\\[i\\].name, \"MixAudio\") == 0 && MSBDStockBar()) continue;' $L && grep -q 'if (!MSBDPartWantedInProcess(kPayloads\\[i\\].name, path, bid, ext)) continue;' $L"
 check "the loader has no bundle path rule of its own (.app/, .appex/, .xpc/ only in BundledPath.h)" \
   "! grep -q '\"\\.app/\"\\|\"\\.appex/\"\\|\"\\.xpc/\"' $L && grep -q '#include \"../common/BundledPath.h\"' $L"
 [ $fails = 0 ] && echo "test-bundledpath: all checks pass" || { echo "test-bundledpath: checks FAILED"; exit 1; }

@@ -7,7 +7,7 @@ set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
-B=${BHL_MENU_H:-../statusbar/BatteryMenu.h}; L=../macsettings/BatteryHealthLink.x
+B=${BHL_MENU_H:-../statusbar/MSBDSystemMenus.m}; L=../macsettings/BatteryHealthLink.x
 grep -E '^static void DMBattOpenSettings\(NSString \*group, NSString \*why\) \{.*\}$' "$B" > "$W/bhl-open.inc" && [ "$(grep -c '' "$W/bhl-open.inc")" = 1 ] \
   || { echo "FAIL  the menu's DMBattOpenSettings (one line) not found in $B"; fails=1; }
 clang -O0 -fobjc-arc -Wall -framework Foundation -DBHL_MENU_OPEN -I"$W" -o "$W/tbhl" test-batteryhealthlink.m && "$W/tbhl" || fails=1

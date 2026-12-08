@@ -7,12 +7,12 @@ clang -std=c11 -O1 -Wall -Werror -o "$OUT" test-mswflick.c || exit 1
 rm -f "$OUT"
 # The trackpad's quit takes continuous scrolls only (review 1.8.6, gestures: with every scroll type a mouse wheel's notches down over a thumbnail quit
 # its app).
-m=$(grep -c 'scroll.allowedScrollTypesMask = ' ../statusbar/MacSwitcher.h)
-if [ "$m" = 1 ] && grep -q 'scroll.allowedScrollTypesMask = UIScrollTypeMaskContinuous;' ../statusbar/MacSwitcher.h; then
+m=$(grep -c 'scroll.allowedScrollTypesMask = ' ../statusbar/MSBDMacSwitcher.m)
+if [ "$m" = 1 ] && grep -q 'scroll.allowedScrollTypesMask = UIScrollTypeMaskContinuous;' ../statusbar/MSBDMacSwitcher.m; then
   echo "PASS  the two-finger swipe's pan takes continuous scrolls only (a trackpad or Magic Mouse swipe, never a mouse wheel's notches)"
 else echo "FAIL  statusbar/MacSwitcher.h: the two-finger swipe's pan is not continuous-only"; rc=1; fi
 # The drop target is MSWFlick.h's rule, on the strip's shared layout (1.8.6 row 4c: a window let go on a desktop's name goes to that desktop).
-f=../statusbar/MacSwitcher.h
+f=../statusbar/MSBDMacSwitcher.m
 body=$(awk '/^static NSInteger DMMSWDropTargetAt\(CGPoint p\) \{/,/^\}/' "$f")
 if echo "$body" | grep -q 'MSBDMSWDropOnDesk(p.x, p.y, CGRectGetMinX(r), CGRectGetMinY(r), CGRectGetMaxX(r), CGRectGetMaxY(r))' && ! echo "$body" | grep -q 'DMMSWDeskAt('; then
   echo "PASS  DMMSWDropTargetAt takes a desktop by MSBDMSWDropOnDesk (its tile and its name), not the tile alone"

@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the desktop icons' names (statusbar/DesktopNames.h, test-desktopnames.m; 1.7.2 item 16): an icon's own Hide Name kept by name --
 # a move on the desktop, a respring, a rename here or elsewhere --, forgotten when the item leaves the desktop; Settings' switch for every name.
 # Then the wiring as built: where Desktop.h reads, follows and writes the record, what hiding a name changes (the name only), the menu's row,
@@ -8,7 +9,7 @@ cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tdn" test-desktopnames.m
 "$W/tdn"
-D=../statusbar/Desktop.h
+D=../statusbar/MSBDDesktopNotes.m
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$D"; }
@@ -39,5 +40,5 @@ sys.exit(0 if r.get('key')=='desktopHideNames' and r.get('label')=='Hide Desktop
 check "  ... left out with Show Desktop Icons where the desktop's 17+ check failed; greyed while Finder or Show Desktop Icons is off" \
   "grep -q 'if ((desktopFailed && MSBDDesktopCheckRow(\\[spec propertyForKey:@\"key\"\\], spec.identifier))' ../statusbar/macstatusbarprefs/MSBRootListController.m && grep -q 'return (key && \\[@\\[@\"desktopIcons\", @\"desktopHideNames\", @\"desktopIconSize\", @\"stickyNotes\", @\"desktopShowIPadDrive\", @\"desktopShowExternalDrives\", @\"desktopDriveIconStyle\"\\] containsObject:key\\])' ../common/OwnPageRows.h && grep -q 'BOOL finder = MSBFinderStored(), on = finder;' ../statusbar/macstatusbarprefs/MSBRootListController.m && grep -q 'CFPreferencesCopyAppValue(CFSTR(\"desktopIcons\"), kMSBBarDomain);' ../statusbar/macstatusbarprefs/MSBRootListController.m"
 check "a crash in DesktopNames.h is the desktop's (its switch), as Desktop.h's (and DesktopCorner.h's, 1.7.9)" \
-  "grep -qxF 'file MacStatusBarCore ^Desktop(Names|Corner)?\\.h\$ desktopIcons' crashmap-rules.txt"
+  "grep -qxF 'file MacStatusBarCore ^(DesktopNames\\.h|DesktopPlace\\.h|MSBDDesktopNotes\\.m)\$ desktopIcons' crashmap-rules.txt"
 [ $fails = 0 ] && echo "test-desktopnames: wiring checks pass" || { echo "test-desktopnames: wiring checks FAILED"; exit 1; }

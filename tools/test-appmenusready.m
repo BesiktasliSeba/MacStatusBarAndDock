@@ -16,6 +16,7 @@
 #include <notify.h>
 #include <sys/stat.h>
 #include "AppMenuRules.h"
+#include "AppBridgeRoute.h"
 
 static NSString *gBundle, *gContainer;
 static const char *TSwitchName(void) { static char n[96]; if (!n[0]) snprintf(n, sizeof n, TPFX "%d.appmenus", getpid()); return n; }
@@ -48,6 +49,7 @@ static id DMCall(id obj, NSString *name) { SEL s = NSSelectorFromString(name); r
 static NSURL *DMFDContainer(NSString *bundle) { return [bundle isEqualToString:gBundle] ? [NSURL fileURLWithPath:gContainer] : nil; }
 static UIScreen *gTVUp;   // (1.8.8.2, B69 review: another display's bar is up -- the scenarios otherbar and otherbargone; nil in every other one)
 __attribute__((unused)) static UIScreen *DMBarFrontTV(void) { return gTVUp; }
+static BOOL DMBridgeSend(NSString *bundle, unsigned long channel, uint64_t word, NSData *data, dispatch_queue_t queue, void (^answer)(NSArray<NSNumber *> *, NSData *));
 #include "sb-block.inc"
 #if AM_FRONT_ON   // (1.8.8.2, B69 E: one "last" per display -- the iPad's bars are display 0)
 #define DMAMFrontSeen(app) DMAMFrontSeenOn((app), 0)
@@ -101,16 +103,34 @@ static uint32_t TGetState(int token, uint64_t *state) { gSwitchReads++; return n
 #include "app-block.inc"
 #undef notify_get_state
 
+static BOOL gRouteUp;
+#define MABRegisterMenus() (gRouteUp = YES, MABRegisterMenus())
+static int gAsks;
+static NSMutableArray<NSNumber *> *gAskedAt;
+static BOOL DMBridgeSend(NSString *bundle, unsigned long channel, uint64_t word, NSData *data, dispatch_queue_t queue, void (^answer)(NSArray<NSNumber *> *, NSData *)) {
+    (void)data; (void)queue;
+    if (![bundle isEqualToString:gBundle]) return NO;
+    if (channel == MSBDABChanMenusAsk) { gAsks++; [gAskedAt addObject:@(CACurrentMediaTime())]; }
+    if (!gRouteUp) return YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (channel == MSBDABChanMenusAsk) {
+            NSData *d = MABMenusAnswer();
+            if (answer) dispatch_async(dispatch_get_main_queue(), ^{ answer(@[], d); });
+        } else if (channel == MSBDABChanMenuAct) MABMenuPerform(word);
+    });
+    return YES;
+}
+
 // ---- the scenarios -------------------------------------------------------------------------------------------------------------------------
 static int gFails, gChecks;
 static void Check(BOOL ok, NSString *what) { gChecks++; if (!ok) gFails++; printf("%s  %s\n", ok ? "PASS" : "FAIL", what.UTF8String); }
 static void Run(double s) { CFRunLoopRunInMode(kCFRunLoopDefaultMode, s, false); }   // (one call: the run loop waits between what comes)
 static uint32_t Hash(NSString *b) { uint32_t h = 2166136261u; for (const char *c = b.UTF8String; *c; c++) { h ^= (uint8_t)*c; h *= 16777619u; } return h; }
-static int gAsks, gHellos, gChanged;
-static NSMutableArray<NSNumber *> *gChangedAt, *gAskedAt;   // (when each menuschanged and each ask was heard)
+static int gHellos, gChanged;
+static NSMutableArray<NSNumber *> *gChangedAt;   // (when each menuschanged and each ask was heard)
 static void Count(const char *what, int *n) {   // (a listener of our own, as nwatch on the M1: counts the posts of one name)
     char name[128]; snprintf(name, sizeof name, TPFX "%s.%08x", what, Hash(gBundle));
-    NSMutableArray *at = !strcmp(what, "menuschanged") ? gChangedAt : !strcmp(what, "menus") ? gAskedAt : nil;
+    NSMutableArray *at = !strcmp(what, "menuschanged") ? gChangedAt : nil;
     int t = 0; notify_register_dispatch(name, &t, dispatch_get_main_queue(), ^(int tok) { (*n)++; [at addObject:@(CACurrentMediaTime())]; });
 }
 // The shortest time between two menuschanged heard since `from` (99: fewer than two)
@@ -181,7 +201,7 @@ int main(int argc, char **argv) {
         TView *bar = [[TView alloc] initWithFrame:CGRectMake(0, 0, 1000, 24)];
         [gCopies addObject:bar];
         gChangedAt = [NSMutableArray array]; gAskedAt = [NSMutableArray array];
-        Count("menus", &gAsks); Count("menushere", &gHellos); Count("menuschanged", &gChanged);
+        Count("menushere", &gHellos); Count("menuschanged", &gChanged);
         kMapsThin = @[@"File", @"Edit", @"View"]; kMapsFull = @[@"File", @"Edit", @"View", @"Bookmarks", @"Actions"];
         kFilesThin = @[@"Actions"]; kFilesFull = @[@"File", @"View", @"Actions"];
         gWin = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 100, 100)];   // (its scene, as Mac Catalyst UIKit gives one here, reads as in front)

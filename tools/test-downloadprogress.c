@@ -229,6 +229,33 @@ static void testVnodeLifecycleAndDeduplication(void) {
                                      "/var/mobile/Downloads", "/var/mobile/Downloads/.Report.pdf.icloud", "Report.pdf") == 1, "Safari placeholder stem covered");
     CHECK(MSBDDLSupportedCoversVnode("/var/mobile/Downloads", "/var/mobile/Downloads/a.zip", "a.zip",
                                      "/var/mobile/Downloads", "/var/mobile/Downloads/b.zip", "b.zip") == 0, "different filename not covered");
+    CHECK(MSBDDLSupportedCoversVnode("", "", "test-10m-safari.bin",
+                                     "/var/mobile/Downloads", "/var/mobile/Downloads/test-10m-safari.bin.download", "test-10m-safari.bin.download") == 1,
+          "Safari row covers unstripped .download NSProgress display name without duplicate Files row");
+    CHECK(MSBDDLSupportedCoversVnode("", "", "Archive.tar.gz",
+                                     "/var/mobile/Downloads", "/var/mobile/Downloads/Archive.tar.gz.crdownload", "Archive.tar.gz.crdownload") == 1,
+          "Safari row covers double-extension .crdownload display name");
+    CHECK(MSBDDLSupportedCoversVnode("", "", "test-10m-safari.bin",
+                                     "/var/mobile/Downloads", "/var/mobile/Downloads/other-10m-safari.bin.download", "other-10m-safari.bin.download") == 0,
+          "distinct concurrent .download file is not falsely covered");
+
+    // Safari active -> idle completion detection (WKDownloadDelegate / iPadOS 18.5 idle transition)
+    CHECK(MSBDDLSafariIdleCompleted(1, 0, 1, 0, 10485760, 10485760, 1.0) == 1, "active Safari download reaching idle at 100% triggers completion");
+    CHECK(MSBDDLSafariIdleCompleted(1, 0, 1, 0, 10485760, 10485760, 0.85) == 1, "active Safari download reaching idle with full bytesLoaded >= bytesExpected triggers completion even if progress lagged");
+    CHECK(MSBDDLSafariIdleCompleted(1, 0, 1, 0, 10480000, 10485760, 1.0) == 1, "active Safari download reaching idle with progress 1.0 triggers completion");
+    CHECK(MSBDDLSafariIdleCompleted(1, 0, 1, 0, 524288, -1, -1.0) == 1, "active chunked Safari download reaching idle with bytes > 0 triggers completion");
+    CHECK(MSBDDLSafariIdleCompleted(1, 0, 0, 1, 4096, 4096, 1.0) == 1, "active Safari download with completedFileURL populated triggers completion");
+    CHECK(MSBDDLSafariIdleCompleted(1, 1, 1, 0, 10485760, 10485760, 1.0) == 0, "cancelled/failed Safari download never triggers completion");
+    CHECK(MSBDDLSafariIdleCompleted(0, 0, 1, 0, 10485760, 10485760, 1.0) == 0, "historical idle download never seen active does not re-bounce");
+    CHECK(MSBDDLSafariIdleCompleted(1, 0, 0, 0, 524288, 10485760, 0.05) == 0, "mid-flight active download stays active");
+
+    // Cancelled Safari 0-byte .download placeholder cleanup guard
+    CHECK(MSBDDLMayUnlinkCancelledPlaceholder(1, 0, 0, "Archive.zip.download") == 1, "new 0-byte regular .download placeholder may be unlinked on cancel");
+    CHECK(MSBDDLMayUnlinkCancelledPlaceholder(0, 0, 0, "Archive.zip.download") == 0, "non-regular file (directory/symlink) is never unlinked");
+    CHECK(MSBDDLMayUnlinkCancelledPlaceholder(1, 128, 0, "Archive.zip.download") == 0, "non-empty file is never unlinked by placeholder cleanup");
+    CHECK(MSBDDLMayUnlinkCancelledPlaceholder(1, 0, 1, "Archive.zip.download") == 0, "file present at folder baseline is never unlinked");
+    CHECK(MSBDDLMayUnlinkCancelledPlaceholder(1, 0, 0, "Archive.zip") == 0, "final non-.download file is never unlinked");
+    CHECK(MSBDDLMayUnlinkCancelledPlaceholder(1, 0, 0, ".download") == 0, "bare .download dotfile without stem is never unlinked");
 }
 
 static void testCoexistenceBounceAndGeometry(void) {

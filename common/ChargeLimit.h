@@ -18,6 +18,10 @@
 #include <string.h>
 #include "ChargeWhy.h"   // (why iPad is not charging on the adapter: the job publishes it in its state word, bits 18-31)
 
+#ifndef MSBD_CHARGE_WEAK_SLEEP_SHIPPED
+#define MSBD_CHARGE_WEAK_SLEEP_SHIPPED 1
+#endif
+
 #define MSBD_CHARGE_DOMAIN "com.besiktasliseba.macstatusbar"         // (Settings writes it as mobile; the helper reads it as mobile)
 #define MSBD_CHARGE_LIMIT_KEY "chargeLimit"                             // 80 / 85 / 90 / 95; 100 or missing = off
 #define MSBD_CHARGE_COMEDOWN_KEY "chargeComeDown"                       // YES: above the limit on power, come down to it; NO: held where it is
@@ -106,6 +110,9 @@ typedef struct {
     int holdChecked;    // charge goes in while the hold is up (MSBDChargeLeverCheck's stretch under way): kept awake while held, so that the check
                         // can finish -- its few minutes, a look a minute. (1.8.7.5: without it an iPad asleep under a hold that does not take was looked
                         // at once in 10 minutes, each look after a gap starts the check over, and it never gave up: the cut and back, kept awake for days)
+    int noChargePause;  // on power below the limit, but no net charge enters the battery (a weak USB host/adapter after 3 minutes, or an explicit
+                        // non-charging state from the battery): let go of stay-awake so iPad can idle-sleep instead of draining on the cable, and raise
+                        // stay-awake again as soon as net charge enters
 } MSBDChargeIn;
 typedef struct {
     int action;         // kMSBDChargeAllow / Hold / Down
@@ -132,7 +139,7 @@ static inline MSBDChargeOut MSBDChargeDecide(MSBDChargeIn in) {
     if (!MSBDChargeLimitOn(in.limit) || !in.plugged) return o;                    // iPadOS's own charging
     if (in.toFull) { o.state = kMSBDChargeStateToFull; return o; }
     if (in.holdIgnored) { o.state = kMSBDChargeStateCantHold; return o; }   // (a cut that ends where nothing holds would only come back, again and again)
-    if (in.soc < 20) { o.keepAwake = 1; o.state = kMSBDChargeStateCharging; return o; }   // never hold or cut a nearly empty battery
+    if (in.soc < 20) { o.keepAwake = (!MSBD_CHARGE_WEAK_SLEEP_SHIPPED || !in.noChargePause) ? 1 : 0; o.state = kMSBDChargeStateCharging; return o; }   // never hold or cut a nearly empty battery
     int limit = in.limit;
     if (in.soc > limit) {
         // a percent or two over the limit (the gauge settling after a hold, a level that passed the limit between two readings, plugged in at
@@ -145,7 +152,27 @@ static inline MSBDChargeOut MSBDChargeDecide(MSBDChargeIn in) {
     if (in.soc == limit) { o.action = kMSBDChargeHold; o.state = kMSBDChargeStateOnHold; return o; }
     // under the limit: held on until 5 % under it after a hold or a come-down, else charging toward it (kept awake)
     if ((in.prev == kMSBDChargeHold || in.prev == kMSBDChargeDown) && in.soc > limit - 5) { o.action = kMSBDChargeHold; o.state = kMSBDChargeStateOnHold; return o; }
-    o.keepAwake = 1; o.state = kMSBDChargeStateCharging; return o;
+    o.keepAwake = (!MSBD_CHARGE_WEAK_SLEEP_SHIPPED || !in.noChargePause) ? 1 : 0; o.state = kMSBDChargeStateCharging; return o;
+}
+
+// while the helper allows charging toward the limit (kMSBDChargeAllow, kMSBDChargeStateCharging), any net current entering the battery -- even a
+// PMU trickle (+87..+240 mA with IsCharging 0 on the 17.5.1 PMU iPad) -- can carry the level past the limit over hours and keeps stay-awake up. When
+// IsCharging is 0 and no positive current enters (<= 0 mA), stay-awake is paused at once for a stop the battery states itself (full, too warm, too cold,
+// held by iPadOS, held by another process) and after MSBD_WHY_WAIT (3 minutes) of continuous non-charging on a weak USB port or adapter, unless our own
+// hold/cut just ended (wi.ourHold) or an earlier job's leftover hold/cut is waiting to be cleared (leftoverInWay). Hysteresis: once paused, reduced load
+// when the screen blanks (-380 mA -> -22 mA, still <= 0 mA) keeps stay-awake paused instead of flapping it back on.
+static inline int MSBDChargeNetCurrentIn(int charging, int ampKnown, int amp) {
+    return charging == 1 || (ampKnown && amp > 0);
+}
+static inline int MSBDChargeStayAwakePaused(int action, int state, MSBDBattWhyIn wi, int leftoverInWay, double noChargeFor) {
+    if (!MSBD_CHARGE_WEAK_SLEEP_SHIPPED) return 0;
+    if (action != kMSBDChargeAllow || state != kMSBDChargeStateCharging) return 0;
+    if (wi.onAdapter != 1 || wi.ourHold || leftoverInWay || wi.charging != 0 || MSBDChargeNetCurrentIn(wi.charging, wi.ampKnown, wi.amp)) return 0;
+    MSBDBattWhyIn w0 = wi;
+    w0.notChargingFor = 0;
+    w0.drainingFor = 0;
+    if (MSBDBattWhyDecide(w0) != kMSBDWhyNone) return 1;
+    return wi.ampKnown && noChargeFor >= MSBD_WHY_WAIT ? 1 : 0;
 }
 
 // Run on Power Adapter (KT, 6 Nov: "run fully on the charger, without relying on the battery"): while plugged in, the battery is held where it was
@@ -351,7 +378,7 @@ static inline int MSBDChargeStopping(double stopAsked, double now) { return stop
 // change to level, cable or adapter state, charging or drain band, inhibit or not-charging reasons, or temperature band -- or a crossed timing
 // threshold -- runs Evaluate at once, and the 60 s / 900 s dispatch timer still runs Evaluate unconditionally for self-checks and daemon restarts.
 typedef struct {
-    int valid, soc, raw, ext, isCharging, full, chargeIn, draining, cutShown, ncrKnown, tempBand;
+    int valid, soc, raw, ext, isCharging, full, chargeIn, draining, cutShown, ncrKnown, tempBand, positiveAmp;
     uint64_t ncr;
     long long inhibit;
     MSBDChargeAdapter adapter;
@@ -367,6 +394,7 @@ static inline int MSBDChargePowerSnapEqual(const MSBDChargePowerSnap *a, const M
     return a->soc == b->soc && a->raw == b->raw && a->ext == b->ext && a->isCharging == b->isCharging &&
            a->full == b->full && a->chargeIn == b->chargeIn && a->draining == b->draining && a->cutShown == b->cutShown &&
            a->ncrKnown == b->ncrKnown && a->ncr == b->ncr && a->inhibit == b->inhibit && a->tempBand == b->tempBand &&
+           a->positiveAmp == b->positiveAmp &&
            a->adapter.watts == b->adapter.watts && a->adapter.familyCode == b->adapter.familyCode &&
            a->adapter.adapterID == b->adapter.adapterID && a->adapter.descriptionHash == b->adapter.descriptionHash;
 }

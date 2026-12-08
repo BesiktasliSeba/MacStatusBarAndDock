@@ -5,7 +5,9 @@
 # originals are set before the hooks go in; on iPadOS 15-18 (1.7.4 item 2), with the 16-18 focus request. Run from anywhere; reads ../statusbar/StatusBar.x.
 set -e
 cd "$(dirname "$0")"
-python3 -I - ../statusbar/StatusBar.x <<'PY'
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT   # (Wave 2 M07: a work folder for the concatenation)
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+python3 -I - "$W/m07/StatusBar.x" <<'PY'
 import re, sys
 lines = open(sys.argv[1], encoding='utf-8').read().split('\n')
 src = '\n'.join(lines)

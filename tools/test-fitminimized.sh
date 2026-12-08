@@ -24,7 +24,13 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${FM_SB_X:-../statusbar/StatusBar.x}
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+if [ -n "${FM_SB_X:-}" ]; then X0="$FM_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"; { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; X0="$W/m07/StatusBar.x"; fi
 cutfn() { awk -v s="$2" '!f && index($0, s) == 1 {f=1} f {print; n += gsub(/\{/, "{"); n -= gsub(/\}/, "}"); if (n <= 0) exit}' "$1"; }   # one function, by its braces
 f1() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && (/^}/ || /^static .*\{ .*\}( *\/\/.*)?$/) {exit}' "$2"; }   # f1 <first line> <file>: to its closing brace
 line() { awk -v h="$2" 'index($0, h) == 1 {print; exit}' "$1"; }
@@ -137,7 +143,7 @@ cut_sm() {   # $1 StatusBar.x, $2 out dir, $3 MacSwitcherSM.h (of the same tree)
 }
 run() {   # $1 StatusBar.x, $2 work dir, $3 quiet, $4 MacSwitcher.h, $5 MacSwitcherSM.h (default: this tree's); 0 all pass, 1 a check failed (their
           # number in RUN_FAILS, counted from the outputs), 99 the code could not be cut out or built; the outputs in $2/out-*
-  local X=$1 d=$2 q=$3 M=${4:-../statusbar/MacSwitcher.h} MS=${5:-../statusbar/MacSwitcherSM.h} n=0 r dbg
+  local X=$1 d=$2 q=$3 M=${4:-../statusbar/MSBDMacSwitcher.m} MS=${5:-../statusbar/MSBDMacSwitcher.m} n=0 r dbg
   mkdir -p "$d"
   cut_engines "$X" "$d" "$M" || { echo "FAIL  $X: the engines' code could not be cut out"; return 99; }
   cut_sm "$X" "$d" "$MS" || { echo "FAIL  $X: the Stage Manager engine's code could not be cut out"; return 99; }
@@ -196,7 +202,7 @@ else echo "FAIL  StatusBar.x: DMSMFitKeptAway or its two uses not as expected"; 
 # (site checks) the Mac Switcher (the H2-H5 review, finding 3): a window brought here meets this desktop's minimized tiles as a window that opens
 # (DMFitKeepsTile, DMFitOpensBesideMinimized, the question with both halves on screen); a tiled window moved away closes the tiles up by the rule of
 # every close-up (DMFitLeftAtCloseUp; Stage Manager: FitPlan.h's rule with DMSMFitMinimizedIn, right before its plan)
-MSH=../statusbar/MacSwitcher.h; MSS=../statusbar/MacSwitcherSM.h
+MSH=../statusbar/MSBDMacSwitcher.m; MSS=../statusbar/MSBDMacSwitcher.m
 if cutfn "$MSH" "${MSWFNS[1]}" > "$W/bh" && /usr/bin/grep -qxF '    for (NSString *x in gFitGroup) if (![x isEqualToString:b] && DMFitKeepsTile(DMStageForBundle(x))) [group addObject:x];' "$W/bh" \
    && awk 'index($0, "    if (DMFitOpensBesideMinimized(bst, b, group, loose)) {") == 1 {o=NR} index($0, "    NSArray<NSString *> *joined = MSBDFitWhenOneOpens(b, group, loose);") == 1 {j=NR} END {exit !(o && j > o)}' "$W/bh" \
    && /usr/bin/grep -qF 'NSString *s0 = both ? DMSlotNameForFrame(' "$W/bh" \
@@ -251,7 +257,7 @@ done
 if [ -z "$FM_SB_X" ]; then
   echo "-- made-to-fail copies (each must fail)"
   mtf() {   # $1 what, $2 perl expression on StatusBar.x (or, $3 = M / MS, on MacSwitcher.h / MacSwitcherSM.h)
-    local d="$W/m$((++k))" c o x="$X0" m=../statusbar/MacSwitcher.h ms=../statusbar/MacSwitcherSM.h
+    local d="$W/m$((++k))" c o x="$X0" m=../statusbar/MSBDMacSwitcher.m ms=../statusbar/MSBDMacSwitcher.m
     mkdir -p "$d"
     case "$3" in M) o=$m; c="$d/MacSwitcher.h"; m=$c;; MS) o=$ms; c="$d/MacSwitcherSM.h"; ms=$c;; *) o=$X0; c="$d/StatusBar.x"; x=$c;; esac
     perl -0pe "$2" "$o" > "$c"

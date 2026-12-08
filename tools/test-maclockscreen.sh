@@ -8,7 +8,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 H=${MLS_H:-../common/MacLockScreen.h}
 build() {   # $1 header, $2 out
-  mkdir -p "$(dirname "$2")"; cp "$1" "$(dirname "$2")/MacLockScreen.h"; cp ../common/MacLockCoexist.h ../common/MacLockFloatOrder.h ../common/MacLockMessage.h ../common/MacLockNotifModel.h "$(dirname "$2")/"
+  mkdir -p "$(dirname "$2")"; cp "$1" "$(dirname "$2")/MacLockScreen.h"; cp "${MLS_COEXIST_H:-../common/MacLockCoexist.h}" "$(dirname "$2")/MacLockCoexist.h"; cp ../common/MacLockFloatOrder.h ../common/MacLockMessage.h ../common/MacLockNotifModel.h ../common/MacLockNotifHostKind.h "$(dirname "$2")/"
   clang -fobjc-arc -Wall -Wno-unused-function -DMLS_HEADER="\"$(dirname "$2")/MacLockScreen.h\"" -framework Foundation -framework CoreGraphics -framework QuartzCore -o "$2" test-maclockscreen.m 2> "$2.cc" || { cat "$2.cc"; return 99; }
   [ -s "$2.cc" ] && { echo "FAIL  warnings:"; cat "$2.cc"; return 98; }
   return 0
@@ -101,8 +101,20 @@ mut "rev 2's poster route only (-posterUUID, missing on 17.5.1 and 18.5: 1.8.9 p
                   ?: MLUUIDText(MLTypedObj(ident, sel_registerName("posterUUID")));' ';'
 mut "the poster's version not in its source (an edited poster kept its old picture)" 'BOOL hasVer = MLTypedUInt(cfg, sel_registerName("version"), &ver) || MLTypedUInt(ident, sel_registerName("version"), &ver);' 'BOOL hasVer = MLTypedUInt(cfg, sel_registerName("version"), &ver);'
 mut "the date view's labels where the prominent display draws the clock (rev 2 on 16: two clocks, 1.8.9 pass: two clocks on 16)" '    if (prominent) return class_getInstanceVariable(prominent, "_timeView")' '    if (prominent && !dateView) return class_getInstanceVariable(prominent, "_timeView")'
-# 1.8.9.5 hold of Group Notifications by App: shipped again, or a stored YES read past the constant
-mut "the held grouping shipped again (1.8.9.5 hold)" '#define MLS_GROUP_NOTIFS_SHIPPED 0' '#define MLS_GROUP_NOTIFS_SHIPPED 1'
-mut "a stored Group Notifications YES read past the hold constant" 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(' 's.groupNotifications = MLBoolOr('
+# 1.8.9.6: Group Notifications by App shown (MLS_GROUP_NOTIFS_SHIPPED 1): held again, a stored YES ignored, or on by default
+mut "the grouping held again (1.8.9.6)" '#define MLS_GROUP_NOTIFS_SHIPPED 1' '#define MLS_GROUP_NOTIFS_SHIPPED 0'
+mut "a stored Group Notifications YES ignored" 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d[@"groupNotifications"], NO);' 's.groupNotifications = NO;'
+mut "Group Notifications by App on by default" 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d[@"groupNotifications"], NO);' 's.groupNotifications = MLS_GROUP_NOTIFS_SHIPPED && MLBoolOr(d[@"groupNotifications"], YES);'
+# F50R (1.8.9.6): the state file's unavailable part (common/MacLockCoexist.h): copies of that header, each must fail
+cmut() {   # $1 name, $2 old, $3 new (in MacLockCoexist.h)
+  rm -rf "$W/cm"; mkdir -p "$W/cm/b"
+  python3 -I -c "import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2])>=1; open(sys.argv[3],'w').write(s.replace(sys.argv[2], sys.argv[4], 1))" ../common/MacLockCoexist.h "$2" "$W/cm/MacLockCoexist.h" "$3" 2>/dev/null \
+    || { echo "FAIL  made to fail ($1): the line to change is gone"; rc=1; return; }
+  MLS_COEXIST_H="$W/cm/MacLockCoexist.h" build "$H" "$W/cm/b/t" >/dev/null || { echo "FAIL  made to fail ($1): did not build"; rc=1; return; }
+  if "$W/cm/b/t" > "$W/cm/out" 2>&1; then echo "FAIL  made to fail ($1): the test still passes"; rc=1; else echo "PASS  made to fail ($1): caught ($(grep -c '^FAIL' "$W/cm/out") checks)"; fi
+}
+cmut "a dead host written as handled by another tweak (Settings would blame one)" '        if (why[p] == kMLWhyHost) u[@(MLPartKey(p))] = @YES;' '        if (0) u[@(MLPartKey(p))] = @YES;'
+cmut "the host word cut off" 'return why >= 0 && why <= kMLWhyHost ? w[why] : "?";' 'return why >= 0 && why <= kMLWhyOutcome ? w[why] : "?";'
+cmut "the unavailable list never read" '    id v = [u isKindOfClass:[NSDictionary class]] ? u[@(MLPartKey(part))] : nil;' '    id v = nil; (void)u;'
 [ $rc = 0 ] && echo "test-maclockscreen: all pass" || echo "test-maclockscreen: FAILED"
 exit $rc

@@ -3,10 +3,13 @@
 # and LiveActivities.h / DisplaySettings.h explicit layer.shadowPath (1.8.9.3).
 set -e
 cd "$(dirname "$0")"
-B="../statusbar/BatteryMenu.h"
-LA="../statusbar/LiveActivities.h"
-DS="../statusbar/DisplaySettings.h"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.sec"
+DS="$W/DisplaySettings.sec"
+awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.sec"
+awk '/^\/\/ ==== SECTION: LiveActivities ====$/{f=1;next} /^\/\/ ==== END SECTION: LiveActivities ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/LiveActivities.sec"
+B="$W/BatteryMenu.sec"
+LA="$W/LiveActivities.sec"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnst() { awk -v n="$2(" 'index($0, "static ") == 1 && index($0, n) {f=1} f {print} f && /^[}]/ {exit}' "$1"; }

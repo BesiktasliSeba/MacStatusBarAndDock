@@ -18,7 +18,6 @@ static const char *const kUIParts[] = {
 static int CountParts(const char *path, const char *bid, const char *ext) {
     int n = 0;
     for (int i = 0; kUIParts[i]; i++) {
-        if (strcmp(kUIParts[i], "MixAudio") == 0 && MSBDAppExtension(path)) continue;
         if (MSBDPartWantedInProcess(kUIParts[i], path, bid, ext)) n++;
     }
     return n;
@@ -130,10 +129,16 @@ int main(void) {
     Check(mixOk, "MixAudio in every bundled process that is not an extension: Apple's own apps (also those that link no audio), the call apps, SpringBoard, services, user apps of every kind");
     Check(!MSBDPartWantedInProcess("MixAudio", "/Applications/MobileNotes.app/PlugIns/NotesShare.appex/NotesShare", "com.apple.mobilenotes.SharingExtension", "com.apple.share-services")
           && !MSBDPartWantedInProcess("MixAudio", "/var/containers/Bundle/Application/5/KeyApp.app/PlugIns/Key.appex/Key", "com.example.key.ext", "com.apple.keyboard-service")
-          && !MSBDPartWantedInProcess("MixAudio", "/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", "com.apple.WebKit.GPU", "")
+          && !MSBDPartWantedInProcess("MixAudio", "/private/preboot/Cryptexes/OS/System/Library/ExtensionKit/Extensions/WebContentExtension.appex/com.apple.WebKit.WebContent", "com.apple.WebKit.WebContent", "com.apple.web-browser-engine.webcontent")
+          && !MSBDPartWantedInProcess("MixAudio", "/private/preboot/Cryptexes/OS/System/Library/ExtensionKit/Extensions/NetworkingExtension.appex/com.apple.WebKit.Networking", "com.apple.WebKit.Networking", "com.apple.web-browser-engine.networking")
           && !MSBDPartWantedInProcess("MixAudio", "/usr/libexec/mediaserverd", "", "")
           && !MSBDPartWantedInProcess("MixAudio", "", "", "") && !MSBDPartWantedInProcess("MixAudio", NULL, NULL, NULL),
-          "never in an app extension (as in 1.8.9.2: widgets and keyboards would only pay for AVFoundation), a bare daemon or a process without a path");
+          "never in an ordinary app extension (widgets, keyboards, share sheets, WebContent/Networking), a bare daemon or a process without a path");
+    Check(CountParts("/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", "com.apple.WebKit.GPU", "com.apple.web-browser-engine.gpu") == 1
+          && CountParts("/private/preboot/Cryptexes/OS/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", "com.apple.WebKit.GPU", "") == 1
+          && MSBDPartWantedInProcess("MixAudio", "/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", "com.apple.WebKit.GPU", "")
+          && !MSBDPartWantedInProcess("MacAppBridge", "/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", "com.apple.WebKit.GPU", ""),
+          "WebKit GPUExtension.appex (iPadOS 17-18 Safari web audio) gets MixAudio alone and zero UI parts");
 
     return fails ? 1 : 0;
 }

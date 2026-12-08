@@ -22,7 +22,7 @@ fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; 
 
 H=../common/DockSide.h
 D=../dock/Dock.x
-S=../statusbar/StatusBar.x
+mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"
 
 check "DockSide.h defines 4.0 pt balanced end margin, 2.0 pt magnification clearance, 0.45 spacing share, and 1.06/1.20 max-size rule" \
   "grep -q '^#define kMSBDDockSideEndMargin 4.0' $H && grep -q '^#define kMSBDDockSideMagClear 2.0' $H \
@@ -32,6 +32,9 @@ check "DockSide.h defines 4.0 pt balanced end margin, 2.0 pt magnification clear
 check "StatusBar.x exports MSBDMenuBarStateForDock (0 in stock mode) and syncs Dock on bar measurement, auto-hide, and full-screen bar changes" \
   "fn $S '__attribute__((visibility(\"default\"))) int MSBDMenuBarStateForDock(' | grep -q 'if (gStockBar) return 0;' \
    && fn $S 'static void DMSyncDockMenuBarState(void) {' | head -2 | tail -1 | grep -q 'if (gDMInCtor) return;' \
+   && fn $S 'static void DMSyncDockMenuBarState(void) {' | grep -q 'if (gDMDockPosition == MSBDDockBottom) return;' \
+   && fn $S 'static void DMSyncDockMenuBarState(void) {' | awk '/dlsym\(RTLD_DEFAULT, \"MSBDDockMenuBarChanged\"\)/{a=NR} /lastLB = lb; lastRB = rb;/{b=NR} END{exit !(a && b && a < b)}' \
+   && fn $D '- (void)getMetrics:(DMDockMetrics \*)m forBounds:(CGRect)bounds {' | grep -q 'if (!gTweakOn || !(sideRefH >= 8.0 && stockIconW >= 8.0))' \
    && fn $S 'static CGFloat DMMenuBarHeight(void) {' | grep -q 'DMSyncDockMenuBarState();' \
    && fn $S 'static void DMStatusBarSetHidden(BOOL hide, NSString \*why) {' | grep -q 'DMSyncDockMenuBarState();' \
    && fn $S 'static void DMWatchBarOverHidingApp(void) {' | grep -q 'DMSyncDockMenuBarState();'"

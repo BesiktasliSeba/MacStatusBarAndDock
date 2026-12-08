@@ -53,8 +53,9 @@ static const MSBDDispRow kMSBDDispRows[] = {
       kMSBDRowNeedsBar, 16, kMSBDRowAppliesNow, 187, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
     { "DOCK_SIZE", "Dock Size", NULL, kMSBDRowSlider, "dock", "dockIconSize",
       kMSBDRowNeedsDock, 16, kMSBDRowAppliesNow, 187, 0.85, 0.5, 1.2, 0.01, 0, { NULL }, { NULL }, NULL },
+    // (Magnify Icons' iPad value when never set: off since 1.8.9.6, = common/MagnifyIconsDefault.h MSBD_MAGNIFY_ICONS_DEFAULT; test-magnifydefault)
     { "MAGNIFICATION", "Magnification", NULL, kMSBDRowSwitch, "dock", "enabled",
-      kMSBDRowNeedsDock, 16, kMSBDRowAppliesNow, 187, 1, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
+      kMSBDRowNeedsDock, 16, kMSBDRowAppliesNow, 187, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
     { "MAGNIFICATION_AMOUNT", "Magnification Amount", NULL, kMSBDRowSlider, "dock", "magnification",
       kMSBDRowNeedsDock, 16, kMSBDRowAppliesNow, 187, 1.22, 1.0, 2.5, 0.01, 0, { NULL }, { NULL }, "enabled" },
     { "AUTO_HIDE_DOCK", "Automatically Hide and Show the Dock", NULL, kMSBDRowSwitch, "dock", "autoHideDock",

@@ -4,7 +4,7 @@
 # copy, e.g. the code before the fix), built with ARC as in the tweak, release and DEBUG, against a stand-in entity built without ARC that counts.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-H=${SEN_H:-../statusbar/SMEngineAPI.h}
+if [ -n "${SEN_H:-}" ]; then H="$SEN_H"; else awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"; H="$W/SMEngineAPI.h"; fi
 fndef() {   # a static function's definition, whole, by its braces (the first line has its name and "{")
   awk -v n="$2" '
     !f && $0 ~ ("^static [^(=]*[ *]" n "\\(") && index($0, "{") { f = 1 }

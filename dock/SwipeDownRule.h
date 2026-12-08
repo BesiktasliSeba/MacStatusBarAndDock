@@ -18,4 +18,7 @@ static inline int DMPanIsPointerScroll(unsigned long touches, int scrollAskable,
 // A downward pan that the swipe down would take is still the swipe down (the App Library), unless it is a pointer's scroll while a window of ours
 // is on screen: then nothing happens, as on a Mac's desktop under its windows -- no App Library, and no Spotlight pull in its place. A finger, and a
 // pointer's scroll with no window of ours on screen, as before.
-static inline int DMSwipeDownTakesPan(unsigned long touches, int scrollAskable, int scrollEvent, int windowOnScreen) { return !(DMPanIsPointerScroll(touches, scrollAskable, scrollEvent) && windowOnScreen); }
+// 1.8.9.6: the same while Fix View to First Page holds the Home Screen (pageFixed: MacStatusBar's
+// answer, statusbar/MSBDDesktopNotes.m MSBDLockFirstPageHoldsHome): page 1 is then a fixed desktop, as on a Mac, and a mouse wheel or a trackpad's two
+// fingers open nothing there, window or not. A finger's swipe down still opens the App Library.
+static inline int DMSwipeDownTakesPan(unsigned long touches, int scrollAskable, int scrollEvent, int windowOnScreen, int pageFixed) { return !(DMPanIsPointerScroll(touches, scrollAskable, scrollEvent) && (windowOnScreen || pageFixed)); }

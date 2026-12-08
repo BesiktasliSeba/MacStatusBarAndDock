@@ -3,7 +3,7 @@
 // our native layer 6 / 1034 while Finder is active (-1.5 while not), our menu window 1040, the Cover Sheet 1050, Aerial's keyboard window 1052.
 // UIKit puts the text effects window one level and the keyboard's window two levels above the window being typed in. Run by test-deskrename.sh.
 #include <stdio.h>
-#include "../statusbar/DesktopRename.h"
+#include "../common/DesktopRename.h"
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

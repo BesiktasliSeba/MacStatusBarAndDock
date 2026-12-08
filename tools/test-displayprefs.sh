@@ -5,6 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -o "$W/tdp" test-displayprefs.c
 RECENT="$W/recent.txt" "$W/tdp"
 fails=0
@@ -29,7 +30,7 @@ check "  ... the iPad's screen: the main screen, or a configuration that says it
   "fn 'static inline BOOL MSBDDispScreenIsMain(UIScreen *s, id cfg) {' $I && grep -q 'int ext = MSBDDispGetBool(cfg, \"isExternal\");' \$W/fn && grep -q 'if (ext == 0) return YES;' \$W/fn"
 check "DisplayPrefs.h is plain C (the loaders and the crash guard include it): no ObjC, no CoreFoundation" \
   "! grep -E '^#(import|include) <(UIKit|Foundation|CoreFoundation)' $P && ! grep -q '@interface\|@\"\|NSString\|CFString' $P"
-S=../statusbar/StatusBar.x; L=../statusbar/DisplayPrefs.h
+S=$W/m02/StatusBar.x; L=../statusbar/DisplayPrefs.h
 # (commit 3) the layer in SpringBoard's status bar part: the registry, the caches and the getters, and no reader converted yet
 # (the getters' callers since commit 5, each reader asking with its screen: test-displayreaders.sh)
 check "  ... the getters return the iPad's value for the iPad's own screen (or none) at once: no key, no lookup" \
@@ -68,7 +69,7 @@ check "  ... the Mac Switcher's desktops of a display from its file (its models 
   "fn 'static NSSet<NSString *> *DMDispMSWOwn(void) {' $L && grep -qF 'stringByAppendingPathComponent:@MSBD_MSW_STATE_FILE]' \$W/fn && grep -qF 'if (MSBDDispMSWBusy((int)desks.count, records)) [out addObject:k];' \$W/fn \
    && grep -qF 'st[@\"displays\"]' \$W/fn && grep -qF 'st[@\"windows\"]' \$W/fn \
    && grep -qF '#define MSBD_MSW_STATE_FILE \"Library/Preferences/com.besiktasliseba.macstatusbar.desktops.plist\"' $P \
-   && grep -qF 'static NSString *DMMSWStatePath(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@MSBD_MSW_STATE_FILE]; }' ../statusbar/MacSwitcher.h"
+   && grep -qF 'static NSString *DMMSWStatePath(void) { return [NSHomeDirectory() stringByAppendingPathComponent:@MSBD_MSW_STATE_FILE]; }' ../statusbar/MSBDMacSwitcher.m"
 check "  ... the route from the matched CADisplay's deviceName only (never FBS names, never the idle wireless list); the display by its desktop screen (S1: SpringBoard's window scene)" \
   "fn 'static NSMutableDictionary \*DMDispInfoNow(NSString \*display, NSArray<UIScreen \*> \*screens) {' $L && grep -q 'const char \*route = MSBDDispRouteOf(MSBDDispStr(MSBDDispGet(cad, \"deviceName\")).UTF8String);' \$W/fn \
    && grep -q 'id cfg = MSBDDispConfigOfScreen(s), cad = MSBDDispCADisplayOfConfig(cfg);' \$W/fn && grep -q 'UIScreen \*s = DMDispDesktopScreen(display, screens);' \$W/fn \
@@ -76,9 +77,9 @@ check "  ... the route from the matched CADisplay's deviceName only (never FBS n
 check "  ... SpringBoard's own name of the display (SBSConnectedDisplayInfo, by its identifier), its call shape-checked" \
   "fn 'static void DMDispAskNames(void) {' $L && grep -q 'strcmp(method_getTypeEncoding(m) ?: \"\", \"v24@0:8@?16\") != 0' \$W/fn && grep -q 'MSBDDispGet(i, \"identifier\")' \$W/fn && grep -q 'MSBDDispGet(i, \"displayName\")' \$W/fn"
 check "SpringBoard: the layer started after the prefs are read (with the Mac status bar; never with Mac Status Bar off or the stock bar); extinfo prints each screen's key" \
-  "grep -q '#include \"DisplayPrefs.h\"' $S && grep -q 'if (!DMCtorSkip(\"dispprefs\")) DMDispInit();' $S \
-   && [ \$(grep -n 'if (!DMCtorSkip(\"dispprefs\")) DMDispInit();' $S | cut -d: -f1) -gt \$(grep -n 'if (gStockBar) { DMSpotPublishOff();' $S | cut -d: -f1) ] \
-   && grep -q 'main %d display key %@\", s, NSStringFromCGRect(s.bounds), s.scale, s == \[UIScreen mainScreen\], DMDispKeyOfScreen(s)' $S && grep -q 'DM_FEATURE_MARK(\"display-prefs\");' $L"
+  "grep -q '#include \"DisplayPrefs.h\"' ../statusbar/MSBDDisplayRegistry.m && grep -q 'if (!DMCtorSkip(\"dispprefs\")) DMDispInit();' $S \
+   && [ \$(grep -n 'if (!DMCtorSkip(\"dispprefs\")) DMDispInit();' $S | cut -d: -f1) -gt \$(grep -nE 'if \\(gStockBar\\) \\{ (DMSpotPublishOff|MSBDSpotlightPublishOff)\\(\\);' $S | cut -d: -f1) ] \
+   && grep -q 'main %d display key %@\", s, NSStringFromCGRect(s.bounds), s.scale, s == \[UIScreen mainScreen\], DMDispKeyOfScreen(s)' ../statusbar/MSBDDebugTriggers.x && grep -q 'DM_FEATURE_MARK(\"display-prefs\");' $L"
 # (commit 4) the crash guard: a switch turned on for a display noted by its flat key; step 1b clears every display's override of a switch it sets
 C=../common/CrashStep.h
 check "SpringBoard: a change for one display (DMDispWrite) goes through the one writer (common/DisplayRowStore.h, Settings' page writes through it too), then the cache" \
@@ -90,8 +91,9 @@ check "  ... the writer: the override into the displays domain (deleted for a re
    && grep -q 'if (!display || !MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, part, key)) return nil;' \$W/fn && grep -q 'CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);' \$W/fn \
    && grep -q 'CFPreferencesSetValue((__bridge CFStringRef)fk, (__bridge CFPropertyListRef)value, dom,' \$W/fn \
    && grep -q 'if ((isSwitch || !value) && on != wasOn) MSBDDispNoteRecent(MSBD_GUARD_RECENT, (long)time(NULL), flat, title.UTF8String, on);' \$W/fn && grep -q 'notify_post(MSBD_DISP_NOTIFY);' \$W/fn"
-check "  ... its only caller in SpringBoard: the Display Settings window (commit 11, DisplaySettings.h)" "[ \$(grep -rn --include='*.x' --include='*.h' --include='*.m' 'DMDispWrite(' .. | grep -v '^\.\./statusbar/DisplayPrefs\.h:' | grep -v '^\.\./statusbar/DisplaySettings\.h:' | wc -l) = 0 ] \
-   && [ \$(grep -c 'DMDispWrite(_display, r->part, r->key,' ../statusbar/DisplaySettings.h) = 2 ]"
+awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.h"
+check "  ... its only caller in SpringBoard: the Display Settings window (commit 11, DisplaySettings.h in MSBDDisplayRegistry.m)" "[ \$(grep -rn --include='*.x' --include='*.h' --include='*.m' 'DMDispWrite(' .. | grep -v '^\.\./statusbar/DisplayPrefs\.h:' | grep -v '^\.\./statusbar/MSBDDisplayRegistry\.m:' | wc -l) = 0 ] \
+   && [ \$(grep -c 'DMDispWrite(_display, r->part, r->key,' \"$W/DisplaySettings.h\") = 2 ] && [ \$(grep -c 'DMDispWrite(' ../statusbar/MSBDDisplayRegistry.m) = 2 ]"
 check "the guard's step 1b: a switch it sets in KT's domain also loses every display's override of it (*/part/key), then the record line as before" \
   "fn 'static inline int MSBDGuardStepFeature(' $C && awk '/MSBDGuardSetPref\(domain, key, kMSBDBool, value\);/{a=NR} /MSBDGuardDispClear\(domain, key, value\);/{b=NR} /\"feature %s %s %d %s\\\\n\"/{c=NR} END{exit !(a && b > a && c > b)}' \$W/fn \
    && fn 'static inline int MSBDGuardDispClear(const char *domain, const char *key, int value) {' $C && grep -q 'const char \*part = MSBDDispPartOfDomain(domain);' \$W/fn \

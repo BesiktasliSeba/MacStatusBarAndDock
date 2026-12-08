@@ -33,6 +33,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"; cp ../statusbar/MSBDStageManager.x "$W/m02/"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 H=../common/AppWindowSize.h
 EM=$(printf '\342\200\224'); EN=$(printf '\342\200\223')   # (the em and en dash, spelled by their bytes so this file has neither)
 fails=0
@@ -94,7 +95,14 @@ mtf "Remove App leaving the entry (None writes nothing)" 's/        \} else if \
 # ---- C2 (design 5.1): Aerial, Zetsu, MilkyWay4 in StatusBar.x, the crash piece's rules ----------------------------------------------------------
 # Each site check is a function of the files it reads (StatusBar.x, crashmap-rules.txt), so a copy of a source with one site broken runs the same
 # checks: those made-to-fail copies, after, must each fail, and so must the files before C2 (7137b2f1).
-S=../statusbar/StatusBar.x; C=crashmap-rules.txt
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar.x"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"; C=crashmap-rules.txt
 f1() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }   # f1 <first line> <file>: that function, to its closing brace
 order() { A="$1" B="$2" awk 'index($0, ENVIRON["A"]) && !x {x=NR} index($0, ENVIRON["B"]) && !y {y=NR} END {exit !(x && y && x < y)}' "$3"; }   # order <a> <b> <file>: a's first line before b's (as written: no awk escapes)
 sites=(
@@ -197,7 +205,10 @@ c_forget() {
     && [ "$(grep -c 'removeObjectForKey' "$W/fp")" = 1 ] && [ "$(grep -c 'DMAppSizeForgetPlace(b)\|DMAppSizeForgetPlace(bundle)' "$1")" = 1 ]
 }
 c_behind() {   # (review R1 of the port: the mark is the place's, gBehindDock "goes when the app exits" with gLastWindowFrames; the forget takes the place alone)
-  order 'static void DMBehindDockSet(NSString *bundle, BOOL behind, NSString *why);' 'static BOOL DMEnlargeNewWindow(UIView *window) {' "$1" \
+  # (Wave 2 M07: DMBehindDockSet is MSBDWindowCore.x's; StatusBar.x's code has it from MSBDWindowCore.h, imported at its top, in place of the forward declaration)
+  { order 'static void DMBehindDockSet(NSString *bundle, BOOL behind, NSString *why);' 'static BOOL DMEnlargeNewWindow(UIView *window) {' "$1" \
+    || { order '#import "MSBDWindowCore.h"' 'static BOOL DMEnlargeNewWindow(UIView *window) {' "$1" \
+         && grep -qxF '#define DMBehindDockSet MSBDWin_DMBehindDockSet' ../statusbar/MSBDWindowCore.h; }; } \
     && f1 'static BOOL DMEnlargeNewWindow(UIView *window) {' "$1" > "$W/bm" \
     && grep -qxF '    if (bundle && !gLastWindowFrames[bundle]) DMBehindDockSet(bundle, NO, @"its window opens with no place of its own kept (App Window Sizes)");' "$W/bm" \
     && order 'if (remembered && !pending) DMMarkOwnPlace(window, big);' 'if (bundle && !gLastWindowFrames[bundle]) DMBehindDockSet(' "$W/bm" \
@@ -229,9 +240,10 @@ c_smsaved() {
     && ! grep -q 'DMSMStateWrite()\|Minimized\|gSMTurn\|DMDockRoom\|removeObject:\|removeObjectForKey:k' "$W/sm" && [ "$(grep -c 'DMAppSizeWriteSMPreZoom()' "$1")" = 1 ]
 }
 c_debug() {
-  awk '/^static void DMAppSizeDebugTrigger\(NSString \*cmd\);/ {d=1} END {exit !d}' "$1" \
+  local dt=../statusbar/MSBDDebugTriggers.x db=../statusbar/MSBDDebugBridge.h
+  ( awk '/^static void DMAppSizeDebugTrigger\(NSString \*cmd\);/ {d=1} END {exit !d}' "$1" || grep -qF 'MSBD_DBG_DMAppSizeDebugTrigger(NSString *cmd);' "$db" ) \
     && awk '/^#if DEBUG$/ {i=1} /^#endif$/ {i=0} /^static void DMAppSizeDebugTrigger\(NSString \*cmd\) \{/ {exit !i}' "$1" \
-    && awk '/^#if DEBUG$/ {i=1} /^#endif$/ {i=0} /DMAppSizeDebugTrigger\(cmd\);/ {n++; if (!i) bad=1} END {exit !(n == 1 && !bad)}' "$1" \
+    && ( awk '/^#if DEBUG$/ {i=1} /^#endif$/ {i=0} /DMAppSizeDebugTrigger\(cmd\);/ {n++; if (!i) bad=1} END {exit !(n == 1 && !bad)}' "$1" || awk '/^#if DEBUG$/ {i=1} /^#endif$/ {i=0} /DMAppSizeDebugTrigger\(cmd\);/ {n++; if (!i) bad=1} END {exit !(n == 1 && !bad)}' "$dt" ) \
     && f1 'static void DMAppSizeDebugTrigger(NSString *cmd) {' "$1" > "$W/dt" && grep -qF 'MSBDOpensFree(app, gNewWindowsFill, DMOpensAtOwnPlace(b), NO)' "$W/dt" \
     && ! grep -q 'CFPreferencesSet\|writeToFile\|removeObject\|addObject:b\|DMAppSizeForget\|DMForgetSaved\|DMSaveWindowState\|setObject\|\] = ' "$W/dt"
 }
@@ -596,10 +608,11 @@ c3_rules() {
   local w; w=$(awk '$1 == "sym" && $2 == "MacStatusBarCore" && $3 == "^_*DMSM[A-Z0-9]" {print $3}' "$2"); [ -n "$w" ] || return 1
   python3 -I -c '
 import re, sys
-a, w = sys.argv[1], sys.argv[2]
+rules = [x for x in sys.argv[1].splitlines() if x]
+w = sys.argv[2]
 piece = ["DMSMAppSizeForgetPlace", "DMAppSizeWriteSMPreZoom", "DMAppSizeForgetPlace"]
 window = ["DMSMOpeningFrameIn", "DMSMNewWindowFrameAt", "DMSMNewWindowFrameIn", "DMSMForgetPlacesOf", "DMSMForgetApp", "DMSMJoinAttributesOn", "DMSMFitAsksAbout"]
-ok = all(re.search(a, "_" + n) for n in piece) and not any(re.search(a, "_" + n) for n in window) and all(re.search(w, "_" + n) for n in window)
+ok = all(any(re.search(a, "_" + n) for a in rules) for n in piece) and not any(re.search(a, "_" + n) for a in rules for n in window) and all(re.search(w, "_" + n) for n in window)
 sys.exit(0 if ok else 1)' "$r" "$w"
 }
 run_sites() {   # run_sites <StatusBar.x> <rules> [quiet] [prefix]: every C2 and C3 site check (or those whose function starts with prefix); exit 0 when all pass
@@ -694,7 +707,7 @@ smtf "Zetsu's mark taken from a window back at its own place too" S 's/    if \(
 smtf "Aerial's window with no place of its own keeping the mark" S 's/    if \(DMActiveEngine\(\) == DMEngineAerial && !gLastWindowFrames\[me\]\) DMBehindDockSet\(me, NO, [^\n]*\n//'
 smtf "Aerial's mark taken on Aerial 5.x only (Aerial 3.0's window keeps it)" S 's/    if \(DMActiveEngine\(\) == DMEngineAerial && !gLastWindowFrames\[me\]\) DMBehindDockSet/    if (gAerialFlavor == 5 \&\& DMActiveEngine() == DMEngineAerial \&\& !gLastWindowFrames[me]) DMBehindDockSet/'
 smtf "the forget taking Aerial's, Zetsu's and MilkyWay4's mark (a window still open behind the Dock lifted at the next turn)" S 's/(    \[gLastWindowFrames removeObjectForKey:bundle\];\n)(    DMFitForgetFullScreenWayBack)/$1    DMBehindDockSet(bundle, NO, \@"its size changed");\n$2/'
-smtf "the mark's forward declaration gone (read before its definition)" S 's/static void DMBehindDockSet\(NSString \*bundle, BOOL behind, NSString \*why\);[^\n]*\n//'
+smtf "the mark's forward declaration gone (read before its definition)" S 's/static void DMBehindDockSet\(NSString \*bundle, BOOL behind, NSString \*why\);[^\n]*\n//; s/^#import "MSBDWindowCore\.h"[^\n]*\n//m'   # (Wave 2 M07: StatusBar.x's declaration of it is MSBDWindowCore.h's, imported at its top: that import goes too)
 smtf "Stage Manager's forget leaving the marks" S 's/    for \(NSString \*k in went\) if \(DMSMKeySetRemove\(gSMBehindDock, k\)\) marks\+\+;\n//'
 smtf "Stage Manager's forget taking every mark of the app (a window still open behind the Dock too)" S 's/    for \(NSString \*k in went\) if \(DMSMKeySetRemove\(gSMBehindDock, k\)\) marks\+\+;/    if (DMSMKeySetRemove(gSMBehindDock, bundle)) marks++;/'
 smtf "Stage Manager's windows read after the forget (none left: no mark taken)" S 's/((?:    for \(NSString \*k in (?:gSMPreZoom|DMSMPreZoomPlaces\(\))\) [^\n]*\n){2})(    if \(DMSMForgetPlacesOf\(bundle\)\) DMAppSizeWriteSMPreZoom\(\);\n)/$2$1/'

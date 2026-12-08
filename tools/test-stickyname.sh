@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of a sticky note's name (1.8.8.2 F37): the rules (common/StickyNotes.h, test-stickyname.m) and site checks: the name in the top bar of the
 # idle note and of the one typed in, the rename (a double click or tap on the bar, Rename in its menu: a field in the bar; Return or a click
 # elsewhere keeps it, Esc keeps the old one), hidden while the keyboard has lifted the note, the Trash file named after it and its own name kept
@@ -9,7 +10,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-DN=${MSB_DN:-../statusbar/DesktopNotes.h}; N=${MSB_N:-../common/StickyNotes.h}; D=${MSB_D:-../statusbar/Desktop.h}; FI=../statusbar/Finder.h
+if [ -z "${MSB_DN:-}" ]; then awk '/^\/\/ ==== DesktopNotes \(/,/^\/\/ ==== end DesktopNotes ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-notes.h"; DN="$W/sec-notes.h"; else DN="$MSB_DN"; fi; N=${MSB_N:-../common/StickyNotes.h}; D=${MSB_D:-../statusbar/MSBDDesktopNotes.m}; FI=../statusbar/MSBDNativeWindowFinder.m
 mkdir -p "$W/common" "$W/tools"; cp "$N" "$W/common/StickyNotes.h"; cp test-stickyname.m "$W/tools/"
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tsn" "$W/tools/test-stickyname.m"
 "$W/tsn" || fails=1

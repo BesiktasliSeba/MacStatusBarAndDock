@@ -3,7 +3,7 @@
 // it: the system font, 11 pt semibold, and bold as with Bold Text on), and the widest figures of each column fit its cells (12 pt, monospaced
 // digits); the columns keep their order and the Process column keeps room. The 29 Oct case: "Memory ↓" and "Network ↓" in 54 pt.
 #import <AppKit/AppKit.h>
-#include "../statusbar/ActMonColumns.h"
+#include "../common/ActMonColumns.h"
 static int fails = 0, checks = 0;
 #define CHECK(cond, ...) do { checks++; if (!(cond)) { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static double W(NSString *s, NSFont *f) { return [s sizeWithAttributes:@{NSFontAttributeName: f}].width; }

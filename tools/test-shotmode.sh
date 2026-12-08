@@ -11,10 +11,11 @@ for dbg in 1 0; do
   touch "$F"; "$W/tsm$dbg" flag || fails=1
 done
 rm -f "$F"
-S=../statusbar/StatusBar.x; WM=../statusbar/WiFiMenu.h; C=../statusbar/CCTiles.h; H=../common/ShotMode.h
+awk '/^\/\/ ==== SECTION: CCTiles\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CCTiles\.h ====$/{exit} f{print}' ../statusbar/MSBDControlCenterToday.x > "$W/CCTiles.h"
+S=../statusbar/StatusBar.x; WM=../statusbar/MSBDSystemMenus.m; C="$W/CCTiles.h"; H=../common/ShotMode.h
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 check "About This iPad's serial number row goes through the screenshot mode" \
-  "grep -q '#import \"../common/ShotMode.h\"' $S && grep -q '{@\"Serial number\", MSBDShotSerial(DMMG(@\"SerialNumber\"))},' $S"
+  "grep -q '#import \"../common/ShotMode.h\"' $S && grep -q '{@\"Serial number\", MSBDShotSerial(DMMG(@\"SerialNumber\"))},' $WM"
 check "  ... and the Wi-Fi menu's networks, its password sheet, our Control Center's Wi-Fi line and its Bluetooth devices" \
   "grep -q 'self = \[super initWithTitle:MSBDShotWiFiName(name) enabled:YES handler:handler\];' $WM && grep -q 't.text = MSBDShotWiFiName(sh.ssid);' $WM \
    && grep -q 'w.line.text = wl == 2 ? MSBDShotWiFiName(net) :' $C && grep -q '? MSBDShotBTName(n) : @\"Unnamed Device\"; }' $C"

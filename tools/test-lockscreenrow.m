@@ -2,6 +2,7 @@
 //  1. Sidebar anchor (common/MainListRows.h MSBDMLLockScreenAnchor): directly above iPadOS's Home Screen row across 15/16/17, fallbacks, idempotency;
 //  2. Plist migration (Root.plist & MacLockScreen.plist): every Lock Screen setting preserved with unchanged domain/key/default/notification;
 //  3. Icon assets (lockscreen@2x.png 58x58, lockscreen@3x.png 87x87): valid squircle alpha mask and non-empty rendered pixels;
+//     1.8.9.6: the charcoal Lock Screen tile with one white padlock (CheckLockLook);
 //  4. Search index, visibility rules, and URL routing (TweakIndex.h, OwnPageRows.h, SettingsRoot.h).
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -58,6 +59,55 @@ static void CheckIcon(NSString *path, size_t wantSize, NSString *label) {
     Check(cornerA == 0 && midA == 255 && varied, [NSString stringWithFormat:@"%@: transparent squircle corner, opaque varied interior", label]);
 }
 
+// 1.8.9.6: the icon is macOS System Settings' Lock Screen tile drawn by tools/settings-icons.py: a charcoal squircle
+// (#454852 at the top -> #1C1E24 at the bottom), one white closed padlock 17 pt tall (shackle hole open, no keyhole), a 0.5 pt light rim
+// inside the edge; nothing of the 1.8.9.5 collage (coral to purple dusk, clock, avatar) and not the midnight blue option.
+static void CheckLockLook(NSString *path, NSString *label) {
+    NSURL *url = [NSURL fileURLWithPath:path];
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)url, NULL);
+    CGImageRef img = src ? CGImageSourceCreateImageAtIndex(src, 0, NULL) : NULL;
+    if (src) CFRelease(src);
+    if (!img) { Check(NO, [NSString stringWithFormat:@"%@: look (decodes)", label]); return; }
+    size_t w = CGImageGetWidth(img), h = CGImageGetHeight(img);
+    uint8_t *px = calloc(w * h * 4, 1);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, w, h, 8, w * 4, cs, kCGImageAlphaPremultipliedLast | kCGBitmapByteOrder32Big);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, w, h), img);
+    CGContextRelease(ctx);
+    CGColorSpaceRelease(cs);
+    CGImageRelease(img);
+    double s = (double)w / 29.0;   // pixels per point; row 0 = the top of the icon
+    #define LKPX(xpt, ypt) (px + (((size_t)((ypt) * s) < h ? (size_t)((ypt) * s) : h - 1) * w + ((size_t)((xpt) * s) < w ? (size_t)((xpt) * s) : w - 1)) * 4)
+    #define LKLUM(p) (0.299 * (p)[0] + 0.587 * (p)[1] + 0.114 * (p)[2])
+    #define LKWHITE(p) ((p)[0] >= 240 && (p)[1] >= 240 && (p)[2] >= 240 && (p)[3] == 255)
+    #define LKCHAR(p) ((p)[3] == 255 && (p)[0] <= 100 && (p)[1] <= 100 && (p)[2] <= 110 && (p)[2] >= (p)[0] && (p)[2] - (p)[0] <= 20)
+    const uint8_t *top = LKPX(14.5, 2.2), *bottom = LKPX(14.5, 26.0);
+    Check(LKCHAR(top) && LKCHAR(bottom) && LKLUM(top) >= 55 && LKLUM(top) <= 80 && LKLUM(bottom) <= 45 && LKLUM(top) - LKLUM(bottom) >= 20,
+          [NSString stringWithFormat:@"%@: charcoal tile, lighter at the top (%d,%d,%d) than at the bottom (%d,%d,%d)", label,
+           top[0], top[1], top[2], bottom[0], bottom[1], bottom[2]]);
+    Check(LKWHITE(LKPX(14.5, 18.0)) && LKWHITE(LKPX(10.0, 21.5)) && LKWHITE(LKPX(19.0, 14.0)) && LKWHITE(LKPX(14.5, 7.0)) &&
+          LKWHITE(LKPX(11.2, 11.5)) && LKWHITE(LKPX(17.8, 11.5)),
+          [NSString stringWithFormat:@"%@: white padlock (body, shackle crown, both legs)", label]);
+    Check(LKCHAR(LKPX(14.5, 10.3)) && LKCHAR(LKPX(14.5, 4.6)) && LKCHAR(LKPX(6.2, 18.0)) && LKCHAR(LKPX(22.8, 18.0)) && LKCHAR(LKPX(14.5, 24.6)),
+          [NSString stringWithFormat:@"%@: charcoal in the shackle's hole and around the lock (17 pt tall, 12 pt wide body)", label]);
+    const uint8_t *edge = px + ((h - 1) * w + w / 2) * 4, *in = LKPX(14.5, 27.5);
+    Check(edge[3] == 255 && LKLUM(edge) - LKLUM(in) >= 10,
+          [NSString stringWithFormat:@"%@: light rim inside the bottom edge (%.0f vs %.0f)", label, LKLUM(edge), LKLUM(in)]);
+    size_t warm = 0, blue = 0;
+    for (size_t i = 0; i < w * h; i++) {
+        const uint8_t *p = px + i * 4;
+        if (p[3] < 255) continue;
+        if (p[0] > p[2] + 25) warm++;    // (1.8.9.5's coral to purple dusk)
+        if (p[2] > p[0] + 30) blue++;    // (the midnight blue option, not picked)
+    }
+    free(px);
+    Check(warm == 0 && blue == 0, [NSString stringWithFormat:@"%@: no warm or blue pixels (%zu, %zu)", label, warm, blue]);
+    #undef LKPX
+    #undef LKLUM
+    #undef LKWHITE
+    #undef LKCHAR
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc < 3) {
@@ -110,17 +160,18 @@ int main(int argc, char **argv) {
         for (NSDictionary *it in mlsPlist[@"items"]) if ([it[@"id"] isKindOfClass:[NSString class]]) byID[it[@"id"]] = it;
 
         NSArray *wantIDs = @[@"MLS_MASTER_GROUP", @"MLS_ENABLED", @"MLS_STYLE_GROUP", @"MLS_CLOCK", @"MLS_BACKGROUND",
-                             @"MLS_CARDS_GROUP", @"MLS_CARDS", @"MLS_PAIR_GROUP", @"MLS_PAIR", @"MLS_USER_GROUP", @"MLS_USER",
+                             @"MLS_CARDS_GROUP", @"MLS_CARDS", @"MLS_GROUP_NOTIFS", @"MLS_PAIR_GROUP", @"MLS_PAIR", @"MLS_USER_GROUP", @"MLS_USER",
                              @"MLS_PICTURE", @"MLS_PICK", @"MLS_NAME", @"MLS_MESSAGE_GROUP", @"MLS_SHOW_MESSAGE", @"MLS_MESSAGE",
                              @"LOCK_GROUP", @"HIDE_LOCK_STATUS_BAR", @"SKIP_LOCK_AFTER_RESPRING"];
         for (NSString *wid in wantIDs) Check(byID[wid] != nil, [NSString stringWithFormat:@"MacLockScreen.plist has %@", wid]);
         Check([byID[@"MLS_ENABLED"][@"label"] isEqualToString:@"Mac Lock Screen"], @"MLS_ENABLED master switch keeps label Mac Lock Screen");
 
-        // 1.8.9.5 HOLD (MLS_GROUP_NOTIFS_SHIPPED 0, common/MacLockScreen.h): no Group Notifications by App row and no words about it on the page
-        BOOL gnShown = byID[@"MLS_GROUP_NOTIFS"] != nil;
-        for (NSDictionary *it in mlsPlist[@"items"])
-            if ([it[@"key"] isEqual:@"groupNotifications"] || [[NSString stringWithFormat:@"%@ %@", it[@"label"] ?: @"", it[@"footerText"] ?: @""] containsString:@"Group Notifications"]) gnShown = YES;
-        Check(!gnShown, @"1.8.9.5 hold: MacLockScreen.plist has no Group Notifications by App row, key or footer words");
+        NSDictionary *gnRow = byID[@"MLS_GROUP_NOTIFS"];
+        Check([gnRow[@"defaults"] isEqual:@"com.besiktasliseba.maclockscreen"] &&
+              [gnRow[@"key"] isEqual:@"groupNotifications"] &&
+              [gnRow[@"default"] isEqual:@NO] &&
+              [gnRow[@"PostNotification"] isEqual:@"com.besiktasliseba.maclockscreen/prefsChanged"],
+              @"Group Notifications by App keeps exact domain, key, default OFF, and notification");
 
         NSDictionary *hideRow = byID[@"HIDE_LOCK_STATUS_BAR"];
         Check([hideRow[@"defaults"] isEqual:@"com.besiktasliseba.maclockstatusbar"] &&
@@ -139,6 +190,8 @@ int main(int argc, char **argv) {
         // 3. Icon files
         CheckIcon([sbRes stringByAppendingPathComponent:@"lockscreen@2x.png"], 58, @"lockscreen@2x.png");
         CheckIcon([sbRes stringByAppendingPathComponent:@"lockscreen@3x.png"], 87, @"lockscreen@3x.png");
+        CheckLockLook([sbRes stringByAppendingPathComponent:@"lockscreen@2x.png"], @"lockscreen@2x.png");
+        CheckLockLook([sbRes stringByAppendingPathComponent:@"lockscreen@3x.png"], @"lockscreen@3x.png");
 
         // 4. TweakIndex, OwnPageRows, and SettingsRoot URL routing
         MTIConfig *c = [MTIConfig new];
@@ -162,9 +215,7 @@ int main(int argc, char **argv) {
         Check(hideEntry && [MTIPrefsURL(hideEntry.uid) isEqualToString:@"prefs:root=MAC_LOCK_SCREEN#HIDE_LOCK_STATUS_BAR"], @"TweakIndex URL for Hide Status Bar on Lock Screen");
         Check(skipEntry && [MTIPrefsURL(skipEntry.uid) isEqualToString:@"prefs:root=MAC_LOCK_SCREEN#SKIP_LOCK_AFTER_RESPRING"], @"TweakIndex URL for Skip Lock Screen After Respring");
         Check(clockEntry && [MTIPrefsURL(clockEntry.uid) isEqualToString:@"prefs:root=MAC_LOCK_SCREEN#MLS_CLOCK"], @"TweakIndex URL for Clock Style");
-        BOOL gnFound = gnEntry != nil;
-        for (MTIEntry *e in all) if ([e.title containsString:@"Group Notifications"]) gnFound = YES;
-        Check(!gnFound, @"1.8.9.5 hold: the Settings search has no Group Notifications by App entry");
+        Check(gnEntry && [MTIPrefsURL(gnEntry.uid) isEqualToString:@"prefs:root=MAC_LOCK_SCREEN#MLS_GROUP_NOTIFS"], @"TweakIndex URL for Group Notifications by App");
 
         MSBDOwnPages st = {0}; st.barLine = st.dockLine = YES;
         Check([MSBDOwnRowsShown(all, st) containsObject:hideEntry] && [MSBDOwnRowsShown(all, st) containsObject:clockEntry], @"OwnPageRows shows Mac Lock Screen rows when MacStatusBar is on");

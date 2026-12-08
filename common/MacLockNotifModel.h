@@ -335,7 +335,8 @@ static inline BOOL MLNotifCanGroupRequest(BOOL hasReqID, BOOL hasSecID, NSString
 // Every condition must hold before a request may be withheld from NCNotificationStructuredListViewController.
 typedef struct {
     BOOL featureActive;     // master ON, groupNotifications ON, hooks installed, not standing down
-    BOOL stripMounted;      // strip is an arranged subview in adjunct _stackView
+    BOOL stripMounted;      // strip is in this iPadOS's host (15-17: an arranged subview of the adjunct _stackView; 18: our list item)
+    BOOL hostAlive;         // the host holds the strip in a live window on the main screen, laid out and usable (MacLockNotifHost.h alive())
     BOOL stripVisible;      // !strip.hidden && strip.alpha > 0.5
     BOOL stripInLiveWindow; // strip.window != nil && !strip.window.hidden
     double stripWidth;      // strip.bounds.size.width (>= 64 pt)
@@ -350,6 +351,7 @@ static inline const char *MLNotifFailOpenReason(MLNotifFailOpenFacts f) {
     if (f.faultInjected) return "fault";
     if (f.modalSuppressed) return "modal";
     if (!f.stripMounted) return "unmounted";
+    if (!f.hostAlive) return "host";
     if (!f.stripVisible) return "hidden";
     if (!f.stripInLiveWindow) return "no-window";
     if (f.stripWidth < MLS_NOTIF_CELL_W) return "narrow";
@@ -380,9 +382,13 @@ static inline BOOL MLNotifCanWithholdFromList(MLNotifFailOpenFacts f) {
         && !f.faultInjected
         && !f.modalSuppressed
         && f.stripMounted
+        && f.hostAlive
         && f.stripVisible
         && f.stripInLiveWindow
         && f.stripWidth >= MLS_NOTIF_CELL_W
         && f.stripHeight >= 40.0
         && f.sectionInModel;
 }
+
+// The strip's host per iPadOS and the host-dead rule (F50R, 1.8.9.6): pure, in their own header (the hosts' own files include it too).
+#include "MacLockNotifHostKind.h"

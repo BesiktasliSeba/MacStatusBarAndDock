@@ -49,6 +49,7 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include "VersionGate.h"
+#include "RecentSwitchNote.h"
 
 #ifndef MSBD_GUARD_FILE   // (overridable for the Mac test)
 #define MSBD_GUARD_FILE "/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt"     // written by SpringBoard (mobile)

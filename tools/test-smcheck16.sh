@@ -8,8 +8,9 @@
 # too: the owner, 4 Oct 2026), "off" = not offered.
 set -e
 cd "$(dirname "$0")"
-W=$(mktemp -d)
-clang -fobjc-arc -Wall -Wno-unused-function -U__OBJC_BOOL_IS_BOOL -D__OBJC_BOOL_IS_BOOL=1 -DDEBUG=1 -framework Foundation -framework CoreGraphics -o "$W/t" test-smcheck16.m
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"
+clang -fobjc-arc -Wall -Wno-unused-function -U__OBJC_BOOL_IS_BOOL -D__OBJC_BOOL_IS_BOOL=1 -DDEBUG=1 -I"$W" -I../statusbar -framework Foundation -framework CoreGraphics -o "$W/t" test-smcheck16.m
 R="-[SBAppLayout appLayoutByRemovingItemInLayoutRole:] missing"
 IV="ivar SBSwitcherChamoisLayoutAttributes._containerBounds missing"
 CAPS="window size caps from the stage's own container (else the largest screen)"

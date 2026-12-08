@@ -44,6 +44,12 @@ int main(void) {
           && !MSBDAppExtension("/System/Library/CoreServices/SpringBoard.app/SpringBoard")
           && !MSBDAppExtension("/System/Library/Frameworks/WebKit.framework/XPCServices/com.apple.WebKit.GPU.xpc/com.apple.WebKit.GPU")
           && !MSBDAppExtension("/usr/libexec/runningboardd") && !MSBDAppExtension(NULL));
+    check("WebKit GPU ExtensionKit process (17-18): MixAudio alone allowed, other app extensions and WebContent/Networking excluded",
+          MSBDWebKitGPUProcess("/System/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/ExtensionKit/GPUExtension.appex/GPUExtension", "com.apple.WebKit.GPU")
+          && MSBDPartWantedInProcess("MixAudio", "/System/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/ExtensionKit/GPUExtension.appex/GPUExtension", "com.apple.WebKit.GPU", "")
+          && !MSBDPartWantedInProcess("MacAppBridge", "/System/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/ExtensionKit/GPUExtension.appex/GPUExtension", "com.apple.WebKit.GPU", "")
+          && !MSBDPartWantedInProcess("MixAudio", "/System/Cryptexes/OS/System/Library/Frameworks/WebKit.framework/ExtensionKit/WebContentExtension.appex/WebContentExtension", "com.apple.WebKit.WebContent", "")
+          && !MSBDPartWantedInProcess("MixAudio", "/private/var/containers/Bundle/Application/0F1E/Spotify.app/PlugIns/SpotifyWidget.appex/SpotifyWidget", "", ""));
     if (fails) { printf("test-bundledpath (compiled): FAILED\n"); return 1; }
     printf("test-bundledpath (compiled): all checks pass\n"); return 0;
 }

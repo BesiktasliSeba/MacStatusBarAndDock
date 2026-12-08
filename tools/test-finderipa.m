@@ -6,7 +6,20 @@
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 #include <unistd.h>
-#include "../statusbar/FinderIPA.h"
+#include <sys/stat.h>
+#import "MSBDNativeTestStubs.h"
+#include <mach-o/loader.h>
+#include <mach-o/fat.h>
+#define DMFinderIPAFileName MSBDTestFinderIPAFileName
+#define DMFinderIPAAppName MSBDTestFinderIPAAppName
+#define DMFinderIPAVersion MSBDTestFinderIPAVersion
+#define DMFinderIPATypes MSBDTestFinderIPATypes
+#define DMFinderIPAPayloadPath MSBDTestFinderIPAPayloadPath
+#define DMFinderStagedPath MSBDTestFinderStagedPath
+#define DMFinderIPASameVolume MSBDTestFinderIPASameVolume
+#define DMFinderIPAStage MSBDTestFinderIPAStage
+#define DMFinderMachOEncrypted MSBDTestFinderMachOEncrypted
+#define DMFinderIPAEncrypted MSBDTestFinderIPAEncrypted
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

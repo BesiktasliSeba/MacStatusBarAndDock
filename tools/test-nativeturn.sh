@@ -1,10 +1,12 @@
 #!/bin/bash
+# FEATURE: finder-native
 # test-nativeturn.sh -- Mac logic, ASan/UBSan, made-to-fail copies and wiring checks for common/NativeTurn.h (1.8.9.5, GitHub #22: Pin Window
 # turned Finder's and the Trash's windows sideways on iPadOS 16). Each native windows' layer's container must undo THAT layer's own lie.
 set -u
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-nativeturn.XXXXXX")
 trap 'rm -rf "$W"' EXIT
+awk '/^\/\/ ==== SECTION: WindowPin\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowPin\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/WindowPin.h"   # (Wave 2 M07: WindowPin.h is folded into MSBDWindowCore.x)
 R0=../common/NativeTurn.h
 rc=0
 
@@ -44,7 +46,7 @@ mtf "a half turn read as no turn (upside down after 3 <-> 4)" 's/if \(fabs\(q\) 
 mtf "a window not on the screen read as turned (no 50 pt guard)" 's/hypot\(dx, dy\) <= 50\.0/hypot(dx, dy) < 0.0/'
 
 echo "-- 4. Wiring checks (each pinned/native layer's container from ITS OWN layer; the 3 <-> 4 flip re-measured)"
-NW=../statusbar/NativeWindow.h WP=../statusbar/WindowPin.h SB=../statusbar/StatusBar.x
+NW=../statusbar/MSBDNativeWindowFinder.m WP="$W/WindowPin.h" SB=../statusbar/StatusBar.x IR=../statusbar/MSBDInputRouter.x
 wire_native_own() {   # NativeWindow.h: both containers turned by DMNativeTurnRotator from their own layer, through NativeTurn.h
     grep -qF 'DMNativeTurnRotator(gNativePinnedLayer, gNativePinnedRotator, &gDMNativePinnedScrollTurn,' "$1" &&
     grep -qF 'DMNativeTurnRotator(gNativeLayer, gNativeRotator, &gDMNativeScrollTurn,' "$1" &&
@@ -55,9 +57,9 @@ wire_pin_no_copy() {   # WindowPin.h: the pinned container is never given the na
     ! grep -q 'gNativePinnedRotator\.\(transform\|bounds\) = gNativeRotator\.' "$1" &&
     awk 'index($0, "static void DMWindowPinSyncNative(") {f=1} f && /pl\.hidden = NO/ {s=1} f && s && /DMNativeUpdateRotation\(\);/ {ok=1} END {exit ok ? 0 : 1}' "$1"
 }
-wire_scroll_own() {   # StatusBar.x: a trackpad scroll sent to the pinned layer is turned by the pinned layer's own turn
+wire_scroll_own() {   # MSBDInputRouter.x: a trackpad scroll sent to the pinned layer is turned by the pinned layer's own turn
     grep -qF 'else if (w && w == gNativePinnedLayer) to = atomic_load(&gDMNativePinnedScrollTurn);' "$1" &&
-    grep -q '#import "../common/NativeTurn.h"' "$1"
+    grep -qE '#import "(../common/NativeTurn|MSBDNativeWindowFinder)\.h"' "$1"
 }
 wire_flip() {   # StatusBar.x DMNativeTick: the layers are laid out again when the orientation changes at the same screen size
     grep -qF 'if (!CGSizeEqualToSize(now, last) || orientationNow != lastOrientation) {' "$1" &&
@@ -66,7 +68,7 @@ wire_flip() {   # StatusBar.x DMNativeTick: the layers are laid out again when t
 site() { if "$2" "$3"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
 site "NativeWindow.h: each layer's container turned from that layer itself (DMNativeTurnRotator + NativeTurn.h)" wire_native_own "$NW"
 site "WindowPin.h: no copy of the native container's turn/size; pinned layer measured once shown" wire_pin_no_copy "$WP"
-site "StatusBar.x: the pinned layer's trackpad scroll uses its own turn" wire_scroll_own "$SB"
+site "MSBDInputRouter.x: the pinned layer's trackpad scroll uses its own turn" wire_scroll_own "$IR"
 site "StatusBar.x: DMNativeTick re-lays the layers out on a 3 <-> 4 / upside-down flip" wire_flip "$SB"
 
 echo "-- 5. Made-to-fail copies of the wiring (each wiring check must fail on its copy)"
@@ -80,7 +82,7 @@ wmtf "1.8.9.4's copy of the native container's turn and size into the pinned con
     's/            DMNativeUpdateRotation\(\);/            if (gNativeLayer && gNativeRotator) { gNativePinnedRotator.transform = CGAffineTransformIdentity; gNativePinnedRotator.bounds = gNativeRotator.bounds; gNativePinnedRotator.transform = gNativeRotator.transform; }/'
 wmtf "the pinned container measured from the native layer" wire_native_own "$NW" \
     's/DMNativeTurnRotator\(gNativePinnedLayer, gNativePinnedRotator,/DMNativeTurnRotator(gNativeLayer, gNativePinnedRotator,/'
-wmtf "the pinned layer's scroll turned by the native layer's turn" wire_scroll_own "$SB" \
+wmtf "the pinned layer's scroll turned by the native layer's turn" wire_scroll_own "$IR" \
     's/w == gNativePinnedLayer\) to = atomic_load\(&gDMNativePinnedScrollTurn\)/w == gNativePinnedLayer) to = atomic_load(\&gDMNativeScrollTurn)/'
 wmtf "the flip ignored (screen size only)" wire_flip "$SB" \
     's/if \(!CGSizeEqualToSize\(now, last\) \|\| orientationNow != lastOrientation\) \{/if (!CGSizeEqualToSize(now, last)) {/'

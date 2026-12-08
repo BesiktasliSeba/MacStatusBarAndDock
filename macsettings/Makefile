@@ -64,7 +64,7 @@ MacCCGrabber_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls
 MacAddToFolder_FILES = AddToFolder.x
 MacAddToFolder_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls
 
-MacLockScreen_FILES = MacLockScreen.x
+MacLockScreen_FILES = MacLockScreen.x MacLockNotifHostStack.x MacLockNotifHost18.m
 MacLockScreen_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls
 MacLockScreen_FRAMEWORKS = UIKit QuartzCore CoreGraphics ImageIO
 

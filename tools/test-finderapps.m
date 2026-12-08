@@ -5,7 +5,8 @@
 #import <Foundation/Foundation.h>
 #include <stdio.h>
 #include <unistd.h>
-#include "../statusbar/FinderApps.h"
+#import "MSBDNativeTestStubs.h"
+#define DMFinderBundleApp MSBDTestFinderBundleApp
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

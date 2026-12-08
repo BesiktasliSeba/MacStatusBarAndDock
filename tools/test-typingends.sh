@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of B74 (1.8.8.2): the desktop's typing (a sticky note, or a name) ends at a layout transition SpringBoard begins when Spotlight is
 # presented (Cmd-Space with no touch: the keys went to Spotlight while the note stayed typed in) or the iPad's display goes to a full-screen window
 # or app (smfull_, Globe-F: the editor and the keyboard stayed over the full-screen app until Home). The rule is common/StickyNotes.h's
@@ -36,7 +37,7 @@ sites() {
   ck "the watch goes in with the first typing: DMDesktopFocus taking the lock (a note's begin and a name's) asks for it, before the lock is taken" \
     "fnf 'static void DMDesktopFocus(BOOL take) {' $D | sed -n 2p | grep -qxF '    if (take) { DMKeyboardDockWatch(); DMDesktopTypingWatch(); }' && grep -qxF 'static void DMDesktopTypingWatch(void);   // (below: SpringBoard'\"'\"'s layout transitions end the typing for Spotlight and full screen, 1.8.8.2 B74)' $D"
   ck "  ... a note's begin and a name's both take that lock (DMDesktopFocus(YES))" \
-    "grep -qF 'DMDesktopFocus(YES);   // (the rename'\"'\"'s lock' ../statusbar/DesktopNotes.h && fnf '- (void)dm_beginRename:(NSString *)path {' $D | grep -qxF '    DMDesktopFocus(YES);'"
+    "grep -qF 'DMDesktopFocus(YES);   // (the rename'\"'\"'s lock' "$DN" && fnf '- (void)dm_beginRename:(NSString *)path {' $D | grep -qxF '    DMDesktopFocus(YES);'"
   ck "the hook is SpringBoard's begin of every layout transition, checked by its signature, put in once" \
     "fnf 'static void DMDesktopTypingWatch(void) {' $D | grep -qF 'Class c = objc_getClass(\"SBLayoutStateTransitionCoordinator\");' && fnf 'static void DMDesktopTypingWatch(void) {' $D | grep -qF 'SEL s = sel_registerName(\"beginTransitionForWorkspaceTransaction:\");' \
      && fnf 'static void DMDesktopTypingWatch(void) {' $D | grep -qF 'if (!m || ![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(void), @encode(id), NULL)]) {' && fnf 'static void DMDesktopTypingWatch(void) {' $D | grep -qF 'MSHookMessageEx(c, s, (IMP)DMDesktopTypingPass, (IMP *)&o_DMDesktopTypingPass);'"
@@ -48,12 +49,12 @@ sites() {
     "grep -q '^__attribute__((noinline)) static void DMDesktopTypingAtTransition(id tx) {' $D && grep -q '^static void DMDesktopTypingPass(id self, SEL _cmd, id tx) {' $D && grep -q '^static void DMDesktopTypingWatch(void) {' $D \
      && awk '/^sym MacStatusBarCore \\^_\\*DMDesktopTypingPass\\$ transparent$/{a=NR} /^sym MacStatusBarCore \\^_\\?DMDesktop\\[A-Z\\] desktopIcons$/{b=NR} END{exit !(a && b > a)}' $CR"
   ck "the tick's ends and the touches' are left as they were (the fix adds ends, it does not move them)" \
-    "fnf '- (void)dm_noteTick {' ../statusbar/DesktopNotes.h | grep -qF 'else if (![[DMActiveApp() bundleIdentifier] ?: @\"\" isEqualToString:_notes.editFront ?: @\"\"]) why = @\"another app came to the front\";' \
-     && fnf '- (void)dm_noteTick {' ../statusbar/DesktopNotes.h | grep -qF 'else if (DMSBTextInputTypingBut(gDesktopRenameWindow, nil)) why = @\"another text field has the typing\";' && fnf '- (void)dm_noteTouchBegan:(UITouch *)t {' ../statusbar/DesktopNotes.h | grep -qF '[self dm_noteEnd:@\"a touch elsewhere\"];'"
+    "fnf '- (void)dm_noteTick {' "$DN" | grep -qF 'else if (![[DMActiveApp() bundleIdentifier] ?: @\"\" isEqualToString:_notes.editFront ?: @\"\"]) why = @\"another app came to the front\";' \
+     && fnf '- (void)dm_noteTick {' "$DN" | grep -qF 'else if (DMSBTextInputTypingBut(gDesktopRenameWindow, nil)) why = @\"another text field has the typing\";' && fnf '- (void)dm_noteTouchBegan:(UITouch *)t {' "$DN" | grep -qF '[self dm_noteEnd:@\"a touch elsewhere\"];'"
   # 1.8.8.3: iPadOS's App Switcher ends the typing, at its transition event (the hook that closes our menus for it) and in the note tick while it shows
   ck "1.8.8.3: the switcher's transition event asks the desktop right after the menus' close (every setup's hook); its forward declaration names Desktop.h" \
     "fnf '- (void)setToEnvironmentMode:(long long)mode {' $SB | awk '/^    DMSwitcherEnvCloseMenus\(mode\);$/{a=NR} /^    DMDesktopTypingSwitcherEvent\(mode\);$/{b=NR} END{exit !(a && b == a + 1)}' \
-     && grep -qF 'static void DMDesktopTypingSwitcherEvent(long long mode);   // (Desktop.h: ' $SB && [ \$(grep -c 'DMDesktopTypingSwitcherEvent(' $SB) = 2 ]"
+     && grep -qF 'static void DMDesktopTypingSwitcherEvent(long long mode);   // (Desktop.h: ' $SB && [ \$(grep -c 'DMDesktopTypingSwitcherEvent(' $SB) = 3 ]"
   ck "  ... the end is the Mac Switcher's way (DMDesktopTypingEnd: a note saved, a name kept as typed), after DMDesktopTypingEnd in Desktop.h" \
     "awk '/^__attribute__\(\(noinline\)\) static void DMDesktopTypingEnd\(NSString \*why\)/{a=NR} /^__attribute__\(\(noinline\)\) static void DMDesktopTypingSwitcherEvent\(long long mode\) \{/{b=NR} END{exit !(a && b > a)}' $D \
      && fnf '__attribute__((noinline)) static void DMDesktopTypingSwitcherEvent(long long mode) {' $D | grep -qxF '        DMDesktopTypingEnd(@\"the App Switcher opens\");'"
@@ -69,8 +70,14 @@ sys.exit(1)' $CR"
   return $rc
 }
 fails=0
-SB0=../statusbar/StatusBar.x; DN0=../statusbar/DesktopNotes.h
-D=${MSB_D:-../statusbar/Desktop.h}; N=${MSB_N:-../common/StickyNotes.h}; API=${MSB_API:-../statusbar/SMEngineAPI.h}; CR=${MSB_CR:-crashmap-rules.txt}
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"; { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; SB0="$W/sb0/StatusBar.x"; DN0=../statusbar/MSBDDesktopNotes.m
+D=${MSB_D:-../statusbar/MSBDDesktopNotes.m}; N=${MSB_N:-../common/StickyNotes.h}; if [ -z "${MSB_API:-}" ]; then awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"; API="$W/SMEngineAPI.h"; else API="$MSB_API"; fi; CR=${MSB_CR:-crashmap-rules.txt}
 echo "== the rule, and the real code on a model of SpringBoard's objects"
 model "$D" "$N" "$API" "$W/real" || fails=1
 echo "== the sites"

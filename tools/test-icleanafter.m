@@ -7,47 +7,54 @@
 //     respring, taken by the respring's SpringBoard and shown once after the unlock (never over the Lock Screen, never twice), not after 10 min,
 //     not after a crash in between, not by a later start, by the asking SpringBoard when its respring never came, and at once when the VPN
 //     warning's Cancel leaves the respring undone.
-#import <Foundation/Foundation.h>
+#import "MSBDNativeTestStubs.h"
 #include <unistd.h>
-#include "common/ICleaner.h"
+#include "../common/ICleaner.h"
 
 static int fails = 0, checks = 0;
 static void ok(NSString *what, BOOL cond) { checks++; if (!cond) { fails++; printf("FAIL %s\n", what.UTF8String); } }
 
-// ---- what the glue reaches outside, stood in for ------------------------------------------------------------------------------------------------
-static BOOL gFinderOn = YES;
-static NSMutableDictionary *gStore;   // our preferences (kMSBDEjectDomain)
-static double gNow = 0, gStarted = 0;  // the clock; this SpringBoard's start
-static int gPid = 0;                   // this SpringBoard's pid
-static NSString *gBlocker = nil;       // what DMFinderICleanAfterBlocker says (nil: nothing in the way)
-static BOOL gCrashed = NO;             // a SpringBoard crash report since the respring
+#define gFinderOn (*MSBDFinderOnPtr())
+#define gICleanAfterLine (MSBDTestICleanAfterLine())
+static NSMutableDictionary *gStore;
+static double gNow = 0, gStarted = 0;
+static NSString *gBlocker = nil;
+static BOOL gCrashed = NO;
 static int gCrashLooks = 0, gMarks = 0, gRespringsAsked = 0;
 static dispatch_block_t gRespringFirst, gRespringOtherwise;
-static NSMutableArray<NSArray *> *gPanels;   // (state, text, Respring offered) of each panel shown
-#define DMLog(...) do { if (getenv("IA_VERBOSE")) printf("    log: %s\n", [(NSString *)(__VA_ARGS__) UTF8String]); } while (0)
-#define DM_FEATURE_MARK(name) do { gMarks++; } while (0)
-#define DMTestFlag(path) 0
-#define getpid() gPid
-static id DMFinderICleanStoreRead(void) { return gStore[@kMSBDICleanAfterKey]; }
-static void DMFinderICleanStoreWrite(NSDictionary *rec) { if (rec) gStore[@kMSBDICleanAfterKey] = rec; else [gStore removeObjectForKey:@kMSBDICleanAfterKey]; }
-static double DMFinderICleanNow(void) { return gNow; }
-static double DMFinderICleanStarted(void) { return gStarted; }
-static BOOL DMFinderICleanCrashSince(double since) { gCrashLooks++; return gCrashed; }
-static NSString *DMFinderICleanAfterBlocker(void) { return gBlocker; }
-static void DMRespringCheckedOr(dispatch_block_t first, dispatch_block_t otherwise) { gRespringsAsked++; gRespringFirst = first; gRespringOtherwise = otherwise; }
-static void DMICleanShowPanel(int state, NSString *text, BOOL offerRespring) { [gPanels addObject:@[@(state), text ?: @"", @(offerRespring)]]; }
-#include "ia-glue.inc"
+static NSMutableArray<NSArray *> *gPanels;
 
-// ---- the simulation ----------------------------------------------------------------------------------------------------------------------------
+static void IALog(NSString *s) { if (getenv("IA_VERBOSE")) printf("    log: %s\n", s.UTF8String); }
+static id IAStoreRead(void) { return gStore[@kMSBDICleanAfterKey]; }
+static void IAStoreWrite(NSDictionary *rec) { if (rec) gStore[@kMSBDICleanAfterKey] = rec; else [gStore removeObjectForKey:@kMSBDICleanAfterKey]; }
+static double IANow(void) { return gNow; }
+static double IAProcessAge(void) { return gNow - gStarted; }
+static BOOL IACrashSince(double since) { (void)since; gCrashLooks++; return gCrashed; }
+static NSString *IABlocker(void) { return gBlocker; }
+static void IARespringCheckedOr(dispatch_block_t first, dispatch_block_t otherwise) { gRespringsAsked++; gRespringFirst = first; gRespringOtherwise = otherwise; }
+static void IAShowPanel(int state, NSString *text, BOOL offerRespring) { gMarks++; [gPanels addObject:@[@(state), text ?: @"", @(offerRespring)]]; }
+
+static inline void DMFinderICleanRespring(NSString *line) { MSBDFinderICleanRespring(line); }
+static inline void DMFinderICleanAfterTick(void) { MSBDFinderICleanAfterTick(); }
+
 static const double T0 = 1800000000.0;
-static NSString *const kLine = @"ok freed=123.4 MB deleted=5678 respring=1";   // (the helper's answer: the size's space is a no-break space)
-static void Fresh(void) {   // a new scenario: nothing kept, nothing shown
+static NSString *const kLine = @"ok freed=123.4 MB deleted=5678 respring=1";
+static void Fresh(void) {
+    gMSBDStubLogHook = IALog;
+    gMSBDTestICleanReadFn = IAStoreRead;
+    gMSBDTestICleanWriteFn = IAStoreWrite;
+    gMSBDTestICleanNowFn = IANow;
+    gMSBDStubProcessAgeHook = IAProcessAge;
+    gMSBDTestICleanCrashFn = IACrashSince;
+    gMSBDStubICleanBlockerHook = IABlocker;
+    gMSBDStubRespringCheckedOrHook = IARespringCheckedOr;
+    gMSBDTestICleanPanelFn = IAShowPanel;
     gStore = [NSMutableDictionary dictionary]; gPanels = [NSMutableArray array];
     gNow = T0; gBlocker = nil; gCrashed = NO; gCrashLooks = 0; gMarks = 0; gRespringsAsked = 0; gFinderOn = YES;
 }
-static void SBStart(int pid, double started) {   // a SpringBoard starts: the glue's own state is a new process's
-    gPid = pid; gStarted = started;
-    gICleanAfterLine = nil; gICleanAfterAt = 0; gICleanAfterResprung = NO; gICleanAfterLooked = NO; gICleanAfterAskedAt = 0;
+static void SBStart(int pid, double started) {
+    gMSBDTestICleanPid = pid; gStarted = started;
+    MSBDTestICleanResetProcessState();
     gRespringFirst = gRespringOtherwise = nil;
 }
 static void Seconds(double s) { for (int i = 0; i < (int)(s * 4 + 0.5); i++) { gNow += 0.25; DMFinderICleanAfterTick(); } }   // (the tick, every 0.25 s)

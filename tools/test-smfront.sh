@@ -7,7 +7,15 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 clang -std=c11 -O1 -Wall -Werror -Wno-unused-function -framework CoreGraphics -o "$W/tsmf" test-smfront.c && "$W/tsmf" || fails=1
-X=../statusbar/StatusBar.x E=../statusbar/SMResizeEdges.h
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
+awk '/^\/\/ ==== SECTION: SMResizeEdges\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMResizeEdges\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMResizeEdges.h"
+X="$W/sb-m08/StatusBar.x" E="$W/SMResizeEdges.h"
 wire() { if grep -q -- "$3" "$2"; then echo "PASS  wiring: $1"; else echo "FAIL  wiring: $1"; fails=1; fi; }
 wire "SMResizeEdges.h includes the rule" "$E" '#include "SMFrontRule.h"'
 wire "the covered test asks the rule over the windows in front" "$E" 'return MSBDSMCoveredAt(at, fronts, n);'
@@ -24,7 +32,8 @@ wire "a launch of a window on the desktop brings it forward" "$X" 'DMSMJoinBring
 wire "  ... unless it is in front already" "$X" 'if (DMSMItemInFront(map, mine, &newest)) {'
 wire "  ... with the launch's own entity for its window" "$X" 'id e = me ? act : DMSMEntityForStageItem(desk, it);'
 wire "  ... at the newest + 1, frontmost (the plan written with the launch's entity)" "$X" 'if (!DMSMWritePlan(ctx, toWrite, act))'
-D=../statusbar/SMDesktop.h
+awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMDesktop.h"
+D="$W/SMDesktop.h"
 wire "the app asked for alone in role 1 (-launchApplicationWithIdentifier:suspended:) is looked at" "$D" 'if (DMSMJoinActivatesWindow(ctx, asked, askedW, wins, flags, label0, identity)) return;'
 wire "  ... only a plain one (no flags, one window, not a gesture's)" "$D" 'if (flags || asked.count != 1 || askedW.count != 1 || DMSMGestureCtx(ctx)'
 wire "  ... not with an activating window (the launch join's shape)" "$D" '((id (\*)(id, SEL))objc_msgSend)(ctx, actS)) return NO;'

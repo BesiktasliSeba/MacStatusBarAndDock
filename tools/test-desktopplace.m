@@ -3,7 +3,7 @@
 // cover an app icon, that turning keeps them inside, that the old search's answers are kept while there is room, and what a layout pass costs
 // with a full page 1 and 40 or 200 files (it must stay a few ms). Run by test-desktopplace.sh.
 #import <Foundation/Foundation.h>
-#include "../statusbar/DesktopPlace.h"
+#include "../common/DesktopPlace.h"
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

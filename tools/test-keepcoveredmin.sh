@@ -9,7 +9,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-X0=${KCM_SB_X:-../statusbar/StatusBar.x}; K0=${KCM_KC_H:-../statusbar/KeepCovered.h}
+if [ -n "$KCM_SB_X" ]; then X0="$KCM_SB_X"; else { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' ../statusbar/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' ../statusbar/StatusBar.x; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi; if [ -n "${KCM_KC_H:-}" ]; then K0="$KCM_KC_H"; else awk '/^\/\/ ==== SECTION: KeepCovered\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: KeepCovered\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/KeepCovered.h"; K0="$W/KeepCovered.h"; fi
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function of a file, from its first line
 line() { awk -v h="$2" 'index($0, h) == 1 {print; exit}' "$1"; }                    # one line of a file (a global, a one-line function)
 
@@ -44,6 +44,9 @@ run() {   # $1 StatusBar.x, $2 KeepCovered.h, $3 work dir, $4 quiet; the number 
   # (the site check) DMMinimizeActiveApp asks KeepCovered.h's DMKeepCoveredActive, which comes in at the end of StatusBar.x: it is declared before it
   local i f
   i=$(grep -nF 'static UIView *DMKeepCoveredActive(UIView *top);' "$X" | head -1 | cut -d: -f1); f=$(grep -nF "${X_FN2[1]}" "$X" | head -1 | cut -d: -f1)
+  # (Wave 2 M07: DMKeepCoveredActive moved to MSBDWindowCore.x; StatusBar.x sees it through MSBDWindowCore.h's accessor, imported at its top)
+  if { [ -z "$i" ] || [ -z "$f" ] || [ "$i" -ge "$f" ]; } && grep -qF 'MSBD_INTERNAL UIView *MSBDWin_DMKeepCoveredActive(UIView *top);' ../statusbar/MSBDWindowCore.h 2>/dev/null \
+     && grep -qF '#define DMKeepCoveredActive MSBDWin_DMKeepCoveredActive' ../statusbar/MSBDWindowCore.h; then i=$(grep -n '^#import "MSBDWindowCore.h"' "$X" | head -1 | cut -d: -f1); fi
   if [ -n "$i" ] && [ -n "$f" ] && [ "$i" -lt "$f" ]; then [ -n "$q" ] || echo "PASS  StatusBar.x declares DMKeepCoveredActive before DMMinimizeActiveApp (it builds)"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: DMKeepCoveredActive is not declared before DMMinimizeActiveApp"; n=$((n + 1)); fi
   return $n
@@ -65,6 +68,6 @@ if [ -z "$KCM_SB_X$KCM_KC_H" ]; then
   mtf "Minimize takes MilkyWay4's top window again" sbx 's/UIView \*top = DMKeepCoveredActive\(DMTopWindow\(\)\);   \/\/ \(MilkyWay4, as above\)/UIView *top = DMTopWindow();/'
   mtf "the menu bar names the top window (Aerial, Zetsu: DMActiveApp without the rule)" sbx 's/\? DMKeepCoveredActive\(DMTopStage\(\)\) : nil;/? DMTopStage() : nil;/'
   mtf "Keep Covered's active window is always the top one" kch 's/^    return a >= 0 && a < n \? stages\[a\] : top;/    (void)a; return top;/'
-  mtf "DMKeepCoveredActive declared only further down" sbx '$_ = "" if /^static UIView \*DMKeepCoveredActive\(UIView \*top\);/'
+  mtf "DMKeepCoveredActive declared only further down" sbx '$_ = "" if /^static UIView \*DMKeepCoveredActive\(UIView \*top\);/ || /^#import "MSBDWindowCore\.h"/'   # (Wave 2 M07: its declaration comes in with that import now)
 fi
 exit $rc

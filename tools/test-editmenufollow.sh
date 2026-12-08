@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # test-editmenufollow.sh: UIKit's edit menu follows what is typed in the desktop's typing window through a turn (1.8.8.2, seen on iPadOS 17.5.1 in a
 # device pass: a desktop rename's Cut | Copy | AutoFill stayed where the field had been before the turn to landscape, pointing at nothing, while the
 # field followed). In an app UIKit hides and shows its edit menu around its window's rotation; SpringBoard's scene never turns, the typing window's
@@ -11,7 +12,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-D0=${EMF_D:-../statusbar/Desktop.h}
+D0=${EMF_D:-../statusbar/MSBDDesktopNotes.m}
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$2" '!f && index($0, s) == 1 { f = 1 } f { print; t = $0; o = gsub(/\{/, "", t); t = $0; c = gsub(/\}/, "", t); d += o - c; if (d <= 0 && o + c > 0) exit }' "$1"; }

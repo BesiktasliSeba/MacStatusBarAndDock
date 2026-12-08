@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-utils
 # Mac test of the Settings search's rule for our own rows (macsettings/TweakSearch.x; 1.7.9, KT): our own pages and rows (the Status Bar, Desktop,
 # Windows & Multitasking and Dock pages, our rows of the main list and on Apple's pages) are always listed, "Include Tweak Settings" only adds
 # other tweaks' pages; Spotlight's Tweak Settings stays as it was (its own switch, for both). The rule itself is TweakIndex.h's MTIListed and
@@ -7,7 +8,7 @@ set -e
 cd "$(dirname "$0")"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-T=../macsettings/TweakSearch.x; S=../common/TweakSpotlight.h; F=../statusbar/SpotlightFiles.x
+T=../macsettings/TweakSearch.x; S=../common/TweakSpotlight.h; F=../statusbar/MSBDSystemUtilities.m
 check "other tweaks' pages: only with Search Field in Settings and Include Tweak Settings (the rule as before)" \
   "grep -q '^    atomic_store(&gMTSTweaksOn, MTSBool(CFSTR(\"sidebarSearch\"), kMTSSettingsDomain, YES) && MTSBool(CFSTR(\"sidebarTweaks\"), kMTSSettingsDomain, NO));' $T"
 check "  ... Include Tweak Settings is read nowhere else (the guard only switches it off)" \

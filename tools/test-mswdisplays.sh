@@ -8,8 +8,19 @@ cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tmd" test-mswdisplays.m
 "$W/tmd"
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
 sites() {   # sites <root>: 0 when every site is as it must be
-  local R="$1" M="$1/statusbar/MacSwitcher.h" SM="$1/statusbar/MacSwitcherSM.h" f=0
+  local R="$1" M="$1/statusbar/MSBDMacSwitcher.m" SM="$1/statusbar/MSBDMacSwitcher.m" f=0
+  # (Wave 1 M13: MacSwitcher.h and MacSwitcherSM.h are parts of MSBDMacSwitcher.m: each part is read as the file it was)
+  local P; P=$(mktemp -d "$W/part.XXXXXX")
+  sed -n '/^\/\/ ==== MacSwitcher\.h (moved/,/^\/\/ ==== WindowCards\.h (moved/p' "$M" > "$P/MacSwitcher.h"
+  sed -n '/^\/\/ ==== MacSwitcherSM\.h (moved/,/^\/\/ ==== the trampolines/p' "$M" > "$P/MacSwitcherSM.h"
+  M="$P/MacSwitcher.h" SM="$P/MacSwitcherSM.h"
   c() { if eval "$2"; then [ -n "$Q" ] || echo "PASS  $1"; else [ -n "$Q" ] || echo "FAIL  $1"; f=1; fi; }
   fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
   c "the desktops and the current place are the model in use's (no list of their own left)" \
@@ -33,7 +44,10 @@ sites() {   # sites <root>: 0 when every site is as it must be
     "fn $M 'static void DMMSWLoad(void) {' | grep -qF 'MSWDispRead(st, kMSWMaxDesks, gMSWMain, gMSWModels, &gMSWNextDesk);' && fn $M 'static void DMMSWLoad(void) {' | grep -qF 'gMSWModel = gMSWMain;' \
      && [ \$(fn $M 'static void DMMSWLoad(void) {' | grep -c 'MSWDispDeskKnown(') = 2 ] && ! fn $M 'static void DMMSWLoad(void) {' | grep -qF '[gMSWDesks containsObject:'"
   # ---- commit 15: the Mac Switcher on the TV ----
-  local X="$1/statusbar/StatusBar.x" D="$1/statusbar/SMDesktop.h" SP="$1/statusbar/SpotlightBridge.h" AM="$1/statusbar/ActMonDock.h"
+  local X="$1/statusbar/StatusBar.x" D="$1/statusbar/SMDesktop.h" SP="$1/statusbar/MSBDSystemUtilities.m" AM="$1/statusbar/MSBDSystemUtilities.m"
+  if [ ! -f "$D" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then msbd_m08_sb "$1/statusbar" "$P/StatusBar-m08.x"; X="$P/StatusBar-m08.x"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' "$1/statusbar/MSBDStageManager.x" > "$P/SMDesktop.h"; D="$P/SMDesktop.h"; fi
+  if [ -f "$1/statusbar/MSBDMenuBar.x" ]; then { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$X"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$1/statusbar/MSBDMenuBar.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$X"; } > "$P/StatusBar.x"; X="$P/StatusBar.x"; fi
+  [ -f "$SP" ] || { SP="$1/statusbar/SpotlightBridge.h"; AM="$1/statusbar/ActMonDock.h"; }
   c "15: a desktop's windows, the alive windows and Desktop 1's first are the stages of the model's display (no iPad-only filter left in them)" \
     "fn $SM 'static NSArray<NSArray *> *DMMSWSMDeskWindows(NSInteger did) {' | grep -qF 'if (!DMMSWStageHere(al)) continue;' && ! fn $SM 'static NSArray<NSArray *> *DMMSWSMDeskWindows(NSInteger did) {' | grep -qF 'DMSMIsMainIdentity' \
      && fn $SM 'static void DMMSWSMApply(void) {' | grep -qF 'if (!DMMSWStageHere(al)) continue;' && fn $SM 'static void DMMSWSMRecordFirst(void) {' | grep -qF 'DMMSWStageHere(al)' \
@@ -62,7 +76,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
      && grep -qF 'if (DMMSWSMElsewhereFor(identity, bundle)) return DMSMAddNo(bundle, @\"its window is on another desktop\");' $X"
   c "15: the iPad's own steps read the iPad's desktops (SpringBoard's own transitions, the tick, Spotlight, Command-Tab, the gestures)" \
     "[ \$(grep -c '!DMMSWForMain()' $SM) -ge 4 ] && grep -qF 'return DMMSWForMain() && DMMSWSMElsewhere(key); }' $D && grep -qF '!DMMSWForMain() || !DMMSWMulti()) return NO;' $D \
-     && grep -qF 'if (!DMMSWForMain()) return;   // (1.8.7: the iPad' $M && [ \$(grep -c 'DMMSWForMain()' $SP) = 5 ] && grep -qF 'DMMSWForMain() && DMMSWMulti()' $AM \
+     && grep -qF 'if (!DMMSWForMain()) return;   // (1.8.7: the iPad' $M && [ \$(awk '/^\/\/ ==== SpotlightBridge/,/^\/\/ ==== SpotlightFiles/' $SP | grep -c 'DMMSWForMain()') = 5 ] && grep -qF 'DMMSWForMain() && DMMSWMulti()' $AM \
      && grep -qF 'if (!other && !gMSWGestureScreen && DMMSWForMain()) @try { DMMSWTrackBegin(gesture); }' $M && grep -qF 'else if (DMMSWForMain() && DMMSWMulti()) {' $M"
   c "15: a new desktop's id from one place (the iPad's lowest free from 2; another display's above 1000)" \
     "[ \$(grep -c 'NSInteger nid = 2;' $M $SM | awk -F: '{s+=\$2} END {print s}') = 1 ] && grep -qF 'return MSWDispNextId(MSWDispAllIds(gMSWMain, gMSWModels), gMSWNextDesk);' $M && [ \$(grep -c 'DMMSWDeskAdded(nid);' $M $SM | awk -F: '{s+=\$2} END {print s}') = 3 ]"
@@ -107,54 +121,61 @@ sites() {   # sites <root>: 0 when every site is as it must be
      && fn $SM 'static void DMMSWSMApplyDisplays(void) {' | grep -qF 'if (m && !DMMSWScreenOf(m)) { m->connectedAt = 0; m->broughtBack = NO; continue; }'"
   # ---- review fixes (d27) ----
   local H="$1/statusbar/SMHome.h"
+  if [ ! -f "$H" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' "$1/statusbar/MSBDStageManager.x" > "$P/SMHome.h"; H="$P/SMHome.h"; fi
   c "review: the iPad's desktop after the start waits while another display's session runs; Home of a full-screen-only desktop reads the iPad's" \
     "fn $H 'static void DMSMRestoreDesktopTick(void) {' | awk '/    if \\(!DMMSWForMain\\(\\)\\) return;/{a=NR} /^    gSMRestoreDone = YES;\$/{b=NR} END{exit !(a && b == a + 1)}' \
      && grep -qF 'if ([why isEqualToString:kDMSMHomeOnlyFullScreen] && DMMSWForMain() && DMMSWMulti()) {' $H"
   c "review (iPad 2 d27): another display's opening picture leaves our window out; an empty desktop's strip tile takes the wallpaper if no view took it" \
     "grep -qF 'gMSWOpenShot = DMMSWScreenWithoutView() ?: [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];' $M && fn $M 'static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {' | grep -qF 'if (!shot && !gMSWWallContents) DMMSWWallLazy();'"
   c "the crash guard: MSWDisplays.h is the Mac Switcher's (its file rule)" \
-    "grep -qF 'file MacStatusBarCore ^(MacSwitcher(SM|Button)?|MSWDisplays)\\.h\$ macSwitcher' $R/tools/crashmap-rules.txt"
+    "grep -qF 'file MacStatusBarCore ^(MSBDMacSwitcher\\.m|MSWDisplays\\.h)\$ macSwitcher' $R/tools/crashmap-rules.txt"   # (Wave 1 M13: the Mac Switcher's headers are MSBDMacSwitcher.m)
   c "review of 1.8.7: the 9th display's model made keeps the ones with desktops of their own (the window records in use), the plain ones go first" \
     "fn $M 'static DMMSWModel *DMMSWModelOfScreen(UIScreen *s, BOOL make) {' | grep -qF 'MSWDispTrim(gMSWModels, k, kMSWDispMaxDisplays, gMSWWinDesk)'"
   return $f
 }
 sites ..
 echo "-- made-to-fail copies:"
-mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar" "$W/r/tools"; cp ../statusbar/MacSwitcher.h ../statusbar/MacSwitcherSM.h ../statusbar/StatusBar.x ../statusbar/SMDesktop.h ../statusbar/SpotlightBridge.h ../statusbar/ActMonDock.h ../statusbar/SMHome.h "$W/r/statusbar/"; cp crashmap-rules.txt "$W/r/tools/"; }
+msbd_m08_sb ../statusbar "$W/orig-StatusBar-m08.x"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/orig-StatusBar-m08.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/orig-StatusBar-m08.x"; } > "$W/orig-StatusBar.x"
+awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/orig-SMDesktop.h"
+awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/orig-SMHome.h"
+mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar" "$W/r/tools"; cp ../statusbar/MSBDMacSwitcher.m ../statusbar/MSBDSystemUtilities.m "$W/r/statusbar/"; cp "$W/orig-StatusBar.x" "$W/r/statusbar/StatusBar.x"; cp "$W/orig-SMDesktop.h" "$W/r/statusbar/SMDesktop.h"; cp "$W/orig-SMHome.h" "$W/r/statusbar/SMHome.h"; cp crashmap-rules.txt "$W/r/tools/"; }
 mtf() {   # mtf <name> <file> <perl substitution>: that change must make the sites fail
-  mk; perl -0pi -e "$3" "$W/r/$2"
-  cmp -s "../$2" "$W/r/$2" && { echo "made-to-fail copy $1: the change did not apply"; exit 1; }
+  mk; local orig="../$2"
+  case "$2" in statusbar/StatusBar.x) orig="$W/orig-StatusBar.x";; statusbar/SMDesktop.h) orig="$W/orig-SMDesktop.h";; statusbar/SMHome.h) orig="$W/orig-SMHome.h";; esac
+  perl -0pi -e "$3" "$W/r/$2"
+  cmp -s "$orig" "$W/r/$2" && { echo "made-to-fail copy $1: the change did not apply"; exit 1; }
   if Q=1 sites "$W/r"; then echo "made-to-fail copy $1 PASSED (it must fail)"; exit 1; else echo "made-to-fail copy $1 fails, as it must"; fi
 }
-mtf "review of 1.8.7: the 9th display's model trimmed without the window records" statusbar/MacSwitcher.h 's/MSWDispTrim\(gMSWModels, k, kMSWDispMaxDisplays, gMSWWinDesk\)/MSWDispTrim(gMSWModels, k, kMSWDispMaxDisplays, nil)/'
-mtf "a raw dispatch_after left" statusbar/MacSwitcherSM.h 's/DMMSWAfter\(3\.2, \^\{/dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{/'
-mtf "a raw main-queue dispatch_async left" statusbar/MacSwitcher.h 's/    DMMSWAsync\(\^\{ DMMSWOpen\(h\); \}\);/    dispatch_async(dispatch_get_main_queue(), ^{ DMMSWOpen(h); });/'
-mtf "a deferred step left under the model in use when it runs" statusbar/MacSwitcher.h 's/    if \(m\) gMSWModel = m;\n//'
-mtf "review: a deferred step of one display run in the other's session" statusbar/MacSwitcher.h 's/    if \(m && m != DMMSWM\(\) && !DMMSWSessionIdle\(\)\) \{/    if (0) {/'
-mtf "review: the iPad's model read raw" statusbar/MacSwitcher.h 's/#define gMSWMain \(DMMSWMainModel\(\)\)/static DMMSWModel *gMSWMain;/'
-mtf "the save writing the model in use as the iPad's" statusbar/MacSwitcher.h 's/for \(NSNumber \*n in gMSWMain->desks \?: \@\[\@1\]\)/for (NSNumber *n in gMSWDesks ?: \@[\@1])/'
-mtf "the load keeping only the records of the desktops in use" statusbar/MacSwitcher.h 's/MSWDispDeskKnown\(w\[k\], gMSWMain, gMSWModels\)/[gMSWDesks containsObject:w[k]]/'
-mtf "a list of its own for the desktops" statusbar/MacSwitcher.h 's/#define gMSWDesks \(DMMSWM\(\)->desks\)/static NSMutableArray *gMSWDesks;/'
-mtf "15: a desktop's windows of the iPad's stages only" statusbar/MacSwitcherSM.h 's/        if \(!DMMSWStageHere\(al\)\) continue;   \/\/ \(a stage of the display whose desktops are in use/        if (!DMSMIsMainIdentity(DMSMStageDisplayIdentity(al))) continue;   \/\/ (/'
-mtf "15: another display's empty desktop asked as the iPad's Home" statusbar/MacSwitcherSM.h 's/    if \(!DMMSWIsMain\(\) && !wins.count\) \{/    if (0 \&\& !wins.count) {/'
-mtf "15: the model re-pointed during a session" statusbar/MacSwitcher.h 's/    if \(!DMMSWSessionIdle\(\)\) \{ DMLog\(\[NSString stringWithFormat:\@"\[macswitcher\] %\@: %\@.s Mac Switcher is busy/    if (0) { DMLog([NSString stringWithFormat:\@"[macswitcher] %\@: %\@ is busy/'
-mtf "15: the iPad's tick forgetting another display's records" statusbar/MacSwitcherSM.h 's/            if \(own != MSWDispFateForget\) continue;/            if ([alive containsObject:k]) continue;/'
+mtf "review of 1.8.7: the 9th display's model trimmed without the window records" statusbar/MSBDMacSwitcher.m 's/MSWDispTrim\(gMSWModels, k, kMSWDispMaxDisplays, gMSWWinDesk\)/MSWDispTrim(gMSWModels, k, kMSWDispMaxDisplays, nil)/'
+mtf "a raw dispatch_after left" statusbar/MSBDMacSwitcher.m 's/DMMSWAfter\(3\.2, \^\{/dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{/'
+mtf "a raw main-queue dispatch_async left" statusbar/MSBDMacSwitcher.m 's/    DMMSWAsync\(\^\{ DMMSWOpen\(h\); \}\);/    dispatch_async(dispatch_get_main_queue(), ^{ DMMSWOpen(h); });/'
+mtf "a deferred step left under the model in use when it runs" statusbar/MSBDMacSwitcher.m 's/    if \(m\) gMSWModel = m;\n//'
+mtf "review: a deferred step of one display run in the other's session" statusbar/MSBDMacSwitcher.m 's/    if \(m && m != DMMSWM\(\) && !DMMSWSessionIdle\(\)\) \{/    if (0) {/'
+mtf "review: the iPad's model read raw" statusbar/MSBDMacSwitcher.m 's/#define gMSWMain \(DMMSWMainModel\(\)\)/static DMMSWModel *gMSWMain;/'
+mtf "the save writing the model in use as the iPad's" statusbar/MSBDMacSwitcher.m 's/for \(NSNumber \*n in gMSWMain->desks \?: \@\[\@1\]\)/for (NSNumber *n in gMSWDesks ?: \@[\@1])/'
+mtf "the load keeping only the records of the desktops in use" statusbar/MSBDMacSwitcher.m 's/MSWDispDeskKnown\(w\[k\], gMSWMain, gMSWModels\)/[gMSWDesks containsObject:w[k]]/'
+mtf "a list of its own for the desktops" statusbar/MSBDMacSwitcher.m 's/#define gMSWDesks \(DMMSWM\(\)->desks\)/static NSMutableArray *gMSWDesks;/'
+mtf "15: a desktop's windows of the iPad's stages only" statusbar/MSBDMacSwitcher.m 's/        if \(!DMMSWStageHere\(al\)\) continue;   \/\/ \(a stage of the display whose desktops are in use/        if (!DMSMIsMainIdentity(DMSMStageDisplayIdentity(al))) continue;   \/\/ (/'
+mtf "15: another display's empty desktop asked as the iPad's Home" statusbar/MSBDMacSwitcher.m 's/    if \(!DMMSWIsMain\(\) && !wins.count\) \{/    if (0 \&\& !wins.count) {/'
+mtf "15: the model re-pointed during a session" statusbar/MSBDMacSwitcher.m 's/    if \(!DMMSWSessionIdle\(\)\) \{ DMLog\(\[NSString stringWithFormat:\@"\[macswitcher\] %\@: %\@.s Mac Switcher is busy/    if (0) { DMLog([NSString stringWithFormat:\@"[macswitcher] %\@: %\@ is busy/'
+mtf "15: the iPad's tick forgetting another display's records" statusbar/MSBDMacSwitcher.m 's/            if \(own != MSWDispFateForget\) continue;/            if ([alive containsObject:k]) continue;/'
 mtf "15: a TV launch left to the TV's own join" statusbar/StatusBar.x 's/    if \(tv && DMMSWSMJoinOn\(identity, ctx, act, key\)\) return;/    if (0) return;/'
-mtf "15: a desktop id of its own in the full-desktop join" statusbar/MacSwitcherSM.h 's/        NSInteger nid = DMMSWNewDeskId\(\);\n        DMMSWDeskAdded\(nid\);/        NSInteger nid = 2;\n        while ([gMSWDesks containsObject:\@(nid)]) nid++;\n        [gMSWDesks addObject:\@(nid)];/'
-mtf "15: the collapse clearing every display's records" statusbar/MacSwitcher.h 's/    gMSWDesks = \[NSMutableArray arrayWithObject:\@1\]; gMSWCur = 0;\n    DMMSWClearMine\(\);/    gMSWDesks = [NSMutableArray arrayWithObject:\@1]; gMSWCur = 0;\n    [gMSWWinDesk removeAllObjects];/'
+mtf "15: a desktop id of its own in the full-desktop join" statusbar/MSBDMacSwitcher.m 's/        NSInteger nid = DMMSWNewDeskId\(\);\n        DMMSWDeskAdded\(nid\);/        NSInteger nid = 2;\n        while ([gMSWDesks containsObject:\@(nid)]) nid++;\n        [gMSWDesks addObject:\@(nid)];/'
+mtf "15: the collapse clearing every display's records" statusbar/MSBDMacSwitcher.m 's/    gMSWDesks = \[NSMutableArray arrayWithObject:\@1\]; gMSWCur = 0;\n    DMMSWClearMine\(\);/    gMSWDesks = [NSMutableArray arrayWithObject:\@1]; gMSWCur = 0;\n    [gMSWWinDesk removeAllObjects];/'
 mtf "15: SpringBoard's own TV transition joined into another TV desktop's stage" statusbar/SMDesktop.h 's/if \(DMMSWSMAskedLeaveOn\(identity, ks\)\) return; \}/if (0) return; }/'
-mtf "15: Spotlight reading whichever display's desktops are in use" statusbar/SpotlightBridge.h 's/    if \(DMMSWForMain\(\) && DMMSWMulti\(\)\) \{   \/\/ \(the Mac Switcher.s desktops, two or more/    if (DMMSWMulti()) {   \/\/ (/'
-mtf "16: Control-Up always the iPad's" statusbar/MacSwitcher.h 's/DMMSWOpenOn\(on, \@"Control-Up"\); return;/DMMSWOpen(\@"Control-Up"); return;/'
-mtf "16: the arrows offered for the iPad's desktops only" statusbar/MacSwitcher.h 's/    return DMMSWArrowsModel\(NULL, NULL\) \? 2 : 1;/    return DMMSWMulti() ? 2 : 1;/'
-mtf "review: an arrow with no desktops for it swallowed" statusbar/MacSwitcher.h 's/    if \(!m\) \{ DMMSWKeysRefresh\(\); return; \}/    if (!m) return;/'
+mtf "15: Spotlight reading whichever display's desktops are in use" statusbar/MSBDSystemUtilities.m 's/    if \(DMMSWForMain\(\) && DMMSWMulti\(\)\) \{   \/\/ \(the Mac Switcher.s desktops, two or more/    if (DMMSWMulti()) {   \/\/ (/'
+mtf "16: Control-Up always the iPad's" statusbar/MSBDMacSwitcher.m 's/DMMSWOpenOn\(on, \@"Control-Up"\); return;/DMMSWOpen(\@"Control-Up"); return;/'
+mtf "16: the arrows offered for the iPad's desktops only" statusbar/MSBDMacSwitcher.m 's/    return DMMSWArrowsModel\(NULL, NULL\) \? 2 : 1;/    return DMMSWMulti() ? 2 : 1;/'
+mtf "review: an arrow with no desktops for it swallowed" statusbar/MSBDMacSwitcher.m 's/    if \(!m\) \{ DMMSWKeysRefresh\(\); return; \}/    if (!m) return;/'
 mtf "review: the iPad's desktop restored during another display's session" statusbar/SMHome.h 's/    if \(!DMMSWForMain\(\)\) return;\n    gSMRestoreDone = YES;/    gSMRestoreDone = YES;/'
 mtf "review: Home of a full-screen-only desktop reading the desktops in use" statusbar/SMHome.h 's/kDMSMHomeOnlyFullScreen\] && DMMSWForMain\(\) && DMMSWMulti\(\)/kDMSMHomeOnlyFullScreen] \&\& DMMSWMulti()/'
-mtf "review: another display's opening picture with our window in it" statusbar/MacSwitcher.h 's/gMSWOpenShot = DMMSWScreenWithoutView\(\) \?: \[DMMSWScreen\(\) snapshotViewAfterScreenUpdates:NO\];/gMSWOpenShot = [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];/'
-mtf "review: an empty desktop's tile black with no wallpaper taken" statusbar/MacSwitcher.h 's/            if \(!shot && !gMSWWallContents\) DMMSWWallLazy\(\);\n//'
-mtf "16: a gesture of the other display read as the iPad's" statusbar/MacSwitcher.h 's/gMSWGestureScreen = DMMSWGesturesOn\(\) \? DMMSWGestureScreen\(self\) : nil;/gMSWGestureScreen = nil;/'
+mtf "review: another display's opening picture with our window in it" statusbar/MSBDMacSwitcher.m 's/gMSWOpenShot = DMMSWScreenWithoutView\(\) \?: \[DMMSWScreen\(\) snapshotViewAfterScreenUpdates:NO\];/gMSWOpenShot = [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];/'
+mtf "review: an empty desktop's tile black with no wallpaper taken" statusbar/MSBDMacSwitcher.m 's/            if \(!shot && !gMSWWallContents\) DMMSWWallLazy\(\);\n//'
+mtf "16: a gesture of the other display read as the iPad's" statusbar/MSBDMacSwitcher.m 's/gMSWGestureScreen = DMMSWGesturesOn\(\) \? DMMSWGestureScreen\(self\) : nil;/gMSWGestureScreen = nil;/'
 mtf "16: the TV's Show App Switcher asking the iPad's" statusbar/StatusBar.x 's/DMCloseThen\(\^\{ DMMSWShowAppSwitcherOn\(menuScreen\); \}\)/DMCloseThen(^{ DMMSWShowAppSwitcher(); })/'
-mtf "d26: the iPad's view taking any display's wallpaper" statusbar/MacSwitcher.h 's/        if \(w.screen && w.screen != \[UIScreen mainScreen\]\) continue;\n//'
-mtf "d26: a TV desktop brought back over what it shows" statusbar/MacSwitcherSM.h 's/    if \(DMMSWSMShownHere\(\)\) \{ m->broughtBack = YES; return NO; \}/    if (0) { m->broughtBack = YES; return NO; }/'
+mtf "d26: the iPad's view taking any display's wallpaper" statusbar/MSBDMacSwitcher.m 's/        if \(w.screen && w.screen != \[UIScreen mainScreen\]\) continue;\n//'
+mtf "d26: a TV desktop brought back over what it shows" statusbar/MSBDMacSwitcher.m 's/    if \(DMMSWSMShownHere\(\)\) \{ m->broughtBack = YES; return NO; \}/    if (0) { m->broughtBack = YES; return NO; }/'
 mkdir -p "$W/h/statusbar" "$W/h/tools" "$W/h/common"; cp test-mswdisplays.m "$W/h/tools/"; cp ../common/DisplayPrefs.h "$W/h/common/"
 for m in base reuse ipadrange share main fate keys arrows arrowsapp trimbusy busyrecords; do
   cp ../statusbar/MSWDisplays.h "$W/h/statusbar/"

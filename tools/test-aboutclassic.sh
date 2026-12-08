@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # test-aboutclassic.sh -- Headless Mac logic, ASan/UBSan, wiring, and made-to-fail mutation tests for the About This iPad style (1.8.9.2).
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -26,18 +27,18 @@ build_and_run "$R0" "$W/o2" "-O2" "" || rc=1
 echo "-- 2. Full suite (ASan + UBSan)"
 ASAN_OPTIONS=detect_leaks=0 build_and_run "$R0" "$W/san" "-O1 -g -fsanitize=address,undefined" "" || rc=1
 
-if [ -f ../statusbar/AboutClassic.h ]; then
-    echo "-- 3. Wiring site checks"
+if [ -f ../statusbar/MSBDSystemMenus.m ]; then
+    echo "-- 3. Wiring & direct-link MSBDSystemMenus.m checks"
     if plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Root.plist | python3 -I -c 'import json,sys; it=json.load(sys.stdin)["items"]; r=[x for x in it if x.get("key")=="aboutWindowStyle"]; sys.exit(0 if len(r)==1 and r[0].get("default")=="modern" else 1)'; then
         echo "PASS  Root.plist: aboutWindowStyle defaults to modern"
     else
         echo "FAIL  Root.plist: aboutWindowStyle missing or default != modern"
         rc=1
     fi
-    if grep -q 'traitCollectionDidChange:' ../statusbar/AboutClassic.h; then
-        echo "PASS  AboutClassic.h: updates CALayer.borderColor dynamically on traitCollectionDidChange:"
+    if awk '/^\/\/ ==== SECTION: AboutClassic ====/,/^\/\/ ==== END SECTION: AboutClassic ====/' ../statusbar/MSBDSystemMenus.m | grep -q 'traitCollectionDidChange:'; then
+        echo "PASS  MSBDSystemMenus.m (AboutClassic): updates CALayer.borderColor dynamically on traitCollectionDidChange:"
     else
-        echo "FAIL  AboutClassic.h: missing dynamic borderColor update on traitCollectionDidChange:"
+        echo "FAIL  MSBDSystemMenus.m (AboutClassic): missing dynamic borderColor update on traitCollectionDidChange:"
         rc=1
     fi
     if grep -q 'MSBDAboutStyleIsClassic' ../statusbar/StatusBar.x && ! awk '/OldDefaults\(void\)/,/\};/' ../macsettings/sshtoggled/main.m | grep -q 'aboutWindowStyle'; then
@@ -45,6 +46,27 @@ if [ -f ../statusbar/AboutClassic.h ]; then
     else
         echo "FAIL  StatusBar.x + OldDefaults: About This iPad default wiring or OldDefaults freeze broken"
         rc=1
+    fi
+    SDK=$(xcrun --sdk macosx --show-sdk-path)
+    FW="$SDK/System/iOSSupport/System/Library/Frameworks"
+    cat > "$W/dl.m" <<'OBJC'
+#import "MSBDNativeTestStubs.h"
+int main(void) {
+    @autoreleasepool {
+        *MSBDAboutStyleClassicPtr() = YES;
+        if (!*MSBDAboutStyleClassicPtr()) return 1;
+        *MSBDAboutStyleClassicPtr() = NO;
+        return *MSBDAboutStyleClassicPtr() ? 1 : 0;
+    }
+}
+OBJC
+    if xcrun clang -target "$(uname -m)-apple-ios15.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
+         -fobjc-arc -Wall -Werror -DMSBD_M05_UNIT_TEST=1 -DMSBD_STUB_M05_ONLY=1 -I. -I../statusbar -I../common \
+         -framework UIKit -framework QuartzCore -framework CoreGraphics -framework IOKit \
+         ../statusbar/MSBDSystemMenus.m MSBDNativeTestStubs.m "$W/dl.m" -o "$W/dl" 2>"$W/dl.err" && "$W/dl"; then
+        echo "PASS  direct-link MSBDSystemMenus.m + MSBDNativeTestStubs.m (Mac Catalyst -Wall -Werror)"
+    else
+        cat "$W/dl.err"; echo "FAIL  direct-link MSBDSystemMenus.m failed"; rc=1
     fi
 fi
 

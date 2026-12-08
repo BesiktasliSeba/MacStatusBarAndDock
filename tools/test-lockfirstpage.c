@@ -3,6 +3,7 @@
 #define _POSIX_C_SOURCE 200809L
 #include <limits.h>
 #include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -11,12 +12,18 @@
 
 static int gPass = 0, gFail = 0;
 
-static void check(int ok, const char *what) {
+static void check(int ok, const char *what, ...) __attribute__((format(printf, 2, 3)));
+static void check(int ok, const char *what, ...) {
     if (ok) {
         gPass++;
     } else {
         gFail++;
-        fprintf(stderr, "FAIL: %s\n", what);
+        va_list ap;
+        va_start(ap, what);
+        fprintf(stderr, "FAIL: ");
+        vfprintf(stderr, what, ap);
+        fprintf(stderr, "\n");
+        va_end(ap);
     }
 }
 
@@ -104,6 +111,32 @@ static void test_pan_and_ax_directions(void) {
     check(MSBDLockFirstPageBlockPanBegin(2048.0, 2048.0, 1, 24.0, 3.0, 300.0, 10.0, 0) == 1, "RTL swipe right toward page 2 still refused");
     check(MSBDLockFirstPageBlockPanBegin(2800.0, 2048.0, 1, 40.0, 0.0, 400.0, 0.0, 0) == 0, "RTL way back to page 1 from the Today View's side still allowed");
     check(MSBDLockFirstPageBlockPanBegin(NAN, 1024.0, 0, 24.0, 0.0, 300.0, 0.0, 0) == 0, "NaN offset never blocks");
+
+    // 1.8.9.6: a pointer's scroll (mouse wheel, trackpad's two fingers) on the icon scroll view's pan
+    check(MSBDLockFirstPagePanIsPointerScroll(1, 1) == 1, "UIKit's scroll event on the pan: a pointer's scroll");
+    check(MSBDLockFirstPagePanIsPointerScroll(1, 0) == 0, "no scroll event on the pan: a finger's");
+    check(MSBDLockFirstPagePanIsPointerScroll(0, 0) == 0 && MSBDLockFirstPagePanIsPointerScroll(0, 1) == 0, "where it cannot be asked: a finger's (the rule as before)");
+    for (int today = 0; today <= 1; today++) {
+        check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 0.0, -10.0, 0.0, -300.0, today) == 1, "LTR vertical wheel click down on page 1 refused (Today View %s)", today ? "on the Home Screen" : "in the menu bar");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 0.0, 10.0, 0.0, 300.0, today) == 1, "LTR vertical wheel click up on page 1 refused (Today View %s)", today ? "on the Home Screen" : "in the menu bar");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, -12.0, 12.0, 0.0, 0.0, today) == 1, "LTR 45-degree pointer scroll refused (no Spotlight on this pan)");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, -24.0, 1.0, -300.0, 0.0, today) == 1, "LTR horizontal pointer scroll toward page 2 refused");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(2048.0, 2048.0, 1, 0.0, -10.0, 0.0, -300.0, today) == 1, "RTL vertical wheel click on page 1 refused");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(2048.0, 2048.0, 1, 24.0, 1.0, 300.0, 0.0, today) == 1, "RTL horizontal pointer scroll toward page 2 refused");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(200.0, 1024.0, 0, -40.0, 0.0, -400.0, 0.0, today) == 0, "LTR pointer scroll back from the Today View's side allowed");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(2800.0, 2048.0, 1, 40.0, 0.0, 400.0, 0.0, today) == 0, "RTL pointer scroll back from the Today View's side allowed");
+        check(MSBDLockFirstPageBlockPointerScrollBegin(1500.0, 1024.0, 0, 0.0, -10.0, 0.0, 0.0, today) == 1, "LTR past page 1 (a slide under way): refused");
+    }
+    check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 24.0, 1.0, 300.0, 0.0, 1) == 0, "LTR horizontal pointer scroll toward the Today View on the Home Screen allowed");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 24.0, 1.0, 300.0, 0.0, 0) == 1, "LTR horizontal pointer scroll toward the menu bar's Today View refused");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(2048.0, 2048.0, 1, -24.0, 1.0, -300.0, 0.0, 1) == 0, "RTL horizontal pointer scroll toward the Today View on the Home Screen allowed");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(2048.0, 2048.0, 1, -24.0, 1.0, -300.0, 0.0, 0) == 1, "RTL horizontal pointer scroll toward the menu bar's Today View refused");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 0.0, 0.0, 0.0, 0.0, 1) == 0, "still pointer scroll (no direction yet), Today View on the Home Screen: begins, the clamp holds page 1");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 0.0, 0.0, 0.0, 0.0, 0) == 1, "still pointer scroll, nothing on the Today side: refused (no legal move at all)");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, 0.0, 0.0, -280.0, 5.0, 1) == 1, "zero translation: its velocity toward page 2 refused");
+    check(MSBDLockFirstPageBlockPointerScrollBegin(NAN, 1024.0, 0, 0.0, -10.0, 0.0, 0.0, 0) == 0 && MSBDLockFirstPageBlockPointerScrollBegin(1024.0, 1024.0, 0, INFINITY, 0.0, 0.0, 0.0, 0) == 0, "NaN / infinite values never block");
+    // the finger's rule unchanged: a vertical finger pull still begins (Spotlight), toward page 2 still refused
+    check(MSBDLockFirstPageBlockPanBegin(1024.0, 1024.0, 0, 0.0, -10.0, 0.0, -300.0, 0) == 0, "a finger's vertical pull still begins (the finger's rule as before)");
 
     // VoiceOver / Switch Control accessibilityScroll:
     check(MSBDLockFirstPageBlockAXScroll(kMSBDLockAXScrollNext, 1024.0, 1024.0, 0) == 1, "AX Next blocked on page 1");

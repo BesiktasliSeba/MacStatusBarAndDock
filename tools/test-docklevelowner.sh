@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # test-docklevelowner.sh: one owner for the Dock window's level while our on-screen keyboard is up (1.8.8.2). After Rename from the Downloads
 # stack's item menu the Dock stayed over the on-screen keyboard, its bottom row covered (iPadOS 16.7.7: level 25 over the keyboard's 8): the
 # panel's close put its saved level back after the keyboard rule's -3 (dock/Downloads.m -restoreHostWindowIfIdle). And the panel's own search
@@ -63,15 +64,15 @@ rules = [l.split() for l in open(sys.argv[1]) if l.strip() and not l.startswith(
 sym = [(re.compile(f[2]), f[3]) for f in rules if len(f) >= 4 and f[0] == 'sym' and f[1] == 'MacStatusBarCore']
 fil = [(re.compile(f[2]), f[3]) for f in rules if len(f) >= 4 and f[0] == 'file' and f[1] == 'MacStatusBarCore']
 first = lambda rs, s: next((t for rx, t in rs if rx.search(s)), None)
-want = first(sym, '_DMDesktopDockUnder') or first(fil, 'Desktop.h')
-got = [first(sym, n) or first(fil, 'Desktop.h') for n in ('_MSBDDockLevelAfterKeyboard', '_DMKeyboardForTheDock')]
+want = first(sym, '_DMDesktopDockUnder') or (first(fil, 'Desktop.h') or first(fil, 'MSBDDesktopNotes.m'))
+got = [first(sym, n) or (first(fil, 'Desktop.h') or first(fil, 'MSBDDesktopNotes.m')) for n in ('_MSBDDockLevelAfterKeyboard', '_DMKeyboardForTheDock')]
 sys.exit(0 if want and all(g == want for g in got) else 1)
 PY"
   ck "no em or en dash in Desktop.h, the panel's restore or this test" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' $D test-docklevelowner.sh test-docklevelowner.m && ! fn $L '- (void)restoreHostWindowIfIdle {' | grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93'"
   return $n
 }
 
-D0=$R0/statusbar/Desktop.h; L0=$R0/dock/Downloads.m; RR0=$R0/tools/crashmap-rules.txt
+D0=$R0/statusbar/MSBDDesktopNotes.m; L0=$R0/dock/Downloads.m; RR0=$R0/tools/crashmap-rules.txt
 echo "== (1) the real code (Mac Catalyst)"
 harness "$D0" "$L0" "$W/h" "" || fails=1
 echo "== (2) the wiring"

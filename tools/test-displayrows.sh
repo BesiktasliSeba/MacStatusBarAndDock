@@ -6,12 +6,14 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -o "$W/tdr" test-displayrows.c
 "$W/tdr"
 fails=0
 check() { if (eval "$2"); then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
-R=../common/DisplayRows.h; ST=../common/DisplayRowStore.h; D=../statusbar/DisplaySettings.h; S=../statusbar/StatusBar.x; M=crashmap-rules.txt
+awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.h"
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; R=../common/DisplayRows.h; ST=../common/DisplayRowStore.h; D="$W/DisplaySettings.h"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; S="$W/sb0/StatusBar.x"; M=crashmap-rules.txt   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 EM=$(printf '\342\200\224'); EN=$(printf '\342\200\223')   # (the em and en dash, spelled by their bytes so this file has neither)
 check "DisplayRows.h is plain C (Settings, SpringBoard and the Mac test share it): no ObjC, no CoreFoundation" \
   "! grep -E '^#(import|include) <(UIKit|Foundation|CoreFoundation)' $R && ! grep -q '@interface\|@\"\|NSString\|CFString' $R"
@@ -95,7 +97,7 @@ panelkeys() {   # <DisplaySettings.h> <StatusBar.x>
     && fno 'static BOOL DMDispPanelEscape(NSSet<UIPress *> *presses) {' "$1" | grep -qF 'if (!gDMDispPanel || !gDMDispPanelKeys) return NO;' \
     && [ "$(grep -c 'DMSpringBoardFocusLock(' "$1")" = 1 ] \
     && fno 'static void DMCloseOverlaysForScreenOff(void) {' "$2" | grep -qF 'DMDispPanelClose(@"the screen went off");' \
-    && grep -qF 'sym MacStatusBarCore ^_*(DMDisp(KeyOfScreen|DesktopScreen|PanelSendEvent)$|MSBDDisp[A-Z]) transparent' $M
+    && grep -qF 'sym MacStatusBarCore ^(?!.*\.cold\.\d+$)_*(DMDisp(KeyOfScreen|DesktopScreen|PanelSendEvent)$|MSBDDisp[A-Z]) transparent' $M
 }
 check "  ... the TV panel holds the keys only while it is the key target (opened, clicked last); a click elsewhere gives them back; Esc is its own only then; the screen going off closes it" "panelkeys $D $S"
 cp $S "$W/sb-off.x"; python3 -I -c 'import sys; p=sys.argv[1]; s=open(p).read(); a="    DMDispPanelClose(@\"the screen went off\");"; assert s.count(a)==1; open(p,"w").write(s.replace(a,""))' "$W/sb-off.x"
@@ -112,9 +114,9 @@ check "the Display title: right of Window, before Audio, only while a display is
    && grep -q 'if (DMDispMenuWanted()) amReserve += MAX(DMAMTitleWidth(@\"Display\", timeFont), kTitleMinShown) + amGap;' $S \
    && grep -q 'else if (b == objc_getAssociatedObject(fg, kDispButtonKey)) DMDispMenuOpen(b);' $S"
 check "  ... in every list of the bar's titles (hidden together, hovers, the menu check, colours): wherever Window's is, Display's is" \
-  "[ \$(grep -c 'kWinButtonKey, kAudioButtonKey' $S) = 0 ] && [ \$(grep -c 'kWinButtonKey, kDispButtonKey, kAudioButtonKey' $S) -ge 7 ] \
+  "[ \$(grep -c 'kWinButtonKey, kAudioButtonKey' $S) = 0 ] && [ \$(cat $S ../statusbar/MSBDDebugTriggers.x | grep -c 'kWinButtonKey, kDispButtonKey, kAudioButtonKey') -ge 7 ] \
    && [ \$(grep -c 'objc_getAssociatedObject(fg, kWinButtonKey)).hidden = YES;' $S) = \$(grep -c 'objc_getAssociatedObject(fg, kDispButtonKey)).hidden = YES;' $S) ] \
-   && grep -q 'kWinLabelKey, kDispLabelKey, kAudioLabelKey, kDateProxyKey' $S && grep -q '\"go\", \"window\", \"display\", \"audio\",' $S"
+   && grep -q 'kWinLabelKey, kDispLabelKey, kAudioLabelKey, kDateProxyKey' $S && grep -q '\"go\", \"window\", \"display\", \"audio\",' ../statusbar/MSBDDebugTriggers.x"
 check "  ... its rows: name and mode, its own desktop or a mirror (read only), Display Settings... only on 16+ with Display Settings on" \
   "fn '__attribute__((noinline)) static void DMDispMenuOpen(UIButton *btn) {' $D && grep -q 'initWithTitle:line enabled:NO' \$W/fn \
    && grep -q 'initWithTitle:(extended ? @\"Extended Display\" : @\"Mirroring the iPad\") enabled:NO' \$W/fn \
@@ -133,7 +135,7 @@ check "made to fail: the menu reading the display with Display Settings off (no 
 check "made to fail: the switched-off menu deriving the display's key" "! menuplain $W/ds-plain2.h"
 check "the title comes and goes with a display; started with the layer" \
   "fn 'static void DMDispSettingsInit(void) {' $D && grep -q 'UIScreenDidConnectNotification, UIScreenDidDisconnectNotification' \$W/fn && grep -q 'if (!DMCtorSkip(\"dispsettings\")) DMDispSettingsInit();' $S \
-   && grep -q '#include \"DisplaySettings.h\"' $S"
+   && grep -q '^// ==== SECTION: DisplaySettings.h ====$' ../statusbar/MSBDDisplayRegistry.m"
 check "public text in the window and the menu: no em dash, no --" \
   "! grep -n '@\"[^\"]*\($EM\|$EN\| -- \)[^\"]*\"' $D | grep -q . && ! grep -q '$EM\|$EN' $R $ST"
 # ---- the crash map

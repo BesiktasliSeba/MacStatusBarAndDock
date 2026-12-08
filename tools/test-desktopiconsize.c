@@ -5,7 +5,7 @@
 #include <math.h>
 #include "../common/DesktopIconSize.h"
 #include <sys/param.h>   // (MIN / MAX, which DesktopPlace.h takes from Foundation in SpringBoard)
-#include "../statusbar/DesktopPlace.h"
+#include "../common/DesktopPlace.h"
 static int fails = 0, checks = 0;
 static void Check(int ok, const char *what) { checks++; if (!ok) { fails++; printf("FAIL %s\n", what); } }
 static int Near(double a, double b) { return fabs(a - b) < 1e-9; }

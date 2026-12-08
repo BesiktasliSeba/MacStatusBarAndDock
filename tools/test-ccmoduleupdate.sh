@@ -6,10 +6,13 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-P=${MSBD_TEST_CCPANEL:-../statusbar/CCPanel.h}
+if [ -n "$MSBD_TEST_CCPANEL" ]; then P="$MSBD_TEST_CCPANEL"; else
+  awk '/^\/\/ ==== SECTION: CCPanel\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CCPanel\.h ====$/{exit} f{print}' ../statusbar/MSBDControlCenterToday.x > "$W/CCPanel.h"
+  P="$W/CCPanel.h"
+fi
 fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
 {
-  fn ../statusbar/StatusBar.x 'static BOOL DMCCTypes(id target, NSString *sel, const char *types) {'
+  fn ../statusbar/MSBDControlCenterToday.x 'static BOOL DMCCTypes(id target, NSString *sel, const char *types) {'
   awk '/^@interface DMCCPPanelController : UIViewController$/{f=1} f{print} f&&/^@implementation DMCCPPanelController$/{g=1} g&&/^@end$/{exit}' "$P"
   fn "$P" 'static void DMCCPDidFinish(id self, SEL _cmd, id grid, id module) {'
 } > "$W/ccmoduleupdate-gen.h"

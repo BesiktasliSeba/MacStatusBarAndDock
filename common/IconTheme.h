@@ -168,7 +168,16 @@ static Class MSBDIconThemableClass(void) {
 // SpringBoard's start, in a library's constructor (Activity Monitor's class is made there, statusbar/AppLibraryApps.h). The probe (MSBDIconThemeReady)
 // makes one of SpringBoard's icons and runs its chain, so it waits for the first picture asked after the start; it uses no UIKit (plain objects
 // stand for the pictures: SpringBoard's chain hands back whatever the data source gives).
+// (87, split-brain check: MacStatusBarCore's units -- StatusBar.x and its Wave 1 modules, built with -DMSBD_CORE_SHARED_STATE -- share ONE copy,
+// defined in MSBDSystemUtilities.m (MSBD_ICONTHEME_STATE_OWNER: the App Library icon's unit, where the probe first runs); every other image keeps its own
+// static copy as before)
+#if defined(MSBD_CORE_SHARED_STATE) && !defined(MSBD_ICONTHEME_STATE_OWNER)
+__attribute__((visibility("hidden"))) extern int gMSBDIconShape, gMSBDIconReady;
+#elif defined(MSBD_CORE_SHARED_STATE)
+__attribute__((visibility("hidden"))) int gMSBDIconShape = -1, gMSBDIconReady = -1;
+#else
 static int gMSBDIconShape = -1, gMSBDIconReady = -1;
+#endif
 static BOOL MSBDIconThemeShapeOK(void) {
     if (gMSBDIconShape >= 0) return gMSBDIconShape;
     gMSBDIconShape = 0;

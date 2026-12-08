@@ -7,8 +7,9 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-RULE0=${SMHOMERULE_H:-$PWD/../statusbar/SMHomeRule.h}; HOME0=${SMHOME_H:-$PWD/../statusbar/SMHome.h}
-run() {   # $1 rule header, $2 SMHome.h, $3 quiet, $4 a sed expression for the cut hide branch (made-to-fail); the test's exit status
+RULE0=${SMHOMERULE_H:-$PWD/../statusbar/SMHomeRule.h}
+if [ -n "${SMHOME_H:-}" ]; then HOME0="$SMHOME_H"; else awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMHome.h"; HOME0="$W/SMHome.h"; fi
+run() {   # $1 rule header, $2 SMHome.h, $3 quiet, $4 a sed expression for the cut hide branch (made-to-fail), $5 extra clang flags; the test's exit status
   local d=$W/b; rm -rf "$d"; mkdir -p "$d"
   awk '/^    if \(plan\[@"hide"\]\) \{/{f=1} f{print} f&&/^    \}$/{exit}' "$2" > "$d/hide-cut.h"
   [ -s "$d/hide-cut.h" ] || { echo "FAIL  SMHome.h's hide branch not found"; return 1; }
@@ -17,15 +18,21 @@ run() {   # $1 rule header, $2 SMHome.h, $3 quiet, $4 a sed expression for the c
   /usr/bin/grep -q '^static BOOL DMSMHomePressesAtHome(NSDictionary \*plan, long long prevEnv) ' "$1" && has=-DSMH_PRESS_RULE=2
   /usr/bin/grep -q '^static BOOL DMSMHomePressesAtHome(NSDictionary \*plan, long long prevEnv, BOOL folderShown) ' "$1" && has=-DSMH_PRESS_RULE=3
   if [ -n "$3" ]; then
-    clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -DSMH_RULE_H="\"$1\"" -DSMH_HIDE_CUT="\"$d/hide-cut.h\"" $has -o "$d/thr" test-smhomerule.m >/dev/null 2>&1 || return 2
+    clang -O2 -fobjc-arc -Wall -Wno-unused-function -I"$PWD/../common" -framework Foundation ${5:-} -DSMH_RULE_H="\"$1\"" -DSMH_HIDE_CUT="\"$d/hide-cut.h\"" $has -o "$d/thr" test-smhomerule.m >/dev/null 2>&1 || return 2
     "$d/thr" >/dev/null 2>&1
   else
-    clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -DSMH_RULE_H="\"$1\"" -DSMH_HIDE_CUT="\"$d/hide-cut.h\"" $has -o "$d/thr" test-smhomerule.m || return 1
+    clang -O2 -fobjc-arc -Wall -Wno-unused-function -I"$PWD/../common" -framework Foundation ${5:-} -DSMH_RULE_H="\"$1\"" -DSMH_HIDE_CUT="\"$d/hide-cut.h\"" $has -o "$d/thr" test-smhomerule.m || return 1
     "$d/thr"
   fi
 }
 rc=0
 run "$RULE0" "$HOME0" || rc=1
+# hold switch check: MSBD_PIN_HOME_SHIPPED=0 gives 1.8.9.5's pure hide plan for every pinned input
+if run "$RULE0" "$HOME0" quiet "" "-DMSBD_PIN_HOME_SHIPPED=0"; then
+  echo "PASS  hold switch: -DMSBD_PIN_HOME_SHIPPED=0 returns 1.8.9.5 hide plan"
+else
+  echo "FAIL  hold switch: -DMSBD_PIN_HOME_SHIPPED=0 failed"; rc=1
+fi
 # the keep branch takes the same rule (its press as before)
 if /usr/bin/grep -q 'BOOL pressAtHome = DMSMHomePressesAtHome(plan, prevEnv, gHomeFolder.showing);   // (SMHomeRule.h: the same rule as for the windows that go)' "$HOME0" \
    && [ "$(/usr/bin/grep -c 'BOOL pressAtHome = DMSMHomePressesAtHome(plan, prevEnv, gHomeFolder.showing);' "$HOME0")" = 2 ]; then echo "PASS  site: both branches of SMHome.h take DMSMHomePressesAtHome"
@@ -45,5 +52,8 @@ if [ -z "$SMHOMERULE_H$SMHOME_H" ]; then
   mtf "the hide branch pressing always" "" 's/DMSMHomeAfterKeep(press);/DMSMHomeAfterKeep(YES);/'
   mtf "the hide branch not asking for the folder looked at" "" 's/DMSMHomePressesAtHome(plan, prevEnv, gHomeFolder.showing)/DMSMHomePressesAtHome(plan, prevEnv, YES)/'
   mtf "the press not checked for the folder still open" "" 's/BOOL press = pressAtHome \&\& DMHomeFolderOpenNow();/BOOL press = pressAtHome;/'
+  mtf "pinHome not closing up roles when unpinned primary leaves" 's/BOOL own = hide\.count == 0;/BOOL own = YES;/' ""
+  mtf "pinHome omitting hide list when unpinned windows leave" 's/if (hide\.count) {/if (0 \&\& hide.count) {/' ""
+  mtf "pinHome keeping hide key when all windows are pinned (blocks Home press)" 's/return @{@"keep": keep, @"empty": empty, @"away": @\[\], @"atHome": @YES};/return @{@"keep": keep, @"empty": empty, @"hide": @[], @"away": @[], @"atHome": @YES};/' ""
 fi
 exit $rc

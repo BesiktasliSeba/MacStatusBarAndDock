@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the arrow keys and Space on the desktop (1.8.4.2, KT 9 Nov): the rule (common/DesktopArrows.h, test-desktoparrows.c) and the wiring in
 # statusbar/Desktop.h and Finder.h: the arrows, no modifier, move the selection; Command-Down still opens; Quick Look opened with Space follows it and
 # Space closes it; a key that closes Quick Look gives the desktop its keys back.
@@ -8,7 +9,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 clang -O0 -Wall -o "$W/t" test-desktoparrows.c && "$W/t" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-D=../statusbar/Desktop.h; F=../statusbar/Finder.h
+D=../statusbar/MSBDDesktopNotes.m; F=../statusbar/MSBDNativeWindowFinder.m
 check "the desktop includes the rule and is Quick Look's browser" "grep -qF '#include \"../common/DesktopArrows.h\"' $D && grep -qF 'UIContextMenuInteractionDelegate, DMQuickLookBrowser>' $D"
 check "the four arrows, no modifier, move the selection; Command-Down still opens" \
   "grep -qF 'case UIKeyboardHIDUsageKeyboardDownArrow: if (cmd && sel.count) { [self dm_openItems:sel]; return YES; } if (none) return [self dm_arrow:MSBD_STEP_DOWN]; break;' $D \

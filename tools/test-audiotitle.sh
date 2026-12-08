@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: system-menus
 # Mac test of the menu bar's Audio title (common/AudioTitle.h, test-audiotitle.c; 1.7.8): the system's "audio is playing somewhere" flag decides,
 # the sessions list only where the flag gives no answer -- then the wiring in StatusBar.x.
 set -e
@@ -8,7 +9,7 @@ clang -O2 -Wall -Wno-unused-function -o "$W/tat" test-audiotitle.c
 "$W/tat"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-S=../statusbar/StatusBar.x
+S=../statusbar/MSBDSystemMenus.m
 check "the title follows the shared rule, fed the flag as the controller gave it (1 / 0, -1 for no boolean) and the count of listed apps" \
   "grep -q 'int flag = \[v isKindOfClass:\[NSNumber class\]\] ? (\[v boolValue\] ? 1 : 0) : -1;' $S && grep -q 'playing = MSBDAudioTitlePlaying(flag, listed);' $S && grep -q 'listed = (long)ids.count;' $S"
 check "  ... a listed session no longer forces the title on by itself (the A12Z's muted Spotify preview)" \

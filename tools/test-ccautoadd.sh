@@ -5,11 +5,13 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tca" test-ccautoadd.m
 "$W/tca" crash-fixtures/installed   # (the real lists of the test iPads: private, a SKIP without them)
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-S=../statusbar/StatusBar.x
+cat $W/m02/StatusBar.x ../statusbar/MSBDControlCenterToday.x > "$W/StatusBar-m06.x"
+S="$W/StatusBar-m06.x"
 check "the marker is kept in our main preferences (MSB_DOMAIN), which the package's removal leaves" \
   "awk '/^static void DMCCAutoAddMark\\(/{f=1} f&&/CFPreferencesSetValue\\(.*MSB_DOMAIN/{print \"ok\"; exit} f&&/^}/{exit}' $S | grep -q ok && ! grep -n 'com.besiktasliseba.macstatusbar.plist' ../layout/DEBIAN/postrm ../layout/DEBIAN/prerm"
 check "added through Control Center's settings provider, as Settings' + (the list with ours at the end)" \

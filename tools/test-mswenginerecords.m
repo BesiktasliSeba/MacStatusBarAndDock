@@ -275,12 +275,12 @@ int main(void) {
         CHECK([w isEqual:@{TIPS: @2}] && !aside.count, "... and it stays when the aside is used up after the restore");
 
         // ---- as built ----
-        NSString *header = [NSString stringWithContentsOfFile:@"../statusbar/MacSwitcher.h" encoding:NSUTF8StringEncoding error:nil];
+        NSString *header = [NSString stringWithContentsOfFile:@"../statusbar/MSBDMacSwitcher.m" encoding:NSUTF8StringEncoding error:nil];
         NSRange fold = [header rangeOfString:@"static void DMMSWFoldWindowKeys(void) {"];
         CHECK(fold.location != NSNotFound, "as built: DMMSWFoldWindowKeys is there");
         NSString *body = fold.location == NSNotFound ? @"" : [header substringWithRange:NSMakeRange(fold.location, MIN((NSUInteger)500, header.length - fold.location))];
         CHECK([body rangeOfString:@"MSWRecordsCopyToApps(gMSWWinDesk, gMSWWinFrame)"].location != NSNotFound && [body rangeOfString:@"removeObjectForKey"].location == NSNotFound, "as built: the fold copies, it takes no record away");
-        NSString *smh = [NSString stringWithContentsOfFile:@"../statusbar/MacSwitcherSM.h" encoding:NSUTF8StringEncoding error:nil];
+        NSString *smh = [NSString stringWithContentsOfFile:@"../statusbar/MSBDMacSwitcher.m" encoding:NSUTF8StringEncoding error:nil];
         NSRange once = [smh rangeOfString:@"static BOOL asideDone = NO;"], putAside = [smh rangeOfString:@"MSWRecordsPutAside(gMSWWinDesk, gMSWWinFrame, gMSWAsideDesk, gMSWAsideFrame)"];
         CHECK(once.location != NSNotFound && putAside.location != NSNotFound && putAside.location > once.location && putAside.location - once.location < 200, "as built: the file's app records go aside once per start");
         CHECK([smh rangeOfString:@"gMSWAsideDesk[k] ="].location == NSNotFound, "as built: the tick's check puts nothing aside");
@@ -302,7 +302,7 @@ int main(void) {
               && useUp.location != NSNotFound && useUp.location > allStages.location && foldLater.location != NSNotFound && foldLater.location > useUp.location, "as built: the tick, its restore over: what is still aside, for every desktop's windows, before the copies");
         CHECK(savedToo.location != NSNotFound && savedToo.location > allStages.location && savedToo.location < useUp.location, "as built: ... and for the saved state's (no restore in this start)");
         CHECK([header rangeOfString:@"gMSWWinDesk[b] = d = MSWDeskForNewWindow(b, gMSWAsideDesk, gMSWDesks, cur);"].location != NSNotFound && [header rangeOfString:@"gMSWWinDesk[b] = d = @(cur);"].location == NSNotFound, "as built: a new window takes its entry aside before the current desktop");
-        NSString *sbx = [NSString stringWithContentsOfFile:@"../statusbar/StatusBar.x" encoding:NSUTF8StringEncoding error:nil];
+        NSString *sbx = [[NSString stringWithContentsOfFile:@"../statusbar/StatusBar.x" encoding:NSUTF8StringEncoding error:nil] ?: @"" stringByAppendingString:[NSString stringWithContentsOfFile:@"../statusbar/MSBDWindowCore.x" encoding:NSUTF8StringEncoding error:nil] ?: @""];
         CHECK([sbx rangeOfString:@"gMSWWinDesk[k].integerValue != cur && MSWRecordIsWindowHere(k, appsOnly)) [out addObject:b]"].location != NSNotFound, "as built: the Dock's dots of windows away leave a Stage Manager window's record out on such an engine");
         CHECK([sbx rangeOfString:@"DMMSWRecordsBeforeRestore(savedApps);"].location != NSNotFound && [sbx rangeOfString:@"DMMSWRecordsBeforeRestore(nil);"].location != NSNotFound, "as built: DMRestoreWindows asks for them");
     }

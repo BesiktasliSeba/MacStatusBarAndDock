@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of the Desktop's icons for items still arriving (1.8.4.2, KT 9 Nov: an app dragged from Finder showed white until the next icon was added):
 # the rule (common/DesktopSettle.h, test-desktopsettle.c) and the wiring in statusbar/Desktop.h, Finder.h, DesktopCorner.h.
 set -e
@@ -7,7 +8,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 clang -O0 -Wall -o "$W/t" test-desktopsettle.c && "$W/t" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-D=../statusbar/Desktop.h; F=../statusbar/Finder.h; C=../statusbar/DesktopCorner.h
+D=../statusbar/MSBDDesktopNotes.m; F=../statusbar/MSBDNativeWindowFinder.m; C=../statusbar/MSBDDesktopNotes.m
 check "the desktop includes the rule" "grep -qF '#include \"../common/DesktopSettle.h\"' $D"
 check "each listing notes which .app has no Info.plist saying which app it is yet" "grep -qF 'NSMutableSet *noBundle = [NSMutableSet set];' $D && grep -qF 's->_noBundle = noBundle;' $D"
 check "an app drawn without its bundle is drawn again once it has come, whatever its date" "grep -qF 'if (!noBundle && [_drawnNoBundle containsObject:it.name]) { newItem = YES;' $D"

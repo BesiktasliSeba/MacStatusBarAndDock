@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # test-typingturn.sh: a turn while a desktop name or a sticky note is typed (1.8.8.2). The desktop's typing window (Desktop.h DMDesktopRenameHost,
 # a SpringBoard orientation window of our own) fitted its turned container only in its own layout pass, which a turn did not always bring (the
 # window keeps its bounds through a turn: iPadOS 16.7.7 {768, 1024} both ways): the field and the note followed to their place, but their text
@@ -72,15 +73,15 @@ rules = [l.split() for l in open(sys.argv[1]) if l.strip() and not l.startswith(
 sym = [(re.compile(f[2]), f[3]) for f in rules if len(f) >= 4 and f[0] == 'sym' and f[1] == 'MacStatusBarCore']
 fil = [(re.compile(f[2]), f[3]) for f in rules if len(f) >= 4 and f[0] == 'file' and f[1] == 'MacStatusBarCore']
 first = lambda rs, s: next((t for rx, t in rs if rx.search(s)), None)
-want = first(sym, '_DMDesktopRenameLayout') or first(fil, 'Desktop.h')
-got = [first(sym, n) or first(fil, 'Desktop.h') for n in ('_DMDesktopRenameTurned', '_DMDesktopTurnArgs', '___DMDesktopRenameTurned_block_invoke')]
+want = first(sym, '_DMDesktopRenameLayout') or (first(fil, 'Desktop.h') or first(fil, 'MSBDDesktopNotes.m'))
+got = [first(sym, n) or (first(fil, 'Desktop.h') or first(fil, 'MSBDDesktopNotes.m')) for n in ('_DMDesktopRenameTurned', '_DMDesktopTurnArgs', '___DMDesktopRenameTurned_block_invoke')]
 sys.exit(0 if want and all(g == want for g in got) else 1)
 PY"
   ck "no em or en dash in Desktop.h or this test" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' $D test-typingturn.sh test-typingturn.m"
   return $n
 }
 
-D0=$R0/statusbar/Desktop.h; RR0=$R0/tools/crashmap-rules.txt
+D0=$R0/statusbar/MSBDDesktopNotes.m; RR0=$R0/tools/crashmap-rules.txt
 echo "== (1) the real code (Mac Catalyst)"
 harness "$D0" "$W/h" "" || fails=1
 echo "== (2) the wiring"

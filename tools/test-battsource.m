@@ -160,6 +160,12 @@ static uint32_t TRegister(const char *name, int *token, dispatch_queue_t q, noti
 #define CACurrentMediaTime TNow
 #define notify_register_dispatch TRegister
 #include "bs-read.inc"
+// (1.8.9.6 Show Time Until Full, statusbar/MSBDSystemMenus.m: off here, as by default -- no line, nothing timed; its own test: test-chargeestimate.sh)
+#define DM_FEATURE_MARK(name) do { } while (0)
+static void DMBattEstSeen(DMBattInfo b) {}
+static int DMBattEstTarget(DMBattInfo b, uint64_t word, int whyNow) { return 0; }
+static void DMBattEstFeed(DMBattInfo b, int target) {}
+static int DMBattEstLine(DMBattInfo b, int target, char *buf, size_t n) { return 0; }
 #include "bs-why.inc"
 #include "bs-rows.inc"
 #include "bs-items.inc"

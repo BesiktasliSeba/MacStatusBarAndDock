@@ -133,6 +133,25 @@ int main(void) {
     CHECK(MSBDPinTailInOrder(three, 3, 2) == 0, "T8h: more pinned stages than subviews: not called in order");
     CHECK(MSBDPinTailInOrder(three, 3, 3) == 1, "T8i: only pinned stages, in rank order: nothing to move");
 
+    // T9: Pinned windows kept over the Home Screen when Home Minimizes Windows runs (MSBDPinKeepsAtHome)
+    MSBDPinInit(&st);
+    MSBDPinAdd(&st, "stage:com.apple.mobilenotes", 0 /* built-in */, 0 /* Desktop 0 */);
+    MSBDPinAdd(&st, "stage:com.apple.safari", 1 /* external TV */, 0);
+#if MSBD_PIN_HOME_SHIPPED
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.mobilenotes", 0, 0, 0) == 1, "T9a: pinned on current display and desktop stays at Home");
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.mobilenotes", 0, 1, 0) == 0, "T9b: pinned on another Mac Switcher desktop is not active here");
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.safari", 0, 0, 0) == 0, "T9c: pinned on external TV display is not counted on built-in display");
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.safari", 1, 0, 0) == 1, "T9d: pinned on external display matches display 1");
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.mobilenotes", 0, 0, 1 /* pinHomeSkipped */) == 0, "T9e: crash guard skip on pinHome disables Home exemption while keeping pin");
+    CHECK(MSBDPinIsPinned(&st, "stage:com.apple.mobilenotes") == 1, "T9f: pinHome skip leaves Pin Window itself intact");
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.calculator", 0, 0, 0) == 0, "T9g: unpinned window minimizes at Home");
+    CHECK(MSBDPinKeepsAtHome(NULL, "stage:com.apple.mobilenotes", 0, 0, 0) == 0 && MSBDPinKeepsAtHome(&st, "", 0, 0, 0) == 0, "T9h: null/empty inputs return 0");
+#else
+    CHECK(MSBDPinKeepsAtHome(&st, "stage:com.apple.mobilenotes", 0, 0, 0) == 0 &&
+          MSBDPinKeepsAtHome(&st, "stage:com.apple.safari", 1, 0, 0) == 0,
+          "T9hold: MSBD_PIN_HOME_SHIPPED=0 disables pinned-at-Home everywhere");
+#endif
+
     if (gFails == 0) {
         printf("PASS: test-windowpin (%d checks)\n", gChecks);
         return 0;

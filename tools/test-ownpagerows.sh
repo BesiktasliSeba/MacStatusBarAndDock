@@ -50,7 +50,7 @@ check "Double-Tap a Title Bar to stays with Stage Manager as the engine, on the 
   "grep -q '#define kMSBDTitleDoubleTapRowKey @\"titleBarDoubleTap\"' $R && grep -q '#define kMSBDTitleDoubleTapKey \"titleBarDoubleTap\"' ../statusbar/TitleBarRule.h \
    && awk '/^static inline BOOL MSBDStageManagerKeepsRow\\(NSString \\*key\\) \\{/,/^}/' $R | grep -q '\\[key isEqualToString:kMSBDTitleDoubleTapRowKey\\]' \
    && grep -q '(s.stageManagerEngine && !MSBDStageManagerKeepsRow(key))' $R && grep -q 'BOOL itsToo = MSBDStageManagerKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier));' $P \
-   && grep -q 'case kDMTitleSM: {' ../statusbar/TitleBarTap.h && grep -q 'act = ^(NSString \\*why) { DMTitleTapSMWindow(key, why); };' ../statusbar/TitleBarTap.h \
+   && grep -q 'case kDMTitleSM: {' ../statusbar/MSBDWindowCore.x && grep -q 'act = ^(NSString \\*why) { DMTitleTapSMWindow(key, why); };' ../statusbar/MSBDWindowCore.x \
    && plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Windows.plist | python3 -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; g=None; r=[]
 for x in it:
     g = x.get(\"id\") if x.get(\"cell\")==\"PSGroupCell\" else g
@@ -63,7 +63,7 @@ check "with no working engine Double-Tap a Title Bar to stays, as Finder's and T
    && grep -q 'if (!hiding || windowsGroup || MSBDNoEngineKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier))) \\[kept addObject:sp\\];' $P \
    && [ \$(grep -c 'Finder and TextEdit windows still use this setting.' $P) = 1 ] \
    && grep -q 'if (windowsGroup) \\[sp setProperty:@\"Finder and TextEdit windows still use this setting.\" forKey:@\"footerText\"\\];' $P \
-   && grep -q 'DMTitleTapAttach(_titleBar, kDMTitleNative);' ../statusbar/NativeWindow.h && grep -q 'CGRect fill = DMLayoutFrameInArea(@\"fill\", DMNativeDesktop(), \\[UIScreen mainScreen\\].bounds.size);' ../statusbar/TitleBarTap.h"
+   && grep -q 'DMTitleTapAttach(_titleBar, kDMTitleNative);' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'CGRect fill = DMLayoutFrameInArea(@\"fill\", DMNativeDesktop(), \\[UIScreen mainScreen\\].bounds.size);' ../statusbar/MSBDWindowCore.x"
 check "with no working engine New Windows Open at Fill and Snap Windows to Edges (1.8.6) go too, on the page (their rows; Window Behavior stays) and in the search: every window they size or snap is an engine's (audit 1.8.3 M4)" \
   "grep -q '#define kMSBDNewWindowsFillRowID @\"NEW_WINDOWS_FILL\"' $R && grep -qF 'if (([ident isEqualToString:kMSBDNewWindowsFillRowID] || [ident isEqualToString:kMSBDSnapRowID]) && !s.engineWorks) return YES;' $R \
    && grep -qF 'if ([sp.identifier isEqualToString:kMSBDNewWindowsFillRowID] || [sp.identifier isEqualToString:kMSBDSnapRowID] || [sp.identifier isEqualToString:kMSBDKeepCoveredRowID]) continue;' $P \
@@ -72,4 +72,10 @@ for x in it:
     g = x.get(\"id\") if x.get(\"cell\")==\"PSGroupCell\" else g
     r += [g] if x.get(\"key\")==\"newWindowsFill\" else []
 sys.exit(0 if r==[\"WINDOW_BEHAVIOR_GROUP\"] else 1)'"
+check "Group Notifications by App's row (1.8.9.6): the search's state and the Lock Screen page ask the same rule as the hosts (MLNotifGroupsOffered)" \
+  "grep -qF 's.lockGroupNotifsOff = !MLNotifGroupsOffered([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);' $ST && grep -qF '#include \"MacLockNotifHostKind.h\"' $R \
+   && grep -qF 'if (lock && s.lockGroupNotifsOff && [ident isEqualToString:kMSBDLockGroupNotifsRowID]) return YES;' $R && grep -qF '#define kMSBDLockGroupNotifsRowID @\"MLS_GROUP_NOTIFS\"' $R \
+   && grep -qF 'if (!MLNotifGroupsOffered(os)) {' ../statusbar/macstatusbarprefs/MSBMacLockScreenController.m \
+   && grep -qF 'if ([sp.identifier isEqualToString:@\"MLS_GROUP_NOTIFS\"]) [specs removeObject:sp];' ../statusbar/macstatusbarprefs/MSBMacLockScreenController.m \
+   && grep -qF '[f rangeOfString:@\" Group Notifications by App\"]' ../statusbar/macstatusbarprefs/MSBMacLockScreenController.m"
 [ $fails = 0 ] && echo "test-ownpagerows: wiring checks pass" || { echo "test-ownpagerows: wiring checks FAILED"; exit 1; }

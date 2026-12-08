@@ -12,8 +12,9 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-H0=${EMR_H:-../statusbar/EditMenuRoom.h}; R0=${EMR_RULE:-../common/EditMenuRoom.h}
-SB=../statusbar/StatusBar.x; CR=crashmap-rules.txt
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+if [ -n "${EMR_H:-}" ]; then H0="$EMR_H"; else awk '/^\/\/ ==== SECTION: EditMenuRoom\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: EditMenuRoom\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/orig-EditMenuRoom.h"; H0="$W/orig-EditMenuRoom.h"; fi; R0=${EMR_RULE:-../common/EditMenuRoom.h}
+SB=$W/m02/StatusBar.x; CR=crashmap-rules.txt
 fnz() { awk -v s="$2" '!f && index($0, s) == 1 { f = 1 } f { print } f && /^}/ { exit }' "$1"; }   # (to the first "}" at a line's start)
 fn() { awk -v s="$2" '!f && index($0, s) == 1 { f = 1 } f { print; t = $0; o = gsub(/\{/, "", t); t = $0; c = gsub(/\}/, "", t); d += o - c; if (d <= 0) exit }' "$1"; }
 SCEN="main skip badksd bad16 no18 mid17"
@@ -21,8 +22,9 @@ SCEN="main skip badksd bad16 no18 mid17"
 build() {   # $1 statusbar header, $2 rule, $3 dir, $4 quiet: the harness on that code, release and DEBUG
   local d=$3 dbg; mkdir -p "$d/sb" "$d/common"
   # (SpringBoard's helpers as written: two functions up to their closing brace at the line's start, and the one-line getter)
-  { fnz ../statusbar/SMEngineAPI.h 'static NSString *DMSMNormEncoding(const char *e) {'; fnz ../statusbar/SMEngineAPI.h 'static NSString *DMSMExpect(const char *ret, ...) {'
-    grep '^static NSString \*DMSMSigOfMethod(Method m) { return .*; }$' ../statusbar/SMEngineAPI.h; } > "$d/cut-sig.h"
+  awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$d/SMEngineAPI.h"
+  { fnz "$d/SMEngineAPI.h" 'static NSString *DMSMNormEncoding(const char *e) {'; fnz "$d/SMEngineAPI.h" 'static NSString *DMSMExpect(const char *ret, ...) {'
+    grep '^static NSString \*DMSMSigOfMethod(Method m) { return .*; }$' "$d/SMEngineAPI.h"; } > "$d/cut-sig.h"
   grep -q '^static NSString \*DMSMSigOfMethod' "$d/cut-sig.h" && grep -q '^static NSString \*DMSMExpect' "$d/cut-sig.h" || { echo "FAIL  the signature helpers were not found in SMEngineAPI.h"; return 99; }
   if [ -f "$1" ]; then
     # (UIKit's class names pointed at the stand-ins: the Mac's own UIKit is never hooked)
@@ -68,8 +70,8 @@ echo "== where it plugs in"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
 if [ -f "$H0" ]; then
-  check "StatusBar.x includes EditMenuRoom.h once, after PointerRegion.h (SMEngineAPI.h's signature helpers and the crash guard's reader are above)" \
-    "[ \$(grep -c '^#include \"EditMenuRoom.h\"' $SB) = 1 ] && awk '/^#include \"SMEngineAPI.h\"/{a=NR} /^#include \"PointerRegion.h\"/{b=NR} /^#include \"EditMenuRoom.h\"/{c=NR} END{exit !(a && b && c == b + 1)}' $SB"
+  check "StatusBar.x imports MSBDMenuBar.h after MSBDInputRouter.h / MSBDStageManager.h and MSBDMenuBar.x folds EditMenuRoom.h once" \
+    "[ \$(grep -c '^#import \"MSBDMenuBar.h\"' $SB) = 1 ] && awk '/^#import \"MSBDInputRouter.h\"/{p=NR} /^#import \"MSBDStageManager.h\"/{a=NR} /^#import \"MSBDMenuBar.h\"/{m=NR} END{exit !(p && a > p && m > a)}' $SB && [ \$(grep -c '^// ==== SECTION: EditMenuRoom.h ====$' ../statusbar/MSBDMenuBar.x) = 1 ] && grep -q '^// ==== SECTION: PointerRegion.h ====$' ../statusbar/MSBDInputRouter.x && grep -q '^// ==== SECTION: SMEngineAPI.h ====$' ../statusbar/MSBDStageManager.x"
   check "%ctor puts it in once, with the Mac status bar: after the Stock Status Bar return, before the preferences are read" \
     "[ \$(grep -c 'DMEditMenuRoomInit()' $SB) = 1 ] && awk '/^%ctor \{/{k=NR} k && /^    if \(gStockBar\) \{/{s=NR} k && /DMEditMenuRoomInit\(\);/{e=NR} k && /DMLoadPrefs\(\);/ && !p{p=NR} END{exit !(k && s && e > s && p > e)}' $SB \
      && grep -qF '    if (!DMCtorSkip(\"editmenu\")) DMEditMenuRoomInit();' $SB"

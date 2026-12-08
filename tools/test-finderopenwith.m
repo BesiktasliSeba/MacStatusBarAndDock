@@ -6,7 +6,11 @@
 #import <Foundation/Foundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #include <stdio.h>
-#include "../statusbar/FinderOpenWith.h"
+#import "MSBDNativeTestStubs.h"
+#define DMFinderOpenWithCatchAll MSBDTestFinderOpenWithCatchAll
+#define DMFinderOpenWithRank MSBDTestFinderOpenWithRank
+#define DMFinderOpenWithOrder MSBDTestFinderOpenWithOrder
+#define DMFinderOpenWithInbox MSBDTestFinderOpenWithInbox
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

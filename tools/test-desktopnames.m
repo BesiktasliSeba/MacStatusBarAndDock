@@ -3,7 +3,7 @@
 // desktop, kept while the Desktop folder itself is missing; the menu's row; Settings' switch for every name. Run by test-desktopnames.sh.
 #import <Foundation/Foundation.h>
 #include <stdio.h>
-#include "../statusbar/DesktopNames.h"
+#include "../common/DesktopNames.h"
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)

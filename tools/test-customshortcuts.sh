@@ -8,11 +8,13 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/tcs" test-customshortcuts.c
 "$W/tcs"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-R=../common/CustomShortcutsRule.h; C=../statusbar/CustomShortcuts.h; B=../appbridge/AppBridge.x; S=../statusbar/StatusBar.x; P=../macsettings/CustomShortcuts.x; KB=../macsettings/KeyboardSettings.x
+awk '/^\/\/ ==== SECTION: CustomShortcuts\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CustomShortcuts\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/CustomShortcuts.h"
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; R=../common/CustomShortcutsRule.h; C="$W/CustomShortcuts.h"; B=../appbridge/AppBridge.x; S="$W/m07/StatusBar.x"; P=../macsettings/CustomShortcuts.x; KB=../macsettings/KeyboardSettings.x   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 A=../statusbar/macstatusbarprefs/MSBAcknowledgementsController.m; RL=../statusbar/macstatusbarprefs/MSBRootListController.m
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
 check "KeyPilot's license: its MIT text in the repository (third_party/KeyPilot/LICENSE), copied into the package next to our libraries; the notice in the ported rules" \
@@ -39,7 +41,7 @@ check "  ... the actions: an installed app by our own opening (no BigBoss open),
 check "  ... a chord held for a shortcut is no volume or backlight tap; the rules read at each change of Settings; started a moment after SpringBoard starts" \
   "fn 'static void DMCSRun(NSDictionary \*r, NSUInteger i) {' $C && grep -q 'notify_post(kMSBDModTapUsedNote);' \$W/fn \
    && grep -q 'notify_register_dispatch(kMSBDCSChanged, &token, dispatch_get_main_queue(), ^(int t) { DMCSLoad(); });' $C \
-   && grep -q 'DMCustomShortcutsStart(); });   // Custom Shortcuts' $S && grep -q '#include \"CustomShortcuts.h\"' $S"
+   && grep -q 'DMCustomShortcutsStart(); });   // Custom Shortcuts' $S && grep -q '^// ==== SECTION: CustomShortcuts.h ====$' ../statusbar/MSBDInputRouter.x"
 check "  ... the key commands are registered again whenever they change (their input and modifiers, not the rules' count); SpringBoard keeps only rules that pass the record-time checks" \
   "fn 'static void DMCSPublish(void) {' $C && grep -q 'NSString \*sig = DMCSKeySignature();' \$W/fn && grep -q 'if (\[sig isEqualToString:last\]) return;' \$W/fn && ! grep -q 'gCSRules hash' $C \
    && fn 'static inline BOOL MSBDCSRuleUsable(NSDictionary \*r) {' $R && grep -q '== kMSBDCSOK;' \$W/fn"
@@ -92,13 +94,13 @@ check "  ... republished when a hardware keyboard comes or goes: GraphicsService
    && grep -q 'int now = DMCSKeyboard() ? 1 : 0;' \$W/fn \
    && grep -q 'notify_register_dispatch(MSBD_KEYBOARD_CHANGED, &keyboard, dispatch_get_main_queue(), ^(int t) { DMCSKeyboardTick(); });' $C \
    && grep -q '#define MSBD_KEYBOARD_CHANGED \"GSEventHardwareKeyboardAvailabilityChangedNotification\"' ../common/InputDevices.h \
-   && grep -q '^    DMCSKeyboardTick();' $S && grep -q '^static void DMCSKeyboardTick(void);' $S \
+   && grep -q '^    DMCSKeyboardTick();' $S && grep -q '^MSBD_INTERNAL void MSBDInput_DMCSKeyboardTick(void);$' ../statusbar/MSBDInputRouter.h \
    && [ \$(grep -n '^    DMCSKeyboardTick();' $S | cut -d: -f1) -gt \$(grep -n '^static void DMTickBody(void) {' $S | cut -d: -f1) ]"
 check "  ... checked again on each post of the rules' or the wanted state, and whenever the app in front changes (the 0.2 s tick)" \
   "fn 'static void DMCustomShortcutsStart(void) {' $C && grep -q 'notify_register_dispatch(kMSBDCSRulesState, &rules, dispatch_get_main_queue(), ^(int t) { DMCSPublishStates(); });' \$W/fn \
    && grep -q 'notify_register_dispatch(kMSBDCSWantedState, &wanted, dispatch_get_main_queue(), ^(int t) { DMCSPublishStates(); });' \$W/fn \
    && fn 'static void DMCSFrontChanged(void) {' $C && grep -q 'if (!gCSStarted) return;' \$W/fn && grep -q 'DMCSPublishStates();' \$W/fn \
-   && grep -q '^    if (realChanged || frontChanged) DMCSFrontChanged();' $S && grep -q '^static void DMCSFrontChanged(void);' $S"
+   && grep -q '^    if (realChanged || frontChanged) DMCSFrontChanged();' $S && grep -q '^MSBD_INTERNAL void MSBDInput_DMCSFrontChanged(void);$' ../statusbar/MSBDInputRouter.h"
 check "  ... a run posted by an app only with a hardware keyboard attached, at a press's pace (the bucket: 4 at once, one back each 0.15 s), then once per key by the app's way" \
   "fn 'static void DMCSRunFromApp(unsigned i) {' $C && grep -q 'if (!DMCSAppsTaken() || i >= gCSRules.count) return;' \$W/fn && grep -q 'static MSBDCSFromAppBucket bucket;' \$W/fn \
    && grep -q 'if (!MSBDCSFromAppTake(&bucket, CACurrentMediaTime() \* 1000.0)) return;' \$W/fn \

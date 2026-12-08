@@ -344,6 +344,58 @@ int main(void) {
            MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1150.0, 1, 0) &&
            !MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1500.0, 0, 0) &&
            MSBDChargePowerShouldEvaluate(&s0, &s1, 1000.0, 1900.0, 0, 0), 1);
+    MSBDChargePowerSnap sTrickle = s0; sTrickle.positiveAmp = 1;
+    Expect("  ... PMU trickle transition (-20 mA -> +85 mA, IsCharging still 0) evaluates at once",
+           !MSBDChargePowerSnapEqual(&s0, &sTrickle) && MSBDChargePowerShouldEvaluate(&s0, &sTrickle, 1000.0, 1005.0, 1, 0), 1);
+    // pause stay-awake when on power below the limit with zero/negative current into the battery; keep stay-awake for any net charge (PMU trickle too)
+    Expect("weak power: net current in: IsCharging 1 or positive Amperage (+87 mA PMU trickle with IsCharging 0)",
+           MSBDChargeNetCurrentIn(1, 0, 0) && MSBDChargeNetCurrentIn(0, 1, 87) && MSBDChargeNetCurrentIn(0, 1, 1) &&
+           !MSBDChargeNetCurrentIn(0, 1, 0) && !MSBDChargeNetCurrentIn(0, 1, -22) && !MSBDChargeNetCurrentIn(0, 1, -380) &&
+           !MSBDChargeNetCurrentIn(0, 0, 87), 1);
+    MSBDBattWhyIn bw = { .onAdapter = 1, .charging = 0, .ampKnown = 1, .amp = -380, .full = 0, .soc = 75, .ext = 1, .raw = 1, .watts = 2,
+                         .ncrKnown = 1, .ncr = MSBD_NCR_NO_POWER, .inhibit = -1, .tempKnown = 1, .tempCC = 2400, .pmu = 1, .obc = 0, .ourHold = 0 };
+    int wantPause = MSBD_CHARGE_WEAK_SLEEP_SHIPPED ? 1 : 0;
+    Expect("weak power: stay-awake pause: 2 W USB host (-380 mA) stays awake during 179 s settle, pauses at 180 s",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 179.0) == 0 &&
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 180.0) == wantPause, 1);
+    bw.amp = -22;
+    Expect("  ... hysteresis: reduced blank-screen drain (-22 mA) and 0 mA keep stay-awake paused",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 240.0) == wantPause, 1);
+    bw.amp = 0;
+    Expect("  ... 0 mA after 3 minutes also keeps stay-awake paused",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 240.0) == wantPause, 1);
+    bw.amp = 87;
+    Expect("  ... PMU trickle (+87 mA, IsCharging 0) keeps stay-awake active even after 10 minutes",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 600.0) == 0, 1);
+    bw.amp = -22; bw.ampKnown = 0; bw.ncr = 0;
+    Expect("  ... missing Amperage without an explicit battery stop reason never guesses pause",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 600.0) == 0, 1);
+    bw.ampKnown = 1; bw.charging = -1;
+    Expect("  ... unknown IsCharging (-1) never pauses stay-awake",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 600.0) == 0, 1);
+    bw.charging = 0; bw.ncr = MSBD_NCR_INHIBIT; bw.pmu = 0;
+    Expect("  ... explicit third-party ChargeInhibit pauses stay-awake at once (0 s), unless our hold just ended or leftover clear is pending",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 0.0) == wantPause &&
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 1, 0.0) == 0, 1);
+    bw.ourHold = 1;
+    Expect("  ... our own post-hold linger (ourHold 1) keeps stay-awake active",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 0.0) == 0, 1);
+    bw.ourHold = 0; bw.ncr = MSBD_NCR_WARM; bw.tempCC = 3800;
+    Expect("  ... battery too warm (38 C + bit) pauses stay-awake at once, and non-Charging states report 0",
+           MSBDChargeStayAwakePaused(kMSBDChargeAllow, kMSBDChargeStateCharging, bw, 0, 0.0) == wantPause &&
+           MSBDChargeStayAwakePaused(kMSBDChargeDown, kMSBDChargeStateComingDown, bw, 0, 600.0) == 0, 1);
+    MSBDChargeIn wp = { 80, 60, 1, 0, kMSBDChargeAllow, 1, 1, 1 }; wp.noChargePause = 1;
+    o = MSBDChargeDecide(wp);
+    Expect("weak power: MSBDChargeDecide: noChargePause drops keepAwake while keeping Allow + StateCharging",
+           o.action == kMSBDChargeAllow && o.state == kMSBDChargeStateCharging && o.keepAwake == !wantPause, 1);
+    wp.soc = 15;
+    o = MSBDChargeDecide(wp);
+    Expect("  ... below 20 % floor too (a 2 W port never holds a nearly empty battery awake to 0 %)",
+           o.action == kMSBDChargeAllow && o.state == kMSBDChargeStateCharging && o.keepAwake == !wantPause, 1);
+    wp.soc = 95;
+    o = MSBDChargeDecide(wp);
+    Expect("  ... coming down above the limit still keeps iPad awake",
+           o.action == kMSBDChargeDown && o.state == kMSBDChargeStateComingDown && o.keepAwake == 1, 1);
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

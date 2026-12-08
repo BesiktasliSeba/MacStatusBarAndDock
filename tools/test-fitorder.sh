@@ -12,10 +12,19 @@ clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tfo
 "$W/tfo"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-S=../statusbar/StatusBar.x; MS=../statusbar/MacSwitcher.h; MSM=../statusbar/MacSwitcherSM.h; P=../statusbar/SMFitPlan.h
+msbd_m08_sb() {
+  awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
+       /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
+       /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
+       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+}
+mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
+{ awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
+mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"
+S="$W/m07/StatusBar.x"; MS=../statusbar/MSBDMacSwitcher.m; MSM=../statusbar/MSBDMacSwitcher.m; P=../statusbar/SMFitPlan.h
 fn() { awk -v head="$2" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' "$1" > "$W/fn"; [ -s "$W/fn" ]; }   # (one function of a file, from its first line to its closing brace)
 check "the rule is FitPlan.h's, included by StatusBar.x before SMFitPlan.h and by SMFitPlan.h (whose DMSMFitPlanDecide runs it)" \
-  "awk '/^#include \"FitPlan.h\"/{f=NR} /^#include \"SMFitPlan.h\"/{s=NR} END{exit !(f && s == f + 1)}' $S && grep -q '^#include \"FitPlan.h\"' $P \
+  "awk '/^#include \"FitPlan.h\"/{f=NR} END{exit !f}' ../statusbar/MSBDWindowCore.x && awk '/^#include \"FitPlan.h\"/{f=NR} /^#include \"SMFitPlan.h\"/{s=NR} END{exit !(f && s > f)}' ../statusbar/MSBDStageManager.x && grep -q '^#include \"FitPlan.h\"' $P \
    && grep -q '^static NSDictionary<NSString \*, NSString \*> \*MSBDFitPlanKeepingPlaces(NSArray<NSString \*> \*windows, NSDictionary<NSString \*, NSString \*> \*was) {' ../statusbar/FitPlan.h"
 check "one list of default tiles (DMDefaultSlotNames is FitPlan.h's), and no plan of its own left anywhere (DMFitPlanAfterLeave gone)" \
   "grep -q '^static NSArray<NSString \*> \*DMDefaultSlotNames(NSUInteger n) { return MSBDFitDefaultTiles(n); }' $S && ! grep -q 'DMFitPlanAfterLeave' $S $MS $MSM $P"
@@ -71,8 +80,9 @@ check "  ... Mac Switcher: joining another desktop's tiles (new there), its arra
   "fn $MSM 'static void DMMSWSMFitJoin(NSString *b, NSInteger toId) {' && awk '/NSMutableDictionary \*had = \[was mutableCopy\];/{h=NR} /\[had removeObjectForKey:b\];/{r=NR} /\[slots addEntriesFromDictionary:MSBDFitPlanKeepingPlaces\(group, had\)\];/{a=NR} END{exit !(h && r == h + 1 && a == r + 1)}' \$W/fn \
    && fn $MSM 'static void DMMSWSMFitBringHere(NSString *k, NSInteger fromId) {' && grep -q 'slots = MSBDFitPlanKeepingPlaces(left, was);' \$W/fn \
    && fn $MSM 'static void DMMSWSMMoveFinish(NSString *b, NSInteger toId) {' && grep -q 'NSMutableDictionary<NSString \*, NSString \*> \*plan = left.count ? \[MSBDFitPlanKeepingPlaces(left, was) mutableCopy\] : nil;' \$W/fn"
+# (Wave 1 M13: MacSwitcher.h (none) and MacSwitcherSM.h (two) are both MSBDMacSwitcher.m: two there)
 check "no other site hands out the default tiles in an order: DMDefaultSlotNames only counts tiles (DMSMFitPlanDecide's two callers), sorts a desktop's slots (MacSwitcherSM.h) or repairs overlapping tiles by their frames" \
-  "[ \$(grep -c 'DMDefaultSlotNames(' $S) = 4 ] && [ \$(grep -c 'DMDefaultSlotNames(' $MS) = 0 ] && [ \$(grep -c 'DMDefaultSlotNames(' $MSM) = 2 ] \
+  "[ \$(grep -c 'DMDefaultSlotNames(' $S) = 4 ] && [ \$(grep -c 'DMDefaultSlotNames(' $MSM) = 2 ] \
    && fn $S 'static void DMFitRepairOverlappingSlots(void) {' && grep -q 'NSArray \*names = DMDefaultSlotNames(g.count);' \$W/fn"
 check "a crash in the rule is the windowing's (the crash guard turns Windowing off), not Resize Apps to Fit Windows' (^DMFit)" \
   "grep -q '^file MacStatusBarCore \^(WindowCards|WindowMinSize|WindowSize|FitPlan|SBLaunchRule|AerialHeld)\\\\.h\$ windowingEnabled' crashmap-rules.txt && ! grep -q '^static[^(]* \*\?DMFit[A-Za-z]*(' ../statusbar/FitPlan.h"

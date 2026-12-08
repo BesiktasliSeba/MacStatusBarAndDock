@@ -4,6 +4,8 @@
 # 30 Nov 2026 every .x file's hooks in SpringBoard, SpringBoardHome, SpringBoardFoundation, SpringBoardUIServices, CoverSheet, CoverSheetKit,
 # PlatterKit, UserNotificationsUIKit, UserNotificationsServer, UIKitCore, FrontBoard, FrontBoardServices, Preferences, PreferencesUI,
 # ControlCenterUI, BannerKit, BulletinBoard, MaterialKit, WiFiKitUI, CoreBrightness, QuartzCore, AVFAudio and AVFCore (1.8.9.3).
+# 7 Dec 2026 (F50R, 1.8.9.6): also the eight list calls Group Notifications by App's iPadOS 18 host MAKES (no hook; macsettings/MacLockNotifHost18.m
+# kCallSigs_MLNotifHost18, checked by test-hooktypes.sh), on 16.7.7, 17.5.1 and 18.5 (UserNotificationsUIKit).
 # Read by tools/test-hooktypes.sh. A method a version does not have has no line for that version; hooks whose methods are not read yet are
 # in hooktypes-unread.txt, other tweaks' classes in hooktypes-thirdparty.txt.
 # <iPadOS version> <TAB> -[Class selector] <TAB> <types as the runtime reports them> [<TAB> inherited -[Superclass selector] ...]
@@ -381,8 +383,15 @@
 16.7.7	-[KeyboardBrightnessClient setBrightness:forKeyboard:]	B28@0:8f16Q20
 16.7.7	-[KeyboardBrightnessClient suspendIdleDimming:forKeyboard:]	B28@0:8B16Q20
 16.7.7	-[MTLumaDodgePillView layoutSubviews]	v16@0:8
+16.7.7	-[NCNotificationListMutableSupplementaryViewConfiguration setGroupingIdentifier:]	v24@0:8@16
+16.7.7	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16
+16.7.7	-[NCNotificationListMutableSupplementaryViewConfiguration setPreventsUserDismissal:]	v20@0:8B16
 16.7.7	-[NCNotificationListSectionHeaderView layoutSubviews]	v16@0:8
 16.7.7	-[NCNotificationListSectionRevealHintView layoutSubviews]	v16@0:8
+16.7.7	-[NCNotificationListSupplementaryViewsSection identifier]	@16@0:8
+16.7.7	-[NCNotificationListSupplementaryViewsSection insertSupplementaryViewController:withConfiguration:]	v32@0:8@16@24
+16.7.7	-[NCNotificationListSupplementaryViewsSection removeSupplementaryViewController:]	v24@0:8@16
+16.7.7	-[NCNotificationListSupplementaryViewsSection supplementaryViewControllers]	@16@0:8
 16.7.7	-[NCNotificationListView _headerViewHeight]	d16@0:8
 16.7.7	-[NCNotificationListView layoutSubviews]	v16@0:8
 16.7.7	-[NCNotificationMasterList insertNotificationRequest:]	v24@0:8@16
@@ -391,6 +400,7 @@
 16.7.7	-[NCNotificationShortLookView layoutSubviews]	v16@0:8
 16.7.7	-[NCNotificationShortLookViewController _maximumNumberOfSecondaryTextLinesForProvidedStaticContent]	Q16@0:8
 16.7.7	-[NCNotificationStructuredListViewController insertNotificationRequest:]	v24@0:8@16
+16.7.7	-[NCNotificationStructuredListViewController insertSupplementaryViewsContainerAtListPosition:identifier:withDescription:]	@40@0:8Q16@24@32
 16.7.7	-[NCNotificationStructuredListViewController modifyNotificationRequest:]	v24@0:8@16
 16.7.7	-[NCNotificationStructuredListViewController removeNotificationRequest:]	v24@0:8@16
 16.7.7	-[NCNotificationStructuredListViewController revealNotificationHistory:animated:]	v24@0:8B16B20
@@ -718,8 +728,15 @@
 17.5.1	-[KeyboardBrightnessClient setBrightness:forKeyboard:]	B28@0:8f16Q20
 17.5.1	-[KeyboardBrightnessClient suspendIdleDimming:forKeyboard:]	B28@0:8B16Q20
 17.5.1	-[MTLumaDodgePillView layoutSubviews]	v16@0:8
+17.5.1	-[NCNotificationListMutableSupplementaryViewConfiguration setGroupingIdentifier:]	v24@0:8@16
+17.5.1	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16
+17.5.1	-[NCNotificationListMutableSupplementaryViewConfiguration setPreventsUserDismissal:]	v20@0:8B16
 17.5.1	-[NCNotificationListSectionHeaderView layoutSubviews]	v16@0:8
 17.5.1	-[NCNotificationListSectionRevealHintView layoutSubviews]	v16@0:8
+17.5.1	-[NCNotificationListSupplementaryViewsSection identifier]	@16@0:8
+17.5.1	-[NCNotificationListSupplementaryViewsSection insertSupplementaryViewController:withConfiguration:]	v32@0:8@16@24
+17.5.1	-[NCNotificationListSupplementaryViewsSection removeSupplementaryViewController:]	v24@0:8@16
+17.5.1	-[NCNotificationListSupplementaryViewsSection supplementaryViewControllers]	@16@0:8
 17.5.1	-[NCNotificationListView _headerViewHeight]	d16@0:8
 17.5.1	-[NCNotificationListView layoutSubviews]	v16@0:8
 17.5.1	-[NCNotificationMasterList insertNotificationRequest:]	v24@0:8@16
@@ -728,6 +745,7 @@
 17.5.1	-[NCNotificationShortLookView layoutSubviews]	v16@0:8
 17.5.1	-[NCNotificationShortLookViewController _maximumNumberOfSecondaryTextLinesForProvidedStaticContent]	Q16@0:8
 17.5.1	-[NCNotificationStructuredListViewController insertNotificationRequest:]	v24@0:8@16
+17.5.1	-[NCNotificationStructuredListViewController insertSupplementaryViewsContainerAtListPosition:identifier:withDescription:]	@40@0:8Q16@24@32
 17.5.1	-[NCNotificationStructuredListViewController modifyNotificationRequest:]	v24@0:8@16
 17.5.1	-[NCNotificationStructuredListViewController removeNotificationRequest:]	v24@0:8@16
 17.5.1	-[NCNotificationStructuredListViewController revealNotificationHistory:animated:]	v24@0:8B16B20
@@ -1049,13 +1067,21 @@
 18.5	-[KeyboardBrightnessClient setBrightness:forKeyboard:]	B28@0:8f16Q20
 18.5	-[KeyboardBrightnessClient suspendIdleDimming:forKeyboard:]	B28@0:8B16Q20
 18.5	-[MTLumaDodgePillView layoutSubviews]	v16@0:8
+18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setGroupingIdentifier:]	v24@0:8@16
+18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16
+18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setPreventsUserDismissal:]	v20@0:8B16
 18.5	-[NCNotificationListSectionHeaderView layoutSubviews]	v16@0:8
 18.5	-[NCNotificationListSectionRevealHintView layoutSubviews]	v16@0:8
+18.5	-[NCNotificationListSupplementaryViewsSection identifier]	@16@0:8
+18.5	-[NCNotificationListSupplementaryViewsSection insertSupplementaryViewController:withConfiguration:]	v32@0:8@16@24
+18.5	-[NCNotificationListSupplementaryViewsSection removeSupplementaryViewController:]	v24@0:8@16
+18.5	-[NCNotificationListSupplementaryViewsSection supplementaryViewControllers]	@16@0:8
 18.5	-[NCNotificationListView _headerViewHeight]	d16@0:8
 18.5	-[NCNotificationListView layoutSubviews]	v16@0:8
 18.5	-[NCNotificationShortLookView layoutSubviews]	v16@0:8
 18.5	-[NCNotificationShortLookViewController _maximumNumberOfSecondaryTextLinesForProvidedStaticContent]	Q16@0:8
 18.5	-[NCNotificationStructuredListViewController insertNotificationRequest:]	v24@0:8@16
+18.5	-[NCNotificationStructuredListViewController insertSupplementaryViewsContainerAtListPosition:identifier:withDescription:]	@40@0:8Q16@24@32
 18.5	-[NCNotificationStructuredListViewController modifyNotificationRequest:]	v24@0:8@16
 18.5	-[NCNotificationStructuredListViewController removeNotificationRequest:]	v24@0:8@16
 18.5	-[NCNotificationStructuredListViewController revealNotificationHistory:animated:]	v24@0:8B16B20

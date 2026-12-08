@@ -5,7 +5,9 @@
 # so a later death of SpringBoard leaves no SystemIsActive behind.
 set -e
 cd "$(dirname "$0")"
-H=../statusbar/StartupAssertion.h; SB=../statusbar/StatusBar.x
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT   # (Wave 2 M02: a work folder for the files below)
+mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
+H=../statusbar/StartupAssertion.h; SB=$W/m02/StatusBar.x
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 check "the name is BacklightServices' start-up assertion, exactly" "grep -q '#define kMSBDStartupAssertionName @\"BacklightServices.backlightActiveOn.startup\"' $H"

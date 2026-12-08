@@ -152,6 +152,101 @@ static void Suite(const long long *roles, size_t n) {
             CHECK(DMSMHomePlan(desk, roles, n, leave[i].f | DMSMHomeHide, 1, 3, YES, &why) == nil, "hide, %s: left as SpringBoard built it", leave[i].name);
         CHECK(DMSMHomePlan(@[W(@"x", roles[0], 1, 0), W(@"x", roles[1], 2, 0)], roles, n, DMSMHomeHide, 1, 3, YES, &why) == nil, "hide: a window listed twice: left");
 
+        // 7c. Pinned windows stay over the Home Screen when Home Minimizes Windows runs (1.8.9.6, DMSMHomePlanPinned):
+#if MSBD_PIN_HOME_SHIPPED
+        {
+            // (a) Empty / nil pinned set -> exact 1.8.9.5 hide plan
+            NSDictionary *p0 = DMSMHomePlanPinned(desk, roles, n, DMSMHomeHide, 1, 3, YES, [NSSet set], &why);
+            NSDictionary *pBase = DMSMHomePlan(desk, roles, n, DMSMHomeHide, 1, 3, YES, NULL);
+            CHECK([p0 isEqualToDictionary:pBase], "pinHome: empty pinned set matches 1.8.9.5 hide plan byte-for-byte");
+
+            // (b) Primary pinned + two unpinned: primary stays in roles[0], unpinned in hide, front omitted (keyboard to Home Screen)
+            NSSet *pin0 = [NSSet setWithObject:@"sceneID:com.apple.mobiletimer-default"];
+            p = DMSMHomePlanPinned(desk, roles, n, DMSMHomeHide, 1, 3, YES, pin0, &why);
+            NSArray *wantHide0 = @[@"sceneID:com.apple.Preferences-default", @"sceneID:com.apple.Maps-default"];
+            CHECK(p && [p[@"keep"] count] == 1 && RoleOf(p, @"sceneID:com.apple.mobiletimer-default") == roles[0]
+                  && [p[@"hide"] isEqualToArray:wantHide0] && [p[@"empty"] count] == n - 1 && !p[@"front"] && [p[@"atHome"] boolValue],
+                  "pinHome: pinned primary stays in roles[0], unpinned in hide, front nil (%s)", why.UTF8String);
+            CHECK(!DMSMHomePressesAtHome(p, 3, NO) && DMSMHomePressesAtHome(p, 3, YES),
+                  "pinHome: mixed keep+hide presses Home Screen only for an open folder looked at behind the windows");
+
+            // (c) Non-primary window pinned (roles[2]): roles close up so pinned takes primary roles[0] (no blank primary slot)
+            NSSet *pin2 = [NSSet setWithObject:@"sceneID:com.apple.Maps-default"];
+            p = DMSMHomePlanPinned(desk, roles, n, DMSMHomeHide, 1, 3, YES, pin2, &why);
+            NSArray *wantHide2 = @[@"sceneID:com.apple.mobiletimer-default", @"sceneID:com.apple.Preferences-default"];
+            CHECK(p && [p[@"keep"] count] == 1 && RoleOf(p, @"sceneID:com.apple.Maps-default") == roles[0]
+                  && [p[@"hide"] isEqualToArray:wantHide2] && [p[@"empty"] count] == n - 1 && !p[@"front"],
+                  "pinHome: non-primary pinned closes up into primary roles[0] (%s)", why.UTF8String);
+
+            // (d) Two non-primary pinned windows: close up in role order into roles[0], roles[1]
+            NSSet *pin12 = [NSSet setWithArray:@[@"sceneID:com.apple.Preferences-default", @"sceneID:com.apple.Maps-default"]];
+            p = DMSMHomePlanPinned(desk, roles, n, DMSMHomeHide, 1, 3, YES, pin12, &why);
+            CHECK(p && [p[@"keep"] count] == 2 && RoleOf(p, @"sceneID:com.apple.Preferences-default") == roles[0]
+                  && RoleOf(p, @"sceneID:com.apple.Maps-default") == roles[1]
+                  && [p[@"hide"] isEqualToArray:@[@"sceneID:com.apple.mobiletimer-default"]] && !p[@"front"],
+                  "pinHome: two non-primary pinned windows close up in role order");
+
+            // (d2) Primary + third pinned while middle unpinned leaves: closes up gap into roles[0], roles[1]
+            NSSet *pin02 = [NSSet setWithArray:@[@"sceneID:com.apple.mobiletimer-default", @"sceneID:com.apple.Maps-default"]];
+            p = DMSMHomePlanPinned(desk, roles, n, DMSMHomeHide, 1, 3, YES, pin02, &why);
+            CHECK(p && [p[@"keep"] count] == 2 && RoleOf(p, @"sceneID:com.apple.mobiletimer-default") == roles[0]
+                  && RoleOf(p, @"sceneID:com.apple.Maps-default") == roles[1]
+                  && [p[@"hide"] isEqualToArray:@[@"sceneID:com.apple.Preferences-default"]] && !p[@"front"],
+                  "pinHome: primary + third pinned closes up gap when middle unpinned leaves");
+
+            // (e) Every window on desktop pinned: own roles preserved (gap kept), no hide key, Home Screen gets its own press
+            NSArray *gapDesk = @[W(@"pA", roles[0], 4, 0), W(@"pC", roles[2], 9, 0)];
+            p = DMSMHomePlanPinned(gapDesk, roles, n, DMSMHomeHide, 1, 3, YES, [NSSet setWithArray:@[@"pA", @"pC"]], &why);
+            CHECK(p && RoleOf(p, @"pA") == roles[0] && RoleOf(p, @"pC") == roles[2] && !p[@"hide"] && !p[@"front"] && [p[@"atHome"] boolValue],
+                  "pinHome: all-pinned desktop keeps own roles without moving, hide omitted (%s)", why.UTF8String);
+            CHECK(DMSMHomePressesAtHome(p, 3, NO) && DMSMHomePressesAtHome(p, 3, YES),
+                  "pinHome: Home again with only pinned windows on screen gives the Home Screen its own press");
+
+            // (f) Full-screen window + pinned window: full-screen goes in hide, pinned closes up to roles[0], not atHome
+            NSArray *wantHideF = @[@"full", @"a"];
+            p = DMSMHomePlanPinned(withFull, roles, n, DMSMHomeHide, 1, 3, YES, [NSSet setWithObject:@"b"], &why);
+            CHECK(p && [p[@"keep"] count] == 1 && RoleOf(p, @"b") == roles[0]
+                  && [p[@"hide"] isEqualToArray:wantHideF] && ![p[@"atHome"] boolValue] && !DMSMHomePressesAtHome(p, 3, YES),
+                  "pinHome: full-screen + unpinned leave in hide, pinned closes up to roles[0], not atHome");
+
+            // (g) Random sweep of DMSMHomePlanPinned with DMSMHomeHide
+            for (int pi = 0; pi < 2500; pi++) {
+                size_t cnt = 1 + (size_t)(drand48() * n);
+                NSMutableArray *d = [NSMutableArray array];
+                NSMutableSet *pins = [NSMutableSet set];
+                BOOL anyPinWin = NO, anyWin = NO;
+                for (size_t i = 0; i < cnt; i++) {
+                    NSString *wid = [NSString stringWithFormat:@"pw%zu", i];
+                    long long pol = drand48() < 0.15 ? 2 : 0;
+                    if (pol != 2) {
+                        anyWin = YES;
+                        if (drand48() < 0.5) { [pins addObject:wid]; anyPinWin = YES; }
+                    }
+                    [d addObject:W(wid, roles[i % n], (long long)i, pol)];
+                }
+                NSDictionary *pp = DMSMHomePlanPinned(d, roles, n, DMSMHomeHide, 1, 3, YES, pins, &why);
+                if (!anyWin) { CHECK(pp == nil, "pinHome sweep %d: full-screen only must be nil", pi); continue; }
+                if (!anyPinWin) { CHECK(pp[@"hide"] && !pp[@"keep"], "pinHome sweep %d: 0 pinned must return pure hide", pi); continue; }
+                CHECK(pp[@"keep"] && !pp[@"front"], "pinHome sweep %d: keep present and front nil", pi);
+                BOOL hasPri = NO;
+                NSMutableSet *cov = [NSMutableSet set];
+                for (NSArray *kr in pp[@"keep"]) {
+                    if ([kr[1] longLongValue] == roles[0]) hasPri = YES;
+                    [cov addObject:kr[1]];
+                }
+                for (NSNumber *er in pp[@"empty"]) [cov addObject:er];
+                CHECK(hasPri && cov.count == n, "pinHome sweep %d: primary filled and all %zu roles covered", pi, n);
+            }
+        }
+#else
+        {
+            NSSet *pin0 = [NSSet setWithObject:@"sceneID:com.apple.mobiletimer-default"];
+            NSDictionary *pHeld = DMSMHomePlanPinned(desk, roles, n, DMSMHomeHide, 1, 3, YES, pin0, &why);
+            NSDictionary *pBase = DMSMHomePlan(desk, roles, n, DMSMHomeHide, 1, 3, YES, NULL);
+            CHECK([pHeld isEqualToDictionary:pBase], "pinHome hold=0: DMSMHomePlanPinned equals 1.8.9.5 hide plan");
+        }
+#endif
+
         // 8. Random sweep.
         srand48(1677 + (long)n);
         int sweeps = 0;

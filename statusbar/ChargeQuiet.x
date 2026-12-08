@@ -88,7 +88,7 @@ static BOOL CQHas(Class c, const char *sel, const char *const *types) {
 }
 
 // Called from StatusBar.x's start (after the tweak's own on / off): SpringBoard only.
-void MSBDChargeQuietInit(void) {
+__attribute__((visibility("default"))) void MSBDChargeQuietInit(void) {
     Class ui = objc_getClass("SBUIController");
     if (!ui) return;
     static const char *const chimeTypes[] = { "v16@0:8", NULL };

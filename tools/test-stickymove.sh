@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: desktop-notes
 # Mac test of moving a sticky note (1.8.8.2 B78, KT 22 Nov: "with mouse/trackpad it sometimes goes straight into edit mode and cannot be moved for a
 # while"; "the long press with finger takes too long"): one decider for typing (a press that went past its drag distance never types), the top bar
 # as the handle (at once, also while typed in), a finger's 0.2 s hold with the lift cue on the paper. The rules (common/StickyNotes.h, with
@@ -10,8 +11,8 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
-D=${MSB_D:-../statusbar/Desktop.h}; DN=${MSB_DN:-../statusbar/DesktopNotes.h}; N=${MSB_N:-../common/StickyNotes.h}
-mkdir -p "$W/common"; cp "$N" "$W/common/StickyNotes.h"; cp ../statusbar/DesktopHold.h "$W/DesktopHold.h"
+if [ -z "${MSB_D:-}" ]; then awk '/^\/\/ ==== Desktop \(/,/^\/\/ ==== end Desktop ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-desk.h"; D="$W/sec-desk.h"; else D="$MSB_D"; fi; if [ -z "${MSB_DN:-}" ]; then awk '/^\/\/ ==== DesktopNotes \(/,/^\/\/ ==== end DesktopNotes ====/' ../statusbar/MSBDDesktopNotes.m > "$W/sec-notes.h"; DN="$W/sec-notes.h"; else DN="$MSB_DN"; fi; N=${MSB_N:-../common/StickyNotes.h}
+mkdir -p "$W/common"; cp "$N" "$W/common/StickyNotes.h"; cp ../common/DesktopHold.h "$W/DesktopHold.h"
 grep -E '^static inline double DMDesktopHoldToTake\(BOOL onIcon\) \{ return onIcon \? 0\.3 : 0\.35; \}$' "$D" > "$W/holdtotake.h" || true
 grep -E '^static const double kDMDesktopHoldMenu(Pointer)? = ' "$D" >> "$W/holdtotake.h" || true
 check "Desktop.h's hold times as one line each (the test builds them from there): an icon 0.3 s, the empty desktop 0.35 s, the menus 0.45 s and a click's 0.75 s" \
@@ -59,7 +60,7 @@ check "  ... at its first move (before the drag distance) a bar press is the not
 PP=$(fnf '- (void)dm_pointerPressTake:(UITouch *)t {' "$D")
 check "a pointer's primary press on a note is the note's at its touch-down: asked right after the press is noted (with the finger's cue), by the desktop's pointer rule, a note always" \
   "printf '%s\n' \"\$EV\" | awk '/_holdMenu = NO; _trackMoved = NO;/{a=NR} /if \\(onNote\\) \\[self dm_noteHoldCueFor:t\\];/{b=NR} /if \\(MSBDDesktopPointerPressOurs\\(pointer, _trackSecondary, onNote, DMDesktopFingerOwnMenu\\(\\)\\)\\) \\[self dm_pointerPressTake:t\\];/{c=NR} END{exit !(a && b == a + 1 && c == b + 1)}' \
-   && grep -qF 'return pointer && !secondary && (onNote || ownMenu);' ../statusbar/DesktopHold.h && grep -qF -- '- (void)dm_noteTakeTouch:(UITouch *)t;' '$D'"
+   && grep -qF 'return pointer && !secondary && (onNote || ownMenu);' ../common/DesktopHold.h && grep -qF -- '- (void)dm_noteTakeTouch:(UITouch *)t;' '$D'"
 check "  ... a pointer's, primary (a secondary click keeps the note's own menu interaction), the press followed now; never a finger's" \
   "printf '%s\n' \"\$PP\" | grep -qF 'if (!t || t != _track || !_trackPointer || _trackSecondary) return;'"
 check "  ... the press is the desktop's (the Dock's swipe down and Spotlight's pull refused) and every other gesture on it lets go now, the Home Screen's hold among them" \

@@ -415,6 +415,44 @@ static void test_L8_app_own_code_not_tweaks(NSString *fixturesDir) {
           "L8i: MSBDCrashImageIsTweak: own bundle first, then tweak folders, then the jailbreak root only for a non-jailbreak process");
 }
 
+static void test_L9_localized_app_display_name(void) {
+    NSDictionary *photosBody = @{
+        @"procName": @"MobileSlideShow",
+        @"procPath": @"/Applications/MobileSlideShow.app/MobileSlideShow",
+        @"bundleInfo": @{ @"CFBundleIdentifier": @"com.apple.mobileslideshow" },
+        @"pid": @32064,
+        @"faultingThread": @0,
+        @"usedImages": @[],
+        @"threads": @[@{ @"triggered": @YES, @"frames": @[] }]
+    };
+    MSBDCrashSummary *s = MSBDCrashReporterSummarizeBody(photosBody, nil, nil);
+    CHECK([s.procName isEqualToString:@"MobileSlideShow"] && [s.headline isEqualToString:@"MobileSlideShow quit unexpectedly."],
+          "L9a: raw .ips summary starts with binary procName");
+    MSBDCrashReporterApplyDisplayName(s, @"Photos");
+    CHECK([s.appName isEqualToString:@"Photos"] && [s.procName isEqualToString:@"MobileSlideShow"] &&
+          [s.headline isEqualToString:@"Photos quit unexpectedly."],
+          "L9b: MSBDCrashReporterApplyDisplayName sets localized headline while preserving procName for process matching");
+    MSBDCrashReporterApplyDisplayName(s, @"   ");
+    CHECK([s.appName isEqualToString:@"Photos"] && [s.headline isEqualToString:@"Photos quit unexpectedly."],
+          "L9c: blank displayName does not clobber resolved appName");
+
+    // FrontBoard pending exit join also supplies localized displayName onto .ips summary
+    MSBDCrashSummary *s2 = MSBDCrashReporterSummarizeBody(photosBody, nil, nil);
+    MSBDCrashJoinTracker *jt = [MSBDCrashJoinTracker new];
+    MSBDPendingExit *pe = [MSBDPendingExit new];
+    pe.bundleID = @"com.apple.mobileslideshow";
+    pe.appName = @"Photos";
+    pe.pid = 32064;
+    pe.domain = 2;
+    pe.code = 6;
+    pe.exitTime = 100.0;
+    pe.wasForeground = YES;
+    pe.processAge = 12.0;
+    [jt noteProcessExit:pe];
+    CHECK([jt consumeMatchingExitForIPS:s2 at:100.2] && [s2.headline isEqualToString:@"Photos quit unexpectedly."],
+          "L9d: consumeMatchingExitForIPS applies pending exit localized appName to .ips headline");
+}
+
 int main(int argc, const char **argv) {
     struct rlimit rl = {0, 0};
     setrlimit(RLIMIT_CORE, &rl);
@@ -430,6 +468,7 @@ int main(int argc, const char **argv) {
         test_L6_privacy_sanitizer();
         test_L7_corrupt_macho_pread_safety(workDir);
         test_L8_app_own_code_not_tweaks(fixturesDir);
+        test_L9_localized_app_display_name();
         if (gFails == 0) {
             printf("PASS: test-crashreporter (%d checks)\n", gChecks);
             return 0;
