@@ -55,6 +55,7 @@ __attribute__((unused)) static inline void MSHookMessageEx(Class _c, SEL _s, IMP
 #include "../common/MenuBarHeight.h"
 #include "../common/Hypervisor.h"
 #include "../common/ReduceMotion.h"
+#include "../common/LightFeel.h"   // (1.8.9.7: About This iPad's red light: its x fades in and out as a window's lights' symbols do)
 #include "../common/SettingsRoot.h"
 #include "../common/AlertQueue.h"
 #include "../common/CCController.h"
@@ -6920,8 +6921,27 @@ static UILabel *DMAboutLabelAt(NSString *text, UIFont *font, UIColor *color, NST
 @interface DMAboutHover : NSObject
 @property (nonatomic, weak) UIView *glyph;
 @end
-@implementation DMAboutHover
-- (void)hover:(UIHoverGestureRecognizer *)g { self.glyph.hidden = !(g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged); }
+// About This iPad's red light: its x shown or not (1.8.9.7, LightFeel.h: by its alpha, faded over `fade` s; 0: at once -- a finger's press and
+// lift, as before). With the hold switch at 0: its hidden flag, as before.
+static void DMAboutXShow(UIView *x, BOOL on, double fade) {
+#if MSBD_FEEL_FB11_SHIPPED
+    if (x.hidden) { x.alpha = 0.0; x.hidden = NO; }
+    if (!(fade > 0.0)) { x.alpha = on ? 1.0 : 0.0; return; }
+    [UIView animateWithDuration:fade delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ x.alpha = on ? 1.0 : 0.0; } completion:nil];
+#else
+    (void)fade;
+    x.hidden = !on;
+#endif
+}
+@implementation DMAboutHover {
+    BOOL _over;   // (1.8.9.7: the pointer's last report was over the light; the x starts hidden -- LightFeel.h MSBDLightGlyphFade)
+}
+- (void)hover:(UIHoverGestureRecognizer *)g {
+    BOOL over = g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged;
+    DMAboutXShow(self.glyph, over, MSBDLightGlyphFade(1, _over, over));
+    _over = over;
+}
 @end
 static const void *kAboutHoverKey = &kAboutHoverKey;
 static void DMAboutAttachSmoothDrag(UIView *win, UIView *handle, UIView *boundsHost);
@@ -7055,8 +7075,8 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
     close.frame = CGRectMake(M->lightFirstX - 16.0, M->lightY - 16.0, 32.0, 32.0);
     close.accessibilityLabel = @"Close";
     __weak UIImageView *wx = xGlyph;
-    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { wx.hidden = NO; }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
-    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { wx.hidden = YES; }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];
+    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, YES, 0); }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, NO, 0); }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
     DMAboutHover *hover = [DMAboutHover new];   // (a pointer over the red light shows its x, as on a Mac)
     hover.glyph = xGlyph;
@@ -7451,8 +7471,8 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     close.frame = CGRectMake(M->lightFirstX - 15.0, M->lightY - 15.0, 30.0, 30.0);
     close.accessibilityLabel = @"Close";
     __weak UIImageView *wx = xGlyph;
-    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { wx.hidden = NO; }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
-    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { wx.hidden = YES; }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];
+    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, YES, 0); }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, NO, 0); }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
     DMAboutHover *hover = [DMAboutHover new];
     hover.glyph = xGlyph;
@@ -7990,14 +8010,39 @@ static void DMAudioPlayingAnswer(id v, id sessions, NSDictionary *webHosts);
 // playing unheard. When the screen comes on, the check runs on the very first tick; an app last seen before the screen went off is past the 3 s
 // grace (DMAudioSingleSourceUpdate), so it counts as stopped at once and the app still playing is heard again right away.)
 static BOOL gDMAudioCheckNow = NO;
+// (1.8.9.7: the questions follow the system's play-state notification while all is quiet -- common/AudioTitle.h MSBDAudioNextRead. The
+// notification only asks for a question on the next tick of the 0.2 s watcher; nothing is read in it. Its name is read from Celestial, where
+// SpringBoard's own media code takes it from: none on this iPadOS = once a second, as before. A start found by a timed read with no notification
+// before it = not trusted for the rest of this run, MSBDAudioStartMissed.)
+static BOOL gDMAudioEvents = NO;          // the notification is there and trusted
+static CFTimeInterval gDMAudioEventAt = -1;   // when the last one came
+static int gDMAudioLastFlag = -1;         // the last answer, as MSBDAudioTitlePlaying took it (-1: none yet)
+static long gDMAudioLastListed = -1;
+static void DMAudioWatchEvents(void) {
+    static BOOL done; if (done) return; done = YES;
+    const char *cel = "/System/Library/PrivateFrameworks/Celestial.framework/Celestial";
+    NSString *playing = DMCCTFrameworkString(cel, "AVSystemController_SomeSessionIsPlayingDidChangeNotification");
+    NSString *died = DMCCTFrameworkString(cel, "AVSystemController_ServerConnectionDiedNotification");   // (the media server restarted: asked again at once)
+    NSString *nowPlaying = DMCCTFrameworkString("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
+                                                "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification");   // (the media app's play / pause, as an extra cue)
+    void (^ask)(NSNotification *) = ^(NSNotification *n) { gDMAudioEventAt = CACurrentMediaTime(); gDMAudioCheckNow = YES; };
+    for (NSString *name in @[playing ?: @"", died ?: @"", nowPlaying ?: @""])
+        if (name.length) [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:[NSOperationQueue mainQueue] usingBlock:ask];
+    gDMAudioEvents = playing.length > 0;
+    DMLog(gDMAudioEvents ? @"[audio] the system's play-state notification is there: with nothing playing, asked only when a session starts (and every 15 s)"
+                         : @"[audio] no play-state notification on this iPadOS: asked once a second, as before");
+}
 static void DMWatchAudioPlaying(void) {
     static CFTimeInterval lastCheck = 0;
     static id controller = nil;
     static BOOL looked = NO, asking = NO;
     static dispatch_queue_t queue;
     CFTimeInterval now = CACurrentMediaTime();
-    if ((now - lastCheck < 1.0 && !gDMAudioCheckNow) || asking) return;
+    double every = MSBDAudioNextRead(gDMAudioEvents, gDMAudioLastFlag, gDMAudioLastListed, gAudioTabShown, gOverlay != nil);
+    if ((now - lastCheck < every && !gDMAudioCheckNow) || asking) return;
     gDMAudioCheckNow = NO;
+    CFTimeInterval prevRead = lastCheck;   // (for MSBDAudioStartMissed: a notification since the read before this one)
+    BOOL quietPace = every > 1.0;
     lastCheck = now;
     SEL get = NSSelectorFromString(@"attributeForKey:");
     if (!looked) {
@@ -8006,6 +8051,7 @@ static void DMWatchAudioPlaying(void) {
         if (controller && ![controller respondsToSelector:get]) controller = nil;
         if (!controller) DMLog(@"[audio] no system audio controller: the Audio title stays shown all the time");
         queue = dispatch_queue_create("com.besiktasliseba.macstatusbar.audiowatch", DISPATCH_QUEUE_SERIAL);
+        if (controller) DMAudioWatchEvents();
     }
     if (!controller) { DMAudioPlayingAnswer(nil, nil, nil); return; }
     asking = YES;
@@ -8014,7 +8060,17 @@ static void DMWatchAudioPlaying(void) {
         id v = ((id (*)(id, SEL, id))objc_msgSend)(c, get, @"AVSystemController_AudioIsPlayingSomewhereAttribute");
         id sessions = ((id (*)(id, SEL, id))objc_msgSend)(c, get, @"PlayingSessionsDescriptionAttribute");
         NSDictionary *webHosts = DMAudioWebKitHosts(sessions);
-        dispatch_async(dispatch_get_main_queue(), ^{ asking = NO; DMAudioPlayingAnswer(v ?: [NSNull null], sessions, webHosts); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            asking = NO;
+            DMAudioPlayingAnswer(v ?: [NSNull null], sessions, webHosts);
+            int f = gDMAudioLastFlag; long l = gDMAudioLastListed;
+            if (gDMAudioEvents && MSBDAudioStartMissed(quietPace, f, l, gDMAudioEventAt >= prevRead))   // (a notification up to 1 s late still counts)
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (!gDMAudioEvents || !MSBDAudioStartMissed(quietPace, f, l, gDMAudioEventAt >= prevRead)) return;
+                    gDMAudioEvents = NO;
+                    DMLog(@"[audio] a session started with no play-state notification: asked once a second again, until the next respring");
+                });
+        });
     });
 }
 // v nil = no controller (the title stays shown); otherwise the controller's answers (NSNull when it gave none).
@@ -8046,6 +8102,7 @@ static void DMAudioPlayingAnswer(id v, id sessions, NSDictionary *webHosts) {
             listed = (long)ids.count;
         }
         playing = MSBDAudioTitlePlaying(flag, listed);
+        gDMAudioLastFlag = flag; gDMAudioLastListed = listed;   // (the next question's pace: MSBDAudioNextRead)
         static int quietListed = 0;   // (logged once per stretch: a listed session the flag calls silent -- a muted player -- shows no title)
         if (!playing && listed > 0 && flag == 0) { if (!quietListed) { quietListed = 1; DMLog([NSString stringWithFormat:@"[audio] %ld session(s) listed as playing, but the system hears nothing: no Audio title", listed]); } }
         else quietListed = 0;

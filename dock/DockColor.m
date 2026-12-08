@@ -216,6 +216,8 @@ static void DCLineOver(UIView *native, int marks) {   // (B3: Apple's divider hi
     if (line.hidden != native.hidden) line.hidden = native.hidden;
     DCLineLook(line, marks, !(native.alpha < 0.01));   // (iPadOS hides its own line by its alpha with no recents: ours with it; its look is ours, not its alpha)
 }
+// 1.8.9.7 (Dock.x): our line over Apple's divider, which the magnification's wave moves with it (nil: none).
+UIView *DMDockColorLineOf(UIView *native) { return native ? objc_getAssociatedObject(native, kDCLineKey) : nil; }
 // The second divider while this Dock's marks are ours: our line's look (DCLineLook), no compositing filter; YES. NO, and nothing read or written,
 // while the marks are Apple's or our colour was never drawn (P7): Dock.x copies Apple's look then. Called by the second divider's one writer
 // (Dock.x DMSecondDividerLookOf: each Dock layout, Apple's restyle, and the marks changing here), so Apple's look is never copied over ours.

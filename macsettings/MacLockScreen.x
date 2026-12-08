@@ -39,6 +39,8 @@
 #include "../common/LockBarHide.h"
 #include "../common/HookTypes.h"
 #include "MacLockNotifHost.h"   // (Group Notifications by App's host per iPadOS: MacLockNotifHostStack.x 15-17, MacLockNotifHost18.m 18)
+#include "../common/ReduceMotion.h"     // (MSBAnimate: a tap's cards move with a spring, or Reduce Motion's short cross-fade)
+#include "../common/NotifGroupFeel.h"   // (how a tap on an app in the strip moves the cards -- plain C, tools/test-notifgroupfeel.sh)
 
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -1032,7 +1034,7 @@ static void MLNotifCallSLVCReveal(UIViewController *vc, BOOL reveal, BOOL animat
     ((void (*)(id, SEL, BOOL, BOOL))objc_msgSend)(vc, revSel, reveal, animated);
 }
 
-// (after the strip was shown, hidden or changed: its host lays it out again; 15-17 the adjunct's display update, 18 the list item in or out)
+// (after the strip was shown, hidden or changed: its host lays it out again; 15-17 the adjunct's display update, 18 the list's room for it)
 static void MLNotifNotifyHostLayout(void) {
     if (gNotifHost) gNotifHost->relayout(gNotifStrip);
 }
@@ -1173,7 +1175,7 @@ static MLNotifFailOpenFacts MLNotifReadFacts(NSString *secIDOrNil) {
     f.stripMounted = (gNotifStrip != nil && gNotifHost != NULL && gNotifHost->mounted(gNotifStrip));
     f.hostAlive = (f.stripMounted && !MLNotifDebugHostDead() && gNotifHost->alive(gNotifStrip));
     f.stripVisible = (gNotifStrip != nil && !gNotifStrip.hidden && gNotifStrip.alpha > 0.5);
-    // (18: a list item scrolled out of the list's visible rect is out of the window and still reachable: its host's alive says so)
+    // (a host whose strip is a list item: scrolled out of the list's visible rect it is out of the window and still reachable, its alive says so)
     f.stripInLiveWindow = (gNotifStrip != nil && gNotifStrip.window != nil && !gNotifStrip.window.hidden)
         || (gNotifStrip != nil && gNotifHost != NULL && gNotifHost->listItem && f.hostAlive);
     f.stripWidth = gNotifStrip ? (double)gNotifStrip.bounds.size.width : 0.0;
@@ -1246,7 +1248,17 @@ static void MLNotifRefreshStrip(BOOL forceLayout) {
     }
 }
 
+// The picture of an app's cards a tap closed, while it fades (MLNotifTapMove): ours, under nothing iPadOS reads; gone at the fade's end, at the
+// next tap, and whenever the list is given back or emptied (the fail-open, the screen going off, the Lock Screen going).
+static __weak UIView *gNotifCloseSnap;
+static void MLNotifDropCloseSnap(void) {
+    UIView *s = gNotifCloseSnap;
+    gNotifCloseSnap = nil;
+    [s removeFromSuperview];
+}
+
 static void MLNotifFailOpenRestore(const char *reason, BOOL unmountStrip, BOOL clearModel) {
+    MLNotifDropCloseSnap();
     MLNotifDiscoverControllers();
     UIViewController *slvc = gNotifStructuredVC;
     NSMutableArray *toRestore = [NSMutableArray array];
@@ -1385,6 +1397,7 @@ static void MLNotifSyncSLVC(const char *why) {
 }
 
 static void MLNotifCollapseExpandedCards(void) {
+    MLNotifDropCloseSnap();
     if (gNotifModel) [gNotifModel onCoverSheetSleep];
     if (gNotifStrip) [gNotifStrip updateSelectedSection:nil animated:NO];
     gNotifLastStripSig = gNotifModel ? [[gNotifModel renderSignature] copy] : nil;
@@ -1541,15 +1554,17 @@ static void MLNotifClearAll(void) {
     MLNotifSyncSLVC("clear-all");
 }
 
+static void MLNotifTapMove(NSString *was, NSString *now, void (^sync)(void));
 static void MLNotifTapSection(NSString *secID) {
     if (!gNotifModel || !secID.length) return;
+    NSString *was = [gNotifModel.selectedSection copy];
     [gNotifModel toggleSectionSelection:secID];
-    MLNotifSyncSLVC("tap");
+    MLNotifTapMove(was, gNotifModel.selectedSection, ^{ MLNotifSyncSLVC("tap"); });
 }
 
 static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIView *sourceView) {
     if (!secID.length || !sourceView) return;
-    UIViewController *hostPresenter = gNotifHost ? gNotifHost->presenter() : nil;   // (15-17 the adjunct list's controller, 18 our list item's)
+    UIViewController *hostPresenter = gNotifHost ? gNotifHost->presenter() : nil;   // (15-17 the adjunct list's controller, 18 the list's own)
     UIViewController *presenter = hostPresenter ?: (UIViewController *)gCS;
     while (presenter.presentedViewController && !presenter.presentedViewController.isBeingDismissed) {
         if ([presenter.presentedViewController isKindOfClass:[UIAlertController class]]) return;
@@ -1601,6 +1616,11 @@ UIViewController *MLNotifHostAdjunctVC(void) { if (!gNotifAdjunctVC) MLNotifDisc
 UIViewController *MLNotifHostStructuredVC(void) { if (!gNotifStructuredVC) MLNotifDiscoverControllers(); return gNotifStructuredVC; }
 UIViewController *MLNotifHostCombinedVC(void) { if (!gNotifCombinedVC) MLNotifDiscoverControllers(); return gNotifCombinedVC; }
 CGFloat MLNotifHostStripHeight(void) { return MLS_NOTIF_STRIP_H; }
+CGRect MLNotifHostWidgetRowIn(UIView *view) {   // (17/18's row under the clock, only with widgets in it, never its empty element: MLClockLayout17's rule)
+    UIView *row = MLIvar(MLProminent(MLCoverView()), "_complicationRowView");
+    if (!view.window || !MLShown(row) || row.window != view.window || row.bounds.size.height <= 1 || [NSStringFromClass([row class]) containsString:@"Empty"]) return CGRectNull;
+    return [view convertRect:row.bounds fromView:row];
+}
 void MLNotifHostMountAndRefresh(void) {   // (1.8.9.5's adjunct viewDidLoad: the strip into its place and drawn, no sync)
     if (!MLNotifFeatureEnabled() || MLNotifDebugFault()) return;
     MLNotifEnsureStripMounted();
@@ -1671,6 +1691,82 @@ static UIImage *MLPictureImage(NSString *name, CGFloat d) {
 static CGFloat gListBottomUsed = -1;   // (the list's lowest content the block was last placed against)
 static void MLHintUnmaskAll(void);
 static void MLUserDrop(void) { [gUser removeFromSuperview]; gUser = nil; gListBottomUsed = -1; MLHintUnmaskAll(); }
+
+// A tap on an app in the notification strip (common/NotifGroupFeel.h): iPadOS's list takes the change at once with no animation of its own
+// (its cards made at their places), then its new cards come in from a little higher, smaller and nearly clear, each to the place and look
+// iPadOS gave it (a stacked or hidden card stays as iPadOS has it), or a picture of the closed cards fades out over the list; the user block
+// below goes to its new place in the same animation (put back first where the instant change already moved it). Nothing moves when the list
+// is not on the Lock Screen's face; with the move held (MSBD_FEEL_FB14_SHIPPED 0) the tap is the instant sync it was.
+static void MLNotifCardsIn(UIView *v, NSMutableArray<UIView *> *out, int depth) {
+    if (depth > 9 || v.hidden || v.alpha < 0.01) return;
+    if ([NSStringFromClass([v class]) isEqualToString:@"NCNotificationListCell"]) {
+        if (v.window && v.bounds.size.height > 1 && CGRectIntersectsRect([v convertRect:v.bounds toView:nil], v.window.bounds)) [out addObject:v];
+        return;
+    }
+    for (UIView *s in v.subviews) MLNotifCardsIn(s, out, depth + 1);
+}
+static NSArray<UIView *> *MLNotifCardsShown(UIView *lv) {   // top to bottom on the screen
+    NSMutableArray<UIView *> *cards = [NSMutableArray array];
+    if (lv) MLNotifCardsIn(lv, cards, 0);
+    [cards sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) {
+        CGFloat ya = [a convertRect:a.bounds toView:nil].origin.y, yb = [b convertRect:b.bounds toView:nil].origin.y;
+        return ya < yb ? NSOrderedAscending : ya > yb ? NSOrderedDescending : NSOrderedSame;
+    }];
+    return cards;
+}
+static void MLNotifTapMove(NSString *was, NSString *now, void (^sync)(void)) {
+    MLNotifDropCloseSnap();
+    UIViewController *slvc = gNotifStructuredVC;
+    UIView *lv = slvc.isViewLoaded ? slvc.view : nil, *mp = MLIvar(MLCoverView(), "_mainPageView");
+    BOOL shown = gFaceUp && lv.window && !lv.window.hidden && lv.superview && [mp isKindOfClass:[UIView class]] && [lv isDescendantOfView:mp]
+              && MLNotifFeatureEnabled() && !MLNotifDebugFault();
+    MSBDNotifMove m = MSBDNotifMoveFor(shown, was.length > 0, now.length > 0, [was ?: @"" isEqualToString:now ?: @""], MSBReduceMotion());
+    if (m.kind == kMSBDNotifMoveNone) { sync(); return; }
+    CGAffineTransform far = CGAffineTransformMake(m.farScale, 0, 0, m.farScale, 0, m.farDy);
+    UIViewAnimationOptions opts = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+    UIView *snap = nil;
+    NSArray<UIView *> *before = @[];
+    if (m.kind == kMSBDNotifMoveClose) {
+        snap = [lv snapshotViewAfterScreenUpdates:NO];
+        if (snap) {
+            MLTagOurs(snap.layer);
+            snap.userInteractionEnabled = NO;
+            snap.frame = lv.frame;
+            [lv.superview insertSubview:snap aboveSubview:lv];
+            gNotifCloseSnap = snap;
+        }
+    } else if (m.kind == kMSBDNotifMoveOpen) {
+        before = MLNotifCardsShown(lv);   // (a card iPadOS showed before the tap, one no app groups: it stays still)
+    }
+    CGRect userWas = gUser.superview == mp ? gUser.frame : CGRectNull;
+    [UIView performWithoutAnimation:^{
+        sync();
+        [lv setNeedsLayout];
+        [lv layoutIfNeeded];
+        if (!CGRectIsNull(userWas) && gUser.superview == mp) gUser.frame = userWas;
+    }];
+    if (m.kind != kMSBDNotifMoveClose) {
+        int i = 0;
+        for (UIView *c in MLNotifCardsShown(lv)) {
+            if (i >= kMSBDNotifMaxCards) break;
+            if ([before indexOfObjectIdenticalTo:c] != NSNotFound) continue;
+            CGFloat a = c.alpha;
+            CGAffineTransform t = c.transform;
+            if (!(a > kMSBDNotifAlphaFloor)) continue;
+            [UIView performWithoutAnimation:^{ c.alpha = kMSBDNotifAlphaFloor; c.transform = CGAffineTransformConcat(t, far); }];
+            MSBAnimate(m.duration, MSBDNotifCardDelay(m, i), m.damping, opts, ^{ c.alpha = a; c.transform = t; }, nil);
+            i++;
+        }
+    }
+    MSBAnimate(m.duration, 0, m.damping, opts, ^{
+        if (snap) { snap.alpha = 0.0; snap.transform = far; }
+        [mp setNeedsLayout];
+        [mp layoutIfNeeded];
+    }, ^(BOOL finished) {
+        if (snap && gNotifCloseSnap == snap) MLNotifDropCloseSnap();
+        else [snap removeFromSuperview];
+    });
+}
 static CGFloat MLTopInScreen(UIView *v, UIView *screenView) {
     if (![v isKindOfClass:[UIView class]] || !v.window || v.bounds.size.height <= 0.5) return 0;
     return [screenView convertRect:v.bounds fromView:v].origin.y;
@@ -2606,7 +2702,7 @@ static const MSBDHookSig kHookSigs_MLUser[] = {
 %end
 %end
 
-// (the part's hooks on every iPadOS; the strip's place is its host's: MacLockNotifHostStack.x has 15-17's adjunct hooks, 18 needs none)
+// (the part's hooks on every iPadOS; the strip's place is its host's: MacLockNotifHostStack.x has 15-17's adjunct hooks, MacLockNotifHost18.m 18's two)
 static const MSBDHookSig kHookSigs_MLGroupNotifs[] = {
     {"CSCombinedListViewController", "viewDidLoad", "v@:"},
     {"NCNotificationStructuredListViewController", "viewDidLoad", "v@:"},

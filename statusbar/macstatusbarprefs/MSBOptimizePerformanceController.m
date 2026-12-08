@@ -16,6 +16,7 @@
 #import "../../common/PrewarmArmed.h"
 #import "../../common/PrewarmDefault.h"
 #import "../../common/TailspinGuard.h"
+#include "../../common/AdvDiag.h"   // (1.8.9.7: MSBD_ADVDIAG_SHIPPED -- the Advanced Diagnostics row, MSBAdvancedDiagnosticsController.m)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #import "../../common/LineSwitch.h"
@@ -411,6 +412,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		NSString *ident = sp.identifier;
 		if ([ident isEqualToString:@"OP_PREWARM_APPS"] && !showPrewarm) continue;
 		if ([ident isEqualToString:@"OP_KEEP_TAILSPIN_OFF"] && !showTailspin) continue;
+		if (([ident isEqualToString:@"OP_ADVDIAG_GROUP"] || [ident isEqualToString:@"OP_ADVANCED_DIAGNOSTICS"]) && !MSBD_ADVDIAG_SHIPPED) continue;   // (held: no row)
 		if (([ident isEqualToString:@"OP_BG_REFRESH_LINK"] || [ident isEqualToString:@"OP_SIRI_LINK"]) && !linksOK) continue;
 		if ([ident isEqualToString:@"OP_SIRI_LINK"]) sp.name = siri18 ? @"Siri…" : @"Siri & Search…";   // (Apple's page, by its name on this iPadOS)
 		if ([ident isEqualToString:@"OP_MENUBAR_STYLE"] && !menuBarOn) [sp setProperty:@NO forKey:@"enabled"];

@@ -1808,6 +1808,7 @@ static void DMNativeRelayoutForTurn(void) {
 #import <AVKit/AVKit.h>     //  loaded them at every start for a window most people open rarely; see DMFinderClass)
 #import <QuickLook/QuickLook.h>   // (the same for QuickLook, 1.8.4.2: Quick Look's own viewer for the files ours don't show, DMQuickLookWindow)
 #include <sys/clonefile.h>
+#include "../common/PreviewDecode.h"   // (1.8.9.7: Quick Look's picture decoded at the window's pixels, not always 2048)
 #include <sys/xattr.h>
 #include <sys/stat.h>
 #include <copyfile.h>
@@ -3268,11 +3269,46 @@ static unsigned DMQLFlags(NSString *path, UTType *t, unsigned extra) {   // (ext
     QLPreviewController *_ql;     // (Quick Look's viewer: a child of the layer's root view controller while this window has it, its view in our content)
     NSArray<NSURL *> *_qlItems;   // (what it pages through, QLPreviewControllerDataSource)
     int _shown;                   // (the viewer showing, MSBD_PV_*)
+    double _imgPx; unsigned _imgGen;   // (a picture: the long edge it was decoded at, and which decode is the latest -- PreviewDecode.h)
     BOOL _qlObserved, _qlSetting; CFTimeInterval _qlPagedAt;   // (Quick Look paging by itself: watched, the Finder's selection follows, -dm_quickLookPaged)
 }
 static char kDMQLIndexContext;
 static NSString *const kDMQLSwipe = @"com.besiktasliseba.quicklook.swipe";
 - (instancetype)initWithFile:(NSString *)path { return [self initWithFile:path browser:nil]; }
+// A picture decoded at px on its long edge (a background queue; at most 2048, so a big photo never loads whole).
+static UIImage *DMQLDecode(NSString *path, double px) {
+    CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
+    CGImageRef cg = src ? CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)@{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @(px), (id)kCGImageSourceCreateThumbnailWithTransform: @YES}) : NULL;
+    UIImage *img = cg ? [UIImage imageWithCGImage:cg] : nil;
+    if (cg) CGImageRelease(cg);
+    if (src) CFRelease(src);
+    return img;
+}
+// The pixels the picture's view can show now: its longer side at its screen's scale (PreviewDecode.h).
+- (double)dm_imageWantPx {
+    CGSize b = self.contentView.bounds.size;
+    if (b.width <= 0 || b.height <= 0) b = self.bounds.size;
+    UIScreen *sc = self.window.screen ?: [UIScreen mainScreen];
+    return MSBDPreviewDecodePx(b.width, b.height, sc.scale);
+}
+// The window settled larger than the picture was decoded for: decoded again at its size (the latest decode wins).
+- (void)dm_imageRedecode {
+    UIImageView *iv = (UIImageView *)[self.contentView viewWithTag:100];
+    double want = [self dm_imageWantPx];
+    if ([gNativeWindows indexOfObjectIdenticalTo:self] == NSNotFound) return;   // (closed while the resize settled: nothing decoded for it)
+    if (_shown != MSBD_PV_IMAGE || ![iv isKindOfClass:[UIImageView class]] || !MSBDPreviewRedecode(_imgPx, want)) return;
+    NSString *path = _file; unsigned gen = ++_imgGen; _imgPx = want;
+    __weak DMQuickLookWindow *ws = self;
+    DMLog([NSString stringWithFormat:@"[quicklook] the window grew: the picture decoded again at %.0f px", want]);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        UIImage *img = DMQLDecode(path, want);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            DMQuickLookWindow *s = ws;
+            if (!img || !s || s->_imgGen != gen || ![s.file isEqualToString:path] || [s.contentView viewWithTag:100] != iv) return;
+            iv.image = img; s->_imgPx = MSBDPreviewDecodedPx(want, MAX(img.size.width * img.scale, img.size.height * img.scale));
+        });
+    });
+}
 - (instancetype)initWithFile:(NSString *)path browser:(id<DMQuickLookBrowser>)browser {
     CGRect d = DMNativeDesktop();
     CGFloat w = MIN(680.0, d.size.width - 60.0), h = MIN(560.0, d.size.height - 40.0);
@@ -3421,14 +3457,14 @@ static NSString *const kDMQLSwipe = @"com.besiktasliseba.quicklook.swipe";
     } else if (pick == MSBD_PV_IMAGE) {
         UIImageView *iv = [UIImageView new]; iv.contentMode = UIViewContentModeScaleAspectFit; iv.backgroundColor = [UIColor systemBackgroundColor]; iv.accessibilityIgnoresInvertColors = YES;
         iv.isAccessibilityElement = YES; iv.accessibilityLabel = path.lastPathComponent; iv.accessibilityTraits = UIAccessibilityTraitImage;   // (1.3.7, audit M-3)
+        double px = [self dm_imageWantPx]; unsigned gen = ++_imgGen; _imgPx = px;   // (at the window's pixels, at most 2048: PreviewDecode.h)
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{   // (a thumbnail of at most 2048 px: a big photo never loads whole)
-            CGImageSourceRef src = CGImageSourceCreateWithURL((__bridge CFURLRef)[NSURL fileURLWithPath:path], NULL);
-            CGImageRef cg = src ? CGImageSourceCreateThumbnailAtIndex(src, 0, (__bridge CFDictionaryRef)@{(id)kCGImageSourceCreateThumbnailFromImageAlways: @YES, (id)kCGImageSourceThumbnailMaxPixelSize: @2048, (id)kCGImageSourceCreateThumbnailWithTransform: @YES}) : NULL;
-            UIImage *img = cg ? [UIImage imageWithCGImage:cg] : nil;
-            if (cg) CGImageRelease(cg);
-            if (src) CFRelease(src);
+            UIImage *img = DMQLDecode(path, px);
             dispatch_async(dispatch_get_main_queue(), ^{
+                DMQuickLookWindow *w = ws;
+                if (w && w->_imgGen != gen && img) return;   // (a later decode of a larger window is on its way: it wins)
                 iv.image = img;
+                if (w && img) { w->_imgPx = MSBDPreviewDecodedPx(px, MAX(img.size.width * img.scale, img.size.height * img.scale)); [w setNeedsLayout]; }
                 DMQuickLookWindow *s = ws;   // (a picture ImageIO can't read -- SVG, some RAW --: Quick Look's viewer, when it can show it)
                 if (!img && s && [s.file isEqualToString:path] && [s.contentView viewWithTag:100] == iv) [s dm_show:path extra:MSBD_PVF_UNREADABLE];
             });
@@ -3490,6 +3526,10 @@ static NSString *const kDMQLSwipe = @"com.besiktasliseba.quicklook.swipe";
     if (_ql.view && _ql.view != v) _ql.view.frame = self.contentView.bounds;
     UIView *iv = _shown == MSBD_PV_INFO ? [v viewWithTag:1] : nil, *l = _shown == MSBD_PV_INFO ? [v viewWithTag:2] : nil;   // (only our info view: Quick Look's or PDFKit's views may use these tags)
     if (iv && l) { CGRect b = v.bounds; iv.frame = CGRectMake(CGRectGetMidX(b) - 64, CGRectGetMidY(b) - 110, 128, 128); l.frame = CGRectMake(20, CGRectGetMidY(b) + 30, b.size.width - 40, 60); }
+    if (_shown == MSBD_PV_IMAGE && MSBDPreviewRedecode(_imgPx, [self dm_imageWantPx])) {   // (grown: decoded again once the resize settles)
+        [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(dm_imageRedecode) object:nil];
+        [self performSelector:@selector(dm_imageRedecode) withObject:nil afterDelay:0.25];
+    }
 }
 - (void)close { [_player pause]; _player = nil; DMFinderSizeCancel(self, nil); [self dm_quickLookRemove]; [super close]; }
 - (BOOL)dm_handleKey:(UIKey *)key {   // (Space, Esc or Command-W close it again, as on a Mac; the arrows move through the Finder window's items)

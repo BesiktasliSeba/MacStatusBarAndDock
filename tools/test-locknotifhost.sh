@@ -1,8 +1,10 @@
 #!/bin/bash
-# test-locknotifhost.sh -- Group Notifications by App's hosts (F50R, 1.8.9.6; macsettings/MacLockNotifHost.h): the host per iPadOS, and the
-# real iPadOS 18 host (macsettings/MacLockNotifHost18.m) run on the Mac (Mac Catalyst) against stand-ins of iPadOS 18.5's list API with
-# iPadOS's own types: see test-locknotifhost.m. Built three ways: debug, release, and with one method's types not iPadOS's (no call at all).
-# Then made-to-fail copies of the host, each must fail. (The 15-17 host is Logos: tools/test-locknotif.sh reads its wiring.)
+# test-locknotifhost.sh -- Group Notifications by App's hosts (F50R; macsettings/MacLockNotifHost.h): the host per iPadOS, and the real
+# iPadOS 18 host (macsettings/MacLockNotifHost18.m, 1.8.9.7: the strip in the notification list's own view, iPadOS's list started under it)
+# run on the Mac (Mac Catalyst) against stand-ins of iPadOS 18.5's Cover Sheet classes with iPadOS's own types: see test-locknotifhost.m;
+# MSHookMessageEx is test-locknotifhost-substrate.h. Built four ways: debug, release, one method's types not iPadOS's, one method missing
+# (nothing hooked or mounted). Then made-to-fail copies of the host, each must fail. (The 15-17 host is Logos: tools/test-locknotif.sh reads
+# its wiring.)
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-locknotifhost.XXXXXX"); trap 'rm -rf "$W"' EXIT
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
@@ -13,7 +15,7 @@ run() {   # $1 MacLockNotifHost18.m, $2 work dir, $3 extra flags, $4 quiet: 0 al
   local h=$1 d=$2 flags=$3 q=$4 out n
   mkdir -p "$d/macsettings" "$d/common"
   cp "$h" "$d/macsettings/MacLockNotifHost18.m" && cp ../macsettings/MacLockNotifHost.h "$d/macsettings/" \
-    && cp ../common/HookTypes.h ../common/MacLockNotifHostKind.h "$d/common/" || return 99
+    && cp ../common/HookTypes.h ../common/MacLockNotifHostKind.h "$d/common/" && cp test-locknotifhost-substrate.h "$d/substrate.h" || return 99
   # shellcheck disable=SC2086
   clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
         -fobjc-arc -Wall -Wno-unused-function -U__OBJC_BOOL_IS_BOOL -D__OBJC_BOOL_IS_BOOL=1 -Werror=implicit-function-declaration -I"$d" $flags \
@@ -31,10 +33,12 @@ echo "-- 1. debug build (the debug dump's host line)"
 run "$H0" "$W/dbg" "-DDEBUG=1" "" || rc=1
 echo "-- 2. release build"
 run "$H0" "$W/rel" "" "" || rc=1
-echo "-- 3. one list method not typed as iPadOS types it (the host makes no call)"
+echo "-- 3. one method not typed as iPadOS types it (nothing hooked or mounted)"
 run "$H0" "$W/wrong" "-DK_WRONG_TYPES=1" "" || rc=1
+echo "-- 4. one method missing (nothing hooked or mounted)"
+run "$H0" "$W/missing" "-DK_NO_UPDATE=1" "" || rc=1
 
-echo "-- 4. made-to-fail copies (each must fail)"
+echo "-- 5. made-to-fail copies (each must fail)"
 k=0
 mtf() {   # $1 what, $2 flags, $3 old, $4 new (in MacLockNotifHost18.m)
   local d="$W/m$((++k))"; mkdir -p "$d"
@@ -43,21 +47,42 @@ mtf() {   # $1 what, $2 flags, $3 old, $4 new (in MacLockNotifHost18.m)
   run "$d/h.m" "$d/w" "$2" "q"; local st=$?
   if [ "$st" -gt 0 ] && [ "$st" -lt 99 ]; then echo "PASS  made to fail ($1): caught"; else echo "FAIL  made to fail ($1): not caught ($st)"; [ -s "$d/w/why.txt" ] && sed 's/^/      /' "$d/w/why.txt"; rc=1; fi
 }
-mtf "the section at the top of the list (over Now Playing)" "" '(slvc, ins, (NSUInteger)0, ML18_SECTION_ID' '(slvc, ins, (NSUInteger)1, ML18_SECTION_ID'
-mtf "a new section at every mount (iPadOS keeps every one)" "" 'if (sec || !create || !ML18TypesOK()) return sec;' 'if (!create || !ML18TypesOK()) return sec;'
-mtf "the item left in the list with the strip hidden" "" '    if (was && (was != sec || !want)) ML18Remove(was);' '    if (was && was != sec) ML18Remove(was);'
-mtf "the item inserted again at every relayout" "" '    if (want && !ML18SectionHolds(sec, g18Item)) ML18Insert(sec);' '    if (want) ML18Insert(sec);'
-mtf "the item dismissable (a swipe would take the strip away)" "" 'setPreventsUserDismissal:"), YES);' 'setPreventsUserDismissal:"), NO);'
-mtf "a material behind the strip (not the 15-17 look)" "" 'setMaterialRecipe:"), 0);' 'setMaterialRecipe:"), 1);'
-mtf "alive only with a window (a scrolled list hands everything back)" "" '    if (iv.window) {
-        if (iv.window != lw) return NO;' '    {
-        if (iv.window != lw) return NO;'
-mtf "alive with the hosting controller blocking its touches" "" '    if (!ML18BoolCall(host, NSSelectorFromString(@"isHostedViewControllerUserInteractionEnabled"), YES)) return NO;' ''
-mtf "alive with the list out of its window" "" '    if (!lw || lw.hidden || (lw.screen != nil && lw.screen != [UIScreen mainScreen])) return NO;' ''
-mtf "the item not moved to a new list controller's section" "" '    if (g18InSection && g18InSection != sec) ML18Relayout(strip);   // (a new list controller: the item moves to its section)' ''
-mtf "calls made with a method's types not iPadOS's" "-DK_WRONG_TYPES=1" 'if (sec || !create || !ML18TypesOK()) return sec;' 'if (sec || !create) return sec;'
-mtf "a sync inside the list's own layout pass" "" '    if (self.window) MLNotifHostSyncSoon("host18-window");' '    if (self.window) MLNotifHostSync("host18-window");'
+mtf "no room in iPadOS's list (cards under the strip)" "" '    if (g18Room > 0.0) e.top += g18Room;' '    (void)0;'
+mtf "no gap between the strip and the first card" "" '#define ML18_GAP 8.0' '#define ML18_GAP 0.0'
+mtf "the room kept with the strip hidden (an empty band)" "" '    BOOL shows = ML18Mounted(strip) && !strip.hidden && MLNotifHostFeatureEnabled() && !MLNotifHostFaultInjected();' '    BOOL shows = ML18Mounted(strip) && MLNotifHostFeatureEnabled() && !MLNotifHostFaultInjected();'
+mtf "the room kept after unmount" "" '    if (g18Room > 0.0) {
+        g18Room = 0.0;
+        ML18AskListInsets();
+    }
+}' '}'
+mtf "another combined list controller's insets changed" "" '    if (!MLNotifHostCurrentStrip() || self != (id)MLNotifHostCombinedVC()) return e;' '    if (!MLNotifHostCurrentStrip()) return e;'
+mtf "the list's update made inside iPadOS's own call" "" '    dispatch_async(dispatch_get_main_queue(), ^{
+        g18AskPending = NO;
+        UIViewController *comb = MLNotifHostCombinedVC();
+        if (!comb || !comb.isViewLoaded || !ML18TypesOK()) return;
+        ((void (*)(id, SEL))objc_msgSend)(comb, sel_registerName("_updateListViewContentInset"));
+        [comb.view setNeedsLayout];
+    });' '    ^{
+        g18AskPending = NO;
+        UIViewController *comb = MLNotifHostCombinedVC();
+        if (!comb || !comb.isViewLoaded || !ML18TypesOK()) return;
+        ((void (*)(id, SEL))objc_msgSend)(comb, sel_registerName("_updateListViewContentInset"));
+        [comb.view setNeedsLayout];
+    }();'
+mtf "the strip not following iPadOS's top inset" "" '        g18Top = e.top;
+        dispatch_async(dispatch_get_main_queue(), ^{ ML18Relayout(MLNotifHostCurrentStrip()); });' '        g18Top = e.top;'
+mtf "alive before it was ever seen on the screen (fail-open)" "" '    if (!g18Seen || g18SeenIn != lv) return NO;' ''
+mtf "seen while off the screen" "" '    return !CGRectIsNull(r) && r.size.height >= ML18_SEEN_H && r.size.width >= 64.0;' '    return YES;'
+mtf "alive with a hidden view above it" "" '        if (v.hidden) return NO;' ''
+mtf "alive laid out under 44 pt" "" '    if (strip.bounds.size.height < ML18_SEEN_H || strip.bounds.size.width < 64.0) return NO;' ''
+mtf "alive with its touches off" "" '    return ML18Drawn(strip, lw) && strip.userInteractionEnabled;' '    return ML18Drawn(strip, lw);'
+mtf "the strip over a widget row" "" '    if (!CGRectIsNull(row) && CGRectGetMinX(row) < CGRectGetMaxX(f)' '    if (0 && !CGRectIsNull(row) && CGRectGetMinX(row) < CGRectGetMaxX(f)'
+mtf "the room not following a widget row's push" "" 'static double ML18RoomFor(CGRect f, CGFloat base) { return (double)(f.origin.y - base + f.size.height) + ML18_GAP; }' 'static double ML18RoomFor(CGRect f, CGFloat base) { (void)base; return (double)f.size.height + ML18_GAP; }'
+mtf "the strip behind a view iPadOS adds later" "" '    if (lv.subviews.lastObject != strip) [lv bringSubviewToFront:strip];' ''
 mtf "the strip without its side insets" "" '#define ML18_INSET 10.0' '#define ML18_INSET 0.0'
+mtf "a sync inside the list's own layout pass" "" '    MLNotifHostSyncSoon("host18-seen");' '    MLNotifHostSync("host18-seen");'
+mtf "the hooks in with a method's types not iPadOS's" "-DK_WRONG_TYPES=1" '    if (done || !ML18TypesOK()) return;' '    if (done) return;'
+mtf "a missing method taken as there" "-DK_NO_UPDATE=1" '            if (!c || !class_getInstanceMethod(c, sel_registerName(kHookSigs_MLNotifHost18[i].sel))) there = NO;' '            if (!c) there = NO;'
 mtf "15-17 given no host" "" '        case kMLNotifHostStack: return MLNotifHostStack();' '        case kMLNotifHostStack: return NULL;'
 [ $rc = 0 ] && echo "test-locknotifhost: all pass" || echo "test-locknotifhost: FAILED"
 exit $rc

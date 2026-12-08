@@ -35,6 +35,11 @@ run_suite() {   # $1 Rule.h, $2 LockFirstPage.h, $3 StatusBar.x, $4 Desktop.plis
   [ -s "$d/statusbar/lfp-finderview.inc" ] || { echo "FAIL  could not extract DMOpenFinderViewMenu"; return 99; }
   {
     echo '#define kTitleMinShown 30.0'
+    # (the dots' zones, common/DotsNotch.h: none in this harness, gDMNotchNow stays empty, so the title is laid out as without them)
+    if fn "$X" 'static CGFloat DMLayoutTitle(UIView *fg,' | grep -q 'gDMNotchNow'; then
+      echo '#include "../common/DotsNotch.h"'
+      echo 'static MSBDNotch gDMNotchNow;'
+    fi
     fn "$X" 'static CGFloat DMLayoutTitle(UIView *fg,'
     echo 'static BOOL TLayOutRealViewTitle(UIView *fg, BOOL finderTitles, BOOL desktopView) {'
     echo '    BOOL rtl = NO, viewShown = NO;'

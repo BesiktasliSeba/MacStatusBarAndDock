@@ -151,7 +151,7 @@ ck "a window's drag over it, at every engine's drag and our own windows': Zetsu'
    "awk '/^@implementation DMZetsuBarPan/,/^@end/' $S > \"$W/zbar\" && grep -qF 'DMRStripWindowDrag(w, g, g.state);   // (the Recent Windows Strip, 1.8.8.4: a drag begins)' \"$W/zbar\" \
     && grep -qF 'BOOL toStrip = DMRStripWindowDrag(w, g, g.state);' \"$W/zbar\" && grep -A3 -F 'BOOL toStrip = DMRStripWindowDrag(w, g, g.state);' \"$W/zbar\" | grep -qF 'objc_setAssociatedObject(w, kStageGestureKey, nil' \
     && grep -A1 -F 'if (toStrip) { DMZetsuFixScale(w); return; }' \"$W/zbar\" | grep -qF 'if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEnded(w);' \
-    && fn $S '- (void)dragged:(UIPanGestureRecognizer *)g {' | grep -A1 -F 'if (DMRStripWindowDrag(win, g, g.state)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEnded(win);' \
+    && fn $S '- (void)dragged:(UIPanGestureRecognizer *)g {' | grep -A1 -F 'if (DMRStripWindowDrag(win, g, g.state)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEndedV(win, [g velocityInView:win.superview]);' \
     && fn $S 'static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL wasPan) {' > \"$W/aga\" && grep -qF 'BOOL toStrip = wasPan && [objc_getAssociatedObject(g, kAerialHandStartKey) boolValue] && DMRStripWindowDrag(stage, g, s);' \"$W/aga\" \
     && grep -A1 -F 'objc_setAssociatedObject(stage, kStageGestureKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);' \"$W/aga\" | grep -qF 'if (toStrip) return;' \
     && fn $S '- (void)dragTrace:(UIPanGestureRecognizer *)g {' | grep -A3 -F 'if (DMRStripWindowDrag(stage, g, st)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded && stage.superview) DMSnapMoveEnded(stage);' \

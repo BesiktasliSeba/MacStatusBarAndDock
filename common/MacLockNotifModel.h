@@ -335,7 +335,7 @@ static inline BOOL MLNotifCanGroupRequest(BOOL hasReqID, BOOL hasSecID, NSString
 // Every condition must hold before a request may be withheld from NCNotificationStructuredListViewController.
 typedef struct {
     BOOL featureActive;     // master ON, groupNotifications ON, hooks installed, not standing down
-    BOOL stripMounted;      // strip is in this iPadOS's host (15-17: an arranged subview of the adjunct _stackView; 18: our list item)
+    BOOL stripMounted;      // strip is in this iPadOS's host (15-17: an arranged subview of the adjunct _stackView; 18: the list's own view)
     BOOL hostAlive;         // the host holds the strip in a live window on the main screen, laid out and usable (MacLockNotifHost.h alive())
     BOOL stripVisible;      // !strip.hidden && strip.alpha > 0.5
     BOOL stripInLiveWindow; // strip.window != nil && !strip.window.hidden

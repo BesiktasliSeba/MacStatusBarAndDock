@@ -16,6 +16,7 @@
 #import "DMLog.h"
 #include "../common/DockSide.h"   // (Settings > Dock > Position: the dot at the screen's edge side of the picture)
 #include "../common/PixelGrid.h"  // (1.8.9.4: resting dot frame snapped to 1/scale on the icon's screen)
+#include "../common/DockWave.h"   // (1.8.9.7: MSBD_DOCKWAVE_SHIPPED -- a dot keeps its resting place while its icon is magnified)
 #include "RunningDotRule.h"   // (which running app has the dot: its process seen on screen, or a window of it away -- Mac test tools/test-runningdot.sh)
 
 @interface UIWindow (DMPrivate)
@@ -180,6 +181,11 @@ static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {   // (runni
 
     UIView *dot = objc_getAssociatedObject(iconView, kDotKey);
     if (!isRunning) { dot.hidden = YES; return; }
+#if MSBD_DOCKWAVE_SHIPPED
+    // (1.8.9.7: while the magnification's wave moves and scales the icon, a placed dot stays where it was placed -- it rides with the icon; measured now,
+    //  the platter's edge read through the icon's transform would put a magnified place into its frame and into the gap Finder's dot copies)
+    if (dot && !dot.hidden && !CGRectIsEmpty(dot.frame) && !CGAffineTransformIsIdentity(iconView.transform)) return;
+#endif
     if (!dot) {
         dot = [[UIView alloc] init];
         dot.backgroundColor = [UIColor labelColor];

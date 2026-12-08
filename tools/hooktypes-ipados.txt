@@ -4,8 +4,12 @@
 # 30 Nov 2026 every .x file's hooks in SpringBoard, SpringBoardHome, SpringBoardFoundation, SpringBoardUIServices, CoverSheet, CoverSheetKit,
 # PlatterKit, UserNotificationsUIKit, UserNotificationsServer, UIKitCore, FrontBoard, FrontBoardServices, Preferences, PreferencesUI,
 # ControlCenterUI, BannerKit, BulletinBoard, MaterialKit, WiFiKitUI, CoreBrightness, QuartzCore, AVFAudio and AVFCore (1.8.9.3).
-# 7 Dec 2026 (F50R, 1.8.9.6): also the eight list calls Group Notifications by App's iPadOS 18 host MAKES (no hook; macsettings/MacLockNotifHost18.m
-# kCallSigs_MLNotifHost18, checked by test-hooktypes.sh), on 16.7.7, 17.5.1 and 18.5 (UserNotificationsUIKit).
+# 7 Dec 2026 (F50R, 1.8.9.6): also the eight list calls Group Notifications by App's iPadOS 18 host made then, on 16.7.7, 17.5.1 and 18.5
+# (UserNotificationsUIKit; kept as read: no code calls them since 1.8.9.7).
+# 8 Dec 2026 (1.8.9.7): the three methods the iPadOS 18 host hooks or calls (macsettings/MacLockNotifHost18.m kHookSigs_MLNotifHost18,
+# checked by test-hooktypes.sh), 18.5 only: CSCombinedListViewController's two read on a running iPadOS 18.5 (a test build: the
+# runtime's own type strings) and both in the 18.5 IPSW's CoverSheet symbol list; NCNotificationStructuredListViewController has no
+# viewDidLayoutSubviews of its own in the 18.5 IPSW's UserNotificationsUIKit symbol list, so the hook's types are UIViewController's.
 # Read by tools/test-hooktypes.sh. A method a version does not have has no line for that version; hooks whose methods are not read yet are
 # in hooktypes-unread.txt, other tweaks' classes in hooktypes-thirdparty.txt.
 # <iPadOS version> <TAB> -[Class selector] <TAB> <types as the runtime reports them> [<TAB> inherited -[Superclass selector] ...]
@@ -1023,6 +1027,8 @@
 18.5	-[BNContentViewController gestureRecognizerShouldBegin:]	B24@0:8@16
 18.5	-[CADisplayLink addToRunLoop:forMode:]	v32@0:8@16@24
 18.5	-[CCUIHeaderPocketView layoutSubviews]	v16@0:8
+18.5	-[CSCombinedListViewController _listViewDefaultContentInsets]	{UIEdgeInsets=dddd}16@0:8
+18.5	-[CSCombinedListViewController _updateListViewContentInset]	v16@0:8
 18.5	-[CSCombinedListViewController hasContent]	B16@0:8
 18.5	-[CSCombinedListViewController viewDidLoad]	v16@0:8
 18.5	-[CSCoverSheetView didMoveToWindow]	v16@0:8	inherited -[UIView(Hierarchy) didMoveToWindow] (the class has none of its own here)
@@ -1086,6 +1092,7 @@
 18.5	-[NCNotificationStructuredListViewController removeNotificationRequest:]	v24@0:8@16
 18.5	-[NCNotificationStructuredListViewController revealNotificationHistory:animated:]	v24@0:8B16B20
 18.5	-[NCNotificationStructuredListViewController viewDidAppear:]	v20@0:8B16
+18.5	-[NCNotificationStructuredListViewController viewDidLayoutSubviews]	v16@0:8	inherited -[UIViewController viewDidLayoutSubviews] (the class has none of its own here)
 18.5	-[NCNotificationStructuredListViewController viewDidLoad]	v16@0:8
 18.5	-[NCNotificationViewController _executeDefaultAction:]	v20@0:8B16
 18.5	-[PLPlatterView layoutSubviews]	v16@0:8

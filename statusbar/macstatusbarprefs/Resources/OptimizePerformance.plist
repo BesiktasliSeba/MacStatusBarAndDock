@@ -293,6 +293,24 @@
 			<key>label</key>
 			<string>Restore System Settings Changed Here</string>
 		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Tweak Resource Breakdown, System Address-Space Health and a Performance Check. Nothing runs until you open it.</string>
+			<key>id</key>
+			<string>OP_ADVDIAG_GROUP</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSLinkCell</string>
+			<key>detail</key>
+			<string>MSBAdvancedDiagnosticsController</string>
+			<key>id</key>
+			<string>OP_ADVANCED_DIAGNOSTICS</string>
+			<key>label</key>
+			<string>Advanced Diagnostics</string>
+		</dict>
 	</array>
 	<key>title</key>
 	<string>Optimize Performance</string>

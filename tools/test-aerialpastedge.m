@@ -48,6 +48,7 @@ static void DMA5HoldStageAt(UIView *stage, CGRect target, CFTimeInterval until) 
 static NSString *DMOrientKey(void) { CGSize s = KScreenBounds().size; return s.width > s.height ? @"L" : @"P"; }
 static int gKSnaps, gKTitleRec, gKBehind, gKForget, gKSaved;
 static void DMSnapMoveEnded(UIView *st) { gKSnaps++; }
+static void DMSnapMoveEndedV(UIView *st, CGPoint v) { (void)v; DMSnapMoveEnded(st); }   // (1.8.9.7: a let-go carrying the drag's speed into its snap -- the same snap here)
 static void DMTitleRecordHandEnded(UIView *v, UIGestureRecognizerState s) { gKTitleRec++; }
 static void DMBehindDockMoveEnded(UIView *st) { gKBehind++; }
 static void DMFitGroupForget(NSString *b) { gKForget++; }

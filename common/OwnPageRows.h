@@ -36,7 +36,7 @@ typedef struct {
     BOOL laAppsListed;        // ... in the other apps' listing's list (kMSBDLAAppsListChecked, 17 and later only): else no Apps row
     BOOL recentStripOS;       // this iPadOS runs the recent windows strip (RecentStripRule.h MSBDRecentStripOS): else no Recent Windows Strip row
                               //  (a fact of the state, as the two above: the rule never reads the running system's version itself)
-    BOOL lockGroupNotifsOff;  // this iPadOS offers no Group Notifications by App (MacLockNotifHostKind.h MLNotifGroupsOffered: 18, 1.8.9.6): the Lock
+    BOOL lockGroupNotifsOff;  // this iPadOS offers no Group Notifications by App (MacLockNotifHostKind.h MLNotifGroupsOffered: no host): the Lock
                               //  Screen page has no such row (a fact of the state too)
 } MSBDOwnPages;
 

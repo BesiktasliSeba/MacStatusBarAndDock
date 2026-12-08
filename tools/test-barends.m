@@ -33,6 +33,7 @@
 #include "../common/BatteryMenu.h"
 #include "../common/AppMenuRules.h"
 #include "../common/AirPodsMenu.h"
+#include "DotsNotch.h"                   // (1.8.9.7: common/DotsNotch.h, or a made-to-fail copy: test-barends.sh)
 #ifndef TB_AP_GLYPH
 #define TB_AP_GLYPH 0
 #endif
@@ -258,6 +259,14 @@ static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k
     return end - w;
 }
 #include "buttons.inc"
+// (1.8.9.7: iPadOS's multitasking dots in the bar, as DMDotsNotchFor finds them on an iPad: none in every block but D -- every engine user's bar,
+//  the dump compared before / after --; in D, set per bar: their middles in leading coordinates and the dots view's half width)
+static int gTDotsN = 0; static double gTDotsMid[3], gTDotsHalf = 15.0;
+static MSBDNotch DMDotsNotchFor(UIView *fg, BOOL rtl, CGFloat k) {
+    MSBDNotch z; memset(&z, 0, sizeof z);
+    for (int i = 0; i < gTDotsN; i++) MSBDNotchAdd(&z, gTDotsMid[i], gTDotsHalf, kTitleGap * k);
+    return z;
+}
 
 static UIImage *TArt(NSString *n) { return ((id (*)(id, SEL, id))objc_msgSend)([UIImage class], NSSelectorFromString(@"kitImageNamed:"), [@"Black_" stringByAppendingString:n]); }
 static CGSize TStatusSize(const char *cls, const char *sel, long bars) {   // (UIKit's status bar views' sizes for the iPad's icon size, 14)
@@ -828,6 +837,132 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
     gScrollMenus = YES;
 }
 
+// ---- D (1.8.9.7): iPadOS's multitasking dots in the bar (no window engine, or Hide Multitasking Dots off): the titles go on past them, like a
+// Mac's past its camera housing (common/DotsNotch.h). On one bar with the dots and the same bar without them: D1 no title, nor its touch area,
+// within a dots zone / the dots' own touch area; D2 every title the same where the same titles show, up to the first dots; D3 the first title
+// after the dots right at their zone's end, every other gap one title gap (no stop before the dots, no gap at the end); D4 C1, C5, C9 as
+// everywhere; D5 the titles in their order; D6 a title left out only where it would not fit past the dots either (C2 with the dots).
+static int gDBars = 0, gDSkips = 0, gDLeftOut = 0, gDSameSet = 0;
+typedef struct { NSString *text; double lead, trail, blead, btrail; } TTitle;
+static NSArray<NSValue *> *TTitles(UIView *fg) {   // (the shown titles, leading order: their labels and buttons)
+    const void *lk[] = { kAppLabelKey, kFileLabelKey, kEditLabelKey, kViewLabelKey, &gAMLabelKeys[0], &gAMLabelKeys[1], &gAMLabelKeys[2], &gAMLabelKeys[3],
+                         &gAMLabelKeys[4], &gAMLabelKeys[5], &gAMLabelKeys[6], kGoLabelKey, kWinLabelKey, kDispLabelKey, kAudioLabelKey };
+    const void *bk[] = { kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, &gAMButtonKeys[0], &gAMButtonKeys[1], &gAMButtonKeys[2], &gAMButtonKeys[3],
+                         &gAMButtonKeys[4], &gAMButtonKeys[5], &gAMButtonKeys[6], kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey };
+    NSMutableArray<NSValue *> *a = [NSMutableArray array];
+    for (unsigned i = 0; i < sizeof lk / sizeof lk[0]; i++) {
+        UILabel *l = objc_getAssociatedObject(fg, lk[i]); UIView *b = objc_getAssociatedObject(fg, bk[i]);
+        if (!TShown(l)) continue;
+        TTitle t = { l.text, TLead(fg, l), TTrail(fg, l), b ? TLead(fg, b) : TLead(fg, l), b ? TTrail(fg, b) : TTrail(fg, l) };
+        [a addObject:[NSValue valueWithBytes:&t objCType:@encode(TTitle)]];
+    }
+    [a sortUsingComparator:^NSComparisonResult(NSValue *x, NSValue *y) { TTitle p, q; [x getValue:&p]; [y getValue:&q]; return p.lead < q.lead ? NSOrderedAscending : NSOrderedDescending; }];
+    return a;
+}
+static TTitle TT(NSArray<NSValue *> *a, NSUInteger i) { TTitle t; [a[i] getValue:&t]; return t; }
+static void TDotsChecks(TScene s, NSString *tag, int nd, const double *mid, double half, TResult r0, NSArray<NSValue *> *t0) {
+    double k = MSBDMenuBarSizeScale(s.size), gap = 16.0 * k, touch = MAX(half, kMSBDDotsTouchHalf);
+    gTDotsN = nd; for (int i = 0; i < nd; i++) gTDotsMid[i] = mid[i]; gTDotsHalf = half;
+    gS = s; UIView *fg = TBuild(); [fg dm_layoutLogoBody];
+    TResult r = TMeasure(fg); NSArray<NSValue *> *t = TTitles(fg);
+    { UIView *f2 = TBuild(); [f2 dm_layoutLogoBody]; NSString *a1 = TFrames(f2); [f2 dm_layoutLogoBody];
+      TCheck([a1 isEqualToString:TFrames(f2)], [NSString stringWithFormat:@"D4 (C7) a second layout moved something: %@", tag]); }
+    gTDotsN = 0;
+    MSBDNotch z; memset(&z, 0, sizeof z); for (int i = 0; i < nd; i++) MSBDNotchAdd(&z, mid[i], half, gap);
+    gDBars++;
+    // D1: no title in a zone, no title's touch area in the dots' own
+    for (NSUInteger i = 0; i < t.count; i++) {
+        TTitle a = TT(t, i);
+        for (int j = 0; j < z.n; j++) TCheck(a.trail <= z.lo[j] + 0.5 || a.lead >= z.hi[j] - 0.5,
+            [NSString stringWithFormat:@"D1 a title in the dots' zone: %@ (%@ %.1f..%.1f, zone %.1f..%.1f) [%s]", tag, a.text, a.lead, a.trail, z.lo[j], z.hi[j], r.names]);
+        for (int j = 0; j < nd; j++) TCheck(a.btrail <= mid[j] - touch + 0.5 || a.blead >= mid[j] + touch - 0.5,
+            [NSString stringWithFormat:@"D1 a title's touch area in the dots' own: %@ (%@ %.1f..%.1f, the dots' %.1f..%.1f) [%s]", tag, a.text, a.blead, a.btrail, mid[j] - touch, mid[j] + touch, r.names]);
+    }
+    // D3: the first title after a zone at its end, every other gap one title gap (C2b's pixel slack)
+    for (NSUInteger i = 1; i < t.count; i++) {
+        TTitle a = TT(t, i - 1), b = TT(t, i);
+        double zend = -1;
+        for (int j = 0; j < z.n; j++) if (a.trail <= z.lo[j] + 0.5 && b.lead >= z.hi[j] - 0.5) zend = MAX(zend, z.hi[j]);
+        if (zend >= 0) { gDSkips++; TCheck(fabs(b.lead - zend) <= 1.0, [NSString stringWithFormat:@"D3 the title after the dots not at their zone's end: %@ (%@ from %.1f, the zone ends %.1f) [%s]", tag, b.text, b.lead, zend, r.names]); }
+        else TCheck(b.lead - a.trail <= gap + 1.5 && b.lead - a.trail >= gap - 1.0, [NSString stringWithFormat:@"D3 a gap inside the menus is not one title gap: %@ (%@ to %@: %.2f) [%s]", tag, a.text, b.text, b.lead - a.trail, r.names]);
+    }
+    // D2: where the same titles show, the ones before the first zone where they were
+    NSMutableArray *n0 = [NSMutableArray array], *n1 = [NSMutableArray array];
+    for (NSUInteger i = 0; i < t0.count; i++) [n0 addObject:TT(t0, i).text];
+    for (NSUInteger i = 0; i < t.count; i++) [n1 addObject:TT(t, i).text];
+    if ([n0 isEqualToArray:n1]) {
+        gDSameSet++;
+        for (NSUInteger i = 0; i < t.count; i++) {
+            TTitle a = TT(t, i), b = TT(t0, i);
+            if (z.n && a.trail > z.lo[0] + 0.5) break;
+            TCheck(fabs(a.lead - b.lead) < 1e-6 && fabs(a.trail - b.trail) < 1e-6, [NSString stringWithFormat:@"D2 a title before the dots moved: %@ (%@ %.2f..%.2f, without the dots %.2f..%.2f)", tag, a.text, a.lead, a.trail, b.lead, b.trail]);
+        }
+    }
+    // D4: C1, C5, C9
+    TCheck(!r.titles || r.rightLead - r.titlesEnd >= gap - 0.5 - 1e-6, [NSString stringWithFormat:@"D4 (C1) the titles reach the right end: %@ (titles to %.1f, right end from %.1f) [%s]", tag, r.titlesEnd, r.rightLead, r.names]);
+    TCheck(!r.oursCut || r.amShown == 0, [NSString stringWithFormat:@"D4 (C5) one of ours cut while %d of the app's own show: %@ [%s]", r.amShown, tag, r.names]);
+    TCheck(!r.titles || r.titleBtnEnd <= r.rightBtnLead + 1e-6, [NSString stringWithFormat:@"D4 (C9) a title's touch area meets the %s button's: %@ [%s]", r.rightBtn, tag, r.names]);
+    // D5: the titles in their order (the app's name, File, Edit, the app's others, Go, Window, Display, Audio)
+    if (t.count) {
+        NSMutableArray *order = [NSMutableArray arrayWithObject:TT(t, 0).text ?: @""];   // (the app's name first: never moved behind another title)
+        if ([gAppMenus containsObject:@"File"]) [order addObject:@"File"];
+        [order addObject:@"Edit"];
+        for (NSString *m in gAppMenus) if (![m isEqualToString:@"File"]) [order addObject:m];
+        [order addObjectsFromArray:@[@"Go", @"Window", @"Display", @"Audio"]];
+        NSInteger last = -1; BOOL ok = YES;
+        for (NSString *m in n1) { NSUInteger at = [order indexOfObject:m]; if (at == NSNotFound || (NSInteger)at <= last) { ok = NO; break; } last = (NSInteger)at; }
+        TCheck(ok, [NSString stringWithFormat:@"D5 the titles out of their order: %@ [%s]", tag, r.names]);
+    }
+    // D6: C2 with the dots: a title left out only where it would not fit past them either. The app's first menu left out is laid out where it
+    //  goes, in order: right after the last app title shown (File: right after the app's name, Edit after it), ours after it at the room the
+    //  layout keeps for each (at least kTitleMinShown), every one past the zones. (Not "after the titles' end": a title put in before Go can
+    //  reach into a zone that Go stayed clear of, and then Go and the ones after it go on past the zone too.) One of ours left out: ours go
+    //  last, so after the titles' end, as C2.
+    if (r.titles && r.leftOut) {
+        gDLeftOut++;
+        NSArray *oursNames = @[@"Go", @"Window", @"Display", @"Audio"];
+        NSString *first = nil;
+        for (NSString *m in gAppMenus) if (![n1 containsObject:m]) { first = m; break; }
+        double from, end;
+        if (first) {
+            UIFont *f = TBarFont(); BOOL fileOut = [first isEqualToString:@"File"];
+            double x = 0, w[10]; int n = 0;
+            for (NSUInteger i = 0; i < t.count; i++) { TTitle a = TT(t, i); if ([oursNames containsObject:a.text] || (fileOut && i > 0)) break; x = a.trail; }
+            w[n++] = DMAMTitleWidth(first, f);
+            if (fileOut) w[n++] = MAX(DMAMTitleWidth(@"Edit", f), kTitleMinShown);
+            BOOL want[] = { YES, gTEngine != DMEngineNone, gDispWanted, gAudioTabShown };
+            for (int i = 0; i < 4; i++) if (want[i]) w[n++] = MAX(DMAMTitleWidth(oursNames[i], f), kTitleMinShown);
+            from = MSBDNotchSkip(&z, x + gap, w[0]); end = MSBDNotchRunEnd(&z, x + gap, w, n, gap);
+        } else { double w = r.need - gap; from = MSBDNotchSkip(&z, r.visEnd + gap, w); end = from + w; }
+        TCheck(end > r.rightLead - gap - 1.0, [NSString stringWithFormat:@"D6 %s left out though it fits past the dots: %@ (it would go %.1f..%.1f, the titles after it to %.1f, right end from %.1f) [%s]", first ? first.UTF8String : r.nextName, tag, from, from + (first ? DMAMTitleWidth(first, TBarFont()) : r.need - gap), end, r.rightLead, r.names]);
+    }
+}
+static void TDotsBlock(const char **locs, int quick) {
+    int f0 = gFails, b0 = gDBars;
+    for (int eng = 0; eng < 2; eng++) {   // (no window engine: Go our last title; an engine with Hide Multitasking Dots off: Window too)
+        gTEngine = eng ? DMEngineAerial : DMEngineNone;
+        for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW - 1; wi++) for (int right = 0; right < kNR; right++) for (int left = 1; left < 6; left++)
+        for (int home = 0; home < 2 - quick; home++) for (int rtl = 0; rtl < 2; rtl++) { @autoreleasepool {
+            TScene s = { kWidths[wi], size, home, right, left, rtl, 0, 0, locs[right] };
+            gTDotsN = 0; gS = s; UIView *f0v = TBuild(); [f0v dm_layoutLogoBody]; TResult r0 = TMeasure(f0v); NSArray<NSValue *> *t0 = TTitles(f0v);
+            double w = s.w;
+            // (full screen: one app's dots at the middle; Split View halves, two thirds and one third either way; a Slide Over app on the right; a dots
+            //  view wider than the touch area left to it)
+            double lay[6][3] = { { w / 2 }, { w / 4, 3 * w / 4 }, { w / 3, 5 * w / 6 }, { w / 6, 2 * w / 3 }, { w / 2, w - 170 }, { w / 2 } };
+            int nlay[6] = { 1, 2, 2, 2, 2, 1 }; double halves[6] = { 15, 15, 15, 15, 15, 45 };
+            for (int li = 0; li < 6; li++) {
+                if (li && (home || rtl) && li != 1) continue;   // (the other shapes left to right, no Home button: the same rule)
+                NSString *tag = [NSString stringWithFormat:@"w %.0f size %d home %d right %d left %d rtl %d %s dots %d (%.0f%s)", s.w, size, home, right, left, rtl, eng ? "engine, dots on" : "no engine", li, lay[li][0], nlay[li] > 1 ? [[NSString stringWithFormat:@", %.0f", lay[li][1]] UTF8String] : ""];
+                TDotsChecks(s, tag, nlay[li], lay[li], halves[li], r0, t0);
+            }
+            [CATransaction flush]; }
+        }
+    }
+    gTEngine = DMEngineAerial; gTDotsN = 0; gTDotsHalf = 15.0;
+    printf("%s  D the multitasking dots in the bar (no engine, or an engine with the dots on): %d bars (every iPad width x 3 sizes x %d right ends x 5 title sets x Home button or not x right to left; full screen, Split View, Slide Over), %d titles after the dots, %d with the same titles as without them, %d with a title left out: D1 nothing in the dots' zone or touch area, D2 nothing before them moved, D3 the title after them at their zone's end and one title gap elsewhere, D4 C1 C5 C9 C7, D5 the order, D6 nothing left out that fits past them\n",
+           gFails > f0 ? "FAIL" : "PASS", gDBars - b0, kNR, gDSkips, gDSameSet, gDLeftOut);
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         const char *mode = argc > 1 ? argv[1] : "check";
@@ -986,6 +1121,7 @@ int main(int argc, char **argv) {
                    gFails > f0 ? "FAIL" : "PASS", n, gStripBars - strips0, gStripSame - same0, rm.names, rm.rightLead, rm.titlesEnd, rm.dateShown ? "shown" : "gone");
             gStripBars = strips0; gStripSame = same0;
         }
+        TDotsBlock(locs, quick);   // (D, 1.8.9.7: the multitasking dots in the bar)
         // C6: right to left, every frame mirrored; C8: from either date state the same bar after one layout
         for (int sm = 0; sm < 2; sm++)
         for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++) for (int home = 0; home < 2 - quick; home++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)

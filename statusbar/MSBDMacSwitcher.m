@@ -148,6 +148,7 @@ static void DMMSWKeysRefresh(void);
 #include "MSWSlideMath.h"   // (the slide's arithmetic: the spring, its speed, the slot a taken slide goes to -- plain C, tools/test-mswslide.sh)
 #include "MSWKept.h"        // (the desktops kept while it is off and what of them comes back -- plain Foundation, tools/test-mswkept.sh)
 #include "MSWEngineRecords.h"   // (the window records across an engine change -- plain Foundation, tools/test-mswenginerecords.sh)
+#include "../common/MotionFeel.h"   // (a let-go's speed into the spring back, the drag link's lowest rate -- plain C, tools/test-motionfeel.sh)
 #include "MSWAppDesk.h"     // (where an app opens when its windows are on other desktops -- plain Foundation, tools/test-mswappdesk.sh)
 #include "MSWFlick.h"       // (Swipe Up to Quit: a flick or a two-finger swipe that quits, against a drag that moves -- plain C, tools/test-mswflick.sh)
 #include "MSWDisplays.h"    // (the desktops per display and their file, version 2 -- plain Foundation, tools/test-mswdisplays.sh; 1.8.7)
@@ -3970,7 +3971,7 @@ static void DMMSWDragStart(DMMSWTile *t, CGPoint start, CGPoint now) {
     [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{ label.alpha = 0; } completion:nil];
     [gMSWDragLink invalidate];
     gMSWDragLink = [CADisplayLink displayLinkWithTarget:gMSWTarget selector:@selector(dragFrame:)];
-    gMSWDragLink.preferredFrameRateRange = CAFrameRateRangeMake(60, 120, 120);
+    gMSWDragLink.preferredFrameRateRange = CAFrameRateRangeMake(kMSBDLinkMinHz, 120, 120);   // (80-120 Hz while a thumbnail is dragged, 1.8.9.7 MotionFeel.h)
     [gMSWDragLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
     DMMSWDragFrame();
     DMLog([NSString stringWithFormat:@"[macswitcher] dragging %@ (%@, by %@)", t.title, t.kind == DMMSWKindNative ? @"native window" : t.kind == DMMSWKindStage ? @"window" : @"full-screen app",
@@ -4615,7 +4616,8 @@ __attribute__((noinline)) static void DMMSWScrollPan(UIPanGestureRecognizer *g) 
             }
             DMLog([NSString stringWithFormat:@"[macswitcher] two-finger swipe over %@ let go (%@): %.0f,%.0f pt, %.0f pt/s up: back to its place", t.title, g.state == UIGestureRecognizerStateEnded ? @"ended" : @"cancelled", tr.x, tr.y, -v.y]);
             UILabel *l = t.label;
-            MSBAnimate(0.34, 0, 0.84, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ t.transform = CGAffineTransformIdentity; l.alpha = 1; }, nil);
+            CGFloat v0 = g.state == UIGestureRecognizerStateEnded ? (CGFloat)MSBDSpringVelocity(v.y, -t.transform.ty) : 0.0;   // (the fingers' speed back down, 1.8.9.7 MotionFeel.h)
+            MSBAnimateWithVelocity(0.34, 0, 0.84, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ t.transform = CGAffineTransformIdentity; l.alpha = 1; }, nil);
             break;
         }
         default: break;

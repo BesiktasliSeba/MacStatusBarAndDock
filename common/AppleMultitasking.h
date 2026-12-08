@@ -61,21 +61,25 @@ static inline NSArray<NSString *> *MSAMEntryRowIDs(int i) {
     for (id sp in MSAMEntryOK(i) ? MSAMEntryRows(i, nil, nil) : @[]) { id ident = [sp identifier]; if ([ident isKindOfClass:[NSString class]]) [out addObject:ident]; }
     return out;
 }
-// The rows to take out of Apple's page `list` now (nil: none): the rows leading to each entry our page shows.
+static inline BOOL MSAMRouteOK(int i);
+// The rows to take out of Apple's page `list` now (nil: none): the rows leading to each entry our page shows -- an MSAMRows entry's when its rows
+// are there, an MSAMPage entry's (17: Apple's row of Settings' main list) when our page can show Apple's page (MSAMRouteOK), so the setting is never
+// in neither place.
 static inline NSArray<NSString *> *MSAMHiddenOn(UIViewController *list, BOOL rowListed) {
     NSString *c = NSStringFromClass([list class]);
     NSMutableArray *out = nil;
     for (NSNumber *n in MSAMSourcesFor(MSAMOS())) {
         const MSAMSource *s = &kMSAMSources[n.intValue];
-        if (s->kind != MSAMRows || !s->from || ![c isEqualToString:@(s->from)]) continue;   // (a link row takes nothing of Apple's)
+        if ((s->kind != MSAMRows && s->kind != MSAMPage) || !s->from || ![c isEqualToString:@(s->from)]) continue;   // (a link row takes nothing of Apple's)
         if (!out) { if (!MSAMWanted(rowListed)) return nil; out = [NSMutableArray array]; }
-        if (MSAMEntryOK(n.intValue)) [out addObjectsFromArray:MSAMList(s->fromRows)];
+        if (s->kind == MSAMRows ? MSAMEntryOK(n.intValue) : MSAMRouteOK(n.intValue)) [out addObjectsFromArray:MSAMList(s->fromRows)];
     }
     return out.count ? out : nil;
 }
 
-// ---- link rows (MSAMLink, MSAMPage): a row of ours that opens Apple's page; Apple's row stays ----
-// Apple's row of Settings' main list with that identifier (15-17; nil on 18 or where it is not there): StatusBarSettingsRow.x, which has the list.
+// ---- link rows (MSAMLink, MSAMPage): a row of ours that opens Apple's page; Apple's row stays (17, 1.8.9.7: taken out and kept, see the table) ----
+// Apple's row of Settings' main list with that identifier (15-17; nil on 18 or where it is not there) -- or, while it is taken out for our page
+// (17), the row kept: StatusBarSettingsRow.x, which has the list.
 static inline id MSAMMainListRow(NSString *ident) {
     id (*row)(NSString *) = (id (*)(NSString *))dlsym(RTLD_DEFAULT, "MSBDMainListRow");
     return row && ident.length ? row(ident) : nil;
@@ -99,8 +103,10 @@ static inline BOOL MSAMRouteOK(int i) {
     if (s->kind == MSAMPage) { Class c = MSNEClass(@(s->page), s->bundle ? @[@(s->bundle)] : @[]); return c && [c isSubclassOfClass:[UIViewController class]]; }
     return NO;
 }
-// The row: Apple's title and icon where its main-list row has them (MSAMLink), else the table's title and no icon. MSAMLink rows carry the link
-// (property msbdAppleLink: our page opens it when the row is picked, MSAMOpenLink); MSAMPage rows show Apple's page as their detail.
+// The row: Apple's title and icon where its main-list row has them (MSAMLink; MSAMPage from the main list, 17), else the table's title and no icon.
+// MSAMLink rows carry the link (property msbdAppleLink: our page opens it when the row is picked, MSAMOpenLink); MSAMPage rows show Apple's page as
+// their detail -- from the main list (17) they also name Apple's row (property msbdAppleRow), whose page our page makes when the row is picked
+// (MSAMAppleRowFor).
 // 17.5's main list loads that row's icon lazily (useLazyIcons, iconUTTypeIdentifier "com.apple.graphic-icon.stage-manager"): until Settings has
 // drawn Apple's row it has no iconImage, and our row then came without one -- and Settings greys out a link row with no page and no icon
 // (cellEnabled 0, the tap did nothing: 17.5 RC check, 28 Oct). So the row takes Apple's lazy-icon keys too (its cell loads the same icon the
@@ -114,8 +120,9 @@ static inline id MSAMLinkRowSpecifier(int i, id target) {
     NSString *title = s->title ? @(s->title) : nil;
     UIImage *icon = nil;
     NSMutableDictionary *lazyIcon = [NSMutableDictionary dictionary];
-    if (s->kind == MSAMLink) {
-        id row = MSAMMainListRow(@(s->linkRow));
+    NSString *appleRow = s->kind == MSAMPage && s->from && !strcmp(s->from, "PSUIPrefsListController") ? MSAMList(s->fromRows).firstObject : nil;
+    if (s->kind == MSAMLink || appleRow) {
+        id row = MSAMMainListRow(appleRow ?: @(s->linkRow));
         NSString *name = [row respondsToSelector:@selector(name)] ? [row name] : nil;
         id img = [row respondsToSelector:@selector(propertyForKey:)] ? [row propertyForKey:@"iconImage"] : nil;
         if ([name isKindOfClass:[NSString class]] && name.length) title = name;
@@ -132,7 +139,15 @@ static inline id MSAMLinkRowSpecifier(int i, id target) {
     for (NSString *k in lazyIcon) ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, lazyIcon[k], k);
     ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @YES, @"enabled");   // (never greyed: see above)
     if (s->kind == MSAMLink) ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, @(s->link), @"msbdAppleLink");
+    if (appleRow) ((void (*)(id, SEL, id, id))objc_msgSend)(spec, setProp, appleRow, @"msbdAppleRow");
     return spec;
+}
+// A page row whose page Apple's own main-list row leads to (17, msbdAppleRow): that row -- in the list, or kept while it is out of it -- to make
+// Apple's page from, as Settings makes it from its sidebar (-controllerForSpecifier:; never a page of our own making, which 17.5.1 refused for
+// Apple's bundle pages: macsettings/SidebarGroups.x). nil: none (the row's own page class then, as on 18).
+static inline id MSAMAppleRowFor(id spec) {
+    id ident = [spec respondsToSelector:@selector(propertyForKey:)] ? [spec propertyForKey:@"msbdAppleRow"] : nil;
+    return [ident isKindOfClass:[NSString class]] ? MSAMMainListRow(ident) : nil;
 }
 // A link row picked: Apple's link through Settings' own URL handler, as a search result opens it.
 static inline void MSAMOpenLink(NSString *link) {

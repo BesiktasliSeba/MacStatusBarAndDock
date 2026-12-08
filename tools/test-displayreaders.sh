@@ -59,6 +59,7 @@ c_dock_lift() {   # <Dock.x>: the room kept above the platter for the magnified 
 }
 c_dock_hover() {   # <Dock.x>: the magnification under the pointer is its Dock's display's, taken at the hover's start and at a settings change
   grep -qF 'static CGFloat DMScale(CGFloat offset) { return 1.0 + (gHoverMag - 1.0) * DMBell(offset) * gInfluence; }' "$1" \
+    && grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &wv);' "$1" \
     && fn 'static void DMDockHoverTake(UIView *platter) {' "$1" | grep -qF 'gHoverMagOn = DMDockMagOn(s); gHoverMag = DMDockMagOf(s); gHoverTaken = platter;' \
     && fn 'static void DMDockHoverTake(UIView *platter) {' "$1" | grep -qF 'UIScreen *s = platter.window ? DMDockScreenOf(platter.window) : nil;' \
     && grep -qF 'if (!gHovering || gHoverTaken != self) DMDockHoverTake(self);' "$1" && fn 'static void DMPrefsChanged(' "$1" | grep -qF 'if (gHoverTaken) DMDockHoverTake(gHoverTaken);' \
@@ -269,6 +270,7 @@ check "made to fail: the Dock's size asked for no screen (every Dock the iPad's)
 check "made to fail: the magnification's room by the iPad's amount" "mutant headroom $D 'MAX(0.0, DMDockMagOf(dockScreen) - 1.0)' 'MAX(0.0, gMagnification - 1.0)' c_dock_size"
 check "made to fail: the lift by the iPad's magnification" "mutant lift $D '(MAX(DMDockMagOf(dockScreen), 1.0) - 1.0)' '(MAX(gMagnification, 1.0) - 1.0)' c_dock_lift"
 check "made to fail: the hover's scale by the iPad's amount" "mutant hover $D 'return 1.0 + (gHoverMag - 1.0) * DMBell(offset) * gInfluence;' 'return 1.0 + (gMagnification - 1.0) * DMBell(offset) * gInfluence;' c_dock_hover"
+check "made to fail: the wave's scale by the iPad's amount (1.8.9.7)" "mutant hoverwave $D 'gSmoothX, gHoverMag, gInfluence, kRange' 'gSmoothX, gMagnification, gInfluence, kRange' c_dock_hover"
 check "made to fail: the hover's switch by the iPad's" "mutant hoveron $D 'BOOL want = gHoverMagOn && gHovering;' 'BOOL want = gEnabled && gHovering;' c_dock_hover"
 check "made to fail: the Trash by the iPad's switch on every Dock" "mutant trash $D 'return DMDispBool(w ? DMDockScreenOf(w) : nil, \"dock\", \"showTrash\", gShowTrash);' 'return gShowTrash;' c_dock_trash"
 check "made to fail: a Dock row read from another part" "mutant part $D 'DMDispNum(s, \"dock\", \"dockIconSize\"' 'DMDispNum(s, \"msb\", \"dockIconSize\"' c_dock_rows"

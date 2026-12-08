@@ -85,11 +85,11 @@ int main(int argc, char **argv) {
         Expect(Row(B, @"Hide Status Bar on Lock Screen") == nil && Row(B, @"Skip Lock Screen After Respring") == nil, @"index: Lock Screen rows moved off Status Bar to Mac Lock Screen");
         Shows(base, @"as installed", K, @[@"Mac-Style Dock", @"Magnify Icons", @"Show Finder in Dock", @"Show Trash in Dock"], @[]);
         Expect(Listed(base, @"Battery", @"Sleep Guard") && Listed(base, @"SSH", @"SSH"), @"as installed: Sleep Guard and our main-list rows listed");
-        // 1.8.9.6: Group Notifications by App listed where this iPadOS offers it (15-17), left out where it does not (18: no host)
+        // Group Notifications by App listed where this iPadOS offers it (15-18 since 1.8.9.7), left out where it does not (no host: 18 in 1.8.9.6)
         Shows(base, @"as installed", L, @[@"Group Notifications by App"], @[]);
         { MSBDOwnPages t = base; t.lockGroupNotifsOff = YES;
-          Shows(t, @"no Group Notifications by App (iPadOS 18)", L, @[@"Mac Lock Screen", @"Mac-Style Cards", @"Clock Style"], @[@"Group Notifications by App"]);
-          Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"no Group Notifications by App (iPadOS 18): only that one row more goes"); }
+          Shows(t, @"no Group Notifications by App (an iPadOS with no host)", L, @[@"Mac Lock Screen", @"Mac-Style Cards", @"Clock Style"], @[@"Group Notifications by App"]);
+          Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"no Group Notifications by App (an iPadOS with no host): only that one row more goes"); }
         Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 4, [NSString stringWithFormat:@"as installed: only the four rows the pages leave out go (Stage Manager's left-edge swipe among them; %lu of %lu listed)",
                                                                     (unsigned long)MSBDOwnRowsShown(gAll, base).count, (unsigned long)gAll.count]);
 

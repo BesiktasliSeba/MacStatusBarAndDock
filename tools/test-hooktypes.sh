@@ -75,13 +75,14 @@ for key, want, line in [
     print("%s  %s checks for %s: iPadOS's on %s" % ("PASS" if ok else "FAIL", key, want, ", ".join(v for v, _ in rows) or "no version"))
 sys.exit(1 if fails else 0)
 PY
-# F50R (1.8.9.6): Group Notifications by App's hosts (macsettings/MacLockNotifHost.h). The 15-17 host's hooks (their own group, in their own file,
-# checked with every other .x file below) go in only behind their check; the iPadOS 18 host hooks nothing and checks the eight list calls it
-# makes (kCallSigs_MLNotifHost18) before the first one: each with the types iPadOS 18.5 has (and 16.7.7 / 17.5.1 where read).
+# F50R: Group Notifications by App's hosts (macsettings/MacLockNotifHost.h). The 15-17 host's hooks (their own group, in their own file,
+# checked with every other .x file below) go in only behind their check. The iPadOS 18 host (1.8.9.7) has no Logos hook: its two
+# MSHookMessageEx hooks and its one call are the methods of its table (kHookSigs_MLNotifHost18), each with the types iPadOS 18.5 has, each
+# hook function and its original written with those types, hooked once and called only after the table's check.
 echo "== Group Notifications by App's hosts"
 STK=${MSBD_TEST_STK:-../macsettings/MacLockNotifHostStack.x}; H18=${MSBD_TEST_H18:-../macsettings/MacLockNotifHost18.m}
 hosts() {   # $1 MacLockNotifHostStack.x, $2 MacLockNotifHost18.m, $3 the type data: PASS / FAIL lines; status 0 = all pass
-  python3 -I - "$1" "$2" "$3" <<'PY'
+  python3 -I - "$1" "$2" "$3" <<'PY2'
 import re, sys
 sys.path.insert(0, ".")
 from hooktypes import bare
@@ -97,27 +98,54 @@ say(stk.count("%init(MLNotifHostStack);") == 1 and re.search(r"if \(done \|\| !M
     "the 15-17 host's %init(MLNotifHostStack) only behind ML_STACK_TYPES_OK(), once")
 av = re.search(r"static BOOL MLStackAvailable\(void\) \{(.*?)\n\}", stk, re.S)
 say(av is not None and "ML_STACK_TYPES_OK()" in av.group(1), "the 15-17 host is available only with its hooks' types as written")
-say(re.search(r"^\s*%(hook|group|init|ctor)", h18, re.M) is None, "the iPadOS 18 host hooks nothing")
+say(re.search(r"^\s*%(hook|group|init|ctor)", h18, re.M) is None, "the iPadOS 18 host has no Logos hook")
 real = {}
 for line in open(data):
     if line.strip() and not line.startswith("#"):
         p = line.rstrip("\n").split("\t")
         real.setdefault(p[1], {})[p[0]] = bare(p[2])
-t = re.search(r"static const MSBDHookSig kCallSigs_MLNotifHost18\[\] = \{(.*?)\n\};", h18, re.S)
+t = re.search(r"static const MSBDHookSig kHookSigs_MLNotifHost18\[\] = \{(.*?)\n\};", h18, re.S)
 rows = re.findall(r'\{"(\w+)", "([^"]+)", "([^"]+)"\}', t.group(1)) if t else []
-say(len(rows) == 8, "the iPadOS 18 host's call table: %d calls" % len(rows))
+say(len(rows) == 3, "the iPadOS 18 host's table: %d methods" % len(rows))
 for c, sel, ty in rows:
     have = real.get("-[%s %s]" % (c, sel), {})
     bad = [v for v, b in sorted(have.items()) if b != ty]
-    say("18.5" in have and not bad, "-[%s %s] called as %s: iPadOS's on %s%s" % (c, sel, ty, ", ".join(sorted(have)) or "no version",
+    say("18.5" in have and not bad, "-[%s %s] as %s: iPadOS's on %s%s" % (c, sel, ty, ", ".join(sorted(have)) or "no version",
         " (NOT on %s)" % ", ".join(bad) if bad else ""))
-    say(('NSSelectorFromString(@"%s")' % sel) in h18, "-[%s %s] is the selector the host calls" % (c, sel))
-say(re.search(r"if \(sec \|\| !create \|\| !ML18TypesOK\(\)\) return sec;", h18) is not None
-    and re.search(r"static void ML18Insert\(id sec\) \{[^}]*!ML18TypesOK\(\)\) return;", h18, re.S) is not None
-    and re.search(r"static void ML18Remove\(id sec\) \{[^}]*!ML18TypesOK\(\)\) return;", h18, re.S) is not None,
-    "the iPadOS 18 host makes no list call before its table is checked (section, insert, remove)")
+tab = {(c, sel): ty for c, sel, ty in rows}
+C = {"void": "v", "UIEdgeInsets": "{dddd}", "CGRect": "{{dd}{dd}}", "id": "@", "SEL": ":", "BOOL": "B", "double": "d", "CGFloat": "d", "long long": "q"}
+def enc(ret, args):   # a C function's or function pointer's types, as the runtime writes the method's (bare)
+    out = C.get(ret.strip(), "?")
+    for a in args.split(","):
+        a = a.strip()
+        k = a if a in C else a.rsplit(" ", 1)[0].strip()
+        out += C.get(k, "?")
+    return out
+hooks = re.findall(r'MSHookMessageEx\(objc_getClass\("(\w+)"\), sel_registerName\("([^"]+)"\), \(IMP\)(\w+), \(IMP \*\)&(\w+)\);', h18)
+say(len(hooks) == 2 and h18.count("MSHookMessageEx(") == 2, "two MSHookMessageEx hooks (%d)" % len(hooks))
+for c, sel, fn, orig in hooks:
+    f = re.search(r"^static (\w+) %s\(([^)]*)\) \{" % re.escape(fn), h18, re.M)
+    o = re.search(r"^static (\w+) \(\*%s\)\(([^)]*)\);" % re.escape(orig), h18, re.M)
+    fe, oe = (enc(f.group(1), f.group(2)) if f else "-"), (enc(o.group(1), o.group(2)) if o else "-")
+    want = tab.get((c, sel))
+    say(want is not None and fe == want and oe == want, "-[%s %s] hooked by %s, original %s: written as %s / %s, its table row %s" % (c, sel, fn, orig, fe, oe, want))
+inst = re.search(r"static void ML18Install\(void\) \{(.*?)\n\}", h18, re.S)
+inst = inst.group(1) if inst else ""
+say(re.search(r"if \(done \|\| !ML18TypesOK\(\)\) return;\s*done = YES;", inst) is not None and inst.count("MSHookMessageEx(") == 2,
+    "the iPadOS 18 host's hooks go in once, only behind its table's check")
+calls = re.findall(r'\(\((\w+) \(\*\)\(([^)]*)\)\)objc_msgSend\)\((\w+), sel_registerName\("([^"]+)"\)\);', h18)
+for ret, args, recv, sel in calls:
+    rows_for = [ty for (c, s), ty in tab.items() if s == sel]
+    say(len(rows_for) == 1 and enc(ret, args) == rows_for[0], "the call of %s typed %s, its table row %s" % (sel, enc(ret, args), rows_for or "none"))
+say(len(calls) == 1, "one objc_msgSend call to a table method (%d)" % len(calls))
+say(re.search(r'if \(!comb \|\| !comb\.isViewLoaded \|\| !ML18TypesOK\(\)\) return;\s*\(\(void \(\*\)\(id, SEL\)\)objc_msgSend\)\(comb, sel_registerName\("_updateListViewContentInset"\)\);', h18) is not None
+    and re.search(r"static double ML18ListTop\(void\) \{[^}]*if \(!comb \|\| !ML18TypesOK\(\)\) return -1\.0;", h18, re.S) is not None,
+    "the iPadOS 18 host calls iPadOS's methods only after its table's check")
+used = set(re.findall(r'sel_registerName\("([^"]+)"\)', h18))
+extra = sorted(u for u in used if u not in set(s for _, s in tab) | {"_stackView"})
+say(not extra, "every selector the iPadOS 18 host names is in its table (the adjunct's _stackView checked where it is read)%s" % (": NOT " + ", ".join(extra) if extra else ""))
 sys.exit(1 if fails else 0)
-PY
+PY2
 }
 hosts "$STK" "$H18" "$DATA" > "$W/hosts.out" 2>&1 || rc=1
 cat "$W/hosts.out"
@@ -131,13 +159,19 @@ hmut() {   # $1 name, $2 which (stk|h18|data), $3 old, $4 new: the copy must fai
 }
 hmut "the 15-17 host's hooks in without their check" stk '    if (done || !ML_STACK_TYPES_OK()) return;' '    if (done) return;'
 hmut "the 15-17 host available with its types unchecked" stk '        && ML_STACK_TYPES_OK();' ';'
-hmut "a hook in the iPadOS 18 host" h18 '// ---------------------------------------------------------------------------------------------------------------- the host' '%hook NCNotificationListView
+hmut "a Logos hook in the iPadOS 18 host" h18 '// ---------------------------------------------------------------------------------------------------------------- the host' '%hook NCNotificationListView
 %end'
-hmut "a list call with a type iPadOS does not have (the position as an int)" h18 '"@@:Q@@"}' '"@@:i@@"}'
-hmut "a list call missing from the table" h18 '    {"NCNotificationListSupplementaryViewsSection", "removeSupplementaryViewController:", "v@:@"},
+hmut "a hooked method with types iPadOS does not have (the insets as two doubles)" h18 '{"CSCombinedListViewController", "_listViewDefaultContentInsets", "{dddd}@:"},' '{"CSCombinedListViewController", "_listViewDefaultContentInsets", "{dd}@:"},'
+hmut "a called method missing from the table" h18 '    {"CSCombinedListViewController", "_updateListViewContentInset", "v@:"},
 ' ''
-hmut "the insert made before the table is checked" h18 '    if (!sec || !g18Item || !cfgCls || !ML18TypesOK()) return;' '    if (!sec || !g18Item || !cfgCls) return;'
-hmut "iPadOS 18.5's own types changed under the table" data '18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16' '18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8i16'
+hmut "a hook function written with another answer (a CGRect)" h18 'static UIEdgeInsets h18Insets(id self, SEL _cmd) {' 'static CGRect h18Insets(id self, SEL _cmd) {'
+hmut "an original written with another argument" h18 'static void (*o18Layout)(id, SEL);' 'static void (*o18Layout)(id, SEL, BOOL);'
+hmut "the hooks made before the table is checked" h18 '    if (done || !ML18TypesOK()) return;' '    if (done) return;'
+hmut "the update called before the table is checked" h18 '        if (!comb || !comb.isViewLoaded || !ML18TypesOK()) return;' '        if (!comb || !comb.isViewLoaded) return;'
+hmut "a third hook outside the table" h18 '    g18Hooked = o18Insets != NULL && o18Layout != NULL;' '    MSHookMessageEx(objc_getClass("CSCombinedListViewController"), sel_registerName("viewDidLoad"), (IMP)h18Layout, (IMP *)&o18Layout);
+    g18Hooked = o18Insets != NULL && o18Layout != NULL;'
+hmut "iPadOS 18.5's own types changed under the table" data '18.5	-[CSCombinedListViewController _updateListViewContentInset]	v16@0:8' '18.5	-[CSCombinedListViewController _updateListViewContentInset]	B16@0:8'
+hmut "the inherited layout method not read for 18.5" data '18.5	-[NCNotificationStructuredListViewController viewDidLayoutSubviews]	v16@0:8	inherited' '17.5.1	-[NCNotificationStructuredListViewController viewDidLayoutSubviews]	v16@0:8	inherited'
 
 echo "== made-to-fail copies"
 mut() {   # $1 name, $2 which (l|m|h), then old / new pairs (each old must be there)

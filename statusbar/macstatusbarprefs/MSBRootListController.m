@@ -850,6 +850,14 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		if (completion) ((void (^)(void))completion)();
 		return;
 	}
+	// (1.8.9.7, 17: a link to Apple's Multitasking & Gestures while its main-list row is out for this page -- prefs:root=MAC_WINDOWS&path=MSAM_LINK_<n>
+	//  [/<the link's path>], StatusBarSettingsRow.x MSAMRoute: Apple's page shown from this page's row, as a tap shows it)
+	if ([self msb_windowsPage] && [path isKindOfClass:[NSString class]] && [path hasPrefix:@"MSAM_LINK_"]) {
+		__weak MSBRootListController *weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openApplePageForPath:path attempt:0]; });
+		if (completion) ((void (^)(void))completion)();
+		return;
+	}
 	// (1.6.0: a link into one of Apple's multitasking rows this page shows -- sent here from Apple's own page, StatusBarSettingsRow.x: scrolled to)
 	if ([self msb_windowsPage] && [path isKindOfClass:[NSString class]] && path.length && [self specifiers] && _msbApplePages.count && [self specifierForID:path]) {
 		__weak MSBRootListController *weakSelf = self;
@@ -898,10 +906,66 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 	if (path.length && [page respondsToSelector:@selector(handleURL:withCompletion:)]) [(PSListController *)page handleURL:@{@"path": path} withCompletion:nil];
 }
 
-// A link row to one of Apple's pages (17: Multitasking & Gestures by Apple's own link, AppleMultitasking.h): Settings opens it, as a search result.
+// 17 (1.8.9.7): Apple's page for Apple's own main-list row (kept while it is out of the list for this page: AppleMultitasking.h MSAMAppleRowFor),
+// made by this page from that row and shown, as Settings makes it from its sidebar (-controllerForSpecifier:, then -showController:animate:) --
+// never a page of our own making: the generic tap and the sidebar's bundle loader sent -initWithParentListController: to Apple's bundle pages
+// and threw on 17.5.1 (macsettings/SidebarGroups.x msbd_show). nil: not shown.
+- (UIViewController *)msb_showAppleRow:(PSSpecifier *)apple animated:(BOOL)animated {
+	UIViewController *c = nil;
+	SEL make = NSSelectorFromString(@"controllerForSpecifier:"), show = NSSelectorFromString(@"showController:animate:");
+	if (!apple || ![self respondsToSelector:make] || ![self respondsToSelector:show]) return nil;
+	@try { c = ((id (*)(id, SEL, id))objc_msgSend)(self, make, apple); } @catch (NSException *e) { MSBURLLog([NSString stringWithFormat:@"Apple's page: not made (%@)", e.reason]); return nil; }
+	if (![c isKindOfClass:[UIViewController class]]) { MSBURLLog(@"Apple's page: not made"); return nil; }
+	@try { ((void (*)(id, SEL, id, BOOL))objc_msgSend)(self, show, c, animated); } @catch (NSException *e) { MSBURLLog([NSString stringWithFormat:@"Apple's page: not shown (%@)", e.reason]); return nil; }
+	MSBURLLog([NSString stringWithFormat:@"Apple's page shown from its own row: %@", NSStringFromClass([c class])]);
+	return c;
+}
+// The row's Apple row to show its page by (nil: the row's own page class, the usual tap -- 18, or 17 with Apple's row still in the main list).
+- (PSSpecifier *)msb_appleRowOf:(PSSpecifier *)sp {
+	PSSpecifier *apple = MSAMAppleRowFor(sp);
+#if DEBUG
+	if (apple && access("/tmp/msb-am17-detail", F_OK) == 0) { MSBURLLog(@"Apple's page: the row's own page class (debug, /tmp/msb-am17-detail)"); return nil; }   // (the 17.5 probe of the other way)
+#endif
+	return apple;
+}
+// A link to Apple's page through this page's row (MSAM_LINK_<n>[/<the rest>], handleURL above): once this page is on top and Settings has stopped
+// moving its pages (a cold start brings the link twice), that page shown as a tap shows it -- or, when it is above this page already, gone back to
+// (its own pages above it closed), never a second copy -- and the rest of the link handed on to it where it takes links.
+- (void)msb_openApplePageForPath:(NSString *)path attempt:(int)attempt {
+	NSRange slash = [path rangeOfString:@"/"];
+	NSString *rowID = slash.location == NSNotFound ? path : [path substringToIndex:slash.location];
+	NSString *rest = slash.location == NSNotFound ? nil : [path substringFromIndex:slash.location + 1];
+	PSSpecifier *row = [self specifierForID:rowID];
+	UINavigationController *nav = self.navigationController;
+	UIViewController *mine = self;
+	while (mine.parentViewController && mine.parentViewController != nav) mine = mine.parentViewController;
+	NSArray *stack = nav.viewControllers;
+	NSUInteger at = stack ? [stack indexOfObjectIdenticalTo:mine] : NSNotFound;
+	if (!row || !nav || nav.transitionCoordinator || at == NSNotFound || (at == stack.count - 1 && !self.view.window)) {
+		__weak MSBRootListController *weakSelf = self;
+		if (attempt < 20) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf msb_openApplePageForPath:path attempt:attempt + 1]; });
+		else MSBURLLog([NSString stringWithFormat:@"%@: not opened (row %d, page settled %d)", rowID, row != nil, at != NSNotFound]);
+		return;
+	}
+	PSSpecifier *apple = [self msb_appleRowOf:row];
+	UIViewController *above = at + 1 < stack.count ? stack[at + 1] : nil, *c = nil;
+	id aboveSpec = [above respondsToSelector:@selector(specifier)] ? ((id (*)(id, SEL))objc_msgSend)(above, @selector(specifier)) : nil;
+	if (above && aboveSpec && (aboveSpec == apple || aboveSpec == row)) { if (nav.topViewController != above) [nav popToViewController:above animated:NO]; c = above; }
+	else {
+		if (nav.topViewController != mine) [nav popToViewController:mine animated:NO];
+		c = [self msb_showAppleRow:apple ?: row animated:NO];
+	}
+	MSBURLLog([NSString stringWithFormat:@"%@ (try %d): %@, the rest %@", rowID, attempt, c == above && c ? @"was there" : c ? @"shown" : @"not shown", rest ?: @"none"]);
+	if (c && rest.length && [c respondsToSelector:@selector(handleURL:withCompletion:)]) [(PSListController *)c handleURL:@{@"path": rest} withCompletion:nil];
+}
+
+// A link row to one of Apple's pages (17 with the hold switch off, AppleMultitasking.h: Multitasking & Gestures by Apple's own link): Settings opens
+// it, as a search result. 17 (1.8.9.7): Apple's page made from Apple's own row (msb_showAppleRow).
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
 	NSInteger i = [self indexForIndexPath:ip];
 	PSSpecifier *sp = i >= 0 && i < (NSInteger)_specifiers.count ? _specifiers[i] : nil;
+	PSSpecifier *apple = sp ? [self msb_appleRowOf:sp] : nil;
+	if (apple && [self msb_showAppleRow:apple animated:YES]) { [tv deselectRowAtIndexPath:ip animated:YES]; return; }
 	NSString *link = [sp propertyForKey:@"msbdAppleLink"];
 	if ([link isKindOfClass:[NSString class]]) {
 		[tv deselectRowAtIndexPath:ip animated:YES];

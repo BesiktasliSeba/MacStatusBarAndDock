@@ -21,14 +21,18 @@
 #include "../common/DockSide.h"   // (Settings > Dock > Position, 1.8.2: the rules of the Dock at a screen side)
 #include "../common/DockBounce.h"   // (Settings > Dock > Animate Opening Applications, 1.8.4 item 2: the bounce's rules -- Bounce.m draws it)
 #include "../common/DockStyle.h"    // (Settings > Dock > Dock Style, 1.8.4 item 3: Glass Shelf and Frosted -- DockStyle.m draws them)
+#include "../common/DockWave.h"   // (1.8.9.7: the magnification's wave -- neighbours part, pictures rise from their row, background and dividers follow)
 #include "../common/DockAutoHide.h" // (Settings > Dock > Automatically Hide and Show the Dock, 1.8.4 item 4 -- DockAutoHide.m)
 #include "../common/DockAppLibrary.h"   // (Apple's Show App Library in Dock from our Dock page, at once: 1.8.4.1 item 2)
 #include "../common/DockHover.h"   // (the hover magnification held through UIKit's cancel under a resting pointer: 1.8.4.1)
 #include "../common/DockColor.h"   // (Settings > Dock > Dock Background, 1.8.8.1 DOCKCOLOR -- DockColor.m draws it)
 #include "../common/PixelGrid.h"   // (1.8.9.4: resting layout slots snapped to 1/scale on the Dock's own screen)
 #include "../common/MagnifyIconsDefault.h"   // (Settings > Dock > Magnify Icons when never set: off for new installs, 1.8.9.6)
+#include "../common/MotionFeel.h"   // (1.8.9.7: the magnification's link steps to the frame it is shown on, 80-120 Hz while it runs)
 extern void DMDockStyleApply(UIView *platter);
 extern void DMDockStyleFollow(UIView *platter);
+extern void DMDockStyleWiden(UIView *platter, CGFloat left, CGFloat right);   // (1.8.9.7: our look's views, Apple's background and shadow grown along the Dock)
+extern UIView *DMDockColorLineOf(UIView *native);   // (1.8.9.7: Dock Background's line over Apple's divider, which moves with it)
 extern void DMDockStyleSetChoice(int style);
 extern void DMDockStyleRefreshAll(void);
 extern void DMDockColorApply(UIView *platter);
@@ -104,14 +108,18 @@ static BOOL gDMStockMetricsOnly = NO;           // (debug, K-2 "k2" dump: one -g
 #endif
 
 // ===== curves ============================================================
+#if !MSBD_DOCKWAVE_SHIPPED
 static CGFloat DMBell(CGFloat offset) {
     if (fabs(offset) >= kRange) return 0.0;
     return 0.5 * (cos(M_PI * offset / kRange) + 1.0);
 }
+#endif
 // The magnification of the Dock under the pointer (1.8.7: each display's own, taken when its hover begins -- DMDockHoverTake)
 static BOOL gHoverMagOn = YES;          // (that Dock magnifies: Magnification's switch for its display)
 static CGFloat gHoverMag = 1.22;        // (its amount)
+#if !MSBD_DOCKWAVE_SHIPPED
 static CGFloat DMScale(CGFloat offset) { return 1.0 + (gHoverMag - 1.0) * DMBell(offset) * gInfluence; }
+#endif   // (1.8.9.7: the same bell is MSBDDockWaveSolve's, common/DockWave.h)
 
 // ===== state =============================================================
 static CGFloat gFocusX = 0.0;        // where the cursor is (target)
@@ -126,6 +134,9 @@ static CGFloat gStatMaxJump = 0.0, gStatLastScale = 1.0;
 static BOOL gApplying = NO;          // true while our own code writes transforms
 static const void *kHoverKey = &kHoverKey;
 static __weak UIView *gLinkPlatter = nil;   // the platter whose link runs (or ran last): restarted from the icon transform hook below
+#if MSBD_DOCKWAVE_SHIPPED
+static void DMWaveDockLaidOut(UIView *dockView, BOOL after);   // (1.8.9.7: a Dock layout lays the dividers out unmoved, then the wave is put back)
+#endif
 
 // Strict lookup of only our own domain. CFPreferencesCopyAppValue also walks the
 // global search list and can return an unrelated value for a generic key like
@@ -340,6 +351,7 @@ extern void DMEditProxiesApply(UIView *platter, BOOL editing, BOOL animated, BOO
 extern BOOL DMEditProxiesOn(UIView *platter);   // (that Dock editing now)
 extern BOOL DMEditProxyIs(UIView *v);   // (one of those icon views)
 extern void DMEditProxyMagnify(UIView *library, CGFloat s);   // (the App Library icon's magnification on its Launchpad stand-in while editing)
+extern void DMEditProxyMagnifyBy(UIView *library, CGFloat s, UIView *platter, CGFloat tx, CGFloat ty);   // (1.8.9.7: and its move in the wave)
 extern void DMEditProxiesThemeChangedAll(void);
 extern NSString *const DMIconThemeChangedNotification;   // (IconTheme.m: a theme engine refreshed its pictures)
 extern CGFloat gDMIconCornerRatio;   // (FinderIcon.m: SpringBoard's app icon corner as a share of the icon's width)
@@ -1244,6 +1256,9 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
 }
 %hook SBFloatingDockView
 - (void)layoutSubviews {
+#if MSBD_DOCKWAVE_SHIPPED
+    DMWaveDockLaidOut((UIView *)self, NO);   // (the dividers back where they rest before this layout places them: a frame set over a move lands off)
+#endif
     UIView *outerLayout = gDMDockInLayout;
     gDMDockInLayout = (UIView *)self;   // (K-2: the counts recorded by the answer SpringBoard asks for in this layout are the platter's)
     %orig;
@@ -1276,6 +1291,9 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
             DMDockSideHomeLaidOut(DMDockSideRestingRoom((UIView *)self, platter));
         }
     }
+#if MSBD_DOCKWAVE_SHIPPED
+    DMWaveDockLaidOut((UIView *)self, YES);   // (the wave on this Dock's new layout while the pointer magnifies it)
+#endif
 }
 - (void)updateDividerVisualStyling {   // (light / dark and material changes restyle the Dock's own divider: the second one follows)
     %orig;
@@ -1921,6 +1939,119 @@ static BOOL DMIsDockIcon(UIView *icon) {
 - (void)dm_stopLink;
 @end
 
+#if MSBD_DOCKWAVE_SHIPPED
+// ===== 1.8.9.7: the magnification's wave, as macOS's Dock does it (the rules: common/DockWave.h, Mac test tools/test-dockwave.sh) =====
+// Before, each icon grew about its own centre: neighbours overlapped past about 1.3x, each icon dipped below its row, the platter and the dividers stayed
+// put. Now the icons part by what they grow (the point under the pointer stays under it), each picture rises from its row, the dividers move with the
+// icons beside them and the Dock's background grows along the Dock -- never the platter's own frame (its hover recognizer and the side Dock's window
+// tiling read it). Per item of gIcons (same index), measured with it: its drawn picture in the platter's space and how a move in the platter's space
+// reads in the item's superview (the same in a side Dock: its host turns both).
+static int gWaveCount = 0;
+static double gWavePicW[MSBD_DOCK_WAVE_MAX], gWavePicH[MSBD_DOCK_WAVE_MAX];
+static CGAffineTransform gWaveToSuper[MSBD_DOCK_WAVE_MAX];
+static double gWaveRoomL = INFINITY, gWaveRoomR = INFINITY;   // (the room up to the screen's edges along the Dock, less 2 pt)
+static BOOL gWaveMoved = NO;   // (the dividers carry a move of ours)
+
+// An item's drawn picture in its own view's space (RunningIndicator.m reads it the same way): on 17+ the icon image view as drawn; on 15 / 16
+// iconImageFrame shrunk about its centre by the Dock's icon content scale (the view stays 76 pt while a small Icon Size draws a 41.65 pt picture);
+// our own items (Finder, Downloads, the Trash) are only their picture.
+static CGRect DMWavePicture(UIView *icon) {
+    CGRect b = icon.bounds;
+    if (![icon isKindOfClass:objc_getClass("SBIconView")]) return b;
+    if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17) {
+        for (UIView *sub in icon.subviews) {
+            if (sub.hidden || [NSStringFromClass([sub class]) rangeOfString:@"IconImageView"].location == NSNotFound) continue;
+            CGRect r = [sub convertRect:sub.bounds toView:icon];
+            if (r.size.width > 8.0 && r.size.height > 8.0 && isfinite(r.origin.x) && isfinite(r.origin.y)) return r;
+        }
+        return b;
+    }
+    SEL imgSel = NSSelectorFromString(@"iconImageFrame");
+    if (![icon respondsToSelector:imgSel]) return b;
+    CGRect img = ((CGRect (*)(id, SEL))objc_msgSend)(icon, imgSel);
+    if (!(img.size.width > 1.0 && img.size.height > 1.0) || !isfinite(img.origin.x) || !isfinite(img.origin.y)) return b;
+    CGFloat sc = 1.0;
+    SEL scaleSel = NSSelectorFromString(@"iconContentScale");
+    for (UIView *v = icon; v; v = v.superview) {   // (the icon view's own, else the Dock view's that sets it)
+        if (![v respondsToSelector:scaleSel]) continue;
+        CGFloat k = ((CGFloat (*)(id, SEL))objc_msgSend)(v, scaleSel);
+        if (isfinite(k) && k > 0.1 && k <= 1.5) { sc = k; break; }
+    }
+    return CGRectMake(CGRectGetMidX(img) - img.size.width * sc / 2.0, CGRectGetMidY(img) - img.size.height * sc / 2.0, img.size.width * sc, img.size.height * sc);
+}
+// With each new icon list (gIcons): every item's picture size (h: twice its bottom below the item's centre) where it rests, the platter -> superview map
+// of a move, and the room to the screen's edges (the Dock's window is its screen's; converted, the room runs along the Dock in a side Dock too).
+static void DMWaveMeasure(UIView *platter, NSArray *icons) {
+    gWaveCount = (int)MIN(icons.count, (NSUInteger)MSBD_DOCK_WAVE_MAX);
+    for (int i = 0; i < gWaveCount; i++) {
+        UIView *icon = icons[i], *sup = icon.superview;
+        gWavePicW[i] = gWavePicH[i] = 0.0; gWaveToSuper[i] = CGAffineTransformIdentity;
+        if (!sup) continue;
+        CGRect pic = DMWavePicture(icon), b = icon.bounds;
+        CGPoint c = icon.center;   // (where it rests: a view's centre is not moved by its own transform; nor is its bounds)
+        CGRect inSup = CGRectMake(c.x - b.size.width / 2.0 + (pic.origin.x - b.origin.x), c.y - b.size.height / 2.0 + (pic.origin.y - b.origin.y), pic.size.width, pic.size.height);
+        CGRect r = [sup convertRect:inSup toView:platter];
+        CGPoint cp = [sup convertPoint:c toView:platter];
+        if (!isfinite(r.size.width) || !isfinite(r.origin.y) || !isfinite(cp.y)) continue;
+        gWavePicW[i] = r.size.width;
+        gWavePicH[i] = MAX(0.0, 2.0 * (CGRectGetMaxY(r) - cp.y));
+        CGPoint o = [platter convertPoint:CGPointZero toView:sup], ex = [platter convertPoint:CGPointMake(1.0, 0.0) toView:sup], ey = [platter convertPoint:CGPointMake(0.0, 1.0) toView:sup];
+        gWaveToSuper[i] = CGAffineTransformMake(ex.x - o.x, ex.y - o.y, ey.x - o.x, ey.y - o.y, 0.0, 0.0);
+    }
+    UIWindow *win = platter.window;
+    CGRect scr = win ? [platter convertRect:win.bounds fromView:win] : CGRectNull, pb = platter.bounds;
+    BOOL ok = !CGRectIsNull(scr) && isfinite(scr.origin.x) && isfinite(scr.size.width);
+    gWaveRoomL = ok ? MAX(0.0, CGRectGetMinX(pb) - CGRectGetMinX(scr) - 2.0) : INFINITY;
+    gWaveRoomR = ok ? MAX(0.0, CGRectGetMaxX(scr) - CGRectGetMaxX(pb) - 2.0) : INFINITY;
+}
+static UIView *DMWaveDockOf(UIView *platter) {   // (the platter's Dock view: its dividers)
+    Class dc = objc_getClass("SBFloatingDockView");
+    for (UIView *v = platter.superview; v; v = v.superview) if ([v isKindOfClass:dc]) return v;
+    return nil;
+}
+// A divider moved by dx along the Dock (the platter's space), or put back (0) -- only while its transform is a plain move: one of ours, or none.
+static void DMWaveMoveDivider(UIView *d, UIView *platter, double dx) {
+    if (!d.superview || !platter) return;
+    CGAffineTransform t = d.transform;
+    if (t.a != 1.0 || t.b != 0.0 || t.c != 0.0 || t.d != 1.0) return;   // (a transform of Apple's on it: left alone)
+    CGAffineTransform want = CGAffineTransformIdentity;
+    if (dx != 0.0) {
+        CGPoint a = [platter convertPoint:CGPointZero toView:d.superview], b = [platter convertPoint:CGPointMake(dx, 0.0) toView:d.superview];
+        want = CGAffineTransformMakeTranslation(b.x - a.x, b.y - a.y);
+    }
+    if (!CGAffineTransformEqualToTransform(t, want)) d.transform = want;
+}
+// The Dock's divider, our second one and Dock Background's line over the first: each moved by the growth of the items before it, less the growth left
+// of the pointer (by place, not by order: a right-to-left Dock the same). wv NULL: all put back.
+static void DMWaveDividers(UIView *platter, const MSBDDockWave *wv, const double *restX, const double *w) {
+    UIView *dock = DMWaveDockOf(platter);
+    UIView *native = dock ? DMNativeDivider(dock) : nil;
+    UIView *views[3] = { native, dock ? DMDockSecondDivider(dock) : nil, native ? DMDockColorLineOf(native) : nil };
+    BOOL any = NO;
+    for (int k = 0; k < 3; k++) {
+        UIView *d = views[k];
+        if (!d.superview) continue;
+        double dx = 0.0;
+        if (wv && wv->n > 0 && !d.hidden) dx = MSBDDockWaveDividerTx(wv, restX, w, [d.superview convertPoint:d.center toView:platter].x);   // (its centre: where it rests)
+        if (!isfinite(dx)) dx = 0.0;
+        DMWaveMoveDivider(d, platter, dx);
+        if (dx != 0.0) any = YES;
+    }
+    gWaveMoved = any;
+}
+// The Dock view's layout (SBFloatingDockView -layoutSubviews): before it, the dividers back where they rest (a frame set over a move lands off by the
+// move); after it, while the pointer magnifies this Dock, the wave on the new layout (the link may rest: a pointer resting on the Dock).
+static void DMWaveDockLaidOut(UIView *dockView, BOOL after) {
+    UIView *platter = gLinkPlatter;
+    if (!platter || DMWaveDockOf(platter) != dockView) return;
+    if (!after) {
+        if (gWaveMoved) DMWaveDividers(platter, NULL, NULL, NULL);
+        return;
+    }
+    if (gInfluence > 0.0) { gIcons = nil; [(SBFloatingDockPlatterView *)platter dm_apply]; }
+}
+#endif
+
 #if DEBUG
 // (debug, review 1.8.4 Pass 4's watch item: a hover that ends within frames of its start while the pointer stands still -- the Dock moving under it? At
 //  UIKit's Began and at the end: the pointer in the window, the platter's frame (model) and as drawn (the presentation tree), what UIKit hit-tests there and
@@ -2054,6 +2185,11 @@ void DMDockHoverReapply(void) {
     %orig;
     DMDockStyleApply((UIView *)self);
     DMDockColorApply((UIView *)self);
+#if MSBD_DOCKWAVE_SHIPPED
+    // (1.8.9.7: a layout while the pointer magnifies this Dock -- also resting on it, the link stopped at gInfluence 1 -- lays the background out at its
+    //  resting size: the wave goes back on at once, with the icon list measured again)
+    if (gInfluence > 0.0 && gLinkPlatter == (UIView *)self) { gIcons = nil; [self dm_apply]; }
+#endif
 }
 - (void)setHidden:(BOOL)hidden {
     if (gKeepDockVisible && hidden) return;
@@ -2119,7 +2255,7 @@ void DMDockHoverReapply(void) {
     gLinkPlatter = self;
     gLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(dm_tick:)];
     if ([gLink respondsToSelector:@selector(setPreferredFrameRateRange:)])
-        gLink.preferredFrameRateRange = CAFrameRateRangeMake(60.0, 120.0, 120.0);
+        gLink.preferredFrameRateRange = CAFrameRateRangeMake(kMSBDLinkMinHz, 120.0, 120.0);   // (MotionFeel.h: 80-120 Hz while it runs)
     [gLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
 }
 
@@ -2132,11 +2268,8 @@ void DMDockHoverReapply(void) {
 
 %new
 - (void)dm_tick:(CADisplayLink *)link {
-    CFTimeInterval now = link.timestamp;
-    CGFloat dt = gLastTimestamp > 0.0 ? (CGFloat)(now - gLastTimestamp) : (CGFloat)(1.0 / 60.0);
-    gLastTimestamp = now;
-    if (dt < 1.0 / 240.0) dt = 1.0 / 240.0;
-    if (dt > 1.0 / 20.0) dt = 1.0 / 20.0;     // a hitch must not make the icons jump
+    // (to the frame this tick is shown on, one frame on the first tick; 1/240 .. 1/20 s, a hitch must not make the icons jump: MotionFeel.h)
+    CGFloat dt = (CGFloat)MSBDLinkStep(link.timestamp, link.targetTimestamp, &gLastTimestamp);
 
     BOOL want = gHoverMagOn && gHovering;
     gSmoothX += (gFocusX - gSmoothX) * (1.0 - exp(-dt / kFocusTau));
@@ -2172,9 +2305,62 @@ void DMDockHoverReapply(void) {
         if (trashIcon) [icons addObject:trashIcon];
         gIcons = icons;
         gFramesSinceRefresh = 0;
+#if MSBD_DOCKWAVE_SHIPPED
+        DMWaveMeasure(self, icons);
+#endif
     }
 
     __block CGFloat centreScale = 1.0;
+#if MSBD_DOCKWAVE_SHIPPED
+    DM_FEATURE_MARK("dock-wave");
+    // (1.8.9.7: the items in their order along the Dock where they rest -- a view's centre is not moved by its own transform --, solved on the stack)
+    int n = 0, order[MSBD_DOCK_WAVE_MAX];
+    double restX[MSBD_DOCK_WAVE_MAX], w[MSBD_DOCK_WAVE_MAX], h[MSBD_DOCK_WAVE_MAX];
+    NSUInteger count = gIcons.count;
+    for (int i = 0; i < gWaveCount && i < (int)count; i++) {
+        UIView *icon = gIcons[i];
+        if (!icon.superview) continue;
+        double x = [icon.superview convertPoint:icon.center toView:self].x;
+        if (!isfinite(x)) continue;
+        int j = n;
+        while (j > 0 && restX[j - 1] > x) { restX[j] = restX[j - 1]; w[j] = w[j - 1]; h[j] = h[j - 1]; order[j] = order[j - 1]; j--; }
+        restX[j] = x; w[j] = gWavePicW[i]; h[j] = gWavePicH[i]; order[j] = i; n++;
+    }
+    MSBDDockWave wv;
+    MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &wv);
+    BOOL on = gInfluence > 0.0 && wv.n > 0;
+    gApplying = YES;
+    BOOL animWas = [UIView areAnimationsEnabled];   // (as performWithoutAnimation: does; a block cannot take the arrays above)
+    [UIView setAnimationsEnabled:NO];
+    {
+        BOOL placed[MSBD_DOCK_WAVE_MAX] = { NO };
+        for (int k = 0; k < n; k++) {
+            UIView *icon = gIcons[order[k]];
+            placed[order[k]] = YES;
+            CGFloat s = on ? wv.scale[k] : 1.0;
+            if (icon.hidden) {   // (Edit Home Screen: the App Library icon hides under our Launchpad stand-in, which takes its place in the wave -- its
+                                 //  magnification and its move, from its own centre: review 1.8.3.1 L1; no other icon has one)
+                icon.transform = CGAffineTransformIdentity;
+                DMEditProxyMagnifyBy(icon, s, self, on ? wv.tx[k] : 0.0, on ? wv.ty[k] : 0.0);
+                continue;
+            }
+            if (s > centreScale) centreScale = s;
+            // (scaled about its centre by s AND its centre moved by the wave's (tx, ty) -- the move itself not scaled: CGAffineTransformTranslate on a
+            //  scale would move it by s times as much; the move read in the icon's superview, where its transform applies)
+            CGPoint d = CGPointApplyAffineTransform(CGPointMake(wv.tx[k], wv.ty[k]), gWaveToSuper[order[k]]);
+            icon.transform = on ? CGAffineTransformMake(s, 0.0, 0.0, s, d.x, d.y) : CGAffineTransformIdentity;
+        }
+        for (NSUInteger i = 0; i < count; i++) {   // (an item off the Dock now, or past the wave's 48: nothing of ours on it)
+            UIView *icon = gIcons[i];
+            if ((i < MSBD_DOCK_WAVE_MAX && placed[i]) || CGAffineTransformIsIdentity(icon.transform)) continue;
+            icon.transform = CGAffineTransformIdentity;
+        }
+    }
+    gApplying = NO;
+    DMWaveDividers(self, on ? &wv : NULL, restX, w);
+    DMDockStyleWiden(self, on ? wv.left : 0.0, on ? wv.right : 0.0);   // (the background grows along the Dock as the items part: never the platter's frame)
+    [UIView setAnimationsEnabled:animWas];
+#else
     gApplying = YES;
     [UIView performWithoutAnimation:^{
         for (UIView *icon in gIcons) {
@@ -2197,6 +2383,7 @@ void DMDockHoverReapply(void) {
         }
     }];
     gApplying = NO;
+#endif
     DMDockStyleFollow(self);   // (Glass Shelf: the reflections follow the icons' scale)
 
     gStatFrames++;

@@ -83,13 +83,15 @@ check "the hover magnification passes Edit Home Screen's icon views by: each kee
   "fn 'static void DMCollectIcons(UIView *root, Class iconClass, NSMutableArray *out) {' $D && sed -n 3p \$W/fn | grep -q 'if (DMEditProxyIs(v)) continue;' \
    && fn '- (void)setTransform:(CGAffineTransform)t {' $D && grep -q 'BOOL dockIcon = DMIsDockIcon((UIView \*)self) && !DMEditProxyIs((UIView \*)self);' \$W/fn \
    && [ \$(grep -c 'gHovering && !gApplying.*&& dockIcon' \$W/fn) = 2 ] && ! grep -q 'DMIsDockIcon((UIView \*)self)) {' \$W/fn"
-check "L1 (review 1.8.3.1): in Edit Home Screen the Launchpad stand-in magnifies on hover, from the hidden App Library icon's centre, over its fit" \
+check "L1 (review 1.8.3.1): in Edit Home Screen the Launchpad stand-in magnifies on hover, from the hidden App Library icon's centre, over its fit (1.8.9.7: and moves with the wave)" \
   "fn 'static void EPFit(UIView *proxy, CGRect want, CGAffineTransform over) {' $E && grep -q 'objc_setAssociatedObject(proxy, kEPFitKey, \\[NSValue valueWithBytes:&fit objCType:@encode(EPFitInfo)\\]' \$W/fn \
    && grep -q 'MSBDEditProxyCentre(fit.mid.x, fit.off.x, k, 1.0)' \$W/fn \
-   && fn 'void DMEditProxyMagnify(UIView *library, CGFloat s) {' $E && grep -q 'CGAffineTransformMakeScale(f.k \\* s, f.k \\* s), f.over' \$W/fn && grep -q 'MSBDEditProxyCentre(f.mid.x, f.off.x, f.k, s)' \$W/fn \
+   && fn 'void DMEditProxyMagnifyBy(UIView *library, CGFloat s, UIView *platter, CGFloat tx, CGFloat ty) {' $E && grep -q 'CGAffineTransformMakeScale(f.k \\* s, f.k \\* s), f.over' \$W/fn && grep -q 'MSBDEditProxyCentre(f.mid.x, f.off.x, f.k, s) + d.x' \$W/fn \
+   && grep -q 'CGPoint a = \\[platter convertPoint:CGPointZero toView:proxy.superview\\], b = \\[platter convertPoint:CGPointMake(tx, ty) toView:proxy.superview\\];' \$W/fn \
+   && grep -qF 'void DMEditProxyMagnify(UIView *library, CGFloat s) { DMEditProxyMagnifyBy(library, s, nil, 0.0, 0.0); }' $E \
    && fn 'static void EPFollow(UIView *proxy, UIView *library) {' $E && grep -q 'CGAffineTransform t = CGAffineTransformIdentity;' \$W/fn \
    && fn '- (void)dm_apply {' $D && grep -q 'if (gInfluence > 0.0) { CGPoint c = \\[icon.superview convertPoint:icon.center toView:self\\]; s = DMScale(gSmoothX - c.x); }' \$W/fn \
-   && grep -q 'DMEditProxyMagnify(icon, s);' \$W/fn"
+   && grep -q 'DMEditProxyMagnify(icon, s);' \$W/fn && grep -qF 'DMEditProxyMagnifyBy(icon, s, self, on ? wv.tx[k] : 0.0, on ? wv.ty[k] : 0.0);' \$W/fn"
 TR=../dock/TrashIcon.m
 check "N2 (regression 1.8.4, W-1 on the iPad 2): the Trash filled or emptied while the Home Screen is edited shows its new picture on its stand-in at once -- the count draws the bin again, its new picture lays the Dock out again while editing, and that layout makes the stand-in again for the Trash's new item" \
   "awk '/^- \(void\)dm_setCount:\(NSUInteger\)n \{/,/^\}/' $TR | grep -q '\[self dm_refreshLook:YES\]' \

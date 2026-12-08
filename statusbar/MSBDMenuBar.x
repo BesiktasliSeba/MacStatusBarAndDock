@@ -88,6 +88,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/CCController.h"
 #include "../common/Hypervisor.h"
 #include "../common/ReduceMotion.h"
+#include "../common/MenuFeel.h"   // (a menu opens at once, a picked row blinks -- plain C, tools/test-menufeel.sh)
 #include "../common/ShotMode.h"
 #include "../common/OtherTweaks.h"
 #include "../common/UpdateCheck.h"
@@ -113,6 +114,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/MenuBarHeight.h"
 #include "../common/MenuBarSize.h"
 #include "../common/BarEnds.h"
+#include "../common/DotsNotch.h"
 #include "../common/MacCardLook.h"
 #include "../common/AppMenuRules.h"
 #include "../common/PixelGrid.h"
@@ -560,6 +562,12 @@ static void DMAXMenuPanel(UIView *panel, NSString *title) {
 @end
 #endif
 
+// A picked row blinks before its menu closes (common/MenuFeel.h): its look forced off, then on, by DMCloseThen; 0 = its own look.
+@interface DMRow () { uint8_t _msbdBlink; }
+- (void)msbd_setBlink:(uint8_t)look;
+@end
+static DMRow *gDMRowFiring;   // (the row a finger or a click fires, while its handler runs: DMCloseThen reads it)
+
 @implementation DMRow
 - (instancetype)initWithTitle:(NSString *)title enabled:(BOOL)enabled handler:(dispatch_block_t)handler {
     self = [super initWithFrame:CGRectZero];
@@ -622,7 +630,10 @@ static void DMAXMenuPanel(UIView *panel, NSString *title) {
     UITouch *t = [event.allTouches anyObject];
     // touch type: 0 = finger, 3 = trackpad/mouse click, 2 = Pencil
     DMLog([NSString stringWithFormat:@"[row] tapped \"%@\" (touch type %ld)", self.label.text, (long)t.type]);
-    if (self.handler) self.handler();
+    if (!self.handler) return;
+    gDMRowFiring = event ? self : nil;   // (a touch or a click; an assistive feature's or the keyboard's use has no event: no blink)
+    self.handler();
+    gDMRowFiring = nil;
 }
 - (void)hover:(UIHoverGestureRecognizer *)g {
     if (!self.enabled) { if (self.hovering) { self.hovering = NO; [self refresh]; } return; }
@@ -631,7 +642,7 @@ static void DMAXMenuPanel(UIView *panel, NSString *title) {
 }
 - (void)setHighlighted:(BOOL)highlighted { [super setHighlighted:highlighted]; [self refresh]; }
 - (void)refresh {
-    BOOL lit = self.enabled && (self.hovering || self.highlighted);
+    BOOL lit = MSBDRowLit(self.enabled, self.hovering, self.highlighted, _msbdBlink);
     self.highlightView.hidden = !lit;
     self.label.textColor = !self.enabled ? [UIColor tertiaryLabelColor]
                          : (lit ? [UIColor whiteColor] : [UIColor labelColor]);
@@ -646,6 +657,7 @@ static void DMAXMenuPanel(UIView *panel, NSString *title) {
     }
     self.tickView.tintColor = lit ? [UIColor whiteColor] : [UIColor labelColor];
 }
+- (void)msbd_setBlink:(uint8_t)look { _msbdBlink = look; [self refresh]; }
 // Assistive features (1.3.7, audit M-3): a row is one element -- its title, its shortcut in words as the value ("Command O", like a Mac's menu read
 // aloud), a button that can be used (dimmed when greyed out), plain text when it only shows something (no action), selected when it has the tick.
 // Using it runs the row's own action, as a tap does.
@@ -1670,9 +1682,25 @@ static void DMOpenSpotlight(void) {
 
 // Close the menu, then run the action a moment later so the menu is gone first. A row made for our own Control Center's page closes Control
 // Center instead, and its action runs once Apple's dismissal is done (gDMRowsHost while its builder runs: CCTiles.h DMCCTRows).
+// (a row of the bar's menus picked by a finger or a click: it blinks first -- off, on -- with the menu no longer taking touches, then the menu
+// closes as below; the menu fades out with the row lit)
+static void DMRowBlinkThenClose(DMRow *row, dispatch_block_t action) {
+    UIView *o = gOverlay;
+    o.userInteractionEnabled = NO;
+    [row msbd_setBlink:kMSBDRowLookOff];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOff * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        [row msbd_setBlink:kMSBDRowLookOn];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDMenuBlinkOn * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (gOverlay == o) DMCloseOverlay();   // (closed meanwhile -- the screen off, a switcher: the pick still runs, as it did)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), action);
+        });
+    });
+}
 static dispatch_block_t DMCloseThen(dispatch_block_t action) {
     if (gDMRowsHost != kDMRowsHostMenu) return DMCCTCloseThen(action);
     return ^{
+        DMRow *row = gDMRowFiring;
+        if (MSBDMenuBlinks(row != nil, YES, gOverlay != nil && [row isDescendantOfView:gOverlay], MSBReduceMotion())) { DMRowBlinkThenClose(row, action); return; }
         DMCloseOverlay();
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), action);
@@ -1802,8 +1830,10 @@ static void DMOpenMenu(UIButton *btn) {
     gPill.hidden = NO;
 
     DMLogMenuGeometry(@"Apple", fg, btn, host, panel);
-    panel.alpha = 0.0;
-    [UIView animateWithDuration:0.10 animations:^{ panel.alpha = 1.0; }];
+    if (MSBDMenuOpenFade() > 0.0) {   // (a menu is there at once, as a Mac's; the move held: the old fade in)
+        panel.alpha = 0.0;
+        [UIView animateWithDuration:MSBDMenuOpenFade() animations:^{ panel.alpha = 1.0; }];
+    }
     NSMutableString *chain = [NSMutableString string];
     for (UIView *v = fg; v; v = v.superview) {
         [chain appendFormat:@"%@ f=%@ t=%@ | ", NSStringFromClass([v class]), NSStringFromCGRect(v.frame),
@@ -2179,8 +2209,10 @@ static void DMPresentMenu(UIButton *btn, const void *labelKey, const void *pillK
     gPill.hidden = NO;
 
     { id lab = objc_getAssociatedObject(fg, labelKey); DMLogMenuGeometry([lab isKindOfClass:[UILabel class]] ? ([(UILabel *)lab text] ?: @"?") : @"icon", fg, btn, host, panel); }
-    panel.alpha = 0.0;
-    [UIView animateWithDuration:0.10 animations:^{ panel.alpha = 1.0; }];
+    if (MSBDMenuOpenFade() > 0.0) {   // (a menu is there at once, as a Mac's; the move held: the old fade in)
+        panel.alpha = 0.0;
+        [UIView animateWithDuration:MSBDMenuOpenFade() animations:^{ panel.alpha = 1.0; }];
+    }
     static int styleLogs = 0;
     if (styleLogs++ < 6) DMLog([NSString stringWithFormat:@"[style] menu opened: window style=%ld, system (screen) style=%ld, menu uses %ld",
                                 (long)host.window.traitCollection.userInterfaceStyle, (long)[UIScreen mainScreen].traitCollection.userInterfaceStyle,
@@ -3944,6 +3976,17 @@ static void DMOpenMenuForButton(UIButton *b) {
 }
 @end
 static const void *kTitleTapKey = &kTitleTapKey;
+// A title's menu or a status item's (the pointer moving onto it with a menu open: DMAttachMenuHover); Control Center's icon and the clock open
+// panels, not menus, and are not reached this way.
+static void DMOpenBarTitle(UIButton *b) {
+    UIView *fg = b.superview;
+    if (b == objc_getAssociatedObject(fg, kSSHButtonKey)) DMOpenSSHMenu(b);
+    else if (b == objc_getAssociatedObject(fg, kVPNButtonKey)) DMOpenVPNMenu(b);
+    else if (b == objc_getAssociatedObject(fg, kWiFiButtonKey)) DMOpenWiFiMenu(b);
+    else if (b == objc_getAssociatedObject(fg, kBattButtonKey)) DMOpenBatteryMenu(b);
+    else if (b == objc_getAssociatedObject(fg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);
+    else DMOpenMenuForButton(b);
+}
 static void DMAttachMenuHover(UIControl *overlay, UIView *fg, UIView *host, UIButton *currentButton) {
     gOverlayTitle = currentButton;
     {
@@ -3962,14 +4005,19 @@ static void DMAttachMenuHover(UIControl *overlay, UIView *fg, UIView *host, UIBu
         UIView *fg = weakFg, *host = weakHost;
         if (!fg || !host) return;
         CGPoint p = [g locationInView:host];
+#if MSBD_FEEL_FB01_SHIPPED   // (the status items' menus too, as a Mac's menu bar extras: the pointer moves across all of them)
+        const void *keys[] = { kButtonKey, kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kVPNButtonKey,
+                               kWiFiButtonKey, kAirPodsButtonKey, kBattButtonKey, DM_AM_BUTTONS };
+#else
         const void *keys[] = { kButtonKey, kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, DM_AM_BUTTONS };
+#endif
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             UIButton *b = objc_getAssociatedObject(fg, keys[i]);
             if (!b || b.hidden || b == weakCurrent) continue;
             if (!CGRectContainsPoint(DMConvertToHost(fg, b.frame, host), p)) continue;
             DMLog(@"[hover] pointer moved onto another title: switching menus");
             DMRemoveOverlayNow();   // instant, no fade, like macOS
-            DMOpenMenuForButton(b);
+            DMOpenBarTitle(b);
             return;
         }
     };
@@ -4136,6 +4184,7 @@ static UIView *DMDateStringView(UIView *container) {
 // and a highlight pill for while its menu is open. Returns the title's right edge, or -1 if there is no room.
 // (x and maxRight in leading coordinates, DMBarRTL: in a right-to-left language the titles go left from the logo)
 #define kTitleMinShown 30.0   // (the least room a title is shown in; the app's own menus leave at least this to Go, Window and Audio: AppMenus.h)
+static MSBDNotch gDMNotchNow;   // (iPadOS's multitasking dots in the bar being laid out, while its titles are: DMDotsNotchFor; none: n 0, as before)
 static CGFloat DMLayoutTitle(UIView *fg, BOOL rtl, const void *labelKey, const void *buttonKey, const void *pillKey,
                              NSString *text, UIFontWeight weight, UIFont *baseFont,
                              CGFloat centreY, CGFloat x, CGFloat maxRight, void (^onTap)(UIButton *)) {
@@ -4192,6 +4241,13 @@ static CGFloat DMLayoutTitle(UIView *fg, BOOL rtl, const void *labelKey, const v
         natural = [NSValue valueWithCGSize:label.bounds.size];
         objc_setAssociatedObject(label, kTitleSizeKey, natural, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    if (gDMNotchNow.n > 0) {   // (the dots in this bar: a title that would reach into their zone starts right after it, common/DotsNotch.h)
+        CGFloat past = MSBDNotchSkip(&gDMNotchNow, x, MIN(natural.CGSizeValue.width, maxW));
+        if (past != x) {
+            x = past; maxW = maxRight - x;
+            if (maxW < kTitleMinShown) { label.hidden = btn.hidden = pill.hidden = YES; return -1.0; }   // (no room left past them: as any title with none)
+        }
+    }
     CGFloat w = MIN(natural.CGSizeValue.width, maxW), h = natural.CGSizeValue.height;   // (its colour: DMApplyBarItemColor, with every other item)
     CGFloat k = DMBarItemScale(fg);   // (Menu Bar Size, 1.7.3: its touch area and the open menu's highlight x the size's scale; 1 at Small)
     label.frame = DMBarSnapRect(fg, rtl, CGRectMake(x, centreY + kTitleDrop * k - h / 2.0, w, h));
@@ -4201,6 +4257,51 @@ static CGFloat DMLayoutTitle(UIView *fg, BOOL rtl, const void *labelKey, const v
     [fg bringSubviewToFront:label];
     [fg bringSubviewToFront:btn];
     return x + w;
+}
+
+// The dots in the bar (gDMNotchNow): do these titles (w: their widths), from x, and ours after them -- the titles the room kept for ours counts in
+// -dm_layoutLogoBody (amReserve): Go, Window, Display, Audio as wanted, each at least kTitleMinShown -- end by the titles' end, each past the dots?
+// (No dots: the layout asks x + w <= the end less that room, as before.)
+static BOOL DMAMNotchRoom(CGFloat x, const double *lead, int nLead, UIFont *timeFont, CGFloat gap, CGFloat titleMaxRight) {
+    double w[8]; int n = 0;
+    for (int i = 0; i < nLead && n < 4; i++) w[n++] = lead[i];
+    w[n++] = MAX(DMAMTitleWidth(@"Go", timeFont), kTitleMinShown);
+    if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMNativeActiveApp()) w[n++] = MAX(DMAMTitleWidth(@"Window", timeFont), kTitleMinShown);
+    if (DMDispMenuWanted()) w[n++] = MAX(DMAMTitleWidth(@"Display", timeFont), kTitleMinShown);
+    if (gAudioTabShown) w[n++] = MAX(DMAMTitleWidth(@"Audio", timeFont), kTitleMinShown);
+    return MSBDNotchRunEnd(&gDMNotchNow, x, w, n, gap) <= titleMaxRight;
+}
+
+// iPadOS's multitasking dots in this bar, as zones the titles go on past (common/DotsNotch.h). With no window engine (stock multitasking) iPadOS
+// shows them at the top middle of each app, over our bar. Only real dots count: SpringBoard's dots view in an affordance view seen by our hook,
+// in a window on this bar's screen, at the screen's top where the bar is, with neither it, its affordance view, any view above them nor its window
+// hidden (our Hide Multitasking Dots hides the affordance view: an engine user's bar never has one), and not kept invisible by our Stage Manager
+// engine's title bars (its -[SBTopAffordanceDotsView setAlpha:]). The dots' own fading is not read: iPadOS 17 and 18 fade them out a few seconds
+// after a touch and in again, and the titles stay where they are meanwhile. Split View and Slide Over: each app's dots, a zone each.
+static MSBDNotch DMDotsNotchFor(UIView *fg, BOOL rtl, CGFloat k) {
+    MSBDNotch z;
+    memset(&z, 0, sizeof z);
+    UIScreen *screen = fg.window.screen;
+    if (!screen || DMSMEngine() || (!gDotsViews.count && !gDotsAffordance)) return z;
+    NSMutableArray<UIView *> *views = [NSMutableArray arrayWithArray:gDotsViews.allObjects ?: @[]];
+    if (gDotsAffordance && ![views containsObject:gDotsAffordance]) [views addObject:gDotsAffordance];
+    Class dotsClass = objc_getClass("SBTopAffordanceDotsView");
+    CGFloat width = fg.bounds.size.width, barH = MAX(fg.bounds.size.height, 1.0);
+    for (UIView *aff in views) {
+        UIView *dots = nil;
+        for (UIView *sv in aff.subviews) if (dotsClass && [sv isKindOfClass:dotsClass]) { dots = sv; break; }
+        UIWindow *w = dots.window;
+        if (!dots || dots.hidden || aff.hidden || !w || w.hidden || w.alpha < 0.01 || w.screen != screen) continue;
+        BOOL off = NO;
+        for (UIView *sup = aff.superview; sup && !off; sup = sup.superview) off = sup.hidden || sup.alpha < 0.01;
+        if (off) continue;
+        CGRect f = [dots convertRect:dots.bounds toCoordinateSpace:screen.coordinateSpace];
+        if (CGRectIsEmpty(f) || CGRectGetMinY(f) >= barH || CGRectGetMaxY(f) <= 0.0) continue;   // (not up in the bar: a window's own dots, lower down)
+        CGFloat mid = [fg convertPoint:CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)) fromCoordinateSpace:screen.coordinateSpace].x;
+        if (mid < 0.0 || mid > width) continue;
+        MSBDNotchAdd(&z, rtl ? width - mid : mid, f.size.width / 2.0, kTitleGap * k);
+    }
+    return z;
 }
 
 // The Apple logo is glyph U+F8FF. Measure its real ink (not the text box) once, at 100pt, so it can be
@@ -6311,6 +6412,9 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     // landscape: its last menus scrolled away with half the bar empty). What does not fit goes from the end, the app's own first.
     CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width;   // (the bar's end; locked: no room, so every title hides)
     titleMaxRight = MSBDBarTitlesEnd(titleMaxRight, dateOff ? rightLead : rightLeadOther, endsGap);
+    // (1.8.9.7: iPadOS's multitasking dots in this bar -- no window engine --: the titles go on past them, like a Mac's past its camera housing;
+    //  common/DotsNotch.h, DMDotsNotchFor. No dots, every engine user: none, the titles as before)
+    gDMNotchNow = DMDotsNotchFor(fg, rtl, k);
     CGFloat appRight = DMLayoutTitle(fg, rtl, kAppLabelKey, kAppButtonKey, kAppPillKey, appName, UIFontWeightBold, timeFont,
                                      timeCentre.y, titlesStart, titleMaxRight,
                                      ^(UIButton *b) { DMLog(@"[appbutton] tapped"); DMOpenAppMenu(b); });
@@ -6344,7 +6448,8 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
                                               timeCentre.y, appRight + kTitleGap * k, titleMaxRight, ^(UIButton *b) { DMOpenFinderFileMenu(b); });
             if (fileRight > 0) editStart = fileRight + kTitleGap * k;
         } else if ([amWant containsObject:kMSBDAppMenuFile]
-                   && editStart + DMAMTitleWidth(kMSBDAppMenuFile, timeFont) <= titleMaxRight - amReserve - MAX(DMAMTitleWidth(@"Edit", timeFont), kTitleMinShown) - amGap) {
+                   && (gDMNotchNow.n > 0 ? DMAMNotchRoom(editStart, (const double[]){ DMAMTitleWidth(kMSBDAppMenuFile, timeFont), MAX(DMAMTitleWidth(@"Edit", timeFont), kTitleMinShown) }, 2, timeFont, amGap, titleMaxRight)
+                       : editStart + DMAMTitleWidth(kMSBDAppMenuFile, timeFont) <= titleMaxRight - amReserve - MAX(DMAMTitleWidth(@"Edit", timeFont), kTitleMinShown) - amGap)) {
             NSUInteger slot = amShown.count;
             CGFloat r = DMLayoutTitle(fg, rtl, &gAMLabelKeys[slot], &gAMButtonKeys[slot], &gAMPillKeys[slot], kMSBDAppMenuFile, UIFontWeightRegular, timeFont,
                                       timeCentre.y, editStart, titleMaxRight, ^(UIButton *b) { DMOpenAppOwnMenu(b); });
@@ -6363,7 +6468,8 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
             for (NSString *t in amWant) {
                 if ([t isEqualToString:kMSBDAppMenuFile] || amShown.count >= kMSBDAppMenuSlots) continue;
                 CGFloat x = editRight + amGap;
-                if (x + DMAMTitleWidth(t, timeFont) > titleMaxRight - amReserve) break;
+                if (gDMNotchNow.n > 0 ? !DMAMNotchRoom(x, (const double[]){ DMAMTitleWidth(t, timeFont) }, 1, timeFont, amGap, titleMaxRight)
+                                      : x + DMAMTitleWidth(t, timeFont) > titleMaxRight - amReserve) break;
                 NSUInteger slot = amShown.count;
                 CGFloat r = DMLayoutTitle(fg, rtl, &gAMLabelKeys[slot], &gAMButtonKeys[slot], &gAMPillKeys[slot], t, UIFontWeightRegular, timeFont,
                                           timeCentre.y, x, titleMaxRight, ^(UIButton *b) { DMOpenAppOwnMenu(b); });
@@ -6442,6 +6548,7 @@ static BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     // (Scroll Menus That Don't Fit, 1.8.8.2: where the rule above left the app's last menus out, the titles between its name and our Go are a strip
     //  that scrolls instead, ours right after it (1.8.9.5) -- statusbar/MenuStrip.h; anywhere else it changes nothing)
     DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, amBundle, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd);
+    gDMNotchNow.n = 0;   // (the dots' zones are this layout's titles' only)
     objc_setAssociatedObject(fg, kAMShownKey, [amShown copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMAMHideSlots(fg, amShown.count);   // (the slots not used now: an app with fewer menus, another app, no room)
     if (clockW <= 0) container.transform = DMBarShift(rtl, leftEnd + kLeftGroupGap * k - baseLeft);   // (no clock: the region parked after the titles, as before)
@@ -7845,6 +7952,28 @@ static BOOL DMDotsOurs(UIView *v) {   // (15/16: every affordance view, as befor
     }
     return NO;
 }
+// (1.8.9.7) The bars are laid out again when the dots in them change -- dots came or went, moved (Split View, Slide Over, a rotation) -- so the
+// titles go past them at once, not at a bar's next layout; nothing while they stay as they are, or while there are none (every engine user: our
+// hide keeps the affordance views hidden). Asked by each affordance view's layout and show / hide, once per turn of the main loop.
+static void DMDotsNotchWatch(void) {
+    static BOOL queued = NO;
+    if (queued) return;
+    queued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        queued = NO;
+        static NSString *seen = @"";   // (the dots last seen in the bars: none at the start)
+        NSMutableString *now = [NSMutableString string];
+        for (UIView *fg in gCopies.allObjects) {
+            if (!fg.window || fg.window.hidden || fg.bounds.size.width < 300.0) continue;
+            MSBDNotch z = DMDotsNotchFor(fg, NO, 1.0);
+            for (int i = 0; i < z.n; i++) [now appendFormat:@"%p %.1f..%.1f;", fg, z.lo[i], z.hi[i]];
+        }
+        if ([now isEqualToString:seen]) return;
+        if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[dots] the titles go past the multitasking dots: %@", now.length ? now : @"none"]);
+        seen = [now copy];
+        for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];
+    });
+}
 %group MSBDMenuBarMain
 %hook _SBTopAffordanceView
 - (void)layoutSubviews {
@@ -7856,10 +7985,12 @@ static BOOL DMDotsOurs(UIView *v) {   // (15/16: every affordance view, as befor
     [gDotsViews addObject:v];
     if (gHideMultitaskingDots) { gDotsOwnChange = YES; v.hidden = YES; gDotsOwnChange = NO; v.userInteractionEnabled = NO; objc_setAssociatedObject(v, kDotsTouchOffKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
     else if (objc_getAssociatedObject(v, kDotsTouchOffKey)) { v.userInteractionEnabled = YES; objc_setAssociatedObject(v, kDotsTouchOffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }   // (switched off: tappable again)
+    DMDotsNotchWatch();
 }
 - (void)setHidden:(BOOL)hidden {
     if (!gDotsOwnChange) objc_setAssociatedObject(self, kDotsWantHiddenKey, @(hidden), OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (what SpringBoard asked for: given back when the switch goes off)
     %orig(gHideMultitaskingDots && DMDotsOurs((UIView *)self) ? YES : hidden);
+    DMDotsNotchWatch();
 }
 - (void)setAlpha:(CGFloat)alpha {
     if (!gDotsOwnChange) objc_setAssociatedObject(self, kDotsWantAlphaKey, @(alpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);

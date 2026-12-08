@@ -7,8 +7,11 @@
 //             them (Settings' own search results, prefs:root=... links) goes to our page instead.
 //   MSAMLink  where Apple's page has no rows to show (a SwiftUI page): a row on our page that opens it by Apple's own link, through Settings' own
 //             URL handler, selecting Apple's row in Settings' main list -- which must be there; its title and icon are the row's. Apple's row stays.
-//   MSAMPage  the same where Settings has no URL handler of its own to call (iPadOS 18): Apple's page itself, shown from ours the way Settings
-//             shows a preference bundle's page. Apple's row stays.
+//   MSAMPage  Apple's page itself, shown from ours the way Settings shows a preference bundle's page: where Settings has no URL handler of its
+//             own to call (iPadOS 18; Apple's row stays), and on 17 (1.8.9.7: 17 made consistent with 15 / 16) with Apple's
+//             row of Settings' main list taken out while ours shows its page (`from` "PSUIPrefsListController", `fromRows` that row): the row is
+//             kept for our page, whose row shows Apple's title and icon and makes Apple's page from Apple's own row (-controllerForSpecifier:,
+//             as the sidebar does), and links to it (prefs:root=<that row>, Settings' search) go to our page's row instead (MSAMRewriteLink).
 // Read on the devices with the Settings probe (MSBDSettingsProbe.m: embed, rootids, classes, methods):
 //   16.7.7 20H330 (iPad 2): General > Picture in Picture = PSGPiPController (AUTO_PIP group, ALLOW_PIP = com.apple.springboard SBAllowAutoPIP);
 //     General > Gestures = PSGGesturesController (MULTITASKING_GESTURES group, SBUseSystemGestures; CORNER_GESTURES group,
@@ -36,6 +39,15 @@
 #import <Foundation/Foundation.h>
 #import <unistd.h>
 
+// Hold switch (1.8.9.7): 1 = on 17 Apple's Multitasking & Gestures leaves Settings' main list while our Windows & Multitasking page shows
+// it (an MSAMPage entry from the main list); 0 = 17 as in 1.8.9.6 (a link row by Apple's own link, Apple's row stays).
+#ifndef MSBD_AM17_HIDE_SHIPPED
+#define MSBD_AM17_HIDE_SHIPPED 1
+#endif
+// Our Windows & Multitasking page's row in Settings' main list (statusbar/macstatusbarsettings/StatusBarSettingsRow.x kWindowsRowID): where a link
+// to a page of Apple's that our page shows instead goes.
+#define MSAM_OUR_PAGE_ROW "MAC_WINDOWS"
+
 typedef enum { MSAMRows = 0, MSAMLink = 1, MSAMPage = 2 } MSAMKind;
 typedef struct {
     int os;                 // iPadOS major version
@@ -45,8 +57,9 @@ typedef struct {
     const char *expect;     // MSAMRows: its rows that must be there, comma-separated (all of them, or the entry is left out)
     const char *only;       // MSAMRows: the rows taken, comma-separated, in Apple's order (NULL: every row of the page)
     const char *title;      // MSAMRows: our header over its first group (NULL: Apple's own); link rows: the title where Apple's own can't be read
-    const char *from;       // MSAMRows: Apple's page that leads there
-    const char *fromRows;   // MSAMRows: that page's rows taken out while ours shows them (the link row, or the rows themselves on that page)
+    const char *from;       // MSAMRows: Apple's page that leads there; MSAMPage (17): "PSUIPrefsListController", Settings' main list
+    const char *fromRows;   // MSAMRows: that page's rows taken out while ours shows them (the link row, or the rows themselves on that page);
+                            // MSAMPage (17): Apple's row of the main list that leads to the page (taken out and kept while ours shows it)
     const char *aliases;    // MSAMRows: other row ids a link to Apple's page uses for these rows (Settings' own search index: on 16.7.7 its
                             // "Gestures" result is prefs:root=General#Multitasking_Gesture_Switch, a row of no page 16 shows)
     const char *link;       // MSAMLink: Apple's own link to the page, opened by Settings' own URL handler
@@ -64,8 +77,13 @@ static const MSAMSource kMSAMSources[] = {
      .from = "PSGGeneralController", .fromRows = "PiP_SPEC"},
     {.os = 16, .kind = MSAMRows, .page = "PSGGesturesController", .expect = "MULTITASKING_GESTURES,SBUseSystemGestures",
      .from = "PSGGeneralController", .fromRows = "GESTURES", .aliases = "Multitasking_Gesture_Switch"},
+#if MSBD_AM17_HIDE_SHIPPED
+    {.os = 17, .kind = MSAMPage, .page = "MultitaskingAndGesturesSettings", .bundle = MSAM_MG_BUNDLE, .title = "Multitasking & Gestures",
+     .from = "PSUIPrefsListController", .fromRows = "com.apple.MultitaskingAndGesturesSettings"},
+#else
     {.os = 17, .kind = MSAMLink, .page = "MultitaskingAndGesturesSettings", .bundle = MSAM_MG_BUNDLE, .title = "Multitasking & Gestures",
      .link = "prefs:root=com.apple.MultitaskingAndGesturesSettings", .linkRow = "com.apple.MultitaskingAndGesturesSettings"},
+#endif
     {.os = 18, .kind = MSAMPage, .page = "MultitaskingAndGesturesSettings", .bundle = MSAM_MG_BUNDLE, .title = "Multitasking & Gestures"},
 #if DEBUG
     // (debug builds, while /tmp/msb-amlink-test exists: the 17 and 18 kinds of row on 16, where they can be checked on the iPad 2 -- a link to Apple's
@@ -99,11 +117,13 @@ static inline int MSAMSourceTaking(int os, NSString *pageClass, NSString *rowID)
     if (!pageClass.length || !rowID.length) return -1;
     for (NSNumber *n in MSAMSourcesFor(os)) {
         const MSAMSource *s = &kMSAMSources[n.intValue];
-        if (s->kind != MSAMRows || !s->from) continue;   // (a link row takes nothing: Apple's row stays)
+        if ((s->kind != MSAMRows && s->kind != MSAMPage) || !s->from) continue;   // (a link row takes nothing: Apple's row stays; a page row only with `from`, 17)
         if ([pageClass isEqualToString:@(s->from)] && ([MSAMList(s->fromRows) containsObject:rowID] || [MSAMList(s->aliases) containsObject:rowID])) return n.intValue;
     }
     return -1;
 }
+// Our page's row for entry i's page (MSAMLink, MSAMPage): its identifier on our page (AppleMultitasking.h MSAMLinkRowSpecifier).
+static inline NSString *MSAMPageRowID(int i) { return [NSString stringWithFormat:@"MSAM_LINK_%d", i]; }
 // A link into Apple's page `pageClass` (its "path", as Settings hands it to the page: "GESTURES", "GESTURES/BOTTOM_LEFT_CORNER_SWIPE", a row after a
 // "#"): the entry whose rows it leads to (-1: not ours), and in *row the row of that entry to show on our page -- the one the link names when it is
 // one of the entry's rows (in `rowsOfEntry`, the rows our page has from it), else the entry's first row.
@@ -114,6 +134,7 @@ static inline int MSAMRedirect(int os, NSString *pageClass, NSString *path, NSAr
     NSArray *parts = [clean componentsSeparatedByString:@"/"];
     int entry = MSAMSourceTaking(os, pageClass, parts.firstObject);
     if (entry < 0) return -1;
+    if (kMSAMSources[entry].kind == MSAMPage) { if (row) *row = MSAMPageRowID(entry); return entry; }   // (17: our page's row that shows Apple's page)
     NSArray *rows = rowsOfEntry ? rowsOfEntry(entry) : nil;
     NSString *want = nil;
     for (NSString *p in [parts reverseObjectEnumerator]) {
@@ -123,4 +144,41 @@ static inline int MSAMRedirect(int os, NSString *pageClass, NSString *path, NSAr
     if (!want) want = rows.firstObject ?: MSAMList(kMSAMSources[entry].expect).firstObject;
     if (row) *row = want;
     return entry;
+}
+// A link to Apple's page whose main-list row an MSAMPage entry takes out (17: prefs:root=com.apple.MultitaskingAndGesturesSettings[&path=...][#...];
+// App-prefs: too, the root in any case), while `hidden(entry)` says that row is out of the main list now: our page's row that shows the page
+// instead -- prefs:root=MAC_WINDOWS&path=MSAM_LINK_<entry>[/<the link's path>], its other parameters and the part after "#" kept. Any other link,
+// or that row still in the list: the link as it is. (Parsed as common/SidebarGroups.h MSSGRewrite parses Settings' links.)
+static inline NSString *MSAMRewriteLink(int os, NSString *link, BOOL (^hidden)(int entry)) {
+    if (![link isKindOfClass:[NSString class]]) return link;
+    NSString *scheme = nil;
+    for (NSString *sc in @[@"prefs:", @"App-prefs:"]) if (link.length > sc.length && [[link substringToIndex:sc.length] caseInsensitiveCompare:sc] == NSOrderedSame) { scheme = sc; break; }
+    if (!scheme) return link;
+    NSString *rest = [link substringFromIndex:scheme.length];
+    if (rest.length >= 5 && [[rest substringToIndex:5] caseInsensitiveCompare:@"root="] == NSOrderedSame) rest = [rest substringFromIndex:5];
+    else if ([rest hasPrefix:@"/"] || [rest rangeOfString:@"="].location < [rest rangeOfString:@"&"].location) return link;   // (prefs:X&path=Y and App-prefs:X: the root without "root=")
+    NSString *frag = @"";
+    NSRange h = [rest rangeOfString:@"#"];
+    if (h.location == NSNotFound) h = [rest rangeOfString:@"%23"];
+    if (h.location != NSNotFound) { frag = [rest substringFromIndex:h.location]; rest = [rest substringToIndex:h.location]; }
+    NSRange amp = [rest rangeOfString:@"&"];
+    NSString *root = amp.location == NSNotFound ? rest : [rest substringToIndex:amp.location];
+    NSString *params = amp.location == NSNotFound ? @"" : [rest substringFromIndex:amp.location];
+    root = root.stringByRemovingPercentEncoding ?: root;
+    int entry = -1;
+    for (NSNumber *n in MSAMSourcesFor(os)) {
+        const MSAMSource *s = &kMSAMSources[n.intValue];
+        if (s->kind != MSAMPage || !s->from || strcmp(s->from, "PSUIPrefsListController")) continue;
+        for (NSString *r in MSAMList(s->fromRows)) if ([r caseInsensitiveCompare:root] == NSOrderedSame) { entry = n.intValue; break; }
+        if (entry >= 0) break;
+    }
+    if (entry < 0 || (hidden && !hidden(entry))) return link;
+    NSString *path = nil, *others = @"";
+    for (NSString *p in [params componentsSeparatedByString:@"&"]) {
+        if (!p.length) continue;
+        if (!path && p.length >= 5 && [[p substringToIndex:5] caseInsensitiveCompare:@"path="] == NSOrderedSame) path = [p substringFromIndex:5];
+        else others = [others stringByAppendingFormat:@"&%@", p];
+    }
+    NSString *newPath = path.length ? [NSString stringWithFormat:@"%@/%@", MSAMPageRowID(entry), path] : MSAMPageRowID(entry);
+    return [NSString stringWithFormat:@"prefs:root=%s&path=%@%@%@", MSAM_OUR_PAGE_ROW, newPath, others, frag];
 }

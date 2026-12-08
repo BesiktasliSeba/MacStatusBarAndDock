@@ -31,7 +31,11 @@ int main(void) {
             } else {
                 Check(s->kind == MSAMLink || s->kind == MSAMPage, [NSString stringWithFormat:@"entry %d: a known kind", i]);
                 Check(s->title && *s->title, [NSString stringWithFormat:@"link entry %d has a title for its row", i]);
-                Check(!s->from && !s->fromRows && !s->expect && !s->only, [NSString stringWithFormat:@"link entry %d takes nothing of Apple's (Apple's row stays)", i]);
+                Check(!s->expect && !s->only, [NSString stringWithFormat:@"link entry %d shows no rows of Apple's", i]);
+                if (s->kind == MSAMLink || !s->from)
+                    Check(!s->from && !s->fromRows, [NSString stringWithFormat:@"link entry %d takes nothing of Apple's (Apple's row stays)", i]);
+                else   // (1.8.9.7: a page entry that takes Apple's row out of Settings' main list -- 17 only, one row)
+                    Check(s->os == 17 && !strcmp(s->from, "PSUIPrefsListController") && MSAMList(s->fromRows).count == 1, [NSString stringWithFormat:@"page entry %d: only 17 takes one row out of the main list", i]);
                 if (s->kind == MSAMLink) {   // (Apple's own link selects Apple's row of the main list: root=<that row>, nothing after it)
                     Check(s->link && s->linkRow && [@(s->link) isEqualToString:[@"prefs:root=" stringByAppendingString:@(s->linkRow)]], [NSString stringWithFormat:@"link entry %d: its link selects its main-list row", i]);
                 } else Check(!s->link && !s->linkRow && s->bundle && *s->bundle, [NSString stringWithFormat:@"page entry %d: Apple's page from its bundle, no link", i]);
@@ -52,25 +56,77 @@ int main(void) {
         Redirect(15, @"PSGGeneralController", @"GESTURES#ALLOW_FINGER_TO_SWIPE_FROM_CORNER", @"PSGGesturesController", @"ALLOW_FINGER_TO_SWIPE_FROM_CORNER");
         Redirect(15, @"PSGGeneralController", @"PiP_SPEC", @"PSGPiPController", @"AUTO_PIP");
         Redirect(15, @"PSGGeneralController", @"Multitasking_Gesture_Switch", @"PSGGesturesController", @"MULTITASKING_GESTURES");
-        // 17 and 18: one row that opens Apple's Multitasking & Gestures page (a SwiftUI page: no rows to show) -- 17 by Apple's own link through Settings'
-        // URL handler, selecting Apple's main-list row; 18 (no such handler) Apple's page shown from ours. Nothing of Apple's taken out.
+        // 17 and 18: one row that opens Apple's Multitasking & Gestures page (a SwiftUI page: no rows to show). 18 (no URL handler of Settings') Apple's
+        // page shown from ours, Apple's row stays. 17 (1.8.9.7, hold switch on): the same kind of row, and Apple's row of the main list taken out while
+        // ours shows its page (15 / 16's way); hold switch off: 1.8.9.6's link row by Apple's own link through Settings' URL handler, Apple's row stays.
         NSArray *s17 = MSAMSourcesFor(17), *s18 = MSAMSourcesFor(18);
-        Check(s17.count == 1 && kMSAMSources[[s17[0] intValue]].kind == MSAMLink, @"17: one link row");
-        Check(s18.count == 1 && kMSAMSources[[s18[0] intValue]].kind == MSAMPage, @"18: one page row");
+        Check(s18.count == 1 && kMSAMSources[[s18[0] intValue]].kind == MSAMPage && !kMSAMSources[[s18[0] intValue]].from, @"18: one page row, Apple's row stays");
+        NSString *mg = @"com.apple.MultitaskingAndGesturesSettings";
+#if MSBD_AM17_HIDE_SHIPPED
+        Check(s17.count == 1 && kMSAMSources[[s17[0] intValue]].kind == MSAMPage, @"17: one page row (1.8.9.7)");
+        if (s17.count == 1) {
+            int e17 = [s17[0] intValue];
+            const MSAMSource *m = &kMSAMSources[e17];
+            Check(!strcmp(m->page, "MultitaskingAndGesturesSettings") && !strcmp(m->bundle, "/System/Library/PreferenceBundles/MultitaskingAndGesturesSettings.bundle"), @"17: Apple's page and bundle as read on 17.5");
+            Check(m->from && !strcmp(m->from, "PSUIPrefsListController") && m->fromRows && !strcmp(m->fromRows, "com.apple.MultitaskingAndGesturesSettings"), @"17: Apple's row of the main list is the one taken out");
+            Check(!m->link && !m->linkRow, @"17: no link of Apple's any more (Apple's row is not there to take it)");
+            Check(!strcmp(m->title, "Multitasking & Gestures"), @"17: Apple's title where its row's can't be read");
+            Check(MSAMSourceTaking(17, @"PSUIPrefsListController", mg) == e17, @"17: the main list's Multitasking & Gestures row is taken");
+            Check(MSAMSourceTaking(17, @"PSUIPrefsListController", @"GENERAL") == -1 && MSAMSourceTaking(17, @"PSUIPrefsListController", @"MAC_WINDOWS") == -1, @"17: the main list's other rows stay");
+            Check(MSAMSourceTaking(17, @"PSGGeneralController", mg) == -1, @"17: only from the main list");
+            Check(MSAMSourceTaking(16, @"PSUIPrefsListController", mg) == -1 && MSAMSourceTaking(18, @"PSUIPrefsListController", mg) == -1, @"16 / 18: nothing taken from the main list");
+            Check([MSAMPageRowID(e17) isEqualToString:[NSString stringWithFormat:@"MSAM_LINK_%d", e17]], @"17: our page's row for it is MSAM_LINK_<entry>");
+            Redirect(17, @"PSUIPrefsListController", mg, @"MultitaskingAndGesturesSettings", MSAMPageRowID(e17));
+            // links to Apple's page while its row is out of the main list -> our page's row for it (the link's own path after it); still in: as it is
+            NSString *ours = [@"prefs:root=MAC_WINDOWS&path=" stringByAppendingString:MSAMPageRowID(e17)];
+            BOOL (^out)(int) = ^BOOL(int e) { return e == e17; };
+            BOOL (^in)(int) = ^BOOL(int e) { return NO; };
+            struct { NSString *link, *want; } rw[] = {
+                {@"prefs:root=com.apple.MultitaskingAndGesturesSettings", ours},
+                {@"App-prefs:root=com.apple.MultitaskingAndGesturesSettings", ours},
+                {@"prefs:root=COM.APPLE.MULTITASKINGANDGESTURESSETTINGS", ours},
+                {@"App-prefs:com.apple.MultitaskingAndGesturesSettings", ours},
+                {@"prefs:root=com.apple.MultitaskingAndGesturesSettings&path=STAGE_MANAGER", [ours stringByAppendingString:@"/STAGE_MANAGER"]},
+                {@"prefs:root=com.apple.MultitaskingAndGesturesSettings&path=A/B&x=1", [ours stringByAppendingString:@"/A/B&x=1"]},
+                {@"prefs:root=com.apple.MultitaskingAndGesturesSettings#GESTURES", [ours stringByAppendingString:@"#GESTURES"]},
+                {@"prefs:root=com.apple.MultitaskingAndGesturesSettings%23GESTURES", [ours stringByAppendingString:@"%23GESTURES"]},
+                {@"prefs:root=com%2Eapple%2EMultitaskingAndGesturesSettings", ours},
+                {@"prefs:root=General&path=GESTURES", @"prefs:root=General&path=GESTURES"},
+                {@"prefs:root=MAC_WINDOWS&path=WINDOW_ENGINE", @"prefs:root=MAC_WINDOWS&path=WINDOW_ENGINE"},
+                {@"prefs:root=com.apple.MultitaskingAndGesturesSettingsX", @"prefs:root=com.apple.MultitaskingAndGesturesSettingsX"},
+                {@"prefs:path=com.apple.MultitaskingAndGesturesSettings", @"prefs:path=com.apple.MultitaskingAndGesturesSettings"},
+                {@"https://com.apple.MultitaskingAndGesturesSettings", @"https://com.apple.MultitaskingAndGesturesSettings"},
+                {@"prefs:", @"prefs:"},
+            };
+            for (size_t k = 0; k < sizeof(rw) / sizeof(rw[0]); k++) {
+                NSString *got = MSAMRewriteLink(17, rw[k].link, out);
+                Check([got isEqualToString:rw[k].want], [NSString stringWithFormat:@"17 link %@ -> %@ (want %@)", rw[k].link, got, rw[k].want]);
+            }
+            Check([MSAMRewriteLink(17, @"prefs:root=com.apple.MultitaskingAndGesturesSettings", in) isEqualToString:@"prefs:root=com.apple.MultitaskingAndGesturesSettings"], @"17: Apple's row still in the main list: the link as it is");
+            Check([MSAMRewriteLink(16, @"prefs:root=com.apple.MultitaskingAndGesturesSettings", out) isEqualToString:@"prefs:root=com.apple.MultitaskingAndGesturesSettings"]
+                  && [MSAMRewriteLink(18, @"prefs:root=com.apple.MultitaskingAndGesturesSettings", out) isEqualToString:@"prefs:root=com.apple.MultitaskingAndGesturesSettings"], @"16 / 18: links as they are");
+            Check(MSAMRewriteLink(17, nil, out) == nil, @"no link: nil");
+        }
+#else
+        Check(s17.count == 1 && kMSAMSources[[s17[0] intValue]].kind == MSAMLink, @"17: one link row (hold switch off: 1.8.9.6)");
         if (s17.count == 1) {
             const MSAMSource *m = &kMSAMSources[[s17[0] intValue]];
             Check(!strcmp(m->page, "MultitaskingAndGesturesSettings") && !strcmp(m->bundle, "/System/Library/PreferenceBundles/MultitaskingAndGesturesSettings.bundle"), @"17: Apple's page and bundle as read on 17.5");
             Check(!strcmp(m->link, "prefs:root=com.apple.MultitaskingAndGesturesSettings") && !strcmp(m->linkRow, "com.apple.MultitaskingAndGesturesSettings"), @"17: Apple's main-list row com.apple.MultitaskingAndGesturesSettings");
             Check(!strcmp(m->title, "Multitasking & Gestures"), @"17: Apple's title where its row's can't be read");
         }
+        Check(MSAMSourceTaking(17, @"PSUIPrefsListController", mg) == -1, @"17 (hold switch off): Apple's main-list row stays");
+        Check([MSAMRewriteLink(17, @"prefs:root=com.apple.MultitaskingAndGesturesSettings", ^BOOL(int e) { return YES; }) isEqualToString:@"prefs:root=com.apple.MultitaskingAndGesturesSettings"], @"17 (hold switch off): links as they are");
+#endif
         if (s18.count == 1) {
             const MSAMSource *m = &kMSAMSources[[s18[0] intValue]];
             Check(!strcmp(m->page, "MultitaskingAndGesturesSettings") && !strcmp(m->bundle, "/System/Library/PreferenceBundles/MultitaskingAndGesturesSettings.bundle"), @"18: Apple's page and bundle as read on 18.5");
             Check(!strcmp(m->title, "Multitasking & Gestures"), @"18: the row's title");
         }
-        for (NSString *r in @[@"com.apple.MultitaskingAndGesturesSettings", @"GESTURES", @"PiP_SPEC"]) {
+        for (NSString *r in @[@"GESTURES", @"PiP_SPEC"]) {
             Check(MSAMSourceTaking(17, @"PSUIPrefsListController", r) == -1 && MSAMSourceTaking(18, @"PSGGeneralController", r) == -1, [NSString stringWithFormat:@"17/18: %@ stays", r]);
         }
+        Check(MSAMSourceTaking(18, @"PSGGeneralController", @"com.apple.MultitaskingAndGesturesSettings") == -1, @"18: Apple's sidebar item stays (SwiftUI: not ours to take)");
         for (NSNumber *n in s16) Check(!strcmp(kMSAMSources[n.intValue].from, "PSGGeneralController"), @"16: both from General");
         // 16: Stage Manager stays on Apple's Home Screen & Multitasking page (not taken: only where Settings itself sees Stage Manager, and with
         // TrollPad Apple's switch reads another key than SpringBoard acts on)

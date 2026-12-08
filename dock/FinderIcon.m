@@ -5,6 +5,7 @@
 // publishes how many windows it has open (the state of com.besiktasliseba.macstatusbar.finder.windows) for the dot under the icon.
 #import <UIKit/UIKit.h>
 #include "../common/DockSide.h"   // (Settings > Dock > Position)
+#include "../common/DockWave.h"   // (1.8.9.7: MSBD_DOCKWAVE_SHIPPED)
 #import <objc/runtime.h>
 #include <notify.h>
 // With the Mac pointer (Settings > Pointer > Pointer Style: Mac, the default) the Dock's icons don't lift under the pointer, as SpringBoard's own icons
@@ -203,6 +204,11 @@ extern UITargetedPreview *MSBDDockSideIconPreview(UIView *icon, UIImage *picture
     static int token = 0;
     if (!token) notify_register_check(kFinderWindows, &token);
     uint64_t n = 0; if (token) notify_get_state(token, &n);
+#if MSBD_DOCKWAVE_SHIPPED
+    // (1.8.9.7: a shown dot keeps its place while the magnification's wave moves and scales this icon -- Glass Shelf's light reads the shelf's lip
+    //  through the icon's transform; RunningIndicator.m the same)
+    if (n != 0 && !self.dot.hidden && !CGRectIsEmpty(self.dot.frame) && !CGAffineTransformIsIdentity(self.transform)) return;
+#endif
     CGFloat d = MAX(4.0, self.bounds.size.width * 0.045);
     extern CGFloat gDMDotGapBelowImage;   // (RunningIndicator.m: where the apps' dots sit below their pictures -- this view is only the picture)
     extern int MSBDDockSideIconTurnSide(UIView *icon);

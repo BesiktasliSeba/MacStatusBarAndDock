@@ -98,6 +98,7 @@ extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 #pragma clang diagnostic ignored "-Wunused-function"   // (their helpers StatusBar.x alone calls)
 #include "SMWindowKey.h"   // (StatusBar.x includes it before the moved code too)
 #include "TitleBarRule.h"   // (StatusBar.x includes it before the moved code too)
+#include "../common/LightFeel.h"   // (1.8.9.7: the traffic lights' symbols fade; the finger's pill follows the finger directly)
 #include "../common/WindowOrder.h"   // (StatusBar.x includes it before the moved code too)
 #include "FitPlan.h"   // (StatusBar.x includes it before the moved code too)
 #pragma clang diagnostic pop
@@ -210,15 +211,35 @@ static UIColor *DMLightOffColor(void) {
 static BOOL DMLightMagnifyHover(UIView *container, UIHoverGestureRecognizer *g, BOOL over, CGPoint p);
 static void DMLightMagnifyClick(UIView *container, BOOL down);
 static void DMLightMagnifyCheck(UIView *container);
-@implementation DMLightGroup
+// The symbols of one light to their state (1.8.9.7, LightFeel.h): shown by their alpha, faded over `fade` s (0: at once). A symbol a disabled
+// green hid (DMLights) is shown again here once that light is no longer disabled, as the hidden flag did it before.
+#if MSBD_FEEL_FB11_SHIPPED
+static void DMLightGlyphTo(UIView *g, BOOL lit, double fade) {
+    CGFloat to = lit ? 1.0 : 0.0;
+    if (g.hidden) { g.alpha = 0.0; g.hidden = NO; }
+    if (!(fade > 0.0)) { if (g.alpha != to) g.alpha = to; return; }
+    [UIView animateWithDuration:fade delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut | UIViewAnimationOptionAllowUserInteraction
+                     animations:^{ g.alpha = to; } completion:nil];
+}
+#endif
+@implementation DMLightGroup {
+    BOOL _glyphSeen, _glyphLit;   // (1.8.9.7: the symbols' state the last -apply left: a change of it fades, anything else is at once)
+}
 - (void)apply {
     NSString *mine = self.bundle ? self.bundle() : nil;
     if (self.bundle && !gLightsActiveKnown) { gLightsActiveBundle = DMActiveBundleForLights(); gLightsActiveKnown = YES; }
     BOOL active = !self.bundle || (mine.length && [mine isEqualToString:gLightsActiveBundle]);
+    double fade = MSBDLightGlyphFade(_glyphSeen, _glyphLit, self.lit);
+    _glyphSeen = YES; _glyphLit = self.lit;
     for (UIView *dot in self.dots) {
         if ([objc_getAssociatedObject(dot, kLightDisabledKey) boolValue]) continue;
         dot.backgroundColor = active || self.lit ? DMLightColor(dot.tag - 300) : DMLightOffColor();
+#if MSBD_FEEL_FB11_SHIPPED
+        for (UIView *g in dot.subviews) if ([g isKindOfClass:[UIImageView class]]) DMLightGlyphTo(g, self.lit, fade);
+#else
+        (void)fade;
         for (UIView *g in dot.subviews) if ([g isKindOfClass:[UIImageView class]]) g.hidden = !self.lit;
+#endif
     }
     DMLightMagnifyCheck(self.container);   // (Magnify Traffic Lights, 1.8.8: a set grown under the pointer goes back at once when its window moved, hid or went -- LightMagnify.h)
 }
@@ -349,6 +370,7 @@ static const void *kLightMagnifierKey = &kLightMagnifierKey;
 // the pointer (1.8.8): its state (common/LightMagnify.h, MSBDLightPtr) and what it last drew -- the block "the pointer" below
 @interface DMLightMagnifier () {
     MSBDLightPtr _lp;
+    double _shadowW, _shadowH;   // (1.8.9.7: the size the open pill's shadow path was last made for; 0: none yet -- LightFeel.h MSBDLightShadowStale)
 }
 @property (nonatomic, strong) NSArray<NSNumber *> *ptrTarget;       // each light's size last set (one per self.dots; nil at rest)
 @property (nonatomic, strong) NSArray<NSNumber *> *ptrLastTarget;   // ... and at the last rest by a hover's end (a click right after puts them back)
@@ -422,7 +444,10 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     self.outer.frame = CGRectMake(L.pillX, L.pillY, L.pillW, L.pillH);
     self.pill.frame = self.outer.bounds;
     self.pill.layer.cornerRadius = L.pillH / 2.0;
-    self.outer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.outer.bounds cornerRadius:L.pillH / 2.0].CGPath;
+    if (MSBDLightShadowStale(_shadowW, _shadowH, L.pillW, L.pillH)) {   // (1.8.9.7: not for every finger move -- half a point of size or more)
+        self.outer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.outer.bounds cornerRadius:L.pillH / 2.0].CGPath;
+        _shadowW = L.pillW; _shadowH = L.pillH;
+    }
     for (NSUInteger k = 0; k < self.bigDots.count && k < (NSUInteger)L.n; k++) {
         UIView *d = self.bigDots[k];
         CGFloat s = L.size[k];
@@ -445,6 +470,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     u = CGRectInset(u, -2.0, -2.0);
     outer.frame = u; pill.frame = outer.bounds; pill.layer.cornerRadius = u.size.height / 2.0;
     outer.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:outer.bounds cornerRadius:u.size.height / 2.0].CGPath;
+    _shadowW = 0; _shadowH = 0;   // (a pill opening or closing: its next layout makes the shadow path for its own size)
     for (NSUInteger k = 0; k < big.count && k < rects.count; k++) {
         CGRect r = [rects[k] CGRectValue];
         UIView *d = big[k];
@@ -538,8 +564,12 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     MSBDLightMag L = [self layoutAt:vx finger:YES];
     self.pick = MSBDLightMagPick(L, vx, p.y);
     self.drawn = L;
+#if MSBD_FEEL_FB11_SHIPPED
+    [UIView performWithoutAnimation:^{ [self applyLayout:L]; }];   // (1.8.9.7: with the finger, no ease behind it; the opening spring, if still running, adds to it)
+#else
     [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut
                      animations:^{ [self applyLayout:L]; } completion:nil];
+#endif
 }
 - (void)closeRunning:(NSInteger)pick {
     UIView *outer = self.outer, *pill = self.pill, *space = self.space;
@@ -3774,7 +3804,9 @@ static void DMSetStageFrameSafe(UIView *stage, CGRect f) {
 // 31 Oct): nothing is capped to Aerial 5.0's limit any more. Aerial's fit-to-screen pass is answered where it runs: on 3.0 from its hook
 // (DMEnforceStageFrame), on 5.x -- not hookable -- before the commit that would draw it (DMA5AnswerFitPass): on the M1 (15.6.1, Aerial 5.1) the pass
 // still runs when another window opens and when the Mac Switcher opens, and shrank Fill, Top and Bottom (final regression of 1.7.2, 31 Oct).
-static void DMAerialMoveStage(UIView *stage, CGRect target, void (^done)(void)) {
+// `v`: the speed (points per second, in the window's superview) of the drag that ended with this move -- a window let go goes on into its
+// snapped place at that speed (1.8.9.7, MotionFeel.h); zero for every other move of ours.
+static void DMAerialMoveStageV(UIView *stage, CGRect target, CGPoint v, void (^done)(void)) {
     // A window opened in the last 2 s that we place (the cascade's default place, its Fit to Window tile, the tile it rejoins): Aerial 5.0 applies
     // its own remembered frame for the app ~0.1 s after the window appears (seen: Notes put back to {0, 23, 391, 926.6}, its size from an earlier
     // session, right after it was tiled), which the cascade's check only undid ~2 s later with a visible second move. Held like the entrance: put
@@ -3789,10 +3821,12 @@ static void DMAerialMoveStage(UIView *stage, CGRect target, void (^done)(void)) 
     DMAerial5SyncState(stage, target);   // before moving: Aerial would otherwise pull it back to its own remembered frame
     Class zetsuClass = objc_getClass("ZetsuWindow");
     if (zetsuClass && [stage isKindOfClass:zetsuClass]) { DMZetsuMove((UIWindow *)stage, target, YES, done); return; }
+    CGRect was = stage.frame;   // (where the let-go left it: the speed along the way from there; `now` is the time above)
+    CGFloat v0 = (CGFloat)MSBDSpringVelocityAlong(v.x, v.y, CGRectGetMidX(target) - CGRectGetMidX(was), CGRectGetMidY(target) - CGRectGetMidY(was));
     if (DMActiveEngine() == DMEngineMilkyWay) {   // a MilkyWay window: its frame is animated, MilkyWay lays the app out for the new size
         if (!gMoveKeepsOrder) [stage.superview bringSubviewToFront:stage];
         DMShowMilkyWayVeil(stage);   // the content re-layout that follows lags the frame change — hide the gap instead of showing it as a grey bar
-        MSBAnimate(0.36, 0, 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
+        MSBAnimateWithVelocity(0.36, 0, 1.0, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
             DMSetStageFrameSafe(stage, target);
             [stage layoutIfNeeded];
         }, ^(BOOL finished) { DMRememberStageFrame(stage); if (done) done(); });
@@ -3800,12 +3834,13 @@ static void DMAerialMoveStage(UIView *stage, CGRect target, void (^done)(void)) 
     }
     SEL front = DMAerialSel(@"_bringStageToFrontIfNeeded"), scale = DMAerialSel(@"adjustContentScaleToHost");
     if (!gMoveKeepsOrder && [stage respondsToSelector:front]) ((void (*)(id, SEL))objc_msgSend)(stage, front);
-    MSBAnimate(0.36, 0, 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
+    MSBAnimateWithVelocity(0.36, 0, 1.0, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
         DMSetStageFrameSafe(stage, target);
         [stage layoutIfNeeded];
         if ([stage respondsToSelector:scale]) ((void (*)(id, SEL))objc_msgSend)(stage, scale);
     }, ^(BOOL finished) { DMRememberStageFrame(stage); if (done) done(); });
 }
+static void DMAerialMoveStage(UIView *stage, CGRect target, void (^done)(void)) { DMAerialMoveStageV(stage, target, CGPointZero, done); }
 BOOL gMoveKeepsOrderFlag(void) { return gMoveKeepsOrder; }
 void DMSetMoveKeepsOrder(BOOL keep) { gMoveKeepsOrder = keep; }
 // ===== Window snapping (1.7.3 item 3, KT 31 Oct) ====================================================================================================
@@ -3923,6 +3958,9 @@ static CGRect DMBehindDockTurnArea(NSString *bundle, CGRect usable) {
 // A move by hand of an Aerial, Zetsu or MilkyWay4 window has ended: it goes to its snapped place, as our own moves go (DMAerialMoveStage: animated,
 // the app's place updated, then remembered), and the windows' state is saved again.
 static void DMSnapMoveEngineTo(UIView *st, CGRect s);
+// The speed of the drag DMSnapMoveEndedV ends (points per second, in the window's superview), for that call only: its snap goes on from it
+// (1.8.9.7, MotionFeel.h). Zero for every other snap and move (from rest).
+static CGPoint gDMSnapLetGoV;
 static void DMSnapMoveEnded(UIView *st) {
     DMTitleRecordMovedView(st);   // (a move by hand: the title bar's frame from before is older, P4-1)
     DMKeepCoveredByHand(st);   // (a window Keep Covered Windows in Front kept above another: an ordinary one again, review 1.8.4.1 M1)
@@ -3934,15 +3972,19 @@ static void DMSnapMoveEnded(UIView *st) {
     DMTitleRecordSnapSettledView(st, DMSnapEngineFrameFor(st, s));
     DMSnapMoveEngineTo(st, s);
 }
+static void DMSnapMoveEndedV(UIView *st, CGPoint v) { gDMSnapLetGoV = v; DMSnapMoveEnded(st); gDMSnapLetGoV = CGPointZero; }
 static void DMSnapMoveEngineTo(UIView *st, CGRect s) {   // (a window, as drawn on the screen, to that place on its engine)
     CGRect target = DMSnapEngineFrameFor(st, s);
+    CGPoint v = gDMSnapLetGoV;
     if (DMActiveEngine() == DMEngineMilkyWay) {   // (only its place changes: no veil over the app, which DMAerialMoveStage puts up for a size change)
-        MSBAnimate(0.36, 0, 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ DMSetStageFrameSafe(st, target); [st layoutIfNeeded]; },
+        CGRect now = st.frame;
+        CGFloat v0 = (CGFloat)MSBDSpringVelocityAlong(v.x, v.y, CGRectGetMidX(target) - CGRectGetMidX(now), CGRectGetMidY(target) - CGRectGetMidY(now));
+        MSBAnimateWithVelocity(0.36, 0, 1.0, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ DMSetStageFrameSafe(st, target); [st layoutIfNeeded]; },
                    ^(BOOL finished) { DMRememberStageFrame(st); DMSaveWindowState(); });
         return;
     }
     DMSetMoveKeepsOrder(YES);   // (it is in front already: the drag brought it)
-    DMAerialMoveStage(st, target, ^{ DMSaveWindowState(); });
+    DMAerialMoveStageV(st, target, v, ^{ DMSaveWindowState(); });
     DMSetMoveKeepsOrder(NO);
 }
 // A tap or click anywhere on a window brings it to the front (so it becomes the active app); MilkyWay does not always reorder.
@@ -5187,7 +5229,7 @@ static char kMWDownKey, kMWWatchedKey, kMWOffsetKey;
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once, at its edge it opens a slot; let go there, the window goes in -- its
     //  snap, Behind the Dock, the title bar's record and MilkyWay's kept place left alone: it comes back where it was before the drag)
     if (DMRStripWindowDrag(win, g, g.state)) return;
-    if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEnded(win);   // (1.7.3 item 3: let go, it lines up with what is near)
+    if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEndedV(win, [g velocityInView:win.superview]);   // (1.7.3 item 3: let go, it lines up with what is near -- at the drag's speed, 1.8.9.7)
     else DMTitleRecordHandEnded(win, g.state);   // (a move by hand cut short: moved all the same, review 1.8.3 L2)
     if (g.state == UIGestureRecognizerStateCancelled) DMBehindDockMoveEnded(win);   // (... and left behind the Dock or not, as one let go: 1.8.7.5)
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) DMMWRememberSoon(win);   // (moved by hand: kept as its place)
@@ -7677,7 +7719,7 @@ static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL was
         if (wasPan && s == UIGestureRecognizerStateCancelled) DMBehindDockMoveEnded(stage);   // (a move cut short: left behind the Dock or not, as one let go -- 1.8.7.5)
         if (wasPan && s == UIGestureRecognizerStateEnded) {   // (1.7.3 item 3: let go, it lines up with what is near -- the desktop's edges, the windows around)
             if (DMA5MacGeometry() && stage.frame.origin.y < DMTopLimit()) { CGRect f = stage.frame; f.origin.y = DMTopLimit(); stage.frame = f; }   // (under the bar first, as -dragTrace: keeps it)
-            DMSnapMoveEnded(stage);
+            DMSnapMoveEndedV(stage, [g isKindOfClass:[UIPanGestureRecognizer class]] ? [(UIPanGestureRecognizer *)g velocityInView:stage.superview] : CGPointZero);   // (at the drag's speed, 1.8.9.7)
         }
         DMRememberStageFrame(stage);
         DMFitGroupForget(DMStageBundle(stage));   // placed by hand: no longer tiled

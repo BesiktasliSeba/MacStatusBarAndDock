@@ -58,6 +58,10 @@
 #include "../../common/PrewarmDefault.h"    // (MSBDPrewarmAppsOn: Prewarm Apps' stored value or RAM default, Mac-tested)
 #include "../../common/PrewarmPartID.h"     // (MSBDPrewarmPartCurrent: whether the running dasd has the prewarm block just installed, Mac-tested)
 #include "../../common/PrefsForget.h"       // (MSBDForgetPrefsDomain: a domain emptied through cfprefsd, at a removal -- Mac-tested)
+#include "../../common/AdvDiag.h"         // (1.8.9.7 Advanced Diagnostics: the hold switch MSBD_ADVDIAG_SHIPPED, the address-space request)
+#if MSBD_ADVDIAG_SHIPPED
+#include "AsidReading.h"                   // (System Address-Space Health: one reading per request from Settings, AsidRequest)
+#endif
 #include "../../statusbar/SMSwitchOn.h"     // (DMSMConsentFrom: the Stage Manager consent values)
 #include "../../common/DriveEject.h"       // (a drive ejected for Finder: the request, its checks, msbdeject's run and the answer, Mac-tested)
 #include "../../common/MacPointerStatus.h"   // (1.8.8.2: Settings > Pointer's Restart Pointer: which process, how often; Mac-tested)
@@ -2217,6 +2221,10 @@ int main(int argc, char **argv) {
         notify_register_dispatch("com.besiktasliseba.sshtoggle.changed", &t4, dispatch_get_main_queue(), ^(int t) { SSHRequest(-1); });
         int t9;   // (1.8.8.2: Settings > Pointer's Restart Pointer)
         notify_register_dispatch(MSBD_MP_RESTART, &t9, dispatch_get_main_queue(), ^(int t) { PointerRestartRequest(); });
+#if MSBD_ADVDIAG_SHIPPED
+        int t10;   // (1.8.9.7: Settings > Optimize Performance > Advanced Diagnostics asks for one address-space reading, AsidReading.h)
+        notify_register_dispatch(MSBD_ASID_REQ_NOTE, &t10, dispatch_get_main_queue(), ^(int t) { AsidRequest(); });
+#endif
         notify_register_dispatch("com.besiktasliseba.msb.engines.apply", &t3, dispatch_get_main_queue(), ^(int t) {
             static CFAbsoluteTime last = 0; static BOOL pending = NO;
             gPendingWork |= kWorkEngines;

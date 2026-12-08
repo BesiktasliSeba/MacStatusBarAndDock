@@ -14,6 +14,7 @@ MSBD_INTERNAL __typeof__(kMSBRMDuration) *MSBDMSWCore_kMSBRMDuration_ref(void) {
 MSBD_INTERNAL __typeof__(kMSBRMScale) *MSBDMSWCore_kMSBRMScale_ref(void) { return &kMSBRMScale; }
 MSBD_INTERNAL BOOL MSBDMSWCore_MSBReduceMotion(void) { return MSBReduceMotion(); }
 MSBD_INTERNAL void MSBDMSWCore_MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions options, void (^animations)(void), void (^completion)(BOOL)) { MSBAnimate(duration, delay, damping, options, animations, completion); }
+MSBD_INTERNAL void MSBDMSWCore_MSBAnimateWithVelocity(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, CGFloat velocity, UIViewAnimationOptions options, void (^animations)(void), void (^completion)(BOOL)) { MSBAnimateWithVelocity(duration, delay, damping, velocity, options, animations, completion); }
 MSBD_INTERNAL id MSBDMSWCore_MSBDFocusLock(UIWindowScene *scene, NSString *why, NSString **how) { return MSBDFocusLock(scene, why, how); }
 MSBD_INTERNAL void MSBDMSWCore_MSBDFocusUnlock(id lock) { MSBDFocusUnlock(lock); }
 MSBD_INTERNAL __typeof__(gDMInCtor) *MSBDMSWCore_gDMInCtor_ref(void) { return &gDMInCtor; }

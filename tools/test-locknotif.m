@@ -167,16 +167,16 @@ int main(void) {
         f = ok; f.hostAlive = NO; CHECK(!MLNotifCanWithholdFromList(f) && !strcmp(MLNotifFailOpenReason(f), "host"), "T8k: the host does not have the strip alive (1.8.9.5 on 18.5: never in a window) -> fail open");
         f = ok; f.hostAlive = NO; f.stripInLiveWindow = YES; CHECK(!MLNotifCanWithholdFromList(f), "T8l: a strip in a window its host does not hold alive still fails open");
 
-        // T10 (F50R, 1.8.9.6): the strip's host per iPadOS: 15-17 the adjunct stack (1.8.9.5's, proven there); 18 none (its list item host did not
-        // show the strip on iPadOS 18.5) and any other version none (the part is unavailable there, never guessed)
+        // T10 (F50R): the strip's host per iPadOS: 15-17 the adjunct stack (1.8.9.5's, proven there); 18 the notification list's own view (1.8.9.7,
+        // seen on a running iPadOS 18.5; 1.8.9.6 had none there) and any other version none (the part is unavailable there, never guessed)
         CHECK(MLNotifHostKindForOS(15) == kMLNotifHostStack && MLNotifHostKindForOS(16) == kMLNotifHostStack && MLNotifHostKindForOS(17) == kMLNotifHostStack,
               "T10a: iPadOS 15, 16 and 17 get the adjunct stack host");
-        CHECK(MLNotifHostKindForOS(18) == kMLNotifHostNone, "T10b: iPadOS 18 gets no host (1.8.9.6: the list item host did not show the strip on 18.5)");
+        CHECK(MLNotifHostKindForOS(18) == kMLNotifHost18, "T10b: iPadOS 18 gets its own host (the list's own view, 1.8.9.7)");
         CHECK(MLNotifHostKindForOS(14) == kMLNotifHostNone && MLNotifHostKindForOS(19) == kMLNotifHostNone && MLNotifHostKindForOS(26) == kMLNotifHostNone
               && MLNotifHostKindForOS(0) == kMLNotifHostNone && MLNotifHostKindForOS(-1) == kMLNotifHostNone, "T10c: any other version: no host (unavailable, not guessed)");
-        CHECK(MLNotifGroupsOffered(15) && MLNotifGroupsOffered(16) && MLNotifGroupsOffered(17) && !MLNotifGroupsOffered(18) && !MLNotifGroupsOffered(14)
-              && !MLNotifGroupsOffered(19) && !MLNotifGroupsOffered(0) && !MLNotifGroupsOffered(-1) && !MLNotifGroupsOffered(4294967313L),
-              "T10d: Group Notifications by App offered (its Settings row) on 15, 16 and 17 only, as the hosts go");
+        CHECK(MLNotifGroupsOffered(15) && MLNotifGroupsOffered(16) && MLNotifGroupsOffered(17) && MLNotifGroupsOffered(18) && !MLNotifGroupsOffered(14)
+              && !MLNotifGroupsOffered(19) && !MLNotifGroupsOffered(0) && !MLNotifGroupsOffered(-1) && !MLNotifGroupsOffered(4294967313L)
+              && !MLNotifGroupsOffered(4294967314L), "T10d: Group Notifications by App offered (its Settings row) on 15 to 18 only, as the hosts go");
 
         // T11: the host-dead verdict at an appearance's end, and the stand-down after MLS_NOTIF_HOST_DEAD_LIMIT dead appearances in a row
         CHECK(!MLNotifHostStandsDown(0) && !MLNotifHostStandsDown(1) && MLNotifHostStandsDown(2) && MLNotifHostStandsDown(3), "T11a: stands down at two dead appearances in a row, not at one");

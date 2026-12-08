@@ -289,8 +289,8 @@ echo "== site checks"
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 check "BarBackground.h is used as it is (its blend and opacity), not copied or changed for the Dock" \
   "grep -q '#include \"BarBackground.h\"' $H0 && grep -q 'MSBDBarOver(r, a, u.darkest)' $H0 && ! grep -q 'DockColor\\|dockBackground' ../common/BarBackground.h"
-check "the platter's layout hook: Dock Style's look, then Dock Background (the hook stays a pass-through: Apple's layout, then our two calls)" \
-  "awk '/^%hook SBFloatingDockPlatterView/,/^%end/' $X0 | tr -d '\n' | grep -q -- '- (void)layoutSubviews {    %orig;    DMDockStyleApply((UIView \*)self);    DMDockColorApply((UIView \*)self);}'"
+check "the platter's layout hook: Dock Style's look, then Dock Background (the hook stays a pass-through: Apple's layout, then our two calls; after them only the magnification wave's own re-apply, test-dockwave.sh's)" \
+  "awk '/^%hook SBFloatingDockPlatterView/,/^%end/' $X0 | tr -d '\n' | sed 's/#if MSBD_DOCKWAVE_SHIPPED[^#}]*if (gInfluence > 0\.0 && gLinkPlatter == (UIView \*)self) { gIcons = nil; \[self dm_apply\]; }#endif//' | grep -q -- '- (void)layoutSubviews {    %orig;    DMDockStyleApply((UIView \*)self);    DMDockColorApply((UIView \*)self);}'"
 check "  ... the Dock view's layout: the second divider placed (its look given), then the dividers' marks; Apple's restyle the same" \
   "awk '/^%hook SBFloatingDockView\$/,/^%end/' $X0 | awk '/^- \\(void\\)layoutSubviews \\{/{f=1} f&&/    DMSecondDividerAttach\\(\\(UIView \\*\\)self\\);/{a=NR} f&&/    DMDockColorDividers\\(\\(UIView \\*\\)self\\);/{b=NR; exit} END{exit !(a && b == a + 1)}' \
    && awk '/^- \\(void\\)updateDividerVisualStyling \\{/,/^}/' $X0 | tr -d '\n' | grep -q '    %orig;    DMSecondDividerLookOf((UIView \*)self, DMNativeDivider((UIView \*)self), objc_getAssociatedObject(self, kDivider2Key));    DMDockColorDividers((UIView \*)self);'"

@@ -1,0 +1,191 @@
+// test-dockwave.c -- Mac test of 1.8.9.7, the Dock magnification's wave: common/DockWave.h, the very code Dock.x runs every frame.
+// tools/test-dockwave.sh builds it on the header as it is and on made-to-fail copies (each must fail here).
+// A Dock of n items (pictures w x h, the same gap between pictures) swept by the cursor in 0.5 pt steps from before its first item to past its last:
+//   the gaps between pictures stay what they were (no overlap), every picture's bottom stays on its row, the point under the cursor stays under it
+//   (Finder at the start and the Trash at the end included), the background's growth on each side reaches the outermost pictures exactly, nothing
+//   jumps between two steps, the dividers stay centred in their gaps, a right-to-left Dock is the mirror image, a side Dock grows inward, a Dock with
+//   little room to the screen's edges stays inside it; what cannot be solved is left untouched.
+#include <stdio.h>
+#include <math.h>
+#include <CoreGraphics/CoreGraphics.h>
+#include "../common/DockSide.h"
+#ifndef DOCKWAVE_HEADER
+#define DOCKWAVE_HEADER "../common/DockWave.h"
+#endif
+#include DOCKWAVE_HEADER
+
+static int checks = 0, fails = 0;
+#define CHECK(cond, ...) do { checks++; if (!(cond)) { if (fails < 10) { printf("FAIL  "); printf(__VA_ARGS__); printf("\n"); } fails++; } } while (0)
+
+typedef struct { int n; double x[MSBD_DOCK_WAVE_MAX], w[MSBD_DOCK_WAVE_MAX], h[MSBD_DOCK_WAVE_MAX], gap; } Dock;
+
+// n items left to right from x0; the first (Finder) and the last (the Trash) drawn a little smaller and larger than the apps
+static void make(Dock *d, int n, double w, double gap, double x0) {
+    d->n = n; d->gap = gap;
+    double left = x0;
+    for (int i = 0; i < n; i++) {
+        double wi = i == 0 ? w - 4.0 : i == n - 1 ? w + 4.0 : w;
+        d->w[i] = wi; d->h[i] = wi;
+        d->x[i] = left + wi / 2.0;
+        left += wi + gap;
+    }
+}
+static double restL(const Dock *d, int i) { return d->x[i] - d->w[i] / 2.0; }
+static double restR(const Dock *d, int i) { return d->x[i] + d->w[i] / 2.0; }
+static double newL(const Dock *d, const MSBDDockWave *v, int i) { return d->x[i] + v->tx[i] - d->w[i] * v->scale[i] / 2.0; }
+static double newR(const Dock *d, const MSBDDockWave *v, int i) { return d->x[i] + v->tx[i] + d->w[i] * v->scale[i] / 2.0; }
+
+// Where the content that rested at c shows now.
+static double mapped(const Dock *d, const MSBDDockWave *v, double c) {
+    int n = d->n;
+    if (c < restL(d, 0)) return newL(d, v, 0) - (restL(d, 0) - c);
+    for (int i = 0; i < n; i++) {
+        if (c <= restR(d, i)) {
+            if (c >= restL(d, i)) return newL(d, v, i) + (c - restL(d, i)) * v->scale[i];
+            return newR(d, v, i - 1) + (c - restR(d, i - 1));   // (in the gap before item i)
+        }
+    }
+    return newR(d, v, n - 1) + (c - restR(d, n - 1));
+}
+
+static void sweep(const char *name, const Dock *d, double mag, double R, double roomL, double roomR, int fixedPoint) {
+    int n = d->n;
+    double lo = restL(d, 0) - 40.0, hi = restR(d, n - 1) + 40.0;
+    MSBDDockWave prev; int have = 0;
+    double worstGap = 0, worstBase = 0, worstFix = 0, worstHug = 0, worstJump = 0, worstDiv = 0, peak = 1.0;
+    for (double c = lo; c <= hi; c += 0.5) {
+        MSBDDockWave v;
+        MSBDDockWaveSolve(n, d->x, d->w, d->h, c, mag, 1.0, R, roomL, roomR, &v);
+        for (int i = 0; i < n; i++) if (v.scale[i] > peak) peak = v.scale[i];
+        for (int i = 0; i + 1 < n; i++) worstGap = fmax(worstGap, fabs((newL(d, &v, i + 1) - newR(d, &v, i)) - d->gap));
+        for (int i = 0; i < n; i++) worstBase = fmax(worstBase, fabs((v.ty[i] + d->h[i] * v.scale[i] / 2.0) - d->h[i] / 2.0));
+        if (fixedPoint) worstFix = fmax(worstFix, fabs(mapped(d, &v, c) - c));
+        worstHug = fmax(worstHug, fabs(newL(d, &v, 0) - (restL(d, 0) - v.left)));
+        worstHug = fmax(worstHug, fabs(newR(d, &v, n - 1) - (restR(d, n - 1) + v.right)));
+        CHECK(v.left <= roomL + 1e-9 && v.right <= roomR + 1e-9, "%s: cursor %.1f: the background grows %.3f / %.3f past the room %.1f / %.1f", name, c, v.left, v.right, roomL, roomR);
+        for (int k = 0; k + 1 < n; k++) {   // (a divider in each gap)
+            double div = (restR(d, k) + restL(d, k + 1)) / 2.0;
+            double now = div + MSBDDockWaveDividerTx(&v, d->x, d->w, div);
+            worstDiv = fmax(worstDiv, fabs(now - (newR(d, &v, k) + newL(d, &v, k + 1)) / 2.0));
+        }
+        if (have) for (int i = 0; i < n; i++) worstJump = fmax(worstJump, fmax(fabs(v.tx[i] - prev.tx[i]), fabs(v.ty[i] - prev.ty[i])));
+        prev = v; have = 1;
+    }
+    CHECK(worstGap < 1e-9, "%s: the gap between two pictures changed by %.6f pt (pictures overlap or drift apart)", name, worstGap);
+    CHECK(worstBase < 1e-9, "%s: a picture's bottom left its row by %.6f pt", name, worstBase);
+    CHECK(worstFix < 1e-6, "%s: the point under the cursor moved by %.6f pt", name, worstFix);
+    CHECK(worstHug < 1e-9, "%s: the background's growth misses the outermost pictures by %.6f pt", name, worstHug);
+    CHECK(worstJump < 3.0, "%s: an item jumped %.3f pt between two 0.5 pt cursor steps", name, worstJump);
+    CHECK(worstDiv < 1e-9, "%s: a divider is %.6f pt off its gap's centre", name, worstDiv);
+    if (fixedPoint) CHECK(peak > 1.0 + 0.5 * (mag - 1.0), "%s: the peak scale is only %.3f at %.2fx", name, peak, mag);   // (with room enough)
+    printf("  %-34s gap %.1e  baseline %.1e  fixed %.1e  hug %.1e  divider %.1e  largest step %.3f pt  peak %.3fx\n", name, worstGap, worstBase, worstFix, worstHug, worstDiv, worstJump, peak);
+}
+
+int main(void) {
+    Dock d;
+    const double R = 180.0;   // (Dock.x's kRange)
+    int sizes[3] = { 12, 20, 30 };
+    double mags[2] = { 2.6, 3.0 };
+    for (int a = 0; a < 3; a++) for (int b = 0; b < 2; b++) {
+        char name[64]; snprintf(name, sizeof name, "%d items at %.1fx", sizes[a], mags[b]);
+        make(&d, sizes[a], 60.0, 10.0, 20.0);
+        sweep(name, &d, mags[b], R, INFINITY, INFINITY, 1);
+    }
+    make(&d, 14, 41.65, 8.0, 0.0);   // (a small Icon Size on 15 / 16: the drawn 41.65 pt pictures, not the 76 pt views)
+    sweep("14 small pictures at 2.2x", &d, 2.2, R, INFINITY, INFINITY, 1);
+
+    // little room to the screen's edges: the Dock stays inside it, moved along, and magnified less when it would not fit even so
+    make(&d, 30, 60.0, 10.0, 20.0);
+    sweep("30 items, room 10 / 25 pt", &d, 3.0, R, 10.0, 25.0, 0);
+    sweep("30 items, room 0 / plenty", &d, 2.6, R, 0.0, INFINITY, 0);
+    make(&d, 12, 60.0, 10.0, 20.0);
+    sweep("12 items, room 300 / 300 (enough)", &d, 2.6, R, 300.0, 300.0, 1);
+    {
+        MSBDDockWave v; double c = restL(&d, 0) + 1.0;
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, c, 3.0, 1.0, R, 0.0, INFINITY, &v);
+        CHECK(v.left == 0.0 && newL(&d, &v, 0) >= restL(&d, 0) - 1e-9, "no room on the left: the first picture still went out by %.3f", v.left);
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, c, 3.0, 1.0, R, 5.0, 5.0, &v);
+        CHECK(v.left + v.right <= 10.0 + 1e-9 && v.scale[0] > 1.0, "no room for all of it: grown %.3f in 10 pt, scale %.3f", v.left + v.right, v.scale[0]);
+    }
+
+    // a right-to-left Dock: the same Dock mirrored, the cursor mirrored -- every item's move mirrored
+    {
+        make(&d, 16, 60.0, 10.0, 20.0);
+        Dock m; m.n = d.n; m.gap = d.gap;
+        double W = 2000.0;
+        for (int i = 0; i < d.n; i++) { int j = d.n - 1 - i; m.x[j] = W - d.x[i]; m.w[j] = d.w[i]; m.h[j] = d.h[i]; }
+        double worst = 0;
+        for (double c = restL(&d, 0) - 20; c <= restR(&d, d.n - 1) + 20; c += 1.0) {
+            MSBDDockWave v, vm;
+            MSBDDockWaveSolve(d.n, d.x, d.w, d.h, c, 2.6, 1.0, R, INFINITY, INFINITY, &v);
+            MSBDDockWaveSolve(m.n, m.x, m.w, m.h, W - c, 2.6, 1.0, R, INFINITY, INFINITY, &vm);
+            for (int i = 0; i < d.n; i++) { int j = d.n - 1 - i; worst = fmax(worst, fabs(vm.tx[j] + v.tx[i]) + fabs(vm.ty[j] - v.ty[i]) + fabs(vm.scale[j] - v.scale[i])); }
+            worst = fmax(worst, fabs(vm.left - v.right) + fabs(vm.right - v.left));
+        }
+        CHECK(worst < 1e-9, "right-to-left: not the mirror image (off by %.6f)", worst);
+        printf("  %-34s mirror off by %.1e\n", "right-to-left (mirrored)", worst);
+    }
+
+    // side Docks: the host's turn sends the platter's -y into the screen (Left: rightwards, Right: leftwards) and its +x down the screen
+    {
+        make(&d, 10, 60.0, 10.0, 20.0);
+        MSBDDockWave v;
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, d.x[4] + 7.0, 2.6, 1.0, R, INFINITY, INFINITY, &v);
+        CHECK(v.ty[4] < -1.0, "the magnified picture does not rise (ty %.3f)", v.ty[4]);
+        CGPoint inL = CGPointApplyAffineTransform(CGPointMake(0, v.ty[4]), MSBDDockSideHostTransform(MSBDDockLeft));
+        CGPoint inR = CGPointApplyAffineTransform(CGPointMake(0, v.ty[4]), MSBDDockSideHostTransform(MSBDDockRight));
+        CGPoint inB = CGPointApplyAffineTransform(CGPointMake(0, v.ty[4]), MSBDDockSideHostTransform(MSBDDockBottom));
+        CHECK(inL.x > 1.0 && fabs(inL.y) < 1e-9, "Left Dock: the picture grows %.3f along x (inward is +x)", inL.x);
+        CHECK(inR.x < -1.0 && fabs(inR.y) < 1e-9, "Right Dock: the picture grows %.3f along x (inward is -x)", inR.x);
+        CHECK(inB.y < -1.0 && fabs(inB.x) < 1e-9, "Bottom Dock: the picture grows %.3f along y (inward is up)", inB.y);
+        CGPoint alongL = CGPointApplyAffineTransform(CGPointMake(v.tx[6], 0), MSBDDockSideHostTransform(MSBDDockLeft));
+        CGPoint alongR = CGPointApplyAffineTransform(CGPointMake(v.tx[6], 0), MSBDDockSideHostTransform(MSBDDockRight));
+        CHECK(v.tx[6] > 1.0 && alongL.y > 1.0 && alongR.y > 1.0 && fabs(alongL.x) < 1e-9 && fabs(alongR.x) < 1e-9, "side Docks: the items after the cursor do not part down the screen (%.3f, %.3f)", alongL.y, alongR.y);
+        printf("  %-34s Left +%.2f x, Right %.2f x, Bottom %.2f y (inward), part down %.2f / %.2f\n", "side Docks", inL.x, inR.x, inB.y, alongL.y, alongR.y);
+    }
+
+    // the transform: scaled about the centre AND moved by (tx, ty) -- the move not scaled
+    {
+        double t[6]; double s = 2.2, tx = 31.5, ty = -18.0, w = 60.0, h = 60.0;
+        MSBDDockWaveTransform(s, tx, ty, t);
+        double bx = t[0] * (w / 2.0) + t[2] * (h / 2.0) + t[4], by = t[1] * (w / 2.0) + t[3] * (h / 2.0) + t[5];   // (the picture's bottom right corner)
+        CHECK(fabs(bx - (s * w / 2.0 + tx)) < 1e-12 && fabs(by - (s * h / 2.0 + ty)) < 1e-12, "the transform moves the corner to (%.3f, %.3f), not (%.3f, %.3f)", bx, by, s * w / 2.0 + tx, s * h / 2.0 + ty);
+        MSBDDockWaveTransform(1.0, 0.0, 0.0, t);
+        CHECK(t[0] == 1 && t[1] == 0 && t[2] == 0 && t[3] == 1 && t[4] == 0 && t[5] == 0, "nothing applied is not the identity");
+    }
+
+    // the background: grown on each side, never less than its resting frame
+    {
+        double x, w;
+        MSBDDockWaveWiden(10.0, 500.0, 30.0, 40.0, &x, &w);
+        CHECK(x == -20.0 && w == 570.0, "widened to (%.1f, %.1f), not (-20, 570)", x, w);
+        MSBDDockWaveWiden(10.0, 500.0, -5.0, NAN, &x, &w);
+        CHECK(x == 10.0 && w == 500.0, "a negative or unknown growth changed the background (%.1f, %.1f)", x, w);
+    }
+
+    // what cannot be solved: untouched
+    {
+        make(&d, 12, 60.0, 10.0, 20.0);
+        MSBDDockWave v; int ok;
+        double c = d.x[5];
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, c, 2.6, 0.0, R, INFINITY, INFINITY, &v);
+        ok = v.left == 0 && v.right == 0; for (int i = 0; i < d.n; i++) ok = ok && v.scale[i] == 1.0 && v.tx[i] == 0 && v.ty[i] == 0;
+        CHECK(ok, "no influence: items moved");
+        double sx[12]; for (int i = 0; i < 12; i++) sx[i] = d.x[i]; sx[3] = sx[8];
+        MSBDDockWaveSolve(d.n, sx, d.w, d.h, c, 2.6, 1.0, R, INFINITY, INFINITY, &v);
+        ok = v.left == 0 && v.right == 0; for (int i = 0; i < d.n; i++) ok = ok && v.scale[i] == 1.0 && v.tx[i] == 0 && v.ty[i] == 0;
+        CHECK(ok, "items not in order: they were moved (scrambled) rather than left alone");
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, NAN, 2.6, 1.0, R, INFINITY, INFINITY, &v);
+        ok = 1; for (int i = 0; i < d.n; i++) ok = ok && v.scale[i] == 1.0 && v.tx[i] == 0;
+        CHECK(ok, "an unknown cursor moved items");
+        MSBDDockWaveSolve(MSBD_DOCK_WAVE_MAX + 1, d.x, d.w, d.h, c, 2.6, 1.0, R, INFINITY, INFINITY, &v);
+        CHECK(v.n == 0, "more items than the wave holds were solved");
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, c, 9.0, 1.0, R, INFINITY, INFINITY, &v);
+        CHECK(fabs(v.scale[5] - 4.0) < 1e-9, "a magnification past 4x was not held at 4x (%.3f)", v.scale[5]);
+        MSBDDockWaveSolve(d.n, d.x, d.w, d.h, c, 2.0, 0.5, R, INFINITY, INFINITY, &v);
+        CHECK(fabs(v.scale[5] - 1.5) < 1e-9, "half the influence: scale %.3f at the cursor, not 1.5", v.scale[5]);
+    }
+
+    printf("test-dockwave.c: %d checks, %d failed\n", checks, fails);
+    return fails ? 1 : 0;
+}

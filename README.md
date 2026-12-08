@@ -79,6 +79,7 @@ The Mac look is on right after install, and most features have their own switch.
 ### Menu bar
 
 - The Apple menu has About This iPad, App Store, Force Quit, Respring, Safe Mode, Lock Screen, Sleep and Shut Down. The app in front gets App, Edit, Go and Window menus.
+- Menus open at once, as on a Mac. With a menu open, moving the pointer along the menu bar opens the next one, the SSH, VPN, Wi-Fi, AirPods and battery menus too, and the item you pick blinks before the menu closes.
 - Tap the clock to drop down your Today View widgets, with your notifications above them.
 - The Wi-Fi icon opens a Wi-Fi menu, so you can join a network without Control Center. The Audio menu gives each app its own volume, and apps can play at the same time. While a VPN is connected, it gets its own menu with Disconnect.
 - The battery opens a battery menu, as on a Mac, with Low Power Mode, Charge Limit, Sleep Guard and Battery Settings, and a Control Center icon next to the clock opens Control Center. While the iPad charges, the top of the menu shows how long until the battery is full, as on a Mac. Battery Menu in Settings > Status Bar turns both off.
@@ -165,7 +166,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 
 ### Dock
 
-- Magnification, dots under open apps, recent apps, and Finder and Launchpad at its start, like on a Mac.
+- Magnification, dots under open apps, recent apps, and Finder and Launchpad at its start, like on a Mac. With Magnify Icons on in Settings > Dock, the icons grow in a smooth wave and their neighbours make room.
 - Position on Screen in Settings > Dock puts the Dock on the left or right in landscape, and in portrait it stays at the bottom. Windows, Home Screen icons, the clock's Today drop-down and Mac-style banners keep clear of a side Dock, and over a full-screen app the pointer brings it out at that edge. A side Dock spans the full height below the menu bar so it fits more apps, and expands when the menu bar auto-hides.
 - Dock Style in Settings > Dock: Default, Glass Shelf (the glass Dock of Mac OS X 10.5 to 10.9, with its reflections) or Frosted (the flat Dock of 10.10 to 10.15).
 - Dock Background in Settings > Dock: any color and opacity for the Default or Frosted Dock, from see-through to solid. The dots and dividers turn dark or light to stay readable.
@@ -186,7 +187,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Activity Monitor is also an app in the App Library, in Utilities and in its search. Add to Dock in its menu puts it in the Dock, where it works like an app. While its window is open, also minimized, it shows in the Dock as an open app, with a dot, and leaves when the window closes. Keep in Dock in its menu keeps it there. While its window is open, it's also in Command-Tab with your apps, in the order you last used it. It's never saved with your Home Screen layout. Show in App Library in Settings > Status Bar turns it off.
 - RAM & CPU in Control Center shows the available and used memory and the CPU load, and a tap opens the details, with a button for Activity Monitor. On iPadOS 15 to 17 it's added to Control Center by itself once, where it fits without moving anything, and not again after you take it out. Activity Monitor also opens from the Go menu and from Spotlight's actions.
 - With Memory Magic on iPadOS 15 to 17, a tap on its tile offers to put RAM & CPU in its place.
-- Optimize Performance in Settings (right under Accessibility, and from Settings > Windows & Multitasking) adds a live Memory Monitor with memory pressure, your top memory apps with Relaunch, a 24-hour list of apps iPadOS closed for low memory, an optional menu bar memory item, low-memory banners and reversible performance switches.
+- Optimize Performance in Settings (right under Accessibility, and from Settings > Windows & Multitasking) adds a live Memory Monitor with memory pressure, your top memory apps with Relaunch, a 24-hour list of apps iPadOS closed for low memory, an optional menu bar memory item, low-memory banners and reversible performance switches. At the bottom of that page, Advanced Diagnostics has a Tweak Resource Breakdown, a Performance Check and, on iPadOS 16 to 18, System Address-Space Health. Nothing runs until you open it.
 
 ### Battery
 
@@ -197,14 +198,14 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Settings
 
 - The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are in a group at the top of Settings > General.
-- On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages.
+- On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
 - A search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Include Tweak Settings adds your other tweaks' settings.
 
 ### Also included
 
 - A Mac pointer, with an I-beam over text and macOS's resize pointers at window edges and corners (on by default on iPadOS 18; on 15 to 17, turn on Mac Resize Pointers in Settings > Pointer), plus Shake Pointer to Locate in Settings > Pointer
-- Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, notifications grouped by app on iPadOS 15 to 17, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
+- Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, notifications grouped by app, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
 - Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon
 - A Go menu with the apps you choose, and an auto-hiding menu bar
 - Home Screen options: page dots, app names, the Home Bar, and whether a swipe past the last page opens the App Library

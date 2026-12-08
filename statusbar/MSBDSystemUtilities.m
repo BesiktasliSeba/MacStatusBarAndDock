@@ -46,6 +46,8 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 #include "../common/IconTheme.h"
 #include "../common/StandardRenderer.h"
 #include "../common/MemoryPressure.h"
+#include "../common/AdvDiag.h"          // (1.8.9.7 Advanced Diagnostics: the hold switch, the diag lease, the cache file)
+#include "../common/TweakCostWalk.h"    // (1.8.9.7 Advanced Diagnostics: our images' memory in this process, TweakCostRule.h)
 
 #ifndef DM_FEATURE_MARK
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)
@@ -1347,6 +1349,90 @@ static void DMMemMonHandleActionFile(void) {
     }
 }
 
+// ---- Advanced Diagnostics, Tweak Resource Breakdown: SpringBoard's side (1.8.9.7) ----
+// While Settings > Optimize Performance > Advanced Diagnostics is open it renews its lease (MSBD_DIAG_REQ_NOTE, common/AdvDiag.h) every 2 s;
+// only then does SpringBoard walk its own loaded images (common/TweakCostWalk.h: our parts' code and data, resident and dirtied) and read its own
+// totals (proc_pid_rusage: physical footprint, CPU time, wakeups), into MSBD_DIAG_COST_PATH, every 2 s -- every 5 s when a walk took longer
+// than its 20 ms budget. The lease gone (the page left, Settings killed: 5 s without a renewal): the timer is stopped at its next tick and
+// nothing runs (zero at rest). Off the main thread (a utility queue); one walk at a time. Hold switch MSBD_ADVDIAG_SHIPPED: 0 = none of this.
+#if MSBD_ADVDIAG_SHIPPED
+static NSTimer *gDiagTimer = nil;
+static double gDiagEvery = 0;
+static BOOL gDiagBusy = NO;
+static BOOL DMDiagLeaseActive(void) {
+    static int tok = NOTIFY_TOKEN_INVALID;
+    if (tok == NOTIFY_TOKEN_INVALID && notify_register_check(MSBD_DIAG_REQ_NOTE, &tok) != NOTIFY_STATUS_OK) tok = NOTIFY_TOKEN_INVALID;
+    uint64_t ts = 0;
+    if (tok != NOTIFY_TOKEN_INVALID) notify_get_state(tok, &ts);
+    return MSBDDiagLeaseFresh(ts, (uint64_t)time(NULL)) != 0;
+}
+static void DMDiagStop(void) { [gDiagTimer invalidate]; gDiagTimer = nil; gDiagEvery = 0; }
+// One reading (utility queue): our parts, and SpringBoard's totals with the rates since the reading before (none for the first one).
+static NSDictionary *DMDiagCostNow(double *walkMs) {
+    static mach_timebase_info_data_t tb; if (!tb.denom) mach_timebase_info(&tb);
+    static uint64_t lastCpuNs = 0, lastWake = 0, lastAt = 0; static int lastPid = 0;
+    uint64_t t0 = mach_absolute_time();
+    MSBDTCPart parts[64];
+    int n = MSBDTCWalkSelf(parts, 64);
+    uint64_t t1 = mach_absolute_time();
+    *walkMs = MSBDMachTicksToNs(t1 - t0, tb.numer, tb.denom) / 1e6;
+    NSMutableArray *rows = [NSMutableArray arrayWithCapacity:(NSUInteger)n];
+    for (int i = 0; i < n; i++)
+        [rows addObject:@{ @"name": [NSString stringWithUTF8String:parts[i].name] ?: @"?", @"kind": @(parts[i].kind), @"resident": @(parts[i].resident),
+                           @"dirty": @(parts[i].dirty), @"mapped": @(parts[i].mapped) }];
+    NSMutableDictionary *d = [@{ @"time": @((double)time(NULL)), @"pid": @(getpid()), @"walkMs": @(*walkMs), @"parts": rows } mutableCopy];
+    struct rusage_info_v2 ri; memset(&ri, 0, sizeof ri);
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V2, (rusage_info_t *)&ri) == 0) {
+        uint64_t cpuNs = MSBDMachTicksToNs(ri.ri_user_time + ri.ri_system_time, tb.numer, tb.denom), wake = ri.ri_pkg_idle_wkups + ri.ri_interrupt_wkups;
+        uint64_t at = MSBDMachTicksToNs(t1, tb.numer, tb.denom);
+        d[@"footprint"] = @(ri.ri_phys_footprint);
+        BOOL prev = lastAt && lastPid == getpid();
+        d[@"cpu"] = @(prev ? MSBDProcCPUPercent(lastCpuNs, cpuNs, at - lastAt) : -1.0);   // (% of one core, as Activity Monitor)
+        d[@"wakeups"] = @(prev ? MSBDTCRatePerSec(lastWake, wake, at - lastAt) : -1.0);   // (per second)
+        lastCpuNs = cpuNs; lastWake = wake; lastAt = at; lastPid = getpid();
+    }
+    return d;
+}
+static void DMDiagSchedule(double every);
+static void DMDiagTick(void) {
+    if (!DMDiagLeaseActive()) { DMDiagStop(); return; }
+    if (gDiagBusy) return;
+    gDiagBusy = YES;
+    static dispatch_queue_t q;
+    if (!q) q = dispatch_queue_create("com.besiktasliseba.msbd.diag", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
+    dispatch_async(q, ^{
+        @autoreleasepool {
+            double ms = 0;
+            NSDictionary *d = DMDiagCostNow(&ms);
+            [[NSFileManager defaultManager] createDirectoryAtPath:@MSBD_ADVDIAG_CACHE_DIR withIntermediateDirectories:YES attributes:nil error:nil];
+            [d writeToFile:@MSBD_DIAG_COST_PATH atomically:YES];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                gDiagBusy = NO;
+                if (DMDiagLeaseActive()) DMDiagSchedule(MSBDTCNextInterval(ms)); else DMDiagStop();
+            });
+        }
+    });
+}
+static void DMDiagSchedule(double every) {
+    if (gDiagTimer && fabs(gDiagEvery - every) < 0.1) return;
+    [gDiagTimer invalidate];
+    gDiagEvery = every;
+    gDiagTimer = [NSTimer timerWithTimeInterval:every repeats:YES block:^(NSTimer *t) { DMDiagTick(); }];
+    gDiagTimer.tolerance = every * 0.2;
+    [[NSRunLoop mainRunLoop] addTimer:gDiagTimer forMode:NSRunLoopCommonModes];
+}
+static void DMDiagEnsureIPC(void) {
+    static int tok = NOTIFY_TOKEN_INVALID;
+    if (tok != NOTIFY_TOKEN_INVALID) return;
+    notify_register_dispatch(MSBD_DIAG_REQ_NOTE, &tok, dispatch_get_main_queue(), ^(int t) {
+        DM_FEATURE_MARK("advanced-diagnostics");
+        if (DMDiagLeaseActive()) DMDiagTick(); else DMDiagStop();   // (the page posts at open -- a reading at once -- and when it lets go)
+    });
+}
+#else
+static inline void DMDiagEnsureIPC(void) { }
+#endif
+
 static void DMMemMonEnsureIPC(void) {
     if (gMemIPCReady || MSBDIsInCtor()) return;
     gMemIPCReady = YES;
@@ -1358,6 +1444,7 @@ static void DMMemMonEnsureIPC(void) {
     notify_register_dispatch(MSBD_MEM_ACTION_NOTE, &actTok, dispatch_get_main_queue(), ^(int t) {
         DMMemMonHandleActionFile();
     });
+    DMDiagEnsureIPC();
 }
 
 static void DMMemMonLoadPrefs(void) {

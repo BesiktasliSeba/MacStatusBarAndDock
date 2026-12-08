@@ -47,6 +47,7 @@ static BOOL DMTestFlag(const char *path) { (void)path; return NO; }
 static const void *kStageGestureKey = &kStageGestureKey;
 static int gPRemembered;
 static void DMSnapMoveEnded(UIView *st) { (void)st; }   // (the snap: one step on every engine, not this test's)
+static void DMSnapMoveEndedV(UIView *st, CGPoint v) { (void)v; DMSnapMoveEnded(st); }   // (1.8.9.7: a let-go carrying the drag's speed into its snap -- the same snap here)
 static void DMTitleRecordHandEnded(UIView *v, UIGestureRecognizerState s) { (void)v; (void)s; }
 static void DMBehindDockMoveEnded(UIView *st) { (void)st; }
 static void DMZetsuFixScale(UIWindow *w) { (void)w; }

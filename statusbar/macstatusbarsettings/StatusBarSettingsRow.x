@@ -22,6 +22,7 @@
 #import "../../common/AppleMultitasking.h"   // (1.6.0: Apple's multitasking settings on the Windows & Multitasking page)
 #import <mach-o/dyld.h>
 #include <stdatomic.h>
+#import <os/lock.h>
 #import "../../common/General18Group.h"
 #import "../../common/SettingsRoot.h"
 #import "../../common/SidebarScroll.h"   // (a page opened at launch keeps its row on screen in the sidebar)
@@ -37,6 +38,7 @@
 #define kBundlePath   @"/var/jb/Library/PreferenceBundles/MacStatusBarPrefs.bundle"
 #define kPSLinkListCell 2
 #define kPSLinkCell   1
+#define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
 @interface PSSpecifier : NSObject
 + (instancetype)preferenceSpecifierNamed:(NSString *)name target:(id)target set:(SEL)set get:(SEL)get detail:(Class)detail cell:(long long)cell edit:(Class)edit;
@@ -53,7 +55,36 @@
 - (void)removeSpecifier:(PSSpecifier *)specifier animated:(BOOL)animated;
 - (NSIndexPath *)indexPathForSpecifier:(PSSpecifier *)specifier;
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath;
+- (void)reloadSpecifiers;
 @end
+
+// 1.8.9.7 (17): Apple's main-list rows taken out while our Windows & Multitasking page shows their page (common/AppleMultitaskingTable.h, MSAMPage
+// from the main list: Multitasking & Gestures), kept for that page (its title, icon and Apple's own way to its page) and for Settings' search, by
+// identifier. Changed on the main thread only, read under the lock (Settings' search may ask from its own queue, as macsettings/SidebarGroups.x).
+static NSMutableDictionary<NSString *, id> *gMSAMKept;
+static os_unfair_lock gMSAMKeptLock = OS_UNFAIR_LOCK_INIT;
+static BOOL gMSAMMainOK = NO;   // (17: the main list's calls and Settings' URL handler are there with their types -- else nothing is taken out of it)
+static id MSAMKept(NSString *ident) {   // (any case, as Settings' links and search categories spell it)
+    if (![ident isKindOfClass:[NSString class]]) return nil;
+    id found = nil;
+    os_unfair_lock_lock(&gMSAMKeptLock);
+    for (NSString *k in gMSAMKept) if ([k caseInsensitiveCompare:ident] == NSOrderedSame) { found = gMSAMKept[k]; break; }
+    os_unfair_lock_unlock(&gMSAMKeptLock);
+    return found;
+}
+static void MSAMKeep(NSString *ident, id row) {
+    os_unfair_lock_lock(&gMSAMKeptLock);
+    if (!gMSAMKept) gMSAMKept = [NSMutableDictionary dictionary];
+    if (row) gMSAMKept[ident] = row; else [gMSAMKept removeObjectForKey:ident];
+    os_unfair_lock_unlock(&gMSAMKeptLock);
+}
+static NSUInteger MSAMKeptDrop(void) {   // (all of them: the number there was)
+    os_unfair_lock_lock(&gMSAMKeptLock);
+    NSUInteger n = gMSAMKept.count;
+    [gMSAMKept removeAllObjects];
+    os_unfair_lock_unlock(&gMSAMKeptLock);
+    return n;
+}
 
 static NSBundle *PrefsBundle(void) {
     static NSBundle *bundle = nil;
@@ -83,6 +114,7 @@ static NSBundle *PrefsBundle(void) {
 static MSBStatusBarRowValue *gRowValue;
 static __weak PSListController *gRowList;   // (the list our row is in: Settings' main list; on iPadOS 18 General's page)
 static NSString *gRowID = kRowID;           // (our row's identifier there: on iPadOS 18 PreferenceLoader's, kPLRowID -- common/General18Group.h)
+static void MSAMRecheckMain(void);   // (17: Apple's Multitasking & Gestures row back in the main list when our page stops being its place -- below)
 static void RefreshRowValue(void) {
     PSListController *l = gRowList;
     SEL r = NSSelectorFromString(@"reloadSpecifierID:");
@@ -95,7 +127,8 @@ static void WatchRowValue(PSListController *list) {
     if (t1) return;
     void (^h)(int) = ^(int t) {
         RefreshRowValue();
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RefreshRowValue(); });   // (iCleaner Pro: the helper renames a moment later)
+        MSAMRecheckMain();   // (17: Apple's Multitasking & Gestures row back in the main list, or out of it)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ RefreshRowValue(); MSAMRecheckMain(); });   // (iCleaner Pro: the helper renames a moment later)
     };
     notify_register_dispatch("com.opa334.choicyprefs/ReloadPrefs", &t1, dispatch_get_main_queue(), h);
     notify_register_dispatch("com.besiktasliseba.lines.apply", &t2, dispatch_get_main_queue(), h);
@@ -194,15 +227,16 @@ __attribute__((visibility("default"))) BOOL MSBDWindowsRowListed(void) {
 #endif
     return gWindowsRowListed;
 }
-// Apple's row of that identifier in Settings' main list (15-17; nil on 18, whose root list is SwiftUI, or where it is not there): our Windows &
-// Multitasking page's row that opens Apple's Multitasking & Gestures page by Apple's own link needs it there, and shows its title and icon
-// (common/AppleMultitasking.h MSAMMainListRow, by dlsym).
+// Apple's row of that identifier in Settings' main list (15-17; nil on 18, whose root list is SwiftUI, or where it is not there) -- or, while it is
+// taken out for our Windows & Multitasking page (17, 1.8.9.7), the row kept: that page's row for Apple's Multitasking & Gestures shows its title
+// and icon and makes Apple's page from it (common/AppleMultitasking.h MSAMMainListRow / MSAMAppleRowFor, by dlsym).
 __attribute__((visibility("default"))) id MSBDMainListRow(NSString *ident) {
     PSListController *l = gRowList;
     if (!l || MSBDG18Root() || ![ident isKindOfClass:[NSString class]] || ![NSStringFromClass([l class]) isEqualToString:@"PSUIPrefsListController"]) return nil;
-    return MSBDMLRowFor(l, [l specifiers], ident, NO);   // (never the row Settings is filling in on its own queue: common/MainListRows.h)
+    return MSBDMLRowFor(l, [l specifiers], ident, NO) ?: MSAMKept(ident);   // (never the row Settings is filling in on its own queue: common/MainListRows.h)
 }
 static void MSAMRowListedNow(void);   // (Apple's pages that came up before our row was listed: their rows taken out now -- defined below)
+static void MSAMHideMainNow(PSListController *list);   // (17: Apple's Multitasking & Gestures row out of the main list while our page shows it -- below)
 static void SetWindowsRowListed(void) {
     if (gWindowsRowListed) return;
     gWindowsRowListed = YES;
@@ -252,7 +286,7 @@ static void InsertRow(PSListController *list) {
     // (the rows' identifiers read once, never the Apple Account row Settings is filling in on its own queue right after a reload -- reading every
     //  row then crashed Settings, 17.5.1: common/MainListRows.h)
     NSArray *ids = MSBDMLIdentifiers(list, specs);
-    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); InsertLockScreenRow(list); return; }   // already there
+    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); InsertLockScreenRow(list); MSAMHideMainNow(list); return; }   // already there
     NSInteger anchor = MSBDMLAnchor(ids, kDockRowID, nil);
     BOOL newOS = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17;   // (15/16: exactly as before)
     if (anchor == NSNotFound && newOS) anchor = MSBDMLTop(MSBDMLCellTypes(list, specs));   // (only ever the main list: this runs from PSUIPrefsListController alone)
@@ -277,6 +311,7 @@ static void InsertRow(PSListController *list) {
     InsertWindowsRow(list);
     InsertOptPerfRow(list);
     InsertLockScreenRow(list);
+    MSAMHideMainNow(list);
 }
 
 %hook PSUIPrefsListController
@@ -572,10 +607,30 @@ static void MSAMStartRedirect(NSString *row) {
 // launch that restores General brings it up through Settings' own URL handler (prefs:root=General#...) before the main list has appeared and
 // taken our rows, and General then kept both rows next to our page's (iPad 2 16.7.7, 1.6.0, Zetsu, 2 of 2; a General opened later had none).
 static NSHashTable *gMSAMWaiting;
+static BOOL MSAMIsMainList(id list) { return list && [NSStringFromClass([list class]) isEqualToString:@"PSUIPrefsListController"]; }
+// 17 (1.8.9.7): Apple's rows of Settings' main list that lead to a page our page shows (Multitasking & Gestures) taken out through the list's own
+// remove call and kept (MSAMKeep) -- each found the safe way, never by -specifierForID: or by reading every row: the Apple Account row Settings fills
+// in on its own queue right after a reload crashed Settings when read (17.5.1, common/MainListRows.h). Main thread only, never inside itself (Apple
+// asks for rows while it takes one out); nothing where the list's calls are not as expected (gMSAMMainOK: Apple's row then stays).
+static void MSAMHideMain(PSListController *list, NSArray<NSString *> *ids) {
+    static BOOL hiding = NO;
+    if (!gMSAMMainOK || hiding || ![NSThread isMainThread]) return;
+    hiding = YES;
+    NSArray *specs = [[list specifiers] copy];
+    for (NSString *i in ids) {
+        id sp = MSBDMLRowFor(list, specs, i, NO);
+        if (!sp) continue;
+        @try { [list removeSpecifier:sp animated:NO]; } @catch (NSException *e) { SBRowLog([NSString stringWithFormat:@"apple rows: %@ not taken out of the main list (%@)", i, e.reason]); continue; }
+        MSAMKeep(i, sp);
+        DM_FEATURE_MARK("settings-multitasking-17-on-windows-page");
+        SBRowLog([NSString stringWithFormat:@"apple rows: %@ out of the main list, kept for the Windows & Multitasking page", i]);
+    }
+    hiding = NO;
+}
 static void MSAMHide(UIViewController *list) {
     BOOL listed = MSBDWindowsRowListed();
     NSArray *h = MSAMHiddenOn(list, listed);
-    if (h.count) { MSNEHideRows(list, h); return; }
+    if (h.count) { if (MSAMIsMainList(list)) MSAMHideMain((PSListController *)list, h); else MSNEHideRows(list, h); return; }
     if (listed || !MSAMHiddenOn(list, YES).count) return;   // (nothing to take out of this page, even once our row is listed)
     if (!gMSAMWaiting) gMSAMWaiting = [NSHashTable weakObjectsHashTable];
     if ([gMSAMWaiting containsObject:list]) return;
@@ -591,6 +646,92 @@ static void MSAMRowListedNow(void) {
         MSAMHide(list);
     }
 }
+// The main list, once our rows are in (InsertRow): Apple's row that our page stands for taken out (17), also where Settings' own list calls skip
+// PSListController's (its reload).
+static void MSAMHideMainNow(PSListController *list) { if (MSAMIsMainList(list) && gMSAMMainOK) MSAMHide((UIViewController *)list); }
+// Our page stops being the place for Apple's Multitasking & Gestures while Settings runs (MacStatusBar off, the stock status bar, the untested
+// iPadOS note: MSAMWanted): Apple's row back in the main list at once, in Apple's own place -- Settings rebuilds its list (our rows go back in, and
+// Apple's row now stays) -- nothing kept. The other way round, it is taken out now. (17; the line switches, Choicy and the Status Bar page's
+// settings notes, as the row's On / Off.)
+static void MSAMRecheckMain(void) {
+    PSListController *l = gRowList;
+    if (!gMSAMMainOK || !MSAMIsMainList(l) || MSBDG18Root()) return;
+    if (MSAMWanted(MSBDWindowsRowListed())) { MSAMHide((UIViewController *)l); return; }
+    if (!MSAMKeptDrop()) return;
+    SBRowLog(@"apple rows: our page is not the place any more: Apple's rows back in the main list");
+    [l reloadSpecifiers];
+}
+// The main list (a link at a cold start comes before it appeared: Settings has made it by then), else nil. As SidebarGroups.x SGRoot.
+static void MSAMFindMain(UIViewController *vc, id *out) {
+    if (!vc || *out) return;
+    if (MSAMIsMainList(vc)) { *out = vc; return; }
+    for (UIViewController *c in vc.childViewControllers) MSAMFindMain(c, out);
+}
+static PSListController *MSAMMainList(void) {
+    id l = gRowList;
+    if (MSAMIsMainList(l)) return l;
+    l = nil;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) MSAMFindMain(w.rootViewController, &l);
+    }
+    return l;
+}
+// A link to Apple's page whose row is out of the main list for our page (Settings' search results, Spotlight, other apps): to our page's row that
+// shows Apple's page (AppleMultitaskingTable.h MSAMRewriteLink) -- the main list's rows put right first where they can be (our rows in, Apple's
+// out), as at a cold start through the link; Apple's row still in the list: the link as it is.
+static NSURL *MSAMRoute(NSURL *url, NSString *how) {
+    NSString *s = [url isKindOfClass:[NSURL class]] ? url.absoluteString : nil;
+    if (!s || ![NSThread isMainThread]) return url;
+    NSString *r = MSAMRewriteLink(MSAMOS(), s, ^BOOL(int entry) {
+        PSListController *l = MSAMMainList();
+        if (l) InsertRow(l);   // (our rows, then Apple's row out: MSAMHideMainNow)
+        for (NSString *i in MSAMList(kMSAMSources[entry].fromRows)) if (MSAMKept(i)) return YES;
+        return NO;
+    });
+    if (!r || [r isEqualToString:s]) return url;
+    NSURL *u = [NSURL URLWithString:r];
+    SBRowLog([NSString stringWithFormat:@"apple rows: link (%@) %@ -> %@", how, s, u ? r : @"(not a URL: left)"]);
+    return u ?: url;
+}
+%group MSAM17Links
+%hook PreferencesAppController
+- (void)processURL:(NSURL *)url animated:(BOOL)animated fromSearch:(BOOL)fromSearch withCompletion:(id)completion {
+    NSURL *routed = MSAMRoute(url, fromSearch ? @"search" : @"link");
+    %orig(routed, animated, fromSearch, completion);
+}
+%end
+%end
+%group MSAM17Links1
+%hook PreferencesAppController
+- (void)processURL:(NSURL *)url {   // (other apps' links come this way first)
+    NSURL *routed = MSAMRoute(url, @"open");
+    %orig(routed);
+}
+%end
+%end
+// Settings' search names a result's section after the main-list row of its page: for Apple's row out of the list, the list is asked about our
+// Windows & Multitasking row instead (shown, order) and the section keeps Apple's own icon -- a category whose row is not in the list answered
+// "hidden", and its icon lookup took the row's sidebar cell and threw (17.5.1, 1 Nov, macsettings/SidebarGroups.x). Others: as they are.
+%group MSAM17Search
+%hook PSUIPrefsListController
+- (BOOL)searchResultsCollectionViewController:(id)controller shouldShowCategory:(NSString *)category {
+    if (!MSAMKept(category)) return %orig;
+    return %orig(controller, kWindowsRowID);
+}
+- (long long)searchResultsCollectionViewController:(id)controller sortCategory1:(NSString *)a sortCategory2:(NSString *)b {
+    NSString *ka = MSAMKept(a) ? kWindowsRowID : a, *kb = MSAMKept(b) ? kWindowsRowID : b;
+    return %orig(controller, ka, kb);
+}
+- (id)searchResultsCollectionViewController:(id)controller iconForCategory:(NSString *)category {
+    id kept = MSAMKept(category);
+    if (!kept) return %orig;
+    id img = [kept respondsToSelector:@selector(propertyForKey:)] ? [kept propertyForKey:@"iconImage"] : nil;   // (Apple's row's own icon, kept with it)
+    if ([img isKindOfClass:[UIImage class]]) return img;
+    return %orig(controller, kWindowsRowID);
+}
+%end
+%end
 %hook PSListController
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
@@ -669,6 +810,29 @@ static void MSAMRowListedNow(void) {
 #if DEBUG
         if (objc_getClass("PreferencesAppController")) %init(MSAMDebugURL);
 #endif
+    }
+    {   // (17, 1.8.9.7: Apple's Multitasking & Gestures row out of the main list while our page shows it -- only where the list's calls and Settings'
+        //  URL handler are there with their types, else Apple's row stays and a link could never end on a missing row; as macsettings/SidebarGroups.x)
+        BOOL fromMain = NO;
+        for (NSNumber *n in MSAMSourcesFor(MSAMOS())) { const MSAMSource *e = &kMSAMSources[n.intValue]; if (e->kind == MSAMPage && e->from && !strcmp(e->from, "PSUIPrefsListController")) fromMain = YES; }
+        Class root = objc_getClass("PSUIPrefsListController"), app = objc_getClass("PreferencesAppController"), list = objc_getClass("PSListController");
+        if (fromMain && root && app && list && !MSBDG18Root()) {
+            BOOL calls = MSBDG18Types(root, @selector(specifiers), "@", @[])
+                && MSBDG18Types(list, NSSelectorFromString(@"removeSpecifier:animated:"), "v", @[@"@", @"B"])
+                && MSBDG18Types(root, NSSelectorFromString(@"reloadSpecifiers"), "v", @[]);
+            BOOL links = MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@?"])
+                || MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@"]);
+            if (calls && links) {
+                gMSAMMainOK = YES;
+                %init(MSAM17Links);
+                if (MSBDG18Types(app, NSSelectorFromString(@"processURL:"), "v", @[@"@"])) %init(MSAM17Links1);
+                if (MSBDG18Types(root, NSSelectorFromString(@"searchResultsCollectionViewController:shouldShowCategory:"), "B", @[@"@", @"@"])
+                    && MSBDG18Types(root, NSSelectorFromString(@"searchResultsCollectionViewController:sortCategory1:sortCategory2:"), "q", @[@"@", @"@", @"@"])
+                    && MSBDG18Types(root, NSSelectorFromString(@"searchResultsCollectionViewController:iconForCategory:"), "@", @[@"@", @"@"])) %init(MSAM17Search);
+                int ts = 0;   // (the Status Bar Style picker's note: the stock status bar on or off)
+                notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &ts, dispatch_get_main_queue(), ^(int tok) { MSAMRecheckMain(); });
+            } else SBRowLog([NSString stringWithFormat:@"apple rows: Multitasking & Gestures stays in the main list (the list's calls %d, Settings' URL handler %d)", calls, links]);
+        }
     }
     if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
     dispatch_async(dispatch_get_main_queue(), ^{ MSBDSettingsRootRecord(MSBDG18Root()); });   // (for links into our pages from outside Settings: common/SettingsRoot.h)

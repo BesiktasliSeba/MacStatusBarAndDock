@@ -2,6 +2,24 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.7
+
+### New
+- Advanced Diagnostics: a new row at the bottom of Optimize Performance opens three checks you run when you want: Tweak Resource Breakdown, Run Performance Check and, on iPadOS 16 to 18, System Address-Space Health. Nothing runs until you open it.
+- Group Notifications by App now works on iPadOS 18 too (Settings > Lock Screen, off by default).
+
+### Improvements
+- Menus feel like a Mac: menu bar menus open instantly, moving the pointer along the bar while a menu is open opens the next one (SSH, VPN, Wi-Fi, AirPods, battery), and the item you pick blinks before the menu closes.
+- Moves end at your finger's speed: windows snapping into place (MilkyWay4, Aerial, Zetsu), Notification Center rows and banners, and the Mac Switcher's trackpad swipe now carry on at the speed you let go. Dock magnification and the Mac Switcher's thumbnail drag update at up to 120 Hz.
+- Dock magnification wave: with Magnify Icons on, icons grow along a smooth curve and their neighbours make room, as on a Mac.
+- Traffic lights: the close, minimize and zoom symbols fade in and out under the pointer, and the enlarged buttons follow your finger without lag.
+- Lock Screen notification groups open and close with a soft animation (with Group Notifications by App on).
+- On iPadOS 17, Apple's Multitasking & Gestures settings now sit inside Windows & Multitasking instead of Settings' main list. Search and links still find them.
+- Lower use at rest: the Audio title checks what is playing every 15 seconds while nothing changes (any change still shows at once), and Quick Look previews decode at the window's size instead of the full image.
+
+### Fixes
+- Without a window engine, menu bar titles no longer sit under iPadOS's multitasking dots.
+
 ## 1.8.9.6
 
 ### New

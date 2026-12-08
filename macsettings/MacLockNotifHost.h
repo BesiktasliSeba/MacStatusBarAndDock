@@ -4,9 +4,9 @@
 // (common/MacLockNotifHostKind.h MLNotifHostKindForOS):
 //   15-17  MacLockNotifHostStack.x: an arranged subview of CSNotificationAdjunctListViewController's stack view, under the clock (1.8.9.5's host,
 //          moved here unchanged: proven on iPadOS 15.6.1, 16.7.7 and 17.5.1);
-//   18     MacLockNotifHost18.m: an item of the notification list itself (iPadOS 18.5 shows the adjunct list's items in the list, so that stack
-//          view is never in a window: 1.8.9.5's iPadOS 18.5 rows). The list's own supplementary section API places, sizes and scrolls it below Now
-//          Playing and Live Activities, above the cards; no hook (P18, read from Apple's 18.5 code).
+//   18     MacLockNotifHost18.m: a subview of the notification list's own view (the list column), at the line iPadOS starts the list on, under
+//          the clock; iPadOS's list starts the strip's height lower while it shows (1.8.9.7, seen on a running iPadOS 18.5: that view is in the
+//          Cover Sheet's window whatever the list holds; iPadOS 18.5 shows the adjunct list's items in the list, so that stack view never is).
 // Exactly one host is installed per SpringBoard life, after the shared group (%init(MLGroupNotifs) first: the host's code calls into its state).
 #pragma once
 #import <UIKit/UIKit.h>
@@ -17,7 +17,8 @@
 typedef struct {
     const char *name;                           // "stack" / "18" (the debug dump, the log)
     BOOL listItem;                              // the strip is an item of iPadOS's list, which takes an item's view out of the window while
-                                                // it is scrolled out of sight (18): alive then says it is in a live window (reachable)
+                                                // it is scrolled out of sight: alive then says it is in a live window (reachable). No host is
+                                                // one now (1.8.9.6's iPadOS 18 host was: its item never got a window on 18.5)
     BOOL (*available)(void);                    // the classes and methods it uses, with the types it calls them with, are on this iPadOS
     void (*install)(void);                      // its own hooks, if any (once per SpringBoard life)
     BOOL (*mount)(UIView *strip);               // the strip put in its place (or kept there); YES when it is there
@@ -48,6 +49,8 @@ MLNOTIF_HIDDEN UIViewController *MLNotifHostAdjunctVC(void);    // found by disc
 MLNOTIF_HIDDEN UIViewController *MLNotifHostStructuredVC(void); // the notification list's controller
 MLNOTIF_HIDDEN UIViewController *MLNotifHostCombinedVC(void);   // the Cover Sheet's combined list controller
 MLNOTIF_HIDDEN CGFloat MLNotifHostStripHeight(void);            // the strip's height (common/MacLockNotifModel.h MLS_NOTIF_STRIP_H)
+MLNOTIF_HIDDEN CGRect MLNotifHostWidgetRowIn(UIView *view);      // the widget row under the clock while it holds widgets, in view's coordinates
+                                                                // (CGRectNull: none drawn, an empty row, another window)
 MLNOTIF_HIDDEN void MLNotifHostMountAndRefresh(void);           // the strip into its host and drawn from the model (no sync)
 MLNOTIF_HIDDEN void MLNotifHostSync(const char *why);           // the list follows the model now (only with the face up, never inside our own sync)
 MLNOTIF_HIDDEN void MLNotifHostSyncSoon(const char *why);       // the same, once, after the layout pass that asked (18: never inside the list's layout)

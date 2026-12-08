@@ -12,16 +12,23 @@ static const CGFloat kMSBRMScale = 0.98;             // the "tiny scale" that go
 
 static inline BOOL MSBReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
 
+#include "MotionFeel.h"   // (1.8.9.7: a spring that ends a gesture starts at the finger's speed: MSBDSpringVelocity, MSBAnimateWithVelocity)
+
 // Runs the animation as it was designed (spring when damping > 0, otherwise the given curve), or with Reduce Motion on as one
 // kMSBRMDuration ease-in-out without a spring and without the delay (a stagger makes a cross-fade look slow). The caller chooses the start
-// state (a smaller scale or no offset) for the reduced case.
-static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions options,
-                              void (^animations)(void), void (^completion)(BOOL)) {
+// state (a smaller scale or no offset) for the reduced case. `velocity`: the spring's start speed (MotionFeel.h MSBDSpringVelocity, from the
+// gesture that ends; 0 = at rest); only a spring takes it, never the reduced cross-fade.
+static inline void MSBAnimateWithVelocity(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, CGFloat velocity, UIViewAnimationOptions options,
+                                          void (^animations)(void), void (^completion)(BOOL)) {
     if (MSBReduceMotion()) {
         UIViewAnimationOptions keep = options & (UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction);
         [UIView animateWithDuration:kMSBRMDuration delay:0 options:keep | UIViewAnimationOptionCurveEaseInOut animations:animations completion:completion];
         return;
     }
-    if (damping > 0.0) [UIView animateWithDuration:duration delay:delay usingSpringWithDamping:damping initialSpringVelocity:0 options:options animations:animations completion:completion];
+    if (damping > 0.0) [UIView animateWithDuration:duration delay:delay usingSpringWithDamping:damping initialSpringVelocity:(isfinite(velocity) ? velocity : 0) options:options animations:animations completion:completion];
     else [UIView animateWithDuration:duration delay:delay options:options animations:animations completion:completion];
+}
+static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions options,
+                              void (^animations)(void), void (^completion)(BOOL)) {
+    MSBAnimateWithVelocity(duration, delay, damping, 0, options, animations, completion);
 }

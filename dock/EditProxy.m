@@ -110,14 +110,21 @@ static void EPFit(UIView *proxy, CGRect want, CGAffineTransform over) {
 // Dock.x dm_apply, at each frame of the hover while editing: the hidden App Library icon's magnification s, from its own centre, on its Launchpad
 // stand-in, over the stand-in's fit (EditProxyRule.h MSBDEditProxyCentre; review 1.8.3.1 L1: it stayed at rest size while the rest grew). Nothing
 // for an icon with no stand-in.
-void DMEditProxyMagnify(UIView *library, CGFloat s) {
+// (1.8.9.7: and moved by the magnification's wave, (tx, ty) in the platter's space -- read in the stand-in's superview; nil platter: no move)
+void DMEditProxyMagnifyBy(UIView *library, CGFloat s, UIView *platter, CGFloat tx, CGFloat ty) {
     UIView *proxy = library ? objc_getAssociatedObject(library, kEPProxyKey) : nil;
     NSValue *v = proxy.superview ? objc_getAssociatedObject(proxy, kEPFitKey) : nil;
     if (!v) return;
     EPFitInfo f; [v getValue:&f size:sizeof f];
-    proxy.center = CGPointMake(MSBDEditProxyCentre(f.mid.x, f.off.x, f.k, s), MSBDEditProxyCentre(f.mid.y, f.off.y, f.k, s));
+    CGPoint d = CGPointZero;
+    if (platter && (tx != 0.0 || ty != 0.0) && isfinite(tx) && isfinite(ty)) {
+        CGPoint a = [platter convertPoint:CGPointZero toView:proxy.superview], b = [platter convertPoint:CGPointMake(tx, ty) toView:proxy.superview];
+        d = CGPointMake(b.x - a.x, b.y - a.y);
+    }
+    proxy.center = CGPointMake(MSBDEditProxyCentre(f.mid.x, f.off.x, f.k, s) + d.x, MSBDEditProxyCentre(f.mid.y, f.off.y, f.k, s) + d.y);
     proxy.transform = CGAffineTransformConcat(CGAffineTransformMakeScale(f.k * s, f.k * s), f.over);
 }
+void DMEditProxyMagnify(UIView *library, CGFloat s) { DMEditProxyMagnifyBy(library, s, nil, 0.0, 0.0); }
 
 // ---- the icon view for one item ----
 // A class of ours under SBIconView, made by name at run time, whose tap does nothing: an icon view's tap (-_handleTap) launches its icon --

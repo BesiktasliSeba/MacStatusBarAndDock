@@ -69,7 +69,7 @@ Its own row in the Settings sidebar, right above Home Screen (on iPadOS 18, in t
 | Clock Style | Mac: the date above a large time, like on a Mac. iPadOS: iPadOS's own clock, on iPadOS 17 and 18 the one you set for your Lock Screen. None: no clock. | Mac |
 | Background | Wallpaper: your Lock Screen wallpaper as iPadOS shows it. Blurred Wallpaper: your wallpaper blurred, as on a Mac (on iPadOS 17 and 18, for photo wallpapers; hides the depth effect while shown). Desktop Picture, while one is set in Settings > Desktop: that picture, blurred. | Blurred Wallpaper on iPadOS 15 and 16, Wallpaper on 17 and 18 |
 | Mac-Style Cards | Notifications on the Lock Screen get the Mac's card look, in iPadOS's own places. | On |
-| Group Notifications by App | On iPadOS 15 to 17, your notifications show as a row of app icons, each with its count, on the Lock Screen and in Notification Center. Tap an icon to see that app's notifications and tap it again to hide them. A hold or a two-finger click on an icon offers to clear that app's notifications or all of them. | Off |
+| Group Notifications by App | Your notifications show as a row of app icons, each with its count, on the Lock Screen and in Notification Center. Tap an icon to see that app's notifications and tap it again to hide them. A hold or a two-finger click on an icon offers to clear that app's notifications or all of them. | Off |
 | Wi-Fi and Battery | Wi-Fi and battery icons at the top right, as on a Mac, in place of the Lock Screen's own status icons. | On |
 | Picture and Name | Your picture and name at the bottom, like a Mac's login, with iPadOS's unlock hint under them when the Lock Screen shows one. They show to anyone who wakes the iPad. | On |
 | Picture | Your initials in a circle. | Initials |
@@ -117,7 +117,7 @@ A display's settings, on iPadOS 16 to 18 while it's a desktop of its own. Each s
 
 ## Settings > Windows & Multitasking
 
-The window settings, on their own page between Desktop and Dock. After Enable Windowing and Window Engine they come in groups: Windows, the Mac Switcher, Window Behavior, Traffic Lights, Multitasking and Advanced. On iPadOS 15 and 16 the page also shows Apple's Picture in Picture and Gestures settings, which leave General while they are here. On iPadOS 17 and 18, Multitasking & Gestures at the end of the page opens Apple's own page.
+The window settings, on their own page between Desktop and Dock. After Enable Windowing and Window Engine they come in groups: Windows, the Mac Switcher, Window Behavior, Traffic Lights, Multitasking and Advanced. On iPadOS 15 and 16 the page also shows Apple's Picture in Picture and Gestures settings, which leave General while they are here. On iPadOS 17 and 18, Multitasking & Gestures at the end of the page opens Apple's own page, which on iPadOS 17 leaves Settings' main list while it is here.
 
 | Setting | What it does | New install |
 |---|---|---|
@@ -177,7 +177,7 @@ The page under Windows Behind Full-Screen Apps in Settings > Windows & Multitask
 | Position on Screen | Where the Dock sits: Bottom, Left or Right. Left and Right apply in landscape, and in portrait the Dock stays at the bottom. At a side, the Dock uses the full height below the menu bar (expanding when the menu bar auto-hides), windows on every engine, Home Screen icons, the clock's Today drop-down and Mac-style banners keep clear of it, and over a full-screen app the pointer at that edge brings it out. A change applies at once. | Bottom |
 | Dock Style | Default: the Dock as before. Glass Shelf: the glass Dock of Mac OS X 10.5 to 10.9, with the icons' reflections and glowing lights under open apps, and a dark panel at the sides as it was then. Frosted: the flat Dock of 10.10 to 10.15. | Default |
 | Dock Background | Automatic: the Dock as before. Color: your color and opacity on the Dock, from see-through to solid, over its glass or in place of Frosted's tint. It starts as your Status Bar Background color. The dots under open apps and the dividers turn dark or light to stay readable. Glass Shelf keeps its own glass. | Automatic |
-| Magnify Icons | Icons grow under the pointer, with a trackpad or mouse. The slider sets how much, from 1x to 2.5x. | Off for new installs (an update keeps yours), 1.22x |
+| Magnify Icons | Icons grow under the pointer, with a trackpad or mouse. They grow in a smooth wave and their neighbours make room. The slider sets how much, from 1x to 2.5x. | Off for new installs (an update keeps yours), 1.22x |
 | Icon Size | The size of the Dock icons, from 0.5x to 1.2x. The Dock stops growing once it fills the screen. | 0.85x |
 | Larger Dock in Portrait | A bigger Dock in portrait. | On |
 | Gap to Screen Edge | Space between the Dock and the screen's edge, from 0 to 24 pt. | 6 pt |
@@ -214,7 +214,7 @@ These show up only when they apply. While the Pointer and Keyboard rows are ther
 
 | Row | What it does | New install |
 |---|---|---|
-| Optimize Performance | Live memory pressure, top memory apps, recent low-memory reloads, optional menu bar memory readout and reversible performance switches (below). Sits right under Accessibility. | |
+| Optimize Performance | Live memory pressure, top memory apps, recent low-memory reloads, optional menu bar memory readout, reversible performance switches and Advanced Diagnostics (below). Sits right under Accessibility. | |
 | SSH (when OpenSSH is installed) | Starts or stops OpenSSH. Your choice survives restarts, and installing the tweak never changes it. The SSH control in Control Center does the same. | As it was |
 | Home Bar (iPads with a home bar) | Shows the home indicator line at the bottom edge. The swipe works either way. | Off (hidden) |
 | Pointer (with a trackpad or mouse) | The pointer page below, followed by Apple's Pointer Control and Trackpad & Mouse settings. | |
@@ -236,6 +236,7 @@ Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the Mac
 | Low-Memory Banner | Shows a banner when available memory runs critically low. | Off |
 | Auto-Quit Background Apps on Critical Pressure and Allowed Apps | Closes only background apps you picked in Allowed Apps when memory pressure reaches Critical. Visible apps and apps playing or recording audio or in a call are kept open. | Off |
 | Performance & Memory Savings (Reduce Transparency, Reduce Motion, Prewarm Apps, Keep Tailspin Off, and links to Background App Refresh and Siri) | One-place switches and shortcuts for memory and graphics load. Restore System Settings Changed Here puts back only the system settings you changed on this page. | Your current settings |
+| Advanced Diagnostics | At the bottom of the page. Tweak Resource Breakdown shows SpringBoard's memory, CPU and wakeups, and the memory each part of the tweak takes for its own code and data, measured while the page is open. Run Performance Check measures single-core and multi-core speed, memory copy speed and how late scheduled work starts, next to your last result. On iPadOS 16 to 18, System Address-Space Health shows Good, Restart Soon or Restart Now: some jailbreaks slowly use up the system's address spaces until apps stop opening, and a restart resets it. Nothing runs until you open the page or tap a check. | |
 
 ### Pointer
 

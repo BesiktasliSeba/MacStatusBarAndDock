@@ -17,6 +17,7 @@
 #include "../common/DockStyle.h"
 #include "../common/DockSide.h"
 #include "../common/PixelGrid.h"
+#include "../common/DockWave.h"   // (1.8.9.7: the background grown along the Dock while the magnification's wave parts the icons)
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
 extern int DMDockStylePlatterSide(UIView *platter);   // (Dock.x: the side this platter's Dock stands on -- in the turned view; 0 the bottom or a TV's Dock)
@@ -71,6 +72,12 @@ static int DMStyleLookFor(UIView *platter) { return MSBDDockStyleLook(gDockStyle
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     self.userInteractionEnabled = NO;
     _draw = [DMDockStyleDraw new]; _draw.backgroundColor = [UIColor clearColor]; _draw.contentMode = UIViewContentModeRedraw; _draw.userInteractionEnabled = NO;
+#if MSBD_DOCKWAVE_SHIPPED
+    // (1.8.9.7: while the wave grows the look along the Dock, its picture is stretched by its middle column -- the ends, rounded corners and the shelf's
+    //  slanted sides, keep their shape -- and never drawn again per frame; a size change at rest is drawn again by DMDockStyleApply's own setNeedsDisplay)
+    _draw.contentMode = UIViewContentModeScaleToFill;
+    _draw.layer.contentsCenter = CGRectMake(0.5, 0.0, 0.0, 1.0);
+#endif
     _reflections = [UIView new]; _reflections.userInteractionEnabled = NO;
     _reflectionOf = [NSMapTable weakToStrongObjectsMapTable];
     [self addSubview:_draw]; [self addSubview:_reflections];
@@ -453,6 +460,64 @@ BOOL DMDockStyleFrostedColor(UIView *platter, UIView *colorView) {
     if (![colorView.layer.cornerCurve isEqualToString:kCACornerCurveContinuous]) colorView.layer.cornerCurve = kCACornerCurveContinuous;
     return YES;
 }
+#if MSBD_DOCKWAVE_SHIPPED
+// 1.8.9.7: the Dock's background grown along the Dock by left / right while the wave magnifies it (Dock.x dm_apply, every frame; 0, 0: back
+// where it rests). Never the platter's own frame -- its hover recognizer and the side Dock's window tiling read it --: Apple's background and shadow
+// (each one's resting frame kept: a frame iPadOS sets meanwhile is its resting frame from then on) and our look's view (resting: the platter's bounds),
+// its picture stretched, not drawn again. Dock Background's colour views fill the views they are in (autoresizing): they follow.
+static BOOL DMWaveSame(CGRect a, CGRect b) {
+    return fabs(a.origin.x - b.origin.x) < 0.01 && fabs(a.origin.y - b.origin.y) < 0.01 && fabs(a.size.width - b.size.width) < 0.01 && fabs(a.size.height - b.size.height) < 0.01;
+}
+static __weak UIView *gWaveSlotView[2];   // (0: Apple's background, 1: its shadow -- on the one platter the pointer magnifies)
+static CGRect gWaveSlotRest[2], gWaveSlotSet[2];
+static void DMWaveWidenApple(int k, UIView *v, CGFloat left, CGFloat right) {
+    UIView *held = gWaveSlotView[k];
+    if (held && held != v) {   // (another Dock's view still grown -- the pointer went from one Dock to the other: back where it rests)
+        if (DMWaveSame(held.frame, gWaveSlotSet[k])) held.frame = gWaveSlotRest[k];
+        gWaveSlotView[k] = nil; held = nil;
+    }
+    if (!v || !CGAffineTransformIsIdentity(v.transform)) return;
+    CGRect now = v.frame;
+    CGRect rest = held && DMWaveSame(now, gWaveSlotSet[k]) ? gWaveSlotRest[k] : now;
+    if (left <= 0.0 && right <= 0.0) {
+        if (held && !DMWaveSame(now, rest)) v.frame = rest;
+        gWaveSlotView[k] = nil;
+        return;
+    }
+    double x = 0, w = 0;
+    MSBDDockWaveWiden(rest.origin.x, rest.size.width, left, right, &x, &w);
+    CGRect wide = CGRectMake(x, rest.origin.y, w, rest.size.height);
+    if (!DMWaveSame(now, wide)) v.frame = wide;
+    gWaveSlotView[k] = v; gWaveSlotRest[k] = rest; gWaveSlotSet[k] = v.frame;
+}
+void DMDockStyleWiden(UIView *platter, CGFloat left, CGFloat right) {
+    if (!platter) return;
+    if (!isfinite(left) || left < 0.0) left = 0.0;
+    if (!isfinite(right) || right < 0.0) right = 0.0;
+    [UIView performWithoutAnimation:^{
+        DMWaveWidenApple(0, DMStyleGet(platter, "backgroundView"), left, right);
+        DMWaveWidenApple(1, DMStyleGet(platter, "shadowView"), left, right);
+        DMDockStyleView *sv = objc_getAssociatedObject(platter, kStyleViewKey);
+        if (!sv || sv.superview != platter) return;
+        CGRect b = platter.bounds;
+        double x = 0, w = 0;
+        MSBDDockWaveWiden(b.origin.x, b.size.width, left, right, &x, &w);
+        CGRect f = CGRectMake(x, b.origin.y, w, b.size.height);
+        if (DMWaveSame(sv.frame, f)) return;
+        sv.frame = f; sv.draw.frame = sv.bounds;
+        if (sv.blur.superview == sv) sv.blur.frame = sv.bounds;
+        if (sv.look != MSBDDockLookShelf) return;
+        sv.reflections.frame = sv.bounds;   // (the shelf's top is as wide as the shelf: the reflections of the parted end icons stay on it)
+        CAShapeLayer *mask = (CAShapeLayer *)sv.reflections.layer.mask;
+        if (![mask isKindOfClass:[CAShapeLayer class]]) return;
+        CGPathRef top = MSBDShelfTopPath(sv.bounds, sv.shelf);
+        [CATransaction begin]; [CATransaction setDisableActions:YES];   // (a mask layer of its own: no implicit animation of its path)
+        mask.path = top;
+        [CATransaction commit];
+        CGPathRelease(top);
+    }];
+}
+#endif
 // Every magnification frame (Dock.x dm_apply): the reflections follow the icons' scale.
 void DMDockStyleFollow(UIView *platter) {
     DMDockStyleView *sv = platter ? objc_getAssociatedObject(platter, kStyleViewKey) : nil;

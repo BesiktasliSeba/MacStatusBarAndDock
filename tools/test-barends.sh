@@ -17,6 +17,10 @@
 # 1.8.9.5 (the owner, 4 Dec: Safari on the 11" in landscape, a wide empty gap before our Go): no half-bar cap (C2: the titles use the room up to the
 # right end, no gap inside them wider than a title gap), the Live Activities' pills part of the right end, the strip's chevron right after its last
 # title with ours right after it (S2, S8, S11, S12), the real title sets of Safari, Maps and Settings. Made-to-fail copies put each back.
+# 1.8.9.7 (the owner, 8 Dec: with no window engine iPadOS's multitasking dots show, and the titles could sit under them): common/DotsNotch.h is the
+# real code too, and block D runs every iPad width with the dots in the bar (full screen, Split View, Slide Over; test-barends.m D1-D6): the titles
+# go on past them. Everywhere else no dots are in the bar, so every other block is the bar as before (BE_DUMP_ONLY=1: the main loop's dump only,
+# for a before / after compare of the same bars on two trees). BE_NOTCH: another DotsNotch.h.
 cd "$(dirname "$0")" || exit 1
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
@@ -27,14 +31,15 @@ awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: 
 awk '/^\/\/ ==== SECTION: WiFiMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: WiFiMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/WiFiMenu.h"
 awk '/^\/\/ ==== SECTION: MenuStrip\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: MenuStrip\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/MenuStrip.h"
 awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/AppMenus.h"
-if [ -n "${BE_SB_X:-}" ]; then X0="$BE_SB_X"; else mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi; E0=${BE_ENDS:-../common/BarEnds.h}; AP0="$W/AirPodsMenu.h"; MS0="$W/MenuStrip.h"; MC0=../common/MenuStrip.h
+if [ -n "${BE_SB_X:-}" ]; then X0="$BE_SB_X"; else mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; X0="$W/sb0/StatusBar.x"; fi; E0=${BE_ENDS:-../common/BarEnds.h}; AP0="$W/AirPodsMenu.h"; MS0="$W/MenuStrip.h"; MC0=../common/MenuStrip.h; NC0=${BE_NOTCH:-../common/DotsNotch.h}
 AM="$W/AppMenus.h"; BM="$W/BatteryMenu.h"; WM="$W/WiFiMenu.h"; BU=../statusbar/BarUnlock.h; SM0=../statusbar/MSBDSystemMenus.m
 fn() { awk -v h="$2" 'f == 0 && index($0, h) == 1 { f = 1 } f { print; n = gsub(/[{]/, "{"); m = gsub(/[}]/, "}"); d += n - m; if (n > 0) o = 1; if (o && d <= 0) exit }' "$1"; }   # a function by its first line
 line() { awk -v h="$2" 'index($0, h) == 1 { print; exit }' "$1"; }
 
-build() {   # $1 StatusBar.x, $2 BarEnds.h, $3 dir, $4 quiet, $5 statusbar/AirPodsMenu.h, $6 statusbar/MenuStrip.h, $7 common/MenuStrip.h (default the tree's)
-  local X=$1 d=$3 AP=${5:-$AP0} MS=${6:-$MS0} MC=${7:-$MC0}; mkdir -p "$d"
+build() {   # $1 StatusBar.x, $2 BarEnds.h, $3 dir, $4 quiet, $5 statusbar/AirPodsMenu.h, $6 statusbar/MenuStrip.h, $7 common/MenuStrip.h, $8 common/DotsNotch.h (default the tree's)
+  local X=$1 d=$3 AP=${5:-$AP0} MS=${6:-$MS0} MC=${7:-$MC0} NC=${8:-$NC0}; mkdir -p "$d"
   if [ -f "$2" ]; then cp "$2" "$d/BarEnds.h"; else : > "$d/BarEnds.h"; fi
+  cp "$NC" "$d/DotsNotch.h" 2>/dev/null || { echo "FAIL  no $NC"; return 99; }
   # (the strip's two files: statusbar/MenuStrip.h whole, its include of the common one pointed at the copy beside it)
   cp "$MC" "$d/MenuStripC.h" 2>/dev/null || { echo "FAIL  no $MC"; return 99; }
   sed 's#"../common/MenuStrip.h"#"MenuStripC.h"#' "$MS" > "$d/menustrip.inc" 2>/dev/null && grep -q '^__attribute__((noinline)) static BOOL DMStripLayout(' "$d/menustrip.inc" \
@@ -49,13 +54,15 @@ build() {   # $1 StatusBar.x, $2 BarEnds.h, $3 dir, $4 quiet, $5 statusbar/AirPo
     fn "$X" 'static NSString *DMDateString(void) {'
     fn "$X" 'static NSString *DMTimeString(void) {'
     line "$X" '#define kTitleMinShown 30.0'
+    line "$X" 'static MSBDNotch gDMNotchNow;'
     fn "$X" 'static CGFloat DMLayoutTitle(UIView *fg, BOOL rtl, const void *labelKey, const void *buttonKey, const void *pillKey,'
     fn "$X" 'static BOOL DMLogoInkAt100(CGRect *ink) {'
     fn "$X" 'static UIImage *DMVPNGlyph(CGFloat textSize) {'
     fn "$X" 'static CGRect DMImageInkRect(UIImage *img) {'; } | sed -E 's/\[NSLocale autoupdatingCurrentLocale\]/TLocale()/g; s/\[NSDate date\]/TNow()/g' > "$d/helpers.inc"
   { line "$AM" 'static const void *kAMShownKey = &kAMShownKey;'
     fn "$AM" 'static void DMAMHideSlots(UIView *fg, NSUInteger from) {'
-    fn "$AM" 'static CGFloat DMAMTitleWidth(NSString *text, UIFont *baseFont) {'; } > "$d/appmenus.inc"
+    fn "$AM" 'static CGFloat DMAMTitleWidth(NSString *text, UIFont *baseFont) {'
+    grep -q '^static BOOL DMAMNotchRoom(' "$X" && fn "$X" 'static BOOL DMAMNotchRoom('; } > "$d/appmenus.inc"
   { fn "$BM" 'static UIImage *DMBattCCGlyph(CGFloat timePt) {'
     fn "$BM" 'static void DMBattCCLightCopy(UIView *fg) {'
     fn "$BM" 'static MSBDBattRightSide DMBattCCLayout(UIView *fg, BOOL rtl, CGFloat clockEdge,'; } > "$d/batt.inc"
@@ -124,6 +131,7 @@ build() {   # $1 StatusBar.x, $2 BarEnds.h, $3 dir, $4 quiet, $5 statusbar/AirPo
 fails=0
 build "$X0" "$E0" "$W/real" || exit 1
 [ -n "$BE_TABLE" ] && { echo "== the numbers ($X0): the right end's leading edge, the titles' end, the gap (minus: they overlap)"; "$W/real/t" table; "$W/real/t" dates; }
+if [ -n "$BE_DUMP_ONLY" ]; then "$W/real/t" table "$W/real/dump.txt" > /dev/null; cp "$W/real/dump.txt" "$BE_DUMP_ONLY"; echo "dump: $(wc -l < "$BE_DUMP_ONLY" | tr -d ' ') bars -> $BE_DUMP_ONLY"; exit 0; fi
 "$W/real/t" check "$W/real/dump.txt"; [ $? = 0 ] || fails=1
 
 # C3: before / after, where the rule has nothing to do (1.8.8's titles end a title gap or more before its right end): every frame as 1.8.8's
@@ -183,20 +191,31 @@ check "  ... statusbar/MenuStrip.h included before the bar's layout hook, common
   "awk '/^(#include \"MenuStrip.h\"|\\/\\/ ==== SECTION: MenuStrip\\.h ====$)/{a=NR} /^- \\(void\\)dm_layoutLogoBody \\{/{b=NR} END{exit !(a && a < b)}' ../statusbar/MSBDMenuBar.x && ! grep -qE '@|UIKit|UIView|NSString' $MC0 && grep -qF '#include \"../common/MenuStrip.h\"' $MS0"
 check "BarEnds.h is plain C (the Mac test runs its numbers) and StatusBar.x includes it" \
   "! grep -qE '@|UIKit|UIView|NSString' $E && grep -qF '#include \"../common/BarEnds.h\"' $S"
-check "no em or en dash in the test or BarEnds.h" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' test-barends.m test-barends.sh $E $MS0 $MC0"
+fdn() { fn "$S" 'static MSBDNotch DMDotsNotchFor(UIView *fg, BOOL rtl, CGFloat k) {'; }
+check "1.8.9.7: the dots' zones found right before the app's name is laid out and cleared right after the strip, once each; DMLayoutTitle starts a title past them" \
+  "fnb | awk '/^    gDMNotchNow = DMDotsNotchFor\\(fg, rtl, k\\);$/{a=NR} /CGFloat appRight = DMLayoutTitle\\(/{b=NR} /^    DMStripLayout\\(fg, /{c=NR} /^    gDMNotchNow\\.n = 0;/{d=NR} /^    if \\(MSBDBarDateShows\\(/{e=NR} END{exit !(a && a < b && b < c && c < d && d < e)}' && [ \$(grep -c 'gDMNotchNow = ' $S) = 1 ] && [ \$(grep -c 'gDMNotchNow\\.n = 0;' $S) = 1 ] && grep -qF 'CGFloat past = MSBDNotchSkip(&gDMNotchNow, x, MIN(natural.CGSizeValue.width, maxW));' $S"
+check "  ... only real dots: the dots view in a window on this bar's screen, in the bar at the screen's top, nothing of it hidden, not our Stage Manager engine's (kept invisible); the dots' own alpha never read (iPadOS 17 / 18 fade them)" \
+  "fdn | grep -qF 'if (!screen || DMSMEngine() || (!gDotsViews.count && !gDotsAffordance)) return z;' && fdn | grep -qF 'if (!dots || dots.hidden || aff.hidden || !w || w.hidden || w.alpha < 0.01 || w.screen != screen) continue;' && fdn | grep -qF 'CGRectGetMinY(f) >= barH' && ! fdn | grep -qE '(dots|aff)\\.alpha'"
+check "  ... the bars laid out again when the dots in them change, asked from the affordance view's layout and show / hide; none at the start (an engine user's bar never laid out for it)" \
+  "[ \$(grep -c '^    DMDotsNotchWatch();\$' $S) = 2 ] && grep -qF 'static NSString *seen = @\"\";' $S && grep -qF 'if ([now isEqualToString:seen]) return;' $S"
+check "  ... the room the app's menus leave to ours past the dots counts the titles amReserve counts (Go, Window, Display, Audio, as wanted)" \
+  "fnb | grep -qF 'if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMNativeActiveApp()) amReserve += MAX(DMAMTitleWidth(@\"Window\", timeFont), kTitleMinShown) + amGap;' && fnb | grep -qF 'if (DMDispMenuWanted()) amReserve += MAX(DMAMTitleWidth(@\"Display\", timeFont), kTitleMinShown) + amGap;' && fnb | grep -qF 'if (gAudioTabShown) amReserve += MAX(DMAMTitleWidth(@\"Audio\", timeFont), kTitleMinShown) + amGap;' && grep -qF 'if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMNativeActiveApp()) w[n++] = MAX(DMAMTitleWidth(@\"Window\", timeFont), kTitleMinShown);' $S && grep -qF 'if (DMDispMenuWanted()) w[n++] = MAX(DMAMTitleWidth(@\"Display\", timeFont), kTitleMinShown);' $S && grep -qF 'if (gAudioTabShown) w[n++] = MAX(DMAMTitleWidth(@\"Audio\", timeFont), kTitleMinShown);' $S && [ \$(fnb | grep -c 'gDMNotchNow.n > 0 ? ') = 2 ]"
+check "DotsNotch.h is plain C and the menu bar includes it" "! grep -qE '@|UIKit|UIView|NSString' $NC0 && grep -qF '#include \"../common/DotsNotch.h\"' ../statusbar/MSBDMenuBar.x"
+check "no em or en dash in the test or BarEnds.h" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' test-barends.m test-barends.sh $E $MS0 $MC0 $NC0"
 
 # made-to-fail copies: each must fail (a bar check, or not build)
-mtf() {   # $1 what, $2 file (sbx|ends|ap: statusbar/AirPodsMenu.h|strip: statusbar/MenuStrip.h|stripc: common/MenuStrip.h), $3 sed
-  local d="$W/m$((++mi))" x=$X0 e=$E0 a=$AP0 ms=$MS0 mc=$MC0
+mtf() {   # $1 what, $2 file (sbx|ends|ap: statusbar/AirPodsMenu.h|strip: statusbar/MenuStrip.h|stripc: common/MenuStrip.h|notch: common/DotsNotch.h), $3 sed
+  local d="$W/m$((++mi))" x=$X0 e=$E0 a=$AP0 ms=$MS0 mc=$MC0 nc=$NC0
   mkdir -p "$d"
-  if [ "$2" = sbx ]; then x="$d/StatusBar.x"; sed -E "$3" "$X0" > "$x"; cmp -s "$x" "$X0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
+  if [ "$2" = notch ]; then nc="$d/DotsNotch0.h"; sed -E "$3" "$NC0" > "$nc"; cmp -s "$nc" "$NC0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
+  elif [ "$2" = sbx ]; then x="$d/StatusBar.x"; sed -E "$3" "$X0" > "$x"; cmp -s "$x" "$X0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
   elif [ "$2" = strip ]; then ms="$d/MenuStrip.h"; sed -E "$3" "$MS0" > "$ms"; cmp -s "$ms" "$MS0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
   elif [ "$2" = stripc ]; then mc="$d/MenuStripC.h"; sed -E "$3" "$MC0" > "$mc"; cmp -s "$mc" "$MC0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
   elif [ "$2" = ap ]; then a="$d/AirPodsMenu.h"; sed -E "$3" "$AP0" > "$a"; cmp -s "$a" "$AP0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
   else e="$d/BarEnds.h"; sed -E "$3" "$E0" > "$e"; cmp -s "$e" "$E0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }; fi
-  build "$x" "$e" "$d/b" q "$a" "$ms" "$mc" || { echo "PASS  made-to-fail ($1): caught (does not build)"; return; }
+  build "$x" "$e" "$d/b" q "$a" "$ms" "$mc" "$nc" || { echo "PASS  made-to-fail ($1): caught (does not build)"; return; }
   local out; out=$(TB_FIRST=1 "$d/b/t" check 2>&1)
-  if [ $? != 0 ]; then echo "PASS  made-to-fail ($1): caught ($(echo "$out" | grep -o '^FAIL  [CS][0-9]*' | sort | uniq -c | awk '{printf "%s%s x%s", s, $3, $1; s=", "}'))"
+  if [ $? != 0 ]; then echo "PASS  made-to-fail ($1): caught ($(echo "$out" | grep -o '^FAIL  [CSD][0-9]*' | sort | uniq -c | awk '{printf "%s%s x%s", s, $3, $1; s=", "}'))"
   else echo "FAIL  made-to-fail ($1): not caught"; fails=1; fi
 }
 mi=0
@@ -241,4 +260,11 @@ mtf "a swipe, the wheel or a reveal move the strip under an open menu" strip 's/
 mtf "a whole title narrower than the least room hidden at the titles' end (Go unreachable)" strip 's/ : MAX\(titleMaxRight, x \+ kTitleMinShown\);$/ : titleMaxRight;/'
 # (the tree's F3 covers the glyph alone: the bars with it first are built and checked -- its button taken away there must be caught)
 grep -q '^static long long DMAPBluetoothState(' "$AP0" && mtf "the AirPods glyph alone left without its button (F3's glyph-alone bars)" ap 's/long long state = views\.count && !battShown \? DMAPBluetoothState\(fg, &stateRead\) : MSBD_AP_BT_HEADPHONES;/long long state = views.count \&\& !battShown ? 0 : MSBD_AP_BT_HEADPHONES; stateRead = views.count \&\& !battShown;/'
+# (1.8.9.7, the multitasking dots in the bar: each of these must be caught by block D)
+mtf "the titles not past the dots (no skip: a title under them)" sbx 's/^        CGFloat past = MSBDNotchSkip\(&gDMNotchNow, x, MIN\(natural\.CGSizeValue\.width, maxW\)\);/        CGFloat past = x;/'
+mtf "the titles stop before the dots (76's bound: the empty gap after them)" sbx 's/^            x = past; maxW = maxRight - x;$/            maxW = 0;/'
+mtf "the app's menus' room checked without the dots (ours pushed out past them)" sbx 's/gDMNotchNow\.n > 0 \? (!?)DMAMNotchRoom/0 ? \1DMAMNotchRoom/'
+mtf "the zone without the title gap (a title's touch area into the dots')" notch 's/\+ \(gap > 0\.0 \? gap : 0\.0\);$/+ 0.0;/'
+mtf "the zone as wide as the dots view alone (narrower than their touch area)" notch 's/\(halfW > kMSBDDotsTouchHalf \? halfW : kMSBDDotsTouchHalf\)/halfW/'
+mtf "only the first dots skipped (Split View's second app's under a title)" notch 's/for \(int i = 0; i < z->n && i < kMSBDNotchMax; i\+\+\) if/for (int i = 0; i < z->n \&\& i < 1; i++) if/'
 [ "$fails" = 0 ] && echo "test-barends: all pass" || { echo "test-barends: FAILED"; exit 1; }

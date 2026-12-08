@@ -6908,10 +6908,13 @@ static void DMTNRowSetOffset(DMTNRow *row, CGFloat x, BOOL rubber) {
     row.clearBack.transform = CGAffineTransformMakeScale(0.85 + 0.15 * p, 0.85 + 0.15 * p);
     row.separator.alpha = fabs(x) > 1.0 ? 0.0 : 1.0;
 }
-static void DMTNRowSettle(DMTNRow *row, CGFloat to) {   // (a spring back to rest, or to the pill)
+// (a spring back to rest, or to the pill; `v`: the finger's sideways speed as it let go -- the spring starts with it, 1.8.9.7 MotionFeel.h)
+static void DMTNRowSettleV(DMTNRow *row, CGFloat to, CGFloat v) {
+    CGFloat from = row.slide.transform.tx;
     row.openOffset = to;
-    MSBAnimate(0.42, 0.0, 0.82, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ DMTNRowSetOffset(row, to, NO); }, nil);
+    MSBAnimateWithVelocity(0.42, 0.0, 0.82, (CGFloat)MSBDSpringVelocity(v, to - from), UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ DMTNRowSetOffset(row, to, NO); }, nil);
 }
+static void DMTNRowSettle(DMTNRow *row, CGFloat to) { DMTNRowSettleV(row, to, 0.0); }
 static void DMTNCloseOpenRows(DMTNRow *except) {
     for (DMTNRow *r in gTNRows.allValues) if (r != except && !r.leaving && fabs(r.openOffset) > 0.5) DMTNRowSettle(r, 0.0);
 }
@@ -6974,7 +6977,7 @@ static void DMTNSwipeAway(DMTNRow *row, CGFloat dir, CGFloat velocity, NSString 
     BOOL flick = fabs(v) > 700.0 && (v < 0) == (x < 0) && fabs(x) > 12.0;
     if (ended && (fabs(x) > W / 3.0 || flick)) { DMTNSwipeAway(row, x < 0 ? -1.0 : 1.0, v, @"swiped away"); return; }
     CGFloat reveal = DMTNReveal(row);
-    DMTNRowSettle(row, (ended && x < -0.6 * reveal && v < 250.0) ? -reveal : 0.0);   // (stopped part-way to the left: the pill stays; else back)
+    DMTNRowSettleV(row, (ended && x < -0.6 * reveal && v < 250.0) ? -reveal : 0.0, ended ? v : 0.0);   // (stopped part-way to the left: the pill stays; else back)
 }
 - (void)clearAll:(UITapGestureRecognizer *)g {   // (the header's Clear: every card slides off to the right one after the other, then the box goes)
     if (g.state != UIGestureRecognizerStateEnded || gTNBusy) return;
@@ -7873,7 +7876,8 @@ static BOOL DMInBannerWindow(UIView *v) { return [NSStringFromClass([v.window cl
         [UIView animateWithDuration:rm ? kMSBRMDuration : 0.2 delay:0 options:rm ? UIViewAnimationOptionCurveEaseInOut : UIViewAnimationOptionCurveEaseIn animations:^{ if (!rm) b.transform = CGAffineTransformMakeTranslation(dir * (b.bounds.size.width + 60), 0); b.alpha = 0; }
                          completion:^(BOOL f) { DMBannerDismiss(b, NO); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ b.transform = CGAffineTransformIdentity; b.alpha = 1; }); }];
     } else {
-        MSBAnimate(0.3, 0, 0.8, 0, ^{ b.transform = CGAffineTransformIdentity; b.alpha = 1; }, nil);   // (Reduce Motion: eases back, no bounce)
+        CGFloat v0 = g.state == UIGestureRecognizerStateEnded ? (CGFloat)MSBDSpringVelocity(dir * vx, -dir * tx) : 0.0;   // (the finger's speed back towards its place, 1.8.9.7)
+        MSBAnimateWithVelocity(0.3, 0, 0.8, v0, 0, ^{ b.transform = CGAffineTransformIdentity; b.alpha = 1; }, nil);   // (Reduce Motion: eases back, no bounce)
     }
 }
 @end
