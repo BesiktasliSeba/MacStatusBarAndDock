@@ -7,17 +7,18 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework CoreFoundation -o "$W/tde" test-driveeject.m
 "$W/tde"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 D=../statusbar/MSBDNativeWindowFinder.m; T=../statusbar/MSBDNativeWindowFinder.m; F=../statusbar/MSBDNativeWindowFinder.m; S=../macsettings/sshtoggled/main.m; E=../ejecthelper/main.m
 check "SpringBoard never starts a process for the eject (no spawn in Finder's, the bin's or the eject's code)" \
-  "! grep -n 'posix_spawn\|MSBDRunHelperTimed\|NSTask' $D $T $F && ! grep -n 'kMSBDEjectHelperPath\|usr/libexec/msbdeject' $D $T $F ../statusbar/StatusBar.x ../statusbar/MSBDMenuBar.x ../statusbar/MSBDCoreInit.x"
+  "! grep -n 'posix_spawn\|MSBDRunHelperTimed\|NSTask' $D $T $F && ! grep -n 'kMSBDEjectHelperPath\|usr/libexec/msbdeject' $D $T $F ../statusbar/StatusBar.x $W/m04view.x ../statusbar/MSBDCoreInit.x"
 check "every way to eject goes through DMDriveEject: the bin, the sidebar's button, its VoiceOver action, its menu, a list item's menu" \
   "grep -q 'DMDriveEject(d\[@\"p\"\], d\[@\"t\"\]);' $T && [ \$(grep -c 'DMDriveEject(root, name)' $F) -ge 4 ]"
 check "File > Eject (Command-E): the File menu's row, the key command and the key itself" \
-  "grep -q 'items = DMDriveEjectMenuWith(items, f);' ../statusbar/MSBDMenuBar.x && grep -q 'if (!DMDriveCanEject()) return items;' $D && grep -q 'K(@\"e\", UIKeyModifierCommand, @\"dm_keyEject:\")' $F && grep -q 'case UIKeyboardHIDUsageKeyboardE: if (cmd) { DMDriveEjectFromWindow(self); return YES; }' $F"
+  "grep -q 'items = DMDriveEjectMenuWith(items, f);' $W/m04view.x && grep -q 'if (!DMDriveCanEject()) return items;' $D && grep -q 'K(@\"e\", UIKeyModifierCommand, @\"dm_keyEject:\")' $F && grep -q 'case UIKeyboardHIDUsageKeyboardE: if (cmd) { DMDriveEjectFromWindow(self); return YES; }' $F"
 check "Eject is offered only where this iPadOS can eject (button, menus, File > Eject, the bin); 15's DiskArbitration eject waits for its device test" \
   "grep -q 'static const BOOL kDMDriveEject15Ready = NO;' $D && grep -q 'static BOOL DMDockTrashCanEject(void) { return DMDriveCanEject(); }' $T && grep -q 'DMDriveCanEject()) {' $F && grep -q 'if (!f || !DMDriveCanEject()) return @\[\];' $D"
 check "Finder asks: the request in our preferences, then the post; the helper looked for first, the answer waited for with a limit" \

@@ -66,10 +66,11 @@ FACTS = [
 # ---- what may not be reached ----
 BAD = re.compile(r'\[\s*UIScreen\s+\w+|\bUIScreen\s*\.\s*\w+|\bDMDispScreens\s*\(|\[\s*\[?\s*UIWindow\s+\w+|initWithWindowScene\s*:|\bMSBDMakeAlertWindow\s*\(|\[\s*SBWallpaper(?:Controller|PreviewSnapshotCache)\s+\w+')
 BAD_STR = re.compile(r'(NSSelectorFromString\s*\(\s*|sel_registerName\s*\(\s*|DMCall\s*\([^,;]*,\s*)@?"(mainScreen|screens|initWithRole:debugName:|allWindowsIncludingInternalWindows:onlyVisibleWindows:)"|objc_getClass\s*\(\s*"SBWallpaper(?:Controller|PreviewSnapshotCache)"\s*\)')
-# a block handed to one of these runs later, not in the constructor
+# a block handed to one of these runs later, not in the constructor (a run loop observer's handler: at the run loop's activities, never inside
+# dyld's loading -- the Desktop Picture's start-up look is added at load, 1.8.9.8)
 ASYNC = re.compile(r'(dispatch_async|dispatch_after|dispatch_barrier_async|dispatch_group_notify|notify_register_dispatch|addObserverForName:[^;]*usingBlock:|'
                    r'Timer\w*:[^;]*block:|dispatch_source_set_\w+_handler|completion(Handler)?:|CompletionHandler:|DMMSWAsync\w*|DMMSWAfter|'
-                   r'CFRunLoopPerformBlock|performBlock:)\s*\(?[^;]*$')
+                   r'CFRunLoopPerformBlock|performBlock:|CFRunLoopObserverCreateWithHandler)\s*\(?[^;]*$')
 KEYWORDS = {'if', 'for', 'while', 'switch', 'return', 'sizeof', 'do', 'else', 'catch', '__attribute__', 'defined', 'typeof', '__typeof__', 'case', 'alignof'}
 problems = []
 

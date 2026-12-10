@@ -20,7 +20,7 @@ include $(THEOS)/makefiles/common.mk
 # MacLockScreen: Mac Lock Screen (1.8.9, F49): a light, part-by-part Mac style over the Lock Screen, off by default (MacLockScreen.x).
 TWEAK_NAME = MacSettings MacSettingsBadge MacLargeTitles MacHomeBar MacPageDots MacIconLabels MacEthernetFix MacAppSizeMenu MacLockStatusBar MacFolderMenu MacCCGrabber MacAddToFolder MacLockScreen
 
-MacSettings_FILES = MacSettings.x PointerSettings.x KeyboardSettings.x CustomShortcuts.x AutoLock.x NativeRows.x SidebarSearch.x TweakSearch.x AppleGroups18.x SidebarGroups.x BatteryHealth.x BatteryUse.x BatteryHealthLink.x
+MacSettings_FILES = MacSettings.x PointerSettings.x KeyboardSettings.x CustomShortcuts.x AutoLock.x NativeRows.x SidebarSearch.x TweakSearch.x AppleGroups18.x SidebarGroups.x BatteryHealth.x BatteryUse.x BatteryHealthLink.x StorageItems.x
 ifneq ($(FINALPACKAGE),1)
 MacSettings_FILES += SpecDump.x
 endif

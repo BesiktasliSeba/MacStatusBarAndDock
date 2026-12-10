@@ -846,9 +846,10 @@ fi
 cp "$W/CQ.orig" "$REAL_SCRATCH/statusbar/ChargeQuiet.x"
 
 # Real mutant C: change %new - (void)dm_layoutLogo return type in MSBDMenuBar.x
-cp "$REPO_ROOT/statusbar/MSBDMenuBar.x" "$W/MB.orig"
-perl -pi -e 's/^- \(void\)dm_layoutLogo \{/- (BOOL)dm_layoutLogo { return NO;/' "$REAL_SCRATCH/statusbar/MSBDMenuBar.x"
-if ! cmp -s "$W/MB.orig" "$REAL_SCRATCH/statusbar/MSBDMenuBar.x" && \
+MBF=$(cd "$REPO_ROOT/statusbar" && grep -l '^- (void)dm_layoutLogo {' MSBDMenuBar.x *.x 2>/dev/null | head -1)   # (the menu bar module's file with it: 1.8.9.8 split MSBDMenuBar.x)
+cp "$REPO_ROOT/statusbar/$MBF" "$W/MB.orig"
+perl -pi -e 's/^- \(void\)dm_layoutLogo \{/- (BOOL)dm_layoutLogo { return NO;/' "$REAL_SCRATCH/statusbar/$MBF"
+if ! cmp -s "$W/MB.orig" "$REAL_SCRATCH/statusbar/$MBF" && \
    ! python3 -I -B "$VXM" --before-tree "$REPO_ROOT" --after-tree "$REAL_SCRATCH" $CH --checks hooks --modes release --out "$W/rm3" > "$W/rm3.log" 2>&1 && \
    grep -q "^hooks: FAIL" "$W/rm3.log"; then
     pass "real statusbar/ mutant caught: %new type change on -dm_layoutLogo in StatusBar.x"

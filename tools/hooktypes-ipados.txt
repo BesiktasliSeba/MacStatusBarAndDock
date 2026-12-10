@@ -10,6 +10,10 @@
 # checked by test-hooktypes.sh), 18.5 only: CSCombinedListViewController's two read on a running iPadOS 18.5 (a test build: the
 # runtime's own type strings) and both in the 18.5 IPSW's CoverSheet symbol list; NCNotificationStructuredListViewController has no
 # viewDidLayoutSubviews of its own in the 18.5 IPSW's UserNotificationsUIKit symbol list, so the hook's types are UIViewController's.
+# 8 Dec 2026 (1.8.9.8, Show What's in System Data, macsettings/StorageItems.x): its hooks read on running iPads by a read-only
+# command-line reader (a small probe of its own: the frameworks loaded into its own process, the runtime's own type
+# strings) on 16.7.7 and 18.5: the classic Storage page's (StorageSettings; on 18.5 still there, unused by its page),
+# SpaceAttribution's (18.5), IconServices' ISBundleIdentifierIcon (16.7.7), LSApplicationRecord's (both).
 # Read by tools/test-hooktypes.sh. A method a version does not have has no line for that version; hooks whose methods are not read yet are
 # in hooktypes-unread.txt, other tweaks' classes in hooktypes-thirdparty.txt.
 # <iPadOS version> <TAB> -[Class selector] <TAB> <types as the runtime reports them> [<TAB> inherited -[Superclass selector] ...]
@@ -382,10 +386,12 @@
 16.7.7	-[FBSceneManager createSceneWithIdentifier:parameters:clientProvider:transitionContext:]	@48@0:8@16@24@32@40
 16.7.7	-[FBSceneManager createSceneWithIdentifier:settings:initialClientSettings:clientProvider:transitionContext:]	@56@0:8@16@24@32@40@48
 16.7.7	-[FBSceneMonitor dealloc]	v16@0:8
+16.7.7	-[ISBundleIdentifierIcon initWithBundleIdentifier:]	@24@0:8@16
 16.7.7	-[KeyboardBrightnessClient enableAutoBrightness:forKeyboard:]	B28@0:8B16Q20
 16.7.7	-[KeyboardBrightnessClient setBrightness:fadeSpeed:commit:forKeyboard:]	B36@0:8f16i20B24Q28
 16.7.7	-[KeyboardBrightnessClient setBrightness:forKeyboard:]	B28@0:8f16Q20
 16.7.7	-[KeyboardBrightnessClient suspendIdleDimming:forKeyboard:]	B28@0:8B16Q20
+16.7.7	-[LSApplicationRecord initWithBundleIdentifier:allowPlaceholder:error:]	@36@0:8@16B24^@28
 16.7.7	-[MTLumaDodgePillView layoutSubviews]	v16@0:8
 16.7.7	-[NCNotificationListMutableSupplementaryViewConfiguration setGroupingIdentifier:]	v24@0:8@16
 16.7.7	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16
@@ -598,6 +604,14 @@
 16.7.7	-[SBVolumeControl initWithHUDController:ringerControl:telephonyManager:conferenceManager:]	@48@0:8@16@24@32@40
 16.7.7	-[SBWorkspaceApplicationSceneTransitionContext finalize]	v16@0:8
 16.7.7	-[SBWorkspaceApplicationSceneTransitionContext setInterfaceOrientation:]	v24@0:8q16
+16.7.7	-[STSizeDict dictionary]	@16@0:8
+16.7.7	-[STStorageAppHeaderCell setIcon:]	v24@0:8@16
+16.7.7	-[STStorageAppsMonitor allApps]	@16@0:8
+16.7.7	-[STStorageAppsMonitor appWithIdentifier:]	@24@0:8@16
+16.7.7	-[STStorageAppsMonitor appsSortedBySize]	@16@0:8
+16.7.7	-[STStorageAppsMonitor apps]	@16@0:8
+16.7.7	-[STStorageAppsMonitor categorySizes]	@16@0:8
+16.7.7	-[STStorageTableCell setIcon:]	v24@0:8@16
 16.7.7	-[SUIKSearchResultsCollectionViewController searchQueryCompleted]	v16@0:8
 16.7.7	-[SUIKSearchResultsCollectionViewController searchQueryFoundItems:]	v24@0:8@16
 16.7.7	-[SpringBoard launchApplicationWithIdentifier:suspended:]	B28@0:8@16B24
@@ -1072,6 +1086,7 @@
 18.5	-[KeyboardBrightnessClient setBrightness:fadeSpeed:commit:forKeyboard:]	B36@0:8f16i20B24Q28
 18.5	-[KeyboardBrightnessClient setBrightness:forKeyboard:]	B28@0:8f16Q20
 18.5	-[KeyboardBrightnessClient suspendIdleDimming:forKeyboard:]	B28@0:8B16Q20
+18.5	-[LSApplicationRecord initWithBundleIdentifier:allowPlaceholder:error:]	@36@0:8@16B24^@28
 18.5	-[MTLumaDodgePillView layoutSubviews]	v16@0:8
 18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setGroupingIdentifier:]	v24@0:8@16
 18.5	-[NCNotificationListMutableSupplementaryViewConfiguration setMaterialRecipe:]	v24@0:8q16
@@ -1113,6 +1128,8 @@
 18.5	-[PSListController viewWillAppear:]	v20@0:8B16
 18.5	-[PSListItemsController itemsFromParent]	@16@0:8
 18.5	-[PSSystemConfigurationDynamicStoreEthernetWatcher hasEthernetNetworkInterfaces]	B16@0:8
+18.5	-[SAAppSizer startObservingWithScanOptions:updateHandler:]	v32@0:8Q16@?24
+18.5	-[SAAppSizer startObservingWithUpdateHandler:]	v24@0:8@?16
 18.5	-[SBAppResizeGrabberView layoutSubviews]	v16@0:8
 18.5	-[SBAppSwitcherPageView layoutSubviews]	v16@0:8
 18.5	-[SBAppSwitcherPageView setMaskedCorners:]	v24@0:8Q16
@@ -1264,6 +1281,14 @@
 18.5	-[SBVolumeControl initWithHUDController:ringerControl:telephonyManager:conferenceManager:]	@48@0:8@16@24@32@40
 18.5	-[SBWorkspaceApplicationSceneTransitionContext finalize]	v16@0:8
 18.5	-[SBWorkspaceApplicationSceneTransitionContext setInterfaceOrientation:]	v24@0:8q16
+18.5	-[STSizeDict dictionary]	@16@0:8
+18.5	-[STStorageAppHeaderCell setIcon:]	v24@0:8@16
+18.5	-[STStorageAppsMonitor allApps]	@16@0:8
+18.5	-[STStorageAppsMonitor appWithIdentifier:]	@24@0:8@16
+18.5	-[STStorageAppsMonitor appsSortedBySize]	@16@0:8
+18.5	-[STStorageAppsMonitor apps]	@16@0:8
+18.5	-[STStorageAppsMonitor categorySizes]	@16@0:8
+18.5	-[STStorageTableCell setIcon:]	v24@0:8@16
 18.5	-[SUIKSearchResultsCollectionViewController searchQueryCompleted]	v16@0:8
 18.5	-[SUIKSearchResultsCollectionViewController searchQueryFoundItems:]	v24@0:8@16
 18.5	-[SpringBoard launchApplicationWithIdentifier:suspended:]	B28@0:8@16B24

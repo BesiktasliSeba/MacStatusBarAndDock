@@ -5,6 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -framework CoreFoundation -o "$W/tss" test-sshswitch.m
 "$W/tss"
@@ -23,7 +24,7 @@ check "Settings' row follows the notification" "grep -q 'notify_register_dispatc
 check "the menu bar's icon follows the notification" "grep -q 'notify_register_dispatch(kMSBDSSHStateNote' $W/m02/StatusBar.x"
 check "the Control Center control follows the notification" "grep -q 'notify_register_dispatch(kMSBDSSHStateNote' ../ccmodule/MSBDSSHModule.m"
 check "every switch asks through MSBDSSHAsk (no wish written anywhere else but the helper's debug back-on)" \
-  "[ -z \"\$(grep -rln --include='*.x' --include='*.m' --include='*.h' 'CFSTR(\"sshWanted\")' .. | grep -v -e 'common/SSHSwitch.h' -e 'sshtoggled/main.m')\" ] && grep -q 'MSBDSSHAsk(on)' ../macsettings/MacSettings.x && grep -q 'MSBDSSHAsk(0)' ../statusbar/MSBDMenuBar.x && grep -q 'MSBDSSHAsk(want)' ../ccmodule/MSBDSSHModule.m"
+  "[ -z \"\$(grep -rln --include='*.x' --include='*.m' --include='*.h' 'CFSTR(\"sshWanted\")' .. | grep -v -e 'common/SSHSwitch.h' -e 'sshtoggled/main.m')\" ] && grep -q 'MSBDSSHAsk(on)' ../macsettings/MacSettings.x && grep -q 'MSBDSSHAsk(0)' $W/m04view.x && grep -q 'MSBDSSHAsk(want)' ../ccmodule/MSBDSSHModule.m"
 check "the back-on test flag (/tmp/msb-ssh-backon) exists in debug builds only" \
   "awk '/^#if DEBUG/{d=1} /^#else/{d=0} /^#endif/{d=0} /msb-ssh-backon/{ if (!d) bad=1; seen=1 } END{exit !(seen && !bad)}' $H"
 check "the control shows the helper's state (or the wish while it waits), never one of its own" \

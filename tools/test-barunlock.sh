@@ -5,9 +5,10 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 clang -O2 -Wall -Wno-unused-function -o "$W/tbu" test-barunlock.c
 "$W/tbu"
-{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/StatusBar.x"; SBX="$W/StatusBar.x"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/StatusBar.x"; SBX="$W/StatusBar.x"
 # ... as built (StatusBar.x): a copy held with its items gets one more layout pass before it is left to iOS, on every iPadOS: on 15.6.1 SpringBoard's own open from the Cover Sheet moves a copy into
 # the App Switcher's window and no layout pass comes, so the first full-screen app after a respring, from the Lock Screen, had the stock bar over it (code review 1.8.1, finding 1's Lock Screen row)
 F=$(awk 'index($0, "static void DMHoldSafetyCheck(UIView *fg, int checks) {") == 1 {f=1} f {print} f && /^}/ {exit}' "$SBX")

@@ -754,7 +754,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The Updates tab replaces the Arcade tab.</string>
+			<string>The Updates tab replaces the Arcade tab. With Show What's in System Data, iPad Storage lists the jailbreak, tweaks and other large items on their own rows instead of counting them as System Data.</string>
 			<key>id</key>
 			<string>APPLE_APPS_GROUP</string>
 			<key>label</key>
@@ -817,6 +817,22 @@
 			<string>sidebarTweaks</string>
 			<key>label</key>
 			<string>Include Tweak Settings</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macsettings/storageItemsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macsettings</string>
+			<key>id</key>
+			<string>STORAGE_ITEMS</string>
+			<key>key</key>
+			<string>storageItems</string>
+			<key>label</key>
+			<string>Show What's in System Data</string>
 		</dict>
 		<dict>
 			<key>cell</key>

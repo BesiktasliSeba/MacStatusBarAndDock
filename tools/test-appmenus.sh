@@ -4,11 +4,12 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O1 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/t" test-appmenus.m
 fails=0; "$W/t" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/AppMenus.h"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' $W/m02/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' $W/m02/StatusBar.x; } > "$W/StatusBar.x"
+awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' "$W/m04view.x" > "$W/AppMenus.h"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' $W/m02/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' $W/m02/StatusBar.x; } > "$W/StatusBar.x"
 S="$W/StatusBar.x"; DT=../statusbar/MSBDDebugTriggers.x; M="$W/AppMenus.h"; A=../appbridge/AppMenus.h; B=../appbridge/AppBridge.x
 check "the app answers in every build: registered after the scene hook and debug helpers, outside any debug block" \
   "grep -A1 -F '#endif' $B | grep -qF 'MABRegisterMenus();   // (its own menus for the menu bar: AppMenus.h)' && grep -qF 'MABRouteStart();' $B && awk '/^#if DEBUG/{d=1} /^#endif/{d=0} /MABRegisterMenus\\(\\);   \\/\\/ \\(its own/{exit d}' $B"
@@ -52,7 +53,7 @@ n=$(cat $S $DT | grep -c 'DM_AM_BUTTONS')
 check "the slots' buttons are in every list of bar titles (hover, tap switch, hit tests, debug lists: 8)" "[ $n -ge 9 ]"
 check "the slots go with the bar's other titles on the Lock Screen and in a collapsed copy" "grep -qF 'const void *am[] = { DM_AM_LABELS, DM_AM_BUTTONS, DM_AM_PILLS };' $S && grep -qF 'kViewPillKey, DM_AM_LABELS, DM_AM_BUTTONS, DM_AM_PILLS };' $S"
 check "colour and fade follow the slots' labels" "grep -qF 'kDateProxyKey, DM_AM_LABELS };' $S && grep -qF '[NSValue valueWithPointer:&gAMLabelKeys[6]]' $S && grep -qF '\"appmenu5\", \"appmenu6\" };' $DT && grep -qF '_Static_assert(kMSBDAppMenuSlots == 7,' $S"
-check "a title tap with another menu open switches menus" "grep -qF 'else if (DMAMSlotOf(b) >= 0) DMOpenAppOwnMenu(b);' $S && grep -qF 'if (DMTitleTapWithMenuOpen(btn)) return;' $M"
+check "a title tap with another menu open switches menus (1.8.9.8: the open menu stays until the app's own is ready, DMTitleTapWithMenuOpenKeep)" "grep -qF 'else if (DMAMSlotOf(b) >= 0) DMOpenAppOwnMenu(b);' $S && grep -qF 'if (DMTitleTapWithMenuOpenKeep(btn, &kept)) return;' $M"
 check "a menu opens under the slot that shows its title once the fresh answer is laid out, not at all if it is gone (L6)" \
   "grep -qF '[f layoutIfNeeded];' $M && grep -qF 'NSUInteger i = [(NSArray *)objc_getAssociatedObject(f, kAMShownKey) indexOfObject:menu];' $M && grep -qF 'DMPresentMenu(b, &gAMLabelKeys[i], &gAMPillKeys[i], items);' $M"
 check "debug logs name a row by its key or place, never its title (user content: L9)" \

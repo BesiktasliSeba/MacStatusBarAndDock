@@ -396,6 +396,126 @@ int main(void) {
     o = MSBDChargeDecide(wp);
     Expect("  ... coming down above the limit still keeps iPad awake",
            o.action == kMSBDChargeDown && o.state == kMSBDChargeStateComingDown && o.keepAwake == 1, 1);
+
+    // ---- 1.8.9.8 (179): an under-powered hub or dock (an 18.5 iPad, 9 Dec): blips, the unstable mark, the cut to the floor, the quiet returns
+    Expect("unstable-source state's number in the state word (the bar and Settings read it)", kMSBDChargeStateUnstable, 8);
+    Expect("floor: 80 % -> 60, 85 -> 65, 95 -> 75, 70 -> 50 (never under 50), 52 -> 47 (5 under), 22 -> 20 (never under 20)",
+           MSBDChargeUnstableFloor(80) == 60 && MSBDChargeUnstableFloor(85) == 65 && MSBDChargeUnstableFloor(95) == 75 && MSBDChargeUnstableFloor(70) == 50 &&
+           MSBDChargeUnstableFloor(52) == 47 && MSBDChargeUnstableFloor(22) == 20, 1);
+    {
+        MSBDChargeIn u = { 80, 80, 1, 0, kMSBDChargeHold, 1, 0, 1 }; u.unstable = 1;   // (cutAllowed 0: a cut started 10 minutes ago, or a misread)
+        o = MSBDChargeDecide(u);
+        Expect("unstable source at the limit (80 %, on hold): the cut instead of the hold, kept awake, state unstable, whatever the cut-start rule says",
+               o.action == kMSBDChargeDown && o.keepAwake && o.state == kMSBDChargeStateUnstable, 1);
+        u.soc = 82; u.prev = kMSBDChargeDown; o = MSBDChargeDecide(u);
+        Expect("  ... coming down at 82 %: on down, unstable", o.action == kMSBDChargeDown && o.state == kMSBDChargeStateUnstable, 1);
+        u.soc = 70; o = MSBDChargeDecide(u);
+        Expect("  ... 70 % under the cut (under the limit, over the floor): the cut goes on (no hold in the 75-80 band)", o.action == kMSBDChargeDown && o.state == kMSBDChargeStateUnstable, 1);
+        u.soc = 61; o = MSBDChargeDecide(u); Expect("  ... 61 %: still on", o.action, kMSBDChargeDown);
+        u.soc = 60; o = MSBDChargeDecide(u);
+        Expect("  ... 60 % (the floor): let go, charging as iPadOS does, kept awake", o.action == kMSBDChargeAllow && o.state == kMSBDChargeStateCharging && o.keepAwake, 1);
+        u.unstableLetGo = 1; u.prev = kMSBDChargeAllow; u.soc = 80; o = MSBDChargeDecide(u);
+        Expect("  ... let go once: back at 80 % in that plug-in, the hold as before (no second cut)", o.action == kMSBDChargeHold && o.state == kMSBDChargeStateOnHold, 1);
+        u.unstableLetGo = 0; u.prev = kMSBDChargeAllow; u.soc = 70; o = MSBDChargeDecide(u);
+        Expect("  ... plugged in at 70 % on an unstable source: no cut started under the limit (charging as iPadOS does)", o.action == kMSBDChargeAllow && o.state == kMSBDChargeStateCharging, 1);
+        u.soc = 80; u.prev = kMSBDChargeHold; u.comeDown = 0; o = MSBDChargeDecide(u);
+        Expect("  ... coming down switched off: never the battery while plugged in (the hold as before)", o.action == kMSBDChargeHold && o.state == kMSBDChargeStateOnHold, 1);
+        u.comeDown = 1; u.cutIgnored = 1; o = MSBDChargeDecide(u);
+        Expect("  ... a cut that does not take with this adapter: held as before", o.action, kMSBDChargeHold);
+        u.cutIgnored = 0; u.toFull = 1; o = MSBDChargeDecide(u);
+        Expect("  ... Charge to Full Now: charging to full (asked for)", o.action == kMSBDChargeAllow && o.state == kMSBDChargeStateToFull, 1);
+        u.toFull = 0; u.soc = 15; u.prev = kMSBDChargeDown; o = MSBDChargeDecide(u);
+        Expect("  ... nearly empty (15 %): never cut", o.action, kMSBDChargeAllow);
+        u.soc = 80; u.unstable = 0; u.prev = kMSBDChargeHold; o = MSBDChargeDecide(u);
+        Expect("  ... a stable source at 80 %: the hold, as in 1.8.9.7", o.action == kMSBDChargeHold && o.state == kMSBDChargeStateOnHold, 1);
+    }
+    {
+        MSBDChargeAdapter weak = { 10, (long long)0xFFFFFFFFE000400AULL, 0, 4242 }, feeding = { 3, 0, 0, 0 }, other = { 50, (long long)0xFFFFFFFFE0024005ULL, 0, 77 };
+        MSBDChargeAdapter none = { 0, 0, 0, 0 };
+        MSBDChargeBlips c; memset(&c, 0, sizeof c);
+        Expect("blips: in with the hub's adapter: nothing", MSBDChargeBlipStep(&c, 1, 1, weak, 1000), kMSBDBlipNone);
+        Expect("  ... during the cut it reads 3 W, kind 0 (iPad feeds the hub): in the grace, counted as in", MSBDChargeBlipStep(&c, 0, 1, feeding, 1001), kMSBDBlipAway);
+        Expect("  ... 19 s on: still in the grace", MSBDChargeBlipStep(&c, 0, 1, feeding, 1020), kMSBDBlipAway);
+        Expect("  ... the same adapter back 19.5 s after it went: a blip, counted", MSBDChargeBlipStep(&c, 1, 1, weak, 1020.5), kMSBDBlipBack);
+        Expect("  ... count 1, away 19.5 s", c.count == 1 && c.away > 19.4 && c.away < 19.6, 1);
+        MSBDChargeBlipStep(&c, 0, 1, feeding, 1100);
+        Expect("  ... gone 20 s with nothing back: the cable out", MSBDChargeBlipStep(&c, 0, 1, none, 1120), kMSBDBlipOut);
+        Expect("  ... and out from then on (no second out)", MSBDChargeBlipStep(&c, 0, 0, none, 1130), kMSBDBlipNone);
+        Expect("  ... back after 40 s: no blip (a new plug-in)", MSBDChargeBlipStep(&c, 1, 0, weak, 1140) == kMSBDBlipNone && c.count == 1, 1);
+        MSBDChargeBlipStep(&c, 0, 1, feeding, 1200);
+        Expect("  ... another adapter in during the grace: the cable out (a real unplug and plug-in)", MSBDChargeBlipStep(&c, 1, 1, other, 1205), kMSBDBlipOut);
+        Expect("  ... not counted", c.count, 1);
+        MSBDChargeBlipStep(&c, 0, 0, none, 1300);
+        Expect("  ... ours not up: out as always (no grace), but the same adapter back in 4 s is counted", MSBDChargeBlipStep(&c, 0, 0, none, 1302) == kMSBDBlipNone &&
+               MSBDChargeBlipStep(&c, 1, 0, other, 1304) == kMSBDBlipBack && c.count == 2, 1);
+        MSBDChargeBlipStep(&c, 0, 1, none, 1400);
+        Expect("  ... back with no adapter figure yet (driver not settled): taken as the same", MSBDChargeBlipStep(&c, 1, 1, none, 1404), kMSBDBlipBack);
+        // the 9 Dec cluster: 4 drops in 47 s from 12:26:52 during the cut (1.8.9.7 let go at the 4th), each away ~3-4 s
+        MSBDChargeBlips d; memset(&d, 0, sizeof d);
+        double t0 = 50000; int outs = 0, backs = 0, unstableAt = 0;
+        MSBDChargeBlipStep(&d, 1, 1, weak, t0 - 60);
+        double drops[4] = { 0, 14, 31, 47 };
+        for (int i = 0; i < 4; i++) {
+            for (double s = 0; s < 4; s += 1) { int r = MSBDChargeBlipStep(&d, 0, 1, feeding, t0 + drops[i] + s); outs += r == kMSBDBlipOut; }
+            int r = MSBDChargeBlipStep(&d, 1, 1, weak, t0 + drops[i] + 4); backs += r == kMSBDBlipBack; outs += r == kMSBDBlipOut;
+            if (!unstableAt && MSBDChargeSourceUnstable(&d, t0 + drops[i] + 4)) unstableAt = i + 1;
+        }
+        Expect("9 Dec replay (4 drops in 47 s during the cut): 4 blips, never the cable out (1.8.9.7 let go of the cut at the 4th)", backs == 4 && outs == 0, 1);
+        Expect("  ... the source marked unstable at the 3rd (3 in 10 minutes), not at the 2nd", unstableAt, 3);
+        Expect("  ... since the last blip 0 s; 10 minutes later still counted (the self-check skips it)", MSBDChargeSinceLastBlip(&d, t0 + 51) == 0 &&
+               MSBDChargeSinceLastBlip(&d, t0 + 51 + 599) < 600, 1);
+        MSBDChargeBlips e; memset(&e, 0, sizeof e);
+        MSBDChargeBlipStep(&e, 1, 0, weak, 100); MSBDChargeBlipStep(&e, 0, 0, none, 200); MSBDChargeBlipStep(&e, 1, 0, weak, 205);
+        MSBDChargeBlipStep(&e, 0, 0, none, 500); MSBDChargeBlipStep(&e, 1, 0, weak, 506);
+        Expect("a person re-seating the cable twice in 10 minutes: 2 blips, not unstable", e.count == 2 && !MSBDChargeSourceUnstable(&e, 506), 1);
+        MSBDChargeBlips z; memset(&z, 0, sizeof z);
+        Expect("  ... no blip yet: since-last-blip < 0 (the self-check is not skipped for it)", MSBDChargeSinceLastBlip(&z, 100) < 0 && !MSBDChargePulseSkipped(0, MSBDChargeSinceLastBlip(&z, 100), 0), 1);
+        Expect("unstable mark kept: in with the same adapter", MSBDChargeUnstableKept(weak, 1000, 1, weak, 0, 2000), 1);
+        Expect("  ... in with another adapter: gone", MSBDChargeUnstableKept(weak, 1000, 1, other, 0, 2000), 0);
+        Expect("  ... out for 100 s (a hub latched off): kept; for 121 s: gone", MSBDChargeUnstableKept(weak, 1000, 0, none, 1900, 2000) == 1 &&
+               MSBDChargeUnstableKept(weak, 1000, 0, none, 1879, 2000) == 0, 1);
+        Expect("  ... a day after its last blip: gone", MSBDChargeUnstableKept(weak, 1000, 1, weak, 0, 1000 + 86401), 0);
+        Expect("  ... in again with the same adapter, but out 125 s (no look meanwhile): gone; out 100 s: kept", MSBDChargeUnstableKept(weak, 1000, 1, weak, 1875, 2000) == 0 &&
+               MSBDChargeUnstableKept(weak, 1000, 1, weak, 1900, 2000) == 1, 1);
+        Expect("self-check skipped: reasons 0x80 (the adapter cannot cover the load; 9 Dec 0x80 and 0x2080)", MSBDChargePulseSkipped(0x80, -1, 0) &&
+               MSBDChargePulseSkipped(0x2080, -1, 0), 1);
+        Expect("  ... a blip 5 minutes ago; an unstable source", MSBDChargePulseSkipped(0, 300, 0) && MSBDChargePulseSkipped(0, -1, 1), 1);
+        Expect("  ... not otherwise (a hold left in the driver: reasons 0x4000, no blip, or one 11 minutes ago)", MSBDChargePulseSkipped(MSBD_NCR_INHIBIT, -1, 0) == 0 &&
+               MSBDChargePulseSkipped(0, 660, 0) == 0, 1);
+        // SpringBoard's quiet returns (ChargeQuiet.x)
+        MSBDChargeReplug r; memset(&r, 0, sizeof r);
+        MSBDChargeReplugSeen(&r, 1, weak, 100);
+        MSBDChargeReplugSeen(&r, 0, feeding, 102);
+        Expect("quiet returns: the same adapter back 4.5 s after it went, Charge Limit on: quiet", MSBDChargeReplugQuiet(&r, 1, 0, weak, 106.5), 1);
+        Expect("  ... its wake asks too: quiet, counted once", MSBDChargeReplugQuiet(&r, 1, 0, weak, 106.6) == 1 && r.quietAt[0] + r.quietAt[1] > 106 && r.quietAt[0] + r.quietAt[1] < 107, 1);
+        MSBDChargeReplugSeen(&r, 1, weak, 106.6);
+        Expect("  ... the Charge Limit off: as always", MSBDChargeReplugQuiet(&r, 0, 0, weak, 106.7), 0);
+        Expect("  ... another adapter: as always", MSBDChargeReplugQuiet(&r, 1, 0, other, 106.7), 0);
+        MSBDChargeReplugSeen(&r, 0, feeding, 200); MSBDChargeReplugSeen(&r, 1, weak, 240);
+        Expect("  ... the same adapter back 40 s after it went (no storm): as always", MSBDChargeReplugQuiet(&r, 1, 0, weak, 240), 0);
+        MSBDChargeReplugSeen(&r, 0, feeding, 300);
+        Expect("  ... the same adapter back 5 s after it went: quiet", MSBDChargeReplugQuiet(&r, 1, 0, weak, 305), 1);
+        MSBDChargeReplugSeen(&r, 1, weak, 305);
+        MSBDChargeReplugSeen(&r, 0, feeding, 510);
+        Expect("  ... two quiet returns 198 s apart are no storm: the same adapter back 100 s after it went chimes", MSBDChargeReplugQuiet(&r, 1, 0, weak, 610) == 0 && r.stormTill == 0, 1);
+        MSBDChargeReplug q; memset(&q, 0, sizeof q);
+        MSBDChargeReplugSeen(&q, 1, weak, 0); MSBDChargeReplugSeen(&q, 0, feeding, 10); MSBDChargeReplugQuiet(&q, 1, 0, weak, 14);
+        MSBDChargeReplugSeen(&q, 1, weak, 14); MSBDChargeReplugSeen(&q, 0, feeding, 20); MSBDChargeReplugQuiet(&q, 1, 0, weak, 25);
+        MSBDChargeReplugSeen(&q, 1, weak, 25);
+        Expect("storm: after 2 quiet returns within 2 minutes, a return whose drop was missed is quiet too (9 minutes later)", MSBDChargeReplugQuiet(&q, 1, 0, weak, 565), 1);
+        Expect("  ... and the storm goes on from it: another 8 minutes later, quiet", MSBDChargeReplugQuiet(&q, 1, 0, weak, 1065), 1);
+        Expect("  ... another adapter during the storm: as always", MSBDChargeReplugQuiet(&q, 1, 0, other, 1070), 0);
+        Expect("  ... not 11 minutes after the last one", MSBDChargeReplugQuiet(&q, 1, 0, weak, 1065 + 660), 0);
+        MSBDChargeReplug k; memset(&k, 0, sizeof k);
+        MSBDChargeReplugSeen(&k, 1, weak, 0); MSBDChargeReplugSeen(&k, 0, weak, 60);
+        Expect("a return while the job says its cut is up (a job restarted mid-cut), an hour after the power went: quiet", MSBDChargeReplugQuiet(&k, 1, 1, weak, 3660), 1);
+        Expect("  ... another adapter then: as always", MSBDChargeReplugQuiet(&k, 1, 1, other, 3660), 0);
+    }
+    MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateUnstable, 80, 1), 80, 1, 0, t, sizeof t);
+    Expect("footer, unstable source: what iPad does and down to where (60 % for an 80 % limit), then the usual text",
+           !strncmp(t, "The power source keeps dropping out while iPad uses it, so iPad uses its battery until it is down to 60%, then charges as usual.\n\nWhile iPad is plugged in, charging stops at 80%", 170), 1);
+    Expect("  ... Charge to Full Now offered then", MSBDChargeOffersFullNow(MSBDChargeStateWord(kMSBDChargeStateUnstable, 80, 1), 80), 1);
+    Expect("  ... no reason replaces or goes before its line", !MSBDChargeWhyReplaces(kMSBDChargeStateUnstable) && !MSBDChargeWhyBefore(kMSBDChargeStateUnstable), 1);
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

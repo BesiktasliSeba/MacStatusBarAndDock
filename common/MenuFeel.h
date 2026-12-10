@@ -38,3 +38,53 @@ static inline int MSBDRowLit(int enabled, int hovering, int highlighted, int bli
     if (blink == kMSBDRowLookOn) return 1;
     return hovering || highlighted;
 }
+
+// ---- from one open menu to the next (1.8.9.8, 167) ----
+// With a menu open the pointer moving onto another title opens that title's menu (1.8.9.7). The titles' touch areas overlap (a title's reaches
+// 8 pt past its text, the Apple logo's 12 pt), and the switch took the first OTHER title under the pointer: in the overlap the new menu's own
+// check found the old title again, and the two menus swapped back and forth with every pointer event while it crossed (an iPadOS 18.5 iPad Pro, 120 Hz
+// capture: Apple, Clock, Apple, Clock within 28 ms). The open title now keeps the pointer while it is on its own area; elsewhere the title whose
+// middle is nearest wins. a: n titles' areas (x0 y0 x1 y1, the bar's points); cur: the open title's index, or -1. Returns the title to switch
+// to, or -1: stay.
+typedef struct { double x0, y0, x1, y1; } MSBDTitleArea;
+static inline int MSBDTitleAreaHas(MSBDTitleArea a, double x, double y) { return x >= a.x0 && x < a.x1 && y >= a.y0 && y < a.y1; }
+static inline int MSBDMenuHoverPick(double x, double y, const MSBDTitleArea *a, int n, int cur) {
+    if (cur >= 0 && cur < n && MSBDTitleAreaHas(a[cur], x, y)) return -1;
+    int best = -1; double bestD = 0.0;
+    for (int i = 0; i < n; i++) {
+        if (i == cur || !MSBDTitleAreaHas(a[i], x, y)) continue;
+        double d = x - (a[i].x0 + a[i].x1) / 2.0; if (d < 0) d = -d;
+        if (best < 0 || d < bestD) { best = i; bestD = d; }
+    }
+    return best;
+}
+
+// How a menu gives way to the next. 1.8.9.7: at once (the old menu gone and the new one there in the same frame, the title's highlight
+// jumping), which KT found abrupt (9 Dec). The new menu still comes at once (as a Mac's); the one going away fades out under it, and the
+// highlight slides from the old title to the new one. Debug builds: /tmp/msb-menuswitch "<style> [ms]" picks another (KT's A/B).
+enum {
+    kMSBDMenuSwitchInstant = 0,     // as 1.8.9.7
+    kMSBDMenuSwitchFadeUnder = 1,   // the old menu fades out under the new one (there at once); the highlight slides
+    kMSBDMenuSwitchCrossfade = 2,   // the old menu fades out and the new one fades in, together; the highlight slides
+    kMSBDMenuSwitchFadeOnly = 3,    // the old menu fades out under the new one; the highlight jumps (as a Mac's)
+    kMSBDMenuSwitchStyles = 4
+};
+#ifndef MSBD_MENU_SWITCH_STYLE
+#define MSBD_MENU_SWITCH_STYLE kMSBDMenuSwitchFadeUnder   // (KT's pick from the A/B sets this one line)
+#endif
+#define kMSBDMenuSwitchMs 80        // how long the old menu takes to go and the highlight to slide
+#define kMSBDMenuSwitchMaxMs 250    // (a debug value past this is clamped)
+typedef struct { double oldFade, newFade, slide; } MSBDMenuSwitchTimes;   // seconds; 0 = none
+// The times of one switch: style and ms (out of range: the shipped style, the clamp), Reduce Motion: nothing moves, as 1.8.9.7.
+static inline MSBDMenuSwitchTimes MSBDMenuSwitchFor(int style, int ms, int reduceMotion) {
+    MSBDMenuSwitchTimes t = { 0.0, 0.0, 0.0 };
+    if (style < 0 || style >= kMSBDMenuSwitchStyles) style = MSBD_MENU_SWITCH_STYLE;
+    if (ms < 0) ms = kMSBDMenuSwitchMs;
+    if (ms > kMSBDMenuSwitchMaxMs) ms = kMSBDMenuSwitchMaxMs;
+    if (reduceMotion || style == kMSBDMenuSwitchInstant || ms == 0) return t;
+    double s = ms / 1000.0;
+    t.oldFade = s;
+    if (style == kMSBDMenuSwitchCrossfade) t.newFade = s;
+    if (style != kMSBDMenuSwitchFadeOnly) t.slide = s;
+    return t;
+}

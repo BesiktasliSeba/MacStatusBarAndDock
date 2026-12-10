@@ -155,6 +155,9 @@ static void DMA5FollowEnd(UIView *stage);
 static void DMA5FollowStart(UIView *stage, BOOL back, BOOL again);
 static void DMA5FollowStep(UIView *st, CFTimeInterval now);
 static BOOL DMA5HasSceneHostView(UIView *stage);
+// (1.8.9.8: the restore after a respring, MSBDWindowCore.x)
+MSBD_INTERNAL BOOL DMRestorePlannedFrame(NSString *bundleID, CGRect *frame);   // (MSBDWindowCore.x: where the restore brings this app's window back)
+MSBD_INTERNAL void DMRestoreVeil(UIView *stage, NSString *bundleID);   // (MSBDWindowCore.x: kept invisible until the restored windows are shown together)
 static void DMA5HidePlaceholder(UIView *stage, NSString *from);
 static void DMA5HideUntilShown(UIView *stage);
 static void DMA5HoldEntranceFrame(UIView *stage);
@@ -262,6 +265,7 @@ static void DMEngineHoldDomain(NSString *tag, NSString *domain, NSDictionary *wa
 static NSString *DMEnginePrefsBackupDir(NSString *tag);
 static void DMEnginePrefsGiveBack(NSString *engineTag, NSString *why);
 static void DMEnginePrefsWatch(void);
+static void DMEngineStyleWatch(void);
 static NSString *DMEngineWarningText(NSString *lib, NSString *version, BOOL *needed);
 static CGSize DMEngineWindowMin(void);
 static BOOL DMEnlargeNewWindow(UIView *window);
@@ -1069,12 +1073,18 @@ static BOOL DMMilkyWayTakeAskedFrame(NSString *bundleID, CGRect *frame) {
 static void DMMarkOwnPlace(UIView *stage, CGRect frame);   // (1.7.5 item 13: opened at its own last place, DMCascadeStage)
 static BOOL DMEnlargeNewWindow(UIView *window) {
     CGSize screen = [UIScreen mainScreen].bounds.size;
-    BOOL pending = !CGRectIsNull(gPendingWindowFrame);
+    // (1.8.9.8: a window the restore brings back after a respring opens at its saved place -- it showed as a small card first, then grew there 0.9 s
+    //  later: iPadOS 15.6.1, 9 Dec. It counts as a place asked for, as gPendingWindowFrame)
+    CGRect planned = CGRectNull;
+    { NSString *pb = nil; @try { pb = [(AXWindowView *)window bundleIdentifier]; } @catch (id e) {}
+      if (![pb isKindOfClass:[NSString class]] || !gRestoringWindowsFlag() || !DMRestorePlannedFrame(pb, &planned) || CGRectIsEmpty(planned)) planned = CGRectNull; }
+    BOOL pending = !CGRectIsNull(gPendingWindowFrame) || !CGRectIsNull(planned);
+    CGRect pendingFrame = !CGRectIsNull(planned) ? planned : gPendingWindowFrame;
     // (MilkyWay's default place is x 0, y 100. Upside down it keeps its LANDSCAPE default size, 597 wide -- over 60% of the 834 pt portrait width,
     // so the size test alone took it for a big window and left it small and landscape-shaped: M1, MilkyWay4, orientation 2.)
     BOOL atDefault = fabs(window.frame.origin.x) < 1.0 && fabs(window.frame.origin.y - 100.0) < 1.0;
     if (!window || screen.width < 300.0 || (!pending && !atDefault && window.frame.size.width >= screen.width * 0.6)) return NO;
-    if (pending && CGRectEqualToRect(window.frame, gPendingWindowFrame)) return NO;
+    if (pending && CGRectEqualToRect(window.frame, pendingFrame)) return NO;
     // (no place asked for: where the app's window last was, as Zetsu's new windows (DMZetsuAdopt) and Aerial 5.0's (DMCascadeStage) open -- also the
     //  place the Mac Switcher gives a window it opens again (DMMSWRelaunchClosed) --, else where a new window opens, at Window Size's size, as on
     //  every engine (DMNewWindowFrame: at Default the middle place, its own copy here before 1.8.0 -- the same but for the Dock's limit); MilkyWay4
@@ -1083,7 +1093,7 @@ static BOOL DMEnlargeNewWindow(UIView *window) {
     if (![bundle isKindOfClass:[NSString class]]) bundle = nil;   // (none read: Window Size's window or Fill, as before App Window Sizes)
     NSValue *remembered = (!pending && bundle) ? gLastWindowFrames[bundle] : nil;
     CGRect usable = remembered ? DMLayoutFrame(@"fill") : CGRectNull;
-    CGRect big = pending ? gPendingWindowFrame
+    CGRect big = pending ? pendingFrame
                : (remembered && !CGRectIsNull(usable)) ? DMFitInto(remembered.CGRectValue, usable)
                : DMOpeningWindowFrameFor(bundle);   // (the app's own size, App Window Sizes; else Window Size's window, or Fill: New Windows Open at Fill)
     if (CGRectIsNull(big) || CGRectIsEmpty(big)) return NO;
@@ -1996,6 +2006,15 @@ static void DMZetsuAdopt(UIWindow *w) {
     DMLog([NSString stringWithFormat:@"[zetsu] new window for %@ at %@ -> %@%@%@", bundleID, NSStringFromCGRect(w.frame), NSStringFromCGRect(target), asked ? @" (asked for)" : (inTile ? @" (its tile: asked before its launch)" : @""), gRestoringWindowsFlag() ? @" (being restored)" : @""]);
     DMZetsuInstallLights(w);
     DMZetsuSyncAppOrientation(w);
+    // (1.8.9.8: brought back by the restore after a respring -- at its saved place from its first frame and invisible until the restored windows are
+    //  shown together, MSBDWindowCore.x DMRestoreVeil. Before, it stood at Zetsu's own small default size in the middle until the restore moved it
+    //  0.9 s later, with an animation: iPadOS 18.5, 9 Dec)
+    CGRect planned = CGRectNull;
+    if (gRestoringWindowsFlag() && DMRestorePlannedFrame(bundleID, &planned)) {
+        DMRestoreVeil(w, bundleID);
+        DMZetsuMove(w, planned, NO, nil);
+        DMLog([NSString stringWithFormat:@"[zetsu] %@: brought back by the restore -- at %@ from its first frame", bundleID, NSStringFromCGRect(planned)]);
+    }
     if (!CGRectIsNull(target) && !gRestoringWindowsFlag()) DMZetsuMove(w, target, NO, nil);
     if (MSBDZetsuOpensAtOwnPlace(asked, lastPlace != nil) && !CGRectIsNull(target)) DMMarkOwnPlace(w, target);   // (where its window last was: DMCascadeStage keeps it there)
     // (opened where we asked -- green from full screen back to where the window was, or a Window menu layout -- it stays there, as a Mac's window
@@ -3284,6 +3303,26 @@ static BOOL DMMSWKeepAwayHidden(UIView *v, BOOL hidden) {
 }
 %end
 %end   // ZetsuStyle group
+// The system's Light / Dark appearance, followed by every engine's window chrome at once (1.8.9.8). Each engine's chrome takes its light or dark
+// in its own pass: Zetsu's title and bottom bars and hairline edge when the window is built (DMRestyleZetsuWindow, from -didAddSubview:),
+// MilkyWay4's buttons and edge and Aerial 3's stage at their window's layout (DMRestyleWindowButtons, DMStyleStage), Aerial 5's at its theme
+// tick (DMAerial5ThemeIfChanged, which already follows). So a switch in Control Center or Settings reached an open Zetsu window only when it was
+// built again -- after a respring (iPadOS 18.5: the windows' bars kept the old colour while everything else changed) -- and a MilkyWay4 or Aerial 3
+// window only at its next layout. Every tick (the watcher's, screen on) the appearance is looked at; when it changed, each engine's own pass runs
+// again on its windows, the hidden and minimized ones too: the same functions, nothing new of the engines' touched.
+static UIUserInterfaceStyle gDMEngineStyleSeen = UIUserInterfaceStyleUnspecified;
+static void DMEngineStyleWatch(void) {
+    UIUserInterfaceStyle now = DMSystemInterfaceStyle();
+    if (now == gDMEngineStyleSeen) return;
+    BOOL first = gDMEngineStyleSeen == UIUserInterfaceStyleUnspecified;
+    gDMEngineStyleSeen = now;
+    if (first) return;   // (the first look: what is open was built in this appearance)
+    NSUInteger zetsu = 0, stages = 0;
+    if (DMZetsuInstalled()) for (UIWindow *w in DMZetsuAllWindows()) { DMRestyleZetsuWindow(w); zetsu++; }
+    for (UIView *v in DMAerialStagesAll()) { [v setNeedsLayout]; stages++; }   // (MilkyWay4's and Aerial 3's passes run at their layout)
+    DMLog([NSString stringWithFormat:@"[style] appearance now %@: %lu Zetsu windows restyled, %lu windows laid out again", now == UIUserInterfaceStyleDark ? @"dark" : @"light",
+           (unsigned long)zetsu, (unsigned long)stages]);
+}
 static BOOL gZetsuHooked = NO;
 // Zetsu's own items in the app icons' Haptic Touch menus ("Window" and "Split View") are taken out while Zetsu is our engine: opening an app in a
 // window is ours (Open Apps as Windows, the Window menu, the Dock), and it goes through Zetsu's in-process "ZetsuSwitcher" notification
@@ -5843,6 +5882,8 @@ static void DMMilkyWayToFullScreen(AXWindowView *window, NSString *bundleID, id 
     { NSString *b = nil; @try { b = [(AXWindowView *)created bundleIdentifier]; } @catch (id e) {}
       if ([b isKindOfClass:[NSString class]]) DMMSWNewStage(created, b); }   // (Mac Switcher: a window of another desktop is hidden before its first frame)
     DMAttachWindowFocus(created);
+    { NSString *b = nil; @try { b = [(AXWindowView *)created bundleIdentifier]; } @catch (id e) {}   // (1.8.9.8: brought back by the restore -- invisible until the
+      if ([b isKindOfClass:[NSString class]] && gRestoringWindowsFlag() && DMRestorePlannedFrame(b, NULL)) DMRestoreVeil(created, b); }   //  restored windows are shown together, at its place below)
     DMShowMilkyWayVeil(created);   // up before the enlarge below (and MilkyWay's own initial layout) ever runs, so none of it is seen mid-settle
     if (gFlexResize && [created respondsToSelector:NSSelectorFromString(@"setIsAspectLock:")])
         ((void (*)(id, SEL, BOOL))objc_msgSend)(created, NSSelectorFromString(@"setIsAspectLock:"), NO);   // the app can take any shape now, so no need to keep the screen's aspect ratio
@@ -5876,6 +5917,16 @@ static void DMMilkyWayToFullScreen(AXWindowView *window, NSString *bundleID, id 
 
 // ---- launching an app that already has a window shows that window (MilkyWay hook) ----
 static BOOL gMilkyWayHooked = NO;
+// The running engine's hooks are in (1.8.9.8: the restore after a respring starts once they are -- its windows are then placed and kept invisible from
+// their first frame, MSBDWindowCore.x DMRestoreStartReady)
+MSBD_INTERNAL BOOL DMEngineHooksIn(void) {
+    switch (DMActiveEngine()) {
+        case DMEngineZetsu: return gZetsuHooked;
+        case DMEngineAerial: return gAerialHooked;
+        case DMEngineMilkyWay: return gMilkyWayHooked;
+        default: return NO;
+    }
+}
 MSBD_INTERNAL void DMTryHookMilkyWay(int attempt) {
     if (gMilkyWayHooked) return;
     if (DMMilkyWayInstalled() && DMActiveEngine() != DMEngineMilkyWay) {
@@ -8319,7 +8370,8 @@ static void DMAerial5AdoptNewStage(UIView *stage) {
     for (int i = 1; i <= 20; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.03 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ UIView *st = weakNew; if (st) { DMAerial5Lights(); DMAerial5Theme(st); } });
     if (gRestoringWindowsFlag()) {
         objc_setAssociatedObject(stage, kA5AttachedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // restored windows go back where they were
-        if (!DMA5HasSceneHostView(stage)) DMA5HideUntilShown(stage);   // (and appear once their app's picture is in: DMA5WatchSceneHost)
+        DMRestoreVeil(stage, bundle);   // (1.8.9.8: invisible until the restored windows are shown together -- they faded in one by one, iPadOS 15.6.1, 9 Dec)
+        if (!DMA5HasSceneHostView(stage)) DMA5HideUntilShown(stage);   // (and appear once their app's picture is in: DMA5WatchSceneHost; not when veiled)
     }
     else if (!stage.hidden && DMA5MacGeometry() && gVeilSnap && gStageCover && CACurrentMediaTime() - gVeilColorTime < 6.0) {   // out of the full-screen app
         // (green with no place of its own: placed as any new window first -- Fit to Window's tile, or kept off the other windows --, and it flies in
@@ -8338,6 +8390,61 @@ static void DMAerial5AdoptNewStage(UIView *stage) {
     [gA5StageCache addObject:stage];
     DMA5SyncHostMask(stage);
     DMAerial5Lights();
+}
+// A window the restore brought back is ready to be shown (1.8.9.8, MSBDWindowCore.x DMRestoreReveal): its app has drawn its first frame (FrontBoard's
+// content state 2, as Aerial 5's DMA5WatchSceneHost waits for), Aerial 5's stage has the app's picture in it, MilkyWay4's cover over a window still
+// laying out is gone (DMShowMilkyWayVeil) and its app's picture is at the window's size (DMMilkyWayContentAtSize). One kept away by the Mac Switcher
+// (another desktop) or minimized waits for nothing.
+// MilkyWay4 (iPadOS 15.6.1, 9 Dec, 5 of 5 resprings): the app of a window brought back first draws at MilkyWay's default window size, then at its saved
+// place's. The veil's own check (DMMilkyWayContentCaughtUp) lets a window whose app has no layer host yet through -- right for the veil, too early
+// here: Tips' picture sat smaller in the window's bottom right and jumped to the whole window 0.1-0.23 s after the reveal. Now the app's layer host
+// must be inside the window's content view, as large as it and at its origin; at most 1.5 s from the first look (an app that never fills its window
+// is shown as it is then, with the others).
+static const void *kMWSizeWaitKey = &kMWSizeWaitKey;
+static BOOL DMMilkyWayContentAtSize(UIView *window, NSString **geo) {
+    UIView *content = nil;
+    @try { content = [window valueForKey:@"contentView"]; } @catch (id e) {}
+    if (![content isKindOfClass:[UIView class]]) return YES;   // (no such view: nothing to wait for)
+    CGRect want = content.bounds;
+    NSMutableArray *hosts = [NSMutableArray array];
+    DMCollectContextLayerHosts(content, hosts);
+    NSMutableString *g = [NSMutableString stringWithFormat:@"content %.0f x %.0f, %lu layer host(s)", want.size.width, want.size.height, (unsigned long)hosts.count];
+    BOOL ok = hosts.count > 0;
+    for (UIView *h in hosts) {
+        CGRect r = [h convertRect:h.bounds toView:content];
+        [g appendFormat:@" %@", NSStringFromCGRect(r)];
+        if (fabs(CGRectGetMinX(r) - CGRectGetMinX(want)) > 2.0 || fabs(CGRectGetMinY(r) - CGRectGetMinY(want)) > 2.0 || fabs(r.size.width - want.size.width) > 2.0 || fabs(r.size.height - want.size.height) > 2.0) ok = NO;
+    }
+    if (geo) *geo = g;
+    return ok;
+}
+MSBD_INTERNAL BOOL DMRestoreWindowReady(UIView *stage) {
+    if (!stage) return YES;
+    if ([objc_getAssociatedObject(stage, kMSWAwayKey) boolValue] || DMStageMinimized(stage)) return YES;
+    NSString *bundle = DMStageBundle(stage);
+    if (!bundle.length) return YES;
+    if (DMA5SceneContent(bundle) != 2) return NO;
+    if (gAerialFlavor == 5 && DMActiveEngine() == DMEngineAerial && !DMA5HasSceneHostView(stage)) return NO;
+    UIView *mwVeil = objc_getAssociatedObject(stage, kMWVeilViewKey);
+    if (mwVeil.superview && mwVeil.alpha > 0.01) return NO;
+    if (DMActiveEngine() == DMEngineMilkyWay && gFlexResize) {
+        NSString *geo = nil;
+        BOOL atSize = DMMilkyWayContentAtSize(stage, &geo);
+        NSNumber *since = objc_getAssociatedObject(stage, kMWSizeWaitKey);
+        CFTimeInterval now = CACurrentMediaTime();
+        if (!atSize && !since) {
+            objc_setAssociatedObject(stage, kMWSizeWaitKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            DMLog([NSString stringWithFormat:@"[restore] %@: waits for its app's picture at the window's size (%@)", bundle, geo]);
+            return NO;
+        }
+        if (!atSize && now - since.doubleValue < 1.5) return NO;
+        if (!since || since.doubleValue > 0) {
+            objc_setAssociatedObject(stage, kMWSizeWaitKey, @(-1.0), OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (logged once)
+            DMLog(since ? [NSString stringWithFormat:@"[restore] %@: %@ after %.2f s (%@)", bundle, atSize ? @"its app's picture is at the window's size" : @"shown as it is", now - since.doubleValue, geo]
+                        : [NSString stringWithFormat:@"[restore] %@: its app's picture is at the window's size at the first look (%@)", bundle, geo]);
+        }
+    }
+    return YES;
 }
 // iPad 2 (2026-09-24, requirement: "Aerial's own look shows first, then ours is applied, clearly visible"): the 0.2 s watcher found a new window up to 0.2 s
 // after Aerial added it, so its first frames were drawn with Aerial's own chrome. This run-loop observer runs right before Core Animation commits
@@ -8965,6 +9072,7 @@ MSBD_INTERNAL CGRect MSBDLeg_DMDockTargetFor(NSString *bundle, NSString **what) 
 MSBD_INTERNAL BOOL MSBDLeg_DMEngineHelperInstalled(void) { return DMEngineHelperInstalled(); }
 MSBD_INTERNAL void MSBDLeg_DMEnginePrefsGiveBack(NSString *engineTag, NSString *why) { DMEnginePrefsGiveBack(engineTag, why); }
 MSBD_INTERNAL void MSBDLeg_DMEnginePrefsWatch(void) { DMEnginePrefsWatch(); }
+MSBD_INTERNAL void MSBDLeg_DMEngineStyleWatch(void) { DMEngineStyleWatch(); }
 #if DEBUG
 MSBD_INTERNAL NSString *MSBDLeg_DMEngineWarningText(NSString *lib, NSString *version, BOOL *needed) { return DMEngineWarningText(lib, version, needed); }
 #endif

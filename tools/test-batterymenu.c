@@ -269,6 +269,39 @@ int main(void) {
           near(tiny.w, 10 * 0.905 * 0.8) && near(tiny.w, tiny.h * 1.5) && none.w == 0 && none.h == 0);
     MSBDBattPlugBox big = MSBDBattPlugPlace(26.5 * 1.35, 12 * 1.35);
     check("  ... at a larger Menu Bar Size it grows with the battery", near(big.h, pb.h * 1.35) && near(big.x, pb.x * 1.35));
+    // ---- 1.8.9.8 (179): an unstable power source (an under-powered hub or dock): its line, its plug, the bar's battery steady while the power flaps
+    uint64_t unst = MSBDChargeStateWord(kMSBDChargeStateUnstable, 80, 1);
+    check("unstable source: \"Using Battery: Power Source Unstable\", the plug, the job's own (no reason decided under it), Charge to Full Now offered",
+          !strcmp(MLINE(unst, 82, kMSBDWhyNone, 0), "Using Battery: Power Source Unstable") && MSBDBattHoldPlug(unst) && MSBDBattOurHold(unst)
+          && MSBDChargeOffersFullNow(unst, 80) && !MSBDBattHoldPlug(MSBDChargeStateWord(kMSBDChargeStateUnstable, 80, 0)));
+    check("the battery kept steady while the Charge Limit is on (its job running with a limit), not with no job, the limit off, or paused",
+          MSBDBattPowerSteadyOn(hold) && MSBDBattPowerSteadyOn(MSBDChargeStateWord(kMSBDChargeStateOff, 80, 0)) && !MSBDBattPowerSteadyOn(0)
+          && !MSBDBattPowerSteadyOn(MSBDChargeStateWord(kMSBDChargeStateOff, kMSBDChargeLimitOff, 1)));
+    {
+        MSBDBattPowerDeb d = MSBD_BATT_POWER_DEB_INIT; double again = -1;
+        int first = MSBDBattPowerTake(&d, 0, 0, &again), plugIn = MSBDBattPowerTake(&d, 1, 100, &again), unplug = MSBDBattPowerTake(&d, 0, 400, &again);
+        check("steady power: the first state, a plug-in and an unplug 5 minutes later all show at once (no wait)", first && plugIn && unplug && d.shown == 0);
+        MSBDBattPowerDeb s = MSBD_BATT_POWER_DEB_INIT; int shownChanges = 0, prevShown = -1;
+        // the 9 Dec storm as iOS saw it on hold: on power ~2 s of every ~6.5 s for 30 minutes, from on battery
+        MSBDBattPowerTake(&s, 0, 0, NULL); prevShown = s.shown;
+        for (double t = 10; t < 10 + 1800; t += 6.5) {
+            MSBDBattPowerTake(&s, 1, t, NULL); if (s.shown != prevShown) { shownChanges++; prevShown = s.shown; }
+            MSBDBattPowerTake(&s, 0, t + 2, NULL); if (s.shown != prevShown) { shownChanges++; prevShown = s.shown; }
+        }
+        check("the 9 Dec storm (on power 2 s of every 6.5 s, 30 minutes: 277 bolts with iOS's own battery): the battery changes twice, then stays (on battery)",
+              shownChanges == 2 && s.shown == 0);
+        double last = 10 + 6.5 * 276 + 2, t1 = last + 3;
+        int early = MSBDBattPowerTake(&s, 1, t1, &again);
+        check("  ... on power for good 3 s after the storm's last drop: not shown yet, asked again 5 s after it began", !early && near(again, t1 + 5));
+        check("  ... shown at 5 s", MSBDBattPowerTake(&s, 1, t1 + 5, &again) && s.shown == 1);
+        int dropEarly = MSBDBattPowerTake(&s, 0, t1 + 100, &again), dropLate = MSBDBattPowerTake(&s, 0, t1 + 110, &again);
+        check("  ... unplugged 100 s later, in the storm's 10 minutes: on battery shows after 10 s", !dropEarly && dropLate && s.shown == 0);
+        check("  ... more than 10 minutes after the storm's last flap: at once again", MSBDBattPowerTake(&s, 1, last + 700, &again) && s.shown == 1);
+        MSBDBattPowerDeb f = MSBD_BATT_POWER_DEB_INIT;
+        MSBDBattPowerTake(&f, 1, 0, NULL); MSBDBattPowerTake(&f, 0, 50, NULL); MSBDBattPowerTake(&f, 1, 60, NULL);
+        check("re-seating a cable (off, back 10 s later): shown at once both ways; the next change waits (the power flapped)",
+              f.shown == 1 && !MSBDBattPowerTake(&f, 0, 65, &again));
+    }
     printf("(with the Charge Limit's job: its line and row checked)\n");
 #else
     printf("(no Charge Limit job in this tree: its line and row are not compiled)\n");

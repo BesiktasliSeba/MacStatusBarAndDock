@@ -49,9 +49,11 @@ enum { kMSBDChargeAllow = 0, kMSBDChargeHold = 1, kMSBDChargeDown = 2 };
 // What the bar and Settings show (bits 0-7 of the state word): limit off or not on power; charging to the limit; on hold at the limit; coming
 // down to it; charging to full for Charge to Full Now (until unplugged); not running (a start loop or the tweak not meant to run); charging to
 // full for the monthly full charge (an hour at full, then back down: the helper's own, MSBDChargeDecide answers ToFull for both); charging can't
-// be paused (the hold lets charge in on this iPad with this adapter, MSBDChargeLeverCheck: iPadOS charges as always until the cable comes out).
+// be paused (the hold lets charge in on this iPad with this adapter, MSBDChargeLeverCheck: iPadOS charges as always until the cable comes out);
+// 1.8.9.8: using the battery because the power source is unstable (MSBDChargeIn unstable: down to MSBDChargeUnstableFloor of the limit, then iPadOS's
+// own charging for the rest of the plug-in).
 enum { kMSBDChargeStateOff = 0, kMSBDChargeStateCharging = 1, kMSBDChargeStateOnHold = 2, kMSBDChargeStateComingDown = 3, kMSBDChargeStateToFull = 4,
-       kMSBDChargeStateStopped = 5, kMSBDChargeStateMonthlyFull = 6, kMSBDChargeStateCantHold = 7 };
+       kMSBDChargeStateStopped = 5, kMSBDChargeStateMonthlyFull = 6, kMSBDChargeStateCantHold = 7, kMSBDChargeStateUnstable = 8 };
 
 static inline int MSBDChargeLimitOn(int limit) { return limit >= 1 && limit < kMSBDChargeLimitOff; }
 // The limit as stored: 80, 85, 90 or 95 (Apple's steps, iOS 18 / macOS 26); anything else is off (a debug build's test limit goes through
@@ -113,12 +115,29 @@ typedef struct {
     int noChargePause;  // on power below the limit, but no net charge enters the battery (a weak USB host/adapter after 3 minutes, or an explicit
                         // non-charging state from the battery): let go of stay-awake so iPad can idle-sleep instead of draining on the cable, and raise
                         // stay-awake again as soon as net charge enters
+    int unstable;       // 1.8.9.8: the power source is unstable in this plug-in (MSBDChargeSourceUnstable: it went away and came back again and again --
+                        // an under-powered USB-C hub or dock that collapses whenever iPad draws from it). Every state in which iPad takes power from it
+                        // (charging, the hold) makes it collapse and come back every few seconds, each time with iPadOS's charging chime; the cut is the
+                        // one state that keeps it quiet. So at or above the limit the battery is used (the cut) instead of held, and a cut under way goes
+                        // on down to the floor (MSBDChargeUnstableFloor), then lets go once (unstableLetGo): iPadOS's own charging for the rest of the
+                        // plug-in. Only with coming down on (off: never the battery while plugged in) and where the cut takes.
+    int unstableLetGo;  // the cut on an unstable source reached the floor and let go in this plug-in: no such cut again until the cable comes out
 } MSBDChargeIn;
 typedef struct {
     int action;         // kMSBDChargeAllow / Hold / Down
     int keepAwake;      // keep the iPad from idle sleep (charging toward the limit: the helper must see it get there)
     int state;          // kMSBDChargeState...
 } MSBDChargeOut;
+// The floor a cut on an unstable source comes down to: 20 % under the limit, never under 50 % (80 % -> 60 %), and at least 5 % under the limit
+// (a low Run on Power Adapter level), never under 20 % (nothing is cut there).
+#define MSBD_CHARGE_UNSTABLE_FLOOR_BELOW 20
+#define MSBD_CHARGE_UNSTABLE_FLOOR_MIN 50
+static inline int MSBDChargeUnstableFloor(int limit) {
+    int f = limit - MSBD_CHARGE_UNSTABLE_FLOOR_BELOW;
+    if (f < MSBD_CHARGE_UNSTABLE_FLOOR_MIN) f = MSBD_CHARGE_UNSTABLE_FLOOR_MIN;
+    if (f > limit - 5) f = limit - 5;
+    return f < 20 ? 20 : f;
+}
 
 static inline MSBDChargeOut MSBDChargeDecide(MSBDChargeIn in) {
     // (the hold's check under way: kept awake while the hold stays up -- a trial's too -- for the check's minutes)
@@ -141,6 +160,11 @@ static inline MSBDChargeOut MSBDChargeDecide(MSBDChargeIn in) {
     if (in.holdIgnored) { o.state = kMSBDChargeStateCantHold; return o; }   // (a cut that ends where nothing holds would only come back, again and again)
     if (in.soc < 20) { o.keepAwake = (!MSBD_CHARGE_WEAK_SLEEP_SHIPPED || !in.noChargePause) ? 1 : 0; o.state = kMSBDChargeStateCharging; return o; }   // never hold or cut a nearly empty battery
     int limit = in.limit;
+    // an unstable power source (MSBDChargeIn unstable): the cut instead of the hold at or above the limit, a cut under way on down to the floor
+    if (in.unstable && in.comeDown && !in.cutIgnored && !in.unstableLetGo &&
+        (in.soc >= limit || (in.prev == kMSBDChargeDown && in.soc > MSBDChargeUnstableFloor(limit)))) {
+        o.action = kMSBDChargeDown; o.keepAwake = 1; o.state = kMSBDChargeStateUnstable; return o;
+    }
     if (in.soc > limit) {
         // a percent or two over the limit (the gauge settling after a hold, a level that passed the limit between two readings, plugged in at
         // 81 %): held there -- unless already coming down, which goes on down to the limit. A hold on trial stays one, however far over.
@@ -202,6 +226,12 @@ static inline int MSBDChargeCalibrationDone(double fullSince, double now) { retu
 // "charging allowed" to the battery again (a hold left behind by a restarted powerd; BattSafePro's fix for the same).
 static inline int MSBDChargeNeedsPulse(int action, int plugged, int isCharging, int fullyCharged, int soc, double allowedFor, double sinceLastPulse) {
     return action == kMSBDChargeAllow && plugged && !isCharging && !fullyCharged && soc < 95 && allowedFor >= 180 && sinceLastPulse >= 600;
+}
+// 1.8.9.8: ... but not where it cannot help and would only change the intake for nothing (an 18.5 iPad, 9 Dec: 4 raise-and-let-go inside an under-powered
+// hub's storm, reasons 0x80 / 0x2080): the battery says the power is short (NotChargingReason bit 7: the adapter cannot cover the load; the PMU
+// iPads' cut), the power source went away and came back in the last 10 minutes (sinceLastBlip, < 0: none seen), or it is unstable.
+static inline int MSBDChargePulseSkipped(uint64_t ncr, double sinceLastBlip, int unstable) {
+    return (ncr & MSBD_NCR_NO_POWER) != 0 || (sinceLastBlip >= 0 && sinceLastBlip < 600) || unstable;
 }
 // The hold and the cut checked against the battery. One takes when no charge goes in (Amperage at most 100 mA) once the battery has settled (holds
 // took within 20-30 s on the M1 and the iPad 2). Each stretch of charge going in while one is up is checked from its own start: still going in 2
@@ -290,6 +320,109 @@ static inline int MSBDChargeQuietAfterCut(double sinceCutEnd, MSBDChargeAdapter 
     if (sinceCutEnd < 0 || sinceCutEnd > MSBD_CHARGE_QUIET_SECONDS) return 0;
     return !(atCutEnd.watts > 0 && now.watts > 0 && !MSBDChargeSameAdapter(atCutEnd, now));
 }
+// ---- 1.8.9.8 (179): a power source that goes away and comes back -- an under-powered USB-C hub or dock (an 18.5 iPad, 9 Dec: a weaker charger behind an
+// Anker hub, 5 V only: whenever iPad drew from the hub its power collapsed for ~4.5 s of every ~6.5 s, iPad read the adapter as 3 W, kind 0 -- it
+// fed the hub -- then the adapter again, and each return was iPadOS's charging chime and our plug; under our cut, which keeps iPad from drawing, 9
+// isolated drops an hour). 1.8.9.7 took one such drop during its cut for the cable coming out: it let go of the cut at 82 %, held with iPadOS's
+// charge limit (iPad drawing again), and ~200 chimes followed in 80 minutes. Now the adapter gone and back (the same one) within
+// MSBD_CHARGE_BLIP_GRACE is a blip: while the job's cut or hold is up the cable counts as in through the grace (MSBDChargeBlipStep kMSBDBlipAway),
+// and as out only once the grace has passed with no adapter, or another adapter is in. Blips are counted in every state (the self-check, the mark).
+#define MSBD_CHARGE_BLIP_GRACE 20.0
+#define MSBD_CHARGE_BLIP_RING 4
+typedef struct {
+    double awaySince;                   // the adapter read away (0: not away now)
+    int graced;                         // ... while the job's cut or hold was up: counted as in until the grace ends
+    MSBDChargeAdapter before;           // the adapter at the last look that read it in
+    double at[MSBD_CHARGE_BLIP_RING];   // when the last blips came back (0: none)
+    int count;                          // blips counted (the job's log)
+    double away;                        // how long the last one was away
+} MSBDChargeBlips;
+enum { kMSBDBlipNone = 0, kMSBDBlipAway = 1, kMSBDBlipBack = 2, kMSBDBlipOut = 3 };
+// One look: pluggedRead (the cable as read: MSBDChargePlugged), oursUp (the job's cut or hold is up), the adapter now. None: nothing to do; Away: in
+// the grace, the cable counted as in; Back: the same adapter back within the grace (a blip, counted); Out: the cable out now -- the grace passed
+// with no adapter, or another adapter came in during it (a real unplug and plug-in). Away and back with ours not up: out as always, but counted.
+static inline int MSBDChargeBlipStep(MSBDChargeBlips *c, int pluggedRead, int oursUp, MSBDChargeAdapter now, double t) {
+    if (pluggedRead) {
+        int r = kMSBDBlipNone;
+        if (c->awaySince > 0) {
+            double away = t - c->awaySince;
+            // (the same adapter: kind, ID and name as before it went; no figure on one side -- the driver not settled yet -- cannot tell: the same)
+            int same = c->before.watts <= 0 || now.watts <= 0 || MSBDChargeSameAdapter(c->before, now);
+            if (same && away >= 0 && away <= MSBD_CHARGE_BLIP_GRACE) {
+                int slot = 0;
+                for (int i = 1; i < MSBD_CHARGE_BLIP_RING; i++) if (c->at[i] < c->at[slot]) slot = i;
+                c->at[slot] = t; c->count++; c->away = away; r = kMSBDBlipBack;
+            } else if (c->graced && !same) r = kMSBDBlipOut;
+            c->awaySince = 0; c->graced = 0;
+        }
+        if (now.watts > 0) c->before = now;
+        return r;
+    }
+    if (c->awaySince <= 0) { c->awaySince = t; c->graced = oursUp; }
+    if (!c->graced) return kMSBDBlipNone;
+    if (t - c->awaySince < MSBD_CHARGE_BLIP_GRACE) return kMSBDBlipAway;
+    c->graced = 0;
+    return kMSBDBlipOut;
+}
+static inline int MSBDChargeBlipsWithin(const MSBDChargeBlips *c, double t, double window) {
+    int n = 0;
+    for (int i = 0; i < MSBD_CHARGE_BLIP_RING; i++) if (c->at[i] > 0 && t >= c->at[i] && t - c->at[i] <= window) n++;
+    return n;
+}
+static inline double MSBDChargeSinceLastBlip(const MSBDChargeBlips *c, double t) {   // (< 0: none)
+    double last = 0;
+    for (int i = 0; i < MSBD_CHARGE_BLIP_RING; i++) if (c->at[i] > last) last = c->at[i];
+    return last > 0 && t >= last ? t - last : -1;
+}
+// The source is unstable (MSBDChargeIn unstable) after 3 blips within 10 minutes (9 Dec: 4 within 47 s at 12:26-12:27; on hold, a blip every
+// ~6.5 s). Not 2: a person re-seating a cable twice is not a hub that collapses. Marked for the plug-in, with the adapter it was seen with
+// (MSBDChargeUnstableKept); never remembered across a real unplug: a good USB-C PD charger reads the same kind and name as a weak one, and on the
+// next plug-in three blips mark it again within seconds (each one quiet: MSBDChargeReplugQuiet).
+#define MSBD_CHARGE_UNSTABLE_BLIPS 3
+#define MSBD_CHARGE_UNSTABLE_WINDOW 600.0
+#define MSBD_CHARGE_UNSTABLE_OUT 120.0          // (s: out longer than this -- not a hub that latched off for a while -- the mark goes)
+#define MSBD_CHARGE_UNSTABLE_KEEP (24 * 3600.0) // (s after its last blip: the mark goes, as a plug-in of a day with no blip has shown nothing)
+static inline int MSBDChargeSourceUnstable(const MSBDChargeBlips *c, double t) {
+    return MSBDChargeBlipsWithin(c, t, MSBD_CHARGE_UNSTABLE_WINDOW) >= MSBD_CHARGE_UNSTABLE_BLIPS;
+}
+// The mark kept at this look: not a day without a blip, not out for more than MSBD_CHARGE_UNSTABLE_OUT (outSince: when it went out, 0 never;
+// also at the first look after it is in again -- the job may not have looked while it was out), and, in, the same adapter (no figure: cannot
+// tell, kept).
+static inline int MSBDChargeUnstableKept(MSBDChargeAdapter marked, double lastBlip, int pluggedRead, MSBDChargeAdapter now, double outSince, double t) {
+    if (lastBlip <= 0 || t - lastBlip > MSBD_CHARGE_UNSTABLE_KEEP) return 0;
+    if (outSince > 0 && t - outSince > MSBD_CHARGE_UNSTABLE_OUT) return 0;
+    return !pluggedRead || marked.watts <= 0 || now.watts <= 0 || MSBDChargeSameAdapter(marked, now);
+}
+// SpringBoard (statusbar/ChargeQuiet.x), while the Charge Limit is on (limitOn: the job's state word): the charging chime and the screen wake for a
+// power change are skipped when the SAME adapter comes back within MSBD_CHARGE_REPLUG_QUIET of going (a blip of the source, not a plug-in), and,
+// after 2 of those within 2 minutes, for every return of that adapter until 10 minutes after the last one (a storm whose drops it missed). Also
+// while the job's state word says its cut is up (coming down, an unstable source: a job that ended or restarted mid-cut lets the power back in
+// without its note). Another adapter, or the same one back after longer, chimes and wakes as always. What SpringBoard keeps: the adapter at its
+// last look on power (lastIn), when the power went (wentAt; 0 never seen), when the last two quiet returns were (and for which going: a chime and
+// a wake for one return count once), and until when a storm's returns are quiet (stormTill: 10 minutes after its last quiet return).
+#define MSBD_CHARGE_REPLUG_QUIET 30.0
+#define MSBD_CHARGE_REPLUG_BURST 120.0
+#define MSBD_CHARGE_REPLUG_BURST_QUIET 600.0
+typedef struct { MSBDChargeAdapter lastIn; int on; double wentAt, quietAt[2], quietFor, stormTill; } MSBDChargeReplug;
+static inline void MSBDChargeReplugSeen(MSBDChargeReplug *r, int connected, MSBDChargeAdapter a, double t) {
+    if (connected) { if (a.watts > 0) r->lastIn = a; r->on = 1; return; }
+    if (r->on) r->wentAt = t;
+    r->on = 0;
+}
+static inline int MSBDChargeReplugQuiet(MSBDChargeReplug *r, int limitOn, int cutUp, MSBDChargeAdapter now, double t) {
+    if (!limitOn || r->lastIn.watts <= 0 || now.watts <= 0 || !MSBDChargeSameAdapter(r->lastIn, now)) return 0;
+    if (cutUp) return 1;
+    int blip = r->wentAt > 0 && t >= r->wentAt && t - r->wentAt <= MSBD_CHARGE_REPLUG_QUIET;
+    int storm = r->stormTill > 0 && t <= r->stormTill;
+    if (!blip && !storm) return 0;
+    if (r->quietFor != r->wentAt || !blip) {   // (one return counted once: its chime and its wake ask alike)
+        int old = r->quietAt[0] <= r->quietAt[1] ? 0 : 1;
+        r->quietAt[old] = t; r->quietFor = r->wentAt;
+        double gap = r->quietAt[0] > r->quietAt[1] ? r->quietAt[0] - r->quietAt[1] : r->quietAt[1] - r->quietAt[0];
+        if (storm || (r->quietAt[0] > 0 && r->quietAt[1] > 0 && gap <= MSBD_CHARGE_REPLUG_BURST)) r->stormTill = t + MSBD_CHARGE_REPLUG_BURST_QUIET;
+    }
+    return 1;
+}
 // When a new cut may start. Every end of a cut lights the Lock Screen, so cuts must never come and go in a loop, whatever the cause: at most one
 // start per 30 minutes, and none for the rest of a plug-in once a cut ended as "cable out" but the cable read in again right after (the
 // adapter reading was wrong: holding instead is safe). A real unplug (the cable out with no cut of ours up) clears that.
@@ -320,6 +453,8 @@ static inline void MSBDChargeFooterText(uint64_t word, int limitPref, int comeDo
             case kMSBDChargeStateToFull: snprintf(now, sizeof now, "Charging to 100%% until iPad is unplugged.\n\n"); break;
             case kMSBDChargeStateMonthlyFull: snprintf(now, sizeof now, "Monthly full charge: charging to 100%%, then back to %d%%.\n\n", at); break;
             case kMSBDChargeStateCantHold: snprintf(now, sizeof now, "%s\n\n", MSBD_CHARGE_CANT_PAUSE_TEXT); break;
+            case kMSBDChargeStateUnstable: snprintf(now, sizeof now, "The power source keeps dropping out while iPad uses it, so iPad uses its battery until it is "
+                                                    "down to %d%%, then charges as usual.\n\n", MSBDChargeUnstableFloor(at)); break;
             default: break;
         }
     }
@@ -337,7 +472,7 @@ static inline void MSBDChargeFooterText(uint64_t word, int limitPref, int comeDo
 static inline int MSBDChargeOffersFullNow(uint64_t word, int limitPref) {
     int state = MSBDChargeWordState(word);
     return (MSBDChargeLimitOn(MSBDChargeLimitFromPref(limitPref)) || MSBDChargeLimitOn(MSBDChargeWordLimit(word))) && ((word >> 17) & 1) && MSBDChargeWordPlugged(word) &&
-           (state == kMSBDChargeStateCharging || state == kMSBDChargeStateOnHold || state == kMSBDChargeStateComingDown);
+           (state == kMSBDChargeStateCharging || state == kMSBDChargeStateOnHold || state == kMSBDChargeStateComingDown || state == kMSBDChargeStateUnstable);
 }
 
 // A hold or an adapter cut of the Charge Limit's that no helper holds any more: powerd can keep what a helper held after the helper is gone (the

@@ -11,6 +11,7 @@
 #  4. made-to-fail copies: each takes one part of the fix out and must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/PointerRegion.sec"
 msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
@@ -18,7 +19,7 @@ msbd_m08_sb() {
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
        { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
 }
-if [ -n "$DI_SB_X" ]; then X0="$DI_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar-base.x"; { cat "$W/sb-m08/StatusBar-base.x"; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; awk '/^\/\/ ==== the trampolines/{exit} {print}' ../statusbar/MSBDDisplayRegistry.m; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; } > "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi; P0="$W/PointerRegion.sec"; N0=../statusbar/MSBDNativeWindowFinder.m; R0=crashmap-rules.txt
+if [ -n "$DI_SB_X" ]; then X0="$DI_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar-base.x"; { cat "$W/sb-m08/StatusBar-base.x"; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; awk '/^\/\/ ==== the trampolines/{exit} {print}' ../statusbar/MSBDDisplayRegistry.m; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; } > "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi; P0="$W/PointerRegion.sec"; N0=../statusbar/MSBDNativeWindowFinder.m; R0=crashmap-rules.txt
 fails=0
 
 # ---- 1. the rules ----

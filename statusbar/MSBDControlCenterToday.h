@@ -68,6 +68,7 @@ MSBD_INTERNAL void MSBDCC_DMCCAutoAddTestList(NSString *mid, BOOL add);
 MSBD_INTERNAL void MSBDCC_DMCCPDebugTrigger(NSString *cmd);
 #endif
 MSBD_INTERNAL void MSBDCC_DMCCPPrefsChanged(void);
+MSBD_INTERNAL void MSBDCC_DMCCPStyleFollow(void);
 MSBD_INTERNAL BOOL MSBDCC_DMCCPanelEscape(NSSet<UIPress *> *presses);
 MSBD_INTERNAL void MSBDCC_DMCCPanelInit(void);
 MSBD_INTERNAL BOOL MSBDCC_DMCCPanelLeavesDesktop(void);
@@ -352,6 +353,7 @@ MSBD_INTERNAL const void * MSBDCCCore_kLogoKey(void);
 #define DMCCPDebugTrigger MSBDCC_DMCCPDebugTrigger
 #endif
 #define DMCCPPrefsChanged MSBDCC_DMCCPPrefsChanged
+#define DMCCPStyleFollow MSBDCC_DMCCPStyleFollow
 #define DMCCPanelEscape MSBDCC_DMCCPanelEscape
 #define DMCCPanelInit MSBDCC_DMCCPanelInit
 #define DMCCPanelLeavesDesktop MSBDCC_DMCCPanelLeavesDesktop

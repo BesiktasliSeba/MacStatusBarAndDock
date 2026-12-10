@@ -2475,6 +2475,17 @@ static void DMCCPWillPresent(void) {
     DMLog([NSString stringWithFormat:@"[ccpanel] about to show: the window engine %.2f ms, the tiles %.2f ms", engineMs, (CACurrentMediaTime() - tt) * 1000.0]);
 #endif
 }
+// A Light / Dark switch while Control Center shows: the panel's own style was set only as it presented (DMCCPWillPresent), so the panel and
+// Apple's modules in it kept the old one until Control Center was closed and opened again -- and on 15-17 the Dark Mode button itself is in
+// Apple's Display module, inside our panel. The watcher's tick, while Control Center is up, brings the panel to the system's at once (the
+// first tick after the switch); the same style does nothing.
+static void DMCCPStyleFollow(void) {
+    if (!gCCPOn || !gCCPShown || !gCCPPanel) return;
+    UIUserInterfaceStyle now = DMSystemInterfaceStyle();
+    if (gCCPPanel.overrideUserInterfaceStyle == now) return;
+    gCCPPanel.overrideUserInterfaceStyle = now;
+    DMLog([NSString stringWithFormat:@"[ccpanel] appearance now %@ while it shows: the panel follows", now == UIUserInterfaceStyleDark ? @"dark" : @"light"]);
+}
 static void DMCCPWillPresentHook(id self, SEL _cmd) {
     o_DMCCPWillPresent(self, _cmd);
     gCCPShown = YES;
@@ -8051,6 +8062,7 @@ MSBD_INTERNAL void MSBDCC_DMCCAutoAddTestList(NSString *mid, BOOL add) { DMCCAut
 MSBD_INTERNAL void MSBDCC_DMCCPDebugTrigger(NSString *cmd) { DMCCPDebugTrigger(cmd); }
 #endif
 MSBD_INTERNAL void MSBDCC_DMCCPPrefsChanged(void) { DMCCPPrefsChanged(); }
+MSBD_INTERNAL void MSBDCC_DMCCPStyleFollow(void) { DMCCPStyleFollow(); }
 MSBD_INTERNAL BOOL MSBDCC_DMCCPanelEscape(NSSet<UIPress *> *presses) { return DMCCPanelEscape(presses); }
 MSBD_INTERNAL void MSBDCC_DMCCPanelInit(void) { DMCCPanelInit(); }
 MSBD_INTERNAL BOOL MSBDCC_DMCCPanelLeavesDesktop(void) { return DMCCPanelLeavesDesktop(); }

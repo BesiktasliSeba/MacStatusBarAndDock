@@ -23,7 +23,10 @@ prep() {
   awk '/^static BOOL gBattHoldPlug = NO;/ {f=1} f && /^#endif/ {exit} f {print}' "$bm" > "$dir/bi-hold.inc"
   { grep -E '^#define MSBD_BATT_PLUG_(BODY|HEIGHT|HALO)_SHARE ' ../common/BatteryMenu.h
     grep -E '^typedef struct \{ double x, y, w, h, halo; \} MSBDBattPlugBox;' ../common/BatteryMenu.h
-    fnst ../common/BatteryMenu.h MSBDBattPlugPlace; } > "$dir/bi-plug.inc"
+    fnst ../common/BatteryMenu.h MSBDBattPlugPlace
+    grep -E '^#define MSBD_BATT_(FLAP|FLAP_HOLD|AC_SHOW|AC_DROP|POWER_DEB_INIT) ' ../common/BatteryMenu.h   # (1.8.9.8 F5: the steady battery's rule)
+    grep -E '^typedef struct \{ int shown; double changedAt, flapUntil; int want; double wantSince; \} MSBDBattPowerDeb;' ../common/BatteryMenu.h
+    fnst ../common/BatteryMenu.h MSBDBattPowerTake; } > "$dir/bi-plug.inc"
 }
 
 ARCH=$(uname -m)

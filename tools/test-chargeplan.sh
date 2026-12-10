@@ -35,7 +35,7 @@ fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$M"; 
 why() {   # (1.8.8.1) the reason by the tested rule only, from the look's reading, published with the state; its own hold and cut never get one
   local e='static void Evaluate(NSString *why) {'
   fn "$e" | grep -qF 'int whyNot = MSBDBattWhyDecide(wi);' && fn "$e" | grep -qF 'Publish(MSBDChargeStateWord(st, holdAt, plugged) | MSBDChargeWhyBits(whyNot, wi.watts));' &&
-  fn "$e" | grep -qF 'MSBDBattWhyOurs(&gWhyClock, now, st == kMSBDChargeStateOnHold || st == kMSBDChargeStateComingDown);' &&
+  fn "$e" | grep -qF 'MSBDBattWhyOurs(&gWhyClock, now, st == kMSBDChargeStateOnHold || st == kMSBDChargeStateComingDown || st == kMSBDChargeStateUnstable);' &&
   fn "$e" | grep -qF 'MSBDBattWhyIn wi = WhyIn(b, onAdapterNow);' && fn "$e" | grep -qF 'MSBDBattWhyTimes(&gWhyClock, now, &wi);' &&
   fn "$e" | grep -qF 'MSBDBattWhyTick(&gWhyClock, now, onAdapterNow && wi.charging == 0 && !MSBDBattWhyCharging(wi), wi.ampKnown ? wi.amp <= MSBD_WHY_DRAIN_MA : -1);' &&
   fn "$e" | awk '/MSBDBattWhyOurs\(/{a=NR} /MSBDBattWhyTick\(/{b=NR} /MSBDBattWhyTimes\(/{c=NR} /MSBDBattWhyDecide\(wi\)/{d=NR} END{exit !(a && b > a && c > b && d > c)}' &&

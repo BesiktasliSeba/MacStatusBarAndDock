@@ -67,6 +67,7 @@ MSBD_INTERNAL CGRect MSBDLeg_DMDockTargetFor(NSString *bundle, NSString **what);
 MSBD_INTERNAL BOOL MSBDLeg_DMEngineHelperInstalled(void);
 MSBD_INTERNAL void MSBDLeg_DMEnginePrefsGiveBack(NSString *engineTag, NSString *why);
 MSBD_INTERNAL void MSBDLeg_DMEnginePrefsWatch(void);
+MSBD_INTERNAL void MSBDLeg_DMEngineStyleWatch(void);
 #if DEBUG
 MSBD_INTERNAL NSString *MSBDLeg_DMEngineWarningText(NSString *lib, NSString *version, BOOL *needed);
 #endif
@@ -340,6 +341,7 @@ MSBD_INTERNAL id (**MSBDLeg_o_ZGAddBlock_ref(void))(id, SEL, NSString *, id, NSO
 #define DMEngineHelperInstalled MSBDLeg_DMEngineHelperInstalled
 #define DMEnginePrefsGiveBack MSBDLeg_DMEnginePrefsGiveBack
 #define DMEnginePrefsWatch MSBDLeg_DMEnginePrefsWatch
+#define DMEngineStyleWatch MSBDLeg_DMEngineStyleWatch
 #if DEBUG
 #define DMEngineWarningText MSBDLeg_DMEngineWarningText
 #endif

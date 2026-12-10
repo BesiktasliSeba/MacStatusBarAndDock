@@ -1307,6 +1307,7 @@ static void WatchForMacStatusBarOff(void) { SpringBoardLookIn(5); }   // (the fi
 // look at once (the configuration, cfprefsd, and SpringBoard's look if one waited), then the check goes on.
 #include "SleepGuardDaemon.h"   // (battery drain F1: the screen-off look at powerd's assertions)
 #include "TailspinDaemon.h"      // (Keep Tailspin Off, 1.7.9: HangTracer's PDSEPrefAllowEnableTailspin kept false)
+#include "StorageMeasure.h"      // (1.8.9.8 Show What's in System Data: one measurement per ask from Settings' Storage page, SIMeasureRequest)
 static void WatchScreen(void) {
     static int token = 0; static BOOL paused = NO;
     void (^apply)(int) = ^(int t) {
@@ -2240,6 +2241,8 @@ int main(int argc, char **argv) {
         if (resume && strstr(resume, "ssh")) SSHRequest(-1);
         if (resume && strstr(resume, "eject")) EjectRequest(@"Finder (after starting over)");
         if (resume && strstr(resume, "iclean")) ICleanRequest(@"Finder (after starting over)");   // (the "daemon start" one below waits for it, then finds no request)
+        int t11;   // (1.8.9.8: Settings > General > iPad Storage asks for one measurement of what is in System Data, StorageMeasure.h)
+        notify_register_dispatch(MSBD_SI_MEASURE, &t11, dispatch_get_main_queue(), ^(int t) { SIMeasureRequest(); });
         int t8;   // (section 7: every row of the tweak posts this note; the charge rows among them)
         notify_register_dispatch(MSBD_CHARGE_PREFS_CHANGED, &t8, dispatch_get_main_queue(), ^(int t) {
             static CFAbsoluteTime last = 0; static BOOL pending = NO;

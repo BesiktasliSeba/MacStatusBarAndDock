@@ -12,8 +12,9 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
-if [ -n "${EMR_H:-}" ]; then H0="$EMR_H"; else awk '/^\/\/ ==== SECTION: EditMenuRoom\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: EditMenuRoom\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/orig-EditMenuRoom.h"; H0="$W/orig-EditMenuRoom.h"; fi; R0=${EMR_RULE:-../common/EditMenuRoom.h}
+if [ -n "${EMR_H:-}" ]; then H0="$EMR_H"; else awk '/^\/\/ ==== SECTION: EditMenuRoom\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: EditMenuRoom\.h ====$/{exit} f{print}' "$W/m04view.x" > "$W/orig-EditMenuRoom.h"; H0="$W/orig-EditMenuRoom.h"; fi; R0=${EMR_RULE:-../common/EditMenuRoom.h}
 SB=$W/m02/StatusBar.x; CR=crashmap-rules.txt
 fnz() { awk -v s="$2" '!f && index($0, s) == 1 { f = 1 } f { print } f && /^}/ { exit }' "$1"; }   # (to the first "}" at a line's start)
 fn() { awk -v s="$2" '!f && index($0, s) == 1 { f = 1 } f { print; t = $0; o = gsub(/\{/, "", t); t = $0; c = gsub(/\}/, "", t); d += o - c; if (d <= 0) exit }' "$1"; }
@@ -71,7 +72,7 @@ fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
 if [ -f "$H0" ]; then
   check "StatusBar.x imports MSBDMenuBar.h after MSBDInputRouter.h / MSBDStageManager.h and MSBDMenuBar.x folds EditMenuRoom.h once" \
-    "[ \$(grep -c '^#import \"MSBDMenuBar.h\"' $SB) = 1 ] && awk '/^#import \"MSBDInputRouter.h\"/{p=NR} /^#import \"MSBDStageManager.h\"/{a=NR} /^#import \"MSBDMenuBar.h\"/{m=NR} END{exit !(p && a > p && m > a)}' $SB && [ \$(grep -c '^// ==== SECTION: EditMenuRoom.h ====$' ../statusbar/MSBDMenuBar.x) = 1 ] && grep -q '^// ==== SECTION: PointerRegion.h ====$' ../statusbar/MSBDInputRouter.x && grep -q '^// ==== SECTION: SMEngineAPI.h ====$' ../statusbar/MSBDStageManager.x"
+    "[ \$(grep -c '^#import \"MSBDMenuBar.h\"' $SB) = 1 ] && awk '/^#import \"MSBDInputRouter.h\"/{p=NR} /^#import \"MSBDStageManager.h\"/{a=NR} /^#import \"MSBDMenuBar.h\"/{m=NR} END{exit !(p && a > p && m > a)}' $SB && [ \$(grep -c '^// ==== SECTION: EditMenuRoom.h ====$' $W/m04view.x) = 1 ] && grep -q '^// ==== SECTION: PointerRegion.h ====$' ../statusbar/MSBDInputRouter.x && grep -q '^// ==== SECTION: SMEngineAPI.h ====$' ../statusbar/MSBDStageManager.x"
   check "%ctor puts it in once, with the Mac status bar: after the Stock Status Bar return, before the preferences are read" \
     "[ \$(grep -c 'DMEditMenuRoomInit()' $SB) = 1 ] && awk '/^%ctor \{/{k=NR} k && /^    if \(gStockBar\) \{/{s=NR} k && /DMEditMenuRoomInit\(\);/{e=NR} k && /DMLoadPrefs\(\);/ && !p{p=NR} END{exit !(k && s && e > s && p > e)}' $SB \
      && grep -qF '    if (!DMCtorSkip(\"editmenu\")) DMEditMenuRoomInit();' $SB"

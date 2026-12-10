@@ -103,6 +103,7 @@ typedef BOOL (*MSBDStageShowHandlesCardFn)(UIView *);
 #define DMEngineHelperInstalled MSBDLeg_DMEngineHelperInstalled
 #define DMEnginePrefsGiveBack MSBDLeg_DMEnginePrefsGiveBack
 #define DMEnginePrefsWatch MSBDLeg_DMEnginePrefsWatch
+#define DMEngineStyleWatch MSBDLeg_DMEngineStyleWatch
 #define DMInstallIconMenuFilter MSBDLeg_DMInstallIconMenuFilter
 #define DMLibraryTransitionInstall MSBDLeg_DMLibraryTransitionInstall
 #define DMMilkyWayHoldPrefs MSBDLeg_DMMilkyWayHoldPrefs
@@ -406,6 +407,7 @@ MSBD_INTERNAL void MSBDLeg_DMCheckEngineWarnings(void);
 MSBD_INTERNAL BOOL MSBDLeg_DMEngineHelperInstalled(void);
 MSBD_INTERNAL void MSBDLeg_DMEnginePrefsGiveBack(NSString *engineTag, NSString *why);
 MSBD_INTERNAL void MSBDLeg_DMEnginePrefsWatch(void);
+MSBD_INTERNAL void MSBDLeg_DMEngineStyleWatch(void);
 MSBD_INTERNAL void MSBDLeg_DMInstallIconMenuFilter(void);
 MSBD_INTERNAL void MSBDLeg_DMLibraryTransitionInstall(void);
 MSBD_INTERNAL void MSBDLeg_DMMilkyWayHoldPrefs(NSString *why);

@@ -1537,6 +1537,8 @@ static void DMTickBody(void) {
     DM_PERF("t-a5watch", DMAerial5Watch());    // Aerial 5.0 only (no-op otherwise)
     DMAerial5PrefsWatch();   // Aerial 5.0's own settings: held while it is our engine, given back otherwise
     DMEnginePrefsWatch();   // Zetsu's and MilkyWay4's own settings: the same
+    DM_PERF("t-stylewatch", DMEngineStyleWatch());   // the engines' window chrome follows a Light / Dark switch at once (DMEngineStyleWatch)
+    if (ccActive) DMCCPStyleFollow();   // our Control Center panel too, while it shows (DMCCPStyleFollow)
 #if DEBUG
     if (++snapTick % 12 == 0 && DMTestFlag("/tmp/macstatusbar-snapshots")) MSBDDebugSnapshot();
 #else
@@ -1823,6 +1825,8 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         if ([cc respondsToSelector:@selector(dismissAnimated:)]) ((void (*)(id, SEL, BOOL))objc_msgSend)(cc, @selector(dismissAnimated:), YES);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBDActivityMonitorOpen(); });
     }); }
+    MSBDWallpaperStartAtLoad();   // (the Desktop Picture's start-up look from here, not from the main queue: on 15.6.1 UIKit commits SpringBoard's first frame
+                                  //  as the main run loop is first entered, before the main queue is served -- MSBDDesktopNotes.m DMWPStartEarly, 1.8.9.8)
     dispatch_async(dispatch_get_main_queue(), ^{ DMDesktopStartEarly(); });   // (the desktop as soon as page 1 of the Home Screen is on screen, Desktop.h)
     if (!DMCtorSkip("pointerpull")) DMPointerPullInit();
     if (!DMCtorSkip("barreveal")) DMBarRevealInit();   // (the menu bar over a full-screen app that hides it, on a deliberate gesture: BarReveal.h)
@@ -1911,7 +1915,8 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
 #endif
     if (!DMCtorSkip("hooks3s")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMTryHookMilkyWay(0); DMTryHookAerial(0); DMTryHookWindowLaunch(0); DMInstallIconMenuFilter(); DMTryHookBigSurCenter(0); DMTryHookZetsu(0); });
     if (!DMCtorSkip("cc")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(14 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMPrewarmControlCenter(0); });
-    if (!DMCtorSkip("restore")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreWindows(0); });
+    // (the windows' restore: from 3.5 s, once the engine's hooks and SpringBoard's Dock are in -- DMRestoreStartReady --, at the latest at 9 s as before 1.8.9.8)
+    if (!DMCtorSkip("restore")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreWindows(0); });
     if (!DMCtorSkip("menuwin")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCreateMenuWindow(); });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{ MSBDPackageVersion(MSBD_PACKAGE_ID); });   // (S-2: the Apple menu's installed version, read once off the main thread)
 #if DM_LOCK_BYPASS

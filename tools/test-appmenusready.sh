@@ -17,7 +17,8 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 if [ -n "$AMR_KEEP" ]; then W=$AMR_KEEP; mkdir -p "$W"; else W=$(mktemp -d); trap 'rm -rf "$W"' EXIT; fi   # (AMR_KEEP=<dir>: the builds kept there)
-if [ -n "${AMR_SB:-}" ]; then SB0="$AMR_SB"; else awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x > "$W/orig-AppMenus.h"; SB0="$W/orig-AppMenus.h"; fi; APP0=${AMR_APP:-../appbridge/AppMenus.h}; RULES=${AMR_RULES:-../common/AppMenuRules.h}
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
+if [ -n "${AMR_SB:-}" ]; then SB0="$AMR_SB"; else awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' "$W/m04view.x" > "$W/orig-AppMenus.h"; SB0="$W/orig-AppMenus.h"; fi; APP0=${AMR_APP:-../appbridge/AppMenus.h}; RULES=${AMR_RULES:-../common/AppMenuRules.h}
 fnst() { awk -v n="$2(" '(index($0, "static ") == 1 || index($0, "__attribute__((noinline)) static ") == 1) && index($0, n) {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # a static function by its name
 SCEN="cold warm early notfront otherbar otherbargone off once partial relaunch grows moves filesrebuild filesstart steady idle nomenus flap openmenu away offlater flapnotfront flapmenu offstill backswitch backtap frontafterword frontlate fronttap focustap plaintap menuopenclose"
 DSCEN="grows flapnotfront offstill backswitch frontafterword"   # (DEBUG: the lines p08 and p10 read)

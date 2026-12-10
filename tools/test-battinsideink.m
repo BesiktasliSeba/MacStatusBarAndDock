@@ -49,6 +49,7 @@ static BOOL gJob = YES; static uint64_t gWord;
 static BOOL DMBattChargeJob(void) { return gJob; }
 static uint64_t DMBattChargeWord(void) { return gWord; }
 static int MSBDBattHoldPlug(uint64_t word) { return word != 0; }   // (common/BatteryMenu.h: on the adapter, held at the limit)
+static int MSBDBattPowerSteadyOn(uint64_t word) { (void)word; return 0; }   // (1.8.9.8 F5, common/BatteryMenu.h: the steady battery off here -- its rule is test-batterymenu.c's)
 #define MSBD_BATT_HOLD_PIECE "batteryHoldPlug"
 static int MSBDCrashSkipped(const char *piece) { return 0; }
 #include "bi-plug.inc"

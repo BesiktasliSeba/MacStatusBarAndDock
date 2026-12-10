@@ -220,10 +220,14 @@ static void StayAwake(NSSet *held, double now) {
 // A hold or an adapter cut raised and let go at once: powerd's lower handler writes "charging allowed" (IsCharging) / "adapter connected"
 // (ExternalConnected) back to the battery service -- what clears one that a restarted powerd left in the driver. When another process holds
 // the same kind, nothing changes (powerd only acts when the last one goes).
-static BOOL Pulse(NSString *type) { IOPMAssertionID a = Raise(type, @"MacStatusBar&Dock Charge Limit (reset)"); if (!a) return NO; Lower(&a); return YES; }
+// (1.8.9.8: one of a cut is the end of a cut too -- powerd writes "adapter connected", iPadOS takes it for a plug-in: SpringBoard is told first, as
+//  CutOff does, so the same adapter's return stays quiet: statusbar/ChargeQuiet.x)
+static void CutPulseNote(NSString *type) { if ([type isEqualToString:@"DisableInflow"]) notify_post(MSBD_CHARGE_CUT_ENDING); }
+static BOOL Pulse(NSString *type) { CutPulseNote(type); IOPMAssertionID a = Raise(type, @"MacStatusBar&Dock Charge Limit (reset)"); if (!a) return NO; Lower(&a); return YES; }
 // The same for --reset, where powerd may just have been started over and answers only some seconds later: tried each second until powerd takes
 // it, 10 s at most. NO: never taken.
 static BOOL PulseOncePowerdAnswers(NSString *type) {
+    CutPulseNote(type);
     for (int i = 0; i < 10; i++) {
         if (i) sleep(1);
         IOPMAssertionID a = 0;
@@ -858,6 +862,12 @@ static int gAdapterLevel = -1;                 // Run on Power Adapter: the leve
 static MSBDChargeAdapter gCutAdapter;          // the adapter when our cut went up
 static double gCutStarted, gCutEndedOut;       // when our last cut went up; when one ended because the cable read as out
 static BOOL gCutMisread;                       // a cut ended as "cable out" but the cable read in right after: no new cut until it really comes out
+// 1.8.9.8 (179): the power source gone and back (common/ChargeLimit.h MSBDChargeBlipStep), and the mark for one that does it again and again
+static MSBDChargeBlips gBlips;
+static MSBDChargeAdapter gBlipAwayRead;        // what the battery service said while it was away (the log)
+static BOOL gUnstable, gUnstableLetGo;         // the source marked unstable for this plug-in; its cut reached the floor and let go
+static MSBDChargeAdapter gUnstableAdapter;     // the adapter it was marked with
+static double gUnstableOutSince;               // marked, and the cable out since (0: in)
 static uint64_t gPublished = UINT64_MAX;
 static dispatch_source_t gTimer;
 static int gTimerFast = -1;
@@ -930,7 +940,7 @@ static MSBDBattWhyIn WhyIn(NSDictionary *b, int onAdapter) {
 
 static NSDictionary *gPrefetchedBatteryProps;
 static MSBDChargePowerSnap gLastPowerSnap;
-static double gLastEvalAt, socOutSince;
+static double gLastEvalAt;
 static MSBDChargePowerSnap PowerSnapFrom(NSDictionary *b) {
     if (!b) return (MSBDChargePowerSnap){0};
     NSDictionary *cd = Dict(b[@"ChargerData"]);
@@ -952,7 +962,7 @@ static MSBDChargePowerSnap PowerSnapFrom(NSDictionary *b) {
 }
 static int PowerTimedDue(double now) {
     if (MSBDChargeStopping(gStopAsked, now) || MSBDChargeThresholdCrossed(gStopAsked, MSBD_CHARGE_STOP_SECONDS, gLastEvalAt, now)) return 1;
-    if (MSBDChargeThresholdCrossed(socOutSince, 15.0, gLastEvalAt, now)) return 1;
+    if (gBlips.graced && MSBDChargeThresholdCrossed(gBlips.awaySince, MSBD_CHARGE_BLIP_GRACE, gLastEvalAt, now)) return 1;   // (the blip grace over)
     if (MSBDChargeThresholdCrossed(gOwnCutEnded, 30.0, gLastEvalAt, now) || MSBDChargeThresholdCrossed(gOwnCutEnded, 60.0, gLastEvalAt, now)) return 1;
     if (MSBDChargeThresholdCrossed(gCutSeenSince, 60.0, gLastEvalAt, now) || MSBDChargeThresholdCrossed(gLeftoverInWaySince, 60.0, gLastEvalAt, now)) return 1;
     if (MSBDChargeThresholdCrossed(gActionSince, 180.0, gLastEvalAt, now)) return 1;
@@ -987,23 +997,58 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     BOOL ourCut = (gDown && gPrev == kMSBDChargeDown) || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30);
     MSBDChargeAdapter adapter = AdapterNow(b);
     int plugged = MSBDChargePlugged(raw, ourCut, gCutAdapter, adapter);
-    // Under iPadOS's charge limit the A12Z read the cable as out for a moment and in again (18.5, 10 Nov, ~90 s into a hold): taken as a new
-    // plug-in, Run on Power Adapter's level was taken again a percent up. While our policy is up, the cable counts as out only once it has read
-    // out for 15 s (looked at again then); the policy up for those seconds after a real unplug changes nothing (nothing charges off the cable).
-    if (gSoc && gSocToken && !plugged && !ourCut) {
-        if (!socOutSince) {
-            socOutSince = now;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(16 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Evaluate(@"cable read as out"); });
+    // The power source gone and back (common/ChargeLimit.h MSBDChargeBlipStep, 1.8.9.8): while our cut or hold is up, the adapter gone counts as
+    // in for MSBD_CHARGE_BLIP_GRACE (looked at again when it ends) -- nothing let go, no new plug-in; the same adapter back by then is a blip, and
+    // the cable is out only once the grace has passed with no adapter, or another adapter is in. (It took the place of 1.8.6's 15 s for iPadOS's
+    // charge limit alone: an 18.5 iPad under it read the cable as out for a moment, 10 Nov; on 9 Dec an under-powered hub's drop during the cut
+    // was taken for the cable coming out.) Counted in every state: the self-check, and the mark of a source that does it again and again.
+    BOOL oursUp = gPrev == kMSBDChargeDown || gPrev == kMSBDChargeHold;
+    int blip = MSBDChargeBlipStep(&gBlips, plugged, oursUp, adapter, now);
+    if (gBlips.awaySince == now) gBlipAwayRead = adapter;
+    if (blip == kMSBDBlipAway) {
+        if (gBlips.awaySince == now)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((MSBD_CHARGE_BLIP_GRACE + 1) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Evaluate(@"power source away"); });
+        plugged = 1;
+    } else if (blip == kMSBDBlipBack) {
+        Log(@"power blip %d (the adapter away %.0f s, read as %lld W, kind %llx meanwhile)%@", gBlips.count, gBlips.away, gBlipAwayRead.watts,
+            (unsigned long long)gBlipAwayRead.familyCode, gPrev == kMSBDChargeDown ? @": the cut kept" : gPrev == kMSBDChargeHold ? @": the hold kept" : @"");
+        // (the hub's return before iPadOS shows the cut again -- ~20 s on 9 Dec -- lets iPad draw meanwhile: the cut raised anew, the new one first,
+        //  so it never blinks off)
+        if (gPrev == kMSBDChargeDown && gDown && !CutShown(b)) {
+            RaiseAgainAfter(&gDown, @"DisableInflow", @"MacStatusBar&Dock Charge Limit (coming down to the limit)");
+            Log(@"  ... the cut does not show yet after it: raised again");
         }
-        if (now - socOutSince < 15) plugged = 1;
-    } else socOutSince = 0;
+    } else if (blip == kMSBDBlipOut) {
+        Log(@"the cable came out (%@; adapter %lld W, kind %llx before)", plugged ? @"another adapter came in" : [NSString stringWithFormat:@"no adapter for %.0f s", MSBD_CHARGE_BLIP_GRACE],
+            gBlips.before.watts, (unsigned long long)gBlips.before.familyCode);
+        if (plugged) { plugged = 0; dispatch_async(dispatch_get_main_queue(), ^{ Evaluate(@"another adapter"); }); }   // (out first: then the new plug-in)
+    }
+    // A source that goes away and comes back again and again (MSBDChargeSourceUnstable): marked for this plug-in, with the adapter it is seen with
+    // (MSBDChargeUnstableKept: gone with another adapter, out for 2 minutes, or a day without a blip)
+    if (blip == kMSBDBlipBack && !gUnstable && MSBDChargeSourceUnstable(&gBlips, now)) {
+        gUnstable = YES; gUnstableLetGo = NO; gUnstableAdapter = adapter; gUnstableOutSince = 0;
+        Log(@"the power source is unstable: %d blips in 10 minutes (adapter %lld W, kind %llx): %@", MSBDChargeBlipsWithin(&gBlips, now, MSBD_CHARGE_UNSTABLE_WINDOW),
+            adapter.watts, (unsigned long long)adapter.familyCode, @"at or above the limit the battery is used instead of a hold (the cut keeps it quiet), down to the floor");
+    }
+    if (gUnstable && blip != kMSBDBlipAway) {   // (in the grace the adapter read is the source away -- 3 W, kind 0 -- or one under our cut: not a look)
+        if (!plugged && !gUnstableOutSince) gUnstableOutSince = now;
+        double sinceBlip = MSBDChargeSinceLastBlip(&gBlips, now);
+        if (!MSBDChargeUnstableKept(gUnstableAdapter, sinceBlip >= 0 ? now - sinceBlip : 0, plugged, adapter, gUnstableOutSince, now)) {
+            Log(@"the power source is no longer marked unstable (%@)", sinceBlip < 0 || sinceBlip > MSBD_CHARGE_UNSTABLE_KEEP ? @"no blip for a day" :
+                gUnstableOutSince > 0 && now - gUnstableOutSince > MSBD_CHARGE_UNSTABLE_OUT ? @"the cable out for 2 minutes" : @"another adapter");
+            gUnstable = gUnstableLetGo = NO; gUnstableOutSince = 0;
+        } else if (plugged) gUnstableOutSince = 0;
+    }
     if (ourCut && !plugged) {
         gCutEndedOut = now;
         Log(@"the cable came out during the cut (adapter %lld W, kind %llx -> %lld W, kind %llx)", gCutAdapter.watts, (unsigned long long)gCutAdapter.familyCode,
             adapter.watts, (unsigned long long)adapter.familyCode);
     }
     if (!ourCut && raw && gCutEndedOut > 0) {
-        if (now - gCutEndedOut < 180) { gCutMisread = YES; Log(@"the cable read as out during the cut but is in: no new cut until it comes out"); }
+        // (1.8.9.8: not for an unstable source -- its own rule cuts -- nor for another adapter: a real unplug and plug-in)
+        if (now - gCutEndedOut < 180 && !gUnstable && (gCutAdapter.watts <= 0 || MSBDChargeSameAdapter(gCutAdapter, adapter))) {
+            gCutMisread = YES; Log(@"the cable read as out during the cut but is in: no new cut until it comes out");
+        }
         gCutEndedOut = 0;
     }
     if (!raw && !gDown && gCutMisread && !CutShown(b)) gCutMisread = NO;   // (really out: no cut of any kind up)
@@ -1079,13 +1124,14 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     MSBDChargeIn in = { holdAt, soc, plugged, [gState[@"fullNow"] boolValue] || calibrating, gPrev, gRunning && MSBDIsIPad() && TweakMeantToRun(),
                         MSBDChargeCutAllowed(now, gCutStarted, gCutMisread), comeDownTo, gHoldIgnored, gCutIgnored,
                         gPrev == kMSBDChargeHold && (gLeverIn[0] > 0 || (gLeverUp[0] > 0 && now - gLeverUp[0] < 120)), gHoldRetried,
-                        gPrev == kMSBDChargeHold && chargeIn != 0, 0 };
+                        gPrev == kMSBDChargeHold && chargeIn != 0, 0, gUnstable, gUnstableLetGo };
     MSBDChargeOut o = MSBDChargeDecide(in);
     if (o.action != gPrev) {
         Log(@"%@ (%@): battery %d %%, cable %d%@, limit %@%@%@, %@", kActionNames[o.action], why ?: @"check", soc, plugged, raw == plugged ? @"" : @" (read as out: our cut)",
             limitOn ? [NSString stringWithFormat:@"%d %%", limit] : @"off", limitOn && !comeDown ? @" (no coming down)" : @"",
             onAdapter ? [NSString stringWithFormat:@", Run on Power Adapter at %d %%", holdAt] : @"",
             gPMU ? @"PMU charger: PredictiveChargingInhibit" : gSoc ? @"SMC charger: iPadOS's charge limit" : @"SMC charger: ChargeInhibit");
+        if (o.state == kMSBDChargeStateUnstable) Log(@"  ... the power source is unstable: the battery is used down to %d %%, then iPadOS's own charging", MSBDChargeUnstableFloor(holdAt));
         gActionSince = now;
     }
     // iPadOS's charge limit holds at a level: the level held (the limit, Run on Power Adapter's), or where the battery is when that is lower
@@ -1106,6 +1152,11 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
         RaiseAgainAfter(&gDown, @"DisableInflow", @"MacStatusBar&Dock Charge Limit (coming down to the limit)");
         Lower(&gAwakeNext);
         RaiseAgainAfter(&gAwake, @"PreventUserIdleSystemSleep", AwakeName(gAwakeSlot)); gAwakeSince = now;
+    }
+    if (gUnstable && !gUnstableLetGo && gPrev == kMSBDChargeDown && o.action != kMSBDChargeDown && plugged && comeDownTo && !gCutIgnored) {
+        gUnstableLetGo = YES;
+        Log(@"the power source is unstable and the battery is down to %d %% (the floor %d %%): the cut lets go, once; iPadOS's own charging for the rest of this plug-in", soc,
+            MSBDChargeUnstableFloor(holdAt));
     }
     switch (o.action) {
         case kMSBDChargeHold: HoldOn(held); CutOff(now); break;   // (the hold first, then the cut let go: no moment of charging between)
@@ -1145,7 +1196,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     DM_FEATURE_MARK("charge-weak-adapter-sleep");
     {
         int stAwake = o.state == kMSBDChargeStateToFull && calibrating && ![gState[@"fullNow"] boolValue] ? kMSBDChargeStateMonthlyFull : o.state;
-        BOOL oursNow = stAwake == kMSBDChargeStateOnHold || stAwake == kMSBDChargeStateComingDown;
+        BOOL oursNow = stAwake == kMSBDChargeStateOnHold || stAwake == kMSBDChargeStateComingDown || stAwake == kMSBDChargeStateUnstable;
         double oursEndedPreview = gWhyClock.ours && !oursNow ? now : gWhyClock.oursEndedAt;
         int onAdapterPreview = plugged && !ourCut && !(gOwnCutEnded > 0 && now - gOwnCutEnded < 30) && !CutShown(b);
         MSBDBattWhyIn wiAwake = WhyIn(b, onAdapterPreview);
@@ -1267,7 +1318,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     // the 3 minutes after one ends (this look's reading was taken before it let go: its bit, the battery's wait after it): none.
     int st = o.state == kMSBDChargeStateToFull && calibrating && ![gState[@"fullNow"] boolValue] ? kMSBDChargeStateMonthlyFull : o.state;
     int onAdapterNow = plugged && !ourCut && !CutShown(b);
-    MSBDBattWhyOurs(&gWhyClock, now, st == kMSBDChargeStateOnHold || st == kMSBDChargeStateComingDown);
+    MSBDBattWhyOurs(&gWhyClock, now, st == kMSBDChargeStateOnHold || st == kMSBDChargeStateComingDown || st == kMSBDChargeStateUnstable);
     MSBDBattWhyIn wi = WhyIn(b, onAdapterNow);
     MSBDBattWhyTick(&gWhyClock, now, onAdapterNow && wi.charging == 0 && !MSBDBattWhyCharging(wi), wi.ampKnown ? wi.amp <= MSBD_WHY_DRAIN_MA : -1);
     MSBDBattWhyTimes(&gWhyClock, now, &wi);
@@ -1284,7 +1335,9 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     BOOL explicitHoldOff = o.action == kMSBDChargeAllow && (!wantCharge || !in.running) && !hadLiveHold && !gHold && !gLeftoverSince &&
                            ((evalNcr & MSBD_NCR_INHIBIT) != 0 ||
                             (plugged && !isCharging && !full && soc >= 0 && soc < 95 && !MSBDBattWhyOursEnded(gWhyClock.oursEndedAt, now)));
-    if (explicitHoldOff || MSBDChargeNeedsPulse(o.action, plugged, isCharging, full, soc, now - gActionSince, now - gLastPulse)) {
+    // (1.8.9.8: not when the power is short, after a blip of the source, or on an unstable one -- MSBDChargePulseSkipped: as off the cable for it)
+    int pulsePlugged = plugged && !MSBDChargePulseSkipped(evalNcr, MSBDChargeSinceLastBlip(&gBlips, now), gUnstable);
+    if (explicitHoldOff || MSBDChargeNeedsPulse(o.action, pulsePlugged, isCharging, full, soc, now - gActionSince, now - gLastPulse)) {
         if (!gHoldPulsed) {
             if (gPMU) SetPredictiveInhibit(NO);
             if (explicitHoldOff ? PulseOncePowerdAnswers(@"ChargeInhibit") : Pulse(@"ChargeInhibit")) {

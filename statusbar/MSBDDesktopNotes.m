@@ -5566,6 +5566,16 @@ __attribute__((noinline)) static BOOL DMStickyGripAt(CGPoint sp) { return gDeskt
 // in a window on the TV's screen: ours goes in as its container's last subview, so it is above iPadOS's picture there and below the TV's windows.
 // The TV has no Home Screen pages: shown whenever a picture is chosen. Decoded once at the TV's own pixels (its mode, not the larger render size of
 // a 4K TV at @2x); gone with the TV, picture and all. Where no such controller exists (15/16 without Stage Manager's TV desktop), nothing is drawn.
+// Right after a respring (1.8.9.7, KT 8 Dec: "make it appear immediately after respring as a part of the desktop instead of fading in later"): the
+// picture was put in by the 0.2 s watcher's tick, which starts 8 s after SpringBoard does, then decoded off the main thread -- iPadOS's own
+// wallpaper showed for 8-10 s first. And on 15/16's shared view the lock check read com.apple.springboard.lockstate, which stays 1 after a respring
+// that skips the Lock Screen (Skip Lock Screen After Respring, as common/AlertQueue.h found for alerts): there ours stayed hidden until the iPad was
+// locked and unlocked (iPadOS 15.6.1, 8 Dec). Now: from the start a look at every run loop pass (DMWPStartEarly, the windows only until SpringBoard's
+// wallpaper window is up) puts the picture in, from the decoded copy the last decode left (common/DesktopPictureCache.h: mapped, no decode), so
+// it is there in SpringBoard's first frame with its wallpaper; the lock check asks SpringBoard's own lock state; the first show is never faded.
+// That look starts when MacStatusBar is loaded, not on the main queue's first turn (1.8.9.8): on 15.6.1 UIKit commits SpringBoard's first frame
+// itself as the main run loop is first entered, before the main queue is served, so a look started from the main queue came one commit too late.
+#include "../common/DesktopPictureCache.h"
 #ifndef MSBD_WP_TOP_DEFINED
 #define MSBD_WP_TOP_DEFINED 1
 typedef struct { double darkest[3], lightest[3]; } MSBDWPTop;
@@ -5581,6 +5591,7 @@ typedef struct { double darkest[3], lightest[3]; } MSBDWPTop;
 @property (nonatomic) BOOL sharedVariant;          // (15/16's shared view: also gated by the active variant)
 @property (nonatomic) BOOL topRead;                // (the picture's top strip, under the menu bar, as decoded: its darkest and lightest part, sRGB --
 @property (nonatomic) MSBDWPTop top;               //  common/BarBackground.h MSBDBarTopStrip; the bar's text over it, StatusBar.x DMBarTextDarkFor)
+@property (nonatomic) BOOL shownOnce;              // (it has been shown: only a later return is faded, never the first show -- 1.8.9.7)
 @end
 static void DMWPPlaneLaidOut(DMWPPlane *p);
 @implementation DMWPPlane
@@ -5631,13 +5642,15 @@ static NSString *DMWPFileSig(NSString *p) {
     NSDictionary *a = [[NSFileManager defaultManager] attributesOfItemAtPath:p error:nil];
     return [NSString stringWithFormat:@"%@|%llu|%.0f", p, [a fileSize], [[a fileModificationDate] timeIntervalSince1970]];
 }
+static void DMWPCacheForget(void);
 static void DMWPApplyPref(void) {
     CFPreferencesAppSynchronize(MSB_DOMAIN);
     NSString *light = DMWPReadPath(kMSBDWallpaperPathKey), *dark = light ? DMWPReadPath(kMSBDWallpaperDarkKey) : nil;
     NSString *sig = light ? [NSString stringWithFormat:@"%@ %@", DMWPFileSig(light), DMWPFileSig(dark)] : nil;
-    BOOL changed = !gWPRead || !((sig == gWPSig) || [sig isEqualToString:gWPSig]);
+    BOOL changed = !gWPRead || !((sig == gWPSig) || [sig isEqualToString:gWPSig]), first = !gWPRead;
     gWPRead = YES;
     if (!changed) return;
+    if (!light || !first) DMWPCacheForget();   // (None, another choice or a chosen file changed: no decoded copy of it stays -- 1.8.9.7)
     gWPLight = light; gWPDark = dark; gWPSig = sig;
     DMLog([NSString stringWithFormat:@"[wallpaper] Desktop Picture: %@%@", light ? light.lastPathComponent : @"None", dark ? [NSString stringWithFormat:@" (dark: %@)", dark.lastPathComponent] : @""]);
     if (!light) { DMWPRemove(@"None"); return; }
@@ -5648,8 +5661,7 @@ static void DMWPApplyPref(void) {
 
 // ---- where: the Home Screen variant's view ----
 static UIWindow *DMWPWallpaperWindow(id *controllerOut) {
-    Class wc = objc_getClass("SBWallpaperController");
-    id c = [wc respondsToSelector:@selector(sharedInstance)] ? ((id (*)(id, SEL))objc_msgSend)((id)wc, @selector(sharedInstance)) : nil;
+    id c = DMSBManager("SBWallpaperController");   // (17+: only once SpringBoard has made it, +sharedInstanceIfExists -- asked from the start now, 1.8.9.7)
     if (controllerOut) *controllerOut = c;
     Ivar iv = c ? class_getInstanceVariable([c class], "_wallpaperWindow") : NULL;
     id w = iv ? object_getIvar(c, iv) : nil;
@@ -5795,6 +5807,23 @@ static double DMWPPageOneShown(void) {
 // 15/16's shared view (one view for the Lock Screen and the Home Screen): ours shows only while the Home Screen is the active variant. Asked of the
 // wallpaper controller, then of the object that held the view, as -activeVariant or -variant; nothing answers, or the iPad is locked or its
 // screen blank: not shown (review 1.8.6 item 1: fail closed -- the Lock Screen must never show our picture).
+// Locked: SpringBoard's own UI lock state (-[SBLockScreenManager isUILocked]) once it may be asked. com.apple.springboard.lockstate stays 1 after a
+// respring that skips the Lock Screen (common/AlertQueue.h has the same rule for alerts): read alone, it kept ours hidden on an unlocked Home Screen
+// until a lock and unlock (iPadOS 15.6.1, 1.8.9.6, 8 Dec). While SpringBoard is still starting (before the watcher's first tick nothing of SpringBoard's
+// is asked that it may not have made yet -- issue #1), the Cover Sheet's own window says it: there and shown = locked. The raw state only where
+// neither can be read. (1.8.9.7)
+static BOOL DMWPLockedNow(uint64_t raw) {
+    if (gDMWatcherStarted) {
+        id lm = DMSBManager("SBLockScreenManager");
+        SEL s = NSSelectorFromString(@"isUILocked");
+        return [lm respondsToSelector:s] ? ((BOOL (*)(id, SEL))objc_msgSend)(lm, s) : raw != 0;
+    }
+    Class cw = objc_getClass("SBCoverSheetWindow");
+    if (!cw) return raw != 0;
+    for (UIWindow *w in DMAllWindows())
+        if ([w isKindOfClass:cw] && !w.hidden && w.alpha > 0.01 && (!w.screen || w.screen == [UIScreen mainScreen])) return YES;
+    return NO;
+}
 static BOOL DMWPSharedHomeNow(void) {
     static int lockTok = 0, blankTok = 0;
     if (!lockTok) notify_register_check("com.apple.springboard.lockstate", &lockTok);
@@ -5802,7 +5831,7 @@ static BOOL DMWPSharedHomeNow(void) {
     uint64_t locked = 0, blank = 0;
     if (lockTok) notify_get_state(lockTok, &locked);
     if (blankTok) notify_get_state(blankTok, &blank);
-    if (locked || blank) return NO;
+    if (blank || DMWPLockedNow(locked)) return NO;
     id c = nil; DMWPWallpaperWindow(&c);
     for (id o in @[c ?: [NSNull null], gWPVariantOwner ?: [NSNull null]]) {
         if (o == [NSNull null]) continue;
@@ -5821,8 +5850,9 @@ static void DMWPUpdateAlpha(void) {
     double a = p.image ? DMWPPageOneShown() : 0.0;
     if (p.sharedVariant && !DMWPSharedHomeNow()) a = 0.0;   // (15/16, one view for both variants: the Lock Screen keeps its own picture)
     if (fabs(p.alpha - a) <= 0.001) return;
-    if (p.sharedVariant && p.alpha < 0.01 && a > 0.5) [UIView animateWithDuration:0.3 animations:^{ p.alpha = a; }];   // (back after an unlock: faded in, iPadOS 15.6.1)
-    else p.alpha = a;
+    if (p.sharedVariant && p.shownOnce && p.alpha < 0.01 && a > 0.5) [UIView animateWithDuration:0.3 animations:^{ p.alpha = a; }];   // (back after an unlock: faded in, iPadOS 15.6.1;
+    else p.alpha = a;                                                                                                                  //  the first show never: 1.8.9.7)
+    if (a > 0.5) p.shownOnce = YES;
 }
 // The lock and the screen going blank hide it at once in the shared view, not at the next tick (the tick is parked while the screen is blank, so a
 // wake would show the Lock Screen with ours until it ran: iPadOS 15.6.1).
@@ -5879,6 +5909,30 @@ static NSString *DMWPWantedPath(DMWPPlane *p) {
     if (gWPDark && DMWPDarkNow(p) && !([p.failedPath isEqualToString:gWPDark] && DMWPSameShape(p.bounds.size, p.failedFor))) return gWPDark;
     return gWPLight;
 }
+// The decoded copies (common/DesktopPictureCache.h) are written and removed on one queue of their own, in order: a removal (another choice, None)
+// is never overtaken by the write of a decode from before it.
+static dispatch_queue_t DMWPCacheQueue(void) {
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.besiktasliseba.macstatusbar.desktoppicture", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_BACKGROUND, 0)); });
+    return q;
+}
+static void DMWPCacheForget(void) { dispatch_async(DMWPCacheQueue(), ^{ DMWPCacheRemoveAll(DMWP_CACHE_DIR); }); }
+// The iPad's own screen: the decoded copy of this picture for this screen, when a decode left one -- shown at once, mapped, nothing decoded.
+static BOOL DMWPCacheTake(DMWPPlane *p, NSString *path, NSString *key, CGSize pts, CGFloat scale) {
+    CFTimeInterval t0 = CACurrentMediaTime();
+    double sc = 0; CGSize forPts = CGSizeZero; BOOL topRead = NO; MSBDWPTop top = { { 0, 0, 0 }, { 0, 0, 0 } };
+    CGImageRef img = DMWPCacheRead(DMWPCacheFile(DMWP_CACHE_DIR, pts), key, &sc, &forPts, &topRead, top.darkest, top.lightest);
+    if (!img) return NO;
+    DM_FEATURE_MARK("desktop-picture-copy");
+    p.image = [UIImage imageWithCGImage:img scale:scale orientation:UIImageOrientationUp];
+    p.shownPath = path; p.shownFor = pts; p.top = top; p.topRead = topRead;
+    DMLog([NSString stringWithFormat:@"[wallpaper] %@ for %.0fx%.0f pt at @%.2gx from its decoded copy: %zux%zu px, nothing decoded (%.1f ms)", path.lastPathComponent, pts.width, pts.height, scale,
+           CGImageGetWidth(img), CGImageGetHeight(img), (CACurrentMediaTime() - t0) * 1000.0]);
+    CGImageRelease(img);
+    DMMSWOurWallChanged();
+    DMWPUpdateAlpha();
+    return YES;
+}
 static void DMWPDecodeIfNeeded(DMWPPlane *p) {
     if (!p || p.decoding || !gWPLight) return;
     CGSize pts = p.bounds.size;
@@ -5900,6 +5954,8 @@ static void DMWPDecodeIfNeeded(DMWPPlane *p) {
         CGFloat pt = MAX(scr.bounds.size.width, scr.bounds.size.height);
         if (pt > 0 && px > 0 && px / pt > 0.5 && px / pt < scale) scale = px / pt;
     }
+    NSString *cacheKey = p == gWPPlane && scr == [UIScreen mainScreen] ? DMWPCacheKey(DMWPFileSig(path), pts, scale) : nil;   // (the iPad's own screen, 1.8.9.7)
+    if (cacheKey && DMWPCacheTake(p, path, cacheKey, pts, scale)) { p.decoding = NO; return; }
     __weak DMWPPlane *wp = p;
     CFTimeInterval t0 = CACurrentMediaTime();
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
@@ -5917,6 +5973,14 @@ static void DMWPDecodeIfNeeded(DMWPPlane *p) {
                     DMLog([NSString stringWithFormat:@"[wallpaper] %@ decoded for %@%.0fx%.0f pt at @%.2gx: %zux%zu px (%.0f ms)", path.lastPathComponent, q == gWPTVPlane ? @"the external display, " : @"", pts.width, pts.height, scale,
                            CGImageGetWidth(img), CGImageGetHeight(img), (CACurrentMediaTime() - t0) * 1000.0]);
                     DMWPUpdateAlpha();
+                    if (cacheKey && q == gWPPlane) {   // (its decoded copy for the next SpringBoard, written once per decode: 1.8.9.7)
+                        CGImageRef keep = CGImageRetain(img);
+                        dispatch_async(DMWPCacheQueue(), ^{
+                            BOOL ok = DMWPCacheWrite(DMWPCacheFile(DMWP_CACHE_DIR, pts), cacheKey, keep, scale, pts, topRead, top.darkest, top.lightest);
+                            CGImageRelease(keep);
+                            dispatch_async(dispatch_get_main_queue(), ^{ DMLog([NSString stringWithFormat:@"[wallpaper] its decoded copy for the next start %@", ok ? @"written" : @"could not be written"]); });
+                        });
+                    }
                 } else if (!img && (q == gWPPlane || q == gWPTVPlane)) {
                     q.failedPath = path; q.failedFor = pts;   // (not tried again until the choice, the file or the screen's shape changes: M2)
                     BOOL darkFails = [path isEqualToString:gWPDark];
@@ -6030,13 +6094,14 @@ static void DMWPBarBackdropTick(void) {
 }
 
 // ---- every tick (DMNativeTick, 0.2 s): in place while set, gone when not ----
+static BOOL gWPEarly = NO;   // (the start-up look runs the tick: its place is looked for at every pass, not once a second -- DMWPStartEarly)
 static void DMWPTick(void) {
     if (!gWPRead) DMWPApplyPref();
     if (!gWPLight || DMCtorSkip("wallpaper")) { if (gWPPlane || gWPTVPlane) DMWPRemove(@"off"); DMWPWatchScroll(nil); return; }
     DMWPTVTick();      // (an external display's desktop: the same picture, KT 10 Nov)
     UIView *host = gWPHost;
     if (!gWPPlane || gWPPlane.superview != host || !host || !host.window) {
-        static CFTimeInterval tried; if (CACurrentMediaTime() - tried < 1.0) return; tried = CACurrentMediaTime();
+        static CFTimeInterval tried; if (!gWPEarly && CACurrentMediaTime() - tried < 1.0) return; tried = CACurrentMediaTime();
         BOOL shared = NO; NSString *note = nil;
         host = DMWPFindHost(&shared, &note);
         if (![note isEqualToString:gWPHostNote]) { gWPHostNote = note; DMLog([NSString stringWithFormat:@"[wallpaper] desktop picture %@", note]); }
@@ -6061,12 +6126,90 @@ static void DMWPTick(void) {
         static CFTimeInterval checked;
         if (!list || !list.window || ![list.superview isKindOfClass:[UIScrollView class]] || CACurrentMediaTime() - checked > 2.0) {
             checked = CACurrentMediaTime();
-            UIView *found = DMDesktopFindPageOne();
+            // (while SpringBoard starts, its icon controller only once page 1's icon list is in a window -- the desktop's start-up look's rule;
+            //  until then ours counts as on page 1, where the Home Screen opens)
+            UIView *found = gDMWatcherStarted || DMDesktopPageOneOnScreen() ? DMDesktopFindPageOne() : nil;
             if (found) { gWPPageOne = found; DMWPWatchScroll((UIScrollView *)found.superview); }
         }
     }
     DMWPDecodeIfNeeded(gWPPlane);
     DMWPUpdateAlpha();
+}
+
+// ---- right after a respring: in SpringBoard's first frame (1.8.9.7, KT 8 Dec) ----
+// From the start (MacStatusBar's %ctor, when it is loaded: MSBDWallpaperStartAtLoad), while a picture is chosen: as the main run loop is entered and
+// at every pass of it, right before Core Animation commits (so in the same frame as SpringBoard's own wallpaper window), the tick runs until the
+// picture is in its place; from then every 0.1 s, as the watcher's tick would, until that tick takes over (it starts 8 s after SpringBoard) -- or 20 s.
+// The entry counts (1.8.9.8): on 15.6.1 SpringBoard makes its wallpaper window while it launches, before its main run loop first runs, and UIKit
+// commits that first frame itself at the run loop's first entry (a +[CATransaction flush] in a block the run loop performs, before the main queue
+// is served). The look used to start on the main queue's first turn, right after that commit, and the main thread then stayed busy ~0.45 s before
+// the next one: iPadOS's own wallpaper showed for ~0.5 s (iPadOS 15.6.1, 9 Dec, debug trace). An observer added at load runs at that entry,
+// before the flush.
+// Nothing of SpringBoard's is asked before its wallpaper window is in the window list (the windows only: issue #1). The picture itself comes from
+// its decoded copy (DMWPCacheTake), so it is there at once; without one it is decoded as before, from this moment rather than 8 s later.
+static CFRunLoopObserverRef gWPEarlyObs;
+static CFTimeInterval gWPEarlyStart = 0, gWPEarlyLast = 0;
+static BOOL DMWPWallpaperWindowUp(void) {   // (SpringBoard's wallpaper window on the iPad's own screen: common/DesktopPictureCache.h DMWPIsWallpaperWindowClass)
+    for (UIWindow *w in DMAllWindows())
+        if (DMWPIsWallpaperWindowClass(NSStringFromClass([w class])) && (!w.screen || w.screen == [UIScreen mainScreen])) return YES;
+    return NO;
+}
+static void DMWPEarlyStop(NSString *why) {
+    if (!gWPEarlyObs) return;
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), gWPEarlyObs, kCFRunLoopCommonModes);
+    CFRelease(gWPEarlyObs);
+    gWPEarlyObs = NULL;
+    DMLog([NSString stringWithFormat:@"[wallpaper] start-up look stopped %.2f s after it began: %@", CACurrentMediaTime() - gWPEarlyStart, why]);
+}
+static void DMWPEarlyPass(CFRunLoopActivity act) {   // (act: the run loop's activity it runs at, 0 when called directly -- for the log)
+    CFTimeInterval now = CACurrentMediaTime();
+    if (gDMWatcherStarted || now - gWPEarlyStart > 20.0) { DMWPEarlyStop(gDMWatcherStarted ? @"the watcher's tick keeps it" : @"20 s"); return; }
+    BOOL inPlace = gWPPlane && gWPHost && gWPPlane.superview == gWPHost && gWPPlane.window;
+    if (inPlace && now - gWPEarlyLast < 0.1) return;   // (in its place: kept there every 0.1 s, as the watcher's tick would)
+    if (!inPlace && ![UIApplication sharedApplication]) return;   // (a run of the main run loop before UIApplication exists, the observer being added at load: nothing asked)
+    if (!inPlace && !DMWPWallpaperWindowUp()) return;   // (SpringBoard's wallpaper window not made yet: nothing of SpringBoard's asked)
+    gWPEarlyLast = now;
+    BOOL had = gWPPlane.image != nil;
+    gWPEarly = YES;
+    DMWPTick();
+    gWPEarly = NO;
+    if (!had && gWPPlane.image) DMLog([NSString stringWithFormat:@"[wallpaper] desktop picture in place %.2f s after the start-up look began, %@ (alpha %.2f)", now - gWPEarlyStart,
+                                          act == kCFRunLoopEntry ? @"as the main run loop is entered" : act ? @"before a commit" : @"at once", gWPPlane.alpha]);
+    if (!gWPLight) DMWPEarlyStop(@"Desktop Picture is None");
+}
+// The look's observer (one): as the main run loop is entered and before every commit, in every mode. Its handler runs only then, never inside
+// dyld's loading (tools/ctornouikit-walk.py).
+static BOOL DMWPEarlyWatch(void) {
+    DM_FEATURE_MARK("desktop-picture-at-start");
+    gWPEarlyObs = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopEntry | kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1990000,   // (Core Animation commits at 2000000)
+                                                     ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { DMWPEarlyPass(a); });
+    if (!gWPEarlyObs) return NO;
+    CFRunLoopAddObserver(CFRunLoopGetMain(), gWPEarlyObs, kCFRunLoopCommonModes);
+    return YES;
+}
+// From MacStatusBar's %ctor (MSBDWallpaperStartAtLoad), inside dyld's loading, before SpringBoard's main run loop has run: only the setting's value
+// is read (is a picture chosen at all) and the observer added -- nothing else looked at, not even the windows. The choice is read in full
+// (DMWPApplyPref, in DMWPTick) at the observer's first look, at the run loop's first entry.
+static BOOL DMWPChosenAtLoad(void) {
+    CFPreferencesAppSynchronize(MSB_DOMAIN);
+    CFPropertyListRef v = CFPreferencesCopyValue((__bridge CFStringRef)@(kMSBDWallpaperPathKey), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL chosen = v && CFGetTypeID(v) == CFStringGetTypeID() && [(__bridge NSString *)v isAbsolutePath];   // (None, the crash guard's "none": not)
+    if (v) CFRelease(v);
+    return chosen;
+}
+static void DMWPStartAtLoad(void) {
+    if (gWPEarlyObs || gWPEarlyStart > 0 || DMCtorSkip("wallpaper")) return;
+    gWPEarlyStart = CACurrentMediaTime();
+    if (DMWPChosenAtLoad()) DMWPEarlyWatch();   // (None: nothing made, nothing watched)
+}
+// The main queue's first turn (MSBDDesktopStartEarly), where the start at load did not happen: the choice read and a look at once.
+// (out of line: the bridge below calls it, and the crash map must find its code as the Desktop Picture's, not as the desktop's icons')
+__attribute__((noinline)) static void DMWPStartEarly(void) {
+    if (gWPEarlyObs || gWPEarlyStart > 0 || DMCtorSkip("wallpaper")) return;
+    gWPEarlyStart = CACurrentMediaTime();
+    DMWPApplyPref();
+    if (!gWPLight) return;   // (None: nothing made, nothing watched)
+    if (DMWPEarlyWatch()) DMWPEarlyPass(0);
 }
 // ==== end DesktopWallpaper ====
 
@@ -6871,7 +7014,8 @@ MSBD_INTERNAL BOOL MSBDDockLevelIsActive(void) {
     return DMDesktopDockIsUnder();
 }
 
-MSBD_INTERNAL void MSBDDesktopStartEarly(void) { DMDesktopStartEarly(); }
+MSBD_INTERNAL void MSBDDesktopStartEarly(void) { DMWPStartEarly(); DMDesktopStartEarly(); }   // (the Desktop Picture, then the icons: both in the first frames -- 1.8.9.7;
+                                                                                              //  the picture's look has normally begun at load already, 1.8.9.8)
 MSBD_INTERNAL void MSBDDesktopApplyPref(void) { DMDesktopApplyPref(); }
 MSBD_INTERNAL void MSBDDesktopApplyPrefs(const void *prefs) { (void)prefs; DMDesktopApplyPref(); }
 MSBD_INTERNAL void MSBDDesktopAreaChanged(NSString *displayKey) { [MSBDDesktopForDisplay(displayKey) setNeedsLayout]; }
@@ -6914,6 +7058,7 @@ MSBD_INTERNAL void MSBDStickyUndoTrash(NSArray<NSArray<NSString *> *> *pairs, DM
 
 MSBD_INTERNAL void MSBDWallpaperApplyPref(void) { DMWPApplyPref(); }
 MSBD_INTERNAL void MSBDWallpaperTick(void) { DMWPTick(); }
+MSBD_INTERNAL void MSBDWallpaperStartAtLoad(void) { DMWPStartAtLoad(); }   // (MacStatusBar's %ctor: the Desktop Picture's start-up look, 1.8.9.8)
 MSBD_INTERNAL void MSBDWallpaperBarBackdropTick(void) { DMWPBarBackdropTick(); }
 MSBD_INTERNAL BOOL MSBDWallpaperBarBackdrop(UIView *fg, MSBDWPTop *top) { return DMWPBarBackdrop(fg, top); }
 MSBD_INTERNAL UIImageView *MSBDWallpaperDesktopPictureView(void) { return DMWPDesktopPictureView(); }

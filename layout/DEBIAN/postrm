@@ -18,6 +18,7 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f /var/jb/var/lib/macstatusbaranddock/chargelimit.plist /var/jb/var/log/msbdcharge.log /var/jb/var/log/msbdcharge.log.old   # (the Charge Limit's job: its state and log)
     rm -f "$S/tailspin.plist"   # (Keep Tailspin Off's state for Settings: the prerm's helper has taken our false out of com.apple.da)
     rm -f "$S/sleepguard.plist" /var/jb/var/log/msbd-sleepguard.log /var/jb/var/log/msbd-sleepguard.log.old   # (Sleep Guard's state and log: since 1.7.8 the folder stayed for them)
+    rm -f "$S/storageitems.plist" "$S"/storageitems.plist.*.tmp /var/jb/var/log/msbd-storageitems.log /var/jb/var/log/msbd-storageitems.log.old   # (1.8.9.8 Show What's in System Data: the last measurement, its log)
     rm -f /var/mobile/Library/Caches/com.besiktasliseba.macsettings.landscapeicons.plist
     rmdir "$S" 2>/dev/null
     [ "$1" = "purge" ] && rm -rf /var/jb/var/lib/macstatusbaranddock
@@ -34,6 +35,8 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/Spotlight.plist
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemorySnapshot.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemoryAction.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/JetsamHistory.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/OpenCrashReportPath.txt
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/ChargeEstimateHistory.plist   # (Show Time Until Full's history, statusbar/MSBDSystemMenus.m MSBD_EST_PATH)
+    rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-P.bitmap /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-L.bitmap   # (the Desktop Picture's decoded copies, common/DesktopPictureCache.h)
+    rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-*.tmp   # (a copy being written when the package went)
     rm -f "$P/com.besiktasliseba.macstatusbar.optperf.plist" "$P/MacStatusBarAndDock-CrashReporterState.plist" "$P/com.besiktasliseba.macstatusbar.windowpin.plist" "$P/com.besiktasliseba.macstatusbar.recent"
     rmdir /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar 2>/dev/null
     # the prewarm quit set (and the debug-only diagnostic domain), its file for dasd (common/PrewarmQuitSet.h), the prewarm block's crash-loop markers

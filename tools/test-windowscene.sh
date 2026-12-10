@@ -11,6 +11,7 @@
 #    shadowing, stale kStageSceneKey cache, invalidated _UIScenePresentationView, and wiring regressions).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 rc=0
 R0="../common/WindowSceneRule.h"
 SB="../statusbar/MSBDWindowCore.x"   # (Wave 2 M07: the scene and stage functions moved here from StatusBar.x)
@@ -308,7 +309,7 @@ wire_callers() {
     grep -qF 'settings = DMKeepWindowedSettings(self, settings, context, @"update with completion");' "$1" &&
     grep -qF 'BOOL veto = windowed && MSBDShouldVetoWindowBackground(1, 1, 0, 1, guard, stageLive, stageMin, alive, isWin);' "$1" &&
     [ "$(grep -c 'DMSceneIsStageScene(' "$1")" = 5 ] &&
-    [ "$(cat ../statusbar/MSBDMenuBar.x ../statusbar/MSBDLegacyEngines.x | grep -c 'DMSceneIsStageScene(')" = 2 ]   # (Wave 2: the definition, 3 callers and the bridge here; 2 callers in M04 / M09 through it)
+    [ "$(cat $W/m04view.x ../statusbar/MSBDLegacyEngines.x | grep -c 'DMSceneIsStageScene(')" = 2 ]   # (Wave 2: the definition, 3 callers and the bridge here; 2 callers in M04 / M09 through it)
 }
 site() { if "$2" "$3"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
 site "MSBDWindowCore.x imports common/WindowSceneRule.h" wire_import "$SB"

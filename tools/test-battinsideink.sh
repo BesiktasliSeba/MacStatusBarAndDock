@@ -13,6 +13,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 if [ -n "$BI_MENU_H" ]; then M0="$BI_MENU_H"; else
   awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/BatteryMenu.h"
   M0="$W/BatteryMenu.h"
@@ -27,7 +28,10 @@ build() {   # $1 BatteryMenu.h, $2 BatteryInside.h, $3 dir, $4 quiet: the test b
   awk '/^static BOOL gBattInsideOn = NO;/ {f=1} f {print} f && /^static void DMBattInsideApplyPref\(BOOL on\) \{/ {g=1} g && /^[}]/ {exit}' "$1" > "$d/bi-block.inc"
   awk '/^static BOOL gBattHoldPlug = NO;/ {f=1} f && /^#endif/ {exit} f {print}' "$1" > "$d/bi-hold.inc"
   { grep -E '^#define MSBD_BATT_PLUG_(BODY|HEIGHT|HALO)_SHARE ' ../common/BatteryMenu.h; grep -E '^typedef struct \{ double x, y, w, h, halo; \} MSBDBattPlugBox;' ../common/BatteryMenu.h
-    fnst ../common/BatteryMenu.h MSBDBattPlugPlace; } > "$d/bi-plug.inc"
+    fnst ../common/BatteryMenu.h MSBDBattPlugPlace
+    grep -E '^#define MSBD_BATT_(FLAP|FLAP_HOLD|AC_SHOW|AC_DROP|POWER_DEB_INIT) ' ../common/BatteryMenu.h   # (1.8.9.8 F5: the steady battery's rule)
+    grep -E '^typedef struct \{ int shown; double changedAt, flapUntil; int want; double wantSince; \} MSBDBattPowerDeb;' ../common/BatteryMenu.h
+    fnst ../common/BatteryMenu.h MSBDBattPowerTake; } > "$d/bi-plug.inc"
   [ -s "$d/bi-types.inc" ] && [ -s "$d/bi-info.inc" ] && grep -q 'DMBattInsideApplyPref' "$d/bi-block.inc" || { echo "FAIL  the code was not found in $1"; return 99; }
   grep -q 'static void DMBattHoldEveryBar(void) {' "$d/bi-hold.inc" && [ "$(grep -c '' "$d/bi-plug.inc")" -ge 9 ] || { echo "FAIL  the charge hold's code was not found in $1 / ../common/BatteryMenu.h"; return 99; }
   clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
@@ -50,7 +54,7 @@ sites() {   # $1 BatteryMenu.h, $2 rules, $3 quiet: the number of site checks th
     [ -n "$q" ] || echo "PASS  BatteryMenu.h: both power state notifications run DMBattInsidePowerChanged (now, and again after the bars redraw)"
   else [ -n "$q" ] || echo "FAIL  BatteryMenu.h: a power state notification does not look again after the bars redraw"; n=$((n + 1)); fi
   # the bar's layout as the hold scenarios play it (LayoutPass): the number's pass, then the hold's; the job's notification runs the hold's alone
-  if awk '/^        DMBattInsideBar\(fg\);   \/\/ \(Battery Percentage in Icon/ {a=NR} /^        DMBattHoldBar\(fg\);/ {b=NR} END {exit !(a && b == a + 2)}' ../statusbar/MSBDMenuBar.x \
+  if awk '/^        DMBattInsideBar\(fg\);   \/\/ \(Battery Percentage in Icon/ {a=NR} /^        DMBattHoldBar\(fg\);/ {b=NR} END {exit !(a && b == a + 2)}' "$W/m04view.x" \
      && grep -qF 'notify_register_dispatch(MSBD_CHARGE_STATE, &t, dispatch_get_main_queue(), ^(int tok) { DMBattHoldEveryBar(); });' "$B"; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: the bar's layout places the number, then the charge hold's glyph (as the test plays it); the job's notification runs the hold's alone"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x / BatteryMenu.h: the layout's or the notification's order is not as the test plays it"; n=$((n + 1)); fi

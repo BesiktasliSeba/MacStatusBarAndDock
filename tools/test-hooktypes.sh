@@ -8,6 +8,7 @@
 # MSBD_TEST_LSB / MSBD_TEST_MLS / MSBD_TEST_HT: other copies of the sources.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 LSB=${MSBD_TEST_LSB:-../macsettings/LockStatusBar.x}; MLS=${MSBD_TEST_MLS:-../macsettings/MacLockScreen.x}; HT=${MSBD_TEST_HT:-../common/HookTypes.h}
 DATA=hooktypes-ipados.txt
 GLSB="LSBReal,LSBRealAlpha"
@@ -50,7 +51,7 @@ all "$LSB" "$MLS" "$HT" "$W/real" || rc=1
 # the MSHookMessageEx hooks 1.8.9 added or changed (F51's hovered edge, GitHub #20's Stage Manager gates) check their methods' types themselves
 # (statusbar/SMEngineAPI.h DMSMSigOfMethod): the types they check for are iPadOS's on every version that has the method
 echo "== F51 and #20's own checks"
-python3 -I - "$DATA" ../statusbar/MSBDInputRouter.x ../statusbar/MSBDMenuBar.x ../statusbar/StatusBar.x ../statusbar/MSBDStageManager.x <<'PY' || rc=1
+python3 -I - "$DATA" ../statusbar/MSBDInputRouter.x "$W/m04view.x" ../statusbar/StatusBar.x ../statusbar/MSBDStageManager.x <<'PY' || rc=1
 import sys
 sys.path.insert(0, ".")
 from hooktypes import bare
@@ -255,8 +256,9 @@ open(sys.argv[1], 'w').write(s)" "$d/t/$f" "$@" 2>/dev/null || { echo "FAIL  mad
 }
 amut "an int argument declared long long (MSBDLegacyEngines.x, -lockUIFromSource:withOptions:)" statusbar/MSBDLegacyEngines.x '- (void)lockUIFromSource:(int)source withOptions:(id)options {' '- (void)lockUIFromSource:(long long)source withOptions:(id)options {'
 amut "a long long argument declared int (MSBDLegacyEngines.x, -setInterfaceOrientation:)" statusbar/MSBDLegacyEngines.x '- (void)setInterfaceOrientation:(long long)o {' '- (void)setInterfaceOrientation:(int)o {'
-amut "a BOOL argument declared id (MSBDMenuBar.x, -setRingerMuted:)" statusbar/MSBDMenuBar.x '- (void)setRingerMuted:(BOOL)muted {' '- (void)setRingerMuted:(id)muted {'
-amut "an object argument declared double (MSBDMenuBar.x, -[_UIStatusBarStringView setText:])" statusbar/MSBDMenuBar.x '- (void)setText:(NSString *)text {' '- (void)setText:(double)text {'
+m04f() { (cd "$AR" && grep -l -F -e "$1" statusbar/MSBDMenuBar.x $(grep -l -F '#import "MSBDMenuBarInternal.h"' statusbar/*.x) 2>/dev/null | head -1); }   # (the menu bar module's file with that line: 1.8.9.8 split MSBDMenuBar.x)
+amut "a BOOL argument declared id (MSBDMenuBar.x, -setRingerMuted:)" "$(m04f '- (void)setRingerMuted:(BOOL)muted {')" '- (void)setRingerMuted:(BOOL)muted {' '- (void)setRingerMuted:(id)muted {'
+amut "an object argument declared double (MSBDMenuBar.x, -[_UIStatusBarStringView setText:])" "$(m04f '- (void)setText:(NSString *)text {')" '- (void)setText:(NSString *)text {' '- (void)setText:(double)text {'
 amut "a BOOL argument declared int (Dock.x, -setRecentsEnabled:)" dock/Dock.x '- (void)setRecentsEnabled:(BOOL)enabled {' '- (void)setRecentsEnabled:(int)enabled {'
 amut "a double answer declared float (Dock.x, -platterVerticalMargin)" dock/Dock.x '- (CGFloat)platterVerticalMargin {' '- (float)platterVerticalMargin {'
 amut "a struct pointer declared id (Dock.x, -getMetrics:forBounds:)" dock/Dock.x '- (void)getMetrics:(DMDockMetrics *)m forBounds:(CGRect)bounds {' '- (void)getMetrics:(id)m forBounds:(CGRect)bounds {'

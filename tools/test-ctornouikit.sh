@@ -165,6 +165,8 @@ if [ -z "$CT_ROOT" ]; then
   mtf "a start guard gone (our Control Center looks for Apple's at the start)" statusbar/MSBDControlCenterToday.x 's/UIViewController \*ov = gCCPInConstructor \? nil : DMCCPFindOverlay\(\);/UIViewController *ov = DMCCPFindOverlay();/'
   mtf "a new screen ask from the constructor (the display settings' start)" statusbar/DisplayPrefs.h 's/(static void DMDispInit\(void\) \{\n)/$1    (void)[UIScreen mainScreen].bounds;\n/'
   mtf "a window made from another part's constructor (the Dock)" dock/Dock.x 's/(    DMLastPageInit\(\);)/    (void)[[UIWindow alloc] initWithFrame:CGRectZero];\n$1/'
+  mtf "the Desktop Picture's start-up look taken at load, not by its run loop observer (1.8.9.8: the windows asked inside dyld's loading)" statusbar/MSBDDesktopNotes.m 's/if \(DMWPChosenAtLoad\(\)\) DMWPEarlyWatch\(\);/if (DMWPChosenAtLoad() \&\& DMWPEarlyWatch()) DMWPEarlyPass(0);/'
+  mtf "the Desktop Picture's choice read in full at load (1.8.9.8: its removal path tells the Mac Switcher, which asks the screen)" statusbar/MSBDDesktopNotes.m 's/(static void DMWPStartAtLoad\(void\) \{\n)/$1    DMWPApplyPref();\n/'
   mtf "MacLockScreen asks SBWallpaperController before UIApplication exists" macsettings/MacLockScreen.x 's/    if \(!\[UIApplication sharedApplication\]\) return nil;\n//; s/    if \(!\[UIApplication sharedApplication\]\) \{\n.*?        return;\n    \}\n//s'
 fi
 exit $rc

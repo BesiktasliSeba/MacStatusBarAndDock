@@ -15,6 +15,7 @@ NOTES="$M/Library/Application Support/MacStatusBarAndDock"   # (a path with a sp
 S="$J/var/lib/sshtoggled-engines"; P="$J/var/mobile/Library/Preferences"
 GONE="$S/msb-off-restored $S/msb-off-alert $S/msb-config $S/ssh-state $S/.ssh-state.Ab12Cd $S/eject-answer $S/.eject-answer.Xy34Zw $S/eject-dryrun
 $S/tailspin.plist $S/sleepguard.plist $J/var/log/msbd-sleepguard.log $J/var/log/msbd-sleepguard.log.old
+$S/storageitems.plist $S/storageitems.plist.123.tmp $J/var/log/msbd-storageitems.log $J/var/log/msbd-storageitems.log.old
 $P/MacStatusBarAndDock-CrashGuard.txt $P/MacStatusBarAndDock-RecentlyOn.txt $P/MacStatusBarAndDock-CrashRecord.txt $P/MacStatusBarAndDock-CrashTweakName.txt
 $P/MacStatusBarAndDock-CrashVerdicts.txt $P/MacStatusBarAndDock-CrashStep.txt $P/MacStatusBar-ChoicyBackup.plist
 $P/MacStatusBarAndDock-CrashVerdicts2.txt $P/MacStatusBarAndDock-CrashCauses.txt
@@ -40,6 +41,9 @@ DIAG=$(sed -n 's/^#define MSBD_DIAG_NAMES @\[\(.*\)\].*/\1/p' common/Diag.h | tr
 for n in $DIAG; do GONE="$GONE $P/MacStatusBarAndDock-Diag-$n.txt"; done
 GONE="$GONE $S/iclean-answer $S/.iclean-answer.Qw56Er $S/iclean-dryrun"
 KEPT="$KEPT $P/OtherTweak-Diag-Hooks.txt $P/MacStatusBarAndDock-Diag-Notes.plist"
+# (1.8.9.7: the Desktop Picture's decoded copies for the next start and one being written -- common/DesktopPictureCache.h)
+C="$J/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar"
+GONE="$GONE $C/DesktopPicture-P.bitmap $C/DesktopPicture-L.bitmap $C/DesktopPicture-L.bitmap.4321.tmp"
 # (18: the Mac panel's own layout of tiles goes with the package, iPadOS's own layout stays)
 GONE="$GONE $M/Library/ControlCenter/MacStatusBarAndDock-ControlsIconState.plist $M/Library/ControlCenter/MacStatusBarAndDock-ControlsDesiredIconState.plist"
 KEPT="$KEPT $M/Library/ControlCenter/ControlsIconState.plist $M/Library/ControlCenter/ModuleConfiguration.plist"

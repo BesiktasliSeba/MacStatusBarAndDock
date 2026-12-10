@@ -18,7 +18,7 @@ check "SpringBoard: the picture goes in the Home Screen variant's own view (17+:
 check "  ... 15/16: the controller's Home Screen view, or the shared one gated by the active variant" \
   "fn 'static UIView *DMWPFindHost(BOOL *shared, NSString **note) {' | grep -q '@\"_homescreenWallpaperView\", @\"_sharedWallpaperView\"' && fn 'static void DMWPUpdateAlpha(void) {' | grep -q 'p.sharedVariant && !DMWPSharedHomeNow()' && fn 'static BOOL DMWPSharedHomeNow(void) {' | grep -q '@\"activeVariant\", @\"variant\"'"
 check "  ... the shared view fails closed: locked, blank or no variant to read = not shown, hidden at once on the lock and the blank (review 1.8.6 M1)" \
-  "fn 'static BOOL DMWPSharedHomeNow(void) {' | grep -q 'if (locked || blank) return NO;' && fn 'static void DMWPWatchLock(void) {' | grep -q 'com.apple.springboard.hasBlankedScreen' && grep -q 'if (shared) DMWPWatchLock();' $D"
+  "fn 'static BOOL DMWPSharedHomeNow(void) {' | grep -q 'if (blank || DMWPLockedNow(locked)) return NO;' && fn 'static void DMWPWatchLock(void) {' | grep -q 'com.apple.springboard.hasBlankedScreen' && grep -q 'if (shared) DMWPWatchLock();' $D"
 check "nothing of Apple's written: no wallpaper setter, no write to /Library/Wallpaper, no property of their views set" \
   "! grep -n -E 'setWallpaper|setActiveVariant|writeToFile|createFileAtPath|removeItemAtPath|setHidden|setAlpha:' $D | grep -v '^ *//' | grep -q . && ! grep -q 'host\\.\\(alpha\\|hidden\\|transform\\)' $D"
 check "page 1 only: the alpha follows the icon scroll view's position against page 1's place (watched by KVO, and every tick)" \

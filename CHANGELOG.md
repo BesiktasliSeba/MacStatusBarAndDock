@@ -2,6 +2,25 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.8
+
+### New
+- Show What's in System Data: with this new switch on (Settings > Status Bar, off by default), Settings > General > iPad Storage lists the jailbreak, tweaks, package downloads and other large items on their own rows instead of counting them as System Data.
+
+### Improvements
+- After a respring, your windows come back at once, where and as they were, instead of flying in one after another and changing shape.
+- After a respring, your Desktop Picture is there right away instead of iPadOS's own wallpaper showing first.
+- Moving from one open menu to the next is smoother.
+
+### Fixes
+- Switching between Light and Dark in Control Center now applies at once. It used to need a respring on some setups.
+- In Split View without a window engine, the SSH and VPN icons no longer show in the wrong place in the menu bar.
+- With Group Notifications by App on, a notification no longer shows twice in Notification Center after a respring, which could happen rarely.
+- With Charge Limit on, a USB-C hub or dock that cannot keep up with iPad no longer makes the charging sound again and again or the battery icon flicker: iPad stays on its battery while the power keeps dropping out, then charges as usual.
+
+### Under the Hood
+- The menu bar's code was split from one very large file into nine smaller parts, the largest under a quarter of the old size. It works exactly as before.
+
 ## 1.8.9.7
 
 ### New

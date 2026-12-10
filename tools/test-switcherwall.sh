@@ -68,11 +68,12 @@ sites() {   # $1 MacSwitcher.h, $2 DesktopWallpaper.h, $3 quiet, $4 MacSwitcherS
      && ! grep -q 'DMMSWWallpaperView()' "$S" "$B0" "$X0"; then
     [ -n "$q" ] || echo "PASS  MacSwitcher.h: every reader of the wallpaper (the background, the desktops drawn from their parts, the debug read-out) takes our Desktop Picture first"
   else [ -n "$q" ] || echo "FAIL  MacSwitcher.h: a reader of the wallpaper does not take our Desktop Picture first"; n=$((n + 1)); fi
-  # our picture changed or gone: the switcher told at each place its picture changes (decoded, unreadable, removed); the open switcher's background
-  # is the one DMMSWBuildRoot takes (it is taken again there)
-  if [ "$(grep -c 'DMMSWOurWallChanged();' "$D")" = 3 ] && fn "$D" 'static void DMWPRemove(NSString *why) {' | grep -qF '    DMMSWOurWallChanged();' \
+  # our picture changed or gone: the switcher told at each place its picture changes (decoded, taken from its decoded copy after a respring --
+  # 1.8.9.7 --, unreadable, removed); the open switcher's background is the one DMMSWBuildRoot takes (it is taken again there)
+  if [ "$(grep -c 'DMMSWOurWallChanged();' "$D")" = 4 ] && fn "$D" 'static void DMWPRemove(NSString *why) {' | grep -qF '    DMMSWOurWallChanged();' \
+     && fn "$D" 'static BOOL DMWPCacheTake(DMWPPlane *p, NSString *path, NSString *key, CGSize pts, CGFloat scale) {' | grep -qF '    DMMSWOurWallChanged();' \
      && fn "$M" 'static UIView *DMMSWBuildRoot(void) {' | grep -A2 -F 'UIView *wall = DMMSWIsMain() ? DMMSWWallpaperBackground(root, &why) : nil;' | grep -qF '    gMSWBackWall = wall;'; then
-    [ -n "$q" ] || echo "PASS  DesktopWallpaper.h tells the switcher at each change of our picture (decoded, unreadable, None); MacSwitcher.h keeps the open background's picture"
+    [ -n "$q" ] || echo "PASS  DesktopWallpaper.h tells the switcher at each change of our picture (decoded, from its decoded copy, unreadable, None); MacSwitcher.h keeps the open background's picture"
   else [ -n "$q" ] || echo "FAIL  the switcher is not told of every change of our picture, or the open background is not kept"; n=$((n + 1)); fi
   # every view given the picture besides the background is made by DMMSWWallView (remembered: a change of ours reaches it at once): the desktops
   # drawn from their parts on every engine (the strip's, kept, a slide's), the desktop on the screen drawn from its parts, the strip's tile of a
@@ -158,6 +159,7 @@ if [ -z "$SW_MSW_H$SW_WP_H$SW_SM_H" ]; then
   mtf "Stage Manager's desktops drawn from their parts given the picture by hand (as before)" s 's/        DMMSWWallView\(c, NO\);   \/\/ \(the wallpaper as the other engines/        if (gMSWWallContents) { UIView *wv = [UIView new]; wv.layer.contents = gMSWWallContents; wv.bounds = gMSWWallBounds; [c addSubview:wv]; }   \/\/ (the wallpaper as the other engines/'
   mtf "the strip's wallpaper tile given the picture by hand (as before)" m 's/\} else DMMSWWallView\(clip, YES\);/} else if (gMSWWallContents) { UIView *wv = [[UIView alloc] initWithFrame:clip.bounds]; wv.layer.contents = gMSWWallContents; [clip addSubview:wv]; }/'
   mtf "the switcher not told at a decode" d 's/                    if \(q == gWPPlane\) DMMSWOurWallChanged\(\);\n//'
+  mtf "the switcher not told when the picture comes from its decoded copy" d 's/    CGImageRelease\(img\);\n    DMMSWOurWallChanged\(\);\n/    CGImageRelease(img);\n/'
   mtf "the switcher not told at None" d 's/    gWPHostNote = nil;\n    DMMSWOurWallChanged\(\);/    gWPHostNote = nil;/'
   mtf "the debug read-out names iPadOS's view only" m 's/UIView \*wall = ours \?: DMMSWWallpaperView\(\), \*iv = ours \?: /UIView *wall = DMMSWWallpaperView(), *iv = /'
 fi

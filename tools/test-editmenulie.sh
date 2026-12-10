@@ -39,7 +39,7 @@ pins() {   # $1 statusbar/EditMenuRoom.h, $2 quiet: the number that fail
   ck "no em or en dash in it or this test" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' $H test-editmenulie.sh"
   return $n
 }
-if [ -f "$R0/statusbar/EditMenuRoom.h" ]; then H0=$R0/statusbar/EditMenuRoom.h; else awk '/^\/\/ ==== SECTION: EditMenuRoom\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: EditMenuRoom\.h ====$/{exit} f{print}' "$R0/statusbar/MSBDMenuBar.x" > "$W/EditMenuRoom.h"; H0="$W/EditMenuRoom.h"; fi
+if [ -f "$R0/statusbar/EditMenuRoom.h" ]; then H0=$R0/statusbar/EditMenuRoom.h; else awk '/^\/\/ ==== SECTION: EditMenuRoom\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: EditMenuRoom\.h ====$/{exit} f{print}' <(python3 -I m04view.py "$R0/statusbar") > "$W/EditMenuRoom.h"; H0="$W/EditMenuRoom.h"; fi
 echo "== (1) the wiring"
 pins "$H0" "" || fails=1
 if [ -z "$EL_ROOT" ]; then

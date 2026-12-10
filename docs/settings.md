@@ -46,6 +46,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Hide Large Titles | Compact titles in Apple's own apps, like Mac apps. Applies the next time an app opens. | On |
 | Search Field in Settings | A search field at the top of the Settings sidebar, with Apple's own results. iPadOS 15 to 17. | On |
 | Include Tweak Settings | The search also finds other tweaks' settings. MacStatusBar&Dock's own settings are found either way, as long as their page shows them. iPadOS 15 to 17. | Off |
+| Show What's in System Data | Settings > General > iPad Storage lists the jailbreak, its tweaks, package downloads and other large items (an app's data kept outside the app, a folder of macOS files) on their own rows, with their sizes, instead of counting them as System Data. The page's total stays the same. | Off |
 | Keyboard Button in Status Bar (Experimental) | iPadOS 15 with a hardware keyboard: the floating keyboard and dictation button moves into the menu bar. | Off |
 | Esc Ends Typing in Windows | Esc puts away the text cursor in a window. Terminal apps keep their Esc. | On |
 | Mix Audio Between Apps | Apps can play at the same time, each with its own volume in the Audio menu. | On |

@@ -12,6 +12,7 @@
 cd "$(dirname "$0")" || exit 1
 TDOM=com.besiktasliseba.test-menubarsizeguard GATE=com.besiktasliseba.macstatusbaranddock
 W=$(mktemp -d)
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 GATE_HAD=; defaults read $GATE >/dev/null 2>&1 && GATE_HAD=1
 cleanup() {
   defaults delete $TDOM >/dev/null 2>&1 || true; defaults read $TDOM >/dev/null 2>&1 || rm -f ~/Library/Preferences/$TDOM.plist
@@ -24,7 +25,7 @@ PM0=${CRASHSTEP_PREFS_M:-$PWD/../statusbar/macstatusbarprefs/MSBRootListControll
 run() {   # $1 controller, $2 quiet: builds and runs the test on it
   local d=$W/b; rm -rf "$d"; mkdir -p "$d"; defaults delete $TDOM >/dev/null 2>&1 || true
   python3 -I crashstep-pagescut.py ../common/LineSwitch.h "$1" "$d/pages-cut.h" "$d/picker-cut.h" || { echo "FAIL  LineSwitch.h's lines not found"; return 1; }
-  python3 -I menubarsizeguard-cut.py "$1" ../statusbar/MSBDMenuBar.x $TDOM "$d/stored.h" "$d/branch.h" "$d/sb.h" ../common/LineSwitch.h "$d/refresh.h" || { echo "FAIL  the size's lines not found"; return 1; }
+  python3 -I menubarsizeguard-cut.py "$1" "$W/m04view.x" $TDOM "$d/stored.h" "$d/branch.h" "$d/sb.h" ../common/LineSwitch.h "$d/refresh.h" || { echo "FAIL  the size's lines not found"; return 1; }
   clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -iquote ../common -DMSBD_TEST_LINESWITCH_CUT="\"$d/pages-cut.h\"" \
     -DMSBD_TEST_SIZE_STORED="\"$d/stored.h\"" -DMSBD_TEST_SIZE_BRANCH="\"$d/branch.h\"" -DMSBD_TEST_SB_STORED="\"$d/sb.h\"" -DMSBD_TEST_PAGE_REFRESH="\"$d/refresh.h\"" \
     -DMSBD_GUARD_RECENT="\"$d/recent.txt\"" -DMSBD_GUARD_RECORD="\"$d/record.txt\"" -o "$d/t" test-menubarsizeguard.m || { echo "FAIL  did not build"; return 1; }

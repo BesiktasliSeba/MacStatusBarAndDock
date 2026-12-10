@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tmd" test-mswdisplays.m
 "$W/tmd"
 msbd_m08_sb() {
@@ -46,7 +47,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
   # ---- commit 15: the Mac Switcher on the TV ----
   local X="$1/statusbar/StatusBar.x" D="$1/statusbar/SMDesktop.h" SP="$1/statusbar/MSBDSystemUtilities.m" AM="$1/statusbar/MSBDSystemUtilities.m"
   if [ ! -f "$D" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then msbd_m08_sb "$1/statusbar" "$P/StatusBar-m08.x"; X="$P/StatusBar-m08.x"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' "$1/statusbar/MSBDStageManager.x" > "$P/SMDesktop.h"; D="$P/SMDesktop.h"; fi
-  if [ -f "$1/statusbar/MSBDMenuBar.x" ]; then { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$X"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$1/statusbar/MSBDMenuBar.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$X"; } > "$P/StatusBar.x"; X="$P/StatusBar.x"; fi
+  if [ -f "$1/statusbar/MSBDMenuBar.x" ]; then { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$X"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' <(python3 -I m04view.py "$1/statusbar"); awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$X"; } > "$P/StatusBar.x"; X="$P/StatusBar.x"; fi
   [ -f "$SP" ] || { SP="$1/statusbar/SpotlightBridge.h"; AM="$1/statusbar/ActMonDock.h"; }
   c "15: a desktop's windows, the alive windows and Desktop 1's first are the stages of the model's display (no iPad-only filter left in them)" \
     "fn $SM 'static NSArray<NSArray *> *DMMSWSMDeskWindows(NSInteger did) {' | grep -qF 'if (!DMMSWStageHere(al)) continue;' && ! fn $SM 'static NSArray<NSArray *> *DMMSWSMDeskWindows(NSInteger did) {' | grep -qF 'DMSMIsMainIdentity' \
@@ -136,7 +137,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
 sites ..
 echo "-- made-to-fail copies:"
 msbd_m08_sb ../statusbar "$W/orig-StatusBar-m08.x"
-{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/orig-StatusBar-m08.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/orig-StatusBar-m08.x"; } > "$W/orig-StatusBar.x"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/orig-StatusBar-m08.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/orig-StatusBar-m08.x"; } > "$W/orig-StatusBar.x"
 awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/orig-SMDesktop.h"
 awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/orig-SMHome.h"
 mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar" "$W/r/tools"; cp ../statusbar/MSBDMacSwitcher.m ../statusbar/MSBDSystemUtilities.m "$W/r/statusbar/"; cp "$W/orig-StatusBar.x" "$W/r/statusbar/StatusBar.x"; cp "$W/orig-SMDesktop.h" "$W/r/statusbar/SMDesktop.h"; cp "$W/orig-SMHome.h" "$W/r/statusbar/SMHome.h"; cp crashmap-rules.txt "$W/r/tools/"; }

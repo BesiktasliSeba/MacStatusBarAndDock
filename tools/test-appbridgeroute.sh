@@ -7,15 +7,16 @@
 #  4. 26 made-to-fail copies, every one of which must be caught (AB_NO_MTF=1 skips them).
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 # (Wave 2 modules: S is StatusBar.x read together with the modules its code moved to -- MSBDCoreInit.x, MSBDWindowCore.x, MSBDLegacyEngines.x,
 #  and MSBDMenuBar.x without its AppMenus.h section, where the scene-action sender and the Edit menu are --; SM and SD are the AppMenus.h and
 #  SMDesktop.h sections folded into MSBDMenuBar.x (M04) and MSBDStageManager.x (M08))
 sec() { awk -v n="$1" '$0 == "// ==== SECTION: " n " ====" {f=1; next} $0 == "// ==== END SECTION: " n " ====" {exit} f {print}' "$2"; }
 if [ -z "${AB_S:-}" ]; then
   cat ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x ../statusbar/MSBDWindowCore.x ../statusbar/MSBDLegacyEngines.x > "$W/StatusBar.x"
-  awk '$0 == "// ==== SECTION: AppMenus.h ====" {s=1} !s {print} $0 == "// ==== END SECTION: AppMenus.h ====" {s=0}' ../statusbar/MSBDMenuBar.x >> "$W/StatusBar.x"
+  awk '$0 == "// ==== SECTION: AppMenus.h ====" {s=1} !s {print} $0 == "// ==== END SECTION: AppMenus.h ====" {s=0}' "$W/m04view.x" >> "$W/StatusBar.x"
 fi
-[ -n "${AB_SM:-}" ] || sec AppMenus.h ../statusbar/MSBDMenuBar.x > "$W/AppMenus.h"
+[ -n "${AB_SM:-}" ] || sec AppMenus.h "$W/m04view.x" > "$W/AppMenus.h"
 [ -n "${AB_SD:-}" ] || sec SMDesktop.h ../statusbar/MSBDStageManager.x > "$W/SMDesktop.h"
 H=${AB_H:-../common/AppBridgeRoute.h}; A=${AB_A:-../appbridge/AppBridge.x}; AM=${AB_AM:-../appbridge/AppMenus.h}; S=${AB_S:-$W/StatusBar.x}
 SM=${AB_SM:-$W/AppMenus.h}; F=${AB_F:-../statusbar/MSBDNativeWindowFinder.m}; SD=${AB_SD:-$W/SMDesktop.h}

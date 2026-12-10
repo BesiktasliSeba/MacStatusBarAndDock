@@ -68,7 +68,7 @@ mutate remembered-skipped-as-before main.m '        gHoldRetried = YES;\n       
 mutate retry-not-passed main.m 'now - gLeverUp[0] < 120)), gHoldRetried,' 'now - gLeverUp[0] < 120)), 0,'
 mutate retry-cuts ChargeLimit.h 'in.holdRetried = 0; in.cutIgnored = 1;' 'in.holdRetried = 0;'
 mutate retry-kept-awake ChargeLimit.h 'MSBDChargeOut r = MSBDChargeDecide(in); r.keepAwake = 0;' 'MSBDChargeOut r = MSBDChargeDecide(in);'
-mutate check-not-kept-awake main.m '        gPrev == kMSBDChargeHold && chargeIn != 0, 0 };' '        0, 0 };'
+mutate check-not-kept-awake main.m '        gPrev == kMSBDChargeHold && chargeIn != 0, 0, gUnstable, gUnstableLetGo };' '        0, 0, gUnstable, gUnstableLetGo };'
 mutate check-awake-dropped ChargeLimit.h 'if (r.action == kMSBDChargeHold) r.keepAwake = 1; return r;' 'return r;'
 mutate raises-for-the-plug-in ChargeLimit.h 'now - at[i] < MSBD_CHARGE_LEVER_WINDOW' '1'
 mutate trial-at-the-top ChargeLimit.h 'if (r.action == kMSBDChargeHold && in.soc >= 95 &&' 'if (0 &&'

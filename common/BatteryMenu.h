@@ -84,6 +84,7 @@ static inline int MSBDBattChargeLine(uint64_t word, int soc, char *buf, size_t n
         case kMSBDChargeStateToFull: snprintf(buf, n, "Charging to 100%%"); return 1;
         case kMSBDChargeStateMonthlyFull: snprintf(buf, n, "Monthly Charge to 100%%"); return 1;
         case kMSBDChargeStateCantHold: snprintf(buf, n, "Charging Can't Be Paused"); return 1;   // (the hold lets charge in with this adapter: as always)
+        case kMSBDChargeStateUnstable: snprintf(buf, n, "Using Battery: Power Source Unstable"); return 1;   // (1.8.9.8: down to the floor, then charging)
         default: return 0;
     }
 }
@@ -94,7 +95,37 @@ static inline int MSBDBattChargeLine(uint64_t word, int soc, char *buf, size_t n
 static inline int MSBDBattHoldPlug(uint64_t word) {
     if (!((word >> 17) & 1) || !MSBDChargeWordPlugged(word) || !MSBDChargeLimitOn(MSBDChargeWordLimit(word))) return 0;
     int s = MSBDChargeWordState(word);
-    return s == kMSBDChargeStateOnHold || s == kMSBDChargeStateComingDown;
+    return s == kMSBDChargeStateOnHold || s == kMSBDChargeStateComingDown || s == kMSBDChargeStateUnstable;
+}
+// ---- 1.8.9.8 (179): the bar's battery steady on a power source that comes and goes (an under-powered USB-C hub or dock: an 18.5 iPad, 9 Dec, on power
+// ~2 s of every ~6.5 s, iOS's bolt on and off with each chime). While the Charge Limit is on (MSBDBattPowerSteadyOn: its job running with a limit
+// or Run on Power Adapter's level), our bars' batteries take a change of power -- on battery <-> on power -- at once, as before, unless the power
+// flaps: a change back within MSBD_BATT_FLAP s of the last one. From then until MSBD_BATT_FLAP_HOLD s after the last flap, on power shows only once
+// iOS has said so for MSBD_BATT_AC_SHOW s and on battery once for MSBD_BATT_AC_DROP s; a reversal inside those seconds never shows. (Fixed waits
+// always would show every real plug-in 5 s late.) The plug of a hold follows the job's word, steady through such drops already (the job's grace).
+#define MSBD_BATT_FLAP 30.0
+#define MSBD_BATT_FLAP_HOLD 600.0
+#define MSBD_BATT_AC_SHOW 5.0
+#define MSBD_BATT_AC_DROP 10.0
+static inline int MSBDBattPowerSteadyOn(uint64_t word) { return ((word >> 17) & 1) && MSBDChargeLimitOn(MSBDChargeWordLimit(word)); }
+typedef struct { int shown; double changedAt, flapUntil; int want; double wantSince; } MSBDBattPowerDeb;   // (shown / want: -1 none yet)
+#define MSBD_BATT_POWER_DEB_INIT { -1, 0, 0, -1, 0 }
+// iOS asks for `on` (on power: its charging state not 0) at t. 1: take it now; 0: keep what is shown, ask again at *again.
+static inline int MSBDBattPowerTake(MSBDBattPowerDeb *d, int on, double t, double *again) {
+    on = on ? 1 : 0;
+    if (d->shown < 0 || on == d->shown) {   // (the kind shown: as it is -- a reversal in the wait never showed, and the power still flaps)
+        if (d->want >= 0) d->flapUntil = t + MSBD_BATT_FLAP_HOLD;
+        d->shown = on; d->want = -1; return 1;
+    }
+    if (d->want != on) { d->want = on; d->wantSince = t; }
+    double wait = t < d->flapUntil ? (on ? MSBD_BATT_AC_SHOW : MSBD_BATT_AC_DROP) : 0;
+    if (t - d->wantSince >= wait) {
+        if (d->changedAt > 0 && t - d->changedAt <= MSBD_BATT_FLAP) d->flapUntil = t + MSBD_BATT_FLAP_HOLD;   // (back soon after the last change: it flaps)
+        d->shown = on; d->changedAt = t; d->want = -1;
+        return 1;
+    }
+    if (again) *again = d->wantSince + wait;
+    return 0;
 }
 // The plug's place in a battery view w x h: centred on the body (the pin takes the view's last MSBD_BATT_PLUG_BODY_SHARE), its height a share of the
 // view's, 1.5 times as wide as high (cord, plug body, two prongs towards the pin); `halo`: the gap cut around it through the fill, as around iOS's bolt.

@@ -2571,9 +2571,34 @@ static void DMBattHoldHookInit(void);   // (StatusBar.x: the battery's -setCharg
 static BOOL DMBattHoldCan(UIView *v) {
     return DMBattTypes(v, @"setChargingState:", "v24@0:8q16") && DMBattTypes(v, @"chargingState", "q16@0:8");
 }
+// 1.8.9.8 (179): while the Charge Limit is on, our bars' batteries take a power that flaps steadily (common/BatteryMenu.h MSBDBattPowerTake): iOS's
+// own state kept on the battery, given to it once it may be shown (looked at again then), the one shown meanwhile.
+static const void *kBattSteadyKey = &kBattSteadyKey, *kBattSteadyOwnKey = &kBattSteadyOwnKey, *kBattSteadyWalkKey = &kBattSteadyWalkKey;
+static BOOL gBattSteady;   // the Charge Limit on (MSBDBattPowerSteadyOn): our bars' batteries marked (DMBattHoldBar)
+static MSBDBattPowerDeb gBattPowerDeb = MSBD_BATT_POWER_DEB_INIT;
+static void DMBattSteadyApply(void);
+static void DMBattSteadyAgainIn(double delay) {
+    static BOOL pending = NO;
+    if (pending) return;   // (one look at a time: it asks for the next itself)
+    pending = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(((delay > 0 ? delay : 0) + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ pending = NO; DMBattSteadyApply(); });
+}
+static BOOL DMBattSteadyTakes(id battery, long long *state) {
+    if (!gBattSteady || !objc_getAssociatedObject(battery, kBattSteadyKey)) return NO;
+    objc_setAssociatedObject(battery, kBattSteadyOwnKey, @(*state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    double again = 0, t = CACurrentMediaTime();
+    if (MSBDBattPowerTake(&gBattPowerDeb, *state != 0, t, &again)) return NO;
+    long long shown = ((long long (*)(id, SEL))objc_msgSend)(battery, NSSelectorFromString(@"chargingState"));
+    if ((shown != 0) == (*state != 0)) return NO;
+    static BOOL told = NO;
+    if (!told) { told = YES; DMLog(@"[battplug] the power flaps: the bar's battery changes only once it holds (5 s on power, 10 s on battery)"); }
+    *state = shown;
+    DMBattSteadyAgainIn(again - t);
+    return YES;
+}
 // The hook's question: a battery we keep at state 0 takes `state` as iOS's own (given back later) and is set to 0 instead.
 static BOOL DMBattHoldTakes(id battery, long long *state) {
-    if (!objc_getAssociatedObject(battery, kBattHoldMarkKey)) return NO;
+    if (!objc_getAssociatedObject(battery, kBattHoldMarkKey)) return DMBattSteadyTakes(battery, state);
     objc_setAssociatedObject(battery, kBattHoldOwnKey, @(*state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     *state = 0;
     return YES;
@@ -2693,7 +2718,18 @@ __attribute__((noinline)) static void DMBattHoldBar(UIView *fg) {
     if (skipped) return;
     if (now - gBattHoldJobAt > 10.0) { gBattHoldJob = DMBattChargeJob(); gBattHoldJobAt = now; }   // (installed or not: read every 10 s at most)
     if (gBattHoldJob) DMBattHoldWatch();
-    BOOL hold = gBattHoldJob && MSBDBattHoldPlug(DMBattChargeWord());
+    uint64_t word = gBattHoldJob ? DMBattChargeWord() : 0;
+    BOOL hold = gBattHoldJob && MSBDBattHoldPlug(word);
+    // (1.8.9.8: the Charge Limit on -- our bars' batteries marked for a flapping power, the hook in; off -- iOS's own state given back)
+    BOOL steady = gBattHoldJob && MSBDBattPowerSteadyOn(word);
+    NSNumber *walked = steady ? objc_getAssociatedObject(fg, kBattSteadyWalkKey) : nil;
+    if (steady && (!gBattSteady || !walked || now - walked.doubleValue >= 2.0)) {   // (each bar's batteries looked for at most every 2 s)
+        objc_setAssociatedObject(fg, kBattSteadyWalkKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        DMBattHoldHookInit();
+        for (UIView *v in DMBattItemViews(fg))
+            if (![v isKindOfClass:[UILabel class]] && !objc_getAssociatedObject(v, kBattSteadyKey) && DMBattHoldCan(v)) objc_setAssociatedObject(v, kBattSteadyKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (steady != gBattSteady) { gBattSteady = steady; if (!steady) DMBattSteadyApply(); }
     if (hold != gBattHoldPlug) {
         gBattHoldPlug = hold;
         DMLog([NSString stringWithFormat:@"[battplug] %@", hold ? @"on the adapter, not charging: the bars' batteries show a plug" : @"no hold: iOS's battery as it is"]);
@@ -2709,6 +2745,15 @@ __attribute__((noinline)) static void DMBattHoldBar(UIView *fg) {
 }
 static void DMBattHoldEveryBar(void) {
     for (NSHashTable *copies in @[gCopies ?: [NSHashTable weakObjectsHashTable], gAllBarCopies ?: [NSHashTable weakObjectsHashTable]]) for (UIView *fg in copies.allObjects) DMBattHoldBar(fg);
+}
+static void DMBattSteadyApply(void) {   // (iOS's own state given to our bars' batteries again: taken now if it may be shown, else looked at again later)
+    for (NSHashTable *copies in @[gCopies ?: [NSHashTable weakObjectsHashTable], gAllBarCopies ?: [NSHashTable weakObjectsHashTable]]) for (UIView *fg in copies.allObjects)
+        for (UIView *v in DMBattItemViews(fg)) {
+            NSNumber *own = objc_getAssociatedObject(v, kBattSteadyOwnKey);
+            if (!own || objc_getAssociatedObject(v, kBattHoldMarkKey) || !DMBattHoldCan(v)) continue;
+            if (((long long (*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"chargingState")) != own.longLongValue)
+                ((void (*)(id, SEL, long long))objc_msgSend)(v, NSSelectorFromString(@"setChargingState:"), own.longLongValue);
+        }
 }
 static void DMBattHoldWatch(void) {   // (the job's state changes: every bar at once, not at its next layout)
     static BOOL watching = NO;

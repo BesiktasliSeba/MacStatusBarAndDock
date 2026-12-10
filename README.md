@@ -201,6 +201,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
 - A search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Include Tweak Settings adds your other tweaks' settings.
+- Show What's in System Data, on the Status Bar page and off by default, makes Settings > General > iPad Storage list the jailbreak, its tweaks, package downloads and other large items on their own rows instead of counting them as System Data.
 
 ### Also included
 

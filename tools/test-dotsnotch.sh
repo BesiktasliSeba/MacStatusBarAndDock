@@ -6,6 +6,7 @@
 # them, the bars follow the dots as they come, go and move. The bars themselves: test-barends.sh block D (every iPad width, the real layout).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 fails=0
 cp ../common/DotsNotch.h "$W/DotsNotch.h"
 clang -O2 -Wall -Werror -Wno-unused-function -I"$W" -o "$W/t" test-dotsnotch.c -lm || { echo "FAIL  test-dotsnotch.c did not build"; exit 1; }
@@ -27,7 +28,7 @@ mtf "a title ending at the zone's start moved too" 's/if \(x < z->hi\[i\] && x \
 mtf "no check for a middle that is not a number" 's/ \|\| mid != mid//'
 
 # the sites (statusbar/MSBDMenuBar.x)
-M=../statusbar/MSBDMenuBar.x
+M="$W/m04view.x"
 fnm() { awk -v h="$1" 'f == 0 && index($0, h) == 1 { f = 1 } f { print; n = gsub(/[{]/, "{"); m = gsub(/[}]/, "}"); d += n - m; if (n > 0) o = 1; if (o && d <= 0) exit }' "$M"; }
 body() { awk 'index($0, "- (void)dm_layoutLogoBody {") == 1 { f = 1 } f { print } f && /^[}]/ { exit }' "$M"; }
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }

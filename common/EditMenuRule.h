@@ -104,6 +104,18 @@ static inline uint32_t MSBDEditEffectiveMask(bool answered, uint32_t appMask, bo
     return m;
 }
 
+// The rows in the Edit menu's first frame (1.8.9.8, 167). The app is asked as the menu opens and most times answers within the 3.2 ms
+// SpringBoard waits; a busy app answers later and its answer puts the open rows right then. Until that answer every row showed enabled: on each
+// move onto Edit the rows flashed bright and went dim a frame later (an iPadOS 18.5 iPad Pro, 120 Hz capture, Clock in front). Now that app's own last answer
+// (the same app, the same process) stands in until the new one comes; an app never heard from: every row enabled, as before. Returns whether
+// *mask holds an answer of the app's (then MSBDEditEffectiveMask takes it as answered).
+static inline bool MSBDEditFirstFrame(bool answered, uint32_t answer, bool lastKnown, uint32_t lastAnswer, uint32_t *mask) {
+    if (answered) { *mask = answer & kMSBDEditAllMask; return true; }
+    if (lastKnown) { *mask = lastAnswer & kMSBDEditAllMask; return true; }
+    *mask = 0u;
+    return false;
+}
+
 // Staged plain-text paste (used when no hardware keyboard is attached or when pasting from SpringBoard's own windows) may insert directly only into an
 // editable, non-secure UITextInput; rich pasteboards from other apps skip staging so formatting is preserved through paste:.
 static inline bool MSBDEditShouldStagePaste(bool hwKeyboard, bool ourClipboard, bool hasStrings, bool hasRichText) {

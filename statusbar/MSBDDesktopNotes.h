@@ -213,6 +213,7 @@ MSBD_INTERNAL void MSBDStickyUndoTrash(NSArray<NSArray<NSString *> *> *pairs, DM
 
 MSBD_INTERNAL void MSBDWallpaperApplyPref(void);
 MSBD_INTERNAL void MSBDWallpaperTick(void);
+MSBD_INTERNAL void MSBDWallpaperStartAtLoad(void);
 MSBD_INTERNAL void MSBDWallpaperBarBackdropTick(void);
 MSBD_INTERNAL BOOL MSBDWallpaperBarBackdrop(UIView *fg, MSBDWPTop *top);
 MSBD_INTERNAL UIImageView *MSBDWallpaperDesktopPictureView(void);

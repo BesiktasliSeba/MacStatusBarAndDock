@@ -55,6 +55,7 @@ extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 #import "../common/VersionGate.h"
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
+#import "../common/RestoreReveal.h"
 #import "../common/EngineBuilds.h"
 #import "../common/MacPointerActive.h"
 #import "../common/MacPointerStatus.h"
@@ -3736,6 +3737,7 @@ static const void *kStageFitAloneKey = &kStageFitAloneKey;
 // Moves an Aerial stage smoothly. Aerial itself re-lays the app out for the stage's new inner size as the layout changes.
 BOOL gMoveKeepsOrderFlag(void);
 static BOOL gMoveKeepsOrder = NO;   // moving windows around (a turn of the screen) must not reshuffle which one is in front
+static BOOL gMoveInstant = NO;   // (1.8.9.8: the restore places its windows while they are invisible -- moved at once, no animation: DMRestoreStep, DMRestoreReveal)
 // Aerial 5.0 remembers one frame per screen shape for every window (its ivars _landscapeFrame/_hasLandscapeState and _portraitFrame/_hasPortraitState)
 // and, after a turn, keeps snapping the window back to it from a block it queues whenever the frame changes (live on iPad 2, iOS 16: after a turn to
 // landscape the windows came back stacked in the middle, 335 x 620 at x 344 = Aerial's remembered frame, and every move of ours was undone ~25 ms later;
@@ -3820,7 +3822,21 @@ static void DMAerialMoveStageV(UIView *stage, CGRect target, CGPoint v, void (^d
     }
     DMAerial5SyncState(stage, target);   // before moving: Aerial would otherwise pull it back to its own remembered frame
     Class zetsuClass = objc_getClass("ZetsuWindow");
-    if (zetsuClass && [stage isKindOfClass:zetsuClass]) { DMZetsuMove((UIWindow *)stage, target, YES, done); return; }
+    if (zetsuClass && [stage isKindOfClass:zetsuClass]) { DMZetsuMove((UIWindow *)stage, target, !gMoveInstant, done); return; }
+    if (gMoveInstant) {   // (the restore's placement of a window still invisible: there, at once -- the same move without its animation)
+        SEL front = DMAerialSel(@"_bringStageToFrontIfNeeded"), scale = DMAerialSel(@"adjustContentScaleToHost");
+        BOOL mw = DMActiveEngine() == DMEngineMilkyWay;
+        if (!gMoveKeepsOrder) { if (mw) [stage.superview bringSubviewToFront:stage]; else if ([stage respondsToSelector:front]) ((void (*)(id, SEL))objc_msgSend)(stage, front); }
+        if (mw) DMShowMilkyWayVeil(stage);
+        [UIView performWithoutAnimation:^{
+            DMSetStageFrameSafe(stage, target);
+            [stage layoutIfNeeded];
+            if (!mw && [stage respondsToSelector:scale]) ((void (*)(id, SEL))objc_msgSend)(stage, scale);
+        }];
+        DMRememberStageFrame(stage);
+        if (done) done();
+        return;
+    }
     CGRect was = stage.frame;   // (where the let-go left it: the speed along the way from there; `now` is the time above)
     CGFloat v0 = (CGFloat)MSBDSpringVelocityAlong(v.x, v.y, CGRectGetMidX(target) - CGRectGetMidX(was), CGRectGetMidY(target) - CGRectGetMidY(was));
     if (DMActiveEngine() == DMEngineMilkyWay) {   // a MilkyWay window: its frame is animated, MilkyWay lays the app out for the new size
@@ -6703,12 +6719,88 @@ BOOL DMRestoreWantsHidden(NSString *bundleID) { return bundleID.length && [gRest
 // Apps the user opened since SpringBoard started, before the saved windows were brought back: the restore leaves them as the user opened them
 // (iPad 2, 27 Sep: Settings opened ~3 s after a respring came up, then the restore minimized it again, as it had been saved, and a second tap was needed).
 static NSMutableSet<NSString *> *gOpenedBeforeRestore;
+// ---- 1.8.9.8 (163): the windows come back at once, where they were -------------------------------------------------------------------------
+// Measured frame by frame on 1.8.9.7 after a respring (9 Dec): the saved windows came one after another, 1.2-1.9 s apart -- each app asked for once
+// the one before had its scene (DMRestoreStep's stagger, below), each placed 0.9 s after its window appeared, with the 0.36 s move: Zetsu's (iPadOS
+// 18.5) first at Zetsu's own small default size in the middle, then grown to its place; MilkyWay4's (15.6.1) a small card first; Aerial 5.1's (15.6.1) at
+// their places but faded in one by one, the last 2.5 s after the first. Now the place is known before the launch (gRestorePlan): the engine puts the
+// new window there in the transaction that adds it (DMZetsuAdopt, the MilkyWay4 window's init and DMEnlargeNewWindow, Aerial asked at it as before
+// -- DMRestorePlannedFrame), invisible (DMRestoreVeil); the next app is asked for as soon as the window is there, and when every one's app has drawn
+// (DMRestoreWindowReady) they are all shown together, in their order, in one frame and with no animation (DMRestoreReveal). One whose app has not
+// drawn 4 s after the last window appeared is shown on its own once it has, in place (at most 20 s: never kept black nor invisible for long, the
+// 24 Oct rule). Windows the user opens meanwhile are never veiled (and one tapped while it is being brought back is shown at once); a window that
+// comes back minimized stays invisible its own way, as before (gRestoreHidden). Kill switch: /tmp/msb-restore-noveil (each shown as it comes).
+static NSMutableDictionary<NSString *, NSValue *> *gRestorePlan;   // (bundle -> the frame its window is brought back at, in this engine's kind)
+static NSHashTable<UIView *> *gRestoreVeiled;   // (the restored windows kept invisible until the reveal)
+static NSMapTable<UIView *, NSValue *> *gRestorePlaced;   // (each window brought back shown -> the drawn window it is to have, CGRectNull: its frame as placed)
+static int gRestorePending = 0;   // (windows that come back minimized still being put away: the reveal waits for them)
+static CFTimeInterval gRestoreAskedFirst = 0, gRestoreLastAppeared = 0;
+static const void *kRestoreVeilAtKey = &kRestoreVeilAtKey;   // (when the window was veiled)
+static CFRunLoopObserverRef gRestoreVeilObserver;
+MSBD_INTERNAL BOOL DMRestoreWindowReady(UIView *stage);   // (MSBDLegacyEngines.x: its app has drawn, and the engine shows its picture)
+static void DMRestoreVeilObserve(BOOL on);
+// Before every Core Animation commit: a veiled window stays at 0 whatever set it meanwhile (an engine's own fade-in, Zetsu surfacing its window,
+// Aerial 5's wait for its picture), its fades taken away -- the first frame it is drawn in is the reveal's.
+static void DMRestoreVeilHold(void) {
+    NSArray<UIView *> *veiled = gRestoreVeiled.allObjects;
+    if (!veiled.count) { DMRestoreVeilObserve(NO); return; }
+    for (UIView *v in veiled) {
+        if (v.alpha != 0.0) [UIView performWithoutAnimation:^{ v.alpha = 0.0; }];
+        if ([v.layer animationForKey:@"opacity"]) [v.layer removeAnimationForKey:@"opacity"];
+    }
+}
+static void DMRestoreVeilObserve(BOOL on) {
+    if (on && !gRestoreVeilObserver) {   // (after the other pre-commit passes, 1990000-1999000, right before Core Animation's commit at 2000000)
+        gRestoreVeilObserver = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeWaiting | kCFRunLoopExit, true, 1999900, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) { DMRestoreVeilHold(); });
+        if (gRestoreVeilObserver) CFRunLoopAddObserver(CFRunLoopGetMain(), gRestoreVeilObserver, kCFRunLoopCommonModes);
+    } else if (!on && gRestoreVeilObserver) {
+        CFRunLoopObserverInvalidate(gRestoreVeilObserver); CFRelease(gRestoreVeilObserver); gRestoreVeilObserver = NULL;
+    }
+}
+MSBD_INTERNAL BOOL DMRestorePlannedFrame(NSString *bundleID, CGRect *frame) {
+    NSValue *v = gRestoringWindows && bundleID.length ? gRestorePlan[bundleID] : nil;
+    if (!v) return NO;
+    if (frame) *frame = v.CGRectValue;
+    return YES;
+}
+MSBD_INTERNAL void DMRestoreVeil(UIView *stage, NSString *bundleID) {
+    if (!stage || !gRestoringWindows || !bundleID.length || !gRestorePlan[bundleID] || DMTestFlag("/tmp/msb-restore-noveil")) return;
+    if ([gOpenedBeforeRestore containsObject:bundleID] || DMRestoreWantsHidden(bundleID)) return;   // (the user's own window; a minimized one: invisible its own way)
+    if (!gRestoreVeiled) gRestoreVeiled = [NSHashTable weakObjectsHashTable];
+    if ([gRestoreVeiled containsObject:stage]) return;
+    [gRestoreVeiled addObject:stage];
+    objc_setAssociatedObject(stage, kRestoreVeilAtKey, @(CACurrentMediaTime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [UIView performWithoutAnimation:^{ stage.alpha = 0.0; }];
+    [stage.layer removeAnimationForKey:@"opacity"];
+    DMRestoreVeilObserve(YES);
+}
+// Shown, in place, at once (several together inside the caller's transaction). A minimized one is hidden as minimized: its alpha back to 1 as well,
+// as the restore's minimized windows get it after 1.8 s.
+static void DMRestoreUnveil(UIView *v) {
+    if (!v || ![gRestoreVeiled containsObject:v]) return;
+    [gRestoreVeiled removeObject:v];
+    objc_setAssociatedObject(v, kRestoreVeilAtKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    [UIView performWithoutAnimation:^{ v.alpha = 1.0; }];
+    for (NSString *k in @[@"opacity", @"transform", @"position", @"bounds"]) [v.layer removeAnimationForKey:k];   // (an engine's own entrance: at its end)
+}
+static void DMRestoreUnveilAll(NSString *why) {
+    NSArray<UIView *> *veiled = gRestoreVeiled.allObjects;
+    if (!veiled.count) return;
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (UIView *v in veiled) DMRestoreUnveil(v);
+    [CATransaction commit];
+    DMLog([NSString stringWithFormat:@"[restore] %lu window(s) shown: %@", (unsigned long)veiled.count, why]);
+}
 void DMNoteOpenedBeforeRestore(NSString *bundleID) {
     extern BOOL gWindowSaveOnFlag(void);
     if (!bundleID.length || gWindowSaveOnFlag()) return;   // (the restore is over)
     if (!gOpenedBeforeRestore) gOpenedBeforeRestore = [NSMutableSet set];
     [gOpenedBeforeRestore addObject:bundleID];
     [gRestoreHidden removeObject:bundleID];   // (tapped while it was being brought back: its window is not kept invisible)
+    for (UIView *v in gRestoreVeiled.allObjects) if ([DMStageBundle(v) isEqualToString:bundleID]) {   // (nor waits for the others)
+        DMRestoreUnveil(v);
+        DMLog([NSString stringWithFormat:@"[restore] %@ opened by the user while it was brought back: shown now", bundleID]);
+    }
 }
 static void DMFinishRestore(NSDictionary *state) {
     NSMutableArray *group = [NSMutableArray array];
@@ -6795,19 +6887,79 @@ static void DMFinishRestore(NSDictionary *state) {
         if (!CGRectIsNull(f)) DMSetStageIntent(st, f);
     }
 }
-// The next app is asked for once this one's scene exists (at most 3 s): one app starting at a time, so a light app is not slowed down by the one
-// before it. (Measured on the iPad 2, A9X, 24 Oct 2026 -- the scene's delay after its window: no restore, opened by hand 1.1 s; one window 2.8 s;
-// three windows 0.5, 1.0, 2.8 s; six windows the first four 0.3-3 s, the fifth and sixth 5-17 s. The six-window case is the CPU, not the pace:
-// Maps alone used 60-130 % of a core for ~35 s after its window opened -- three scenes and the 3D map -- with the App Store 30-80 %, the load at
-// 100 % for ~45 s, so an app started into that took 9-14 s to check in even one at a time. A scene that comes later than Aerial waits for, ~15 s,
-// is handled by DMA5WatchSceneHost.)
-static void DMRestoreAfterScene(NSString *bundle, int tries, void (^next)(void)) {
-    id sc = bundle.length ? DMFrontBoardSceneForBundle(bundle) : nil;
-    if ((sc && DMSceneAlive(sc)) || tries >= 15 || DMTestFlag("/tmp/msb-restore-nostagger")) {
-        if (tries > 0) DMLog([NSString stringWithFormat:@"[restore] %@: %@ after %.1f s -- the next app now", bundle, sc ? @"its scene exists" : @"no scene yet", tries * 0.2]);
-        next(); return;
+// (Before 1.8.9.8 the next app was asked for once this one's scene existed, at most 3 s: one app starting at a time. Measured on iPadOS 16 (A9X),
+// 24 Oct 2026 -- the scene's delay after its window: no restore, opened by hand 1.1 s; one window 2.8 s; three 0.5, 1.0, 2.8 s; six the first four
+// 0.3-3 s, the fifth and sixth 5-17 s, the CPU rather than the pace: Maps alone used 60-130 % of a core for ~35 s. As the windows are now shown
+// together once all have drawn, what counts is when the last one is ready: the next app is asked for as soon as the window before is there, one
+// launch at a time as before for the engines' own bookkeeping, without waiting for its scene. A scene later than Aerial waits for, ~15 s, is still
+// handled by DMA5WatchSceneHost.)
+// The reveal (common/RestoreReveal.h): when every window brought back is ready (its app has drawn, no minimized one still being put away) -- looked at
+// every 50 ms, then 0.1 s more for the drawn picture to be in the render server's frames -- or 4 s after the last window appeared.
+static void DMRestoreReveal(NSDictionary *state, BOOL waitedOut);
+static void DMRestoreShowTogether(BOOL waitedOut);
+static void DMRestoreRevealWhenReady(NSDictionary *state, CFTimeInterval readySince) {
+    if (!gRestoringWindows) return;   // (given up meanwhile: shown by that)
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL ready = YES;
+    for (UIView *v in gRestoreVeiled.allObjects) if (!DMRestoreWindowReady(v)) { ready = NO; break; }
+    if (!ready || gRestorePending > 0) readySince = 0;
+    else if (!readySince) readySince = now;
+    int act = MSBDRestoreRevealNow(readySince ? now - readySince : -1.0, gRestoreLastAppeared ? now - gRestoreLastAppeared : 1e9, gRestorePending);
+    if (act != MSBDRevealWait) { DMRestoreReveal(state, act == MSBDRevealReady); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreRevealWhenReady(state, readySince); });
+}
+// A window whose app had not drawn at the reveal: shown on its own, in place, once it has -- or after 20 s whatever it shows.
+static void DMRestoreUnveilWhenDrawn(UIView *v) {
+    __weak UIView *wv = v;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIView *s = wv;
+        if (!s || ![gRestoreVeiled containsObject:s]) return;
+        NSNumber *at = objc_getAssociatedObject(s, kRestoreVeilAtKey);
+        BOOL ready = DMRestoreWindowReady(s), late = !ready && (!at || MSBDRestoreShowAlone(NO, CACurrentMediaTime() - at.doubleValue));
+        if (!ready && !late) { DMRestoreUnveilWhenDrawn(s); return; }
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        DMRestoreUnveil(s);
+        [CATransaction commit];
+        DMLog([NSString stringWithFormat:@"[restore] %@: shown on its own, %@", DMStageBundle(s), late ? @"20 s without its app's picture" : @"its app has drawn now"]);
+    });
+}
+static void DMRestoreReveal(NSDictionary *state, BOOL waitedOut) {
+    // (each one once more at its place, with Aerial 5's margins known now -- learnt from these very windows since they opened, 1.7.5 item 11 -- at once:
+    //  they are still invisible)
+    gMoveKeepsOrder = YES; gMoveInstant = YES;
+    for (UIView *st in [[gRestorePlaced keyEnumerator] allObjects]) {
+        NSValue *dw = [gRestorePlaced objectForKey:st];
+        if (!dw || CGRectIsNull(dw.CGRectValue) || DMStageMinimized(st) || !st.superview) continue;
+        CGRect place = DMA5StageFromWindow(dw.CGRectValue);
+        if (CGRectEqualToRect(CGRectIntegral(place), CGRectIntegral(st.frame))) continue;
+        DMLog([NSString stringWithFormat:@"[restore] %@: Aerial's margins are known now: its stage %@ (was %@)", DMStageBundle(st), NSStringFromCGRect(place), NSStringFromCGRect(st.frame)]);
+        DMAerialMoveStage(st, place, nil);
+        DMA5NoteProvisionalPlace(st, place);
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreAfterScene(bundle, tries + 1, next); });
+    gMoveKeepsOrder = NO;
+    DMFinishRestore(state);   // (the order, Fit to Window's tiles, every window's place kept: moved at once, still invisible)
+    gMoveInstant = NO;
+    gRestorePlaced = nil; [gRestorePlan removeAllObjects];
+    // (shown 0.1 s later, still invisible meanwhile: the order just set reaches the screen a frame after the windows' own transaction -- Zetsu's
+    //  windows are UIWindows of their own, their levels -- and the first frame shown had the windows in the order they were made, the next one
+    //  in the saved order: iPadOS 18.5, 4 of 5 resprings, 9 Dec)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreShowTogether(waitedOut); });
+}
+static void DMRestoreShowTogether(BOOL waitedOut) {
+    NSMutableArray<NSString *> *shown = [NSMutableArray array];
+    NSMutableArray<UIView *> *later = [NSMutableArray array];
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    for (UIView *v in gRestoreVeiled.allObjects) {
+        if (DMRestoreWindowReady(v)) { DMRestoreUnveil(v); [shown addObject:DMStageBundle(v) ?: @"?"]; }
+        else [later addObject:v];
+    }
+    [CATransaction commit];
+    if (shown.count) DM_FEATURE_MARK("restore-shown-together");
+    DMLog([NSString stringWithFormat:@"[restore] %lu window(s) shown together, %.1f s after the first app was asked for%@ (%@)", (unsigned long)shown.count,
+           gRestoreAskedFirst ? CACurrentMediaTime() - gRestoreAskedFirst : 0.0,
+           later.count ? [NSString stringWithFormat:@"; %lu wait%@ for %@ app's first picture", (unsigned long)later.count, later.count == 1 ? @"s" : @"", later.count == 1 ? @"its" : @"their"] : (waitedOut ? @" (waited out)" : @""),
+           [shown componentsJoinedByString:@", "]]);
+    for (UIView *v in later) DMRestoreUnveilWhenDrawn(v);
 }
 // A saved window's frame for the engine running now (1.7.4 item 14, TurnPlace.h): saved as Aerial 5.x's stage (frameKind "a5stage", its margins then)
 // and brought back by an engine whose frame is the window itself (Zetsu, MilkyWay4, Aerial 3.0), or the other way: turned into this engine's kind.
@@ -6830,7 +6982,7 @@ static CGRect DMSavedFrameForThisEngine(CGRect f, NSDictionary *state, NSString 
     return g;
 }
 static void DMRestoreStep(NSArray *wins, NSUInteger i, NSDictionary *state, int waited) {
-    if (i >= wins.count) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMFinishRestore(state); }); return; }
+    if (i >= wins.count) { DMRestoreRevealWhenReady(state, 0); return; }   // (every app asked for: shown together once ready, 1.8.9.8)
     NSDictionary *w = wins[i];
     NSString *bundle = w[@"bundle"];
     if (bundle.length && [gOpenedBeforeRestore containsObject:bundle]) {   // (opened by the user meanwhile: left as it is)
@@ -6894,14 +7046,19 @@ static void DMRestoreStep(NSArray *wins, NSUInteger i, NSDictionary *state, int 
         if (!gRestoreHidden) gRestoreHidden = [NSMutableSet set];
         [gRestoreHidden addObject:bundle];
     }
+    if (waited == 0) {   // (its engine puts the new window here from its first frame, invisible until the reveal: DMRestorePlannedFrame, DMRestoreVeil)
+        if (!gRestorePlan) gRestorePlan = [NSMutableDictionary dictionary];
+        gRestorePlan[bundle] = [NSValue valueWithCGRect:f];
+    }
     if (!stage && waited == 0) {
+        if (!gRestoreAskedFirst) gRestoreAskedFirst = CACurrentMediaTime();
         DMLog([NSString stringWithFormat:@"[restore] opening %@ at %@", bundle, NSStringFromCGRect(f)]);
         if (DMActiveEngine() == DMEngineMilkyWay) DMLaunchAsWindow(bundle);
         else if (DMActiveEngine() == DMEngineZetsu) DMZetsuLaunch(bundle);
         else DMAerialTrigger(bundle, f);
     }
-    if (!stage && waited < 40) {   // wait for its window to appear (up to 12 s)
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreStep(wins, i, state, waited + 1); });
+    if (!stage && waited < 120) {   // wait for its window to appear (up to 12 s; looked for every 0.1 s -- 0.3 s before 1.8.9.8)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreStep(wins, i, state, waited + 1); });
         return;
     }
 #if DEBUG
@@ -6924,40 +7081,58 @@ static void DMRestoreStep(NSArray *wins, NSUInteger i, NSDictionary *state, int 
     //  known then: the margins Aerial learns from this very window 1.2 s after it opened came between this step and the placement 0.9 s later, and
     //  the placement put back the stage made with the old ones, over the layouts' own re-placement for the new ones -- the M1's Clock 8 pt too tall)
     CGRect drawnWanted = fromWindowFrame ? DMA5WindowFromStage(f) : CGRectNull;
-    if (stage) {
+    if (!stage) { [gRestoreHidden removeObject:bundle]; [gRestorePlan removeObjectForKey:bundle]; DMRestoreStep(wins, i + 1, state, 0); return; }   // it never appeared: on to the next
+    gRestoreLastAppeared = CACurrentMediaTime();
+    if ([w[@"minimized"] boolValue] && !wasChip) {
         // A window that was minimized is kept invisible while it is brought back and minimized again (it flashed up for a second after a respring,
-        // iPad 2, 27 Sep); it is made visible again in any case after 1.8 s -- by then it is hidden as minimized.
-        BOOL minimizedAgain = [w[@"minimized"] boolValue] && !wasChip;
-        if (minimizedAgain) stage.alpha = 0.0;
+        // iPadOS 16, 27 Sep); it is made visible again in any case after 1.8 s -- by then it is hidden as minimized. Put away 0.9 s after it appeared, as
+        // before; meanwhile the next app is asked for, and the reveal waits for it (gRestorePending).
+        stage.alpha = 0.0;
         __weak UIView *weakStage = stage;
-        if (minimizedAgain) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ UIView *st = weakStage; if (st && st.alpha < 0.01) st.alpha = 1.0; });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ UIView *st = weakStage; if (st && st.alpha < 0.01) st.alpha = 1.0; });
+        gRestorePending++;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.9 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{   // let it settle, then put it exactly at its place
-            if (minimizedAgain && [gOpenedBeforeRestore containsObject:bundle]) {   // (its icon was tapped while it was being brought back: the user's window stays)
+            gRestorePending--;
+            if ([gOpenedBeforeRestore containsObject:bundle]) {   // (its icon was tapped while it was being brought back: the user's window stays)
                 stage.alpha = 1.0;
                 DMLog([NSString stringWithFormat:@"[restore] %@ opened by the user while it was brought back: not minimized again", bundle]);
                 [gRestoreHidden removeObject:bundle];
-                DMRestoreAfterScene(bundle, 0, ^{ DMRestoreStep(wins, i + 1, state, 0); }); return;
+                return;
             }
             CGRect place = CGRectIsNull(drawnWanted) ? f : DMA5StageFromWindow(drawnWanted);   // (the margins known now, 1.7.5 item 11)
-            if (!CGRectEqualToRect(CGRectIntegral(place), CGRectIntegral(f))) DMLog([NSString stringWithFormat:@"[restore] %@: Aerial's margins are known now: its stage %@ (was %@)", bundle, NSStringFromCGRect(place), NSStringFromCGRect(f)]);
             gMoveKeepsOrder = YES;
-            if (minimizedAgain) [UIView performWithoutAnimation:^{ DMSetStageFrameSafe(stage, place); [stage layoutIfNeeded]; }];
-            else DMAerialMoveStage(stage, place, nil);
+            [UIView performWithoutAnimation:^{ DMSetStageFrameSafe(stage, place); [stage layoutIfNeeded]; }];
             // (a window minimized again keeps this place as where it comes back -- and Aerial's remembered frame with it --, as a shown one does from
             //  DMFinishRestore: Aerial's fit-to-screen pass had shrunk the new window, and opened later it came back at that frame, out of its layout,
             //  so the Dock's next change did not fill it -- regression 1.8.4 N1, iPad 2 Aerial 5.1. No hold: it is being minimized)
-            if (minimizedAgain) DMKeepStagePlace(stage, place);
+            DMKeepStagePlace(stage, place);
             gMoveKeepsOrder = NO;
-            if (fromWindowFrame && !minimizedAgain) DMA5NoteProvisionalPlace(stage, place);
             // (MilkyWay4's own minimized state is DMMinimizeWindow's: DMMinimizeStage's mark left the window hidden yet "not minimized" for
             //  DMStageMinimized, so the next save wrote it as an open window and the respring after that brought it back shown, M1 7 Oct)
-            if (minimizedAgain) DMRStripRestoreEntry(stage, w);   // (the Recent Windows Strip: its time and why as saved, taken by the minimize below)
-            if (minimizedAgain) { Class mwc = objc_getClass("AXWindowView"); if (mwc && [stage isKindOfClass:mwc]) DMMinimizeWindow(stage); else DMMinimizeStage(stage); }
+            DMRStripRestoreEntry(stage, w);   // (the Recent Windows Strip: its time and why as saved, taken by the minimize below)
+            { Class mwc = objc_getClass("AXWindowView"); if (mwc && [stage isKindOfClass:mwc]) DMMinimizeWindow(stage); else DMMinimizeStage(stage); }
             DMStageSetLayoutNote(stage, w[@"layout"]);   // (the layout it was in, 1.8.2.1: one away or minimized is not noted again until it is shown)
             [gRestoreHidden removeObject:bundle];
-            DMRestoreAfterScene(bundle, 0, ^{ DMRestoreStep(wins, i + 1, state, 0); });   // (one app starting at a time)
         });
-    } else { [gRestoreHidden removeObject:bundle]; DMRestoreStep(wins, i + 1, state, 0); }   // it never appeared: on to the next
+        DMRestoreStep(wins, i + 1, state, 0);
+        return;
+    }
+    // Shown: at its place now, invisible until the reveal (its engine veiled and placed it already when it made it; a window adopted another way here).
+    // (1.7.5 item 11: the stage of a window saved as a window -- by Zetsu or MilkyWay4 -- is worked out again at the reveal, with the margins Aerial
+    //  learns from this very window ~1.2 s after it opened: DMRestoreReveal)
+    DMRestoreVeil(stage, bundle);
+    CGRect place = CGRectIsNull(drawnWanted) ? f : DMA5StageFromWindow(drawnWanted);
+    gMoveKeepsOrder = YES; gMoveInstant = YES;
+    DMAerialMoveStage(stage, place, nil);
+    gMoveInstant = NO; gMoveKeepsOrder = NO;
+    if (fromWindowFrame) DMA5NoteProvisionalPlace(stage, place);
+    DMStageSetLayoutNote(stage, w[@"layout"]);   // (the layout it was in, 1.8.2.1)
+    [gRestoreHidden removeObject:bundle];
+    if (!gRestorePlaced) gRestorePlaced = [NSMapTable weakToStrongObjectsMapTable];
+    [gRestorePlaced setObject:[NSValue valueWithCGRect:drawnWanted] forKey:stage];
+    DMLog([NSString stringWithFormat:@"[restore] %@: its window is here, %.1f s after the first app was asked for -- at %@, %@", bundle, CACurrentMediaTime() - gRestoreAskedFirst,
+           NSStringFromCGRect(place), [gRestoreVeiled containsObject:stage] ? @"invisible until the others are ready" : @"shown as it comes"]);
+    DMRestoreStep(wins, i + 1, state, 0);   // (the next app at once)
 }
 // 1.7.4 item 11: the places kept for the green button of the apps that were not in a window at the save (full screen), back in gLastWindowFrames --
 // in this engine's kind of frame (DMSavedFrameForThisEngine), in proportion when the screen has another shape now, inside the desktop. One the app
@@ -7035,12 +7210,24 @@ static void DMAppSizesLoad(void) {
     if (changed) DMLog([NSString stringWithFormat:@"[appsize] %lu app%@ with a size of their own%@", (unsigned long)gAppSizes.count, gAppSizes.count == 1 ? @"" : @"s", first ? @" (the first read: the baseline, nothing forgotten)" : @""]);
     for (NSString *b in forget) DMAppSizeForgetPlace(b);
 }
+MSBD_INTERNAL BOOL DMEngineHooksIn(void);   // (MSBDLegacyEngines.x: the running engine's hooks are installed)
+static BOOL DMRestoreStartReady(void) {
+    if (DMActiveEngine() == DMEngineNone || !DMEngineHooksIn()) return NO;
+    for (UIWindow *w in DMAllWindows()) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) return YES;
+    return NO;
+}
 static void DMRestoreWindows(int attempt) {
     if (gWindowSaveOn || gRestoringWindows) return;
     // (a start whose engine only stands in for a picked Stage Manager -- DMSMStandInRun: the saved state is that engine's last real session's, maybe
     //  days old; it was opened as windows that the respring asked for then dropped again, and this start's windows were saved over it -- 1.4 logic
     //  test L-6. Neither restored nor saved in such a start: gWindowSaveOn stays off)
     if (DMSMStandInRun()) { DMLog(@"[restore] not restored or saved in this start: a third-party engine only stands in for Stage Manager until the respring"); return; }
+    // (1.8.9.8: asked for from 3.5 s after the start -- 9 s before -- as soon as the engine's hooks are in, so its new windows are placed and kept
+    //  invisible from their first frame, and SpringBoard's Dock is there, as the desktop's room is measured from it; at 9 s whatever they say, as before)
+    if (DMProcessAge() < 9.0 && !DMRestoreStartReady()) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreWindows(attempt); });
+        return;
+    }
     if (DMActiveEngine() == DMEngineNone || (DMActiveEngine() == DMEngineAerial && !objc_getClass("AerialCore")) || (DMActiveEngine() == DMEngineMilkyWay && !DMMilkyWayLayer()) || (DMActiveEngine() == DMEngineZetsu && !DMZetsuInstalled())) {
         if (attempt < 30) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreWindows(attempt + 1); });
         else gWindowSaveOn = YES;
@@ -7082,6 +7269,7 @@ static void DMRestoreWindows(int attempt) {
     }
     FILE *g = fopen("/tmp/macstatusbar-restore-guard", "w"); if (g) fclose(g);
     gRestoringWindows = YES;
+    gRestorePlan = [NSMutableDictionary dictionary]; gRestorePlaced = nil; gRestorePending = 0; gRestoreAskedFirst = 0; gRestoreLastAppeared = 0;
     gRestoreRefitTop = DMRefitTopWanted(1);   // (1.7.2 item 9)
     {   // (Menu Bar Size, 1.7.3: saved under a bar of another height -- not while the bar hides itself: the windows are at the top edge then, and auto-hide
         //  moves them with the bar)
@@ -7098,7 +7286,7 @@ static void DMRestoreWindows(int attempt) {
         if (DMDockRoomChangedSinceSave()) DMLog([NSString stringWithFormat:@"[restore] the windows were placed with the Dock %@, it %@ now: each one in a layout comes back in that layout of the desktop as it is",
                                                  gDMWindowsRoomPending ? @"hiding itself" : @"shown", gDMWindowsRoomPending ? @"shows" : @"hides itself"]);
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gRestoringWindows) { gRestoringWindows = NO; gWindowSaveOn = YES; gDMWindowsRoomPending = -1; unlink("/tmp/macstatusbar-restore-guard"); DMLog(@"[restore] gave up after 120 s"); } });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gRestoringWindows) { gRestoringWindows = NO; gWindowSaveOn = YES; gDMWindowsRoomPending = -1; unlink("/tmp/macstatusbar-restore-guard"); DMLog(@"[restore] gave up after 120 s"); DMRestoreUnveilAll(@"the restore gave up"); } });
     DMRestoreStep(wins, 0, state, 0);
 }
 // LIVE-REPORTED BUG (2026-09-23): a menu left open across a real device rotation can keep showing the PREVIOUS orientation's turn until it is

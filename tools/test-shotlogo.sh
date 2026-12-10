@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 clang -O2 -Wall -Wno-unused-function -o "$W/tsl" test-shotlogo.c
 "$W/tsl"
 # made-to-fail copy: 1.8.7's code before the fix took the copy's own height everywhere -- the C cases must fail
@@ -41,7 +42,7 @@ mkdir -p "$W/sec"
 awk '/^\/\/ ==== SECTION: BatteryMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: BatteryMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/sec/BatteryMenu.h"
 awk '/^\/\/ ==== SECTION: WiFiMenu ====$/{f=1;next} /^\/\/ ==== END SECTION: WiFiMenu ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/sec/WiFiMenu.h"
 awk '/^\/\/ ==== SECTION: LiveActivities ====$/{f=1;next} /^\/\/ ==== END SECTION: LiveActivities ====$/{exit} f{print}' ../statusbar/MSBDSystemMenus.m > "$W/sec/LiveActivities.h"
-{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' ../statusbar/MSBDMenuBar.x; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sec/StatusBar.x"
+{ awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sec/StatusBar.x"
 sites "$W/sec/StatusBar.x" "$W/sec/BatteryMenu.h" "$W/sec/WiFiMenu.h" "$W/sec/LiveActivities.h"
 [ $fails = 0 ] || exit 1
 # made-to-fail copy of the sites: the logo's ink from the copy's own height again (1.8.7 before the fix) -- the site checks must fail

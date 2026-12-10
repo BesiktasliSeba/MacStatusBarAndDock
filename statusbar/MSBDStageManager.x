@@ -1154,6 +1154,19 @@ static void DMSMCtxClearRolesExcept(id ctx, NSArray<NSArray *> *plan, NSSet<NSNu
 // says (YES every role the plan does not name emptied, NO all of them left as they are).
 // activates: the front window is the transition's activating window too (DMSMCtxMarkActivating) -- a window of the stage brought forward.
 static BOOL DMSMRequestPlanAct(id identity, BOOL onMain, NSString *label, NSArray<NSArray *> *plan, NSSet<NSNumber *> *allowed, id frontEntity, BOOL whole, NSSet<NSNumber *> *keepRoles, BOOL activates);
+// (1.8.9.8: a request without SpringBoard's animation -- the desktop brought back after a respring appears as it was, at once, without the windows'
+//  zoom in from the Home Screen: 17.5.1, 9 Dec. The application context's -setAnimationDisabled:, as the Mac Switcher's quiet transitions use it on
+//  15 (MSBDMacSwitcher.m DMMSWQuietTransition); not there or of another type: the animated way, as before. iPadOS 16 keeps SpringBoard's own way:
+//  there the transition is over before SpringBoard's first lit frame (16.7.7, 4 of 4 resprings: the windows in it), while without the animation
+//  SpringBoard waits for every app's first picture and showed the Home Screen for 7-8 s first, 4 of 6 resprings, 9 Dec)
+static BOOL gSMRequestQuiet = NO;
+static NSString *DMSMSigVoidBool(void);
+static void DMSMCtxQuiet(id ctx) {
+    if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 17) return;
+    SEL s = NSSelectorFromString(@"setAnimationDisabled:");
+    if (![ctx respondsToSelector:s] || !DMSMSigOK(ctx, s, DMSMSigVoidBool(), "setAnimationDisabled:")) return;
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(ctx, s, YES);
+}
 static BOOL DMSMRequestPlanEx(id identity, BOOL onMain, NSString *label, NSArray<NSArray *> *plan, NSSet<NSNumber *> *allowed, id frontEntity, BOOL whole, NSSet<NSNumber *> *keepRoles) {
     return DMSMRequestPlanAct(identity, onMain, label, plan, allowed, frontEntity, whole, keepRoles, NO);
 }
@@ -1189,7 +1202,7 @@ static BOOL DMSMRequestPlanAct(id identity, BOOL onMain, NSString *label, NSArra
         if ([req respondsToSelector:lab] && DMSMSigOK(req, lab, DMSMSigVoidObj(), "setEventLabel:")) ((void (*)(id, SEL, id))objc_msgSend)(req, lab, ourLabel);
         SEL mod = NSSelectorFromString(@"modifyApplicationContext:");
         if (!DMSMSigOK(req, mod, DMSMSigVoidObj(), "modifyApplicationContext:")) return;
-        ((void (*)(id, SEL, id))objc_msgSend)(req, mod, ^(id ctx) { @try { wrote = DMSMWritePlan(ctx, plan, frontEntity); if (wrote && activates) DMSMCtxMarkActivating(ctx, frontEntity); if (wrote && keepRoles) DMSMCtxClearRolesExcept(ctx, plan, keepRoles); else if (wrote && whole) DMSMCtxClearOtherRoles(ctx, plan); } @catch (id e) {} });
+        ((void (*)(id, SEL, id))objc_msgSend)(req, mod, ^(id ctx) { @try { wrote = DMSMWritePlan(ctx, plan, frontEntity); if (wrote && activates) DMSMCtxMarkActivating(ctx, frontEntity); if (wrote && keepRoles) DMSMCtxClearRolesExcept(ctx, plan, keepRoles); else if (wrote && whole) DMSMCtxClearOtherRoles(ctx, plan); if (wrote && gSMRequestQuiet) DMSMCtxQuiet(ctx); } @catch (id e) {} });
     };
     @try {
         if (!onMain) {
@@ -11035,11 +11048,23 @@ static void DMSMRoomTick(void) {
     if (a == MSBDRoomTickDrop) gDMWindowsRoomPending = -1;
     else if (a == MSBDRoomTickFollow) DMDockRoomAfterStartSM();
 }
+// (1.8.9.8: the desktop's return is looked at every 0.2 s from here on, not only once the window watcher runs -- it starts 8 s after our start
+//  (MSBDCoreInit.x), and that, not the 6 s below, was what held the desktop back: it came 3 s after SpringBoard's Home Screen showed, 17.5.1
+//  9 Dec. Until it is back or decided, at most 12 s; the watcher goes on calling the tick as before)
+static void DMSMRestoreEarlyTick(int n) {
+    if (gSMRestoreDone || n > 60) return;
+    if (gSMCheckOK) DMSMRestoreDesktopTick();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMRestoreEarlyTick(n + 1); });
+}
 static void DMSMRestoreDesktopTick(void) {
     DMSMRoomTick();
     if (gSMRestoreDone || !gSMHomeOn || !DMSMFree() || gSMHomeStart <= 0) return;
     CFTimeInterval age = CACurrentMediaTime() - gSMHomeStart;
-    if (age < 6.0) return;
+    // (1.8.9.8: from 1 s, once SpringBoard's recent stages are read and its Home Screen is what is up -- 6 s before: the windows came 3 s after the
+    //  Home Screen, 17.5.1 9 Dec. Until 6 s nothing else is decided early: no stage read yet -- a model still loading must not read as "nothing to
+    //  bring back" -- or SpringBoard not at Home yet -- it may still be bringing back the stage in front itself, iPadOS 16.7.7 -- waits for 6 s as before)
+    if (age < 1.0) return;
+    if (age < 6.0) { long long env0 = 0; id shown0 = nil; if (!DMSMRecentStages().count || !DMSMHomeStateOf(DMSMHomeCurrentState(), &env0, &shown0) || env0 != 1) return; }
     if (age > 1200.0) { gSMRestoreDone = YES; if (DMSMEngine()) gDMWindowsRoomPending = -1; DMLog(@"[smhome] the desktop was not brought back: no Home Screen within 20 min of the start"); return; }
     if (gDMScreenOff || DMSMHomeUILocked() || DMCoverSheetShown() || gOverlay) return;
     if (!DMSMSwitchOnSettled()) {   // (Stage Manager still being switched on by SpringBoard: the desktop is asked for once that is over)
@@ -11095,7 +11120,9 @@ static void DMSMRestoreDesktopTick(void) {
         for (NSArray *w in cw) if (!DMSMAttrsFullScreen(w[2])) [tiled addObject:w[3]];
         FILE *g = fopen(guard, "w"); if (g) fclose(g);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ unlink(guard); });
+        gSMRequestQuiet = YES;   // (as it was, at once: 1.8.9.8)
         NSString *front = DMMSWSMShowDesk(DMMSWCurId(), @"after the start");
+        gSMRequestQuiet = NO;
         if (front) { DM_FEATURE_MARK("sm-desktop-back-after-respring"); DMSMFitAdoptRestored(tiled); }
         DMLog([NSString stringWithFormat:@"[smhome] after the start: %@'s %lu window(s) %@", DMMSWDeskName(gMSWCur), (unsigned long)cw.count, front ? @"come back by themselves" : @"could not be asked for -- they come back with the first app opened"]);
         return;
@@ -11129,7 +11156,9 @@ static void DMSMRestoreDesktopTick(void) {
     if (!rows.count) return;
     FILE *g = fopen(guard, "w"); if (g) fclose(g);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ unlink(guard); });
+    gSMRequestQuiet = YES;   // (as it was, at once: 1.8.9.8)
     BOOL ok = DMSMRequestOn(identity, @"MSBDRestoreDesktop", rows, nil, front);
+    gSMRequestQuiet = NO;
     if (ok) { DM_FEATURE_MARK("sm-desktop-back-after-respring"); DMSMFitAdoptRestored(tiled); }   // (Fit to Window takes them as they come back)
     DMLog([NSString stringWithFormat:@"[smhome] after the start: the desktop's %lu window(s) %@ (%@)", (unsigned long)rows.count, ok ? @"come back by themselves" : @"could not be asked for -- they come back with the first app opened", [names componentsJoinedByString:@", "]]);
 }
@@ -11166,6 +11195,7 @@ static void DMSMHomeInstall(void) {
     gSMHomeOn = DMSMHomeRowsPassed(ruleRows, sizeof ruleRows / sizeof ruleRows[0], missing);
     if (!gSMHomeOn) { DMLog([NSString stringWithFormat:@"[smhome] Home puts the windows away here (Apple's way): not as expected -- %@", [missing componentsJoinedByString:@"; "]]); return; }
     gSMHomeTapOn = DMSMHomeRowsPassed(tapRows, sizeof tapRows / sizeof tapRows[0], missing);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMRestoreEarlyTick(0); });   // (1.8.9.8)
     DMLog([NSString stringWithFormat:@"[smhome] the windows stay on screen at Home%@", gSMHomeTapOn ? @" (and the Home Screen's own Home press applies under them)" : @" (the Home Screen's own Home press is not there: Home does not close its folders)"]);
 #if DEBUG
     if (DMTestFlag("/tmp/msb-sm-applegesture")) { DMLog(@"[smhome] debug /tmp/msb-sm-applegesture: the Home gesture blurs the Home Screen as Apple has it"); return; }

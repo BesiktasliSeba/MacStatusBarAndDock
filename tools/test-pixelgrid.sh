@@ -8,6 +8,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-pixelgrid.XXXXXX")
 trap 'rm -rf "$W"' EXIT
+python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 H=../common/PixelGrid.h
 A=../common/MenuArrow.h
 rc=0
@@ -66,10 +67,10 @@ check "DockStyle.m and RunningIndicator.m guard snapping with MSBDViewIsResting"
     "grep -qF 'if (MSBDViewIsResting(icon)) f = MSBDPixelSnapRect(f, MSBDScreenScaleForView(sv));' ../dock/DockStyle.m \
      && grep -qF 'if (MSBDViewIsResting(iconView))' ../dock/RunningIndicator.m"
 check "StatusBar.x, WiFiMenu.h, BatteryMenu.h and MenuStrip.h snap visible bar items via DMBarSnapRect (leaving hit-target buttons untouched)" \
-    "grep -qF 'label.frame = DMBarSnapRect(fg, rtl,' ../statusbar/MSBDMenuBar.x \
-     && grep -qF 'logo.frame = DMBarSnapRect(fg, rtl, lf);' ../statusbar/MSBDMenuBar.x \
+    "grep -qF 'label.frame = DMBarSnapRect(fg, rtl,' $W/m04view.x \
+     && grep -qF 'logo.frame = DMBarSnapRect(fg, rtl, lf);' $W/m04view.x \
      && [ "$(grep -cF 'icon.frame = DMBarSnapRect(fg, rtl,' ../statusbar/MSBDSystemMenus.m)" -ge 2 ] \
-     && (awk '/^\/\/ ==== SECTION: MenuStrip\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: MenuStrip\.h ====$/{exit} f{print}' ../statusbar/MSBDMenuBar.x | grep -qF 'icon.frame = DMBarSnapRect(fg, rtl,')"
+     && (awk '/^\/\/ ==== SECTION: MenuStrip\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: MenuStrip\.h ====$/{exit} f{print}' $W/m04view.x | grep -qF 'icon.frame = DMBarSnapRect(fg, rtl,')"
 check "NativeWindow.h snaps initial frames and gesture-end settle only (if (end)), never live SmoothDrag" \
     "grep -qF 'if (end) clamped = MSBDPixelSnapRect(clamped, MSBDScreenScaleForView(self));' ../statusbar/MSBDNativeWindowFinder.m \
      && grep -qF 'if (end) rf = MSBDPixelSnapRect(rf, MSBDScreenScaleForView(self));' ../statusbar/MSBDNativeWindowFinder.m"

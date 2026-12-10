@@ -127,7 +127,7 @@ int main(int argc, char **argv) {
             B.cable = 0; SimPowerSourceChanged(); SimAdvance(3); B.cable = 1; B.soc = 56; SimPowerSourceChanged();
             Expect("the cable read as out for 3 s: the same policy kept at 55 % (not a new plug-in at 56 %)", SimSocLive() == 1 && SimSocLevel() == 55 && gSimSocSeq == 1);
             B.cable = 0; SimPowerSourceChanged(); SimMinutes(1);
-            Expect("  ... really unplugged: the policy removed after 15 s", SimSocLive() == 0 && KeptTokens().count == 0);
+            Expect("  ... really unplugged: the policy removed after the 20 s blip grace", SimSocLive() == 0 && KeptTokens().count == 0);
         } else if (!strcmp(s, "resetrun")) {   // msbdcharge --reset run by hand while the job holds on the A12Z
             SimA12ZSoc(); SimSettings(80, 1); B.soc = 80;
             SimStartJob(700);

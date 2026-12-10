@@ -353,7 +353,14 @@ sym MacStatusBarCore ^_MSBDInputCore_(DMHomeFolderMovedOn|DMWindowMinimized)$ wi
 #  over, a crash in it took the constructor block's windowingEnabled)
 sym MacStatusBarCore ^_MSBDInput_DMCustomShortcutsStart$ stock
 sym MacStatusBarCore ^(?!.*\.cold\.\d+$)_*MSBDInput(Core)?_ transparent
-# the Menu Bar module's trampolines (Wave 2 M04: MSBDMenu_<name> in MSBDMenuBar.x, MSBDMenuCore_<name> at the end of StatusBar.x):
+# the 1.8.9.8 split of the menu bar module (MSBDMenuBar.x into unit files, moves only): a function the one-file build always inlined (no
+# symbol of its own in 1.8.9.7's map) is called across the module's files now, so it has a symbol; a crash in it is its caller's, as when
+# its code ran inside the caller: transparent (as the Mac style's folder painter in the Dock part). Each split pair adds the ones it leaves
+# out of line (before the DMAM and DMAutoHide name rules below, which would take some of them)
+sym MacStatusBarCore ^_(DMMenuSize|DMMenuRowH|DMMenuTextPt|DMLogMenuGeometry|DMOpenSpotlight|DMAMHideSlots|DMVPNGlyph|DMAutoHideLayout|DMBarNoteOrigHidden|DMBarRevealTick|DMTVBarHeight|DMAutoHidePointerOnTV|DMAutoHideTVPointer|DMBarRevealEnd|DMMenuBarKnownHeight|DMEdgeStripAtScreenPoint|DMBarItemScale|DMLogoInkAt100|DMTabularFont|DMShiftLabel|DMIsDateLabel|DMLayoutWithoutClock|DMAttachIfFilled|DMBarShownItems|DMBarFadeBack)$ transparent
+sym MacStatusBarCore ^-\[DMShiftBakeRecognizer\s(start|setStart:)\]$ menuBarSize   # (its synthesized accessors: the split's pair 4 puts its @interface in MSBDMenuBarInternal.h, whose lines gave them stock; 1.8.9.7 had it in the MenuBarSizeProudLock group)
+# the Menu Bar module's trampolines (Wave 2 M04: MSBDMenu_<name> in MSBDMenuBar.x and, since the 1.8.9.8 split, its unit files;
+# MSBDMenuCore_<name> at the end of StatusBar.x):
 # each function trampoline whose function had a symbol of its own in the baseline map takes that function's switch; the rest pass through
 sym MacStatusBarCore ^_(MSBDMenu_DMAMApplyPref|MSBDMenu_DMAMAsk|MSBDMenu_DMAMRows|MSBDMenu_DMOpenAppOwnMenu)(?:\.cold\.\d+)?$ appOwnMenus
 sym MacStatusBarCore ^_(MSBDMenu_DMAutoHideActive|MSBDMenu_DMAutoHideBeforeRetile|MSBDMenu_DMAutoHidePref|MSBDMenu_DMAutoHideShiftOf|MSBDMenu_DMAutoHideTVPointerOnIPad|MSBDMenu_DMAutoHideTVSystemHover|MSBDMenu_DMAutoHideTitleShiftOf|MSBDMenu_DMMenuBarHeight)(?:\.cold\.\d+)?$ autoHideStatusBar
@@ -948,6 +955,7 @@ sec MacStatusBarCore resize-corner\sgrip windowingEnabled
 sec MacStatusBarCore remembered\swindow\spositions windowingEnabled
 sec MacStatusBarCore click\sa\swindow\sto\sbring windowingEnabled
 sec MacStatusBarCore windows\ssurvive\sa\srespring windowingEnabled
+sec MacStatusBarCore windows\scome\sback\sat\sonce windowingEnabled   # (1.8.9.8: the window restore's own header in MSBDWindowCore.x; the restore and keyboard focus code under it stays with Windowing)
 sec MacStatusBarCore launching\san\sapp\sthat\salready\shas\sa\swindow windowingEnabled
 sec MacStatusBarCore third\swindow windowingEnabled
 sec MacStatusBarCore swap\s(the\swindows|a\shalf) windowingEnabled

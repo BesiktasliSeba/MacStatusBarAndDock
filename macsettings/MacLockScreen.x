@@ -1024,6 +1024,40 @@ static void MLNotifCallSLVCRequest(UIViewController *vc, SEL sel, id req) {
     ((void (*)(id, SEL, id))objc_msgSend)(vc, sel, req);
 }
 
+// The strip's own removes from iPadOS's list. The list's -removeNotificationRequest: lets its root list pick the section to remove from, and on
+// iPadOS 18.5 that pick missed the incoming section in one state: notifications that arrived while a respring skipped the Lock Screen sit in the
+// incoming section, and the list's remove (and its root list's) left them there -- drawn as cards under the strip in Notification Center while
+// the strip counted them too (traced: the same objects, the root list and the section both "contain" them, the list's and
+// the root list's remove changed nothing, the incoming section's own remove took them out). So after the list's remove, a request its incoming
+// section still holds is removed there, through that section's own method (type-checked; nothing where it does not exist). iPadOS 17.5 leaves
+// them there the same way; its list keeps the sections under -masterList (18: -listModel), and the section's remove returns nothing there.
+static BOOL MLNotifListBoolCall(id o, SEL sel, id req) {
+    if (!o || !req || ![o respondsToSelector:sel]) return NO;
+    Method m = class_getInstanceMethod(object_getClass(o), sel);
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    if (!e || e[0] != 'B' || method_getNumberOfArguments(m) != 3) return NO;
+    return ((BOOL (*)(id, SEL, id))objc_msgSend)(o, sel, req);
+}
+static void MLNotifSectionRemove(id section, id req) {   // (the section's own remove: BOOL on 18, nothing returned where it is void; other shapes not called)
+    SEL sel = @selector(removeNotificationRequest:);
+    if (!section || !req || ![section respondsToSelector:sel]) return;
+    Method m = class_getInstanceMethod(object_getClass(section), sel);
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    if (!e || method_getNumberOfArguments(m) != 3) return;
+    if (e[0] == 'B') (void)((BOOL (*)(id, SEL, id))objc_msgSend)(section, sel, req);
+    else if (e[0] == 'v') ((void (*)(id, SEL, id))objc_msgSend)(section, sel, req);
+}
+static void MLNotifListRemove(UIViewController *vc, id req) {
+    MLNotifCallSLVCRequest(vc, @selector(removeNotificationRequest:), req);
+    id model = MLObjCall(vc, NSSelectorFromString(@"listModel")) ?: MLObjCall(vc, NSSelectorFromString(@"masterList"));
+    id incoming = MLObjCall(model, NSSelectorFromString(@"incomingSectionList"));
+    if (!MLNotifListBoolCall(incoming, NSSelectorFromString(@"containsNotificationRequest:"), req)) return;
+    MLNotifSectionRemove(incoming, req);
+    BOOL took = !MLNotifListBoolCall(incoming, NSSelectorFromString(@"containsNotificationRequest:"), req);
+    static int told = 0;
+    if (told < 5) { told++; MLLog(@"groupNotifs: a request the list's remove left in its incoming section: %@", took ? @"taken out there" : @"still there"); }
+}
+
 static void MLNotifCallSLVCReveal(UIViewController *vc, BOOL reveal, BOOL animated) {
     if (!vc) return;
     SEL revSel = NSSelectorFromString(@"revealNotificationHistory:animated:");
@@ -1369,7 +1403,7 @@ static void MLNotifSyncSLVC(const char *why) {
     }
     for (NSString *rid in removeIDs) {
         id req = gNotifHeldReqs[rid];
-        if (req) MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), req);
+        if (req) MLNotifListRemove(slvc, req);
         [gNotifShownInSLVC removeObject:rid];
     }
     if (selSec.length) {
@@ -1396,6 +1430,29 @@ static void MLNotifSyncSLVC(const char *why) {
     gNotifInOwnSync = NO;
 }
 
+// A remove the strip did not ask for is not always a dismissal: iPadOS also MOVES a notification within its list with a remove the list's hook
+// sees and an insert it does not. Seen on iPadOS 18.5: notifications that arrived while a respring skipped the Lock
+// Screen sit in the list's incoming section; when Notification Center closes, iPadOS moves them to its history -- the remove came here, the
+// strip forgot them, and they sat in the folded-away history: on neither the strip nor the list until the next respring. So after such a remove
+// the list is looked at again on the next turn (after the move's insert), through the scan every appearance uses: what iPadOS still holds is
+// held again, as in the list, and the sync takes it out as usual; a real dismissal is no longer in the list and stays forgotten.
+static void MLNotifRecheckListSoon(void) {
+    static BOOL queued;
+    if (queued) return;
+    queued = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        queued = NO;
+        UIViewController *vc = gNotifStructuredVC;
+        if (!vc || !MLNotifFeatureEnabled() || MLNotifDebugFault()) return;
+        NSUInteger before = gNotifHeldReqs.count;
+        MLNotifScanStructuredVC(vc);
+        if (gNotifHeldReqs.count == before) return;
+        MLLog(@"groupNotifs: %lu notification(s) moved within iPadOS's list held again", (unsigned long)(gNotifHeldReqs.count - before));
+        MLNotifRefreshStrip(NO);
+        MLNotifHostSync("moved-in-list");
+    });
+}
+
 static void MLNotifCollapseExpandedCards(void) {
     MLNotifDropCloseSnap();
     if (gNotifModel) [gNotifModel onCoverSheetSleep];
@@ -1407,7 +1464,7 @@ static void MLNotifCollapseExpandedCards(void) {
         NSArray<NSString *> *shown = [gNotifShownInSLVC allObjects];
         for (NSString *rid in shown) {
             id req = gNotifHeldReqs[rid];
-            if (req) MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), req);
+            if (req) MLNotifListRemove(slvc, req);
             [gNotifShownInSLVC removeObject:rid];
         }
         MLNotifCallSLVCReveal(slvc, NO, NO);
@@ -1515,7 +1572,7 @@ static void MLNotifClearSection(NSString *secID) {
         gNotifInOwnSync = YES;
         for (NSString *rid in ids) {
             if ([gNotifShownInSLVC containsObject:rid]) {
-                MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), gNotifHeldReqs[rid]);
+                MLNotifListRemove(slvc, gNotifHeldReqs[rid]);
                 [gNotifShownInSLVC removeObject:rid];
             }
         }
@@ -1539,7 +1596,7 @@ static void MLNotifClearAll(void) {
         gNotifInOwnSync = YES;
         for (NSString *rid in [gNotifShownInSLVC allObjects]) {
             id req = gNotifHeldReqs[rid];
-            if (req) MLNotifCallSLVCRequest(slvc, @selector(removeNotificationRequest:), req);
+            if (req) MLNotifListRemove(slvc, req);
         }
         [gNotifShownInSLVC removeAllObjects];
         MLNotifCallSLVCReveal(slvc, NO, NO);
@@ -2786,13 +2843,16 @@ static const MSBDHookSig kHookSigs_MLGroupNotifs[] = {
         return;
     }
     NSString *reqID = nil;
+    BOOL wasHeld = NO;
     if (MLNotifRequestIsGroupable(req, &reqID, nil) && reqID.length) {
+        wasHeld = gNotifHeldReqs[reqID] != nil;
         [gNotifHeldReqs removeObjectForKey:reqID];
         [gNotifShownInSLVC removeObject:reqID];
         [gNotifModel removeRequestID:reqID];
         MLNotifRefreshStrip(NO);
     }
     %orig;
+    if (wasHeld) MLNotifRecheckListSoon();   // (a move inside iPadOS's list, not a dismissal: MLNotifRecheckListSoon)
 }
 - (void)modifyNotificationRequest:(id)req {
     gNotifStructuredVC = (UIViewController *)self;

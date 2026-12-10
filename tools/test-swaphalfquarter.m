@@ -68,6 +68,7 @@ static BOOL DMStageStillZooming(UIView *stage) { return NO; }
 static void DMRememberStageFrame(UIView *stage) {}
 static SEL DMAerialSel(NSString *name) { return NSSelectorFromString(name); }
 static BOOL gMoveKeepsOrder = NO;
+static BOOL gMoveInstant = NO;   // (1.8.9.8: the restore's instant placement, DMAerialMoveStageV)
 static NSMutableArray<NSString *> *gFitGroup = nil;
 static NSMutableDictionary<NSString *, NSString *> *gFitSlots = nil;
 static NSMutableArray<NSString *> *gQRecorded;   // (the title bar's frame from before: each placement of ours)

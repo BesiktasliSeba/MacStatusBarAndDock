@@ -103,9 +103,10 @@ static int SimAfterHold(int seconds) { return seconds > 0 && gSimHoldEndedAt > 0
 // An adapter that gives less than iPad uses (KT's A12Z on its 7 W adapter while tests ran, 15 Nov: cable 1, connected 1, charging 0, reasons
 // 0x0 / 0x0): nothing held, no reason bit, no charge going in; the battery gives this much (mA) while nothing holds it. 0: an adapter that charges.
 static int gSimWeakMA;
-static int SimCharging(void) { SimHoldSeen(); return B.cable && !SimCutTakes() && !SimHoldTakes() && !SimAfterHold(gSimPostHoldWait) && B.soc < 100 && !gSimWeakMA; }
+static int gSimSourceAway;   // an under-powered hub's power collapsed: the cable in, nothing coming from it (SimHubStep, below)
+static int SimCharging(void) { SimHoldSeen(); return B.cable && !gSimSourceAway && !SimCutTakes() && !SimHoldTakes() && !SimAfterHold(gSimPostHoldWait) && B.soc < 100 && !gSimWeakMA; }
 static int gSimShortMA;   // more load than the adapter carries: what the battery gives under a hold
-static int SimAmperage(void) { return SimCharging() ? B.chargeMA : (!B.cable || SimCutTakes()) ? -B.loadMA : gSimWeakMA && !SimHoldTakes() ? -gSimWeakMA : -gSimShortMA; }
+static int SimAmperage(void) { return SimCharging() ? B.chargeMA : (!B.cable || gSimSourceAway || SimCutTakes()) ? -B.loadMA : gSimWeakMA && !SimHoldTakes() ? -gSimWeakMA : -gSimShortMA; }
 static void SimAdvance(double seconds) {
     while (seconds > 0) {
         double dt = seconds > 10 ? 10 : seconds;
@@ -134,7 +135,7 @@ static NSDictionary *SimBatteryProps(void) {
 }
 static NSDictionary *SimBatteryPropsAll(void) {
     int soc = (int)(B.soc + 0.5);
-    int raw = B.smc ? (B.cable && B.allowInflow) : B.cable;   // (the SMC iPads read the cable as out during a cut)
+    int raw = (B.smc ? (B.cable && B.allowInflow) : B.cable) && !gSimSourceAway;   // (the SMC iPads read the cable as out during a cut)
     uint64_t reason = 0; long long inhibit = 0;
     // (a hold: powerd's ChargeInhibit 0x4000 on the M1, iPadOS's charge limit 0x1000000 on the A12Z (our policy at 92 % and 97 %),
     //  PredictiveChargingInhibit 0x8000 on the PMU iPads; for gSimHoldBitLinger s after it ends too)
@@ -142,14 +143,32 @@ static NSDictionary *SimBatteryPropsAll(void) {
     int hold = SimHoldTakes(), held = hold || SimAfterHold(gSimHoldBitLinger), policy = hold ? SimSocHolds() : gSimHoldWasSoc;
     if (B.smc) { if (SimCutTakes()) { reason |= 1ULL << 54; inhibit = 0x10001; } else if (held) reason |= policy ? 1ULL << 24 : 0x4000; }
     else { if (SimCutTakes()) reason |= 0x80; else if (held) reason |= 0x8000; }
+    if (B.smc && gSimSourceAway && !SimCutTakes()) reason |= 0x80;   // (the adapter cannot cover the load: the 18.5 iPad's 0x80 / 0x2080 of 9 Dec)
     NSMutableDictionary *cd = [@{ @"NotChargingReason": @(reason), @"ChargingCurrent": @(SimCharging() ? B.chargeMA : 0) } mutableCopy];
     if (B.smc) cd[@"ChargerInhibitReason"] = @(inhibit);
-    NSDictionary *ad = B.cable ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
+    NSDictionary *ad = gSimSourceAway && B.cable ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"" }   // (iPad feeding the hub)
+                     : B.cable ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
                                : @{ @"Watts": @0, @"FamilyCode": @0, @"Description": @"batt" };
-    return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow ? YES : NO),
+    return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway ? YES : NO),
               @"IsCharging": @(SimCharging() ? YES : NO), @"FullyCharged": @(soc >= 100 && B.cable ? YES : NO), @"Amperage": @(SimAmperage()),
               @"ChargerData": cd, @"AdapterDetails": ad };
 }
+
+// ---- an under-powered USB-C hub or dock between the adapter and iPad (1.8.9.8: the 18.5 iPad on 9 Dec, a weaker charger behind a hub). Whenever iPad
+// draws from it (on its power: not under the job's cut) for gSimHubSink s, its power collapses for gSimHubAway s -- the cable in, but iPad reads
+// it as out and the adapter as itself feeding the hub (3 W, kind 0), on its battery meanwhile -- then it is back: on hold, on power ~2 s of every
+// ~6.5 s. Under the cut iPad draws nothing from it: it stays up, but for the odd drop of its own (SimHubDrop; 9 an hour on 9 Dec). SimHubStep:
+// the hub at this moment (call it as time goes, every 0.5 s); 1: it changed (iPadOS posts its power note).
+static int gSimHub; static double gSimHubSink = 2.0, gSimHubAway = 4.5, gSimHubSince;
+static int SimHubStep(void) {
+    if (!gSimHub || !B.cable) { int was = gSimSourceAway; gSimSourceAway = 0; gSimHubSince = 0; return was; }
+    if (gSimSourceAway) { if (gSimNow - gSimHubSince >= gSimHubAway - 1e-6) { gSimSourceAway = 0; gSimHubSince = 0; return 1; } return 0; }
+    if (SimCutTakes()) { gSimHubSince = 0; return 0; }
+    if (!gSimHubSince) gSimHubSince = gSimNow;
+    if (gSimNow - gSimHubSince >= gSimHubSink - 1e-6) { gSimSourceAway = 1; gSimHubSince = gSimNow; return 1; }
+    return 0;
+}
+static void SimHubDrop(void) { gSimSourceAway = 1; gSimHubSince = gSimNow; }
 
 // ---- powerd: its assertions, its record of each process, the scheduled wakes
 #define kSimMaxAsserts 64
