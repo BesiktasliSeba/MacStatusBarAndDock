@@ -11,6 +11,7 @@
 
 #import "MSBDDebugBridge.h"
 MSBD_INTERNAL void MSBDSystemMenusLogAboutState(void);   // (174, MSBDSystemMenus.m: the trigger "aboutstate")
+MSBD_INTERNAL void MSBDLeg_FB06MeshProbe(NSString *cmd);   // (FB06 probe P4, MSBDLegacyEngines.x: the triggers "fb06mesh_<bundle>" / "fb06mesh_off")
 
 static CFTimeInterval gIdleQuietUntil = 0;
 
@@ -6005,6 +6006,7 @@ static void DMRunTrigger(NSString *cmd) {
     else if ([cmd isEqualToString:@"aboutthis"]) {   // aboutthis: show the About This iPad panel
         UIView *h = DMMenuHost(); if (h) DMShowAbout(h);
     }
+    else if ([cmd hasPrefix:@"fb06mesh_"]) MSBDLeg_FB06MeshProbe(cmd);   // fb06mesh_<bundle> | fb06mesh_off: FB06 probe P4, a funnel mesh on that app's window (debug)
     else if ([cmd isEqualToString:@"aboutstate"]) MSBDSystemMenusLogAboutState();   // aboutstate: About This iPad's window -- open, its desktop, frame, flags (174)
     else if ([cmd hasPrefix:@"sidechoice_"]) {   // sidechoice_<left|right>: press that half of the "which side?" prompt
         NSString *side = [cmd substringFromIndex:11];

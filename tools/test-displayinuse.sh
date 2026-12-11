@@ -11,6 +11,7 @@
 #  4. made-to-fail copies: each takes one part of the fix out and must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 awk '/^\/\/ ==== SECTION: PointerRegion\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: PointerRegion\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/PointerRegion.sec"
@@ -18,7 +19,7 @@ msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
        /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
-       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+       { print }' <(python3 -I m08view.py "$1") "$1/StatusBar.x" > "$2"
 }
 if [ -n "$DI_SB_X" ]; then X0="$DI_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar-base.x"; { cat "$W/sb-m08/StatusBar-base.x"; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; awk '/^\/\/ ==== the trampolines/{exit} {print}' ../statusbar/MSBDDisplayRegistry.m; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; } > "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi; P0="$W/PointerRegion.sec"; N0=../statusbar/MSBDNativeWindowFinder.m; R0=crashmap-rules.txt
 fails=0
@@ -235,7 +236,7 @@ site "a click: not on the menu bar, not in an App Switcher or the Mac Switcher" 
 site "a click: not on our title bar (its lights act without making the window active)" 'isKindOfClass:\[DMSMTitleBar class\]\]\) return;' "$W/press.txt"
 site "a click: in a window card only" 'if \(!DMSMCardKey\(DMSMCardOfView\(hit\)\).length\) return;' "$W/press.txt"
 site "a click: nothing with the iPad alone" '^        if \(DMBarFrontSkipped\(\) \|\| DMDispScreens\(\).count < 2\) return;' "$W/press.txt"
-awk '/^\/\/ ==== SECTION: SMSpotKeyboard\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMSpotKeyboard\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMSpotKeyboard.h"
+awk '/^\/\/ ==== SECTION: SMSpotKeyboard\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMSpotKeyboard\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMSpotKeyboard.h"
 K0="$W/SMSpotKeyboard.h"
 body "$K0" 'static void DMSMSpotFocusNew(id self, SEL _cmd, id from, id to, id windowScene) {' > "$W/spot.txt"
 site "a transition on a display not in use while the display in use is held hands its window no keys (the TV bar's green, 18.5; 1.8.8.3)" \

@@ -8,6 +8,7 @@
 # MSBD_TEST_LSB / MSBD_TEST_MLS / MSBD_TEST_HT: other copies of the sources.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 LSB=${MSBD_TEST_LSB:-../macsettings/LockStatusBar.x}; MLS=${MSBD_TEST_MLS:-../macsettings/MacLockScreen.x}; HT=${MSBD_TEST_HT:-../common/HookTypes.h}
 DATA=hooktypes-ipados.txt
@@ -51,7 +52,7 @@ all "$LSB" "$MLS" "$HT" "$W/real" || rc=1
 # the MSHookMessageEx hooks 1.8.9 added or changed (F51's hovered edge, GitHub #20's Stage Manager gates) check their methods' types themselves
 # (statusbar/SMEngineAPI.h DMSMSigOfMethod): the types they check for are iPadOS's on every version that has the method
 echo "== F51 and #20's own checks"
-python3 -I - "$DATA" ../statusbar/MSBDInputRouter.x "$W/m04view.x" ../statusbar/StatusBar.x ../statusbar/MSBDStageManager.x <<'PY' || rc=1
+python3 -I - "$DATA" ../statusbar/MSBDInputRouter.x "$W/m04view.x" ../statusbar/StatusBar.x "$W/m08view.x" <<'PY' || rc=1
 import sys
 sys.path.insert(0, ".")
 from hooktypes import bare

@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tmd" test-mswdisplays.m
 "$W/tmd"
@@ -13,7 +14,7 @@ msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
        /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
-       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+       { print }' <(python3 -I m08view.py "$1") "$1/StatusBar.x" > "$2"
 }
 sites() {   # sites <root>: 0 when every site is as it must be
   local R="$1" M="$1/statusbar/MSBDMacSwitcher.m" SM="$1/statusbar/MSBDMacSwitcher.m" f=0
@@ -46,7 +47,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
      && [ \$(fn $M 'static void DMMSWLoad(void) {' | grep -c 'MSWDispDeskKnown(') = 2 ] && ! fn $M 'static void DMMSWLoad(void) {' | grep -qF '[gMSWDesks containsObject:'"
   # ---- commit 15: the Mac Switcher on the TV ----
   local X="$1/statusbar/StatusBar.x" D="$1/statusbar/SMDesktop.h" SP="$1/statusbar/MSBDSystemUtilities.m" AM="$1/statusbar/MSBDSystemUtilities.m"
-  if [ ! -f "$D" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then msbd_m08_sb "$1/statusbar" "$P/StatusBar-m08.x"; X="$P/StatusBar-m08.x"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' "$1/statusbar/MSBDStageManager.x" > "$P/SMDesktop.h"; D="$P/SMDesktop.h"; fi
+  if [ ! -f "$D" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then msbd_m08_sb "$1/statusbar" "$P/StatusBar-m08.x"; X="$P/StatusBar-m08.x"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' <(python3 -I m08view.py "$1/statusbar") > "$P/SMDesktop.h"; D="$P/SMDesktop.h"; fi
   if [ -f "$1/statusbar/MSBDMenuBar.x" ]; then { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$X"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' <(python3 -I m04view.py "$1/statusbar"); awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$X"; } > "$P/StatusBar.x"; X="$P/StatusBar.x"; fi
   [ -f "$SP" ] || { SP="$1/statusbar/SpotlightBridge.h"; AM="$1/statusbar/ActMonDock.h"; }
   c "15: a desktop's windows, the alive windows and Desktop 1's first are the stages of the model's display (no iPad-only filter left in them)" \
@@ -122,7 +123,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
      && fn $SM 'static void DMMSWSMApplyDisplays(void) {' | grep -qF 'if (m && !DMMSWScreenOf(m)) { m->connectedAt = 0; m->broughtBack = NO; continue; }'"
   # ---- review fixes (d27) ----
   local H="$1/statusbar/SMHome.h"
-  if [ ! -f "$H" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' "$1/statusbar/MSBDStageManager.x" > "$P/SMHome.h"; H="$P/SMHome.h"; fi
+  if [ ! -f "$H" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' <(python3 -I m08view.py "$1/statusbar") > "$P/SMHome.h"; H="$P/SMHome.h"; fi
   c "review: the iPad's desktop after the start waits while another display's session runs; Home of a full-screen-only desktop reads the iPad's" \
     "fn $H 'static void DMSMRestoreDesktopTick(void) {' | awk '/    if \\(!DMMSWForMain\\(\\)\\) return;/{a=NR} /^    gSMRestoreDone = YES;\$/{b=NR} END{exit !(a && b == a + 1)}' \
      && grep -qF 'if ([why isEqualToString:kDMSMHomeOnlyFullScreen] && DMMSWForMain() && DMMSWMulti()) {' $H"
@@ -138,8 +139,8 @@ sites ..
 echo "-- made-to-fail copies:"
 msbd_m08_sb ../statusbar "$W/orig-StatusBar-m08.x"
 { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/orig-StatusBar-m08.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/orig-StatusBar-m08.x"; } > "$W/orig-StatusBar.x"
-awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/orig-SMDesktop.h"
-awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/orig-SMHome.h"
+awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' "$W/m08view.x" > "$W/orig-SMDesktop.h"
+awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' "$W/m08view.x" > "$W/orig-SMHome.h"
 mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar" "$W/r/tools"; cp ../statusbar/MSBDMacSwitcher.m ../statusbar/MSBDSystemUtilities.m "$W/r/statusbar/"; cp "$W/orig-StatusBar.x" "$W/r/statusbar/StatusBar.x"; cp "$W/orig-SMDesktop.h" "$W/r/statusbar/SMDesktop.h"; cp "$W/orig-SMHome.h" "$W/r/statusbar/SMHome.h"; cp crashmap-rules.txt "$W/r/tools/"; }
 mtf() {   # mtf <name> <file> <perl substitution>: that change must make the sites fail
   mk; local orig="../$2"

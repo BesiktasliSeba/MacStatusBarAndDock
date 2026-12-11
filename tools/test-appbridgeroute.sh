@@ -7,6 +7,7 @@
 #  4. 26 made-to-fail copies, every one of which must be caught (AB_NO_MTF=1 skips them).
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 # (Wave 2 modules: S is StatusBar.x read together with the modules its code moved to -- MSBDCoreInit.x, MSBDWindowCore.x, MSBDLegacyEngines.x,
@@ -18,7 +19,7 @@ if [ -z "${AB_S:-}" ]; then
   awk '$0 == "// ==== SECTION: AppMenus.h ====" {s=1} !s {print} $0 == "// ==== END SECTION: AppMenus.h ====" {s=0}' "$W/m04view.x" >> "$W/StatusBar.x"
 fi
 [ -n "${AB_SM:-}" ] || sec AppMenus.h "$W/m04view.x" > "$W/AppMenus.h"
-[ -n "${AB_SD:-}" ] || sec SMDesktop.h ../statusbar/MSBDStageManager.x > "$W/SMDesktop.h"
+[ -n "${AB_SD:-}" ] || sec SMDesktop.h "$W/m08view.x" > "$W/SMDesktop.h"
 H=${AB_H:-../common/AppBridgeRoute.h}; A=${AB_A:-../appbridge/AppBridge.x}; AM=${AB_AM:-../appbridge/AppMenus.h}; S=${AB_S:-$W/StatusBar.x}
 SM=${AB_SM:-$W/AppMenus.h}; F=${AB_F:-../statusbar/MSBDNativeWindowFinder.m}; SD=${AB_SD:-$W/SMDesktop.h}
 rc=0

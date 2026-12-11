@@ -8,6 +8,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tfo" test-fitorder.m
 "$W/tfo"
@@ -17,7 +18,7 @@ msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
        /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
-       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+       { print }' <(python3 -I m08view.py "$1") "$1/StatusBar.x" > "$2"
 }
 mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
 { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
@@ -25,7 +26,7 @@ mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCo
 S="$W/m07/StatusBar.x"; MS=../statusbar/MSBDMacSwitcher.m; MSM=../statusbar/MSBDMacSwitcher.m; P=../statusbar/SMFitPlan.h
 fn() { awk -v head="$2" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' "$1" > "$W/fn"; [ -s "$W/fn" ]; }   # (one function of a file, from its first line to its closing brace)
 check "the rule is FitPlan.h's, included by StatusBar.x before SMFitPlan.h and by SMFitPlan.h (whose DMSMFitPlanDecide runs it)" \
-  "awk '/^#include \"FitPlan.h\"/{f=NR} END{exit !f}' $W/m07view.x && awk '/^#include \"FitPlan.h\"/{f=NR} /^#include \"SMFitPlan.h\"/{s=NR} END{exit !(f && s > f)}' ../statusbar/MSBDStageManager.x && grep -q '^#include \"FitPlan.h\"' $P \
+  "awk '/^#include \"FitPlan.h\"/{f=NR} END{exit !f}' $W/m07view.x && awk '/^#include \"FitPlan.h\"/{f=NR} /^#include \"SMFitPlan.h\"/{s=NR} END{exit !(f && s > f)}' $W/m08view.x && grep -q '^#include \"FitPlan.h\"' $P \
    && grep -q '^static NSDictionary<NSString \*, NSString \*> \*MSBDFitPlanKeepingPlaces(NSArray<NSString \*> \*windows, NSDictionary<NSString \*, NSString \*> \*was) {' ../statusbar/FitPlan.h"
 check "one list of default tiles (DMDefaultSlotNames is FitPlan.h's), and no plan of its own left anywhere (DMFitPlanAfterLeave gone)" \
   "grep -q '^static NSArray<NSString \*> \*DMDefaultSlotNames(NSUInteger n) { return MSBDFitDefaultTiles(n); }' $S && ! grep -q 'DMFitPlanAfterLeave' $S $MS $MSM $P"

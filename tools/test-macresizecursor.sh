@@ -31,7 +31,7 @@ def sec(txt, nm):
     m = re.search(r'^// ==== SECTION: ' + re.escape(nm) + r' ====\n([\s\S]*?)^// ==== END SECTION: ' + re.escape(nm) + r' ====$', txt, re.M)
     return m.group(1) if m else ''
 IR, IRH, DT, LE = rd('statusbar/MSBDInputRouter.x'), rd('statusbar/MSBDInputRouter.h'), rd('statusbar/MSBDDebugTriggers.x'), rd('statusbar/MSBDLegacyEngines.x')
-M, S, SM, C, P, H = rd('statusbar/macpointer/MacPointer.x'), rd('statusbar/StatusBar.x'), rd('statusbar/MSBDStageManager.x'), rd('tools/crashmap-rules.txt'), rd('macsettings/PointerSettings.x'), rd('common/MacResizeCursor.h')
+M, S, SM, C, P, H = rd('statusbar/macpointer/MacPointer.x'), rd('statusbar/StatusBar.x'), (__import__('subprocess').run([sys.executable, '-I', 'm08view.py', R + '/statusbar'], stdout=-1, check=True).stdout.decode('utf-8', 'replace') if os.path.exists(R + '/statusbar/MSBDStageManager.x') else ''), rd('tools/crashmap-rules.txt'), rd('macsettings/PointerSettings.x'), rd('common/MacResizeCursor.h')
 F = rd('statusbar/ResizeFact.h') or sec(IR, 'ResizeFact.h')
 def fn(src, head):
     i = src.find(head)
@@ -257,7 +257,8 @@ mtf() {   # mtf <label> <file> <perl substitution>: a copy of the tree with that
   local d="$W/m" orig="../$2"; rm -rf "$d"; mkdir -p "$d/statusbar/macpointer" "$d/common" "$d/tools" "$d/macsettings"
   [ "$2" = "statusbar/ResizeFact.h" ] && orig="$W/orig-ResizeFact.h"
   [ "$2" = "statusbar/PointerRegion.h" ] && orig="$W/orig-PointerRegion.h"
-  cp ../statusbar/macpointer/MacPointer.x ../statusbar/macpointer/MPAside.h "$d/statusbar/macpointer/"; cp ../statusbar/StatusBar.x ../statusbar/MSBDStageManager.x ../statusbar/MSBDLegacyEngines.x ../statusbar/MSBDInputRouter.x ../statusbar/MSBDInputRouter.h ../statusbar/MSBDDebugTriggers.x "$d/statusbar/"; cp "$W/orig-ResizeFact.h" "$d/statusbar/ResizeFact.h"; cp "$W/orig-PointerRegion.h" "$d/statusbar/PointerRegion.h"; cp ../tools/crashmap-rules.txt "$d/tools/"
+  [ "$2" = "statusbar/MSBDStageManager.x" ] && { orig="$W/smview-orig.x"; python3 -I m08view.py ../statusbar > "$orig"; }   # (the Stage Manager module as one text: 1.9.0.0 splits MSBDStageManager.x into unit files)
+  cp ../statusbar/macpointer/MacPointer.x ../statusbar/macpointer/MPAside.h "$d/statusbar/macpointer/"; python3 -I m08view.py ../statusbar > "$d/statusbar/MSBDStageManager.x"; cp ../statusbar/StatusBar.x ../statusbar/MSBDLegacyEngines.x ../statusbar/MSBDInputRouter.x ../statusbar/MSBDInputRouter.h ../statusbar/MSBDDebugTriggers.x "$d/statusbar/"; cp "$W/orig-ResizeFact.h" "$d/statusbar/ResizeFact.h"; cp "$W/orig-PointerRegion.h" "$d/statusbar/PointerRegion.h"; cp ../tools/crashmap-rules.txt "$d/tools/"
   cp ../macsettings/PointerSettings.x "$d/macsettings/"; cp ../common/MacResizeCursor.h "$d/common/"
   perl -0pi -e "$3" "$d/$2"
   if cmp -s "$d/$2" "$orig"; then echo "FAIL  made-to-fail ($1): the change did not apply"; FAILS=$((FAILS + 1)); return; fi

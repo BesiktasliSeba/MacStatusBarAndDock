@@ -7,8 +7,9 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 RULE0=${SMHOMERULE_H:-$PWD/../statusbar/SMHomeRule.h}
-if [ -n "${SMHOME_H:-}" ]; then HOME0="$SMHOME_H"; else awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMHome.h"; HOME0="$W/SMHome.h"; fi
+if [ -n "${SMHOME_H:-}" ]; then HOME0="$SMHOME_H"; else awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMHome.h"; HOME0="$W/SMHome.h"; fi
 run() {   # $1 rule header, $2 SMHome.h, $3 quiet, $4 a sed expression for the cut hide branch (made-to-fail), $5 extra clang flags; the test's exit status
   local d=$W/b; rm -rf "$d"; mkdir -p "$d"
   awk '/^    if \(plan\[@"hide"\]\) \{/{f=1} f{print} f&&/^    \}$/{exit}' "$2" > "$d/hide-cut.h"

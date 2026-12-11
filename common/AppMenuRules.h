@@ -139,8 +139,22 @@ static inline BOOL MSBDAppMenuOursHasHint(NSString *hint) {
     return hint.length && [@[@"⌘Z", @"⇧⌘Z", @"⌘X", @"⌘C", @"⌘V", @"⌘A", @"⌘F"] containsObject:hint];
 }
 
-// 2. Curated maps: an app whose shortcuts are known (Safari), by its command's action (selector name) first, then its title. nil: not in the map.
+// Our Calculator (iPadOS 15-17, calculatorapp/): its modes and RPN Mode go in View, as macOS Calculator's View menu has them (the version after
+// 1.8.9.9, 198-F4: by their titles alone they fell into Actions). Hold switch (ONE for the item): 0 = 1.8.9.9, the rules by title.
+#ifndef MSBD_CALC_VIEW_MENU
+#define MSBD_CALC_VIEW_MENU 1
+#endif
+#define kMSBDCalculatorBundle @"com.besiktasliseba.calculator"
+
+// 2. Curated maps: an app whose shortcuts are known (Safari, our Calculator), by its command's action (selector name) first, then its title. nil:
+//    not in the map.
 static inline NSString *MSBDAppMenuCurated(NSString *bundle, NSString *action, NSString *title) {
+    if (MSBD_CALC_VIEW_MENU && [bundle isEqualToString:kMSBDCalculatorBundle]) {   // (its shortcuts all send kbdCmd:, told apart by title)
+        NSString *s = MSBDAppMenuNorm(title);
+        if ([[action lowercaseString] isEqualToString:@"kbdcmd:"] && [@[@"basic", @"scientific", @"programmer", @"rpn mode", @"show paper tape"] containsObject:s])
+            return kMSBDAppMenuView;
+        return nil;
+    }
     if (![bundle isEqualToString:@"com.apple.mobilesafari"]) return nil;
     NSString *a = [action lowercaseString] ?: @"";
     NSString *s = MSBDAppMenuNorm(title);

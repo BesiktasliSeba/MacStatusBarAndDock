@@ -6,7 +6,9 @@ cd "$(dirname "$0")"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 K=../dock/Dock.x
-S=../statusbar/MSBDStageManager.x
+W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
+S="$W/m08view.x"
 check "items 12 / 16: the start of a top-edge pull is noted (SBGrabberTongue -_pullGestureBegan:, the top edge only: -screenEdge, or the _screenEdge ivar on 15)" \
   "grep -q '^- (void)_pullGestureBegan:(id)gesture {' $K && grep -q 'if (!DMTongueOnTopEdge(self)) return;' $K && grep -q 'gTongueEdgeIvar = e && !strcmp(e, \"Q\") ? ivar_getOffset(iv) : -1;' $K"
 check "  ... a swipe down within half a second of it is the pull's: no App Library (and no Spotlight pull)" \

@@ -5,6 +5,7 @@
 # made-to-fail copies, last, must each fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 fails=0
@@ -14,7 +15,7 @@ msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
        /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
-       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+       { print }' <(python3 -I m08view.py "$1") "$1/StatusBar.x" > "$2"
 }
 mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
 { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
@@ -235,7 +236,7 @@ check "  ... the external display's menu window is its menu role (class, level, 
 check "  ... no other part of the status bar makes a window in a scene" "[ -z \"\$(grep -l 'initWithWindowScene:' ../statusbar/*.h)\" ] && [ \"\$(grep -c 'initWithWindowScene:' ../statusbar/MSBDDisplayRegistry.m)\" = 1 ]"
 # The getters' callers: only the reader sites listed here (each converted reader asks with its screen or its stage's display).
 check "no other code calls the getters: the layers, the Dock's readers (Dock.x), Finder's bin (DockTrash.h), the Dock's auto-hide on a display (StatusBar.x DMDockAutoHideWantOn, commit 6), the TV's window defaults (commit 7), the TV's Menu Bar Size (commit 8), the TV's menu bar auto-hide (commit 10)" \
-  "grep -rnE --include='*.x' --include='*.h' --include='*.m' --include='*.xm' '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' .. | cut -d: -f1 | python3 -I m04view.py --names ../statusbar | python3 -I m07view.py --names ../statusbar | sort -u > \$W/callers \
+  "grep -rnE --include='*.x' --include='*.h' --include='*.m' --include='*.xm' '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' .. | cut -d: -f1 | python3 -I m04view.py --names ../statusbar | python3 -I m07view.py --names ../statusbar | python3 -I m08view.py --names ../statusbar | sort -u > \$W/callers \
    && printf '%s\n' ../dock/DisplayPrefs.h ../dock/Dock.x ../statusbar/DisplayPrefs.h ../statusbar/MSBDDisplayRegistry.m ../statusbar/MSBDMenuBar.x ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDStageManager.x ../statusbar/MSBDWindowCore.x | sort > \$W/allowed && diff \$W/allowed \$W/callers \
    && [ \$(grep -E '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' ../statusbar/MSBDDisplayRegistry.m | grep -Evc 'MSBDDisp_DMDisp|^static BOOL DMDispBool\(') = 0 ] \
    && grep -nE '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' $S | grep -v '^[0-9]*:static BOOL DMDispBool(UIScreen \*s, const char \*part, const char \*key, BOOL ipad);' > \$W/sb; [ \$(wc -l < \$W/sb) = 5 ] \

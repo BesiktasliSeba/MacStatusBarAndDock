@@ -7,6 +7,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
@@ -64,7 +65,7 @@ check "Home: dispatched only on the main thread and unlocked; unpinned windows m
   "fn '__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotHomeV1(void) {' $A && grep -q 'int status = MSBDWinAPIHomeStatus(main, main && (DMSMHomeUILocked() || MSBDGuidedAccessActive()));' \$W/fn \
    && fn 'static void DMWindowAPIHome(NSString *why) {' $A && grep -q 'DMSMMinimizeUnpinnedForHome(why);' \$W/fn \
    && grep -q 'DMMinimizeAllForHome();' \$W/fn && grep -q 'DMMinimize();' \$W/fn \
-   && fn '__attribute__((noinline)) static void DMSMMinimizeUnpinnedForHome(NSString *why) {' ../statusbar/MSBDStageManager.x && grep -q 'DMSMSetMinimized(k, YES);' \$W/fn && grep -q 'DMSMGoHomeForReal(why);' \$W/fn"
+   && fn '__attribute__((noinline)) static void DMSMMinimizeUnpinnedForHome(NSString *why) {' $W/m08view.x && grep -q 'DMSMSetMinimized(k, YES);' \$W/fn && grep -q 'DMSMGoHomeForReal(why);' \$W/fn"
 check "  ... once (review 1.8.3 F10): again within a second, or while one waits, is the same Home; SpringBoard busy (iPadOS's own Cmd-H among it), it waits; at Home already, the windows only" \
   "fn '__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotHomeV1(void) {' $A && grep -q 'if (gWinAPIHomeWaiting || MSBDWinAPIHomeAgain(now - gWinAPIHomeAt)) {' \$W/fn \
    && grep -q 'DMWindowAPIHomeWhenFree(@\"the window API.s Home\", 0);' \$W/fn \

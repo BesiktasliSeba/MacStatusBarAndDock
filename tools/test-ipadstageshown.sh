@@ -9,17 +9,18 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
        /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
-       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+       { print }' <(python3 -I m08view.py "$1") "$1/StatusBar.x" > "$2"
 }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
 sites() {   # sites <root>: 0 when every site is as it must be
   local S="$1/statusbar/StatusBar.x" SH="$1/statusbar/SMHome.h" SM="$1/statusbar/MSBDMacSwitcher.m" M="$1/statusbar/MSBDMacSwitcher.m" WA="$1/statusbar/WindowAPI.h" f=0
   if [ -f "$1/statusbar/MSBDStageManager.x" ] && ! grep -q '^static id DMSMIPadStageShown(void) {' "$S"; then msbd_m08_sb "$1/statusbar" "$W/sb-sites.x"; S="$W/sb-sites.x"; fi
-  if [ ! -f "$SH" ]; then awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{p=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} p{print}' "$1/statusbar/MSBDStageManager.x" > "$W/sh-sites.h"; SH="$W/sh-sites.h"; fi
+  if [ ! -f "$SH" ]; then awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{p=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} p{print}' <(python3 -I m08view.py "$1/statusbar") > "$W/sh-sites.h"; SH="$W/sh-sites.h"; fi
   if [ ! -f "$WA" ]; then awk '/^\/\/ ==== SECTION: WindowAPI\.h ====$/{p=1;next} /^\/\/ ==== END SECTION: WindowAPI\.h ====$/{exit} p{print}' "$1/statusbar/MSBDInputRouter.x" > "$W/wa-sites.h"; WA="$W/wa-sites.h"; fi
   c() { if eval "$2"; then [ -n "$Q" ] || echo "PASS  $1"; else [ -n "$Q" ] || echo "FAIL  $1"; f=1; fi; }
   c "the helper: the iPad's layout state read (DMSMShownMainStage), the front app's way only where it cannot be read" \
@@ -53,7 +54,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
 sites ..
 echo "-- made-to-fail copies:"
 awk '/^\/\/ ==== SECTION: WindowAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowAPI\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/orig-WindowAPI.h"
-awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f{print}' ../statusbar/MSBDStageManager.x > "$W/orig-SMHome.h"
+awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f{print}' "$W/m08view.x" > "$W/orig-SMHome.h"
 msbd_m08_sb ../statusbar "$W/orig-StatusBar.x"
 mk() { rm -rf "$W/r"; mkdir -p "$W/r/statusbar"; cp "$W/orig-StatusBar.x" "$W/r/statusbar/StatusBar.x"; cp ../statusbar/MSBDMacSwitcher.m ../statusbar/MSBDInputRouter.x "$W/r/statusbar/"; cp "$W/orig-WindowAPI.h" "$W/r/statusbar/WindowAPI.h"; cp "$W/orig-SMHome.h" "$W/r/statusbar/SMHome.h"; }
 mtf() {   # mtf <name> <file> <perl substitution>: that change must make the sites fail

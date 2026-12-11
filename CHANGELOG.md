@@ -2,6 +2,19 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.10
+
+### Improvements
+- With MilkyWay4 and Zetsu, the green button's zoom to full screen now keeps the app's picture at one scale instead of stretching it, and the app takes over once it is ready instead of after a fixed wait. The way back is not squeezed either.
+- Finder, Activity Monitor and the other built-in windows now minimize and come back with the same motion as app windows.
+- Calculator: Basic, Scientific, Programmer and RPN Mode are now in the menu bar's View menu, as on a Mac. They used to be in the Actions menu.
+
+### Fixes
+- With Stage Manager, a window you moved or resized now keeps its place after a respring, such as the one after a package install. It used to jump back to where it was before the move.
+
+### Under the Hood
+- The Stage Manager code was split from one very large file into five smaller parts. It works exactly as before.
+
 ## 1.8.9.9
 
 ### New

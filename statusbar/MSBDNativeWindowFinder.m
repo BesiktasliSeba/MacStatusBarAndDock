@@ -70,6 +70,7 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/PixelGrid.h"
 #include "../common/DockSide.h"
 #include "../common/DisplayPrefs.h"
+#include "../common/ZoomStill.h"   // (MSBD_FB06_SHIPPED: our windows' minimize and restore move as the app windows' do, FB06 part A)
 #include "TitleBarRule.h"
 #include "WindowSnap.h"
 
@@ -1577,7 +1578,16 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
     CGRect strip = self.dm_wasMinimized ? DMRStripNativeFlight(self, NO) : CGRectNull;
     CGRect target = (self.dm_wasMinimized && !MSBReduceMotion()) ? (CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace]) : CGRectNull;
     self.dm_wasMinimized = NO;
-    if (!CGRectIsNull(target)) {
+    if (!CGRectIsNull(target) && MSBD_FB06_SHIPPED) {
+        // (FB06 part A: as an app window comes back out of the Dock -- MSBDLegacyEngines.x DMRestoreAnimate --: 0.36 s, cubic, the picture fading in
+        //  over the first 40 %. It began at 0.2 alpha with a spring of its own, 0.32 s)
+        DM_FEATURE_MARK("native-restore-flight");
+        self.transform = [self dm_transformToRect:target]; self.alpha = 0.0;
+        [UIView animateKeyframesWithDuration:0.36 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
+            [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:1.0 animations:^{ self.transform = CGAffineTransformIdentity; }];
+            [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.4 animations:^{ self.alpha = 1; }];
+        } completion:nil];
+    } else if (!CGRectIsNull(target)) {
         self.transform = [self dm_transformToRect:target]; self.alpha = 0.2;
         [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.92 initialSpringVelocity:0 options:UIViewAnimationOptionCurveEaseOut animations:^{ self.alpha = 1; self.transform = CGAffineTransformIdentity; } completion:nil];
     } else {
@@ -1632,11 +1642,20 @@ static CGRect DMNativeDockTarget(void) {
     if (!CGRectIsNull(target) && !MSBReduceMotion()) {
         self.userInteractionEnabled = NO;
         CGAffineTransform t = [self dm_transformToRect:target];
-        [UIView animateWithDuration:0.32 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{ self.transform = t; self.alpha = 0.2; } completion:^(BOOL f) {
+        void (^landed)(BOOL) = ^(BOOL f) {
             self.transform = CGAffineTransformIdentity; self.alpha = 1; self.userInteractionEnabled = YES;
             [self dm_minimizeNow];
             DMRStripNativeLanded(self);
-        }];
+        };
+        if (MSBD_FB06_SHIPPED) {
+            // (FB06 part A: as an app window goes into the Dock -- MSBDLegacyEngines.x DMMinimizeAnimate --: 0.36 s, cubic, the picture fading out
+            //  over the last 40 %, so it is gone when it lands. It shrank to 0.2 alpha in 0.32 s and was then hidden at once: a pop at the icon)
+            DM_FEATURE_MARK("native-minimize-flight");
+            [UIView animateKeyframesWithDuration:0.36 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic | UIViewKeyframeAnimationOptionBeginFromCurrentState animations:^{
+                [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:1.0 animations:^{ self.transform = t; }];
+                [UIView addKeyframeWithRelativeStartTime:0.6 relativeDuration:0.4 animations:^{ self.alpha = 0.0; }];
+            } completion:landed];
+        } else [UIView animateWithDuration:0.32 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{ self.transform = t; self.alpha = 0.2; } completion:landed];
         DMNativeWindow *next = nil; for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && w != self) next = w;
         DMNativeSetActive(next);
         return;

@@ -236,6 +236,8 @@ static id DMSMItemFor(id stage, NSString *key, id *attrsOut);
 static void DMSMWatchTurn(void);
 static NSString *DMSMWindowKeyOf(NSString *key);
 static void DMTitleRecordSMTo(NSString *key, id stage, CGRect to);
+static int gSaveSoon = 0;   // (163-SM: a placement noted for the stages write -- SMSaveSoon.h, the module's DMSMSaveStagesSoon)
+__attribute__((unused)) static void DMSMSaveStagesSoon(NSString *why) { (void)why; gSaveSoon++; }
 #include "smturnbehind-real.inc"
 #include "smturnbehind-wk.inc"
 #include "smturnbehind-tb.inc"

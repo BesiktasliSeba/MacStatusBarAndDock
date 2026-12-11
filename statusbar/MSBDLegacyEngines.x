@@ -77,12 +77,14 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/VPNRespring.h"
 #include "../common/AlertQueue.h"
 #include "../common/MacPointerActive.h"
+#include "../common/ZoomStill.h"
 #pragma clang diagnostic pop
 #import "MSBDLegacyEnginesCore.h"
 #import "MSBDLegacyEngines.h"
 
 // ---- forward declarations for intra-module callers ----
 static const void *kStageClosingKey;   // (defined below)
+static void (^gNextSceneFrameDone)(void);   // (defined below, with the Zetsu code: FB06's green waits for the app's word through it)
 static BOOL gLibraryDismissing;            // (the App Library on its way out: with its transition hooks below)
 static CFTimeInterval gLibraryDismissingAt;
 static const void *kFitSizeKey;   // (defined below)
@@ -1110,11 +1112,220 @@ static BOOL DMEnlargeNewWindow(UIView *window) {
     return YES;
 }
 
+// FB06 part A: the green light's zoom without a stretched picture, and its waits on events (common/ZoomStill.h, MSBD_FB06_SHIPPED). (Kept under the
+// orange button's section: a crash in it is the window engines' -- crashmap-rules.txt.)
+// A wait checked whenever the main run loop has done something -- before it sleeps, and at the start of each of its passes --, not on 50 ms ticks
+// (DMWaitFor): whatever makes a green's condition true (FrontBoard's completion of the app's new size, SpringBoard's transition ending, the front
+// app changing, the zoom's end) runs on the main run loop, so the check right after it sees it, and nothing wakes SpringBoard only to look. One
+// timer for the deadline. done(YES) once the condition holds, else done(condition) at the deadline; called once, on the main thread.
+static void DMWaitUntil(BOOL (^condition)(void), double seconds, void (^done)(BOOL ok)) {
+    if (condition()) { done(YES); return; }
+    __block BOOL over = NO;
+    __block CFRunLoopObserverRef observer = NULL;
+    void (^finish)(BOOL) = ^(BOOL ok) {
+        if (over) return;
+        over = YES;
+        if (observer) { CFRunLoopObserverInvalidate(observer); CFRelease(observer); observer = NULL; }
+        done(ok);
+    };
+    observer = CFRunLoopObserverCreateWithHandler(kCFAllocatorDefault, kCFRunLoopBeforeTimers | kCFRunLoopBeforeWaiting, true, 0, ^(CFRunLoopObserverRef o, CFRunLoopActivity a) {
+        if (!over && condition()) finish(YES);
+    });
+    if (observer) CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ finish(condition()); });
+}
+// The greens' waits: on events with the hold on (DMWaitUntil, at most `seconds`), on 50 ms ticks as in 1.8.9.9 with it off (`ticks` of them).
+static void DMGreenWait(BOOL (^condition)(void), int ticks, double seconds, void (^done)(BOOL ok)) {
+    if (MSBD_FB06_SHIPPED) DMWaitUntil(condition, seconds, done);
+    else DMWaitFor(condition, ticks, done);
+}
+// How far below a window's top its app's content area starts (the title bar the zoom slides off the top): MilkyWay4's title bar view (as
+// DMKeepFit reads it), Zetsu's app host inside its window; a reading out of range counts as none (ZoomStill.h MSBDZoomBarFrom).
+static CGFloat DMZoomBarHeight(UIView *window) {
+    if (!window || window.bounds.size.height < 1.0) return 0.0;
+    CGFloat h = window.bounds.size.height;
+    if (DMIsZetsuWindow(window)) {
+        UIView *host = nil; @try { host = [DMZetsuController((UIWindow *)window) valueForKey:@"hosts"]; } @catch (id e) {}
+        if (![host isKindOfClass:[UIView class]] || host.window != (UIWindow *)window) return 0.0;
+        return MSBDZoomBarFrom([host convertRect:host.bounds toView:window].origin.y, h);
+    }
+    UIView *bar = nil; @try { bar = [window valueForKey:@"titleBar"]; } @catch (id e) {}
+    return [bar isKindOfClass:[UIView class]] ? MSBDZoomBarFrom(bar.bounds.size.height, h) : 0.0;
+}
+// (debug builds: the flag /tmp/msb-fb06-slow makes these zooms 8 times slower, so a look picture can catch one half-way; 1 in release)
+static double DMFB06Slow(void) {
+#if DEBUG
+    return DMTestFlag("/tmp/msb-fb06-slow") ? 8.0 : 1.0;
+#else
+    return 1.0;
+#endif
+}
+// The way back (FB06 part A): the full-screen picture goes into a clipping view that shrinks from the screen to the window's frame; the picture
+// inside keeps ONE scale, covering the window's content area (aspect-fill, ZoomStill.h MSBDZoomBackFrame), its top at the content area's top,
+// cropped where it overflows; the window fades in over the last part as before. NO: nothing sensible to do this way (the caller's way then).
+static BOOL DMShrinkCoverOneScale(UIView *cover, UIView *window) {
+    UIView *sup = cover.superview;
+    if (!sup || !CGAffineTransformIsIdentity(cover.transform)) return NO;
+    // (the window's frame where the cover is: a Zetsu window is a UIWindow of its own, with no superview -- the coordinate spaces meet on the screen)
+    CGRect target = [window convertRect:window.bounds toCoordinateSpace:sup];
+    CGRect full = cover.frame;
+    CGFloat s = 1.0;
+    CGRect pic = MSBDZoomBackFrame(full.size, target.size, DMZoomBarHeight(window), &s);
+    if (CGRectIsNull(pic) || CGRectIsNull(target) || CGRectIsEmpty(target)) return NO;
+    DM_FEATURE_MARK("green-back-one-scale");
+    UIView *clip = [[UIView alloc] initWithFrame:full];
+    clip.clipsToBounds = YES;
+    clip.userInteractionEnabled = NO;
+    clip.layer.cornerCurve = kCACornerCurveContinuous;
+    [sup insertSubview:clip aboveSubview:cover];
+    cover.frame = clip.bounds;
+    [clip addSubview:cover];
+    gCover = clip;   // (the cover now: DMCoverRemove takes the picture with it)
+    UIView *mine = clip;
+    double slow = DMFB06Slow();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * slow * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gCover == mine) DMCoverRemove(); });   // (never left frozen)
+    CGFloat finalAlpha = window.alpha;
+    window.alpha = 0.0;
+    [UIView animateWithDuration:0.40 * slow delay:0 usingSpringWithDamping:0.9 initialSpringVelocity:0 options:0 animations:^{
+        clip.frame = target;
+        clip.layer.cornerRadius = kMilkyWayCorner;
+        cover.transform = CGAffineTransformMakeScale(s, s);
+        cover.center = CGPointMake(CGRectGetMidX(pic), CGRectGetMidY(pic));
+    } completion:nil];
+    [UIView animateWithDuration:0.22 * slow delay:0.18 * slow options:UIViewAnimationOptionCurveEaseIn animations:^{ window.alpha = finalAlpha > 0.0 ? finalAlpha : 1.0; clip.alpha = 0.0; }
+                     completion:^(BOOL done) { if (gCover == mine) DMCoverRemove(); }];
+    DMLog([NSString stringWithFormat:@"[lights] way back: the full-screen picture into %@ at one scale %.3f (content area from %.1f pt)", NSStringFromCGRect(target), s, pic.origin.y]);
+    return YES;
+}
+// Green on a MilkyWay4 or a Zetsu window (FB06 part A), as Aerial's (DMAerialToFullScreen): the window's picture, cut out of a still of the screen,
+// grows at ONE scale until its content area fills the screen (ZoomStill.h: never stretched), the title bar sliding off the top. The cover, the
+// zoom's start and the window's close go to the screen at once ([CATransaction flush]); the app opens full screen in the same turn (no fixed
+// 0.12 s: FB06 probe P2). The cover goes when the app is in front, laid out for the whole screen (MilkyWay4's scene given back: FrontBoard's
+// completion; a scene never resized by us is laid out for it already), SpringBoard's launch is over and the zoom has ended -- on events
+// (DMWaitUntil), at most 2.5 s after the app is in front --: one cut a frame after the app's word, else the cover's fade. Reduce Motion: no
+// growth, the cross-fade once the app is up, as before. NO: no still to grow (the caller swaps as before).
+static BOOL DMZoomToFullScreen(UIView *window, CGRect wf, NSString *bundleID, NSString *tag, void (^close)(void)) {
+    UIWindow *host = DMStatusBarWindow();
+    UIView *snap = host ? [[UIScreen mainScreen] snapshotViewAfterScreenUpdates:NO] : nil;
+    CGRect full = host.bounds;
+    CGFloat s = 1.0;
+    CGRect to = snap ? MSBDZoomGrownFrame(wf, DMZoomBarHeight(window), full.size, &s) : CGRectNull;
+    if (!snap || !bundleID.length || CGRectIsNull(to)) return NO;
+    DMCoverRemove();
+    UIView *container = [[UIView alloc] initWithFrame:wf];
+    container.clipsToBounds = YES;
+    container.layer.cornerRadius = kMilkyWayCorner;
+    container.layer.cornerCurve = kCACornerCurveContinuous;
+    container.userInteractionEnabled = NO;
+    snap.layer.anchorPoint = CGPointZero;
+    snap.frame = CGRectMake(-wf.origin.x, -wf.origin.y, full.size.width, full.size.height);
+    [container addSubview:snap];
+    [host addSubview:container];
+    gCover = container;
+    UIView *mine = container;
+    double slow = DMFB06Slow();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * slow * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gCover == mine) DMCoverRemove(); });   // (never left frozen)
+    BOOL rm = MSBReduceMotion();
+    __block BOOL zoomed = rm;
+    if (!rm) {
+        DM_FEATURE_MARK("green-zoom-one-scale");
+        [UIView animateWithDuration:0.36 * slow delay:0 usingSpringWithDamping:0.92 initialSpringVelocity:0 options:0 animations:^{
+            container.frame = to;
+            container.layer.cornerRadius = kMilkyWayCorner * s;
+            snap.transform = MSBDZoomStillTransform(wf, s);
+        } completion:^(BOOL f) { zoomed = YES; }];
+    }
+    CFTimeInterval pressed = CACurrentMediaTime();
+    [CATransaction flush];   // (the cover and the zoom's start on the screen before the close and the launch hold the main thread)
+    // (MilkyWay4's close gives the app its whole screen back (DMResetSceneFrame) when we had resized its scene: its completion is the app's word.
+    //  Not taken -- a scene we never resized, or Zetsu's close -- the app is laid out for the whole screen already)
+    __block BOOL laidOut = NO;
+    void (^word)(void) = ^{ laidOut = YES; };
+    gNextSceneFrameDone = word;
+    close();
+    BOOL waitsForWord = gNextSceneFrameDone != word;
+    if (!waitsForWord) { gNextSceneFrameDone = nil; laidOut = YES; }
+    DMOpenFullScreen(bundleID);
+    DMWaitUntil(^BOOL{ return [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID]; }, 2.0, ^(BOOL front) {
+        CFTimeInterval frontAt = CACurrentMediaTime() - pressed;
+        DMWaitUntil(^BOOL{ return zoomed && laidOut && DMWorkspaceIdle(); }, front ? 2.5 * slow : 0.1, ^(BOOL ready) {
+            DMLog([NSString stringWithFormat:@"[%@] %@ full screen: in front %d at %.2f s, the cover goes at %.2f s (%@; zoom %@, launch %@)", tag, bundleID, front, frontAt,
+                   CACurrentMediaTime() - pressed, !laidOut ? @"without the app's word" : waitsForWord ? @"the app laid itself out" : @"laid out already",
+                   zoomed ? @"over" : @"still running", DMWorkspaceIdle() ? @"over" : @"still running"]);
+            if (gCover != container) return;
+            if (front && !rm && laidOut && waitsForWord) {   // (the app's word: the zoom ends where the live app is -- one cut, a frame later, as Aerial's)
+                DM_FEATURE_MARK("green-zoom-cut-to-app");
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.017 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gCover == container) DMCoverRemove(); });
+                return;
+            }
+            DMCoverFadeOut(0.0);
+        });
+    });
+    return YES;
+}
+#if DEBUG
+// FB06 probe P4 (debug only; design-1899-fb06-genie-zoom.md 3.3): does a mesh transform on a live app window's own view bend the app's picture --
+// another process's hosted layer --, and does meshTransform animate in the render server? Trigger "fb06mesh_<bundle>": that app's window on the
+// engine in use (Aerial stage, MilkyWay4 window, Zetsu window) gets a funnel mesh (the bottom edge drawn in toward the middle), animated from
+// flat over 4 s; shots during and after show both answers. "fb06mesh_off" takes it away. QuartzCore's factory is type-checked first (P1 read it
+// on 15.6.1-18.5); anything unexpected: logged, nothing set.
+typedef struct { CGFloat x, y, z; } DMFB06Point3D;
+typedef struct { CGPoint from; DMFB06Point3D to; } DMFB06MeshVertex;
+typedef struct { unsigned int indices[4]; float w[4]; } DMFB06MeshFace;
+static id DMFB06Mesh(CGFloat t) {   // (rows of two vertices; t 0 = flat, 1 = the bottom edge drawn in to 40 % of the width)
+    Class mc = NSClassFromString(@"CAMutableMeshTransform");
+    SEL f = NSSelectorFromString(@"meshTransformWithVertexCount:vertices:faceCount:faces:depthNormalization:");
+    Method m = mc ? class_getClassMethod(mc, f) : NULL;
+    const char *types = m ? method_getTypeEncoding(m) : NULL;
+    if (!types || !strstr(types, "{CGPoint=dd}{CAPoint3D=ddd}") || !strstr(types, "[4I][4f]")) {
+        DMLog([NSString stringWithFormat:@"[fb06p4] the mesh factory is not as expected (%s): nothing set", types ?: "none"]);
+        return nil;
+    }
+    enum { N = 8 };
+    DMFB06MeshVertex v[2 * (N + 1)]; DMFB06MeshFace fc[N];
+    for (int i = 0; i <= N; i++) {
+        CGFloat y = (CGFloat)i / N, pull = t * 0.30 * y * y;
+        v[2 * i] = (DMFB06MeshVertex){ {0, y}, {pull, y, 0} };
+        v[2 * i + 1] = (DMFB06MeshVertex){ {1, y}, {1 - pull, y, 0} };
+    }
+    for (int i = 0; i < N; i++) fc[i] = (DMFB06MeshFace){ { (unsigned)(2 * i), (unsigned)(2 * i + 1), (unsigned)(2 * i + 3), (unsigned)(2 * i + 2) }, { 0, 0, 0, 0 } };
+    return ((id (*)(id, SEL, NSUInteger, DMFB06MeshVertex *, NSUInteger, DMFB06MeshFace *, NSString *))objc_msgSend)(mc, f, 2 * (N + 1), v, N, fc, @"none");
+}
+MSBD_INTERNAL void MSBDLeg_FB06MeshProbe(NSString *cmd) {
+    static __weak CALayer *probed;
+    if ([cmd isEqualToString:@"fb06mesh_off"]) {
+        CALayer *l = probed;
+        [l removeAnimationForKey:@"fb06p4"]; @try { [l setValue:nil forKey:@"meshTransform"]; } @catch (id e) {}
+        DMLog([NSString stringWithFormat:@"[fb06p4] mesh off (%@)", l ? @"was set" : @"none set"]);
+        return;
+    }
+    NSString *bundle = [cmd hasPrefix:@"fb06mesh_"] ? [cmd substringFromIndex:9] : nil;
+    DMEngine e = DMActiveEngine();
+    UIView *w = !bundle.length ? nil : e == DMEngineZetsu ? (UIView *)DMZetsuWindowFor(bundle) : e == DMEngineAerial ? DMStageForBundle(bundle) : e == DMEngineMilkyWay ? DMFindMilkyWayWindow(bundle) : nil;
+    if (!w) { DMLog([NSString stringWithFormat:@"[fb06p4] no window of %@ on engine %d", bundle ?: @"-", (int)e]); return; }
+    id flat = DMFB06Mesh(0.0), bent = DMFB06Mesh(1.0);
+    if (!flat || !bent) return;
+    NSUInteger hosts = 0;
+    NSMutableArray<CALayer *> *todo = [NSMutableArray arrayWithObject:w.layer];
+    while (todo.count && hosts < 50) { CALayer *l = todo.lastObject; [todo removeLastObject]; if ([NSStringFromClass([l class]) containsString:@"LayerHost"] || [l respondsToSelector:NSSelectorFromString(@"contextId")]) hosts++; [todo addObjectsFromArray:l.sublayers ?: @[]]; }
+    @try {
+        [w.layer setValue:bent forKey:@"meshTransform"];
+        CABasicAnimation *a = [CABasicAnimation animationWithKeyPath:@"meshTransform"];
+        a.fromValue = flat; a.toValue = bent; a.duration = 4.0;
+        [w.layer addAnimation:a forKey:@"fb06p4"];
+    } @catch (NSException *x) { DMLog([NSString stringWithFormat:@"[fb06p4] refused: %@", x.reason]); return; }
+    probed = w.layer;
+    DMLog([NSString stringWithFormat:@"[fb06p4] mesh set on %@ (%@, frame %@, %lu hosted-content layers under it), animated from flat over 4 s; mesh now %@", bundle, NSStringFromClass([w class]),
+           NSStringFromCGRect(w.frame), (unsigned long)hosts, [w.layer valueForKey:@"meshTransform"] ? @"held" : @"NOT held"]);
+}
+#endif
+
 // The cover shrinks (a pure transform, no relayout) into the window's frame while the window fades in.
 static void DMShrinkCoverInto(UIView *window) {
     UIView *cover = gCover;
     if (!cover) return;
     if (!window) { DMCoverFadeOut(0.0); return; }
+    if (MSBD_FB06_SHIPPED && !MSBReduceMotion() && DMShrinkCoverOneScale(cover, window)) return;   // (FB06 part A: one scale, cropped, never squeezed)
     CGRect full = cover.bounds;
     CGRect target = [window.superview convertRect:window.frame toView:cover.superview];
     CGAffineTransform t = CGAffineTransformMake(target.size.width / full.size.width, 0, 0, target.size.height / full.size.height,
@@ -1143,6 +1354,8 @@ static void DMExpandWindowToFullScreen(AXWindowView *window, NSString *bundleID,
     if (DMWaitForContextMenu([NSString stringWithFormat:@"full screen %p", window], ^{ DMExpandWindowToFullScreen(window, bundleID, sender); })) return;
     DMRememberStageFrame((UIView *)window);   // (where it was is where green on the full-screen app brings it back, whatever moved it last: 1.4.2)
     UIWindow *host = DMStatusBarWindow();
+    // (FB06 part A: one scale, Aerial's order and waits on events -- DMZoomToFullScreen; with the hold off, or no still, as in 1.8.9.9 below)
+    if (MSBD_FB06_SHIPPED && host && DMZoomToFullScreen((UIView *)window, [window.superview convertRect:window.frame toView:host], bundleID, @"lights", ^{ [window closeButtonAction:sender]; })) return;
     UIView *snap = host ? [[UIScreen mainScreen] snapshotViewAfterScreenUpdates:NO] : nil;
     if (!snap || !bundleID.length) {   // no way to animate: just swap
         [window closeButtonAction:sender];
@@ -1637,6 +1850,10 @@ static void DMZetsuToFullScreen(UIWindow *w) {
     DMRememberStageFrame((UIView *)w);
     DMLog([NSString stringWithFormat:@"[zetsu] %@ to full screen (its place kept for the way back: %@)", bundleID, gLastWindowFrames[bundleID] ? NSStringFromCGRect(gLastWindowFrames[bundleID].CGRectValue) : @"none"]);
     UIWindow *host = DMStatusBarWindow();
+    if (MSBD_FB06_SHIPPED && host) {   // (FB06 part A: one scale, Aerial's order and waits on events -- DMZoomToFullScreen; with the hold off, or no still, as in 1.8.9.9 below)
+        gPendingFrontBundle = [bundleID copy]; gPendingFrontUntil = CACurrentMediaTime() + 3.0;
+        if (DMZoomToFullScreen(w, w.frame, bundleID, @"zetsu", ^{ DMZetsuClose(w); })) return;
+    }
     UIView *snap = host ? [[UIScreen mainScreen] snapshotViewAfterScreenUpdates:NO] : nil;
     gPendingFrontBundle = [bundleID copy]; gPendingFrontUntil = CACurrentMediaTime() + 3.0;
     if (!snap) { DMZetsuClose(w); dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMOpenFullScreen(bundleID); }); return; }
@@ -4905,14 +5122,15 @@ static void DMAerialToFullScreen(UIView *stage) {
         pic = from.size.width >= 50.0 && from.size.height > kStageBarHeight + 50.0 ? DMScreenStillCopy(gCoverSnap, host.bounds) : nil;
         if (pic) {
             DM_FEATURE_MARK("aerial-green-zoom");
-            // (one scale for both sides: the window keeps its shape, its content area ends filling the screen, centred across it)
-            s = MAX(sc.width / from.size.width, sc.height / (from.size.height - kStageBarHeight));
-            to = CGRectMake((sc.width - from.size.width * s) / 2.0, -kStageBarHeight * s, from.size.width * s, from.size.height * s);
+            // (one scale for both sides: the window keeps its shape, its content area ends filling the screen, centred across it -- ZoomStill.h, the
+            //  same maths every engine's green uses since FB06)
+            to = MSBDZoomGrownFrame(from, kStageBarHeight, sc, &s);
+            if (CGRectIsNull(to)) { to = from; s = 1.0; }   // (never: the still is taken only for a window taller than its bar; no growth then)
             zoom = [[UIView alloc] initWithFrame:from];
             zoom.userInteractionEnabled = NO; zoom.clipsToBounds = YES; zoom.layer.cornerRadius = kMilkyWayCorner;
             pic.layer.anchorPoint = CGPointZero;
             pic.frame = CGRectMake(-from.origin.x, -from.origin.y, sc.width, sc.height);   // (the still, so that the window's own part shows)
-            grown = CGAffineTransformMake(s, 0, 0, s, from.origin.x * (1.0 - s), from.origin.y * (1.0 - s));   // (the same part, s times larger)
+            grown = MSBDZoomStillTransform(from, s);   // (the same part, s times larger)
             [zoom addSubview:pic];
             [cover addSubview:zoom];
         }
@@ -4954,13 +5172,14 @@ static void DMAerialToFullScreen(UIView *stage) {
         DMWaitFor(^BOOL{ return zoomed; }, 60, ^(BOOL y) { DMLog([NSString stringWithFormat:@"[aerial] green: zoom over %d at %.2f s", y, CACurrentMediaTime() - resetAt]); });
     }
 #endif
-    DMWaitFor(^BOOL{ return [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID]; }, 60, ^(BOOL ok) {
+    // (FB06 part A: both waits on events with the hold on -- DMGreenWait / DMWaitUntil --, on 50 ms ticks as before with it off)
+    DMGreenWait(^BOOL{ return [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID]; }, 60, 3.0, ^(BOOL ok) {
         // The other windows go behind the full-screen app as soon as it is in front, under the cover (94889a4: they showed over it for 0.4 s)
         if (ok) { DM_FEATURE_MARK("aerial-green-windows-behind-at-once"); DMApplyWindowLevel(); }
         // The cover goes once the app has laid itself out for the whole screen (FrontBoard's completion of the update that gave it back: Settings'
         // sidebar takes 1-2 s on the iPad 2), SpringBoard's launch is over and the zoom has ended. At most 2.5 s.
         CFTimeInterval deadline = CACurrentMediaTime() + (ok ? 2.5 : 0.1);   // (a deadline in time: the 0.05 s ticks run late on a loaded iPad)
-        DMWaitFor(^BOOL{ return (zoomed && [gResetLaidOut containsObject:@(mySeq)] && DMWorkspaceIdle()) || CACurrentMediaTime() > deadline; }, 400, ^(BOOL waited) {
+        DMGreenWait(^BOOL{ return (zoomed && [gResetLaidOut containsObject:@(mySeq)] && DMWorkspaceIdle()) || CACurrentMediaTime() > deadline; }, 400, ok ? 2.5 : 0.1, ^(BOOL waited) {
             BOOL laidOut = [gResetLaidOut containsObject:@(mySeq)];
             [gResetLaidOut removeObject:@(mySeq)];
             if (laidOut) DM_FEATURE_MARK("aerial-green-cover-waits-for-layout");

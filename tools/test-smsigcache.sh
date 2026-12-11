@@ -3,8 +3,9 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"
-awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMGestureHook.h"
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
+awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMEngineAPI.h"
+awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMGestureHook.h"
 A="$W/SMEngineAPI.h"
 G="$W/SMGestureHook.h"
 fails=0

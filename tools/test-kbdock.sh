@@ -5,6 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 { cat ../statusbar/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; } > "$W/StatusBar-m09.x"
 mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "$W/m07view.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"
@@ -19,11 +20,11 @@ check "1.8.2.2 A12Z F9 / code review 4: the Downloads panel reads a keyboard fra
    && ! grep -qF 'CGRect k = [window convertRect:end fromCoordinateSpace:window.screen.fixedCoordinateSpace];' ../dock/Downloads.m && ! grep -q 'MSBDKeyboardNoteOnScreen' ../dock/Downloads.m \
    && grep -qF 'MSBDKeyboardNoteOnScreen(f, g, scr);' ../statusbar/MSBDDesktopNotes.m && grep -qF 'return MSBDKeyboardNoteOnScreen(f, g, screen.bounds.size).size.height;' $W/m07/StatusBar.x"
 check "1.8.9.1: a Left or Right Dock stays on screen while typing in apps (Stage Manager converts fixed-space keyboard frames and requires dockSide == bottom) and in our own fields (never lowered to -3 under the Home Screen)" \
-  "grep -qF 'BOOL keyboard = MSBDKeyboardSMHidesDock(appleKeyboard, gSMKeyboardShown, DMSMDockOwnsKeyboard(), dockSide, otherDisplay);' ../statusbar/MSBDStageManager.x \
-   && grep -qF 'BOOL docked = MSBDKeyboardNoteDocked(f, g, scr);' ../statusbar/MSBDStageManager.x \
-   && grep -qF 'MSBDKeyboardNoteForeignScene(f, g, scr)' ../statusbar/MSBDStageManager.x \
-   && grep -qF 'MSBDKeyboardSMDockUnder(DMSMFree(), gSMKeyboardShown, DMSMDockOwnsKeyboard(), dockSide);' ../statusbar/MSBDStageManager.x \
+  "grep -qF 'BOOL keyboard = MSBDKeyboardSMHidesDock(appleKeyboard, gSMKeyboardShown, DMSMDockOwnsKeyboard(), dockSide, otherDisplay);' $W/m08view.x \
+   && grep -qF 'BOOL docked = MSBDKeyboardNoteDocked(f, g, scr);' $W/m08view.x \
+   && grep -qF 'MSBDKeyboardNoteForeignScene(f, g, scr)' $W/m08view.x \
+   && grep -qF 'MSBDKeyboardSMDockUnder(DMSMFree(), gSMKeyboardShown, DMSMDockOwnsKeyboard(), dockSide);' $W/m08view.x \
    && grep -qF 'MSBDKeyboardOwnDockLevel(dockSide, nativeFocus,' ../statusbar/MSBDDesktopNotes.m \
    && grep -qF 'MSBDDockUnderLowest(' ../statusbar/MSBDDesktopNotes.m \
-   && awk '/^static BOOL DMSMDockOwnsKeyboard\(void\) \{/,/^}/' ../statusbar/MSBDStageManager.x | grep -qF 'if (!gSMKeyboardShown) return NO;'"
+   && awk '/^static BOOL DMSMDockOwnsKeyboard\(void\) \{/,/^}/' $W/m08view.x | grep -qF 'if (!gSMKeyboardShown) return NO;'"
 [ $fails = 0 ] && echo "test-kbdock: site checks pass" || { echo "test-kbdock: site checks FAILED"; exit 1; }

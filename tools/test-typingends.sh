@@ -10,15 +10,17 @@
 # (crashmap-rules.txt).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 fnf() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
+# (1.9.0.0 M08 split: DMSM_SIG's getters are DMSM_SIG_LINK, static outside the unit that holds them: the model takes the source's own #ifndef default with the macro)
 # model <Desktop.h> <StickyNotes.h> <SMEngineAPI.h> <dir>: builds the three models from these files and runs them; prints their lines
 model() {
   local D=$1 N=$2 API=$3 O=$4 rc=0 v
   mkdir -p "$O/common" "$O/tools"; cp "$N" "$O/common/StickyNotes.h"; cp test-typingends.m "$O/tools/"
   { fnf 'static NSString *DMSMNormEncoding(const char *e) {' "$API"; fnf 'static NSString *DMSMExpect(const char *ret, ...) {' "$API"
-    grep '^static NSString \*DMSMSigOfMethod(Method m) {' "$API"; grep '^#define DMSM_SIG(name, \.\.\.)' "$API"; grep '^DMSM_SIG(DMSMSigTime, \|^DMSM_SIG(DMSMSigObj, ' "$API"
+    grep '^static NSString \*DMSMSigOfMethod(Method m) {' "$API"; awk '/^#ifndef DMSM_SIG_LINK$/{f=1} f{print} f && /^#endif/{exit}' "$API"; grep '^#define DMSM_SIG(name, \.\.\.)' "$API"; grep '^DMSM_SIG(DMSMSigTime, \|^DMSM_SIG(DMSMSigObj, ' "$API"
     fnf 'static id DMDesktopTypingGet(id o, const char *name) {' "$D"; fnf '__attribute__((noinline)) static void DMDesktopTypingAtTransition(id tx) {' "$D"
     grep '^static void (\*o_DMDesktopTypingPass)(id, SEL, id);' "$D"; fnf 'static void DMDesktopTypingPass(id self, SEL _cmd, id tx) {' "$D"
     fnf 'static void DMDesktopTypingWatch(void) {' "$D"; fnf '__attribute__((noinline)) static void DMDesktopTypingSwitcherEvent(long long mode) {' "$D"; } > "$O/tools/cut.h"
@@ -76,10 +78,10 @@ msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
        /^#import "MSBDStageManager\.h"/ { print; printf "%s", proto; next }
        /^\/\/ ---- Stage Manager engine helpers \(tail\) ----$/ { printf "%s", body; print; next }
-       { print }' "$1/MSBDStageManager.x" "$1/StatusBar.x" > "$2"
+       { print }' <(python3 -I m08view.py "$1") "$1/StatusBar.x" > "$2"
 }
 mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"; { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"; mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "$W/m07view.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"; mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/m07/StatusBar.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/m07/StatusBar.x"; } > "$W/sb0/StatusBar.x"; SB0="$W/sb0/StatusBar.x"; DN0=../statusbar/MSBDDesktopNotes.m
-D=${MSB_D:-../statusbar/MSBDDesktopNotes.m}; N=${MSB_N:-../common/StickyNotes.h}; if [ -z "${MSB_API:-}" ]; then awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"; API="$W/SMEngineAPI.h"; else API="$MSB_API"; fi; CR=${MSB_CR:-crashmap-rules.txt}
+D=${MSB_D:-../statusbar/MSBDDesktopNotes.m}; N=${MSB_N:-../common/StickyNotes.h}; if [ -z "${MSB_API:-}" ]; then awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMEngineAPI.h"; API="$W/SMEngineAPI.h"; else API="$MSB_API"; fi; CR=${MSB_CR:-crashmap-rules.txt}
 echo "== the rule, and the real code on a model of SpringBoard's objects"
 model "$D" "$N" "$API" "$W/real" || fails=1
 echo "== the sites"

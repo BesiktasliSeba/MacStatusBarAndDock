@@ -6,7 +6,8 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMGestureHook.h"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMDesktop.h"; awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$W/SMEngineAPI.h"
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
+awk '/^\/\/ ==== SECTION: SMGestureHook\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMGestureHook\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMGestureHook.h"; awk '/^\/\/ ==== SECTION: SMDesktop\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMDesktop\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMDesktop.h"; awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' "$W/m08view.x" > "$W/SMEngineAPI.h"
 H="$W/SMGestureHook.h"; G=../statusbar/SMGestureHold.h; D="$W/SMDesktop.h"; A="$W/SMEngineAPI.h"
 fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; }
 gen() {   # gen <SMGestureHook.h>: the guard and its install as built, the install's iPadOS version and class made the test's
@@ -16,6 +17,7 @@ gen() {   # gen <SMGestureHook.h>: the guard and its install as built, the insta
   fn $A 'static NSString *DMSMNormEncoding(const char *e) {'
   fn $A 'static NSString *DMSMExpect(const char *ret, ...) {'
   grep -F 'static NSString *DMSMSigOfMethod(Method m) {' $A
+  awk '/^#ifndef DMSM_SIG_LINK$/{f=1} f{print} f && /^#endif/{exit}' $A   # (1.9.0.0 M08 split: the getters' link as the source sets it, static outside their unit)
   grep -F '#define DMSM_SIG(name, ...) ' $A
   grep -F 'DMSM_SIG(DMSMSigObj, @encode(id))' $A
   echo 'static int gSMAPIFails = 0; static void DMSMAPIFail(NSString *what, NSString *why) { (void)what; (void)why; gSMAPIFails++; }'

@@ -9,6 +9,7 @@
 #import "C9Views.h"
 #import <objc/runtime.h>
 #include "../engine/calc.h"
+#include "../../common/AppMenuRules.h"   // (MSBD_CALC_VIEW_MENU: the bar's View menu ticks, 198-F4)
 
 typedef struct { int row, col, span, code; const char *t; int code2; const char *t2; int style; } KS;
 #define F C9StyleFunc
@@ -559,6 +560,17 @@ static NSDictionary *C9Tokens(void) {
     else if ([s isEqualToString:@"c"]) [self copy:nil];
     else if ([s isEqualToString:@"v"]) [self paste:nil];
     else if ([s isEqualToString:@"r"]) [self toggleRPN];
+}
+// The bar's View menu ticks the current mode and RPN Mode while it is on, as macOS Calculator's View menu (the version after 1.8.9.9, 198-F4):
+// the bar's app menus ask each shortcut's target this before they list it (appbridge/AppMenus.h). Only the tick: the shortcuts stay enabled
+// (a greyed copy would block its key; RPN Mode does nothing in Programmer by itself, toggleRPN).
+- (void)validateCommand:(UICommand *)c API_AVAILABLE(ios(13.0)) {
+    [super validateCommand:c];
+    if (!MSBD_CALC_VIEW_MENU || c.action != @selector(kbdCmd:) || ![c isKindOfClass:[UIKeyCommand class]]) return;
+    NSString *key = ((UIKeyCommand *)c).input;
+    int mode = calc_mode(_c), want = [key isEqualToString:@"1"] ? CM_BASIC : [key isEqualToString:@"2"] ? CM_SCI : [key isEqualToString:@"3"] ? CM_PROG : -1;
+    if (want >= 0) c.state = mode == want ? UIMenuElementStateOn : UIMenuElementStateOff;
+    else if ([key isEqualToString:@"r"]) c.state = calc_rpn(_c) ? UIMenuElementStateOn : UIMenuElementStateOff;
 }
 - (void)toggleRPN {   // (1.8.9.9, F43: View > RPN Mode, Command-R; Basic and Scientific)
     if (_menu) { [_menu dismiss]; _menu = nil; }

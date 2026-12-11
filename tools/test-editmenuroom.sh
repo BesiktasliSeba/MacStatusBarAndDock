@@ -12,6 +12,7 @@ SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTo
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 [ -d "$FW/UIKit.framework" ] || { echo "FAIL  no Mac Catalyst UIKit in $SDK"; exit 1; }
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 if [ -n "${EMR_H:-}" ]; then H0="$EMR_H"; else awk '/^\/\/ ==== SECTION: EditMenuRoom\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: EditMenuRoom\.h ====$/{exit} f{print}' "$W/m04view.x" > "$W/orig-EditMenuRoom.h"; H0="$W/orig-EditMenuRoom.h"; fi; R0=${EMR_RULE:-../common/EditMenuRoom.h}
@@ -23,7 +24,7 @@ SCEN="main skip badksd bad16 no18 mid17"
 build() {   # $1 statusbar header, $2 rule, $3 dir, $4 quiet: the harness on that code, release and DEBUG
   local d=$3 dbg; mkdir -p "$d/sb" "$d/common"
   # (SpringBoard's helpers as written: two functions up to their closing brace at the line's start, and the one-line getter)
-  awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' ../statusbar/MSBDStageManager.x > "$d/SMEngineAPI.h"
+  awk '/^\/\/ ==== SECTION: SMEngineAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMEngineAPI\.h ====$/{exit} f' "$W/m08view.x" > "$d/SMEngineAPI.h"
   { fnz "$d/SMEngineAPI.h" 'static NSString *DMSMNormEncoding(const char *e) {'; fnz "$d/SMEngineAPI.h" 'static NSString *DMSMExpect(const char *ret, ...) {'
     grep '^static NSString \*DMSMSigOfMethod(Method m) { return .*; }$' "$d/SMEngineAPI.h"; } > "$d/cut-sig.h"
   grep -q '^static NSString \*DMSMSigOfMethod' "$d/cut-sig.h" && grep -q '^static NSString \*DMSMExpect' "$d/cut-sig.h" || { echo "FAIL  the signature helpers were not found in SMEngineAPI.h"; return 99; }
@@ -72,7 +73,7 @@ fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=$((fails + 1)); fi; }
 if [ -f "$H0" ]; then
   check "StatusBar.x imports MSBDMenuBar.h after MSBDInputRouter.h / MSBDStageManager.h and MSBDMenuBar.x folds EditMenuRoom.h once" \
-    "[ \$(grep -c '^#import \"MSBDMenuBar.h\"' $SB) = 1 ] && awk '/^#import \"MSBDInputRouter.h\"/{p=NR} /^#import \"MSBDStageManager.h\"/{a=NR} /^#import \"MSBDMenuBar.h\"/{m=NR} END{exit !(p && a > p && m > a)}' $SB && [ \$(grep -c '^// ==== SECTION: EditMenuRoom.h ====$' $W/m04view.x) = 1 ] && grep -q '^// ==== SECTION: PointerRegion.h ====$' ../statusbar/MSBDInputRouter.x && grep -q '^// ==== SECTION: SMEngineAPI.h ====$' ../statusbar/MSBDStageManager.x"
+    "[ \$(grep -c '^#import \"MSBDMenuBar.h\"' $SB) = 1 ] && awk '/^#import \"MSBDInputRouter.h\"/{p=NR} /^#import \"MSBDStageManager.h\"/{a=NR} /^#import \"MSBDMenuBar.h\"/{m=NR} END{exit !(p && a > p && m > a)}' $SB && [ \$(grep -c '^// ==== SECTION: EditMenuRoom.h ====$' $W/m04view.x) = 1 ] && grep -q '^// ==== SECTION: PointerRegion.h ====$' ../statusbar/MSBDInputRouter.x && grep -q '^// ==== SECTION: SMEngineAPI.h ====$' $W/m08view.x"
   check "%ctor puts it in once, with the Mac status bar: after the Stock Status Bar return, before the preferences are read" \
     "[ \$(grep -c 'DMEditMenuRoomInit()' $SB) = 1 ] && awk '/^%ctor \{/{k=NR} k && /^    if \(gStockBar\) \{/{s=NR} k && /DMEditMenuRoomInit\(\);/{e=NR} k && /DMLoadPrefs\(\);/ && !p{p=NR} END{exit !(k && s && e > s && p > e)}' $SB \
      && grep -qF '    if (!DMCtorSkip(\"editmenu\")) DMEditMenuRoomInit();' $SB"

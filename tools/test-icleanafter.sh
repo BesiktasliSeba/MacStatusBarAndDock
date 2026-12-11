@@ -64,6 +64,7 @@ sites() {   # $1 tree, $2 quiet
   local R=$1 q=$2 n=0 S=$1/statusbar/StatusBar.x SM=$1/statusbar/MSBDStageManager.x P=$1/statusbar/MSBDNativeWindowFinder.m C=$1/common/ICleaner.h M=$1/tools/crashmap-rules.txt
   [ "$R" = "$R0" ] && [ -z "$IA_ROOT" ] && S=$W/m02/StatusBar.x   # (Wave 2 M02: the real tree's StatusBar.x + the code moved to MSBDCoreInit.x; a made-to-fail tree holds that file already)
   [ -f "$SM" ] || SM=$S
+  if [ -f "$1/statusbar/MSBDStageManagerInternal.h" ]; then local V; V=$(mktemp "$W/smview.XXXXXX"); python3 -I m08view.py "$1/statusbar" > "$V" || return 1; SM=$V; fi   # (the Stage Manager module as one text: 1.9.0.0 splits MSBDStageManager.x into unit files)
   c() { if (eval "$2") >/dev/null 2>&1; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; n=$((n + 1)); fi; }
   c "Clean and Respring goes through DMFinderICleanRespring (the result kept), no longer straight to the respring" \
     "fn $P 'static void DMICleanRun(BOOL thenRespring) {' > \$W/run && grep -qF 'if (thenRespring) { DMCloseOverlay(); DMFinderICleanRespring(line); return; }' \$W/run && ! grep -q 'DMRespringChecked' \$W/run"
@@ -115,10 +116,11 @@ if [ -z "$IA_ROOT" ]; then
     local m=$W/m$RANDOM$RANDOM
     mkdir -p "$m/statusbar" "$m/tools"
     cp -R "$R0/common" "$m/common"
-    cp ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h $W/m02/StatusBar.x ../statusbar/MSBDStageManager.x ../statusbar/MSBDDebugTriggers.x "$m/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h $W/m02/StatusBar.x ../statusbar/MSBDDebugTriggers.x "$m/statusbar/"; python3 -I m08view.py ../statusbar > "$m/statusbar/MSBDStageManager.x"   # (the Stage Manager module as one text: 1.9.0.0 splits MSBDStageManager.x into unit files)
     cp crashmap-rules.txt "$m/tools/"
     perl -0pi -e "$3" "$m/$2"
     local o="../$2"; [ "$2" = statusbar/StatusBar.x ] && o=$W/m02/StatusBar.x   # (Wave 2 M02: the copy's source)
+    [ "$2" = statusbar/MSBDStageManager.x ] && { o=$W/smview-orig.x; python3 -I m08view.py ../statusbar > "$o"; }   # (the Stage Manager module as one text: 1.9.0.0 splits MSBDStageManager.x into unit files)
     if cmp -s "$m/$2" "$o"; then echo "FAIL  made-to-fail ($1): the copy did not change"; rc=1; return; fi
     local sc=0 sf; compiled "$m" quiet || sc=1; sites "$m" quiet; sf=$?
     if [ $sc = 0 ] && [ $sf = 0 ]; then echo "FAIL  made-to-fail ($1): still passes"; rc=1

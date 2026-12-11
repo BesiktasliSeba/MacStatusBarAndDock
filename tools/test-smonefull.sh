@@ -7,11 +7,12 @@
 # 3. Made-to-fail copies of the header and both modules (each must fail).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 rc=0; FAILS=""
 note_fail() { FAILS="$FAILS
   $1"; rc=1; }
 H=../statusbar/SMOneFullScreen.h; SW=../statusbar/SMWindowKey.h
-M08=../statusbar/MSBDStageManager.x; M13=../statusbar/MSBDMacSwitcher.m
+M08="$W/m08view.x"; M13=../statusbar/MSBDMacSwitcher.m
 CF="-fobjc-arc -Wall -Werror -Wno-unused-function -framework Foundation"
 SAN=""
 if printf 'int main(void){return 0;}\n' | clang -x c -fsanitize=address,undefined -o "$W/sp" - >/dev/null 2>&1 && "$W/sp" >/dev/null 2>&1; then

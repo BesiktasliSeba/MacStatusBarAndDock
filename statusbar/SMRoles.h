@@ -10,25 +10,28 @@
 // used to have its own copy of it (roles 1, 2, 5, 6). Here: the table the engine uses everywhere instead -- the window roles in the order new
 // windows take them (first free first), from SpringBoard's own functions when they answer as expected, else the four the engine ran with.
 #pragma once
+#ifndef DMSM_ROLES_LINK
+#define DMSM_ROLES_LINK static   // (1.9.0.0 M08 split: the Stage Manager module's unit that owns this header defines it once for all its files; elsewhere -- the Mac tests, one file -- file-local as before)
+#endif
 #import <Foundation/Foundation.h>
 
 #define DMSM_ROLES_MAX 16
-static long long gDMSMRoles[DMSM_ROLES_MAX] = {1, 2, 5, 6};
-static size_t gDMSMRoleCount = 4;
-static BOOL gDMSMRolesFromSB = NO;   // (the table came from SpringBoard's own role functions; NO: the four of 1.3.5)
+DMSM_ROLES_LINK long long gDMSMRoles[DMSM_ROLES_MAX] = {1, 2, 5, 6};
+DMSM_ROLES_LINK size_t gDMSMRoleCount = 4;
+DMSM_ROLES_LINK BOOL gDMSMRolesFromSB = NO;   // (the table came from SpringBoard's own role functions; NO: the four of 1.3.5)
 
 // SpringBoard's own window roles as read at start (count 0: not read, or not as expected). Kept when the engine's table falls back to four later
 // (SMLimit.h DMSMLimitTick: another tweak keeps answering Apple's limit) -- a desktop of seven may still be on screen then, and the role repair
 // (SMLimit.h DMSMRepairRoles) scans these (1.3.6 logic test L-6).
-static long long gDMSMSBRoles[DMSM_ROLES_MAX];
-static size_t gDMSMSBRoleCount = 0;
+DMSM_ROLES_LINK long long gDMSMSBRoles[DMSM_ROLES_MAX];
+DMSM_ROLES_LINK size_t gDMSMSBRoleCount = 0;
 // How many windows a desktop holds: one per window role.
-static size_t DMSMWindowCap(void) { return gDMSMRoleCount; }
-static BOOL DMSMIsWindowRole(long long r) { for (size_t i = 0; i < gDMSMRoleCount; i++) if (gDMSMRoles[i] == r) return YES; return NO; }
+DMSM_ROLES_LINK size_t DMSMWindowCap(void) { return gDMSMRoleCount; }
+DMSM_ROLES_LINK BOOL DMSMIsWindowRole(long long r) { for (size_t i = 0; i < gDMSMRoleCount; i++) if (gDMSMRoles[i] == r) return YES; return NO; }
 // The highest window role: a transition's roles are read 1..this (the floating and centre roles 3 and 4 among them: they tell what it is).
-static long long DMSMRoleTop(void) { long long m = 0; for (size_t i = 0; i < gDMSMRoleCount; i++) if (gDMSMRoles[i] > m) m = gDMSMRoles[i]; return m; }
+DMSM_ROLES_LINK long long DMSMRoleTop(void) { long long m = 0; for (size_t i = 0; i < gDMSMRoleCount; i++) if (gDMSMRoles[i] > m) m = gDMSMRoles[i]; return m; }
 // The first window role not in `used` (NSNumber roles), 0 when every one is taken; it is added to `used` when that is mutable.
-static long long DMSMFirstFreeRole(NSSet<NSNumber *> *used) {
+DMSM_ROLES_LINK long long DMSMFirstFreeRole(NSSet<NSNumber *> *used) {
     for (size_t i = 0; i < gDMSMRoleCount; i++) {
         if ([used containsObject:@(gDMSMRoles[i])]) continue;
         if ([used isKindOfClass:[NSMutableSet class]]) [(NSMutableSet *)used addObject:@(gDMSMRoles[i])];
@@ -36,17 +39,17 @@ static long long DMSMFirstFreeRole(NSSet<NSNumber *> *used) {
     }
     return 0;
 }
-static NSSet<NSNumber *> *DMSMWindowRoleSet(void) {
+DMSM_ROLES_LINK NSSet<NSNumber *> *DMSMWindowRoleSet(void) {
     NSMutableSet *s = [NSMutableSet set];
     for (size_t i = 0; i < gDMSMRoleCount; i++) [s addObject:@(gDMSMRoles[i])];
     return s;
 }
-static NSString *DMSMRolesText(void) {
+DMSM_ROLES_LINK NSString *DMSMRolesText(void) {
     NSMutableArray *a = [NSMutableArray array];
     for (size_t i = 0; i < gDMSMRoleCount; i++) [a addObject:[NSString stringWithFormat:@"%lld", gDMSMRoles[i]]];
     return [a componentsJoinedByString:@", "];
 }
-static void DMSMRolesReset(void) {
+DMSM_ROLES_LINK void DMSMRolesReset(void) {
     static const long long four[] = {1, 2, 5, 6};
     for (size_t i = 0; i < 4; i++) gDMSMRoles[i] = four[i];
     gDMSMRoleCount = 4; gDMSMRolesFromSB = NO;
@@ -59,7 +62,7 @@ typedef BOOL (*DMSMRoleTestFn)(long long role);
 // or SBLayoutRoleMax). Refused (0, *why says why) unless it looks like what the engine was built and tested on -- primary 1, side 2, the floating
 // and centre roles 3 and 4 no window roles, the table starting 1, 2, 5, 6 -- and holds 4 to DMSM_ROLES_MAX roles. out: room for DMSM_ROLES_MAX.
 // (noinline: its own range in the crash map of release builds too -- tools/test-crashstep.sh checks it maps to Windowing)
-__attribute__((noinline)) static size_t DMSMRolesDerive(DMSMRoleTestFn splitViewValid, long long primary, long long side, long long addMin, long long addMax, long long roleMax,
+__attribute__((noinline)) DMSM_ROLES_LINK size_t DMSMRolesDerive(DMSMRoleTestFn splitViewValid, long long primary, long long side, long long addMin, long long addMax, long long roleMax,
                               long long *out, NSString **why) {
     #define DMSM_ROLES_NO(text) do { if (why) *why = (text); return 0; } while (0)
     if (!splitViewValid) DMSM_ROLES_NO(@"SBLayoutRoleIsValidForSplitView not found");
@@ -81,12 +84,12 @@ __attribute__((noinline)) static size_t DMSMRolesDerive(DMSMRoleTestFn splitView
     #undef DMSM_ROLES_NO
 }
 // The roles the role repair reads: SpringBoard's own when they were read, else the engine's table (both start 1, 2, 5).
-static const long long *DMSMRepairRoleList(size_t *n) {
+DMSM_ROLES_LINK const long long *DMSMRepairRoleList(size_t *n) {
     if (gDMSMSBRoleCount >= 4) { *n = gDMSMSBRoleCount; return gDMSMSBRoles; }
     *n = gDMSMRoleCount; return gDMSMRoles;
 }
 // The table from SpringBoard's answers (YES), or the four of 1.3.5 kept (NO, *why says why).
-static BOOL DMSMRolesSetFrom(DMSMRoleTestFn splitViewValid, long long primary, long long side, long long addMin, long long addMax, long long roleMax, NSString **why) {
+DMSM_ROLES_LINK BOOL DMSMRolesSetFrom(DMSMRoleTestFn splitViewValid, long long primary, long long side, long long addMin, long long addMax, long long roleMax, NSString **why) {
     long long tmp[DMSM_ROLES_MAX];
     size_t n = DMSMRolesDerive(splitViewValid, primary, side, addMin, addMax, roleMax, tmp, why);
     if (!n) { DMSMRolesReset(); return NO; }

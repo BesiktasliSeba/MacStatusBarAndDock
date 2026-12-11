@@ -227,6 +227,8 @@ static BOOL DMSMForgetPlacesOf(NSString *bundle);
 static void DMSMForgetApp(NSString *bundle);
 static void DMSMAppSizeForgetPlace(NSString *bundle);
 static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }   // (1.8.9.2 Pin Window's marks of the app, WindowPin.h: held, it returns at once)
+static int gSaveSoon = 0;   // (163-SM: a placement noted for the stages write -- SMSaveSoon.h, the module's DMSMSaveStagesSoon)
+__attribute__((unused)) static void DMSMSaveStagesSoon(NSString *why) { (void)why; gSaveSoon++; }
 #include "smturnclosed-real.inc"
 
 // ---- the scenarios ----

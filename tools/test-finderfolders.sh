@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 fails=0
@@ -42,8 +43,8 @@ check "  ... the folder's row at the end of its menu, a section of its own, once
   "fn $H 'static UIMenu *DMFFMenuWithRow(' | grep -q 'identifier:@\"com.besiktasliseba.finderfolders\" options:UIMenuOptionsDisplayInline children:@\[ours\]' \
    && fn $H 'static UIMenu *DMFFMenuWithRow(' | grep -q 'return \[m menuByReplacingChildren:\[m.children arrayByAddingObject:section\]\];'"
 check "a Home Screen folder open: the windows step aside as for the icon menus (the engines' windows, Stage Manager's, ours), every way it opens" \
-  "fn ../statusbar/MSBDStageManager.x 'static void DMSyncWindowFade(' | grep -q 'BOOL want = DMLibraryVisible() || gHomeMenuOpen || folder;' && fn ../statusbar/MSBDStageManager.x 'static void DMSyncWindowFade(' | grep -q 'BOOL folder = DMHomeFolderShowing();' \
-   && grep -q '(DMLibraryVisible() || gHomeMenuOpen || folder) && !DMSwitcherVisible()' ../statusbar/MSBDStageManager.x \
+  "fn $W/m08view.x 'static void DMSyncWindowFade(' | grep -q 'BOOL want = DMLibraryVisible() || gHomeMenuOpen || folder;' && fn $W/m08view.x 'static void DMSyncWindowFade(' | grep -q 'BOOL folder = DMHomeFolderShowing();' \
+   && grep -q '(DMLibraryVisible() || gHomeMenuOpen || folder) && !DMSwitcherVisible()' $W/m08view.x \
    && fn $X 'static void DMNativeTick(' | grep -q 'BOOL away = DMLibraryVisible() || gHomeMenuOpen || DMHomeFolderShowing() || DMSwitcherVisible()'"   # (until it closes or an app comes to the front: test-homefolder.sh)
 check "the release build carries the feature (its marker in the record's write)" "fn $H 'static void DMFFSetAttached(' | grep -q 'DM_FEATURE_MARK(\"finder-menu-folders\");'"
 check "the debug triggers are compiled into debug builds only" "awk '/^#if DEBUG/{d=1} /DMFFTrigger\\(NSString \\*cmd\\)/{print d} /^#endif/{d=0}' $H | grep -q '^1$'"

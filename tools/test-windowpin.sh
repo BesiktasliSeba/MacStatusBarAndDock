@@ -3,6 +3,7 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-windowpin.XXXXXX")
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 trap 'rm -rf "$W"' EXIT
@@ -91,7 +92,7 @@ check_site "NativeWindow, TextWindow, Finder, ActivityMonitor, and WindowPin.h p
 check_site "Cross-branch invariant 4: DMForceQuitBundle & DMPrewarmQuitAddFromKill coordinate the Pin Window unpin with the quit purge" \
     "awk 'index(\$0, \"static void DMForceQuitBundle(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' $W/m07/StatusBar.x | grep -qF 'DMWindowPinOnBundleClosed(bundleID);' \
      && awk 'index(\$0, \"static void DMForceQuitBundle(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' $W/m07/StatusBar.x | grep -qF 'DMQuitPurgePrepare(bundleID,' \
-     && awk 'index(\$0, \"static void DMPrewarmQuitAddFromKill(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' ../statusbar/MSBDStageManager.x | grep -qF 'DMWindowPinOnBundleClosed(bid);'"
+     && awk 'index(\$0, \"static void DMPrewarmQuitAddFromKill(\") == 1 {f=1} f {print} f && index(\$0, \"}\") == 1 {exit}' $W/m08view.x | grep -qF 'DMWindowPinOnBundleClosed(bid);'"
 check_rotation_site() {   # (1.8.9.5, GitHub #22: from the pinned layer's OWN lie -- tools/test-nativeturn.sh has the geometry and its made-to-fail copies)
     awk 'index($0, "static void DMNativeUpdateRotation(void) {") == 1 {f=1} f {print} f && index($0, "}") == 1 {exit}' ../statusbar/MSBDNativeWindowFinder.m | grep -qF 'DMNativeTurnRotator(gNativePinnedLayer, gNativePinnedRotator,'
 }

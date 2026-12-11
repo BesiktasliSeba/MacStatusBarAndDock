@@ -7,6 +7,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} {print}' $W/m02/StatusBar.x; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' $W/m02/StatusBar.x; } > "$W/StatusBar-m09.x"
@@ -109,7 +110,7 @@ check "  ... its order: the recents noted when its window becomes the active one
   "grep -q 'self.onActiveChanged = ^(DMNativeWindow \\*w, BOOL active) { if (active) DMAMCmdTabNoteActive(); };' $A \
    && grep -q '^static void DMAMCmdTabNoteActive(void) { if (gDMAMCmdTabReady) { gDMAMCmdTabSnapshot = DMAMRecentsNow(); gDMAMCmdTabUsed = \\[NSMutableArray array\\]; } }' $D"
 check "  ... and the apps seen in front since (what the recents can't tell: the app behind it brought forward again): every 0.2 s by the watcher, once SpringBoard has settled" \
-  "grep -q '^    MSBDActMonCmdTabTick();' ../statusbar/MSBDStageManager.x && awk '/^static void DMSyncWindowsForLibraryBody\\(void\\) \\{/{f=1} f&&/^    MSBDActMonCmdTabTick\\(\\);/{print \"in\"} f&&/^}/{exit}' ../statusbar/MSBDStageManager.x | grep -q in \
+  "grep -q '^    MSBDActMonCmdTabTick();' $W/m08view.x && awk '/^static void DMSyncWindowsForLibraryBody\\(void\\) \\{/{f=1} f&&/^    MSBDActMonCmdTabTick\\(\\);/{print \"in\"} f&&/^}/{exit}' $W/m08view.x | grep -q in \
    && grep -q 'if (!gDMAMCmdTabReady || !gDMAMCmdTabUsed || MSBDCoreNativeActiveWindow() || !DMAMWindowExists()) return;' $D \
    && grep -q 'if (now < gDMAMCmdTabQuietUntil || DMSMWorkspaceBusy() || now - MSBDCoreSwitcherEventAt() < 0.35 || DMSwitcherVisible() || DMLibraryVisible()) return;' $D \
    && grep -q 'DMAMCmdTabUsedApp(\\[DMActiveApp() bundleIdentifier\\]);' $D"
