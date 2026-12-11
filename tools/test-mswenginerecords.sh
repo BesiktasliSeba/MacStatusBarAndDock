@@ -5,4 +5,5 @@ set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tmer" test-mswenginerecords.m
-"$W/tmer"
+python3 -I m07view.py ../statusbar > "$W/m07view.x"   # (the window core module as one text: 1.8.9.9 split MSBDWindowCore.x into unit files)
+MSBD_M07VIEW="$W/m07view.x" "$W/tmer"

@@ -1,5 +1,5 @@
 // StorageMeasure.h -- "Show What's in System Data" (1.8.9.8, common/StorageItems.h): the measuring, done by this root helper only when the
-// Settings app asks (MSBD_SI_MEASURE: its Storage page starts sizing while the switch is on). One walk per folder on a utility thread with
+// Settings app asks (MSBD_SI_MEASURE: its Storage page starts sizing; always on since 1.8.9.9). One walk per folder on a utility thread with
 // throttled disk I/O; the result goes to MSBD_SI_STATE for Settings (macsettings/StorageItems.x), then MSBD_SI_UPDATED is posted. Nothing at
 // rest: no timer, no watcher; between two asks the helper waits in dispatch_main as before. Memory: flat, whatever the folders' sizes (one
 // open folder and one fixed buffer per level), checked against iPadOS's limit for this daemon as it goes (1.8.9.8 pair 2, "memory" below).
@@ -53,15 +53,7 @@ static void SILog(NSString *fmt, ...) {
     fprintf(f, "%s %s\n", when, line.UTF8String); fclose(f);
 }
 static double SINow(void) { struct timeval tv; gettimeofday(&tv, NULL); return tv.tv_sec + tv.tv_usec / 1e6; }
-static BOOL SIEnabled(void) {
-    CFPreferencesSynchronize(CFSTR(MSBD_SI_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(MSBD_SI_KEY), CFSTR(MSBD_SI_DOMAIN), CFSTR("mobile"), kCFPreferencesAnyHost);
-    BOOL on = MSBD_SI_DEFAULT;
-    if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) on = CFBooleanGetValue(v);
-    else if (v && CFGetTypeID(v) == CFNumberGetTypeID()) { int n = 0; CFNumberGetValue(v, kCFNumberIntType, &n); on = n != 0; }
-    if (v) CFRelease(v);
-    return on;
-}
+static BOOL SIEnabled(void) { return MSBD_SI_ON; }   // (always on since 1.8.9.9; the preferences are never read)
 
 // ---- memory: the helper is a launchd daemon without jetsam keys, so iPadOS stops it at its per-process limit (1152 pages = 18 MB on a
 // 15.6.1 iPad Pro, measured 9 Dec). The walk below needs the same memory for a folder of a million entries as for one of ten: one open folder and one
@@ -389,7 +381,7 @@ static void SIMeasureOnce(void) {
     SIStats ws; memset(&ws, 0, sizeof ws);
     ws.t0 = t0; ws.limit = SIMemLimit(); ws.guard = MSBD_SI_MEM_GUARD ? MSBD_SI_MEM_GUARD : SIMemGuard(ws.limit); ws.start = ws.peak = SIFootprint();
     NSMutableArray<NSMutableDictionary *> *rows = [NSMutableArray array];
-    uint64_t bytes[SI_MAX_ROWS] = { 0 };
+    uint64_t bytes[SI_MAX_ROWS] = { 0 }, pre[SI_MAX_ROWS] = { 0 };
     int inJB[SI_MAX_ROWS] = { 0 }, *inJBp = inJB;   // (a block cannot take an array: the pointer)
     NSMutableDictionary<NSString *, NSNumber *> *rowOfID = [NSMutableDictionary dictionary];
     int (^row)(NSString *, int, NSString *, NSString *, NSString *, int) = ^int(NSString *rid, int kind, NSString *name, NSString *info, NSString *app, int jb) {
@@ -414,6 +406,11 @@ static void SIMeasureOnce(void) {
     // 1. the jailbreak's folder (rootless: /var/jb, resolved; none: no jailbreak rows), one walk with every row inside it as a bucket
     char jb[PATH_MAX]; struct stat jst;
     BOOL haveJB = realpath(SI_TEST_ROOT "/var/jb", jb) && SIIsDir(jb, &jst) && strcmp(jb, "/") != 0;
+    // (1.8.9.9) the jailbreak's folder on the Preboot volume (Dopamine's is): each row says how many of its bytes lie there ("preboot": the jailbreak
+    // walk's share; Package Downloads also has caches in mobile's folder, on the data volume), as iPadOS 16 and later count that volume as iPadOS,
+    // not System Data (common/StorageItems.h MSBDSIPrebootInOS). The jailbreak's walk never leaves its volume.
+    struct stat pst;
+    BOOL jbOnPreboot = haveJB && stat(SI_TEST_ROOT "/private/preboot", &pst) == 0 && pst.st_dev == jst.st_dev;
     int jbRow = -1;
     if (haveJB) {
         NSString *jn = SIJailbreakName(jb);
@@ -455,6 +452,7 @@ static void SIMeasureOnce(void) {
             closedir(d);
         }
         if (!ws.incomplete) SIWalk(jb, b, nb, jbRow, bytes, &ws);
+        if (jbOnPreboot) memcpy(pre, bytes, sizeof pre);   // (every byte counted so far is the jailbreak walk's: the Preboot share of each row)
     }
     // 2. outside the jailbreak: the package managers' caches in mobile's folder, an app's folder in /var/mobile/Media, macOS in /var/mnt
     //    (each walked on its own; a folder on another volume than its parent -- a mount point -- is not walked: its file is counted where it is)
@@ -505,11 +503,11 @@ static void SIMeasureOnce(void) {
     // 3. the rows that stay rows: a small one inside the jailbreak goes to the Jailbreak row (outside, it stays in System Data)
     NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
     for (NSUInteger i = 0; i < rows.count; i++)
-        if ((int)i != jbRow && !MSBDSIKeepsRow([rows[i][@"kind"] intValue], bytes[i]) && inJB[i] && jbRow >= 0) { bytes[jbRow] += bytes[i]; bytes[i] = 0; }
+        if ((int)i != jbRow && !MSBDSIKeepsRow([rows[i][@"kind"] intValue], bytes[i]) && inJB[i] && jbRow >= 0) { bytes[jbRow] += bytes[i]; pre[jbRow] += pre[i]; bytes[i] = 0; pre[i] = 0; }
     uint64_t total = 0;
     for (NSUInteger i = 0; i < rows.count; i++) {
         if (!MSBDSIKeepsRow([rows[i][@"kind"] intValue], bytes[i])) continue;
-        rows[i][@"bytes"] = @(bytes[i]); total += bytes[i];
+        rows[i][@"bytes"] = @(bytes[i]); rows[i][@"preboot"] = @(pre[i]); total += bytes[i];
         [out addObject:rows[i]];
     }
     [out sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) { return [y[@"bytes"] compare:x[@"bytes"]]; }];
@@ -517,7 +515,7 @@ static void SIMeasureOnce(void) {
     if (statfs(SI_TEST_ROOT "/private/var", &fs) == 0) used = MSBDSIUsed(fs.f_blocks, fs.f_bavail, fs.f_bsize);
     double secs = SINow() - t0;
     SIMemPeak(&ws);
-    NSDictionary *d = @{ @"v": @1, @"measured": @((double)time(NULL)), @"seconds": @(secs), @"complete": @(!ws.incomplete), @"used": @(used),
+    NSDictionary *d = @{ @"v": @2, @"measured": @((double)time(NULL)), @"seconds": @(secs), @"complete": @(!ws.incomplete), @"used": @(used),
                          @"entries": @(ws.entries), @"rows": ws.incomplete ? @[] : out, @"stopped": @(SIStopName(ws.incomplete)),
                          @"memStart": @(ws.start), @"memPeak": @(ws.peak), @"memGuard": @(ws.guard), @"memLimit": @(ws.limit) };
     struct stat st;
@@ -528,7 +526,7 @@ static void SIMeasureOnce(void) {
     chmod(tmp.fileSystemRepresentation, 0644);
     if (rename(tmp.fileSystemRepresentation, MSBD_SI_STATE) != 0) unlink(tmp.fileSystemRepresentation);
     NSMutableString *kinds = [NSMutableString string];   // (kinds and sizes only: no names in the log)
-    for (NSDictionary *r in out) [kinds appendFormat:@" %d:%.2fGB", [r[@"kind"] intValue], [r[@"bytes"] doubleValue] / 1e9];
+    for (NSDictionary *r in out) [kinds appendFormat:@" %d%s:%.2fGB", [r[@"kind"] intValue], [r[@"preboot"] unsignedLongLongValue] ? "p" : "", [r[@"bytes"] doubleValue] / 1e9];
     SILog(@"measured in %.1f s: %llu entries, %llu unreadable, %@, %lu rows %.2f GB:%@; memory %.1f MB at start, peak %.1f MB, guard %.1f MB, limit %.1f MB; "
           "%llu single-file reads", secs, ws.entries, ws.unreadable, ws.incomplete ? [NSString stringWithFormat:@"INCOMPLETE (%s, not shown)", SIStopName(ws.incomplete)] : @"complete",
           (unsigned long)out.count, total / 1e9, kinds, ws.start / 1048576.0, ws.peak / 1048576.0, ws.guard / 1048576.0, ws.limit / 1048576.0, ws.perFile);

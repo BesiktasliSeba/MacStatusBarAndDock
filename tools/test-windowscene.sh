@@ -11,10 +11,11 @@
 #    shadowing, stale kStageSceneKey cache, invalidated _UIScenePresentationView, and wiring regressions).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 rc=0
 R0="../common/WindowSceneRule.h"
-SB="../statusbar/MSBDWindowCore.x"   # (Wave 2 M07: the scene and stage functions moved here from StatusBar.x)
+SB="$W/m07view.x"   # (Wave 2 M07: the scene and stage functions moved here from StatusBar.x)
 
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
 
@@ -161,6 +162,7 @@ static BOOL DMStageMinimized(UIView *st) { return [st isKindOfClass:[AerialStage
 static BOOL DMScreenOnAndUnlocked(void) { return gScreenUnlocked; }
 static BOOL DMSettingsForeground(id s) { return [s respondsToSelector:@selector(isForeground)] && [s isForeground]; }
 static BOOL DMKeepFgShouldYield(id scene, NSString *sid, NSString *bundle) { (void)scene; (void)sid; (void)bundle; return NO; }
+static void DMKeptForegroundStyle(id copy, id scene, NSString *app) { (void)copy; (void)scene; (void)app; }   /* (1.8.9.9 190-F8: the appearance step, test-keptfgstyle.sh) */
 PRE
         fn "$sbx" 'static BOOL DMSceneAlive(id scene) {'
         echo 'static const void *kStageSceneKey = &kStageSceneKey;'

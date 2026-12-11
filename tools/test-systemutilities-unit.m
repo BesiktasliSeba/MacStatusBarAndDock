@@ -128,6 +128,7 @@ static int gShowCallCount = 0;
 - (void)minimize { _dm_wasMinimized = YES; }
 - (void)dm_minimizeNow { _dm_wasMinimized = YES; }   // (declared in MSBDCoreInternal.h since the Wave 1 window finder move)
 - (void)zoom {}
+- (UIView *)dm_titleArea { return nil; }   // (174: the base's, a window that draws its own frame names its own)
 - (BOOL)dm_isChrome:(UIView *)v { return v == _titleBar; }
 @end
 

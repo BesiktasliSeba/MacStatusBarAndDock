@@ -7,6 +7,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 SDK=$(xcrun --show-sdk-path 2>/dev/null || echo /Library/Developer/CommandLineTools/SDKs/MacOSX.sdk)
 FW="$SDK/System/iOSSupport/System/Library/Frameworks"
 MFLAGS=(-target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -fobjc-arc -Wall -Werror -DDEBUG=1 -DMSBD_M11_UNIT_TEST=1)
@@ -20,7 +21,7 @@ awk '/^\/\/ ==== SECTION: FinderOpenWith ====$/{f=1; next} /^\/\/ ==== END SECTI
 O="$W/ow.sec"
 D=../statusbar/MSBDDesktopNotes.m
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
-mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; S="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"; S="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$2"; }
@@ -80,7 +81,8 @@ check "  ... a copy that can't be made: a sheet says why, nothing opens" \
 DL=$(fn 'static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {' $S)
 check "the URL reaches a window just opened: the scene our hook saw, else FrontBoard's own (a 16 Stage Manager window, an app starting)" \
   "has \"\$DL\" 'id scene = DMSceneForBundle(bundleID) ?: DMFrontBoardSceneForBundle(bundleID);' && has \"\$DL\" 'if (!scene || !fg || content < 2) {' && has \"\$DL\" 'UIOpenURLAction' \
-   && awk '/^static id DMFrontBoardSceneForBundle\(NSString \*bundleID\) \{/{a=NR} /^static void DMDeliverURLToWindow\(NSString \*bundleID, NSURL \*url, int attempt\) \{/{b=NR} END{exit !(a && b > a)}' $S"
+   && { awk '/^static id DMFrontBoardSceneForBundle\(NSString \*bundleID\) \{/{a=NR} /^static void DMDeliverURLToWindow\(NSString \*bundleID, NSURL \*url, int attempt\) \{/{b=NR} END{exit !(a && b > a)}' $S \
+        || { grep -q '^static id DMFrontBoardSceneForBundle(NSString \*bundleID) {' $S && grep -qxF 'MSBD_WINDOW_CORE_SHARED id DMFrontBoardSceneForBundle(NSString *bundleID);' ../statusbar/MSBDWindowCoreInternal.h; }; }"   # (1.8.9.9 split: defined before its caller as in the one file, or shared and declared in MSBDWindowCoreInternal.h)
 check "  ... a row may do something first (the Dock's Downloads stack closes itself, as its other rows do: its item menu is Finder's own); Finder's and the desktop's pass nothing" \
   "has \"\$M\" 'dispatch_block_t first = [before copy];' && [ \$(grep -c 'DMFinderOpenWithMenu(it, w, nil)' $F) = 1 ] && [ \$(grep -c 'DMFinderOpenWithMenu(v.item, ops, nil)' $D) = 1 ]"
 check "a crash in Open With is Finder's: its functions are DMFinder... (the symbol rule) or in Finder.h (the file rule), FinderOpenWith.h's too" \

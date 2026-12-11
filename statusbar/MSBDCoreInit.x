@@ -1446,6 +1446,13 @@ static void DMTickBody(void) {
         }
         if (frontChanged) DMLog([NSString stringWithFormat:@"[front] now \"%@\"", bid.length ? bid : @"(home screen)"]);
     }
+    if (frontChanged) {   // (1.8.9.9, 190-F6 fault 3: another app came forward without a touch on the bar: its menu left open closes, as on a Mac)
+        int barMenu = DMBarMenuOpen();
+        if (MSBDMenuClosesOnFront(barMenu != 0, barMenu == 1, frontChanged) && !DMTestFlag("/tmp/msb-overlay-keep")) {
+            DMLog([NSString stringWithFormat:@"[overlay] \"%@\" came forward while a menu of the bar was open: closed", bid.length ? bid : @"(home screen)"]);
+            DMCloseOverlay();
+        }
+    }
     // (an app in front is one the user has opened again, by whatever way -- an App Switcher card, Command-Tab, Spotlight, a link --: off the prewarm
     //  quit set, as an icon tap and our launches already take it off. Left on it, the Mac Switcher's kept desktops took it for quit after a
     //  respring, 1.5.2 logic recheck R1, and dasd went on refusing to prewarm an app in use)
@@ -1539,6 +1546,7 @@ static void DMTickBody(void) {
     DMEnginePrefsWatch();   // Zetsu's and MilkyWay4's own settings: the same
     DM_PERF("t-stylewatch", DMEngineStyleWatch());   // the engines' window chrome follows a Light / Dark switch at once (DMEngineStyleWatch)
     if (ccActive) DMCCPStyleFollow();   // our Control Center panel too, while it shows (DMCCPStyleFollow)
+    DMOverlayStyleFollow();   // and an open menu, dialog or panel of ours (1.8.9.9, 190-F3; nothing open: nothing done)
 #if DEBUG
     if (++snapTick % 12 == 0 && DMTestFlag("/tmp/macstatusbar-snapshots")) MSBDDebugSnapshot();
 #else

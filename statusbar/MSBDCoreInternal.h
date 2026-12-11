@@ -15,6 +15,9 @@
 #define MSB_NOTIFY CFSTR("com.besiktasliseba.macstatusbar/prefsChanged")
 #endif
 
+#ifndef MSBD_OVERLAY_STYLE_FOLLOW   // (1.8.9.9, 190-F3, hold switch: our open menus, dialogs, the About panel and the TV's Display Settings panel
+#define MSBD_OVERLAY_STYLE_FOLLOW 1  //  follow a Light / Dark switch while open (the watcher's tick, DMOverlayStyleFollow). 0 = 1.8.9.8: until reopened)
+#endif
 #ifndef MSBD_SBAPPLICATION_DECLARED
 #define MSBD_SBAPPLICATION_DECLARED 1
 @interface SBApplication : NSObject
@@ -42,6 +45,10 @@
 @property (nonatomic, assign) BOOL dm_wasMinimized;
 @property (nonatomic, copy) void (^onActiveChanged)(DMNativeWindow *w, BOOL active);
 @property (nonatomic, copy) NSString *layoutName;
+@property (nonatomic, assign) BOOL resizable;                   // (174: the same four as MSBDNativeWindowFinder.h's declaration)
+@property (nonatomic, assign) BOOL minimizable;
+@property (nonatomic, assign) BOOL movableByWindowBackground;
+@property (nonatomic, assign) BOOL drawsOwnFrame;
 - (instancetype)initWithTitle:(NSString *)title frame:(CGRect)frame;
 - (BOOL)dm_takesPoint:(CGPoint)q;
 - (void)show;
@@ -51,6 +58,7 @@
 - (void)dm_minimizeNow;
 - (void)zoom;
 - (BOOL)dm_isChrome:(UIView *)v;
+- (UIView *)dm_titleArea;
 @end
 
 @interface DMNativeWindow (Sheet)

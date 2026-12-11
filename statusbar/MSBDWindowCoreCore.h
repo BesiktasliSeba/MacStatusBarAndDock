@@ -4,6 +4,10 @@
 // (behaviour-preserving mechanical move, Wave 2 M07)
 #pragma once
 
+#ifndef MSBD_KEPT_FG_STYLE   // (1.8.9.9, 190-F8, hold switch: a window's scene kept in the foreground gets the current Light / Dark appearance. 0 = 1.8.9.8)
+#define MSBD_KEPT_FG_STYLE 1
+#endif
+
 #ifdef MSBD_WINDOW_CORE_TU
 @interface UIResponder (DMNativeFirst)
 + (BOOL)dm_currentFirstResponderIsIn:(UIWindow *)w;

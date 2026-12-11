@@ -2111,6 +2111,15 @@ static void DMTitleRecordNativeTo(DMNativeWindow *w, CGRect to);   // (WindowKey
 // Our own windows (Finder, TextEdit): one of the Window menu's layouts, in the desktop above the Dock, kept for a turn (DMNativeRelayoutForTurn) --
 // the Window menu's rows, the window API and the window keys.
 static void DMNativeLayout(DMNativeWindow *w, NSString *name) {
+    if (w && !w.resizable) {   // (174: a window of a fixed size -- About This iPad -- takes only Center, at its own size: every other layout sizes it)
+        if (!MSBDOwnWindowLayoutAllowed(0, name.UTF8String)) { DMLog([NSString stringWithFormat:@"[winapi] %@ for %@: not for a window of a fixed size", name, w.title ?: @"our window"]); return; }
+        CGRect d = DMNativeDesktop(), c = w.frame;
+        c.origin.x = round(CGRectGetMidX(d) - c.size.width / 2.0);
+        c.origin.y = round(MAX(CGRectGetMinY(d), CGRectGetMidY(d) - c.size.height / 2.0));
+        DMTitleRecordNativeTo(w, c);
+        MSBAnimate(0.2, 0, 0, UIViewAnimationOptionCurveEaseOut, ^{ w.frame = c; }, nil);
+        return;
+    }
     CGRect f = DMLayoutFrameInArea(name, DMNativeDesktop(), [UIScreen mainScreen].bounds.size);
     if (!w || CGRectIsNull(f) || CGRectIsEmpty(f)) return;
     if (MSBDWinIsTileName(name.UTF8String)) DMWinPrevNoteNative(w);

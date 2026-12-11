@@ -4,6 +4,9 @@
 // The bytes come from the root helper (sshtoggled, macsettings/sshtoggled/StorageMeasure.h): this file asks it to measure when a Storage page
 // starts sizing (MSBD_SI_MEASURE, once per visit) and reads its last result (MSBD_SI_STATE); a result is shown while the disk's used bytes have
 // moved by less than 1 % since it was made (MSBDSIFresh), and the page is refreshed when a new one arrives (MSBD_SI_UPDATED).
+// Each row's bytes come out of the figure that holds them (1.8.9.9): a row on the Preboot volume (the jailbreak's folder, Dopamine's /var/jb) out of
+// iPadOS's on 16-18 (Apple's iPadOS figure is the system and Preboot volumes there), every other row, and all of them on 15, out of System Data
+// (common/StorageItems.h MSBDSIPrebootInOS / MSBDSIFitsSplit, each part checked against the page's own figure).
 // Two pages (the live probe of 8 Dec, brief 144):
 //  - iPadOS 15-16, the classic page (StorageSettings, Objective-C): our rows are pseudo apps (Apple's own pattern for its iPadOS and System Data
 //    rows) added to -[STStorageAppsMonitor apps]; their total is one more category in -categorySizes, so the page's System Data (used minus the
@@ -11,7 +14,7 @@
 //    STColorForCategoryKey).
 //  - iPadOS 17-18, the SwiftUI page fed by SpaceAttribution: each SAAppSizer update's appData gets our rows, System Data's entry loses their
 //    total; the row names come from an LSApplicationRecord stand-in for our ids only, the icons from ISBundleIdentifierIcon (our ids only).
-// Fail-open everywhere: the switch off, no fresh result, rows that do not fit in System Data (something counted twice), a class or selector
+// Always on since 1.8.9.9 (no Settings switch; hold MSBD_SI_ON). Fail-open everywhere: the hold off, no fresh result, rows that do not fit in System Data (something counted twice), a class or selector
 // that is not there, an exception: the page stays exactly as Apple builds it. Nothing is written anywhere; no row can be deleted or offloaded.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -52,16 +55,7 @@ static void SISLog(NSString *fmt, ...) {   // (debug builds only, and only with 
 }
 
 // ---- the switch, the helper's result -----------------------------------------------------------------------------------------------------------
-static volatile BOOL gSIOn = NO;
-static void SIReadSwitch(void) {
-    CFPreferencesAppSynchronize(CFSTR(MSBD_SI_DOMAIN));
-    CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR(MSBD_SI_KEY), CFSTR(MSBD_SI_DOMAIN));
-    BOOL on = MSBD_SI_DEFAULT;
-    if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) on = CFBooleanGetValue(v);
-    else if (v && CFGetTypeID(v) == CFNumberGetTypeID()) { int n = 0; CFNumberGetValue(v, kCFNumberIntType, &n); on = n != 0; }
-    if (v) CFRelease(v);
-    gSIOn = on;
-}
+static const BOOL gSIOn = MSBD_SI_ON;   // (always on since 1.8.9.9: no switch, nothing read from the preferences)
 static NSObject *gSILock;
 static NSArray<NSDictionary *> *gSIRows;   // (the last result's rows, checked; nil: none or not usable)
 static uint64_t gSIRowsTotal, gSIUsedThen;
@@ -85,13 +79,13 @@ static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
             gSIComplete = [d[@"complete"] isKindOfClass:NSNumber.class] && [d[@"complete"] boolValue];
             gSIUsedThen = [d[@"used"] isKindOfClass:NSNumber.class] ? [d[@"used"] unsignedLongLongValue] : 0;
             NSMutableArray *ok = [NSMutableArray array]; uint64_t sum = 0;
-            BOOL bad = ![rows isKindOfClass:NSArray.class] || [d[@"v"] intValue] != 1;
+            BOOL bad = ![rows isKindOfClass:NSArray.class] || [d[@"v"] intValue] != 2;   // (2: each row says how many of its bytes are on the Preboot volume)
             for (NSDictionary *r in (bad ? @[] : rows)) {
                 if (![r isKindOfClass:NSDictionary.class]) { bad = YES; break; }
-                NSString *rid = r[@"id"], *name = r[@"name"], *info = r[@"info"], *app = r[@"app"]; NSNumber *bytes = r[@"bytes"], *kind = r[@"kind"];
+                NSString *rid = r[@"id"], *name = r[@"name"], *info = r[@"info"], *app = r[@"app"]; NSNumber *bytes = r[@"bytes"], *kind = r[@"kind"], *pre = r[@"preboot"];
                 if (![rid isKindOfClass:NSString.class] || !MSBDSIIsOurs(rid.UTF8String) || ![name isKindOfClass:NSString.class] || !name.length
-                    || ![bytes isKindOfClass:NSNumber.class] || !bytes.unsignedLongLongValue || ![kind isKindOfClass:NSNumber.class]) { bad = YES; break; }
-                [ok addObject:@{ @"id": rid, @"name": name, @"bytes": bytes, @"kind": kind,
+                    || ![bytes isKindOfClass:NSNumber.class] || !bytes.unsignedLongLongValue || ![kind isKindOfClass:NSNumber.class] || ![pre isKindOfClass:NSNumber.class]) { bad = YES; break; }
+                [ok addObject:@{ @"id": rid, @"name": name, @"bytes": bytes, @"kind": kind, @"preboot": @(MIN(pre.unsignedLongLongValue, bytes.unsignedLongLongValue)),
                                  @"info": [info isKindOfClass:NSString.class] ? info : @"", @"app": [app isKindOfClass:NSString.class] ? app : @"" }];
                 sum += bytes.unsignedLongLongValue;
             }
@@ -102,6 +96,15 @@ static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
         if (total) *total = gSIRowsTotal;
         return gSIRows;
     }
+}
+// The part of the rows that comes out of iPadOS's figure on this iPadOS (their bytes on the Preboot volume, on 16 and later), the rest out of System Data.
+static uint64_t SIOSPart(NSArray<NSDictionary *> *rows) {
+    static int major = -1;
+    if (major < 0) major = (int)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+    if (!MSBDSIPrebootInOS(major)) return 0;
+    uint64_t n = 0;
+    for (NSDictionary *r in rows) n += [r[@"preboot"] unsignedLongLongValue];
+    return n;
 }
 static NSDictionary *SIRowWithID(NSString *rid) {
     uint64_t t = 0;
@@ -165,6 +168,7 @@ static UIViewController *SIFindVC(UIViewController *vc, Class cls, int depth) {
 static __weak id gSIV2Sizer;
 static id gSIV2Handler, gSIV2Results;
 static void SIV2Adjust(id r);
+static void SIV1SetOSRow(UIViewController *vc);
 static void SIRefreshPages(void) {
     Class v1 = objc_getClass("STStorageController");
     if (v1 && [v1 instancesRespondToSelector:@selector(reloadSpecifiers)]) {
@@ -174,7 +178,7 @@ static void SIRefreshPages(void) {
             for (UIWindow *w in ((UIWindowScene *)sc).windows) if ((vc = SIFindVC(w.rootViewController, v1, 0))) break;
             if (vc) break;
         }
-        if (vc) { SISLog(@"classic page reloaded"); [vc reloadSpecifiers]; }
+        if (vc) { SISLog(@"classic page reloaded"); [vc reloadSpecifiers]; SIV1SetOSRow(vc); }
     }
     id sizer = gSIV2Sizer, h = nil, r = nil;
     @synchronized (gSILock) { h = gSIV2Handler; r = gSIV2Results; }
@@ -187,7 +191,63 @@ static void SIRefreshPages(void) {
 // ---- iPadOS 15-16: the classic page ------------------------------------------------------------------------------------------------------------
 static NSString *const kSICategory = @MSBD_SI_ID_PREFIX "category";
 static const char kSIRowKey = 0, kSICatsMark = 0;
-static int gSIV1Fits = -1;   // (the last check of the rows against the page's System Data: -1 not made yet, 0 no, 1 yes)
+static int gSIV1Fits = -1;   // (the last check of the rows against the page's iPadOS and System Data: -1 not made yet, 0 no, 1 yes)
+static uint64_t gSIV1OSShown;   // (1.8.9.9: what the shown rows take out of iPadOS's figure: its category and its list row, STSizeOfSystemVolume)
+static long long (*oSISysVol)(void);   // (16: the list's iPadOS row asks STSizeOfSystemVolume; hooked there only)
+static long long h_SISysVol(void) {
+    long long v0 = oSISysVol ? oSISysVol() : 0, v = v0;
+    uint64_t os = gSIV1OSShown;
+    if (gSIOn && gSIV1Fits == 1 && os && v > (long long)os) v -= (long long)os;
+    SISLog(@"iPadOS row asked: %.2f GB -> %.2f GB (fits %d)", v0 / 1e9, v / 1e9, gSIV1Fits);
+    return v;
+}
+// 16: the list's iPadOS row is a specifier the page makes once, its value Apple's STSizeOfSystemVolume at that moment (before the rows were
+// checked), and keeps. After each refresh its value is set again from the figure now -- Apple's own way for its System Data row
+// (-updateOtherDataSize sets that row's PSValueKey) -- and that one row reloaded: less the Preboot part while rows are shown, Apple's otherwise.
+static void SIV1SetOSRow(UIViewController *vc) {
+    NSString *const *vk = (NSString *const *)dlsym(RTLD_DEFAULT, "PSValueKey"), *const *tk = (NSString *const *)dlsym(RTLD_DEFAULT, "PSTitleKey");
+    NSString *(*nameFor)(NSString *) = (NSString *(*)(NSString *))dlsym(RTLD_DEFAULT, "STNameForCategoryKey");
+    NSString *const *sk = (NSString *const *)dlsym(RTLD_DEFAULT, "STCategorySystemKey");
+    SEL specs = sel_registerName("specifiers"), one = sel_registerName("reloadSpecifier:"), nm = sel_registerName("name");
+    if (!oSISysVol || !vk || !*vk || !tk || !*tk || !nameFor || !sk || !*sk || ![vc respondsToSelector:specs] || ![vc respondsToSelector:one]) return;
+    NSString *osName = nameFor(*sk);
+    long long stock = oSISysVol(), want = stock;
+    uint64_t os = gSIV1OSShown;
+    if (gSIOn && gSIV1Fits == 1 && os && stock > (long long)os) want = stock - (long long)os;
+    int seen = 0;
+    for (id sp in ((NSArray *(*)(id, SEL))objc_msgSend)(vc, specs)) {   // (the row's title is iPadOS's name; its own name is an internal one)
+        if (![sp respondsToSelector:nm] || ![sp respondsToSelector:@selector(propertyForKey:)]) continue;
+        if (![osName isEqual:[sp propertyForKey:*tk]] && ![osName isEqual:((id (*)(id, SEL))objc_msgSend)(sp, nm)]) continue;
+        seen++;
+        id v = [sp propertyForKey:*vk];
+        if (![v isKindOfClass:NSNumber.class] || [v longLongValue] == want) continue;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(sp, sel_registerName("setProperty:forKey:"), @(want), *vk);
+        ((void (*)(id, SEL, id))objc_msgSend)(vc, one, sp);
+        SISLog(@"iPadOS row set: %.2f GB -> %.2f GB", [v longLongValue] / 1e9, want / 1e9);
+    }
+    if (!seen) SISLog(@"iPadOS row not found among the page's rows");
+}
+static NSString *SISystemCategoryKey(void) {   // (StorageSettings' STCategorySystemKey: iPadOS's category on the page)
+    NSString *const *k = (NSString *const *)dlsym(RTLD_DEFAULT, "STCategorySystemKey");
+    return k && [*k isKindOfClass:NSString.class] ? *k : nil;
+}
+static long long SIS64(id o, const char *sel) {
+    SEL s = sel_registerName(sel);
+    return o && [o respondsToSelector:s] ? ((long long (*)(id, SEL))objc_msgSend)(o, s) : -1;
+}
+// The page's own System Data before our rows: its capacity less what is available less its categories (as -[... updateOtherDataSize] works it
+// out on 16.7.7; before 1.8.9.9 the statfs figure used before counted purgeable space as used, so rows passed that did not fit the page's figure).
+static BOOL SIV1PageSystemData(long long cats, uint64_t *out) {
+    Class mc = objc_getClass("STStorageDiskMonitor");
+    SEL sm = sel_registerName("sharedMonitor"), ss = sel_registerName("storageSpace");
+    id mon = mc && [mc respondsToSelector:sm] ? ((id (*)(id, SEL))objc_msgSend)(mc, sm) : nil;
+    id sp = mon && [mon respondsToSelector:ss] ? ((id (*)(id, SEL))objc_msgSend)(mon, ss) : nil;
+    long long t = SIS64(sp, "totalBytes"), a = SIS64(sp, "availableBytes");
+    if (t <= 0 || a < 0 || cats < 0) return NO;
+    long long o = t - a - cats;
+    *out = o > 0 ? (uint64_t)o : 0;
+    return YES;
+}
 static NSMutableDictionary<NSString *, id> *gSIPseudo;   // (row id -> its pseudo app, made once)
 static Class gSIPseudoClass;
 static id SIVector(long long fixed, long long data) {
@@ -329,24 +389,35 @@ static NSArray *SIPlus(NSArray *apps, NSArray *ps, BOOL bySize) {
     @try {
         uint64_t total = 0;
         NSArray *rows = SIRowsNow(&total);
+        uint64_t osPart = rows ? SIOSPart(rows) : 0;
+        NSString *sysKey = SISystemCategoryKey();
         int fits = 0;
-        if (rows) {   // (the page's System Data = used - the categories: the rows must fit in it)
+        id sv = nil, sysv = nil;
+        if (rows) {   // (each part must fit in its figure: iPadOS's = its category (and its list row), System Data's = the page's own, MSBDSIFitsSplit)
             long long cats = 0; SEL ut = sel_registerName("userTotal");
             for (id k in d) { id v = d[k]; if ([v respondsToSelector:ut]) cats += ((long long (*)(id, SEL))objc_msgSend)(v, ut); }
-            uint64_t used = SIUsedNow(), other = cats > 0 && used > (uint64_t)cats ? used - (uint64_t)cats : 0;
-            fits = MSBDSIFits(other, total);
-            if (!fits) SISLog(@"rows %.2f GB do not fit in System Data %.2f GB: stock page", total / 1e9, other / 1e9);
+            long long sys = SIS64(sysKey ? d[sysKey] : nil, "userTotal"), list = oSISysVol ? oSISysVol() : -1;
+            if (osPart && gSIV1OSShown && list > 0 && sys == list - (long long)gSIV1OSShown) sys = list;   // (a category read through our hook already: Apple's own)
+            uint64_t other = 0, osFig = 0;
+            BOOL page = SIV1PageSystemData(cats, &other);
+            if (osPart) osFig = sys > 0 && list > 0 ? (uint64_t)MIN(sys, list) : 0;   // (16: the bar's iPadOS and the list's iPadOS row both lose it)
+            fits = page && MSBDSIFitsSplit(osFig, osPart, other, total - osPart);
+            if (fits) { sv = SIVector(0, (long long)total); if (osPart) sysv = SIVector(0, sys - (long long)osPart); }
+            if (fits && (!sv || (osPart && !sysv))) fits = 0;
+            SISLog(@"rows %.2f GB (%.2f GB of it on Preboot, out of iPadOS) vs iPadOS %.2f GB (list %.2f GB), System Data %.2f GB (page %d): %@", total / 1e9, osPart / 1e9,
+                   sys / 1e9, list / 1e9, other / 1e9, page, fits ? @"shown" : @"stock page");
         }
-        if (fits != gSIV1Fits) {
-            BOOL had = gSIV1Fits >= 0;
-            gSIV1Fits = fits;
-            if (had) dispatch_async(dispatch_get_main_queue(), ^{ SIRefreshPages(); });   // (the rows come or go: the list follows the bar)
-        }
+        uint64_t shownBefore = gSIV1OSShown;
+        gSIV1OSShown = fits ? osPart : 0;
+        BOOL had = gSIV1Fits >= 0, changed = fits != gSIV1Fits || gSIV1OSShown != shownBefore;
+        gSIV1Fits = fits;
+        // (the rows come or go: the list follows the bar; and whenever the Preboot part out of iPadOS changes, the first time too: the list's iPadOS
+        //  row was made before this check, from STSizeOfSystemVolume's stock figure)
+        if (changed && (had || gSIV1OSShown)) dispatch_async(dispatch_get_main_queue(), ^{ SIRefreshPages(); });
         if (!fits) return d;
-        id sv = SIVector(0, (long long)total);
-        if (!sv) return d;
         NSMutableDictionary *n = [d mutableCopy];
         n[kSICategory] = sv;
+        if (sysv) n[sysKey] = sysv;
         return n;
     } @catch (NSException *e) { return d; }
 }
@@ -424,21 +495,32 @@ static void SIV2Adjust(id r) {
         }
         uint64_t total = 0;
         NSArray<NSDictionary *> *rows = SIRowsNow(&total);
-        id sdKey = nil;
-        for (id k in stock) if ([k isKindOfClass:NSSet.class] && [k containsObject:@"com.apple.fakeapp.SystemData"]) { sdKey = k; break; }
+        uint64_t osPart = rows ? SIOSPart(rows) : 0, sdPart = total - osPart;   // (17-18: the rows on the Preboot volume out of iPadOS's entry)
+        id sdKey = nil, sysKey = nil;
+        for (id k in stock) if ([k isKindOfClass:NSSet.class]) {
+            if ([k containsObject:@"com.apple.fakeapp.SystemData"]) sdKey = k;
+            else if ([k containsObject:@"com.apple.fakeapp.System"]) sysKey = k;
+        }
         Class SAS = objc_getClass("SAAppSize");
         SEL mk = sel_registerName("newWithFixedSize:andDataSize:"), setData = sel_registerName("setDataSize:");
-        id sdv = sdKey ? stock[sdKey] : nil;
-        unsigned long long sdData = SIU64(sdv, "dataSize");
-        if (!rows || !sdv || !SAS || ![SAS respondsToSelector:mk] || ![sdv respondsToSelector:setData] || !MSBDSIFits(sdData, total)) {
-            if (rows && sdv) SISLog(@"rows %.2f GB do not fit in System Data %.2f GB: stock page", total / 1e9, sdData / 1e9);
+        id sdv = sdKey ? stock[sdKey] : nil, sysv = sysKey ? stock[sysKey] : nil;
+        unsigned long long sdData = SIU64(sdv, "dataSize"), sysData = SIU64(sysv, "dataSize");
+        BOOL sysOK = !osPart || (sysv && [sysv respondsToSelector:setData]);
+        if (!rows || !sdv || !SAS || ![SAS respondsToSelector:mk] || ![sdv respondsToSelector:setData] || !sysOK || !MSBDSIFitsSplit(sysData, osPart, sdData, sdPart)) {
+            if (rows && sdv) SISLog(@"rows %.2f GB (%.2f GB on Preboot) do not fit in iPadOS %.2f GB / System Data %.2f GB: stock page", total / 1e9, osPart / 1e9, sysData / 1e9, sdData / 1e9);
             [r setValue:stock forKey:@"appData"];
             return;
         }
         id sdv2 = [sdv copy];
-        ((void (*)(id, SEL, unsigned long long))objc_msgSend)(sdv2, setData, sdData - total);
+        ((void (*)(id, SEL, unsigned long long))objc_msgSend)(sdv2, setData, sdData - sdPart);
         NSMutableDictionary *nad = [stock mutableCopy];
         nad[sdKey] = sdv2;
+        if (osPart) {
+            id sysv2 = [sysv copy];
+            ((void (*)(id, SEL, unsigned long long))objc_msgSend)(sysv2, setData, sysData - osPart);
+            nad[sysKey] = sysv2;
+        }
+        SISLog(@"rows %.2f GB: %.2f GB out of iPadOS (%.2f GB), %.2f GB out of System Data (%.2f GB)", total / 1e9, osPart / 1e9, sysData / 1e9, sdPart / 1e9, sdData / 1e9);
         SEL vn = sel_registerName("setVendorName:"), appSet = sel_registerName("setAppSet:vendorName:");
         for (NSDictionary *row in rows) {
             id v = ((id (*)(id, SEL, unsigned long long, unsigned long long))objc_msgSend)(SAS, mk, 0, [row[@"bytes"] unsignedLongLongValue]);
@@ -581,7 +663,9 @@ static void SITryInstall(void) {
             if (fn) MSHookFunction(fn, (void *)h_SIName, (void **)&oSIName);
             if (fc) MSHookFunction(fc, (void *)h_SIColor, (void **)&oSIColor);
             if (fi) MSHookFunction(fi, (void *)h_SILoadIcon, (void **)&oSILoadIcon);
-            SISLog(@"classic page hooks in (name %d colour %d icon %d)", oSIName != NULL, oSIColor != NULL, oSILoadIcon != NULL);
+            void *fs = MSBDSIPrebootInOS((int)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion) ? dlsym(RTLD_DEFAULT, "STSizeOfSystemVolume") : NULL;
+            if (fs) MSHookFunction(fs, (void *)h_SISysVol, (void **)&oSISysVol);   // (16: the list's iPadOS row; no hook, no Preboot rows out of iPadOS)
+            SISLog(@"classic page hooks in (name %d colour %d icon %d iPadOS row %d)", oSIName != NULL, oSIColor != NULL, oSILoadIcon != NULL, oSISysVol != NULL);
         } else SISLog(@"classic page not as known: not hooked");
     }
     if (!gSIV2Done && objc_getClass("SAAppSizer") && objc_getClass("SAAppSize")) {
@@ -611,14 +695,8 @@ static void SIImageAdded(const struct mach_header *mh, intptr_t slide) {
 }
 %ctor {
     gSILock = [NSObject new];
-    SIReadSwitch();
-    int t1 = 0, t2 = 0;
-    notify_register_dispatch(MSBD_SI_CHANGED, &t1, dispatch_get_main_queue(), ^(int t) {
-        BOOL was = gSIOn;
-        SIReadSwitch();
-        if (gSIOn) SITryInstall();
-        if (was != gSIOn) { gSIV1Fits = -1; SIRefreshPages(); }   // (an open page reloads; on 15-16 its list follows when it opens again)
-    });
+    if (!gSIOn) return;   // (hold MSBD_SI_ON 0: Apple's stock page, nothing hooked)
+    int t2 = 0;
     notify_register_dispatch(MSBD_SI_UPDATED, &t2, dispatch_get_main_queue(), ^(int t) {
         if (!gSIOn) return;
         @synchronized (gSILock) { gSIMtime.tv_sec = 0; }   // (read again)

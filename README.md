@@ -64,6 +64,7 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | Finder and the desktop | A Finder window, and your files on the first Home Screen page |
 | Dock | A magnifying Dock with Finder, Launchpad, recent apps, a Downloads stack and a Trash |
 | Activity Monitor | An Activity Monitor window with your processes' CPU, memory and disk use, also in the App Library and the Dock |
+| Calculator | A Calculator app with Basic, Scientific and Programmer modes, Paper Tape and RPN, on iPadOS 15 to 17 |
 | Search in System Settings | A search field at the top of the Settings sidebar |
 
 The Mac look is on right after install, and most features have their own switch. Some extras start off, such as Charge Limit, the Mac Switcher, the auto-hiding menu bar, seconds in the clock, tinted resize handles, the keyboard extras and the Lock Screen options. The [Settings reference](./docs/settings.md) shows how each switch starts.
@@ -78,7 +79,7 @@ The Mac look is on right after install, and most features have their own switch.
 
 ### Menu bar
 
-- The Apple menu has About This iPad, App Store, Force Quit, Respring, Safe Mode, Lock Screen, Sleep and Shut Down. The app in front gets App, Edit, Go and Window menus.
+- The Apple menu has About This iPad, App Store, Force Quit, Respring, Safe Mode, Lock Screen, Sleep and Shut Down. The app in front gets App, Edit, Go and Window menus. About This iPad opens over your windows and can be moved around its desktop, as on a Mac.
 - Menus open at once, as on a Mac. With a menu open, moving the pointer along the menu bar opens the next one, the SSH, VPN, Wi-Fi, AirPods and battery menus too, and the item you pick blinks before the menu closes.
 - Tap the clock to drop down your Today View widgets, with your notifications above them.
 - The Wi-Fi icon opens a Wi-Fi menu, so you can join a network without Control Center. The Audio menu gives each app its own volume, and apps can play at the same time. While a VPN is connected, it gets its own menu with Disconnect.
@@ -201,7 +202,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
 - A search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Include Tweak Settings adds your other tweaks' settings.
-- Show What's in System Data, on the Status Bar page and off by default, makes Settings > General > iPad Storage list the jailbreak, its tweaks, package downloads and other large items on their own rows instead of counting them as System Data.
+- Settings > General > iPad Storage lists the jailbreak, its tweaks, package downloads and other large items on their own rows instead of counting them as System Data or iPadOS.
 
 ### Also included
 
@@ -209,6 +210,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Mac Lock Screen on the Lock Screen page in Settings, off by default: a Mac clock, your picture and name above the unlock hint, an optional lock message, Mac-style cards, notifications grouped by app, Wi-Fi and battery at the top right and a blurred wallpaper. Each part is optional.
 - Mac-style notification banners, or iPadOS's or Destra's with Banner Style, and a mute icon
 - A Go menu with the apps you choose, and an auto-hiding menu bar
+- A Mac-style Calculator app on iPadOS 15 to 17, on your Home Screen: Basic, Scientific and Programmer modes, Paper Tape, RPN and keyboard input. iPadOS 18 keeps Apple's own.
 - Home Screen options: page dots, app names, the Home Bar, and whether a swipe past the last page opens the App Library
 - Keyboard extras for keyboards without a function row
 - Spotlight extras you can turn on: tweak settings, actions, your windows, and your Desktop and Downloads files

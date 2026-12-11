@@ -2,6 +2,24 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.9
+
+### New
+- Calculator: on iPadOS 15 to 17, a Mac-style Calculator app on your Home Screen, with Basic, Scientific and Programmer modes, Paper Tape, RPN and keyboard input. iPadOS 18 keeps Apple's own Calculator.
+
+### Improvements
+- Settings > General > iPad Storage now always lists the jailbreak, tweaks, package downloads and other large items on their own rows, instead of counting them as System Data or iPadOS. The Show What's in System Data switch is gone.
+- About This iPad can now be moved like a Mac window. It stays on the desktop it was opened on and closes with its red button, Esc or Command-W.
+- When an app quits unexpectedly, the notice is now a Mac-style card, and your apps keep working while it is up. It used to keep your apps from responding until you tapped one of its buttons.
+
+### Fixes
+- Open menus, About This iPad and other panels now switch between Light and Dark at once. They used to keep the old look until reopened.
+- An open menu in the menu bar now closes when another app comes to the front.
+- Windows left open while iPad was locked now follow a switch between Light and Dark made in the meantime.
+
+### Under the Hood
+- The window code was split from one very large file into five smaller parts. It works exactly as before.
+
 ## 1.8.9.8
 
 ### New

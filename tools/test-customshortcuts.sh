@@ -8,13 +8,14 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/tcs" test-customshortcuts.c
 "$W/tcs"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 awk '/^\/\/ ==== SECTION: CustomShortcuts\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: CustomShortcuts\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/CustomShortcuts.h"
-mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; R=../common/CustomShortcutsRule.h; C="$W/CustomShortcuts.h"; B=../appbridge/AppBridge.x; S="$W/m07/StatusBar.x"; P=../macsettings/CustomShortcuts.x; KB=../macsettings/KeyboardSettings.x   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"; R=../common/CustomShortcutsRule.h; C="$W/CustomShortcuts.h"; B=../appbridge/AppBridge.x; S="$W/m07/StatusBar.x"; P=../macsettings/CustomShortcuts.x; KB=../macsettings/KeyboardSettings.x   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 A=../statusbar/macstatusbarprefs/MSBAcknowledgementsController.m; RL=../statusbar/macstatusbarprefs/MSBRootListController.m
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
 check "KeyPilot's license: its MIT text in the repository (third_party/KeyPilot/LICENSE), copied into the package next to our libraries; the notice in the ported rules" \

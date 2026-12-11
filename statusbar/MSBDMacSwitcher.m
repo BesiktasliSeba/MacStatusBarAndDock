@@ -8824,7 +8824,7 @@ __attribute__((noinline)) static CGPoint DMRStripTouchOnScreen(UIGestureRecogniz
     return [v convertPoint:[g locationInView:v] toCoordinateSpace:scr.coordinateSpace];
 }
 static BOOL DMRStripCanJoin(UIView *w) {   // (a window that can wait in the strip: an engine's of this desktop, or one of ours, on screen, not on its way out)
-    if ([w isKindOfClass:[DMNativeWindow class]]) return !w.hidden && w.superview && [gNativeWindows containsObject:(DMNativeWindow *)w];
+    if ([w isKindOfClass:[DMNativeWindow class]]) return ((DMNativeWindow *)w).minimizable && !w.hidden && w.superview && [gNativeWindows containsObject:(DMNativeWindow *)w];   // (174: one with no minimize never waits there)
     return w && DMStageBundle(w).length && !DMRStripHiddenByUs(w) && ![objc_getAssociatedObject(w, kStageClosingKey) boolValue]
         && ![objc_getAssociatedObject(w, kStageGoingFullKey) boolValue] && ![objc_getAssociatedObject(w, kMSWAwayKey) boolValue];
 }

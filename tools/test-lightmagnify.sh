@@ -8,9 +8,10 @@
 cd "$(dirname "$0")" || exit 1
 OUT="${TMPDIR:-/tmp}/test-lightmagnify.$$"
 W=$(mktemp -d); trap 'rm -rf "$W" "$OUT"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
-awk '/^\/\/ ==== SECTION: LightMagnify\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: LightMagnify\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/LightMagnify.h"   # (Wave 2 M07: LightMagnify.h is folded into MSBDWindowCore.x)
-awk '/^\/\/ ==== SECTION: LightMagnify\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: LightMagnify\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/LightMagnify.h"   # (Wave 2 M07: LightMagnify.h is folded into MSBDWindowCore.x)
+awk '/^\/\/ ==== SECTION: LightMagnify\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: LightMagnify\.h ====$/{exit} f{print}' "$W/m07view.x" > "$W/LightMagnify.h"   # (Wave 2 M07: LightMagnify.h is folded into MSBDWindowCore.x)
+awk '/^\/\/ ==== SECTION: LightMagnify\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: LightMagnify\.h ====$/{exit} f{print}' "$W/m07view.x" > "$W/LightMagnify.h"   # (Wave 2 M07: LightMagnify.h is folded into MSBDWindowCore.x)
 rc=0
 if clang -std=c11 -O1 -Wall -Werror -o "$OUT" test-lightmagnify.c 2> "$W/cc.txt"; then "$OUT" || rc=1
 else cat "$W/cc.txt" | head -20; echo "FAIL  test-lightmagnify.c does not build against common/LightMagnify.h (the pointer's rule and state missing?)"; rc=1; fi
@@ -29,14 +30,14 @@ names = ['statusbar/LightMagnify.h', 'statusbar/StatusBar.x', 'common/LightMagni
          'statusbar/macpointer/MacPointer.x', 'common/PointerFade.h']
 real = {n: open(root + '/' + n, errors='replace').read() if os.path.exists(root + '/' + n) else '' for n in names}   # (a file not there: its checks fail)
 real['statusbar/StatusBar.x'] = open(sys.argv[2], errors='replace').read()   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, the %ctor among it)
-_m07 = open(root + '/statusbar/MSBDWindowCore.x', errors='replace').read() if os.path.exists(root + '/statusbar/MSBDWindowCore.x') else ''   # (Wave 2 M07)
+_m07 = __import__('subprocess').run([sys.executable, '-I', root + '/tools/m07view.py', root + '/statusbar'], stdout=-1, check=True).stdout.decode('utf-8', 'replace') if os.path.exists(root + '/statusbar/MSBDWindowCore.x') else ''   # (Wave 2 M07; the window core module as one text: 1.8.9.9 split MSBDWindowCore.x into unit files)
 def _m07sec(n):
     m = re.search(r'^// ==== SECTION: ' + re.escape(n) + r' ====\n([\s\S]*?)^// ==== END SECTION: ' + re.escape(n) + r' ====$', _m07, re.M)
     return m.group(1) if m else ''
 _m07code = re.sub(r'(?ms)^// ==== SECTION: (\S+) ====\n.*?^// ==== END SECTION: \1 ====\n', '', _m07)   # (the moved StatusBar.x code, its folded headers left out)
 if not real['statusbar/LightMagnify.h']: real['statusbar/LightMagnify.h'] = _m07sec('LightMagnify.h')
 real['statusbar/StatusBar.x'] += _m07code
-_m07 = open(root + '/statusbar/MSBDWindowCore.x', errors='replace').read() if os.path.exists(root + '/statusbar/MSBDWindowCore.x') else ''   # (Wave 2 M07)
+_m07 = __import__('subprocess').run([sys.executable, '-I', root + '/tools/m07view.py', root + '/statusbar'], stdout=-1, check=True).stdout.decode('utf-8', 'replace') if os.path.exists(root + '/statusbar/MSBDWindowCore.x') else ''   # (Wave 2 M07; the window core module as one text: 1.8.9.9 split MSBDWindowCore.x into unit files)
 def _m07sec(n):
     m = re.search(r'^// ==== SECTION: ' + re.escape(n) + r' ====\n([\s\S]*?)^// ==== END SECTION: ' + re.escape(n) + r' ====$', _m07, re.M)
     return m.group(1) if m else ''

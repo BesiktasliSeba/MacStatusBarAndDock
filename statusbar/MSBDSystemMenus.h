@@ -24,6 +24,7 @@ MSBD_INTERNAL void MSBDSystemMenusOpenBattery(UIButton *btn);
 MSBD_INTERNAL void MSBDSystemMenusOpenAirPods(UIButton *btn);
 MSBD_INTERNAL void MSBDSystemMenusOpenAudio(UIButton *btn);
 MSBD_INTERNAL void MSBDSystemMenusOpenAboutThisIPad(UIView *host);
+MSBD_INTERNAL void MSBDSystemMenusLogAboutState(void);   // (174: the About window's state in the log -- the debug trigger "aboutstate")
 MSBD_INTERNAL void MSBDSystemMenusOpenAboutApp(UIView *host, SBApplication *app);
 MSBD_INTERNAL void MSBDAudioRepublishSaved(void);
 

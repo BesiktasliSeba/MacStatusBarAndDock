@@ -204,8 +204,11 @@ check "  ... the room the app's menus leave to ours past the dots counts the tit
 check "DotsNotch.h is plain C and the menu bar includes it" "! grep -qE '@|UIKit|UIView|NSString' $NC0 && grep -qF '#include \"../common/DotsNotch.h\"' $W/m04view.x"
 check "no em or en dash in the test or BarEnds.h" "! grep -q \$'\\xe2\\x80\\x94\\|\\xe2\\x80\\x93' test-barends.m test-barends.sh $E $MS0 $MC0 $NC0"
 
-# made-to-fail copies: each must fail (a bar check, or not build)
-mtf() {   # $1 what, $2 file (sbx|ends|ap: statusbar/AirPodsMenu.h|strip: statusbar/MenuStrip.h|stripc: common/MenuStrip.h|notch: common/DotsNotch.h), $3 sed
+# made-to-fail copies: each must fail (a bar check, or not build). 1.8.9.9 (fixed: the full test now ends in time): they build and run BE_JOBS at a time (default 2),
+# and a copy that only a late block can catch runs that block alone ($4, TB_ONLY: e.g. D) instead of every bar before it; each result says its
+# seconds. (Before: one copy after another, each through the whole matrix first: over 2 h on the Intel Mac, never done under the caps.)
+BE_JOBS=${BE_JOBS:-2}
+mtf() {   # $1 what, $2 file (sbx|ends|ap: statusbar/AirPodsMenu.h|strip: statusbar/MenuStrip.h|stripc: common/MenuStrip.h|notch: common/DotsNotch.h), $3 sed, $4 blocks (TB_ONLY)
   local d="$W/m$((++mi))" x=$X0 e=$E0 a=$AP0 ms=$MS0 mc=$MC0 nc=$NC0
   mkdir -p "$d"
   if [ "$2" = notch ]; then nc="$d/DotsNotch0.h"; sed -E "$3" "$NC0" > "$nc"; cmp -s "$nc" "$NC0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
@@ -214,10 +217,16 @@ mtf() {   # $1 what, $2 file (sbx|ends|ap: statusbar/AirPodsMenu.h|strip: status
   elif [ "$2" = stripc ]; then mc="$d/MenuStripC.h"; sed -E "$3" "$MC0" > "$mc"; cmp -s "$mc" "$MC0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
   elif [ "$2" = ap ]; then a="$d/AirPodsMenu.h"; sed -E "$3" "$AP0" > "$a"; cmp -s "$a" "$AP0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }
   else e="$d/BarEnds.h"; sed -E "$3" "$E0" > "$e"; cmp -s "$e" "$E0" && { echo "FAIL  made-to-fail ($1): the change did not apply"; fails=1; return; }; fi
-  build "$x" "$e" "$d/b" q "$a" "$ms" "$mc" "$nc" || { echo "PASS  made-to-fail ($1): caught (does not build)"; return; }
-  local out; out=$(TB_FIRST=1 "$d/b/t" check 2>&1)
-  if [ $? != 0 ]; then echo "PASS  made-to-fail ($1): caught ($(echo "$out" | grep -o '^FAIL  [CSD][0-9]*' | sort | uniq -c | awk '{printf "%s%s x%s", s, $3, $1; s=", "}'))"
-  else echo "FAIL  made-to-fail ($1): not caught"; fails=1; fi
+  while [ "$(jobs -rp | wc -l | tr -d ' ')" -ge "$BE_JOBS" ]; do sleep 1; done
+  ( t0=$SECONDS; only=${4:+, block $4 alone}
+    if ! build "$x" "$e" "$d/b" q "$a" "$ms" "$mc" "$nc"; then echo "PASS  made-to-fail ($1): caught (does not build; $((SECONDS - t0)) s)" > "$d/result"; exit 0; fi
+    out=$(TB_FIRST=1 TB_ONLY="${4:-}" "$d/b/t" check 2>&1)
+    if [ $? != 0 ]; then echo "PASS  made-to-fail ($1): caught ($(echo "$out" | grep -o '^FAIL  [CSD][0-9]*' | sort | uniq -c | awk '{printf "%s%s x%s", s, $3, $1; s=", "}')$only; $((SECONDS - t0)) s)" > "$d/result"
+    else echo "FAIL  made-to-fail ($1): not caught$only ($((SECONDS - t0)) s)" > "$d/result"; fi ) &
+}
+mtf_results() {   # every copy's line, in their order
+  wait
+  local i; for i in $(seq 1 "$mi"); do [ -f "$W/m$i/result" ] || continue; cat "$W/m$i/result"; grep -q '^FAIL' "$W/m$i/result" && fails=1; done
 }
 mi=0
 mtf "the titles' room without the right end (1.8.8)" sbx '/^    titleMaxRight = MSBDBarTitlesEnd\(titleMaxRight, dateOff \? rightLead : rightLeadOther, endsGap\);$/d'
@@ -262,10 +271,11 @@ mtf "a whole title narrower than the least room hidden at the titles' end (Go un
 # (the tree's F3 covers the glyph alone: the bars with it first are built and checked -- its button taken away there must be caught)
 grep -q '^static long long DMAPBluetoothState(' "$AP0" && mtf "the AirPods glyph alone left without its button (F3's glyph-alone bars)" ap 's/long long state = views\.count && !battShown \? DMAPBluetoothState\(fg, &stateRead\) : MSBD_AP_BT_HEADPHONES;/long long state = views.count \&\& !battShown ? 0 : MSBD_AP_BT_HEADPHONES; stateRead = views.count \&\& !battShown;/'
 # (1.8.9.7, the multitasking dots in the bar: each of these must be caught by block D)
-mtf "the titles not past the dots (no skip: a title under them)" sbx 's/^        CGFloat past = MSBDNotchSkip\(&gDMNotchNow, x, MIN\(natural\.CGSizeValue\.width, maxW\)\);/        CGFloat past = x;/'
-mtf "the titles stop before the dots (76's bound: the empty gap after them)" sbx 's/^            x = past; maxW = maxRight - x;$/            maxW = 0;/'
-mtf "the app's menus' room checked without the dots (ours pushed out past them)" sbx 's/gDMNotchNow\.n > 0 \? (!?)DMAMNotchRoom/0 ? \1DMAMNotchRoom/'
-mtf "the zone without the title gap (a title's touch area into the dots')" notch 's/\+ \(gap > 0\.0 \? gap : 0\.0\);$/+ 0.0;/'
-mtf "the zone as wide as the dots view alone (narrower than their touch area)" notch 's/\(halfW > kMSBDDotsTouchHalf \? halfW : kMSBDDotsTouchHalf\)/halfW/'
-mtf "only the first dots skipped (Split View's second app's under a title)" notch 's/for \(int i = 0; i < z->n && i < kMSBDNotchMax; i\+\+\) if/for (int i = 0; i < z->n \&\& i < 1; i++) if/'
+mtf "the titles not past the dots (no skip: a title under them)" sbx 's/^        CGFloat past = MSBDNotchSkip\(&gDMNotchNow, x, MIN\(natural\.CGSizeValue\.width, maxW\)\);/        CGFloat past = x;/' D
+mtf "the titles stop before the dots (76's bound: the empty gap after them)" sbx 's/^            x = past; maxW = maxRight - x;$/            maxW = 0;/' D
+mtf "the app's menus' room checked without the dots (ours pushed out past them)" sbx 's/gDMNotchNow\.n > 0 \? (!?)DMAMNotchRoom/0 ? \1DMAMNotchRoom/' D
+mtf "the zone without the title gap (a title's touch area into the dots')" notch 's/\+ \(gap > 0\.0 \? gap : 0\.0\);$/+ 0.0;/' D
+mtf "the zone as wide as the dots view alone (narrower than their touch area)" notch 's/\(halfW > kMSBDDotsTouchHalf \? halfW : kMSBDDotsTouchHalf\)/halfW/' D
+mtf "only the first dots skipped (Split View's second app's under a title)" notch 's/for \(int i = 0; i < z->n && i < kMSBDNotchMax; i\+\+\) if/for (int i = 0; i < z->n \&\& i < 1; i++) if/' D
+mtf_results
 [ "$fails" = 0 ] && echo "test-barends: all pass" || { echo "test-barends: FAILED"; exit 1; }

@@ -170,6 +170,7 @@ static BOOL gOverlayOpenedOverSpotlight = NO;   // (Fit's side question: Spotlig
 static BOOL gOverlayOpenedOverCover = NO;       // (... the Cover Sheet: a tap in Notification Center opened it, until that Cover Sheet goes)
 MSBD_MENU_BAR_SHARED UIView *gPill = nil;      // highlight behind the logo while the menu is open
 static __weak UIButton *gOverlayTitle = nil;   // the title (or status item) whose menu is open (DMAttachMenuHover, DMTitleTapWithMenuOpen)
+static __weak UIView *gOverlayTitleMenu = nil;   // (1.8.9.9, 190-F6: the overlay that menu opened with; gOverlayTitle stays set after it closes)
 
 // Assistive features (1.3.7, audit M-3). VoiceOver, Switch Control, Voice Control and Full Keyboard Access move through our UI by its accessibility elements, so each button of ours says
 // what it is (label), what it shows now (value) and what it does (hint) -- the standard UIAccessibility properties only; nothing changes on the
@@ -1089,6 +1090,23 @@ static UIUserInterfaceStyle DMSystemInterfaceStyle(void) {
     UIUserInterfaceStyle s = [UIScreen mainScreen].traitCollection.userInterfaceStyle;
     return s == UIUserInterfaceStyleUnspecified ? UIUserInterfaceStyleLight : s;
 }
+// 1.8.9.9 (190-F3): an overlay took that appearance once, when it opened (DMMakeOverlayFor below), so a bar menu, a dialog, the Force Quit panel,
+// the Fit question, the Today drop-down or the About panel left open across a switch kept the old one until it was opened again (the bar and the
+// windows switched under it). On the watcher's tick (MSBDCoreInit.x, next to the engines' DMEngineStyleWatch) the open overlay and the TV's
+// Display Settings panel take the current appearance when it differs: one comparison while one is open, nothing when none is. Dynamic colours,
+// blurs and materials follow by themselves; the views with layer colours of their own take them again in their traitCollectionDidChange:.
+static void DMOverlayStyleFollow(void) {
+    if (!MSBD_OVERLAY_STYLE_FOLLOW) return;
+    UIView *o = gOverlay;
+    if (o) {
+        UIUserInterfaceStyle now = DMSystemInterfaceStyle();
+        if (o.overrideUserInterfaceStyle != now) {
+            o.overrideUserInterfaceStyle = now;
+            DMLog([NSString stringWithFormat:@"[overlay] the open menu or panel follows the appearance (%@)", now == UIUserInterfaceStyleDark ? @"dark" : @"light"]);
+        }
+    }
+    DMDispPanelStyleFollow();
+}
 
 // The catch-all's control. 1.8.9.8 (167): the touch that switches to another title's menu (acted on at touch-down: DMTitleTapSwitch) ends here
 // as a cancel, not as a tap outside. The menu it switched from now stays a moment (fading out under the next one, or open until an app's own
@@ -1770,6 +1788,7 @@ static void DMOpenBarTitle(UIButton *b) {
 }
 MSBD_MENU_BAR_SHARED void DMAttachMenuHover(UIControl *overlay, UIView *fg, UIView *host, UIButton *currentButton) {
     gOverlayTitle = currentButton;
+    gOverlayTitleMenu = overlay;
     {
         DMTitleTapSwitch *sw = [DMTitleTapSwitch new];
         sw.fg = fg; sw.host = host; sw.current = currentButton;
@@ -1831,6 +1850,15 @@ MSBD_INTERNAL void MSBDMenu_DMAttachMenuHover(UIControl *overlay, UIView *fg, UI
 MSBD_INTERNAL BOOL MSBDMenu_DMCloseMenusForSwitcher(NSString *which) { return DMCloseMenusForSwitcher(which); }
 MSBD_INTERNAL void MSBDMenu_DMCloseOverlay(void) { DMCloseOverlay(); }
 MSBD_INTERNAL void MSBDMenu_DMCloseOverlaysForScreenOff(void) { DMCloseOverlaysForScreenOff(); }
+MSBD_INTERNAL void MSBDMenu_DMOverlayStyleFollow(void) { DMOverlayStyleFollow(); }
+// 1.8.9.9 (190-F6 fault 3): is a menu of the bar open (a title's or a status item's, not a dialog or question), and is it on the iPad's own screen?
+// 0 none, 1 on the iPad's screen, 2 on another display. The watcher's tick closes the first kind when another app comes forward (OverlayClose.h).
+MSBD_INTERNAL int MSBDMenu_DMBarMenuOpen(void) {
+    UIView *o = gOverlay;
+    if (!o || !gOverlayTitle || gOverlayTitleMenu != o) return 0;   // (a dialog or question opened after a menu: not a bar menu)
+    UIScreen *s = o.window.screen;
+    return (!s || s == [UIScreen mainScreen]) ? 1 : 2;
+}
 MSBD_INTERNAL dispatch_block_t MSBDMenu_DMCloseThen(dispatch_block_t action) { return DMCloseThen(action); }
 MSBD_INTERNAL CGRect MSBDMenu_DMConvertToHost(UIView *view, CGRect rect, UIView *host) { return DMConvertToHost(view, rect, host); }
 MSBD_INTERNAL void MSBDMenu_DMCreateMenuWindow(void) { DMCreateMenuWindow(); }

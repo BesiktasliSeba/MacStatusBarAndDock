@@ -3,9 +3,10 @@
 set -u
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-windowpin.XXXXXX")
-mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 trap 'rm -rf "$W"' EXIT
-awk '/^\/\/ ==== SECTION: WindowPin\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowPin\.h ====$/{exit} f{print}' ../statusbar/MSBDWindowCore.x > "$W/WindowPin.h"   # (Wave 2 M07: WindowPin.h is folded into MSBDWindowCore.x)
+awk '/^\/\/ ==== SECTION: WindowPin\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowPin\.h ====$/{exit} f{print}' "$W/m07view.x" > "$W/WindowPin.h"   # (Wave 2 M07: WindowPin.h is folded into MSBDWindowCore.x)
 R0=../common/WindowPin.h
 rc=0
 
@@ -103,7 +104,7 @@ check_site "WindowPin.h & StatusBar.x: gNativePinnedLayer respects gNativeAway a
      && grep -qF 'MSBDPinRemoveForBundle(&gWindowPinState,' $W/WindowPin.h"
 check_site "WindowPin wired across StatusBar.x, NativeWindow.h, postrm, and crashmap-rules.txt" \
     "grep -q 'DMWindowPinMenuRow' $W/m07/StatusBar.x \
-     && grep -q '^// ==== SECTION: WindowPin.h ====$' ../statusbar/MSBDWindowCore.x \
+     && grep -q '^// ==== SECTION: WindowPin.h ====$' $W/m07view.x \
      && grep -q 'DMWindowPinSyncNative' ../statusbar/MSBDNativeWindowFinder.m \
      && grep -q 'com.besiktasliseba.macstatusbar.windowpin.plist' ../layout/DEBIAN/postrm \
      && grep -q 'target pinWindow piece' crashmap-rules.txt"

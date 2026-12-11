@@ -47,6 +47,7 @@ MSBD_INTERNAL void MSBDDisp_DMDispMenuOpen(UIButton *btn);
 MSBD_INTERNAL BOOL MSBDDisp_DMDispMenuWanted(void);
 MSBD_INTERNAL double MSBDDisp_DMDispNumForKey(NSString *display, const char *part, const char *key, double ipad, double lo, double hi);
 MSBD_INTERNAL void MSBDDisp_DMDispPanelClose(NSString *why);
+MSBD_INTERNAL void MSBDDisp_DMDispPanelStyleFollow(void);
 MSBD_INTERNAL BOOL MSBDDisp_DMDispPanelEscape(NSSet<UIPress *> *presses);
 MSBD_INTERNAL void MSBDDisp_DMDispReload(void);
 MSBD_INTERNAL NSArray<UIScreen *> *MSBDDisp_DMDispScreens(void);
@@ -112,6 +113,7 @@ MSBD_INTERNAL UIWindow * __strong (*MSBDDisp_gExtNoticeWindow_ref(void));
 #define DMDispMenuWanted MSBDDisp_DMDispMenuWanted
 #define DMDispNumForKey MSBDDisp_DMDispNumForKey
 #define DMDispPanelClose MSBDDisp_DMDispPanelClose
+#define DMDispPanelStyleFollow MSBDDisp_DMDispPanelStyleFollow
 #define DMDispPanelEscape MSBDDisp_DMDispPanelEscape
 #define DMDispReload MSBDDisp_DMDispReload
 #define DMDispScreens MSBDDisp_DMDispScreens

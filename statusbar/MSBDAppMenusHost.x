@@ -1156,9 +1156,12 @@ static NSUInteger DMNativeVisibleWindowCount(void) {
 static void DMOpenNativeWindowMenu(UIButton *btn) {
     DMNativeWindow *w = DMNativeActiveApp();
     NSMutableArray *items = [NSMutableArray array];
-    DMRow *(^R)(NSString *, NSString *, dispatch_block_t) = ^DMRow *(NSString *t, NSString *k, dispatch_block_t h) { DMRow *r = [[DMRow alloc] initWithTitle:t enabled:w != nil handler:DMCloseThen(h)]; r.hint = k; return r; };
-    [items addObject:R(@"Minimize", @"⌘M", ^{ [w minimize]; })];
-    [items addObject:R(@"Zoom", nil, ^{ [w zoom]; })];
+    // (174: a row that would do nothing to this window -- Minimize of one that has none, Zoom or a sizing layout of one of a fixed size -- is greyed,
+    //  as a Mac's Window menu has them for About This Mac; AboutWindowMove.h MSBDOwnWindowLayoutAllowed)
+    DMRow *(^RE)(NSString *, NSString *, BOOL, dispatch_block_t) = ^DMRow *(NSString *t, NSString *k, BOOL can, dispatch_block_t h) { DMRow *r = [[DMRow alloc] initWithTitle:t enabled:w != nil && can handler:DMCloseThen(h)]; r.hint = k; return r; };
+    DMRow *(^R)(NSString *, NSString *, dispatch_block_t) = ^DMRow *(NSString *t, NSString *k, dispatch_block_t h) { return RE(t, k, YES, h); };
+    [items addObject:RE(@"Minimize", @"⌘M", w.minimizable, ^{ [w minimize]; })];
+    [items addObject:RE(@"Zoom", nil, w.resizable, ^{ [w zoom]; })];
     [items addObject:[[DMRow alloc] initWithTitle:@"Minimize All Windows" enabled:DMVisibleWindowCount() + DMNativeVisibleWindowCount() > 0 handler:DMCloseThen(^{ DMMinimizeAllWindows(); })]];
     [items addObject:[NSNull null]];
     NSArray *sections = @[ @[ @[@"Fill Screen", @"fill"], @[@"Center", @"center"] ],
@@ -1167,14 +1170,14 @@ static void DMOpenNativeWindowMenu(UIButton *btn) {
     for (NSArray *sec in sections) {
         for (NSArray *e in sec) {
             NSString *name = e[1];
-            [items addObject:R(e[0], nil, ^{ DMNativeLayout(w, name); })];   // (WindowAPI.h: also the window API's and the window keys')
+            [items addObject:RE(e[0], nil, MSBDOwnWindowLayoutAllowed(w.resizable, name.UTF8String), ^{ DMNativeLayout(w, name); })];   // (WindowAPI.h: also the window API's and the window keys')
         }
         [items addObject:[NSNull null]];
     }
     [items addObject:R(@"Bring All to Front", nil, ^{ DMNativeBringAllToFront(w); })];
     // (the Recent Windows Strip, 1.8.8.4: the same rows as the engines' Window menu -- Move to Strip, this window into it, as its Minimize with the
     //  switch on; Show Recent Windows, the strip stepped aside brought out over the windows)
-    if (w && DMRStripOn()) [items addObject:R(@"Move to Strip", nil, ^{ [w minimize]; })];
+    if (w && DMRStripOn()) [items addObject:RE(@"Move to Strip", nil, w.minimizable, ^{ [w minimize]; })];
     if (DMRStripMenuOffered()) [items addObject:[[DMRow alloc] initWithTitle:@"Show Recent Windows" enabled:YES handler:DMCloseThen(^{ DMRStripMenuReveal(); })]];
     [items addObject:[NSNull null]];
     for (DMNativeWindow *x in [gNativeWindows copy]) {

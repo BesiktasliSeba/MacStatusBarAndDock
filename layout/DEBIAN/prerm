@@ -23,4 +23,18 @@ fi
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --uninstall
 fi
+# >>> calculator (1.8.9.9, F43; tools/test-calculatorpkg.sh): our Calculator's registered copy goes with the package (unregistered first: no icon
+# left), and on a downgrade to a version before 1.8.9.9, which does not know it.
+# (1.8.9.9) After the unregistration SpringBoard saves its layout without our icon, a moment later: a respring before that (the one after a removal or
+# a downgrade) starts SpringBoard on a layout that still names a system app that is gone, and it keeps that layout as one to come back to
+# (DesiredIconState.plist, for ever). So the step waits until the layout no longer names it (at most 15 s; reads only). The
+# app's own settings file (it has no data container) goes with it.
+CA=/var/jb/Applications/MacStatusBarCalculator.app
+if [ -d "$CA" ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ] || { [ "$1" = "upgrade" ] && [ -n "$2" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.8.9.9~ 2>/dev/null; }; }; then
+    [ -x /var/jb/usr/bin/uicache ] && /var/jb/usr/bin/uicache -u "$CA" >/dev/null 2>&1; rm -rf "$CA"
+    IS=/var/mobile/Library/SpringBoard/IconState.plist; n=0
+    while [ $n -lt 15 ] && grep -q com.besiktasliseba.calculator "$IS" 2>/dev/null; do sleep 1; n=$((n+1)); done
+    rm -f /var/mobile/Library/Preferences/com.besiktasliseba.calculator.plist
+fi
+# <<< calculator
 exit 0

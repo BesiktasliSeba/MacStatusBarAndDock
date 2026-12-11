@@ -8,6 +8,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tfo" test-fitorder.m
 "$W/tfo"
 fails=0
@@ -20,11 +21,11 @@ msbd_m08_sb() {
 }
 mkdir -p "$W/sb-m08"; msbd_m08_sb ../statusbar "$W/sb-m08/StatusBar.x"
 { awk 'index($0, "#include \"BarReveal.h\"") == 1 {exit} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} {print}' "$W/sb-m08/StatusBar.x"; awk '/^\/\/ ==== SECTION: AerialHeld\.h ====$/{f=1} /^\/\/ ==== the trampolines/{exit} f{print}' ../statusbar/MSBDLegacyEngines.x; awk 'index($0, "#include \"BarReveal.h\"") == 1 {f=1} f{print}' "$W/sb-m08/StatusBar.x"; } > "$W/StatusBar-m09.x"
-mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "../statusbar/MSBDWindowCore.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "../statusbar/MSBDWindowCore.x"; } > "$W/m07/StatusBar.x"
+mkdir -p "$W/m07"; { cat "$W/StatusBar-m09.x"; [ ! -f "../statusbar/MSBDWindowCore.h" ] || awk '/\/\/ \(from StatusBar\.x: /' "../statusbar/MSBDWindowCore.h"; [ ! -f "$W/m07view.x" ] || awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} index($0, "static void DMAerialLockedNote(UIView *stage) {") == 1 {print "static BOOL DMAerialStageLocked(UIView *stage);   // (Aerial\x27s Lock Stage, read by name: with Aerial 5\x27s drag below)"} index($0, "static void DMWindowLayout(NSString *name) {") == 1 {print "static void DMFitFullScreenBackFree(NSString *bundleID);"} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"
 S="$W/m07/StatusBar.x"; MS=../statusbar/MSBDMacSwitcher.m; MSM=../statusbar/MSBDMacSwitcher.m; P=../statusbar/SMFitPlan.h
 fn() { awk -v head="$2" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' "$1" > "$W/fn"; [ -s "$W/fn" ]; }   # (one function of a file, from its first line to its closing brace)
 check "the rule is FitPlan.h's, included by StatusBar.x before SMFitPlan.h and by SMFitPlan.h (whose DMSMFitPlanDecide runs it)" \
-  "awk '/^#include \"FitPlan.h\"/{f=NR} END{exit !f}' ../statusbar/MSBDWindowCore.x && awk '/^#include \"FitPlan.h\"/{f=NR} /^#include \"SMFitPlan.h\"/{s=NR} END{exit !(f && s > f)}' ../statusbar/MSBDStageManager.x && grep -q '^#include \"FitPlan.h\"' $P \
+  "awk '/^#include \"FitPlan.h\"/{f=NR} END{exit !f}' $W/m07view.x && awk '/^#include \"FitPlan.h\"/{f=NR} /^#include \"SMFitPlan.h\"/{s=NR} END{exit !(f && s > f)}' ../statusbar/MSBDStageManager.x && grep -q '^#include \"FitPlan.h\"' $P \
    && grep -q '^static NSDictionary<NSString \*, NSString \*> \*MSBDFitPlanKeepingPlaces(NSArray<NSString \*> \*windows, NSDictionary<NSString \*, NSString \*> \*was) {' ../statusbar/FitPlan.h"
 check "one list of default tiles (DMDefaultSlotNames is FitPlan.h's), and no plan of its own left anywhere (DMFitPlanAfterLeave gone)" \
   "grep -q '^static NSArray<NSString \*> \*DMDefaultSlotNames(NSUInteger n) { return MSBDFitDefaultTiles(n); }' $S && ! grep -q 'DMFitPlanAfterLeave' $S $MS $MSM $P"

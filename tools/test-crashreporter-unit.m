@@ -109,6 +109,7 @@ static NSMutableArray<DMNativeWindow *> *gShownWindows = nil;
 - (void)minimize { _dm_wasMinimized = YES; }
 - (void)dm_minimizeNow { _dm_wasMinimized = YES; }
 - (void)zoom {}
+- (UIView *)dm_titleArea { return nil; }   // (174: the base's, a window that draws its own frame names its own)
 - (BOOL)dm_isChrome:(UIView *)v { return v == _titleBar; }
 @end
 
@@ -153,6 +154,7 @@ MSBD_INTERNAL void MSBDOpenApp(NSString *bundleID) {
     if (bundleID) [gOpenedBundles addObject:bundleID];
 }
 MSBD_INTERNAL void MSBDOpenStatusBarSettings(uint32_t target) { (void)target; }
+MSBD_INTERNAL UIImage *MSBDCoreAppIcon(NSString *bundleID) { (void)bundleID; return nil; }   // (1.8.9.9, 182: the notice card's icon)
 MSBD_INTERNAL BOOL MSBDNativeMayOpen(NSString *what) {
     if (!gNativeMayOpenArgs) gNativeMayOpenArgs = [NSMutableArray array];
     [gNativeMayOpenArgs addObject:(what ?: @"")];

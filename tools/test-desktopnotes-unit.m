@@ -47,6 +47,7 @@ void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old) {
 - (void)minimize {}
 - (void)dm_minimizeNow {}
 - (void)zoom {}
+- (UIView *)dm_titleArea { return nil; }   // (174: the base's, a window that draws its own frame names its own)
 - (BOOL)dm_isChrome:(UIView *)v { (void)v; return NO; }
 @end
 

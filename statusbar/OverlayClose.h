@@ -9,6 +9,18 @@
 #ifndef MSBD_OVERLAY_CLOSE_H
 #define MSBD_OVERLAY_CLOSE_H
 
+// 1.8.9.9 (190-F6 fault 3): a menu of the bar (a title's or a status item's) closes when another app comes forward without a touch on the bar (a
+// link, a shortcut, Siri, a notification, the app under it quitting, Command-Tab): the old app's menu stood open under the new app's name until a
+// tap. As on a Mac, where a menu closes when its app stops being the active one. Only a bar menu on the iPad's own screen and only on a front change
+// there (a TV's bar follows its own front, B69: its menus as before); dialogs and questions never (Fit's side question opens around a launch and
+// decides by itself). A pick in the menu closes it first (as before), so there is nothing left to close then.
+#ifndef MSBD_MENU_CLOSE_ON_FRONT   // (hold switch, ONE: 0 = 1.8.9.8, the menu stays)
+#define MSBD_MENU_CLOSE_ON_FRONT 1
+#endif
+static inline int MSBDMenuClosesOnFront(int barMenuOpen, int onIPadScreen, int frontChanged) {
+    return MSBD_MENU_CLOSE_ON_FRONT && barMenuOpen && onIPadScreen && frontChanged;
+}
+
 // shownNow: Spotlight is showing; shownWhenOpened: the side question noted it showing when it opened (and it has not gone since).
 static inline int MSBDSpotlightCameUp(int shownNow, int shownWhenOpened) { return shownNow && !shownWhenOpened; }
 // What the overlay keeps of that note on a tick: only for as long as that Spotlight stays.

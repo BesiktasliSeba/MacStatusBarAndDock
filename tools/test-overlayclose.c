@@ -34,6 +34,12 @@ int main(void) {
     Expect("Notification Center pulled down over an open menu or question: it came up", MSBDCoverSheetCameUp(1, 0) == 1);
     Expect("  ... none: nothing came up", MSBDCoverSheetCameUp(0, 0) == 0 && MSBDCoverSheetCameUp(0, 1) == 0);
     Expect("  ... that Cover Sheet gone: forgotten, one pulled down later closes it", MSBDCoverSheetStillFromOpen(0, 1) == 0 && MSBDCoverSheetStillFromOpen(1, 1) == 1 && MSBDCoverSheetStillFromOpen(1, 0) == 0);
+    // 1.8.9.9 (190-F6 fault 3): a menu of the bar closes when another app comes forward without a touch on the bar
+    Expect("a bar menu on the iPad's screen, another app came forward: it closes", MSBDMenuClosesOnFront(1, 1, 1) == 1);
+    Expect("  ... no front change (a title-to-title switch, the app's own menu loading): it stays", MSBDMenuClosesOnFront(1, 1, 0) == 0);
+    Expect("  ... a dialog or question (not a bar menu): it stays, whatever came forward", MSBDMenuClosesOnFront(0, 1, 1) == 0 && MSBDMenuClosesOnFront(0, 0, 1) == 0);
+    Expect("  ... a TV bar's menu when the iPad's front changed: it stays (a TV's bar follows its own front)", MSBDMenuClosesOnFront(1, 0, 1) == 0);
+    Expect("  ... the hold MSBD_MENU_CLOSE_ON_FRONT is 1", MSBD_MENU_CLOSE_ON_FRONT == 1);
     printf("overlayclose: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

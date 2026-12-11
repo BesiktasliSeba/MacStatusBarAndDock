@@ -1004,6 +1004,16 @@ static void DMDispPanelWatchTouches(void) {
     if (sb && class_getInstanceMethod(sb, s)) MSHookMessageEx(sb, s, (IMP)DMDispPanelSendEvent, (IMP *)&o_DMDispPanelSendEvent);
     else DMLog(@"[dispsettings] no -[SpringBoard sendEvent:]: the TV's panel keeps the keys while it is open");
 }
+// 1.8.9.9 (190-F3): the open panel's window follows a Light / Dark switch (it took the appearance once at open). The menu module's
+// DMOverlayStyleFollow calls this on the watcher's tick; nothing open: nothing done.
+static void DMDispPanelStyleFollow(void) {
+    UIWindow *w = gDMDispPanelWindow;
+    if (!gDMDispPanel || !w || w.hidden) return;
+    UIUserInterfaceStyle now = DMSystemInterfaceStyle();
+    if (w.overrideUserInterfaceStyle == now) return;
+    w.overrideUserInterfaceStyle = now;
+    DMLog([NSString stringWithFormat:@"[dispsettings] the TV's panel follows the appearance (%@)", now == UIUserInterfaceStyleDark ? @"dark" : @"light"]);
+}
 static void DMDispPanelClose(NSString *why) {
     UIView *p = gDMDispPanel; UIWindow *w = gDMDispPanelWindow;
     gDMDispPanel = nil;
@@ -1576,7 +1586,7 @@ static void DMDSDockHide(int how) {
     last = now; lastState = (long)g.state; lastView = (__bridge void *)g.view;
     UIView *v = g.view;
     CGPoint p = [g locationInView:v];
-    UIScreen *scr = v.window.screen;
+    UIScreen *scr = [v isKindOfClass:[UIWindow class]] ? ((UIWindow *)v).screen : v.window.screen;   // (its recognizers sit on the TV's windows: a window's -window is nil)
     CGPoint s = scr ? [v convertPoint:p toCoordinateSpace:scr.coordinateSpace] : p;
     id svc = DMCall(objc_getClass("BKSMousePointerService"), @"sharedInstance");
     SEL gp = sel_registerName("globalPointerPosition");
@@ -2221,6 +2231,7 @@ MSBD_INTERNAL void MSBDDisp_DMDispMenuOpen(UIButton *btn) { DMDispMenuOpen(btn);
 MSBD_INTERNAL BOOL MSBDDisp_DMDispMenuWanted(void) { return DMDispMenuWanted(); }
 MSBD_INTERNAL double MSBDDisp_DMDispNumForKey(NSString *display, const char *part, const char *key, double ipad, double lo, double hi) { return DMDispNumForKey(display, part, key, ipad, lo, hi); }
 MSBD_INTERNAL void MSBDDisp_DMDispPanelClose(NSString *why) { DMDispPanelClose(why); }
+MSBD_INTERNAL void MSBDDisp_DMDispPanelStyleFollow(void) { DMDispPanelStyleFollow(); }
 MSBD_INTERNAL BOOL MSBDDisp_DMDispPanelEscape(NSSet<UIPress *> *presses) { return DMDispPanelEscape(presses); }
 MSBD_INTERNAL void MSBDDisp_DMDispReload(void) { DMDispReload(); }
 MSBD_INTERNAL NSArray<UIScreen *> *MSBDDisp_DMDispScreens(void) { return DMDispScreens(); }

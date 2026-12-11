@@ -541,6 +541,17 @@ static int TRun(TScene s, TResult *out, NSString **frames, NSString **masked, in
 }
 static int gFails = 0, gTight = 0, gBand = 0, gAPBars = 0, gAPGlyphBars = 0, gPillBars = 0;
 static double gTightGap = 1e9; static NSString *gTightAt;
+// TB_ONLY (1.8.9.9): only the named blocks of the check, comma-separated: main (the bars, C1-C10 and S0-S9), S10, real (the real title sets),
+// D (the multitasking dots), C6 (C6 / C8). A made-to-fail copy runs the block that must catch it instead of every bar before that block: each of
+// those copies ran the whole matrix first, ~12 min each on the Intel Mac, and the full test never finished under a 2 h cap (until 1.8.9.9).
+static int TBOnly(const char *blk) {
+    const char *o = getenv("TB_ONLY");
+    if (!o || !*o) return 1;
+    size_t n = strlen(blk);
+    for (const char *p = o; (p = strstr(p, blk)); p += n)
+        if ((p == o || p[-1] == ',') && (p[n] == 0 || p[n] == ',')) return 1;
+    return 0;
+}
 static void TCheck(BOOL ok, NSString *what) {   // (TB_FIRST: stop at the first failure -- the made-to-fail copies)
     if (ok) return;
     gFails++; if (gFails <= 40) printf("FAIL  %s\n", what.UTF8String);
@@ -1007,7 +1018,7 @@ int main(int argc, char **argv) {
         const char *locs[] = { "en_US", "en_US", "zh_TW", "en_US", "en_US" };
         int fails0 = 0;
         int quick = getenv("TB_QUICK") != NULL;   // (a short run while working on it: no Home button, no other region; never the test's verdict)
-        for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++)
+        for (int size = 0; size < (TBOnly("main") ? 3 : 0); size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++)
         for (int home = 0; home < 2 - quick; home++) for (int rtl = 0; rtl < 2; rtl++) for (int region = 0; region < 2 - quick; region++) for (int startOff = 0; startOff < 2; startOff++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)
             TScene s = { kWidths[wi], size, home, right, left, rtl, region, startOff, locs[right] };
             TResult rOff; NSString *frOff = nil;
@@ -1066,7 +1077,7 @@ int main(int argc, char **argv) {
         //  19 pt at Default, is its last title): every bar with the switch on, S0-S9 on each (the main loop's numbers kept apart). The bars above, then
         //  every portrait width from 736 to 840 pt at Default: there the strip's last page held another title and Go, within 11 pt of the titles' end,
         //  and Go was hidden on every page (the review's find: DMLayoutTitle's least room is for a title cut short)
-        {
+        if (TBOnly("S10")) {
             int f0 = gFails, n = 0, sb = gStripBars, ss = gStripSame, sn = gStripNoRoom, sp = gStripPages, sc = gStripCut, so = gStripOursBars, sg = gStripGoLast, sq = gStripGoPair;
             double snm = gStripNoRoomMax; NSString *sna = gStripNoRoomAt;
             gTEngine = DMEngineNone; gTNoExtras = YES;
@@ -1090,7 +1101,7 @@ int main(int argc, char **argv) {
         //  (each iPad in portrait and landscape, a TV) x Menu Bar Size x right end x Home button or not x right to left, the switch off and on: C1,
         //  C2 (the room used, no gap wider than a title gap), C5, C9, C10, C7, and S0-S11 on every strip; then the owner's case on its own: the 11"
         //  in landscape (1194 pt), Default, Safari in front
-        {
+        if (TBOnly("real")) {
             int f0 = gFails, n = 0, strips0 = gStripBars, same0 = gStripSame;
             for (int left = 3; left < 6; left++) for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++)
             for (int home = 0; home < 2 - quick; home++) for (int rtl = 0; rtl < 2; rtl++) { @autoreleasepool {
@@ -1121,9 +1132,9 @@ int main(int argc, char **argv) {
                    gFails > f0 ? "FAIL" : "PASS", n, gStripBars - strips0, gStripSame - same0, rm.names, rm.rightLead, rm.titlesEnd, rm.dateShown ? "shown" : "gone");
             gStripBars = strips0; gStripSame = same0;
         }
-        TDotsBlock(locs, quick);   // (D, 1.8.9.7: the multitasking dots in the bar)
+        if (TBOnly("D")) TDotsBlock(locs, quick);   // (D, 1.8.9.7: the multitasking dots in the bar)
         // C6: right to left, every frame mirrored; C8: from either date state the same bar after one layout
-        for (int sm = 0; sm < 2; sm++)
+        for (int sm = 0; sm < (TBOnly("C6") ? 2 : 0); sm++)
         for (int size = 0; size < 3; size++) for (int wi = 0; wi < kNW; wi++) for (int right = 0; right < kNR; right++) for (int left = 0; left < 3; left++) for (int home = 0; home < 2 - quick; home++) { @autoreleasepool {   // (each bar its own pool: the harness kept every bar's autoreleased objects to its end)
             gScrollMenus = sm;
             TScene a = { kWidths[wi], size, home, right, left, 0, 0, 0, locs[right] }, b = a, o = a; b.rtl = 1; o.startOff = 1;

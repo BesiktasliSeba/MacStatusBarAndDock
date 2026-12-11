@@ -55,6 +55,12 @@ SUBPROJECTS += ejecthelper
 SUBPROJECTS += chargehelper
 # The LNPopupController race guard alone, for the package managers built on that library (Sileo, Zebra), which get no other part: popupguard/.
 SUBPROJECTS += popupguard
+# 1.8.9.9 (F43): our Calculator for iPadOS 15-17 (calculatorapp/: an app staged next to the parts, registered by the postinst on 15-17 only).
+# Its hold switch MSBD_CALCULATOR_SHIPPED (calculatorapp/engine/CalcShip.h) decides whether it is built and packaged at all.
+MSBD_CALC := $(shell sed -n 's/^\#define MSBD_CALCULATOR_SHIPPED \([01]\).*/\1/p' calculatorapp/engine/CalcShip.h)
+ifeq ($(MSBD_CALC),1)
+SUBPROJECTS += calculatorapp
+endif
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 include $(THEOS_MAKE_PATH)/library.mk
@@ -89,6 +95,8 @@ internal-stage::
 	  perl -e 'alarm 60; exec @ARGV' -- xcrun nm -gU -arch $$a "$$P/MacStatusBarCore.dylib" | grep " T _$$s$$" > /dev/null || { echo "the window API's $$s is not exported from MacStatusBarCore ($$a): KeyPilot finds it by that name (statusbar/WindowAPI.h)"; exit 1; }; \
 	done; done; \
 	python3 -I tools/check-crosspart-exports.py . "$$P"; \
+	[ ! -e "$$T/Applications" ] || { echo "nothing of ours goes under /Applications in the package: the Calculator is staged next to the parts (F43)"; exit 1; }; \
+	if [ "$(MSBD_CALC)" = 1 ]; then [ -x "$$P/Calculator.app/Calculator" ] && [ -f "$$P/Calculator.app/Info.plist" ] || { echo "the Calculator app is missing next to the parts (F43, calculatorapp/)"; exit 1; }; fi; \
 	{ echo "commit $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "dirty $$(if [ -n "$$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then echo 1; else echo 0; fi)"; \
 	  echo "debug $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),1,0)"; echo "version $(MSBD_BUILD_VERSION)"; } > "$$P/BuildInfo.txt"$(ECHO_END)

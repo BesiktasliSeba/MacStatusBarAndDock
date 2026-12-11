@@ -14,6 +14,8 @@
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 R0=${HAM_RULES:-crashmap-rules.txt}; D0=${HAM_SB_DIR:-../statusbar}
+# (1.8.9.9 split MSBDWindowCore.x into unit files: the checks read a copy of the folder where MSBDWindowCore.x is the module as one text)
+if [ -f "$D0/MSBDWindowCoreInternal.h" ]; then mkdir -p "$W/sbv"; cp "$D0"/*.h "$D0/StatusBar.x" "$W/sbv/"; rm -f "$W/sbv/MSBDWindowCoreInternal.h"; python3 -I m07view.py "$D0" > "$W/sbv/MSBDWindowCore.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }; D0=$W/sbv; fi
 
 cat > "$W/check.py" <<'PY'
 import glob, os, re, subprocess, sys

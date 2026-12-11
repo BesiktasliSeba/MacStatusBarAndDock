@@ -1302,14 +1302,17 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     CGRect _panStart;
     MSBDSmoothDrag _moveDrag, _resizeDrag;
     __weak UITouch *_moveDownTouch, *_resizeDownTouch;
+    UIPanGestureRecognizer *_backgroundMove;   // (174: movableByWindowBackground's pan, on the window itself; nil until it is wanted)
 }
 - (UIView *)titleBar { return _titleBar; }
 - (UIView *)contentView { return _content; }
+- (UIView *)dm_titleArea { return nil; }
 - (instancetype)initWithTitle:(NSString *)title frame:(CGRect)frame {
     CGFloat sc = MSBDScreenScaleForWindow(gNativeLayer);
     self = [super initWithFrame:MSBDPixelSnapRect(frame, sc)];
     if (!self) return nil;
     _title = [title copy];
+    _resizable = YES; _minimizable = YES;   // (174: every window so far; About This iPad is neither)
     _appName = @"Finder";
     _minSize = CGSizeMake(420.0, 260.0);
     _titleBarHeight = kNWTitleH; _showsTitle = YES;
@@ -1409,6 +1412,29 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     _gripL.frame = CGRectMake(-kNWGrip / 2.0 + 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);
     _gripR.frame = CGRectMake(b.size.width - kNWGrip / 2.0 - 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);
     for (UIView *g in @[_gripL, _gripR]) { UIView *grip = g.subviews.firstObject; grip.backgroundColor = DMResizeGripColor(self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark); }
+    // (174: a window of a fixed size has no grips -- hidden, they take no touch and dm_takesPoint leaves them out --; one that draws its own frame
+    //  shows none of ours)
+    BOOL noGrips = !self.resizable || self.drawsOwnFrame;
+    if (_gripL.hidden != noGrips) { _gripL.hidden = noGrips; _gripR.hidden = noGrips; }
+    if (_chrome.hidden != self.drawsOwnFrame) _chrome.hidden = self.drawsOwnFrame;
+}
+- (void)setDrawsOwnFrame:(BOOL)own {
+    _drawsOwnFrame = own;
+    self.layer.shadowOpacity = own ? 0.0 : 0.35;   // (its own shadow is the subclass's)
+    [self setNeedsLayout];
+}
+- (void)setResizable:(BOOL)resizable { _resizable = resizable; [self setNeedsLayout]; }
+// (174) A pan anywhere on the window moves it, as a Mac window movable by its background (macOS's About This Mac): the title bar's move, from a
+// pan on the window itself; -gestureRecognizer:shouldReceiveTouch: leaves a control, a text view and content that scrolls to themselves.
+- (void)setMovableByWindowBackground:(BOOL)movable {
+    _movableByWindowBackground = movable;
+    if (movable && !_backgroundMove) {
+        _backgroundMove = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(dm_move:)];
+        _backgroundMove.maximumNumberOfTouches = 1;
+        _backgroundMove.delegate = self;
+        [self addGestureRecognizer:_backgroundMove];
+    }
+    _backgroundMove.enabled = movable;
 }
 - (void)dm_light:(UIButton *)b {
     if (DMGARefuses(@"window traffic light")) return;   // (Guided Access: also when an assistive feature presses it -- the windows are away then anyway)
@@ -1440,7 +1466,25 @@ static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRec
         if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_moveDrag); _moveDownTouch = t; }
         CGPoint p = [t locationInView:sup];
         MSBDSmoothDragNoteDown(&_moveDrag, (uintptr_t)(__bridge void *)t, t.timestamp, p.x, p.y);
+    } else if (g == _backgroundMove) {   // (174: the window's background; its title area always, content that scrolls never -- AboutWindowMove.h)
+        if (!self.movableByWindowBackground) return NO;
+        UIView *title = [self dm_titleArea];
+        BOOL inTitle = title && [t.view isDescendantOfView:title], onControl = NO, onText = NO, onScroll = NO;
+        for (UIView *v = t.view; v && v != self; v = v.superview) {
+            if ([v isKindOfClass:[UIControl class]]) onControl = YES;
+            else if ([v isKindOfClass:[UITextView class]]) onText = YES;
+            else if ([v isKindOfClass:[UIScrollView class]]) {
+                UIScrollView *s = (UIScrollView *)v;
+                if (s.scrollEnabled && (s.contentSize.height > s.bounds.size.height + 0.5 || s.contentSize.width > s.bounds.size.width + 0.5)) onScroll = YES;
+            }
+        }
+        if (!MSBDOwnWindowBackgroundMoves(inTitle, onControl, onText, onScroll)) return NO;
+        UITouch *had = _moveDownTouch;
+        if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_moveDrag); _moveDownTouch = t; }
+        CGPoint p = [t locationInView:sup];
+        MSBDSmoothDragNoteDown(&_moveDrag, (uintptr_t)(__bridge void *)t, t.timestamp, p.x, p.y);
     } else if (g.view == _gripL || g.view == _gripR) {
+        if (!self.resizable) return NO;   // (174: a window of a fixed size has no resize: its grips are hidden too)
         UITouch *had = _resizeDownTouch;
         if (!had || had == t || had.phase == UITouchPhaseEnded || had.phase == UITouchPhaseCancelled) { MSBDSmoothDragClearDown(&_resizeDrag); _resizeDownTouch = t; }
         CGPoint p = [t locationInView:sup];
@@ -1579,6 +1623,9 @@ static CGRect DMNativeDockTarget(void) {
     return CGAffineTransformScale(t, k, k);
 }
 - (void)minimize {   // (put away into the Dock's Finder icon; the icon / the Window menu / File > New Finder Window bring it back)
+    // (174: one that can not be minimized stays as it is, whichever way it was asked -- its yellow light, Command-M, the Window menu, Move to Strip,
+    //  Minimize All Windows, Home Minimizes Windows: every one of them comes here)
+    if (!self.minimizable) { DMLog([NSString stringWithFormat:@"[native] %@: minimize asked, this window has none", self.title ?: @"a window"]); return; }
     // (into its app's card in the Recent Windows Strip while that is on, 1.8.8.4: RecentStrip.h; else the Dock's Finder icon as before)
     CGRect strip = DMRStripNativeFlight(self, YES);
     CGRect target = CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
@@ -1598,6 +1645,7 @@ static CGRect DMNativeDockTarget(void) {
     DMRStripNativeLanded(self);
 }
 - (void)dm_minimizeNow {
+    if (!self.minimizable) return;   // (174: as -minimize)
     self.dm_wasMinimized = YES;
     self.hidden = YES;
     DMNativeWindow *next = nil; for (DMNativeWindow *w in gNativeWindows) if (!w.hidden) next = w;
@@ -1607,6 +1655,7 @@ static CGRect DMNativeDockTarget(void) {
 // (a placement of ours like the Window menu's: the title bar's frame from before follows it -- zoomed from elsewhere, that frame is the way back;
 //  back from the zoom, none -- WindowKeys.h DMTitleRecordNativeTo, review 1.8.3 L1)
 - (void)zoom {
+    if (!self.resizable) { DMLog([NSString stringWithFormat:@"[native] %@: zoom asked, this window keeps its size", self.title ?: @"a window"]); return; }   // (174: green, the Window menu, the title double-tap)
     self.layoutName = nil;
     if (!CGRectIsNull(self.restoreFrame)) {
         CGRect r = DMNativeClamp(self.restoreFrame, self.minSize);
@@ -1640,6 +1689,7 @@ __attribute__((noinline)) static BOOL DMNativeHandlePress(UIPress *p) {   // (ke
     DM_FEATURE_MARK("native-keys");
     id w = DMNativeActiveApp();
     if (!w || !p.key) return NO;
+    if (!MSBDOwnWindowTakesKey(gOverlay != nil, p.key.keyCode == UIKeyboardHIDUsageKeyboardEscape)) return NO;   // (174: an open menu's Esc -- AboutWindowMove.h)
     BOOL own = [w respondsToSelector:@selector(dm_handleKey:)];
     BOOL done = own ? ((BOOL (*)(id, SEL, id))objc_msgSend)(w, @selector(dm_handleKey:), p.key) : DMNativeWindowKeys(w, p.key);
     if (done) DMLog([NSString stringWithFormat:@"[native] key 0x%02lx (modifiers 0x%lx) handled by %@%@", (long)p.key.keyCode, (long)p.key.modifierFlags, [w title], own ? @"" : @" (the window keys)"]);

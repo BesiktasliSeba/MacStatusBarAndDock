@@ -5,7 +5,9 @@
 // Who does what:
 //  - the root helper (sshtoggled, macsettings/sshtoggled/StorageMeasure.h) measures, only when asked (MSBD_SI_MEASURE, posted by the Settings
 //    app when its Storage page starts sizing): one walk per folder, written to MSBD_SI_STATE, then MSBD_SI_UPDATED. Nothing runs at rest.
-//  - the Settings app (macsettings/StorageItems.x) shows the rows and takes exactly their bytes out of System Data, so the page still adds up.
+//  - the Settings app (macsettings/StorageItems.x) shows the rows and takes exactly their bytes out of the page's figure that holds them, so the
+//    page still adds up: a row on the Preboot volume (inside a rootless jailbreak such as Dopamine's /var/jb, which lives there) out of iPadOS's
+//    figure on 16 and later (Apple counts the system and Preboot volumes as iPadOS there; MSBDSIPrebootInOS), every other row out of System Data.
 //
 // What a row is (each only when it exists; MSBDSIKind):
 //  - Jailbreak: the jailbreak's own folder (/var/jb, resolved) minus every other row inside it.
@@ -26,10 +28,9 @@
 #include <ctype.h>
 #include <strings.h>
 
-#define MSBD_SI_DOMAIN   "com.besiktasliseba.macsettings"
-#define MSBD_SI_KEY      "storageItems"                                       // (the switch; MSBD_SI_DEFAULT when missing)
-#define MSBD_SI_DEFAULT  0                                                    // (KT decides the shipped default: 1.8.9.8 toggle list)
-#define MSBD_SI_CHANGED  "com.besiktasliseba.macsettings/storageItemsChanged"
+#ifndef MSBD_SI_ON         // (hold switch, 1.8.9.9: always on for everyone, no Settings switch (KT 10 Dec). 0 = Apple's stock page everywhere.
+#define MSBD_SI_ON       1 //  1.8.9.8's switch key is never read again: a value stored by 1.8.9.8 changes nothing)
+#endif
 #define MSBD_SI_MEASURE  "com.besiktasliseba.storageitems.measure"            // (Settings -> helper: measure now)
 #define MSBD_SI_UPDATED  "com.besiktasliseba.storageitems.updated"            // (helper -> Settings: a new result is written)
 #ifndef MSBD_SI_STATEDIR   // (tools/test-storageitems.sh points these three at a scratch folder)
@@ -125,6 +126,19 @@ static inline uint64_t MSBDSIFileBytes(uint64_t alloc, int hasAttrs, uint64_t pr
 // counted twice: the page stays as it is). rowsTotal 0 = nothing to show.
 static inline int MSBDSIFits(uint64_t systemData, uint64_t rowsTotal) {
     return rowsTotal > 0 && rowsTotal <= systemData;
+}
+// (1.8.9.9) Where the bytes of a row on the Preboot volume are on the page: iPadOS 16, 17 and 18 count the system and Preboot volumes as
+// "iPadOS" (measured: 16.7.7 iPadOS 11.92 GB for system 4.40 + Preboot 6.20 GB; 17.5.1 11.72 for 5.33 + 6.13; 18.5 15.72 for 6.71 + 8.96), so a
+// jailbreak there was never in System Data; 15 does not (15.6.1: iPadOS 8.88 GB with a 117.9 GB Preboot), it is in System Data. Taking the
+// jailbreak out of System Data on 16-18 counted it twice and could take System Data below 0 (16.7.7, measured: rows 3.52 GB, System Data 3.33 GB; the
+// page shows no size then).
+static inline int MSBDSIPrebootInOS(int iPadOSMajor) {
+    return iPadOSMajor >= 16;
+}
+// Can the rows be shown, each part out of its own figure: osRows (on the Preboot volume, where MSBDSIPrebootInOS) out of iPadOS's, sdRows out of
+// System Data's. Each must fit in its figure (a larger one means something is counted twice: the page stays as it is). Nothing to show: no.
+static inline int MSBDSIFitsSplit(uint64_t osFigure, uint64_t osRows, uint64_t systemData, uint64_t sdRows) {
+    return (osRows > 0 || sdRows > 0) && osRows <= osFigure && sdRows <= systemData;
 }
 // Is a result recent enough to show at once? usedNow / usedThen: the disk's used bytes now and when it was measured.
 static inline int MSBDSIFresh(uint64_t usedNow, uint64_t usedThen, int complete) {

@@ -441,4 +441,41 @@ MSBD_INTERNAL BOOL MSBDCoreBridgeSend(NSString *bundleID, unsigned long channel,
 MSBD_INTERNAL NSSet<NSString *> *MSBDFinderHiddenApps(void) { return [NSSet set]; }
 MSBD_INTERNAL int MSBDDriveIconStyleStored(void) { return 0; }
 MSBD_INTERNAL UIImage *MSBDDrivePictureInStyle(int kind, CGFloat side, int style) { (void)kind; (void)side; (void)style; return [UIImage new]; }
+// (174: About This iPad is one of the native windows on the iPad's screen -- MSBDSystemMenus.m's DMAboutWindow: the base it is made of and the
+//  bridges it opens with. No host (gMSBDStubNativeHost nil): DMShowAbout takes 1.8.9.8's panel; a host: the windows shown are listed in
+//  gMSBDStubNativeWindows (this desktop's), gMSBDStubAwayNatives stands for the other desktops')
+UIView *gMSBDStubNativeHost = nil;
+NSMutableArray<DMNativeWindow *> *gMSBDStubNativeWindows = nil, *gMSBDStubAwayNatives = nil;
+__weak DMNativeWindow *gMSBDStubNativeActive = nil;
+int gMSBDStubNativeActivations = 0;
+@implementation DMNativeWindow
+- (instancetype)initWithTitle:(NSString *)title frame:(CGRect)frame {
+    if (!(self = [super initWithFrame:frame])) return nil;
+    _title = [title copy]; _appName = @"Finder"; _resizable = YES; _minimizable = YES; _restoreFrame = CGRectNull; _minSize = CGSizeMake(420.0, 260.0);
+    return self;
+}
+- (BOOL)dm_takesPoint:(CGPoint)q { return CGRectContainsPoint(self.frame, q); }
+- (void)show {
+    self.hidden = NO;
+    if (gMSBDStubNativeHost && self.superview != gMSBDStubNativeHost) [gMSBDStubNativeHost addSubview:self];
+    if (!gMSBDStubNativeHost) return;
+    if (!gMSBDStubNativeWindows) gMSBDStubNativeWindows = [NSMutableArray array];
+    if (![gMSBDStubNativeWindows containsObject:self]) [gMSBDStubNativeWindows addObject:self];
+    [self activate];
+}
+- (void)activate { gMSBDStubNativeActive = self; gMSBDStubNativeActivations++; if (self.onActiveChanged) self.onActiveChanged(self, YES); }
+- (void)close { if (self.onClose) self.onClose(self); [gMSBDStubNativeWindows removeObjectIdenticalTo:self]; [self removeFromSuperview]; }
+- (void)minimize {}
+- (void)dm_minimizeNow {}
+- (void)zoom {}
+- (BOOL)dm_isChrome:(UIView *)v { (void)v; return NO; }
+- (UIView *)dm_titleArea { return nil; }
+@end
+MSBD_INTERNAL BOOL MSBDNativeMayOpen(NSString *what) { (void)what; return YES; }
+MSBD_INTERNAL CGRect MSBDNativeDesktop(void) { return gMSBDStubUsableArea; }
+MSBD_INTERNAL UIView *MSBDNativeHost(void) { return gMSBDStubNativeHost; }
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDCoreNativeWindows(void) { return gMSBDStubNativeWindows ?: @[]; }
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDCoreMSWAwayNatives(void) { return gMSBDStubAwayNatives ?: @[]; }
+MSBD_INTERNAL NSNumber *MSBDCoreMSWNativeDeskOf(DMNativeWindow *w) { (void)w; return nil; }
+MSBD_INTERNAL UIUserInterfaceStyle MSBDMenu_DMSystemInterfaceStyle(void) { return UIUserInterfaceStyleLight; }
 #endif

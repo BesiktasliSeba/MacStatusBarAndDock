@@ -42,6 +42,21 @@ PLIST
     else
         rm -f "$PL/MacStatusBarAndDock-MacStatusBarPrefs.plist" "$PL/MacStatusBarAndDock-DockMagnificationPrefs.plist"
     fi
+    # >>> calculator (1.8.9.9, F43; tools/test-calculatorpkg.sh runs this block): our Calculator on iPadOS 15, 16 and 17 (18 has Apple's). The
+    # package stages it next to the parts, never under /Applications; a copy is registered here with uicache, on that one path only (-p, never
+    # -a), and replaced on every update as a new copy (never written over a binary that ran: same bundle id, so its state stays). On 18, or with
+    # the app no longer in the package, a copy left from before is unregistered and removed. An iPadOS the helper cannot tell: left as it is.
+    CS=/var/jb/usr/lib/MacStatusBarAndDock/Calculator.app; CA=/var/jb/Applications/MacStatusBarCalculator.app; UC=/var/jb/usr/bin/uicache
+    if [ -d "$CS" ] && [ -n "$OSMAJ" ] && [ "$OSMAJ" -ge 15 ] 2>/dev/null && [ "$OSMAJ" -le 17 ] 2>/dev/null; then
+        if rm -rf "$CA.new" && cp -R "$CS" "$CA.new" && rm -rf "$CA" && mv "$CA.new" "$CA" && [ -x "$UC" ] && "$UC" -p "$CA" >/dev/null 2>&1; then :
+        else echo "MacStatusBar&Dock: Calculator could not be added to the Home Screen (uicache)." >&2; fi
+    elif [ -d "$CA" ] && { [ ! -d "$CS" ] || { [ -n "$OSMAJ" ] && [ "$OSMAJ" -ge 18 ] 2>/dev/null; }; }; then
+        [ -x "$UC" ] && "$UC" -u "$CA" >/dev/null 2>&1; rm -rf "$CA"
+        IS=/var/mobile/Library/SpringBoard/IconState.plist; n=0   # (as the prerm: SpringBoard's layout saved without it before any respring)
+        while [ $n -lt 15 ] && grep -q com.besiktasliseba.calculator "$IS" 2>/dev/null; do sleep 1; n=$((n+1)); done
+        rm -f /var/mobile/Library/Preferences/com.besiktasliseba.calculator.plist
+    fi
+    # <<< calculator
     $L unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
     $L load /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
     # the Charge Limit's job (chargehelper/): (re)started; it holds nothing unless a Charge Limit is set in Settings > Battery. Asked to let go of

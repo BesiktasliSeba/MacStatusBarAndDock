@@ -6,9 +6,10 @@ set -e
 cd "$(dirname "$0")"
 FIXDIR="$PWD/crash-fixtures"
 W=$(mktemp -d); export FIX="$FIXDIR" REPORTS="$W/reports"
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
-mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 cleanup() {   # (the domains go, and their empty files -- com.besiktasliseba.macstatusbar only when this script made it, for the Mac Switcher lines)
   for d in com.besiktasliseba.macstatusbaranddock com.besiktasliseba.test-crashstep com.besiktasliseba.test-crashstep.displays com.besiktasliseba.test-crashstep.dock ${MSW_DOMAIN_MADE:+com.besiktasliseba.macstatusbar}; do
     defaults delete $d >/dev/null 2>&1 || true
@@ -266,7 +267,7 @@ got = [first(fil, n) for n in ('MSWDisplays.h', 'MSBDMacSwitcher.m')]   # (Wave 
 check(got == ['macSwitcher'] * 2, 'the Mac Switcher\'s desktops per display (MSWDisplays.h) are the Mac Switcher\'s, with its other files (got %s)' % got)
 got = [first(sym, n) for n in ('_DMPinSMContentLayout', '_DMPinSMTapForward', '_DMPinSMClickForward', '_DMPinSMTapCard', '_DMPinTouchInsideHigherPinnedCard', '_DMPinAfterSMClickForward')]
 check(got == ['transparent'] * 3 + ['pinWindow'] * 3, 'Pin Window\'s three Stage Manager hook wrappers are passed over, while DMPinSMTapCard, DMPinTouchInsideHigherPinnedCard and DMPinAfterSMClickForward map to pinWindow (got %s)' % got)
-wp = (open('../statusbar/WindowPin.h').read() if __import__('os').path.exists('../statusbar/WindowPin.h') else re.search(r'^// ==== SECTION: WindowPin\.h ====\n([\s\S]*?)^// ==== END SECTION: WindowPin\.h ====$', open('../statusbar/MSBDWindowCore.x').read(), re.M).group(1))   # (Wave 2 M07: folded into MSBDWindowCore.x)
+wp = (open('../statusbar/WindowPin.h').read() if __import__('os').path.exists('../statusbar/WindowPin.h') else re.search(r'^// ==== SECTION: WindowPin\.h ====\n([\s\S]*?)^// ==== END SECTION: WindowPin\.h ====$', __import__('subprocess').run([__import__('sys').executable, '-I', 'm07view.py', '../statusbar'], stdout=-1, check=True).stdout.decode('utf-8', 'replace'), re.M).group(1))   # (Wave 2 M07: folded into MSBDWindowCore.x)
 ok_pin_noinline = ('__attribute__((noinline)) static BOOL DMPinTouchInsideHigherPinnedCard(' in wp
                    and '__attribute__((noinline)) static void DMPinAfterSMClickForward(' in wp
                    and '__attribute__((noinline)) static UIView *DMPinSMTapCard(' in wp

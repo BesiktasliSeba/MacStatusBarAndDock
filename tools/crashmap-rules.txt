@@ -78,6 +78,9 @@ target shakePointer pref com.besiktasliseba.macstatusbar shakePointerToLocate 0 
 target memoryMenu piece Optimize Performance|the Memory Monitor
 target crashReporter pref com.besiktasliseba.macstatusbar crashReporterEnabled 0 1 Crash Reporter|the Crash Reporter
 target aboutClassic pref com.besiktasliseba.macstatusbar aboutWindowStyle 0 0 offtext=modern About This iPad Style|the Classic About This iPad window
+# About This iPad as a window of its own (174, 1.8.9.9; common/AboutWindowMove.h): a crash in its window's code puts it on the skip list, and
+# About This iPad opens as 1.8.9.8's panel over the windows until Turn Back On
+target aboutWindow piece About This iPad|About This iPad as a window of its own
 # Show Resize Handles (1.8.9.5; statusbar/ShowResizeHandles.h, common/ShowResizeHandlesRule.h): Always ("always", or never set) reads as off; Front
 # Window Only ("front") and Never ("never") read as on, and a crash pinned here resets the choice to "always"
 target showResizeHandles pref com.besiktasliseba.macstatusbar showResizeHandles 0 0 offtext=always Show Resize Handles|Show Resize Handles
@@ -359,6 +362,12 @@ sym MacStatusBarCore ^(?!.*\.cold\.\d+$)_*MSBDInput(Core)?_ transparent
 # out of line (before the DMAM and DMAutoHide name rules below, which would take some of them)
 sym MacStatusBarCore ^_(DMMenuSize|DMMenuRowH|DMMenuTextPt|DMLogMenuGeometry|DMOpenSpotlight|DMAMHideSlots|DMVPNGlyph|DMAutoHideLayout|DMBarNoteOrigHidden|DMBarRevealTick|DMTVBarHeight|DMAutoHidePointerOnTV|DMAutoHideTVPointer|DMBarRevealEnd|DMMenuBarKnownHeight|DMEdgeStripAtScreenPoint|DMBarItemScale|DMLogoInkAt100|DMTabularFont|DMShiftLabel|DMIsDateLabel|DMLayoutWithoutClock|DMAttachIfFilled|DMBarShownItems|DMBarFadeBack)$ transparent
 sym MacStatusBarCore ^-\[DMShiftBakeRecognizer\s(start|setStart:)\]$ menuBarSize   # (its synthesized accessors: the split's pair 4 puts its @interface in MSBDMenuBarInternal.h, whose lines gave them stock; 1.8.9.7 had it in the MenuBarSizeProudLock group)
+# the 1.8.9.9 split of the window core module (MSBDWindowCore.x into unit files, moves only): as the menu bar split above, a
+# function the one-file build always inlined (no symbol of its own in 1.8.9.8's map) is called across the module's files now, so it
+# has a symbol; a crash in it is its caller's, as when its code ran inside the caller: transparent. Each split pair adds the ones it
+# leaves out of line (before the name rules below, which would take some of them: DMMinimize, the engines' DM* rule)
+sym MacStatusBarCore ^_(DMMinimize|DMAerialMoveStage|DMCurrentLayoutName|DMHalfQuarterAvailable|DMLaunchWaitsForBack|DMSnapBegin|DMSnapEnd|DMSpotlightShown|DMSwapHalfWithQuarter|DMAppSizesSkipped|DMSnapMoveEndedV|DMSnapOff|DMDockSideThicknessChanged|DMKeepWindowedSettings|DMLayoutNoteHold|DMPassWindowFrameToShownScene|DMShortSceneID|DMStormBrakeDrops|DMWatchSceneStorm|DMWindowSettingsInScreenTerms|DMZetsuHoldBackWhileLocked)$ transparent
+sym MacStatusBarCore ^-\[DMBlockLink\s(block|setBlock:|link|setLink:)\]$ windowingEnabled   # (its synthesized accessors: the split's pair 4 puts its @interface in MSBDWindowCoreInternal.h, whose lines gave them stock; 1.8.9.8 had it in MSBDWindowCore.x under the window engine's section: windowingEnabled, kept)
 # the Menu Bar module's trampolines (Wave 2 M04: MSBDMenu_<name> in MSBDMenuBar.x and, since the 1.8.9.8 split, its unit files;
 # MSBDMenuCore_<name> at the end of StatusBar.x):
 # each function trampoline whose function had a symbol of its own in the baseline map takes that function's switch; the rest pass through
@@ -601,6 +610,7 @@ sym MacStatusBarCore ^(_*(DMMem(Mon|Menu|Apply|Fmt|Running|Relaunch|Engine|Open)
 file MacStatusBarCore ^(MSBDCrashReporter\.m|CrashReporterRule\.h)$ crashReporter
 sym MacStatusBarCore ^(_*DMCrash|_*MSBDCrashReporter|_*MSBDOpenLatestSpringBoardCrashReport|[-+]\[(DMCrashReportWindow|MSBDCrashSummary|MSBDPendingExit|MSBDCrashJoinTracker|MSBDCrashRateLimiter)\s) crashReporter
 sym MacStatusBarCore ^(_*DMAboutAttachSmoothDrag|[-+]\[DMAboutSmoothDragTarget\s) transparent
+sym MacStatusBarCore ^(_*DMAboutOpenAsWindow|([0-9]*|___[0-9]*)[-+]\[DMAboutWindow\s) aboutWindow
 file MacStatusBarCore ^AboutClassic(Rule)?\.h$ aboutClassic
 sym MacStatusBarCore ^(_*(DMAboutClassic|DMShowClassicAboutWindow|MSBDClassic)|([0-9]*|___[0-9]*)[-+]\[DMAboutClassic(CardView|ButtonFace)\s) aboutClassic
 # the recent windows strip (1.8.8.2 F29): its functions and methods by name (their compiler-split .cold parts have no line to go by), then all of

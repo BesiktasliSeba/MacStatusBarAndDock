@@ -8,6 +8,7 @@ set -u
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-pao.XXXXXX")
 trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 rc=0
 
 check() {
@@ -209,7 +210,7 @@ fi
 # (Wave 2 modules: the republish listener is in MSBDCoreInit.x (M02), the orphan quit in MSBDWindowCore.x (M07), the Aerial pill in
 #  MSBDLegacyEngines.x (M09): the checks read them together with StatusBar.x as one file)
 S="$W/StatusBar-all.x"
-cat ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x ../statusbar/MSBDWindowCore.x ../statusbar/MSBDLegacyEngines.x > "$S" || exit 1
+cat ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x "$W/m07view.x" ../statusbar/MSBDLegacyEngines.x > "$S" || exit 1
 U=../statusbar/MSBDSystemUtilities.m
 
 check_aerial_minus() {

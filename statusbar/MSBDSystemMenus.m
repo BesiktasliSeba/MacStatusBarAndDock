@@ -6990,12 +6990,43 @@ static void DMAboutXShow(UIView *x, BOOL on, double fade) {
 @end
 static const void *kAboutHoverKey = &kAboutHoverKey;
 static void DMAboutAttachSmoothDrag(UIView *win, UIView *handle, UIView *boundsHost);
-static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, NSString *subtitle, NSArray<NSArray *> *groups, NSAttributedString *note, dispatch_block_t moreInfo) {
+// The modern card: its edge and the unlit lights' edges are layer colours, taken again for a new appearance while it is open (1.8.9.9, 190-F3:
+// the overlay follows a switch, DMOverlayStyleFollow; the classic card does the same in DMAboutClassicCardView). 174's builder uses it for both
+// ways About is shown (the panel and the window of its own).
+@interface DMAboutModernCard : UIView
+@property (nonatomic, copy) NSArray<UIView *> *unlitDots;
+@end
+@implementation DMAboutModernCard
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    self.layer.borderColor = [DMAboutCol(edge) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    for (UIView *dot in self.unlitDots) dot.layer.borderColor = [DMAboutCol(lightOffEdge) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+}
+@end
+// ---- 174 (1.8.9.9): one About This iPad window, shown two ways ----
+// Built once (DMAboutBuildModern, DMAboutClassicBuild: the drawn window at 0,0 -- its shadow, card, content and lights -- for a room of the given
+// size, in the given appearance), then shown: as a window of its own on the iPad's desktop (DMAboutWindow, DMAboutOpenAsWindow: moved like a Mac
+// window, on the desktop it was opened on, no resize -- common/AboutWindowMove.h), else as 1.8.9.8's panel over the windows (DMAboutPresentPanel:
+// another display's Apple menu, the hold switch, the crash guard's piece aboutWindow). Its buttons close it the way it was shown (dismiss), then
+// do their part.
+typedef void (^DMAboutDismiss)(dispatch_block_t then);
+@interface DMAboutParts : NSObject
+@property (nonatomic, strong) UIView *win;             // the drawn window: its shadow and its card
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIView *titleArea;       // its top, which moves it
+@property (nonatomic, strong) UIView *redDot;          // the red light (grey while the window is inactive)
+@property (nonatomic, copy) NSArray<UIView *> *unlitDots;
+@property (nonatomic, assign) BOOL classic;
+@property (nonatomic, assign) CGFloat corner;
+@end
+@implementation DMAboutParts
+@end
+static dispatch_block_t DMAboutThen(DMAboutDismiss dismiss, dispatch_block_t then) { return ^{ dismiss(then); }; }
+static DMAboutParts *DMAboutBuildModern(CGSize room, UIUserInterfaceStyle styleNow, UIImage *picture, NSString *title, NSString *subtitle, NSArray<NSArray *> *groups,
+                                        NSAttributedString *note, dispatch_block_t moreInfo, DMAboutDismiss dismiss) {
     const MSBDAboutMetrics *M = &kMSBDAboutMac;
     const CGFloat W = M->width;
-    UIControl *o = DMMakeOverlay(host, 0.0);
-    [o addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];   // (a tap outside closes it)
-    UITraitCollection *style = [UITraitCollection traitCollectionWithUserInterfaceStyle:o.overrideUserInterfaceStyle];   // (for the layers' own colours)
+    UITraitCollection *style = [UITraitCollection traitCollectionWithUserInterfaceStyle:styleNow];   // (for the layers' own colours)
     UIFont *titleF = [UIFont systemFontOfSize:M->titleSize weight:UIFontWeightBold], *subF = [UIFont systemFontOfSize:M->subtitleSize];
     UIFont *rowF = [UIFont systemFontOfSize:M->rowSize], *buttonF = [UIFont systemFontOfSize:M->buttonTextSize], *fineF = [UIFont systemFontOfSize:M->finePrintSize];
     int rows = 0, groupCount = 0;
@@ -7017,20 +7048,20 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
     const CGFloat H = ceil(P.height);
 
     // --- the window: a shadow, the card (its colour, corner and edge), the content in a scroll view under the lights ---
-    CGFloat room = MAX(240.0, o.bounds.size.height - 48.0);
-    CGFloat shownH = MIN(H, room);
-    UIView *win = [[UIView alloc] initWithFrame:CGRectMake(round((o.bounds.size.width - W) / 2.0), round(MAX(32.0, (o.bounds.size.height - shownH) / 2.0)), W, shownH)];
-    win.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    CGFloat roomH = MAX(240.0, room.height - 48.0);
+    CGFloat shownH = MIN(H, roomH);
+    UIView *win = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, shownH)];   // (placed by the way it is shown)
     win.layer.shadowColor = [UIColor blackColor].CGColor; win.layer.shadowOpacity = 0.3; win.layer.shadowRadius = 24.0; win.layer.shadowOffset = CGSizeMake(0, 12.0);
     win.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:win.bounds cornerRadius:M->corner].CGPath;
-    win.accessibilityViewIsModal = YES;
-    UIView *card = [[UIView alloc] initWithFrame:win.bounds];
+    DMAboutModernCard *card = [[DMAboutModernCard alloc] initWithFrame:win.bounds];
+    card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     card.backgroundColor = DMAboutCol(window);
     card.layer.cornerRadius = M->corner; card.layer.cornerCurve = kCACornerCurveContinuous; card.clipsToBounds = YES;
     card.layer.borderWidth = 0.5; card.layer.borderColor = [DMAboutCol(edge) resolvedColorWithTraitCollection:style].CGColor;
     [win addSubview:card];
     UIScrollView *scroll = [[UIScrollView alloc] initWithFrame:card.bounds];
     scroll.contentSize = CGSizeMake(W, H); scroll.showsVerticalScrollIndicator = H > shownH; scroll.alwaysBounceVertical = NO;
+    scroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [card addSubview:scroll];
 
     // --- the picture, the name, the second line ---
@@ -7084,7 +7115,7 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
     __weak UIView *wface = face;
     [more addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { wface.alpha = 0.55; }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
     [more addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { wface.alpha = 1.0; }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit | UIControlEventTouchUpInside];
-    [more addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseThen(moreInfo)(); }] forControlEvents:UIControlEventTouchUpInside];
+    [more addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutThen(dismiss, moreInfo)(); }] forControlEvents:UIControlEventTouchUpInside];
     [scroll addSubview:more];
 
     // --- the fine print (its links open their pages: DMAboutLinks) ---
@@ -7103,6 +7134,8 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
     // --- the traffic lights: red closes; minimize and zoom off, as macOS's About This Mac has them ---
     const CGFloat d = M->lightDiameter;
     UIImageView *xGlyph = nil;
+    UIView *red = nil;
+    NSMutableArray<UIView *> *unlit = [NSMutableArray arrayWithCapacity:2];
     for (int i = 0; i < 3; i++) {
         UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(M->lightFirstX + i * M->lightPitch - d / 2.0, M->lightY - d / 2.0, d, d)];
         dot.layer.cornerRadius = d / 2.0; dot.userInteractionEnabled = NO;
@@ -7114,15 +7147,17 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
             xGlyph.tintColor = [UIColor colorWithWhite:0.0 alpha:0.62]; xGlyph.contentMode = UIViewContentModeCenter; xGlyph.frame = dot.bounds; xGlyph.hidden = YES;
             [dot addSubview:xGlyph];
         }
+        if (i == 0) red = dot; else [unlit addObject:dot];
         [card addSubview:dot];
     }
+    card.unlitDots = unlit;
     UIButton *close = [UIButton buttonWithType:UIButtonTypeCustom];   // (the red light's touch area: 32 pt round it)
     close.frame = CGRectMake(M->lightFirstX - 16.0, M->lightY - 16.0, 32.0, 32.0);
     close.accessibilityLabel = @"Close";
     __weak UIImageView *wx = xGlyph;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, YES, 0); }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, NO, 0); }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];
-    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
+    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { dismiss(nil); }] forControlEvents:UIControlEventTouchUpInside];
     DMAboutHover *hover = [DMAboutHover new];   // (a pointer over the red light shows its x, as on a Mac)
     hover.glyph = xGlyph;
     objc_setAssociatedObject(close, kAboutHoverKey, hover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -7131,11 +7166,31 @@ static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, N
     UIView *dragTop = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, 44.0)];
     dragTop.backgroundColor = [UIColor clearColor];
     [card insertSubview:dragTop belowSubview:close];
-    DMAboutAttachSmoothDrag(win, dragTop, o);
 
+    DMAboutParts *parts = [DMAboutParts new];
+    parts.win = win; parts.card = card; parts.titleArea = dragTop; parts.redDot = red; parts.unlitDots = unlit; parts.corner = M->corner;
+    return parts;
+}
+// 1.8.9.8's way, kept: a panel over the windows in the menu's overlay -- a tap outside closes it, its top moves it inside the screen, it fades in.
+static DMAboutDismiss DMAboutPanelDismiss(void) {
+    return ^(dispatch_block_t then) { if (then) DMCloseThen(then)(); else DMCloseOverlay(); };
+}
+static void DMAboutPresentPanel(UIControl *o, DMAboutParts *p, CGFloat minTop) {
+    [o addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];   // (a tap outside closes it)
+    UIView *win = p.win;
+    CGSize s = win.bounds.size;
+    win.frame = CGRectMake(round((o.bounds.size.width - s.width) / 2.0), round(MAX(minTop, (o.bounds.size.height - s.height) / 2.0)), s.width, s.height);
+    win.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    win.accessibilityViewIsModal = YES;
+    DMAboutAttachSmoothDrag(win, p.titleArea, o);
     [o addSubview:win];
+    if (p.classic) [p.card becomeFirstResponder];   // (Esc, Command-W, Command-1...5: DMAboutClassicCardView's keys)
     win.alpha = 0.0;
     [UIView animateWithDuration:0.12 animations:^{ win.alpha = 1.0; }];
+}
+static void DMShowAboutWindow(UIView *host, UIImage *picture, NSString *title, NSString *subtitle, NSArray<NSArray *> *groups, NSAttributedString *note, dispatch_block_t moreInfo) {
+    UIControl *o = DMMakeOverlay(host, 0.0);
+    DMAboutPresentPanel(o, DMAboutBuildModern(o.bounds.size, o.overrideUserInterfaceStyle, picture, title, subtitle, groups, note, moreInfo, DMAboutPanelDismiss()), 32.0);
 }
 
 // ==== SECTION: AboutClassic ====
@@ -7359,8 +7414,10 @@ static UIButton *DMAboutClassicPushButton(NSString *title, CGRect frame, dispatc
 @property (nonatomic, copy) NSArray<UIView *> *unlitDots;
 @property (nonatomic, strong) UILabel *storageSummaryLbl;
 @property (nonatomic, strong) UIView *storageTrackView;
+@property (nonatomic, weak) UIView *ramCircleView;
 @property (nonatomic, strong) UIView *storageUsedFill;
 @property (nonatomic, strong) UILabel *memoryBreakdownLbl;
+@property (nonatomic, copy) DMAboutDismiss dismiss;   // (174: how it closes -- the panel's DMCloseOverlay, or the window's own close)
 - (void)selectTabIndex:(NSInteger)idx;
 - (void)refreshMemoryTab;
 @end
@@ -7373,6 +7430,9 @@ static UIButton *DMAboutClassicPushButton(NSString *title, CGRect frame, dispatc
     for (UIView *dot in self.unlitDots) {
         dot.layer.borderColor = [DMAboutCol(lightOffEdge) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
     }
+    // (1.8.9.9, 190-F3: the panel follows a switch while open; the storage bar's and the memory circle's edges too)
+    self.storageTrackView.layer.borderColor = [DMAboutCCol(divider) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    self.ramCircleView.layer.borderColor = [DMAboutCCol(divider) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
 }
 
 - (BOOL)canBecomeFirstResponder { return YES; }
@@ -7389,7 +7449,7 @@ static UIButton *DMAboutClassicPushButton(NSString *title, CGRect frame, dispatc
     return cmds;
 }
 
-- (void)dm_closeKey { DMCloseOverlay(); }
+- (void)dm_closeKey { if (self.dismiss) self.dismiss(nil); else DMCloseOverlay(); }
 - (void)dm_tab1 { [self selectTabIndex:0]; }
 - (void)dm_tab2 { [self selectTabIndex:1]; }
 - (void)dm_tab3 { [self selectTabIndex:2]; }
@@ -7429,12 +7489,10 @@ static UIButton *DMAboutClassicPushButton(NSString *title, CGRect frame, dispatc
 }
 @end
 
-static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSString *modelTitle, NSString *modelSubtitle,
-                                     NSArray<NSArray *> *groups, NSAttributedString *virtNote, dispatch_block_t moreInfo) {
+static DMAboutParts *DMAboutClassicBuild(CGSize room, UIUserInterfaceStyle styleNow, UIImage *ipadPicture, NSString *modelTitle, NSString *modelSubtitle,
+                                         NSArray<NSArray *> *groups, NSAttributedString *virtNote, dispatch_block_t moreInfo, DMAboutDismiss dismiss) {
     const MSBDClassicAboutMetrics *M = &kMSBDClassicAboutMac;
-    UIControl *o = DMMakeOverlay(host, 0.0);
-    [o addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
-    UITraitCollection *style = [UITraitCollection traitCollectionWithUserInterfaceStyle:o.overrideUserInterfaceStyle];
+    UITraitCollection *style = [UITraitCollection traitCollectionWithUserInterfaceStyle:styleNow];
 
     // Flatten spec rows (filtering out "iPadOS" and "Storage" only where Monterey shows OS in header, while keeping Chip/Memory/Serial/HV/Jailbreak)
     NSString *osRaw = nil;
@@ -7458,17 +7516,15 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     NSString *bldStr = buildBuf[0] ? [NSString stringWithUTF8String:buildBuf] : nil;
 
     int noteLines = virtNote.length ? 2 : 0;
-    MSBDClassicAboutPlan P = MSBDClassicAboutFit(M, o.bounds.size.width, o.bounds.size.height, (int)specRows.count, noteLines);
+    MSBDClassicAboutPlan P = MSBDClassicAboutFit(M, room.width, room.height, (int)specRows.count, noteLines);
     const CGFloat W = P.winWidth, H = P.winHeight, TB = M->toolbarHeight;
 
-    UIView *win = [[UIView alloc] initWithFrame:CGRectMake(round((o.bounds.size.width - W) / 2.0), round(MAX(30.0, (o.bounds.size.height - H) / 2.0)), W, H)];
-    win.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    UIView *win = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, H)];   // (placed by the way it is shown)
     win.layer.shadowColor = [UIColor blackColor].CGColor;
     win.layer.shadowOpacity = 0.32;
     win.layer.shadowRadius = 24.0;
     win.layer.shadowOffset = CGSizeMake(0, 12.0);
     win.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:win.bounds cornerRadius:M->corner].CGPath;
-    win.accessibilityViewIsModal = YES;
 
     DMAboutClassicCardView *card = [[DMAboutClassicCardView alloc] initWithFrame:win.bounds];
     card.backgroundColor = DMAboutCCol(body);
@@ -7477,13 +7533,14 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     card.clipsToBounds = YES;
     card.layer.borderWidth = 0.5;
     card.layer.borderColor = [DMAboutCCol(edge) resolvedColorWithTraitCollection:style].CGColor;
+    card.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    card.dismiss = dismiss;
     [win addSubview:card];
 
     // Unified Monterey Top Toolbar Strip (38 pt) + Smooth Drag
     UIView *toolbar = [[UIView alloc] initWithFrame:CGRectMake(0, 0, W, TB)];
     toolbar.backgroundColor = DMAboutCCol(toolbar);
     [card addSubview:toolbar];
-    DMAboutAttachSmoothDrag(win, toolbar, o);
 
     UIView *divider = [[UIView alloc] initWithFrame:CGRectMake(0, TB - 0.5, W, 0.5)];
     divider.backgroundColor = DMAboutCCol(divider);
@@ -7492,6 +7549,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     // Traffic Lights (Red active with hover x, Yellow/Green unlit)
     UIImageView *xGlyph = nil;
     NSMutableArray<UIView *> *unlit = [NSMutableArray arrayWithCapacity:2];
+    UIView *red = nil;
     for (int i = 0; i < 3; i++) {
         UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(M->lightFirstX + i * M->lightPitch - M->lightDiameter / 2.0,
                                                                M->lightY - M->lightDiameter / 2.0, M->lightDiameter, M->lightDiameter)];
@@ -7500,7 +7558,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
         dot.backgroundColor = i == 0 ? DMLightColor(0) : DMAboutCol(lightOff);
         dot.layer.borderWidth = 0.5;
         dot.layer.borderColor = (i == 0 ? [UIColor colorWithWhite:0.0 alpha:0.14] : [DMAboutCol(lightOffEdge) resolvedColorWithTraitCollection:style]).CGColor;
-        if (i > 0) [unlit addObject:dot];
+        if (i > 0) [unlit addObject:dot]; else red = dot;
         if (i == 0) {
             xGlyph = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"xmark" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:7.5 weight:UIImageSymbolWeightHeavy]]];
             xGlyph.tintColor = [UIColor colorWithWhite:0.0 alpha:0.62];
@@ -7518,7 +7576,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     __weak UIImageView *wx = xGlyph;
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, YES, 0); }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
     [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMAboutXShow(wx, NO, 0); }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];
-    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
+    [close addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { dismiss(nil); }] forControlEvents:UIControlEventTouchUpInside];
     DMAboutHover *hover = [DMAboutHover new];
     hover.glyph = xGlyph;
     objc_setAssociatedObject(close, kAboutHoverKey, hover, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -7608,10 +7666,10 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
 
     CGFloat btnY = (P.buttonTop - TB) - 5.0;
     [pOverview addSubview:DMAboutClassicPushButton(@"System Report…", CGRectMake(P.rightColLeft, btnY, 112.0, 32.0), ^{
-        DMCloseThen(moreInfo)();
+        DMAboutThen(dismiss, moreInfo)();
     })];
     [pOverview addSubview:DMAboutClassicPushButton(@"Software Update…", CGRectMake(P.rightColLeft + 122.0, btnY, 126.0, 32.0), ^{
-        DMCloseThen(^{ DMOpenURL(@"prefs:root=General&path=SOFTWARE_UPDATE_LINK", @"about classic software update"); })();
+        DMAboutThen(dismiss, ^{ DMOpenURL(@"prefs:root=General&path=SOFTWARE_UPDATE_LINK", @"about classic software update"); })();
     })];
     [card addSubview:pOverview];
 
@@ -7659,7 +7717,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
         [pDisplays addSubview:ds];
     }
     [pDisplays addSubview:DMAboutClassicPushButton(@"Display Settings…", CGRectMake(W - 154.0, btnY, 132.0, 32.0), ^{
-        DMCloseThen(^{
+        DMAboutThen(dismiss, ^{
             if (screens.count > 1) DMDispSettingsOpenIPad(nil);
             else DMOpenURL(@"prefs:root=DISPLAY", @"about classic display settings");
         })();
@@ -7689,7 +7747,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     card.storageSummaryLbl = stSum;
 
     [pStorage addSubview:DMAboutClassicPushButton(@"Manage…", CGRectMake(W - 36.0 - 84.0, 60.0, 84.0, 30.0), ^{
-        DMCloseThen(^{ DMOpenURL(@"prefs:root=General&path=STORAGE_MGMT", @"about classic storage manage"); })();
+        DMAboutThen(dismiss, ^{ DMOpenURL(@"prefs:root=General&path=STORAGE_MGMT", @"about classic storage manage"); })();
     })];
 
     UIView *stTrack = [[UIView alloc] initWithFrame:CGRectMake(barX, 96.0, barW, 20.0)];
@@ -7749,6 +7807,7 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     ramBig.text = DMMemoryString() ?: @"RAM";
     [ramCircle addSubview:ramBig];
     [pMemory addSubview:ramCircle];
+    card.ramCircleView = ramCircle;
 
     UILabel *memTitle = [[UILabel alloc] initWithFrame:CGRectMake(P.rightColLeft, 48.0, P.rightColWidth, 20.0)];
     memTitle.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightSemibold];
@@ -7784,10 +7843,10 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     [pSupport addSubview:sH1];
 
     [pSupport addSubview:DMAboutClassicPushButton(@"iPad User Guide…", CGRectMake(sLeftX, 66.0, 146.0, 30.0), ^{
-        DMCloseThen(^{ DMOpenURL(@"https://support.apple.com/guide/ipad", @"about classic user guide"); })();
+        DMAboutThen(dismiss, ^{ DMOpenURL(@"https://support.apple.com/guide/ipad", @"about classic user guide"); })();
     })];
     [pSupport addSubview:DMAboutClassicPushButton(@"iPadOS Support…", CGRectMake(sLeftX, 102.0, 146.0, 30.0), ^{
-        DMCloseThen(^{ DMOpenURL(@"https://support.apple.com/ipad", @"about classic ipad support"); })();
+        DMAboutThen(dismiss, ^{ DMOpenURL(@"https://support.apple.com/ipad", @"about classic ipad support"); })();
     })];
 
     UILabel *sH2 = [[UILabel alloc] initWithFrame:CGRectMake(sRightX, 36.0, sColW, 20.0)];
@@ -7797,13 +7856,13 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     [pSupport addSubview:sH2];
 
     [pSupport addSubview:DMAboutClassicPushButton(@"Specifications…", CGRectMake(sRightX, 66.0, 146.0, 30.0), ^{
-        DMCloseThen(^{ DMOpenURL(@"https://support.apple.com/specs/ipad", @"about classic specs"); })();
+        DMAboutThen(dismiss, ^{ DMOpenURL(@"https://support.apple.com/specs/ipad", @"about classic specs"); })();
     })];
     [pSupport addSubview:DMAboutClassicPushButton(@"Service & Coverage…", CGRectMake(sRightX, 102.0, 146.0, 30.0), ^{
-        DMCloseThen(^{ DMOpenURL(@"https://checkcoverage.apple.com", @"about classic service"); })();
+        DMAboutThen(dismiss, ^{ DMOpenURL(@"https://checkcoverage.apple.com", @"about classic service"); })();
     })];
     [pSupport addSubview:DMAboutClassicPushButton(@"Report a Problem…", CGRectMake(sRightX, 138.0, 146.0, 30.0), ^{
-        DMCloseThen(^{
+        DMAboutThen(dismiss, ^{
             CFPropertyListRef e = CFPreferencesCopyValue(CFSTR("windowEngine"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
             NSString *eng = (e && CFGetTypeID(e) == CFStringGetTypeID()) ? [(__bridge NSString *)e copy] : nil;
             if (e) CFRelease(e);
@@ -7824,13 +7883,163 @@ static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSStrin
     card.pages = @[pOverview, pDisplays, pStorage, pMemory, pSupport];
     [card selectTabIndex:0];
 
-    [o addSubview:win];
-    [card becomeFirstResponder];
-    win.alpha = 0.0;
-    [UIView animateWithDuration:0.12 animations:^{ win.alpha = 1.0; }];
+    DMAboutParts *parts = [DMAboutParts new];
+    parts.win = win; parts.card = card; parts.titleArea = toolbar; parts.redDot = red; parts.unlitDots = unlit; parts.classic = YES; parts.corner = M->corner;
+    return parts;
+}
+static void DMShowClassicAboutWindow(UIView *host, UIImage *ipadPicture, NSString *modelTitle, NSString *modelSubtitle,
+                                     NSArray<NSArray *> *groups, NSAttributedString *virtNote, dispatch_block_t moreInfo) {
+    UIControl *o = DMMakeOverlay(host, 0.0);
+    DMAboutPresentPanel(o, DMAboutClassicBuild(o.bounds.size, o.overrideUserInterfaceStyle, ipadPicture, modelTitle, modelSubtitle, groups, virtNote, moreInfo, DMAboutPanelDismiss()), 30.0);
 }
 
 // ==== END SECTION: AboutClassic ====
+
+// ---- About This iPad as a window of its own (174, 1.8.9.9) ----
+// On the iPad's own screen About This iPad is one of our own windows, as macOS's About This Mac: moved by its top and by its background, on the
+// Mac Switcher desktop it was opened on (the switcher takes our windows along, kMSWNativeDeskKey), in the windows' order (behind the app windows
+// when an app is touched, in front again when it is), no resize, no minimize, no zoom. Its look is 1.8.9.8's: the same parts (DMAboutBuildModern,
+// DMAboutClassicBuild) and the same 0.12 s fade in. The menu bar shows "Finder" while it is the active window (our system app).
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDCoreNativeWindows(void);     // (StatusBar.x: the windows of this desktop)
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDCoreMSWAwayNatives(void);    // (StatusBar.x: those of the other desktops)
+MSBD_INTERNAL UIUserInterfaceStyle MSBDMenu_DMSystemInterfaceStyle(void);
+@interface DMAboutWindow : DMNativeWindow
+@property (nonatomic, strong) DMAboutParts *parts;
+- (instancetype)initWithParts:(DMAboutParts *)parts;
+@end
+static __weak DMAboutWindow *gAboutWindow;   // (the one open: chosen again, it comes forward -- AboutWindowMove.h MSBDAboutReopen)
+@implementation DMAboutWindow {
+    BOOL _lit;   // (active: its red light lit)
+}
+- (instancetype)initWithParts:(DMAboutParts *)parts {
+    CGSize s = parts.win.bounds.size;
+    self = [super initWithTitle:@"About This iPad" frame:CGRectMake(0, 0, s.width, s.height)];
+    if (!self) return nil;
+    _parts = parts; _lit = YES;
+    self.minSize = s;   // (its own size: the windows' least size would have widened it)
+    self.resizable = NO; self.minimizable = NO; self.drawsOwnFrame = YES; self.movableByWindowBackground = YES;
+    self.appName = @"Finder";
+    parts.win.frame = self.bounds;
+    [self addSubview:parts.win];
+    self.onActiveChanged = ^(DMNativeWindow *w, BOOL active) { [(DMAboutWindow *)w dm_lit:active]; };
+    return self;
+}
+- (UIView *)dm_titleArea { return self.parts.titleArea; }
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    UIView *win = self.parts.win;
+    if (win && !CGRectEqualToRect(win.frame, self.bounds)) {   // (smaller only when the desktop is: AboutWindowMove.h; its shadow with it)
+        win.frame = self.bounds;
+        win.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:win.bounds cornerRadius:self.parts.corner].CGPath;
+    }
+    [self bringSubviewToFront:win];
+}
+// (macOS: the lights of an inactive window are grey; the red one is lit again with the window)
+- (void)dm_lit:(BOOL)active {
+    _lit = active;
+    UIView *red = self.parts.redDot;
+    if (!red) return;
+    red.backgroundColor = active ? DMLightColor(0) : DMAboutCol(lightOff);
+    red.layer.borderColor = (active ? [UIColor colorWithWhite:0.0 alpha:(self.parts.classic ? 0.14 : 0.12)] : [DMAboutCol(lightOffEdge) resolvedColorWithTraitCollection:self.traitCollection]).CGColor;
+}
+// (Light / Dark while it is open: the colours drawn into its layers again -- the Classic card does its own, DMAboutClassicCardView)
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (!self.parts.classic) {
+        self.parts.card.layer.borderColor = [DMAboutCol(edge) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+        for (UIView *dot in self.parts.unlitDots) dot.layer.borderColor = [DMAboutCol(lightOffEdge) resolvedColorWithTraitCollection:self.traitCollection].CGColor;
+    }
+    [self dm_lit:_lit];
+}
+// (opening: 1.8.9.8's fade in, 0.12 s, no scale -- the same with Reduce Motion: a fade only)
+- (void)show {
+    BOOL opening = self.superview == nil;
+    [super show];
+    if (!opening || !self.superview) return;
+    [self.layer removeAllAnimations];
+    self.transform = CGAffineTransformIdentity;
+    self.alpha = 0.0;
+    [UIView animateWithDuration:0.12 animations:^{ self.alpha = 1.0; }];
+}
+// Its keys, as 1.8.9.8's (and macOS's): Esc and Command-W close it; Command-M does nothing (no minimize); Classic: Command-1...5 pick a tab.
+- (BOOL)dm_handleKey:(UIKey *)key {
+    UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
+    long c = (long)key.keyCode;
+    if ((m == 0 && c == UIKeyboardHIDUsageKeyboardEscape) || (m == UIKeyModifierCommand && c == UIKeyboardHIDUsageKeyboardW)) { [self close]; return YES; }
+    if (m == UIKeyModifierCommand && c == UIKeyboardHIDUsageKeyboardM) { [self minimize]; return YES; }
+    if (self.parts.classic && m == UIKeyModifierCommand && c >= UIKeyboardHIDUsageKeyboard1 && c <= UIKeyboardHIDUsageKeyboard5 && [self.parts.card isKindOfClass:[DMAboutClassicCardView class]]) {
+        [(DMAboutClassicCardView *)self.parts.card selectTabIndex:c - UIKeyboardHIDUsageKeyboard1];
+        return YES;
+    }
+    return NO;
+}
+- (BOOL)accessibilityPerformEscape { [self close]; return YES; }
+- (BOOL)dm_isLit { return _lit; }
+@end
+// (the debug trigger "aboutstate": the open window's state in the log -- the device rows of 174 read it)
+MSBD_INTERNAL NSNumber *MSBDCoreMSWNativeDeskOf(DMNativeWindow *w);   // (StatusBar.x: the Mac Switcher desktop it belongs to)
+MSBD_INTERNAL void MSBDSystemMenusLogAboutState(void) {
+    DMAboutWindow *w = gAboutWindow;
+    BOOL here = w && [MSBDCoreNativeWindows() containsObject:w], away = w && [MSBDCoreMSWAwayNatives() containsObject:w];
+    if (!w || (!here && !away)) { DMLog(@"[about] state: no window open"); return; }
+    DMLog([NSString stringWithFormat:@"[about] state: open %@ (%@) frame %@ on the desktop %@ of the Mac Switcher desktop %@; resizable %d minimizable %d movable %d own frame %d; lit %d alpha %.2f hidden %d in a window %d",
+           here ? @"here" : @"away", w.parts.classic ? @"Classic" : @"Modern", NSStringFromCGRect(w.frame), NSStringFromCGRect(MSBDNativeDesktop()), MSBDCoreMSWNativeDeskOf(w) ?: @"-",
+           w.resizable, w.minimizable, w.movableByWindowBackground, w.drawsOwnFrame, [w dm_isLit], w.alpha, w.hidden, w.window != nil]);
+}
+// Apple menu > About This iPad on the iPad's screen: the window (YES), or NO for 1.8.9.8's panel (AboutWindowMove.h MSBDAboutAsWindow says why).
+static BOOL DMAboutOpenAsWindow(UIView *host, BOOL classic, UIImage *picture, NSString *title, NSString *subtitle, NSArray<NSArray *> *groups,
+                                NSAttributedString *note, dispatch_block_t moreInfo) {
+    UIScreen *scr = host.window.screen;
+    int shipped = MSBD_ABOUT_WINDOW_SHIPPED, skipped = MSBDCrashSkipped(MSBD_ABOUT_WINDOW_PIECE) ? 1 : 0, other = (scr && scr != [UIScreen mainScreen]) ? 1 : 0;
+    int early = shipped && !skipped && !other;
+    int may = early ? (MSBDNativeMayOpen(@"About This iPad") ? 1 : 0) : 1;
+    int layer = (early && may) ? (MSBDNativeHost() != nil) : 1;
+    const char *why = NULL;
+    if (!MSBDAboutAsWindow(shipped, skipped, other, may, layer, &why)) {
+        DMLog([NSString stringWithFormat:@"[about] as the panel over the windows: %s", why ?: "-"]);
+        return NO;
+    }
+    DM_FEATURE_MARK("about-window");
+    DMAboutWindow *open = gAboutWindow;
+    BOOL here = open && [MSBDCoreNativeWindows() containsObject:open];
+    NSArray *away = MSBDCoreMSWAwayNatives();
+    BOOL there = open && [away containsObject:open];
+    switch (MSBDAboutReopen(here || there, here, open.parts.classic == classic)) {
+        case 1:
+            DMCloseOverlay();
+            [open activate];
+            DMLog(@"[about] already open on this desktop: brought forward");
+            return YES;
+        case 2:
+            if (there && [away isKindOfClass:[NSMutableArray class]]) [(NSMutableArray *)away removeObjectIdenticalTo:open];   // (never back with its desktop)
+            [open close];
+            DMLog(here ? @"[about] the open one is of the other style: closed, a new one" : @"[about] the open one is on another desktop: closed there, a new one here");
+            break;
+        default: break;
+    }
+    DMCloseOverlay();   // (the Apple menu goes, as when the panel took its place)
+    CGRect desk = MSBDNativeDesktop();
+    __block __weak DMAboutWindow *made = nil;
+    DMAboutDismiss dismiss = ^(dispatch_block_t then) {   // (its red light, More Info..., a Classic button: the window closes, then the button's part)
+        [made close];
+        if (then) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), then);
+    };
+    UIUserInterfaceStyle st = MSBDMenu_DMSystemInterfaceStyle();
+    DMAboutParts *parts = classic ? DMAboutClassicBuild(desk.size, st, picture, title, subtitle, groups, note, moreInfo, dismiss)
+                                  : DMAboutBuildModern(desk.size, st, picture, title, subtitle, groups, note, moreInfo, dismiss);
+    DMAboutWindow *w = [[DMAboutWindow alloc] initWithParts:parts];
+    made = w;
+    CGSize s = w.bounds.size;   // (centred on the desktop, below the menu bar)
+    w.frame = CGRectMake(round(CGRectGetMidX(desk) - s.width / 2.0), round(MAX(CGRectGetMinY(desk), CGRectGetMidY(desk) - s.height / 2.0)), s.width, s.height);
+    [w show];
+    if (![MSBDCoreNativeWindows() containsObject:w]) {
+        DMLog(@"[about] the window did not open (no native windows' host): the panel instead");
+        return NO;
+    }
+    gAboutWindow = w;
+    DMLog([NSString stringWithFormat:@"[about] opened as a window (%@) at %@ on the desktop %@", classic ? @"Classic" : @"Modern", NSStringFromCGRect(w.frame), NSStringFromCGRect(desk)]);
+    return YES;
+}
 
 static void DMShowAbout(UIView *host) {
     NSArray *hw = DMAboutHardwareRows(), *jb = DMAboutJailbreakRows();
@@ -7844,11 +8053,13 @@ static void DMShowAbout(UIView *host) {
            homeButton ? @"a Home button" : @"a Face ID", homeButton, DMMG(@"HomeButtonType") ?: @"-", front ?: @"-", edge ?: @"-"]);
     NSString *title = nil, *subtitle = nil;
     DMAboutNames(&title, &subtitle);
-    if (gAboutStyleClassic && !DMCtorSkip("aboutClassic")) {
-        DMShowClassicAboutWindow(host, DMAboutIPadPicture(homeButton, frontLight, edgeLight), title, subtitle, @[hw, jb], DMAboutVirtualizationNote(), ^{ DMAbout(); });
-    } else {
-        DMShowAboutWindow(host, DMAboutIPadPicture(homeButton, frontLight, edgeLight), title, subtitle, @[hw, jb], DMAboutVirtualizationNote(), ^{ DMAbout(); });
-    }
+    BOOL classic = gAboutStyleClassic && !DMCtorSkip("aboutClassic");
+    UIImage *picture = DMAboutIPadPicture(homeButton, frontLight, edgeLight);
+    NSAttributedString *note = DMAboutVirtualizationNote();
+    dispatch_block_t moreInfo = ^{ DMAbout(); };
+    if (DMAboutOpenAsWindow(host, classic, picture, title, subtitle, @[hw, jb], note, moreInfo)) return;   // (174: a window of its own; else the panel)
+    if (classic) DMShowClassicAboutWindow(host, picture, title, subtitle, @[hw, jb], note, moreInfo);
+    else DMShowAboutWindow(host, picture, title, subtitle, @[hw, jb], note, moreInfo);
 }
 
 

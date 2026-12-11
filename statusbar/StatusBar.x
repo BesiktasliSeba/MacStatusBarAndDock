@@ -1673,6 +1673,7 @@ MSBD_INTERNAL int MSBDInitCore_MSBDSpotlightCameUp(int shownNow, int shownWhenOp
 MSBD_INTERNAL int MSBDInitCore_MSBDSpotlightStillFromOpen(int shownNow, int shownWhenOpened) { return MSBDSpotlightStillFromOpen(shownNow, shownWhenOpened); }
 MSBD_INTERNAL int MSBDInitCore_MSBDCoverSheetCameUp(int shownNow, int shownWhenOpened) { return MSBDCoverSheetCameUp(shownNow, shownWhenOpened); }
 MSBD_INTERNAL int MSBDInitCore_MSBDCoverSheetStillFromOpen(int shownNow, int shownWhenOpened) { return MSBDCoverSheetStillFromOpen(shownNow, shownWhenOpened); }
+MSBD_INTERNAL int MSBDInitCore_MSBDMenuClosesOnFront(int barMenuOpen, int onIPadScreen, int frontChanged) { return MSBDMenuClosesOnFront(barMenuOpen, onIPadScreen, frontChanged); }
 MSBD_INTERNAL __typeof__(gDMInCtor) *MSBDInitCore_gDMInCtor_ref(void) { return &gDMInCtor; }
 MSBD_INTERNAL __typeof__(kLogoKey) *MSBDInitCore_kLogoKey_ref(void) { return &kLogoKey; }
 MSBD_INTERNAL __typeof__(kTabularFontKey) *MSBDInitCore_kTabularFontKey_ref(void) { return &kTabularFontKey; }

@@ -7,6 +7,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 clang -O2 -Wall -Wno-unused-function -o "$W/twa" test-windowapi.c
@@ -14,7 +15,7 @@ clang -O2 -Wall -Wno-unused-function -o "$W/twa" test-windowapi.c
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 awk '/^\/\/ ==== SECTION: WindowAPI\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: WindowAPI\.h ====$/{exit} f{print}' ../statusbar/MSBDInputRouter.x > "$W/WindowAPI.h"
-mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; [ ! -f "$W/m04view.x" ] || awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; } > "$W/m07/StatusBar.x"; A="$W/WindowAPI.h"; S="$W/m07/StatusBar.x"; IR=../statusbar/MSBDInputRouter.x; M=../Makefile   # (Wave 2 M07+M04: StatusBar.x + the code moved to MSBDWindowCore.x and MSBDMenuBar.x)
+mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; [ ! -f "$W/m04view.x" ] || awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; } > "$W/m07/StatusBar.x"; A="$W/WindowAPI.h"; S="$W/m07/StatusBar.x"; IR=../statusbar/MSBDInputRouter.x; M=../Makefile   # (Wave 2 M07+M04: StatusBar.x + the code moved to MSBDWindowCore.x and MSBDMenuBar.x)
 fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' $2 > "$W/fn"; }
 check "the three functions, his names and signatures, default visibility (KeyPilot's dlsym finds them)" \
   "grep -q '^__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotLayoutV1(const char \*layout) {' $A \
@@ -58,7 +59,7 @@ check "a Home that waited reads the lock and Guided Access again at every step a
    && awk '/if \\(step == kMSBDWinHomeLockedNow\\)/{l=NR} /DMWindowAPIMinimizeAll\\(why\\);/{m=NR} END{exit !(l && m && l < m)}' \$W/fn"
 check "the front window: our own (Finder) as the Window menu lays it out, else the Window menu's DMWindowLayout -- one way for its rows, the API and the keys" \
   "fn 'static void DMLayoutFrontWindow(NSString *name, NSString *why) {' $A && grep -q 'if (nw) { DMNativeLayout(nw, name); return; }' \$W/fn && grep -q 'DMWindowLayout(name);' \$W/fn \
-   && grep -q '\[items addObject:R(e\[0\], nil, ^{ DMNativeLayout(w, name); })\];' $S"
+   && grep -q '\[items addObject:RE(e\[0\], nil, MSBDOwnWindowLayoutAllowed(w.resizable, name.UTF8String), \^{ DMNativeLayout(w, name); })\];' $S"
 check "Home: dispatched only on the main thread and unlocked; unpinned windows minimized -- Stage Manager's marked, as its Home rule does for Home Minimizes Windows -- then a real Home" \
   "fn '__attribute__((visibility(\"default\"), used)) int MSBDKeyPilotHomeV1(void) {' $A && grep -q 'int status = MSBDWinAPIHomeStatus(main, main && (DMSMHomeUILocked() || MSBDGuidedAccessActive()));' \$W/fn \
    && fn 'static void DMWindowAPIHome(NSString *why) {' $A && grep -q 'DMSMMinimizeUnpinnedForHome(why);' \$W/fn \

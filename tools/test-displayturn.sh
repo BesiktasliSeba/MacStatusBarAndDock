@@ -8,6 +8,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 clang -O2 -Wall -Wno-unused-function -framework CoreGraphics -o "$W/tdt" test-displayturn.c
 "$W/tdt"
 fails=0
@@ -34,7 +35,7 @@ mtf "any smaller frame fits the window (one of a window being resized taken for 
 mtf "... or any less tall one" 's/ && sh >= window\.height \* MSBD_WINDOW_OPEN_SCALE - MSBD_WINDOW_CHROME_MAX//'
 mtf "the engine's opening scale not allowed for (an app that already runs: a window nearly as wide as a 12.9-inch screen left in the display's terms)" 's/#define MSBD_WINDOW_OPEN_SCALE 0\.97/#define MSBD_WINDOW_OPEN_SCALE 1.0/'
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; S="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"; S="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 fn() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$S"; }
 check "StatusBar.x takes the turn from DisplayTurn.h: a window's frame for its app and back, with the screen's sides" \
   "grep -q '^#include \"DisplayTurn.h\"' $S && fn 'static CGRect DMWindowFrameForApp(CGRect f, long o) {' | grep -q 'return MSBDFrameForApp(f, o, MIN(sc.width, sc.height), MAX(sc.width, sc.height));' \

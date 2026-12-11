@@ -10,6 +10,7 @@
 #pragma clang diagnostic ignored "-Wunneeded-internal-declaration"
 
 #import "MSBDDebugBridge.h"
+MSBD_INTERNAL void MSBDSystemMenusLogAboutState(void);   // (174, MSBDSystemMenus.m: the trigger "aboutstate")
 
 static CFTimeInterval gIdleQuietUntil = 0;
 
@@ -6004,6 +6005,7 @@ static void DMRunTrigger(NSString *cmd) {
     else if ([cmd isEqualToString:@"aboutthis"]) {   // aboutthis: show the About This iPad panel
         UIView *h = DMMenuHost(); if (h) DMShowAbout(h);
     }
+    else if ([cmd isEqualToString:@"aboutstate"]) MSBDSystemMenusLogAboutState();   // aboutstate: About This iPad's window -- open, its desktop, frame, flags (174)
     else if ([cmd hasPrefix:@"sidechoice_"]) {   // sidechoice_<left|right>: press that half of the "which side?" prompt
         NSString *side = [cmd substringFromIndex:11];
         NSMutableArray<UIControl *> *panels = [NSMutableArray array];

@@ -40,14 +40,15 @@ sites() {   # $1 StatusBar.x, $2 MSBDNativeWindowFinder.m, $3 ActivityMonitor.h,
     [ -n "$q" ] || echo "PASS  StatusBar.x: the native windows' hook group is installed in one place, DMNativeHooksInit"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: %init(DMNativeHooks) is not once, in DMNativeHooksInit"; n=$((n + 1)); fi
   c=$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | sed -n -E 's/^@interface ([A-Za-z0-9_]+) : DMNativeWindow.*/\1/p' | sort -u | tr '\n' ' ')
-  if [ "$c" = "DMActivityMonitorWindow DMCrashReportWindow DMDispSettingsWindow DMFinderWindow DMQuickLookWindow DMTextWindow " ]; then
-    [ -n "$q" ] || echo "PASS  the native windows are the six this test knows: $c"
+  if [ "$c" = "DMAboutWindow DMActivityMonitorWindow DMCrashReportWindow DMDispSettingsWindow DMFinderWindow DMQuickLookWindow DMTextWindow " ]; then
+    [ -n "$q" ] || echo "PASS  the native windows are the seven this test knows (174: About This iPad's window): $c"
   else [ -n "$q" ] || echo "FAIL  the native windows are now: $c"; n=$((n + 1)); fi
   if [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMActivityMonitorWindow alloc\]')" = 1 ] && fn "$A" "$A_FN" | grep -q '\[DMActivityMonitorWindow alloc\]' &&
      [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMDispSettingsWindow alloc\]')" = 1 ] && fn "$D" "$D_FN" | grep -q '\[DMDispSettingsWindow alloc\]' &&
-     [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMCrashReportWindow alloc\]')" = 1 ] && fn ../statusbar/MSBDCrashReporter.m "static void DMCrashReportOpen(" | grep -q '\[DMCrashReportWindow alloc\]' && fn ../statusbar/MSBDCrashReporter.m "static void DMCrashReportOpen(" | grep -qE '(DMNativeMayOpen|MSBDNativeMayOpen)'; then
-    [ -n "$q" ] || echo "PASS  Activity Monitor's, Display Settings' and Crash Reporter's windows are made only in their openers (which ask DMNativeMayOpen)"
-  else [ -n "$q" ] || echo "FAIL  an Activity Monitor, Display Settings or Crash Reporter window is made outside its opener"; n=$((n + 1)); fi
+     [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMCrashReportWindow alloc\]')" = 1 ] && fn ../statusbar/MSBDCrashReporter.m "static void DMCrashReportOpen(" | grep -q '\[DMCrashReportWindow alloc\]' && fn ../statusbar/MSBDCrashReporter.m "static void DMCrashReportOpen(" | grep -qE '(DMNativeMayOpen|MSBDNativeMayOpen)' &&
+     [ "$(cat ../statusbar/*.h ../statusbar/*.m ../statusbar/*.x | grep -c '\[DMAboutWindow alloc\]')" = 1 ] && fn ../statusbar/MSBDSystemMenus.m "static BOOL DMAboutOpenAsWindow(" | grep -q '\[DMAboutWindow alloc\]' && fn ../statusbar/MSBDSystemMenus.m "static BOOL DMAboutOpenAsWindow(" | grep -q 'MSBDNativeMayOpen(@"About This iPad")'; then
+    [ -n "$q" ] || echo "PASS  Activity Monitor's, Display Settings', Crash Reporter's and About This iPad's windows are made only in their openers (which ask DMNativeMayOpen)"
+  else [ -n "$q" ] || echo "FAIL  an Activity Monitor, Display Settings, Crash Reporter or About This iPad window is made outside its opener"; n=$((n + 1)); fi
   rule=$(grep -E '^sym MacStatusBarCore \^_\?DM\(Finder\|Native' crashmap-rules.txt | head -1); re=$(echo "$rule" | awk '{print $3}')
   c=0; for name in DMNativeHooksInit DMNativeGuardTookFinder DMNativeMayOpen DMNativeIsFinders; do echo "_$name" | grep -qE "$re" || c=1; done
   if [ -n "$re" ] && [ "$(echo "$rule" | awk '{print $4}')" = finder ] && [ $c = 0 ]; then

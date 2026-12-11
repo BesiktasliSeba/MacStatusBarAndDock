@@ -6,9 +6,10 @@
 # earlier and without SpringBoard's zoom (statusbar/MSBDStageManager.x).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 fails=0
 clang -std=c11 -O1 -Wall -Werror -o "$W/twr" test-winrestore.c && "$W/twr" || fails=1
-C=../statusbar/MSBDWindowCore.x; L=../statusbar/MSBDLegacyEngines.x; S=../statusbar/MSBDStageManager.x; I=../statusbar/MSBDCoreInit.x
+C="$W/m07view.x"; L=../statusbar/MSBDLegacyEngines.x; S=../statusbar/MSBDStageManager.x; I=../statusbar/MSBDCoreInit.x
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
 check "the restore no longer waits for each app's scene before asking for the next (the stagger is gone)" \

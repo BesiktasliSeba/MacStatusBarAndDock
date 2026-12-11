@@ -6,6 +6,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 clang -O2 -Wall -Wno-unused-function -o "$W/tdh" test-desktophold.c
 "$W/tdh"
 fails=0
@@ -49,7 +50,7 @@ check "  ... a held click still opens our menu at 0.75 s from the hold check (sc
 #  outside the windows -- Aerial, Zetsu and our Stage Manager engine tell the windowed apps from it to put their keyboard away, as a click on a
 #  Mac's desktop does: a click on page 1's desktop or one of our icons no longer did. Ours by name, it keeps every press: every take of the
 #  desktop's leaves "dm." gestures alone)
-mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' ../statusbar/MSBDWindowCore.x; } > "$W/m07/StatusBar.x"; SB="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
+mkdir -p "$W/m07"; { cat ../statusbar/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"; SB="$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
 outside_ours() {
   local ot n
   ot=$(awk 'index($0, "static void DMAttachOutsideTaps(void) {") == 1 {f=1} f {print} f && /^}/ {exit}' $SB)

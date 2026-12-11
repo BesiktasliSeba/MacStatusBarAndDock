@@ -5,6 +5,7 @@
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/t" test-ownpagerows.m
 "$W/t" ../statusbar/macstatusbarprefs/Resources ../dock/dockmagnificationprefs/Resources
 fails=0
@@ -50,7 +51,7 @@ check "Double-Tap a Title Bar to stays with Stage Manager as the engine, on the 
   "grep -q '#define kMSBDTitleDoubleTapRowKey @\"titleBarDoubleTap\"' $R && grep -q '#define kMSBDTitleDoubleTapKey \"titleBarDoubleTap\"' ../statusbar/TitleBarRule.h \
    && awk '/^static inline BOOL MSBDStageManagerKeepsRow\\(NSString \\*key\\) \\{/,/^}/' $R | grep -q '\\[key isEqualToString:kMSBDTitleDoubleTapRowKey\\]' \
    && grep -q '(s.stageManagerEngine && !MSBDStageManagerKeepsRow(key))' $R && grep -q 'BOOL itsToo = MSBDStageManagerKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier));' $P \
-   && grep -q 'case kDMTitleSM: {' ../statusbar/MSBDWindowCore.x && grep -q 'act = ^(NSString \\*why) { DMTitleTapSMWindow(key, why); };' ../statusbar/MSBDWindowCore.x \
+   && grep -q 'case kDMTitleSM: {' $W/m07view.x && grep -q 'act = ^(NSString \\*why) { DMTitleTapSMWindow(key, why); };' $W/m07view.x \
    && plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Windows.plist | python3 -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; g=None; r=[]
 for x in it:
     g = x.get(\"id\") if x.get(\"cell\")==\"PSGroupCell\" else g
@@ -63,7 +64,7 @@ check "with no working engine Double-Tap a Title Bar to stays, as Finder's and T
    && grep -q 'if (!hiding || windowsGroup || MSBDNoEngineKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier))) \\[kept addObject:sp\\];' $P \
    && [ \$(grep -c 'Finder and TextEdit windows still use this setting.' $P) = 1 ] \
    && grep -q 'if (windowsGroup) \\[sp setProperty:@\"Finder and TextEdit windows still use this setting.\" forKey:@\"footerText\"\\];' $P \
-   && grep -q 'DMTitleTapAttach(_titleBar, kDMTitleNative);' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'CGRect fill = DMLayoutFrameInArea(@\"fill\", DMNativeDesktop(), \\[UIScreen mainScreen\\].bounds.size);' ../statusbar/MSBDWindowCore.x"
+   && grep -q 'DMTitleTapAttach(_titleBar, kDMTitleNative);' ../statusbar/MSBDNativeWindowFinder.m && grep -q 'CGRect fill = DMLayoutFrameInArea(@\"fill\", DMNativeDesktop(), \\[UIScreen mainScreen\\].bounds.size);' $W/m07view.x"
 check "with no working engine New Windows Open at Fill and Snap Windows to Edges (1.8.6) go too, on the page (their rows; Window Behavior stays) and in the search: every window they size or snap is an engine's (audit 1.8.3 M4)" \
   "grep -q '#define kMSBDNewWindowsFillRowID @\"NEW_WINDOWS_FILL\"' $R && grep -qF 'if (([ident isEqualToString:kMSBDNewWindowsFillRowID] || [ident isEqualToString:kMSBDSnapRowID]) && !s.engineWorks) return YES;' $R \
    && grep -qF 'if ([sp.identifier isEqualToString:kMSBDNewWindowsFillRowID] || [sp.identifier isEqualToString:kMSBDSnapRowID] || [sp.identifier isEqualToString:kMSBDKeepCoveredRowID]) continue;' $P \

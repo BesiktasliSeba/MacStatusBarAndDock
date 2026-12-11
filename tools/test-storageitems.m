@@ -74,6 +74,12 @@ static void Rules(void) {
           && MSBDSIFileBytes(8192, 1, 4096, MSBD_SI_EF_MAY_SHARE, 0) == 4096 && MSBDSIFileBytes(8192, 1, 99999, MSBD_SI_EF_MAY_SHARE, 0) == 8192);
     Check("rules: rows show only when their total fits in System Data (nothing to show: no)",
           MSBDSIFits(100, 100) && MSBDSIFits(100, 1) && !MSBDSIFits(100, 101) && !MSBDSIFits(100, 0) && !MSBDSIFits(0, 1));
+    Check("rules (1.8.9.9): the Preboot volume is in iPadOS's figure on 16, 17 and 18, not on 15",
+          !MSBDSIPrebootInOS(15) && MSBDSIPrebootInOS(16) && MSBDSIPrebootInOS(17) && MSBDSIPrebootInOS(18));
+    // measured on 16.7.7: rows 3.52 GB of which 3.50 GB in the jailbreak on Preboot; iPadOS 11.92 GB, System Data 3.33 GB
+    Check("rules (1.8.9.9): each part fits in its own figure (16.7.7 as measured: shown; all out of System Data: not; either part too big: not; nothing: not)",
+          MSBDSIFitsSplit(11920000000ULL, 3500000000ULL, 3330000000ULL, 21600000ULL) && !MSBDSIFitsSplit(11920000000ULL, 0, 3330000000ULL, 3521600000ULL)
+          && !MSBDSIFitsSplit(100, 101, 100, 0) && !MSBDSIFitsSplit(100, 0, 100, 101) && !MSBDSIFitsSplit(100, 0, 100, 0) && MSBDSIFitsSplit(0, 0, 100, 1));
     Check("rules: a result is fresh while the used bytes moved by at most 1 %, complete, both known",
           MSBDSIFresh(100000, 100500, 1) && MSBDSIFresh(100000, 99000, 1) && !MSBDSIFresh(100000, 101001, 1) && !MSBDSIFresh(100000, 100000, 0)
           && !MSBDSIFresh(0, 0, 1));
@@ -84,7 +90,7 @@ static void Rules(void) {
           && !MSBDSIKeepsRow(kMSBDSINamed, MSBD_SI_MIN_ROW - 1));
     Check("rules: iPadOS's own Media folders are never an app's (any case), an app's folder is",
           MSBDSIMediaIsApple("DCIM") && MSBDSIMediaIsApple("books") && MSBDSIMediaIsApple("com.apple.x") && !MSBDSIMediaIsApple("VirtualMac"));
-    Check("rules: the switch is off unless KT's toggle list says otherwise (MSBD_SI_DEFAULT)", MSBD_SI_DEFAULT == 0);
+    Check("rules: always on (1.8.9.9: no switch; the hold MSBD_SI_ON is 1)", MSBD_SI_ON == 1);
     char eb[256]; SIEntry en; size_t el = Entry(eb, "file.bin", kSIVReg, 0);
     Check("walk: a bulk-read entry gives its name, type and allocated bytes; a short or broken one is refused, never read past",
           SIParse(eb, eb + el, &en) == (int)el && strcmp(en.name, "file.bin") == 0 && en.type == kSIVReg && en.alloc == 8192 && en.links == 1
@@ -167,9 +173,16 @@ int main(int argc, char **argv) {
                   && [logText containsString:[NSString stringWithFormat:@"INCOMPLETE (%@", why]]);
             return fails ? 1 : 0;
         }
-        Check("measured: a result was written (version 1, complete, the disk's used bytes)",
-              [st[@"v"] intValue] == 1 && [st[@"complete"] boolValue] && [st[@"used"] unsignedLongLongValue] > 0);
+        Check("measured: a result was written (version 2, complete, the disk's used bytes)",
+              [st[@"v"] intValue] == 2 && [st[@"complete"] boolValue] && [st[@"used"] unsignedLongLongValue] > 0);
         NSDictionary *rows = RowsByID(st);
+        // (1.8.9.9) the scratch jailbreak lives under private/preboot as Dopamine's does: its rows say so; the rows outside it do not
+#define PRE(id) [rows[id][@"preboot"] unsignedLongLongValue]
+#define BYT(id) [rows[id][@"bytes"] unsignedLongLongValue]
+        Check("volume: a row's bytes inside the jailbreak's folder are on the Preboot volume (all of the jailbreak's, the tweaks', the named folder's), "
+              "Package Downloads only its apt part (Sileo's cache is in mobile's folder), none of the Media app folder's or macOS's",
+              PRE(@"jailbreak") == BYT(@"jailbreak") && PRE(@"tweaks") == BYT(@"tweaks") && PRE(@"named.labtools") == BYT(@"named.labtools")
+              && PRE(@"packages") > 0 && PRE(@"packages") < BYT(@"packages") && PRE(@"app.com.example.virtualmac") == 0 && PRE(@"macos.0") == 0);
         NSSet *want = [NSSet setWithArray:@[ @"jailbreak", @"tweaks", @"packages", @"app.com.example.hub", @"app.com.example.virtualmac", @"named.labtools", @"macos.0" ]];
         Check("rows: exactly the jailbreak, tweaks, package downloads, the hub app's and VirtualMac's folders, the named lab folder, macOS",
               [[NSSet setWithArray:rows.allKeys] isEqualToSet:want]);

@@ -218,6 +218,8 @@ typedef NS_ENUM(int, DMBackgroundMode) { DMBackgroundAuto = 0, DMBackgroundOn = 
 #define DMCCRegionInit MSBDMenu_DMCCRegionInit
 #define DMCloseMenusForSwitcher MSBDMenu_DMCloseMenusForSwitcher
 #define DMCloseOverlaysForScreenOff MSBDMenu_DMCloseOverlaysForScreenOff
+#define DMOverlayStyleFollow MSBDMenu_DMOverlayStyleFollow
+#define DMBarMenuOpen MSBDMenu_DMBarMenuOpen
 #define DMCoverSheetLeavingInit MSBDMenu_DMCoverSheetLeavingInit
 #define DMCoverSheetPullInit MSBDMenu_DMCoverSheetPullInit
 #define DMCreateMenuWindow MSBDMenu_DMCreateMenuWindow
@@ -273,6 +275,7 @@ MSBD_INTERNAL int MSBDInitCore_MSBDSpotlightCameUp(int shownNow, int shownWhenOp
 MSBD_INTERNAL int MSBDInitCore_MSBDSpotlightStillFromOpen(int shownNow, int shownWhenOpened);
 MSBD_INTERNAL int MSBDInitCore_MSBDCoverSheetCameUp(int shownNow, int shownWhenOpened);
 MSBD_INTERNAL int MSBDInitCore_MSBDCoverSheetStillFromOpen(int shownNow, int shownWhenOpened);
+MSBD_INTERNAL int MSBDInitCore_MSBDMenuClosesOnFront(int barMenuOpen, int onIPadScreen, int frontChanged);
 MSBD_INTERNAL BOOL (*MSBDInitCore_gDMInCtor_ref(void));
 MSBD_INTERNAL const void * (*MSBDInitCore_kLogoKey_ref(void));
 MSBD_INTERNAL const void * (*MSBDInitCore_kTabularFontKey_ref(void));
@@ -307,6 +310,7 @@ MSBD_INTERNAL UIWindow * __strong (*MSBDInitCore_gWelcomeWindow_ref(void));
 #define MSBDSpotlightStillFromOpen MSBDInitCore_MSBDSpotlightStillFromOpen
 #define MSBDCoverSheetCameUp MSBDInitCore_MSBDCoverSheetCameUp
 #define MSBDCoverSheetStillFromOpen MSBDInitCore_MSBDCoverSheetStillFromOpen
+#define MSBDMenuClosesOnFront MSBDInitCore_MSBDMenuClosesOnFront
 #define gDMInCtor (*MSBDInitCore_gDMInCtor_ref())
 #define kLogoKey (*MSBDInitCore_kLogoKey_ref())
 #define kTabularFontKey (*MSBDInitCore_kTabularFontKey_ref())
@@ -516,6 +520,8 @@ MSBD_INTERNAL void MSBDMenu_DMBarSizeInit(void);
 MSBD_INTERNAL void MSBDMenu_DMCCRegionInit(void);
 MSBD_INTERNAL BOOL MSBDMenu_DMCloseMenusForSwitcher(NSString *which);
 MSBD_INTERNAL void MSBDMenu_DMCloseOverlaysForScreenOff(void);
+MSBD_INTERNAL void MSBDMenu_DMOverlayStyleFollow(void);
+MSBD_INTERNAL int MSBDMenu_DMBarMenuOpen(void);
 MSBD_INTERNAL void MSBDMenu_DMCoverSheetLeavingInit(void);
 MSBD_INTERNAL void MSBDMenu_DMCoverSheetPullInit(void);
 MSBD_INTERNAL void MSBDMenu_DMCreateMenuWindow(void);

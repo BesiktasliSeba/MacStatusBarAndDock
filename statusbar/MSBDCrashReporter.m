@@ -21,6 +21,7 @@
 #include "../common/CrashReporterRule.h"
 #include "../common/CrashExplain.h"
 #include "../common/AlertQueue.h"
+#include "../common/CrashNotice.h"
 
 #ifndef MSBD_CRASH_LOGS_PATH
 #define MSBD_CRASH_LOGS_PATH "/var/mobile/Library/Logs/CrashReporter"
@@ -56,6 +57,7 @@ static NSMutableDictionary<NSNumber *, NSNumber *> *gCrashKnownRunningStart = ni
 
 static UIWindow *gCrashAlertWindow = nil;
 static __weak UIAlertController *gCrashOpenAlert = nil;
+static __weak UIView *gCrashOpenCard = nil;   // (1.8.9.9, 182: the app notice's card while it is up; DMCrashNoticeCard)
 static NSString *gCrashOpenAlertBundle = nil;
 static NSString *gLatestSpringBoardIPSPath = nil;
 
@@ -545,6 +547,197 @@ static DMCrashReportWindow *gCrashReportWin = nil;
 }
 @end
 
+// ---- The crash notice card (1.8.9.9, 182; common/CrashNotice.h says why it is not a UIAlertController) ----
+// A Mac-style card (the app's icon, the title in bold, the text, Ignore at the left edge, Report… / Reopen at the right edge, the default one
+// blue) on the same marked alert window as before (MSBD_ALERT_ID, UIWindowLevelAlert + 9: one at a time, closed at the lock, Guided Access),
+// without a dim layer. The window answers touches only on the card (beside it they reach the apps and the Home Screen below), never becomes the
+// key window (the apps keep the keyboard), and the card follows a Light / Dark switch while it shows.
+static UIUserInterfaceStyle DMCrashNoticeStyle(void) {   // (as the menus take it: SpringBoard's own windows can be held dark, the screen's trait is the setting)
+    UIUserInterfaceStyle s = [UIScreen mainScreen].traitCollection.userInterfaceStyle;
+    return s == UIUserInterfaceStyleUnspecified ? UIUserInterfaceStyleLight : s;
+}
+static UIColor *DMCrashNoticeColor(CGFloat light, CGFloat dark) {
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *t) {
+        return [UIColor colorWithWhite:(t.userInterfaceStyle == UIUserInterfaceStyleDark ? dark : light) alpha:1.0];
+    }];
+}
+
+@interface DMCrashNoticeWindow : UIWindow
+@property (nonatomic, weak) UIView *card;
+@end
+@implementation DMCrashNoticeWindow
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *h = [super hitTest:p withEvent:e], *c = self.card;
+    return (h && c && [h isDescendantOfView:c]) ? h : nil;   // (beside the card: whatever is below)
+}
+- (BOOL)canBecomeKeyWindow { return NO; }
+@end
+
+@interface DMCrashNoticeCard : UIView
+@property (nonatomic, copy) void (^tapped)(int button);
+- (instancetype)initWithIcon:(UIImage *)icon title:(NSString *)title message:(NSString *)message buttons:(const int *)buttons count:(int)n defaultButton:(int)def;
+- (void)setMessage:(NSString *)message;
+- (void)setDefaultButton:(int)def;
+@end
+@implementation DMCrashNoticeCard {
+    UIImageView *_icon;
+    UILabel *_title, *_message;
+    NSArray<UIButton *> *_buttons;
+    int _default;
+}
+- (instancetype)initWithIcon:(UIImage *)icon title:(NSString *)title message:(NSString *)message buttons:(const int *)buttons count:(int)n defaultButton:(int)def {
+    if (!(self = [super initWithFrame:CGRectZero])) return nil;
+    self.backgroundColor = DMCrashNoticeColor(0.955, 0.175);
+    self.layer.cornerRadius = 12.0;
+    self.layer.borderWidth = 0.5;
+    self.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.layer.shadowOpacity = 0.32;
+    self.layer.shadowRadius = 22.0;
+    self.layer.shadowOffset = CGSizeMake(0, 10.0);
+    _icon = [[UIImageView alloc] initWithImage:icon];
+    _icon.contentMode = UIViewContentModeScaleAspectFit;
+    _icon.isAccessibilityElement = NO;
+    [self addSubview:_icon];
+    _title = [UILabel new];
+    _title.font = [UIFont boldSystemFontOfSize:15.0];
+    _title.textColor = [UIColor labelColor];
+    _title.numberOfLines = 0;
+    _title.text = title;
+    _title.accessibilityTraits = UIAccessibilityTraitHeader;
+    [self addSubview:_title];
+    _message = [UILabel new];
+    _message.font = [UIFont systemFontOfSize:13.0];
+    _message.textColor = [UIColor secondaryLabelColor];
+    _message.numberOfLines = 8;
+    _message.text = message;
+    [self addSubview:_message];
+    NSMutableArray *bs = [NSMutableArray array];
+    for (int i = 0; i < n; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.tag = buttons[i];
+        [b setTitle:@(MSBDCrashNoticeTitle(buttons[i])) forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightMedium];
+        b.layer.cornerRadius = 6.0;
+        [b addTarget:self action:@selector(dm_tap:) forControlEvents:UIControlEventTouchUpInside];
+        [self addSubview:b];
+        [bs addObject:b];
+    }
+    _buttons = bs;
+    self.accessibilityViewIsModal = YES;   // (VoiceOver stays in the card; the apps stay active)
+    self.shouldGroupAccessibilityChildren = YES;
+    [self setDefaultButton:def];
+    [self dm_resolveLayerColors];
+    return self;
+}
+- (void)dm_tap:(UIButton *)b { void (^t)(int) = self.tapped; self.tapped = nil; if (t) t((int)b.tag); }   // (once: a second tap while it closes does nothing)
+- (void)setMessage:(NSString *)message { _message.text = message; [self dm_fit]; }
+- (void)setDefaultButton:(int)def {
+    _default = def;
+    for (UIButton *b in _buttons) {
+        BOOL d = (int)b.tag == def;
+        b.backgroundColor = d ? [UIColor systemBlueColor] : DMCrashNoticeColor(1.0, 0.36);
+        [b setTitleColor:(d ? [UIColor whiteColor] : [UIColor labelColor]) forState:UIControlStateNormal];
+        b.layer.borderWidth = d ? 0.0 : 0.5;
+        b.accessibilityTraits = d ? (UIAccessibilityTraitButton | UIAccessibilityTraitSelected) : UIAccessibilityTraitButton;
+    }
+    [self dm_resolveLayerColors];
+}
+- (void)dm_resolveLayerColors {   // (layer colours are fixed values: taken again for the card's current style)
+    UITraitCollection *t = self.traitCollection;
+    self.layer.borderColor = [[UIColor separatorColor] resolvedColorWithTraitCollection:t].CGColor;
+    for (UIButton *b in _buttons) b.layer.borderColor = [[UIColor separatorColor] resolvedColorWithTraitCollection:t].CGColor;
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) [self dm_resolveLayerColors];
+}
+// The card's size for its text (width from the screen it is on), centred in its window; the buttons in one row under the text.
+- (void)dm_fit {
+    UIView *host = self.superview;
+    if (!host) return;
+    CGFloat W = MIN(440.0, MAX(280.0, host.bounds.size.width - 40.0)), pad = 20.0, iconS = 52.0, tx = pad + iconS + 14.0, tw = W - tx - pad;
+    CGSize ts = [_title sizeThatFits:CGSizeMake(tw, CGFLOAT_MAX)], ms = [_message sizeThatFits:CGSizeMake(tw, CGFLOAT_MAX)];
+    _icon.frame = CGRectMake(pad, pad, iconS, iconS);
+    _title.frame = CGRectMake(tx, pad, tw, ceil(ts.height));
+    CGFloat y = CGRectGetMaxY(_title.frame);
+    BOOL hasMsg = _message.text.length > 0;
+    _message.hidden = !hasMsg;
+    if (hasMsg) { _message.frame = CGRectMake(tx, y + 5.0, tw, ceil(ms.height)); y = CGRectGetMaxY(_message.frame); }
+    CGFloat by = MAX(y, pad + iconS) + 18.0, bh = 28.0, right = W - pad;
+    for (NSInteger i = (NSInteger)_buttons.count - 1; i >= 0; i--) {   // (right group from the right edge; the first button at the left edge)
+        UIButton *b = _buttons[(NSUInteger)i];
+        CGFloat bw = MAX(84.0, ceil([b.titleLabel sizeThatFits:CGSizeMake(CGFLOAT_MAX, bh)].width) + 28.0);
+        if (i == 0 && _buttons.count > 1) { b.frame = CGRectMake(pad, by, bw, bh); break; }
+        b.frame = CGRectMake(right - bw, by, bw, bh);
+        right -= bw + 10.0;
+    }
+    CGFloat H = by + bh + 16.0;
+    self.bounds = CGRectMake(0, 0, W, H);
+    self.center = CGPointMake(round(CGRectGetMidX(host.bounds)), round(CGRectGetMidY(host.bounds)));
+    self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:self.bounds cornerRadius:12.0].CGPath;
+}
+@end
+
+@interface DMCrashNoticeHost : UIView
+@end
+@implementation DMCrashNoticeHost
+- (void)layoutSubviews {   // (a turn of the iPad: the card re-centred and re-sized for the new width)
+    [super layoutSubviews];
+    for (UIView *v in self.subviews) if ([v isKindOfClass:[DMCrashNoticeCard class]]) [(DMCrashNoticeCard *)v dm_fit];
+}
+@end
+
+// The card's icon: the app's own (as SpringBoard draws it), else a generic one.
+static UIImage *DMCrashNoticeIcon(NSString *bundleID) {
+    UIImage *i = bundleID.length ? MSBDCoreAppIcon(bundleID) : nil;
+    if (i) return i;
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:40.0 weight:UIImageSymbolWeightRegular];
+    UIImage *g = [UIImage systemImageNamed:@"exclamationmark.triangle.fill" withConfiguration:cfg];
+    return [g imageWithTintColor:[UIColor systemYellowColor] renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+// Shows a card on a new marked alert window and returns the window (shown). `tapped` runs once, after the window is hidden, with the button.
+// The window follows Light / Dark twice a second while it is up (nothing runs once it is hidden).
+static UIWindow *DMCrashNoticeShow(NSString *bundleID, NSString *title, NSString *message, const int *buttons, int n, int def,
+                                   DMCrashNoticeCard *__strong *outCard, void (^tapped)(UIWindow *w, int button)) {
+    UIWindowScene *scene = MSBDMainWindowScene();   // (as MSBDMakeAlertWindow: the iPad's own screen, the same mark and level)
+    DMCrashNoticeWindow *w = scene ? [[DMCrashNoticeWindow alloc] initWithWindowScene:scene] : [[DMCrashNoticeWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    w.accessibilityIdentifier = MSBD_ALERT_ID;
+    w.windowLevel = UIWindowLevelAlert + 9.0;
+    w.backgroundColor = [UIColor clearColor];
+    w.overrideUserInterfaceStyle = DMCrashNoticeStyle();
+    UIViewController *vc = [UIViewController new];
+    DMCrashNoticeHost *host = [[DMCrashNoticeHost alloc] initWithFrame:w.bounds];
+    host.backgroundColor = [UIColor clearColor];
+    host.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    vc.view = host;
+    w.rootViewController = vc;
+    DMCrashNoticeCard *card = [[DMCrashNoticeCard alloc] initWithIcon:DMCrashNoticeIcon(bundleID) title:title message:message buttons:buttons count:n defaultButton:def];
+    __weak UIWindow *weakW = w;
+    card.tapped = ^(int b) { UIWindow *ww = weakW; if (!ww) return; ww.hidden = YES; if (tapped) tapped(ww, b); };
+    [host addSubview:card];
+    w.card = card;
+    w.hidden = NO;
+    [card dm_fit];
+    card.alpha = 0.0;
+    if (!UIAccessibilityIsReduceMotionEnabled()) card.transform = CGAffineTransformMakeScale(1.04, 1.04);
+    [UIView animateWithDuration:0.16 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{ card.alpha = 1.0; card.transform = CGAffineTransformIdentity; } completion:nil];
+    UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification, card);
+    __block void (^follow)(void);
+    void (^body)(void) = ^{
+        UIWindow *ww = weakW;
+        if (!ww || ww.hidden) { follow = nil; return; }
+        UIUserInterfaceStyle s = DMCrashNoticeStyle();
+        if (ww.overrideUserInterfaceStyle != s) { ww.overrideUserInterfaceStyle = s; DMLog(s == UIUserInterfaceStyleDark ? @"[crashrep] notice card follows the appearance (dark)" : @"[crashrep] notice card follows the appearance (light)"); }
+        void (^again)(void) = follow;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), again);
+    };
+    follow = body;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), body);
+    if (outCard) *outCard = card;
+    return w;
+}
+
 static void DMCrashReportOpen(MSBDCrashSummary *summary, NSString *ipsPath, NSData *ipsData) {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{ DMCrashReportOpen(summary, ipsPath, ipsData); });
@@ -560,8 +753,16 @@ static void DMCrashReportOpen(MSBDCrashSummary *summary, NSString *ipsPath, NSDa
     // Respect Finder / native-window crash guard rule (test-nativehooks.sh).
     if (!MSBDNativeMayOpen(@"Crash Reporter")) {
         if (!MSBDAlertLockedOrCovered() && !MSBDAlertBusy(nil)) {
-            UIWindow *fw = MSBDMakeAlertWindow(UIWindowLevelAlert + 9.0);
             NSString *msg = [NSString stringWithFormat:@"%@\n%@", summary.plainCause ?: @"", summary.whereText ?: @""];
+            if (MSBD_CRASH_NOTICE_CARD) {   // (1.8.9.9, 182: the card; it holds no app inactive)
+                int bs[3]; int n = MSBDCrashNoticeButtons(kMSBDCNFallback, 0, 0, bs);
+                UIWindow *cw = DMCrashNoticeShow(summary.bundleID, summary.headline, MSBDCrashRepSanitize(msg), bs, n, MSBDCrashNoticeDefault(kMSBDCNFallback, 0, 0), NULL,
+                                                 ^(UIWindow *ww, int btn) { if (btn == kMSBDCNCopy) [UIPasteboard generalPasteboard].string = MSBDCrashRepSanitize(msg); });
+                DMLog(@"[crashrep] notice card: fallback (the Report window may not open)");
+                MSBDAlertCloseOnLock(cw, nil);
+                return;
+            }
+            UIWindow *fw = MSBDMakeAlertWindow(UIWindowLevelAlert + 9.0);
             UIAlertController *a = [UIAlertController alertControllerWithTitle:summary.headline message:MSBDCrashRepSanitize(msg) preferredStyle:UIAlertControllerStyleAlert];
             [a addAction:[UIAlertAction actionWithTitle:@"Copy Report" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
                 [UIPasteboard generalPasteboard].string = MSBDCrashRepSanitize(msg);
@@ -606,6 +807,15 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
     if (dec == MSBDRateSuppressed) return;
 
     if (dec == MSBDRateCoalesceUpdate) {
+        DMCrashNoticeCard *card = (DMCrashNoticeCard *)gCrashOpenCard;
+        if (MSBD_CRASH_NOTICE_CARD && card && [gCrashOpenAlertBundle isEqualToString:rateKey]) {   // (1.8.9.9, 182: the card's text)
+            char pre[32]; MSBDCrashNoticeCountPrefix(pre, sizeof pre, crashCount);
+            NSMutableString *msg = [NSMutableString stringWithFormat:@"%s%@", pre, summary.plainCause ?: @""];
+            if (summary.tweaksOnStack.count > 0) [msg appendFormat:@"\nTweaks on stack: %@", [summary.tweaksOnStack componentsJoinedByString:@", "]];
+            [card setMessage:msg];
+            if (defaultIgnore) [card setDefaultButton:kMSBDCNIgnore];
+            DMLog([NSString stringWithFormat:@"[crashrep] notice card: the same app again (%d times)%@", crashCount, defaultIgnore ? @", Ignore is the default now" : @""]);
+        }
         if (gCrashOpenAlert && [gCrashOpenAlertBundle isEqualToString:rateKey]) {
             NSMutableString *msg = [NSMutableString stringWithFormat:@"(%d times) %@", crashCount, summary.plainCause ?: @""];
             if (summary.tweaksOnStack.count > 0) {
@@ -622,6 +832,18 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
     if (MSBDAlertLockedOrCovered() || MSBDAlertBusy(gCrashAlertWindow)) return;
 
     if (dec == MSBDRateStormSummary) {
+        if (MSBD_CRASH_NOTICE_CARD) {   // (1.8.9.9, 182: the card)
+            int bs[3]; int n = MSBDCrashNoticeButtons(kMSBDCNStorm, 0, 0, bs);
+            UIWindow *cw = DMCrashNoticeShow(nil, @"Multiple Apps Quit Unexpectedly", @"Several processes crashed within two minutes. Further popups are paused briefly.",
+                                             bs, n, MSBDCrashNoticeDefault(kMSBDCNStorm, 0, 0), NULL, ^(UIWindow *ww, int btn) {
+                if (gCrashAlertWindow == ww) gCrashAlertWindow = nil;
+                if (btn == kMSBDCNSettings) MSBDOpenStatusBarSettings(0);
+            });
+            gCrashAlertWindow = cw;
+            DMLog(@"[crashrep] notice card: storm summary");
+            MSBDAlertCloseOnLock(cw, ^{ if (gCrashAlertWindow == cw) gCrashAlertWindow = nil; });
+            return;
+        }
         UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 9.0);
         gCrashAlertWindow = w;
         UIAlertController *storm = [UIAlertController alertControllerWithTitle:@"Multiple Apps Quit Unexpectedly"
@@ -643,6 +865,30 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
     if (summary.plainCause.length) [bodyMsg appendString:summary.plainCause];
     if (summary.tweaksOnStack.count > 0) {
         [bodyMsg appendFormat:@"%@Tweaks on stack: %@", bodyMsg.length ? @"\n" : @"", [summary.tweaksOnStack componentsJoinedByString:@", "]];
+    }
+
+    if (MSBD_CRASH_NOTICE_CARD) {   // (1.8.9.9, 182: the card, same buttons, handlers and default as the alert below; it holds no app inactive)
+        BOOL hasReport = ipsPath.length || ipsData.length || summary.isLaunchRefusal || summary.isForegroundJetsam;
+        BOOL canReopen = summary.canReopen && summary.bundleID.length;
+        NSString *reopenBid = summary.bundleID;
+        int bs[3]; int n = MSBDCrashNoticeButtons(kMSBDCNApp, hasReport, canReopen, bs);
+        DMCrashNoticeCard *card = nil;
+        UIWindow *cw = DMCrashNoticeShow(summary.bundleID, summary.headline, bodyMsg, bs, n, MSBDCrashNoticeDefault(kMSBDCNApp, canReopen, defaultIgnore), &card,
+                                         ^(UIWindow *ww, int btn) {
+            if (gCrashAlertWindow == ww) { gCrashAlertWindow = nil; gCrashOpenCard = nil; gCrashOpenAlertBundle = nil; }
+            DMLog([NSString stringWithFormat:@"[crashrep] notice card: %s", MSBDCrashNoticeTitle(btn)]);
+            if (btn == kMSBDCNReport) DMCrashReportOpen(summary, ipsPath, ipsData);
+            else if (btn == kMSBDCNReopen) MSBDOpenApp(reopenBid);
+        });
+        gCrashAlertWindow = cw;
+        gCrashOpenCard = card;
+        gCrashOpenAlertBundle = [rateKey copy];
+        DMLog([NSString stringWithFormat:@"[crashrep] notice card: an app quit (%d buttons, default %s)", n,
+               MSBDCrashNoticeTitle(MSBDCrashNoticeDefault(kMSBDCNApp, canReopen, defaultIgnore))]);
+        MSBDAlertCloseOnLock(cw, ^{
+            if (gCrashAlertWindow == cw) { gCrashAlertWindow = nil; gCrashOpenCard = nil; gCrashOpenAlertBundle = nil; }
+        });
+        return;
     }
 
     UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 9.0);

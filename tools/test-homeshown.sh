@@ -7,8 +7,9 @@
 # 5. Made-to-fail copies (catching 68's switch-trap Adapt rule, stored-off greying, uncancelled observer, and every rule/footer/live/wiring fault).
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
+python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 fails=0
-X=../statusbar/MSBDWindowCore.x; IR=../statusbar/MSBDInputRouter.x; HA=../statusbar/HomeAway.h; PM=../statusbar/macstatusbarprefs/MSBRootListController.m; ID=../common/InputDevices.h
+X="$W/m07view.x"; IR=../statusbar/MSBDInputRouter.x; HA=../statusbar/HomeAway.h; PM=../statusbar/macstatusbarprefs/MSBRootListController.m; ID=../common/InputDevices.h
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }
 
 # ---- 1. the rules + BFS reachability walk (-O2, ASan+UBSan, and held mode)

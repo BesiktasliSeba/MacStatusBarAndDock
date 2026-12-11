@@ -15,7 +15,8 @@ fails=0
 H=../common/LightFeel.h
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
 sites() {   # $1 dir with common/ statusbar/
-  local n=0 C=$1/statusbar/MSBDWindowCore.x A=$1/statusbar/MSBDSystemMenus.m apply glyph lay col move xshow hover
+  local n=0 C=$1/m07view.x A=$1/statusbar/MSBDSystemMenus.m apply glyph lay col move xshow hover
+  python3 -I m07view.py "$1/statusbar" > "$C" || return 1   # (the window core module as one text: 1.8.9.9 split MSBDWindowCore.x into unit files)
   apply=$(fn "$C" '- (void)apply {'); glyph=$(fn "$C" 'static void DMLightGlyphTo(UIView *g, BOOL lit, double fade) {')
   lay=$(fn "$C" '- (void)applyLayout:(MSBDLightMag)L {'); col=$(fn "$C" '- (void)collapse:(UIView *)outer pill:(UIView *)pill big:(NSArray<UIView *> *)big {'); move=$(fn "$C" '- (void)moveTo:(CGPoint)p {')
   xshow=$(fn "$A" 'static void DMAboutXShow(UIView *x, BOOL on, double fade) {'); hover=$(fn "$A" '- (void)hover:(UIHoverGestureRecognizer *)g {')
@@ -46,7 +47,8 @@ mkdir -p "$W/s"; cp -R ../common ../statusbar "$W/s/"
 out=$(sites "$W/s") && echo "PASS  site checks" || { echo "$out"; echo "FAIL  site checks"; fails=1; }
 mut() {
   rm -rf "$W/m"; mkdir -p "$W/m"; cp -R "$W/s/common" "$W/s/statusbar" "$W/m/"
-  python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2])>=1; open(sys.argv[1],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$W/m/$2" "$3" "$4" || { echo "FAIL  mutant $1: anchor missing"; fails=1; return; }
+  # (statusbar/MSBDWindowCore.x: the line in whichever of the window core module's files has it -- 1.8.9.9 split it into unit files)
+  python3 -I -c 'import glob, os, sys; d=os.path.dirname(sys.argv[1]); c=[sys.argv[1]]+(sorted(p for p in glob.glob(os.path.join(d,"*.x")) if p!=sys.argv[1] and "#import \"MSBDWindowCoreInternal.h\"" in open(p).read()) if sys.argv[1].endswith("/MSBDWindowCore.x") else []); f=[p for p in c if sys.argv[2] in open(p).read()]; assert f; s=open(f[0]).read(); open(f[0],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$W/m/$2" "$3" "$4" || { echo "FAIL  mutant $1: anchor missing"; fails=1; return; }
   if sites "$W/m" >/dev/null; then echo "FAIL  mutant $1 passed the site checks"; fails=1; else echo "PASS  mutant $1 is caught"; fi
 }
 mut held common/LightFeel.h '#define MSBD_FEEL_FB11_SHIPPED 1' '#define MSBD_FEEL_FB11_SHIPPED 0'

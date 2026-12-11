@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include "../common/FinderSort.h"
 #include "../common/DriveIconStyle.h"
+#include "../common/AboutWindowMove.h"   // (174: a native window of a fixed kind -- resizable / minimizable / movableByWindowBackground -- and About This iPad's)
 
 static const CGFloat kNWTitleH = 30.0;
 static const CGFloat kNWCorner = 10.0;
@@ -37,6 +38,12 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 @property (nonatomic, assign) BOOL dm_wasMinimized;
 @property (nonatomic, copy) void (^onActiveChanged)(DMNativeWindow *w, BOOL active);
 @property (nonatomic, copy) NSString *layoutName;          // the Window menu's layout it was put in ("left", "right"...): kept after a turn; nil once moved
+// (174, 1.8.9.9: our own window of a fixed kind, About This iPad first -- common/AboutWindowMove.h; each default keeps a window as before)
+@property (nonatomic, assign) BOOL resizable;                   // YES; NO: no resize grips, Zoom and the sizing layouts do nothing, a turn keeps its size
+@property (nonatomic, assign) BOOL minimizable;                 // YES; NO: Minimize does nothing, whichever way it is asked
+@property (nonatomic, assign) BOOL movableByWindowBackground;   // NO; YES: a pan anywhere on it moves it (not from a control or content that scrolls)
+@property (nonatomic, assign) BOOL drawsOwnFrame;               // NO; YES: the subclass draws the whole window -- the material, title bar, lights, grips
+                                                                //  and shadow of ours are not shown
 - (instancetype)initWithTitle:(NSString *)title frame:(CGRect)frame;
 - (BOOL)dm_takesPoint:(CGPoint)q;                          // (the window, or one of its resize grips, which reach a little outside it)
 - (void)show;          // on screen, in front, active
@@ -46,6 +53,7 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 - (void)dm_minimizeNow;
 - (void)zoom;
 - (BOOL)dm_isChrome:(UIView *)v;   // (v is in the title bar or a resize corner)
+- (UIView *)dm_titleArea;          // (drawsOwnFrame: the subclass's title area, which moves the window even over content that scrolls; nil: none)
 @end
 
 @interface DMNativeWindow (Sheet)

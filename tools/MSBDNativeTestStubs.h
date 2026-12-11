@@ -25,4 +25,11 @@ extern CGFloat gMSBDStubMenuBarHeight;
 extern id (*gMSBDStubSBManagerHook)(const char *cls);
 extern BOOL (*gMSBDStubUseSTUIHook)(void);
 extern BOOL (*gMSBDStubStockVPNRecheckHook)(UIView *fg);
+#ifdef MSBD_STUB_M05_ONLY
+// (174: MSBDSystemMenus.m direct-linked alone -- the native windows' stand-ins: MSBDNativeTestStubs.m)
+extern UIView *gMSBDStubNativeHost;
+extern NSMutableArray<DMNativeWindow *> *gMSBDStubNativeWindows, *gMSBDStubAwayNatives;
+extern __weak DMNativeWindow *gMSBDStubNativeActive;
+extern int gMSBDStubNativeActivations;
+#endif
 void MSBDNativeTestStubsReset(void);

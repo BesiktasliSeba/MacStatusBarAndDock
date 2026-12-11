@@ -16,7 +16,8 @@ fails=0
 H=../common/MotionFeel.h
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function / method, from its first line
 sites() {   # $1 dir with common/ dock/ statusbar/: prints failed checks, returns their count
-  local D=$1 n=0 R=$1/common/ReduceMotion.h K=$1/dock/Dock.x T=$1/statusbar/MSBDControlCenterToday.x M=$1/statusbar/MSBDMacSwitcher.m C=$1/statusbar/MSBDWindowCore.x
+  local D=$1 n=0 R=$1/common/ReduceMotion.h K=$1/dock/Dock.x T=$1/statusbar/MSBDControlCenterToday.x M=$1/statusbar/MSBDMacSwitcher.m C=$1/m07view.x
+  python3 -I m07view.py "$1/statusbar" > "$C" || return 1   # (the window core module as one text: 1.8.9.9 split MSBDWindowCore.x into unit files)
   local anim tick start settle pan banner scroll endv engine stage
   anim=$(fn "$R" 'static inline void MSBAnimateWithVelocity(') ; tick=$(fn "$K" '- (void)dm_tick:(CADisplayLink *)link {'); start=$(fn "$K" '- (void)dm_startLink {')
   settle=$(fn "$T" 'static void DMTNRowSettleV(DMTNRow *row, CGFloat to, CGFloat v) {'); pan=$(fn "$T" '- (void)rowPan:(UIPanGestureRecognizer *)g {')
@@ -53,7 +54,8 @@ mkdir -p "$W/s"; cp -R ../common ../dock ../statusbar "$W/s/" 2>/dev/null
 out=$(sites "$W/s") && echo "PASS  site checks" || { echo "$out"; echo "FAIL  site checks"; fails=1; }
 mut() {   # $1 name, $2 file (relative), $3 old, $4 new: a site changed, the site checks must fail
   rm -rf "$W/m"; mkdir -p "$W/m"; cp -R "$W/s/common" "$W/s/dock" "$W/s/statusbar" "$W/m/"
-  python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2])>=1; open(sys.argv[1],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$W/m/$2" "$3" "$4" || { echo "FAIL  mutant $1: anchor missing"; fails=1; return; }
+  # (statusbar/MSBDWindowCore.x: the line in whichever of the window core module's files has it -- 1.8.9.9 split it into unit files)
+  python3 -I -c 'import glob, os, sys; d=os.path.dirname(sys.argv[1]); c=[sys.argv[1]]+(sorted(p for p in glob.glob(os.path.join(d,"*.x")) if p!=sys.argv[1] and "#import \"MSBDWindowCoreInternal.h\"" in open(p).read()) if sys.argv[1].endswith("/MSBDWindowCore.x") else []); f=[p for p in c if sys.argv[2] in open(p).read()]; assert f; s=open(f[0]).read(); open(f[0],"w").write(s.replace(sys.argv[2],sys.argv[3],1))' "$W/m/$2" "$3" "$4" || { echo "FAIL  mutant $1: anchor missing"; fails=1; return; }
   if sites "$W/m" >/dev/null; then echo "FAIL  mutant $1 passed the site checks"; fails=1; else echo "PASS  mutant $1 is caught"; fi
 }
 mut held common/MotionFeel.h '#define MSBD_FEEL_FB02_SHIPPED 1' '#define MSBD_FEEL_FB02_SHIPPED 0'
