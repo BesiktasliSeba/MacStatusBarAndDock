@@ -66,7 +66,7 @@ fn "$H" 'static void DMRStripShowAs(MSBDRStripShow show, NSString *why) {' > "$W
 ck "the strip's step rides the 0.2 s window watcher, right after the window cards' (no timer of its own)" \
    "grep -A1 -F 'DM_PERF(\"wincards\", DMWinCardsTick());' \"$W/watcher\" | grep -qF 'DM_PERF(\"rstrip\", DMRStripTick());'"
 ck "  ... and returns at once while it is off, or while no window (an engine's or ours) and no kept card exists (letting go of the windows it looked at)" \
-   "head -6 \"$W/tick\" | grep -qF 'if (!DMRStripOn()) {' && grep -qF 'if (!DMWindowWorkNeeded() && !gRStripGhosts.count && !gRStripGone.count && !gNativeWindows.count) { gRStripStageOf = nil; DMRStripShowAs(MSBDRStripHidden, @\"no window\"); DMRStripSysHoverUpdate(NO); return; }' \"$W/tick\""
+   "head -6 \"$W/tick\" | grep -qF 'if (!DMRStripOn()) {' && grep -qF 'BOOL none = !DMWindowWorkNeeded() && !gRStripGhosts.count && !gRStripGone.count && !gNativeWindows.count;' \"$W/tick\" && grep -qF 'if (none) { gRStripStageOf = nil; DMRStripShowAs(MSBDRStripHidden, @\"no window\"); DMRStripSysHoverUpdate(NO); return; }' \"$W/tick\""
 ck "no timer, display link, timed dispatch or poll in the strip (no new polling)" \
    "! grep -nE 'NSTimer|CADisplayLink|dispatch_source_create|dispatch_after|afterDelay|globalPointerPosition|BKSMousePointerService' $H $R"
 ck "no portal: still pictures only (a portal has the server draw the window in every frame)" "! grep -nE '_UIPortalView|DMMSWPortal' $H"
@@ -122,7 +122,7 @@ ck "the switch off: the swapped and dragged windows come back (the rules'), the 
    "grep -qF 'if (!DMRStripEntryOf(st, &at, &why) || !DMRStripOffDesktop(st) || !MSBDRStripBackAtOff(why)) continue;' \"$W/off\" && grep -qF 'for (UIView *st in DMAerialStagesAll()) DMRStripClearEntry(st);' \"$W/off\" \
     && grep -A1 -F 'if (gRStripPref && !recentStrip) DMRStripSwitchedOff();' $S | grep -qF 'gRStripPref = recentStrip;'"
 ck "the order kept across a respring: a minimized window's entry in the windows' state file, given back before the restore minimizes it again" \
-   "grep -qF 'NSDictionary *strip = minimized ? DMRStripSavedEntry(st) : nil;' \"$W/save\" && grep -A1 -F 'if (minimizedAgain) DMRStripRestoreEntry(stage, w);' $S | grep -qF 'if (minimizedAgain) { Class mwc = objc_getClass(\"AXWindowView\");' \
+   "grep -qF 'NSDictionary *strip = minimized ? DMRStripSavedEntry(st) : nil;' \"$W/save\" && grep -A1 -F 'DMRStripRestoreEntry(stage, w);   // (the Recent Windows Strip: its time and why as saved, taken by the minimize below)' ../statusbar/MSBDWindowState.x | grep -qF '{ Class mwc = objc_getClass(\"AXWindowView\"); if (mwc && [stage isKindOfClass:mwc]) DMMinimizeWindow(stage); else DMMinimizeStage(stage); }' \
     && fn $H '__attribute__((noinline)) static void DMRStripRestoreEntry(UIView *st, NSDictionary *saved) {' | grep -qF 'MSBDRStripSavedEntry(saved[@\"stripAt\"], saved[@\"stripWhy\"], &at, &why)' \
     && fn $H '__attribute__((noinline)) static NSDictionary *DMRStripSavedEntry(UIView *st) {' | grep -qF 'if (!DMRStripOn() || !DMRStripEntryOf(st, &at, &why) || !isfinite(at)) return nil;'"
 ck "every strip function another part's code calls keeps its own frame (out of line: a crash in it is the strip's)" \
@@ -192,13 +192,30 @@ ck "the hover lift and tilt, the press, the settle are the rules' numbers, by sp
     && grep -qF 'CGFloat want = up ? kMSBDRStripHoverShadow : kMSBDRStripShadow;' \"$W/lift\" && grep -qF 'MSBAnimate(kMSBDRStripHoverTime, 0, kMSBDRStripHoverDamp,' \"$W/lift\" \
     && grep -qF 'self.pressed = YES; self.fingerDown = touches.anyObject.type != UITouchTypeIndirectPointer' $H && grep -qF 'BOOL hc = UIAccessibilityDarkerSystemColorsEnabled();' $H"
 fn "$H" '__attribute__((noinline)) static void DMRStripHomeBandStep(void) {' > "$W/band"
-ck "the Home Screen keeps the band while the switch is on (the rules' width and side), handed on once per change: to the Dock part's page frames, or with the Dock part not loaded our own same hook, never both; off with no band handed on, the step reads and hands nothing (every iPadOS)" \
-   "grep -qF 'double room = MSBDRStripHomeRoom(on, sc.width, sc.height);' \"$W/band\" && grep -qF 'BOOL right = MSBDRStripOnRight(DMDockSideNow(sc) == MSBDDockLeft);' \"$W/band\" \
+ck "the Home Screen keeps the band only while the strip has a card (KT 12 Dec; the rules' width and side), handed on once per change: to the Dock part's page frames, or with the Dock part not loaded our own same hook, never both; with no band wanted and none handed on (an empty strip, the switch off), the step reads and hands nothing (every iPadOS)" \
+   "grep -qF 'double room = MSBDRStripBandStep(on, gRStripWaiting, sc.width, sc.height, right, handed, handedRight);' \"$W/band\" && grep -qF 'if (room < 0.0) return;   // (as handed on last)' \"$W/band\" \
+    && grep -qF 'BOOL right = MSBDRStripOnRight(DMDockSideNow(sc) == MSBDDockLeft);' \"$W/band\" && ! grep -qF 'MSBDRStripHomeRoom(on' \"$W/band\" \
     && grep -qF 'dockRoom = (int (*)(double, int))dlsym(RTLD_DEFAULT, \"MSBDHomeStripRoom\");' \"$W/band\" && grep -qF 'if (dockRoom) kept = dockRoom(room, right) != 0;' \"$W/band\" \
     && grep -qF 'else if (room > 0.0 ? DMRStripTwinHook() : gRStripTwinHooked) {' \"$W/band\" && sed -n 2p \"$W/band\" | grep -qF 'BOOL on = DMRStripOn();' \
-    && sed -n 4p \"$W/band\" | grep -qF 'if (MSBDRStripBandIdle(on, handed)) return;' && grep -qF 'static double handed = 0.0;' \"$W/band\" \
-    && grep -qF 'if (!MSBDRStripBandHandsOn(room, handed, right, handedRight)) return;' \"$W/band\" \
-    && grep -A1 -F 'gRStripTicks++;' \"$W/tick\" | grep -qF 'DMRStripHomeBandStep();' && grep -qF 'gRStripHomeBand = kept && room > 0.0;' \"$W/band\""
+    && sed -n 4p \"$W/band\" | grep -qF 'if (MSBDRStripBandIdle(MSBDRStripBandWanted(on, gRStripWaiting), handed)) return;' && grep -qF 'static double handed = 0.0;' \"$W/band\" \
+    && [ \"\$(grep -n 'if (MSBDRStripBandIdle(MSBDRStripBandWanted(on, gRStripWaiting), handed)) return;' \"$W/band\" | cut -d: -f1)\" -lt \"\$(grep -n 'CGSize sc = ' \"$W/band\" | cut -d: -f1)\" ] \
+    && grep -A3 -F 'gRStripTicks++;' \"$W/tick\" | grep -qF 'DMRStripHomeBandStep();' && grep -qF 'gRStripHomeBand = kept && room > 0.0;' \"$W/band\""
+ck "  ... the band follows the list where it is read (a minimize, a way back, a pick, a drag, the tick's look): the windows waiting in it and a card dragged out, handed on before any layout or show decision; no window at all, the switch off, a reset: none waits (never the strip's shown state, so a strip stepped aside under a window or hidden for the App Switcher keeps its band)" \
+   "sed -n 5p \"$W/relayout\" | grep -qF 'gRStripWaiting = (int)gRStripList.count + (DMRStripDragHolds() ? 1 : 0);' && sed -n 6p \"$W/relayout\" | grep -qF 'DMRStripHomeBandStep();' \
+    && grep -qF 'if (none) gRStripWaiting = 0;' \"$W/tick\" && grep -A2 -F 'if (gRStripActive) {' \"$W/tick\" | grep -qF 'gRStripWaiting = 0;' \
+    && fn $H 'static void DMRStripReset(NSString *why) {' | grep -qF 'gRStripWaiting = 0;' && [ \"\$(grep -c 'gRStripWaiting = ' $H)\" = 5 ] \
+    && grep -qF 'BOOL laid = DMRStripRelayout(gRStripShown != MSBDRStripHidden);' \"$W/flight\" && grep -qF 'if (!laid || !MSBDRStripFliesIn(YES, gRStripCalmNow, gRStripFrontNow) || (!gRStripAnyShown && !gRStripHomeBand)) {' \"$W/flight\""
+ck "  ... its end is decided on the next turn of the main queue (a swap's picked window out and the front one in, in one turn, never moves the icons), asked once, the step itself again; its coming at once (a minimize's flight needs it)" \
+   "grep -qF 'if (!(room > 0.0) && !endNow) {' \"$W/band\" && grep -qF 'if (!endAsked) { endAsked = YES; dispatch_async(dispatch_get_main_queue(), ^{ endAsked = NO; endNow = YES; DMRStripHomeBandStep(); endNow = NO; }); }' \"$W/band\" \
+    && [ \"\$(grep -n 'if (!(room > 0.0) && !endNow) {' \"$W/band\" | cut -d: -f1)\" -lt \"\$(grep -n 'if (dockRoom) kept = dockRoom(room, right) != 0;' \"$W/band\" | cut -d: -f1)\" ]"
+ck "  ... the pages slide with the strip's own spring (one number for both parts, the cards' making room), placed on the next turn of the main queue once for any changes in one turn (a swap: no move); the Dock part's side changes keep their 0.3 s ease" \
+   "fn $H 'static void DMRStripTwinRelayout(void) {' > \"$W/twinrel\" && grep -qF 'dispatch_async(dispatch_get_main_queue(), ^{' \"$W/twinrel\" && grep -qF 'if (pending) return;' \"$W/twinrel\" \
+    && grep -qF 'MSBAnimate(kMSBDRStripMoveTime, 0, kMSBDRStripMoveDamp, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{' \"$W/twinrel\" \
+    && D=../dock/Dock.x && grep -qF 'if (bandSpring) MSBAnimate(kMSBDHomeBandMoveTime, 0, kMSBDHomeBandMoveDamp, opts, pass, nil);' \$D && grep -qF 'else [UIView animateWithDuration:0.3 delay:0 options:opts animations:pass completion:nil];' \$D \
+    && grep -B1 -F 'DMDockSideHomeRelayout(room > 0.0 ? @\"the Recent Windows Strip' \$D | grep -qF 'gDockSideHomeBandSpring = YES;' && grep -qF 'BOOL bandSpring = gDockSideHomeBandSpring; gDockSideHomeBandSpring = NO;' \$D \
+    && [ \"\$(awk '/#define kMSBDHomeBandMoveTime/{print \$3}' ../common/DockSide.h)\" = \"\$(awk '/#define kMSBDRStripMoveTime/{print \$3}' $R)\" ] \
+    && [ \"\$(awk '/#define kMSBDHomeBandMoveDamp/{print \$3}' ../common/DockSide.h)\" = \"\$(awk '/#define kMSBDRStripMoveDamp/{print \$3}' $R)\" ] \
+    && ! grep -qF 'animateWithDuration:0.3' \"$W/twinrel\""
 ck "  ... our own hook only of the exact type, the band alone (the two-sided rule with no Dock room), Edit Home Screen's buttons off it, the iPad's screen only" \
    "fn $H 'static BOOL DMRStripTwinHook(void) {' > \"$W/twin\" && grep -qF 'MSHookMessageEx(rv, lfs, (IMP)DMRStripTwinListFrame, &gRStripTwinListFrameOrig);' \"$W/twin\" \
     && grep -B4 -F 'MSHookMessageEx(rv, lfs, (IMP)DMRStripTwinListFrame, &gRStripTwinListFrameOrig);' \"$W/twin\" | grep -qF 'if (!lf || strcmp(method_getTypeEncoding(lf) ?: \"\", \"{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48\")) {' \
@@ -509,8 +526,11 @@ mut "a signature of the low byte only" 'for (int i = 0; i < 8; i++) { h ^= (v >>
 mut "the Today View kept off at the right too" 'static inline BOOL MSBDRStripTodayKeepsOff(BOOL todayShown, BOOL stripRight) { return todayShown && !stripRight; }' 'static inline BOOL MSBDRStripTodayKeepsOff(BOOL todayShown, BOOL stripRight) { return todayShown; }'
 mut "the strip over the Today View" 'static inline BOOL MSBDRStripTodayKeepsOff(BOOL todayShown, BOOL stripRight) { return todayShown && !stripRight; }' 'static inline BOOL MSBDRStripTodayKeepsOff(BOOL todayShown, BOOL stripRight) { return NO; }'
 mut "on iPadOS 16 too" 'static inline BOOL MSBDRecentStripOS(long major) { return major == 15; }' 'static inline BOOL MSBDRecentStripOS(long major) { return major >= 15; }'
-mut "the band's step works while off" 'static inline BOOL MSBDRStripBandIdle(BOOL on, double handed) { return !on && !(handed > 0.0); }' 'static inline BOOL MSBDRStripBandIdle(BOOL on, double handed) { return NO; }'
-mut "the band kept after the switch went off" 'static inline BOOL MSBDRStripBandIdle(BOOL on, double handed) { return !on && !(handed > 0.0); }' 'static inline BOOL MSBDRStripBandIdle(BOOL on, double handed) { return !on; }'
+mut "the band's step works while off or empty" 'static inline BOOL MSBDRStripBandIdle(BOOL wanted, double handed) { return !wanted && !(handed > 0.0); }' 'static inline BOOL MSBDRStripBandIdle(BOOL wanted, double handed) { return NO; }'
+mut "the band kept after the strip emptied or the switch went off" 'static inline BOOL MSBDRStripBandIdle(BOOL wanted, double handed) { return !wanted && !(handed > 0.0); }' 'static inline BOOL MSBDRStripBandIdle(BOOL wanted, double handed) { return !wanted; }'
+mut "the band with an empty strip (1.8.9.10: the whole time the switch is on)" 'static inline BOOL MSBDRStripBandWanted(BOOL on, int waiting) { return on && waiting > 0; }' 'static inline BOOL MSBDRStripBandWanted(BOOL on, int waiting) { return on; }'
+mut "the band kept with the switch off" 'static inline BOOL MSBDRStripBandWanted(BOOL on, int waiting) { return on && waiting > 0; }' 'static inline BOOL MSBDRStripBandWanted(BOOL on, int waiting) { return waiting > 0; }'
+mut "the band handed on again for each card" '    return MSBDRStripBandHandsOn(room, handed, right, handedRight) ? room : -1.0;' '    return room;'
 mut "a new side handed on with no band" '|| (room > 0.0 && right != handedRight);' '|| right != handedRight;'
 mut "the room handed on every tick" 'return !(fabs(room - handed) < 0.25) || (room > 0.0 && right != handedRight);' 'return YES;'
 mut "our own windows' pictures trimmed by their app's key" 'NSArray<NSString *> *g = groupPics[list[i]];' 'NSArray<NSString *> *g = nil; (void)groupPics;'

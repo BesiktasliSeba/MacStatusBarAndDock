@@ -29,6 +29,7 @@
 #include "../common/PixelGrid.h"   // (1.8.9.4: resting layout slots snapped to 1/scale on the Dock's own screen)
 #include "../common/MagnifyIconsDefault.h"   // (Settings > Dock > Magnify Icons when never set: off for new installs, 1.8.9.6)
 #include "../common/MotionFeel.h"   // (1.8.9.7: the magnification's link steps to the frame it is shown on, 80-120 Hz while it runs)
+#include "../common/ReduceMotion.h"   // (1.8.9.11: the Recent Windows Strip's band slides the pages with the strip's spring, MSBAnimate; Reduce Motion: a short ease)
 extern void DMDockStyleApply(UIView *platter);
 extern void DMDockStyleFollow(UIView *platter);
 extern void DMDockStyleWiden(UIView *platter, CGFloat left, CGFloat right);   // (1.8.9.7: our look's views, Apple's background and shadow grown along the Dock)
@@ -908,7 +909,9 @@ static UIView *DMDockSideHomeRootView(void) {
 #if DEBUG
 static void DMDockSideHomeCheck(NSString *why);   // (the safety check, below)
 #endif
-// The pages placed again: the room or the side changed (a setting, the Dock's apps, a turn). SpringBoard's own frame pass for its pages, inside a short animation.
+// The pages placed again: the room or the side changed (a setting, the Dock's apps, a turn). SpringBoard's own frame pass for its pages, inside a short animation;
+// for the Recent Windows Strip's band coming or going (gDockSideHomeBandSpring, 1.8.9.11: only while the strip has a card), the strip's own spring.
+static BOOL gDockSideHomeBandSpring = NO;
 static void DMDockSideHomeRelayout(NSString *why) {
     if (!gDockSideHomeHooked) return;
     static BOOL pending = NO;
@@ -916,6 +919,7 @@ static void DMDockSideHomeRelayout(NSString *why) {
     pending = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
         pending = NO;
+        BOOL bandSpring = gDockSideHomeBandSpring; gDockSideHomeBandSpring = NO;
         UIView *rfv = DMDockSideHomeRootView();
         SEL upd = NSSelectorFromString(@"_updateIconListFrames");
         Method m = rfv ? class_getInstanceMethod(object_getClass(rfv), upd) : NULL;
@@ -923,12 +927,15 @@ static void DMDockSideHomeRelayout(NSString *why) {
         DM_FEATURE_MARK("dock-side-home");
         static void (*followPage)(void) = NULL; static int tries = 0;   // (MacStatusBar's desktop files: they stay on their page of the screen, StatusBar's Desktop.h)
         if (!followPage && tries < 40) { tries++; followPage = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDDesktopFollowPage"); }
-        [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
+        void (^pass)(void) = ^{
             ((void (*)(id, SEL))objc_msgSend)(rfv, upd);
             [rfv setNeedsLayout];   // (its own pass too: Edit Home Screen's buttons, DMDockSideHomeEditButtons)
             [rfv layoutIfNeeded];
             if (followPage) followPage();
-        } completion:nil];
+        };
+        UIViewAnimationOptions opts = UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction;
+        if (bandSpring) MSBAnimate(kMSBDHomeBandMoveTime, 0, kMSBDHomeBandMoveDamp, opts, pass, nil);   // (Reduce Motion: its short ease)
+        else [UIView animateWithDuration:0.3 delay:0 options:opts animations:pass completion:nil];
         DMLog([NSString stringWithFormat:@"[dockside] the Home Screen's pages placed again (%@): the Dock %.1f pt in from the %@", why, gDockSideHomeRoom, gDockSideApplied == MSBDDockLeft ? @"left" : gDockSideApplied == MSBDDockRight ? @"right" : @"bottom (none)"]);
 #if DEBUG
         DMDockSideHomeCheck(why);
@@ -3969,6 +3976,7 @@ __attribute__((visibility("default"))) int MSBDHomeStripRoom(double room, int ri
     if (room > 0.0 && !gDMInCtor) DMDockSideHomeHook();
     if (!gDockSideHomeHooked) { gHomeStripRoom = 0.0; return 0; }
     gHomeStripRoom = room;
+    gDockSideHomeBandSpring = YES;   // (the icons slide aside or back with the strip's spring)
     DMDockSideHomeRelayout(room > 0.0 ? @"the Recent Windows Strip's band" : @"the Recent Windows Strip's band went");
     return room > 0.0;
 }

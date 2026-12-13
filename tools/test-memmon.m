@@ -24,6 +24,7 @@ static void test_T1_vm_page_size_and_pressure(void) {
         90000ULL,  // compressed (~1.37 GB)
         308576ULL, // raw free including speculative (~4.71 GB; freeNoSpec = 288576)
         400000ULL, // internal (~6.10 GB -> > 4 GB: catches uint32_t * pageSize overflow!)
+        150000ULL, // external = file-backed (active + inactive + speculative - internal: the counters in step)
         30000ULL,  // purgeable (~0.46 GB)
         0ULL, 1, 45
     );
@@ -31,19 +32,22 @@ static void test_T1_vm_page_size_and_pressure(void) {
     CHECK(d16.appBytes == 370000ULL * 16384ULL && d16.appBytes > (5ULL << 30), "T1b: 64-bit appBytes (> 5.6 GB) never truncates at 32-bit 4 GB boundary");
     CHECK(d16.wired == 120000ULL * 16384ULL && d16.compressed == 90000ULL * 16384ULL, "T1c: wired and compressed match 16 KB page counts");
     CHECK(d16.pressure == kMSBDMemPressureNormal, "T1d: pressure Normal when kernel=1 and headroom=45%");
+    CHECK(d16.cachedBytes == 180000ULL * 16384ULL && d16.available == (288576ULL + 180000ULL) * 16384ULL, "T1h: Cached Files = file-backed + purgeable, Available = free + Cached Files (1.8.9.11)");
+    CHECK(d16.used == (370000ULL + 120000ULL + 90000ULL) * 16384ULL, "T1i: Used = App + Wired + Compressed (Activity Monitor, 1.8.9.11)");
 
     // 4 KB page size test (2 GB RAM) + Warning / Critical pressure transitions
     uint64_t total2 = 2ULL * 1024ULL * 1024ULL * 1024ULL;
-    MSBDMemDetailed dWarn = MSBDMemDetailedFromCounts(total2, 4096ULL, 250000ULL, 30000ULL, 2000ULL, 120000ULL, 90000ULL, 22288ULL, 220000ULL, 5000ULL, 0ULL, 2, 18);
+    MSBDMemDetailed dWarn = MSBDMemDetailedFromCounts(total2, 4096ULL, 250000ULL, 30000ULL, 2000ULL, 120000ULL, 90000ULL, 34288ULL, 220000ULL, 62000ULL, 5000ULL, 0ULL, 2, 18);
     CHECK(dWarn.used + dWarn.available == total2 && dWarn.pressure == kMSBDMemPressureWarn, "T1e: 4 KB page math + Warning pressure");
 
-    MSBDMemDetailed dCrit = MSBDMemDetailedFromCounts(total2, 4096ULL, 280000ULL, 10000ULL, 0ULL, 130000ULL, 95000ULL, 9288ULL, 260000ULL, 0ULL, 0ULL, 4, 6);
+    MSBDMemDetailed dCrit = MSBDMemDetailedFromCounts(total2, 4096ULL, 280000ULL, 10000ULL, 0ULL, 130000ULL, 95000ULL, 9288ULL, 260000ULL, 30000ULL, 0ULL, 0ULL, 4, 6);
     CHECK(dCrit.pressure == kMSBDMemPressureCritical, "T1f: Critical pressure when kernel=4 / headroom <= 10%");
 
     // Live host sanity check
     MSBDMemDetailed live;
     if (MSBDMemDetailedNow(&live)) {
-        CHECK(live.total >= (4ULL << 30) && live.used + live.available == live.total, "T1g: live host MSBDMemDetailedNow succeeds with consistent totals");
+        CHECK(live.total >= (4ULL << 30) && live.used + live.available <= live.total && live.used + live.available > live.total / 100 * 95,
+              "T1g: live host MSBDMemDetailedNow succeeds with consistent totals (Used + Available = the memory less the pages no counter holds)");
     }
 }
 

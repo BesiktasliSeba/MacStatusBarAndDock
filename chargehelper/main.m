@@ -865,6 +865,8 @@ static BOOL gCutMisread;                       // a cut ended as "cable out" but
 // 1.8.9.8 (179): the power source gone and back (common/ChargeLimit.h MSBDChargeBlipStep), and the mark for one that does it again and again
 static MSBDChargeBlips gBlips;
 static MSBDChargeAdapter gBlipAwayRead;        // what the battery service said while it was away (the log)
+static NSString *gBlipAwayBy;                  // the look that first saw it away (218b: the log says what saw an unplug, and when)
+static void BattServiceWatch(BOOL on);         // (218b: the battery service's own notes while our cut is up; below Evaluate)
 static BOOL gUnstable, gUnstableLetGo;         // the source marked unstable for this plug-in; its cut reached the floor and let go
 static MSBDChargeAdapter gUnstableAdapter;     // the adapter it was marked with
 static double gUnstableOutSince;               // marked, and the cable out since (0: in)
@@ -905,7 +907,9 @@ static void Publish(uint64_t w) {
 }
 
 // ---- told to stop (msbdcharge --stop: the package's prerm, right before its launchctl unload)
-// Dopamine's launchctl unload ends the job without a SIGTERM it sees, so whatever it still held was left to powerd to let go at its death -- and
+// Dopamine's launchctl unload ended the job without a SIGTERM it sees (launchd took it for a job that tracks transactions and had none open: such
+// a job gets SIGKILL at once; its plist has transactions off now, so a stop sends SIGTERM first, but the prerm stopping it can be an older
+// package's), so whatever it still held was left to powerd to let go at its death -- and
 // powerd does not always: the M1 kept three "Charge Limit (on hold)" holds after the jobs that raised them were gone (5-7 Nov), listed under
 // dead pids with other programs' names (dasd, backboardd: pids it still had a record of from a process before ours, whose end it had already
 // seen), and with the job removed charging stayed off until a reboot (regression-1.8.2-m1.md F3). So the prerm asks first: the job lets go of
@@ -917,7 +921,7 @@ static void LetGoForStop(BOOL first) {
     if (first) gStopAsked = now;
     if (gPMU) SetPredictiveInhibit(NO);
     SocHoldOff();
-    gPCIOn = NO; Lower(&gHold); CutOff(now); StayAwakeOff();
+    gPCIOn = NO; Lower(&gHold); CutOff(now); StayAwakeOff(); BattServiceWatch(NO);
     gNoChargeSince = 0; gStayAwakePaused = NO;
     gPrev = kMSBDChargeAllow;
     Publish(0);
@@ -989,7 +993,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     gLastEvalAt = now;
     if (MSBDChargeStopping(gStopAsked, now)) { LetGoForStop(NO); return; }   // (about to be stopped: nothing raised again)
     if (gStopAsked > 0) { gStopAsked = 0; Log(@"still running 2 minutes after --stop (the package step failed?): back at work"); }
-    if (!b) { SetTimer(1); HoldOff(); gNoChargeSince = 0; gStayAwakePaused = NO; CutOff(now); StayAwakeOff(); Publish(0); return; }
+    if (!b) { SetTimer(1); HoldOff(); gNoChargeSince = 0; gStayAwakePaused = NO; CutOff(now); StayAwakeOff(); BattServiceWatch(NO); Publish(0); return; }
     int soc = BatterySoc(b), isCharging = Int(b, @"IsCharging") == 1, full = Int(b, @"FullyCharged") == 1, amp = Int(b, @"Amperage");
     int raw = Int(b, @"AppleRawExternalConnected") == 1;
     // On the cable: the raw reading -- except while our cut is up, and for 30 s after we let it go (the SMC iPads read the cable as out until
@@ -1004,14 +1008,14 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     // was taken for the cable coming out.) Counted in every state: the self-check, and the mark of a source that does it again and again.
     BOOL oursUp = gPrev == kMSBDChargeDown || gPrev == kMSBDChargeHold;
     int blip = MSBDChargeBlipStep(&gBlips, plugged, oursUp, adapter, now);
-    if (gBlips.awaySince == now) gBlipAwayRead = adapter;
+    if (gBlips.awaySince == now) { gBlipAwayRead = adapter; gBlipAwayBy = why ?: @"check"; }
     if (blip == kMSBDBlipAway) {
         if (gBlips.awaySince == now)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((MSBD_CHARGE_BLIP_GRACE + 1) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ Evaluate(@"power source away"); });
         plugged = 1;
     } else if (blip == kMSBDBlipBack) {
-        Log(@"power blip %d (the adapter away %.0f s, read as %lld W, kind %llx meanwhile)%@", gBlips.count, gBlips.away, gBlipAwayRead.watts,
-            (unsigned long long)gBlipAwayRead.familyCode, gPrev == kMSBDChargeDown ? @": the cut kept" : gPrev == kMSBDChargeHold ? @": the hold kept" : @"");
+        Log(@"power blip %d (the adapter away %.0f s, read as %lld W, kind %llx meanwhile; seen away by: %@)%@", gBlips.count, gBlips.away, gBlipAwayRead.watts,
+            (unsigned long long)gBlipAwayRead.familyCode, gBlipAwayBy ?: @"check", gPrev == kMSBDChargeDown ? @": the cut kept" : gPrev == kMSBDChargeHold ? @": the hold kept" : @"");
         // (the hub's return before iPadOS shows the cut again -- ~20 s on 9 Dec -- lets iPad draw meanwhile: the cut raised anew, the new one first,
         //  so it never blinks off)
         if (gPrev == kMSBDChargeDown && gDown && !CutShown(b)) {
@@ -1019,8 +1023,11 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             Log(@"  ... the cut does not show yet after it: raised again");
         }
     } else if (blip == kMSBDBlipOut) {
-        Log(@"the cable came out (%@; adapter %lld W, kind %llx before)", plugged ? @"another adapter came in" : [NSString stringWithFormat:@"no adapter for %.0f s", MSBD_CHARGE_BLIP_GRACE],
-            gBlips.before.watts, (unsigned long long)gBlips.before.familyCode);
+        // (218b: from when, and seen away by which look -- the battery service's note at the unplug, iPadOS's power note, or the minute's check)
+        char from[16] = ""; time_t away = (time_t)gBlips.awaySince; struct tm tm; localtime_r(&away, &tm); strftime(from, sizeof from, "%H:%M:%S", &tm);
+        Log(@"the cable came out (%@; seen away by: %@; adapter %lld W, kind %llx before, %lld W, kind %llx now)", plugged ? @"another adapter came in" :
+            [NSString stringWithFormat:@"no adapter for %.0f s from %s", MSBD_CHARGE_BLIP_GRACE, from], gBlipAwayBy ?: @"check",
+            gBlips.before.watts, (unsigned long long)gBlips.before.familyCode, adapter.watts, (unsigned long long)adapter.familyCode);
         if (plugged) { plugged = 0; dispatch_async(dispatch_get_main_queue(), ^{ Evaluate(@"another adapter"); }); }   // (out first: then the new plug-in)
     }
     // A source that goes away and comes back again and again (MSBDChargeSourceUnstable): marked for this plug-in, with the adapter it is seen with
@@ -1363,22 +1370,58 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     SocRemoveLeftovers();   // (a kept policy that is not the hold now: removed, looked at every minute until it is)
     gPrev = o.action;
     SetTimer((plugged && holdOn) || gCutSeenSince > 0 || gLeftoverInWaySince > 0 || gSocLeft > 0 || (!wantCharge && (lo.failed || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30))));
+    // (218b: the battery service's own notes while our cut is up, in the 30 s after it ends and through the blip grace: common/ChargeLimit.h)
+    BattServiceWatch(MSBDChargeServiceWatchOn(gDown && o.action == kMSBDChargeDown, gOwnCutEnded > 0 ? now - gOwnCutEnded : -1, gBlips.graced));
     Publish(MSBDChargeStateWord(st, holdAt, plugged) | MSBDChargeWhyBits(whyNot, wi.watts));
     if (gaveUp) Evaluate(@"given up");   // (without what does not take, at once)
 } }
 
-static void PowerSourceChanged(void *ctx) { @autoreleasepool {
+static void PowerLook(NSString *why) {   // (a note: looked at when what the job acts on changed, or a time it waits for has come)
     NSDictionary *b = BatteryProps();
     double now = [NSDate date].timeIntervalSince1970;
     MSBDChargePowerSnap cur = PowerSnapFrom(b);
     if (!MSBDChargePowerShouldEvaluate(&gLastPowerSnap, &cur, gLastEvalAt, now, gTimerFast == 1, PowerTimedDue(now))) return;
     gPrefetchedBatteryProps = b;
-    Evaluate(@"power source");
+    Evaluate(why);
     gPrefetchedBatteryProps = nil;
+}
+static void PowerSourceChanged(void *ctx) { @autoreleasepool { PowerLook(@"power source"); } }
+// ---- 218b: the battery service's own notes while our cut is up (common/ChargeLimit.h MSBDChargeServiceWatchOn: why iPadOS's note does not tell
+// the job of an unplug then). IOKit's interest note on the battery service the job reads (AppleSmartBattery, AppleARMPMUCharger), on the main run
+// loop: a note whose adapter, cable or ExternalConnected differs from the job's last look (three properties read, not the whole service) is looked
+// at at once; one after the watch is no longer wanted (the 30 s after the cut, the grace over: the next look may be 15 minutes off) ends it.
+static IONotificationPortRef gBattNotePort;
+static io_object_t gBattNote;   // the interest note while the watch is on (0: off)
+static void BatteryServiceNote(void *refcon, io_service_t service, uint32_t type, void *arg) { @autoreleasepool {
+    double now = [NSDate date].timeIntervalSince1970;
+    if (!MSBDChargeServiceWatchOn(gDown && gPrev == kMSBDChargeDown, gOwnCutEnded > 0 ? now - gOwnCutEnded : -1, gBlips.graced)) { BattServiceWatch(NO); return; }
+    NSMutableDictionary *few = [NSMutableDictionary dictionary];
+    for (NSString *k in @[ @"AdapterDetails", @"AppleRawExternalConnected", @"ExternalConnected" ]) {
+        CFTypeRef v = IORegistryEntryCreateCFProperty(service, (__bridge CFStringRef)k, kCFAllocatorDefault, 0);
+        if (v) few[k] = (__bridge_transfer id)v;
+    }
+    if (!MSBDChargeServiceNoteLooks(&gLastPowerSnap, Int(few, @"AppleRawExternalConnected") == 1, Int(few, @"ExternalConnected") == 1, AdapterNow(few))) return;
+    PowerLook(@"the battery service");
 } }
+static void BattServiceWatch(BOOL on) {
+    if (on == (gBattNote != 0)) return;
+    if (!on) { IOObjectRelease(gBattNote); gBattNote = 0; return; }
+    if (!FindBattery()) return;
+    if (!gBattNotePort) {
+        gBattNotePort = IONotificationPortCreate(kIOMasterPortDefault);
+        CFRunLoopSourceRef src = gBattNotePort ? IONotificationPortGetRunLoopSource(gBattNotePort) : NULL;
+        if (src) CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopDefaultMode);
+    }
+    io_object_t n = 0;
+    if (gBattNotePort && IOServiceAddInterestNotification(gBattNotePort, gBattery, kIOGeneralInterest, BatteryServiceNote, NULL, &n) == KERN_SUCCESS && n) { gBattNote = n; return; }
+    static BOOL told = NO;
+    if (!told) { told = YES; Log(@"the battery service's notes cannot be had: during the cut an unplug is seen at the next look"); }
+}
 // ---- nothing set: the job ends (1.8.6, the public line: no root job runs for someone who never sets a Charge Limit or Run on Power Adapter).
-// launchd restarts it only after a crash (KeepAlive SuccessfulExit false); the root helper starts it when one of the two is set (sshtoggled
-// ChargeJobKick), and every start lets go of anything an earlier run left first (ResetCharging, main).
+// launchd restarts it after any other end, a crash or a memory kill (KeepAlive SuccessfulExit false; with pressured exit and transactions off in
+// the job's plist: else launchd on iPadOS 15-18 lets the kernel end it from the idle band and never starts it again, tools/test-chargelimit.sh);
+// the root helper starts it when one of the two is set (sshtoggled ChargeJobKick), and every start lets go of anything an earlier run left
+// first (ResetCharging, main).
 #ifndef MSBD_CHARGE_IDLE_EXIT
 #define MSBD_CHARGE_IDLE_EXIT() exit(0)   // (tools/chargejob-sim.h, which runs this job inside a test process, ends only the simulated job)
 #endif
@@ -1475,7 +1518,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc > 1 && !strcmp(argv[1], "--reset")) {
             // (the prerm, after the job was unloaded: its hold and cut have already ended with it; the inhibit key does not end by itself. Nor
-            // does the state it published: Dopamine's launchctl unload stops the job without a SIGTERM it sees, and the name keeps its last value
+            // does the state it published: Dopamine's launchctl unload stopped an older version's job without a SIGTERM it sees, and the name keeps its last value
             // while SpringBoard and Settings watch it -- "on hold" would stay on the battery and in Settings (M1, 2 Nov): set to "no job".)
             // (run by hand while the job runs: the job lock is taken by it. Its own levers are left to it -- ResetCharging -- and its published state
             // stays: "no job" would stay in Settings and on the battery while it holds, as it publishes only a change)

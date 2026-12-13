@@ -62,6 +62,7 @@ PLIST
     # the Charge Limit's job (chargehelper/): (re)started; it holds nothing unless a Charge Limit is set in Settings > Battery. Asked to let go of
     # its hold and cut first (--stop, as the prerm does): a dpkg --configure run again has no prerm before it, and the unload alone ends the job
     # without a SIGTERM it sees, its hold left with powerd (the M1, 5-7 Nov: charging off until a reboot)
+    # (218: so it was for an older version's job, whose plist had transactions on; this version's job is sent a SIGTERM first)
     [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --stop >/dev/null 2>&1
     $L unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
     [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --reset >/dev/null 2>&1

@@ -511,6 +511,56 @@ int main(void) {
         Expect("a return while the job says its cut is up (a job restarted mid-cut), an hour after the power went: quiet", MSBDChargeReplugQuiet(&k, 1, 1, weak, 3660), 1);
         Expect("  ... another adapter then: as always", MSBDChargeReplugQuiet(&k, 1, 1, other, 3660), 0);
     }
+    // ---- 218b: the cable during the job's cut, seen when it changes (the battery service's own note: MSBDChargeServiceWatchOn, ...NoteLooks)
+    {
+        MSBDChargeAdapter usbc = { 13, (long long)0xFFFFFFFFE000400AULL, 0, 4242 }, kbd = { 3, 0, 0, 99 }, none = { 0, 0, 0, 0 }, feeding = { 3, 0, 0, 0 };
+        Expect("watch: on while the cut is up", MSBDChargeServiceWatchOn(1, -1, 0), 1);
+        Expect("  ... and in the 30 s after it ends (the SMC iPads settle), not from 30 s on", MSBDChargeServiceWatchOn(0, 0, 0) && MSBDChargeServiceWatchOn(0, 29.5, 0) &&
+               !MSBDChargeServiceWatchOn(0, 30, 0), 1);
+        Expect("  ... through a blip grace", MSBDChargeServiceWatchOn(0, -1, 1), 1);
+        Expect("  ... off on hold, charging, off the cable (iPadOS's own note tells of an unplug then; nothing at rest)", MSBDChargeServiceWatchOn(0, -1, 0), 0);
+        MSBDChargePowerSnap last; memset(&last, 0, sizeof last);
+        last.valid = 1; last.raw = 0; last.ext = 0; last.adapter = usbc;   // (an SMC iPad under the cut: the cable read as out, the adapter kept)
+        Expect("note: the fuel gauge's figures alone (the same adapter, cable and ExternalConnected): not looked at", MSBDChargeServiceNoteLooks(&last, 0, 0, usbc), 0);
+        Expect("  ... the cable pulled: the keyboard's 3 W (orion) / no adapter (0 W) / the hub fed by iPad (3 W, kind 0): looked at",
+               MSBDChargeServiceNoteLooks(&last, 0, 0, kbd) && MSBDChargeServiceNoteLooks(&last, 0, 0, none) && MSBDChargeServiceNoteLooks(&last, 0, 0, feeding), 1);
+        Expect("  ... the adapter renegotiating (13 -> 15 W): looked at (the job's own rule takes it as the same adapter)",
+               MSBDChargeServiceNoteLooks(&last, 0, 0, (MSBDChargeAdapter){ 15, usbc.familyCode, 0, 4242 }), 1);
+        Expect("  ... ExternalConnected back (the cut let go): looked at", MSBDChargeServiceNoteLooks(&last, 0, 1, usbc), 1);
+        last.raw = 1;   // (a PMU iPad under the cut: the cable still read)
+        Expect("  ... a PMU iPad under the cut, the cable read as out (raw 1 -> 0): looked at", MSBDChargeServiceNoteLooks(&last, 0, 0, usbc), 1);
+        last.valid = 0;
+        Expect("  ... no look yet: looked at", MSBDChargeServiceNoteLooks(&last, 0, 0, usbc) && MSBDChargeServiceNoteLooks(NULL, 0, 0, usbc), 1);
+        // Cut active + cable pulled (a 15.6.1 iPad on its keyboard, 12 Dec): the cut up since 1000 (adapter 13 W), the cable pulled at 1005, 5 s
+        // after the job's minute. The cable as the job reads it (MSBDChargePlugged: the cut up, the adapter no longer the one at the cut), the grace
+        // (MSBDChargeBlipStep), the job's look 21 s after the first that saw it away. Before 218b the first look after the pull is the next minute.
+        double pull = 1005, outBefore = -1, outNow = -1;
+        int rdIn = MSBDChargePlugged(0, 1, usbc, usbc), rdOut = MSBDChargePlugged(0, 1, usbc, kbd);
+        Expect("cut active + cable pulled: under the cut the cable reads in with the cut's adapter, out with the keyboard's", rdIn == 1 && rdOut == 0, 1);
+        MSBDChargeBlips a; memset(&a, 0, sizeof a); MSBDChargeBlipStep(&a, rdIn, 1, usbc, 1000);
+        double before[] = { 1060, 1060 + MSBD_CHARGE_BLIP_GRACE + 1, 1120 };   // (the minute, the grace's look, the next minute)
+        for (int i = 0; i < 3 && outBefore < 0; i++) if (MSBDChargeBlipStep(&a, rdOut, 1, kbd, before[i]) == kMSBDBlipOut) outBefore = before[i];
+        MSBDChargeBlips n; memset(&n, 0, sizeof n); MSBDChargeBlipStep(&n, rdIn, 1, usbc, 1000);
+        double now218b[] = { pull, pull + MSBD_CHARGE_BLIP_GRACE + 1, 1060 };   // (the battery service's note at the pull, the grace's look, the minute)
+        int firstAway = MSBDChargeBlipStep(&n, rdOut, 1, kbd, now218b[0]);
+        for (int i = 1; i < 3 && outNow < 0; i++) if (MSBDChargeBlipStep(&n, rdOut, 1, kbd, now218b[i]) == kMSBDBlipOut) outNow = now218b[i];
+        Expect("  ... before 218b: out (the plug gone) 76 s after the pull (first seen at the next minute, then the grace)", (int)(outBefore - pull), 76);
+        Expect("  ... 218b: seen away at the pull, out 21 s after it", firstAway == kMSBDBlipAway && (int)(outNow - pull) == 21, 1);
+        // Cut active + hub blip: the charger out of a hub that stays on iPad for 3 s at 1200 (iPad feeds the hub: 3 W, kind 0), back at 1203
+        MSBDChargeBlips h; memset(&h, 0, sizeof h); MSBDChargeBlipStep(&h, rdIn, 1, usbc, 1180);
+        int rdFed = MSBDChargePlugged(0, 1, usbc, feeding);
+        int away = MSBDChargeBlipStep(&h, rdFed, 1, feeding, 1200), back = MSBDChargeBlipStep(&h, rdIn, 1, usbc, 1203);
+        int graceLook = MSBDChargeBlipStep(&h, rdIn, 1, usbc, 1200 + MSBD_CHARGE_BLIP_GRACE + 1);
+        Expect("cut active + hub blip (3 s): seen away at its note, back 3 s on: a blip, counted, never out (the cut kept: the plug stays)",
+               rdFed == 0 && away == kMSBDBlipAway && back == kMSBDBlipBack && h.count == 1 && h.away == 3 && graceLook == kMSBDBlipNone, 1);
+        MSBDChargeBlips hb; memset(&hb, 0, sizeof hb); MSBDChargeBlipStep(&hb, rdIn, 1, usbc, 1180);
+        Expect("  ... before 218b the same drop is not seen at all (no look from 1180 to 1240): nothing counted",
+               MSBDChargeBlipStep(&hb, rdIn, 1, usbc, 1240) == kMSBDBlipNone && hb.count == 0, 1);
+        MSBDChargeBlips l; memset(&l, 0, sizeof l); MSBDChargeBlipStep(&l, rdIn, 1, usbc, 1180);
+        MSBDChargeBlipStep(&l, rdFed, 1, feeding, 1300);
+        Expect("  ... a hub away 19 s during the cut: still a blip (the grace is kept as 1.8.9.8 has it)",
+               MSBDChargeBlipStep(&l, rdIn, 1, usbc, 1319) == kMSBDBlipBack && l.count == 1, 1);
+    }
     MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateUnstable, 80, 1), 80, 1, 0, t, sizeof t);
     Expect("footer, unstable source: what iPad does and down to where (60 % for an 80 % limit), then the usual text",
            !strncmp(t, "The power source keeps dropping out while iPad uses it, so iPad uses its battery until it is down to 60%, then charges as usual.\n\nWhile iPad is plugged in, charging stops at 80%", 170), 1);

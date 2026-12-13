@@ -277,9 +277,57 @@ int main(int argc, char **argv) {
             check(MSBDRStripCovers(span, (MSBDRRect){ 0, 24, 1024, 658 }), @"a window that fills the desktop: it covers");
             check(!MSBDRStripCovers((MSBDRRect){ 0, 0, 97, 0 }, (MSBDRRect){ 0, 24, 1024, 658 }), @"no cards: nothing to cover");
         }
-        check(near(MSBDRStripHomeRoom(YES, 1024, 768), 97) && MSBDRStripHomeRoom(NO, 1024, 768) == 0, @"the Home Screen's room: the band's width while the switch is on, none while off");
+        check(near(MSBDRStripHomeRoom(YES, 1024, 768), 97) && MSBDRStripHomeRoom(NO, 1024, 768) == 0, @"the Home Screen's room: the band's width while it is wanted, none while not");
+        check(MSBDRStripBandWanted(YES, 1) && MSBDRStripBandWanted(YES, 6) && !MSBDRStripBandWanted(YES, 0) && !MSBDRStripBandWanted(NO, 1) && !MSBDRStripBandWanted(NO, 0),
+              @"the band is wanted only while the strip has a card (KT 12 Dec): the switch on and a window waiting in it; an empty strip or the switch off: none");
         check(MSBDRStripBandIdle(NO, 0) && !MSBDRStripBandIdle(NO, 97) && !MSBDRStripBandIdle(YES, 0),
-              @"the band's step: idle while off with no band handed on (nothing read or handed, any iPadOS), not with a band to take away, not while on");
+              @"the band's step: idle while no band is wanted and none handed on (nothing read or handed, any iPadOS), not with a band to take away, not while wanted");
+        // ---- the band's state machine as SpringBoard runs it (DMRStripHomeBandStep: idle first, then the one step, `handed` kept) ----
+        {
+            typedef struct { double handed; BOOL handedRight; int reads, handOns; } SBBand;
+            double (^step)(SBBand *, BOOL, int, double, double, BOOL) = ^double(SBBand *b, BOOL on, int waiting, double sw, double sh, BOOL right) {
+                if (MSBDRStripBandIdle(MSBDRStripBandWanted(on, waiting), b->handed)) return -1.0;   // (nothing read)
+                b->reads++;
+                double room = MSBDRStripBandStep(on, waiting, sw, sh, right, b->handed, b->handedRight);
+                if (room < 0.0) return -1.0;
+                b->handed = room; b->handedRight = right; b->handOns++;
+                return room;
+            };
+            const double W = 1194, H = 834, bw = MSBDRStripBandW(1194, 834);   // (an 11" iPad Pro, landscape: 103 pt)
+            SBBand b = { 0, NO, 0, 0 };
+            BOOL idle = YES;
+            for (int i = 0; i < 50; i++) if (step(&b, YES, 0, W, H, NO) != -1.0) idle = NO;
+            check(idle && b.reads == 0 && b.handOns == 0, @"the band's states: the switch on with an empty strip, 50 ticks: nothing read, nothing handed (zero at rest; the icons in their own places)");
+            double r1 = step(&b, YES, 1, W, H, NO);
+            check(near(r1, bw) && b.handOns == 1, @"  ... the first window in: the band handed on once (the icons slide aside)");
+            BOOL same = YES;
+            for (int n = 2; n <= 6; n++) for (int i = 0; i < 3; i++) if (step(&b, YES, n, W, H, NO) != -1.0) same = NO;
+            for (int n = 5; n >= 1; n--) if (step(&b, YES, n, W, H, NO) != -1.0) same = NO;
+            check(same && b.handOns == 1, @"  ... more in (2 to 6) and out again to 1, ticks between: nothing handed (never per card while it shows)");
+            double r0 = step(&b, YES, 0, W, H, NO);
+            check(r0 == 0.0 && b.handOns == 2 && b.handed == 0.0, @"  ... the last one out: the band's end handed on once (the icons slide back)");
+            int reads = b.reads; idle = YES;
+            for (int i = 0; i < 50; i++) if (step(&b, YES, 0, W, H, NO) != -1.0) idle = NO;
+            check(idle && b.reads == reads && b.handOns == 2, @"  ... empty again, 50 ticks: idle, nothing read (zero at rest)");
+            check(near(step(&b, YES, 2, W, H, NO), bw) && step(&b, NO, 2, W, H, NO) == 0.0 && b.handOns == 4,
+                  @"  ... the switch off while it shows: the band's end handed on at once");
+            reads = b.reads; idle = YES;
+            for (int i = 0; i < 20; i++) if (step(&b, NO, 2, W, H, NO) != -1.0 || step(&b, NO, 0, W, H, YES) != -1.0) idle = NO;
+            check(idle && b.reads == reads, @"  ... and off it stays idle, cards or none, either side (the tick's off path, every iPadOS)");
+            check(near(step(&b, YES, 1, W, H, NO), bw) && step(&b, YES, 1, H, W, NO) == -1.0 && near(MSBDRStripBandW(H, W), bw)
+                  && near(step(&b, YES, 1, W, H, YES), bw) && step(&b, YES, 3, W, H, YES) == -1.0 && near(step(&b, YES, 1, 1366, 1024, YES), MSBDRStripBandW(1366, 1024)),
+                  @"  ... while it shows: a turn keeps it (the same width either way), a new side or another width handed on once each, then nothing");
+            check(step(&b, YES, 0, W, H, YES) == 0.0 && step(&b, YES, 0, W, H, NO) == -1.0, @"  ... a new side with no band: nothing handed (a side Dock's Home Screen not laid out again)");
+            SBBand withItems = { 0, NO, 0, 0 }, empty = { 0, NO, 0, 0 };
+            check(near(step(&withItems, YES, 2, W, H, NO), bw) && step(&withItems, YES, 2, W, H, NO) == -1.0 && withItems.handOns == 1,
+                  @"a respring with windows waiting (restored minimized): the band handed on once at the first look");
+            idle = YES;
+            for (int i = 0; i < 50; i++) if (step(&empty, YES, 0, W, H, NO) != -1.0) idle = NO;
+            check(idle && empty.reads == 0 && empty.handOns == 0, @"a respring with an empty strip: no band ever handed (the icons in their own places), nothing read");
+            SBBand drag = { 0, NO, 0, 0 };
+            check(near(step(&drag, YES, 1, W, H, NO), bw) && step(&drag, YES, 1, W, H, NO) == -1.0 && step(&drag, YES, 0, W, H, NO) == 0.0,
+                  @"the last card dragged out (counted while held): the band stays; let go on the desktop: it goes");
+        }
         check(MSBDRStripBandHandsOn(97, 0, NO, NO) && MSBDRStripBandHandsOn(0, 97, NO, NO) && !MSBDRStripBandHandsOn(97, 97, NO, NO)
               && MSBDRStripBandHandsOn(97, 97, YES, NO) && !MSBDRStripBandHandsOn(0, 0, YES, NO),
               @"  ... the room handed on once per change, a new side only while there is a band (a side Dock's Home Screen not laid out again for none)");

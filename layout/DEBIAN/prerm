@@ -6,6 +6,8 @@
 # (chargehelper/main.m). On an upgrade as well: the new postinst starts it again. Before the unload the job lets go of its hold and adapter cut
 # itself (--stop): the unload ends it without a SIGTERM it sees, and a hold still raised then can stay with powerd after its death (the M1, 5-7
 # Nov: charging stayed off with the job removed until a reboot).
+# (218: so it was for an older version's job, whose plist had transactions on: launchd ended it with SIGKILL at once. This version's job is sent
+# a SIGTERM first, and --stop stays for the older one an upgrade stops.)
 [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --stop >/dev/null 2>&1
 /var/jb/usr/bin/launchctl unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
 [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --reset >/dev/null 2>&1

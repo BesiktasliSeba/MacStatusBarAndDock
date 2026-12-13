@@ -91,6 +91,8 @@ static BOOL DMRStripCalm(void) { return YES; }
 static BOOL DMRStripEnsureWindow(void) { return YES; }
 static void DMRStripTurnIn(void) {}
 static void DMRStripWatchMemory(void) {}
+static int gTBandSteps = 0;
+static void DMRStripHomeBandStep(void) { gTBandSteps++; }   // (the Home Screen's band, 221: it follows gRStripWaiting, checked below)
 static NSValue *DMRStripPlaceOf(UIView *st) { return [NSValue valueWithCGRect:st ? st.frame : CGRectMake(200, 100, 600, 420)]; }
 // What RecentStrip.h's real DMRStripCollect reads (cut out with it): the engines' windows, our own windows, each one's time in the strip -- the
 // test's list order, most recent first --, which wait in it (hidden by our minimize, on this desktop).
@@ -253,6 +255,9 @@ int main(void) {
         DMRStripApplyShow(DMRStripRelayout(YES), NO, nil);   // (the tick's look while the drag goes on)
         Check(gRStripCardDrag && gRStripShown != MSBDRStripHidden && gTCancels == 0 && tips.window && !TLogHas(@"steps aside"),
               [NSString stringWithFormat:@"last card: while its drag lives the strip stays out (the dragged card counts: stepping aside would cut the drag short) (%@)", [gTLog componentsJoinedByString:@" | "]]);
+        int stepsBefore = gTBandSteps;
+        DMRStripRelayout(YES);
+        Check(gRStripWaiting == 1 && gTBandSteps == stepsBefore + 1, @"  ... and the Home Screen's band keeps it (221: the held card counts as waiting, the band step asked as the list is read)");
         desk = CGPointMake(gRStripRight ? gRStripBand.x - 420.0 : MSBDRMaxX(gRStripBand) + 420.0, 330.0);
         MoveTo(g, desk, 10.5);
         LetGo(g, desk, 10.6);
@@ -260,6 +265,7 @@ int main(void) {
               @"  ... and its drop brings its window back there, the card gone");
         DMRStripApplyShow(DMRStripRelayout(YES), NO, nil);
         Check(gRStripShown == MSBDRStripHidden, @"  ... then, nothing left to show, the strip steps aside");
+        Check(gRStripWaiting == 0, @"  ... and nothing waits in it: the Home Screen's band goes (221)");
 
         // ==== 4. a card of our own windows (Finder) dragged out: its windows come back where it is let go ====
         Strip(@[@"com.apple.mobiletimer", @"native:Finder"]);

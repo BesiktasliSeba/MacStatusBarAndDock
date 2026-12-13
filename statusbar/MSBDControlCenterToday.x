@@ -343,8 +343,8 @@ static double DMCPULoad(void) {   // 0...1 since the previous call, or -1 when t
     last = now; have = YES; lastTime = t;
     return load;
 }
-// Available RAM in MB (common/SystemStats.h: the free, inactive and speculative pages), as the Free RAM line showed with the
-// MemoryMagicAvailable test tweak; 0 if unknown.
+// Available RAM in MB (common/SystemStats.h: the free pages + Cached Files, Activity Monitor's definition, as RAM & CPU's tile), 0 if
+// unknown.
 static double DMAvailableRAM(void) {
     MSBDMemory m;
     return MSBDMemoryNow(&m) ? (double)(m.available >> 20) : 0.0;

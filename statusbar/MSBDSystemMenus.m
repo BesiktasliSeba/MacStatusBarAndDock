@@ -7474,18 +7474,21 @@ static UIButton *DMAboutClassicPushButton(NSString *title, CGRect frame, dispatc
     MSBDMemDetailed d;
     memset(&d, 0, sizeof(d));
     if (!MSBDMemDetailedNow(&d)) return;
-    char bApp[40], bWired[40], bComp[40], bAvail[40];
+    char bApp[40], bWired[40], bComp[40], bCached[40], bAvail[40];
     MSBDFormatBytes(d.appBytes, bApp, sizeof(bApp));
     MSBDFormatBytes(d.wired, bWired, sizeof(bWired));
     MSBDFormatBytes(d.compressed, bComp, sizeof(bComp));
+    MSBDFormatBytes(d.cachedBytes, bCached, sizeof(bCached));
     MSBDFormatBytes(d.available, bAvail, sizeof(bAvail));
+    // (Activity Monitor's lines; Cached Files count in Available: common/SystemStats.h. Six lines = the label's numberOfLines.)
     self.memoryBreakdownLbl.text = [NSString stringWithFormat:
         @"App Memory:   %s\n"
         @"Wired Memory: %s\n"
         @"Compressed:   %s\n"
+        @"Cached Files: %s\n"
         @"Available:    %s\n"
         @"Pressure:     %s",
-        bApp, bWired, bComp, bAvail, MSBDMemPressureLabel(d.pressure)];
+        bApp, bWired, bComp, bCached, bAvail, MSBDMemPressureLabel(d.pressure)];
 }
 @end
 

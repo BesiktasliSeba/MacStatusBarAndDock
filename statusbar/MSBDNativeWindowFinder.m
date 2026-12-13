@@ -73,6 +73,7 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/ZoomStill.h"   // (MSBD_FB06_SHIPPED: our windows' minimize and restore move as the app windows' do, FB06 part A)
 #include "TitleBarRule.h"
 #include "WindowSnap.h"
+#include "../common/FinderSideCell.h"   // (Finder's sidebar rows: one icon slot, one name edge -- 220)
 
 @interface LSApplicationWorkspace : NSObject
 + (instancetype)defaultWorkspace;
@@ -5556,21 +5557,25 @@ static void DMFinderDrivesCheck(NSString *why);
 - (CGFloat)tableView:(UITableView *)tv heightForHeaderInSection:(NSInteger)s { return tv == _sidebar ? 26.0 : 0.0; }
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
     UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:tv == _sidebar ? @"s" : @"l"];
-    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:tv == _sidebar ? UITableViewCellStyleValue1 : UITableViewCellStyleDefault reuseIdentifier:tv == _sidebar ? @"s" : @"l"];
+    if (!cell) cell = tv == _sidebar ? [[DMFinderSideCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"s"]   // (FinderSideCell.h: one icon slot, one name edge)
+                                     : [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"l"];
     cell.backgroundColor = [UIColor clearColor];
     UIView *sel = [UIView new]; sel.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:tv == _sidebar ? 0.18 : 0.9]; sel.layer.cornerRadius = 5.0;
     cell.selectedBackgroundView = sel;
     if (tv == _sidebar) {
         NSDictionary *r = _places[ip.section][@"rows"][ip.row];
-        cell.textLabel.text = r[@"t"]; cell.textLabel.font = [UIFont systemFontOfSize:13.0];
+        // (the icon and the name go in the cell's own views, placed by the row rule -- common/FinderSidebarRow.h --, never by UIKit's
+        //  imageView / textLabel layout, which put a drive's picture 3 pt and its name 6 pt left of the symbol rows: 220)
+        DMFinderSideCell *side = (DMFinderSideCell *)cell;
         NSString *sym = r[@"i"];
+        UIImage *icon;
         if ([sym isEqualToString:@"internaldrive"] || [sym isEqualToString:@"externaldrive"]) {
-            cell.imageView.image = DMDrivePicture([sym isEqualToString:@"externaldrive"] ? DMFinderDriveKind(r[@"p"]) : MSBD_DRIVE_KIND_INTERNAL, 18.0);
+            icon = DMDrivePicture([sym isEqualToString:@"externaldrive"] ? DMFinderDriveKind(r[@"p"]) : MSBD_DRIVE_KIND_INTERNAL, 18.0);
         } else {
-            cell.imageView.image = [UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0]];
+            icon = [UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:13.0]];
         }
-        cell.imageView.tintColor = [UIColor systemBlueColor];
-        cell.detailTextLabel.text = nil;
+        [side dm_setIcon:icon name:r[@"t"]];
+        side.dm_icon.tintColor = [UIColor systemBlueColor];
         BOOL here = [self.path isEqualToString:r[@"p"]];
         cell.backgroundColor = here ? [[UIColor labelColor] colorWithAlphaComponent:0.08] : [UIColor clearColor];
         // (assistive features: a place to go, one element -- a button, selected where this window is; its labels were read as text: 1.3.7)
@@ -6175,7 +6180,7 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)dm_toggleView { [self toggleView]; }
 #if DEBUG
 // Test machinery (the fdo_ trigger): select:<name>, trash, putback, dup, copy, paste, undo, newfolder, rename:<new name>, move:<folder>,
-// copyto:<folder>, delete, empty, sheetok, sheetcancel, hidden. The same methods the menus, keys and drags call.
+// copyto:<folder>, delete, empty, sheetok, sheetcancel, hidden, sidegeom (the rows as laid out, 220). The same methods the menus, keys and drags call.
 - (void)dm_debugDo:(NSString *)spec {
     NSRange c = [spec rangeOfString:@":"];
     NSString *act = c.location == NSNotFound ? spec : [spec substringToIndex:c.location], *arg = c.location == NSNotFound ? nil : [spec substringFromIndex:c.location + 1];
@@ -6251,6 +6256,31 @@ static void DMFinderDrivesCheck(NSString *why);
         for (NSDictionary *d in DMFinderDrives()) DMLog([NSString stringWithFormat:@"[finder] test drive: %@ at %@ from %@ type %@ fat %@ trash %@", d[@"t"], d[@"p"], d[@"from"], d[@"type"], d[@"fat"], DMFinderDriveTrash(d[@"p"])]);
         NSMutableArray *locs = [NSMutableArray array]; for (NSDictionary *r in _places.lastObject[@"rows"]) [locs addObject:[NSString stringWithFormat:@"%@%@", r[@"t"], r[@"drive"] ? @"(drive)" : @""]];
         DMLog([NSString stringWithFormat:@"[finder] test sidebar Locations: %@; here writable %d", [locs componentsJoinedByString:@", "], [self dm_canWriteHere]]);
+    }
+    else if ([act isEqualToString:@"sidegeom"]) {   // sidegeom: the rows as laid out -- the sidebar's icon centres and name edges (one column, one edge: 220), the list's too
+        double cMin = 1e9, cMax = -1e9, nMin = 1e9, nMax = -1e9; NSInteger rows = 0, drives = 0;
+        for (NSInteger sec = 0; sec < (NSInteger)_places.count; sec++) for (NSInteger r = 0; r < [_sidebar numberOfRowsInSection:sec]; r++) {
+            DMFinderSideCell *c = (DMFinderSideCell *)[_sidebar cellForRowAtIndexPath:[NSIndexPath indexPathForRow:r inSection:sec]];
+            if (![c isKindOfClass:[DMFinderSideCell class]]) continue;   // (a row out of sight has no cell)
+            NSDictionary *pl = _places[sec][@"rows"][r];
+            CGRect ic = [c.dm_icon convertRect:c.dm_icon.bounds toView:_sidebar], nc = [c.dm_name convertRect:c.dm_name.bounds toView:_sidebar];
+            double cx = CGRectGetMidX(ic), nx = CGRectGetMinX(nc);
+            cMin = MIN(cMin, cx); cMax = MAX(cMax, cx); nMin = MIN(nMin, nx); nMax = MAX(nMax, nx); rows++;
+            NSString *what = [pl[@"drive"] boolValue] ? [NSString stringWithFormat:@"drive %ld", (long)++drives] : pl[@"t"];   // (a connected drive by number, not its name)
+            DMLog([NSString stringWithFormat:@"[finder] test sidegeom row %@ (%@ %.1fx%.1f): icon centre %.2f, name x %.2f", what, c.dm_icon.image.isSymbolImage ? @"symbol" : @"picture",
+                   ic.size.width, ic.size.height, cx, nx]);
+        }
+        BOOL ok = rows > 0 && cMax - cMin <= 0.5 && nMax - nMin <= 0.01;
+        DMLog([NSString stringWithFormat:@"[finder] test sidegeom sidebar: %ld rows, icon centres %.2f..%.2f (spread %.2f), names %.2f..%.2f (spread %.2f): %@", (long)rows, cMin, cMax, cMax - cMin, nMin, nMax, nMax - nMin, ok ? @"ONE COLUMN" : @"APART"]);
+        double lcMin = 1e9, lcMax = -1e9, lnMin = 1e9, lnMax = -1e9; NSInteger lrows = 0;
+        for (UITableViewCell *c in _list.visibleCells) {   // (the file list: rows by count only, never a file's name)
+            UIView *iv = [c.contentView viewWithTag:10], *nl = [c.contentView viewWithTag:11];
+            if (!iv || !nl) continue;
+            double cx = CGRectGetMidX([iv convertRect:iv.bounds toView:_list]), nx = CGRectGetMinX([nl convertRect:nl.bounds toView:_list]);
+            lcMin = MIN(lcMin, cx); lcMax = MAX(lcMax, cx); lnMin = MIN(lnMin, nx); lnMax = MAX(lnMax, nx); lrows++;
+        }
+        DMLog([NSString stringWithFormat:@"[finder] test sidegeom list: %ld rows, icon centres %.2f..%.2f, names %.2f..%.2f: %@", (long)lrows, lcMin, lcMax, lnMin, lnMax,
+               lrows == 0 ? @"NO ROWS" : (lcMax - lcMin <= 0.5 && lnMax - lnMin <= 0.01 ? @"ONE COLUMN" : @"APART")]);
     }
     else if ([act isEqualToString:@"policy"]) {   // policy:<path>: what the policy says about a path (item may change / folder may be written into / in a Trash)
         DMLog([NSString stringWithFormat:@"[finder] test policy %@: change %d writeinto %d intrash %d owntrash %d zone %d dest %d", arg, DMFinderCanChange(arg), DMFinderCanWriteInto(arg), DMFinderInTrash(arg), DMFinderInOwnTrash(arg), DMFinderItemZone(DMFinderRealItem(arg)), DMFinderDestZone(arg)]);

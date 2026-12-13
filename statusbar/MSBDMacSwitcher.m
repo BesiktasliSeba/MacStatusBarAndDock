@@ -7553,6 +7553,8 @@ static int gRStripFit;                                           // (the last la
 static BOOL gRStripHomeBand = NO;                                // the Home Screen keeps the strip's band free (DMRStripHomeBandStep): with every window minimized it shows there
 static double gRStripHomeRoom = 0;                               // ... the band's width the Home Screen keeps now (0 none), on gRStripHomeRight's side
 static BOOL gRStripHomeRight = NO;
+static int gRStripWaiting = 0;                                   // ... the windows waiting in the strip at the last look (the band is kept only while there is one)
+static unsigned gRStripBandHandOns = 0;                          // (how many times a band or its end was handed on: the debug trigger rstrip says it)
 static BOOL gRStripActive = NO;                                  // YES while the strip has run or handed a band since its last reset
 static NSMutableDictionary<NSString *, UIView *> *gRStripPics;   // key -> its window's picture (a view of a render server slot), card size
 static NSMutableDictionary<NSString *, NSNumber *> *gRStripPicAt;    // key -> when it was taken
@@ -8351,10 +8353,13 @@ static void DMRStripWatchMemory(void) {   // (once: a memory warning lets go of 
 // the last card dragged out does not leave the strip with nothing to show -- stepping aside cuts a card drag short (DMRStripShowAs).
 static BOOL DMRStripDragHolds(void) { return gRStripCardDrag != nil; }
 // The list read again and the cards laid out for it (YES: laid out; NO: nothing to show, or the strip cannot show now: the cards stay as they were).
+static void DMRStripHomeBandStep(void);
 static BOOL DMRStripRelayout(BOOL animated) {
     NSDictionary<NSString *, UIView *> *stageOf = nil; BOOL anyShown = NO;
     gRStripList = DMRStripCollect(&stageOf, &anyShown);
     gRStripStageOf = stageOf; gRStripAnyShown = anyShown;
+    gRStripWaiting = (int)gRStripList.count + (DMRStripDragHolds() ? 1 : 0);   // (a card dragged out is out of the list and still the strip's)
+    DMRStripHomeBandStep();   // (the Home Screen's band follows the list at once, where it changes: the first window in, the last one out)
     gRStripCalmNow = (gRStripList.count || gRStripDropTarget || DMRStripDragHolds()) && DMRStripCalm();   // (nothing in it, no window dragged to it and no card dragged out: nothing more is read)
     gRStripFrontNow = gRStripCalmNow && DMDesiredWindowLevel() > 10.0;   // (above the apps: not behind a full-screen app, as DMWindowsInFront)
     if (!gRStripCalmNow || !gRStripFrontNow) {
@@ -8378,11 +8383,15 @@ static BOOL DMRStripRelayout(BOOL animated) {
 }
 
 // ---- the Home Screen's band ----
-// While the switch is on and the strip can run, every Home Screen page keeps the band free on the strip's side (KT's choice: also with no card, so the
-// icons move once, when the switch goes on): each page's icon list is placed beside it by the Dock part's page frame hook (dock/Dock.x
-// MSBDHomeStripRoom, through dlsym: two-sided with a side Dock's room, the layout's shape kept, Edit Home Screen's buttons off it too); with the
-// Dock part not loaded, by our own same hook (never both). The desktop's files and sticky notes are shown beside it (Desktop.h -dm_area), their
-// saved places untouched. The pages are placed again only when the switch, the side or the band's width changes, never as the strip shows or hides.
+// While the strip has a card (the switch on, the strip able to run, a window waiting in it), every Home Screen page keeps the band free on the
+// strip's side (KT 12 Dec, "Would it not be better for the icons to settle back when the strip doesn't show tho?": the first window in, the icons
+// step aside; the last one out, they come back; before, the band was kept the whole time the switch was on, also with no card): each page's icon
+// list is placed beside it by the Dock part's page frame hook (dock/Dock.x MSBDHomeStripRoom, through dlsym: two-sided with a side Dock's room, the
+// layout's shape kept, Edit Home Screen's buttons off it too); with the Dock part not loaded, by our own same hook (never both). The desktop's files
+// and sticky notes are shown beside it (Desktop.h -dm_area), their saved places untouched (SpringBoard's and a layout tweak's saved icon places are
+// never written either: only the lists' frames move). The pages are placed again, with the strip's own spring, only when the strip fills or
+// empties, the switch, the side or the band's width changes: never per card, never as the strip steps aside under a window (the rules'
+// MSBDRStripBandStep). With the strip empty the step reads nothing (no band asked for, none handed on).
 static IMP gRStripTwinListFrameOrig, gRStripTwinLayoutOrig;
 static BOOL gRStripTwinHooked = NO, gRStripTwinAsking = NO;
 static CGRect DMRStripTwinListFrame(id self, SEL _cmd, CGRect page, unsigned long long index) {   // (our own hook of the pages' list frames: the band alone)
@@ -8448,25 +8457,43 @@ static BOOL DMRStripTwinHook(void) {
     DMLog(@"[recentstrip] the Dock part is not loaded: the Home Screen's band by our own page frame hook");
     return YES;
 }
-static void DMRStripTwinRelayout(void) {   // (SpringBoard's own pass for its pages, in a short animation, as the Dock part's DMDockSideHomeRelayout)
-    UIView *rfv = DMCall(DMCall(DMCall(DMCall(objc_getClass("SBIconController"), @"sharedInstance"), @"iconManager"), @"rootFolderController"), @"rootFolderView");
-    SEL upd = NSSelectorFromString(@"_updateIconListFrames");
-    Method m = [rfv isKindOfClass:[UIView class]] ? class_getInstanceMethod(object_getClass(rfv), upd) : NULL;
-    if (!m || strcmp(method_getTypeEncoding(m) ?: "", "v16@0:8")) return;
-    [UIView animateWithDuration:0.3 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction animations:^{
-        ((void (*)(id, SEL))objc_msgSend)(rfv, upd);
-        [rfv setNeedsLayout]; [rfv layoutIfNeeded];
-    } completion:nil];
+// Our own hook's pages placed again for a band that came or went (SpringBoard's own pass for them, as the Dock part's DMDockSideHomeRelayout: the
+// desktop's files and notes, marked to be placed again, are laid out in the same pass): on the next turn of the main queue, never inside a
+// flight's or a layout's own pass (a minimize asks the strip from its flight's set-up), once for any number of changes in one turn (a swap's
+// picked window out and the front one in: no move at all), with the strip's own spring (its cards making room; the Dock part's pages take the same
+// numbers, DockSide.h kMSBDHomeBandMoveTime / Damp; Reduce Motion: its short ease).
+static void DMRStripTwinRelayout(void) {
+    static BOOL pending = NO;
+    if (pending) return;
+    pending = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        pending = NO;
+        UIView *rfv = DMCall(DMCall(DMCall(DMCall(objc_getClass("SBIconController"), @"sharedInstance"), @"iconManager"), @"rootFolderController"), @"rootFolderView");
+        SEL upd = NSSelectorFromString(@"_updateIconListFrames");
+        Method m = [rfv isKindOfClass:[UIView class]] ? class_getInstanceMethod(object_getClass(rfv), upd) : NULL;
+        if (!m || strcmp(method_getTypeEncoding(m) ?: "", "v16@0:8")) return;
+        MSBAnimate(kMSBDRStripMoveTime, 0, kMSBDRStripMoveDamp, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
+            ((void (*)(id, SEL))objc_msgSend)(rfv, upd);
+            [rfv setNeedsLayout]; [rfv layoutIfNeeded];
+        }, nil);
+    });
 }
-// Asked every tick (a few numbers): the band's width and side as the switch, the screen and the Dock say now; a change is handed on once.
+// Asked as the list is read (DMRStripRelayout: a minimize, a way back, a pick, a drag, the tick's look) and each tick (a few numbers: a band that
+// waits for the Dock part, a turn, a new side): the band's width and side as the strip's cards, the switch, the screen and the Dock say now; a
+// change is handed on once. Nothing is read while no band is wanted and none was handed on (an empty strip, the switch off).
 __attribute__((noinline)) static void DMRStripHomeBandStep(void) {
     BOOL on = DMRStripOn();
     static double handed = 0.0; static BOOL handedRight = NO;   // (what was handed on last, kept or not: asked once per change; 0: no band)
-    if (MSBDRStripBandIdle(on, handed)) return;   // (off with no band handed on: nothing read or handed, the tick's off path as before the band)
+    if (MSBDRStripBandIdle(MSBDRStripBandWanted(on, gRStripWaiting), handed)) return;   // (nothing waiting in it, or off, and no band handed on: nothing read or handed)
     CGSize sc = [UIScreen mainScreen].bounds.size;
-    double room = MSBDRStripHomeRoom(on, sc.width, sc.height);
     BOOL right = MSBDRStripOnRight(DMDockSideNow(sc) == MSBDDockLeft);
-    if (!MSBDRStripBandHandsOn(room, handed, right, handedRight)) return;
+    double room = MSBDRStripBandStep(on, gRStripWaiting, sc.width, sc.height, right, handed, handedRight);
+    if (room < 0.0) return;   // (as handed on last)
+    static BOOL endNow = NO, endAsked = NO;   // (the band's end is decided on the next turn of the main queue: a swap takes the picked window out of the
+    if (!(room > 0.0) && !endNow) {          //  list and puts the front one in within one turn, so the icons never move for it; its coming is at once)
+        if (!endAsked) { endAsked = YES; dispatch_async(dispatch_get_main_queue(), ^{ endAsked = NO; endNow = YES; DMRStripHomeBandStep(); endNow = NO; }); }
+        return;
+    }
     static int (*dockRoom)(double, int) = NULL; static int asked = 0;
     if (!dockRoom && asked < 40) { asked++; dockRoom = (int (*)(double, int))dlsym(RTLD_DEFAULT, "MSBDHomeStripRoom"); }   // (the Dock part: loaded after us at a start)
     if (!dockRoom && room > 0.0 && asked < 40 && !gRStripTwinHooked) return;   // (the Dock part may still come: asked again at the next tick, 8 s at most)
@@ -8475,10 +8502,11 @@ __attribute__((noinline)) static void DMRStripHomeBandStep(void) {
     else if (room > 0.0 ? DMRStripTwinHook() : gRStripTwinHooked) { gRStripHomeRoom = room; gRStripHomeRight = right; DMRStripTwinRelayout(); kept = room > 0.0; }
     gRStripHomeRoom = room; gRStripHomeRight = right; handed = room; handedRight = right;
     gRStripHomeBand = kept && room > 0.0;
+    gRStripBandHandOns++;
     if (gRStripHomeBand) { gRStripActive = YES; DM_FEATURE_MARK("recent-strip-home-band"); }
-    DMLog([NSString stringWithFormat:@"[recentstrip] the Home Screen %@ (%@)", gRStripHomeBand ? [NSString stringWithFormat:@"keeps a band of %.0f pt free at its %@", room, right ? @"right" : @"left"] : @"keeps no band",
-           dockRoom ? @"the Dock part's page frames" : gRStripTwinHooked ? @"our own page frames" : @"no page frames to place"]);
-    if (gDesktop) [gDesktop dm_placeAgain];   // (the desktop's files and notes beside it, or back)
+    DMLog([NSString stringWithFormat:@"[recentstrip] the Home Screen %@ (%@; %d waiting)", gRStripHomeBand ? [NSString stringWithFormat:@"keeps a band of %.0f pt free at its %@", room, right ? @"right" : @"left"] : @"keeps no band",
+           dockRoom ? @"the Dock part's page frames" : gRStripTwinHooked ? @"our own page frames" : @"no page frames to place", gRStripWaiting]);
+    if (gDesktop) [gDesktop dm_placeAgain];   // (the desktop's files and notes beside it, or back: in the pages' pass)
 }
 // The desktop's free area beside the band (Desktop.h -dm_area; the band on the screen, the desktop's view being the screen's): as it is with none.
 // Its side from the screen as it is now, as the pages take theirs from their own shape (a turn with the Dock at Left places the files once; the
@@ -8576,7 +8604,7 @@ static void DMRStripReset(NSString *why) {
     for (DMRStripCard *c in gRStripCards.allValues) [c removeFromSuperview];
     [gRStripCards removeAllObjects]; [gRStripPics removeAllObjects]; [gRStripPicAt removeAllObjects]; [gRStripPicDue removeAllObjects];
     [gRStripGhosts removeAllObjects]; [gRStripGone removeAllObjects]; [gRStripLeaving removeAllObjects]; [gRStripLeavingAt removeAllObjects]; [gRStripRelaunch removeAllObjects];
-    gRStripList = nil; gRStripItems = nil; gRStripStageOf = nil; gRStripLastSeen = nil; gRStripLayoutSig = nil; gRStripFront = @"";
+    gRStripList = nil; gRStripItems = nil; gRStripStageOf = nil; gRStripLastSeen = nil; gRStripLayoutSig = nil; gRStripFront = @""; gRStripWaiting = 0;
     gRStripDragWin = nil; gRStripDropTarget = NO; gRStripGapAt = -1; gRStripHighlight.alpha = 0.0;
     [gRStripCardDrag.holder removeFromSuperview]; gRStripCardDrag = nil; gRStripDraggingKey = nil;
     gRStripHandle.hidden = YES; gRStripHandle.alpha = 0.0; gRStripHandleTouch.hidden = YES;
@@ -9422,6 +9450,7 @@ static BOOL DMRStripTickNeeded(void) { return MSBDRStripTickNeeded(DMRStripOn(),
 __attribute__((noinline)) static void DMRStripTick(void) {
     if (!DMRStripOn()) {
         if (gRStripActive) {
+            gRStripWaiting = 0;   // (switched off: the band goes, and a strip switched on again starts from its own look)
             DMRStripHomeBandStep();
             if ((gRStripWindow && !gRStripWindow.hidden) || gRStripCards.count || gRStripPics.count || gRStripGhosts.count || gRStripSysHover) DMRStripReset(@"switched off, or not this engine");
             if (!gRStripHomeBand && !(gRStripHomeRoom > 0.0)) gRStripActive = NO;
@@ -9430,8 +9459,10 @@ __attribute__((noinline)) static void DMRStripTick(void) {
     }
     gRStripActive = YES;
     gRStripTicks++;
-    DMRStripHomeBandStep();   // (the Home Screen's band: a few numbers; handed on only when it changes)
-    if (!DMWindowWorkNeeded() && !gRStripGhosts.count && !gRStripGone.count && !gNativeWindows.count) { gRStripStageOf = nil; DMRStripShowAs(MSBDRStripHidden, @"no window"); DMRStripSysHoverUpdate(NO); return; }
+    BOOL none = !DMWindowWorkNeeded() && !gRStripGhosts.count && !gRStripGone.count && !gNativeWindows.count;
+    if (none) gRStripWaiting = 0;   // (no window at all: none waits in it)
+    DMRStripHomeBandStep();   // (the Home Screen's band: a few numbers while it has a card or a band to take away, nothing read while empty; handed on only when it changes)
+    if (none) { gRStripStageOf = nil; DMRStripShowAs(MSBDRStripHidden, @"no window"); DMRStripSysHoverUpdate(NO); return; }
     CFTimeInterval now = CACurrentMediaTime();
     // (nothing at rest: the look is skipped while nothing it reads changed and nothing time-bound waits -- the rules' MSBDRStripTickWorks)
     static uint64_t lastSig = 0;
@@ -9570,6 +9601,7 @@ __attribute__((noinline)) static BOOL DMRStripTrigger(NSString *cmd) {
         for (NSString *k in gRStripPics) [t appendFormat:@" %@ %.0fx%.0f %.0f s", k, gRStripPics[k].bounds.size.width, gRStripPics[k].bounds.size.height, CACurrentMediaTime() - [gRStripPicAt[k] doubleValue]];
         [t appendFormat:@"; window %@ level %.1f hidden %d; system hover %@; ticks %u, work ticks %u, layouts %u, pictures taken %u", gRStripWindow ? @"made" : @"none", gRStripWindow.windowLevel, gRStripWindow.hidden,
             gRStripSysHover ? @"on" : @"off", gRStripTicks, gRStripWorkTicks, gRStripLayouts, gRStripPicsTaken];
+        [t appendFormat:@"; home band %d room %.0f right %d, waiting %d, band hand-ons %u", gRStripHomeBand, gRStripHomeRoom, gRStripHomeRight, gRStripWaiting, gRStripBandHandOns];
         DMLog(t);
         return YES;
     }

@@ -56,6 +56,7 @@ typedef struct {
     uint64_t swapUsed;
     int levelPercent;          // memory headroom % from kern.memorystatus_level (-1 if unavailable)
     MSBDMemPressure pressure;
+    uint64_t cachedBytes;      // Activity Monitor's Cached Files (file-backed + purgeable; counted in available; 1.8.9.11)
 } MSBDMemDetailed;
 
 static inline MSBDMemPressure MSBDMemClassifyPressure(int kernelPressure, int memStatusLevel, uint64_t available, uint64_t total) {
@@ -71,25 +72,27 @@ static inline const char *MSBDMemPressureLabel(MSBDMemPressure p) {
     return "Normal";
 }
 
-// Pure 64-bit VM breakdown from kernel page counts (safe at 16 GB+ with 16 KB or 4 KB pages).
+// Pure 64-bit VM breakdown from kernel page counts (safe at 16 GB+ with 16 KB or 4 KB pages). Used / Available / App / Cached are
+// SystemStats.h's (Activity Monitor's definition, its header says why and how it compares with memStatusLevel); rawFreePages = the
+// kernel's free_count, speculative pages included.
 static inline MSBDMemDetailed MSBDMemDetailedFromCounts(uint64_t total, uint64_t pageSize,
                                                         uint64_t activePages, uint64_t inactivePages, uint64_t speculativePages,
                                                         uint64_t wiredPages, uint64_t compressedPages, uint64_t rawFreePages,
-                                                        uint64_t internalPages, uint64_t purgeablePages,
+                                                        uint64_t internalPages, uint64_t externalPages, uint64_t purgeablePages,
                                                         uint64_t swapUsedBytes, int kernelPressure, int memStatusLevel) {
     MSBDMemDetailed d;
     memset(&d, 0, sizeof(d));
     uint64_t freeNoSpec = MSBDFreeWithoutSpeculative(rawFreePages, speculativePages);
-    MSBDMemory base = MSBDMemoryFromCounts(total, pageSize, activePages, inactivePages, speculativePages, wiredPages, compressedPages, freeNoSpec);
+    MSBDMemory base = MSBDMemoryFromCounts(total, pageSize, activePages, inactivePages, speculativePages, wiredPages, compressedPages, freeNoSpec,
+                                           internalPages, externalPages, purgeablePages);
     d.total = base.total;
     d.used = base.used;
     d.available = base.available;
     d.wired = base.wired;
     d.compressed = base.compressed;
     d.freeBytes = base.freeBytes;
-    uint64_t appPages = internalPages > purgeablePages ? (internalPages - purgeablePages) : 0ULL;
-    uint64_t rawApp = appPages * pageSize;
-    d.appBytes = rawApp <= d.used ? rawApp : d.used;
+    d.appBytes = base.app;
+    d.cachedBytes = base.cached;
     d.swapUsed = swapUsedBytes;
     d.levelPercent = memStatusLevel;
     d.pressure = MSBDMemClassifyPressure(kernelPressure, memStatusLevel, d.available, d.total);
@@ -125,7 +128,7 @@ static inline bool MSBDMemDetailedNow(MSBDMemDetailed *out) {
     *out = MSBDMemDetailedFromCounts(total, page,
                                      (uint64_t)vm.active_count, (uint64_t)vm.inactive_count, (uint64_t)vm.speculative_count,
                                      (uint64_t)vm.wire_count, (uint64_t)vm.compressor_page_count, (uint64_t)vm.free_count,
-                                     (uint64_t)vm.internal_page_count, (uint64_t)vm.purgeable_count,
+                                     (uint64_t)vm.internal_page_count, (uint64_t)vm.external_page_count, (uint64_t)vm.purgeable_count,
                                      swapBytes, pressure, level);
     return true;
 }

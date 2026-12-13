@@ -9,6 +9,7 @@
 #import <objc/runtime.h>
 #include <spawn.h>
 #include <sys/wait.h>
+#include <mach/mach_time.h>
 
 static void SimJobIdleEnd(void);   // (the job's clean end when nothing is set: below)
 #define MSBD_CHARGE_IDLE_EXIT() do { SimJobIdleEnd(); return; } while (0)
@@ -17,9 +18,17 @@ static void SimJobIdleEnd(void);   // (the job's clean end when nothing is set: 
 #define MSBD_CHARGE_PREFSD_SIM   // (cfprefsd's processes are played below: SimPrefsdRestart)
 static int gSimFreshStarts;   // the job asked to start over as a fresh process (chargehelper/main.m FreshCopyIfIdle): played as an exec that failed
 #define MSBD_CHARGE_FRESH_START(path, argv) do { (void)(path); (void)(argv); gSimFreshStarts++; errno = ENOEXEC; } while (0)
+// The job's own later looks on the main queue (main.m: the blip grace's look MSBD_CHARGE_BLIP_GRACE + 1 s on, "another adapter" at once): kept with
+// their due time and run by SimRunDue as the scenario's time goes (218b). Only scenarios that call it run them -- there is no main loop here, so
+// the others never ran them, as before.
+static void SimAfter(dispatch_time_t when, dispatch_block_t block);
+#define dispatch_after(when, queue, block) SimAfter((when), (block))
+#define dispatch_async(queue, block) SimAfter(DISPATCH_TIME_NOW, (block))
 #define main msbdcharge_main
 #include "../chargehelper/main.m"
 #undef main
+#undef dispatch_after
+#undef dispatch_async
 
 // ---- checks
 static int gSimFails, gSimChecks;
@@ -73,6 +82,9 @@ typedef struct {
     int allowCharge, allowInflow, pci;   // what the driver keeps (powerd's last writes, our key): across a powerd restart too
 } SimBattery;
 static SimBattery B = { 1, 1, 0, 1, 1, 17, (long long)0xFFFFFFFFE0024005ULL, "", 80, 7044, 2500, 150, 1, 1, 0 };
+// What the battery service says of the adapter with the cable out (218b): 0 no adapter (0 W; an 18.5 iPad on its own), 1 the Magic Keyboard's
+// Smart Connector input on an iPad that sits on it (3 W, "orion", no charger in its port: plans/battery-charging.md, read 1.8.6).
+static int gSimUnpluggedAdapter;
 // powerd's SOC-limit service (iPadOS 18 on the SMC iPads with CHLS: the A12Z): policies by token, kept after their owner is gone and across a
 // powerd restart (powerd archives them with the boot session: plans/release-1.8.7.md; gSimSocLostAtRestart plays a powerd that loses them), gone
 // at a restart of the iPad (SimSocReboot); a policy stops charging once the battery is at its level.
@@ -148,6 +160,7 @@ static NSDictionary *SimBatteryPropsAll(void) {
     if (B.smc) cd[@"ChargerInhibitReason"] = @(inhibit);
     NSDictionary *ad = gSimSourceAway && B.cable ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"" }   // (iPad feeding the hub)
                      : B.cable ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
+                     : gSimUnpluggedAdapter == 1 ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"orion" }
                                : @{ @"Watts": @0, @"FamilyCode": @0, @"Description": @"batt" };
     return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway ? YES : NO),
               @"IsCharging": @(SimCharging() ? YES : NO), @"FullyCharged": @(soc >= 100 && B.cable ? YES : NO), @"Amperage": @(SimAmperage()),
@@ -316,10 +329,60 @@ io_service_t IOServiceGetMatchingService(mach_port_t mainPort, CFDictionaryRef m
     CFRelease(matching);
     return [cls isEqualToString:B.smc ? @"AppleSmartBattery" : @"AppleARMPMUCharger"] ? 77 : 0;
 }
+static int gSimFullReads;   // the battery service read whole (the job's looks; 218b: its own notes read three properties only)
 kern_return_t IORegistryEntryCreateCFProperties(io_registry_entry_t entry, CFMutableDictionaryRef *properties, CFAllocatorRef allocator, IOOptionBits options) {
     if (entry != 77 || gSimBatteryNil) return kIOReturnNotFound;
+    gSimFullReads++;
     *properties = (CFMutableDictionaryRef)CFBridgingRetain([SimBatteryProps() mutableCopy]);
     return KERN_SUCCESS;
+}
+CFTypeRef IORegistryEntryCreateCFProperty(io_registry_entry_t entry, CFStringRef key, CFAllocatorRef allocator, IOOptionBits options) {
+    if (entry != 77 || gSimBatteryNil) return NULL;
+    id v = SimBatteryProps()[(__bridge NSString *)key];
+    return v ? CFBridgingRetain(v) : NULL;
+}
+// ---- the battery service's own notes (218b: IOKit's interest note, kIOPMMessageBatteryStatusHasChanged): the job's watch on it (armed, how often),
+// and a note as the service sends one (SimServiceNote: its properties changed, or the fuel gauge's figures). gSimSvcRefused: the note cannot be had.
+static IOServiceInterestCallback gSimSvcCallback;
+static int gSimSvcArmed, gSimSvcArms, gSimSvcNotes, gSimSvcRefused;
+static int gSimSvcPortDummy;
+IONotificationPortRef IONotificationPortCreate(mach_port_t mainPort) { return (IONotificationPortRef)&gSimSvcPortDummy; }
+CFRunLoopSourceRef IONotificationPortGetRunLoopSource(IONotificationPortRef notify) { return NULL; }
+kern_return_t IOServiceAddInterestNotification(IONotificationPortRef port, io_service_t service, const io_name_t interestType, IOServiceInterestCallback callback,
+                                               void *refCon, io_object_t *notification) {
+    if (service != 77 || strcmp(interestType, kIOGeneralInterest) || gSimSvcRefused) return kIOReturnUnsupported;
+    gSimSvcCallback = callback; gSimSvcArmed = 1; gSimSvcArms++;
+    *notification = 0x5151;
+    return KERN_SUCCESS;
+}
+kern_return_t IOObjectRelease(io_object_t object) { if (object == 0x5151) gSimSvcArmed = 0; return KERN_SUCCESS; }
+static void SimServiceNote(void) {
+    if (!gSimSvcArmed || !gSimSvcCallback || !SimProcAlive(gSimJobPid)) return;
+    gSimSvcNotes++;
+    int was = gSimPid; gSimPid = gSimJobPid; gSimSvcCallback(NULL, 77, 0, NULL); gSimPid = was;
+}
+// ---- the job's later looks (SimAfter, above main.m): due time + block, run in order once due, as the job's process
+static NSMutableArray *gSimAfterDue, *gSimAfterBlocks;
+static void SimAfter(dispatch_time_t when, dispatch_block_t block) {
+    double s = 0;
+    if (when != DISPATCH_TIME_NOW) {
+        mach_timebase_info_data_t tb; mach_timebase_info(&tb);
+        int64_t d = (int64_t)(when - dispatch_time(DISPATCH_TIME_NOW, 0));
+        s = d > 0 ? (double)d * tb.numer / tb.denom / 1e9 : 0;
+    }
+    if (!gSimAfterDue) { gSimAfterDue = [NSMutableArray array]; gSimAfterBlocks = [NSMutableArray array]; }
+    [gSimAfterDue addObject:@(gSimNow + s)]; [gSimAfterBlocks addObject:[block copy]];
+}
+static void SimRunDue(void) {
+    for (int guard = 0; guard < 16; guard++) {
+        NSUInteger i = 0, found = NSNotFound; double best = 0;
+        for (i = 0; i < gSimAfterDue.count; i++) { double d = [gSimAfterDue[i] doubleValue]; if (d <= gSimNow + 1e-6 && (found == NSNotFound || d < best)) { found = i; best = d; } }
+        if (found == NSNotFound) return;
+        dispatch_block_t b = gSimAfterBlocks[found];
+        [gSimAfterDue removeObjectAtIndex:found]; [gSimAfterBlocks removeObjectAtIndex:found];
+        if (!SimProcAlive(gSimJobPid)) continue;
+        int was = gSimPid; gSimPid = gSimJobPid; b(); gSimPid = was;
+    }
 }
 kern_return_t IORegistryEntrySetCFProperties(io_registry_entry_t entry, CFTypeRef properties) {
     id v = ((__bridge NSDictionary *)properties)[@"PredictiveChargingInhibit"];

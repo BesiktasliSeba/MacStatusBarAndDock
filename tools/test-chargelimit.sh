@@ -28,6 +28,16 @@ job() {
   [ "$(plutil -extract ProgramArguments.0 raw "$PL")" = /var/jb/usr/libexec/msbdcharge ] && [ "$(plutil -extract KeepAlive.SuccessfulExit raw "$PL")" = false ] &&
   [ "$(plutil -extract RunAtLoad raw "$PL")" = true ]
 }
+# launchd on iPadOS 15-18 takes a daemon that is not KeepAlive true as one the system may end when it is idle ("pressured exit"): the job then
+# sits in the idle jetsam band, the kernel ends it there (idle exit under memory pressure; on 18 also after a long idle time) and launchd does
+# not start it again, KeepAlive or not (read on the four iPads, 12 Dec 2026: last exit "idle exit" / "long idle exit", no restart for hours).
+# EnablePressuredExit and EnableTransactions false, as Apple's own thermalmonitord has them, keep it in the normal daemon band and let
+# KeepAlive start it again after any end that is not its own clean one. No JetsamProperties: on iPadOS 15-18 the iPad's own jetsam table
+# overrides a daemon plist's band and memory limit (Apple's own daemons that set them get the daemon defaults).
+exitpolicy() {
+  [ "$(plutil -extract EnablePressuredExit raw "$PL")" = false ] && [ "$(plutil -extract EnableTransactions raw "$PL")" = false ] &&
+  [ "$(plutil -extract KeepAlive.SuccessfulExit raw "$PL")" = false ] && ! plutil -extract JetsamProperties xml1 -o /dev/null "$PL" > /dev/null 2>&1
+}
 hold() {
   has 'static void HoldOn(NSSet *held) {' 'if (gPMU) {' && has 'static void HoldOn(NSSet *held) {' 'SetPredictiveInhibit(YES)' &&
   has 'static void HoldOn(NSSet *held) {' 'Raise(@"ChargeInhibit"' && grep -q 'IOServiceMatching("AppleARMPMUCharger"));' "$M" &&
@@ -88,6 +98,7 @@ package() {
 release() { grep -q 'd/var/jb/usr/libexec/msbdcharge d/var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist' verify-release.sh; }
 check "built as /usr/libexec/msbdcharge, codesigned with DER entitlements (the battery service's write permission for the PMU key)" built
 check "a root launchd job of its own, started at load, restarted only after a crash (it ends by itself when nothing is set)" job
+check "never ended for being idle: no pressured exit, no transactions (KeepAlive restarts it after a memory kill too), no plist jetsam keys" exitpolicy
 idle() {   # (1.8.6: nothing set, nothing running: the job ends by itself, the root helper starts it when a setting is made)
   local H=../macsettings/sshtoggled/main.m
   grep -q 'if (!ChargeWanted() && !SocKeptCount(' $M && grep -q 'if (!ChargeWanted()) EndIdle(@"settings");' $M && grep -q 'if (!ChargeWanted()) EndIdle(@"tick");' $M &&

@@ -2,6 +2,14 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.11
+
+### Fixes
+- Charge Limit in Settings > Battery > Battery Health now keeps holding your limit. After the iPad sat idle for a while, iPadOS could stop the part that holds it, and the iPad then charged past the limit.
+- Finder: the iPad and drive icons in the sidebar now line up with the other icons, and their names start where the other names start.
+- Recent Windows Strip (iPadOS 15): the Home Screen icons now move aside only while the strip holds a window, and slide back when the last one leaves. They used to stay pushed aside the whole time the strip was on, even when it was empty.
+- RAM & CPU: Available memory now counts cached files, as Activity Monitor on a Mac does, so memory that iPadOS can free at once no longer shows as used. Activity Monitor, the memory item in the menu bar and Optimize Performance show the same number.
+
 ## 1.8.9.10
 
 ### Improvements

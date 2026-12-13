@@ -546,6 +546,31 @@ static inline int MSBDChargePowerShouldEvaluate(const MSBDChargePowerSnap *prev,
     return now - lastEvalAt >= wakeGap;
 }
 
+// ---- 218b: the cable during the job's own cut, seen when it changes. iPadOS's power note (IOPSNotificationCreateRunLoopSource: a change of the time
+// remaining, or of AC <-> battery) says nothing while the cut is up: iPadOS reads the iPad as on battery for the whole cut (ExternalConnected 0 on
+// all four iPadOS versions; the SMC iPads read the cable as out too), so a real unplug changes only what the battery service says of the adapter
+// (the PMU iPads: the cable as read), and no note comes for that. An 18.5 iPad on 9 Dec: 9 drops of its hub during the cut (3-4.5 s each, every
+// one an event in iPadOS's power log), and the job, which looks at every note that changes what it reads and at its minute, saw 1. An unplug
+// during the cut was seen at the job's next minute (up to 70 s later), and since 1.8.9.8 the blip grace (MSBD_CHARGE_BLIP_GRACE) ran from that
+// look: the bar's plug and "Using Battery Until 80%" could stay 21-91 s after the cable came out (seen on a 15.6.1 iPad, 12 Dec). While the cut is up, in
+// the 30 s after it ends (the SMC iPads settle) and through the grace, the job also takes the battery service's own notes (IOKit's interest note
+// on it: kIOPMMessageBatteryStatusHasChanged, "new data resides in the IORegistry"), and looks at once when one shows the adapter or the cable
+// changed: the grace runs from the unplug itself, and a hub's drop during the cut is seen and counted as the blip it is. Only then: the service
+// notes every few seconds (the fuel gauge), and nothing of it is wanted at rest. sinceCutEnded: seconds since the job's own cut ended (< 0: none).
+#define MSBD_CHARGE_SERVICE_NOTE 1
+#define MSBD_CHARGE_CUT_SETTLE 30.0
+static inline int MSBDChargeServiceWatchOn(int cutUp, double sinceCutEnded, int graced) {
+    return cutUp || (sinceCutEnded >= 0 && sinceCutEnded < MSBD_CHARGE_CUT_SETTLE) || graced;
+}
+// A note of the battery service looked at (1) when what the cut hides from iPadOS's note differs from the job's last look: the adapter (kind, ID,
+// name, watts), the cable as read, ExternalConnected. The fuel gauge's figures alone (most of its notes): not looked at (0), the minute and
+// iPadOS's note bring those.
+static inline int MSBDChargeServiceNoteLooks(const MSBDChargePowerSnap *last, int raw, int ext, MSBDChargeAdapter now) {
+    if (!last || !last->valid) return 1;
+    return raw != last->raw || ext != last->ext || now.watts != last->adapter.watts || now.familyCode != last->adapter.familyCode ||
+           now.adapterID != last->adapter.adapterID || now.descriptionHash != last->adapter.descriptionHash;
+}
+
 // A start loop: 5 starts within 10 minutes -> the helper stays idle (holds nothing) for the rest of that run.
 static inline int MSBDChargeStartLoop(const double *starts, int count, double now) {
     int recent = 0;

@@ -222,6 +222,7 @@ typedef struct {
     uint64_t swapUsed;
     int levelPercent;          
     MSBDMemPressure pressure;
+    uint64_t cachedBytes;
 } MSBDMemDetailed;
 typedef struct {
     bool autoQuitEnabled;

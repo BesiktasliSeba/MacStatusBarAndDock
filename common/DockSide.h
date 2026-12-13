@@ -308,6 +308,11 @@ static inline CGRect MSBDDockSideHomeListFrame(CGRect page, int side, double roo
     }
     return CGRectOffset(page, side == MSBDDockLeft ? room * fr / free : -room * fl / free, 0);
 }
+// The pages placed again as the Recent Windows Strip's band comes or goes (1.8.9.11: only while the strip has a card): the icons slide with the
+// strip's own spring (RecentStripRule.h kMSBDRStripMoveTime / kMSBDRStripMoveDamp, its cards making room), in both parts; a side Dock's changes
+// keep their own short ease.
+#define kMSBDHomeBandMoveTime 0.42
+#define kMSBDHomeBandMoveDamp 0.86
 // The same with the Recent Windows Strip's band too (statusbar/RecentStrip.h, 1.8.8.4: the Home Screen keeps it free, its icons beside it): room on
 // both sides, the Dock's on its side and the strip's on the other (the strip is never on the Dock's side, RecentStripRule.h MSBDRStripOnRight). The
 // rooms come out of the free space beside the icons in each side's share, the layout's shape kept; with no free space for both, the list is the room

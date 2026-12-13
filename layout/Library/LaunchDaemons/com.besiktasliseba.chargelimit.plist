@@ -15,5 +15,9 @@
 		<key>SuccessfulExit</key>
 		<false/>
 	</dict>
+	<key>EnablePressuredExit</key>
+	<false/>
+	<key>EnableTransactions</key>
+	<false/>
 </dict>
 </plist>

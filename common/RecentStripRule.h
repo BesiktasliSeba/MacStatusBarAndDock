@@ -286,14 +286,26 @@ static inline BOOL MSBDRStripCovers(MSBDRRect span, MSBDRRect win) {
     double ox = MIN(MSBDRMaxX(span), MSBDRMaxX(win)) - MAX(span.x, win.x), oy = MIN(MSBDRMaxY(span), MSBDRMaxY(win)) - MAX(span.y, win.y);
     return ox > kMSBDRStripCoverSlack && oy > kMSBDRStripCoverSlack;
 }
-// The Home Screen's room for it (while the switch is on): the band's width, on its side; nothing on another screen than the iPad's.
-static inline double MSBDRStripHomeRoom(BOOL on, double sw, double sh) { return on ? MSBDRStripBandW(sw, sh) : 0.0; }
-// The band's step each tick (RecentStrip.h DMRStripHomeBandStep): idle while the strip is off and no band was handed on (nothing read and
-// nothing handed: the tick's off path on every iPadOS, so a side Dock's Home Screen is never laid out again for it); else the room is handed
-// on once per change, a new side only while there is a band.
-static inline BOOL MSBDRStripBandIdle(BOOL on, double handed) { return !on && !(handed > 0.0); }
+// The Home Screen keeps the band free only while the strip has a card to show (KT 12 Dec: "Would it not be better for the icons to settle back
+// when the strip doesn't show tho?"; before, the whole time the switch was on): the first window in, the icons step aside; the last one out, they
+// come back. waiting: the windows waiting in it (the list: the windows off the desktop and the kept cards, a card dragged out counted). A strip
+// that steps aside under a window, or hides for the App Switcher, a lock or Spotlight, keeps its band: the icons move only as it fills or empties.
+static inline BOOL MSBDRStripBandWanted(BOOL on, int waiting) { return on && waiting > 0; }
+// The Home Screen's room for it (while it is wanted): the band's width, on its side; nothing on another screen than the iPad's.
+static inline double MSBDRStripHomeRoom(BOOL wanted, double sw, double sh) { return wanted ? MSBDRStripBandW(sw, sh) : 0.0; }
+// The band's step (RecentStrip.h DMRStripHomeBandStep): idle while no band is wanted and none was handed on (nothing read and nothing handed: an
+// empty strip, and the tick's off path on every iPadOS, so a side Dock's Home Screen is never laid out again for it); else the room is handed on
+// once per change, a new side only while there is a band.
+static inline BOOL MSBDRStripBandIdle(BOOL wanted, double handed) { return !wanted && !(handed > 0.0); }
 static inline BOOL MSBDRStripBandHandsOn(double room, double handed, BOOL right, BOOL handedRight) {
     return !(fabs(room - handed) < 0.25) || (room > 0.0 && right != handedRight);
+}
+// ... as one step: the room to hand on now (0: the band goes), or -1: nothing to hand on (handed, handedRight: what was handed on last).
+static inline double MSBDRStripBandStep(BOOL on, int waiting, double sw, double sh, BOOL right, double handed, BOOL handedRight) {
+    BOOL wanted = MSBDRStripBandWanted(on, waiting);
+    if (MSBDRStripBandIdle(wanted, handed)) return -1.0;
+    double room = MSBDRStripHomeRoom(wanted, sw, sh);
+    return MSBDRStripBandHandsOn(room, handed, right, handedRight) ? room : -1.0;
 }
 // iPadOS's Today View on the Home Screen (slid in, or kept on page 1) lies at the left: the strip keeps off it there (not with the strip at the right).
 static inline BOOL MSBDRStripTodayKeepsOff(BOOL todayShown, BOOL stripRight) { return todayShown && !stripRight; }

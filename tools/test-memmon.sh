@@ -143,7 +143,8 @@ mtf() { # $1 label, $2 target (m|g|l), $3 perl expr
     fi
 }
 k=0
-mtf "32-bit uint32_t overflow in appPages * pageSize" m 's/uint64_t rawApp = appPages \* pageSize;/uint64_t rawApp = (uint32_t)(appPages * pageSize);/'
+mtf "32-bit uint32_t truncation of App Memory (> 4 GB) (1.8.9.11: the page math lives in SystemStats.h)" m 's/d\.appBytes = base\.app;/d.appBytes = (uint32_t)base.app;/'
+mtf "Cached Files left out of the snapshot (1.8.9.11)" m 's/d\.cachedBytes = base\.cached;//'
 mtf "missing coalition helper aggregation" m 's/if \(!ownerBid && p\.jetsamCoalitionID != 0\) ownerBid = coalitionToBundle\[\@\(p\.jetsamCoalitionID\)\];/if (0) ownerBid = nil;/'
 mtf "SpringBoard marked quittable" m 's/g\.canQuit = !MSBDMemIsNonQuittableBundle\(bid, p\.name, p\.isSystemCore\);/g.canQuit = YES;/'
 mtf "idle-exit not filtered out of Jetsam history" m 's/case kMSBDJetsamCodeIdleExit:\n\s*return nil;/case kMSBDJetsamCodeIdleExit: return \@"Idle";/'
