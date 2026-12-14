@@ -114,6 +114,24 @@ int main(void) {
     CHECK(!MSBDKeyboardSMDockUnder(true, true, false, 0) && !MSBDKeyboardSMDockUnder(true, false, false, 1) && !MSBDKeyboardSMDockUnder(true, true, true, 1), "Stage Manager bottom Dock, non-docked keyboard, or Dock-owned keyboard does not use smKeyboard under");
     double both[2] = { 5.5, -3.0 }, smOnly[1] = { 5.5 };
     CHECK(MSBDDockUnderLowest(both, 2) == -3.0 && MSBDDockUnderLowest(smOnly, 1) == 5.5, "overlapping Dock-under reasons take the lowest (-3.0), then restore to 5.5 when iconMenu ends");
+    // iPadOS 18.5 landscape: parked portrait UIInputSetHostView {{-440,0},{440,1024}} or {{1366,0},{440,1024}} intersects
+    // {{0,0},{1366,1024}} in a zero-width line {{0,0},{0,1024}} where CGRectIsNull is false; MSBDKeyboardHostShownHeight uses CGRectIsEmpty -> 0
+    CGRect landBounds = CGRectMake(0, 0, 1366, 1024), portBounds = CGRectMake(0, 0, 1024, 1366);
+    CGRect edgeLeft = CGRectIntersection(CGRectMake(-440, 0, 440, 1024), landBounds);
+    CGRect edgeRight = CGRectIntersection(CGRectMake(1366, 0, 440, 1024), landBounds);
+    CGRect edgeBottom = CGRectIntersection(CGRectMake(0, 1366, 1024, 440), portBounds);
+    CHECK(!CGRectIsNull(edgeLeft) && CGRectIsEmpty(edgeLeft) && MSBDKeyboardHostShownHeight(edgeLeft, 440, false, false, 1.0, false) == 0.0,
+          "225c-F7: zero-width left-edge intersection {{0,0},{0,1024}} (non-null, empty) gives keyboardH 0, never latching 440");
+    CHECK(MSBDKeyboardHostShownHeight(edgeRight, 440, false, false, 1.0, false) == 0.0 && MSBDKeyboardHostShownHeight(edgeBottom, 440, false, false, 1.0, false) == 0.0
+          && MSBDKeyboardHostShownHeight(CGRectNull, 440, false, false, 1.0, false) == 0.0,
+          "225c-F7: right-edge, bottom-edge and CGRectNull intersections all give 0");
+    CGRect liveLand = CGRectIntersection(CGRectMake(0, 584, 1366, 440), landBounds);
+    CHECK(MSBDKeyboardHostShownHeight(liveLand, 440, false, false, 1.0, false) == 440.0
+          && MSBDKeyboardHostShownHeight(liveLand, 440, true, false, 1.0, false) == 0.0
+          && MSBDKeyboardHostShownHeight(liveLand, 440, false, true, 1.0, false) == 0.0
+          && MSBDKeyboardHostShownHeight(liveLand, 440, false, false, 0.005, false) == 0.0
+          && MSBDKeyboardHostShownHeight(liveLand, 440, false, false, 1.0, true) == 0.0,
+          "225c-F7: visible on-screen keyboard host gives 440; whole-screen container, hidden or faded host gives 0");
     printf("test-kbdock: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

@@ -1968,9 +1968,13 @@ static BOOL DMWorkspaceIdle(void) {
     SEL s = NSSelectorFromString(@"currentTransaction");
     return !ws || ![ws respondsToSelector:s] || !((id (*)(id, SEL))objc_msgSend)(ws, s);
 }
+// A frame asked for instead of a layout's (the engine's own frame, as DMLayoutFrame gives): the corner drag's let-go (CornerGrab.h, 225), set only
+// around its one call of DMWindowLayout.
+static BOOL gWindowLayoutFrameAsked = NO;
+static CGRect gWindowLayoutAskedFrame = {{0, 0}, {0, 0}};
 MSBD_WINDOW_CORE_SHARED void DMWindowLayout(NSString *name) {
-    CGRect target = DMLayoutFrame(name);
-    SBApplication *app = DMActiveApp();
+    CGRect target = gWindowLayoutFrameAsked ? gWindowLayoutAskedFrame : DMLayoutFrame(name);
+    SBApplication *app = gWindowLayoutFrameAsked ? DMFrontApp() : DMActiveApp();
     NSString *bundleID = [app bundleIdentifier];
     if (CGRectIsNull(target) || !bundleID.length) return;
     {   // (a layout picked from the Window menu is a layout, also where a turn had put the window back: 1.7.5 item 14)
@@ -2054,7 +2058,7 @@ MSBD_WINDOW_CORE_SHARED void DMWindowLayout(NSString *name) {
             if (gAerialFlavor == 5 && !DMTestFlag("/tmp/msb-a5-nohold")) DMA5HoldStageAt(stage, target, CACurrentMediaTime() + 1.5);
         }
         else if ([[DMFrontApp() bundleIdentifier] isEqualToString:bundleID]) {
-            DMStageCoverPrepare(YES);
+            if (!gWindowLayoutFrameAsked) DMStageCoverPrepare(YES);
             if (!gPreferRememberedFrame) DMBehindDockSet(bundleID, NO, @"placed by a layout of the Window menu");   // (its window opens there)
             // (asked for -- the window flies there and stays, out of the cascade and of Fit to Window's tiles -- only at a place that is the user's: a
             //  layout picked from the Window menu, or the green light's way back to where the window was. A window that has no such place opens as any
@@ -2139,8 +2143,11 @@ MSBD_WINDOW_CORE_SHARED void DMSendToWindow(NSString *bundleID) {
     if (!bundleID.length) return;
     if (DMAppNeedsFullScreen(bundleID)) { DMLog([NSString stringWithFormat:@"[fullscreenonly] %@ cannot live in a window: it stays full screen", bundleID]); return; }
     DMMSWKeptMadeFullScreen(bundleID, NO);   // (back in a window: off the Mac Switcher's record of full-screen moves while it is off, 1.6.0 R3)
+    // (the corner drag's let-go, CornerGrab.h: its picture of the app already covers the screen at the window's frame and holds it until the window is
+    //  there; a cover of ours on top of it would be a picture of that picture, shrunk again into the window)
+    BOOL ownCover = !gWindowLayoutFrameAsked;
     if (DMActiveEngine() == DMEngineZetsu) {   // same transition as MilkyWay's: cover, the app goes home, the Zetsu window opens, the cover shrinks into it
-        DMCoverShow();
+        if (ownCover) DMCoverShow();
         DMMinimize();   // (the window opens where DMZetsuAdopt puts it: a frame asked for with DMZetsuAskFrame, else where it last was, else the middle)
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             // Zetsu may have opened the window itself in the meantime (a launch it was still repeating, taken up as the app went home): asking again
@@ -2157,7 +2164,7 @@ MSBD_WINDOW_CORE_SHARED void DMSendToWindow(NSString *bundleID) {
         });
         return;
     }
-    DMCoverShow();
+    if (ownCover) DMCoverShow();
     DMMinimize();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         DMLaunchAsWindow(bundleID);
@@ -4051,6 +4058,1100 @@ static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL was
     }
 }
 // (1.8.8.3, GitHub #19: a title-bar drag goes past the screen's edges as on every engine; with DMA5DragFollow, defined with Aerial 5's drag)
+// ==== SECTION: CornerGrab.h ====
+// Drag a Corner into a Window (225 / 225e, the r/jailbreak request; rules and measured Stage Manager curve numbers in common/CornerGrab.h).
+// With the switch on (Aerial, Zetsu and MilkyWay4; never attached on the Stage Manager engine, where Apple's resize handle and corner swipes stay
+// 100% stock), a full-screen app's bottom-left and bottom-right corner zones belong completely to our corner drag: dragging inward from either corner
+// begins at once after kMSBDCornerGrabStart (so a plain tap still reaches the app), tracks 1:1 with a live _UIPortalView of the app's scene over the
+// desktop wallpaper (and any open windows and Dock behind it), morphs continuous corners (display radius -> 10 pt) and shadow smoothly, and releases
+// via a 120 Hz velocity-aware UIViewPropertyAnimator spring (measured from iPadOS 18.5 Stage Manager) into the window frame with seamless title-bar
+// hand-off (or springs back cleanly to full screen).
+// System gesture priority (225e): registered with iPadOS's system gestures manager (_UISystemGestureManager) for the built-in screen, and every
+// direct-touch SpringBoard system gesture on that UISystemGestureView (Screenshot, Quick Note, Home indicator) requires our recognizer to fail first.
+// Inside a full-screen app's corner zones our recognizer begins at kMSBDCornerGrabStart, failing those system gestures and cancelling the app's touch;
+// outside the zones (such as the Home bar's middle) or when ineligible, our recognizer fails immediately on touchesBegan: so everything runs as stock.
+// Nothing at rest: no timer, no display link, no tick; never attached when switched off or on Stage Manager. Off for testing: /tmp/msb-nocornergrab.
+#include "../common/CornerGrab.h"
+
+MSBD_INTERNAL BOOL MSBDStage_DMSMEnginePicked(void);
+
+static BOOL gCornerGrabOn = NO;                  // Settings > Windows & Multitasking > Drag a Corner into a Window (DMLoadPrefs: DMCornerGrabApply)
+static BOOL gCornerGrabEngineSettled = NO;       // 12 s after first read: third-party engines have finished loading (matches DMDotsApply)
+static UIGestureRecognizer *gCornerGrabRec = nil;
+static __weak UIView *gCornerGrabHost = nil;     // the view the manager put it on (UISystemGestureView, in the iPad's system gestures window)
+static unsigned gCornerGrabTries = 0;            // (looked for at the start, a few times: the window comes a moment after SpringBoard's own start)
+static MSBDCornerGrab gCG;
+static NSString *gCGBundle = nil;                // the full-screen app being dragged
+static UIView *gCGHint = nil, *gCGOverlay = nil, *gCGBox = nil, *gCGClip = nil, *gCGPicture = nil;
+static UIView *gCGStillView = nil, *gCGLivePortal = nil, *gCGTitleBar = nil, *gCGRim = nil;
+static NSMutableArray<UIView *> *gCGPortals = nil;
+static UIViewPropertyAnimator *gCGAnimator = nil;
+static CGFloat gCGDisplayRadius = 0.0;
+static BOOL gCGShowTitleBar = NO;
+static BOOL gCornerGrabActive = NO;              // cached DMCornerGrabWantNow() while registered (237 N4)
+static NSSet *gCornerGrabInternalSet = nil;      // cached __UISystemGestureManager._internalGestures snapshot (237 N4)
+static MSBDGrabRect gCGLive;
+static void DMCGOverlayEnd(NSTimeInterval fade);
+static BOOL DMCGIsHostView(UIView *v);
+static BOOL DMCGMustFailBefore(UIGestureRecognizer *ours, UIGestureRecognizer *other);
+static BOOL DMCornerGrabWantNow(void);
+
+static BOOL DMCGWindowIsSystemGestures(UIWindow *w) { return w && [NSStringFromClass([w class]) isEqualToString:@"_UISystemGestureWindow"]; }
+static CGPoint DMCGScreenPoint(UITouch *t, UIView *host) {
+    // (the touch's own window -- for a full-screen app's touch the system gestures window, the touch has no view --, else the host view's window)
+    UIWindow *w = t.window ?: host.window;
+    UIScreen *s = w.screen ?: [UIScreen mainScreen];
+    return w ? [w convertPoint:[t locationInView:w] toCoordinateSpace:s.coordinateSpace] : CGPointMake(-1, -1);
+}
+static CGFloat DMCGScreenCornerRadius(void) {
+    UIScreen *s = [UIScreen mainScreen];
+    SEL dcr = NSSelectorFromString(@"_displayCornerRadius");
+    CGFloat r = [s respondsToSelector:dcr] ? ((CGFloat (*)(id, SEL))objc_msgSend)(s, dcr) : 0.0;
+    return (isfinite(r) && r > 0.0 && r <= 64.0) ? r : 0.0;
+}
+
+static NSString *DMCGSceneViewBundle(UIView *v) {
+    id app = DMCall(DMCall(v, @"sceneHandle"), @"application");
+    id b = DMCall(app, @"bundleIdentifier");
+    return [b isKindOfClass:[NSString class]] ? b : nil;
+}
+// Split View / Slide Over / Center Window check (237 S2): the front app's scene view must cover the full screen, and no other visible partial-screen
+// app scene (such as a Slide Over card) may cover this corner zone.
+static BOOL DMCGSceneEligible(NSString *bundle, int corner, CGSize scr, NSString **whyNot) {
+    Class sc = objc_getClass("SBDeviceApplicationSceneView");
+    if (!sc) return YES;
+    UIView *fsv = bundle.length ? DMMSWFullScreenView(bundle, NO) : nil;
+    if (!fsv || ![fsv window]) { if (whyNot) *whyNot = @"no full-screen scene view"; return NO; }
+    id<UICoordinateSpace> sp = [UIScreen mainScreen].coordinateSpace;
+    CGRect fr = [fsv convertRect:fsv.bounds toCoordinateSpace:sp];
+    if (!MSBDCornerGrabSceneCoversScreen(fr.origin.x, fr.origin.y, fr.size.width, fr.size.height, scr.width, scr.height)) {
+        if (whyNot) *whyNot = @"the app scene does not cover the screen (Split View or Slide Over)";
+        return NO;
+    }
+    for (UIWindow *w in DMAllWindows()) {
+        if (w.hidden || w.alpha < 0.01 || (w.screen && w.screen != [UIScreen mainScreen])) continue;
+        NSString *wc = NSStringFromClass([w class]);
+        if (w == gNativeLayer || w == gNativePinnedLayer || w == gMenuWindow || [wc hasPrefix:@"Aerial"] || [wc containsString:@"MilkyWay"] || [wc isEqualToString:@"AXPassthroughWindow"] || DMIsZetsuWindow(w)) continue;
+        NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithObject:w];
+        for (int depth = 0; depth < 40 && todo.count; depth++) {
+            NSMutableArray<UIView *> *next = [NSMutableArray array];
+            for (UIView *v in todo) {
+                if (v.hidden || v.alpha < 0.01) continue;
+                if (v != fsv && [v isKindOfClass:sc]) {
+                    NSString *vb = DMCGSceneViewBundle(v);
+                    if (!vb.length || ![vb isEqualToString:bundle]) {
+                        CGRect vr = [v convertRect:v.bounds toCoordinateSpace:sp];
+                        if (MSBDCornerGrabCornerCoveredByOtherScene(corner, scr.width, scr.height, vr.origin.x, vr.origin.y, vr.size.width, vr.size.height)) {
+                            if (whyNot) *whyNot = @"another app scene covers this corner (Slide Over)";
+                            return NO;
+                        }
+                    }
+                    continue;
+                }
+                [next addObjectsFromArray:v.subviews];
+            }
+            todo = next;
+        }
+    }
+    return YES;
+}
+static BOOL DMCGPointEligible(int corner, CGPoint sp, UIScreen *touchScreen, NSString **bundleOut, NSString **whyNot) {
+    #define DMCG_NO(w) do { if (whyNot) *whyNot = (w); return NO; } while (0)
+    if (!gCornerGrabOn || DMTestFlag("/tmp/msb-nocornergrab")) DMCG_NO(@"switched off");
+    if (touchScreen && touchScreen != [UIScreen mainScreen]) DMCG_NO(@"another display");
+    DMEngine e = DMActiveEngine();
+    if (DMSMEngine() || (e != DMEngineAerial && e != DMEngineZetsu && e != DMEngineMilkyWay)) DMCG_NO(@"no engine of ours that needs it");
+    if (MSBDCornerGrabBlockedByOverlay(DMScreenOnAndUnlocked(), DMSwitcherVisible(), DMCoverSheetShown(), gMSWOpen,
+        DMControlCenterActive(), DMSpotlightShown(), DMLibraryVisible(), gMenuWindow && !gMenuWindow.hidden, gDockMenuOpen))
+        DMCG_NO(@"an overlay or menu is up");
+    if (DMGARefuses(@"corner drag")) DMCG_NO(@"Guided Access");
+    if (DMOnScreenKeyboardHeight() >= 100.0) DMCG_NO(@"the on-screen keyboard is up");   // (its corner keys: 123, the keyboard's own hide key; 225-R7: read live when 0 windows are open)
+    if (!DMFullScreenAppInFront()) DMCG_NO(@"no full-screen app in front");
+    NSString *bundle = [DMFrontApp() bundleIdentifier];
+    if (!bundle.length || DMAppNeedsFullScreen(bundle)) DMCG_NO(@"the app cannot be a window");
+    if (MSBDCornerGrabWindowLayerInFront(DMDesiredWindowLevel())) {   // (engine windows in front of the app: a finger on one of them is that window's)
+        CGRect others[32];
+        int n = DMSnapOthers(nil, others, 32);
+        for (int i = 0; i < n; i++) if (CGRectContainsPoint(others[i], sp)) DMCG_NO(@"a window in front is there");
+    }
+    for (DMNativeWindow *nw in gNativeWindows) {
+        if (!nw.hidden && nw.alpha > 0.05 && nw.window && !nw.window.hidden && MSBDCornerGrabWindowLayerInFront(nw.window.windowLevel)
+            && (nw.window == gNativePinnedLayer || !gNativeAway)) {
+            CGRect nf = [nw.window convertRect:[nw convertRect:nw.bounds toView:nw.window] toCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
+            if (CGRectContainsPoint(nf, sp)) DMCG_NO(@"a native window is there");
+        }
+    }
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    if (!DMCGSceneEligible(bundle, corner, scr, whyNot)) return NO;
+    if (bundleOut) *bundleOut = bundle;
+    return YES;
+    #undef DMCG_NO
+}
+// Is a finger coming down here a corner drag's? (Everything here is a plain read: a "no" leaves the touch to iPadOS and the app as before.)
+static BOOL DMCGEligible(UITouch *t, int corner, CGPoint sp, NSString **bundleOut, NSString **whyNot) {
+    if (t.type != UITouchTypeDirect) { if (whyNot) *whyNot = @"not a finger"; return NO; }
+    if (t.window && !DMCGWindowIsSystemGestures(t.window)) { if (whyNot) *whyNot = @"SpringBoard's own window has the touch"; return NO; }   // (the Dock, the menu bar, a menu, a banner)
+    return DMCGPointEligible(corner, sp, t.window ? t.window.screen : nil, bundleOut, whyNot);
+}
+
+// Corner grabber arc and live portals
+static CGPathRef DMCGArcPath(int corner, CGFloat box) {   // (Stage Manager's corner grabber: a thick short arc along a rounded corner, 7 pt in)
+    CGFloat r = 14.0, in = 7.0;
+    BOOL right = corner == kMSBDCornerBottomRight;
+    CGPoint c = CGPointMake(right ? box - in - r : in + r, box - in - r);
+    UIBezierPath *p = [UIBezierPath bezierPathWithArcCenter:c radius:r startAngle:right ? 0.0 : M_PI_2 endAngle:right ? M_PI_2 : M_PI clockwise:YES];
+    return p.CGPath;
+}
+static void DMCGHintPlace(CGRect r) {   // (at the grabbed corner of r, the host's space)
+    if (!gCGHint) return;
+    CGFloat b = gCGHint.bounds.size.width;
+    gCGHint.center = CGPointMake(gCG.corner == kMSBDCornerBottomRight ? CGRectGetMaxX(r) - b / 2.0 : CGRectGetMinX(r) + b / 2.0, CGRectGetMaxY(r) - b / 2.0);
+}
+static void DMCGHintShow(UIWindow *host) {
+    [gCGHint removeFromSuperview];
+    CGFloat b = 40.0;
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b, b)];
+    v.userInteractionEnabled = NO;
+    CAShapeLayer *arc = [CAShapeLayer layer];
+    arc.frame = v.bounds; arc.path = DMCGArcPath(gCG.corner, b);
+    arc.fillColor = nil; arc.strokeColor = [UIColor colorWithWhite:1.0 alpha:0.92].CGColor; arc.lineWidth = 5.0; arc.lineCap = kCALineCapRound;
+    arc.shadowColor = [UIColor blackColor].CGColor; arc.shadowOpacity = 0.35; arc.shadowRadius = 3.0; arc.shadowOffset = CGSizeZero;
+    [v.layer addSublayer:arc];
+    gCGHint = v;
+    [host addSubview:v];   // (above everything we put in the host: the picture is inserted under it)
+    DMCGHintPlace([host convertRect:[UIScreen mainScreen].bounds fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace]);
+    v.alpha = 0.0; v.transform = CGAffineTransformMakeScale(0.85, 0.85);
+    MSBAnimate(0.24, 0, 0.82, UIViewAnimationOptionBeginFromCurrentState, ^{ v.alpha = 1.0; v.transform = CGAffineTransformIdentity; }, nil);
+}
+static void DMCGHintHide(void) {
+    UIView *v = gCGHint;
+    gCGHint = nil;
+    if (!v) return;
+    [UIView animateWithDuration:0.14 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ v.alpha = 0.0; } completion:^(BOOL done) { (void)done; [v removeFromSuperview]; }];
+}
+
+static void DMCGPortalSetBool(id p, NSString *sel, BOOL v) {
+    SEL s = NSSelectorFromString(sel);
+    if (p && DMMSWHasMethod(object_getClass(p), sel, @"v@:B")) ((void (*)(id, SEL, BOOL))objc_msgSend)(p, s, v);
+}
+static UIView *DMCGMakePortal(UIView *source) {
+    Class pc = objc_getClass("_UIPortalView");
+    if (!source || !pc || ![pc isSubclassOfClass:[UIView class]] || !DMMSWHasMethod(pc, @"initWithSourceView:", @"@@:@")) return nil;
+    UIView *p = nil;
+    @try {
+        p = ((id (*)(id, SEL, id))objc_msgSend)([pc alloc], @selector(initWithSourceView:), source);
+        DMCGPortalSetBool(p, @"setMatchesPosition:", NO);
+        DMCGPortalSetBool(p, @"setMatchesTransform:", NO);
+        DMCGPortalSetBool(p, @"setMatchesAlpha:", NO);
+        DMCGPortalSetBool(p, @"setHidesSourceView:", NO);
+        DMCGPortalSetBool(p, @"setAllowsHitTesting:", NO);
+    } @catch (NSException *e) { p = nil; }
+    if (!p) return nil;
+    p.userInteractionEnabled = NO;
+    if (!gCGPortals) gCGPortals = [NSMutableArray array];
+    [gCGPortals addObject:p];
+    return p;
+}
+static void DMCGReleasePortal(UIView *p) {
+    if (!p) return;
+    @try { if (DMMSWHasMethod(object_getClass(p), @"setSourceView:", @"v@:@")) ((void (*)(id, SEL, id))objc_msgSend)(p, @selector(setSourceView:), nil); } @catch (id e) {}
+    [p removeFromSuperview];
+    [gCGPortals removeObjectIdenticalTo:p];
+}
+static void DMCGReleaseAllPortals(void) {
+    gCGLivePortal = nil;
+    NSArray<UIView *> *all = [gCGPortals copy];
+    [gCGPortals removeAllObjects];
+    for (UIView *p in all) {
+        @try { if (DMMSWHasMethod(object_getClass(p), @"setSourceView:", @"v@:@")) ((void (*)(id, SEL, id))objc_msgSend)(p, @selector(setSourceView:), nil); } @catch (id e) {}
+        [p removeFromSuperview];
+    }
+}
+static UIView *DMCGPortalInHost(UIView *src, UIWindow *host, UIView *into) {
+    if (!src || !host || !into || !src.window) return nil;
+    CGRect b = src.bounds;
+    if (b.size.width < 2.0 || b.size.height < 2.0) return nil;
+    CGPoint o = [src convertPoint:b.origin toView:host];
+    CGPoint x = [src convertPoint:CGPointMake(b.origin.x + 100.0, b.origin.y) toView:host];
+    CGPoint c = [src convertPoint:CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b)) toView:host];
+    CGFloat k = hypot(x.x - o.x, x.y - o.y) / 100.0, angle = atan2(x.y - o.y, x.x - o.x);
+    if (k < 0.01) return nil;
+    UIView *p = DMCGMakePortal(src);
+    if (!p) return nil;
+    p.bounds = b;
+    p.center = c;
+    p.transform = CGAffineTransformScale(CGAffineTransformMakeRotation(angle), k, k);
+    [into addSubview:p];
+    return p;
+}
+static BOOL DMCGReplicantHasContent(UIView *rep) {   // (237 S4: fall back if a remote scene host replicant carries no slot / bitmap contents)
+    if (!rep) return NO;
+    NSMutableArray<CALayer *> *q = [NSMutableArray arrayWithObject:rep.layer];
+    for (int n = 0; q.count && n < 24; n++) {
+        CALayer *l = q.firstObject; [q removeObjectAtIndex:0];
+        if (l.contents != nil) return YES;
+        if (l.sublayers.count) [q addObjectsFromArray:l.sublayers];
+    }
+    return NO;
+}
+static UIView *DMCGSceneReplicantInHost(UIView *src, UIWindow *host, UIView *into) {
+    if (!src || !host || !into || !src.window) return nil;
+    CGRect b = src.bounds;
+    if (b.size.width < 2.0 || b.size.height < 2.0) return nil;
+    CGPoint o = [src convertPoint:b.origin toView:host];
+    CGPoint x = [src convertPoint:CGPointMake(b.origin.x + 100.0, b.origin.y) toView:host];
+    CGPoint c = [src convertPoint:CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b)) toView:host];
+    CGFloat k = hypot(x.x - o.x, x.y - o.y) / 100.0, angle = atan2(x.y - o.y, x.x - o.x);
+    if (k < 0.01) return nil;
+    UIView *rep = nil;
+    @try { rep = [src snapshotViewAfterScreenUpdates:NO]; } @catch (id e) { rep = nil; }
+    if (!DMCGReplicantHasContent(rep)) return nil;
+    rep.userInteractionEnabled = NO;
+    rep.bounds = b;
+    rep.center = c;
+    rep.transform = CGAffineTransformScale(CGAffineTransformMakeRotation(angle), k, k);
+    [into insertSubview:rep atIndex:0];
+    return rep;
+}
+static UIView *DMCGSceneStillView(NSString *bundle, CGRect bounds);
+static void DMCGFreezeLivePortal(void) {
+    if (!gCGStillView && gCGPicture) {
+        UIWindow *host = DMStatusBarWindow();
+        UIView *fsv = gCGBundle.length ? DMMSWFullScreenView(gCGBundle, NO) : nil;
+        UIView *still = (fsv && host) ? DMCGSceneReplicantInHost(fsv, host, gCGPicture) : nil;
+        if (!still && host) {
+            still = DMCGSceneStillView(gCGBundle, host.bounds);
+            if (still) { still.frame = gCGPicture.bounds; [gCGPicture insertSubview:still atIndex:0]; }
+        }
+        gCGStillView = still;
+    }
+    if (gCGStillView) gCGStillView.hidden = NO;
+    if (gCGLivePortal) { UIView *p = gCGLivePortal; gCGLivePortal = nil; DMCGReleasePortal(p); }
+}
+
+// Wallpaper and desktop reveal behind the shrinking full-screen app: checks our Mac Desktop Picture first (MSBDWallpaperDesktopPictureView: DMWPPlane),
+// then iPadOS 15's _SBWallpaperWindow / SBFWallpaperView, iPadOS 16's PBUI*WallpaperView, and iPadOS 17-18's PBUISnapshotReplicaView (preserving
+// contentsTransform for landscape PosterBoard wallpapers), plus live portals of open floating windows and the Dock.
+static UIView *DMCGFindSystemWallpaperImageView(UIView **wallOut) {
+    Class wvc = objc_getClass("SBWWallpaperViewController"), wv = objc_getClass("SBFWallpaperView");
+    UIView *wall = nil;
+    for (UIWindow *w in DMAllWindows()) {
+        if (w.screen && w.screen != [UIScreen mainScreen]) continue;
+        NSString *wc = NSStringFromClass([w class]);
+        if (wvc && wv && [wc isEqualToString:@"_SBWallpaperWindow"] && [w.rootViewController isKindOfClass:wvc]) {
+            UIView *v = DMMSWHasMethod(wvc, @"homescreenWallpaperView", @"@@:") ? DMCall(w.rootViewController, @"homescreenWallpaperView") : nil;
+            if (![v isKindOfClass:wv] && DMMSWHasMethod(wvc, @"sharedWallpaperView", @"@@:")) v = DMCall(w.rootViewController, @"sharedWallpaperView");
+            if ([v isKindOfClass:wv]) { wall = v; break; }
+        }
+        if (![wc hasPrefix:@"_SBWallpaper"]) continue;
+        UIView *replica = nil;
+        NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithObject:w];
+        for (int depth = 0; depth < 8 && todo.count && !wall; depth++) {
+            NSMutableArray<UIView *> *next = [NSMutableArray array];
+            for (UIView *x in todo) {
+                NSString *c = NSStringFromClass([x class]);
+                if (!x.hidden && depth < 6 && [c hasPrefix:@"PBUI"] && [c hasSuffix:@"WallpaperView"]) { wall = x; break; }
+                if (!replica && !x.hidden && x.alpha > 0.01 && [c isEqualToString:@"PBUISnapshotReplicaView"]) replica = x;
+                [next addObjectsFromArray:x.subviews];
+            }
+            todo = next;
+        }
+        if (wall) break;
+        if (replica) { wall = replica; break; }
+    }
+    if (wallOut) *wallOut = wall;
+    if (!wall) return nil;
+    NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithObject:wall];
+    for (int depth = 0; depth < 5 && todo.count; depth++) {
+        NSMutableArray<UIView *> *next = [NSMutableArray array];
+        for (UIView *v in todo) {
+            if (v != wall && v.layer.contents && !v.hidden) return v;
+            [next addObjectsFromArray:v.subviews];
+        }
+        todo = next;
+    }
+    return nil;
+}
+static void DMCGPopulateBackdrop(UIView *back, UIWindow *host) {
+    CGRect b = back.bounds;
+    UIImageView *ours = MSBDWallpaperDesktopPictureView();
+    if (ours && ours.image.CGImage) {
+        UIView *wv = [[UIView alloc] initWithFrame:b];
+        wv.userInteractionEnabled = NO;
+        wv.layer.contents = (__bridge id)ours.image.CGImage;
+        wv.layer.contentsGravity = kCAGravityResizeAspectFill;
+        wv.clipsToBounds = YES;
+        [back addSubview:wv];
+    } else {
+        UIView *wall = nil, *iv = DMCGFindSystemWallpaperImageView(&wall);
+        BOOL placed = NO;
+        if (iv && iv.layer.contents && iv.window) {
+            CGRect ib = iv.bounds;
+            CGPoint o = [iv convertPoint:ib.origin toView:host], x = [iv convertPoint:CGPointMake(ib.origin.x + 100.0, ib.origin.y) toView:host];
+            CGPoint c = [iv convertPoint:CGPointMake(CGRectGetMidX(ib), CGRectGetMidY(ib)) toView:host];
+            CGFloat k = hypot(x.x - o.x, x.y - o.y) / 100.0, angle = atan2(x.y - o.y, x.x - o.x);
+            CGRect r = CGRectMake(c.x - ib.size.width * k / 2.0, c.y - ib.size.height * k / 2.0, ib.size.width * k, ib.size.height * k);
+            if (k > 0.01 && fabs(angle) < 0.05 && CGRectContainsRect(CGRectInset(r, -2.0, -2.0), b)) {
+                UIView *wv = [[UIView alloc] initWithFrame:CGRectZero];
+                wv.userInteractionEnabled = NO;
+                wv.layer.contents = iv.layer.contents;
+                wv.layer.contentsRect = iv.layer.contentsRect;
+                wv.layer.contentsGravity = iv.layer.contentsGravity ?: kCAGravityResize;
+                @try {
+                    id ct = [iv.layer valueForKey:@"contentsTransform"];
+                    if ([ct isKindOfClass:[NSValue class]] && !CGAffineTransformIsIdentity([ct CGAffineTransformValue]))
+                        [wv.layer setValue:ct forKey:@"contentsTransform"];
+                } @catch (id e) {}
+                wv.bounds = ib; wv.center = c; wv.transform = CGAffineTransformMakeScale(k, k);
+                [back addSubview:wv];
+                placed = YES;
+            }
+        }
+        if (!placed && wall) {
+            UIImage *img = nil;
+            @try {
+                for (NSString *sel in @[@"wallpaperImage", @"_displayedImage"])
+                    if (!img && DMMSWHasMethod(object_getClass(wall), sel, @"@@:")) {
+                        id i = DMCall(wall, sel);
+                        if ([i isKindOfClass:[UIImage class]]) img = i;
+                    }
+            } @catch (id e) { img = nil; }
+            if (img.CGImage && img.size.width >= 1.0 && img.size.height >= 1.0) {
+                UIView *wv = [[UIView alloc] initWithFrame:b];
+                wv.userInteractionEnabled = NO;
+                wv.layer.contents = (__bridge id)img.CGImage;
+                wv.layer.contentsGravity = kCAGravityResizeAspectFill;
+                wv.clipsToBounds = YES;
+                [back addSubview:wv];
+            }
+        }
+    }
+    // Reveal open floating windows (not this app's) and the Dock over the wallpaper, matching Stage Manager's desktop reveal
+    for (UIView *st in DMAerialStages()) {
+        if (st.hidden || st.alpha < 0.05 || DMStageMinimized(st)) continue;
+        NSString *sb = DMStageBundle(st);
+        if (sb.length && [sb isEqualToString:gCGBundle]) continue;
+        DMCGPortalInHost(st, host, back);
+    }
+    if (!gNativeAway) {
+        for (DMNativeWindow *nw in gNativeWindows) {
+            if (!nw.hidden && nw.alpha > 0.05 && nw.window && !nw.window.hidden) DMCGPortalInHost(nw, host, back);
+        }
+    }
+    for (UIWindow *w in DMAllWindows()) {
+        if (w.hidden || w.alpha < 0.05 || (w.screen && w.screen != [UIScreen mainScreen])) continue;
+        NSString *wc = NSStringFromClass([w class]);
+        if ([wc isEqualToString:@"SBFloatingDockWindow"] || [wc isEqualToString:@"DMDockWindow"]) {
+            DMCGPortalInHost(w, host, back);
+        }
+    }
+}
+
+// Crisp 2x Retina app scene still (pure scene layers without status bar or corner hint; used only after commit when DMWindowLayout transitions the app)
+static UIView *DMCGSceneStillView(NSString *bundle, CGRect bounds) {
+    id scene = bundle.length ? DMFrontBoardSceneForBundle(bundle) : nil;
+    id ctx = scene ? DMCall(scene, @"snapshotContext") : nil;
+    if (ctx && [scene respondsToSelector:NSSelectorFromString(@"createSnapshotWithContext:")]) {
+        @try {
+            id shot = ((id (*)(id, SEL, id))objc_msgSend)(scene, NSSelectorFromString(@"createSnapshotWithContext:"), ctx);
+            BOOL ok = shot && [shot respondsToSelector:NSSelectorFromString(@"capture")]
+                      && ((BOOL (*)(id, SEL))objc_msgSend)(shot, NSSelectorFromString(@"capture"));
+            CGImageRef cg = (ok && [shot respondsToSelector:NSSelectorFromString(@"CGImage")])
+                      ? ((CGImageRef (*)(id, SEL))objc_msgSend)(shot, NSSelectorFromString(@"CGImage")) : NULL;
+            if (cg) {
+                CGFloat scale = [UIScreen mainScreen].scale;
+                CGSize native = CGSizeMake(CGImageGetWidth(cg) / scale, CGImageGetHeight(cg) / scale);
+                CGFloat angle = 0.0;
+                if (fabs(native.width - bounds.size.width) <= 2.0 && fabs(native.height - bounds.size.height) <= 2.0) {
+                    angle = 0.0;
+                } else {
+                    angle = (CGFloat)MSBDStillAngle(DMRealInterfaceOrientation(), native.width, native.height);
+                }
+                BOOL quarter = MSBDStillQuarter(angle);
+                CGSize shown = quarter ? CGSizeMake(native.height, native.width) : native;
+                if (fabs(shown.width - bounds.size.width) <= 2.0 && fabs(shown.height - bounds.size.height) <= 2.0) {
+                    UIImage *img = [UIImage imageWithCGImage:cg scale:scale orientation:UIImageOrientationUp];
+                    UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+                    iv.bounds = CGRectMake(0, 0, native.width, native.height);
+                    iv.center = CGPointMake(bounds.size.width / 2.0, bounds.size.height / 2.0);
+                    iv.transform = CGAffineTransformMakeRotation(angle);
+                    UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, bounds.size.width, bounds.size.height)];
+                    box.clipsToBounds = YES; box.userInteractionEnabled = NO;
+                    [box addSubview:iv];
+                    return box;
+                }
+            }
+        } @catch (id e) {}
+    }
+    BOOL wasHintHidden = gCGHint.hidden;
+    gCGHint.hidden = YES;
+    UIView *still = DMScreenStillView(bounds);
+    gCGHint.hidden = wasHintHidden;
+    return still ?: [[UIScreen mainScreen] snapshotViewAfterScreenUpdates:NO];
+}
+
+static UIView *DMCGMakeTitleBarPreview(CGFloat width) {
+    BOOL dark = DMSystemInterfaceStyle() == UIUserInterfaceStyleDark;
+    UIVisualEffectView *bar = [[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:dark ? UIBlurEffectStyleSystemChromeMaterialDark : UIBlurEffectStyleSystemChromeMaterialLight]];
+    bar.frame = CGRectMake(0, 0, width, kStageBarHeight);
+    bar.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleBottomMargin;
+    bar.userInteractionEnabled = NO;
+    bar.alpha = 0.0;
+    for (NSInteger i = 0; i < 3; i++) {
+        UIView *dot = MSBDCoreMakeLightDot(i, NO, NULL);
+        if (dot) {
+            dot.center = CGPointMake(4.0 + i * kLightCell + kLightCell / 2.0, kStageBarHeight / 2.0);
+            [bar.contentView addSubview:dot];
+        }
+    }
+    UIView *sep = [[UIView alloc] initWithFrame:CGRectMake(0, kStageBarHeight - 0.5, width, 0.5)];
+    sep.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleTopMargin;
+    sep.backgroundColor = [UIColor colorWithWhite:dark ? 1.0 : 0.0 alpha:dark ? 0.14 : 0.10];
+    [bar.contentView addSubview:sep];
+    return bar;
+}
+
+// The picture inside the box: one scale (never squeezed), filling it, kept at the box's anchored top corner (below the 24 pt title bar once committing: 237 S7).
+static void DMCGLayoutPicture(void) {
+    if (!gCGClip || !gCGPicture) return;
+    CGSize scr = CGSizeMake(gCG.screenW, gCG.screenH);
+    CGFloat topY = gCGShowTitleBar ? kStageBarHeight : 0.0;
+    MSBDGrabRect contentRect = {gCGLive.x, gCGLive.y + topY, gCGLive.w, MAX(1.0, gCGLive.h - topY)};
+    CGFloat s = MSBDCornerGrabPictureScale(contentRect, scr.width, scr.height);
+    gCGPicture.transform = CGAffineTransformMakeScale(s, s);
+    gCGPicture.layer.position = CGPointMake(gCG.corner == kMSBDCornerBottomRight ? 0.0 : gCGClip.bounds.size.width, topY);
+}
+static void DMCGSetBox(CGRect r, UIWindow *host, BOOL updateShadowPath) {
+    (void)host;
+    if (!gCGBox) return;
+    gCGBox.frame = r; gCGClip.frame = gCGBox.bounds;
+    if (gCGRim) gCGRim.frame = gCGClip.bounds;
+    if (gCGTitleBar) gCGTitleBar.frame = CGRectMake(0, 0, gCGClip.bounds.size.width, kStageBarHeight);
+    CGFloat k = MSBDCornerGrabChromeRamp(gCG.screenW, gCG.screenH, r.size.width, r.size.height);
+    CGFloat cr = MSBDCornerGrabCornerRadius(gCGDisplayRadius, k);
+    gCGClip.layer.cornerRadius = cr;
+    if (gCGRim) { gCGRim.layer.cornerRadius = cr; gCGRim.alpha = k; }
+    if (updateShadowPath) {
+        gCGBox.layer.shadowOpacity = (float)(kMSBDCornerGrabShadowOpacity * k);
+        gCGBox.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:gCGBox.bounds cornerRadius:cr].CGPath;
+    }
+    DMCGLayoutPicture();
+    DMCGHintPlace(r);
+}
+static CGRect DMCGLiveRect(UIWindow *host) {
+    UIScreen *s = [UIScreen mainScreen];
+    return [host convertRect:CGRectMake(gCGLive.x, gCGLive.y, gCGLive.w, gCGLive.h) fromCoordinateSpace:s.coordinateSpace];
+}
+static void DMCGStopAnimator(void) {
+    if (!gCGAnimator) return;
+    UIViewPropertyAnimator *a = gCGAnimator;
+    gCGAnimator = nil;
+    if (a.state == UIViewAnimatingStateActive) [a stopAnimation:YES];
+}
+static void DMCGAnimateBoxTo(CGRect target, UIWindow *host, BOOL showTitleBar, double response, double dampingRatio, CGVector initVel, void (^doneBlock)(void)) {
+    if (!gCGBox || !host) { if (doneBlock) doneBlock(); return; }
+    DMCGStopAnimator();
+    CALayer *bpl = gCGBox.layer.presentationLayer ?: gCGBox.layer;
+    CALayer *cpl = gCGClip.layer.presentationLayer ?: gCGClip.layer;
+    CGRect oldBounds = bpl.bounds;
+    CGFloat oldCR = cpl.cornerRadius;
+    float oldOp = bpl.shadowOpacity;
+    CGFloat newK = MSBDCornerGrabChromeRamp(gCG.screenW, gCG.screenH, target.size.width, target.size.height);
+    CGFloat newCR = MSBDCornerGrabCornerRadius(gCGDisplayRadius, newK);
+    float newOp = (float)(kMSBDCornerGrabShadowOpacity * newK);
+    CGPathRef fromPath = CGPathRetain([UIBezierPath bezierPathWithRoundedRect:oldBounds cornerRadius:oldCR].CGPath);
+    CGPathRef toPath = CGPathRetain([UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, target.size.width, target.size.height) cornerRadius:newCR].CGPath);
+    if (MSBReduceMotion()) {
+        CABasicAnimation *rmPath = [CABasicAnimation animationWithKeyPath:@"shadowPath"];
+        rmPath.fromValue = (__bridge id)fromPath; rmPath.toValue = (__bridge id)toPath;
+        rmPath.duration = kMSBRMDuration; rmPath.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        gCGBox.layer.shadowPath = toPath;
+        [gCGBox.layer addAnimation:rmPath forKey:@"shadowPath"];
+        CABasicAnimation *rmOp = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+        rmOp.fromValue = @(oldOp); rmOp.toValue = @(newOp);
+        rmOp.duration = kMSBRMDuration; rmOp.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        gCGBox.layer.shadowOpacity = newOp;
+        [gCGBox.layer addAnimation:rmOp forKey:@"shadowOpacity"];
+        CGPathRelease(fromPath); CGPathRelease(toPath);
+        [UIView animateWithDuration:kMSBRMDuration delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut animations:^{
+            gCGShowTitleBar = showTitleBar;
+            DMCGSetBox(target, host, NO);
+            if (gCGTitleBar) gCGTitleBar.alpha = showTitleBar ? 1.0 : 0.0;
+        } completion:^(BOOL finished) { (void)finished; if (doneBlock) doneBlock(); }];
+        return;
+    }
+    CGFloat stiff = (CGFloat)MSBDCornerGrabSpringStiffness(response);
+    CGFloat damp = (CGFloat)MSBDCornerGrabSpringDamping(response, dampingRatio);
+    CGVector vClean = CGVectorMake(isfinite(initVel.dx) ? initVel.dx : 0.0, isfinite(initVel.dy) ? initVel.dy : 0.0);
+
+    UISpringTimingParameters *tp = [[UISpringTimingParameters alloc] initWithMass:1.0 stiffness:stiff damping:damp initialVelocity:vClean];
+    UIViewPropertyAnimator *anim = [[UIViewPropertyAnimator alloc] initWithDuration:0.0 timingParameters:tp];
+    gCGAnimator = anim;
+    [anim addAnimations:^{
+        gCGShowTitleBar = showTitleBar;
+        DMCGSetBox(target, host, NO);
+        if (gCGTitleBar) gCGTitleBar.alpha = showTitleBar ? 1.0 : 0.0;
+    }];
+    [anim addCompletion:^(UIViewAnimatingPosition pos) {
+        (void)pos;
+        if (gCGAnimator == anim) gCGAnimator = nil;
+        if (gCGBox) gCGBox.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:gCGBox.bounds cornerRadius:gCGClip.layer.cornerRadius].CGPath;
+        if (doneBlock) doneBlock();
+    }];
+    [anim startAnimation];
+
+    // (237 S5 / N2 / N3: never replace UIViewPropertyAnimator's own layer animations; drive shadowPath and shadowOpacity with explicit 120 Hz CA springs
+    //  using the dominant-axis velocity so opposite-signed bottom-left dx/dy never cancel out)
+    CGFloat domVel = fabs(vClean.dx) >= fabs(vClean.dy) ? vClean.dx : vClean.dy;
+    CASpringAnimation *spAnim = [CASpringAnimation animationWithKeyPath:@"shadowPath"];
+    spAnim.mass = 1.0; spAnim.stiffness = stiff; spAnim.damping = damp;
+    spAnim.initialVelocity = domVel;
+    spAnim.fromValue = (__bridge id)fromPath;
+    spAnim.toValue = (__bridge id)toPath;
+    spAnim.duration = anim.duration > 0.05 ? anim.duration : spAnim.settlingDuration;
+    if (@available(iOS 15.0, *)) spAnim.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    gCGBox.layer.shadowPath = toPath;
+    [gCGBox.layer addAnimation:spAnim forKey:@"shadowPath"];
+
+    CASpringAnimation *opAnim = [CASpringAnimation animationWithKeyPath:@"shadowOpacity"];
+    opAnim.mass = 1.0; opAnim.stiffness = stiff; opAnim.damping = damp;
+    opAnim.initialVelocity = domVel;
+    opAnim.fromValue = @(oldOp);
+    opAnim.toValue = @(newOp);
+    opAnim.duration = spAnim.duration;
+    if (@available(iOS 15.0, *)) opAnim.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    gCGBox.layer.shadowOpacity = newOp;
+    [gCGBox.layer addAnimation:opAnim forKey:@"shadowOpacity"];
+
+    CGPathRelease(fromPath);
+    CGPathRelease(toPath);
+}
+
+static BOOL DMCGOverlayBegin(void) {
+    UIWindow *host = DMStatusBarWindow();   // (the real, upright status bar window, as the green light's cover: above the app, our menu bar over it)
+    if (!MSBDCornerGrabHostReady(host != nil, host.hidden, host.alpha)) return NO;
+    // (237 B1: synchronously remove any live or fading overlay from an interrupted spring-back before stopping its animator, so an old overlay is never orphaned)
+    if (gCGOverlay) DMCGOverlayEnd(0.0);
+    for (UIView *sv in [host.subviews copy]) {
+        if ([sv.accessibilityIdentifier isEqualToString:@"MSBDCornerGrabOverlay"]) [sv removeFromSuperview];
+    }
+    CGRect b = host.bounds;
+    DMCGStopAnimator();
+    DMCGReleaseAllPortals();
+    gCGDisplayRadius = DMCGScreenCornerRadius();
+    gCGShowTitleBar = NO;
+    BOOL dark = DMSystemInterfaceStyle() == UIUserInterfaceStyleDark;
+
+    UIView *pic = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
+    pic.userInteractionEnabled = NO;
+    pic.layer.anchorPoint = CGPointMake(gCG.corner == kMSBDCornerBottomRight ? 0.0 : 1.0, 0.0);
+    pic.bounds = CGRectMake(0, 0, b.size.width, b.size.height);
+
+    UIView *fsv = gCGBundle.length ? DMMSWFullScreenView(gCGBundle, NO) : nil;
+    UIView *livePortal = fsv ? DMCGPortalInHost(fsv, host, pic) : nil;
+    UIView *still = nil;
+    if (livePortal) {
+        livePortal.accessibilityIdentifier = @"MSBDCornerGrabLivePortal";
+    } else {
+        still = (fsv ? DMCGSceneReplicantInHost(fsv, host, pic) : nil);
+        if (!still) {
+            still = DMCGSceneStillView(gCGBundle, b);
+            if (still) { still.frame = pic.bounds; [pic addSubview:still]; }
+        }
+        if (!still) return NO;
+    }
+
+    UIView *ov = [[UIView alloc] initWithFrame:b];
+    ov.userInteractionEnabled = NO;
+    ov.accessibilityIdentifier = @"MSBDCornerGrabOverlay";
+    UIView *back = [[UIView alloc] initWithFrame:b];
+    back.backgroundColor = dark ? [UIColor colorWithWhite:0.06 alpha:1.0] : [UIColor colorWithWhite:0.92 alpha:1.0];
+    back.clipsToBounds = YES;
+    DMCGPopulateBackdrop(back, host);
+    [ov addSubview:back];
+
+    UIView *box = [[UIView alloc] initWithFrame:b];
+    box.accessibilityIdentifier = @"MSBDCornerGrabBox";
+    box.layer.shadowColor = [UIColor blackColor].CGColor;
+    box.layer.shadowRadius = kMSBDCornerGrabShadowRadius;
+    box.layer.shadowOffset = CGSizeMake(0, kMSBDCornerGrabShadowOffsetY);
+    box.layer.shadowOpacity = 0.0;
+
+    UIView *clip = [[UIView alloc] initWithFrame:box.bounds];
+    clip.accessibilityIdentifier = @"MSBDCornerGrabClip";
+    clip.clipsToBounds = YES;
+    clip.layer.cornerCurve = kCACornerCurveContinuous;
+    [clip addSubview:pic];
+
+    UIView *titleBar = DMCGMakeTitleBarPreview(b.size.width);
+    [clip addSubview:titleBar];
+
+    UIView *rim = [[UIView alloc] initWithFrame:clip.bounds];
+    rim.userInteractionEnabled = NO;
+    rim.layer.cornerCurve = kCACornerCurveContinuous;
+    rim.layer.borderWidth = 0.5;
+    rim.layer.borderColor = [UIColor colorWithWhite:dark ? 1.0 : 0.0 alpha:dark ? 0.18 : 0.10].CGColor;
+    rim.alpha = 0.0;
+    [clip addSubview:rim];
+
+    [box addSubview:clip];
+    [ov addSubview:box];
+    [host insertSubview:ov atIndex:0];   // (under the status bar's own content: the menu bar stays on top, as over the desktop)
+    if (gCGHint) [host bringSubviewToFront:gCGHint];
+    gCGOverlay = ov; gCGBox = box; gCGClip = clip; gCGPicture = pic;
+    gCGStillView = still; gCGLivePortal = livePortal; gCGTitleBar = titleBar; gCGRim = rim;
+    gCGLive = (MSBDGrabRect){0, 0, gCG.screenW, gCG.screenH};
+    DMCGSetBox(DMCGLiveRect(host), host, YES);
+    UIView *mine = ov;   // (237 B1: remove mine by superview whether or not gCGOverlay moved on, so no view can ever stay over the screen)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (!mine.superview) return;
+        DMLog(@"[cornergrab] overlay still up after 30 s: removed");
+        if (gCGOverlay == mine) {
+            DMCGOverlayEnd(0.0);
+            if (gCG.state == kMSBDGrabCommitting) gCG.state = kMSBDGrabIdle;
+        } else {
+            [mine removeFromSuperview];
+        }
+    });
+    return YES;
+}
+static void DMCGOverlayEnd(NSTimeInterval fade) {
+    DMCGStopAnimator();
+    UIView *ov = gCGOverlay;
+    gCGOverlay = nil; gCGBox = nil; gCGClip = nil; gCGPicture = nil;
+    gCGStillView = nil; gCGTitleBar = nil; gCGRim = nil; gCGShowTitleBar = NO;
+    DMCGHintHide();
+    if (!ov) { DMCGReleaseAllPortals(); return; }
+    if (fade <= 0.0) { DMCGReleaseAllPortals(); [ov removeFromSuperview]; return; }
+    [UIView animateWithDuration:fade delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut animations:^{ ov.alpha = 0.0; } completion:^(BOOL done) {
+        (void)done;
+        if (!gCGOverlay) DMCGReleaseAllPortals();
+        [ov removeFromSuperview];
+    }];
+}
+
+// Finger-tracking move, cancel spring-back, and velocity-aware release commit
+static void DMCGMove(CGPoint sp) {
+    UIWindow *host = DMStatusBarWindow();
+    CGSize m = MSBDWindowMinSize();
+    gCGLive = MSBDCornerGrabLiveRect(gCG.corner, gCG.screenW, gCG.screenH, gCG.downX, gCG.downY, sp.x, sp.y, m.width, m.height);
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if (host) DMCGSetBox(DMCGLiveRect(host), host, YES);
+    [CATransaction commit];
+}
+static void DMCGSpringBack(NSString *why) {
+    DMLog([NSString stringWithFormat:@"[cornergrab] %@: back to full screen (%@)", gCGBundle ?: @"-", why]);
+    UIWindow *host = DMStatusBarWindow();
+    UIView *box = gCGBox;
+    gCGBundle = nil;
+    if (!box || !host) { DMCGOverlayEnd(0.0); return; }
+    MSBDGrabRect from = gCGLive;
+    gCGLive = (MSBDGrabRect){0, 0, gCG.screenW, gCG.screenH};
+    CGRect full = DMCGLiveRect(host);
+    double remX = gCG.corner == kMSBDCornerBottomRight ? (gCG.screenW - (from.x + from.w)) : (0.0 - from.x);
+    double remY = gCG.screenH - (from.y + from.h);
+    CGVector v0 = CGVectorMake((CGFloat)MSBDSpringVelocity(gCG.vx, remX), (CGFloat)MSBDSpringVelocity(gCG.vy, remY));
+    DMCGHintHide();
+    DMCGAnimateBoxTo(full, host, NO, kMSBDCornerGrabCancelResponse, kMSBDCornerGrabCancelDamping, v0, ^{
+        if (gCGBox == box) DMCGOverlayEnd(0.08);
+    });
+}
+static void DMCGCommit(void) {
+    NSString *bundle = gCGBundle;
+    UIWindow *host = DMStatusBarWindow();
+    if (!MSBDCornerGrabCanCommit(bundle.length > 0, host != nil, [[DMFrontApp() bundleIdentifier] isEqualToString:bundle], DMFullScreenAppInFront())) {
+        gCG.state = kMSBDGrabIdle; DMCGSpringBack(@"the app is no longer full screen in front"); return;
+    }
+    CGRect u = DMUsableArea();
+    CGSize m = MSBDWindowMinSize();
+    MSBDGrabRect cur = gCGLive;
+    double projX = gCG.lastX, projY = gCG.lastY;
+    MSBDCornerGrabThrowPoint(gCG.lastX, gCG.lastY, gCG.vx, gCG.vy, &projX, &projY);
+    MSBDGrabRect thrown = MSBDCornerGrabLiveRect(gCG.corner, gCG.screenW, gCG.screenH, gCG.downX, gCG.downY, projX, projY, m.width, m.height);
+    MSBDGrabRect f = MSBDCornerGrabFinalRect(thrown, (MSBDGrabRect){u.origin.x, u.origin.y, u.size.width, u.size.height}, m.width, m.height);
+    CGRect window = CGRectMake(f.x, f.y, f.w, f.h);
+    UIScreen *s = [UIScreen mainScreen];
+    CGRect inHost = [host convertRect:window fromCoordinateSpace:s.coordinateSpace];
+    UIView *box = gCGBox;
+    double remX = gCG.corner == kMSBDCornerBottomRight ? ((f.x + f.w) - (cur.x + cur.w)) : (f.x - cur.x);
+    double remY = (f.y + f.h) - (cur.y + cur.h);
+    CGVector v0 = CGVectorMake((CGFloat)MSBDSpringVelocity(gCG.vx, remX), (CGFloat)MSBDSpringVelocity(gCG.vy, remY));
+
+    // (237 S8: keep the live portal active throughout the 120 Hz release spring so finger-lift begins the spring with zero main-thread snapshot or
+    //  scene-resize work; freeze the portal and run DMWindowLayout once the spring has settled at the destination window frame)
+    gCGLive = f;
+    DMCGHintHide();
+    DMCGAnimateBoxTo(inHost, host, YES, kMSBDCornerGrabReleaseResponse, kMSBDCornerGrabReleaseDamping, v0, nil);
+    DM_FEATURE_MARK("corner-drag-window");
+    DMLog([NSString stringWithFormat:@"[cornergrab] %@ let go from the %s corner (v=%.0f,%.0f pt/s): a window at %@", bundle, MSBDCornerGrabCornerName(gCG.corner), gCG.vx, gCG.vy, NSStringFromCGRect(window)]);
+    CGRect askedStage = DMA5StageFromWindow(window);
+    NSString *commitBundle = [bundle copy];
+    __block BOOL layoutPlaced = NO;
+    NSTimeInterval layoutDelay = UIAccessibilityIsReduceMotionEnabled() ? 0.18 : 0.34;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(layoutDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        // (237 S3: re-verify front app, switch, unlock and orientation on the deferred turn before placing the window)
+        CGSize scrNow = [UIScreen mainScreen].bounds.size;
+        if (gCGBox != box || !gCornerGrabActive || !DMScreenOnAndUnlocked() || MSBDCornerGrabScreenRotated(&gCG, scrNow.width, scrNow.height)
+            || !MSBDCornerGrabCanCommit(commitBundle.length > 0, DMStatusBarWindow() != nil, [[DMFrontApp() bundleIdentifier] isEqualToString:commitBundle], DMFullScreenAppInFront())) {
+            MSBDCornerGrabStep(&gCG, kMSBDGrabEvWindowReady, 0, 0, CACurrentMediaTime(), 1);
+            if (gCGBox == box) { gCGBundle = nil; DMCGOverlayEnd(0.12); }
+            return;
+        }
+        [CATransaction begin]; [CATransaction setDisableActions:YES];
+        DMCGFreezeLivePortal();
+        [CATransaction commit];
+        // (the green light's way into a window, with this frame asked for instead of a layout's: every engine's own transition runs under the picture)
+        gWindowLayoutAskedFrame = askedStage; gWindowLayoutFrameAsked = YES;
+        @try { DMWindowLayout(@"corner drag"); } @finally { gWindowLayoutFrameAsked = NO; layoutPlaced = YES; }
+    });
+    CFTimeInterval t0 = CACurrentMediaTime();
+    DMWaitFor(^BOOL{
+        if (gCGBox != box) return YES;
+        CGSize scrNow = [UIScreen mainScreen].bounds.size;
+        if (MSBDCornerGrabScreenRotated(&gCG, scrNow.width, scrNow.height)) return YES;   // (237 N6: end overlay at once if rotated while committing)
+        if (!layoutPlaced) return NO;
+        double elapsed = CACurrentMediaTime() - t0;
+        UIView *st = DMStageForBundle(bundle);
+        BOOL isWin = [st isKindOfClass:[UIWindow class]];
+        if (!MSBDCornerGrabStageReady(elapsed, st != nil, st.hidden, st.alpha, st ? DMStageMinimized(st) : NO,
+                                      isWin, isWin && [objc_getAssociatedObject(st, kZetsuAdoptedKey) boolValue], st.window != nil)) return NO;
+        if (DMActiveEngine() == DMEngineAerial && elapsed < 1.5 && !DMStageScene(st, bundle)) return NO;
+        return YES;
+    }, 38, ^(BOOL ok) {
+        CGSize scrNow = [UIScreen mainScreen].bounds.size;
+        BOOL rotated = MSBDCornerGrabScreenRotated(&gCG, scrNow.width, scrNow.height);
+        DMLog([NSString stringWithFormat:@"[cornergrab] %@: the window %@ after %.2f s", bundle, (ok && !rotated) ? @"is there" : (rotated ? @"ended on rotation" : @"was not seen"), CACurrentMediaTime() - t0]);
+        MSBDCornerGrabStep(&gCG, kMSBDGrabEvWindowReady, 0, 0, CACurrentMediaTime(), 1);   // (the next finger may grab again)
+        if (gCGBox == box) { gCGBundle = nil; DMCGOverlayEnd(rotated ? 0.0 : 0.12); }
+    });
+}
+
+static BOOL DMCGStillEligible(void) {
+    if (!gCornerGrabOn || DMTestFlag("/tmp/msb-nocornergrab")) return NO;
+    DMEngine e = DMActiveEngine();
+    if (DMSMEngine() || (e != DMEngineAerial && e != DMEngineZetsu && e != DMEngineMilkyWay)) return NO;
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    if (MSBDCornerGrabScreenRotated(&gCG, scr.width, scr.height)) return NO;
+    if (MSBDCornerGrabBlockedByOverlay(DMScreenOnAndUnlocked(), DMSwitcherVisible(), DMCoverSheetShown(), gMSWOpen,
+        DMControlCenterActive(), DMSpotlightShown(), DMLibraryVisible(), gMenuWindow && !gMenuWindow.hidden, gDockMenuOpen)) return NO;
+    if (DMGARefuses(@"corner drag") || DMOnScreenKeyboardHeight() >= 100.0 || !DMFullScreenAppInFront()) return NO;
+    if (!gCGBundle.length || ![[DMFrontApp() bundleIdentifier] isEqualToString:gCGBundle] || DMAppNeedsFullScreen(gCGBundle)) return NO;
+    return DMCGSceneEligible(gCGBundle, gCG.corner, scr, NULL);
+}
+
+// The recognizer (one of iPadOS's system gestures of the built-in screen, never attached on Stage Manager)
+@interface DMCGGestureDelegate : NSObject <UIGestureRecognizerDelegate>
+@end
+@implementation DMCGGestureDelegate
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    return DMCGMustFailBefore(g, other);
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    (void)g; (void)other;
+    return NO;
+}
+@end
+static DMCGGestureDelegate *DMCGSharedDelegate(void) {
+    static DMCGGestureDelegate *d = nil;
+    if (!d) d = [DMCGGestureDelegate new];
+    return d;
+}
+
+@interface DMCornerGrabRecognizer : UIGestureRecognizer
+@end
+@implementation DMCornerGrabRecognizer {
+    __weak UITouch *_finger;
+}
+- (BOOL)shouldBeRequiredToFailByGestureRecognizer:(UIGestureRecognizer *)other {
+    return DMCGMustFailBefore(self, other);
+}
+- (BOOL)canPreventGestureRecognizer:(UIGestureRecognizer *)other {
+    return DMCGMustFailBefore(self, other) ? YES : [super canPreventGestureRecognizer:other];
+}
+- (BOOL)canBePreventedByGestureRecognizer:(UIGestureRecognizer *)other {
+    if ((gCG.state == kMSBDGrabPressed || gCG.state == kMSBDGrabGrabbed) && DMCGMustFailBefore(self, other)) return NO;
+    return [super canBePreventedByGestureRecognizer:other];
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    for (UITouch *t in touches) {
+        if (_finger || gCG.state != kMSBDGrabIdle) {   // (237 S6: while grabbed, keep extra touches so cancelsTouchesInView blocks them from reaching the hidden app)
+            if (_finger && gCG.state == kMSBDGrabGrabbed) { continue; }
+            if (gCG.state == kMSBDGrabPressed) { gCG.state = kMSBDGrabIdle; DMCGHintHide(); gCGBundle = nil; }
+            self.state = UIGestureRecognizerStateFailed;
+            return;
+        }
+        CGPoint sp = DMCGScreenPoint(t, self.view);
+        CGSize scr = [UIScreen mainScreen].bounds.size;
+        gCG.screenW = scr.width; gCG.screenH = scr.height;
+        // (the zone first: a finger anywhere else costs one comparison, fails at once, and lets Home / other gestures run untouched)
+        NSString *bundle = nil, *why = nil;
+        int corner = MSBDCornerGrabZoneAt(sp.x, sp.y, scr.width, scr.height);
+        BOOL inZone = corner != kMSBDCornerNone;
+        BOOL ok = inZone && DMCGEligible(t, corner, sp, &bundle, &why);
+        if (inZone && !ok && DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[cornergrab] a finger in the corner at %@: not ours (%@)", NSStringFromCGPoint(sp), why]);
+        if (MSBDCornerGrabStep(&gCG, kMSBDGrabEvDown, sp.x, sp.y, CACurrentMediaTime(), ok) == kMSBDGrabActFail) { self.state = UIGestureRecognizerStateFailed; return; }
+        _finger = t; gCGBundle = [bundle copy];   // (237 N1: no corner arc on touch-down; taps never flash it)
+    }
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    UITouch *f = _finger;
+    if (!f || ![touches containsObject:f]) return;
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    if (MSBDCornerGrabScreenRotated(&gCG, scr.width, scr.height)) {
+        BOOL grabbed = gCG.state == kMSBDGrabGrabbed;
+        MSBDCornerGrabReset(&gCG); _finger = nil;
+        if (grabbed) DMCGSpringBack(@"screen rotated"); else { DMCGHintHide(); gCGBundle = nil; }
+        self.state = grabbed ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed;
+        return;
+    }
+    NSArray<UITouch *> *samples = [event coalescedTouchesForTouch:f];
+    if (!samples.count) samples = @[f];
+    CFTimeInterval baseNow = CACurrentMediaTime(), fStamp = f.timestamp;
+    int lastAct = kMSBDGrabActNone;
+    CGPoint sp = DMCGScreenPoint(f, self.view);
+    for (UITouch *s in samples) {
+        sp = DMCGScreenPoint(s, self.view);
+        CFTimeInterval st = baseNow + (s.timestamp - fStamp);
+        int a = MSBDCornerGrabStep(&gCG, kMSBDGrabEvMove, sp.x, sp.y, st, 1);
+        if (a == kMSBDGrabActFail) {   // (237 S1: outward or downward move >= 6 pt fails immediately, leaving scrolls and virtual sticks to the app)
+            _finger = nil; DMCGHintHide(); gCGBundle = nil;
+            self.state = UIGestureRecognizerStateFailed;
+            return;
+        }
+        if (a == kMSBDGrabActBegin) {
+            if (!DMCGStillEligible()) { MSBDCornerGrabReset(&gCG); _finger = nil; DMCGHintHide(); gCGBundle = nil; self.state = UIGestureRecognizerStateFailed; return; }
+            if (!DMCGOverlayBegin()) { MSBDCornerGrabReset(&gCG); _finger = nil; DMCGHintHide(); gCGBundle = nil; self.state = UIGestureRecognizerStateFailed; return; }
+            UIWindow *host = DMStatusBarWindow();
+            if (host) DMCGHintShow(host);   // (237 N1: show the corner arc when the inward drag begins)
+            DMLog([NSString stringWithFormat:@"[cornergrab] %@ grabbed by its %s corner (live portal %d, display r=%.1f)", gCGBundle, MSBDCornerGrabCornerName(gCG.corner), gCGLivePortal != nil, gCGDisplayRadius]);
+            DMCGMove(sp);
+            self.state = UIGestureRecognizerStateBegan;   // (fails iPadOS's waiting corner / Home gestures for this finger and cancels the app's touch)
+            if (gCGHint) MSBAnimate(0.26, 0, 0.68, UIViewAnimationOptionBeginFromCurrentState, ^{ gCGHint.transform = CGAffineTransformMakeScale(1.16, 1.16); }, ^(BOOL done) {
+                (void)done;
+                if (gCGHint) MSBAnimate(0.22, 0, 0.84, UIViewAnimationOptionBeginFromCurrentState, ^{ gCGHint.transform = CGAffineTransformIdentity; }, nil);
+            });
+            lastAct = kMSBDGrabActNone;
+        } else if (a == kMSBDGrabActMove) {
+            lastAct = kMSBDGrabActMove;
+        }
+    }
+    if (lastAct == kMSBDGrabActMove) {
+        // (237 N7: if the app quit or crashed mid-drag, end cleanly instead of dragging a blank portal)
+        Class sc = objc_getClass("SBDeviceApplicationSceneView");
+        UIView *fsv = (sc && gCGBundle.length) ? DMMSWFullScreenView(gCGBundle, NO) : nil;
+        if ((sc && ![fsv window]) || !DMFullScreenAppInFront()) {
+            MSBDCornerGrabReset(&gCG); _finger = nil; gCGBundle = nil;
+            DMCGOverlayEnd(0.10);
+            self.state = UIGestureRecognizerStateCancelled;
+            return;
+        }
+        DMCGMove(sp);
+        self.state = UIGestureRecognizerStateChanged;
+    }
+}
+- (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    UITouch *f = _finger;
+    if (!f || ![touches containsObject:f]) return;
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    if (MSBDCornerGrabScreenRotated(&gCG, scr.width, scr.height)) {
+        BOOL grabbed = gCG.state == kMSBDGrabGrabbed;
+        MSBDCornerGrabReset(&gCG); _finger = nil;
+        if (grabbed) DMCGSpringBack(@"screen rotated"); else { DMCGHintHide(); gCGBundle = nil; }
+        self.state = grabbed ? UIGestureRecognizerStateCancelled : UIGestureRecognizerStateFailed;
+        return;
+    }
+    CGPoint sp = DMCGScreenPoint(f, self.view);
+    int a = MSBDCornerGrabStep(&gCG, kMSBDGrabEvUp, sp.x, sp.y, CACurrentMediaTime(), 1);
+    _finger = nil;
+    if (a == kMSBDGrabActFail) { DMCGHintHide(); gCGBundle = nil; self.state = UIGestureRecognizerStateFailed; return; }   // (a tap: the app's)
+    if (a == kMSBDGrabActCommit) { DMCGMove(sp); DMCGCommit(); self.state = UIGestureRecognizerStateEnded; return; }
+    if (a == kMSBDGrabActSpringBack) { DMCGSpringBack(@"let go near the corner"); self.state = UIGestureRecognizerStateEnded; return; }
+    self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateEnded;
+}
+- (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    (void)event;
+    UITouch *f = _finger;
+    if (!f || ![touches containsObject:f]) return;
+    int a = MSBDCornerGrabStep(&gCG, kMSBDGrabEvCancel, 0, 0, CACurrentMediaTime(), 1);
+    _finger = nil;
+    if (a == kMSBDGrabActSpringBack) { DMCGSpringBack(@"the touch was cancelled"); self.state = UIGestureRecognizerStateCancelled; return; }
+    DMCGHintHide();
+    self.state = self.state == UIGestureRecognizerStatePossible ? UIGestureRecognizerStateFailed : UIGestureRecognizerStateCancelled;
+}
+- (void)reset {
+    [super reset];
+    _finger = nil;
+    if (gCG.state == kMSBDGrabPressed || gCG.state == kMSBDGrabGrabbed) {   // (prevented by another gesture, or the window went: whatever showed goes)
+        BOOL grabbed = gCG.state == kMSBDGrabGrabbed;
+        gCG.state = kMSBDGrabIdle;
+        if (grabbed) DMCGSpringBack(@"the gesture ended elsewhere"); else { DMCGHintHide(); gCGBundle = nil; }
+    }
+}
+@end
+
+// Registration with UIKit's _UISystemGestureManager (never attached on Stage Manager: ADD 3)
+static id DMCGGestureManager(UIWindow *w, id *displayOut, id *displayMgrOut) {
+    Class c = objc_getClass("_UISystemGestureManager");
+    if (!c || ![c respondsToSelector:@selector(sharedInstance)]) return nil;
+    id m = ((id (*)(id, SEL))objc_msgSend)(c, @selector(sharedInstance));
+    SEL win = @selector(windowForSystemGesturesForDisplayWithIdentity:);
+    if (!m || ![m respondsToSelector:@selector(addGestureRecognizer:toDisplayWithIdentity:)] || ![m respondsToSelector:@selector(removeGestureRecognizer:fromDisplayWithIdentity:)]
+        || ![m respondsToSelector:win]) return nil;
+    Ivar iv = class_getInstanceVariable(object_getClass(m), "_displayIdentityToManagerMap");
+    id map = iv ? object_getIvar(m, iv) : nil;
+    if (![map isKindOfClass:[NSDictionary class]]) return nil;
+    for (id display in [(NSDictionary *)map allKeys])
+        if (((id (*)(id, SEL, id))objc_msgSend)(m, win, display) == w) {
+            if (displayOut) *displayOut = display;
+            if (displayMgrOut) *displayMgrOut = [(NSDictionary *)map objectForKey:display];
+            return m;
+        }
+    return nil;
+}
+static id gCornerGrabMgr = nil, gCornerGrabDisplay = nil, gCornerGrabDisplayMgr = nil;   // the manager, display identity and per-display manager
+static BOOL DMCornerGrabWantNow(void) {
+    DMEngine e = DMActiveEngine();
+    BOOL thirdParty = (e == DMEngineAerial || e == DMEngineZetsu || e == DMEngineMilkyWay);
+    return MSBDCornerGrabShouldAttach(gCornerGrabOn, MSBD_CORNER_GRAB_SHIPPED, MSBDWin_DMWindowingEnabled(),
+                                      DMSMEngine(), MSBDStage_DMSMEnginePicked(), thirdParty, gCornerGrabEngineSettled) != 0;
+}
+static BOOL DMCGIsInternalManagerGesture(UIGestureRecognizer *other) {
+    if (!other) return NO;
+    id dm = gCornerGrabDisplayMgr;
+    if (dm && (id)other.delegate == dm) return YES;
+    if (gCornerGrabInternalSet && [gCornerGrabInternalSet containsObject:other]) return YES;
+    return [NSStringFromClass([(id)other.delegate class]) isEqualToString:@"__UISystemGestureManager"];
+}
+static BOOL DMCGMustFailBefore(UIGestureRecognizer *ours, UIGestureRecognizer *other) {
+    if (!gCornerGrabActive || !ours || !other) return NO;
+    UIView *v = ours.view;
+    BOOL sameHost = v != nil && other.view == v && DMCGIsHostView(v);
+    BOOL isHover = [other isKindOfClass:[UIHoverGestureRecognizer class]];
+    NSArray<NSNumber *> *tt = other.allowedTouchTypes;
+    BOOL takesDirect = !tt || !tt.count || [tt containsObject:@(UITouchTypeDirect)];
+    BOOL res = MSBDCornerGrabMustFailBefore(gCornerGrabActive, other == ours, sameHost,
+                                            isHover, takesDirect, DMCGIsInternalManagerGesture(other)) != 0;
+#if DEBUG
+    if (DMTestFlag("/tmp/msb-cgfailwatch")) {
+        DMLog([NSString stringWithFormat:@"[cgfailwatch] other=%@ view=%@ delegate=%@ -> %d",
+               NSStringFromClass([other class]), other.view ? NSStringFromClass([other.view class]) : @"nil",
+               other.delegate ? NSStringFromClass([(id)other.delegate class]) : @"nil", res]);
+    }
+#endif
+    return res;
+}
+// Direct refusal of SpringBoard's finger corner swipes (Screenshot & Quick Note: SBCornerFingerPanGestureRecognizer, 237 B2) when our corner drag owns
+// a full-screen app's bottom corners. __UISystemGestureManager routes edge swipes through _externalEdgeSwipeGestures without consulting UIKit failure
+// requirements on normal recognizers; refusing -_shouldBegin here guarantees Screenshot and Quick Note never fire from those corners while ours is ON,
+// while leaving Stage Manager, switch-OFF, Home Screen, Split View / Slide Over, and Apple Pencil 100% stock.
+static BOOL DMCGShouldBlockSystemCornerSwipe(UIGestureRecognizer *rec) {
+    if (!gCornerGrabActive || !rec) return NO;
+    BOOL cornerEligible = NO;
+    if (gCG.state == kMSBDGrabIdle && (!gCornerGrabRec || gCornerGrabRec.state != UIGestureRecognizerStateFailed)) {
+        UIView *rv = rec.view ?: gCornerGrabHost;
+        UIWindow *rw = rv ? [rv window] : nil;
+        UIScreen *sc = (rw && rw.screen) ? rw.screen : [UIScreen mainScreen];
+        CGPoint sp = rw ? [rw convertPoint:[rec locationInView:rw] toCoordinateSpace:sc.coordinateSpace] : CGPointMake(-1, -1);
+        CGSize scr = sc.bounds.size;
+        int c = MSBDCornerGrabZoneAt(sp.x, sp.y, scr.width, scr.height);
+        cornerEligible = (c != kMSBDCornerNone) && DMCGPointEligible(c, sp, sc, NULL, NULL);
+    }
+    BOOL block = MSBDCornerGrabShouldBlockCornerSwipe(gCornerGrabActive, gCG.state, cornerEligible) != 0;
+#if DEBUG
+    if (block && (DMTestFlag("/tmp/msb-forcecorner") || DMTestFlag("/tmp/macstatusbar-debug"))) {
+        DMLog([NSString stringWithFormat:@"[cornergrab] blocked system corner swipe %@ %p (state=%d eligible=%d)",
+               NSStringFromClass([rec class]), rec, gCG.state, cornerEligible]);
+    }
+#endif
+    return block;
+}
+%group MSBDCornerGrabHooks
+%hook SBCornerFingerPanGestureRecognizer
+- (BOOL)_shouldBegin {
+    if (DMCGShouldBlockSystemCornerSwipe((UIGestureRecognizer *)self)) return NO;
+    return %orig;
+}
+%end
+%end
+static void DMCGUnregister(void) {
+    gCornerGrabActive = NO;
+    gCornerGrabInternalSet = nil;
+    UIGestureRecognizer *rec = gCornerGrabRec;
+    if (rec && gCornerGrabMgr && gCornerGrabDisplay)
+        ((void (*)(id, SEL, id, id))objc_msgSend)(gCornerGrabMgr, @selector(removeGestureRecognizer:fromDisplayWithIdentity:), rec, gCornerGrabDisplay);
+    UIView *v = rec.view;
+    if (v) [v removeGestureRecognizer:rec];   // (anything the manager left)
+    gCornerGrabRec = nil; gCornerGrabHost = nil; gCornerGrabMgr = nil; gCornerGrabDisplay = nil; gCornerGrabDisplayMgr = nil;
+    MSBDCornerGrabReset(&gCG); gCGBundle = nil; [gCGHint removeFromSuperview]; gCGHint = nil; DMCGOverlayEnd(0.0);
+}
+static BOOL DMCGIsHostView(UIView *v) {   // (UISystemGestureView or a class made from it: CornerGrab.h MSBDCornerGrabIsHostClass)
+    for (Class k = v ? object_getClass(v) : Nil; k; k = class_getSuperclass(k)) if (MSBDCornerGrabIsHostClass(class_getName(k))) return YES;
+    return NO;
+}
+// On (or off) with the system gestures of the iPad's screen; never attached on Stage Manager (ADD 3).
+static void DMCornerGrabAttach(void) {
+    static BOOL settleQueued = NO;
+    if (!settleQueued && gCornerGrabOn && !gCornerGrabEngineSettled) {   // (237 N5: never queue a timer when the switch is OFF)
+        settleQueued = YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(12.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            gCornerGrabEngineSettled = YES;
+            DMCornerGrabAttach();
+        });
+    }
+    BOOL want = DMCornerGrabWantNow();
+    if (!want) {
+        BOOL had = gCornerGrabRec != nil;
+        DMCGUnregister(); gCornerGrabTries = 0;
+        if (had) DMLog(@"[cornergrab] off: the recognizer left iPadOS's system gestures");
+        return;
+    }
+    static BOOL cornerSwipeHooked = NO;
+    if (!cornerSwipeHooked && objc_getClass("SBCornerFingerPanGestureRecognizer")) {
+        cornerSwipeHooked = YES;
+        %init(MSBDCornerGrabHooks);
+    }
+    if (gCornerGrabRec && gCornerGrabMgr) { gCornerGrabActive = YES; return; }
+    UIWindow *found = nil;
+    id mgr = nil, display = nil, dispMgr = nil;
+    for (UIWindow *w in DMAllWindows()) if ((w.screen ?: [UIScreen mainScreen]) == [UIScreen mainScreen] && DMCGWindowIsSystemGestures(w)) { found = w; mgr = DMCGGestureManager(w, &display, &dispMgr); break; }
+    if (!mgr || !display) {
+        if (++gCornerGrabTries <= 20) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCornerGrabAttach(); });
+        else DMLog(found ? @"[cornergrab] iPadOS's system gestures manager of the iPad's screen was not found: the corner drag cannot be watched"
+                         : @"[cornergrab] no system gestures window on the iPad's screen: the corner drag cannot be watched");
+        return;
+    }
+    gCornerGrabTries = 0;
+    DMCGUnregister();
+    gCornerGrabMgr = mgr; gCornerGrabDisplay = display; gCornerGrabDisplayMgr = dispMgr;
+    if (dispMgr) {
+        Ivar iv = class_getInstanceVariable(object_getClass(dispMgr), "_internalGestures");
+        id set = iv ? object_getIvar(dispMgr, iv) : nil;
+        if ([set isKindOfClass:[NSSet class]]) gCornerGrabInternalSet = [(NSSet *)set copy];
+    }
+    DMCornerGrabRecognizer *g = [[DMCornerGrabRecognizer alloc] initWithTarget:nil action:NULL];
+    g.delegate = DMCGSharedDelegate();
+    g.allowedTouchTypes = @[@(UITouchTypeDirect)];
+    g.cancelsTouchesInView = YES;   // (as iPadOS's own system gestures: once ours has begun, the finger is no longer the app's)
+    g.delaysTouchesBegan = NO; g.delaysTouchesEnded = NO;
+    gCornerGrabRec = g;
+    gCornerGrabActive = YES;
+    ((void (*)(id, SEL, id, id))objc_msgSend)(mgr, @selector(addGestureRecognizer:toDisplayWithIdentity:), g, display);
+    UIView *hv = g.view;
+    gCornerGrabHost = hv;
+    DMLog([NSString stringWithFormat:@"[cornergrab] on: watching the bottom corners of full-screen apps (dragged inward, replacing iPadOS's corner swipes), registered with %@; on %@%@ in %@",
+        NSStringFromClass([mgr class]), hv ? NSStringFromClass([hv class]) : @"no view", DMCGIsHostView(hv) ? @"" : @" (not UISystemGestureView: unexpected)",
+        hv.window ? NSStringFromClass([hv.window class]) : @"no window"]);
+}
+MSBD_WINDOW_CORE_SHARED void DMCornerGrabSync(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{ DMCornerGrabAttach(); });
+}
+static void DMCornerGrabApply(BOOL on) {
+    gCornerGrabOn = on;
+    dispatch_async(dispatch_get_main_queue(), ^{ DMCornerGrabAttach(); });
+}
+// ==== END SECTION: CornerGrab.h ====
 // ==== the trampolines the rest of MacStatusBarCore calls (MSBDWindowCore.h) ============================================================
 MSBD_INTERNAL BOOL MSBDWin_DMA5MaskOld(void) { return DMA5MaskOld(); }
 MSBD_INTERNAL NSString *MSBDWin_DMActiveBundleForLights(void) { return DMActiveBundleForLights(); }
@@ -4271,3 +5372,4 @@ MSBD_INTERNAL __typeof__(kStageLayoutNameKey) *MSBDWin_kStageLayoutNameKey_ref(v
 MSBD_INTERNAL __typeof__(kStageSceneKey) *MSBDWin_kStageSceneKey_ref(void) { return &kStageSceneKey; }
 #endif
 MSBD_INTERNAL __typeof__(kStageTurnPlacedKey) *MSBDWin_kStageTurnPlacedKey_ref(void) { return &kStageTurnPlacedKey; }
+MSBD_INTERNAL void MSBDWin_DMCornerGrabApply(BOOL on) { DMCornerGrabApply(on); }

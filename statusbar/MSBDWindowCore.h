@@ -155,6 +155,7 @@ MSBD_INTERNAL CGFloat MSBDWin_DMCenterTopFor(CGSize screen);
 MSBD_INTERNAL void MSBDWin_DMCloseMenuIfOrientationStale(void);
 MSBD_INTERNAL BOOL MSBDWin_DMCloseStockSwitcher(void);
 MSBD_INTERNAL void MSBDWin_DMCollectClassNames(UIView *v, int depth, NSMutableArray *out);
+MSBD_INTERNAL void MSBDWin_DMCornerGrabApply(BOOL on);
 MSBD_INTERNAL void MSBDWin_DMCoverSheetPutAway(NSString *bundleID);
 MSBD_INTERNAL NSArray<NSString *> *MSBDWin_DMDefaultSlotNames(NSUInteger n);
 MSBD_INTERNAL void MSBDWin_DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt);
@@ -693,6 +694,7 @@ MSBD_INTERNAL const void * (*MSBDWin_kWiFiIconKey_ref(void));
 #define DMCloseMenuIfOrientationStale MSBDWin_DMCloseMenuIfOrientationStale
 #define DMCloseStockSwitcher MSBDWin_DMCloseStockSwitcher
 #define DMCollectClassNames MSBDWin_DMCollectClassNames
+#define DMCornerGrabApply MSBDWin_DMCornerGrabApply
 #define DMCoverSheetPutAway MSBDWin_DMCoverSheetPutAway
 #define DMDefaultSlotNames MSBDWin_DMDefaultSlotNames
 #define DMDeliverURLToWindow MSBDWin_DMDeliverURLToWindow

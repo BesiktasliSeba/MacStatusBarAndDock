@@ -291,6 +291,8 @@ Snap Windows to Edges: a window you move or resize lines up with the screen's ed
 
 Keep Covered Windows in Front: when a window comes to the front, any smaller window it would cover completely stays in front of it, so it's never lost behind a bigger window.
 
+Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.
+
 Home Minimizes Windows: swiping up from the bottom or pressing the Home button minimizes the windows, so the Home Screen shows. Opening an app brings its window back.
 
 Adapt to Trackpad &amp; Mouse: while a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count.
@@ -350,6 +352,22 @@ Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on
 			<string>keepCoveredInFront</string>
 			<key>label</key>
 			<string>Keep Covered Windows in Front</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>CORNER_DRAG_WINDOW</string>
+			<key>key</key>
+			<string>cornerDragToWindow</string>
+			<key>label</key>
+			<string>Drag a Corner into a Window</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

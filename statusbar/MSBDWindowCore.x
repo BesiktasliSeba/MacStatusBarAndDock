@@ -389,7 +389,7 @@ MSBD_WINDOW_CORE_SHARED DMEngine DMActiveEngine(void) {
     static int lastSeen = -1;
     if (lastSeen >= 0 && lastSeen != (int)e) {
         DMLog([NSString stringWithFormat:@"[engine] active engine changed %d -> %d: status bars laid out again", lastSeen, (int)e]);
-        dispatch_async(dispatch_get_main_queue(), ^{ for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden) [fg setNeedsLayout]; DMDotsApply(); });   // (and the dots: DMDotsApply)
+        dispatch_async(dispatch_get_main_queue(), ^{ for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden) [fg setNeedsLayout]; DMDotsApply(); DMCornerGrabSync(); });   // (and the dots + corner drag: DMDotsApply, DMCornerGrabSync)
     }
     lastSeen = (int)e;
     return e;
@@ -2012,10 +2012,8 @@ static CGFloat DMRemoteKeyboardHeight(void) {
     CGRect g = [screen.fixedCoordinateSpace convertRect:f toCoordinateSpace:screen.coordinateSpace];
     return MSBDKeyboardNoteOnScreen(f, g, screen.bounds.size).size.height;   // (KeyboardDock.h: whichever of the two lies on the screen; 0 when neither)
 }
-static void DMPlaceKeyboardPill(void) {
-    if (!gTidyKeyboardPill && CACurrentMediaTime() - gPillMovedAt > 5.0 && !DMWindowWorkNeeded() && !DMTestFlag("/tmp/msb-kbcheck-always")) { gOwnBarUnderFloor = NO; return; }   // (no window: no floor to step aside)
-    BOOL hardwareKeyboard = DMHardwareKeyboardAttached();
-    CGFloat keyboardH = 0.0, barLevel = -1000.0;   // (barLevel: the highest keyboard window drawing SpringBoard's own keyboard or bar)
+static CGFloat DMMeasureKeyboardHosts(CGFloat *barLevelOut, NSString **hostDebugOut, UIWindow **medusaOut, UIWindow **aerialOut, UIView **mwOut) {
+    CGFloat keyboardH = 0.0, barLevel = -1000.0;
     NSString *hostDebug = @"-";
     UIWindow *medusa = nil, *aerialKeyboard = nil;
     UIView *milkyWayKeyboard = nil;   // MilkyWay's keyboard window is turned as a whole, so its hosted keyboard view (in the scene's own portrait space) is what moves
@@ -2037,7 +2035,7 @@ static void DMPlaceKeyboardPill(void) {
                 // How much of the screen the keyboard's host really covers: a keyboard that has been put away (a hardware keyboard came) can keep its height while
                 // it sits below the screen, and that must not count as "a software keyboard is up".
                 CGRect onScreen = CGRectIntersection([v.superview convertRect:v.frame toCoordinateSpace:[UIScreen mainScreen].coordinateSpace], [UIScreen mainScreen].bounds);
-                CGFloat shown = (wholeHost || v.hidden || v.alpha < 0.01 || w.hidden || CGRectIsNull(onScreen)) ? 0.0 : MIN(onScreen.size.height, v.frame.size.height);
+                CGFloat shown = MSBDKeyboardHostShownHeight(onScreen, v.frame.size.height, wholeHost, v.hidden, v.alpha, w.hidden);
                 keyboardH = MAX(keyboardH, shown);
                 if (shown >= 1.0) barLevel = MAX(barLevel, w.windowLevel);
                 // (a hardware keyboard attached and the full keyboard brought up with its Eject key after the field showed only the input bar: SpringBoard
@@ -2050,11 +2048,34 @@ static void DMPlaceKeyboardPill(void) {
                     for (UIView *ph in v.subviews)
                         if ([NSStringFromClass([ph class]) isEqualToString:@"_UIRemoteKeyboardPlaceholderView"] && !ph.hidden && ph.alpha >= 0.01 && ph.bounds.size.height >= 100.0 && !DMKeyboardHostIsWholeScreen(ph))
                             keyboardH = MAX(keyboardH, ph.bounds.size.height);
-                if (DMTestFlag("/tmp/macstatusbar-debug") && !wholeHost) hostDebug = [NSString stringWithFormat:@"host frame %@ on screen %@ hidden %d alpha %.2f", NSStringFromCGRect(v.frame), NSStringFromCGRect(onScreen), v.hidden, v.alpha];
+                if (hostDebugOut && DMTestFlag("/tmp/macstatusbar-debug") && !wholeHost) hostDebug = [NSString stringWithFormat:@"host frame %@ on screen %@ hidden %d alpha %.2f", NSStringFromCGRect(v.frame), NSStringFromCGRect(onScreen), v.hidden, v.alpha];
             }
             [stack addObjectsFromArray:v.subviews];
         }
     }
+    if (barLevelOut) *barLevelOut = barLevel;
+    if (hostDebugOut) *hostDebugOut = hostDebug;
+    if (medusaOut) *medusaOut = medusa;
+    if (aerialOut) *aerialOut = aerialKeyboard;
+    if (mwOut) *mwOut = milkyWayKeyboard;
+    return keyboardH;
+}
+// Read-only on-demand software keyboard height for full-screen touches (225-R7: DMPlaceKeyboardPill rests when tidyKeyboardPill is off and 0 floating
+// windows are open, which is the primary full-screen state where corner drag runs; zero CPU at rest, called only when a touch lands in a corner zone).
+MSBD_WINDOW_CORE_SHARED CGFloat DMOnScreenKeyboardHeight(void) {
+    CGFloat ownH = DMMeasureKeyboardHosts(NULL, NULL, NULL, NULL, NULL);
+    CGFloat remoteH = DMRemoteKeyboardHeight();
+    CGFloat h = MSBDKeyboardPillMeasure(ownH, remoteH);
+    return (DMHardwareKeyboardAttached() && (h < 100.0 || DMTestFlag("/tmp/msb-kbh-old"))) ? 0.0 : h;
+}
+static void DMPlaceKeyboardPill(void) {
+    if (!gTidyKeyboardPill && CACurrentMediaTime() - gPillMovedAt > 5.0 && !DMWindowWorkNeeded() && !DMTestFlag("/tmp/msb-kbcheck-always")) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }   // (no window: no floor to step aside)
+    BOOL hardwareKeyboard = DMHardwareKeyboardAttached();
+    CGFloat barLevel = -1000.0;   // (barLevel: the highest keyboard window drawing SpringBoard's own keyboard or bar)
+    NSString *hostDebug = @"-";
+    UIWindow *medusa = nil, *aerialKeyboard = nil;
+    UIView *milkyWayKeyboard = nil;
+    CGFloat keyboardH = DMMeasureKeyboardHosts(&barLevel, &hostDebug, &medusa, &aerialKeyboard, &milkyWayKeyboard);
     // (the pill windows can hold another process's full keyboard -- Spotlight's -- that the walk above cannot see: the pill is "alone" only when
     //  that keyboard is not on the screen either. Only the pill's decision reads it: SpringBoard's own measure, gSoftKeyboardH, is unchanged.)
     CGFloat remoteH = DMRemoteKeyboardHeight();

@@ -27,4 +27,7 @@ check "1.8.9.1: a Left or Right Dock stays on screen while typing in apps (Stage
    && grep -qF 'MSBDKeyboardOwnDockLevel(dockSide, nativeFocus,' ../statusbar/MSBDDesktopNotes.m \
    && grep -qF 'MSBDDockUnderLowest(' ../statusbar/MSBDDesktopNotes.m \
    && awk '/^static BOOL DMSMDockOwnsKeyboard\(void\) \{/,/^}/' $W/m08view.x | grep -qF 'if (!gSMKeyboardShown) return NO;'"
+check "225c-F7: DMPlaceKeyboardPill rejects zero-width/zero-height edge intersections via MSBDKeyboardHostShownHeight (CGRectIsEmpty, never CGRectIsNull alone)" \
+  "grep -qF 'CGFloat shown = MSBDKeyboardHostShownHeight(onScreen, v.frame.size.height, wholeHost, v.hidden, v.alpha, w.hidden);' $W/m07/StatusBar.x \
+   && ! grep -qF 'CGRectIsNull(onScreen)) ? 0.0 : MIN(' $W/m07/StatusBar.x"
 [ $fails = 0 ] && echo "test-kbdock: site checks pass" || { echo "test-kbdock: site checks FAILED"; exit 1; }

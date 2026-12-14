@@ -159,3 +159,5 @@ MSBD_WINDOW_CORE_SHARED void DMMinimizeAllWindows(void);
 MSBD_WINDOW_CORE_SHARED __attribute__((noinline)) BOOL DMPinKeepsAtHome(id win);
 MSBD_WINDOW_CORE_SHARED __attribute__((noinline)) void DMWindowPinOnBundleClosed(NSString *bundle);
 MSBD_WINDOW_CORE_SHARED void DMKeepCoveredByHand(UIView *v);
+MSBD_WINDOW_CORE_SHARED CGFloat DMOnScreenKeyboardHeight(void);
+MSBD_WINDOW_CORE_SHARED void DMCornerGrabSync(void);

@@ -145,6 +145,7 @@ typedef BOOL (*MSBDStageShowHandlesCardFn)(UIView *);
 #define DMAerialStages MSBDWin_DMAerialStages
 #define DMAppSizesLoad MSBDWin_DMAppSizesLoad
 #define DMCollectClassNames MSBDWin_DMCollectClassNames
+#define DMCornerGrabApply MSBDWin_DMCornerGrabApply
 #define DMEngineBuildTested MSBDWin_DMEngineBuildTested
 #define DMHomeAwayHookDismissTap MSBDWin_DMHomeAwayHookDismissTap
 #define DMHomeAwayHookKeys MSBDWin_DMHomeAwayHookKeys
@@ -445,6 +446,7 @@ MSBD_INTERNAL BOOL MSBDWin_DMAerialBuildTested(void);
 MSBD_INTERNAL NSArray<UIView *> *MSBDWin_DMAerialStages(void);
 MSBD_INTERNAL void MSBDWin_DMAppSizesLoad(void);
 MSBD_INTERNAL void MSBDWin_DMCollectClassNames(UIView *v, int depth, NSMutableArray *out);
+MSBD_INTERNAL void MSBDWin_DMCornerGrabApply(BOOL on);
 MSBD_INTERNAL BOOL MSBDWin_DMEngineBuildTested(NSString *lib);
 MSBD_INTERNAL void MSBDWin_DMHomeAwayHookDismissTap(void);
 MSBD_INTERNAL void MSBDWin_DMHomeAwayHookKeys(void);

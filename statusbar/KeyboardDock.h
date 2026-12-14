@@ -129,4 +129,13 @@ static inline double MSBDDockUnderLowest(const double *levels, int count) {
     for (int i = 1; i < count; i++) if (levels[i] < want) want = levels[i];
     return want;
 }
+// How much of the screen a UIInputSetHostView covers (MSBDWindowCore.x DMPlaceKeyboardPill, 225c-F7): on iPadOS 18.5 in landscape (1366 x 1024),
+// UITextEffectsWindow stays in unrotated portrait coordinates while an off-screen parked host view sits at {{0, 1024}, {1366, 440}}, which converts
+// to {{-440, 0}, {440, 1024}} or {{1366, 0}, {440, 1024}} flush against the side edge. Its CGRectIntersection with {{0, 0}, {1366, 1024}} is a
+// zero-width line {{0, 0}, {0, 1024}} where CGRectIsNull is false (latching gSoftKeyboardH = 440) while CGRectIsEmpty is true (0 area on screen).
+static inline double MSBDKeyboardHostShownHeight(CGRect onScreen, double hostFrameH,
+                                                 bool wholeHost, bool viewHidden, double viewAlpha, bool winHidden) {
+    if (wholeHost || viewHidden || !(viewAlpha >= 0.01) || winHidden || CGRectIsNull(onScreen) || CGRectIsEmpty(onScreen) || !(hostFrameH > 0.0)) return 0.0;
+    return onScreen.size.height < hostFrameH ? onScreen.size.height : hostFrameH;
+}
 #endif

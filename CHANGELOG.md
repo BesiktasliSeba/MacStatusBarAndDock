@@ -2,6 +2,11 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.12
+
+### New
+- Drag a Corner into a Window in Settings > Windows & Multitasking (off by default): with Aerial, Zetsu or MilkyWay4, drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.
+
 ## 1.8.9.11
 
 ### Fixes

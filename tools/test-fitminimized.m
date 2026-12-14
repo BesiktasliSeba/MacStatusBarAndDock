@@ -52,6 +52,8 @@ static char kKIntentKey;
 static void DMSetStageIntent(UIView *v, CGRect f) { objc_setAssociatedObject(v, &kKIntentKey, [NSValue valueWithCGRect:f], OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
 static void DMSetStageFrameSafe(UIView *s, CGRect f) { s.frame = f; }
 static void DMAerial5SyncState(UIView *stage, CGRect frame) { }
+static int gAerialFlavor = 3;
+static void DMA5HoldStageAt(UIView *stage, CGRect target, CFTimeInterval until) { (void)stage; (void)target; (void)until; }
 static void DMAerialMoveStage(UIView *stage, CGRect target, void (^done)(void)) { [gKSlid addObject:DMStageBundle(stage) ?: @"?"]; stage.frame = target; }   // (a slide on screen)
 static BOOL DMIsZetsuWindow(UIView *v) { return NO; }
 static void DMZetsuMove(UIWindow *w, CGRect target, BOOL animated, void (^done)(void)) { [gKSlid addObject:DMStageBundle(w) ?: @"?"]; w.frame = target; }

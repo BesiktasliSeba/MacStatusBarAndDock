@@ -67,6 +67,7 @@ static inline BOOL MSBDStripSwipeOS(long major) { return major >= 16 && major <=
 #define kMSBDRecentStripRowID @"RECENT_STRIP"     // Recent Windows Strip (1.8.8.2 F29): Aerial's, Zetsu's and MilkyWay4's windows (never Stage Manager's: its
                                                  // strip is Recent Apps with Left-Edge Swipe's), on the iPadOS where it runs (RecentStripRule.h MSBDRecentStripOS)
 #define kMSBDKeepCoveredRowID @"KEEP_COVERED"     // Keep Covered Windows in Front (1.8.4.1 item 7): the engines' windows, every engine's (none without one)
+#define kMSBDCornerGrabRowID @"CORNER_DRAG_WINDOW" // Drag a Corner into a Window (1.8.9.11, 225): Aerial, Zetsu and MilkyWay4 only (Stage Manager keeps Apple's own corner drag)
 #define kMSBDResizeHandlesPageRowID @"RESIZE_HANDLES_PAGE" // Resize Handles (1.8.9.5): one link row in WINDOWS_GROUP opening ResizeHandles.plist
 #define kMSBDResizeHandlesKey @"resizeHandleStyle" // Handle Style on ResizeHandles.plist: ours or Stage Manager's (a choice with Stage Manager only)
 #define kMSBDShowResizeHandlesKey @"showResizeHandles" // Show Resize Handles (1.8.9.5): Always, Front Window Only or Never (every working engine)
@@ -143,6 +144,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
     if ([ident isEqualToString:kMSBDStripSwipeRowID] && (!s.engineWorks || !s.stageManagerEngine || !MSBDStripSwipeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion))) return YES;   // (Stage Manager's own strip: statusbar/StatusBar.x DMSMStripRevealBegin)
     if ([ident isEqualToString:kMSBDRecentStripRowID] && (!s.engineWorks || s.stageManagerEngine || !s.recentStripOS)) return YES;   // (statusbar/RecentStrip.h)
     if ([ident isEqualToString:kMSBDKeepCoveredRowID] && (!s.engineWorks || s.stageManagerEngine)) return YES;   // (every window it keeps in front is an engine's: statusbar/KeepCovered.h; not Stage Manager for now, kDMKeepCoveredOnStageManager says why)
+    if ([ident isEqualToString:kMSBDCornerGrabRowID] && (!s.engineWorks || s.stageManagerEngine)) return YES;   // (statusbar/MSBDWindowState.x section CornerGrab.h: Stage Manager keeps Apple's own corner drag)
     if (!s.engineWorks && MSBDHandlesRow(key)) return YES;   // (ResizeHandles.plist's own rows leave with RESIZE_HANDLES_PAGE when no engine works)
     if ([key isEqualToString:kMSBDResizeHandlesKey] && !s.stageManagerEngine) return YES;
     if ([key isEqualToString:kMSBDResizeRowKey] && !s.milkyWayEngine) return YES;

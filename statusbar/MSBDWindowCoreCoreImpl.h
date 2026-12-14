@@ -35,6 +35,7 @@ MSBD_INTERNAL __typeof__(gKbBarOnly) *MSBDWinCore_gKbBarOnly_ref(void) { return 
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDKeyboardNoteOnScreen(CGRect f, CGRect g, CGSize screen) { return MSBDKeyboardNoteOnScreen(f, g, screen); }
 MSBD_INTERNAL bool MSBDWinCore_MSBDOwnBarUnderDockFloor(bool hardwareKeyboard, double barH, double barLevel, double floorLevel) { return MSBDOwnBarUnderDockFloor(hardwareKeyboard, barH, barLevel, floorLevel); }
 MSBD_INTERNAL double MSBDWinCore_MSBDKeyboardPillMeasure(double ownH, double remoteH) { return MSBDKeyboardPillMeasure(ownH, remoteH); }
+MSBD_INTERNAL double MSBDWinCore_MSBDKeyboardHostShownHeight(CGRect onScreen, double hostFrameH, bool wholeHost, bool viewHidden, double viewAlpha, bool winHidden) { return MSBDKeyboardHostShownHeight(onScreen, hostFrameH, wholeHost, viewHidden, viewAlpha, winHidden); }
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDWindowCenterIn(CGRect u, CGSize screen, double top) { return MSBDWindowCenterIn(u, screen, top); }
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDWindowShareIn(CGRect u, double fw, double fh) { return MSBDWindowShareIn(u, fw, fh); }
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDWindowSizeShapeIn(int size, CGRect u, CGSize screen, double top) { return MSBDWindowSizeShapeIn(size, u, screen, top); }

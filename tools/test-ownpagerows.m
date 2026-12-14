@@ -78,7 +78,7 @@ int main(int argc, char **argv) {
         base.laAppsListed = YES;            // (... and other apps' activities: its Apps row)
         base.recentStripOS = YES;           // (15: the recent windows strip's iPadOS, whatever the Mac running this test is)
         Shows(base, @"as installed", B, @[@"MacStatusBar", @"Show Seconds", @"Wi-Fi Menu", @"Battery Menu", @"Control Center Style", @"Hide Grabber", @"Report a Problem…", @"Banner Style"], @[@"Control Center"]);
-        Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
+        Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Drag a Corner into a Window", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
               @[@"Handle Style", @"Resize Apps to Fit Windows"]);
         Shows(base, @"as installed", D, @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"], @[]);
         Shows(base, @"as installed", L, @[@"Mac Lock Screen", @"Clock Style", @"Background", @"Mac-Style Cards", @"Wi-Fi and Battery", @"Picture and Name", @"Show Message When Locked", @"Hide Status Bar on Lock Screen", @"Skip Lock Screen After Respring"], @[]);
@@ -150,7 +150,7 @@ int main(int argc, char **argv) {
         s = base; s.stageManagerEngine = YES;   // (Stage Manager as the engine: the Windows group keeps the rows of Stage Manager's own windows -- the resize
                                                 //  handles', Window Size and Double-Tap a Title Bar to: GitHub #11, it was left out of the page and the search)
         Shows(s, @"Stage Manager engine", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"New Windows Open at Fill"],
-              @[@"Windows Behind Full-Screen Apps", @"Resize Apps to Fit Windows"]);
+              @[@"Windows Behind Full-Screen Apps", @"Resize Apps to Fit Windows", @"Drag a Corner into a Window"]);
         Expect(MSBDStageManagerKeepsRow(@"titleBarDoubleTap") && MSBDStageManagerKeepsRow(@"windowSize") && MSBDStageManagerKeepsRow(@"resizeHandleStyle")
                && MSBDStageManagerKeepsRow(@"tintResizeHandles") && MSBDStageManagerKeepsRow(kMSBDShowResizeHandlesKey) && !MSBDStageManagerKeepsRow(@"windowsBehindApps") && !MSBDStageManagerKeepsRow(nil),
                @"Stage Manager keeps the Windows group's rows its own windows use (Window Size, Double-Tap a Title Bar to, the handles'), not Windows Behind Full-Screen Apps (the other engines' window layer's)");
@@ -164,7 +164,7 @@ int main(int argc, char **argv) {
         s = base; s.engineWorks = NO;           // (no tested engine installed, or it runs on its own: the Windows group goes but for Double-Tap a Title Bar to,
                                                 //  which our own windows -- Finder, TextEdit -- use without an engine too; 1.8.3.1)
         Shows(s, @"no working engine", W, @[@"Window Engine", @"Double-Tap a Title Bar to", @"Home Minimizes Windows"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles"]);
-        Shows(s, @"no working engine", W, @[], @[@"New Windows Open at Fill"]);   // (every window it sizes is an engine's: nothing to fill -- audit 1.8.3 M4)
+        Shows(s, @"no working engine", W, @[], @[@"New Windows Open at Fill", @"Drag a Corner into a Window"]);   // (every window it sizes is an engine's: nothing to fill -- audit 1.8.3 M4; 225-R6)
         {   // (every row of the real Windows group decided on purpose with no working engine)
             NSArray<MTIEntry *> *shown = MSBDOwnRowsShown(gAll, s);
             NSMutableArray<NSString *> *kept = [NSMutableArray array], *left = [NSMutableArray array];
@@ -173,7 +173,7 @@ int main(int argc, char **argv) {
                    [NSString stringWithFormat:@"no working engine: each row of the Windows group kept or left out on purpose (kept %@; left out %@)", [kept componentsJoinedByString:@", "], [left componentsJoinedByString:@", "]]);
         }
         s.stageManagerEngine = YES;             // (Stage Manager shown but not working: the same, our own windows' row stays)
-        Shows(s, @"Stage Manager, not working", W, @[@"Double-Tap a Title Bar to"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"New Windows Open at Fill"]);
+        Shows(s, @"Stage Manager, not working", W, @[@"Double-Tap a Title Bar to"], @[@"Window Size", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"New Windows Open at Fill", @"Drag a Corner into a Window"]);
         {   // (1.8.8: App Window Sizes, right under Window Size, is left out exactly where Window Size is: every state, the page's rule and the search's)
             MTIEntry *ws = Row(W, @"Window Size"), *aws = Row(W, @"App Window Sizes");
             Expect(aws && aws.opensPage && [aws.groupID isEqualToString:@"WINDOWS_GROUP"] && !aws.key && [aws.path.lastObject isEqualToString:kMSBDAppWindowSizesRowID]
@@ -210,7 +210,47 @@ int main(int argc, char **argv) {
             Expect(rhp && rhs && srh && trh && same == states, [NSString stringWithFormat:@"Resize Handles page link and its 3 sub-page rows agree in %d of %d states", same, states]);
         }
         s = base; s.milkyWayEngine = YES;       // (MilkyWay4, 15 only)
-        Shows(s, @"MilkyWay4", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Show Resize Handles", @"Tint Resize Handles", @"Resize Apps to Fit Windows", @"Windows Behind Full-Screen Apps"], @[@"Handle Style"]);
+        Shows(s, @"MilkyWay4", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Show Resize Handles", @"Tint Resize Handles", @"Resize Apps to Fit Windows", @"Windows Behind Full-Screen Apps", @"Drag a Corner into a Window"], @[@"Handle Style"]);
+        {   // (225e: per-engine visibility snapshot of WINDOW_BEHAVIOR_GROUP over Resources/Windows.plist + 256-state check for CORNER_DRAG_WINDOW)
+            MTIEntry *cg = Row(W, @"Drag a Corner into a Window"), *kc = Row(W, @"Keep Covered Windows in Front");
+            Expect(cg && [cg.key isEqualToString:@"cornerDragToWindow"] && [cg.path.lastObject isEqualToString:kMSBDCornerGrabRowID]
+                   && [cg.groupID isEqualToString:kMSBDWindowBehaviorGroupID] && cg.stockHides,
+                   @"index: Drag a Corner into a Window in WINDOW_BEHAVIOR_GROUP by its key and id");
+            NSArray<NSString *> *(^wbSnapshot)(MSBDOwnPages) = ^NSArray<NSString *> *(MSBDOwnPages st) {
+                NSArray<MTIEntry *> *shown = MSBDOwnRowsShown(gAll, st);
+                NSMutableArray<NSString *> *out = [NSMutableArray array];
+                for (MTIEntry *r in gAll)
+                    if (r.ours && r.depth == 2 && [r.paneTitle isEqualToString:W] && [r.groupID isEqualToString:kMSBDWindowBehaviorGroupID] && [shown containsObject:r])
+                        [out addObject:r.title];
+                return out;
+            };
+            MSBDOwnPages aerial = base;
+            MSBDOwnPages zetsu = base;   // (Zetsu shares Aerial's non-SM, non-MW4 Window Behavior rows)
+            MSBDOwnPages mw4 = base; mw4.milkyWayEngine = YES;
+            MSBDOwnPages sm = base; sm.stageManagerEngine = YES;
+            MSBDOwnPages none = base; none.engineWorks = NO;
+            NSArray<NSString *> *wantAerialZetsu = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Keep Covered Windows in Front",
+                                                     @"Drag a Corner into a Window", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse"];
+            NSArray<NSString *> *wantMW4 = [wantAerialZetsu arrayByAddingObject:@"Resize Apps to Fit Windows"];
+            NSArray<NSString *> *wantSM = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse"];
+            NSArray<NSString *> *wantNone = @[@"Home Minimizes Windows", @"Adapt to Trackpad & Mouse"];
+            Expect([wbSnapshot(aerial) isEqualToArray:wantAerialZetsu], [NSString stringWithFormat:@"225e snapshot Aerial WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(aerial) componentsJoinedByString:@", "]]);
+            Expect([wbSnapshot(zetsu) isEqualToArray:wantAerialZetsu], [NSString stringWithFormat:@"225e snapshot Zetsu WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(zetsu) componentsJoinedByString:@", "]]);
+            Expect([wbSnapshot(mw4) isEqualToArray:wantMW4], [NSString stringWithFormat:@"225e snapshot MilkyWay4 WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(mw4) componentsJoinedByString:@", "]]);
+            Expect([wbSnapshot(sm) isEqualToArray:wantSM], [NSString stringWithFormat:@"225e snapshot Stage Manager WINDOW_BEHAVIOR_GROUP (corner drag hidden): %@", [wbSnapshot(sm) componentsJoinedByString:@", "]]);
+            Expect([wbSnapshot(none) isEqualToArray:wantNone], [NSString stringWithFormat:@"225e snapshot no-engine WINDOW_BEHAVIOR_GROUP (corner drag hidden): %@", [wbSnapshot(none) componentsJoinedByString:@", "]]);
+            int same = 0, states = 0;
+            for (int m = 0; m < 256; m++) {
+                MSBDOwnPages t = base;
+                t.stockBar = m & 1; t.barLine = !(m & 2); t.engineWorks = !(m & 4); t.stageManagerEngine = (m & 8) != 0; t.milkyWayEngine = (m & 16) != 0;
+                t.focus18Failed = (m & 32) != 0; t.desktopFailed = (m & 64) != 0; t.dockLine = !(m & 128);
+                BOOL cgh = MSBDOwnRowHidden(t, cg.paneID, cg.groupID, cg.stockHides, cg.key, cg.path.lastObject, cg.belowLine);
+                BOOL kch = MSBDOwnRowHidden(t, kc.paneID, kc.groupID, kc.stockHides, kc.key, kc.path.lastObject, kc.belowLine);
+                BOOL expectHidden = !t.barLine || t.stockBar || !t.engineWorks || t.stageManagerEngine;
+                states++; same += (cgh == expectHidden && cgh == kch);
+            }
+            Expect(cg && kc && same == states, [NSString stringWithFormat:@"225e CORNER_DRAG_WINDOW matches (!barLine || stockBar || !engineWorks || stageManagerEngine) and KEEP_COVERED in %d of %d states", same, states]);
+        }
 
         s = base; s.laTimersListed = NO;   // (1.8.4, review P2-L3: this iPadOS not in Live Activities' timers list -- every version but the device pass's)
         e = Row(B, @"Timers");

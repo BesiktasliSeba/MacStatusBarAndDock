@@ -4672,6 +4672,7 @@ static void DMCascadeStage(UIView *stage) {
         }
         DM_FEATURE_MARK("aerial-asked-place-no-cover");
         DMMarkStagePlaced(stage, askedAt);
+        if (gAerialFlavor == 5 && !DMTestFlag("/tmp/msb-a5-nohold")) DMA5HoldStageAt(stage, askedAt, CACurrentMediaTime() + 1.5);
         return;
     }
     // Aerial 5.0 remembers every app's last window frame itself and reopens the app there (requested: Settings, opened as the only window with Fit to

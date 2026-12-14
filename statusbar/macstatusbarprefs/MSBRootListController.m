@@ -1188,6 +1188,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				//  Windows in Front: the engines' windows -- 1.8.4.1 item 7. Rows of Window Behavior since 1.8.6: the row goes, its group stays)
 				if ([sp.identifier isEqualToString:kMSBDNewWindowsFillRowID] || [sp.identifier isEqualToString:kMSBDSnapRowID] || [sp.identifier isEqualToString:kMSBDKeepCoveredRowID]) continue;
 				if ([sp.identifier isEqualToString:kMSBDRecentStripRowID]) continue;   // (Recent Windows Strip: the engines' windows, 1.8.8.2 F29)
+				if ([sp.identifier isEqualToString:kMSBDCornerGrabRowID]) continue;   // (Drag a Corner into a Window: Aerial, Zetsu and MilkyWay4 only)
 				if ([sp.identifier isEqualToString:@"ENGINE_GROUP"]) [sp setProperty:onItsOwn ? [NSString stringWithFormat:@"%@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own and the window features are off.", MSBEngineNameVersion(engine)]
 				                                                                               : @"No tested window engine is installed, so the window features are off." forKey:@"footerText"];
 				BOOL windowsGroup = sp.cellType == PSGroupCell && [sp.identifier isEqualToString:kMSBDWindowsGroupID];
@@ -1208,6 +1209,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			for (PSSpecifier *sp in _specifiers) {
 				if (sp.cellType == PSGroupCell) hiding = [sp.identifier isEqualToString:kMSBDWindowsGroupID];
 				if ([sp.identifier isEqualToString:kMSBDKeepCoveredRowID]) continue;   // (Keep Covered Windows in Front: not on Stage Manager for now, statusbar/KeepCovered.h)
+				if ([sp.identifier isEqualToString:kMSBDCornerGrabRowID]) continue;   // (Drag a Corner into a Window: Aerial, Zetsu and MilkyWay4 only)
 				if ([sp.identifier isEqualToString:@"ENGINE_GROUP"])
 					[sp setProperty:MSBStageManagerOnState() == 2 ? @"Stage Manager is off, so apps open full screen. Tap Turn On Stage Manager, or turn it on in Control Center."
 					                                               : @"Apple's Stage Manager does the windowing, with the Mac look on top. Other engines are not loaded." forKey:@"footerText"];
@@ -1435,6 +1437,7 @@ static NSString *MSBGroupedRowSentence(NSString *rowKey) {
 		@"newWindowsFill": @"New Windows Open at Fill: new windows fill the desktop, and Fit to Window doesn't tile them. Apps with their own size open at that size.",
 		@"snapWindowsToEdges": @"Snap Windows to Edges: a window you move or resize lines up with the screen's edges, the menu bar, the Dock and the windows next to it. When it's off, a window stays where you let go.",
 		@"keepCoveredInFront": @"Keep Covered Windows in Front: when a window comes to the front, any smaller window it would cover completely stays in front of it, so it's never lost behind a bigger window.",
+		@"cornerDragToWindow": @"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.",
 		@"homeMinimizesWindows": @"Home Minimizes Windows: swiping up from the bottom or pressing the Home button minimizes the windows, so the Home Screen shows. Opening an app brings its window back.",
 		@"homeMinimizesAdapt": @"Adapt to Trackpad & Mouse: while a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count.",
 		@"flexResizeWindows": @"Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit.",

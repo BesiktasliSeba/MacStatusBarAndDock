@@ -21,7 +21,7 @@ SB_FN=('static CGFloat DMA5StageShift(void) {' 'static CGRect DMA5StageFromWindo
        'static CGRect DMSnapWindowOfFrame(UIView *st, CGRect f) {' 'static CGRect DMSnapWindowOf(UIView *st) {' 'static CGRect DMSnapEngineFrameFor(UIView *st, CGRect window) {'
        'static CGRect DMSnapFrameFor(NSString *who, CGRect window, unsigned how, const CGRect *others, int n, CGRect area) {' 'static BOOL DMDockSideKeepsOut(void) {'
        'static CGRect DMDockSideKept(CGRect window, unsigned how) {' 'static CGRect DMSnapEngineWindow(UIView *st, CGRect window, unsigned how) {'
-       '?static NSMutableSet<NSString *> *gBehindDock;' '?static BOOL DMBehindDockHas(NSString *bundle) {' '?static void DMBehindDockSet(NSString *bundle, BOOL behind, NSString *why) {'
+       '?static BOOL gWindowLayoutFrameAsked = NO;' '?static NSMutableSet<NSString *> *gBehindDock;' '?static BOOL DMBehindDockHas(NSString *bundle) {' '?static void DMBehindDockSet(NSString *bundle, BOOL behind, NSString *why) {'
        '?static void DMBehindDockMoveEndedAt(UIView *st, CGRect w) {' '?static void DMBehindDockMoveEnded(UIView *st) {' '?static void DMBehindDockPlacedByUs(UIView *v, NSString *why) {' '?static CGRect DMBehindDockTurnArea(NSString *bundle, CGRect usable) {'
        'static void DMSnapMoveEnded(UIView *st) {' 'static void DMNoteWindowLayouts(void) {' 'static void DMRelayoutStageWhenLanded(UIView *stage, CGSize oldSize, CGSize newSize, int attempt) {'
        'static void DMRelayoutForOrientation(CGSize oldSize, CGSize newSize) {')
@@ -128,7 +128,7 @@ if [ -z "$ETB_SB_X$ETB_WK_H$ETB_TB_H$ETB_MSW_H" ]; then
   mtf "a window landing after the turn is fitted above the Dock" sb 's/\n        usable = DMBehindDockTurnArea\(b, usable\);   \/\/ \(a window the user left behind the Dock[^\n]*//'
   mtf "the green light's places are fitted above the Dock at a turn" sb 's/DMFitInto\(DMScaleFrame\(f, oldSize, newSize\), DMBehindDockTurnArea\(b, usable\)\)/DMFitInto(DMScaleFrame(f, oldSize, newSize), usable)/'
   mtf "the Dock's move keeps the mark of a window it moves out" sb 's/ DMBehindDockPlacedByUs\(st, @"the Dock moved or its room changed: out from under it"\);//'
-  mtf "a Window menu layout keeps the mark (an Aerial app opening from full screen into it)" sb 's/(            DMStageCoverPrepare\(YES\);\n)            if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
+  mtf "a Window menu layout keeps the mark (an Aerial app opening from full screen into it)" sb 's/(            (?:if \(!gWindowLayoutFrameAsked\) )?DMStageCoverPrepare\(YES\);\n)            if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
   mtf "a Window menu layout keeps the mark (a Zetsu app opening from full screen into it)" sb 's/(DMZetsuAskFrame\(bundleID, target\);\n)            if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
   mtf "a Window menu layout keeps the mark (a MilkyWay4 app opening from full screen into it)" sb 's/(DMMilkyWayAskFrame\(bundleID, target\);\n)        if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
   mtf "an app's exit keeps the mark" sb 's/\n    DMBehindDockSet\(bundleID, NO, @"its app exited[^\n]*//'

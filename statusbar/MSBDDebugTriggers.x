@@ -14,6 +14,9 @@ MSBD_INTERNAL void MSBDSystemMenusLogAboutState(void);   // (174, MSBDSystemMenu
 MSBD_INTERNAL void MSBDLeg_FB06MeshProbe(NSString *cmd);   // (FB06 probe P4, MSBDLegacyEngines.x: the triggers "fb06mesh_<bundle>" / "fb06mesh_off")
 
 static CFTimeInterval gIdleQuietUntil = 0;
+static CFTimeInterval gSMRefUntil = 0;
+static CGPoint gSMRefTouchPt = {-1, -1};
+static long gSMRefTouchPhase = -1;
 
 // ---- R0_fwd ----
 static void DMIdleProbe(void);   // (debug, defined at the end)
@@ -24,6 +27,7 @@ static void DMSnapLogHook(void);   // (debug, defined at the end: logs CARenderS
 static double gHangWatchLimit = 1.5;   // (stallwatch_: a lower limit for the next watch)
 static NSString *DMSampleSym(uintptr_t a);
 static void DMRenderFramesLog(double seconds, NSString *what);
+static uint32_t DMRenderFrames(void);
 static void DMIdleRenderBisect(NSUInteger i, NSArray<UIWindow *> *list);
 static void DMIdleChanges(double seconds);   // (debug, defined at the end)
 static void DMIdleWindowBisect(NSUInteger i, NSArray<UIWindow *> *list);
@@ -627,8 +631,10 @@ static void DMShotProbeDump(UIViewController *vc, NSString *why) {   // (logged 
     return YES;
 }
 - (void)setState:(UIGestureRecognizerState)st {
-    if (st != ((UIGestureRecognizer *)self).state && DMTestFlag("/tmp/msb-forcecorner")) DMLog([NSString stringWithFormat:@"[shotprobe] corner %p state %ld -> %ld", self, (long)((UIGestureRecognizer *)self).state, (long)st]);
+    UIGestureRecognizerState prev = ((UIGestureRecognizer *)self).state;
     %orig;
+    UIGestureRecognizerState cur = ((UIGestureRecognizer *)self).state;
+    if (cur != prev && DMTestFlag("/tmp/msb-forcecorner")) DMLog([NSString stringWithFormat:@"[shotprobe] corner %p state %ld -> %ld (asked %ld)", self, (long)prev, (long)cur, (long)st]);
 }
 %end
 %hook SBInteractiveScreenshotGestureRootViewController
@@ -762,6 +768,15 @@ static void DMCornerWatch(UIEvent *event) {
         hidLines = began ? 0 : hidLines + 1;
     }
     %orig;
+    if (event.type == UIEventTypeTouches && CACurrentMediaTime() < gSMRefUntil) {
+        for (UITouch *t in event.allTouches) {
+            UIWindow *tw = t.window;
+            UIScreen *ts = tw.screen ?: [UIScreen mainScreen];
+            gSMRefTouchPt = tw ? [tw convertPoint:[t locationInView:tw] toCoordinateSpace:ts.coordinateSpace] : [t locationInView:nil];
+            gSMRefTouchPhase = (long)t.phase;
+            break;
+        }
+    }
     if (!watch) return;
     for (UITouch *t in event.allTouches) {
         NSMutableString *m = [NSMutableString stringWithFormat:@"[touchwatch] phase %ld type %ld at %@ (precise %@) t-age %.1f ms tap %lu r %.1f window %@ view %@ gestures:", (long)t.phase, (long)t.type,
@@ -1063,9 +1078,9 @@ static void DMBurstCapture(int frames, double ms, int div, CGRect crop, NSString
     if (![name isKindOfClass:[NSString class]] || w <= 0 || h <= 0 || w > 8000 || h > 8000 || !render || !create || !lock || !unlock || !baseOf || !rowOf) { DMLog(@"[burst] no display or render server functions"); return; }
     if (CGRectIsEmpty(crop)) crop = CGRectMake(0, 0, w, h);
     crop = CGRectIntersection(crop, CGRectMake(0, 0, w, h));
-    frames = MAX(1, MIN(frames, 90)); div = MAX(1, MIN(div, 8)); ms = MAX(8.0, ms);
+    frames = MAX(1, MIN(frames, 120)); div = MAX(1, MIN(div, 8)); ms = MAX(8.0, ms);
     size_t ow = (size_t)(crop.size.width / div), oh = (size_t)(crop.size.height / div);
-    if (ow * oh * 4 * (size_t)frames > 120u * 1024u * 1024u) { DMLog(@"[burst] too much memory: fewer frames, a smaller part or a bigger divisor"); return; }
+    if (ow * oh * 4 * (size_t)frames > 160u * 1024u * 1024u) { DMLog(@"[burst] too much memory: fewer frames, a smaller part or a bigger divisor"); return; }
     busy = YES;
     int bpr = (int)(w * 4); bpr = (bpr + 63) & ~63;
     NSDictionary *props = @{ @"IOSurfaceWidth": @(w), @"IOSurfaceHeight": @(h), @"IOSurfaceBytesPerElement": @4, @"IOSurfaceBytesPerRow": @(bpr),
@@ -5320,6 +5335,243 @@ static void DMRunTrigger(NSString *cmd) {
         if (can) ((void (*)(id, SEL, id))objc_msgSend)(sb, hs, nil);
     }
 #endif
+    else if ([cmd isEqualToString:@"smsettings"] || [cmd hasPrefix:@"smref_"]) {
+        // smsettings | smref_<bundle>_<seconds>: Apple Stage Manager (18.5) reference dump + 120 Hz frame-by-frame telemetry (225e ADD 2)
+        id fdom = DMCall(objc_getClass("SBFluidSwitcherDomain"), @"rootSettings");
+        id anim = DMCall(fdom, @"animationSettings");
+        id chamois = nil; @try { chamois = [fdom valueForKey:@"chamoisSettings"]; } @catch (id e) {}
+        for (NSArray *pair in @[@[@"anim", anim ?: [NSNull null]], @[@"chamois", chamois ?: [NSNull null]]]) {
+            id obj = pair[1]; if (obj == [NSNull null]) continue;
+            unsigned pc = 0; objc_property_t *props = class_copyPropertyList([obj class], &pc);
+            for (unsigned i = 0; i < pc; i++) {
+                NSString *pn = @(property_getName(props[i]));
+                id val = nil; @try { val = [obj valueForKey:pn]; } @catch (id e) { continue; }
+                if (!val) continue;
+                NSString *vc = NSStringFromClass([val class]);
+                if ([vc containsString:@"FluidBehavior"] || [pn.lowercaseString containsString:@"resize"] || [pn.lowercaseString containsString:@"layout"] || [pn.lowercaseString containsString:@"corner"] || [pn.lowercaseString containsString:@"shadow"] || [pn.lowercaseString containsString:@"snap"] || [pn.lowercaseString containsString:@"window"]) {
+                    if ([val respondsToSelector:NSSelectorFromString(@"response")] && [val respondsToSelector:NSSelectorFromString(@"dampingRatio")]) {
+                        double resp = ((double (*)(id, SEL))objc_msgSend)(val, NSSelectorFromString(@"response"));
+                        double damp = ((double (*)(id, SEL))objc_msgSend)(val, NSSelectorFromString(@"dampingRatio"));
+                        double tresp = [val respondsToSelector:NSSelectorFromString(@"trackingResponse")] ? ((double (*)(id, SEL))objc_msgSend)(val, NSSelectorFromString(@"trackingResponse")) : -1;
+                        double tdamp = [val respondsToSelector:NSSelectorFromString(@"trackingDampingRatio")] ? ((double (*)(id, SEL))objc_msgSend)(val, NSSelectorFromString(@"trackingDampingRatio")) : -1;
+                        double smooth = [val respondsToSelector:NSSelectorFromString(@"inertialTargetSmoothingRatio")] ? ((double (*)(id, SEL))objc_msgSend)(val, NSSelectorFromString(@"inertialTargetSmoothingRatio")) : -1;
+                        double decel = [val respondsToSelector:NSSelectorFromString(@"inertialProjectionDeceleration")] ? ((double (*)(id, SEL))objc_msgSend)(val, NSSelectorFromString(@"inertialProjectionDeceleration")) : -1;
+                        DMLog([NSString stringWithFormat:@"[smref-set] %@.%@ (%@): resp=%.4f damp=%.4f trackResp=%.4f trackDamp=%.4f smooth=%.4f decel=%.5f", pair[0], pn, vc, resp, damp, tresp, tdamp, smooth, decel]);
+                    } else if ([val isKindOfClass:[NSNumber class]]) {
+                        DMLog([NSString stringWithFormat:@"[smref-set] %@.%@ = %@", pair[0], pn, val]);
+                    }
+                }
+            }
+            if (props) free(props);
+        }
+        id coord = DMCall(objc_getClass("SBMainSwitcherControllerCoordinator"), @"sharedInstance");
+        id la = nil; @try { la = [coord valueForKey:@"chamoisLayoutAttributes"]; } @catch (id e) {}
+        if (la) {
+            unsigned pc = 0; objc_property_t *props = class_copyPropertyList([la class], &pc);
+            NSMutableString *ls = [NSMutableString stringWithString:@"[smref-la]"];
+            for (unsigned i = 0; i < pc; i++) {
+                NSString *pn = @(property_getName(props[i]));
+                @try { id v = [la valueForKey:pn]; if (v) [ls appendFormat:@" %@=%@", pn, [[v description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "]]; } @catch (id e) {}
+            }
+            if (props) free(props);
+            DMLog(ls);
+        }
+        if ([cmd hasPrefix:@"smref_"]) {
+            NSString *rest = [cmd substringFromIndex:6];
+            NSRange us = [rest rangeOfString:@"_" options:NSBackwardsSearch];
+            if (us.location == NSNotFound) return;
+            NSString *bundle = [rest substringToIndex:us.location];
+            double secs = MAX(0.4, [[rest substringFromIndex:us.location + 1] doubleValue]);
+            id sc0 = MSBDCoreFrontBoardSceneForBundle(bundle);
+            id pm0 = sc0 ? DMCall(sc0, @"uiPresentationManager") : nil;
+            DMLog([NSString stringWithFormat:@"[smref-scene] %@ scene=%@ pm=%@ createPrio=%d snapView=%d",
+                   bundle, NSStringFromClass([sc0 class]), NSStringFromClass([pm0 class]),
+                   [pm0 respondsToSelector:NSSelectorFromString(@"createPresenterWithIdentifier:priority:")],
+                   [pm0 respondsToSelector:NSSelectorFromString(@"snapshotPresentationView")]]);
+            UIView *card0 = DMSMCardFor(DMSMDebugKey(bundle));
+            if (card0) {
+                NSMutableString *tree = [NSMutableString stringWithFormat:@"[smref-tree] card=%@ %@", NSStringFromClass([card0 class]), NSStringFromCGRect(card0.frame)];
+                NSMutableArray<UIView *> *q = [NSMutableArray arrayWithObject:card0];
+                for (int k = 0; q.count && k < 45; k++) {
+                    UIView *v = q.firstObject; [q removeObjectAtIndex:0];
+                    CALayer *l = v.layer;
+                    if (l.cornerRadius > 0.1 || l.shadowOpacity > 0.001 || [NSStringFromClass([v class]) containsString:@"Shadow"] || [NSStringFromClass([v class]) containsString:@"Scene"] || [NSStringFromClass([v class]) containsString:@"Page"] || [NSStringFromClass([v class]) containsString:@"Content"]) {
+                        [tree appendFormat:@"\n  %@ frame=%@ r=%.1f(mc=%lu) shOp=%.3f shRad=%.1f shOff=%@ alpha=%.2f clips=%d",
+                         NSStringFromClass([v class]), NSStringFromCGRect(v.frame), l.cornerRadius, (unsigned long)l.maskedCorners,
+                         l.shadowOpacity, l.shadowRadius, NSStringFromCGSize(l.shadowOffset), v.alpha, v.clipsToBounds];
+                    }
+                    [q addObjectsFromArray:v.subviews];
+                }
+                DMLog(tree);
+            }
+            CFTimeInterval t0 = CACurrentMediaTime();
+            gSMRefUntil = t0 + secs + 0.2;
+            gSMRefTouchPt = CGPointMake(-1, -1); gSMRefTouchPhase = -1;
+            __block int idx = 0;
+            __block CFTimeInterval prevT = t0;
+            __block uint32_t prevRS = DMRenderFrames();
+            NSMutableArray<NSString *> *rows = [NSMutableArray arrayWithCapacity:260];
+            DMBlockLink *bl = [DMBlockLink new];
+            bl.block = ^BOOL {
+                CFTimeInterval now = CACurrentMediaTime();
+                double tms = (now - t0) * 1000.0, dtms = (now - prevT) * 1000.0;
+                prevT = now;
+                uint32_t rsNow = DMRenderFrames(), rsD = rsNow - prevRS; prevRS = rsNow;
+                UIView *card = DMSMCardFor(DMSMDebugKey(bundle));
+                UIView *page = card ? (UIView *)DMSMPageViewOf(card) : nil;
+                CALayer *cpl = card.layer.presentationLayer ?: card.layer;
+                CALayer *ppl = page.layer.presentationLayer ?: page.layer;
+                CGRect cf = card && card.superview ? [card.superview convertRect:cpl.frame toCoordinateSpace:[UIScreen mainScreen].coordinateSpace] : CGRectZero;
+                CGRect mf = card && card.superview ? [card.superview convertRect:card.frame toCoordinateSpace:[UIScreen mainScreen].coordinateSpace] : CGRectZero;
+                CGFloat cr = ppl.cornerRadius;
+                CGFloat shOp = 0, shRad = 0, shOffY = 0;
+                UIView *svFound = nil;
+                if (page) {
+                    for (UIView *sub in page.subviews) {
+                        CALayer *sl = sub.layer.presentationLayer ?: sub.layer;
+                        if (sl.shadowOpacity > shOp) { shOp = sl.shadowOpacity; shRad = sl.shadowRadius; shOffY = sl.shadowOffset.height; }
+                        if ([NSStringFromClass([sub class]) containsString:@"Shadow"]) { svFound = sub; if (sl.opacity > shOp) shOp = sl.opacity; }
+                        if (sl.cornerRadius > cr) cr = sl.cornerRadius;
+                    }
+                }
+                if (cpl.shadowOpacity > shOp) { shOp = cpl.shadowOpacity; shRad = cpl.shadowRadius; shOffY = cpl.shadowOffset.height; }
+                id sc = MSBDCoreFrontBoardSceneForBundle(bundle);
+                id st = nil; @try { st = [sc valueForKey:@"settings"]; } @catch (id e) {}
+                CGRect sf = [st respondsToSelector:NSSelectorFromString(@"frame")] ? ((CGRect (*)(id, SEL))objc_msgSend)(st, NSSelectorFromString(@"frame")) : CGRectZero;
+                CGFloat sx = 1.0, sy = 1.0;
+                if (card) {
+                    NSMutableArray<UIView *> *sq = [NSMutableArray arrayWithObject:card];
+                    for (int k = 0; sq.count && k < 30; k++) {
+                        UIView *v = sq.firstObject; [sq removeObjectAtIndex:0];
+                        if ([NSStringFromClass([v class]) containsString:@"SceneView"] || [NSStringFromClass([v class]) containsString:@"ScenePresentation"]) {
+                            CALayer *vl = v.layer.presentationLayer ?: v.layer;
+                            sx = [[vl valueForKeyPath:@"transform.scale.x"] doubleValue];
+                            sy = [[vl valueForKeyPath:@"transform.scale.y"] doubleValue];
+                            break;
+                        }
+                        [sq addObjectsFromArray:v.subviews];
+                    }
+                }
+                [rows addObject:[NSString stringWithFormat:@"[smref] f=%03d t=%.1f dt=%.2f rs=%u tx=%.1f ty=%.1f ph=%ld px=%.1f py=%.1f pw=%.1f ph=%.1f mx=%.1f my=%.1f mw=%.1f mh=%.1f cr=%.2f sh=%.3f sr=%.1f sy=%.1f sc=%.0fx%.0f vs=%.3fx%.3f sv=%@",
+                                 idx++, tms, dtms, rsD, gSMRefTouchPt.x, gSMRefTouchPt.y, gSMRefTouchPhase,
+                                 cf.origin.x, cf.origin.y, cf.size.width, cf.size.height,
+                                 mf.origin.x, mf.origin.y, mf.size.width, mf.size.height,
+                                 cr, shOp, shRad, shOffY, sf.size.width, sf.size.height, sx, sy, svFound ? NSStringFromClass([svFound class]) : @"-"]];
+                if (now - t0 < secs) return YES;
+                gSMRefUntil = 0;
+                for (NSString *r in rows) DMLog(r);
+                DMLog([NSString stringWithFormat:@"[smref] DONE %lu frames over %.3f s (avg %.1f fps)", (unsigned long)rows.count, now - t0, rows.count / MAX(0.01, now - t0)]);
+                return NO;
+            };
+            [bl start];
+            if (@available(iOS 15.0, *)) bl.link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+        }
+    }
+    else if ([cmd hasPrefix:@"cgref_"]) {   // cgref_<seconds>[|<trigger>]: 120 Hz ProMotion frame-timing & presentationLayer curve probe for our 225e corner drag (debug)
+        NSString *rest = [cmd substringFromIndex:6], *cmdThen = nil;
+        NSRange bar = [rest rangeOfString:@"|"];
+        if (bar.location != NSNotFound) { cmdThen = [rest substringFromIndex:bar.location + 1]; rest = [rest substringToIndex:bar.location]; }
+        double secs = MAX(0.4, [rest doubleValue]);
+        CFTimeInterval t0 = CACurrentMediaTime();
+        gSMRefUntil = t0 + secs + 0.2;
+        gSMRefTouchPt = CGPointMake(-1, -1); gSMRefTouchPhase = -1;
+        if (cmdThen.length) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRunTrigger(cmdThen); });
+        __block int idx = 0, activeCount = 0, motionCount = 0, droppedCount = 0;
+        __block uint32_t motionRS = 0;
+        __block BOOL wasOverlayUp = NO;
+        __block CGRect prevBF = CGRectZero;
+        __block CFTimeInterval prevT = t0;
+        __block uint32_t prevRS = DMRenderFrames();
+        NSMutableArray<NSString *> *rows = [NSMutableArray arrayWithCapacity:200];
+        NSMutableArray<NSNumber *> *motionDts = [NSMutableArray arrayWithCapacity:160];
+        DMBlockLink *bl = [DMBlockLink new];
+        bl.block = ^BOOL {
+            CFTimeInterval now = CACurrentMediaTime();
+            double tms = (now - t0) * 1000.0, dtms = (now - prevT) * 1000.0;
+            prevT = now;
+            uint32_t rsNow = DMRenderFrames(), rsD = rsNow - prevRS; prevRS = rsNow;
+            UIWindow *host = DMStatusBarWindow();
+            UIView *ov = nil, *box = nil, *clip = nil;
+            for (UIView *sub in host.subviews) {
+                if ([sub.accessibilityIdentifier isEqualToString:@"MSBDCornerGrabOverlay"]) { ov = sub; break; }
+            }
+            if (ov && !ov.hidden && ov.alpha > 0.01) {
+                for (UIView *sub in ov.subviews) if ([sub.accessibilityIdentifier isEqualToString:@"MSBDCornerGrabBox"]) { box = sub; break; }
+                for (UIView *sub in box.subviews) if ([sub.accessibilityIdentifier isEqualToString:@"MSBDCornerGrabClip"]) { clip = sub; break; }
+                int live = 0;
+                for (UIView *sub in clip.subviews) {
+                    for (UIView *ps in sub.subviews) if ([ps.accessibilityIdentifier isEqualToString:@"MSBDCornerGrabLivePortal"]) { live = 1; break; }
+                }
+                CALayer *bpl = box.layer.presentationLayer ?: box.layer;
+                CALayer *cpl = clip.layer.presentationLayer ?: clip.layer;
+                CGRect bf = box && ov ? [ov convertRect:bpl.frame toCoordinateSpace:[UIScreen mainScreen].coordinateSpace] : CGRectZero;
+                CGFloat cr = cpl ? cpl.cornerRadius : 0.0;
+                CGFloat shOp = bpl ? bpl.shadowOpacity : 0.0;
+                double maxDelta = MAX(MAX(fabs(bf.origin.x - prevBF.origin.x), fabs(bf.origin.y - prevBF.origin.y)),
+                                      MAX(fabs(bf.size.width - prevBF.size.width), fabs(bf.size.height - prevBF.size.height)));
+                double stepPerVSync = maxDelta / (double)MAX(1U, rsD);
+                BOOL moved = !wasOverlayUp || stepPerVSync > 0.25 || gSMRefTouchPhase == 0 || gSMRefTouchPhase == 1;
+                activeCount++;
+                if (wasOverlayUp && moved) {
+                    motionCount++;
+                    motionRS += rsD;
+                    [motionDts addObject:@(dtms)];
+                    if (dtms > 12.5) droppedCount++;
+                }
+                wasOverlayUp = YES;
+                prevBF = bf;
+                [rows addObject:[NSString stringWithFormat:@"[cgref] f=%03d t=%.1f dt=%.2f rs=%u tx=%.1f ty=%.1f ph=%ld px=%.1f py=%.1f pw=%.1f ph=%.1f cr=%.2f sh=%.3f live=%d mv=%d",
+                                 idx, tms, dtms, rsD, gSMRefTouchPt.x, gSMRefTouchPt.y, gSMRefTouchPhase,
+                                 bf.origin.x, bf.origin.y, bf.size.width, bf.size.height, cr, shOp, live, moved ? 1 : 0]];
+            } else {
+                wasOverlayUp = NO;
+            }
+            idx++;
+            if (now - t0 < secs) return YES;
+            gSMRefUntil = 0;
+            NSArray<NSNumber *> *sorted = [motionDts sortedArrayUsingSelector:@selector(compare:)];
+            NSUInteger n = sorted.count;
+            double med = n ? (n % 2 ? sorted[n / 2].doubleValue : 0.5 * (sorted[n / 2 - 1].doubleValue + sorted[n / 2].doubleValue)) : 0.0;
+            double p95 = n ? sorted[MIN(n - 1, (NSUInteger)((double)n * 0.95))].doubleValue : 0.0;
+            double mx = n ? sorted.lastObject.doubleValue : 0.0;
+            double fps = med > 0.01 ? 1000.0 / med : 0.0;
+            [rows addObject:[NSString stringWithFormat:@"[cgref] SUMMARY active_frames=%d motion_frames=%d median_dt=%.2fms (%.1ffps) p95_dt=%.2fms max_dt=%.2fms rs_sum=%u dropped_frames=%d",
+                             activeCount, motionCount, med, fps, p95, mx, motionRS, droppedCount]];
+            DMLog([rows componentsJoinedByString:@"\n"]);
+            return NO;
+        };
+        [bl start];
+        if (@available(iOS 15.0, *)) bl.link.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    }
+    else if ([cmd hasPrefix:@"cgstate"]) {   // cgstate[_<bundle>]: read-only corner-drag overlay count in status bar window (237 B1), drawn window frame (237 S7), and visible non-engine scene views (237 S2)
+        UIWindow *host = DMStatusBarWindow();
+        int ovTotal = 0, ovVisible = 0;
+        for (UIView *sv in host.subviews) {
+            if ([sv.accessibilityIdentifier isEqualToString:@"MSBDCornerGrabOverlay"]) {
+                ovTotal++;
+                if (!sv.hidden && sv.alpha > 0.01) ovVisible++;
+            }
+        }
+        NSString *b = [cmd hasPrefix:@"cgstate_"] ? [cmd substringFromIndex:8] : nil;
+        NSString *drawnStr = @"none";
+        if (b.length) {
+            id<UICoordinateSpace> sp = [UIScreen mainScreen].coordinateSpace;
+            DMEngine e = DMActiveEngine();
+            if (e == DMEngineAerial || e == DMEngineZetsu) {
+                UIView *st = DMStageForBundle(b);
+                if (st) {
+                    UIView *ch = nil;
+                    for (UIView *sv in st.subviews) if ([sv.accessibilityIdentifier isEqualToString:@"MSBChrome"]) { ch = sv; break; }
+                    UIView *target = (ch && !ch.hidden) ? ch : st;
+                    drawnStr = NSStringFromCGRect([target convertRect:target.bounds toCoordinateSpace:sp]);
+                }
+            } else if (e == DMEngineMilkyWay) {
+                UIView *mw = DMFindMilkyWayWindow(b);
+                if (mw) drawnStr = NSStringFromCGRect([mw convertRect:mw.bounds toCoordinateSpace:sp]);
+            }
+        }
+        DMLog([NSString stringWithFormat:@"[cgstate] overlays=%d visible=%d drawn=%@", ovTotal, ovVisible, drawnStr]);
+    }
     else if ([cmd hasPrefix:@"smdump"]) {   // smdump[_<n>]: Stage Manager study -- the first n (default 3) recent app layouts (stages) with their items' layout attributes and display ordinal (read-only)
         int n = [cmd hasPrefix:@"smdump_"] ? MAX(1, [[cmd substringFromIndex:7] intValue]) : 3;
         id coord = DMCall(objc_getClass("SBMainSwitcherControllerCoordinator"), @"sharedInstance");

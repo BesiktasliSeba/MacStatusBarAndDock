@@ -79,4 +79,10 @@ check "Group Notifications by App's row (1.8.9.6): the search's state and the Lo
    && grep -qF 'if (!MLNotifGroupsOffered(os)) {' ../statusbar/macstatusbarprefs/MSBMacLockScreenController.m \
    && grep -qF 'if ([sp.identifier isEqualToString:@\"MLS_GROUP_NOTIFS\"]) [specs removeObject:sp];' ../statusbar/macstatusbarprefs/MSBMacLockScreenController.m \
    && grep -qF '[f rangeOfString:@\" Group Notifications by App\"]' ../statusbar/macstatusbarprefs/MSBMacLockScreenController.m"
+check "Drag a Corner into a Window (1.8.9.11, 225-R6 / 225e): left out on Stage Manager (which keeps Apple's own corner drag) and when no engine works, reloaded live when windowEngine changes without touching stored cornerDragToWindow" \
+  "grep -qF '#define kMSBDCornerGrabRowID @\"CORNER_DRAG_WINDOW\"' $R \
+   && grep -qF 'if ([ident isEqualToString:kMSBDCornerGrabRowID] && (!s.engineWorks || s.stageManagerEngine)) return YES;' $R \
+   && [ \$(grep -cF 'if ([sp.identifier isEqualToString:kMSBDCornerGrabRowID]) continue;' $P) = 2 ] \
+   && grep -A2 'isEqual:@\"windowEngine\"\\] || !\\[value isKindOfClass:\\[NSString class\\]\\]' $P | grep -qF '_specifiers = nil; [self reloadSpecifiers];' \
+   && ! grep -q 'CFPreferencesSet.*cornerDragToWindow' $P"
 [ $fails = 0 ] && echo "test-ownpagerows: wiring checks pass" || { echo "test-ownpagerows: wiring checks FAILED"; exit 1; }

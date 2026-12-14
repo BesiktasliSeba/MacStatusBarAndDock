@@ -129,6 +129,7 @@ MSBD_INTERNAL BOOL (*MSBDWinCore_gKbBarOnly_ref(void));
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDKeyboardNoteOnScreen(CGRect f, CGRect g, CGSize screen);
 MSBD_INTERNAL bool MSBDWinCore_MSBDOwnBarUnderDockFloor(bool hardwareKeyboard, double barH, double barLevel, double floorLevel);
 MSBD_INTERNAL double MSBDWinCore_MSBDKeyboardPillMeasure(double ownH, double remoteH);
+MSBD_INTERNAL double MSBDWinCore_MSBDKeyboardHostShownHeight(CGRect onScreen, double hostFrameH, bool wholeHost, bool viewHidden, double viewAlpha, bool winHidden);
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDWindowCenterIn(CGRect u, CGSize screen, double top);
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDWindowShareIn(CGRect u, double fw, double fh);
 MSBD_INTERNAL CGRect MSBDWinCore_MSBDWindowSizeShapeIn(int size, CGRect u, CGSize screen, double top);
@@ -481,6 +482,7 @@ MSBD_INTERNAL void MSBDWinCore_DMSnapForgetSMFront(void);
 #define MSBDKeyboardNoteOnScreen MSBDWinCore_MSBDKeyboardNoteOnScreen
 #define MSBDOwnBarUnderDockFloor MSBDWinCore_MSBDOwnBarUnderDockFloor
 #define MSBDKeyboardPillMeasure MSBDWinCore_MSBDKeyboardPillMeasure
+#define MSBDKeyboardHostShownHeight MSBDWinCore_MSBDKeyboardHostShownHeight
 #define MSBDWindowCenterIn MSBDWinCore_MSBDWindowCenterIn
 #define MSBDWindowShareIn MSBDWinCore_MSBDWindowShareIn
 #define MSBDWindowSizeShapeIn MSBDWinCore_MSBDWindowSizeShapeIn

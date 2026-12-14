@@ -113,6 +113,9 @@ target macSwitcher pref com.besiktasliseba.macstatusbar macSwitcher 0 0 Mac Swit
 target mswSwipeUpQuit pref com.besiktasliseba.macstatusbar mswSwipeUpQuit 0 1 Swipe Up to Quit|the Mac Switcher's swipe up to quit
 # the recent windows strip (1.8.8.2 F29, statusbar/RecentStrip.h and its rules common/RecentStripRule.h): its own switch, on unless switched off
 target recentStrip pref com.besiktasliseba.macstatusbar recentStrip 0 0 Recent Windows Strip|the recent windows strip
+# Drag a Corner into a Window (1.8.9.11, 225; statusbar/MSBDWindowState.x section CornerGrab.h, rules common/CornerGrab.h): off unless switched
+# on; a crash in its code (the recognizer on the system gestures window, the picture, the let-go) turns it off
+target cornerDragToWindow pref com.besiktasliseba.macstatusbar cornerDragToWindow 0 0 Drag a Corner into a Window|the corner drag
 target spotlightFiles pref com.besiktasliseba.macstatusbar spotlightFiles 0 0 Desktop and Downloads|Spotlight's Desktop and Downloads
 target spotlightTweakSettings pref com.besiktasliseba.macstatusbar spotlightTweakSettings 0 0 Tweak Settings|Spotlight's tweak settings
 target spotlightActions pref com.besiktasliseba.macstatusbar spotlightActions 0 0 Actions|our actions in Spotlight
@@ -554,6 +557,7 @@ sym MacStatusBarCore ^_MSBDWin_(DMStageScene|DMStageSetLayoutNote|DMStageTakesPa
 sym MacStatusBarCore ^_MSBDWin_(DMWorkspaceIdle)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWinCore_(DMApplyWindowLevel|DMDesiredWindowLevel|DMFullScreenAppInFront|DMFullScreenAppTyping|DMLibraryVisible|DMVisibleWindowCount|DMWindowLayer|DMWindowMinimized)$ windowsBehindApps
 sym MacStatusBarCore ^-\[DMLightGroup\s(bundle|container|dots|lit|setBundle:|setContainer:|setDots:)\]$ hideTrafficLights   # (its synthesized accessors: MSBDWindowCore.x takes MSBDCoreInternal.h's @interface, whose lines gave them stock)
+sym MacStatusBarCore (^_*(MSBDWin_DMCornerGrabApply|DMCornerGrabSync|DMOnScreenKeyboardHeight|MSBDCornerGrab\w+)$|\$MSBDCornerGrabHooks\$) cornerDragToWindow
 sym MacStatusBarCore ^(?!.*\.cold\.\d+$)_*MSBDWin(Core)?_ transparent
 sym MacStatusBarCore ^_MSBDWindowCoreMainHooksInit$ transparent   # (the %ctor's mainhooks step: the frame below decides, as when it was inline)
 sym MacStatusBarCore \$DMNativeHooks\$ finder
@@ -873,6 +877,7 @@ sym MacStatusBarCore \$MSBDControlCenterMain\$UNSApplicationLauncher\$ macBanner
 # auto-hide
 sym MacStatusBarCore ^_?DMAutoHide autoHideStatusBar
 sec MacStatusBarCore Auto-hiding\sstatus\sbar autoHideStatusBar
+sec MacStatusBarCore ^//\s=+\sSECTION:\sCornerGrab\.h\s cornerDragToWindow
 sec MacStatusBarCore only\sthe\stitle\sbar\sslides autoHideStatusBar
 # Menu Bar Size (1.7.3): iOS's bar made taller at Medium / Large -- the providers' hooks (%group MenuBarSize*) and the code of their section: back to
 # Small (menuBarSize 0: the crash guard writes false, which SpringBoard and Settings read as Small; at Small none of it is hooked)

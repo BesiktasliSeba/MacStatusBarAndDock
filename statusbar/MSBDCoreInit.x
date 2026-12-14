@@ -898,6 +898,12 @@ static void DMLoadPrefs(void) {
         if (sn != gSnapWindows) DMLog([NSString stringWithFormat:@"[snap] Snap Windows to Edges %@", sn ? @"on" : @"off: windows stay where they are let go"]);
         gSnapWindows = sn;
     }
+    {   // Drag a Corner to Make a Window (1.8.9.11, 225): off unless switched on (MSBDWindowState.x, section CornerGrab.h)
+        BOOL cg = NO;
+        CFPropertyListRef cgRef = CFPreferencesCopyValue(CFSTR("cornerDragToWindow"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        if (cgRef) { if (CFGetTypeID(cgRef) == CFBooleanGetTypeID()) cg = CFBooleanGetValue(cgRef); CFRelease(cgRef); }
+        DMCornerGrabApply(cg);
+    }
     {   // Mac Switcher: off unless switched on (DMMSWApplyPref: iPadOS 15-17, DMMSWOSOK, and only when its self-check passed)
         BOOL msw = NO;
         CFPropertyListRef mswRef = CFPreferencesCopyValue(CFSTR("macSwitcher"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
