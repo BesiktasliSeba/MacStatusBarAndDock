@@ -82,5 +82,18 @@ int main(void) {
     // where the battery's fill can't be read: one colour, as before the split
     k = MSBDBattInsideInksFor(1, 1, 1, 1, 1, 1, 1);
     t("no fill to read, 90 %: the fill's ink", MSBDBattInsideOneInk(0.9, k), k.fillDark); t("no fill to read, 20 %: the rest's ink", MSBDBattInsideOneInk(0.2, k), k.emptyDark);
+    // the charging bolt beside the number: centred as a pair inside the body, clear of the outline's inner edges at 1..3 digits and every bar size
+    MSBDBattInsideBoltLayout b1 = MSBDBattInsideBoltPlace(23.08, 11.5, 5.1);    // 7 % (Small)
+    MSBDBattInsideBoltLayout b2 = MSBDBattInsideBoltPlace(23.08, 11.5, 10.2);   // 37 % (Small)
+    MSBDBattInsideBoltLayout b3 = MSBDBattInsideBoltPlace(23.08, 11.5, 15.4);   // 100 % (Small: scaled down to fit)
+    MSBDBattInsideBoltLayout bL = MSBDBattInsideBoltPlace(29.90, 15.0, 6.6);    // 7 % (Large)
+    t("7 % charging bolt: full scale, positive bolt size, centred pair", b1.scale == 1 && b1.boltW > 3 && b1.boltH > 5
+      && fabs(b1.textX - (23.08 - (b1.boltX + b1.boltW))) < 1e-9 && b1.textX > 2.5 && b1.boltY > 2.0, 1);
+    t("37 % charging bolt: full scale, centred inside the inner fill", b2.scale == 1 && fabs(b2.textX - (23.08 - (b2.boltX + b2.boltW))) < 1e-9
+      && b2.textX > 2.5 && b2.boltX + b2.boltW < 21.0, 1);
+    t("100 % charging bolt: scaled to fit within MSBD_BATT_INSIDE_MAX_SHARE, still centred and clear of the outline",
+      b3.scale < 1 && b3.scale >= 0.62 && fabs(b3.textX - (23.08 - (b3.boltX + b3.boltW))) < 1e-9 && b3.textX > 2.5 && b3.boltX + b3.boltW < 21.0, 1);
+    t("Large bar 7 % charging bolt: scales proportionally with bar height", bL.boltH > b1.boltH * 1.25 && fabs(bL.textX - (29.90 - (bL.boltX + bL.boltW))) < 1e-9, 1);
+    t("invalid or empty body: empty bolt layout", MSBDBattInsideBoltPlace(0, 11.5, 5).boltW == 0 && MSBDBattInsideBoltPlace(23, NAN, 5).boltW == 0 && MSBDBattInsideBoltPlace(23, 11.5, -1).boltW == 0, 1);
     return fails;
 }

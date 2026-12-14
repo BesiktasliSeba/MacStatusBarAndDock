@@ -859,6 +859,8 @@ static NSString *HoldKey(NSDictionary *b) {
 }
 static int gAdapterLevel = -1;                 // Run on Power Adapter: the level this plug-in holds (where the battery was when the cable went in or
                                                // the option was switched on; -1: not on, or not on power)
+static double gPlugOutSince;                   // 251: when the cable was first read out (0: in), and the adapter at the last look that read it in
+static MSBDChargeAdapter gPlugOutAdapter;      // (common/ChargeLimit.h MSBDChargePlugInOver: the plug-in's own memory ends with it, not at a blip)
 static MSBDChargeAdapter gCutAdapter;          // the adapter when our cut went up
 static double gCutStarted, gCutEndedOut;       // when our last cut went up; when one ended because the cable read as out
 static BOOL gCutMisread;                       // a cut ended as "cable out" but the cable read in right after: no new cut until it really comes out
@@ -1001,6 +1003,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     BOOL ourCut = (gDown && gPrev == kMSBDChargeDown) || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30);
     MSBDChargeAdapter adapter = AdapterNow(b);
     int plugged = MSBDChargePlugged(raw, ourCut, gCutAdapter, adapter);
+    int pluggedRead = plugged;   // (251: the cable as read, before the blip grace below)
     // The power source gone and back (common/ChargeLimit.h MSBDChargeBlipStep, 1.8.9.8): while our cut or hold is up, the adapter gone counts as
     // in for MSBD_CHARGE_BLIP_GRACE (looked at again when it ends) -- nothing let go, no new plug-in; the same adapter back by then is a blip, and
     // the cable is out only once the grace has passed with no adapter, or another adapter is in. (It took the place of 1.8.6's 15 s for iPadOS's
@@ -1046,6 +1049,13 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             gUnstable = gUnstableLetGo = NO; gUnstableOutSince = 0;
         } else if (plugged) gUnstableOutSince = 0;
     }
+    // 251: the plug-in over (common/ChargeLimit.h MSBDChargePlugInOver): out for longer than the blip grace, or another adapter in. What belongs to
+    // the plug-in (below: what did not take, what the hold was seen to do, Charge to Full Now, Run on Power Adapter's level) ends then, not at a
+    // look that falls in a drop of the source while nothing of ours is up (the cable read out for those 2-7 s). Timed from the cable as read, the
+    // grace or not: an unplug of 21-60 s during our hold that no look saw end its grace is a new plug-in at the look that sees the cable back.
+    if (!pluggedRead && gPlugOutSince <= 0) { gPlugOutSince = gBlips.awaySince > 0 && gBlips.awaySince <= now ? gBlips.awaySince : now; gPlugOutAdapter = gBlips.before; }
+    BOOL plugInOver = blip == kMSBDBlipOut || MSBDChargePlugInOver(pluggedRead, gPlugOutSince, now, gPlugOutAdapter, adapter);
+    if (pluggedRead) gPlugOutSince = 0;
     if (ourCut && !plugged) {
         gCutEndedOut = now;
         Log(@"the cable came out during the cut (adapter %lld W, kind %llx -> %lld W, kind %llx)", gCutAdapter.watts, (unsigned long long)gCutAdapter.familyCode,
@@ -1059,10 +1069,10 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
         gCutEndedOut = 0;
     }
     if (!raw && !gDown && gCutMisread && !CutShown(b)) gCutMisread = NO;   // (really out: no cut of any kind up)
-    if (!plugged && (gHoldIgnored || gCutIgnored)) {   // (what did not take is tried again at the next plug-in: another adapter, another level)
+    if (plugInOver && (gHoldIgnored || gCutIgnored)) {   // (what did not take is tried again at the next plug-in: another adapter, another level)
         gHoldIgnored = gCutIgnored = NO; Log(@"cable out: the hold and the cut will be tried again at the next plug-in");
     }
-    if (!plugged) { gHoldTook = gHoldRetried = NO; memset(gLeverRaiseAt, 0, sizeof gLeverRaiseAt); }   // (the plug-in's own: what it saw of the hold)
+    if (plugInOver) { gHoldTook = gHoldRetried = NO; memset(gLeverRaiseAt, 0, sizeof gLeverRaiseAt); }   // (the plug-in's own: what it saw of the hold)
     ChargeSettings cs = SettingsRead(NO);   // (once per look: after a cfprefsd restart each read is a process of its own)
     BOOL comeDown = cs.comeDown;
     int limit = cs.limit;
@@ -1097,11 +1107,14 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             (now - [known[@"at"] doubleValue]) / 86400);
     }
     // full on power: remembered (the monthly full charge counts from it), and how long it has been full (the full charge's hour)
+    // (251: the hour at full goes on through a drop of the source -- a look in it reads the cable out and FullyCharged may read 0 for a moment -- and
+    //  starts over only when the level is under 100 % on the cable or the plug-in is over; a hub that drops every few minutes kept the monthly full
+    //  charge at 100 % for as long as it dropped)
     if (plugged && soc >= 100 && full) {
         if (!gFullSince) gFullSince = now;
         if (now - gLastLoggedFull > 3600) { gState[@"lastFull"] = @(now); SaveState(); gLastLoggedFull = now; }
-    } else gFullSince = 0;
-    if (!plugged && [gState[@"fullNow"] boolValue]) { [gState removeObjectForKey:@"fullNow"]; SaveState(); Log(@"Charge to Full Now ended (cable out)"); }
+    } else if (plugInOver || (plugged && soc < 100)) gFullSince = 0;
+    if (plugInOver && [gState[@"fullNow"] boolValue]) { [gState removeObjectForKey:@"fullNow"]; SaveState(); Log(@"Charge to Full Now ended (cable out)"); }
     BOOL calibrating = [gState[@"calibrating"] boolValue];
     if (calibrating && !comeDown) { calibrating = NO; [gState removeObjectForKey:@"calibrating"]; SaveState(); Log(@"monthly full charge: dropped (coming down is off)"); }
     if (!calibrating && plugged && MSBDChargeCalibrationDue(now, StateDouble(@"lastFull"), StateDouble(@"firstStart"), limitOn && comeDown)) {
@@ -1115,9 +1128,16 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     // coming down; else no cut -- the level only goes down by a load the adapter cannot carry). The monthly full charge (only with a Charge Limit
     // and coming down on) leaves the battery full, so the level held becomes full: capped at the limit, it comes back down to the limit after it,
     // as Settings says ("then back to 80%", "up to 80%") -- not held at 100 % for the rest of the plug-in.
+    // (251: the level kept through a blip -- MSBDChargePlugInOver -- and taken anew only at a new plug-in or when the option is switched on; under the
+    //  floor, MSBD_CHARGE_ADAPTER_FLOOR, the battery is charged to the floor first, then held there)
     BOOL onAdapter = plugged && runOnAdapterSet;
-    if (!onAdapter) gAdapterLevel = -1;
-    else if (gAdapterLevel < 0) { gAdapterLevel = soc; Log(@"Run on Power Adapter: the battery held at %d %% while plugged in", MSBDChargeAdapterLimit(limit, 1, soc)); }
+    if (!runOnAdapterSet || plugInOver) gAdapterLevel = -1;
+    if (onAdapter && gAdapterLevel < 0) {
+        gAdapterLevel = soc;
+        int at = MSBDChargeAdapterLimit(limit, 1, soc);
+        if (soc >= 0 && soc < at) Log(@"Run on Power Adapter: the battery at %d %% while plugged in: charged to %d %% first, then held there", soc, at);
+        else Log(@"Run on Power Adapter: the battery held at %d %% while plugged in", at);
+    }
     if (onAdapter && calibrating && limitOn && gAdapterLevel < 100) {
         gAdapterLevel = 100; Log(@"Run on Power Adapter: the monthly full charge, then back down to the Charge Limit (%d %%)", limit);
     }

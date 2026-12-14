@@ -79,7 +79,7 @@ int main(int argc, char **argv) {
             Watch(120, 0);
             Expect("plugged in again at 90 % with the same adapter: no cut, no stay-awake but the check's few minutes for a hold known not to take (remembered for 7 days)",
                    gCutSeen == 0 && gAwakeAfter <= 5 && SimPublishedState() == kTestCantHold);
-            gSimNow += 8 * 86400; B.cable = 0; SimPowerSourceChanged(); B.soc = 79.6; B.cable = 1; SimPowerSourceChanged(); SimMinutes(1);
+            gSimNow += 8 * 86400; B.cable = 0; SimPowerSourceChanged(); SimAdvance(30); B.soc = 79.6; B.cable = 1; SimPowerSourceChanged(); SimMinutes(1);   // (251: out 30 s, a real unplug)
             Expect("  ... 8 days later the hold is tried again", SimHeldBy(500, "ChargeInhibit"));
         } else if (!strcmp(s, "otherprefs")) {   // the memory and the tweak's other settings: about 50 rows of Status Bar, Windows and Live Activities
                                                  // post the same note as the charge rows (MSBD_CHARGE_PREFS_CHANGED, the tweak-wide name)
@@ -118,7 +118,7 @@ int main(int argc, char **argv) {
             Watch(30, 100);
             Expect("no Amperage or IsCharging reading: the hold not taken to work, given up for the plug-in (iPadOS charges as always), said why",
                    SimPublishedState() == kTestCantHold && SimOursHeld() == 0 && SimLogHas("the hold cannot be checked here"));
-            B.cable = 0; SimPowerSourceChanged(); B.soc = 79.6; B.cable = 1; SimPowerSourceChanged();
+            B.cable = 0; SimPowerSourceChanged(); SimAdvance(30); B.soc = 79.6; B.cable = 1; SimPowerSourceChanged();   // (251: out 30 s, a real unplug)
             Expect("  ... not remembered for the adapter: tried again at the next plug-in", SimHeldBy(500, "ChargeInhibit"));
         } else if (!strcmp(s, "newbuild-first")) {   // the A12Z's hold given up and remembered under one build of the job ...
             printf("(the job's build %d)\n", SIM_BUILD);

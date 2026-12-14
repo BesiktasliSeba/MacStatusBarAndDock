@@ -271,7 +271,7 @@ int main(void) {
     MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateCantHold, 80, 1) | MSBDChargeWhyBits(kMSBDWhyTooWeak, 255), 80, 1, 1, t, sizeof t);
     Expect("  ... the longest: too weak at 255 W before can't pause, with Run on Power Adapter's text after it, whole (Settings' 600 bytes, the status's 320)",
            strstr(t, "Not charging: the power adapter (255 W) gives less power than iPad is using. " MSBD_CHARGE_CANT_PAUSE_TEXT "\n\nWhile iPad is plugged in, it runs on the power adapter") == t
-           && strlen(t) > 26 && !strcmp(t + strlen(t) - 26, "iPad charges to 20% first."), 1);
+           && strlen(t) > 26 && !strcmp(t + strlen(t) - 26, "iPad charges to 50% first."), 1);
     MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateCharging, 80, 0) | MSBDChargeWhyBits(kMSBDWhyTooWeak, 7), 80, 1, 0, t, sizeof t);
     Expect("  ... off the cable: no status line, reason or not", strncmp(t, "While iPad is plugged in", 24) == 0, 1);
     // Run on Power Adapter: the level each plug-in holds (MSBDChargeAdapterLimit(limit, on, level at plug-in))
@@ -279,14 +279,33 @@ int main(void) {
     Expect("  ... on, no limit, plugged in at 55 %: 55", MSBDChargeAdapterLimit(kMSBDChargeLimitOff, 1, 55), 55);
     Expect("  ... on, an 80 % limit, plugged in at 95 %: the limit (coming down to it first)", MSBDChargeAdapterLimit(80, 1, 95), 80);
     Expect("  ... on, an 80 % limit, plugged in at 60 %: 60", MSBDChargeAdapterLimit(80, 1, 60), 60);
-    Expect("  ... plugged in at 12 %: 20 (never held under 20 %)", MSBDChargeAdapterLimit(kMSBDChargeLimitOff, 1, 12), 20);
+    // 251: the floor is 50 % (was 20 %: an iPad plugged in again at 5 % after its battery ran flat was held at 20 %, ~1 hour of battery if the power went)
+    Expect("  ... plugged in at 12 %: 50 (charged to the 50 % floor first, never held under it)", MSBDChargeAdapterLimit(kMSBDChargeLimitOff, 1, 12), 50);
+    Expect("  ... plugged in at 5 % (after a dead battery), an 80 % limit: 50, not 20", MSBDChargeAdapterLimit(80, 1, 5), 50);
+    Expect("  ... plugged in at 0 %: 50", MSBDChargeAdapterLimit(80, 1, 0), 50);
+    Expect("  ... plugged in at 49 %: 50; at 50 %: 50; at 51 %: 51 (above the floor: the level it had, as before)",
+           MSBDChargeAdapterLimit(80, 1, 49) == 50 && MSBDChargeAdapterLimit(80, 1, 50) == 50 && MSBDChargeAdapterLimit(80, 1, 51) == 51, 1);
+    Expect("  ... the floor is under every Charge Limit Settings offers (80-95): never above the limit", MSBD_CHARGE_ADAPTER_FLOOR < 80 &&
+           MSBDChargeAdapterLimit(80, 1, 5) <= 80 && MSBDChargeAdapterLimit(95, 1, 5) <= 95, 1);
+    // 251: the plug-in over (MSBDChargePlugInOver(cable read, out since, now, adapter before, adapter now)): not at a blip of the source
+    {
+        MSBDChargeAdapter a = { 10, (long long)0xFFFFFFFFE000400AULL, 0, 77 }, other = { 20, (long long)0xFFFFFFFFE0024005ULL, 0, 99 }, none = { 0, 0, 0, 0 };
+        Expect("plug-in over: never out: no", MSBDChargePlugInOver(1, 0, 1000, a, a), 0);
+        Expect("  ... out 3 s (a hub's drop), seen while out: no", MSBDChargePlugInOver(0, 997, 1000, a, none), 0);
+        Expect("  ... back after 3 s, the same adapter: no (a blip)", MSBDChargePlugInOver(1, 997, 1000, a, a), 0);
+        Expect("  ... back after 7 s with no adapter figure yet: no (cannot tell: the same)", MSBDChargePlugInOver(1, 993, 1000, a, none), 0);
+        Expect("  ... out 21 s (longer than the 20 s grace), seen while out: yes", MSBDChargePlugInOver(0, 979, 1000, a, none), 1);
+        Expect("  ... back after 30 s, the same adapter: yes (a real unplug and plug-in)", MSBDChargePlugInOver(1, 970, 1000, a, a), 1);
+        Expect("  ... back after 3 s with another adapter: yes", MSBDChargePlugInOver(1, 997, 1000, a, other), 1);
+        Expect("  ... a clock that went back: no", MSBDChargePlugInOver(0, 2000, 1000, a, a), 0);
+    }
     Expect("  ... plugged in full: 99 (held full, no top-ups; 100 would be no limit at all)", MSBDChargeAdapterLimit(kMSBDChargeLimitOff, 1, 100), 99);
     Expect("  ... no level yet (-1): the limit as it is", MSBDChargeAdapterLimit(80, 1, -1), 80);
     MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateOnHold, 55, 1), 100, 1, 1, t, sizeof t);
     Expect("footer, Run on Power Adapter on and no limit: on hold now, then what it does", strstr(t, "Charging on hold. iPad is using the power adapter.") == t &&
-           strstr(t, "it runs on the power adapter and its battery keeps the charge it had. Below 20%, iPad charges to 20% first.") != NULL, 1);
+           strstr(t, "it runs on the power adapter and its battery keeps the charge it had. Below 50%, iPad charges to 50% first.") != NULL, 1);
     MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateOnHold, 80, 1), 80, 1, 1, t, sizeof t);
-    Expect("  ... with an 80 % limit: up to 80%", strstr(t, "keeps the charge it had, up to 80%.") != NULL, 1);
+    Expect("  ... with an 80 % limit: up to 80%", strstr(t, "keeps the charge it had, up to 80%. Below 50%, iPad charges to 50% first.") != NULL, 1);
     Expect("Charge to Full Now offered with Run on Power Adapter on and no limit (the state word's level)", MSBDChargeOffersFullNow(MSBDChargeStateWord(kMSBDChargeStateOnHold, 55, 1), 100), 1);
     // a hold or cut an earlier job left with powerd: in the way only when it visibly blocks (MSBDChargeLeftoverInTheWay(hold, cut, action, cable,
     // adapter described, not charging, full, level, cut showing))

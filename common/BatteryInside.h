@@ -77,4 +77,30 @@ static inline MSBDBattInsideBox MSBDBattInsideFillPart(MSBDBattInsideBox fill, d
 static inline int MSBDBattInsideOneInk(double level, MSBDBattInsideInks k) { return level >= 0.55 ? k.fillDark : k.emptyDark; }
 #define MSBD_BATT_INSIDE_BODY_SHARE 0.905   // (the body's share of the view's width: the pin takes the rest)
 #define MSBD_BATT_INSIDE_FONT_SHARE 0.72    // (the number's size against the body's height)
+// While charging (the battery view's chargingState != 0, so not during the Charge Limit's hold), a charging bolt sits right after the number inside
+// the battery body, centred with it as a pair (as iOS draws its own number-in-icon while charging) and masked by the same two-tone fill split: Low
+// Power Mode keeps the fill yellow even while charging, and a nearly empty battery (7 %) has almost no green fill yet, so
+// hiding iPadOS's inline bolt without drawing one beside the number left no charging sign at all.
+#define MSBD_BATT_INSIDE_MAX_SHARE 0.76      // (body share the number + bolt may span: clear of the outline's inner edges)
+#define MSBD_BATT_INSIDE_BOLT_H_SHARE 0.52   // (bolt height against the view's height: inside the fill's inner height)
+#define MSBD_BATT_INSIDE_BOLT_ASPECT 0.58    // (bolt width against its height)
+#define MSBD_BATT_INSIDE_BOLT_GAP_SHARE 0.06 // (gap between the digits and the bolt, against the view's height)
+typedef struct { double scale, textX, boltX, boltY, boltW, boltH, gap; } MSBDBattInsideBoltLayout;
+static inline MSBDBattInsideBoltLayout MSBDBattInsideBoltPlace(double bodyW, double h, double textW) {
+    MSBDBattInsideBoltLayout o = { 1, 0, 0, 0, 0, 0, 0 };
+    if (!(bodyW > 0 && h > 0 && textW >= 0)) return o;
+    double bh = h * MSBD_BATT_INSIDE_BOLT_H_SHARE, bw = bh * MSBD_BATT_INSIDE_BOLT_ASPECT, gap = h * MSBD_BATT_INSIDE_BOLT_GAP_SHARE;
+    double total = textW + gap + bw, maxW = bodyW * MSBD_BATT_INSIDE_MAX_SHARE;
+    if (total > maxW && total > 0) o.scale = maxW / total;
+    if (o.scale < 0.62) o.scale = 0.62;
+    double stw = textW * o.scale;
+    o.gap = gap * o.scale;
+    o.boltW = bw * o.scale; o.boltH = bh * o.scale;
+    double span = stw + o.gap + o.boltW;
+    o.textX = (bodyW - span) / 2.0;
+    if (o.textX < 0) o.textX = 0;
+    o.boltX = o.textX + stw + o.gap;
+    o.boltY = (h - o.boltH) / 2.0;
+    return o;
+}
 #endif

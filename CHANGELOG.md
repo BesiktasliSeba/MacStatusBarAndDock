@@ -2,6 +2,15 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.13
+
+### Improvements
+- Run on Power Adapter in Settings > Battery > Battery Health: plugged in below 50%, the iPad now charges to 50% before it keeps the charge, so more battery is left if the power goes out. It used to stop at 20%.
+
+### Fixes
+- Battery Percentage in Icon in Settings > Status Bar now shows the charging bolt next to the number while the iPad charges, also in Low Power Mode. It used to hide the bolt.
+- Charge Limit and Run on Power Adapter: short power drops, such as from a USB hub, no longer end Charge to Full Now or lower the level Run on Power Adapter keeps.
+
 ## 1.8.9.12
 
 ### New

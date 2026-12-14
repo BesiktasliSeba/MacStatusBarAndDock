@@ -64,12 +64,12 @@ import sys
 src = open('make-crashmap.py').read().rstrip()
 assert src.endswith('main()'); g = {'__name__': 'bi'}; exec(compile(src[:-len('main()')], 'make-crashmap.py', 'exec'), g)
 targets, images, rules, titles = g['load_rules'](sys.argv[1]); hits = [0] * len(rules); im = images['MacStatusBarCore']['target']
-for name in ['_DMBattInsideOne', '_DMBattInsideLabel', '_DMBattInsideSide', '_DMBattInsideFillLayer', '_DMBattInsideRGBA', '_DMBattInsidePowerChanged',
+for name in ['_DMBattInsideOne', '_DMBattInsideLabel', '_DMBattInsideBoltPath', '_DMBattInsideBolt', '_DMBattInsideSide', '_DMBattInsideFillLayer', '_DMBattInsideRGBA', '_DMBattInsidePowerChanged',
              '___DMBattInsidePowerChanged_block_invoke', '___DMBattInsideApplyPref_block_invoke']:
     print(g['classify']('MacStatusBarCore', name, 'MSBDSystemMenus.m', '', rules, im, hits), end=' ')
 EOF
 )
-  if [ "$o" = "batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside " ]; then
+  if [ "$o" = "batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside batteryPercentInside " ]; then
     [ -n "$q" ] || echo "PASS  crashmap-rules.txt: the number's new functions are Battery Percentage in Icon's (classified with make-crashmap.py's own code)"
   else [ -n "$q" ] || echo "FAIL  crashmap-rules.txt: the number's functions classify as: $o"; n=$((n + 1)); fi
   return $n
@@ -148,5 +148,8 @@ if [ -z "$BI_MENU_H$BI_INSIDE_H" ]; then
   mtf "the number not placed again when the hold changes the battery's state" menu 's/\n    if \(changed\) DMBattInsideBar\(fg\);//'
   mtf "the hold's start not taken as a change of the fill" menu 's/\[v layoutIfNeeded\]; changed = YES; \}/[v layoutIfNeeded]; }/'
   mtf "the hold's end not taken as a change of the fill" menu 's/\[v setNeedsLayout\];\n        return changed;/[v setNeedsLayout];\n        return NO;/'
+  mtf "no charging bolt drawn beside the number while charging (252: Low Power Mode / 7 % shows no charging sign)" menu 's/BOOL bolt = canHideBolt &&/BOOL bolt = 0 &&/'
+  mtf "the charging bolt stays drawn during a Charge Limit hold" menu 's/\? \(\(\(long long \(\*\)\(id, SEL\)\)objc_msgSend\)\(v, NSSelectorFromString\(\@"chargingState"\)\) != 0\) : b\.charging/? b.charging : b.charging/'
+  mtf "DMBattHoldOne's own setChargingState:0 clobbers kBattHoldOwnKey so ending a hold stays at state 0" menu 's/if \(gBattHoldSettingZero\) return NO;/if (0 && gBattHoldSettingZero) return NO;/'
 fi
 exit $rc

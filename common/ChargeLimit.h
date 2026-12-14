@@ -202,13 +202,21 @@ static inline int MSBDChargeStayAwakePaused(int action, int state, MSBDBattWhyIn
 // Run on Power Adapter (KT, 6 Nov: "run fully on the charger, without relying on the battery"): while plugged in, the battery is held where it was
 // when the cable went in (or when the option was switched on) -- the adapter powers iPad, the battery neither charges nor runs it -- with the
 // Charge Limit's own hold, band and checks: the level it holds is the limit MSBDChargeDecide works to. Never above the Charge Limit when one is set
-// (plugged in above it: the limit's own rules, coming down to it), never under 20 % (charged to 20 % first), and at most 99 % (plugged in full: held
-// full, no top-ups). Off: the Charge Limit as it is. A load the adapter cannot carry draws the battery down under the hold, and 5 % under the level
-// it charges back to it (as a Mac does). Where the hold does not take, nothing is held (MSBDChargeIn holdIgnored). The monthly full charge (only
-// with a Charge Limit set) leaves the battery full: the helper then holds "full" (levelAtPlugIn 100), so it comes back down to the limit after it.
+// (plugged in above it: the limit's own rules, coming down to it), never under MSBD_CHARGE_ADAPTER_FLOOR (charged to it first), and at most 99 %
+// (plugged in full: held full, no top-ups). Off: the Charge Limit as it is. A load the adapter cannot carry draws the battery down under the hold,
+// and 5 % under the level it charges back to it (as a Mac does). Where the hold does not take, nothing is held (MSBDChargeIn holdIgnored). The
+// monthly full charge (only with a Charge Limit set) leaves the battery full: the helper then holds "full" (levelAtPlugIn 100), so it comes back
+// down to the limit after it.
+// 251 (KT 14 Dec): the floor was 20 %. An 18.5 iPad whose hub lost its power overnight ran flat; plugged in again at 4-6 % it charged to 20 % and
+// was held there, with ~1 hour of battery left if the power went again (the same iPad: 100 -> 82 % in an hour on its battery, kept awake, 9 Dec;
+// 72 % -> 5 % in ~5 hours with the hub on it, 13-14 Dec), and parked on iPadOS's own low-battery level (its 20 % alert and Low Power Mode offer).
+// 50 % is the floor: ~2.8 hours at that rate, and about where a lithium-ion battery kept for weeks ages least (Apple's battery advice for storing a
+// device: around 50 %), so the feature's purpose -- no cycling for an iPad that stays plugged in -- is kept: above 50 % the level at plug-in is
+// held as before; only an iPad plugged in below it charges first. Never above the Charge Limit (80 % at least).
+#define MSBD_CHARGE_ADAPTER_FLOOR 50
 static inline int MSBDChargeAdapterLimit(int limit, int runOnAdapter, int levelAtPlugIn) {
     if (!runOnAdapter || levelAtPlugIn < 0) return limit;
-    int at = levelAtPlugIn < 20 ? 20 : levelAtPlugIn > 99 ? 99 : levelAtPlugIn;
+    int at = levelAtPlugIn < MSBD_CHARGE_ADAPTER_FLOOR ? MSBD_CHARGE_ADAPTER_FLOOR : levelAtPlugIn > 99 ? 99 : levelAtPlugIn;
     return MSBDChargeLimitOn(limit) && limit < at ? limit : at;
 }
 
@@ -374,6 +382,20 @@ static inline double MSBDChargeSinceLastBlip(const MSBDChargeBlips *c, double t)
     for (int i = 0; i < MSBD_CHARGE_BLIP_RING; i++) if (c->at[i] > last) last = c->at[i];
     return last > 0 && t >= last ? t - last : -1;
 }
+// 251: the plug-in's own memory -- Run on Power Adapter's level, Charge to Full Now, a hold or cut given up for the plug-in, what the hold was seen
+// to do -- ends with the plug-in, not with a blip. MSBDChargeBlipStep counts the cable as in through a blip only while the job's cut or hold is up;
+// with nothing of ours up (charging toward the level, Charge to Full Now, "can't pause") a look in the drop reads the cable as out, and until 251
+// each such look ended the plug-in: Run on Power Adapter took the level anew when the power came back (the 18.5 iPad, 14 Dec 09:10-09:15: "held at
+// 20 %" three times in 5 minutes, a 7 s drop among them), so a battery drawn 5 % under its level and charging back was held 1-5 % lower after a
+// drop (and again, and again, on a hub that drops every few minutes), and a drop ended Charge to Full Now. Over: out for longer than the blip grace
+// (at a look while out, or at the look that sees it back), or another adapter back (kind, ID, name; no figure on one side: the same, as
+// MSBDChargeBlipStep). outSince: when the cable was first read out (0: in at every look), outAdapter: the adapter at the last look that read it in.
+static inline int MSBDChargePlugInOver(int pluggedRead, double outSince, double now, MSBDChargeAdapter outAdapter, MSBDChargeAdapter adapterNow) {
+    if (outSince <= 0 || now < outSince) return 0;
+    if (now - outSince > MSBD_CHARGE_BLIP_GRACE) return 1;
+    if (!pluggedRead) return 0;
+    return !(outAdapter.watts <= 0 || adapterNow.watts <= 0 || MSBDChargeSameAdapter(outAdapter, adapterNow));
+}
 // The source is unstable (MSBDChargeIn unstable) after 3 blips within 10 minutes (9 Dec: 4 within 47 s at 12:26-12:27; on hold, a blip every
 // ~6.5 s). Not 2: a person re-seating a cable twice is not a hub that collapses. Marked for the plug-in, with the adapter it was seen with
 // (MSBDChargeUnstableKept); never remembered across a real unplug: a good USB-C PD charger reads the same kind and name as a weak one, and on the
@@ -459,9 +481,10 @@ static inline void MSBDChargeFooterText(uint64_t word, int limitPref, int comeDo
         }
     }
     if (runOnAdapter && MSBDChargeLimitOn(limit) && comeDown) snprintf(buf, n, "%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge "
-                                                         "it had, up to %d%%. Below 20%%, iPad charges to 20%% first.", now, limit);
-    else if (runOnAdapter) snprintf(buf, n, "%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge it had. Below 20%%, "
-                                    "iPad charges to 20%% first.", now);
+                                                         "it had, up to %d%%. Below %d%%, iPad charges to %d%% first.", now, limit,
+                                                         MSBD_CHARGE_ADAPTER_FLOOR, MSBD_CHARGE_ADAPTER_FLOOR);
+    else if (runOnAdapter) snprintf(buf, n, "%sWhile iPad is plugged in, it runs on the power adapter and its battery keeps the charge it had. Below %d%%, "
+                                    "iPad charges to %d%% first.", now, MSBD_CHARGE_ADAPTER_FLOOR, MSBD_CHARGE_ADAPTER_FLOOR);
     else if (on && comeDown) snprintf(buf, n, "%sWhile iPad is plugged in, charging stops at %d%% to reduce battery wear and starts again at %d%%. About once a "
                                       "month iPad charges to 100%% to keep its battery reading accurate.", now, limit, limit - 5);
     else if (on) snprintf(buf, n, "%sWhile iPad is plugged in, charging stops at %d%% to reduce battery wear and starts again at %d%%. Plugged in above "

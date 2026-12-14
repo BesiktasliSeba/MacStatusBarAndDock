@@ -72,7 +72,7 @@ The Mac look is on right after install, and most features have their own switch.
 ### Charge Limit and Run on Power Adapter
 
 - Charge Limit in Settings > Battery > Battery Health (Battery Health & Charging on iPadOS 16 to 18) stops charging at 80, 85, 90 or 95% while the iPad stays plugged in, and starts again 5% lower. Plugged in above the limit, the iPad uses its battery down to the limit first, and about once a month it charges to 100% to keep its battery reading accurate.
-- Run on Power Adapter, on the same page: while the iPad is plugged in, the power adapter runs it and the battery keeps the charge it had, as on a Mac. Below 20%, it charges to 20% first. Both are off until you turn them on.
+- Run on Power Adapter, on the same page: while the iPad is plugged in, the power adapter runs it and the battery keeps the charge it had, as on a Mac. Below 50%, it charges to 50% first. Both are off until you turn them on.
 - While either one holds the charge, the battery rests: almost no charge cycles and less wear. I measured 0 mA going into or out of the battery during the hold on all four test iPads, iPadOS 15 to 18.
 - The battery menu shows where charging stands, such as Charging On Hold at 80%, and has Charge to Full Now for the days you need a full battery. On iPadOS 16 and 17, while charging is held, the menu bar's battery shows a plug instead of the charging bolt.
 - Current limits: under heavy load the battery can still help the adapter in short bursts. With some fast USB-C adapters, an iPad plugged in above the limit stays there until you unplug it, instead of coming down. If an iPad can't pause charging with an adapter, Settings and the battery menu say so and it charges as usual.

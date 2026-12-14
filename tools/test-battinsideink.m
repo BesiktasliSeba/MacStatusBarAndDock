@@ -54,7 +54,15 @@ static int MSBDBattPowerSteadyOn(uint64_t word) { (void)word; return 0; }   // (
 static int MSBDCrashSkipped(const char *piece) { return 0; }
 #include "bi-plug.inc"
 #include "bi-hold.inc"
-static void DMBattHoldHookInit(void) {}   // (StatusBar.x: iOS's own later -setChargingState: calls kept at 0 -- none come here)
+static void (*o_TestBattHoldSet)(id, SEL, long long);
+static void TestBattHoldSet(id self, SEL _cmd, long long state) { DMBattHoldTakes(self, &state); o_TestBattHoldSet(self, _cmd, state); }
+static void DMBattHoldHookInit(void) {   // (as MSBDMenuBarSize.x hooks _UIBatteryView -setChargingState: on the iPad)
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Method m = class_getInstanceMethod(NSClassFromString(@"_UIBatteryView"), sel_registerName("setChargingState:"));
+    if (m) o_TestBattHoldSet = (void (*)(id, SEL, long long))method_setImplementation(m, (IMP)TestBattHoldSet);
+}
 #undef notify_register_dispatch
 
 static int gFails, gChecks;
@@ -198,6 +206,21 @@ static void CheckReads(Spec s, Measure m, NSString *extra) {
     Check(Reads(m), [NSString stringWithFormat:@"%@%@: %d glyph pixels measured (%d on edges), worst ratio %.2f, %d below 3, %d not in their side's ink%@",
                      Describe(s), extra ?: @"", m.core - m.skipped, m.skipped, m.worst, m.low, m.wrong, m.split >= 0 ? [NSString stringWithFormat:@" (the fill's edge at %.2f pt)", m.split] : @""]);
 }
+static int GlyphSpanPx(UIView *bar, UIView *v, int *coreOut) {   // (horizontal pixel span and core pixel count of our rendered overlay)
+    Sharp(v);
+    Img number = RenderNumber(bar, v);
+    int minX = number.w, maxX = -1, core = 0;
+    for (int y = 0; y < number.h; y++) for (int x = 0; x < number.w; x++) {
+        if (number.px[((size_t)y * number.w + x) * 4 + 3] >= 217) {
+            core++;
+            if (x < minX) minX = x;
+            if (x > maxX) maxX = x;
+        }
+    }
+    free(number.px);
+    if (coreOut) *coreOut = core;
+    return maxX >= minX ? (maxX - minX + 1) : 0;
+}
 static const int kLevels[] = { 5, 20, 35, 50, 55, 65, 75, 90, 100 };
 
 // ---- scenarios -------------------------------------------------------------------------------------------------------------------------------
@@ -210,19 +233,30 @@ static void Levels(const char *cls) {   // KT's levels, a light and a dark bar
         CheckReads(s, Measured(bar, v), nil);
     }
 }
-static void States(const char *cls) {   // the fill's other colours: green while charging (the bolt off while the number shows), yellow in Low Power Mode
+static void States(const char *cls) {   // green while charging, yellow in Low Power Mode, and charging IN Low Power Mode (252: bolt drawn beside the number whenever charging)
     DMBattInsideApplyPref(YES);
-    const int levels[] = { 35, 55, 65, 90 };
-    for (int dark = 0; dark < 2; dark++) for (int st = 0; st < 2; st++) for (int i = 0; i < 4; i++) {
-        Spec s = { cls, dark, levels[i], st == 0 ? 1 : 0, st == 1, NO };
+    const int levels[] = { 7, 35, 55, 65, 90 };
+    for (int dark = 0; dark < 2; dark++) for (int st = 0; st < 3; st++) for (int i = 0; i < 5; i++) {
+        BOOL chg = (st == 0 || st == 2), sav = (st == 1 || st == 2);
+        Spec s = { cls, dark, levels[i], chg ? 1 : 0, sav, NO };
         UIView *v, *bar = MakeBar(s, &v);
-        Pass(bar, s.percent, st == 0);
+        Pass(bar, s.percent, chg);
         Measure m = Measured(bar, v);
-        if (st == 0) {
+        Spec base = { cls, dark, levels[i], 0, sav, NO };
+        UIView *bv, *bbar = MakeBar(base, &bv);
+        Pass(bbar, base.percent, NO);
+        int core = 0, baseCore = 0;
+        int span = GlyphSpanPx(bar, v, &core), baseSpan = GlyphSpanPx(bbar, bv, &baseCore);
+        if (chg) {
             BOOL bolt = ((BOOL (*)(id, SEL))objc_msgSend)(v, sel_registerName("showsInlineChargingIndicator"));
-            CheckReads(s, m, bolt ? @" [the bolt still on]" : nil);
-            if (bolt) Check(NO, @"  the bolt gives way to the number");
-        } else CheckReads(s, m, nil);
+            BOOL ourBolt = span >= baseSpan + (int)(2.5 * kScale) && core >= baseCore + 25;
+            CheckReads(s, m, bolt ? @" [iPadOS's inline bolt still on]" : !ourBolt ? @" [no charging bolt beside the number]" : @" (charging bolt beside the number)");
+            if (bolt) Check(NO, @"  iPadOS's centred bolt gives way to the number + bolt");
+            Check(ourBolt, [NSString stringWithFormat:@"  %@: charging bolt drawn beside %d (span %.2f vs %.2f pt unplugged, %d vs %d core px)",
+                            Describe(s), s.percent, span / kScale, baseSpan / kScale, core, baseCore]);
+        } else {
+            CheckReads(s, m, nil);
+        }
     }
 }
 // Right to left the battery draws its fill from the right, all of its layers mirrored by its own sublayer transform (our two copies of the
@@ -394,17 +428,22 @@ static void Hold(const char *cls) {
     UIView *v, *bar = MakeBar(s, &v);
     [gCopies addObject:bar];
     gWord = 0; LayoutPass(bar, 79, YES);
+    int chgSpan = GlyphSpanPx(bar, v, NULL);
     CheckReads(s, Measured(bar, v), @" (charging, no hold yet)");
     gWord = 1;   // (the job reaches the limit and holds: its notification, no layout of the bar)
     if (gChargeState) gChargeState(1); else Check(NO, @"the job's notification is listened to");
     [bar layoutIfNeeded];
     s.charging = 0;
+    int holdSpan = GlyphSpanPx(bar, v, NULL);
     CheckReads(s, Measured(bar, v), [NSString stringWithFormat:@" (the hold from the job's notification: state %lld, the fill the icon's black)", State(v)]);
-    gWord = 0;   // (the hold ends: iOS's state back)
+    Check(State(v) == 0 && chgSpan >= holdSpan + (int)(2.5 * kScale), [NSString stringWithFormat:@"  on hold: state 0 and the charging bolt goes away (span %.2f -> %.2f pt)", chgSpan / kScale, holdSpan / kScale]);
+    gWord = 0;   // (the hold ends: iOS's state back, without iPadOS sending a new setChargingState:)
     if (gChargeState) gChargeState(1);
     [bar layoutIfNeeded];
     s.charging = 1;
+    int backSpan = GlyphSpanPx(bar, v, NULL);
     CheckReads(s, Measured(bar, v), [NSString stringWithFormat:@" (the hold's end from the job's notification: state %lld, the fill green again)", State(v)]);
+    Check(State(v) == 1 && backSpan >= holdSpan + (int)(2.5 * kScale), [NSString stringWithFormat:@"  hold ended: state %lld restored (kBattHoldOwnKey kept) and the charging bolt is back (span %.2f pt)", State(v), backSpan / kScale]);
     Spec t = { cls, NO, 79, 1, NO, NO };
     UIView *w, *other = MakeBar(t, &w);
     [gCopies addObject:other];

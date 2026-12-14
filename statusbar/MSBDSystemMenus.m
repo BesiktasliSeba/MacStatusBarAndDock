@@ -2309,8 +2309,8 @@ static void DMBattCoverAX(UIView *fg, NSArray<UIView *> *views, BOOL cover) {
 // pixels, the one on top masked to the fill's rect as the battery view draws it now (its own fill layer) and the other to the rest; their
 // colours: common/BatteryInside.h MSBDBattInsideInksFor, from the icon's colour and the fill's as iPadOS draws it (red, green, yellow).
 static BOOL gBattInsideOn = NO;
-static const void *kBattInsideLabelKey = &kBattInsideLabelKey, *kBattInsideBoltKey = &kBattInsideBoltKey, *kBattInsideFillLabelKey = &kBattInsideFillLabelKey, *kBattInsideToldKey = &kBattInsideToldKey, *kBattInsideStateKey = &kBattInsideStateKey;
-typedef struct { double w, h; int percent; BOOL split, restDark, fillDark, hasFill; MSBDBattInsideBox part; } DMBattInsideApplied;
+static const void *kBattInsideLabelKey = &kBattInsideLabelKey, *kBattInsideBoltKey = &kBattInsideBoltKey, *kBattInsideFillLabelKey = &kBattInsideFillLabelKey, *kBattInsideToldKey = &kBattInsideToldKey, *kBattInsideStateKey = &kBattInsideStateKey, *kBattInsideGlyphKey = &kBattInsideGlyphKey;
+typedef struct { double w, h; int percent; BOOL bolt, split, restDark, fillDark, hasFill; MSBDBattInsideBox part; } DMBattInsideApplied;
 static CFTimeInterval gBattInsideReadAt = -100;   // (set back by the power state's changes, DMBattInsideApplyPref)
 static DMBattInfo DMBattInsideNow(void) {   // (a bar is laid out often: asked once every 5 s, or when the power state says so)
     static DMBattInfo cached;
@@ -2323,6 +2323,31 @@ static UILabel *DMBattInsideLabel(UIView *v) {   // (one copy of the number, mas
     label.userInteractionEnabled = NO; label.isAccessibilityElement = NO;
     [v addSubview:label];
     return label;
+}
+static CGPathRef DMBattInsideBoltPath(CGRect r) {   // (a sharp charging bolt beside the number inside r: top slant, middle step, bottom point)
+    CGMutablePathRef p = CGPathCreateMutable();
+    CGFloat x = r.origin.x, y = r.origin.y, w = r.size.width, h = r.size.height;
+    CGPathMoveToPoint(p, NULL, x + w * 0.58, y);
+    CGPathAddLineToPoint(p, NULL, x + w * 0.04, y + h * 0.54);
+    CGPathAddLineToPoint(p, NULL, x + w * 0.46, y + h * 0.54);
+    CGPathAddLineToPoint(p, NULL, x + w * 0.40, y + h);
+    CGPathAddLineToPoint(p, NULL, x + w * 0.96, y + h * 0.46);
+    CGPathAddLineToPoint(p, NULL, x + w * 0.54, y + h * 0.46);
+    CGPathCloseSubpath(p);
+    return p;
+}
+static void DMBattInsideBolt(UILabel *label, CGPathRef path, UIColor *colour) {   // (drawn inside each copy's layer so its fill/empty mask splits the bolt too)
+    CAShapeLayer *s = objc_getAssociatedObject(label, kBattInsideGlyphKey);
+    if (!path) { if (s) s.hidden = YES; return; }
+    if (!s) {
+        s = [CAShapeLayer layer];
+        objc_setAssociatedObject(label, kBattInsideGlyphKey, s, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [label.layer addSublayer:s];
+    }
+    s.frame = label.layer.bounds;
+    s.path = path;
+    s.fillColor = colour.CGColor;
+    s.hidden = NO;
 }
 static CAShapeLayer *DMBattInsideSide(UILabel *label, CGPathRef path) {   // (its mask: the fill's rect, or the rest -- the label's bounds less that rect; nil when unsplit)
     if (!path) { if (label.layer.mask) label.layer.mask = nil; return nil; }
@@ -2368,12 +2393,28 @@ __attribute__((noinline)) static void DMBattInsideOne(UIView *v, BOOL shown, DMB
     }
     CGSize size = v.bounds.size;
     double level = b.percent / 100.0;
+    BOOL bolt = canHideBolt && (DMBattTypes(v, @"chargingState", "q16@0:8")
+        ? (((long long (*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"chargingState")) != 0) : b.charging);
+    char text[8]; MSBDBattInsideText(level, text, sizeof text);
+    NSString *number = [NSString stringWithUTF8String:text];
+    double bodyW = size.width * MSBD_BATT_INSIDE_BODY_SHARE, baseFontSize = MAX(6.0, size.height * MSBD_BATT_INSIDE_FONT_SHARE);
+    UIFont *font = [UIFont systemFontOfSize:baseFontSize weight:UIFontWeightBold];
+    MSBDBattInsideBoltLayout boltBox = { 1, 0, 0, 0, 0, 0, 0 };
+    CGFloat shiftX = 0, boltInLabelX = 0;
+    if (bolt && bodyW > 0 && size.height > 0) {
+        CGFloat rawW = [number sizeWithAttributes:@{ NSFontAttributeName: font }].width;
+        boltBox = MSBDBattInsideBoltPlace(bodyW, size.height, rawW);
+        if (boltBox.scale < 0.9999) font = [UIFont systemFontOfSize:MAX(5.0, baseFontSize * boltBox.scale) weight:UIFontWeightBold];
+        CGFloat stw = [number sizeWithAttributes:@{ NSFontAttributeName: font }].width;
+        shiftX = -(CGFloat)((boltBox.gap + boltBox.boltW) / 2.0);
+        boltInLabelX = (CGFloat)(bodyW / 2.0 + stw / 2.0 + boltBox.gap);
+    }
     UIColor *icon = DMBattTypes(v, @"fillColor", "@16@0:8") ? ((UIColor *(*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"fillColor")) : v.tintColor;
     UIColor *fillColour = DMBattTypes(v, @"_batteryFillColor", "@16@0:8") ? ((UIColor *(*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"_batteryFillColor")) : nil;   // (the fill's, as iPadOS draws it)
     double ic[4], fc[4];
     DMBattInsideRGBA(icon, v.traitCollection, ic); DMBattInsideRGBA(fillColour ?: icon, v.traitCollection, fc);
     MSBDBattInsideInks inks = MSBDBattInsideInksFor(ic[0], ic[1], ic[2], fc[0], fc[1], fc[2], fc[3]);
-    CGRect frame = CGRectMake(0, 0, size.width * MSBD_BATT_INSIDE_BODY_SHARE, size.height);
+    CGRect frame = CGRectMake(shiftX, 0, bodyW, size.height);
     // the fill's rect in the number's coordinates (right to left too: the battery draws its fill from the right there), its corners as the battery
     // rounds them (on the static battery they are drawn into its image, not set on the layer)
     CALayer *fill = DMBattInsideFillLayer(v);
@@ -2386,24 +2427,22 @@ __attribute__((noinline)) static void DMBattInsideOne(UIView *v, BOOL shown, DMB
         part = MSBDBattInsideFillPart((MSBDBattInsideBox){ r.origin.x, r.origin.y, r.size.width, r.size.height, radius }, frame.size.width, frame.size.height);
     }
     BOOL split = part.w > 0, restDark = fill ? inks.emptyDark : MSBDBattInsideOneInk(level, inks);   // (no fill to read: one colour, by the level)
-    DMBattInsideApplied cur = { size.width, size.height, b.percent, split, restDark, (BOOL)inks.fillDark, fill != nil, part };
+    DMBattInsideApplied cur = { size.width, size.height, b.percent, bolt, split, restDark, (BOOL)inks.fillDark, fill != nil, part };
     NSValue *prevVal = objc_getAssociatedObject(v, kBattInsideStateKey);
     DMBattInsideApplied prev;
     BOOL same = NO;
     if (prevVal && strcmp(prevVal.objCType, @encode(DMBattInsideApplied)) == 0) {
         [prevVal getValue:&prev];
-        same = prev.percent == cur.percent && prev.split == cur.split && prev.restDark == cur.restDark && prev.fillDark == cur.fillDark && prev.hasFill == cur.hasFill
+        same = prev.percent == cur.percent && prev.bolt == cur.bolt && prev.split == cur.split && prev.restDark == cur.restDark && prev.fillDark == cur.fillDark && prev.hasFill == cur.hasFill
             && fabs(prev.w - cur.w) < 1e-4 && fabs(prev.h - cur.h) < 1e-4
             && (!cur.split || (fabs(prev.part.x - cur.part.x) < 1e-4 && fabs(prev.part.y - cur.part.y) < 1e-4 && fabs(prev.part.w - cur.part.w) < 1e-4 && fabs(prev.part.h - cur.part.h) < 1e-4 && fabs(prev.part.r - cur.part.r) < 1e-4))
             && !label.hidden && onFill.hidden == !split && (!split || (label.layer.mask != nil && onFill.layer.mask != nil));
     }
     if (!same) {
-        char text[8]; MSBDBattInsideText(level, text, sizeof text);
-        UIFont *font = [UIFont systemFontOfSize:MAX(6.0, size.height * MSBD_BATT_INSIDE_FONT_SHARE) weight:UIFontWeightBold];
-        NSString *number = [NSString stringWithUTF8String:text];
         for (UILabel *l in @[label, onFill]) { l.font = font; l.text = number; l.frame = frame; }
         label.textColor = restDark ? [UIColor blackColor] : [UIColor whiteColor];
         onFill.textColor = inks.fillDark ? [UIColor blackColor] : [UIColor whiteColor];
+        CGPathRef boltPath = bolt && boltBox.boltW > 0 ? DMBattInsideBoltPath(CGRectMake(boltInLabelX, (CGFloat)boltBox.boltY, (CGFloat)boltBox.boltW, (CGFloat)boltBox.boltH)) : NULL;
         CGPathRef over = split ? CGPathCreateWithRoundedRect(CGRectMake(part.x, part.y, part.w, part.h), part.r, part.r, NULL) : NULL;
         CGMutablePathRef rest = split ? CGPathCreateMutable() : NULL;
         if (rest) {
@@ -2412,18 +2451,20 @@ __attribute__((noinline)) static void DMBattInsideOne(UIView *v, BOOL shown, DMB
         }
         [CATransaction begin]; [CATransaction setDisableActions:YES];   // (the masks are layers of their own: no animation of theirs)
         DMBattInsideSide(label, rest); DMBattInsideSide(onFill, over);
+        DMBattInsideBolt(label, boltPath, label.textColor); DMBattInsideBolt(onFill, boltPath, onFill.textColor);
         [CATransaction commit];
+        if (boltPath) CGPathRelease(boltPath);
         if (rest) CGPathRelease(rest);
         if (over) CGPathRelease(over);
         label.hidden = NO; onFill.hidden = !split;
         objc_setAssociatedObject(v, kBattInsideStateKey, [NSValue valueWithBytes:&cur objCType:@encode(DMBattInsideApplied)], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    int told = (fill ? 1 : 0) | (split ? 2 : 0) | (inks.fillDark ? 4 : 0) | (restDark ? 8 : 0);   // (each change of how it is drawn, once)
+    int told = (fill ? 1 : 0) | (split ? 2 : 0) | (inks.fillDark ? 4 : 0) | (restDark ? 8 : 0) | (bolt ? 16 : 0);   // (each change of how it is drawn, once)
     NSNumber *was = objc_getAssociatedObject(v, kBattInsideToldKey);
     if (was && was.intValue == told) return;
     objc_setAssociatedObject(v, kBattInsideToldKey, @(told), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (!fill) DMLog([NSString stringWithFormat:@"[battinside] %@ at %d %%: no fill layer as read (-fillLayer %s): the number in one colour, %@", NSStringFromClass([v class]), b.percent, DMBattTypesOf(v, @"fillLayer"), restDark ? @"black" : @"white"]);
-    else DMLog([NSString stringWithFormat:@"[battinside] %@ at %d %%: %@ over the fill (%.2f %.2f %.2f), %@ over the rest, split at %.1f of %.1f pt", NSStringFromClass([v class]), b.percent,
+    if (!fill) DMLog([NSString stringWithFormat:@"[battinside] %@ at %d %%%@: no fill layer as read (-fillLayer %s): the number in one colour, %@", NSStringFromClass([v class]), b.percent, bolt ? @" (bolt)" : @"", DMBattTypesOf(v, @"fillLayer"), restDark ? @"black" : @"white"]);
+    else DMLog([NSString stringWithFormat:@"[battinside] %@ at %d %%%@: %@ over the fill (%.2f %.2f %.2f), %@ over the rest, split at %.1f of %.1f pt", NSStringFromClass([v class]), b.percent, bolt ? @" (bolt)" : @"",
                 inks.fillDark ? @"black" : @"white", fc[0], fc[1], fc[2], inks.emptyDark ? @"black" : @"white", split ? part.x + part.w : 0.0, frame.size.width]);
 }
 // One switch (1.8.7.4 round 2, KT 14 Nov: "currently I have to toggle it on first and then turn off the battery percentage in the battery
@@ -2597,7 +2638,9 @@ static BOOL DMBattSteadyTakes(id battery, long long *state) {
     return YES;
 }
 // The hook's question: a battery we keep at state 0 takes `state` as iOS's own (given back later) and is set to 0 instead.
+static BOOL gBattHoldSettingZero = NO;
 static BOOL DMBattHoldTakes(id battery, long long *state) {
+    if (gBattHoldSettingZero) return NO;   // (our own setChargingState:0 when a hold begins: never overwrites kBattHoldOwnKey or gBattPowerDeb)
     if (!objc_getAssociatedObject(battery, kBattHoldMarkKey)) return DMBattSteadyTakes(battery, state);
     objc_setAssociatedObject(battery, kBattHoldOwnKey, @(*state), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     *state = 0;
@@ -2645,7 +2688,7 @@ __attribute__((noinline)) static BOOL DMBattHoldOne(UIView *v, BOOL hold) {
         objc_setAssociatedObject(v, kBattHoldMarkKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     BOOL changed = NO;
-    if (((long long (*)(id, SEL))objc_msgSend)(v, get) != 0) { long long s = 0; ((void (*)(id, SEL, long long))objc_msgSend)(v, set, s); [v layoutIfNeeded]; changed = YES; }
+    if (((long long (*)(id, SEL))objc_msgSend)(v, get) != 0) { long long s = 0; gBattHoldSettingZero = YES; ((void (*)(id, SEL, long long))objc_msgSend)(v, set, s); gBattHoldSettingZero = NO; [v layoutIfNeeded]; changed = YES; }
     UILabel *number = objc_getAssociatedObject(v, kBattInsideLabelKey);
     CGSize size = v.bounds.size;
     MSBDBattPlugBox b = MSBDBattPlugPlace(size.width, size.height);
