@@ -313,6 +313,8 @@ static const char *const kMSBDHookList[][4] = {   // class, selector, +/-, sourc
     {"SBCommandTabController", "launchCurrentSelectedApplication", "-", "statusbar/StatusBar.x"},
     {"SpringBoard", "launchApplicationWithIdentifier:suspended:", "-", "statusbar/StatusBar.x"},
     {"SBApplication", "isMedusaCapable", "-", "statusbar/StatusBar.x"},
+    {"SBToAppsWorkspaceTransaction", "transactionWillBeginLayoutTransition:", "-", "statusbar/MSBDWindowCore.x"},
+    {"SBFloatingDockBehaviorAssertion", "initWithFloatingDockController:visibleProgress:animated:gesturePossible:atLevel:reason:withCompletion:", "-", "statusbar/MSBDWindowCore.x"},
     {"SBMainSwitcherViewController", "viewWillAppear:", "-", "statusbar/StatusBar.x"},
     {"SBMainSwitcherControllerCoordinator", "viewWillAppearForSwitcherViewController:", "-", "statusbar/StatusBar.x"},
     {"SBMainSwitcherControllerCoordinator", "switcherControllerViewWillAppear:animated:", "-", "statusbar/StatusBar.x"},

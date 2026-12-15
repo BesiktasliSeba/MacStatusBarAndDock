@@ -97,6 +97,7 @@ MSBD_INTERNAL NSString *MSBDWinCore_DMBoolStr(id obj, NSString *name) { return D
 MSBD_INTERNAL BOOL MSBDWinCore_DMControlCenterActive(void) { return DMControlCenterActive(); }
 MSBD_INTERNAL BOOL MSBDWinCore_DMGARefuses(NSString *what) { return DMGARefuses(what); }
 MSBD_INTERNAL BOOL MSBDWinCore_DMAppNeedsFullScreen(NSString *bundleID) { return DMAppNeedsFullScreen(bundleID); }
+MSBD_INTERNAL int MSBDWinCore_DMAppMedusaFlagOnly(NSString *bundleID, NSString **why) { return DMAppMedusaFlagOnly(bundleID, why); }
 MSBD_INTERNAL id MSBDWinCore_DMSwitcherController(void) { return DMSwitcherController(); }
 MSBD_INTERNAL BOOL MSBDWinCore_DMWaitForContextMenu(NSString *key, dispatch_block_t again) { return DMWaitForContextMenu(key, again); }
 MSBD_INTERNAL BOOL MSBDWinCore_DMStarting(void) { return DMStarting(); }

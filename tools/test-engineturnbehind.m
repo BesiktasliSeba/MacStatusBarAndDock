@@ -225,6 +225,7 @@ static void DMSendToWindow(NSString *b) { [gTOpened addObject:b]; }
 static void DMFitRejoinAfterFullScreen(NSString *b) { (void)b; }
 static void DMStageCoverPrepare(BOOL forEntrance) { (void)forEntrance; }
 static void DMAerialTrigger(NSString *b, CGRect f) { (void)f; [gTOpened addObject:b]; }
+static void DMGoingWindowStart(NSString *b) { (void)b; }
 static NSString *DMCurrentLayoutName(void) { return @""; }
 static void DMOwnHome(void (^home)(void)) { if (home) home(); }
 static BOOL DMMSWQuietTransition(NSString *open, NSString *why) { (void)open; (void)why; return NO; }

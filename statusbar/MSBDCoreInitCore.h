@@ -440,6 +440,7 @@ extern MSBD_INTERNAL id (**MSBDLeg_o_ZGAddBlock_ref(void))(id, SEL, NSString *, 
 #endif
 MSBD_INTERNAL void MSBDWindowCoreMainHooksInit(void);
 MSBD_INTERNAL void MSBDWin_EngineMedusaInit(void);
+MSBD_INTERNAL void MSBDWin_EngineDockTurnInit(void);
 MSBD_INTERNAL void MSBDWin_WindowingOffInit(void);
 MSBD_INTERNAL void MSBDWin_SceneMonitorGuardInit(void);
 MSBD_INTERNAL BOOL MSBDWin_DMAerialBuildTested(void);

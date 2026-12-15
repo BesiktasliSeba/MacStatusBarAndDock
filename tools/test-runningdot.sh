@@ -40,4 +40,24 @@ check "the windows away come from MacStatusBar (another desktop's records and fu
    && fns '__attribute__((visibility(\"default\"))) NSSet<NSString *> *MSBDAppsWithWindowsAway(void) {' | grep -q 'if (DMSMEngine()) for (NSString \*k in DMSMMinimizedSet())' \
    && fns '__attribute__((visibility(\"default\"))) NSSet<NSString *> *MSBDAppsWithWindowsAway(void) {' | grep -q 'if (DMMSWMulti()) {' \
    && fns '__attribute__((visibility(\"default\"))) NSSet<NSString *> *MSBDAppsWithWindowsAway(void) {' | grep -q 'else for (UIView \*st in DMAerialStagesAll()) { if (!(DMStageMinimized(st) || st.hidden)) continue;'"
+Q=../statusbar/MSBDForceQuit.x
+fnq() { awk -v s="$1" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$Q"; }
+check "264: the apps our quit is ending lose their dot (MacStatusBar's MSBDAppsBeingQuit, the rule above), after every other source of the dot" \
+  "fnr 'static NSSet<NSString *> *RIRunningBundleIDs(void) {' | grep -q 'beingQuit = (NSSet \*(\*)(void))dlsym(RTLD_DEFAULT, \"MSBDAppsBeingQuit\");' \
+   && fnr 'static NSSet<NSString *> *RIRunningBundleIDs(void) {' | awk '/if \(own.count\) \[ids unionSet:own\];/{o=NR} /if \(quitting.count\) \[ids minusSet:quitting\];/{q=NR} END{exit !(o && q > o)}' \
+   && grep -q '^#include \"../dock/RunningDotRule.h\"' $Q \
+   && fnq '__attribute__((visibility(\"default\"))) NSSet<NSString *> *MSBDAppsBeingQuit(void) {' | grep -q 'if (MSBDQuitHidesDot(1, now - at.doubleValue, gQuitInstancePid\[b\].intValue, DMAppPid(b))) \[out addObject:b\];' \
+   && grep -q '^MSBD_EXPORT NSSet<NSString \*> \*MSBDAppsBeingQuit(void);' ../common/CrossPartAPI.h"
+check "  ... the Dock reads the dots again at the click and at every app's exit, not at its next 0.75 s poll (MSBDDockDotsRefresh)" \
+  "grep -q '^__attribute__((visibility(\"default\"))) void MSBDDockDotsRefresh(void) {' $R \
+   && fnr '__attribute__((visibility(\"default\"))) void MSBDDockDotsRefresh(void) {' | grep -q 'if (RIWanted()) RIResyncDock();' \
+   && grep -q '^MSBD_EXPORT void MSBDDockDotsRefresh(void);' ../common/CrossPartAPI.h \
+   && fnq 'MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {' | awk '/gAppQuitAt\[bundleID\] = @\(CACurrentMediaTime\(\)\);/{a=NR} /DMDockDotsRefresh\(\);/{r=NR} END{exit !(a && r == a + 1)}' \
+   && awk '/^- \(void\)_didExitWithContext:\(id\)context \{$/{f=1} f{print} f && /^}/{exit}' $Q | grep -q 'dispatch_async(dispatch_get_main_queue(), ^{ DMDockDotsRefresh(); });'"
+check "264: the 15/16 dot goes by the rule above, with the platter (or the first view that clips) as its limit; a side Dock and a clipping icon view keep their own bottom" \
+  "fnr 'static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {' | grep -q 'y = MSBDDotTop1516(bottom, h, d, limit, before17);' \
+   && fnr 'static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {' | grep -q 'if (!MSBDDockSideIconTurnSide(iconView) && !iconView.clipsToBounds) limit = RIDotRoomBottom(iconView, bottom);' \
+   && fnr 'static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {' | grep -q 'CGFloat limit = RIDotRoomBottom(iconView, bottom);' \
+   && fnr 'static CGFloat RIDotRoomBottom(UIView *iconView, CGFloat bottom) {' | grep -q 'if (!v.clipsToBounds && \[NSStringFromClass(\[v class\]) rangeOfString:@\"Platter\"\].location == NSNotFound) continue;' \
+   && grep -q '^static inline double MSBDDotTop1516(double pictureBottom, double pictureH, double d, double limit, int before17) {' $L"
 [ $fails = 0 ] && echo "test-runningdot: site checks pass" || { echo "test-runningdot: site checks FAILED"; exit 1; }

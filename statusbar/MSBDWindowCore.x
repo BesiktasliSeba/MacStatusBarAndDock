@@ -752,6 +752,8 @@ MSBD_WINDOW_CORE_SHARED double DMAerialCloseForQuit(NSString *bundleID) {
     ((void (*)(id, SEL))objc_msgSend)(stage, sel);
     return 0.3;
 }
+MSBD_INTERNAL id MSBDCornerGrabSceneCompletion(id scene, id settings, id completion);
+static BOOL gCGForwardingCompletion = NO;
 // ---- a window's scene frame as its app reads it: in the display's own space (iPadOS 15, Aerial) ----
 %group MSBDWindowCoreMain   // (Wave 2 M07: the FBScene hook, ungrouped until now, in the module's mainhooks group)
 // ---- a window's scene frame as its app reads it: in the display's own space (iPadOS 15, Aerial) ----
@@ -762,6 +764,7 @@ MSBD_WINDOW_CORE_SHARED double DMAerialCloseForQuit(NSString *bundleID) {
         return;
     }
     settings = DMKeepGoingFullForeground(self, settings, context);
+    settings = DMKeepGoingWindowForeground(self, settings, context);   // (259c: the way into a window, the Home transaction's end)
     settings = DMHoldBackUnwantedForeground(self, settings, context);
     settings = DMZetsuFlexSettings(self, settings);
     settings = DMSaneSceneSettings(self, settings);
@@ -780,6 +783,7 @@ MSBD_WINDOW_CORE_SHARED double DMAerialCloseForQuit(NSString *bundleID) {
     { NSString *holdID = nil; if (gVetoFrameHolds.count) { @try { holdID = [self valueForKey:@"identifier"]; } @catch (id e) {} } settings = DMVetoFrameHoldApply(self, settings, holdID); }
     settings = DMBarSizeAerialWindowSettings(self, settings);
     if (gA5PicStages.count) completion = DMA5PicCompletion(self, settings, completion);   // (Aerial 5: a window's corner just let go -- the app's picture is held until it has laid itself out)
+    if (!gCGForwardingCompletion) completion = MSBDCornerGrabSceneCompletion(self, settings, completion);
     settings = DMWindowSettingsForApp(self, settings);   // (last: a window's frame in the display's space, as its app reads it)
     %orig(settings, context, completion);
 }
@@ -789,6 +793,7 @@ MSBD_WINDOW_CORE_SHARED double DMAerialCloseForQuit(NSString *bundleID) {
         return;
     }
     settings = DMKeepGoingFullForeground(self, settings, context);
+    settings = DMKeepGoingWindowForeground(self, settings, context);   // (259c: the way into a window, the Home transaction's end)
     if (!gSceneByID) gSceneByID = [NSMutableDictionary dictionary];
     id incomingSettings = settings;   // (debug, scenestack_<n>: what SpringBoard sent, before our changes)
 #if DEBUG
@@ -907,10 +912,15 @@ MSBD_WINDOW_CORE_SHARED double DMAerialCloseForQuit(NSString *bundleID) {
         static int fixes = 0; if (fixes++ < 6) DMLog(@"[mode] legacy (100) changed to alwaysAll (2) on a scene update");
     }
     if (DMStormBrakeDrops(self, settings, context)) return;
-    if (gA5PicStages.count) {   // (Aerial 5: the size a window gets when its corner is let go goes out with a completion, which tells when the app has laid itself out;
-                                //  through the three-argument method, so our hook there checks it like every other update, DMKeepWindowedSettings & co.)
-        id done = DMA5PicCompletion(self, settings, nil);
-        if (done) { ((void (*)(id, SEL, id, id, id))objc_msgSend)(self, NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), settings, context, done); return; }
+    {   // (Aerial 5 resize + 259 corner-drag scene-committed hand-off: upgrade to the 3-arg method when watching for layout completion)
+        id done = gA5PicStages.count ? DMA5PicCompletion(self, settings, nil) : nil;
+        done = MSBDCornerGrabSceneCompletion(self, settings, done);
+        if (done) {
+            gCGForwardingCompletion = YES;
+            ((void (*)(id, SEL, id, id, id))objc_msgSend)(self, NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), settings, context, done);
+            gCGForwardingCompletion = NO;
+            return;
+        }
     }
     %orig;   // (FrontBoard sends it on through the method with a completion: our hook there turns a window's frame, DMWindowSettingsForApp)
 }
@@ -959,7 +969,8 @@ MSBD_WINDOW_CORE_SHARED BOOL DMSetSceneFrame(id scene, CGRect frame) {
         if (gNextSceneFrameDone) {   // (the caller wants to know when the app has laid itself out for the new frame: FrontBoard calls the update's completion then)
             void (^then)(void) = gNextSceneFrameDone; gNextSceneFrameDone = nil;
             void (^done)(long) = ^(long arg) { dispatch_async(dispatch_get_main_queue(), then); };
-            _logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$completion$((FBScene *)scene, NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), DMWindowSettingsForApp(scene, mutable), context, (id)done);
+            id cgDone = MSBDCornerGrabSceneCompletion(scene, mutable, (id)done);
+            _logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$completion$((FBScene *)scene, NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), DMWindowSettingsForApp(scene, mutable), context, cgDone);
         } else
 #if DEBUG
         if (DMTestFlag("/tmp/msb-scenecompl")) {   // (debug: when FrontBoard calls the update's completion, and when the app's own interface orientation follows)
@@ -967,6 +978,7 @@ MSBD_WINDOW_CORE_SHARED BOOL DMSetSceneFrame(id scene, CGRect frame) {
             NSString *sidLog = nil; @try { sidLog = [scene valueForKey:@"identifier"]; } @catch (id e) {}
             void (^done)(long) = ^(long arg) { DMLog([NSString stringWithFormat:@"[scenecompl] %@: completion after %.0f ms (arg %ld)", sidLog, (CACurrentMediaTime() - t0) * 1000.0, arg & 0xff]); };
             id withPic = gA5PicStages.count ? DMA5PicCompletion(scene, mutable, done) : (id)done;   // (Aerial 5: a corner just let go -- see DMA5PicCompletion)
+            withPic = MSBDCornerGrabSceneCompletion(scene, mutable, withPic);
             _logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$completion$((FBScene *)scene, NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), DMWindowSettingsForApp(scene, mutable), context, withPic);
             __weak id ws = scene; __block long lastCO = -99;
             DMBlockLink *rec = [DMBlockLink new];
@@ -982,6 +994,9 @@ MSBD_WINDOW_CORE_SHARED BOOL DMSetSceneFrame(id scene, CGRect frame) {
 #endif
         {
             id picDone = gA5PicStages.count ? DMA5PicCompletion(scene, mutable, nil) : nil;   // (Aerial 5: a corner just let go -- see DMA5PicCompletion)
+            // (no corner-drag completion here (259-R1): the plain send goes on into our three-argument hook, which runs the whole settings chain --
+            //  Menu Bar Size, portrait, veto hold, Zetsu flex -- and adds the corner drag's hand-off completion itself; wrapped here, the send went
+            //  straight to FrontBoard's three-argument method past that chain while a corner drag waited for the app's first window-sized frame)
             if (picDone) _logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$completion$((FBScene *)scene, NSSelectorFromString(@"updateSettings:withTransitionContext:completion:"), DMWindowSettingsForApp(scene, mutable), context, picDone);
             else _logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$((FBScene *)scene, NSSelectorFromString(@"updateSettings:withTransitionContext:"), mutable, context);   // (turned in our three-argument hook)
         }
@@ -2705,12 +2720,149 @@ static void DMTryHookWindowLaunch(int attempt) {
 // asking "is it in a window" at that moment said no (the window is made a moment later), so, like Aerial, every app counts as resizable while
 // MilkyWay4 or Zetsu is our engine. Full-screen apps are unchanged (a full-screen scene is the screen's size anyway). Result: Settings, a
 // UIRequiresFullScreen app, got a 834 x 1194 window inside a 412 x 528 scene (clipped two-column layout) before, and collapses like under Aerial after.
+// The Stage Manager engine (264, KT 14 Dec, M2 iPadOS 16.6): Apple's own Stage Manager gives such an app a compatibility window (scaled scene,
+// fixed size under our Dock, snaps back to the middle, Fill = full screen, keyboard inside its scene). Same answer here for an app whose only
+// reason for SpringBoard's NO is UIRequiresFullScreen (264c); the whole rule, and why the other iPads (TrollPad) never showed it: MedusaRule.h (Mac test tools/test-medusa.sh). Asked again at
+// each launch: a running app keeps the scene it started with until it is opened again. Kill switch: /tmp/msb-sm-nomedusa (debug builds, read on
+// every call; /tmp/msb-nomedusa at SpringBoard's start drops the whole group).
+#include "MedusaRule.h"
+// 264c (review 268 F1, F4, F5): only a NO whose one reason is UIRequiresFullScreen is turned (DMAppMedusaFlagOnly: the Info.plist's other conditions --
+// all four orientations, an iPad app, a launch screen -- met; a landscape-only, portrait-only, iPhone-only or launch-image app keeps SpringBoard's or
+// TrollPad's NO); an Info.plist that cannot be read keeps the NO (read again after 5 s); a question off the main thread gets SpringBoard's answer.
 %group EngineMedusa
 %hook SBApplication
 - (BOOL)isMedusaCapable {
     BOOL orig = %orig;
     DMEngine e = DMActiveEngine();
-    return (e == DMEngineMilkyWay || e == DMEngineZetsu) ? YES : orig;
+    int sm = DMSMEngine() && !DMTestFlag("/tmp/msb-sm-nomedusa");
+    int canBeWindow = 0;   // (read only when the answer depends on it: the app's Info.plist, cached per app)
+    NSString *why = nil;
+    if (MSBDMedusaNeedsAppCheck(orig, (int)e, sm) && pthread_main_np()) {
+        NSString *bundle = [self bundleIdentifier];
+        canBeWindow = bundle.length && DMAppMedusaFlagOnly(bundle, &why) == 1 && !DMAppNeedsFullScreen(bundle);
+    }
+    BOOL r = MSBDMedusaAnswer(orig, (int)e, sm, canBeWindow) ? YES : NO;
+#if DEBUG
+    if (DMTestFlag("/tmp/macstatusbar-debug")) {   // (one line per app and answer: SpringBoard asks often)
+        static NSMutableDictionary<NSString *, NSString *> *last;
+        if (!last) last = [NSMutableDictionary dictionary];
+        NSString *b = [self bundleIdentifier] ?: @"?";
+        NSString *line = [NSString stringWithFormat:@"[medusa] %@: SpringBoard %d, ours %d (engine %d, Stage Manager engine %d, main thread %d%@%@)", b, orig, r, (int)e, sm, pthread_main_np(), why ? @"; " : @"", why ?: @""];
+        if (pthread_main_np() && ![last[b] isEqualToString:line]) { last[b] = line; DMLog(line); }
+        else if (!pthread_main_np()) DMLog(line);
+    }
+#endif
+    return r;
+}
+%end
+%end
+// ---- an app opening or closing leaves the Dock where it is, unless the screen turns (264b, KT 14 Dec: "the dock briefly disappears when apps
+// are either closing or opening") ----
+// SpringBoard's transaction for every app opening and closing sends the Dock away for the whole transition when it guesses the screen will turn;
+// the guess compares SpringBoard's active orientation with the device's, which disagree with nothing turning (after a respring, portrait while
+// the device reports landscape). The rule and the measurements: DockTurnRule.h (Mac test tools/test-dockturn.sh). With the Stage Manager engine
+// (264c, review 268 B3: the measured case), no full-screen window in the new layout (B2) and the transition's layouts in the screen's own orientation, the transaction's own Dock assertion -- when it hands no completion (B1) -- is made without the Dock (no Dock controller:
+// it is added to none, and its invalidation and dealloc reach none), so the Dock does not move; any other Dock assertion, a real turn and the
+// in-app Dock rule (a full-screen app hides it) are SpringBoard's as before. Kill switches: /tmp/msb-nodockturn at SpringBoard's start drops the
+// group, /tmp/msb-dockturn-off (debug builds, read at each transition) gives SpringBoard's own guess back to compare.
+#include "DockTurnRule.h"
+static NSString *gDockTurnReason;   // (while a transition that turns nothing begins: the reason the transaction gives its own Dock assertion)
+static long DMDockTurnOrientationOf(id o) {   // (an object's -interfaceOrientation, 0 when not readable)
+    SEL s = NSSelectorFromString(@"interfaceOrientation");
+    Method m = o ? class_getInstanceMethod(object_getClass(o), s) : NULL;
+    if (!m || ![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(long long), NULL)]) return 0;
+    return (long)((long long (*)(id, SEL))objc_msgSend)(o, s);
+}
+static id DMDockTurnGet(id o, NSString *getter) {   // (an object's zero-argument object getter, nil when not as expected)
+    SEL s = NSSelectorFromString(getter);
+    Method m = o ? class_getInstanceMethod(object_getClass(o), s) : NULL;
+    if (!m || ![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(id), NULL)]) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(o, s);
+}
+#if DEBUG
+static unsigned gDockTurnMadeWithout;   // (debug, 264c B1: assertions made without the Dock so far)
+// How long the transaction runs from the start of its layout transition to its end (-[BSTransaction isComplete], read every 8 ms, 10 s at most), to
+// compare with the fix off: an app opening or closing must never wait on the Dock assertion made without the Dock (review 268 B1).
+static void DMDockTurnTimeTransaction(id tx, NSString *how) {
+    if (!DMTestFlag("/tmp/macstatusbar-debug")) return;
+    SEL s = NSSelectorFromString(@"isComplete");
+    Method m = tx ? class_getInstanceMethod(object_getClass(tx), s) : NULL;
+    if (!m || ![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(BOOL), NULL)]) { DMLog(@"[dockturn] the transaction's end cannot be read (no isComplete as expected)"); return; }
+    CFTimeInterval t0 = CACurrentMediaTime();
+    __weak id weakTx = tx;
+    NSString *name = NSStringFromClass(object_getClass(tx));
+    __block dispatch_source_t timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 0), 8 * NSEC_PER_MSEC, 1 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(timer, ^{
+        id t = weakTx;
+        double el = CACurrentMediaTime() - t0;
+        BOOL done = !t || ((BOOL (*)(id, SEL))objc_msgSend)(t, s);
+        if (!done && el < 10.0) return;
+        DMLog([NSString stringWithFormat:@"[dockturn] %@ %@ after %.3f s (%@)", name, done ? (t ? @"complete" : @"gone") : @"NOT complete", el, how]);
+        dispatch_source_cancel(timer);
+        timer = nil;
+    });
+    dispatch_resume(timer);
+}
+#endif
+%group EngineDockTurn
+%hook SBToAppsWorkspaceTransaction
+- (void)transactionWillBeginLayoutTransition:(id)transition {
+    if (!DMSMEngine() || DMTestFlag("/tmp/msb-dockturn-off")) {   // (264c B3: the Stage Manager engine only, the measured case; any other engine or none: SpringBoard's own)
+#if DEBUG
+        if (DMSMEngine()) DMDockTurnTimeTransaction(self, @"fix off");
+#endif
+        %orig;
+        return;
+    }
+    long from = 0, to = 0, active = 0;
+    int toFull = 0;
+    @try {
+        id context = DMDockTurnGet(transition, @"transitionContext");   // (the layouts SpringBoard compares: its context's new and previous ones)
+        id toState = DMDockTurnGet(context, @"layoutState");
+        to = DMDockTurnOrientationOf(toState);
+        from = DMDockTurnOrientationOf(DMDockTurnGet(context, @"previousLayoutState"));
+        id stage = DMDockTurnGet(toState, @"appLayout");   // (264c B2: the new layout's stage; a full-screen window in it keeps SpringBoard's Dock-away)
+        if (stage && DMSMIsStage(stage)) { NSDictionary *map = DMSMStageItemsMap(stage); for (id it in map) if (DMSMAttrsFullScreen(map[it])) toFull = 1; }
+        SEL as = NSSelectorFromString(@"activeInterfaceOrientation");   // (SpringBoard's: the screen's orientation now)
+        id app = [UIApplication sharedApplication];
+        Method am = app ? class_getInstanceMethod(object_getClass(app), as) : NULL;
+        if (am && [DMSMSigOfMethod(am) isEqualToString:DMSMExpect(@encode(long long), NULL)]) active = (long)((long long (*)(id, SEL))objc_msgSend)(app, as);
+    } @catch (NSException *e) { from = to = active = 0; }
+    if (!MSBDDockTurnLeavesDock(DMSMEngine() ? 1 : 0, from, to, active, toFull)) {
+        if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[dockturn] %@: layouts %ld -> %ld, screen %ld, full screen after %d: SpringBoard decides the Dock", NSStringFromClass(object_getClass(self)), from, to, active, toFull]);
+#if DEBUG
+        DMDockTurnTimeTransaction(self, @"SpringBoard decides");
+#endif
+        %orig;
+        return;
+    }
+    NSString *outer = gDockTurnReason;
+    gDockTurnReason = NSStringFromClass(object_getClass(self));
+#if DEBUG
+    unsigned before = gDockTurnMadeWithout;
+#endif
+    %orig;
+    gDockTurnReason = outer;
+#if DEBUG
+    DMDockTurnTimeTransaction(self, gDockTurnMadeWithout != before ? @"fix on, its Dock assertion made without the Dock" : @"fix on, no Dock assertion of its own");
+#endif
+}
+%end
+%hook SBFloatingDockBehaviorAssertion
+- (id)initWithFloatingDockController:(id)controller visibleProgress:(double)progress animated:(BOOL)animated gesturePossible:(BOOL)gesture atLevel:(unsigned long long)level reason:(NSString *)reason withCompletion:(id)completion {
+    NSString *within = pthread_main_np() ? gDockTurnReason : nil;
+    int ours = [reason isKindOfClass:[NSString class]] && within && [reason isEqualToString:within];
+    if (!within || !MSBDDockTurnIsTransitionAway(1, progress, ours, completion != nil)) {
+        if (ours && completion && DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[dockturn] %@: its Dock assertion has a completion: SpringBoard's own (nothing may wait on a Dock that is not there)", reason]);
+        return %orig;
+    }
+#if DEBUG
+    gDockTurnMadeWithout++;
+#endif
+    DM_FEATURE_MARK("dock-stays-through-unturned-transition");
+    if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[dockturn] %@: the screen does not turn: its own Dock assertion (level %llu, progress %.2f) is made without the Dock, which stays", reason, level, progress]);
+    return %orig(nil, progress, animated, gesture, level, reason, completion);
 }
 %end
 %end
@@ -2900,6 +3052,16 @@ __attribute__((visibility("default"))) BOOL MSBDWindowOnScreen(void) {
 // ==== the trampolines the rest of MacStatusBarCore calls (MSBDWindowCore.h) ============================================================
 MSBD_INTERNAL void MSBDWindowCoreMainHooksInit(void) { %init(MSBDWindowCoreMain); }
 MSBD_INTERNAL void MSBDWin_EngineMedusaInit(void) { %init(EngineMedusa); }
+// (both methods as SpringBoard 16.6 has them, else nothing: SpringBoard's own Dock in every transition)
+MSBD_INTERNAL void MSBDWin_EngineDockTurnInit(void) {
+    Class t = objc_getClass("SBToAppsWorkspaceTransaction"), d = objc_getClass("SBFloatingDockBehaviorAssertion");
+    Method tm = t ? class_getInstanceMethod(t, NSSelectorFromString(@"transactionWillBeginLayoutTransition:")) : NULL;
+    Method dm = d ? class_getInstanceMethod(d, NSSelectorFromString(@"initWithFloatingDockController:visibleProgress:animated:gesturePossible:atLevel:reason:withCompletion:")) : NULL;
+    BOOL ok = tm && dm && [DMSMSigOfMethod(tm) isEqualToString:DMSMExpect(@encode(void), @encode(id), NULL)]
+        && [DMSMSigOfMethod(dm) isEqualToString:DMSMExpect(@encode(id), @encode(id), @encode(double), @encode(BOOL), @encode(BOOL), @encode(unsigned long long), @encode(id), @encode(id), NULL)];
+    if (!ok) { DMLog(@"[dockturn] SpringBoard's app transitions are not as expected here: the Dock in them is SpringBoard's own"); return; }
+    %init(EngineDockTurn);
+}
 MSBD_INTERNAL void MSBDWin_WindowingOffInit(void) { %init(WindowingOff); }
 MSBD_INTERNAL void MSBDWin_SceneMonitorGuardInit(void) { %init(SceneMonitorGuard); }
 MSBD_INTERNAL void (**MSBDWin_logos_orig_FBScene_updateSettings_withTransitionContext_ref(void))(__unsafe_unretained FBScene *const, SEL, id, id) { return &_logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$; }

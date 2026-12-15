@@ -2,6 +2,17 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.8.9.14
+
+### Fixes
+- Drag a Corner into a Window in Settings > Windows & Multitasking: the app now stays centered while you drag it, and it turns into the window without a black flash.
+- Stage Manager engine on iPads that run Stage Manager without TrollPad: Settings, Photo Booth and the iTunes Store now open as normal windows that you can move, resize and fill. They used to open at one fixed size and place, partly under the Dock.
+- Stage Manager engine: the Dock no longer slides down and back up when an app opens or closes.
+- Dock: an app you close with the red button now loses its dot right away, and on iPadOS 15 and 16 the dot sits clearly below the icon.
+
+### Compatibility
+- The iPad Pro 11" (M2, 2022) on iPadOS 16.6 is now tested by the developer with the iPad's own Stage Manager. The compatibility table also has new user reports.
+
 ## 1.8.9.13
 
 ### Improvements

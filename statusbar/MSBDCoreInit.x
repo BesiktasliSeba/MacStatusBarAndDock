@@ -1860,6 +1860,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("topedgebar")) DMTopEdgeTitleBarInit();   // (a window's title bar at the top edge: the edge's pulls leave its touches to the window, 1.7.4 item 17)
     MSBDDebugTriggersInitInCtor();
     if (!DMTestFlag("/tmp/msb-nomedusa") && !DMCtorSkip("medusa")) MSBDWin_EngineMedusaInit();   // (checks the engine itself on every call; kill switch /tmp/msb-nomedusa)
+    if (!DMTestFlag("/tmp/msb-nodockturn") && !DMCtorSkip("dockturn")) MSBDWin_EngineDockTurnInit();   // (checks the engine itself at each app transition; kill switch /tmp/msb-nodockturn)
     // Aerial 5.0 reads some of its settings when it sets up its window: the ones our integration needs are written before that, when the loaded
     // Aerial is a tested 5.0 build (3.0 keeps its real method names and has no such settings).
     if (objc_getClass("AerialCore") && objc_getClass("AerialStage") && DMAerialBuildTested() && ![objc_getClass("AerialStage") instancesRespondToSelector:NSSelectorFromString(@"minimizeStage")] && DMWindowingEnabled()) {

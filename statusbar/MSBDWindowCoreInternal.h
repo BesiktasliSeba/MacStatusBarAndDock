@@ -77,6 +77,8 @@ MSBD_WINDOW_CORE_SHARED void DMWatchSceneStorm(NSString *sid);
 #endif
 MSBD_WINDOW_CORE_SHARED BOOL DMSceneHookStandsAside(void);
 MSBD_WINDOW_CORE_SHARED id DMKeepGoingFullForeground(id scene, id settings, id context);
+MSBD_WINDOW_CORE_SHARED void DMGoingWindowStart(NSString *bundleID);
+MSBD_WINDOW_CORE_SHARED id DMKeepGoingWindowForeground(id scene, id settings, id context);
 MSBD_WINDOW_CORE_SHARED void DMPassWindowFrameToShownScene(id scene, id settings);
 MSBD_WINDOW_CORE_SHARED BOOL DMSetSceneFrame(id scene, CGRect frame);
 MSBD_WINDOW_CORE_SHARED BOOL DMSetSceneForeground(id scene);

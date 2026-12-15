@@ -266,9 +266,37 @@ static void test_picture_scale(void) {
     check(near(MSBDCornerGrabPictureScale((MSBDGrabRect){0, 0, 597, 417}, 1194, 834), 0.5), "half each way: 0.5");
     check(near(MSBDCornerGrabPictureScale((MSBDGrabRect){0, 0, 400, 600}, 1194, 834), 600.0 / 834.0), "the larger ratio wins (fills the rect)");
     check(near(MSBDCornerGrabPictureScale((MSBDGrabRect){0, 0, 1, 1}, 1194, 834), 0.05) && near(MSBDCornerGrabPictureScale((MSBDGrabRect){0, 0, 1, 1}, 0, 0), 1.0), "bounds");
+
+    // 259: uniform fit-and-centred picture placement throughout drag and release (0 px offset from content centre, 0 px jump at lift)
+    MSBDGrabPlacement p0 = MSBDCornerGrabPicturePlacement((MSBDGrabRect){0, 0, 1194, 834}, 1194, 834, 24.0, 24.0, 0);
+    check(near(p0.scale, 1.0) && near(p0.centerX, 597.0) && near(p0.centerY, 417.0) && near(p0.barH, 0.0) && near(p0.barAlpha, 0.0),
+          "259: full screen (k=0) is exact 1:1 identity with 0 title bar");
+
+    MSBDGrabPlacement pDrag = MSBDCornerGrabPicturePlacement((MSBDGrabRect){0, 0, 620, 520}, 1194, 834, 24.0, 24.0, 0);
+    MSBDGrabPlacement pLift = MSBDCornerGrabPicturePlacement((MSBDGrabRect){0, 24, 620, 520}, 1194, 834, 24.0, 24.0, 1);
+    double wantS = 620.0 / 1194.0;   // min(620/1194 = 0.5193, 496/810 = 0.6123): uniform fit, never aspect-fill clipped
+    check(near(pDrag.scale, wantS) && near(pDrag.centerX, 310.0) && near(pDrag.barH, 24.0) && near(pDrag.barAlpha, 1.0),
+          "259: narrow drag (620x520) scales uniformly to fit width (%.4f) and centres horizontally at 310.0", pDrag.scale);
+    check(near(pDrag.centerY + 12.0 * pDrag.scale, 24.0 + 496.0 * 0.5),
+          "259: usable app midpoint (y=12..834 midpoint) sits at exact content-area vertical midpoint (272.0)");
+    check(near(pDrag.scale, pLift.scale) && near(pDrag.centerX, pLift.centerX) && near(pDrag.centerY, pLift.centerY) && near(pDrag.barH, pLift.barH),
+          "259: 0.000 px discontinuity at finger lift between drag (forceTitleBar=0) and release commit (forceTitleBar=1)");
+
+    MSBDGrabPlacement pWide = MSBDCornerGrabPicturePlacement((MSBDGrabRect){194, 0, 1000, 450}, 1194, 834, 24.0, 24.0, 0);
+    check(near(pWide.scale, 426.0 / 810.0) && near(pWide.centerX, 500.0) && near(pWide.centerY + 12.0 * pWide.scale, 24.0 + 213.0),
+          "259: wide short drag (1000x450, bottom-left) fits height uniformly and centres horizontally at 500.0");
+
+    MSBDGrabPlacement pProp = MSBDCornerGrabPicturePlacement((MSBDGrabRect){0, 0, 597, 429}, 1194, 834, 24.0, 24.0, 1);
+    double topOfUsable = (pProp.centerY - 834.0 * 0.5 * pProp.scale) + 24.0 * pProp.scale;
+    double botOfUsable = (pProp.centerY + 834.0 * 0.5 * pProp.scale);
+    check(near(pProp.scale, 0.5) && near(topOfUsable, 24.0) && near(botOfUsable, 429.0),
+          "259: proportional window (597x429) maps usable app area edge-to-edge (24..429) with 0 gap and 0 clip");
+
+    MSBDGrabPlacement pBad = MSBDCornerGrabPicturePlacement((MSBDGrabRect){0, 0, 400, 300}, NAN, 834, -5.0, 999.0, 0);
+    check(near(pBad.scale, 1.0) && near(pBad.centerX, 200.0) && near(pBad.centerY, 150.0), "259: non-finite screen handled safely");
 }
 
-static void test_stage_ready(void) {   // 225-R1 / 225c-F1: ZetsuWindow is a UIWindow subclass (st.window == nil)
+static void test_stage_ready(void) {   // 225-R1 / 225c-F1: ZetsuWindow is a UIWindow subclass (st.window == nil) + 259 scene-committed hand-off
     check(MSBDCornerGrabStageReady(0.50, 1, 0, 1.0, 0, 1, 1, 0) == 1, "225-R1: Zetsu UIWindow (hasHostWindow=0, zetsuAdopted=1) is ready after 0.45 s");
     check(MSBDCornerGrabStageReady(0.50, 1, 0, 1.0, 0, 1, 0, 0) == 0, "225-R1: Zetsu UIWindow before kZetsuAdoptedKey is NOT ready");
     check(MSBDCornerGrabStageReady(0.30, 1, 0, 1.0, 0, 1, 1, 0) == 0, "225-R1: Zetsu UIWindow before 0.45 s settle is NOT ready");
@@ -278,6 +306,34 @@ static void test_stage_ready(void) {   // 225-R1 / 225c-F1: ZetsuWindow is a UIW
     check(MSBDCornerGrabStageReady(0.50, 1, 1, 1.0, 0, 1, 1, 0) == 0, "225-R1: hidden stage is NOT ready");
     check(MSBDCornerGrabStageReady(0.50, 1, 0, 0.85, 0, 1, 1, 0) == 0, "225-R1: translucent stage (alpha <= 0.9) is NOT ready");
     check(MSBDCornerGrabStageReady(0.50, 1, 0, 1.0, 1, 1, 1, 0) == 0, "225-R1: minimized stage is NOT ready");
+
+    // 259: MSBDCornerGrabHandOffReady refuses empty black stages, active veils and uncommitted scene resizes
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.15, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 0, 1, 1, 1, 1) == 0,
+          "259: Aerial stage with no _UISceneLayerHostContainerView (hostAttached=0: black early holder) is NOT ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.15, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 0, 1, 1, 1) == 0,
+          "259: MilkyWay4 / Aerial stage with active MSBVeil (veilClear=0) is NOT ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.15, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 1, 0, 1, 1) == 0,
+          "259: stage whose FBScene contentState != 2 (sceneContentReady=0) is NOT ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.15, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 1, 1, 1, 0) == 0,
+          "259: stage whose FBScene resize completion has not fired yet (sceneResizeCommitted=0) is NOT ready");
+    check(MSBDCornerGrabHandOffReady(0.35, 0.42, 1, 0.05, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 1, 1, 1, 1) == 0,
+          "259: before release spring settle (0.35 < 0.42 s) is NOT ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 0, 0.15, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 1, 1, 1, 1) == 0,
+          "259: before DMWindowLayout placement (layoutPlaced=0) is NOT ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.21, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 1, 1, 1, 1) == 1,
+          "259: Aerial / MilkyWay4 stage with hostAttached + veilClear + contentState==2 + resizeCommitted IS ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.21, 1.60, 1, 0, 1.0, 0, 1, 1, 0, 1, 1, 1, 1, 1) == 1,
+          "259: Zetsu UIWindow with kZetsuAdoptedKey + hostAttached + contentState==2 + resizeCommitted IS ready");
+    check(MSBDCornerGrabHandOffReady(0.55, 0.42, 1, 0.18, 1.60, 1, 0, 1.0, 0, 1, 1, 0, 1, 1, 1, 0, 0) == 1,
+          "259: unflexed Zetsu / MilkyWay4 window (needsSceneResize=0) IS ready once hostAttached + veilClear + contentState==2");
+    check(MSBDCornerGrabHandOffReady(2.05, 0.42, 1, 1.65, 1.60, 1, 0, 1.0, 0, 0, 0, 1, 1, 1, 1, 1, 0) == 1,
+          "259: bounded maxSceneWait fallback (1.65 >= 1.60 s after placement) releases when stage is mounted");
+    check(MSBDCornerGrabHandOffReady(2.05, 0.42, 1, 1.65, 1.60, 0, 0, 1.0, 0, 0, 0, 1, 0, 1, 0, 1, 0) == 0,
+          "259: maxSceneWait fallback still requires a mounted, visible stage");
+    check(MSBDCornerGrabSizeFitsWindow(620.0, 496.0, 620.0, 520.0) == 1
+          && MSBDCornerGrabSizeFitsWindow(496.0, 620.0, 620.0, 520.0) == 1
+          && MSBDCornerGrabSizeFitsWindow(834.0, 1194.0, 620.0, 520.0) == 0,
+          "259: MSBDCornerGrabSizeFitsWindow accepts upright and landscape-turned window scene sizes and rejects full-screen pushes");
 }
 
 static void test_overlays_and_layers(void) {   // 225-R3 / 225c-F2, F3
@@ -327,7 +383,55 @@ static void test_commit_and_edge_states(void) {   // 225-R4 / 225c-F4, 225-R5, 2
           "231 polish: ramp clamps cleanly to [0, 1]");
 }
 
+static void test_still_geometry(void) {   // 259c: the frozen still's bitmap goes where its shape says (the scene's layer host first), never guessed
+    check(MSBDCornerGrabStillGeometry(1668, 2388, 834, 1194, 1194, 834) == kMSBDCornerGrabStillHost,
+          "259c: a landscape screen: a portrait capture of the scene goes where the portrait layer host lies (the host's own turn)");
+    check(MSBDCornerGrabStillGeometry(2388, 1668, 834, 1194, 1194, 834) == kMSBDCornerGrabStillView,
+          "259c: a capture of the interface's shape goes where the full-screen view lies");
+    check(MSBDCornerGrabStillGeometry(834, 1194, 834, 1194, 834, 1194) == kMSBDCornerGrabStillHost
+          && MSBDCornerGrabStillGeometry(1024, 1366, 1024, 1366, 1024, 1366) == kMSBDCornerGrabStillHost,
+          "259c: portrait (host and view the same shape): the layer host");
+    check(MSBDCornerGrabStillGeometry(1194, 834, 0, 0, 1194, 834) == kMSBDCornerGrabStillView,
+          "259c: no live layer host found: the full-screen view's shape still places it");
+    check(MSBDCornerGrabStillGeometry(1080, 2388, 834, 1194, 1194, 834) == kMSBDCornerGrabStillNone
+          && MSBDCornerGrabStillGeometry(1000, 1000, 834, 1194, 1194, 834) == kMSBDCornerGrabStillNone,
+          "259c: a capture of another shape (a window-sized scene, a square) is not this scene's picture: no bitmap");
+    check(MSBDCornerGrabStillGeometry(1668 * 1.005, 2388, 834, 1194, 1194, 834) == kMSBDCornerGrabStillHost
+          && MSBDCornerGrabStillGeometry(1668 * 1.02, 2388, 834, 1194, 1194, 834) == kMSBDCornerGrabStillNone,
+          "259c: the shape is matched within 1 percent (a capture at another scale still fits; 2 percent off does not)");
+    check(MSBDCornerGrabStillGeometry(0, 0, 834, 1194, 1194, 834) == kMSBDCornerGrabStillNone
+          && MSBDCornerGrabStillGeometry(NAN, 2388, 834, 1194, 1194, 834) == kMSBDCornerGrabStillNone
+          && MSBDCornerGrabStillGeometry(1668, 2388, NAN, 1194, NAN, 834) == kMSBDCornerGrabStillNone
+          && MSBDCornerGrabStillGeometry(40, 60, 40, 60, 40, 60) == kMSBDCornerGrabStillNone,
+          "259c: an empty, NaN or tiny capture (or host / view) gives no bitmap");
+}
+static void test_hold_rule(void) {   // 259c: the engine's windows held under the card from the re-host to the hand-off, unless they are showing in front already
+    check(MSBDCornerGrabHoldWindowsUnderCard(0, 0) && MSBDCornerGrabHoldWindowsUnderCard(0, 3),
+          "259c: windows behind the full-screen app (the default): held under the card, however many");
+    check(MSBDCornerGrabHoldWindowsUnderCard(1, 0),
+          "259c: the window layer in front but no window showing: held (nothing to hide)");
+    check(!MSBDCornerGrabHoldWindowsUnderCard(1, 1) && !MSBDCornerGrabHoldWindowsUnderCard(1, 5),
+          "259c: windows already showing in front of the app: not held (the card's backdrop would hide them for the wait)");
+}
+static void test_onscreen_rule(void) {   // 259c: the hand-off waits for what the screen shows, not the model
+    check(MSBDCornerGrabOnScreenClear(0.0, 1.0, 1.0) && MSBDCornerGrabOnScreenClear(0.005, 0.99, 1.0),
+          "259c: no veil showing and the window fully on screen: clear");
+    check(!MSBDCornerGrabOnScreenClear(0.0, 0.0, 1.0) && !MSBDCornerGrabOnScreenClear(0.0, 0.6, 1.0) && !MSBDCornerGrabOnScreenClear(0.0, 0.97, 1.0),
+          "259c: Aerial 5 still fading the new window in (on screen under the model's 1): not clear");
+    check(!MSBDCornerGrabOnScreenClear(0.3, 1.0, 1.0) && !MSBDCornerGrabOnScreenClear(0.02, 1.0, 1.0),
+          "259c: one of our veils still fading out on screen (its alpha already 0): not clear");
+    check(MSBDCornerGrabOnScreenClear(0.0, 0.9, 0.9),
+          "259c: a window kept part transparent on purpose, no fade running: clear (not waited for)");
+    check(!MSBDCornerGrabOnScreenClear(0.0, 1.0, 0.5),
+          "259c: a window fading out (on screen over the model): not clear");
+    check(!MSBDCornerGrabOnScreenClear(NAN, 1.0, 1.0) && !MSBDCornerGrabOnScreenClear(0.0, NAN, 1.0) && !MSBDCornerGrabOnScreenClear(0.0, 1.0, NAN),
+          "259c: NaN anywhere: not clear");
+}
+
 int main(void) {
+    test_still_geometry();
+    test_hold_rule();
+    test_onscreen_rule();
     test_zones();
     test_machine();
     test_must_fail_before();

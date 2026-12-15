@@ -35,6 +35,8 @@
 #define kMSBDCornerGrabShadowOffsetY   12.0    // window card drop-shadow vertical offset (pt)
 #define kMSBDCornerGrabVelocityCap   6000.0    // maximum tracked finger speed per axis (pt/s)
 #define kMSBDCornerGrabPauseReset       0.040  // finger stationary >= 40 ms before lift resets throw velocity to 0
+#define kMSBDCornerGrabHandOffFade      0.16   // Stage-Manager-style cross-fade once the window's scene has committed its frame (259)
+#define kMSBDCornerGrabMaxSceneWait     2.40   // bounded wait after window placement (covers Aerial 5's 1.75 s empty-stage reopen on 18.5) (259)
 
 enum { kMSBDCornerNone = 0, kMSBDCornerBottomLeft = 1, kMSBDCornerBottomRight = 2 };
 
@@ -45,6 +47,7 @@ enum { kMSBDGrabActNone = 0, kMSBDGrabActFail = 1, kMSBDGrabActShowHint = 2, kMS
 enum { kMSBDGrabEvDown = 0, kMSBDGrabEvMove = 1, kMSBDGrabEvUp = 2, kMSBDGrabEvCancel = 3, kMSBDGrabEvWindowReady = 4 };
 
 typedef struct { double x, y, w, h; } MSBDGrabRect;
+typedef struct { double scale, centerX, centerY, barH, barAlpha; } MSBDGrabPlacement;
 
 typedef struct {
     int state, corner;
@@ -244,6 +247,41 @@ static inline double MSBDCornerGrabPictureScale(MSBDGrabRect r, double screenW, 
     return s > 1.0 ? 1.0 : (s < 0.05 ? 0.05 : s);
 }
 
+static inline double MSBDCornerGrabChromeRamp(double screenW, double screenH, double boxW, double boxH);
+
+// Uniform fit-and-centred picture placement inside the live/settling window card (259):
+//  - Scales uniformly to fit the card's content area below the ramping title bar (min(cw / screenW, ch / srcH), clamped to [0.05, 1.0]), so no side of
+//    the app is ever aspect-fill clipped or lopsidedly pinned to one corner during the drag;
+//  - Centres the app's usable full-screen area (0, srcTop, screenW, screenH - srcTop) at the exact midpoint of the card's content area (cw / 2,
+//    barH + ch / 2), while smoothly ramping the 24 pt title bar and tucking the full-screen top status-bar strip with chromeRamp (0 -> 1 over the
+//    first 60 pt of shrink), giving exact identity at full screen (k = 0: scale = 1, center = screen / 2) and 0 px jump at finger lift and release.
+static inline MSBDGrabPlacement MSBDCornerGrabPicturePlacement(MSBDGrabRect box, double screenW, double screenH,
+                                                               double titleBarH, double fsTopH, int forceTitleBar) {
+    MSBDGrabPlacement p = {1.0, box.w * 0.5, box.h * 0.5, 0.0, 0.0};
+    if (!(screenW > 0.0) || !(screenH > 0.0) || !(box.w > 0.0) || !(box.h > 0.0)
+        || !isfinite(screenW) || !isfinite(screenH) || !isfinite(box.w) || !isfinite(box.h)) return p;
+    if (!isfinite(titleBarH) || titleBarH < 0.0) titleBarH = 0.0;
+    if (!isfinite(fsTopH) || fsTopH < 0.0 || fsTopH > screenH * 0.25) fsTopH = 0.0;
+    double k = forceTitleBar ? 1.0 : MSBDCornerGrabChromeRamp(screenW, screenH, box.w, box.h);
+    double barH = titleBarH * k;
+    if (barH > box.h * 0.5) barH = box.h * 0.5;
+    double cw = box.w, ch = box.h - barH;
+    if (ch < 1.0) ch = 1.0;
+    double srcTop = fsTopH * k;
+    double srcH = screenH - srcTop;
+    if (srcH < 1.0) srcH = 1.0;
+    double sx = cw / screenW, sy = ch / srcH;
+    double s = sx < sy ? sx : sy;
+    if (s > 1.0) s = 1.0;
+    if (s < 0.05) s = 0.05;
+    p.scale = s;
+    p.centerX = cw * 0.5;
+    p.centerY = barH + ch * 0.5 - (srcTop * 0.5) * s;
+    p.barH = barH;
+    p.barAlpha = k;
+    return p;
+}
+
 static inline const char *MSBDCornerGrabCornerName(int corner) {
     return corner == kMSBDCornerBottomLeft ? "bottom-left" : corner == kMSBDCornerBottomRight ? "bottom-right" : "none";
 }
@@ -291,6 +329,76 @@ static inline int MSBDCornerGrabStageReady(double elapsed, int present, int hidd
                                            int isWindowSubclass, int zetsuAdopted, int hasHostWindow) {
     if (!(elapsed > 0.45) || !present || hidden || !(alpha > 0.9) || minimized) return 0;
     return isWindowSubclass ? (zetsuAdopted != 0) : (hasHostWindow != 0);
+}
+
+// Whether an incoming FBScene frame size (fw x fh, either upright or landscape-turned) matches the window size (winW x winH) requested by the
+// corner drag (accounting for the 24 pt title bar, engine margins <= 40 pt, and Aerial 5's 0.97 opening scale): rejects intermediate full-screen or
+// default-sized engine pushes before the window's real frame arrives (259).
+static inline int MSBDCornerGrabSizeFitsWindow(double fw, double fh, double winW, double winH) {
+    if (!(winW >= 1.0) || !(winH >= 1.0) || !isfinite(fw) || !isfinite(fh) || !isfinite(winW) || !isfinite(winH)) return 0;
+    int direct = fw <= winW + 0.5 && fw >= winW * 0.97 - 40.0 && fh <= winH + 0.5 && fh >= winH * 0.97 - 40.0;
+    int turned = fh <= winW + 0.5 && fh >= winW * 0.97 - 40.0 && fw <= winH + 0.5 && fw >= winH * 0.97 - 40.0;
+    return direct || turned;
+}
+
+// Where the frozen still's bitmap goes (259c). After the release spring the picture must be a real bitmap of the app's scene, taken before the
+// engine re-hosts the scene into its window: a -snapshotViewAfterScreenUpdates: replica of a scene-hosting view follows the live remote context,
+// which the engine moves into its window and re-lays out at the window's size while the card is still up (the card now stays in front until the
+// hand-off, below), so the picture would change under the card. FrontBoard's own capture of a scene is drawn in the scene's own space, the space of its live layer host (on a landscape screen a full-screen scene's host has
+// the portrait shape and the host's own transform turns it upright), so a picture of the host's shape is laid where the host lies (the turn is
+// the host's, never guessed); a picture of the full-screen view's shape is laid where that view lies; any other shape is not this scene's
+// picture (0: no bitmap). Shapes are compared by aspect within 1 % (the capture's scale may differ from the screen's); every side >= 50.
+#define kMSBDCornerGrabStillNone 0
+#define kMSBDCornerGrabStillHost 1
+#define kMSBDCornerGrabStillView 2
+static inline int MSBDCornerGrabSideOK(double v) { return isfinite(v) && v >= 50.0; }
+static inline int MSBDCornerGrabStillGeometry(double imgW, double imgH, double hostW, double hostH, double viewW, double viewH) {
+    if (!MSBDCornerGrabSideOK(imgW) || !MSBDCornerGrabSideOK(imgH)) return kMSBDCornerGrabStillNone;
+    double a = imgW / imgH;
+    if (MSBDCornerGrabSideOK(hostW) && MSBDCornerGrabSideOK(hostH) && fabs(a / (hostW / hostH) - 1.0) <= 0.01) return kMSBDCornerGrabStillHost;
+    if (MSBDCornerGrabSideOK(viewW) && MSBDCornerGrabSideOK(viewH) && fabs(a / (viewW / viewH) - 1.0) <= 0.01) return kMSBDCornerGrabStillView;
+    return kMSBDCornerGrabStillNone;
+}
+
+// The engine's windows held under the card (259c). The card lives in the status bar window (999 on iPadOS 15-18), the engines' windows over it
+// (Aerial and MilkyWay 1033, Zetsu up to 1002): the new window came up over the card ~0.2 s after the re-host, before its app had drawn at the
+// window's size, and its veil or empty body showed as a black (Aerial 5, dark) or half-drawn (Zetsu) window body until the hand-off (259b's black
+// card, iPadOS 15.6.1 and 17.5.1, frame by frame). From the re-host until the hand-off's fade has ended the windows stand just under the card's window
+// (the level an open status bar menu already gives them), so the card stays the front picture and the hand-off fades it into the finished window.
+// Not when windows are already in front of the full-screen app and some are showing: the card's backdrop would hide them for the wait (they
+// stay as before). The level (MSBDLegacyEngines.x DMDesiredWindowLevel): half a step under the card's window, within the engines' own levels.
+static inline int MSBDCornerGrabHoldWindowsUnderCard(int layerInFront, int visibleWindows) {
+    return !(layerInFront && visibleWindows > 0);
+}
+
+// Scene-committed hand-off readiness (259): keeps the corner-drag card opaque on top until the release spring has settled AND the engine window
+// has attached a live scene layer-host view (never an empty black early holder), cleared any resize veil, reached FrontBoard contentState == 2, and
+// completed its FBScene resize update for the window size (with a bounded maxSceneWait fallback after placement).
+static inline int MSBDCornerGrabHandOffReady(double elapsedFromLift, double minSpringSettle,
+                                             int layoutPlaced, double elapsedFromPlace, double maxSceneWait,
+                                             int stagePresent, int stageHidden, double stageAlpha, int stageMinimized,
+                                             int isWindowSubclass, int zetsuAdopted, int hasHostWindow,
+                                             int hostAttached, int veilClear, int sceneContentReady,
+                                             int needsSceneResize, int sceneResizeCommitted) {
+    if (!layoutPlaced || !(elapsedFromLift >= minSpringSettle)) return 0;
+    if (!MSBDCornerGrabStageReady(0.50, stagePresent, stageHidden, stageAlpha, stageMinimized,
+                                  isWindowSubclass, zetsuAdopted, hasHostWindow)) return 0;
+    if (isfinite(maxSceneWait) && maxSceneWait > 0.0 && elapsedFromPlace >= maxSceneWait) return 1;
+    if (!hostAttached || !veilClear || !sceneContentReady) return 0;
+    if (needsSceneResize && !sceneResizeCommitted) return 0;
+    return 1;
+}
+
+// The hand-off reads what the screen shows, not the model (259c): Aerial 5 fades a new window in by itself (its layer's on-screen opacity
+// rises from 0 while its alpha already reads 1), and our veils fade out over 0.2 s after their alpha is set to 0. Read by their model values,
+// the hand-off began while the window under the card was still part transparent, and the card's fade then let the windows behind show through
+// both (iPadOS 18.5, Aerial: one dim frame 155 ms after the hand-off, the first drag after an engine switch). The window counts as there once no
+// veil of ours still shows on it and the on-screen opacity of its whole chain up to its window equals the model's: no fade is still running on
+// it. (Equal, not full: a window an engine keeps part transparent on purpose is not waited for.)
+static inline int MSBDCornerGrabOnScreenClear(double veilShownOpacity, double chainShownOpacity, double chainModelOpacity) {
+    if (!(veilShownOpacity <= 0.01)) return 0;   // (NaN: not clear)
+    double d = chainShownOpacity - chainModelOpacity;
+    return d >= -0.02 && d <= 0.02;
 }
 
 // Corner-radius and shadow ramp [0..1] as the dragged box shrinks in width or height (a straight-up C7c drag keeps full width: 231 polish).

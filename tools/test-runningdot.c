@@ -8,6 +8,7 @@
 
 static int fails = 0, checks = 0;
 static void Int(const char *what, int got, int want) { checks++; if (got == want) printf("PASS  %s\n", what); else { fails++; printf("FAIL  %s (got %d, want %d)\n", what, got, want); } }
+static void Pt(const char *what, double got, double want) { checks++; double e = got - want; if (e < 0.005 && e > -0.005) printf("PASS  %s\n", what); else { fails++; printf("FAIL  %s (got %.2f, want %.2f)\n", what, got, want); } }
 
 typedef struct { int seen; } App;   // (what RunningIndicator.m remembers for one app: gRISeenPid)
 // One look at a running app, as RIRunningBundleIDs does it: the pid remembered, then whether it has the dot.
@@ -51,6 +52,31 @@ int main(void) {
     Int("MSBDDotSeenPid: the pid seen before, off screen now -> kept", MSBDDotSeenPid(1, 7, 0, 7), 7);
     Int("MSBDDotSeenPid: another pid than the one seen, off screen -> 0", MSBDDotSeenPid(1, 8, 0, 7), 0);
     Int("MSBDDotShown: not running -> no dot, even with a window away", MSBDDotShown(0, 1, 7, 7, 1), 0);
+    // ---- a quit by us (264, KT 14 Dec: "dots don't disappear fast and properly when i closed the app from the red button") ----
+    // Measured on the M2 (1.8.9.13+264dbg1, the red light of the last window): the dot went 0.6-1.7 s after the click (the kill 0.45 s after the
+    // window's close, the process gone 0.55-0.79 s after the click, then up to one 0.75 s poll). The app the quit is ending has no dot from the
+    // click on: the same process (or none left), for 3 s at most.
+    Int("the red light's click (process 500, quit 0.0 s ago): no dot from now", MSBDQuitHidesDot(1, 0.0, 500, 500), 1);
+    Int("  ... 0.6 s later, the kill not landed yet (the same process): still no dot", MSBDQuitHidesDot(1, 0.6, 500, 500), 1);
+    Int("  ... the process gone (no pid): no dot", MSBDQuitHidesDot(1, 0.8, 500, 0), 1);
+    Int("  ... KT opens it again at once (another process, 1.2 s after the click): its dot at once", MSBDQuitHidesDot(1, 1.2, 500, 612), 0);
+    Int("  ... opened again, still starting (pid -1): not yet (the dot waits for its process anyway: MSBDDotShown)", MSBDQuitHidesDot(1, 1.2, 500, -1), 1);
+    Int("  ... 3 s after the click the quit no longer hides it (a kill that failed shows the app running again)", MSBDQuitHidesDot(1, kMSBDQuitDotHoldS, 500, 500), 0);
+    Int("a quit of an app that had no process yet (pid 0 or starting at the click): the process it then has, for 3 s", MSBDQuitHidesDot(1, 0.5, -1, 733), 1);
+    Int("no quit by us for this app (closed by iPadOS, the switcher): nothing hidden here (the exit refreshes the dots at once)", MSBDQuitHidesDot(0, 0.1, 500, 500), 0);
+    Int("a quit time from later than now (clock read across a sleep): nothing hidden", MSBDQuitHidesDot(1, -0.2, 500, 500), 0);
+    // ---- where the dot sits under its picture on 15/16 (264, KT 14 Dec, M2 16.6: "the active app dots in the dock aren't well positioned") ----
+    // Measured on the M2 ([dotgeo], 1.8.9.13+264dbg2): the 60 pt icon view, the Dock's content scale 0.85 in landscape (picture bottom 55.5 pt, the platter's
+    // bottom 70 pt), 0.745 in portrait (52.34 / 65.16), 0.695 with 12 icons (50.85 / 62.65); the dot is 4 pt.
+    Pt("M2 landscape, as published (the icon view's bottom as the limit): the dot ON the picture's edge (top 55.5, picture bottom 55.5)", MSBDDotTop1516(55.5, 51.0, 4.0, 60.0, 1), 55.5);
+    Pt("  ... the platter as the limit: 5 pt under the picture, 5.5 pt above the platter's edge", MSBDDotTop1516(55.5, 51.0, 4.0, 70.0, 1), 60.5);
+    Pt("M2 portrait, as published: 3.16 pt under the picture (clamped by the icon view)", MSBDDotTop1516(52.34, 44.7, 4.0, 60.0, 1), 55.5);
+    Pt("  ... the platter as the limit: the Dock's own 4 pt gap (4.82 pt above the platter's edge)", MSBDDotTop1516(52.34, 44.7, 4.0, 65.16, 1), 56.34);
+    Pt("M2 portrait, 12 icons (0.695): 4 pt under the picture, as before (room enough inside the view)", MSBDDotTop1516(50.85, 41.7, 4.0, 62.65, 1), 54.85);
+    Pt("iPadOS 16.7, 2 Oct (76 pt view, 41.65 pt picture): the same place whatever the limit", MSBDDotTop1516(58.83, 41.65, 4.0, 76.0, 1) - MSBDDotTop1516(58.83, 41.65, 4.0, 90.0, 1), 0.0);
+    Pt("a picture filling its room (15/16): the dot at the limit, as 1.2.4 (never pushed out of the room)", MSBDDotTop1516(60.0, 60.0, 4.0, 60.0, 1), 55.5);
+    Pt("  ... 17+ (this path only without the drawn picture): under the picture (the 18.7.2 tester)", MSBDDotTop1516(60.0, 60.0, 4.0, 60.0, 0), 65.0);
+    Pt("a small picture: at least 3 pt under it", MSBDDotTop1516(20.0, 20.0, 4.0, 60.0, 1), 23.0);
     printf("%s: %d/%d\n", fails ? "test-runningdot FAILED" : "test-runningdot: all pass", checks - fails, checks);
     return fails ? 1 : 0;
 }

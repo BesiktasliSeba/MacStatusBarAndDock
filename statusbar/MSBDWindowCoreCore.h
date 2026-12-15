@@ -187,6 +187,7 @@ MSBD_INTERNAL NSString *MSBDWinCore_DMBoolStr(id obj, NSString *name);
 MSBD_INTERNAL BOOL MSBDWinCore_DMControlCenterActive(void);
 MSBD_INTERNAL BOOL MSBDWinCore_DMGARefuses(NSString *what);
 MSBD_INTERNAL BOOL MSBDWinCore_DMAppNeedsFullScreen(NSString *bundleID);
+MSBD_INTERNAL int MSBDWinCore_DMAppMedusaFlagOnly(NSString *bundleID, NSString **why);
 MSBD_INTERNAL id MSBDWinCore_DMSwitcherController(void);
 MSBD_INTERNAL BOOL MSBDWinCore_DMWaitForContextMenu(NSString *key, dispatch_block_t again);
 MSBD_INTERNAL BOOL MSBDWinCore_DMStarting(void);
@@ -540,6 +541,7 @@ MSBD_INTERNAL void MSBDWinCore_DMSnapForgetSMFront(void);
 #define DMControlCenterActive MSBDWinCore_DMControlCenterActive
 #define DMGARefuses MSBDWinCore_DMGARefuses
 #define DMAppNeedsFullScreen MSBDWinCore_DMAppNeedsFullScreen
+#define DMAppMedusaFlagOnly MSBDWinCore_DMAppMedusaFlagOnly
 #define DMSwitcherController MSBDWinCore_DMSwitcherController
 #define DMWaitForContextMenu MSBDWinCore_DMWaitForContextMenu
 #define DMStarting MSBDWinCore_DMStarting

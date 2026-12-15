@@ -123,6 +123,13 @@ static NSSet<NSString *> *RIRunningBundleIDs(void) {
     if (!ownApps && ownTries < 40) { ownTries++; ownApps = (NSSet *(*)(void))dlsym(RTLD_DEFAULT, "MSBDOwnAppsRunning"); }
     NSSet *own = ownApps ? ownApps() : nil;
     if (own.count) [ids unionSet:own];
+    // The apps a quit by us is ending (264, KT 14 Dec: "dots don't disappear fast and properly when i closed the app from the red button"): no dot
+    // from the click on, as on a Mac, not 0.6-1.7 s later (its kill comes 0.45 s after the window's close, then this 0.75 s poll). The same instance
+    // only and for 3 s at most (RunningDotRule.h MSBDQuitHidesDot): an app opened again has its dot at once. nil without MacStatusBar.
+    static NSSet *(*beingQuit)(void) = NULL; static int quitTries = 0;
+    if (!beingQuit && quitTries < 40) { quitTries++; beingQuit = (NSSet *(*)(void))dlsym(RTLD_DEFAULT, "MSBDAppsBeingQuit"); }
+    NSSet *quitting = beingQuit ? beingQuit() : nil;
+    if (quitting.count) [ids minusSet:quitting];
     return ids;
 }
 // The running set the Dock's icons are laid out with: read once per step of the main run loop (1.8.7.4, audit O5 of 1.8.7.2). Each Dock icon's
@@ -162,6 +169,22 @@ CGFloat gDMDotGapBelowImage = 3.0;
 // very likely collide at link time. One shared call site in Tweak.x avoids that entirely.
 static void RIUpdate(UIView *iconView, NSSet<NSString *> *running);
 void DMUpdateRunningIndicator(UIView *iconView) { RIUpdate(iconView, nil); }
+// How far down a dot may go under its picture (bottom: the picture's bottom), in the icon view's space: the bottom of the Dock's platter -- its
+// background -- or of the first ancestor that clips, whichever comes first; the icon view's own bottom when that is not below the picture. (17+: nothing
+// above the icon view clips -- 17.5.1's SBDockSuggestionsIconListView, SBFloatingDockPlatterView and SBFloatingDockView all have clipsToBounds NO --
+// and the 68 pt icon view left 0.6 pt under its 57.8 pt picture in landscape (round 2 of the port); 16.6 on the M2 (264): the 60 pt icon view, the
+// platter's bottom 65.2 pt (portrait) / 70 pt (landscape) down in it.)
+extern int MSBDDockSideIconTurnSide(UIView *icon);   // (Dock.x: a side Dock turns its icons; the dot goes beside the picture there)
+static CGFloat RIDotRoomBottom(UIView *iconView, CGFloat bottom) {
+    CGFloat limit = iconView.bounds.size.height;
+    for (UIView *v = iconView.superview; v; v = v.superview) {
+        if (!v.clipsToBounds && [NSStringFromClass([v class]) rangeOfString:@"Platter"].location == NSNotFound) continue;
+        CGRect b = [v convertRect:v.bounds toView:iconView];
+        if (isfinite(b.origin.y) && isfinite(b.size.height) && CGRectGetMaxY(b) > bottom) limit = CGRectGetMaxY(b);
+        break;
+    }
+    return limit;
+}
 static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {   // (running: the set read once for the whole Dock, or nil = this step's)
     if (!RIWanted() || !RIIsDockIcon(iconView)) {
         UIView *dot = objc_getAssociatedObject(iconView, kDotKey);
@@ -219,13 +242,7 @@ static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {   // (runni
         //  SBFloatingDockPlatterView and SBFloatingDockView all have clipsToBounds NO, and the 68 pt icon view left 0.6 pt under its 57.8 pt picture
         //  in landscape, so a dot kept inside the view touched the icon (round 2 of the port). The dot stays inside the Dock's platter -- its
         //  background -- or the first ancestor that clips, whichever comes first.)
-        CGFloat limit = iconView.bounds.size.height;
-        for (UIView *v = iconView.superview; v; v = v.superview) {
-            if (!v.clipsToBounds && [NSStringFromClass([v class]) rangeOfString:@"Platter"].location == NSNotFound) continue;
-            CGRect b = [v convertRect:v.bounds toView:iconView];
-            if (isfinite(b.origin.y) && isfinite(b.size.height) && CGRectGetMaxY(b) > bottom) limit = CGRectGetMaxY(b);
-            break;
-        }
+        CGFloat limit = RIDotRoomBottom(iconView, bottom);
         CGFloat lowest = limit - d - 0.5;
         if (y > lowest && lowest >= bottom + 1.0) y = lowest;   // (inside the platter while there is room below the picture; never on it)
         gDMDotGapBelowImage = y - bottom;
@@ -241,14 +258,15 @@ static void RIUpdate(UIView *iconView, NSSet<NSString *> *running) {   // (runni
         if (img.size.height > 1.0 && isfinite(img.origin.y)) {
             CGFloat h = img.size.height * scale;
             CGFloat bottom = CGRectGetMidY(img) + h / 2.0;
-            CGFloat g = round(MAX(3.0, h * 0.09));
-            y = bottom + g;
-            // The dot stays inside the icon view: outside it the Dock does not show it (iPad 2, 2 Oct: a dot 7 pt under the view was gone). With a
-            // large Icon Size the picture nearly fills the view, so the gap shrinks, down to the view's bottom (where 1.2.4 always put it).
-            CGFloat lowest = iconView.bounds.size.height - d - 0.5;
+            // The dot stays where the Dock shows it (iPadOS 16.7, 2 Oct: a dot 7 pt under the view was gone): above the Dock's platter's bottom or the first
+            // view that clips (264: not the icon view's own bottom -- in landscape on the M2, 16.6, that put the dot on the picture's edge with 10.5 pt of the
+            // platter empty below; RunningDotRule.h MSBDDotTop1516). A side Dock, or an icon view that clips: its own bottom, as before. With a large Icon
+            // Size the picture nearly fills the room, so the gap shrinks, down to the limit (where 1.2.4 always put it).
+            CGFloat limit = iconView.bounds.size.height;
+            if (!MSBDDockSideIconTurnSide(iconView) && !iconView.clipsToBounds) limit = RIDotRoomBottom(iconView, bottom);
             // (17+, a view as tall as its picture (the 18.7.2 tester): no room inside, the dot stays under the picture as in 1.2.4)
             BOOL before17 = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 17;
-            if (y > lowest && lowest > 0.0 && (lowest >= bottom || before17)) y = lowest;
+            y = MSBDDotTop1516(bottom, h, d, limit, before17);
             gDMDotGapBelowImage = y - bottom;   // (our own Dock icons, Finder, are only their picture: the same gap, so their dot lines up)
         }
     }
@@ -289,6 +307,10 @@ static void RIResyncDock(void) {
     for (UIView *iconView in icons) RIUpdate(iconView, running);
 }
 void DMRunningIndicatorResyncAll(void) { RIResyncDock(); }   // (DockStyle.m: a Dock Style change draws every dot again at once)
+// MacStatusBar asks for the dots now (264): at a quit's click and at an app's exit, instead of the next 0.75 s poll.
+__attribute__((visibility("default"))) void MSBDDockDotsRefresh(void) {   // (common/CrossPartAPI.h)
+    dispatch_async(dispatch_get_main_queue(), ^{ if (RIWanted()) RIResyncDock(); });
+}
 #if DEBUG
 // debug ("dots" in /tmp/dockmag-escape, Dock.x's debug poll; 1.7.8.1): every running app as the dot rule reads it -- pid, on screen now, the pid
 // remembered as seen, a window away -- and whether it has the dot (after one read of the running apps, which also updates what is remembered).
@@ -308,6 +330,51 @@ void DMRunningDotsDebug(void) {
     }
     DMLog([NSString stringWithFormat:@"[dots] %lu running, %lu with the dot (windows away: %@)", (unsigned long)running.count, (unsigned long)dotted.count,
            awaySet ? [[awaySet allObjects] componentsJoinedByString:@", "] : @"(no MacStatusBar)"]);
+    // (264: where each shown dot sits against its picture, in its icon view's space (pt): the 15/16 model -- iconImageFrame shrunk by the Dock's
+    //  content scale --, the picture as drawn -- the icon's image view, its transforms included --, the platter's bottom and the dot itself)
+    NSMutableArray *icons = [NSMutableArray array];
+    for (UIWindow *w in [UIWindow allWindowsIncludingInternalWindows:YES onlyVisibleWindows:NO])
+        if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) DMCollectDockIconViews(w, icons);
+    SEL imgSel = NSSelectorFromString(@"iconImageFrame"), scaleSel = NSSelectorFromString(@"iconContentScale");
+    int n = 0;
+    for (UIView *iv in icons) {
+        UIView *dot = objc_getAssociatedObject(iv, kDotKey);
+        if (!dot || dot.hidden) continue;
+        CGRect img = [iv respondsToSelector:imgSel] ? ((CGRect (*)(id, SEL))objc_msgSend)(iv, imgSel) : CGRectNull;
+        CGFloat sc = 1.0;
+        for (UIView *v = iv; v; v = v.superview) {
+            if (![v respondsToSelector:scaleSel]) continue;
+            CGFloat s = ((CGFloat (*)(id, SEL))objc_msgSend)(v, scaleSel);
+            if (isfinite(s) && s > 0.1 && s <= 1.5) { sc = s; break; }
+        }
+        CGFloat modelBottom = CGRectIsNull(img) ? NAN : CGRectGetMidY(img) + img.size.height * sc / 2.0;
+        CGRect drawn = CGRectNull;
+        for (UIView *sub in iv.subviews)
+            if ([NSStringFromClass([sub class]) rangeOfString:@"IconImageView"].location != NSNotFound && !sub.hidden) { drawn = [sub convertRect:sub.bounds toView:iv]; break; }
+        CGFloat platterBottom = NAN;
+        for (UIView *v = iv.superview; v; v = v.superview)
+            if ([NSStringFromClass([v class]) rangeOfString:@"Platter"].location != NSNotFound) { platterBottom = CGRectGetMaxY([v convertRect:v.bounds toView:iv]); break; }
+        DMLog([NSString stringWithFormat:@"[dotgeo] #%d view %.1fx%.1f model img %@ x%.3f bottom %.2f | drawn %@ bottom %.2f | platter bottom %.2f | dot %@ (%.2f below drawn, %.2f above platter)",
+               n++, iv.bounds.size.width, iv.bounds.size.height, NSStringFromCGRect(img), sc, modelBottom, NSStringFromCGRect(drawn), CGRectGetMaxY(drawn), platterBottom,
+               NSStringFromCGRect(dot.frame), CGRectGetMinY(dot.frame) - CGRectGetMaxY(drawn), platterBottom - CGRectGetMaxY(dot.frame)]);
+        // (264c, review 268 F2: every view above the dot up to its window that clips -- clipsToBounds / masksToBounds -- or has a layer mask, with the
+        //  room it leaves below the dot (its bottom, or its mask's, minus the dot's bottom, in the icon view's space): the dot is cut where that is < 0)
+        NSMutableString *chain = [NSMutableString string];
+        BOOL cut = NO;
+        for (UIView *v = iv; v; v = v.superview) {
+            CALayer *mask = v.layer.mask;
+            BOOL clips = v.clipsToBounds || v.layer.masksToBounds;
+            if (!clips && !mask) { if ([v isKindOfClass:[UIWindow class]]) break; continue; }
+            CGFloat dotBottom = CGRectGetMaxY([iv convertRect:dot.frame toView:v]);
+            CGFloat room = clips ? CGRectGetMaxY(v.bounds) - dotBottom : NAN;
+            CGFloat maskRoom = mask ? CGRectGetMaxY(mask.frame) - dotBottom : NAN;
+            if ((clips && room < -0.01) || (mask && maskRoom < -0.01)) cut = YES;
+            [chain appendFormat:@" %@%@%@ room %.2f%@;", NSStringFromClass([v class]), clips ? @" clips" : @"", mask ? [NSString stringWithFormat:@" mask %@ %@", NSStringFromClass([mask class]), NSStringFromCGRect(mask.frame)] : @"",
+                                 clips ? room : maskRoom, clips && mask ? [NSString stringWithFormat:@" (mask room %.2f)", maskRoom] : @""];
+            if ([v isKindOfClass:[UIWindow class]]) break;
+        }
+        DMLog([NSString stringWithFormat:@"[dotgeo] #%d clipped by:%@ -> dot %@", n - 1, chain.length ? chain : @" nothing", cut ? @"CUT" : @"fully inside every clip and mask"]);
+    }
 }
 #endif
 // The poll runs only while it has something to do: the switch on (and Lynx not drawing its own) and the screen on. It is suspended otherwise, and

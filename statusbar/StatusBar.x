@@ -650,6 +650,45 @@ static BOOL DMAppNeedsFullScreen(NSString *bundleID) {
     DMLog([NSString stringWithFormat:@"[fullscreenonly] %@: %@ (orientations %lu, landscape only %d, portrait only %d, UIRequiresFullScreen %d, UIStatusBarHidden %d)", bundleID, needs ? @"opens full screen only" : @"can be a window", (unsigned long)orients.count, landscapeOnly, portraitOnly, requiresFull, barHidden]);
     return needs;
 }
+// Whether UIRequiresFullScreen is the only one of iPadOS's conditions for a resizable app that the app's Info.plist misses (264c, review 268 F1: the
+// Stage Manager engine turns SpringBoard's -isMedusaCapable NO into YES only then; MedusaRule.h MSBDMedusaFlagIsOnlyReason): 1 yes, 0 no (another
+// condition fails too, or the flag is not set), -1 the Info.plist cannot be read now (F4: SpringBoard's answer kept; read again after 5 s, not at every
+// question). Main thread only (the cache; the hook asks only there, F5). why: the values read (debug lines), may be NULL.
+#include "MedusaRule.h"
+static int DMAppMedusaFlagOnly(NSString *bundleID, NSString **why) {
+    if (!bundleID.length) return -1;
+    static NSMutableDictionary<NSString *, NSArray *> *cache;   // bundle -> @[answer, when read, what was read]
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSArray *known = cache[bundleID];
+    if (known && ([known[0] intValue] >= 0 || CACurrentMediaTime() - [known[1] doubleValue] < 5.0)) { if (why) *why = known[2]; return [known[0] intValue]; }
+    NSURL *url = nil; @try { url = [DMProxyForBundle(bundleID) valueForKey:@"bundleURL"]; } @catch (id e) {}
+    NSDictionary *info = [url isKindOfClass:[NSURL class]] ? [NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Info.plist"]] : nil;
+    int ans = -1; NSString *read = @"Info.plist not readable";
+    if ([info isKindOfClass:[NSDictionary class]]) {
+        id o = info[@"UISupportedInterfaceOrientations~ipad"] ?: info[@"UISupportedInterfaceOrientations"];
+        int mask = 0;
+        NSDictionary *bits = @{ @"UIInterfaceOrientationPortrait": @(1 << 1), @"UIInterfaceOrientationPortraitUpsideDown": @(1 << 2),
+                                @"UIInterfaceOrientationLandscapeRight": @(1 << 3), @"UIInterfaceOrientationLandscapeLeft": @(1 << 4) };
+        if ([o isKindOfClass:[NSArray class]]) for (id x in (NSArray *)o) if ([x isKindOfClass:[NSString class]]) mask |= [bits[x] intValue];
+        int ipad = 0;
+        id fam = info[@"UIDeviceFamily"];
+        if ([fam isKindOfClass:[NSArray class]]) { for (id f in (NSArray *)fam) if ([f respondsToSelector:@selector(intValue)] && [f intValue] == 2) ipad = 1; }
+        else if ([fam respondsToSelector:@selector(intValue)] && [fam intValue] == 2) ipad = 1;
+        int launch = 0;
+        for (NSString *k in @[@"UILaunchStoryboardName~ipad", @"UILaunchStoryboardName", @"UILaunchStoryboards~ipad", @"UILaunchStoryboards", @"UILaunchScreen~ipad", @"UILaunchScreen"]) {
+            id v = info[k];
+            if (([v isKindOfClass:[NSString class]] && [v length]) || [v isKindOfClass:[NSDictionary class]]) launch = 1;
+        }
+        int requiresFull = DMInfoBool(info, @"UIRequiresFullScreen");
+        id tags = info[@"SBAppTags"];
+        int hidden = [tags isKindOfClass:[NSArray class]] && [(NSArray *)tags containsObject:@"hidden"];
+        ans = MSBDMedusaFlagIsOnlyReason(requiresFull, mask, ipad, launch, hidden);
+        read = [NSString stringWithFormat:@"UIRequiresFullScreen %d, orientations 0x%x, iPad %d, launch screen %d, hidden %d", requiresFull, mask, ipad, launch, hidden];
+    }
+    cache[bundleID] = @[@(ans), @(CACurrentMediaTime()), read];
+    if (why) *why = read;
+    return ans;
+}
 // Where "Settings…" goes for an app. Third-party apps (App Store, TestFlight, sideloaded, or installed
 // from a .deb such as UTM) open with prefs:root=<bundle id>; if the app has no settings page Settings
 // simply opens on its main screen. System apps use the identifiers Settings gives them, read from the

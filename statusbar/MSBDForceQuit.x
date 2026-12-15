@@ -226,6 +226,24 @@ static BOOL DMQuitActsOn(NSString *bundleID) {   // may this quit still act on t
     NSNumber *quitPid = bundleID.length ? gQuitInstancePid[bundleID] : nil;
     return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bundleID));
 }
+// The Dock's running dots (dock/RunningIndicator.m, via dlsym; 264): the apps our quit is ending now lose their dot at the click, and every dot
+// follows an app's exit at once instead of the Dock's next 0.75 s look (dock/RunningDotRule.h MSBDQuitHidesDot).
+#include "../dock/RunningDotRule.h"
+__attribute__((visibility("default"))) NSSet<NSString *> *MSBDAppsBeingQuit(void) {   // (common/CrossPartAPI.h)
+    NSMutableSet<NSString *> *out = [NSMutableSet set];
+    CFTimeInterval now = CACurrentMediaTime();
+    for (NSString *b in gQuitInstancePid) {
+        NSNumber *at = gAppQuitAt[b];
+        if (!at || now - at.doubleValue >= kMSBDQuitDotHoldS) continue;   // (the time first: the pid is read only for a quit of the last 3 s)
+        if (MSBDQuitHidesDot(1, now - at.doubleValue, gQuitInstancePid[b].intValue, DMAppPid(b))) [out addObject:b];
+    }
+    return out;
+}
+static void DMDockDotsRefresh(void) {   // (the Dock looks at the running apps again now; nothing without the Dock's dots)
+    static void (*refresh)(void) = NULL; static int tries = 0;
+    if (!refresh && tries < 40) { tries++; refresh = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDDockDotsRefresh"); }
+    if (refresh) refresh();
+}
 MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
     // (a force quit ends an app, every window of it: handed a Stage Manager window's key, "<bundle>|<scene>", it is that window's app. The key
     //  itself named no app -- the terminate request and the switcher's clean-up found none, the app ran on -- and the quit records went under it:
@@ -242,6 +260,7 @@ MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
     DMQuitNoteInstance(bundleID);   // (the instance this quit ends: the kill and the removals below are never for a later one)
     if (!gAppQuitAt) gAppQuitAt = [NSMutableDictionary dictionary];
     gAppQuitAt[bundleID] = @(CACurrentMediaTime());
+    DMDockDotsRefresh();   // (its Dock dot goes at the click, not after the kill and the Dock's next look: MSBDAppsBeingQuit)
     MSBDCrashReporterRecordUserQuit(bundleID, 0);
     DMPrewarmQuitAdd(bundleID);   // (our red light / Force Quit, going ahead now -- not one Guided Access refused, logic test W3: not prewarmed again
                                   //  until the user opens it)
@@ -852,6 +871,8 @@ static void DMSharedAppDidExit(SBApplication *app, id context) {
     DMNoteAppExit([(SBApplication *)self bundleIdentifier], context);
     DMSharedAppDidExit((SBApplication *)self, context);
     %orig;
+    dispatch_async(dispatch_get_main_queue(), ^{ DMDockDotsRefresh(); });   // (264: the Dock's dot follows the exit at once -- the App Switcher's swipe-up,
+                                                                             //  a crash, memory -- not the Dock's next 0.75 s look)
 }
 %end
 %end

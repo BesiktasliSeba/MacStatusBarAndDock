@@ -74,6 +74,8 @@ MSBD_EXPORT void MSBDDownloadsFinderEnd(uint64_t hash40, int status, const char 
 MSBD_EXPORT void MSBDDownloadsNoteICloudStart(const char *ubiquitousPath);
 // EXPORT: DockMagnification MSBDDockPositionChosen main
 MSBD_EXPORT int MSBDDockPositionChosen(void);
+// EXPORT: DockMagnification MSBDDockDotsRefresh main
+MSBD_EXPORT void MSBDDockDotsRefresh(void);
 
 // EXPORT: MacCrashBlame MSBDCrashJudge main
 MSBD_EXPORT int MSBDCrashJudge(const char *path, char *blamed, size_t n, char *cause, size_t cn);
@@ -113,6 +115,8 @@ MSBD_EXPORT NSSet<NSString *> *MSBDAppsWithWindows(void);
 MSBD_EXPORT NSSet<NSString *> *MSBDAppsWithWindowsAway(void);
 // EXPORT: MacStatusBarCore MSBDOwnAppsRunning main
 MSBD_EXPORT NSSet<NSString *> *MSBDOwnAppsRunning(void);
+// EXPORT: MacStatusBarCore MSBDAppsBeingQuit main
+MSBD_EXPORT NSSet<NSString *> *MSBDAppsBeingQuit(void);
 // EXPORT: MacStatusBarCore MSBDFinderStackItemMenu main
 MSBD_EXPORT BOOL MSBDFinderStackItemMenu(NSString *path, CGPoint sp, UIView *from, dispatch_block_t open, dispatch_block_t closeStack);
 // EXPORT: MacStatusBarCore MSBDFinderStackMenuIsOpen main

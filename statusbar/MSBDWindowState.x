@@ -1182,6 +1182,35 @@ MSBD_WINDOW_CORE_SHARED id DMKeepGoingFullForeground(id scene, id settings, id c
     DMLog([NSString stringWithFormat:@"[aerial] %@ is going full screen: a background request without a transition context (its window's close) kept it in the foreground", gGoingFullBundle]);
     return copy;
 }
+// The way the other way, into a window (259c): a full-screen app made a window (green, or a corner drag: DMWindowLayout's Aerial branch) first goes
+// Home through SpringBoard's own transaction, which ends after the window is up; at its end SpringBoard sends the app it took away to the background,
+// an update without a transition context, although the app is in its window by then. The window's body then showed black for 30-90 ms until Aerial's
+// next launch call brought the app back (iPadOS 18.5, Aerial: SBAppToAppWorkspaceTransaction's last phase, "foreground 0" without a context
+// about 50 ms later, back about 25 ms after that; frame by frame in 259c's bursts and the verbose log). The veto in the scene hook
+// does not take it: it needs a transition context, and on SpringBoard's path the scene's own settings already read background. For 3 s after the
+// window is asked for, such a request for that app's live window (not minimized, not closing, the window's own scene) keeps it in the foreground;
+// a Home press or a close (a transition context, the window closing or minimized) passes as before.
+static NSString *gGoingWindowBundle = nil;
+static CFTimeInterval gGoingWindowUntil = 0;
+MSBD_WINDOW_CORE_SHARED void DMGoingWindowStart(NSString *bundleID) {
+    gGoingWindowBundle = [bundleID copy];
+    gGoingWindowUntil = CACurrentMediaTime() + 3.0;
+}
+MSBD_WINDOW_CORE_SHARED id DMKeepGoingWindowForeground(id scene, id settings, id context) {
+    if (!gGoingWindowBundle.length || CACurrentMediaTime() > gGoingWindowUntil || context || !settings || DMSettingsForeground(settings)) return settings;
+    if (![settings respondsToSelector:NSSelectorFromString(@"isForeground")] || DMTestFlag("/tmp/msb-gowin-off")) return settings;   // (debug A/B; 0 in a release build)
+    NSString *sid = nil; @try { sid = [scene valueForKey:@"identifier"]; } @catch (id e) {}
+    if (![sid hasPrefix:@"sceneID:"] || ![sid containsString:gGoingWindowBundle] || !DMScreenOnAndUnlocked()) return settings;
+    UIView *stage = DMStageForBundle(gGoingWindowBundle);
+    if (!stage || !DMStageIsLiveWindow(stage) || DMStageMinimized(stage) || [objc_getAssociatedObject(stage, kStageClosingKey) boolValue]) return settings;
+    if (!DMSceneAlive(scene) || !DMSceneIsStageScene(scene, gGoingWindowBundle)) return settings;
+    id copy = [settings mutableCopy];
+    if (![copy respondsToSelector:NSSelectorFromString(@"setForeground:")]) return settings;
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(copy, NSSelectorFromString(@"setForeground:"), YES);
+    DM_FEATURE_MARK("aerial-window-app-stays-foreground");
+    DMLog([NSString stringWithFormat:@"[aerial] %@ is going into its window: a background request without a transition context (the Home transaction's end) kept it in the foreground", gGoingWindowBundle]);
+    return copy;
+}
 // Aerial 5.x gives a window's frame to a scene of its app that it looks up by the app's bundle ID. An app with several scenes -- Maps has three
 // after a respring, the extra ones started by Maps itself -- can get its window's new frame on a scene the window does not show: the window's own
 // scene kept its old size and the window showed black below and beside the app (Maps' "black third" after a turn, iPad 2, Aerial 5.0 and 5.1,
@@ -2069,6 +2098,7 @@ MSBD_WINDOW_CORE_SHARED void DMWindowLayout(NSString *name) {
             void (^open)(void) = ^{
                 if (asked) { gA5EntranceBundle = [bundleID copy]; gA5EntranceFrame = target; gA5EntranceAt = CACurrentMediaTime(); gAerialGreenNewBundle = nil; }
                 else { gA5EntranceBundle = nil; gAerialGreenNewBundle = [bundleID copy]; gAerialGreenNewAt = CACurrentMediaTime(); }
+                DMGoingWindowStart(bundleID);   // (259c: the Home transaction's end must not send it to the background once it is in its window)
                 DMAerialTrigger(bundleID, target);
                 dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                     UIView *settled = DMStageForBundle(bundleID);
@@ -4084,13 +4114,42 @@ static MSBDCornerGrab gCG;
 static NSString *gCGBundle = nil;                // the full-screen app being dragged
 static UIView *gCGHint = nil, *gCGOverlay = nil, *gCGBox = nil, *gCGClip = nil, *gCGPicture = nil;
 static UIView *gCGStillView = nil, *gCGLivePortal = nil, *gCGTitleBar = nil, *gCGRim = nil;
+static BOOL gCGStillIsBitmap = NO;               // the still is a real bitmap of the scene (259c), not a replica that follows the live scene
 static NSMutableArray<UIView *> *gCGPortals = nil;
 static UIViewPropertyAnimator *gCGAnimator = nil;
 static CGFloat gCGDisplayRadius = 0.0;
+static CGFloat gCGFsTopInset = 0.0;
 static BOOL gCGShowTitleBar = NO;
 static BOOL gCornerGrabActive = NO;              // cached DMCornerGrabWantNow() while registered (237 N4)
 static NSSet *gCornerGrabInternalSet = nil;      // cached __UISystemGestureManager._internalGestures snapshot (237 N4)
 static MSBDGrabRect gCGLive;
+static NSString *gCGWaitBundle = nil;            // bundle whose FBScene resize completion is awaited before cross-fade (259)
+static CGSize gCGWaitWindowSize = {0.0, 0.0};
+static uint64_t gCGWaitSceneGen = 0;
+static BOOL gCGSceneResizeSent = NO;
+static BOOL gCGSceneFirstFrameCommitted = NO;
+static CFTimeInterval gCGHostAttachedAt = 0.0;
+static void (^gCGHandOffCheck)(void) = nil;
+// The engine's windows held just under the card's window from the re-host until the hand-off has faded (259c; CornerGrab.h
+// MSBDCornerGrabHoldWindowsUnderCard has the why): the card's window level while held, read by MSBDLegacyEngines.x DMDesiredWindowLevel.
+static BOOL gCGHoldOn = NO;
+static CGFloat gCGHoldCardLevel = 0.0;
+static uint64_t gCGHoldGen = 0;
+MSBD_INTERNAL CGFloat MSBDCornerGrabWindowsHeldUnder(void) { return gCGHoldOn ? gCGHoldCardLevel : (CGFloat)NAN; }
+static void DMCGHoldWindows(UIWindow *cardWindow, NSString *why) {
+    if (!cardWindow) return;
+    gCGHoldGen++;
+    gCGHoldCardLevel = cardWindow.windowLevel;
+    gCGHoldOn = YES;
+    DMApplyWindowLevel();
+    DMLog([NSString stringWithFormat:@"[cornergrab] the windows held under the card (window level %.1f): %@", gCGHoldCardLevel, why]);
+}
+static void DMCGReleaseWindows(NSString *why) {
+    if (!gCGHoldOn) return;
+    gCGHoldOn = NO;
+    DMApplyWindowLevel();
+    DMLog([NSString stringWithFormat:@"[cornergrab] the windows back at their level (%.1f): %@", DMDesiredWindowLevel(), why]);
+}
 static void DMCGOverlayEnd(NSTimeInterval fade);
 static BOOL DMCGIsHostView(UIView *v);
 static BOOL DMCGMustFailBefore(UIGestureRecognizer *ours, UIGestureRecognizer *other);
@@ -4245,6 +4304,7 @@ static UIView *DMCGMakePortal(UIView *source) {
         DMCGPortalSetBool(p, @"setMatchesAlpha:", NO);
         DMCGPortalSetBool(p, @"setHidesSourceView:", NO);
         DMCGPortalSetBool(p, @"setAllowsHitTesting:", NO);
+        DMCGPortalSetBool(p, @"setAllowsBackdropGroups:", YES);
     } @catch (NSException *e) { p = nil; }
     if (!p) return nil;
     p.userInteractionEnabled = NO;
@@ -4314,16 +4374,121 @@ static UIView *DMCGSceneReplicantInHost(UIView *src, UIWindow *host, UIView *int
     return rep;
 }
 static UIView *DMCGSceneStillView(NSString *bundle, CGRect bounds);
+
+// The frozen still as a real bitmap (259c; CornerGrab.h MSBDCornerGrabStillGeometry has the why). FrontBoard's own capture of the scene
+// (-[FBScene createSnapshotWithContext:] + -[FBSceneSnapshot capture], the way SpringBoard pictures an app leaving the screen; MSBDMacSwitcher.m
+// takes windows' card pictures the same way), as a layer's contents: its CGImage, else its IOSurface (no copy, any pixel format the render server
+// draws). nil: no picture.
+static id DMCGSnapshotContents(id shot, double *wOut, double *hOut, NSString **kindOut) {
+    SEL ci = NSSelectorFromString(@"CGImage"), io = NSSelectorFromString(@"IOSurface");
+    if ([shot respondsToSelector:ci]) {
+        CGImageRef cg = ((CGImageRef (*)(id, SEL))objc_msgSend)(shot, ci);
+        if (cg && CGImageGetWidth(cg) > 0 && CGImageGetHeight(cg) > 0) {
+            *wOut = (double)CGImageGetWidth(cg); *hOut = (double)CGImageGetHeight(cg); *kindOut = @"CGImage";
+            return (__bridge id)cg;
+        }
+    }
+    size_t (*widthOf)(void *) = dlsym(RTLD_DEFAULT, "IOSurfaceGetWidth");
+    size_t (*heightOf)(void *) = dlsym(RTLD_DEFAULT, "IOSurfaceGetHeight");
+    if ([shot respondsToSelector:io] && widthOf && heightOf) {
+        void *s = ((void *(*)(id, SEL))objc_msgSend)(shot, io);
+        if (s && widthOf(s) > 0 && heightOf(s) > 0) {
+            *wOut = (double)widthOf(s); *hOut = (double)heightOf(s); *kindOut = @"IOSurface";
+            return (__bridge id)s;
+        }
+    }
+    return nil;
+}
+// The largest live layer host (CALayerHost, contextId != 0) inside the full-screen scene view, and the view whose layer is it or holds it.
+static CALayer *DMCGSceneLayerHost(UIView *fsv, UIView **viewOut) {
+    SEL ctxSel = NSSelectorFromString(@"contextId");
+    CALayer *best = nil; UIView *bestView = nil; CGFloat bestArea = 0.0;
+    NSMutableArray<UIView *> *q = [NSMutableArray arrayWithObject:fsv];
+    for (int n = 0; q.count && n < 400; n++) {
+        UIView *v = q.firstObject; [q removeObjectAtIndex:0];
+        if (v.hidden || v.alpha <= 0.05) continue;
+        NSMutableArray<CALayer *> *cands = [NSMutableArray arrayWithObject:v.layer];
+        if (v.layer.sublayers.count) [cands addObjectsFromArray:v.layer.sublayers];
+        for (CALayer *l in cands) {
+            if (l.hidden || l.opacity <= 0.05 || ![NSStringFromClass([l class]) containsString:@"LayerHost"] || ![l respondsToSelector:ctxSel]) continue;
+            if (((unsigned int (*)(id, SEL))objc_msgSend)(l, ctxSel) == 0) continue;
+            CGFloat area = l.bounds.size.width * l.bounds.size.height;
+            if (area > bestArea) { bestArea = area; best = l; bestView = v; }
+        }
+        if (v.subviews.count) [q addObjectsFromArray:v.subviews];
+    }
+    if (viewOut) *viewOut = bestView;
+    return best;
+}
+static UIView *DMCGSceneBitmapInHost(NSString *bundle, UIView *fsv, UIWindow *host, UIView *into, NSString **how) {
+    #define DMCG_NO_BITMAP(w) do { if (how) *how = (w); return nil; } while (0)
+    if (!bundle.length || !fsv || !fsv.window || !host || !into) DMCG_NO_BITMAP(@"no full-screen scene view");
+    id scene = DMFrontBoardSceneForBundle(bundle);
+    SEL ctxSel = NSSelectorFromString(@"snapshotContext"), make = NSSelectorFromString(@"createSnapshotWithContext:"), cap = NSSelectorFromString(@"capture");
+    if (!scene || ![scene respondsToSelector:ctxSel] || ![scene respondsToSelector:make]) DMCG_NO_BITMAP(@"FrontBoard's scene capture is not there");
+    CFTimeInterval t0 = CACurrentMediaTime();
+    id contents = nil; double iw = 0.0, ih = 0.0; NSString *kind = nil;
+    @try {
+        id ctx = ((id (*)(id, SEL))objc_msgSend)(scene, ctxSel);
+        id shot = ctx ? ((id (*)(id, SEL, id))objc_msgSend)(scene, make, ctx) : nil;
+        if (shot && [shot respondsToSelector:cap] && ((BOOL (*)(id, SEL))objc_msgSend)(shot, cap)) contents = DMCGSnapshotContents(shot, &iw, &ih, &kind);
+    } @catch (id e) { contents = nil; }
+    double ms = (CACurrentMediaTime() - t0) * 1000.0;
+    if (!contents) DMCG_NO_BITMAP(([NSString stringWithFormat:@"the scene's capture gave no picture (%.1f ms)", ms]));
+    UIView *lhView = nil;
+    CALayer *lh = DMCGSceneLayerHost(fsv, &lhView);
+    CGSize hb = lh ? lh.bounds.size : CGSizeZero, vb = fsv.bounds.size;
+    int geo = MSBDCornerGrabStillGeometry(iw, ih, hb.width, hb.height, vb.width, vb.height);
+    if (geo == kMSBDCornerGrabStillNone)
+        DMCG_NO_BITMAP(([NSString stringWithFormat:@"a %@ of %.0fx%.0f px fits neither the scene's layer host %@ nor its view %@", kind, iw, ih, NSStringFromCGSize(hb), NSStringFromCGSize(vb)]));
+    CALayer *src = geo == kMSBDCornerGrabStillHost ? lh : fsv.layer;
+    UIView *srcView = geo == kMSBDCornerGrabStillHost ? lhView : fsv;
+    CGRect b = src.bounds;
+    CGPoint (^toHost)(CGPoint) = ^CGPoint(CGPoint p) { return [srcView convertPoint:[src convertPoint:p toLayer:srcView.layer] toView:host]; };
+    CGPoint o = toHost(b.origin), x = toHost(CGPointMake(b.origin.x + 100.0, b.origin.y)), y = toHost(CGPointMake(b.origin.x, b.origin.y + 100.0));
+    CGPoint c = toHost(CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b)));
+    CGFloat k = hypot(x.x - o.x, x.y - o.y) / 100.0, angle = atan2(x.y - o.y, x.x - o.x);
+    CGFloat turn = (x.x - o.x) * (y.y - o.y) - (x.y - o.y) * (y.x - o.x);   // (> 0: turned and scaled only, never mirrored)
+    if (!(k > 0.01) || !(turn > 0.0) || !isfinite(c.x) || !isfinite(c.y)) DMCG_NO_BITMAP(@"the scene's host lies in a way a picture cannot follow");
+    UIView *still = [[UIView alloc] initWithFrame:CGRectZero];
+    still.userInteractionEnabled = NO;
+    still.layer.contents = contents;
+    still.layer.contentsGravity = kCAGravityResize;
+    still.layer.minificationFilter = kCAFilterTrilinear;
+    still.layer.magnificationFilter = kCAFilterLinear;
+    still.bounds = CGRectMake(0, 0, b.size.width, b.size.height);
+    still.center = c;
+    still.transform = CGAffineTransformScale(CGAffineTransformMakeRotation(angle), k, k);
+    [into insertSubview:still atIndex:0];
+    DM_FEATURE_MARK("corner-drag-bitmap-still");
+    if (how) *how = [NSString stringWithFormat:@"a bitmap of the scene (%@ %.0fx%.0f px, laid as its %@ %@, turn %.0f deg, %.1f ms)", kind, iw, ih,
+                     geo == kMSBDCornerGrabStillHost ? @"layer host" : @"full-screen view", NSStringFromCGSize(b.size), angle * 180.0 / M_PI, ms];
+    return still;
+    #undef DMCG_NO_BITMAP
+}
+// At the freeze (after the release spring, just before DMWindowLayout re-hosts the scene): the live portal gives way to a real bitmap of the scene
+// taken now (259c). The replica (and the older still) stays only for a scene FrontBoard cannot picture, as before 259c.
 static void DMCGFreezeLivePortal(void) {
-    if (!gCGStillView && gCGPicture) {
+    if (gCGPicture && !gCGStillIsBitmap) {
         UIWindow *host = DMStatusBarWindow();
         UIView *fsv = gCGBundle.length ? DMMSWFullScreenView(gCGBundle, NO) : nil;
-        UIView *still = (fsv && host) ? DMCGSceneReplicantInHost(fsv, host, gCGPicture) : nil;
-        if (!still && host) {
-            still = DMCGSceneStillView(gCGBundle, host.bounds);
-            if (still) { still.frame = gCGPicture.bounds; [gCGPicture insertSubview:still atIndex:0]; }
+        NSString *how = nil;
+        UIView *bitmap = nil;
+        if (DMTestFlag("/tmp/msb-cg-replica")) how = @"debug: the replica asked for (/tmp/msb-cg-replica)";   // (debug A/B in one build; 0 in a release build)
+        else bitmap = (fsv && host) ? DMCGSceneBitmapInHost(gCGBundle, fsv, host, gCGPicture, &how) : nil;
+        if (bitmap) {
+            if (gCGStillView && gCGStillView != bitmap) [gCGStillView removeFromSuperview];
+            gCGStillView = bitmap; gCGStillIsBitmap = YES;
+        } else if (!gCGStillView) {
+            UIView *still = (fsv && host) ? DMCGSceneReplicantInHost(fsv, host, gCGPicture) : nil;
+            if (!still && host) {
+                still = DMCGSceneStillView(gCGBundle, host.bounds);
+                if (still) { still.frame = gCGPicture.bounds; [gCGPicture insertSubview:still atIndex:0]; }
+            }
+            gCGStillView = still;
         }
-        gCGStillView = still;
+        DMLog([NSString stringWithFormat:@"[cornergrab] %@: the still before the re-host: %@", gCGBundle ?: @"-",
+               bitmap ? how : [NSString stringWithFormat:@"no bitmap (%@), %@", how ?: @"no host", gCGStillView ? @"the replica / older still" : @"nothing"]]);
     }
     if (gCGStillView) gCGStillView.hidden = NO;
     if (gCGLivePortal) { UIView *p = gCGLivePortal; gCGLivePortal = nil; DMCGReleasePortal(p); }
@@ -4379,6 +4544,8 @@ static void DMCGPopulateBackdrop(UIView *back, UIWindow *host) {
         UIView *wv = [[UIView alloc] initWithFrame:b];
         wv.userInteractionEnabled = NO;
         wv.layer.contents = (__bridge id)ours.image.CGImage;
+        wv.layer.contentsScale = [UIScreen mainScreen].scale;
+        wv.layer.minificationFilter = kCAFilterTrilinear;
         wv.layer.contentsGravity = kCAGravityResizeAspectFill;
         wv.clipsToBounds = YES;
         [back addSubview:wv];
@@ -4420,6 +4587,8 @@ static void DMCGPopulateBackdrop(UIView *back, UIWindow *host) {
                 UIView *wv = [[UIView alloc] initWithFrame:b];
                 wv.userInteractionEnabled = NO;
                 wv.layer.contents = (__bridge id)img.CGImage;
+                wv.layer.contentsScale = [UIScreen mainScreen].scale;
+                wv.layer.minificationFilter = kCAFilterTrilinear;
                 wv.layer.contentsGravity = kCAGravityResizeAspectFill;
                 wv.clipsToBounds = YES;
                 [back addSubview:wv];
@@ -4472,6 +4641,8 @@ static UIView *DMCGSceneStillView(NSString *bundle, CGRect bounds) {
                 if (fabs(shown.width - bounds.size.width) <= 2.0 && fabs(shown.height - bounds.size.height) <= 2.0) {
                     UIImage *img = [UIImage imageWithCGImage:cg scale:scale orientation:UIImageOrientationUp];
                     UIImageView *iv = [[UIImageView alloc] initWithImage:img];
+                    iv.layer.minificationFilter = kCAFilterTrilinear;
+                    iv.layer.magnificationFilter = kCAFilterLinear;
                     iv.bounds = CGRectMake(0, 0, native.width, native.height);
                     iv.center = CGPointMake(bounds.size.width / 2.0, bounds.size.height / 2.0);
                     iv.transform = CGAffineTransformMakeRotation(angle);
@@ -4511,15 +4682,176 @@ static UIView *DMCGMakeTitleBarPreview(CGFloat width) {
     return bar;
 }
 
-// The picture inside the box: one scale (never squeezed), filling it, kept at the box's anchored top corner (below the 24 pt title bar once committing: 237 S7).
+static UIColor *DMCGAppCanvasColor(NSString *bundle, BOOL fallbackDark) {
+    UIUserInterfaceStyle style = fallbackDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    id scene = bundle.length ? DMFrontBoardSceneForBundle(bundle) : nil;
+    SEL uis = NSSelectorFromString(@"userInterfaceStyle");
+    if (scene) {
+        for (NSString *key in @[@"clientSettings", @"settings"]) {
+            id obj = nil; @try { obj = [scene valueForKey:key]; } @catch (id e) { obj = nil; }
+            if (obj && [obj respondsToSelector:uis]) {
+                long long s = ((long long (*)(id, SEL))objc_msgSend)(obj, uis);
+                if (s == UIUserInterfaceStyleDark || s == UIUserInterfaceStyleLight) { style = (UIUserInterfaceStyle)s; break; }
+            }
+        }
+    }
+    if (style == UIUserInterfaceStyleDark) return [UIColor blackColor];
+    return [[UIColor systemBackgroundColor] resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:style]];
+}
+
+static void DMCGClearSceneWait(void) {
+    gCGWaitBundle = nil;
+    gCGWaitWindowSize = CGSizeZero;
+    gCGWaitSceneGen++;
+    gCGSceneResizeSent = NO;
+    gCGSceneFirstFrameCommitted = NO;
+    gCGHostAttachedAt = 0.0;
+    gCGHandOffCheck = nil;
+}
+
+MSBD_INTERNAL id MSBDCornerGrabSceneCompletion(id scene, id settings, id completion) {
+    if (!gCGWaitBundle.length || !scene || !settings) return completion;
+    if (![settings respondsToSelector:NSSelectorFromString(@"frame")]) return completion;
+    NSString *sb = DMBundleOfSceneID(scene);
+    if (!sb.length || ![sb isEqualToString:gCGWaitBundle] || !DMSceneIsStageScene(scene, gCGWaitBundle)) return completion;
+    CGRect f = ((CGRect (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"frame"));
+    if (!MSBDCornerGrabSizeFitsWindow(f.size.width, f.size.height, gCGWaitWindowSize.width, gCGWaitWindowSize.height)) return completion;
+    CGRect cur = CGRectNull;
+    @try { cur = ((CGRect (*)(id, SEL))objc_msgSend)([scene valueForKey:@"settings"], NSSelectorFromString(@"frame")); } @catch (id e) {}
+    if (gCGSceneResizeSent && !CGRectIsNull(cur) && fabs(f.size.width - cur.size.width) < 0.5 && fabs(f.size.height - cur.size.height) < 0.5) {
+        return completion;
+    }
+    uint64_t gen = ++gCGWaitSceneGen;
+    gCGSceneResizeSent = YES;
+    gCGSceneFirstFrameCommitted = NO;
+    CFTimeInterval sentAt = CACurrentMediaTime();
+    NSString *watched = [gCGWaitBundle copy];
+    void (^theirs)(long) = (void (^)(long))completion;
+    return [^(long arg) {
+        if (theirs) theirs(arg);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gCGWaitSceneGen != gen || ![gCGWaitBundle isEqualToString:watched]) return;
+            DMLog([NSString stringWithFormat:@"[cornergrab] %@ laid out for %@ (%.0f ms after resize)", watched, NSStringFromCGSize(f.size), (CACurrentMediaTime() - sentAt) * 1000.0]);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.034 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (gCGWaitSceneGen != gen || ![gCGWaitBundle isEqualToString:watched]) return;
+                gCGSceneFirstFrameCommitted = YES;
+                if (gCGHandOffCheck) gCGHandOffCheck();
+            });
+        });
+    } copy];
+}
+
+static BOOL DMCGViewHasLiveContextLayerHost(UIView *v) {
+    if (!v || v.hidden || v.alpha <= 0.05) return NO;
+    CALayer *vl = v.layer;
+    if (!vl || vl.hidden || vl.opacity <= 0.05 || v.bounds.size.width < 40.0 || v.bounds.size.height < 40.0) return NO;
+    SEL ctxSel = NSSelectorFromString(@"contextId");
+    if ([NSStringFromClass([vl class]) containsString:@"LayerHost"] && [vl respondsToSelector:ctxSel]) {
+        return ((unsigned int (*)(id, SEL))objc_msgSend)(vl, ctxSel) != 0;
+    }
+    for (CALayer *sub in vl.sublayers) {
+        if (!sub.hidden && sub.opacity > 0.05 && sub.bounds.size.width >= 40.0 && sub.bounds.size.height >= 40.0
+            && [NSStringFromClass([sub class]) containsString:@"LayerHost"] && [sub respondsToSelector:ctxSel]
+            && ((unsigned int (*)(id, SEL))objc_msgSend)(sub, ctxSel) != 0) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+// (259c) The opacity a view has on screen now: its presentation layer's while an animation runs on it, else its own; 0 when hidden.
+static double DMCGShownOpacity(UIView *v) {
+    if (!v || v.hidden) return 0.0;
+    CALayer *l = v.layer, *pl = l.presentationLayer;
+    return (double)(pl ? pl.opacity : l.opacity);
+}
+static uint64_t gCGScreenWaitLoggedGen = 0;
+static void DMCGInspectStageReadiness(UIView *st, NSString *bundle, BOOL *outHostAttached, BOOL *outVeilClear,
+                                      BOOL *outSceneContentReady, BOOL *outNeedsResize, BOOL *outResizeCommitted) {
+    BOOL veilClear = YES, foundHost = NO;
+    double veilShown = 0.0;   // (259c: the most opaque of our veils on screen; a fading veil's alpha already reads 0)
+    DMEngine eng = DMActiveEngine();
+    BOOL mwFlex = (eng == DMEngineMilkyWay && gFlexResize);
+    UIView *mwContent = nil;
+    if (mwFlex && st) {
+        @try { mwContent = [st valueForKey:@"contentView"]; } @catch (id e) { mwContent = nil; }
+        if (![mwContent isKindOfClass:[UIView class]]) mwContent = nil;
+    }
+    BOOL mwAtSize = YES;
+    int mwHosts = 0;
+    if (st) {
+        NSMutableArray<UIView *> *q = [NSMutableArray arrayWithObject:st];
+        for (int n = 0; q.count && n < 400; n++) {
+            UIView *v = q.firstObject; [q removeObjectAtIndex:0];
+            NSString *aid = v.accessibilityIdentifier;
+            if (aid.length && [aid hasPrefix:@"MSBVeil-"]) veilShown = MAX(veilShown, DMCGShownOpacity(v));
+            if (!v.hidden && v.alpha > 0.05) {
+                if (DMCGViewHasLiveContextLayerHost(v)) {
+                    foundHost = YES;
+                    if (mwContent && [v isDescendantOfView:mwContent]) {
+                        mwHosts++;
+                        CGRect r = [v convertRect:v.bounds toView:mwContent], want = mwContent.bounds;
+                        if (fabs(CGRectGetMinX(r) - CGRectGetMinX(want)) > 4.0 || fabs(CGRectGetMinY(r) - CGRectGetMinY(want)) > 4.0
+                            || fabs(r.size.width - want.size.width) > 4.0 || fabs(r.size.height - want.size.height) > 4.0) mwAtSize = NO;
+                    }
+                }
+                if (v.subviews.count) [q addObjectsFromArray:v.subviews];
+            }
+        }
+    }
+    if (mwContent && (mwHosts == 0 || !mwAtSize)) foundHost = NO;
+    if (st) {   // (259c: the window's whole chain up to its window, on screen against the model: Aerial 5 fades a new window in by itself)
+        double shown = 1.0, model = 1.0;
+        for (UIView *u = st; u; u = u.superview) { shown *= DMCGShownOpacity(u); model *= u.hidden ? 0.0 : (double)u.layer.opacity; }
+        veilClear = MSBDCornerGrabOnScreenClear(veilShown, shown, model) != 0;
+        if (!veilClear && veilShown <= 0.01 && gCGScreenWaitLoggedGen != gCGWaitSceneGen) {
+            gCGScreenWaitLoggedGen = gCGWaitSceneGen;
+            DMLog([NSString stringWithFormat:@"[cornergrab] %@: the window is not fully on screen yet (opacity on screen %.2f, model %.2f): the card waits", bundle, shown, model]);
+        }
+    } else veilClear = veilShown <= 0.01;
+    id sc = bundle.length ? DMFrontBoardSceneForBundle(bundle) : nil;
+    BOOL contentReady = NO;
+    if (sc && DMSceneAlive(sc)) {
+        long long cs = [sc respondsToSelector:NSSelectorFromString(@"contentState")]
+                     ? ((long long (*)(id, SEL))objc_msgSend)(sc, NSSelectorFromString(@"contentState")) : 2;
+        contentReady = (cs == 2);
+    }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (foundHost && veilClear && contentReady) {
+        if (gCGHostAttachedAt <= 0.0) {
+            gCGHostAttachedAt = now;
+            uint64_t gen = gCGWaitSceneGen;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.036 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (gCGWaitSceneGen == gen && gCGHandOffCheck) gCGHandOffCheck();
+            });
+        }
+    } else {
+        gCGHostAttachedAt = 0.0;
+    }
+    BOOL hostLatched = foundHost && gCGHostAttachedAt > 0.0 && (now - gCGHostAttachedAt) >= 0.034;
+    BOOL needsResize = (eng == DMEngineAerial) || ((eng == DMEngineMilkyWay || eng == DMEngineZetsu) && gFlexResize);
+    BOOL resizeCommitted = gCGSceneFirstFrameCommitted;
+    if (!resizeCommitted && needsResize && !gCGSceneResizeSent && gCGHostAttachedAt > 0.0 && (now - gCGHostAttachedAt) >= 0.09 && sc) {
+        CGRect cur = CGRectNull;
+        @try { cur = ((CGRect (*)(id, SEL))objc_msgSend)([sc valueForKey:@"settings"], NSSelectorFromString(@"frame")); } @catch (id e) {}
+        if (!CGRectIsNull(cur) && MSBDCornerGrabSizeFitsWindow(cur.size.width, cur.size.height, gCGWaitWindowSize.width, gCGWaitWindowSize.height)) {
+            resizeCommitted = YES;
+        }
+    }
+    if (outHostAttached) *outHostAttached = hostLatched;
+    if (outVeilClear) *outVeilClear = veilClear;
+    if (outSceneContentReady) *outSceneContentReady = contentReady;
+    if (outNeedsResize) *outNeedsResize = needsResize;
+    if (outResizeCommitted) *outResizeCommitted = resizeCommitted;
+}
+
+// The picture inside the box (259): scaled uniformly to fit and centred in the card's content area below the smoothly ramping 24 pt title bar.
 static void DMCGLayoutPicture(void) {
     if (!gCGClip || !gCGPicture) return;
-    CGSize scr = CGSizeMake(gCG.screenW, gCG.screenH);
-    CGFloat topY = gCGShowTitleBar ? kStageBarHeight : 0.0;
-    MSBDGrabRect contentRect = {gCGLive.x, gCGLive.y + topY, gCGLive.w, MAX(1.0, gCGLive.h - topY)};
-    CGFloat s = MSBDCornerGrabPictureScale(contentRect, scr.width, scr.height);
-    gCGPicture.transform = CGAffineTransformMakeScale(s, s);
-    gCGPicture.layer.position = CGPointMake(gCG.corner == kMSBDCornerBottomRight ? 0.0 : gCGClip.bounds.size.width, topY);
+    MSBDGrabPlacement pl = MSBDCornerGrabPicturePlacement(gCGLive, gCG.screenW, gCG.screenH, kStageBarHeight, gCGFsTopInset, gCGShowTitleBar ? 1 : 0);
+    gCGPicture.transform = CGAffineTransformMakeScale((CGFloat)pl.scale, (CGFloat)pl.scale);
+    gCGPicture.layer.position = CGPointMake((CGFloat)pl.centerX, (CGFloat)pl.centerY);
+    if (gCGTitleBar) gCGTitleBar.alpha = (CGFloat)pl.barAlpha;
 }
 static void DMCGSetBox(CGRect r, UIWindow *host, BOOL updateShadowPath) {
     (void)host;
@@ -4639,12 +4971,14 @@ static BOOL DMCGOverlayBegin(void) {
     DMCGStopAnimator();
     DMCGReleaseAllPortals();
     gCGDisplayRadius = DMCGScreenCornerRadius();
+    gCGFsTopInset = MAX(0.0, DMMenuBarHeight());
     gCGShowTitleBar = NO;
+    DMCGClearSceneWait();
     BOOL dark = DMSystemInterfaceStyle() == UIUserInterfaceStyleDark;
 
     UIView *pic = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, b.size.height)];
     pic.userInteractionEnabled = NO;
-    pic.layer.anchorPoint = CGPointMake(gCG.corner == kMSBDCornerBottomRight ? 0.0 : 1.0, 0.0);
+    pic.layer.anchorPoint = CGPointMake(0.5, 0.5);
     pic.bounds = CGRectMake(0, 0, b.size.width, b.size.height);
 
     UIView *fsv = gCGBundle.length ? DMMSWFullScreenView(gCGBundle, NO) : nil;
@@ -4679,6 +5013,7 @@ static BOOL DMCGOverlayBegin(void) {
 
     UIView *clip = [[UIView alloc] initWithFrame:box.bounds];
     clip.accessibilityIdentifier = @"MSBDCornerGrabClip";
+    clip.backgroundColor = DMCGAppCanvasColor(gCGBundle, dark);
     clip.clipsToBounds = YES;
     clip.layer.cornerCurve = kCACornerCurveContinuous;
     [clip addSubview:pic];
@@ -4700,6 +5035,7 @@ static BOOL DMCGOverlayBegin(void) {
     if (gCGHint) [host bringSubviewToFront:gCGHint];
     gCGOverlay = ov; gCGBox = box; gCGClip = clip; gCGPicture = pic;
     gCGStillView = still; gCGLivePortal = livePortal; gCGTitleBar = titleBar; gCGRim = rim;
+    gCGStillIsBitmap = NO;   // (259c: a still made here is the replica / older still; the freeze makes the bitmap)
     gCGLive = (MSBDGrabRect){0, 0, gCG.screenW, gCG.screenH};
     DMCGSetBox(DMCGLiveRect(host), host, YES);
     UIView *mine = ov;   // (237 B1: remove mine by superview whether or not gCGOverlay moved on, so no view can ever stay over the screen)
@@ -4717,16 +5053,19 @@ static BOOL DMCGOverlayBegin(void) {
 }
 static void DMCGOverlayEnd(NSTimeInterval fade) {
     DMCGStopAnimator();
+    DMCGClearSceneWait();
     UIView *ov = gCGOverlay;
     gCGOverlay = nil; gCGBox = nil; gCGClip = nil; gCGPicture = nil;
-    gCGStillView = nil; gCGTitleBar = nil; gCGRim = nil; gCGShowTitleBar = NO;
+    gCGStillView = nil; gCGTitleBar = nil; gCGRim = nil; gCGShowTitleBar = NO; gCGStillIsBitmap = NO;
     DMCGHintHide();
-    if (!ov) { DMCGReleaseAllPortals(); return; }
-    if (fade <= 0.0) { DMCGReleaseAllPortals(); [ov removeFromSuperview]; return; }
-    [UIView animateWithDuration:fade delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut animations:^{ ov.alpha = 0.0; } completion:^(BOOL done) {
+    if (!ov) { DMCGReleaseAllPortals(); DMCGReleaseWindows(@"no card"); return; }
+    if (fade <= 0.0) { DMCGReleaseAllPortals(); [ov removeFromSuperview]; DMCGReleaseWindows(@"the card is gone"); return; }
+    uint64_t holdGen = gCGHoldGen;   // (259c: the windows come back over the card's window once it has faded, not before: under it they fade in with it)
+    [UIView animateWithDuration:fade delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut animations:^{ ov.alpha = 0.0; } completion:^(BOOL done) {
         (void)done;
         if (!gCGOverlay) DMCGReleaseAllPortals();
         [ov removeFromSuperview];
+        if (gCGHoldGen == holdGen) DMCGReleaseWindows(@"the card has faded");
     }];
 }
 
@@ -4787,7 +5126,13 @@ static void DMCGCommit(void) {
     CGRect askedStage = DMA5StageFromWindow(window);
     NSString *commitBundle = [bundle copy];
     __block BOOL layoutPlaced = NO;
-    NSTimeInterval layoutDelay = UIAccessibilityIsReduceMotionEnabled() ? 0.18 : 0.34;
+    __block CFTimeInterval layoutPlacedAt = 0.0;
+    __block BOOL handOffDone = NO;
+    __block int heldAgain = 0;
+    CFTimeInterval t0 = CACurrentMediaTime();
+    BOOL rm = UIAccessibilityIsReduceMotionEnabled();
+    NSTimeInterval minSettle = rm ? 0.20 : 0.42;
+    NSTimeInterval layoutDelay = rm ? 0.18 : 0.34;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(layoutDelay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         // (237 S3: re-verify front app, switch, unlock and orientation on the deferred turn before placing the window)
         CGSize scrNow = [UIScreen mainScreen].bounds.size;
@@ -4800,29 +5145,69 @@ static void DMCGCommit(void) {
         [CATransaction begin]; [CATransaction setDisableActions:YES];
         DMCGFreezeLivePortal();
         [CATransaction commit];
+        gCGWaitBundle = commitBundle;
+        gCGWaitWindowSize = window.size;
+        gCGWaitSceneGen++;
+        gCGSceneResizeSent = NO;
+        gCGSceneFirstFrameCommitted = NO;
+        gCGHostAttachedAt = 0.0;
+        // (259c: the windows under the card's window before the engine makes the new one, so it comes up under the card, not over it)
+        BOOL layerInFront = MSBDCornerGrabWindowLayerInFront(DMDesiredWindowLevel()) != 0;
+        NSUInteger shown = layerInFront ? DMVisibleWindowCount() : 0;
+        if (DMTestFlag("/tmp/msb-cg-nohold")) DMLog(@"[cornergrab] debug: the windows not held under the card (/tmp/msb-cg-nohold)");   // (debug A/B; 0 in a release build)
+        else if (MSBDCornerGrabHoldWindowsUnderCard(layerInFront ? 1 : 0, (int)MIN(shown, (NSUInteger)INT_MAX))) DMCGHoldWindows(box.window, @"the re-host");
+        else DMLog([NSString stringWithFormat:@"[cornergrab] %@: %lu windows already in front of the app: not held under the card", commitBundle, (unsigned long)shown]);
         // (the green light's way into a window, with this frame asked for instead of a layout's: every engine's own transition runs under the picture)
         gWindowLayoutAskedFrame = askedStage; gWindowLayoutFrameAsked = YES;
-        @try { DMWindowLayout(@"corner drag"); } @finally { gWindowLayoutFrameAsked = NO; layoutPlaced = YES; }
+        @try { DMWindowLayout(@"corner drag"); } @finally { gWindowLayoutFrameAsked = NO; layoutPlacedAt = CACurrentMediaTime(); layoutPlaced = YES; }
     });
-    CFTimeInterval t0 = CACurrentMediaTime();
-    DMWaitFor(^BOOL{
+    BOOL (^isReadyNow)(void) = ^BOOL{
         if (gCGBox != box) return YES;
         CGSize scrNow = [UIScreen mainScreen].bounds.size;
         if (MSBDCornerGrabScreenRotated(&gCG, scrNow.width, scrNow.height)) return YES;   // (237 N6: end overlay at once if rotated while committing)
         if (!layoutPlaced) return NO;
-        double elapsed = CACurrentMediaTime() - t0;
+        CFTimeInterval now = CACurrentMediaTime();
+        double elapsed = now - t0;
+        double sincePlace = layoutPlacedAt > 0.0 ? (now - layoutPlacedAt) : 0.0;
         UIView *st = DMStageForBundle(bundle);
         BOOL isWin = [st isKindOfClass:[UIWindow class]];
-        if (!MSBDCornerGrabStageReady(elapsed, st != nil, st.hidden, st.alpha, st ? DMStageMinimized(st) : NO,
-                                      isWin, isWin && [objc_getAssociatedObject(st, kZetsuAdoptedKey) boolValue], st.window != nil)) return NO;
-        if (DMActiveEngine() == DMEngineAerial && elapsed < 1.5 && !DMStageScene(st, bundle)) return NO;
-        return YES;
-    }, 38, ^(BOOL ok) {
+        if (gCGHoldOn && st) {   // (259c: an engine that sets its new window's level itself is put back under the card on the next look)
+            UIWindow *sw = isWin ? (UIWindow *)st : st.window;
+            if (sw && sw.windowLevel > gCGHoldCardLevel - 0.25) {
+                if (heldAgain++ < 3) DMLog([NSString stringWithFormat:@"[cornergrab] %@: its window came up at level %.1f, over the card: held under it again", bundle, sw.windowLevel]);
+                DMApplyWindowLevel();
+            }
+        }
+        BOOL hostAttached = NO, veilClear = NO, contentReady = NO, needsResize = YES, resizeCommitted = NO;
+        DMCGInspectStageReadiness(st, bundle, &hostAttached, &veilClear, &contentReady, &needsResize, &resizeCommitted);
+        return MSBDCornerGrabHandOffReady(elapsed, minSettle, layoutPlaced ? 1 : 0, sincePlace, kMSBDCornerGrabMaxSceneWait,
+                                          st != nil, st ? st.hidden : 1, st ? st.alpha : 0.0, st ? DMStageMinimized(st) : 0,
+                                          isWin, isWin && [objc_getAssociatedObject(st, kZetsuAdoptedKey) boolValue], st.window != nil,
+                                          hostAttached, veilClear, contentReady, needsResize, resizeCommitted) != 0;
+    };
+    void (^finishHandOff)(BOOL) = ^(BOOL ok) {
+        if (handOffDone) return;
+        handOffDone = YES;
         CGSize scrNow = [UIScreen mainScreen].bounds.size;
         BOOL rotated = MSBDCornerGrabScreenRotated(&gCG, scrNow.width, scrNow.height);
-        DMLog([NSString stringWithFormat:@"[cornergrab] %@: the window %@ after %.2f s", bundle, (ok && !rotated) ? @"is there" : (rotated ? @"ended on rotation" : @"was not seen"), CACurrentMediaTime() - t0]);
+        DMLog([NSString stringWithFormat:@"[cornergrab] %@: the window %@ after %.2f s (resizeSent=%d committed=%d)",
+               bundle, (ok && !rotated) ? @"is there" : (rotated ? @"ended on rotation" : @"was not seen"),
+               CACurrentMediaTime() - t0, gCGSceneResizeSent, gCGSceneFirstFrameCommitted]);
         MSBDCornerGrabStep(&gCG, kMSBDGrabEvWindowReady, 0, 0, CACurrentMediaTime(), 1);   // (the next finger may grab again)
-        if (gCGBox == box) { gCGBundle = nil; DMCGOverlayEnd(rotated ? 0.0 : 0.12); }
+        if (gCGBox == box) {
+            gCGBundle = nil;
+            DMCGOverlayEnd(rotated ? 0.0 : (MSBReduceMotion() ? kMSBRMDuration : kMSBDCornerGrabHandOffFade));
+        } else {
+            DMCGClearSceneWait();
+        }
+    };
+    gCGHandOffCheck = ^{
+        if (!handOffDone && isReadyNow()) finishHandOff(YES);
+    };
+    DMWaitFor(^BOOL{
+        return handOffDone || isReadyNow();
+    }, 68, ^(BOOL ok) {
+        finishHandOff(ok);
     });
 }
 

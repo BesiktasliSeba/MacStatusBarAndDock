@@ -310,14 +310,14 @@ wire_rules() {
 wire_callers() {
     grep -qF 'settings = DMKeepWindowedSettings(self, settings, context, @"update with completion");' "$1" &&
     grep -qF 'BOOL veto = windowed && MSBDShouldVetoWindowBackground(1, 1, 0, 1, guard, stageLive, stageMin, alive, isWin);' "$1" &&
-    [ "$(grep -c 'DMSceneIsStageScene(' "$1")" = 5 ] &&
-    [ "$(cat $W/m04view.x ../statusbar/MSBDLegacyEngines.x | grep -c 'DMSceneIsStageScene(')" = 2 ]   # (Wave 2: the definition, 3 callers and the bridge here; 2 callers in M04 / M09 through it)
+    [ "$(grep -c 'DMSceneIsStageScene(' "$1")" = 7 ] &&
+    [ "$(cat $W/m04view.x ../statusbar/MSBDLegacyEngines.x | grep -c 'DMSceneIsStageScene(')" = 2 ]   # (Wave 2: the definition, 5 callers and the bridge here; 2 callers in M04 / M09 through it; 259c: + DMKeepGoingWindowForeground)
 }
 site() { if "$2" "$3"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
 site "MSBDWindowCore.x imports common/WindowSceneRule.h" wire_import "$SB"
 site "MSBDWindowCore.x emits DM_FEATURE_MARK(\"window-scene-veto-live\") under hold switch" wire_mark "$SB"
 site "MSBDWindowCore.x routes stage, hosted-view, scene-identity, veto, and hold-back through WindowSceneRule.h" wire_rules "$SB"
-site "all 5 callers of DMSceneIsStageScene and 3-arg context forwarding are wired" wire_callers "$SB"
+site "all 7 callers of DMSceneIsStageScene and 3-arg context forwarding are wired" wire_callers "$SB"
 
 echo "-- 4. Made-to-fail copies (every mutation must fail)"
 k=0

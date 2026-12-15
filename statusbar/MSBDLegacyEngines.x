@@ -160,6 +160,7 @@ static BOOL DMA5HasSceneHostView(UIView *stage);
 // (1.8.9.8: the restore after a respring, MSBDWindowCore.x)
 MSBD_INTERNAL BOOL DMRestorePlannedFrame(NSString *bundleID, CGRect *frame);   // (MSBDWindowCore.x: where the restore brings this app's window back)
 MSBD_INTERNAL void DMRestoreVeil(UIView *stage, NSString *bundleID);   // (MSBDWindowCore.x: kept invisible until the restored windows are shown together)
+MSBD_INTERNAL CGFloat MSBDCornerGrabWindowsHeldUnder(void);   // (MSBDWindowState.x, 259c: the corner drag card's window level while the windows are held under it, else NAN)
 static void DMA5HidePlaceholder(UIView *stage, NSString *from);
 static void DMA5HideUntilShown(UIView *stage);
 static void DMA5HoldEntranceFrame(UIView *stage);
@@ -747,6 +748,9 @@ static CGFloat DMDesiredWindowLevel(void) {
         // an app). While it is open the windows drop to just under that window so the menu is not hidden behind them.
         UIWindow *host = gOverlay.window;
         if (host) return MAX(kMilkyWayBackLevel, MIN(kMilkyWayFrontLevel, host.windowLevel - 0.5));
+        // (259c: a corner drag's card, from the re-host until the hand-off has faded: the new window comes up under the card, not over it)
+        CGFloat card = MSBDCornerGrabWindowsHeldUnder();
+        if (isfinite(card)) return MAX(kMilkyWayBackLevel, MIN(kMilkyWayFrontLevel, card - 0.5));
         return kMilkyWayFrontLevel;
     }
     return kMilkyWayBackLevel;

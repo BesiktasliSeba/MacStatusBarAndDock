@@ -112,6 +112,7 @@ static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHo
 static void DMWindowPinOnBundleClosed(NSString *bundle) { (void)bundle; }
 static void DMQuitNoteInstance(NSString *bundleID) { (void)bundleID; }   // (the quit's own instance and its late clean-up: test-quitpurge has the rule)
 static BOOL DMQuitActsOn(NSString *bundleID) { (void)bundleID; return YES; }
+static void DMDockDotsRefresh(void) {}   // (the Dock dots look again at once: the Dock part, not in this model)
 static void MSBDCrashReporterRecordUserQuit(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 static int DMAppPid(NSString *bundleID) { (void)bundleID; return 0; }
 static int DMQuitOrphanProcessesForBundle(NSString *bundleID) { (void)bundleID; return 0; }

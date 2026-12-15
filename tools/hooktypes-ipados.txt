@@ -14,6 +14,8 @@
 # command-line reader (a small probe of its own: the frameworks loaded into its own process, the runtime's own type
 # strings) on 16.7.7 and 18.5: the classic Storage page's (StorageSettings; on 18.5 still there, unused by its page),
 # SpaceAttribution's (18.5), IconServices' ISBundleIdentifierIcon (16.7.7), LSApplicationRecord's (both).
+# 15 Dec 2026 (the Dock stays put while a window opens or closes, statusbar/MSBDWindowCore.x EngineDockTurn): its two SpringBoard
+# methods read from the four IPSWs the same way as on 30 Nov (the method list entry found by the method's address; nothing run).
 # Read by tools/test-hooktypes.sh. A method a version does not have has no line for that version; hooks whose methods are not read yet are
 # in hooktypes-unread.txt, other tweaks' classes in hooktypes-thirdparty.txt.
 # <iPadOS version> <TAB> -[Class selector] <TAB> <types as the runtime reports them> [<TAB> inherited -[Superclass selector] ...]
@@ -160,6 +162,7 @@
 15.6.1	-[SBFLockScreenDateView layoutSubviews]	v16@0:8
 15.6.1	-[SBFLockScreenDateView setCustomSubtitleView:]	v24@0:8@16
 15.6.1	-[SBFLockScreenDateView setDate:]	v24@0:8@16
+15.6.1	-[SBFloatingDockBehaviorAssertion initWithFloatingDockController:visibleProgress:animated:gesturePossible:atLevel:reason:withCompletion:]	@64@0:8@16d24B32B36Q40@48@?56
 15.6.1	-[SBFloatingDockController _handleDismissFloatingDockHoverGesture:]	v24@0:8@16
 15.6.1	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 15.6.1	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
@@ -236,6 +239,7 @@
 15.6.1	-[SBRootFolderView _iconListFrameForPageRect:atIndex:]	{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48
 15.6.1	-[SBRootFolderView _layoutSubviews]	v16@0:8
 15.6.1	-[SBSearchScrollView gestureRecognizerShouldBegin:]	B24@0:8@16
+15.6.1	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 15.6.1	-[SBTodayViewController _updateHeaderVisibility]	v16@0:8
 15.6.1	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 15.6.1	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
@@ -487,6 +491,7 @@
 16.7.7	-[SBFLockScreenDateView layoutSubviews]	v16@0:8
 16.7.7	-[SBFLockScreenDateView setCustomSubtitleView:]	v24@0:8@16
 16.7.7	-[SBFLockScreenDateView setDate:]	v24@0:8@16
+16.7.7	-[SBFloatingDockBehaviorAssertion initWithFloatingDockController:visibleProgress:animated:gesturePossible:atLevel:reason:withCompletion:]	@64@0:8@16d24B32B36Q40@48@?56
 16.7.7	-[SBFloatingDockController _handleDismissFloatingDockHoverGesture:]	v24@0:8@16
 16.7.7	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 16.7.7	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
@@ -583,6 +588,7 @@
 16.7.7	-[SBSwitcherChamoisSettings _nearestGridSizeForSize:gridWidths:gridHeights:bounds:]	{CGSize=dd}80@0:8{CGSize=dd}16@32@40{CGRect={CGPoint=dd}{CGSize=dd}}48
 16.7.7	-[SBSwitcherChamoisSettings _shouldPreferStripHiddenForWindowScene:interfaceOrientation:]	B32@0:8@16q24
 16.7.7	-[SBSwitcherChamoisSettings _statusBarHeight]	d16@0:8
+16.7.7	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 16.7.7	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 16.7.7	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
 16.7.7	-[SBUICallToActionLabel fadeIn]	v16@0:8
@@ -834,6 +840,7 @@
 17.5.1	-[SBFLockScreenDateView layoutSubviews]	v16@0:8
 17.5.1	-[SBFLockScreenDateView setCustomSubtitleView:]	v24@0:8@16
 17.5.1	-[SBFLockScreenDateView setDate:]	v24@0:8@16
+17.5.1	-[SBFloatingDockBehaviorAssertion initWithFloatingDockController:visibleProgress:animated:gesturePossible:atLevel:reason:withCompletion:]	@64@0:8@16d24B32B36Q40@48@?56
 17.5.1	-[SBFloatingDockController _handleDismissFloatingDockHoverGesture:]	v24@0:8@16
 17.5.1	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 17.5.1	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
@@ -930,6 +937,7 @@
 17.5.1	-[SBSwitcherChamoisSettings _nearestGridSizeForSize:gridWidths:gridHeights:bounds:]	{CGSize=dd}80@0:8{CGSize=dd}16@32@40{CGRect={CGPoint=dd}{CGSize=dd}}48
 17.5.1	-[SBSwitcherChamoisSettings _shouldPreferStripHiddenForWindowScene:interfaceOrientation:]	B32@0:8@16q24
 17.5.1	-[SBSwitcherChamoisSettings _statusBarHeight]	d16@0:8
+17.5.1	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 17.5.1	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 17.5.1	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
 17.5.1	-[SBUICallToActionLabel fadeIn]	v16@0:8
@@ -1162,6 +1170,7 @@
 18.5	-[SBFLockScreenDateView layoutSubviews]	v16@0:8
 18.5	-[SBFLockScreenDateView setCustomSubtitleView:]	v24@0:8@16
 18.5	-[SBFLockScreenDateView setDate:]	v24@0:8@16
+18.5	-[SBFloatingDockBehaviorAssertion initWithFloatingDockController:visibleProgress:animated:gesturePossible:atLevel:reason:withCompletion:]	@64@0:8@16d24B32B36Q40@48@?56
 18.5	-[SBFloatingDockController _handleDismissFloatingDockHoverGesture:]	v24@0:8@16
 18.5	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 18.5	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
@@ -1260,6 +1269,7 @@
 18.5	-[SBSwitcherChamoisSettings _nearestGridSizeForSize:gridWidths:gridHeights:bounds:]	{CGSize=dd}80@0:8{CGSize=dd}16@32@40{CGRect={CGPoint=dd}{CGSize=dd}}48
 18.5	-[SBSwitcherChamoisSettings _shouldPreferStripHiddenForWindowScene:interfaceOrientation:]	B32@0:8@16q24
 18.5	-[SBSwitcherChamoisSettings _statusBarHeight]	d16@0:8
+18.5	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 18.5	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 18.5	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
 18.5	-[SBUICallToActionLabel fadeIn]	v16@0:8

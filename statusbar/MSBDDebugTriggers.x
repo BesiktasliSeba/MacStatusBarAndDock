@@ -2091,6 +2091,246 @@ static void DMHSHit(void) {
     DMLog([NSString stringWithFormat:@"[hshit] %lu icons on the page that shows: a touch at the middle reaches the icon for %lu, a drop there lands on its own place for %lu of %lu%@", (unsigned long)n, (unsigned long)touchOK, (unsigned long)dropOK, (unsigned long)dropAsked, bad]);
 }
 #endif
+// ---- debug (264b): dockslide -- the Dock's frame on screen, frame by frame, while a window opens or closes ----
+// dockslidehooks: every BOOL / double / integer getter (no arguments) whose name has "Dock" in it, of SpringBoard's switcher modifiers, the
+// switcher and the floating Dock's classes, logs a change of its answer (per object) while a trace runs; installed once, nothing else changes
+// (the original answer is returned as it was). dockslide_<seconds>: a display link at the screen's top rate samples the iPad's Dock platter as
+// drawn (presentation layers: frame in screen points + its effective opacity), the Dock window's hidden / alpha, the controller's
+// presented flag and its active behavior assertion; every change of the controller's assertions (level, progress, gesture, reason) is an
+// event. Written at the end: /tmp/dockslide.tsv (samples), /tmp/dockslide-events.txt (events). Read only: nothing is created in SpringBoard.
+typedef struct { double t, wall; float x, y, w, h, op, walpha; uint8_t whidden, presented, found; int16_t active; int8_t aio, ifo0, ifo1, udev; } DMSlideSample;
+static DMSlideSample *gSlideBuf; static int gSlideN = 0, gSlideCap = 0;
+static CFTimeInterval gSlideUntil = 0;
+static NSMutableArray<NSString *> *gSlideEvents;
+static CADisplayLink *gSlideLink;
+static NSMutableArray *gSlideSeenAsserts;   // (the assertions seen, by first sight: their index is the sample's "active" column)
+static NSString *gSlideLastAsserts;
+static double DMSlideWallMs(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec * 1000.0 + tv.tv_usec / 1000.0; }
+static void DMSlideEvent(NSString *what) {
+    if (CACurrentMediaTime() > gSlideUntil || !gSlideEvents || gSlideEvents.count > 8000) return;
+    [gSlideEvents addObject:[NSString stringWithFormat:@"%.4f\t%.1f\t%@", CACurrentMediaTime(), DMSlideWallMs(), what]];
+}
+static BOOL DMSlideShape(id o, const char *sel, const char *enc) {
+    Method m = o ? class_getInstanceMethod(object_getClass(o), sel_registerName(sel)) : NULL;
+    return m && method_getTypeEncoding(m) && !strcmp(method_getTypeEncoding(m), enc);
+}
+static NSString *DMSlideAssertText(id a) {
+    if (!a) return @"-";
+    unsigned long long lv = DMSlideShape(a, "level", "Q16@0:8") ? ((unsigned long long (*)(id, SEL))objc_msgSend)(a, sel_registerName("level")) : 999;
+    double pr = DMSlideShape(a, "progress", "d16@0:8") ? ((double (*)(id, SEL))objc_msgSend)(a, sel_registerName("progress")) : -1;
+    BOOL gp = DMSlideShape(a, "gesturePossible", "B16@0:8") && ((BOOL (*)(id, SEL))objc_msgSend)(a, sel_registerName("gesturePossible"));
+    id rs = DMSlideShape(a, "reason", "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(a, sel_registerName("reason")) : nil;
+    NSUInteger idx = [gSlideSeenAsserts indexOfObjectIdenticalTo:a];
+    if (idx == NSNotFound) { [gSlideSeenAsserts addObject:a]; idx = gSlideSeenAsserts.count - 1; }
+    return [NSString stringWithFormat:@"#%lu level %llu progress %.2f gesture %d reason \"%@\"", (unsigned long)idx, lv, pr, gp, rs ?: @"-"];
+}
+// The controller's assertions by level (its _floatingDockBehaviorAssertionsByLevel C array of pointer arrays, read only in that exact shape).
+static NSString *DMSlideAssertList(id ctrl) {
+    Ivar iv = ctrl ? class_getInstanceVariable(object_getClass(ctrl), "_floatingDockBehaviorAssertionsByLevel") : NULL;
+    const char *t = iv ? ivar_getTypeEncoding(iv) : NULL;
+    int levels = 0;
+    if (!t || sscanf(t, "[%d@\"NSPointerArray\"]", &levels) != 1 || levels <= 0 || levels > 64) return @"(levels not readable)";
+    __unsafe_unretained id *byLevel = (__unsafe_unretained id *)(void *)((char *)(__bridge void *)ctrl + ivar_getOffset(iv));
+    NSMutableString *o = [NSMutableString string];
+    for (int i = 0; i < levels; i++) {
+        id e = byLevel[i];
+        if (![e isKindOfClass:[NSPointerArray class]]) continue;
+        NSPointerArray *pa = e;
+        for (NSUInteger k = 0; k < pa.count; k++) { id a = (__bridge id)[pa pointerAtIndex:k]; if (a) [o appendFormat:@" [%d] %@;", i, DMSlideAssertText(a)]; }
+    }
+    return o;
+}
+static UIWindow *DMSlideDockWindow(UIView **platterOut) {
+    Class platter = objc_getClass("SBFloatingDockPlatterView");
+    for (UIWindow *w in DMAllWindows()) {
+        if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || (w.screen && w.screen != [UIScreen mainScreen])) continue;
+        NSMutableArray *q = [NSMutableArray arrayWithObject:w];
+        while (q.count) {
+            UIView *v = q.firstObject; [q removeObjectAtIndex:0];
+            if (platter && [v isKindOfClass:platter]) { if (platterOut) *platterOut = v; return w; }
+            [q addObjectsFromArray:v.subviews];
+        }
+    }
+    return nil;
+}
+// SpringBoard's orientations as the launch transaction compares them (-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:], 16.6):
+// its active interface orientation, the interface orientation for the device's current orientation (both answers of that getter) and UIDevice's.
+static void DMSlideOrients(int8_t *aio, int8_t *ifo0, int8_t *ifo1, int8_t *udev) {
+    id app = [UIApplication sharedApplication];
+    *aio = DMSlideShape(app, "activeInterfaceOrientation", "q16@0:8") ? (int8_t)((long long (*)(id, SEL))objc_msgSend)(app, sel_registerName("activeInterfaceOrientation")) : -1;
+    Method fm = app ? class_getInstanceMethod(object_getClass(app), sel_registerName("interfaceOrientationForCurrentDeviceOrientation:")) : NULL;
+    char rt[8] = {0}, at[8] = {0};
+    if (fm) { method_getReturnType(fm, rt, sizeof rt); method_getArgumentType(fm, 2, at, sizeof at); }
+    BOOL f = fm && method_getNumberOfArguments(fm) == 3 && (rt[0] == 'q' || rt[0] == 'Q') && (at[0] == 'B' || at[0] == 'c' || at[0] == 'q' || at[0] == 'Q');
+    *ifo0 = f ? (int8_t)((long long (*)(id, SEL, long long))objc_msgSend)(app, sel_registerName("interfaceOrientationForCurrentDeviceOrientation:"), 0LL) : -1;   // (a whole register: right for a BOOL too)
+    *ifo1 = f ? (int8_t)((long long (*)(id, SEL, long long))objc_msgSend)(app, sel_registerName("interfaceOrientationForCurrentDeviceOrientation:"), 1LL) : -1;
+    *udev = (int8_t)[UIDevice currentDevice].orientation;
+}
+// SpringBoard's own rotation state (264b: why it stays in portrait after a respring while the device reports landscape): zero-argument
+// B / q getters by name (type-checked) and a few instance variables (an object's class and count, a BOOL or an integer). Read only.
+static NSString *DMSlideRotationState(void) {
+    id app = [UIApplication sharedApplication];
+    NSMutableString *o = [NSMutableString string];
+    for (NSString *g in @[@"wantsOrientationEvents", @"isCurrentlyDeferringOrientationUpdates", @"homeScreenSupportsRotation", @"deviceOrientationForDeferredUpdateIfAny",
+                          @"_currentNonFlatDeviceOrientation", @"startupInterfaceOrientation", @"_bootOrientation", @"homeScreenRotationStyle", @"_frontMostAppOrientation",
+                          @"activeInterfaceOrientationWithoutConsideringTransientOverlays"]) {
+        Method m = app ? class_getInstanceMethod(object_getClass(app), NSSelectorFromString(g)) : NULL;
+        char rt[8] = {0};
+        if (m) method_getReturnType(m, rt, sizeof rt);
+        if (!m || method_getNumberOfArguments(m) != 2) { [o appendFormat:@" %@=?", g]; continue; }
+        if (rt[0] == 'B' || rt[0] == 'c') [o appendFormat:@" %@=%d", g, ((BOOL (*)(id, SEL))objc_msgSend)(app, NSSelectorFromString(g))];
+        else if (rt[0] == 'q' || rt[0] == 'Q') [o appendFormat:@" %@=%lld", g, ((long long (*)(id, SEL))objc_msgSend)(app, NSSelectorFromString(g))];
+        else [o appendFormat:@" %@=(%s)", g, rt];
+    }
+    for (NSString *n in @[@"_disableActiveOrientationChangeAssertions", @"_deferOrientationUpdatesForKeybagAssertion", @"_activeInterfaceOrientationOverrideStack",
+                          @"_hasDeviceOrientationChangePendedDuringStartupTransition", @"_deviceOrientationChangePendedDuringStartupTransition", @"_wantsOrientationEvents",
+                          @"_springBoardRequestsAccelerometerEvents", @"_mainTransientOverlayPresentationManagerInterfaceOrientation", @"_activeInterfaceOrientation"]) {
+        Ivar v = app ? class_getInstanceVariable(object_getClass(app), n.UTF8String) : NULL;
+        const char *t = v ? ivar_getTypeEncoding(v) : NULL;
+        if (!t) { [o appendFormat:@" %@=?", n]; continue; }
+        uint8_t *base = (uint8_t *)(__bridge void *)app + ivar_getOffset(v);
+        if (t[0] == '@') {
+            id x = object_getIvar(app, v);
+            NSString *cnt = [x respondsToSelector:@selector(count)] ? [NSString stringWithFormat:@" count %lu", (unsigned long)((NSUInteger (*)(id, SEL))objc_msgSend)(x, @selector(count))] : @"";
+            [o appendFormat:@" %@=%@%@", n, x ? NSStringFromClass([x class]) : @"nil", cnt];
+            if ([x isKindOfClass:[NSHashTable class]] || [x isKindOfClass:[NSArray class]] || [x isKindOfClass:[NSSet class]] || [x isKindOfClass:[NSPointerArray class]]) {
+                NSArray *all = [x isKindOfClass:[NSHashTable class]] ? [(NSHashTable *)x allObjects] : [x isKindOfClass:[NSSet class]] ? [(NSSet *)x allObjects] : [x isKindOfClass:[NSPointerArray class]] ? [(NSPointerArray *)x allObjects] : x;
+                int k = 0;
+                for (id e in all) { if (k++ >= 4) break; [o appendFormat:@" [%@ %@]", NSStringFromClass([e class]), [e respondsToSelector:NSSelectorFromString(@"reason")] ? ((id (*)(id, SEL))objc_msgSend)(e, NSSelectorFromString(@"reason")) : @""]; }
+            } else if (x && [x respondsToSelector:NSSelectorFromString(@"reason")]) [o appendFormat:@" (%@)", ((id (*)(id, SEL))objc_msgSend)(x, NSSelectorFromString(@"reason"))];
+        } else if (t[0] == 'B' || t[0] == 'c') [o appendFormat:@" %@=%d", n, *(BOOL *)base];
+        else if (t[0] == 'q' || t[0] == 'Q') [o appendFormat:@" %@=%lld", n, *(long long *)base];
+        else [o appendFormat:@" %@=(%s)", n, t];
+    }
+    return o;
+}
+static void DMSlideFinish(void) {
+    [gSlideLink invalidate]; gSlideLink = nil;
+    NSMutableString *o = [NSMutableString stringWithFormat:@"# dockslide: %d samples, scale %.1f, screen %@\nt\twall_ms\tfound\tx\ty\tw\th\topacity\twin_hidden\twin_alpha\tpresented\tactive\taio\tifo0\tifo1\tudev\n",
+                          gSlideN, [UIScreen mainScreen].scale, NSStringFromCGSize([UIScreen mainScreen].bounds.size)];
+    for (int i = 0; i < gSlideN; i++) {
+        DMSlideSample *s = &gSlideBuf[i];
+        [o appendFormat:@"%.4f\t%.1f\t%d\t%.2f\t%.2f\t%.2f\t%.2f\t%.3f\t%d\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\n", s->t, s->wall, s->found, s->x, s->y, s->w, s->h, s->op, s->whidden, s->walpha, s->presented, s->active, s->aio, s->ifo0, s->ifo1, s->udev];
+    }
+    [o writeToFile:@"/tmp/dockslide.tsv" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    [[gSlideEvents componentsJoinedByString:@"\n"] writeToFile:@"/tmp/dockslide-events.txt" atomically:YES encoding:NSUTF8StringEncoding error:nil];
+    DMLog([NSString stringWithFormat:@"[dockslide] done: %d samples, %lu events -> /tmp/dockslide.tsv, /tmp/dockslide-events.txt", gSlideN, (unsigned long)gSlideEvents.count]);
+}
+@interface DMSlideTicker : NSObject
+- (void)tick:(CADisplayLink *)link;
+@end
+@implementation DMSlideTicker
+- (void)tick:(CADisplayLink *)link {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now > gSlideUntil || gSlideN >= gSlideCap) { DMSlideFinish(); return; }
+    DMSlideSample s; memset(&s, 0, sizeof(s));
+    s.t = now; s.wall = DMSlideWallMs();
+    UIView *platter = nil;
+    UIWindow *w = DMSlideDockWindow(&platter);
+    if (w && platter) {
+        CALayer *pl = platter.layer.presentationLayer ?: platter.layer, *wl = w.layer.presentationLayer ?: w.layer;
+        CGRect r = [pl convertRect:pl.bounds toLayer:wl];
+        r = [w convertRect:r toCoordinateSpace:(w.screen ?: [UIScreen mainScreen]).coordinateSpace];
+        float op = 1.0f;
+        for (CALayer *l = pl; l; l = l.superlayer) { op *= l.opacity; if (l == wl) break; }
+        s.found = 1; s.x = r.origin.x; s.y = r.origin.y; s.w = r.size.width; s.h = r.size.height; s.op = op;
+        s.whidden = w.hidden; s.walpha = w.alpha;
+    }
+    id ctrl = DMFloatingDockController();
+    s.presented = DMSlideShape(ctrl, "isFloatingDockPresented", "B16@0:8") && ((BOOL (*)(id, SEL))objc_msgSend)(ctrl, sel_registerName("isFloatingDockPresented"));
+    id active = DMSlideShape(ctrl, "activeAssertion", "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(ctrl, sel_registerName("activeAssertion")) : nil;
+    NSString *list = DMSlideAssertList(ctrl);
+    NSString *act = DMSlideAssertText(active);
+    s.active = active ? (int16_t)[gSlideSeenAsserts indexOfObjectIdenticalTo:active] : -1;
+    NSString *both = [NSString stringWithFormat:@"active %@ | all:%@", act, list];
+    if (![both isEqualToString:gSlideLastAsserts]) { gSlideLastAsserts = both; DMSlideEvent([@"[asserts] " stringByAppendingString:both]); }
+    DMSlideOrients(&s.aio, &s.ifo0, &s.ifo1, &s.udev);
+    gSlideBuf[gSlideN++] = s;
+}
+@end
+static DMSlideTicker *gSlideTicker;
+static void DMSlideStart(double seconds) {
+    if (seconds <= 0 || seconds > 30) seconds = 8;
+    if (gSlideLink) { [gSlideLink invalidate]; gSlideLink = nil; }
+    gSlideCap = (int)(seconds * 130) + 16;
+    free(gSlideBuf); gSlideBuf = calloc((size_t)gSlideCap, sizeof(DMSlideSample)); gSlideN = 0;
+    gSlideEvents = [NSMutableArray array]; gSlideSeenAsserts = [NSMutableArray array]; gSlideLastAsserts = nil;
+    gSlideUntil = CACurrentMediaTime() + seconds;
+    if (!gSlideTicker) gSlideTicker = [DMSlideTicker new];
+    gSlideLink = [CADisplayLink displayLinkWithTarget:gSlideTicker selector:@selector(tick:)];
+    if (@available(iOS 15.0, *)) gSlideLink.preferredFrameRateRange = CAFrameRateRangeMake(80, 120, 120);
+    else gSlideLink.preferredFramesPerSecond = 120;
+    [gSlideLink addToRunLoop:[NSRunLoop mainRunLoop] forMode:NSRunLoopCommonModes];
+    DMLog([NSString stringWithFormat:@"[dockslide] tracing the Dock for %.1f s (max fps %ld)", seconds, (long)[UIScreen mainScreen].maximumFramesPerSecond]);
+}
+// The getters' hooks: one block per hooked method holds that method's original; a change of the answer (per object) is an event during a trace.
+static NSMutableDictionary<NSString *, NSNumber *> *gSlideLastAnswer;
+static void DMSlideAnswer(id me, const char *cls, SEL sel, double v) {
+    if (CACurrentMediaTime() > gSlideUntil) return;
+    if (!gSlideLastAnswer) gSlideLastAnswer = [NSMutableDictionary dictionary];
+    NSString *key = [NSString stringWithFormat:@"%p %s", me, sel_getName(sel)];
+    NSNumber *was = gSlideLastAnswer[key];
+    if (was && was.doubleValue == v) return;
+    gSlideLastAnswer[key] = @(v);
+    DMSlideEvent([NSString stringWithFormat:@"[answer] %@ %p (%s) -%s = %g%@", NSStringFromClass(object_getClass(me)), me, cls, sel_getName(sel), v, was ? @"" : @" (first)"]);
+}
+static void (*o_DMSlideTWBLT)(id, SEL, id);
+static void DMSlideTWBLT(id self, SEL _cmd, id t) {
+    int8_t aio, ifo0, ifo1, udev; DMSlideOrients(&aio, &ifo0, &ifo1, &udev);
+    id ctx = DMSlideShape(t, "transitionContext", "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(t, sel_registerName("transitionContext")) : nil;
+    id to = DMSlideShape(ctx, "layoutState", "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(ctx, sel_registerName("layoutState")) : nil;
+    id from = DMSlideShape(ctx, "previousLayoutState", "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(ctx, sel_registerName("previousLayoutState")) : nil;
+    long long te = DMSlideShape(to, "unlockedEnvironmentMode", "q16@0:8") ? ((long long (*)(id, SEL))objc_msgSend)(to, sel_registerName("unlockedEnvironmentMode")) : -1;
+    long long fe = DMSlideShape(from, "unlockedEnvironmentMode", "q16@0:8") ? ((long long (*)(id, SEL))objc_msgSend)(from, sel_registerName("unlockedEnvironmentMode")) : -1;
+    long long to_o = DMSlideShape(to, "interfaceOrientation", "q16@0:8") ? ((long long (*)(id, SEL))objc_msgSend)(to, sel_registerName("interfaceOrientation")) : -1;
+    long long fr_o = DMSlideShape(from, "interfaceOrientation", "q16@0:8") ? ((long long (*)(id, SEL))objc_msgSend)(from, sel_registerName("interfaceOrientation")) : -1;
+    NSString *line = [NSString stringWithFormat:@"[twblt] %@ %p: env %lld -> %lld, layout orientation %lld -> %lld; SpringBoard active %d, for the device's orientation %d (ignoring style %d), UIDevice %d",
+                      NSStringFromClass(object_getClass(self)), self, fe, te, fr_o, to_o, aio, ifo0, ifo1, udev];
+    DMLog(line); DMSlideEvent(line);
+    o_DMSlideTWBLT(self, _cmd, t);
+    id a = DMSlideShape(self, "floatingDockBehaviorAssertion", "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(self, sel_registerName("floatingDockBehaviorAssertion")) : nil;
+    NSString *after = [NSString stringWithFormat:@"[twblt] %p: its Dock assertion after %@", self, a ? [[a description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "] : @"(none)"];
+    DMLog(after); DMSlideEvent(after);
+}
+static void DMSlideInstallHooks(void) {
+    static int installed = 0;
+    if (!installed) {
+        Class tc = objc_getClass("SBToAppsWorkspaceTransaction");
+        Method tm = tc ? class_getInstanceMethod(tc, sel_registerName("transactionWillBeginLayoutTransition:")) : NULL;
+        if (tm && !strcmp(method_getTypeEncoding(tm), "v24@0:8@16")) MSHookMessageEx(tc, sel_registerName("transactionWillBeginLayoutTransition:"), (IMP)DMSlideTWBLT, (IMP *)&o_DMSlideTWBLT);
+        DMLog([NSString stringWithFormat:@"[dockslide] transaction hook %@", o_DMSlideTWBLT ? @"in" : @"NOT in (shape)"]);
+    }
+    if (installed) { DMLog([NSString stringWithFormat:@"[dockslide] getter hooks already in (%d)", installed]); return; }
+    unsigned nc = 0;
+    const char **names = objc_copyClassNamesForImage("/System/Library/PrivateFrameworks/SpringBoard.framework/SpringBoard", &nc);
+    NSMutableArray *done = [NSMutableArray array];
+    for (unsigned i = 0; i < nc && installed < 400; i++) {
+        NSString *cn = @(names[i]);
+        if (![cn containsString:@"Modifier"] && ![cn containsString:@"Switcher"] && ![cn containsString:@"FloatingDock"] && ![cn containsString:@"Chamois"]) continue;
+        Class c = objc_getClass(names[i]);
+        unsigned nm = 0; Method *ms = c ? class_copyMethodList(c, &nm) : NULL;
+        for (unsigned j = 0; j < nm; j++) {
+            SEL sel = method_getName(ms[j]);
+            const char *sn = sel_getName(sel), *enc = method_getTypeEncoding(ms[j]);
+            if (!enc || strchr(sn, ':') || !strcasestr(sn, "dock")) continue;
+            const char *cname = names[i];
+            IMP *slot = calloc(1, sizeof(IMP));
+            IMP rep = NULL;
+            if (!strcmp(enc, "B16@0:8")) rep = imp_implementationWithBlock(^BOOL(id me) { BOOL r = ((BOOL (*)(id, SEL))*slot)(me, sel); DMSlideAnswer(me, cname, sel, r); return r; });
+            else if (!strcmp(enc, "d16@0:8")) rep = imp_implementationWithBlock(^double(id me) { double r = ((double (*)(id, SEL))*slot)(me, sel); DMSlideAnswer(me, cname, sel, r); return r; });
+            else if (!strcmp(enc, "q16@0:8")) rep = imp_implementationWithBlock(^long long(id me) { long long r = ((long long (*)(id, SEL))*slot)(me, sel); DMSlideAnswer(me, cname, sel, (double)r); return r; });
+            else if (!strcmp(enc, "Q16@0:8")) rep = imp_implementationWithBlock(^unsigned long long(id me) { unsigned long long r = ((unsigned long long (*)(id, SEL))*slot)(me, sel); DMSlideAnswer(me, cname, sel, (double)r); return r; });
+            if (!rep) { free(slot); continue; }
+            MSHookMessageEx(c, sel, rep, slot);
+            if (!*slot) { free(slot); continue; }
+            installed++;
+            [done addObject:[NSString stringWithFormat:@"-[%@ %s] %s", cn, sn, enc]];
+        }
+        free(ms);
+    }
+    free(names);
+    DMLog([NSString stringWithFormat:@"[dockslide] %d getter hooks in:\n  %@", installed, [done componentsJoinedByString:@"\n  "]]);
+}
 static void DMRunTrigger(NSString *cmd) {
     if ([cmd hasPrefix:@"seq:"]) {
         for (NSString *part in [[cmd substringFromIndex:4] componentsSeparatedByString:@";"]) {
@@ -7278,6 +7518,34 @@ static void DMRunTrigger(NSString *cmd) {
         DMLog([NSString stringWithFormat:@"[methodenc] %@%@: %s imp %p image %s offset 0x%lx", meta ? @"+" : @"-", [cmd substringFromIndex:10], m ? method_getTypeEncoding(m) : "(none)", imp, info.dli_fname ?: "?", imp && info.dli_fbase ? (unsigned long)((uintptr_t)imp - (uintptr_t)info.dli_fbase) : 0UL]);
     }
     else if ([cmd isEqualToString:@"snaphook"]) DMSnapLogHook();   // snaphook: log every CARenderServerSnapshot (its options, thread, time) while /tmp/msw-snaplog exists (F5)
+    else if ([cmd isEqualToString:@"medusacensus"]) {   // medusacensus (264c, review 268 F1): every app's -isMedusaCapable as SpringBoard now answers it (all hooks,
+        // ours and TrollPad's, in the chain; our hook's own [medusa] line says what it got and gave) beside its Info.plist's conditions -- read-only
+        id ctl = DMCall(objc_getClass("SBApplicationController"), @"sharedInstance");
+        id all = [ctl respondsToSelector:NSSelectorFromString(@"allApplications")] ? DMCall(ctl, @"allApplications") : nil;
+        SEL cap = NSSelectorFromString(@"isMedusaCapable");
+        NSDictionary *bits = @{ @"UIInterfaceOrientationPortrait": @(1 << 1), @"UIInterfaceOrientationPortraitUpsideDown": @(1 << 2),
+                                @"UIInterfaceOrientationLandscapeRight": @(1 << 3), @"UIInterfaceOrientationLandscapeLeft": @(1 << 4) };
+        int n = 0, yes = 0;
+        for (id app in ([all isKindOfClass:[NSArray class]] ? all : @[])) {
+            NSString *b = [app respondsToSelector:@selector(bundleIdentifier)] ? [app bundleIdentifier] : nil;
+            if (![b isKindOfClass:[NSString class]] || ![app respondsToSelector:cap]) continue;
+            BOOL a = ((BOOL (*)(id, SEL))objc_msgSend)(app, cap);
+            Class pc = NSClassFromString(@"LSApplicationProxy"); SEL mk = NSSelectorFromString(@"applicationProxyForIdentifier:");
+            id proxy = (pc && [(id)pc respondsToSelector:mk]) ? ((id (*)(id, SEL, id))objc_msgSend)((id)pc, mk, b) : nil;
+            NSURL *url = nil; @try { url = [proxy valueForKey:@"bundleURL"]; } @catch (id e) {}
+            NSDictionary *info = [url isKindOfClass:[NSURL class]] ? [NSDictionary dictionaryWithContentsOfURL:[url URLByAppendingPathComponent:@"Info.plist"]] : nil;
+            id o = info[@"UISupportedInterfaceOrientations~ipad"] ?: info[@"UISupportedInterfaceOrientations"];
+            int mask = 0; if ([o isKindOfClass:[NSArray class]]) for (id x in (NSArray *)o) if ([x isKindOfClass:[NSString class]]) mask |= [bits[x] intValue];
+            id rf = info[@"UIRequiresFullScreen~ipad"] ?: info[@"UIRequiresFullScreen"];
+            id fam = info[@"UIDeviceFamily"];
+            BOOL launch = info[@"UILaunchStoryboardName~ipad"] || info[@"UILaunchStoryboardName"] || info[@"UILaunchStoryboards~ipad"] || info[@"UILaunchStoryboards"] || info[@"UILaunchScreen~ipad"] || info[@"UILaunchScreen"];
+            DMLog([NSString stringWithFormat:@"[medusacensus] %@ answer %d | plist %d UIRequiresFullScreen %d orientations 0x%x family %@ launch screen %d hidden %d", b, a, info != nil,
+                   [rf respondsToSelector:@selector(boolValue)] && [rf boolValue], mask, [fam isKindOfClass:[NSArray class]] ? [(NSArray *)fam componentsJoinedByString:@","] : ([fam description] ?: @"-"), launch,
+                   [info[@"SBAppTags"] isKindOfClass:[NSArray class]] && [(NSArray *)info[@"SBAppTags"] containsObject:@"hidden"]]);
+            n++; yes += a;
+        }
+        DMLog([NSString stringWithFormat:@"[medusacensus] %d apps, %d resizable", n, yes]);
+    }
     else if ([cmd hasPrefix:@"impof_"]) {   // impof_<Class>_<selector>: where that method's code is (image + offset), for reading it in a disassembly -- read-only
         NSString *rest = [cmd substringFromIndex:6];
         NSRange r = [rest rangeOfString:@"_"];
@@ -8032,6 +8300,25 @@ static void DMRunTrigger(NSString *cmd) {
         }
     }
     else if ([cmd hasPrefix:@"smfull_"]) DMSMSetFullScreenInStage(DMSMDebugKey([cmd substringFromIndex:7]), YES);   // smfull_<bundle>: that window full screen inside its stage (test)
+    else if ([cmd hasPrefix:@"dockslide_"]) DMSlideStart([[cmd substringFromIndex:10] doubleValue]);   // dockslide_<seconds>: the Dock as drawn, frame by frame (264b, read only)
+    else if ([cmd isEqualToString:@"dockslidehooks"]) DMSlideInstallHooks();   // dockslidehooks: log the Dock getters' answers and the app transitions' Dock decisions during a trace (264b)
+    else if ([cmd isEqualToString:@"orientnow"]) { int8_t a1, b1, c1, d1; DMSlideOrients(&a1, &b1, &c1, &d1); DMLog([NSString stringWithFormat:@"[orientnow] SpringBoard active %d, for the device's orientation %d (ignoring style %d), UIDevice %d;%@", a1, b1, c1, d1, DMSlideRotationState()]); }   // orientnow: SpringBoard's active orientation, the one for the device's, UIDevice's, and its rotation state (264b, read only)
+    else if ([cmd hasPrefix:@"sbdevchanged_"]) {   // sbdevchanged_<n>: -[SpringBoard _deviceOrientationChanged:n], the handler a new reading of the sensor reaches (264b; changes state)
+        long n = [[cmd substringFromIndex:13] integerValue];
+        id app = [UIApplication sharedApplication];
+        SEL sel = NSSelectorFromString(@"_deviceOrientationChanged:");
+        Method m = app ? class_getInstanceMethod(object_getClass(app), sel) : NULL;
+        char at[8] = {0};
+        if (m) method_getArgumentType(m, 2, at, sizeof at);
+        BOOL ok = m && method_getNumberOfArguments(m) == 3 && (at[0] == 'q' || at[0] == 'Q') && n >= 1 && n <= 6;
+        if (ok) ((void (*)(id, SEL, long long))objc_msgSend)(app, sel, (long long)n);
+        int8_t a1, b1, c1, d1; DMSlideOrients(&a1, &b1, &c1, &d1);
+        DMLog([NSString stringWithFormat:@"[sbdevchanged] %ld sent %d; now SpringBoard active %d, for the device's orientation %d, UIDevice %d", n, ok, a1, b1, d1]);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            int8_t a2, b2, c2, d2; DMSlideOrients(&a2, &b2, &c2, &d2);
+            DMLog([NSString stringWithFormat:@"[sbdevchanged] 1.5 s later: SpringBoard active %d, for the device's orientation %d, UIDevice %d", a2, b2, d2]);
+        });
+    }
     else if ([cmd hasPrefix:@"selhunt_"]) {   // selhunt_<keyword>: every method (instance and class) of every class in SpringBoard.framework whose name contains <keyword> -- read-only
         NSString *kw = [cmd substringFromIndex:8];
         NSMutableString *out = [NSMutableString stringWithFormat:@"[selhunt] %@:", kw];
