@@ -85,7 +85,10 @@ int main(void) {
         Check(MSBDMLLastIndexOf(Ids(@"MAC_STATUS_BAR General MAC_STATUS_BAR -"), @"MAC_STATUS_BAR") == 2 && MSBDMLLastIndexOf(Ids(@"- General"), @"MAC_STATUS_BAR") == NSNotFound && MSBDMLLastIndexOf(Ids(@"mac_status_bar"), @"MAC_STATUS_BAR") == NSNotFound, @"the last row of an identifier (exact), past unread rows");
         // the top fallback: the start of the second block (the row after the first group row past the first row), else 1
         Check(MSBDMLTop(@[@0, @1, @0, @1, @1]) == 3, @"top: after the second group row");
-        Check(MSBDMLTop(@[@0, @1, @1]) == 1 && MSBDMLTop(@[]) == 0, @"top: no second group row: 1; an empty list: 0");
+        Check(MSBDMLTop(@[@0, @1, @1]) == 1, @"top: no second group row: 1");
+        // 1.8.9.15 (GitHub #27): never into a list Settings has not filled in yet (empty, or not starting with a group row)
+        Check(MSBDMLTop(@[]) == NSNotFound, @"top: an empty list: no place yet");
+        Check(MSBDMLTop(@[@1, @1, @0, @1]) == NSNotFound && MSBDMLTop(@[@-1, @0, @1]) == NSNotFound, @"top: a list not starting with a group row: no place yet");
         // the Accessibility section's group row: only the Status Bar and Dock rows go in front of it
         NSArray *acc = Ids(@"General ControlCenter DISPLAY MAC_SETTINGS_ACCESSIBILITY_GROUP ACCESSIBILITY Wallpaper");
         NSString *gid = @"MAC_SETTINGS_ACCESSIBILITY_GROUP";

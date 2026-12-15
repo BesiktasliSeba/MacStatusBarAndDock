@@ -55,9 +55,14 @@ static inline NSInteger MSBDMLAnchor(NSArray *ids, NSString *before, NSString *a
 }
 // No known row found (an iPadOS whose main list we have not seen: iPadOS 17 tester, 2026-09-26, got no rows at all): near the top instead -- the
 // start of the list's second block, below the Apple account -- so the rows always show. `cellTypes`: each row's cell type (0: PSGroupCell).
+// 1.8.9.15 (GitHub #27, Settings crashed at launch on iPadOS 17.7.11): only into a list whose rows are there, i.e. one that starts with a group row.
+// An empty list, or one that does not start with a group row (Settings has not filled it in yet), gives NSNotFound: inserting at 0 there made the
+// table add a row to a section it did not have yet (UITableView "invalid number of sections") and Settings aborted. The row then goes in when the
+// list has its rows (-viewDidAppear: / -reloadSpecifiers, which call the insert again).
 static inline NSInteger MSBDMLTop(NSArray<NSNumber *> *cellTypes) {
+    if (!cellTypes.count || [cellTypes[0] longLongValue] != 0) return NSNotFound;
     for (NSUInteger i = 1; i < cellTypes.count; i++) if ([cellTypes[i] longLongValue] == 0) return (NSInteger)i + 1;
-    return cellTypes.count ? 1 : 0;
+    return 1;
 }
 // MacSettings puts Accessibility and everything below it in a section of its own (its group row, `groupID`, right before Accessibility). The
 // Status Bar and Dock rows add themselves "just before Accessibility", after that group row, which would pull them into the new section: only

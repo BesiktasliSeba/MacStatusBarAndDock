@@ -185,6 +185,11 @@ static void DMRowURLLog(NSString *line) {
     InsertRow((PSListController *)self);
     DMRenameHomeScreenRow((PSListController *)self);
 }
+// 1.8.9.15 (GitHub #27): when the list had no rows yet at -viewWillAppear: (no place for ours: common/MainListRows.h MSBDMLTop), it goes in here.
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    InsertRow((PSListController *)self);
+}
 // A link into our page (prefs:root=DOCK_MAGNIFICATION[&path=...], e.g. "Downloads From..." in the Dock's Downloads panel): when Settings is started
 // by the link itself, the link looks for our row before the list has first appeared, so before the row is in it -- and landed on General. The
 // row is put in the moment it is asked for.

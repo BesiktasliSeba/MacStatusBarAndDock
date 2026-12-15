@@ -319,6 +319,11 @@ static void InsertRow(PSListController *list) {
     %orig;
     InsertRow((PSListController *)self);
 }
+// 1.8.9.15 (GitHub #27): when the list had no rows yet at -viewWillAppear: (no place for ours: common/MainListRows.h MSBDMLTop), they go in here.
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    InsertRow((PSListController *)self);
+}
 - (void)reloadSpecifiers {
     %orig;
     InsertRow((PSListController *)self);
