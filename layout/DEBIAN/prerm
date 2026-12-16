@@ -39,4 +39,19 @@ if [ -d "$CA" ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ] || { [ "$1" = "up
     rm -f /var/mobile/Library/Preferences/com.besiktasliseba.calculator.plist
 fi
 # <<< calculator
+# >>> webapps (1.9.0, F9 WA3, review 270 R10; tools/test-webappspkg.sh): removing the package deletes every web app made in Settings > Web Apps
+# and everything of theirs -- msbdwebapp uninstall-all: each one's processes ended, unregistered (uicache -u on its path), its bundle, data and
+# plugin containers, preferences (both places), crash reports, snapshots and landscape icon key deleted, then the downloaded engine, the record
+# and the tool's files. So does a downgrade to a version before 1.9.0, which knows nothing of them (they would stay with nothing to delete them).
+# Then, as for the Calculator, the step waits until SpringBoard's saved layout no longer names one (at most 15 s; reads only).
+WT=/var/jb/usr/libexec/msbdwebapp
+if [ -x "$WT" ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ] || { [ "$1" = "upgrade" ] && [ -n "$2" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.9.0~ 2>/dev/null; }; }; then
+    "$WT" uninstall-all >/dev/null 2>&1 || echo "MacStatusBar&Dock: not every web app could be deleted." >&2
+    IS=/var/mobile/Library/SpringBoard/IconState.plist; n=0
+    while [ $n -lt 15 ] && grep -q 'local\.webapp\.' "$IS" 2>/dev/null; do sleep 1; n=$((n+1)); done
+    # (a downgrade: this package's postrm then runs with "upgrade" and keeps the tool's own files, so they go here; device row 273, iPadOS 15.6.1, 15 Dec)
+    [ "$1" = "upgrade" ] && rm -f /var/jb/var/lib/sshtoggled-engines/webapp-answer /var/jb/var/lib/sshtoggled-engines/.webapp-answer.* \
+        /var/jb/var/log/msbdwebapp.log /var/jb/var/log/msbdwebapp.log.old /var/jb/var/lib/macstatusbaranddock/.webapps.lock /var/jb/var/lib/macstatusbaranddock/engine-test.plist
+fi
+# <<< webapps
 exit 0

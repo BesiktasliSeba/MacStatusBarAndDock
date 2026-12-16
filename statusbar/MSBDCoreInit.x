@@ -47,6 +47,10 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 #import "MSBDSystemUtilities.h"
 #import "MSBDDebugTriggers.h"
 #import "MSBDCrashReporter.h"
+__attribute__((visibility("hidden"))) void MSBDWebAppUnloadNoteFront(NSString *bundleID);   // (1.9.0 Web Apps WA4: MSBDWebAppUnload.m, common/WebAppUnload.h)
+__attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID);   // (1.9.0 Web Apps WA6, 291b: MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) void MSBDWebAppLinksNoteFront(NSString *bundleID);    // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m, common/WebAppLinks.h)
+__attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID);     // (1.9.0 Web Apps, 291e: MSBDWebAppDock.m)
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
 #import "MSBDControlCenterToday.h"
@@ -1247,6 +1251,19 @@ static void DMCheckWelcome(void) {
     [w.rootViewController presentViewController:a animated:YES completion:nil];
     DMLog([NSString stringWithFormat:@"[welcome] shown%@", forced ? @" (test file)" : @""]);
 }
+// 291b (KT 15 Dec, ADD 1 / 2: a web app named "Settings" in the menu bar, no Dock icon): each time the app the menu bar names changes, the debug
+// log says where every surface takes its app from -- the name the bar shows, SpringBoard's own front app (a Stage Manager stage's FIRST app,
+// not its window in front), the engine's front window, whether the app runs -- so a row that sees a wrong name shows which source said it.
+static void DMLogIdentity(NSString *bid, NSString *realBid) {
+    SBApplication *app = MSBDNativeActiveApp() ? nil : DMActiveApp();
+    DMEngine e = DMActiveEngine();
+    NSString *engineFront = @"-";
+    if (DMSMEngine()) engineFront = DMSMFrontWindowBundle() ?: @"none";
+    else if (e == DMEngineAerial || e == DMEngineZetsu) { UIView *st = DMTopStage(); engineFront = st ? (DMStageBundle(st) ?: @"?") : @"none"; }
+    DMLog([NSString stringWithFormat:@"[identity] bar \"%@\" (%@), SpringBoard front %@, engine %d%@ front window %@, running %d, own window %d",
+           [app displayName] ?: @"-", bid, realBid.length ? realBid : @"none", (int)e, DMSMEngine() ? @" (Stage Manager)" : @"", engineFront,
+           [DMLiveRunningBundleIDs() containsObject:bid] ? 1 : 0, MSBDNativeActiveApp() ? 1 : 0]);
+}
 // ---- Stage Manager engine notice (tick below) ----
 static void DMTickBody(void);
 static void DMTick(void) {
@@ -1330,7 +1347,9 @@ static void DMTickBody(void) {
     gLastReal = realBid;
     NSString *bid = [DMActiveApp() bundleIdentifier] ?: @"";   // the active app: the topmost window's app while windows are in front
     BOOL frontChanged = ![bid isEqualToString:gLastFront ?: @""];
+    NSString *leftFront = frontChanged ? gLastFront : nil;   // (291b: the app that was in front until now)
     gLastFront = bid;
+    if (leftFront.length && [leftFront hasPrefix:@"local.webapp."]) MSBDWebAppSiteIconNoteLeft(leftFront);   // (WA6: its website's icon, once fetched; the prefix: WebAppsRule.h kMSBDWebAppIDPrefix)
     if (realChanged) DMNoteAppInFront(realBid);   // (only an app in front since SpringBoard started can leave a stale App Switcher card, SwitcherStale.h)
     if (frontChanged) DMNoteAppInFront(bid);
     if (realChanged || frontChanged) DMCSFrontChanged();
@@ -1410,15 +1429,19 @@ static void DMTickBody(void) {
     BOOL sshNow = (sshTick++ % 4 == 0) ? DMSSHOn() : gSSHActive, sshChanged = sshNow != gSSHActive;
     if (sshChanged) { gSSHActive = sshNow; DMLog([NSString stringWithFormat:@"[ssh] status bar icon %@", sshNow ? @"on" : @"off"]); }
     { static int vpnTick = 0; if (vpnTick++ % 15 == 0) DMRefreshVPNState(); }   // asks NetworkExtension, so not every 0.2 s tick
-    {   // Dock recent apps: an app used in a window counts as used, like a full-screen one (DockMagnification puts it in the Dock's recents)
-        static NSString *lastTopWindow = nil;
-        UIView *topStage = DMWindowWorkNeeded() ? DMTopStage() : nil;
-        NSString *tb = topStage ? DMStageBundle(topStage) : nil;
-        if (tb.length && ![tb isEqualToString:lastTopWindow ?: @""] && DMScreenOnAndUnlocked()) {
+    {   // Dock recent apps: the app in use counts as used, windowed or full screen, on EVERY engine (DockMagnification puts it at the front of the
+        // Dock's recents). 291b (KT 15 Dec, ADD 2: "no active app icon on the dock for the open web app"): only Aerial / Zetsu's top window was
+        // handed over; on the Stage Manager engine (and iPadOS's own Stage Manager) a window that joins a desktop is no layout transition of
+        // SpringBoard's, so its app never became a recent: on iPadOS 16.7.7's Stage Manager the Dock showed three other web apps and not the one in
+        // front (273b, 15 Dec 15:30). Now the app the menu bar names (bid: DMActiveApp, the same identity), once it runs -- an app named for a moment
+        // while nothing of it runs (SpringBoard's start) is not used.
+        static NSString *lastNoted = nil;
+        NSString *tb = (bid.length && DMScreenOnAndUnlocked() && !MSBDNativeActiveApp()) ? bid : nil;
+        if (tb.length && ![tb isEqualToString:lastNoted ?: @""] && [DMLiveRunningBundleIDs() containsObject:tb]) {
             void (*note)(NSString *) = (void (*)(NSString *))dlsym(RTLD_DEFAULT, "DMDockNoteWindowedApp");
             if (note) note(tb);
-        }
-        lastTopWindow = [tb copy];
+            lastNoted = [tb copy];
+        } else if (!tb.length) lastNoted = nil;
     }
     // (perf: with seconds shown, only the time changes most seconds. The time label uses tabular digits, so its width stays the same within a
     // minute: its text is set directly instead of re-laying out the whole status bar every second (~3.5 ms each on the M1). A new minute, a
@@ -1450,6 +1473,7 @@ static void DMTickBody(void) {
             if ((frontChanged || ownChanged) && fg.window) [(_UIStatusBarForegroundView *)fg dm_layoutLogo];   // now, even if not on screen
             if (fg.window && !fg.window.hidden) [fg setNeedsLayout];
         }
+        if (frontChanged && bid.length) DMLogIdentity(bid, realBid);   // (291b: every source of the name, for the identity rows)
         if (frontChanged) DMLog([NSString stringWithFormat:@"[front] now \"%@\"", bid.length ? bid : @"(home screen)"]);
     }
     if (frontChanged) {   // (1.8.9.9, 190-F6 fault 3: another app came forward without a touch on the bar: its menu left open closes, as on a Mac)
@@ -1465,6 +1489,9 @@ static void DMTickBody(void) {
     // (not an app that has just exited: a Zetsu window of an app quit from its App Switcher card came back with the other windows as the switcher
     //  closed and was the front window for a moment -- "opened by the user" 270 ms after its quit, off the set, M1 15.6.1 28 Oct, 1.7.0)
     if (frontChanged && bid.length && !(DMAppJustExited(bid) && ![DMLiveRunningBundleIDs() containsObject:bid])) DMPrewarmQuitClear(bid);
+    if (frontChanged && bid.length) MSBDWebAppUnloadNoteFront(bid);   // (1.9.0 Web Apps WA4: a web app in front starts the background unloading, once; MSBDWebAppUnload.m)
+    if (frontChanged && bid.length) MSBDWebAppLinksNoteFront(bid);    // (1.9.0 Web Apps, 273d: a web app in front starts its links' way to Reynard / the browser, once; MSBDWebAppLinks.m)
+    if (frontChanged && bid.length) MSBDWebAppDockNoteFront(bid);     // (1.9.0 Web Apps, 291e: new icons shown at once from the first app in front on; a web app in front told to Settings' Open)
     if (frontChanged && bid.length) {   // (Stage Manager engine: a minimized window in front again, by any path, is a window again -- that window, M-2)
         NSString *k = DMSMEngine() ? (DMSMFrontWindowKey() ?: bid) : bid;
         // (in front by a switcher gesture's own switch -- the previous app by a swipe along the bottom edge, SMDesktop.h: SpringBoard's slide
@@ -1553,6 +1580,7 @@ static void DMTickBody(void) {
     DM_PERF("t-stylewatch", DMEngineStyleWatch());   // the engines' window chrome follows a Light / Dark switch at once (DMEngineStyleWatch)
     if (ccActive) DMCCPStyleFollow();   // our Control Center panel too, while it shows (DMCCPStyleFollow)
     DMOverlayStyleFollow();   // and an open menu, dialog or panel of ours (1.8.9.9, 190-F3; nothing open: nothing done)
+    MSBDFinderDropCascadeStyleFollow();   // and a drag's nested folder menus (1.9.0, 261; none open: nothing done)
 #if DEBUG
     if (++snapTick % 12 == 0 && DMTestFlag("/tmp/macstatusbar-snapshots")) MSBDDebugSnapshot();
 #else

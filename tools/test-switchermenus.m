@@ -54,6 +54,7 @@ typedef struct {
     BOOL liftAny, liftPic, liftIdSame, liftFresh, liftGenSame, asyncOn, main, asyncAsks, withoutView, keep;
     BOOL menu, panel;   // a menu of ours open (gOverlay), the Dock's Downloads stack panel open
     BOOL liftMenu;      // the gesture's start picture was asked for with a menu of ours on the screen (B71 review: it is in that picture)
+    BOOL later;         // 245: the waiting picture is taken after the opening (DMMSWOpenShotLater: iPadOS 16-18, the iPad's screen, UIKit's call there)
 } World;
 static World W;
 static double gNow = 1000.0;
@@ -114,10 +115,13 @@ static BOOL DMMSWScreenPictureAsync(NSArray<UIWindow *> *exclude, void (^done)(U
     return YES;
 }
 static UIView *DMMSWScreenWithoutView(void) { if (!W.withoutView) return nil; ev(@"picture: the screen without the view"); UIView *v = [UIView new]; v.name = @"without"; return v; }
+// (245: the helper is its own test's, test-mswanimfix.sh; here what it answers: YES = the picture comes after the opening, none now)
+static BOOL DMMSWOpenShotLater(NSUInteger gen, NSInteger did) { if (!W.later || !W.main || !W.withoutView) return NO; ev(@"picture: after the opening"); return YES; }
 static UIScreen *DMMSWScreen(void) { return gScreen; }
 static void DMMSWFocus(BOOL take) { ev(take ? @"keyboard focus to the view" : @"keyboard focus back"); }
 static void DMMenuKeyboardOrder(void) { ev(@"keyboard order"); }
 static void DMMSWBuild(BOOL animated) { ev(@"the view is built"); }
+static void DMMSWOpenFlush(void) {}   // (245b: the opening to the render server at once -- no event of its own in this model)
 // the tick's reads
 static BOOL gOverlayOpenedOverSpotlight, gOverlayOpenedOverCover;
 static long long gEnvMode;
@@ -364,6 +368,19 @@ int main(void) {
           check(r.opened && !r.menuLeft && [r.shot isEqualToString:@"none"] && At(r.trace, @"picture: ") == NSNotFound, @"another display's view (the waiting picture there): the menu goes, no picture either");
           w.menu = NO;
           check([Open(w, @"Control-Up", NO).shot isEqualToString:@"without"], @"  ... nothing open there: the screen without the view, as before"); }
+        // ---- (245, 1.9.0) iPadOS 16-18 (no picture without waiting): the iPad's picture comes after the opening, the view is shown first ----
+        { World w = Ready(); w.asyncAsks = NO; w.later = YES;
+          Run r = Open(w, @"Control-Up", NO);
+          NSUInteger later = At(r.trace, @"picture: after the opening"), shown = At(r.trace, @"window shown");
+          check(r.opened && [r.shot isEqualToString:@"none"] && later != NSNotFound && later < shown && At(r.trace, @"picture: the screen") == NSNotFound && At(r.trace, @"span begin") == NSNotFound,
+                @"245: no picture without waiting on the iPad: none taken before the view shows, it is asked for after the opening");
+          w.main = NO;
+          check([Open(w, @"Control-Up", NO).shot isEqualToString:@"without"], @"  ... another display: the screen without the view before it shows, as before");
+          w.main = YES; w.withoutView = NO;
+          check([Open(w, @"Control-Up", NO).shot isEqualToString:@"waiting"], @"  ... no UIKit call for the screen without the view: the waiting picture now, as before");
+          w.withoutView = YES; w.menu = YES;
+          r = Open(w, @"Control-Up", NO);
+          check([r.shot isEqualToString:@"none"] && At(r.trace, @"picture: ") == NSNotFound, @"  ... a menu of ours open: no picture at all, later neither"); }
 
         // ---- (B71 review) the hold's picture from the gesture's start, with a menu of ours on the screen at that start ----
 #ifdef HAVE_SHOWN

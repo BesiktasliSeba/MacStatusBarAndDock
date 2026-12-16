@@ -16,6 +16,15 @@
 #define kMSBDCCModuleDir @"/var/jb/usr/lib/MacStatusBarAndDock/ControlCenter"
 #define kMSBDCCSSHModuleID @"com.besiktasliseba.macstatusbaranddock.ssh"
 #define kMSBDCCSSHModuleDir @"/var/jb/usr/lib/MacStatusBarAndDock/ControlCenterSSH"
+// 1.9.0 (274): Calculator, Apple's own app-launch control for our Calculator (ccmodule/MSBDCalculatorModule.m, 1 x 1), in a folder of its own.
+// iPadOS 15-17 only and only while our Calculator is on the Home Screen (the postinst registers its copy on 15-17, calculatorapp/engine/CalcShip.h):
+// 18 has Apple's Calculator, with Apple's own Calculator control, and no Calculator of ours.
+// Hold switch (Rule B, ONE): 1 = the control is offered (15-17, our Calculator registered) and put in Control Center by itself where there is room
+// (common/CCAutoAdd.h); 0 = never offered, never added (as 1.8.9.13). tools/test-ccmodule.sh reads it.
+#define MSBD_CC_CALCULATOR_SHIPPED 1
+#define kMSBDCCCalculatorModuleID @"com.besiktasliseba.macstatusbaranddock.calculator"
+#define kMSBDCCCalculatorModuleDir @"/var/jb/usr/lib/MacStatusBarAndDock/ControlCenterCalculator"
+#define kMSBDCCCalculatorAppPlist "/var/jb/Applications/MacStatusBarCalculator.app/Info.plist"   // (the postinst's registered copy: layout/DEBIAN/postinst, CA)
 // iPadOS 18 (1.8.1 item 1): our Mac tiles as Control Center modules of their own, four bundles in one folder of ours (ccmodule/MSBDMacTileModule.h;
 // drawn by the status bar part, statusbar/CC18Tiles.h). On 15-17 the panel draws them itself (statusbar/CCTiles.h): not in any list there.
 #define kMSBDCCMacConnectivityID @"com.besiktasliseba.macstatusbaranddock.mac-connectivity"
@@ -91,7 +100,7 @@ static inline NSDictionary *MSBDCCListWithoutOurs(NSDictionary *list) {
         NSArray *ids = list[key];
         if (![ids isKindOfClass:[NSArray class]]) continue;
         NSMutableArray *kept = [ids mutableCopy];
-        [kept removeObjectsInArray:@[kMSBDCCModuleID, kMSBDCCSSHModuleID]];
+        [kept removeObjectsInArray:@[kMSBDCCModuleID, kMSBDCCSSHModuleID, kMSBDCCCalculatorModuleID]];
         if (kept.count != ids.count) { out[key] = kept; changed = YES; }
     }
     return changed ? out : nil;
@@ -165,22 +174,27 @@ static inline BOOL MSBDCCModuleSkippedIn(const char *stepFile, const char *part)
 static inline BOOL MSBDCCModuleSkipped(void) { return MSBDCCModuleSkippedIn(kMSBDCCModuleStepFile, "MacRAMCPU"); }   // (RAM & CPU)
 
 // Our controls Control Center is to load now: each with its bundle in place, not on the skip list; SSH only with OpenSSH installed (as Settings'
-// SSH row). `root` is put in front of every path (the Mac test's own folder; "" on the iPad). Their folders and identifiers, in the same order.
-typedef struct { __unsafe_unretained NSString *identifier, *folder, *bundle; const char *part; BOOL needsSSH; long minMajor; } MSBDCCControl;   // (string literals)
+// SSH row); Calculator only on 15-17 with our Calculator registered (its app: a launch control without it would open nothing). `root` is put in
+// front of every path (the Mac test's own folder; "" on the iPad). Their folders and identifiers, in the same order.
+typedef struct { __unsafe_unretained NSString *identifier, *folder, *bundle; const char *part; BOOL needsSSH; long minMajor, maxMajor; const char *needsFile; } MSBDCCControl;   // (string literals; maxMajor 0: no limit)
 static inline void MSBDCCActiveControlsOn(long major, NSString *root, const char *stepFile, NSMutableArray<NSString *> *folders, NSMutableArray<NSString *> *identifiers) {
     const MSBDCCControl controls[] = {
-        { kMSBDCCModuleID, kMSBDCCModuleDir, @"MacRAMCPU.bundle", "MacRAMCPU", NO, 0 },
-        { kMSBDCCSSHModuleID, kMSBDCCSSHModuleDir, @"MacSSH.bundle", "MacSSH", YES, 0 },
-        { kMSBDCCMacConnectivityID, kMSBDCCMacTilesDir, @"MacConnectivity.bundle", "MacConnectivity", NO, 18 },
-        { kMSBDCCMacDisplayID, kMSBDCCMacTilesDir, @"MacDisplay.bundle", "MacDisplay", NO, 18 },
-        { kMSBDCCMacSoundID, kMSBDCCMacTilesDir, @"MacSound.bundle", "MacSound", NO, 18 },
-        { kMSBDCCMacNowPlayingID, kMSBDCCMacTilesDir, @"MacNowPlaying.bundle", "MacNowPlaying", NO, 18 },
+        { kMSBDCCModuleID, kMSBDCCModuleDir, @"MacRAMCPU.bundle", "MacRAMCPU", NO, 0, 0, NULL },
+        { kMSBDCCSSHModuleID, kMSBDCCSSHModuleDir, @"MacSSH.bundle", "MacSSH", YES, 0, 0, NULL },
+        { kMSBDCCMacConnectivityID, kMSBDCCMacTilesDir, @"MacConnectivity.bundle", "MacConnectivity", NO, 18, 0, NULL },
+        { kMSBDCCMacDisplayID, kMSBDCCMacTilesDir, @"MacDisplay.bundle", "MacDisplay", NO, 18, 0, NULL },
+        { kMSBDCCMacSoundID, kMSBDCCMacTilesDir, @"MacSound.bundle", "MacSound", NO, 18, 0, NULL },
+        { kMSBDCCMacNowPlayingID, kMSBDCCMacTilesDir, @"MacNowPlaying.bundle", "MacNowPlaying", NO, 18, 0, NULL },
+#if MSBD_CC_CALCULATOR_SHIPPED
+        { kMSBDCCCalculatorModuleID, kMSBDCCCalculatorModuleDir, @"MacCalculator.bundle", "MacCalculator", NO, 15, 17, kMSBDCCCalculatorAppPlist },
+#endif
     };
     for (size_t i = 0; i < sizeof(controls) / sizeof(controls[0]); i++) {
-        if (major < controls[i].minMajor) continue;
+        if (major < controls[i].minMajor || (controls[i].maxMajor && major > controls[i].maxMajor)) continue;
         NSString *plist = [root stringByAppendingString:[controls[i].folder stringByAppendingPathComponent:[controls[i].bundle stringByAppendingPathComponent:@"Info.plist"]]];
         if (access(plist.fileSystemRepresentation, F_OK) != 0) continue;
         if (controls[i].needsSSH && access([root stringByAppendingString:@kMSBDSSHDaemon].fileSystemRepresentation, F_OK) != 0) continue;
+        if (controls[i].needsFile && access([root stringByAppendingString:@(controls[i].needsFile)].fileSystemRepresentation, F_OK) != 0) continue;
         if (MSBDCCModuleSkippedIn(stepFile, controls[i].part)) continue;
         if (![folders containsObject:controls[i].folder]) [folders addObject:controls[i].folder];   // (the Mac tiles share one)
         [identifiers addObject:controls[i].identifier];

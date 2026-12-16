@@ -1262,6 +1262,34 @@ MSBD_WINDOW_CORE_SHARED BOOL DMMSWBundleAway(NSString *b) {   // (its window is 
     for (UIView *st in DMAerialStagesAll()) if ([objc_getAssociatedObject(st, kMSWAwayKey) boolValue] && [DMStageBundle(st) isEqualToString:b]) return YES;
     return NO;
 }
+// A window (a stage of Aerial, Zetsu or MilkyWay4) that is not on screen: minimized, or hidden -- on another Mac Switcher desktop, or hidden by us
+// (a hidden window is not on screen either). Not a new Zetsu window that Zetsu keeps hidden while its app starts: that is not a minimize -- it sent
+// every starting app to the background and back ~0.5 s later, 2026-09-25. Only in its first 6 s, not collapsed and not hidden by us; the
+// 6 s rescue in DMWatchZetsu takes over after that. (A closing window is the caller's to skip.)
+static BOOL DMStageOffScreen(UIView *st) {
+    NSNumber *adoptedAt = DMIsZetsuWindow(st) ? objc_getAssociatedObject(st, kZetsuAdoptTimeKey) : nil;
+    BOOL starting = st.hidden && !DMStageMinimized(st) && ![objc_getAssociatedObject(st, kStageHiddenKey) boolValue]
+                    && ![objc_getAssociatedObject(st, kMSWAwayKey) boolValue]   /* (one of another Mac Switcher desktop: hidden by us) */
+                    && (!adoptedAt || CACurrentMediaTime() - adoptedAt.doubleValue < 6.0) && DMIsZetsuWindow(st) && !gWindowsHiddenForLibrary;
+    return !starting && (DMStageMinimized(st) || st.hidden);
+}
+// 1.9.0 Web Apps (289c; common/WebAppUnload.h kMSBDWAWindows*): where an app's windows are, for the background unloading (MSBDWebAppUnload.m).
+// 0: no window of Aerial, Zetsu or MilkyWay4 (no engine of ours, none open, or the Stage Manager engine, which keeps a minimized window in a hidden
+// stage of its own that iPadOS itself sends to the background): SpringBoard's process state decides. 1: a window of it on screen, or the app in
+// front full screen. 2: it has windows and none is on screen -- every one minimized or on another desktop -- whatever its process state says
+// (Aerial keeps a minimized window's app in the foreground; engine parity: a minimized window is not on screen on any engine). The same reading
+// as the scene sync below (DMStageOffScreen, every desktop's windows, closing ones left out). Main thread only (0 elsewhere).
+MSBD_INTERNAL int MSBDWindowAppPlacement(NSString *bundle) {
+    if (!bundle.length || ![NSThread isMainThread] || DMActiveEngine() == DMEngineNone) return 0;
+    BOOL any = NO, shown = NO;
+    for (UIView *st in DMAerialStagesAll()) {
+        if ([objc_getAssociatedObject(st, kStageClosingKey) boolValue] || ![DMStageBundle(st) isEqualToString:bundle]) continue;
+        any = YES;
+        if (!DMStageOffScreen(st)) { shown = YES; break; }
+    }
+    if (!any) return 0;
+    return shown || [[DMFrontApp() bundleIdentifier] isEqualToString:bundle] ? 1 : 2;   // (the same app full screen too: on screen)
+}
 static void DMSyncMinimizedScenes(void) {
     if (!DMWindowWorkNeeded()) return;
     if (gMSWSwitching) return;   // (Mac Switcher: the slide shows the left desktop's picture; its apps keep their contents until it is over)   // (no window: the snapshot below is already empty and nothing is backgrounded)
@@ -1287,14 +1315,7 @@ static void DMSyncMinimizedScenes(void) {
     for (UIView *st in DMAerialStagesAll())   /* (windows on other desktops too: hidden, so their apps go to the background) */ {
         NSString *b = DMStageBundle(st);
         if (!b.length || [objc_getAssociatedObject(st, kStageClosingKey) boolValue]) continue;
-        // (a new Zetsu window is kept hidden by Zetsu while its app starts: that is not a minimize -- it sent every starting app to the background
-        // and back ~0.5 s later, iPad 2, 2026-09-25. Only in its first 6 s, not collapsed and not hidden by us; the 6 s rescue in DMWatchZetsu
-        // takes over after that.)
-        NSNumber *adoptedAt = DMIsZetsuWindow(st) ? objc_getAssociatedObject(st, kZetsuAdoptTimeKey) : nil;
-        BOOL starting = st.hidden && !DMStageMinimized(st) && ![objc_getAssociatedObject(st, kStageHiddenKey) boolValue]
-                        && ![objc_getAssociatedObject(st, kMSWAwayKey) boolValue]   /* (one of another Mac Switcher desktop: hidden by us) */
-                        && (!adoptedAt || CACurrentMediaTime() - adoptedAt.doubleValue < 6.0) && DMIsZetsuWindow(st) && !gWindowsHiddenForLibrary;
-        allMin[b] = @((allMin[b] ? allMin[b].boolValue : YES) && !starting && (DMStageMinimized(st) || st.hidden));   // (a hidden window is not on screen either)
+        allMin[b] = @((allMin[b] ? allMin[b].boolValue : YES) && DMStageOffScreen(st));
     }
     NSString *front = [DMFrontApp() bundleIdentifier];
     for (NSString *b in allMin) {

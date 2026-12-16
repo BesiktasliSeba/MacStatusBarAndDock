@@ -3,9 +3,14 @@
 // carries it (third_party/KeyPilot/LICENSE, installed at /usr/lib/MacStatusBarAndDock/third_party/KeyPilot/LICENSE). MacMemoryMonitor by
 // ryan-helou (MIT, an inspiration only). 1.8.9.6: Jikan by waruhachi (GNU GPLv3), whose estimator
 // common/ChargeEstimate.h is derived from (its notice there), and Poyrik, who contributed Show Time Until Full (pull request #25).
+// 1.9.0 (Web Apps, only while MSBD_WEBAPPS_SHIPPED): Reynard by Minh Ton (GNU GPLv3): the web app template the package carries
+// (webapps/applayer, staged as WebApps/Template.app) is built from the fork MacStatusBarAndDock-WebApps (GPLv3; its source is public, linked
+// here), the Gecko engine comes from Reynard's own releases; and Mozilla's cookie-banner-rules-list (MPL 2.0), whose reject rules
+// webapps/cookies/optout-rules.json carries.
 #import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
 #import "MSBAcknowledgementsController.h"
+#include "../../common/WebAppsRule.h"   // (1.9.0: MSBD_WEBAPPS_SHIPPED -- the Reynard and cookie rules credits)
 
 // The license as installed (the package's copy), or nil when it can't be read.
 static NSString *MSBAckLicense(NSString *name) {
@@ -71,6 +76,32 @@ static NSString *MSBAckLicense(NSString *name) {
 		pklink.identifier = @"ACK_POYRIK_LINK";
 		pklink.buttonAction = @selector(msb_openPullRequest25:);
 		[s addObject:pklink];
+#if MSBD_WEBAPPS_SHIPPED
+
+		PSSpecifier *rn = [PSSpecifier groupSpecifierWithID:@"ACK_REYNARD"];
+		[rn setProperty:@"Reynard" forKey:@"label"];
+		[rn setName:@"Reynard"];
+		[rn setProperty:@"Web Apps run on Reynard by Minh Ton, a web browser for iOS built on Gecko, the engine of Firefox. Each web app is made from MacStatusBarAndDock-WebApps, a fork of Reynard, used under the GNU General Public License version 3 (GPLv3). The Gecko engine itself comes from Reynard's own releases. The source code of both is on GitHub." forKey:@"footerText"];
+		[s addObject:rn];
+		PSSpecifier *rnlink = [PSSpecifier preferenceSpecifierNamed:@"Reynard on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		rnlink.identifier = @"ACK_REYNARD_LINK";
+		rnlink.buttonAction = @selector(msb_openReynard:);
+		[s addObject:rnlink];
+		PSSpecifier *rnsrc = [PSSpecifier preferenceSpecifierNamed:@"Web Apps Source Code on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		rnsrc.identifier = @"ACK_REYNARD_FORK_LINK";
+		rnsrc.buttonAction = @selector(msb_openWebAppsSource:);
+		[s addObject:rnsrc];
+
+		PSSpecifier *cr = [PSSpecifier groupSpecifierWithID:@"ACK_COOKIE_RULES"];
+		[cr setProperty:@"Cookie Banner Rules" forKey:@"label"];
+		[cr setName:@"Cookie Banner Rules"];
+		[cr setProperty:@"Web Apps answer cookie banners with \"reject\" using the rules of Mozilla's cookie-banner-rules-list, used under the Mozilla Public License 2.0 (MPL 2.0)." forKey:@"footerText"];
+		[s addObject:cr];
+		PSSpecifier *crlink = [PSSpecifier preferenceSpecifierNamed:@"cookie-banner-rules-list on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		crlink.identifier = @"ACK_COOKIE_RULES_LINK";
+		crlink.buttonAction = @selector(msb_openCookieRules:);
+		[s addObject:crlink];
+#endif
 		_specifiers = s;
 	}
 	return _specifiers;
@@ -87,6 +118,17 @@ static NSString *MSBAckLicense(NSString *name) {
 - (void)msb_openPullRequest25:(PSSpecifier *)specifier {
 	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25"] options:@{} completionHandler:nil];
 }
+#if MSBD_WEBAPPS_SHIPPED
+- (void)msb_openReynard:(PSSpecifier *)specifier {
+	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/minh-ton/reynard-browser"] options:@{} completionHandler:nil];
+}
+- (void)msb_openWebAppsSource:(PSSpecifier *)specifier {
+	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/BesiktasliSeba/MacStatusBarAndDock-WebApps"] options:@{} completionHandler:nil];
+}
+- (void)msb_openCookieRules:(PSSpecifier *)specifier {
+	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/mozilla/cookie-banner-rules-list"] options:@{} completionHandler:nil];
+}
+#endif
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	self.title = @"Acknowledgements";

@@ -78,6 +78,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/AlertQueue.h"
 #include "../common/MacPointerActive.h"
 #include "../common/ZoomStill.h"
+#include "../common/LaunchName.h"
 #pragma clang diagnostic pop
 #import "MSBDLegacyEnginesCore.h"
 #import "MSBDLegacyEngines.h"
@@ -2637,6 +2638,44 @@ static SBApplication *DMActiveApp(void) {
         if (newest) return newest;
     }
     return front;
+}
+// 291c (KT's 1.9.0 blocker ADD 1: a web app opened from Settings' Open row showed "Settings" in the bar for 1.6 s on a cold start, Zetsu, iPadOS 18.5):
+// an app asked to open as a NEW window is the bar's app from the request on, until its window is up, something else comes forward, or the hold
+// is over (common/LaunchName.h, the rule; tools/test-launchname.sh). Noted by every new window's launch (MSBDAppMenusHost.x DMWindowedLaunch /
+// DMLaunchIntoTile), never by the window restore after a respring, never on the Stage Manager engine (SpringBoard's own launch names its window).
+// (DMActiveApp itself, above, is as before: other tests build it as written.)
+static NSString *gLaunchNameBundle = nil, *gLaunchNameBar = nil;
+static CFTimeInterval gLaunchNameUntil = 0, gLaunchNameWindowSince = 0;   // (when its window was first seen: 0 none yet)
+__attribute__((visibility("hidden"))) void MSBDLaunchNameNoteWindowLaunch(NSString *bundleID) {
+    extern BOOL gRestoringWindowsFlag(void);
+    NSString *bar = [DMActiveApp() bundleIdentifier];
+    if (!MSBDLaunchNameShouldNote(bundleID, bar, gRestoringWindowsFlag()) || DMSMEngine()) return;
+    gLaunchNameBundle = [bundleID copy]; gLaunchNameBar = [bar copy]; gLaunchNameUntil = CACurrentMediaTime() + kMSBDLaunchNameHold; gLaunchNameWindowSince = 0;
+    DMLog([NSString stringWithFormat:@"[identity] %@ asked to open as a window: the bar names it from now (it named %@)", bundleID, bar ?: @"no app"]);
+}
+// The app every other part names (the menu bar and its menus, the tick, Force Quit's rows elsewhere: MSBDLeg_DMActiveApp below), 291c: DMActiveApp's
+// answer, but (P24) on the Stage Manager engine no app at the iPad's Home Screen when no window is in front there -- not SpringBoard's front
+// app, which named the stage's first app (Settings) over an empty desktop after a respring -- and (ADD 1) an app asked to open as a new window
+// from its request on.
+static SBApplication *DMActiveAppForParts(void) {
+    if (DMSMEngine()) {
+        extern BOOL DMSMIPadAtHome(void);
+        if (!DMSMFrontWindowBundle().length && DMSMIPadAtHome()) return nil;
+        return DMActiveApp();
+    }
+    SBApplication *base = DMActiveApp();
+    if (!gLaunchNameBundle) return base;
+    const char *why = NULL;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (gLaunchNameWindowSince <= 0 && DMHasWindowFor(gLaunchNameBundle)) gLaunchNameWindowSince = now;   // (its window appeared: it has a moment to come in front)
+    if (MSBDLaunchNameStep(gLaunchNameBundle, gLaunchNameBar, gLaunchNameUntil, now, [base bundleIdentifier], gLaunchNameWindowSince, &why) == MSBDLaunchNameKeep) {
+        SBApplication *launching = DMAppForBundle(gLaunchNameBundle);
+        if (launching) return launching;
+        why = "not an app SpringBoard knows";
+    }
+    DMLog([NSString stringWithFormat:@"[identity] %@ no longer named for its launch: %s (%.2f s after the request)", gLaunchNameBundle, why ?: "?", now - (gLaunchNameUntil - kMSBDLaunchNameHold)]);
+    gLaunchNameBundle = nil; gLaunchNameBar = nil;
+    return base;
 }
 // The app "Force Quit <app>" means (the Apple menu, Spotlight's Force Quit row): the one the menu bar names (DMActiveApp: on the Stage Manager
 // engine the front window's, on Aerial / Zetsu / MilkyWay4 the top window's while the windows own the bar, else the full-screen app), never
@@ -9266,7 +9305,7 @@ MSBD_INTERNAL void MSBDLeg_DMA5SyncHostMaskBy(UIView *stage, const char *by) { D
 MSBD_INTERNAL void MSBDLeg_DMA5WakeTraceStart(NSString *why) { DMA5WakeTraceStart(why); }
 #endif
 MSBD_INTERNAL CGRect MSBDLeg_DMA5WindowFromStage(CGRect f) { return DMA5WindowFromStage(f); }
-MSBD_INTERNAL SBApplication *MSBDLeg_DMActiveApp(void) { return DMActiveApp(); }
+MSBD_INTERNAL SBApplication *MSBDLeg_DMActiveApp(void) { return DMActiveAppForParts(); }   // (291c: the launch name and the Stage Manager Home rule)
 MSBD_INTERNAL void MSBDLeg_DMAerial30NoteDown(UIView *stage, UITouch *touch) { DMAerial30NoteDown(stage, touch); }
 MSBD_INTERNAL void MSBDLeg_DMAerial5GiveBackPrefs(NSString *why) { DMAerial5GiveBackPrefs(why); }
 MSBD_INTERNAL void MSBDLeg_DMAerial5Lights(void) { DMAerial5Lights(); }

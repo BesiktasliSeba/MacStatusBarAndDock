@@ -57,6 +57,23 @@ PLIST
         rm -f /var/mobile/Library/Preferences/com.besiktasliseba.calculator.plist
     fi
     # <<< calculator
+    # >>> webapps (1.9.0, F9 WA3; tools/test-webappspkg.sh runs this block): the web apps made in Settings > Web Apps stay across an update. Each
+    # one made from another template is rebuilt from this package's (its id, name, address, icon and data kept) by msbdwebapp refresh; the root
+    # helper's start just below checks the record against the iPad. No record (no web app ever made): nothing runs at all.
+    # A held build (Web Apps pulled back: no app template in this package) cannot open, update or offer to delete them: it deletes them, as a
+    # removal does (uninstall-all), then waits for SpringBoard's saved layout without their icons (review 282 W3).
+    WT=/var/jb/usr/libexec/msbdwebapp; WR=/var/jb/var/lib/macstatusbaranddock/webapps.plist
+    if [ -x "$WT" ] && [ -f "$WR" ]; then
+        if [ -f /var/jb/usr/lib/MacStatusBarAndDock/WebApps/Template.stamp ]; then
+            "$WT" refresh >/dev/null 2>&1 || echo "MacStatusBar&Dock: not every web app could be updated; open Settings > Web Apps." >&2
+        else
+            "$WT" uninstall-all >/dev/null 2>&1 || echo "MacStatusBar&Dock: not every web app could be deleted." >&2
+            echo "MacStatusBar&Dock: Web Apps is not part of this version; its web apps were deleted."
+            IS=/var/mobile/Library/SpringBoard/IconState.plist; n=0
+            while [ $n -lt 15 ] && grep -q 'local\.webapp\.' "$IS" 2>/dev/null; do sleep 1; n=$((n+1)); done
+        fi
+    fi
+    # <<< webapps
     $L unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
     $L load /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
     # the Charge Limit's job (chargehelper/): (re)started; it holds nothing unless a Charge Limit is set in Settings > Battery. Asked to let go of

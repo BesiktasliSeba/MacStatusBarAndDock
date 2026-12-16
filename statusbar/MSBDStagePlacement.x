@@ -450,8 +450,12 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from) {  
     //  desktops too)
     if (DMMSWSMElsewhereFor(identity, bundle)) return DMSMAddNo(bundle, @"its window is on another desktop");
     BOOL main = DMSMIsMainIdentity(identity);
-    SBApplication *front = DMFrontApp();
-    id al = DMSMFrontStageOnDisplay(identity);   // (the stage on the display the icon was tapped on)
+    // (291c, P24: at the iPad's Home Screen no stage of the iPad is on screen and no app is in front there, whatever SpringBoard names as its front
+    //  app -- after a respring it named the stage's first app while the desktop was not on screen, and a tap on the stage's newest window's app was
+    //  taken for "in the stage on screen: forward": nothing came. From the Home Screen the tap is the usual launch, which brings its desktop)
+    BOOL home = main && DMSMIPadAtHome();
+    SBApplication *front = home ? nil : DMFrontApp();
+    id al = home ? nil : DMSMFrontStageOnDisplay(identity);   // (the stage on the display the icon was tapped on)
     NSDictionary *map = DMSMStageItemsMap(al);
     NSMutableSet *inStage = [NSMutableSet set];   // (its apps)
     NSMutableArray<NSString *> *stageKeys = [NSMutableArray array];   // (its windows: two of one app are two)
@@ -664,10 +668,13 @@ MSBD_STAGE_MODULE_SHARED void DMSMForgetApp(NSString *bundle) {   // (the app qu
 // requests too since 1.8.8.1 B67, SBLaunchRule.h). It asked once the window was up (DMSMFitTick, still there for what comes this way only: a request
 // of a stage SpringBoard asks for). Debug /tmp/msb-sm-openasks-after: as before.
 static void (*o_SMOpenRequest)(id, SEL, id, id, id, id, id);
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id options, id origin);   // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m)
 static void DMSMOpenRequest(id self, SEL _cmd, id request, id options, id settings, id origin, id result) {
+    // (a link a web app hands to the browser is Web Apps' own, MSBDWebAppLinks.m: through untouched, never Fit's question for the browser)
+    if (MSBDWebAppLinkTakes(request, options, origin)) { o_SMOpenRequest(self, _cmd, request, options, settings, origin, result); return; }
     @try {
         NSString *bundle = [request isKindOfClass:[NSString class]] ? request : ([request respondsToSelector:@selector(bundleIdentifier)] ? [request bundleIdentifier] : nil);
-        if (DMSMEngine() && bundle.length && !gSMSkipFitAsk && DMWindowedLaunchOn() && !DMTestFlag("/tmp/msb-sm-openasks-after") && DMFrontApp()) {   // (the Home Screen in front: it opens alone, DMSMJoinDesktop)
+        if (DMSMEngine() && bundle.length && !gSMSkipFitAsk && DMWindowedLaunchOn() && !DMTestFlag("/tmp/msb-sm-openasks-after") && !DMSMIPadAtHome() && DMFrontApp()) {   // (the Home Screen in front: it opens alone, DMSMJoinDesktop -- also while SpringBoard still names a front app there, 291c)
             NSString *originName = DMOriginName(origin);
             BOOL background = MSBDOpenRequesterIsBackground(originName.UTF8String);
             id dict = [options respondsToSelector:NSSelectorFromString(@"dictionary")] ? ((id (*)(id, SEL))objc_msgSend)(options, NSSelectorFromString(@"dictionary")) : options;

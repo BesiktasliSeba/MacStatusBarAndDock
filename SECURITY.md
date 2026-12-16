@@ -2,13 +2,13 @@
 
 ## What MacStatusBar&Dock does and doesn't do over the network
 
-MacStatusBar&Dock contains **no network or telemetry functionality**. It does not:
+MacStatusBar&Dock contains **no telemetry**, and its only network use is Web Apps (below): the web engine's download and the websites your web apps open. It does not:
 
-- contact any server, the developer's or anyone else's
+- contact the developer's servers, or any other server outside Web Apps
 - send analytics or usage data
 - send device identifiers anywhere
 - send crash reports automatically
-- download or run code from the internet
+- download or run code from the internet, except the web engine Web Apps sets up from Reynard's releases (below)
 - update itself (updates come only through your package manager, from the Sileo repo you added)
 
 What it does instead, all on the iPad:
@@ -24,6 +24,7 @@ What it does instead, all on the iPad:
 - **The SSH switch** (Settings and a Control Center control, only shown when OpenSSH is installed) starts or stops OpenSSH, which is a network service. The tweak never changes SSH on its own: after installing, OpenSSH stays as it was until you use the switch, and your choice then sticks across restarts. The Settings app isn't allowed to start or stop OpenSSH, or to switch window engines, Control Centers and banner styles, so a small local root helper (`com.besiktasliseba.sshtoggled`) stays running and does these steps when Settings or Control Center signals it. **The helper is not an SSH server and accepts no network connections:** it only reacts to local signals from Settings, Control Center and Finder (to eject a drive) and to the screen going off (Sleep Guard, below) and to changes of one diagnostics preference (Keep Tailspin Off, below), and reads what to do from preferences apps can't write.
 - **Ejecting a drive** (Finder's Eject button and menus, a drive's desktop icon and the Dock's Trash) goes through a small helper, `msbdeject`, because SpringBoard isn't allowed to eject drives. Finder asks the root helper above, which checks that the folder is a USB drive or SD card connected to the iPad and only then runs `msbdeject` for it, as root, one eject at a time. `msbdeject` has no network code, checks the folder again for itself, never ejects the iPad's own storage, and asks iPadOS's storage service (StorageKit, or DiskArbitration on iPadOS 16 when needed) to eject the drive. iPadOS 15 has no StorageKit, so ejecting isn't offered there.
 - **Activity Monitor** only reads the process list and the figures iPadOS lets SpringBoard read. Its Quit asks an app to quit, as a swipe up in the App Switcher does.
+- **Web Apps** (Settings > Web Apps; nothing happens until you add a web app): a root tool of the tweak's, `msbdwebapp`, which the root helper above runs for Settings and SpringBoard, makes each web app as an app of its own in `/var/jb/Applications` from the app layer in the package (a build of the fork MacStatusBarAndDock-WebApps of the Reynard browser). The first web app sets up Reynard's Gecko engine in a folder of the tweak's own: copied from an installed Reynard 0.22.1, or downloaded over HTTPS from Reynard's release on GitHub, its size, SHA-256 and every file checked against the lists in the package. This download is the tweak's only connection of its own. Each web app then loads the website you gave it, like a browser, keeps its website data in its own container and opens links to other websites in your browser. Its pages and the website's icon come from the website itself, and nothing of them is sent anywhere else. Deleting a web app deletes it with its data, deleting the last one deletes the engine, and removing the tweak deletes them all.
 - **Sleep Guard** (Settings > Battery > Battery Health, on unless you turn it off): each time the screen goes off, the root helper above reads iPadOS's list of power assertions, the requests that keep the iPad awake. If the only one keeping it awake belongs to a process that no longer runs, the helper has launchd start iPadOS's power service (`powerd`) over, which drops that assertion. Never with the screen on or while another process keeps the iPad awake, and at most once in 30 minutes and 6 times a day. Each step goes into a log on the iPad. Nothing is sent anywhere.
 - **Battery Health** in Settings reads the battery's capacity and cycle count from iPadOS's battery service, only to show them on that page. It changes nothing about charging: only Charge Limit and Run on Power Adapter, below, do.
 - **The battery menu** reads, while the iPad is plugged in, whether the battery is charging, its current and temperature, the reason it gives for not charging and the power adapter's watts from iPadOS's battery service, only to say why the iPad isn't charging. Nothing is sent anywhere.
@@ -38,11 +39,12 @@ What it does instead, all on the iPad:
 
 ### Checking it yourself
 
-- A source search for networking APIs (`NSURLSession`, `NSURLConnection`, `NSURLRequest`, `NSStream`, `CFStream`, `CFSocket`, `CFNetwork`, Network.framework's `nw_`, `socket(`, `connect(`, `getaddrinfo`, `gethostbyname`, `curl_`) finds no networking implementation (`WKWebView` appears once in `appbridge/AppBridge.x`, only to find an app's own web page view for the Print and Share menu items).
+- A source search for networking APIs (`NSURLSession`, `NSURLConnection`, `NSURLRequest`, `NSStream`, `CFStream`, `CFSocket`, `CFNetwork`, Network.framework's `nw_`, `socket(`, `connect(`, `getaddrinfo`, `gethostbyname`, `curl_`) finds only the web engine's download for Web Apps, in the web app tool below (`WKWebView` appears once in `appbridge/AppBridge.x`, only to find an app's own web page view for the Print and Share menu items).
 - Report a Problem: `common/CrashExplain.h` (`MSBD_REPORT_URL` and the text it fills in).
 - The root helper: `macsettings/sshtoggled/main.m` (SSH on/off, which window engine, Control Center and banner tweak loads, with the table of these choices in `common/ExclusiveChoice.h`, giving settings back on removal and downgrade, a drive's eject for Finder, Restart Pointer, with its rules in `common/MacPointerStatus.h`), `macsettings/sshtoggled/SleepGuardDaemon.h` (Sleep Guard, with its rules in `common/SleepGuard.h`) and `macsettings/sshtoggled/TailspinDaemon.h` (Keep Tailspin Off, with its rules in `common/TailspinGuard.h`).
 - The eject helper: `ejecthelper/main.m`, its permissions in `ejecthelper/entitlements.plist`, and the checks of an eject request in `common/DriveEject.h`.
 - The charge helper: `chargehelper/main.m`, its permissions in `chargehelper/entitlements.plist`, and its rules in `common/ChargeLimit.h`.
+- Web Apps: the tool `webapps/helper/main.m`, its permissions in `webapps/helper/entitlements.plist`, the engine's checks in `common/WebEngine.h`, and the pinned app layer and engine in `webapps/applayer/applayer.lock`.
 - What gets loaded where: `loader/Loader.c` (see "How it's built" in [docs/development.md](./docs/development.md#how-its-built)).
 - Every published package's checksum and the source commit it was built from: [RELEASES.md](https://github.com/BesiktasliSeba/repo/blob/main/RELEASES.md) in the Sileo repo.
 

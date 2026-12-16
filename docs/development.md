@@ -48,6 +48,9 @@ MacStatusBar&Dock
 ├── Charge helper (msbdcharge, a launch daemon of its own, running only while a Charge Limit or Run on Power Adapter is set)
 │   └── holds charging at the limit or at the level of the plug-in, lets the iPad use its battery down to the limit, and gives charging back to iPadOS when both are off or the tweak is removed
 │
+├── Web app tool (msbdwebapp, a small program the root helper starts)
+│   └── makes, changes and deletes the web apps of Settings > Web Apps, and sets up their engine
+│
 └── Root helper (sshtoggled, a small launch daemon)
     ├── SSH on and off from Settings and Control Center, with each switch's result in its state file for every switch to show
     ├── which window engine, Control Center and banner tweak loads (Choicy's list, or iCleaner Pro's renaming without Choicy)
@@ -74,6 +77,7 @@ Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` ta
 | `macsettings/` | The Settings app changes, the smaller Home Screen parts and the root helper (`sshtoggled/`) |
 | `appbridge/` | MacAppBridge, which runs inside apps |
 | `mixaudio/`, `forcequitmenu/`, `graveescape/`, `tabmute/`, `volumeglobe/`, `brightnesskey/` | The smaller parts |
+| `webapps/` | Web Apps: the web app tool (`helper/`, `msbdwebapp`), the pinned app layer of the fork of Reynard (`applayer/`) and the cookie banner rules (`cookies/`) |
 | `common/` | Shared code: the version and device gates, crash recovery, the Choicy and iCleaner Pro handling, diagnostics |
 | `layout/DEBIAN/` | The install and removal scripts |
 | `tools/` | Mac tests and build helpers |

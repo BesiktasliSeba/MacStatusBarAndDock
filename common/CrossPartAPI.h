@@ -177,6 +177,10 @@ MSBD_EXPORT BOOL MSBDDesktopRowListed(void);
 MSBD_EXPORT BOOL MSBDOptimizePerformanceRowListed(void);
 // EXPORT: MacStatusBarSettings MSBDLockScreenRowListed main
 MSBD_EXPORT BOOL MSBDLockScreenRowListed(void);
+// EXPORT: MacStatusBarSettings MSBDWebAppsRowListed main
+MSBD_EXPORT BOOL MSBDWebAppsRowListed(void);
+// EXPORT: MacStatusBarSettings MSBDOpenWebAppsRow main
+MSBD_EXPORT BOOL MSBDOpenWebAppsRow(void);
 // EXPORT: MacStatusBarSettings MSBDMainListRow main
 MSBD_EXPORT id MSBDMainListRow(NSString *ident);
 

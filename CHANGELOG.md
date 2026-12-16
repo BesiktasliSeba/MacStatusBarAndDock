@@ -2,6 +2,21 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.0
+
+### New
+- Web Apps in Settings, right below Optimize Performance: turn a website into an app with its own icon on the Home Screen and in the Dock, its own window and its own sign-ins. Add one there, or with File > Add to Dock in Safari or Reynard.
+- Web apps run on Gecko, the engine of the Reynard browser, on iPadOS 15 to 18. It's set up with your first web app: copied from Reynard if you have version 0.22.1, otherwise downloaded once (about 114 MB).
+- Each open web app uses about 250 to 500 MB of memory, more on video sites, because each one runs its own copy of the web engine. Web apps you aren't using are closed after a while to free it, unless Keep Running is on, and they open again where you left off.
+- Drop into Nested Folders in Settings > Desktop (on by default): hold a dragged item over a folder on the desktop or the Downloads stack in the Dock to open a menu of the folders inside, then drop it into any of them.
+- A Calculator button for Control Center on iPadOS 15 to 17 opens the tweak's Calculator. It's added by itself where Control Center has room; otherwise add it in Settings > Control Center.
+
+### Improvements
+- Mac Switcher: picking a window now closes it smoothly instead of freezing for a moment, and on iPadOS 16 to 18 it starts opening sooner.
+
+### Fixes
+- Charge Limit now holds the charge on iPads where iPadOS's own charging pause doesn't stop charging, such as the iPad Pro 11" (M2) on iPadOS 16, also right after an update.
+
 ## 1.8.9.15
 
 ### Fixes

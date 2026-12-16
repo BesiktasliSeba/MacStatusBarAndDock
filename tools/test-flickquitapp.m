@@ -101,6 +101,8 @@ static NSMutableSet<NSString *> *gMSWQuitHere;   // (1.8.8.4: the apps quit from
 static int gFQLayOuts, gFQSaves;
 static BOOL MSBReduceMotion(void) { return NO; }
 static void DMMSWLayOutTiles(void) { gFQLayOuts++; }
+static int gFQShotDrops;
+static void DMMSWOpenShotDrop(void) { gFQShotDrops++; }   // (245c, review 250 F-5: a quit in the open view lets go of the view's open picture)
 static void DMMSWAfter(double seconds, dispatch_block_t b) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), b); }   // (1.8.8.4: the quit after the flight)
 static void DMMSWKeptForget(NSString *b) { [gFQKeptForget addObject:b ?: @"(nil)"]; }
 static NSDictionary *DMMSWFitWithout(NSDictionary *fit, NSString *b) { return nil; }

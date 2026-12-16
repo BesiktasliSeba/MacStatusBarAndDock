@@ -587,12 +587,15 @@ h5drop() { python3 -I "$W/h5drop.py"; }
 # (a function without Pin Window's lifecycle calls, 1.8.9.2: DMSMToggleZoom's DMWindowPinOnKeyLifecycle and DMSMForgetApp's
 #  DMWindowPinOnBundleClosed, each one line, the pin's own state only; tools/test-windowpin.sh checks them)
 pindrop() { /usr/bin/grep -vE '^ +DMWindowPinOn(KeyLifecycle\(wk, NO, YES\)|BundleClosed\(bundle\));$'; }
+# (a function without 291c's launch note, 1.9.0: DMLaunchIntoTile names the app in the menu bar from its launch on -- one line, no place or size;
+#  tools/test-launchname.sh checks it)
+lndrop() { /usr/bin/grep -vE '^ +MSBDLaunchNameNoteWindowLaunch\(bundleID\);   // \(291c: the bar names it from now, not once its window is up -- common/LaunchName\.h\)$'; }
 c3_unchanged() {
   [ -s "$W/base-S" ] || return 1
   for h in 'static id DMSMNoFitPlace(id stage) {' 'static id DMSMOwnAttrsFor(NSString *key, BOOL windowed, id *ownItemOut) {' 'static void DMSMTurnForgetClosed(void) {' 'static void DMSMFitTick(BOOL force) {' \
            'static BOOL DMSMToggleZoom(NSString *key) {' 'static BOOL DMSMAttrsOwnSize(id attrs) {' 'static void DMLaunchIntoTile(NSString *bundleID, CGRect frame) {' \
            'static void DMPromptBeforeLaunch(NSString *newBundle, NSString *leftBundle, NSString *rightBundle, void (^launch)(CGRect frame)) {'; do
-    f1 "$h" "$1" | h2drop | f3drop | g1drop | h3drop | h5drop | pindrop > "$W/u1"; f1 "$h" "$W/base-S" > "$W/u0"; [ -s "$W/u0" ] && cmp -s "$W/u0" "$W/u1" || return 1
+    f1 "$h" "$1" | h2drop | f3drop | g1drop | h3drop | h5drop | pindrop | lndrop > "$W/u1"; f1 "$h" "$W/base-S" > "$W/u0"; [ -s "$W/u0" ] && cmp -s "$W/u0" "$W/u1" || return 1
   done
 }
 c3_debug() {

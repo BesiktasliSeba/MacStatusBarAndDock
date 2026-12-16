@@ -1,0 +1,21 @@
+# Web apps WA3: the pinned site mode app layer and the engine it runs on.
+# The app layer zip is the fork CI artifact (workflow site-mode-app-layer; wa1c-arms, CI run 49683133374: wa1c-review-fixes (review 282
+# W1: P10 follows RunningBoard, no add-on update traffic) + wa1d-jit-watchdog (crash-loop breaker counts slow kill loops, no 5 s JIT verdict on
+# the ptrace route) + wa4-unload-block (unload state, KeepRunning, BlockTrackers) + links handed to the system as they are (273d) + the WA1c
+# memory arms P5 / P6 / P11-P14 and the .purgecaches layout check (260h, 0-webapps.js 958ac121), 260hp) built from the fork commit
+# APPLAYER_COMMIT against Reynard ENGINE_TAG. The package build refuses a zip whose sha256 differs.
+# The engine itself is NOT in the package: msbdwebapp downloads ENGINE_URL on the first web app (size +
+# sha256 checked, then every file against engine-0.22.1.sha256) or reuses an installed Reynard of exactly
+# ENGINE_TAG (Mach-O code identities in engine-0.22.1.codeid, other files byte for byte), read-only.
+APPLAYER_ZIP=site-mode-app-layer-0.22.1.zip
+APPLAYER_SHA256=bddb3b851823a5daf2f83ff7a034672cc5231eae2b414b37f9b729bb85fbce73
+APPLAYER_COMMIT=629af24d3efafa0b1621cf434542584cbd5a6eaa
+ENGINE_TAG=0.22.1
+ENGINE_ASSET=Reynard-TrollStore.tipa
+ENGINE_URL=https://github.com/minh-ton/reynard-browser/releases/download/0.22.1/Reynard-TrollStore.tipa
+ENGINE_SIZE=113747270
+ENGINE_SHA256=c85c88c27371de0002721e137d3e590a31fe399a8e3058a871ceff0d82f7d91f
+ENGINE_FILES=2719
+ENGINE_UNPACKED=305282864
+# BUNDLE_FORMAT: what msbdwebapp BuildBundle makes of the template; raise it when that changes (each web app is rebuilt on the upgrade).
+BUNDLE_FORMAT=1

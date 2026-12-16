@@ -2354,8 +2354,15 @@ static void DMCoverSheetPutAway(NSString *bundleID) {
 }
 %end
 // Opens that come from outside SpringBoard (LaunchServices, links, Spotlight, notifications) arrive as workspace requests.
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id options, id origin);   // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m)
 %hook SBMainWorkspace
 - (void)_handleOpenApplicationRequest:(id)request options:(id)options activationSettings:(id)settings origin:(id)origin withResult:(id)result {
+    // (a link a web app hands to the browser is Web Apps' own (MSBDWebAppLinks.m: Reynard when it starts, else the default browser), whichever
+    //  of the two hooks came first: through untouched, never this browser's window launch -- SpringBoard's own open of it comes back here as a window)
+    if (MSBDWebAppLinkTakes(request, options, origin)) {
+        %orig;
+        return;
+    }
     NSString *bundleID = [request isKindOfClass:[NSString class]] ? request : ([request respondsToSelector:@selector(bundleIdentifier)] ? [request bundleIdentifier] : nil);   // on 15.6.1 the request is the bundle id itself
     // The origin alone is not a reliable sign of "a person did this": AirDrop, Shortcuts, a link tapped in Safari, the share sheet's "Open In" and a plain
     // `uiopen` from a shell all go through LaunchServices (origin "lsd") or another system process the same way an incoming call or Handoff does, and

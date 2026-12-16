@@ -17,6 +17,7 @@
 #import "MSBAppSizesController.h"   // (App Window Sizes, 1.8.8: the Windows & Multitasking row's value)
 NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Screen group's row value, MSBMacLockScreenController.m)
 #import "../../common/SettingsRoot.h"
+#import "MSBSettingsStack.h"   // (291h ADD 3: the Web Apps page as the stack's top entry, itself on 15-17, inside its hosting controller on 18)
 #import "../../common/AppleMultitasking.h"   // (Apple's multitasking settings on the Windows & Multitasking page, 1.6.0: AppleMultitaskingTable.h)
 #import "../../common/EngineBuilds.h"
 #import "../../common/StageManagerAvailable.h"
@@ -51,6 +52,10 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 // class only exists once AltList's library is loaded, and this bundle is not linked against it, so load it
 // as soon as the bundle is loaded, before Settings looks the class up. App Window Sizes' Add App (1.8.8) looks up AltList's single-app picker
 // (ATLApplicationListSelectionController) the same way, by name, after this load (MSBAppSizesController.m).
+#include "../../common/WebAppsRule.h"   // (1.9.0 WA3: MSBD_WEBAPPS_SHIPPED -- the Web Apps row and its link, MSBWebAppsController.m)
+#if MSBD_WEBAPPS_SHIPPED
+extern void MSBWebAppsTakeLinkPath(NSString *path);
+#endif
 __attribute__((constructor)) static void MSBLoadAltList(void) {
 	dlopen("/var/jb/Library/Frameworks/AltList.framework/AltList", RTLD_NOW);
 }
@@ -564,6 +569,7 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs);   // (1.8.6: the 
 - (void)msb_tailspinMaybeChanged;
 - (void)msb_updateHomeRows:(BOOL)reload;
 - (void)msb_updateHomeShownRow:(BOOL)reload;
+- (void)msb_openWebAppsPage:(int)attempt;
 @end
 // The Windows & Multitasking row is in Settings' list next to ours (StatusBarSettingsRow.x: the sidebar on 15-17, General's group on 18). Where it is
 // not -- the row tweak not loaded, or Settings' list not as expected, so this page came from PreferenceLoader's entry --, a link to that page takes
@@ -584,6 +590,12 @@ static BOOL MSBOptimizePerformanceRowListed(void) {
 }
 static BOOL MSBLockScreenRowListed(void) {
 	BOOL (*listed)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDLockScreenRowListed");
+	return listed && listed();
+}
+// Web Apps (1.9.0, 291e ADD 1): its own row in Settings' list (StatusBarSettingsRow.x: under Optimize Performance on 15-17, our group in General on
+// 18). Where it is, this page has no Web Apps row and sends its Web Apps links on (-msb_openWebAppsPage:); where it is not, this page keeps its row.
+static BOOL MSBWebAppsRowListed(void) {
+	BOOL (*listed)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDWebAppsRowListed");
 	return listed && listed();
 }
 static UIImage *MSBDesktopIcon(void) { return [UIImage imageNamed:@"desktop" inBundle:[NSBundle bundleForClass:[MSBRootListController class]] compatibleWithTraitCollection:nil]; }
@@ -804,7 +816,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 - (void)msb_openRowForPath:(NSString *)path attempt:(int)attempt {
 	PSSpecifier *row = nil;
 	for (PSSpecifier *sp in [self specifiers]) {
-		if ([path isEqualToString:@"GO_APPS"] ? [[sp identifier] isEqualToString:@"GO_APPS"] : [[sp propertyForKey:@"key"] isEqual:@"windowEngine"]) { row = sp; break; }
+		if ([path isEqualToString:@"GO_APPS"] || [path isEqualToString:@"WEB_APPS"] ? [[sp identifier] isEqualToString:path] : [[sp propertyForKey:@"key"] isEqual:@"windowEngine"]) { row = sp; break; }
 	}
 	NSIndexPath *ip = row ? [self indexPathForSpecifier:row] : nil;
 	UITableView *t = [self respondsToSelector:@selector(table)] ? [self table] : nil;
@@ -865,6 +877,22 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		if (completion) ((void (^)(void))completion)();
 		return;
 	}
+#if MSBD_WEBAPPS_SHIPPED
+	// (1.9.0 WA3: Settings > Web Apps, also with a prefilled Add -- prefs:root=MAC_STATUS_BAR&path=WEB_APPS[/ADD-<b64>], common/WebAppRecord.h
+	//  MSBDWebAppAddLink: the name and address kept for the page, which shows its Add sheet once it is on screen; nothing is added until Add is tapped)
+	if ([self msb_rootPage] && [path isKindOfClass:[NSString class]] && ([path isEqualToString:@"WEB_APPS"] || [path hasPrefix:@"WEB_APPS/"])) {
+		MSBWebAppsTakeLinkPath(path);
+		// (291h ADD 3: the Web Apps page already the top entry above this page -- a warm Settings, or SpringBoard's second send once Settings is
+		//  in front --: that page takes the place, on screen as it is. Opening the page again waited for THIS page to be on top, which it never
+		//  was then: the list only, the RC 5 re-check on 18.5, W4 / S4 / L2 warm)
+		if ([self msb_webAppsPageOnTopTakes]) { if (completion) ((void (^)(void))completion)(); return; }
+		__weak MSBRootListController *weakSelf = self;
+		if (MSBWebAppsRowListed()) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openWebAppsPage:0]; });   // (291e: its own row's page)
+		else dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openRowForPath:@"WEB_APPS" attempt:0]; });
+		if (completion) ((void (^)(void))completion)();
+		return;
+	}
+#endif
 	[super handleURL:url withCompletion:completion];
 }
 // One of Apple's rows on this page brought into view (its group at the top), once the page is on screen and Settings' navigation has settled.
@@ -890,6 +918,46 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 	CGFloat maxY = MAX(-t.adjustedContentInset.top, t.contentSize.height + t.adjustedContentInset.bottom - t.bounds.size.height);
 	[t setContentOffset:CGPointMake(t.contentOffset.x, MIN(MAX(r.origin.y - t.adjustedContentInset.top, -t.adjustedContentInset.top), maxY)) animated:NO];
 	MSBURLLog([NSString stringWithFormat:@"%@: scrolled to (try %d, section %ld)", rowID, attempt, (long)ip.section]);
+}
+
+// 291h ADD 3: the Web Apps page is the top entry of this page's navigation (pushed above it): it is asked to take the link's place now
+// (MSBWebAppsController -msb_takeAgain, by name and only in exactly that shape). NO: no such page on top.
+- (BOOL)msb_webAppsPageOnTopTakes {
+	UINavigationController *nav = self.navigationController;
+	Class c = NSClassFromString(@"MSBWebAppsController");
+	UIViewController *page = nav && c ? MSBSSPageIn(nav.topViewController, c) : nil;
+	Method m = page ? class_getInstanceMethod(object_getClass(page), sel_registerName("msb_takeAgain")) : NULL;
+	if (!m || strcmp(method_getTypeEncoding(m), "v16@0:8")) return NO;
+	MSBURLLog(@"WEB_APPS: the Web Apps page on top takes the link's place");
+	((void (*)(id, SEL))objc_msgSend)(page, sel_registerName("msb_takeAgain"));
+	return YES;
+}
+// 291e ADD 1: a Web Apps link while Settings' list has the Web Apps row (none on this page): on 15-17 that row's page, as a tap on it does
+// (StatusBarSettingsRow.x MSBDOpenWebAppsRow: the sidebar shows Web Apps); else (18: our group in General) the Web Apps page pushed from this one,
+// as its row's tap did, once the page is on screen and Settings' navigation has settled. The link's place on that page was kept for it
+// (MSBWebAppsTakeLinkPath), which the page takes when it appears.
+- (void)msb_openWebAppsPage:(int)attempt {
+	BOOL (*openRow)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDOpenWebAppsRow");
+	if (attempt == 0 && openRow && openRow()) { MSBURLLog(@"WEB_APPS: to the Web Apps row of Settings' list"); return; }
+	Class c = NSClassFromString(@"MSBWebAppsController");
+	if (!c) return;
+	UINavigationController *nav = self.navigationController;
+	UIViewController *mine = self;
+	while (mine.parentViewController && mine.parentViewController != nav) mine = mine.parentViewController;
+	BOOL settled = self.view.window && (!nav || (nav.topViewController == mine && !nav.transitionCoordinator));
+	if (!settled) {
+		__weak MSBRootListController *weakSelf = self;
+		if (attempt < 16) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf msb_openWebAppsPage:attempt + 1]; });
+		else MSBURLLog(@"WEB_APPS: the page did not settle: the Web Apps page not shown");
+		return;
+	}
+	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
+	link.identifier = @"WEB_APPS";
+	SEL make = NSSelectorFromString(@"controllerForSpecifier:");
+	UIViewController *page = [self respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)(self, make, link) : nil;
+	if (![page isKindOfClass:c]) { MSBURLLog(@"WEB_APPS: the Web Apps page not made"); return; }
+	[self showController:(PSViewController *)page animate:NO];
+	MSBURLLog([NSString stringWithFormat:@"WEB_APPS: the Web Apps page shown from this page (try %d)", attempt]);
 }
 
 // The Windows & Multitasking page pushed from this one, as a tap on its row does (PSListController's own way: the controller for a link specifier,
@@ -1030,6 +1098,20 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				[all addObject:link];
 				_specifiers = all;
 			}
+#if MSBD_WEBAPPS_SHIPPED
+			if (!MSBWebAppsRowListed()) {   // (1.9.0 WA3: Settings > Web Apps, after the Finder group; only while the hold switch is on -- held, no row at all;
+				// 291e: only while Settings' list has no Web Apps row of its own -- no row twice)
+				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"WEB_APPS_GROUP"];
+				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBWebAppsController") cell:PSLinkCell edit:Nil];
+				link.identifier = @"WEB_APPS";
+				NSUInteger at = NSNotFound;
+				for (NSUInteger i = 0; i < _specifiers.count; i++) if ([((PSSpecifier *)_specifiers[i]).identifier isEqualToString:@"ACTMON_GROUP"]) { at = i; break; }
+				NSMutableArray *all = [_specifiers mutableCopy];
+				if (at == NSNotFound) at = all.count;
+				[all insertObjects:@[g, link] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, 2)]];
+				_specifiers = all;
+			}
+#endif
 			if (!MSBOptimizePerformanceRowListed()) {
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"OPTPERF_LINK_GROUP"];
 				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Optimize Performance" target:self set:NULL get:NULL detail:[MSBOptimizePerformanceController class] cell:PSLinkCell edit:Nil];

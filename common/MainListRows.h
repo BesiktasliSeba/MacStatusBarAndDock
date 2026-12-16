@@ -94,6 +94,18 @@ static inline NSInteger MSBDMLOptimizePerformanceAnchor(NSArray *ids) {
     return MSBDMLAnchor(ids, nil, @"MAC_WINDOWS");
 }
 
+// Where Web Apps goes (1.9.0, 291e ADD 1; KT 16 Dec ~09:40 "it should go below accessibility or optimize performance"): directly under our
+// Optimize Performance row (itself directly under Accessibility) in Settings' sidebar on 15-17; where Optimize Performance is not listed,
+// directly under Accessibility; else after Windows & Multitasking / Status Bar via MSBDMLAnchor. NSNotFound when it is already there.
+static inline NSInteger MSBDMLWebAppsAnchor(NSArray *ids) {
+    if (MSBDMLIndexOf(ids, @"MAC_WEB_APPS", NO) != NSNotFound) return NSNotFound;
+    NSInteger op = MSBDMLIndexOf(ids, @"MAC_OPTIMIZE_PERFORMANCE", NO);
+    if (op != NSNotFound) return op + 1;
+    NSInteger acc = MSBDMLIndexOf(ids, @"ACCESSIBILITY", YES);
+    if (acc != NSNotFound) return acc + 1;
+    return MSBDMLAnchor(ids, nil, @"MAC_WINDOWS");
+}
+
 // Where Mac Lock Screen goes (1.8.9.5): directly above iPadOS's Home Screen row in Settings' sidebar on 15-17 (HOME_SCREEN_DOCK on 15/16,
 // HOME_SCREEN on 17), in the same group as it; NSNotFound when it is already there, else right after Display & Brightness, else via MSBDMLAnchor
 // kept before MacSettings' Accessibility group.

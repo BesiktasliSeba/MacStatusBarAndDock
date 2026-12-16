@@ -296,6 +296,7 @@ MSBD_INTERNAL void MSBDFinderQuickLookProbe(void);
 MSBD_INTERNAL void MSBDFinderQuickLookOpenFrom(NSString *path, id<DMQuickLookBrowser> browser);
 MSBD_INTERNAL void MSBDFinderQuickLookOpen(NSString *path);
 MSBD_INTERNAL BOOL MSBDFinderPictureInMenuWindow(void);
+MSBD_INTERNAL void MSBDFinderDropCascadeStyleFollow(void);   // (261: the nested folder menus follow a Light / Dark switch, the watcher's tick)
 MSBD_INTERNAL NSURL *MSBDFinderContainer(NSString *bundle);
 MSBD_INTERNAL BOOL MSBDFinderFromFinderWindow(DMFDrag *d);
 MSBD_INTERNAL void MSBDFinderPlaceTile(DMFDrag *d, CGPoint sp);

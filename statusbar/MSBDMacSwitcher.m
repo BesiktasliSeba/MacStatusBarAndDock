@@ -667,6 +667,13 @@ static UILabel *DMMSWLabel(NSString *text, CGFloat size, UIFontWeight weight) {
     l.text = text; l.textColor = [UIColor whiteColor]; l.font = [UIFont systemFontOfSize:size weight:weight];
     l.textAlignment = NSTextAlignmentCenter; l.lineBreakMode = NSLineBreakByTruncatingTail;
     l.layer.shadowColor = [UIColor blackColor].CGColor; l.layer.shadowOpacity = 0.6; l.layer.shadowRadius = 2.0; l.layer.shadowOffset = CGSizeZero;
+    // (245b, 1.9.0, the 230 audits: the label with its shadow is kept as a picture by the render server and drawn again only when its text
+    //  changes. A layer shadow without a path takes a render pass of its own for each label in every frame the screen draws -- the view's titles,
+    //  the desktops' names, "+" and the remove buttons: with them cached, an iPadOS 16 iPad's render server time while the pointer moves over the
+    //  open view went from 94 to 35 ms per second, and an iPadOS 17 iPad's opening, close and cancel each drew 4-5 more frames per second
+    //  (Reduce Motion on).
+    //  Debug /tmp/msw-labellive = before.)
+    if (!DMTestFlag("/tmp/msw-labellive")) { l.layer.shouldRasterize = YES; l.layer.rasterizationScale = [UIScreen mainScreen].scale; }
     return l;
 }
 // The windows of the screen as they are seen, back to front, for the desktop's thumbnail and the background (ours and the ones above us left out).
@@ -907,6 +914,14 @@ static NSInteger DMMSWTurnKey(void) {
     id sb = [UIApplication sharedApplication];
     SEL s = NSSelectorFromString(@"activeInterfaceOrientation");
     return DMMSWHasMethod(object_getClass(sb), @"activeInterfaceOrientation", @"q@:") ? ((long long (*)(id, SEL))objc_msgSend)(sb, s) : -1;
+}
+// The screen is no longer as the open view was laid out for it: the other way round, or (the iPad's) another turn -- a half turn too. A turn
+// under way, whether the tick has seen it yet or not (DMMSWTick lays the view out again; another display is never turned: the iPad's turn is not
+// its). 245c: the view's picture of the desktop under it waits for it too (DMMSWOpenShotTry).
+static BOOL DMMSWTurnedSinceBuilt(void) {
+    CGSize screen = DMMSWScreen().bounds.size;
+    BOOL portraitNow = screen.height > screen.width, portraitBuilt = gMSWBuiltSize.height > gMSWBuiltSize.width;
+    return portraitNow != portraitBuilt || (DMMSWIsMain() && DMMSWTurnKey() != gMSWBuiltTurn);
 }
 // The content's root view with its background only (a turn shows just this until it has settled).
 static const void *kMSWLiveBlurKey = &kMSWLiveBlurKey;   // (the view's background is the live blur: never faded as a group, DMMSWCloseUnderSlide)
@@ -1652,6 +1667,7 @@ static void DMMSWForgetApp(NSString *b) {
     DMMSWSave();
 }
 static void DMMSWLayOutTiles(void);
+static void DMMSWOpenShotDrop(void);   // (below, with the open picture)
 static void DMMSWPurgeOpenTiles(NSString *b) {
     if (!b.length) return;
     BOOL fitChanged = NO;
@@ -1672,6 +1688,7 @@ static void DMMSWPurgeOpenTiles(NSString *b) {
     if (!gMSWQuitHere) gMSWQuitHere = [NSMutableSet set];
     [gMSWQuitHere addObject:b];
     for (DMMSWTile *t in drop) { [t.label removeFromSuperview]; [t removeFromSuperview]; }
+    DMMSWOpenShotDrop();   // (245c, review 250 F-5: the picture of the desktop from when the view opened shows that app's window still, as after a drag away)
     DMMSWLayOutTiles();
 }
 // (MilkyWay4 keeps the window of an app iPadOS closed -- grey, its app gone -- where Aerial and Zetsu take theirs away: an away window whose app is
@@ -2028,11 +2045,10 @@ static void DMMSWSlLive(NSInteger side, CGFloat v, void (^done)(void)) {
 // The screen as it is drawn now WITHOUT the Mac Switcher's own window: UIKit's -[UIScreen _snapshotExcludingWindows:withRect:] (checked; 15.6.1:
 // @@:@{CGRect}), the call -snapshotViewAfterScreenUpdates: is built on. The desktop under the open view, e.g. once a window was dragged away from
 // it (the picture from when the view opened still shows that window). nil when UIKit has no such call.
+static BOOL DMMSWOpenShotWithoutViewOK(void);   // (UIKit has the call: looked up once, with the open picture below -- 245c, review 250 F-7)
 static UIView *DMMSWScreenWithoutView(void) {
     UIScreen *s = DMMSWScreen();   // (the display the view is on)
-    static int has = -1;
-    if (has < 0) has = DMMSWHasMethod([UIScreen class], @"_snapshotExcludingWindows:withRect:", @"@@:@{CGRect={CGPoint=dd}{CGSize=dd}}");
-    if (has <= 0) return nil;
+    if (!DMMSWOpenShotWithoutViewOK()) return nil;
     NSArray *skip = gMSWWindow ? @[gMSWWindow] : @[];
     UIView *v = nil;
     @try { v = ((id (*)(id, SEL, id, CGRect))objc_msgSend)(s, NSSelectorFromString(@"_snapshotExcludingWindows:withRect:"), skip, s.bounds); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[macswitcher] screen picture without the view threw %@", e]); v = nil; }
@@ -3649,6 +3665,68 @@ static void DMMSWOpenOn(UIScreen *s, NSString *why) {
     DMMSWOpenNow(why);
 }
 static void DMMSWOpen(NSString *why) { DMMSWOpenOn(nil, why); }
+// (245, 1.9.0, the 230 audits: where no picture can be asked without waiting (iPadOS 16-18: DMMSWAsyncPicturesOK), the view's picture of the
+//  desktop under it is taken once the opening's spring has ended -- UIKit's waiting picture held SpringBoard's main thread before the view's first
+//  frame (iPadOS 16, 17 and 18 iPads: the first opening frame came 95-400 ms after the key). Taken then without the view's window (DMMSWScreenWithoutView:
+//  the portals leave their windows shown, the desktop under the view is as it was), never while a gesture, a drag, a drop or a slide runs (it would
+//  hold their frames: asked again a moment later, a few times). Its one use there is a switch from the strip: one before the picture is in takes the
+//  screen then, as when none is kept. The iPad's screen only: another display's keeps its picture from before the view shows. Debug
+//  /tmp/msw-openshot-now = before. NO: the caller takes it now.)
+static BOOL DMMSWOpenShotWithoutViewOK(void) {
+    static int has = -1;
+    if (has < 0) has = DMMSWHasMethod([UIScreen class], @"_snapshotExcludingWindows:withRect:", @"@@:@{CGRect={CGPoint=dd}{CGSize=dd}}");
+    return has > 0;
+}
+// (245c, review 250 F-3 / F-5: nor while the screen turns -- seen by the tick (gMSWTurnAt) or not yet (DMMSWTurnedSinceBuilt): mid-turn the engine's
+//  windows are not turned yet, the picture would keep them so, and UIKit's waiting picture then held SpringBoard while backboardd turned the scenes --,
+//  while the trackpad's two-finger swipe carries a thumbnail (gMSWScrollTile), or while a menu of ours (DMMenusOfOursShown) or the Stage Manager
+//  notice (DMMSWSMNoticeShown) is over the view: their windows are above the view's, so the picture without the view's window had them in it.)
+static BOOL DMMSWSMNoticeShown(void);   // (MacSwitcherSM.h's notice, below)
+static void DMMSWOpenShotTry(NSUInteger gen, NSInteger did, int left) {
+    if (gen != gMSWOpenShotGen || !gMSWOpen || gMSWClosing || gMSWSwitching || gMSWOpenShot || DMMSWCurId() != did || gMSWOpenShotId != did) return;   // (a later opening, a drop of the picture, the view gone or going, another desktop)
+    if (gMSWTrack || gMSWDragTile || gMSWDropping || gMSWDropFinish || gMSWSlRoot || gMSWScrollTile || gMSWTurnAt > 0 || DMMSWTurnedSinceBuilt() || DMMenusOfOursShown() || DMMSWSMNoticeShown()) {
+        if (left > 0) DMMSWAfter(0.3, ^{ DMMSWOpenShotTry(gen, did, left - 1); });
+        else DMLog(@"[macswitcher] the view's picture of the desktop under it: none (the view stayed busy) -- a switch from the strip takes the screen then");
+        return;
+    }
+    CFTimeInterval t0 = CACurrentMediaTime();
+    UIView *pic = DMMSWScreenWithoutView();
+    if (pic) gMSWOpenShot = pic;
+    DMLog([NSString stringWithFormat:@"[macswitcher] the view's picture of the desktop under it: %@ after the opening (%.1f ms, the waiting way)", pic ? @"in" : @"not drawn", (CACurrentMediaTime() - t0) * 1000.0]);
+}
+static BOOL DMMSWOpenShotLater(NSUInteger gen, NSInteger did) {
+#if DEBUG
+    if (DMTestFlag("/tmp/msw-openshot-now")) return NO;
+#endif
+    // (245c, review 250 F-4: iPadOS 16-18 only. On iPadOS 15 the picture without the view's window still has the view in it once it is shown --
+    //  our window is drawn through SBRootSceneWindow, DMMSWSwitchRun --: where its picture without waiting is not asked there, the waiting one is
+    //  taken now, before the view shows, as before 245.)
+    if (!DMMSWIsMain() || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16 || !DMMSWOpenShotWithoutViewOK()) return NO;
+    // (DMMSWBuild's opening: 0.36 s spring, 0.22 s with Reduce Motion, started after the view is built in this same turn -- its first frame came up
+    //  to ~150 ms after this call on an iPadOS 16 iPad -- then a margin: one picture of five fell on the spring's last frame at +0.12 s, 14 Dec. A timer,
+    //  not a block for the next turn: a block queued now kept the run loop from committing the opening before SpringBoard's own queued work)
+    double settle = (MSBReduceMotion() ? kMSBRMDuration : 0.36) + 0.40;
+    DMMSWAfter(settle, ^{ DMMSWOpenShotTry(gen, did, 6); });
+    return YES;
+}
+// (245c, review 250 F-3: the screen turns while the view is open -- DMMSWTick. A picture of the desktop under the view taken before it, of
+//  another shape than the screen now, can be of no more use (a switch from the strip takes one of the screen's shape only, DMMSWLeftPictureKept;
+//  iPadOS 15's drag-away cut parts out of it, gMSWCutShot): it goes now, not with the view. A half turn keeps it (the same desktop, the same
+//  shape). One still to come waits for the turn to settle, DMMSWOpenShotTry.)
+static void DMMSWOpenShotTurned(void) {
+    if (!gMSWOpenShot || CGSizeEqualToSize(gMSWOpenShot.bounds.size, DMMSWScreen().bounds.size)) return;
+    DMLog(@"[macswitcher] the screen turned: the view's picture of the desktop under it is of the other shape -- let go");
+    DMMSWOpenShotDrop();
+}
+// (245b, 1.9.0, the 230 audits: the opening view goes to the render server at once, as the close's spring does (DMMSWClose). Left to the run
+//  loop, its commit came after the work SpringBoard had queued for the same moment -- the keyboard focus, the menus --: the opening's first frame
+//  then waited 55-70 ms after the view was built on an iPadOS 16 iPad (committed 55-98 ms after the key, the view built in 11-18 ms) and
+//  100-1000 ms on an iPadOS 17 iPad in 4 openings of 10; flushed, it is committed 12-27 ms after the key. Debug
+//  /tmp/msw-open-atcommit = before.)
+static void DMMSWOpenFlush(void) {
+    if (DMTestFlag("/tmp/msw-open-atcommit")) return;
+    [CATransaction flush];
+}
 static void DMMSWOpenNow(NSString *why) {
     DM_FEATURE_MARK("mac-switcher");
     if (!gMSWOn) { DMLog([NSString stringWithFormat:@"[macswitcher] not opened (%@): switched off", why]); return; }
@@ -3700,7 +3778,7 @@ static void DMMSWOpenNow(NSString *why) {
             if (use) gMSWOpenShot = pic;
             DMLog([NSString stringWithFormat:@"[macswitcher] the view's picture of the desktop under it: %@ after %.1f ms (asked without waiting)", !pic ? @"not drawn" : use ? @"in" : @"no longer needed", ms]);
         });
-        if (!asked) {   // (another display: its screen the waiting way -- the picture without waiting is read for the iPad's screen only)
+        if (!asked && !DMMSWOpenShotLater(gen, did)) {   // (another display: its screen the waiting way -- the picture without waiting is read for the iPad's screen only)
             // (without our window: the screen's picture is drawn at the commit, after the window below is shown and the view built in it -- the
             //  TV's Desktop 1 kept the Mac Switcher itself as its thumbnail at "+", iPad 2 over AirPlay d27)
             DMMSWSpanBegin();
@@ -3716,6 +3794,7 @@ static void DMMSWOpenNow(NSString *why) {
     DMMSWFocus(YES);
     DMMenuKeyboardOrder();   // (a windowed app's keyboard steps under the view, as under a menu)
     DMMSWBuild(YES);
+    DMMSWOpenFlush();
     DMLog([NSString stringWithFormat:@"[macswitcher] open (%@): %lu windows, %lu portals, root %@", why, (unsigned long)gMSWTiles.count, (unsigned long)gMSWPortals.count, NSStringFromCGSize(gMSWBuiltSize)]);
 }
 // Brings the picked window forward (as a click on it would).
@@ -3753,15 +3832,36 @@ static void DMMSWClose(DMMSWTile *pick, BOOL animated) {
     if (!DMMSWIsOpen() || gMSWClosing) return;
     DMMSWDragAbort();   // (closed mid-drag -- Esc, Home, the App Switcher --: the window goes back among the others and closes with them)
     gMSWClosing = YES;
-    if (pick) DMMSWBringForward(pick);
+    if (!animated || !gMSWRoot || gMSWTurnAt > 0) { if (pick) DMMSWBringForward(pick); gMSWHilite.hidden = YES; DMMSWTeardown(); return; }
+    // (245, 1.9.0, the 230 audits: the close's spring goes to the render server FIRST and the pick's bring-forward runs after it. The pick is
+    //  SpringBoard's own work (its app-to-app transaction, the Stage Manager request): ~150 ms of the main thread on an iPadOS 18 iPad Pro, ~220 ms on an iPadOS 16 iPad,
+    //  ~300 ms on an iPadOS 17 iPad with Stage Manager, and it ran before the spring was even made: the view stood still that long (iPadOS 16: no frame for 221 ms;
+    //  17 -> 57 fps now). Committed first, the spring moves at the tap while SpringBoard works, the window comes forward under it as it fades. Its cost
+    //  seen on the iPadOS 17 iPad (A10X, 120 Hz): SpringBoard's commit of that switch lands mid-close, one 55-67 ms frame (245 report, F1b open). Debug
+    //  /tmp/msw-pick-first = before.)
+    // (245c, 1.9.0, review 250 F-1: the pick runs in this same turn, right after the flush -- the spring is on the render server already and moves
+    //  while SpringBoard works. 245 queued it for the next turn, and whatever came in between ran first: another display's end, the switch going
+    //  off, the screen going off, Guided Access, a quit, an engine change, another app brought forward by the user -- the older pick then came after
+    //  them (on the iPad's screen for a display that had gone, an app the user had left in front again). In this turn nothing comes in between: the
+    //  order of every event stays as before 245. Debug /tmp/msw-pick-async = 245's next turn.)
+    BOOL pickFirst = NO, pickNextTurn = NO;
+#if DEBUG
+    pickFirst = DMTestFlag("/tmp/msw-pick-first");
+    pickNextTurn = DMTestFlag("/tmp/msw-pick-async");
+#endif
+    if (pick && pickFirst) DMMSWBringForward(pick);
     gMSWHilite.hidden = YES;
-    if (!animated || !gMSWRoot || gMSWTurnAt > 0) { DMMSWTeardown(); return; }
     if (pick) [gMSWRoot bringSubviewToFront:pick];
     UIView *root = gMSWRoot;
     MSBAnimate(0.3, 0, 0.92, UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState, ^{
         for (UIView *v in root.subviews) if (![v isKindOfClass:[DMMSWTile class]]) v.alpha = 0;
         for (DMMSWTile *t in gMSWTiles) { DMMSWPlace(t.inner, t.sourceRect, t.sourceRect); t.label.alpha = 0; }
     }, ^(BOOL f) { if (gMSWRoot == root) DMMSWTeardown(); });
+    if (pick && !pickFirst) {
+        [CATransaction flush];   // (the spring to the render server now, before SpringBoard's work for the pick holds the main thread)
+        if (pickNextTurn) DMMSWAsync(^{ DMMSWBringForward(pick); });
+        else DMMSWBringForward(pick);
+    }
 }
 static DMMSWTile *DMMSWTileAt(CGPoint p) {
     for (DMMSWTile *t in [gMSWTiles reverseObjectEnumerator]) if (CGRectContainsPoint(CGRectInset(t.layoutRect, -4, -4), p)) return t;
@@ -4499,6 +4599,8 @@ __attribute__((noinline)) static void DMMSWFlickQuit(DMMSWTile *t, NSString *how
     [gMSWTiles removeObjectIdenticalTo:t];
     NSMutableArray<DMMSWTile *> *others = [NSMutableArray array];
     for (DMMSWTile *o in [gMSWTiles copy]) if (o.kind != DMMSWKindNative && [DMSMKeyBundle(o.bundle) isEqualToString:b]) { [others addObject:o]; [gMSWTiles removeObjectIdenticalTo:o]; }
+    DMMSWOpenShotDrop();   // (245c, review 250 F-5: the picture of the desktop from when the view opened shows the app's window still -- one still to come is
+                           //  not taken mid-flight either)
     CGRect at = [t.inner convertRect:t.inner.bounds toView:gMSWRoot];
     CGFloat up = CGRectGetMaxY(at) + 60.0;
     UIView *label = t.label;
@@ -4733,10 +4835,8 @@ static void DMMSWTick(void) {
     if (gMSWLiftPic && !gMSWLiftPic.superview && CACurrentMediaTime() - gMSWLiftPicAt > 2.5 && !DMMSWGestureAlive(gMSWLiftPicGesture)) gMSWLiftPic = nil;   // (nothing took the gesture's picture)
     if (!gMSWOpen || gMSWClosing) return;
     if (!gMSWOn || (DMSwitcherVisible() && !DMMSWGestureGrace()) || DMCoverSheetShown()) { DMLog(@"[macswitcher] the App Switcher / Lock Screen came up or the switch went off: closed"); DMMSWClose(nil, NO); return; }
-    CGSize screen = DMMSWScreen().bounds.size;
-    BOOL portraitNow = screen.height > screen.width, portraitBuilt = gMSWBuiltSize.height > gMSWBuiltSize.width;
     CFTimeInterval now = CACurrentMediaTime();
-    if (portraitNow != portraitBuilt || (DMMSWIsMain() && DMMSWTurnKey() != gMSWBuiltTurn)) {   // (another display is never turned: the iPad's turn is not its)
+    if (DMMSWTurnedSinceBuilt()) {
 #if DEBUG
         if (DMTestFlag("/tmp/msw-oldturn")) {   // (test: the first build's behaviour, laid out again at once, mid-turn -- the 3 Oct stall hunt)
             DMLog(@"[macswitcher] (msw-oldturn) the screen turned: laid out again at once");
@@ -4747,6 +4847,7 @@ static void DMMSWTick(void) {
         if (!gMSWTurnAt) DMLog([NSString stringWithFormat:@"[macswitcher] the screen is turning: %lu thumbnails let go until it settles", (unsigned long)DMMSWDropContent()]);
         else DMMSWDropContent();
         gMSWTurnAt = now;
+        DMMSWOpenShotTurned();   // (245c: the view's picture of the desktop under it, of the screen before the turn)
         DMMSWBuildRoot();   // (the background alone meanwhile; its size is the new one)
         return;
     }
@@ -9799,6 +9900,7 @@ static void DMMSWHomeTick(void) {
 static CFTimeInterval gMSWSMQuietUntil = 0;   // (just switched: the tick does not take the stage in front for "a desktop came up by itself" yet)
 static UIWindow *gMSWSMNoteWindow;            // (the notice: a window that takes no touches)
 static UIView *gMSWSMNoteRoot;
+static BOOL DMMSWSMNoticeShown(void) { return gMSWSMNoteRoot != nil; }   // (on the screen, fading in or out: over the view, DMMSWOpenShotTry)
 // iPadOS 17+ (untested there, Enable Anyway): what the desktops did, a line of the StageManager diagnostics record for Report a Problem
 // (StatusBar.x DMSM17DiagWrite; numbers only). 0 switches, 1 desktops whose windows could not be asked for (the Home Screen instead), 2 windows
 // opened on a new desktop because theirs was full, 3 windows minimized at a full desktop, 4 the last switch's length in ms. (Which Home button

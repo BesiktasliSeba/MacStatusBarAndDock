@@ -65,6 +65,7 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | Dock | A magnifying Dock with Finder, Launchpad, recent apps, a Downloads stack and a Trash |
 | Activity Monitor | An Activity Monitor window with your processes' CPU, memory and disk use, also in the App Library and the Dock |
 | Calculator | A Calculator app with Basic, Scientific and Programmer modes, Paper Tape and RPN, on iPadOS 15 to 17 |
+| Web apps, with Add to Dock in Safari | Web Apps: a website as its own app, with its own icon, window and sign-ins |
 | Search in System Settings | A search field at the top of the Settings sidebar |
 
 The Mac look is on right after install, and most features have their own switch. Some extras start off, such as Charge Limit, the Mac Switcher, the auto-hiding menu bar, seconds in the clock, tinted resize handles, the keyboard extras and the Lock Screen options. The [Settings reference](./docs/settings.md) shows how each switch starts.
@@ -100,6 +101,7 @@ The Mac look is on right after install, and most features have their own switch.
 - Mac is a Control Center like the Mac's: Airplane Mode, Wi-Fi, Bluetooth, Display, Sound and Now Playing at the top, and your other controls below. Wi-Fi and Bluetooth open a page of networks or devices, and Sound's page has a volume for each app.
 - On iPadOS 18, + and the power button sit at its top, and Display's page has Dark Mode, Night Shift and True Tone. In edit mode you can resize or remove the tiles like Apple's, and Add a Control lists them under Mac Control Center. Mac has its own list of controls, made once from yours, so what you change there stays there and iPadOS's own list isn't changed.
 - The menu bar's Control Center icon lights up while Control Center is open, and a second tap closes it. The Control Center size slider sets how large the Mac Control Center (iPadOS 15 to 17) or BigSurCenter opens.
+- On iPadOS 15 to 17, a Calculator button for Control Center opens the tweak's Calculator. It's added by itself once where Control Center has room; otherwise add it in Settings > Control Center. Remove it there and it stays removed.
 
 ### Windows
 
@@ -151,6 +153,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - On My iPad shows the same folders as the Files app, with a folder for each app that shares its files there.
 - The Trash has an Empty button at the top right, and emptying the Trash plays a sound unless the iPad is muted.
 - Drag files between Finder windows, the desktop and the Downloads stack, or into an app, which gets a copy.
+- Drop into Nested Folders in Settings > Desktop (on by default): hold a dragged item over a folder on the desktop or the Downloads stack in the Dock to open a menu of the folders inside, then drop it into any of them.
 - Share on an app, in Applications or any .app in Finder or on the desktop, hands it over as an .ipa named after the app and its version. For an App Store app, a note says first that the copy only opens on iPads signed in with the same Apple ID. Nothing is decrypted.
 - Open With in a file's menu, in Finder and on the desktop, lists the apps that open the file, as on a Mac. The app gets a copy and opens as a window when apps open as windows, so an .ipa opens straight in TrollStore.
 - Files and folders from On My iPad > Desktop sit on the first Home Screen page, never over your apps. A long press or a right click opens their menus over your windows, and Hide Name hides an icon's name. In Settings > Desktop, Hide Desktop Icon Names hides them all and Icon Size sets their size. App Icon Corner Radius there sets how round the desktop's app icons are, from square to circle.
@@ -182,6 +185,13 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Menus that open from the Dock and the Downloads stack sit over their icon with the Mac's arrow pointing at it.
 - On iPadOS 15 to 17, icon themes such as SnowBoard's change Finder, Launchpad, Downloads, the Trash and Activity Monitor like any app icon. The identifiers are under [For theme makers](#for-theme-makers).
 - In Edit Home Screen, Finder, Launchpad, Downloads and the Trash jiggle with the other Dock icons and don't open when tapped. On iPadOS 15 to 17, SnowBoard's double-tap menu works on them too.
+
+### Web Apps
+
+- Web Apps in Settings (right below Optimize Performance) turns a website into an app, as Add to Dock does in Safari on a Mac. The web app has its own icon on the Home Screen and in the Dock, opens in its own window, shows its own name in the menu bar and keeps its sign-ins and cookies apart from your browser. Add one there with Add Web App, or with File > Add to Dock in Safari or Reynard.
+- Web apps work on iPadOS 15 to 18 and run on Gecko, the engine of the Reynard browser. The engine is set up once, with your first web app: copied from Reynard if version 0.22.1 is installed, otherwise downloaded from Reynard's releases on GitHub (about 114 MB). It takes about 305 MB, and deleting the last web app deletes it.
+- A web app shows the website's own icon, or a picture you pick with Change Icon. With SnowBoard installed, a new icon may show in the Dock and on the Home Screen only after the next respring. On many websites it answers the cookie banner with "reject" for you. It never accepts for you, so a "pay or accept" wall still shows.
+- Each web app's page in Settings has Keep Running in Background and Block Trackers (Standard, Strict or Off). A web app you haven't used for a while is closed to free memory and opens again where you left it. Links to other websites open in Reynard if it's installed, otherwise in your default browser.
 
 ### Activity Monitor and RAM & CPU
 
@@ -225,7 +235,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Crash Reporter in Settings > Status Bar (on by default) shows a Mac-style problem report when an app crashes, fails to open or closes in front of you for low memory, with Reopen, details and a Copy button that strips personal paths and identifiers.
 - On an iPadOS version it hasn't been tested on, it stays off until you choose Enable Anyway.
 - Package managers, the jailbreak apps and Filza get none of its app parts (Sileo and Zebra get only a small fix that keeps their queue working in a window), so they keep working and you can always remove it.
-- It has no network code. See [Privacy](#privacy).
+- It goes online only for Web Apps: once to download the web engine, and for the websites your web apps open. See [Privacy](#privacy).
 
 ## Window engines
 
@@ -298,11 +308,11 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 | The Status Bar and Dock pages are gone | Both MacStatusBar and Mac-Style Dock were turned off. Turn the tweak's two entries back on in Choicy (or iCleaner Pro), then respring. |
 | Several window engines, Control Centers or banner tweaks installed | That's fine. Only the one picked in Window Engine, Control Center Style or Banner Style loads. Leave their entries in Choicy alone: MacStatusBar&Dock manages them. |
 
-To uninstall, remove MacStatusBar&Dock in Sileo. It gives the window engines their own settings back, undoes its Choicy or iCleaner Pro changes, and sets an Auto-Lock of 2 hours to 1 hour, the longest iPadOS keeps on its own. Finder's Trash isn't visible in the Files app and stays behind, so empty it in Finder first. Removing the package keeps your sticky notes, and purging it deletes them.
+To uninstall, remove MacStatusBar&Dock in Sileo. It gives the window engines their own settings back, undoes its Choicy or iCleaner Pro changes, and sets an Auto-Lock of 2 hours to 1 hour, the longest iPadOS keeps on its own. Finder's Trash isn't visible in the Files app and stays behind, so empty it in Finder first. Removing the package keeps your sticky notes, and purging it deletes them. Removing it deletes your web apps with their website data, and the web engine.
 
 ## Privacy
 
-MacStatusBar&Dock has no network code. It doesn't contact any server, send analytics or crash reports, or update itself. Report a Problem opens a new GitHub issue in your browser with the report filled in. The report is part of the link, so GitHub receives it when the page opens, and it only becomes an issue if you submit it. About This iPad shows your serial number on screen only. Details, and how to check this in the source: [SECURITY.md](./SECURITY.md).
+MacStatusBar&Dock doesn't send analytics or crash reports, and doesn't update itself. It goes online only for Web Apps: with your first web app it downloads the Reynard browser's engine from Reynard's releases on GitHub (or copies it from Reynard 0.22.1 if that is installed), and each web app opens the website you gave it, like a browser. Nothing goes online until you add a web app. Report a Problem opens a new GitHub issue in your browser with the report filled in. The report is part of the link, so GitHub receives it when the page opens, and it only becomes an issue if you submit it. About This iPad shows your serial number on screen only. Details, and how to check this in the source: [SECURITY.md](./SECURITY.md).
 
 Window engines are separate tweaks with their own behaviour. For example, Aerial 5.0 goes online when SpringBoard starts.
 
@@ -387,3 +397,9 @@ Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https:
 Thanks to Poyrik for Show Time Until Full in the battery menu ([pull request #25](https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25)).
 
 Show Time Until Full estimates the charging time with code derived from [Jikan](https://github.com/waruhachi/Jikan) by waruhachi, used under the GNU General Public License version 3 (GPL-3.0). Both are credited in Settings > Status Bar > Acknowledgements.
+
+Thanks to Minh Ton ([minh-ton](https://github.com/minh-ton)) for [Reynard](https://github.com/minh-ton/reynard-browser), which brings Firefox's Gecko engine to older iPadOS. Web Apps are possible because of it.
+
+Each web app is made from [MacStatusBarAndDock-WebApps](https://github.com/BesiktasliSeba/MacStatusBarAndDock-WebApps), my fork of Reynard, used under the GNU General Public License version 3 (GPL-3.0). Web Apps answer cookie banners with the rules of Mozilla's [cookie-banner-rules-list](https://github.com/mozilla/cookie-banner-rules-list), used under the Mozilla Public License 2.0. Reynard and the cookie rules are credited in Settings > Status Bar > Acknowledgements.
+
+Thanks also to nicho1asdev for [BigSurCenter](https://havoc.app/package/bigsurcenter) and to Jax Roth for [Destra](https://jaxroth.com), which inspired the Mac Control Center and the Mac-style notification banners.

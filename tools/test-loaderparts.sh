@@ -1,4 +1,5 @@
 #!/bin/bash
+# FEATURE: webapps
 # Mac test of BundledPath.h's per-process part manifest (1.8.9.3) and MixAudio's placement (1.8.9.2's: every bundled process but an app
 # extension), plus Loader.c wiring checks and made-to-fail copies.
 set -e
@@ -41,6 +42,7 @@ mtf() {
   fi
 }
 mtf "reynard-helper-allowed" 's/if \(MSBDPathHas\(path, "\/Reynard Helper\.appex\/"\) \|\| strcmp\(b, "com\.minh-ton\.Reynard\.Helper"\) == 0\) return 0;//'
+mtf "helper-by-reynard-id-only (web apps' own helper ids)" 's/if \(MSBDPathHas\(path, "\/Reynard Helper\.appex\/"\) \|\| strcmp/if (strcmp/'
 mtf "widgets-allowed" 's/if \(!MSBDInteractiveUIExtensionPoint\(e\)\) return 0;//'
 mtf "xpc-all-allowed" 's/    if \(MSBDPathHas\(path, "\.xpc\/"\)\) return 0;\n//'
 mtf "mixaudio-skipped-in-apple-apps" 's/return !MSBDAppExtension\(path\) \|\| MSBDWebKitGPUProcess\(path, bid\);/return (!MSBDAppExtension(path) || MSBDWebKitGPUProcess(path, bid)) \&\& strncmp(path, "\/Applications\/", 14) != 0;/'

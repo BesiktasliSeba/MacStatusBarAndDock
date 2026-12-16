@@ -105,6 +105,30 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>Hold a dragged item over a folder on the desktop or the Downloads stack in the Dock to open a menu of the folders inside, then drop it into any of them.</string>
+			<key>id</key>
+			<string>DESKTOP_NESTED_DROP_GROUP</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>DESKTOP_NESTED_DROP</string>
+			<key>key</key>
+			<string>nestedFolderDrop</string>
+			<key>label</key>
+			<string>Drop into Nested Folders</string>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
 			<key>id</key>
 			<string>DESKTOP_VOLUMES_GROUP</string>
 			<key>label</key>

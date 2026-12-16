@@ -33,6 +33,7 @@
 #endif
 extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
+__attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString *bundleID);   // (1.9.0 Web Apps, 291d: MSBDWebAppDock.m)
 #define MSB_DOMAIN CFSTR("com.besiktasliseba.macstatusbar")
 #define MSB_NOTIFY CFSTR("com.besiktasliseba.macstatusbar/prefsChanged")
 #define MSBD_MEM_MODEL_NO_IMPL 1
@@ -837,6 +838,7 @@ static void DMNoteAppExit(NSString *bid, id context) {
         if (crash) [gAppsEndedInCrash addObject:b]; else [gAppsEndedInCrash removeObject:b];
         if (quit) [gAppsEndedByQuit addObject:b]; else [gAppsEndedByQuit removeObject:b];
         DMLog([NSString stringWithFormat:@"[switchergc] %@ ended%@%@ (%@)", b, crash ? @" in a crash" : @", not in a crash", quit ? @", the user's quit" : @"", status ?: @"no exit status"]);
+        if ([b hasPrefix:@"local.webapp."]) MSBDWebAppSiteIconNoteEnded(b);   // (291d: a web app's new icon is registered once it has ended; WebAppsRule.h kMSBDWebAppIDPrefix)
     };
     if ([NSThread isMainThread]) note(); else dispatch_async(dispatch_get_main_queue(), note);
 }

@@ -12,6 +12,7 @@
 #import "MSBDDebugBridge.h"
 MSBD_INTERNAL void MSBDSystemMenusLogAboutState(void);   // (174, MSBDSystemMenus.m: the trigger "aboutstate")
 MSBD_INTERNAL void MSBDLeg_FB06MeshProbe(NSString *cmd);   // (FB06 probe P4, MSBDLegacyEngines.x: the triggers "fb06mesh_<bundle>" / "fb06mesh_off")
+MSBD_INTERNAL void MSBDFinderDropCascadeTest(NSString *spec);   // (261, MSBDNativeWindowFinder.m section DropCascade.h: the trigger "ncas_<what>")
 
 static CFTimeInterval gIdleQuietUntil = 0;
 static CFTimeInterval gSMRefUntil = 0;
@@ -936,8 +937,8 @@ static void DMInstallLayerTrace(void) {
     });
 }
 
-// `echo key > /tmp/macstatusbar-trigger` runs a test; compared by modification time because SpringBoard
-// cannot delete root's files in /tmp.
+// `echo key > /tmp/macstatusbar-trigger` runs a test; or a file of its own per command in /tmp/macstatusbar-trigger.d/, so two writers never
+// replace each other's command (289c). How a new command is told: common/TriggerDrops.h.
 // Reads memory for the reverse-engineering triggers (decode_, memdump_) through the kernel: an unmapped or protected address fails instead of
 // crashing SpringBoard (29 Sep: decode_ followed a -1 pointer, SIGSEGV, Safe Mode on the iPad 2).
 static BOOL DMSafeRead(uintptr_t addr, void *out, size_t len) {
@@ -945,20 +946,27 @@ static BOOL DMSafeRead(uintptr_t addr, void *out, size_t len) {
     vm_size_t got = 0;
     return vm_read_overwrite(mach_task_self(), (vm_address_t)addr, (vm_size_t)len, (vm_address_t)out, &got) == KERN_SUCCESS && got == len;
 }
+#include "../common/TriggerDrops.h"   // (289c: how a new trigger is told, and the drop folder)
 static void DMRunTrigger(NSString *cmd);
-static time_t gLastTrigger = -1;   // -1: first poll adopts any leftover trigger file without running it
+__attribute__((visibility("hidden"))) void MSBDWebAppUnloadDebugTrigger(BOOL pressure);   // (1.9.0 Web Apps WA4: MSBDWebAppUnload.m, debug builds)
+static void DMRunTriggerFile(NSString *path, NSString *from) {
+    NSString *cmd = [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil]
+                     stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!cmd.length) return;
+    { NSRange u = [cmd rangeOfString:@"_"]; DMLog([NSString stringWithFormat:@"[trigger] %@%@", u.location == NSNotFound ? cmd : [cmd substringToIndex:u.location], from ?: @""]); }   // (the command's name only, never its arguments)
+    DMRunTrigger(cmd);
+}
+static BOOL gTriggerPolled = NO;   // NO: the first poll takes any leftover trigger (file or drop folder) as run
+static MSBDTriggerFileID gLastTrigger, gTriggerDropDir;
+static NSMutableDictionary<NSString *, NSString *> *gTriggerDropsRun;
 MSBD_INTERNAL void MSBDDebugCheckTrigger(void) {
     if (!DMDebugOn()) return;
-    struct stat st;
-    if (stat("/tmp/macstatusbar-trigger", &st) != 0) { if (gLastTrigger == -1) gLastTrigger = 0; return; }
-    if (st.st_mtime == gLastTrigger) return;
-    BOOL firstPoll = (gLastTrigger == -1);
-    gLastTrigger = st.st_mtime;
-    if (firstPoll) return;
-    NSString *cmd = [[NSString stringWithContentsOfFile:@"/tmp/macstatusbar-trigger" encoding:NSUTF8StringEncoding error:nil]
-                     stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    { NSRange u = [cmd rangeOfString:@"_"]; DMLog([NSString stringWithFormat:@"[trigger] %@", u.location == NSNotFound ? cmd : [cmd substringToIndex:u.location]]); }   // (the command's name only, never its arguments)
-    DMRunTrigger(cmd);
+    BOOL firstPoll = !gTriggerPolled;
+    gTriggerPolled = YES;
+    if (MSBDTriggerFileIsNew("/tmp/macstatusbar-trigger", &gLastTrigger, firstPoll)) DMRunTriggerFile(@"/tmp/macstatusbar-trigger", nil);
+    if (!gTriggerDropsRun) gTriggerDropsRun = [NSMutableDictionary dictionary];
+    for (NSString *path in MSBDTriggerDropsDue(@"/tmp/macstatusbar-trigger.d", gTriggerDropsRun, &gTriggerDropDir, firstPoll, 16))
+        DMRunTriggerFile(path, @" (drop folder)");
 }
 // seq:<ms>|<cmd>;<ms>|<cmd>...: several triggers from one write, each run <ms> after the write (timed measurements: start a recorder, then act)
 // ---- debug: who holds this object? (refs_<hex address>) -- the heap blocks that contain a pointer to it, with their class when they are objects.
@@ -2344,6 +2352,7 @@ static void DMRunTrigger(NSString *cmd) {
     }
     if ([cmd isEqualToString:@"key"]) DMSendShortcut(HID_KEY_F, NO);
 #if DEBUG
+    else if ([cmd isEqualToString:@"webunload_now"] || [cmd isEqualToString:@"webunload_pressure"]) MSBDWebAppUnloadDebugTrigger([cmd isEqualToString:@"webunload_pressure"]);   // (1.9.0 Web Apps WA4 rows: the unloading's decision now, or a memory warning's round, MSBDWebAppUnload.m)
     else if ([cmd isEqualToString:@"appsizes"] || [cmd hasPrefix:@"appsize_"]) DMAppSizeDebugTrigger(cmd);   // appsizes / appsize_<bundle>: App Window Sizes as SpringBoard holds it (1.8.8, read only)
     else if ([cmd hasPrefix:@"sbhover_"]) {   // sbhover_<x>_<y> | sbhover_off: the pointer resting there, as the main status bar sees it (debug): its own pointer
                                              // interaction asked for the region at that screen point and that region entered, the way UIKit does when a
@@ -7724,6 +7733,7 @@ static void DMRunTrigger(NSString *cmd) {
     }
     else if ([cmd hasPrefix:@"desk_"]) { if (gDesktop) [gDesktop dm_debug:[cmd substringFromIndex:5]]; else DMLog(@"[desktop] test: no desktop"); }   // desk_<what>[:<arg>]: Desktop.h -dm_debug:
     else if ([cmd hasPrefix:@"trash_"]) DMDockTrashTest([cmd substringFromIndex:6]);   // trash_<what>[:<arg>]: the Dock's Trash, Finder's side (DockTrash.h -- state, open, empty, button, drag)
+    else if ([cmd hasPrefix:@"ncas_"]) MSBDFinderDropCascadeTest([cmd substringFromIndex:5]);   // ncas_<what>: a drag through the nested folder menus (261, DropCascade.h)
     else if ([cmd hasPrefix:@"fdragto_"]) DMFinderTestDragTo([cmd substringFromIndex:8]);   // fdragto_<name>|<x>,<y>: drag that item of the front Finder window there and drop it (Finder.h)
     else if ([cmd hasPrefix:@"fdlicon_"]) {   // fdlicon_<x>_<y>: is the Dock's Downloads stack a drop target at that screen point (Finder.h DMFDDownloadsIconAt)
         NSArray *q = [[cmd substringFromIndex:8] componentsSeparatedByString:@"_"];

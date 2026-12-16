@@ -165,7 +165,7 @@ static inline void MSBDCCTakeOursOutOfUserList(void) {   // (inline: only Spring
     NSArray *now = provider ? ((id (*)(id, SEL))objc_msgSend)(provider, method_getName(gm)) : nil;
     if (![now isKindOfClass:[NSArray class]]) return;
     NSMutableArray *kept = [now mutableCopy];
-    [kept removeObjectsInArray:@[kMSBDCCModuleID, kMSBDCCSSHModuleID]];
+    [kept removeObjectsInArray:@[kMSBDCCModuleID, kMSBDCCSSHModuleID, kMSBDCCCalculatorModuleID]];
     if (kept.count == now.count) return;
     ((void (*)(id, SEL, id))objc_msgSend)(provider, method_getName(tm), kept);
     MSBDCCDebugLog([NSString stringWithFormat:@"removal: %lu control(s) of ours taken out of the user's list", (unsigned long)(now.count - kept.count)]);

@@ -83,6 +83,35 @@ int main(int argc, char **argv) {
         [@"x" writeToFile:sshd atomically:YES encoding:NSUTF8StringEncoding error:nil]; [fm removeItemAtPath:ramPlist error:nil]; [folders removeAllObjects]; [ids removeAllObjects];
         MSBDCCActiveControls(root, step.UTF8String, folders, ids);
         CHECK([ids isEqualToArray:(@[kMSBDCCSSHModuleID])], "RAM & CPU's bundle not there: SSH only");
+        // 1.9.0 (274): Calculator -- 15-17 only, and only while our Calculator is registered (the postinst's copy); a folder of its own
+        {
+            NSString *calcPlist = [root stringByAppendingString:@"/var/jb/usr/lib/MacStatusBarAndDock/ControlCenterCalculator/MacCalculator.bundle/Info.plist"];
+            NSString *appPlist = [root stringByAppendingString:@kMSBDCCCalculatorAppPlist];
+            for (NSString *f in @[calcPlist, appPlist]) { [fm createDirectoryAtPath:f.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil]; [@"x" writeToFile:f atomically:YES encoding:NSUTF8StringEncoding error:nil]; }
+            [@"" writeToFile:step atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            NSMutableArray *cf = [NSMutableArray array], *ci = [NSMutableArray array];
+            for (long major = 15; major <= 17; major++) {
+                [cf removeAllObjects]; [ci removeAllObjects];
+                MSBDCCActiveControlsOn(major, root, step.UTF8String, cf, ci);
+                CHECK([ci containsObject:kMSBDCCCalculatorModuleID] && [cf containsObject:kMSBDCCCalculatorModuleDir] && [ci.lastObject isEqual:kMSBDCCCalculatorModuleID], "iPadOS %ld, our Calculator registered: the Calculator control loads, its own folder", major);
+            }
+            [cf removeAllObjects]; [ci removeAllObjects];
+            MSBDCCActiveControlsOn(18, root, step.UTF8String, cf, ci);
+            CHECK(![ci containsObject:kMSBDCCCalculatorModuleID] && ![cf containsObject:kMSBDCCCalculatorModuleDir], "iPadOS 18 (Apple's Calculator and its control): ours never loads");
+            [fm removeItemAtPath:appPlist error:nil]; [cf removeAllObjects]; [ci removeAllObjects];
+            MSBDCCActiveControlsOn(16, root, step.UTF8String, cf, ci);
+            CHECK(![ci containsObject:kMSBDCCCalculatorModuleID], "our Calculator not registered: the control is not offered (it would open nothing)");
+            [@"x" writeToFile:appPlist atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            [@"skip MacCalculator the Calculator control in Control Center\n" writeToFile:step atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            BOOL skipped = MSBDCCStepListsPart(step.UTF8String, "MacCalculator");
+            CHECK(skipped && !MSBDCCStepListsPart(step.UTF8String, "MacRAMCPU"), "the step file can list MacCalculator alone");
+            [fm removeItemAtPath:calcPlist error:nil]; [cf removeAllObjects]; [ci removeAllObjects];
+            [@"" writeToFile:step atomically:YES encoding:NSUTF8StringEncoding error:nil];
+            MSBDCCActiveControlsOn(16, root, step.UTF8String, cf, ci);
+            CHECK(![ci containsObject:kMSBDCCCalculatorModuleID], "its bundle not there: not offered");
+            NSDictionary *cl = MSBDCCListWithoutOurs(@{@"module-identifiers": @[@"com.apple.control-center.MuteModule", kMSBDCCCalculatorModuleID], @"disabled-module-identifiers": @[kMSBDCCCalculatorModuleID]});
+            CHECK([cl[@"module-identifiers"] isEqualToArray:@[@"com.apple.control-center.MuteModule"]] && [cl[@"disabled-module-identifiers"] count] == 0, "removal: the Calculator control out of every list too");
+        }
         // step 1b's skip list: a part by its whole name, with its title or without
         [@"row 1730000000\nskip MacSSH the SSH control in Control Center\n" writeToFile:step atomically:YES encoding:NSUTF8StringEncoding error:nil];
         CHECK(MSBDCCStepListsPart(step.UTF8String, "MacSSH") && !MSBDCCStepListsPart(step.UTF8String, "MacRAMCPU"), "the step file lists MacSSH (with its title), not MacRAMCPU");

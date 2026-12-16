@@ -269,6 +269,13 @@ static inline int MSBDChargeHoldKnownIgnored(const char *remembered, double reme
     return remembered && now_key && *remembered && !strcmp(remembered, now_key) && rememberedAt > 0 && now >= rememberedAt &&
            now - rememberedAt < MSBD_CHARGE_REMEMBER_DAYS * 86400.0;
 }
+// 275 (1.9.0): a hold given up by its check moves to the SMC's own charge inhibit instead (chargehelper/main.m, "the SMC's own charge inhibit"):
+// only powerd's ChargeInhibit on an SMC iPad (not the PMU key, not iPadOS's own charge limit, not one already on the SMC), with charge seen going
+// in (unknown readings never move it), never seen to take in this plug-in (a hold that took and lapses is powerd's working one), and where the
+// SMC has a writable CHTE. Else the give-up as before.
+static inline int MSBDChargeHoldToSmc(int chargingIn, int pmu, int soc, int onSmc, int tookInPlugIn, int smcHere) {
+    return chargingIn > 0 && !pmu && !soc && !onSmc && !tookInPlugIn && smcHere;
+}
 // chargingIn: 1 charge going in (an Amperage reading over 100 mA, or IsCharging 1); 0 none (an Amperage reading of at most 100 mA, IsCharging not
 // 1): it takes; -1 unknown (no Amperage reading, IsCharging not 1). Unknown is never "it takes": it is timed as charge going in (raised again, then
 // given up -- for the plug-in only, the helper remembers no adapter for it), as a hold that cannot be checked means iPadOS's own charging. The

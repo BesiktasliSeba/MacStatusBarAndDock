@@ -80,6 +80,7 @@ static id DMSMFrontStageOnDisplay(id identity) {
 static id DMSMFrontStage(void) { return DMSMFrontStageOnDisplay(@"ipad") ?: gRecent.firstObject; }
 static BOOL DMSMStageShownOnDisplay(id al, id identity) { return al && al == gTVShown && gTVEnv == 3 && [identity isEqual:@"tv"]; }
 static id DMSMIPadStageShown(void) { return gIPadRead ? DMSMShownMainStage() : (gFrontApp ? DMSMFrontStage() : nil); }
+static BOOL DMSMIPadAtHome(void) { return gIPadRead && gIPadEnv == 1; }   // (291c, P24: the iPad's own layout state at its Home Screen)
 static id DMSMStageOf(NSString *key) { for (TStage *s in gRecent) if (DMSMItemFor(s, key, nil)) return s; return DMSMFrontStage(); }
 static NSString *DMFrontApp(void) { return gFrontApp; }
 static BOOL DMSMEngine(void) { return gSM; }
@@ -403,7 +404,7 @@ int main(void) {
 
         // ---- the iPad alone: 1.8.8.1.1's answer in every state ----
         {
-            int same = 1, n = 0, asked0 = gAskedTotal, steps = 0;
+            int same = 1, n = 0, asked0 = gAskedTotal, steps = 0, atHome = 0;
             for (int s = 0; s < 5; s++) for (int shown = 0; shown < 3; shown++) for (int read = 0; read < 2; read++) for (int env = 1; env <= 3; env++)
             for (int front = 0; front < 2; front++) for (int touch = 0; touch < 3; touch++) for (int pre = 0; pre < 2; pre++) {
                 Reset();
@@ -418,10 +419,15 @@ int main(void) {
                 gIPadShown = shown == 0 ? nil : shown == 1 ? a : b; gIPadRead = read; gIPadEnv = env; gFrontApp = front ? @"com.apple.Preferences" : nil;
                 if (touch == 1) DMBarFrontInUseUser(@"ipad", @"a click"); else if (touch == 2) { DMBarFrontInUseBarAction(SET); DMBarFrontInUseFollow(); }
                 NSString *now = DMSMFrontWindowKeyNow(), *was = Old();
+                // (291c, P24: the iPad's layout state read at its Home Screen, its most recent stage its own -- no active window, whatever SpringBoard
+                //  names as its front app (it named a stage not on screen after a respring); every other state as 1.8.8.1.1)
+                BOOL p24 = read && env == 1 && front && gRecent.count && DMSMIsMainIdentity(DMSMStageDisplayIdentity(gRecent.firstObject));
+                if (p24) { atHome++; was = nil; }
                 n++; steps += gAfterScheduled - after0;
                 if (!(now == was || [now isEqualToString:was])) { same = 0; printf("  differs: stages %d shown %d read %d env %d front %d touch %d pre %d: %s / %s\n", s, shown, read, env, front, touch, pre, Name(now).UTF8String, Name(was).UTF8String); }
             }
-            Expect(same, [NSString stringWithFormat:@"the iPad alone: 1.8.8.1.1's active window in all %d states (with the new hooks called; also a TV stage left in SpringBoard's list and a TV's state from before it went)", n]);
+            Expect(same, [NSString stringWithFormat:@"the iPad alone: 1.8.8.1.1's active window in all %d states (with the new hooks called; also a TV stage left in SpringBoard's list and a TV's state from before it went), but none in the %d at its Home Screen with a front app named (291c)", n, atHome]);
+            Expect(atHome > 0, @"  ... those Home Screen states are in the sweep");
             Expect(steps == 0 && gAskedTotal == asked0, [NSString stringWithFormat:@"the iPad alone: nothing scheduled, the keys never asked for (%d steps, %d asks)", steps, gAskedTotal - asked0]);
         }
         printf("%s  scenarios: %d of %d\n", fails ? "FAIL" : "PASS", checks - fails, checks);

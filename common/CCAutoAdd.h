@@ -36,6 +36,13 @@
 //    package removed and installed again -- except where the package's removal itself takes it out of Control Center (MSBDCCAutoAddForgetOnRemoval):
 //    an "added" or "there" marker goes with it, so the next install puts it back where there is room.
 //  - kMSBDCCAutoAddNoRoom: the version that found no room; looked at again only when another version starts (the next update).
+//
+// Calculator (1.9.0 item 274; KT 15 Dec: "it can go into cc automatically if people have space, otherwise they have to edit and add"): our
+// Calculator's launch control (ccmodule/MSBDCalculatorModule.m, 1 x 1, 15-17 only) is put in Control Center by the same look, by the same rules
+// of room, with markers of its own (kMSBDCCAutoAddCalcDone / kMSBDCCAutoAddCalcNoRoom: "added", "there", "removed"; no Memory Magic case). Once
+// per iPad, never after the user took it out, nothing of the user's moved; where there is no room it waits in Settings > Control Center's list.
+// RAM & CPU looks first: a close that added RAM & CPU leaves the Calculator for the next presentation, measured with RAM & CPU in place.
+// Never on 18: Apple's Calculator has its own control there, and our Calculator is not on 18.
 #pragma once
 #import <Foundation/Foundation.h>
 #include <math.h>
@@ -43,6 +50,8 @@
 
 #define kMSBDCCAutoAddDone @"ccAutoAddRAMCPU"
 #define kMSBDCCAutoAddNoRoom @"ccAutoAddRAMCPUNoRoom"
+#define kMSBDCCAutoAddCalcDone @"ccAutoAddCalculator"        // (1.9.0, 274: the Calculator control's once-only marker)
+#define kMSBDCCAutoAddCalcNoRoom @"ccAutoAddCalculatorNoRoom"
 #define kMSBDCCAutoAddMemoryMagicBundle "/var/jb/Library/ControlCenter/Bundles/MemoryMagicCCBundle.bundle"   // (CCSupport's folder: Memory Magic's module loads)
 #define kMSBDCCAutoAdd18LayoutFile @"/var/mobile/Library/ControlCenter/ControlsIconState.plist"   // (18.5: Control Center's layout = CCTileKeep.h's kMSBDCCTileStateFile)
 // MacCCGrabber (macsettings/CCGrabber.x) answers whether RAM & CPU is in Control Center's module repository in SpringBoard now (found with dlsym:
@@ -58,33 +67,40 @@ static inline BOOL MSBDCCAutoAddDue(id done, id noRoom, NSString *version) {
 // What the user's lists say (15-17: the settings provider's ordered list and its disabled controls). memoryMagicTile: Memory Magic's module loads
 // and our status bar part draws RAM & CPU's numbers over its tile.
 typedef enum { kMSBDCCListAbsent = 0, kMSBDCCListThere, kMSBDCCListRemoved, kMSBDCCListMemoryMagic } MSBDCCListState;
-static inline MSBDCCListState MSBDCCAutoAddListState(NSArray *enabled, NSArray *disabled, BOOL memoryMagicTile) {
-    if ([enabled isKindOfClass:[NSArray class]] && [enabled containsObject:kMSBDCCModuleID]) return kMSBDCCListThere;
-    if ([disabled isKindOfClass:[NSArray class]] && [disabled containsObject:kMSBDCCModuleID]) return kMSBDCCListRemoved;   // (Settings' -: never back)
-    if (memoryMagicTile && [enabled isKindOfClass:[NSArray class]] && [enabled containsObject:kMSBDMemoryMagicID]) return kMSBDCCListMemoryMagic;
+// (any of our controls `mid`; Memory Magic's tile stands for RAM & CPU only)
+static inline MSBDCCListState MSBDCCAutoAddListStateOf(NSString *mid, NSArray *enabled, NSArray *disabled, BOOL memoryMagicTile) {
+    if (!mid) return kMSBDCCListAbsent;
+    if ([enabled isKindOfClass:[NSArray class]] && [enabled containsObject:mid]) return kMSBDCCListThere;
+    if ([disabled isKindOfClass:[NSArray class]] && [disabled containsObject:mid]) return kMSBDCCListRemoved;   // (Settings' -: never back)
+    if (memoryMagicTile && [mid isEqualToString:kMSBDCCModuleID] && [enabled isKindOfClass:[NSArray class]] && [enabled containsObject:kMSBDMemoryMagicID]) return kMSBDCCListMemoryMagic;
     return kMSBDCCListAbsent;
+}
+static inline MSBDCCListState MSBDCCAutoAddListState(NSArray *enabled, NSArray *disabled, BOOL memoryMagicTile) {
+    return MSBDCCAutoAddListStateOf(kMSBDCCModuleID, enabled, disabled, memoryMagicTile);
 }
 static inline NSString *MSBDCCAutoAddDoneReason(MSBDCCListState s) {   // (the marker's value; nil: not done)
     return s == kMSBDCCListThere ? @"there" : s == kMSBDCCListRemoved ? @"removed" : s == kMSBDCCListMemoryMagic ? @"memory-magic" : nil;
 }
 // The user's list with RAM & CPU added where Settings' + adds a control: at the end, every other control in its order; nil when it is there.
-static inline NSArray *MSBDCCAutoAddList(NSArray *enabled) {
-    if (![enabled isKindOfClass:[NSArray class]] || [enabled containsObject:kMSBDCCModuleID]) return nil;
-    return [enabled arrayByAddingObject:kMSBDCCModuleID];
+static inline NSArray *MSBDCCAutoAddListWith(NSArray *enabled, NSString *mid) {
+    if (!mid || ![enabled isKindOfClass:[NSArray class]] || [enabled containsObject:mid]) return nil;
+    return [enabled arrayByAddingObject:mid];
 }
+static inline NSArray *MSBDCCAutoAddList(NSArray *enabled) { return MSBDCCAutoAddListWith(enabled, kMSBDCCModuleID); }
 
 // 18: the layout (ControlsIconState.plist as a dictionary) has a tile of RAM & CPU -- on a page or anywhere else in it (SpringBoardHome keeps
 // icons in other lists too).
-static inline BOOL MSBDCCAutoAddLayoutHasOurs(id node, int depth) {
-    if (depth > 16) return NO;
+static inline BOOL MSBDCCAutoAddLayoutHasModule(id node, NSString *mid, int depth) {
+    if (depth > 16 || !mid) return NO;
     if ([node isKindOfClass:[NSDictionary class]]) {
-        if ([((NSDictionary *)node)[@"moduleIdentifier"] isEqual:kMSBDCCModuleID]) return YES;
-        for (id k in (NSDictionary *)node) if (MSBDCCAutoAddLayoutHasOurs(((NSDictionary *)node)[k], depth + 1)) return YES;
+        if ([((NSDictionary *)node)[@"moduleIdentifier"] isEqual:mid]) return YES;
+        for (id k in (NSDictionary *)node) if (MSBDCCAutoAddLayoutHasModule(((NSDictionary *)node)[k], mid, depth + 1)) return YES;
     } else if ([node isKindOfClass:[NSArray class]]) {
-        for (id v in (NSArray *)node) if (MSBDCCAutoAddLayoutHasOurs(v, depth + 1)) return YES;
+        for (id v in (NSArray *)node) if (MSBDCCAutoAddLayoutHasModule(v, mid, depth + 1)) return YES;
     }
     return NO;
 }
+static inline BOOL MSBDCCAutoAddLayoutHasOurs(id node, int depth) { return MSBDCCAutoAddLayoutHasModule(node, kMSBDCCModuleID, depth); }
 
 // The package's removal (sshtoggled --uninstall, the prerm): does the marker go? It takes RAM & CPU out of Control Center -- out of the 15-17 lists
 // of controls (the helper edits the files, SpringBoard its own list), and on 18 SpringBoard drops the tile of a module that is gone at its next start
@@ -93,19 +109,27 @@ static inline BOOL MSBDCCAutoAddLayoutHasOurs(id node, int depth) {
 // Control Center now: in an enabled list of a 15-17 file (Apple's and CCSupport's, as dictionaries) and among no file's disabled controls -- the
 // user's own removal stays one --, or a tile in 18's layout. "removed" and "memory-magic" always stay. Read before SpringBoard is told: its list
 // saved without ours on the removal's note tells nothing any more.
-static inline BOOL MSBDCCAutoAddForgetOnRemoval(id marker, NSArray *lists, id layout18) {
-    if (![marker isEqual:@"added"] && ![marker isEqual:@"there"]) return NO;
+// (the Calculator's marker the same way: the removal takes it out of the 15-17 lists too, CCModuleList.h MSBDCCListWithoutOurs)
+static inline BOOL MSBDCCAutoAddForgetOnRemovalOf(NSString *mid, id marker, NSArray *lists, id layout18) {
+    if (!mid || (![marker isEqual:@"added"] && ![marker isEqual:@"there"])) return NO;
     BOOL shown = NO;
     for (NSDictionary *list in [lists isKindOfClass:[NSArray class]] ? lists : @[]) {
         if (![list isKindOfClass:[NSDictionary class]]) continue;
         NSArray *off = list[@"disabled-module-identifiers"];
-        if ([off isKindOfClass:[NSArray class]] && [off containsObject:kMSBDCCModuleID]) return NO;
+        if ([off isKindOfClass:[NSArray class]] && [off containsObject:mid]) return NO;
         for (NSString *key in @[@"module-identifiers", @"userenabled-fixed-module-identifiers"]) {
             NSArray *ids = list[key];
-            if ([ids isKindOfClass:[NSArray class]] && [ids containsObject:kMSBDCCModuleID]) shown = YES;
+            if ([ids isKindOfClass:[NSArray class]] && [ids containsObject:mid]) shown = YES;
         }
     }
-    return shown || ([layout18 isKindOfClass:[NSDictionary class]] && MSBDCCAutoAddLayoutHasOurs(layout18, 0));
+    return shown || ([layout18 isKindOfClass:[NSDictionary class]] && MSBDCCAutoAddLayoutHasModule(layout18, mid, 0));
+}
+static inline BOOL MSBDCCAutoAddForgetOnRemoval(id marker, NSArray *lists, id layout18) { return MSBDCCAutoAddForgetOnRemovalOf(kMSBDCCModuleID, marker, lists, layout18); }
+
+// Which control's look decides at a close (1.9.0, 274): RAM & CPU first; the Calculator at the same close only when RAM & CPU's look did not
+// just add RAM & CPU (then the layout measured is not the one the Calculator would join: it waits for the next presentation's measure).
+static inline BOOL MSBDCCAutoAddCalcDecidesNow(BOOL calcPending, BOOL ramLookedThisClose, BOOL ramAddedThisClose) {
+    return calcPending && !(ramLookedThisClose && ramAddedThisClose);
 }
 
 // Apple's Control Center (15-17), as measured in SpringBoard (Control Center's own objects; StatusBar.x DMCCMeasureApple).

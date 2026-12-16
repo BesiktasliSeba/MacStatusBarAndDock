@@ -134,6 +134,9 @@ static void DMWindowPinOnBundleClosed(NSString *b) { (void)b; }
 #ifdef SST_NO_EXIT_NOTE
 static void DMNoteAppExit(NSString *bid, id context) {}   // (the code before the fix noted no exit)
 #endif
+// (291d: the end of a web app asks for its new icon's registration -- MSBDWebAppDock.m's; here the ids it was asked for)
+static NSMutableArray<NSString *> *gSSTIconEnded;
+static void MSBDWebAppSiteIconNoteEnded(NSString *b) { if (!gSSTIconEnded) gSSTIconEnded = [NSMutableArray array]; [gSSTIconEnded addObject:b ?: @""]; }
 #include "sst-real.inc"   // (the real DMSwitcherBundleIDs, DMStaleCandidates, DMNoteAppInFront, DMCleanStaleSwitcherCards, DMNoteAppExit,
                          //  DMNoteAppQuitting, DMPrewarmQuitAddFromKill)
 
@@ -412,6 +415,12 @@ int main(void) {
         SSTSweeps(10, 40);
         CHECK(!quitOffMain && quitOnMain && ![gAppsQuitting containsObject:safari] && [gSW.deleted containsObject:safari],
               "a kill for the user's quit off the main thread: noted on the main thread, its end is the quit (the card goes), the note used up");
+#endif
+#ifndef SST_NO_EXIT_NOTE
+        // 291d: a web app's end (and only a web app's) asks for its new icon's registration
+        [gSSTIconEnded removeAllObjects];
+        DMNoteAppExit(@"local.webapp.0123456789abcdef", SSTExit(1, 7, 9)); DMNoteAppExit(safari, SSTExit(1, 7, 9));
+        CHECK([gSSTIconEnded isEqualToArray:@[@"local.webapp.0123456789abcdef"]], "a web app's end asks for its new icon (291d); another app's end does not");
 #endif
     }
     printf("%s: %d of %d checks passed\n", fails ? "FAIL" : "PASS", checks - fails, checks);

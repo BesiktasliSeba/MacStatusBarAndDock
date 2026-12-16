@@ -2925,6 +2925,57 @@ static BOOL DMAppInUserDock(NSString *bundleID) {   // the Dock's own (left-hand
     } @catch (id e) { return YES; }   // (unsure: treated as in the Dock, nothing added)
     return NO;
 }
+static NSString *DMRecentsItemBundle(id it) {
+    return [it respondsToSelector:@selector(bundleIdentifier)] ? ((id (*)(id, SEL))objc_msgSend)(it, @selector(bundleIdentifier)) : nil;
+}
+// What the Dock shows after the divider now (291c): the model's current display items -- its recents and a suggested app -- by app, in its order;
+// nil when not readable. (A web app open in front with no Dock icon, iPadOS 18.5 Stage Manager, 291b: SpringBoard's recents list and what the Dock
+// shows are two things; the log line below says both.)
+static NSArray<NSString *> *DMRecentsShownApps(void) {
+    id m = gDMSuggestionsModel;
+    SEL s = NSSelectorFromString(@"currentDisplayItems");
+    if (!m || ![m respondsToSelector:s]) return nil;
+    id items = ((id (*)(id, SEL))objc_msgSend)(m, s);
+    if (![items conformsToProtocol:@protocol(NSFastEnumeration)]) return nil;
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (id it in (id<NSFastEnumeration>)items) [out addObject:DMRecentsItemBundle(it) ?: @"?"];
+    return out;
+}
+#if DEBUG
+// Why SpringBoard did not take it (291c, debug builds): its recents list's own checks for this item and the Dock model's, read-only, each only in
+// the shape it has (BOOL, one object): the list's "disallowed" and "executable here" checks, the model's "should add" (both forms), whether its
+// recents are on, and the list's personalities (how it moves and drops items) and size.
+static void DMRecentsWhyNot(id rc, id item, NSString *bundleID) {
+    NSMutableString *o = [NSMutableString stringWithFormat:@"[recents] %@: SpringBoard's checks --", bundleID];
+    id m = gDMSuggestionsModel;
+    struct { id obj; const char *sel; const char *enc; } asks[] = {
+        { rc, "_isDisallowedDisplayItem:", "B24@0:8@16" }, { rc, "_displayItemIsExecutableOnCurrentPlatform:", "B24@0:8@16" },
+        { m, "shouldAddItem:", "B24@0:8@16" },
+    };
+    for (size_t i = 0; i < sizeof asks / sizeof asks[0]; i++) {
+        SEL sel = sel_registerName(asks[i].sel);
+        Method mt = asks[i].obj ? class_getInstanceMethod(object_getClass(asks[i].obj), sel) : NULL;
+        if (!mt || strcmp(method_getTypeEncoding(mt), asks[i].enc)) { [o appendFormat:@" %s n/a;", asks[i].sel]; continue; }
+        [o appendFormat:@" %s %d;", asks[i].sel, ((BOOL (*)(id, SEL, id))objc_msgSend)(asks[i].obj, sel, item)];
+    }
+    SEL del = sel_registerName("recentDisplayItemsController:shouldAddItem:");
+    Method dm = m ? class_getInstanceMethod(object_getClass(m), del) : NULL;
+    if (dm && !strcmp(method_getTypeEncoding(dm), "B32@0:8@16@24")) [o appendFormat:@" model recentDisplayItemsController:shouldAddItem: %d;", ((BOOL (*)(id, SEL, id, id))objc_msgSend)(m, del, rc, item)];
+    SEL en = sel_registerName("recentsEnabled");
+    if ([m respondsToSelector:en]) [o appendFormat:@" recentsEnabled %d;", ((BOOL (*)(id, SEL))objc_msgSend)(m, en)];
+    for (NSString *iv in @[@"_movePersonality", @"_removalPersonality", @"_maxDisplayItems"]) {
+        Ivar v = class_getInstanceVariable(object_getClass(rc), iv.UTF8String);
+        const char *t = v ? ivar_getTypeEncoding(v) : NULL;
+        if (t && (!strcmp(t, "q") || !strcmp(t, "Q"))) [o appendFormat:@" %@ %lld;", iv, *(long long *)((uint8_t *)(__bridge void *)rc + ivar_getOffset(v))];
+        else [o appendFormat:@" %@ %s;", iv, t ?: "n/a"];
+    }
+    DMLog(o);
+}
+#endif
+// 291c (KT's 1.9.0 blocker ADD 2, iPadOS 18.5): the line says what SpringBoard's recents list took AND what the Dock shows (its model's current
+// display items). iPadOS 18's Dock keeps its places: an app newly used takes the place of the one SpringBoard's own list lets go, not the first
+// place (seen in 291b's iPadOS 18.5 pictures for web apps and every other app alike); the Dock's rules stay SpringBoard's (its order and places, "not an
+// app already in the Dock", its count, recents switched off).
 __attribute__((visibility("default"))) void DMDockNoteWindowedApp(NSString *bundleID) {
     id rc = gDMRecentsController;
     if (!rc || !bundleID.length || gDMRecentsNone) return;
@@ -2939,8 +2990,16 @@ __attribute__((visibility("default"))) void DMDockNoteWindowedApp(NSString *bund
     @try {
         NSOrderedSet *items = [rc respondsToSelector:@selector(recentDisplayItems)] ? ((id (*)(id, SEL))objc_msgSend)(rc, @selector(recentDisplayItems)) : nil;
         id existing = nil;
-        for (id it in items) { NSString *b = [it respondsToSelector:@selector(bundleIdentifier)] ? ((id (*)(id, SEL))objc_msgSend)(it, @selector(bundleIdentifier)) : nil; if ([b isEqualToString:bundleID]) { existing = it; break; } }
-        if (existing && [items indexOfObject:existing] == 0) return;   // (already the most recent)
+        for (id it in items) { if ([DMRecentsItemBundle(it) isEqualToString:bundleID]) { existing = it; break; } }
+        NSArray<NSString *> *shownBefore = DMRecentsShownApps();
+        if (existing && [items indexOfObject:existing] == 0 && (!shownBefore || [shownBefore containsObject:bundleID])) return;   // (already the most recent, in the Dock)
+        // One of the Dock's own icons (left of the divider): never among its recents -- SpringBoard's rule, which its model applies to the add below
+        // too. Nothing to hand over: before 291c each window change of such an app wrote "added" while SpringBoard took nothing (Settings, iPadOS 18.5,
+        // 22 lines with the list unchanged, 1 Dec).
+        if (DMAppInUserDock(bundleID)) return;
+        SEL en = NSSelectorFromString(@"recentsEnabled");
+        id m = gDMSuggestionsModel;
+        if ([m respondsToSelector:en] && !((BOOL (*)(id, SEL))objc_msgSend)(m, en)) return;   // ("Show Suggested and Recent Apps in Dock" off: no recents shown at all)
         SEL addMove = NSSelectorFromString(@"_addOrMoveDisplayItemToFront:");
         if (![rc respondsToSelector:addMove]) return;
         id item = existing;
@@ -2955,7 +3014,16 @@ __attribute__((visibility("default"))) void DMDockNoteWindowedApp(NSString *bund
         ((void (*)(id, SEL, id))objc_msgSend)(rc, addMove, item);
         gDMWindowedAdd = nil;
         NSOrderedSet *after = ((id (*)(id, SEL))objc_msgSend)(rc, @selector(recentDisplayItems));
-        DMLog([NSString stringWithFormat:@"[recents] %@ used in a window: %@ the Dock's recents (item %@; list %lu -> %lu, first %@)", bundleID, existing ? @"moved to the front of" : @"added to", item, (unsigned long)items.count, (unsigned long)after.count, after.firstObject]);
+        id first = after.firstObject;
+        BOOL took = [DMRecentsItemBundle(first) isEqualToString:bundleID];   // (SpringBoard's own list: the app is its most recent now)
+        NSArray<NSString *> *shown = DMRecentsShownApps();
+        BOOL inDock = !shown || [shown containsObject:bundleID];
+        DMLog([NSString stringWithFormat:@"[recents] %@ used in a window: %@ SpringBoard's recents (item %@; list %lu -> %lu, first %@); the Dock shows %@%@", bundleID,
+               !took ? @"NOT taken into" : existing ? @"moved to the front of" : @"added to", item, (unsigned long)items.count, (unsigned long)after.count, DMRecentsItemBundle(first),
+               shown ? [shown componentsJoinedByString:@" "] : @"(not readable)", inDock ? @"" : @" -- NOT the app"]);
+#if DEBUG
+        if (!inDock) DMRecentsWhyNot(rc, item, bundleID);
+#endif
     } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[recents] %@: %@", bundleID, e.reason]); }
 }
 // Why "4" used to show 3 (found 2026-09-25 on the M1): the model stores the maximum it is created with (-maxSuggestions is a plain getter), but

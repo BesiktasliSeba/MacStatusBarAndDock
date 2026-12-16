@@ -463,6 +463,7 @@ static void DMOfferRAMCPU(void) {   // (a tap on the tile drawn over Memory Magi
 // marks a tile that is there already (DMCCAutoAdd18Look).
 #include "../common/CCAutoAdd.h"
 static int gCCAutoAdd;         // 0: nothing more this run; 1: looked at when Control Center closes; 2: added, the provider's list not saying so yet
+static int gCCAutoAddCalc;     // (1.9.0, 274: the same for the Calculator control, after RAM & CPU's look)
 static int gCCAutoAddUntold;   // (closes whose measures could not be told this run: after 3, not again until the next start)
 static id DMCCAutoAddPref(NSString *key) {
     CFPropertyListRef v = CFPreferencesCopyValue((__bridge CFStringRef)key, MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -493,7 +494,8 @@ typedef struct { unsigned long long x, y, w, h; } DMCCLayoutRect;     // (CCUILa
 // puts the end of the user's list --, packed by a position provider of Control Center's own class with the very packing rules of each orientation's
 // provider; every control's place and size compared, the rows counted; then what one more row adds (the grid's own frame for the next row) and the
 // overlay's content, insets and height. Only while Apple's grid is what shows (not hidden by BigSurCenter or another Control Center).
-static BOOL DMCCMeasureApple(MSBDCCAppleGrid *g, NSString **why) {
+// (1.9.0, 274: for any of our controls -- `mid` at its size `w` x `h`: RAM & CPU 2 x 1, the Calculator 1 x 1)
+static BOOL DMCCMeasureAppleFor(MSBDCCAppleGrid *g, NSString *mid, unsigned long long w, unsigned long long h, NSString **why) {
 #define DMCC_UNTOLD(...) do { if (why) *why = [NSString stringWithFormat:__VA_ARGS__]; return NO; } while (0)
     memset(g, 0, sizeof *g);
     if (DMCCPanelOn()) DMCC_UNTOLD(@"our own Control Center shows: Apple's grid under it is empty");   // (the panel is measured instead: DMCCAutoAddMeasureNow)
@@ -515,7 +517,7 @@ static BOOL DMCCMeasureApple(MSBDCCAppleGrid *g, NSString **why) {
         || !class_getInstanceMethod(ppc, NSSelectorFromString(@"initWithPackingRules:")) || strcmp(method_getTypeEncoding(class_getInstanceMethod(ppc, NSSelectorFromString(@"initWithPackingRules:"))) ?: "", "@24@0:8@16"))
         DMCC_UNTOLD(@"Control Center's packing is not as on 15.6.1-17.5.1");
     NSArray *ordered = ((id (*)(id, SEL, id, long long))objc_msgSend)(settings, sortSel, placed.allKeys, 1);
-    if (![ordered isKindOfClass:[NSArray class]] || ordered.count != placed.count || [ordered containsObject:kMSBDCCModuleID]) DMCC_UNTOLD(@"its order of the controls is not told");
+    if (![ordered isKindOfClass:[NSArray class]] || ordered.count != placed.count || [ordered containsObject:mid]) DMCC_UNTOLD(@"its order of the controls is not told");
     DMCCLayoutRect (*rectOf)(id, SEL, id) = (DMCCLayoutRect (*)(id, SEL, id))objc_msgSend;
     DMCCLayoutSize (*sizeOf)(id, SEL) = (DMCCLayoutSize (*)(id, SEL))objc_msgSend;
     id (*value)(id, SEL, DMCCLayoutSize) = (id (*)(id, SEL, DMCCLayoutSize))objc_msgSend;
@@ -525,14 +527,14 @@ static BOOL DMCCMeasureApple(MSBDCCAppleGrid *g, NSString **why) {
         if (![rules isKindOfClass:[NSArray class]] || !rules.count) DMCC_UNTOLD(@"no packing rules");
         NSMutableArray *sizes = [NSMutableArray arrayWithCapacity:ordered.count + 1];
         for (NSString *mid in ordered) { DMCCLayoutRect r = rectOf(provider, rectSel, mid); [sizes addObject:value([NSValue class], valueSel, (DMCCLayoutSize){r.w, r.h})]; }
-        [sizes addObject:value([NSValue class], valueSel, (DMCCLayoutSize){2, 1})];
+        [sizes addObject:value([NSValue class], valueSel, (DMCCLayoutSize){w, h})];
         id sim = ((id (*)(id, SEL, id))objc_msgSend)([ppc alloc], NSSelectorFromString(@"initWithPackingRules:"), rules);
         if (!sim) DMCC_UNTOLD(@"no position provider made");
-        ((void (*)(id, SEL, id, id))objc_msgSend)(sim, NSSelectorFromString(@"regenerateRectsWithOrderedIdentifiers:orderedSizes:"), [ordered arrayByAddingObject:kMSBDCCModuleID], sizes);
+        ((void (*)(id, SEL, id, id))objc_msgSend)(sim, NSSelectorFromString(@"regenerateRectsWithOrderedIdentifiers:orderedSizes:"), [ordered arrayByAddingObject:mid], sizes);
         for (NSString *mid in ordered) { DMCCLayoutRect a = rectOf(provider, rectSel, mid), b = rectOf(sim, rectSel, mid); if (memcmp(&a, &b, sizeof a)) g->othersStay = NO; }
-        DMCCLayoutRect ours = rectOf(sim, rectSel, kMSBDCCModuleID);
+        DMCCLayoutRect ours = rectOf(sim, rectSel, mid);
         DMCCLayoutSize now = sizeOf(provider, sizeSel), with = sizeOf(sim, sizeSel);
-        if (ours.w != 2 || ours.h != 1 || with.w != now.w) g->othersStay = NO;   // (ours not placed at its size, or the grid grew sideways)
+        if (ours.w != w || ours.h != h || with.w != now.w) g->othersStay = NO;   // (ours not placed at its size, or the grid grew sideways)
         g->rowsNow = MAX(g->rowsNow, now.h); g->rowsWith = MAX(g->rowsWith, with.h);
     }
     if (!g->rowsNow) DMCC_UNTOLD(@"an empty grid");
@@ -548,6 +550,7 @@ static BOOL DMCCMeasureApple(MSBDCCAppleGrid *g, NSString **why) {
     g->heights[0] = MAX(screen.width, screen.height); g->heights[1] = MIN(screen.width, screen.height);
     return YES;
 }
+static BOOL DMCCMeasureApple(MSBDCCAppleGrid *g, NSString **why) { return DMCCMeasureAppleFor(g, kMSBDCCModuleID, 2, 1, why); }   // (RAM & CPU, 2 x 1)
 // BigSurCenter (15/16): its grid of square tiles in its panel (SCMainViewController > SCContentViewController > SCTogglesCollectionViewController),
 // as laid out: the tiles, how many to a row, one row more, what the grid needs of the panel (BigSurCenter's own sum: the grid's top + its content +
 // 20, the top without our Control Center Size's scale, as BSCHeightFix takes it) and the height the panel can grow to (BigSurCenter's limit, or
@@ -685,33 +688,130 @@ static void DMCCAutoAdd18Look(void) {
         });
     });
 }
+// ---- Calculator in Control Center by itself, where there is room (1.9.0 item 274; the rules and its markers: common/CCAutoAdd.h) -------------
+// The same look as RAM & CPU's, for our Calculator's launch control (1 x 1, 15-17 only), after it: measured at the same presentation (our Control
+// Center by its rules, BigSurCenter's grid, Apple's grid -- whichever shows), decided at the same close unless RAM & CPU was just added there (the
+// layout it joins is then measured again at the next presentation). Its own markers; nothing of the user's moved; never after the user took it out.
+static BOOL gCCAutoAddCalcMeasured, gCCAutoAddCalcTold, gCCAutoAddCalcRoom, gCCAutoAddCalcBSC;
+static NSString *gCCAutoAddCalcWhy, *gCCAutoAddCalcKind;
+static int gCCAutoAddCalcUntold;
+static BOOL DMCCCalcLoads(void) {   // (in Control Center's repository now -- MacCCGrabber says so: our Calculator registered, 15-17, not off by step 1b)
+    NSArray *(*registered)(void) = (NSArray *(*)(void))dlsym(RTLD_DEFAULT, kMSBDCCRegisteredControlsFn);
+    NSArray *ids = registered ? registered() : nil;
+    return [ids isKindOfClass:[NSArray class]] && [ids containsObject:kMSBDCCCalculatorModuleID];
+}
+static void DMCCAutoAddCalcMeasureNow(NSString *when) {
+    MSBDCCAppleGrid ag; MSBDCCBSCGrid bg; NSString *why = nil, *untold = nil, *kind = nil;
+    BOOL told = NO, room = NO, bsc = NO;
+    if (DMCCPanelOn()) { told = DMCCPanelRoomForModule(kMSBDCCCalculatorModuleID, 1, 1, &room, &why); room = told && room; kind = @"our Control Center"; }
+    else if ((told = DMCCMeasureBSC(&bg, &why))) { bsc = YES; kind = @"BigSurCenter's grid"; room = MSBDCCBSCGridRoom(bg, &why); }   // (a tile, as RAM & CPU's)
+    else {
+        untold = why;
+        if ((told = DMCCMeasureAppleFor(&ag, kMSBDCCCalculatorModuleID, 1, 1, &why))) {
+            kind = @"Control Center's grid"; room = MSBDCCAppleGridRoom(ag, &why);
+            DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: Control Center's grid: rows %llu, with it %llu, others stay %d, content %.1f, row %.1f, insets %.1f, heights %.0f / %.0f",
+                when, ag.rowsNow, ag.rowsWith, ag.othersStay, ag.contentNow, ag.rowPitch, ag.insets, ag.heights[0], ag.heights[1]]);
+        } else why = [NSString stringWithFormat:@"%@; %@", untold, why];
+    }
+#if DEBUG
+    if (told && room && DMTestFlag("/tmp/msb-ccadd-noroom")) { room = NO; why = [why stringByAppendingString:@" -- no room by the debug flag /tmp/msb-ccadd-noroom"]; }   // (tests)
+#endif
+    DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: %@: %@%@", when, kind ?: @"nothing measured", told ? (room ? @"room: " : @"no room: ") : @"room not told: ", why]);
+    gCCAutoAddCalcMeasured = YES; gCCAutoAddCalcTold = told; gCCAutoAddCalcRoom = told && room; gCCAutoAddCalcBSC = bsc; gCCAutoAddCalcWhy = why; gCCAutoAddCalcKind = kind;
+}
+static void DMCCAutoAddCalcConfirm(int tries) {   // (as RAM & CPU's: marked once the provider's list has it)
+    NSArray *now = DMCCGet(DMCCSettingsProvider(), @"orderedUserEnabledModuleIdentifiers");
+    if ([now isKindOfClass:[NSArray class]] && [now containsObject:kMSBDCCCalculatorModuleID]) {
+        DMCCAutoAddMark(kMSBDCCAutoAddCalcDone, @"added"); gCCAutoAddCalc = 0;
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator in the list at %lu of %lu: marked added (never again on this iPad)", (unsigned long)[now indexOfObject:kMSBDCCCalculatorModuleID] + 1, (unsigned long)now.count]);
+        return;
+    }
+    if (tries < 16) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCCAutoAddCalcConfirm(tries + 1); }); return; }
+    gCCAutoAddCalc = 0;
+    DMLog(@"[ccautoadd] calculator not in the provider's list 4 s later: not marked (the next start looks again)");
+}
+static void DMCCAutoAddCalcDecide(NSString *when) {
+    if (gCCAutoAddCalc != 1) return;
+    id provider = DMCCSettingsProvider();
+    if (!provider) { gCCAutoAddCalc = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: no list of controls as on 15-17: nothing", when]); return; }
+    NSString *version = MSBDPackageVersionNoWait(MSBD_PACKAGE_ID);
+    if (!version.length) { DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: the package's version not read yet: at the next close", when]); return; }
+    if (!MSBDCCAutoAddDue(DMCCAutoAddPref(kMSBDCCAutoAddCalcDone), DMCCAutoAddPref(kMSBDCCAutoAddCalcNoRoom), version)) { gCCAutoAddCalc = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: not due (done, or no room for %@)", when, version]); return; }
+    NSArray *enabled = DMCCGet(provider, @"orderedUserEnabledModuleIdentifiers"), *disabled = DMCCGet(provider, @"userDisabledModuleIdentifiers");
+    if (![enabled isKindOfClass:[NSArray class]] || ![disabled isKindOfClass:[NSArray class]]) { gCCAutoAddCalc = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: the lists are not told: nothing", when]); return; }
+    MSBDCCListState state = MSBDCCAutoAddListStateOf(kMSBDCCCalculatorModuleID, enabled, disabled, NO);
+    if (state != kMSBDCCListAbsent) {
+        DMCCAutoAddMark(kMSBDCCAutoAddCalcDone, MSBDCCAutoAddDoneReason(state)); gCCAutoAddCalc = 0;
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: %@: marked done, never added", when, state == kMSBDCCListThere ? @"it is in Control Center already" : @"it was taken out before (a disabled control)"]);
+        return;
+    }
+    if (!DMCCCalcLoads()) { gCCAutoAddCalc = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: not in Control Center's repository this run: not added (the next start looks again)", when]); return; }
+    BOOL measured = gCCAutoAddCalcMeasured, told = measured && gCCAutoAddCalcTold;
+    NSString *why = measured ? gCCAutoAddCalcWhy : @"Control Center closed before it was measured";
+    gCCAutoAddCalcMeasured = NO;   // (one presentation's measure, one look)
+    if (!told) {
+        if (measured && ++gCCAutoAddCalcUntold >= 3) gCCAutoAddCalc = 0;
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: room not told (%@): not added%@", when, why, gCCAutoAddCalc ? @", looked at again at the next close" : @" (the next start looks again)"]);
+        return;
+    }
+    if (gCCAutoAddCalcBSC && ![enabled isEqualToArray:gCCAutoAddStartList]) {   // (BigSurCenter shows the start's list: as RAM & CPU's)
+        gCCAutoAddCalc = 0;
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: the list changed since SpringBoard's start (BigSurCenter shows the start's): not added, looked at again at the next start", when]);
+        return;
+    }
+    if (!gCCAutoAddCalcRoom) { DMCCAutoAddMark(kMSBDCCAutoAddCalcNoRoom, version); gCCAutoAddCalc = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: no room in %@ (%@): not added, it waits in Settings > Control Center; looked at again after an update", when, gCCAutoAddCalcKind, why]); return; }
+    DM_FEATURE_MARK("cc-calc-autoadd");
+    ((void (*)(id, SEL, id))objc_msgSend)(provider, NSSelectorFromString(@"setAndSaveOrderedUserEnabledModuleIdentifiers:"), MSBDCCAutoAddListWith(enabled, kMSBDCCCalculatorModuleID));
+    gCCAutoAddCalc = 2;
+    DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: room in %@ (%@): added at the end of the list (%lu controls)%@", when, gCCAutoAddCalcKind, why, (unsigned long)enabled.count + 1,
+        gCCAutoAddCalcBSC ? @"; BigSurCenter shows it from SpringBoard's next start" : @""]);
+    DMCCAutoAddCalcConfirm(0);
+}
+// A close: RAM & CPU's look, then the Calculator's (CCAutoAdd.h MSBDCCAutoAddCalcDecidesNow).
+static void DMCCAutoAddClosed(NSString *when) {
+    BOOL ramLooked = gCCAutoAdd == 1;
+    if (ramLooked) DMCCAutoAddDecide(when);
+    if (gCCAutoAddCalc != 1) return;
+    if (!MSBDCCAutoAddCalcDecidesNow(YES, ramLooked, gCCAutoAdd == 2)) {
+        gCCAutoAddCalcMeasured = NO;
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: RAM & CPU was just added: the Calculator looks at the next close, measured with it", when]);
+        return;
+    }
+    DMCCAutoAddCalcDecide(when);
+}
 %group CCAutoAddWatch
 %hook SBControlCenterController
 - (void)_willPresent {
     %orig;
-    gCCAutoAddMeasured = NO;
-    if (gCCAutoAdd != 1) return;
+    gCCAutoAddMeasured = NO; gCCAutoAddCalcMeasured = NO;   // (one presentation's measure: RAM & CPU's and the Calculator's)
+    if (gCCAutoAdd != 1 && gCCAutoAddCalc != 1) return;
     __weak id cc = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         id me = cc;
-        if (gCCAutoAdd != 1 || (DMCCTypes(me, @"isPresented", "B16@0:8") && !((BOOL (*)(id, SEL))objc_msgSend)(me, NSSelectorFromString(@"isPresented")))) return;   // (closed again meanwhile)
+        if ((gCCAutoAdd != 1 && gCCAutoAddCalc != 1) || (DMCCTypes(me, @"isPresented", "B16@0:8") && !((BOOL (*)(id, SEL))objc_msgSend)(me, NSSelectorFromString(@"isPresented")))) return;   // (closed again meanwhile)
         NSString *version = MSBDPackageVersionNoWait(MSBD_PACKAGE_ID);   // (not due -- no room for this version: nothing measured, nothing more this run)
-        if (version.length && !MSBDCCAutoAddDue(DMCCAutoAddPref(kMSBDCCAutoAddDone), DMCCAutoAddPref(kMSBDCCAutoAddNoRoom), version)) { gCCAutoAdd = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] not due (done, or no room for %@)", version]); return; }
-        DMCCAutoAddMeasureNow(@"Control Center open");
+        if (gCCAutoAdd == 1 && version.length && !MSBDCCAutoAddDue(DMCCAutoAddPref(kMSBDCCAutoAddDone), DMCCAutoAddPref(kMSBDCCAutoAddNoRoom), version)) { gCCAutoAdd = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] not due (done, or no room for %@)", version]); }
+        if (gCCAutoAddCalc == 1 && version.length && !MSBDCCAutoAddDue(DMCCAutoAddPref(kMSBDCCAutoAddCalcDone), DMCCAutoAddPref(kMSBDCCAutoAddCalcNoRoom), version)) { gCCAutoAddCalc = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] calculator not due (done, or no room for %@)", version]); }
+        if (gCCAutoAdd == 1) DMCCAutoAddMeasureNow(@"Control Center open");
+        if (gCCAutoAddCalc == 1) DMCCAutoAddCalcMeasureNow(@"Control Center open");
     });
 }
 - (void)_didDismiss {
     %orig;
-    if (gCCAutoAdd == 1) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCCAutoAddDecide(@"Control Center closed"); });
+    if (gCCAutoAdd == 1 || gCCAutoAddCalc == 1) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCCAutoAddClosed(@"Control Center closed"); });
 }
 %end
 %end
 static void DMCCAutoAddInit(void) {   // (SpringBoard's start, either status bar style)
-    if (DMCCAutoAddPref(kMSBDCCAutoAddDone)) return;   // (done for good: nothing hooked)
-    if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 18) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCCAutoAdd18Look(); }); return; }
+    BOOL ram = !DMCCAutoAddPref(kMSBDCCAutoAddDone), calc = MSBD_CC_CALCULATOR_SHIPPED && !DMCCAutoAddPref(kMSBDCCAutoAddCalcDone);   // (the Calculator's hold switch: CCModuleList.h)
+    if (!ram && !calc) return;   // (done for good, both: nothing hooked)
+    if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 18) {   // (the Calculator control is 15-17's only: 18 has Apple's)
+        if (ram) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMCCAutoAdd18Look(); });
+        return;
+    }
     Class c = objc_getClass("SBControlCenterController");
     if (!c || !class_getInstanceMethod(c, NSSelectorFromString(@"_willPresent")) || !class_getInstanceMethod(c, NSSelectorFromString(@"_didDismiss"))) { DMLog(@"[ccautoadd] no -_willPresent / -_didDismiss on Control Center's controller here: not looked at"); return; }
-    gCCAutoAdd = 1;
+    gCCAutoAdd = ram ? 1 : 0; gCCAutoAddCalc = calc ? 1 : 0;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{   // (the list BigSurCenter took at this start)
         NSArray *list = DMCCGet(DMCCSettingsProvider(), @"orderedUserEnabledModuleIdentifiers");
         gCCAutoAddStartList = [list isKindOfClass:[NSArray class]] ? [list copy] : nil;
@@ -765,6 +865,49 @@ static void DMCCAutoAddTestList(NSString *mid, BOOL add) {
     if (add) [list addObject:mid]; else [list removeObject:mid];
     ((void (*)(id, SEL, id))objc_msgSend)(provider, NSSelectorFromString(@"setAndSaveOrderedUserEnabledModuleIdentifiers:"), list);
     DMLog([NSString stringWithFormat:@"[ccautoadd] test: %@ %@ (%lu controls now)", add ? @"added" : @"took out", mid, (unsigned long)list.count]);
+}
+// (1.9.0, 274 tests, through ccp_ triggers: ccp_calc_report -- the Calculator's marker, lists and repository now, read-only; ccp_calc_reset -- its
+//  markers taken away, looked at again from the next presentation; ccp_calc_now -- measured now (Control Center open) and decided; ccp_calc_remove /
+//  ccp_calc_list -- taken out / put back as Settings' - and + do)
+static void DMCCAutoAddCalcDebug(NSString *cmd) {
+    if ([cmd isEqualToString:@"ccp_calc_report"]) {
+        NSString *version = MSBDPackageVersionNoWait(MSBD_PACKAGE_ID);
+        id done = DMCCAutoAddPref(kMSBDCCAutoAddCalcDone), noRoom = DMCCAutoAddPref(kMSBDCCAutoAddCalcNoRoom), provider = DMCCSettingsProvider();
+        NSArray *enabled = DMCCGet(provider, @"orderedUserEnabledModuleIdentifiers"), *disabled = DMCCGet(provider, @"userDisabledModuleIdentifiers");
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator report: done %@, no room %@, version %@: due %d, this run %d; %lu controls, at %ld, disabled %d; loads %d; state %d; ram this run %d",
+            done ?: @"-", noRoom ?: @"-", version ?: @"?", MSBDCCAutoAddDue(done, noRoom, version), gCCAutoAddCalc, (unsigned long)enabled.count,
+            [enabled containsObject:kMSBDCCCalculatorModuleID] ? (long)[enabled indexOfObject:kMSBDCCCalculatorModuleID] : -1L, [disabled containsObject:kMSBDCCCalculatorModuleID],
+            DMCCCalcLoads(), MSBDCCAutoAddListStateOf(kMSBDCCCalculatorModuleID, enabled, disabled, NO), gCCAutoAdd]);
+    } else if ([cmd isEqualToString:@"ccp_calc_reset"]) {
+        DMCCAutoAddMark(kMSBDCCAutoAddCalcDone, nil); DMCCAutoAddMark(kMSBDCCAutoAddCalcNoRoom, nil); gCCAutoAddCalcUntold = 0; DMCCAutoAddInit();
+        DMLog(@"[ccautoadd] calculator test: markers taken away, looked at at the next presentation");
+    } else if ([cmd isEqualToString:@"ccp_calc_now"]) { DMCCAutoAddInit(); gCCAutoAddCalcUntold = 0; DMCCAutoAddCalcMeasureNow(@"ccp_calc_now"); DMCCAutoAddCalcDecide(@"ccp_calc_now"); }
+    else if ([cmd isEqualToString:@"ccp_calc_remove"]) DMCCAutoAddTestList(kMSBDCCCalculatorModuleID, NO);
+    else if ([cmd isEqualToString:@"ccp_calc_list"]) DMCCAutoAddTestList(kMSBDCCCalculatorModuleID, YES);
+    else if ([cmd isEqualToString:@"ccp_calc_where"]) {   // (where the Calculator control shows now -- for a real tap; read-only)
+        Class mc = NSClassFromString(@"MSBDCalculatorModule");
+        NSMutableArray *found = [NSMutableArray array];
+        NSMutableArray<UIView *> *todo = [NSMutableArray array];
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes)
+            if ([sc isKindOfClass:[UIWindowScene class]]) for (UIWindow *w in ((UIWindowScene *)sc).windows) if (!w.hidden && ![todo containsObject:w]) [todo addObject:w];
+        UIView *ccView = DMCCGet(DMCCGet(DMControlCenterController(), @"viewController"), @"view");   // (Control Center's own window, if no scene lists it)
+        if ([ccView isKindOfClass:[UIView class]] && ccView.window && ![todo containsObject:ccView.window]) [todo addObject:ccView.window];
+        for (NSUInteger i = 0; i < todo.count && i < 20000; i++) {
+            UIView *v = todo[i];
+            UIResponder *r = v.nextResponder;
+            if (mc && [r isKindOfClass:[UIViewController class]] && ((UIViewController *)r).view == v && [r respondsToSelector:NSSelectorFromString(@"module")]) {
+                id m = ((id (*)(id, SEL))objc_msgSend)(r, NSSelectorFromString(@"module"));
+                if ([m isKindOfClass:mc] && v.window) {
+                    UIScreen *sc = v.window.screen;
+                    CGRect inScreen = [v convertRect:v.bounds toCoordinateSpace:sc.coordinateSpace];
+                    [found addObject:[NSString stringWithFormat:@"%@ in %@: screen %.0f,%.0f %.0fx%.0f (centre %.0f,%.0f), alpha %.2f, hidden %d", NSStringFromClass([r class]), NSStringFromClass([v.window class]),
+                        inScreen.origin.x, inScreen.origin.y, inScreen.size.width, inScreen.size.height, CGRectGetMidX(inScreen), CGRectGetMidY(inScreen), v.alpha, v.hidden]];
+                }
+            }
+            [todo addObjectsFromArray:v.subviews];
+        }
+        DMLog([NSString stringWithFormat:@"[ccautoadd] calculator where: %@", found.count ? [found componentsJoinedByString:@"; "] : @"not shown"]);
+    }
 }
 #endif
 @interface DMStatsTile : UIView <UIGestureRecognizerDelegate>
@@ -3096,7 +3239,8 @@ static void DMCCPDump(NSString *name) {
     DMLog([NSString stringWithFormat:@"[ccpanel] dump %@: %@ (%lu lines)", name, ok ? path : @"NOT written", (unsigned long)[out componentsSeparatedByString:@"\n"].count - 1]);
 }
 static void DMCCPDebugTrigger(NSString *cmd) {
-    if ([cmd isEqualToString:@"ccp_state"]) DMCCPState();
+    if ([cmd hasPrefix:@"ccp_calc_"]) DMCCAutoAddCalcDebug(cmd);   // (1.9.0, 274: the Calculator control's look)
+    else if ([cmd isEqualToString:@"ccp_state"]) DMCCPState();
     else if ([cmd hasPrefix:@"ccp_dump_"]) DMCCPDump([cmd substringFromIndex:9]);
     else if ([cmd isEqualToString:@"ccp_axescape"]) DMCCPAXEscape();
     else if ([cmd isEqualToString:@"ccp_focus"]) DMCCPFocus();

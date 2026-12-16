@@ -65,12 +65,13 @@ sites() {
     ck "  ... nor the gesture's start picture when a menu of ours was on the screen at that start (B71 review)" \
        "grep -qF 'BOOL liftable = byGesture && gMSWLiftPic && gMSWLiftPicId == DMMSWCurId() && (CACurrentMediaTime() - gMSWLiftPicAt < 2.0 || (DMMSWGestureGrace() && gMSWLiftPicGen == gMSWTrackPicGen));' $W/o \
         && grep -qF 'BOOL liftMenu = liftable && gMSWLiftPicMenu;' $W/o && [ \$(grep -c 'gMSWLiftPicMenu' $W/o) = 1 ]"
-    ck "every place the gesture's start picture is kept marks it, from DMMenusOfOursShown read before that picture is asked for (B71 review; its third reader: the App Switcher's event close, 1.8.8.3)" \
+    ck "every place the gesture's start picture is kept marks it, from DMMenusOfOursShown read before that picture is asked for (B71 review; its third reader: the App Switcher's event close, 1.8.8.3; its fourth: the open view's picture of the desktop under it waits while a menu of ours is on the screen, 245c review 250 F-5)" \
        "[ \$(grep -cE 'gMSWLiftPic = (pic|gMSWTrackPic);' $MS) = 3 ] && [ \$(grep -E 'gMSWLiftPic = (pic|gMSWTrackPic);' $MS | grep -c 'gMSWLiftPicMenu = ours;') = 3 ] \
         && [ \$(grep -c 'gMSWLiftPicMenu = ' $MS) = 4 ] && grep -q '^static BOOL gMSWLiftPicMenu = NO; ' $MS \
         && fnf 'static void DMMSWStartPicture(id gesture) {' $MS | awk '/^    BOOL ours = DMMenusOfOursShown\(\);/{a=NR} /DMMSWScreenPictureAsync\(/{b=NR} END{exit !(a && b > a)}' \
         && fnf 'static void DMMSWTrackBegin(id gesture) {' $MS | awk '/^    BOOL ours = DMMenusOfOursShown\(\);/{a=NR} /^    BOOL asked = /{b=NR} /gMSWLiftPic = gMSWTrackPic;/{c=NR} END{exit !(a && b > a && c > b)}' \
-        && [ \$(cat \$(ls ../statusbar/*.h ../statusbar/*.x ../statusbar/*.m | grep -vE '/MSBD(MacSwitcherCore|MenuBarCore)') | grep -v '^MSBD_INTERNAL .* MSBDMenu_' | grep -c 'DMMenusOfOursShown()') = 3 ] && fnf '__attribute__((noinline)) static void DMSwitcherEnvCloseMenus(long long mode) {' $SB | grep -q 'DMMenusOfOursShown()'"
+        && [ \$(cat \$(ls ../statusbar/*.h ../statusbar/*.x ../statusbar/*.m | grep -vE '/MSBD(MacSwitcherCore|MenuBarCore)') | grep -v '^MSBD_INTERNAL .* MSBDMenu_' | grep -c 'DMMenusOfOursShown()') = 4 ] && fnf '__attribute__((noinline)) static void DMSwitcherEnvCloseMenus(long long mode) {' $SB | grep -q 'DMMenusOfOursShown()' \
+        && [ \$(fnf 'static void DMMSWOpenShotTry(NSUInteger gen, NSInteger did, int left) {' $MS | grep -c '|| DMMenusOfOursShown() ||') = 1 ]"
     ck "DMMenusOfOursShown: out of line in the close's section, gOverlay and the Dock part's MSBDDownloadsPanelShown by dlsym; the Dock part exports it (showDownloads)" \
        "fnf '__attribute__((noinline)) static BOOL DMMenusOfOursShown(void) {' $SB > $W/s && [ \$(grep -c '^__attribute__((noinline)) static BOOL DMMenusOfOursShown(void) {' $SB) = 1 ] \
         && awk '/^__attribute__\(\(noinline\)\) static BOOL DMCloseMenusForSwitcher\(/{c=NR} /^__attribute__\(\(noinline\)\) static BOOL DMMenusOfOursShown\(/{s=NR} /^static void DMCloseOverlaysForScreenOff\(void\) \{/{d=NR} END{exit !(c && s > c && d > s)}' $SB \

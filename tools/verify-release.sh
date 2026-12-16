@@ -80,10 +80,38 @@ echo "== test machinery left in the binaries"
 # guards (they must live in /tmp so a reboot clears them; StatusBar.x).
 PAT='msb-shotmode|unlockpass_|tapsys|dragsys|devorient_|memdump_|mpdump_|a5trace_|keys_|macstatusbar-trigger|macstatusbar-debug|/tmp/|dockmag\.log|macsettings-debug|tabmute-debug|brightnesskey-debug|msb-engine-notinstalled|sshtoggled-pretend|pretend-nochoicy|macpointer\.(cmd|pagereq)|appbridge\.(dumpcls|dumpctrl|keycmds|testnotif|typetest)|fakeversion|fakemodel|fakecrash|--dry-run-choicy|--dpkg-busy|appstate\.|\[trigger\]|\[debug\]|skiplock|DM_LOCK_BYPASS'
 ALLOW_CORE='^/tmp/macstatusbar-(restore-guard|menuwindow-guard|aerial5-probation|smrestore-guard|mswtv-guard)$'
+# (1.9.0) The Web Apps share (WebApps/): Template.app, GeckoView, GeckoView-Info.plist and 0-webapps.js are not built here. tools/stage-webapps.py
+# copies them byte for byte from the fork's CI build of the Reynard browser (MacStatusBarAndDock-WebApps, public), which webapps/applayer/applayer.lock
+# pins by sha256. Each such file must be that build's own (wa_pinned). For those files the test machinery scan asks for our own debug names only
+# (/tmp/ narrowed to /tmp/msb and /tmp/macstatusbar: Reynard's own code names /private/tmp/), and the name scan below asks only that they are
+# the pinned build's (its translations hold the name inside other words). Every other file of the share is scanned as ours.
+WA_DIR='d/var/jb/usr/lib/MacStatusBarAndDock/WebApps/'
+WA_REF="$W/wa-ref"
+WAPAT=$(printf '%s' "$PAT" | sed 's#|/tmp/|#|/tmp/msb|/tmp/macstatusbar|#')
+[ "$WAPAT" != "$PAT" ] || bad "verify-release: the Web Apps scan names could not be made from PAT"
+if [ -d "$WA_DIR" ]; then
+    WA_ZIP="$TREE/webapps/applayer/$(sed -n 's/^APPLAYER_ZIP=//p' "$TREE/webapps/applayer/applayer.lock")"
+    WA_SHA=$(sed -n 's/^APPLAYER_SHA256=//p' "$TREE/webapps/applayer/applayer.lock")
+    if [ -n "$WA_SHA" ] && [ -f "$WA_ZIP" ] && [ "$(shasum -a 256 "$WA_ZIP" | cut -d' ' -f1)" = "$WA_SHA" ] && mkdir -p "$WA_REF" && unzip -q "$WA_ZIP" -d "$WA_REF"; then
+        ok "the Web Apps app layer to compare with is the pinned build (${WA_SHA:0:8})"
+    else bad "the pinned Web Apps app layer (webapps/applayer/applayer.lock) is missing or not its sha256"; fi
+fi
+wa_pinned() {   # <a file under WA_DIR>: prints nothing when it is the pinned app layer's own file, else why not
+    local r=${1#"$WA_DIR"} ref
+    case "$r" in
+        Template.app/*) ref="$WA_REF/Reynard.app/${r#Template.app/}" ;;
+        GeckoView) ref="$WA_REF/Reynard.app/Frameworks/GeckoView.framework/GeckoView" ;;
+        GeckoView-Info.plist) ref="$WA_REF/Reynard.app/Frameworks/GeckoView.framework/Info.plist" ;;
+        0-webapps.js) ref="$WA_REF/engine-defaults/0-webapps.js" ;;
+        *) echo "not from the app layer"; return ;;
+    esac
+    [ -f "$ref" ] && cmp -s "$1" "$ref" || echo "not the pinned app layer's own file"
+}
 while IFS= read -r f; do
     file "$f" | grep -q Mach-O || continue
     printf "  %9d  %-66s %s\n" "$(stat -f %z "$f")" "${f#d/}" "$(perl -e 'alarm 60; exec @ARGV' -- xcrun lipo -archs "$f" 2>/dev/null)"
-    hits=$(strings -a "$f" | grep -E "$PAT" | sort -u)
+    case "$f" in "$WA_DIR"*) [ -z "$(wa_pinned "$f")" ] && hits=$(strings -a "$f" | grep -E "$WAPAT" | sort -u) || hits=$(strings -a "$f" | grep -E "$PAT" | sort -u) ;;
+        *) hits=$(strings -a "$f" | grep -E "$PAT" | sort -u) ;; esac
     [ "$(basename "$f")" = MacStatusBarCore.dylib ] && hits=$(echo "$hits" | grep -v -E "$ALLOW_CORE")
     [ -n "$hits" ] && while IFS= read -r h; do bad "${f##*/}: $h"; done <<< "$hits"
 done < <(find d -type f | sort)
@@ -102,7 +130,7 @@ for f in c/*; do
 done
 while IFS= read -r f; do
     if [ "$f" = d/var/jb/usr/libexec/sshtoggled ]; then left=$(strings -a "$f" | grep -i kaan | grep -v -x 'kaan\.')
-    else left="found"; fi
+    else case "$f" in "$WA_DIR"*) left=$(wa_pinned "$f") ;; *) left="found" ;; esac; fi
     [ -z "$left" ] || bad "${f#d/}: $(echo $left | head -c 200)"
 done < <(grep -r -a -i -l kaan d)
 ok "personal-name scan done"

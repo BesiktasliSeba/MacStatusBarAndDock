@@ -405,8 +405,95 @@ static BOOL SocWaitPowerd(void) {
     return NO;
 }
 
+// ---- the SMC's own charge inhibit (275, 1.9.0): where powerd's ChargeInhibit does not reach the charger
+// The M2 on 16.6 (an SMC iPad with no SOC-limit service, no CHLS in its SMC) charged at 1.67-1.80 A for 4 minutes with powerd holding a
+// ChargeInhibit, its SMC's charge keys untouched (CHTE, CH0B 0: powerd writes "not charging" to the battery driver only, which this SMC does
+// not obey, as an iPadOS 18 SOC iPad's did), while powerd's DisableInflow set the SMC's CHIE and the cut took within 30 s (15 Dec). Its SMC has
+// CHTE, the charge-inhibit key of the Apple Silicon SMC (a ui32: 1 = no charging, the adapter still powers iPad), written through the AppleSMC
+// user client (entitlement com.apple.private.applesmc.user-access, as powerd and smcDiagnose have it). So where the hold's self-check finds
+// powerd's hold letting charge in (MSBDChargeHoldToSmc), the hold moves to CHTE for the rest of the job's run and is checked again the same way
+// (one that does not take there either is given up as before). Where it took, the move is remembered for this iPadOS build (state "smcHold",
+// MSBDChargeHoldKnownIgnored's 7 days, renewed while it holds): a job started again -- a package upgrade, a respring's restart, a crash -- holds
+// with CHTE at once, and its holds remembered as not taking are those of CHTE (HoldKey "|chte"), so the one of powerd's hold no longer stands
+// in for it (M2, 14 Dec 23:47: a restart found powerd's hold remembered as not taking and dropped the come-down for the plug-in).
+// CHTE outlives the job (and powerd's restarts), so the job writes it back to 0 at every let-go of the hold, --stop, SIGTERM and its idle end,
+// and marks it in the state file before it writes 1 ("chteSet"): every start and --reset write back one marked, or any CHTE not 0 where powerd
+// offers no SOC-limit service (nothing else on these iPads writes it).
+static NSString *HelperBuild(void);
+static int gSmcHold;     // 1: the hold in this run is CHTE
+static BOOL gChteOn;     // we wrote CHTE = 1 and have not written it back
+static BOOL gSmcTookLogged;   // (said once per run: CHTE seen to take)
+#ifndef MSBD_CHARGE_SMC_SIM
+typedef struct { uint32_t dataSize, dataType; uint8_t dataAttributes; } SmcKeyInfo;
+typedef struct {   // (the AppleSMC user client's call 2 argument, as every open SMC reader lays it out: 80 bytes)
+    uint32_t key; uint8_t vers[6]; uint8_t pLimit[16]; SmcKeyInfo keyInfo; uint8_t result, status, data8; uint32_t data32; uint8_t bytes[32];
+} SmcParam;
+static io_connect_t gSmcConn;
+static int gSmcChte = -1;   // CHTE here and writable: -1 not looked at yet, 0 no, 1 yes
+static kern_return_t SmcCall(const char *key, uint8_t op, uint32_t size, const uint8_t *in, SmcParam *out) {
+    SmcParam p = {0}; size_t n = sizeof *out;
+    p.key = (uint32_t)key[0] << 24 | (uint32_t)key[1] << 16 | (uint32_t)key[2] << 8 | (uint32_t)key[3];
+    p.data8 = op; p.keyInfo.dataSize = size;
+    if (in && size <= sizeof p.bytes) memcpy(p.bytes, in, size);
+    memset(out, 0, sizeof *out);
+    kern_return_t kr = IOConnectCallStructMethod(gSmcConn, 2, &p, sizeof p, out, &n);
+    return kr ? kr : out->result ? kIOReturnError : KERN_SUCCESS;
+}
+static BOOL SmcChteHere(void) {
+    if (gSmcChte >= 0) return gSmcChte == 1;
+    gSmcChte = 0;
+    io_service_t s = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("AppleSMC"));
+    if (!s) return NO;
+    kern_return_t kr = IOServiceOpen(s, mach_task_self(), 0, &gSmcConn);
+    IOObjectRelease(s);
+    if (kr != KERN_SUCCESS) { gSmcConn = 0; return NO; }
+    SmcParam out;
+    if (SmcCall("CHTE", 9, 0, NULL, &out) != KERN_SUCCESS) return NO;   // (9: the key's info)
+    // (a ui32 that can be written: attribute bit 0x40)
+    if (out.keyInfo.dataSize == 4 && out.keyInfo.dataType == ('u' << 24 | 'i' << 16 | '3' << 8 | '2') && (out.keyInfo.dataAttributes & 0x40)) gSmcChte = 1;
+    return gSmcChte == 1;
+}
+static int SmcChteRead(void) {   // -1: no reading
+    SmcParam out;
+    if (!SmcChteHere() || SmcCall("CHTE", 5, 4, NULL, &out) != KERN_SUCCESS) return -1;   // (5: read)
+    return (int)(out.bytes[0] | out.bytes[1] << 8 | out.bytes[2] << 16 | (uint32_t)out.bytes[3] << 24);
+}
+static BOOL SmcChteWrite(int v) {
+    uint8_t b[4] = { (uint8_t)v, 0, 0, 0 };
+    SmcParam out;
+    return SmcChteHere() && SmcCall("CHTE", 6, 4, b, &out) == KERN_SUCCESS;   // (6: write)
+}
+#else
+static BOOL SmcChteHere(void);
+static int SmcChteRead(void);
+static BOOL SmcChteWrite(int v);
+#endif
+// CHTE written and read back (on: marked in the state file first; off: the mark dropped once it reads 0). YES: it reads what was asked.
+static BOOL SmcHoldSet(BOOL on) {
+    if (on && gState && ![gState[@"chteSet"] boolValue]) { gState[@"chteSet"] = @YES; SaveState(); }
+    BOOL ok = SmcChteWrite(on ? 1 : 0) && SmcChteRead() == (on ? 1 : 0);
+    if (on) { gChteOn = YES; if (!ok) Log(@"the SMC's charge inhibit (CHTE): writing 1 failed (read %d)", SmcChteRead()); }
+    else if (ok) { gChteOn = NO; if (gState && gState[@"chteSet"]) { [gState removeObjectForKey:@"chteSet"]; SaveState(); } }
+    else Log(@"the SMC's charge inhibit (CHTE): writing it back to 0 failed (read %d): tried again", SmcChteRead());
+    return ok;
+}
+// The key a move to CHTE is remembered by: this build of the job and the iPadOS build (powerd's hold not reaching the charger is the iPadOS's)
+static NSString *SmcHoldKey(void) {
+    char build[32] = ""; size_t n = sizeof build - 1;
+    if (sysctlbyname("kern.osversion", build, &n, NULL, 0) != 0) build[0] = 0;
+    return [NSString stringWithFormat:@"%@|%s", HelperBuild(), build];
+}
+
 static void HoldOn(NSSet *held) {
     if (gSoc) { SocHoldOn(gSocWant, held == nil); return; }
+    if (gSmcHold) {   // (read back at each look: one the SMC dropped -- a restart of its own -- written again)
+        int v = SmcChteRead();
+        if (!gChteOn || held == nil || v != 1) {
+            if (gChteOn && v != 1) Log(@"the SMC's charge inhibit (CHTE) reads %d, not 1: written again", v);
+            SmcHoldSet(YES);
+        }
+        return;
+    }
     if (gPMU) {
         if (!gPCIOn) { IOReturn r = SetPredictiveInhibit(YES); gPCIOn = r == kIOReturnSuccess; if (!gPCIOn) Log(@"PredictiveChargingInhibit not set: 0x%x", r); }
     } else {
@@ -418,8 +505,10 @@ static BOOL gLastHoldOffReleased;
 static void HoldOff(void) {
     BOOL hadSoc = gSocToken != nil;
     SocHoldOff();
+    BOOL hadChte = gChteOn;
+    if (gChteOn) SmcHoldSet(NO);
     if (gPMU) { gLastHoldOffReleased = gPCIOn || hadSoc; if (gPCIOn) { SetPredictiveInhibit(NO); gPCIOn = NO; } }
-    else gLastHoldOffReleased = Lower(&gHold) || hadSoc;
+    else gLastHoldOffReleased = Lower(&gHold) || hadSoc || hadChte;
 }
 static double gOwnCutEnded;
 // (SpringBoard is told first: the power coming back is not a new connection, so no charging chime and no Lock Screen lit for it -- statusbar/ChargeQuiet.x)
@@ -580,6 +669,19 @@ static void ResetCharging(NSString *why, BOOL cuts, BOOL jobRuns) {
                             k.left ? [NSString stringWithFormat:@", %lu kept to be removed (powerd did not take it)", (unsigned long)k.left] : @""]];
     }
     gSocToken = nil; gSocAt = -1;
+    // (275: the SMC's charge inhibit an earlier run left -- one it marked, or any not 0 where powerd offers no SOC-limit service -- written back)
+    if (!jobRuns && !gPMU) {
+        int chte = SmcChteRead();
+        BOOL marked = [st[@"chteSet"] boolValue];
+        if (chte > 0 && (marked || !SocQueryOurs(NULL))) {
+            BOOL ok = SmcChteWrite(0) && SmcChteRead() == 0;
+            [cleared addObject:[NSString stringWithFormat:@"the SMC's charge inhibit (CHTE) at %d%@: %@", chte, marked ? @" (ours)" : @"",
+                                ok ? @"written back to 0" : @"writing it back FAILED"]];
+            if (ok) chte = 0;
+        }
+        if (marked && chte == 0) { [st removeObjectForKey:@"chteSet"]; mkdir(kStateDir, 0755); [st writeToFile:@kStateFile atomically:YES]; }
+        if (chte == 0) gChteOn = NO;
+    }
     if (cuts) {
         Leftovers lo = FindLeftovers();
         for (int i = 0; i < 10 && (lo.hold || lo.cut); i++) { sleep(1); lo = FindLeftovers(); }
@@ -854,7 +956,8 @@ static NSString *HoldKey(NSDictionary *b) {
     if (sysctlbyname("kern.osversion", build, &n, NULL, 0) != 0) build[0] = 0;
     NSDictionary *ad = Dict(b[@"AdapterDetails"]);
     // (and the hold this iPad uses: one remembered as not taking with powerd's ChargeInhibit never stands for iPadOS's own charge limit)
-    return [NSString stringWithFormat:@"%@%@|%s|%llx|%@", HelperBuild(), gSoc ? @"|soc" : @"", build, (unsigned long long)AdapterNow(b).familyCode,
+    // (275: and one remembered with powerd's hold never stands for the SMC's own charge inhibit: "|chte")
+    return [NSString stringWithFormat:@"%@%@|%s|%llx|%@", HelperBuild(), gSoc ? @"|soc" : gSmcHold ? @"|chte" : @"", build, (unsigned long long)AdapterNow(b).familyCode,
             [ad[@"Description"] isKindOfClass:[NSString class]] ? ad[@"Description"] : @""];
 }
 static int gAdapterLevel = -1;                 // Run on Power Adapter: the level this plug-in holds (where the battery was when the cable went in or
@@ -923,6 +1026,7 @@ static void LetGoForStop(BOOL first) {
     if (first) gStopAsked = now;
     if (gPMU) SetPredictiveInhibit(NO);
     SocHoldOff();
+    if (gChteOn) SmcHoldSet(NO);
     gPCIOn = NO; Lower(&gHold); CutOff(now); StayAwakeOff(); BattServiceWatch(NO);
     gNoChargeSince = 0; gStayAwakePaused = NO;
     gPrev = kMSBDChargeAllow;
@@ -1157,7 +1261,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
         Log(@"%@ (%@): battery %d %%, cable %d%@, limit %@%@%@, %@", kActionNames[o.action], why ?: @"check", soc, plugged, raw == plugged ? @"" : @" (read as out: our cut)",
             limitOn ? [NSString stringWithFormat:@"%d %%", limit] : @"off", limitOn && !comeDown ? @" (no coming down)" : @"",
             onAdapter ? [NSString stringWithFormat:@", Run on Power Adapter at %d %%", holdAt] : @"",
-            gPMU ? @"PMU charger: PredictiveChargingInhibit" : gSoc ? @"SMC charger: iPadOS's charge limit" : @"SMC charger: ChargeInhibit");
+            gPMU ? @"PMU charger: PredictiveChargingInhibit" : gSoc ? @"SMC charger: iPadOS's charge limit" : gSmcHold ? @"SMC charger: CHTE" : @"SMC charger: ChargeInhibit");
         if (o.state == kMSBDChargeStateUnstable) Log(@"  ... the power source is unstable: the battery is used down to %d %%, then iPadOS's own charging", MSBDChargeUnstableFloor(holdAt));
         gActionSince = now;
     }
@@ -1312,6 +1416,13 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             if (gState[@"holdIgnored"] && [Dict(gState[@"holdIgnored"])[@"key"] isEqual:HoldKey(b)]) {
                 [gState removeObjectForKey:@"holdIgnored"]; SaveState(); Log(@"the hold takes with this adapter now: no longer remembered as not taking");
             }
+            // (275: the SMC's charge inhibit seen to take: remembered for this iPadOS build, renewed at most once an hour while it holds)
+            NSDictionary *sh = Dict(gState[@"smcHold"]);
+            if (gSmcHold && (!gSmcTookLogged || ![sh[@"key"] isEqual:SmcHoldKey()] || now - [sh[@"at"] doubleValue] > 3600 || now < [sh[@"at"] doubleValue])) {
+                if (!gSmcTookLogged) { gSmcTookLogged = YES; Log(@"the SMC's charge inhibit (CHTE) takes: remembered for this iPadOS build (the next starts hold with it at once)"); }
+                gState[@"smcHold"] = @{ @"key": SmcHoldKey(), @"at": @(now) };
+                SaveState();
+            }
         }
         int raises = MSBDChargeLeverRaisesSince(gLeverRaiseAt[k], MSBD_CHARGE_LEVER_RAISES, now);
         int v = MSBDChargeLeverCheck(chargeIn, chargeIn ? now - MAX(gLeverIn[k], gLeverUp[k]) : 0, gLeverAgain[k] > 0, gLeverAgain[k] > 0 ? now - gLeverAgain[k] : 0,
@@ -1323,6 +1434,16 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             Log(@"self-check: %@ %@: raised again (%d of %d in 6 hours)", inNow, k ? @"during the cut" : @"while on hold", raises, MSBD_CHARGE_LEVER_RAISES);
             if (k) { CutOff(now); gDown = Raise(@"DisableInflow", @"MacStatusBar&Dock Charge Limit (coming down to the limit)"); }
             else { if (gPMU) { SetPredictiveInhibit(NO); gPCIOn = NO; } else Lower(&gHold); HoldOn(nil); }
+        } else if (v == kMSBDLeverIgnored && !k && MSBDChargeHoldToSmc(chargeIn, gPMU, gSoc, gSmcHold, gHoldTook, SmcChteHere())) {
+            // (275: powerd's hold lets charge in on an SMC iPad whose SMC has CHTE: the hold moves there, checked again from now as a new hold)
+            Lower(&gHold); gSmcHold = 1;
+            BOOL ok = SmcHoldSet(YES);
+            // (remembered at once for this iPadOS build: a job started again before CHTE is seen to take -- a come-down under way -- holds with it
+            //  at once instead of checking powerd's hold again; one that CHTE does not take either is given up and remembered with "|chte")
+            gState[@"smcHold"] = @{ @"key": SmcHoldKey(), @"at": @(now) }; SaveState();
+            Log(@"the hold does not take with powerd's ChargeInhibit here (%@, battery %d %%, up %.0f s): the SMC's own charge inhibit (CHTE) instead%@",
+                inNow, soc, now - gLeverUp[0], ok ? @"" : @" (writing it failed: the check decides)");
+            gLeverUp[0] = now; gLeverIn[0] = gLeverAgain[0] = gLeverLook[0] = 0; memset(gLeverRaiseAt[0], 0, sizeof gLeverRaiseAt[0]);
         } else if (v == kMSBDLeverIgnored) {
             // (remembered for the adapter only when charge was seen going in and the hold was never seen to take in this plug-in; unknown, or a hold
             //  that took and then let charge in again and again: this plug-in only)
@@ -1476,7 +1597,8 @@ static void EndIdle(NSString *why) {
     // is left to remove (it would keep charging stopped at its level with the job gone): else the next tick looks again
     double now = [NSDate date].timeIntervalSince1970;
     SocRemoveLeftovers();
-    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;
+    if (gChteOn) SmcHoldSet(NO);
+    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;
     Leftovers idleLo = FindLeftovers();
     if (idleLo.hold || idleLo.cut || gLeftoverInWaySince > 0 || (gCutSeenSince > 0 && !gCutPulsed)) return;
     if (gPMU) SetPredictiveInhibit(NO);
@@ -1511,7 +1633,7 @@ static void FreshCopyIfIdle(NSString *why) {
     double now = [NSDate date].timeIntervalSince1970;
     if (gFreshStartAt > 0 && now - gFreshStartAt < 600) return;
     if (gStopAsked > 0 || MSBDChargeStopping(gStopAsked, now)) return;
-    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;   // (as EndIdle)
+    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;   // (as EndIdle)
     if (gCutSeenSince > 0 || gLeftoverInWaySince > 0) return;   // (a self-check under way)
     NSDictionary *b = BatteryProps();
     if (!b || Int(b, @"AppleRawExternalConnected") != 0) return;
@@ -1527,6 +1649,7 @@ static void Terminate(int sig) {
     // launchctl unload (the prerm) or a shutdown: nothing of ours left behind (the assertions would end with us anyway; the PMU key would not)
     if (gPMU) SetPredictiveInhibit(NO);
     SocHoldOff();
+    if (gChteOn) SmcHoldSet(NO);
     if (gDown) notify_post(MSBD_CHARGE_CUT_ENDING);
     Lower(&gHold); Lower(&gDown); StayAwakeOff();
     if (gStateToken) { notify_set_state(gStateToken, 0); notify_post(MSBD_CHARGE_STATE); }
@@ -1603,9 +1726,19 @@ int main(int argc, char **argv) {
             if (socHere) printf(", policies of ours %d", socOurs);
             printf("\n");
             // the hold remembered as not taking (the job's state file), and this adapter's key (HoldKey, with the hold the job uses on this iPad)
-            int jobSoc = gSoc; gSoc = gBattery && !gPMU && socHere;
+            // (275: the SMC's own charge inhibit: its value, whether the job set it, and whether the hold moved to it on this iPadOS build)
+            NSDictionary *stFile = [NSDictionary dictionaryWithContentsOfFile:@kStateFile], *smcKnown = Dict(stFile[@"smcHold"]);
+            int chte = gBattery && !gPMU ? SmcChteRead() : -1;
+            double smcAt = [smcKnown[@"at"] respondsToSelector:@selector(doubleValue)] ? [smcKnown[@"at"] doubleValue] : 0, nowS = [NSDate date].timeIntervalSince1970;
+            BOOL smcApplies = chte >= 0 && !socHere && [smcKnown[@"key"] isKindOfClass:[NSString class]] &&
+                              MSBDChargeHoldKnownIgnored([smcKnown[@"key"] UTF8String], smcAt, SmcHoldKey().UTF8String, nowS);
+            printf("the SMC's charge inhibit (CHTE): %s%s; the hold moved to it: %s\n", chte < 0 ? "not here" : chte ? "1 (charging inhibited)" : "0",
+                   [stFile[@"chteSet"] boolValue] ? " (set by the job)" : "",
+                   !smcKnown ? "no" : [NSString stringWithFormat:@"%@, %.1f days ago%@", smcKnown[@"key"], (nowS - smcAt) / 86400,
+                                       smcApplies ? @" (applies: the job holds with it)" : @" (not this build, or more than 7 days ago)"].UTF8String);
+            int jobSoc = gSoc, jobSmc = gSmcHold; gSoc = gBattery && !gPMU && socHere; gSmcHold = !gSoc && smcApplies;
             NSString *key = b ? HoldKey(b) : @"(no battery reading)";
-            gSoc = jobSoc;
+            gSoc = jobSoc; gSmcHold = jobSmc;
             NSDictionary *known = Dict([NSDictionary dictionaryWithContentsOfFile:@kStateFile][@"holdIgnored"]);
             NSString *was = [known[@"key"] isKindOfClass:[NSString class]] ? known[@"key"] : nil;
             double at = [known[@"at"] respondsToSelector:@selector(doubleValue)] ? [known[@"at"] doubleValue] : 0, nowT = [NSDate date].timeIntervalSince1970;
@@ -1677,8 +1810,16 @@ int main(int argc, char **argv) {
         // the hold on this iPad: iPadOS's own charge limit where powerd offers it (an SMC iPad whose SMC has CHLS: the A12Z on 18), else as before
         gSoc = 0; gSocWant = -1;
         if (gBattery && !gPMU && SocQueryOurs(NULL)) gSoc = 1;
+        // (275: the SMC's own charge inhibit where a hold with it was seen to take on this iPadOS build: at once, no check of powerd's first)
+        gSmcHold = 0;
+        NSDictionary *smcKnown = Dict(gState[@"smcHold"]);
+        double smcAt = [smcKnown[@"at"] respondsToSelector:@selector(doubleValue)] ? [smcKnown[@"at"] doubleValue] : 0;
+        if (gBattery && !gPMU && !gSoc && [smcKnown[@"key"] isKindOfClass:[NSString class]] &&
+            MSBDChargeHoldKnownIgnored([smcKnown[@"key"] UTF8String], smcAt, SmcHoldKey().UTF8String, now) && SmcChteHere()) gSmcHold = 1;
         Log(@"started (%@ charger, %@)%@", !gBattery ? @"no" : gPMU ? @"PMU" : @"SMC", gRunning ? @"running" : @"idle",
-            gPMU || !gBattery ? @"" : gSoc ? @": the hold is iPadOS's own charge limit" : @": the hold is powerd's ChargeInhibit");
+            gPMU || !gBattery ? @"" : gSoc ? @": the hold is iPadOS's own charge limit" :
+            gSmcHold ? [NSString stringWithFormat:@": the hold is the SMC's own charge inhibit (CHTE; powerd's ChargeInhibit did not reach the charger here, seen %.1f days ago)", (now - smcAt) / 86400] :
+            @": the hold is powerd's ChargeInhibit");
         if (!MSBDIsIPad()) Log(@"not an iPad: nothing to do");
         CFRunLoopSourceRef src = IOPSNotificationCreateRunLoopSource(PowerSourceChanged, NULL);
         if (src) { CFRunLoopAddSource(CFRunLoopGetMain(), src, kCFRunLoopDefaultMode); CFRelease(src); }

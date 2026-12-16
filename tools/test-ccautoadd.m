@@ -133,6 +133,43 @@ int main(int argc, char **argv) {
             CHECK(on.count && off.count && MSBDCCAutoAddListState(on, off, YES) == kMSBDCCListThere, "the M1's real lists of 1 Nov (installed/156-m1/ccmodules.txt): ours in Memory Magic's old place, Memory Magic disabled: there");
         }
 
+        // ---- 1.9.0 (274): the Calculator control, put in Control Center by the same look with markers of its own ----
+        NSString *calc = kMSBDCCCalculatorModuleID;
+        CHECK(![kMSBDCCAutoAddCalcDone isEqualToString:kMSBDCCAutoAddDone] && ![kMSBDCCAutoAddCalcNoRoom isEqualToString:kMSBDCCAutoAddNoRoom], "the Calculator's markers are its own (RAM & CPU's untouched)");
+        CHECK(MSBDCCAutoAddDue(nil, nil, @"1.9.0") && !MSBDCCAutoAddDue(@"added", nil, @"1.9.0") && !MSBDCCAutoAddDue(@"removed", nil, @"1.9.1"), "Calculator: due once; added or removed before: never again, not after an update either");
+        CHECK(!MSBDCCAutoAddDue(nil, @"1.9.0", @"1.9.0") && MSBDCCAutoAddDue(nil, @"1.9.0", @"1.9.1"), "Calculator: no room for 1.9.0: not again in it, looked at again after the update (it waits in Settings > Control Center meanwhile)");
+        CHECK(MSBDCCAutoAddListStateOf(calc, ipad17, @[@"com.apple.FocusUIModule"], NO) == kMSBDCCListAbsent, "Calculator: not in the 17.5's list: absent (RAM & CPU there changes nothing)");
+        CHECK(MSBDCCAutoAddListStateOf(calc, [ipad17 arrayByAddingObject:calc], @[], NO) == kMSBDCCListThere, "Calculator in the list: there");
+        CHECK(MSBDCCAutoAddListStateOf(calc, ipad17, @[@"com.apple.FocusUIModule", calc], NO) == kMSBDCCListRemoved, "Calculator taken out by the user (a disabled control): removed, never back");
+        CHECK(MSBDCCAutoAddListStateOf(calc, ipad2, ipad2Off, YES) == kMSBDCCListAbsent, "Calculator: Memory Magic's tile counts for RAM & CPU only");
+        CHECK(MSBDCCAutoAddListStateOf(nil, ipad2, ipad2Off, YES) == kMSBDCCListAbsent && MSBDCCAutoAddListStateOf(calc, nil, nil, NO) == kMSBDCCListAbsent, "no control or no lists: absent");
+        NSArray *withCalc = MSBDCCAutoAddListWith(ipad2, calc);
+        CHECK(withCalc.count == ipad2.count + 1 && [withCalc.lastObject isEqual:calc] && [[withCalc subarrayWithRange:NSMakeRange(0, ipad2.count)] isEqualToArray:ipad2], "Calculator: at the end of the list, every other control in its order (nothing pushed or moved)");
+        CHECK(MSBDCCAutoAddListWith([ipad2 arrayByAddingObject:calc], calc) == nil && MSBDCCAutoAddListWith(ipad2, nil) == nil && MSBDCCAutoAddListWith(nil, calc) == nil, "Calculator there already, or nothing to add: nothing");
+        CHECK([MSBDCCAutoAddList(ipad2) isEqualToArray:MSBDCCAutoAddListWith(ipad2, kMSBDCCModuleID)], "RAM & CPU's add is the same rule");
+        // room for a 1 x 1 in Apple's grid (15-17): the same rule as RAM & CPU's (a free place, or one more row that still fits)
+        MSBDCCAppleGrid free1 = { YES, 6, 6, 600.0, 84.0, 52.0, {1366.0, 1024.0} };
+        CHECK(MSBDCCAppleGridRoom(free1, &why), "Calculator: a free 1 x 1 place in the rows there: room (added)");
+        MSBDCCAppleGrid full = { YES, 9, 10, 800.0, 84.0, 52.0, {1024.0, 768.0} };
+        CHECK(!MSBDCCAppleGridRoom(full, &why) && [why containsString:@"scroll"], "Calculator: a full Control Center (it would scroll): no room, not added -- it waits in Settings > Control Center (%s)", why.UTF8String);
+        MSBDCCAppleGrid pushes = free1; pushes.othersStay = NO;
+        CHECK(!MSBDCCAppleGridRoom(pushes, &why), "Calculator: it would move another control: no room");
+        MSBDCCBSCGrid bscFree = { 9, 4, 835.0, 85.0, 888.0 }, bscFull = { 12, 4, 835.0, 85.0, 888.0 };
+        CHECK(MSBDCCBSCGridRoom(bscFree, &why) && !MSBDCCBSCGridRoom(bscFull, &why), "Calculator in BigSurCenter: the last row's free place: room; a full last row past the limit: no room");
+        // removal: the Calculator's marker goes where the removal takes it out of Control Center; the user's own removal stays
+        NSDictionary *ccWith = @{@"module-identifiers": [ipad17 arrayByAddingObject:calc], @"disabled-module-identifiers": @[]};
+        NSDictionary *ccUserOut = @{@"module-identifiers": ipad17, @"disabled-module-identifiers": @[calc]};
+        CHECK(MSBDCCAutoAddForgetOnRemovalOf(calc, @"added", @[ccWith], nil), "Calculator \"added\", in the list at the removal: the marker goes (a reinstall adds it again where there is room)");
+        CHECK(!MSBDCCAutoAddForgetOnRemovalOf(calc, @"added", @[ccUserOut], nil) && !MSBDCCAutoAddForgetOnRemovalOf(calc, @"removed", @[ccWith], nil), "Calculator taken out by the user: kept, never back");
+        CHECK(!MSBDCCAutoAddForgetOnRemovalOf(calc, @"added", @[cc17], nil), "Calculator in no list: kept");
+        CHECK(MSBDCCAutoAddForgetOnRemoval(@"there", @[cc17], nil) == MSBDCCAutoAddForgetOnRemovalOf(kMSBDCCModuleID, @"there", @[cc17], nil), "RAM & CPU's forget is the same rule");
+        CHECK(MSBDCCAutoAddLayoutHasModule(a12z, kMSBDCCSSHModuleID, 0) && !MSBDCCAutoAddLayoutHasModule(a12z, calc, 0) && !MSBDCCAutoAddLayoutHasModule(a12z, nil, 0), "18's layout: a module found by its identifier; none of the Calculator (18 never has ours)");
+        // the order at a close: RAM & CPU first
+        CHECK(MSBDCCAutoAddCalcDecidesNow(YES, NO, NO), "only the Calculator is due: it decides at the close");
+        CHECK(MSBDCCAutoAddCalcDecidesNow(YES, YES, NO), "RAM & CPU looked and added nothing (there, removed, no room): the Calculator decides at the same close");
+        CHECK(!MSBDCCAutoAddCalcDecidesNow(YES, YES, YES), "RAM & CPU was just added: the Calculator waits for the next presentation, measured with it");
+        CHECK(!MSBDCCAutoAddCalcDecidesNow(NO, NO, NO), "the Calculator not due: nothing");
+
         printf("test-ccautoadd: %d passed, %d failed\n", passes, fails);
     }
     return fails ? 1 : 0;

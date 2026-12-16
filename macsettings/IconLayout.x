@@ -45,12 +45,20 @@ static void ILLoad(void) {
     NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:kILCachePath];
     gILLandscape = d ? [d mutableCopy] : [NSMutableDictionary dictionary];
 }
+// (1.9.0 WA3, review 270 R10) A web app's key (local.webapp.<16 hex>, common/WebAppsRule.h) whose bundle is gone: msbdwebapp deleted the app and
+// took its key out of the file, but this copy in SpringBoard still has it and would write it back. Dropped before every write (one stat per web app).
+static BOOL ILWebAppGone(NSString *k) {
+    if (k.length != 29 || ![k hasPrefix:@"local.webapp."]) return NO;
+    for (NSUInteger i = 13; i < 29; i++) { unichar c = [k characterAtIndex:i]; if (!((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'))) return NO; }
+    return access([NSString stringWithFormat:@"/var/jb/Applications/%@.app", k].fileSystemRepresentation, F_OK) != 0;
+}
 static void ILSave(void) {
     static BOOL pending = NO;
     if (pending) return;
     pending = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         pending = NO;
+        for (NSString *k in gILLandscape.allKeys) if (ILWebAppGone(k)) [gILLandscape removeObjectForKey:k];
         [gILLandscape writeToFile:kILCachePath atomically:YES];
     });
 }

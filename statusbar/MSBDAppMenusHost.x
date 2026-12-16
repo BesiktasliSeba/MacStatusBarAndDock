@@ -83,6 +83,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/MacPointerStatus.h"
 #include "../common/MacResizeCursor.h"
 #include "../common/PointerAnim.h"
+#include "../common/WebAppsRule.h"   // (1.9.0 WA5: MSBD_WEBAPPS_SHIPPED for File > Add to Dock...)
 #include "../common/StageManagerAvailable.h"
 #include "../common/SettingsRoot.h"
 #include "../common/AlertQueue.h"
@@ -143,6 +144,7 @@ static void DMOpenNativeWindowMenu(UIButton *btn);
 static void DMOpenApp(NSString *bundleID);
 static void DMVPNDisconnect(NEVPNManager *m);
 static BOOL DMWindowedLaunch(NSString *bundleID);
+__attribute__((visibility("hidden"))) void MSBDLaunchNameNoteWindowLaunch(NSString *bundleID);   // (291c, MSBDLegacyEngines.x: the bar names a new window's app from its launch on)
 static BOOL DMHasHomeIcon(NSString *bundleID);
 static BOOL DMWindowedLaunchEligible(NSString *bundleID);
 static void DMLaunchIntoTile(NSString *bundleID, CGRect frame);
@@ -172,6 +174,7 @@ static BOOL DMHasHomeIcon(NSString *bundleID) {
 static void DMLaunchIntoTile(NSString *bundleID, CGRect frame) {   // (the side question was answered before the launch)
     if (!gWindowLaunchUntil) gWindowLaunchUntil = [NSMutableDictionary dictionary];
     gWindowLaunchUntil[bundleID] = @(CACurrentMediaTime() + 4.0);
+    MSBDLaunchNameNoteWindowLaunch(bundleID);   // (291c: the bar names it from now, not once its window is up -- common/LaunchName.h)
     if (CGRectIsNull(frame)) frame = DMNewWindowFrame();
     // (each engine's own launch into a window, at the tile's frame: the cascade then applies the choice when the window appears -- gPreSide --
     //  and the window opens where it goes: MilkyWay4's new window takes gPendingWindowFrame (DMEnlargeNewWindow), Zetsu's adopt the tile, DMPreSideTileFor)
@@ -227,15 +230,17 @@ static BOOL DMWindowedLaunch(NSString *bundleID) {
             return YES;
         }
     }
-    if (DMActiveEngine() == DMEngineMilkyWay) { DMLog([NSString stringWithFormat:@"[windowed] open %@ as a MilkyWay window", bundleID]); DMLaunchAsWindow(bundleID); return YES; }
+    if (DMActiveEngine() == DMEngineMilkyWay) { DMLog([NSString stringWithFormat:@"[windowed] open %@ as a MilkyWay window", bundleID]); MSBDLaunchNameNoteWindowLaunch(bundleID); DMLaunchAsWindow(bundleID); return YES; }
     if (DMActiveEngine() == DMEngineZetsu) {   // size, place and tiling are set when the window appears (DMZetsuAdopt)
         DMLog([NSString stringWithFormat:@"[windowed] open %@ as a Zetsu window", bundleID]);
+        MSBDLaunchNameNoteWindowLaunch(bundleID);   // (291c: named from the request on: a cold start's window comes 1-2 s later)
         DMZetsuLaunch(bundleID);
         DMDismissLibraryForWindow(bundleID);
         return YES;
     }
     CGRect target = DMOpeningWindowFrameFor(bundleID);   // (where a new window opens: the app's own size, Window Size, or Fill -- Aerial 5.x's own remembered frame is corrected by DMCascadeStage)
     if (CGRectIsNull(target)) { [gWindowLaunchUntil removeObjectForKey:bundleID]; return NO; }
+    MSBDLaunchNameNoteWindowLaunch(bundleID);   // (291c: also for the warm start's full-screen first step: it is the app opened)
     if (DMAerialWarmStartIfNeeded(bundleID)) { DMDismissLibraryForWindow(bundleID); return YES; }
     DMLog([NSString stringWithFormat:@"[windowed] open %@ as an Aerial window", bundleID]);
     DMAerialTrigger(bundleID, target);
@@ -568,6 +573,17 @@ static NSArray<NSString *> *DMAMTitlesIn(NSDictionary *snap) {
     for (NSDictionary *m in snap[@"m"]) if ([m isKindOfClass:[NSDictionary class]] && [m[@"t"] isKindOfClass:[NSString class]]) [t addObject:m[@"t"]];
     return t;
 }
+// 1.9.0 WA5 (statusbar/MSBDWebAppDock.m; rules common/WebAppRecord.h): File > Add to Dock... in Safari and Reynard, Settings... of a web app.
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAddToDockRow(NSString *bundleID, NSDictionary *page, NSString **address, NSString **name);
+__attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *address, NSString *name);
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppOpenSettings(NSString *bundleID);
+static BOOL DMAMAddToDockApp(NSString *b) {
+#if MSBD_WEBAPPS_SHIPPED
+    return [b isEqualToString:@"com.apple.mobilesafari"] || [b isEqualToString:@"com.minh-ton.Reynard"];
+#else
+    (void)b; return NO;   // (held: no row, no page kept)
+#endif
+}
 // Validates and normalizes a snapshot dictionary: every field of the expected type, only known menu titles (MSBDAppMenuOrder, each once),
 // at most kMSBDAppMenuMaxItems rows each. nil: not a valid answer for this bundle.
 static NSDictionary *DMAMAskClean(NSDictionary *d, NSString *bundle) {
@@ -594,7 +610,12 @@ static NSDictionary *DMAMAskClean(NSDictionary *d, NSString *bundle) {
         }
         if (n) [menus addObject:@{@"t": m[@"t"], @"r": rows}];
     }
-    return @{@"b": bundle, @"m": menus, @"n": d[@"n"], @"p": d[@"p"], @"partial": @([d[@"partial"] isKindOfClass:[NSNumber class]] && [d[@"partial"] boolValue])};
+    NSMutableDictionary *out = [@{@"b": bundle, @"m": menus, @"n": d[@"n"], @"p": d[@"p"], @"partial": @([d[@"partial"] isKindOfClass:[NSNumber class]] && [d[@"partial"] boolValue])} mutableCopy];
+    // (1.9.0 WA5: Safari's and Reynard's front page -- its address and title only -- for File > Add to Dock...; never logged)
+    NSDictionary *w = [d[@"w"] isKindOfClass:[NSDictionary class]] ? d[@"w"] : nil;
+    if (w && DMAMAddToDockApp(bundle) && [w[@"u"] isKindOfClass:[NSString class]] && [w[@"u"] length] <= 2048
+        && (!w[@"t"] || ([w[@"t"] isKindOfClass:[NSString class]] && [w[@"t"] length] <= 512))) out[@"w"] = @{ @"u": w[@"u"], @"t": w[@"t"] ?: @"" };
+    return out;
 }
 static void DMAMAskSoon(NSString *bundle, double delay);   // (below)
 // Consumes the response bytes of MSBDABChanMenusAsk. Empty bytes mean no answer (switch off, uninjected process, or timeout) and leave current state
@@ -808,6 +829,15 @@ static NSArray *DMAMRows(NSString *bundle, NSString *menu) {
         }
     }
     while (items.lastObject == [NSNull null]) [items removeLastObject];
+    if (DMAMAddToDockApp(bundle) && [menu isEqualToString:kMSBDAppMenuFile]) {   // (1.9.0 WA5: macOS Safari's File > Add to Dock..., its own group)
+        NSString *address = nil, *name = nil;
+        BOOL page = MSBDWebAppAddToDockRow(bundle, snap[@"w"], &address, &name);
+        if (items.count) [items addObject:[NSNull null]];
+        [items addObject:[[DMRow alloc] initWithTitle:@"Add to Dock…" enabled:page handler:DMCloseThen(^{
+            DMLog([NSString stringWithFormat:@"[appmenus] File > Add to Dock… picked in %@", bundle]);   // (not the page: user content, L9)
+            MSBDWebAppAddToDockPick(address, name);
+        })]];
+    }
     return items;
 }
 
@@ -2181,7 +2211,7 @@ MSBD_MENU_BAR_SHARED void DMOpenAppMenu(UIButton *btn) {
     [items addObject:[NSNull null]];
     // "Settings…" like macOS, except in Settings itself, where it would only open the app you are in.
     if (![[app bundleIdentifier] isEqualToString:@"com.apple.Preferences"]) {
-        [items addObject:[[DMRow alloc] initWithTitle:@"Settings…" enabled:YES handler:DMCloseThen(^{ DMOpenAppSettings(app); })]];
+        [items addObject:[[DMRow alloc] initWithTitle:@"Settings…" enabled:YES handler:DMCloseThen(^{ if (!MSBDWebAppOpenSettings([app bundleIdentifier])) DMOpenAppSettings(app); })]];   // (a web app: its own page, 1.9.0 WA5)
         // (An "App Permissions…" row used to follow here. iOS has no URL for one app's privacy permissions -- Privacy is organised by
         // category (Camera, Photos, ...), not by app -- so it could only open the same page as "Settings…"; the owner asked for it to go.)
         [items addObject:[NSNull null]];

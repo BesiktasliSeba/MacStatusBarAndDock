@@ -16,6 +16,7 @@ static void SimJobIdleEnd(void);   // (the job's clean end when nothing is set: 
 #define MSBD_CHARGE_SOC_SIM   // (powerd's SOC-limit service is played below)
 #define MSBD_CHARGE_LOCK_SIM  // (the job's one-at-a-time lock is played below: every simulated process is this one real process)
 #define MSBD_CHARGE_PREFSD_SIM   // (cfprefsd's processes are played below: SimPrefsdRestart)
+#define MSBD_CHARGE_SMC_SIM   // (275: the SMC's CHTE key is played below: SmcChteHere / SmcChteRead / SmcChteWrite)
 static int gSimFreshStarts;   // the job asked to start over as a fresh process (chargehelper/main.m FreshCopyIfIdle): played as an exec that failed
 #define MSBD_CHARGE_FRESH_START(path, argv) do { (void)(path); (void)(argv); gSimFreshStarts++; errno = ENOEXEC; } while (0)
 // The job's own later looks on the main queue (main.m: the blip grace's look MSBD_CHARGE_BLIP_GRACE + 1 s on, "another adapter" at once): kept with
@@ -98,7 +99,10 @@ static int SimSocHolds(void) {
     for (int i = 0; i < gSimSocN; i++) if (gSimSoc[i].live && gSimSoc[i].soc > 0 && B.soc + 0.5 >= gSimSoc[i].soc) return 1;
     return 0;
 }
-static int SimHoldTakes(void) { return (!B.allowCharge && B.holdObeyed) || (B.pci && B.pciObeyed) || SimSocHolds(); }
+// 275: the SMC's own charge inhibit, CHTE (the M2 on 16.6, 15 Dec: present, written through the AppleSMC user client, outlives the job and
+// powerd's restarts). gSimChteHere: the SMC has it; gSimChteObeyed: charging stops while it is 1; gSimChteFailWrite: writes refused.
+static int gSimChteHere, gSimChteObeyed = 1, gSimChte, gSimChteWrites, gSimChteFailWrite;
+static int SimHoldTakes(void) { return (!B.allowCharge && B.holdObeyed) || (B.pci && B.pciObeyed) || SimSocHolds() || (gSimChte && gSimChteObeyed); }
 static int SimCutTakes(void) { return !B.allowInflow && B.cutObeyed; }
 // After a hold ends, as the iPads showed it (1.8.8.1, review of BATTWHY; 0 for the other tests: the end at once): the battery keeps the hold's
 // reason bit gSimHoldBitLinger s more (the A12Z's bit 24 went within 20 s of the policy, the cut's bits within 10 s) and charges again only
@@ -499,7 +503,7 @@ static void SimSettingsWrite(NSString *key, id value, int note) {
 static const char *gSimOS = "15.6.1";
 int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size_t newlen) {
     const char *v = !strcmp(name, "hw.machine") ? "iPad13,5" : !strcmp(name, "kern.osproductversion") ? gSimOS
-                  : !strcmp(name, "kern.osversion") ? (!strcmp(gSimOS, "18.5") ? "22F76" : "19G82") : NULL;
+                  : !strcmp(name, "kern.osversion") ? (!strcmp(gSimOS, "18.5") ? "22F76" : !strcmp(gSimOS, "16.6") ? "20G75" : "19G82") : NULL;
     if (!v || !oldp || !oldlenp) { errno = ENOENT; return -1; }
     snprintf(oldp, *oldlenp, "%s", v); *oldlenp = strlen(v) + 1;
     return 0;
@@ -508,6 +512,12 @@ int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size
 // ---- the iPads as read on 1-6 Nov (adapter kinds: 0xe0024005 the SMC iPads' USB-C, 0xe0004003 a "usb brick")
 static void SimM1(void) { B = (SimBattery){ 1, 1, 0, 1, 1, 17, (long long)0xFFFFFFFFE0024005ULL, "", 80, 7044, 2500, 150, 1, 1, 0 }; gSimOS = "15.6.1"; }
 static void SimA12Z(void) { B = (SimBattery){ 1, 0, 0, 1, 1, 16, (long long)0xFFFFFFFFE0024005ULL, "", 80, 8444, 2500, 120, 1, 1, 0 }; gSimOS = "18.5"; }
+// the M2 on 16.6 with its 15 W PD charger (275, 15 Dec): an SMC iPad whose charger ignores powerd's ChargeInhibit (1.7-1.8 A in under it), obeys
+// the cut, has no SOC-limit service, and has CHTE, which stops charging
+static void SimM2(void) {
+    B = (SimBattery){ 1, 0, 0, 1, 1, 15, (long long)0xFFFFFFFFE000400AULL, "pd charger", 80, 8000, 1800, 420, 1, 1, 0 }; gSimOS = "16.6";
+    gSimChteHere = 1; gSimChteObeyed = 1; gSimChte = 0;
+}
 static void SimIPad2(void) { B = (SimBattery){ 0, 0, 1, 1, 1, 10, (long long)0xFFFFFFFFE0004003ULL, "usb brick", 80, 6476, 1300, 150, 1, 1, 0 }; gSimOS = "16.7.7"; }
 // the 17.5 on its 5-10 W brick (run72: held, came down) and on the 19 W adapter of 6 Nov (93 % -> 100 % under the job's cut)
 static void SimIPad17(int pd) {
@@ -569,6 +579,11 @@ static BOOL JobLockTake(void) {
     return YES;
 }
 static void JobLockRelease(void) { if (gSimLockPid == getpid()) gSimLockPid = 0; }   // (the job ended at its start: its process gone, as a real one is)
+
+// ---- the SMC's CHTE key as the job reads and writes it (chargehelper/main.m, MSBD_CHARGE_SMC_SIM)
+static BOOL SmcChteHere(void) { return gSimChteHere != 0; }
+static int SmcChteRead(void) { return gSimChteHere ? gSimChte : -1; }
+static BOOL SmcChteWrite(int v) { if (!gSimChteHere || gSimChteFailWrite) return NO; gSimChteWrites++; gSimChte = v; return YES; }
 
 // ---- the job's calls to powerd's SOC-limit service (chargehelper/main.m, MSBD_CHARGE_SOC_SIM)
 static int gSimSocCalls;

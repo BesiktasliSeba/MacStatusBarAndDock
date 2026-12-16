@@ -16,6 +16,8 @@
 # SpaceAttribution's (18.5), IconServices' ISBundleIdentifierIcon (16.7.7), LSApplicationRecord's (both).
 # 15 Dec 2026 (the Dock stays put while a window opens or closes, statusbar/MSBDWindowCore.x EngineDockTurn): its two SpringBoard
 # methods read from the four IPSWs the same way as on 30 Nov (the method list entry found by the method's address; nothing run).
+# 16 Dec 2026 (291h, 1.9.0 RC 6, StatusBarSettingsRow.x WebAppsRepeat): -[PSURLManager processURL:animated:fromSearch:withCompletion:]
+# read from the four IPSWs the same way (Preferences; 18.5 from the Cryptex1,SystemOS cache): the same types on all four.
 # Read by tools/test-hooktypes.sh. A method a version does not have has no line for that version; hooks whose methods are not read yet are
 # in hooktypes-unread.txt, other tweaks' classes in hooktypes-thirdparty.txt.
 # <iPadOS version> <TAB> -[Class selector] <TAB> <types as the runtime reports them> [<TAB> inherited -[Superclass selector] ...]
@@ -133,6 +135,7 @@
 15.6.1	-[PSUIPrefsListController updateSearchResultsForSearchController:]	v24@0:8@16
 15.6.1	-[PSUIPrefsListController viewDidAppear:]	v20@0:8B16
 15.6.1	-[PSUIPrefsListController viewDidLayoutSubviews]	v16@0:8
+15.6.1	-[PSURLManager processURL:animated:fromSearch:withCompletion:]	v40@0:8@16B24B28@?32
 15.6.1	-[SBAppSwitcherPageView layoutSubviews]	v16@0:8
 15.6.1	-[SBAppSwitcherPageView setMaskedCorners:]	v24@0:8Q16
 15.6.1	-[SBApplication _didExitWithContext:]	v24@0:8@16
@@ -453,6 +456,7 @@
 16.7.7	-[PSUIPrefsListController updateSearchResultsForSearchController:]	v24@0:8@16
 16.7.7	-[PSUIPrefsListController viewDidAppear:]	v20@0:8B16
 16.7.7	-[PSUIPrefsListController viewDidLayoutSubviews]	v16@0:8
+16.7.7	-[PSURLManager processURL:animated:fromSearch:withCompletion:]	v40@0:8@16B24B28@?32
 16.7.7	-[SBAppResizeGrabberView layoutSubviews]	v16@0:8
 16.7.7	-[SBAppSwitcherPageView layoutSubviews]	v16@0:8
 16.7.7	-[SBAppSwitcherPageView setMaskedCorners:]	v24@0:8Q16
@@ -808,6 +812,7 @@
 17.5.1	-[PSUIPrefsListController updateSearchResultsForSearchController:]	v24@0:8@16
 17.5.1	-[PSUIPrefsListController viewDidAppear:]	v20@0:8B16
 17.5.1	-[PSUIPrefsListController viewDidLayoutSubviews]	v16@0:8
+17.5.1	-[PSURLManager processURL:animated:fromSearch:withCompletion:]	v40@0:8@16B24B28@?32
 17.5.1	-[SBAppResizeGrabberView layoutSubviews]	v16@0:8
 17.5.1	-[SBAppSwitcherPageView layoutSubviews]	v16@0:8
 17.5.1	-[SBAppSwitcherPageView setMaskedCorners:]	v24@0:8Q16
@@ -1136,6 +1141,7 @@
 18.5	-[PSListController viewWillAppear:]	v20@0:8B16
 18.5	-[PSListItemsController itemsFromParent]	@16@0:8
 18.5	-[PSSystemConfigurationDynamicStoreEthernetWatcher hasEthernetNetworkInterfaces]	B16@0:8
+18.5	-[PSURLManager processURL:animated:fromSearch:withCompletion:]	v40@0:8@16B24B28@?32
 18.5	-[SAAppSizer startObservingWithScanOptions:updateHandler:]	v32@0:8Q16@?24
 18.5	-[SAAppSizer startObservingWithUpdateHandler:]	v24@0:8@?16
 18.5	-[SBAppResizeGrabberView layoutSubviews]	v16@0:8

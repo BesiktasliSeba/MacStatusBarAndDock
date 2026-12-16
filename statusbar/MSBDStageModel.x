@@ -2888,6 +2888,15 @@ MSBD_STAGE_MODULE_SHARED id DMSMIPadStageShown(void) {
     if (DMSMHomeStateOf(DMSMHomeCurrentState(), &env, &st)) return DMSMShownMainStage();
     return DMFrontApp() ? DMSMFrontStage() : nil;
 }
+// The iPad's own screen at its Home Screen, as its switcher's layout state says (environment 1; NO where that state cannot be read). 291c (P24,
+// iPadOS 18.5): after a respring the desktop that came back went away again and the iPad sat at its Home Screen, while SpringBoard still named the
+// stage's first app (Settings) as its front app -- so "a front app" read as "a stage on screen": the menu bar named that stage's newest window (a
+// web app) over the empty desktop, and a Dock tap on that app was taken for "already in the stage on screen, forward" (nothing came; a tap on
+// another app of the stage brought it back). Any app the same way. At the Home Screen no stage of the iPad is on screen, whatever the front app.
+MSBD_STAGE_MODULE_SHARED BOOL DMSMIPadAtHome(void) {
+    long long env = 0; id st = nil;
+    return DMSMHomeStateOf(DMSMHomeCurrentState(), &env, &st) && env == 1;
+}
 MSBD_STAGE_MODULE_SHARED id DMSMFrontStageOnDisplay(id identity) {   // (the stage the iPad shows; on another display the most recent stage there)
     if (DMSMIsMainIdentity(identity)) { id shown = DMSMShownMainStage(); if (shown) return shown; }
     for (id al in DMSMRecentStages()) {

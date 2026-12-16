@@ -2088,6 +2088,18 @@ static void DMSMRestoreEarlyTick(int n) {
     if (gSMCheckOK) DMSMRestoreDesktopTick();
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMRestoreEarlyTick(n + 1); });
 }
+#if DEBUG
+// (291c, P24, debug: whether the desktop asked for after the start is on the iPad's screen 2 s later -- the re-check rows tell a restore that did
+//  not come from a Home that came after it)
+static void DMSMRestoreLookLater(NSString *what) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        long long env = 0; id st = nil;
+        BOOL read = DMSMHomeStateOf(DMSMHomeCurrentState(), &env, &st);
+        DMLog([NSString stringWithFormat:@"[smhome] after the start, 2 s after %@: the iPad shows %@ (environment %lld%@; SpringBoard's front app %@)", what,
+               DMSMShownMainStage() ? @"the desktop" : @"no stage", env, read ? @"" : @", not readable", [DMFrontApp() bundleIdentifier] ?: @"none"]);
+    });
+}
+#endif
 MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     DMSMRoomTick();
     if (gSMRestoreDone || !gSMHomeOn || !DMSMFree() || gSMHomeStart <= 0) return;
@@ -2157,6 +2169,9 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
         gSMRequestQuiet = NO;
         if (front) { DM_FEATURE_MARK("sm-desktop-back-after-respring"); DMSMFitAdoptRestored(tiled); }
         DMLog([NSString stringWithFormat:@"[smhome] after the start: %@'s %lu window(s) %@", DMMSWDeskName(gMSWCur), (unsigned long)cw.count, front ? @"come back by themselves" : @"could not be asked for -- they come back with the first app opened"]);
+#if DEBUG
+        if (front) DMSMRestoreLookLater(@"the desktop's request");
+#endif
         return;
     }
     // The desktop: the most recent stage on the iPad with a window that is not minimized, not an app in full screen sent to the background (as the
@@ -2193,6 +2208,9 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     gSMRequestQuiet = NO;
     if (ok) { DM_FEATURE_MARK("sm-desktop-back-after-respring"); DMSMFitAdoptRestored(tiled); }   // (Fit to Window takes them as they come back)
     DMLog([NSString stringWithFormat:@"[smhome] after the start: the desktop's %lu window(s) %@ (%@)", (unsigned long)rows.count, ok ? @"come back by themselves" : @"could not be asked for -- they come back with the first app opened", [names componentsJoinedByString:@", "]]);
+#if DEBUG
+    if (ok) DMSMRestoreLookLater(@"the desktop's request");
+#endif
 }
 
 // ---- install (once, from the start-up self-check, after the engine's hooks) ----------------------------------------------------------------------

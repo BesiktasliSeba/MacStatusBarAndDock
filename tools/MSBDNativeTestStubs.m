@@ -231,6 +231,10 @@ MSBD_INTERNAL void MSBDCoreNativeHooksInit(void) { if (gMSBDStubNativeHooksInitH
 MSBD_INTERNAL void MSBDCoreNativeMenuBarChanged(void) {}
 MSBD_INTERNAL void MSBDCoreOpenHomeFolder(id icon, NSString *what) { (void)icon; (void)what; }
 MSBD_INTERNAL void MSBDCoreOpenSettingsLink(NSString *link) { (void)link; }
+// 1.9.0 WA5 (statusbar/MSBDWebAppDock.m, not linked here): Finder's web apps -- none on the Mac (no record), so Finder lists, names and copies as before.
+__attribute__((visibility("hidden"))) NSString *MSBDWebAppIDAtPath(NSString *path, BOOL *alias) { (void)path; if (alias) *alias = NO; return nil; }
+__attribute__((visibility("hidden"))) NSArray<NSDictionary *> *MSBDWebAppRecordApps(void) { return @[]; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAliasFor(NSString *src, NSString **target, NSString **aliasName) { (void)src; (void)target; (void)aliasName; return NO; }
 MSBD_INTERNAL double MSBDCoreProcessAge(void) { return gMSBDStubProcessAgeHook ? gMSBDStubProcessAgeHook() : 3600.0; }
 MSBD_INTERNAL id MSBDCoreProxyForBundle(NSString *bundleID) { (void)bundleID; return nil; }
 MSBD_INTERNAL void MSBDCoreResignWindowedKeyboards(NSString *exceptBundle) { (void)exceptBundle; }
@@ -436,6 +440,8 @@ MSBD_INTERNAL BOOL MSBDCoreBridgeSendTo(id scene, NSString *bundleID, unsigned l
 MSBD_INTERNAL BOOL MSBDCoreBridgeSend(NSString *bundleID, unsigned long channel, uint64_t word, NSData *data, dispatch_queue_t queue, void (^answer)(NSArray<NSNumber *> *reports, NSData *answerData)) {
     (void)bundleID; (void)channel; (void)word; (void)data; (void)queue; (void)answer; return NO;
 }
+
+MSBD_INTERNAL UIUserInterfaceStyle MSBDCCCore_DMSystemInterfaceStyle(void) { return UIUserInterfaceStyleLight; }   // (261: the nested folder menus' appearance, StatusBar.x)
 
 #ifdef MSBD_STUB_M05_ONLY
 MSBD_INTERNAL NSSet<NSString *> *MSBDFinderHiddenApps(void) { return [NSSet set]; }

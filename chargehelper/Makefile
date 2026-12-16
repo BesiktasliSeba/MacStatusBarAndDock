@@ -10,7 +10,8 @@ include $(THEOS)/makefiles/common.mk
 
 # The Charge Limit's job (launchd com.besiktasliseba.chargelimit, root): holds the battery at the limit set in Settings > Battery > Battery Health &
 # Charging (common/ChargeLimit.h). Its entitlements: the battery service's own write permission, for PredictiveChargingInhibit on the PMU iPads
-# (as PowerUIAgent has it); powerd's assertions need root only.
+# (as PowerUIAgent has it); powerd's assertions need root only. 275: the AppleSMC user client (applesmc.user-access, user-client class
+# AppleSMCClient, as powerd and smcDiagnose have them) for the SMC's own charge inhibit CHTE where powerd's hold does not reach the charger.
 TOOL_NAME = msbdcharge
 msbdcharge_FILES = main.m
 msbdcharge_CFLAGS = -Wall -fobjc-arc

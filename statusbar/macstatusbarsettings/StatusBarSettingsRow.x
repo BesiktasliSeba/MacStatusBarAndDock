@@ -27,6 +27,8 @@
 #import "../../common/SettingsRoot.h"
 #import "../../common/SidebarScroll.h"   // (a page opened at launch keeps its row on screen in the sidebar)
 #import "../../common/OptPerfIcon.h"   // (the Optimize Performance row's icon, 1.8.9.2)
+#import "../../common/WebAppsIcon.h"   // (the Web Apps row's icon, 1.9.0 291e)
+#import "../../common/WebAppLinkPlace.h"   // (291f: a Web Apps link's place on the Web Apps page, kept from this request's re-checks)
 #import "../../common/MainListRows.h"   // (where the rows go, from the main list read once -- never the row Settings fills in on its own queue: 1.7.9)
 
 #define kRowID        @"MAC_STATUS_BAR"
@@ -34,6 +36,7 @@
 #define kDesktopRowID @"MAC_DESKTOP"   // (1.7.5: the Desktop page, right after Status Bar, before Windows & Multitasking -- MSBDesktopListController)
 #define kOptPerfRowID @"MAC_OPTIMIZE_PERFORMANCE"   // (1.8.9.2: Optimize Performance & Memory Monitor, directly under Accessibility)
 #define kLockScreenRowID @"MAC_LOCK_SCREEN"   // (1.8.9.5: Mac Lock Screen, directly above iPadOS's Home Screen row in the sidebar)
+#define kWebAppsRowID @"MAC_WEB_APPS"   // (1.9.0, 291e ADD 1: Web Apps, directly under Optimize Performance -- the same bundle, MSBWebAppsController)
 #define kDockRowID    @"DOCK_MAGNIFICATION"
 #define kBundlePath   @"/var/jb/Library/PreferenceBundles/MacStatusBarPrefs.bundle"
 #define kPSLinkListCell 2
@@ -191,6 +194,39 @@ static BOOL gOptPerfRowListed = NO;
 __attribute__((visibility("default"))) BOOL MSBDOptimizePerformanceRowListed(void) {
     return gOptPerfRowListed;
 }
+// The Web Apps row (1.9.0, 291e ADD 1; KT 16 Dec ~09:40: "it should go below accessibility or optimize performance"): directly under Optimize
+// Performance in Settings' sidebar on 15-17 (common/MainListRows.h MSBDMLWebAppsAnchor), after it in our group in General on 18; a plain link to
+// the Web Apps page (MSBWebAppsController, in the bundle only while Web Apps is shipped: held, no row). Its icon: our own drawing in Apple's tile
+// style (common/WebAppsIcon.h), the same in light and dark mode.
+static UIImage *MakeWebAppsIcon(void) {
+    static UIImage *cached = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cached = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            MSBDDrawWebAppsIcon(ctx.CGContext, 29.0);
+        }];
+    });
+    return cached;
+}
+static PSSpecifier *MakeWebAppsRow(Class detail) {
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    row.identifier = kWebAppsRowID;
+    [row setProperty:kWebAppsRowID forKey:@"id"];
+    [row setProperty:@YES forKey:@"hasSelectionStyle"];
+    UIImage *icon = MakeWebAppsIcon();
+    if (icon) [row setProperty:icon forKey:@"iconImage"];
+    return row;
+}
+static Class WebAppsPage(void) { return PrefsBundle() ? NSClassFromString(@"MSBWebAppsController") : Nil; }   // (Nil: Web Apps held in this build)
+static BOOL gWebAppsRowListed = NO;
+// Whether the Web Apps row is in Settings' list: where it is, the Status Bar page has no Web Apps row of its own (MSBRootListController.m
+// MSBWebAppsRowListed) and sends its Web Apps links here (MSBDOpenWebAppsRow).
+__attribute__((visibility("default"))) BOOL MSBDWebAppsRowListed(void) {
+#if DEBUG
+    if (access("/tmp/msb-nowebrow", F_OK) == 0) return NO;   // (debug: the Status Bar page as if the row were not listed -- its own row to the page)
+#endif
+    return gWebAppsRowListed;
+}
 // The Mac Lock Screen row (1.8.9.5: directly above iPadOS's Home Screen row in Settings' sidebar on 15-17, our group in General on 18):
 // a plain link to its page (MSBMacLockScreenController).
 static PSSpecifier *MakeLockScreenRow(Class detail) {
@@ -271,6 +307,15 @@ static void InsertOptPerfRow(PSListController *list) {
     [list insertSpecifier:MakeOptPerfRow(detail) atIndex:at animated:NO];
     gOptPerfRowListed = YES;
 }
+static void InsertWebAppsRow(PSListController *list) {   // (after Optimize Performance's insert, so it goes directly under it)
+    NSArray *ids = MSBDMLIdentifiers(list, [list specifiers]);
+    if (MSBDMLIndexOf(ids, kWebAppsRowID, NO) != NSNotFound) { gWebAppsRowListed = YES; return; }
+    NSInteger at = MSBDMLWebAppsAnchor(ids);
+    Class detail = WebAppsPage();
+    if (at == NSNotFound || !detail) return;
+    [list insertSpecifier:MakeWebAppsRow(detail) atIndex:at animated:NO];
+    gWebAppsRowListed = YES;
+}
 static void InsertLockScreenRow(PSListController *list) {
     NSArray *ids = MSBDMLIdentifiers(list, [list specifiers]);
     if (MSBDMLIndexOf(ids, kLockScreenRowID, NO) != NSNotFound) { gLockScreenRowListed = YES; return; }
@@ -286,7 +331,7 @@ static void InsertRow(PSListController *list) {
     // (the rows' identifiers read once, never the Apple Account row Settings is filling in on its own queue right after a reload -- reading every
     //  row then crashed Settings, 17.5.1: common/MainListRows.h)
     NSArray *ids = MSBDMLIdentifiers(list, specs);
-    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); InsertLockScreenRow(list); MSAMHideMainNow(list); return; }   // already there
+    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); InsertWebAppsRow(list); InsertLockScreenRow(list); MSAMHideMainNow(list); return; }   // already there
     NSInteger anchor = MSBDMLAnchor(ids, kDockRowID, nil);
     BOOL newOS = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17;   // (15/16: exactly as before)
     if (anchor == NSNotFound && newOS) anchor = MSBDMLTop(MSBDMLCellTypes(list, specs));   // (only ever the main list: this runs from PSUIPrefsListController alone)
@@ -310,6 +355,7 @@ static void InsertRow(PSListController *list) {
     InsertDesktopRow(list);
     InsertWindowsRow(list);
     InsertOptPerfRow(list);
+    InsertWebAppsRow(list);
     InsertLockScreenRow(list);
     MSAMHideMainNow(list);
 }
@@ -334,7 +380,7 @@ static void InsertRow(PSListController *list) {
 - (id)specifierForID:(NSString *)identifier {
     static BOOL inserting = NO;
     id r = %orig;
-    if (!r && !inserting && ([identifier isEqualToString:kRowID] || [identifier isEqualToString:kWindowsRowID] || [identifier isEqualToString:kDesktopRowID] || [identifier isEqualToString:kOptPerfRowID] || [identifier isEqualToString:kLockScreenRowID])) {
+    if (!r && !inserting && ([identifier isEqualToString:kRowID] || [identifier isEqualToString:kWindowsRowID] || [identifier isEqualToString:kDesktopRowID] || [identifier isEqualToString:kOptPerfRowID] || [identifier isEqualToString:kWebAppsRowID] || [identifier isEqualToString:kLockScreenRowID])) {
         inserting = YES;
         InsertRow((PSListController *)self);
         inserting = NO;
@@ -368,31 +414,38 @@ static void InsertOptPerfRow18(PSListController *page) {
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBOptimizePerformanceController") : Nil;
     if (detail) MSBDG18Put(page, @[MakeOptPerfRow(detail)], @[kPLRowID, kDesktopRowID, kWindowsRowID, @"MSBD_PL_DockMagnificationPrefs", kLockScreenRowID]);
 }
+static void InsertWebAppsRow18(PSListController *page) {   // (right after Optimize Performance in our group: where our other rows go on 18)
+    if (MSBDG18Has(page, kWebAppsRowID)) return;
+    Class detail = WebAppsPage();
+    if (detail) MSBDG18Put(page, @[MakeWebAppsRow(detail)], @[kPLRowID, kDesktopRowID, kWindowsRowID, @"MSBD_PL_DockMagnificationPrefs", kLockScreenRowID, kOptPerfRowID]);
+}
 static void InsertRow18(PSListController *page) {
     gRowID = kPLRowID;
     WatchRowValue(page);
-    if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); InsertLockScreenRow18(page); InsertOptPerfRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
+    if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); InsertLockScreenRow18(page); InsertOptPerfRow18(page); InsertWebAppsRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBRootListController") : Nil;
     if (detail) MSBDG18PutInPlaceOf(page, MakeRow(detail, kPLRowID), @[], kPLRowID, @"MacStatusBarPrefs");   // (first in the group)
     InsertDesktopRow18(page);
     InsertWindowsRow18(page);
     InsertLockScreenRow18(page);
     InsertOptPerfRow18(page);
+    InsertWebAppsRow18(page);
 }
 %group General18
 %hook PSGGeneralController
 - (id)specifiers {
     id specs = %orig;
     if (![specs isKindOfClass:[NSArray class]]) return specs;
-    BOOL ours = NO, listed = NO, windows = NO, desktop = NO, optPerf = NO, lockScreen = NO;   // (ours there and PreferenceLoader's gone: nothing to do -- read from the list handed out, never asked again here)
+    BOOL ours = NO, listed = NO, windows = NO, desktop = NO, optPerf = NO, lockScreen = NO, webApps = !WebAppsPage();   // (held: no row to wait for)   // (ours there and PreferenceLoader's gone: nothing to do -- read from the list handed out, never asked again here)
     for (id sp in specs) {
         if ([MSBDG18Ident(sp) isEqualToString:kPLRowID]) { if (MSBDG18IsOurs(sp)) ours = YES; else listed = YES; }
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kWindowsRowID]) windows = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kDesktopRowID]) desktop = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kOptPerfRowID]) optPerf = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kLockScreenRowID]) lockScreen = YES;
+        if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kWebAppsRowID]) webApps = YES;
     }
-    if (ours && !listed && windows && desktop && optPerf && lockScreen) return specs;
+    if (ours && !listed && windows && desktop && optPerf && lockScreen && webApps) return specs;
     // (once the list is handed out, on the next turn of the main loop; asked for again and again while it is built: one try a second at most)
     static const void *kTriedKey = &kTriedKey;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
@@ -413,7 +466,7 @@ static void General18TryInit(void) {
     Class c = objc_getClass("PSGGeneralController");
     if (!c) return;
     done = YES;
-    if (MSBDG18PageOK(c)) { %init(General18); gWindowsRowListed = YES; gDesktopRowListed = YES; gOptPerfRowListed = YES; gLockScreenRowListed = YES; }   // (the Desktop, Windows & Multitasking, Mac Lock Screen and Optimize Performance rows go in with General's list from now on)
+    if (MSBDG18PageOK(c)) { %init(General18); gWindowsRowListed = YES; gDesktopRowListed = YES; gOptPerfRowListed = YES; gLockScreenRowListed = YES; gWebAppsRowListed = WebAppsPage() != Nil; }   // (the Desktop, Windows & Multitasking, Mac Lock Screen and Optimize Performance rows go in with General's list from now on)
 }
 static void General18ImageAdded(const struct mach_header *mh, intptr_t slide) {
     static atomic_int queued = 0;
@@ -459,8 +512,8 @@ static NSString *StackText(UINavigationController *nav) {
 // on the Windows & Multitasking page (its own row in the main list, MAC_WINDOWS), the others on the Status Bar page. 3 = the Windows & Multitasking
 // page itself (SpringBoard's notices that send to Enable Windowing), no row on it; 0 = the Status Bar page.
 static Class InnerClass(uint32_t target) { return NSClassFromString(target == 2 ? @"MSBEngineListController" : @"MSBGoAppsController"); }
-static Class PageClass(uint32_t target) { return NSClassFromString(target == 5 ? @"MSBMacLockScreenController" : target == 4 ? @"MSBOptimizePerformanceController" : (target == 2 || target == 3 ? @"MSBWindowsListController" : @"MSBRootListController")); }
-static NSString *PageRowID(uint32_t target) { return target == 5 ? kLockScreenRowID : target == 4 ? kOptPerfRowID : (target == 2 || target == 3 ? kWindowsRowID : gRowID); }
+static Class PageClass(uint32_t target) { return NSClassFromString(target == 6 ? @"MSBWebAppsController" : target == 5 ? @"MSBMacLockScreenController" : target == 4 ? @"MSBOptimizePerformanceController" : (target == 2 || target == 3 ? @"MSBWindowsListController" : @"MSBRootListController")); }
+static NSString *PageRowID(uint32_t target) { return target == 6 ? kWebAppsRowID : target == 5 ? kLockScreenRowID : target == 4 ? kOptPerfRowID : (target == 2 || target == 3 ? kWindowsRowID : gRowID); }
 static BOOL InnerRowMatches(PSSpecifier *sp, uint32_t target) {
     if (target == 2) return [[sp propertyForKey:@"key"] isEqual:@"windowEngine"];
     return [[sp identifier] isEqualToString:@"GO_APPS"];
@@ -524,6 +577,19 @@ static void ShowSidebarRow(UITableView *t, NSIndexPath *ip) {
     SBRowLog([NSString stringWithFormat:@"our row put on screen in the sidebar (the page was shown already; it was at y %.0f-%.0f, the list showed %.0f-%.0f)",
               CGRectGetMinY(r), CGRectGetMaxY(r), CGRectGetMinY(seen), CGRectGetMaxY(seen)]);
 }
+// 291f: the Web Apps page's link place (MSBWebAppsController +msb_linkPlaceState, only in exactly that shape; none: no place) and its own
+// -msb_takePending (the place shown once the page is settled), by name: the page lives in the Settings bundle, loaded with Settings' page.
+static int WebAppsLinkState(void) {
+    Class c = WebAppsPage();
+    Method m = c ? class_getClassMethod(c, sel_registerName("msb_linkPlaceState")) : NULL;
+    return m && !strcmp(method_getTypeEncoding(m), "i16@0:8") ? ((int (*)(id, SEL))objc_msgSend)((id)c, sel_registerName("msb_linkPlaceState")) : MSBDWebAppLinkNone;
+}
+static BOOL WebAppsPageCall(UIViewController *pg, const char *sel) {
+    Method m = pg ? class_getInstanceMethod(object_getClass(pg), sel_registerName(sel)) : NULL;
+    if (!m || strcmp(method_getTypeEncoding(m), "v16@0:8")) return NO;
+    ((void (*)(id, SEL))objc_msgSend)(pg, sel_registerName(sel));
+    return YES;
+}
 static void OpenPage(int attempt, uint32_t target) {
     // (iPadOS 18, SwiftUI root: SpringBoard opens the page and the place on it by Settings' own link -- common/SettingsRoot.h -- and asks nothing
     //  here; a request that still comes -- an older SpringBoard part -- has no main list to pick our row from: left)
@@ -543,14 +609,22 @@ static void OpenPage(int attempt, uint32_t target) {
         [list tableView:t didSelectRowAtIndexPath:ip];
     } else {
         ShowSidebarRow(t, ip);   // (the page is shown already: Settings put it back itself as it started, or it was open)
-        if (target == 0 || target == 3 || target == 4 || target == 5) {
+        if (target == 0 || target == 3 || target == 4 || target == 5 || target == 6) {
             // (already there: the page itself on top -- one of its lists put away, as its row's tap shows it: the Window Engine picker on the
             //  Windows & Multitasking page; Go Menu > Apps, Status Bar Style... on the Status Bar page. Until 1.6.0~rc4 the Status Bar page (place 0:
             //  Take Me There, the crash notice's Open Settings) counted as there while one of its lists was on top, and that list stayed: M1
             //  15.6.1, RC check)
             UIViewController *pg = FindController(top, PageClass(target));
             UINavigationController *nav = pg.navigationController;
+            // (291f, place 6: a Web Apps link's place -- an app's page, the Add sheet -- that page has just shown stays; one that waits is shown
+            //  there, after the way back to the page when needed (its -viewDidAppear: shows it). Until 291f this re-check popped the app's page a link
+            //  had pushed, a moment after: the candidate rows showed the Web Apps list, 15.6.1 and 17.5.1. common/WebAppLinkPlace.h)
+            // (291h, ADD 1: kept, and the page asked to show it again if what it showed is gone: Settings takes down the sheet when the link's next
+            //  copy comes -- MSBWebAppsController -msb_takeAgain; a warm Settings showed only the list, 15.6.1)
+            int act = target == 6 ? MSBDWebAppRowAct(WebAppsLinkState()) : MSBDWebAppRowBackToPage;
+            if (act == MSBDWebAppRowKeep) { SBRowLog([NSString stringWithFormat:@"row 6: the link's place on the page kept: %@", nav ? StackText(nav) : @"?"]); WebAppsPageCall(pg, "msb_takeAgain"); return; }
             if (nav && nav.topViewController != pg && [nav.viewControllers containsObject:pg]) { SBRowLog([NSString stringWithFormat:@"row %u: back to the page from %@", target, StackText(nav)]); [nav popToViewController:pg animated:NO]; }
+            else if (act == MSBDWebAppRowTakePlace && WebAppsPageCall(pg, "msb_takePending")) SBRowLog(@"row 6: the link's place asked of the page shown");
             return;
         }
         if (target != 1 && target != 2) return;   // (already there)
@@ -559,6 +633,57 @@ static void OpenPage(int attempt, uint32_t target) {
     // Settings may put back the page it last showed right after launching: checked once more a moment later
     if (attempt < 100) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ OpenPage(100, target); });
 }
+// 291e ADD 1: a Web Apps link (prefs:root=MAC_STATUS_BAR&path=WEB_APPS[/...]: Safari's and Reynard's Add to Dock..., the app menu's Settings...,
+// Settings' own links) reaches the Status Bar page, which has no Web Apps row while the main list has one: that row's page opens instead, as a
+// tap on it does (6: the Web Apps page; the link's place on it is kept by the page, MSBWebAppsTakeLinkPath). NO: not here -- iPadOS 18 (our
+// group in General; the Status Bar page opens the Web Apps page itself), or the row is not listed.
+__attribute__((visibility("default"))) BOOL MSBDOpenWebAppsRow(void) {
+    if (MSBDG18Root() || !gWebAppsRowListed || !gRowList) return NO;
+    SBRowLog(@"a Web Apps link: to the Web Apps row of the main list");
+    dispatch_async(dispatch_get_main_queue(), ^{ OpenPage(0, 6); });
+    return YES;
+}
+// 291g (S7, 15-17): every link Settings' URL handler gets is told to the Web Apps page first (+msb_linkArriving:, only in exactly that shape;
+// nothing while the page's bundle is not loaded: no place can be shown then): the same link as its place, again, followed by Settings itself --
+// the Status Bar page's own Web Apps row, no row request here -- goes back to the Web Apps page, which then keeps the place and shows it again
+// instead of taking that for the person's Back (common/WebAppLinkPlace.h MSBDWebAppLinkSettingsBack).
+static void WebAppsNoteLink(NSURL *url) {
+    Class c = WebAppsPage();
+    Method m = c ? class_getClassMethod(c, sel_registerName("msb_linkArriving:")) : NULL;
+    NSString *s = [url isKindOfClass:[NSURL class]] ? url.absoluteString : nil;
+    if (s && m && !strcmp(method_getTypeEncoding(m), "v24@0:8@16")) ((void (*)(id, SEL, id))objc_msgSend)((id)c, sel_registerName("msb_linkArriving:"), s);
+}
+%group WebAppsLinkAgain
+%hook PreferencesAppController
+- (void)processURL:(NSURL *)url animated:(BOOL)animated fromSearch:(BOOL)fromSearch withCompletion:(id)completion {
+    WebAppsNoteLink(url);
+    %orig;
+}
+%end
+%end
+// 291h (ADD 3): a Web Apps link whose place a page shows right now, still up (its sheet, or its app's page over the list), comes again --
+// SpringBoard sends a Settings link a second time once Settings is in front, and a person may pick it again --: Settings' URL handler would take
+// the sheet down first (-[PSURLManager processURL:...] dismisses what is presented, 15.6.1 and 18.5: the RC 5 re-check saw the sheet go at +4-5 s)
+// and then hand the link on. Such a repeat is left to the page (MSBWebAppsController +msb_linkStillUp:, only in exactly that shape); anything
+// else, a repeat of a place no longer up included, goes on to Settings as before.
+static BOOL WebAppsLinkStillUp(NSURL *url) {
+    Class c = WebAppsPage();
+    Method m = c ? class_getClassMethod(c, sel_registerName("msb_linkStillUp:")) : NULL;
+    NSString *s = [url isKindOfClass:[NSURL class]] ? url.absoluteString : nil;
+    return s && m && !strcmp(method_getTypeEncoding(m), "B24@0:8@16") && ((BOOL (*)(id, SEL, id))objc_msgSend)((id)c, sel_registerName("msb_linkStillUp:"), s);
+}
+%group WebAppsRepeat
+%hook PSURLManager
+- (void)processURL:(NSURL *)url animated:(BOOL)animated fromSearch:(BOOL)fromSearch withCompletion:(id)completion {
+    if (WebAppsLinkStillUp(url)) {
+        SBRowLog(@"a Web Apps link again while its place is up: left to the page (Settings would take it down)");
+        if (completion) ((void (^)(void))completion)();
+        return;
+    }
+    %orig;
+}
+%end
+%end
 static void CheckOpenPageRequest(void) {
     static int token = 0; static uint64_t handled = 0;
     if (!token && notify_register_check(kOpenPageState, &token) != NOTIFY_STATUS_OK) { token = 0; return; }
@@ -815,6 +940,12 @@ static NSURL *MSAMRoute(NSURL *url, NSString *how) {
 #if DEBUG
         if (objc_getClass("PreferencesAppController")) %init(MSAMDebugURL);
 #endif
+        Class app = objc_getClass("PreferencesAppController");   // (291g, S7: 15-17 only, Settings' URL handler with its types; 18 routes Web Apps links itself)
+        if (!MSBDG18Root() && app && (MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@?"])
+                                      || MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@"]))) %init(WebAppsLinkAgain);
+        Class um = objc_getClass("PSURLManager");   // (291h ADD 3: 15-18, Settings' URL manager with its types: a repeat of a place still up left to it)
+        if (um && (MSBDG18Types(um, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@?"])
+                   || MSBDG18Types(um, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@"]))) %init(WebAppsRepeat);
     }
     {   // (17, 1.8.9.7: Apple's Multitasking & Gestures row out of the main list while our page shows it -- only where the list's calls and Settings'
         //  URL handler are there with their types, else Apple's row stays and a link could never end on a missing row; as macsettings/SidebarGroups.x)

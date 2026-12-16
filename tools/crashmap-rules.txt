@@ -116,6 +116,9 @@ target recentStrip pref com.besiktasliseba.macstatusbar recentStrip 0 0 Recent W
 # Drag a Corner into a Window (1.8.9.11, 225; statusbar/MSBDWindowState.x section CornerGrab.h, rules common/CornerGrab.h): off unless switched
 # on; a crash in its code (the recognizer on the system gestures window, the picture, the let-go) turns it off
 target cornerDragToWindow pref com.besiktasliseba.macstatusbar cornerDragToWindow 0 0 Drag a Corner into a Window|the corner drag
+# Drop into Nested Folders (1.9.0, 261; statusbar/MSBDNativeWindowFinder.m section DropCascade.h, model common/DropCascade.h): on unless switched
+# off (261b); a crash in its code (the menus of a drag resting on a folder, their listing, a drop into them) turns it off -- the drag works as before
+target nestedFolderDrop pref com.besiktasliseba.macstatusbar nestedFolderDrop 0 1 Drop into Nested Folders|the nested folder menus
 target spotlightFiles pref com.besiktasliseba.macstatusbar spotlightFiles 0 0 Desktop and Downloads|Spotlight's Desktop and Downloads
 target spotlightTweakSettings pref com.besiktasliseba.macstatusbar spotlightTweakSettings 0 0 Tweak Settings|Spotlight's tweak settings
 target spotlightActions pref com.besiktasliseba.macstatusbar spotlightActions 0 0 Actions|our actions in Spotlight
@@ -185,6 +188,7 @@ title MacConnectivity the Mac Connectivity control in Control Center|the Mac Con
 title MacDisplay the Mac Display control in Control Center|the Mac Display control in Control Center
 title MacSound the Mac Sound control in Control Center|the Mac Sound control in Control Center
 title MacNowPlaying the Mac Now Playing control in Control Center|the Mac Now Playing control in Control Center
+title MacCalculator the Calculator control in Control Center|the Calculator control in Control Center
 
 # ---- the parts SpringBoard loads (loader/Loader.c): small ones as a whole ----
 image ForceQuitMenu forceQuitMenu
@@ -203,6 +207,7 @@ image MacConnectivity part
 image MacDisplay part
 image MacSound part
 image MacNowPlaying part
+image MacCalculator part
 image MacHomeBar part
 image MacIconLabels part
 image MacLargeTitles part
@@ -558,6 +563,9 @@ sym MacStatusBarCore ^_MSBDWin_(DMWorkspaceIdle)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWinCore_(DMApplyWindowLevel|DMDesiredWindowLevel|DMFullScreenAppInFront|DMFullScreenAppTyping|DMLibraryVisible|DMVisibleWindowCount|DMWindowLayer|DMWindowMinimized)$ windowsBehindApps
 sym MacStatusBarCore ^-\[DMLightGroup\s(bundle|container|dots|lit|setBundle:|setContainer:|setDots:)\]$ hideTrafficLights   # (its synthesized accessors: MSBDWindowCore.x takes MSBDCoreInternal.h's @interface, whose lines gave them stock)
 sym MacStatusBarCore (^_*(MSBDWin_DMCornerGrabApply|DMCornerGrabSync|DMOnScreenKeyboardHeight|MSBDCornerGrab\w+)$|\$MSBDCornerGrabHooks\$) cornerDragToWindow
+# Drop into Nested Folders (261): the section DropCascade.h of MSBDNativeWindowFinder.m (DMNC..., their blocks, the menu classes) and the
+# model common/DropCascade.h (MSBDNC...: the functions the compiler keeps out of line; review 269 261-R2 found 23 that fell to "stock")
+sym MacStatusBarCore ^(_*(DMNC|MSBDNC|MSBDFinderDropCascade)[A-Z]|___\d*_*DMNC[A-Z]|[-+]\[DMNC(Listing|RowView|ColumnView)\s) nestedFolderDrop
 sym MacStatusBarCore ^(?!.*\.cold\.\d+$)_*MSBDWin(Core)?_ transparent
 sym MacStatusBarCore ^_MSBDWindowCoreMainHooksInit$ transparent   # (the %ctor's mainhooks step: the frame below decides, as when it was inline)
 sym MacStatusBarCore \$DMNativeHooks\$ finder
@@ -651,6 +659,9 @@ file MacStatusBarCore ^EditMenuRoom\.h$ editMenuRoom
 sym MacStatusBarCore ^_*(DMAppSize|DMSMAppSize|DMForgetSavedLastFrame) appWindowSizes
 # a drive's eject (DriveEject.h, 1.7.3: the sidebar's Eject button, File > Eject, the drives' menus, the bin's eject) is Finder's
 file MacStatusBarCore ^DriveEject\.h$ finder
+# the model of Drop into Nested Folders (common/DropCascade.h, 261c): anything of it the line table names, whatever its name (its section in
+# MSBDNativeWindowFinder.m is DropCascade.h's too, so this rule always matches)
+file MacStatusBarCore ^DropCascade\.h$ nestedFolderDrop
 # Finder, NativeWindow.h and TextWindow.h: the Wave 1 module (M11) and its header (the Finder classes' @interfaces: their synthesized accessors
 # take the @interface's line). Code it took from other files is in SECTION blocks named after them (make-crashmap.py: their old file rules)
 file MacStatusBarCore ^MSBDNativeWindowFinder\.[hm]$ finder
@@ -857,6 +868,10 @@ sec MacStatusBarCore Haptic\sTouch\smenus part
 sec MacStatusBarCore MacPointer\sbridge part
 sec MacStatusBarCore Control\sCenter\sresource\stile part
 sec MacStatusBarCore RAM\s&\sCPU\sin\sControl\sCenter\sby\sitself part
+# (1.9.0, 274) the Calculator's own section, "Calculator in Control Center by itself", sits above code the RAM & CPU section held before it
+#  (%group CCAutoAddWatch's end, DMCCAutoAddInit, the RAM & CPU and uptime tiles, the Control Center scale, the stock tiles' hooks): the
+#  part, as before; that code runs in Stock status bar mode too (292: gate_after2's crashmap-diff found 26 functions per arch moved to stock)
+sec MacStatusBarCore Calculator\sin\sControl\sCenter\sby\sitself part
 # (its Control Center hooks, %group CCAutoAddWatch -- a %group header is the section of its code; the measuring is inlined into them in a release
 #  build -- and its rules, common/CCAutoAdd.h: the same; they fell to Stock status bar mode, which keeps them running)
 sym MacStatusBarCore \$CCAutoAddWatch\$ part
@@ -878,6 +893,7 @@ sym MacStatusBarCore \$MSBDControlCenterMain\$UNSApplicationLauncher\$ macBanner
 sym MacStatusBarCore ^_?DMAutoHide autoHideStatusBar
 sec MacStatusBarCore Auto-hiding\sstatus\sbar autoHideStatusBar
 sec MacStatusBarCore ^//\s=+\sSECTION:\sCornerGrab\.h\s cornerDragToWindow
+sec MacStatusBarCore ^//\s=+\sSECTION:\sDropCascade\.h\s nestedFolderDrop
 sec MacStatusBarCore only\sthe\stitle\sbar\sslides autoHideStatusBar
 # Menu Bar Size (1.7.3): iOS's bar made taller at Medium / Large -- the providers' hooks (%group MenuBarSize*) and the code of their section: back to
 # Small (menuBarSize 0: the crash guard writes false, which SpringBoard and Settings read as Small; at Small none of it is hooked)

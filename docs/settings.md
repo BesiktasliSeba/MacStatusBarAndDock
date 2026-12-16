@@ -57,7 +57,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | AirPods Menu | A click or tap on the AirPods icon in the menu bar opens an AirPods menu, as on a Mac: the battery of each AirPod and the case, Noise Control while they play your audio, Disconnect and Bluetooth Settings. iPadOS keeps showing its own icon. On iPadOS 15 and 16, where iPadOS shows no icon for connected AirPods, the menu bar shows a headphones icon of its own that opens the menu. Not shown with Status Bar Style Stock. | On, also after an update |
 | Live Activities in Menu Bar | What's playing and your calls show as small pills next to the status icons, like on a Mac, and on iPadOS 15.6.1, 16.7.7, 17.5.1 and 18.5 Clock timers too. A tap on one opens a card to control it, and the card's title opens the app. One that has ended stays greyed out for a few minutes, then goes. Not shown with Status Bar Style Stock. | On, also after an update |
 | Activities | Turns Now Playing and Calls off one by one, and Timers on iPadOS 15.6.1, 16.7.7, 17.5.1 and 18.5, where timers show. | All on |
-| Acknowledgements | The work this tweak builds on or was inspired by, with each license: KeyPilot by wanghuangjie (Custom Shortcuts), MacMemoryMonitor by ryan-helou (Memory Monitor), Jikan by waruhachi (Show Time Until Full) and Poyrik, who contributed Show Time Until Full. | |
+| Acknowledgements | The work this tweak builds on or was inspired by, with each license: KeyPilot by wanghuangjie (Custom Shortcuts), MacMemoryMonitor by ryan-helou (Memory Monitor), Jikan by waruhachi (Show Time Until Full), Poyrik, who contributed Show Time Until Full, Reynard by Minh Ton (Web Apps, with the source of the fork each web app is made from) and Mozilla's cookie-banner-rules-list (Web Apps' cookie banners). | |
 
 ## Settings > Lock Screen
 
@@ -90,6 +90,7 @@ The desktop's settings, on their own page between Status Bar and Windows & Multi
 | Show Desktop Icons | Files and folders from On My iPad > Desktop on the first Home Screen page. They are separate from your app icons, which stay as they are. | On |
 | Hide Desktop Icon Names | Hides the names under every desktop icon. VoiceOver still reads them. An icon's own menu has Hide Name for just that icon. Greyed out while Show Desktop Icons is off. | Off |
 | Show Sticky Notes | Sticky notes on your Home Screen pages, under your icons and windows. Hold the desktop and choose New Sticky Note to add one, tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it for its color, Rename, Move to Page or Move to Trash. Its top bar shows its name, its first line until you rename it, and a double tap or double click on the bar renames it. Drag a note to the side of the screen and hold it there to take it to the page on that side. A hidden page's notes hide with it, and a deleted page's go to the first page. Up to 30 notes. Off hides them and deletes none. Greyed out while Show Desktop Icons is off. | On |
+| Drop into Nested Folders | Hold a dragged item over a folder on the desktop or the Downloads stack in the Dock to open a menu of the folders inside, then drop it into any of them. | On |
 | iPad | Shows an iPad drive icon on the desktop that opens On My iPad in Finder. Greyed out while Show Desktop Icons is off. | On |
 | Disk Icon Style | Modern (macOS Tahoe) or Classic (macOS Sequoia and earlier): the look of the iPad's disk icon and of connected drives, on the desktop and in Finder. In both, USB drives and SD cards look like a Mac's external disks and removable media. | Modern (macOS Tahoe) |
 | External Disks | Shows connected USB drives and SD cards on the desktop, with Eject in their menu and by dragging them to the Trash (iPadOS 16 to 18). Greyed out while Show Desktop Icons is off. | On |
@@ -216,6 +217,7 @@ These show up only when they apply. While the Pointer and Keyboard rows are ther
 | Row | What it does | New install |
 |---|---|---|
 | Optimize Performance | Live memory pressure, top memory apps, recent low-memory reloads, optional menu bar memory readout, reversible performance switches and Advanced Diagnostics (below). Sits right under Accessibility. | |
+| Web Apps | Your web apps, Add Web App and the web engine (below). Sits right under Optimize Performance. | |
 | SSH (when OpenSSH is installed) | Starts or stops OpenSSH. Your choice survives restarts, and installing the tweak never changes it. The SSH control in Control Center does the same. | As it was |
 | Home Bar (iPads with a home bar) | Shows the home indicator line at the bottom edge. The swipe works either way. | Off (hidden) |
 | Pointer (with a trackpad or mouse) | The pointer page below, followed by Apple's Pointer Control and Trackpad & Mouse settings. | |
@@ -238,6 +240,18 @@ Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the Mac
 | Auto-Quit Background Apps on Critical Pressure and Allowed Apps | Closes only background apps you picked in Allowed Apps when memory pressure reaches Critical. Visible apps and apps playing or recording audio or in a call are kept open. | Off |
 | Performance & Memory Savings (Reduce Transparency, Reduce Motion, Prewarm Apps, Keep Tailspin Off, and links to Background App Refresh and Siri) | One-place switches and shortcuts for memory and graphics load. Restore System Settings Changed Here puts back only the system settings you changed on this page. | Your current settings |
 | Advanced Diagnostics | At the bottom of the page. Tweak Resource Breakdown shows SpringBoard's memory, CPU and wakeups, and the memory each part of the tweak takes for its own code and data, measured while the page is open. Run Performance Check measures single-core and multi-core speed, memory copy speed and how late scheduled work starts, next to your last result. On iPadOS 16 to 18, System Address-Space Health shows Good, Restart Soon or Restart Now: some jailbreaks slowly use up the system's address spaces until apps stop opening, and a restart resets it. Nothing runs until you open the page or tap a check. | |
+
+### Web Apps
+
+Sits in the Settings sidebar right under Optimize Performance (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General). A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock. Its website data stays apart from your web browser's.
+
+| Setting | What it does | New install |
+|---|---|---|
+| Add Web App | Makes a web app from a name and a website's address. Safari's and Reynard's File > Add to Dock make one from the page you're on and put it in the Dock. | |
+| A web app's page | Its name, address and where its engine came from, with Open, Change Icon, Use the Website's Icon and Delete Web App, which deletes it with its website data. | |
+| Keep Running in Background | Keeps the web app open when you haven't used it for a while, for example for new messages. Without it, the web app is closed to free memory and opens again where you left it. A change counts from the next time the web app opens. | Off |
+| Block Trackers | Stops known trackers on the web app's pages. Strict blocks more but can break parts of some websites. | Standard |
+| Web Engine and Download Again | Reynard's Gecko engine, set up with the first web app: copied from Reynard when version 0.22.1 is installed, otherwise downloaded (about 114 MB). It takes about 305 MB. Deleting the last web app deletes it. | |
 
 ### Pointer
 
@@ -277,6 +291,7 @@ For keyboards without a function row, like the original Magic Keyboard for iPad.
 |---|---|---|
 | Mac Connectivity, Mac Display, Mac Sound, Mac Now Playing (iPadOS 18, with Control Center Style Mac) | The Mac Control Center's tiles, at the top of its first page. While Mac is the style, Add a Control lists them under Mac Control Center. Edit mode resizes them: Mac Connectivity 2 x 2 or 4 x 2, Mac Display and Mac Sound 4 x 1 or 2 x 1, Mac Now Playing 4 x 1 or 2 x 2. | Added to Mac's own list of controls |
 | RAM & CPU | Available memory, used memory and the CPU load, in a 2 x 1 control. A tap opens the details (memory, CPU and uptime) with Open Activity Monitor. On iPadOS 18, add it with Add a Control, where it's under Activity Monitor (or search for RAM). On iPadOS 15 to 17, add it in Settings > Control Center. With BigSurCenter it fits a square tile. With Memory Magic on iPadOS 15 to 17, a tap on its tile, which shows the same numbers, offers to put RAM & CPU in its place. On iPadOS 15 to 17 it's added by itself once, the first time Control Center opens and closes after an install or update, if it fits at the end without moving anything. Once you take it out, it isn't added again. | Added by itself where it fits (iPadOS 15 to 17), else not added |
+| Calculator (iPadOS 15 to 17) | Opens the tweak's Calculator, in a window when apps open as windows. On the Lock Screen it asks you to unlock first, like Apple's app buttons. Add it in Settings > Control Center. | Added once where Control Center has room |
 | SSH (when OpenSSH is installed) | Turns SSH on and off, as the SSH row in the Settings sidebar does; the two always agree, and so does the menu bar's SSH icon. A press and hold shows whether SSH is on, the iPad's address and the ssh command, and the reason when a switch didn't work. On iPadOS 18, add it with Add a Control, where it's under Settings. On iPadOS 15 to 17, add it in Settings > Control Center. With BigSurCenter on iPadOS 15 and 16 it works there too, and shows up after a respring. | Not added |
 
 ## Settings > Battery > Battery Health

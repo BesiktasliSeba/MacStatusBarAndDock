@@ -2732,7 +2732,13 @@ static unsigned long long DMFinderFreeSpace(NSString *dir) {
 // ---- items ----------------------------------------------------------------------------------------------------------------------------------
 @implementation DMFinderItem
 @end
+// 1.9.0 WA5 (statusbar/MSBDWebAppDock.m; rules common/WebAppRecord.h): web apps in Finder under layout A -- the record's apps in Applications, the
+// "Web App" kind (Get Info too), and an alias (never a bundle copy) when one is put on the desktop or into a folder.
+__attribute__((visibility("hidden"))) NSString *MSBDWebAppIDAtPath(NSString *path, BOOL *alias);
+__attribute__((visibility("hidden"))) NSArray<NSDictionary *> *MSBDWebAppRecordApps(void);
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAliasFor(NSString *src, NSString **target, NSString **aliasName);
 static NSString *DMFinderKind(NSString *path, BOOL dir) {
+    if (dir && [path.pathExtension isEqualToString:@"app"] && MSBDWebAppIDAtPath(path, NULL)) return @"Web App";   // (the app or its alias: it stands for the app)
     NSDictionary *la = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
     if ([la[NSFileType] isEqual:NSFileTypeSymbolicLink]) return dir ? @"Alias (folder)" : @"Alias";
     if (dir) return [path.pathExtension isEqualToString:@"app"] ? @"Application" : @"Folder";
@@ -2802,6 +2808,16 @@ static NSArray<DMFinderItem *> *DMFinderList(NSString *path, BOOL hidden, NSErro
             if (app) { it.path = DMFinderNorm(app); it.name = app.lastPathComponent; it.app = it.path; it.kind = @"Application"; it.package = YES; }
         }
         if (it.dir) it.locked = access(it.path.fileSystemRepresentation, R_OK | X_OK) != 0;
+        [out addObject:it];
+    }
+    if ([rn isEqualToString:@"/var/containers/Bundle/Application"]) for (NSDictionary *e in MSBDWebAppRecordApps()) {   // (1.9.0 WA5: the web apps too, as on a Mac)
+        NSString *p = [e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil;
+        struct stat st;
+        if (!p || ![e[@"name"] isKindOfClass:[NSString class]] || lstat(p.fileSystemRepresentation, &st) != 0 || !S_ISDIR(st.st_mode)) continue;   // (a real folder in its one place only)
+        NSDictionary *v = [[NSURL fileURLWithPath:p] resourceValuesForKeys:@[NSURLContentModificationDateKey, NSURLCreationDateKey, NSURLAddedToDirectoryDateKey] error:nil];
+        DMFinderItem *it = [DMFinderItem new];
+        it.path = p; it.name = p.lastPathComponent; it.app = p; it.display = e[@"name"]; it.kind = @"Web App";
+        it.dir = YES; it.package = YES; it.date = v[NSURLContentModificationDateKey]; it.created = v[NSURLCreationDateKey]; it.added = v[NSURLAddedToDirectoryDateKey];
         [out addObject:it];
     }
     NSString *mine = DMFinderOnMyIPad();
@@ -3732,8 +3748,17 @@ static void DMFinderOpen(NSString *path, BOOL newWindow);
 @implementation DMFDrag
 @end
 static DMFDrag *gFD;          // the drag under way, or the last one while it waits for its app's answer
+// Drop into Nested Folders (1.9.0, 261): the cascading folder menu of a drag resting on a folder -- section DropCascade.h after DMFinderDragEnd,
+// the model common/DropCascade.h. Its share of the drag: a move or a release on its menus, the spring on a folder, the end of the drag.
+#include "../common/DropCascade.h"
+static BOOL DMNCShowing(void);
+static BOOL DMNCSpring(DMFDrag *d, UIView *icon, NSString *dir, CGPoint sp, int kind);
+static BOOL DMNCDragMove(DMFDrag *d, CGPoint sp, BOOL option);
+static BOOL DMNCDragEnd(DMFDrag *d, CGPoint sp, BOOL drop, BOOL option);
+static void DMNCDragFinished(DMFDrag *d);
+static CGFloat gFDTileScale = 1.0;   // (the picture's scale over those menus: DMFDPlaceTile keeps the finger on the same spot of it)
 // (the drag under way has its picture in the menu window: the window stays shown for it when a menu goes -- StatusBar.x, DMCloseOverlay)
-static BOOL DMFDPictureInMenuWindow(void) { return gFD && !gFD.finished && gFD.tile && gMenuWindow && gFD.tile.window == gMenuWindow; }
+static BOOL DMFDPictureInMenuWindow(void) { return (gFD && !gFD.finished && gFD.tile && gMenuWindow && gFD.tile.window == gMenuWindow) || DMNCShowing(); }   // (261: or the nested folder menus)
 // The Dock's Trash as a drop target (1.7.0, statusbar/DockTrash.h, after this file): the bin under a point, its look while a drag is over it, the
 // drop itself (Move to Trash, or the drives ejected), and the Eject sign for a drag of drives.
 static UIView *DMFDTrashIconAt(CGPoint sp);
@@ -3941,8 +3966,9 @@ static void DMFDPlaceTile(DMFDrag *d, CGPoint sp) {
     if (!d.tile || !host) return;
     CGPoint p = DMFDHostPoint(host, sp);
     CGSize t = d.tile.bounds.size, b = host.bounds.size;
-    CGFloat x = p.x + t.width / 2.0 - 16.0, y = p.y + t.height / 2.0 - 16.0;
-    if (d.hasGrab) { x = p.x - d.grab.x; y = p.y - d.grab.y; }
+    CGFloat s = gFDTileScale > 0.0 ? gFDTileScale : 1.0;   // (shrunk over the nested folder menus: the same spot of it under the finger)
+    CGFloat x = p.x + (t.width / 2.0 - 16.0) * s, y = p.y + (t.height / 2.0 - 16.0) * s;
+    if (d.hasGrab) { x = p.x - d.grab.x * s; y = p.y - d.grab.y * s; }
     // (over the Dock's Trash or Downloads stack the picture goes up above the finger: the icon under it stays in sight while it lights up -- the
     //  picture covered the bin, Eject sign and all, 17.5 1.7.0)
     if (d.overDock) y = p.y - t.height / 2.0 - 34.0;
@@ -4051,6 +4077,7 @@ static void DMFDRecStop(void) {
 #endif
 static void DMFDFinish(DMFDrag *d, BOOL ok) {
     if (!d || d.finished) return;
+    DMNCDragFinished(d);   // (261: the nested folder menus go with it, unless a drop into them is showing where it went)
 #if DEBUG
     if (gFD == d) DMFDRecStop();
 #endif
@@ -4210,6 +4237,7 @@ __attribute__((noinline)) static void DMFinderDragMove(CGPoint sp, BOOL option) 
     if (!d || d.finished || !d.tile) return;
     d.option = option;
     DMFDPlaceTile(d, sp);
+    if (DMNCDragMove(d, sp, option)) return;   // (261: on the nested folder menus of a folder it rested on -- they are in front of everything)
     // (over the Dock's Trash: it lights up and takes the drop -- Move to Trash, or Eject for drives; it never opens a window under a resting drag)
     UIView *bin = DMFDTrashIconAt(sp);
     if (bin) {
@@ -4232,7 +4260,7 @@ __attribute__((noinline)) static void DMFinderDragMove(CGPoint sp, BOOL option) 
         if (d.app) { DMFDSend(d, d.app, CGPointZero, 8); d.app = nil; d.scene = nil; }
         d.springFolder = nil;
         DMFDCheckDest(d, iconDir, option);
-        DMFDSpringIcon(d, icon, iconDir, @"the Downloads stack");
+        if (!DMNCSpring(d, icon, iconDir, sp, 2)) DMFDSpringIcon(d, icon, iconDir, @"the Downloads stack");   // (261: its folder menu, with the switch on)
         return;
     }
     if (d.overDock) { d.overDock = NO; DMFDPlaceTile(d, sp); }   // (off the Dock's targets: the picture at the finger again)
@@ -4276,7 +4304,7 @@ __attribute__((noinline)) static void DMFinderDragMove(CGPoint sp, BOOL option) 
     if (deskDir) {
         if (d.app) { DMFDSend(d, d.app, CGPointZero, 8); d.app = nil; d.scene = nil; }
         DMFDCheckDest(d, deskDir, option);
-        if (deskIcon) DMFDSpringIcon(d, deskIcon, deskDir, @"a folder on the desktop");
+        if (deskIcon && !DMNCSpring(d, deskIcon, deskDir, sp, 1)) DMFDSpringIcon(d, deskIcon, deskDir, @"a folder on the desktop");   // (261: its folder menu, with the switch on)
         return;
     }
     d.checkedDest = nil;
@@ -4444,6 +4472,7 @@ static void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) {
     DMFDrag *d = gFD;
     if (!d || d.finished || !d.tile || d.answered) return;
     d.option = option;
+    if (DMNCDragEnd(d, sp, drop, option)) return;   // (261: let go on the nested folder menus: into the folder there)
     if (!drop) { if (d.app) DMFDSend(d, d.app, CGPointZero, 8); DMFDFinish(d, NO); return; }
     if (DMFDTrashIconAt(sp)) { if (d.app) DMFDSend(d, d.app, CGPointZero, 8); DMFDTrashTakeDrop(d); return; }   // (the Dock's Trash, DockTrash.h)
     UIView *icon = DMFDDownloadsIconAt(sp);
@@ -4468,6 +4497,862 @@ static void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) {
     if (d.app && (![d.app isEqualToString:app] || ![d.scene ?: @"" isEqualToString:sceneId ?: @""])) DMFDSend(d, d.app, CGPointZero, 8);
     DMFDHandOver(d, app, sceneId, scene, d.from, 2.0, nil);
 }
+// ==== SECTION: DropCascade.h ====
+// Drop into Nested Folders (1.9.0, brief 261, KT 14 Dec; design page F261-drop-into-nested-folders.md; the model, plain C:
+// common/DropCascade.h, tools/test-dropcascade.sh). A drag resting on a folder -- a desktop folder or drive, the Dock's Downloads stack -- opens a
+// menu of the folders inside it beside the icon (macOS's spring-loading, as cascading menus): resting on a subfolder opens its column, the deepest
+// column shows its files with the slot the item lands in, a release drops into the folder under it by the drop's own rules (DMDesktopTakeDrop /
+// DMFDDropInto: move, Option = copy, read-only = copy, a name taken: both kept, numbered, Undo). Our menus' look (DMMakeBlur panel, DMRow's blue, Menu Bar Size's
+// rows and text) in the appearance every menu of ours takes (DMSystemInterfaceStyle), followed live (the watcher's tick). Nothing at rest: the
+// listing, the views and the one timer exist only while a drag rests on a folder with the switch on, and go with it.
+MSBD_INTERNAL UIUserInterfaceStyle MSBDCCCore_DMSystemInterfaceStyle(void);   // (StatusBar.x: DMSystemInterfaceStyle, the appearance of every menu of ours)
+
+@interface DMNCListing : NSObject
+@property (nonatomic, copy) NSString *path;
+@property (nonatomic, strong) NSArray<NSString *> *folders;    // the subfolders' names, Finder's name order (the first MSBD_NC_ROWS_MAX)
+@property (nonatomic, strong) NSArray<NSNumber *> *locked;     // ... one Finder can't open
+@property (nonatomic, strong) NSArray<NSString *> *files;      // the newest files' names (8 at most), newest first
+@property (nonatomic, strong) NSArray<NSDate *> *fileDates;
+@property (nonatomic) NSUInteger fileCount, folderCount, read; // (of the items read; read: files and folders)
+@property (nonatomic) BOOL done, failed, readInPart;           // (readInPart: it stopped at MSBD_NC_LIST_MAX items, more are there)
+@property (atomic) BOOL cancelled;                             // (the drag left it: the listing stops; set on the main thread, read on the queue)
+@property (nonatomic, strong) NSMutableArray *waiters;          // (asked while in flight: each told once when it lands, main thread)
+@property (nonatomic) CFTimeInterval took;
+@end
+@implementation DMNCListing
+@end
+@interface DMNCRowView : UIView
+@property (nonatomic, strong) UIView *fill;
+@property (nonatomic, strong) UIImageView *icon, *chevron;
+@property (nonatomic, strong) UILabel *name, *date;
+@property (nonatomic) NSInteger row;
+@property (nonatomic) NSUInteger boundKey;   // (what it shows now: bound again only when that changes)
+@end
+@implementation DMNCRowView
+@end
+@interface DMNCColumnView : UIView
+@property (nonatomic, strong) UIVisualEffectView *panel;
+@property (nonatomic, strong) UIView *clip;
+@property (nonatomic, strong) NSMutableArray<DMNCRowView *> *pool;
+@property (nonatomic, strong) UIImageView *upArrow, *downArrow;
+@property (nonatomic, strong) DMNCListing *listing;
+@property (nonatomic, copy) NSString *folder;
+@property (nonatomic, strong) NSData *kinds;   // (one MSBD_NC_ROW_* per row: the model reads it)
+@property (nonatomic) NSInteger rows;
+@property (nonatomic) BOOL files, slotShown, slotFilled;
+@property (nonatomic) CGFloat filesTop;          // (a files column: its frame's top on the screen, the slot shown below it)
+@property (nonatomic, copy) NSString *slotTitle;  // (the dropped item's name, or "N items": kept for the feedback, the drag is over by then)
+@property (nonatomic, strong) UIImage *slotIcon;
+@end
+@implementation DMNCColumnView
+@end
+
+static MSBDNC gNC;                                   // the model (common/DropCascade.h)
+static __weak DMFDrag *gNCDrag;                      // the drag it is for
+static __weak UIView *gNCAnchor;                     // the folder icon
+static NSString *gNCAnchorDir;                       // ... its folder
+static int gNCAnchorKind;                            // 1: on the desktop (a folder, a drive), 2: the Dock's Downloads stack
+static UIView *gNCRoot;                              // the menus' container in the menu window (nil: nothing shown)
+static NSMutableArray<DMNCColumnView *> *gNCCols;
+static NSMutableDictionary<NSString *, DMNCListing *> *gNCCache;   // this drag's listings (gone with it)
+static NSTimer *gNCTimer; static CFTimeInterval gNCTimerAt, gNCLastTick;
+static BOOL gNCDropping;                             // a drop's feedback is showing; the menus fade after it
+static CGSize gNCHostSize;
+#if DEBUG
+static int gNCForce = -1;                            // (ncas_force: the switch for tests, in memory; -1: the setting)
+static volatile int gNCSlowListMs;                   // (ncas_slowlist:<ms>: every listing waits this long first -- a slow drive, for tests; 0: off)
+static unsigned long gNCTicks, gNCListed, gNCStopped; // (ncas_state: timer ticks, listings landed, listings stopped by a cancel -- since SpringBoard's start)
+#endif
+
+static BOOL DMNCSwitchOn(void) {
+    if (!MSBD_DROP_CASCADE_SHIPPED) return NO;
+#if DEBUG
+    if (gNCForce >= 0) return gNCForce == 1;
+#endif
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(MSBD_DROP_CASCADE_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    int stored = !v ? MSBD_NC_PREF_NONE : CFGetTypeID(v) == CFBooleanGetTypeID() ? MSBD_NC_PREF_BOOL : CFGetTypeID(v) == CFNumberGetTypeID() ? MSBD_NC_PREF_NUMBER : MSBD_NC_PREF_OTHER;
+    int truth = stored == MSBD_NC_PREF_BOOL ? CFBooleanGetValue((CFBooleanRef)v) : stored == MSBD_NC_PREF_NUMBER ? [(__bridge NSNumber *)v boolValue] : 0;
+    if (v) CFRelease(v);
+    return MSBDNCSwitchFrom(stored, truth);   // (never set: on, 261b)
+}
+static BOOL DMNCShowing(void) { return gNCRoot != nil; }
+static CGFloat DMNCRowH(void) { return MAX(22.0, MSBDCoreMenuRowH()); }
+static CGFloat DMNCTextPt(void) { return MAX(12.0, MSBDCoreMenuTextPt()); }
+static const CGFloat kDMNCPad = 6.0;
+static MSBDNCRect DMNCR(CGRect r) { MSBDNCRect m = { r.origin.x, r.origin.y, r.size.width, r.size.height }; return m; }
+static CGRect DMNCCG(MSBDNCRect r) { return CGRectMake(r.x, r.y, r.w, r.h); }
+static CGRect DMNCScreenRect(UIView *v) { return v.window ? [v convertRect:v.bounds toCoordinateSpace:(v.window.screen ?: [UIScreen mainScreen]).coordinateSpace] : CGRectNull; }
+static CGRect DMNCToHost(UIView *host, CGRect r) { return host == gMenuRotator ? r : [host convertRect:r fromCoordinateSpace:(host.window.screen ?: [UIScreen mainScreen]).coordinateSpace]; }
+
+// ---- the listing (off the main thread, once per folder and drag) ----
+static dispatch_queue_t DMNCQueue(void) {
+    static dispatch_queue_t q; static dispatch_once_t once;
+    dispatch_once(&once, ^{ q = dispatch_queue_create("com.besiktasliseba.finder.nestedfolders", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0)); });
+    return q;
+}
+// A folder as Finder shows it (hidden files left out, a bundle is a file, a link to a folder is a folder, a folder Finder can't open is locked):
+// its subfolders by name, and its newest files (8) by date. Names only stay in memory for this drag; nothing is logged but counts.
+// Bounded (261c, review 269 261-R3): read item by item (an enumerator, one autorelease pool per 256 items: no list of every item), MSBD_NC_LIST_MAX
+// items at most (readInPart: "More items" last), the newest files kept by a fixed-size insert (MSBDNCKeepTop: no list of all files, no sort of
+// them), the first MSBD_NC_ROWS_MAX subfolders by name kept; and it stops within 256 items, or before it starts, once its drag has left it
+// (cancelled: DMNCCancelListings). Runs on DMNCQueue; fills l, which the main thread marks done when it lands (DMNCFetch).
+static void DMNCList(DMNCListing *l) {
+    CFTimeInterval t0 = CACurrentMediaTime();
+#if DEBUG
+    for (int w = gNCSlowListMs; w > 0 && !l.cancelled; w -= 10) usleep(10000);   // (ncas_slowlist: a slow drive, cancellable as a real read)
+#endif
+    NSArray *keys = @[NSURLIsDirectoryKey, NSURLIsPackageKey, NSURLIsSymbolicLinkKey, NSURLContentModificationDateKey];
+    NSString *path = l.path, *real = path; char rb[PATH_MAX];
+    if (realpath(path.fileSystemRepresentation, rb)) real = [NSString stringWithUTF8String:rb] ?: path;
+    __block BOOL unreadable = NO;
+    NSDirectoryEnumerator<NSURL *> *en = l.cancelled ? nil : [[NSFileManager defaultManager] enumeratorAtURL:[NSURL fileURLWithPath:real isDirectory:YES] includingPropertiesForKeys:keys
+        options:NSDirectoryEnumerationSkipsSubdirectoryDescendants | NSDirectoryEnumerationSkipsPackageDescendants | NSDirectoryEnumerationSkipsHiddenFiles
+        errorHandler:^BOOL(NSURL *u, NSError *e) { unreadable = YES; return YES; }];
+    NSMutableArray<NSString *> *folders = [NSMutableArray array];
+    NSMutableArray<NSArray *> *newest = [NSMutableArray array];   // ([name, date], newest first, MSBD_NC_FILES_SHOWN at most)
+    double dates[MSBD_NC_FILES_SHOWN]; int ids[MSBD_NC_FILES_SHOWN], kept = 0;
+    NSUInteger read = 0, fileCount = 0; BOOL inPart = NO, end = !en;
+    while (!end && !l.cancelled) {
+        @autoreleasepool {
+            for (int i = 0; i < 256; i++) {
+                NSURL *u = [en nextObject];
+                if (!u) { end = YES; break; }
+                if (read >= MSBD_NC_LIST_MAX) { inPart = YES; end = YES; break; }   // (one more is there: the cap, what was read is shown)
+                read++;
+                NSDictionary *v = [u resourceValuesForKeys:keys error:nil];
+                NSString *name = u.lastPathComponent;
+                BOOL dir = [v[NSURLIsDirectoryKey] boolValue];
+                if ([v[NSURLIsSymbolicLinkKey] boolValue]) { BOOL d = NO; dir = [[NSFileManager defaultManager] fileExistsAtPath:u.path isDirectory:&d] && d; }
+                if (dir && ([v[NSURLIsPackageKey] boolValue] || [name hasSuffix:@".app"])) dir = NO;   // (a bundle is a file, as in Finder)
+                if (dir) { [folders addObject:name]; continue; }
+                fileCount++;
+                NSDate *date = v[NSURLContentModificationDateKey] ?: [NSDate distantPast];
+                int at = MSBDNCKeepTop(dates, ids, &kept, MSBD_NC_FILES_SHOWN, date.timeIntervalSinceReferenceDate, (int)MIN(fileCount, (NSUInteger)INT_MAX));
+                if (at >= 0) { [newest insertObject:@[name, date] atIndex:(NSUInteger)at]; if (newest.count > MSBD_NC_FILES_SHOWN) [newest removeLastObject]; }
+            }
+        }
+    }
+    l.read = read;
+    if (l.cancelled) { l.took = CACurrentMediaTime() - t0; return; }
+    if (unreadable && !read) { l.failed = YES; l.folders = @[]; l.locked = @[]; l.files = @[]; l.fileDates = @[]; l.took = CACurrentMediaTime() - t0; return; }
+    [folders sortUsingSelector:@selector(localizedStandardCompare:)];   // (Finder's name order)
+    l.folderCount = folders.count;
+    if (folders.count > MSBD_NC_ROWS_MAX) [folders removeObjectsInRange:NSMakeRange(MSBD_NC_ROWS_MAX, folders.count - MSBD_NC_ROWS_MAX)];   // ("N more folders")
+    NSMutableArray<NSNumber *> *locked = [NSMutableArray arrayWithCapacity:folders.count];
+    for (NSString *f in folders) [locked addObject:@(access([real stringByAppendingPathComponent:f].fileSystemRepresentation, R_OK | X_OK) != 0)];
+    l.fileCount = fileCount; l.readInPart = inPart;
+    if (!folders.count && !inPart) {   // (only a folder without subfolders shows its files: the newest first; read in part, they would not be its newest)
+        NSMutableArray *names = [NSMutableArray array], *ds = [NSMutableArray array];
+        for (NSArray *f in newest) { [names addObject:f[0]]; [ds addObject:f[1]]; }
+        l.files = names; l.fileDates = ds;
+    } else { l.files = @[]; l.fileDates = @[]; }
+    l.folders = folders; l.locked = locked; l.took = CACurrentMediaTime() - t0;
+}
+static DMNCListing *DMNCCached(NSString *path) { DMNCListing *l = path ? gNCCache[path] : nil; return l.done ? l : nil; }
+// A folder's listing for this drag: at once when it is there; else when it lands. A second ask while it is in flight waits with the first (its
+// waiters, each told once when it lands: no queue hop per ask -- review 269 261-R1).
+static void DMNCFetch(NSString *path, void (^done)(DMNCListing *l)) {
+    if (!path.length) return;
+    if (!gNCCache) gNCCache = [NSMutableDictionary dictionary];
+    DMNCListing *have = gNCCache[path];
+    if (have.done) { if (done) done(have); return; }
+    if (have) { if (done) [have.waiters addObject:[done copy]]; return; }
+    DMNCListing *l = [DMNCListing new]; l.path = path; l.waiters = [NSMutableArray array];
+    if (done) [l.waiters addObject:[done copy]];
+    gNCCache[path] = l;
+    NSMutableDictionary *cache = gNCCache;   // (a later drag's cache is another one: an answer for this drag never lands in it)
+    dispatch_async(DMNCQueue(), ^{
+        DMNCList(l);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (l.cancelled) {   // (the drag left it: dropped, nobody told; a read that had begun is logged)
+#if DEBUG
+                gNCStopped++;
+#endif
+                if (l.read || l.took > 0.005) DMLog([NSString stringWithFormat:@"[nestedfolders] a listing stopped: the drag left it (%lu items read, %.1f ms)", (unsigned long)l.read, l.took * 1000.0]);
+                return;
+            }
+            if (cache != gNCCache || gNCCache[path] != l) return;
+            l.done = YES;
+#if DEBUG
+            gNCListed++;
+#endif
+            DMLog([NSString stringWithFormat:@"[nestedfolders] listed a folder: %lu subfolders (%lu shown), %lu files, %lu items read%@ in %.1f ms (off the main thread)%@", (unsigned long)l.folderCount,
+                   (unsigned long)l.folders.count, (unsigned long)l.fileCount, (unsigned long)l.read, l.readInPart ? @" (the cap: more are there)" : @"", l.took * 1000.0, l.failed ? @", can't be read" : @""]);
+            NSArray *w = l.waiters; l.waiters = nil;
+            for (void (^b)(DMNCListing *) in w) b(l);
+        });
+    });
+}
+// Cancel on leave (261c): every listing still in flight but `keep` (the folder still wanted: the lit row's) is stopped and leaves this drag's
+// cache -- one running stops within 256 items, a queued one before it starts --, so a big or slow folder the drag has left costs nothing more
+// and does not hold up the next listing. Its waiters are dropped (nobody waits for it any more).
+static void DMNCCancelListings(NSString *keep) {
+    for (NSString *p in gNCCache.allKeys) {
+        DMNCListing *l = gNCCache[p];
+        if (l.done || (keep && [p isEqualToString:keep])) continue;
+        l.cancelled = YES; l.waiters = nil;
+        [gNCCache removeObjectForKey:p];
+    }
+}
+
+// ---- a column ----
+static NSString *DMNCFolderOf(int k) { return k >= 0 && k < (int)gNCCols.count ? gNCCols[k].folder : nil; }
+static NSString *DMNCRowFolder(int k, int r) {
+    DMNCColumnView *c = k >= 0 && k < (int)gNCCols.count ? gNCCols[k] : nil;
+    if (!c || c.files || r < 0 || r >= (int)c.listing.folders.count) return nil;
+    return [c.folder stringByAppendingPathComponent:c.listing.folders[r]];
+}
+// Rows and their kinds: subfolders (dimmed: one Finder can't open, the dragged folder or one inside it), "N more folders" or "More items" last
+// when the listing's bounds left some out; a folder without subfolders: its slot, then its newest files and "N more", "More items" or "Empty".
+static NSData *DMNCKinds(DMNCListing *l, NSString *folder, DMFDrag *d, NSInteger *rows, BOOL *files) {
+    NSMutableData *k = [NSMutableData data];
+    if (l.folders.count) {
+        *files = NO;
+        // (a dragged folder can't go into itself: its own row is dimmed, and every row when the column is inside it -- one look per item)
+        BOOL allOff = NO; NSMutableSet<NSString *> *off = [NSMutableSet set]; NSString *rf = DMFinderReal(folder);
+        for (DMFinderItem *it in d.items) {
+            if (!it.dir) continue;
+            if (DMFinderIntoItself(it.path, folder)) allOff = YES;
+            else if ([DMFinderReal(it.path.stringByDeletingLastPathComponent) isEqualToString:rf]) [off addObject:it.path.lastPathComponent];
+        }
+        for (NSUInteger i = 0; i < l.folders.count; i++) {
+            unsigned char kind = allOff || [l.locked[i] boolValue] || (off.count && [off containsObject:l.folders[i]]) ? MSBD_NC_ROW_OFF : MSBD_NC_ROW_FOLDER;
+            [k appendBytes:&kind length:1];
+        }
+        unsigned char m = MSBD_NC_ROW_MORE;   // ("N more folders", or "More items": a plain row, a release on it drops into this column's folder)
+        if (MSBDNCMoreRow(0, l.readInPart, l.folders.count, l.folderCount) != MSBD_NC_MORE_NONE) [k appendBytes:&m length:1];
+    } else {
+        *files = YES;
+        unsigned char s = MSBD_NC_ROW_SLOT, f = MSBD_NC_ROW_FILE, m = MSBD_NC_ROW_MORE;
+        [k appendBytes:&s length:1];
+        for (NSUInteger i = 0; i < l.files.count; i++) [k appendBytes:&f length:1];
+        if (MSBDNCMoreRow(1, l.readInPart, l.files.count, l.fileCount) != MSBD_NC_MORE_NONE) [k appendBytes:&m length:1];   // ("N more", "More items", or "Empty")
+    }
+    *rows = (NSInteger)k.length;
+    return k;
+}
+static UIFont *DMNCFont(void) { return [UIFont systemFontOfSize:DMNCTextPt()]; }
+static UIFont *DMNCDateFont(void) { return [UIFont systemFontOfSize:DMNCTextPt() - 2.0]; }
+static CGFloat DMNCIconSide(void) { return round(DMNCRowH() * 0.62); }
+static NSString *DMNCDateText(NSDate *d) {
+    static NSDateFormatter *day, *time, *year; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        day = [NSDateFormatter new]; day.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMM" options:0 locale:[NSLocale currentLocale]];
+        year = [NSDateFormatter new]; year.dateFormat = [NSDateFormatter dateFormatFromTemplate:@"dMMMyy" options:0 locale:[NSLocale currentLocale]];
+        time = [NSDateFormatter new]; time.dateStyle = NSDateFormatterNoStyle; time.timeStyle = NSDateFormatterShortStyle;
+    });
+    NSCalendar *cal = [NSCalendar currentCalendar];
+    if ([cal isDateInToday:d]) return [time stringFromDate:d];
+    return [cal component:NSCalendarUnitYear fromDate:d] == [cal component:NSCalendarUnitYear fromDate:[NSDate date]] ? [day stringFromDate:d] : [year stringFromDate:d];
+}
+static NSString *DMNCDraggedTitle(DMFDrag *d) {
+    if (d.items.count != 1) return [NSString stringWithFormat:@"%lu items", (unsigned long)d.items.count];
+    DMFinderItem *it = d.items.firstObject; return it.display.length ? it.display : it.name;
+}
+// What a column's last row says (MSBDNCMoreRow: "N more", "N more folders", "More items", "Empty").
+static NSString *DMNCMoreText(DMNCListing *l, BOOL files) {
+    unsigned long shown = files ? l.files.count : l.folders.count, total = files ? l.fileCount : l.folderCount;
+    switch (MSBDNCMoreRow(files, l.readInPart, shown, total)) {
+        case MSBD_NC_MORE_ITEMS: return @"More items";
+        case MSBD_NC_MORE_EMPTY: return @"Empty";
+        case MSBD_NC_MORE_COUNT: return files ? [NSString stringWithFormat:@"%lu more", total - shown] : total - shown == 1 ? @"1 more folder" : [NSString stringWithFormat:@"%lu more folders", total - shown];
+        default: return @"";
+    }
+}
+// The width for these names (the 40 longest measured, picked in one pass: a column of a thousand rows is neither measured name by name nor
+// sorted on the main thread), within macOS's menu widths.
+static CGFloat DMNCWidth(DMNCListing *l, BOOL files) {
+    NSArray<NSString *> *names = files ? l.files : l.folders;
+    double lens[40]; int idx[40], have = 0;
+    for (NSUInteger i = 0; i < names.count && i < (NSUInteger)INT_MAX; i++) MSBDNCKeepTop(lens, idx, &have, 40, (double)names[i].length, (int)i);
+    NSDictionary *at = @{NSFontAttributeName: DMNCFont()};
+    CGFloat w = 0; for (int i = 0; i < have; i++) w = MAX(w, ceil([names[(NSUInteger)idx[i]] sizeWithAttributes:at].width));
+    if (files) w = MAX(w, 120.0);
+    CGFloat k = DMNCTextPt() / 14.0;
+    CGFloat right = files ? 10.0 + ceil([@"30 Sept 26" sizeWithAttributes:@{NSFontAttributeName: DMNCDateFont()}].width) : 10.0 + 10.0 * k;
+    return MIN(300.0 * k, MAX(170.0 * k, 12.0 + DMNCIconSide() + 7.0 + w + right + 14.0));
+}
+static DMNCRowView *DMNCMakeRow(CGFloat w) {
+    CGFloat rh = DMNCRowH(), side = DMNCIconSide();
+    DMNCRowView *v = [[DMNCRowView alloc] initWithFrame:CGRectMake(0, 0, w, rh)];
+    v.userInteractionEnabled = NO; v.row = -1;
+    v.fill = [[UIView alloc] initWithFrame:CGRectInset(v.bounds, 5.0, 0.0)];
+    v.fill.layer.cornerRadius = 5.0; v.fill.layer.cornerCurve = kCACornerCurveContinuous;
+    [v addSubview:v.fill];
+    v.icon = [[UIImageView alloc] initWithFrame:CGRectMake(12.0, (rh - side) / 2.0, side, side)];
+    v.icon.contentMode = UIViewContentModeScaleAspectFit;
+    [v addSubview:v.icon];
+    v.chevron = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:DMNCTextPt() * 0.72 weight:UIImageSymbolWeightSemibold]]];
+    v.chevron.contentMode = UIViewContentModeCenter;
+    v.chevron.frame = CGRectMake(w - 14.0 - 10.0, 0, 10.0, rh);
+    [v addSubview:v.chevron];
+    v.name = [[UILabel alloc] initWithFrame:CGRectZero]; v.name.font = DMNCFont(); v.name.lineBreakMode = NSLineBreakByTruncatingMiddle;
+    [v addSubview:v.name];
+    v.date = [[UILabel alloc] initWithFrame:CGRectZero]; v.date.font = DMNCDateFont(); v.date.textAlignment = NSTextAlignmentRight;
+    [v addSubview:v.date];
+    return v;
+}
+static UIColor *DMNCPathFill(void) {   // (the open path's rows: a muted fill, as macOS keeps a submenu's parent item lit)
+    return [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *tc) {
+        return tc.userInterfaceStyle == UIUserInterfaceStyleDark ? [UIColor colorWithWhite:1.0 alpha:0.16] : [UIColor colorWithWhite:0.0 alpha:0.10];
+    }];
+}
+// One row of column k shown in a pooled view: its picture, name, date or chevron, and its look (lit, on the path, plain, dimmed).
+static void DMNCBindRow(DMNCColumnView *c, int k, DMNCRowView *v, NSInteger r) {
+    DMNCListing *l = c.listing;
+    int kind = r >= 0 && r < c.rows ? ((const unsigned char *)c.kinds.bytes)[r] : -1;
+    CGFloat w = v.bounds.size.width, rh = v.bounds.size.height, side = DMNCIconSide();
+    int look = kind == MSBD_NC_ROW_SLOT ? 0 : MSBDNCRowLook(&gNC, k, (int)r);
+    BOOL slotFill = kind == MSBD_NC_ROW_SLOT && c.slotFilled, slotLit = kind == MSBD_NC_ROW_SLOT && !c.slotFilled && c.slotShown;
+    NSUInteger key = ((NSUInteger)(r + 1) << 12) | ((NSUInteger)(look + 1) << 8) | ((NSUInteger)slotFill << 6) | ((NSUInteger)slotLit << 5) | ((NSUInteger)c.slotShown << 4)
+                   | ((NSUInteger)(gNCRoot.overrideUserInterfaceStyle == UIUserInterfaceStyleDark) << 3);
+    if (v.row == r && v.boundKey == key) return;   // (nothing it shows changed: a move over the same rows costs nothing here)
+    v.row = r; v.boundKey = key;
+    v.hidden = kind < 0 || (kind == MSBD_NC_ROW_SLOT && !c.slotShown && !c.slotFilled);
+    v.fill.backgroundColor = look == 2 || slotFill ? [UIColor systemBlueColor] : look == 1 ? DMNCPathFill() : [UIColor clearColor];
+    v.fill.layer.borderWidth = slotLit ? 1.5 : 0.0;
+    v.fill.layer.borderColor = [[UIColor systemBlueColor] resolvedColorWithTraitCollection:gNCRoot.traitCollection].CGColor;
+    BOOL lit = look == 2 || slotFill;
+    UIColor *text = look < 0 ? [UIColor tertiaryLabelColor] : lit ? [UIColor whiteColor] : [UIColor labelColor];
+    v.name.textColor = text;
+    v.date.textColor = lit ? [UIColor colorWithWhite:1.0 alpha:0.85] : [UIColor secondaryLabelColor];
+    v.chevron.tintColor = look < 0 ? [UIColor tertiaryLabelColor] : lit ? [UIColor whiteColor] : [UIColor secondaryLabelColor];
+    v.icon.alpha = look < 0 ? 0.45 : 1.0;
+    v.chevron.hidden = c.files || kind != MSBD_NC_ROW_FOLDER || k + 1 >= MSBD_NC_MAXCOLS;
+    v.date.hidden = !c.files || kind == MSBD_NC_ROW_MORE;
+    CGFloat left = 12.0 + side + 7.0, right = c.files ? 10.0 + 64.0 : 14.0 + 10.0 + 6.0;
+    v.name.frame = CGRectMake(left, 0, w - left - right, rh);
+    v.date.frame = CGRectMake(w - 14.0 - 64.0, 0, 64.0, rh);
+    v.icon.hidden = kind == MSBD_NC_ROW_MORE;
+    if (kind == MSBD_NC_ROW_FOLDER || kind == MSBD_NC_ROW_OFF) {
+        BOOL locked = r < (NSInteger)l.locked.count && [l.locked[r] boolValue];
+        v.icon.image = locked ? [UIImage systemImageNamed:@"lock.fill"] : DMFinderFolderPicture(side);
+        v.icon.tintColor = [UIColor systemGrayColor];
+        v.name.text = r < (NSInteger)l.folders.count ? l.folders[r] : @"";
+    } else if (kind == MSBD_NC_ROW_FILE) {
+        NSInteger i = r - 1;
+        NSString *n = i >= 0 && i < (NSInteger)l.files.count ? l.files[i] : @"";
+        DMFinderItem *it = [DMFinderItem new]; it.name = n; it.path = [c.folder stringByAppendingPathComponent:n];
+        v.icon.image = DMFinderIcon(it, side);
+        v.name.text = n;
+        v.date.text = i >= 0 && i < (NSInteger)l.fileDates.count ? DMNCDateText(l.fileDates[i]) : @"";
+    } else if (kind == MSBD_NC_ROW_MORE) {
+        v.name.text = DMNCMoreText(l, c.files);
+        v.name.textColor = [UIColor tertiaryLabelColor];
+        v.name.frame = CGRectMake(12.0, 0, w - 24.0, rh);
+        v.hidden = v.hidden || (c.files && MSBDNCMoreRow(1, l.readInPart, l.files.count, l.fileCount) == MSBD_NC_MORE_EMPTY && (c.slotShown || c.slotFilled));   // ("Empty" gives way to the slot)
+    } else if (kind == MSBD_NC_ROW_SLOT) {
+        v.icon.image = slotFill ? c.slotIcon : nil;
+        v.name.text = slotFill ? (c.slotTitle ?: @"") : @"";
+        v.date.text = slotFill ? @"Now" : @"";
+        v.date.hidden = !slotFill;
+    }
+}
+// The rows on screen bound to the pool (a column of thousands keeps only its visible rows as views), the scroll arrows, the slot.
+static void DMNCLayoutColumn(int k) {
+    if (k < 0 || k >= (int)gNCCols.count || k >= gNC.depth) return;
+    DMNCColumnView *c = gNCCols[k]; MSBDNCCol *m = &gNC.col[k];
+    CGFloat rh = DMNCRowH(), w = c.bounds.size.width;
+    CGFloat shift = c.files && !(c.slotShown || c.slotFilled) ? rh : 0.0;   // (a files column without its slot: the slot row is above the top)
+    CGFloat scroll = c.files ? shift : m->scroll;
+    NSInteger first = MAX(0, (NSInteger)floor((scroll - kDMNCPad) / rh)), last = MIN(c.rows - 1, (NSInteger)ceil((scroll + c.bounds.size.height) / rh));
+    NSInteger need = MAX(0, last - first + 1);
+    while ((NSInteger)c.pool.count < need) { DMNCRowView *v = DMNCMakeRow(w); [c.clip addSubview:v]; [c.pool addObject:v]; }
+    for (NSInteger i = 0; i < (NSInteger)c.pool.count; i++) {
+        DMNCRowView *v = c.pool[i];
+        if (i >= need) { v.hidden = YES; v.row = -1; v.boundKey = 0; continue; }
+        NSInteger r = first + i;
+        v.frame = CGRectMake(0, kDMNCPad + r * rh - scroll, w, rh);
+        DMNCBindRow(c, k, v, r);
+    }
+    BOOL scrolls = MSBDNCScrolls(m);
+    c.upArrow.hidden = !scrolls || m->scroll <= 0.0;
+    c.downArrow.hidden = !scrolls || m->scroll >= m->contentH - m->frame.h - 0.5;
+}
+static UIImageView *DMNCArrow(NSString *sym, CGRect f) {
+    UIImageView *a = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:sym withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:10.0 weight:UIImageSymbolWeightBold]]];
+    a.frame = f; a.contentMode = UIViewContentModeCenter; a.tintColor = [UIColor secondaryLabelColor]; a.hidden = YES;
+    return a;
+}
+static DMNCColumnView *DMNCMakeColumn(int k, UIView *host) {
+    MSBDNCCol *m = &gNC.col[k];
+    CGRect f = DMNCToHost(host, DMNCCG(m->frame));
+    DMNCColumnView *c = [[DMNCColumnView alloc] initWithFrame:f];
+    c.userInteractionEnabled = NO;
+    c.layer.shadowColor = [UIColor blackColor].CGColor; c.layer.shadowOpacity = 0.35; c.layer.shadowRadius = 16.0; c.layer.shadowOffset = CGSizeMake(0, 8);
+    c.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:c.bounds cornerRadius:10.0].CGPath;
+    c.panel = DMMakeBlur(10.0);   // (our menus' panel: the system material, light or dark with the appearance)
+    c.panel.frame = c.bounds; c.panel.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [c addSubview:c.panel];
+    c.clip = [[UIView alloc] initWithFrame:c.bounds]; c.clip.clipsToBounds = YES; c.clip.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    [c.panel.contentView addSubview:c.clip];
+    c.pool = [NSMutableArray array];
+    c.upArrow = DMNCArrow(@"chevron.up", CGRectMake(0, 0, f.size.width, kMSBDNCScrollZone));
+    c.downArrow = DMNCArrow(@"chevron.down", CGRectMake(0, f.size.height - kMSBDNCScrollZone, f.size.width, kMSBDNCScrollZone));
+    c.downArrow.autoresizingMask = UIViewAutoresizingFlexibleTopMargin;
+    [c.panel.contentView addSubview:c.upArrow]; [c.panel.contentView addSubview:c.downArrow];
+    DMFDNoTouches(c);
+    return c;
+}
+// A files column's frame for its slot shown or not (the column grows by a row at its bottom when the slot comes, as in KT's reference).
+static void DMNCFitFilesColumn(int k) {
+    DMNCColumnView *c = gNCCols[k]; MSBDNCCol *m = &gNC.col[k];
+    CGFloat rh = DMNCRowH();
+    NSInteger shown = c.rows - (c.slotShown || c.slotFilled ? 0 : 1);
+    CGFloat h = MIN(gNC.area.h, kDMNCPad * 2.0 + rh * MAX((NSInteger)1, shown));
+    CGFloat y = MSBDNCClamp(c.filesTop, gNC.area.y, gNC.area.y + gNC.area.h - h);
+    if (fabs(m->frame.h - h) < 0.5 && fabs(m->frame.y - y) < 0.5) return;
+    m->frame.h = h; m->frame.y = y; m->contentH = h;
+    UIView *host = gNCRoot.superview;
+    CGRect f = DMNCToHost(host, DMNCCG(m->frame));
+    [UIView animateWithDuration:0.12 animations:^{ c.frame = f; }];
+    c.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, f.size.width, f.size.height) cornerRadius:10.0].CGPath;
+}
+
+// ---- the look of everything shown ----
+static void DMNCRefresh(void) {
+    if (!gNCRoot) return;
+    UIUserInterfaceStyle st = MSBDCCCore_DMSystemInterfaceStyle();
+    if (gNCRoot.overrideUserInterfaceStyle != st) {
+        gNCRoot.overrideUserInterfaceStyle = st;
+        DMLog([NSString stringWithFormat:@"[nestedfolders] the menus follow the appearance (%@)", st == UIUserInterfaceStyleDark ? @"dark" : @"light"]);
+    }
+    for (int k = 0; k < (int)gNCCols.count && k < gNC.depth; k++) {
+        DMNCColumnView *c = gNCCols[k];
+        if (c.files && !c.slotFilled) {
+            BOOL want = MSBDNCSlotLit(&gNC, k);
+            if (want != c.slotShown) { c.slotShown = want; DMNCFitFilesColumn(k); }
+        }
+        DMNCLayoutColumn(k);
+    }
+}
+// The drag's picture shrinks to about a row's height over the menus (it would cover the rows) and grows back off them.
+static void DMNCTileScale(DMFDrag *d, CGPoint sp, BOOL small) {
+    UIView *tile = d.tile;
+    if (!tile) return;
+    CGFloat side = MAX(tile.bounds.size.width, tile.bounds.size.height);
+    CGFloat s = small && side > 1.0 ? MIN(1.0, DMNCRowH() * 1.6 / side) : 1.0;
+    if (fabs(s - gFDTileScale) < 0.01) return;
+    gFDTileScale = s;
+    [UIView animateWithDuration:0.15 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ tile.transform = CGAffineTransformMakeScale(s, s); DMFDPlaceTile(d, sp); } completion:nil];
+}
+// A drag from a Finder window has its picture in the native layer, under our menu window: it moves up, above the menus (as over the Dock).
+static void DMNCTileAbove(DMFDrag *d, UIView *host, CGPoint sp) {
+    UIView *tile = d.tile;
+    if (!tile || tile.superview == host) return;
+    [tile removeFromSuperview];
+    [host addSubview:tile];
+    DMFDNoTouches(tile);
+    DMFDPlaceTile(d, sp);
+}
+
+// ---- open, close, the timer ----
+static void DMNCSchedule(void);
+static void DMNCClose(BOOL fade, NSString *why) {
+    [gNCTimer invalidate]; gNCTimer = nil; gNCTimerAt = 0;
+    DMNCCancelListings(nil);   // (cancel on leave: what is still being read for these menus stops; what was read stays for this drag)
+    BOOL wasOpen = gNC.state == MSBD_NC_OPEN;
+    CGPoint last = CGPointMake(gNC.lastX, gNC.lastY);
+    MSBDNCReset(&gNC);
+    gNCDropping = NO;
+    UIView *root = gNCRoot; gNCRoot = nil; gNCCols = nil;
+    DMFDrag *d = gNCDrag;
+    if (d && !d.finished) DMNCTileScale(d, last, NO);
+    if (!root) return;
+    if (wasOpen || why) DMLog([NSString stringWithFormat:@"[nestedfolders] the menus close (%@)", why ?: @"-"]);
+    void (^gone)(void) = ^{
+        [root removeFromSuperview];
+        if (!gOverlay && gMenuWindow && !DMFDPictureInMenuWindow()) gMenuWindow.hidden = YES;   // (shown for the menus or the picture only)
+    };
+    if (!fade) { gone(); return; }
+    [UIView animateWithDuration:0.15 animations:^{ root.alpha = 0.0; } completion:^(BOOL f) { gone(); }];
+}
+static void DMNCTimerFired(void);
+// The one timer, set for the model's next due time only (MSBDNCDue: none while still, none while a listing is awaited -- its arrival ticks).
+static void DMNCSchedule(void) {
+    double due = MSBDNCDue(&gNC, CACurrentMediaTime(), DMNCCached(gNCAnchorDir) != nil);
+    if (due < 0.0) { [gNCTimer invalidate]; gNCTimer = nil; gNCTimerAt = 0; return; }
+    CFTimeInterval at = CACurrentMediaTime() + due;
+    if (gNCTimer && fabs(at - gNCTimerAt) < 0.004) return;
+    [gNCTimer invalidate];
+    gNCTimerAt = at;
+    gNCTimer = [NSTimer timerWithTimeInterval:MAX(0.001, due) repeats:NO block:^(NSTimer *t) { if (t == gNCTimer) { gNCTimer = nil; gNCTimerAt = 0; DMNCTimerFired(); } }];
+    [[NSRunLoop mainRunLoop] addTimer:gNCTimer forMode:NSRunLoopCommonModes];
+}
+static UIView *DMNCRootIn(UIView *host) {
+    if (gNCRoot && gNCRoot.superview == host) return gNCRoot;
+    [gNCRoot removeFromSuperview];
+    gNCRoot = [[UIView alloc] initWithFrame:host.bounds];
+    gNCRoot.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    gNCRoot.userInteractionEnabled = NO;
+    gNCRoot.overrideUserInterfaceStyle = MSBDCCCore_DMSystemInterfaceStyle();   // (every menu of ours: Settings > Display & Brightness)
+    DMFDNoTouches(gNCRoot);
+    DMFDrag *d = gNCDrag;
+    if (d.tile.superview == host) [host insertSubview:gNCRoot belowSubview:d.tile]; else [host addSubview:gNCRoot];
+    gNCHostSize = host.bounds.size;
+    gNCCols = [NSMutableArray array];
+    return gNCRoot;
+}
+static void DMNCAddColumn(int k, DMNCListing *l, NSString *folder, NSData *kinds, NSInteger rows, BOOL files) {
+    UIView *host = gNCRoot.superview;
+    while ((int)gNCCols.count > k) { [gNCCols.lastObject removeFromSuperview]; [gNCCols removeLastObject]; }
+    DMNCColumnView *c = DMNCMakeColumn(k, host);
+    c.listing = l; c.folder = folder; c.kinds = kinds; c.rows = rows; c.files = files;
+    [gNCRoot addSubview:c];
+    [gNCCols addObject:c];
+    if (files) {   // (without its slot until the point is in it: a row shorter)
+        c.filesTop = gNC.col[k].frame.y; DMNCFitFilesColumn(k);
+        CGRect f = DMNCToHost(host, DMNCCG(gNC.col[k].frame));
+        [c.layer removeAllAnimations]; c.frame = f;
+        c.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, f.size.width, f.size.height) cornerRadius:10.0].CGPath;
+    }
+}
+static void DMNCOpenFirstNow(void) {
+    DMFDrag *d = gNCDrag; DMNCListing *l = DMNCCached(gNCAnchorDir);
+    UIView *anchor = gNCAnchor, *host = DMMenuHost();
+    if (!d || d.finished || !l || !anchor.window || !host) { DMNCClose(NO, @"the folder or the drag is gone"); return; }
+    if (gMenuWindow.hidden) gMenuWindow.hidden = NO;
+    if (!gOverlay) DMFDHitTestsOpaque(gMenuWindow.layer, NO);
+    CGPoint sp = CGPointMake(gNC.lastX, gNC.lastY);
+    DMNCTileAbove(d, host, sp);
+    // (the anchor and the room on the screen now: a turn or a Dock that moved since the hover began counts)
+    gNC.anchor = DMNCR(CGRectInset(DMNCScreenRect(anchor), -4.0, -4.0));
+    CGRect area = CGRectInset(DMUsableArea(), 4.0, 4.0);
+    gNC.area = DMNCR(area);
+    NSInteger rows = 0; BOOL files = NO;
+    NSData *kinds = DMNCKinds(l, gNCAnchorDir, d, &rows, &files);
+    CGFloat w = DMNCWidth(l, files), rh = DMNCRowH();
+    MSBDNCOpenFirst(&gNC, w, MSBDNCColHeight(kDMNCPad, rh, (int)rows), kDMNCPad, rh, (int)rows, files, kinds.bytes);
+    DMNCRootIn(host);
+    DMNCAddColumn(0, l, gNCAnchorDir, kinds, rows, files);
+    DM_FEATURE_MARK("finder-drag-nested-folders");
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+    DMLog([NSString stringWithFormat:@"[nestedfolders] the menu opens beside the folder (%@, %ld rows, %@ of it, column %@)", gNCAnchorKind == 2 ? @"the Downloads stack" : @"a desktop icon",
+           (long)rows, files ? @"files" : @"subfolders", NSStringFromCGRect(DMNCCG(gNC.col[0].frame))]);
+    DMNCRefresh();
+}
+static void DMNCOpenChildNow(int k, int r) {
+    NSString *folder = DMNCRowFolder(k, r);
+    DMFDrag *d = gNCDrag;
+    if (!folder || !d || d.finished) { gNC.pendCol = gNC.pendRow = -1; gNC.pendWait = 0; return; }
+    DMNCListing *l = DMNCCached(folder);
+    if (!l) {   // (not listed yet: no tick until it is -- MSBDNCWaitList --; its arrival opens the column if the row still waits for it)
+        MSBDNCWaitList(&gNC);
+        DMNCFetch(folder, ^(DMNCListing *x) { if (MSBDNCListed(&gNC, k, r)) DMNCTimerFired(); });
+        return;
+    }
+    NSInteger rows = 0; BOOL files = NO;
+    NSData *kinds = DMNCKinds(l, folder, d, &rows, &files);
+    CGFloat w = DMNCWidth(l, files), rh = DMNCRowH();
+    if (!MSBDNCOpenChild(&gNC, k, r, w, MSBDNCColHeight(kDMNCPad, rh, (int)rows), kDMNCPad, rh, (int)rows, files, kinds.bytes)) { gNC.pendCol = gNC.pendRow = -1; gNC.pendWait = 0; return; }
+    DMNCAddColumn(k + 1, l, folder, kinds, rows, files);
+    DMLog([NSString stringWithFormat:@"[nestedfolders] column %d opens (%ld rows, %@)", k + 1, (long)rows, files ? @"files" : @"subfolders"]);
+    DMNCRefresh();
+}
+static void DMNCTimerFired(void) {
+    DMFDrag *d = gNCDrag;
+    if (!d || d.finished || gNCDropping) return;
+#if DEBUG
+    gNCTicks++;
+#endif
+    // (dt: the scroll step's time since the last tick, two frames' at most: nothing ticks while still, so the first step after a rest is no jump)
+    CFTimeInterval now = CACurrentMediaTime(), dt = gNCLastTick > 0 ? MIN(1.0 / 30.0, now - gNCLastTick) : 1.0 / 60.0;
+    gNCLastTick = now;
+    int k = -1, r = -1;
+    int act = MSBDNCTick(&gNC, now, DMNCCached(gNCAnchorDir) != nil, dt, &k, &r);
+    if (act == MSBD_NC_DO_OPEN_FIRST) DMNCOpenFirstNow();
+    else if (act == MSBD_NC_DO_OPEN_CHILD) DMNCOpenChildNow(k, r);
+    else if (act == MSBD_NC_DO_CLOSE) {   // (the drag stayed off them kMSBDNCLeaveDelay: closed; its point is taken again -- resting on another
+        CGPoint p = CGPointMake(gNC.lastX, gNC.lastY);   //  folder, that folder arms now: a still finger sends no move)
+        DMNCClose(YES, @"the drag moved away from it");
+        if (d == gFD && !d.finished) DMFinderDragMove(p, d.option);
+        return;
+    }
+    else if (act == MSBD_NC_DO_SCROLLED) DMNCLayoutColumn(gNC.inCol);
+    if (act != MSBD_NC_DO_SCROLLED) DMNCRefresh();
+    DMNCSchedule();
+}
+
+// ---- from the drag (DMFinderDragMove / DMFinderDragEnd / DMFDFinish) ----
+// Resting on a folder (instead of DMFDSpringIcon's Finder window, with the switch on): armed. NO when this icon has no menu (the switch off, the
+// desktop's iPad icon -- On My iPad lists the apps' folders as Finder's own table does --, a drive being ejected): the window spring then.
+static BOOL DMNCSpring(DMFDrag *d, UIView *icon, NSString *dir, CGPoint sp, int kind) {
+    if (!icon || !dir.length || !DMNCSwitchOn()) return NO;
+    if (kind == 1) {
+        DMDesktopItemView *v = [icon isKindOfClass:[DMDesktopItemView class]] ? (DMDesktopItemView *)icon : nil;
+        if (!v || [v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD] || [dir isEqualToString:@"/var/empty"]) return NO;
+    }
+    if (gNC.state != MSBD_NC_IDLE && gNCAnchor == icon && gNCDrag == d) return YES;   // (armed or open for it already)
+    if (gNC.state == MSBD_NC_OPEN && gNCDrag == d) return YES;   // (over another folder while the menus are open: off them, they wait out the
+                                                                 //  leave delay as anywhere else -- passing over it on the way back kept them)
+    if (gNC.state != MSBD_NC_IDLE || gNCRoot) DMNCClose(YES, @"another folder");
+    gNCDrag = d; gNCAnchor = icon; gNCAnchorDir = dir; gNCAnchorKind = kind; gNCLastTick = 0;
+    MSBDNCArm(&gNC, DMNCR(CGRectInset(DMNCScreenRect(icon), -4.0, -4.0)), DMNCR(CGRectInset(DMUsableArea(), 4.0, 4.0)), CACurrentMediaTime());
+    MSBDNCMove(&gNC, sp.x, sp.y, CACurrentMediaTime());
+    DMNCFetch(dir, ^(DMNCListing *l) { if (gNC.state == MSBD_NC_ARMED && gNCDrag == d) DMNCTimerFired(); });   // (listed while the delay runs)
+    DMNCSchedule();
+    return YES;
+}
+// A move of the drag. YES: the menus took it (on a column, in the gaps, on the folder while open); NO: the drag's own rules go on (and an armed
+// folder the point left is disarmed).
+static BOOL DMNCDragMove(DMFDrag *d, CGPoint sp, BOOL option) {
+    if (gNC.state == MSBD_NC_IDLE || gNCDropping) return NO;
+    if (d != gNCDrag) { DMNCClose(NO, @"another drag"); return NO; }
+    CFTimeInterval now = CACurrentMediaTime();
+    if (gNC.state == MSBD_NC_ARMED) {
+        MSBDNCMove(&gNC, sp.x, sp.y, now);
+        if (gNC.inCol != -2) { MSBDNCReset(&gNC); DMNCCancelListings(nil); DMNCSchedule(); }   // (off the folder before its menu: nothing opens, its listing stops)
+        return NO;
+    }
+    if (gNCRoot && !CGSizeEqualToSize(gNCRoot.superview.bounds.size, gNCHostSize)) { DMNCClose(NO, @"the screen turned"); return NO; }
+    int wasHot = gNC.hotCol * 1000 + gNC.hotRow;
+    MSBDNCMove(&gNC, sp.x, sp.y, now);
+    int col = -1, row = -1, hit = MSBDNCHit(&gNC, sp.x, sp.y, &col, &row);
+    if (gNC.hotCol * 1000 + gNC.hotRow != wasHot) {   // (another row lit: its folder is read before its delay ends; a row left stops being read)
+        NSString *p = gNC.hotCol >= 0 ? DMNCRowFolder(gNC.hotCol, gNC.hotRow) : nil;
+        DMNCCancelListings(p);
+        if (p) DMNCFetch(p, nil);
+    }
+    DMNCTileScale(d, sp, hit == MSBD_NC_HIT_COL);
+    DMNCRefresh();
+    DMNCSchedule();
+    if (hit == MSBD_NC_HIT_OUT) return NO;   // (away: the drag's own rules for the point while the menus wait kMSBDNCLeaveDelay)
+    if (d.app) { DMFDSend(d, d.app, CGPointZero, 8); d.app = nil; d.scene = nil; }
+    d.springFolder = nil;
+    UIView *anchor = gNCAnchor;
+    if (anchor) DMFDIconHover(d, anchor);   // (the folder stays lit while its menu is in use)
+    if (hit == MSBD_NC_HIT_ANCHOR) { DMFDCheckDest(d, gNCAnchorDir, option); return YES; }
+    if (hit == MSBD_NC_HIT_COL) {
+        int k = -1, r = -1, t = MSBDNCTarget(&gNC, sp.x, sp.y, &k, &r);
+        if (t == MSBD_NC_DROP_REFUSED) { d.checkedDest = nil; DMFDBadge(d, 0); }
+        else { NSString *dest = t == MSBD_NC_DROP_ROW ? DMNCRowFolder(k, r) : DMNCFolderOf(k); if (dest) DMFDCheckDest(d, dest, option); }
+    }
+    return YES;
+}
+// The drop's feedback, then the menus fade: the slot takes the item's name and "Now" (a files column), or the row it went into blinks.
+static void DMNCDropFeedback(int t, int k, int r, BOOL ok) {
+    gNCDropping = YES;
+    [gNCTimer invalidate]; gNCTimer = nil; gNCTimerAt = 0;
+    if (ok && t == MSBD_NC_DROP_COLUMN && k >= 0 && k < (int)gNCCols.count && gNCCols[k].files) {
+        DMNCColumnView *c = gNCCols[k]; DMFDrag *d = gNCDrag; DMFinderItem *first = d.items.firstObject;
+        c.slotTitle = d ? DMNCDraggedTitle(d) : @""; c.slotIcon = first ? DMFinderIcon(first, DMNCIconSide()) : nil;
+        c.slotFilled = YES; DMNCFitFilesColumn(k); DMNCLayoutColumn(k);
+    } else if (ok && t == MSBD_NC_DROP_ROW && k >= 0 && k < (int)gNCCols.count) {
+        DMNCColumnView *c = gNCCols[k];
+        for (DMNCRowView *v in c.pool) if (v.row == r) {   // (the picked row's blink, MenuFeel.h's: off, then on)
+            v.boundKey = 0; v.fill.backgroundColor = [UIColor clearColor]; v.name.textColor = [UIColor labelColor];
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.06 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ v.fill.backgroundColor = [UIColor systemBlueColor]; v.name.textColor = [UIColor whiteColor]; });
+        }
+    }
+    UIView *root = gNCRoot;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((ok ? 0.45 : 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gNCRoot != root) return;
+        gNCDropping = NO;
+        MSBDNCReset(&gNC); gNCRoot = nil; gNCCols = nil;
+        [UIView animateWithDuration:0.2 animations:^{ root.alpha = 0.0; } completion:^(BOOL f) {
+            [root removeFromSuperview];
+            if (!gOverlay && gMenuWindow && !DMFDPictureInMenuWindow()) gMenuWindow.hidden = YES;
+        }];
+    });
+}
+// The release. YES: the menus took it (dropped into a folder of theirs, or refused there); NO: the drag's own rules (on the folder icon: into it,
+// as before; anywhere else: what is there).
+static BOOL DMNCDragEnd(DMFDrag *d, CGPoint sp, BOOL drop, BOOL option) {
+    if (gNC.state == MSBD_NC_IDLE && !gNCRoot) return NO;
+    if (d != gNCDrag || !drop || gNC.state != MSBD_NC_OPEN) { DMNCClose(gNC.state == MSBD_NC_OPEN, drop ? nil : @"the drag was let go"); return NO; }
+    int k = -1, r = -1, t = MSBDNCTarget(&gNC, sp.x, sp.y, &k, &r);
+    if (t == MSBD_NC_DROP_NOT_OURS || t == MSBD_NC_DROP_ANCHOR) { DMNCClose(YES, t == MSBD_NC_DROP_ANCHOR ? @"released on the folder: into it, as before" : @"released away from it"); return NO; }
+    if (t == MSBD_NC_DROP_REFUSED) {
+        DMLog(@"[nestedfolders] released on the dragged folder itself: refused (the picture goes back)");
+        DMNCClose(YES, @"refused"); DMFDFinish(d, NO); return YES;
+    }
+    NSString *dest = t == MSBD_NC_DROP_ROW ? DMNCRowFolder(k, r) : DMNCFolderOf(k);
+    if (!dest) { DMNCClose(YES, @"no folder there"); return NO; }
+    d.option = option;
+    BOOL copy = DMFDCopies(d, dest), ok = !DMFDNothingToDo(d, dest, copy) && DMFDMayDrop(d, dest, copy);
+    DMLog([NSString stringWithFormat:@"[nestedfolders] released on %@ of column %d (level %d below the folder): %@", t == MSBD_NC_DROP_ROW ? @"a subfolder row" : @"the column", k, t == MSBD_NC_DROP_ROW ? k + 1 : k, ok ? (copy ? @"copied there" : @"moved there") : @"nothing to do there or not allowed"]);
+    DMNCDropFeedback(t, k, r, ok);
+    if (ok && d.tile) d.tile.hidden = YES;   // (the slot or the row shows where it went)
+    if (gNCAnchorKind == 1) { if (d.app) DMFDSend(d, d.app, CGPointZero, 8); DMDesktopTakeDrop(d, sp, dest, YES); }
+    else DMFDDropInto(d, dest, DMFDFromFinderWindow(d) ? d.from : DMFinderOps(), @"a folder in the Downloads stack's menu");
+    return YES;
+}
+// The drag is over (any way): the menus go at once unless a drop's feedback is showing; the listings go with the drag.
+static void DMNCDragFinished(DMFDrag *d) {
+    gFDTileScale = 1.0;
+    if (d != gNCDrag) return;
+    if (!gNCDropping && (gNC.state != MSBD_NC_IDLE || gNCRoot)) DMNCClose(NO, @"the drag ended");
+    DMNCCancelListings(nil);   // (also after a drop: nothing goes on being read for a drag that is over)
+    gNCCache = nil; gNCDrag = nil; gNCAnchor = nil; gNCAnchorDir = nil;
+}
+// The watcher's tick (MSBDCoreInit.x, next to DMOverlayStyleFollow): a Light / Dark switch while the menus are open, at once. Nothing open: nothing.
+MSBD_INTERNAL void MSBDFinderDropCascadeStyleFollow(void) { if (gNCRoot) DMNCRefresh(); }
+
+#if DEBUG
+// ncas_<what> (debug): a real drag through Finder's own code (no touches injected on the Home Screen), stepped to the menus' rows by name, so a
+// device pass can watch every state. ncas_state | ncas_force:<-1|0|1> | ncas_lift:<desktop item>[,<another>] | ncas_paths:<path>[,<path>] |
+// ncas_to:<where>|<ms> (where: icon:<desktop item>, stack, row:<col>:<n>, name:<col>:<folder name>, pad:<col>, files:<col>, xy:<x>,<y>, away, free) |
+// ncas_opt:<0|1> | ncas_drop | ncas_cancel | ncas_bench:<folder> | ncas_closefolder:<folder> (its Finder windows only) |
+// ncas_slowlist:<ms> (261c: every listing waits that long first, a slow drive; 0: off)
+static CGPoint gNCTestAt; static BOOL gNCTestDesk, gNCTestOpt;
+static DMDesktopItemView *DMNCTestDeskItem(NSString *name) {
+    NSMutableArray *todo = gDesktop ? [NSMutableArray arrayWithObject:gDesktop] : [NSMutableArray array];
+    while (todo.count) { UIView *x = todo.lastObject; [todo removeLastObject]; if ([x isKindOfClass:[DMDesktopItemView class]] && [((DMDesktopItemView *)x).item.name isEqualToString:name]) return (DMDesktopItemView *)x; [todo addObjectsFromArray:x.subviews]; }
+    return nil;
+}
+static BOOL DMNCTestPoint(NSString *where, CGPoint *out) {
+    NSArray *q = [where componentsSeparatedByString:@":"];
+    NSString *kind = q.firstObject;
+    if ([kind isEqualToString:@"icon"] && q.count >= 2) { DMDesktopItemView *v = DMNCTestDeskItem([[q subarrayWithRange:NSMakeRange(1, q.count - 1)] componentsJoinedByString:@":"]); if (!v) return NO; CGRect r = DMNCScreenRect(v); *out = CGPointMake(CGRectGetMidX(r), CGRectGetMinY(r) + r.size.height * 0.35); return YES; }
+    if ([kind isEqualToString:@"stack"]) {
+        Class c = NSClassFromString(@"DMDownloadsIconView");
+        for (UIWindow *w in DMAllWindows()) { if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"] || w.hidden) continue;
+            NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
+            while (todo.count) { UIView *v = todo.lastObject; [todo removeLastObject]; if (c && [v isKindOfClass:c] && !v.hidden) { CGRect r = DMNCScreenRect(v); *out = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); return YES; } [todo addObjectsFromArray:v.subviews]; } }
+        return NO;
+    }
+    if ([kind isEqualToString:@"away"]) {   // (the area's corner farthest from the folder that is on no menu)
+        CGRect a = CGRectInset(DMUsableArea(), 60, 60); CGPoint best = CGPointZero; double far = -1;
+        CGPoint cs[4] = { {CGRectGetMinX(a), CGRectGetMinY(a)}, {CGRectGetMaxX(a), CGRectGetMinY(a)}, {CGRectGetMinX(a), CGRectGetMaxY(a)}, {CGRectGetMaxX(a), CGRectGetMaxY(a)} };
+        for (int i = 0; i < 4; i++) { if (gNC.state == MSBD_NC_OPEN && MSBDNCHit(&gNC, cs[i].x, cs[i].y, NULL, NULL) != MSBD_NC_HIT_OUT) continue;
+            double dd = hypot(cs[i].x - (gNC.anchor.x + gNC.anchor.w / 2), cs[i].y - (gNC.anchor.y + gNC.anchor.h / 2)); if (dd > far) { far = dd; best = cs[i]; } }
+        if (far < 0) return NO;
+        *out = best; return YES;
+    }
+    if ([kind isEqualToString:@"free"]) {   // (an empty spot of the desktop -- no app window, no icon within 40 pt, off the menus --, the farthest from the folder:
+                                             //  a test that lets go or rests there never drops into, or opens, anything but its own data)
+        CGRect a = CGRectInset(DMUsableArea(), 50, 50); CGPoint best = CGPointZero; double far = -1;
+        SEL at = NSSelectorFromString(@"dm_itemViewAtScreen:");
+        for (int i = 0; i <= 8; i++) for (int j = 0; j <= 6; j++) {
+            CGPoint p = CGPointMake(CGRectGetMinX(a) + a.size.width * i / 8.0, CGRectGetMinY(a) + a.size.height * j / 6.0);
+            if (gNC.state == MSBD_NC_OPEN && MSBDNCHit(&gNC, p.x, p.y, NULL, NULL) != MSBD_NC_HIT_OUT) continue;
+            BOOL clear = gDesktop && [gDesktop respondsToSelector:at];
+            for (int o = 0; o < 9 && clear; o++) {
+                CGPoint t = CGPointMake(p.x + (o % 3 - 1) * 40.0, p.y + (o / 3 - 1) * 40.0);
+                UIView *icon = nil; CGPoint sc; NSString *sid = nil;
+                if (DMFDAppAt(t, &sc, &sid) || !DMDesktopFolderAt(t, &icon) || icon || ((UIView *(*)(id, SEL, CGPoint))objc_msgSend)(gDesktop, at, t)) clear = NO;
+            }
+            if (!clear) continue;
+            double dd = hypot(p.x - (gNC.anchor.x + gNC.anchor.w / 2), p.y - (gNC.anchor.y + gNC.anchor.h / 2)); if (dd > far) { far = dd; best = p; }
+        }
+        if (far < 0) return NO;
+        *out = best; return YES;
+    }
+    if ([kind isEqualToString:@"xy"] && q.count >= 2) { NSArray *xy = [q[1] componentsSeparatedByString:@","]; if (xy.count != 2) return NO; *out = CGPointMake([xy[0] doubleValue], [xy[1] doubleValue]); return YES; }
+    int k = q.count >= 2 ? [q[1] intValue] : -1;
+    if (k < 0 || k >= gNC.depth) return NO;
+    MSBDNCCol *c = &gNC.col[k];
+    CGFloat x = c->frame.x + c->frame.w * 0.45;
+    if ([kind isEqualToString:@"pad"]) { *out = CGPointMake(x, c->frame.y + 2.0); return YES; }
+    if ([kind isEqualToString:@"files"]) { *out = CGPointMake(x, c->frame.y + c->frame.h * 0.6); return YES; }
+    int r = -1;
+    if ([kind isEqualToString:@"row"] && q.count >= 3) r = [q[2] intValue];
+    if ([kind isEqualToString:@"name"] && q.count >= 3 && k < (int)gNCCols.count) { NSString *n = [[q subarrayWithRange:NSMakeRange(2, q.count - 2)] componentsJoinedByString:@":"]; NSUInteger i = [gNCCols[k].listing.folders indexOfObject:n]; r = i == NSNotFound ? -1 : (int)i; }
+    if (r < 0 || r >= c->rows) return NO;
+    double top = MSBDNCRowTop(c, r);
+    if (top < c->frame.y || top + c->rowH > c->frame.y + c->frame.h) { c->scroll = MSBDNCClamp(r * c->rowH - c->frame.h / 2.0, 0.0, c->contentH - c->frame.h); DMNCLayoutColumn(k); top = MSBDNCRowTop(c, r); }
+    *out = CGPointMake(x, top + c->rowH / 2.0);
+    return YES;
+}
+static void DMNCTest(NSString *spec) {
+    NSRange colon = [spec rangeOfString:@":"];
+    NSString *act = colon.location == NSNotFound ? spec : [spec substringToIndex:colon.location], *arg = colon.location == NSNotFound ? @"" : [spec substringFromIndex:colon.location + 1];
+    DMFDrag *d = gFD;
+    if ([act isEqualToString:@"state"]) {
+        NSMutableString *cols = [NSMutableString string];
+        for (int k = 0; k < gNC.depth; k++) [cols appendFormat:@" [%d: %@, %d rows%@, open row %d, scroll %.0f]", k, NSStringFromCGRect(DMNCCG(gNC.col[k].frame)), gNC.col[k].rows, gNC.col[k].files ? @" files" : @"", gNC.col[k].openRow, gNC.col[k].scroll];
+        NSUInteger inFlight = 0; for (DMNCListing *l in gNCCache.allValues) if (!l.done) inFlight++;
+        DMLog([NSString stringWithFormat:@"[ncas] state %d (switch %d, force %d), depth %d, lit %d/%d, in %d, leaving %d, timer %@, style %@, shown %d, menu window %@, drag %@, picture scale %.2f, listings %lu, in flight %lu, waiting %d, ticks %lu, listed %lu, stopped %lu, slow %d%@",
+               gNC.state, DMNCSwitchOn(), gNCForce, gNC.depth, gNC.hotCol, gNC.hotRow, gNC.inCol, gNC.leaveAt > 0, gNCTimer ? @"set" : @"none",
+               !gNCRoot ? @"-" : gNCRoot.overrideUserInterfaceStyle == UIUserInterfaceStyleDark ? @"dark" : @"light", gNCRoot != nil, gMenuWindow.hidden ? @"hidden" : @"shown",
+               d ? (d.finished ? @"finished" : @"on") : @"none", gFDTileScale, (unsigned long)gNCCache.count, (unsigned long)inFlight, gNC.pendWait, gNCTicks, gNCListed, gNCStopped, gNCSlowListMs, cols]);
+        return;
+    }
+    if ([act isEqualToString:@"force"]) { gNCForce = [arg intValue]; DMLog([NSString stringWithFormat:@"[ncas] switch forced to %d for tests (-1: the setting)", gNCForce]); return; }
+    if ([act isEqualToString:@"slowlist"]) { gNCSlowListMs = MAX(0, MIN(60000, [arg intValue])); DMLog([NSString stringWithFormat:@"[ncas] every listing waits %d ms first (a slow drive, for tests; 0: off)", gNCSlowListMs]); return; }
+    if ([act isEqualToString:@"opt"]) { gNCTestOpt = [arg boolValue]; return; }
+    if ([act isEqualToString:@"closefolder"]) {   // (the Finder windows showing exactly that folder -- a test's own, opened by the old spring --, closed; no other)
+        NSString *want = DMFinderReal(arg); int n = 0;
+        for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]] && [DMFinderReal(((DMFinderWindow *)w).path) isEqualToString:want]) { [w close]; n++; }
+        DMLog([NSString stringWithFormat:@"[ncas] closefolder: %d Finder window(s) of that folder closed", n]);
+        return;
+    }
+    if ([act isEqualToString:@"lift"]) {
+        NSArray *names = [arg componentsSeparatedByString:@","];
+        DMDesktopItemView *v = DMNCTestDeskItem(names.firstObject);
+        if (!v || !gDesktop) { DMLog(@"[ncas] lift: no such desktop item"); return; }
+        NSMutableArray *paths = [NSMutableArray array]; for (NSString *n in names) { DMDesktopItemView *x = DMNCTestDeskItem(n); if (x) [paths addObject:x.item.path]; }
+        CGRect r = DMNCScreenRect(v); gNCTestAt = CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r)); gNCTestDesk = YES;
+        ((void (*)(id, SEL, id))objc_msgSend)(gDesktop, NSSelectorFromString(@"dm_select:"), paths);
+        ((void (*)(id, SEL, CGPoint, id, BOOL))objc_msgSend)(gDesktop, NSSelectorFromString(@"dm_liftAt:held:option:"), gNCTestAt, v, NO);
+        DMLog([NSString stringWithFormat:@"[ncas] lifted %lu desktop item(s) at %@: drag %@", (unsigned long)paths.count, NSStringFromCGPoint(gNCTestAt), gFD && !gFD.finished ? @"on" : @"NOT started"]);
+        return;
+    }
+    if ([act isEqualToString:@"paths"]) {
+        CGRect a = DMUsableArea(); gNCTestAt = CGPointMake(CGRectGetMidX(a), CGRectGetMidY(a)); gNCTestDesk = NO;
+        BOOL ok = MSBDFinderDragBeginPaths([arg componentsSeparatedByString:@","], gNCTestAt, CGRectZero);
+        DMLog([NSString stringWithFormat:@"[ncas] drag of paths from %@: %@", NSStringFromCGPoint(gNCTestAt), ok ? @"on" : @"NOT started"]);
+        return;
+    }
+    if ([act isEqualToString:@"to"]) {
+        NSArray *q = [arg componentsSeparatedByString:@"|"];
+        CGPoint end;
+        if (!d || d.finished || !DMNCTestPoint(q.firstObject, &end)) { DMLog([NSString stringWithFormat:@"[ncas] to: %@", d && !d.finished ? @"no such place" : @"no drag"]); return; }
+        double ms = q.count > 1 ? MAX(16.0, [q[1] doubleValue]) : 300.0;
+        int steps = MAX(1, (int)(ms / 16.0));
+        CGPoint start = gNCTestAt;
+        gNCTestAt = end;
+        for (int i = 1; i <= steps; i++) {
+            CGFloat t = (CGFloat)i / steps, e = t * t * (3.0 - 2.0 * t);
+            CGPoint p = CGPointMake(start.x + (end.x - start.x) * e, start.y + (end.y - start.y) * e);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 16.0 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ CFTimeInterval t0 = CACurrentMediaTime(); DMFinderDragMove(p, gNCTestOpt); DMFDRecMove(CACurrentMediaTime() - t0); });
+        }
+        DMLog([NSString stringWithFormat:@"[ncas] to %@ at %@ over %.0f ms", [q.firstObject componentsSeparatedByString:@":"].firstObject, NSStringFromCGPoint(end), ms]);
+        return;
+    }
+    if ([act isEqualToString:@"drop"] || [act isEqualToString:@"cancel"]) {
+        if (!d || d.finished) { DMLog(@"[ncas] drop: no drag"); return; }
+        BOOL drop = [act isEqualToString:@"drop"];
+        int k = -1, r = -1, t = MSBDNCTarget(&gNC, gNCTestAt.x, gNCTestAt.y, &k, &r);
+        DMLog([NSString stringWithFormat:@"[ncas] %@ at %@: the menus' answer %d (column %d row %d)", drop ? @"drop" : @"let go", NSStringFromCGPoint(gNCTestAt), t, k, r]);
+        DMFinderDragEnd(gNCTestAt, drop, gNCTestOpt);
+        if (gNCTestDesk) ((void (*)(id, SEL))objc_msgSend)(gDesktop, NSSelectorFromString(@"dm_dragEnded"));
+        return;
+    }
+    if ([act isEqualToString:@"bench"]) {   // (a folder's listing off the main thread, then its column made on it: the main thread's share)
+        NSString *path = arg;
+        DMNCListing *l = [DMNCListing new]; l.path = path;
+        dispatch_async(DMNCQueue(), ^{
+            DMNCList(l);
+            dispatch_async(dispatch_get_main_queue(), ^{
+                l.done = YES;
+                CFTimeInterval t0 = CACurrentMediaTime();
+                NSInteger rows = 0; BOOL files = NO; DMFDrag *dd = [DMFDrag new];
+                NSData *kinds = DMNCKinds(l, path, dd, &rows, &files);
+                CGFloat w = DMNCWidth(l, files);
+                CFTimeInterval t1 = CACurrentMediaTime();
+                MSBDNC save = gNC; MSBDNCArm(&gNC, DMNCR(CGRectMake(900, 60, 80, 90)), DMNCR(CGRectInset(DMUsableArea(), 4, 4)), t0);
+                MSBDNCOpenFirst(&gNC, w, MSBDNCColHeight(kDMNCPad, DMNCRowH(), (int)rows), kDMNCPad, DMNCRowH(), (int)rows, files, kinds.bytes);
+                UIView *host = DMMenuHost(); NSMutableArray *saveCols = gNCCols; UIView *saveRoot = gNCRoot; gNCCols = [NSMutableArray array];
+                DMNCColumnView *c = DMNCMakeColumn(0, host); c.listing = l; c.folder = path; c.kinds = kinds; c.rows = rows; c.files = files; [gNCCols addObject:c];
+                gNCRoot = [UIView new];
+                DMNCLayoutColumn(0);
+                CFTimeInterval t2 = CACurrentMediaTime();
+                for (int i = 0; i < 60; i++) { gNC.col[0].scroll = MSBDNCClamp(gNC.col[0].scroll + 12.0 * DMNCRowH() / 60.0, 0, gNC.col[0].contentH - gNC.col[0].frame.h); DMNCLayoutColumn(0); }
+                CFTimeInterval t3 = CACurrentMediaTime();
+                DMLog([NSString stringWithFormat:@"[ncas] bench: listing %.1f ms off the main thread (%lu subfolders, %lu shown, %lu files, %lu items read%@); on the main thread: kinds + width %.1f ms, column %.1f ms (%lu row views for %ld rows, last row '%@'), 60 scroll steps %.1f ms (%.2f ms each)",
+                       l.took * 1000.0, (unsigned long)l.folderCount, (unsigned long)l.folders.count, (unsigned long)l.fileCount, (unsigned long)l.read, l.readInPart ? @", the cap" : @"", (t1 - t0) * 1000.0, (t2 - t1) * 1000.0, (unsigned long)c.pool.count, (long)rows,
+                       rows > 0 && ((const unsigned char *)kinds.bytes)[rows - 1] == MSBD_NC_ROW_MORE ? DMNCMoreText(l, files) : @"-", (t3 - t2) * 1000.0, (t3 - t2) * 1000.0 / 60.0]);
+                gNC = save; gNCCols = saveCols; gNCRoot = saveRoot;
+            });
+        });
+        return;
+    }
+    DMLog([NSString stringWithFormat:@"[ncas] unknown %@", act]);
+}
+MSBD_INTERNAL void MSBDFinderDropCascadeTest(NSString *spec) { DMNCTest(spec); }
+#endif
+// ==== END SECTION: DropCascade.h ====
 #if DEBUG
 // fdragto_<name>|<x>,<y> (debug): that item of the front Finder window dragged as a finger drags it -- lifted at the window's centre, moved in 12
 // steps to that screen point, dropped there by the drop's own rules (the desktop, a folder on it, the Dock's Downloads stack, a Finder window, an app).
@@ -6443,6 +7328,16 @@ static void DMFinderDrivesCheck(NSString *why);
         NSFileManager *fm = [NSFileManager defaultManager];
         for (NSString *src in paths) {
             NSString *dst = nil, *name = src.lastPathComponent; BOOL copy = NO; NSError *e = nil;
+            NSString *waTarget = nil, *waName = nil;
+            if (([kind isEqualToString:@"copy"] || [kind isEqualToString:@"paste"]) && MSBDWebAppAliasFor(src, &waTarget, &waName)) {
+                // (1.9.0 WA5: a web app copied out -- Applications onto the desktop -- is an alias of it, named as the app: the bundle is rebuilt at
+                //  each upgrade and its engine shared, a copy would be stale. Delete Web App removes the desktop's aliases, common/WebAppRecord.h)
+                dst = DMFinderFreeName(dir, waName, @"");
+                if (symlink(waTarget.fileSystemRepresentation, dst.fileSystemRepresentation) != 0) e = DMFinderError([NSString stringWithFormat:@"“%@” can't be put there.", waName.stringByDeletingPathExtension]);
+                else { [pairs addObject:@[DMFinderNorm(src), DMFinderNorm(dst)]]; [touched addObject:dir]; DMLog(@"[finder] a web app put there as its alias"); }
+                if (e && !first) first = e;
+                continue;
+            }
             if ([kind isEqualToString:@"move"]) dst = DMFinderFreeName(dir, name, @"");
             else if ([kind isEqualToString:@"copy"] || [kind isEqualToString:@"paste"]) {
                 BOOL sameFolder = [DMFinderReal(src.stringByDeletingLastPathComponent) isEqualToString:DMFinderReal(dir)];

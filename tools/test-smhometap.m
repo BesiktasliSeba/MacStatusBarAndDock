@@ -68,6 +68,8 @@ static id DMMSWSMShownOn(id identity) { (void)identity; return nil; }
 static SBApplication *DMFrontApp(void) { return gFront; }
 static NSArray *DMSMRecentStages(void) { return gStages; }
 static id DMSMShownMainStage(void) { return gShown; }
+static BOOL gAtHome = NO;   // (291c, P24: the iPad's own layout state at its Home Screen)
+static BOOL DMSMIPadAtHome(void) { return gAtHome; }
 static id DMSMStageDisplayIdentity(id stage) { return [stage isKindOfClass:[TStage class]] ? ((TStage *)stage).identity : nil; }
 static NSDictionary *DMSMStageItemsMap(id stage) { return [stage isKindOfClass:[TStage class]] ? [((TStage *)stage).items copy] : nil; }
 static NSString *DMSMItemKey(id item) { return [item isKindOfClass:[NSString class]] && [item hasPrefix:@"item:"] ? [item substringFromIndex:5] : nil; }
@@ -152,7 +154,7 @@ static void Reset(void) {
     gStages = [NSMutableArray array]; gShown = nil; gMin = [NSMutableSet set]; gSMMinPictures = [NSMutableDictionary dictionary];
     gSMFitSlots = nil; gSMFreeWindows = nil; gSMFitLoose = nil; gWindowed = NO; gFront = nil; gNewEntityKey = nil;
     gFullStages = [NSMutableArray array]; gGrown = [NSMutableArray array]; gBrought = [NSMutableArray array]; gRequests = [NSMutableArray array];
-    gLog = [NSMutableArray array]; gJoinAsWindow = -1; gLooks = 0;
+    gLog = [NSMutableArray array]; gJoinAsWindow = -1; gLooks = 0; gAtHome = NO;
 }
 static void Minimized(NSString *key, BOOL picture) { [gMin addObject:key]; if (picture) gSMMinPictures[key] = [UIView new]; }
 static int fails = 0, checks = 0;
@@ -253,6 +255,14 @@ int main(void) {
         gShown = deskS; gFront = [SBApplication new]; gFront.bundleIdentifier = kNotes;
         r = Tap(kSafari);
         Check(r && gJoinAsWindow == 0 && gFullStages.count == 0, [NSString stringWithFormat:@"a stage on screen, Safari a full-screen app sent away: it joins full screen (added %d, as window %d)", r, gJoinAsWindow]);
+        // 14b. (291c, P24) The iPad at its Home Screen, its desktop not on screen, while SpringBoard still names that stage's first app (Notes) as its
+        //  front app: a tap on the stage's newest window's app (Safari) is the usual launch from the Home Screen (it brings the desktop back), not
+        //  "forward" inside a stage that is not on screen (nothing came, 18.5 after a respring).
+        Reset(); gNewEntityKey = saf; gWindowed = YES;
+        deskS = Stage(@{notes: Win(19), saf: Win(20)});
+        [gStages addObject:deskS]; gShown = nil; gAtHome = YES; gFront = [SBApplication new]; gFront.bundleIdentifier = kNotes;
+        r = Tap(kSafari);
+        Check(NormalLaunch(r) && gBrought.count == 0, [NSString stringWithFormat:@"at the Home Screen with a stale front app: the usual launch, not forward in a stage not on screen (added %d, forward [%@])", r, J(gBrought)]);
         // 14. Already in the stage on screen: forward (unchanged).
         Reset(); gNewEntityKey = saf;
         deskS = Stage(@{notes: Win(20), saf: Win(19)});

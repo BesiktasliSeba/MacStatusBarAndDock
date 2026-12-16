@@ -66,6 +66,7 @@
 #include "../../common/DriveEject.h"       // (a drive ejected for Finder: the request, its checks, msbdeject's run and the answer, Mac-tested)
 #include "../../common/MacPointerStatus.h"   // (1.8.8.2: Settings > Pointer's Restart Pointer: which process, how often; Mac-tested)
 #include "../../common/ICleaner.h"         // (iCleaner in Finder, 1.8.5: the request, iCleaner's run and the answer, Mac-tested)
+#include "../../common/WebAppRecord.h"     // (1.9.0 Web Apps, section 8: the request Settings makes and the record; hold switch MSBD_WEBAPPS_SHIPPED; Mac-tested)
 #include "../AutoLockLongest.h"            // (MS_AUTOLOCK_CHECK: removal and switch-off tell SpringBoard to look at the stored Auto-Lock)
 #include "../../common/SSHSwitch.h"        // (the SSH state every switch reads, and its notification, 1.7.6; Mac-tested)
 #include "../../common/CCModuleList.h"     // (our Control Center controls' identifiers: taken out of the user's lists on removal)
@@ -211,7 +212,7 @@ static NSString *gPrefsDaemons = nil;   // (the cfprefsd processes this helper's
 static char gSelfPath[PATH_MAX] = "/var/jb/usr/libexec/sshtoggled";
 // The work that can be asked for, and is still to be done (a request waiting out its 2 s burst limit, or a package transaction): it is done again
 // after starting over too, whoever notices the restart first (the 10 s check included).
-enum { kWorkEngines = 1, kWorkLines = 2, kWorkSSH = 4, kWorkEject = 8, kWorkIClean = 16 };
+enum { kWorkEngines = 1, kWorkLines = 2, kWorkSSH = 4, kWorkEject = 8, kWorkIClean = 16, kWorkWebApp = 32 };
 static unsigned gPendingWork = 0;
 static volatile int gEjectBusy = 0;   // (an eject is under way on its own queue, section 5: never started over meanwhile -- the eject and its answer would be lost)
 // (an iCleaner clean is under way, section 6: it runs in a process of its own, which answers by itself, so it never holds a start-over back -- it has
@@ -238,6 +239,7 @@ static void StartOverIfPrefsDaemonRestarted(unsigned work) {
     if (work & kWorkSSH) [kinds addObject:@"ssh"];
     if (work & kWorkEject) [kinds addObject:@"eject"];
     if (work & kWorkIClean) [kinds addObject:@"iclean"];
+    if (work & kWorkWebApp) [kinds addObject:@"webapp"];
     NSString *resume = kinds.count ? [kinds componentsJoinedByString:@","] : @"none";
     pid_t clean = gICleanBusy ? gICleanPid : 0;   // (a clean under way goes on in its own process: the fresh process waits for it)
     char cleanPid[16]; snprintf(cleanPid, sizeof cleanPid, "%d", (int)clean);
@@ -1827,11 +1829,15 @@ static void ForgetCCAutoAddWhereShown(void) {
     }
     CFStringRef domain = CFSTR("com.besiktasliseba.macstatusbar");   // (StatusBar.x's MSB_DOMAIN)
     CFPreferencesSynchronize(domain, CFSTR("mobile"), kCFPreferencesAnyHost);
-    id marker = CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)kMSBDCCAutoAddDone, domain, CFSTR("mobile"), kCFPreferencesAnyHost));
-    if (!marker) return;
-    if (!MSBDCCAutoAddForgetOnRemoval(marker, lists, layout)) { ELog(@"removal: RAM & CPU's Control Center marker \"%@\" kept", marker); return; }
-    WriteMobilePrefsKey((__bridge NSString *)domain, kMSBDCCAutoAddDone, nil, NO);
-    ELog(@"removal: RAM & CPU's Control Center marker \"%@\" cleared -- the removal takes the control out, the next install puts it back where there is room", marker);
+    // (1.9.0, 274: the Calculator control's marker the same way -- the removal takes it out of the lists as RAM & CPU)
+    NSArray *controls = @[@[kMSBDCCModuleID, kMSBDCCAutoAddDone, @"RAM & CPU"], @[kMSBDCCCalculatorModuleID, kMSBDCCAutoAddCalcDone, @"Calculator"]];
+    for (NSArray *c in controls) {
+        id marker = CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)c[1], domain, CFSTR("mobile"), kCFPreferencesAnyHost));
+        if (!marker) continue;
+        if (!MSBDCCAutoAddForgetOnRemovalOf(c[0], marker, lists, layout)) { ELog(@"removal: %@'s Control Center marker \"%@\" kept", c[2], marker); continue; }
+        WriteMobilePrefsKey((__bridge NSString *)domain, c[1], nil, NO);
+        ELog(@"removal: %@'s Control Center marker \"%@\" cleared -- the removal takes the control out, the next install puts it back where there is room", c[2], marker);
+    }
 }
 // Removal (the prerm, not on an upgrade): everything we changed is given back -- the engines' own settings, our Choicy entries for the engines,
 // BigSurCenter (1.8.0) and the lines, the libraries we renamed for iCleaner Pro -- and our lines' own .disabled files go (dpkg does not know them).
@@ -2167,6 +2173,120 @@ static void ChargeJobKick(NSString *why) {
     if (rc != 0) ELog(@"%@: the Charge Limit's job could not be started (launchctl %d)", why, rc);
 }
 
+#if MSBD_WEBAPPS_SHIPPED
+// ---- 8. Web Apps (1.9.0, F9 WA3; common/WebAppRecord.h, webapps/helper) -------------------------------------------------------------------------
+// Settings > Web Apps asks (an add, a delete, the engine's Download Again, a look at what is there); the work is msbdwebapp's, root's tool next to
+// this helper, in a process of its own that answers by itself (iClean's pattern, section 6): the request is read here, taken away at once, checked
+// (MSBDWebAppRequestFrom) and handed over as the tool's arguments; nothing of the request is ever run as anything else. One run at a time here,
+// and the tool keeps a lock of its own as well. Nothing at rest: no timer, no watcher; at the daemon's start the record is looked at (one file
+// read) and the tool runs only when it lists web apps. Held (MSBD_WEBAPPS_SHIPPED 0): no note is listened to, nothing is run.
+#define kWebAppTool "/var/jb/usr/libexec/msbdwebapp"
+static dispatch_queue_t gWebAppQueue;
+static volatile int gWebAppBusy = 0;
+// Requests that came while the tool ran: each was taken from the preferences and checked (its age too) when it came, and waits here, in order,
+// for the tool to be free (review 282 W6: one left in the preferences during a minutes-long download was refused afterwards as too old).
+static NSMutableArray<NSArray<NSString *> *> *gWebAppWaiting;
+#define kWebAppWaitingMax 8
+static void WebAppWriteAnswer(NSString *rid, NSString *line) {   // (a refusal of this helper's own; the tool writes its own answers)
+    mkdir(ESTATEDIR, 0755);
+    NSData *d = MSBDWebAppAnswerData(rid, line);
+    char tmp[] = ESTATEDIR "/.webapp-answer.XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) { ELog(@"webapp: the answer could not be written (%s)", strerror(errno)); return; }
+    BOOL ok = write(fd, d.bytes, d.length) == (ssize_t)d.length;
+    fchmod(fd, 0644);
+    close(fd);
+    if (!ok || rename(tmp, kMSBDWebAppAnswerFile) != 0) { unlink(tmp); ELog(@"webapp: the answer could not be written"); return; }
+    notify_post(kMSBDWebAppAnswerName);
+}
+static void WebAppRequest(NSString *why);
+// The tool with these arguments, in its own process (nothing of this one's open but /dev/null on 0-2, no signal blocked); waited for on the queue,
+// then a request that came meanwhile. NO: it could not start (*err).
+static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {
+    struct stat st;
+    if (lstat(kWebAppTool, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 || (st.st_mode & (S_IWGRP | S_IWOTH))) { if (err) *err = ENOENT; return NO; }
+    NSUInteger n = args.count;
+    char **argv = calloc(n + 2, sizeof(char *));
+    argv[0] = "msbdwebapp";
+    for (NSUInteger i = 0; i < n; i++) argv[i + 1] = (char *)args[i].UTF8String;
+    posix_spawnattr_t at; posix_spawnattr_init(&at);
+    posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);
+    sigset_t none; sigemptyset(&none); posix_spawnattr_setsigmask(&at, &none);
+    posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
+    posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
+    posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
+    pid_t pid = 0;
+    int rc = posix_spawn(&pid, kWebAppTool, &fa, &at, argv, environ);
+    posix_spawn_file_actions_destroy(&fa); posix_spawnattr_destroy(&at);
+    free(argv);
+    if (rc != 0) { if (err) *err = rc; return NO; }
+    gWebAppBusy = 1;
+    dispatch_async(gWebAppQueue, ^{
+        int status = 0; pid_t w;
+        do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (w == pid && WIFSIGNALED(status)) ELog(@"webapp: the tool's process %d ended by signal %d", (int)pid, WTERMSIG(status));
+            gWebAppBusy = 0;
+            while (gWebAppWaiting.count && !gWebAppBusy) {
+                NSArray<NSString *> *next = gWebAppWaiting.firstObject;
+                [gWebAppWaiting removeObjectAtIndex:0];
+                int err = 0;
+                if (!WebAppSpawn(next, &err)) { ELog(@"webapp: the tool could not start (%s)", strerror(err)); WebAppWriteAnswer(next[1], @"error: The web app tool of MacStatusBar&Dock is missing. Reinstall it."); }
+                else ELog(@"webapp: %@ (waited) handed to the tool", next[2]);
+            }
+        });
+    });
+    return YES;
+}
+static void WebAppRequest(NSString *why) {
+    if (!MSBD_WEBAPPS_SHIPPED) return;
+    StartOverIfPrefsDaemonRestarted(kWorkWebApp);
+    gPendingWork &= ~kWorkWebApp;
+    CFStringRef key = CFSTR(kMSBDWebAppRequestKey), dom = CFSTR(kMSBDEjectDomain);
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    if (!v) return;
+    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);   // (taken away at once: no later post can replay it)
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    NSString *rid = nil, *verb = nil, *bad = nil;
+    NSDictionary *a = nil;
+    BOOL good = MSBDWebAppRequestFrom((__bridge id)v, [[NSDate date] timeIntervalSince1970], &rid, &verb, &a, &bad);
+    CFRelease(v);
+    if (!rid) { ELog(@"webapp (%@): a request that isn't one of Settings' -- ignored", why); return; }
+    if (!good) { ELog(@"webapp (%@): refused -- %@", why, bad); WebAppWriteAnswer(rid, [@"error: " stringByAppendingString:bad]); return; }
+    NSArray *args = nil;
+    if ([verb isEqualToString:@"add"]) args = @[@"--rid", rid, @"add", a[@"url"], a[@"name"]];
+    else if ([verb isEqualToString:@"remove"]) args = @[@"--rid", rid, @"remove", a[@"app"]];
+    else if ([verb isEqualToString:@"engine"]) args = @[@"--rid", rid, @"engine", a[@"do"]];
+    else if ([verb isEqualToString:@"set"]) args = @[@"--rid", rid, @"set", a[@"app"], a[@"key"], a[@"value"]];   // (WA4: Keep Running, Block Trackers)
+    else if ([verb isEqualToString:@"icon"]) args = @[@"--rid", rid, @"icon", a[@"app"], a[@"png"] ?: a[@"from"]];   // (WA6: a chosen picture, or the site's icon)
+    else if ([verb isEqualToString:@"list"] || [verb isEqualToString:@"reconcile"] || [verb isEqualToString:@"probe"]) args = @[@"--rid", rid, verb];
+    if (!args) { WebAppWriteAnswer(rid, @"error: That isn't part of this version."); return; }
+    if (gWebAppBusy) {   // (the tool is running: this checked request waits its turn here, not in the preferences)
+        if (!gWebAppWaiting) gWebAppWaiting = [NSMutableArray array];
+        if (gWebAppWaiting.count >= kWebAppWaitingMax) { WebAppWriteAnswer(rid, @"error: MacStatusBar&Dock's helper is busy. Try again in a moment."); return; }
+        [gWebAppWaiting addObject:args];
+        ELog(@"webapp (%@): %@ waits for the tool (%lu waiting)", why, verb, (unsigned long)gWebAppWaiting.count);
+        return;
+    }
+    int err = 0;
+    if (!WebAppSpawn(args, &err)) { ELog(@"webapp (%@): the tool could not start (%s)", why, strerror(err)); WebAppWriteAnswer(rid, @"error: The web app tool of MacStatusBar&Dock is missing. Reinstall it."); return; }
+    ELog(@"webapp (%@): %@ handed to the tool", why, verb);
+}
+// The daemon's start (boot, an install's restart): a run that stopped half way, an app removed by hand, Reynard changed while nothing looked --
+// the tool's reconcile, without registering anything again (LaunchServices may not be up yet at boot). Only when the record lists web apps: with
+// none, nothing runs (W10).
+static void WebAppStartCheck(void) {
+    if (!MSBD_WEBAPPS_SHIPPED) return;
+    NSString *w = nil;
+    NSDictionary *rec = MSBDWebAppRecordRead(kMSBDWebAppRecordFile, 0, &w);
+    if (![rec[@"apps"] count]) return;
+    int err = 0;
+    if (!WebAppSpawn(@[@"reconcile-start"], &err)) ELog(@"webapp: the start check could not run (%s)", strerror(err));
+}
+#endif
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         // (this helper's own child, as mobile: first, so nothing at all -- no preferences read -- runs as root in this process before it drops to mobile)
@@ -2243,6 +2363,12 @@ int main(int argc, char **argv) {
         if (resume && strstr(resume, "iclean")) ICleanRequest(@"Finder (after starting over)");   // (the "daemon start" one below waits for it, then finds no request)
         int t11;   // (1.8.9.8: Settings > General > iPad Storage asks for one measurement of what is in System Data, StorageMeasure.h)
         notify_register_dispatch(MSBD_SI_MEASURE, &t11, dispatch_get_main_queue(), ^(int t) { SIMeasureRequest(); });
+#if MSBD_WEBAPPS_SHIPPED
+        int t12;   // (section 8: Settings > Web Apps)
+        gWebAppQueue = dispatch_queue_create("msbd.webapp", DISPATCH_QUEUE_SERIAL);
+        notify_register_dispatch(kMSBDWebAppRequestName, &t12, dispatch_get_main_queue(), ^(int t) { WebAppRequest(@"Settings"); });
+        if (resume && strstr(resume, "webapp")) WebAppRequest(@"Settings (after starting over)");
+#endif
         int t8;   // (section 7: every row of the tweak posts this note; the charge rows among them)
         notify_register_dispatch(MSBD_CHARGE_PREFS_CHANGED, &t8, dispatch_get_main_queue(), ^(int t) {
             static CFAbsoluteTime last = 0; static BOOL pending = NO;
@@ -2251,6 +2377,10 @@ int main(int argc, char **argv) {
         ChargeJobKick(@"daemon start");   // (a job that ended while this helper was away, a setting made then: started)
         ICleanRequest(@"daemon start");   // (a request left while the helper was not running: answered, or refused as too old)
         EjectRequest(@"daemon start");   // (a request left while the helper was not running -- an install's restart: answered now, Finder may still wait)
+#if MSBD_WEBAPPS_SHIPPED
+        WebAppRequest(@"daemon start");   // (the same for a web app request; then the record's check, after it in the tool's lock)
+        if (!gWebAppBusy) WebAppStartCheck();
+#endif
         WatchPrefsDaemons(gPrefsDaemons);   // (the cfprefsd processes noted at the start: their end is a restart)
         WatchForMacStatusBarOff();
         WatchMacStatusBarConfig();

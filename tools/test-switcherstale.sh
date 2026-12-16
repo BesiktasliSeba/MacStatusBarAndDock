@@ -104,6 +104,7 @@ if [ -z "$SST_H$SST_SB_X" ]; then
   mtf "a crash never forgotten (a later end for memory still takes the card)" sbx 's/if \(crash\) \[gAppsEndedInCrash addObject:b\]; else \[gAppsEndedInCrash removeObject:b\];/if (crash) [gAppsEndedInCrash addObject:b];/'
   mtf "the record changed off the main thread" sbx 's/    if \(\[NSThread isMainThread\]\) note\(\); else dispatch_async\(dispatch_get_main_queue\(\), note\);/    note();/'
   mtf "the exit hook installed only with an engine (none: no crash noted)" sbx 's/\n    %init\(SwitcherExitKind\);[^\n]*//; s/(\n    %init\(AppExitForget\);)/$1\n    %init(SwitcherExitKind);/'
+  mtf "a web app's end no longer asks for its new icon (291d)" sbx 's/\n        if \(\[b hasPrefix:\@"local.webapp."\]\) MSBDWebAppSiteIconNoteEnded\(b\);[^\n]*//'
   mtf "the exit hook no longer notes the end" sbx 's/\n    DMNoteAppExit\(\[\(SBApplication \*\)self bundleIdentifier\], context\);//'
   mtf "the grace shortened (a launch's card taken)" h 's/kMSBDStaleCardGrace = 4\.0;/kMSBDStaleCardGrace = 0.0;/'
 fi

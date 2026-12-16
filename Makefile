@@ -61,6 +61,12 @@ MSBD_CALC := $(shell sed -n 's/^\#define MSBD_CALCULATOR_SHIPPED \([01]\).*/\1/p
 ifeq ($(MSBD_CALC),1)
 SUBPROJECTS += calculatorapp
 endif
+# 1.9.0 (F9, WA3): Web Apps. Its hold switch MSBD_WEBAPPS_SHIPPED (common/WebAppsRule.h) decides whether its share -- the site mode app layer
+# as a template, the engine's file lists, the signing entitlements (tools/stage-webapps.py from webapps/applayer, the pinned CI zip) -- is
+# staged next to the parts. Its root tool (webapps/helper) is built either way: a held build needs it to delete the web apps an earlier build
+# made (postinst uninstall-all; review 282 W3). The engine itself is never in the package (downloaded on the first web app).
+MSBD_WA := $(shell sed -n 's/^\#define MSBD_WEBAPPS_SHIPPED \([01]\).*/\1/p' common/WebAppsRule.h)
+SUBPROJECTS += webapps/helper
 
 include $(THEOS_MAKE_PATH)/tweak.mk
 include $(THEOS_MAKE_PATH)/library.mk
@@ -97,6 +103,9 @@ internal-stage::
 	python3 -I tools/check-crosspart-exports.py . "$$P"; \
 	[ ! -e "$$T/Applications" ] || { echo "nothing of ours goes under /Applications in the package: the Calculator is staged next to the parts (F43)"; exit 1; }; \
 	if [ "$(MSBD_CALC)" = 1 ]; then [ -x "$$P/Calculator.app/Calculator" ] && [ -f "$$P/Calculator.app/Info.plist" ] || { echo "the Calculator app is missing next to the parts (F43, calculatorapp/)"; exit 1; }; fi; \
+	[ -x "$$T/usr/libexec/msbdwebapp" ] || { echo "the web app tool is missing (webapps/helper; a held build needs it too, to delete web apps)"; exit 1; }; \
+	if [ "$(MSBD_WA)" = 1 ]; then rm -rf "$$P/WebApps"; python3 -I tools/stage-webapps.py webapps/applayer "$$P/WebApps"; \
+	else [ ! -e "$$P/WebApps" ] || { echo "Web Apps is held: the web app share is in the package"; exit 1; }; fi; \
 	{ echo "commit $$(git rev-parse HEAD 2>/dev/null || echo unknown)"; \
 	  echo "dirty $$(if [ -n "$$(git status --porcelain --untracked-files=no 2>/dev/null)" ]; then echo 1; else echo 0; fi)"; \
 	  echo "debug $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),1,0)"; echo "version $(MSBD_BUILD_VERSION)"; } > "$$P/BuildInfo.txt"$(ECHO_END)

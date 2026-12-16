@@ -68,7 +68,30 @@ int main(void) {
                   [NSString stringWithFormat:@"Mac Lock Screen directly above %@ (got %@ after %@)", wantHS, At(withSB, ls), At(withSB, ls - 1)]);
             [withSB insertObject:@"MAC_LOCK_SCREEN" atIndex:(NSUInteger)ls];
             Check(MSBDMLLockScreenAnchor(withSB) == NSNotFound, @"Mac Lock Screen already present: NSNotFound");
+            // Web Apps (1.9.0, 291e ADD 1): directly under Optimize Performance, which sits directly under Accessibility; without it, under Accessibility
+            NSInteger wa0 = MSBDMLWebAppsAnchor(withSB);
+            Check([At(withSB, wa0 - 1) caseInsensitiveCompare:@"ACCESSIBILITY"] == NSOrderedSame, [NSString stringWithFormat:@"Web Apps directly under Accessibility while Optimize Performance is not listed (after %@)", At(withSB, wa0 - 1)]);
+            NSInteger op = MSBDMLOptimizePerformanceAnchor(withSB);
+            [withSB insertObject:@"MAC_OPTIMIZE_PERFORMANCE" atIndex:(NSUInteger)op];
+            NSInteger wa = MSBDMLWebAppsAnchor(withSB);
+            Check([At(withSB, wa - 1) isEqualToString:@"MAC_OPTIMIZE_PERFORMANCE"] && [At(withSB, wa - 2) caseInsensitiveCompare:@"ACCESSIBILITY"] == NSOrderedSame,
+                  [NSString stringWithFormat:@"Web Apps directly under Optimize Performance, under Accessibility (after %@, %@)", At(withSB, wa - 1), At(withSB, wa - 2)]);
+            [withSB insertObject:@"MAC_WEB_APPS" atIndex:(NSUInteger)wa];
+            Check(MSBDMLWebAppsAnchor(withSB) == NSNotFound, @"Web Apps already present: NSNotFound");
+            Check(MSBDMLOptimizePerformanceAnchor(withSB) == NSNotFound, @"... and Optimize Performance stays where it is (NSNotFound)");
         }
+        // Web Apps put in before Optimize Performance (a list where it was not listed yet): Optimize Performance then goes directly under Accessibility,
+        // in front of Web Apps -- the order is Accessibility, Optimize Performance, Web Apps whichever goes in first
+        {
+            NSMutableArray *l = [Ids(@"GENERAL_GROUP General MAC_SETTINGS_ACCESSIBILITY_GROUP ACCESSIBILITY Wallpaper") mutableCopy];
+            [l insertObject:@"MAC_WEB_APPS" atIndex:(NSUInteger)MSBDMLWebAppsAnchor(l)];
+            [l insertObject:@"MAC_OPTIMIZE_PERFORMANCE" atIndex:(NSUInteger)MSBDMLOptimizePerformanceAnchor(l)];
+            Check([[l componentsJoinedByString:@" "] isEqualToString:@"GENERAL_GROUP General MAC_SETTINGS_ACCESSIBILITY_GROUP ACCESSIBILITY MAC_OPTIMIZE_PERFORMANCE MAC_WEB_APPS Wallpaper"],
+                  [NSString stringWithFormat:@"Web Apps first, then Optimize Performance: %@", [l componentsJoinedByString:@" "]]);
+        }
+        Check(MSBDMLWebAppsAnchor(Ids(@"GENERAL_GROUP General MAC_STATUS_BAR MAC_DESKTOP MAC_WINDOWS ControlCenter DISPLAY")) == 5, @"no Accessibility row: after Windows & Multitasking");
+        Check(MSBDMLWebAppsAnchor(Ids(@"DISPLAY HOME_SCREEN")) == NSNotFound, @"Web Apps: no known row: none");
+        Check(MSBDMLWebAppsAnchor(Ids(@"GENERAL_GROUP General accessibility mac_optimize_performance")) == 3, @"Web Apps: Apple's Accessibility in any case, never our own row in another case");
         Check(MSBDMLLockScreenAnchor(Ids(@"GENERAL_GROUP General DISPLAY ACCESSIBILITY")) == 3, @"no Home Screen row: right after DISPLAY");
         Check(MSBDMLLockScreenAnchor(Ids(@"GENERAL_GROUP General MAC_SETTINGS_ACCESSIBILITY_GROUP ACCESSIBILITY")) == 2, @"no Home Screen or DISPLAY: before Accessibility group");
         // no Control Center: right after General; neither: in front of Accessibility; none of them: NSNotFound

@@ -3086,7 +3086,11 @@ static id DMSMInUseStageNow(void) {
     int way = kMSBDInUseWayRecent;
     id inUse = DMBarFrontInUseStage(stage, &way);
     if (way != kMSBDInUseWayRecent) return inUse;
-    if (!stage || DMSMIsMainIdentity(DMSMStageDisplayIdentity(stage))) { id shown = DMSMShownMainStage(); if (shown) stage = shown; }   // (the stage on screen, not the one a quick switch left first: DMSMShownMainStage)
+    if (!stage || DMSMIsMainIdentity(DMSMStageDisplayIdentity(stage))) {
+        id shown = DMSMShownMainStage();   // (the stage on screen, not the one a quick switch left first: DMSMShownMainStage)
+        if (shown) stage = shown;
+        else if (DMSMIPadAtHome()) return nil;   // (291c, P24: the iPad at its Home Screen shows no stage, even while SpringBoard still names a front app)
+    }
     if (DMSMIsMainIdentity(DMSMStageDisplayIdentity(stage)) && !DMFrontApp()) return nil;   // (the iPad's Home Screen, no TV stage in use)
     return stage;
 }

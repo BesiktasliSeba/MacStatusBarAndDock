@@ -1,0 +1,102 @@
+// WebAppLinks.h -- Web Apps (1.9.0, F9; 273c / 273d): a link a web app hands to the browser opens in Reynard when Reynard is installed AND starts,
+// otherwise in the default browser (Safari), on every iPadOS (KT, 15 Dec: Reynard first, Safari is increasingly broken on older iPadOS).
+// Foundation only, so the Mac test (tools/test-webapplinks.sh) runs this very code; statusbar/MSBDWebAppLinks.m is SpringBoard's side (it reads
+// SpringBoard's facts for these rules and acts).
+//
+//  - Why SpringBoard decides, not the web app: the app layer up to wa1d opened reynard://open?url= itself and took the open's success for "shown".
+//    On a 2 GB test iPad (16.7.7) Reynard 0.13.1 is installed but cannot start (a TrollStore JIT launch that no longer works there): its process joined
+//    the desktop and ended 0.37 s later, the open had succeeded, and the link was lost with nothing on screen (273c root cause). Only SpringBoard sees
+//    whether Reynard's process really came up and stayed. The app layer now hands the plain URL to the system (SiteMode.openOutside); SpringBoard
+//    takes that request (MSBDWebLinkTaken) and opens it itself: Reynard (watched, MSBDWebLinkWatchVerdict), else the default browser.
+//  - Reynard's own form is reynard://open?url=<percent-encoded URL>: its SceneDelegate (0.22.1, 2222a37) reads the scheme and the first "url" query
+//    item only, never the host (so the "open-url" form one older Reynard used works too). The older app layer's request (reynard://...?url=<http(s)>) is taken the
+//    same way, so a tweak with this file fixes links of a web app whose app layer is still the older one.
+//  - A Reynard that failed to start is remembered for the same install until SpringBoard starts again: later links go straight to the browser
+//    without the wait. A new install or an update of Reynard (another install identity) tries Reynard again.
+#pragma once
+#import <Foundation/Foundation.h>
+#include "WebAppsRule.h"
+
+#define kMSBDReynardBundleIDLinks "com.minh-ton.Reynard"
+#define kMSBDReynardLinkScheme    "reynard"
+#define kMSBDWebLinkWaitSeconds   3.0    // Reynard's time to be running in front after the open (273c: about 3 s)
+#define kMSBDWebLinkPollSeconds   0.25   // how often its process is read meanwhile
+
+// An http(s) URL with a host: the only links this path takes (no file:, data:, javascript:, mailto:, tel:, other apps' schemes).
+static inline BOOL MSBDWebLinkIsWebURL(NSURL *u) {
+    if (![u isKindOfClass:[NSURL class]]) return NO;
+    NSString *s = u.scheme.lowercaseString;
+    return ([s isEqualToString:@"http"] || [s isEqualToString:@"https"]) && u.host.length > 0;
+}
+
+// The web URL an open request carries: an http(s) payload itself; Reynard's own form (scheme reynard, the first "url" query item, any host) the URL
+// inside when that is http(s). Anything else: nil, and the request goes its own way as before.
+static inline NSURL *MSBDWebLinkURLOfPayload(NSURL *payload) {
+    if (![payload isKindOfClass:[NSURL class]]) return nil;
+    if (MSBDWebLinkIsWebURL(payload)) return payload;
+    if (![payload.scheme.lowercaseString isEqualToString:@kMSBDReynardLinkScheme]) return nil;
+    NSURLComponents *c = [NSURLComponents componentsWithURL:payload resolvingAgainstBaseURL:NO];
+    for (NSURLQueryItem *i in c.queryItems) {
+        if (![i.name isEqualToString:@"url"]) continue;
+        NSURL *u = i.value.length ? [NSURL URLWithString:i.value] : nil;   // (the first url item decides, as Reynard reads it)
+        return MSBDWebLinkIsWebURL(u) ? u : nil;
+    }
+    return nil;
+}
+
+// Who asked for an open request, as a web app id when it was a web app: the request's requester name (StatusBar.x DMOriginName: its bundle id,
+// else its process name) when that is a web app id or a web app's executable name (WebApp-<the id's 16 hex digits>, msbdwebapp's ExecName); else
+// the request's source application (UIKit's UIApplicationLaunchOptionsSourceApplicationKey in its payload options) when that is a web app id. An
+// app's UIApplication open goes through LaunchServices, so SpringBoard's requester is lsd, asking on the app's behalf (StatusBar.x's comment:
+// "a link tapped in Safari ... origin lsd"); the source application names the app (SpringBoard decides later whether the target may see it,
+// -[SBApplication shouldReceiveSourceApplicationContextFromOriginatingApplication:]). Else the requester name as it is.
+static inline NSString *MSBDWebLinkRequester(NSString *originName, id sourceApp) {
+    if (MSBDWebAppIsID(originName)) return originName;
+    if ([originName isKindOfClass:[NSString class]] && [originName hasPrefix:@"WebApp-"]) {
+        NSString *id_ = [@kMSBDWebAppIDPrefix stringByAppendingString:[originName substringFromIndex:7]];
+        if (MSBDWebAppIsID(id_)) return id_;
+    }
+    if (MSBDWebAppIsID(sourceApp)) return sourceApp;
+    return [originName isKindOfClass:[NSString class]] ? originName : nil;
+}
+
+// A request this path takes: asked for by a web app itself (MSBDWebLinkRequester above gives a web app id), for another app, not a launch in the
+// background, carrying a web URL (above). Returns that URL, else nil. Requests of SpringBoard itself (its own opens below), of the browsers and of
+// any other app are never taken.
+static inline NSURL *MSBDWebLinkTaken(NSString *requester, NSString *target, NSURL *payload, BOOL background) {
+    if (background || !MSBDWebAppIsID(requester)) return nil;
+    if ([target isKindOfClass:[NSString class]] && [target isEqualToString:requester]) return nil;
+    return MSBDWebLinkURLOfPayload(payload);
+}
+
+// Reynard's form of a web URL: reynard://open?url=<the whole URL, percent-encoded but for unreserved characters>.
+static inline NSURL *MSBDWebLinkReynardURL(NSURL *web) {
+    if (!MSBDWebLinkIsWebURL(web)) return nil;
+    NSCharacterSet *keep = [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"];
+    NSString *enc = [web.absoluteString stringByAddingPercentEncodingWithAllowedCharacters:keep];
+    return enc.length ? [NSURL URLWithString:[@kMSBDReynardLinkScheme "://open?url=" stringByAppendingString:enc]] : nil;
+}
+
+typedef NS_ENUM(int, MSBDWebLinkRoute) { MSBDWebLinkToBrowser = 0, MSBDWebLinkToReynard = 1 };
+// Where a link goes: Reynard when SpringBoard knows the app (installed) and it has not failed to start for this same install since SpringBoard
+// started (failedFor: the install identity a failure was seen for; current: the install now). Else the default browser.
+static inline MSBDWebLinkRoute MSBDWebLinkRouteFor(BOOL reynardInstalled, NSString *current, NSString *failedFor) {
+    if (!reynardInstalled) return MSBDWebLinkToBrowser;
+    if (failedFor && [failedFor isEqualToString:current ?: @""]) return MSBDWebLinkToBrowser;
+    return MSBDWebLinkToReynard;
+}
+
+typedef NS_ENUM(int, MSBDWebLinkWatch) { MSBDWebLinkWaiting = 0, MSBDWebLinkStarted = 1, MSBDWebLinkFailed = 2 };
+// Reynard's start, read every kMSBDWebLinkPollSeconds after SpringBoard's open of the link:
+//  - the open refused (no app took reynard://): failed at once;
+//  - its process seen and then gone or replaced (firstPid: the first one seen): failed at once -- the 2 GB test iPad's "ended, no exit status" 0.37 s
+//    after it joined the desktop;
+//  - at `wait` s: started when its process is alive and in front or running; failed otherwise (it never came, or hangs suspended).
+// The open's own answer never says "started": an app that cannot start still made the open succeed (the cause of 273c).
+static inline MSBDWebLinkWatch MSBDWebLinkWatchVerdict(double elapsed, double wait, BOOL openRefused, int firstPid, int pid, BOOL onScreen,
+                                                      int taskRunning) {
+    if (openRefused) return MSBDWebLinkFailed;
+    if (firstPid > 0 && pid != firstPid) return MSBDWebLinkFailed;
+    if (elapsed < wait) return MSBDWebLinkWaiting;
+    return (pid > 0 && (onScreen || taskRunning == 1)) ? MSBDWebLinkStarted : MSBDWebLinkFailed;
+}

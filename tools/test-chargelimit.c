@@ -101,6 +101,13 @@ int main(void) {
     Expect("  ... not with another adapter, nor on another build", MSBDChargeHoldKnownIgnored("22F76|e0024005|", 1000, "22F76|e0004003|usb brick", 2000) ||
            MSBDChargeHoldKnownIgnored("22F76|e0024005|", 1000, "22G86|e0024005|", 2000), 0);
     Expect("  ... nor with the clock set back before it", MSBDChargeHoldKnownIgnored("22F76|e0024005|", 5000, "22F76|e0024005|", 4000), 0);
+    // 275: a hold given up moves to the SMC's own charge inhibit (CHTE) only for powerd's ChargeInhibit on an SMC iPad whose SMC has it
+    Expect("275: powerd's hold lets charge in on an SMC iPad with CHTE, never seen to take: moved to CHTE", MSBDChargeHoldToSmc(1, 0, 0, 0, 0, 1), 1);
+    Expect("  ... not on unknown readings", MSBDChargeHoldToSmc(-1, 0, 0, 0, 0, 1), 0);
+    Expect("  ... not for the PMU key, nor iPadOS's own charge limit", MSBDChargeHoldToSmc(1, 1, 0, 0, 0, 1) || MSBDChargeHoldToSmc(1, 0, 1, 0, 0, 1), 0);
+    Expect("  ... not when it is CHTE that lets charge in (given up as before)", MSBDChargeHoldToSmc(1, 0, 0, 1, 0, 1), 0);
+    Expect("  ... not for a hold that took earlier in this plug-in (a lapse of a working hold)", MSBDChargeHoldToSmc(1, 0, 0, 0, 1, 1), 0);
+    Expect("  ... not without CHTE", MSBDChargeHoldToSmc(1, 0, 0, 0, 0, 0), 0);
     MSBDChargeIn ig = { 80, 82, 1, 0, kMSBDChargeHold, 1, 1, 1, 1, 0, 0 };
     o = MSBDChargeDecide(ig); Expect("hold given up for the plug-in: nothing held, nothing cut, not kept awake, state can't pause", o.action == kMSBDChargeAllow && !o.keepAwake && o.state == kMSBDChargeStateCantHold, 1);
     ig.soc = 100; o = MSBDChargeDecide(ig); Expect("  ... at 100 % too: no cut (it would only come back at the band's top)", o.action, kMSBDChargeAllow);

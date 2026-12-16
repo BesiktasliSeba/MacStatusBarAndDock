@@ -140,5 +140,29 @@ int main(void) {
           && !MSBDPartWantedInProcess("MacAppBridge", "/System/Library/ExtensionKit/Extensions/GPUExtension.appex/com.apple.WebKit.GPU", "com.apple.WebKit.GPU", ""),
           "WebKit GPUExtension.appex (iPadOS 17-18 Safari web audio) gets MixAudio alone and zero UI parts");
 
+    // 7. Web Apps (1.9.0, T1): each web app is its own copy of the Gecko app (id local.webapp.<16 hex>, webapps-build-plan.md WA0) with its own
+    //    copy of PlugIns/Reynard Helper.appex/ (bundle id <id>.Helper). Its helpers (content, GPU, network, utility) get none of our parts on
+    //    every path form (layout A in /var/jb/Applications, rootless's real path, a container), whatever their Info.plist claims; the web app
+    //    itself is a third-party app like any other (4 UI parts + MixAudio, no MacLargeTitles).
+    static const char *const kWebAppHelpers[] = {
+        "/var/jb/Applications/local.webapp.0123456789abcdef.app/PlugIns/Reynard Helper.appex/Reynard Helper",
+        "/private/preboot/0123ABCD/dopamine-AbCdEf/procursus/Applications/local.webapp.0123456789abcdef.app/PlugIns/Reynard Helper.appex/Reynard Helper",
+        "/private/var/containers/Bundle/Application/0D22A847-0000-0000-0000-000000000000/local.webapp.0123456789abcdef.app/PlugIns/Reynard Helper.appex/Reynard Helper",
+        NULL
+    };
+    int helpersOk = 1;
+    for (int i = 0; kWebAppHelpers[i]; i++) {
+        for (int k = 0; k < 3; k++) {
+            const char *ext = k == 0 ? "" : k == 1 ? "com.apple.ui-services" : "com.apple.share-services";
+            if (CountParts(kWebAppHelpers[i], "local.webapp.0123456789abcdef.Helper", ext) != 0 || CountParts(kWebAppHelpers[i], "", ext) != 0
+                || MSBDPartWantedInProcess("MixAudio", kWebAppHelpers[i], "local.webapp.0123456789abcdef.Helper", ext)) { helpersOk = 0; printf("      (web app helper: %s, %s)\n", kWebAppHelpers[i], ext); }
+        }
+    }
+    Check(helpersOk, "a web app's Gecko helpers (PlugIns/Reynard Helper.appex/, id <id>.Helper) get 0 parts on every path form, whatever extension point they claim");
+    Check(CountParts("/var/jb/Applications/local.webapp.0123456789abcdef.app/Reynard", "local.webapp.0123456789abcdef", "") == 5
+          && MSBDPartWantedInProcess("MixAudio", "/var/jb/Applications/local.webapp.0123456789abcdef.app/Reynard", "local.webapp.0123456789abcdef", "")
+          && !MSBDPartWantedInProcess("MacLargeTitles", "/var/jb/Applications/local.webapp.0123456789abcdef.app/Reynard", "local.webapp.0123456789abcdef", ""),
+          "the web app itself keeps 4 UI parts + MixAudio (a third-party app: no MacLargeTitles)");
+
     return fails ? 1 : 0;
 }

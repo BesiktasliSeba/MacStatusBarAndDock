@@ -45,7 +45,7 @@ mutant() {   # $1 name, $2 site, $3 replacement: main.m with one part broken; th
   run "$W/m-$1" quiet; [ -n "$FAILED" ]
 }
 check "made to fail: never asked (the code before: the copy old for good)" "mutant never '    if (!gPrefsCopyOld || !gIsJob || !gRunning) return;' '    return;'"
-check "made to fail: asked while ours is held" "mutant held '    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;   // (as EndIdle)' ''"
+check "made to fail: asked while ours is held" "mutant held '    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;   // (as EndIdle)' ''"
 check "made to fail: asked with the cable in" "mutant cable '    if (!b || Int(b, @\"AppleRawExternalConnected\") != 0) return;' ''"
 check "made to fail: asked at every look (no 10 minutes)" "mutant often '    if (gFreshStartAt > 0 && now - gFreshStartAt < 600) return;' ''"
 check "made to fail: asked during a start loop's idle run" "mutant loop '    if (!gPrefsCopyOld || !gIsJob || !gRunning) return;' '    if (!gPrefsCopyOld || !gIsJob) return;'"

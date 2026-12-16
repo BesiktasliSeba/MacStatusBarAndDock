@@ -102,7 +102,7 @@ check "never ended for being idle: no pressured exit, no transactions (KeepAlive
 idle() {   # (1.8.6: nothing set, nothing running: the job ends by itself, the root helper starts it when a setting is made)
   local H=../macsettings/sshtoggled/main.m
   grep -q 'if (!ChargeWanted() && !SocKeptCount(' $M && grep -q 'if (!ChargeWanted()) EndIdle(@"settings");' $M && grep -q 'if (!ChargeWanted()) EndIdle(@"tick");' $M &&
-  grep -q 'if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;' $M &&
+  grep -q 'if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30)) return;' $M &&
   grep -q 'LAUNCHCTL, "start", "com.besiktasliseba.chargelimit"' $H && grep -q 'notify_register_dispatch(MSBD_CHARGE_PREFS_CHANGED, &t8' $H && grep -q 'ChargeJobKick(@"daemon start");' $H
 }
 check "nothing set: the job ends by itself once nothing of its is raised; the root helper starts it when a setting is made (and at its own start)" idle

@@ -11,7 +11,9 @@ include $(THEOS)/makefiles/common.mk
 # -- SSH's only with OpenSSH installed.
 # MacConnectivity, MacDisplay, MacSound, MacNowPlaying (1.8.1 item 1): our Mac tiles on iPadOS 18 as Control Center's own modules (only there: CCModuleList.h):
 # one small class each, the tile and its pages are the status bar part's (statusbar/CC18Tiles.h).
-BUNDLE_NAME = MacRAMCPU MacSSH MacConnectivity MacDisplay MacSound MacNowPlaying
+# MacCalculator (1.9.0 item 274): Calculator, Apple's app-launch control for our Calculator (1 x 1; iPadOS 15-17, only while our Calculator is
+# registered: CCModuleList.h), in a folder of its own.
+BUNDLE_NAME = MacRAMCPU MacSSH MacConnectivity MacDisplay MacSound MacNowPlaying MacCalculator
 MacRAMCPU_FILES = MSBDRAMCPUModule.m
 MacRAMCPU_CFLAGS = -fobjc-arc
 MacRAMCPU_FRAMEWORKS = UIKit
@@ -47,5 +49,12 @@ MacNowPlaying_CFLAGS = -fobjc-arc
 MacNowPlaying_FRAMEWORKS = UIKit
 MacNowPlaying_RESOURCE_DIRS = MacTileResources/NowPlaying
 MacNowPlaying_INSTALL_PATH = /usr/lib/MacStatusBarAndDock/ControlCenterMac
+
+MacCalculator_FILES = MSBDCalculatorModule.m
+MacCalculator_CFLAGS = -fobjc-arc
+MacCalculator_FRAMEWORKS = UIKit
+MacCalculator_PRIVATE_FRAMEWORKS = ControlCenterUIKit
+MacCalculator_RESOURCE_DIRS = CalculatorResources
+MacCalculator_INSTALL_PATH = /usr/lib/MacStatusBarAndDock/ControlCenterCalculator
 
 include $(THEOS_MAKE_PATH)/bundle.mk

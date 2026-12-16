@@ -272,6 +272,68 @@ static void MABMenusAnswered(UIResponder *start, NSArray<UIKeyCommand *> *kcs, u
 }
 
 // Builds the snapshot and returns its binary plist bytes (nil: none); the commands are kept, by key, for the rows picked from it.
+// ---- WA5: the front page for File > Add to Dock... (Safari and Reynard only; common/WebAppRecord.h MSBDWebAppAddToDockApp) --------------------
+// Put into the menus' answer as "w" = { u: the page's address, t: its title } (SpringBoard makes the sheet's name and address of them and greys
+// the row when there is no web page). Read, never changed; never logged (user content). Safari: the biggest web view on screen in the window
+// the shortcuts reach (WKWebView's own URL and title). Reynard (Gecko, no web view of UIKit's): its address field holds the page's address
+// while nobody types in it (its address bar sets the field's text to the selected tab's address and HIDES the field while it shows the page:
+// its label "host / title" is shown instead, or the full address), so the field is looked at even hidden, inside a bar on screen; nothing
+// while the field is being typed in.
+// (shown: only views on screen are looked at; else a hidden view is looked at too, but nothing inside a hidden one)
+static void MABPageWalk(UIView *v, BOOL (^take)(UIView *v), int depth, BOOL shown) {
+    if (!v || depth > 60) return;
+    BOOL visible = !v.hidden && v.alpha >= 0.05;
+    if (shown && !visible) return;
+    if (take(v) || !visible) return;
+    for (UIView *s in v.subviews) MABPageWalk(s, take, depth + 1, shown);
+}
+static NSDictionary *MABAddToDockPage(NSString *bundle, UIWindow *win) {
+    if (!win || !([bundle isEqualToString:@"com.apple.mobilesafari"] || [bundle isEqualToString:@"com.minh-ton.Reynard"])) return nil;
+    NSString *u = nil, *t = nil;
+    if ([bundle isEqualToString:@"com.apple.mobilesafari"]) {
+        Class web = NSClassFromString(@"WKWebView");
+        __block UIView *best = nil; __block CGFloat bestArea = 0;
+        MABPageWalk(win, ^BOOL(UIView *v) {
+            if (!web || ![v isKindOfClass:web]) return NO;
+            CGRect r = [v convertRect:v.bounds toView:win], b = win.bounds;   // (its part inside the window, by hand: the Mac tests link no CoreGraphics)
+            CGFloat w = MIN(r.origin.x + fabs(r.size.width), b.origin.x + b.size.width) - MAX(r.origin.x, b.origin.x);
+            CGFloat h = MIN(r.origin.y + fabs(r.size.height), b.origin.y + b.size.height) - MAX(r.origin.y, b.origin.y);
+            CGFloat area = w > 0 && h > 0 ? w * h : 0;
+            if (area > bestArea) { bestArea = area; best = v; }
+            return YES;   // (a web view's own views are not walked)
+        }, 0, YES);
+        if (!best || bestArea < 100 * 100) return nil;
+        id url = nil, title = nil;
+        @try { url = ((id (*)(id, SEL))objc_msgSend)(best, @selector(URL)); title = ((id (*)(id, SEL))objc_msgSend)(best, @selector(title)); } @catch (id e) { return nil; }
+        u = [url isKindOfClass:[NSURL class]] ? [url absoluteString] : nil;
+        t = [title isKindOfClass:[NSString class]] ? title : nil;
+    } else {
+        __block UITextField *field = nil; __block CGFloat widest = 0;
+        MABPageWalk(win, ^BOOL(UIView *v) {
+            if (![v isKindOfClass:[UITextField class]] || ![NSStringFromClass([v class]) hasSuffix:@"AddressBarTextField"]) return NO;
+            if (v.bounds.size.width > widest) { widest = v.bounds.size.width; field = (UITextField *)v; }
+            return YES;
+        }, 0, NO);
+        if (!field || field.isEditing || field.isFirstResponder) return nil;
+        u = field.text;
+        NSString *host = u.length ? [NSURLComponents componentsWithString:u].host : nil;
+        if (host.length) {   // (the bar's label beside the field: "host / title" -- the title only when it follows this page's host)
+            NSString *bare = [host hasPrefix:@"www."] ? [host substringFromIndex:4] : host;
+            __block NSString *found = nil;
+            MABPageWalk(field.superview.superview ?: field.superview, ^BOOL(UIView *v) {
+                if (found || ![v isKindOfClass:[UILabel class]]) return found != nil;
+                NSString *s = ((UILabel *)v).text;
+                for (NSString *h in @[host, bare]) if (s.length > h.length + 3 && [s hasPrefix:[h stringByAppendingString:@" / "]]) { found = [s substringFromIndex:h.length + 3]; break; }
+                return YES;
+            }, 0, YES);
+            t = found;
+        }
+    }
+    if (u.length > 2048) return nil;
+    if (t.length > 512) t = [t substringToIndex:[t rangeOfComposedCharacterSequenceAtIndex:512].location];
+    return u.length ? @{ @"u": u, @"t": t ?: @"" } : nil;
+}
+
 static NSData *MABMenuSnapshot(void) {
     NSString *bundle = [NSBundle mainBundle].bundleIdentifier;
     UIWindow *win = MABMenuKeyWindow();
@@ -349,6 +411,8 @@ static NSData *MABMenuSnapshot(void) {
     // (partial: no window of the app in front yet -- it is still coming forward --, so SpringBoard asks again a moment later: review M5)
     BOOL partial = !win || win.windowScene.activationState != UISceneActivationStateForegroundActive;
     NSDictionary *snap = @{@"n": @(MABMenuNonce()), @"p": @(getpid()), @"b": bundle ?: @"", @"m": ordered, @"partial": @(partial), @"at": @([[NSDate date] timeIntervalSince1970])};
+    NSDictionary *page = MABAddToDockPage(bundle, win);   // (1.9.0 WA5: Safari's and Reynard's front page, for File > Add to Dock...)
+    if (page) { NSMutableDictionary *withPage = [snap mutableCopy]; withPage[@"w"] = page; snap = withPage; }
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:snap format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
     if (data.length > MSBD_AB_MAX_DATA) data = nil;
     BOOL wrote = data != nil;

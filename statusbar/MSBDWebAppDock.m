@@ -1,0 +1,531 @@
+// MSBDWebAppDock.m -- Web Apps (1.9.0, F9 WA5): SpringBoard's part of File > Add to Dock... and of the web apps' places in our surfaces. The
+// rules (which page, which name, which link, which alias) are common/WebAppRecord.h's, tested on the Mac (tools/test-webapprecord.sh).
+//
+//  - The File row (MSBDAppMenusHost.x, Safari and Reynard in front): MSBDWebAppAddToDockRow gives the row from the page the app put in its menus'
+//    answer; picked, it opens Settings' Add sheet through the WEB_APPS/DOCK- link and starts listening for that sheet's added app.
+//  - The pin: Settings, once the tool answered "ok <id>", sets the 64-bit state of kMSBDWebAppDockPinName to the id's 16 hex digits and posts it.
+//    SpringBoard listens only for 10 minutes after its row was picked (with no row picked nothing here runs or listens: W10), takes only an id of
+//    the record, waits for its icon (the tool's uicache registers the app; SpringBoard's icon model adds it a moment later, up to 20 s) and moves it
+//    from the Home Screen page iPadOS put it on to the end of the Dock, as macOS's Add to Dock does. No room in the Dock: it stays on the Home
+//    Screen. Once per pick.
+//  - The app menu's Settings... while a web app is in front: its own page in Settings > Web Apps (MSBDWebAppOpenSettings).
+//  - WA6 (291b): the website's own icon, fetched by the web app itself, put in when the app leaves the front (MSBDWebAppSiteIconNoteLeft).
+//    291d: registered only once the app has ended (MSBDWebAppSiteIconNoteEnded): registering a running app again ends it on iPadOS 15 and 16.
+//    291e: once registered, SpringBoard reloads the app's picture itself (the tool's kMSBDWebAppIconShownName): iPadOS 15 kept the Dock's old one.
+//    291f: IconServices' cached pictures of that app are dropped first (iPadOS 15.6.1 and 17.5.1 kept serving the old one to the reload).
+//  - 291e: a web app in front is told to Settings (kMSBDWebAppFrontName): its Open waits for that, not for the open request's answer.
+//  - Finder (layout A): the record's apps for the Applications place and the "Web App" kind (MSBDWebAppRecordApps / MSBDWebAppIDIsOurs), from root's
+//    record read again only when the file changed (any thread: behind a lock).
+#import <Foundation/Foundation.h>
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#include <dlfcn.h>
+#include <notify.h>
+#include <os/lock.h>
+#include <sys/stat.h>
+#include <limits.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <uuid/uuid.h>
+#include "../common/WebAppsRule.h"
+#include "../common/WebAppRecord.h"
+
+#if DEBUG
+__attribute__((visibility("hidden"))) void MSBDCoreLogWrite(NSString *line);
+#define WDLog(...) MSBDCoreLogWrite([@"[webdock] " stringByAppendingString:[NSString stringWithFormat:__VA_ARGS__]])
+#else
+#define WDLog(...) do { if (0) { (void)[NSString stringWithFormat:__VA_ARGS__]; } } while (0)
+#endif
+
+#if MSBD_WEBAPPS_SHIPPED
+__attribute__((visibility("hidden"))) void MSBDCoreOpenSettingsLink(NSString *link);
+
+// ---- the record (root's file), read again only when it changed --------------------------------------------------------------------------------
+static os_unfair_lock gWDRecLock = OS_UNFAIR_LOCK_INIT;
+static NSDictionary *gWDRec;
+static struct timespec gWDRecTime;
+static off_t gWDRecSize = -1;
+static ino_t gWDRecIno;
+static NSDictionary *WDRecord(void) {
+    struct stat st;
+    BOOL there = stat(kMSBDWebAppRecordFile, &st) == 0;
+    os_unfair_lock_lock(&gWDRecLock);
+    if (there && gWDRecSize == st.st_size && gWDRecIno == st.st_ino && gWDRecTime.tv_sec == st.st_mtimespec.tv_sec && gWDRecTime.tv_nsec == st.st_mtimespec.tv_nsec) {
+        NSDictionary *r = gWDRec;
+        os_unfair_lock_unlock(&gWDRecLock);
+        return r;
+    }
+    os_unfair_lock_unlock(&gWDRecLock);
+    NSDictionary *r = nil;
+    if (there) { NSString *why = nil; r = MSBDWebAppRecordRead(kMSBDWebAppRecordFile, 0, &why); }
+    os_unfair_lock_lock(&gWDRecLock);
+    gWDRec = r;
+    gWDRecSize = there ? st.st_size : -1; gWDRecIno = there ? st.st_ino : 0;
+    if (there) gWDRecTime = st.st_mtimespec; else gWDRecTime = (struct timespec){0, 0};
+    os_unfair_lock_unlock(&gWDRecLock);
+    return r;
+}
+// The record's apps (each entry: id, path, name, ...), or none.
+__attribute__((visibility("hidden"))) NSArray<NSDictionary *> *MSBDWebAppRecordApps(void) {
+    NSArray *a = WDRecord()[@"apps"];
+    return [a isKindOfClass:[NSArray class]] ? a : @[];
+}
+// A bundle id that is one of the record's web apps.
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppIDIsOurs(NSString *bundleID) {
+    return MSBDWebAppIsID(bundleID) && MSBDWebAppEntryForID(WDRecord(), bundleID) != nil;
+}
+
+// ---- Finder: which web app a path is, and its alias -----------------------------------------------------------------------------------------------
+// The web app at a path Finder shows (any thread): the app's bundle in its one place ("<id>.app", whatever spelling of the folder Finder uses: the
+// real paths are compared) or an alias whose target is exactly that place (*alias YES); nil for anything else, or an id not in the record.
+__attribute__((visibility("hidden"))) NSString *MSBDWebAppIDAtPath(NSString *path, BOOL *alias) {
+    if (alias) *alias = NO;
+    if (![path isKindOfClass:[NSString class]] || ![path hasSuffix:@".app"]) return nil;
+    struct stat st;
+    if (lstat(path.fileSystemRepresentation, &st) != 0) return nil;
+    NSString *appID = nil;
+    if (S_ISLNK(st.st_mode)) {
+        char buf[PATH_MAX]; ssize_t n = readlink(path.fileSystemRepresentation, buf, sizeof buf - 1);
+        if (n <= 0) return nil;
+        buf[n] = 0;
+        appID = MSBDWebAppAliasApp(@(buf));
+        if (appID && alias) *alias = YES;
+    } else if (S_ISDIR(st.st_mode)) {
+        NSString *i = path.lastPathComponent.stringByDeletingPathExtension;
+        if (!MSBDWebAppIsID(i)) return nil;
+        char a[PATH_MAX], b[PATH_MAX];
+        if (realpath(path.fileSystemRepresentation, a) && realpath(MSBDWebAppPathForID(i).fileSystemRepresentation, b) && !strcmp(a, b)) appID = i;
+    }
+    return appID && MSBDWebAppIDIsOurs(appID) ? appID : nil;
+}
+// A web app's bundle copied out by Finder: YES with the alias to make instead (its target, exactly the app's one place, and its file name, the
+// web app's name). NO for anything else (an alias of one is copied as the link it is).
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAliasFor(NSString *src, NSString **target, NSString **aliasName) {
+    BOOL alias = NO;
+    NSString *appID = MSBDWebAppIDAtPath(src, &alias);
+    NSDictionary *e = appID && !alias ? MSBDWebAppEntryForID(WDRecord(), appID) : nil;
+    NSString *n = e ? MSBDWebAppAliasName(e[@"name"]) : nil;
+    if (!n) return NO;
+    if (target) *target = MSBDWebAppPathForID(appID);
+    if (aliasName) *aliasName = n;
+    return YES;
+}
+
+// ---- the app menu's Settings... ---------------------------------------------------------------------------------------------------------------
+// YES: a web app of the record, its page opened (Settings > Web Apps > its name); NO: not one, the caller opens the app's own Settings page.
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppOpenSettings(NSString *bundleID) {
+    if (!MSBDWebAppIDIsOurs(bundleID)) return NO;
+    NSString *link = MSBDWebAppPageLink(bundleID);
+    if (!link) return NO;
+    WDLog(@"Settings... of a web app: its page");
+    MSBDCoreOpenSettingsLink(link);
+    return YES;
+}
+
+// ---- the pin -------------------------------------------------------------------------------------------------------------------------------------
+static int gWDPinToken = NOTIFY_TOKEN_INVALID;
+static unsigned long gWDPinGeneration;
+static id WDCall(id o, NSString *sel) {
+    SEL s = NSSelectorFromString(sel);
+    return o && [o respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(o, s) : nil;
+}
+static id WDIconModel(void) { return WDCall(WDCall(WDCall((id)objc_getClass("SBIconController"), @"sharedInstance"), @"iconManager"), @"iconModel"); }
+static id WDIconFor(id model, NSString *bundleID) {
+    for (NSString *name in @[@"applicationIconForBundleIdentifier:", @"expectedIconForDisplayIdentifier:"]) {
+        SEL s = NSSelectorFromString(name);
+        if (![model respondsToSelector:s]) continue;
+        id icon = nil;
+        @try { icon = ((id (*)(id, SEL, id))objc_msgSend)(model, s, bundleID); } @catch (NSException *e) { icon = nil; }
+        if (icon) return icon;
+    }
+    return nil;
+}
+static BOOL WDListHas(id list, id icon) {
+    SEL has = NSSelectorFromString(@"directlyContainsIcon:");
+    if ([list respondsToSelector:has]) return ((BOOL (*)(id, SEL, id))objc_msgSend)(list, has, icon);
+    NSArray *icons = WDCall(list, @"icons");
+    return [icons isKindOfClass:[NSArray class]] && [icons indexOfObjectIdenticalTo:icon] != NSNotFound;
+}
+static void WDSaveLayout(id model) {   // (as after any change of the Home Screen: SpringBoard's own save; Dock.x's Remove from Dock does the same)
+    if ([model respondsToSelector:NSSelectorFromString(@"markIconStateDirty")]) ((void (*)(id, SEL))objc_msgSend)(model, NSSelectorFromString(@"markIconStateDirty"));
+    if ([model respondsToSelector:NSSelectorFromString(@"saveIconStateIfNeeded")]) ((BOOL (*)(id, SEL))objc_msgSend)(model, NSSelectorFromString(@"saveIconStateIfNeeded"));
+}
+// Its icon from the Home Screen page it is on to the Dock's end. 1: in the Dock now (or already), 0: stays where it is (no room, not on a page of
+// the Home Screen's top level: a folder the person made is left alone), -1: SpringBoard's lists can't be read here.
+static int WDPutInDock(id model, id icon) {
+    id root = WDCall(model, @"rootFolder"), dock = WDCall(root, @"dock");
+    NSArray *pages = WDCall(root, @"lists"), *docked = WDCall(dock, @"icons");
+    SEL rm = NSSelectorFromString(@"removeIcons:"), ins = NSSelectorFromString(@"insertIcons:atIndex:options:");
+    if (!dock || ![pages isKindOfClass:[NSArray class]] || ![docked isKindOfClass:[NSArray class]] || ![dock respondsToSelector:ins]) return -1;
+    if (WDListHas(dock, icon)) return 1;
+    id page = nil; NSUInteger at = NSNotFound;
+    for (id p in pages) {
+        if (p == dock) continue;
+        NSArray *icons = WDCall(p, @"icons");
+        NSUInteger i = [icons isKindOfClass:[NSArray class]] ? [icons indexOfObjectIdenticalTo:icon] : NSNotFound;
+        if (i != NSNotFound) { page = p; at = i; break; }
+    }
+    if (!page || ![page respondsToSelector:rm] || ![page respondsToSelector:ins]) return 0;
+    SEL allows = NSSelectorFromString(@"allowsAddingIcon:"), full = NSSelectorFromString(@"isFull");
+    BOOL room = [dock respondsToSelector:allows] ? ((BOOL (*)(id, SEL, id))objc_msgSend)(dock, allows, icon)
+              : !([dock respondsToSelector:full] && ((BOOL (*)(id, SEL))objc_msgSend)(dock, full));
+    if (!room) return 0;
+    ((void (*)(id, SEL, id))objc_msgSend)(page, rm, @[icon]);
+    BOOL in = NO;
+    @try { ((void (*)(id, SEL, id, NSUInteger, unsigned long long))objc_msgSend)(dock, ins, @[icon], docked.count, 0); in = WDListHas(dock, icon); } @catch (NSException *e) { in = WDListHas(dock, icon); }
+    if (!in) {   // (refused: back where it was, nothing lost)
+        @try { ((void (*)(id, SEL, id, NSUInteger, unsigned long long))objc_msgSend)(page, ins, @[icon], at, 0); } @catch (NSException *e) {}
+        return 0;
+    }
+    WDSaveLayout(model);
+    return 1;
+}
+static void WDPinTry(NSString *appID, unsigned long generation, int attempt) {
+    if (generation != gWDPinGeneration) return;
+    if (!MSBDWebAppIDIsOurs(appID)) { WDLog(@"pin: not a web app of the record: nothing done"); return; }
+    id model = WDIconModel(), icon = model ? WDIconFor(model, appID) : nil;
+    if (!icon) {
+        if (attempt < 40) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WDPinTry(appID, generation, attempt + 1); }); return; }
+        WDLog(@"pin: SpringBoard has no icon for it after 20 s: left where iPadOS puts it");
+        return;
+    }
+    int r = WDPutInDock(model, icon);
+    WDLog(@"pin: %@ (after %.1f s)", r > 0 ? @"in the Dock" : r == 0 ? @"no room in the Dock or not on a page: stays on the Home Screen" : @"the lists can't be read: not moved", attempt * 0.5);
+}
+static void WDPinStop(void) {
+    if (gWDPinToken != NOTIFY_TOKEN_INVALID) { notify_cancel(gWDPinToken); gWDPinToken = NOTIFY_TOKEN_INVALID; }
+}
+// Listening for the sheet's added app: from the row's pick, for 10 minutes (a first add downloads the engine first), one pin.
+static void WDPinListen(void) {
+    unsigned long generation = ++gWDPinGeneration;
+    if (gWDPinToken == NOTIFY_TOKEN_INVALID) {
+        notify_register_dispatch(kMSBDWebAppDockPinName, &gWDPinToken, dispatch_get_main_queue(), ^(int token) {
+            uint64_t state = 0;
+            notify_get_state(token, &state);
+            NSString *appID = MSBDWebAppIDFromState(state);
+            WDLog(@"pin asked (%@)", appID ? @"a web app id" : @"no id");
+            if (!appID) return;
+            WDPinStop();
+            WDPinTry(appID, gWDPinGeneration, 0);
+        });
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(600 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (generation == gWDPinGeneration) WDPinStop(); });
+}
+
+// ---- the File row ------------------------------------------------------------------------------------------------------------------------------
+// The row's state for the app in front's last answer: YES and the sheet's address and name, or NO (greyed: no web page in front).
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAddToDockRow(NSString *bundleID, NSDictionary *page, NSString **address, NSString **name) {
+    if (!MSBDWebAppAddToDockApp(bundleID) || ![page isKindOfClass:[NSDictionary class]]) return NO;
+    return MSBDWebAppAddToDockPage(page[@"u"], page[@"t"], address, name, NULL);
+}
+// Picked: Settings' Add sheet, titled Add to Dock, with the page's name and address (nothing is added until Add is tapped there).
+__attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *address, NSString *name) {
+    NSString *link = MSBDWebAppDockLink(address, name);
+    if (!link) return;
+    WDLog(@"Add to Dock picked: Settings' sheet");
+    WDPinListen();
+    MSBDCoreOpenSettingsLink(link);
+}
+
+// ---- WA6 (291b): the website's own icon, once the web app fetched it -------------------------------------------------------------------------
+// The web app's engine (its start-up script, in the app's own process and network) fetches its site's icon after the first page and draws it
+// into its data container's Library/Caches (msbd-site-icon-167 / -152 / -120.png). When that app is no longer the one in front (the menu bar's
+// app changed: MSBDCoreInit's tick), SpringBoard asks the root helper to put it in (msbdwebapp `icon <id> site-auto`): only when that picture is
+// newer than the bundle's icon, the bundle's icon is not a picture the user chose, and no other request (Settings') is waiting in the one
+// request place. The tool checks each file's PNG header and copies the bytes (root never decodes a picture), then registers the app again:
+// the Home Screen, Dock and App Library show the site's icon, no respring. Once per picture per SpringBoard start.
+// 291d (F-A): the tool never registers a RUNNING app again (on iPadOS 15 and 16 FrontBoard then force-quits it: the user's page was lost the
+// first time the app left the front). While the app runs, the pictures wait in the bundle (kMSBDWebAppIconPendingFile); when the app ends,
+// for any reason (WA4's unload, a quit, a crash), SpringBoard's exit callback asks the tool to register it (MSBDWebAppSiteIconNoteEnded).
+static NSMutableDictionary<NSString *, NSNumber *> *gWDSiteIconAsked;   // (app id -> the picture's mtime already asked for)
+// One icon request into the one request place (msbdwebapp `icon <id> <from>`): NO when another request is waiting there.
+static BOOL WDAskIcon(NSString *bundleID, NSString *from) {
+    CFStringRef dom = CFSTR("com.besiktasliseba.macstatusbaranddock"), key = CFSTR(kMSBDWebAppRequestKey);
+    CFPropertyListRef waiting = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (waiting) { CFRelease(waiting); return NO; }
+    uuid_t u; uuid_generate_random(u);
+    char hex[33];
+    for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", u[i]);
+    NSDictionary *req = @{ @"id": @(hex), @"verb": @"icon", @"at": @([[NSDate date] timeIntervalSince1970]), @"args": @{ @"app": bundleID, @"from": from } };
+    CFPreferencesSetValue(key, (__bridge CFPropertyListRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post(kMSBDWebAppRequestName);
+    return YES;
+}
+static NSString *WDDataContainer(NSString *bundleID) {
+    Class c = objc_getClass("LSApplicationProxy");
+    SEL make = NSSelectorFromString(@"applicationProxyForIdentifier:");
+    id proxy = [(id)c respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)((id)c, make, bundleID) : nil;
+    id url = [proxy respondsToSelector:NSSelectorFromString(@"dataContainerURL")] ? ((id (*)(id, SEL))objc_msgSend)(proxy, NSSelectorFromString(@"dataContainerURL")) : nil;
+    return [url isKindOfClass:[NSURL class]] ? [(NSURL *)url path] : nil;
+}
+__attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {
+    if (!MSBDWebAppIsID(bundleID)) return;
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    NSString *bundle = [e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil;
+    NSString *box = bundle ? WDDataContainer(bundleID) : nil;
+    if (!box.length) return;
+    struct stat site, have;
+    NSString *pic = [box stringByAppendingFormat:@"/%s-167.png", kMSBDWebAppSiteIconCache];
+    if (lstat(pic.fileSystemRepresentation, &site) != 0 || !S_ISREG(site.st_mode)) return;   // (not fetched (yet): nothing to do)
+    double m = site.st_mtimespec.tv_sec + site.st_mtimespec.tv_nsec / 1e9;
+    if (!gWDSiteIconAsked) gWDSiteIconAsked = [NSMutableDictionary dictionary];
+    if ([gWDSiteIconAsked[bundleID] doubleValue] == m) return;
+    NSString *from = [NSString stringWithContentsOfFile:[bundle stringByAppendingPathComponent:@kMSBDWebAppIconFromFile] encoding:NSUTF8StringEncoding error:nil];
+    if ([from hasPrefix:@"picture"]) { gWDSiteIconAsked[bundleID] = @(m); return; }   // (a picture the user chose stays)
+    NSString *mine = [bundle stringByAppendingPathComponent:MSBDWebAppIconFileFor(167)];
+    if (lstat(mine.fileSystemRepresentation, &have) == 0 && [from hasPrefix:@"site"]
+        && (have.st_mtimespec.tv_sec > site.st_mtimespec.tv_sec || (have.st_mtimespec.tv_sec == site.st_mtimespec.tv_sec && have.st_mtimespec.tv_nsec >= site.st_mtimespec.tv_nsec))) {
+        gWDSiteIconAsked[bundleID] = @(m); return;   // (the bundle has this picture already)
+    }
+    if (!WDAskIcon(bundleID, @"site-auto")) { WDLog(@"%@: the site's icon waits (another request is waiting)", bundleID); return; }   // (next time it leaves the front or ends)
+    gWDSiteIconAsked[bundleID] = @(m);
+    WDLog(@"%@: its site's icon asked for (the app left the front)", bundleID);
+}
+// 291d: the app has ended (SpringBoard's exit callback, MSBDForceQuit.x DMNoteAppExit, main thread). An icon put in while it ran is registered
+// now ("pending"; while another request waits in the one request place, asked again every 2 s for at most 20 s, then at the app's next end);
+// else the site's icon, as when it leaves the front (an app that ended in front never left it).
+static BOOL WDAskPending(NSString *bundleID, int tries) {   // (NO: nothing is pending)
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    NSString *bundle = [e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil;
+    struct stat st;
+    if (!bundle || lstat([bundle stringByAppendingPathComponent:@kMSBDWebAppIconPendingFile].fileSystemRepresentation, &st) != 0) return NO;
+    if (WDAskIcon(bundleID, @"pending")) WDLog(@"%@: the app has ended: its new icon's registration asked for", bundleID);
+    else if (tries >= 10) WDLog(@"%@: its new icon waits to be registered (another request is waiting; asked again at its next end)", bundleID);
+    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ WDAskPending(bundleID, tries + 1); });
+    return YES;
+}
+__attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {
+    if (MSBDWebAppIsID(bundleID) && !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);
+}
+
+// ---- 291e (NF-1): the new icon shown at once, on every iPadOS ---------------------------------------------------------------------------------
+// The tool has registered an app with its new icon (kMSBDWebAppIconShownName, its state the app's id). iPadOS 16.7.7 and 18.5 show the new picture
+// by themselves then; iPadOS 15.6.1 kept the old one in the Dock until a respring (the candidate rows: 6 of 6, Aerial and engine none; the bundle and Settings
+// had the new one, and a respring showed it). So SpringBoard reloads that app's picture itself, as an app's update does and as a theme engine
+// reloads one icon (SnowBoard: -[SBIcon reloadIconImage], 15 to 18): the icon model's icon of the app (Home Screen, App Library, the Dock's own
+// icons) and every icon the Dock's views show for it (its recents may hold icons of their own), each once; SpringBoard's image caches and the icon
+// views follow their icon. The Dock's views are laid out again, so our Dock's own copies of its pictures (Glass Shelf's reflections) are taken
+// again. 291f: three passes (1, 4 and 10 s), after IconServices' cached pictures of the app were dropped (below): the 291e reload alone ran on
+// 15.6.1 and 17.5.1 and was handed the old picture again (1 of 1 icons reloaded, the Dock and the Home Screen still the letter).
+static BOOL WDVoidCall(id o, SEL s) {   // (a method without arguments or result, in exactly that shape)
+    Method m = o ? class_getInstanceMethod(object_getClass(o), s) : NULL;
+    const char *t = m ? method_getTypeEncoding(m) : NULL;
+    if (!t || strcmp(t, "v16@0:8")) return NO;
+    ((void (*)(id, SEL))objc_msgSend)(o, s);
+    return YES;
+}
+static void WDDockIconViews(UIView *v, NSString *bundleID, NSMutableArray *icons, NSMutableSet<NSValue *> *lists, int depth, int *budget) {
+    if (!v || depth > 14 || --(*budget) < 0) return;
+    if ([v isKindOfClass:(Class)objc_getClass("SBIconView")] && [v respondsToSelector:NSSelectorFromString(@"icon")]) {
+        id icon = ((id (*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"icon"));
+        id b = [icon respondsToSelector:NSSelectorFromString(@"applicationBundleID")] ? ((id (*)(id, SEL))objc_msgSend)(icon, NSSelectorFromString(@"applicationBundleID")) : nil;
+        if ([b isKindOfClass:[NSString class]] && [b isEqualToString:bundleID]) {
+            if ([icons indexOfObjectIdenticalTo:icon] == NSNotFound) [icons addObject:icon];
+            if (v.superview) [lists addObject:[NSValue valueWithNonretainedObject:v.superview]];
+        }
+        return;
+    }
+    for (UIView *c in v.subviews) WDDockIconViews(c, bundleID, icons, lists, depth + 1, budget);
+}
+static NSArray<UIView *> *WDDockWindows(void) {   // (SpringBoard's Dock windows: the floating Dock's, every engine and Dock side)
+    NSMutableArray<UIView *> *out = [NSMutableArray array];
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) [out addObject:w];
+    }
+    return out;
+}
+static void WDShowNewIcon(NSString *bundleID, int pass) {
+    if (!MSBDWebAppIDIsOurs(bundleID)) return;
+    NSMutableArray *icons = [NSMutableArray array];
+    id model = WDIconModel();
+    SEL appIcon = NSSelectorFromString(@"applicationIconForBundleIdentifier:");
+    id icon = nil;
+    if ([model respondsToSelector:appIcon]) @try { icon = ((id (*)(id, SEL, id))objc_msgSend)(model, appIcon, bundleID); } @catch (NSException *e) { icon = nil; }
+    if (icon) [icons addObject:icon];
+    NSUInteger fromModel = icons.count;
+    NSMutableSet<NSValue *> *lists = [NSMutableSet set];
+    int budget = 4000;
+    for (UIView *w in WDDockWindows()) WDDockIconViews(w, bundleID, icons, lists, 0, &budget);
+    NSUInteger n = 0;
+    for (id i in icons) if (WDVoidCall(i, NSSelectorFromString(@"reloadIconImage"))) n++;
+    for (NSValue *l in lists) { UIView *list = l.nonretainedObjectValue; [list setNeedsLayout]; [list.superview setNeedsLayout]; }
+    WDLog(@"%@: its new icon shown (pass %d): %lu of %lu icons reloaded (%lu from the icon model, %lu more in the Dock's views), %lu Dock lists laid out",
+          bundleID, pass, (unsigned long)n, (unsigned long)icons.count, (unsigned long)fromModel, (unsigned long)(icons.count - fromModel), (unsigned long)lists.count);
+}
+// ---- 291f (NF-1 still on 15.6.1 and 17.5.1: the Dock AND the Home Screen kept the letter after 291e's reload) --------------------------------
+// The picture SpringBoard draws for an app is IconServices': SpringBoardHome's _SBHGetApplicationIconImage (behind -[SBApplication
+// icon:imageWithInfo:], 15.6.1 to 18.5) makes an ISIcon for the bundle id and asks it -prepareImageForDescriptor:. IconServices answers from its
+// cache, whose key for an app is made from the app's LaunchServices record (its persistentIdentifier, plus an alternate icon's name) -- not from
+// the icon files, their names or the version (-[ISBundleIdentifierIcon initWithBundleIdentifier:], 15.6.1 and 17.5.1 IPSW reads). So 291e's
+// reload asked again and, on 15.6.1 and 17.5.1, was handed the cached old picture (16.7.7 and 18.5 dropped it by themselves); a respring later
+// showed the new one. The cache is dropped the way IconServices itself offers for one app: _ISInvalidateCacheEntriesForBundleIdentifier (its
+// icon cache service's clearCachedItemsForBundeID:reply:, present on 15.6.1 and 17.5.1), a synchronous call to iconservicesagent -- so off the
+// main thread; the reload passes follow once it returned (or after kWDClearWait at most). Then IconServices draws the bundle's files again.
+// Only this app's entries; never IconServices' whole cache.
+static const double kWDClearWait = 3.0;
+typedef void (*WDISClearFn)(NSString *);
+static WDISClearFn WDISClear(void) {
+    static WDISClearFn fn; static dispatch_once_t once;
+    dispatch_once(&once, ^{ fn = (WDISClearFn)dlsym(RTLD_DEFAULT, "_ISInvalidateCacheEntriesForBundleIdentifier"); });
+    return fn;
+}
+#if DEBUG
+// (debug builds: what each layer holds at each step, so a device row's log names the layer that kept an old picture: the bundle's own file,
+//  IconServices' answer to the same request SpringBoard makes, and the picture the Dock's icon views show; the app's record key with it. A value
+//  per picture: 8x8 pixels at 4 bits a channel, hashed, and the middle's colour.)
+static NSString *WDPicValue(CGImageRef img) {
+    if (!img) return @"none";
+    uint8_t px[8 * 8 * 4] = {0};
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef c = CGBitmapContextCreate(px, 8, 8, 8, 32, cs, kCGImageAlphaPremultipliedLast);
+    CGColorSpaceRelease(cs);
+    if (!c) return @"none";
+    CGContextDrawImage(c, CGRectMake(0, 0, 8, 8), img);
+    CGContextRelease(c);
+    uint64_t h = 1469598103934665603ULL;
+    unsigned r = 0, g = 0, b = 0;
+    for (int i = 0; i < 64; i++) {
+        for (int k = 0; k < 4; k++) { h ^= px[i * 4 + k] >> 4; h *= 1099511628211ULL; }
+        if (i / 8 >= 2 && i / 8 <= 5 && i % 8 >= 2 && i % 8 <= 5) { r += px[i * 4]; g += px[i * 4 + 1]; b += px[i * 4 + 2]; }
+    }
+    return [NSString stringWithFormat:@"%08llx/%02x%02x%02x", (unsigned long long)(h & 0xffffffffULL), r / 16, g / 16, b / 16];
+}
+static BOOL WDShape(id o, const char *sel, const char *types) {   // (o answers sel in exactly that shape)
+    Method m = o ? class_getInstanceMethod(object_getClass(o), sel_registerName(sel)) : NULL;
+    return m && !strcmp(method_getTypeEncoding(m), types);
+}
+static id WDTyped(id o, const char *sel, const char *types) {   // (a getter, only in exactly that shape)
+    return WDShape(o, sel, types) ? ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName(sel)) : nil;
+}
+// (the init calls through declared methods: ARC then hands the object over as an init does, class-cluster placeholders included)
+@protocol WDLSRecordMake
+- (instancetype)initWithBundleIdentifier:(NSString *)bundleID allowPlaceholder:(BOOL)placeholder error:(NSError **)error;
+@end
+@protocol WDISIconMake
+- (instancetype)initWithBundleIdentifier:(NSString *)bundleID;
+- (id)prepareImageForDescriptor:(id)descriptor;
+@end
+@protocol WDISDescriptorMake
+- (instancetype)initWithSize:(CGSize)size scale:(CGFloat)scale;
+@end
+@protocol WDISImage
+- (CGImageRef)CGImage;
+@end
+static NSString *WDBackLayers(NSString *bundleID) {   // (off the main thread: the record key, the bundle's file, IconServices' answer)
+    NSString *key = @"?", *digest = @"?", *file = @"none", *is = @"none";
+    id ra = [(Class)objc_getClass("LSApplicationRecord") alloc];
+    id rec = WDShape(ra, "initWithBundleIdentifier:allowPlaceholder:error:", "@36@0:8@16B24^@28") ? [(id<WDLSRecordMake>)ra initWithBundleIdentifier:bundleID allowPlaceholder:NO error:NULL] : nil;
+    id pid = WDTyped(rec, "persistentIdentifier", "@16@0:8");
+    if ([pid isKindOfClass:[NSData class]] && [pid length] >= 8) {
+        const uint8_t *p = (const uint8_t *)[pid bytes] + [pid length] - 8;
+        key = [NSString stringWithFormat:@"%02x%02x%02x%02x%02x%02x%02x%02x", p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7]];
+    }
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    NSString *bundle = [e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil;
+    UIImage *png = bundle ? [UIImage imageWithContentsOfFile:[bundle stringByAppendingPathComponent:MSBDWebAppIconFileFor(120)]] : nil;
+    if (png.CGImage) file = WDPicValue(png.CGImage);
+    id ia = [(Class)objc_getClass("ISIcon") alloc], da = [(Class)objc_getClass("ISImageDescriptor") alloc];
+    id icon = WDShape(ia, "initWithBundleIdentifier:", "@24@0:8@16") ? [(id<WDISIconMake>)ia initWithBundleIdentifier:bundleID] : nil;
+    id desc = WDShape(da, "initWithSize:scale:", "@40@0:8{CGSize=dd}16d32") ? [(id<WDISDescriptorMake>)da initWithSize:CGSizeMake(60, 60) scale:2.0] : nil;
+    id d = WDTyped(icon, "digest", "@16@0:8");
+    if ([d isKindOfClass:[NSUUID class]]) digest = [[(NSUUID *)d UUIDString] substringToIndex:8];
+    id img = desc && WDShape(icon, "prepareImageForDescriptor:", "@24@0:8@16") ? [(id<WDISIconMake>)icon prepareImageForDescriptor:desc] : nil;
+    if (WDShape(img, "CGImage", "^{CGImage=}16@0:8")) is = WDPicValue([(id<WDISImage>)img CGImage]);
+    return [NSString stringWithFormat:@"key %@ digest %@, bundle file %@, IconServices %@", key, digest, file, is];
+}
+static NSString *WDDockPictures(NSString *bundleID) {   // (main thread: what the Dock's icon views of the app show)
+    NSMutableArray *icons = [NSMutableArray array], *vals = [NSMutableArray array];
+    NSMutableSet<NSValue *> *lists = [NSMutableSet set];
+    int budget = 4000;
+    for (UIView *w in WDDockWindows()) WDDockIconViews(w, bundleID, icons, lists, 0, &budget);
+    for (NSValue *l in lists) for (UIView *v in ((UIView *)l.nonretainedObjectValue).subviews) {
+        if (![v isKindOfClass:(Class)objc_getClass("SBIconView")] || ![WDTyped(WDTyped(v, "icon", "@16@0:8"), "applicationBundleID", "@16@0:8") isEqual:bundleID]) continue;
+        UIView *pic = WDTyped(v, "_iconImageView", "@16@0:8");
+        CALayer *layers[3] = { pic.layer, nil, nil };
+        id cl = WDTyped(pic, "contentsLayer", "@16@0:8");
+        if ([cl isKindOfClass:[CALayer class]]) layers[1] = cl;
+        layers[2] = pic.layer.sublayers.firstObject;
+        CGImageRef img = NULL;
+        for (int i = 0; i < 3 && !img; i++) { id c = layers[i].contents; if (c && CFGetTypeID((__bridge CFTypeRef)c) == CGImageGetTypeID()) img = (__bridge CGImageRef)c; }
+        [vals addObject:WDPicValue(img)];
+    }
+    return vals.count ? [vals componentsJoinedByString:@" "] : @"(not in the Dock)";
+}
+static void WDLayersNote(NSString *bundleID, NSString *when) {
+    NSString *dock = WDDockPictures(bundleID);
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        NSString *back = WDBackLayers(bundleID);
+        dispatch_async(dispatch_get_main_queue(), ^{ WDLog(@"%@: pictures %@: %@; Dock %@", bundleID, when, back, dock); });   // (the log is written from the main queue)
+    });
+}
+#define WDLAYERS(b, w) WDLayersNote(b, w)
+#else
+#define WDLAYERS(b, w) do { } while (0)
+#endif
+// The tool's note for one app (main queue): IconServices' cached pictures of it dropped off the main thread, then the reload passes at 1, 4 and
+// 10 s after that (SpringBoard's own handling of the registration first; LaunchServices' and IconServices' sides settle on their own queues), once.
+static void WDIconShown(NSString *appID) {
+    if (!MSBDWebAppIDIsOurs(appID)) return;
+    WDLog(@"%@: registered with its new icon: shown at once", appID);
+    WDLAYERS(appID, @"at the note");
+    __block BOOL started = NO;   // (main queue only)
+    void (^passes)(NSString *) = ^(NSString *how) {
+        if (started) return;
+        started = YES;
+        WDLog(@"%@: IconServices' cached pictures of it %@", appID, how);
+        for (int pass = 0; pass < 3; pass++)
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((pass == 2 ? 10.0 : pass ? 4.0 : 1.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                WDShowNewIcon(appID, pass);
+                WDLAYERS(appID, ([NSString stringWithFormat:@"after pass %d", pass]));
+            });
+    };
+    WDISClearFn clear = WDISClear();
+    if (!clear) { passes(@"not dropped (no per-app clear in this IconServices)"); return; }
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
+        clear(appID);
+        double ms = (CFAbsoluteTimeGetCurrent() - t0) * 1000.0;
+        dispatch_async(dispatch_get_main_queue(), ^{ passes([NSString stringWithFormat:@"dropped (%.0f ms)", ms]); });
+    });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kWDClearWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        passes([NSString stringWithFormat:@"not dropped within %.0f s (shown without it)", kWDClearWait]);
+    });
+}
+static int gWDIconShownToken = NOTIFY_TOKEN_INVALID;
+static void WDIconShownWatch(void) {
+    if (gWDIconShownToken != NOTIFY_TOKEN_INVALID) return;
+    notify_register_dispatch(kMSBDWebAppIconShownName, &gWDIconShownToken, dispatch_get_main_queue(), ^(int token) {
+        uint64_t state = 0;
+        notify_get_state(token, &state);
+        NSString *appID = MSBDWebAppIDFromState(state);
+        if (appID) WDIconShown(appID);
+    });
+}
+// The menu bar's app changed (MSBDCoreInit's tick, an app in front): from the first one on, SpringBoard listens for new icons (Settings comes to
+// the front before any of its icon changes, so they are heard too; nothing listens before the first app). 291e (NF-2b): a web app in front is
+// told to Settings (kMSBDWebAppFrontName), whose Open waits for it.
+static int gWDFrontToken = NOTIFY_TOKEN_INVALID;
+__attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID) {
+    WDIconShownWatch();
+    uint64_t v = MSBDWebAppIDToState(bundleID);
+    if (!v) return;
+    if (gWDFrontToken == NOTIFY_TOKEN_INVALID && notify_register_check(kMSBDWebAppFrontName, &gWDFrontToken) != NOTIFY_STATUS_OK) { gWDFrontToken = NOTIFY_TOKEN_INVALID; return; }
+    notify_set_state(gWDFrontToken, v);
+    notify_post(kMSBDWebAppFrontName);
+}
+
+#else
+__attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {}
+__attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {}
+__attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID) {}
+__attribute__((visibility("hidden"))) NSArray<NSDictionary *> *MSBDWebAppRecordApps(void) { return @[]; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppIDIsOurs(NSString *bundleID) { return NO; }
+__attribute__((visibility("hidden"))) NSString *MSBDWebAppIDAtPath(NSString *path, BOOL *alias) { if (alias) *alias = NO; return nil; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAliasFor(NSString *src, NSString **target, NSString **aliasName) { return NO; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppOpenSettings(NSString *bundleID) { return NO; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppAddToDockRow(NSString *bundleID, NSDictionary *page, NSString **address, NSString **name) { return NO; }
+__attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *address, NSString *name) {}
+#endif
