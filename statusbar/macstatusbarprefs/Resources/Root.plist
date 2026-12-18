@@ -132,7 +132,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Adds these to Spotlight, after Apple's own results. Typing an action's name brings it to the top. Desktop and Downloads needs Files allowed in Settings &gt; Siri &amp; Search.</string>
+			<string>Adds these to Spotlight, after Apple's own results. Tweak Settings Pages: your tweaks' settings pages and their settings, MacStatusBar&amp;Dock's too, open from Spotlight. Typing an action's name brings it to the top. Desktop and Downloads needs Files allowed in Settings &gt; Siri &amp; Search.</string>
 			<key>id</key>
 			<string>SPOTLIGHT_GROUP</string>
 			<key>label</key>
@@ -154,7 +154,7 @@
 			<key>key</key>
 			<string>spotlightTweakSettings</string>
 			<key>label</key>
-			<string>Tweak Settings</string>
+			<string>Tweak Settings Pages</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>
@@ -380,148 +380,6 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Keep Folders on Top: in Finder windows sorted by name, folders come before files, as on a Mac.</string>
-			<key>id</key>
-			<string>FINDER_GROUP</string>
-			<key>label</key>
-			<string>Finder</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>FINDER</string>
-			<key>key</key>
-			<string>finderEnabled</string>
-			<key>label</key>
-			<string>Finder</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>FINDER_FOLDERS_ON_TOP</string>
-			<key>key</key>
-			<string>finderFoldersOnTop</string>
-			<key>label</key>
-			<string>Keep Folders on Top</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>id</key>
-			<string>ACTMON_GROUP</string>
-			<key>label</key>
-			<string>Activity Monitor</string>
-			<key>stockHides</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>ACTMON_LIBRARY</string>
-			<key>key</key>
-			<string>activityMonitorInLibrary</string>
-			<key>label</key>
-			<string>Show in App Library</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Shows a Mac-style problem report when an app crashes, fails to open, or closes in the foreground for low memory, with symbolicated stack traces and sanitized export. Background daemon crashes stay silent unless enabled.</string>
-			<key>id</key>
-			<string>CRASH_REPORTER_GROUP</string>
-			<key>label</key>
-			<string>Diagnostics</string>
-			<key>stockHides</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>CRASH_REPORTER_ENABLED</string>
-			<key>key</key>
-			<string>crashReporterEnabled</string>
-			<key>label</key>
-			<string>Crash Reporter</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSLinkCell</string>
-			<key>detail</key>
-			<string>MSBRecentCrashesController</string>
-			<key>id</key>
-			<string>RECENT_CRASH_REPORTS</string>
-			<key>label</key>
-			<string>Recent Crash Reports</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>CRASH_REPORTER_DAEMONS</string>
-			<key>key</key>
-			<string>crashReporterDaemons</string>
-			<key>label</key>
-			<string>Include Background Daemon Crashes</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>If something doesn’t work as it should (the menu bar, the Dock, a window or an app), tap Report a Problem. It opens a GitHub issue in your browser with your iPad model, iPadOS and tweak version filled in. The report is part of the link, so GitHub receives it when the page opens; it is only posted if you submit it. Some apps, like many games, can’t run in a window: use those full screen.</string>
-			<key>id</key>
-			<string>REPORT_GROUP</string>
-			<key>stockHides</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>action</key>
-			<string>msb_reportProblem:</string>
-			<key>cell</key>
-			<string>PSButtonCell</string>
-			<key>id</key>
-			<string>REPORT_PROBLEM</string>
-			<key>label</key>
-			<string>Report a Problem…</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
 			<string>A light color turns the status bar text and icons dark, as on a Mac, unless its opacity is too low to make the bar light. A dark color is used while the text is light, and a light background goes behind dark text.</string>
 			<key>label</key>
 			<string>Status Bar Background</string>
@@ -663,166 +521,8 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
-			<key>label</key>
-			<string>App Menus</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSLinkListCell</string>
-			<key>default</key>
-			<string>mac</string>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>detail</key>
-			<string>PSListItemsController</string>
-			<key>key</key>
-			<string>contextMenuStyle</string>
-			<key>label</key>
-			<string>Haptic Touch Menus</string>
-			<key>staticTextMessage</key>
-			<string>Mac: Menus look like a Mac’s, with slimmer rows and smaller text and symbols. They adapt to how you use the iPad: with a trackpad or mouse connected, such as the Magic Keyboard, rows are compact like on a Mac; with your finger they stay easy to tap. Stock: The standard iPadOS menus. Applies to the next menu you open.</string>
-			<key>validTitles</key>
-			<array>
-				<string>Mac</string>
-				<string>Stock</string>
-			</array>
-			<key>validValues</key>
-			<array>
-				<string>mac</string>
-				<string>stock</string>
-			</array>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.forcequitmenu/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.forcequitmenu</string>
-			<key>key</key>
-			<string>enabled</string>
-			<key>label</key>
-			<string>Force Quit in App Menus</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macappsizemenu/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macappsizemenu</string>
-			<key>key</key>
-			<string>enabled</string>
-			<key>label</key>
-			<string>App Size in App Menus</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macfoldermenu/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macfoldermenu</string>
-			<key>key</key>
-			<string>enabled</string>
-			<key>label</key>
-			<string>Folder Apps in Folder Menus</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macaddtofolder/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macaddtofolder</string>
-			<key>key</key>
-			<string>enabled</string>
-			<key>label</key>
-			<string>Add App to Folder in App Menus</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The Updates tab replaces the Arcade tab.</string>
-			<key>id</key>
-			<string>APPLE_APPS_GROUP</string>
-			<key>label</key>
-			<string>Apple Apps</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>key</key>
-			<string>appStoreUpdatesTab</string>
-			<key>label</key>
-			<string>Updates Tab in App Store</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.maclargetitles/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.maclargetitles</string>
-			<key>key</key>
-			<string>enabled</string>
-			<key>label</key>
-			<string>Hide Large Titles</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macsettings/searchChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macsettings</string>
-			<key>key</key>
-			<string>sidebarSearch</string>
-			<key>label</key>
-			<string>Search Field in Settings</string>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macsettings/searchChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<false/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macsettings</string>
-			<key>id</key>
-			<string>SEARCH_TWEAK_SETTINGS</string>
-			<key>key</key>
-			<string>sidebarTweaks</string>
-			<key>label</key>
-			<string>Include Tweak Settings</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>Esc puts away the text cursor in a windowed app, like clicking the desktop. Terminal apps keep their Esc.</string>
+			<string>With a hardware keyboard on iPadOS 15, the keyboard and dictation buttons iPadOS shows at the bottom of the screen move into the status bar.</string>
 			<key>label</key>
 			<string>Keyboard</string>
 			<key>stockHides</key>
@@ -843,20 +543,6 @@
 			<string>Keyboard Button in Status Bar (Experimental)</string>
 		</dict>
 		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>key</key>
-			<string>escEndsTyping</string>
-			<key>label</key>
-			<string>Esc Ends Typing in Windows</string>
-		</dict>
-		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>id</key>
@@ -865,20 +551,6 @@
 			<string>Audio</string>
 			<key>stockHides</key>
 			<true/>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>key</key>
-			<string>mixAudio</string>
-			<key>label</key>
-			<string>Mix Audio Between Apps</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

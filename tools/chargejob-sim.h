@@ -86,6 +86,21 @@ static SimBattery B = { 1, 1, 0, 1, 1, 17, (long long)0xFFFFFFFFE0024005ULL, "",
 // What the battery service says of the adapter with the cable out (218b): 0 no adapter (0 W; an 18.5 iPad on its own), 1 the Magic Keyboard's
 // Smart Connector input on an iPad that sits on it (3 W, "orion", no charger in its port: plans/battery-charging.md, read 1.8.6).
 static int gSimUnpluggedAdapter;
+// 304: the M2 on 16.6, 16 Dec 22:49-23:39: the cable was pulled during the job's cut, and its battery service went on reading the adapter of the
+// plug-in (the job's minute looks read the same adapter for 50 minutes: coming down, the cut and the stay-awake kept, the plug in the bar) --
+// AppleRawExternalConnected and ExternalConnected 0 as under any cut. Read anew once the cut ended (the job stopped at 23:38:58: "orion", 3 W).
+// gSimCutKeepsAdapter: the battery service does this (SimM2); gSimAdapterKept: kept now.
+static int gSimCutKeepsAdapter, gSimAdapterKept, gSimCableWas = -1;
+// 304: the SMC's own word on the adapter, AC-W: the port iPad takes its power from, -1 none (smcDiagnose: M2 16.6 1 / 1 under the cut / -1 with the
+// cable out, ACPW 15000 / 15000 / 0, VBUS 1 / 1 / 0; the 18.5 iPad reads 2 on its hub). gSimAcwHere: the SMC has it (the job reads it, MSBD_CHARGE_SMC_SIM);
+// gSimAcwStuck: it reads this whatever the cable (-9: it follows the cable; a hub's collapse reads -1 too).
+static int gSimAcwHere, gSimAcwStuck = -9, gSimAcwReads;
+// 315: gSimAcwCutHides: an SMC whose AC-W reads -1 while the job's cut (DisableInflow) is up, the cable in -- the port as "not powering" (only the
+// M2's reading under the cut is known: 1, 275's smcdiag-cut; the 15.6.1 and 18.5 iPads' are not). gSimCutBitLinger: the cut's bits (NotChargingReason
+// bit 54, ChargerInhibitReason 0x10000, ExternalConnected 0 with the cable read in) still show this many s after the cut ended (the M2, 16 Dec
+// 20:34:40 -> 20:35:00: --reset still found "an adapter cut was showing" 20 s after the stop let go of it); gSimCutEndedAt: when it last ended.
+static int gSimAcwCutHides, gSimCutBitLinger; static double gSimCutEndedAt;
+static int SimCutLingers(void) { return B.smc && B.cable && gSimCutBitLinger > 0 && gSimCutEndedAt > 0 && gSimNow - gSimCutEndedAt < gSimCutBitLinger; }
 // powerd's SOC-limit service (iPadOS 18 on the SMC iPads with CHLS: the A12Z): policies by token, kept after their owner is gone and across a
 // powerd restart (powerd archives them with the boot session: plans/release-1.8.7.md; gSimSocLostAtRestart plays a powerd that loses them), gone
 // at a restart of the iPad (SimSocReboot); a policy stops charging once the battery is at its level.
@@ -157,16 +172,22 @@ static NSDictionary *SimBatteryPropsAll(void) {
     //  PredictiveChargingInhibit 0x8000 on the PMU iPads; for gSimHoldBitLinger s after it ends too)
     SimHoldSeen();
     int hold = SimHoldTakes(), held = hold || SimAfterHold(gSimHoldBitLinger), policy = hold ? SimSocHolds() : gSimHoldWasSoc;
-    if (B.smc) { if (SimCutTakes()) { reason |= 1ULL << 54; inhibit = 0x10001; } else if (held) reason |= policy ? 1ULL << 24 : 0x4000; }
+    int lingers = !SimCutTakes() && SimCutLingers();   // (315: the cut's bits after it ended)
+    if (B.smc) { if (SimCutTakes() || lingers) { reason |= 1ULL << 54; inhibit = 0x10001; } else if (held) reason |= policy ? 1ULL << 24 : 0x4000; }
     else { if (SimCutTakes()) reason |= 0x80; else if (held) reason |= 0x8000; }
     if (B.smc && gSimSourceAway && !SimCutTakes()) reason |= 0x80;   // (the adapter cannot cover the load: the 18.5 iPad's 0x80 / 0x2080 of 9 Dec)
     NSMutableDictionary *cd = [@{ @"NotChargingReason": @(reason), @"ChargingCurrent": @(SimCharging() ? B.chargeMA : 0) } mutableCopy];
     if (B.smc) cd[@"ChargerInhibitReason"] = @(inhibit);
+    if (gSimCutKeepsAdapter) {   // (304: pulled with the cut up -- the cable in at the last reading -- the plug-in's adapter kept until the cut ends or a plug-in)
+        if (B.cable || B.allowInflow) gSimAdapterKept = 0;
+        else if (gSimCableWas == 1) gSimAdapterKept = 1;
+    }
+    gSimCableWas = B.cable;
     NSDictionary *ad = gSimSourceAway && B.cable ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"" }   // (iPad feeding the hub)
-                     : B.cable ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
+                     : B.cable || gSimAdapterKept ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
                      : gSimUnpluggedAdapter == 1 ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"orion" }
                                : @{ @"Watts": @0, @"FamilyCode": @0, @"Description": @"batt" };
-    return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway ? YES : NO),
+    return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway && !lingers ? YES : NO),
               @"IsCharging": @(SimCharging() ? YES : NO), @"FullyCharged": @(soc >= 100 && B.cable ? YES : NO), @"Amperage": @(SimAmperage()),
               @"ChargerData": cd, @"AdapterDetails": ad };
 }
@@ -210,7 +231,7 @@ static int SimCount(const char *type) { int n = 0; for (int i = 0; i < gSAN; i++
 static void SimApply(const char *type, int before) {   // powerd's raise / lower handler: written to the battery when the first comes and the last goes
     int after = SimCount(type);
     if (!strcmp(type, "ChargeInhibit") && (before > 0) != (after > 0)) B.allowCharge = after == 0;
-    if (!strcmp(type, "DisableInflow") && (before > 0) != (after > 0)) B.allowInflow = after == 0;
+    if (!strcmp(type, "DisableInflow") && (before > 0) != (after > 0)) { B.allowInflow = after == 0; gSimCutEndedAt = after == 0 ? gSimNow : 0; }
 }
 static uint32_t SimAddAssertion(int pid, const char *type, const char *name) {
     int r = SimRecord(pid);
@@ -510,19 +531,20 @@ int sysctlbyname(const char *name, void *oldp, size_t *oldlenp, void *newp, size
 }
 
 // ---- the iPads as read on 1-6 Nov (adapter kinds: 0xe0024005 the SMC iPads' USB-C, 0xe0004003 a "usb brick")
-static void SimM1(void) { B = (SimBattery){ 1, 1, 0, 1, 1, 17, (long long)0xFFFFFFFFE0024005ULL, "", 80, 7044, 2500, 150, 1, 1, 0 }; gSimOS = "15.6.1"; }
+static void SimM1(void) { B = (SimBattery){ 1, 1, 0, 1, 1, 17, (long long)0xFFFFFFFFE0024005ULL, "", 80, 7044, 2500, 150, 1, 1, 0 }; gSimOS = "15.6.1"; gSimAcwHere = gSimCutKeepsAdapter = 0; }
 static void SimA12Z(void) { B = (SimBattery){ 1, 0, 0, 1, 1, 16, (long long)0xFFFFFFFFE0024005ULL, "", 80, 8444, 2500, 120, 1, 1, 0 }; gSimOS = "18.5"; }
 // the M2 on 16.6 with its 15 W PD charger (275, 15 Dec): an SMC iPad whose charger ignores powerd's ChargeInhibit (1.7-1.8 A in under it), obeys
 // the cut, has no SOC-limit service, and has CHTE, which stops charging
 static void SimM2(void) {
     B = (SimBattery){ 1, 0, 0, 1, 1, 15, (long long)0xFFFFFFFFE000400AULL, "pd charger", 80, 8000, 1800, 420, 1, 1, 0 }; gSimOS = "16.6";
     gSimChteHere = 1; gSimChteObeyed = 1; gSimChte = 0;
+    gSimAcwHere = 1; gSimCutKeepsAdapter = 1;   // (304: its SMC's AC-W follows the cable; its battery service keeps the plug-in's adapter under the cut)
 }
-static void SimIPad2(void) { B = (SimBattery){ 0, 0, 1, 1, 1, 10, (long long)0xFFFFFFFFE0004003ULL, "usb brick", 80, 6476, 1300, 150, 1, 1, 0 }; gSimOS = "16.7.7"; }
+static void SimIPad2(void) { B = (SimBattery){ 0, 0, 1, 1, 1, 10, (long long)0xFFFFFFFFE0004003ULL, "usb brick", 80, 6476, 1300, 150, 1, 1, 0 }; gSimOS = "16.7.7"; gSimAcwHere = gSimCutKeepsAdapter = 0; }
 // the 17.5 on its 5-10 W brick (run72: held, came down) and on the 19 W adapter of 6 Nov (93 % -> 100 % under the job's cut)
 static void SimIPad17(int pd) {
     B = (SimBattery){ 0, 0, !pd, !pd, 1, pd ? 19 : 10, (long long)0xFFFFFFFFE0004003ULL, pd ? "pd charger" : "usb brick", 80, 9589, pd ? 2200 : 1300, 150, 1, 1, 0 };
-    gSimOS = "17.5.1";
+    gSimOS = "17.5.1"; gSimAcwHere = gSimCutKeepsAdapter = 0;
 }
 static void SimSettings(int limit, int comeDown) {
     gSimPrefs = [NSMutableDictionary dictionary];
@@ -584,6 +606,12 @@ static void JobLockRelease(void) { if (gSimLockPid == getpid()) gSimLockPid = 0;
 static BOOL SmcChteHere(void) { return gSimChteHere != 0; }
 static int SmcChteRead(void) { return gSimChteHere ? gSimChte : -1; }
 static BOOL SmcChteWrite(int v) { if (!gSimChteHere || gSimChteFailWrite) return NO; gSimChteWrites++; gSimChte = v; return YES; }
+// 304: AC-W as the job reads it (-2: no reading -- the SMC has no AC-W; -1: no adapter; else the port)
+static int SmcAdapterPort(void) {
+    if (!gSimAcwHere) return -2;
+    gSimAcwReads++;
+    return gSimAcwStuck != -9 ? gSimAcwStuck : gSimAcwCutHides && SimCutTakes() ? -1 : B.cable && !gSimSourceAway ? 1 : -1;
+}
 
 // ---- the job's calls to powerd's SOC-limit service (chargehelper/main.m, MSBD_CHARGE_SOC_SIM)
 static int gSimSocCalls;

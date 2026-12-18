@@ -191,10 +191,23 @@ MSBD_LINE_SWITCH_METHODS
 			for (NSUInteger i = 0; i < specs.count; i++) if ([[specs[i] identifier] isEqual:@"FINDER_GROUP"]) { at = i; break; }   // (after App Library: in front of Finder)
 			[specs insertObjects:hs atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, hs.count)]];
 		}
-		// (Finder switched off in Mac Status Bar's settings: no Finder in the Dock, so no row for it -- Finder read as SpringBoard reads it, and the
-		//  Settings search leaves the row out the same way: common/OwnPageState.h, OwnPageRows.h)
+		// (Finder switched off on the Desktop page -- 305; the Status Bar page until 1.9.0.1: no Finder in the Dock, so no row for it -- Finder read as
+		//  SpringBoard reads it, and the Settings search leaves the row out the same way: common/OwnPageState.h, OwnPageRows.h)
 		if (!MSBDFinderStored()) for (PSSpecifier *sp in [specs copy]) if ([sp.identifier isEqual:kMSBDDockFinderRowID] || [sp.identifier isEqual:kMSBDDockFinderGroupID]) [specs removeObject:sp];
-		_specifiers = [self msbd_hideRowsWhenLineOff:specs offFooter:@"The Dock features are off. Turn them on to change their settings. Takes effect after a respring."];
+		NSMutableArray *shown = [[self msbd_hideRowsWhenLineOff:specs offFooter:@"The Dock features are off. Turn them on to change their settings. Takes effect after a respring."] mutableCopy];
+		// (305, iPadOS 17+: App Menus, from the Status Bar page, right after our Home Screen group -- where Apple's Home Screen page has it on 15/16. Its
+		//  menus are MacStatusBar's, so it is put in after the rows below the MacDock switch are hidden: with MacDock off it stays, after the switch.
+		//  DockSettingsRow.x +msbdAppMenusSpecifiersForOwnPage; nil on 15/16 or while MacStatusBar does not run)
+		SEL amSel = NSSelectorFromString(@"msbdAppMenusSpecifiersForOwnPage");
+		NSArray *am = [hsRows respondsToSelector:amSel] ? ((NSArray *(*)(id, SEL))objc_msgSend)(hsRows, amSel) : nil;
+		if ([am isKindOfClass:[NSArray class]] && am.count > 1) {
+			NSUInteger at = shown.count, hsAt = NSNotFound;
+			for (NSUInteger i = 0; i < shown.count; i++) if ([[shown[i] identifier] isEqual:@"MSBD_HOME_SCREEN_GROUP"]) { hsAt = i; break; }
+			if (hsAt != NSNotFound) for (NSUInteger i = hsAt + 1; i < shown.count; i++) if (((PSSpecifier *)shown[i]).cellType == PSGroupCell) { at = i; break; }
+			for (PSSpecifier *sp in am) [sp setProperty:@YES forKey:@"msbdKeptWhenLineOff"];   // (LineSwitch.h -msbd_lineMaybeChanged: not a row of the Dock's)
+			[shown insertObjects:am atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, am.count)]];
+		}
+		_specifiers = shown;
 	}
 	return _specifiers;
 }

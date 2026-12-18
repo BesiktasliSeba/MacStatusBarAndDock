@@ -222,6 +222,10 @@ static volatile int gEjectBusy = 0;   // (an eject is under way on its own queue
 //  a second clean beside the first, which went on orphaned; audit L80 and its review)
 static volatile int gICleanBusy = 0;
 static volatile pid_t gICleanPid = 0;   // (the clean's process while it runs: a child of this process, which an exec keeps)
+// (web app requests waiting for the tool, section 8: they live in this process only, so a start-over answers each one first -- 314, review 311
+//  S5: before, the exec dropped them and Settings waited out its "no answer" time; the tool that runs then goes on and answers by itself)
+static NSMutableArray<NSArray<NSString *> *> *gWebAppWaiting;
+static void WebAppWriteAnswer(NSString *rid, NSString *line);
 // (what was asked while a start-over waited for an eject: read from the settings this process has, so done again after the start-over -- a request
 //  read meanwhile is not lost, and a switch made meanwhile is applied from mobile's settings as they are)
 static unsigned gWorkWhileBusy = 0;
@@ -245,6 +249,9 @@ static void StartOverIfPrefsDaemonRestarted(unsigned work) {
     char cleanPid[16]; snprintf(cleanPid, sizeof cleanPid, "%d", (int)clean);
     ELog(@"settings: cfprefsd restarted since this helper started (%@ -> %@) -- starting over as a fresh process so mobile's settings are read anew, then: %@%@", gPrefsDaemons, now, resume,
          clean > 0 ? [NSString stringWithFormat:@" (the clean under way goes on in its own process, %d, and answers by itself)", (int)clean] : @"");
+    for (NSArray<NSString *> *wq in gWebAppWaiting ?: @[]) if (wq.count > 1) WebAppWriteAnswer(wq[1], @"error: MacStatusBar&Dock's helper restarted. Try again.");
+    if (gWebAppWaiting.count) ELog(@"settings: %lu web app request(s) waiting for the tool answered 'try again' before starting over", (unsigned long)gWebAppWaiting.count);
+    [gWebAppWaiting removeAllObjects];
     char *args[] = { gSelfPath, "--resume", (char *)resume.UTF8String, clean > 0 ? "--iclean-running" : NULL, cleanPid, NULL };
     execv(gSelfPath, args);
     ELog(@"settings: starting over failed (%s) -- carrying on with the settings as this process has them", strerror(errno));
@@ -2185,21 +2192,32 @@ static dispatch_queue_t gWebAppQueue;
 static volatile int gWebAppBusy = 0;
 // Requests that came while the tool ran: each was taken from the preferences and checked (its age too) when it came, and waits here, in order,
 // for the tool to be free (review 282 W6: one left in the preferences during a minutes-long download was refused afterwards as too old).
-static NSMutableArray<NSArray<NSString *> *> *gWebAppWaiting;
+// (gWebAppWaiting is declared with the start-over, which answers them before an exec: 314)
 #define kWebAppWaitingMax 8
 static void WebAppWriteAnswer(NSString *rid, NSString *line) {   // (a refusal of this helper's own; the tool writes its own answers)
+    NSString *to = MSBDWebAppAnswerPath(rid);   // (314 S5: the request's own answer file: never replaces another request's answer)
+    if (!to) return;
     mkdir(ESTATEDIR, 0755);
+    MSBDWebAppAnswersPrune(@ESTATEDIR, [[NSDate date] timeIntervalSince1970]);
     NSData *d = MSBDWebAppAnswerData(rid, line);
-    char tmp[] = ESTATEDIR "/.webapp-answer.XXXXXX";
+    char tmp[] = ESTATEDIR "/.webapp-answer-XXXXXX";
     int fd = mkstemp(tmp);
     if (fd < 0) { ELog(@"webapp: the answer could not be written (%s)", strerror(errno)); return; }
     BOOL ok = write(fd, d.bytes, d.length) == (ssize_t)d.length;
     fchmod(fd, 0644);
     close(fd);
-    if (!ok || rename(tmp, kMSBDWebAppAnswerFile) != 0) { unlink(tmp); ELog(@"webapp: the answer could not be written"); return; }
+    if (!ok || rename(tmp, to.fileSystemRepresentation) != 0) { unlink(tmp); ELog(@"webapp: the answer could not be written"); return; }
     notify_post(kMSBDWebAppAnswerName);
 }
 static void WebAppRequest(NSString *why);
+// (356, RC 2; the RC 1 pass on 16.7.7, 316 D2/D3) This daemon is an adaptive launchd job (its plist names no ProcessType: launchctl print says
+// "spawn type = adaptive (6)", base priority 4). A child it starts with no process type runs every thread at QoS background: measured on
+// 16.7.7 from a launchd job of that type, QoS 9 on the child's main thread and on its queues; started as a standard daemon,
+// QoS 33. The web app tool deletes a running app's files and writes Settings' sign of life every 3 s: in the background band both waited
+// seconds under the load of a removal (the state's time 24.6 s late, "the helper did not answer"). So the tool starts as a standard daemon.
+// (The process type is SPI, spawn_private.h; weak: missing, the tool starts as before.)
+extern int posix_spawnattr_setprocesstype_np(posix_spawnattr_t *attr, const int type) __attribute__((weak_import));
+#define kWebAppToolProcType 0x00000100   // (POSIX_SPAWN_PROC_TYPE_DAEMON_STANDARD)
 // The tool with these arguments, in its own process (nothing of this one's open but /dev/null on 0-2, no signal blocked); waited for on the queue,
 // then a request that came meanwhile. NO: it could not start (*err).
 static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {
@@ -2212,6 +2230,7 @@ static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {
     posix_spawnattr_t at; posix_spawnattr_init(&at);
     posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);
     sigset_t none; sigemptyset(&none); posix_spawnattr_setsigmask(&at, &none);
+    if (posix_spawnattr_setprocesstype_np) posix_spawnattr_setprocesstype_np(&at, kWebAppToolProcType);   // (356: not the background band)
     posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa);
     posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0);
     posix_spawn_file_actions_addopen(&fa, 1, "/dev/null", O_WRONLY, 0);
@@ -2261,6 +2280,7 @@ static void WebAppRequest(NSString *why) {
     else if ([verb isEqualToString:@"engine"]) args = @[@"--rid", rid, @"engine", a[@"do"]];
     else if ([verb isEqualToString:@"set"]) args = @[@"--rid", rid, @"set", a[@"app"], a[@"key"], a[@"value"]];   // (WA4: Keep Running, Block Trackers)
     else if ([verb isEqualToString:@"icon"]) args = @[@"--rid", rid, @"icon", a[@"app"], a[@"png"] ?: a[@"from"]];   // (WA6: a chosen picture, or the site's icon)
+    else if ([verb isEqualToString:@"rename"]) args = @[@"--rid", rid, @"rename", a[@"app"], a[@"name"]];   // (307: Settings' Name row, the icon menus' Rename)
     else if ([verb isEqualToString:@"list"] || [verb isEqualToString:@"reconcile"] || [verb isEqualToString:@"probe"]) args = @[@"--rid", rid, verb];
     if (!args) { WebAppWriteAnswer(rid, @"error: That isn't part of this version."); return; }
     if (gWebAppBusy) {   // (the tool is running: this checked request waits its turn here, not in the preferences)

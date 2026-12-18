@@ -116,6 +116,37 @@ while IFS= read -r f; do
     [ -n "$hits" ] && while IFS= read -r h; do bad "${f##*/}: $h"; done <<< "$hits"
 done < <(find d -type f | sort)
 
+echo "== the Web Apps share = this tree's own staging, file for file"
+# (315, review 310 F1.2.1) The share is what tools/stage-webapps.py makes of webapps/applayer at package time (the Makefile): the pinned app layer's
+# Template.app, GeckoView, GeckoView-Info.plist and 0-webapps.js, the tree's engine lists and entitlements, the stamp, the cookie rules. wa_pinned
+# above only chose the names the scan asks for: nothing failed a share file that was not the pinned build's own or the tree's (a changed
+# 0-webapps.js, a stale or extra file, a Frameworks folder the staging leaves out), and the private loader gate skips the share's Mach-Os
+# because this gate compares them file by file. So the share is staged here again from the tree and compared: the same files, byte for byte.
+WA_ON=$(sed -n 's/^#define MSBD_WEBAPPS_SHIPPED \([01]\).*/\1/p' "$TREE/common/WebAppsRule.h")
+if [ "$WA_ON" = 1 ]; then
+    if [ ! -d "$WA_DIR" ]; then bad "Web Apps ships (MSBD_WEBAPPS_SHIPPED 1) but the package has no Web Apps share"
+    elif ! python3 -I "$TREE/tools/stage-webapps.py" "$TREE/webapps/applayer" "$W/wa-staged" > "$W/wa-stage.log" 2>&1; then
+        bad "the tree's own staging of the Web Apps share failed: $(tail -1 "$W/wa-stage.log")"
+    else
+        (cd "$WA_DIR" && find . ! -type d | sort) > "$W/wa-pkg.lst"; (cd "$W/wa-staged" && find . ! -type d | sort) > "$W/wa-tree.lst"
+        wa_bad=0
+        while IFS= read -r r; do wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: not a file of this tree's staging"; done < <(comm -23 "$W/wa-pkg.lst" "$W/wa-tree.lst")
+        while IFS= read -r r; do wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: missing (this tree's staging has it)"; done < <(comm -13 "$W/wa-pkg.lst" "$W/wa-tree.lst")
+        # (a release build's package step makes every text .plist / .strings binary -- Theos's convert_xml_plist.sh under FINALPACKAGE: published
+        #  1.9.0's ents-*.plist --, so those compare by their contents: plutil's XML of each)
+        wa_xml() { rm -f "$2"; plutil -convert xml1 -o "$2" "$1" > /dev/null 2>&1; }
+        while IFS= read -r r; do
+            if [ -L "$WA_DIR/$r" ] || [ ! -f "$WA_DIR/$r" ]; then wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: not a plain file"; continue; fi
+            cmp -s "$WA_DIR/$r" "$W/wa-staged/$r" && continue
+            case "$r" in
+                *.plist|*.strings) wa_xml "$WA_DIR/$r" "$W/wa-a.xml"; wa_xml "$W/wa-staged/$r" "$W/wa-b.xml"; cmp -s "$W/wa-a.xml" "$W/wa-b.xml" && continue ;;
+            esac
+            wa_bad=$((wa_bad+1)); bad "WebApps/${r#./}: not this tree's staging's file (the pinned app layer's, or the tree's own)"
+        done < <(comm -12 "$W/wa-pkg.lst" "$W/wa-tree.lst")
+        [ $wa_bad = 0 ] && ok "the Web Apps share is this tree's staging: $(wc -l < "$W/wa-tree.lst" | tr -d ' ') files, byte for byte (plists and strings by their contents)"
+    fi
+elif [ -e "$WA_DIR" ]; then bad "Web Apps is held (MSBD_WEBAPPS_SHIPPED 0) but the package has a Web Apps share"; fi
+
 echo "== release features (tools/verify-release-features.sh)"
 # every DM_FEATURE_MARK in the source must be in these binaries: a feature compiled only into debug builds never ships silently (1.1.0/1.1.1)
 fout=$(MSBD_TREE="$TREE" bash "$TREE/tools/verify-release-features.sh" d 2>&1); frc=$?

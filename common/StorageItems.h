@@ -52,7 +52,25 @@
 #define MSBD_SI_FRESH_DRIFT    0.01            // a result is shown at once while the disk's used bytes moved less than 1 % since it was made
 #define MSBD_SI_MIN_INTERVAL   30.0            // the helper measures at most once in 30 s (a second ask in that time re-posts the last result)
 
-enum MSBDSIKind { kMSBDSIJailbreak = 1, kMSBDSITweaks = 2, kMSBDSIPackages = 3, kMSBDSIAppFolder = 4, kMSBDSIMacOS = 5, kMSBDSINamed = 6 };
+enum MSBDSIKind { kMSBDSIJailbreak = 1, kMSBDSITweaks = 2, kMSBDSIPackages = 3, kMSBDSIAppFolder = 4, kMSBDSIMacOS = 5, kMSBDSINamed = 6,
+                  kMSBDSIWebApp = 7, kMSBDSIWebEngine = 8 };
+// (1.9.0.1, brief 306) Web apps in iPad Storage. A web app (common/WebAppsRule.h: local.webapp.<hex>, its bundle in /var/jb/Applications) is
+// registered by uicache as a "System" app with its bundle on the Preboot volume, so iPad Storage never lists it (measured 17 Dec on 15.6.1,
+// 16.6, 16.7.7, 17.5.1 and 18.5: 15-16 STStorageApp userVisible NO with every size 0; 17-18 SpaceAttribution puts it among the hidden apps with
+// App Size 0, its data container and its Helper's plugin container measured as its data, which lands in System Data). With this hold on, each
+// web app is a row of its own as a regular app is: App Size = its bundle's own bytes (the blocks it shares with the package's template are
+// the template's: a clone counts where it was first made), Documents & Data = its data container and its Helper's plugin container; the
+// shared Web Engine is one row of its own. The root tool (msbdwebapp sizes) measures them; the helper's Jailbreak walk leaves those folders out.
+#ifndef MSBD_SI_WEBAPPS      // (hold switch, 1.9.0.1: 0 = 1.9.0's page: web apps' bundles and the engine inside the Jailbreak row, nothing listed)
+#define MSBD_SI_WEBAPPS  1
+#endif
+#define MSBD_SI_WEBAPP_ID_PART   "webapp."        // (a web app's row id: MSBD_SI_ID_PREFIX "webapp." <the web app's id>; its "app" field: the id)
+#define MSBD_SI_WEBENGINE_ID_PART "webengine"     // (the Web Engine's row id: MSBD_SI_ID_PREFIX "webengine")
+#ifndef MSBD_SI_WEBAPP_TOOL_SECONDS               // (the Mac test sets a short one for the late case)
+#define MSBD_SI_WEBAPP_TOOL_SECONDS 90.0          // (the helper waits this long for the tool's sizes; later: no web app rows, 1.9.0's page)
+#endif
+#define MSBD_SI_WEBENGINE_DIR "/var/jb/var/lib/macstatusbaranddock/engine"   // (= common/WebEngine.h kMSBDWebEngineRoot; the Mac test checks)
+#define MSBD_SI_WEBENGINE_ICON_APP "com.minh-ton.Reynard"                     // (= kMSBDReynardBundleID: the engine row's icon when Reynard is installed)
 
 // The folders tweaks install into, and the package managers' download folders (paths as a rootless jailbreak has them).
 static const char *const kMSBDSITweakDirs[] = {
@@ -156,7 +174,60 @@ static inline uint64_t MSBDSIUsed(uint64_t blocks, uint64_t bavail, uint64_t bsi
 #define MSBD_SI_MIN_GENERIC 1000000ULL
 static inline int MSBDSIKeepsRow(int kind, uint64_t bytes) {
     if (kind == kMSBDSIJailbreak || kind == kMSBDSITweaks || kind == kMSBDSIPackages) return bytes >= MSBD_SI_MIN_GENERIC;
+    if (kind == kMSBDSIWebApp || kind == kMSBDSIWebEngine) return bytes > 0;   // (every web app is listed, as every app is; the engine while it is there)
     return bytes >= MSBD_SI_MIN_ROW;
+}
+// 356 (306 S3/S4, the RC 1 pass on 16.7.7): the kind a row of ours tells Apple's classic list (15-16, -[STStorageApp appKind]), which picks the row's
+// detail page by it -- read in 16.7.7's StorageSettings (144's disassembly): 2 a shared container's page (one "Documents & Data" row with the whole
+// size; and a row of that kind is listed only from 10,000,000 bytes), 3 a usage bundle's, 5 a device's, any other the app page (App Size =
+// appSize.fixed, Documents & Data = appSize.docsAndData). A pseudo app made by -initWithBundleIdentifier:name:vendorName: is kind 2 (measured on
+// 16.7.7), so a web app and the Web Engine showed their whole size as Documents & Data. Web app and engine rows: 1, the kind of Apple's own
+// made-up apps (STStorageSystemFakeApp, measured), so the app page with its two rows. Every other row of ours: Apple's own answer, as before.
+#define kMSBDSIAppleKindApp 1
+static inline int MSBDSIAppleKindFor(int rowKind, int appleKind) {
+    return rowKind == kMSBDSIWebApp || rowKind == kMSBDSIWebEngine ? kMSBDSIAppleKindApp : appleKind;
+}
+// 362 (KT's look at RC 2): the app page a row of ours opens (STStorageAppDetailController, 15-18) lists "Documents & Data" always (16.7.7's
+// -specifiers adds it with no condition; 17.5 the same, measured): the Web Engine has no data of its own (its bytes are App Size), so its page
+// leaves that row out. Every other row keeps the page's rows.
+static inline int MSBDSIPageShowsDataRow(int rowKind) { return rowKind != kMSBDSIWebEngine; }
+// 362: on 17-18 the page is made from the row's LSApplicationRecord stand-in (-[STStorageDetailViewController initWithAppRecord:...], measured on
+// 17.5.1): the vendor line is the record's iTunesMetadata.artistName (none: "Apple Inc."), the version line the shortVersionString of a record
+// it looks up again by the stand-in's persistentIdentifier (else by its bundle id, which is ours). A stand-in lent the owning app's (the web app's
+// bundle, Settings' for the engine), so "Apple Inc." and "0.25.1". A stand-in now answers as the row: artistName the row's text (as 15-16's
+// vendorName: "Web app", the engine's line), no version, no persistent identifier (nothing to look up again).
+static inline int MSBDSIStandInGivesVersion(int rowKind) { (void)rowKind; return 0; }
+// (1.9.0.1) A web app's row on the page: what it shows and which of the page's figures its bytes come out of. bundle, ourData: the helper's
+// figures (its bundle's own bytes; its data and Helper containers). bundleInOS: the bundle lies on the Preboot volume and this iPadOS counts
+// that volume as iPadOS (16 and later, MSBDSIPrebootInOS); else it is in System Data. Apple's own entry for the web app (`where`): none
+// (15-16: not listed, every size 0, measured 17 Dec), hidden (17-18 as measured: SpaceAttribution's hidden apps, data counted in System Data)
+// or listed (Apple's own row: its bytes are among Apple's apps already). Apple's Documents & Data, when it has measured some, is shown: its
+// own measure of the same containers, refreshed by Apple. Returns the bytes shown; the four outputs may be NULL.
+enum { kMSBDSIAppleNone = 0, kMSBDSIAppleHidden = 1, kMSBDSIAppleListed = 2 };
+static inline uint64_t MSBDSIWebAppParts(int where, uint64_t appleFixed, uint64_t appleData, uint64_t bundle, uint64_t ourData, int bundleInOS,
+                                         uint64_t *fixedShown, uint64_t *dataShown, uint64_t *fromSystemData, uint64_t *fromOS) {
+    uint64_t f = bundle, d = ourData, sd = 0, os = 0;
+    int takeBundle = 1, takeData = 1;
+    if (where == kMSBDSIAppleHidden && appleData) d = appleData;   // (a hidden entry not sized yet: the helper's figure)
+    else if (where == kMSBDSIAppleListed) { d = appleData; takeData = 0; if (appleFixed) { f = appleFixed; takeBundle = 0; } }
+    if (takeData) sd += d;
+    if (takeBundle) { if (bundleInOS) os += f; else sd += f; }
+    if (fixedShown) *fixedShown = f;
+    if (dataShown) *dataShown = d;
+    if (fromSystemData) *fromSystemData = sd;
+    if (fromOS) *fromOS = os;
+    return f + d;
+}
+// Is id a web app's row id, and which web app (MSBD_SI_ID_PREFIX "webapp." + "local.webapp." + 16 lowercase hex digits)? The web app's id
+// is copied to out (at least 30 bytes) when given.
+static inline int MSBDSIWebAppRowID(const char *rid, char *out, size_t cap) {
+    static const char pre[] = MSBD_SI_ID_PREFIX MSBD_SI_WEBAPP_ID_PART, app[] = "local.webapp.";
+    if (!rid || strncmp(rid, pre, sizeof pre - 1) != 0) return 0;
+    const char *w = rid + sizeof pre - 1;
+    if (strncmp(w, app, sizeof app - 1) != 0 || strlen(w) != sizeof app - 1 + 16) return 0;
+    for (const char *h = w + sizeof app - 1; *h; h++) if (!((*h >= '0' && *h <= '9') || (*h >= 'a' && *h <= 'f'))) return 0;
+    if (out) { if (cap <= strlen(w)) return 0; strcpy(out, w); }
+    return 1;
 }
 // Is id one of our rows' ids?
 static inline int MSBDSIIsOurs(const char *bid) {

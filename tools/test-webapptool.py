@@ -4,9 +4,13 @@
 # that log what they are asked, a stand-in engine (made by the .sh: 2 Mach-O, a seal, a pref file, a 3 MB file) served by
 # test-webapptool-http.py with Range. Review 270 R1 (engine delivery) and R10 (delete), WA3's tool.
 #   test-webapptool.py <msbdwebapp> <test-webengine> <work dir> <webapps/applayer> <stage-webapps.py>
-import json, hashlib, os, plistlib, shutil, struct, subprocess, sys, time, uuid, zipfile, zlib
+import json, hashlib, os, plistlib, shutil, signal, struct, subprocess, sys, time, uuid, zipfile, zlib
 
 BIN, TWENG, W, APPLAYER, STAGE = sys.argv[1:6]
+# the pinned Reynard tag, as the root tool has it (common/WebEngine.h); PREV: the tag 1.9.0 pinned (an iPad updated from it has that engine)
+import re
+TAG = re.search(r'#define kMSBDWebEngineTag\s+"([^"]+)"', open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(APPLAYER))), "common", "WebEngine.h")).read()).group(1)
+PREV = "0.22.1"
 HELD = sys.argv[6] if len(sys.argv) > 6 else None   # (a build with MSBD_WEBAPPS_SHIPPED 0: section 10)
 T = os.path.join(W, "root")
 def r(p): return T + p
@@ -14,11 +18,11 @@ LIB = r("/var/jb/var/lib/macstatusbaranddock")
 SHARE = r("/var/jb/usr/lib/MacStatusBarAndDock/WebApps")
 APPS = r("/var/jb/Applications")
 ENG = LIB + "/engine"
-OWN, OVL = ENG + "/0.22.1", ENG + "/0.22.1-reynard"
+OWN, OVL = ENG + "/" + TAG, ENG + "/" + TAG + "-reynard"
 REC = LIB + "/webapps.plist"
 TESTF = LIB + "/engine-test.plist"
-ANSWER = r("/var/jb/var/lib/sshtoggled-engines/webapp-answer")
-PART = ENG + "/.partial/0.22.1.tipa"
+ANSWER = r("/var/jb/var/lib/sshtoggled-engines/webapp-answer-0123456789abcdef0123456789abcdef")   # (314 S5: one answer file per request)
+PART = ENG + "/.partial/" + TAG + ".tipa"
 STATE = ENG + "/state.plist"
 ICONCACHE = r("/var/mobile/Library/Caches/com.besiktasliseba.macsettings.landscapeicons.plist")
 fails = 0
@@ -262,8 +266,11 @@ check(cfg.startswith("//") and "/*MSBD_RULES*/" not in cfg and len(cfg_rules) ==
 check(all(set(r) == {"id", "domains", "optOut"} for r in cfg_rules) and "optIn" not in cfg and "click" not in json.dumps(cfg_rules),
       "291b: reject only -- no opt-in cookie and no click rule in the shipped script")
 lockf = {l.split("=", 1)[0]: l.split("=", 1)[1].strip() for l in open(os.path.join(APPLAYER, "applayer.lock")) if "=" in l and not l.startswith("#")}
-check(lockf.get("APPLAYER_COMMIT") == zipfile.ZipFile(os.path.join(APPLAYER, lockf["APPLAYER_ZIP"])).read("BUILT_COMMIT").decode().strip() == "629af24d3efafa0b1621cf434542584cbd5a6eaa",
-      "W1: the app layer is the wa1c-arms build (629af24: wa1c review fixes + wa1d + WA4 + links to the system + the WA1c memory arms, 260hp)")
+check(lockf.get("APPLAYER_COMMIT") == zipfile.ZipFile(os.path.join(APPLAYER, lockf["APPLAYER_ZIP"])).read("BUILT_COMMIT").decode().strip() == "a97700bbb011c8ae9c55f7667c08294702e6fdd0",
+      "W1: the app layer is the wa5-reynard-0251 build (a97700b: wa1c-arms 629af24's site mode on Reynard 0.25.1, CI 50037408751, 323)")
+check(lockf.get("ENGINE_TAG") == TAG and ('ENGINE_TAG=%s' % TAG) in zipfile.ZipFile(os.path.join(APPLAYER, lockf["APPLAYER_ZIP"])).read("engine.lock").decode()
+      and 'pref("network.process.enabled"' not in prefs,
+      "323: the app layer is built against the pinned engine %s, and its 0-webapps.js has no socket-process pref (Gecko 162 has no socket process)" % TAG)
 # WA1c (260h / 260hp): the shipped 0-webapps.js carries the four memory arms the device rows measured (sha256 958ac121)
 check(all(l in prefs for l in ('pref("media.rdd-process.enabled", false);', 'pref("media.utility-process.enabled", false);',
                                'pref("image.mem.surfacecache.max_size_kb", 65536);', 'pref("gfx.webrender.compositor.surface-pool-size", 4);',
@@ -300,7 +307,7 @@ check(any(l.startswith("/redirect/e.tipa range=bytes=%d- status=302" % part) for
 check(not os.path.exists(PART) and not os.path.exists(ENG + "/.partial"), "resumed: the part is deleted once unpacked")
 A1 = out.split()[1] if rc == 0 else "local.webapp.ffffffffffffffff"
 check_own_engine("resumed")
-check_app(A1, "Wikipedia", "https://en.wikipedia.org/", "/var/jb/var/lib/macstatusbaranddock/engine/0.22.1", "first app")
+check_app(A1, "Wikipedia", "https://en.wikipedia.org/", "/var/jb/var/lib/macstatusbaranddock/engine/" + TAG, "first app")
 st = plist(STATE)
 check(st.get("phase") == "ready" and st.get("source") == "own", "state: ready, own")
 rec = record()
@@ -316,7 +323,7 @@ rc, out = run("--rid", rid, "add", "bbc.co.uk/news", "BBC News")
 A2 = out.split()[1] if rc == 0 else "local.webapp.eeeeeeeeeeeeeeee"
 check(rc == 0 and A2 != A1, "second app made (%s)" % out)
 check(len(http_lines()) == n0, "second app: nothing downloaded")
-check_app(A2, "BBC News", "https://bbc.co.uk/news", "/var/jb/var/lib/macstatusbaranddock/engine/0.22.1", "second app")
+check_app(A2, "BBC News", "https://bbc.co.uk/news", "/var/jb/var/lib/macstatusbaranddock/engine/" + TAG, "second app")
 ans = open(ANSWER).read().splitlines() if os.path.exists(ANSWER) else []
 check(ans[:1] == [rid] and ans[1:2] == [out], "the answer file names the request and the line")
 
@@ -443,7 +450,7 @@ shutil.copytree(os.path.join(W, "reynard-src"), RB + "/Frameworks", symlinks=Tru
 def reynard_info(version):
     with open(RB + "/Info.plist", "wb") as f:
         plistlib.dump({"CFBundleIdentifier": "com.minh-ton.Reynard", "CFBundleShortVersionString": version, "CFBundleExecutable": "Reynard"}, f)
-reynard_info("0.22.1")
+reynard_info(TAG)
 before = tree_state(os.path.dirname(RB))
 write_test()
 os.makedirs(OVL + "/GeckoView.framework")   # (the links-only overlay an earlier test build made: removed)
@@ -451,11 +458,11 @@ os.symlink(RB + "/Frameworks/XUL", OVL + "/XUL")
 n0 = len(http_lines())
 nl = len(log_of("ldid.log"))
 rc, out = run("probe")
-check(("reynard=" + RB) in out and "(0.22.1)" in out, "probe finds Reynard 0.22.1 (%s)" % out)
+check(("reynard=" + RB) in out and ("(%s)" % TAG) in out, "probe finds Reynard %s (%s)" % (TAG, out))
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
 R1 = out.split()[1] if rc == 0 else "local.webapp.cccccccccccccccc"
 check(rc == 0 and len(http_lines()) == n0, "reuse: app made with nothing downloaded (%s)" % out)
-check_app(R1, "Wikipedia", "https://en.wikipedia.org/", "/var/jb/var/lib/macstatusbaranddock/engine/0.22.1", "reuse app")
+check_app(R1, "Wikipedia", "https://en.wikipedia.org/", "/var/jb/var/lib/macstatusbaranddock/engine/" + TAG, "reuse app")
 check(record()["apps"][0]["engineSource"] == "reynard" and plist(STATE).get("source") == "reynard", "reuse: record and state say reynard")
 signed = sorted(l.split("/")[-1] for l in log_of("ldid.log")[nl:] if l.startswith("-S ") and len(l.split()) == 2)
 check(signed == sorted(rel.split("/")[-1] for rel in CODE), "reuse: each of the engine's Mach-O files signed again ad hoc (%s)" % signed)
@@ -474,7 +481,7 @@ x = RB + "/Frameworks/XUL"
 shutil.copy2(os.path.join(W, "xul-codebyte"), x + ".new")
 os.replace(x + ".new", x)
 rc, out = run("reconcile")
-check(rc == 0 and "engine reynard" in out and os.readlink(os.path.join(APPS, R1 + ".app", "Frameworks")) == "/var/jb/var/lib/macstatusbaranddock/engine/0.22.1",
+check(rc == 0 and "engine reynard" in out and os.readlink(os.path.join(APPS, R1 + ".app", "Frameworks")) == "/var/jb/var/lib/macstatusbaranddock/engine/" + TAG,
       "Reynard changed afterwards: the web apps keep their copy (%s)" % out)
 shutil.rmtree(os.path.dirname(RB))
 rc, out = run("reconcile")
@@ -499,19 +506,27 @@ n0 = len(http_lines())
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
 check(rc == 0 and len(http_lines()) > n0 and record()["apps"][0]["engineSource"] == "own", "Reynard 0.21.0: not used, our own copy downloaded (%s)" % out)
 run("uninstall-all"); write_test()
+# the previous pin's Reynard (1.9.0's 0.22.1, still on iPads updated from it): not used either once the pin moved
+if PREV != TAG:
+    reynard_info(PREV)
+    n0 = len(http_lines())
+    rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+    check(rc == 0 and len(http_lines()) > n0 and record()["apps"][0]["engineSource"] == "own",
+          "Reynard %s (the previous pin): not used, our own copy of %s downloaded (%s)" % (PREV, TAG, out))
+    run("uninstall-all"); write_test()
 # a Reynard of the pinned version with a .js changed: not used
-reynard_info("0.22.1")
+reynard_info(TAG)
 with open(RB + "/Frameworks/GeckoView.framework/Frameworks/defaults/pref/mobile.js", "a") as f:
     f.write("// changed\n")
 n0 = len(http_lines())
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
-check(rc == 0 and len(http_lines()) > n0 and record()["apps"][0]["engineSource"] == "own", "Reynard 0.22.1 with a file changed: not used (%s)" % out)
+check(rc == 0 and len(http_lines()) > n0 and record()["apps"][0]["engineSource"] == "own", "Reynard %s with a file changed: not used (%s)" % (TAG, out))
 run("uninstall-all"); write_test()
 # a Reynard of the pinned version but too little room for the copy: refused before anything is written
 shutil.rmtree(os.path.dirname(RB))
 os.makedirs(RB)
 shutil.copytree(os.path.join(W, "reynard-src"), RB + "/Frameworks", symlinks=True, copy_function=shutil.copy2)
-reynard_info("0.22.1")
+reynard_info(TAG)
 write_test(freeBytes=UNPACKED)   # (less than the copy + 10 %)
 n0 = len(http_lines())
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
@@ -618,7 +633,7 @@ check((os.stat(LOGF).st_mode & 0o777) == 0o600, "W14: a 0644 log of an earlier b
 # W4: an earlier pin's engine folders and part go once this tag's engine is ready; the whole engine folder goes with the last app
 def plant_old_tag():
     out = []
-    for d in (ENG + "/0.21.0", ENG + "/0.21.0.staging", ENG + "/0.21.0-reynard"):
+    for d in (ENG + "/0.21.0", ENG + "/0.21.0.staging", ENG + "/0.21.0-reynard") + ((ENG + "/" + PREV, ENG + "/" + PREV + ".staging") if PREV != TAG else ()):
         os.makedirs(d + "/sub", exist_ok=True)
         open(d + "/sub/XUL", "w").write("old engine")
         out.append(d)
@@ -663,7 +678,7 @@ run("uninstall-all")
 write_test()
 os.makedirs(RB)
 shutil.copytree(os.path.join(W, "reynard-src"), RB + "/Frameworks", symlinks=True, copy_function=shutil.copy2)
-reynard_info("0.22.1")
+reynard_info(TAG)
 subprocess.run(["xattr", "-w", "com.msbd.test282", "reynard", RB + "/Frameworks/omni.ja"], check=True)
 os.chmod(RB + "/Frameworks/omni.ja", 0o600)
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
@@ -717,6 +732,74 @@ while pa.poll() is None:
 os.remove(os.path.join(W, "uicache.sleep"))
 outw = (pa.stdout.read() or "").strip()
 check(pa.returncode == 0 and outw.startswith("ok ") and silent < 20, "W6: a 24 s uicache: the longest silence Settings sees is %.1f s (< 20), the add answers ok (%s)" % (silent, outw))
+run("uninstall-all")
+
+# ---- 316 (314d W6-F1): a delete gives Settings a sign of life for as long as it works, also outside uicache / ldid (16.7.7 took
+# 25 s for a running YouTube app that had played video, ~17 s of it deleting its files with no sign: Settings said "did not answer" although
+# the delete completed), and a running web app is ended promptly: SIGTERM, a short grace, then SIGKILL, never a fixed 3 s wait.
+def silence_of(args, slow=None):   # (the longest time Settings' rule sees no sign while the tool runs; the tool's last line)
+    write_test(slowLeftovers=slow)
+    t0 = time.time()
+    p = subprocess.Popen([BIN] + list(args), env=env, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
+    s = 0.0
+    while p.poll() is None:
+        try:
+            at = plist(STATE).get("at", 0)
+        except Exception:
+            at = 0
+        s = max(s, time.time() - max(t0, at))
+        time.sleep(0.25)
+    return s, p.returncode, (p.stdout.read() or "").strip(), time.time() - t0
+write_test()
+d1 = run("add", "https://en.wikipedia.org", "Wikipedia")[1].split()[-1]
+d2 = run("add", "https://example.com", "Example")[1].split()[-1]
+plant_leftovers(d1)
+s, rc, out, took = silence_of(["remove", d1], 24)
+check(rc == 0 and out == "ok" and d1 not in ids() and took >= 24 and s < 8,
+      "316: a delete whose files take 24 s: the longest silence Settings sees is %.1f s (< 8; its rule 20 s), answered ok in %.1f s (%s)" % (s, took, out))
+write_test()
+def start_in(appid, src, name):   # (a stand-in process of the app, started from inside its bundle; the stubborn one says when it ignores SIGTERM)
+    exe = os.path.join(APPS, appid + ".app", name)
+    shutil.copy(os.path.join(W, src), exe)
+    ready = os.path.join(W, name + ".ready")
+    if os.path.exists(ready):
+        os.remove(ready)
+    p = subprocess.Popen([exe, ready])
+    for _ in range(200):
+        if src != "stubborn" or os.path.exists(ready):
+            break
+        time.sleep(0.05)
+    time.sleep(0.3)
+    return p
+pt = start_in(d2, "running", "msbd-test-running")
+ps = start_in(d2, "stubborn", "msbd-test-stubborn")
+check(pt.poll() is None and ps.poll() is None, "316: two stand-in processes run from inside the bundle (one ignores SIGTERM)")
+nlog = len(open(LOGF).read().splitlines())
+t0 = time.time()
+rc, out = run("remove", d2)
+took = time.time() - t0
+try:
+    rt, rs = pt.wait(timeout=5), ps.wait(timeout=5)
+except subprocess.TimeoutExpired:
+    pt.kill(); ps.kill(); rt, rs = pt.wait(), ps.wait()
+    rt = rs = "still running"
+lg = open(LOGF).read().splitlines()[nlog:]
+check(rc == 0 and out == "ok" and rt == -signal.SIGTERM and rs == -signal.SIGKILL and took < 2.5 and d2 not in ids()
+      and not os.path.exists(os.path.join(APPS, d2 + ".app")),
+      "316: a running app deleted: the one that ends on SIGTERM ended by it (%s), the one that ignores it SIGKILLed after the grace (%s), in %.1f s (< 2.5) (%s)" % (rt, rs, took, out))
+check(any("SIGKILL" in l for l in lg) and any(": deleted (" in l and "ended in" in l and "leftovers" in l for l in lg),
+      "316: the log names the SIGKILL and each step's time of the delete (%s)" % [l for l in lg if "deleted" in l or "SIGKILL" in l])
+d3 = run("add", "https://example.org", "Example Org")[1].split()[-1]
+pt = start_in(d3, "running", "msbd-test-running")
+t0 = time.time()
+rc, out = run("remove", d3)
+took = time.time() - t0
+try:
+    rt = pt.wait(timeout=5)
+except subprocess.TimeoutExpired:
+    pt.kill(); pt.wait(); rt = "still running"
+check(rc == 0 and out == "ok" and rt == -signal.SIGTERM and took < 1.5,
+      "316: an app that ends at once on SIGTERM: the delete goes on at once, no fixed wait (%.1f s, < 1.5; %s, %s)" % (took, rt, out))
 run("uninstall-all")
 
 # 273-F5: a run that deleted web apps asks FrontBoard's own store to drop their values (the Mac build logs the ids); not at boot
@@ -956,6 +1039,420 @@ rc, out = run("icon", "local.webapp.0123456789abcdef", "site")
 check(rc == 1 and "isn't on this iPad" in out, "WA6: an id that isn't one of the record's: refused (%s)" % out)
 run("uninstall-all")
 
+# ---- 13. 314 (review 311 S3): the download takes the pinned file's bytes only. A 200 that says another length is refused before a byte is
+# kept; a stream without a length that goes past the pin is cut there and its part deleted; a 206 must name the pinned size ("/*" starts over);
+# at most 5 redirects; a part longer than the pin is deleted before the room check (it could hold the very room the check asks for) ------------
+run("uninstall-all"); write_test()
+write_test(url=URL.replace("/e.tipa", "/big/e.tipa"))
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+check(rc == 1 and "isn't the expected file" in out and not os.path.exists(PART) and ids() == [], "314 S3: a 200 that says a longer file: refused, nothing kept (%s)" % out)
+write_test(url=URL.replace("/e.tipa", "/nolen/e.tipa"))
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+check(rc == 1 and "larger than" in out and not os.path.exists(PART) and ids() == [], "314 S3: a stream without a length past the pin: cut, its part deleted (%s)" % out)
+os.makedirs(os.path.dirname(PART), exist_ok=True)
+open(PART, "wb").write(b"x" * (SIZE + 10))
+write_test(freeBytes=UNPACKED)
+n0 = len(http_lines())
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+check(rc == 1 and "free storage" in out and not os.path.exists(PART) and len(http_lines()) == n0,
+      "314 S3: a part longer than the pin is deleted even when the room is short (it never stays for good) (%s)" % out)
+os.makedirs(os.path.dirname(PART), exist_ok=True)
+open(PART, "wb").write(open(TIPA, "rb").read()[:200000])
+write_test(url=URL.replace("/e.tipa", "/star/e.tipa"))
+n0 = len(http_lines())
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+h = http_lines()[n0:]
+check(rc == 0 and any(l.startswith("/star/e.tipa range=bytes=200000- status=206") for l in h) and any(l.startswith("/star/e.tipa range=- status=200") for l in h),
+      "314 S3: a 206 that does not name the pinned size: not appended, started over (%s %s)" % (out, h))
+run("uninstall-all"); write_test()
+write_test(url=URL.replace("/e.tipa", "/gz/e.tipa"))
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+# (CFNetwork already reports no length for a compressed answer -- measured on the Mac: a copy without main.m's own Content-Encoding rule
+# passes this too -- so this guards the outcome, not that rule; the rule stays for a CFNetwork that reports the encoded length)
+check(rc == 0 and out.startswith("ok local.webapp."), "314 S3: a gzip-encoded answer (its stated length the encoded size): taken by its decoded bytes (%s)" % out)
+run("uninstall-all"); write_test()
+write_test(url=URL.replace("/e.tipa", "/loop/8/e.tipa"))
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+check(rc == 1 and "too many" in out and ids() == [], "314 S3: 8 redirects: refused (%s)" % out)
+write_test(url=URL.replace("/e.tipa", "/loop/3/e.tipa"))
+rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+check(rc == 0 and out.startswith("ok local.webapp."), "314 S3: 3 redirects (GitHub's release link uses 1): the app is made (%s)" % out)
+I13 = out.split()[1] if rc == 0 else "local.webapp.cccccccccccccccc"
+
+# ---- 14. 314 (review 311 S4): root reads and writes in mobile's folders without following a link and without waiting on a FIFO. A container's
+# metadata file that is a FIFO (any mobile process can make one) never hangs the tool (it holds the one lock: Settings and the package's removal
+# would wait for good); a site icon read through a linked Library folder, a chosen picture through a linked inbox, and the landscape icon
+# cache through a linked Caches folder are refused, the files behind the links untouched -------------------------------------------------------
+def run_t(secs, *args):
+    env = dict(os.environ, MSBDWA_TEST_ROOT=T)
+    try:
+        p = subprocess.run([BIN] + list(args), env=env, capture_output=True, text=True, timeout=secs)
+    except subprocess.TimeoutExpired:
+        return None, "timeout (%d s)" % secs
+    return p.returncode, (p.stdout or "").strip().splitlines()[-1] if (p.stdout or "").strip() else ""
+box13 = plant_leftovers(I13)[0]
+fifo_c = r("/var/mobile/Containers/Data/Application/%s" % str(uuid.uuid4()).upper())
+os.makedirs(fifo_c)
+os.mkfifo(fifo_c + "/.com.apple.mobile_container_manager.metadata.plist")
+rc, out = run_t(20, "icon", I13, "site")
+check(rc == 1 and "hasn't fetched" in out, "314 S4: a FIFO as another container's metadata: no hang, the answer comes (%s)" % out)
+other = os.path.join(W, "elsewhere-lib")
+os.makedirs(other + "/Caches")
+for s_ in (167, 152, 120):
+    open(other + "/Caches/msbd-site-icon-%d.png" % s_, "wb").write(png(s_, b"\x0a\x0b\x0c"))
+shutil.rmtree(box13 + "/Library", ignore_errors=True)
+os.symlink(other, box13 + "/Library")
+before13 = {s_: open(os.path.join(APPS, I13 + ".app", f), "rb").read() for s_, f in ICONS.items()}
+rc, out = run_t(20, "icon", I13, "site")
+after13 = {s_: open(os.path.join(APPS, I13 + ".app", f), "rb").read() for s_, f in ICONS.items()}
+check(rc == 1 and after13 == before13, "314 S4: the site's icon through a linked Library folder: refused, icon unchanged (%s)" % out)
+os.remove(box13 + "/Library")
+inbox_other = os.path.join(W, "elsewhere-inbox")
+os.makedirs(inbox_other)
+for s_ in (167, 152, 120):
+    open(inbox_other + "/" + "7" * 32 + (".png" if s_ == 167 else "-%d.png" % s_), "wb").write(png(s_, b"\x0d\x0e\x0f"))
+shutil.rmtree(r(INBOXD), ignore_errors=True)
+os.makedirs(os.path.dirname(r(INBOXD)), exist_ok=True)
+os.symlink(inbox_other, r(INBOXD))
+rc, out = run_t(20, "icon", I13, INBOXD + "/" + "7" * 32 + ".png")
+after13b = {s_: open(os.path.join(APPS, I13 + ".app", f), "rb").read() for s_, f in ICONS.items()}
+check(rc == 1 and after13b == before13 and len(os.listdir(inbox_other)) == 3, "314 S4: a chosen picture through a linked inbox: refused, nothing read or deleted there (%s)" % out)
+os.remove(r(INBOXD))
+caches = r("/var/mobile/Library/Caches")
+caches_other = os.path.join(W, "elsewhere-caches")
+shutil.copytree(caches, caches_other, symlinks=True)
+with open(caches_other + "/com.besiktasliseba.macsettings.landscapeicons.plist", "wb") as f:
+    plistlib.dump({I13: {"x": 1}, "com.apple.Maps": {"x": 2}}, f)
+shutil.rmtree(caches)
+os.symlink(caches_other, caches)
+rc, out = run_t(60, "remove", I13)
+kept = plist(caches_other + "/com.besiktasliseba.macsettings.landscapeicons.plist")
+check(rc == 0 and I13 in kept and os.path.isdir(caches_other + "/Snapshots/" + I13),
+      "314 S4: a linked Caches folder: the icon cache and snapshots behind it untouched (%s, keys %s)" % (out, sorted(kept)))
+os.remove(caches)
+shutil.copytree(caches_other, caches, symlinks=True)
+shutil.rmtree(fifo_c)
+
+# ---- 15. 314 (review 311 S5): each request's answer in a file of its own (a second request's answer never replaces the first one's before
+# Settings read it: an add then said "the helper did not answer" and a second tap made a second app) ---------------------------------------
+ridA, ridB = "a" * 32, "b" * 32
+rc, outA = run("--rid", ridA, "list")
+rc2, outB = run("--rid", ridB, "probe")
+def answer_of(rid):
+    p = r("/var/jb/var/lib/sshtoggled-engines/webapp-answer-" + rid)
+    return open(p).read().splitlines() if os.path.exists(p) else []
+check(answer_of(ridA)[:1] == [ridA] and answer_of(ridA)[1:2] == [outA] and answer_of(ridB)[:1] == [ridB] and answer_of(ridB)[1:2] == [outB],
+      "314 S5: two requests' answers side by side, each in its own file (%s / %s)" % (answer_of(ridA), answer_of(ridB)))
+old = r("/var/jb/var/lib/sshtoggled-engines/webapp-answer-" + "c" * 32)
+open(old, "w").write("c" * 32 + "\nok\n")
+os.utime(old, (time.time() - 3600, time.time() - 3600))
+run("--rid", "d" * 32, "list")
+check(not os.path.exists(old) and answer_of(ridA) != [], "314 S5: an answer older than 10 minutes is cleared by the next one, newer ones stay")
+run("uninstall-all")
+left = [n for n in os.listdir(r("/var/jb/var/lib/sshtoggled-engines")) if n.startswith("webapp-answer")] if os.path.isdir(r("/var/jb/var/lib/sshtoggled-engines")) else []
+check(left == [], "314 S5: uninstall-all leaves no answer file (%s)" % left)
+write_test()
+# ---- 16. 307: Rename -- the record's name, the app's and its helper's Info.plist names, both executables signed again on copies put in place by
+# swaps (a running app keeps its files), registered again at once; while the app runs (291d) the pending mark and "ok later" instead, registered
+# by SpringBoard's "pending" once it has ended; its id, place, address, settings, icon and data kept; refusals; any failure puts everything back;
+# a refresh keeps the new name ------------------------------------------------------------------------------------------------------------------
+write_test()
+n1 = run("add", "https://en.wikipedia.org", "Wikipedia")[1].split()[-1]
+n2 = run("add", "https://www.bbc.co.uk/news", "BBC News")[1].split()[-1]
+bn = os.path.join(APPS, n1 + ".app")
+HXN = bn + "/PlugIns/Reynard Helper.appex"
+exen, hexen = os.path.join(bn, "WebApp-" + n1[len("local.webapp."):]), os.path.join(HXN, "WebApp-" + n1[len("local.webapp."):] + " Helper")
+def names(appid=None):
+    b = os.path.join(APPS, (appid or n1) + ".app")
+    i, h = plist(b + "/Info.plist"), plist(b + "/PlugIns/Reynard Helper.appex/Info.plist")
+    return (entry_of(appid or n1)["name"], i.get("CFBundleName"), i.get("CFBundleDisplayName"), h.get("CFBundleName"), h.get("CFBundleDisplayName"))
+def named(n):
+    return (n, n, n, n + " Helper", n + " Helper")
+def kept_of(appid):   # (everything of the app but its name: the record entry's other keys, the Info.plists' other keys, the icon files, the link)
+    b = os.path.join(APPS, appid + ".app")
+    e = {k: v for k, v in entry_of(appid).items() if k != "name"}
+    i = {k: v for k, v in plist(b + "/Info.plist").items() if k not in ("CFBundleName", "CFBundleDisplayName")}
+    h = {k: v for k, v in plist(b + "/PlugIns/Reynard Helper.appex/Info.plist").items() if k not in ("CFBundleName", "CFBundleDisplayName")}
+    return e, i, h, {f: sha(os.path.join(b, f)) for f in ICONS.values()}, os.readlink(b + "/Frameworks")
+check(names() == named("Wikipedia"), "307: a new app's names (%s)" % (names(),))
+run("set", n1, "keepRunning", "on")
+data = plant_leftovers(n1)
+kept0, other0 = kept_of(n1), (names(n2), kept_of(n2))
+ino_a, ino_h = os.stat(exen).st_ino, os.stat(hexen).st_ino
+n0, u0 = len(log_of("ldid.log")), len(log_of("uicache.log"))
+if NOTE is not None:
+    nread(NOTE)
+ID_N1 = int(n1[-16:], 16)
+rc, out = run("rename", n1, "Wiki \U0001F600")
+check(rc == 0 and out == "ok" and names() == named("Wiki \U0001F600"), "307: renamed: the record, the app's and the helper's Info.plist names (%s, %s)" % (out, names()))
+check(kept_of(n1) == kept0 and os.path.isdir(bn) and all(os.path.exists(p) for p in data) and ids() == [n1, n2],
+      "307: renamed: its id, place, address, settings, icons, engine link, data and place in the list kept")
+check((names(n2), kept_of(n2)) == other0, "307: renamed: the other web app untouched")
+lg = log_of("ldid.log")[n0:]
+check(os.stat(exen).st_ino != ino_a and os.stat(hexen).st_ino != ino_h and any(l.endswith(exen + ".new") and ("-I" + n1) in l for l in lg)
+      and any(l.endswith(hexen + ".new") and ("-I" + n1 + ".Helper") in l for l in lg) and not os.path.exists(exen + ".new") and not os.path.exists(hexen + ".new"),
+      "307: both executables signed again on copies, put in place by swaps, nothing left over (%s)" % lg)
+check(plist(os.path.join(W, "ents", os.path.basename(exen) + ".new.plist")).get("application-identifier") == n1
+      and plist(os.path.join(W, "ents", os.path.basename(hexen) + ".new.plist")).get("application-identifier") == n1 + ".Helper",
+      "307: each signed with its own entitlements")
+check(log_of("uicache.log")[u0:] == ["-p " + bn], "307: registered again at once, on its one path (%s)" % log_of("uicache.log")[u0:])
+shown(ID_N1, "a rename registered: SpringBoard told with the app's id (its labels follow)")
+n0, u0 = len(log_of("ldid.log")), len(log_of("uicache.log"))
+rc, out = run("rename", n1, "Wiki \U0001F600")
+check(rc == 0 and out == "ok unchanged" and len(log_of("ldid.log")) == n0 and len(log_of("uicache.log")) == u0, "307: the same name again: nothing signed or registered (%s)" % out)
+shown(None, "the same name again: SpringBoard not told")
+n65 = "n" * 65
+for args, what, want in [((n1, ""), "an empty name", "Type a name"), ((n1, "   "), "only spaces", "Type a name"), ((n1, n65), "65 characters", "64 characters"),
+                         ((n1, "a\nb"), "two lines", "one line"), ((n1, "a\tb"), "a tab", "one line")]:
+    rc, out = run("rename", *args)
+    check(rc == 1 and want in out and names() == named("Wiki \U0001F600") and len(log_of("ldid.log")) == n0, "307: refused, nothing changed: %s (%s)" % (what, out))
+rc, out = run("rename", n1, "n" * 64)
+check(rc == 0 and out == "ok" and names() == named("n" * 64), "307: 64 characters taken (%s)" % out)
+rc, out = run("rename", "local.webapp.ffffffffffffffff", "X")
+check(rc == 1 and "isn't on this iPad" in out, "307: an id that isn't in the record: refused (%s)" % out)
+rc, out = run("rename", "com.apple.mobilesafari", "X")
+check(rc == 1 and "isn't a web app" in out, "307: another app's id: refused (%s)" % out)
+rc, out = run("rename", n1)
+check(rc == 1 and names() == named("n" * 64), "307: no name given: refused (%s)" % out)
+# (failures: signing refused; the second swap failing after the first was done -- each puts the record, both Info.plists and both executables back)
+before = (names(), os.stat(exen).st_ino, os.stat(hexen).st_ino, sha(bn + "/Info.plist"), sha(HXN + "/Info.plist"))
+open(os.path.join(W, "ldid.rc"), "w").write("1")
+rc, out = run("rename", n1, "Signing Fails")
+os.remove(os.path.join(W, "ldid.rc"))
+check(rc == 1 and "can't be changed" in out and (names(), os.stat(exen).st_ino, os.stat(hexen).st_ino, sha(bn + "/Info.plist"), sha(HXN + "/Info.plist")) == before
+      and not os.path.exists(exen + ".new") and not os.path.exists(hexen + ".new"), "307: a signing failure puts everything back (%s, %s)" % (out, names()))
+# (the executables told apart by their inodes: a swap moves the files, so the app's old one is back in its place only if it was swapped back)
+write_test(renameHelperSwapFails=True)
+rc, out = run("rename", n1, "Swap Fails")
+write_test()
+check(rc == 1 and "can't be changed" in out and (names(), os.stat(exen).st_ino, os.stat(hexen).st_ino, sha(bn + "/Info.plist"), sha(HXN + "/Info.plist")) == before
+      and not os.path.exists(exen + ".new") and not os.path.exists(hexen + ".new"),
+      "307: the helper's swap failing after the app's: the app's old executable swapped back, everything as it was (%s, %s)" % (out, names()))
+# (291d, F-A: the app running -- never registered again while it runs: the names in, the pending mark, "ok later"; "pending" after its end)
+PENDN = os.path.join(bn, "WebAppIcon.pending")
+standn = os.path.join(bn, "msbd-test-running")
+shutil.copy(os.path.join(W, "running"), standn)
+procn = subprocess.Popen([standn])
+time.sleep(0.3)
+try:
+    n0, u0 = len(log_of("ldid.log")), len(log_of("uicache.log"))
+    if NOTE is not None:
+        nread(NOTE)
+    rc, out = run("rename", n1, "Wikipedia (EN)")
+    check(rc == 0 and out == "ok later (the web app is running)" and names() == named("Wikipedia (EN)") and os.path.exists(PENDN)
+          and len(log_of("uicache.log")) == u0 and len(log_of("ldid.log")) == n0 + 2,
+          "307: the app running: renamed and signed, the pending mark, NOT registered (%s)" % out)
+    rc, out = run("icon", n1, "pending")
+    check(rc == 0 and out == "ok later (the web app is running)" and os.path.exists(PENDN) and len(log_of("uicache.log")) == u0,
+          "307: SpringBoard's 'pending' while it still runs: NOT registered (%s)" % out)
+finally:
+    procn.kill()
+    procn.wait()
+shown(None, "a rename of a running app: SpringBoard not told")
+os.remove(standn)
+rc, out = run("icon", n1, "pending")
+check(rc == 0 and out == "ok" and log_of("uicache.log")[u0:] == ["-p " + bn] and not os.path.exists(PENDN) and names() == named("Wikipedia (EN)"),
+      "307: 'pending' once the app has ended: registered with its new name, the mark gone (%s)" % out)
+shown(ID_N1, "the renamed app registered after its end: SpringBoard told")
+# (the running processes ARE the app's own executable and its helper's -- the files a rename swaps out. A process whose executable file was
+#  deleted has no path any more (proc_pidpath ENOENT, a Mac check on 17 Dec), so the tool would no longer see it: the old executables stay in
+#  the bundle (<exe>.old-N) until the app has ended, and go when it is registered)
+def kept_old():
+    return (sorted(f for f in os.listdir(bn) if f.startswith(os.path.basename(exen) + ".old")),
+            sorted(f for f in os.listdir(HXN) if f.startswith(os.path.basename(hexen) + ".old")))
+for f in (exen, hexen):
+    os.remove(f)
+    shutil.copy(os.path.join(W, "running"), f)
+    os.chmod(f, 0o755)
+pexe, phx = subprocess.Popen([exen]), subprocess.Popen([hexen])
+time.sleep(0.3)
+try:
+    u0 = len(log_of("uicache.log"))
+    rc, out = run("rename", n1, "Cat Pages")
+    check(rc == 0 and out == "ok later (the web app is running)" and os.path.exists(PENDN) and len(log_of("uicache.log")) == u0
+          and kept_old() == ([os.path.basename(exen) + ".old-1"], [os.path.basename(hexen) + ".old-1"]),
+          "307: its own executables running: seen across the swap, NOT registered, the old executables kept (%s, %s)" % (out, kept_old()))
+    rc, out = run("rename", n1, "Cat Facts")
+    check(rc == 0 and out == "ok later (the web app is running)" and len(log_of("uicache.log")) == u0 and names() == named("Cat Facts")
+          and [len(k) for k in kept_old()] == [2, 2], "307: renamed again while it still runs: still seen, each old executable kept (%s, %s)" % (out, kept_old()))
+    rc, out = run("icon", n1, "pending")
+    check(rc == 0 and out == "ok later (the web app is running)" and len(log_of("uicache.log")) == u0,
+          "307: SpringBoard's 'pending' while its own executables run: still seen after the swaps, NOT registered (%s)" % out)
+finally:
+    for p in (pexe, phx):
+        p.kill()
+        p.wait()
+rc, out = run("icon", n1, "pending")
+check(rc == 0 and out == "ok" and log_of("uicache.log")[u0:] == ["-p " + bn] and not os.path.exists(PENDN) and kept_old() == ([], []),
+      "307: 'pending' once it has ended: registered, the kept old executables gone (%s, %s)" % (out, kept_old()))
+open(exen + ".old-7", "w").write("left\n")
+rc, out = run("rename", n1, "Wikipedia (EN)")
+check(rc == 0 and out == "ok" and kept_old() == ([], []) and names() == named("Wikipedia (EN)"),
+      "307: a rename of an app that does not run: a kept old executable left behind goes too (%s, %s)" % (out, kept_old()))
+open(SHARE + "/Template.stamp", "w").write("feedfacecafe0307\n")
+rc, out = run("refresh")
+check(rc == 0 and out == "ok 2 rebuilt, 0 failed" and names() == named("Wikipedia (EN)") and names(n2) == named("BBC News"),
+      "307: a package upgrade (refresh) keeps the new name (%s, %s)" % (out, names()))
+open(SHARE + "/Template.stamp", "w").write(STAMP + "\n")
+run("uninstall-all")
+
+# ---- 17. 334 (323-F3): an update that moves the pin (1.9.0 -> 1.9.0.1: Reynard 0.22.1 -> 0.25.1). The postinst's refresh rebuilds every web app
+# for the new engine at once; the root helper's start, which the postinst runs right after it (reconcile-start), then gets that engine by itself
+# -- a Reynard of exactly the pinned version copied first, else the download checked against the pin --, so no web app needs Download Again.
+# The earlier pin's engine stays until the new one is ready; the apps' data stays; Settings' own look (reconcile) never downloads.
+OLDTAG = PREV if PREV != TAG else "0.21.0"
+OLDENG = ENG + "/" + OLDTAG
+def before_update(apps, stamp):
+    # (an iPad still on the earlier pin: its engine in engine/<OLDTAG>, every app linked to it, that pin's state; then the update's new template)
+    if os.path.isdir(OWN):
+        os.rename(OWN, OLDENG)
+    for a in apps:
+        fw = os.path.join(APPS, a + ".app", "Frameworks")
+        os.remove(fw)
+        os.symlink("/var/jb/var/lib/macstatusbaranddock/engine/" + OLDTAG, fw)
+    with open(STATE, "wb") as f:
+        plistlib.dump({"phase": "ready", "tag": OLDTAG, "source": "own", "bytes": 0, "total": 0, "error": "", "at": time.time(), "pid": 1}, f)
+    open(SHARE + "/Template.stamp", "w").write(stamp + "\n")
+    return run("refresh")
+def links_of(apps):
+    return [os.readlink(os.path.join(APPS, a + ".app", "Frameworks")) for a in apps]
+write_test()
+P1 = run("add", "https://en.wikipedia.org", "Wikipedia")[1].split()[-1]
+P2 = run("--rid", "e" * 32, "add", "https://example.com", "Example")[1].split()[-1]
+PA = [P1, P2]
+pdata = plant_leftovers(P1) + plant_leftovers(P2)
+rc, out = before_update(PA, "0334000000000001")
+check(rc == 0 and out == "ok 2 rebuilt, 0 failed" and not os.path.exists(OWN) and os.path.isdir(OLDENG) and links_of(PA) == ["/var/jb/var/lib/macstatusbaranddock/engine/" + TAG] * 2,
+      "334: the update's refresh rebuilds both apps for the new pin, the earlier pin's engine still there (%s)" % out)
+n0 = len(http_lines())
+rc, out = run("reconcile")
+check(len(http_lines()) == n0 and not os.path.exists(OWN), "334: Settings' own look (reconcile) never downloads (%s)" % out)
+n0 = len(http_lines())
+rc, out = run("reconcile-start")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 0 and out.startswith("ok 2 apps, engine own") and len(http_lines()) > n0, "334: the root helper's start right after the update downloads the new engine by itself (%s)" % out)
+check_own_engine("334 after the update")
+check(not os.path.exists(OLDENG) and links_of(PA) == ["/var/jb/var/lib/macstatusbaranddock/engine/" + TAG] * 2 and st.get("phase") == "ready" and st.get("source") == "own",
+      "334: once the new engine is ready the earlier pin's goes, both apps on the new one, the state ready (%s)" % sorted(os.listdir(ENG)))
+check(all(os.path.exists(p) for p in pdata) and ids() == PA, "334: the apps' data (containers, preferences) and ids kept across the update")
+check(not [n for n in os.listdir(APPS) if n.startswith(".")] and not os.path.exists(PART), "334: nothing half made left, no download part")
+n0 = len(http_lines())
+rc, out = run("reconcile-start")
+check(rc == 0 and len(http_lines()) == n0, "334: the next start with the engine ready downloads nothing (%s)" % out)
+# no network at that start: the earlier pin's engine stays, Settings says Download Again; that (or a later start) gets it
+rc, out = before_update(PA, "0334000000000002")
+write_test(url="http://127.0.0.1:9/e.tipa")
+rc, out = run("reconcile-start")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 1 and "missing" in out and os.path.isdir(OLDENG) and not os.path.exists(OWN) and st.get("phase") == "failed" and "Download Again" in st.get("error", "")
+      and ids() == PA and all(os.path.exists(p) for p in pdata), "334: no network at the start: the earlier pin's engine and the apps kept, Settings offers Download Again (%s)" % out)
+# a damaged download at the start: deleted, never unpacked, the earlier pin's engine kept
+write_test(flipByteAt=1000)
+rc, out = run("reconcile-start")
+check(rc == 1 and not os.path.exists(PART) and not os.path.exists(OWN) and os.path.isdir(OLDENG), "334: a damaged download at the start: deleted, nothing unpacked, the earlier pin's engine kept (%s)" % out)
+write_test()
+rc, out = run("engine", "get")
+check(rc == 0 and out == "ok own" and os.path.isfile(OWN + "/.complete") and not os.path.exists(OLDENG), "334: Download Again afterwards gets it, the earlier pin's engine then goes (%s)" % out)
+# a Reynard of exactly the new pin on the iPad: the start copies it (nothing downloaded)
+rc, out = before_update(PA, "0334000000000003")
+os.makedirs(RB)
+shutil.copytree(os.path.join(W, "reynard-src"), RB + "/Frameworks", symlinks=True, copy_function=shutil.copy2)
+reynard_info(TAG)
+before = tree_state(os.path.dirname(RB))
+n0 = len(http_lines())
+rc, out = run("reconcile-start")
+check(rc == 0 and out.startswith("ok 2 apps, engine reynard") and len(http_lines()) == n0, "334: Reynard %s on the iPad: the start copies its engine, nothing downloaded (%s)" % (TAG, out))
+check_copied_engine("334 at the start")
+check(not os.path.exists(OLDENG) and tree_state(os.path.dirname(RB)) == before, "334: the earlier pin's engine gone, Reynard's bundle unchanged")
+shutil.rmtree(os.path.dirname(RB))
+run("uninstall-all")
+open(SHARE + "/Template.stamp", "w").write(STAMP + "\n")
+write_test()
+
+# ---- 18. 306 (1.9.0.1): sizes, for iPad Storage -- each web app's bundle (its own blocks only: a clone of the template counts there), its data and
+# Helper containers (exactly), the engine once (the bundle's Frameworks link never followed); read-only (no record, log or answer written); busy
+# (rc 75) while an add or a delete holds the tool's lock ------------------------------------------------------------------------------------------
+import fcntl, stat as stat_
+def sizes():
+    p = subprocess.run([BIN, "sizes"], env=dict(os.environ, MSBDWA_TEST_ROOT=T), capture_output=True, timeout=300)
+    try:
+        return p.returncode, plistlib.loads(p.stdout)
+    except Exception:
+        return p.returncode, p.stdout
+def du(root):   # (every entry's allocated bytes, links not followed, a hard link once: what the tool counts where nothing is a clone)
+    seen = set(); n = os.lstat(root).st_blocks * 512
+    for dp, dn, fn in os.walk(root):
+        for x in dn + fn:
+            st = os.lstat(os.path.join(dp, x))
+            if st.st_nlink > 1 and not stat_.S_ISDIR(st.st_mode):
+                if (st.st_dev, st.st_ino) in seen:
+                    continue
+                seen.add((st.st_dev, st.st_ino))
+            n += st.st_blocks * 512
+    return n
+def own_container(kind, ident, nbytes):
+    d = r("/var/mobile/Containers/Data/%s/%s" % (kind, str(uuid.uuid4()).upper()))
+    os.makedirs(d + "/Library/Caches")
+    with open(d + "/.com.apple.mobile_container_manager.metadata.plist", "wb") as f:
+        plistlib.dump({"MCMMetadataIdentifier": ident}, f)
+    with open(d + "/Library/Caches/blob.bin", "wb") as f:
+        f.write(os.urandom(nbytes))
+    return d
+write_test()
+z1 = run("add", "https://en.wikipedia.org", "Wikipedia")[1].split()[-1]
+z2 = run("add", "https://example.com", "Example")[1].split()[-1]
+zc = {z1: [own_container("Application", z1, 700000), own_container("PluginKitPlugin", z1 + ".Helper", 90000)],
+      z2: [own_container("Application", z2, 300000), own_container("PluginKitPlugin", z2 + ".Helper", 20000)]}
+os.link(zc[z1][0] + "/Library/Caches/blob.bin", zc[z1][0] + "/Library/blob-link.bin")   # (a hard link: once)
+decoy = own_container("Application", "com.example.other", 500000)   # (another app's container: never counted)
+rec0, log0 = sha(REC), len(open(r("/var/jb/var/log/msbdwebapp.log")).read()) if os.path.exists(r("/var/jb/var/log/msbdwebapp.log")) else 0
+ans0 = os.stat(ANSWER).st_mtime if os.path.exists(ANSWER) else None
+rc, out = sizes()
+apps = {a["id"]: a for a in out.get("apps", [])} if isinstance(out, dict) else {}
+check(rc == 0 and out.get("v") == 1 and out.get("record") is True and set(apps) == {z1, z2} and all(a["complete"] for a in apps.values()),
+      "306 sizes: both web apps, complete, version 1 (%s %s)" % (rc, out if not isinstance(out, dict) else sorted(apps)))
+for z in (z1, z2):
+    want = du(zc[z][0]) + du(zc[z][1])
+    check(apps.get(z, {}).get("data") == want and apps[z].get("containers") == 2,
+          "306 sizes: %s's Documents & Data = its data container + its Helper's plugin container, exactly (%s vs %s)" % (z, apps.get(z, {}).get("data"), want))
+    b = apps.get(z, {}).get("bundle", -1); naive = du(os.path.join(APPS, z + ".app"))
+    check(0 < b <= naive, "306 sizes: %s's App Size is at most its bundle's allocated bytes (%s of %s: the template's clones are the template's)" % (z, b, naive))
+check(out.get("engineComplete") is True and 0 < out.get("engine", 0) <= du(ENG), "306 sizes: the engine measured once (%s of %s)" % (out.get("engine"), du(ENG)))
+check(sha(REC) == rec0 and (len(open(r("/var/jb/var/log/msbdwebapp.log")).read()) if os.path.exists(r("/var/jb/var/log/msbdwebapp.log")) else 0) == log0
+      and (os.stat(ANSWER).st_mtime if os.path.exists(ANSWER) else None) == ans0, "306 sizes: read-only (record, log and answer unchanged)")
+mine = os.path.join(APPS, z1 + ".app", "grown.bin")
+with open(mine, "wb") as f:
+    f.write(os.urandom(1048576))
+big = os.path.join(OWN, "grown-engine.bin")
+with open(big, "wb") as f:
+    f.write(os.urandom(2097152))
+rc, out2 = sizes()
+apps2 = {a["id"]: a for a in out2.get("apps", [])} if isinstance(out2, dict) else {}
+grow = apps2.get(z1, {}).get("bundle", 0) - apps[z1]["bundle"]
+check(rc == 0 and 0 <= grow - os.lstat(mine).st_blocks * 512 <= 16384 and apps2.get(z2, {}).get("bundle") == apps[z2]["bundle"],
+      "306 sizes: a file of the web app's own: its App Size grows by its bytes, the other app's not (%s)" % grow)
+check(out2.get("engine", 0) - out["engine"] >= os.lstat(big).st_blocks * 512 and apps2.get(z1, {}).get("bundle", 0) - apps[z1]["bundle"] == grow,
+      "306 sizes: the engine grows, no web app's App Size with it (the Frameworks link is never followed)")
+os.remove(mine); os.remove(big)
+lk = os.open(LIB + "/.webapps.lock", os.O_RDWR | os.O_CREAT, 0o600)
+fcntl.flock(lk, fcntl.LOCK_EX)
+p_ = subprocess.run([BIN, "sizes"], env=dict(os.environ, MSBDWA_TEST_ROOT=T), capture_output=True, timeout=60)
+fcntl.flock(lk, fcntl.LOCK_UN); os.close(lk)
+check(p_.returncode == 75 and p_.stdout == b"busy\n", "306 sizes: busy (rc 75) while an add or a delete holds the lock, never waits (%s %r)" % (p_.returncode, p_.stdout[:20]))
+rc, out3 = run("sizes", "extra")
+check(rc != 0 and not os.path.exists(os.path.join(APPS, "extra")), "306 sizes: only the bare verb measures (%s)" % out3)
+run("uninstall-all")
+shutil.rmtree(decoy)
+rc, out4 = sizes()
+check(rc == 0 and isinstance(out4, dict) and out4.get("apps") == [] and out4.get("record") is True and out4.get("engine") == 0,
+      "306 sizes: no web apps left (no record): nothing listed, no engine, rc 0 (%s %s)" % (rc, out4))
+os.makedirs(LIB, exist_ok=True)
+open(REC, "w").write("not a plist")
+rc, out5 = sizes()
+check(rc == 1 and isinstance(out5, dict) and out5.get("apps") == [] and out5.get("record") is False and open(REC).read() == "not a plist",
+      "306 sizes: an unreadable record: nothing listed, rc 1, the record left as it is (%s %s)" % (rc, out5))
+os.remove(REC)
+
 # ---- 10. a held build (MSBD_WEBAPPS_SHIPPED 0, review 282 W3): it makes and rebuilds nothing, but deletes what an earlier build made ----------
 if HELD:
     def runh(*args):
@@ -977,6 +1474,9 @@ if HELD:
     rc, out = runh("set", a2, "keepRunning", "on")
     check(rc == 1 and "isn't part of this version" in out and "KeepRunning" not in plist(os.path.join(APPS, a2 + ".app", "Info.plist"))["SiteMode"],
           "WA4 held: a setting refused, nothing written (%s)" % out)
+    rc, out = runh("rename", a2, "Renamed")
+    check(rc == 1 and "isn't part of this version" in out and plist(os.path.join(APPS, a2 + ".app", "Info.plist"))["CFBundleDisplayName"] == "Example"
+          and entry_of(a2)["name"] == "Example", "307 held: a rename refused, nothing written (%s)" % out)
     rc, out = runh("remove", a1)
     check(rc == 0 and out == "ok" and ids() == [a2] and not os.path.exists(os.path.join(APPS, a1 + ".app")), "W3 held: remove works (%s)" % out)
     rc, out = runh("uninstall-all")

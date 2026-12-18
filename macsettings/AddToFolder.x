@@ -9,8 +9,8 @@
 //    category), where the app was on its page; an app from a folder or the App Library gets it in the place iPadOS gives a new app.
 //  - The move is SpringBoard's own once the menu has closed (-[SBHIconManager performAfterIconContextMenuDismissesUsingBlock:], then the drop of
 //    icons on a folder, -addIcons:intoFolderIcon:openFolderOnFinish:completion:), and the Home Screen's layout is saved as after any change.
-//  - The submenu sits right before Force Quit (Settings > Status Bar > App Menus), or at the end of the app's own items without it.
-// Settings > Status Bar > App Menus > Add to Folder in App Menus (com.besiktasliseba.macaddtofolder enabled, on by default). While the tweak
+//  - The submenu sits right before Force Quit (App Menus, with the Home Screen settings since 1.9.0.1), or at the end of the app's own items without it.
+// App Menus (Settings > Home Screen on 15/16, Settings > Dock on 17/18; the Status Bar page until 1.9.0.1) > Add App to Folder in App Menus (com.besiktasliseba.macaddtofolder enabled, on by default). While the tweak
 // AddToFolder (com.anthopak.addtofolder, its rootless package too) is installed, ours stays out: one Add to Folder, not two.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>

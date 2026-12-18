@@ -23,7 +23,7 @@
 #import <objc/message.h>
 
 #define FM_DOMAIN CFSTR("com.besiktasliseba.macfoldermenu")
-// (Settings > Status Bar > App Menus.) Read once and kept; the switch's notification reads it again, so it still applies at once (it synchronized
+// (App Menus: with the Home Screen settings since 1.9.0.1.) Read once and kept; the switch's notification reads it again, so it still applies at once (it synchronized
 // with the preferences daemon on every call -- iOS asks for every icon's shortcut items, several times per menu; 2026-09-28).
 static int gFMOn = -1;
 static void FMPrefsChanged(CFNotificationCenterRef c, void *o, CFStringRef n, const void *obj, CFDictionaryRef u) { gFMOn = -1; }

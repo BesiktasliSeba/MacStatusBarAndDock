@@ -221,6 +221,7 @@ MSBD_INTERNAL BOOL MSBDWallpaperIsDarkOn(NSString *displayKey);
 
 MSBD_INTERNAL void MSBDLockFirstPageApplyPref(void);
 MSBD_INTERNAL void MSBDLockFirstPagePrependMenuRow(NSMutableArray *items, UIButton *btn);
+MSBD_INTERNAL NSArray *MSBDLockFirstPageViewMenuRows(NSArray *appRows, UIButton *btn);   // (309: a View menu of the app in front, its rows then Fix View to First Page)
 MSBD_INTERNAL void MSBDFinderDesktopViewMenuOpen(UIButton *btn);
 #define MSBD_LOCK_FIRST_PAGE_MENU_ROW(items, btn) MSBDLockFirstPagePrependMenuRow((items), (btn))
 

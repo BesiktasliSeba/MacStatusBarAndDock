@@ -3337,7 +3337,17 @@ static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {
         if (current) {
             clip.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.9].CGColor; clip.layer.borderWidth = 2.0;
             UIView *desk = [[UIView alloc] initWithFrame:b];
+            // (308, KT's iPadOS 18.5 recording 17 Dec, iPadOS 18.5: as the view closed, this thumbnail turned into iPadOS's own wallpaper -- dark blue --
+            //  and stayed after the other two had faded. Its live copy of the wallpaper window holds PosterBoard's poster, a hosted layer, and
+            //  our Desktop Picture over it: the poster did not take the fading strip's opacity (drawn at full strength while the strip went to 0),
+            //  our picture did, so the poster came through and outlived the fade (the lab's recording on iPadOS 18.5, 17 Dec). The wallpaper here is
+            //  now the view's own picture of it (the background's, DMMSWWallpaperBackground: ours, or iPadOS's as shown), as a desktop drawn from
+            //  its parts has it on a slide (DMMSWSlShared leaves that window out the same way); the other windows stay live. The iPad's view
+            //  only, and only while it has that picture (another display's has none; nor the live blur). Debug /tmp/msw-livewall-old = before.)
+            BOOL ownWall = gMSWWallContents && DMMSWIsMain() && !DMTestFlag("/tmp/msw-livewall-old");
+            if (ownWall) DMMSWWallView(desk, NO);
             for (UIWindow *sw in DMMSWScreenWindows()) {
+                if (ownWall && [NSStringFromClass([sw class]) hasPrefix:@"_SBWallpaper"]) continue;
                 CGRect pr = CGRectNull;
                 UIView *p = DMMSWPortalInPlace(sw, root, desk, &pr);
                 // (a Zetsu window is a window of its own the size of the app's window: it lands where it is on the screen -- left out, the current
@@ -3853,8 +3863,16 @@ static void DMMSWClose(DMMSWTile *pick, BOOL animated) {
     gMSWHilite.hidden = YES;
     if (pick) [gMSWRoot bringSubviewToFront:pick];
     UIView *root = gMSWRoot;
+    // (308, KT's iPadOS 18.5 recording 17 Dec: the desktops' thumbnails stayed as fading squares over the desktop after it was back. Everything faded in
+    //  place together, and the background is the desktop's own picture: at a third of its opacity the desktop under it already reads as back,
+    //  while the thumbnails at the same third still show over it -- 130-200 ms of squares at the top (the lab's 120 fps recording, iPadOS 18.5, 17 Dec).
+    //  The strip now goes back up as it came down (DMMSWBuild: from -its height), as the Spaces bar does on a Mac, so it has left the top of the
+    //  screen by the time the desktop shows. With Reduce Motion it fades only, as it came in. Debug /tmp/msw-close-old = before.)
+    UIView *strip = gMSWStrip;
+    CGFloat stripUp = strip && strip.superview == root && !MSBReduceMotion() && !DMTestFlag("/tmp/msw-close-old") ? gMSWStripH : 0;
     MSBAnimate(0.3, 0, 0.92, UIViewAnimationOptionCurveEaseInOut | UIViewAnimationOptionBeginFromCurrentState, ^{
         for (UIView *v in root.subviews) if (![v isKindOfClass:[DMMSWTile class]]) v.alpha = 0;
+        if (stripUp > 0) strip.transform = CGAffineTransformMakeTranslation(0, -stripUp);
         for (DMMSWTile *t in gMSWTiles) { DMMSWPlace(t.inner, t.sourceRect, t.sourceRect); t.label.alpha = 0; }
     }, ^(BOOL f) { if (gMSWRoot == root) DMMSWTeardown(); });
     if (pick && !pickFirst) {
@@ -5190,6 +5208,73 @@ static id DMMSWActivateRM(id self, SEL _cmd, long long dest) { return DMMSWActiv
 // opened Stage Manager's App Switcher instead of the Mac Switcher there (17.5.1, TrollPad, our Stage Manager engine; on 16.7.7 the home gesture
 // went through SBHomeGestureSwitcherModifier with Stage Manager on too). Taken over the same way, by the same code; its cards are still kept away
 // the 1.4 way, told the finger never paused (not yet measured against stock on 17 / 18 as the home gesture's were in 1.8.0).
+// (308, KT's iPadOS 18.5 recording 17 Dec: opened by the swipe up and hold over an empty desktop, an iPadOS card sat parked, clipped, by the
+//  left edge for the whole hold (a black and a teal one in KT's recording, the recent app's in the lab's 120 fps recordings), and the Mac
+//  Switcher opened over it at the lift. Told the finger never paused, the modifier still goes into its App Switcher state by its other rule --
+//  an acceleration dip early in the swipe (-hasSeenAccelerationDipForAppSwitcher, read by its -_preventPositioningCardsOffscreenForFlatBottomEdgeSwipe)
+//  --, which stops keeping the recent stages' cards fully off the screen: they wait by the edge for the fly-in, a strip of them on the screen,
+//  and with no fly-in they stayed there. Now, while the gesture is ours, a card of the modifier that lies mostly off the screen (under half of
+//  its -frameForIndex: inside its -containerViewBounds) and is not the stage the finger drags is drawn fully transparent (its
+//  -opacityForLayoutRole:inAppLayout:atIndex: 0, as Stage Manager's hidden strip, StageManager.x DMSMStripOpacity): a card waiting by the edge
+//  is never seen, the desktop's own stage (on the screen) and the dragged one are drawn as before. Nothing else is changed or asked: its set
+//  and its frames stay SpringBoard's (taken out of the set, the card still came through its super's set). With no recent app SpringBoard
+//  ends the gesture at its dip by itself and no card comes (iPadOS's own empty-switcher rule, seen in the lab's recordings). A sideways
+//  swipe with one desktop is iPadOS's previous / next app: its neighbour slides in as Apple has it (way 2, decided once per gesture after
+//  kMSWCEWayTravel pt). Debug /tmp/msw-ce-cards = before.)
+static double (*o_MSWOpacityCE)(id, SEL, long long, id, unsigned long long);
+static Ivar gMSWSelIvCE, gMSWTransIvCE;            // (its _selectedAppLayout, _translation: types checked, DMMSWHookGestures)
+static const void *kMSWCEWayKey = &kMSWCEWayKey;   // (the gesture's way, once decided: the modifier lives for one gesture)
+static const double kMSWCEWayTravel = 25.0;
+// (332, review 329 308-F2: the display the gesture began on decides, as at the lift -- DMMSWActivateWith: a sideways swipe on another display is
+//  ours with two or more desktops THERE, else iPadOS's previous / next app there, whatever the iPad has)
+static UIScreen *gMSWGestureScreen; static CFTimeInterval gMSWGestureScreenAt = 0;   // (the display of the gesture that began last: DMMSWGestureScreen)
+static long long DMMSWFinalDestinationOf(id modifier);
+static BOOL DMMSWCEOneDesktop(void) {   // (one desktop where the gesture began: a sideways swipe is iPadOS's previous / next app)
+    UIScreen *gs = gMSWGestureScreen && CACurrentMediaTime() - gMSWGestureScreenAt < 20.0 ? gMSWGestureScreen : nil;
+    if (!gs) return !DMMSWMulti();
+    DMMSWModel *gm = DMMSWModelOfScreen(gs, NO);
+    return !(gm && gm->desks.count >= 2);
+}
+static int DMMSWCEWay(id mod) {   // 0 not decided yet, 1 up, 2 sideways (|x| > |y| when the swipe has gone kMSWCEWayTravel pt)
+    NSNumber *was = objc_getAssociatedObject(mod, kMSWCEWayKey);
+    if (was) return was.intValue;
+    CGPoint t = CGPointZero;
+    memcpy(&t, (const char *)(__bridge const void *)mod + ivar_getOffset(gMSWTransIvCE), sizeof t);
+    if (!isfinite(t.x) || !isfinite(t.y) || hypot(t.x, t.y) < kMSWCEWayTravel) return 0;
+    int way = fabs(t.x) > fabs(t.y) ? 2 : 1;
+    objc_setAssociatedObject(mod, kMSWCEWayKey, @(way), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return way;
+}
+// How much of the card at index i lies on the screen (0..1): the part of its frame inside the switcher's container, as the modifier has both.
+static double DMMSWCEShown(id mod, unsigned long long i) {
+    static SEL fs, cs; if (!fs) { fs = NSSelectorFromString(@"frameForIndex:"); cs = NSSelectorFromString(@"containerViewBounds"); }
+    Class k = object_getClass(mod);   // (each method's own code called with its type: a CGRect comes back the same way on every architecture)
+    CGRect f = ((CGRect (*)(id, SEL, unsigned long long))class_getMethodImplementation(k, fs))(mod, fs, i), c = ((CGRect (*)(id, SEL))class_getMethodImplementation(k, cs))(mod, cs);
+    if (!(f.size.width >= 1.0 && f.size.height >= 1.0) || !(c.size.width >= 1.0 && c.size.height >= 1.0)) return 1.0;   // (nothing to judge: drawn)
+    CGRect in = CGRectIntersection(f, c);
+    return CGRectIsNull(in) ? 0.0 : (in.size.width * in.size.height) / (f.size.width * f.size.height);
+}
+// A card drawn now: the gesture is not ours, or it is the stage the finger drags, or at least half of it is on the screen.
+static BOOL DMMSWCEDrawn(id mod, id al, unsigned long long i) {
+    if (!al || !DMMSWGesturesOn() || DMTestFlag("/tmp/msw-ce-cards")) return YES;
+    // (one desktop, a sideways swipe: iPadOS's previous / next app, its neighbour as Apple has it. 332, review 329 308-F1: also once SpringBoard
+    //  takes the gesture for its previous / next app -- its current final destination 1 or 2, as DMMSWActivateWith reads it at the lift --: a
+    //  thumb's arc that went up first, decided 'up' at 25 pt, kept the neighbour hidden until half of it was on the screen)
+    if (DMMSWCEOneDesktop()) { long long fd = DMMSWFinalDestinationOf(mod); if (DMMSWCEWay(mod) == 2 || fd == 1 || fd == 2) return YES; }
+    id dragged = object_getIvar(mod, gMSWSelIvCE);
+    if (dragged && [al isEqual:dragged]) return YES;
+    return DMMSWCEShown(mod, i) >= 0.5;
+}
+static double DMMSWOpacityCE(id self, SEL _cmd, long long role, id al, unsigned long long i) {
+    gMSWHomeMod = self;
+    double o = o_MSWOpacityCE(self, _cmd, role, al, i);
+    if (o <= 0.0 || DMMSWCEDrawn(self, al, i)) return o;
+#if DEBUG
+    static __weak id lastMod; static __weak id lastAl;
+    if ((lastMod != self || lastAl != al) && DMTestFlag("/tmp/macstatusbar-debug")) { lastMod = self; lastAl = al; DMLog([NSString stringWithFormat:@"[mswprobe] Stage Manager's home gesture: a card waiting by the edge (%.0f%% on the screen) drawn transparent (Apple's opacity %.2f)", DMMSWCEShown(self, i) * 100.0, o]); }
+#endif
+    return 0.0;
+}
 static BOOL (*o_MSWFlyInCE)(id, SEL);
 static BOOL DMMSWFlyInCE(id self, SEL _cmd) {
     gMSWHomeMod = self;
@@ -5561,7 +5646,7 @@ static BOOL DMMSWFromOtherNow(void) {   // (the lift of that gesture: still held
 // or its content view controller) holds this gesture manager in one of its object ivars, read as raw pointers (nothing retained). A touch on the
 // iPad's screen is the iPad's manager's; a trackpad's three-finger swipe is whichever display SpringBoard hands it to. nil: the iPad's (also when
 // nothing is found: as before). Stage Manager with another display only.
-static UIScreen *gMSWGestureScreen; static CFTimeInterval gMSWGestureScreenAt = 0;   // (the display of the gesture that began last)
+// (gMSWGestureScreen, gMSWGestureScreenAt: the display of the gesture that began last, declared with the home gesture's cards above, DMMSWCEOneDesktop)
 static BOOL DMMSWHolds(id o, id manager) {
     for (Class c = object_getClass(o); c && c != [NSObject class]; c = class_getSuperclass(c)) {
         unsigned n = 0; Ivar *ivs = class_copyIvarList(c, &n);
@@ -5829,6 +5914,17 @@ static void DMMSWHookGestures(void) {
         MSHookMessageEx(ce, NSSelectorFromString(@"_hasPausedEnoughForFlyIn"), (IMP)DMMSWFlyInCE, (IMP *)&o_MSWFlyInCE);   // (its lift: DMMSWHookActivation)
         gMSWDiagGestures = [gMSWDiagGestures stringByAppendingString:@",ce17"];
         DMLog(@"[macswitcher] gesture hook installed for Stage Manager's home gesture too (iPadOS 17+)");
+        // (308: no card waiting by the edge is drawn while the gesture is ours, DMMSWOpacityCE -- only where its three methods and the two ivars
+        //  are as read on 18.5; else as before, and the diagnostic line says so)
+        Ivar cs = class_getInstanceVariable(ce, "_selectedAppLayout"), ct = class_getInstanceVariable(ce, "_translation");
+        if (cs && ivar_getTypeEncoding(cs)[0] == '@' && ct && !strncmp(ivar_getTypeEncoding(ct), "{CGPoint=", 9)   // (read on 18.5: {CGPoint="x"d"y"d})
+            && DMMSWHasMethod(ce, @"opacityForLayoutRole:inAppLayout:atIndex:", @"d@:q@Q")
+            && DMMSWHasMethod(ce, @"frameForIndex:", @"{CGRect={CGPoint=dd}{CGSize=dd}}@:Q") && DMMSWHasMethod(ce, @"containerViewBounds", @"{CGRect={CGPoint=dd}{CGSize=dd}}@:")) {
+            gMSWSelIvCE = cs; gMSWTransIvCE = ct;
+            MSHookMessageEx(ce, NSSelectorFromString(@"opacityForLayoutRole:inAppLayout:atIndex:"), (IMP)DMMSWOpacityCE, (IMP *)&o_MSWOpacityCE);
+            gMSWDiagGestures = [gMSWDiagGestures stringByAppendingString:@",cecards"];
+            DMLog(@"[macswitcher] Stage Manager's home gesture: no iPadOS card waiting by the edge is drawn while the gesture is ours");
+        } else DMLog(@"[macswitcher] Stage Manager's home gesture's cards are not as expected here: its cards are drawn as before");
     }
 }
 // The StatusBar diagnostic record's Mac Switcher line (untested iPadOS: StatusBar.x DMSBDiagFlush). Compact, no spaces: on, self-check, the

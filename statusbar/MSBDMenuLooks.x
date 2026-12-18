@@ -155,7 +155,7 @@ static const CGFloat kCtxMaxRowH = 40.0;   // (the taller of the two: rows at or
 static const void *kCtxCompactKey = &kCtxCompactKey;
 static const void *kCtxLeadKey = &kCtxLeadKey;   // (on a row's title-stack leading constraint: @[UIKit's own constant, the one set here])
 static const CGFloat kCtxSignedLead = 20.0;      // (UIKit's title inset past this leaves room for a sign before the title; a plain row's is under it)
-// Settings > Status Bar > App Menus > Haptic Touch Menus: Mac (the default) or Stock (iPadOS's own menus, 28 Sep). Read at most every 2 s, so a
+// App Menus > Haptic Touch Menus (with the Home Screen settings since 1.9.0.1; the Status Bar page before): Mac (the default) or Stock (iPadOS's own menus, 28 Sep). Read at most every 2 s, so a
 // change applies to the next menu. (debug: /tmp/msb-ctx-stock = the stock look, to compare)
 static BOOL DMContextMenuTheme(void) {
     static BOOL on = YES; static CFTimeInterval readAt = -10;

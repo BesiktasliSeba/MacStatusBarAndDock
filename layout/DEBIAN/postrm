@@ -16,7 +16,7 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f "$S/eject-answer" "$S"/.eject-answer.* "$S/eject-dryrun"   # (a drive's eject for Finder: the last answer, and the debug test switch)
     rm -f "$S/iclean-answer" "$S"/.iclean-answer.* "$S/iclean-dryrun"   # (iCleaner in Finder, common/ICleaner.h: the last answer, and the debug test switch)
     # >>> webapps (1.9.0 WA3: the prerm's msbdwebapp uninstall-all deleted the web apps, the engine and the record; the tool's own files here)
-    rm -f "$S/webapp-answer" "$S"/.webapp-answer.* /var/jb/var/log/msbdwebapp.log /var/jb/var/log/msbdwebapp.log.old
+    rm -f "$S"/webapp-answer* "$S"/.webapp-answer* /var/jb/var/log/msbdwebapp.log /var/jb/var/log/msbdwebapp.log.old   # (314: one answer per request)
     rm -f /var/jb/var/lib/macstatusbaranddock/.webapps.lock /var/jb/var/lib/macstatusbaranddock/engine-test.plist
     # <<< webapps
     rm -f /var/jb/var/lib/macstatusbaranddock/chargelimit.plist /var/jb/var/log/msbdcharge.log /var/jb/var/log/msbdcharge.log.old   # (the Charge Limit's job: its state and log)

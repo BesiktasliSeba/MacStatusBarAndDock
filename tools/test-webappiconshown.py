@@ -37,7 +37,13 @@ check(running != "" and "IconShownNote" not in running, "the app running (ok lat
 tail = icon[icon.find('return @"ok later (the web app is running)";\n    }'):]
 check("\n    if (rc == 0) { unlink(pending.fileSystemRepresentation); IconShownNote(appID); }\n" in tail,
       "the app not running: a registration that worked does not tell SpringBoard")
-check(tm.count("IconShownNote(appID)") == 2, "the tool tells SpringBoard somewhere else too (%d calls)" % tm.count("IconShownNote(appID)"))
+# (307: Rename registers the same way: told only after its own registration worked, never while the app runs)
+ren = body(tm, "static NSString *Rename(NSString *appID, NSString *name) {", "\n}\n")
+ren_running = body(ren, "    if (AppRunsFrom(physical, 0)) {   // (291d: never registered while it runs)", 'return @"ok later (the web app is running)";')
+check(ren_running != "" and "IconShownNote" not in ren_running
+      and "\n    int rc = UICache(@\"-p\", physical);\n    if (rc == 0) { unlink(pending.fileSystemRepresentation); IconShownNote(appID); }\n" in ren,
+      "307: Rename tells SpringBoard only after a registration that worked, never while the app runs")
+check(tm.count("IconShownNote(appID)") == 3, "the tool tells SpringBoard somewhere else too (%d calls)" % tm.count("IconShownNote(appID)"))
 
 # ---- NF-4, the tool: Delete drops a pending mark before it ends the app; a failed delete puts it back ----
 rm = body(tm, "static NSString *RemoveOne(NSDictionary *rec, NSString *appID, NSDictionary **recOut, BOOL alsoEngine) {", "\nstatic NSString *Remove(")

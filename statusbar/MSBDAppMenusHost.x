@@ -867,7 +867,13 @@ MSBD_MENU_BAR_SHARED void DMOpenAppOwnMenu(UIButton *btn) {
     NSString *barKey = nil; BOOL otherBar = NO;   // (B69: the app of this bar's own display -- its own menus; the iPad alone: the active app, as before)
     SBApplication *barApp = DMExternalScreenOf(btn) || DMBarFrontTV() ? DMBarFrontOfTitle(btn, &barKey, &otherBar) : nil;
     NSString *bundle = [(otherBar ? barApp : DMActiveApp()) bundleIdentifier];
-    if (!bundle.length || !gAMOn) { if (kept) DMCloseOverlay(); return; }
+    // (309: View of ours with no app's answer to wait for -- Show Apps' Own Menus off, our own window or the Home Screen in front --: it opens at
+    //  once, Fix View to First Page alone; the layout put it in, AppMenuRules.h MSBDAppMenuOursView. Our own window in front on the iPad's bar:
+    //  the app behind it is still the active app, but the bar names our window, as the layout's front app, DMBarFrontToday)
+    //  332 (review 329 309-F2): never on another display's bar -- the layout puts no View of ours there (AppMenuRules.h MSBDAppMenuOursView): its
+    //  View is that display's app's own, also while one of our windows is the iPad's active one and that display is in use)
+    BOOL ours = !DMExternalScreenOf(btn) && [menu isEqualToString:kMSBDAppMenuView] && (!gAMOn || !bundle.length || (!otherBar && DMNativeActiveApp() != nil));
+    if (!ours && (!bundle.length || !gAMOn)) { if (kept) DMCloseOverlay(); return; }
     __weak UIView *weakFg = fg, *weakKept = kept;
     __weak UIButton *weakBtn = btn;
     BOOL switching = kept != nil;
@@ -885,13 +891,15 @@ MSBD_MENU_BAR_SHARED void DMOpenAppOwnMenu(UIButton *btn) {
             b = i < kMSBDAppMenuSlots ? objc_getAssociatedObject(f, &gAMButtonKeys[i]) : nil;
         }
         if (!b || b.hidden) { DMLog([NSString stringWithFormat:@"[appmenus] %@ menu of %@ not shown any more: not opened", menu, bundle]); if (switching) DMCloseOverlay(); return; }
-        NSArray *items = DMAMRows(bundle, menu);
+        NSArray *items = ours ? @[] : DMAMRows(bundle, menu);
+        if ([menu isEqualToString:kMSBDAppMenuView]) items = MSBDLockFirstPageViewMenuRows(items, b);   // (309: Fix View to First Page at its end; ours: alone)
         if (!items.count) items = @[[[DMRow alloc] initWithTitle:@"Nothing here right now" enabled:NO handler:nil]];
         if (switching) DMMenuSwitchBegin();   // (the kept menu gives way now, as any switch: MSBDMenuSwitchFor)
         DMPresentMenu(b, &gAMLabelKeys[i], &gAMPillKeys[i], items);
         if (switching) DMMenuSwitchEnd();
         DMLog([NSString stringWithFormat:@"[appmenus] %@ menu of %@ opened (%lu rows)", menu, bundle, (unsigned long)items.count]);
     };
+    if (ours) { gAMPendingOpen = nil; gAMPendingBundle = nil; open(); return; }   // (an earlier title's open still waiting gives way, as below)
     gAMPendingBundle = [bundle copy]; gAMPendingOpen = [open copy];
     DMAMAsk(bundle, YES);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{

@@ -2,7 +2,7 @@
 # FEATURE: finder-native
 # Mac test of sorting in Finder (1.8.4.2 item 4): the rules (common/FinderSort.h, test-findersort.c) and the wiring in SpringBoard (statusbar/
 # Finder.h, StatusBar.x) and Settings (Root.plist): a list column's header sorts by it, again the other way round, with the chevron; View > Sort By
-# (the menu bar's View menu, the window's menu on empty space) for the icons too; the choice kept per folder; Keep Folders on Top in Settings > Finder;
+# (the menu bar's View menu, the window's menu on empty space) for the icons too; the choice kept per folder; Keep Folders on Top in Settings > Desktop > Finder (305: the Finder group moved there from the Status Bar page);
 # sorting by size works out every folder's size and follows them as they come in, the first item on screen kept in its place.
 set -e
 cd "$(dirname "$0")"
@@ -13,7 +13,7 @@ clang -O0 -Wall -o "$W/tfso" test-findersort.c && "$W/tfso" || fails=1
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
 m() { awk -v h="$2" '!p && index($0, h) == 1 {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one method of a file, from its first line
-mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; H=../statusbar/MSBDNativeWindowFinder.m; X="$W/sb0/StatusBar.x"; C=../common/FinderSort.h; P=../statusbar/macstatusbarprefs/Resources/Root.plist
+mkdir -p "$W/sb0"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' ../statusbar/StatusBar.x; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x"; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' ../statusbar/StatusBar.x; } > "$W/sb0/StatusBar.x"; H=../statusbar/MSBDNativeWindowFinder.m; X="$W/sb0/StatusBar.x"; C=../common/FinderSort.h; P=../statusbar/macstatusbarprefs/Resources/Desktop.plist
 check "Finder includes the rules" "grep -q '#include \"../common/FinderSort.h\"' $H"
 check "the listing: Date Created and Date Added read with the rest (files, iCloud placeholders, On My iPad's app folders, 1.9.0 WA5's web apps in Applications); each item's place in the folder's own order (None) and by name kept on it" \
   "fn $H 'static NSArray<DMFinderItem *> *DMFinderList(NSString *path, BOOL hidden, NSError **err) {' | grep -q 'NSURLIsSymbolicLinkKey, NSURLCreationDateKey, NSURLAddedToDirectoryDateKey\];' \
@@ -52,7 +52,7 @@ check "  ... and the Mac's Sort By submenu in the window's menu on empty space, 
   "grep -q 'menuWithTitle:@\"Sort By\" image:\[UIImage systemImageNamed:@\"arrow.up.arrow.down\"\]' $H \
    && grep -q 's.state = now.key == key ? UIMenuElementStateOn : UIMenuElementStateOff;' $H \
    && fn $H 'static NSArray *DMFinderMenuRows(UIMenu *menu, UIControl *o) {' | grep -q 'if (a.state == UIMenuElementStateOn) r.checked = YES;'"
-check "Keep Folders on Top: Settings > Finder, off by default, right after Finder's own switch; posted as Finder's settings" \
+check "Keep Folders on Top: Settings > Desktop > Finder, off by default, right after Finder's own switch; posted as Finder's settings" \
   "python3 -I -c \"import plistlib,sys; it=plistlib.load(open('$P','rb'))['items']; ids=[x.get('id') for x in it]; i=ids.index('FINDER_FOLDERS_ON_TOP'); s=it[i]; sys.exit(0 if s['key']=='finderFoldersOnTop' and s['default'] is False and s['cell']=='PSSwitchCell' and s['label']=='Keep Folders on Top' and s['defaults']=='com.besiktasliseba.macstatusbar' and s['PostNotification']=='com.besiktasliseba.macstatusbar.finder.pref' and ids[i-1]=='FINDER' and ids[i-2]=='FINDER_GROUP' else 1)\""
 check "  ... SpringBoard reads it with Finder's settings and sorts every window again" \
   "fn $H 'static void DMFinderSortReadPrefs(void) {' | grep -q 'CFPreferencesCopyValue(CFSTR(\"finderFoldersOnTop\"), MSB_DOMAIN' \

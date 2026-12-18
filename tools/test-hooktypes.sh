@@ -5,6 +5,7 @@
 # 2. Every hook declaration of LockStatusBar.x and MacLockScreen.x, compiled (hooktypes.py gen), against iPadOS 15.6.1 / 16.7.7 / 17.5.1 / 18.5's
 #    methods read from Apple's IPSWs (hooktypes-ipados.txt), and each guarded group's kHookSigs table against its declarations.
 # 3. The wiring: every guarded group's %init behind its check. 4. Made-to-fail copies (the test build's declaration among them): each must fail.
+# (307: Web Apps' Delete App and Rename, statusbar/MSBDWebAppHome.m's MSHookMessageEx hooks and typed calls, and MSBDWebAppDock.m's label call.)
 # MSBD_TEST_LSB / MSBD_TEST_MLS / MSBD_TEST_HT: other copies of the sources.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
@@ -174,6 +175,136 @@ hmut "a third hook outside the table" h18 '    g18Hooked = o18Insets != NULL && 
     g18Hooked = o18Insets != NULL && o18Layout != NULL;'
 hmut "iPadOS 18.5's own types changed under the table" data '18.5	-[CSCombinedListViewController _updateListViewContentInset]	v16@0:8' '18.5	-[CSCombinedListViewController _updateListViewContentInset]	B16@0:8'
 hmut "the inherited layout method not read for 18.5" data '18.5	-[NCNotificationStructuredListViewController viewDidLayoutSubviews]	v16@0:8	inherited' '17.5.1	-[NCNotificationStructuredListViewController viewDidLayoutSubviews]	v16@0:8	inherited'
+
+# 307: a web app's Delete App and Rename (statusbar/MSBDWebAppHome.m) hook with MSHookMessageEx after checking each method's types, and read
+# SpringBoard's getters only in the shape they check; the Dock's label pass (MSBDWebAppDock.m) calls -[SBIconView _updateLabel] the same way.
+echo "== web app icons' Delete App and Rename (307)"
+WHM=${MSBD_TEST_WHM:-../statusbar/MSBDWebAppHome.m}; WDM=${MSBD_TEST_WDM:-../statusbar/MSBDWebAppDock.m}
+whome() {   # $1 MSBDWebAppHome.m, $2 MSBDWebAppDock.m, $3 the type data: PASS / FAIL lines; status 0 = all pass
+  python3 -I - "$1" "$2" "$3" <<'PY3'
+import re, sys
+sys.path.insert(0, ".")
+from hooktypes import bare
+src, dock, data = open(sys.argv[1]).read(), open(sys.argv[2]).read(), sys.argv[3]
+VERS = ["15.6.1", "16.7.7", "17.5.1", "18.5"]
+fails = 0
+def say(ok, msg):
+    global fails
+    print(("PASS  " if ok else "FAIL  ") + msg)
+    fails += 0 if ok else 1
+real = {}
+for line in open(data):
+    if line.strip() and not line.startswith("#"):
+        p = line.rstrip("\n").split("\t")
+        real.setdefault(p[1], {})[p[0]] = p[2]
+def asread(key, ty):   # the full types string, as the runtime reports it: the same on all four versions
+    have = real.get(key, {})
+    bad = [v for v in VERS if have.get(v) != ty]
+    return not bad, "%s %s: %s" % (key, ty, "iPadOS's on all four" if not bad else "NOT iPadOS's on " + ", ".join(bad))
+def body(text, head):
+    m = re.search(re.escape(head) + r"(.*?)\n\}", text, re.S)
+    return m.group(1) if m else ""
+C = {"void": "v", "id": "@", "SEL": ":", "BOOL": "B", "unsigned long long": "Q", "NSString*": "@", "NSDictionary*": "@"}
+def enc(ret, args):   # a C function's or function pointer's types (bare); a block is an object pointer
+    out = C.get(ret.strip(), "?")
+    for a in args.split(","):
+        a = a.strip()
+        k = a if a in C else (a[:a.rindex("*") + 1].replace(" ", "") if "*" in a else a.rsplit(" ", 1)[0].strip())
+        out += C.get(k, "?")
+    return out
+def bare_abi(ty): return bare(ty).replace("@?", "@")
+# the two hook helpers and the one shape check: the method's whole types string compared, the hook made only after it
+say(re.search(r'static BOOL WHShape\(Method m, const char \*types\) \{ const char \*t = m \? method_getTypeEncoding\(m\) : NULL; return t && !strcmp\(t, types\); \}', src) is not None,
+    "WHShape compares the method's whole types string")
+hi, hc = body(src, "static BOOL WHHookInstance("), body(src, "static BOOL WHHookClass(")
+say(re.search(r"if \(!c \|\| !WHShape\(class_getInstanceMethod\(c, sel_registerName\(sel\)\), types\)\) \{[^\n]*return NO; \}\s*MSHookMessageEx\(c, sel_registerName\(sel\), hook, orig\);", hi) is not None,
+    "WHHookInstance hooks the instance method only after its types are checked")
+say(re.search(r"if \(!c \|\| !WHShape\(class_getClassMethod\(c, sel_registerName\(sel\)\), types\)\) \{[^\n]*return NO; \}\s*MSHookMessageEx\(object_getClass\(c\), sel_registerName\(sel\), hook, orig\);", hc) is not None,
+    "WHHookClass hooks the class method only after its types are checked")
+say(src.count("MSHookMessageEx(") == 3 and src.count("extern void MSHookMessageEx(") <= 1, "no MSHookMessageEx outside the two helpers (%d)" % src.count("MSHookMessageEx("))
+say(re.search(r"^\s*%(hook|group|init|ctor)", src, re.M) is None and "NSSelectorFromString" not in src and "performSelector" not in src and "valueForKey" not in src,
+    "no Logos hook, no untyped call by name")
+# every hook: its class's method as read on 15.6.1 to 18.5, its function and original written with those types
+hooks = re.findall(r'WHHook(Instance|Class)\("(\w+)", "([^"]+)", "([^"]+)", \(IMP\)(\w+), \(IMP \*\)&(\w+)\)', src)
+say(len(hooks) == 6 and src.count("WHHookInstance(\"") + src.count("WHHookClass(\"") == 6, "six hooks (%d)" % len(hooks))
+for kind, c, sel, ty, fn, orig in hooks:
+    key = "%s[%s %s]" % ("-" if kind == "Instance" else "+", c, sel)
+    # (the App Library's pod icon view has no +activateShortcut:... of its own in the four IPSWs' symbols: class_getClassMethod finds SBIconView's)
+    readkey = "+[SBIconView %s]" % sel if c == "SBHLibraryCategoryPodIconView" else key
+    ok, msg = asread(readkey, ty)
+    say(ok, "hook %s: %s" % (key, msg))
+    f = re.search(r"^static ([\w ]+?) %s\(([^)]*)\) \{" % re.escape(fn), src, re.M)
+    o = re.search(r"^static ([\w ]+?) \(\*%s\)\(([^)]*)\);" % re.escape(orig), src, re.M)
+    fe, oe = (enc(f.group(1), f.group(2)) if f else "-"), (enc(o.group(1), o.group(2)) if o else "-")
+    say(fe == bare_abi(ty) and oe == bare_abi(ty), "%s hooked by %s, original %s: written as %s / %s, iPadOS's %s" % (key, fn, orig, fe, oe, bare_abi(ty)))
+start = body(src, "static void WHStart(void) {")
+pre = re.search(r"BOOL del = (.*?);\n", start, re.S)
+pre = set(re.findall(r'WHShape\(class_getInstanceMethod\(objc_getClass\("(\w+)"\), sel_registerName\("([^"]+)"\)\), "([^"]+)"\)', pre.group(1))) if pre else set()
+dl = re.search(r"if \(del\) \{\s*del = (.*?);\s*\}", start, re.S)
+dl = set((c, s, t) for k, c, s, t, _, _ in re.findall(r'WHHook(Instance|Class)\("(\w+)", "([^"]+)", "([^"]+)", \(IMP\)(\w+), \(IMP \*\)&(\w+)\)', dl.group(1))) if dl else set()
+say(len(dl) == 3 and pre == dl and start.index("BOOL del =") < start.index("if (del) {"),
+    "Delete App's three hooks go in together, only after all three are checked (%d checked, %d hooked)" % (len(pre), len(dl)))
+say(re.search(r'BOOL ren = WHHookInstance\("SBIconView", "applicationShortcutItems", [^;]*&& WHHookClass\("SBIconView", "activateShortcut:withBundleIdentifier:forIconView:"', start, re.S) is not None
+    and re.search(r'if \(ren && objc_getClass\("SBHLibraryCategoryPodIconView"\)\)\s*WHHookClass\("SBHLibraryCategoryPodIconView"', start) is not None,
+    "Rename's row and its tap go in together; the App Library's only with them")
+# every getter and call read typed: the method as read, the call written with its types
+CALLS = {"displayName": ["-[SBApplication displayName]"], "bundleIdentifier": ["-[FBSBundleInfo bundleIdentifier]", "-[SBApplication bundleIdentifier]"],
+         "bundleURL": ["-[FBSBundleInfo bundleURL]"], "_appLibraryObserver": ["-[SBApplicationController _appLibraryObserver]"],
+         "suspendCalloutsAssertionWithReason:": ["-[SBApplicationLibraryObserver suspendCalloutsAssertionWithReason:]"],
+         "applicationWithBundleIdentifier:": ["-[SBApplicationController applicationWithBundleIdentifier:]"],
+         "applicationBundleIdentifierForShortcuts": ["-[SBIconView applicationBundleIdentifierForShortcuts]"]}
+typed = re.findall(r'WHTyped\([^"\n]*?, "([^"]+)", "([^"]+)"\)', src)
+typed += re.findall(r'sel_registerName\("([^"]+)"\)\) : NULL;\s*(?:return |id \w+ = )WHShape\(\w+, "([^"]+)"\)', src)
+say(len(typed) >= 8, "%d typed reads and calls" % len(typed))
+wt = body(src, "static id WHTyped(id o, const char *sel, const char *types) {")
+say("WHShape(m, types) ? ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName(sel)) : nil;" in wt, "WHTyped calls a getter only in the shape it checks")
+for sel, ty in typed:
+    keys = CALLS.get(sel)
+    if not keys:
+        say(False, "%s read as %s: not one of the methods read from the IPSWs" % (sel, ty)); continue
+    for k in keys:
+        ok, msg = asread(k, ty)
+        say(ok, "call %s" % msg)
+for ret, args, sel in re.findall(r'\(\((\w+) \(\*\)\(([^)]*)\)\)objc_msgSend\)\(\w+, sel_registerName\("([^"]+)"\)', src):
+    want = [ty for s, ty in typed if s == sel]
+    say(bool(want) and all(enc(ret, args) == bare_abi(t) for t in want), "the call of %s written as %s, its check %s" % (sel, enc(ret, args), want or "none"))
+for sel, ty in typed:
+    if ty != "@16@0:8" and not re.search(r'objc_msgSend\)\(\w+, sel_registerName\("%s"\)' % re.escape(sel), src):
+        say(False, "%s checked as %s but not called with those types" % (sel, ty))
+named = set(re.findall(r'sel_registerName\("([^"]+)"\)', src)) | set(s for s, _ in typed)
+known = set(CALLS) | set(s for _, _, s, _, _, _ in hooks)
+say(named <= known, "every selector it names is hooked or read typed%s" % (": NOT " + ", ".join(sorted(named - known)) if named - known else ""))
+# the Dock's label pass: -[SBIconView _updateLabel] only in its shape
+vc = body(dock, "static BOOL WDVoidCall(id o, SEL s) {")
+say('if (!t || strcmp(t, "v16@0:8")) return NO;' in vc and "((void (*)(id, SEL))objc_msgSend)(o, s);" in vc, "the Dock's void call checks v16@0:8 before calling")
+ok, msg = asread("-[SBIconView _updateLabel]", "v16@0:8")
+say(ok and 'WDVoidCall(v, NSSelectorFromString(@"_updateLabel"))' in dock, "label pass %s" % msg)
+sys.exit(1 if fails else 0)
+PY3
+}
+whome "$WHM" "$WDM" "$DATA" > "$W/whome.out" 2>&1 || rc=1
+cat "$W/whome.out"
+wmut() {   # $1 name, $2 which (home|dock|data), $3 old, $4 new: the copy must fail
+  rm -rf "$W/wm"; mkdir -p "$W/wm"; cp "$WHM" "$W/wm/h.m"; cp "$WDM" "$W/wm/d.m"; cp "$DATA" "$W/wm/t.txt"
+  local f; case $2 in home) f="$W/wm/h.m";; dock) f="$W/wm/d.m";; data) f="$W/wm/t.txt";; esac
+  python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2]) >= 1; open(sys.argv[1], "w").write(s.replace(sys.argv[2], sys.argv[3], 1))' "$f" "$3" "$4" 2>/dev/null \
+    || { echo "FAIL  made to fail ($1): the line to change is gone"; rc=1; return; }
+  if whome "$W/wm/h.m" "$W/wm/d.m" "$W/wm/t.txt" > "$W/wm/out" 2>&1; then echo "FAIL  made to fail ($1): the test still passes"; rc=1
+  else echo "PASS  made to fail ($1): caught ($(grep '^FAIL' "$W/wm/out" | head -1 | cut -c7-150))"; fi
+}
+wmut "the uninstall request hooked with an int options" home '"v40@0:8@16Q24@?32", (IMP)WHRequest' '"v40@0:8@16i24@?28", (IMP)WHRequest'
+wmut "the hook function written with another answer" home 'static unsigned long long WHCapability(id self, SEL _cmd) {' 'static BOOL WHCapability(id self, SEL _cmd) {'
+wmut "an original written without the completion" home 'static void (*o_WHRequest)(id, SEL, id, unsigned long long, id);' 'static void (*o_WHRequest)(id, SEL, id, unsigned long long);'
+wmut "a hook made before its types are checked" home '    if (!c || !WHShape(class_getInstanceMethod(c, sel_registerName(sel)), types)) { WHLog(@"-[%s %s] is not as read on 15.6.1-18.5: not hooked", cls, sel); return NO; }
+    MSHookMessageEx(c, sel_registerName(sel), hook, orig);' '    if (!c) return NO;
+    MSHookMessageEx(c, sel_registerName(sel), hook, orig);
+    if (!WHShape(class_getInstanceMethod(c, sel_registerName(sel)), types)) { WHLog(@"-[%s %s] is not as read on 15.6.1-18.5: not hooked", cls, sel); return NO; }'
+wmut "Delete App's capability hooked without the other two checked" home '        && WHShape(class_getInstanceMethod(objc_getClass("SBApplicationController"), sel_registerName("uninstallApplication:")), "v24@0:8@16");' ';'
+wmut "a getter read without its check" home 'WHTyped(info, "bundleURL", "@16@0:8")' 'WHTyped(info, "bundleURLForUnknown", "@16@0:8")'
+wmut "a call written with another argument" home '((id (*)(id, SEL, id))objc_msgSend)(c, sel_registerName("applicationWithBundleIdentifier:"), bundleID)' '((id (*)(id, SEL, BOOL))objc_msgSend)(c, sel_registerName("applicationWithBundleIdentifier:"), bundleID)'
+wmut "the label call without its shape check" dock 'if (!t || strcmp(t, "v16@0:8")) return NO;' 'if (!t) return NO;'
+wmut "iPadOS 16.7.7's uninstall request read with other types" data '16.7.7	-[SBApplicationController requestUninstallApplicationWithBundleIdentifier:options:withCompletion:]	v40@0:8@16Q24@?32' '16.7.7	-[SBApplicationController requestUninstallApplicationWithBundleIdentifier:options:withCompletion:]	v32@0:8@16@?24'
+wmut "the App Library's tap hook without SBIconView's read" data '18.5	+[SBIconView activateShortcut:withBundleIdentifier:forIconView:]	v40@0:8@16@24@32' '18.5	+[SBIconView activateShortcutX:withBundleIdentifier:forIconView:]	v40@0:8@16@24@32'
 
 echo "== made-to-fail copies"
 mut() {   # $1 name, $2 which (l|m|h), then old / new pairs (each old must be there)

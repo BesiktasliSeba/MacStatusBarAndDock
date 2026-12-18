@@ -439,14 +439,39 @@ static kern_return_t SmcCall(const char *key, uint8_t op, uint32_t size, const u
     kern_return_t kr = IOConnectCallStructMethod(gSmcConn, 2, &p, sizeof p, out, &n);
     return kr ? kr : out->result ? kIOReturnError : KERN_SUCCESS;
 }
-static BOOL SmcChteHere(void) {
-    if (gSmcChte >= 0) return gSmcChte == 1;
-    gSmcChte = 0;
+static int gSmcOpened = -1;   // the AppleSMC user client: -1 not tried yet, 0 not to be had, 1 open (304: CHTE and AC-W share it)
+static BOOL SmcOpen(void) {
+    if (gSmcOpened >= 0) return gSmcOpened == 1;
+    gSmcOpened = 0;
     io_service_t s = IOServiceGetMatchingService(kIOMasterPortDefault, IOServiceMatching("AppleSMC"));
     if (!s) return NO;
     kern_return_t kr = IOServiceOpen(s, mach_task_self(), 0, &gSmcConn);
     IOObjectRelease(s);
     if (kr != KERN_SUCCESS) { gSmcConn = 0; return NO; }
+    gSmcOpened = 1;
+    return YES;
+}
+// 304: AC-W, the port iPad takes its power from (common/ChargeLimit.h MSBDChargeSmcTrustStep): -2 no reading (no such key, not a signed integer
+// of 1, 2 or 4 bytes, or the call failed), -1 no adapter, else the port. Read, never written.
+static int gSmcAcwSize = -1;   // its size when it is a signed integer (si8 / si16 / si32): -1 not looked at yet, 0 not usable here
+static int SmcAdapterPort(void) {
+    SmcParam out;
+    if (gSmcAcwSize < 0) {
+        gSmcAcwSize = 0;
+        if (!SmcOpen() || SmcCall("AC-W", 9, 0, NULL, &out) != KERN_SUCCESS) return -2;   // (9: the key's info)
+        uint32_t t = out.keyInfo.dataType, z = out.keyInfo.dataSize;
+        if ((z == 1 && t == ('s' << 24 | 'i' << 16 | '8' << 8 | ' ')) || (z == 2 && t == ('s' << 24 | 'i' << 16 | '1' << 8 | '6')) ||
+            (z == 4 && t == ('s' << 24 | 'i' << 16 | '3' << 8 | '2'))) gSmcAcwSize = (int)z;
+    }
+    if (!gSmcAcwSize || SmcCall("AC-W", 5, (uint32_t)gSmcAcwSize, NULL, &out) != KERN_SUCCESS) return -2;   // (5: read)
+    // (little-endian, as CHTE reads)
+    return gSmcAcwSize == 1 ? (int)(int8_t)out.bytes[0] : gSmcAcwSize == 2 ? (int)(int16_t)(out.bytes[0] | out.bytes[1] << 8)
+                            : (int)(int32_t)(out.bytes[0] | out.bytes[1] << 8 | out.bytes[2] << 16 | (uint32_t)out.bytes[3] << 24);
+}
+static BOOL SmcChteHere(void) {
+    if (gSmcChte >= 0) return gSmcChte == 1;
+    gSmcChte = 0;
+    if (!SmcOpen()) return NO;
     SmcParam out;
     if (SmcCall("CHTE", 9, 0, NULL, &out) != KERN_SUCCESS) return NO;   // (9: the key's info)
     // (a ui32 that can be written: attribute bit 0x40)
@@ -467,6 +492,7 @@ static BOOL SmcChteWrite(int v) {
 static BOOL SmcChteHere(void);
 static int SmcChteRead(void);
 static BOOL SmcChteWrite(int v);
+static int SmcAdapterPort(void);
 #endif
 // CHTE written and read back (on: marked in the state file first; off: the mark dropped once it reads 0). YES: it reads what was asked.
 static BOOL SmcHoldSet(BOOL on) {
@@ -967,6 +993,11 @@ static MSBDChargeAdapter gPlugOutAdapter;      // (common/ChargeLimit.h MSBDChar
 static MSBDChargeAdapter gCutAdapter;          // the adapter when our cut went up
 static double gCutStarted, gCutEndedOut;       // when our last cut went up; when one ended because the cable read as out
 static BOOL gCutMisread;                       // a cut ended as "cable out" but the cable read in right after: no new cut until it really comes out
+static MSBDChargeSmcTrust gSmcTrust;           // 304: whether the SMC's AC-W follows the cable here (common/ChargeLimit.h MSBDChargeSmcTrustStep)
+static int gSmcPort = -2;                      // ... AC-W at the last look that read it (-2: none read)
+static BOOL gSmcOutSaid, gSmcDoubtSaid;        // (said once: per cut; per run)
+static BOOL gAwakeRefusedSaid;                 // (said once while it lasts: no stay-awake on the battery, MSBDChargeAwakeOnBattery)
+static void SmcWatch(BOOL on);                 // (the SMC looked at every 10 s while the cut is up: below Evaluate)
 // 1.8.9.8 (179): the power source gone and back (common/ChargeLimit.h MSBDChargeBlipStep), and the mark for one that does it again and again
 static MSBDChargeBlips gBlips;
 static MSBDChargeAdapter gBlipAwayRead;        // what the battery service said while it was away (the log)
@@ -1107,6 +1138,29 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     BOOL ourCut = (gDown && gPrev == kMSBDChargeDown) || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30);
     MSBDChargeAdapter adapter = AdapterNow(b);
     int plugged = MSBDChargePlugged(raw, ourCut, gCutAdapter, adapter);
+    // 304: the SMC's own word on the adapter (AC-W) where it has followed the cable in this run (MSBDChargeSmcTrustStep), read on the SMC iPads
+    // while the cable reads in or our cut is up: under the cut its "no adapter" is the cable out, whatever the battery service still reads of the
+    // plug-in's adapter (the M2 on 16.6 read it for 50 minutes after the cable came out: MSBDChargePluggedUnderCut)
+    int smcPort = !gPMU && gBattery && (raw || ourCut) ? SmcAdapterPort() : -2;
+    int smcTrustWas = gSmcTrust.trust, smcStrikesWas = gSmcTrust.strikes;
+    MSBDChargeSmcTrustStep(&gSmcTrust, raw, ourCut, CutShown(b), gDown != 0, smcPort, now);
+    if ((gSmcTrust.strikes > smcStrikesWas && !gSmcDoubtSaid) || (gSmcTrust.trust == 2 && smcTrustWas != 2)) {
+        gSmcDoubtSaid = YES;
+        Log(@"the SMC's AC-W reads no adapter with the cable in (%d): its word on the cable is %@", smcPort,
+            gSmcTrust.trust == 2 ? @"not used in this run (twice in a row, 10 s or more apart)" :
+            gSmcTrust.trust == 1 ? @"still used (once: an adapter settling?; twice in a row and it is not used in this run)" : @"not used until it reads an adapter with the cable in");
+    }
+    if (smcPort >= -1) gSmcPort = smcPort;
+    int smcSays = MSBDChargeSmcSays(&gSmcTrust, smcPort);
+    if (smcSays == 1) gSmcOutSaid = NO;
+    if (plugged && !MSBDChargePluggedUnderCut(plugged, raw, ourCut, smcSays)) {   // (315: only a cable read in that the SMC takes out)
+        if (!gSmcOutSaid) {
+            gSmcOutSaid = YES;
+            Log(@"the SMC reads no adapter (AC-W %d) while the battery service still reads the plug-in's (%lld W, kind %llx) under our cut: the cable counts as out",
+                smcPort, adapter.watts, (unsigned long long)adapter.familyCode);
+        }
+        plugged = 0;
+    }
     int pluggedRead = plugged;   // (251: the cable as read, before the blip grace below)
     // The power source gone and back (common/ChargeLimit.h MSBDChargeBlipStep, 1.8.9.8): while our cut or hold is up, the adapter gone counts as
     // in for MSBD_CHARGE_BLIP_GRACE (looked at again when it ends) -- nothing let go, no new plug-in; the same adapter back by then is a blip, and
@@ -1161,9 +1215,10 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     BOOL plugInOver = blip == kMSBDBlipOut || MSBDChargePlugInOver(pluggedRead, gPlugOutSince, now, gPlugOutAdapter, adapter);
     if (pluggedRead) gPlugOutSince = 0;
     if (ourCut && !plugged) {
-        gCutEndedOut = now;
-        Log(@"the cable came out during the cut (adapter %lld W, kind %llx -> %lld W, kind %llx)", gCutAdapter.watts, (unsigned long long)gCutAdapter.familyCode,
-            adapter.watts, (unsigned long long)adapter.familyCode);
+        // (304: the SMC's no adapter is the cable out for real: the same adapter back later is a plug-in, never "read as out but is in")
+        gCutEndedOut = smcSays == 0 ? 0 : now;
+        Log(@"the cable came out during the cut (adapter %lld W, kind %llx -> %lld W, kind %llx%@)", gCutAdapter.watts, (unsigned long long)gCutAdapter.familyCode,
+            adapter.watts, (unsigned long long)adapter.familyCode, smcSays == 0 ? @"; the SMC: no adapter" : @"");
     }
     if (!ourCut && raw && gCutEndedOut > 0) {
         // (1.8.9.8: not for an unstable source -- its own rule cuts -- nor for another adapter: a real unplug and plug-in)
@@ -1295,8 +1350,11 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
             if (gDown && held && ![held containsObject:@"DisableInflow"]) { Log(@"powerd no longer holds our cut (restarted?): raised again"); Lower(&gDown); }
             if (!gDown) {
                 if (gPrev != kMSBDChargeDown) {
-                    gCutAdapter = adapter; gCutStarted = now;
-                    Log(@"adapter when the cut goes up: %lld W, kind %llx, ID %lld", adapter.watts, (unsigned long long)adapter.familyCode, adapter.adapterID);
+                    gCutAdapter = adapter; gCutStarted = now; gSmcOutSaid = NO;
+                    Log(@"adapter when the cut goes up: %lld W, kind %llx, ID %lld; the SMC's AC-W %@", adapter.watts, (unsigned long long)adapter.familyCode, adapter.adapterID,
+                        smcPort < -1 ? @"not read" : [NSString stringWithFormat:@"%d (%@)", smcPort, gSmcTrust.trust != 1 ? @"not used: it has not read an adapter with the cable in" :
+                                                      gSmcTrust.cutSeen ? @"it follows the cable: looked at during the cut" :
+                                                      @"it follows the cable: looked at during the cut, used once it reads the adapter under it"]);
                 }
                 gDown = Raise(@"DisableInflow", @"MacStatusBar&Dock Charge Limit (coming down to the limit)");
             }
@@ -1357,6 +1415,16 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
         }
     }
 #endif
+    // 304: no stay-awake on the battery, whatever the decision's cable says (common/ChargeLimit.h MSBDChargeAwakeOnBattery: the SMC's no adapter,
+    // or the cable read out with no cut of ours up, showing or just ended, and no blip grace)
+    if (o.keepAwake && MSBDChargeAwakeOnBattery(smcSays, raw, Int(b, @"ExternalConnected") == 1, ourCut, CutShown(b) != 0, gBlips.graced)) {
+        o.keepAwake = 0;
+        if (!gAwakeRefusedSaid) {
+            gAwakeRefusedSaid = YES;
+            Log(@"no stay-awake: on the battery (%@; %@ at %d %%)", smcSays == 0 ? @"the SMC reads no adapter" : @"the cable reads out, no cut of ours",
+                kActionNames[o.action], soc);
+        }
+    } else gAwakeRefusedSaid = NO;
     if (o.keepAwake) StayAwake(held, now); else StayAwakeOff();
     BOOL offLeftover = !wantCharge && (lo.hold || lo.cut || (lo.failed && gLeftoverInWaySince > 0));
     if (!inWay && !offLeftover && !(lo.failed && gLeftoverInWaySince > 0)) { gLeftoverInWaySince = 0; gLeftoverWhy = NULL; }
@@ -1513,6 +1581,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     SetTimer((plugged && holdOn) || gCutSeenSince > 0 || gLeftoverInWaySince > 0 || gSocLeft > 0 || (!wantCharge && (lo.failed || (gOwnCutEnded > 0 && now - gOwnCutEnded < 30))));
     // (218b: the battery service's own notes while our cut is up, in the 30 s after it ends and through the blip grace: common/ChargeLimit.h)
     BattServiceWatch(MSBDChargeServiceWatchOn(gDown && o.action == kMSBDChargeDown, gOwnCutEnded > 0 ? now - gOwnCutEnded : -1, gBlips.graced));
+    SmcWatch(MSBDChargeSmcWatchOn(gSmcTrust.trust, gDown && o.action == kMSBDChargeDown));   // (304)
     Publish(MSBDChargeStateWord(st, holdAt, plugged) | MSBDChargeWhyBits(whyNot, wi.watts));
     if (gaveUp) Evaluate(@"given up");   // (without what does not take, at once)
 } }
@@ -1527,6 +1596,25 @@ static void PowerLook(NSString *why) {   // (a note: looked at when what the job
     gPrefetchedBatteryProps = nil;
 }
 static void PowerSourceChanged(void *ctx) { @autoreleasepool { PowerLook(@"power source"); } }
+// ---- 304: the SMC looked at while the cut is up (common/ChargeLimit.h MSBDChargeSmcWatchOn): an unplug under the cut changes nothing iPadOS
+// notes and, on the M2, nothing the battery service says; the SMC's AC-W does. Every MSBD_CHARGE_SMC_LOOK s, one read of one key; a change between
+// an adapter and none is looked at at once. Ends at the first tick after the cut is over (and with the job: nothing at rest).
+static BOOL gSmcWatchArmed;
+static void SmcWatchTick(void) { @autoreleasepool {
+    gSmcWatchArmed = NO;
+    if (!MSBDChargeSmcWatchOn(gSmcTrust.trust, gDown && gPrev == kMSBDChargeDown)) return;
+    int port = SmcAdapterPort();
+    MSBDChargeSmcCutLook(&gSmcTrust, gDown != 0, port);   // (315: the adapter read under the cut: its word counts there)
+    BOOL changed = port >= -1 && gSmcPort >= -1 && (port >= 0) != (gSmcPort >= 0);
+    if (port >= -1) gSmcPort = port;   // (315: the tick's own reading, so a change is looked at once)
+    if (changed) Evaluate(@"the SMC");
+    SmcWatch(MSBDChargeSmcWatchOn(gSmcTrust.trust, gDown && gPrev == kMSBDChargeDown));
+} }
+static void SmcWatch(BOOL on) {
+    if (!on || gSmcWatchArmed) return;
+    gSmcWatchArmed = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(MSBD_CHARGE_SMC_LOOK * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SmcWatchTick(); });
+}
 // ---- 218b: the battery service's own notes while our cut is up (common/ChargeLimit.h MSBDChargeServiceWatchOn: why iPadOS's note does not tell
 // the job of an unplug then). IOKit's interest note on the battery service the job reads (AppleSmartBattery, AppleARMPMUCharger), on the main run
 // loop: a note whose adapter, cable or ExternalConnected differs from the job's last look (three properties read, not the whole service) is looked
@@ -1736,6 +1824,11 @@ int main(int argc, char **argv) {
                    [stFile[@"chteSet"] boolValue] ? " (set by the job)" : "",
                    !smcKnown ? "no" : [NSString stringWithFormat:@"%@, %.1f days ago%@", smcKnown[@"key"], (nowS - smcAt) / 86400,
                                        smcApplies ? @" (applies: the job holds with it)" : @" (not this build, or more than 7 days ago)"].UTF8String);
+            // (304: the SMC's own word on the adapter: the cable under the job's cut, where it follows the cable)
+            if (gBattery && !gPMU) {
+                int acw = SmcAdapterPort();
+                printf("the SMC's adapter port (AC-W): %s\n", acw < -1 ? "not here" : acw < 0 ? "-1 (no adapter)" : [NSString stringWithFormat:@"%d (an adapter)", acw].UTF8String);
+            }
             int jobSoc = gSoc, jobSmc = gSmcHold; gSoc = gBattery && !gPMU && socHere; gSmcHold = !gSoc && smcApplies;
             NSString *key = b ? HoldKey(b) : @"(no battery reading)";
             gSoc = jobSoc; gSmcHold = jobSmc;

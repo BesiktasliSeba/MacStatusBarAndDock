@@ -1262,6 +1262,10 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     if (amBundle) DMAMFrontSeenOn(frontApp, barTV != nil);   // (asked when it comes to the front, or while no answer from its process is in; each display's bar its own, B69 E)
     else if (gAMOn && !frontApp) DMAMFrontSeenOn(nil, barTV != nil);   // (none in front -- the Home Screen, our Finder window --: the same app coming back is asked again)
     NSArray<NSString *> *amWant = DMAMTitlesToLay(fg, amBundle);   // (kept as they are while one of our menus or panels is open: F-7)
+    // (309, KT 17 Dec: a View menu whatever is in front, as on a Mac, for Fix View to First Page: where the iPad's bar has no View for it -- Settings,
+    //  Show Apps' Own Menus off, our TextEdit, the Home Screen with Finder off -- one of ours among the app's titles, where a Mac's View goes;
+    //  an app's own View menu takes the row at its end. AppMenuRules.h MSBDAppMenuOursView, the opener DMOpenAppOwnMenu)
+    if (MSBDAppMenuOursView(barTV != nil, finderTitles, desktopView, appRight > 0)) amWant = MSBDAppMenuTitlesWithView(amWant);
     NSMutableArray<NSString *> *amShown = [NSMutableArray array];
     CGFloat amGap = kTitleGap * k, amReserve = 0;
     if (amWant.count) {
@@ -1378,7 +1382,10 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     }
     // (Scroll Menus That Don't Fit, 1.8.8.2: where the rule above left the app's last menus out, the titles between its name and our Go are a strip
     //  that scrolls instead, ours right after it (1.8.9.5) -- statusbar/MenuStrip.h; anywhere else it changes nothing)
-    DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, amBundle, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd);
+    //  332 (review 329 309-F1): View of ours with no app's titles -- Show Apps' Own Menus off, our own window or the Home Screen in front -- goes in
+    //  the strip too where it does not fit, as Settings' View of ours does with the switch on; the strip's place kept for what is in front)
+    NSString *stripKey = amBundle ?: ([amWant containsObject:kMSBDAppMenuView] ? ([frontApp bundleIdentifier] ?: @"(ours)") : nil);
+    DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, stripKey, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd);
     gDMNotchNow.n = 0;   // (the dots' zones are this layout's titles' only)
     objc_setAssociatedObject(fg, kAMShownKey, [amShown copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMAMHideSlots(fg, amShown.count);   // (the slots not used now: an app with fewer menus, another app, no room)

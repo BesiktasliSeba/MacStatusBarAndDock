@@ -14,6 +14,9 @@
 //    STColorForCategoryKey).
 //  - iPadOS 17-18, the SwiftUI page fed by SpaceAttribution: each SAAppSizer update's appData gets our rows, System Data's entry loses their
 //    total; the row names come from an LSApplicationRecord stand-in for our ids only, the icons from ISBundleIdentifierIcon (our ids only).
+// (1.9.0.1, brief 306) Web apps: each one a row as an app is (App Size: its bundle, Documents & Data: its data), the Web Engine one row; on 15-16
+// their bytes join Apple's Apps category (the bar's Apps), on 17-18 Apple's own hidden entry for a web app gives its Documents & Data (hold
+// MSBD_SI_WEBAPPS, common/StorageItems.h MSBDSIWebAppParts). A web app deleted since the last measurement loses its row at once.
 // Always on since 1.8.9.9 (no Settings switch; hold MSBD_SI_ON). Fail-open everywhere: the hold off, no fresh result, rows that do not fit in System Data (something counted twice), a class or selector
 // that is not there, an exception: the page stays exactly as Apple builds it. Nothing is written anywhere; no row can be deleted or offloaded.
 #import <UIKit/UIKit.h>
@@ -66,6 +69,27 @@ static uint64_t SIUsedNow(void) {
     struct statfs fs;
     return statfs("/private/var", &fs) == 0 ? MSBDSIUsed(fs.f_blocks, fs.f_bavail, fs.f_bsize) : 0;
 }
+// (1.9.0.1) A web app deleted since the result was made (its bundle gone), or the engine removed: its row goes at once, the rest stays (their bytes
+// are free now: nothing to take them out of). Only a folder that is not there (ENOENT) counts as gone.
+static NSArray<NSDictionary *> *SIRowsPresent(NSArray<NSDictionary *> *rows, uint64_t all, uint64_t *total) {
+    NSMutableArray *kept = nil; uint64_t sum = all;
+    for (NSUInteger i = 0; i < rows.count; i++) {
+        NSDictionary *r = rows[i]; int k = [r[@"kind"] intValue];
+        BOOL gone = NO;
+        if (k == kMSBDSIWebApp || k == kMSBDSIWebEngine) {
+            char p[PATH_MAX]; struct stat st;
+            if (k == kMSBDSIWebApp) snprintf(p, sizeof p, "/var/jb/Applications/%s.app", [r[@"app"] UTF8String]);
+            else strlcpy(p, MSBD_SI_WEBENGINE_DIR, sizeof p);
+            gone = lstat(p, &st) != 0 && errno == ENOENT;
+        }
+        if (gone && !kept) kept = [[rows subarrayWithRange:NSMakeRange(0, i)] mutableCopy];
+        if (gone) sum -= [r[@"bytes"] unsignedLongLongValue];
+        else [kept addObject:r];
+    }
+    if (kept && !kept.count) return nil;
+    if (total) *total = sum;
+    return kept ?: rows;
+}
 // The rows to show now and their total, or nil (switch off, no result, an incomplete or old one, anything not as the helper writes it).
 static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
     if (!gSIOn) return nil;
@@ -79,22 +103,31 @@ static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
             gSIComplete = [d[@"complete"] isKindOfClass:NSNumber.class] && [d[@"complete"] boolValue];
             gSIUsedThen = [d[@"used"] isKindOfClass:NSNumber.class] ? [d[@"used"] unsignedLongLongValue] : 0;
             NSMutableArray *ok = [NSMutableArray array]; uint64_t sum = 0;
-            BOOL bad = ![rows isKindOfClass:NSArray.class] || [d[@"v"] intValue] != 2;   // (2: each row says how many of its bytes are on the Preboot volume)
+            int v = [d[@"v"] isKindOfClass:NSNumber.class] ? [d[@"v"] intValue] : 0;
+            BOOL bad = ![rows isKindOfClass:NSArray.class] || (v != 2 && v != 3);   // (2: each row says how many of its bytes are on the Preboot volume; 3, 1.9.0.1: web app rows)
             for (NSDictionary *r in (bad ? @[] : rows)) {
                 if (![r isKindOfClass:NSDictionary.class]) { bad = YES; break; }
                 NSString *rid = r[@"id"], *name = r[@"name"], *info = r[@"info"], *app = r[@"app"]; NSNumber *bytes = r[@"bytes"], *kind = r[@"kind"], *pre = r[@"preboot"];
                 if (![rid isKindOfClass:NSString.class] || !MSBDSIIsOurs(rid.UTF8String) || ![name isKindOfClass:NSString.class] || !name.length
                     || ![bytes isKindOfClass:NSNumber.class] || !bytes.unsignedLongLongValue || ![kind isKindOfClass:NSNumber.class] || ![pre isKindOfClass:NSNumber.class]) { bad = YES; break; }
+                NSNumber *fixed = @0;
+                if (kind.intValue == kMSBDSIWebApp || kind.intValue == kMSBDSIWebEngine) {   // (1.9.0.1: App Size + Documents & Data = the row; a web app's id is its own)
+                    NSNumber *fx = r[@"fixed"], *dt = r[@"data"]; char wid[64];
+                    if (!MSBD_SI_WEBAPPS || v != 3 || ![fx isKindOfClass:NSNumber.class] || ![dt isKindOfClass:NSNumber.class]
+                        || fx.unsignedLongLongValue + dt.unsignedLongLongValue != bytes.unsignedLongLongValue
+                        || (kind.intValue == kMSBDSIWebApp && (!MSBDSIWebAppRowID(rid.UTF8String, wid, sizeof wid) || ![app isKindOfClass:NSString.class] || strcmp(wid, app.UTF8String) != 0))
+                        || (kind.intValue == kMSBDSIWebEngine && ![rid isEqualToString:@MSBD_SI_ID_PREFIX MSBD_SI_WEBENGINE_ID_PART])) { bad = YES; break; }
+                    fixed = fx;
+                }
                 [ok addObject:@{ @"id": rid, @"name": name, @"bytes": bytes, @"kind": kind, @"preboot": @(MIN(pre.unsignedLongLongValue, bytes.unsignedLongLongValue)),
-                                 @"info": [info isKindOfClass:NSString.class] ? info : @"", @"app": [app isKindOfClass:NSString.class] ? app : @"" }];
+                                 @"info": [info isKindOfClass:NSString.class] ? info : @"", @"app": [app isKindOfClass:NSString.class] ? app : @"", @"fixed": fixed }];
                 sum += bytes.unsignedLongLongValue;
             }
             if (!bad && ok.count) { gSIRows = ok; gSIRowsTotal = sum; }
             SISLog(@"result read: %lu rows, %.2f GB, complete %d, bad %d", (unsigned long)ok.count, sum / 1e9, gSIComplete, bad);
         }
         if (!gSIRows || !MSBDSIFresh(SIUsedNow(), gSIUsedThen, gSIComplete)) return nil;
-        if (total) *total = gSIRowsTotal;
-        return gSIRows;
+        return SIRowsPresent(gSIRows, gSIRowsTotal, total);
     }
 }
 // The part of the rows that comes out of iPadOS's figure on this iPadOS (their bytes on the Preboot volume, on 16 and later), the rest out of System Data.
@@ -133,6 +166,7 @@ static UIImage *SITile(int kind) {
         case kMSBDSITweaks: syms = @[ @"puzzlepiece.extension.fill", @"puzzlepiece.fill" ]; col = UIColor.systemPurpleColor; break;
         case kMSBDSIPackages: syms = @[ @"shippingbox.fill", @"archivebox.fill" ]; col = UIColor.systemBrownColor; break;
         case kMSBDSIMacOS: syms = @[ @"desktopcomputer", @"display" ]; col = UIColor.systemGrayColor; break;
+        case kMSBDSIWebEngine: syms = @[ @"globe", @"network" ]; col = UIColor.systemBlueColor; break;
         default: syms = @[ @"folder.fill" ]; col = UIColor.systemTealColor; break;
     }
     const CGFloat s = 60;
@@ -149,8 +183,13 @@ static UIImage *SITile(int kind) {
     if (img) @synchronized (gSILock) { cache[@(kind)] = img; }
     return img;
 }
+static NSString *SIInstalled(NSArray<NSString *> *ids);
 static UIImage *SIIcon(NSDictionary *row) {
     NSString *app = row[@"app"];
+    if ([row[@"kind"] intValue] == kMSBDSIWebEngine) {   // (1.9.0.1: Reynard's icon when it is installed: the engine is its Gecko; else a globe)
+        NSString *rey = SIInstalled(@[ @MSBD_SI_WEBENGINE_ICON_APP ]);
+        app = [rey isEqualToString:@MSBD_SI_WEBENGINE_ICON_APP] ? rey : nil;
+    }
     if (app.length && [UIImage respondsToSelector:@selector(_applicationIconImageForBundleIdentifier:format:scale:)]) {
         UIImage *i = [UIImage _applicationIconImageForBundleIdentifier:app format:2 scale:UIScreen.mainScreen.scale];
         if (i) return i;
@@ -250,16 +289,48 @@ static BOOL SIV1PageSystemData(long long cats, uint64_t *out) {
 }
 static NSMutableDictionary<NSString *, id> *gSIPseudo;   // (row id -> its pseudo app, made once)
 static Class gSIPseudoClass;
-static id SIVector(long long fixed, long long data) {
+static id SIVector3(long long fixed, long long data, long long purgeable) {
     Class sv = objc_getClass("STSizeVector");
     SEL s = sel_registerName("fixed:docsAndData:purgeable:");
-    return sv && [sv respondsToSelector:s] ? ((id (*)(id, SEL, long long, long long, long long))objc_msgSend)(sv, s, fixed, data, 0) : nil;
+    return sv && [sv respondsToSelector:s] ? ((id (*)(id, SEL, long long, long long, long long))objc_msgSend)(sv, s, fixed, data, purgeable) : nil;
+}
+static id SIVector(long long fixed, long long data) { return SIVector3(fixed, data, 0); }
+// (1.9.0.1) The web app rows' share of the rows (kinds 7 and 8): their total and their App Size part.
+static uint64_t SIWebShare(NSArray<NSDictionary *> *rows, uint64_t *fixed) {
+    uint64_t t = 0, f = 0;
+    for (NSDictionary *r in rows) {
+        int k = [r[@"kind"] intValue];
+        if (k != kMSBDSIWebApp && k != kMSBDSIWebEngine) continue;
+        t += [r[@"bytes"] unsignedLongLongValue]; f += [r[@"fixed"] unsignedLongLongValue];
+    }
+    if (fixed) *fixed = f;
+    return t;
+}
+// (1.9.0.1) Apple's Apps category with the web app rows added (App Size to its fixed part, the rest to its Documents & Data), or nil: no Apps
+// category, or Apple's own sum (userTotal) does not grow by exactly their bytes -- then they go to our category with the others, as before.
+static id SIAppsPlus(id apps, uint64_t web, uint64_t webFixed) {
+    long long f = SIS64(apps, "fixed"), dd = SIS64(apps, "docsAndData"), pg = SIS64(apps, "purgeable"), t = SIS64(apps, "userTotal");
+    if (!web || f < 0 || dd < 0 || pg < 0 || t < 0) return nil;
+    id v = SIVector3(f + (long long)webFixed, dd + (long long)(web - webFixed), pg);
+    return v && SIS64(v, "userTotal") == t + (long long)web ? v : nil;
+}
+static NSString *SIAppsCategoryKey(void) {   // (StorageSettings' STCategoryAppsKey: the Apps category, the bar's Apps)
+    NSString *const *k = (NSString *const *)dlsym(RTLD_DEFAULT, "STCategoryAppsKey");
+    return k && [*k isKindOfClass:NSString.class] ? *k : nil;
 }
 static NSDictionary *SIRowOf(id self) { NSDictionary *r = objc_getAssociatedObject(self, &kSIRowKey); return [r isKindOfClass:NSDictionary.class] ? r : @{}; }
 static long long SIRowBytes(id self) { return [SIRowOf(self)[@"bytes"] longLongValue]; }
-static id pa_appSize(id self, SEL _cmd) { return SIVector(0, SIRowBytes(self)); }
+static long long SIRowFixed(id self) { return [SIRowOf(self)[@"fixed"] longLongValue]; }   // (1.9.0.1: a web app's bundle, the engine's bytes; else 0)
+static id pa_appSize(id self, SEL _cmd) { long long f = SIRowFixed(self); return SIVector(f, SIRowBytes(self) - f); }
 static long long pa_size(id self, SEL _cmd) { return SIRowBytes(self); }
+static long long pa_fixed(id self, SEL _cmd) { return SIRowFixed(self); }
+static long long pa_data(id self, SEL _cmd) { return SIRowBytes(self) - SIRowFixed(self); }
 static long long pa_zero(id self, SEL _cmd) { return 0; }
+static int pa_appKind(id self, SEL _cmd) {   // (356: the list's choice of the row's page, common/StorageItems.h MSBDSIAppleKindFor; else STStorageApp's own answer)
+    Class base = objc_getClass("STStorageApp");
+    IMP own = base ? class_getMethodImplementation(base, _cmd) : NULL;
+    return MSBDSIAppleKindFor([SIRowOf(self)[@"kind"] intValue], own ? ((int (*)(id, SEL))own)(self, _cmd) : 0);
+}
 static BOOL pa_yes(id self, SEL _cmd) { return YES; }
 static BOOL pa_no(id self, SEL _cmd) { return NO; }
 static id pa_name(id self, SEL _cmd) { return SIRowOf(self)[@"name"] ?: @""; }
@@ -284,12 +355,15 @@ static Class SIPseudoClass(void) {   // (a subclass of STStorageApp as Apple's S
     c = objc_allocateClassPair(base, "MSBDStorageItemApp", 0);
     if (!c) return nil;
     SIOverAll(c, base, (const char *const[]){ "appSize", "appSizeIfComputed", "updateAppSizes", NULL }, (IMP)pa_appSize);
-    SIOverAll(c, base, (const char *const[]){ "totalSize", "dynamicSize", "docAndDataSize", "docsAndDataSize", "dataContainerSize", NULL }, (IMP)pa_size);
-    SIOverAll(c, base, (const char *const[]){ "staticSize", "appContainerSize", "externalSize", "sharedContainerSize", "sharedDataSize", "dataPurgeableSize",
+    SIOverAll(c, base, (const char *const[]){ "totalSize", NULL }, (IMP)pa_size);
+    SIOverAll(c, base, (const char *const[]){ "dynamicSize", "docAndDataSize", "docsAndDataSize", "dataContainerSize", NULL }, (IMP)pa_data);
+    SIOverAll(c, base, (const char *const[]){ "staticSize", "appContainerSize", NULL }, (IMP)pa_fixed);
+    SIOverAll(c, base, (const char *const[]){ "externalSize", "sharedContainerSize", "sharedDataSize", "dataPurgeableSize",
                                            "assetPurgeableSize", "externalPurgeableSize", "sharedPurgeableSize", "coreMLDataSize", "sizeOfMLData", NULL }, (IMP)pa_zero);
     SIOverAll(c, base, (const char *const[]){ "isDeletable", "isDemotable", "isDemoted", "isDeleted", "isAppClip", "isUserApp", "isApple", "isSystemApp",
                                            "isDocumentApp", "isUsageApp", "forceHidden", NULL }, (IMP)pa_no);
     SIOverAll(c, base, (const char *const[]){ "isPseudoApp", "isInstalled", "userVisible", "forceVisible", NULL }, (IMP)pa_yes);
+    SIOver(c, base, "appKind", (IMP)pa_appKind);   // (356: a web app's and the engine's row get the app page, App Size + Documents & Data)
     SIOver(c, base, "name", (IMP)pa_name);
     SIOver(c, base, "vendorName", (IMP)pa_vendor);
     SIOver(c, base, "versionString", (IMP)pa_empty_string);
@@ -338,7 +412,14 @@ static NSArray *SIV1Pseudos(id monitor) {
 static NSArray *SIPlus(NSArray *apps, NSArray *ps, BOOL bySize) {
     if (!ps.count || ![apps isKindOfClass:NSArray.class]) return apps;
     NSMutableArray *m = [NSMutableArray arrayWithCapacity:apps.count + ps.count];
-    for (id a in apps) if (!SIIsPseudo(a)) [m addObject:a];
+    NSMutableSet *mine = [NSMutableSet set];   // (1.9.0.1: a web app of ours: Apple's own entry for it, if the list has one, gives way to our row)
+    for (id p in ps) if ([SIRowOf(p)[@"kind"] intValue] == kMSBDSIWebApp) [mine addObject:SIRowOf(p)[@"app"]];
+    for (id a in apps) {
+        if (SIIsPseudo(a)) continue;
+        id bid = mine.count && [a respondsToSelector:@selector(bundleIdentifier)] ? ((id (*)(id, SEL))objc_msgSend)(a, @selector(bundleIdentifier)) : nil;
+        if (bid && [mine containsObject:bid]) continue;
+        [m addObject:a];
+    }
     for (id p in ps) {
         NSUInteger at = m.count;
         if (bySize) {   // (the list sorted by size: each row where its size puts it)
@@ -392,7 +473,8 @@ static NSArray *SIPlus(NSArray *apps, NSArray *ps, BOOL bySize) {
         uint64_t osPart = rows ? SIOSPart(rows) : 0;
         NSString *sysKey = SISystemCategoryKey();
         int fits = 0;
-        id sv = nil, sysv = nil;
+        id sv = nil, sysv = nil, appsv = nil;
+        NSString *appsKey = SIAppsCategoryKey();
         if (rows) {   // (each part must fit in its figure: iPadOS's = its category (and its list row), System Data's = the page's own, MSBDSIFitsSplit)
             long long cats = 0; SEL ut = sel_registerName("userTotal");
             for (id k in d) { id v = d[k]; if ([v respondsToSelector:ut]) cats += ((long long (*)(id, SEL))objc_msgSend)(v, ut); }
@@ -402,7 +484,9 @@ static NSArray *SIPlus(NSArray *apps, NSArray *ps, BOOL bySize) {
             BOOL page = SIV1PageSystemData(cats, &other);
             if (osPart) osFig = sys > 0 && list > 0 ? (uint64_t)MIN(sys, list) : 0;   // (16: the bar's iPadOS and the list's iPadOS row both lose it)
             fits = page && MSBDSIFitsSplit(osFig, osPart, other, total - osPart);
-            if (fits) { sv = SIVector(0, (long long)total); if (osPart) sysv = SIVector(0, sys - (long long)osPart); }
+            uint64_t webFixed = 0, web = rows ? SIWebShare(rows, &webFixed) : 0;
+            if (fits && web && appsKey) appsv = SIAppsPlus(d[appsKey], web, webFixed);   // (1.9.0.1: the web apps and the engine in Apple's Apps)
+            if (fits) { sv = SIVector(0, (long long)(appsv ? total - web : total)); if (osPart) sysv = SIVector(0, sys - (long long)osPart); }
             if (fits && (!sv || (osPart && !sysv))) fits = 0;
             SISLog(@"rows %.2f GB (%.2f GB of it on Preboot, out of iPadOS) vs iPadOS %.2f GB (list %.2f GB), System Data %.2f GB (page %d): %@", total / 1e9, osPart / 1e9,
                    sys / 1e9, list / 1e9, other / 1e9, page, fits ? @"shown" : @"stock page");
@@ -416,7 +500,8 @@ static NSArray *SIPlus(NSArray *apps, NSArray *ps, BOOL bySize) {
         if (changed && (had || gSIV1OSShown)) dispatch_async(dispatch_get_main_queue(), ^{ SIRefreshPages(); });
         if (!fits) return d;
         NSMutableDictionary *n = [d mutableCopy];
-        n[kSICategory] = sv;
+        if (SIS64(sv, "userTotal") > 0) n[kSICategory] = sv;   // (1.9.0.1: web app rows alone: no Jailbreak segment of 0)
+        if (appsv) n[appsKey] = appsv;
         if (sysv) n[sysKey] = sysv;
         return n;
     } @catch (NSException *e) { return d; }
@@ -426,11 +511,16 @@ static NSArray *SIPlus(NSArray *apps, NSArray *ps, BOOL bySize) {
 
 %group SIV1Cells
 // The icon of a row of ours: every image the page gives the cell (its own lookup finds no app for our ids: a blank) becomes the row's.
+// (362) The app page's header cell sets its icon from -refreshCellContentsWithSpecifier: while it is being made (inside
+// -initWithStyle:reuseIdentifier:specifier:, before the cell holds its specifier; measured on 16.7.7, Settings' own log: "specifier 0"), so
+// the app comes from the last specifier that method was given when the cell has none (kSICellAppKey; our pseudo apps only, else cleared).
+static const char kSICellAppKey = 0;
 static UIImage *SICellIcon(id cell, UIImage *icon) {
     if (!gSIOn) return icon;
     @try {
         id spec = [cell respondsToSelector:@selector(specifier)] ? [cell specifier] : nil;
-        id app = [spec respondsToSelector:@selector(propertyForKey:)] ? [spec propertyForKey:@"stStorageApp"] : nil;
+        id app = spec ? ([spec respondsToSelector:@selector(propertyForKey:)] ? [spec propertyForKey:@"stStorageApp"] : nil) : objc_getAssociatedObject(cell, &kSICellAppKey);
+        SISLog(@"setIcon: on %s: specifier %d, app %s, ours %d", class_getName(object_getClass(cell)), spec != nil, app ? class_getName(object_getClass(app)) : "none", SIIsPseudo(app));
         if (!SIIsPseudo(app)) return icon;
         UIImage *mine = SIIcon(SIRowOf(app));
         SISLog(@"cell icon for a row of kind %d: %d", [SIRowOf(app)[@"kind"] intValue], mine != nil);
@@ -444,6 +534,14 @@ static UIImage *SICellIcon(id cell, UIImage *icon) {
 }
 %end
 %hook STStorageAppHeaderCell
+- (void)refreshCellContentsWithSpecifier:(id)spec {   // (362: the app this cell is being made for, for SICellIcon while it has no specifier yet)
+    if (gSIOn) {
+        id app = nil;
+        @try { app = [spec respondsToSelector:@selector(propertyForKey:)] ? [spec propertyForKey:@"stStorageApp"] : nil; } @catch (NSException *e) { app = nil; }
+        objc_setAssociatedObject(self, &kSICellAppKey, SIIsPseudo(app) ? app : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    %orig;
+}
 - (void)setIcon:(UIImage *)icon {
     UIImage *i = SICellIcon(self, icon);
     %orig(i);
@@ -482,9 +580,11 @@ static unsigned long long SIU64(id o, const char *sel) {
     return o && [o respondsToSelector:s] ? ((unsigned long long (*)(id, SEL))objc_msgSend)(o, s) : 0;
 }
 // One update's results: appData given our rows and System Data's entry their total less (on a copy of Apple's dictionary, kept for the next
-// adjustment: a new result, or the switch turned off, starts again from Apple's own).
+// adjustment: a new result, or the switch turned off, starts again from Apple's own). (1.9.0.1) A web app's row shows its bundle as App Size and,
+// as Documents & Data, Apple's own measure of its containers when Apple has one (its hidden entry), else the helper's; an entry of Apple's that
+// lists the web app itself gives way to our row (MSBDSIWebAppParts says which figure each part comes out of).
 static void SIV2Adjust(id r) {
-    SEL getAD = sel_registerName("appData");
+    SEL getAD = sel_registerName("appData"), getHidden = sel_registerName("hiddenAppsData");
     if (!r || ![r respondsToSelector:getAD]) return;
     @synchronized (r) {
         NSDictionary *stock = objc_getAssociatedObject(r, &kSIStockKey);
@@ -495,7 +595,27 @@ static void SIV2Adjust(id r) {
         }
         uint64_t total = 0;
         NSArray<NSDictionary *> *rows = SIRowsNow(&total);
-        uint64_t osPart = rows ? SIOSPart(rows) : 0, sdPart = total - osPart;   // (17-18: the rows on the Preboot volume out of iPadOS's entry)
+        static int major = -1;
+        if (major < 0) major = (int)NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+        BOOL inOS = MSBDSIPrebootInOS(major);
+        NSDictionary *hidden = [r respondsToSelector:getHidden] ? ((id (*)(id, SEL))objc_msgSend)(r, getHidden) : nil;
+        if (![hidden isKindOfClass:NSDictionary.class]) hidden = nil;
+        uint64_t osPart = 0, sdPart = 0;   // (17-18: the rows on the Preboot volume out of iPadOS's entry, the rest out of System Data's)
+        NSMutableArray<NSArray *> *shown = [NSMutableArray array];   // ([row, App Size, Documents & Data, Apple's key to drop or NSNull])
+        for (NSDictionary *row in rows) {
+            uint64_t b = [row[@"bytes"] unsignedLongLongValue], pre = [row[@"preboot"] unsignedLongLongValue], f = [row[@"fixed"] unsignedLongLongValue];
+            uint64_t dd = b - f, fos = inOS ? pre : 0, fsd = b - fos;
+            id drop = NSNull.null;
+            if ([row[@"kind"] intValue] == kMSBDSIWebApp) {
+                NSString *app = row[@"app"]; int where = kMSBDSIAppleNone; id e = nil;
+                for (id k in stock) if ([k isKindOfClass:NSSet.class] && [k containsObject:app]) { e = stock[k]; where = kMSBDSIAppleListed; drop = k; break; }
+                if (where == kMSBDSIAppleListed && [drop count] != 1) continue;   // (listed together with other ids: Apple's row stays, ours is not added)
+                if (!e) for (id k in hidden) if ([k isKindOfClass:NSSet.class] && [k containsObject:app]) { e = hidden[k]; where = kMSBDSIAppleHidden; break; }
+                MSBDSIWebAppParts(where, SIU64(e, "fixedSize"), SIU64(e, "dataSize"), f, b - f, inOS && pre > 0, &f, &dd, &fsd, &fos);
+            }
+            osPart += fos; sdPart += fsd;
+            [shown addObject:@[ row, @(f), @(dd), drop ]];
+        }
         id sdKey = nil, sysKey = nil;
         for (id k in stock) if ([k isKindOfClass:NSSet.class]) {
             if ([k containsObject:@"com.apple.fakeapp.SystemData"]) sdKey = k;
@@ -506,8 +626,8 @@ static void SIV2Adjust(id r) {
         id sdv = sdKey ? stock[sdKey] : nil, sysv = sysKey ? stock[sysKey] : nil;
         unsigned long long sdData = SIU64(sdv, "dataSize"), sysData = SIU64(sysv, "dataSize");
         BOOL sysOK = !osPart || (sysv && [sysv respondsToSelector:setData]);
-        if (!rows || !sdv || !SAS || ![SAS respondsToSelector:mk] || ![sdv respondsToSelector:setData] || !sysOK || !MSBDSIFitsSplit(sysData, osPart, sdData, sdPart)) {
-            if (rows && sdv) SISLog(@"rows %.2f GB (%.2f GB on Preboot) do not fit in iPadOS %.2f GB / System Data %.2f GB: stock page", total / 1e9, osPart / 1e9, sysData / 1e9, sdData / 1e9);
+        if (!rows || !shown.count || !sdv || !SAS || ![SAS respondsToSelector:mk] || ![sdv respondsToSelector:setData] || !sysOK || !MSBDSIFitsSplit(sysData, osPart, sdData, sdPart)) {
+            if (rows && sdv) SISLog(@"rows %.2f GB (%.2f GB on Preboot) do not fit in iPadOS %.2f GB / System Data %.2f GB: stock page", (osPart + sdPart) / 1e9, osPart / 1e9, sysData / 1e9, sdData / 1e9);
             [r setValue:stock forKey:@"appData"];
             return;
         }
@@ -520,17 +640,19 @@ static void SIV2Adjust(id r) {
             ((void (*)(id, SEL, unsigned long long))objc_msgSend)(sysv2, setData, sysData - osPart);
             nad[sysKey] = sysv2;
         }
-        SISLog(@"rows %.2f GB: %.2f GB out of iPadOS (%.2f GB), %.2f GB out of System Data (%.2f GB)", total / 1e9, osPart / 1e9, sysData / 1e9, sdPart / 1e9, sdData / 1e9);
+        SISLog(@"rows %.2f GB: %.2f GB out of iPadOS (%.2f GB), %.2f GB out of System Data (%.2f GB)", (osPart + sdPart) / 1e9, osPart / 1e9, sysData / 1e9, sdPart / 1e9, sdData / 1e9);
         SEL vn = sel_registerName("setVendorName:"), appSet = sel_registerName("setAppSet:vendorName:");
-        for (NSDictionary *row in rows) {
-            id v = ((id (*)(id, SEL, unsigned long long, unsigned long long))objc_msgSend)(SAS, mk, 0, [row[@"bytes"] unsignedLongLongValue]);
+        for (NSArray *s in shown) {
+            NSDictionary *row = s[0];
+            id v = ((id (*)(id, SEL, unsigned long long, unsigned long long))objc_msgSend)(SAS, mk, [s[1] unsignedLongLongValue], [s[2] unsignedLongLongValue]);
             if (!v) continue;
             if ([v respondsToSelector:vn]) ((void (*)(id, SEL, id))objc_msgSend)(v, vn, row[@"info"]);
+            if (s[3] != NSNull.null) [nad removeObjectForKey:s[3]];
             nad[[NSSet setWithObject:row[@"id"]]] = v;
         }
         [r setValue:nad forKey:@"appData"];
         if ([r respondsToSelector:appSet])   // (18: the detail page's line under the name)
-            for (NSDictionary *row in rows) ((void (*)(id, SEL, id, id))objc_msgSend)(r, appSet, [NSSet setWithObject:row[@"id"]], row[@"info"]);
+            for (NSArray *s in shown) ((void (*)(id, SEL, id, id))objc_msgSend)(r, appSet, [NSSet setWithObject:s[0][@"id"]], s[0][@"info"]);
     }
 }
 static id SIWrap(id sizer, id handler) {
@@ -554,6 +676,42 @@ static id SIWrap(id sizer, id handler) {
 static const char kSIRecRowKey = 0;
 static id rec_name(id self, SEL _cmd) { NSDictionary *r = objc_getAssociatedObject(self, &kSIRecRowKey); return r[@"name"] ?: @""; }
 static id rec_id(id self, SEL _cmd) { NSDictionary *r = objc_getAssociatedObject(self, &kSIRecRowKey); return r[@"id"] ?: @MSBD_SI_ID_PREFIX "row"; }
+// (362) The header's lines on 17-18 (common/StorageItems.h MSBDSIStandInGivesVersion): no version and no persistent identifier (the page looks
+// the version up again by it), and the owning app's iTunesMetadata as a subclass that answers artistName with the row's text (the vendor line).
+static id rec_nil(id self, SEL _cmd) { return nil; }
+static const char kSIMetaRowKey = 0;
+static id meta_artist(id self, SEL _cmd) { NSDictionary *r = objc_getAssociatedObject(self, &kSIMetaRowKey); return r[@"info"] ?: @""; }
+static Class SIMetaClass(Class base) {
+    static NSMutableDictionary<NSString *, Class> *made;
+    if (!made) made = [NSMutableDictionary dictionary];
+    if ([made.allValues containsObject:base]) return base;   // (already ours)
+    NSString *key = NSStringFromClass(base);
+    if (made[key]) return made[key];
+    Method ma = class_getInstanceMethod(base, sel_registerName("artistName"));
+    if (!ma) return nil;   // (no vendor line to give)
+    NSString *name = [@"MSBDStorageItemMetadata_" stringByAppendingString:key];
+    Class c = objc_getClass(name.UTF8String);
+    if (!c) {
+        c = objc_allocateClassPair(base, name.UTF8String, 0);
+        if (!c) return nil;
+        class_addMethod(c, sel_registerName("artistName"), (IMP)meta_artist, method_getTypeEncoding(ma));
+        objc_registerClassPair(c);
+    }
+    made[key] = c;
+    return c;
+}
+static id rec_meta(id self, SEL _cmd) {
+    struct objc_super sup = { self, class_getSuperclass(object_getClass(self)) };
+    id m = ((id (*)(struct objc_super *, SEL))objc_msgSendSuper)(&sup, _cmd);
+    if (!m) return nil;
+    @synchronized (gSILock) {
+        Class sub = SIMetaClass(object_getClass(m));
+        if (!sub) return m;
+        objc_setAssociatedObject(m, &kSIMetaRowKey, objc_getAssociatedObject(self, &kSIRecRowKey), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (object_getClass(m) != sub) object_setClass(m, sub);
+    }
+    return m;
+}
 static Class SIRecordClass(Class base) {
     static NSMutableDictionary<NSString *, Class> *made;
     if (!made) made = [NSMutableDictionary dictionary];
@@ -569,6 +727,12 @@ static Class SIRecordClass(Class base) {
         Method ms = class_getInstanceMethod(base, sel_registerName("localizedShortName"));
         if (ms) class_addMethod(c, sel_registerName("localizedShortName"), (IMP)rec_name, method_getTypeEncoding(ms));
         if (mb) class_addMethod(c, @selector(bundleIdentifier), (IMP)rec_id, method_getTypeEncoding(mb));
+        for (const char *const *s = (const char *const[]){ "shortVersionString", "persistentIdentifier", NULL }; *s; s++) {   // (362)
+            Method m = class_getInstanceMethod(base, sel_registerName(*s));
+            if (m) class_addMethod(c, sel_registerName(*s), (IMP)rec_nil, method_getTypeEncoding(m));
+        }
+        Method mm = class_getInstanceMethod(base, sel_registerName("iTunesMetadata"));
+        if (mm) class_addMethod(c, sel_registerName("iTunesMetadata"), (IMP)rec_meta, method_getTypeEncoding(mm));
         objc_registerClassPair(c);
     }
     made[key] = c;
@@ -590,6 +754,7 @@ static NSString *SIIconBundleNow(NSDictionary *row) {
         case kMSBDSIJailbreak: return SIInstalled(@[ @"com.opa334.Dopamine", @"com.opa334.Dopamine.roothide", @"in.palera.loader", @"com.samiiau.loader" ]);
         case kMSBDSIPackages: return SIInstalled(@[ @"org.coolstar.SileoStore", @"xyz.willy.Zebra", @"com.saurik.Cydia" ]);
         case kMSBDSITweaks: return @"com.apple.Preferences";
+        case kMSBDSIWebEngine: return SIInstalled(@[ @MSBD_SI_WEBENGINE_ICON_APP ]);   // (1.9.0.1: Reynard, whose Gecko it is; else Settings')
         default: return SIInstalled(@[ @"com.apple.DocumentsApp" ]);
     }
 }
@@ -644,10 +809,54 @@ static NSString *SIIconBundle(NSDictionary *row) {   // (looked up once per row 
 %end
 %end
 
+// (362) The app page a row of ours opens (STStorageAppDetailController; 15-16 its app is our pseudo app, 17-18 an STStorageApp made from our
+// record stand-in with our row id): rows the row has nothing for are left out (common/StorageItems.h MSBDSIPageShowsDataRow: the Web Engine's
+// "Documents & Data", found by its getter, -dataSizeString:). The page's own list (_specifiers) holds what it returns.
+static SEL SISpecGetter(id spec) {
+    Ivar iv = spec ? class_getInstanceVariable(object_getClass(spec), "getter") : NULL;
+    return iv ? *(SEL *)((char *)(__bridge void *)spec + ivar_getOffset(iv)) : NULL;
+}
+static NSArray *SIPageRows(id page, NSArray *specs) {
+    if (!gSIOn || ![specs isKindOfClass:NSArray.class] || !specs.count) return specs;
+    SEL sa = sel_registerName("storageApp");
+    id app = [page respondsToSelector:sa] ? ((id (*)(id, SEL))objc_msgSend)(page, sa) : nil;
+    if (!app && [page respondsToSelector:@selector(specifier)]) { id sp = [page specifier]; app = [sp respondsToSelector:@selector(propertyForKey:)] ? [sp propertyForKey:@"stStorageApp"] : nil; }
+    NSDictionary *row = nil;
+    if (SIIsPseudo(app)) row = SIRowOf(app);
+    else if ([app respondsToSelector:@selector(bundleIdentifier)]) {
+        NSString *bid = ((id (*)(id, SEL))objc_msgSend)(app, @selector(bundleIdentifier));
+        if ([bid isKindOfClass:NSString.class] && MSBDSIIsOurs(bid.UTF8String)) row = SIRowWithID(bid);
+    }
+    if (!row.count || MSBDSIPageShowsDataRow([row[@"kind"] intValue])) return specs;
+    SEL dss = sel_registerName("dataSizeString:");
+    NSMutableArray *m = nil;
+    for (id s in specs) if (SISpecGetter(s) == dss) { if (!m) m = [specs mutableCopy]; [m removeObjectIdenticalTo:s]; }
+    if (!m) return specs;
+    Ivar iv = class_getInstanceVariable(object_getClass(page), "_specifiers");
+    if (!iv) return specs;
+    object_setIvarWithStrongDefault(page, iv, m);
+    SISLog(@"page of a row of kind %d: %lu rows (Documents & Data left out)", [row[@"kind"] intValue], (unsigned long)m.count);
+    return m;
+}
+%group SIPage
+%hook STStorageAppDetailController
+- (id)specifiers {
+    id r = %orig;
+    @try { return SIPageRows(self, r); } @catch (NSException *e) { return r; }
+}
+%end
+%end
+
 // ---- installing: when the page's code is loaded and the switch is on (with it off nothing of this file is hooked) ---------------------------------
-static BOOL gSIV1Done, gSIV2Done;
+static BOOL gSIV1Done, gSIV2Done, gSIPageDone;
 static void SITryInstall(void) {
     if (!gSIOn) return;
+    Class page = objc_getClass("STStorageAppDetailController");   // (362: StorageSettings.bundle on 15-16, StorageSettingsUI.bundle on 17-18)
+    if (!gSIPageDone && page) {
+        gSIPageDone = YES;
+        if (class_getInstanceMethod(page, @selector(specifiers)) && class_getInstanceVariable(page, "_specifiers")) { %init(SIPage); SISLog(@"app page hook in"); }
+        else SISLog(@"app page not as known: not hooked");
+    }
     if (!gSIV1Done && objc_getClass("STStorageAppsMonitor") && objc_getClass("STStorageApp") && objc_getClass("STSizeDict") && objc_getClass("STSizeVector")) {
         gSIV1Done = YES;
         Class mon = objc_getClass("STStorageAppsMonitor"), sd = objc_getClass("STSizeDict");
@@ -658,7 +867,10 @@ static void SITryInstall(void) {
         if (known) {   // (a page we do not know -- a selector missing: nothing is hooked)
             DM_FEATURE_MARK("storage-items");
             %init(SIV1);
-            if (class_getInstanceMethod(objc_getClass("STStorageTableCell"), @selector(setIcon:)) && class_getInstanceMethod(objc_getClass("STStorageAppHeaderCell"), @selector(setIcon:))) %init(SIV1Cells);
+            BOOL cells = class_getInstanceMethod(objc_getClass("STStorageTableCell"), @selector(setIcon:)) && class_getInstanceMethod(objc_getClass("STStorageAppHeaderCell"), @selector(setIcon:))
+                         && class_getInstanceMethod(objc_getClass("STStorageAppHeaderCell"), @selector(refreshCellContentsWithSpecifier:));
+            if (cells) %init(SIV1Cells);
+            SISLog(@"classic page cells hooked %d (table cell %d, header cell %d)", cells, objc_getClass("STStorageTableCell") != Nil, objc_getClass("STStorageAppHeaderCell") != Nil);
             void *fn = dlsym(RTLD_DEFAULT, "STNameForCategoryKey"), *fc = dlsym(RTLD_DEFAULT, "STColorForCategoryKey"), *fi = dlsym(RTLD_DEFAULT, "STLoadTableIconForAppID");
             if (fn) MSHookFunction(fn, (void *)h_SIName, (void **)&oSIName);
             if (fc) MSHookFunction(fc, (void *)h_SIColor, (void **)&oSIColor);
@@ -687,9 +899,9 @@ static void SITryInstall(void) {
 }
 static void SIBundleLoaded(CFNotificationCenterRef center, void *observer, CFNotificationName name, const void *object, CFDictionaryRef info) { SITryInstall(); }
 static void SIImageAdded(const struct mach_header *mh, intptr_t slide) {
-    if (!gSIOn || (gSIV1Done && gSIV2Done)) return;
+    if (!gSIOn || (gSIV1Done && gSIV2Done && gSIPageDone)) return;
     static BOOL queued;
-    if (queued || !(objc_getClass("STStorageAppsMonitor") || objc_getClass("SAAppSizer"))) return;
+    if (queued || !(objc_getClass("STStorageAppsMonitor") || objc_getClass("SAAppSizer") || (!gSIPageDone && objc_getClass("STStorageAppDetailController")))) return;
     queued = YES;
     dispatch_async(dispatch_get_main_queue(), ^{ queued = NO; SITryInstall(); });
 }

@@ -97,6 +97,17 @@ int main(void) {
         yes(@"View before History before Bookmarks before Tabs", [o indexOfObject:kMSBDAppMenuView] < [o indexOfObject:kMSBDAppMenuHistory]
             && [o indexOfObject:kMSBDAppMenuHistory] < [o indexOfObject:kMSBDAppMenuBookmarks] && [o indexOfObject:kMSBDAppMenuBookmarks] < [o indexOfObject:kMSBDAppMenuTabs]);
         yes(@"slots cover every menu but Edit (Actions too, review L7)", kMSBDAppMenuSlots >= (int)o.count - 1);
+        // View with anything in front (309): View of ours where a Mac's goes, never a second one, only on the iPad's own bar
+        NSString *(^J)(NSArray *) = ^NSString *(NSArray *a) { return [a componentsJoinedByString:@","]; };
+        eq(@"View of ours: none of the app's titles", J(MSBDAppMenuTitlesWithView(@[])), @"View");
+        eq(@"View of ours: nil titles", J(MSBDAppMenuTitlesWithView(nil)), @"View");
+        eq(@"View of ours: before Actions", J(MSBDAppMenuTitlesWithView(@[kMSBDAppMenuActions])), @"View,Actions");
+        eq(@"View of ours: after File and Format, before History", J(MSBDAppMenuTitlesWithView(@[kMSBDAppMenuFile, kMSBDAppMenuFormat, kMSBDAppMenuHistory])), @"File,Format,View,History");
+        eq(@"View of ours: after File, at the end", J(MSBDAppMenuTitlesWithView(@[kMSBDAppMenuFile])), @"File,View");
+        eq(@"the app's own View: titles as they are", J(MSBDAppMenuTitlesWithView(@[kMSBDAppMenuFile, kMSBDAppMenuView, kMSBDAppMenuTabs])), @"File,View,Tabs");
+        yes(@"View of ours only where the iPad's bar has no View: not another display's bar, Finder's or the desktop's, nor without titles",
+            MSBDAppMenuOursView(NO, NO, NO, YES) && !MSBDAppMenuOursView(YES, NO, NO, YES) && !MSBDAppMenuOursView(NO, YES, NO, YES)
+            && !MSBDAppMenuOursView(NO, NO, YES, YES) && !MSBDAppMenuOursView(NO, NO, NO, NO));
     }
     printf("test-appmenus rules: %d pass, %d fail\n", passes, fails);
     return fails ? 1 : 0;

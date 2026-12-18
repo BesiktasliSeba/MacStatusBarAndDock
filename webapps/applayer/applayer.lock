@@ -1,21 +1,20 @@
 # Web apps WA3: the pinned site mode app layer and the engine it runs on.
-# The app layer zip is the fork CI artifact (workflow site-mode-app-layer; wa1c-arms, CI run 49683133374: wa1c-review-fixes (review 282
-# W1: P10 follows RunningBoard, no add-on update traffic) + wa1d-jit-watchdog (crash-loop breaker counts slow kill loops, no 5 s JIT verdict on
-# the ptrace route) + wa4-unload-block (unload state, KeepRunning, BlockTrackers) + links handed to the system as they are (273d) + the WA1c
-# memory arms P5 / P6 / P11-P14 and the .purgecaches layout check (260h, 0-webapps.js 958ac121), 260hp) built from the fork commit
-# APPLAYER_COMMIT against Reynard ENGINE_TAG. The package build refuses a zip whose sha256 differs.
+# The app layer zip is the fork CI artifact (workflow site-mode-app-layer; wa5-reynard-0251, CI run 50037408751: the fork's site mode
+# (wa1c-arms 629af24: wa1c review fixes + wa1d + WA4 + links to the system + the WA1c memory arms) carried over to Reynard 0.25.1's tab
+# manager, windows and downloads, one window, P2 gone with Gecko 162's socket process; 323) built from the fork commit APPLAYER_COMMIT
+# against Reynard ENGINE_TAG (Gecko 162.0). The package build refuses a zip whose sha256 differs.
 # The engine itself is NOT in the package: msbdwebapp downloads ENGINE_URL on the first web app (size +
-# sha256 checked, then every file against engine-0.22.1.sha256) or reuses an installed Reynard of exactly
-# ENGINE_TAG (Mach-O code identities in engine-0.22.1.codeid, other files byte for byte), read-only.
-APPLAYER_ZIP=site-mode-app-layer-0.22.1.zip
-APPLAYER_SHA256=bddb3b851823a5daf2f83ff7a034672cc5231eae2b414b37f9b729bb85fbce73
-APPLAYER_COMMIT=629af24d3efafa0b1621cf434542584cbd5a6eaa
-ENGINE_TAG=0.22.1
+# sha256 checked, then every file against engine-0.25.1.sha256) or reuses an installed Reynard of exactly
+# ENGINE_TAG (Mach-O code identities in engine-0.25.1.codeid, other files byte for byte), read-only.
+APPLAYER_ZIP=site-mode-app-layer-0.25.1.zip
+APPLAYER_SHA256=1fe8c0d2e77ceb077137b57045dc75679d0af908d2e9c36160fbab326de9c918
+APPLAYER_COMMIT=a97700bbb011c8ae9c55f7667c08294702e6fdd0
+ENGINE_TAG=0.25.1
 ENGINE_ASSET=Reynard-TrollStore.tipa
-ENGINE_URL=https://github.com/minh-ton/reynard-browser/releases/download/0.22.1/Reynard-TrollStore.tipa
-ENGINE_SIZE=113747270
-ENGINE_SHA256=c85c88c27371de0002721e137d3e590a31fe399a8e3058a871ceff0d82f7d91f
-ENGINE_FILES=2719
-ENGINE_UNPACKED=305282864
+ENGINE_URL=https://github.com/minh-ton/reynard-browser/releases/download/0.25.1/Reynard-TrollStore.tipa
+ENGINE_SIZE=111237702
+ENGINE_SHA256=c99a8665cb2363f46e5e6ce1fd5211c0d1cab5632e0281da2fcc04a8fee0ff3f
+ENGINE_FILES=2718
+ENGINE_UNPACKED=294330076
 # BUNDLE_FORMAT: what msbdwebapp BuildBundle makes of the template; raise it when that changes (each web app is rebuilt on the upgrade).
 BUNDLE_FORMAT=1

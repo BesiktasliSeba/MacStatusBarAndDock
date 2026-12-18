@@ -50,6 +50,19 @@ static inline int MSBDWebAppLinkShowAgain(int state, int thisPageShowedIt, int s
     return state != MSBDWebAppLinkNone && thisPageShowedIt && !stillUp;
 }
 
+// 315 (review 310 F1.1.3): the same link as the last one, again -- SpringBoard's own second copy of that pick (statusbar/MSBDCoreInit.x
+// DMOpenSettingsLinkAs sends a Settings link at most twice, the second once Settings is in front, at most ~4.5 s after the first) or a new pick of
+// the same item? While its place is kept: the copy, for kMSBDWebAppLinkAgain s, as before. Once the person ended it (the sheet's Cancel or Add,
+// Back to the list): a copy only while the second copy has not come yet and within kMSBDWebAppLinkSecondCopy s of the first; else a new pick.
+// Until 315 any same link within 10 s was dropped: Cancel, then Add to Dock... again, showed the list only. copiesSeen: copies of it so far (1:
+// the first only); sinceFirst: s since the first.
+#define kMSBDWebAppLinkSecondCopy 6.0
+static inline int MSBDWebAppLinkIsCopy(int placeKept, int copiesSeen, double sinceFirst) {
+    if (sinceFirst < 0 || sinceFirst >= kMSBDWebAppLinkAgain) return 0;
+    if (placeKept) return 1;
+    return copiesSeen < 2 && sinceFirst < kMSBDWebAppLinkSecondCopy;
+}
+
 enum { MSBDWebAppRowBackToPage = 0, MSBDWebAppRowTakePlace = 1, MSBDWebAppRowKeep = 2 };
 // What the main list's row request does when it finds the Web Apps page shown already: back to the page (one of its lists put away, as a tap
 // on the row shows it: no link place), back to the page and the place shown there (a place waits), or nothing (the place was just shown).

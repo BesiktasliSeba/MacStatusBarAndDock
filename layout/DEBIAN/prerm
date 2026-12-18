@@ -50,7 +50,7 @@ if [ -x "$WT" ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ] || { [ "$1" = "up
     IS=/var/mobile/Library/SpringBoard/IconState.plist; n=0
     while [ $n -lt 15 ] && grep -q 'local\.webapp\.' "$IS" 2>/dev/null; do sleep 1; n=$((n+1)); done
     # (a downgrade: this package's postrm then runs with "upgrade" and keeps the tool's own files, so they go here; device row 273, iPadOS 15.6.1, 15 Dec)
-    [ "$1" = "upgrade" ] && rm -f /var/jb/var/lib/sshtoggled-engines/webapp-answer /var/jb/var/lib/sshtoggled-engines/.webapp-answer.* \
+    [ "$1" = "upgrade" ] && rm -f /var/jb/var/lib/sshtoggled-engines/webapp-answer* /var/jb/var/lib/sshtoggled-engines/.webapp-answer* \
         /var/jb/var/log/msbdwebapp.log /var/jb/var/log/msbdwebapp.log.old /var/jb/var/lib/macstatusbaranddock/.webapps.lock /var/jb/var/lib/macstatusbaranddock/engine-test.plist
 fi
 # <<< webapps

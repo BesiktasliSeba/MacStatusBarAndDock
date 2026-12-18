@@ -51,6 +51,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppUnloadNoteFront(NSString *b
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID);   // (1.9.0 Web Apps WA6, 291b: MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppLinksNoteFront(NSString *bundleID);    // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m, common/WebAppLinks.h)
 __attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID);     // (1.9.0 Web Apps, 291e: MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) void MSBDWebAppHomeInit(void);                         // (307: Delete App and Rename on web app icons, MSBDWebAppHome.m)
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
 #import "MSBDControlCenterToday.h"
@@ -1819,6 +1820,8 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         static int removeToken = 0;
         notify_register_dispatch("com.besiktasliseba.macpointer.removing", &removeToken, dispatch_get_main_queue(), ^(int t) { gDMPtrAnimRemoving = YES; DMPointerAnimSync(NO, @"removal"); });
     }
+    // (307: a web app's icon offers Delete App and Rename as any app's -- with either status bar style; nothing hooked before Web Apps is used)
+    if (!DMCtorSkip("webapphome")) MSBDWebAppHomeInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
     if (gStockBar) { MSBDSpotlightPublishOff(); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs

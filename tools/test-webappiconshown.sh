@@ -25,13 +25,15 @@ build() {   # $1 MSBDWebAppDock.m, $2 dir, $3 quiet: the test built on that code
   mkdir -p "$d"
   { fn "$X" 'static BOOL WDVoidCall(id o, SEL s) {'
     fn "$X" 'static void WDDockIconViews(UIView *v, NSString *bundleID, NSMutableArray *icons, NSMutableSet<NSValue *> *lists, int depth, int *budget) {'
+    fn "$X" 'static void WDLabelViews(UIView *v, NSString *bundleID, NSMutableArray<UIView *> *out, int depth, int *budget) {'
+    fn "$X" 'static NSUInteger WDLabelsAgain(NSString *bundleID) {'
     fn "$X" 'static void WDShowNewIcon(NSString *bundleID, int pass) {'
     grep -E '^static const double kWDClearWait = |^typedef void \(\*WDISClearFn\)\(NSString \*\);$' "$X"
     fn "$X" 'static WDISClearFn WDISClear(void) {'
     fn "$X" 'static void WDIconShown(NSString *appID) {'; } \
     | sed -e 's/dlsym(RTLD_DEFAULT, "_ISInvalidateCacheEntriesForBundleIdentifier")/TestClearLookup()/' -e 's/\* NSEC_PER_SEC)/* NSEC_PER_SEC \/ 50)/g' \
         -e 's/dispatch_once(&once, ^{ fn = (WDISClearFn)TestClearLookup(); });/fn = (WDISClearFn)TestClearLookup(); (void)once;/' > "$d/one-shown.inc"
-  [ "$(grep -c -E '^static (BOOL WDVoidCall|void WDDockIconViews|void WDShowNewIcon|const double kWDClearWait|WDISClearFn WDISClear|void WDIconShown)\b' "$d/one-shown.inc")" = 6 ] \
+  [ "$(grep -c -E '^static (BOOL WDVoidCall|void WDDockIconViews|void WDLabelViews|NSUInteger WDLabelsAgain|void WDShowNewIcon|const double kWDClearWait|WDISClearFn WDISClear|void WDIconShown)\b' "$d/one-shown.inc")" = 8 ] \
     && grep -q 'TestClearLookup()' "$d/one-shown.inc" || { echo "FAIL  the code was not found in $X"; return 99; }
   clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
         -fobjc-arc -Wall -Wno-unused-function -Werror=implicit-function-declaration -I"$d" \
@@ -74,6 +76,15 @@ mtfrun "a clear that does not return holds the passes back for good" nowaitout
 mtfrun "the passes run twice when the clear returns after the wait" twice
 mtfrun "only two passes" twopasses
 mtfrun "IconServices' clear for an app that is not one of the record's" anyapp
+# 307: the label pass and the name check
+labelany() { sed 's/if (\[b isKindOfClass:\[NSString class\]\] \&\& \[b isEqualToString:bundleID\]) \[out addObject:v\];/[out addObject:v];/'; }
+labelnobudget() { sed 's/if (!v || depth > 24 || --(\*budget) < 0) return;/if (!v || depth > 24) return;/'; }
+nonamecheck() { sed 's/^                if (pass == 2) MSBDWebAppHomeNameCheck(appID, 0);.*$//'; }
+namecheckearly() { sed 's/if (pass == 2) MSBDWebAppHomeNameCheck(appID, 0);/if (pass == 0) MSBDWebAppHomeNameCheck(appID, 0);/'; }
+mtfrun "307: the label pass takes every app's icon views" labelany
+mtfrun "307: the label pass walks without its budget" labelnobudget
+mtfrun "307: no name check after the passes" nonamecheck
+mtfrun "307: the name check after the first pass, not the last" namecheckearly
 
 # made-to-fail: the wiring (a copy of one file)
 mtf() {   # $1 name, $2 the file, $3 a filter on it
@@ -101,6 +112,8 @@ shortwait() { sed 's/static const double kMSBDWebAppOpenWait = 25.0;/static cons
 mtf "the registration after the app's end tells SpringBoard nothing" $TM nonotepending
 mtf "the registration of an app not running tells SpringBoard nothing" $TM nonotenow
 mtf "SpringBoard told while the app still runs (ok later)" $TM nonotelater
+renamenotelater() { awk '{ print } /^    if \(AppRunsFrom\(physical, 0\)\) \{   \/\/ \(291d: never registered while it runs\)$/ { print "        IconShownNote(appID);" }'; }
+mtf "307: a rename tells SpringBoard while the app still runs" $TM renamenotelater
 mtf "Delete keeps the pending mark while it ends the app (NF-4)" $TM nomarkdrop
 mtf "a failed delete loses the pending mark" $TM nomarkback
 mtf "SpringBoard never listens for new icons" $WD nowatch

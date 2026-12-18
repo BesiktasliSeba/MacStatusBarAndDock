@@ -83,8 +83,8 @@ check_site "MSBDCrashReporter.m: clean module boundary (no monolith statics gDMI
     "! grep -qE 'gDMInCtor|gMemCrashUserQuitHook|gNativeLayer' ../statusbar/MSBDCrashReporter.m && grep -q 'MSBD_EXPORT void MSBDOpenLatestSpringBoardCrashReport' ../statusbar/MSBDCrashReporter.m"
 check_site "MSBDCrashReporter.m: uses dormant O_EVTONLY DISPATCH_VNODE_WRITE without dlopen" \
     "grep -q 'O_EVTONLY' ../statusbar/MSBDCrashReporter.m && grep -q 'DISPATCH_VNODE_WRITE' ../statusbar/MSBDCrashReporter.m && ! grep -q 'dlopen(' ../statusbar/MSBDCrashReporter.m"
-check_site "Root.plist: Crash Reporter switch defaults to ON (<true/>) and Include Background Daemon Crashes defaults OFF (<false/>)" \
-    "plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/Root.plist | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; sw={x[\"key\"]:x.get(\"default\") for x in it if x.get(\"key\") in (\"crashReporterEnabled\",\"crashReporterDaemons\")}; sys.exit(0 if sw=={\"crashReporterEnabled\":True,\"crashReporterDaemons\":False} else 1)'"
+check_site "OptimizePerformance.plist (305: Diagnostics moved there from the Status Bar page): Crash Reporter switch defaults to ON (<true/>) and Include Background Daemon Crashes defaults OFF (<false/>)" \
+    "plutil -convert json -o - ../statusbar/macstatusbarprefs/Resources/OptimizePerformance.plist | python3 -I -c 'import json,sys; it=json.load(sys.stdin)[\"items\"]; sw={x[\"key\"]:x.get(\"default\") for x in it if x.get(\"key\") in (\"crashReporterEnabled\",\"crashReporterDaemons\")}; sys.exit(0 if sw=={\"crashReporterEnabled\":True,\"crashReporterDaemons\":False} else 1)'"
 check_site "postrm: removes MacStatusBarAndDock-CrashReporterState.plist" \
     "grep -q 'MacStatusBarAndDock-CrashReporterState.plist' ../layout/DEBIAN/postrm"
 check_site "CrashReporterRule.h & MSBDCrashReporter.m: avoid raw __objc_classlist pointer deref, cache UUIDs/symtabs, always return on MSBDRateCoalesceUpdate, and avoid per-file dispatch_sync(main)" \

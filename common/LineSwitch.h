@@ -246,10 +246,12 @@ static void MSBDOpenReport(NSURL *url) {
 	PSSpecifier *line = [self specifierForID:@"MSBD_LINE"]; \
 	if (!line) return; \
 	BOOL on = MSBDLineEnabled([line propertyForKey:@"lineName"]); \
-	BOOL shown = NO;   /* (rows after the switch; the "last crash came from X" note, MSBD_OTHER_CRASH, does not count) */ \
+	BOOL shown = NO;   /* (rows after the switch; the "last crash came from X" note, MSBD_OTHER_CRASH, does not count, nor rows kept while the line is off: */ \
+	                   /*  msbdKeptWhenLineOff, the Dock page's App Menus on 17/18, 305) */ \
 	NSArray *all = [self specifiers]; \
 	NSUInteger at = [all indexOfObjectIdenticalTo:line]; \
-	for (NSUInteger i = at == NSNotFound ? all.count : at + 1; i < all.count; i++) if (![((PSSpecifier *)all[i]).identifier isEqualToString:@"MSBD_OTHER_CRASH"]) { shown = YES; break; } \
+	for (NSUInteger i = at == NSNotFound ? all.count : at + 1; i < all.count; i++) \
+		if (![((PSSpecifier *)all[i]).identifier isEqualToString:@"MSBD_OTHER_CRASH"] && ![[(PSSpecifier *)all[i] propertyForKey:@"msbdKeptWhenLineOff"] boolValue]) { shown = YES; break; } \
 	if (on != shown) { _specifiers = nil; [self reloadSpecifiers]; } \
 } \
 - (NSArray *)msbd_untestedSpecifiers { \

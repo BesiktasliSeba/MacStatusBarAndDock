@@ -14,14 +14,14 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi;
 build() {   # <out> <root> [extra -D]   (GUARD: the memory guard in bytes; the Mac test process itself is far above the iPad's, so a large one by default)
     clang -O1 -fobjc-arc -Wall -Werror -Wno-unused-function -framework Foundation -framework CoreFoundation \
       -DSI_TEST_ROOT="\"$2\"" -DMSBD_SI_STATEDIR="\"$2/state\"" -DMSBD_SI_STATE="\"$2/state/storageitems.plist\"" -DMSBD_SI_LOG="\"$2/storageitems.log\"" \
-      -DMSBD_SI_MIN_ROW=100000ULL -DMSBD_SI_MEM_GUARD=${GUARD:-8589934592ULL} ${3:-} -o "$1" test-storageitems.m
+      -DMSBD_SI_MIN_ROW=100000ULL -DMSBD_SI_MEM_GUARD=${GUARD:-8589934592ULL} -DSI_WEBAPP_TOOL_UID=$(id -u) -DMSBD_SI_WEBAPP_TOOL_SECONDS=2.0 ${3:-} -o "$1" test-storageitems.m
 }
 mkdir -p "$W/full" "$W/cap" "$W/mem" "$W/depth"
 if ! build "$W/tsi" "$W/full"; then echo "FAIL  test-storageitems.m does not build"; exit 1; fi
 "$W/tsi" > "$W/out" 2>&1 || fails=1
 cat "$W/out"
 grep -q "^PASS  sealed" "$W/out" || fails=1
-if ! build "$W/tsic" "$W/cap" -DMSBD_SI_MAX_ENTRIES=10ULL; then echo "FAIL  the capped build does not build"; exit 1; fi
+if ! build "$W/tsic" "$W/cap" "-DMSBD_SI_MAX_ENTRIES=10ULL -DMSBD_WA_SIZE_MAX_ENTRIES=10ULL"; then echo "FAIL  the capped build does not build"; exit 1; fi
 "$W/tsic" cap > "$W/outc" 2>&1 || fails=1
 cat "$W/outc"
 if ! GUARD=1ULL build "$W/tsim" "$W/mem"; then echo "FAIL  the memory-guard build does not build"; exit 1; fi
@@ -65,14 +65,14 @@ check "always on: nothing outside tools/ reads the old switch (key, its notifica
   "! grep -rl --include='*.x' --include='*.xm' --include='*.m' --include='*.mm' --include='*.h' --include='*.c' --include='*.plist' --exclude-dir=.theos --exclude-dir=tools --exclude-dir=packages -e 'MSBD_SI_KEY' -e 'storageItems' .. | grep -q . \
    && grep -q '^static const BOOL gSIOn = MSBD_SI_ON;' $X && grep -q '^static BOOL SIEnabled(void) { return MSBD_SI_ON; }' $M \
    && ! grep -q 'CFPreferences' $X && ! grep -q 'CFPreferences' $M && ! grep -q 'storageItems\|MSBD_SI_KEY' $H"
-check "always on: Apple Apps keeps its four switches in their order, its footer without the storage sentence" \
+check "always on: the Apple app switches keep their four keys, now in their apps' own Settings pages (305: macsettings/AppleAppRows.x); App Store's footer without the storage sentence; none on the Status Bar page" \
   "python3 -I -c \"
-import plistlib,sys
+import re,sys,plistlib
+a=open('../macsettings/AppleAppRows.x',encoding='utf-8').read()
+keys=re.findall(r'AARSwitch\\(p, @\\\"[^\\\"]+\\\", @\\\"[A-Z_]+\\\", @\\\"[a-z.]+\\\", @\\\"([A-Za-z]+)\\\"', a)
 items=plistlib.load(open('$P','rb'))['items']
-g=[n for n,x in enumerate(items) if x.get('id')=='APPLE_APPS_GROUP'][0]
-e=[n for n,x in enumerate(items) if n>g and x.get('cell')=='PSGroupCell'][0]
-keys=[x.get('key') for x in items[g+1:e]]
-sys.exit(0 if keys==['appStoreUpdatesTab','enabled','sidebarSearch','sidebarTweaks'] and items[g].get('footerText')=='The Updates tab replaces the Arcade tab.' else 1)\""
+sys.exit(0 if sorted(keys)==sorted(['appStoreUpdatesTab','enabled','sidebarSearch','sidebarTweaks']) and '@\\\"The Updates tab replaces the Arcade tab.\\\"' in a and 'storage' not in a.lower()
+         and not [x for x in items if x.get('id')=='APPLE_APPS_GROUP' or x.get('key') in ('appStoreUpdatesTab','sidebarSearch','sidebarTweaks')] else 1)\""
 check "removal: the postrm takes the last result, a temporary one and the log" \
   "grep -q 'rm -f \"\$S/storageitems.plist\" \"\$S\"/storageitems.plist.\*.tmp /var/jb/var/log/msbd-storageitems.log /var/jb/var/log/msbd-storageitems.log.old' $R \
    && grep -q '/storageitems.plist\"' $C && grep -q 'storageitems.plist.%d.tmp\|%s.%d.tmp' $M"
@@ -86,7 +86,7 @@ check "Settings: Apple's page stays as it is when a part does not fit in its fig
    && grep -q 'if (!gSIRows || !MSBDSIFresh(SIUsedNow(), gSIUsedThen, gSIComplete)) return nil;' $X && grep -q 'long long o = t - a - cats;' $X && ! grep -q 'used - (uint64_t)cats' $X"
 check "Settings (1.8.9.9): the Preboot part only on 16 and later (SIOSPart), the list's iPadOS row hooked only there, a result without each row's volume not shown" \
   "grep -q 'if (!MSBDSIPrebootInOS(major)) return 0;' $X && grep -q 'void \*fs = MSBDSIPrebootInOS(' $X && grep -q '|| !\[pre isKindOfClass:NSNumber.class\]) { bad = YES; break; }' $X \
-   && grep -q '\[d\[@\"v\"\] intValue\] != 2;' $X && grep -q 'rows\[i\]\[@\"preboot\"\] = @(pre\[i\]);' $M && grep -q 'if (jbOnPreboot) memcpy(pre, bytes, sizeof pre);' $M"
+   && grep -q '(v != 2 && v != 3);' $X && grep -q 'rows\[i\]\[@\"preboot\"\] = @(pre\[i\]);' $M && grep -q 'if (jbOnPreboot) memcpy(pre, bytes, sizeof pre);' $M"
 check "Settings: only our ids are answered by the record, icon and name stand-ins (every other id goes to Apple's code)" \
   "[ \$(grep -c 'MSBDSIIsOurs(' $X) -ge 4 ] && grep -q 'isEqualToString:kSICategory\]) return @\"Jailbreak\";' $X"
 check "Settings: our rows can never be deleted or offloaded (Apple's pseudo-app answers)" \
@@ -96,7 +96,39 @@ check "Settings: the row icons: the cells' own setIcon: (15-16) and ISBundleIden
    && grep -q '^%hook ISBundleIdentifierIcon\$' $X && ! grep -q '^%hook ISIcon\$' $X && grep -q 'if (!SIIsPseudo(app)) return icon;' $X"
 check "Settings: no init sent through a cast objc_msgSend (ARC releases what a nil-returning init already freed: the 18.5 crash of 8 Dec)" \
   "! grep -nE 'objc_msgSend\)\(\[[^]]* alloc\]' $X && [ \$(grep -c '\[\[[A-Za-z_(\"]*[^]]* alloc\] initWithBundleIdentifier:' $X) = 3 ]"
+# ---- 1.9.0.1, brief 306: web apps in iPad Storage
+T=../webapps/helper/main.m; E=../common/WebEngine.h; S=../common/WebAppSizes.h
+check "306: the engine's folder and the engine row's icon app are the web app code's own (common/WebEngine.h)" \
+  "[ \"\$(sed -n 's/^#define MSBD_SI_WEBENGINE_DIR \(\"[^\"]*\"\).*/\1/p' $C)\" = \"\$(sed -n 's/^#define kMSBDWebEngineRoot *\(\"[^\"]*\"\).*/\1/p' $E)\" ] \
+   && [ \"\$(sed -n 's/^#define MSBD_SI_WEBENGINE_ICON_APP \(\"[^\"]*\"\).*/\1/p' $C)\" = \"\$(sed -n 's/^#define kMSBDReynardBundleID *\(\"[^\"]*\"\).*/\1/p' $E)\" ] \
+   && grep -q '^#define MSBD_SI_WEBAPPS  1' $C"
+check "306 helper: the tool is run only when root's and writable by root alone, waited for at most MSBD_SI_WEBAPP_TOOL_SECONDS, its answer checked; a folder is left out of the walk only for a row made from a full measurement" \
+  "grep -q 'st.st_uid != SI_WEBAPP_TOOL_UID || (st.st_mode & (S_IWGRP | S_IWOTH))) return nil;' $M && grep -q 'MSBDRunHelperTimed(tool, argv, MSBD_SI_WEBAPP_TOOL_SECONDS, &out, &status, &late);' $M \
+   && grep -q 'NSDictionary \*d = MSBDWASizesFrom(pl);' $M && grep -q 'if (!\[a\[@\"complete\"\] boolValue\] || !SIIsDir(p, NULL)) continue;' $M \
+   && grep -q 'if (r < 0 || !skip(p)) continue;' $M && grep -q 'if (row == kSIRowSkip) { path\[L->plen\] = 0; continue; }' $M && grep -q '^#define SI_WEBAPP_TOOL_UID 0' $M"
+check "306 tool: 'sizes' is read-only (no record, log, answer or state written; nothing removed), takes the lock shared and never waits for it, runs throttled, before any exclusive lock" \
+  "awk '/^static int Sizes\(int lk\) \{/{f=1} f{print} f&&/^}/{exit}' $T > /tmp/msbd-sizes-body.\$\$ && ! grep -q 'RecordWrite\|WLog\|Answer(\|StateWrite\|RemoveTree\|unlink\|rename\|MkdirP' /tmp/msbd-sizes-body.\$\$ \
+   && grep -q 'flock(lk, LOCK_SH | LOCK_NB) != 0) { fprintf(stdout, \"busy\\\\n\"); return 75; }' /tmp/msbd-sizes-body.\$\$ && grep -q 'MSBDWAThrottle();' /tmp/msbd-sizes-body.\$\$ \
+   && awk '/\[verb isEqualToString:@\"sizes\"\] && argc == a \+ 1 && !rid/{s=NR} /if \(lk < 0 \|\| flock\(lk, LOCK_EX\) != 0\)/{e=NR} END{exit !(s && e && s < e)}' $T \
+   && ! grep -q 'fts_open(paths, FTS_LOGICAL' $S && grep -q 'FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR' $S; rc=\$?; rm -f /tmp/msbd-sizes-body.\$\$; [ \$rc = 0 ]"
+check "306 Settings: a web row is shown only as the helper writes it (App Size + Documents & Data = its bytes, a web app's row id its own app's), a deleted web app's row goes at once (a missing folder only), Apple's Apps category only when its own sum grows by exactly the rows, Apple's hidden apps read, never changed" \
+  "grep -q 'fx.unsignedLongLongValue + dt.unsignedLongLongValue != bytes.unsignedLongLongValue' $X && grep -q 'MSBDSIWebAppRowID(rid.UTF8String, wid, sizeof wid)' $X \
+   && grep -q 'gone = lstat(p, &st) != 0 && errno == ENOENT;' $X && grep -q 'return v && SIS64(v, \"userTotal\") == t + (long long)web ? v : nil;' $X \
+   && grep -q 'getHidden = sel_registerName(\"hiddenAppsData\")' $X && ! grep -q 'setHiddenAppsData\|forKey:@\"hiddenAppsData\"' $X \
+   && grep -q 'MSBDSIWebAppParts(where, SIU64(e, \"fixedSize\"), SIU64(e, \"dataSize\"), f, b - f, inOS && pre > 0, &f, &dd, &fsd, &fos);' $X"
 EM=$(printf '\342\200\224')
-check "Settings: no em dash in what the user reads" "! grep -n \"\\\"[^\\\"]*\$EM\" $X $M | grep -q ."
+check "362 Settings (15-18): the app page drops the rows MSBDSIPageShowsDataRow says (the engine's Documents & Data, by its getter), installed when the page's class loads" \
+  "grep -q '^%hook STStorageAppDetailController' $X && grep -q '@try { return SIPageRows(self, r); }' $X && grep -q 'MSBDSIPageShowsDataRow(\[row\[@\"kind\"\] intValue\])' $X \
+   && grep -q 'SEL dss = sel_registerName(\"dataSizeString:\");' $X && grep -q 'object_setIvarWithStrongDefault(page, iv, m);' $X && grep -q '%init(SIPage);' $X \
+   && grep -q '(!gSIPageDone && objc_getClass(\"STStorageAppDetailController\"))' $X"
+check "362 Settings (15-16): the app page's header icon is the row's although the cell sets it before it holds its specifier (the app from -refreshCellContentsWithSpecifier:, ours only)" \
+  "grep -q '^- (void)refreshCellContentsWithSpecifier:(id)spec {' $X && grep -q 'objc_setAssociatedObject(self, &kSICellAppKey, SIIsPseudo(app) ? app : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);' $X \
+   && grep -q ': objc_getAssociatedObject(cell, &kSICellAppKey);' $X && grep -q '&& class_getInstanceMethod(objc_getClass(\"STStorageAppHeaderCell\"), @selector(refreshCellContentsWithSpecifier:));' $X"
+check "362 Settings (17-18): a record stand-in gives no version and no persistent identifier, and its iTunesMetadata answers artistName with the row's text (the header's vendor line)" \
+  "grep -q '\"shortVersionString\", \"persistentIdentifier\", NULL' $X && grep -q 'class_addMethod(c, sel_registerName(\"iTunesMetadata\"), (IMP)rec_meta' $X \
+   && grep -q 'class_addMethod(c, sel_registerName(\"artistName\"), (IMP)meta_artist' $X && grep -q 'return r\[@\"info\"\] ?: @\"\";' $X"
+check "356 Settings (15-16): our rows answer the list's appKind through MSBDSIAppleKindFor, Apple's own answer for any other row (a web app's and the engine's detail page: App Size + Documents & Data)" \
+  "grep -q 'SIOver(c, base, \"appKind\", (IMP)pa_appKind);' $X && grep -q 'return MSBDSIAppleKindFor(\[SIRowOf(self)\[@\"kind\"\] intValue\], own ? ((int (\*)(id, SEL))own)(self, _cmd) : 0);' $X"
+check "Settings: no em dash in what the user reads" "! grep -n \"\\\"[^\\\"]*\$EM\" $X $M $S | grep -q ."
 [ $fails = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fails

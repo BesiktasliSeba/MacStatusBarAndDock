@@ -214,6 +214,18 @@ int main(void) {
         ok(@"add link: only [A-Za-z0-9_-] after the prefix", [[path substringFromIndex:13] rangeOfCharacterFromSet:[[NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"] invertedSet]].location == NSNotFound);
         ok(@"add link: another path is not an add", !MSBDWebAppAddFromPath(@"WEB_APPS", &addr, &nm) && !MSBDWebAppAddFromPath(@"GO_APPS/ADD-QQ", &addr, &nm) && addr == nil);
         ok(@"add link: a character outside base64url refused", !MSBDWebAppAddFromPath(@"WEB_APPS/ADD-ab%2Fc", &addr, &nm));
+        {   // 314 (review 311 S6): a sheet a link fills in shows the address as the web app opens it and names its host ("xn--" for international letters)
+            NSString *note = nil, *a2 = MSBDWebAppLinkSheetAddress(@"https://\u0430pple.com/login", &note);
+            ok(@"314 S6: a look-alike (Cyrillic a) address: shown as https://xn--..., its host named with 'international letters'",
+               [a2 hasPrefix:@"https://xn--"] && [a2 hasSuffix:@".com/login"] && [note containsString:@"xn--"] && [note containsString:@"international letters"]);
+            a2 = MSBDWebAppLinkSheetAddress(@"http://apple.com-login-verify.example.net/x?a=1", &note);
+            ok(@"314 S6: a long look-alike host: shown in full (https), named", [a2 isEqualToString:@"https://apple.com-login-verify.example.net/x?a=1"]
+               && [note isEqualToString:@"Website: apple.com-login-verify.example.net"]);
+            a2 = MSBDWebAppLinkSheetAddress(@"example.com", &note);
+            ok(@"314 S6: a plain address: as the web app opens it", [a2 isEqualToString:@"https://example.com/"] && [note isEqualToString:@"Website: example.com"]);
+            a2 = MSBDWebAppLinkSheetAddress(@"javascript:alert(1)", &note);
+            ok(@"314 S6: no website's address: left as the link had it, no host named (Add says why)", [a2 isEqualToString:@"javascript:alert(1)"] && note == nil);
+        }
         ok(@"add link: no newline inside: refused", !MSBDWebAppAddFromPath(@"WEB_APPS/ADD-YWJj", &addr, &nm));
         // 291g (S6b): base64's padding, as a link made elsewhere may carry it -- "=" or "%3D" (either case), at most two, at the end -- read too
         NSString *cat = @"WEB_APPS/ADD-Q2F0Cmh0dHBzOi8vZW4ud2lraXBlZGlhLm9yZy93aWtpL0NhdA";   // ("Cat\nhttps://en.wikipedia.org/wiki/Cat", the 17.5.1 row's link)
@@ -262,6 +274,63 @@ int main(void) {
         ok(@"WA4: request: set with a value the verb refuses: answered refused", !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"set", @"at": @(now), @"args": @{ @"app": kA, @"key": @"keepRunning", @"value": @"yes" } }, now, &rid, NULL, NULL, &why) && rid && why.length);
         ok(@"WA4: request: set with an extra argument refused", !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"set", @"at": @(now), @"args": @{ @"app": kA, @"key": @"keepRunning", @"value": @"on", @"x": @1 } }, now, NULL, NULL, NULL, NULL));
         ok(@"WA4: request: set for something that isn't a web app id refused", !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"set", @"at": @(now), @"args": @{ @"app": @"com.apple.mobilesafari", @"key": @"keepRunning", @"value": @"on" } }, now, NULL, NULL, NULL, NULL));
+
+        // 307: Rename -- the name's rule in the person's words, the record's rename (only the name), the `rename` request, the answer's lines
+        NSString *n65 = [@"" stringByPaddingToLength:65 withString:@"n" startingAtIndex:0];
+        id names[] = { @"Wikipedia", @" Wiki ", [n65 substringFromIndex:1], @"\U0001F600 Mail", @"", @"   ", n65, @"a\nb", @"a\tb", @"a\x7f" "b", @3, [NSNull null] };
+        BOOL same = YES;
+        for (size_t i = 0; i < sizeof names / sizeof names[0]; i++) if ((MSBDWebAppNameProblem(names[i]) == nil) != MSBDWebAppNameValid(names[i])) same = NO;
+        ok(@"307: a name has a problem exactly when the entry rule refuses it", same && MSBDWebAppNameProblem(nil) != nil);
+        ok(@"307: empty or only spaces: type a name", [MSBDWebAppNameProblem(@"") isEqualToString:@"Type a name for the web app."] && [MSBDWebAppNameProblem(@"   ") isEqualToString:@"Type a name for the web app."]);
+        ok(@"307: 65 characters: too long, said so", [MSBDWebAppNameProblem(n65) rangeOfString:@"64 characters"].location != NSNotFound);
+        ok(@"307: a line break or a control character: said so", [MSBDWebAppNameProblem(@"a\nb") rangeOfString:@"one line"].location != NSNotFound
+           && [MSBDWebAppNameProblem(@"a\x01" "b") rangeOfString:@"one line"].location != NSNotFound);
+        why = nil;
+        NSDictionary *rn = MSBDWebAppRecordRenaming(rk2, kA, @"Wiki", &why);
+        NSMutableDictionary *wantA = [MSBDWebAppEntryForID(rk2, kA) mutableCopy]; wantA[@"name"] = @"Wiki";
+        ok(@"307: rename: only that app's name changes (id, place, address, scope, settings kept)", rn && [MSBDWebAppEntryForID(rn, kA) isEqual:wantA]);
+        ok(@"307: rename: the other app and the retired ids unchanged, the order kept", [MSBDWebAppEntryForID(rn, kB) isEqual:b] && [rn[@"retired"] isEqual:rk2[@"retired"]]
+           && [rn[@"apps"][0][@"id"] isEqual:kA] && [rn[@"apps"][1][@"id"] isEqual:kB] && [rn[@"apps"] count] == 2);
+        ok(@"307: rename to the name it has: the same record", [MSBDWebAppRecordRenaming(rec, kA, a[@"name"], NULL) isEqual:rec]);
+        why = nil;
+        ok(@"307: rename to an empty name: nil, the person's line", MSBDWebAppRecordRenaming(rec, kA, @"", &why) == nil && [why isEqualToString:@"Type a name for the web app."]);
+        ok(@"307: rename to 65 characters or two lines: nil", MSBDWebAppRecordRenaming(rec, kA, n65, NULL) == nil && MSBDWebAppRecordRenaming(rec, kA, @"a\nb", NULL) == nil);
+        why = nil;
+        ok(@"307: rename of an id not in the record: nil", MSBDWebAppRecordRenaming(rec, @"local.webapp.ffffffffffffffff", @"X", &why) == nil && why.length);
+        ok(@"307: rename of a bad record: nil", MSBDWebAppRecordRenaming(@{ @"version": @2, @"apps": @[] }, kA, @"X", NULL) == nil);
+        NSString *rv = nil; NSDictionary *ra = nil;
+        ok(@"307: request: rename with app and name", MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA, @"name": @"Wiki" } }, now, &rid, &rv, &ra, NULL)
+           && [rv isEqualToString:@"rename"] && [ra[@"name"] isEqualToString:@"Wiki"] && [ra[@"app"] isEqualToString:kA]);
+        rid = nil; why = nil;
+        ok(@"307: request: rename to an empty name: answered refused", !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA, @"name": @"" } }, now, &rid, NULL, NULL, &why) && rid && why.length);
+        ok(@"307: request: rename to 65 characters or two lines refused", !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA, @"name": n65 } }, now, NULL, NULL, NULL, NULL)
+           && !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA, @"name": @"a\nb" } }, now, NULL, NULL, NULL, NULL));
+        ok(@"307: request: rename without a name, with an extra argument, or of another app refused",
+           !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA } }, now, NULL, NULL, NULL, NULL)
+           && !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA, @"name": @"W", @"x": @1 } }, now, NULL, NULL, NULL, NULL)
+           && !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": @"com.apple.mobilesafari", @"name": @"W" } }, now, NULL, NULL, NULL, NULL)
+           && !MSBDWebAppRequestFrom(@{ @"id": kRID, @"verb": @"rename", @"at": @(now), @"args": @{ @"app": kA, @"name": @5 } }, now, NULL, NULL, NULL, NULL));
+        NSString *tt = nil, *tm = nil;
+        ok(@"307: answer: ok and ok unchanged say nothing", !MSBDWebAppRenameAnswerText(@"ok", @"Wikipedia", &tt, &tm) && !tt && !tm && !MSBDWebAppRenameAnswerText(@"ok unchanged", @"Wikipedia", NULL, NULL));
+        ok(@"307: answer: ok later -- saved, shows once the open app (its name now) has closed",
+           MSBDWebAppRenameAnswerText(@"ok later (the web app is running)", @"Wikipedia", &tt, &tm) && [tt isEqualToString:@"The new name is saved"]
+           && [tm isEqualToString:@"“Wikipedia” is open. Its new name shows once it has closed."]);
+        ok(@"307: answer: an error -- can't be renamed, the tool's reason", MSBDWebAppRenameAnswerText(@"error: That web app isn't on this iPad any more.", @"W", &tt, &tm)
+           && [tt isEqualToString:@"The web app can't be renamed"] && [tm isEqualToString:@"That web app isn't on this iPad any more."]);
+        // 307 ADD 1: Delete App -- which alert, and what the request's completion is told
+        BOOL del = YES, hide = YES;
+        ok(@"307: delete: options bit 0 (Home Screen, Dock) offers Remove from Home Screen; 0 (App Library) does not",
+           MSBDWebAppHomeDeleteOffersRemove(1) && MSBDWebAppHomeDeleteOffersRemove(3) && !MSBDWebAppHomeDeleteOffersRemove(0) && !MSBDWebAppHomeDeleteOffersRemove(2));
+        MSBDWebAppHomeDeleteResult(MSBDWebAppHomeDeleteDelete, @"ok", &del, &hide);
+        ok(@"307: delete: Delete and the tool's ok -> deleted (the icon goes)", del && !hide);
+        MSBDWebAppHomeDeleteResult(MSBDWebAppHomeDeleteDelete, @"error: The web app can't be deleted.", &del, &hide);
+        ok(@"307: delete: Delete and the tool's error -> nothing (the icon stays)", !del && !hide);
+        MSBDWebAppHomeDeleteResult(MSBDWebAppHomeDeleteDelete, nil, &del, &hide);
+        ok(@"307: delete: Delete and no answer -> nothing", !del && !hide);
+        MSBDWebAppHomeDeleteResult(MSBDWebAppHomeDeleteRemoveFromHome, @"ok", &del, &hide);
+        ok(@"307: delete: Remove from Home Screen -> only that", !del && hide);
+        MSBDWebAppHomeDeleteResult(MSBDWebAppHomeDeleteCancel, @"ok", &del, &hide);
+        ok(@"307: delete: Cancel -> nothing", !del && !hide);
 
         // WA5: Add to Dock -- the Dock link, the app page link, the page -> sheet rule, the name from a title, the desktop alias
         NSString *dlink = MSBDWebAppDockLink(@"https://en.wikipedia.org/wiki/Main_Page", @"Wikipedia");

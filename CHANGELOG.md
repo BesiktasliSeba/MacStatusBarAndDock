@@ -2,6 +2,22 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.0.1
+
+### Improvements
+- Rename a web app on its page in Settings > Web Apps or with Rename in its icon's menu, and delete it from the Home Screen with Remove App, like any app.
+- Settings > General > iPad Storage lists each web app with its own size, and the shared Web Engine once.
+- Web apps now run on Reynard 0.25.1 (Gecko 162). After this update the new engine is set up once by itself: copied from Reynard 0.25.1 if you have it, otherwise downloaded (about 111 MB). A web app opened before it's ready shows the progress.
+- The menu bar has a View menu with any app in front, with Fix View to First Page at the end of the app's own View menu, or on its own where the app has none, such as Settings.
+- Settings > Status Bar now holds only the status bar's settings. Finder is in Desktop; Diagnostics, Report a Problem and Activity Monitor are in Optimize Performance; Esc Ends Typing and Mix Audio are in Windows & Multitasking; the app menu switches are with the Home Screen settings; and the Apple app switches are on their apps' own pages in Settings.
+- Mac Switcher with Stage Manager on iPadOS 17 and 18: no iPadOS card at the left edge while you hold the swipe, and no squares stay behind after it closes.
+
+### Fixes
+- Unplugging the iPad while Charge Limit brings the charge down no longer keeps it awake on battery.
+- With Stage Manager on iPadOS 16, the Home Bar switch now says that iPadOS shows the home bar only for a window in full screen.
+- Deleting a web app while it's open now closes it right away, and Settings no longer says the helper didn't answer.
+- Web apps check the engine download, website icons and their own files more strictly.
+
 ## 1.9.0
 
 ### New

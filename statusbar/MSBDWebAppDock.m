@@ -14,6 +14,8 @@
 //    291e: once registered, SpringBoard reloads the app's picture itself (the tool's kMSBDWebAppIconShownName): iPadOS 15 kept the Dock's old one.
 //    291f: IconServices' cached pictures of that app are dropped first (iPadOS 15.6.1 and 17.5.1 kept serving the old one to the reload).
 //  - 291e: a web app in front is told to Settings (kMSBDWebAppFrontName): its Open waits for that, not for the open request's answer.
+//  - 334 (323-F3): a web app that ends while the engine of a new pin is not set up yet (it could not open): the engine asked for when nothing
+//    works on it, and its progress shown in an alert of ours (WDEngineNoteEnded).
 //  - Finder (layout A): the record's apps for the Applications place and the "Web App" kind (MSBDWebAppRecordApps / MSBDWebAppIDIsOurs), from root's
 //    record read again only when the file changed (any thread: behind a lock).
 #import <Foundation/Foundation.h>
@@ -30,6 +32,8 @@
 #include <uuid/uuid.h>
 #include "../common/WebAppsRule.h"
 #include "../common/WebAppRecord.h"
+#include "../common/WebEngine.h"     // (334: the engine's state and what to do when a web app could not open; Mac-tested, tools/test-webengine.sh)
+#include "../common/AlertQueue.h"    // (334: our alerts one at a time, never over the Lock Screen)
 
 #if DEBUG
 __attribute__((visibility("hidden"))) void MSBDCoreLogWrite(NSString *line);
@@ -239,20 +243,27 @@ __attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *add
 // first time the app left the front). While the app runs, the pictures wait in the bundle (kMSBDWebAppIconPendingFile); when the app ends,
 // for any reason (WA4's unload, a quit, a crash), SpringBoard's exit callback asks the tool to register it (MSBDWebAppSiteIconNoteEnded).
 static NSMutableDictionary<NSString *, NSNumber *> *gWDSiteIconAsked;   // (app id -> the picture's mtime already asked for)
-// One icon request into the one request place (msbdwebapp `icon <id> <from>`): NO when another request is waiting there.
-static BOOL WDAskIcon(NSString *bundleID, NSString *from) {
+__attribute__((visibility("hidden"))) void MSBDWebAppHomeNameCheck(NSString *bundleID, int tries);   // (MSBDWebAppHome.m)
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppHomeDeleting(NSString *bundleID);              // (MSBDWebAppHome.m, 332)
+// One request into the one request place (Settings' form: id, verb, at, args): its id, or nil when another request is waiting there. 307: the
+// icon menus' Rename and the Home Screen's Delete App (MSBDWebAppHome.m) ask through it too.
+__attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) {
     CFStringRef dom = CFSTR("com.besiktasliseba.macstatusbaranddock"), key = CFSTR(kMSBDWebAppRequestKey);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);   // (314 S5: Settings' request as it is now, not this process's old copy)
     CFPropertyListRef waiting = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (waiting) { CFRelease(waiting); return NO; }
+    if (waiting) { CFRelease(waiting); return nil; }
     uuid_t u; uuid_generate_random(u);
     char hex[33];
     for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", u[i]);
-    NSDictionary *req = @{ @"id": @(hex), @"verb": @"icon", @"at": @([[NSDate date] timeIntervalSince1970]), @"args": @{ @"app": bundleID, @"from": from } };
+    NSMutableDictionary *req = [@{ @"id": @(hex), @"verb": verb, @"at": @([[NSDate date] timeIntervalSince1970]) } mutableCopy];
+    if (args.count) req[@"args"] = args;
     CFPreferencesSetValue(key, (__bridge CFPropertyListRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     notify_post(kMSBDWebAppRequestName);
-    return YES;
+    return @(hex);
 }
+// One icon request (msbdwebapp `icon <id> <from>`): NO when another request is waiting there.
+static BOOL WDAskIcon(NSString *bundleID, NSString *from) { return MSBDWebAppAsk(@"icon", @{ @"app": bundleID, @"from": from }) != nil; }
 static NSString *WDDataContainer(NSString *bundleID) {
     Class c = objc_getClass("LSApplicationProxy");
     SEL make = NSSelectorFromString(@"applicationProxyForIdentifier:");
@@ -261,7 +272,7 @@ static NSString *WDDataContainer(NSString *bundleID) {
     return [url isKindOfClass:[NSURL class]] ? [(NSURL *)url path] : nil;
 }
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {
-    if (!MSBDWebAppIsID(bundleID)) return;
+    if (!MSBDWebAppIsID(bundleID) || MSBDWebAppHomeDeleting(bundleID)) return;   // (332, review 329 307-F2: an app being deleted gets no icon request)
     NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
     NSString *bundle = [e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil;
     NSString *box = bundle ? WDDataContainer(bundleID) : nil;
@@ -296,8 +307,72 @@ static BOOL WDAskPending(NSString *bundleID, int tries) {   // (NO: nothing is p
     else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ WDAskPending(bundleID, tries + 1); });
     return YES;
 }
+// ---- 334 (323-F3): a web app opened before the engine of a new pin is set up --------------------------------------------------------------------
+// An update that moves the pin rebuilds every web app for the new engine, and the root helper's start right after it gets that engine by itself
+// (msbdwebapp reconcile-start). Until it is ready a web app cannot open: its engine folder is not there, the app ends at once. At a web app's end
+// with the pinned engine not ready (its folder's .complete mark; root's folder, readable here): when nothing works on the engine now and nothing
+// was asked in the last minute, the tool is asked for it (Settings' Download Again request; WebEngine.h MSBDWebEngineOpenNeed), and an alert of
+// ours names the app and says where the engine is -- Settings' own sentence, read again once a second while the alert is up, until it is ready
+// ("Open it again"). Show in Settings: Settings > Web Apps (its Web Engine row, with Download Again after a failure). With the engine ready, a web
+// app's end costs one lstat here.
+static double gWDEngineAskedAt;      // (seconds since 1970 of the last ask; main thread, as everything below)
+static UIWindow *gWDEngineWindow;    // (the alert's window while it is up)
+static __weak UIAlertController *gWDEngineAlert;
+static NSString *gWDEngineApp;       // (the name the alert gives)
+static BOOL WDEngineReady(void) {
+    struct stat st;
+    return lstat(kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName "/.complete", &st) == 0 && S_ISREG(st.st_mode);
+}
+static NSDictionary *WDEngineState(void) { return MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]); }
+static BOOL WDEngineAlertUp(void) { return gWDEngineWindow && !gWDEngineWindow.hidden && gWDEngineAlert; }
+static void WDEngineAlertTick(void) {   // (once a second, only while the alert is up; the last one once the engine is ready)
+    if (!WDEngineAlertUp()) return;
+    BOOL ready = WDEngineReady();
+    NSString *m = MSBDWebEngineOpenMessage(gWDEngineApp, ready, WDEngineState(), gWDEngineAskedAt);
+    if (![gWDEngineAlert.message isEqualToString:m]) gWDEngineAlert.message = m;
+    if (ready) { WDLog(@"engine: ready while the alert was up"); return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ WDEngineAlertTick(); });
+}
+static void WDEngineAlertShow(NSString *name) {
+    gWDEngineApp = name;
+    if (WDEngineAlertUp()) { gWDEngineAlert.title = MSBDWebEngineOpenTitle(name); return; }   // (its tick goes on)
+    if (MSBDAlertLockedOrCovered() || MSBDAlertBusy(nil)) { WDLog(@"engine: its alert not shown (locked, covered or another alert of ours up)"); return; }
+    UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 8.0);
+    gWDEngineWindow = w;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:MSBDWebEngineOpenTitle(name)
+        message:MSBDWebEngineOpenMessage(name, WDEngineReady(), WDEngineState(), gWDEngineAskedAt) preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"Show in Settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+        w.hidden = YES; if (gWDEngineWindow == w) gWDEngineWindow = nil;
+        MSBDCoreOpenSettingsLink(@"prefs:root=MAC_STATUS_BAR&path=WEB_APPS");
+    }]];
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction *act) {
+        w.hidden = YES; if (gWDEngineWindow == w) gWDEngineWindow = nil;
+    }];
+    [a addAction:ok];
+    a.preferredAction = ok;
+    gWDEngineAlert = a;
+    [w.rootViewController presentViewController:a animated:YES completion:nil];
+    MSBDAlertCloseOnLock(w, ^{ if (gWDEngineWindow == w) gWDEngineWindow = nil; });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ WDEngineAlertTick(); });
+}
+static void WDEngineNoteEnded(NSString *bundleID) {
+    if (WDEngineReady()) return;
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    if (!e) return;
+    double now = [[NSDate date] timeIntervalSince1970];
+    MSBDWebEngineOpenAction act = MSBDWebEngineOpenNeed(NO, WDEngineState(), now, gWDEngineAskedAt);
+    if (act == MSBDWebEngineOpenNothing) return;
+    if (act == MSBDWebEngineOpenGet) {
+        if (MSBDWebAppAsk(@"engine", @{ @"do": @"get" }) != nil) { gWDEngineAskedAt = now; WDLog(@"%@ ended, the pinned engine not ready and nothing working on it: the engine asked for", bundleID); }
+        else WDLog(@"%@ ended, the pinned engine not ready: another request is waiting, the engine not asked for now (at the next end)", bundleID);
+    } else WDLog(@"%@ ended, the pinned engine not ready: its work goes on (or was asked for), shown", bundleID);
+    WDEngineAlertShow([e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : nil);
+}
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {
-    if (MSBDWebAppIsID(bundleID) && !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);
+    // (332, review 329 307-F2: the end a Home Screen Delete brings asks nothing for the app -- its icon request went into the one request place
+    //  before the Delete's remove, which then waited behind a registration of the app it deletes; the same for 334's engine ask)
+    if (MSBDWebAppIsID(bundleID) && !MSBDWebAppHomeDeleting(bundleID)) WDEngineNoteEnded(bundleID);   // (334: first -- a web app that could not open has no icon of its own to ask for yet)
+    if (MSBDWebAppIsID(bundleID) && !MSBDWebAppHomeDeleting(bundleID) && !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);
 }
 
 // ---- 291e (NF-1): the new icon shown at once, on every iPadOS ---------------------------------------------------------------------------------
@@ -337,6 +412,42 @@ static NSArray<UIView *> *WDDockWindows(void) {   // (SpringBoard's Dock windows
     }
     return out;
 }
+// 307: a rename registers the app the same way (the tool's same note): every icon view of the app SpringBoard shows (the Home Screen's pages, the
+// App Library, the Dock) sets its label again from SpringBoard's name of the app (-[SBIconView _updateLabel], 15.6.1 to 18.5) -- in case iPadOS
+// kept the old label of an app whose name changed. Views only, at most 12000 of SpringBoard's views looked at.
+static void WDLabelViews(UIView *v, NSString *bundleID, NSMutableArray<UIView *> *out, int depth, int *budget) {
+    if (!v || depth > 24 || --(*budget) < 0) return;
+    if ([v isKindOfClass:(Class)objc_getClass("SBIconView")] && [v respondsToSelector:NSSelectorFromString(@"icon")]) {
+        id icon = ((id (*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"icon"));
+        id b = [icon respondsToSelector:NSSelectorFromString(@"applicationBundleID")] ? ((id (*)(id, SEL))objc_msgSend)(icon, NSSelectorFromString(@"applicationBundleID")) : nil;
+        if ([b isKindOfClass:[NSString class]] && [b isEqualToString:bundleID]) [out addObject:v];
+        return;
+    }
+    for (UIView *c in v.subviews) WDLabelViews(c, bundleID, out, depth + 1, budget);
+}
+static NSUInteger WDLabelsAgain(NSString *bundleID) {
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    int budget = 12000;
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)sc).windows) if (!w.hidden) WDLabelViews(w, bundleID, views, 0, &budget);
+    }
+    NSUInteger n = 0;
+    for (UIView *v in views) if (WDVoidCall(v, NSSelectorFromString(@"_updateLabel"))) n++;
+    return n;
+}
+// (logs: whether SpringBoard's name of the app is the record's -- the device rows' evidence of where a kept old name sits; never the names)
+static NSString *WDNameState(NSString *bundleID) {
+    id c = nil;
+    Class cc = objc_getClass("SBApplicationController");
+    SEL e = NSSelectorFromString(@"sharedInstanceIfExists"), s = NSSelectorFromString(@"sharedInstance");
+    if ([(id)cc respondsToSelector:e]) c = ((id (*)(id, SEL))objc_msgSend)((id)cc, e); else if ([(id)cc respondsToSelector:s]) c = ((id (*)(id, SEL))objc_msgSend)((id)cc, s);
+    SEL a = NSSelectorFromString(@"applicationWithBundleIdentifier:");
+    id app = [c respondsToSelector:a] ? ((id (*)(id, SEL, id))objc_msgSend)(c, a, bundleID) : nil;
+    id shown = [app respondsToSelector:NSSelectorFromString(@"displayName")] ? ((id (*)(id, SEL))objc_msgSend)(app, NSSelectorFromString(@"displayName")) : nil;
+    id rec = MSBDWebAppEntryForID(WDRecord(), bundleID)[@"name"];
+    return !shown ? @"SpringBoard has no name for it" : [shown isEqual:rec] ? @"SpringBoard's name is the record's" : @"SpringBoard's name is NOT the record's";
+}
 static void WDShowNewIcon(NSString *bundleID, int pass) {
     if (!MSBDWebAppIDIsOurs(bundleID)) return;
     NSMutableArray *icons = [NSMutableArray array];
@@ -352,8 +463,10 @@ static void WDShowNewIcon(NSString *bundleID, int pass) {
     NSUInteger n = 0;
     for (id i in icons) if (WDVoidCall(i, NSSelectorFromString(@"reloadIconImage"))) n++;
     for (NSValue *l in lists) { UIView *list = l.nonretainedObjectValue; [list setNeedsLayout]; [list.superview setNeedsLayout]; }
-    WDLog(@"%@: its new icon shown (pass %d): %lu of %lu icons reloaded (%lu from the icon model, %lu more in the Dock's views), %lu Dock lists laid out",
-          bundleID, pass, (unsigned long)n, (unsigned long)icons.count, (unsigned long)fromModel, (unsigned long)(icons.count - fromModel), (unsigned long)lists.count);
+    NSUInteger labels = WDLabelsAgain(bundleID);
+    WDLog(@"%@: its new icon shown (pass %d): %lu of %lu icons reloaded (%lu from the icon model, %lu more in the Dock's views), %lu Dock lists laid out, %lu labels set again (%@)",
+          bundleID, pass, (unsigned long)n, (unsigned long)icons.count, (unsigned long)fromModel, (unsigned long)(icons.count - fromModel), (unsigned long)lists.count,
+          (unsigned long)labels, WDNameState(bundleID));
 }
 // ---- 291f (NF-1 still on 15.6.1 and 17.5.1: the Dock AND the Home Screen kept the letter after 291e's reload) --------------------------------
 // The picture SpringBoard draws for an app is IconServices': SpringBoardHome's _SBHGetApplicationIconImage (behind -[SBApplication
@@ -480,6 +593,7 @@ static void WDIconShown(NSString *appID) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((pass == 2 ? 10.0 : pass ? 4.0 : 1.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 WDShowNewIcon(appID, pass);
                 WDLAYERS(appID, ([NSString stringWithFormat:@"after pass %d", pass]));
+                if (pass == 2) MSBDWebAppHomeNameCheck(appID, 0);   // (307: a new name SpringBoard did not take is said plainly)
             });
     };
     WDISClearFn clear = WDISClear();
@@ -504,6 +618,8 @@ static void WDIconShownWatch(void) {
         if (appID) WDIconShown(appID);
     });
 }
+// 307: the icon menus' Rename row (MSBDWebAppHome.m) starts the listening too -- a rename before any app came to the front is heard.
+__attribute__((visibility("hidden"))) void MSBDWebAppDockWatchIcons(void) { WDIconShownWatch(); }
 // The menu bar's app changed (MSBDCoreInit's tick, an app in front): from the first one on, SpringBoard listens for new icons (Settings comes to
 // the front before any of its icon changes, so they are heard too; nothing listens before the first app). 291e (NF-2b): a web app in front is
 // told to Settings (kMSBDWebAppFrontName), whose Open waits for it.
@@ -521,6 +637,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bun
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {}
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {}
 __attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID) {}
+__attribute__((visibility("hidden"))) void MSBDWebAppDockWatchIcons(void) {}
 __attribute__((visibility("hidden"))) NSArray<NSDictionary *> *MSBDWebAppRecordApps(void) { return @[]; }
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppIDIsOurs(NSString *bundleID) { return NO; }
 __attribute__((visibility("hidden"))) NSString *MSBDWebAppIDAtPath(NSString *path, BOOL *alias) { if (alias) *alias = NO; return nil; }
@@ -528,4 +645,5 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppAliasFor(NSString *src, NSS
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppOpenSettings(NSString *bundleID) { return NO; }
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppAddToDockRow(NSString *bundleID, NSDictionary *page, NSString **address, NSString **name) { return NO; }
 __attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *address, NSString *name) {}
+__attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) { return nil; }
 #endif

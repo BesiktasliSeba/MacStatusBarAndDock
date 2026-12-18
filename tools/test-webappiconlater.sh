@@ -19,7 +19,7 @@ mtf() {   # $1 name, $2 the file, $3 a filter on it (stdin to stdout) that takes
   then echo "PASS  made-to-fail ($1): caught"; else echo "FAIL  made-to-fail ($1): not caught"; fails=1; fi
 }
 noend() { sed 's/        if (\[b hasPrefix:@"local.webapp."\]) MSBDWebAppSiteIconNoteEnded(b);.*$//'; }
-nopending() { sed 's/if (MSBDWebAppIsID(bundleID) \&\& !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);/if (MSBDWebAppIsID(bundleID)) MSBDWebAppSiteIconNoteLeft(bundleID);/'; }
+nopending() { sed 's/if (MSBDWebAppIsID(bundleID) \&\& !MSBDWebAppHomeDeleting(bundleID) \&\& !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);/if (MSBDWebAppIsID(bundleID) \&\& !MSBDWebAppHomeDeleting(bundleID)) MSBDWebAppSiteIconNoteLeft(bundleID);/'; }
 nomark() { sed 's/kMSBDWebAppIconPendingFile\].fileSystemRepresentation, \&st) != 0) return NO;/kMSBDWebAppIconPendingFile].fileSystemRepresentation, \&st) != 0) {}/'; }
 noend10() { sed 's/else if (tries >= 10)/else if (0)/'; }
 nonote() { sed 's/else if (\[line hasPrefix:@"ok later"\]) MSBWAAlert/else if (0) MSBWAAlert/'; }

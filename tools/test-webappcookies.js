@@ -15,7 +15,7 @@ function check(ok, what) { if (!ok) fails++; if (!quiet || !ok) console.log((ok 
 
 const TYPE_DOCUMENT = 6, TYPE_IMAGE = 3;
 function world(opts = {}) {
-  const added = [], removed = [], observers = {}, files = {};
+  const added = [], removed = [], observers = {}, files = {}, opened = [];
   const jar = opts.jar || [];   // existing cookies: {host, path, name, value, oa}
   const profDir = fs.mkdtempSync(path.join(os.tmpdir(), "wacookies-"));
   const Ci = {
@@ -25,7 +25,8 @@ function world(opts = {}) {
   };
   const Services = {
     obs: { addObserver(o, topic) { observers[topic] = o; } },
-    eTLD: { getBaseDomain(uri) { const h = uri.host.split("."); if (h.length < 2) throw new Error("no base"); const two = h.slice(-2).join("."); return ["co.uk", "com.au"].includes(two) ? h.slice(-3).join(".") : two; } },
+    eTLD: { getBaseDomainFromHost(h0) { const h = h0.split("."); if (h.length < 2) throw new Error("no base"); const two = h.slice(-2).join("."); return ["co.uk", "com.au"].includes(two) ? h.slice(-3).join(".") : two; },
+      getBaseDomain(uri) { const h = uri.host.split("."); if (h.length < 2) throw new Error("no base"); const two = h.slice(-2).join("."); return ["co.uk", "com.au"].includes(two) ? h.slice(-3).join(".") : two; } },
     cookies: {
       add(host, p, name, value, secure, httpOnly, session, expiry, oa, sameSite, scheme) {
         added.push({ host, path: p, name, value, secure, httpOnly, session, expiry, oa, sameSite, scheme });
@@ -40,19 +41,22 @@ function world(opts = {}) {
       getCookiesFromHost(base, oa) { return jar.filter(c => (c.host === base || c.host === "." + base || c.host.endsWith("." + base)) && JSON.stringify(c.oa || {}) === JSON.stringify(oa)); },
       maybeCapExpiry(e) { return Math.min(e, Date.now() + 400 * 86400 * 1000); },
     },
-    dirsvc: { get() { let p = profDir; return { append(n) { p = path.join(p, n); }, get path() { return p; } }; } },
+    dirsvc: { get() { let p = profDir; return { append(n) { p = path.join(p, n); }, get path() { return p; }, exists() { return fs.existsSync(p); },
+      get lastModifiedTime() { return fs.statSync(p).mtimeMs; } }; } },
+    appShell: { createWindowlessBrowser() { opened.push("windowless"); throw new Error("no windowless browser in this test"); } },
   };
   const classes = {
     "@mozilla.org/network/safe-file-output-stream;1": { createInstance() { let f, buf = ""; return {
       init(file) { f = file; }, write(t) { buf += t; }, QueryInterface() { return this; }, finish() { fs.writeFileSync(f.path, buf); files[f.path] = buf; } }; } },
     "@mozilla.org/timer;1": { createInstance() { return { initWithCallback(cb) { setImmediate(() => cb.notify()); } }; } },
+    "@mozilla.org/binaryoutputstream;1": { createInstance() { let o; return { setOutputStream(x) { o = x; }, writeByteArray(a) { o.write(Buffer.from(a).toString("latin1")); } }; } },
   };
   const ctx = opts.sandboxed ? { ChromeUtils: {} } : { Services, Components: { interfaces: Ci, classes, utils: { importGlobalProperties() {} } }, URL, TextDecoder };
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   let threw = null;
   try { vm.runInContext(src.split("\n").slice(1).join("\n"), ctx, { filename: "msbd-webapps.cfg" }); } catch (e) { threw = e; }
-  return { added, removed, jar, observers, profDir, threw, Ci, Services, siteIcon: ctx.__msbdSiteIcon,
+  return { added, removed, jar, observers, profDir, threw, Ci, Services, siteIcon: ctx.__msbdSiteIcon, ctx, opened,
     load(url, type = TYPE_DOCUMENT, oa = {}) {
       const o = observers["http-on-modify-request-before-cookies"];
       if (!o) return;
@@ -151,6 +155,126 @@ function world(opts = {}) {
     { src: "i/wide.png", sizes: "300x150" }] }, "https://www.example.org/m/app.webmanifest") : [];
   check(JSON.stringify(M) === JSON.stringify(["https://www.example.org/m/i/any.svg", "https://www.example.org/m/i/192.png", "https://www.example.org/m/i/wide.png", "https://www.example.org/m/i/mask.png"]),
     "WA6: manifest icons -- 'any' before maskable, largest first, never monochrome or under 120 px (" + JSON.stringify(M) + ")");
+
+  // ---- 314 (review 311 S2): the icon fetch runs in the app's privileged engine process, so it takes less: https only, never a loopback,
+  // private, link-local or .local host (by name, and by the address the answer came from), at most 2 MB (refused at the stated length or as
+  // it arrives, never read whole first), a redirect that leaves https dropped before its body is used, another site's address without the
+  // app's cookies; only PNG, JPEG, GIF or WebP by their own first bytes (never the server's type, never SVG) of 32..2048 px a side, looked at
+  // before anything decodes them; a try is marked first, so an app that dies in it is not made to try at every start (once a day)
+  const SI2 = w.siteIcon || {};
+  const L2 = SI2.iconLinks ? SI2.iconLinks('<head><link rel="apple-touch-icon" sizes="180x180" href="http://www.example.org/plain.png">' +
+    '<link rel="apple-touch-icon" href="https://127.0.0.1/a.png"><link rel="apple-touch-icon" href="https://100.64.0.9/b.png"><link rel="apple-touch-icon" href="https://router.local/c.png">' +
+    '<link rel="apple-touch-icon" href="https://localhost/d.png"><link rel="apple-touch-icon" href="https://[::1]/e.png"><link rel="apple-touch-icon" href="https://10.1.2.3/f.png">' +
+    '<link rel="apple-touch-icon" href="https://172.20.0.1/g.png"><link rel="apple-touch-icon" href="https://169.254.169.254/h.png"><link rel="apple-touch-icon" href="https://[fd00::1]/i.png">' +
+    '<link rel="apple-touch-icon" href="https://2130706433/j.png"><link rel="apple-touch-icon" href="https://0.0.0.0/k.png"><link rel="apple-touch-icon" href="https://[fe80::1]/l.png">' +
+    '<link rel="apple-touch-icon" sizes="152x152" href="https://cdn.example.net/ok.png"><link rel="manifest" href="http://www.example.org/m.json"></head>', "https://www.example.org/") : { touch: [], manifest: null };
+  check(JSON.stringify(L2.touch) === JSON.stringify(["https://cdn.example.net/ok.png"]) && L2.manifest === null,
+    "314 S2: page links: only https on a public host (no http, loopback, private, shared, link-local, .local, localhost, 0.0.0.0, numeric loopback) (" + JSON.stringify(L2) + ")");
+  const M2 = SI2.manifestIcons ? SI2.manifestIcons({ icons: [{ src: "http://www.example.org/p.png", sizes: "512x512" }, { src: "https://10.0.0.8/q.png", sizes: "512x512" }, { src: "/r.png", sizes: "192x192" }] }, "https://www.example.org/m.json") : [];
+  check(JSON.stringify(M2) === JSON.stringify(["https://www.example.org/r.png"]), "314 S2: manifest icons: the same rule (" + JSON.stringify(M2) + ")");
+  const L3 = SI2.iconLinks ? SI2.iconLinks('<head><!-- <link rel="apple-touch-icon" sizes="any" href="https://evil.example/x.png"> --><script>var s = \'<link rel="apple-touch-icon" sizes="any" href="https://evil.example/y.png">\';</script>' +
+    '<link rel="apple-touch-icon" sizes="180x180" href="/real.png"></head><body><textarea><link rel="apple-touch-icon" sizes="any" href="https://evil.example/z.png"></textarea></body>', "https://www.example.org/") : { touch: [] };
+  check(JSON.stringify(L3.touch) === JSON.stringify(["https://www.example.org/real.png"]), "314 S2: links inside comments, scripts or the page's body are not the page's icon (" + JSON.stringify(L3.touch) + ")");
+  // the pictures' own first bytes
+  const be32 = n => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255], le16 = n => [n & 255, (n >>> 8) & 255], le24 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255];
+  const pngOf = (w0, h0) => Uint8Array.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13, 0x49, 0x48, 0x44, 0x52, ...be32(w0), ...be32(h0), 8, 6, 0, 0, 0, 0, 0, 0, 0]);
+  const gifOf = (w0, h0) => Uint8Array.from([0x47, 0x49, 0x46, 0x38, 0x39, 0x61, ...le16(w0), ...le16(h0), 0, 0, 0]);
+  const jpgOf = (w0, h0) => Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 16, 0x4a, 0x46, 0x49, 0x46, 0, 1, 1, 0, 0, 1, 0, 1, 0, 0, 0xff, 0xc2, 0, 17, 8, (h0 >> 8) & 255, h0 & 255, (w0 >> 8) & 255, w0 & 255, 3, 1, 0x22, 0, 2, 0x11, 1, 3, 0x11, 1]);
+  const riff = (fourcc, payload) => Uint8Array.from([0x52, 0x49, 0x46, 0x46, ...le16(payload.length + 12), 0, 0, 0x57, 0x45, 0x42, 0x50, ...fourcc.split("").map(c => c.charCodeAt(0)), ...le16(payload.length), 0, 0, ...payload]);
+  const vp8x = (w0, h0) => riff("VP8X", [0, 0, 0, 0, ...le24(w0 - 1), ...le24(h0 - 1)]);
+  const vp8l = (w0, h0) => { const v = (w0 - 1) | ((h0 - 1) << 14); return riff("VP8L", [0x2f, v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255]); };
+  const vp8 = (w0, h0) => riff("VP8 ", [0, 0, 0, 0x9d, 0x01, 0x2a, ...le16(w0), ...le16(h0)]);
+  const enc = t => Uint8Array.from(Buffer.from(t));
+  const PI = SI2.picInfo || (() => null);
+  const pi = (b) => JSON.stringify(PI(b));
+  check(pi(pngOf(180, 180)) === '{"type":"image/png","w":180,"h":180}' && pi(gifOf(192, 192)) === '{"type":"image/gif","w":192,"h":192}'
+    && pi(jpgOf(512, 256)) === '{"type":"image/jpeg","w":512,"h":256}' && pi(vp8x(300, 300)) === '{"type":"image/webp","w":300,"h":300}'
+    && pi(vp8l(120, 130)) === '{"type":"image/webp","w":120,"h":130}' && pi(vp8(640, 640)) === '{"type":"image/webp","w":640,"h":640}',
+    "314 S2: a picture's type and size from its own first bytes (PNG, GIF, JPEG, WebP lossy / lossless / extended) (" + [pi(pngOf(180, 180)), pi(jpgOf(512, 256)), pi(vp8l(120, 130)), pi(vp8(640, 640))].join(" ") + ")");
+  check(PI(enc('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"/>')) === null && PI(enc('<?xml version="1.0"?><svg/>')) === null
+    && PI(enc("BM6\x00\x00\x00")) === null && PI(Uint8Array.from([0, 0, 1, 0, 1, 0, 16, 16])) === null && PI(enc("<html>")) === null && PI(new Uint8Array(0)) === null
+    && PI(pngOf(180, 180).slice(0, 20)) === null && PI(jpgOf(512, 256).slice(0, 22)) === null,
+    "314 S2: SVG, BMP, ICO, HTML, empty or cut-off bytes are no picture for an icon");
+  check(SI2.PIC_MAX_SIDE === 2048, "314 S2: at most 2048 px a side");
+  w.opened.length = 0;
+  const big = SI2.drawSizes ? await SI2.drawSizes({ bytes: pngOf(20000, 20000), type: "image/png" }) : "no drawSizes";
+  const svg = SI2.drawSizes ? await SI2.drawSizes({ bytes: enc('<svg xmlns="http://www.w3.org/2000/svg" width="180" height="180"/>'), type: "image/svg+xml" }) : "no drawSizes";
+  const tiny = SI2.drawSizes ? await SI2.drawSizes({ bytes: pngOf(16, 16), type: "image/png" }) : "no drawSizes";
+  check(big === null && svg === null && tiny === null && w.opened.length === 0,
+    "314 S2: a 20000 px PNG, an SVG (sent as image/svg+xml) or a 16 px picture: refused before any page decodes it (" + [big, svg, tiny, w.opened.length].join(" ") + ")");
+  try { await (SI2.drawSizes ? SI2.drawSizes({ bytes: pngOf(180, 180), type: "text/html" }) : null); } catch (e) {}   // (this test has no drawing page: it throws there)
+  check(w.opened.length === 1, "314 S2: a real 180 px PNG goes on to the drawing page (whatever type the server said)");
+  // the fetch itself, against a stand-in XMLHttpRequest
+  const made = [];
+  let plan = () => ({ status: 200, body: new Uint8Array(10) });
+  class FakeXHR {
+    constructor(opts) { this.opts = opts || {}; this.aborted = false; this.readyState = 0; this.progress = 0; made.push(this); }
+    open(m, u) { this.url = u; this.readyState = 1; }
+    setRequestHeader() {}
+    getResponseHeader(n) { const h = plan(this.url).headers || {}; return Object.prototype.hasOwnProperty.call(h, n.toLowerCase()) ? h[n.toLowerCase()] : null; }
+    get channel() { const p = plan(this.url); return { QueryInterface() { return this; }, remoteAddress: p.remote || "93.184.216.34" }; }
+    abort() { if (this.aborted) return; this.aborted = true; if (this.onabort) this.onabort(); }
+    send() {
+      setImmediate(() => {
+        const p = plan(this.url);
+        this.status = p.status; this.responseURL = p.final || this.url; this.readyState = 2;
+        if (this.onreadystatechange) this.onreadystatechange();
+        if (this.aborted) return;
+        let loaded = 0;
+        for (const c of p.chunks || [p.body.length]) { loaded += c; this.progress++; if (this.onprogress) this.onprogress({ loaded }); if (this.aborted) return; }
+        this.readyState = 4; this.response = p.body ? p.body.buffer : new ArrayBuffer(loaded);
+        if (this.onreadystatechange) this.onreadystatechange();
+        if (this.onload) this.onload();
+      });
+    }
+  }
+  w.ctx.XMLHttpRequest = FakeXHR;
+  const GB = SI2.getBytes || (async () => "no getBytes");
+  const page = "https://www.example.org/start?code=one-time#x";
+  let got = await GB("https://www.example.org/a.png", "image/*", page);
+  check(got && got.bytes && got.bytes.length === 10 && made.length === 1 && !made[0].opts.mozAnon, "314 S2: an icon of the app's own site: fetched with its cookies (" + JSON.stringify(got) + ")");
+  made.length = 0;
+  got = await GB("https://cdn.example.net/a.png", "image/*", page);
+  check(got && made.length === 1 && made[0].opts.mozAnon === true, "314 S2: another site's address: without the app's cookies (mozAnon)");
+  made.length = 0;
+  plan = () => ({ status: 200, headers: { "content-length": String(3 << 20) }, chunks: [1 << 20, 1 << 20, 1 << 20] });
+  got = await GB("https://www.example.org/a.png", "image/*", page);
+  check(got === null && made[0] && made[0].aborted && made[0].progress === 0, "314 S2: a stated length over 2 MB: stopped before the body");
+  made.length = 0;
+  plan = () => ({ status: 200, chunks: [1 << 20, 1 << 20, 1 << 20, 1 << 20] });
+  got = await GB("https://www.example.org/a.png", "image/*", page);
+  check(got === null && made[0] && made[0].aborted && made[0].progress === 3, "314 S2: no stated length, the body passes 2 MB: stopped there (" + (made[0] && made[0].progress) + " parts)");
+  made.length = 0;
+  plan = () => ({ status: 200, final: "http://www.example.org/a.png", body: new Uint8Array(10) });
+  got = await GB("https://www.example.org/a.png", "image/*", page);
+  check(got === null && made[0] && made[0].aborted, "314 S2: redirected to http: dropped before its body");
+  made.length = 0;
+  plan = () => ({ status: 200, final: "https://172.31.255.1/a.png", body: new Uint8Array(10) });
+  got = await GB("https://www.example.org/a.png", "image/*", page);
+  check(got === null && made[0] && made[0].aborted, "314 S2: redirected to a private address: dropped");
+  made.length = 0;
+  plan = () => ({ status: 200, remote: "10.200.0.20", body: new Uint8Array(10) });
+  got = await GB("https://intranet-name.example.org/a.png", "image/*", page);
+  const plan2 = plan; plan = () => ({ status: 200, remote: "::ffff:127.0.0.1", body: new Uint8Array(10) });
+  const got2 = await GB("https://www.example.org/b.png", "image/*", page);
+  plan = plan2;
+  check(got === null && got2 === null, "314 S2: a public name that answers from a private or loopback address: dropped");
+  made.length = 0;
+  got = await GB("http://www.example.org/a.png", "image/*", page);
+  const got3 = await GB("https://127.0.0.1/a.png", "image/*", page);
+  check(got === null && got3 === null && made.length === 0, "314 S2: an http or loopback address is never asked");
+  // the page asked again without its query (a one-time sign-in code is never sent twice); a try marked first, once a day
+  plan = () => ({ status: 404, body: new Uint8Array(0) });
+  made.length = 0;
+  fs.mkdirSync(path.join(w.profDir, "Library", "Caches"), { recursive: true });
+  if (SI2.fetchSiteIcon) await SI2.fetchSiteIcon(page);
+  const tryMark = path.join(w.profDir, "Library", "Caches", "msbd-site-icon.try");
+  check(made.length > 0 && made[0].url === "https://www.example.org/start" && fs.existsSync(tryMark),
+    "314 S2: the page asked again without its query or fragment; a try marked before the first request (" + (made[0] && made[0].url) + ")");
+  check(SI2.iconFresh && SI2.iconFresh() === true, "314 S2: a try in the last day: no new try at this start");
+  const day2 = (Date.now() - 2 * 86400 * 1000) / 1000;
+  if (fs.existsSync(tryMark)) fs.utimesSync(tryMark, day2, day2);
+  check(SI2.iconFresh && SI2.iconFresh() === false, "314 S2: a try 2 days ago: tried again");
   if (!quiet) console.log(fails ? "FAIL  " + fails + " check(s)" : "PASS  all");
   process.exit(fails ? 1 : 0);
 })();

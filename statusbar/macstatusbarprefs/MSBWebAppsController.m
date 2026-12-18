@@ -3,7 +3,7 @@
 // filled in by the prefilled link prefs:root=MAC_STATUS_BAR&path=WEB_APPS/ADD-<b64>, MSBDWebAppAddFromPath), and the web engine's state (its
 // state file, common/WebEngine.h) with Download Again when the engine is missing or failed. Each web app's page: its name, address and
 // engine, Open, Change Icon... / Use the Website's Icon (WA6), Delete Web App. Every change is a request to the root helper (sshtoggled section 8 -> msbdwebapp), answered in root's answer file;
-// the page waits for the answer while the engine's state says the work goes on (the first add downloads the engine, about 114 MB).
+// the page waits for the answer while the engine's state says the work goes on (the first add downloads the engine, about 111 MB for Reynard 0.25.1).
 // Nothing runs while the page is not on screen: the 0.5 s look at the answer and the state exists only while a request is waited for on screen.
 // Shown only while MSBD_WEBAPPS_SHIPPED (common/WebAppsRule.h) is 1: MSBRootListController adds its row then, and only then.
 #import <Foundation/Foundation.h>
@@ -33,7 +33,7 @@
 // shows (common/WebAppLinkPlace.h: the candidate rows lost the app's page and Add to Dock's sheet to both).
 static NSString *gMSBWAPendingAddress, *gMSBWAPendingName, *gMSBWAPendingApp;
 static BOOL gMSBWAPendingDock;
-static NSString *gMSBWALastLink; static CFAbsoluteTime gMSBWALastLinkAt;
+static NSString *gMSBWALastLink; static CFAbsoluteTime gMSBWALastLinkAt; static int gMSBWALinkCopies;   // (315: copies of the last link seen, MSBDWebAppLinkIsCopy)
 static unsigned gMSBWALinkSerial;                                   // (a new number for each new link's place)
 static BOOL gMSBWALinkShown; static CFAbsoluteTime gMSBWALinkShownAt;   // (a page showed the place, when)
 static CFAbsoluteTime gMSBWALinkAgainAt;                            // (291g: the same link reached Settings' URL handler again, when)
@@ -54,13 +54,25 @@ static void MSBWALinkEnd(NSString *why) {   // (the person's own step on the pla
     MSBWALinkLog([NSString stringWithFormat:@"the place is done (%@)", why]);
 }
 void MSBWebAppsTakeLinkPath(NSString *path) {
-    if ([path isKindOfClass:[NSString class]] && [path isEqualToString:gMSBWALastLink] && CFAbsoluteTimeGetCurrent() - gMSBWALastLinkAt < 10.0) { MSBWALinkLog(@"the same link again: nothing changed"); return; }
+    // (315, review 310 F1.1.2: the Web Apps list's own link -- prefs:...&path=WEB_APPS, no place -- asks for the list: an earlier link's place is
+    //  over. It was kept, and the page on top showed its sheet again over the list, or kept the app's page, for up to 10 s.)
+    if ([path isKindOfClass:[NSString class]] && [path isEqualToString:@"WEB_APPS"]) {
+        MSBWALinkEnd(@"the Web Apps list's own link"); gMSBWALastLink = nil; gMSBWALinkCopies = 0; return;
+    }
+    // (315, F1.1.3: the same link again is SpringBoard's copy of the pick, or a new pick after the person's Cancel / Add / Back: common/
+    //  WebAppLinkPlace.h MSBDWebAppLinkIsCopy)
+    if ([path isKindOfClass:[NSString class]] && [path isEqualToString:gMSBWALastLink] &&
+        MSBDWebAppLinkIsCopy(MSBWALinkPlace(), gMSBWALinkCopies, CFAbsoluteTimeGetCurrent() - gMSBWALastLinkAt)) {
+        gMSBWALinkCopies++;
+        MSBWALinkLog(@"the same link again: nothing changed");
+        return;
+    }
     NSString *a = nil, *n = nil, *app = MSBDWebAppPageFromPath(path);
     BOOL dock = NO;
     if (MSBDWebAppAddFromPath(path, &a, &n) || (dock = MSBDWebAppDockFromPath(path, &a, &n))) { gMSBWAPendingAddress = a; gMSBWAPendingName = n; gMSBWAPendingDock = dock; gMSBWAPendingApp = nil; }
     else if (app) { gMSBWAPendingApp = app; gMSBWAPendingAddress = nil; gMSBWAPendingName = nil; }
     else return;
-    gMSBWALastLink = [path copy]; gMSBWALastLinkAt = CFAbsoluteTimeGetCurrent();
+    gMSBWALastLink = [path copy]; gMSBWALastLinkAt = CFAbsoluteTimeGetCurrent(); gMSBWALinkCopies = 1;
     gMSBWALinkSerial++; gMSBWALinkShown = NO;
     MSBWALinkLog([NSString stringWithFormat:@"place %u kept for the Web Apps page (%@)", gMSBWALinkSerial, app ? @"an app's page" : dock ? @"Add to Dock" : @"Add Web App"]);
 }
@@ -123,19 +135,35 @@ static NSString *MSBWANewRID(void) {
     r->_tok = NOTIFY_TOKEN_INVALID;
     NSMutableDictionary *req = [@{ @"id": r->_rid, @"verb": verb, @"at": @([[NSDate date] timeIntervalSince1970]) } mutableCopy];
     if (args.count) req[@"args"] = args;
-    CFPreferencesSetValue(CFSTR(kMSBDWebAppRequestKey), (__bridge CFPropertyListRef)req, kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     r->_lastSign = CFAbsoluteTimeGetCurrent();
     __weak MSBWARequest *wr = r;
     notify_register_dispatch(kMSBDWebAppAnswerName, &r->_tok, dispatch_get_main_queue(), ^(int t) { [wr look]; });
     r->_tick = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { [wr look]; }];
     r->_tick.tolerance = 0.2;
-    notify_post(kMSBDWebAppRequestName);
+    [r put:req tries:0];
     return r;
+}
+// 314 (review 311 S5): the one request place holds one request until the root helper takes it (at once, when it runs): one that is still there
+// (SpringBoard's icon ask, this page's own a moment ago) is not written over -- this one waits for it, 0.25 s at a time, at most 3 s (after that
+// the place is taken as it is, as before: a helper that does not run takes nothing).
+- (void)put:(NSDictionary *)req tries:(int)n {
+    if (!_done) return;   // (cancelled meanwhile)
+    CFPreferencesSynchronize(kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef waiting = CFPreferencesCopyValue(CFSTR(kMSBDWebAppRequestKey), kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (waiting) CFRelease(waiting);
+    if (waiting && n < 12) {
+        __weak MSBWARequest *wr = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [wr put:req tries:n + 1]; });
+        return;
+    }
+    CFPreferencesSetValue(CFSTR(kMSBDWebAppRequestKey), (__bridge CFPropertyListRef)req, kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    _lastSign = CFAbsoluteTimeGetCurrent();
+    notify_post(kMSBDWebAppRequestName);
 }
 - (void)look {
     if (!_done) return;
-    NSString *line = MSBDWebAppAnswerLine([NSData dataWithContentsOfFile:@kMSBDWebAppAnswerFile], _rid);
+    NSString *line = MSBDWebAppAnswerLine([NSData dataWithContentsOfFile:MSBDWebAppAnswerPath(_rid)], _rid);   // (314 S5: this request's own answer file)
     if (!line) {
         NSDictionary *st = MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]);
         double at = [st[@"at"] doubleValue] - kCFAbsoluteTimeIntervalSince1970;
@@ -206,6 +234,8 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
 @implementation MSBWebAppDetailController {
     MSBWARequest *_req;
     NSDictionary *_entry;
+    BOOL _deleting;   // (332, review 329 307-F7: the delete runs -- the page's other requests wait for its answer: one of them cancelled the
+                      //  delete's request, and the page stayed on "Deleting..." for good)
 }
 - (NSDictionary *)msb_entry {
     if (!_entry) _entry = [self.specifier propertyForKey:@"msbdWebApp"];
@@ -276,7 +306,58 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
     UITableViewCell *c = [super tableView:tv cellForRowAtIndexPath:ip];
     PSSpecifier *s = [self specifierAtIndexPath:ip];
     if ([s.identifier isEqualToString:@"WA_DELETE"]) c.textLabel.textColor = [UIColor systemRedColor];
+    if ([s.identifier isEqualToString:@"WA_NAME"]) { c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
     return c;
+}
+// 307: the Name row is the app's name to change -- a tap opens the same kind of field as Add Web App's sheet, with the same rule
+// (MSBDWebAppNameProblem's line when it is refused), and the tool's `rename` changes the record's name and the bundle's: every place that
+// shows the app shows the new name. A running app keeps its name until it has closed (291d: registering it again would end it): said so.
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if ([[self specifierAtIndexPath:ip].identifier isEqualToString:@"WA_NAME"]) { [tv deselectRowAtIndexPath:ip animated:YES]; [self msb_rename]; return; }
+    [super tableView:tv didSelectRowAtIndexPath:ip];
+}
+- (void)msb_rename {
+    if (_deleting) return;
+    NSDictionary *e = [self msb_entry];
+    if (!MSBDWebAppIsID(e[@"id"])) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Rename Web App" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
+        f.placeholder = @"Name"; f.text = e[@"name"]; f.autocapitalizationType = UITextAutocapitalizationTypeWords;
+        f.clearButtonMode = UITextFieldViewModeWhileEditing; f.accessibilityIdentifier = @"WA_RENAME_NAME";
+    }];
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+    __weak MSBWebAppDetailController *ws = self;
+    __weak UIAlertController *wa = a;
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"Rename" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        [ws msb_renameTo:[wa.textFields[0].text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]];
+    }];
+    [a addAction:ok];
+    a.preferredAction = ok;
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)msb_renameTo:(NSString *)name {
+    if (_deleting) return;
+    NSDictionary *e = [self msb_entry];
+    NSString *appID = e[@"id"], *shown = e[@"name"];
+    NSString *problem = MSBDWebAppNameProblem(name);
+    if (problem) { MSBWAAlert(self, @"The web app can't be renamed", problem); return; }
+    if ([name isEqualToString:shown]) return;
+    PSSpecifier *row = [self specifierForID:@"WA_NAME"];
+    [row setProperty:name forKey:@"msbdValue"]; [self reloadSpecifier:row]; self.title = name;   // (the new name at once; the record's after the answer)
+    [_req cancel];
+    __weak MSBWebAppDetailController *ws = self;
+    _req = [MSBWARequest send:@"rename" args:@{ @"app": appID, @"name": name } done:^(NSString *line) {
+        MSBWebAppDetailController *me = ws;
+        if (!me) return;
+        me->_req = nil;
+        NSDictionary *fresh = MSBDWebAppEntryForID(MSBWARecord(), appID);
+        if (fresh) { me->_entry = fresh; [me.specifier setProperty:fresh forKey:@"msbdWebApp"]; }
+        NSString *now = fresh[@"name"] ?: shown;
+        PSSpecifier *r = [me specifierForID:@"WA_NAME"];
+        [r setProperty:now forKey:@"msbdValue"]; [me reloadSpecifier:r]; me.title = now;
+        NSString *title = nil, *message = nil;
+        if (MSBDWebAppRenameAnswerText(line, shown, &title, &message)) MSBWAAlert(me, title, message);
+    }];
 }
 - (id)msb_keep:(PSSpecifier *)s { return @([[self msb_entry][@"keepRunning"] isEqual:@YES]); }
 - (id)msb_trackers:(PSSpecifier *)s { NSString *v = [self msb_entry][@"blockTrackers"]; return [v isKindOfClass:[NSString class]] ? v : @"standard"; }
@@ -286,6 +367,7 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
 - (void)msb_set:(NSString *)key value:(NSString *)value specifier:(PSSpecifier *)s {
     NSString *appID = [self msb_entry][@"id"];
     if (!MSBDWebAppSettingValid(key, value) || !MSBDWebAppIsID(appID)) return;
+    if (_deleting) { [self reloadSpecifier:s]; return; }   // (the switch back as the record has it)
     [_req cancel];
     __weak MSBWebAppDetailController *ws = self;
     _req = [MSBWARequest send:@"set" args:@{ @"app": appID, @"key": key, @"value": value } done:^(NSString *line) {
@@ -379,7 +461,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
 }
 - (void)msb_siteIcon { [self msb_iconRequest:@{ @"app": [self msb_entry][@"id"], @"from": @"site" }]; }
 - (void)msb_iconRequest:(NSDictionary *)args {
-    if (!MSBDWebAppIsID(args[@"app"])) return;
+    if (!MSBDWebAppIsID(args[@"app"]) || _deleting) return;
     [_req cancel];
     __weak MSBWebAppDetailController *ws = self;
     _req = [MSBWARequest send:@"icon" args:args done:^(NSString *line) {
@@ -401,6 +483,9 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
     [self presentViewController:a animated:YES completion:nil];
 }
 - (void)msb_deleteNow {
+    if (_deleting) return;
+    [_req cancel];
+    _deleting = YES;
     PSSpecifier *del = [self specifierForID:@"WA_DELETE"];
     [del setProperty:@NO forKey:@"enabled"]; [del setName:@"Deleting…"]; [self reloadSpecifier:del];
     __weak MSBWebAppDetailController *ws = self;
@@ -409,6 +494,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
         if (!s) return;
         s->_req = nil;
         if ([line isEqualToString:@"ok"]) { [s.navigationController popViewControllerAnimated:YES]; return; }
+        s->_deleting = NO;
         [del setProperty:@YES forKey:@"enabled"]; [del setName:@"Delete Web App"]; [s reloadSpecifier:del];
         MSBWAAlert(s, @"The web app can't be deleted", MSBWAErrorText(line));
     }];
@@ -449,7 +535,9 @@ static void MSBWATellDock(NSString *appID) {
     NSString *path = MSBWALinkPathOfURL(url);
     MSBWebAppsController *page = (MSBWebAppsController *)gMSBWALinkShownPage;
     if (!path || !gMSBWALastLink || ![path isEqualToString:gMSBWALastLink] || MSBWALinkStateNow() != MSBDWebAppLinkShown || ![page isKindOfClass:[MSBWebAppsController class]]) return NO;
-    return page->_msbLinkShown == gMSBWALinkSerial && page.navigationController != nil && [page msb_placeUp];
+    BOOL up = page->_msbLinkShown == gMSBWALinkSerial && page.navigationController != nil && [page msb_placeUp];
+    if (up) gMSBWALinkCopies++;   // (315: a copy of the pick, left to the page)
+    return up;
 }
 - (NSBundle *)bundle { return [NSBundle bundleForClass:[MSBWebAppsController class]]; }
 - (PSSpecifier *)msb_group:(NSString *)ident name:(NSString *)name footer:(NSString *)footer {
@@ -502,7 +590,8 @@ static void MSBWATellDock(NSString *appID) {
         BOOL changed = NO;
         NSString *line = [self msb_engineLine:&changed];
         [out addObject:[self msb_group:@"WA_ENGINE_GROUP" name:@"Web Engine"
-            footer:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It is set up once with the first web app: copied from the Reynard app when that exact version is installed, else downloaded (about 114 MB). It takes about 305 MB on this iPad. Deleting the last web app deletes it."]];
+            footer:[NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It is set up once with the first web app: copied from the Reynard app when that exact version is installed, else downloaded (about %lld MB). It takes about %lld MB on this iPad. Deleting the last web app deletes it.",
+                    (kMSBDWebEngineSize + 500000) / 1000000, (kMSBDWebEngineUnpackedBytes + 500000) / 1000000]]];   // (sizes from the pin: 323)
         PSSpecifier *eng = [PSSpecifier preferenceSpecifierNamed:@"Web Engine" target:self set:NULL get:@selector(msb_get:) detail:Nil cell:PSTitleValueCell edit:Nil];
         eng.identifier = @"WA_ENGINE_STATE";
         [eng setProperty:line forKey:@"msbdValue"];
@@ -538,7 +627,19 @@ static void MSBWATellDock(NSString *appID) {
     // (the record against the iPad: an app deleted from the Home Screen, the engine gone -- only when there are web apps; the answer rebuilds)
     if (!_req && [MSBWARecord()[@"apps"] count]) {
         __weak MSBWebAppsController *ws = self;
-        _req = [MSBWARequest send:@"reconcile" args:nil done:^(NSString *line) { MSBWebAppsController *s = ws; if (!s) return; s->_req = nil; [s msb_rebuild]; }];
+        // (334: the answer may wait behind the root helper's own work on the engine -- after an update that moves the pin its start gets the new
+        //  engine by itself, msbdwebapp reconcile-start --: meanwhile the Web Engine row follows the engine's state, as during an add)
+        if (!_stateTick) {
+            _stateTick = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { MSBWebAppsController *s = ws; if (!s) { [t invalidate]; return; } [s msb_refreshEngineRow]; }];
+            _stateTick.tolerance = 0.2;
+        }
+        _req = [MSBWARequest send:@"reconcile" args:nil done:^(NSString *line) {
+            MSBWebAppsController *s = ws;
+            if (!s) return;
+            s->_req = nil;
+            [s->_stateTick invalidate]; s->_stateTick = nil;
+            [s msb_rebuild];
+        }];
     }
 }
 - (void)viewDidAppear:(BOOL)animated {
@@ -632,8 +733,12 @@ static void MSBWATellDock(NSString *appID) {
 - (void)msb_addTapped { [self msb_showAddSheetName:@"" address:@"" dock:NO]; }
 - (void)msb_showAddSheetName:(NSString *)name address:(NSString *)address dock:(BOOL)dock {
     if (_adding) return;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:dock ? @"Add to Dock" : @"Add Web App"
-        message:dock ? @"The website opens in its own window, with its own icon in the Dock." : @"Give the website a name and its address." preferredStyle:UIAlertControllerStyleAlert];
+    NSString *text = dock ? @"The website opens in its own window, with its own icon in the Dock." : @"Give the website a name and its address.", *note = nil;
+    if (address.length) {   // (314 S6: a link filled it in: the address as the web app opens it, its host named)
+        address = MSBDWebAppLinkSheetAddress(address, &note);
+        if (note) text = [text stringByAppendingFormat:@"\n\n%@", note];
+    }
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:dock ? @"Add to Dock" : @"Add Web App" message:text preferredStyle:UIAlertControllerStyleAlert];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) { f.placeholder = @"Name"; f.text = name; f.autocapitalizationType = UITextAutocapitalizationTypeWords; f.accessibilityIdentifier = @"WA_ADD_NAME"; }];
     [a addTextFieldWithConfigurationHandler:^(UITextField *f) {
         f.placeholder = @"Address (example.com)"; f.text = address; f.keyboardType = UIKeyboardTypeURL;
@@ -658,6 +763,7 @@ static void MSBWATellDock(NSString *appID) {
     _adding = [NSString stringWithFormat:@"Adding “%@”…", name];
     [self msb_rebuild];
     __weak MSBWebAppsController *ws = self;
+    [_stateTick invalidate];   // (334: the page's look at the record may have one going)
     _stateTick = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *t) { MSBWebAppsController *s = ws; if (!s) { [t invalidate]; return; } [s msb_refreshEngineRow]; }];
     _stateTick.tolerance = 0.2;
     [_req cancel];

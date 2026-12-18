@@ -43,6 +43,33 @@ static inline uint32_t MSBDAppMenuActKey(uint64_t state) { return (uint32_t)(sta
 static inline uint32_t MSBDAppMenuActNonce(uint64_t state) { return (uint32_t)(state & 0xFFFFFFFFu); }
 #define kMSBDAppMenuSlots 7       // (titles of the app's own menus the bar can show: every one but Edit, which is ours and needs none -- review L7)
 
+// View with anything in front (309, KT 17 Dec: Settings had no View menu, so Fix View to First Page could not be reached with it in front). As on
+// a Mac, the bar has a View menu whatever is in front: an app's own View menu takes Fix View to First Page at its end under a divider (the
+// opener, statusbar/AppMenus.h); our Finder window's and the desktop's View menus are the bar's own View title and have it already. Where the
+// iPad's bar shows no View for what is in front (an app with no View menu of its own, every app with Show Apps' Own Menus off, our TextEdit,
+// Activity Monitor or Display Settings, the Home Screen with Finder off), a View menu of ours goes in among the app's titles, in a slot of its
+// own. Not on another display's bar: the Home Screen Fix View to First Page keeps is the iPad's. titlesShown: the bar lays titles out at all
+// (the app's name had room; locked, none).
+static inline BOOL MSBDAppMenuOursView(BOOL tvBar, BOOL finderView, BOOL desktopView, BOOL titlesShown) {
+    return !tvBar && !finderView && !desktopView && titlesShown;
+}
+// The titles with View of ours where a Mac's View goes in the bar's order (MSBDAppMenuOrder: after File, Edit and Format, before History,
+// Bookmarks, Tabs and Actions); as they are when View is one of them already (the app's own) or no slot is left (never with every title but
+// View: that is one less than the slots).
+static inline NSArray<NSString *> *MSBDAppMenuTitlesWithView(NSArray<NSString *> *titles) {
+    if (!titles) titles = @[];
+    if ([titles containsObject:kMSBDAppMenuView] || titles.count >= kMSBDAppMenuSlots) return titles;
+    NSArray<NSString *> *order = MSBDAppMenuOrder();
+    NSUInteger viewAt = [order indexOfObject:kMSBDAppMenuView], at = titles.count;
+    for (NSUInteger i = 0; i < titles.count; i++) {
+        NSUInteger o = [order indexOfObject:titles[i]];
+        if (o != NSNotFound && o > viewAt) { at = i; break; }
+    }
+    NSMutableArray<NSString *> *with = [titles mutableCopy];
+    [with insertObject:kMSBDAppMenuView atIndex:at];
+    return with;
+}
+
 // 1. Apple's standard menu identifiers (UIMenuIdentifier) -> our menu. nil: not a standard one (the app's own menu: its title decides, or rules 2-4).
 static inline NSString *MSBDAppMenuForMenuID(NSString *menuID) {
     if (!menuID.length) return nil;

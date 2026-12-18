@@ -327,6 +327,59 @@ static inline int MSBDChargeSameAdapter(MSBDChargeAdapter atCut, MSBDChargeAdapt
 static inline int MSBDChargePlugged(int raw, int ourCutUp, MSBDChargeAdapter atCut, MSBDChargeAdapter now) {
     return raw == 1 || (ourCutUp && (atCut.watts <= 0 || MSBDChargeSameAdapter(atCut, now)));
 }
+// ---- 304: the cable under the job's cut, from the SMC. The M2 on 16.6, 16 Dec 22:49-23:39: the cable was pulled during the cut and its battery
+// service went on reading the plug-in's adapter (15 W, kind e000400a, "pd charger"; read anew only once the cut ended: "orion", 3 W), so
+// MSBDChargePlugged kept the cable in for 50 minutes: the cut, the stay-awake and the bar's plug, on the battery. The SMC's own AC-W (the port
+// iPad takes its power from; -1 none) reads the port whatever the cut: 1 with and without the cut while plugged in, -1 unplugged (M2 smcDiagnose
+// 15 and 17 Dec, with ACPW 15000 -> 0 and VBUS 1 -> 0; the 18.5 iPad reads 2 on its hub). MSBDChargeSmcTrustStep, at each look that read it:
+// trust 1 (it follows the cable) once it said an adapter at a look that read the cable in -- AppleRawExternalConnected 1 is never a cut's doing,
+// so whatever cut is up or showing (315: 304 learnt it only with no cut showing, and a job started again during a cut -- the cut's bits still
+// showing at its first look, which raised its own cut -- never used it for that come-down); 2 (not used in this run: an SMC whose AC-W is
+// something else never ends a cut) once it said none with the cable read in and no cut up or showing at two looks of one plug-in at least
+// MSBD_CHARGE_SMC_SETTLE s apart (315: 304 counted the looks of one burst -- a plug-in and the adapter's figure a second later, AC-W not settled --
+// and a single such look took a trusted AC-W away, for a cut raised at that look; the strikes start over when the cable reads out). cutSeen: it
+// said an adapter while the job's cut (DisableInflow) was up -- the cut does not hide the adapter from it. Only the M2's AC-W under the cut is
+// known (1, 275's smcdiag-cut); on an iPad where the cut made it read none, 304 would let every cut go after the grace, so under the cut its
+// word counts only once cutSeen (MSBDChargeSmcSays). port: -2 no reading, -1 none, else the port.
+#define MSBD_CHARGE_SMC_SETTLE 10.0
+typedef struct { int trust, strikes, cutSeen; double struckAt; } MSBDChargeSmcTrust;
+static inline void MSBDChargeSmcCutLook(MSBDChargeSmcTrust *t, int inflowCut, int port) { if (t->trust != 2 && inflowCut && port >= 0) t->cutSeen = 1; }
+static inline void MSBDChargeSmcTrustStep(MSBDChargeSmcTrust *t, int raw, int cutUp, int cutShown, int inflowCut, int port, double now) {
+    if (t->trust == 2) return;
+    MSBDChargeSmcCutLook(t, inflowCut, port);
+    if (raw != 1) { if (!cutUp && !cutShown) t->strikes = 0; return; }   // (the cable read out, no cut hiding it: the next plug-in counts anew)
+    if (port >= 0) { t->trust = 1; t->strikes = 0; return; }
+    if (port < -1 || cutUp || cutShown) return;
+    if (t->strikes > 0 && now >= t->struckAt && now - t->struckAt < MSBD_CHARGE_SMC_SETTLE) return;   // (the same burst of looks)
+    t->struckAt = now;
+    if (++t->strikes >= 2) t->trust = 2;   // (one: kept as it was -- a trusted AC-W stays trusted for a cut raised at that look)
+}
+// What the SMC says of the adapter at this look, for where the cable bit cannot say (under the job's cut): 1 an adapter, 0 none, -1 nothing to go
+// by (not trusted; not seen to read the adapter under a cut of ours in this run; no reading)
+static inline int MSBDChargeSmcSays(const MSBDChargeSmcTrust *t, int port) { return t->trust != 1 || !t->cutSeen || port < -1 ? -1 : port >= 0; }
+// The cable under the job's cut (and in the 30 s after it): out when the SMC says no adapter, whatever the battery service still reads of the
+// plug-in's; else as MSBDChargePlugged has it. (The SMC saying an adapter keeps no cable in that the battery service reads out: a hub's drop
+// reads out on both, and the blip grace decides.)
+static inline int MSBDChargePluggedUnderCut(int plugged, int raw, int ourCutUp, int smcSays) {
+    return plugged && !(ourCutUp && raw != 1 && smcSays == 0);
+}
+// While the cut is up (its blip grace too: the cut stays up through it) the SMC is looked at every MSBD_CHARGE_SMC_LOOK s where it is trusted: an
+// unplug under the cut changes nothing iPadOS notes, nor, on the M2, the battery service. (Only then: the iPad is kept awake for the cut anyway.
+// 315: not in a hold's grace -- the cable bit shows an unplug there -- nor after the job's --stop.)
+#define MSBD_CHARGE_SMC_LOOK 10.0
+static inline int MSBDChargeSmcWatchOn(int trust, int cutUp) { return trust == 1 && cutUp; }
+// ---- 304: no stay-awake on the battery. The stay-awake (PreventUserIdleSystemSleep) comes only with the cable in (MSBDChargeDecide), but the
+// decision's cable can be wrong (the M2 above: kept awake 50 minutes on its battery). So none is kept, whatever the decision says, when the iPad
+// reads as on its battery by what our cut cannot hide: the SMC's no adapter with the cable read out (smcSays 0), or -- no cut of ours up or
+// showing, nor in the 30 s after one -- the cable read out and iPadOS on its battery (AppleRawExternalConnected 0, ExternalConnected 0). Never in
+// a blip grace (315, 310 F2.1): the grace keeps what is up until its look, the cut too, and the stay-awake goes with them there -- 304 let it go
+// at the SMC's first "none", 20 s before the cut: with the screen off the iPad could sleep with the cut up, and asleep nothing of the job runs
+// (the grace's look is on the clock that stops in sleep) to let it go or see a plug-in it hides. 1: on the battery, no stay-awake.
+static inline int MSBDChargeAwakeOnBattery(int smcSays, int raw, int ext, int ourCutUp, int cutShown, int graced) {
+    if (graced) return 0;
+    if (smcSays == 0 && raw != 1) return 1;
+    return !ourCutUp && !cutShown && raw == 0 && ext == 0;
+}
 // SpringBoard after the job's "cut ending" note (statusbar/ChargeQuiet.x): the charging chime and the screen wake for a power change are skipped
 // for 20 s -- the power coming back is our cut's end, not a connection -- unless another adapter is in by then (a real plug-in: as always). The
 // same adapter unplugged and plugged in again within those 20 s cannot be told apart, and stays quiet.

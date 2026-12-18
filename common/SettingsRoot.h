@@ -44,12 +44,45 @@ static inline NSArray<NSString *> *MSBDWindowsPageRowIDs(void) {
     return @[@"WINDOW_ENGINE", @"Windowing", @"Enable Windowing", @"ENGINE_GROUP", @"Window Engine", @"MSB_SM_TURN_ON", @"WINDOWS_GROUP",
              @"Windows Behind Full-Screen Apps", @"RESIZE_HANDLES_PAGE", @"Resize Handles", @"RESIZE_HANDLE_STYLE", @"Handle Style",
              @"TINT_RESIZE_HANDLES", @"Tint Resize Handles", @"SHOW_RESIZE_HANDLES", @"Show Resize Handles", @"RESIZE_GROUP", @"Resize Apps to Fit Windows", @"Traffic Lights",
-             @"Turn Off Traffic Lights", @"Multitasking", @"Hide Multitasking Dots", @"Mac Switcher"];
+             @"Turn Off Traffic Lights", @"Multitasking", @"Hide Multitasking Dots", @"Mac Switcher",
+             @"Esc Ends Typing in Windows", @"Mix Audio Between Apps"];   // (305: from the Status Bar page's Keyboard and Audio groups)
 }
 // 1.7.5: Show Desktop Icons and Hide Desktop Icon Names moved from the Status Bar page's Finder group to the Desktop page (MAC_DESKTOP, right after
-// Status Bar): links to them go there the same way.
+// Status Bar): links to them go there the same way. 305 (1.9.0.1): the Finder group itself followed them (Finder, Keep Folders on Top).
 static inline NSArray<NSString *> *MSBDDesktopPageRowIDs(void) {
-    return @[@"DESKTOP_ICONS", @"Show Desktop Icons", @"DESKTOP_HIDE_NAMES", @"Hide Desktop Icon Names", @"DESKTOP_STICKY_NOTES", @"Show Sticky Notes"];
+    return @[@"FINDER_GROUP", @"FINDER", @"Finder", @"FINDER_FOLDERS_ON_TOP", @"Keep Folders on Top",
+             @"DESKTOP_ICONS", @"Show Desktop Icons", @"DESKTOP_HIDE_NAMES", @"Hide Desktop Icon Names", @"DESKTOP_STICKY_NOTES", @"Show Sticky Notes"];
+}
+// 305 (1.9.0.1, KT 17 Dec): Diagnostics (Crash Reporter, Recent Crash Reports, Include Background Daemon Crashes), Report a Problem and Activity
+// Monitor's Show in App Library moved from the Status Bar page to the Optimize Performance page (MAC_OPTIMIZE_PERFORMANCE): links to them go there,
+// a path below one of them too (prefs:root=MAC_STATUS_BAR&path=RECENT_CRASH_REPORTS -> prefs:root=MAC_OPTIMIZE_PERFORMANCE&path=RECENT_CRASH_REPORTS).
+static inline NSArray<NSString *> *MSBDOptimizePerformancePageRowIDs(void) {
+    return @[@"CRASH_REPORTER_GROUP", @"Diagnostics", @"CRASH_REPORTER_ENABLED", @"Crash Reporter", @"RECENT_CRASH_REPORTS", @"Recent Crash Reports",
+             @"CRASH_REPORTER_DAEMONS", @"Include Background Daemon Crashes", @"REPORT_GROUP", @"STOCK_REPORT_GROUP", @"REPORT_PROBLEM", @"Report a Problem…",
+             @"ACTMON_GROUP", @"Activity Monitor", @"ACTMON_LIBRARY", @"Show in App Library"];
+}
+// ... and the App Menus and Apple Apps rows went to Apple's own pages, made there in code under identifiers of their own (their 1.9.0 identifiers were
+// their labels): App Menus with our Home Screen rows -- Apple's Home Screen page on 15/16 (HOME_SCREEN_DOCK), our Dock page on 17/18, where Apple's
+// is SwiftUI (dock/dockmagnificationsettings/DockSettingsRow.x) --; Updates Tab in App Store on App Store's page on 15/16 (STORE) and in General on
+// 17/18 (no list there to add to, or not checked); Hide Large Titles on Display & Brightness (DISPLAY); Search Field in Settings and Show Tweak
+// Settings in Search (until 1.9.0.1 Include Tweak Settings) in General (macsettings/AppleAppRows.x). A link to one of them: that page, at the row.
+// major: the iPadOS major version (pure, for the Mac test; MSBDSettingsLinkMoved asks the running one).
+static inline NSString *MSBDApplePageRowLink(NSString *name, long major) {
+    static NSDictionary<NSString *, NSString *> *ids;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ids = @{
+        @"App Menus": @"MSBD_APP_MENUS_GROUP", @"Haptic Touch Menus": @"MSBD_HAPTIC_MENUS", @"Force Quit in App Menus": @"MSBD_FORCE_QUIT_MENU",
+        @"App Size in App Menus": @"MSBD_APP_SIZE_MENU", @"Folder Apps in Folder Menus": @"MSBD_FOLDER_APPS_MENU", @"Add App to Folder in App Menus": @"MSBD_ADD_TO_FOLDER_MENU",
+        @"Updates Tab in App Store": @"MSBD_APPSTORE_UPDATES_TAB", @"Hide Large Titles": @"MSBD_HIDE_LARGE_TITLES",
+        @"APPLE_APPS_GROUP": @"MSBD_SETTINGS_SEARCH_GROUP", @"Apple Apps": @"MSBD_SETTINGS_SEARCH_GROUP", @"Search Field in Settings": @"MSBD_SIDEBAR_SEARCH",
+        @"SEARCH_TWEAK_SETTINGS": @"SEARCH_TWEAK_SETTINGS", @"Include Tweak Settings": @"SEARCH_TWEAK_SETTINGS", @"Show Tweak Settings in Search": @"SEARCH_TWEAK_SETTINGS",
+    }; });
+    NSString *row = [name isKindOfClass:[NSString class]] ? ids[name] : nil;
+    if (!row) return nil;
+    NSString *page = [row hasPrefix:@"MSBD_APP_MENUS"] || [row hasSuffix:@"_MENU"] || [row isEqualToString:@"MSBD_HAPTIC_MENUS"] ? (major >= 17 ? @"DOCK_MAGNIFICATION" : @"HOME_SCREEN_DOCK")
+                   : [row isEqualToString:@"MSBD_APPSTORE_UPDATES_TAB"] ? (major <= 16 ? @"STORE" : @"General")
+                   : [row isEqualToString:@"MSBD_HIDE_LARGE_TITLES"] ? @"DISPLAY" : @"General";
+    return [NSString stringWithFormat:@"prefs:root=%@#%@", page, row];
 }
 // 1.8.9.5: the Lock Screen rows moved from the Status Bar page to the Mac Lock Screen page (MAC_LOCK_SCREEN, directly above Home Screen in the
 // sidebar on 15-17, our group in General on 18): links to them on the Status Bar page go there on every iPadOS version.
@@ -57,7 +90,7 @@ static inline NSArray<NSString *> *MSBDLockScreenPageRowIDs(void) {
     return @[@"LOCK_GROUP", @"MAC_LOCK_SCREEN", @"Lock Screen", @"Mac Lock Screen", @"HIDE_LOCK_STATUS_BAR", @"Hide Status Bar on Lock Screen", @"hideStatusBar",
              @"SKIP_LOCK_AFTER_RESPRING", @"Skip Lock Screen After Respring", @"skipLockAfterRespring"];
 }
-static inline NSString *MSBDSettingsLinkMoved(NSString *link) {
+static inline NSString *MSBDSettingsLinkMovedOn(NSString *link, long major) {
     NSString *pre = @"prefs:root=MAC_STATUS_BAR";
     if (![link isKindOfClass:[NSString class]] || ![link hasPrefix:pre]) return link;
     NSString *tail = [link substringFromIndex:pre.length], *name = nil;
@@ -78,14 +111,19 @@ static inline NSString *MSBDSettingsLinkMoved(NSString *link) {
         return [@"prefs:root=MAC_LOCK_SCREEN" stringByAppendingString:tail];
     }
     if ([MSBDDesktopPageRowIDs() containsObject:plain]) return [@"prefs:root=MAC_DESKTOP" stringByAppendingString:tail];
+    if ([MSBDOptimizePerformancePageRowIDs() containsObject:plain]) return [@"prefs:root=MAC_OPTIMIZE_PERFORMANCE" stringByAppendingString:tail];
+    NSString *apple = MSBDApplePageRowLink(plain, major);
+    if (apple) return apple;
     if (![MSBDWindowsPageRowIDs() containsObject:plain]) return link;
     return [@"prefs:root=MAC_WINDOWS" stringByAppendingString:tail];
 }
+static inline NSString *MSBDSettingsLinkMoved(NSString *link) { return MSBDSettingsLinkMovedOn(link, (long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion); }
 // A link into one of our pages as the SwiftUI root needs it: prefs:root=MAC_STATUS_BAR[&path=X][#Y] -> prefs:root=General&path=
 // MSBD_PL_MacStatusBarPrefs[/X][#Y] (DOCK_MAGNIFICATION likewise); our Keyboard and Pointer pages, the sidebar's MAC_KEYBOARD and MAC_POINTER rows on
 // 15-17, are rows of the same identifiers in our group at the top of General there (macsettings/MacSettings.x): prefs:root=MAC_KEYBOARD[...] ->
 // prefs:root=General&path=MAC_KEYBOARD[...]; Windows & Multitasking (MAC_WINDOWS) and Desktop (MAC_DESKTOP, 1.7.5) likewise. Any other link, or one
-// with something else after the page, as it is. (The moved window, desktop and Lock Screen rows first, on every version: MSBDSettingsLinkMoved.)
+// with something else after the page, as it is. (The moved window, desktop, Lock Screen, Optimize Performance and Apple-page rows first, on every
+// version: MSBDSettingsLinkMoved.)
 static inline NSString *MSBDSettingsLinkForRoot(NSString *link, BOOL swiftUI) {
     link = MSBDSettingsLinkMoved(link);
     if (!swiftUI || ![link isKindOfClass:[NSString class]] || ![link hasPrefix:@"prefs:root="]) return link;

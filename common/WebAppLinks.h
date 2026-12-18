@@ -8,7 +8,7 @@
 //    the desktop and ended 0.37 s later, the open had succeeded, and the link was lost with nothing on screen (273c root cause). Only SpringBoard sees
 //    whether Reynard's process really came up and stayed. The app layer now hands the plain URL to the system (SiteMode.openOutside); SpringBoard
 //    takes that request (MSBDWebLinkTaken) and opens it itself: Reynard (watched, MSBDWebLinkWatchVerdict), else the default browser.
-//  - Reynard's own form is reynard://open?url=<percent-encoded URL>: its SceneDelegate (0.22.1, 2222a37) reads the scheme and the first "url" query
+//  - Reynard's own form is reynard://open?url=<percent-encoded URL>: its SceneDelegate (0.22.1 2222a37, the same in 0.25.1 b23e5be) reads the scheme and the first "url" query
 //    item only, never the host (so the "open-url" form one older Reynard used works too). The older app layer's request (reynard://...?url=<http(s)>) is taken the
 //    same way, so a tweak with this file fixes links of a web app whose app layer is still the older one.
 //  - A Reynard that failed to start is remembered for the same install until SpringBoard starts again: later links go straight to the browser

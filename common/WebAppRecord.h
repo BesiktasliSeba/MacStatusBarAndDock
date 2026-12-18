@@ -19,7 +19,8 @@
 //    entry checked; one bad entry refuses the whole record (nil + why), never a half-read list.
 //  - The request: Settings writes it into our preferences (kMSBDWebAppRequestKey: id, verb, at, args) and posts kMSBDWebAppRequestName; the
 //    root helper reads it, takes it away at once, accepts only what MSBDWebAppRequestFrom does, runs the tool, writes the answer (the
-//    request's id + one line) into root's kMSBDWebAppAnswerFile and posts kMSBDWebAppAnswerName (DriveEject.h's answer format).
+//    request's id + one line) into root's answer file OF THAT REQUEST (MSBDWebAppAnswerPath: 314, review 311 S5 -- one file for all let a second
+//    request's answer replace the first one's before Settings read it) and posts kMSBDWebAppAnswerName (DriveEject.h's answer format).
 #pragma once
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
@@ -35,7 +36,10 @@
 #define kMSBDWebAppRequestKey   "webAppRequest"                             // in kMSBDEjectDomain's preferences (com.besiktasliseba.macstatusbaranddock)
 #define kMSBDWebAppRequestName  "com.besiktasliseba.msbd.webapp.request"
 #define kMSBDWebAppAnswerName   "com.besiktasliseba.msbd.webapp.answered"
-#define kMSBDWebAppAnswerFile   "/var/jb/var/lib/sshtoggled-engines/webapp-answer"
+#define kMSBDWebAppAnswerFile   "/var/jb/var/lib/sshtoggled-engines/webapp-answer"   // (1.9.0's one answer file: only deleted now)
+#define kMSBDWebAppAnswerDir    "/var/jb/var/lib/sshtoggled-engines"
+#define kMSBDWebAppAnswerPrefix "webapp-answer-"                            // + the request's id: one answer file per request (314)
+static const double kMSBDWebAppAnswerLife = 600.0;                          // (an answer file older than this is deleted by the next writer)
 #define kMSBDWebAppIconInbox    "/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapp-icons"
 static const NSUInteger kMSBDWebAppRecordMaxApps = 64;
 static const off_t kMSBDWebAppRecordMaxBytes = 256 * 1024;
@@ -197,6 +201,68 @@ static inline NSDictionary *MSBDWebAppRecordSetting(NSDictionary *record, NSStri
     r[@"apps"] = apps;
     return MSBDWebAppRecordFrom(r, why) ? [r copy] : nil;
 }
+// ---- 307: the name (Settings' Name row, the icon menus' Rename) ------------------------------------------------------------------------------
+// Why a name can't be a web app's name, as the line the person reads; nil when it can (exactly MSBDWebAppNameValid's rule).
+static inline NSString *MSBDWebAppNameProblem(id n) {
+    if (MSBDWebAppNameValid(n)) return nil;
+    if (![n isKindOfClass:[NSString class]]) return @"Type a name for the web app.";
+    NSString *s = n;
+    if ([s rangeOfCharacterFromSet:[NSCharacterSet controlCharacterSet]].location != NSNotFound
+        || [s rangeOfCharacterFromSet:[NSCharacterSet newlineCharacterSet]].location != NSNotFound) return @"Use a name on one line, without special characters.";
+    if (s.length > 64) return @"Use a shorter name: 64 characters at most.";
+    return @"Type a name for the web app.";
+}
+// The record with one app's name changed -- only its name: its id, place, address, settings and data stay. nil (*why): no such app, not a name,
+// or not a good record.
+static inline NSDictionary *MSBDWebAppRecordRenaming(NSDictionary *record, NSString *appID, NSString *name, NSString **why) {
+    if (!MSBDWebAppRecordFrom(record, why)) return nil;
+    NSString *problem = MSBDWebAppNameProblem(name);
+    if (problem) { if (why) *why = problem; return nil; }
+    if (!MSBDWebAppEntryForID(record, appID)) { if (why) *why = @"no web app has that id"; return nil; }
+    NSMutableArray *apps = [NSMutableArray array];
+    for (NSDictionary *e in record[@"apps"]) {
+        if (![e[@"id"] isEqualToString:appID]) { [apps addObject:e]; continue; }
+        NSMutableDictionary *m = [e mutableCopy];
+        m[@"name"] = [name copy];
+        [apps addObject:m];
+    }
+    NSMutableDictionary *r = [record mutableCopy];
+    r[@"apps"] = apps;
+    return MSBDWebAppRecordFrom(r, why) ? [r copy] : nil;
+}
+// What a rename's answer tells the person (Settings' Name row and the icon menus' Rename say the same). NO: nothing to say (renamed, or the
+// name it had). YES: *title and *message. `shownName`: the name the app shows now (a running app keeps it until it has closed).
+static inline BOOL MSBDWebAppRenameAnswerText(NSString *line, NSString *shownName, NSString **title, NSString **message) {
+    if (title) *title = nil;
+    if (message) *message = nil;
+    if ([line isEqualToString:@"ok"] || [line isEqualToString:@"ok unchanged"]) return NO;
+    if ([line hasPrefix:@"ok later"]) {   // (291d's rule: a running app is never registered again; the new name shows once it has closed)
+        if (title) *title = @"The new name is saved";
+        if (message) *message = [NSString stringWithFormat:@"“%@” is open. Its new name shows once it has closed.", shownName.length ? shownName : @"The web app"];
+        return YES;
+    }
+    if (title) *title = @"The web app can't be renamed";
+    if (message) *message = [line hasPrefix:@"error: "] ? [line substringFromIndex:7] : (line.length ? line : @"Try again.");
+    return YES;
+}
+
+// ---- 307 ADD 1: Delete App on the Home Screen, the App Library and the Dock --------------------------------------------------------------------
+// iPadOS takes a web app (a system-type bundle in /var/jb) as an app that can't be deleted: its icon offered only Remove from Home Screen. Ours
+// say they can be (SpringBoard's -[SBApplicationInfo uninstallCapability] 1, a user app's, for web apps of the record only), and SpringBoard's
+// uninstall request (-[SBApplicationController requestUninstallApplicationWithBundleIdentifier:options:withCompletion:], whose alerts iPadOS's
+// uninstall service shows for an App Store app) shows iPadOS's own alerts for them, with iPadOS's own words, and deletes through the tool's
+// remove (Settings > Web Apps > Delete Web App's). The request's options, bit 0 (-[SBIconController iconManager:wantsUninstallForIcon:location:],
+// 15.6.1 to 18.5): 1 = the icon is on the Home Screen or in the Dock (the first alert offers Remove from Home Screen too); 0 = the App Library
+// (straight to Delete).
+typedef NS_ENUM(int, MSBDWebAppHomeDelete) { MSBDWebAppHomeDeleteCancel = 0, MSBDWebAppHomeDeleteRemoveFromHome = 1, MSBDWebAppHomeDeleteDelete = 2 };
+static inline BOOL MSBDWebAppHomeDeleteOffersRemove(unsigned long long options) { return (options & 1ULL) != 0; }
+// The request's completion answers (deleteConfirmed, removeFromHomeScreen) for the person's choice and, after Delete, the tool's answer: the
+// icon goes away only when the app is deleted.
+static inline void MSBDWebAppHomeDeleteResult(MSBDWebAppHomeDelete choice, NSString *toolLine, BOOL *deleted, BOOL *removeFromHome) {
+    if (deleted) *deleted = choice == MSBDWebAppHomeDeleteDelete && [toolLine isEqualToString:@"ok"];
+    if (removeFromHome) *removeFromHome = choice == MSBDWebAppHomeDeleteRemoveFromHome;
+}
+
 // The SiteMode dictionary of an app's Info.plist for an entry: the start address and scope, and its settings (KeepRunning only when on;
 // BlockTrackers always, so a change back to "standard" also reaches the app: the fork applies a value that changed since the last launch).
 static inline NSDictionary *MSBDWebAppSiteModeFor(NSDictionary *entry) {
@@ -281,6 +347,7 @@ static inline BOOL MSBDWebAppRecordWrite(NSDictionary *record, const char *path,
 //               registered now; kMSBDWebAppIconPendingFile)
 //   engine    { do: "get" (Download Again after Reynard changed) | "remove" (only with no web app) }
 //   set       { app: a web app id, key: "keepRunning" | "blockTrackers", value: MSBDWebAppSettingValid (WA4) }
+//   rename    { app: a web app id, name: MSBDWebAppNameValid } (307: the record's name and the bundle's; Settings' Name row, the icon menus)
 //   list, reconcile, probe   {} (no arguments)
 static inline BOOL MSBDWebAppIsRequestID(id s) {
     if (![s isKindOfClass:[NSString class]] || [s length] != 32) return NO;
@@ -366,6 +433,8 @@ static inline BOOL MSBDWebAppRequestFrom(id plist, NSTimeInterval now, NSString 
         if (args0.count != 2 || !MSBDWebAppIsID(args0[@"app"]) || !(MSBDWebAppIconPathValid(args0[@"png"]) || site)) MSBD_RQ_NO(@"an icon change needs one web app and one picture");
     } else if ([v isEqualToString:@"set"]) {
         if (args0.count != 3 || !MSBDWebAppIsID(args0[@"app"]) || !MSBDWebAppSettingValid(args0[@"key"], args0[@"value"])) MSBD_RQ_NO(@"a setting needs one web app, a setting and its value");
+    } else if ([v isEqualToString:@"rename"]) {
+        if (args0.count != 2 || !MSBDWebAppIsID(args0[@"app"]) || !MSBDWebAppNameValid(args0[@"name"])) MSBD_RQ_NO(@"a rename needs one web app and its new name");
     } else if ([v isEqualToString:@"engine"]) {
         if (args0.count != 1 || !([args0[@"do"] isEqual:@"get"] || [args0[@"do"] isEqual:@"remove"])) MSBD_RQ_NO(@"an engine request is get or remove");
     } else if ([v isEqualToString:@"list"] || [v isEqualToString:@"reconcile"] || [v isEqualToString:@"probe"]) {
@@ -378,6 +447,21 @@ static inline BOOL MSBDWebAppRequestFrom(id plist, NSTimeInterval now, NSString 
 }
 
 // ---- the answer (DriveEject.h's format: the request's id, then one line) ----------------------------------------------------------------------
+// Its file (314 S5): kMSBDWebAppAnswerDir/webapp-answer-<request id>, root's, 0644; nil for anything that is not a request id.
+static inline NSString *MSBDWebAppAnswerPath(NSString *rid) {
+    return MSBDWebAppIsRequestID(rid) ? [@kMSBDWebAppAnswerDir "/" kMSBDWebAppAnswerPrefix stringByAppendingString:rid] : nil;
+}
+// The answer files in `dir` (and their temporary files) older than kMSBDWebAppAnswerLife deleted, and 1.9.0's one file: a writer's tidy-up,
+// so they never pile up (Settings, mobile, can't delete root's). Only our names; never through a link.
+static inline void MSBDWebAppAnswersPrune(NSString *dir, double now) {
+    unlink([dir stringByAppendingPathComponent:[@kMSBDWebAppAnswerFile lastPathComponent]].fileSystemRepresentation);
+    for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
+        if (![n hasPrefix:@kMSBDWebAppAnswerPrefix] && ![n hasPrefix:@"." kMSBDWebAppAnswerPrefix]) continue;
+        NSString *p = [dir stringByAppendingPathComponent:n];
+        struct stat st;
+        if (lstat(p.fileSystemRepresentation, &st) == 0 && !S_ISDIR(st.st_mode) && now - (double)st.st_mtime > kMSBDWebAppAnswerLife) unlink(p.fileSystemRepresentation);
+    }
+}
 static inline NSData *MSBDWebAppAnswerData(NSString *rid, NSString *line) {
     NSString *l = [[(line ?: @"") componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
     if (l.length > 1024) l = [l substringToIndex:1024];
@@ -456,6 +540,20 @@ static inline BOOL MSBDWebAppAddFromPath(id path, NSString **address, NSString *
 #define kMSBDWebAppReynard        @"com.minh-ton.Reynard"
 static inline NSString *MSBDWebAppDockLink(NSString *address, NSString *name) { return MSBDWebAppLinkWithPrefix(kMSBDWebAppDockPathPrefix, address, name); }
 static inline BOOL MSBDWebAppDockFromPath(id path, NSString **address, NSString **name) { return MSBDWebAppFromPathWithPrefix(kMSBDWebAppDockPathPrefix, path, address, name); }
+// 314 (review 311 S6): a sheet a link fills in (ADD- or DOCK-: any app can open such a link) shows the address as the web app will open it --
+// MSBDWebAppStartURL's form, its host in ASCII ("xn--" for international letters, as the engine shows it) -- and *note names that host for
+// the sheet's text, so a look-alike address (a Cyrillic letter, a long host that starts like another site's) shows what it is before Add.
+// An address that is no website's stays as the link had it, *note nil (Add then says why it can't be used).
+static inline NSString *MSBDWebAppLinkSheetAddress(NSString *address, NSString **note) {
+    if (note) *note = nil;
+    NSString *u = MSBDWebAppStartURL(address, NULL, NULL);
+    if (![u hasPrefix:@"https://"]) return address;
+    NSString *rest = [u substringFromIndex:8];
+    NSUInteger e = [rest rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@":/"]].location;
+    NSString *host = e == NSNotFound ? rest : [rest substringToIndex:e];
+    if (note) *note = MSBDWebAppHostIsIDN(host) ? [NSString stringWithFormat:@"Website: %@ (an address with international letters)", host] : [@"Website: " stringByAppendingString:host];
+    return u;
+}
 static inline NSString *MSBDWebAppPageLink(NSString *appID) {
     return MSBDWebAppIsID(appID) ? [@"prefs:root=MAC_STATUS_BAR&path=" kMSBDWebAppPagePathPrefix stringByAppendingString:appID] : nil;
 }

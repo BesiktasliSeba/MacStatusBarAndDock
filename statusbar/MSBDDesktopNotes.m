@@ -6768,6 +6768,26 @@ __attribute__((noinline)) static void DMLockFirstPagePrependMenuRow(NSMutableArr
 #undef MSBD_LOCK_FIRST_PAGE_MENU_ROW
 #define MSBD_LOCK_FIRST_PAGE_MENU_ROW(items, btn) DMLockFirstPagePrependMenuRow((items), (btn))
 
+// A View menu of the app in front (309, KT 17 Dec: Fix View to First Page with anything in front, as the desktop's and Finder's View menus have
+// it): the app's own View rows, then a divider and Fix View to First Page at the end, as a Mac adds its own View items (Enter Full Screen) after
+// an app's; a View menu of ours (no View of the app's: AppMenuRules.h MSBDAppMenuOursView) shows it alone. The iPad's bar only: the Home Screen it
+// keeps is the iPad's, so another display's bar shows the app's rows as they are (as Finder's View menu there, DMLockFirstPagePrependMenuRow).
+__attribute__((noinline)) static NSArray *DMLockFirstPageViewMenuRows(NSArray *appRows, UIButton *btn) {
+    if (DMExternalScreenOf(btn) != nil) return appRows ?: @[];
+    NSMutableArray *items = [NSMutableArray arrayWithArray:appRows ?: @[]];
+    while (items.count && items.lastObject == [NSNull null]) [items removeLastObject];
+    NSUInteger appCount = items.count;
+    DMRow *r = [[DMRow alloc] initWithTitle:@MSBD_LOCK_FIRST_PAGE_TITLE enabled:YES handler:DMCloseThen(^{
+        DMLockFirstPageSetFromMenu(!gLockFirstPage);
+    })];
+    r.checked = gLockFirstPage;
+    if (items.count) [items addObject:[NSNull null]];
+    [items addObject:r];
+    DMLog([NSString stringWithFormat:@"[lockpage] View menu: Fix View to First Page (%@) %@", gLockFirstPage ? @"on" : @"off",
+           appCount ? [NSString stringWithFormat:@"after the app's %lu rows", (unsigned long)appCount] : @"alone (View of ours)"]);   // (counts, not the rows: user content)
+    return items;
+}
+
 // ---- Desktop menu bar's permanent View menu (Finder, Edit, View, Go, Window; attributed to finder in CrashMap) ----------------------------------
 static BOOL DMFinderDesktopViewHasItems(void) {
     if (!gDesktop) return NO;
@@ -7071,6 +7091,7 @@ MSBD_INTERNAL void MSBDLockFirstPageApplyPref(void) { DMLockFirstPageApplyPref()
 // The Dock's Swipe Down asks it for a pointer's scroll down (dock/Dock.x, found with dlsym; 1.8.9.6): Fix View to First Page holds that Home Screen.
 __attribute__((visibility("default"))) BOOL MSBDLockFirstPageHoldsHome(UIView *v) { return DMLockFirstPageHoldsHomeOf(v); }
 MSBD_INTERNAL void MSBDLockFirstPagePrependMenuRow(NSMutableArray *items, UIButton *btn) { DMLockFirstPagePrependMenuRow(items, btn); }
+MSBD_INTERNAL NSArray *MSBDLockFirstPageViewMenuRows(NSArray *appRows, UIButton *btn) { return DMLockFirstPageViewMenuRows(appRows, btn); }   // (309: the app menus' View, AppMenus.h)
 MSBD_INTERNAL void MSBDFinderDesktopViewMenuOpen(UIButton *btn) { DMFinderDesktopViewMenuOpen(btn); }
 
 #if DEBUG

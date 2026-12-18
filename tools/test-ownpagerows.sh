@@ -10,7 +10,7 @@ clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/t" test
 "$W/t" ../statusbar/macstatusbarprefs/Resources ../dock/dockmagnificationprefs/Resources
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-P=../statusbar/macstatusbarprefs/MSBRootListController.m; DP=../dock/dockmagnificationprefs/DMRootListController.m; R=../common/OwnPageRows.h; ST=../common/OwnPageState.h
+P=../statusbar/macstatusbarprefs/MSBRootListController.m; OPC=../statusbar/macstatusbarprefs/MSBOptimizePerformanceController.m; DP=../dock/dockmagnificationprefs/DMRootListController.m; R=../common/OwnPageRows.h; ST=../common/OwnPageState.h
 S=../common/TweakSpotlight.h; L=../common/LineSwitch.h; I=../common/TweakIndex.h; T=../macsettings/TweakSearch.x
 check "the search (and Spotlight's Tweak Settings) list our pages' rows as the pages show them now, with the state the pages read" \
   "grep -q 'return rows.count ? MSBDOwnRowsShown(rows, MSBDOwnPagesNow()) : rows;' $S && grep -q '#import \"OwnPageState.h\"' $S"
@@ -30,10 +30,11 @@ check "  ... and leave rows out by the same conditions and lists: Control Center
    && grep -q 'BOOL noFocus18 = MSBDFocusLock18Failed();' $P && grep -q 'BOOL desktopFailed = MSBDDesktopRowsFailed();' $P \
    && grep -q 'if ((desktopFailed && MSBDDesktopCheckRow(\\[spec propertyForKey:@\"key\"\\], spec.identifier))' $P && grep -q '(noFocus18 && \\[\\[spec propertyForKey:@\"key\"\\] isEqual:kMSBDMacSwitcherKey\\])' $P \
    && grep -q 'inGroup = \\[spec.identifier isEqualToString:kMSBDMacSwitcherGroupID\\];' $P && grep -q '^		if (MSBDFocusLock18Failed()) {' $P && grep -q 'hiding = \\[sp.identifier isEqualToString:kMSBDWiFiGroupID\\];' $P"
-check "  ... the engine's groups (the Windows group, the resize handles, Window Size and Double-Tap a Title Bar to kept with Stage Manager, Resize Handles, Resize Apps), Report a Problem, Keep Tailspin Off" \
+check "  ... the engine's groups (the Windows group, the resize handles, Window Size and Double-Tap a Title Bar to kept with Stage Manager, Resize Handles, Resize Apps), Keep Tailspin Off; Report a Problem never left out (305: on Optimize Performance, which leaves out only its Diagnostics and Activity Monitor groups, by the search's rule)" \
   "[ \$(grep -c 'hiding = \\[sp.identifier isEqualToString:kMSBDWindowsGroupID\\];' $P) = 2 ] && grep -q 'BOOL itsToo = MSBDStageManagerKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier));' $P \
    && grep -qF 'if (![sp.identifier isEqualToString:kMSBDStripSwipeRowID] && ![[sp propertyForKey:@\"key\"] isEqual:kMSBDResizeHandlesKey]) [kept addObject:sp];' $P && grep -qF 'if (![[sp propertyForKey:@\"key\"] isEqual:kMSBDResizeRowKey]) [kept addObject:sp];' $P \
-   && grep -q 'if (\\[spec.identifier isEqualToString:kMSBDReportRowID\\]) report = spec;' $P && grep -qF 'if (MSBDBarOffKeepsRow(sp.identifier) || (sp.cellType == PSGroupCell && [sp.identifier isEqualToString:kMSBDAdvancedGroupID])) [kept addObject:sp];' $P"
+   && ! grep -q 'kMSBDReportRowID' $P && grep -qF 'BOOL barRows = MSBDOptPerfBarRowsShown(MSBDLineEnabled(@\"MacStatusBar\"), MSBDStockBarStored());' $OPC \
+   && grep -qF 'if (sp.cellType == PSGroupCell) skippingGroup = !barRows && MSBDOptPerfBarGroup(ident);' $OPC && grep -qF 'if (skippingGroup) continue;' $OPC && grep -qF 'if (MSBDBarOffKeepsRow(sp.identifier) || (sp.cellType == PSGroupCell && [sp.identifier isEqualToString:kMSBDAdvancedGroupID])) [kept addObject:sp];' $P"
 check "the Dock page: no Finder group with Finder off, Finder read the same way; the line switch's rows go with it (LineSwitch.h, the index's line)" \
   "grep -q 'if (!MSBDFinderStored()) for (PSSpecifier \\*sp in \\[specs copy\\]) if (\\[sp.identifier isEqual:kMSBDDockFinderRowID\\] || \\[sp.identifier isEqual:kMSBDDockFinderGroupID\\]) \\[specs removeObject:sp\\];' $DP \
    && grep -q 'isEqualToString:@\"MSBD_LINE\"\\]) { at = i; break; }' $L && grep -q '#define kMTILineRowID @\"MSBD_LINE\"' $I && grep -q '#define kMSBDLineRowID      @\"MSBD_LINE\"' $R \

@@ -8,7 +8,7 @@
 #import <objc/runtime.h>
 
 #define ASM_DOMAIN CFSTR("com.besiktasliseba.macappsizemenu")
-// (Settings > Status Bar > App Menus.) Read once and kept; the switch's own notification reads it again, so it still applies at once. It used to
+// (App Menus: with the Home Screen settings since 1.9.0.1.) Read once and kept; the switch's own notification reads it again, so it still applies at once. It used to
 // synchronize with the preferences daemon on every call, and iOS asks for an icon's shortcut items several times per menu (2026-09-28: part of the
 // Dock menu's slow first open after a respring).
 static int gASMOn = -1;

@@ -127,13 +127,17 @@ int main(int argc, char **argv) {
         CHECK(MSBDWebEngineRoomNeeded(kMSBDWebEngineSize) == kMSBDWebEngineUnpackedBytes + kMSBDWebEngineUnpackedBytes / 10, "room with the whole download");
         CHECK(MSBDWebEngineRoomNeeded(LLONG_MAX) == MSBDWebEngineRoomNeeded(kMSBDWebEngineSize), "room: overflow-safe");
         CHECK(MSBDWebEngineRoomNeeded(50000000) < MSBDWebEngineRoomNeeded(0), "room shrinks as the download goes");
-        CHECK(MSBDWebEngineRoomNeeded(0) > 450000000LL && MSBDWebEngineRoomNeeded(0) < 470000000LL, "room before a download is about 461 MB");
+        CHECK(MSBDWebEngineRoomNeeded(0) == (kMSBDWebEngineSize + kMSBDWebEngineUnpackedBytes) + (kMSBDWebEngineSize + kMSBDWebEngineUnpackedBytes) / 10
+              && MSBDWebEngineRoomNeeded(0) > 400000000LL && MSBDWebEngineRoomNeeded(0) < 500000000LL, "room before a download: the pinned tipa + its engine + 10 % (446 MB for 0.25.1)");
         CHECK(MSBDFreeBytesAt(W.fileSystemRepresentation) > 0 && MSBDFreeBytesAt("/nonexistent/x") == -1, "free bytes");
 
         // ---- the state and Settings' sentence
         BOOL working = NO;
         CHECK([MSBDWebEngineStateLine(nil, &working) hasPrefix:@"Downloads once with the first web app"] && !working, "no state: will download once");
-        NSDictionary *s = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", 56873635, kMSBDWebEngineSize, nil));
+        // (323: the sentence names the pinned download's size, not an earlier pin's: 0.22.1 was 114 MB, 0.25.1 is 111 MB)
+        NSString *sizeNamed = [NSString stringWithFormat:@"(about %lld MB)", (kMSBDWebEngineSize + 500000) / 1000000];
+        CHECK([MSBDWebEngineStateLine(nil, &working) hasSuffix:sizeNamed], "no state: the size named is the pinned download's");
+        NSDictionary *s = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", kMSBDWebEngineSize / 2, kMSBDWebEngineSize, nil));
         CHECK([MSBDWebEngineStateLine(s, &working) isEqual:@"Downloading the web engine… 50 %"] && working, "downloading: percent, working");
         s = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"reynard", 0, 0, nil));
         CHECK([MSBDWebEngineStateLine(s, &working) rangeOfString:@"Reynard"].location != NSNotFound && !working, "ready from Reynard");
@@ -146,6 +150,34 @@ int main(int argc, char **argv) {
         CHECK(!MSBDWebEngineStateFrom(@[@1]), "a state that is not a dictionary reads as none");
         NSDictionary *weird = MSBDWebEngineStateFrom(@{ @"phase": @"exploded", @"tag": @kMSBDWebEngineTag, @"source": @"", @"bytes": @0, @"total": @0, @"error": @"" });
         CHECK([MSBDWebEngineStateLine(weird, &working) hasPrefix:@"Downloads once"], "an unknown phase reads as absent");
+
+        // ---- 334 (323-F3): a web app that ended before the engine of a new pin was set up -- what SpringBoard does and says
+        {
+            double now = [[NSDate date] timeIntervalSince1970];
+            NSMutableDictionary *dl = [MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", kMSBDWebEngineSize / 2, kMSBDWebEngineSize, nil)) mutableCopy];
+            NSDictionary *failed = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineFailed, @"", 0, 0, @"The web engine is missing. Tap Download Again to get the web engine."));
+            NSDictionary *ready = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"own", 0, 0, nil));
+            CHECK(MSBDWebEngineOpenNeed(YES, nil, now, 0) == MSBDWebEngineOpenNothing && MSBDWebEngineOpenNeed(YES, failed, now, 0) == MSBDWebEngineOpenNothing,
+                  "334: the pinned engine ready: nothing (the app ended for another reason)");
+            CHECK(MSBDWebEngineOpenNeed(NO, dl, now, 0) == MSBDWebEngineOpenShow, "334: a download under way (state 0 s old): its progress shown, no second ask");
+            dl[@"at"] = @(now - 20);
+            CHECK(MSBDWebEngineOpenNeed(NO, dl, now, 0) == MSBDWebEngineOpenShow, "334: a working state 20 s old still counts as work under way");
+            dl[@"at"] = @(now - 45);
+            CHECK(MSBDWebEngineOpenNeed(NO, dl, now, 0) == MSBDWebEngineOpenGet, "334: a working state 45 s old (the tool stopped): asked again");
+            CHECK(MSBDWebEngineOpenNeed(NO, failed, now, 0) == MSBDWebEngineOpenGet && MSBDWebEngineOpenNeed(NO, nil, now, 0) == MSBDWebEngineOpenGet,
+                  "334: failed or no state, nothing asked yet: the engine asked for");
+            CHECK(MSBDWebEngineOpenNeed(NO, failed, now, now - 10) == MSBDWebEngineOpenShow, "334: asked 10 s ago: shown, not asked again");
+            CHECK(MSBDWebEngineOpenNeed(NO, failed, now, now - 70) == MSBDWebEngineOpenGet, "334: asked 70 s ago and it failed since: asked again");
+            CHECK(MSBDWebEngineOpenNeed(NO, ready, now, 0) == MSBDWebEngineOpenGet, "334: a ready state without the engine's folder is not trusted: asked");
+            CHECK([MSBDWebEngineOpenTitle(@"YouTube") isEqual:@"“YouTube” can't open yet"], "334: the alert's title names the web app");
+            dl[@"at"] = @(now);
+            NSString *m = MSBDWebEngineOpenMessage(@"YouTube", NO, dl, 0);
+            CHECK([m hasPrefix:@"Downloading the web engine… 50 %\n\n"] && [m hasSuffix:@"“YouTube” opens once it is set up."], "334: the message: Settings' progress sentence, then when the app opens");
+            CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, failed, now + 1) hasPrefix:@"Getting the web engine…\n\n"], "334: just asked, no newer state yet: getting it");
+            CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, dl, now - 1) hasPrefix:@"Downloading the web engine… 50 %"], "334: a state newer than the ask: its progress");
+            CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, failed, now - 100) isEqual:failed[@"error"]], "334: failed after the ask: the reason alone (Settings > Web Apps has Download Again)");
+            CHECK([MSBDWebEngineOpenMessage(@"YouTube", YES, failed, now) isEqual:@"The web engine is ready. Open “YouTube” again."], "334: ready: open the app again");
+        }
 
         // ---- paths
         CHECK(MSBDWebEngineRelPathValid(@"a/b.js") && !MSBDWebEngineRelPathValid(@"a//b") && !MSBDWebEngineRelPathValid(@"./a") && !MSBDWebEngineRelPathValid(@"a/")
@@ -162,6 +194,28 @@ int main(int argc, char **argv) {
             BOOL anyTaken = NO;
             for (NSString *b in bad) if (MSBDWebEngineContentRange(b, &f, &l, &t)) { anyTaken = YES; printf("taken: %s\n", b.UTF8String); }
             CHECK(!anyTaken && !MSBDWebEngineContentRange((NSString *)(id)@3, &f, &l, &t) && !MSBDWebEngineContentRange(nil, &f, &l, &t) && f == -1, "Content-Range: anything else refused");
+        }
+
+        // ---- 314 (review 311 S3): what the download takes -- a redirect stays on https once the download began there (a command-line tool has no
+        // App Transport Security to refuse a cleartext hop), at most kMSBDWebEngineMaxRedirects; an answer's length and a 206's range are the pin's
+        {
+            NSString *gh = @kMSBDWebEngineURL;
+            NSURL *cdn = [NSURL URLWithString:@"https://release-assets.githubusercontent.com/github-production-release-asset/x?sig=1"];
+            CHECK(MSBDWebEngineRedirectOK(gh, cdn, 0) && MSBDWebEngineRedirectOK(gh, cdn, kMSBDWebEngineMaxRedirects - 1), "redirect: https to https taken (GitHub's release link)");
+            CHECK(!MSBDWebEngineRedirectOK(gh, [NSURL URLWithString:@"http://release-assets.githubusercontent.com/x"], 0), "redirect: https to http refused");
+            CHECK(!MSBDWebEngineRedirectOK(gh, [NSURL URLWithString:@"HTTP://example.com/x"], 0) && !MSBDWebEngineRedirectOK(gh, [NSURL URLWithString:@"file:///etc/passwd"], 0)
+                  && !MSBDWebEngineRedirectOK(gh, [NSURL URLWithString:@"ftp://example.com/x"], 0) && !MSBDWebEngineRedirectOK(gh, nil, 0), "redirect: any other scheme refused");
+            CHECK(!MSBDWebEngineRedirectOK(gh, cdn, kMSBDWebEngineMaxRedirects) && kMSBDWebEngineMaxRedirects == 5, "redirect: the 6th refused");
+            CHECK(MSBDWebEngineRedirectOK(@"http://127.0.0.1:9/e.tipa", [NSURL URLWithString:@"http://127.0.0.1:9/e2.tipa"], 0)
+                  && !MSBDWebEngineRedirectOK(@"http://127.0.0.1:9/e.tipa", [NSURL URLWithString:@"file:///x"], 0), "redirect: a test pin on http (the Mac test's server) may stay on http, never another scheme");
+            CHECK(MSBDWebEngineLengthOK(-1, 0, 100) && MSBDWebEngineLengthOK(100, 0, 100) && MSBDWebEngineLengthOK(60, 40, 100), "length: unknown, or exactly the rest of the pin");
+            CHECK(!MSBDWebEngineLengthOK(101, 0, 100) && !MSBDWebEngineLengthOK(99, 0, 100) && !MSBDWebEngineLengthOK(61, 40, 100) && !MSBDWebEngineLengthOK(0, 0, 100),
+                  "length: more, less or nothing refused");
+            CHECK(MSBDWebEngineChunkFits(0, 100, 100) && MSBDWebEngineChunkFits(99, 1, 100) && !MSBDWebEngineChunkFits(99, 2, 100) && !MSBDWebEngineChunkFits(100, 1, 100)
+                  && !MSBDWebEngineChunkFits(LLONG_MAX - 1, 5, LLONG_MAX), "chunk: never past the pin (overflow-safe)");
+            CHECK(MSBDWebEngineRangeOK(@"bytes 40-99/100", 40, 100) && !MSBDWebEngineRangeOK(@"bytes 40-99/*", 40, 100) && !MSBDWebEngineRangeOK(@"bytes 40-98/100", 40, 100)
+                  && !MSBDWebEngineRangeOK(@"bytes 41-99/100", 40, 100) && !MSBDWebEngineRangeOK(@"bytes 40-99/101", 40, 100) && !MSBDWebEngineRangeOK(nil, 40, 100),
+                  "range: a 206 from the part's end to the pin's last byte, of the pinned size; '/*', short or other ranges refused");
         }
 
         printf("test-webengine: %d checks pass, %d fail\n", passes, fails);

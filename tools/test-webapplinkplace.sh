@@ -43,6 +43,12 @@ againdone() { sed 's/return state != MSBDWebAppLinkNone \&\& thisPageShowedIt \&
 mtfh "the link again shows a second sheet over the first" againup
 mtfh "a sheet Settings took down never shown again (a warm Settings, ADD 1)" againnever
 mtfh "a place that is done shown again" againdone
+copyalways() { sed 's/    return copiesSeen < 2 \&\& sinceFirst < kMSBDWebAppLinkSecondCopy;/    return 1;/'; }
+copycount() { sed 's/    return copiesSeen < 2 \&\& sinceFirst < kMSBDWebAppLinkSecondCopy;/    return sinceFirst < kMSBDWebAppLinkSecondCopy;/'; }
+copynever() { sed 's/    if (placeKept) return 1;/    if (placeKept) return 0;/'; }
+mtfh "315: a re-pick after Cancel within 10 s dropped as a copy (310 F1.1.3)" copyalways
+mtfh "315: a re-pick after both copies came dropped" copycount
+mtfh "315: the second copy of a kept place taken as a new pick" copynever
 mtf() {   # $1 name, $2 the file, $3 a filter on it
   "$3" < "$2" > "$W/copy"
   if cmp -s "$W/copy" "$2"; then echo "FAIL  made-to-fail ($1): the copy did not change"; fails=1; return; fi

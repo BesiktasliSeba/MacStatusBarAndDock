@@ -23,7 +23,8 @@
 // Defensive like the rest of MacSettings (other tweaks change this list, see MacSettings.x): the field lives outside the table (a band in the
 // list's own container view; the list moves down through additionalSafeAreaInsets, which nothing else in Settings sets -- Apple sets the table's
 // contentInset itself), no table callbacks are hooked, and every private class, selector and type encoding used here is checked once at load
-// (MSSCheck): anything missing or different and nothing is hooked, no field (Settings as before). Switch: Settings > Status Bar > Apple Apps >
+// (MSSCheck): anything missing or different and nothing is hooked, no field (Settings as before). Switch: Settings > General > Settings Search > (until 1.9.0.1 Settings > Status Bar > Apple Apps;
+// AppleAppRows.x)
 // Search Field in Settings (com.besiktasliseba.macsettings sidebarSearch, on unless switched off; applies at once).
 #import <UIKit/UIKit.h>
 #import <notify.h>

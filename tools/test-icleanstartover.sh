@@ -28,6 +28,8 @@ code() {   # $1 main.m: the start-over with its state, the clean's answer, its p
   if has "$1" "$WATCH"; then fn "$1" "$WATCH"; fi
   if has "$1" "$CARRY"; then fn "$1" "$CARRY"; else echo 'static void ICleanCarriedOver(int argc, char **argv) {}   // (the code before: nothing carried over a start-over)'; fi
   fn "$1" "$REQ"
+  # (314: the start-over answers web app requests waiting for their tool, section 8 -- here none wait; its answer writer is not part of the cut)
+  if grep -q '^static void WebAppWriteAnswer(NSString \*rid, NSString \*line);' "$1"; then echo 'static void WebAppWriteAnswer(NSString *rid, NSString *line) { (void)rid; (void)line; }'; fi
 }
 
 compiled() {   # $1 main.m, $2 quiet: the scenarios built on its code and run; 0 when every check passes

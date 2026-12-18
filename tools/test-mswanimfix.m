@@ -55,7 +55,11 @@ static int RunQueue(double until) {
 
 // ---- debug flags ----
 static NSMutableSet<NSString *> *gFlags;
+#if DEBUG
 static BOOL DMTestFlag(const char *path) { return [gFlags containsObject:@(path)]; }
+#else
+static BOOL DMTestFlag(const char *path) { (void)path; return NO; }   // (as a release build has it: statusbar/MSBDCoreInternal.h, DMTestFlag(path) 0)
+#endif
 
 // ---- UIKit and Core Animation, as far as the cut code touches them ----
 @interface UIView : NSObject
@@ -64,10 +68,12 @@ static BOOL DMTestFlag(const char *path) { return [gFlags containsObject:@(path)
 @property (nonatomic) BOOL hidden;
 @property (nonatomic) CGRect bounds;
 @property (nonatomic, strong) NSMutableArray<UIView *> *subviews;
+@property (nonatomic, weak) UIView *superview;
+@property (nonatomic) CGAffineTransform transform;   // (308: the strip goes back up on the close)
 - (void)bringSubviewToFront:(UIView *)v;
 @end
 @implementation UIView
-- (instancetype)init { if ((self = [super init])) { _alpha = 1; _subviews = [NSMutableArray array]; } return self; }
+- (instancetype)init { if ((self = [super init])) { _alpha = 1; _subviews = [NSMutableArray array]; _transform = CGAffineTransformIdentity; } return self; }
 - (void)setHidden:(BOOL)h { _hidden = h; if ([_name isEqualToString:@"hilite"]) ev(h ? @"hilite hidden" : @"hilite shown"); }
 - (void)bringSubviewToFront:(UIView *)v { ev([@"to front " stringByAppendingString:v.name ?: @"?"]); [_subviews removeObject:v]; [_subviews addObject:v]; }
 @end
@@ -118,6 +124,8 @@ static void DMMSWPlace(UIView *inner, CGRect from, CGRect to) { gPlaced++; }
 // ---- the Mac Switcher's state ----
 static BOOL gMSWOpen, gMSWClosing, gMSWSwitching, gMSWDropping;
 static UIView *gMSWRoot, *gMSWHilite, *gMSWOpenShot, *gMSWSlRoot;
+static UIView *gMSWStrip;     // (the desktops' strip, a subview of the root)
+static CGFloat gMSWStripH;
 static CFTimeInterval gMSWTurnAt;
 static NSMutableArray<DMMSWTile *> *gMSWTiles;
 static NSUInteger gMSWOpenShotGen;
@@ -171,6 +179,8 @@ static void Fresh(void) {
     gMSWTiles = [NSMutableArray array];
     for (NSString *n in @[@"Clock", @"Calculator", @"Tips"]) { DMMSWTile *t = [DMMSWTile new]; t.name = n; [gMSWTiles addObject:t]; }
     [gMSWRoot.subviews addObject:back];
+    gMSWStrip = [UIView new]; gMSWStrip.name = @"strip"; gMSWStrip.superview = gMSWRoot; gMSWStripH = 150;
+    [gMSWRoot.subviews addObject:gMSWStrip];
     [gMSWRoot.subviews addObjectsFromArray:gMSWTiles];
     gMSWOpenShot = nil; gMSWOpenShotGen = 5; gCurId = 3; gMSWOpenShotId = 3; gMain = YES; gRM = NO; gPicNil = NO;
     gMSWScrollTile = nil; gMenusShown = NO; gNoticeShown = NO; gMajor = 17;
@@ -184,6 +194,31 @@ static BOOL TilesAndBackFaded(void) {
     return ok && gPlaced == (int)gMSWTiles.count;
 }
 
+// 308 (KT's iPadOS 18.5 recording, 17 Dec): the strip goes back up as it came down, so its thumbnails are not left as squares over the desktop that is
+// back already; with Reduce Motion it fades only (as it came in); debug /tmp/msw-close-old = the fade in place, before
+static void StripChecks(BOOL debugBuild) {
+    Fresh();
+    DMMSWClose(nil, YES);
+    check(gMSWStrip.alpha == 0 && gMSWStrip.transform.ty == -150 && gMSWStrip.transform.tx == 0 && gMSWStrip.transform.a == 1,
+          [NSString stringWithFormat:@"308: closed (no pick): the strip fades and goes up by its height in the close's spring (moved %.0f pt)", gMSWStrip.transform.ty]);
+    Fresh();
+    DMMSWClose(gMSWTiles[0], YES);
+    check(gMSWStrip.transform.ty == -150, @"308: closed with a pick: the strip goes up too");
+    Fresh(); gRM = YES;
+    DMMSWClose(nil, YES);
+    check(gMSWStrip.alpha == 0 && CGAffineTransformIsIdentity(gMSWStrip.transform), @"308: Reduce Motion: the strip fades only, in place (as it came in)");
+    Fresh();
+    gMSWStrip.superview = nil;   // (a strip not in the view: nothing of it moved)
+    DMMSWClose(nil, YES);
+    check(CGAffineTransformIsIdentity(gMSWStrip.transform), @"308: a strip not in the view's root is left alone");
+    Fresh(); [gFlags addObject:@"/tmp/msw-close-old"];
+    DMMSWClose(nil, YES);
+    if (debugBuild) check(CGAffineTransformIsIdentity(gMSWStrip.transform) && gMSWStrip.alpha == 0, @"308: debug /tmp/msw-close-old: the strip fades in place, as before");
+    else check(gMSWStrip.transform.ty == -150, @"308: a release build does not read /tmp/msw-close-old");
+    Fresh();
+    DMMSWClose(nil, NO);
+    check(CGAffineTransformIsIdentity(gMSWStrip.transform) && gSprings == 0, @"308: closed without animation: no spring, the strip not moved (the view goes at once)");
+}
 static void CloseChecks(BOOL debugBuild) {
     // F1 (245c): animated with a pick -- the spring, the flush, then the pick in the same call
     {
@@ -443,6 +478,7 @@ int main(int argc, char **argv) {
             check(!r && At(T, @"method check") == NSNotFound, @"  ... read once: still NO later");
         } else {
             CloseChecks(debugBuild);
+            StripChecks(debugBuild);
             OpenShotChecks(debugBuild);
             Fresh();
             Later(0); Later(0);

@@ -51,7 +51,7 @@ nowindow() { sed 's/    if (!self\.view\.window || !nav || /    if (!nav || /'; 
 noretry() { sed 's/        if (attempt < 16) dispatch_after(/        if (attempt < 0) dispatch_after(/'; }
 noreuse() { sed 's/^    if (full \&\& (MSBDWebAppAddFromPath(full, NULL, NULL)/    if (0 \&\& full \&\& (MSBDWebAppAddFromPath(full, NULL, NULL)/'; }
 noagain() { sed 's/^    if (MSBDWebAppLinkShowAgain(MSBWALinkStateNow(), _msbLinkShown \&\& _msbLinkShown == gMSBWALinkSerial, \[self msb_placeUp\])) {$/    if (0) {/'; }
-upanyway() { sed 's/^    return page->_msbLinkShown == gMSBWALinkSerial \&\& page.navigationController != nil \&\& \[page msb_placeUp\];$/    return page->_msbLinkShown == gMSBWALinkSerial \&\& page.navigationController != nil;/'; }
+upanyway() { sed 's/^    BOOL up = page->_msbLinkShown == gMSBWALinkSerial \&\& page.navigationController != nil \&\& \[page msb_placeUp\];$/    BOOL up = page->_msbLinkShown == gMSBWALinkSerial \&\& page.navigationController != nil;/'; }
 anyplace() { sed 's/ || !\[path isEqualToString:gMSBWALastLink\] || MSBWALinkStateNow() != MSBDWebAppLinkShown/ || MSBWALinkStateNow() != MSBDWebAppLinkShown/'; }
 norepeatpage() { sed 's/ gMSBWALinkShownPage = self;$//'; }
 apptwice() { sed 's/^    return nav \&\& nav.topViewController != MSBSSEntryOf(self, nav);$/    return nav \&\& NO;/'; }
@@ -66,4 +66,8 @@ mtf "the app's page over the list taken for gone: the person's Back opens it aga
 mtf "a repeat taken for up after its sheet went: never shown again (ADD 3)" upanyway
 mtf "any Web Apps link taken for the repeat of the place up (ADD 3)" anyplace
 mtf "the page that showed the place not remembered: Settings takes every repeat down (ADD 3, the +4-5 s FAIL)" norepeatpage
+tenseconds() { sed 's/^        MSBDWebAppLinkIsCopy(MSBWALinkPlace(), gMSBWALinkCopies, CFAbsoluteTimeGetCurrent() - gMSBWALastLinkAt)) {$/        CFAbsoluteTimeGetCurrent() - gMSBWALastLinkAt < 10.0) {/'; }
+listkeeps() { sed 's/^        MSBWALinkEnd(@"the Web Apps list.s own link"); gMSBWALastLink = nil; gMSBWALinkCopies = 0; return;$/        return;/'; }
+mtf "315: the same item picked again within 10 s dropped after Cancel / Back (310 F1.1.3)" tenseconds
+mtf "315: the list's own link leaves the old place: its sheet back over the list (310 F1.1.2)" listkeeps
 [ $fails = 0 ] && echo "test-webapplinkstack: all checks pass" || { echo "test-webapplinkstack: checks FAILED"; exit 1; }

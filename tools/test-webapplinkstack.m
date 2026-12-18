@@ -391,6 +391,53 @@ int main(void) {
 			MSBTPush(nav, [PSListController new]);   // (the app's page the tap pushed)
 			ok([MSBWebAppsController msb_linkStillUp:pageURL], [NSString stringWithFormat:@"%@: the app's page up: its link again is the repeat", sh]);
 			ok(p20.msbtTapped.count == 1, [NSString stringWithFormat:@"%@: the app's page opened once (rows tapped %lu)", sh, (unsigned long)p20.msbtTapped.count]);
+			// ---- 315 (310 F1.1.3): the same item picked again after the person's Cancel / Back, within 10 s of the first pick (it was dropped as
+			//      "the same link again": Settings showed the list only) -- while SpringBoard's own second copy of the first pick still shows nothing ----
+			// 21. Add to Dock's sheet, Cancel; the pick's second copy 3 s after the first: nothing back; picked again 7 s after the first: its sheet
+			MSBTReset(); gSettingsTookDown = 0;
+			nav = [UINavigationController new];
+			MSBWebAppsController *p21 = MSBTRoute(nav, @[ app ]);
+			[p21 viewDidAppear:YES]; MSBTRun(40);
+			MSBTProcessURL(url, p21, rest); MSBTRun(40);
+			MSBWALinkEnd(@"the sheet's Cancel"); p21.presentedViewController = nil;
+			gMSBWALastLinkAt -= 3.0; MSBTProcessURL(url, p21, rest); MSBTRun(40);
+			ok(p21.msbtSheets == 1 && !p21.presentedViewController, [NSString stringWithFormat:@"%@: after Cancel, the pick's second copy (3 s): nothing comes back (sheets %d)", sh, p21.msbtSheets]);
+			gMSBWALastLinkAt -= 4.0; MSBTProcessURL(url, p21, rest); MSBTRun(40);
+			ok(p21.msbtSheets == 2 && p21.presentedViewController, [NSString stringWithFormat:@"%@: picked again 7 s after the first pick: its sheet (sheets %d)", sh, p21.msbtSheets]);
+			// 22. one copy only (Settings in front at the pick): Cancel, picked again 7 s after: its sheet
+			MSBTReset();
+			nav = [UINavigationController new];
+			MSBWebAppsController *p22 = MSBTRoute(nav, @[ app ]);
+			[p22 viewDidAppear:YES]; MSBTRun(40);
+			MSBTProcessURL(url, p22, rest); MSBTRun(40);
+			MSBWALinkEnd(@"the sheet's Cancel"); p22.presentedViewController = nil;
+			gMSBWALastLinkAt -= 7.0; MSBTProcessURL(url, p22, rest); MSBTRun(40);
+			ok(p22.msbtSheets == 2 && p22.presentedViewController, [NSString stringWithFormat:@"%@: one copy, Cancel, picked again 7 s later: its sheet (sheets %d)", sh, p22.msbtSheets]);
+			// 23. a web app's page, Back to the list, its Settings... picked again 7 s after: its page again
+			MSBTReset();
+			nav = [UINavigationController new];
+			MSBWebAppsController *p23 = MSBTRoute(nav, @[ app ]);
+			[p23 viewDidAppear:YES]; MSBTRun(40);
+			MSBTProcessURL(pageURL, p23, [page substringFromIndex:9]); MSBTRun(40);
+			MSBTPush(nav, [PSListController new]);   // (the app's page the tap pushed)
+			[nav.viewControllers removeLastObject]; MSBTShown(nav.viewControllers.lastObject, YES);
+			[p23 viewDidAppear:YES]; MSBTRun(40);
+			gMSBWALastLinkAt -= 7.0; MSBTProcessURL(pageURL, p23, [page substringFromIndex:9]); MSBTRun(40);
+			ok(p23.msbtTapped.count == 2, [NSString stringWithFormat:@"%@: Back from the app's page, its Settings... again 7 s after: its page again (rows tapped %lu)", sh, (unsigned long)p23.msbtTapped.count]);
+			// ---- 315 (310 F1.1.2): the Web Apps list's own link (path WEB_APPS) within 10 s of a sheet: Settings takes the sheet down (no repeat),
+			//      the Status Bar page keeps the list's path and hands over to the page on top: the list, the old sheet not shown again, the place over ----
+			// 24.
+			MSBTReset();
+			nav = [UINavigationController new];
+			MSBWebAppsController *p24 = MSBTRoute(nav, @[ app ]);
+			[p24 viewDidAppear:YES]; MSBTRun(40);
+			MSBTProcessURL(url, p24, rest); MSBTRun(40);
+			NSString *listURL = gShape ? @"prefs:root=General&path=MSBD_PL_MacStatusBarPrefs/WEB_APPS" : @"prefs:root=MAC_STATUS_BAR&path=WEB_APPS";
+			ok(![MSBWebAppsController msb_linkStillUp:listURL], [NSString stringWithFormat:@"%@: the list's own link is no repeat of the sheet's", sh]);
+			p24.presentedViewController = nil;
+			MSBWebAppsTakeLinkPath(@"WEB_APPS"); [p24 msb_takeAgain]; MSBTRun(40);
+			ok(p24.msbtSheets == 1 && !p24.presentedViewController && !MSBWALinkPlace(),
+			   [NSString stringWithFormat:@"%@: the list's own link after the sheet: the list (sheets %d, place %d)", sh, p24.msbtSheets, MSBWALinkPlace()]);
 		}
 	}
 	printf("test-webapplinkstack: %d checks, %d failed\n", checks, fails);

@@ -6,6 +6,8 @@
 #     spring (DMMSWOpenShotLater / DMMSWOpenShotTry / DMMSWOpenShotWithoutViewOK, called from DMMSWOpenNow), not before its first frame.
 # 245b (round 2): F3 the opening view goes to the render server at once (DMMSWOpenFlush, called by DMMSWOpenNow right after DMMSWBuild); F4 the
 #  view's labels keep their shadow as a cached picture (DMMSWLabel, shouldRasterize): site checks and made-to-fail copies below.
+# 308 (KT's iPadOS 18.5 recording, 17 Dec): the close sends the desktops' strip back up as it came down (DMMSWClose; Reduce Motion: a fade only, debug
+#  /tmp/msw-close-old = in place, before): StripChecks in test-mswanimfix.m and two made-to-fail copies.
 # 245c (review 250): F-1 the pick's bring-forward runs in DMMSWClose's own call right after the flush (245 queued it for the next turn; debug
 #  /tmp/msw-pick-async = that way); F-3 the open picture waits while the screen turns (DMMSWTurnedSinceBuilt, also the tick's test) and one of the
 #  other shape goes at a turn (DMMSWOpenShotTurned, called by the tick); F-4 iPadOS 15 takes no picture later; F-5 nor while the trackpad's swipe,
@@ -33,7 +35,7 @@ if [ ! -s "$W/close.inc" ] || [ "$(grep -c '^static ' "$W/openshot.inc")" != 6 ]
 fi
 for mode in debug release; do
     flags=; [ "$mode" = debug ] && flags=-DDEBUG=1
-    if ! clang -fobjc-arc $flags -Wall -Wno-unused-function -I"$W" -framework Foundation -o "$W/t-$mode" test-mswanimfix.m > "$W/build-$mode.txt" 2>&1; then
+    if ! clang -fobjc-arc $flags -Wall -Wno-unused-function -I"$W" -framework Foundation -framework CoreGraphics -o "$W/t-$mode" test-mswanimfix.m > "$W/build-$mode.txt" 2>&1; then
         say "FAIL  the model does not build with the cut code ($mode):"; [ -z "$q" ] && head -20 "$W/build-$mode.txt"; rc=1; continue
     fi
     if [ -z "$q" ]; then "$W/t-$mode" || rc=1; "$W/t-$mode" nomethod || rc=1
@@ -106,6 +108,9 @@ if [ -z "${MSB_MS:-}" ]; then
     mut "turn-drops-half-turn" '    if (!gMSWOpenShot || CGSizeEqualToSize(gMSWOpenShot.bounds.size, DMMSWScreen().bounds.size)) return;' '    if (!gMSWOpenShot) return;'
     mut "tick-forgets-turned" '        DMMSWOpenShotTurned();   // (245c' '        (void)0;   // (245c'
     mut "picture-later-on-15" ' || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16' ''
+    # 308 (KT's iPadOS 18.5 recording): the strip goes back up on the close; with Reduce Motion it fades only
+    mut "strip-left-in-place" '        if (stripUp > 0) strip.transform = CGAffineTransformMakeTranslation(0, -stripUp);' '        (void)strip;'
+    mut "strip-up-with-reduce-motion" ' && !MSBReduceMotion() && !DMTestFlag("/tmp/msw-close-old") ? gMSWStripH : 0;' ' && !DMTestFlag("/tmp/msw-close-old") ? gMSWStripH : 0;'
     mut "flick-keeps-picture" $'    DMMSWOpenShotDrop();   // (245c, review 250 F-5: the picture of the desktop from when the view opened shows the app\'s window still -- one' $'    (void)0;   // (245c, review 250 F-5: the picture of the desktop from when the view opened shows the app\'s window still -- one'
     mut "purge-keeps-picture" $'    DMMSWOpenShotDrop();   // (245c, review 250 F-5: the picture of the desktop from when the view opened shows that app\'s window still' $'    (void)0;   // (245c, review 250 F-5: the picture of the desktop from when the view opened shows that app\'s window still'
     mut "notice-never-shown" '{ return gMSWSMNoteRoot != nil; }' '{ return NO; }'

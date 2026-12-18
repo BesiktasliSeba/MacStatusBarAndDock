@@ -6,6 +6,8 @@
 // 291f: the note's handling (WDIconShown) with a stand-in of IconServices' per-app clear (_ISInvalidateCacheEntriesForBundleIdentifier): dropped
 // first, off the main thread, then three passes; after the wait without it when it does not return; never twice; only the record's apps. The
 // test's copy runs its waits 50 times faster (test-webappiconshown.sh).
+// 307: the label pass (WDLabelViews: the app's icon views only, within its budget; -_updateLabel of the void shape only) and the name check
+// once after the last pass (MSBDWebAppHomeNameCheck, a stand-in here).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
@@ -20,8 +22,10 @@ static void check(BOOL ok, NSString *what) { checks++; if (!ok) { fails++; print
 // ---- stand-ins ----
 @interface SBIconView : UIView
 @property (nonatomic, strong) id icon;
+@property (nonatomic) int labels;
 @end
 @implementation SBIconView
+- (void)_updateLabel { self.labels++; }   // (307: the label set again from SpringBoard's name of the app)
 @end
 @interface TIcon : NSObject
 @property (nonatomic, copy) NSString *applicationBundleID;
@@ -74,6 +78,9 @@ static void TestClear(NSString *b) {
 }
 static void *TestClearLookup(void) { return gClearThere ? (void *)TestClear : NULL; }
 #define WDLAYERS(b, w) do { } while (0)
+// 307: SpringBoard's name of the app (a log value only) and MSBDWebAppHome.m's name check after the last pass: stand-ins
+static NSString *WDNameState(NSString *b) { (void)b; return @"name state"; }
+static void MSBDWebAppHomeNameCheck(NSString *b, int tries) { Note([NSString stringWithFormat:@"namecheck %@ %d", b, tries]); }
 
 #include "one-shown.inc"
 
@@ -136,6 +143,23 @@ int main(void) {
         check(gLog.count == 1 && [gLog[0] containsString:@"1 of 3 icons reloaded"], [NSString stringWithFormat:@"only the icon of the known shape counted (%@)", gLog.lastObject]);
         (void)other;
 
+        // ---- 307: the label pass: every icon view of the app (nested, the Dock's two views of its recents icon too), never another app's;
+        //      within the walk's budget; its label set again only through -_updateLabel of the void shape
+        NSMutableArray<UIView *> *lv = [NSMutableArray array];
+        int budget = 12000;
+        WDLabelViews(win, A, lv, 0, &budget);
+        BOOL onlyA = lv.count == 3;
+        for (UIView *v in lv) if (![[(TIcon *)[(SBIconView *)v icon] applicationBundleID] isEqualToString:A]) onlyA = NO;
+        check(onlyA, [NSString stringWithFormat:@"307: the label pass finds the app's 3 icon views, no other app's (%lu)", (unsigned long)lv.count]);
+        NSMutableArray<UIView *> *lv2 = [NSMutableArray array];
+        int small = 3;
+        WDLabelViews(win, A, lv2, 0, &small);
+        check(lv2.count < 3, [NSString stringWithFormat:@"307: the label pass stops at its budget (%lu views)", (unsigned long)lv2.count]);
+        int set = 0;
+        for (UIView *v in lv) if (WDVoidCall(v, NSSelectorFromString(@"_updateLabel"))) set++;
+        check(set == 3 && ((SBIconView *)lv[0]).labels >= 1, [NSString stringWithFormat:@"307: each found view's label set again (%d)", set]);
+        check(!WDVoidCall(odd, NSSelectorFromString(@"_updateLabel")), @"307: no -_updateLabel: nothing called");
+
         // ---- 291f: the note's handling ----
         TIcon *mA = Icon(A), *mB = Icon(B);
         gModel.icons = @{ A: mA, B: mB };
@@ -151,6 +175,9 @@ int main(void) {
         check(mA.reloads == 3 && mB.reloads == 0, [NSString stringWithFormat:@"three passes, the app only (%d %d)", mA.reloads, mB.reloads]);
         check(Count(gLog, @"IconServices' cached pictures of it dropped (") == 1 && Count(gLog, @"not dropped") == 0 && Count(gLog, @"its new icon shown (pass 2)") == 1,
               [NSString stringWithFormat:@"the log: dropped once, pass 2 ran (%@)", [gLog componentsJoinedByString:@" | "]]);
+        check(Count(gOrder, [@"namecheck " stringByAppendingString:A]) == 1 && At([NSString stringWithFormat:@"namecheck %@ 0", A]) != NSNotFound
+              && At([NSString stringWithFormat:@"namecheck %@ 0", A]) == gOrder.count - 1,
+              [NSString stringWithFormat:@"307: the name check once, after the last pass (%@)", [gOrder componentsJoinedByString:@" "]]);
         // a clear that takes longer than the wait: the passes start without it, once (not again when it returns)
         [gOrder removeAllObjects]; [gLog removeAllObjects];
         gClearTakes = 0.3;

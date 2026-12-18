@@ -208,7 +208,7 @@ static NSString *MSBEngineValueOf(PSSpecifier *s) {
 // untested build too: it is the one that loads, on its own); else the same single rule as SpringBoard and the helper (EngineBuilds.h: Aerial of any
 // build, else MilkyWay4, else Zetsu); "none" with no engine at all.
 static NSString *MSBEngineShown(id value, NSArray *offered) { return MSBDEngineShown(value, offered); }   // (common/OwnPageState.h)
-// The same without the row (1.6.0: the row is on the Windows & Multitasking page, Report a Problem stays on the Status Bar page): the stored value or
+// The same without the row (1.6.0: the row is on the Windows & Multitasking page, Report a Problem on the Optimize Performance page since 305): the stored value or
 // the row's default, and the row's values (Windows.plist) less what -specifiers takes out on this iPadOS (Stage Manager before 16, MilkyWay4 on 16+).
 static NSString *MSBEngineShownWithoutRow(void) { return MSBDEngineShownWithoutRow(); }   // (common/OwnPageState.h: the search asks the same)
 // ---- Choice pages (1.8.0, from the Window Engine page of 1.5.2): a choice whose options are our own and Apple's -- "Native" -- and other tweaks'
@@ -1060,6 +1060,21 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 	if (!_specifiers) {
 		_specifiers = [self loadSpecifiersFromPlistName:[self msb_plistName] target:self];
 		if ([self msb_rootPage]) {
+			// (305: where the main list has no row of ours, the link rows go right after the Go Menu group -- the place of the Finder group they followed
+			//  until 1.9.0, before Finder, Activity Monitor, Diagnostics and Report a Problem left this page -- in the main list's order: Desktop,
+			//  Windows & Multitasking, Web Apps. before: a link group already in to go in front of (nil: after the ones already in))
+			NSArray *linkGroups = @[@"DESKTOP_LINK_GROUP", @"WINDOWS_LINK_GROUP", @"WEB_APPS_GROUP"];
+			NSUInteger (^afterGoMenu)(NSArray *, NSString *) = ^NSUInteger(NSArray *specs, NSString *before) {
+				NSUInteger at = NSNotFound;
+				for (NSUInteger i = 0; i < specs.count; i++) if ([((PSSpecifier *)specs[i]).identifier isEqualToString:@"GO_APPS"]) { at = i; break; }
+				if (at == NSNotFound) return specs.count;
+				for (NSUInteger i = at + 1; i < specs.count; i++) {
+					PSSpecifier *sp = specs[i];
+					if (sp.cellType != PSGroupCell) continue;
+					if ([sp.identifier isEqualToString:before] || ![linkGroups containsObject:sp.identifier]) return i;
+				}
+				return specs.count;
+			};
 			NSArray *untested = [self msbd_untestedSpecifiers];   // (on top: "Enable Anyway" on an untested iPadOS version, or the crash guard's note)
 			if (untested.count) { NSMutableArray *all = [untested mutableCopy]; [all addObjectsFromArray:_specifiers]; _specifiers = all; }
 			if (!MSBWindowsRowListed()) {   // (where the Windows & Multitasking row is not in Settings' list: a link to its page, where its rows were)
@@ -1069,22 +1084,19 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				link.identifier = @"MAC_WINDOWS";
 				UIImage *icon = MSBWindowsIcon();
 				if (icon) [link setProperty:icon forKey:@"iconImage"];
-				NSUInteger at = _specifiers.count;
-				for (NSUInteger i = 0; i < _specifiers.count; i++) if ([((PSSpecifier *)_specifiers[i]).identifier isEqualToString:@"REPORT_GROUP"]) { at = i; break; }
+				NSUInteger at = afterGoMenu(_specifiers, nil);
 				NSMutableArray *all = [_specifiers mutableCopy];
 				[all insertObjects:@[g, link] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, 2)]];
 				_specifiers = all;
 			}
-			if (!MSBDesktopRowListed()) {   // (the same for the Desktop page: a link in the Finder group, right after Finder, where its rows were)
+			if (!MSBDesktopRowListed()) {   // (the same for the Desktop page, Finder's page since 305: a link of its own, where the Finder group was)
 				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Desktop" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBDesktopListController") cell:PSLinkCell edit:Nil];
 				link.identifier = @"MAC_DESKTOP";
 				UIImage *icon = MSBDesktopIcon();
 				if (icon) [link setProperty:icon forKey:@"iconImage"];
-				NSUInteger at = NSNotFound;
-				for (NSUInteger i = 0; i < _specifiers.count; i++) if ([((PSSpecifier *)_specifiers[i]).identifier isEqualToString:@"FINDER"]) { at = i + 1; break; }
+				NSUInteger at = afterGoMenu(_specifiers, @"WINDOWS_LINK_GROUP");
 				NSMutableArray *all = [_specifiers mutableCopy];
-				if (at != NSNotFound) [all insertObject:link atIndex:at];
-				else { [all addObject:[PSSpecifier groupSpecifierWithID:@"DESKTOP_LINK_GROUP"]]; [all addObject:link]; }
+				[all insertObjects:@[[PSSpecifier groupSpecifierWithID:@"DESKTOP_LINK_GROUP"], link] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, 2)]];
 				_specifiers = all;
 			}
 			if (!MSBLockScreenRowListed()) {
@@ -1099,15 +1111,13 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				_specifiers = all;
 			}
 #if MSBD_WEBAPPS_SHIPPED
-			if (!MSBWebAppsRowListed()) {   // (1.9.0 WA3: Settings > Web Apps, after the Finder group; only while the hold switch is on -- held, no row at all;
-				// 291e: only while Settings' list has no Web Apps row of its own -- no row twice)
+			if (!MSBWebAppsRowListed()) {   // (1.9.0 WA3: Settings > Web Apps, where the Finder group was (305: after Go Menu); only while the hold switch is
+				// on -- held, no row at all; 291e: only while Settings' list has no Web Apps row of its own -- no row twice)
 				PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"WEB_APPS_GROUP"];
 				PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Web Apps" target:self set:NULL get:NULL detail:NSClassFromString(@"MSBWebAppsController") cell:PSLinkCell edit:Nil];
 				link.identifier = @"WEB_APPS";
-				NSUInteger at = NSNotFound;
-				for (NSUInteger i = 0; i < _specifiers.count; i++) if ([((PSSpecifier *)_specifiers[i]).identifier isEqualToString:@"ACTMON_GROUP"]) { at = i; break; }
+				NSUInteger at = afterGoMenu(_specifiers, nil);
 				NSMutableArray *all = [_specifiers mutableCopy];
-				if (at == NSNotFound) at = all.count;
 				[all insertObjects:@[g, link] atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, 2)]];
 				_specifiers = all;
 			}
@@ -1422,19 +1432,12 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		NSString *muteBy = MSBDOtherTweakDoing(kMSBDDupMuteIcon, NO);
 		if (muteBy) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"AUDIO_GROUP"])
 			[spec setProperty:[NSString stringWithFormat:@"%@ is showing the mute icon.", muteBy] forKey:@"footerText"];
-		if (MSBStockBarStored()) {   // stock status bar: what only our status bar and windows use is hidden
+		if (MSBStockBarStored()) {   // stock status bar: what only our status bar and windows use is hidden (Report a Problem: on Optimize Performance since 305, never hidden)
 			NSMutableArray *kept = [NSMutableArray array];
 			BOOL hiding = NO;
-			PSSpecifier *report = nil;
 			for (PSSpecifier *spec in _specifiers) {
 				if (spec.cellType == PSGroupCell) hiding = [[spec propertyForKey:@"stockHides"] boolValue];
-				if ([spec.identifier isEqualToString:kMSBDReportRowID]) report = spec;
 				if (!hiding && !(spec.cellType != PSGroupCell && [[spec propertyForKey:@"stockHides"] boolValue])) [kept addObject:spec];   // (1.8.6: a row marked on its own, in a mixed group)
-			}
-			// Report a Problem stays reachable: its own group at the end (its usual group is about windows, hidden here)
-			if (report && ![kept containsObject:report] && ![[kept valueForKey:@"identifier"] containsObject:@"MSBD_GUARD_REPORT"]) {
-				[kept addObject:[PSSpecifier groupSpecifierWithID:@"STOCK_REPORT_GROUP"]];
-				[kept addObject:report];
 			}
 			_specifiers = kept;
 		}
@@ -1442,6 +1445,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		if ([self msb_windowsPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_resizeHandlesPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_windowsPage]) _specifiers = MSBComposeGroupFooters(_specifiers);   // (1.8.6: the grouped rows' footers, from the rows shown)
+		if ([self msb_desktopPage]) _specifiers = [[self msb_desktopFixViewRows:_specifiers] mutableCopy];   // (305: before the note, which may go after Finder's group)
 		if ([self msb_desktopPage]) _specifiers = [self msb_desktopPageNotes:_specifiers];
 		// The Activities page's Timers row only where SpringBoard runs the timers source, its Apps row (and the group's footer about apps) only where
 		// it lists other apps' activities -- this iPadOS version in common/LiveActivities.h's lists, filled by the device pass; Apps never on 15/16:
@@ -1498,7 +1502,6 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			ack.identifier = @"ACKNOWLEDGEMENTS";
 			_specifiers = [[_specifiers arrayByAddingObjectsFromArray:@[ag, ack]] mutableCopy];
 		}
-		[self msb_updateSearchTweaksRow:NO];
 		[self msb_updateGoToDesktopRow:NO];
 		[self msb_updateHomeAdaptRow:NO];
 		[self msb_updateDesktopNamesRow:NO];
@@ -1522,6 +1525,7 @@ static NSString *MSBGroupedRowSentence(NSString *rowKey) {
 		@"cornerDragToWindow": @"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.",
 		@"homeMinimizesWindows": @"Home Minimizes Windows: swiping up from the bottom or pressing the Home button minimizes the windows, so the Home Screen shows. Opening an app brings its window back.",
 		@"homeMinimizesAdapt": @"Adapt to Trackpad & Mouse: while a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count.",
+		@"escEndsTyping": @"Esc Ends Typing in Windows: Esc puts away the text cursor in a windowed app, like clicking the desktop. Terminal apps keep their Esc.",
 		@"flexResizeWindows": @"Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit.",
 		@"hideTrafficLights": @"Turn Off Traffic Lights: hides the window buttons in the status bar for full-screen apps.",
 		@"magnifyTrafficLights": @"Magnify Traffic Lights: touching a window's buttons with a finger makes them bigger, so you can pick one. Slide to another, lift to use it, or lift away to cancel. With a trackpad or mouse, the button under the pointer grows a little.",
@@ -1600,38 +1604,40 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 }
 // The Desktop page (1.7.5) when its rows cannot work: MacStatusBar off -- only a note, as on the Windows & Multitasking page; MacStatusBar&Dock not
 // running on this iPadOS version or in safe mode -- the rows greyed (msbd_hideRowsWhenLineOff) under a note; Finder off -- the desktop is Finder's,
-// so a note and the rows greyed (msb_updateDesktopNamesRow). The stock status bar keeps the desktop: nothing to say then.
+// so a note and the rows greyed (msb_updateDesktopNamesRow). The stock status bar keeps the desktop: nothing to say then. Since 305 Finder's own
+// group is at the top of this page: with Finder off the note comes right after it, above the rows it greys.
 - (NSMutableArray *)msb_desktopPageNotes:(NSArray *)specs {
 	NSString *why = nil;
-	BOOL onlyNote = !MSBDLineEnabled(@"MacStatusBar");
+	BOOL onlyNote = !MSBDLineEnabled(@"MacStatusBar"), finderOff = NO;
 	if (onlyNote) why = @"MacStatusBar is off, and with it the desktop. Turn it on in Status Bar to change these settings. Takes effect after a respring.";
 	else if (!MSBDGateWanted()) why = @"MacStatusBar&Dock is not running right now, so these settings can't be changed. See Status Bar.";
-	else if (!MSBFinderStored()) why = @"Finder is off, so the desktop is off too. Turn on Finder in Status Bar.";
+	else if (!MSBFinderStored()) { why = @"Finder is off, so the desktop is off too. Turn on Finder above to change these settings."; finderOff = YES; }
 	if (!why) return [specs mutableCopy];
 	PSSpecifier *note = [PSSpecifier groupSpecifierWithID:@"MSB_DESKTOP_NOTE"];
 	[note setProperty:why forKey:@"footerText"];
 	if (onlyNote) return [@[note] mutableCopy];
-	return [[@[note] arrayByAddingObjectsFromArray:specs] mutableCopy];   // (greyed rows below)
-}
-
-// "Include Tweak Settings" adds to the search field's results: greyed while "Search Field in Settings" is off (as Apple greys a row that depends on
-// another switch), live when that switch changes.
-- (void)msb_updateSearchTweaksRow:(BOOL)reload {
-	CFPreferencesAppSynchronize(CFSTR("com.besiktasliseba.macsettings"));
-	CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("sidebarSearch"), CFSTR("com.besiktasliseba.macsettings"));
-	BOOL field = !(v && CFGetTypeID(v) == CFBooleanGetTypeID() && !CFBooleanGetValue(v));   // (never set: on)
-	if (v) CFRelease(v);
-	if (!MSBDGateWanted()) field = NO;   // (untested iPadOS / safe mode: every row greyed, LineSwitch.h -- this one stays so)
-	for (PSSpecifier *spec in _specifiers) {
-		if (![spec.identifier isEqualToString:@"SEARCH_TWEAK_SETTINGS"]) continue;
-		[spec setProperty:@(field) forKey:@"enabled"];
-		if (reload) [self reloadSpecifier:spec animated:YES];
+	NSUInteger at = 0;   // (Finder off: after the Finder group, whose switch turns it back on; else on top)
+	if (finderOff) for (NSUInteger i = 0; i < specs.count; i++) {
+		if (![((PSSpecifier *)specs[i]).identifier isEqualToString:@"FINDER_GROUP"]) continue;
+		for (at = i + 1; at < specs.count && ((PSSpecifier *)specs[at]).cellType != PSGroupCell; at++) {}
 		break;
 	}
+	NSMutableArray *out = [specs mutableCopy];
+	[out insertObject:note atIndex:at];   // (greyed rows below)
+	return out;
+}
+// Fix View to First Page (305, KT 17 Dec): the desktop's View menu has it, so the page shows it only where there is no View menu and it works -- with
+// Finder off the Home Screen has no View menu; the stock status bar has no menus, but SpringBoard runs no Fix View there either (347) --
+// (common/OwnPageRows.h MSBDFixViewRowShown; the search the same).
+- (NSArray *)msb_desktopFixViewRows:(NSArray *)specs {
+	if (MSBDFixViewRowShown(MSBStockBarStored(), MSBFinderStored())) return specs;
+	NSMutableArray *kept = [NSMutableArray arrayWithCapacity:specs.count];
+	for (PSSpecifier *sp in specs) if (![sp.identifier isEqualToString:@"DESKTOP_LOCK_FIRST_PAGE_GROUP"] && ![sp.identifier isEqualToString:@"DESKTOP_LOCK_FIRST_PAGE"]) [kept addObject:sp];
+	return kept;
 }
 
 // "Go to the App's Desktop" (1.7.1) is the Mac Switcher's: greyed while the Mac Switcher is off (as Apple greys a row that depends on another
-// switch), live when that switch changes -- as Include Tweak Settings above.
+// switch), live when that switch changes -- as Show Tweak Settings in Search on General's page (macsettings/AppleAppRows.x, 305).
 - (void)msb_updateGoToDesktopRow:(BOOL)reload {
 	CFPreferencesAppSynchronize(kMSBBarDomain);
 	CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("macSwitcher"), kMSBBarDomain);
@@ -1691,7 +1697,7 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 
 // "Hide Desktop Icon Names" (1.7.2), Icon Size (1.7.5) and Show Sticky Notes (1.8.8.1) are the desktop's: greyed while Finder or Show Desktop Icons is off (both on unless set),
 // live when either changes -- as Go to the App's Desktop above. On the Desktop page (1.7.5) Show Desktop Icons itself is greyed while Finder is off
-// (the page's note says why: Finder is on the Status Bar page).
+// (the page's note says why: Finder's switch is at the top of the same page since 305).
 - (void)msb_updateDesktopNamesRow:(BOOL)reload {
 	CFPreferencesAppSynchronize(kMSBBarDomain);
 	BOOL finder = MSBFinderStored(), on = finder;
@@ -1874,9 +1880,15 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		return;
 	}
 	[super setPreferenceValue:value specifier:specifier];
-	if ([[specifier propertyForKey:@"key"] isEqual:@"finderEnabled"]) { [self msb_updateDesktopNamesRow:YES]; notify_post("com.besiktasliseba.dockmagnification/prefsChanged"); return; }   // (the Dock shows or hides its Finder icon too)
+	if ([[specifier propertyForKey:@"key"] isEqual:@"finderEnabled"]) {   // (the Dock shows or hides its Finder icon too)
+		notify_post("com.besiktasliseba.dockmagnification/prefsChanged");
+		if (![self msb_desktopPage]) { [self msb_updateDesktopNamesRow:YES]; return; }
+		// (305: Finder is on the Desktop page itself -- its note and Fix View to First Page come or go: the page built again once the switch has moved)
+		__weak MSBRootListController *weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{ MSBRootListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
+		return;
+	}
 	if ([[specifier propertyForKey:@"key"] isEqual:@"desktopIcons"]) { [self msb_updateDesktopNamesRow:YES]; return; }
-	if ([[specifier propertyForKey:@"key"] isEqual:@"sidebarSearch"]) { [self msb_updateSearchTweaksRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"macSwitcher"]) { [self msb_updateGoToDesktopRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows and Adapt to Trackpad & Mouse, 1.8.9.6 H68)
 #if MSBD_HOME_SHOWN_SHIPPED
@@ -2287,6 +2299,9 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 	PSSpecifier *shown = [self specifierForID:@"MSB_DESKTOP_NOTE"], *wanted = [[self msb_desktopPageNotes:@[]] firstObject];
 	NSString *a = [shown propertyForKey:@"footerText"], *b = [wanted propertyForKey:@"footerText"];
 	if ((a || b) && ![a isEqual:b]) { _specifiers = nil; [self reloadSpecifiers]; return; }
+	// (305: Fix View to First Page comes or goes with the stock status bar and Finder, which may have changed on another page)
+	BOOL fixShown = [self specifierForID:@"DESKTOP_LOCK_FIRST_PAGE"] != nil, fixWanted = MSBDFixViewRowShown(MSBStockBarStored(), MSBFinderStored()) && MSBDLineEnabled(@"MacStatusBar");
+	if (fixShown != fixWanted) { _specifiers = nil; [self reloadSpecifiers]; return; }
 	[self msb_updateDesktopNamesRow:YES];
 	PSSpecifier *size = [self specifierForID:@"DESKTOP_ICON_SIZE"];
 	if (size) [self reloadSpecifier:size animated:NO];

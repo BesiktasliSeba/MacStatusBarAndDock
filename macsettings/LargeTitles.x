@@ -5,7 +5,7 @@
 #import <UIKit/UIKit.h>
 #import <notify.h>
 
-// Settings > Status Bar > Apple Apps > Hide Large Titles (on unless switched off: 1.3.3, audit L-1). The apps cannot read our preferences (sandbox),
+// Settings > Display & Brightness > Hide Large Titles (until 1.9.0.1 Settings > Status Bar > Apple Apps; AppleAppRows.x) (on unless switched off: 1.3.3, audit L-1). The apps cannot read our preferences (sandbox),
 // so SpringBoard reads the switch and publishes it as notify state "com.besiktasliseba.maclargetitles.state" (1 on, 2 off; 0, not published yet,
 // counts as on, as before the switch existed). An app decides once, when it starts: switching it takes effect the next time an app opens.
 #define LT_DOMAIN CFSTR("com.besiktasliseba.maclargetitles")

@@ -52,6 +52,17 @@ int main(void) {
     check(!MSBDWebAppLinkShowAgain(MSBDWebAppLinkShown, 1, 1), "the link again, the sheet still up: not shown twice");
     check(!MSBDWebAppLinkShowAgain(MSBDWebAppLinkShown, 0, 0) && !MSBDWebAppLinkShowAgain(MSBDWebAppLinkShown, 0, 1), "a page that did not show it: not this rule's call");
     check(!MSBDWebAppLinkShowAgain(MSBDWebAppLinkNone, 1, 0), "the place done (Add, Cancel, Back, 10 s): nothing again");
+    // 315 (310 F1.1.3): the same link as the last one, again: SpringBoard's own second copy of that pick (it sends a Settings link at most twice,
+    // the second once Settings is in front, at most ~4.5 s after the first: statusbar/MSBDCoreInit.x DMOpenSettingsLinkAs) or a new pick of the
+    // same item. While its place is kept: the copy, for kMSBDWebAppLinkAgain s, as before. Once the person ended it (Cancel, Add, Back): a copy
+    // only if the second has not come yet and it is within kMSBDWebAppLinkSecondCopy s of the first -- else a new pick (it was dropped up to 10 s:
+    // the sheet's Cancel, then Add to Dock... again, showed the list only)
+    check(MSBDWebAppLinkIsCopy(1, 1, 0.2) && MSBDWebAppLinkIsCopy(1, 2, 4.5) && MSBDWebAppLinkIsCopy(1, 5, 9.9), "the place kept: the same link within 10 s is a copy, as before");
+    check(!MSBDWebAppLinkIsCopy(1, 1, 10.0) && !MSBDWebAppLinkIsCopy(0, 1, 10.0) && !MSBDWebAppLinkIsCopy(1, 1, -1.0), "10 s or more (or a clock that went back): a new pick");
+    check(MSBDWebAppLinkIsCopy(0, 1, 3.0) && MSBDWebAppLinkIsCopy(0, 1, 5.9), "the place ended, the second copy not come yet, within 6 s: the copy (the sheet stays down after Cancel)");
+    check(!MSBDWebAppLinkIsCopy(0, 1, 6.0) && !MSBDWebAppLinkIsCopy(0, 1, 7.0), "the place ended, 6 s or more after the first: a new pick (no copy comes that late)");
+    check(!MSBDWebAppLinkIsCopy(0, 2, 3.0) && !MSBDWebAppLinkIsCopy(0, 3, 1.0), "the place ended, both copies come: any later one is a new pick");
+    check(kMSBDWebAppLinkSecondCopy >= 5.0 && kMSBDWebAppLinkSecondCopy < kMSBDWebAppLinkAgain, "the second copy's time: at least the sender's 4.5 s, less than 10 s");
     printf("test-webapplinkplace (rule): %d checks, %d fail\n", checks, fails);
     return fails ? 1 : 0;
 }

@@ -44,4 +44,12 @@ anypad() { sed 's/^    for (int pad = 0; pad < 2; pad++) {   \/\/ (base64'"'"'s 
 mtf "S6b: a padded link refused (the 17.5.1 row's S6b)" nopad
 mtf "S6b: three padding characters read" anypad
 mtf "WA6: a picture that is not square taken" notsquare
+renameall() { sed 's/        if (!\[e\[@"id"\] isEqualToString:appID\]) { \[apps addObject:e\]; continue; }$/        if (0) { [apps addObject:e]; continue; }/'; }
+renameany() { sed 's/if (args0.count != 2 || !MSBDWebAppIsID(args0\[@"app"\]) || !MSBDWebAppNameValid(args0\[@"name"\])) MSBD_RQ_NO(@"a rename/if (args0.count != 2 || !MSBDWebAppIsID(args0[@"app"])) MSBD_RQ_NO(@"a rename/'; }
+laterquiet() { sed 's/    if (\[line hasPrefix:@"ok later"\]) {   \/\/ (291d/    if ([line hasPrefix:@"ok later"] \&\& 0) {   \/\/ (291d/'; }
+hidedel() { sed 's/if (deleted) \*deleted = choice == MSBDWebAppHomeDeleteDelete \&\& \[toolLine isEqualToString:@"ok"\];/if (deleted) *deleted = choice == MSBDWebAppHomeDeleteDelete;/'; }
+mtf "307: a rename changes every app's name" renameall
+mtf "307: a rename request with any name taken" renameany
+mtf "307: ok later said as an error" laterquiet
+mtf "307: the icon goes although the tool did not delete the app" hidedel
 [ $fails = 0 ] && echo "test-webapprecord: all wiring checks pass" || { echo "test-webapprecord: wiring checks FAILED"; exit 1; }

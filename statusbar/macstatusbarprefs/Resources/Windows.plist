@@ -297,7 +297,9 @@ Home Minimizes Windows: swiping up from the bottom or pressing the Home button m
 
 Adapt to Trackpad &amp; Mouse: while a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count.
 
-Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit.</string>
+Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit.
+
+Esc Ends Typing in Windows: Esc puts away the text cursor in a windowed app, like clicking the desktop. Terminal apps keep their Esc.</string>
 			<key>id</key>
 			<string>WINDOW_BEHAVIOR_GROUP</string>
 			<key>label</key>
@@ -418,6 +420,20 @@ Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on
 			<string>Resize Apps to Fit Windows</string>
 		</dict>
 		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>key</key>
+			<string>escEndsTyping</string>
+			<key>label</key>
+			<string>Esc Ends Typing in Windows</string>
+		</dict>
+		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
@@ -465,7 +481,9 @@ Magnify Traffic Lights: touching a window's buttons with a finger makes them big
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The dots stay visible while windowing is off or no window engine runs.</string>
+			<string>The dots stay visible while windowing is off or no window engine runs.
+
+Mix Audio Between Apps: an app that starts playing while another app plays mixes with it, so a video and a song play together, as on a Mac. Calls, alarms and Siri still interrupt as always.</string>
 			<key>label</key>
 			<string>Multitasking</string>
 			<key>stockHides</key>
@@ -484,6 +502,20 @@ Magnify Traffic Lights: touching a window's buttons with a finger makes them big
 			<string>hideMultitaskingDots</string>
 			<key>label</key>
 			<string>Hide Multitasking Dots</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>key</key>
+			<string>mixAudio</string>
+			<key>label</key>
+			<string>Mix Audio Between Apps</string>
 		</dict>
 		<dict>
 			<key>cell</key>

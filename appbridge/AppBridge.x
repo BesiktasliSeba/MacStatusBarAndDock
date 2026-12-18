@@ -768,7 +768,7 @@ static void MABInstallEscEndsTyping(void) {
 }
 %end
 
-// Settings > Status Bar > Apple Apps > Updates Tab in App Store (on unless switched off: 1.3.3, audit M-1). The App Store cannot read our preferences
+// Settings > App Store > Updates Tab in App Store (General on 17/18; Status Bar > Apple Apps until 1.9.0.1) (on unless switched off: 1.3.3, audit M-1). The App Store cannot read our preferences
 // (sandbox), so SpringBoard reads the switch (com.besiktasliseba.macstatusbar appStoreUpdatesTab) and publishes it as notify state
 // "com.besiktasliseba.appbridge.storeupdates" (1 on, 2 off; 0, not published yet, counts as on, as before the switch existed). The App Store decides
 // when it starts: off, nothing below is installed and Arcade is Apple's own tab.

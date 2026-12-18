@@ -40,6 +40,10 @@ def filter_cookie_rules(list_path, out_path):
         f.write(json.dumps(out, indent=0, separators=(",", ":"), ensure_ascii=True, sort_keys=True) + "\n")
     print("stage-webapps: %d opt-out cookie rules" % len(out))
 
+def host_in(host, domains):
+    h = host.lower().lstrip(".")
+    return bool(h) and any(h == d.lower() or h.endswith("." + d.lower()) for d in domains)
+
 def cookie_rules(path):
     # The bundled rules, checked: each an id, its domains (plain host names) and opt-out cookies (name and value strings; path / host /
     # sameSite / unsetValue as Gecko's rule file has them). Nothing else gets into the engine's start-up script.
@@ -54,6 +58,13 @@ def cookie_rules(path):
         for c in r["optOut"]:
             if not isinstance(c, dict) or not set(c) <= set(COOKIE_KEYS) or not isinstance(c.get("name"), str) or not isinstance(c.get("value"), str):
                 die("%s: rule %s has a cookie that is not name / value" % (path, r["id"]))
+            # (314, review 311 S7a: what Gecko's injector would act on -- a cookie's host is its rule's domain or below it, never another site's;
+            # path / host / unsetValue are strings: a rules update can't set a cookie on another site)
+            for k in ("host", "path", "unsetValue"):
+                if k in c and not isinstance(c[k], str):
+                    die("%s: rule %s has a cookie %s that is not a string" % (path, r["id"], k))
+            if "host" in c and not host_in(c["host"], r["domains"]):
+                die("%s: rule %s sets a cookie on %s, not one of its domains" % (path, r["id"], c["host"]))
             if "sameSite" in c and c["sameSite"] not in (0, 1, 2):
                 die("%s: rule %s has a sameSite that is not 0 / 1 / 2" % (path, r["id"]))
     return rules

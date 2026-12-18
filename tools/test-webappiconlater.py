@@ -31,7 +31,8 @@ check("void MSBDWebAppSiteIconNoteEnded(NSString *bundleID);" in fq, "wiring: MS
 
 # MSBDWebAppDock.m: at the end, "pending" when the bundle has the mark, else the site's icon as at leaving the front
 ended = body(wd, "void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {", "\n}")
-check("if (MSBDWebAppIsID(bundleID) && !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);" in ended,
+# (332, review 329 307-F2: an app a Home Screen Delete is removing asks nothing at its end)
+check("if (MSBDWebAppIsID(bundleID) && !MSBDWebAppHomeDeleting(bundleID) && !WDAskPending(bundleID, 0)) MSBDWebAppSiteIconNoteLeft(bundleID);" in ended,
       "the end: not 'pending' first, then the site's icon")
 pend = body(wd, "static BOOL WDAskPending(NSString *bundleID, int tries) {", "\n}")
 k_mark = pend.find("kMSBDWebAppIconPendingFile].fileSystemRepresentation, &st) != 0) return NO;")
@@ -41,8 +42,11 @@ check("else if (tries >= 10)" in pend and re.search(r"dispatch_after\(dispatch_t
       "the 'pending' ask while another request waits: not every 2 s for at most 10 tries")
 left = body(wd, "void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {", "\n}")
 check('if (!WDAskIcon(bundleID, @"site-auto"))' in left, "leaving the front no longer asks for the site's icon")
-ask = body(wd, "static BOOL WDAskIcon(NSString *bundleID, NSString *from) {", "\n}")
-check("if (waiting) { CFRelease(waiting); return NO; }" in ask and '@"from": from' in ask, "WDAskIcon: not one request at a time, or not the asked source")
+# (307: WDAskIcon asks through MSBDWebAppAsk, the one request place's writer the icon menus' Rename and Delete App use too)
+ask = body(wd, 'NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) {\n', "\n}")
+check("if (waiting) { CFRelease(waiting); return nil; }" in ask
+      and 'static BOOL WDAskIcon(NSString *bundleID, NSString *from) { return MSBDWebAppAsk(@"icon", @{ @"app": bundleID, @"from": from }) != nil; }' in wd,
+      "WDAskIcon: not one request at a time, or not the asked source")
 check(wd.count("void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {}") == 1, "the held build (no Web Apps) has no MSBDWebAppSiteIconNoteEnded")
 
 # Settings: an icon changed while the app runs says when it shows

@@ -145,6 +145,14 @@ static void RunReal(double seconds) {
     }
 }
 static void Now(void) { RealNotes(); SimRunDue(); SBLook(); AwaySeen(); }   // (a change made by the scenario: what iPadOS says of it, at once)
+// 315: a new job process after the old one is gone: what the old one knew of the SMC is not the new one's (the job's globals are this test's,
+// shared by its "processes"), and its later looks went with it
+static void FreshJobStatics(void) {
+    memset(&gSmcTrust, 0, sizeof gSmcTrust); gSmcPort = -2; gSmcOutSaid = gSmcDoubtSaid = gAwakeRefusedSaid = NO; gSmcWatchArmed = NO;
+    memset(&gBlips, 0, sizeof gBlips);
+    gCutStarted = gCutEndedOut = gOwnCutEnded = gStopAsked = 0; gCutMisread = NO; memset(&gCutAdapter, 0, sizeof gCutAdapter);
+    [gSimAfterDue removeAllObjects]; [gSimAfterBlocks removeAllObjects];
+}
 // The four iPads as the job meets them (tools/chargejob-sim.h), at `soc`. The 15.6.1 one on its USB-C charger of 12 Dec (13 W, kind e000400a).
 static int Device(const char *dev, double soc) {
     if (!strcmp(dev, "15.6.1")) { SimM1(); B.watts = 13; B.family = (long long)0xFFFFFFFFE000400AULL; }   // (SMC, powerd's ChargeInhibit)
@@ -435,9 +443,155 @@ int main(int argc, char **argv) {
             Expect("on hold at 80 % (the plug), the battery service's watch off (iPadOS's note tells of an unplug then)", held && armsOnHold == 0);
             Expect("the cable pulled while on hold: the bar's plug gone 20-22 s after the pull (the grace, from iPadOS's note at the pull)", took >= 20 && took <= 22);
             Expect("  ... nothing at rest after it: the watch off, no battery-service note in 30 minutes", !gSimSvcArmed && gSimSvcNotes == notes1);
+#ifdef MSBD_CHARGE_SMC_LOOK
+            Expect("  ... no \"the SMC reads no adapter ... under our cut\" line: no cut was up, no SMC read (315, 310 F2.2)", !SimLogHas("the SMC reads no adapter"));
+#endif
 #else
             (void)held; (void)armsOnHold; (void)notes1;
 #endif
+        } else if (!strcmp(s, "m2cut") || !strcmp(s, "m2replug")) {
+            // 304: the M2 on 16.6, 16 Dec 22:49-23:39: coming down from the top on its 15 W PD charger, the cable pulled during the cut; its battery
+            // service went on reading the plug-in's adapter (SimM2: gSimCutKeepsAdapter), the cable and iPadOS's power read 0 as under any cut, and
+            // the 1.9.0 job kept the cut, both powerd holds (the stay-awake too) and the bar's plug for 50 minutes on the battery. The SMC's AC-W
+            // follows the cable (smcDiagnose). m2cut <phase>: the cable pulled `phase` s after the job's minute. m2replug: then plugged in again
+            // 2 minutes after the unplug, pulled again during the next cut.
+            double phase = argc > 2 ? atof(argv[2]) : 30;
+            SimM2(); B.soc = 95; SimSettings(80, 1);
+            Start();
+            int cutAtStart = SimPublishedState() == kMSBDChargeStateComingDown && SimHeldBy(700, "DisableInflow") && SimHeldBy(700, "PreventUserIdleSystemSleep");
+            RunReal(6 * 60);
+            double at = gNextTick - 60 + phase;
+            if (at < gSimNow + 0.25) at += 60;
+            RunReal(at - gSimNow);
+            int plugShown = gGlyph == 2 && SimPublishedState() == kMSBDChargeStateComingDown;
+            Window w = Mark();
+            double pulled = gSimNow, awakeGone = -1, cutGone = -1; gPlugGoneAt = 0;
+            int cutNoAwake = 0;   // (315: looks where the job held the cut but not the stay-awake)
+            B.cable = 0; Now();
+            while (gSimNow - pulled < 120 - 1e-6) {
+                RunReal(0.5);
+                if (awakeGone < 0 && !SimHeldBy(700, "PreventUserIdleSystemSleep")) awakeGone = gSimNow - pulled;
+                if (cutGone < 0 && !SimHeldBy(700, "DisableInflow")) cutGone = gSimNow - pulled;
+                if (SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "PreventUserIdleSystemSleep")) cutNoAwake++;
+            }
+            double took = gPlugGoneAt > 0 ? gPlugGoneAt - pulled : -1;
+            Window out = Since(w);
+            printf("TIME  the M2 (16.6), the cable pulled %.0f s after the job's minute during its cut: the bar's plug gone %.1f s, the stay-awake %.1f s after the pull\n",
+                   phase, took, awakeGone);
+            Expect("the M2 coming down from 95 % (the cut and the stay-awake up), the bar's plug", cutAtStart && plugShown);
+            Expect("the cable pulled during the cut, the battery service still reading the plug-in's adapter: the bar's plug gone 20-32 s after the pull "
+                   "(the SMC's AC-W looked at every 10 s while the cut is up, then the blip grace)", took >= 20 && took <= 32);
+            Expect("  ... logged: the SMC reads no adapter while the battery service reads the plug-in's, then the cable came out",
+                   SimLogHas("the SMC reads no adapter") && SimLogHas("the cable came out (no adapter for 20 s from"));
+            Expect("  ... out: the cut and every powerd hold of the job let go (DisableInflow, ChargeInhibit, the stay-awake), CHTE 0, published unplugged, no chime",
+                   !SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "ChargeInhibit") && !SimHeldBy(700, "PreventUserIdleSystemSleep") && gSimChte == 0 &&
+                   !MSBDChargeWordPlugged(SimWord()) && out.chimes == 0);
+            // (315, 310 F2.1: 304 let go of the stay-awake at the first look that saw the SMC's no adapter, 20 s before the cut: an iPad with its
+            //  screen off could go to sleep with the cut up, and asleep nothing of the job runs to let go of it -- the grace's look is on the
+            //  uptime clock, which stops in sleep -- nor sees a plug-in the cut hides)
+            printf("(the cut gone %.1f s, the stay-awake %.1f s after the pull; %d half-seconds with the cut and no stay-awake)\n", cutGone, awakeGone, cutNoAwake);
+            Expect("  ... the stay-awake as long as the cut, never the cut alone (asleep, nothing would let go of it); both gone with the grace, 20-32 s after the pull",
+                   cutNoAwake == 0 && awakeGone >= 20 && awakeGone <= 32 && cutGone >= 0 && awakeGone >= cutGone);
+            if (!strcmp(s, "m2cut")) {
+                int reads1 = gSimAcwReads, notes1 = gSimSvcNotes;
+                RunReal(30 * 60);
+                Expect("  ... nothing at rest after it: the SMC not looked at, no battery-service note to the job in the 30 minutes after",
+                       gSimAcwReads == reads1 && gSimSvcNotes == notes1);
+            } else {
+                // (315, 310 F2.3: "lag": AC-W reads no adapter for the first 2 s of the plug-in -- the adapter settling -- while the cable reads in,
+                //  and the job looks twice in them: at the plug-in (5 W first) and at the adapter's own figure a second later (a USB-C PD charger
+                //  settling). 304 took that for "twice in a row" and stopped using the SMC for the run.)
+                int lag = argc > 3 && !strcmp(argv[3], "lag");
+                B.cable = 1;
+                if (lag) {
+                    long long w = B.watts;
+                    gSimAcwStuck = -1; B.watts = 5; Now(); SimAdvance(1); B.watts = w; SimPowerSourceChanged(); SimAdvance(1); gSimAcwStuck = -9;
+                    printf("(the plug-in's settling looks: the SMC %s)\n", gSmcTrust.trust == 2 ? "no longer used in this run" : "still used");
+                } else Now();
+                RunReal(120);
+                int st = SimPublishedState();
+                printf("(plugged in again 2 minutes after the unplug: state %d, battery %d %%)\n", st, (int)(B.soc + 0.5));
+                Expect("plugged in again 2 minutes later (the same charger): the normal logic again -- published plugged, held (a new cut waits for its 30 minutes) "
+                       "or coming down, never \"read as out but is in\" (the unplug was real)", MSBDChargeWordPlugged(SimWord()) &&
+                       (st == kMSBDChargeStateOnHold || st == kMSBDChargeStateComingDown) && !SimLogHas("no new cut until it comes out"));
+                int guard = 0;
+                while (!SimHeldBy(700, "DisableInflow") && guard++ < 40) RunReal(60);
+                int reads2 = gSimAcwReads;
+                RunReal(60);
+                Expect("  ... coming down again once a new cut may start (the cut and the stay-awake up), the SMC looked at again during it",
+                       SimPublishedState() == kMSBDChargeStateComingDown && SimHeldBy(700, "DisableInflow") && SimHeldBy(700, "PreventUserIdleSystemSleep") &&
+                       gSimAcwReads > reads2);
+                double pulled2 = gSimNow; gPlugGoneAt = 0;
+                B.cable = 0; Now(); RunReal(120);
+                double took2 = gPlugGoneAt > 0 ? gPlugGoneAt - pulled2 : -1;
+                printf("TIME  pulled again during the second cut: the bar's plug gone %.1f s after the pull\n", took2);
+                Expect("  ... pulled again during that cut: out again 20-32 s after the pull, nothing of the job held, published unplugged",
+                       took2 >= 20 && took2 <= 32 && !SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "PreventUserIdleSystemSleep") && !MSBDChargeWordPlugged(SimWord()));
+            }
+        } else if (!strcmp(s, "m2hold")) {
+            // 304: the M2 on hold at its limit, the hold moved to CHTE (powerd's ChargeInhibit does not reach its charger: 275), the cable pulled
+            SimM2(); B.soc = 80; SimSettings(80, 1);
+            Start();
+            RunReal(10 * 60);
+            int st0 = SimPublishedState(), held = st0 == kMSBDChargeStateOnHold && gSimChte == 1 && gGlyph == 2;
+            double pulled = gSimNow; gPlugGoneAt = 0;
+            B.cable = 0; Now();
+            RunReal(120);
+            double took = gPlugGoneAt > 0 ? gPlugGoneAt - pulled : -1;
+            printf("TIME  the M2 on hold (state %d, CHTE %d, battery %d %%), the cable pulled: the bar's plug gone %.1f s after the pull\n", st0, gSimChte, (int)(B.soc + 0.5), took);
+            Expect("the M2 on hold at its limit, the hold on CHTE, the bar's plug", held);
+            Expect("the cable pulled while on hold: the plug gone 20-22 s after the pull (the cable reads out: no cut hides it)", took >= 20 && took <= 22);
+            Expect("  ... out: CHTE written back to 0, no hold, cut or stay-awake of the job with powerd, published unplugged", gSimChte == 0 &&
+                   !SimHeldBy(700, "ChargeInhibit") && !SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "PreventUserIdleSystemSleep") && !MSBDChargeWordPlugged(SimWord()));
+            Expect("  ... no \"the SMC reads no adapter ... under our cut\" line: no cut was up (315, 310 F2.2)", !SimLogHas("the SMC reads no adapter"));
+        } else if (!strcmp(s, "m2restart")) {
+            // 315 (310 F2.3): the job started again during a cut (a package upgrade: --stop, the job gone, --reset, a new job), the cut's bits
+            // still showing at the new job's first look (the M2 16 Dec 20:34:40-20:35:00), the cable read in, AC-W 1, and the new job's cut up at
+            // that look. 304 learnt the SMC's word only at a look with no cut showing, and never under a cut: not used for that whole come-down.
+            SimM2(); B.soc = 95; SimSettings(80, 1); gSimCutBitLinger = 25;
+            Start();
+            RunReal(3 * 60);
+            int firstCut = SimHeldBy(700, "DisableInflow");
+            SimCommand(901, "--stop"); SimKill(700); SimCommand(902, "--reset");
+            FreshJobStatics();   // (the new process knows nothing of the last one's)
+            int showing = CutShown(SimBatteryProps()) != 0;
+            SimStartJob(701); gNextTick = gSimNow + 60; Now();
+            int cutAgain = SimHeldBy(701, "DisableInflow") && SimHeldBy(701, "PreventUserIdleSystemSleep");
+            RunReal(3 * 60);
+            double pulled = gSimNow; gPlugGoneAt = 0;
+            B.cable = 0; Now(); RunReal(120);
+            double took = gPlugGoneAt > 0 ? gPlugGoneAt - pulled : -1;
+            printf("TIME  the M2 (16.6) after a reinstall during the cut (the cut showing at the new job's start: %d): the bar's plug gone %.1f s after the pull\n", showing, took);
+            Expect("coming down, then a reinstall during the cut: the cut's bits still show at the new job's first look, and it raises its cut at once",
+                   firstCut && showing && cutAgain);
+            Expect("  ... the cable pulled during the new job's cut: seen by the SMC (out 20-32 s after the pull), nothing of the job held, published unplugged",
+                   took >= 20 && took <= 32 && !SimHeldBy(701, "DisableInflow") && !SimHeldBy(701, "PreventUserIdleSystemSleep") && !MSBDChargeWordPlugged(SimWord()));
+        } else if (!strcmp(s, "acwcuthides")) {
+            // 315: an SMC iPad whose AC-W reads no adapter while the job's cut is up, the cable in (the port not powering it then) and whose battery
+            // service updates under the cut (the 15.6.1 and 18.5 iPads: 218b, 179). Only the M2's AC-W under the cut is known (1, 275).
+            // 304 would take the cut's own "none" for the cable out: every cut let go after the grace. The SMC's word is used under the cut only
+            // where AC-W read an adapter under one; the cable as the battery service reads it otherwise.
+            SimM1(); B.watts = 13; B.family = (long long)0xFFFFFFFFE000400AULL; B.soc = 95; B.loadMA = 1000; gSimAcwHere = 1; gSimAcwCutHides = 1; SimSettings(80, 1);
+            Start();
+            RunReal(15 * 60);
+            Expect("AC-W reads no adapter under the cut with the cable in: the cut goes on (coming down, the cut and the stay-awake up, the plug), never \"the cable came out\"",
+                   SimPublishedState() == kMSBDChargeStateComingDown && SimHeldBy(700, "DisableInflow") && SimHeldBy(700, "PreventUserIdleSystemSleep") &&
+                   gGlyph == 2 && !SimLogHas("the cable came out") && !SimLogHas("the SMC reads no adapter"));
+            double pulled = gSimNow; gPlugGoneAt = 0;
+            B.cable = 0; Now(); RunReal(120);
+            double took = gPlugGoneAt > 0 ? gPlugGoneAt - pulled : -1;
+            printf("TIME  the 15.6.1 iPad, AC-W none under the cut: the cable pulled during the cut, the bar's plug gone %.1f s after the pull\n", took);
+            Expect("  ... a real pull during that cut: out as before 304, from the battery service (20-32 s), nothing of the job held",
+                   took >= 20 && took <= 32 && !SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "PreventUserIdleSystemSleep") && !MSBDChargeWordPlugged(SimWord()));
+        } else if (!strcmp(s, "m2keylies")) {
+            // 304: an SMC whose AC-W does not follow the cable (reads no adapter with the cable in): never used -- no cut ends with the cable in
+            SimM2(); gSimAcwStuck = -1; B.soc = 95; SimSettings(80, 1);
+            Start();
+            RunReal(15 * 60);
+            Expect("AC-W reads no adapter with the cable read in: not used -- coming down goes on (the cut and the stay-awake up, the plug), nothing let go",
+                   SimPublishedState() == kMSBDChargeStateComingDown && SimHeldBy(700, "DisableInflow") && SimHeldBy(700, "PreventUserIdleSystemSleep") &&
+                   gGlyph == 2 && !SimLogHas("the cable came out") && !SimLogHas("charging allowed"));
+            Expect("  ... logged once: the SMC's AC-W does not follow the cable here", SimLogHas("the SMC's AC-W reads no adapter with the cable in"));
         } else { printf("unknown scenario %s\n", s); return 2; }
         if (getenv("HUB_LOG")) printf("---- the job's log\n%s", [[NSString stringWithContentsOfFile:@kLogFile encoding:NSUTF8StringEncoding error:nil] ?: @"" UTF8String]);
     }

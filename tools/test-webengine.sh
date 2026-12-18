@@ -4,9 +4,10 @@
 # made-up engine (stored + deflated entries, modes, an entry outside the engine) and 12 made-to-fail zips (.., absolute, link, CRC, extra file,
 # another sha256, a file missing, encrypted, a name twice, cut short, an unknown method, bad deflate data), a link planted at an entry's place;
 # the manifest reader; the Mach-O code identity (re-signed copies equal, a code byte changed not, thin + fat); the reuse check on Reynard copies
-# (re-signed: reused; a code byte, a .js, a missing file, a link: not); the room rule; the state Settings reads. Then
-# made-to-fail copies of the header, each of which the checks must catch. With the official 0.22.1 tipa on this Mac (WEBENGINE_TIPA=<its path>)
-# the package's engine-0.22.1.sha256 / .codeid are made again from it and compared (webengine-gen --check).
+# (re-signed: reused; a code byte, a .js, a missing file, a link: not); the room rule; the state Settings reads; 334: what SpringBoard does and
+# says when a web app ends before a new pin's engine is set up. Then
+# made-to-fail copies of the header, each of which the checks must catch. With the pinned official tipa on this Mac (WEBENGINE_TIPA=<its path>)
+# the package's engine-<tag>.sha256 / .codeid are made again from it and compared (webengine-gen --check).
 set -e
 cd "$(dirname "$0")"
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
@@ -137,7 +138,11 @@ anytag() { sed 's/if (!\[d\[@"tag"\] isEqual:@kMSBDWebEngineTag\] || /if (/'; }
 nofollowok() { sed 's/(followLinks ? stat(p.fileSystemRepresentation, \&st) : lstat(p.fileSystemRepresentation, \&st))/stat(p.fileSystemRepresentation, \&st)/'; }
 nolastsig() { sed 's/if (i + 1 == h.ncmds) { sigAt = at; sigSize = lc.cmdsize; }//'; }
 notrim() { sed 's/while (end > cmdsEnd \&\& base\[end - 1\] == 0) end--;//'; }
+staleworking() { sed 's/ \&\& age < kMSBDWebEngineWorkFresh;/ \&\& age < 1e9;/'; }
+askalways() { sed 's/if (lastAsk > 0 \&\& now - lastAsk > -5.0 \&\& now - lastAsk < kMSBDWebEngineAskAgain) return MSBDWebEngineOpenShow;//'; }
 mtf "a signature added on install counted (xpcshell, 273)" nolastsig
+mtf "334: a stopped tool's old working state taken as work under way (never asked again)" staleworking
+mtf "334: the engine asked for again at every end of a web app" askalways
 mtf "codesign's zero padding before the signature counted" notrim
 mtf "__LINKEDIT's size counted" nolinkedit
 mtf "no CRC check" nocrc
@@ -153,7 +158,7 @@ mtf "links in Reynard's folder followed" nofollowok
 T=${WEBENGINE_TIPA:-}
 if [ -f "$T" ]; then
   clang -O1 -fobjc-arc -Wall -Werror -Wno-unused-function -framework Foundation -lz -o "$W/wgen" webengine-gen.m
-  if "$W/wgen" --check "$T" ../webapps/applayer; then echo "PASS  engine-0.22.1.sha256 / .codeid are the official tipa's"; else echo "FAIL  engine-0.22.1.sha256 / .codeid differ from the official tipa's"; fails=1; fi
+  if "$W/wgen" --check "$T" ../webapps/applayer; then echo "PASS  engine-<tag>.sha256 / .codeid are the official tipa's"; else echo "FAIL  engine-<tag>.sha256 / .codeid differ from the official tipa's"; fails=1; fi
 else
   echo "SKIP  the official tipa is not on this Mac (set WEBENGINE_TIPA): the package's engine lists not re-made"
 fi

@@ -672,6 +672,9 @@ static BOOL WebAppsLinkStillUp(NSURL *url) {
     NSString *s = [url isKindOfClass:[NSURL class]] ? url.absoluteString : nil;
     return s && m && !strcmp(method_getTypeEncoding(m), "B24@0:8@16") && ((BOOL (*)(id, SEL, id))objc_msgSend)((id)c, sel_registerName("msb_linkStillUp:"), s);
 }
+// 356 (ADD 1, the RC 1 pass on 18.5: L1's old links still open Status Bar's top): 18's SwiftUI root has no PreferencesAppController entry we
+// hook, but every link still comes through the URL manager (15-18): moved rows' links are moved here too (on 15-17 they arrive moved already).
+static NSURL *MovedRowLink(NSURL *url, NSString *how);
 %group WebAppsRepeat
 %hook PSURLManager
 - (void)processURL:(NSURL *)url animated:(BOOL)animated fromSearch:(BOOL)fromSearch withCompletion:(id)completion {
@@ -680,7 +683,7 @@ static BOOL WebAppsLinkStillUp(NSURL *url) {
         if (completion) ((void (^)(void))completion)();
         return;
     }
-    %orig;
+    %orig(MovedRowLink(url, @"manager"), animated, fromSearch, completion);
 }
 %end
 %end
@@ -840,6 +843,33 @@ static NSURL *MSAMRoute(NSURL *url, NSString *how) {
 }
 %end
 %end
+// 356 (305 L1, the RC 1 pass on 16.7.7): a link to one of the rows 305 moved off the Status Bar page -- prefs:root=MAC_STATUS_BAR#<row> or
+// &path=<row> -- that comes from outside our code (another app, Safari, a shortcut, uiopen) reached Settings unchanged and opened the Status Bar
+// page at its top: only our own openers moved it (common/SettingsRoot.h MSBDSettingsLinkMoved: SpringBoard's DMOpenURL, the Settings search).
+// Settings' URL handler now moves it first, the same way, to the row's new page (Desktop, Optimize Performance, Windows & Multitasking or
+// Apple's page). Any other link goes on as it is. 15-17 (18 opens our pages through General: its links are made there).
+static NSURL *MovedRowLink(NSURL *url, NSString *how) {
+    NSString *s = [url isKindOfClass:[NSURL class]] ? url.absoluteString : nil;
+    NSString *m = s ? MSBDSettingsLinkMoved(s) : nil;
+    if (!m || [m isEqualToString:s]) return url;
+    NSURL *u = [NSURL URLWithString:m];
+    SBRowLog([NSString stringWithFormat:@"moved row: link (%@) %@ -> %@", how, s, u ? m : @"(not a URL: left)"]);
+    return u ?: url;
+}
+%group MovedRowLinks
+%hook PreferencesAppController
+- (void)processURL:(NSURL *)url animated:(BOOL)animated fromSearch:(BOOL)fromSearch withCompletion:(id)completion {
+    %orig(MovedRowLink(url, fromSearch ? @"search" : @"link"), animated, fromSearch, completion);
+}
+%end
+%end
+%group MovedRowLinks1
+%hook PreferencesAppController
+- (void)processURL:(NSURL *)url {   // (other apps' links come this way first)
+    %orig(MovedRowLink(url, @"open"));
+}
+%end
+%end
 // Settings' search names a result's section after the main-list row of its page: for Apple's row out of the list, the list is asked about our
 // Windows & Multitasking row instead (shown, order) and the section keeps Apple's own icon -- a category whose row is not in the list answered
 // "hidden", and its icon lookup took the row's sidebar cell and threw (17.5.1, 1 Nov, macsettings/SidebarGroups.x). Others: as they are.
@@ -943,6 +973,11 @@ static NSURL *MSAMRoute(NSURL *url, NSString *how) {
         Class app = objc_getClass("PreferencesAppController");   // (291g, S7: 15-17 only, Settings' URL handler with its types; 18 routes Web Apps links itself)
         if (!MSBDG18Root() && app && (MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@?"])
                                       || MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@"]))) %init(WebAppsLinkAgain);
+        if (!MSBDG18Root() && app && (MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@?"])
+                                      || MSBDG18Types(app, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@"]))) {
+            %init(MovedRowLinks);   // (356: outside links to the rows 305 moved, to their new pages)
+            if (MSBDG18Types(app, NSSelectorFromString(@"processURL:"), "v", @[@"@"])) %init(MovedRowLinks1);
+        }
         Class um = objc_getClass("PSURLManager");   // (291h ADD 3: 15-18, Settings' URL manager with its types: a repeat of a place still up left to it)
         if (um && (MSBDG18Types(um, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@?"])
                    || MSBDG18Types(um, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:"), "v", @[@"@", @"B", @"B", @"@"]))) %init(WebAppsRepeat);

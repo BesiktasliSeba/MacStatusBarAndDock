@@ -234,6 +234,9 @@ typedef struct { double rightLead, titlesEnd, leftEnd, half, dateW, room, timeLe
                  int apItem, apBtn, apCovers, battBtn, battCovers, apOverBatt; double apA, apB, itemA, itemB;   // (C10: the two buttons over their items)
                  double visEnd, innerMin, innerMax; int inner, leftOut, pill; double need; char nextName[40]; } TResult;   // (C2, 1.8.9.5: the room used, the gaps inside)
 static TScene gS;
+// The app's titles the bar lays out (309, KT 17 Dec: a View menu whatever is in front): with an app in front, one of ours where it has no View of
+// its own (Settings), as MSBDBarLayout.x adds it (AppMenuRules.h MSBDAppMenuTitlesWithView); the Home Screen keeps the desktop's own View.
+static NSArray<NSString *> *TWant(void) { return gS.left ? MSBDAppMenuTitlesWithView(gAppMenus) : gAppMenus; }
 static double gLeftEnd;   // (where the left end stops without titles: the logo, or the traffic lights)
 static UIView *gTrailing, *gContainer, *gTimeLabel, *gRegion;
 static UIView *gAPGlyph, *gAPBatt, *gBattPct, *gBattBody;   // (iPadOS's AirPods item, its glyph and headset battery; the battery item's two views)
@@ -454,7 +457,7 @@ static TResult TMeasure(UIView *fg) {
         } else if (gS.left && r.titles) {
             UIFont *f = TBarFont(); BOOL fileOut = NO;
             NSMutableSet *on = [NSMutableSet set]; for (UILabel *l in shown) [on addObject:l.text ?: @""];
-            for (NSString *t in gAppMenus) if (![on containsObject:t]) { r.leftOut = 1; nextW = MAX(nextW, DMAMTitleWidth(t, f)); if ([t isEqualToString:@"File"]) fileOut = YES; snprintf(r.nextName, sizeof r.nextName, "%s", t.UTF8String); }
+            for (NSString *t in TWant()) if (![on containsObject:t]) { r.leftOut = 1; nextW = MAX(nextW, DMAMTitleWidth(t, f)); if ([t isEqualToString:@"File"]) fileOut = YES; snprintf(r.nextName, sizeof r.nextName, "%s", t.UTF8String); }
             for (int i = 0; i < 4; i++) {
                 if (!oursW[i]) continue;
                 UILabel *l = objc_getAssociatedObject(fg, oursK[i]);
@@ -528,6 +531,7 @@ static NSString *TFrames(UIView *fg) { return TFramesM(fg, NO); }
 
 // (portrait: 744 the mini, 768 Air 2 / 9.7", 810 9th gen, 820 Air / 10th gen, 834 11" / 10.5", 1024 12.9"; landscape: 1133, 1180, 1194, 1366; a TV: 1920)
 static const double kWidths[] = { 744, 768, 810, 820, 834, 1024, 1133, 1180, 1194, 1366, 1920 };
+static int gVShown = 0, gVLand = 0, gVFails = 0, gVOff = 0, gVOffStrips = 0;   // (332: Settings' bars run again with Show Apps' Own Menus off; of them with a strip)   // (V, 309: Settings' bars with View of ours; those in landscape at Default; V checks failed)
 #define kNW 11
 #define kNPortrait 6
 static int TRun(TScene s, TResult *out, NSString **frames, NSString **masked, int layouts) {
@@ -599,7 +603,7 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
     UIView *fg = TBuild(); [fg dm_layoutLogoBody];
     NSString *framesOn = TFrames(fg);
     DMStripState *st = objc_getAssociatedObject(fg, kStripStateKey);
-    int want = (int)gAppMenus.count;
+    int want = (int)TWant().count;
     BOOL leftOut = s.left && rOff.amShown < want;
     double k = MSBDMenuBarSizeScale(s.size), gap = 16.0 * k;
     // S4: where the two ends' rule left none of the app's menus out (or there are none), the bar is exactly as with the switch off
@@ -616,9 +620,9 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
     gStripBars++;
     MSBDStripIn in = st->in; NSArray<NSString *> *names = st.names; int n = in.n, last = MSBDStripLastFirst(&in);
     NSMutableArray *expect = [NSMutableArray array];
-    if ([gAppMenus containsObject:@"File"]) [expect addObject:@"File"];
+    if ([TWant() containsObject:@"File"]) [expect addObject:@"File"];
     [expect addObject:@"Edit"];
-    for (NSString *t in gAppMenus) if (![t isEqualToString:@"File"]) [expect addObject:t];
+    for (NSString *t in TWant()) if (![t isEqualToString:@"File"]) [expect addObject:t];
     BOOL ours = st->ours;   // (no room beside ours: they are titles of the strip too)
     if (ours) { [expect addObject:@"Go"]; if (gTEngine != DMEngineNone) [expect addObject:@"Window"]; if (gDispWanted) [expect addObject:@"Display"]; if (gAudioTabShown) [expect addObject:@"Audio"]; }
     if (ours) { gStripOursBars++; if ([names.lastObject isEqualToString:@"Go"]) gStripGoLast++; }
@@ -829,13 +833,14 @@ static void TStripChecks(TScene s, NSString *tag, NSString *framesOff, TResult r
         TCheck(wbegins[0] && wbegins[1] && !wbegins[2], [NSString stringWithFormat:@"S11 a mouse wheel's notch up or down over the strip did not begin, or over Go did (up %d, down %d, over Go %d): %@", wbegins[0], wbegins[1], wbegins[2], tag]);
     }
     // S7b (1.8.8.2, seen on iPadOS 17.5.1): this app's strip moved on, another app in front with no strip (no menus of its own: Clock), then this
-    //  app again: from its start, as after another app with a strip
+    //  app again: from its start, as after another app with a strip. (309: Clock shows our View now; where that does not fit, a strip of Clock's own)
     {
         gStripBundle[0] = @"com.example.app"; gStripFirst[0] = last ? names[last] : nil; [fg dm_layoutLogoBody];
         BOOL moved = ((DMStripState *)objc_getAssociatedObject(fg, kStripStateKey))->first == last;
         NSArray<NSString *> *keep = gAppMenus;
         gAppMenus = @[]; gTFrontBundle = @"com.example.clock"; [fg dm_layoutLogoBody];
-        BOOL none = objc_getAssociatedObject(fg, kStripStateKey) == nil;
+        DMStripState *mid = objc_getAssociatedObject(fg, kStripStateKey);   // (309: Clock shows our View; where it does not fit, a strip of Clock's own: Edit, View, ours)
+        BOOL none = mid == nil || ([mid.bundle isEqualToString:@"com.example.clock"] && [mid.names containsObject:@"View"]);
         gAppMenus = keep; gTFrontBundle = @"com.example.app"; [fg dm_layoutLogoBody];
         DMStripState *back = objc_getAssociatedObject(fg, kStripStateKey);
         TCheck(moved && none && back && back->first == 0 && gStripFirst[0] == nil, [NSString stringWithFormat:@"S7b this app again after another with no strip: not from its start (first %d, moved %d, no strip %d): %@", back ? back->first : -1, moved, none, tag]);
@@ -916,9 +921,9 @@ static void TDotsChecks(TScene s, NSString *tag, int nd, const double *mid, doub
     // D5: the titles in their order (the app's name, File, Edit, the app's others, Go, Window, Display, Audio)
     if (t.count) {
         NSMutableArray *order = [NSMutableArray arrayWithObject:TT(t, 0).text ?: @""];   // (the app's name first: never moved behind another title)
-        if ([gAppMenus containsObject:@"File"]) [order addObject:@"File"];
+        if ([TWant() containsObject:@"File"]) [order addObject:@"File"];
         [order addObject:@"Edit"];
-        for (NSString *m in gAppMenus) if (![m isEqualToString:@"File"]) [order addObject:m];
+        for (NSString *m in TWant()) if (![m isEqualToString:@"File"]) [order addObject:m];
         [order addObjectsFromArray:@[@"Go", @"Window", @"Display", @"Audio"]];
         NSInteger last = -1; BOOL ok = YES;
         for (NSString *m in n1) { NSUInteger at = [order indexOfObject:m]; if (at == NSNotFound || (NSInteger)at <= last) { ok = NO; break; } last = (NSInteger)at; }
@@ -933,7 +938,7 @@ static void TDotsChecks(TScene s, NSString *tag, int nd, const double *mid, doub
         gDLeftOut++;
         NSArray *oursNames = @[@"Go", @"Window", @"Display", @"Audio"];
         NSString *first = nil;
-        for (NSString *m in gAppMenus) if (![n1 containsObject:m]) { first = m; break; }
+        for (NSString *m in TWant()) if (![n1 containsObject:m]) { first = m; break; }
         double from, end;
         if (first) {
             UIFont *f = TBarFont(); BOOL fileOut = [first isEqualToString:@"File"];
@@ -1008,7 +1013,7 @@ int main(int argc, char **argv) {
                 printf("%-5.0f %-7s home %d %-7s %-4s off [%s] | on %s\n", s.w, size == 0 ? "Default" : size == 1 ? "Medium" : "Large", home,
                        right == 0 ? "light" : right == 1 ? "heavy" : right == 2 ? "most" : right == 3 ? "airpods" : "glyph", left == 1 ? "app" : "full", r.names,
                        st ? [[NSString stringWithFormat:@"strip%s %.1f pt: %@ (%d of %d, last first %d)", st->ours ? " with ours" : "", st->in.end - st->in.start, [sh componentsJoinedByString:@","], st->count, st->in.n, MSBDStripLastFirst(&st->in)] UTF8String]
-                          : gStripRefused ? [[NSString stringWithFormat:@"no room: %.1f pt", gStripRefusedIn.end - gStripRefusedIn.start] UTF8String] : (r.amShown < (int)gAppMenus.count ? "none (no app name)" : "-"));
+                          : gStripRefused ? [[NSString stringWithFormat:@"no room: %.1f pt", gStripRefusedIn.end - gStripRefusedIn.start] UTF8String] : (r.amShown < (int)TWant().count ? "none (no app name)" : "-"));
             }
             gScrollMenus = NO;
             return 0;
@@ -1119,6 +1124,27 @@ int main(int argc, char **argv) {
                     TCheck((r.apItem ? r.apCovers : !r.apBtn) && r.battCovers && !r.apOverBatt, [NSString stringWithFormat:@"C10 the AirPods or battery button not over its item: %@", t2]);
                     { UIView *fg = TBuild(); [fg dm_layoutLogoBody]; NSString *a1 = TFrames(fg); [fg dm_layoutLogoBody]; TCheck([a1 isEqualToString:TFrames(fg)], [NSString stringWithFormat:@"C7 a second layout moved something: %@", t2]); }
                     if (sm) TStripChecks(s, t2, frOff, rOff);
+                    if (sm && left == 5) {   // 332 (review 329 309-F1): Show Apps' Own Menus off -- no app's titles, View of ours alone -- lays the bar out as
+                        //  Settings with the switch on (it has no titles of its own either): View in the strip where it does not fit, never left out
+                        NSString *frOn = nil, *frAM = nil; TResult rOn, rAM;
+                        TRun(s, &rOn, &frOn, NULL, 1);
+                        gAMOn = NO; TRun(s, &rAM, &frAM, NULL, 1); gAMOn = YES;
+                        gVOff++; if (strcmp(rOn.names, rAM.names) || ![frOn isEqualToString:frAM]) gVOffStrips++;
+                        TCheck([frOn isEqualToString:frAM] && !strcmp(rOn.names, rAM.names), [NSString stringWithFormat:@"V 332 Show Apps' Own Menus off: not laid out as Settings with it on (View of ours left out of the strip?): %@ [%s] vs [%s]", t2, rAM.names, rOn.names]);
+                    }
+                    else {   // V (309, KT 17 Dec): a View menu whatever is in front -- Settings has none of its own: one of ours right after Edit; never two
+                        int vf0 = gFails;
+                        NSArray<NSString *> *nm = [@(r.names) componentsSeparatedByString:@","];
+                        NSUInteger e = [nm indexOfObject:@"Edit"], v = [nm indexOfObject:@"View"], views = 0;
+                        for (NSString *x in nm) if ([x hasPrefix:@"View"]) views++;
+                        TCheck(views <= 1, [NSString stringWithFormat:@"V two View titles: %@ [%s]", t2, r.names]);
+                        if (left == 5) {
+                            TCheck(v == NSNotFound || (e != NSNotFound && v == e + 1), [NSString stringWithFormat:@"V Settings' View of ours not right after Edit: %@ [%s]", t2, r.names]);
+                            if (wi >= kNPortrait && size == 0) { gVLand++; TCheck(v != NSNotFound, [NSString stringWithFormat:@"V Settings in landscape at Default without View: %@ [%s]", t2, r.names]); }
+                            if (v != NSNotFound) gVShown++;
+                        }
+                        gVFails += gFails - vf0;
+                    }
                     n++;
                 }
                 gScrollMenus = NO;
@@ -1130,6 +1156,8 @@ int main(int argc, char **argv) {
             TCheck(rm.amShown == 5 && !rm.leftOut && !rm.oursCut, [NSString stringWithFormat:@"real title sets: the 11\" in landscape, Safari in front: not every title shows (%s)", rm.names]);
             printf("%s  the real title sets (Safari, Maps, Settings; a display connected): %d bars, %d strips, %d as with the switch off; the 11\" in landscape at Default with Safari: %s (right end from %.1f, titles to %.1f, date %s)\n",
                    gFails > f0 ? "FAIL" : "PASS", n, gStripBars - strips0, gStripSame - same0, rm.names, rm.rightLead, rm.titlesEnd, rm.dateShown ? "shown" : "gone");
+            printf("%s  V (309): Settings' View of ours right after Edit in %d bars (every one of the %d in landscape at Default), never two View titles\n", gVFails || !gVLand ? "FAIL" : "PASS", gVShown, gVLand);
+            printf("%s  V (332, review 329 309-F1): Show Apps' Own Menus off lays View of ours out as Settings with it on, the strip included: %d bars with Scroll Menus on, %d different\n", gVOffStrips || !gVOff ? "FAIL" : "PASS", gVOff, gVOffStrips);
             gStripBars = strips0; gStripSame = same0;
         }
         if (TBOnly("D")) TDotsBlock(locs, quick);   // (D, 1.8.9.7: the multitasking dots in the bar)

@@ -43,9 +43,9 @@ check "a keyboard shortcut, Return or another of its windows made key asks the a
 check "Edit rows ours has are not added twice, the others go under our Find" \
   "grep -qF 'if ([menu isEqualToString:kMSBDAppMenuEdit] && (MSBDAppMenuOursHas(title) || MSBDAppMenuOursHasHint(hint))) continue;' $A && grep -qF 'NSArray *extras = DMAMEditExtras(activeBundle);' $S"
 check "the bar: our Go, Window and Audio keep their room; an app title that doesn't fit whole is left out" \
-  "grep -qF 'amReserve = MAX(DMAMTitleWidth(@\"Go\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF 'if (x + DMAMTitleWidth(t, timeFont) > titleMaxRight - amReserve) break;' $S"
+  "grep -qF 'amReserve = MAX(DMAMTitleWidth(@\"Go\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF ': x + DMAMTitleWidth(t, timeFont) > titleMaxRight - amReserve) break;' $S"
 check "Go, Window and Audio keep at least what DMLayoutTitle needs to show a title (M3: Go alone was hidden); one constant for both" \
-  "grep -qF 'BOOL show = text.length && maxW >= kTitleMinShown;' $S && grep -qF 'amReserve += MAX(DMAMTitleWidth(@\"Window\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF 'amReserve += MAX(DMAMTitleWidth(@\"Audio\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF 'MAX(DMAMTitleWidth(@\"Edit\", timeFont), kTitleMinShown) - amGap) {' $S"
+  "grep -qF 'BOOL show = text.length && maxW >= kTitleMinShown;' $S && grep -qF 'amReserve += MAX(DMAMTitleWidth(@\"Window\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF 'amReserve += MAX(DMAMTitleWidth(@\"Audio\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF 'MAX(DMAMTitleWidth(@\"Edit\", timeFont), kTitleMinShown) - amGap)) {' $S"
 check "a title's width is measured once per size and text (L3)" "grep -qF 'NSNumber *w = widths[k];' $M && grep -qF 'widths[k] = w;' $M"
 check "not over our Finder window (its own File and View)" "grep -qF 'NSString *amBundle = (gAMOn && !finderTitles && appRight > 0 && frontApp) ? [frontApp bundleIdentifier] : nil;' $S"
 check "the slots unused now are hidden at every layout" "grep -qF 'DMAMHideSlots(fg, amShown.count);' $S"

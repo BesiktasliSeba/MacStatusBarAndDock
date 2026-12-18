@@ -74,6 +74,22 @@ static NSArray<NSDictionary *> *MTSOwnRows(void) {
         NSString *pane = os >= 17 ? @"DOCK_MAGNIFICATION" : @"HOME_SCREEN_DOCK", *paneTitle = os >= 17 ? @"Dock" : os == 16 ? @"Home Screen & Multitasking" : @"Home Screen";
         [rows addObject:@{@"pane": pane, @"paneTitle": paneTitle, @"row": @"MSBD_LAST_PAGE_LIBRARY", @"title": @"Swipe Past Last Page Opens App Library", @"group": @"App Library"}];
     }
+    // 305 (1.9.0.1): the Status Bar page's App Menus, with the Home Screen group (DockSettingsRow.x: Apple's Home Screen page on 15/16 -- "Home Screen"
+    // on 15 while the Dock part runs, else "Home Screen & Dock" --, our Dock page on 17/18), and its Apple Apps switches on Apple's pages (macsettings/
+    // AppleAppRows.x: App Store on 15/16, else General; Display & Brightness; General). Only while MacStatusBar runs, as those rows are made.
+    if (MSBDMacStatusBarActive() && os >= 15 && os <= 18) {
+        NSString *pane = os >= 17 ? @"DOCK_MAGNIFICATION" : @"HOME_SCREEN_DOCK";
+        NSString *paneTitle = os >= 17 ? @"Dock" : os == 16 ? @"Home Screen & Multitasking" : MSBDMacDockActive() ? @"Home Screen" : @"Home Screen & Dock";
+        for (NSArray<NSString *> *r in @[@[@"MSBD_HAPTIC_MENUS", @"Haptic Touch Menus"], @[@"MSBD_FORCE_QUIT_MENU", @"Force Quit in App Menus"],
+                                         @[@"MSBD_APP_SIZE_MENU", @"App Size in App Menus"], @[@"MSBD_FOLDER_APPS_MENU", @"Folder Apps in Folder Menus"],
+                                         @[@"MSBD_ADD_TO_FOLDER_MENU", @"Add App to Folder in App Menus"]])
+            [rows addObject:@{@"pane": pane, @"paneTitle": paneTitle, @"row": r[0], @"title": r[1], @"group": @"App Menus"}];
+        [rows addObject:os <= 16 ? @{@"pane": @"STORE", @"paneTitle": @"App Store", @"row": @"MSBD_APPSTORE_UPDATES_TAB", @"title": @"Updates Tab in App Store", @"group": @"App Store"}
+                                 : @{@"pane": @"General", @"paneTitle": @"General", @"row": @"MSBD_APPSTORE_UPDATES_TAB", @"title": @"Updates Tab in App Store", @"group": @"App Store"}];
+        [rows addObject:@{@"pane": @"DISPLAY", @"paneTitle": @"Display & Brightness", @"row": @"MSBD_HIDE_LARGE_TITLES", @"title": @"Hide Large Titles", @"group": @"Apple Apps"}];
+        [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"MSBD_SIDEBAR_SEARCH", @"title": @"Search Field in Settings", @"group": @"Settings Search"}];
+        [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"SEARCH_TWEAK_SETTINGS", @"title": @"Show Tweak Settings in Search", @"group": @"Settings Search"}];
+    }
     if (os >= 15 && os <= 18 && access("/System/Library/PreferenceBundles/BatteryUsageUI.bundle", F_OK) == 0)
         [rows addObject:@{@"pane": @"BATTERY_USAGE", @"paneTitle": @"Battery", @"page": @"BATTERY_HEALTH", @"pageTitle": os >= 16 ? @"Battery Health & Charging" : @"Battery Health",
                           @"row": @"MSBD_SLEEP_GUARD", @"title": @"Sleep Guard", @"group": @"Battery Use", @"link": @"BATTERY_HEALTH/MSBD_BATTERY_USE_GROUP"}];

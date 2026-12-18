@@ -25,7 +25,13 @@ def body(src, start, end):
 # ---- the page: a place kept until shown, shown only on screen and settled, a new number per new link, the person's own step ends it ----
 take = body(pg, "void MSBWebAppsTakeLinkPath(NSString *path) {", "\n}\n")
 check("gMSBWALinkSerial++; gMSBWALinkShown = NO;" in take, "the page: a new link's place is not a new, unshown place")
-check(take.find("CFAbsoluteTimeGetCurrent() - gMSBWALastLinkAt < 10.0) {") < take.find("gMSBWALinkSerial++"), "the page: the same link again within 10 s makes a new place")
+k_copy = take.find("MSBDWebAppLinkIsCopy(MSBWALinkPlace(), gMSBWALinkCopies, CFAbsoluteTimeGetCurrent() - gMSBWALastLinkAt)) {")
+check(0 <= k_copy < take.find("gMSBWALinkSerial++"), "the page: the same link again (its copy) makes a new place, or a new pick after Cancel / Add / Back is dropped (315)")
+check("gMSBWALastLinkAt = CFAbsoluteTimeGetCurrent(); gMSBWALinkCopies = 1;" in take and "gMSBWALinkCopies++;" in take[k_copy:k_copy + 200],
+      "the page: the link's copies not counted (315: a pick's two copies, then a new pick)")
+k_list = take.find('if ([path isKindOfClass:[NSString class]] && [path isEqualToString:@"WEB_APPS"]) {')
+check(0 <= k_list < k_copy and 'MSBWALinkEnd(@"the Web Apps list\'s own link"); gMSBWALastLink = nil; gMSBWALinkCopies = 0; return;' in take[k_list:k_copy],
+      "the page: the Web Apps list's own link leaves an earlier link's place (315, 310 F1.1.2: the sheet shown again over the list)")
 tp = body(pg, "- (void)msb_takeLinkPlace:(int)attempt {", "\n}\n")
 check(tp.startswith("- (void)msb_takeLinkPlace:(int)attempt {\n    if (!MSBDWebAppLinkTakes(MSBWALinkStateNow(), _msbLinkShown == gMSBWALinkSerial)) return;"),
       "the page: the place shown without asking the rule (common/WebAppLinkPlace.h), or by the page that showed it")
@@ -103,6 +109,8 @@ check('class_getClassMethod(c, sel_registerName("msb_linkStillUp:"))' in su and 
 check('%init(WebAppsRepeat);' in ini and 'Class um = objc_getClass("PSURLManager");' in ini and ini.count('MSBDG18Types(um, NSSelectorFromString(@"processURL:animated:fromSearch:withCompletion:")') == 2,
       "Settings' URL manager: hooked without its types checked")
 check("+ (BOOL)msb_linkStillUp:(NSString *)url {" in pg and "gMSBWALinkShownPage = self;" in pg, "the page: no +msb_linkStillUp:, or the page that showed the place not kept")
+su_page = body(pg, "+ (BOOL)msb_linkStillUp:(NSString *)url {", "\n}\n")
+check("if (up) gMSBWALinkCopies++;" in su_page, "the page: a copy Settings' URL handler leaves to the page not counted (315: the pick's second copy)")
 hu = body(rl, "- (void)handleURL:(NSDictionary *)url withCompletion:(id)completion {", "\n}\n")
 k_take = hu.find("MSBWebAppsTakeLinkPath(path);")
 k_top = hu.find("if ([self msb_webAppsPageOnTopTakes]) { if (completion) ((void (^)(void))completion)(); return; }")

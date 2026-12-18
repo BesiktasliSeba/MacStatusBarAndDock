@@ -47,7 +47,7 @@ A MacBook-style desktop for your jailbroken iPad. It brings a Mac menu bar with 
 After the respring:
 
 - Apps still open full screen. Tap the green light in the menu bar to put an app in a window, or turn on **Window > Open Apps as Windows** to open every app in one. With the Stage Manager engine, apps open as windows from the start.
-- The switches are in Settings > Status Bar, Desktop, Windows & Multitasking and Dock, right below General (on iPadOS 18, at the top of Settings > General). The [Settings reference](./docs/settings.md) explains each one.
+- The switches are in Settings > Status Bar, Desktop, Windows & Multitasking and Dock, right below General (on iPadOS 18, at the top of Settings > General). A few sit on Apple's own pages: App Menus with the Home Screen settings, Hide Large Titles in Display & Brightness, Settings Search in General and Updates Tab in App Store. The [Settings reference](./docs/settings.md) explains each one.
 - Desktops and Mission Control stay off until you turn on Settings > Windows & Multitasking > Mac Switcher.
 
 Updates come through Sileo, and the Apple menu shows Update Available when your package list has a newer version. The checksum and source commit of every published package are in [RELEASES.md](https://github.com/BesiktasliSeba/repo/blob/main/RELEASES.md).
@@ -162,7 +162,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Sticky notes on the desktop: hold the desktop and choose New Sticky Note. Tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it to change its color, rename it or move it to the Trash, where Put Back brings it back. Its top bar shows its name, its first line until you rename it. Show Sticky Notes in Settings > Desktop turns them off.
 - Sticky notes on any Home Screen page: drag a note to the side of the screen and hold it there to take it to the page on that side, or choose Move to Page in its menu. Notes on a hidden page hide with it.
 - In Settings > Desktop, iPad and External Disks (both on by default) show an iPad icon that opens On My iPad and icons for connected USB drives and SD cards on the desktop, with Eject in a drive's menu and by dragging it to the Trash. Disk Icon Style there picks a Modern or Classic Mac look for the disk icons, on the desktop and in Finder.
-- On the Home Screen, a View menu in the menu bar controls desktop icons, icon size, names and sticky notes, and Fix View to First Page there and in Settings > Desktop (off by default) keeps the Home Screen on its first page while keeping downward Spotlight search and the App Library icon in the Dock.
+- On the Home Screen, a View menu in the menu bar controls desktop icons, icon size, names and sticky notes, and Fix View to First Page there (off by default; in Settings > Desktop while there's no such menu) keeps the Home Screen on its first page while keeping downward Spotlight search and the App Library icon in the Dock. With an app in front, Fix View to First Page is at the end of the app's own View menu, or in a View menu of its own where the app has none, such as Settings.
 - Text files open in a small TextEdit window and save by themselves.
 - USB drives and SD cards show up under Locations. exFAT and FAT32 work (FAT32 can't hold files over 4 GB). APFS and Mac OS Extended should work but haven't been tested, and iPadOS doesn't read NTFS. An SSD may need a powered hub.
 - On iPadOS 16 to 18, each drive has an Eject button in Finder's sidebar, as on a Mac, and File > Eject and the drive's menu eject it too.
@@ -189,14 +189,15 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Web Apps
 
 - Web Apps in Settings (right below Optimize Performance) turns a website into an app, as Add to Dock does in Safari on a Mac. The web app has its own icon on the Home Screen and in the Dock, opens in its own window, shows its own name in the menu bar and keeps its sign-ins and cookies apart from your browser. Add one there with Add Web App, or with File > Add to Dock in Safari or Reynard.
-- Web apps work on iPadOS 15 to 18 and run on Gecko, the engine of the Reynard browser. The engine is set up once, with your first web app: copied from Reynard if version 0.22.1 is installed, otherwise downloaded from Reynard's releases on GitHub (about 114 MB). It takes about 305 MB, and deleting the last web app deletes it.
+- Web apps work on iPadOS 15 to 18 and run on Gecko, the engine of the Reynard browser. The engine is set up once, with your first web app: copied from Reynard if version 0.25.1 is installed, otherwise downloaded from Reynard's releases on GitHub (about 111 MB). It takes about 294 MB, and deleting the last web app deletes it. After an update of the tweak that brings a newer engine, the new one is set up the same way by itself, once, and a web app opened before it's ready shows the progress.
 - A web app shows the website's own icon, or a picture you pick with Change Icon. With SnowBoard installed, a new icon may show in the Dock and on the Home Screen only after the next respring. On many websites it answers the cookie banner with "reject" for you. It never accepts for you, so a "pay or accept" wall still shows.
 - Each web app's page in Settings has Keep Running in Background and Block Trackers (Standard, Strict or Off). A web app you haven't used for a while is closed to free memory and opens again where you left it. Links to other websites open in Reynard if it's installed, otherwise in your default browser.
+- Rename a web app on its page in Settings or with Rename in its icon's menu on the Home Screen, and delete it there with Remove App, like any app. Settings > General > iPad Storage lists each web app with its own size, and the shared Web Engine once.
 
 ### Activity Monitor and RAM & CPU
 
 - An Activity Monitor window lists the running processes with their CPU, memory and disk use. Sort by any column, search, pick All, My or System Processes, inspect a process or quit an app. System processes show no figures, and the Energy and Network tabs have no figures per process.
-- Activity Monitor is also an app in the App Library, in Utilities and in its search. Add to Dock in its menu puts it in the Dock, where it works like an app. While its window is open, also minimized, it shows in the Dock as an open app, with a dot, and leaves when the window closes. Keep in Dock in its menu keeps it there. While its window is open, it's also in Command-Tab with your apps, in the order you last used it. It's never saved with your Home Screen layout. Show in App Library in Settings > Status Bar turns it off.
+- Activity Monitor is also an app in the App Library, in Utilities and in its search. Add to Dock in its menu puts it in the Dock, where it works like an app. While its window is open, also minimized, it shows in the Dock as an open app, with a dot, and leaves when the window closes. Keep in Dock in its menu keeps it there. While its window is open, it's also in Command-Tab with your apps, in the order you last used it. It's never saved with your Home Screen layout. Show in App Library in Settings > Optimize Performance turns it off.
 - RAM & CPU in Control Center shows the available and used memory and the CPU load, and a tap opens the details, with a button for Activity Monitor. On iPadOS 15 to 17 it's added to Control Center by itself once, where it fits without moving anything, and not again after you take it out. Activity Monitor also opens from the Go menu and from Spotlight's actions.
 - With Memory Magic on iPadOS 15 to 17, a tap on its tile offers to put RAM & CPU in its place.
 - Optimize Performance in Settings (right under Accessibility, and from Settings > Windows & Multitasking) adds a live Memory Monitor with memory pressure, your top memory apps with Relaunch, a 24-hour list of apps iPadOS closed for low memory, an optional menu bar memory item, low-memory banners and reversible performance switches. At the bottom of that page, Advanced Diagnostics has a Tweak Resource Breakdown, a Performance Check and, on iPadOS 16 to 18, System Address-Space Health. Nothing runs until you open it.
@@ -212,8 +213,8 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are in a group at the top of Settings > General.
 - On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
-- A search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Include Tweak Settings adds your other tweaks' settings.
-- Settings > General > iPad Storage lists the jailbreak, its tweaks, package downloads and other large items on their own rows instead of counting them as System Data or iPadOS.
+- A search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Show Tweak Settings in Search, in Settings > General, adds your other tweaks' settings.
+- Settings > General > iPad Storage lists the jailbreak, its tweaks, package downloads and other large items on their own rows instead of counting them as System Data or iPadOS. Each web app has its own row with its size, and the shared Web Engine one row.
 
 ### Also included
 
@@ -232,10 +233,10 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Built to be safe
 
 - If SpringBoard crashes twice in a row because of this tweak, or freezes again shortly after every start, Automatic Crash Recovery turns off what crashed (a larger Menu Bar Size goes back to Small), tells you in Settings and offers Report a Problem. A crash in another tweak doesn't count.
-- Crash Reporter in Settings > Status Bar (on by default) shows a Mac-style problem report when an app crashes, fails to open or closes in front of you for low memory, with Reopen, details and a Copy button that strips personal paths and identifiers.
+- Crash Reporter in Settings > Optimize Performance (on by default) shows a Mac-style problem report when an app crashes, fails to open or closes in front of you for low memory, with Reopen, details and a Copy button that strips personal paths and identifiers.
 - On an iPadOS version it hasn't been tested on, it stays off until you choose Enable Anyway.
 - Package managers, the jailbreak apps and Filza get none of its app parts (Sileo and Zebra get only a small fix that keeps their queue working in a window), so they keep working and you can always remove it.
-- It goes online only for Web Apps: once to download the web engine, and for the websites your web apps open. See [Privacy](#privacy).
+- It goes online only for Web Apps: to download the web engine (with your first web app, and once more after an update that brings a newer engine), and for the websites your web apps open. See [Privacy](#privacy).
 
 ## Window engines
 
@@ -301,7 +302,7 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 | Apps open full screen | Turn on Window > Open Apps as Windows, or tap the green light. Aerial 5.0 and 5.1 have to be activated in their own settings first. If Window Engine says None, no tested engine is installed. |
 | No desktops or Mission Control | Turn on Settings > Windows & Multitasking > Mac Switcher. |
 | Stage Manager is greyed out | The footer under Settings > Windows & Multitasking > Window Engine says why: no Stage Manager on this iPad (TrollPad adds it), an iPadOS version that isn't supported yet, or a respring needed to check. |
-| A feature turned itself off | Automatic Crash Recovery turned it off after crashes. Settings > Status Bar says what and why. Tap Turn Back On to try again, or Report a Problem. |
+| A feature turned itself off | Automatic Crash Recovery turned it off after crashes. Settings > Status Bar says what and why. Tap Turn Back On to try again, or use Report a Problem in Settings > Optimize Performance. |
 | The round pointer shows, not the Mac pointer | Settings > Pointer says why under Pointer Style, and what to do. Where it helps, Restart Pointer there restarts iPadOS's pointer with no respring. |
 | SpringBoard keeps crashing | Your jailbreak's Safe Mode starts by itself after quick crashes. Exit Safe Mode, and at the next start crash recovery turns off what crashed. The Apple menu also has Safe Mode. |
 | Black screen after a respring, with Aerial 5.0 or 5.1 | Aerial 5.0 and 5.1 go online while SpringBoard starts, and with a VPN on (or just turned off) it can hang. Restart the iPad and jailbreak again. Next time, don't respring while a VPN is on or was just turned off; MacStatusBar&Dock warns before resprings that go through iOS. |
@@ -312,13 +313,13 @@ To uninstall, remove MacStatusBar&Dock in Sileo. It gives the window engines the
 
 ## Privacy
 
-MacStatusBar&Dock doesn't send analytics or crash reports, and doesn't update itself. It goes online only for Web Apps: with your first web app it downloads the Reynard browser's engine from Reynard's releases on GitHub (or copies it from Reynard 0.22.1 if that is installed), and each web app opens the website you gave it, like a browser. Nothing goes online until you add a web app. Report a Problem opens a new GitHub issue in your browser with the report filled in. The report is part of the link, so GitHub receives it when the page opens, and it only becomes an issue if you submit it. About This iPad shows your serial number on screen only. Details, and how to check this in the source: [SECURITY.md](./SECURITY.md).
+MacStatusBar&Dock doesn't send analytics or crash reports, and doesn't update itself. It goes online only for Web Apps: with your first web app it downloads the Reynard browser's engine from Reynard's releases on GitHub (or copies it from Reynard 0.25.1 if that is installed), and each web app opens the website you gave it, like a browser. After an update of the tweak that brings a newer engine, it downloads (or copies) the new engine once by itself. Nothing goes online until you add a web app. Report a Problem opens a new GitHub issue in your browser with the report filled in. The report is part of the link, so GitHub receives it when the page opens, and it only becomes an issue if you submit it. About This iPad shows your serial number on screen only. Details, and how to check this in the source: [SECURITY.md](./SECURITY.md).
 
 Window engines are separate tweaks with their own behaviour. For example, Aerial 5.0 goes online when SpringBoard starts.
 
 ## Report a bug
 
-The easiest way is on the iPad: Settings > Status Bar > Report a Problem. It opens a new GitHub issue with your iPad model, iPadOS version, window engine, tweak version and the Mac pointer's state filled in, plus a short crash summary when crash recovery acted in the last 7 days, and what caused SpringBoard's crashes in the last 24 hours. You see the whole text first and can change any of it.
+The easiest way is on the iPad: Settings > Optimize Performance > Report a Problem (on iPadOS 18, Optimize Performance is at the top of Settings > General). It opens a new GitHub issue with your iPad model, iPadOS version, window engine, tweak version and the Mac pointer's state filled in, plus a short crash summary when crash recovery acted in the last 7 days, and what caused SpringBoard's crashes in the last 24 hours. You see the whole text first and can change any of it.
 
 You can also [open an issue](https://github.com/BesiktasliSeba/MacStatusBarAndDock/issues/new/choose) from a computer. The form asks for the same details, the steps, and a screenshot or screen recording if you have one.
 

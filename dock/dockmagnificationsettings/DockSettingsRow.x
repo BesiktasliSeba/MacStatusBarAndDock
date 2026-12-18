@@ -38,6 +38,7 @@
 - (void)setProperty:(id)value forKey:(NSString *)key;
 @property (nonatomic, retain) NSString *identifier;
 @property (nonatomic, retain) NSString *name;
+- (void)setValues:(NSArray *)values titles:(NSArray *)titles;
 @end
 
 @interface PSListController : UIViewController
@@ -223,7 +224,12 @@ static void DMRowURLLog(NSString *line) {
 // The rows are put into Apple's list at the moment the page hands out a new list (its -specifiers), before any table sees it, found by the rows'
 // identifiers, never by a fixed index; a list that is not mutable, or has them already, is left alone. They read and write through their own small
 // target object, so nothing of Apple's page controller is called.
+// 305 (1.9.0.1, KT 17 Dec: the Status Bar page keeps only status bar things): the App Menus group -- Haptic Touch Menus, Force Quit in App Menus, App
+// Size in App Menus, Folder Apps in Folder Menus, Add App to Folder in App Menus, the menus of the Home Screen's icons -- moved from the Status Bar
+// page to right after this group, with the same keys and defaults: on Apple's page on 15/16, on our Dock page on 17/18 (+msbdAppMenusSpecifiersFor
+// OwnPage). Its parts are MacStatusBar's (SpringBoard), so it is there while MacStatusBar runs, whether MacDock does or not.
 #define kHSGroupID @"MSBD_HOME_SCREEN_GROUP"
+#define kAMGroupID @"MSBD_APP_MENUS_GROUP"
 #define kPSGroupCell 0
 #define kPSSwitchCell 6
 
@@ -252,13 +258,17 @@ static BOOL DMHSStored(PSSpecifier *sp) {
 // SwiftUI list -- 17.5.1, read from its binary), with no list of rows another bundle can add to, so the group of DBSHomeScreenPadListController
 // (15/16, below) has nowhere to go. Our Dock page then shows the same group, the same rows and keys, after its App Library group, called "Home
 // Screen" (DMRootListController asks for it here, so the rows and their target stay in one place). 15/16: nil (the group is on Apple's page).
-+ (NSArray *)msbdHomeScreenSpecifiersForOwnPage {
+static BOOL DMHSOwnPageOS(void) {
     static int swiftUIPage = -1;
     // (iPadOS 17+ with Apple's SwiftUI page there; never from whether DBSHomeScreenPadListController is loaded yet -- its bundle loads lazily, so a
     //  "not there" cached before Apple's page was opened showed the group twice on a version that has both, logic test F2)
     if (swiftUIPage < 0) swiftUIPage = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17
                                        && [[NSFileManager defaultManager] fileExistsAtPath:@"/System/Library/PreferenceBundles/HomeScreenSettings.bundle"] ? 1 : 0;
-    if (swiftUIPage != 1) return nil;
+    return swiftUIPage == 1;
+}
+static NSArray *DMAppMenusSpecifiers(void);   // (below: App Menus, 305)
++ (NSArray *)msbdHomeScreenSpecifiersForOwnPage {
+    if (!DMHSOwnPageOS()) return nil;
     NSArray *rows = DMHSSpecifiers();
     if (rows.count < 2) return nil;
     [(PSSpecifier *)rows.firstObject setName:@"Home Screen"];
@@ -267,6 +277,27 @@ static BOOL DMHSStored(PSSpecifier *sp) {
     NSString *apple = @"The App Library's own options are in Settings > Home Screen & App Library.";
     [(PSSpecifier *)rows.firstObject setProperty:([f isKindOfClass:[NSString class]] && f.length ? [NSString stringWithFormat:@"%@ %@", f, apple] : apple) forKey:@"footerText"];
     return rows;
+}
+// ... and App Menus (305) the same way, after it: on our Dock page also while MacDock is off (DMRootListController puts it in after the rows below
+// its switch are hidden: these are MacStatusBar's). 15/16: nil (the group is on Apple's page, after the Home Screen group).
++ (NSArray *)msbdAppMenusSpecifiersForOwnPage {
+    return DMHSOwnPageOS() ? DMAppMenusSpecifiers() : nil;
+}
+// Haptic Touch Menus (a choice, Mac or Stock: a text stored) read and written as the Status Bar page did (PSListController's own preference
+// reading: the stored text, else the default).
+- (id)msbdAMValue:(PSSpecifier *)sp {
+    NSString *domain = [sp propertyForKey:@"defaults"], *key = [sp propertyForKey:@"key"];
+    if (![domain isKindOfClass:[NSString class]] || ![key isKindOfClass:[NSString class]]) return [sp propertyForKey:@"default"];
+    CFPreferencesSynchronize((__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    id v = (__bridge_transfer id)CFPreferencesCopyValue((__bridge CFStringRef)key, (__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    return [v isKindOfClass:[NSString class]] ? v : [sp propertyForKey:@"default"];
+}
+- (void)msbdAMSet:(id)value specifier:(PSSpecifier *)sp {
+    NSString *domain = [sp propertyForKey:@"defaults"], *key = [sp propertyForKey:@"key"], *note = [sp propertyForKey:@"PostNotification"];
+    if (![domain isKindOfClass:[NSString class]] || ![key isKindOfClass:[NSString class]] || ![value isKindOfClass:[NSString class]]) return;
+    CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFStringRef)value, (__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize((__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if ([note isKindOfClass:[NSString class]]) notify_post(note.UTF8String);
 }
 - (void)msbdHSSet:(id)value specifier:(PSSpecifier *)sp {
     NSString *domain = [sp propertyForKey:@"defaults"], *key = [sp propertyForKey:@"key"], *note = [sp propertyForKey:@"PostNotification"];
@@ -323,6 +354,39 @@ static NSArray *DMHSSpecifiers(void) {
     }
     return out;
 }
+// App Menus (305): the Status Bar page's group of 1.9.0, row for row -- the same labels, keys, defaults and notifications -- with identifiers of its
+// own now (1.9.0's were the labels; common/SettingsRoot.h MSBDApplePageRowLink takes old links to these).
+static PSSpecifier *DMAMChoice(NSString *label, NSString *ident, NSString *domain, NSString *key, NSString *def, NSArray *values, NSArray *titles, NSString *note, NSString *message) {
+    PSSpecifier *s = [NSClassFromString(@"PSSpecifier") preferenceSpecifierNamed:label target:gHSTarget set:@selector(msbdAMSet:specifier:) get:@selector(msbdAMValue:)
+                                                                            detail:NSClassFromString(@"PSListItemsController") cell:kPSLinkListCell edit:Nil];
+    if (!s || ![s respondsToSelector:@selector(setValues:titles:)]) return nil;
+    s.identifier = ident;
+    [s setProperty:ident forKey:@"id"];
+    [s setProperty:domain forKey:@"defaults"];
+    [s setProperty:key forKey:@"key"];
+    [s setProperty:def forKey:@"default"];
+    [s setProperty:note forKey:@"PostNotification"];
+    [s setProperty:message forKey:@"staticTextMessage"];
+    [s setValues:values titles:titles];
+    return s;
+}
+static NSArray *DMAppMenusSpecifiers(void) {
+    if (!MSBDMacStatusBarActive()) return nil;
+    Class specClass = NSClassFromString(@"PSSpecifier");
+    if (!specClass || ![specClass respondsToSelector:@selector(groupSpecifierWithID:)]) return nil;
+    if (!gHSTarget) gHSTarget = [DMHomeScreenRows new];
+    PSSpecifier *g = [specClass groupSpecifierWithID:kAMGroupID];
+    PSSpecifier *style = DMAMChoice(@"Haptic Touch Menus", @"MSBD_HAPTIC_MENUS", @"com.besiktasliseba.macstatusbar", @"contextMenuStyle", @"mac", @[@"mac", @"stock"], @[@"Mac", @"Stock"],
+        @"com.besiktasliseba.macstatusbar/prefsChanged",
+        @"Mac: Menus look like a Mac’s, with slimmer rows and smaller text and symbols. They adapt to how you use the iPad: with a trackpad or mouse connected, such as the Magic Keyboard, rows are compact like on a Mac; with your finger they stay easy to tap. Stock: The standard iPadOS menus. Applies to the next menu you open.");
+    if (!g || !style) return nil;
+    g.name = @"App Menus";
+    return @[g, style,
+             DMHSSwitch(@"Force Quit in App Menus", @"MSBD_FORCE_QUIT_MENU", @"com.besiktasliseba.forcequitmenu", @"enabled", YES, NO, @"com.besiktasliseba.forcequitmenu/prefsChanged"),
+             DMHSSwitch(@"App Size in App Menus", @"MSBD_APP_SIZE_MENU", @"com.besiktasliseba.macappsizemenu", @"enabled", YES, NO, @"com.besiktasliseba.macappsizemenu/prefsChanged"),
+             DMHSSwitch(@"Folder Apps in Folder Menus", @"MSBD_FOLDER_APPS_MENU", @"com.besiktasliseba.macfoldermenu", @"enabled", YES, NO, @"com.besiktasliseba.macfoldermenu/prefsChanged"),
+             DMHSSwitch(@"Add App to Folder in App Menus", @"MSBD_ADD_TO_FOLDER_MENU", @"com.besiktasliseba.macaddtofolder", @"enabled", YES, NO, @"com.besiktasliseba.macaddtofolder/prefsChanged")];
+}
 static long long DMHSCellType(id sp) {
     SEL c = NSSelectorFromString(@"cellType");
     return [sp respondsToSelector:c] ? ((long long (*)(id, SEL))objc_msgSend)(sp, c) : -1;
@@ -349,9 +413,12 @@ static NSUInteger DMHSIndex(NSArray *specs) {
     if (objc_getAssociatedObject(specs, kHSDoneKey)) return specs;
     objc_setAssociatedObject(specs, kHSDoneKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     @try {
-        for (id sp in specs) if ([[sp identifier] isEqual:kHSGroupID]) return specs;   // already there
-        NSArray *rows = DMHSSpecifiers();
-        if (rows.count > 1) [specs insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(DMHSIndex(specs), rows.count)]];
+        for (id sp in specs) if ([[sp identifier] isEqual:kHSGroupID] || [[sp identifier] isEqual:kAMGroupID]) return specs;   // already there
+        NSArray *rows = DMHSSpecifiers(), *menus = DMAppMenusSpecifiers();   // (the Home Screen group, then App Menus right after it, 305)
+        NSMutableArray *ours = [NSMutableArray array];
+        if (rows.count > 1) [ours addObjectsFromArray:rows];
+        if (menus.count > 1) [ours addObjectsFromArray:menus];
+        if (ours.count) [specs insertObjects:ours atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(DMHSIndex(specs), ours.count)]];
     } @catch (NSException *e) {}
     return specs;
 }

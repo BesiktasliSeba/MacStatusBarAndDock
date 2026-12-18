@@ -587,6 +587,87 @@ int main(void) {
         Expect("  ... a hub away 19 s during the cut: still a blip (the grace is kept as 1.8.9.8 has it)",
                MSBDChargeBlipStep(&l, rdIn, 1, usbc, 1319) == kMSBDBlipBack && l.count == 1, 1);
     }
+    {
+        // ---- 304: the cable under the cut from the SMC's AC-W (the M2 on 16.6 read the plug-in's adapter for 50 minutes after the unplug), and no
+        // stay-awake on the battery
+        MSBDChargeSmcTrust t0 = {0};
+        MSBDChargeSmcTrustStep(&t0, 1, 0, 0, 0, 1, 100);
+        Expect("304 trust: AC-W reads an adapter at a look that reads the cable in, no cut up or showing: it follows the cable", t0.trust == 1 && t0.strikes == 0, 1);
+        MSBDChargeSmcTrust t1 = {0};
+        MSBDChargeSmcTrustStep(&t1, 0, 1, 1, 1, -1, 100); MSBDChargeSmcTrustStep(&t1, 1, 1, 0, 0, -1, 120); MSBDChargeSmcTrustStep(&t1, 1, 0, 1, 0, -1, 140);
+        MSBDChargeSmcTrustStep(&t1, 1, 0, 0, 0, -2, 160);
+        Expect("  ... nothing learnt from none under a cut, with a cut showing, with the cable read out, or with no reading", t1.trust == 0 && t1.strikes == 0, 1);
+        // 315 (310 F2.3): the cable read in -- never a cut's doing -- with an adapter teaches it whatever cut is up or shows (a job started during a cut)
+        MSBDChargeSmcTrust t1b = {0}, t1c = {0};
+        MSBDChargeSmcTrustStep(&t1b, 1, 0, 1, 0, 1, 100); MSBDChargeSmcTrustStep(&t1c, 1, 1, 0, 0, 2, 100);
+        Expect("315 trust: an adapter with the cable read in counts with a cut showing (a job started again during one) or up (the 30 s after it)",
+               t1b.trust == 1 && t1c.trust == 1, 1);
+        // 315: one burst of looks (a plug-in, the adapter's figure a second later) counts once; one look keeps a trusted AC-W; the cable out starts over
+        MSBDChargeSmcTrust t2 = {0};
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, 1, 100);
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, -1, 200);
+        int afterOne = t2.trust;
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, -1, 201); MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, -1, 209);
+        int burst = t2.trust, burstStrikes = t2.strikes;
+        MSBDChargeSmcTrustStep(&t2, 0, 0, 0, 0, -2, 230);
+        int outClears = t2.strikes;
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, -1, 260);
+        int afterReplug = t2.trust;
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, 1, 270);
+        int back = t2.trust, backStrikes = t2.strikes;
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, -1, 300); MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, -1, 310);
+        int refuted = t2.trust;
+        MSBDChargeSmcTrustStep(&t2, 1, 0, 0, 0, 1, 320);
+        Expect("315 strikes: none with the cable in once keeps a trusted AC-W; looks within 10 s count once; the cable out starts the count over; an adapter "
+               "clears it; twice in one plug-in 10 s apart: not used in this run, for good",
+               afterOne == 1 && burst == 1 && burstStrikes == 1 && outClears == 0 && afterReplug == 1 && back == 1 && backStrikes == 0 && refuted == 2 && t2.trust == 2, 1);
+        MSBDChargeSmcTrust k = {0};
+        MSBDChargeSmcTrustStep(&k, 1, 0, 0, 0, -1, 100); int k1 = k.trust;
+        MSBDChargeSmcTrustStep(&k, 1, 0, 0, 0, -1, 160);
+        Expect("  ... an AC-W that reads none with the cable in from the start: never used (twice: not in this run)", k1 == 0 && k.trust == 2, 1);
+        // 315: its word under the cut only once it read the adapter under a cut (DisableInflow up) in this run
+        MSBDChargeSmcTrust s1 = {0};
+        MSBDChargeSmcTrustStep(&s1, 1, 0, 0, 0, 1, 100);
+        int saysBefore = MSBDChargeSmcSays(&s1, -1);
+        MSBDChargeSmcCutLook(&s1, 0, 1); int notUnderCut = s1.cutSeen;
+        MSBDChargeSmcCutLook(&s1, 1, -1); int noneUnderCut = s1.cutSeen;
+        MSBDChargeSmcCutLook(&s1, 1, 1);
+        Expect("315 says: nothing to go by until AC-W read an adapter under the job's cut (none under it, or an adapter without it, teaches nothing)",
+               saysBefore == -1 && !notUnderCut && !noneUnderCut && s1.cutSeen, 1);
+        MSBDChargeSmcTrust tr = { 1, 0, 1, 0 }, un = { 0, 0, 1, 0 }, bad = { 2, 0, 1, 0 };
+        Expect("says: an adapter / none only where trusted, seen under a cut and read; else nothing to go by", MSBDChargeSmcSays(&tr, 2) == 1 && MSBDChargeSmcSays(&tr, -1) == 0 &&
+               MSBDChargeSmcSays(&tr, -2) == -1 && MSBDChargeSmcSays(&un, -1) == -1 && MSBDChargeSmcSays(&bad, -1) == -1, 1);
+        MSBDChargeSmcTrustStep(&tr, 1, 1, 0, 1, -1, 100);
+        Expect("  ... the trust step under the cut with none read: nothing changed", tr.trust == 1 && tr.cutSeen == 1 && tr.strikes == 0, 1);
+        Expect("cable under the cut: the SMC's no adapter is the cable out, though the battery service reads the plug-in's adapter",
+               MSBDChargePluggedUnderCut(1, 0, 1, 0), 0);
+        Expect("  ... an adapter or nothing to go by: as MSBDChargePlugged has it", MSBDChargePluggedUnderCut(1, 0, 1, 1) && MSBDChargePluggedUnderCut(1, 0, 1, -1) &&
+               !MSBDChargePluggedUnderCut(0, 0, 1, 1), 1);
+        Expect("  ... the cable read in, or no cut of ours: the SMC never takes it out", MSBDChargePluggedUnderCut(1, 1, 1, 0) && MSBDChargePluggedUnderCut(1, 1, 0, 0), 1);
+        Expect("315 watch: the SMC looked at while the cut is up (its grace included: the cut stays up), only where trusted; not in a hold's grace",
+               MSBDChargeSmcWatchOn(1, 1) && !MSBDChargeSmcWatchOn(1, 0) && !MSBDChargeSmcWatchOn(0, 1) && !MSBDChargeSmcWatchOn(2, 1), 1);
+        // the guard does not look at the state: whatever keeps awake (coming down, unstable, the hold's check, charging toward the limit), on the
+        // battery by the SMC, or by the cable bit with nothing of ours hiding it, keeps none -- but never in a blip grace (315, 310 F2.1)
+        Expect("304 guard: on the battery -- the SMC's no adapter under the cut (its bits showing), or the cable and iPadOS out with nothing of ours up",
+               MSBDChargeAwakeOnBattery(0, 0, 0, 1, 1, 0) && MSBDChargeAwakeOnBattery(-1, 0, 0, 0, 0, 0), 1);
+        Expect("  ... kept: the cable in; under our cut (or the 30 s after it) with nothing from the SMC; a cut showing; ExternalConnected 1",
+               MSBDChargeAwakeOnBattery(1, 1, 1, 0, 0, 0) || MSBDChargeAwakeOnBattery(-1, 0, 0, 1, 1, 0) || MSBDChargeAwakeOnBattery(-1, 0, 0, 0, 1, 0) ||
+               MSBDChargeAwakeOnBattery(-1, 0, 1, 0, 0, 0) || MSBDChargeAwakeOnBattery(1, 0, 0, 1, 1, 0), 0);
+        Expect("315 guard: kept through a blip grace, the SMC's no adapter too (the cut is kept there: both go at the grace's look, or stay for a blip); "
+               "the SMC's none with the cable read in is no battery",
+               MSBDChargeAwakeOnBattery(0, 0, 0, 1, 1, 1) || MSBDChargeAwakeOnBattery(-1, 0, 0, 0, 0, 1) || MSBDChargeAwakeOnBattery(0, 1, 1, 1, 0, 0), 0);
+        // the 16 Dec case through the rules: the cut up, the battery service still the plug-in's adapter, AC-W -1 (trusted at the cut's start, read
+        // under the cut at its first SMC look)
+        MSBDChargeAdapter pd = { 15, (long long)0xFFFFFFFFE000400AULL, 0, 7 };
+        MSBDChargeSmcTrust m2 = {0};
+        MSBDChargeSmcTrustStep(&m2, 1, 0, 0, 0, 1, 100);   // (the look that raised the cut: the cable in, AC-W 1)
+        MSBDChargeSmcCutLook(&m2, 1, 1);                    // (the SMC watch's first look under the cut: AC-W 1)
+        MSBDChargeSmcTrustStep(&m2, 0, 1, 1, 1, -1, 200);  // (the cable pulled: AC-W -1 under the cut)
+        int says = MSBDChargeSmcSays(&m2, -1), plugged = MSBDChargePlugged(0, 1, pd, pd);
+        Expect("the M2 on 16 Dec: before 304 the cable stays in under the cut (same adapter read); with 304 out, and no stay-awake once the grace is over",
+               plugged == 1 && !MSBDChargePluggedUnderCut(plugged, 0, 1, says) && MSBDChargeAwakeOnBattery(says, 0, 0, 1, 1, 0) &&
+               !MSBDChargeAwakeOnBattery(says, 0, 0, 1, 1, 1), 1);
+    }
     MSBDChargeFooterText(MSBDChargeStateWord(kMSBDChargeStateUnstable, 80, 1), 80, 1, 0, t, sizeof t);
     Expect("footer, unstable source: what iPad does and down to where (60 % for an 80 % limit), then the usual text",
            !strncmp(t, "The power source keeps dropping out while iPad uses it, so iPad uses its battery until it is down to 60%, then charges as usual.\n\nWhile iPad is plugged in, charging stops at 80%", 170), 1);

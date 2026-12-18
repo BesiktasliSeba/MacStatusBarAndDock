@@ -34,20 +34,32 @@ int main(int argc, char **argv) {
                   @{@"id": @"MAC_DESKTOP", @"title": @"Desktop", @"bundle": sb, @"plist": @"Desktop"},
                   @{@"id": @"MAC_WINDOWS", @"title": @"Windows & Multitasking", @"bundle": sb, @"plist": @"Windows"},
                   @{@"id": @"MAC_LOCK_SCREEN", @"title": @"Lock Screen", @"bundle": sb, @"plist": @"MacLockScreen"},
+                  @{@"id": @"MAC_OPTIMIZE_PERFORMANCE", @"title": @"Optimize Performance", @"bundle": sb, @"plist": @"OptimizePerformance"},
                   @{@"id": @"DOCK_MAGNIFICATION", @"title": @"Dock", @"bundle": dock}];
         c.extras = @[@{@"id": @"SSH_TOGGLE", @"title": @"SSH"}];
         c.ownRows = @[@{@"pane": @"BATTERY_USAGE", @"paneTitle": @"Battery", @"page": @"BATTERY_HEALTH", @"pageTitle": @"Battery Health", @"row": @"MSBD_SLEEP_GUARD",
                         @"title": @"Sleep Guard", @"group": @"Battery Use", @"link": @"BATTERY_HEALTH/MSBD_BATTERY_USE_GROUP"}];
         gAll = MTIBuild(c);
-        NSString *B = @"Status Bar", *W = @"Windows & Multitasking", *D = @"Desktop", *L = @"Lock Screen", *K = @"Dock";
+        NSString *B = @"Status Bar", *W = @"Windows & Multitasking", *D = @"Desktop", *L = @"Lock Screen", *K = @"Dock", *O = @"Optimize Performance";
 
         // what the index records of each row: its group, the group's stockHides, its key, whether it is below the page's line switch
         MTIEntry *e = Row(B, @"Show Seconds");
         Expect(e.stockHides && !e.groupID && [e.key isEqualToString:@"showSeconds"] && e.belowLine, @"index: Show Seconds -- a stockHides group, its key, below MacStatusBar's switch");
         e = Row(B, @"MacStatusBar");
         Expect(e && !e.belowLine && [e.path.lastObject isEqualToString:@"MSBD_LINE"], @"index: the line switch itself is not below it");
-        e = Row(B, @"Report a Problem…");
-        Expect([e.groupID isEqualToString:@"REPORT_GROUP"] && e.stockHides, @"index: Report a Problem in REPORT_GROUP (stockHides)");
+        e = Row(O, @"Report a Problem…");   // (305: the Status Bar page's Finder, Diagnostics, Report a Problem, Activity Monitor, Esc Ends Typing in Windows and
+                                            //  Mix Audio Between Apps moved to the Desktop, Optimize Performance and Windows & Multitasking pages)
+        Expect([e.groupID isEqualToString:@"REPORT_GROUP"] && !e.stockHides && Row(B, @"Report a Problem…") == nil, @"index: Report a Problem on Optimize Performance in REPORT_GROUP (not stockHides), no longer on Status Bar");
+        e = Row(O, @"Crash Reporter");
+        Expect([e.groupID isEqualToString:@"CRASH_REPORTER_GROUP"] && e.stockHides && [e.key isEqualToString:@"crashReporterEnabled"] && Row(B, @"Crash Reporter") == nil, @"index: Crash Reporter on Optimize Performance (CRASH_REPORTER_GROUP, stockHides, its key)");
+        e = Row(O, @"Show in App Library");
+        Expect([e.groupID isEqualToString:@"ACTMON_GROUP"] && e.stockHides && [e.key isEqualToString:@"activityMonitorInLibrary"] && Row(B, @"Show in App Library") == nil, @"index: Show in App Library on Optimize Performance (ACTMON_GROUP, stockHides, its key)");
+        e = Row(D, @"Keep Folders on Top");
+        Expect([e.groupID isEqualToString:@"FINDER_GROUP"] && !e.stockHides && [e.key isEqualToString:@"finderFoldersOnTop"] && Row(B, @"Finder") == nil && Row(B, @"Keep Folders on Top") == nil, @"index: Finder's group on Desktop, no longer on Status Bar");
+        e = Row(W, @"Mix Audio Between Apps"); MTIEntry *esc = Row(W, @"Esc Ends Typing in Windows");
+        Expect(e.stockHides && [e.key isEqualToString:@"mixAudio"] && esc.stockHides && [esc.groupID isEqualToString:@"WINDOW_BEHAVIOR_GROUP"] && Row(B, @"Mix Audio Between Apps") == nil && Row(B, @"Esc Ends Typing in Windows") == nil,
+               @"index: Esc Ends Typing in Windows and Mix Audio Between Apps on Windows & Multitasking (stockHides groups), no longer on Status Bar");
+        Expect(Row(B, @"Tweak Settings Pages") != nil && Row(B, @"Tweak Settings") == nil, @"index: Spotlight's row is Tweak Settings Pages");
         e = Row(W, @"Windows Behind Full-Screen Apps");
         Expect([e.groupID isEqualToString:@"WINDOWS_GROUP"] && e.stockHides && !e.belowLine, @"index: Windows & Multitasking has no line switch; WINDOWS_GROUP recorded");
         e = Row(W, @"Window Size");   // (1.8.0 item 4: a picker in the Windows group, by its key and id; the search finds it as "Window Size" and by its group)
@@ -77,10 +89,13 @@ int main(int argc, char **argv) {
         base.laTimersListed = YES;          // (Live Activities' timers proven on this iPadOS: the Activities page has its Timers row)
         base.laAppsListed = YES;            // (... and other apps' activities: its Apps row)
         base.recentStripOS = YES;           // (15: the recent windows strip's iPadOS, whatever the Mac running this test is)
-        Shows(base, @"as installed", B, @[@"MacStatusBar", @"Show Seconds", @"Wi-Fi Menu", @"Battery Menu", @"Control Center Style", @"Hide Grabber", @"Report a Problem…", @"Banner Style"], @[@"Control Center"]);
+        Shows(base, @"as installed", B, @[@"MacStatusBar", @"Show Seconds", @"Wi-Fi Menu", @"Battery Menu", @"Control Center Style", @"Hide Grabber", @"Banner Style"], @[@"Control Center"]);
+        Shows(base, @"as installed", O, @[@"Crash Reporter", @"Recent Crash Reports", @"Include Background Daemon Crashes", @"Report a Problem…", @"Show in App Library"], @[]);
         Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Drag a Corner into a Window", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
               @[@"Handle Style", @"Resize Apps to Fit Windows"]);
-        Shows(base, @"as installed", D, @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"], @[]);
+        Shows(base, @"as installed", D, @[@"Finder", @"Keep Folders on Top", @"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"],
+              @[@"Fix View to First Page"]);   // (305: the View menu has it)
+        Shows(base, @"as installed", W, @[@"Esc Ends Typing in Windows", @"Mix Audio Between Apps"], @[]);
         Shows(base, @"as installed", L, @[@"Mac Lock Screen", @"Clock Style", @"Background", @"Mac-Style Cards", @"Wi-Fi and Battery", @"Picture and Name", @"Show Message When Locked", @"Hide Status Bar on Lock Screen", @"Skip Lock Screen After Respring"], @[]);
         Expect(Row(B, @"Hide Status Bar on Lock Screen") == nil && Row(B, @"Skip Lock Screen After Respring") == nil, @"index: Lock Screen rows moved off Status Bar to Mac Lock Screen");
         Shows(base, @"as installed", K, @[@"Mac-Style Dock", @"Magnify Icons", @"Show Finder in Dock", @"Show Trash in Dock"], @[]);
@@ -90,7 +105,7 @@ int main(int argc, char **argv) {
         { MSBDOwnPages t = base; t.lockGroupNotifsOff = YES;
           Shows(t, @"no Group Notifications by App (an iPadOS with no host)", L, @[@"Mac Lock Screen", @"Mac-Style Cards", @"Clock Style"], @[@"Group Notifications by App"]);
           Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"no Group Notifications by App (an iPadOS with no host): only that one row more goes"); }
-        Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 4, [NSString stringWithFormat:@"as installed: only the four rows the pages leave out go (Stage Manager's left-edge swipe among them; %lu of %lu listed)",
+        Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 5, [NSString stringWithFormat:@"as installed: only the five rows the pages leave out go (Stage Manager's left-edge swipe among them, and Fix View to First Page, 305; %lu of %lu listed)",
                                                                     (unsigned long)MSBDOwnRowsShown(gAll, base).count, (unsigned long)gAll.count]);
 
         MSBDOwnPages s = base; s.ccStyle = kMSBDCCStyleBigSurCenter;   // (1.8.0: the rows go with the Control Center Style)
@@ -110,9 +125,12 @@ int main(int argc, char **argv) {
                @"index: Control Center Style in the Control Center group, a picker by its key (CC_STYLE)");
         Expect([Row(B, @"Hide Grabber").path.lastObject isEqualToString:@"CC_GRABBER"], @"index: Hide Grabber by its id (CC_GRABBER)");
 
-        s = base; s.stockBar = YES;   // (the stockHides groups go; Report a Problem stays in a group of its own)
-        Shows(s, @"stock status bar", B, @[@"MacStatusBar", @"Status Bar Style", @"Banner Style", @"Finder", @"Hide Grabber", @"Report a Problem…"],
-              @[@"Show Seconds", @"Show Spotlight Search", @"Tweak Settings", @"Menu Bar Size", @"Apps", @"Show in App Library", @"Wi-Fi Menu", @"Battery Menu", @"Mix Audio Between Apps"]);
+        s = base; s.stockBar = YES;   // (the stockHides groups go; Report a Problem stays, on Optimize Performance)
+        Shows(s, @"stock status bar", B, @[@"MacStatusBar", @"Status Bar Style", @"Banner Style", @"Hide Grabber"],
+              @[@"Show Seconds", @"Show Spotlight Search", @"Tweak Settings Pages", @"Menu Bar Size", @"Apps", @"Wi-Fi Menu", @"Battery Menu"]);
+        Shows(s, @"stock status bar", O, @[@"Report a Problem…", @"Show Memory Monitor in Menu Bar"], @[@"Crash Reporter", @"Recent Crash Reports", @"Include Background Daemon Crashes", @"Show in App Library"]);
+        Shows(s, @"stock status bar", D, @[@"Finder", @"Keep Folders on Top"], @[@"Fix View to First Page"]);   // (347: no Fix View in SpringBoard there -- MSBDCoreInit.x returns before its start --: no switch that does nothing)
+        Shows(s, @"stock status bar", W, @[], @[@"Esc Ends Typing in Windows", @"Mix Audio Between Apps"]);
         Shows(s, @"stock status bar", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Engine", @"Window Size", @"Double-Tap a Title Bar to", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles"]);
         // (1.8.4: the Activities page opens from a group the stock status bar hides: its rows go with it -- the index gives a page's rows the
         //  stockHides of the group its link is in)
@@ -124,9 +142,10 @@ int main(int argc, char **argv) {
         Shows(s, @"stock status bar", K, @[@"Magnify Icons"], @[]);
 
         s = base; s.barLine = NO;   // (MacStatusBar off: its switch; Windows & Multitasking's note and Keep Tailspin Off; the Desktop and Mac Lock Screen pages' notes)
-        Shows(s, @"MacStatusBar off", B, @[@"MacStatusBar"], @[@"Status Bar Style", @"Show Seconds", @"Finder", @"Report a Problem…"]);
+        Shows(s, @"MacStatusBar off", B, @[@"MacStatusBar"], @[@"Status Bar Style", @"Show Seconds"]);
+        Shows(s, @"MacStatusBar off", O, @[@"Report a Problem…", @"Show Memory Monitor in Menu Bar"], @[@"Crash Reporter", @"Recent Crash Reports", @"Include Background Daemon Crashes", @"Show in App Library"]);
         Shows(s, @"MacStatusBar off", W, @[@"Keep Tailspin Off"], @[@"Enable Windowing", @"Window Size", @"Double-Tap a Title Bar to", @"Resize Handles", @"Handle Style", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Prewarm Apps"]);
-        Shows(s, @"MacStatusBar off", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius"]);
+        Shows(s, @"MacStatusBar off", D, @[], @[@"Finder", @"Keep Folders on Top", @"Fix View to First Page", @"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius"]);
         Shows(s, @"MacStatusBar off", L, @[], @[@"Clock Style", @"Background", @"Mac-Style Cards", @"Wi-Fi and Battery", @"Hide Status Bar on Lock Screen", @"Skip Lock Screen After Respring"]);
         Shows(s, @"MacStatusBar off", K, @[@"Mac-Style Dock", @"Magnify Icons"], @[]);
         Expect(Listed(s, W, W) && Listed(s, D, D) && Listed(s, L, L), @"MacStatusBar off: the pages themselves still listed (each opens, with its note)");
@@ -137,8 +156,14 @@ int main(int argc, char **argv) {
 
         s = base; s.finder = NO;
         Shows(s, @"Finder off", K, @[@"Magnify Icons", @"Show Trash in Dock"], @[@"Show Finder in Dock"]);
-        Shows(s, @"Finder off", B, @[@"Finder"], @[]);
-        Shows(s, @"Finder off", D, @[@"Show Desktop Icons"], @[]);   // (greyed on the page, not left out)
+        Shows(s, @"Finder off", D, @[@"Finder", @"Keep Folders on Top", @"Show Desktop Icons", @"Fix View to First Page"], @[]);   // (greyed on the page, not left out; no desktop View menu: Fix View on the page)
+        Expect(!MSBDFixViewRowShown(YES, YES) && MSBDFixViewRowShown(NO, NO) && !MSBDFixViewRowShown(YES, NO) && !MSBDFixViewRowShown(NO, YES),
+               @"Fix View to First Page on the Desktop page only where it works and no View menu has it: Finder off with our status bar (347: not with the stock status bar, which runs no Fix View)");
+        s.stockBar = YES;   // (Finder off and the stock status bar)
+        Shows(s, @"stock status bar, Finder off", D, @[@"Finder", @"Keep Folders on Top"], @[@"Fix View to First Page"]);
+        Expect(MSBDOptPerfBarRowsShown(YES, NO) && !MSBDOptPerfBarRowsShown(NO, NO) && !MSBDOptPerfBarRowsShown(YES, YES) && !MSBDOptPerfBarRowsShown(NO, YES)
+               && MSBDOptPerfBarGroup(@"CRASH_REPORTER_GROUP") && MSBDOptPerfBarGroup(@"ACTMON_GROUP") && !MSBDOptPerfBarGroup(@"REPORT_GROUP") && !MSBDOptPerfBarGroup(nil),
+               @"Optimize Performance: Diagnostics and Activity Monitor only with MacStatusBar on and our status bar; Report a Problem always");
 
         s = base; s.desktopFailed = YES;   // (17+: the desktop's check failed)
         Shows(s, @"desktop check failed", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"]);
@@ -229,11 +254,14 @@ int main(int argc, char **argv) {
             MSBDOwnPages mw4 = base; mw4.milkyWayEngine = YES;
             MSBDOwnPages sm = base; sm.stageManagerEngine = YES;
             MSBDOwnPages none = base; none.engineWorks = NO;
+            // (305: Esc Ends Typing in Windows came to the end of this group from the Status Bar page's Keyboard group: MacAppBridge does it in
+            //  every app whatever the engine, so it stays with each one, as it did there)
             NSArray<NSString *> *wantAerialZetsu = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Keep Covered Windows in Front",
-                                                     @"Drag a Corner into a Window", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse"];
-            NSArray<NSString *> *wantMW4 = [wantAerialZetsu arrayByAddingObject:@"Resize Apps to Fit Windows"];
-            NSArray<NSString *> *wantSM = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse"];
-            NSArray<NSString *> *wantNone = @[@"Home Minimizes Windows", @"Adapt to Trackpad & Mouse"];
+                                                     @"Drag a Corner into a Window", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
+            NSArray<NSString *> *wantMW4 = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Keep Covered Windows in Front", @"Drag a Corner into a Window",
+                                             @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Resize Apps to Fit Windows", @"Esc Ends Typing in Windows"];
+            NSArray<NSString *> *wantSM = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
+            NSArray<NSString *> *wantNone = @[@"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
             Expect([wbSnapshot(aerial) isEqualToArray:wantAerialZetsu], [NSString stringWithFormat:@"225e snapshot Aerial WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(aerial) componentsJoinedByString:@", "]]);
             Expect([wbSnapshot(zetsu) isEqualToArray:wantAerialZetsu], [NSString stringWithFormat:@"225e snapshot Zetsu WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(zetsu) componentsJoinedByString:@", "]]);
             Expect([wbSnapshot(mw4) isEqualToArray:wantMW4], [NSString stringWithFormat:@"225e snapshot MilkyWay4 WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(mw4) componentsJoinedByString:@", "]]);

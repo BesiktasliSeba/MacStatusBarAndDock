@@ -764,6 +764,25 @@ int main(int argc, char **argv) {
         TCheck([((DMRow *)gLastMenuItems[0]).title isEqualToString:@"as Icons"],
                @"external TV Finder View menu omits iPad-only Fix View to First Page");
 
+        // 309: a View menu of the app in front (the app menus' View, AppMenus.h) -- its rows, a divider, Fix View to First Page last through the
+        // switch's own setter; alone in a View menu of ours; another display's bar: the app's rows as they are
+        {
+            BOOL was = gLockFirstPage;
+            NSArray *appRows = @[[[DMRow alloc] initWithTitle:@"Show Sidebar" enabled:YES handler:nil], [NSNull null]];
+            NSArray *v = DMLockFirstPageViewMenuRows(appRows, barBtn);
+            TCheck(v.count == 3 && [((DMRow *)v[0]).title isEqualToString:@"Show Sidebar"] && v[1] == [NSNull null]
+                   && [((DMRow *)v[2]).title isEqualToString:@"Fix View to First Page"] && ((DMRow *)v[2]).checked == was,
+                   @"an app's View menu: its rows (a trailing divider dropped), a divider, Fix View to First Page last with its tick");
+            NSArray *alone = DMLockFirstPageViewMenuRows(@[], barBtn);
+            TCheck(alone.count == 1 && [((DMRow *)alone[0]).title isEqualToString:@"Fix View to First Page"], @"a View menu of ours: Fix View to First Page alone");
+            ((DMRow *)alone[0]).handler();
+            TCheck(gLockFirstPage == !was && DMLockFirstPagePrefOn() == !was, @"its row turns Fix View to First Page over through the switch's own setter (stored)");
+            ((DMRow *)DMLockFirstPageViewMenuRows(nil, barBtn).lastObject).handler();
+            TCheck(gLockFirstPage == was && DMLockFirstPagePrefOn() == was, @"... and back");
+            NSArray *tvRows = DMLockFirstPageViewMenuRows(appRows, tvBtn);
+            TCheck(tvRows.count == 2 && [((DMRow *)tvRows[0]).title isEqualToString:@"Show Sidebar"], @"another display's bar: the app's View rows as they are, no Fix View to First Page");
+        }
+
         // Real DMLayoutTitle + View button tap-time dispatch across Desktop <-> Finder transitions on the same bar copy
         gDesktopOn = YES;
         UIView *barCopy1 = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 1024, 24)];

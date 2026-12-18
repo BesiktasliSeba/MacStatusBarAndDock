@@ -16,7 +16,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Clock Opens Today View | Tapping the clock drops down your Today View widgets. | On |
 | Notifications in Today View | Your notifications in a box above the widgets. | On |
 | Show Spotlight Search | A magnifying glass next to the clock that opens Spotlight. | On |
-| Tweak Settings | Your tweaks' settings in Spotlight, in a section after Apple's results. | Off |
+| Tweak Settings Pages | Your tweaks' settings pages and their settings in Spotlight, MacStatusBar&Dock's too, in a section after Apple's results. | Off |
 | Actions | Show Desktop, your desktops, Downloads, New Finder Window, Activity Monitor, Lock Screen and Force Quit in Spotlight, when what you type matches. Typing an action's name brings the Actions to the top of the results, right after Apple's Top Hit when there is one. | Off |
 | Windows | Your open windows in Spotlight, when what you type matches. | Off |
 | Desktop and Downloads | Files in On My iPad > Desktop and Downloads in Spotlight: right away on iPadOS 15, once iPadOS indexes them on 16. Needs Files allowed in Settings > Siri & Search. | Off |
@@ -26,29 +26,12 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Show Apps' Own Menus | With an app in front, the menu bar also shows the app's own menus, like File, View and History, as on a Mac. A command you choose runs in the app, as its keyboard shortcut would. When they don't all fit, only the menus that fit beside the tweak's own are shown. | On (the update to 1.8.6 turns it on once, also where it was off) |
 | Banner Style | Mac: notification banners come in at the top right, like on a Mac. iPadOS: Apple's own banners. Destra: Destra's banners, while Destra is installed (a switch to or from it takes a respring). Only the chosen style loads. | Mac, or iPadOS if you had turned off Mac-Style Banners |
 | Go Menu > Apps | Choose and order the apps in the Go menu. | |
-| Finder | Off removes Finder completely, with its Dock icon and the desktop. | On |
-| Activity Monitor > Show in App Library | Activity Monitor as an app in the App Library, in its Utilities category and its search. A tap opens the Activity Monitor window, and Add to Dock in its menu puts it in the Dock. Off also takes it out of the Dock, and on puts it back. | On |
-| Crash Reporter | Shows a Mac-style problem report when an app crashes, fails to open or closes in the foreground for low memory, with Reopen, stack details and a Copy button that removes personal paths and device identifiers. Not shown with Status Bar Style Stock. | On |
-| Recent Crash Reports | Opens recent app crash reports on the iPad. | |
-| Include Background Daemon Crashes | Also shows problem reports when a background system service crashes. | Off |
-| Report a Problem | Opens a filled-in GitHub issue in your browser. The report is part of the link, so GitHub receives it when the page opens. It is only posted if you submit it. | |
 | Background | Automatic: a color behind the menu bar, unless ColorBar15 already colors it. Also Always On or Off. | Automatic |
 | Color and opacity | The background color. A light color turns the menu bar's text and icons dark, as on a Mac, unless its opacity is too low to make the bar light. A dark color is used while the text is light, and a light background goes behind dark text. | 70% |
 | Control Center Style | Which Control Center opens. Mac: a Control Center like the Mac's, with Airplane Mode, Wi-Fi and Bluetooth (with pages for networks and devices), Display and Sound sliders (Sound's page has a volume for each app) and Now Playing above your other controls. On iPadOS 18, + and the power button sit at its top, Display's page has Dark Mode, Night Shift and True Tone, and Mac has its own list of controls, made once from yours, so iPadOS's own list isn't changed. Mac needs Status Bar Style Mac, and with it the menu bar's Control Center icon shows also while Battery Menu is off. iPadOS: Apple's own. BigSurCenter: while it's installed, with a GET button on iPadOS 15 and 16 while it isn't. Only the chosen one loads, and a switch to or from BigSurCenter takes a respring. | BigSurCenter if it's installed, else iPadOS |
 | Hide Grabber (with Control Center Style iPadOS) | Hides the short line at the top right of Control Center. | On |
 | Control Center size (with Mac or BigSurCenter) | How large Control Center opens. With Mac on iPadOS 18 it doesn't resize it yet. Not shown with Status Bar Style Stock. | 100% with Mac, 82% with BigSurCenter |
-| Haptic Touch Menus | Mac: slimmer long-press menus that turn compact with a trackpad or mouse. Stock: Apple's menus. | Mac |
-| Force Quit in App Menus | Force Quit in app icon menus. | On |
-| App Size in App Menus | The app's size at the top of its icon menu. | On |
-| Folder Apps in Folder Menus | A folder's long-press menu lists its apps. | On |
-| Add App to Folder in App Menus | Add App to Folder in the menus of apps on the Home Screen, in folders and in the App Library: the app moves into the Home Screen folder you pick, or into a new one made where the app was. A full folder is greyed out. Not on the Dock's icons. While the AddToFolder tweak is installed, its item is used instead. | On |
-| Updates Tab in App Store | The Updates tab in place of Arcade. | On |
-| Hide Large Titles | Compact titles in Apple's own apps, like Mac apps. Applies the next time an app opens. | On |
-| Search Field in Settings | A search field at the top of the Settings sidebar, with Apple's own results. iPadOS 15 to 17. | On |
-| Include Tweak Settings | The search also finds other tweaks' settings. MacStatusBar&Dock's own settings are found either way, as long as their page shows them. iPadOS 15 to 17. | Off |
 | Keyboard Button in Status Bar (Experimental) | iPadOS 15 with a hardware keyboard: the floating keyboard and dictation button moves into the menu bar. | Off |
-| Esc Ends Typing in Windows | Esc puts away the text cursor in a window. Terminal apps keep their Esc. | On |
-| Mix Audio Between Apps | Apps can play at the same time, each with its own volume in the Audio menu. | On |
 | Show Mute Icon | A mute icon in the menu bar while the iPad is muted. | On |
 | Wi-Fi Menu | The Wi-Fi icon opens a Wi-Fi menu. | On |
 | Battery Menu | The battery in the menu bar opens a battery menu, as on a Mac, with its level and power source, a Low Power Mode switch, Charge Limit and what it's doing (such as Charging On Hold at 80%), Sleep Guard and Battery Settings, which opens Battery Health. When the iPad is plugged in but not charging, the menu says why, such as a hold by iPadOS, a power adapter too weak for what the iPad is using, a battery too warm or too cold, or a full battery. A Control Center icon next to the clock opens Control Center, and the swipe down from the top right still does. Off: a click on the battery opens Control Center, and there's no icon. With Control Center Style Mac, the icon stays, and a click on the battery opens nothing. The icon lights up while Control Center is open, and a second tap closes it. | On, also after an update |
@@ -81,12 +64,14 @@ Its own row in the Settings sidebar, right above Home Screen (on iPadOS 18, in t
 
 ## Settings > Desktop
 
-The desktop's settings, on their own page between Status Bar and Windows & Multitasking. The desktop is Finder's: while Finder is off, the desktop icons' rows are greyed out.
+The desktop's settings and Finder's, on their own page between Status Bar and Windows & Multitasking. The desktop is Finder's: while Finder is off, the desktop icons' rows are greyed out.
 
 | Setting | What it does | New install |
 |---|---|---|
+| Finder | Off removes Finder completely, with its Dock icon and the desktop. | On |
+| Keep Folders on Top | In Finder windows sorted by name, folders come before files, as on a Mac. | Off |
 | Desktop Picture | A picture behind the first page of the Home Screen, where the desktop is. The other pages keep your iPadOS wallpaper, and so does the Lock Screen. On iPadOS 18, an external display shows it too. Pick None, a picture from Photos, one from Mac Wallpapers (the pictures in On My iPad > MacStatusBar&Dock > Wallpapers; add your Mac's wallpapers there with the Files app, AirDrop or Add from Files) or one of iPadOS's own still wallpapers. Your iPadOS wallpaper itself isn't changed. | None |
-| Fix View to First Page | Keeps the Home Screen on its first page so sideways swipes stay on the desktop, while Today View, Edit Home Screen, downward Spotlight search, the Dock and the App Library icon in the Dock keep working. Also at the top of the desktop's View menu in the menu bar on the Home Screen (with Clean Up, Icon Size and switches for desktop icons, icon names and sticky notes while Finder is on). | Off |
+| Fix View to First Page | Keeps the Home Screen on its first page so sideways swipes stay on the desktop, while Today View, Edit Home Screen, downward Spotlight search, the Dock and the App Library icon in the Dock keep working. It's at the top of the desktop's View menu in the menu bar on the Home Screen (with Clean Up, Icon Size and switches for desktop icons, icon names and sticky notes while Finder is on). This page shows it only while there's no such menu: with Finder off. Not shown with Status Bar Style Stock. | Off |
 | Show Desktop Icons | Files and folders from On My iPad > Desktop on the first Home Screen page. They are separate from your app icons, which stay as they are. | On |
 | Hide Desktop Icon Names | Hides the names under every desktop icon. VoiceOver still reads them. An icon's own menu has Hide Name for just that icon. Greyed out while Show Desktop Icons is off. | Off |
 | Show Sticky Notes | Sticky notes on your Home Screen pages, under your icons and windows. Hold the desktop and choose New Sticky Note to add one, tap a note to type in it, drag its top bar to move it, drag its bottom corners to resize it, and hold it for its color, Rename, Move to Page or Move to Trash. Its top bar shows its name, its first line until you rename it, and a double tap or double click on the bar renames it. Drag a note to the side of the screen and hold it there to take it to the page on that side. A hidden page's notes hide with it, and a deleted page's go to the first page. Up to 30 notes. Off hides them and deletes none. Greyed out while Show Desktop Icons is off. | On |
@@ -141,9 +126,11 @@ The window settings, on their own page between Desktop and Dock. After Enable Wi
 | Home Minimizes Windows | Swiping up from the bottom or pressing the Home button minimizes the windows of the desktop you're on, so the Home Screen shows. Opening an app brings its window back. Keyboard shortcuts for Home, such as Command-H, leave the windows as they are. Off: the windows stay when you go Home. While a trackpad or mouse is connected and Adapt to Trackpad & Mouse keeps the windows in place, the switch shows off and greyed out, and your own choice is kept. | On, also after an update |
 | Adapt to Trackpad & Mouse | While a trackpad or mouse is connected, such as the Magic Keyboard for iPad, going Home leaves the windows where they are, as on a Mac. Without one, Home minimizes them. A keyboard alone doesn't count. | On, also after an update |
 | Resize Apps to Fit Windows (MilkyWay4 only) | Apps lay themselves out for the window. Off: the full-screen layout, scaled down. | On |
+| Esc Ends Typing in Windows | Esc puts away the text cursor in a window, like clicking the desktop. Terminal apps keep their Esc. Not shown with Status Bar Style Stock. | On |
 | Turn Off Traffic Lights | Hides the window buttons in the menu bar for full-screen apps. | Off |
 | Magnify Traffic Lights | Touching a window's red, yellow and green buttons with a finger grows them into a small pill with their symbols, the one under your finger the biggest. Slide to another, lift to use it, or lift away to cancel. A quick tap works as before, and a drag that starts on the buttons opens them instead of moving the window. With every window engine, on Finder and TextEdit windows and on the menu bar's buttons for a full-screen app. With a trackpad or mouse, the button under the pointer grows a little, less than under a finger, the symbols show as on a Mac, and a click is a plain click. The button stays grown while the pointer rests on it, until the pointer fades. | On |
 | Hide Multitasking Dots | Hides the three dots at the top of apps while windowing runs. | On |
+| Mix Audio Between Apps | Apps can play at the same time, each with its own volume in the Audio menu. Calls, alarms and Siri still interrupt as always. Not shown with Status Bar Style Stock. | On |
 | Prewarm Apps | iPadOS starts some apps in the background before you open them, so they open faster. Off: no app is started before you open it, which keeps that memory free on an iPad with little RAM. Shown only where the tweak can control prewarming on that iPad. | On, Off on iPads with 2 GB of memory |
 | Keep Tailspin Off | iPadOS turns on tailspin, a performance trace for Apple's diagnostics, for a few days at a time. It holds tens of MB of memory and samples the whole system many times a second. On: iPadOS doesn't turn it on. Shown only where the tweak can control it on that iPad. | Off, On on iPads with 2 GB of memory |
 | More in Optimize Performance | Opens Optimize Performance (below), also in the Settings sidebar right under Accessibility. | |
@@ -200,7 +187,7 @@ The page under Windows Behind Full-Screen Apps in Settings > Windows & Multitask
 
 ## Settings > Home Screen & Multitasking
 
-On iPadOS 15 this page is called Home Screen (Home Screen & Dock while the Dock features are off). MacStatusBar&Dock adds one group to it (on iPadOS 17 and 18 the group is on the Dock page):
+On iPadOS 15 this page is called Home Screen (Home Screen & Dock while the Dock features are off). MacStatusBar&Dock adds two groups to it, Home Screen and App Menus (on iPadOS 17 and 18 both are on the Dock page, where App Menus stays while the Dock features are off). App Menus is there while MacStatusBar is on:
 
 | Setting | What it does | New install |
 |---|---|---|
@@ -209,6 +196,11 @@ On iPadOS 15 this page is called Home Screen (Home Screen & Dock while the Dock 
 | Swipe Past Last Page Opens App Library | Swiping past the last Home Screen page opens the App Library, as in iPadOS. Off: the pages end at the last one, and the Dock's Launchpad icon still opens the App Library. | Off, also after an update |
 | Show Page Dots | The page dots below the Home Screen icons (respring). | On |
 | Show App Names | Names under Home Screen icons. Folders keep theirs either way (respring). | On |
+| Haptic Touch Menus | Mac: slimmer long-press menus that turn compact with a trackpad or mouse. Stock: Apple's menus. | Mac |
+| Force Quit in App Menus | Force Quit in app icon menus. | On |
+| App Size in App Menus | The app's size at the top of its icon menu. | On |
+| Folder Apps in Folder Menus | A folder's long-press menu lists its apps. | On |
+| Add App to Folder in App Menus | Add App to Folder in the menus of apps on the Home Screen, in folders and in the App Library: the app moves into the Home Screen folder you pick, or into a new one made where the app was. A full folder is greyed out. Not on the Dock's icons. While the AddToFolder tweak is installed, its item is used instead. | On |
 
 ## Rows in the Settings sidebar
 
@@ -216,10 +208,10 @@ These show up only when they apply. While the Pointer and Keyboard rows are ther
 
 | Row | What it does | New install |
 |---|---|---|
-| Optimize Performance | Live memory pressure, top memory apps, recent low-memory reloads, optional menu bar memory readout, reversible performance switches and Advanced Diagnostics (below). Sits right under Accessibility. | |
+| Optimize Performance | Live memory pressure, top memory apps, recent low-memory reloads, the Crash Reporter, Report a Problem, optional menu bar memory readout, reversible performance switches and Advanced Diagnostics (below). Sits right under Accessibility. | |
 | Web Apps | Your web apps, Add Web App and the web engine (below). Sits right under Optimize Performance. | |
 | SSH (when OpenSSH is installed) | Starts or stops OpenSSH. Your choice survives restarts, and installing the tweak never changes it. The SSH control in Control Center does the same. | As it was |
-| Home Bar (iPads with a home bar) | Shows the home indicator line at the bottom edge. The swipe works either way. | Off (hidden) |
+| Home Bar (iPads with a home bar) | Shows the home indicator line at the bottom edge. The swipe works either way. With Stage Manager on iPadOS 16, iPadOS shows the home bar only for a window in full screen, and the switch says so. | Off (hidden) |
 | Pointer (with a trackpad or mouse) | The pointer page below, followed by Apple's Pointer Control and Trackpad & Mouse settings. | |
 | Keyboard (with a hardware keyboard) | The keyboard page below, followed by Apple's Hardware Keyboard settings. | |
 
@@ -232,9 +224,13 @@ Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the Mac
 | Setting | What it does | New install |
 |---|---|---|
 | Memory Pressure and Open Activity Monitor | Live available and used memory with the current pressure level, and a shortcut to Activity Monitor. The page updates itself every 2 seconds while it is open. | |
+| Activity Monitor > Show in App Library | Activity Monitor as an app in the App Library, in its Utilities category and its search. A tap opens the Activity Monitor window, and Add to Dock in its menu puts it in the Dock. Off also takes it out of the Dock, and on puts it back. Not shown with Status Bar Style Stock or while MacStatusBar is off. | On |
 | Top Memory Apps | The running apps using the most memory (including their WebKit and extension processes), with Relaunch to close and reopen an app cleanly. | |
 | Why Did My App Reload? and Clear Reload History | Lists apps iPadOS closed for low memory in the last 24 hours, leaving out normal idle exits and apps you quit yourself. | |
+| Crash Reporter | Shows a Mac-style problem report when an app crashes, fails to open or closes in the foreground for low memory, with Reopen, stack details and a Copy button that removes personal paths and device identifiers. Not shown with Status Bar Style Stock or while MacStatusBar is off, and neither are the two rows below. | On |
 | Recent Crash Reports | Opens recent app crash reports on the iPad. | |
+| Include Background Daemon Crashes | Also shows problem reports when a background system service crashes. | Off |
+| Report a Problem | Opens a filled-in GitHub issue in your browser. The report is part of the link, so GitHub receives it when the page opens. It is only posted if you submit it. | |
 | Show Memory Monitor in Menu Bar and Menu Bar Style | Optional menu bar memory item: Dot + Available RAM, Pressure Dot Only or Dot + Used RAM. | Off (Dot + Available RAM) |
 | Low-Memory Banner | Shows a banner when available memory runs critically low. | Off |
 | Auto-Quit Background Apps on Critical Pressure and Allowed Apps | Closes only background apps you picked in Allowed Apps when memory pressure reaches Critical. Visible apps and apps playing or recording audio or in a call are kept open. | Off |
@@ -243,15 +239,15 @@ Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the Mac
 
 ### Web Apps
 
-Sits in the Settings sidebar right under Optimize Performance (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General). A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock. Its website data stays apart from your web browser's.
+Sits in the Settings sidebar right under Optimize Performance (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General). A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock. Its website data stays apart from your web browser's. Its icon's menu on the Home Screen has Rename, and Remove App deletes it like any app. Settings > General > iPad Storage lists each web app with its own size, and the Web Engine once.
 
 | Setting | What it does | New install |
 |---|---|---|
 | Add Web App | Makes a web app from a name and a website's address. Safari's and Reynard's File > Add to Dock make one from the page you're on and put it in the Dock. | |
-| A web app's page | Its name, address and where its engine came from, with Open, Change Icon, Use the Website's Icon and Delete Web App, which deletes it with its website data. | |
+| A web app's page | Its name (tap Name to rename it), address and where its engine came from, with Open, Change Icon, Use the Website's Icon and Delete Web App, which deletes it with its website data. An open web app shows its new name once it has closed. | |
 | Keep Running in Background | Keeps the web app open when you haven't used it for a while, for example for new messages. Without it, the web app is closed to free memory and opens again where you left it. A change counts from the next time the web app opens. | Off |
 | Block Trackers | Stops known trackers on the web app's pages. Strict blocks more but can break parts of some websites. | Standard |
-| Web Engine and Download Again | Reynard's Gecko engine, set up with the first web app: copied from Reynard when version 0.22.1 is installed, otherwise downloaded (about 114 MB). It takes about 305 MB. Deleting the last web app deletes it. | |
+| Web Engine and Download Again | Reynard's Gecko engine, set up with the first web app: copied from Reynard when version 0.25.1 is installed, otherwise downloaded (about 111 MB). It takes about 294 MB. After an update of the tweak that brings a newer engine, the new one is set up the same way by itself, once, and this row shows its progress. Deleting the last web app deletes it. | |
 
 ### Pointer
 
@@ -307,6 +303,10 @@ On iPad, MacStatusBar&Dock opens Apple's Battery Health page (Battery Health & C
 
 ## Elsewhere in Settings
 
+- Settings > General > Settings Search: Search Field in Settings (on) puts a search field at the top of the Settings sidebar, with Apple's own results, on iPadOS 15 to 17. Show Tweak Settings in Search (off) makes the search also find other tweaks' settings. MacStatusBar&Dock's own settings are found either way, as long as their page shows them. On iPadOS 17 and 18, Updates Tab in App Store is in this page too.
+- Settings > App Store (iPadOS 15 and 16): Updates Tab in App Store (on) shows the Updates tab in place of Arcade.
+- Settings > Display & Brightness: Hide Large Titles (on) gives Apple's own apps compact titles, like Mac apps. It applies the next time an app opens.
+- These three groups and App Menus are there while MacStatusBar is on.
 - Display & Brightness > Auto-Lock offers 30 minutes, 1 hour and 2 hours too, except in Low Power Mode. iPadOS takes any time over an hour for Never, so the tweak keeps 2 hours in SpringBoard's idle timer, and 2 hours is listed only while it can. Removing the tweak or switching MacStatusBar off sets 2 hours to 1 hour, and switching MacStatusBar on again brings the 2 hours back. With an Aerial, Zetsu or MilkyWay4 window in front, the iPad gets the whole Auto-Lock time, as with an app in front.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is. Then the Pointer and Keyboard rows are there, and Ethernet comes back as soon as an adapter is connected or one of the two is disconnected.
 

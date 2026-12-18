@@ -25,6 +25,8 @@
 #include <sys/resource.h>
 #include <sys/time.h>
 #include "../../common/StorageItems.h"
+#include "../../common/DriveEject.h"     // (MSBDRunHelperTimed: the web app tool's run, 1.9.0.1)
+#include "../../common/WebAppSizes.h"    // (MSBDWASizesFrom: the tool's sizes, checked, 1.9.0.1)
 #ifndef SI_TEST_ROOT
 #define SI_TEST_ROOT ""   // (tools/test-storageitems.sh: every path below under a scratch folder; the helper: the real ones)
 #endif
@@ -146,6 +148,7 @@ static int SIXAttrsAt(int dfd, const char *name, uint64_t *priv, uint64_t *cid, 
 
 // ---- one walk ----------------------------------------------------------------------------------------------------------------------------------
 typedef struct { char path[PATH_MAX]; size_t len; int row; } SIBucket;   // (a folder whose entries go to row; the longest one wins)
+enum { kSIRowSkip = -2 };   // (1.9.0.1: a bucket whose folder the walk leaves out: a web app's bundle or the Web Engine, measured by the web app tool)
 static int SIBucketFor(const char *p, const SIBucket *b, int nb) {
     int best = -1; size_t bl = 0;
     for (int i = 0; i < nb; i++) if (b[i].len >= bl && MSBDSIUnder(p, b[i].path, b[i].len)) { best = i; bl = b[i].len; }
@@ -257,6 +260,7 @@ static void SIWalk(const char *root, const SIBucket *b, int nb, int defRow, uint
             if (L->plen + 1 + nl >= PATH_MAX) { ws->unreadable++; continue; }
             path[L->plen] = '/'; memcpy(path + L->plen + 1, e.name, nl + 1);
             int k = SIBucketFor(path, b, nb), row = k >= 0 ? b[k].row : L->row;
+            if (row == kSIRowSkip) { path[L->plen] = 0; continue; }   // (1.9.0.1: a folder measured by the web app tool, its bytes its own row's)
             if (depth + 1 > SI_MAX_DEPTH) { ws->incomplete = kSIStopDepth; break; }
             int cfd = openat(L->fd, e.name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
             struct stat cst;
@@ -367,8 +371,8 @@ static BOOL SIIsDir(const char *p, struct stat *out) {
 }
 
 // ---- the measurement ---------------------------------------------------------------------------------------------------------------------------
-#define SI_MAX_ROWS 64
-#define SI_MAX_BUCKETS 96
+#define SI_MAX_ROWS 160      // (1.9.0.1: up to 64 web apps and the Web Engine besides the rows of 1.8.9.8)
+#define SI_MAX_BUCKETS 192
 static NSString *SIRowID(NSString *tail) { return [@MSBD_SI_ID_PREFIX stringByAppendingString:tail]; }
 // A row id's part from a name: its letters and digits, lower case ("Lab Tools" -> "labtools"); a name without any: "n" and a number from it.
 static NSString *SIIDPart(NSString *name) {
@@ -376,12 +380,40 @@ static NSString *SIIDPart(NSString *name) {
     if (MSBDSINorm(name.UTF8String, n, sizeof n) > 0) return @(n);
     return [NSString stringWithFormat:@"n%lu", (unsigned long)name.hash];
 }
+// ---- (1.9.0.1, brief 306) the web apps: their sizes from the web app tool (`msbdwebapp sizes`, common/WebAppSizes.h), which has the rights to read
+// their data containers; this helper has not. The tool must be root's and writable by root alone; it is waited for MSBD_SI_WEBAPP_TOOL_SECONDS
+// at most (then stopped). Anything else -- no tool, busy (an add or a delete working), late, a signal, an answer not as the tool writes it --
+// gives nil: no web app rows, their folders counted in the Jailbreak row as in 1.9.0.
+#ifndef SI_WEBAPP_TOOL_UID   // (the Mac test's stand-in tool is the tester's)
+#define SI_WEBAPP_TOOL_UID 0
+#endif
+static NSDictionary *SIWebAppSizes(const char *jb) {
+    if (!MSBD_SI_WEBAPPS) return nil;
+    char tool[PATH_MAX]; struct stat st;
+    if (snprintf(tool, sizeof tool, "%s/usr/libexec/msbdwebapp", jb) >= (int)sizeof tool) return nil;
+    if (lstat(tool, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != SI_WEBAPP_TOOL_UID || (st.st_mode & (S_IWGRP | S_IWOTH))) return nil;
+    char *const argv[] = { "msbdwebapp", "sizes", NULL };
+    NSData *out = nil; int status = -1; BOOL late = NO;
+    int rc = MSBDRunHelperTimed(tool, argv, MSBD_SI_WEBAPP_TOOL_SECONDS, &out, &status, &late);
+    if (rc != 0 || late || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || out.length == 0 || out.length >= 8192) {   // (8192: what the runner keeps)
+        SILog(@"web apps: no sizes (start %d, late %d, status 0x%x, %lu bytes)", rc, late, status, (unsigned long)out.length);
+        return nil;
+    }
+    id pl = [NSPropertyListSerialization propertyListWithData:out options:NSPropertyListImmutable format:NULL error:NULL];
+    NSDictionary *d = MSBDWASizesFrom(pl);
+    if (!d) SILog(@"web apps: the tool's answer is not as it writes it");
+    return d;
+}
+static NSDictionary *SIAppWithID(NSString *bid, NSArray<NSDictionary *> *apps) {
+    for (NSDictionary *a in apps) if ([a[@"bid"] isEqualToString:bid]) return a;
+    return nil;
+}
 static void SIMeasureOnce(void) {
     double t0 = SINow();
     SIStats ws; memset(&ws, 0, sizeof ws);
     ws.t0 = t0; ws.limit = SIMemLimit(); ws.guard = MSBD_SI_MEM_GUARD ? MSBD_SI_MEM_GUARD : SIMemGuard(ws.limit); ws.start = ws.peak = SIFootprint();
     NSMutableArray<NSMutableDictionary *> *rows = [NSMutableArray array];
-    uint64_t bytes[SI_MAX_ROWS] = { 0 }, pre[SI_MAX_ROWS] = { 0 };
+    uint64_t bytes[SI_MAX_ROWS] = { 0 }, pre[SI_MAX_ROWS] = { 0 }, waFixed[SI_MAX_ROWS] = { 0 }, waData[SI_MAX_ROWS] = { 0 };
     int inJB[SI_MAX_ROWS] = { 0 }, *inJBp = inJB;   // (a block cannot take an array: the pointer)
     NSMutableDictionary<NSString *, NSNumber *> *rowOfID = [NSMutableDictionary dictionary];
     int (^row)(NSString *, int, NSString *, NSString *, NSString *, int) = ^int(NSString *rid, int kind, NSString *name, NSString *info, NSString *app, int jb) {
@@ -402,6 +434,12 @@ static void SIMeasureOnce(void) {
         strcpy(b[nb].path, path); b[nb].len = strlen(path); b[nb].row = r; nb++;
         return YES;
     };
+    BOOL (^skip)(const char *) = ^BOOL(const char *path) {   // (1.9.0.1: a folder the jailbreak's walk leaves out)
+        if (nb >= SI_MAX_BUCKETS || strlen(path) >= PATH_MAX) return NO;
+        strcpy(b[nb].path, path); b[nb].len = strlen(path); b[nb].row = kSIRowSkip; nb++;
+        return YES;
+    };
+    int nWA = 0;
 
     // 1. the jailbreak's folder (rootless: /var/jb, resolved; none: no jailbreak rows), one walk with every row inside it as a bucket
     char jb[PATH_MAX]; struct stat jst;
@@ -426,6 +464,25 @@ static void SIMeasureOnce(void) {
         for (int i = 0; kMSBDSIPackageDirs[i]; i++) if (strncmp(kMSBDSIPackageDirs[i], "/var/jb/", 8) == 0) {
             snprintf(p, sizeof p, "%s%s", jb, kMSBDSIPackageDirs[i] + 7);
             if (SIIsDir(p, NULL)) bucket(p, pk);
+        }
+        // (1.9.0.1, brief 306) each web app a row of its own as an app is (App Size: its bundle, Documents & Data: its data and its Helper's
+        // containers), the Web Engine one row, from the tool's sizes; each folder the tool measured in full is left out of this walk. A web app the
+        // tool could not measure in full keeps 1.9.0's place: its bundle in the Jailbreak row, its data in System Data.
+        NSDictionary *wa = SIWebAppSizes(jb);
+        ws.t0 = SINow();   // (the walk's own time cap starts after the tool's run)
+        for (NSDictionary *a in wa[@"apps"]) @autoreleasepool {
+            NSString *aid = a[@"id"];
+            snprintf(p, sizeof p, "%s/Applications/%s.app", jb, aid.UTF8String);
+            if (![a[@"complete"] boolValue] || !SIIsDir(p, NULL)) continue;
+            NSDictionary *info = SIAppWithID(aid, apps);
+            int r = row(SIRowID([@MSBD_SI_WEBAPP_ID_PART stringByAppendingString:aid]), kMSBDSIWebApp, info[@"name"] ?: @"Web App", @"Web app", aid, 0);
+            if (r < 0 || !skip(p)) continue;
+            waFixed[r] = [a[@"bundle"] unsignedLongLongValue]; waData[r] = [a[@"data"] unsignedLongLongValue]; nWA++;
+        }
+        snprintf(p, sizeof p, "%s%s", jb, &MSBD_SI_WEBENGINE_DIR[7]);   // ("/var/jb/..." -> the resolved folder)
+        if (wa && [wa[@"engineComplete"] boolValue] && [wa[@"engine"] unsignedLongLongValue] && SIIsDir(p, NULL)) {
+            int r = row(SIRowID(@MSBD_SI_WEBENGINE_ID_PART), kMSBDSIWebEngine, @"Web Engine", @"Shared by your web apps. Removed with the last one.", nil, 0);
+            if (r >= 0 && skip(p)) waFixed[r] = [wa[@"engine"] unsignedLongLongValue];
         }
         // the top folders of the jailbreak's home folders: an app's folder, or a named one (a parent itself is never a candidate)
         char parents[8][PATH_MAX]; int np = 0;
@@ -453,6 +510,12 @@ static void SIMeasureOnce(void) {
         }
         if (!ws.incomplete) SIWalk(jb, b, nb, jbRow, bytes, &ws);
         if (jbOnPreboot) memcpy(pre, bytes, sizeof pre);   // (every byte counted so far is the jailbreak walk's: the Preboot share of each row)
+        for (NSUInteger i = 0; i < rows.count; i++) {   // (1.9.0.1: the tool's rows; a bundle and the engine lie in the jailbreak's folder, the data not)
+            int kind = [rows[i][@"kind"] intValue];
+            if (kind != kMSBDSIWebApp && kind != kMSBDSIWebEngine) continue;
+            bytes[i] = waFixed[i] + waData[i]; pre[i] = jbOnPreboot ? waFixed[i] : 0;
+            rows[i][@"fixed"] = @(waFixed[i]); rows[i][@"data"] = @(waData[i]);
+        }
     }
     // 2. outside the jailbreak: the package managers' caches in mobile's folder, an app's folder in /var/mobile/Media, macOS in /var/mnt
     //    (each walked on its own; a folder on another volume than its parent -- a mount point -- is not walked: its file is counted where it is)
@@ -515,7 +578,7 @@ static void SIMeasureOnce(void) {
     if (statfs(SI_TEST_ROOT "/private/var", &fs) == 0) used = MSBDSIUsed(fs.f_blocks, fs.f_bavail, fs.f_bsize);
     double secs = SINow() - t0;
     SIMemPeak(&ws);
-    NSDictionary *d = @{ @"v": @2, @"measured": @((double)time(NULL)), @"seconds": @(secs), @"complete": @(!ws.incomplete), @"used": @(used),
+    NSDictionary *d = @{ @"v": @3, @"measured": @((double)time(NULL)), @"seconds": @(secs), @"complete": @(!ws.incomplete), @"used": @(used),
                          @"entries": @(ws.entries), @"rows": ws.incomplete ? @[] : out, @"stopped": @(SIStopName(ws.incomplete)),
                          @"memStart": @(ws.start), @"memPeak": @(ws.peak), @"memGuard": @(ws.guard), @"memLimit": @(ws.limit) };
     struct stat st;
@@ -528,8 +591,8 @@ static void SIMeasureOnce(void) {
     NSMutableString *kinds = [NSMutableString string];   // (kinds and sizes only: no names in the log)
     for (NSDictionary *r in out) [kinds appendFormat:@" %d%s:%.2fGB", [r[@"kind"] intValue], [r[@"preboot"] unsignedLongLongValue] ? "p" : "", [r[@"bytes"] doubleValue] / 1e9];
     SILog(@"measured in %.1f s: %llu entries, %llu unreadable, %@, %lu rows %.2f GB:%@; memory %.1f MB at start, peak %.1f MB, guard %.1f MB, limit %.1f MB; "
-          "%llu single-file reads", secs, ws.entries, ws.unreadable, ws.incomplete ? [NSString stringWithFormat:@"INCOMPLETE (%s, not shown)", SIStopName(ws.incomplete)] : @"complete",
-          (unsigned long)out.count, total / 1e9, kinds, ws.start / 1048576.0, ws.peak / 1048576.0, ws.guard / 1048576.0, ws.limit / 1048576.0, ws.perFile);
+          "%llu single-file reads; %d web apps", secs, ws.entries, ws.unreadable, ws.incomplete ? [NSString stringWithFormat:@"INCOMPLETE (%s, not shown)", SIStopName(ws.incomplete)] : @"complete",
+          (unsigned long)out.count, total / 1e9, kinds, ws.start / 1048576.0, ws.peak / 1048576.0, ws.guard / 1048576.0, ws.limit / 1048576.0, ws.perFile, nWA);
 }
 
 // The request (Settings' Storage page starts sizing): with the switch on, one measurement at a time; a second ask while one runs is ignored

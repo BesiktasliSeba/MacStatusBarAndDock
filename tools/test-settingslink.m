@@ -8,6 +8,12 @@ static void Expect(NSString *link, BOOL swiftUI, NSString *want) {
     checks++;
     if (!(got == want || [got isEqualToString:want])) { fails++; printf("FAIL %s (swiftUI %d): got %s, want %s\n", link.UTF8String, swiftUI, got.UTF8String, want.UTF8String); }
 }
+// 305: a link moved by MSBDSettingsLinkMovedOn on iPadOS <major> (the Apple-page rows' place depends on it), then for the root that version has
+static void ExpectOn(NSString *link, long major, NSString *want) {
+    NSString *got = MSBDSettingsLinkForRoot(MSBDSettingsLinkMovedOn(link, major), major >= 18);
+    checks++;
+    if (!(got == want || [got isEqualToString:want])) { fails++; printf("FAIL %s (iPadOS %ld): got %s, want %s\n", link.UTF8String, major, got.UTF8String, want.UTF8String); }
+}
 int main(void) {
     @autoreleasepool {
         // 15-17 (or not recorded): every link as it is
@@ -51,7 +57,42 @@ int main(void) {
         Expect(@"prefs:root=MAC_STATUS_BAR%23Hide%20Desktop%20Icon%20Names", NO, @"prefs:root=MAC_DESKTOP%23Hide%20Desktop%20Icon%20Names");
         Expect(@"prefs:root=MAC_STATUS_BAR#DESKTOP_ICONS", NO, @"prefs:root=MAC_DESKTOP#DESKTOP_ICONS");
         Expect(@"prefs:root=MAC_STATUS_BAR#DESKTOP_HIDE_NAMES", NO, @"prefs:root=MAC_DESKTOP#DESKTOP_HIDE_NAMES");
-        Expect(@"prefs:root=MAC_STATUS_BAR#Finder", NO, @"prefs:root=MAC_STATUS_BAR#Finder");   // (Finder stays on the Status Bar page)
+        // 305 (1.9.0.1): Finder followed them (its group, Finder and Keep Folders on Top)
+        Expect(@"prefs:root=MAC_STATUS_BAR#Finder", NO, @"prefs:root=MAC_DESKTOP#Finder");
+        Expect(@"prefs:root=MAC_STATUS_BAR#FINDER", NO, @"prefs:root=MAC_DESKTOP#FINDER");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Keep%20Folders%20on%20Top", NO, @"prefs:root=MAC_DESKTOP#Keep%20Folders%20on%20Top");
+        Expect(@"prefs:root=MAC_STATUS_BAR%23FINDER_FOLDERS_ON_TOP", YES, @"prefs:root=General&path=MAC_DESKTOP%23FINDER_FOLDERS_ON_TOP");
+        // 305: Diagnostics, Report a Problem and Activity Monitor to Optimize Performance; a path below Recent Crash Reports too
+        Expect(@"prefs:root=MAC_STATUS_BAR#Crash%20Reporter", NO, @"prefs:root=MAC_OPTIMIZE_PERFORMANCE#Crash%20Reporter");
+        Expect(@"prefs:root=MAC_STATUS_BAR#CRASH_REPORTER_DAEMONS", NO, @"prefs:root=MAC_OPTIMIZE_PERFORMANCE#CRASH_REPORTER_DAEMONS");
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=RECENT_CRASH_REPORTS", NO, @"prefs:root=MAC_OPTIMIZE_PERFORMANCE&path=RECENT_CRASH_REPORTS");
+        Expect(@"prefs:root=MAC_STATUS_BAR&path=RECENT_CRASH_REPORTS", YES, @"prefs:root=General&path=MAC_OPTIMIZE_PERFORMANCE/RECENT_CRASH_REPORTS");
+        Expect(@"prefs:root=MAC_STATUS_BAR#REPORT_PROBLEM", NO, @"prefs:root=MAC_OPTIMIZE_PERFORMANCE#REPORT_PROBLEM");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Report%20a%20Problem%E2%80%A6", NO, @"prefs:root=MAC_OPTIMIZE_PERFORMANCE#Report%20a%20Problem%E2%80%A6");
+        Expect(@"prefs:root=MAC_STATUS_BAR%23ACTMON_LIBRARY", YES, @"prefs:root=General&path=MAC_OPTIMIZE_PERFORMANCE%23ACTMON_LIBRARY");
+        // 305: Esc Ends Typing in Windows and Mix Audio Between Apps to Windows & Multitasking
+        Expect(@"prefs:root=MAC_STATUS_BAR#Esc%20Ends%20Typing%20in%20Windows", NO, @"prefs:root=MAC_WINDOWS#Esc%20Ends%20Typing%20in%20Windows");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Mix%20Audio%20Between%20Apps", YES, @"prefs:root=General&path=MAC_WINDOWS#Mix%20Audio%20Between%20Apps");
+        // ... what stays on the Status Bar page stays (the Keyboard button, Show Mute Icon, Spotlight's Tweak Settings Pages by its identifier)
+        Expect(@"prefs:root=MAC_STATUS_BAR#SHOW_MUTE_ICON", NO, @"prefs:root=MAC_STATUS_BAR#SHOW_MUTE_ICON");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Keyboard%20Button%20in%20Status%20Bar%20(Experimental)", NO, @"prefs:root=MAC_STATUS_BAR#Keyboard%20Button%20in%20Status%20Bar%20(Experimental)");
+        Expect(@"prefs:root=MAC_STATUS_BAR#SPOTLIGHT_TWEAK_SETTINGS", NO, @"prefs:root=MAC_STATUS_BAR#SPOTLIGHT_TWEAK_SETTINGS");
+        // 305: App Menus with the Home Screen rows (Apple's Home Screen page on 15/16, our Dock page on 17/18), the Apple Apps rows on Apple's pages
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Force%20Quit%20in%20App%20Menus", 15, @"prefs:root=HOME_SCREEN_DOCK#MSBD_FORCE_QUIT_MENU");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR%23Haptic%20Touch%20Menus", 16, @"prefs:root=HOME_SCREEN_DOCK#MSBD_HAPTIC_MENUS");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR&path=Haptic%20Touch%20Menus", 17, @"prefs:root=DOCK_MAGNIFICATION#MSBD_HAPTIC_MENUS");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Add%20App%20to%20Folder%20in%20App%20Menus", 18, @"prefs:root=General&path=MSBD_PL_DockMagnificationPrefs#MSBD_ADD_TO_FOLDER_MENU");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#App%20Menus", 16, @"prefs:root=HOME_SCREEN_DOCK#MSBD_APP_MENUS_GROUP");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Updates%20Tab%20in%20App%20Store", 15, @"prefs:root=STORE#MSBD_APPSTORE_UPDATES_TAB");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Updates%20Tab%20in%20App%20Store", 17, @"prefs:root=General#MSBD_APPSTORE_UPDATES_TAB");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Updates%20Tab%20in%20App%20Store", 18, @"prefs:root=General#MSBD_APPSTORE_UPDATES_TAB");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Hide%20Large%20Titles", 16, @"prefs:root=DISPLAY#MSBD_HIDE_LARGE_TITLES");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Hide%20Large%20Titles", 18, @"prefs:root=DISPLAY#MSBD_HIDE_LARGE_TITLES");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Search%20Field%20in%20Settings", 15, @"prefs:root=General#MSBD_SIDEBAR_SEARCH");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#SEARCH_TWEAK_SETTINGS", 17, @"prefs:root=General#SEARCH_TWEAK_SETTINGS");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Include%20Tweak%20Settings", 16, @"prefs:root=General#SEARCH_TWEAK_SETTINGS");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Show%20Seconds", 17, @"prefs:root=MAC_STATUS_BAR#Show%20Seconds");
+        ExpectOn(@"prefs:root=MAC_STATUS_BAR#Show%20Seconds", 18, @"prefs:root=General&path=MSBD_PL_MacStatusBarPrefs#Show%20Seconds");
         Expect(@"prefs:root=MAC_DESKTOP", NO, @"prefs:root=MAC_DESKTOP");
         Expect(@"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE", NO, @"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE");
         Expect(@"prefs:root=MAC_STATUS_BAR#Show%20Desktop%20Icons", YES, @"prefs:root=General&path=MAC_DESKTOP#Show%20Desktop%20Icons");

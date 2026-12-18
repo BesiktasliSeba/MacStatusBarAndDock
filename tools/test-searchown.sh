@@ -1,8 +1,9 @@
 #!/bin/bash
 # FEATURE: system-utils
 # Mac test of the Settings search's rule for our own rows (macsettings/TweakSearch.x; 1.7.9, KT): our own pages and rows (the Status Bar, Desktop,
-# Windows & Multitasking and Dock pages, our rows of the main list and on Apple's pages) are always listed, "Include Tweak Settings" only adds
-# other tweaks' pages; Spotlight's Tweak Settings stays as it was (its own switch, for both). The rule itself is TweakIndex.h's MTIListed and
+# Windows & Multitasking and Dock pages, our rows of the main list and on Apple's pages) are always listed, "Include Tweak Settings" (305: "Show Tweak
+# Settings in Search", in Settings > General) only adds other tweaks' pages; Spotlight's Tweak Settings (305: "Tweak Settings Pages") stays as it was
+# (its own switch, for both). The rule itself is TweakIndex.h's MTIListed and
 # MTIGuardKind (test-tweakindex.m); here, in the code as built: who reads which switch, what the index reads, what the loop guard does.
 set -e
 cd "$(dirname "$0")"
@@ -11,8 +12,8 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi;
 T=../macsettings/TweakSearch.x; S=../common/TweakSpotlight.h; F=../statusbar/MSBDSystemUtilities.m
 check "other tweaks' pages: only with Search Field in Settings and Include Tweak Settings (the rule as before)" \
   "grep -q '^    atomic_store(&gMTSTweaksOn, MTSBool(CFSTR(\"sidebarSearch\"), kMTSSettingsDomain, YES) && MTSBool(CFSTR(\"sidebarTweaks\"), kMTSSettingsDomain, NO));' $T"
-check "  ... Include Tweak Settings is read nowhere else (the guard only switches it off)" \
-  "[ \$(grep -rn 'sidebarTweaks' ../macsettings ../common ../statusbar ../dock --include=*.x --include=*.h --include=*.m --include=*.c | wc -l) = 2 ] && grep -q 'if (deaths >= 2 && kind == 2) CFPreferencesSetAppValue(CFSTR(\"sidebarTweaks\"), kCFBooleanFalse, kMTSSettingsDomain);' $T"
+check "  ... Include Tweak Settings (Show Tweak Settings in Search since 305) is read nowhere else (the guard only switches it off; its row in Settings > General, macsettings/AppleAppRows.x, by its key)" \
+  "[ \$(grep -rn 'sidebarTweaks' ../macsettings ../common ../statusbar ../dock --include=*.x --include=*.h --include=*.m --include=*.c | wc -l) = 3 ] && [ \$(grep -c 'sidebarTweaks' ../macsettings/AppleAppRows.x) = 1 ] && grep -q '@\"SEARCH_TWEAK_SETTINGS\", @\"com.besiktasliseba.macsettings\", @\"sidebarTweaks\", NO,' ../macsettings/AppleAppRows.x && grep -q 'if (deaths >= 2 && kind == 2) CFPreferencesSetAppValue(CFSTR(\"sidebarTweaks\"), kCFBooleanFalse, kMTSSettingsDomain);' $T"
 check "our own pages and rows: always -- set once at load, after the loop guard's look, where the search's hooks are in, unless the guard left them out" \
   "awk '/^%ctor/,/^}/' $T | awk '/MTSGuardAtStart\\(\\);/{g=1} g&&/gMTSOwnOn = MTSOwnListedAtStart\\(\\);/{print \"ok\"; exit}' | grep -q ok && awk '/^static BOOL MTSOwnListedAtStart\\(void\\) \\{/,/^}/' $T | grep -q 'return gMTSResultsOK && !off;' && ! awk '/^static BOOL MTSOwnListedAtStart\\(void\\) \\{/,/^}/' $T | grep -q 'sidebar' && [ \$(grep -c 'gMTSOwnOn = ' $T) = 1 ]"
 check "the search hands over the matches listed by that rule (MTIListed), the rows their page leaves out taken away after (MTSShownRows), its cap after them" \

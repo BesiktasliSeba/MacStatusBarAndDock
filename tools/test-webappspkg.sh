@@ -58,8 +58,8 @@ mkroot e; runpre remove
 check "prerm remove: msbdwebapp uninstall-all" "[ \"\$(cat $W/roote/tool.log)\" = uninstall-all ]"
 mkroot f; runpre purge
 check "prerm purge: msbdwebapp uninstall-all" "[ \"\$(cat $W/rootf/tool.log)\" = uninstall-all ]"
-toolfiles() { : > "$R/var/lib/sshtoggled-engines/webapp-answer"; : > "$R/var/log/msbdwebapp.log"; : > "$R/var/log/msbdwebapp.log.old"; : > "$R/var/lib/macstatusbaranddock/.webapps.lock"; }
-nofiles() { [ ! -e "$1/var/lib/sshtoggled-engines/webapp-answer" ] && [ ! -e "$1/var/log/msbdwebapp.log" ] && [ ! -e "$1/var/log/msbdwebapp.log.old" ] && [ ! -e "$1/var/lib/macstatusbaranddock/.webapps.lock" ]; }
+toolfiles() { : > "$R/var/lib/sshtoggled-engines/webapp-answer"; : > "$R/var/lib/sshtoggled-engines/webapp-answer-0123456789abcdef0123456789abcdef"; : > "$R/var/log/msbdwebapp.log"; : > "$R/var/log/msbdwebapp.log.old"; : > "$R/var/lib/macstatusbaranddock/.webapps.lock"; }
+nofiles() { [ ! -e "$1/var/lib/sshtoggled-engines/webapp-answer" ] && [ ! -e "$1/var/lib/sshtoggled-engines/webapp-answer-0123456789abcdef0123456789abcdef" ] && [ ! -e "$1/var/log/msbdwebapp.log" ] && [ ! -e "$1/var/log/msbdwebapp.log.old" ] && [ ! -e "$1/var/lib/macstatusbaranddock/.webapps.lock" ]; }
 mkroot g; toolfiles; runpre upgrade 1.8.9.13
 check "prerm downgrade to 1.8.9.13 (knows nothing of web apps): uninstall-all" "[ \"\$(cat $W/rootg/tool.log)\" = uninstall-all ]"
 check "prerm downgrade: the tool's own files go too (that version's postrm runs with upgrade and keeps them; device row 273)" "nofiles $W/rootg"
@@ -76,7 +76,7 @@ mkroot l; IS=$W/rootl/mobile/Library/SpringBoard/IconState.plist; printf 'x loca
 ( sleep 2; echo layout > "$IS.tmp" && mv "$IS.tmp" "$IS"; echo saved > "$W/rootl/sbsaved" ) & SB=$!
 t0=$(date +%s); runpre remove; t1=$(date +%s); wait $SB
 check "prerm remove: waits for SpringBoard's layout without web app icons, then goes on" "[ -e $W/rootl/sbsaved ] && [ \$((t1 - t0)) -ge 2 ] && [ \$((t1 - t0)) -le 6 ]"
-mkroot m; S=$W/rootm/var/lib/sshtoggled-engines; for f in "$S/webapp-answer" "$S/.webapp-answer.x" "$W/rootm/var/log/msbdwebapp.log" "$W/rootm/var/log/msbdwebapp.log.old" "$W/rootm/var/lib/macstatusbaranddock/.webapps.lock" "$W/rootm/var/lib/macstatusbaranddock/engine-test.plist"; do echo x > "$f"; done
+mkroot m; S=$W/rootm/var/lib/sshtoggled-engines; for f in "$S/webapp-answer" "$S/.webapp-answer.x" "$S/webapp-answer-0123456789abcdef0123456789abcdef" "$S/.webapp-answer-0123456789abcdef0123456789abcdef.x" "$W/rootm/var/log/msbdwebapp.log" "$W/rootm/var/log/msbdwebapp.log.old" "$W/rootm/var/lib/macstatusbaranddock/.webapps.lock" "$W/rootm/var/lib/macstatusbaranddock/engine-test.plist"; do echo x > "$f"; done
 echo keep > "$W/rootm/var/lib/macstatusbaranddock/other"; runpostrm remove
 check "postrm remove: the tool's answer, log, lock and test file gone, nothing else" "[ -z \"\$(ls -A $S)\" ] && [ ! -e $W/rootm/var/log/msbdwebapp.log ] && [ ! -e $W/rootm/var/log/msbdwebapp.log.old ] && [ ! -e $W/rootm/var/lib/macstatusbaranddock/.webapps.lock ] && [ ! -e $W/rootm/var/lib/macstatusbaranddock/engine-test.plist ] && [ -e $W/rootm/var/lib/macstatusbaranddock/other ]"
 

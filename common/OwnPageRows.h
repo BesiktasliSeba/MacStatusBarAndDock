@@ -17,7 +17,7 @@
 //  has the index already -- common/TweakSpotlight.h, the Mac test)
 
 typedef struct {
-    BOOL stockBar;            // "Status Bar Style: Stock" stored: the groups marked stockHides go (Report a Problem stays, in a group of its own)
+    BOOL stockBar;            // "Status Bar Style: Stock" stored: the groups marked stockHides go (Report a Problem stays: Optimize Performance, 305)
     BOOL barLine, dockLine;   // MacStatusBar / MacDock switched on (LineSwitch.h MSBDLineEnabled); off: the page shows its line switch only
                               // (Windows & Multitasking: its note and Keep Tailspin Off; Desktop: its note)
     BOOL finder;              // Finder on (finderEnabled, on unless set); off: the Dock page has no Finder group
@@ -42,7 +42,8 @@ typedef struct {
 
 // The rows each condition takes, by the identifiers and keys in our plists (the pages and the rule below ask these).
 #define kMSBDLineRowID      @"MSBD_LINE"          // a page's MacStatusBar / MacDock switch (LineSwitch.h; TweakIndex.h kMTILineRowID)
-#define kMSBDReportRowID    @"REPORT_PROBLEM"     // Report a Problem: with the stock status bar, in a group of its own instead of its group
+#define kMSBDReportRowID    @"REPORT_PROBLEM"     // Report a Problem: never left out (on Optimize Performance since 305; until then on the Status Bar page,
+                                                 // where the stock status bar put it in a group of its own)
 #define kMSBDWiFiGroupID    @"WIFI_GROUP"         // the Wi-Fi Menu (18: SpringBoard's typed keyboard focus lock for its password sheet)
 #define kMSBDMacSwitcherGroupID @"MSW_GROUP"      // the Mac Switcher, Go to the App's Desktop and Swipe Up to Quit (18: the same lock); and, since
                                                  // 1.8.6, Recent Apps with Left-Edge Swipe (Stage Manager's strip: not the lock's, kMSBDStripSwipeRowID)
@@ -86,6 +87,20 @@ static inline BOOL MSBDStripSwipeOS(long major) { return major >= 16 && major <=
 #define kMSBDDockFinderRowID @"FINDER"            // the Dock page's Show Finder in Dock (and its group)
 #define kMSBDDockFinderGroupID @"FINDER_GROUP"
 #define kMSBDLockGroupNotifsRowID @"MLS_GROUP_NOTIFS" // the Lock Screen page's Group Notifications by App (1.8.9.6: left out where MLNotifGroupsOffered says no)
+// 305 (1.9.0.1): the Optimize Performance page's groups from the Status Bar page -- Diagnostics (the crash reporter) and Activity Monitor's Show in App
+// Library -- are MacStatusBar's, run by its SpringBoard part: left out while MacStatusBar is off, and with the stock status bar (stockHides, as there).
+#define kMSBDCrashReporterGroupID @"CRASH_REPORTER_GROUP"
+#define kMSBDActMonGroupID  @"ACTMON_GROUP"
+static inline BOOL MSBDOptPerfBarGroup(NSString *group) { return [group isEqualToString:kMSBDCrashReporterGroupID] || [group isEqualToString:kMSBDActMonGroupID]; }
+// The page's own words for it: those two groups are on the page with MacStatusBar on and our status bar (not the stock one).
+static inline BOOL MSBDOptPerfBarRowsShown(BOOL barLine, BOOL stockBar) { return barLine && !stockBar; }
+// Fix View to First Page (305, KT 17 Dec: "it is in the View menu"): on the Desktop page only where it works and no View menu offers it -- Finder off
+// (no desktop View menu on the Home Screen) with our status bar. Not with the stock status bar: no menus there, but no Fix View either --
+// SpringBoard's start returns before its one start, DMFinderApplyPref (statusbar/MSBDCoreInit.x), so a row there would do nothing (347, the 344
+// review's 305-F2). Never unreachable where it works: off, the menu bar's View menu has it.
+#define kMSBDFixViewRowID   @"DESKTOP_LOCK_FIRST_PAGE"
+#define kMSBDFixViewGroupID @"DESKTOP_LOCK_FIRST_PAGE_GROUP"
+static inline BOOL MSBDFixViewRowShown(BOOL stockBar, BOOL finder) { return !stockBar && !finder; }
 #define kMSBDLATimersRowKey @MSBD_LA_TIMERS_KEY  // the Activities page's Timers (Live Activities in Menu Bar, 1.8.4)
 #define kMSBDLAAppsRowKey   @MSBD_LA_APPS_KEY    // ... and its Apps (other apps' Live Activities, 17 and later)
 // Control Center Size (1.8.0, KT 3 Nov): with BigSurCenter (its drop-down panel from our status bar) and with ours (Mac), never with the stock
@@ -117,13 +132,15 @@ static inline BOOL MSBDNoEngineKeepsRow(NSString *key) { return [key isEqualToSt
 static inline BOOL MSBDBarOffKeepsRow(NSString *ident) { return [ident isEqualToString:kMSBDTailspinRowID] || [ident isEqualToString:kMSBDMoreOptPerfRowID]; }
 
 // Whether a row of one of our pages is left out in state s. pane: the page (MAC_STATUS_BAR, MAC_WINDOWS, MAC_DESKTOP, MAC_LOCK_SCREEN,
-// DOCK_MAGNIFICATION); group: its group's identifier (nil: none); stockHides: that group's flag; key, ident: the row's own (nil: none); belowLine:
+// MAC_OPTIMIZE_PERFORMANCE -- its Diagnostics and Activity Monitor groups only, 305 --, DOCK_MAGNIFICATION); group: its group's identifier (nil: none); stockHides: that group's flag; key, ident: the row's own (nil: none); belowLine:
 // it comes after the page's line switch. Rows of other pages: NO (they show as their page shows them).
 static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *group, BOOL stockHides, NSString *key, NSString *ident, BOOL belowLine) {
     key = MSBDRowRuleKey(key, ident);   // (App Window Sizes: Window Size's rules)
     if ([ident isEqualToString:kMSBDResizeHandlesPageRowID]) key = kMSBDShowResizeHandlesKey;   // (Resize Handles sub-page link: Show Resize Handles' rules)
     if ([pane isEqualToString:@"DOCK_MAGNIFICATION"])
         return (!s.dockLine && belowLine) || (!s.finder && ([ident isEqualToString:kMSBDDockFinderRowID] || [group isEqualToString:kMSBDDockFinderGroupID]));
+    if ([pane isEqualToString:@"MAC_OPTIMIZE_PERFORMANCE"])   // (305: the rest of that page shows whatever the bar does)
+        return MSBDOptPerfBarGroup(group) && !MSBDOptPerfBarRowsShown(s.barLine, s.stockBar);
     BOOL bar = [pane isEqualToString:@"MAC_STATUS_BAR"], windows = [pane isEqualToString:@"MAC_WINDOWS"], desk = [pane isEqualToString:@"MAC_DESKTOP"], lock = [pane isEqualToString:@"MAC_LOCK_SCREEN"];
     if (!bar && !windows && !desk && !lock) return NO;
     if (!s.barLine) {   // (MacStatusBar off: the Status Bar page keeps its switch; Windows & Multitasking its note and Keep Tailspin Off; Desktop and Mac Lock Screen their notes)
@@ -133,6 +150,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
     }
     if (s.stockBar && stockHides && ![ident isEqualToString:kMSBDReportRowID]) return YES;
     if (lock && s.lockGroupNotifsOff && [ident isEqualToString:kMSBDLockGroupNotifsRowID]) return YES;   // (statusbar/macstatusbarprefs/MSBMacLockScreenController.m)
+    if (desk && ([ident isEqualToString:kMSBDFixViewRowID] || [group isEqualToString:kMSBDFixViewGroupID]) && !MSBDFixViewRowShown(s.stockBar, s.finder)) return YES;   // (305)
     if ([key isEqualToString:kMSBDCCScaleKey] && !MSBDCCSizeRowShown(s.ccStyle, s.stockBar)) return YES;
     if ([ident isEqualToString:kMSBDCCGrabberRowID] && (s.ccStyle == kMSBDCCStyleMac || s.ccStyle == kMSBDCCStyleBigSurCenter)) return YES;
     if (s.desktopFailed && MSBDDesktopCheckRow(key, ident)) return YES;

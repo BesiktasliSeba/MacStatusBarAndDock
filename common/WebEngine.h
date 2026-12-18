@@ -9,7 +9,7 @@
 //  - Our own copy: downloaded into kMSBDWebEngineRoot/.partial/<tag>.tipa (resumed with an HTTP Range when a part is there), accepted only at the
 //    pinned size and sha256 (anything else: the part is deleted, "download damaged"); then only the engine part of the tipa (its Frameworks
 //    folder) is unpacked into <tag>.staging/ -- every name checked (no "..", no absolute path, no link), every file's sha256 against the
-//    manifest our package ships (the official engine's 2,719 files, no file more, none missing) --, renamed to <tag>/ and the tipa deleted.
+//    manifest our package ships (the official engine's 2,718 files (0.25.1), no file more, none missing) --, renamed to <tag>/ and the tipa deleted.
 //    Our GeckoView (the app layer's) and our pref file (0-webapps.js) are put in afterwards, outside the official files' check.
 //  - Room: before the download (what is left of it + the unpacked engine + 10 %) and again before the unpack; not enough: one sentence, nothing
 //    half made (a part kept for a later resume is the only thing left).
@@ -37,15 +37,15 @@
 #include <limits.h>
 
 // ---- the pin (Reynard's official release; the fork's tools/sitemode/engine.lock) --------------------------------------------------------------
-#define kMSBDWebEngineTag           "0.22.1"
+#define kMSBDWebEngineTag           "0.25.1"
 #define kMSBDWebEngineAsset         "Reynard-TrollStore.tipa"
-#define kMSBDWebEngineSHA256        "c85c88c27371de0002721e137d3e590a31fe399a8e3058a871ceff0d82f7d91f"
+#define kMSBDWebEngineSHA256        "c99a8665cb2363f46e5e6ce1fd5211c0d1cab5632e0281da2fcc04a8fee0ff3f"
 #define kMSBDWebEngineURL           "https://github.com/minh-ton/reynard-browser/releases/download/" kMSBDWebEngineTag "/" kMSBDWebEngineAsset
 #define kMSBDWebEngineZipPrefix     "Payload/Reynard.app/Frameworks/"
 #define kMSBDReynardBundleID        "com.minh-ton.Reynard"
-static const long long kMSBDWebEngineSize = 113747270LL;           // the tipa
-static const long long kMSBDWebEngineUnpackedBytes = 305282864LL;  // its Frameworks folder, unpacked (the Mac test checks both against the tipa)
-static const NSUInteger kMSBDWebEngineFileCount = 2719;            // the official engine's files (the manifest's lines)
+static const long long kMSBDWebEngineSize = 111237702LL;           // the tipa
+static const long long kMSBDWebEngineUnpackedBytes = 294330076LL;  // its Frameworks folder, unpacked (the Mac test checks both against the tipa)
+static const NSUInteger kMSBDWebEngineFileCount = 2718;            // the official engine's files (the manifest's lines)
 
 // ---- places ---------------------------------------------------------------------------------------------------------------------------------
 // Root's folder, outside every package-owned folder (dpkg would never remove a file it does not own): the prerm's msbdwebapp --uninstall-all
@@ -105,6 +105,34 @@ static inline BOOL MSBDWebEngineContentRange(NSString *header, long long *first,
     if (last) *last = b;
     if (size) *size = t;
     return YES;
+}
+
+// ---- 314 (review 311 S3): what the download takes --------------------------------------------------------------------------------------------
+// The sha256 pin already keeps any other file from being unpacked; these keep a wrong or endless answer from filling the iPad first.
+// A redirect: to https only when the download began on https (a command-line tool has no App Transport Security to refuse a cleartext hop;
+// the Mac test's own server is http, so a pin on http may stay on http), never another scheme, at most kMSBDWebEngineMaxRedirects (GitHub's
+// release link uses 1).
+#define kMSBDWebEngineMaxRedirects 5
+static inline BOOL MSBDWebEngineRedirectOK(NSString *firstURL, NSURL *to, int redirectsSoFar) {
+    if (redirectsSoFar < 0 || redirectsSoFar >= kMSBDWebEngineMaxRedirects || ![to isKindOfClass:[NSURL class]] || !to.host.length) return NO;
+    NSString *s = to.scheme.lowercaseString, *f = [NSURL URLWithString:[firstURL isKindOfClass:[NSString class]] ? firstURL : @""].scheme.lowercaseString;
+    if ([s isEqualToString:@"https"]) return YES;
+    return [s isEqualToString:@"http"] && [f isEqualToString:@"http"];
+}
+// An answer's stated length (NSURLResponse expectedContentLength, -1 when it says none) for a body that starts at byte `have` of a `total`-byte
+// pin: none, or exactly the rest.
+static inline BOOL MSBDWebEngineLengthOK(long long expected, long long have, long long total) {
+    if (expected < 0) return YES;
+    return have >= 0 && have < total && expected == total - have;
+}
+// The next `len` bytes still fit in the pin after `have` (overflow-safe): a body without a stated length is cut where the pin ends.
+static inline BOOL MSBDWebEngineChunkFits(long long have, long long len, long long total) {
+    return have >= 0 && len >= 0 && have <= total && len <= total - have;
+}
+// A 206 appended to a part of `have` bytes: its Content-Range from exactly there to the pin's last byte, of the pinned size ("/*" is not).
+static inline BOOL MSBDWebEngineRangeOK(NSString *header, long long have, long long total) {
+    long long f = -1, l = -1, t = -1;
+    return MSBDWebEngineContentRange(header, &f, &l, &t) && f == have && t == total && l == total - 1;
 }
 
 // ---- sha256 -----------------------------------------------------------------------------------------------------------------------------------
@@ -471,7 +499,46 @@ static inline NSString *MSBDWebEngineStateLine(NSDictionary *s, BOOL *working) {
         case MSBDWebEngineFailed: return [s[@"error"] length] ? s[@"error"] : @"The web engine could not be set up.";
         case MSBDWebEngineAbsent: break;
     }
-    return @"Downloads once with the first web app (about 114 MB)";
+    return [NSString stringWithFormat:@"Downloads once with the first web app (about %lld MB)", (kMSBDWebEngineSize + 500000) / 1000000];   // (the pin's size: 323)
+}
+
+// ---- 334 (323-F3): a web app opened before the engine of a new pin is set up ------------------------------------------------------------------
+// An update that moves the pin (1.9.0 -> 1.9.0.1: Reynard 0.22.1 -> 0.25.1) rebuilds every web app for the new engine at once (postinst refresh),
+// and the root helper's start, which the postinst runs right after it (and every boot), gets that engine by itself (msbdwebapp reconcile-start:
+// copied from a Reynard of exactly the pinned version, else the checked download; the earlier pin's engine stays until the new one is ready).
+// Until then a web app's icon cannot open: its engine folder is not there yet, and the app ends at once. SpringBoard, at a web app's end with the
+// pinned engine not ready (MSBDWebAppDock.m): shows where the engine is (Settings' own sentence) and, when nothing works on it now -- no working
+// state written in the last 30 s; the tool writes one at least every 3 s while it works -- and it has not asked in the last minute, asks the tool
+// to get it (Settings' Download Again request).
+typedef NS_ENUM(int, MSBDWebEngineOpenAction) { MSBDWebEngineOpenNothing = 0, MSBDWebEngineOpenShow = 1, MSBDWebEngineOpenGet = 2 };
+#define kMSBDWebEngineWorkFresh 30.0
+#define kMSBDWebEngineAskAgain  60.0
+static inline double MSBDWebEngineStateAt(NSDictionary *s) { return [s[@"at"] isKindOfClass:[NSNumber class]] ? [s[@"at"] doubleValue] : 0; }
+static inline BOOL MSBDWebEngineWorkingNow(NSDictionary *s, double now) {   // (now: seconds since 1970, as the state's "at")
+    BOOL working = NO;
+    MSBDWebEngineStateLine(s, &working);
+    double age = now - MSBDWebEngineStateAt(s);
+    return working && age > -5.0 && age < kMSBDWebEngineWorkFresh;
+}
+static inline MSBDWebEngineOpenAction MSBDWebEngineOpenNeed(BOOL engineReady, NSDictionary *state, double now, double lastAsk) {
+    if (engineReady) return MSBDWebEngineOpenNothing;
+    if (MSBDWebEngineWorkingNow(state, now)) return MSBDWebEngineOpenShow;
+    if (lastAsk > 0 && now - lastAsk > -5.0 && now - lastAsk < kMSBDWebEngineAskAgain) return MSBDWebEngineOpenShow;
+    return MSBDWebEngineOpenGet;
+}
+// The alert's title, and its message (updated once a second while it is up): Settings' sentence for the state, "Getting the web engine…" while
+// SpringBoard's ask has no newer state yet; once ready, open the app again.
+static inline NSString *MSBDWebEngineOpenTitle(NSString *appName) {
+    return [NSString stringWithFormat:@"“%@” can't open yet", appName.length ? appName : @"Web App"];
+}
+static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineReady, NSDictionary *state, double askedAt) {
+    NSString *name = appName.length ? appName : @"Web App";
+    if (engineReady) return [NSString stringWithFormat:@"The web engine is ready. Open “%@” again.", name];
+    BOOL working = NO;
+    NSString *line = MSBDWebEngineStateLine(state, &working);
+    if (askedAt > 0 && MSBDWebEngineStateAt(state) < askedAt) { line = @"Getting the web engine…"; working = YES; }
+    if (!working) return line;   // (failed: its reason; Settings > Web Apps has Download Again)
+    return [NSString stringWithFormat:@"%@\n\nThis version of MacStatusBar&Dock runs web apps on a newer web engine. “%@” opens once it is set up.", line, name];
 }
 
 #define kMSBDWebEnginePrefDir   "GeckoView.framework/Frameworks/defaults/pref"

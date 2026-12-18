@@ -20,6 +20,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #import "../../common/LineSwitch.h"
+#import "../../common/OwnPageState.h"   // (305: the stock status bar, MacStatusBar's switch and the engine Report a Problem names, as the other pages read them)
 #pragma clang diagnostic pop
 
 @interface PSTableCell (MSBRefresh)
@@ -407,9 +408,17 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 	NSMutableArray<NSString *> *appRowIDs = [NSMutableArray array];
 	NSUInteger jetRowCount = 0;
 
+	// 305 (KT 17 Dec): Diagnostics (the crash reporter) and Activity Monitor's Show in App Library came here from the Status Bar page. They are
+	// MacStatusBar's (its SpringBoard part runs them): left out while MacStatusBar is off and with the stock status bar, as that page left them
+	// out (common/OwnPageRows.h MSBDOptPerfBarRowsShown; the Settings search the same). Report a Problem stays always.
+	BOOL barRows = MSBDOptPerfBarRowsShown(MSBDLineEnabled(@"MacStatusBar"), MSBDStockBarStored());
+	BOOL skippingGroup = NO;
+
 	NSMutableArray *out = [NSMutableArray arrayWithCapacity:specs.count + 14];
 	for (PSSpecifier *sp in specs) {
 		NSString *ident = sp.identifier;
+		if (sp.cellType == PSGroupCell) skippingGroup = !barRows && MSBDOptPerfBarGroup(ident);
+		if (skippingGroup) continue;
 		if ([ident isEqualToString:@"OP_PREWARM_APPS"] && !showPrewarm) continue;
 		if ([ident isEqualToString:@"OP_KEEP_TAILSPIN_OFF"] && !showTailspin) continue;
 		if (([ident isEqualToString:@"OP_ADVDIAG_GROUP"] || [ident isEqualToString:@"OP_ADVANCED_DIAGNOSTICS"]) && !MSBD_ADVDIAG_SHIPPED) continue;   // (held: no row)
@@ -624,6 +633,12 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 			[self reloadSpecifiers];
 		});
 	}
+}
+
+// Report a Problem (305: here since 1.9.0.1, from the Status Bar page): the GitHub issue link with the engine that really runs, as that page gave it.
+- (void)msb_reportProblem:(PSSpecifier *)specifier {
+	NSString *engine = MSBDEngineShownWithoutRow();
+	MSBDOpenReport(MSBDReportProblemURL([engine isKindOfClass:[NSString class]] && ![engine isEqualToString:@"none"] ? engine : nil));
 }
 
 - (void)msb_openActivityMonitor:(PSSpecifier *)spec {
