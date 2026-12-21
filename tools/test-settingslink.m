@@ -140,6 +140,28 @@ int main(void) {
         for (uint32_t target = 0; target < places.count; target++) Expect(MSBDPageLink(target), YES, places[target]);
         Expect(MSBDPageLink(2), NO, @"prefs:root=MAC_WINDOWS&path=WINDOW_ENGINE");
         Expect(MSBDPageLink(5), NO, @"prefs:root=MAC_LOCK_SCREEN");
+        // MSBDSettingsLinkAction: how SpringBoard sends an arbitrary Settings link across window modes and engines
+        for (int front = 0; front < 2; front++) for (int full = 0; full < 2; full++) for (int win = 0; win < 2; win++) {
+            checks++;
+            if (MSBDSettingsLinkAction(YES, YES, front, full, win, 0) != MSBDSettingsLinkOpenNow) {
+                fails++; printf("FAIL Stage Manager windowed link must open in one step (front %d full %d win %d)\n", front, full, win);
+            }
+        }
+        // Third-party window engine (smEngine == NO, windowed == YES): warm window opens once at attempt 0; cold launches at attempt 0, waits until window ready or attempt 30
+        checks++; if (MSBDSettingsLinkAction(YES, NO, NO, NO, YES, 0) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL warm third-party window must open once at attempt 0\n"); }
+        checks++; if (MSBDSettingsLinkAction(YES, NO, YES, NO, NO, 0) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL front Settings must open once at attempt 0\n"); }
+        checks++; if (MSBDSettingsLinkAction(YES, NO, NO, NO, NO, 0) != MSBDSettingsLinkLaunchWindowAndWait) { fails++; printf("FAIL cold third-party window must launch and wait at attempt 0\n"); }
+        checks++; if (MSBDSettingsLinkAction(YES, NO, NO, NO, NO, 5) != MSBDSettingsLinkWait) { fails++; printf("FAIL third-party window not ready at attempt 5 must wait\n"); }
+        checks++; if (MSBDSettingsLinkAction(YES, NO, NO, NO, YES, 5) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL third-party window ready at attempt 5 must open now\n"); }
+        checks++; if (MSBDSettingsLinkAction(YES, NO, NO, NO, NO, 30) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL third-party window timeout at attempt 30 must open now\n"); }
+        // Stage Manager with Open Apps as Windows off (windowed == NO, smEngine == YES): full screen settled opens once; otherwise zooms full screen then opens (ignoring frontApp window tile)
+        checks++; if (MSBDSettingsLinkAction(NO, YES, YES, NO, NO, 0) != MSBDSettingsLinkFullScreenThenOpen) { fails++; printf("FAIL Stage Manager window tile with frontApp YES must still zoom full screen first\n"); }
+        checks++; if (MSBDSettingsLinkAction(NO, YES, NO, NO, NO, 0) != MSBDSettingsLinkFullScreenThenOpen) { fails++; printf("FAIL Stage Manager cold full-screen link must zoom full screen then open\n"); }
+        checks++; if (MSBDSettingsLinkAction(NO, YES, NO, YES, NO, 0) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL Stage Manager already full screen and settled must open immediately\n"); }
+        // Non-Stage-Manager with Open Apps as Windows off (windowed == NO, smEngine == NO)
+        checks++; if (MSBDSettingsLinkAction(NO, NO, NO, NO, YES, 0) != MSBDSettingsLinkLaunchFullScreenAndWait) { fails++; printf("FAIL non-SM full-screen link with Settings not front must open full screen and wait\n"); }
+        checks++; if (MSBDSettingsLinkAction(NO, NO, NO, NO, NO, 4) != MSBDSettingsLinkWait) { fails++; printf("FAIL non-SM full-screen link waiting for front at attempt 4\n"); }
+        checks++; if (MSBDSettingsLinkAction(NO, NO, YES, NO, NO, 4) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL non-SM full-screen link once front at attempt 4 must open now\n"); }
     }
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;

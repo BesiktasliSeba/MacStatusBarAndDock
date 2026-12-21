@@ -1252,6 +1252,7 @@ MSBD_INTERNAL BOOL MSBDCoreDeskCoverSheetShown(void) { return DMCoverSheetShown(
 MSBD_INTERNAL int MSBDCoreDeskDockSideNow(CGSize screen) { return DMDockSideNow(screen); }
 MSBD_INTERNAL UIScreen *MSBDCoreDeskExternalScreenOf(UIView *v) { return DMExternalScreenOf(v); }
 MSBD_INTERNAL BOOL MSBDCoreDeskFocusLock18OK(void) { return DMFocusLock18OK(); }
+MSBD_INTERNAL BOOL MSBDCoreDeskFrontWindowTakesKeys(NSString *why) { return DMFrontWindowTakesKeysNow(why); }
 MSBD_INTERNAL BOOL MSBDCoreDeskHardwareKeyboardAttached(void) { return DMHardwareKeyboardAttached(); }
 MSBD_INTERNAL BOOL MSBDCoreDeskIsZetsuWindow(id v) { return DMIsZetsuWindow(v); }
 MSBD_INTERNAL id MSBDCoreDeskKeyboardFocusController(void) { return DMKeyboardFocusController(); }

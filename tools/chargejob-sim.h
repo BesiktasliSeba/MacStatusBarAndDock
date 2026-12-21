@@ -135,6 +135,9 @@ static int SimAfterHold(int seconds) { return seconds > 0 && gSimHoldEndedAt > 0
 // 0x0 / 0x0): nothing held, no reason bit, no charge going in; the battery gives this much (mA) while nothing holds it. 0: an adapter that charges.
 static int gSimWeakMA;
 static int gSimSourceAway;   // an under-powered hub's power collapsed: the cable in, nothing coming from it (SimHubStep, below)
+// 400: a transient cable-bit dip (AppleRawExternalConnected 0) while AdapterDetails keeps describing the scenario's own adapter (B.watts, B.family):
+// 0 s / ~1 s on Smart Connector keyboard pass-through idle contract steps, or 3-4 s on a collapsing hub before AdapterDetails updates to 3 W, kind 0.
+static int gSimReadAway, gSimReadAwayKeepExt;
 static int SimCharging(void) { SimHoldSeen(); return B.cable && !gSimSourceAway && !SimCutTakes() && !SimHoldTakes() && !SimAfterHold(gSimPostHoldWait) && B.soc < 100 && !gSimWeakMA; }
 static int gSimShortMA;   // more load than the adapter carries: what the battery gives under a hold
 static int SimAmperage(void) { return SimCharging() ? B.chargeMA : (!B.cable || gSimSourceAway || SimCutTakes()) ? -B.loadMA : gSimWeakMA && !SimHoldTakes() ? -gSimWeakMA : -gSimShortMA; }
@@ -166,7 +169,7 @@ static NSDictionary *SimBatteryProps(void) {
 }
 static NSDictionary *SimBatteryPropsAll(void) {
     int soc = (int)(B.soc + 0.5);
-    int raw = (B.smc ? (B.cable && B.allowInflow) : B.cable) && !gSimSourceAway;   // (the SMC iPads read the cable as out during a cut)
+    int raw = (B.smc ? (B.cable && B.allowInflow) : B.cable) && !gSimSourceAway && !gSimReadAway;   // (the SMC iPads read the cable as out during a cut)
     uint64_t reason = 0; long long inhibit = 0;
     // (a hold: powerd's ChargeInhibit 0x4000 on the M1, iPadOS's charge limit 0x1000000 on the A12Z (our policy at 92 % and 97 %),
     //  PredictiveChargingInhibit 0x8000 on the PMU iPads; for gSimHoldBitLinger s after it ends too)
@@ -187,7 +190,7 @@ static NSDictionary *SimBatteryPropsAll(void) {
                      : B.cable || gSimAdapterKept ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
                      : gSimUnpluggedAdapter == 1 ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"orion" }
                                : @{ @"Watts": @0, @"FamilyCode": @0, @"Description": @"batt" };
-    return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway && !lingers ? YES : NO),
+    return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway && (!gSimReadAway || gSimReadAwayKeepExt) && !lingers ? YES : NO),
               @"IsCharging": @(SimCharging() ? YES : NO), @"FullyCharged": @(soc >= 100 && B.cable ? YES : NO), @"Amperage": @(SimAmperage()),
               @"ChargerData": cd, @"AdapterDetails": ad };
 }

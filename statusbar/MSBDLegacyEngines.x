@@ -586,7 +586,9 @@ static void DMAerialCheckItWorked(NSString *bundleID) {
         if (![[DMFrontApp() bundleIdentifier] isEqualToString:bundleID]) DMOpenFullScreen(bundleID);
     });
 }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372: MSBDWebAppDock.m)
 static void DMAerialTrigger(NSString *bundleID, CGRect frame) {
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372: before DMAerialCheckItWorked, which would mark Aerial broken after 3 s)
     if (!DMAppNeedsFullScreen(bundleID)) DMAerialCheckItWorked(bundleID);   // (a full-screen-only app is never asked for, so no window is expected)
     if (DMAppNeedsFullScreen(bundleID)) {
         DMLog([NSString stringWithFormat:@"[fullscreenonly] %@ cannot live in a window: opened full screen instead of an Aerial window", bundleID]);
@@ -1497,6 +1499,7 @@ static void DMZetsuAskWhenClosed(NSString *bundleID) {
     DMZetsuLaunch(bundleID);
 }
 static void DMZetsuLaunch(NSString *bundleID) {
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372d: its profile was last used with a newer web engine)
     if (DMAppNeedsFullScreen(bundleID)) {
         DMLog([NSString stringWithFormat:@"[fullscreenonly] %@ cannot live in a window: opened full screen instead of a Zetsu window", bundleID]);
         dispatch_async(dispatch_get_main_queue(), ^{ DMOpenFullScreen(bundleID); });
@@ -5786,6 +5789,7 @@ static NSString *DMIconViewApp(id iconView) {
         return;
     }
     NSString *tapped = DMIconViewApp(self);
+    if (tapped.length && MSBDWebAppEngineBlocksOpen(tapped)) return;   // (372: before mutating restore/quit state or letting Aerial open a window)
     BOOL library = tapped.length && DMLibraryVisible();
     { extern void DMNoteOpenedBeforeRestore(NSString *); DMNoteOpenedBeforeRestore(tapped); DMPrewarmQuitClear(tapped); }
     if (DMAerialToggleOn()) {
@@ -5914,6 +5918,7 @@ static void DMInstallAppExitForget(void) {
 // watches existing windows) flipped size mid-launch and reliably hung at least one app (Sofascore) hard enough to trip its 30 s launch watchdog — so the
 // size is sent before the app is even told to open, the same way it would have seen it from the very first call, never switching under it.
 + (void)triggerAerialForBundle:(NSString *)bundleID withFrame:(CGRect)frame {
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372d: its profile was last used with a newer web engine)
     if (bundleID.length) DMSendWindowSize(bundleID, CGSizeMake(frame.size.width, MAX(0, frame.size.height - kStageBarHeight)));
     %orig;
 }
@@ -9040,6 +9045,7 @@ static void DMRepairShrunkenStage(UIView *stage) {
     if ([stage respondsToSelector:fit]) ((void (*)(id, SEL))objc_msgSend)(stage, fit);
     DMRefitStageScene(stage);
 }
+#include "A5EdgeMemory.h"   // (a window at a screen side: Aerial's remembered frame kept at its place, 385)
 static void DMAerial5Watch(void) {
     if (gAerialFlavor != 5 || DMActiveEngine() != DMEngineAerial) { gA5CatchOn = NO; return; }
     gA5ThemeOff = DMTestFlag("/tmp/msb-a5-notheme");
@@ -9072,7 +9078,12 @@ static void DMAerial5Watch(void) {
             // (a sub-point difference is float rounding of the frame, not a nudge: it was "put back" 4 times a second forever -- iPad 2, y 30.666...664 vs ...686)
             BOOL nudged = fabs(f0.size.width - want.size.width) < 0.5 && fabs(f0.size.height - want.size.height) < 0.5 && (fabs(f0.origin.x - want.origin.x) > 0.01 || fabs(f0.origin.y - want.origin.y) > 0.01)
                           && fabs(f0.origin.x - want.origin.x) <= gA5Insets.left + 0.5 && fabs(f0.origin.y - want.origin.y) <= 0.5;
-            if (nudged) DMEnforceStageFrame(st, @"Aerial's pull back onto the screen");
+            if (nudged) { DMEnforceStageFrame(st, @"Aerial's pull back onto the screen"); f0 = st.frame; f0.origin.y -= DMAutoHideShiftOf(st); }
+            // (and Aerial's remembered frame set to that place: it remembered x 0, and every raise slid the window there in an animation before this
+            //  put it back -- the window shook at each switch, 385, A5EdgeMemory.h. A window at its place past a side by the margin, shown and still)
+            if (!st.hidden && CGAffineTransformIsIdentity(st.transform) && !DMStageMinimized(st) && ![objc_getAssociatedObject(st, kStageClosingKey) boolValue]
+                && MSBDA5EdgeKeepsMemory(want, f0, [UIScreen mainScreen].bounds.size, MAX(gA5Insets.left, gA5Insets.right)))
+                DMAerial5SyncState(st, want);
         }
         CGRect f = st.frame;
         if (!DMA5ChipFlag(st) && !st.hidden && f.size.width >= 150.0 && f.size.height >= 150.0 && CGAffineTransformIsIdentity(st.transform) && ![objc_getAssociatedObject(st, kA5ChipHiddenKey) boolValue])

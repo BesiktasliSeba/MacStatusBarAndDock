@@ -2003,17 +2003,19 @@ static void DMBattOpenSettings(NSString *group, NSString *why) { DMOpenURL(MSBDB
 // toward its target (common/ChargeEstimateTarget.h: 100%, or the Charge Limit it charges to), each whole percent is timed on a clock that keeps
 // counting while the iPad sleeps (DMBattEstClock) and learned into a history kept in our own folder (MSBD_EST_PATH: never a preferences domain), and
 // the menu adds up what is left, at its top: under Battery and the level, above the power source, where a Mac's battery menu shows its time until
-// fully charged (macOS 15's ControlCenter Battery strings, Apple's Mac User Guide). A hold, a pause, a reason
-// why the iPad is not charging, or the target reached: no line,
-// and the watch starts over (nothing of the pause learned). On unless switched off (on by default, as on a Mac; MSBD_EST_KEY, read with
-// Battery Menu's own switch: DMBattApplyPref; Battery Menu off = this off too); off, nothing is timed, read or written. Its state lives on the main queue only; the file is read
-// and written on its own queue, from a copy made on the main queue.
+// fully charged (macOS 15's ControlCenter Battery strings, Apple's Mac User Guide). Plugged in and not gaining (1.9.1: no charge going in for 3
+// minutes, or the level falling; iPadOS's charging flag alone reads 1 then): one plain "Not Charging" line in that place until the level really
+// rises, and the job's "Charging to 80%" left out under it; a shorter pause keeps the percent under way timed, a fall is never learned
+// (common/ChargeEstimate.h MSBDEstObserve). A hold, a reason why the iPad is not charging, or the target reached: no line, and the watch starts
+// over. On unless switched off (on by default, as on a Mac; MSBD_EST_KEY, read with Battery Menu's own switch: DMBattApplyPref; Battery Menu off
+// = this off too); off, nothing is timed, read or written. Its state lives on the main queue only; the file is read and written on its own queue,
+// from a copy made on the main queue.
 #define MSBD_EST_KEY "batteryTimeUntilFull"
 #define MSBD_EST_PATH "/var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/ChargeEstimateHistory.plist"
 static BOOL gBattEstOn = NO, gBattEstLoaded = NO;   // (main queue)
 static unsigned gBattEstGen = 0;                    // (moves on at each switch: a read of the file that comes back late is dropped)
 static MSBDEstHistory gBattEst;
-static MSBDEstTracker gBattEstTrack = { -1, 0, 0 };
+static MSBDEstTracker gBattEstTrack = MSBD_EST_TRACKER_INIT;
 static dispatch_queue_t DMBattEstQueue(void) {
     static dispatch_queue_t q;
     static dispatch_once_t once;
@@ -2069,44 +2071,52 @@ static void DMBattEstApplyPref(BOOL on) {
         DMBattMenuChanged();
     });
 }
-// What a percent takes at the current going in now (seconds; NAN without the battery service, or nothing going in): the raw capacities where the
-// battery service has them, else (PMU iPads) the design capacity filled to the level shown.
-// Read one key at a time through the level's own read (DMBattReadKey: integers only), as the rest of the battery menu reads the service.
-static double DMBattEstLive(DMBattInfo b) {
+// What a percent takes at the current going in now (seconds; NAN without the battery service, or nothing going in), and whether charge goes in
+// (*gain, common/ChargeEstimate.h MSBDEstGain: from the current where the service has it, else the charging flag). The current first; the
+// capacities only while charge goes in: the raw ones where the battery service has them, else (PMU iPads) the design capacity filled to the
+// level shown. Read one key at a time through the level's own read (DMBattReadKey: integers only), as the rest of the battery menu reads the service.
+static double DMBattEstLive(DMBattInfo b, int *gain) {
+    *gain = MSBDEstGain(0, 0, b.charging);
     if (gBattFrom != kDMBattFromService) return NAN;
     io_service_t s = DMBattService(NULL);
     int rawMax = 0, rawCur = 0, amp = 0;
-    BOOL raw = DMBattReadKey(s, @"AppleRawMaxCapacity", NO, &rawMax) && rawMax > 0 && DMBattReadKey(s, @"AppleRawCurrentCapacity", NO, &rawCur);
     BOOL cur = (DMBattReadKey(s, @"InstantAmperage", NO, &amp) && amp != 0) || DMBattReadKey(s, @"Amperage", NO, &amp);
+    if (cur) *gain = MSBDEstGain(1, amp, b.charging);
+    if (!cur || amp <= 0) return NAN;
+    BOOL raw = DMBattReadKey(s, @"AppleRawMaxCapacity", NO, &rawMax) && rawMax > 0 && DMBattReadKey(s, @"AppleRawCurrentCapacity", NO, &rawCur);
     if (!raw) {
         if (!DMBattReadKey(s, @"DesignCapacity", NO, &rawMax) || rawMax <= 0) return NAN;
         rawCur = (int)lround(rawMax * b.percent / 100.0);
     }
-    if (!cur || amp <= 0) return NAN;
     return MSBDEstLiveSecondsPerPercent(rawMax, rawCur, amp, b.percent);
 }
-// The target now (0: no line, nothing timed) and a reading fed to the watch: a whole percent toward the target is learned and kept.
+// The target now (0: the estimate's place closed, nothing timed) and a reading fed to the watch: a whole percent toward the target is learned and kept.
 static int DMBattEstTarget(DMBattInfo b, uint64_t word, int whyNow) {
-    return MSBDEstTarget(gBattEstOn, b.known, b.onAC, b.charging, b.percent, whyNow, MSBDBattOurHold(word), word);
+    return MSBDEstTarget(gBattEstOn, b.known, b.onAC, b.percent, whyNow, MSBDBattOurHold(word), word);
 }
-static void DMBattEstFeed(DMBattInfo b, int target) {
+static void DMBattEstFeed(DMBattInfo b, int target, int gain, double live) {
     if (!gBattEstOn || !gBattEstLoaded) return;
-    if (MSBDEstObserve(&gBattEstTrack, &gBattEst, target > 0, b.percent, DMBattEstClock())) DMBattEstSave();
+    if (MSBDEstObserve(&gBattEstTrack, &gBattEst, target > 0, gain, b.charging, live, b.percent, DMBattEstClock())) DMBattEstSave();
 }
 // The power sources' note (main queue; it comes as the level moves, locked too), with the reading DMBattWhyNote just made: nothing read again,
-// nothing at all while off. It times only while iPadOS says the iPad is charging (the service's IsCharging), when no reason why it is not
-// charging applies (common/ChargeWhy.h MSBDBattWhyFirst: none while charging), so no reason is read here; the job's word only for its target.
+// nothing at all while off. No reason and no current read here: the level and the charging flag only (common/ChargeEstimate.h MSBDEstGain: the
+// flag 0 says no charge goes in, 1 says nothing, as it reads 1 while the battery gives charge out); the job's word for its target and its hold.
 static void DMBattEstSeen(DMBattInfo b) {
     if (!gBattEstOn) return;
     uint64_t word = 0;
 #if MSBD_BATT_CHARGE
-    if (b.known && b.onAC && b.charging && DMBattChargeJob()) word = DMBattChargeWord();
+    if (b.known && b.onAC && DMBattChargeJob()) word = DMBattChargeWord();
 #endif
-    DMBattEstFeed(b, DMBattEstTarget(b, word, kMSBDWhyNone));
+    DMBattEstFeed(b, DMBattEstTarget(b, word, kMSBDWhyNone), MSBDEstGain(0, 0, b.charging), NAN);
 }
-static int DMBattEstLine(DMBattInfo b, int target, char *buf, size_t n) {
-    if (!gBattEstOn || !gBattEstLoaded || target <= 0) return 0;
-    return MSBDEstLine(MSBDEstSecondsTo(&gBattEst, b.percent, DMBattEstLive(b), target), target, buf, n);
+// The estimate's place with the menu built (common/ChargeEstimateTarget.h MSBDEstSlotLine: the time until the target, "Not Charging", or none),
+// this reading fed to the watch first; the current read only while the place is open.
+static int DMBattEstSlot(DMBattInfo b, int target, char *buf, size_t n) {
+    if (!gBattEstOn || !gBattEstLoaded) return kMSBDEstSlotNone;
+    int gain = MSBDEstGain(0, 0, b.charging);
+    double live = target > 0 ? DMBattEstLive(b, &gain) : NAN;
+    DMBattEstFeed(b, target, gain, live);
+    return MSBDEstSlotLine(&gBattEst, &gBattEstTrack, b.percent, live, target, buf, n);
 }
 
 static NSArray *DMBattMenuItems(NSString **signatureOut) {
@@ -2125,22 +2135,21 @@ static NSArray *DMBattMenuItems(NSString **signatureOut) {
     // the job's line, or why iPad is not charging in its place (1.8.8.1), with or without the job; none under its hold and for 3 minutes after it
     MSBDBattWhyOurs(&gBattWhyClock, CACurrentMediaTime(), MSBDBattOurHold(word));
     MSBDBattWhyIn why = DMBattWhyRead(b);
-    char line[96] = "", after[96] = "";
+    char line[96] = "", after[96] = "", est[96] = "";
     int whyNow = MSBDBattWhyDecide(why);
-    if (MSBDBattMenuLine(word, b.percent, whyNow, why.watts, line, sizeof line)) [items addObject:[[DMBattInfoRow alloc] initWithText:@(line)]];
+    // Show Time Until Full (1.8.9.6): at the top, right under Battery and the level, above the power source (a Mac's place for it); "Not Charging"
+    // there while plugged in and not gaining (1.9.1), and then no "Charging to 80%" under it (MSBDEstJobLineStays); none while held, for a reason,
+    // or at the target
+    int target = DMBattEstTarget(b, word, whyNow);
+    int slot = DMBattEstSlot(b, target, est, sizeof est);
+    if (MSBDEstJobLineStays(slot, word) && MSBDBattMenuLine(word, b.percent, whyNow, why.watts, line, sizeof line)) [items addObject:[[DMBattInfoRow alloc] initWithText:@(line)]];
     if (MSBDBattMenuLineAfter(word, b.percent, whyNow, why.watts, after, sizeof after)) [items addObject:[[DMBattInfoRow alloc] initWithText:@(after)]];   // ("Charging Can't Be Paused" after its reason)
     [sig appendFormat:@"%d%s|%s|", job, line, after];
-    {   // Show Time Until Full (1.8.9.6): at the top, right under Battery and the level, above the power source (a Mac's place for it); none while
-        // held, paused or at the target
-        int target = DMBattEstTarget(b, word, whyNow);
-        DMBattEstFeed(b, target);
-        char est[96] = "";
-        if (DMBattEstLine(b, target, est, sizeof est)) {
-            DM_FEATURE_MARK("battery-time-until-full");
-            [items insertObject:[[DMBattInfoRow alloc] initWithText:@(est)] atIndex:1];   // ("1 hour 20 minutes until 100%", "45 minutes until 80%")
-        }
-        [sig appendFormat:@"e%s|", est];
+    if (slot != kMSBDEstSlotNone) {
+        DM_FEATURE_MARK("battery-time-until-full");
+        [items insertObject:[[DMBattInfoRow alloc] initWithText:@(est)] atIndex:1];   // ("1 hour 20 minutes until 100%", "45 minutes until 80%", "Not Charging")
     }
+    [sig appendFormat:@"e%s|", est];
     if (DMBattLPMHow(NULL, NULL) != kDMBattLPMNone) {
         BOOL lpm = DMBattLowPowerOn();
         [items addObject:[NSNull null]];

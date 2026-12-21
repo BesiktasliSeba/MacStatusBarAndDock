@@ -27,6 +27,7 @@
 #include <string.h>
 #include <ctype.h>
 #include <strings.h>
+#include <sys/stat.h>
 
 #ifndef MSBD_SI_ON         // (hold switch, 1.8.9.9: always on for everyone, no Settings switch (KT 10 Dec). 0 = Apple's stock page everywhere.
 #define MSBD_SI_ON       1 //  1.8.9.8's switch key is never read again: a value stored by 1.8.9.8 changes nothing)
@@ -71,6 +72,8 @@ enum MSBDSIKind { kMSBDSIJailbreak = 1, kMSBDSITweaks = 2, kMSBDSIPackages = 3, 
 #endif
 #define MSBD_SI_WEBENGINE_DIR "/var/jb/var/lib/macstatusbaranddock/engine"   // (= common/WebEngine.h kMSBDWebEngineRoot; the Mac test checks)
 #define MSBD_SI_WEBENGINE_ICON_APP "com.minh-ton.Reynard"                     // (= kMSBDReynardBundleID: the engine row's icon when Reynard is installed)
+#define MSBD_SI_WEBENGINE_INFO "Shared by your web apps"                      // (375: concise single-line vendor subtitle; never truncates in portrait)
+#define MSBD_SI_WEBAPPS_RECORD "/var/jb/var/lib/macstatusbaranddock/webapps.plist"   // (= common/WebAppRecord.h kMSBDWebAppRecordFile; the Mac test checks)
 
 // The folders tweaks install into, and the package managers' download folders (paths as a rootless jailbreak has them).
 static const char *const kMSBDSITweakDirs[] = {
@@ -164,6 +167,35 @@ static inline int MSBDSIFresh(uint64_t usedNow, uint64_t usedThen, int complete)
     uint64_t d = usedNow > usedThen ? usedNow - usedThen : usedThen - usedNow;
     return (double)d <= MSBD_SI_FRESH_DRIFT * (double)usedNow;
 }
+// (375) Which web-apps record a measurement was made against: a result made before a web app was added or removed is stale, so a just-made
+// web app shows at the first visit (never a cached list without it). present 0: there was no record (no web apps). A record is written anew
+// in its place (a new file: another inode), so inode, time and size name it.
+typedef struct { int present; uint64_t ino, sec, nsec, size; } MSBDSIRecordStamp;
+static inline MSBDSIRecordStamp MSBDSIRecordStampOfStat(const struct stat *st) {
+    MSBDSIRecordStamp s; memset(&s, 0, sizeof s);
+    if (st) { s.present = 1; s.ino = (uint64_t)st->st_ino; s.sec = (uint64_t)st->st_mtimespec.tv_sec; s.nsec = (uint64_t)st->st_mtimespec.tv_nsec;
+              s.size = (uint64_t)st->st_size; }
+    return s;
+}
+static inline MSBDSIRecordStamp MSBDSIRecordStampOfPath(const char *path) {
+    struct stat st;
+    return MSBDSIRecordStampOfStat(path && lstat(path, &st) == 0 ? &st : NULL);
+}
+static inline int MSBDSIRecordStampEqual(MSBDSIRecordStamp a, MSBDSIRecordStamp b) {
+    if (a.present != b.present) return 0;
+    return !a.present || (a.ino == b.ino && a.sec == b.sec && a.nsec == b.nsec && a.size == b.size);
+}
+// Is the published stamp (the state's "webapps" array: present, inode, seconds, nanoseconds, size) the record now? 0 for anything else.
+#ifdef __OBJC__
+static inline int MSBDSIRecordStampFromArray(id obj, MSBDSIRecordStamp *out) {
+    if (![obj isKindOfClass:[NSArray class]] || [obj count] != 5) return 0;
+    NSArray *a = obj;
+    for (id x in a) if (![x isKindOfClass:[NSNumber class]]) return 0;
+    if (out) { out->present = [a[0] intValue] ? 1 : 0; out->ino = [a[1] unsignedLongLongValue]; out->sec = [a[2] unsignedLongLongValue];
+               out->nsec = [a[3] unsignedLongLongValue]; out->size = [a[4] unsignedLongLongValue]; }
+    return 1;
+}
+#endif
 // The disk's used bytes as the Storage page counts them: the container's capacity minus what is free (statfs of the data volume: every volume of
 // the container gives the same figures, so the jailbreak's files on the Preboot volume are inside). Both sides use this for MSBDSIFresh.
 static inline uint64_t MSBDSIUsed(uint64_t blocks, uint64_t bavail, uint64_t bsize) {

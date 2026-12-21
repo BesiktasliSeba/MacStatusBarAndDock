@@ -35,6 +35,7 @@
 #include <errno.h>
 #include <string.h>
 #include <limits.h>
+#include "WebEngineAge.h"
 
 // ---- the pin (Reynard's official release; the fork's tools/sitemode/engine.lock) --------------------------------------------------------------
 #define kMSBDWebEngineTag           "0.25.1"
@@ -482,6 +483,8 @@ static inline NSDictionary *MSBDWebEngineStateFrom(id plist) {
     if (!([d[@"source"] isEqual:@""] || [d[@"source"] isEqual:@"own"] || [d[@"source"] isEqual:@"reynard"])) return nil;
     return d;
 }
+// (375) Why the web engine is being set up, in plain words, in every alert and sheet of the setup (no mechanism, no em dash).
+static inline NSString *MSBDWebEngineWhyLine(void) { return @"This version runs web apps on a newer, more secure web engine."; }
 // Settings' sentence for a state (and whether the work is under way: a progress row is shown while it is). `appCount`: web apps in the record.
 static inline NSString *MSBDWebEngineStateLine(NSDictionary *s, BOOL *working) {
     if (working) *working = NO;
@@ -538,7 +541,54 @@ static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineR
     NSString *line = MSBDWebEngineStateLine(state, &working);
     if (askedAt > 0 && MSBDWebEngineStateAt(state) < askedAt) { line = @"Getting the web engine…"; working = YES; }
     if (!working) return line;   // (failed: its reason; Settings > Web Apps has Download Again)
-    return [NSString stringWithFormat:@"%@\n\nThis version of MacStatusBar&Dock runs web apps on a newer web engine. “%@” opens once it is set up.", line, name];
+    return [NSString stringWithFormat:@"%@\n\n%@ “%@” opens once it is set up.", line, MSBDWebEngineWhyLine(), name];
+}
+
+// ---- 372: a web app must not start on an engine older than the one its profile was last used with ----------------------------------------------
+// The pure-C implementation lives in common/WebEngineAge.h (shared with loader/Loader.c's in-process pre-Gecko fail-safe): it follows
+// profiles.ini under Library/Application Support/.mozilla/firefox to each profile's compatibility.ini (with a safe fallback if profiles.ini is
+// absent), reads the installed engine's Gecko version from GeckoView.framework/Frameworks/platform.ini or application.ini (falling back to
+// kMSBDWebEngineGeckoVersion), and opens only profiles.ini and compatibility.ini with O_NOFOLLOW + O_NONBLOCK.
+static inline BOOL MSBDWebAppEngineIsOlderThanProfile(NSString *engineGecko, NSString *compatibilityIniText) {
+    if (![engineGecko isKindOfClass:[NSString class]] || ![compatibilityIniText isKindOfClass:[NSString class]]) return NO;
+    return MSBDWebAppEngineIsOlderThanCompatibilityIniC(engineGecko.UTF8String, compatibilityIniText.UTF8String, NULL, 0) != 0;
+}
+static inline NSString *MSBDWebAppEngineGeckoVersionAt(NSString *engineDir) {
+    char ver[64];
+    const char *dir = [engineDir isKindOfClass:[NSString class]] && engineDir.length ? engineDir.fileSystemRepresentation : NULL;
+    return MSBDWebAppReadEngineGeckoVersionC(dir, kMSBDWebEngineGeckoVersion, ver, sizeof(ver)) ? @(ver) : @kMSBDWebEngineGeckoVersion;
+}
+static inline BOOL MSBDWebAppContainerBlockedByEngineAge(NSString *container, NSString *engineDir, NSString **engineVerOut, NSString **profileVerOut) {
+    if (engineVerOut) *engineVerOut = nil;
+    if (profileVerOut) *profileVerOut = nil;
+    if (![container isKindOfClass:[NSString class]] || !container.length) return NO;
+    char eng[64], prof[64];
+    const char *dir = [engineDir isKindOfClass:[NSString class]] && engineDir.length ? engineDir.fileSystemRepresentation : NULL;
+    if (!MSBDWebAppReadEngineGeckoVersionC(dir, kMSBDWebEngineGeckoVersion, eng, sizeof(eng))) return NO;
+    if (!MSBDWebAppContainerBlockedByEngineAgeC(container.fileSystemRepresentation, eng, prof, sizeof(prof))) return NO;
+    if (engineVerOut) *engineVerOut = @(eng);
+    if (profileVerOut && prof[0]) *profileVerOut = @(prof);
+    return YES;
+}
+// 417 (K6): a web app whose engine is not there cannot start. Its bundle's Frameworks is our link to the engine's folder (msbdwebapp's
+// BuildBundle and reconcile), and with that folder absent (the engine of a new pin not set up yet, or its folder gone) dyld ends the app at once
+// ("Library not loaded: @rpath/XUL"), with a crash report each time. YES only for exactly that: the Frameworks entry is there and what it leads to
+// is not (ENOENT; a link is the only entry that can be there and lead nowhere). No entry, a real folder, a link that leads somewhere or any
+// other error: NO, the start goes on as before. Reads nothing, changes nothing; tools/test-webappenginelink.sh.
+static inline BOOL MSBDWebAppEngineLinkMissing(NSString *bundlePath) {
+    if (![bundlePath isKindOfClass:[NSString class]] || !bundlePath.length) return NO;
+    const char *fw = [bundlePath stringByAppendingPathComponent:@"Frameworks"].fileSystemRepresentation;
+    struct stat lst, st;
+    if (!fw || lstat(fw, &lst) != 0) return NO;
+    if (stat(fw, &st) == 0) return NO;
+    return errno == ENOENT;   // (417)
+}
+// The alert's words (plain, no mechanism, reassures that sign-ins are kept), in MSBDWebEngineOpenTitle/Message's style.
+static inline NSString *MSBDWebAppEngineAgeTitle(NSString *appName) {
+    return [NSString stringWithFormat:@"“%@” can't open", appName.length ? appName : @"Web App"];
+}
+static inline NSString *MSBDWebAppEngineAgeMessage(NSString *appName) {
+    return [NSString stringWithFormat:@"“%@” was last used with a newer web engine. Update MacStatusBar&Dock to open it. Your sign-ins are kept.", appName.length ? appName : @"Web App"];
 }
 
 #define kMSBDWebEnginePrefDir   "GeckoView.framework/Frameworks/defaults/pref"
@@ -547,6 +597,8 @@ static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineR
 // pref file that names it -- the bundled reject-only cookie banner rules (webapps/cookies/README.md).
 #define kMSBDWebEngineStartFile "msbd-webapps.cfg"
 #define kMSBDWebEngineStartPref "1-webapps-autoconfig.js"
+#define kMSBDWebEnginePacerFile "WebAppsPacer.sys.mjs"
+#define kMSBDWebAppSafeBrowsingCache "/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapps-safebrowsing"
 // Our files in an engine copy: { the package share's name, the place in the engine folder }. Put in after the official files' check (never
 // part of it), brought up to the package's at every later start of the tool (msbdwebapp OurFilesCurrent).
 static inline NSArray<NSArray<NSString *> *> *MSBDWebEngineOurFiles(void) {
@@ -554,7 +606,8 @@ static inline NSArray<NSArray<NSString *> *> *MSBDWebEngineOurFiles(void) {
              @[@"GeckoView-Info.plist", @"GeckoView.framework/Info.plist"],
              @[@kMSBDWebEnginePrefFile, @kMSBDWebEnginePrefDir "/" kMSBDWebEnginePrefFile],
              @[@kMSBDWebEngineStartPref, @kMSBDWebEnginePrefDir "/" kMSBDWebEngineStartPref],
-             @[@kMSBDWebEngineStartFile, @"GeckoView.framework/Frameworks/" kMSBDWebEngineStartFile]];
+             @[@kMSBDWebEngineStartFile, @"GeckoView.framework/Frameworks/" kMSBDWebEngineStartFile],
+             @[@kMSBDWebEnginePacerFile, @"GeckoView.framework/Frameworks/modules/" kMSBDWebEnginePacerFile]];
 }
 // The official engine ships Gecko's developer-build marker `.purgecaches`. Gecko reads it as "throw the startup caches away" at every
 // start and then tries to delete it, which a web app (mobile) can't do in the root's engine folder: every start compiled the engine's

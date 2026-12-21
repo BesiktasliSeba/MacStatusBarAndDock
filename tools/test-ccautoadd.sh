@@ -10,7 +10,7 @@ clang -O2 -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tca
 "$W/tca" crash-fixtures/installed   # (the real lists of the test iPads: private, a SKIP without them)
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-cat $W/m02/StatusBar.x ../statusbar/MSBDControlCenterToday.x > "$W/StatusBar-m06.x"
+cat $W/m02/StatusBar.x "${MSBD_TEST_CCAUTOADD:-../statusbar/MSBDControlCenterToday.x}" > "$W/StatusBar-m06.x"
 S="$W/StatusBar-m06.x"
 check "the marker is kept in our main preferences (MSB_DOMAIN), which the package's removal leaves" \
   "awk '/^static void DMCCAutoAddMark\\(/{f=1} f&&/CFPreferencesSetValue\\(.*MSB_DOMAIN/{print \"ok\"; exit} f&&/^}/{exit}' $S | grep -q ok && ! grep -n 'com.besiktasliseba.macstatusbar.plist' ../layout/DEBIAN/postrm ../layout/DEBIAN/prerm"
@@ -23,7 +23,9 @@ check "  ... and marked added only once the provider's list has it" \
 check "no room is kept for the version that found it (looked at again after an update)" \
   "grep -q 'if (!gCCAutoAddRoom) { DMCCAutoAddMark(kMSBDCCAutoAddNoRoom, version);' $S"
 check "measured while Control Center shows, looked at when it closes, in either status bar style" \
-  "grep -q 'DMCCAutoAddInit(); DMStockBarStart(); return; }' $S && grep -q '^    if (!DMCtorSkip(\"ccautoadd\")) DMCCAutoAddInit();' $S && awk '/^%group CCAutoAddWatch/{f=1} f&&/^- \\(void\\)_willPresent/{w=1} w&&/DMCCAutoAddMeasureNow\\(@\"Control Center open\"\\)/{m=1} f&&/^- \\(void\\)_didDismiss/{d=1} d&&/DMCCAutoAddClosed\\(@\"Control Center closed\"\\)/{c=1} f&&/^%end/{exit} END{exit !(m && c)}' $S && awk '/^static void DMCCAutoAddClosed\\(/{f=1} f&&/if \\(ramLooked\\) DMCCAutoAddDecide\\(when\\);/{a=NR} f&&/MSBDCCAutoAddCalcDecidesNow\\(YES, ramLooked, gCCAutoAdd == 2\\)/{b=NR} f&&/DMCCAutoAddCalcDecide\\(when\\);/{c=NR} f&&/^}/{exit} END{exit !(a && a<b && b<c)}' $S"
+  "grep -q 'DMCCAutoAddInit(); DMStockBarStart(); return; }' $S && grep -q '^    if (!DMCtorSkip(\"ccautoadd\")) DMCCAutoAddInit();' $S && awk '/^%group CCAutoAddWatch/{f=1} f&&/^- \\(void\\)_willPresent/{w=1} w&&/DMCCAutoAddMeasureNow\\(@\"Control Center open\"\\)/{m=1} f&&/^- \\(void\\)_didDismiss/{d=1} d&&/DMCCAutoAddClosed\\(@\"Control Center closed\"\\)/{c=1} f&&/^%end/{exit} END{exit !(m && c)}' $S && awk '/^static void DMCCAutoAddClosed\\(/{f=1} f&&/if \\(ramLooked\\) DMCCAutoAddDecide\\(when\\);/{a=NR} f&&/BOOL ramAdded = ramLooked && gCCAutoAddDidAdd;/{r=NR} f&&/MSBDCCAutoAddCalcDecidesNow\\(YES, ramLooked, ramAdded\\)/{b=NR} f&&/DMCCAutoAddCalcDecide\\(when\\);/{c=NR} f&&/^}/{exit} END{exit !(a && a<r && r<b && b<c)}' $S"
+check "  ... RAM & CPU's add result survives a synchronous confirm clearing gCCAutoAdd to 0" \
+  "awk '/^static void DMCCAutoAddDecide\\(/{f=1} f&&/gCCAutoAddDidAdd = NO;/{a=NR} f&&/gCCAutoAdd = 2; gCCAutoAddDidAdd = YES;/{b=NR} f&&/DMCCAutoAddConfirm\\(0\\);/{c=NR} f&&/^}/{exit} END{exit !(a && a<b && b<c)}' $S"
 check "  ... a close decides only on the measure of its own presentation (taken back at every present, used once)" \
   "awk '/^%group CCAutoAddWatch/{f=1} f&&/gCCAutoAddMeasured = NO;/{print \"ok\"; exit} f&&/^%end/{exit}' $S | grep -q ok && grep -q 'gCCAutoAddMeasured = NO;   // (one presentation' $S"
 check "18 adds nothing in this version: it only marks a tile that is there" \
@@ -64,4 +66,116 @@ check "  ... the removal takes it out of the 15-17 lists (files and SpringBoard'
   "grep -q 'removeObjectsInArray:@\\[kMSBDCCModuleID, kMSBDCCSSHModuleID, kMSBDCCCalculatorModuleID\\]' ../common/CCModuleList.h && grep -q 'removeObjectsInArray:@\\[kMSBDCCModuleID, kMSBDCCSSHModuleID, kMSBDCCCalculatorModuleID\\]' ../common/CCModuleRegister.h"
 check "  ... the crash guard has a title and an image line for its part (step 1b can leave it out)" \
   "grep -q '^title MacCalculator ' crashmap-rules.txt && grep -q '^image MacCalculator part$' crashmap-rules.txt"
+# ---- compiled runtime proof of DMCCAutoAddClosed with synchronous vs asynchronous provider ----
+CC_SRC="${MSBD_TEST_CCAUTOADD:-../statusbar/MSBDControlCenterToday.x}"
+SAN_FLAGS="-fsanitize=undefined -fno-sanitize-recover=undefined"
+if printf 'int main(void){return 0;}\n' | clang -x c - -O1 -fsanitize=address,undefined -o "$W/san_probe" >/dev/null 2>&1 && "$W/san_probe" >/dev/null 2>&1; then
+  SAN_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=undefined"
+fi
+fn() { awk -v s="$2" 'index($0, s) == 1 {f=1} f {print} f && /^}/ {exit}' "$1"; }
+run_close() {
+  local src="$1" dir="$2" san="$3"
+  mkdir -p "$dir"
+  {
+    fn "$src" 'static void DMCCAutoAddConfirm(int tries) {'
+    fn "$src" 'static void DMCCAutoAddDecide(NSString *when) {'
+    fn "$src" 'static void DMCCAutoAddClosed(NSString *when) {'
+  } > "$dir/ccautoadd-close-gen.h"
+  cat > "$dir/close.m" <<'EOF'
+#import <Foundation/Foundation.h>
+#import <objc/message.h>
+#import <objc/runtime.h>
+#include "CCAutoAdd.h"
+#define MSBD_PACKAGE_ID "com.besiktasliseba.macstatusbaranddock"
+#define DM_FEATURE_MARK(x) ((void)(x))
+#define dispatch_after(w, q, b) do { (void)(w); (void)(q); gDeferred++; (void)(b); } while (0)
+static int fails = 0, checks = 0;
+static void Expect(BOOL ok, const char *what) { checks++; if (!ok) { fails++; printf("FAIL  %s\n", what); } }
+@interface FakeProvider : NSObject
+@property (nonatomic, copy) NSArray *enabled, *disabled;
+@property (nonatomic) BOOL syncUpdate;
+@property (nonatomic) int saveCalls;
+- (NSArray *)orderedUserEnabledModuleIdentifiers;
+- (NSArray *)userDisabledModuleIdentifiers;
+- (void)setAndSaveOrderedUserEnabledModuleIdentifiers:(NSArray *)list;
+@end
+@implementation FakeProvider
+- (NSArray *)orderedUserEnabledModuleIdentifiers { return _enabled; }
+- (NSArray *)userDisabledModuleIdentifiers { return _disabled; }
+- (void)setAndSaveOrderedUserEnabledModuleIdentifiers:(NSArray *)list {
+    _saveCalls++;
+    if (_syncUpdate) _enabled = [list copy];
+}
+@end
+static FakeProvider *gProv;
+static NSMutableDictionary<NSString *, NSString *> *gMarks;
+static int gCCAutoAdd, gCCAutoAddCalc, gCCAutoAddUntold, gCalcDecideCalls, gDeferred;
+static BOOL gCCAutoAddDidAdd, gCCAutoAddMeasured, gCCAutoAddTold, gCCAutoAddRoom, gCCAutoAddBSC, gCCAutoAddCalcMeasured;
+static NSString *gCCAutoAddWhy, *gCCAutoAddKind;
+static NSArray *gCCAutoAddStartList;
+static void DMLog(NSString *s) { (void)s; }
+static id DMCCSettingsProvider(void) { return gProv; }
+static id DMCCGet(id t, NSString *sel) { SEL s = NSSelectorFromString(sel); return [t respondsToSelector:s] ? ((id (*)(id, SEL))objc_msgSend)(t, s) : nil; }
+static NSString *MSBDPackageVersionNoWait(const char *pid) { (void)pid; return @"1.9.1"; }
+static id DMCCAutoAddPref(NSString *k) { return gMarks[k]; }
+static void DMCCAutoAddMark(NSString *k, NSString *v) { if (v) gMarks[k] = v; else [gMarks removeObjectForKey:k]; }
+static BOOL DMCCMemoryMagicTileOurs(void) { return NO; }
+static BOOL DMCCRAMCPULoads(void) { return YES; }
+static void DMCCAutoAddCalcDecide(NSString *when) { (void)when; gCalcDecideCalls++; }
+#include "ccautoadd-close-gen.h"
+static void Reset(BOOL syncUpdate, BOOL ramRoom) {
+    gProv = [FakeProvider new]; gProv.enabled = @[@"com.apple.control-center.MuteModule"]; gProv.disabled = @[]; gProv.syncUpdate = syncUpdate;
+    gMarks = [NSMutableDictionary dictionary];
+    gCCAutoAdd = 1; gCCAutoAddDidAdd = NO; gCCAutoAddCalc = 1; gCCAutoAddUntold = 0; gCalcDecideCalls = 0; gDeferred = 0;
+    gCCAutoAddMeasured = YES; gCCAutoAddTold = YES; gCCAutoAddRoom = ramRoom; gCCAutoAddBSC = NO;
+    gCCAutoAddWhy = @"room"; gCCAutoAddKind = @"our Control Center"; gCCAutoAddStartList = gProv.enabled; gCCAutoAddCalcMeasured = YES;
+}
+int main(void) {
+    @autoreleasepool {
+        // 1. first install, synchronous provider updates list immediately -> Confirm clears gCCAutoAdd to 0; Calculator MUST wait for next close
+        Reset(YES, YES);
+        DMCCAutoAddClosed(@"close");
+        Expect(gProv.saveCalls == 1 && [gMarks[kMSBDCCAutoAddDone] isEqualToString:@"added"] && gCCAutoAdd == 0, "sync provider: RAM & CPU added and confirmed immediately");
+        Expect(gCalcDecideCalls == 0 && !gCCAutoAddCalcMeasured && gCCAutoAddCalc == 1, "sync provider: Calculator defers to next close despite gCCAutoAdd == 0");
+        // 2. next close after RAM & CPU confirmed: Calculator decides now
+        gCCAutoAddCalcMeasured = YES;
+        DMCCAutoAddClosed(@"close 2");
+        Expect(gCalcDecideCalls == 1, "next close: Calculator decides now");
+        // 3. asynchronous provider: gCCAutoAdd stays 2, Calculator still defers
+        Reset(NO, YES);
+        DMCCAutoAddClosed(@"close async");
+        Expect(gProv.saveCalls == 1 && gCCAutoAdd == 2 && gDeferred == 1 && gCalcDecideCalls == 0 && !gCCAutoAddCalcMeasured, "async provider: Calculator defers to next close");
+        // 4. RAM & CPU has no room (even with stale gCCAutoAddDidAdd = YES): entry reset clears it, Calculator decides in the same close
+        Reset(YES, NO); gCCAutoAddDidAdd = YES;
+        DMCCAutoAddClosed(@"close noroom");
+        Expect(gProv.saveCalls == 0 && [gMarks[kMSBDCCAutoAddNoRoom] isEqualToString:@"1.9.1"] && gCalcDecideCalls == 1, "RAM & CPU no room: stale gCCAutoAddDidAdd cleared, Calculator decides in same close");
+        // 5. RAM & CPU already done (update): Calculator decides in the same close
+        Reset(YES, YES); gCCAutoAdd = 0; gCCAutoAddDidAdd = YES;
+        DMCCAutoAddClosed(@"close update");
+        Expect(gProv.saveCalls == 0 && gCalcDecideCalls == 1, "update (RAM & CPU already done): Calculator decides now");
+        printf("test-ccautoadd (close): %d checks, %d failed\n", checks, fails);
+        return fails ? 1 : 0;
+    }
+}
+EOF
+  local flags="-O2 -fobjc-arc -Wall -Werror -Wno-unused-function -I$dir -I../common -framework Foundation"
+  [ -n "$san" ] && flags="$flags $SAN_FLAGS -fno-omit-frame-pointer"
+  clang $flags -o "$dir/close" "$dir/close.m" > "$dir/build" 2>&1 || { cat "$dir/build"; return 3; }
+  "$dir/close" > "$dir/out" 2>&1
+}
+if run_close "$CC_SRC" "$W/close-o2" ""; then cat "$W/close-o2/out"; else cat "$W/close-o2/out"; echo "FAIL  DMCCAutoAddClosed sync-confirm runtime (-O2)"; fails=1; fi
+if run_close "$CC_SRC" "$W/close-san" "1"; then cat "$W/close-san/out"; else cat "$W/close-san/out"; echo "FAIL  DMCCAutoAddClosed sync-confirm runtime (ASan+UBSan)"; fails=1; fi
+mtf_close() {
+  local name="$1" filter="$2"
+  "$filter" < "$CC_SRC" > "$W/mtf-close.x"
+  if cmp -s "$W/mtf-close.x" "$CC_SRC"; then echo "FAIL  made-to-fail ($name): copy did not change"; fails=1; return; fi
+  local d; d=$(mktemp -d "$W/close-mtf.XXXX")
+  local rc=0; run_close "$W/mtf-close.x" "$d" "" || rc=$?
+  if [ "$rc" = 1 ] && grep -q '^FAIL  ' "$d/out"; then echo "PASS  made-to-fail ($name): caught"
+  else echo "FAIL  made-to-fail ($name): not caught (rc $rc)"; fails=1; fi
+}
+mtf_sync() { sed 's/BOOL ramAdded = ramLooked && gCCAutoAddDidAdd;/BOOL ramAdded = gCCAutoAdd == 2;/'; }
+mtf_stale() { sed 's/    gCCAutoAddDidAdd = NO;/    \/\/ mutant: no reset/'; }
+mtf_close "sync confirm gCCAutoAdd == 2" mtf_sync
+mtf_close "stale gCCAutoAddDidAdd not cleared before decide" mtf_stale
 [ $fails = 0 ] && echo "test-ccautoadd: wiring checks pass" || { echo "test-ccautoadd: wiring checks FAILED"; exit 1; }

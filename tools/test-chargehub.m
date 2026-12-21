@@ -150,6 +150,7 @@ static void Now(void) { RealNotes(); SimRunDue(); SBLook(); AwaySeen(); }   // (
 static void FreshJobStatics(void) {
     memset(&gSmcTrust, 0, sizeof gSmcTrust); gSmcPort = -2; gSmcOutSaid = gSmcDoubtSaid = gAwakeRefusedSaid = NO; gSmcWatchArmed = NO;
     memset(&gBlips, 0, sizeof gBlips);
+    gUnstable = gUnstableLetGo = NO; gUnstableOutSince = gUnstableSteadySince = 0; memset(&gUnstableAdapter, 0, sizeof gUnstableAdapter);
     gCutStarted = gCutEndedOut = gOwnCutEnded = gStopAsked = 0; gCutMisread = NO; memset(&gCutAdapter, 0, sizeof gCutAdapter);
     [gSimAfterDue removeAllObjects]; [gSimAfterBlocks removeAllObjects];
 }

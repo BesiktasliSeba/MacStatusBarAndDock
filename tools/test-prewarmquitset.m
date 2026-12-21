@@ -45,6 +45,21 @@ int main(void) {
         CHECK(!MSBDPrewarmRefuseAllFromPlist(Plist(@[@{@"refuseAll": @YES}], NSPropertyListBinaryFormat_v1_0)), "  ... not at the top of a dictionary: not refused");
         CHECK(MSBDPrewarmRefuseAllFromPlist(Plist(@{@"refuseAll": @YES}, NSPropertyListBinaryFormat_v1_0)) && MSBDPrewarmQuitSetFromPlist(Plist(@{@"refuseAll": @YES}, NSPropertyListBinaryFormat_v1_0)).count == 0, "refuseAll without a set: every prewarm refused, an empty set");
         CHECK(!MSBDPrewarmRefuseAllFromPlist(Plist(@{@"quitSet": six}, NSPropertyListBinaryFormat_v1_0)), "the postinst's first copy (cfprefsd's prewarm domain: the set only): the set alone, until SpringBoard writes the file");
+        // (375) dropping a deleted web app's id from the file: order and refuseAll kept; nothing dropped or a damaged file: nil (left as it is)
+        NSData *drop1 = MSBDPrewarmQuitSetPlistDropping(written, [NSSet setWithObject:@"com.apple.Maps"]);
+        CHECK((drop1 && [MSBDPrewarmQuitSetArrayFromPlist(drop1) isEqual:@[@"com.apple.mobiletimer", @"com.apple.tips", @"com.apple.Preferences", @"com.apple.weather", @"com.apple.AppStore"]]
+              && !MSBDPrewarmRefuseAllFromPlist(drop1)), "375: dropping an id from the file keeps the order, the other apps and refuseAll off");
+        NSData *offDrop = MSBDPrewarmQuitSetPlistDropping(off, [NSSet setWithObjects:@"com.apple.tips", @"com.apple.AppStore", nil]);
+        CHECK((offDrop && MSBDPrewarmRefuseAllFromPlist(offDrop) && [MSBDPrewarmQuitSetFromPlist(offDrop) isEqualToSet:[NSSet setWithArray:@[@"com.apple.mobiletimer", @"com.apple.Preferences", @"com.apple.Maps", @"com.apple.weather"]]]),
+              "375: dropping from a file with Prewarm Apps off keeps refuseAll true and the remaining apps in order");
+        CHECK((!MSBDPrewarmQuitSetPlistDropping(written, [NSSet setWithObject:@"com.apple.Notes"]) && !MSBDPrewarmQuitSetPlistDropping(written, nil) && !MSBDPrewarmQuitSetPlistDropping(nil, [NSSet setWithObject:@"x"])
+              && !MSBDPrewarmQuitSetPlistDropping([@"not a plist" dataUsingEncoding:NSUTF8StringEncoding], [NSSet setWithObject:@"x"])
+              && !MSBDPrewarmQuitSetPlistDropping(MSBDPrewarmQuitSetPlist(@[@"com.apple.tips"], NO), [NSSet setWithObject:@""])),
+              "375: nothing matched, no set, no file or a damaged one: nil (the file is left as it is)");
+        CHECK(([MSBDPrewarmQuitSetPlistDropping(bin, [NSSet setWithObject:@"com.apple.Maps"]) isEqualToData:MSBDPrewarmQuitSetPlist(@[@"com.apple.mobiletimer", @"com.apple.tips", @"com.apple.Preferences", @"com.apple.weather", @"com.apple.AppStore"], NO)]),
+              "375: a binary file rewritten: the same XML plist with the id gone");
+        CHECK(([MSBDPrewarmQuitSetArrayFromPlist(Plist(@{@"quitSet": @[@"b", @"", @7, @[@"x"], @"a"]}, NSPropertyListBinaryFormat_v1_0)) isEqual:@[@"b", @"a"]]
+              && [MSBDPrewarmQuitSetArrayFromPlist(nil) isEqual:@[]]), "375: the ordered reader keeps order, leaves out empty names, numbers and lists");
         // the stamp: a real file, rewritten as cfprefsd does (a new file in its place)
         NSString *dir = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"tpq-%d", getpid()]];
         [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];

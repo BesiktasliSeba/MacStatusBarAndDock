@@ -121,6 +121,7 @@ static NSSet<NSString *> *DMLiveRunningBundleIDs(void);
 //  while SpringBoard was not running. Since 1.7.1 the file is also the block's switch -- there means on -- so dasd decides from its first prewarm
 //  on; the notify state SpringBoard published at its start for that is gone: a dasd started before it saw "off".)
 #include "../common/PrewarmQuitSet.h"
+#include "../common/WebAppRecord.h"   // (375: a deleted web app's id off the quit set)
 #define MSB_PREWARM_DOMAIN  CFSTR("com.besiktasliseba.macstatusbar.prewarm")
 #define MSB_PREWARM_SETKEY  CFSTR("quitSet")
 #define MSB_PREWARM_CHANGED "com.besiktasliseba.macstatusbar.prewarm.changed"
@@ -133,11 +134,31 @@ static NSMutableArray<NSString *> *gPrewarmQuitSet;   // ordered, oldest first
 // switched on again.
 #include "../common/PrewarmDefault.h"
 static BOOL gPrewarmAppsOn = YES;
+// (375) A deleted web app's id does not stay in the quit set: web app ids are never given again, so an id the record no longer lists among its
+// apps is gone (one just deleted, or one deleted before this version). Called at the load and before every publish (the tool asks for one
+// after a removal: msbdwebapp posts com.besiktasliseba.macstatusbar.prewarm.republish), so older leftovers are cleaned once at the next start.
+static BOOL DMPrewarmQuitPruneWebApps(void) {
+    if (!gPrewarmQuitSet) return NO;
+    BOOL any = NO;
+    for (NSString *b in gPrewarmQuitSet) if (MSBDWebAppIsID(b)) { any = YES; break; }
+    if (!any) return NO;
+    NSString *why = nil;
+    NSDictionary *rec = MSBDWebAppRecordRead(kMSBDWebAppRecordFile, 0, &why);
+    if (!rec) return NO;   // (unreadable: cannot tell installed from gone; left as it is)
+    NSArray<NSString *> *kept = MSBDWebAppPrewarmPrune(gPrewarmQuitSet, rec);
+    if (kept.count != gPrewarmQuitSet.count) {
+        DMLog([NSString stringWithFormat:@"[prewarm] %lu deleted web app id(s) off the quit set", (unsigned long)(gPrewarmQuitSet.count - kept.count)]);
+        gPrewarmQuitSet = [kept mutableCopy];
+        return YES;
+    }
+    return NO;
+}
 static void DMPrewarmQuitWriteFile(void) {   // the set as dasd reads it (atomically: dasd never sees half a file)
     NSData *d = MSBDPrewarmQuitSetPlist([gPrewarmQuitSet copy], !gPrewarmAppsOn);
     if (![d writeToFile:@kMSBDPrewarmQuitSetFile atomically:YES]) DMLog(@"[prewarm] the quit set's file for dasd could not be written");
 }
 static void DMPrewarmQuitPublish(void) {   // persist across resprings, write dasd's file, then tell dasd
+    DMPrewarmQuitPruneWebApps();
     CFPreferencesSetValue(MSB_PREWARM_SETKEY, (__bridge CFArrayRef)[gPrewarmQuitSet copy], MSB_PREWARM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(MSB_PREWARM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     DMPrewarmQuitWriteFile();
@@ -148,6 +169,10 @@ static void DMPrewarmQuitLoad(void) {   // at SpringBoard start: the set from la
     CFPreferencesAppSynchronize(MSB_PREWARM_DOMAIN);
     CFPropertyListRef v = CFPreferencesCopyValue(MSB_PREWARM_SETKEY, MSB_PREWARM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if (v) { if (CFGetTypeID(v) == CFArrayGetTypeID()) for (id b in (__bridge NSArray *)v) if ([b isKindOfClass:[NSString class]] && [b length]) [gPrewarmQuitSet addObject:b]; CFRelease(v); }
+    if (DMPrewarmQuitPruneWebApps()) {   // (375: persist once when older leftovers were cleaned at start)
+        CFPreferencesSetValue(MSB_PREWARM_SETKEY, (__bridge CFArrayRef)[gPrewarmQuitSet copy], MSB_PREWARM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(MSB_PREWARM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }
     DMPrewarmQuitWriteFile();
     notify_post(MSB_PREWARM_CHANGED);
     DMLog([NSString stringWithFormat:@"[prewarm] quit set loaded: %lu app(s)%@", (unsigned long)gPrewarmQuitSet.count, gPrewarmAppsOn ? @"" : @"; Prewarm Apps is off: no app is prewarmed"]);

@@ -51,4 +51,44 @@ check "  ... read the way SpringBoard reads them (tweakEnabled: none or YES on; 
   "grep -q 'BOOL enabled = !v || (CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v));' $W/m07/StatusBar.x && awk '/^static BOOL DMStockBarSwitch\\(void\\)/{f=1} f&&/CFSTR\\(\"stockStatusBar\"\\)/{k=1} f&&/BOOL on = v && CFGetTypeID\\(v\\) == CFBooleanGetTypeID\\(\\) && CFBooleanGetValue\\(v\\);/{o=1} f&&/^}/{print (k && o) ? \"ok\" : \"no\"; exit}' $W/m07/StatusBar.x | grep -q ok"
 check "the postinst: the first copy (the helper's, --quit-set-copy: as mobile, 1.8.7.5 audit L22) only when the helper says a set is kept, and a file for a SpringBoard that keeps none goes" \
   "awk '/kept=2; \\[ -x \"\\\$H\" \\] && \\{ \"\\\$H\" --quit-set-kept; kept=\\\$\\?; \\}/{a=1} a&&/if \\[ \"\\\$kept\" = 0 \\]; then \"\\\$H\" --quit-set-copy\$/{b=1} b&&/elif \\[ \"\\\$kept\" = 1 \\]; then rm -f \"\\\$QS\"; fi/{print \"ok\"; exit}' ../layout/DEBIAN/postinst | grep -q ok"
+# ---- (375) a deleted web app's id does not stay in the prewarm quit set: SpringBoard prunes web app ids the record no longer lists (load and
+# publish), the tool drops the id from dasd's file on a removal and asks SpringBoard to republish
+check "375 SpringBoard: the quit set drops web app ids the record no longer lists, at its load (persisting to CFPreferences when cleaned) and at every publish" \
+  "grep -q '#include \"../common/WebAppRecord.h\"' ../statusbar/MSBDForceQuit.x && grep -q 'MSBDWebAppPrewarmPrune(gPrewarmQuitSet, rec)' ../statusbar/MSBDForceQuit.x \
+   && awk '/^static void DMPrewarmQuitPublish\\(void\\) \\{/{f=1} f&&/DMPrewarmQuitPruneWebApps\\(\\);/{print \"ok\"; exit}' ../statusbar/MSBDForceQuit.x | grep -q ok \
+   && awk '/^static void DMPrewarmQuitLoad\\(void\\) \\{/{f=1} f&&/if \\(DMPrewarmQuitPruneWebApps\\(\\)\\)/{p=1} f&&p&&/CFPreferencesSetValue/{s=1} f&&s&&/CFPreferencesSynchronize/{print \"ok\"; exit}' ../statusbar/MSBDForceQuit.x | grep -q ok \
+   && awk '/^static BOOL DMPrewarmQuitPruneWebApps\\(void\\) \\{/{f=1} f&&/MSBDWebAppRecordRead\\(kMSBDWebAppRecordFile, 0, &why\\)/{print \"ok\"; exit}' ../statusbar/MSBDForceQuit.x | grep -q ok"
+check "375 tool: a removal drops the web app id from dasd's quit-set file (a plain file in mobile's Preferences, order and refuseAll kept) and asks SpringBoard to republish it" \
+  "grep -q '#include \"../../common/PrewarmQuitSet.h\"' ../webapps/helper/main.m && grep -q 'QuitSetDropWebApps(rec2)' ../webapps/helper/main.m \
+   && grep -q 'QuitSetDropWebApps(nil)' ../webapps/helper/main.m && grep -q 'MSBDPrewarmQuitSetPlistDropping' ../webapps/helper/main.m \
+   && grep -q 'com.besiktasliseba.macstatusbar.prewarm.republish' ../webapps/helper/main.m"
+# the tool's remove on a scratch root (Mac test build, no network): the deleted id goes from the quit-set file, an installed one and other apps stay
+CCW="clang -O1 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -DMSBDWA_MACTEST=1 -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -lz"
+if $CCW -DMSBD_WEBAPPS_SHIPPED=1 -o "$W/msbdwebapp" ../webapps/helper/main.m > "$W/build.log" 2>&1; then
+  if python3 -I - "$W/msbdwebapp" "$W/qsrun" <<'PY'
+import os, plistlib, subprocess, sys
+BIN, T = sys.argv[1], sys.argv[2]
+A, B, OLD = "local.webapp.0123456789abcdef", "local.webapp.fedcba9876543210", "local.webapp.aaaaaaaaaaaaaaaa"
+LIB = T + "/var/jb/var/lib/macstatusbaranddock"; APPS = T + "/var/jb/Applications"; PREFS = T + "/var/jb/var/mobile/Library/Preferences"
+QL = PREFS + "/MacStatusBarAndDock-PrewarmQuitSet.plist"
+def app(i):
+    os.makedirs(os.path.join(APPS, i + ".app"), exist_ok=True)
+    return {"id": i, "path": "/var/jb/Applications/" + i + ".app", "name": "Test", "engine": "gecko", "engineSource": "own",
+            "startURL": "https://example.com/", "scope": ["https://example.com/"], "created": 1700000000}
+os.makedirs(LIB, exist_ok=True); os.makedirs(APPS, exist_ok=True); os.makedirs(PREFS, exist_ok=True)
+with open(LIB + "/webapps.plist", "wb") as f: plistlib.dump({"version": 1, "apps": [app(A), app(B)], "retired": [OLD]}, f)
+os.chmod(LIB + "/webapps.plist", 0o644)
+with open(LIB + "/engine-test.plist", "wb") as f: plistlib.dump({"noReynard": True}, f)
+with open(QL, "wb") as f: plistlib.dump({"quitSet": ["com.apple.mobilesafari", A, B, OLD, "com.apple.tips"], "refuseAll": True}, f, fmt=plistlib.FMT_XML)
+os.chmod(QL, 0o644)
+p = subprocess.run([BIN, "remove", A], env=dict(os.environ, MSBDWA_TEST_ROOT=T), capture_output=True, text=True, timeout=60)
+with open(QL, "rb") as f: got = plistlib.load(f)
+ok = p.returncode == 0 and p.stdout.strip() == "ok" and got.get("quitSet") == ["com.apple.mobilesafari", B, "com.apple.tips"] and got.get("refuseAll") is True
+print(("PASS  " if ok else "FAIL  ") + "375 tool remove: the deleted web app's id (and an older stale one) is dropped from the quit-set file; an installed one, other apps, order and refuseAll stay (%s, %s)" % (p.stdout.strip(), got))
+sys.exit(0 if ok else 1)
+PY
+  then :; else fails=1; fi
+else
+  echo "FAIL  375: the web app tool does not build ($(tail -1 "$W/build.log"))"; fails=1
+fi
 [ $fails = 0 ] && echo "test-prewarmquitset: switch wiring checks pass" || { echo "test-prewarmquitset: switch wiring checks FAILED"; exit 1; }

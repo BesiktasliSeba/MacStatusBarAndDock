@@ -162,4 +162,19 @@ if [ -f "$T" ]; then
 else
   echo "SKIP  the official tipa is not on this Mac (set WEBENGINE_TIPA): the package's engine lists not re-made"
 fi
+# ---- 375 item 4: the wording while the web engine is set up (common/WebEngine.h, Settings' Add sheet when engine not ready, and failure alerts;
+# no mechanism, no em dash; Web Engine Settings footer stays untouched here because brief 370 owns it)
+EM=$(printf '\342\200\224')
+WX=../common/WebEngine.h; WA=../statusbar/macstatusbarprefs/MSBWebAppsController.m
+if grep -q 'MSBDWebEngineWhyLine()' $WX && grep -q 'static inline NSString \*MSBDWebEngineWhyLine(void)' $WX \
+   && grep -q 'This version runs web apps on a newer, more secure web engine\.' $WX \
+   && [ $(grep -c 'MSBDWebEngineWhyLine()' $WA) -ge 3 ] \
+   && grep -q 'if (!\[self msb_engineReady\]) text = \[NSString stringWithFormat:@"%@\\n\\n%@", text, MSBDWebEngineWhyLine()\];' $WA \
+   && grep -q 'if (!\[s msb_engineReady\]) t = \[t stringByAppendingFormat:@"\\n\\n%@", MSBDWebEngineWhyLine()\];' $WA \
+   && grep -q 'The website opens in its own window, with its own icon in the Dock.' $WA && grep -q 'Give the website a name and its address.' $WA \
+   && ! grep -n "\"[^\"]*$EM" $WX $WA | grep -q .; then
+  echo "PASS  375: the setup alert, the first-run Add sheet and the setup failure alerts say plainly why (newer, more secure web engine; no mechanism, no em dash)"
+else
+  echo "FAIL  375: the engine setup wording (the why sentence in the alert, the first-run Add sheet and the setup failure alerts; no mechanism, no em dash)"; fails=1
+fi
 [ $fails = 0 ] && echo "test-webengine: all checks pass" || { echo "test-webengine: checks FAILED"; exit 1; }

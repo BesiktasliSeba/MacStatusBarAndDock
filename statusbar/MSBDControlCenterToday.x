@@ -463,6 +463,7 @@ static void DMOfferRAMCPU(void) {   // (a tap on the tile drawn over Memory Magi
 // marks a tile that is there already (DMCCAutoAdd18Look).
 #include "../common/CCAutoAdd.h"
 static int gCCAutoAdd;         // 0: nothing more this run; 1: looked at when Control Center closes; 2: added, the provider's list not saying so yet
+static BOOL gCCAutoAddDidAdd;  // (RAM & CPU added in the current close: survives a synchronous DMCCAutoAddConfirm clearing gCCAutoAdd to 0)
 static int gCCAutoAddCalc;     // (1.9.0, 274: the same for the Calculator control, after RAM & CPU's look)
 static int gCCAutoAddUntold;   // (closes whose measures could not be told this run: after 3, not again until the next start)
 static id DMCCAutoAddPref(NSString *key) {
@@ -636,6 +637,7 @@ static void DMCCAutoAddMeasureNow(NSString *when) {
 // The look itself, when Control Center has closed: is it due (not done, no "no room" for this version), what do the user's lists say, does RAM & CPU
 // load, and was there room while it showed.
 static void DMCCAutoAddDecide(NSString *when) {
+    gCCAutoAddDidAdd = NO;
     if (gCCAutoAdd != 1) return;
     id provider = DMCCSettingsProvider();
     if (!provider) { gCCAutoAdd = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] %@: no list of controls as on 15-17: nothing", when]); return; }
@@ -670,7 +672,7 @@ static void DMCCAutoAddDecide(NSString *when) {
     if (!gCCAutoAddRoom) { DMCCAutoAddMark(kMSBDCCAutoAddNoRoom, version); gCCAutoAdd = 0; DMLog([NSString stringWithFormat:@"[ccautoadd] %@: no room in %@ (%@): not added; looked at again after an update", when, gCCAutoAddKind, why]); return; }
     DM_FEATURE_MARK("cc-ramcpu-autoadd");
     ((void (*)(id, SEL, id))objc_msgSend)(provider, NSSelectorFromString(@"setAndSaveOrderedUserEnabledModuleIdentifiers:"), MSBDCCAutoAddList(enabled));
-    gCCAutoAdd = 2;
+    gCCAutoAdd = 2; gCCAutoAddDidAdd = YES;
     DMLog([NSString stringWithFormat:@"[ccautoadd] %@: room in %@ (%@): RAM & CPU added at the end of the list (%lu controls)%@", when, gCCAutoAddKind, why, (unsigned long)enabled.count + 1,
         gCCAutoAddBSC ? @"; BigSurCenter shows it from SpringBoard's next start" : @""]);
     DMCCAutoAddConfirm(0);
@@ -770,9 +772,11 @@ static void DMCCAutoAddCalcDecide(NSString *when) {
 // A close: RAM & CPU's look, then the Calculator's (CCAutoAdd.h MSBDCCAutoAddCalcDecidesNow).
 static void DMCCAutoAddClosed(NSString *when) {
     BOOL ramLooked = gCCAutoAdd == 1;
+    gCCAutoAddDidAdd = NO;
     if (ramLooked) DMCCAutoAddDecide(when);
+    BOOL ramAdded = ramLooked && gCCAutoAddDidAdd;
     if (gCCAutoAddCalc != 1) return;
-    if (!MSBDCCAutoAddCalcDecidesNow(YES, ramLooked, gCCAutoAdd == 2)) {
+    if (!MSBDCCAutoAddCalcDecidesNow(YES, ramLooked, ramAdded)) {
         gCCAutoAddCalcMeasured = NO;
         DMLog([NSString stringWithFormat:@"[ccautoadd] calculator %@: RAM & CPU was just added: the Calculator looks at the next close, measured with it", when]);
         return;
@@ -2582,6 +2586,22 @@ static void DMCCPUpdate(id self, SEL _cmd, id state, id completion) {
     else [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:1.0 initialSpringVelocity:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction
                           animations:^{ DMCCPApplyMotion(progress); } completion:nil];
 }
+// A module container Apple's grid holds that didAdd could not adopt then (its container view was not made yet, or no didAdd arrived) is adopted
+// here at each presentation, before order sync and layout. Same child walk as DMCCPBuildLive; falls back to the overlay's grid getter when
+// gCCPGrid has not been recorded yet. YES when at least one container was adopted.
+static BOOL DMCCPPickUpContainers(void) {
+    UIViewController *ov = gCCPOverlay;
+    if (!gCCPOn || !ov) return NO;
+    id grid = gCCPGrid ?: DMCCGet(ov, @"moduleCollectionViewController");
+    if (![grid isKindOfClass:objc_getClass(kDMCCPGrid)]) return NO;
+    BOOL picked = NO;
+    for (UIViewController *vc in [[(UIViewController *)grid childViewControllers] copy]) {
+        if (![vc isKindOfClass:objc_getClass(kDMCCPContainerVC)] || [gCCPByVC objectForKey:vc]) continue;
+        DMCCPAdopt(ov, grid, vc, @"Apple's grid at the presentation");
+        if ([gCCPByVC objectForKey:vc]) picked = YES;
+    }
+    return picked;
+}
 // Control Center about to show: what changed while it was closed goes in now, once (nothing of ours runs while it is closed).
 static void DMCCPWillPresent(void) {
     UIViewController *ov = gCCPOverlay;
@@ -2590,6 +2610,7 @@ static void DMCCPWillPresent(void) {
     DMCCPBackdropAway();
     DMCCPHeaderBarAway();
     gCCPPanel.overrideUserInterfaceStyle = DMSystemInterfaceStyle();   // (Settings > Display & Brightness, as our menus)
+    BOOL picked = DMCCPPickUpContainers();
     BOOL reordered = DMCCPSyncOrder();   // (a reorder in Settings since the last layout)
     BOOL resized = !reordered && ![DMCCPSizesNow() isEqualToString:gCCPLaidSizes ?: @""];   // (a module of another size now: CCSupport's)
 #if DEBUG
@@ -2602,8 +2623,9 @@ static void DMCCPWillPresent(void) {
     gCCPSensorDue = gCCPHaveSensor;   // (Apple's sensor indicator: looked at in the first presentation step, DMCCPUpdate)
     MSBDPanelSpan span = DMCCPSpanNow();
     BOOL dock = fabs(span.lo - gCCPLaidSpan.lo) > 0.25 || fabs(span.hi - gCCPLaidSpan.hi) > 0.25;   // (a side Dock moved or changed since: the panel keeps out of it)
-    if (reordered || resized || engine || dock || fabs(DMMenuBarHeight() - gCCPLaidBar) > 0.25)
-        DMCCPLayout(reordered ? @"the user's order changed" : resized ? @"a module's size changed" : engine ? @"the window engine changed" : dock ? @"the Dock beside it" : @"the bar's height known");
+    if (picked || reordered || resized || engine || dock || fabs(DMMenuBarHeight() - gCCPLaidBar) > 0.25)
+        DMCCPLayout(picked ? @"a module adopted at the presentation" : reordered ? @"the user's order changed" : resized ? @"a module's size changed" : engine ? @"the window engine changed" : dock ? @"the Dock beside it" : @"the bar's height known");
+    if (picked) DMCCPSettleSoon();
     BOOL locked = DMCCPLockedNow();
     BOOL lockChanged = locked != gCCPLocked; gCCPLocked = locked;
     DMCCTPanelWillPresent();

@@ -213,7 +213,7 @@ check "Settings > Dock > Position: the Mac panel keeps out of a side Dock as the
   "grep -qF 'return MSBDDockSideSpanWithin(screen.width, side, side ? DMUsableArea() : CGRectNull, kMSBDCCSideMargin);' $P \
    && grep -qF 'int side = (!host.window || host.window.screen == [UIScreen mainScreen]) && CGSizeEqualToSize(screen, [UIScreen mainScreen].bounds.size) ? DMDockSideNow(screen) : MSBDDockBottom;' $P \
    && grep -qF 'MSBDPanelSpan span = DMCCPSpanNow();' $P && grep -qF 'gCCPLaidBar = DMMenuBarHeight(); gCCPLaidSpan = DMCCPSpanNow();' $P \
-   && grep -qF 'if (reordered || resized || engine || dock || fabs(DMMenuBarHeight() - gCCPLaidBar) > 0.25)' $P \
+   && grep -qF 'if (picked || reordered || resized || engine || dock || fabs(DMMenuBarHeight() - gCCPLaidBar) > 0.25)' $P \
    && grep -qF 'MSBDPanelSpan span = MSBDDockSideSpanWithin(size.width, side, DMUsableArea(), kMSBDCCSideMargin);' $Q \
    && grep -qF 'return fmax(kMSBDCCSideMargin, rtl ? span.lo : size.width - span.hi);' $Q && grep -qF 'double margin = DMCC18MarginFor(bounds.size, rtl);' $Q \
    && grep -qF 'else if (fabs(DMCC18MarginFor(gCC18LaidSize, gCC18LaidRTL) - gCC18LaidMargin) > 0.25) DMCC18Relayout(@\"the Dock beside it\");' $Q \

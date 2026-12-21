@@ -920,14 +920,25 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 	MSBURLLog([NSString stringWithFormat:@"%@: scrolled to (try %d, section %ld)", rowID, attempt, (long)ip.section]);
 }
 
-// 291h ADD 3: the Web Apps page is the top entry of this page's navigation (pushed above it): it is asked to take the link's place now
-// (MSBWebAppsController -msb_takeAgain, by name and only in exactly that shape). NO: no such page on top.
+// 291h ADD 3: the Web Apps page is the top entry of this page's navigation (pushed above it), or in the stack above this page with one of its
+// own sub-pages pushed above it: pop back to the Web Apps entry when needed and ask it to take the link's place now (MSBWebAppsController
+// -msb_takeAgain, by name and only in exactly that shape). NO: no such page above this one.
 - (BOOL)msb_webAppsPageOnTopTakes {
 	UINavigationController *nav = self.navigationController;
 	Class c = NSClassFromString(@"MSBWebAppsController");
 	UIViewController *page = nav && c ? MSBSSPageIn(nav.topViewController, c) : nil;
+	UIViewController *entry = nil;
+	if (!page && nav && c) {
+		NSArray *stack = nav.viewControllers;
+		NSUInteger mine = stack ? [stack indexOfObjectIdenticalTo:MSBSSEntryOf(self, nav)] : NSNotFound;
+		for (NSUInteger i = stack.count; mine != NSNotFound && i > mine + 1; i--) {
+			UIViewController *p = MSBSSPageIn(stack[i - 1], c);
+			if (p) { page = p; entry = stack[i - 1]; break; }
+		}
+	}
 	Method m = page ? class_getInstanceMethod(object_getClass(page), sel_registerName("msb_takeAgain")) : NULL;
 	if (!m || strcmp(method_getTypeEncoding(m), "v16@0:8")) return NO;
+	if (entry && nav.topViewController != entry) [nav popToViewController:entry animated:NO];
 	MSBURLLog(@"WEB_APPS: the Web Apps page on top takes the link's place");
 	((void (*)(id, SEL))objc_msgSend)(page, sel_registerName("msb_takeAgain"));
 	return YES;

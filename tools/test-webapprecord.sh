@@ -52,4 +52,6 @@ mtf "307: a rename changes every app's name" renameall
 mtf "307: a rename request with any name taken" renameany
 mtf "307: ok later said as an error" laterquiet
 mtf "307: the icon goes although the tool did not delete the app" hidedel
+pruneall() { sed 's/if (MSBDWebAppIsID(b) \&\& !MSBDWebAppEntryForID(record, b)) continue;/if (MSBDWebAppIsID(b)) continue;/'; }
+mtf "375: every web app id dropped from the prewarm quit set, installed ones too" pruneall
 [ $fails = 0 ] && echo "test-webapprecord: all wiring checks pass" || { echo "test-webapprecord: wiring checks FAILED"; exit 1; }

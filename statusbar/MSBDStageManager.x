@@ -1117,10 +1117,12 @@ static void DMSkipLockTick(int n) {
     %orig;
 }
 %end
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372: MSBDWebAppDock.m)
 %hook SBIconView
 - (void)_handleTap {
     NSString *bundle = DMIconViewApp(self);   // (none for Activity Monitor's icon: no app to add, its tap is its own launch)
     BOOL was = gSMInIconTap;
+    if (!was && [bundle isKindOfClass:[NSString class]] && MSBDWebAppEngineBlocksOpen(bundle)) return;   // (372: refuse before adding or closing App Library)
     BOOL library = !was && [bundle isKindOfClass:[NSString class]] && DMLibraryVisible();   // (an app opened while the App Library shows: DMSMLibraryLaunched)
     if (!was && [bundle isKindOfClass:[NSString class]]) {   // (not again inside iPadOS 17's tap handler, DMSMIconTapMods)
         DMSMLogIconTap(bundle, (UIView *)self, @"_handleTap");
@@ -2703,6 +2705,7 @@ static void (*o_SMIconTapMods)(id, SEL, long long);
 static void DMSMIconTapMods(id self, SEL _cmd, long long flags) {
     NSString *bundle = DMIconViewApp(self);   // (none for Activity Monitor's icon: no app to add, its tap is its own launch)
     BOOL was = gSMInIconTap;
+    if (!was && [bundle isKindOfClass:[NSString class]] && MSBDWebAppEngineBlocksOpen(bundle)) return;   // (372: refuse including modifier-flag clicks, before closing App Library)
     BOOL library = !was && DMSMEngine() && [bundle isKindOfClass:[NSString class]] && DMLibraryVisible();   // (a click with modifier keys too)
     if (!was && !flags && DMSMEngine() && [bundle isKindOfClass:[NSString class]]) {
         DM_FEATURE_MARK("sm-icon-tap-17");

@@ -7,7 +7,8 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = MacAppBridge
 
-MacAppBridge_FILES = AppBridge.x DownloadBridge.m
+MacAppBridge_FILES = AppBridge.x DownloadBridge.m WebAppHostFixes.m WebAppVsyncBridge.m
+MacAppBridge_FRAMEWORKS = Foundation UIKit QuartzCore
 # (1.8.7.7, GitHub #14: every hook keeps its own stack frame while the original runs -- no tail calls -- so a crash under one of our hooks shows
 #  our code on the crashing stack, and the crash guard pins it on us and on the feature, CrashBlame.h / CrashFeature.h. Code generation only.)
 MacAppBridge_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls

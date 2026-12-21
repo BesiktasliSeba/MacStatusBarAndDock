@@ -437,11 +437,13 @@ static BOOL DMSMHomeTapBringsWindow(NSString *bundle) {
     for (NSString *k in [DMSMMinimizedSet() allObjects]) if ([DMSMKeyBundle(k) isEqualToString:bundle] && DMSMOpensAsWindow(k, NO, YES)) return YES;
     return NO;
 }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372d: MSBDWebAppDock.m)
 static NSArray<NSString *> *DMSMFitKeptAway(NSArray<NSString *> *keys, NSDictionary<NSString *, NSString *> *slots);   // (1.8.8 H2: below, with Fit's look)
 MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from) {   // from: the icon tapped (its display: the iPad or the TV)
     DM_FEATURE_MARK("sm-add-to-stage");
     if (!DMSMEngine() || !bundle.length || DMTestFlag("/tmp/msb-sm-noadd")) return NO;
     DMSMMinimizedLook();   // (a minimized window gone since the last look -- its card swiped away, the Dock tapped in the App Switcher -- is not read below as the app's new window: no old picture over it)
+    if (MSBDWebAppEngineBlocksOpen(bundle)) return YES;   // (372d: its profile was last used with a newer web engine: no launch, the tap handled)
     DMSMTurnForgetOpening(bundle);   // (and a closed window's turn records: the app's next window is a new one -- 1.8.8 H5)
     BOOL windowed = DMWindowedLaunchOn();   // (Window menu > Open Apps as Windows: off = the app opens full screen, in front of the windows)
     id identity = DMSMIdentityOfScreen(from.window.screen ?: [UIScreen mainScreen]);
@@ -669,16 +671,24 @@ MSBD_STAGE_MODULE_SHARED void DMSMForgetApp(NSString *bundle) {   // (the app qu
 // of a stage SpringBoard asks for). Debug /tmp/msb-sm-openasks-after: as before.
 static void (*o_SMOpenRequest)(id, SEL, id, id, id, id, id);
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id options, id origin);   // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m)
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);     // (372: MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block);                     // (372: MSBDWebAppDock.m)
 static void DMSMOpenRequest(id self, SEL _cmd, id request, id options, id settings, id origin, id result) {
     // (a link a web app hands to the browser is Web Apps' own, MSBDWebAppLinks.m: through untouched, never Fit's question for the browser)
     if (MSBDWebAppLinkTakes(request, options, origin)) { o_SMOpenRequest(self, _cmd, request, options, settings, origin, result); return; }
     @try {
         NSString *bundle = [request isKindOfClass:[NSString class]] ? request : ([request respondsToSelector:@selector(bundleIdentifier)] ? [request bundleIdentifier] : nil);
+        NSString *originName = DMOriginName(origin);
+        BOOL background = MSBDOpenRequesterIsBackground(originName.UTF8String);
+        id dict = [options respondsToSelector:NSSelectorFromString(@"dictionary")] ? ((id (*)(id, SEL))objc_msgSend)(options, NSSelectorFromString(@"dictionary")) : options;
+        if ([dict isKindOfClass:[NSDictionary class]] && [[(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] respondsToSelector:@selector(boolValue)] && [[(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] boolValue]) background = YES;
+        // (372: refuse before Fit's side-picker prompt or Spotlight/Cover Sheet dismissal -- DMSMOpenRequest installs after WDGuardOpenRequest)
+        if (bundle.length && (background ? MSBDWebAppEngineBlocksOpenSilent(bundle) : MSBDWebAppEngineBlocksOpen(bundle))) {
+            DMLog([NSString stringWithFormat:@"[sm] %@open request for %@ refused: its profile was last used with a newer web engine", background ? @"background " : @"", bundle]);
+            MSBDWebAppOpenResultRefuse(result);
+            return;
+        }
         if (DMSMEngine() && bundle.length && !gSMSkipFitAsk && DMWindowedLaunchOn() && !DMTestFlag("/tmp/msb-sm-openasks-after") && !DMSMIPadAtHome() && DMFrontApp()) {   // (the Home Screen in front: it opens alone, DMSMJoinDesktop -- also while SpringBoard still names a front app there, 291c)
-            NSString *originName = DMOriginName(origin);
-            BOOL background = MSBDOpenRequesterIsBackground(originName.UTF8String);
-            id dict = [options respondsToSelector:NSSelectorFromString(@"dictionary")] ? ((id (*)(id, SEL))objc_msgSend)(options, NSSelectorFromString(@"dictionary")) : options;
-            if ([dict isKindOfClass:[NSDictionary class]] && [[(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] respondsToSelector:@selector(boolValue)] && [[(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] boolValue]) background = YES;
             BOOL locked = DMLockUp(DMSBManager("SBLockScreenManager"));   // (SpringBoard's own open makes this call again with the UI unlocked: asked then, SBLaunchRule.h)
             id identity = DMSMIdentityOfScreen([UIScreen mainScreen]);
             NSDictionary *map = DMSMStageItemsMap(DMSMFrontStageOnDisplay(identity));
@@ -2213,6 +2223,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMJoinDesktop(id ctx) {
         NSMutableSet *used = [NSMutableSet set];
         NSMutableArray *kept = [NSMutableArray array];
         for (id it in items) {
+            NSString *ib = DMSMItemBundle(it);
+            if (ib.length && MSBDWebAppEngineBlocksOpenSilent(ib)) continue;   // (372: do not re-launch a blocked web app when another app joins)
             long long role = 0;
             if (!DMSMStageRoleOfItem(desk, it, &role)) return;
             if (role == 4 || ![allowed containsObject:@(role)]) role = 0;   // (the centre role, or one we never give: a side role below)

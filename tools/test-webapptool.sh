@@ -81,6 +81,7 @@ mtf() {   # $1 name, $2 a filter on main.m (stdin to stdout)
 }
 sizesnolock() { sed 's/    if (lk < 0 || flock(lk, LOCK_SH | LOCK_NB) != 0) { fprintf(stdout, "busy\\n"); return 75; }//'; }
 sizesnohelper() { sed 's/\[idents addObject:MSBDWebAppHelperID(e\[@"id"\])\];//'; }
+nosbclean() { sed 's/    RemoveSafeBrowsingCache();//'; }
 noleftovers() { sed 's/NSString \*left = DeleteLeftovers(appID);/NSString *left = @"nothing";/'; }
 keepengine() { sed 's/if (alsoEngine \&\& !\[rec2\[@"apps"\] count\]) RemoveEngine();//'; }
 noverify() { sed 's/if (!VerifyTipa(why)) return NO;//'; }
@@ -183,4 +184,5 @@ mtf "334 (323-F3): after a pin change no web app opens until Download Again (the
 mtf "334: Settings' own look (reconcile) downloads the engine" lookgets
 mtf "306: sizes measures while an add or a delete holds the lock" sizesnolock
 mtf "306: sizes leaves the Helper's container out of Documents & Data" sizesnohelper
+mtf "358a: shared Safe Browsing cache left behind when the engine goes" nosbclean
 [ $fails = 0 ] && echo "test-webapptool: all checks pass" || { echo "test-webapptool: checks FAILED"; exit 1; }

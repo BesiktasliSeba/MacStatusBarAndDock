@@ -94,6 +94,17 @@ static void Rules(void) {
     Check("rules: a result is fresh while the used bytes moved by at most 1 %, complete, both known",
           MSBDSIFresh(100000, 100500, 1) && MSBDSIFresh(100000, 99000, 1) && !MSBDSIFresh(100000, 101001, 1) && !MSBDSIFresh(100000, 100000, 0)
           && !MSBDSIFresh(0, 0, 1));
+    // (375) a result names the web-apps record it was measured against: another record (inode, time, size) makes it stale
+    MSBDSIRecordStamp s0 = MSBDSIRecordStampOfStat(NULL), s1 = { 1, 11, 22, 33, 44 }, s2 = s1, s3 = s1, ps;
+    s2.ino = 12; s3.nsec = 34;
+    Check("rules (375): a record stamp names the record file (present, inode, time, size); absent equals only absent",
+          !s0.present && MSBDSIRecordStampEqual(s0, s0) && !MSBDSIRecordStampEqual(s0, s1) && s1.present && MSBDSIRecordStampEqual(s1, (MSBDSIRecordStamp){ 1, 11, 22, 33, 44 })
+          && !MSBDSIRecordStampEqual(s1, s2) && !MSBDSIRecordStampEqual(s1, s3) && !MSBDSIRecordStampEqual(s1, (MSBDSIRecordStamp){ 1, 11, 23, 33, 44 })
+          && !MSBDSIRecordStampEqual(s1, (MSBDSIRecordStamp){ 1, 11, 22, 33, 45 }));
+    Check("rules (375): the state's webapps stamp is read only as five numbers",
+          MSBDSIRecordStampFromArray(@[ @1, @2, @3, @4, @5 ], &ps) && ps.present && ps.ino == 2 && ps.sec == 3 && ps.nsec == 4 && ps.size == 5
+          && MSBDSIRecordStampFromArray(@[ @0, @0, @0, @0, @0 ], &ps) && !ps.present && !MSBDSIRecordStampFromArray(@[ @1, @2, @3, @4 ], &ps)
+          && !MSBDSIRecordStampFromArray(@[ @1, @2, @3, @4, @"5" ], &ps) && !MSBDSIRecordStampFromArray(nil, &ps));
     Check("rules: our ids, and only ours", MSBDSIIsOurs(MSBD_SI_ID_PREFIX "jailbreak") && !MSBDSIIsOurs("com.besiktasliseba.macsettings") && !MSBDSIIsOurs(NULL));
     Check("rules: used = (blocks - available) * block size", MSBDSIUsed(100, 40, 4096) == 60 * 4096 && MSBDSIUsed(10, 20, 4096) == 0);
     Check("rules: generic rows from 1 MB, a folder's row from the row minimum",
@@ -255,6 +266,9 @@ int main(int argc, char **argv) {
         Mk(tool.stringByDeletingLastPathComponent);
         [[NSString stringWithFormat:@"#!/bin/sh\n[ \"$1\" = sizes ] && [ $# = 1 ] || exit 9\nexec /bin/cat '%@'\n", toolOut] writeToFile:tool atomically:NO encoding:NSUTF8StringEncoding error:nil];
         chmod(tool.fileSystemRepresentation, 0755);
+        // (375) the web apps record the measurement is made against (the scratch jailbreak's /var/jb is a link to jbReal)
+        NSString *recPath = [jbReal stringByAppendingPathComponent:@"var/lib/macstatusbaranddock/webapps.plist"];
+        Plist(recPath, @{ @"version": @1, @"apps": @[], @"retired": @[] });
         Mk(@MSBD_SI_STATEDIR);
 
         SIMeasureOnce();
@@ -271,6 +285,42 @@ int main(int argc, char **argv) {
             Check(what.UTF8String, st && [st[@"complete"] boolValue] == NO && [st[@"rows"] count] == 0 && [st[@"stopped"] isEqualToString:why]
                   && [logText containsString:[NSString stringWithFormat:@"INCOMPLETE (%@", why]]);
             return fails ? 1 : 0;
+        }
+        {   // (375) the result names the record it was measured against; a record written anew is another stamp
+            NSArray *wsa = [st[@"webapps"] isKindOfClass:NSArray.class] ? st[@"webapps"] : nil;
+            struct stat rstat; BOOL rthere = lstat(recPath.fileSystemRepresentation, &rstat) == 0;
+            Check("375: the result names the web-apps record it was measured against (present, inode, time, size)",
+                  wsa && wsa.count == 5 && [wsa[0] intValue] == (rthere ? 1 : 0) && [wsa[1] unsignedLongLongValue] == (unsigned long long)rstat.st_ino
+                  && [wsa[2] unsignedLongLongValue] == (unsigned long long)rstat.st_mtimespec.tv_sec && [wsa[3] unsignedLongLongValue] == (unsigned long long)rstat.st_mtimespec.tv_nsec
+                  && [wsa[4] unsignedLongLongValue] == (unsigned long long)rstat.st_size);
+            Check("375: the helper's cache check: the result is current for this record", SIStateRecordCurrent());
+            Plist([recPath stringByAppendingString:@".new"], @{ @"version": @1, @"apps": @[], @"retired": @[ @"local.webapp.0123456789abcdef" ] });
+            rename([recPath stringByAppendingString:@".new"].fileSystemRepresentation, recPath.fileSystemRepresentation);
+            struct stat rstat2; BOOL r2 = lstat(recPath.fileSystemRepresentation, &rstat2) == 0;
+            Check("375: a record replaced afterwards (new file) is a different stamp", r2 && rthere
+                  && (rstat2.st_ino != rstat.st_ino || rstat2.st_mtimespec.tv_nsec != rstat.st_mtimespec.tv_nsec || rstat2.st_mtimespec.tv_sec != rstat.st_mtimespec.tv_sec));
+            Check("375: after the record changed the cached result is not current (the helper measures again)", !SIStateRecordCurrent());
+            SIMeasureOnce();
+            NSDictionary *st2 = [NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_STATE];
+            NSArray *wsa2 = [st2[@"webapps"] isKindOfClass:NSArray.class] ? st2[@"webapps"] : nil;
+            Check("375: a measurement after the record changed records its new stamp", wsa2 && wsa2.count == 5
+                  && [wsa2[0] intValue] == 1 && [wsa2[1] unsignedLongLongValue] == (unsigned long long)rstat2.st_ino
+                  && [wsa2[4] unsignedLongLongValue] == (unsigned long long)rstat2.st_size);
+            Check("375: ... and the cache check is current again", SIStateRecordCurrent() && SIStateRecordMatchesNow());
+            // (375r) msbdwebapp sizes busy (exit 75, e.g. during add's uicache after RecordWrite): must NOT poison the 30 s cache
+            NSString *savedTool = [NSString stringWithContentsOfFile:tool encoding:NSUTF8StringEncoding error:nil];
+            [@"#!/bin/sh\necho busy\nexit 75\n" writeToFile:tool atomically:NO encoding:NSUTF8StringEncoding error:nil];
+            chmod(tool.fileSystemRepresentation, 0755);
+            SIMeasureOnce();
+            NSDictionary *stBusy = [NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_STATE];
+            Check("375: a busy sizes run (exit 75) marks webappsBusy so the next ask bypasses the 30 s cache without looping",
+                  [stBusy[@"webappsBusy"] boolValue] && !SIStateRecordCurrent() && SIStateRecordMatchesNow());
+            [savedTool writeToFile:tool atomically:NO encoding:NSUTF8StringEncoding error:nil];
+            chmod(tool.fileSystemRepresentation, 0755);
+            SIMeasureOnce();
+            NSDictionary *stClear = [NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_STATE];
+            Check("375: the next normal measurement clears webappsBusy and restores the cache check",
+                  !stClear[@"webappsBusy"] && SIStateRecordCurrent());
         }
         Check("measured: a result was written (version 3, complete, the disk's used bytes)",
               [st[@"v"] intValue] == 3 && [st[@"complete"] boolValue] && [st[@"used"] unsignedLongLongValue] > 0);
@@ -316,6 +366,8 @@ int main(int argc, char **argv) {
         Check("306 rows: the Web Engine once: kind 8, all of it App Size and on the Preboot volume, no app",
               [er[@"name"] isEqualToString:@"Web Engine"] && [er[@"kind"] intValue] == kMSBDSIWebEngine && BYT(@"webengine") == 900000 && PRE(@"webengine") == 900000
               && [er[@"fixed"] unsignedLongLongValue] == 900000 && [er[@"data"] unsignedLongLongValue] == 0 && [er[@"app"] isEqualToString:@""]);
+        Check("375 item 5: the Web Engine subtitle is concise (<= 32 chars, MSBD_SI_WEBENGINE_INFO) so portrait app-detail headers never truncate it",
+              [er[@"info"] isEqualToString:@MSBD_SI_WEBENGINE_INFO] && [er[@"info"] length] <= 32);
         Check("306 rows: no row for a web app the tool could not measure in full (its bundle stays in Jailbreak) or one whose bundle is not there; "
               "no App Size fields on other rows",
               !rows[@"webapp.local.webapp.fedcba9876543210"] && !rows[@"webapp.local.webapp.00000000000000aa"] && !rows[@"jailbreak"][@"fixed"] && !rows[@"tweaks"][@"data"]);

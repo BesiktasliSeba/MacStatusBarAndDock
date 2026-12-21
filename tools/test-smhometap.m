@@ -57,6 +57,8 @@ static int gJoinAsWindow;                         // (-1: no join attributes ask
 static BOOL DMSMIsMinimized(NSString *key);   // (the real one, below)
 static void DMLog(NSString *s) { [gLog addObject:s]; }
 static BOOL DMTestFlag(const char *p) { (void)p; return NO; }
+BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID) { (void)bundleID; return NO; }         // (372: no web app here)
+BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID) { (void)bundleID; return NO; }
 static BOOL DMSMEngine(void) { return YES; }
 static BOOL DMWindowedLaunchOn(void) { return gWindowed; }
 static BOOL DMFitEnabled(void) { return NO; }

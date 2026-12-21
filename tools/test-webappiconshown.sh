@@ -27,6 +27,13 @@ build() {   # $1 MSBDWebAppDock.m, $2 dir, $3 quiet: the test built on that code
     fn "$X" 'static void WDDockIconViews(UIView *v, NSString *bundleID, NSMutableArray *icons, NSMutableSet<NSValue *> *lists, int depth, int *budget) {'
     fn "$X" 'static void WDLabelViews(UIView *v, NSString *bundleID, NSMutableArray<UIView *> *out, int depth, int *budget) {'
     fn "$X" 'static NSUInteger WDLabelsAgain(NSString *bundleID) {'
+    grep -E '^typedef struct \{ CGSize size; CGFloat scale; CGFloat continuousCornerRadius; \} WDSBInfo;' "$X"
+    fn "$X" 'static BOOL WDSBHas(id o, const char *sel, const char *types) {'
+    grep -E '^static id WDSBGet\(id o, const char \*sel\) \{.*\}$' "$X"
+    for f in 'static void WDSBSize(NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *sizes, CGFloat w, CGFloat h, CGFloat s) {' \
+             'static void WDSBTake(NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *sizes, id o, CGFloat screen) {' \
+             'static NSDictionary<NSString *, NSArray<NSNumber *> *> *WDSBSizes(id icon, NSString *bundleID) {' \
+             'static NSInteger WDSnowBoardForget(id icon, NSString *bundleID, NSUInteger *asked, BOOL *stock) {'; do fn "$X" "$f"; done   # (331: no SnowBoard here: test-webappsnowboard)
     fn "$X" 'static void WDShowNewIcon(NSString *bundleID, int pass) {'
     grep -E '^static const double kWDClearWait = |^typedef void \(\*WDISClearFn\)\(NSString \*\);$' "$X"
     fn "$X" 'static WDISClearFn WDISClear(void) {'

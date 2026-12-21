@@ -63,7 +63,7 @@ for name in ("BOOL MSBDOpenWebAppsRow(void)", "BOOL MSBDWebAppsRowListed(void)")
 blk = body(rl, "if (!MSBWebAppsRowListed()) {   // (1.9.0 WA3: Settings > Web Apps", "#endif")
 check('link.identifier = @"WEB_APPS";' in blk, "the Status Bar page: its Web Apps row not kept only while the main list has none (a row twice)")
 check(rl.count('link.identifier = @"WEB_APPS";') == 2, "the Status Bar page: a Web Apps row somewhere else")
-url = body(rl, '([path isEqualToString:@"WEB_APPS"] || [path hasPrefix:@"WEB_APPS/"])) {', "return;")
+url = body(rl, '([path isEqualToString:@"WEB_APPS"] || [path hasPrefix:@"WEB_APPS/"])) {', "\n\t}\n")
 k_take, k_fwd = url.find("MSBWebAppsTakeLinkPath(path);"), url.find("if (MSBWebAppsRowListed()) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openWebAppsPage:0]; });")
 check(0 <= k_take < k_fwd and 'else dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openRowForPath:@"WEB_APPS" attempt:0]; });' in url,
       "a Web Apps link: not kept for the page, then sent to the Web Apps row's page (or this page's row while it has one)")

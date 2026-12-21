@@ -149,6 +149,15 @@ static int gPresenting;
 @end
 static _UIKeyboardArbiter *gArb;
 
+// The window in front asking for the keys (MSBDWindowState.x DMFrontWindowTakesKeys, FrontWindowKeys.h: its own Mac test is test-frontwindowkeys):
+// the pass's call when an app comes to the front, recorded as "app<the gate's list"
+static NSMutableArray<NSString *> *gFrontAsks;
+static BOOL DMFrontWindowTakesKeys(NSString *active, NSSet<NSString *> *behind, NSString *why) {
+    (void)why;
+    [gFrontAsks addObject:[NSString stringWithFormat:@"%@<%@", active, [[behind.allObjects sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@","]]];
+    return YES;
+}
+
 #include "kbnokeyboard-real.inc"
 
 // ---- helpers ----
@@ -163,7 +172,7 @@ static THandler *Handler(NSString *b) {
 static void Setup(void) {
     gLog = [NSMutableArray array]; gFocus = [NSMutableArray array]; gPrevent = [NSMutableArray array]; gInval = [NSMutableArray array];
     gFwdReq = [NSMutableArray array]; gFwdStat = [NSMutableArray array]; gFocusKB = [NSMutableArray array]; gQueue = [NSMutableArray array];
-    gWindows = [NSMutableArray array]; gHandlers = [NSMutableDictionary dictionary];
+    gWindows = [NSMutableArray array]; gHandlers = [NSMutableDictionary dictionary]; gFrontAsks = [NSMutableArray array];
     gKFC = [TFocusController new]; gArb = [_UIKeyboardArbiter new]; gNative = [DMNativeWindow new];
     for (NSString *b in Pool()) Handler(b);
     Handler(SAF);
@@ -427,6 +436,29 @@ int main(int argc, char **argv) {
             Request(AMZ, NO);
             gSM = YES; Pass();
             CHECK([gInval isEqualToArray:@[Sid(amz)]] && !GateBehind().length && !Held().length && !gFocus.count, @"Amazon's window given back, the list and the held-back list emptied, no focus request");
+        });
+        fails += Scenario("385: a window with no text field clicked to the front while the app now behind had the keys", ^{
+            NSString *cal = @"com.besiktasliseba.calculator";
+            ShowsKeys(NOT, cal);
+            [gFrontAsks removeAllObjects]; [gFocus removeAllObjects];
+            gActive = cal; Pass();
+            CHECK(gFrontAsks.count == 1 && [gFrontAsks.firstObject isEqualToString:[cal stringByAppendingString:@"<com.apple.mobilenotes"]],
+                  @"Notes typing, the Calculator (no text field: it never asks the arbiter) clicked to the front: its window asks for the keys once, Notes on the gate's list ([%@])", [gFrontAsks componentsJoinedByString:@" "]);
+            Pass(); Pass();
+            CHECK(gFrontAsks.count == 1, @"... once: not again while it stays in front ([%@])", [gFrontAsks componentsJoinedByString:@" "]);
+            gActive = NOT; Pass();
+            CHECK(gFrontAsks.count == 2 && [gFrontAsks.lastObject hasPrefix:@"com.apple.mobilenotes<"], @"Notes clicked to the front again: asked for Notes ([%@])", [gFrontAsks componentsJoinedByString:@" "]);
+        });
+        fails += Scenario("385: no ask with no keyboard, with a Finder window in front, with Stage Manager", ^{
+            NSString *cal = @"com.besiktasliseba.calculator";
+            ShowsKeys(NOT, cal);
+            [gFrontAsks removeAllObjects];
+            gKeyboard = NO; gActive = cal; Pass();
+            CHECK(!gFrontAsks.count, @"no hardware keyboard: the Calculator brought to the front asks nothing ([%@])", [gFrontAsks componentsJoinedByString:@" "]);
+            gKeyboard = YES; gNativeFront = YES; gActive = NOT; Pass();
+            CHECK(!gFrontAsks.count, @"a Finder window in front: no app active, nothing asked ([%@])", [gFrontAsks componentsJoinedByString:@" "]);
+            gNativeFront = NO; gSM = YES; gActive = cal; Pass();
+            CHECK(!gFrontAsks.count, @"the Stage Manager engine (the gate off): nothing asked ([%@])", [gFrontAsks componentsJoinedByString:@" "]);
         });
         fails += Scenario("class C: random sequences, the new rules", ^{
             int total = 0;

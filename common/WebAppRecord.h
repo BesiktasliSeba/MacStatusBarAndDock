@@ -175,6 +175,20 @@ static inline NSDictionary *MSBDWebAppRecordRemoving(NSDictionary *record, NSStr
     return MSBDWebAppRecordFrom(r, why) ? [r copy] : nil;
 }
 
+// (375) The prewarm quit set without the web app ids that are no longer installed: web app ids are never given again, so a web app id the
+// record does not list among its apps is gone (a deleted app, retired or not). Every other app id stays, in its order. An unreadable record
+// (nil): the set as it is (cannot tell installed from gone).
+static inline NSArray<NSString *> *MSBDWebAppPrewarmPrune(NSArray<NSString *> *set, NSDictionary *record) {
+    if (![record isKindOfClass:[NSDictionary class]] || ![set isKindOfClass:[NSArray class]] || !MSBDWebAppRecordFrom(record, NULL)) return set;
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    for (id b in set) {
+        if (![b isKindOfClass:[NSString class]] || ![(NSString *)b length]) continue;
+        if (MSBDWebAppIsID(b) && !MSBDWebAppEntryForID(record, b)) continue;
+        [out addObject:b];
+    }
+    return [out copy];
+}
+
 // ---- the per-app settings (WA4) -------------------------------------------------------------------------------------------------------------
 // A setting the `set` verb takes: keepRunning "on" | "off", blockTrackers "standard" | "strict" | "off".
 static inline BOOL MSBDWebAppSettingValid(id key, id value) {

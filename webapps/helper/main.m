@@ -42,6 +42,8 @@
 #include "../../common/WebEngine.h"
 #include "../../common/DriveEject.h"   // (MSBDRunHelperTimed)
 #include "../../common/WebAppSizes.h"  // (1.9.0.1, brief 306: `sizes`, what each web app takes, for iPad Storage)
+#include "../../common/StorageItems.h" // (375: MSBDSIRecordStampOfPath + MSBD_SI_MEASURE after web-app / engine changes)
+#include "../../common/PrewarmQuitSet.h"  // (375: a deleted web app's id off dasd's prewarm quit-set file)
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 
@@ -266,11 +268,28 @@ static void Alive(void) {
     if (s) StateWriteLocked(MSBDWebEnginePhaseFrom(s[@"phase"]), s[@"source"], [s[@"bytes"] longLongValue], [s[@"total"] longLongValue], s[@"error"]);
     os_unfair_lock_unlock(&gStateLock);
 }
+// (375) At the run's start the state's `at` is written now, not at the first 3 s beat: the readers of `at` (SpringBoard's engine rule and
+// Settings' waits) see the run from its first moment. No state file yet: write ready when our own engine copy is already complete, else an
+// absent state when the engine's folder is there (no folder and no state: nothing written, read-only and invalid runs make no file).
+static BOOL OwnReady(void);
+static NSString *OwnSource(void);
+static void BeatStartWrite(void) {
+    os_unfair_lock_lock(&gStateLock);
+    NSDictionary *s = StateRead();
+    if (s) StateWriteLocked(MSBDWebEnginePhaseFrom(s[@"phase"]), s[@"source"], [s[@"bytes"] longLongValue], [s[@"total"] longLongValue], s[@"error"]);
+    else if (OwnReady()) StateWriteLocked(MSBDWebEngineReady, OwnSource(), 0, 0, nil);
+    else {
+        struct stat st;
+        if (lstat(RC(kMSBDWebEngineRoot), &st) == 0 && S_ISDIR(st.st_mode)) StateWriteLocked(MSBDWebEngineAbsent, @"", 0, 0, nil);
+    }
+    gWorkAt = CFAbsoluteTimeGetCurrent();
+    os_unfair_lock_unlock(&gStateLock);
+}
 // 316 (314d W6-F1: a running app that had played video took 25 s to delete on 16.7.7, ~17 s of it deleting its files with no sign, and Settings
 // said "did not answer" although the delete completed): the sign is given every 3 s for the whole verb, from its start to its answer, not only
 // while another tool runs. A beat on a queue of its own: the verb's thread may wait in a file system call meanwhile.
-static dispatch_source_t BeatStart(void) {
-    WorkGoesOn();
+static dispatch_source_t BeatStart(BOOL writeNow) {
+    if (writeNow) BeatStartWrite(); else WorkGoesOn();
     dispatch_source_t beat = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_global_queue(QOS_CLASS_UTILITY, 0));
     dispatch_source_set_timer(beat, dispatch_time(DISPATCH_TIME_NOW, kWABeatSeconds * NSEC_PER_SEC), kWABeatSeconds * NSEC_PER_SEC, NSEC_PER_SEC / 2);
     dispatch_source_set_event_handler(beat, ^{ @autoreleasepool { Alive(); } });
@@ -451,6 +470,7 @@ static BOOL PutOurFiles(NSString *engineDir) {
     for (NSArray *pair in MSBDWebEngineOurFiles()) {
         // (314, review 311 S7b: copied beside it and renamed into place -- a web app starting meanwhile never finds the file missing or half
         // copied; one already running keeps the file it has open)
+        if (!MSBDMkdirs(engineDir, [pair[1] stringByDeletingLastPathComponent])) return NO;
         NSString *to = [engineDir stringByAppendingPathComponent:pair[1]], *tmp = [to stringByAppendingFormat:@".%d.new", (int)getpid()];
         RemoveTree(tmp);
         if (![fm copyItemAtPath:[share stringByAppendingPathComponent:pair[0]] toPath:tmp error:nil]) { RemoveTree(tmp); return NO; }
@@ -786,12 +806,17 @@ static NSString *EnsureEngine(BOOL mayGet, NSString **source, NSString **why) {
 }
 // Everything of the engine gone: the whole engine folder (root's, only our files: this tag's copy and any earlier pin's, an overlay, a part, a
 // staging folder, the state). Not only this tag's names: an earlier pin's folder would keep the folder and ~305 MB for good (review 282 W4).
+static void RemoveSafeBrowsingCache(void) {
+    NSString *sbParent = RealDirBeneath(R(kWAMobile), [[@kMSBDWebAppSafeBrowsingCache stringByDeletingLastPathComponent] substringFromIndex:strlen("/var/mobile/")]);
+    if (sbParent) RemoveTree([sbParent stringByAppendingPathComponent:[@kMSBDWebAppSafeBrowsingCache lastPathComponent]]);
+}
 static void RemoveEngine(void) {
     // (316: the state goes first, under the state's lock, so the verb's beat, which writes only over a state it read, never makes the folder again)
     os_unfair_lock_lock(&gStateLock);
     unlink(RC(kMSBDWebEngineState));
     os_unfair_lock_unlock(&gStateLock);
     RemoveTree(R(@kMSBDWebEngineRoot));
+    RemoveSafeBrowsingCache();
     WLog(@"engine: removed");
 }
 
@@ -807,6 +832,25 @@ static NSDictionary *RecordRead(NSString **why) {
 static BOOL RecordWrite(NSDictionary *r, NSString **why) {
     MkdirP([R(@kMSBDWebAppRecordFile) stringByDeletingLastPathComponent], 0755);
     return MSBDWebAppRecordWrite(r, RC(kMSBDWebAppRecordFile), why);
+}
+// (375) A deleted web app's id does not stay in the prewarm quit set: web app ids are never given again, so a web app id the record no longer
+// lists is gone (the one just deleted, or one deleted before this version). The file is mobile's, in mobile's Preferences folder, never through
+// a link; its order and refuseAll stay. SpringBoard is asked to republish its set (it prunes the same ids from memory, statusbar/MSBDForceQuit.x).
+static void QuitSetDropWebApps(NSDictionary *rec) {
+    NSString *name = @(kMSBDPrewarmQuitSetFile).lastPathComponent;
+    int dfd = OpenDirBeneath(R(@"/var/jb/var/mobile"), @"Library/Preferences");
+    if (dfd >= 0) {
+        struct stat st;
+        NSData *d = ReadSmallAt(dfd, name, 256 * 1024, &st);
+        if (d) {
+            NSMutableSet<NSString *> *drop = [NSMutableSet set];
+            for (NSString *b in MSBDPrewarmQuitSetArrayFromPlist(d)) if (MSBDWebAppIsID(b) && !MSBDWebAppEntryForID(rec, b)) [drop addObject:b];
+            NSData *nd = drop.count ? MSBDPrewarmQuitSetPlistDropping(d, drop) : nil;
+            if (nd && WriteAtOwned(dfd, name, nd, st.st_mode & 0777, st.st_uid, st.st_gid)) WLog(@"quit set: %lu deleted web app id(s) dropped", (unsigned long)drop.count);
+        }
+        close(dfd);
+    }
+    notify_post("com.besiktasliseba.macstatusbar.prewarm.republish");
 }
 
 // ---- the icon: the name's first letter on a colour of the site's (WA6 brings the site's own icon) ------------------------------------------------
@@ -1175,6 +1219,7 @@ static NSString *RemoveOne(NSDictionary *rec, NSString *appID, NSDictionary **re
     [gForget addObject:appID];
     NSDictionary *rec2 = MSBDWebAppRecordRemoving(rec, appID, &w);
     if (!rec2 || !RecordWrite(rec2, &w)) return [NSString stringWithFormat:@"error: The list of web apps can't be written (%@).", w];
+    QuitSetDropWebApps(rec2);
     WLog(@"%@: deleted (%d processes ended in %.1f s; uicache %.1f s, bundle %.1f s, leftovers %.1f s; also %@)", appID, ended, t1 - t0, t2 - t1, t3 - t2, t4 - t3, left);
     if (recOut) *recOut = rec2;
     if (alsoEngine && ![rec2[@"apps"] count]) RemoveEngine();
@@ -1468,6 +1513,7 @@ static NSString *UninstallAll(void) {
         if ([f hasPrefix:@"." kMSBDWebAppIDPrefix]) DeleteBundle([R(@kMSBDWebAppsFolder) stringByAppendingPathComponent:f]);
     RemoveEngine();
     unlink(RC(kMSBDWebAppRecordFile));
+    QuitSetDropWebApps(nil);   // (375: every web app id off the quit set, also those of an unreadable record)
     unlink(RC(kMSBDWebAppAnswerFile));
     for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:R(@kMSBDWebAppAnswerDir) error:nil] ?: @[])   // (314: each request's answer)
         if ([n hasPrefix:@kMSBDWebAppAnswerPrefix] || [n hasPrefix:@"." kMSBDWebAppAnswerPrefix]) unlink([R(@kMSBDWebAppAnswerDir) stringByAppendingPathComponent:n].fileSystemRepresentation);
@@ -1678,7 +1724,19 @@ int main(int argc, char **argv) {
         gForget = [NSMutableArray array];
         NSString *line = nil;
         WLog(@"run: %@%@ (qos %d)", verb, rid ? [@" for request " stringByAppendingString:rid] : @"", (int)qos_class_self());   // (356: 9 = the background band)
-        dispatch_source_t beat = BeatStart();   // (316: a sign of life for Settings until the answer)
+        MSBDSIRecordStamp recBefore = MSBDSIRecordStampOfPath(RC(kMSBDWebAppRecordFile));
+        BOOL engBefore = OwnReady();
+        BOOL writeBeat = ([verb isEqualToString:@"add"] && argc == a + 3)
+            || ([verb isEqualToString:@"remove"] && argc == a + 2 && MSBDWebAppIsID(@(argv[a + 1])))
+            || ([verb isEqualToString:@"icon"] && argc == a + 3 && MSBDWebAppIsID(@(argv[a + 1])))
+            || ([verb isEqualToString:@"set"] && argc == a + 4 && MSBDWebAppIsID(@(argv[a + 1])))
+            || ([verb isEqualToString:@"rename"] && argc == a + 3 && MSBDWebAppIsID(@(argv[a + 1])))
+            || ([verb isEqualToString:@"engine"] && argc == a + 2 && strcmp(argv[a + 1], "get") == 0)
+            || ([verb isEqualToString:@"reconcile"] && argc == a + 1)
+            || ([verb isEqualToString:@"reconcile-start"] && argc == a + 1)
+            || ([verb isEqualToString:@"refresh"] && argc == a + 1)
+            || ([verb isEqualToString:@"uninstall-all"] && argc == a + 1);
+        dispatch_source_t beat = BeatStart(writeBeat);   // (316: a sign of life for Settings until the answer; 375: at once at the start for valid mutating runs)
         if ([verb isEqualToString:@"add"] && argc == a + 3) line = Add(@(argv[a + 1]), @(argv[a + 2]));
         else if ([verb isEqualToString:@"remove"] && argc == a + 2) line = MSBDWebAppIsID(@(argv[a + 1])) ? Remove(@(argv[a + 1])) : @"error: That isn't a web app.";
         else if ([verb isEqualToString:@"icon"] && argc == a + 3) line = MSBDWebAppIsID(@(argv[a + 1])) ? Icon(@(argv[a + 1]), @(argv[a + 2])) : @"error: That isn't a web app.";
@@ -1698,6 +1756,10 @@ int main(int argc, char **argv) {
         WLog(@"done: %@", [[line componentsSeparatedByString:@"\n"] lastObject]);
         Answer(rid, line);
         flock(lk, LOCK_UN); close(lk);
+        // (375) Ask sshtoggled to re-measure iPad Storage only when the record or engine actually changed (never on a no-op reconcile or dpkg/boot runs).
+        BOOL storageChanged = !MSBDSIRecordStampEqual(recBefore, MSBDSIRecordStampOfPath(RC(kMSBDWebAppRecordFile))) || (OwnReady() != engBefore);
+        BOOL skipStorageNote = [verb isEqualToString:@"refresh"] || [verb isEqualToString:@"uninstall-all"] || [verb isEqualToString:@"reconcile-start"];
+        if (storageChanged && !skipStorageNote) notify_post(MSBD_SI_MEASURE);
         return [line hasPrefix:@"ok"] || [verb isEqualToString:@"list"] ? 0 : 1;
     }
 }

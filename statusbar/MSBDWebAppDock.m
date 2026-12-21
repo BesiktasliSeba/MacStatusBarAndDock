@@ -30,10 +30,16 @@
 #include <stdlib.h>
 #include <unistd.h>
 #include <uuid/uuid.h>
+#if __has_include(<substrate.h>)
+#include <substrate.h>
+#else
+extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
+#endif
 #include "../common/WebAppsRule.h"
 #include "../common/WebAppRecord.h"
 #include "../common/WebEngine.h"     // (334: the engine's state and what to do when a web app could not open; Mac-tested, tools/test-webengine.sh)
 #include "../common/AlertQueue.h"    // (334: our alerts one at a time, never over the Lock Screen)
+#include "SBLaunchRule.h"            // (372: MSBDOpenRequesterIsBackground for silent background open refusal)
 
 #if DEBUG
 __attribute__((visibility("hidden"))) void MSBDCoreLogWrite(NSString *line);
@@ -271,6 +277,230 @@ static NSString *WDDataContainer(NSString *bundleID) {
     id url = [proxy respondsToSelector:NSSelectorFromString(@"dataContainerURL")] ? ((id (*)(id, SEL))objc_msgSend)(proxy, NSSelectorFromString(@"dataContainerURL")) : nil;
     return [url isKindOfClass:[NSURL class]] ? [(NSURL *)url path] : nil;
 }
+// ---- 372: a web app must not start on a web engine older than the one its profile was last used with ------------------------------------------
+// A newer engine's profile opened by an older one starts from nothing (the site's stored data, sign-ins included, is lost). common/WebEngineAge.h
+// reads profiles.ini -> <profile>/compatibility.ini (O_NOFOLLOW + O_NONBLOCK, never reading other profile files or writing anything) and compares
+// LastVersion against the engine's own platform.ini / application.ini (falling back to kMSBDWebEngineGeckoVersion). Missing, unreadable or odd
+// values allow the launch (never block a user on our own parse failure).
+// Foreground user launches call MSBDWebAppEngineBlocksOpen (shows the plain alert and notifies Settings' Open); background/suspended launches and
+// automatic restores call MSBDWebAppEngineBlocksOpenSilent (refuses silently, no unsolicited alert).
+static UIWindow *gWDAgeWindow;
+static __weak UIAlertController *gWDAgeAlert;
+static unsigned long gWDAgeGen;
+static int gWDAgeBlockedToken = NOTIFY_TOKEN_INVALID;
+static int gWDAgeExitToken = NOTIFY_TOKEN_INVALID;
+static id WDTypedObj(id o, const char *selName, const char *types) {
+    if (!o) return nil;
+    SEL s = sel_registerName(selName);
+    Method m = class_getInstanceMethod(object_getClass(o), s);
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    if (!enc || strcmp(enc, types) != 0) return nil;
+    return ((id (*)(id, SEL))objc_msgSend)(o, s);
+}
+static BOOL WDOpenRequestIsBackground(id options, id origin) {
+    if (origin) {
+        const char *keys[3] = { "bundleIdentifier", "name", "processName" };
+        for (int i = 0; i < 3; i++) {
+            id v = WDTypedObj(origin, keys[i], "@16@0:8");
+            if ([v isKindOfClass:[NSString class]] && [(NSString *)v length]) {
+                if (MSBDOpenRequesterIsBackground([(NSString *)v UTF8String])) return YES;
+                break;
+            }
+        }
+    }
+    id dict = WDTypedObj(options, "dictionary", "@16@0:8") ?: options;
+    if ([dict isKindOfClass:[NSDictionary class]]) {
+        id susp = [(NSDictionary *)dict objectForKey:@"__ActivateSuspended"];
+        if ([susp respondsToSelector:@selector(boolValue)] && [susp boolValue]) return YES;
+    }
+    return NO;
+}
+static void WDEngineAgePostBlocked(NSString *bundleID) {
+    uint64_t v = MSBDWebAppIDToState(bundleID);
+    if (!v) return;
+    if (gWDAgeBlockedToken == NOTIFY_TOKEN_INVALID
+        && notify_register_check(kMSBDWebAppEngineAgeBlockedName, &gWDAgeBlockedToken) != NOTIFY_STATUS_OK) {
+        gWDAgeBlockedToken = NOTIFY_TOKEN_INVALID;
+        return;
+    }
+    notify_set_state(gWDAgeBlockedToken, v);
+    notify_post(kMSBDWebAppEngineAgeBlockedName);
+}
+static void WDEngineAgeAlertShow(NSString *name, unsigned long gen, int tries) {
+    if (gen != gWDAgeGen) return;   // (a newer refusal replaced this pending retry)
+    if (gWDAgeWindow && !gWDAgeWindow.hidden && gWDAgeAlert) {   // (another blocked tap while it is up: its words follow the app)
+        gWDAgeAlert.title = MSBDWebAppEngineAgeTitle(name);
+        gWDAgeAlert.message = MSBDWebAppEngineAgeMessage(name);
+        return;
+    }
+    if (MSBDAlertLockedOrCovered() || MSBDAlertBusy(gWDAgeWindow)) {   // (AlertQueue.h: not over the Lock Screen, one alert of ours at a time)
+        if (tries >= 600) { WDLog(@"engine age: its alert not shown (locked, covered or another alert up for 10 minutes)"); return; }
+        NSString *n = [name copy];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{ WDEngineAgeAlertShow(n, gen, tries + 1); });
+        return;
+    }
+    UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 8.0);
+    gWDAgeWindow = w;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:MSBDWebAppEngineAgeTitle(name)
+        message:MSBDWebAppEngineAgeMessage(name) preferredStyle:UIAlertControllerStyleAlert];
+    UIAlertAction *ok = [UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleCancel handler:^(UIAlertAction *act) {
+        w.hidden = YES;
+        if (gWDAgeWindow == w) { gWDAgeWindow = nil; gWDAgeAlert = nil; }
+    }];
+    [a addAction:ok];
+    a.preferredAction = ok;
+    gWDAgeAlert = a;
+    [w.rootViewController presentViewController:a animated:YES completion:nil];
+    MSBDAlertCloseOnLock(w, ^{ if (gWDAgeWindow == w) { gWDAgeWindow = nil; gWDAgeAlert = nil; } });
+}
+static void WDEngineAgeAlert(NSString *name) {
+    NSString *n = [name copy];
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ WDEngineAgeAlert(n); });
+        return;
+    }
+    unsigned long gen = ++gWDAgeGen;
+    WDEngineAgeAlertShow(n, gen, 0);
+}
+static BOOL WDEngineAgeCheck(NSString *bundleID, NSString **nameOut, NSString **engineVerOut, NSString **profileVerOut) {
+    if (!MSBDWebAppIsID(bundleID)) return NO;
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    if (!e || ![e[@"engine"] isEqual:@"gecko"]) return NO;
+    NSString *bundlePath = [e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil;
+    NSString *engineDir = bundlePath.length ? [bundlePath stringByAppendingPathComponent:@"Frameworks"] : @kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName;
+    if (!MSBDWebAppContainerBlockedByEngineAge(WDDataContainer(bundleID), engineDir, engineVerOut, profileVerOut)) return NO;
+    if (nameOut) *nameOut = [e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : nil;
+    return YES;
+}
+// 417 (K6): a gecko web app whose engine is not there is not started at all: dyld would end it at once, with a crash report each time
+// (WebEngine.h MSBDWebAppEngineLinkMissing). Only while the pinned engine is not ready -- the state 334's alert is about; a dangling link with
+// the engine ready is left to start as before.
+static BOOL WDEngineReady(void);
+static void WDEngineNoteEnded(NSString *bundleID);
+static BOOL WDEngineMissingFor(NSString *bundleID) {
+    if (!MSBDWebAppIsID(bundleID)) return NO;
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    if (!e || ![e[@"engine"] isEqual:@"gecko"]) return NO;
+    return MSBDWebAppEngineLinkMissing([e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil) && !WDEngineReady();
+}
+// Silent refusal for background/suspended launches, automatic desktop restores and stage joins (no unsolicited modal alert).
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID) {
+    if (WDEngineMissingFor(bundleID)) { WDLog(@"%@: its engine is not there: not started (silently)", bundleID); return YES; }
+    NSString *eng = nil, *prof = nil;
+    if (!WDEngineAgeCheck(bundleID, NULL, &eng, &prof)) return NO;
+    WDLog(@"%@: engine %@ is older than profile %@: refused silently", bundleID, eng ?: @kMSBDWebEngineGeckoVersion, prof ?: @"?");
+    return YES;
+}
+// Foreground user launch refusal: shows the plain alert and notifies Settings' Open.
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID) {
+    if (WDEngineMissingFor(bundleID)) {   // (417: 334's alert at once, as at the end of a start that could not work; Settings' Open stops waiting)
+        WDLog(@"%@: its engine is not there: not started, 334's alert instead", bundleID);
+        WDEngineAgePostBlocked(bundleID);
+        NSString *b = [bundleID copy];
+        if ([NSThread isMainThread]) WDEngineNoteEnded(b);
+        else dispatch_async(dispatch_get_main_queue(), ^{ WDEngineNoteEnded(b); });
+        return YES;
+    }
+    NSString *name = nil, *eng = nil, *prof = nil;
+    if (!WDEngineAgeCheck(bundleID, &name, &eng, &prof)) return NO;
+    WDLog(@"%@: engine %@ is older than profile %@: not opened", bundleID, eng ?: @kMSBDWebEngineGeckoVersion, prof ?: @"?");
+    WDEngineAgePostBlocked(bundleID);
+    WDEngineAgeAlert(name);
+    return YES;
+}
+// Answers an open request's result block as a refused open (the shapes SpringBoard hands: one BOOL, one error, or both); an unknown shape is
+// left uncalled, as DMCallCompletion does for a handled request.
+struct WDBlockLiteral { void *isa; int flags; int reserved; void *invoke; void **descriptor; };
+__attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block) {
+    if (!block) return;
+    Class blockClass = NSClassFromString(@"NSBlock");
+    if (!blockClass || ![block isKindOfClass:blockClass]) return;
+    struct WDBlockLiteral *b = (__bridge struct WDBlockLiteral *)block;
+    if (!(b->flags & (1 << 30))) return;
+    const char *sig = (const char *)b->descriptor[(b->flags & (1 << 25)) ? 4 : 2];
+    if (!sig) return;
+    NSMethodSignature *ms = nil;
+    @try { ms = [NSMethodSignature signatureWithObjCTypes:sig]; } @catch (NSException *e) { return; }
+    if (!ms || !ms.methodReturnType || ms.methodReturnType[0] != 'v') return;
+    NSUInteger n = ms.numberOfArguments - 1;
+    NSError *err = [NSError errorWithDomain:@"com.besiktasliseba.macstatusbaranddock" code:1
+        userInfo:@{ NSLocalizedDescriptionKey: @"The web app can't open with this web engine." }];
+    if (n == 0) { ((void (^)(void))block)(); return; }
+    const char *t1 = [ms getArgumentTypeAtIndex:1];
+    if (n == 1) {
+        if (t1[0] == '@') ((void (^)(id))block)(err);
+        else if (t1[0] == 'B' || t1[0] == 'c') ((void (^)(BOOL))block)(NO);
+        return;
+    }
+    if (n == 2) {
+        const char *t2 = [ms getArgumentTypeAtIndex:2];
+        if ((t1[0] == 'B' || t1[0] == 'c') && t2[0] == '@') ((void (^)(BOOL, id))block)(NO, err);
+    }
+}
+// The guard's own hooks on SpringBoard's launch methods, installed once Web Apps has been used (the record there: W10), so a web app is caught
+// with any window engine, Stage Manager, or windowing off -- WindowLaunch's hooks are only installed with a third-party window engine. Types
+// checked first (tools/hooktypes-ipados.txt: the same on 15.6.1, 16.7.7, 17.5.1 and 18.5). The window engines' own launch calls and the
+// WindowLaunch hooks ask MSBDWebAppEngineBlocksOpen too, before a window or a stage is made. Also listens for Loader.c's in-process fail-safe
+// notification (kMSBDWebAppEngineAgeExitName) so any unhooked foreground launch path still surfaces the plain alert.
+static void (*o_WDGuardOpenRequest)(id, SEL, id, id, id, id, id);
+static void (*o_WDGuardActivate)(id, SEL, id, id, id, id, id);
+static BOOL (*o_WDGuardLaunch)(id, SEL, id, BOOL);
+static void WDGuardOpenRequest(id self, SEL _cmd, id request, id options, id settings, id origin, id result) {
+    id b = [request isKindOfClass:[NSString class]] ? request : WDTypedObj(request, "bundleIdentifier", "@16@0:8");
+    NSString *bundleID = [b isKindOfClass:[NSString class]] ? b : nil;
+    BOOL background = bundleID.length && WDOpenRequestIsBackground(options, origin);
+    if (bundleID.length && (background ? MSBDWebAppEngineBlocksOpenSilent(bundleID) : MSBDWebAppEngineBlocksOpen(bundleID))) {
+        WDLog(@"%@: %@open request refused (its profile was last used with a newer web engine)", bundleID, background ? @"background " : @"");
+        MSBDWebAppOpenResultRefuse(result);
+        return;
+    }
+    o_WDGuardOpenRequest(self, _cmd, request, options, settings, origin, result);
+}
+static void WDGuardActivate(id self, SEL _cmd, id app, id icon, id location, id settings, id actions) {
+    id b = WDTypedObj(app, "bundleIdentifier", "@16@0:8");
+    NSString *bundleID = [b isKindOfClass:[NSString class]] ? b : nil;
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;
+    o_WDGuardActivate(self, _cmd, app, icon, location, settings, actions);
+}
+static BOOL WDGuardLaunch(id self, SEL _cmd, id identifier, BOOL suspended) {
+    if ([identifier isKindOfClass:[NSString class]]
+        && (suspended ? MSBDWebAppEngineBlocksOpenSilent(identifier) : MSBDWebAppEngineBlocksOpen(identifier))) return NO;
+    return o_WDGuardLaunch(self, _cmd, identifier, suspended);
+}
+static void WDGuardInstall(const char *cls, const char *sel, const char *types, IMP hook, IMP *orig, BOOL *ok) {
+    Class c = objc_getClass(cls);
+    Method m = c ? class_getInstanceMethod(c, sel_registerName(sel)) : NULL;
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    if (!c || !enc || strcmp(enc, types) != 0) {
+        WDLog(@"engine age: -[%s %s] is not as read on 15.6.1-18.5 (%s): not hooked", cls, sel, enc ?: "missing");
+        return;
+    }
+    MSHookMessageEx(c, sel_registerName(sel), hook, orig);
+    if (ok) *ok = *orig != NULL;
+}
+static void WDGuardStart(void) {
+    static BOOL started; if (started) return;
+    started = YES;
+    BOOL req = NO, act = NO, launch = NO;
+    WDGuardInstall("SBMainWorkspace", "_handleOpenApplicationRequest:options:activationSettings:origin:withResult:", "v56@0:8@16@24@32@40@?48", (IMP)WDGuardOpenRequest, (IMP *)&o_WDGuardOpenRequest, &req);
+    WDGuardInstall("SBUIController", "activateApplication:fromIcon:location:activationSettings:actions:", "v56@0:8@16@24@32@40@48", (IMP)WDGuardActivate, (IMP *)&o_WDGuardActivate, &act);
+    WDGuardInstall("SpringBoard", "launchApplicationWithIdentifier:suspended:", "B28@0:8@16B24", (IMP)WDGuardLaunch, (IMP *)&o_WDGuardLaunch, &launch);
+    if (gWDAgeExitToken == NOTIFY_TOKEN_INVALID) {
+        notify_register_dispatch(kMSBDWebAppEngineAgeExitName, &gWDAgeExitToken, dispatch_get_main_queue(), ^(int token) {
+            uint64_t state = 0;
+            notify_get_state(token, &state);
+            NSString *appID = MSBDWebAppIDFromState(state);
+            NSDictionary *e = appID ? MSBDWebAppEntryForID(WDRecord(), appID) : nil;
+            if (!e) return;
+            NSString *name = [e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : nil;
+            WDLog(@"%@: in-process engine age guard stopped start: showing alert", appID);
+            WDEngineAgePostBlocked(appID);
+            WDEngineAgeAlert(name);
+        });
+    }
+    WDLog(@"engine age: launch guard started (open request %@, icon launch %@, launch call %@)", req ? @"on" : @"off", act ? @"on" : @"off", launch ? @"on" : @"off");
+}
+__attribute__((visibility("hidden"))) void MSBDWebAppGuardStart(void) { WDGuardStart(); }
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {
     if (!MSBDWebAppIsID(bundleID) || MSBDWebAppHomeDeleting(bundleID)) return;   // (332, review 329 307-F2: an app being deleted gets no icon request)
     NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
@@ -448,6 +678,93 @@ static NSString *WDNameState(NSString *bundleID) {
     id rec = MSBDWebAppEntryForID(WDRecord(), bundleID)[@"name"];
     return !shown ? @"SpringBoard has no name for it" : [shown isEqual:rec] ? @"SpringBoard's name is the record's" : @"SpringBoard's name is NOT the record's";
 }
+// ---- 331 (NF-1 on iPads that run SnowBoard: the new icon still showed only after a respring) --------------------------------------------------
+// SnowBoard (1.5.37; its SnowBoardBase.dylib read on the Mac) answers SpringBoard's picture of every app itself on iPadOS 15 to 18: its
+// SBApplicationIcon -iconImageWithInfo:, -generateIconImageWithInfo: and -genericIconImageWithInfo: (and its own picture-view update) look in its
+// masked-picture cache first (-[SnowBoardThemeLoader maskedCachedIcons], an NSCache), keyed by the app's bundle id, the size asked and the scale
+// (+[SnowBoardThemeLoader cachedMaskImageKeyWithIdentifier:andSize:andScale:]). Only on a miss does it take the app's picture (a theme's, else
+// SpringBoard's own, from IconServices), mask it (its corner radius) and keep it. Nothing in SnowBoard drops one app's entries: only its theme
+// reload makes a new cache (snowboardutil -f); its soft refresh (-s) and SpringBoard's reload keep them. So the reload below was handed
+// SnowBoard's kept letter tile (the 15.6.1 and 17.5.1 rows: IconServices already drew the new icon; -f showed it at once, no respring). Before each
+// pass, exactly that app's entries are dropped, through SnowBoard's own key maker, for every size SpringBoard asks it for: each image cache's
+// and each shown view's size (-iconImageInfo), and the default icon size in pixels at the screen's scale (the key of SnowBoard's picture-view
+// update). SnowBoard then masks the new picture once (a theme's picture for the app still wins). No hook; nothing else of SnowBoard's is
+// touched; without SnowBoard, or with another shape of it, nothing is done.
+typedef struct { CGSize size; CGFloat scale; CGFloat continuousCornerRadius; } WDSBInfo;   // (SpringBoard's SBIconImageInfo, 15.6.1-18.5)
+static BOOL WDSBHas(id o, const char *sel, const char *types) {   // (o, an object or a class, answers sel in exactly that shape)
+    Method m = o ? class_getInstanceMethod(object_getClass(o), sel_registerName(sel)) : NULL;
+    return m && !strcmp(method_getTypeEncoding(m), types);
+}
+static id WDSBGet(id o, const char *sel) { return WDSBHas(o, sel, "@16@0:8") ? ((id (*)(id, SEL))objc_msgSend)(o, sel_registerName(sel)) : nil; }
+static void WDSBSize(NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *sizes, CGFloat w, CGFloat h, CGFloat s) {
+    if (w > 0 && h > 0 && s > 0) sizes[[NSString stringWithFormat:@"%.3f %.3f %.3f", w, h, s]] = @[ @(w), @(h), @(s) ];
+}
+static void WDSBTake(NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *sizes, id o, CGFloat screen) {   // (o's -iconImageInfo)
+    if (!WDSBHas(o, "iconImageInfo", "{SBIconImageInfo={CGSize=dd}dd}16@0:8")) return;
+    NSMethodSignature *sig = [o methodSignatureForSelector:sel_registerName("iconImageInfo")];
+    if (sig.methodReturnLength != sizeof(WDSBInfo)) return;
+    NSInvocation *inv = [NSInvocation invocationWithMethodSignature:sig];   // (a struct of four doubles: no ABI guess)
+    inv.selector = sel_registerName("iconImageInfo");
+    WDSBInfo i = { { 0, 0 }, 0, 0 };
+    @try { [inv invokeWithTarget:o]; [inv getReturnValue:&i]; } @catch (NSException *e) { return; }
+    WDSBSize(sizes, i.size.width, i.size.height, i.scale != 0 ? i.scale : screen);   // (SnowBoard's rule: a zero scale is the screen's)
+}
+// The sizes SpringBoard asks the app's picture in: its image caches' (icon manager, app switcher, notifications, tables), each view that shows
+// the icon (SpringBoard's own lookup and the Dock's windows) with its own cache, and the default icon size in pixels.
+static NSDictionary<NSString *, NSArray<NSNumber *> *> *WDSBSizes(id icon, NSString *bundleID) {
+    NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *sizes = [NSMutableDictionary dictionary];
+    CGFloat screen = [UIScreen mainScreen].scale;
+    id ctl = WDSBGet((id)objc_getClass("SBIconController"), "sharedInstance"), mgr = WDSBGet(ctl, "iconManager");
+    for (NSString *g in @[ @"iconImageCache", @"addWidgetSheetIconImageCache" ]) WDSBTake(sizes, WDSBGet(mgr, g.UTF8String), screen);
+    for (NSString *g in @[ @"appSwitcherHeaderIconImageCache", @"notificationIconImageCache", @"tableUIIconImageCache" ]) WDSBTake(sizes, WDSBGet(ctl, g.UTF8String), screen);
+    NSMutableArray<UIView *> *views = [NSMutableArray array];
+    if (icon && WDSBHas(mgr, "enumerateDisplayedIconViewsForIcon:usingBlock:", "v32@0:8@16@?24")) {
+        void (^take)(id) = ^(id v) { if ([v isKindOfClass:[UIView class]] && [views indexOfObjectIdenticalTo:v] == NSNotFound) [views addObject:v]; };
+        @try { ((void (*)(id, SEL, id, id))objc_msgSend)(mgr, sel_registerName("enumerateDisplayedIconViewsForIcon:usingBlock:"), icon, take); } @catch (NSException *e) {}
+    }
+    NSMutableArray *dockIcons = [NSMutableArray array];
+    NSMutableSet<NSValue *> *lists = [NSMutableSet set];
+    int budget = 4000;
+    for (UIView *w in WDDockWindows()) WDDockIconViews(w, bundleID, dockIcons, lists, 0, &budget);
+    for (NSValue *l in lists) for (UIView *v in ((UIView *)l.nonretainedObjectValue).subviews)
+        if ([views indexOfObjectIdenticalTo:v] == NSNotFound && [WDSBGet(WDSBGet(v, "icon"), "applicationBundleID") isEqual:bundleID]) [views addObject:v];
+    for (UIView *v in views) { WDSBTake(sizes, v, screen); WDSBTake(sizes, WDSBGet(v, "iconImageCache"), screen); }
+    Class iv = objc_getClass("SBIconView");
+    if (WDSBHas((id)iv, "defaultIconImageSize", "{CGSize=dd}16@0:8")) {   // (SnowBoard's picture-view key: this size times the screen's scale)
+        CGSize d = ((CGSize (*)(id, SEL))objc_msgSend)((id)iv, sel_registerName("defaultIconImageSize"));
+        WDSBSize(sizes, d.width * screen, d.height * screen, screen);
+    }
+    return sizes;
+}
+// SnowBoard 2.0 (2.0.5 read too: the same masked cache and key maker, plus SnowBoardIconSnapshot for iPadOS 18's icon layers) also has its own
+// per-app drop for its rendered stock pictures, -[SnowBoardIconSnapshot invalidateStockIconForIdentifier:] (its own SBLeafIcon -reloadIconImage
+// calls it before SpringBoard's); it is called here as well, so an icon the reload does not reach is dropped too.
+// Drops SnowBoard's kept pictures of the app (each size); the number of masked entries it held, or -1 when SnowBoard is not loaded or not in its
+// shape. *stock: SnowBoard 2.0's own per-app drop was called.
+static NSInteger WDSnowBoardForget(id icon, NSString *bundleID, NSUInteger *asked, BOOL *stock) {
+    if (asked) *asked = 0;
+    if (stock) *stock = NO;
+    Class loader = objc_getClass("SnowBoardThemeLoader");
+    id shared = loader ? WDSBGet((id)loader, "sharedInstance") : nil;
+    id snapshot = WDSBGet(shared, "iconSnapshot");
+    BOOL dropStock = WDSBHas(snapshot, "invalidateStockIconForIdentifier:", "v24@0:8@16");
+    if (dropStock) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(snapshot, sel_registerName("invalidateStockIconForIdentifier:"), bundleID); if (stock) *stock = YES; } @catch (NSException *e) {}
+    }
+    id cache = WDSBGet(shared, "maskedCachedIcons");
+    if (!WDSBHas((id)loader, "cachedMaskImageKeyWithIdentifier:andSize:andScale:", "@48@0:8@16{CGSize=dd}24d40") || ![cache isKindOfClass:[NSCache class]]) return dropStock ? 0 : -1;
+    NSDictionary<NSString *, NSArray<NSNumber *> *> *sizes = WDSBSizes(icon, bundleID);
+    NSInteger held = 0;
+    for (NSArray<NSNumber *> *s in sizes.allValues) {
+        id key = nil;
+        @try { key = ((id (*)(id, SEL, id, CGSize, CGFloat))objc_msgSend)((id)loader, sel_registerName("cachedMaskImageKeyWithIdentifier:andSize:andScale:"), bundleID, CGSizeMake(s[0].doubleValue, s[1].doubleValue), s[2].doubleValue); } @catch (NSException *e) { key = nil; }
+        if (![key isKindOfClass:[NSString class]] || ![(NSString *)key hasPrefix:bundleID]) continue;   // (only keys of this app)
+        if ([(NSCache *)cache objectForKey:key]) held++;
+        [(NSCache *)cache removeObjectForKey:key];
+    }
+    if (asked) *asked = sizes.count;
+    return held;
+}
 static void WDShowNewIcon(NSString *bundleID, int pass) {
     if (!MSBDWebAppIDIsOurs(bundleID)) return;
     NSMutableArray *icons = [NSMutableArray array];
@@ -460,6 +777,12 @@ static void WDShowNewIcon(NSString *bundleID, int pass) {
     NSMutableSet<NSValue *> *lists = [NSMutableSet set];
     int budget = 4000;
     for (UIView *w in WDDockWindows()) WDDockIconViews(w, bundleID, icons, lists, 0, &budget);
+    NSUInteger asked = 0;
+    BOOL stock = NO;
+    NSInteger held = WDSnowBoardForget(icon, bundleID, &asked, &stock);   // (331: before the reload, so SnowBoard masks the new picture)
+    if (held < 0) WDLog(@"%@: no SnowBoard (pass %d)", bundleID, pass);
+    else WDLog(@"%@: SnowBoard's kept pictures of it dropped (pass %d): %ld held of %lu sizes asked%@", bundleID, pass, (long)held, (unsigned long)asked,
+               stock ? @", its stock pictures dropped" : @"");
     NSUInteger n = 0;
     for (id i in icons) if (WDVoidCall(i, NSSelectorFromString(@"reloadIconImage"))) n++;
     for (NSValue *l in lists) { UIView *list = l.nonretainedObjectValue; [list setNeedsLayout]; [list.superview setNeedsLayout]; }
@@ -646,4 +969,8 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppOpenSettings(NSString *bund
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppAddToDockRow(NSString *bundleID, NSDictionary *page, NSString **address, NSString **name) { return NO; }
 __attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *address, NSString *name) {}
 __attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) { return nil; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID) { return NO; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID) { return NO; }
+__attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block) {}
+__attribute__((visibility("hidden"))) void MSBDWebAppGuardStart(void) {}
 #endif

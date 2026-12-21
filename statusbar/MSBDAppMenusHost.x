@@ -147,6 +147,7 @@ static BOOL DMWindowedLaunch(NSString *bundleID);
 __attribute__((visibility("hidden"))) void MSBDLaunchNameNoteWindowLaunch(NSString *bundleID);   // (291c, MSBDLegacyEngines.x: the bar names a new window's app from its launch on)
 static BOOL DMHasHomeIcon(NSString *bundleID);
 static BOOL DMWindowedLaunchEligible(NSString *bundleID);
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372d: MSBDWebAppDock.m)
 static void DMLaunchIntoTile(NSString *bundleID, CGRect frame);
 static void DMMinimizeActiveApp(void);
 static BOOL DMBridgeSceneOK(id scene, NSString *bundleID);   // defined below
@@ -213,6 +214,7 @@ static BOOL DMWindowedLaunchEligible(NSString *bundleID) {   // would this launc
 }
 static BOOL DMWindowedLaunch(NSString *bundleID) {
     if (!bundleID.length || gForceFullScreenLaunch || DMActiveEngine() == DMEngineNone) return NO;
+    if (MSBDWebAppEngineBlocksOpen(bundleID)) return YES;   // (372d: refused, the alert shown; not opened full screen either)
     if (!gRestoringWindows) { DMNoteOpenedBeforeRestore(bundleID); DMPrewarmQuitClear(bundleID); }   // (not the restore's own launches)
     if (DMSurfaceWindowForApp(bundleID)) return YES;
     if (gIconTapLaunch && DMBringFullScreenAppForward(bundleID)) return YES;   // (a Dock tap on the full-screen app in front, under the windows: over them)
@@ -413,6 +415,7 @@ static UIView *DMFindIconView(UIView *v, NSString *bundleID) {   // the Home Scr
     return nil;
 }
 static void DMOpenApp(NSString *bundleID) {
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372: refuse before stepping back native windows or clearing quit set)
     DMNativeStepBackForOpen(bundleID);   // (the app comes forward, as on a Mac: also when it is the one already in front behind Finder)
     DMPrewarmQuitClear(bundleID);   // (the user is opening it: off the quit set)
     if ([NSThread isMainThread] ? DMWindowedLaunch(bundleID) : NO) return;

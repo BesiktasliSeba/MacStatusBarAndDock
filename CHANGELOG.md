@@ -2,6 +2,28 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.1
+
+### Improvements
+- Web apps use less memory and start up lighter, and a page that keeps changing while you read, such as a live text feed, uses less battery. Scrolling and video stay as smooth as before.
+- When the web engine still has to be set up, Add Web App and a web app that can't open yet now say why.
+
+### Fixes
+- Safari and Notes no longer quit now and then right after you open them on iPadOS 18.
+- Charge Limit keeps holding when the iPad charges through a Magic Keyboard whose power drops out for a moment, instead of letting the battery run down.
+- On iPadOS 15 to 17, the Calculator button shows in Control Center right after you install, without a second respring.
+- With Stage Manager on iPadOS 18, the Add to Dock sheet from Safari's File menu no longer closes by itself.
+- With SnowBoard installed, a new web app's icon shows in the Dock and on the Home Screen right away, without a respring.
+- A video in a web app keeps playing when you leave full screen with its close button.
+- Scrolling up with a trackpad in a web app no longer reloads the page on chat and mail websites.
+- In web apps, Return sends your message on chat websites when a keyboard is attached, and Shift-Return starts a new line, as in Safari.
+- A new web app shows in Settings > General > iPad Storage right away, and the Web Engine row's text is no longer cut short in portrait.
+- A web app last used with a newer web engine no longer opens on an older one, which erased its sign-ins and website data. If you go back to an older version of MacStatusBar&Dock after a web engine update, the app asks you to update instead, and your sign-ins are kept.
+- A web app opened while the web engine is still being set up no longer opens and closes at once: its “can't open yet” message shows right away.
+- With Aerial, Zetsu or MilkyWay4, after typing in one window and clicking another app's window or Dock icon, the keyboard goes to that window instead of the Home Screen behind it, so the arrow keys and Return no longer move around or open Home Screen icons.
+- With Aerial, a window at the edge of the screen no longer jumps a little each time you switch to it.
+- The battery menu's time until full no longer keeps disappearing while the iPad is plugged in but not gaining charge, for example on a weak adapter under load: it shows a steady “Not Charging” line instead, and the time comes back once the battery charges again.
+
 ## 1.9.0.2
 
 ### Fixes

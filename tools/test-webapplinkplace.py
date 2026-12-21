@@ -100,8 +100,9 @@ check(sr.find("static int WebAppsLinkState(void) {") < sr.find("static void Open
 #      page hands a Web Apps link to the Web Apps page already on top above it ----
 rp = body(sr, "%group WebAppsRepeat", "%end\n%end")
 k_up = rp.find("if (WebAppsLinkStillUp(url)) {")
+k_orig = rp.find("%orig(")   # (the link passes through MovedRowLink before Settings' own handler)
 check("%hook PSURLManager" in rp and "- (void)processURL:(NSURL *)url animated:(BOOL)animated fromSearch:(BOOL)fromSearch withCompletion:(id)completion {" in rp
-      and 0 <= k_up < rp.find("return;") < rp.find("%orig;") and "if (completion) ((void (^)(void))completion)();" in rp[k_up:rp.find("%orig;")],
+      and 0 <= k_up < rp.find("return;") < k_orig and "if (completion) ((void (^)(void))completion)();" in rp[k_up:k_orig],
       "Settings' URL manager: a repeat of a place still up goes on to Settings (its sheet taken down, 18.5 +4-5 s), or its completion is not called")
 su = body(sr, "static BOOL WebAppsLinkStillUp(NSURL *url) {", "\n}\n")
 check('class_getClassMethod(c, sel_registerName("msb_linkStillUp:"))' in su and '!strcmp(method_getTypeEncoding(m), "B24@0:8@16")' in su,

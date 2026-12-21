@@ -54,6 +54,7 @@ __attribute__((visibility("hidden"))) NSString *MSBDWebAppIDAtPath(NSString *pat
 __attribute__((visibility("hidden"))) NSArray<NSDictionary *> *MSBDWebAppRecordApps(void);              // (MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args);       // (MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppDockWatchIcons(void);                                // (MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) void MSBDWebAppGuardStart(void);                                    // (372d: MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppHomeNameCheck(NSString *bundleID, int tries);
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppHomeDeleting(NSString *bundleID);                       // (332: MSBDWebAppDock.m asks)
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppProcessOf(id app, int *pid, BOOL *onScreen, int *taskRunning);   // (MSBDWebAppUnload.m)
@@ -406,6 +407,7 @@ static void WHStart(void) {
     static BOOL started;
     if (started) return;
     started = YES;
+    MSBDWebAppGuardStart();   // (372d: every launch path of a web app checked for an engine older than its profile)
     // (Delete: the three together or none -- an app said to be deletable whose request went to iPadOS's uninstall service could not be deleted)
     BOOL del = objc_getClass("SBApplicationInfo") && objc_getClass("SBApplicationController")
         && WHShape(class_getInstanceMethod(objc_getClass("SBApplicationInfo"), sel_registerName("uninstallCapability")), "Q16@0:8")

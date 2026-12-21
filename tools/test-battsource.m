@@ -164,8 +164,9 @@ static uint32_t TRegister(const char *name, int *token, dispatch_queue_t q, noti
 #define DM_FEATURE_MARK(name) do { } while (0)
 static void DMBattEstSeen(DMBattInfo b) {}
 static int DMBattEstTarget(DMBattInfo b, uint64_t word, int whyNow) { return 0; }
-static void DMBattEstFeed(DMBattInfo b, int target) {}
-static int DMBattEstLine(DMBattInfo b, int target, char *buf, size_t n) { return 0; }
+enum { kMSBDEstSlotNone = 0 };   // (common/ChargeEstimateTarget.h: the estimate's place says nothing, so the job's line stays)
+static int DMBattEstSlot(DMBattInfo b, int target, char *buf, size_t n) { return kMSBDEstSlotNone; }
+static int MSBDEstJobLineStays(int slot, uint64_t word) { return 1; }
 #include "bs-why.inc"
 #include "bs-rows.inc"
 #include "bs-items.inc"

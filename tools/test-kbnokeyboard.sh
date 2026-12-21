@@ -109,7 +109,8 @@ if [ -z "$REF" ]; then   # (this file with the fix taken out, each part of it)
     $n += s/MSBDKeyboardBehind\(bundles, active, keyboard, can\)/MSBDKeyboardBehind(bundles, active, DMHardwareKeyboardAttached(), can)/;
     $n += s/ without it\.\n    \/\/  Only with a hardware keyboard \(DMKBGiveBack\)[^\n]*\n/ without it)\n/;
     $n += s/if \(!can \|\| !keyboard\) DMKBClearHeldBack\(\);/if (!can) DMKBClearHeldBack();/;
-    END { exit($n == 5 ? 0 : 1) }' "$X0" > "$REF" || { echo "FAIL  the fix could not be taken out of this copy (pass KN_REF_X=<StatusBar.x before the fix>)"; exit 1; }
+    $n += s/if \(cameToFront && can && keyboard\) DMFrontWindowTakesKeys\(/if (cameToFront && can && DMHardwareKeyboardAttached()) DMFrontWindowTakesKeys(/;   # (385: the read before the fix)
+    END { exit($n == 6 ? 0 : 1) }' "$X0" > "$REF" || { echo "FAIL  the fix could not be taken out of this copy (pass KN_REF_X=<StatusBar.x before the fix>)"; exit 1; }
   echo "   (the code before the fix: this file with the fix taken out)"
 else echo "   (the code before the fix: $REF)"; fi
 mkdir -p "$W/new" "$W/old"

@@ -494,6 +494,43 @@ int main(void) {
         MSBDChargeBlipStep(&e, 1, 0, weak, 100); MSBDChargeBlipStep(&e, 0, 0, none, 200); MSBDChargeBlipStep(&e, 1, 0, weak, 205);
         MSBDChargeBlipStep(&e, 0, 0, none, 500); MSBDChargeBlipStep(&e, 1, 0, weak, 506);
         Expect("a person re-seating the cable twice in 10 minutes: 2 blips, not unstable", e.count == 2 && !MSBDChargeSourceUnstable(&e, 506), 1);
+        // 400 (20 Dec): Smart Connector keyboard pass-through idle contract dips (away 0 s and ~1 s, same adapter back at once) keep the hold
+        // through the grace without counting as power-source outages, while real >= 2 s hub collapses count even when AdapterDetails still holds
+        // the stale 10 W PD reading on the first away look (12-13 Dec: 189 of 198 real collapses read 10 W, kind e000400a meanwhile).
+        {
+            MSBDChargeAdapter k23 = { 23, (long long)0xFFFFFFFFE0024005ULL, 0, 4242 }, k13 = { 13, (long long)0xFFFFFFFFE0024005ULL, 0, 4242 };
+            MSBDChargeBlips kbd; memset(&kbd, 0, sizeof kbd); MSBDChargeBlipStep(&kbd, 1, 1, k23, 1000.0);
+            int a0 = MSBDChargeBlipStep(&kbd, 0, 1, k13, 1060.0), b0 = MSBDChargeBlipStep(&kbd, 1, 1, k13, 1060.2);
+            int a1 = MSBDChargeBlipStep(&kbd, 0, 1, k13, 1066.0), b1 = MSBDChargeBlipStep(&kbd, 1, 1, k13, 1067.1);
+            int a2 = MSBDChargeBlipStep(&kbd, 0, 1, k13, 1079.0), b2 = MSBDChargeBlipStep(&kbd, 1, 1, k13, 1079.05);
+            int a3 = MSBDChargeBlipStep(&kbd, 0, 1, k13, 1090.0), b3 = MSBDChargeBlipStep(&kbd, 1, 1, k23, 1091.99);
+            Expect("400: 0 s / 1.1 s / 1.99 s pass-through cable-bit dips with the same adapter: graced while out, 0 blips counted, not unstable",
+                   a0 == kMSBDBlipAway && b0 == kMSBDBlipNone && a1 == kMSBDBlipAway && b1 == kMSBDBlipNone &&
+                   a2 == kMSBDBlipAway && b2 == kMSBDBlipNone && a3 == kMSBDBlipAway && b3 == kMSBDBlipNone &&
+                   kbd.count == 0 && !MSBDChargeSourceUnstable(&kbd, 1092.0) && MSBDChargeSinceLastBlip(&kbd, 1092.0) < 0, 1);
+            int asw = MSBDChargeBlipStep(&kbd, 0, 1, none, 1200.0), bsw = MSBDChargeBlipStep(&kbd, 1, 1, other, 1201.0);
+            Expect("  ... another adapter plugged in within 1 s during the grace still ends the plug-in (kMSBDBlipOut)",
+                   asw == kMSBDBlipAway && bsw == kMSBDBlipOut && kbd.count == 0, 1);
+            MSBDChargeBlips hubStale; memset(&hubStale, 0, sizeof hubStale); MSBDChargeBlipStep(&hubStale, 1, 1, weak, 2000.0);
+            int ha0 = MSBDChargeBlipStep(&hubStale, 0, 1, weak, 2010.0), hb0 = MSBDChargeBlipStep(&hubStale, 1, 1, weak, 2012.0);
+            int ha1 = MSBDChargeBlipStep(&hubStale, 0, 1, weak, 2022.0), hb1 = MSBDChargeBlipStep(&hubStale, 1, 1, weak, 2025.5);
+            int ha2 = MSBDChargeBlipStep(&hubStale, 0, 1, feeding, 2036.0), hb2 = MSBDChargeBlipStep(&hubStale, 1, 1, weak, 2039.5);
+            Expect("  ... real 2.0-3.5 s collapsing-hub drops count even when AdapterDetails stayed stale (10 W, kind e000400a): unstable at the 3rd",
+                   ha0 == kMSBDBlipAway && hb0 == kMSBDBlipBack && ha1 == kMSBDBlipAway && hb1 == kMSBDBlipBack &&
+                   ha2 == kMSBDBlipAway && hb2 == kMSBDBlipBack && hubStale.count == 3 && MSBDChargeSourceUnstable(&hubStale, 2039.5), 1);
+            double st = 0;
+            int s0 = MSBDChargeUnstableSteadyStep(&st, 1, 0, 1, 1000.0);
+            int s1 = MSBDChargeUnstableSteadyStep(&st, 1, 0, 1, 2799.9);
+            int sCut = MSBDChargeUnstableSteadyStep(&st, 1, 1, 1, 2805.0);
+            double afterCut = st;
+            int s2 = MSBDChargeUnstableSteadyStep(&st, 1, 0, 1, 3000.0);
+            int s3 = MSBDChargeUnstableSteadyStep(&st, 1, 0, 1, 4800.0);
+            Expect("  ... 400 steady-adapter clear: only after 30 continuous minutes plugged in without our cut",
+                   !MSBDChargeUnstableSteady(0, 1, 0, 5000.0) && !MSBDChargeUnstableSteady(1000.0, 0, 0, 3000.0) &&
+                   !MSBDChargeUnstableSteady(1000.0, 1, 1, 3000.0) && !MSBDChargeUnstableSteady(1000.0, 1, 0, 2799.9) &&
+                   MSBDChargeUnstableSteady(1000.0, 1, 0, 2800.0) &&
+                   !s0 && !s1 && !sCut && afterCut == 0 && !s2 && s3, 1);
+        }
         MSBDChargeBlips z; memset(&z, 0, sizeof z);
         Expect("  ... no blip yet: since-last-blip < 0 (the self-check is not skipped for it)", MSBDChargeSinceLastBlip(&z, 100) < 0 && !MSBDChargePulseSkipped(0, MSBDChargeSinceLastBlip(&z, 100), 0), 1);
         Expect("unstable mark kept: in with the same adapter", MSBDChargeUnstableKept(weak, 1000, 1, weak, 0, 2000), 1);

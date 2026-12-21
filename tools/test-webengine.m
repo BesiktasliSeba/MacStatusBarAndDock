@@ -177,6 +177,12 @@ int main(int argc, char **argv) {
             CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, dl, now - 1) hasPrefix:@"Downloading the web engine… 50 %"], "334: a state newer than the ask: its progress");
             CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, failed, now - 100) isEqual:failed[@"error"]], "334: failed after the ask: the reason alone (Settings > Web Apps has Download Again)");
             CHECK([MSBDWebEngineOpenMessage(@"YouTube", YES, failed, now) isEqual:@"The web engine is ready. Open “YouTube” again."], "334: ready: open the app again");
+            // 375: the alert while the engine is being set up says plainly why (the example sentence; no mechanism, no em dash)
+            NSString *whyText = @"This version runs web apps on a newer, more secure web engine.";
+            CHECK([m rangeOfString:whyText].location != NSNotFound, "375: the can't-open-yet alert says why the engine is being set up");
+            CHECK([m rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\u2014"]].location == NSNotFound
+                  && ![m containsString:@"Reynard"] && ![m containsString:@"Gecko"], "375: the alert's why has no mechanism words and no em dash");
+            CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, failed, now + 1) containsString:whyText], "375: the alert while the ask is under way says why too");
         }
 
         // ---- paths

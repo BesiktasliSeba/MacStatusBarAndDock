@@ -387,7 +387,8 @@ static NSString *SIIDPart(NSString *name) {
 #ifndef SI_WEBAPP_TOOL_UID   // (the Mac test's stand-in tool is the tester's)
 #define SI_WEBAPP_TOOL_UID 0
 #endif
-static NSDictionary *SIWebAppSizes(const char *jb) {
+static NSDictionary *SIWebAppSizes(const char *jb, BOOL *busyOut) {
+    if (busyOut) *busyOut = NO;
     if (!MSBD_SI_WEBAPPS) return nil;
     char tool[PATH_MAX]; struct stat st;
     if (snprintf(tool, sizeof tool, "%s/usr/libexec/msbdwebapp", jb) >= (int)sizeof tool) return nil;
@@ -396,6 +397,7 @@ static NSDictionary *SIWebAppSizes(const char *jb) {
     NSData *out = nil; int status = -1; BOOL late = NO;
     int rc = MSBDRunHelperTimed(tool, argv, MSBD_SI_WEBAPP_TOOL_SECONDS, &out, &status, &late);
     if (rc != 0 || late || !WIFEXITED(status) || WEXITSTATUS(status) != 0 || out.length == 0 || out.length >= 8192) {   // (8192: what the runner keeps)
+        if (busyOut && rc == 0 && !late && WIFEXITED(status) && WEXITSTATUS(status) == 75) *busyOut = YES;
         SILog(@"web apps: no sizes (start %d, late %d, status 0x%x, %lu bytes)", rc, late, status, (unsigned long)out.length);
         return nil;
     }
@@ -408,8 +410,11 @@ static NSDictionary *SIAppWithID(NSString *bid, NSArray<NSDictionary *> *apps) {
     for (NSDictionary *a in apps) if ([a[@"bid"] isEqualToString:bid]) return a;
     return nil;
 }
+// (375) The web-apps record now (what the result is made against; common/StorageItems.h MSBDSIRecordStamp).
+static MSBDSIRecordStamp SIWebAppsRecordStamp(void) { return MSBDSIRecordStampOfPath(SI_TEST_ROOT MSBD_SI_WEBAPPS_RECORD); }
 static void SIMeasureOnce(void) {
     double t0 = SINow();
+    MSBDSIRecordStamp rec = SIWebAppsRecordStamp();   // (375: the record the rows are made against, before the tool reads it)
     SIStats ws; memset(&ws, 0, sizeof ws);
     ws.t0 = t0; ws.limit = SIMemLimit(); ws.guard = MSBD_SI_MEM_GUARD ? MSBD_SI_MEM_GUARD : SIMemGuard(ws.limit); ws.start = ws.peak = SIFootprint();
     NSMutableArray<NSMutableDictionary *> *rows = [NSMutableArray array];
@@ -440,6 +445,7 @@ static void SIMeasureOnce(void) {
         return YES;
     };
     int nWA = 0;
+    BOOL waBusy = NO;
 
     // 1. the jailbreak's folder (rootless: /var/jb, resolved; none: no jailbreak rows), one walk with every row inside it as a bucket
     char jb[PATH_MAX]; struct stat jst;
@@ -468,7 +474,7 @@ static void SIMeasureOnce(void) {
         // (1.9.0.1, brief 306) each web app a row of its own as an app is (App Size: its bundle, Documents & Data: its data and its Helper's
         // containers), the Web Engine one row, from the tool's sizes; each folder the tool measured in full is left out of this walk. A web app the
         // tool could not measure in full keeps 1.9.0's place: its bundle in the Jailbreak row, its data in System Data.
-        NSDictionary *wa = SIWebAppSizes(jb);
+        NSDictionary *wa = SIWebAppSizes(jb, &waBusy);
         ws.t0 = SINow();   // (the walk's own time cap starts after the tool's run)
         for (NSDictionary *a in wa[@"apps"]) @autoreleasepool {
             NSString *aid = a[@"id"];
@@ -481,7 +487,7 @@ static void SIMeasureOnce(void) {
         }
         snprintf(p, sizeof p, "%s%s", jb, &MSBD_SI_WEBENGINE_DIR[7]);   // ("/var/jb/..." -> the resolved folder)
         if (wa && [wa[@"engineComplete"] boolValue] && [wa[@"engine"] unsignedLongLongValue] && SIIsDir(p, NULL)) {
-            int r = row(SIRowID(@MSBD_SI_WEBENGINE_ID_PART), kMSBDSIWebEngine, @"Web Engine", @"Shared by your web apps. Removed with the last one.", nil, 0);
+            int r = row(SIRowID(@MSBD_SI_WEBENGINE_ID_PART), kMSBDSIWebEngine, @"Web Engine", @MSBD_SI_WEBENGINE_INFO, nil, 0);
             if (r >= 0 && skip(p)) waFixed[r] = [wa[@"engine"] unsignedLongLongValue];
         }
         // the top folders of the jailbreak's home folders: an app's folder, or a named one (a parent itself is never a candidate)
@@ -578,9 +584,11 @@ static void SIMeasureOnce(void) {
     if (statfs(SI_TEST_ROOT "/private/var", &fs) == 0) used = MSBDSIUsed(fs.f_blocks, fs.f_bavail, fs.f_bsize);
     double secs = SINow() - t0;
     SIMemPeak(&ws);
-    NSDictionary *d = @{ @"v": @3, @"measured": @((double)time(NULL)), @"seconds": @(secs), @"complete": @(!ws.incomplete), @"used": @(used),
-                         @"entries": @(ws.entries), @"rows": ws.incomplete ? @[] : out, @"stopped": @(SIStopName(ws.incomplete)),
-                         @"memStart": @(ws.start), @"memPeak": @(ws.peak), @"memGuard": @(ws.guard), @"memLimit": @(ws.limit) };
+    NSMutableDictionary *d = [@{ @"v": @3, @"measured": @((double)time(NULL)), @"seconds": @(secs), @"complete": @(!ws.incomplete), @"used": @(used),
+                                 @"webapps": @[@(rec.present), @(rec.ino), @(rec.sec), @(rec.nsec), @(rec.size)],
+                                 @"entries": @(ws.entries), @"rows": ws.incomplete ? @[] : out, @"stopped": @(SIStopName(ws.incomplete)),
+                                 @"memStart": @(ws.start), @"memPeak": @(ws.peak), @"memGuard": @(ws.guard), @"memLimit": @(ws.limit) } mutableCopy];
+    if (waBusy) d[@"webappsBusy"] = @YES;   // (375: msbdwebapp held its lock -- next MSBD_SI_MEASURE must re-measure instead of hitting the 30 s cache)
     struct stat st;
     if (lstat(MSBD_SI_STATEDIR, &st) != 0) mkdir(MSBD_SI_STATEDIR, 0755);
     if (lstat(MSBD_SI_STATEDIR, &st) != 0 || !S_ISDIR(st.st_mode)) return;   // (not a real folder -- a link: nothing written)
@@ -595,14 +603,29 @@ static void SIMeasureOnce(void) {
           (unsigned long)out.count, total / 1e9, kinds, ws.start / 1048576.0, ws.peak / 1048576.0, ws.guard / 1048576.0, ws.limit / 1048576.0, ws.perFile, nWA);
 }
 
-// The request (Settings' Storage page starts sizing): with the switch on, one measurement at a time; a second ask while one runs is ignored
-// (its answer comes with the first one's), an ask within MSBD_SI_MIN_INTERVAL of the last one is answered with that result.
+// (375) Does the last result's web-apps record stamp match the record now?
+static BOOL SIStateRecordMatchesNow(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_STATE];
+    MSBDSIRecordStamp s;
+    return [d isKindOfClass:NSDictionary.class] && MSBDSIRecordStampFromArray(d[@"webapps"], &s) && MSBDSIRecordStampEqual(s, SIWebAppsRecordStamp());
+}
+// (375) Is the last result current for the 30 s cache? A record change OR a walk where `msbdwebapp sizes` was busy (exit 75, e.g. during
+// uicache right after RecordWrite) makes it non-current so the follow-up MSBD_SI_MEASURE measures again at once.
+static BOOL SIStateRecordCurrent(void) {
+    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@MSBD_SI_STATE];
+    MSBDSIRecordStamp s;
+    return [d isKindOfClass:NSDictionary.class] && ![d[@"webappsBusy"] boolValue]
+        && MSBDSIRecordStampFromArray(d[@"webapps"], &s) && MSBDSIRecordStampEqual(s, SIWebAppsRecordStamp());
+}
+// The request (Settings' Storage page starts sizing, or msbdwebapp changed web apps): with the switch on, one measurement at a time; a
+// second ask while one runs is coalesced and run once after completion (bounded), and an ask within MSBD_SI_MIN_INTERVAL of the last one
+// is answered with that result unless the web-apps record changed or `sizes` was busy.
 static void SIMeasureRequest(void) {
-    static BOOL running = NO; static double last = 0; static dispatch_queue_t q;
-    if (running) return;
+    static BOOL running = NO, again = NO; static int chain = 0; static double last = 0; static dispatch_queue_t q;
     if (!SIEnabled()) return;
+    if (running) { again = YES; return; }
     double now = SINow();
-    if (last > 0 && now - last < MSBD_SI_MIN_INTERVAL && now >= last && access(MSBD_SI_STATE, F_OK) == 0) { notify_post(MSBD_SI_UPDATED); return; }
+    if (last > 0 && now - last < MSBD_SI_MIN_INTERVAL && now >= last && access(MSBD_SI_STATE, F_OK) == 0 && SIStateRecordCurrent()) { chain = 0; notify_post(MSBD_SI_UPDATED); return; }
     running = YES;
     if (!q) q = dispatch_queue_create("msbd.storageitems", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_UTILITY, 0));
     dispatch_async(q, ^{
@@ -612,6 +635,11 @@ static void SIMeasureRequest(void) {
             setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_DEFAULT);
         }
         malloc_zone_pressure_relief(NULL, 0);   // (the measurement's freed memory given back: the helper idles as small as before)
-        dispatch_async(dispatch_get_main_queue(), ^{ running = NO; last = SINow(); notify_post(MSBD_SI_UPDATED); });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            running = NO; last = SINow(); notify_post(MSBD_SI_UPDATED);
+            BOOL rerun = (again || !SIStateRecordMatchesNow()) && chain < 2;
+            again = NO;
+            if (rerun) { chain++; SIMeasureRequest(); } else chain = 0;
+        });
     });
 }

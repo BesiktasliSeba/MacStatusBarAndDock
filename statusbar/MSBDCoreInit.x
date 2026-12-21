@@ -1132,20 +1132,34 @@ static void DMOpenAppFullScreen(NSString *bundleID) { DMOpenAppFullScreenThen(bu
 // once Settings is in front (then it only moves to the page; a link opened before that could be turned into a window by our windowed launch).
 // windowed: the caller's reading of Open Apps as Windows, taken once for the whole open.
 static void DMOpenSettingsLinkAs(NSString *link, BOOL windowed, int attempt) {
-    BOOL front = [[DMFrontApp() bundleIdentifier] isEqualToString:@"com.apple.Preferences"];
-    if (windowed && attempt > 0 && !front) {   // (a window never counts as the front app: its window being there is what counts)
+    BOOL sm = DMSMEngine();
+    BOOL frontApp = [[DMFrontApp() bundleIdentifier] isEqualToString:@"com.apple.Preferences"];
+    BOOL smFull = NO, winReady = NO;
+    if (windowed && !sm && !frontApp) {   // (a window never counts as the front app: its window being there is what counts)
         DMEngine e = DMActiveEngine();
-        front = (e == DMEngineAerial || e == DMEngineZetsu) ? DMStageForBundle(@"com.apple.Preferences") != nil
-              : e == DMEngineMilkyWay ? DMFindMilkyWayWindow(@"com.apple.Preferences") != nil : NO;
+        BOOL hasWin = (e == DMEngineAerial || e == DMEngineZetsu) ? DMStageForBundle(@"com.apple.Preferences") != nil
+                    : e == DMEngineMilkyWay ? DMFindMilkyWayWindow(@"com.apple.Preferences") != nil : NO;
+        winReady = hasWin && (attempt > 0 || [DMLiveRunningBundleIDs() containsObject:@"com.apple.Preferences"]);
+    } else if (!windowed && sm) {
+        NSString *fk = DMSMFrontWindowKey();
+        id attrs = nil;
+        id item = (fk && [DMSMKeyBundle(fk) isEqualToString:@"com.apple.Preferences"]) ? DMSMItemFor(DMSMStageOf(fk), fk, &attrs) : nil;
+        smFull = item && attrs && DMSMAttrsFullScreen(attrs) && !DMSMWorkspaceBusy();
     }
-    if (attempt == 0 && windowed) {   // (the launch makes the window; a link opened while Settings is still starting is dropped, so
-        DMLog([NSString stringWithFormat:@"[settingslink] %@: Settings as a window first", link]);   //  it is opened again once Settings is in front)
-        if (!front) DMOpenURL(link, [NSString stringWithFormat:@"settings link %@ (launch as a window)", link]);
-    } else if (attempt == 0) {
-        DMLog([NSString stringWithFormat:@"[settingslink] %@: Settings full screen first", link]);
-        if (!front) DMOpenAppFullScreen(@"com.apple.Preferences");
+    MSBDSettingsLinkAct act = MSBDSettingsLinkAction(windowed, sm, frontApp, smFull, winReady, attempt);
+    if (attempt == 0) DMLog([NSString stringWithFormat:@"[settingslink] %@: Settings %@ first", link, windowed ? @"as a window" : @"full screen"]);
+    if (act == MSBDSettingsLinkLaunchWindowAndWait) {
+        DMOpenURL(link, [NSString stringWithFormat:@"settings link %@ (launch as a window)", link]);
+    } else if (act == MSBDSettingsLinkLaunchFullScreenAndWait) {
+        DMOpenAppFullScreen(@"com.apple.Preferences");
+    } else if (act == MSBDSettingsLinkFullScreenThenOpen) {
+        DMOpenAppFullScreenThen(@"com.apple.Preferences", ^{ DMOpenURL(link, [NSString stringWithFormat:@"settings link %@ (Settings full screen in stage)", link]); });
+        return;
+    } else if (act == MSBDSettingsLinkOpenNow) {
+        BOOL inFront = windowed ? (sm || frontApp || winReady) : (sm ? smFull : frontApp);
+        DMOpenURL(link, [NSString stringWithFormat:@"settings link %@ (Settings in front %d)", link, inFront]);
+        return;
     }
-    if (front || attempt >= 30) { DMOpenURL(link, [NSString stringWithFormat:@"settings link %@ (Settings in front %d)", link, front]); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMOpenSettingsLinkAs(link, windowed, attempt + 1); });
 }
 static void DMOpenSettingsLink(NSString *link) { DMOpenSettingsLinkAs(link, DMWindowedLaunchOn(), 0); }

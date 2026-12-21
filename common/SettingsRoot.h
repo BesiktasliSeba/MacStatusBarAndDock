@@ -171,6 +171,34 @@ static inline MSBDPageOpen MSBDPageOpenFor(BOOL swiftUIRoot, BOOL windowed, BOOL
     return smEngine ? MSBDPageOpenFullScreenThenAsk : MSBDPageOpenAskFullScreen;
 }
 static inline BOOL MSBDPageOpenIsWindow(MSBDPageOpen way) { return way == MSBDPageOpenLinkAsWindow || way == MSBDPageOpenAskAsWindow; }
+// How SpringBoard opens an arbitrary Settings link (DMOpenSettingsLinkAs: Web Apps' Add to Dock / App / Add links, Downloads From..., Finder's
+// row, and iPadOS 18's MSBDPageOpenLink*):
+// - With Open Apps as Windows on and Stage Manager as the engine, SpringBoard's workspace open request opens Settings in its Stage Manager window
+//   and hands over the URL payload in one step (warm in front, warm beside another window or in another stage, or cold with no scene yet); a
+//   second send 4.5 s later tore down an already-presented sheet on iPadOS 18's SwiftUI root.
+// - With Open Apps as Windows on and a third-party window engine (Aerial, Zetsu, MilkyWay), an already-running window takes one send; a cold
+//   launch sends the link once to make the window and once more as soon as the window is up.
+// - With Open Apps as Windows off on Stage Manager, Settings is zoomed full screen in its stage first (unless already full screen in front and
+//   settled) and the link is sent once the zoom settles, matching MSBDPageOpenFullScreenThenAsk.
+typedef NS_ENUM(int, MSBDSettingsLinkAct) {
+    MSBDSettingsLinkOpenNow = 0,
+    MSBDSettingsLinkLaunchWindowAndWait,
+    MSBDSettingsLinkLaunchFullScreenAndWait,
+    MSBDSettingsLinkFullScreenThenOpen,
+    MSBDSettingsLinkWait,
+};
+static inline MSBDSettingsLinkAct MSBDSettingsLinkAction(BOOL windowed, BOOL smEngine, BOOL frontApp, BOOL smFullScreen, BOOL engineWindowReady, int attempt) {
+    if (windowed) {
+        if (smEngine || frontApp || engineWindowReady || attempt >= 30) return MSBDSettingsLinkOpenNow;
+        return attempt == 0 ? MSBDSettingsLinkLaunchWindowAndWait : MSBDSettingsLinkWait;
+    }
+    if (smEngine) {
+        if (smFullScreen || attempt >= 30) return MSBDSettingsLinkOpenNow;
+        return attempt == 0 ? MSBDSettingsLinkFullScreenThenOpen : MSBDSettingsLinkWait;
+    }
+    if (frontApp || attempt >= 30) return MSBDSettingsLinkOpenNow;
+    return attempt == 0 ? MSBDSettingsLinkLaunchFullScreenAndWait : MSBDSettingsLinkWait;
+}
 // The page opener's places as Settings' links (iPadOS 18; MSBDSettingsLink puts them in General): 0 the Status Bar page, 1 its Go Menu > Apps
 // picker, 2 the Window Engine picker on the Windows & Multitasking page, 3 that page itself (Enable Windowing).
 static inline NSString *MSBDPageLink(uint32_t target) {

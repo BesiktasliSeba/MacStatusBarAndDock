@@ -21,6 +21,16 @@
   try { S = Services; C = Components; } catch (e) { return; }   // (a sandboxed start-up file has neither: then nothing is done)
   if (!S || !C || !S.obs || !S.cookies || !S.eTLD) return;
   const Ci = C.interfaces;
+  // (375, Item 9) Seed default pointer/hover capabilities at start-up from the host environment (WebAppHostFixes.m sets
+  // MSBD_WEBAPP_DESKTOP_INPUT=1 when a hardware keyboard or pointer is active; live connect/disconnect updates the default branch at runtime).
+  try {
+    if (S.env && S.prefs && typeof S.env.get === "function" && typeof S.prefs.getDefaultBranch === "function") {
+      const desktopInput = S.env.get("MSBD_WEBAPP_DESKTOP_INPUT") === "1";
+      const pb = S.prefs.getDefaultBranch("");
+      pb.setIntPref("ui.primaryPointerCapabilities", desktopInput ? 6 : 1);
+      pb.setIntPref("ui.allPointerCapabilities", desktopInput ? 7 : 1);
+    }
+  } catch (e) {}
   const RULES = /*MSBD_RULES*/[];
   const byDomain = new Map();
   for (const r of RULES) for (const d of r.domains) byDomain.set(d, r);
@@ -392,8 +402,292 @@
       },
     }, "http-on-examine-response");
   } catch (e) {}
+  // ---- Phase 0 (358a): dynamic streaming commit coalescer + shared Safe Browsing list cache (Safe Browsing stays on, native refresh rate kept)
+  const SB_SHARED_BASE = "/var/mobile/Library/Caches";
+  const SB_SHARED_PARENT = "com.besiktasliseba.macstatusbaranddock";
+  const SB_SHARED_LEAF = "webapps-safebrowsing";
+  const SB_DEFER_MS = 180000, SB_PUBLISH_IDLE_MS = 20000, SB_RECLAIM_MS = 1500, RS_DEFER_SEC = 600;
+  const SB_FILE_MAX = 32 * 1024 * 1024, SB_META_MAX = 65536;
+  const SB_FILE_RE = /^[A-Za-z0-9._-]+\.(vlpset|sbstore)$/;
+  const SB_PREF_RE = /^[a-z0-9]+\.(lastupdatetime|nextupdatetime)(\.[A-Za-z0-9._-]+)?$/;
+  const SB_TS_RE = /^\d{10,16}$/;
+  function notLink(f) {
+    try { return !!f && (!f.exists() || typeof f.isSymlink !== "function" || !f.isSymlink()); } catch (e) { return false; }
+  }
+  function cloneFile(f) { return f && typeof f.clone === "function" ? f.clone() : f; }
+  function localPath(p) {
+    try {
+      const lc = C.classes["@mozilla.org/file/local;1"];
+      if (!lc) return null;
+      const f = lc.createInstance(Ci.nsIFile);
+      f.initWithPath(p);
+      return f;
+    } catch (e) { return null; }
+  }
+  function sharedSBDir(create) {
+    const base = localPath(globalThis.__msbdSafeBrowsingBase || SB_SHARED_BASE);
+    if (!base || !base.exists() || (typeof base.isDirectory === "function" && !base.isDirectory()) || !notLink(base)) return null;
+    const dirType = (Ci.nsIFile && Ci.nsIFile.DIRECTORY_TYPE) || 1;
+    for (const part of [SB_SHARED_PARENT, SB_SHARED_LEAF]) {
+      base.append(part);
+      if (!notLink(base)) return null;
+      if (!base.exists()) {
+        if (!create) return null;
+        try { base.create(dirType, 0o700); } catch (e) { if (!base.exists()) return null; }
+      }
+      if (!notLink(base) || (typeof base.isDirectory === "function" && !base.isDirectory())) return null;
+    }
+    return base;
+  }
+  function profileSBDir(create) {
+    let base = null;
+    try { base = S.dirsvc.get("ProfLD", Ci.nsIFile); } catch (e) {}
+    if (!base) { try { base = S.dirsvc.get("ProfD", Ci.nsIFile); } catch (e) {} }
+    if (!base) return null;
+    const d = cloneFile(base);
+    d.append("safebrowsing");
+    if (!notLink(d)) return null;
+    if (!d.exists()) {
+      if (!create) return null;
+      try { d.create((Ci.nsIFile && Ci.nsIFile.DIRECTORY_TYPE) || 1, 0o700); } catch (e) { if (!d.exists()) return null; }
+    }
+    if (!notLink(d) || (typeof d.isDirectory === "function" && !d.isDirectory())) return null;
+    return d;
+  }
+  function listEntries(dir) {
+    const out = [];
+    if (!dir || !dir.exists()) return out;
+    const en = dir.directoryEntries;
+    if (!en) return out;
+    if (typeof en.hasMoreElements === "function") {
+      while (en.hasMoreElements()) {
+        const nxt = en.getNext();
+        out.push(nxt && typeof nxt.QueryInterface === "function" ? nxt.QueryInterface(Ci.nsIFile) : nxt);
+      }
+    } else if (typeof en[Symbol.iterator] === "function") {
+      for (const nxt of en) out.push(nxt && typeof nxt.QueryInterface === "function" ? nxt.QueryInterface(Ci.nsIFile) : nxt);
+    }
+    return out;
+  }
+  function listSBTables(dir) {
+    const out = [];
+    for (const f of listEntries(dir)) {
+      try {
+        if (!f || !notLink(f) || (typeof f.isFile === "function" && !f.isFile())) continue;
+        const name = f.leafName;
+        const size = Number(f.fileSize);
+        if (!SB_FILE_RE.test(name) || !(size > 0 && size <= SB_FILE_MAX)) continue;
+        out.push({ name, file: f, size });
+      } catch (e) {}
+    }
+    out.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    return out;
+  }
+  function readSmallJSON(file) {
+    try {
+      if (!file || !file.exists() || !notLink(file) || (typeof file.isFile === "function" && !file.isFile())) return null;
+      const sz = Number(file.fileSize);
+      if (!(sz > 0 && sz <= SB_META_MAX)) return null;
+      const fis = C.classes["@mozilla.org/network/file-input-stream;1"].createInstance(Ci.nsIFileInputStream);
+      fis.init(file, 0x01, 0, 0);
+      try {
+        const bis = C.classes["@mozilla.org/binaryinputstream;1"].createInstance(Ci.nsIBinaryInputStream);
+        bis.setInputStream(fis);
+        const bytes = bis.readByteArray(bis.available());
+        return JSON.parse(new TextDecoder().decode(new Uint8Array(bytes)));
+      } finally { try { fis.close(); } catch (e) {} }
+    } catch (e) { return null; }
+  }
+  function writeJSONIn(dir, name, obj) {
+    try {
+      const f = cloneFile(dir);
+      f.append(name);
+      if (!notLink(f)) return false;
+      const out = C.classes["@mozilla.org/network/safe-file-output-stream;1"].createInstance(Ci.nsIFileOutputStream);
+      out.init(f, 0x02 | 0x08 | 0x20, 0o600, 0);
+      const text = JSON.stringify(obj);
+      out.write(text, text.length);
+      out.QueryInterface(Ci.nsISafeOutputStream).finish();
+      return true;
+    } catch (e) { return false; }
+  }
+  function copyTableAtomic(srcFile, destDir, name) {
+    if (!SB_FILE_RE.test(name) || !notLink(srcFile) || !notLink(destDir)) return false;
+    const dst = cloneFile(destDir);
+    dst.append(name);
+    if (!notLink(dst)) return false;
+    const tmpName = "." + name + "." + Math.random().toString(16).slice(2, 10) + ".tmp";
+    const tmp = cloneFile(destDir);
+    tmp.append(tmpName);
+    try { if (tmp.exists()) tmp.remove(false); } catch (e) {}
+    try {
+      srcFile.copyTo(destDir, tmpName);
+      try { tmp.permissions = 0o600; } catch (e) {}
+      tmp.moveTo(destDir, name);
+      return true;
+    } catch (e) {
+      try { if (tmp.exists()) tmp.remove(false); } catch (e2) {}
+      return false;
+    }
+  }
+  function seedSafeBrowsingFromShared() {
+    if (!S.prefs) return false;
+    try {
+      const shared = sharedSBDir(false);
+      if (!shared) return false;
+      const mf = cloneFile(shared);
+      mf.append("meta.json");
+      const meta = readSmallJSON(mf);
+      if (!meta || meta.v !== 1 || !meta.prefs || typeof meta.prefs !== "object") return false;
+      const sharedLast = Number(meta.prefs["browser.safebrowsing.provider.mozilla.lastupdatetime"] || 0);
+      const sharedNext = Number(meta.prefs["browser.safebrowsing.provider.mozilla.nextupdatetime"] || 0);
+      if (!(sharedLast > 1000000000000 && sharedNext > 1000000000000)) return false;
+      const localDir0 = profileSBDir(false);
+      const localTables = localDir0 ? listSBTables(localDir0) : [];
+      const localLast = Number(S.prefs.getCharPref("browser.safebrowsing.provider.mozilla.lastupdatetime", "0") || 0);
+      if (localTables.length > 0 && localLast >= sharedLast) return false;
+      const sharedTables = listSBTables(shared);
+      if (!sharedTables.length) return false;
+      if (Array.isArray(meta.files) && meta.files.length) {
+        const have = new Set(sharedTables.map(t => t.name));
+        if (!meta.files.every(n => typeof n === "string" && have.has(n))) return false;
+      }
+      const dest = profileSBDir(true);
+      if (!dest) return false;
+      for (const t of sharedTables) {
+        if (!copyTableAtomic(t.file, dest, t.name)) return false;
+      }
+      const pfx = "browser.safebrowsing.provider.";
+      for (const [k, v] of Object.entries(meta.prefs)) {
+        const sv = String(v || "");
+        if (k.startsWith(pfx) && SB_PREF_RE.test(k.slice(pfx.length)) && SB_TS_RE.test(sv)) {
+          try { S.prefs.setCharPref(k, sv); } catch (e) {}
+        }
+      }
+      state.safebrowsing = { seeded: sharedTables.length, at: Date.now() };
+      return true;
+    } catch (e) { return false; }
+  }
+  function publishSafeBrowsingToShared() {
+    if (!S.prefs) return false;
+    try {
+      const localDir = profileSBDir(false);
+      const tables = localDir ? listSBTables(localDir) : [];
+      if (!tables.length) return false;
+      const pfx = "browser.safebrowsing.provider.";
+      const branch = S.prefs.getBranch(pfx);
+      const prefs = {};
+      for (const rel of branch.getChildList("")) {
+        if (!SB_PREF_RE.test(rel)) continue;
+        let val = "";
+        try { val = branch.getCharPref(rel, ""); } catch (e) { val = ""; }
+        if (SB_TS_RE.test(val)) prefs[pfx + rel] = val;
+      }
+      if (!SB_TS_RE.test(prefs[pfx + "mozilla.lastupdatetime"] || "") || !SB_TS_RE.test(prefs[pfx + "mozilla.nextupdatetime"] || "")) return false;
+      const shared = sharedSBDir(true);
+      if (!shared) return false;
+      const keep = new Set();
+      for (const t of tables) {
+        if (!copyTableAtomic(t.file, shared, t.name)) return false;
+        keep.add(t.name);
+      }
+      for (const old of listSBTables(shared)) {
+        if (!keep.has(old.name)) { try { old.file.remove(false); } catch (e) {} }
+      }
+      return writeJSONIn(shared, "meta.json", { v: 1, updated: Date.now(), files: tables.map(t => t.name), prefs });
+    } catch (e) { return false; }
+  }
+  let pacerRegistered = false;
+  let sbSeeded = false;
+  let sbHooksAdded = false;
+  function registerPacerNow() {
+    if (pacerRegistered) return true;
+    try {
+      let CU = typeof ChromeUtils !== "undefined" ? ChromeUtils : null;
+      if (!CU && C.utils && typeof C.utils.importGlobalProperties === "function") {
+        try { C.utils.importGlobalProperties(["ChromeUtils"]); CU = typeof ChromeUtils !== "undefined" ? ChromeUtils : null; } catch (e) {}
+      }
+      if (CU && typeof CU.registerWindowActor === "function") {
+        CU.registerWindowActor("WebAppsPacer", {
+          parent: { esModuleURI: "resource://gre/modules/WebAppsPacer.sys.mjs" },
+          child: {
+            esModuleURI: "resource://gre/modules/WebAppsPacer.sys.mjs",
+            events: { DOMContentLoaded: {}, pageshow: {}, pagehide: {} },
+          },
+          allFrames: false,
+          messageManagerGroups: ["browsers"],
+          safeForUntrustedWebProcess: true,
+        });
+        pacerRegistered = true;
+      }
+    } catch (e) {}
+    return pacerRegistered;
+  }
+  function reclaimSyncHeapSoon() {
+    later(SB_RECLAIM_MS, () => {
+      try {
+        if (C.utils && typeof C.utils.forceGC === "function") C.utils.forceGC();
+        S.obs.notifyObservers(null, "memory-pressure", "heap-minimize");
+      } catch (e) {}
+    });
+  }
+  function setupPhase0Now() {
+    try {
+      if (S.prefs) {
+        const db = S.prefs.getDefaultBranch("");
+        try { db.setIntPref("gfx.display.max-frame-rate", 0); db.setIntPref("layout.frame_rate", -1); } catch (e) {}
+        for (const k of ["gfx.display.max-frame-rate", "layout.frame_rate"]) {
+          try { if (typeof S.prefs.prefHasUserValue === "function" && S.prefs.prefHasUserValue(k)) S.prefs.clearUserPref(k); } catch (e) {}
+        }
+        try { if (S.env && typeof S.env.set === "function") S.env.set("MSBD_WEBAPP_PACED_HZ", "0"); } catch (e) {}
+        try {
+          if (typeof S.prefs.getIntPref === "function" && typeof S.prefs.setIntPref === "function") {
+            const rsKey = "app.update.lastUpdateTime.services-settings-poll-changes";
+            if (S.prefs.getIntPref("services.settings.last_update_seconds", 0) === 0 && S.prefs.getIntPref(rsKey, 0) === 0) {
+              const pollSec = Math.max(3600, S.prefs.getIntPref("services.settings.poll_interval", 86400));
+              const nowSec = Math.floor(Date.now() / 1000);
+              S.prefs.setIntPref(rsKey, Math.max(1, nowSec - pollSec + RS_DEFER_SEC));
+            }
+          }
+        } catch (e) {}
+        if (!sbSeeded) sbSeeded = seedSafeBrowsingFromShared();
+        try { db.setBoolPref("browser.safebrowsing.update.enabled", false); } catch (e) {}
+        if (!sbHooksAdded) {
+          sbHooksAdded = true;
+          later(SB_DEFER_MS, () => {
+            try { S.prefs.getDefaultBranch("").setBoolPref("browser.safebrowsing.update.enabled", true); } catch (e) {}
+          });
+          S.obs.addObserver({
+            observe(subject, topic, data) {
+              if (typeof data !== "string" || !data.startsWith("success")) return;
+              publishSafeBrowsingToShared();
+              reclaimSyncHeapSoon();
+            },
+          }, "safebrowsing-update-finished");
+          S.obs.addObserver({
+            observe() {
+              reclaimSyncHeapSoon();
+            },
+          }, "remote-settings:changes-poll-end");
+          later(SB_PUBLISH_IDLE_MS, () => {
+            try {
+              if (sbSeeded) return;
+              const s = sharedSBDir(false);
+              if (!s) { publishSafeBrowsingToShared(); return; }
+              const mf = cloneFile(s);
+              mf.append("meta.json");
+              if (!mf.exists()) publishSafeBrowsingToShared();
+            } catch (e) {}
+          });
+        }
+      }
+    } catch (e) {}
+    registerPacerNow();
+  }
+  setupPhase0Now();
+  globalThis.__msbdPhase0 = { seedSafeBrowsingFromShared, publishSafeBrowsingToShared, pacerRegistered: () => pacerRegistered };
   try {
-    S.obs.addObserver({ observe() { writeNow(); } }, "profile-after-change");
+    S.obs.addObserver({ observe() { setupPhase0Now(); writeNow(); } }, "profile-after-change");
   } catch (e) {}
   writeNow();
 })();

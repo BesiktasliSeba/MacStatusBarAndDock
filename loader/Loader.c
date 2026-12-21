@@ -19,6 +19,9 @@
 #include "../common/PrewarmQuitSet.h"   // (only its path in C: the prewarm block's quit set, below)
 #include "../common/BundledPath.h"      // (MSBDBundledProcess / MSBDAppExtension: which processes get the app-side parts, Mac-tested)
 #include "../common/MacPointerStatus.h"   // (1.8.8.2, GitHub #17: in pointeruid, the word that MacPointer is not loaded there, and why)
+#if !MSBD_LINE_DOCK
+#include "../common/WebEngineAge.h"       // (372: in-process pre-Gecko engine age fail-safe for web apps; pure C, zero ObjC/UIKit)
+#endif
 #include <os/log.h>
 #include <unistd.h>
 #if MSBD_PERFPROBE
@@ -152,6 +155,29 @@ __attribute__((constructor)) static void MSBDLoad(void) {
 #endif
     char path[1024]; uint32_t size = sizeof(path);
     if (_NSGetExecutablePath(path, &size) != 0) return;
+#if !MSBD_LINE_DOCK
+    // 372: in-process pre-Gecko fail-safe for our web apps (before main() starts SiteModeMemoryController or GeckoRuntime, even when SpringBoard
+    // hooks are off, dasd prewarms the app, or a launch path bypassed SpringBoard). Fast no-op for every other process (one strstr check).
+    {
+        char engVer[64] = "", profVer[64] = "";
+        uint64_t waState = 0;
+        if (MSBDWebAppGuardProcessC(path, getenv("HOME"), kMSBDWebEngineGeckoVersion, engVer, sizeof(engVer), profVer, sizeof(profVer), &waState)) {
+            const char *prewarm = getenv("ActivePrewarm");
+            int isPrewarm = prewarm && strcmp(prewarm, "1") == 0;
+            os_log_error(OS_LOG_DEFAULT, "MacStatusBar&Dock: web app engine %{public}s is older than profile %{public}s: refusing start%{public}s",
+                         engVer, profVer, isPrewarm ? " (prewarm)" : "");
+            if (!isPrewarm && waState) {
+                int tok = 0;
+                if (notify_register_check(kMSBDWebAppEngineAgeExitName, &tok) == NOTIFY_STATUS_OK) {
+                    notify_set_state(tok, waState);
+                    notify_post(kMSBDWebAppEngineAgeExitName);
+                    notify_cancel(tok);
+                }
+            }
+            _exit(0);
+        }
+    }
+#endif
     unsigned kind = 0;
     if (EndsWith(path, "/SpringBoard.app/SpringBoard")) kind = kSpringBoard;
     else if (EndsWith(path, "/Preferences.app/Preferences")) kind = kSettings;

@@ -15,16 +15,78 @@ function check(ok, what) { if (!ok) fails++; if (!quiet || !ok) console.log((ok 
 
 const TYPE_DOCUMENT = 6, TYPE_IMAGE = 3;
 function world(opts = {}) {
-  const added = [], removed = [], observers = {}, files = {}, opened = [];
+  const added = [], removed = [], observers = {}, files = {}, opened = [], notifications = [], registeredActors = {}, pendingTimers = [];
+  let forceGCCalls = 0;
   const jar = opts.jar || [];   // existing cookies: {host, path, name, value, oa}
-  const profDir = fs.mkdtempSync(path.join(os.tmpdir(), "wacookies-"));
+  const profDir = opts.profDir || fs.mkdtempSync(path.join(os.tmpdir(), "wacookies-"));
+  const defaultPrefs = Object.assign({ "browser.safebrowsing.malware.enabled": true, "browser.safebrowsing.phishing.enabled": true, "browser.safebrowsing.update.enabled": true }, opts.defaultPrefs || {});
+  const userPrefs = Object.assign({}, opts.userPrefs || {});
+  function mkNSFile(initP) {
+    let cur = initP;
+    return {
+      initWithPath(p0) { cur = p0; },
+      append(n) { cur = path.join(cur, n); },
+      clone() { return mkNSFile(cur); },
+      get path() { return cur; },
+      get leafName() { return path.basename(cur); },
+      exists() { try { fs.lstatSync(cur); return true; } catch (e) { return false; } },
+      isSymlink() { try { return fs.lstatSync(cur).isSymbolicLink(); } catch (e) { return false; } },
+      isDirectory() { try { return fs.statSync(cur).isDirectory(); } catch (e) { return false; } },
+      isFile() { try { return fs.statSync(cur).isFile(); } catch (e) { return false; } },
+      get fileSize() { return fs.statSync(cur).size; },
+      get lastModifiedTime() { return fs.statSync(cur).mtimeMs; },
+      create(t, mode) { fs.mkdirSync(cur, { recursive: true, mode: mode || 0o700 }); },
+      remove(rec) { if (rec) fs.rmSync(cur, { recursive: true, force: true }); else fs.unlinkSync(cur); },
+      copyTo(destDir, name) { fs.copyFileSync(cur, path.join(destDir.path, name)); },
+      moveTo(destDir, name) { fs.renameSync(cur, path.join(destDir.path, name)); cur = path.join(destDir.path, name); },
+      QueryInterface() { return this; },
+      get directoryEntries() {
+        const list = fs.existsSync(cur) ? fs.readdirSync(cur).map(n => mkNSFile(path.join(cur, n))) : [];
+        let idx = 0;
+        return { hasMoreElements() { return idx < list.length; }, getNext() { return list[idx++]; } };
+      },
+    };
+  }
   const Ci = {
-    nsIHttpChannel: "nsIHttpChannel", nsIFile: "nsIFile", nsIFileOutputStream: "nsIFileOutputStream", nsISafeOutputStream: "nsISafeOutputStream",
+    nsIHttpChannel: "nsIHttpChannel", nsIFile: { DIRECTORY_TYPE: 1 }, nsIFileOutputStream: "nsIFileOutputStream", nsISafeOutputStream: "nsISafeOutputStream",
+    nsIFileInputStream: "nsIFileInputStream", nsIBinaryInputStream: "nsIBinaryInputStream",
     nsITimer: { TYPE_ONE_SHOT: 0 }, nsIContentPolicy: { TYPE_DOCUMENT, TYPE_IMAGE },
     nsICookie: { SAMESITE_NONE: 0, SAMESITE_LAX: 1, SAMESITE_STRICT: 2, SCHEME_HTTPS: 2 }, nsICookieValidation: { eOK: 0 },
   };
+  const prefsObj = opts.withPrefs ? {
+    getDefaultBranch(pfx) {
+      const b = pfx || "";
+      return {
+        setIntPref(k, v) { defaultPrefs[b + k] = v; },
+        getIntPref(k, d) { return (b + k) in defaultPrefs ? defaultPrefs[b + k] : d; },
+        setBoolPref(k, v) { defaultPrefs[b + k] = !!v; },
+        getBoolPref(k, d) { return (b + k) in defaultPrefs ? defaultPrefs[b + k] : d; },
+      };
+    },
+    getBranch(pfx) {
+      const b = pfx || "";
+      return {
+        getChildList(sub) {
+          const pre = b + (sub || "");
+          const keys = new Set([...Object.keys(defaultPrefs), ...Object.keys(userPrefs)]);
+          return [...keys].filter(k => k.startsWith(pre)).map(k => k.slice(b.length));
+        },
+        getCharPref(k, d) { const fk = b + k; return fk in userPrefs ? String(userPrefs[fk]) : (fk in defaultPrefs ? String(defaultPrefs[fk]) : d); },
+      };
+    },
+    getCharPref(k, d) { return k in userPrefs ? String(userPrefs[k]) : (k in defaultPrefs ? String(defaultPrefs[k]) : d); },
+    setCharPref(k, v) { userPrefs[k] = String(v); },
+    getIntPref(k, d) { return k in userPrefs ? Number(userPrefs[k]) : (k in defaultPrefs ? Number(defaultPrefs[k]) : d); },
+    setIntPref(k, v) { userPrefs[k] = Number(v); },
+    prefHasUserValue(k) { return Object.prototype.hasOwnProperty.call(userPrefs, k); },
+    clearUserPref(k) { delete userPrefs[k]; },
+  } : undefined;
   const Services = {
-    obs: { addObserver(o, topic) { observers[topic] = o; } },
+    obs: {
+      addObserver(o, topic) { observers[topic] = o; },
+      notifyObservers(subj, topic, data) { notifications.push({ topic, data }); if (observers[topic]) observers[topic].observe(subj, topic, data); },
+    },
+    prefs: prefsObj || (opts.env ? { getDefaultBranch() { return { setIntPref(k, v) { defaultPrefs[k] = v; } }; } } : undefined),
     eTLD: { getBaseDomainFromHost(h0) { const h = h0.split("."); if (h.length < 2) throw new Error("no base"); const two = h.slice(-2).join("."); return ["co.uk", "com.au"].includes(two) ? h.slice(-3).join(".") : two; },
       getBaseDomain(uri) { const h = uri.host.split("."); if (h.length < 2) throw new Error("no base"); const two = h.slice(-2).join("."); return ["co.uk", "com.au"].includes(two) ? h.slice(-3).join(".") : two; } },
     cookies: {
@@ -41,22 +103,37 @@ function world(opts = {}) {
       getCookiesFromHost(base, oa) { return jar.filter(c => (c.host === base || c.host === "." + base || c.host.endsWith("." + base)) && JSON.stringify(c.oa || {}) === JSON.stringify(oa)); },
       maybeCapExpiry(e) { return Math.min(e, Date.now() + 400 * 86400 * 1000); },
     },
-    dirsvc: { get() { let p = profDir; return { append(n) { p = path.join(p, n); }, get path() { return p; }, exists() { return fs.existsSync(p); },
-      get lastModifiedTime() { return fs.statSync(p).mtimeMs; } }; } },
+    dirsvc: { get() { return mkNSFile(profDir); } },
     appShell: { createWindowlessBrowser() { opened.push("windowless"); throw new Error("no windowless browser in this test"); } },
+    env: opts.env ? { get(k) { return Object.prototype.hasOwnProperty.call(opts.env, k) ? String(opts.env[k]) : ""; } } : undefined,
   };
   const classes = {
+    "@mozilla.org/file/local;1": { createInstance() { return mkNSFile(""); } },
+    "@mozilla.org/network/file-input-stream;1": { createInstance() { let buf = Buffer.alloc(0); return {
+      init(file) { buf = fs.readFileSync(file.path); }, close() {}, _buf() { return buf; } }; } },
+    "@mozilla.org/binaryinputstream;1": { createInstance() { let s = null; return {
+      setInputStream(x) { s = x; }, available() { return s._buf().length; }, readByteArray(n) { return Array.from(s._buf().subarray(0, n)); } }; } },
     "@mozilla.org/network/safe-file-output-stream;1": { createInstance() { let f, buf = ""; return {
       init(file) { f = file; }, write(t) { buf += t; }, QueryInterface() { return this; }, finish() { fs.writeFileSync(f.path, buf); files[f.path] = buf; } }; } },
-    "@mozilla.org/timer;1": { createInstance() { return { initWithCallback(cb) { setImmediate(() => cb.notify()); } }; } },
+    "@mozilla.org/timer;1": { createInstance() { return { initWithCallback(cb, ms) {
+      if (opts.manualTimers) pendingTimers.push({ ms, run: () => cb.notify() });
+      else setImmediate(() => cb.notify());
+    } }; } },
     "@mozilla.org/binaryoutputstream;1": { createInstance() { let o; return { setOutputStream(x) { o = x; }, writeByteArray(a) { o.write(Buffer.from(a).toString("latin1")); } }; } },
   };
-  const ctx = opts.sandboxed ? { ChromeUtils: {} } : { Services, Components: { interfaces: Ci, classes, utils: { importGlobalProperties() {} } }, URL, TextDecoder };
+  const ChromeUtils = { registerWindowActor(name, spec) { registeredActors[name] = spec; } };
+  const ctx = opts.sandboxed ? { ChromeUtils: {} } : {
+    Services, ChromeUtils,
+    Components: { interfaces: Ci, classes, utils: { importGlobalProperties() {}, forceGC() { forceGCCalls++; } } },
+    URL, TextDecoder,
+  };
+  if (opts.sbBase) ctx.__msbdSafeBrowsingBase = opts.sbBase;
   ctx.globalThis = ctx;
   vm.createContext(ctx);
   let threw = null;
   try { vm.runInContext(src.split("\n").slice(1).join("\n"), ctx, { filename: "msbd-webapps.cfg" }); } catch (e) { threw = e; }
-  return { added, removed, jar, observers, profDir, threw, Ci, Services, siteIcon: ctx.__msbdSiteIcon, ctx, opened,
+  return { added, removed, jar, observers, profDir, threw, Ci, Services, siteIcon: ctx.__msbdSiteIcon, phase0: ctx.__msbdPhase0, ctx, opened,
+    defaultPrefs, userPrefs, notifications, registeredActors, pendingTimers, forceGCCalls: () => forceGCCalls,
     load(url, type = TYPE_DOCUMENT, oa = {}) {
       const o = observers["http-on-modify-request-before-cookies"];
       if (!o) return;
@@ -275,6 +352,162 @@ function world(opts = {}) {
   const day2 = (Date.now() - 2 * 86400 * 1000) / 1000;
   if (fs.existsSync(tryMark)) fs.utimesSync(tryMark, day2, day2);
   check(SI2.iconFresh && SI2.iconFresh() === false, "314 S2: a try 2 days ago: tried again");
+  // ---- 375 (Item 9): start-up pointer/hover capabilities from MSBD_WEBAPP_DESKTOP_INPUT
+  const wDesk = world({ env: { MSBD_WEBAPP_DESKTOP_INPUT: "1" } });
+  const wTouch = world({ env: { MSBD_WEBAPP_DESKTOP_INPUT: "0" } });
+  check(!wDesk.threw && wDesk.defaultPrefs["ui.primaryPointerCapabilities"] === 6 && wDesk.defaultPrefs["ui.allPointerCapabilities"] === 7,
+    "375: desktop input (MSBD_WEBAPP_DESKTOP_INPUT=1) seeds Fine|Hover (6) and Coarse|Fine|Hover (7) on default prefs");
+  check(!wTouch.threw && wTouch.defaultPrefs["ui.primaryPointerCapabilities"] === 1 && wTouch.defaultPrefs["ui.allPointerCapabilities"] === 1,
+    "375: touch-only start (MSBD_WEBAPP_DESKTOP_INPUT=0) seeds Coarse (1, 1) on default prefs");
+
+  // ---- Phase 0 (358a): Smart Safe Browsing shared cache + start-up deferral (Safe Browsing stays on) + dynamic pacer registration
+  const sbBase = fs.mkdtempSync(path.join(os.tmpdir(), "wasb-shared-"));
+  const wp1 = world({
+    withPrefs: true,
+    manualTimers: true,
+    sbBase,
+    userPrefs: {
+      "gfx.display.max-frame-rate": 60,
+      "layout.frame_rate": 60,
+      "browser.safebrowsing.provider.mozilla.lastupdatetime": "1766240000000",
+      "browser.safebrowsing.provider.mozilla.nextupdatetime": "1766261600000",
+    },
+  });
+  check(!wp1.threw && wp1.registeredActors.WebAppsPacer && wp1.registeredActors.WebAppsPacer.safeForUntrustedWebProcess === true,
+    "358a: registers WebAppsPacer JSWindowActor with safeForUntrustedWebProcess");
+  check(wp1.defaultPrefs["gfx.display.max-frame-rate"] === 0 && wp1.defaultPrefs["layout.frame_rate"] === -1
+    && !("gfx.display.max-frame-rate" in wp1.userPrefs) && !("layout.frame_rate" in wp1.userPrefs),
+    "358a: start-up restores full native display refresh rate (0 / -1) and clears any stale persisted frame-rate cap");
+  check(wp1.defaultPrefs["browser.safebrowsing.malware.enabled"] === true
+    && wp1.defaultPrefs["browser.safebrowsing.phishing.enabled"] === true
+    && wp1.defaultPrefs["browser.safebrowsing.update.enabled"] === false,
+    "358a: Safe Browsing protection stays ON at start-up while background list downloads wait past start-up");
+  const rsDeferred = wp1.userPrefs["app.update.lastUpdateTime.services-settings-poll-changes"];
+  const nowSec0 = Math.floor(Date.now() / 1000);
+  check(Number.isFinite(rsDeferred) && rsDeferred >= nowSec0 - 86400 + 550 && rsDeferred <= nowSec0 - 86400 + 650,
+    "358a: fresh profile defers initial RemoteSettings background poll by ~10 min past cold start-up (" + rsDeferred + ")");
+  fs.mkdirSync(path.join(wp1.profDir, "safebrowsing"), { recursive: true });
+  fs.writeFileSync(path.join(wp1.profDir, "safebrowsing", "mozstd-track-digest256.vlpset"), Buffer.from([1, 2, 3, 4, 5, 6]));
+  fs.writeFileSync(path.join(wp1.profDir, "safebrowsing", "mozstd-track-digest256.sbstore"), Buffer.from([7, 8, 9, 10]));
+  wp1.Services.obs.notifyObservers(null, "safebrowsing-update-finished", "success mozilla");
+  for (const t of wp1.pendingTimers.splice(0)) t.run();
+  const gcAfterSB = wp1.forceGCCalls();
+  wp1.Services.obs.notifyObservers(null, "remote-settings:changes-poll-end", "");
+  for (const t of wp1.pendingTimers.splice(0)) t.run();
+  const sharedDirPath = path.join(sbBase, "com.besiktasliseba.macstatusbaranddock", "webapps-safebrowsing");
+  check(fs.existsSync(path.join(sharedDirPath, "mozstd-track-digest256.vlpset"))
+    && fs.existsSync(path.join(sharedDirPath, "mozstd-track-digest256.sbstore"))
+    && fs.existsSync(path.join(sharedDirPath, "meta.json"))
+    && gcAfterSB >= 1
+    && wp1.forceGCCalls() > gcAfterSB
+    && wp1.notifications.some(n => n.topic === "memory-pressure" && n.data === "heap-minimize")
+    && wp1.defaultPrefs["browser.safebrowsing.update.enabled"] === true,
+    "358a: post-update publishes compiled Safe Browsing lists to shared cache, runs GC + heap-minimize after Safe Browsing and RemoteSettings polls, and re-enables due updates after deferral");
+
+  // A brand-new web app profile #2 seeds its Safe Browsing tables and timestamps at start-up from the shared cache
+  const wp2 = world({ withPrefs: true, manualTimers: true, sbBase });
+  check(fs.existsSync(path.join(wp2.profDir, "safebrowsing", "mozstd-track-digest256.vlpset"))
+    && fs.readFileSync(path.join(wp2.profDir, "safebrowsing", "mozstd-track-digest256.vlpset")).equals(Buffer.from([1, 2, 3, 4, 5, 6]))
+    && wp2.userPrefs["browser.safebrowsing.provider.mozilla.lastupdatetime"] === "1766240000000"
+    && wp2.userPrefs["browser.safebrowsing.provider.mozilla.nextupdatetime"] === "1766261600000",
+    "358a: a new web app profile seeds compiled Safe Browsing tables + timestamps from the shared cache before SafeBrowsing.init()");
+
+  // Symlinked shared cache is refused
+  const sbSymBase = fs.mkdtempSync(path.join(os.tmpdir(), "wasb-sym-"));
+  fs.mkdirSync(path.join(sbSymBase, "com.besiktasliseba.macstatusbaranddock"), { recursive: true });
+  fs.symlinkSync(sharedDirPath, path.join(sbSymBase, "com.besiktasliseba.macstatusbaranddock", "webapps-safebrowsing"));
+  const wpSym = world({ withPrefs: true, manualTimers: true, sbBase: sbSymBase });
+  check(!fs.existsSync(path.join(wpSym.profDir, "safebrowsing", "mozstd-track-digest256.vlpset")),
+    "358a: a symlinked shared Safe Browsing folder is never followed");
+
+  // Direct behavioural test of WebAppsPacer.sys.mjs (when staged alongside msbd-webapps.cfg)
+  const pacerPath = path.join(path.dirname(cfgPath), "WebAppsPacer.sys.mjs");
+  if (fs.existsSync(pacerPath)) {
+    const { pathToFileURL } = require("url");
+    const pacerMod = await import(pathToFileURL(pacerPath).href);
+    const pPrefs = { "gfx.display.max-frame-rate": 0, "layout.frame_rate": -1 };
+    const pUserPrefs = {};
+    const pEnv = {};
+    const pSvc = {
+      env: { set(k, v) { pEnv[k] = String(v); } },
+      prefs: {
+        getDefaultBranch() { return { setIntPref(k, v) { pPrefs[k] = v; } }; },
+        setIntPref(k, v) { pUserPrefs[k] = v; pPrefs[k] = v; },
+        prefHasUserValue(k) { return Object.prototype.hasOwnProperty.call(pUserPrefs, k); },
+        clearUserPref(k) { delete pUserPrefs[k]; },
+      },
+    };
+    pacerMod.WebAppsPacerParent.resetAll(pSvc);
+    const parentActor = new pacerMod.WebAppsPacerParent();
+    const childActor = new pacerMod.WebAppsPacerChild();
+    let fakeNow = 1000;
+    const timersMap = new Map();
+    let nextTid = 1, vids = [], anims = [];
+    const docListeners = {}, winListeners = {};
+    const fakeDoc = {
+      hidden: false,
+      documentElement: {},
+      addEventListener(t, fn) { docListeners[t] = fn; },
+      removeEventListener(t) { delete docListeners[t]; },
+      querySelectorAll(sel) { return sel === "video" ? vids : []; },
+      getAnimations() { return anims; },
+    };
+    const fakeWin = {
+      performance: { now: () => fakeNow },
+      MutationObserver: class { constructor(cb) { this.cb = cb; } observe() {} disconnect() {} },
+      addEventListener(t, fn) { winListeners[t] = fn; },
+      removeEventListener(t) { delete winListeners[t]; },
+      setTimeout(fn, ms) { const id = nextTid++; timersMap.set(id, { fn, due: fakeNow + ms }); return id; },
+      clearTimeout(id) { timersMap.delete(id); },
+    };
+    Object.defineProperty(childActor, "contentWindow", { get: () => fakeWin });
+    Object.defineProperty(childActor, "document", { get: () => fakeDoc });
+    childActor.sendAsyncMessage = (name, data) => {
+      pacerMod.WebAppsPacerConstants.applyParentRate(!!(data && data.coalesce), pSvc);
+      parentActor.receiveMessage({ name, data });
+    };
+    childActor.handleEvent({ type: "DOMContentLoaded" });
+    check(timersMap.size === 0 && pPrefs["gfx.display.max-frame-rate"] === 0 && pPrefs["layout.frame_rate"] === -1
+      && pEnv.MSBD_WEBAPP_PACED_HZ === "0",
+      "358a pacer: zero timers at rest and full native refresh rate (0 / -1 / env=0)");
+    // Low-rate event stream (~2.5 events/s, e.g. live EventStreams feed) AND thin progress strip (height 20 px)
+    anims = [{ playState: "running", effect: { target: { getBoundingClientRect: () => ({ width: 420, height: 20 }) } } }];
+    for (let i = 0; i < 4; i++) { fakeNow += 380; childActor.noteMutation(); }
+    check(pPrefs["gfx.display.max-frame-rate"] === pacerMod.WebAppsPacerConstants.PACED_HZ
+      && pUserPrefs["gfx.display.max-frame-rate"] === pacerMod.WebAppsPacerConstants.PACED_HZ
+      && pEnv.MSBD_WEBAPP_PACED_HZ === String(pacerMod.WebAppsPacerConstants.PACED_HZ)
+      && timersMap.size === 1,
+      "358a pacer: sustained non-scrolling DOM streaming coalesces commits to " + pacerMod.WebAppsPacerConstants.PACED_HZ + " Hz");
+    winListeners.touchmove();
+    check(pPrefs["gfx.display.max-frame-rate"] === 0 && pPrefs["layout.frame_rate"] === -1
+      && !("gfx.display.max-frame-rate" in pUserPrefs) && !("layout.frame_rate" in pUserPrefs)
+      && pEnv.MSBD_WEBAPP_PACED_HZ === "0" && timersMap.size === 0,
+      "358a pacer: touch/wheel/key input immediately restores full native refresh rate on frame 0 and clears user prefs & timers");
+    fakeNow += 100;
+    for (let i = 0; i < 10; i++) { fakeNow += 45; childActor.noteMutation(); }
+    check(pPrefs["gfx.display.max-frame-rate"] === 0, "358a pacer: mutations during the post-input hold keep full native refresh rate");
+    fakeNow += 800;
+    // Tiny <= 64x64 blinking cursor/status dot does not block high-rate token streaming coalescing
+    anims = [{ playState: "running", effect: { target: { getBoundingClientRect: () => ({ width: 12, height: 18 }) } } }];
+    for (let i = 0; i < 10; i++) { fakeNow += 45; childActor.noteMutation(); }
+    check(pPrefs["gfx.display.max-frame-rate"] === pacerMod.WebAppsPacerConstants.PACED_HZ,
+      "358a pacer: tiny cursor/status dot blink does not defeat streaming coalescing");
+    // Large visual animation immediately restores full native refresh rate
+    fakeNow += 250;
+    anims = [{ playState: "running", effect: { target: { getBoundingClientRect: () => ({ width: 320, height: 240 }) } } }];
+    childActor.noteMutation();
+    check(pPrefs["gfx.display.max-frame-rate"] === 0 && pPrefs["layout.frame_rate"] === -1,
+      "358a pacer: a real page animation (> 64 px) keeps full native refresh rate");
+    anims = [];
+    fakeNow += 250;
+    for (let i = 0; i < 10; i++) { fakeNow += 45; childActor.noteMutation(); }
+    check(pPrefs["gfx.display.max-frame-rate"] === pacerMod.WebAppsPacerConstants.PACED_HZ, "358a pacer: coalescing resumes once animation ends");
+    fakeNow += 1800;
+    for (const [id, entry] of [...timersMap.entries()]) { timersMap.delete(id); entry.fn(); }
+    check(pPrefs["gfx.display.max-frame-rate"] === 0 && pPrefs["layout.frame_rate"] === -1 && timersMap.size === 0,
+      "358a pacer: when streaming stops, quiet timeout restores full native refresh rate with 0 timers left");
+  }
+
   if (!quiet) console.log(fails ? "FAIL  " + fails + " check(s)" : "PASS  all");
   process.exit(fails ? 1 : 0);
 })();

@@ -371,6 +371,20 @@ int main(void) {
            && !MSBDWebAppAliasTargets(MSBDWebAppPathForID(kB), kA) && MSBDWebAppAliasApp([@"/var/mobile/" stringByAppendingFormat:@"%@.app", kA]) == nil
            && MSBDWebAppAliasApp([MSBDWebAppPathForID(kA) stringByAppendingString:@"/"]) == nil && MSBDWebAppAliasApp(@"/Applications/MobileSafari.app") == nil);
 
+        // (375) the prewarm quit set: a deleted web app's id goes, installed web app ids and other apps stay in order; an unreadable record
+        // leaves the set as it is; with no web apps the record is the empty one and every web app id goes
+        {
+            NSString *gone = @"local.webapp.2222222222222222";
+            NSArray *qs = @[@"com.apple.mobilesafari", kA, gone, kB, @"com.apple.tips"];
+            ok(@"375: prewarm quit set: a deleted web app id (not in the record's apps) goes; installed web apps and other apps stay in order",
+               [MSBDWebAppPrewarmPrune(qs, rec) isEqual:@[@"com.apple.mobilesafari", kA, kB, @"com.apple.tips"]]);
+            ok(@"375: prewarm quit set: the empty record (no web apps) drops every web app id, other apps stay",
+               [MSBDWebAppPrewarmPrune(qs, MSBDWebAppRecordEmpty()) isEqual:@[@"com.apple.mobilesafari", @"com.apple.tips"]]);
+            ok(@"375: prewarm quit set: a record that can't be read leaves the set as it is",
+               [MSBDWebAppPrewarmPrune(qs, nil) isEqual:qs] && [MSBDWebAppPrewarmPrune(qs, @{ @"bad": @1 }) isEqual:qs]);
+            ok(@"375: prewarm quit set: no web app id in the set: unchanged", [MSBDWebAppPrewarmPrune(@[ @"com.apple.tips" ], rec) isEqual:@[ @"com.apple.tips" ]]);
+        }
+
         [[NSFileManager defaultManager] removeItemAtPath:tmp error:NULL];
         printf("test-webapprecord: %d checks, %d failed\n", checks, fails);
         return fails ? 1 : 0;

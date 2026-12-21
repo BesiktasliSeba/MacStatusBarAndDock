@@ -172,6 +172,7 @@ BOOL gRestoringWindowsFlag(void);
 static id DMKeyboardFocusController(void);
 static BOOL DMKBUserFocusRequest(id kfc, id scene, NSString *why);
 static id DMKBSceneForApp(NSString *app);
+static BOOL DMFrontWindowTakesKeys(NSString *active, NSSet<NSString *> *behind, NSString *why);   // (below, with the front-window follow: FrontWindowKeys.h)
 // ---- which of a windowed app's scenes its window shows (2026-09-25) ----
 // Apps that support several scenes (WhatsApp, Notes, Safari) can bring up SEVERAL scenes at once when they start straight into a window (WhatsApp:
 // seven, old saved sessions reconnected). The keep-in-the-foreground veto below used to keep every scene whose identifier holds the bundle id, so
@@ -2231,7 +2232,10 @@ MSBD_WINDOW_CORE_SHARED void DMSendToWindow(NSString *bundleID) {
 }
 
 
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);         // (372: MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);   // (372: MSBDWebAppDock.m, restores)
 MSBD_WINDOW_CORE_SHARED void DMOpenFullScreen(NSString *bundleID) {
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;
     SpringBoard *sb = (SpringBoard *)[UIApplication sharedApplication];
     gForceFullScreenLaunch = YES;
     BOOL ok = [sb respondsToSelector:@selector(launchApplicationWithIdentifier:suspended:)] && [sb launchApplicationWithIdentifier:bundleID suspended:NO];
@@ -3231,6 +3235,10 @@ static void DMRestoreStep(NSArray *wins, NSUInteger i, NSDictionary *state, int 
         DMLog([NSString stringWithFormat:@"[restore] %@ skipped: Zetsu cannot host it", bundle]);
         DMRestoreStep(wins, i + 1, state, 0); return;
     }
+    if (bundle.length && MSBDWebAppEngineBlocksOpenSilent(bundle)) {   // (372: silent skip -- no unsolicited alert and no 12 s wait loop)
+        DMLog([NSString stringWithFormat:@"[restore] %@ skipped: its profile was last used with a newer web engine", bundle]);
+        DMRestoreStep(wins, i + 1, state, 0); return;
+    }
     // (every window, also one on another Mac Switcher desktop: the Mac Switcher hides it from its first frame (DMMSWNewStage), and looked up among
     //  the current desktop's windows only it was never found -- 12 s of waiting for each, never placed, and a minimized one came back unminimized
     //  on its desktop, M1 7 Oct)
@@ -3627,7 +3635,11 @@ static void DMKeyboardFocusFollowsFrontWindow(void) {
     id kfc = DMKeyboardFocusController();
     id focused = [kfc respondsToSelector:NSSelectorFromString(@"externalSceneWithFocus")] ? DMCall(kfc, @"externalSceneWithFocus") : nil;
     NSString *fb = DMBundleOfSceneID(focused);
-    if (!fb.length || [fb isEqualToString:front]) { if (fb.length) asked = YES; return; }   // (focus on Spotlight, a banner, nothing: left alone)
+    if ([fb isEqualToString:front]) { asked = YES; return; }
+    // (focus on SpringBoard itself -- nothing: the window in front asks for it unless something of SpringBoard's has the keys (Spotlight, a menu,
+    //  the desktop...), FrontWindowKeys.h, 385: the gate's ask when the app came to the front (DMKeyboardFocusBehindWindows) was taken back by
+    //  SpringBoard's own late pass. A banner's scene or another non-app scene: left alone, as before)
+    if (!fb.length) { if (!focused && [kfc respondsToSelector:NSSelectorFromString(@"externalSceneWithFocus")] && DMFrontWindowTakesKeys(front, nil, @"the front window takes the keyboard back from SpringBoard")) asked = YES; return; }
     id scene = DMSceneForBundle(front);
     if (!scene) return;
     SEL req3 = NSSelectorFromString(@"userFocusRequestForScene:reason:completion:"), req2 = NSSelectorFromString(@"userFocusRequestForScene:reason:");
@@ -3636,6 +3648,33 @@ static void DMKeyboardFocusFollowsFrontWindow(void) {
     else if ([kfc respondsToSelector:req2]) ((void (*)(id, SEL, id, id))objc_msgSend)(kfc, req2, scene, @"MacStatusBar: the front window takes the keyboard");
     else return;
     DMLog([NSString stringWithFormat:@"[kbfocus] %@ came to the front without a tap (keyboard focus was on %@): focus given to its window", front, fb]);
+}
+// The window in front asks for SpringBoard's keyboard focus, as a click in it would, when the keys went where they must not stay: to an app the gate
+// keeps behind (behind: its list) or to SpringBoard itself while nothing of SpringBoard's own wants them -- the rule: FrontWindowKeys.h, Mac-tested
+// (385). Only with a hardware keyboard, with the window shown (not for the Stage Manager engine: its windows are SpringBoard's own). YES when asked.
+#include "FrontWindowKeys.h"
+MSBD_INTERNAL BOOL MSBDCoreDesktopHasKeysNow(void);   // (StatusBar.x: the desktop was clicked last, or a name or a note is typed on it)
+static BOOL DMSpringBoardKeepsKeys(void) {   // (something of SpringBoard's own has the hardware keys now: left with it)
+    static BOOL (*downloads)(void); static BOOL looked = NO;   // (the Dock's Downloads panel holds them while it is open: dock/Downloads.m, found with dlsym)
+    if (!looked) { looked = YES; downloads = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDDownloadsPanelShown"); }
+    return !DMScreenOnAndUnlocked() || DMSwitcherVisible() || DMCoverSheetShown() || gMSWOpen || DMControlCenterActive() || DMSpotlightShown()
+        || DMLibraryVisible() || gOverlay || (gMenuWindow && !gMenuWindow.hidden) || gDockMenuOpen || DMDesktopTypingNow() || MSBDCoreDesktopHasKeysNow()
+        || (downloads && downloads());
+}
+static BOOL DMFrontWindowTakesKeys(NSString *active, NSSet<NSString *> *behind, NSString *why) {
+    if (!active.length || DMSMEngine() || !DMHardwareKeyboardAttached()) return NO;
+    id kfc = DMKeyboardFocusController();
+    SEL s = NSSelectorFromString(@"externalSceneWithFocus");
+    BOOL readable = kfc && MSBDFocusHas(kfc, s, @"@@:");
+    id focused = readable ? ((id (*)(id, SEL))objc_msgSend)(kfc, s) : nil;
+    NSString *holder = DMBundleOfSceneID(focused);
+    if (focused && !holder.length) return NO;   // (a scene that is not an app's: left alone, as the follow above does)
+    if (!MSBDFrontWindowAsksKeys(active, readable, holder, behind, YES, !holder.length && DMSpringBoardKeepsKeys())) return NO;
+    UIView *st = DMStageForBundle(active);
+    if (DMActiveEngine() != DMEngineZetsu && (!st || st.hidden || DMStageMinimized(st))) return NO;   // (its window shown, as the follow above)
+    if (!DMKBUserFocusRequest(kfc, DMKBSceneForApp(active), @"MacStatusBar: the window in front takes the keyboard")) return NO;
+    DMLog([NSString stringWithFormat:@"[kbfocus] %@: the keys were with %@, not the window in front: focus asked for its window (%@)", active, holder.length ? holder : @"SpringBoard", why]);
+    return YES;
 }
 // The windows behind the active one cannot take the hardware keyboard (1.7.1 item 9; the rule: KeyboardBehind.h, Mac-tested). KT (M1, 15.6.1, Aerial,
 // Magic Keyboard): Amazon's window typing, Settings opened as a window from the Dock, a click in Settings' search field -- the typing stayed with
@@ -3907,6 +3946,18 @@ MSBD_WINDOW_CORE_SHARED void DMKeyboardFocusBehindWindows(void) {
         gKBBehind[sid] = a;
         DMLog([NSString stringWithFormat:@"[kbbehind] %@ kept from the keyboard: a window behind the active app (%@)", sid, active ?: @"none"]);
     }
+    // (385, FrontWindowKeys.h: an app come to the front whose window did not get the keys -- the app that had them is kept behind now and they
+    //  went to SpringBoard, the click's own focus request having met this app's assertion of a moment before; an app with no text field never
+    //  asks the arbiter, our Calculator -- asks for them, as a click in it would)
+    if (cameToFront && can && keyboard) DMFrontWindowTakesKeys(active, behind, @"it came to the front");
+}
+// (the desktop gave its keys back -- a click in a window, or anywhere else off its icons: SpringBoard's focus lock it held for them is gone and
+//  the keys must not stay with SpringBoard while a window is in front, 385; MSBDDesktopNotes.m DMDesktopKeysFocus)
+static BOOL DMFrontWindowTakesKeysNow(NSString *why) {
+    if (DMNativeActiveApp() || DMDesktopTypingNow()) return NO;   // (a window of ours active, or the desktop typing: the gate's "no app active")
+    NSSet<NSString *> *behind = nil; NSString *gateActive = nil;
+    DMKBGateList(&behind, &gateActive);
+    return DMFrontWindowTakesKeys([DMActiveApp() bundleIdentifier], behind, why);
 }
 static void DMKeepKeyboardFocusOnWindowAfterTurn(void) {
     static int ios16 = -1;
@@ -5596,6 +5647,7 @@ MSBD_INTERNAL BOOL MSBDWin_DMFitKeepsTile(UIView *s) { return DMFitKeepsTile(s);
 MSBD_INTERNAL NSMutableArray<NSString *> *MSBDWin_DMFitLeftAtCloseUp(NSArray<NSString *> *candidates) { return DMFitLeftAtCloseUp(candidates); }
 MSBD_INTERNAL void MSBDWin_DMFitWatchSync(void) { DMFitWatchSync(); }
 MSBD_INTERNAL id MSBDWin_DMFrontBoardSceneForBundle(NSString *bundleID) { return DMFrontBoardSceneForBundle(bundleID); }
+MSBD_INTERNAL BOOL MSBDWin_DMFrontWindowTakesKeysNow(NSString *why) { return DMFrontWindowTakesKeysNow(why); }
 MSBD_INTERNAL BOOL MSBDWin_DMHardwareKeyboardAttached(void) { return DMHardwareKeyboardAttached(); }
 #if DEBUG
 MSBD_INTERNAL BOOL MSBDWin_DMIsSceneOfBundle(id s, NSString *bundle) { return DMIsSceneOfBundle(s, bundle); }

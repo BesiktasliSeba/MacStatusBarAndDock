@@ -23,6 +23,15 @@
 #define MSBD_EST_MAX_SAMPLE 7200.0
 #define MSBD_EST_FENCE 2.5          // (once a percent has 3 samples, a new one is held within 1/2.5 .. 2.5 times what it learned, as Jikan fences outliers)
 #define MSBD_EST_MAX_COUNT 1000000
+// Plugged in and not gaining (1.9.1, KT 19 Dec: the line "keeps disappearing" on a 7 W adapter while iPad used more than it gave): the iPad's own
+// charging flag (IsCharging) reads 1 while the current is negative and the level stands still, and it flips; so the watch goes by the current
+// and the level. Charge going in: over 100 mA, the same band the battery menu's reasons and the Charge Limit's job use (common/ChargeWhy.h
+// MSBDBattWhyCharging). No charge going in for 3 minutes -- the wait common/ChargeWhy.h gives before it says "Not Charging" (MSBD_WHY_WAIT: a
+// charger starting after a plug-in, the battery's own 120 s wait after a hold or cut ends), so neither shows as not charging -- or the level
+// falling: the estimate's place says so, until the level passes the highest it reached with charge going in. A pause shorter than that keeps
+// the percent under way timed; a longer one, or a fall, is never learned.
+#define MSBD_EST_IN_MA 100
+#define MSBD_EST_PAUSE_GRACE 180.0
 
 typedef struct {
     double secs[100];   // secs[p]: how long p% -> p+1% took (0: never seen)
@@ -68,18 +77,59 @@ static inline int MSBDEstStoredOK(double secs, long count) {
     return isfinite(secs) && secs >= MSBD_EST_MIN_SAMPLE && secs <= MSBD_EST_MAX_SAMPLE && count >= 1 && count <= MSBD_EST_MAX_COUNT;
 }
 
-// Following the charge: the percent seen last and when it began (a percent first seen part-way is not timed). Feed it every reading.
-typedef struct { int pct; double since; int timed; } MSBDEstTracker;
-static inline void MSBDEstTrackerReset(MSBDEstTracker *t) { t->pct = -1; t->since = 0; t->timed = 0; }
-// charging: the iPad charges toward its target now (statusbar/MSBDSystemMenus.m: not held, not paused, below the target); now: seconds of a clock
-// that counts sleep. Returns 1 when a percent was learned.
-static inline int MSBDEstObserve(MSBDEstTracker *t, MSBDEstHistory *h, int charging, int pct, double now) {
-    if (!charging || pct < 0 || pct > 100 || !isfinite(now)) { MSBDEstTrackerReset(t); return 0; }
-    if (t->pct < 0) { t->pct = pct; t->since = now; t->timed = 0; return 0; }
+// Charge going into the battery at a reading: 1 in (over MSBD_EST_IN_MA), 0 none (the current at or below 0; where the current is not read, the
+// charging flag 0), -1 not known (a trickle up to 100 mA; the flag 1 without the current, as it reads 1 while the battery gives charge out).
+static inline int MSBDEstGain(int ampKnown, int amp, int charging) {
+    if (ampKnown) return amp > MSBD_EST_IN_MA ? 1 : amp <= 0 ? 0 : -1;
+    return charging ? -1 : 0;
+}
+
+// Following the charge: the percent seen last and when it was first seen (a percent first seen part-way is not timed), the highest percent of
+// this watch, whether iPad is plugged in and not gaining (noGain: the estimate's place says so), since when no charge has gone in (dry), since
+// when the charging flag has read 0 at every reading (off), and the live rate at the last reading with charge going in (rate: the estimate holds
+// it through a reading of no charge). Feed it every reading.
+typedef struct {
+    int pct; double since; int timed;   // (the percent seen last; when it was first seen; 1: seen from its start, its whole length watched)
+    int peak;                           // (the highest percent of this watch)
+    int noGain;                         // (1: plugged in and not gaining, until the level passes peak with charge going in)
+    int dry; double drySince;           // (1: a reading said no charge goes in, and none since drySince said it does)
+    int off; double offSince;           // (1: the charging flag has read 0 at every reading since offSince; kept when the watch starts over)
+    double rate;                        // (seconds a percent at the last reading with charge going in; 0: none in this watch)
+} MSBDEstTracker;
+#define MSBD_EST_TRACKER_INIT { -1, 0, 0, -1, 0, 0, 0, 0, 0, 0 }
+static inline void MSBDEstTrackerReset(MSBDEstTracker *t) { MSBDEstTracker z = MSBD_EST_TRACKER_INIT; *t = z; }
+// open: the estimate's place is open (common/ChargeEstimateTarget.h MSBDEstTarget: on the adapter below the target, no reason why iPad is not
+// charging, no hold of the Charge Limit's); gain: MSBDEstGain of this reading; charging: the charging flag; live: this reading's live rate (NAN
+// not read); now: seconds of a clock that counts sleep. Closed, the watch starts over. The flag 0 for MSBD_EST_PAUSE_GRACE without a break: a
+// reason why iPad is not charging may apply (held by iPadOS, too warm: common/ChargeWhy.h, read only with the menu built), so the watch waits
+// for the flag. Returns 1 when a percent was learned.
+static inline int MSBDEstObserve(MSBDEstTracker *t, MSBDEstHistory *h, int open, int gain, int charging, double live, int pct, double now) {
+    if (!isfinite(now)) { MSBDEstTrackerReset(t); return 0; }
+    if (charging) t->off = 0;
+    else if (!t->off) { t->off = 1; t->offSince = now; }
+    if (!open || pct < 0 || pct > 100 || (t->off && now - t->offSince >= MSBD_EST_PAUSE_GRACE)) {
+        int off = t->off; double offSince = t->offSince;
+        MSBDEstTrackerReset(t); t->off = off; t->offSince = offSince;
+        return 0;
+    }
+    if (gain == 1) { t->dry = 0; if (isfinite(live) && live > 0) t->rate = live; }
+    else if (gain == 0 && !t->dry) { t->dry = 1; t->drySince = now; }
+    if (t->pct < 0) { t->pct = pct; t->since = now; t->timed = 0; t->peak = pct; return 0; }
+    if (t->dry && now - t->drySince >= MSBD_EST_PAUSE_GRACE) {   // (no charge in for 3 minutes: the percent under way is not learned)
+        t->timed = 0;
+        if (gain == 0) t->noGain = 1;   // (... and with this reading saying so too: not gaining)
+    }
     if (pct == t->pct) return 0;
     int learned = 0;
-    if (pct == t->pct + 1 && t->timed) learned = MSBDEstLearn(h, t->pct, now - t->since);
-    t->pct = pct; t->since = now; t->timed = pct > 0;   // (from here on a whole percent is watched)
+    if (pct < t->pct) { t->noGain = 1; t->timed = 0; }   // (a fall: not gaining; nothing of it learned)
+    else if (pct > t->peak && gain != 0) {           // (a real rise: past the highest of this watch, charge going in)
+        if (pct == t->pct + 1 && t->timed) learned = MSBDEstLearn(h, t->pct, now - t->since);
+        t->noGain = 0; t->dry = 0; t->peak = pct; t->timed = pct > 0;   // (from here on a whole percent is watched)
+    } else {                                         // (back up after a fall, or up with no charge going in: not timed)
+        t->timed = 0;
+        if (pct > t->peak) t->peak = pct;
+    }
+    t->pct = pct; t->since = now;
     return learned;
 }
 

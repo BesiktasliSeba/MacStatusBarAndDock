@@ -19,7 +19,7 @@ check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi;
 # ---- 1. S7a: the cookie rules' build check
 mkdir -p "$W/al" "$W/cookies"   # (the staging script reads the cookies folder beside the app layer's)
 cp -R ../webapps/applayer/. "$W/al/" 2>/dev/null
-cp ../webapps/cookies/msbd-webapps.cfg.js ../webapps/cookies/1-webapps-autoconfig.js "$W/cookies/" 2>/dev/null
+cp ../webapps/cookies/msbd-webapps.cfg.js ../webapps/cookies/1-webapps-autoconfig.js ../webapps/cookies/WebAppsPacer.sys.mjs "$W/cookies/" 2>/dev/null
 STAGE=${WAS_STAGE:-stage-webapps.py}
 rules() {   # $1 a JSON list of rules into the staged copy's optout-rules.json; then stage it; prints the exit code
   printf '%s\n' "$1" > "$W/cookies/optout-rules.json"

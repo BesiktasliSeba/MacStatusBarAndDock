@@ -1093,7 +1093,8 @@ static CGFloat DMDesktopWindowLevel(void) { return gDesktop.window ? gDesktop.wi
 static BOOL DMDesktopHasKeysNow(void) { return gDesktop && [gDesktop dm_hasKeys]; }
 // (a sticky note being typed in ends then too, whether the desktop had the keys or not: with the keyboard's hide key it stays typed in without them,
 //  the check's item 7)
-static void DMDesktopYieldKeys(void) { [gDesktop dm_noteEnd:@"a native window was made active"]; if (gDesktop && [gDesktop dm_ownsKeys]) [gDesktop dm_setHasKeys:NO]; }
+static BOOL gDesktopKeysToNative;   // (the keys go to a native window being made active: not asked for an app's window, 385)
+static void DMDesktopYieldKeys(void) { [gDesktop dm_noteEnd:@"a native window was made active"]; if (gDesktop && [gDesktop dm_ownsKeys]) { gDesktopKeysToNative = YES; [gDesktop dm_setHasKeys:NO]; gDesktopKeysToNative = NO; } }
 // ... and the Dock's swipe down fired for that touch: the desktop lets it go (decided once per touch, DesktopHold.h -- 1.7.8).
 __attribute__((visibility("default"))) void MSBDDesktopTouchGivenAway(UIGestureRecognizer *g) { if (gDesktop && g) [gDesktop dm_touchGivenAwayFor:g]; }
 // ... and the Dock at a screen side moved the Home Screen's pages (Settings > Dock > Position, 1.8.2): the desktop stays on its page of the screen, in the same
@@ -1133,7 +1134,12 @@ static BOOL DMDesktopKeysElsewhere(void) {
 static void DMDesktopKeysFocus(BOOL take) {
     if (!take) {
         id l = gDesktopKeysLock; gDesktopKeysLock = nil; gDesktopKeysFront = nil;
-        if (l) { MSBDFocusUnlock(l); DMLog(@"[desktop] keyboard focus given back to the apps (the desktop no longer has the keys)"); }
+        if (l) {
+            MSBDFocusUnlock(l); DMLog(@"[desktop] keyboard focus given back to the apps (the desktop no longer has the keys)");
+            // (and to the window in front: with the lock gone SpringBoard's focus could stay with SpringBoard itself -- a click in the front
+            //  window met the lock -- and the keys went on to the Home Screen behind the windows, 385; FrontWindowKeys.h)
+            if (!gDesktopKeysToNative) MSBDCoreDeskFrontWindowTakesKeys(@"the desktop gave its keys back");
+        }
         return;
     }
     NSString *front = [DMActiveApp() bundleIdentifier];

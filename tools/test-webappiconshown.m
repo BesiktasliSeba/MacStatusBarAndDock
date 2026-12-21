@@ -87,6 +87,7 @@ static void MSBDWebAppHomeNameCheck(NSString *b, int tries) { Note([NSString str
 static void Spin(double s) { [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; }
 static NSUInteger At(NSString *what) { @synchronized(gOrder) { return [gOrder indexOfObject:what]; } }
 static NSUInteger Count(NSArray<NSString *> *a, NSString *part) { NSUInteger n = 0; for (NSString *l in a) if ([l containsString:part]) n++; return n; }
+static NSString *Reloaded(NSArray<NSString *> *a) { for (NSString *l in a) if ([l containsString:@"icons reloaded"]) return l; return @"(none)"; }   // (331: the pass also says no SnowBoard)
 
 static SBIconView *IV(id icon) { SBIconView *v = [[SBIconView alloc] initWithFrame:CGRectMake(0, 0, 60, 60)]; v.icon = icon; return v; }
 static TIcon *Icon(NSString *b) { TIcon *i = [TIcon new]; i.applicationBundleID = b; return i; }
@@ -116,7 +117,8 @@ int main(void) {
         check(modelB.reloads == 0 && tips.reloads == 0, @"another app's icons left alone");
         check(elsewhereA.reloads == 0, @"views outside the Dock's windows not walked");
         check(user.layouts >= 1 && recents.layouts >= 1 && platter.layouts >= 1, [NSString stringWithFormat:@"the Dock's lists and their platter laid out again (%d %d %d)", user.layouts, recents.layouts, platter.layouts]);
-        check(gLog.count == 1 && [gLog[0] containsString:@"2 of 2 icons reloaded (1 from the icon model, 1 more in the Dock's views), 2 Dock lists laid out"], [NSString stringWithFormat:@"the log line (%@)", gLog.lastObject]);
+        check(Count(gLog, @"icons reloaded") == 1 && [Reloaded(gLog) containsString:@"2 of 2 icons reloaded (1 from the icon model, 1 more in the Dock's views), 2 Dock lists laid out"], [NSString stringWithFormat:@"the log line (%@)", Reloaded(gLog)]);
+        check(Count(gLog, @"no SnowBoard (pass 0)") == 1, @"without SnowBoard: the pass says so, nothing else");
 
         // not one of the record's apps: nothing at all
         [gLog removeAllObjects];
@@ -129,7 +131,7 @@ int main(void) {
         [gLog removeAllObjects];
         WDShowNewIcon(A, 1);
         check(recentsA.reloads == 2 && modelA.reloads == 2, @"not in the icon model: every icon the Dock's views show for it reloaded all the same");
-        check(gLog.count == 1 && [gLog[0] containsString:@"(pass 1): 2 of 2 icons reloaded (0 from the icon model, 2 more"], [NSString stringWithFormat:@"the log line (%@)", gLog.lastObject]);
+        check(Count(gLog, @"icons reloaded") == 1 && [Reloaded(gLog) containsString:@"(pass 1): 2 of 2 icons reloaded (0 from the icon model, 2 more"], [NSString stringWithFormat:@"the log line (%@)", Reloaded(gLog)]);
 
         // icons of another shape: never called; without the method: not counted
         TIconOtherShape *odd = [TIconOtherShape new]; odd.applicationBundleID = B;
@@ -140,7 +142,7 @@ int main(void) {
         WDShowNewIcon(B, 0);
         check(odd.calls == 0, [NSString stringWithFormat:@"a -reloadIconImage of another shape never called (%d)", odd.calls]);
         check(modelB.reloads == 1, [NSString stringWithFormat:@"the Dock's view of B (the old model icon) reloaded (%d)", modelB.reloads]);
-        check(gLog.count == 1 && [gLog[0] containsString:@"1 of 3 icons reloaded"], [NSString stringWithFormat:@"only the icon of the known shape counted (%@)", gLog.lastObject]);
+        check(Count(gLog, @"icons reloaded") == 1 && [Reloaded(gLog) containsString:@"1 of 3 icons reloaded"], [NSString stringWithFormat:@"only the icon of the known shape counted (%@)", Reloaded(gLog)]);
         (void)other;
 
         // ---- 307: the label pass: every icon view of the app (nested, the Dock's two views of its recents icon too), never another app's;

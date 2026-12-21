@@ -242,6 +242,7 @@ MSBD_INTERNAL BOOL MSBDCoreDeskCoverSheetShown(void);
 MSBD_INTERNAL int MSBDCoreDeskDockSideNow(CGSize screen);
 MSBD_INTERNAL UIScreen *MSBDCoreDeskExternalScreenOf(UIView *v);
 MSBD_INTERNAL BOOL MSBDCoreDeskFocusLock18OK(void);
+MSBD_INTERNAL BOOL MSBDCoreDeskFrontWindowTakesKeys(NSString *why);   // (the desktop gave its keys back: the window in front takes them, FrontWindowKeys.h)
 MSBD_INTERNAL BOOL MSBDCoreDeskHardwareKeyboardAttached(void);
 MSBD_INTERNAL BOOL MSBDCoreDeskIsZetsuWindow(id v);
 MSBD_INTERNAL id MSBDCoreDeskKeyboardFocusController(void);

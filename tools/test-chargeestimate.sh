@@ -6,8 +6,9 @@
 # 2. The wiring in statusbar/MSBDSystemMenus.m, the Settings row, postrm, the crash map -- one check per point of plans/pr25-review.md:
 #    a clock that counts sleep, Jikan's licence notice and source, the history in our own folder, the switch applied on the main queue, the
 #    Charge Limit and every hold or reason hiding the line (and stopping the watch), on by default (as on a Mac; it was off in PR #25);
-#    and the battery menu's own rules kept (no
-#    new read with the menu closed: the power sources' note's own reading fed; the service read one key at a time, test-batterymenu.sh).
+#    1.9.1: "Not Charging" in the line's place while plugged in and not gaining (not the charging flag: the current and the level), with no
+#    "Charging to 80%" under it; and the battery menu's own rules kept (no new read with the menu closed: the power sources' note's own reading
+#    fed; the service read one key at a time, the current only with the menu built, test-batterymenu.sh).
 # 3. Made-to-fail copies: each takes one part out and must fail.
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -20,7 +21,9 @@ run() {
   local R=$1 d=$2 q=$3 n=0 s=0 out
   mkdir -p "$d/common"
   cp ../common/*.h "$d/common/" && cp "$R/common/ChargeEstimate.h" "$R/common/ChargeEstimateTarget.h" "$d/common/" || return 99
-  # 1. the plain C
+  # 1. the plain C (ChargeEstimateTarget.h on its own first: it brings what it uses)
+  printf '#include "ChargeEstimateTarget.h"\n' > "$d/alone.c"
+  xcrun clang -std=c11 -fsyntax-only -Wall -Wextra -Werror -Wpedantic -I"$d/common" "$d/alone.c" 2>"$d/cc0.txt" || { [ -n "$q" ] || cat "$d/cc0.txt"; return 99; }
   xcrun clang -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic -I"$d/common" -o "$d/tc" test-chargeestimate.c 2>"$d/cc1.txt" || { [ -n "$q" ] || cat "$d/cc1.txt"; return 99; }
   out=$("$d/tc"); [ $? -eq 0 ] || n=$((n + 1)); [ -n "$q" ] || echo "$out"
   if [ -z "$q" ]; then
@@ -30,20 +33,23 @@ run() {
   fi
   # 2. the wiring
   local M=$R/statusbar/MSBDSystemMenus.m E=$R/common/ChargeEstimate.h PL=$R/statusbar/macstatusbarprefs/Resources/Root.plist PR=$R/layout/DEBIAN/postrm
-  local TP=$R/tools/test-postrm.sh C=$R/tools/crashmap-rules.txt AK=$R/statusbar/macstatusbarprefs/MSBAcknowledgementsController.m items apply note feed clock load save est whyn live
+  local TP=$R/tools/test-postrm.sh C=$R/tools/crashmap-rules.txt AK=$R/statusbar/macstatusbarprefs/MSBAcknowledgementsController.m items apply note feed clock load save est whyn live slot tgt
   items=$(fn "$M" 'static NSArray *DMBattMenuItems(NSString **signatureOut) {'); apply=$(fn "$M" 'static void DMBattApplyPref(BOOL on) {')
-  note=$(fn "$M" 'static void DMBattEstSeen(DMBattInfo b) {'); whyn=$(fn "$M" 'static void DMBattWhyNote(void) {'); live=$(fn "$M" 'static double DMBattEstLive(DMBattInfo b) {'); feed=$(fn "$M" 'static void DMBattEstFeed(DMBattInfo b, int target) {')
+  note=$(fn "$M" 'static void DMBattEstSeen(DMBattInfo b) {'); whyn=$(fn "$M" 'static void DMBattWhyNote(void) {'); live=$(fn "$M" 'static double DMBattEstLive(DMBattInfo b, int *gain) {'); feed=$(fn "$M" 'static void DMBattEstFeed(DMBattInfo b, int target, int gain, double live) {')
+  slot=$(fn "$M" 'static int DMBattEstSlot(DMBattInfo b, int target, char *buf, size_t n) {'); tgt=$(fn "$M" 'static int DMBattEstTarget(DMBattInfo b, uint64_t word, int whyNow) {')
   clock=$(fn "$M" 'static double DMBattEstClock(void) {'); load=$(fn "$M" 'static void DMBattEstLoad(void) {'); save=$(fn "$M" 'static void DMBattEstSave(void) {')
   est=$(fn "$M" 'static void DMBattEstApplyPref(BOOL on) {')
   ck() { if eval "$2"; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; s=$((s + 1)); fi; }
   hasin() { printf '%s\n' "$1" | grep -qF -- "$2"; }
   seenafterread() { printf '%s\n' "$1" | awk '/^    DMBattInfo b = DMBattNow\(\);$/{a=NR} /^    DMBattEstSeen\(b\);$/{b=NR} END{exit !(a && b == a + 1)}'; }
   ck "the battery menu: the line at its top, right under Battery and the level, above the power source (where a Mac shows it), from the estimate, fed every time it is built; the power sources' note feeds it too (its handler as it was)" \
-     'grep -qF "#include \"../common/ChargeEstimate.h\"" "$M" && hasin "$items" "int target = DMBattEstTarget(b, word, whyNow);" && hasin "$items" "DMBattEstFeed(b, target);" && hasin "$items" "if (DMBattEstLine(b, target, est, sizeof est)) {" && hasin "$items" "[items insertObject:[[DMBattInfoRow alloc] initWithText:@(est)] atIndex:1];" && [ $(printf "%s\n" "$items" | grep -c "atIndex:") = 1 ] && printf "%s\n" "$items" | awk "index(\$0, \"[items addObject:[[DMBattHeaderRow alloc] initWithLevel:\") {a=NR} index(\$0, \"Power Source: Power Adapter\") {b=NR} END {exit !(a && b == a + 1)}" && hasin "$items" "[sig appendFormat:@\"e%s|\", est];" && grep -qF "^(int tok) { DMBattWhyNote(); DMBattMenuChanged(); });" "$M" && [ $(grep -c "DMBattEstSeen(b);" "$M") = 1 ] && seenafterread "$whyn"'
-  ck "  ... no new read (the battery menu's rules, test-batterymenu.sh): the note's own reading fed, no reason read for it (none applies while charging), the live rate read one key at a time (DMBattReadKey)" \
-     '! hasin "$note" "DMBattNow()" && ! hasin "$note" "DMBattWhyRead" && ! hasin "$note" "MSBDBattWhyDecide" && hasin "$note" "b.charging" && hasin "$live" "DMBattReadKey(s, @\"AppleRawMaxCapacity\", NO, &rawMax)" && hasin "$live" "DMBattReadKey(s, @\"DesignCapacity\", NO, &rawMax)" && ! hasin "$live" "DMBattProp("'
+     'grep -qF "#include \"../common/ChargeEstimate.h\"" "$M" && hasin "$items" "int target = DMBattEstTarget(b, word, whyNow);" && hasin "$items" "int slot = DMBattEstSlot(b, target, est, sizeof est);" && hasin "$items" "if (slot != kMSBDEstSlotNone) {" && hasin "$slot" "DMBattEstFeed(b, target, gain, live);" && hasin "$slot" "return MSBDEstSlotLine(&gBattEst, &gBattEstTrack, b.percent, live, target, buf, n);" && hasin "$items" "[items insertObject:[[DMBattInfoRow alloc] initWithText:@(est)] atIndex:1];" && [ $(printf "%s\n" "$items" | grep -c "atIndex:") = 1 ] && printf "%s\n" "$items" | awk "index(\$0, \"[items addObject:[[DMBattHeaderRow alloc] initWithLevel:\") {a=NR} index(\$0, \"Power Source: Power Adapter\") {b=NR} END {exit !(a && b == a + 1)}" && hasin "$items" "[sig appendFormat:@\"e%s|\", est];" && grep -qF "^(int tok) { DMBattWhyNote(); DMBattMenuChanged(); });" "$M" && [ $(grep -c "DMBattEstSeen(b);" "$M") = 1 ] && seenafterread "$whyn"'
+  ck "  ... no new read (the battery menu's rules, test-batterymenu.sh): the note's own reading fed (the level and the flag), no reason and no current read for it; the current and the live rate read one key at a time (DMBattReadKey), only while the place is open with the menu built, the capacities only with charge going in" \
+     '! hasin "$note" "DMBattNow()" && ! hasin "$note" "DMBattWhyRead" && ! hasin "$note" "MSBDBattWhyDecide" && ! hasin "$note" "DMBattEstLive" && hasin "$note" "MSBDEstGain(0, 0, b.charging), NAN);" && hasin "$slot" "double live = target > 0 ? DMBattEstLive(b, &gain) : NAN;" && [ $(grep -c "DMBattEstLive(b, &gain)" "$M") = 1 ] && hasin "$live" "DMBattReadKey(s, @\"AppleRawMaxCapacity\", NO, &rawMax)" && hasin "$live" "DMBattReadKey(s, @\"DesignCapacity\", NO, &rawMax)" && hasin "$live" "if (cur) *gain = MSBDEstGain(1, amp, b.charging);" && printf "%s\n" "$live" | awk "/if \\(!cur \\|\\| amp <= 0\\) return NAN;/{a=NR} /AppleRawMaxCapacity/{b=NR} END{exit !(a && b > a)}" && ! hasin "$live" "DMBattProp("'
+  ck "1.9.1 not gaining: the place not closed by the charging flag (it reads 1 while charge goes out, and flips), the watch fed the current and the flag, \"Not Charging\" from the header (a Mac's words), no \"Charging to 80%\" under it" \
+     'hasin "$tgt" "MSBDEstTarget(gBattEstOn, b.known, b.onAC, b.percent, whyNow, MSBDBattOurHold(word), word)" && ! hasin "$tgt" "b.charging" && hasin "$feed" "target > 0, gain, b.charging, live, b.percent," && grep -qF "#define MSBD_EST_NOT_CHARGING_TEXT \"Not Charging\"" "$R/common/ChargeEstimateTarget.h" && hasin "$items" "if (MSBDEstJobLineStays(slot, word) && MSBDBattMenuLine(word, b.percent, whyNow, why.watts, line, sizeof line)) [items addObject:[[DMBattInfoRow alloc] initWithText:@(line)]];" && printf "%s\n" "$items" | awk "/int slot = DMBattEstSlot/{a=NR} /MSBDEstJobLineStays\\(slot, word\\)/{b=NR} END{exit !(a && b > a)}" && grep -qF "static MSBDEstTracker gBattEstTrack = MSBD_EST_TRACKER_INIT;" "$M"'
   ck "point 1: percents timed on a clock that counts sleep (mach_continuous_time), not CACurrentMediaTime / mach_absolute_time" \
-     'hasin "$clock" "mach_continuous_time()" && ! hasin "$clock" "mach_absolute_time" && hasin "$feed" "MSBDEstObserve(&gBattEstTrack, &gBattEst, target > 0, b.percent, DMBattEstClock())" && ! fn "$M" "static void DMBattEstFeed(DMBattInfo b, int target) {" | grep -q "CACurrentMediaTime"'
+     'hasin "$clock" "mach_continuous_time()" && ! hasin "$clock" "mach_absolute_time" && hasin "$feed" "MSBDEstObserve(&gBattEstTrack, &gBattEst, target > 0, gain, b.charging, live, b.percent, DMBattEstClock())" && ! printf "%s\n" "$feed" | grep -q "CACurrentMediaTime"'
   ck "point 2: Jikan's licence notice and its source (waruhachi/Jikan, GPL version 3, outside the relicensing grant), Poyrik credited" \
      'grep -qF "https://github.com/waruhachi/Jikan" "$E" && grep -qF "GNU General Public License version 3" "$E" && grep -qF "relicensing grant" "$E" && grep -qF "Poyrik" "$E" && ! grep -qi "github.com/Poyrik/Jikan" "$E"'
   ck "point 3: the history in our own folder (Library/Caches/com.besiktasliseba.macstatusbar), not a preferences domain; postrm takes it away" \
@@ -53,7 +59,7 @@ run() {
   ck "point 4: the switch changes the state on the main queue only (the watch reset there, the file read after)" \
      'printf "%s\n" "$est" | sed -n 2p | grep -qF "dispatch_async(dispatch_get_main_queue(), ^{" && hasin "$est" "MSBDEstTrackerReset(&gBattEstTrack);" && hasin "$est" "if (on) DMBattEstLoad();" && grep -qF "static BOOL gBattEstOn = NO, gBattEstLoaded = NO;" "$M" && [ $(grep -c "gBattEstOn = " "$M") = 2 ]'
   ck "point 5: the Charge Limit's target and every hold, pause or reason why the iPad is not charging hide the line and stop the watch" \
-     'fn "$M" "static int DMBattEstTarget(DMBattInfo b, uint64_t word, int whyNow) {" | grep -qF "MSBDEstTarget(gBattEstOn, b.known, b.onAC, b.charging, b.percent, whyNow, MSBDBattOurHold(word), word)" && hasin "$note" "DMBattEstFeed(b, DMBattEstTarget(b, word, kMSBDWhyNone));" && hasin "$note" "if (!gBattEstOn) return;"'
+     'hasin "$tgt" "MSBDEstTarget(gBattEstOn, b.known, b.onAC, b.percent, whyNow, MSBDBattOurHold(word), word)" && hasin "$note" "DMBattEstFeed(b, DMBattEstTarget(b, word, kMSBDWhyNone), " && hasin "$note" "if (b.known && b.onAC && DMBattChargeJob()) word = DMBattChargeWord();" && hasin "$note" "if (!gBattEstOn) return;"'
   ck "on by default (as a Mac's battery menu): Show Time Until Full in Settings (on), never set read as on, updaters too (MSBDEstSwitchOn), read with Battery Menu (Battery Menu off = off too), before its early return" \
      '[ "$(plutil -convert json -o - "$PL" | /usr/bin/python3 -I -c "import json,sys; s=json.load(sys.stdin)[\"items\"]; r=[x for x in s if x.get(\"key\")==\"batteryTimeUntilFull\"]; print(len(r)==1 and r[0].get(\"default\") is True and r[0].get(\"id\")==\"BATTERY_TIME_UNTIL_FULL\" and r[0].get(\"PostNotification\")==\"com.besiktasliseba.macstatusbar/prefsChanged\")")" = True ] && hasin "$apply" "BOOL isBool = v && CFGetTypeID(v) == CFBooleanGetTypeID();" && hasin "$apply" "BOOL est = on && MSBDEstSwitchOn(isBool, isBool && CFBooleanGetValue(v));" && order_ok=$(printf "%s\n" "$apply" | grep -nF -e "DMBattEstApplyPref(est);" -e "if (on == gBattMenuOn) return;" | cut -d: -f2 | tr "\n" "|") && [ "$order_ok" = "        DMBattEstApplyPref(est);|    if (on == gBattMenuOn) return;|" ]'
   ck "crash map: its own switch (Show Time Until Full off; never set = on, so a crash with it never touched turns it off, not the whole part) for its functions; no file rule for its inline headers (nothing of theirs left to map in a release build)" \
@@ -95,7 +101,24 @@ mtf "point 4: a late read of the file taken after the switch moved on" statusbar
 mtf "point 5: a reason why the iPad is not charging ignored (held by iPadOS still shows a time)" common/ChargeEstimateTarget.h 's/ \|\| whyNow != 0 \|\| / || /' || m=$((m + 1))
 mtf "point 5: the Charge Limit ignored (until 100% while it charges to 80%)" common/ChargeEstimateTarget.h 's/target = MSBDChargeWordLimit\(word\);/target = 100;/' || m=$((m + 1))
 mtf "point 5: the Charge Limit's own hold ignored" common/ChargeEstimateTarget.h 's/ \|\| ourHold\) return 0;/) return 0;/' || m=$((m + 1))
-mtf "point 5: a pause learned (the watch kept while not charging)" common/ChargeEstimate.h 's/if \(!charging \|\| pct < 0/if (pct < 0/' || m=$((m + 1))
+mtf "point 5: the watch kept while the estimate's place is closed (unplugged, held, a reason)" common/ChargeEstimate.h 's/if \(!open \|\| pct < 0/if (pct < 0/' || m=$((m + 1))
+mtf "1.9.1: the charging flag closing the place again (the 1.9.0.1 flicker)" statusbar/MSBDSystemMenus.m 's/return MSBDEstTarget\(gBattEstOn, b\.known, b\.onAC, b\.percent,/return !b.charging ? 0 : MSBDEstTarget(gBattEstOn, b.known, b.onAC, b.percent,/' || m=$((m + 1))
+mtf "1.9.1: the flag trusted over a negative current" common/ChargeEstimate.h 's/if \(ampKnown\) return amp > MSBD_EST_IN_MA/if (ampKnown \&\& !charging) return amp > MSBD_EST_IN_MA/' || m=$((m + 1))
+mtf "1.9.1: any current above 0 taken as charge going in (a trickle or a blip)" common/ChargeEstimate.h 's/return amp > MSBD_EST_IN_MA \? 1 : amp <= 0 \? 0 : -1;/return amp > 0 ? 1 : 0;/' || m=$((m + 1))
+mtf "1.9.1: no grace (\"Not Charging\" at the first reading of no charge)" common/ChargeEstimate.h 's/if \(t->dry && now - t->drySince >= MSBD_EST_PAUSE_GRACE\)/if (t->dry)/' || m=$((m + 1))
+mtf "1.9.1: a percent with a pause over 3 minutes learned" common/ChargeEstimate.h 's/the percent under way is not learned\)\n        t->timed = 0;/the percent under way is not learned)/' || m=$((m + 1))
+mtf "1.9.1: a fall not shown" common/ChargeEstimate.h 's/if \(pct < t->pct\) \{ t->noGain = 1; t->timed = 0; \}/if (pct < t->pct) { t->timed = 0; }/' || m=$((m + 1))
+mtf "1.9.1: the way back up after a fall taken as a rise" common/ChargeEstimate.h 's/else if \(pct > t->peak && gain != 0\)/else if (pct > t->pct \&\& gain != 0)/' || m=$((m + 1))
+mtf "1.9.1: a percent up with no charge going in taken as a rise" common/ChargeEstimate.h 's/else if \(pct > t->peak && gain != 0\)/else if (pct > t->peak)/' || m=$((m + 1))
+mtf "1.9.1: the watch not waiting while the flag reads 0 for 3 minutes (a hold of iPadOS's seen only by notes)" common/ChargeEstimate.h 's/ \|\| \(t->off && now - t->offSince >= MSBD_EST_PAUSE_GRACE\)\) \{/) {/' || m=$((m + 1))
+mtf "1.9.1: that wait forgotten when the watch starts over" common/ChargeEstimate.h 's/MSBDEstTrackerReset\(t\); t->off = off; t->offSince = offSince;/MSBDEstTrackerReset(t); (void)off; (void)offSince;/' || m=$((m + 1))
+mtf "1.9.1: the last rate not held through a dip (the line gone at each reading of no charge)" common/ChargeEstimateTarget.h 's/double rate = isfinite\(live\) && live > 0 \? live : t->rate > 0 \? t->rate : NAN;/double rate = live;/' || m=$((m + 1))
+mtf "1.9.1: \"Not Charging\" not shown" common/ChargeEstimateTarget.h 's/if \(t->noGain\) \{/if (0 \&\& t->noGain) {/' || m=$((m + 1))
+mtf "1.9.1: \"Charging to 80%\" under \"Not Charging\" (the rule)" common/ChargeEstimateTarget.h 's/return slot != kMSBDEstSlotNotCharging \|\|/return 1 ||/' || m=$((m + 1))
+mtf "1.9.1: \"Charging to 80%\" under \"Not Charging\" (the menu)" statusbar/MSBDSystemMenus.m 's/if \(MSBDEstJobLineStays\(slot, word\) && MSBDBattMenuLine\(/if (MSBDBattMenuLine(/' || m=$((m + 1))
+mtf "1.9.1: the note reading the current (a new read on every note)" statusbar/MSBDSystemMenus.m 's/(static void DMBattEstSeen\(DMBattInfo b\) \{\n    if \(!gBattEstOn\) return;\n)/$1    { int g0; (void)DMBattEstLive(b, \&g0); }\n/' || m=$((m + 1))
+mtf "1.9.1: the capacities read with no charge going in" statusbar/MSBDSystemMenus.m 's/(    if \(cur\) \*gain = MSBDEstGain\(1, amp, b\.charging\);\n)    if \(!cur \|\| amp <= 0\) return NAN;\n(    BOOL raw = [^\n]*\n)/$1$2    if (!cur || amp <= 0) return NAN;\n/' || m=$((m + 1))
+mtf "header: ChargeEstimateTarget.h without ChargeEstimate.h" common/ChargeEstimateTarget.h 's/#include "ChargeEstimate\.h"\n//' || m=$((m + 1))
 mtf "on with Battery Menu off" statusbar/MSBDSystemMenus.m 's/BOOL est = on && MSBDEstSwitchOn\(/BOOL est = MSBDEstSwitchOn(/' || m=$((m + 1))
 mtf "off by default again in Settings" statusbar/macstatusbarprefs/Resources/Root.plist 's/(<key>default<\/key>\n\t\t\t)<true\/>(\n\t\t\t<key>defaults<\/key>\n\t\t\t<string>com\.besiktasliseba\.macstatusbar<\/string>\n\t\t\t<key>id<\/key>\n\t\t\t<string>BATTERY_TIME_UNTIL_FULL<)/$1<false\/>$2/' || m=$((m + 1))
 mtf "never set read as off (the rule)" common/ChargeEstimateTarget.h 's/return isBool \? value != 0 : 1;/return isBool ? value != 0 : 0;/' || m=$((m + 1))

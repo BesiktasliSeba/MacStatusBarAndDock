@@ -205,6 +205,7 @@ MSBD_INTERNAL void MSBDWin_DMForceQuitAll(void);
 MSBD_INTERNAL void MSBDWin_DMForceQuitBundle(NSString *bundleID);
 MSBD_INTERNAL SBApplication *MSBDWin_DMFrontApp(void);
 MSBD_INTERNAL id MSBDWin_DMFrontBoardSceneForBundle(NSString *bundleID);
+MSBD_INTERNAL BOOL MSBDWin_DMFrontWindowTakesKeysNow(NSString *why);
 MSBD_INTERNAL void MSBDWin_DMGALightsContainerInert(UIView *c, BOOL inert);
 #if DEBUG
 MSBD_INTERNAL BOOL MSBDWin_DMHalfQuarterPlan(UIView **halfStage, NSString **halfSlot, NSArray<UIView *> **quarterStages, NSArray<NSString *> **quarterSlots);
@@ -744,6 +745,7 @@ MSBD_INTERNAL const void * (*MSBDWin_kWiFiIconKey_ref(void));
 #define DMForceQuitBundle MSBDWin_DMForceQuitBundle
 #define DMFrontApp MSBDWin_DMFrontApp
 #define DMFrontBoardSceneForBundle MSBDWin_DMFrontBoardSceneForBundle
+#define DMFrontWindowTakesKeysNow MSBDWin_DMFrontWindowTakesKeysNow
 #define DMGALightsContainerInert MSBDWin_DMGALightsContainerInert
 #if DEBUG
 #define DMHalfQuarterPlan MSBDWin_DMHalfQuarterPlan

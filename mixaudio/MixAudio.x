@@ -27,6 +27,12 @@
 #import <AudioToolbox/AudioToolbox.h>
 #import <pthread.h>
 #include "../common/MixAudioScale.h"   // (the level on an app's own output unit: the format the samples are in, the shape check, the scaling)
+#include "../common/MixAudioElleKitGuard.h"   // (clamps ElleKit 1.2's 8x [UInt8] _memcpy over-read before %hookf hits a PGM guard page)
+#if __has_include(<substrate.h>)
+#include <substrate.h>
+#else
+extern void MSHookFunction(void *symbol, void *replace, void **result);
+#endif
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 #if __has_feature(ptrauth_calls)
 #import <ptrauth.h>
@@ -805,6 +811,10 @@ static void MAReapplyQueues(void) {
 }
 %end
 static void MAInstallQueueRest(void) { static dispatch_once_t once; dispatch_once(&once, ^{ %init(MAQueueRest); }); }
+static void MAEnsureSafeFunctionHooks(void) {
+    DM_FEATURE_MARK("mixaudio-ellekit-guard");
+    (void)MSBDGuardElleKitMemcpy((const void *)&MSHookFunction);
+}
 %ctor {
     dlopen("/System/Library/Frameworks/AVFAudio.framework/AVFAudio", RTLD_LAZY);      // AVAudioSession, AVAudioPlayer, AVAudioEngine/AVAudioMixerNode live here
     dlopen("/System/Library/Frameworks/AVFoundation.framework/AVFoundation", RTLD_LAZY);   // AVPlayer lives in the umbrella framework itself, not AVFAudio -- both must be loaded before %init installs the hooks below
@@ -825,6 +835,7 @@ static void MAInstallQueueRest(void) { static dispatch_once_t once; dispatch_onc
         }];
     if (!MAExcludedProcess())   // (the output units' system side follows the route with no call from the app: their formats are read again)
         [[NSNotificationCenter defaultCenter] addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:nil usingBlock:^(NSNotification *n) { MAForgetUnitFormats(); }];
+    if (!MAExcludedProcess()) MAEnsureSafeFunctionHooks();
     if (!MAExcludedProcess()) { %init(MAOutput); %init(MAQueue); }   // "com.besiktasliseba.mixaudio.setvolume.<hash of this app's own bundle id>" -- Mac Status Bar's per-app bridge, same pattern as MacAppBridge
 #if DEBUG
     MAObserve();

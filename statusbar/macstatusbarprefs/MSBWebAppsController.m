@@ -401,6 +401,7 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
     SEL open = sel_registerName("openApplicationWithBundleID:");
     if (!want || !w || ![w respondsToSelector:open]) { MSBWAAlert(self, @"The web app can't be opened", @"Open it from the Home Screen or the App Library."); return; }
     __block int tok = NOTIFY_TOKEN_INVALID, since = NOTIFY_TOKEN_INVALID;
+    __block int blkTok = NOTIFY_TOKEN_INVALID, blkSince = NOTIFY_TOKEN_INVALID;
     __block BOOL settled = NO;
     CFAbsoluteTime t0 = CFAbsoluteTimeGetCurrent();
     __weak MSBWebAppDetailController *weakSelf = self;
@@ -409,6 +410,8 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
         settled = YES;
         if (tok != NOTIFY_TOKEN_INVALID) { notify_cancel(tok); tok = NOTIFY_TOKEN_INVALID; }
         if (since != NOTIFY_TOKEN_INVALID) { notify_cancel(since); since = NOTIFY_TOKEN_INVALID; }
+        if (blkTok != NOTIFY_TOKEN_INVALID) { notify_cancel(blkTok); blkTok = NOTIFY_TOKEN_INVALID; }
+        if (blkSince != NOTIFY_TOKEN_INVALID) { notify_cancel(blkSince); blkSince = NOTIFY_TOKEN_INVALID; }
         MSBWAOpenLog([NSString stringWithFormat:@"Open %@: %@ (%.1f s)%@", appID, how, CFAbsoluteTimeGetCurrent() - t0, opened ? @"" : @": said it can't be opened"]);
         MSBWebAppDetailController *me = weakSelf;
         if (!opened && me) MSBWAAlert(me, @"The web app can't be opened", @"Open it from the Home Screen or the App Library.");
@@ -419,8 +422,16 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
         notify_get_state(t, &v);
         if (v == want) finish(YES, @"in front");
     });
+    // (372: if SpringBoard refused the open for an older engine and showed its own plain alert, stop waiting instead of showing a contradictory alert)
+    notify_register_dispatch(kMSBDWebAppEngineAgeBlockedName, &blkTok, dispatch_get_main_queue(), ^(int t) {
+        uint64_t v = 0;
+        notify_get_state(t, &v);
+        if (v == want) finish(YES, @"refused by engine age guard");
+    });
     if (notify_register_check(kMSBDWebAppFrontName, &since) == NOTIFY_STATUS_OK) { int first = 0; notify_check(since, &first); }   // (its first check is always "posted")
     else since = NOTIFY_TOKEN_INVALID;
+    if (notify_register_check(kMSBDWebAppEngineAgeBlockedName, &blkSince) == NOTIFY_STATUS_OK) { int first = 0; notify_check(blkSince, &first); }
+    else blkSince = NOTIFY_TOKEN_INVALID;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL ok = ((BOOL (*)(id, SEL, id))objc_msgSend)(w, open, appID);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -431,6 +442,8 @@ static void MSBWAOpenLog(NSString *line) {   // (debug builds: what the request 
                 if (settled) return;
                 // (Settings may have spent the wait in the background, its notes held: a post since the request whose state is this app counts)
                 int posted = 0; uint64_t v = 0;
+                if (blkSince != NOTIFY_TOKEN_INVALID) { notify_check(blkSince, &posted); notify_get_state(blkSince, &v); if (posted && v == want) { finish(YES, @"refused by engine age guard (seen at the end of the wait)"); return; } }
+                posted = 0; v = 0;
                 if (since != NOTIFY_TOKEN_INVALID) { notify_check(since, &posted); notify_get_state(since, &v); }
                 finish(posted && v == want, posted && v == want ? @"in front (seen at the end of the wait)" : @"not in front");
             });
@@ -547,6 +560,9 @@ static void MSBWATellDock(NSString *appID) {
     return g;
 }
 - (id)msb_get:(PSSpecifier *)s { return [s propertyForKey:@"msbdValue"]; }
+- (BOOL)msb_engineReady {
+    return access(kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName "/.complete", F_OK) == 0;
+}
 - (NSString *)msb_engineLine:(BOOL *)changed {
     NSDictionary *st = MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]);
     if (changed) *changed = [st[@"phase"] isEqual:@"failed"] && [st[@"error"] rangeOfString:@"Download Again"].location != NSNotFound;
@@ -734,6 +750,7 @@ static void MSBWATellDock(NSString *appID) {
 - (void)msb_showAddSheetName:(NSString *)name address:(NSString *)address dock:(BOOL)dock {
     if (_adding) return;
     NSString *text = dock ? @"The website opens in its own window, with its own icon in the Dock." : @"Give the website a name and its address.", *note = nil;
+    if (![self msb_engineReady]) text = [NSString stringWithFormat:@"%@\n\n%@", text, MSBDWebEngineWhyLine()];   // (375: why the engine is set up when not ready yet)
     if (address.length) {   // (314 S6: a link filled it in: the address as the web app opens it, its host named)
         address = MSBDWebAppLinkSheetAddress(address, &note);
         if (note) text = [text stringByAppendingFormat:@"\n\n%@", note];
@@ -774,7 +791,11 @@ static void MSBWATellDock(NSString *appID) {
         [s->_stateTick invalidate]; s->_stateTick = nil;
         [s msb_rebuild];
         if ([line hasPrefix:@"ok "] && dock) MSBWATellDock([line substringFromIndex:3]);   // (WA5: SpringBoard puts it in the Dock)
-        if (![line hasPrefix:@"ok "] && s.view.window) MSBWAAlert(s, @"The web app can't be added", MSBWAErrorText(line));
+        if (![line hasPrefix:@"ok "] && s.view.window) {
+            NSString *t = MSBWAErrorText(line);
+            if (![s msb_engineReady]) t = [t stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()];   // (375: explain why the engine is needed when setup fails)
+            MSBWAAlert(s, @"The web app can't be added", t);
+        }
     }];
 }
 - (void)msb_downloadAgain {
@@ -789,7 +810,8 @@ static void MSBWATellDock(NSString *appID) {
         s->_req = nil; s->_adding = nil;
         [s->_stateTick invalidate]; s->_stateTick = nil;
         [s msb_rebuild];
-        if (![line hasPrefix:@"ok"] && s.view.window) MSBWAAlert(s, @"The web engine can't be downloaded", MSBWAErrorText(line));
+        if (![line hasPrefix:@"ok"] && s.view.window)
+            MSBWAAlert(s, @"The web engine can't be downloaded", [MSBWAErrorText(line) stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()]);
     }];
 }
 - (void)dealloc { [_req cancel]; [_stateTick invalidate]; }

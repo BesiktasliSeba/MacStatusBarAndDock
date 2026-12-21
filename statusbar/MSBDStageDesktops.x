@@ -2100,6 +2100,7 @@ static void DMSMRestoreLookLater(NSString *what) {
     });
 }
 #endif
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);   // (372: MSBDWebAppDock.m, silent restore)
 MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     DMSMRoomTick();
     if (gSMRestoreDone || !gSMHomeOn || !DMSMFree() || gSMHomeStart <= 0) return;
@@ -2191,6 +2192,10 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
         id item = byId[w[@"id"]];
         NSString *b = DMSMItemBundle(item);
         if (DMSMIsMinimized(DMSMItemKey(item))) continue;   // (a minimized window stays minimized -- that window, not its app's others)
+        if (b.length && MSBDWebAppEngineBlocksOpenSilent(b)) {   // (372: not brought back silently: its profile was last used with a newer web engine)
+            DMLog([NSString stringWithFormat:@"[smhome] after the start: %@ not brought back: its profile was last used with a newer web engine", b]);
+            continue;
+        }
         long long r = DMSMFirstFreeRole(used);   // (closed up in role order, as SpringBoard does: a stage always has its primary window)
         id e = DMSMEntityForItem(item, identity);
         if (!r || !e || !map[item]) { DMLog([NSString stringWithFormat:@"[smhome] after the start: %@ could not be planned -- the desktop comes back with the first app opened", b ?: @"a window"]); return; }

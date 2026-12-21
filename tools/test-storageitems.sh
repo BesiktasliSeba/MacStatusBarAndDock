@@ -36,8 +36,8 @@ P=../statusbar/macstatusbarprefs/Resources/Root.plist; R=../layout/DEBIAN/postrm
 check "helper: StorageMeasure.h is part of the root helper, and the measure request is registered before dispatch_main (nothing else starts it)" \
   "grep -q '^#include \"StorageMeasure.h\"' $H && awk '/notify_register_dispatch\(MSBD_SI_MEASURE, &t11, dispatch_get_main_queue\(\), \^\(int t\) \{ SIMeasureRequest\(\); \}\);/{f=1} f&&/^        dispatch_main\(\);/{print \"ok\"; exit}' $H | grep -q ok \
    && [ \$(grep -c 'SIMeasureRequest()' $H) = 1 ] && ! grep -q 'dispatch_source_create\|NSTimer\|dispatch_after' $M"
-check "helper: a request with the hold off (MSBD_SI_ON 0) measures nothing; one at a time; a repeat within MSBD_SI_MIN_INTERVAL re-posts the last result" \
-  "awk '/^static void SIMeasureRequest\(void\) \{/{f=1} f&&/if \(running\) return;/{a=1} f&&a&&/if \(!SIEnabled\(\)\) return;/{b=1} f&&b&&/now - last < MSBD_SI_MIN_INTERVAL/{print \"ok\"; exit}' $M | grep -q ok"
+check "helper: a request with the hold off (MSBD_SI_ON 0) measures nothing; one at a time (coalesced); a repeat within MSBD_SI_MIN_INTERVAL re-posts the last result" \
+  "awk '/^static void SIMeasureRequest\(void\) \{/{f=1} f&&/if \(!SIEnabled\(\)\) return;/{b=1} f&&b&&/if \(running\) \{ again = YES; return; \}/{a=1} f&&a&&/now - last < MSBD_SI_MIN_INTERVAL/{print \"ok\"; exit}' $M | grep -q ok"
 check "helper: the walk is throttled (disk I/O throttle on its own thread, utility QoS) and given back the default I/O policy after" \
   "grep -q 'setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_THROTTLE);' $M && grep -q 'setiopolicy_np(IOPOL_TYPE_DISK, IOPOL_SCOPE_THREAD, IOPOL_DEFAULT);' $M && grep -q 'QOS_CLASS_UTILITY' $M"
 check "helper: never through a symlink, never across a mount point (folders opened with O_NOFOLLOW; a mount point, or another device, not entered)" \
@@ -107,10 +107,10 @@ check "306 helper: the tool is run only when root's and writable by root alone, 
    && grep -q 'NSDictionary \*d = MSBDWASizesFrom(pl);' $M && grep -q 'if (!\[a\[@\"complete\"\] boolValue\] || !SIIsDir(p, NULL)) continue;' $M \
    && grep -q 'if (r < 0 || !skip(p)) continue;' $M && grep -q 'if (row == kSIRowSkip) { path\[L->plen\] = 0; continue; }' $M && grep -q '^#define SI_WEBAPP_TOOL_UID 0' $M"
 check "306 tool: 'sizes' is read-only (no record, log, answer or state written; nothing removed), takes the lock shared and never waits for it, runs throttled, before any exclusive lock" \
-  "awk '/^static int Sizes\(int lk\) \{/{f=1} f{print} f&&/^}/{exit}' $T > /tmp/msbd-sizes-body.\$\$ && ! grep -q 'RecordWrite\|WLog\|Answer(\|StateWrite\|RemoveTree\|unlink\|rename\|MkdirP' /tmp/msbd-sizes-body.\$\$ \
-   && grep -q 'flock(lk, LOCK_SH | LOCK_NB) != 0) { fprintf(stdout, \"busy\\\\n\"); return 75; }' /tmp/msbd-sizes-body.\$\$ && grep -q 'MSBDWAThrottle();' /tmp/msbd-sizes-body.\$\$ \
+  "G=${TMPDIR:-/tmp}/msbd-sizes-body.\$\$; awk '/^static int Sizes\(int lk\) \{/{f=1} f{print} f&&/^}/{exit}' $T > \$G && ! grep -q 'RecordWrite\|WLog\|Answer(\|StateWrite\|RemoveTree\|unlink\|rename\|MkdirP' \$G \
+   && grep -q 'flock(lk, LOCK_SH | LOCK_NB) != 0) { fprintf(stdout, \"busy\\\\n\"); return 75; }' \$G && grep -q 'MSBDWAThrottle();' \$G \
    && awk '/\[verb isEqualToString:@\"sizes\"\] && argc == a \+ 1 && !rid/{s=NR} /if \(lk < 0 \|\| flock\(lk, LOCK_EX\) != 0\)/{e=NR} END{exit !(s && e && s < e)}' $T \
-   && ! grep -q 'fts_open(paths, FTS_LOGICAL' $S && grep -q 'FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR' $S; rc=\$?; rm -f /tmp/msbd-sizes-body.\$\$; [ \$rc = 0 ]"
+   && ! grep -q 'fts_open(paths, FTS_LOGICAL' $S && grep -q 'FTS_PHYSICAL | FTS_XDEV | FTS_NOCHDIR' $S; rc=\$?; rm -f \$G; [ \$rc = 0 ]"
 check "306 Settings: a web row is shown only as the helper writes it (App Size + Documents & Data = its bytes, a web app's row id its own app's), a deleted web app's row goes at once (a missing folder only), Apple's Apps category only when its own sum grows by exactly the rows, Apple's hidden apps read, never changed" \
   "grep -q 'fx.unsignedLongLongValue + dt.unsignedLongLongValue != bytes.unsignedLongLongValue' $X && grep -q 'MSBDSIWebAppRowID(rid.UTF8String, wid, sizeof wid)' $X \
    && grep -q 'gone = lstat(p, &st) != 0 && errno == ENOENT;' $X && grep -q 'return v && SIS64(v, \"userTotal\") == t + (long long)web ? v : nil;' $X \
@@ -130,5 +130,31 @@ check "362 Settings (17-18): a record stand-in gives no version and no persisten
 check "356 Settings (15-16): our rows answer the list's appKind through MSBDSIAppleKindFor, Apple's own answer for any other row (a web app's and the engine's detail page: App Size + Documents & Data)" \
   "grep -q 'SIOver(c, base, \"appKind\", (IMP)pa_appKind);' $X && grep -q 'return MSBDSIAppleKindFor(\[SIRowOf(self)\[@\"kind\"\] intValue\], own ? ((int (\*)(id, SEL))own)(self, _cmd) : 0);' $X"
 check "Settings: no em dash in what the user reads" "! grep -n \"\\\"[^\\\"]*\$EM\" $X $M $S | grep -q ."
+# ---- 375: a just-made web app in iPad Storage at the first visit (the result names the web-apps record it measured; a record changed
+# after it makes the result stale, so an open list reads it again at once; concurrent asks coalesce; busy sizes never poisons the 30 s cache)
+check "375: the record path of StorageItems.h is WebAppRecord.h's" \
+  "[ \"\$(sed -n 's/^#define MSBD_SI_WEBAPPS_RECORD *\(\"[^\"]*\"\).*/\1/p' $C)\" = \"\$(sed -n 's/^#define kMSBDWebAppRecordFile *\(\"[^\"]*\"\).*/\1/p' ../common/WebAppRecord.h)\" ]"
+check "375 helper: the result carries the web-apps record's stamp; busy sizes marks webappsBusy; concurrent asks coalesce (bounded); a repeat within MSBD_SI_MIN_INTERVAL measures again when non-current" \
+  "grep -q 'MSBDSIRecordStampOfPath(SI_TEST_ROOT MSBD_SI_WEBAPPS_RECORD)' $M && grep -q '@\"webapps\": @\[@(rec.present), @(rec.ino), @(rec.sec), @(rec.nsec), @(rec.size)\]' $M \
+   && grep -q 'WEXITSTATUS(status) == 75) \*busyOut = YES;' $M && grep -q 'd\[@\"webappsBusy\"\] = @YES;' $M \
+   && grep -q 'access(MSBD_SI_STATE, F_OK) == 0 && SIStateRecordCurrent()' $M \
+   && grep -q 'BOOL rerun = (again || !SIStateRecordMatchesNow()) && chain < 2;' $M"
+check "375 Settings: a result whose web-apps record stamp differs from the record now is not shown (stale), and the next visit asks for a measurement at once (locked)" \
+  "grep -q 'MSBDSIRecordStampOfPath(MSBD_SI_WEBAPPS_RECORD)' $X && grep -q 'MSBDSIRecordStampEqual(rws, cur)' $X && grep -q 'if (!bad && ok.count && recOK)' $X \
+   && grep -q 'if (!gSIStateRecOK || !MSBDSIRecordStampEqual(gSIStateRec, MSBDSIRecordStampOfPath(MSBD_SI_WEBAPPS_RECORD))) { gSIRows = nil; }' $X \
+   && grep -q '!MSBDSIRecordStampEqual(lastRec, rec)' $X && grep -q 'last = now; lastRec = rec; ask = YES;' $X \
+   && awk '/^static void SITouch\(void\) \{/{f=1} f&&/@synchronized \(gSILock\)/{print \"ok\"; exit}' $X | grep -q ok"
+check "375 Settings (17-18): the weak sizer gate is kept and locked with the handler/results; double-wrapping is avoided" \
+  "grep -q '^static __weak id gSIV2Sizer;' $X && grep -q 'if (sizer && h && r) {' $X && grep -q 'objc_getAssociatedObject(handler, &kSIWrappedKey)' $X"
+check "375 tool: asks for a new Storage measurement after its lock is released only when the record or engine actually changed (not on no-op reconcile or dpkg/boot runs)" \
+  "grep -q '#include \"../../common/StorageItems.h\"' $T && grep -q 'notify_post(MSBD_SI_MEASURE)' $T && grep -q 'storageChanged && !skipStorageNote' $T \
+   && ! grep -q 'VerbChangesStorage' $T && python3 -I -c \"
+import sys
+t = open('$T').read().splitlines()
+u = [i for i, l in enumerate(t) if 'flock(lk, LOCK_UN); close(lk);' in l]
+p = [i for i, l in enumerate(t) if 'notify_post(MSBD_SI_MEASURE)' in l]
+sys.exit(0 if u and p and min(u) < max(p) else 1)\""
+check "375 item 5: the Web Engine vendor/info subtitle uses MSBD_SI_WEBENGINE_INFO (<= 32 chars, no clipped second sentence)" \
+  "grep -q '^#define MSBD_SI_WEBENGINE_INFO \"Shared by your web apps\"' $C && grep -q '@MSBD_SI_WEBENGINE_INFO' $M && ! grep -q 'Removed with the last one' $M"
 [ $fails = 0 ] && echo "ALL PASS" || echo "SOME FAILED"
 exit $fails

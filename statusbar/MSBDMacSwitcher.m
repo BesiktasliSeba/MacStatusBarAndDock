@@ -10511,8 +10511,16 @@ static NSUInteger DMMSWSMStagesNow(NSMutableArray<NSArray<NSString *> *> *stages
 
 // Asks for a desktop's windows together (its stage, in front; its newest window in front of the others). Returns the window expected in front
 // (its key), nil when the desktop has no window (the Home Screen is asked for instead, if an app is in front).
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);   // (372: MSBDWebAppDock.m, silent restore/join)
 static NSString *DMMSWSMShowDesk(NSInteger did, NSString *why) {
     NSArray *wins = DMMSWSMDeskWindows(did);
+    NSMutableArray *kept = [NSMutableArray array];   // (372: a web app whose profile was last used with a newer web engine is not brought back)
+    for (NSArray *w in wins) {
+        NSString *b = w.count > 1 ? DMSMItemBundle(w[1]) : nil;
+        if (b.length && MSBDWebAppEngineBlocksOpenSilent(b)) { DMLog([NSString stringWithFormat:@"[macswitcher] %@: not brought back: its profile was last used with a newer web engine", b]); continue; }
+        [kept addObject:w];
+    }
+    wins = kept;
     NSUInteger i = [gMSWDesks indexOfObject:@(did)];
     // (1.8.7, another display: an empty desktop is that display's own empty state -- its switcher at environment 1 with every stage kept (S3) --
     //  asked for by a transition on that display with every window role empty, DMMSWSMRequestEmpty; its stages stay whole for their desktops)
@@ -11239,8 +11247,13 @@ static BOOL DMMSWSMJoin(id ctx, id act, NSString *key) {   // (key: the window o
     id on = DMMSWIsMain() ? nil : DMMSWIdentity();   // (1.8.7: another display's launch -- its Window Size and Open at Fill, its desktop's room)
     long long newest = 0;
     for (NSArray *w in wins) newest = MAX(newest, DMSMAttrTimeOr(w[2], 0));
-    NSMutableArray *others = [wins mutableCopy];
-    if (mine) [others removeObjectIdenticalTo:mine];
+    NSMutableArray *others = [NSMutableArray arrayWithCapacity:wins.count];
+    for (NSArray *w in wins) {
+        if (w == mine) continue;
+        NSString *ob = w.count > 1 ? DMSMItemBundle(w[1]) : nil;
+        if (ob.length && MSBDWebAppEngineBlocksOpenSilent(ob)) continue;   // (372: do not re-launch a blocked web app when another app joins)
+        [others addObject:w];
+    }
     // (the window as SpringBoard opens it: the launch names the window it opens (act); where that is the app's newest window recorded here under
     //  its own key, the record follows the window -- a launch by app (no scene of its own yet) names the app)
     NSString *rec = mine && !DMSMKeyIsApp(mine[3]) ? mine[3] : key;

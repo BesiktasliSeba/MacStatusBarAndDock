@@ -155,7 +155,8 @@ MANIFEST = {l[68:]: l[:64] for l in open(TESTSHARE + "/engine.sha256").read().sp
 # (our files in an engine copy, msbdwebapp PutOurFiles / WebEngine.h MSBDWebEngineOurFiles; 291b adds the start-up script + its pref file)
 OURS = (("0-webapps.js", "GeckoView.framework/Frameworks/defaults/pref/0-webapps.js"),
         ("1-webapps-autoconfig.js", "GeckoView.framework/Frameworks/defaults/pref/1-webapps-autoconfig.js"),
-        ("msbd-webapps.cfg", "GeckoView.framework/Frameworks/msbd-webapps.cfg"))
+        ("msbd-webapps.cfg", "GeckoView.framework/Frameworks/msbd-webapps.cfg"),
+        ("WebAppsPacer.sys.mjs", "GeckoView.framework/Frameworks/modules/WebAppsPacer.sys.mjs"))
 def ours_in(engine):
     return all(os.path.isfile(os.path.join(engine, rel)) and sha(os.path.join(engine, rel)) == sha(os.path.join(SHARE, name)) for name, rel in OURS)
 MARKER = "GeckoView.framework/Frameworks/.purgecaches"   # (the official engine's developer-build marker: our copy leaves it out, 260h)
@@ -277,6 +278,28 @@ check(all(l in prefs for l in ('pref("media.rdd-process.enabled", false);', 'pre
                                'pref("javascript.options.mem.gc_balanced_heap_limits", true);', 'pref("gfx.font_rendering.wordcache.maxentries", 2000);',
                                'pref("gfx.webrender.picture-tile-width", 512);', 'pref("gfx.webrender.max-shared-surface-size", 1024);')),
       "WA1c: the shipped 0-webapps.js has the memory arms (media in the content process, 64 MB images, slower JS heap growth, smaller word cache and tiles)")
+# Phase 0 (358a): in-parent extension runtime, compact Safe Browsing prefix sets (Safe Browsing stays on), shorter idle ServiceWorker keep-alive, no fixed frame-rate cap
+check(all(l in prefs for l in ('pref("extensions.webextensions.remote", false);',
+                               'pref("extensions.webextensions.early_background_wakeup_on_request", false);',
+                               'pref("browser.safebrowsing.prefixset_max_array_size", 65536);',
+                               'pref("app.update.timerFirstInterval", 120000);',
+                               'pref("app.update.timerMinimumDelay", 300);',
+                               'pref("security.remote_settings.intermediates.downloads_per_poll", 500);',
+                               'pref("security.remote_settings.intermediates.parallel_downloads", 2);',
+                               'pref("dom.serviceWorkers.idle_timeout", 10000);',
+                               'pref("dom.serviceWorkers.idle_extended_timeout", 10000);',
+                               'pref("apz.x_stationary_size_multiplier", "1.0");',
+                               'pref("apz.x_skate_size_multiplier", "1.0");',
+                               'pref("apz.displayport_expiry_ms", 3000);',
+                               'pref("apz.enlarge_displayport_when_clipped", false);',
+                               'pref("apz.wr.activate_all_scroll_frames", false);',
+                               'pref("apz.wr.activate_all_scroll_frames_when_fission", false);'))
+      and 'browser.safebrowsing.malware.enabled' not in prefs
+      and 'browser.safebrowsing.phishing.enabled' not in prefs
+      and 'layout.frame_rate' not in prefs
+      and 'gfx.display.max-frame-rate' not in prefs
+      and os.path.isfile(SHARE + "/WebAppsPacer.sys.mjs"),
+      "358a: Phase 0 lean defaults staged (no extension child process, Safe Browsing kept on with 64K delta prefix sets, no fixed frame cap, WebAppsPacer staged)")
 
 # ---- 1. probe, refusals ---------------------------------------------------------------------------------------------------------------------
 rc, out = run("probe")
@@ -354,6 +377,9 @@ al_decoys = [plant_alias(A1, "Other spelling", target="/private/var/jb/Applicati
 copy_app = os.path.join(desktop_dir(), "Copied.app")   # (a real folder named .app on the desktop: never ours to delete)
 os.makedirs(copy_app)
 al_decoys.append(copy_app)
+SBCACHE = r("/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapps-safebrowsing")
+os.makedirs(SBCACHE, exist_ok=True)
+open(SBCACHE + "/moztest-track-digest256.vlpset", "wb").write(b"vlpset")
 os.makedirs(os.path.dirname(ICONCACHE), exist_ok=True)
 with open(ICONCACHE, "wb") as f:
     plistlib.dump({A1: {"page": 0, "x": 1}, A2: {"page": 0, "x": 2}, "com.apple.mobilesafari": {"page": 0}}, f)
@@ -370,10 +396,10 @@ check(A1 not in ic and A2 in ic and "com.apple.mobilesafari" in ic, "remove: its
 rec = record()
 check([e["id"] for e in rec["apps"]] == [A2] and A1 in rec["retired"], "remove: record entry retired")
 check(("-u " + os.path.join(APPS, A1 + ".app")) in log_of("uicache.log"), "remove: uicache -u on its path")
-check(os.path.isfile(OWN + "/.complete"), "remove: the engine stays while a web app uses it")
+check(os.path.isfile(OWN + "/.complete") and os.path.isfile(SBCACHE + "/moztest-track-digest256.vlpset"), "remove: the engine and shared Safe Browsing cache stay while a web app uses them")
 check(run("remove", A1)[0] == 1, "remove again: refused (no such app)")
 rc, out = run("remove", A2)
-check(rc == 0 and not os.path.exists(ENG) and not [p for p in left2 if os.path.exists(p)], "last app removed: the engine and its state are gone too")
+check(rc == 0 and not os.path.exists(ENG) and not os.path.exists(SBCACHE) and not [p for p in left2 if os.path.exists(p)], "last app removed: the engine, its state and shared Safe Browsing cache are gone too")
 check(not os.path.lexists(al2) and all(os.path.lexists(p) for p in al_decoys), "WA5: the last app's alias gone too, the decoys kept")
 check(all(os.path.exists(p) for p in decoys), "decoys still there")
 
@@ -595,13 +621,16 @@ lo = plant_leftovers(U1) + plant_leftovers(E1)
 alu = [plant_alias(U1, "U one"), plant_alias(E1, "Example")]
 write_test()
 os.makedirs(r("/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapp-icons"), exist_ok=True)
+os.makedirs(SBCACHE, exist_ok=True)
+open(SBCACHE + "/meta.json", "w").write("{}")
 rc, out = run("--rid", rid, "list")
 rc, out = run("uninstall-all")
 check(rc == 0 and out == "ok 2 web apps deleted", "uninstall-all: " + out)
 check(not [p for p in alu if os.path.lexists(p)] and all(os.path.lexists(p) for p in al_decoys), "WA5 uninstall-all: the web apps' desktop icons gone, the decoys kept")
 check(not [n for n in os.listdir(APPS) if "local.webapp" in n] and not [p for p in lo if os.path.exists(p)], "uninstall-all: bundles and leftovers gone")
 check(not os.path.exists(ENG) and not os.path.exists(REC) and not os.path.exists(ANSWER) and not os.path.exists(TESTF)
-      and not os.path.exists(r("/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapp-icons")), "uninstall-all: engine, record, answer, test file, icon inbox gone")
+      and not os.path.exists(r("/var/mobile/Library/Caches/com.besiktasliseba.macstatusbaranddock/webapp-icons"))
+      and not os.path.exists(SBCACHE), "uninstall-all: engine, record, answer, test file, icon inbox and Safe Browsing cache gone")
 check(all(os.path.exists(p) for p in decoys), "uninstall-all: decoys untouched")
 # an unreadable record: every bundle of our exact id form still goes, nothing else
 write_test()

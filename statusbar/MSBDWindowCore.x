@@ -533,11 +533,14 @@ static void DMDismissLibraryForWindow(NSString *bundleID) {
     if (how) { lastBundle = [bundleID copy]; lastAt = CACurrentMediaTime(); }
     DMLog(how ? [NSString stringWithFormat:@"[lights] %@ opened from the App Library: closing the App Library (%@)", bundleID, how] : @"[lights] App Library: no dismiss call found");
 }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);         // (372: MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);   // (372: MSBDWebAppDock.m)
 // Opens the app as a MilkyWay window. MilkyWay hooks +[SBIconView activateShortcut:withBundleIdentifier:forIconView:] and
 // reacts to a shortcut item of type "jp.yuri.milkyway3.launchinwindow" (its Home Screen long-press "Launch As Window"), so
 // we hand it the same kind of item. Without MilkyWay the stock method would reject it and abort, so it is only called
 // when MilkyWay's window class exists. The app must not be in front any more.
 MSBD_WINDOW_CORE_SHARED void DMLaunchAsWindow(NSString *bundleID) {
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;
     if (DMAppNeedsFullScreen(bundleID)) {
         DMLog([NSString stringWithFormat:@"[fullscreenonly] %@ cannot live in a window: opened full screen instead of a MilkyWay window", bundleID]);
         dispatch_async(dispatch_get_main_queue(), ^{ DMOpenFullScreen(bundleID); });
@@ -2331,6 +2334,7 @@ static void DMCoverSheetPutAway(NSString *bundleID) {
 %hook SBUIController
 - (void)activateApplication:(id)app fromIcon:(id)icon location:(id)location activationSettings:(id)settings actions:(id)actions {
     NSString *bundleID = [app bundleIdentifier];
+    if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;
     if (icon || !DMActivationNeedsIcon(bundleID)) {
         BOOL was = gIconTapLaunch; gIconTapLaunch = icon != nil;   // (only an icon tap brings the covered full-screen app forward, DMBringFullScreenAppForward)
         BOOL done = DMWindowedLaunch(bundleID);
@@ -2355,6 +2359,7 @@ static void DMCoverSheetPutAway(NSString *bundleID) {
 %end
 // Opens that come from outside SpringBoard (LaunchServices, links, Spotlight, notifications) arrive as workspace requests.
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id options, id origin);   // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m)
+__attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block);   // (372d: MSBDWebAppDock.m)
 %hook SBMainWorkspace
 - (void)_handleOpenApplicationRequest:(id)request options:(id)options activationSettings:(id)settings origin:(id)origin withResult:(id)result {
     // (a link a web app hands to the browser is Web Apps' own (MSBDWebAppLinks.m: Reynard when it starts, else the default browser), whichever
@@ -2383,6 +2388,11 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id op
         id dict = [options respondsToSelector:NSSelectorFromString(@"dictionary")] ? ((id (*)(id, SEL))objc_msgSend)(options, NSSelectorFromString(@"dictionary")) : options;
         if ([dict isKindOfClass:[NSDictionary class]] && [[(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] respondsToSelector:@selector(boolValue)] && [[(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] boolValue]) background = YES;
         if (background) DMLog([NSString stringWithFormat:@"[workspace] background launch options: %@", [[[dict description] stringByReplacingOccurrencesOfString:@"\n" withString:@" "] substringToIndex:MIN([[dict description] length], (NSUInteger)300)]]);
+    }
+    if (bundleID.length && (background ? MSBDWebAppEngineBlocksOpenSilent(bundleID) : MSBDWebAppEngineBlocksOpen(bundleID))) {   // (372: background refused silently; foreground shows alert)
+        DMLog([NSString stringWithFormat:@"[workspace] %@open request for %@ refused: its profile was last used with a newer web engine", background ? @"background " : @"", bundleID]);
+        MSBDWebAppOpenResultRefuse(result);
+        return;
     }
     BOOL hasWindow = !background && bundleID.length && (DMHasWindowFor(bundleID) || DMMSWWindowElsewhere(bundleID));   // (a window on another desktop: its desktop comes, MacSwitcher.h)
     BOOL windowable = !background && bundleID.length && !DMActivationNeedsIcon(bundleID) && DMWindowedLaunchEligible(bundleID);
@@ -2418,8 +2428,12 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id op
     // (the next app in the list taken can be Activity Monitor's item, used just before the front window's app: its window comes forward -- never
     //  SpringBoard's launch of a bundle that is no app, whichever of the two hooks of this call runs first, 1.7.8)
     if (MSBDActMonCmdTabPicked((id)self, pick)) return;
-    DMNativeStepBack(@"an app picked in Command-Tab");   // (an app comes forward over the native windows, as from the Dock)
     NSString *b = [pick respondsToSelector:@selector(bundleIdentifier)] ? [pick bundleIdentifier] : nil;
+    if (b.length && MSBDWebAppEngineBlocksOpen(b)) {   // (372: refuse before stepping back native windows or letting SpringBoard switch to it)
+        if ([(id)self respondsToSelector:@selector(dismiss)]) ((void (*)(id, SEL))objc_msgSend)((id)self, @selector(dismiss));
+        return;
+    }
+    DMNativeStepBack(@"an app picked in Command-Tab");   // (an app comes forward over the native windows, as from the Dock)
     // (a window on another Mac Switcher desktop too: its desktop comes, as from the Dock and the open requests -- Aerial's DMHasWindowFor sees the
     //  current desktop only, so Cmd-Tab opened the app full screen here while its window waited there; Zetsu and MilkyWay4 found it, 1.4.5)
     if (b.length && (DMHasWindowFor(b) || DMMSWWindowElsewhere(b))) {
@@ -2435,8 +2449,12 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id op
     id item = DMCmdTabSelectedItem(vc);
     id pick = DMCmdTabPick((id)self, item);
     if (MSBDActMonCmdTabPicked((id)self, pick)) return;   // (Activity Monitor's item, as above)
-    if (item) DMNativeStepBack(@"an app picked in Command-Tab");   // (an app comes forward over the native windows, as from the Dock)
     NSString *b = [pick respondsToSelector:@selector(bundleIdentifier)] ? [pick bundleIdentifier] : nil;
+    if (b.length && MSBDWebAppEngineBlocksOpen(b)) {   // (372: refuse before stepping back native windows or letting SpringBoard launch it)
+        if ([(id)self respondsToSelector:@selector(dismiss)]) ((void (*)(id, SEL))objc_msgSend)((id)self, @selector(dismiss));
+        return;
+    }
+    if (item) DMNativeStepBack(@"an app picked in Command-Tab");   // (an app comes forward over the native windows, as from the Dock)
     if (b.length && (DMHasWindowFor(b) || DMMSWWindowElsewhere(b))) {   // (on another desktop too, as above)
         DMLog([NSString stringWithFormat:@"[cmdtab] %@ has a window: its window comes forward (not full screen; launchCurrentSelectedApplication)", b]);
         if ([(id)self respondsToSelector:@selector(dismiss)]) ((void (*)(id, SEL))objc_msgSend)((id)self, @selector(dismiss));
@@ -2448,6 +2466,8 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id op
 %end
 %hook SpringBoard
 - (BOOL)launchApplicationWithIdentifier:(id)identifier suspended:(BOOL)suspended {
+    if ([identifier isKindOfClass:[NSString class]]
+        && (suspended ? MSBDWebAppEngineBlocksOpenSilent(identifier) : MSBDWebAppEngineBlocksOpen(identifier))) return NO;
     extern BOOL DMSwallowZetsuRelaunch(NSString *bundleID, const char *engine);
     extern BOOL DMSBLaunchOpensWindow(NSString *bundleID, BOOL suspended, const char *engine);
     extern const char *DMSBLaunchEngineFrom(void *caller);
@@ -2599,7 +2619,7 @@ static void (*o_DMCardSelect)(id, SEL, id, long long);
 static void (*o_DMCardSelect15)(id, SEL, id);
 // (a card of ONE app only: a Split View card -- Safari | Notes -- opens both apps, which our window path cannot do; it goes iPadOS's way, whichever of
 //  its apps has a window. Judged by its first app, Notes never opened and the original was never called -- code review CR9)
-static NSString *DMCardWindowApp(id container) {   // (the app of a one-app card when it has one of our windows; else nil)
+static NSString *DMCardSingleApp(id container) {   // (the bundle id of a one-app card; nil for Split View / non-stage)
     SEL al = NSSelectorFromString(@"appLayout");
     id layout = [container respondsToSelector:al] && DMSMSigOK(container, al, DMSMSigObj(), "appLayout") ? ((id (*)(id, SEL))objc_msgSend)(container, al) : nil;
     if (!DMSMIsStage(layout)) return nil;
@@ -2610,6 +2630,10 @@ static NSString *DMCardWindowApp(id container) {   // (the app of a one-app card
         return nil;
     }
     NSString *b = DMSMItemBundle([(NSArray *)list firstObject]);
+    return b.length ? b : nil;
+}
+static NSString *DMCardWindowApp(id container) {   // (the app of a one-app card when it has one of our windows; else nil)
+    NSString *b = DMCardSingleApp(container);
     if (!b.length || DMActiveEngine() == DMEngineNone) return nil;
     return DMHasWindowFor(b) || DMMSWWindowElsewhere(b) ? b : nil;
 }
@@ -2677,6 +2701,8 @@ static BOOL DMCardTakes(id switcher, id container) {   // (YES: the card's app h
             if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[appswitcher] a card in %@, not iPadOS's main App Switcher (main %@, shown %d): iPadOS's own way", NSStringFromClass([switcher class]), main ? (switcher == main ? @"this one" : NSStringFromClass([main class])) : @"not readable", DMMainSwitcherVisible()]);
             return NO;
         }
+        NSString *single = DMCardSingleApp(container);
+        if (single.length && MSBDWebAppEngineBlocksOpen(single)) return YES;   // (372: stop unloaded web app card before transition builds)
         b = DMCardWindowApp(container);
     } @catch (NSException *e) { b = nil; }
     if (!b.length || DMTestFlag("/tmp/msb-card-fullscreen")) return NO;   // (debug flag: the card as iPadOS has it, to compare)

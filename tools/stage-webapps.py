@@ -69,6 +69,36 @@ def cookie_rules(path):
                 die("%s: rule %s has a sameSite that is not 0 / 1 / 2" % (path, r["id"]))
     return rules
 
+# Phase 0 engine defaults added on top of the app layer's 0-webapps.js (no quality or feature loss):
+#   - extensions.webextensions.remote = false + early_background_wakeup_on_request = false: keeps AddonManager in the
+#     parent process so an empty add-on helper process (~27 MB) is never spawned;
+#   - browser.safebrowsing.prefixset_max_array_size = 65536: Safe Browsing stays ON and uses 16-bit delta prefix compression
+#     for large lookup tables instead of 512K-entry 32-bit arrays;
+#   - app.update.timerFirstInterval = 120000 + timerMinimumDelay = 300 + paced intermediate-cert preload batches (500 / 2):
+#     keeps all RemoteSettings, CRLite, intermediate TLS certs and ETP protections active while avoiding a 30 s cold-start storm;
+#   - dom.serviceWorkers.idle_timeout / idle_extended_timeout = 10000: winds down idle ServiceWorker threads after 10 s;
+#   - apz.x_stationary/skate_size_multiplier = "1.0", apz.displayport_expiry_ms = 3000, apz.enlarge_displayport_when_clipped = false,
+#     apz.wr.activate_all_scroll_frames* = false: trims unseen horizontal and un-scrolled overflow sub-frame IOSurface margins while
+#     keeping full Retina @2x resolution and native 120 Hz scrolling.
+PHASE0_PREFS = """
+// Phase 0 lean runtime defaults (Safe Browsing kept on; full native refresh rate kept)
+pref("extensions.webextensions.remote", false);
+pref("extensions.webextensions.early_background_wakeup_on_request", false);
+pref("browser.safebrowsing.prefixset_max_array_size", 65536);
+pref("app.update.timerFirstInterval", 120000);
+pref("app.update.timerMinimumDelay", 300);
+pref("security.remote_settings.intermediates.downloads_per_poll", 500);
+pref("security.remote_settings.intermediates.parallel_downloads", 2);
+pref("dom.serviceWorkers.idle_timeout", 10000);
+pref("dom.serviceWorkers.idle_extended_timeout", 10000);
+pref("apz.x_stationary_size_multiplier", "1.0");
+pref("apz.x_skate_size_multiplier", "1.0");
+pref("apz.displayport_expiry_ms", 3000);
+pref("apz.enlarge_displayport_when_clipped", false);
+pref("apz.wr.activate_all_scroll_frames", false);
+pref("apz.wr.activate_all_scroll_frames_when_fission", false);
+""".lstrip("\n")
+
 def stage_cookies(cookies_dir, out):
     tpl = open(os.path.join(cookies_dir, "msbd-webapps.cfg.js"), encoding="utf-8").read()
     if tpl.count("/*MSBD_RULES*/[]") != 1:
@@ -77,9 +107,10 @@ def stage_cookies(cookies_dir, out):
     cfg = tpl.replace("/*MSBD_RULES*/[]", json.dumps(rules, separators=(",", ":"), ensure_ascii=True, sort_keys=True))
     with open(os.path.join(out, "msbd-webapps.cfg"), "w", encoding="utf-8") as f:
         f.write(cfg)
-    with open(os.path.join(out, "1-webapps-autoconfig.js"), "wb") as f:
-        f.write(open(os.path.join(cookies_dir, "1-webapps-autoconfig.js"), "rb").read())
-    for b in ("msbd-webapps.cfg", "1-webapps-autoconfig.js"):
+    for b in ("1-webapps-autoconfig.js", "WebAppsPacer.sys.mjs"):
+        with open(os.path.join(out, b), "wb") as f:
+            f.write(open(os.path.join(cookies_dir, b), "rb").read())
+    for b in ("msbd-webapps.cfg", "1-webapps-autoconfig.js", "WebAppsPacer.sys.mjs"):
         os.chmod(os.path.join(out, b), 0o644)
     return len(rules)
 
@@ -154,8 +185,14 @@ def main():
     for a, b in (("Reynard.app/Frameworks/GeckoView.framework/GeckoView", "GeckoView"),
                  ("Reynard.app/Frameworks/GeckoView.framework/Info.plist", "GeckoView-Info.plist"),
                  ("engine-defaults/0-webapps.js", "0-webapps.js")):
+        raw = z.read(a)
+        if b == "0-webapps.js":
+            txt = raw.decode("utf-8")
+            if not txt.endswith("\n"):
+                txt += "\n"
+            raw = (txt + PHASE0_PREFS).encode("utf-8")
         with open(os.path.join(out, b), "wb") as f:
-            f.write(z.read(a))
+            f.write(raw)
         os.chmod(os.path.join(out, b), 0o755 if b == "GeckoView" else 0o644)
     stamp = hashlib.sha256()
     stamp.update(("format %s\napplayer %s\n" % (lock["BUNDLE_FORMAT"], lock["APPLAYER_SHA256"])).encode())

@@ -94,7 +94,7 @@ check "  ... a note is followed as an icon: held then moved (or a pointer) it is
    && fnf '- (void)dm_event:(UIEvent *)e {' $D | awk '/if \\(\\[self dm_noteTracked\\]\\) \\{/{a=NR} /if \\(!\\[self dm_noteLiftAt:sp\\]\\) \\{ _track = nil; continue; \\}/{b=NR} /_trackMode = 3;/{c=NR} /\\} else if \\(v && v.window\\) \\{/{d=NR} END{exit !(a && b == a + 1 && c == b + 1 && d == c + 1)}' \
    && [ \$(grep -cF '[self dm_noteDropAt:' $D) = 2 ] && grep -qF 'else if (_trackMode == 3) [self dm_noteDragTo:sp];' $D"
 check "  ... a native window made active ends a note being typed in whether the desktop had the keys or not (the check's item 7); the switch is read with the desktop's" \
-  "grep -qF 'static void DMDesktopYieldKeys(void) { [gDesktop dm_noteEnd:@\"a native window was made active\"]; if (gDesktop && [gDesktop dm_ownsKeys]) [gDesktop dm_setHasKeys:NO]; }' $D \
+  "grep -qF 'static void DMDesktopYieldKeys(void) { [gDesktop dm_noteEnd:@\"a native window was made active\"]; if (gDesktop && [gDesktop dm_ownsKeys]) { gDesktopKeysToNative = YES; [gDesktop dm_setHasKeys:NO]; gDesktopKeysToNative = NO; } }' $D \
    && fnf 'static void DMDesktopApplyPref(void) {' $D | grep -qF 'BOOL notes = DMStickyPref();' && fnf 'static void DMDesktopApplyPref(void) {' $D | grep -qF '[gDesktop dm_notePrefChanged];' \
    && fnf '- (BOOL)dm_typingNow {' $D | grep -qF 'return _renameField != nil || [self dm_noteActive];' && grep -qF '    [self dm_noteEnd:why];   // (a sticky note: saved)' $D \
    && fnf '__attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onGrip) {' $D | grep -qF 'if (onGrip) *onGrip = DMStickyGripAt(p);'"

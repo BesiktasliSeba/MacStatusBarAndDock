@@ -57,6 +57,31 @@ static inline NSData *MSBDPrewarmQuitSetPlist(NSArray<NSString *> *apps, BOOL re
     NSDictionary *d = refuseAll ? @{@"quitSet": apps ?: @[], @"refuseAll": @YES} : @{@"quitSet": apps ?: @[]};
     return [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListXMLFormat_v1_0 options:0 error:NULL];
 }
+// (375) The file's apps in their order (oldest quit first), non-strings and empty names left out: what a removal rewrites.
+static inline NSArray<NSString *> *MSBDPrewarmQuitSetArrayFromPlist(NSData *data) {
+    if (!data.length) return @[];
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+    id list = [plist isKindOfClass:[NSDictionary class]] ? ((NSDictionary *)plist)[@"quitSet"] : nil;
+    NSMutableArray<NSString *> *apps = [NSMutableArray array];
+    if ([list isKindOfClass:[NSArray class]]) for (id b in (NSArray *)list) if ([b isKindOfClass:[NSString class]] && [(NSString *)b length]) [apps addObject:b];
+    return [apps copy];
+}
+// (375) The file's contents without the ids `drop` names (a deleted web app): order and refuseAll kept. nil when nothing is dropped, or the
+// file is not one of these (left as it is).
+static inline NSData *MSBDPrewarmQuitSetPlistDropping(NSData *data, NSSet<NSString *> *drop) {
+    if (!data.length || !drop.count) return nil;
+    id plist = [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL];
+    id list = [plist isKindOfClass:[NSDictionary class]] ? ((NSDictionary *)plist)[@"quitSet"] : nil;
+    if (![list isKindOfClass:[NSArray class]]) return nil;
+    NSMutableArray<NSString *> *apps = [NSMutableArray array];
+    BOOL removed = NO;
+    for (id b in (NSArray *)list) {
+        if (![b isKindOfClass:[NSString class]] || ![(NSString *)b length]) continue;
+        if ([drop containsObject:b]) { removed = YES; continue; }
+        [apps addObject:b];
+    }
+    return removed ? MSBDPrewarmQuitSetPlist(apps, MSBDPrewarmRefuseAllFromPlist(data)) : nil;
+}
 
 // Which file was read: its modification time and size (present NO: there was none). A file whose stamp is not the one read last is read again --
 // SpringBoard replaces it on every change (an atomic write), so a change dasd was not told of is still found (the notification comes from the same

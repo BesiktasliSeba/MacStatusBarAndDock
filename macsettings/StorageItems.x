@@ -62,7 +62,8 @@ static const BOOL gSIOn = MSBD_SI_ON;   // (always on since 1.8.9.9: no switch, 
 static NSObject *gSILock;
 static NSArray<NSDictionary *> *gSIRows;   // (the last result's rows, checked; nil: none or not usable)
 static uint64_t gSIRowsTotal, gSIUsedThen;
-static BOOL gSIComplete;
+static BOOL gSIComplete, gSIStateRecOK;
+static MSBDSIRecordStamp gSIStateRec;
 static struct timespec gSIMtime;
 static ino_t gSIIno;
 static uint64_t SIUsedNow(void) {
@@ -123,9 +124,14 @@ static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
                                  @"info": [info isKindOfClass:NSString.class] ? info : @"", @"app": [app isKindOfClass:NSString.class] ? app : @"", @"fixed": fixed }];
                 sum += bytes.unsignedLongLongValue;
             }
-            if (!bad && ok.count) { gSIRows = ok; gSIRowsTotal = sum; }
-            SISLog(@"result read: %lu rows, %.2f GB, complete %d, bad %d", (unsigned long)ok.count, sum / 1e9, gSIComplete, bad);
+            MSBDSIRecordStamp rws, cur = MSBDSIRecordStampOfPath(MSBD_SI_WEBAPPS_RECORD);   // (375: another record now: the result is stale)
+            BOOL recOK = MSBDSIRecordStampFromArray(d[@"webapps"], &rws) && MSBDSIRecordStampEqual(rws, cur);
+            gSIStateRecOK = recOK; gSIStateRec = rws;
+            if (!bad && ok.count && recOK) { gSIRows = ok; gSIRowsTotal = sum; }
+            SISLog(@"result read: %lu rows, %.2f GB, complete %d, bad %d, rec %d", (unsigned long)ok.count, sum / 1e9, gSIComplete, bad, recOK);
         }
+        // (375) the record can change while the state file stays the same (a web app just made or deleted): the cached rows are stale then
+        if (!gSIStateRecOK || !MSBDSIRecordStampEqual(gSIStateRec, MSBDSIRecordStampOfPath(MSBD_SI_WEBAPPS_RECORD))) { gSIRows = nil; }
         if (!gSIRows || !MSBDSIFresh(SIUsedNow(), gSIUsedThen, gSIComplete)) return nil;
         return SIRowsPresent(gSIRows, gSIRowsTotal, total);
     }
@@ -144,13 +150,19 @@ static NSDictionary *SIRowWithID(NSString *rid) {
     for (NSDictionary *r in SIRowsNow(&t)) if ([r[@"id"] isEqualToString:rid]) return r;
     return nil;
 }
-// A page starts sizing: the first call after a minute without any asks the helper for a new measurement (it answers with MSBD_SI_UPDATED).
+// A page starts sizing: the first call after a minute without any asks the helper for a new measurement (it answers with MSBD_SI_UPDATED);
+// and at once after a web app was added or removed (the record changed: the cached result names another one).
 static void SITouch(void) {
     static double last = 0;
+    static MSBDSIRecordStamp lastRec;
     double now = CFAbsoluteTimeGetCurrent();
-    BOOL fresh = now - last > 60 || now < last;
-    last = now;
-    if (fresh && gSIOn) { notify_post(MSBD_SI_MEASURE); SISLog(@"measure asked"); }
+    MSBDSIRecordStamp rec = MSBDSIRecordStampOfPath(MSBD_SI_WEBAPPS_RECORD);
+    BOOL ask = NO;
+    @synchronized (gSILock) {
+        BOOL fresh = now - last > 60 || now < last || !MSBDSIRecordStampEqual(lastRec, rec);
+        if (fresh && gSIOn) { last = now; lastRec = rec; ask = YES; }
+    }
+    if (ask) { notify_post(MSBD_SI_MEASURE); SISLog(@"measure asked"); }
 }
 
 // ---- icons: the owning app's icon, else an SF Symbol on a coloured tile in iPadOS's icon shape ----------------------------------------------------
@@ -219,8 +231,8 @@ static void SIRefreshPages(void) {
         }
         if (vc) { SISLog(@"classic page reloaded"); [vc reloadSpecifiers]; SIV1SetOSRow(vc); }
     }
-    id sizer = gSIV2Sizer, h = nil, r = nil;
-    @synchronized (gSILock) { h = gSIV2Handler; r = gSIV2Results; }
+    id sizer = nil, h = nil, r = nil;
+    @synchronized (gSILock) { sizer = gSIV2Sizer; h = gSIV2Handler; r = gSIV2Results; }
     if (sizer && h && r) {   // (the page's sizer still there: its handler gets the same results again, with the new rows; on the main queue, as UI)
         @try { SIV2Adjust(r); ((BOOL (^)(id, id))h)(r, nil); SISLog(@"SwiftUI page handed the results again"); }
         @catch (NSException *e) { SISLog(@"refresh: %@", e.reason); }
@@ -655,21 +667,23 @@ static void SIV2Adjust(id r) {
             for (NSArray *s in shown) ((void (*)(id, SEL, id, id))objc_msgSend)(r, appSet, [NSSet setWithObject:s[0][@"id"]], s[0][@"info"]);
     }
 }
+static const char kSIWrappedKey = 0;
 static id SIWrap(id sizer, id handler) {
-    if (!handler) return handler;
+    if (!handler || objc_getAssociatedObject(handler, &kSIWrappedKey)) return handler;
     BOOL (^orig)(id, id) = [handler copy];
     __weak id weakSizer = sizer;   // (the sizer keeps this handler: a strong sizer here would keep both for ever)
-    return [^BOOL(id results, id err) {
+    id wrapped = [^BOOL(id results, id err) {
         @try {
             if (results && gSIOn) {
                 SITouch();
                 SIV2Adjust(results);
-                @synchronized (gSILock) { gSIV2Handler = orig; gSIV2Results = results; }
-                gSIV2Sizer = weakSizer;
+                @synchronized (gSILock) { gSIV2Sizer = weakSizer; gSIV2Handler = orig; gSIV2Results = results; }
             }
         } @catch (NSException *e) { SISLog(@"adjust: %@", e.reason); }
         return orig(results, err);
     } copy];
+    objc_setAssociatedObject(wrapped, &kSIWrappedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return wrapped;
 }
 // The row names: LSApplicationRecord for our ids (the page looks each id up) -- a stand-in: the owning app's record, else Settings' own, as a
 // subclass that answers with the row's name and id. Every other id goes to Apple's code unchanged.
