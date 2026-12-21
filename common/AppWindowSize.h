@@ -9,7 +9,8 @@
 //  - Medium is the middle place on every engine (MSBDWindowCenterIn, the window MSBDWindowSizeDefault opens; Aerial 3.0's own Default is its
 //    own parity item in release-1.8.8.md); Small and Large are Window Size's; Fill is the engine's Fill layout (the caller's, as Open at Fill);
 //    iPhone is a phone held upright (MSBDWindowPhoneIn).
-//  - Fit to Window (1.3): a window opening at the app's own size, or at Fill, is left out of the tiles (each engine's free windows).
+//  - Fit to Window (1.3, 381d): a window opening at Fill (the app's own choice Fill, or New Windows Open at Fill with no entry) is left out of the
+//    tiles (each engine's free windows); an app's own size other than Fill opens into the tiles while Fit to Window is on, and applies when Fit is off.
 //  - The read rule (3.1): a key that is not a string of 1-255 characters, or a value that is not one of the five texts, counts as no entry; a
 //    stored value that is not a dictionary: no app at all; at most 200 entries read, keys in sorted order. Nothing is clamped or rewritten.
 //  - The forget on change (1.6, amendment 1 of round 4): the bundles whose choice differs between the table SpringBoard held and the new one;
@@ -132,10 +133,11 @@ static inline int MSBDOpeningSize(int app, int windowSize, bool fillOn) {
         default: return fillOn ? kMSBDOpenFill : windowSize;
     }
 }
-// The window opens free (Fit to Window leaves it out of the tiles, no side question): no place of its own, not asked to a frame, and the app's
-// own size or Fill. With app = None it is MSBDNewWindowAtFill(fillOn, ownPlace, askedFor) on every input.
+// The window opens free (Fit to Window leaves it out of the tiles, no side question): no place of its own, not asked to a frame, and it opens at
+// Fill -- the app's own choice Fill, or no entry and New Windows Open at Fill on. An app's own size other than Fill opens into the tiles while Fit to
+// Window is on (381d: the own size applies when Fit is off). With app = None it is MSBDNewWindowAtFill(fillOn, ownPlace, askedFor) on every input.
 static inline bool MSBDOpensFree(int app, bool fillOn, bool ownPlace, bool askedFor) {
-    return !ownPlace && !askedFor && (MSBDAppSizeValid(app) || fillOn);
+    return !ownPlace && !askedFor && MSBDOpeningSize(app, MSBDWindowSizeDefault, fillOn) == kMSBDOpenFill;
 }
 // Aerial 3.0 keeps its own opening frame only when what opens is Default by Window Size itself (no app entry, Open at Fill off), as 1.8.7's
 // a3Sized; an app the user put at Medium is not plain Default, so it gets the middle place there too.

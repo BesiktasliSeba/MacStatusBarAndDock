@@ -56,6 +56,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppHomeInit(void);            
 #import "MSBDInputRouter.h"
 #import "MSBDControlCenterToday.h"
 #import "../common/VersionGate.h"
+#import "../common/KeyboardPillRule.h"   // (the Keyboard Button's iPadOS gate and stored default, shared with the Settings row and SpringBoard's move)
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
 #import "../common/EngineBuilds.h"
@@ -717,11 +718,12 @@ static void DMLoadPrefs(void) {
         if (pw) CFRelease(pw);
         DMPrewarmAppsSet(MSBDPrewarmAppsOn(stored, MSBDPrewarmRAM()) != 0);
     }
-    {
-        BOOL tidy = NO;
+    {   // Keyboard Button in Status Bar (iPadOS 15 only: common/KeyboardPillRule.h): on unless switched off where it is offered (new installs
+        // and updates that never touched the switch; any stored choice stays); on 16 and later the switch is not offered and stays off
+        BOOL tidy = YES;
         CFPropertyListRef pillRef = CFPreferencesCopyValue(CFSTR("tidyKeyboardPill"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         if (pillRef) { if (CFGetTypeID(pillRef) == CFBooleanGetTypeID()) tidy = CFBooleanGetValue(pillRef); CFRelease(pillRef); }
-        gTidyKeyboardPill = tidy;
+        gTidyKeyboardPill = MSBDKeyboardPillOn(tidy, [NSProcessInfo processInfo].operatingSystemVersion.majorVersion);
     }
     {   // Window Size (Windows & Multitasking, 1.8.0 item 4): "small" / "large" stored; never set (the default, never written) or anything else Default
         CFPropertyListRef ws = CFPreferencesCopyValue(CFSTR(kMSBDWindowSizeKey), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);

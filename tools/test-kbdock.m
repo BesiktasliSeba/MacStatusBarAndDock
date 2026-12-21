@@ -80,10 +80,13 @@ int main(void) {
     CHECK(!MSBDOwnBarUnderDockFloor(true, 0, -1000, kMSBDDockFloorLevel), "no bar drawn: nothing changes");
     CHECK(!MSBDOwnBarUnderDockFloor(true, 428, 1004, kMSBDDockFloorLevel), "a full keyboard is the on-screen keyboard's rule, not this one");
     CHECK(!MSBDOwnBarUnderDockFloor(false, 69, 1004, kMSBDDockFloorLevel), "no hardware keyboard: no input bar");
-    // the tidy pill's measure (M1 15.6.1, 1.7.0): Spotlight's full keyboard is drawn in SpringBoard's hosted keyboard window, unseen by its own hosts
-    CHECK(MSBDKeyboardPillMeasure(0, 0) == 0, "no keyboard anywhere: the pill is alone");
+    // the tidy pill's measure (15.6.1, 1.7.0 + 382d): another process's full keyboard (> 100 pt) OR wide Predictive / Shortcut bar (>= 20 pt, e.g.
+    // Translate's 69 pt bar across the bottom) is drawn in the hosted keyboard window unseen by SpringBoard's own hosts, while the small corner pill
+    // ([keyboard | mic]) announces zero-width {{-1, 1}, {0, 69}} -> remoteH == 0 (alone, moved); sub-20 pt placeholders stay 0.
+    CHECK(MSBDKeyboardPillMeasure(0, 0) == 0, "no keyboard or zero-width small pill: the pill is alone");
+    CHECK(MSBDKeyboardPillMeasure(0, 3) == 0 && MSBDKeyboardPillMeasure(0, 19.5) == 0, "sub-20 pt placeholder is not an input bar: pill stays alone");
+    CHECK(MSBDKeyboardPillMeasure(0, 55) == 55 && MSBDKeyboardPillMeasure(0, 69) == 69, "another process's wide input / Predictive bar (55-69 pt): counted so the wide bar is left alone, never masked out");
     CHECK(MSBDKeyboardPillMeasure(0, 398) == 398, "Spotlight's full keyboard (another process): counted, the window is not tidied");
-    CHECK(MSBDKeyboardPillMeasure(0, 55) == 0, "another process's input bar or pill only: still the pill alone");
     CHECK(MSBDKeyboardPillMeasure(69, 0) == 69, "SpringBoard's own field's bar: as before");
     CHECK(MSBDKeyboardPillMeasure(420, 398) == 420, "both: the taller one");
     // 1.8.9.1: Stage Manager's in-app Dock stays on screen when the Dock is at Left (1) or Right (2), or when only a hardware keyboard bar / floating

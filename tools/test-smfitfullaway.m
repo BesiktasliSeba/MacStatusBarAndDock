@@ -10,7 +10,7 @@
 // statusbar/SMFitPlan.h, FitPlan.h, SMWindowKey.h and common/AppWindowSize.h; SpringBoard's stages are stand-ins (a stage: window key -> full screen,
 // interaction time; the iPad's stages, the one on screen first).
 // 1.8.8 G2 (KT's decision c, 19 Nov): a window back from full screen as a free window -- App Window Sizes' forget took its place before full screen
-// while it was full screen, so it joins as a new one at its own size or at Fill, which Fit leaves out -- gives its tile up at once: the windows left
+// while it was full screen, so it joins as a new one at Fill (381d: an app's own size other than Fill is tiled), which Fit leaves out -- gives its tile up at once: the windows left
 // close it up, and its later quit changes nothing more (DMSMFitBackFree, from the join's free mark: DMSMJoinAttributesOn's lines as written, KJoinFreeLines).
 // The review of G1-G2, finding 1 (engine parity): the same window back as a window Fit tiles -- its entry removed while it was full screen, Open at
 // Fill off -- is a new window (design 1.6): its old tile, kept only for a quit while full screen, is no way back (DMSMFitBackAsNew, the join's line
@@ -97,7 +97,8 @@ static void DMPromptForSideApply(UIView *stage, NSString *newBundle, NSString *l
 static BOOL DMSMFitWindowsInTilesNow(NSArray<NSString *> *keys) { return NO; }
 static NSArray<NSString *> *DMSMFitWindowsSittingInTiles(NSArray<NSString *> *keys) { return @[]; }
 static NSDictionary<NSString *, NSString *> *DMSMFitTilesFromPlaces(NSDictionary *map, NSArray *items, NSArray<NSString *> *keys) { return nil; }
-static int DMAppSizeOf(NSString *bundle) { return 0; }   // (no App Window Sizes entry)
+static NSMutableDictionary<NSString *, NSNumber *> *gKAppSizes;
+static int DMAppSizeOf(NSString *bundle) { NSNumber *n = bundle ? gKAppSizes[bundle] : nil; return n ? n.intValue : MSBDAppSizeNone; }
 static BOOL DMSMOpensAtOwnSize(NSString *key) { return NO; }
 
 #include "sfa-real.inc"
@@ -128,7 +129,7 @@ static void Turn(void) { CGRect b = [UIScreen mainScreen].bounds; [UIScreen main
 static void Reset(NSDictionary *slots, NSArray<NSDictionary *> *stages) {
     gKFitOff = YES; DMSMFitTick(NO); gKFitOff = NO;
     gSMFitSlots = [slots mutableCopy]; gSMFreeWindows = [NSMutableSet set]; gSMFitLoose = nil; gSMFitWentFull = nil; gSMFitSlotsBeforeFull = nil;
-    gSMFitByDesk = nil; gSMFitByDeskOrder = nil; gSMFitPending = nil; gKMin = [NSMutableSet set];
+    gSMFitByDesk = nil; gSMFitByDeskOrder = nil; gSMFitPending = nil; gKMin = [NSMutableSet set]; gKAppSizes = [NSMutableDictionary dictionary]; gNewWindowsFill = NO;
     if ([UIScreen mainScreen].bounds.size.width < [UIScreen mainScreen].bounds.size.height) Turn();
     Stages(stages); Clear(); Tick(); Clear();
 }
@@ -274,7 +275,7 @@ int main(void) {
         Clear();
         KJoinFreeLines(C, @{@"full": @NO}, YES);
         Check(Tiles(@{A: @"left", C: @"right"}) && !gSMFitLookAgain && !Marked(@"sm-fit-back-free-closes-up"), @"9. a tiled window joining free that was not full screen: no tile given up by the join");
-        // ... another window joining free while Notes is full screen (Maps at its own size, a new window): Notes keeps its tile and way back
+        // ... another window joining free while Notes is full screen (Maps at Fill, a new window): Notes keeps its tile and way back
         Reset(@{A: @"left", C: @"right"}, @[Stage(@[E(A, 1), E(C, 2)])]);
         Stages(@[Stage(@[E(A, 1), EF(C, 3)])]); Tick();
         Clear();
@@ -471,6 +472,35 @@ int main(void) {
         Check(FullScreens(@[D]) && [gSMFitSlotsBeforeFull isEqualToDictionary:@{A: @"left", D: @"right"}] && !Marked(@"sm-fit-back-in-kept-tile") && !gKLog.count,
               @"11. DMSMFitBackInTile given a window with no tile kept: its way back and the arrangement it left kept, nothing logged");
 #endif
+
+        // 12. (381d, KT's report on Stage Manager) Two tiles; an app with its own launch size (Small, Medium, Large or iPhone) still adheres to Fit
+        //     to Window -- DMSMFitAsksAbout asks the third-window side question whether New Windows Open at Fill is off or on. Only Fill stays free
+        //     (an app's own Fill, or no entry with New Windows Open at Fill on).
+        Reset(@{A: @"left", B: @"right"}, @[Stage(@[E(A, 1), E(B, 2)])]);
+        {
+            const int sized[4] = { MSBDAppSizeSmall, MSBDAppSizeMedium, MSBDAppSizeLarge, MSBDAppSizeIPhone };
+            const char *sizedName[4] = { "Small", "Medium", "Large", "iPhone" };
+            NSString *cBundle = DMSMKeyBundle(C);
+            for (int i = 0; i < 4; i++) for (int fill = 0; fill < 2; fill++) {
+                gKAppSizes[cBundle] = @(sized[i]); gNewWindowsFill = fill ? YES : NO;
+                NSString *lOut = nil, *rOut = nil;
+                BOOL asks = DMSMFitAsksAbout(cBundle, @[A, B], &lOut, &rOut);
+                Check(asks && [lOut isEqualToString:A] && [rOut isEqualToString:B],
+                      [NSString stringWithFormat:@"12. 381d: Stage Manager asks third-window side for app at %s (Open at Fill %d)", sizedName[i], fill]);
+            }
+            for (int fill = 0; fill < 2; fill++) {
+                gKAppSizes[cBundle] = @(MSBDAppSizeFill); gNewWindowsFill = fill ? YES : NO;
+                NSString *lOut = nil, *rOut = nil;
+                Check(!DMSMFitAsksAbout(cBundle, @[A, B], &lOut, &rOut),
+                      [NSString stringWithFormat:@"12. 381d: Stage Manager skips third-window side for app at Fill (Open at Fill %d)", fill]);
+            }
+            [gKAppSizes removeObjectForKey:cBundle];
+            gNewWindowsFill = NO;
+            { NSString *lOut = nil, *rOut = nil; Check(DMSMFitAsksAbout(cBundle, @[A, B], &lOut, &rOut), @"12. 381d: no app size, Open at Fill off: Stage Manager asks"); }
+            gNewWindowsFill = YES;
+            { NSString *lOut = nil, *rOut = nil; Check(!DMSMFitAsksAbout(cBundle, @[A, B], &lOut, &rOut), @"12. 381d: no app size, Open at Fill on: Stage Manager skips"); }
+            gNewWindowsFill = NO;
+        }
     }
     printf("%d checks, %d failed\n", gChecks, gFails);
     return gFails;

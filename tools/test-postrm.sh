@@ -15,7 +15,7 @@ NOTES="$M/Library/Application Support/MacStatusBarAndDock"   # (a path with a sp
 S="$J/var/lib/sshtoggled-engines"; P="$J/var/mobile/Library/Preferences"
 GONE="$S/msb-off-restored $S/msb-off-alert $S/msb-config $S/ssh-state $S/.ssh-state.Ab12Cd $S/eject-answer $S/.eject-answer.Xy34Zw $S/eject-dryrun
 $S/tailspin.plist $S/sleepguard.plist $J/var/log/msbd-sleepguard.log $J/var/log/msbd-sleepguard.log.old
-$S/storageitems.plist $S/storageitems.plist.123.tmp $J/var/log/msbd-storageitems.log $J/var/log/msbd-storageitems.log.old
+$S/storageitems.plist $S/storageitems.plist.123.tmp $S/storageitems-drives.plist $S/storageitems-drives.plist.123.tmp $J/var/log/msbd-storageitems.log $J/var/log/msbd-storageitems.log.old
 $P/MacStatusBarAndDock-CrashGuard.txt $P/MacStatusBarAndDock-RecentlyOn.txt $P/MacStatusBarAndDock-CrashRecord.txt $P/MacStatusBarAndDock-CrashTweakName.txt
 $P/MacStatusBarAndDock-CrashVerdicts.txt $P/MacStatusBarAndDock-CrashStep.txt $P/MacStatusBar-ChoicyBackup.plist
 $P/MacStatusBarAndDock-CrashVerdicts2.txt $P/MacStatusBarAndDock-CrashCauses.txt

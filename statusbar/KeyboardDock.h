@@ -86,12 +86,14 @@ static inline bool MSBDOwnBarUnderDockFloor(bool hardwareKeyboard, double barH, 
     return hardwareKeyboard && barH >= kMSBDInputBarMinH && barH < 100.0 && barLevel < floorLevel - 0.25;
 }
 // The Keyboard Button's tidy pill (StatusBar.x DMPlaceKeyboardPillIn, iPadOS 15): the hardware keyboard's pill window is scaled into the status bar
-// only while that window holds the pill alone. It is also where another process's keyboard is drawn (Spotlight's search: SBMedusaHostedKeyboardWindow),
-// which SpringBoard's own keyboard hosts do not show: ownH is what they show, remoteH UIKit's record of the keyboard on the screen whichever process
-// shows it (_UIRemoteKeyboards' current state). A full keyboard there (over 100 pt: no bar or pill is that tall) is no pill: the window stays as it
-// is (M1 15.6.1, 28 Oct, 1.7.0: Show Keyboard in Spotlight, then the keyboard shrank into the status bar). The height the pill's decision reads:
+// only while that window holds the small two-icon pill alone. It is also where another process's keyboard or wide Predictive / Shortcut bar is drawn
+// (Spotlight's search, Translate's wide bar: SBMedusaHostedKeyboardWindow / AerialKeyboardWindow), which SpringBoard's own keyboard hosts do not show:
+// ownH is what they show, remoteH UIKit's record of the keyboard on the screen whichever process shows it (_UIRemoteKeyboards' current state). On
+// iPadOS 15 the small corner pill reports a zero-width position ({{-1, 1}, {0, 69}}, so MSBDKeyboardNoteOnScreen gives remoteH == 0), whereas a wide
+// Predictive / Shortcut bar across the bottom reports its real ~55-69 pt bar frame and a full keyboard reports > 100 pt: both (>= kMSBDInputBarMinH)
+// leave the window untouched at the bottom so neither a wide bar nor a full keyboard is ever shrunk or masked out.
 static inline double MSBDKeyboardPillMeasure(double ownH, double remoteH) {
-    return remoteH > 100.0 && remoteH > ownH ? remoteH : ownH;
+    return remoteH >= kMSBDInputBarMinH && remoteH > ownH ? remoteH : ownH;
 }
 // Stage Manager's in-app Dock hides for a software keyboard only while a real docked on-screen keyboard is up (smDockedShown, converted from the
 // fixed space on iPadOS 16/17/18 alike), the Dock itself does not hold that keyboard, and the Dock sits along the bottom edge where the full-width

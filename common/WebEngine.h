@@ -504,6 +504,20 @@ static inline NSString *MSBDWebEngineStateLine(NSDictionary *s, BOOL *working) {
     }
     return [NSString stringWithFormat:@"Downloads once with the first web app (about %lld MB)", (kMSBDWebEngineSize + 500000) / 1000000];   // (the pin's size: 323)
 }
+// Settings > Web Apps, the Web Engine group's footer (370, KT 18 Dec: one size per state, never both in one text; nothing about copying from the
+// Reynard app). The engine on the iPad (the row above says it is there): the room it uses. Not on the iPad yet: the download, with the first web app
+// when there is none (while it downloads, the row above shows the progress). `appCount`: web apps in the record. Sizes from the pin (323).
+static inline NSString *MSBDWebEngineFooter(NSDictionary *s, NSUInteger appCount) {
+    if ((s ? MSBDWebEnginePhaseFrom(s[@"phase"]) : MSBDWebEngineAbsent) == MSBDWebEngineReady)
+        return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It uses about %lld MB on this iPad. "
+                "Deleting your last web app removes it.", (kMSBDWebEngineUnpackedBytes + 500000) / 1000000];
+    if (!appCount)
+        return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser. It downloads once with your first web app (about %lld MB).",
+                (kMSBDWebEngineSize + 500000) / 1000000];
+    // (web apps there, the engine not yet: an update that moved the pin gets it by itself, or Download Again after a failure)
+    return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It downloads once (about %lld MB).",
+            (kMSBDWebEngineSize + 500000) / 1000000];
+}
 
 // ---- 334 (323-F3): a web app opened before the engine of a new pin is set up ------------------------------------------------------------------
 // An update that moves the pin (1.9.0 -> 1.9.0.1: Reynard 0.22.1 -> 0.25.1) rebuilds every web app for the new engine at once (postinst refresh),

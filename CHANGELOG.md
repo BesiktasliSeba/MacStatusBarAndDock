@@ -2,6 +2,22 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.1.1
+
+### Improvements
+- Settings > General > iPad Storage shows a connected USB drive or SD card on its own row, so you can see what fills it: tap it for its space by kind and by top folder, and on iPadOS 16 to 18 eject it there.
+- On iPadOS 15, Keyboard Button in Status Bar in Settings > Status Bar is now on by default and no longer marked Experimental: with a hardware keyboard, the keyboard and dictation buttons move from the bottom of the screen into the status bar. On iPadOS 16 to 18, where it has no effect, its switch is no longer shown.
+- With Fit to Window on, apps with their own size in App Window Sizes are now tiled like other windows; only apps set to Fill still open over the tiles.
+- Settings > Web Apps names the web engine's size more simply: what it downloads before your first web app, and the space it takes once it's on the iPad.
+
+### Fixes
+- With Magnify Icons on, the Dock now holds still while the pointer moves quickly along it, instead of shaking from side to side.
+- On iPadOS 15, the keyboard button in the status bar now opens its menu when you tap it, no longer overlaps the icons next to it, and no longer hides an app's wide suggestion bar at the bottom of the screen.
+- With Stage Manager on iPadOS 16, an app no longer quits when you start typing in its window while another tweak adds a bar above the keyboard.
+- With Stage Manager, an app you open from the Dock or the Home Screen right after going Home now opens alone, instead of coming back together with the app it last shared the screen with.
+- Typing in another app beside a web app, or tapping into a web app's text field, no longer counts as typing in that web app, so a chat page there no longer shows you as typing when you aren't.
+- In landscape with the on-screen keyboard, renaming a web app now shows the whole Rename box above the keyboard, instead of a box cut off at the top of the screen whose buttons didn't respond.
+
 ## 1.9.1
 
 ### Improvements

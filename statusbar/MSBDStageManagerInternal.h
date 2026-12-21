@@ -281,6 +281,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMForgetApp(NSString *bundle);
 MSBD_STAGE_MODULE_SHARED void DMSMOpenRequestInstall(void);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMOpensAsWindow(NSString *key, BOOL windowed, BOOL minimized);
 MSBD_STAGE_MODULE_SHARED id DMSMJoinAttributes(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage);
+MSBD_STAGE_MODULE_SHARED NSString *DMSMHomeTapLaunching(void);   // (MSBDStagePlacement.x: the app a Home Screen icon tap just handed to SpringBoard's launch, nil after 2 s)
 MSBD_STAGE_MODULE_SHARED void DMSMDismissOtherFullScreen(id stage, NSString *keep);
 MSBD_STAGE_MODULE_SHARED long DMSMPolicyOf(id attrs);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMAttrsFullScreen(id attrs);

@@ -1160,6 +1160,14 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			}
 			_specifiers = kept;
 		}
+		// Keyboard Button in Status Bar: offered on iPadOS 15 only, where SpringBoard's pill move runs (common/KeyboardPillRule.h MSBDKeyboardPillOS);
+		// 16 and later draw the input bar differently, so there the group and switch are left out (OwnPageRows.h: the search leaves them out too).
+		if ([self msb_rootPage] && !MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion)) {
+			NSMutableArray *kept = [_specifiers mutableCopy];
+			for (PSSpecifier *spec in _specifiers)
+				if ([spec.identifier isEqualToString:kMSBDKeyboardPillGroupID] || [[spec propertyForKey:@"key"] isEqual:kMSBDKeyboardPillKey]) [kept removeObject:spec];
+			_specifiers = kept;
+		}
 		// The Control Center size slider: small and large glyphs at its ends, like Apple's own size sliders, instead of a raw number.
 		for (PSSpecifier *spec in _specifiers) {
 			if (![[spec propertyForKey:@"key"] isEqual:@"controlCenterScale"]) continue;

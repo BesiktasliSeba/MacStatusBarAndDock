@@ -120,6 +120,11 @@ static BOOL DMSMRequestOnKeeping(id identity, NSString *label, NSArray<NSArray *
 }
 static void DMSMDismissOtherFullScreen(id stage, NSString *keep) { (void)stage; (void)keep; }
 static void DMSMAfterGesture(NSString *what, dispatch_block_t block) { (void)what; block(); }
+// (the record of the app a Home Screen tap hands to SpringBoard's launch: read by the join of a launch SpringBoard builds as a whole stage, SMLaunchAlone.h,
+//  whose rule is tested in test-smlaunchalone; here which taps make the record, and for which app)
+static int gHomeTapNotes;
+static NSString *gHomeTapNoted;
+static void DMSMNoteHomeTap(NSString *bundle) { gHomeTapNoted = [bundle copy]; gHomeTapNotes++; }
 // The look for minimized windows that are gone (the real one: DMSMMinimizedLook -> DMSMMinimizedForgetClosed, test-smminpictures): a window key in
 // no stage loses its mark and its picture; nothing when no stage is on record.
 static int gLooks;
@@ -156,7 +161,7 @@ static void Reset(void) {
     gStages = [NSMutableArray array]; gShown = nil; gMin = [NSMutableSet set]; gSMMinPictures = [NSMutableDictionary dictionary];
     gSMFitSlots = nil; gSMFreeWindows = nil; gSMFitLoose = nil; gWindowed = NO; gFront = nil; gNewEntityKey = nil;
     gFullStages = [NSMutableArray array]; gGrown = [NSMutableArray array]; gBrought = [NSMutableArray array]; gRequests = [NSMutableArray array];
-    gLog = [NSMutableArray array]; gJoinAsWindow = -1; gLooks = 0; gAtHome = NO;
+    gLog = [NSMutableArray array]; gJoinAsWindow = -1; gLooks = 0; gAtHome = NO; gHomeTapNotes = 0; gHomeTapNoted = nil;
 }
 static void Minimized(NSString *key, BOOL picture) { [gMin addObject:key]; if (picture) gSMMinPictures[key] = [UIView new]; }
 static int fails = 0, checks = 0;
@@ -182,6 +187,7 @@ int main(void) {
         Check(JoinOpensAsWindow(saf), @"  ... and the launch join opens that window as a window (DMSMOpensAsWindow on its key and its mark)");
         Check([J(gGrown) isEqualToString:saf], [NSString stringWithFormat:@"  ... its picture grows out of the Dock from the tap on, as with Open Apps as Windows on (grown [%@])", J(gGrown)]);
         Check([gMin containsObject:saf], @"  ... the minimized mark stays until the join is written (the join takes it, F3)");
+        Check(gHomeTapNotes == 1 && [gHomeTapNoted isEqualToString:kSafari], [NSString stringWithFormat:@"  ... the tap handed to SpringBoard's launch is on record for the join (%d, %@)", gHomeTapNotes, gHomeTapNoted]);
         // 2. Home with Home Minimizes Windows: the desktop's two windows minimized, its stage the most recent; Notes tapped.
         Reset(); gNewEntityKey = notes;
         [gStages addObject:Stage(@{saf: Win(10), notes: Win(11)})]; Minimized(saf, NO); Minimized(notes, NO);
@@ -210,6 +216,7 @@ int main(void) {
         r = Tap(kSafari);
         Check(OurFullScreen(r, kSafari), [NSString stringWithFormat:@"a full-screen app sent to the background, tapped: our full-screen stage, as before (added %d, full-screen stages [%@])", r, J(gFullStages)]);
         Check(gGrown.count == 0, @"  ... no picture grows");
+        Check(gHomeTapNotes == 0, [NSString stringWithFormat:@"  ... our own full-screen stage is no launch of SpringBoard's: no record (%d)", gHomeTapNotes]);
         // 6. Not minimized: Safari's window in an older stage, Notes' desktop the most recent.
         Reset(); gNewEntityKey = saf;
         [gStages addObject:Stage(@{notes: Win(20)})]; [gStages addObject:Stage(@{saf: Win(10)})];
@@ -238,6 +245,7 @@ int main(void) {
         [gStages addObject:Stage(@{saf: Win(10)})]; Minimized(saf, YES);
         r = Tap(kSafari);
         Check(NormalLaunch(r) && [J(gGrown) isEqualToString:saf] && JoinOpensAsWindow(saf), [NSString stringWithFormat:@"Open Apps as Windows on: SpringBoard's own launch, the picture grows, a window (added %d)", r]);
+        Check(gHomeTapNotes == 1 && [gHomeTapNoted isEqualToString:kSafari], [NSString stringWithFormat:@"  ... and the tap is on record for the join (%d, %@)", gHomeTapNotes, gHomeTapNoted]);
         // 11. Nothing on record (every stage gone): SpringBoard's own launch.
         Reset(); gNewEntityKey = saf;
         r = Tap(kSafari);
@@ -271,6 +279,7 @@ int main(void) {
         [gStages addObject:deskS]; gShown = deskS; gFront = [SBApplication new]; gFront.bundleIdentifier = kNotes;
         r = Tap(kSafari);
         Check(r && [J(gBrought) isEqualToString:kSafari] && gRequests.count == 0, [NSString stringWithFormat:@"Safari already in the stage on screen: brought forward (added %d, forward [%@])", r, J(gBrought)]);
+        Check(gHomeTapNotes == 0, [NSString stringWithFormat:@"  ... a tap with a stage on screen makes no Home Screen record (%d)", gHomeTapNotes]);
 
         printf("-- a minimized window quit from the App Switcher a moment ago, its Dock icon tapped there (1.8.7.5, review of track f, finding 1)\n");
         // 15. Open Apps as Windows on, nothing in front: Safari minimized (its picture kept), its card swiped away -- its stage gone, the watch's

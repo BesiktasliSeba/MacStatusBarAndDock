@@ -47,7 +47,7 @@ run() {   # $1 StatusBar.x, $2 work dir, $3 quiet; the number of failed checks (
   [ -n "$(f1 "$JOIN" "$X" | /usr/bin/grep -E '^                if \(opensFree && DMFitEnabled\(\)')" ] || { echo "FAIL  $X: no free mark in DMSMJoinAttributesOn"; return 99; }
   { f1 "${FNS[0]}" "$X"; f1 "${FNS[1]}" "$X"; if has "$X" "$BACK"; then f1 "$BACK" "$X"; fi; if has "$X" "$NEW"; then f1 "$NEW" "$X"; fi; if has "$X" "$AWAY"; then f1 "$AWAY" "$X"; fi; if has "$X" "$INTILE"; then f1 "$INTILE" "$X"; echo '#define K_HAS_BACK_IN_TILE 1'; fi; if has "$X" "$MININ"; then f1 "$MININ" "$X"; fi; if has "$X" "$KEPTAWAY"; then f1 "$KEPTAWAY" "$X"; fi
     f1 "${FNS[2]}" "$X"; f1 "${FNS[3]}" "$X"
-    # (the join's free mark as written -- a window joining at no size of its own, at the app's own size or Fill -- G2's line after it, and the
+    # (the join's free mark as written -- a window joining at no size of its own, at Fill (381d: an app's own size other than Fill is tiled) -- G2's line after it, and the
     #  review's line for one that is not free)
     echo 'static void KJoinFreeLines(NSString *key, id own, BOOL opensFree) {'; f1 "$JOIN" "$X" | /usr/bin/grep -E '^                if \(!?opensFree && DMFitEnabled\(\)'; echo '}'
   } > "$d/sfa-real.inc"

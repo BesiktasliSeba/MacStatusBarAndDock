@@ -606,8 +606,7 @@ static void MSBWATellDock(NSString *appID) {
         BOOL changed = NO;
         NSString *line = [self msb_engineLine:&changed];
         [out addObject:[self msb_group:@"WA_ENGINE_GROUP" name:@"Web Engine"
-            footer:[NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It is set up once with the first web app: copied from the Reynard app when that exact version is installed, else downloaded (about %lld MB). It takes about %lld MB on this iPad. Deleting the last web app deletes it.",
-                    (kMSBDWebEngineSize + 500000) / 1000000, (kMSBDWebEngineUnpackedBytes + 500000) / 1000000]]];   // (sizes from the pin: 323)
+            footer:MSBDWebEngineFooter(MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]), [rec[@"apps"] count])]];   // (370: one size per state)
         PSSpecifier *eng = [PSSpecifier preferenceSpecifierNamed:@"Web Engine" target:self set:NULL get:@selector(msb_get:) detail:Nil cell:PSTitleValueCell edit:Nil];
         eng.identifier = @"WA_ENGINE_STATE";
         [eng setProperty:line forKey:@"msbdValue"];

@@ -8,10 +8,10 @@
 // App Window Sizes (1.8.8, the review of F1-F4): its forget on change takes only the way back into the tile (DMFitForgetFullScreenWayBack, called
 // as DMAppSizeForgetPlace calls it: KAppSizeForgetFit), so a quit while full screen still closes the tile up, as without the change and as on our
 // Stage Manager engine; the green light's way back with no place kept ends the record on every engine (DMWindowLayout's lines: KLayoutFitLines).
-// KT's decision c (19 Nov, 1.8.8 G2): a window that comes back from full screen as a free window -- that way back at the app's own size or at Fill,
-// or a new window of the app opened free some other way while it was full screen (its Dock icon: the free mark, DMMarkFreeWindow) -- has its tile
-// closed up at once (the other window fills, once), and its later quit changes nothing more; a window that Fit tiles, or that comes back to its
-// own place, keeps the old rule. Our Stage Manager engine: test-smfitfullaway.
+// KT's decision c (19 Nov, 1.8.8 G2): a window that comes back from full screen as a free window -- that way back at Fill (the app's own Fill, or
+// New Windows Open at Fill; 381d: an own size other than Fill is tiled), or a new window of the app opened free some other way while it was full
+// screen (its Dock icon: the free mark, DMMarkFreeWindow) -- has its tile closed up at once (the other window fills, once), and its later quit
+// changes nothing more; a window that Fit tiles, or that comes back to its own place, keeps the old rule. Our Stage Manager engine: test-smfitfullaway.
 // The review of G1-G2, finding 1 (engine parity): a window that comes back from full screen as a window Fit tiles (its entry removed, Open at Fill
 // off) is a new window -- DMCascadeStage's Fit part, played here as written there (FitJoinsAsNew): the first tile, the others keeping their places
 // (FitPlan.h, through the real DMAssignTilesKeepingPlaces). Two tiles with Notes on the right: Notes the left half, Settings the right one; three,
@@ -122,7 +122,7 @@ static void GreenBack(KEngine e, NSString *b) {
     BOOL place = gLastWindowFrames[b] != nil;
     gPreferRememberedFrame = YES; KLayoutFitLines(b); gPreferRememberedFrame = NO;
     Window(b);
-    // (DMCascadeStage: no place of its own and the app's own size or Fill -- free, the real free mark; no place of its own and not free -- a new
+    // (DMCascadeStage: no place of its own and at Fill -- free, the real free mark; no place of its own and not free -- a new
     //  window Fit tiles, FitJoinsAsNew; with a place of its own it is placed there, the way back below gives it its tile)
     if (!place) KCascadeFitLines(b, YES, DMAppSizeOf(b), NO, NO);   // (the window opens through the cascade: its record line as written)
     if (MSBDOpensFree(DMAppSizeOf(b), gNewWindowsFill, place, NO)) DMMarkFreeWindow(b);
@@ -131,7 +131,7 @@ static void GreenBack(KEngine e, NSString *b) {
     Tick();
 }
 // A new window of the app opened some other way while it was full screen (its Dock icon, Open Apps as Windows: DMWindowedLaunch, then
-// DMCascadeStage: its record line as written, then the free mark -- the app's own size or Fill, no place of its own -- or Fit's join as a new
+// DMCascadeStage: its record line as written, then the free mark -- at Fill, no place of its own -- or Fit's join as a new
 // window); no way back of the green's. Its place: where its window last was (gLastWindowFrames), as the cascade reads it
 static void DockOpens(NSString *b) {
     BOOL place = gLastWindowFrames[b] != nil;
@@ -222,37 +222,50 @@ int main(void) {
             Tick(); Tick();
             Check(gKApplied == 1 && Slots(@{kSettings: @"fill"}) && Logged(@"quit while full screen") && !gFSFitBundle,
                   [NSString stringWithFormat:@"%@: ... then Notes quits while full screen: Settings fills, once (as without the change, as on Stage Manager)", en]);
-            // ... and green back instead: a new window at its new size (no place kept, free), not in its old tile. KT's decision c (19 Nov, G2): its
-            // tile is closed up at once -- Settings fills, once -- the record ending there, so a later quit of that window changes nothing more, the
-            // same on Aerial, Zetsu and MilkyWay4 (before: the record just ended and Settings kept its half next to the empty one for good)
+            // ... and green back instead at Fill (App Window Sizes Fill: a free window, no place kept), not in its old tile. KT's decision c (19 Nov,
+            // G2): its tile is closed up at once -- Settings fills, once -- the record ending there, so a later quit of that window changes nothing
+            // more, the same on Aerial, Zetsu and MilkyWay4 (before: the record just ended and Settings kept its half next to the empty one for good)
             TwoTiles();
             Green(e, kNotes);
-            KAppSizeForgetFit(kNotes); gKSizes[kNotes] = @(MSBDAppSizeLarge);
+            KAppSizeForgetFit(kNotes); gKSizes[kNotes] = @(MSBDAppSizeFill);
             GreenBack(e, kNotes);
             Check(!gFSFitBundle && gKApplied == 1 && Slots(@{kSettings: @"fill"}) && ![gFitGroup containsObject:kNotes] && [gFreeWindows containsObject:kNotes]
                   && Logged(@"comes back from full screen as a free window, not into its tile: 1 window(s) left") && !Logged(@"comes back from full screen with no place of its own kept"),
-                  [NSString stringWithFormat:@"%@: G2 ... green back free at its new size: Settings fills at once, once; the record ended", en]);
+                  [NSString stringWithFormat:@"%@: G2 ... green back free at Fill: Settings fills at once, once; the record ended", en]);
             gKApplied = 0;
             QuitFromWindow(kNotes);
             Check(gKApplied == 0 && Slots(@{kSettings: @"fill"}) && !Logged(@"quit while full screen"),
                   [NSString stringWithFormat:@"%@: G2 ... then Notes quits from that window: nothing more (Settings stays filling)", en]);
-            // three tiles: the two left close it up, each keeping its place (Settings its half, Safari the right half)
-            ThreeTiles();
-            Green(e, kNotes);
-            KAppSizeForgetFit(kNotes); gKSizes[kNotes] = @(MSBDAppSizeIPhone);
-            GreenBack(e, kNotes);
-            Check(!gFSFitBundle && gKApplied == 1 && Slots(@{kSettings: @"left", kSafari: @"right"}) && [gFreeWindows containsObject:kNotes],
-                  [NSString stringWithFormat:@"%@: G2 three tiles, Notes back free: Settings keeps its half, Safari takes the right half, at once", en]);
-            gKApplied = 0;
-            QuitFromWindow(kNotes);
-            Check(gKApplied == 0 && Slots(@{kSettings: @"left", kSafari: @"right"}), [NSString stringWithFormat:@"%@: G2 ... then Notes quits: nothing more", en]);
-            // its Dock icon instead of the green light (Open Apps as Windows): a new window at its new size, free -- its tile closed up then, once
+            // 381d (KT): an app's own size other than Fill is not free: green on Notes, Notes given Large while full screen, green back: a new window
+            // Fit tiles as a new one (Notes the left half, Settings keeps the right one), its record ended with no close-up; its quit closes its tile
             TwoTiles();
             Green(e, kNotes);
             KAppSizeForgetFit(kNotes); gKSizes[kNotes] = @(MSBDAppSizeLarge);
+            GreenBack(e, kNotes);
+            Check(!gFSFitBundle && gKApplied == 1 && Slots(@{kNotes: @"left", kSettings: @"right"}) && [gFitGroup containsObject:kNotes] && ![gFreeWindows containsObject:kNotes]
+                  && Logged(@"comes back from full screen with no place of its own kept") && !Logged(@"as a free window"),
+                  [NSString stringWithFormat:@"%@: 381d green back with its own size Large: tiled as a new window (Notes left, Settings right), no close-up", en]);
+            gKApplied = 0;
+            QuitFromWindow(kNotes);
+            Check(gKApplied == 1 && Slots(@{kSettings: @"fill"}) && !Logged(@"quit while full screen"),
+                  [NSString stringWithFormat:@"%@: 381d ... then Notes quits as a tiled window: its tile closes up (Settings fills)", en]);
+            // three tiles: the two left close it up at Fill, each keeping its place (Settings its half, Safari the right half)
+            ThreeTiles();
+            Green(e, kNotes);
+            KAppSizeForgetFit(kNotes); gKSizes[kNotes] = @(MSBDAppSizeFill);
+            GreenBack(e, kNotes);
+            Check(!gFSFitBundle && gKApplied == 1 && Slots(@{kSettings: @"left", kSafari: @"right"}) && [gFreeWindows containsObject:kNotes],
+                  [NSString stringWithFormat:@"%@: G2 three tiles, Notes back free at Fill: Settings keeps its half, Safari takes the right half, at once", en]);
+            gKApplied = 0;
+            QuitFromWindow(kNotes);
+            Check(gKApplied == 0 && Slots(@{kSettings: @"left", kSafari: @"right"}), [NSString stringWithFormat:@"%@: G2 ... then Notes quits: nothing more", en]);
+            // its Dock icon instead of the green light (Open Apps as Windows): a new window at Fill, free -- its tile closed up then, once
+            TwoTiles();
+            Green(e, kNotes);
+            KAppSizeForgetFit(kNotes); gKSizes[kNotes] = @(MSBDAppSizeFill);
             DockOpensFree(kNotes);
             Check(!gFSFitBundle && gKApplied == 1 && Slots(@{kSettings: @"fill"}) && Logged(@"comes back from full screen as a free window, not into its tile"),
-                  [NSString stringWithFormat:@"%@: G2 ... Notes from its Dock icon instead, free: Settings fills at once, once", en]);
+                  [NSString stringWithFormat:@"%@: G2 ... Notes from its Dock icon instead, free at Fill: Settings fills at once, once", en]);
             gKApplied = 0;
             QuitFromWindow(kNotes);
             Check(gKApplied == 0 && Slots(@{kSettings: @"fill"}) && !Logged(@"quit while full screen"), [NSString stringWithFormat:@"%@: G2 ... then Notes quits: nothing more", en]);
@@ -296,15 +309,15 @@ int main(void) {
             GreenBack(e, kNotes);
             Check([gFitGroup isEqualToArray:@[kNotes, kSettings]] && Slots(@{kNotes: @"left", kSettings: @"right"}) && gKApplied == 0 && !gFSFitBundle && ![gFreeWindows containsObject:kNotes] && !Logged(@"as a free window"),
                   [NSString stringWithFormat:@"%@: G2 A7 b' (a size given while tiled, its place kept): green back into its tile, no close-up", en]);
-            // another app's window opening free while Notes is full screen (Safari at its own size): Notes' tile and record stay
+            // another app's window opening free while Notes is full screen (Safari at Fill): Notes' tile and record stay
             TwoTiles();
             Green(e, kNotes);
-            KAppSizeForgetFit(kNotes); gKSizes[kSafari] = @(MSBDAppSizeLarge);
+            KAppSizeForgetFit(kNotes); gKSizes[kSafari] = @(MSBDAppSizeFill);
             DockOpensFree(kSafari);
             Check([gFSFitBundle isEqualToString:kNotes] && gKApplied == 0 && Slots(@{kSettings: @"right"}) && !Logged(@"as a free window"),
                   [NSString stringWithFormat:@"%@: G2 another app's window opening free meanwhile: Notes' tile and record stay", en]);
             // (the review of G1-G2, finding 2) green on Notes, then Notes back by its Dock icon at its place (a new window Fit tiles: the record keeps its
-            // way back -- on Aerial the green's own way back can come this way too), then a size given while it is a window, then the status bar's
+            // way back -- on Aerial the green's own way back can come this way too), then Fill given while it is a window, then the status bar's
             // green light on that window: the record ended at the forget, so no close-up (before: Settings filled, "as a free window")
             TwoTilesNotesRight();
             Green(e, kNotes);
@@ -312,7 +325,7 @@ int main(void) {
             DockOpens(kNotes);
             Check([gFSFitBundle isEqualToString:kNotes] && gFSFitGroup && Slots(@{kNotes: @"left", kSettings: @"right"}),
                   [NSString stringWithFormat:@"%@: finding 2: Notes back by its Dock icon at its place: a new window tiled, the record kept with its way back", en]);
-            [gLastWindowFrames removeObjectForKey:kNotes]; gKSizes[kNotes] = @(MSBDAppSizeLarge); KAppSizeForgetFit(kNotes);
+            [gLastWindowFrames removeObjectForKey:kNotes]; gKSizes[kNotes] = @(MSBDAppSizeFill); KAppSizeForgetFit(kNotes);
             Check(!gFSFitBundle && Logged(@"has a new size (App Window Sizes) while it is a window again: it does not take back its tile"),
                   [NSString stringWithFormat:@"%@: finding 2: ... a size given while it is a window again: the record ends", en]);
             gKApplied = 0;

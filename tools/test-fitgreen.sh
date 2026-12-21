@@ -206,8 +206,8 @@ if [ -z "$FG_SB_X" ]; then
     "$W/before/t0" > "$W/before.out" 2>&1
     miss=0
     for en in Aerial Zetsu MilkyWay4; do
-      for w in "G2 ... green back free at its new size: Settings fills at once, once; the record ended" "G2 three tiles, Notes back free: Settings keeps its half, Safari takes the right half, at once" \
-               "G2 ... Notes from its Dock icon instead, free: Settings fills at once, once" "G2 ... with New Windows Open at Fill on: back free at Fill, Settings fills at once"; do
+      for w in "G2 ... green back free at Fill: Settings fills at once, once; the record ended" "G2 three tiles, Notes back free at Fill: Settings keeps its half, Safari takes the right half, at once" \
+               "G2 ... Notes from its Dock icon instead, free at Fill: Settings fills at once, once" "G2 ... with New Windows Open at Fill on: back free at Fill, Settings fills at once"; do
         /usr/bin/grep -qF "FAIL  $en: $w" "$W/before.out" || { echo "      (the file before: no FAIL line for \"$en: $w\")"; miss=1; }
       done
     done

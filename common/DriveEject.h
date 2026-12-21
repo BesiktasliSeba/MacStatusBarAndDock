@@ -16,6 +16,8 @@
 //    most: either way the user is told in a Mac's words, never a silent nothing.
 #pragma once
 #import <Foundation/Foundation.h>
+#include <CoreFoundation/CoreFoundation.h>
+#include <dispatch/dispatch.h>
 #include <sys/mount.h>
 #include <sys/attr.h>
 #include <sys/stat.h>
@@ -31,6 +33,7 @@
 #include <limits.h>
 #include <notify.h>
 #include <math.h>
+#include "DriveStorage.h"   // (mount source and LiveFiles path rules shared with iPad Storage's external drive row, 1.9.1)
 
 #define kMSBDEjectDomain      "com.besiktasliseba.macstatusbaranddock"
 #define kMSBDEjectRequestKey  "ejectRequest"                               // @{id: 32 hex digits, volume: the drive's volume folder, at: when}
@@ -57,21 +60,15 @@ static inline NSString *MSBDEjectNorm(NSString *p) {
     return s;
 }
 // A mount's source is a disk of this iPad: "fat://disk2s1/NO NAME" (UserFS, 15), "exfat://disk3s1/X", "/dev/disk4s1" -- never a network share.
+// The scheme is one of the local file systems and the disk name is strict (common/DriveStorage.h MSBDDSIsLocalDiskSource: "smb://disk0/x" and
+// "disk0foo" are not local disks).
 static inline BOOL MSBDEjectFromLocalDisk(NSString *from) {
-    if (![from isKindOfClass:[NSString class]]) return NO;
-    if ([from hasPrefix:@"/dev/disk"]) return YES;
-    NSRange r = [from rangeOfString:@"://"];
-    return r.location != NSNotFound && r.location > 0 && [[from substringFromIndex:r.location + 3] hasPrefix:@"disk"];
+    return [from isKindOfClass:[NSString class]] && from.UTF8String && MSBDDSIsLocalDiskSource(from.UTF8String);
 }
 // A volume folder in the shape of a connected drive's: <LiveFiles>/<provider>/<volume>, nothing deeper or higher (the text alone; the kernel's
 // mount table decides whether it is one, MSBDEjectCheckMount).
 static inline BOOL MSBDEjectInLiveFiles(NSString *normalised) {
-    NSString *lf = @kMSBDLiveFiles "/";
-    if (![normalised hasPrefix:lf]) return NO;
-    NSArray *rest = [[normalised substringFromIndex:lf.length] pathComponents];
-    if (rest.count != 2) return NO;
-    for (NSString *c in rest) if (!c.length || [c isEqualToString:@"."] || [c isEqualToString:@".."] || [c isEqualToString:@"/"]) return NO;
-    return YES;
+    return [normalised isKindOfClass:[NSString class]] && normalised.UTF8String && MSBDDSInLiveFiles(normalised.UTF8String);
 }
 
 // ---- the request ----------------------------------------------------------------------------------------------------------------------------
@@ -194,6 +191,52 @@ static inline BOOL MSBDEjectHelperRunning(void) {
     notify_get_state(token, &pid);
     notify_cancel(token);
     return MSBDEjectProcessNamed(pid, kMSBDEjectHelperName);
+}
+// The answer to our request: only root's own file in root's folder (a regular file of uid 0), and only with our request's id.
+static inline NSString *MSBDEjectReadAnswer(NSString *rid) {
+    struct stat st;
+    if (lstat(kMSBDEjectAnswerFile, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_size > 4096) return nil;
+    return MSBDEjectAnswerLine([NSData dataWithContentsOfFile:@kMSBDEjectAnswerFile], rid);
+}
+// Asks the root helper to eject the drive at `root` (its volume folder, Finder's spelling) as Finder does: the request in our
+// preferences and the post, the answer from root's file waited for kMSBDEjectWait seconds at most. Returns the helper's line, or
+// kMSBDEjectNoHelperLine / kMSBDEjectNoAnswerLine. Callers (Settings' drive page) must call off the main thread on a serial queue;
+// Finder keeps its own copy in MSBDNativeWindowFinder.m for pinned wiring checks.
+static inline NSString *MSBDEjectAskHelper(NSString *root) {
+    if (![root isKindOfClass:[NSString class]] || !root.length || !MSBDEjectHelperRunning()) return kMSBDEjectNoHelperLine;
+    NSString *rid = MSBDEjectNewRequestID();
+    __block NSString *answer = nil;
+    dispatch_semaphore_t got = dispatch_semaphore_create(0);
+    dispatch_queue_t q = dispatch_queue_create("msbd.eject.answer", DISPATCH_QUEUE_SERIAL);
+    int token = NOTIFY_TOKEN_INVALID;
+    if (notify_register_dispatch(kMSBDEjectAnswerName, &token, q, ^(int t) {   // (before the request: its answer can't be missed)
+        (void)t;
+        if (answer) return;
+        NSString *line = MSBDEjectReadAnswer(rid);
+        if (line) { answer = line; dispatch_semaphore_signal(got); }
+    }) != NOTIFY_STATUS_OK) token = NOTIFY_TOKEN_INVALID;
+    CFStringRef key = CFSTR(kMSBDEjectRequestKey), dom = CFSTR(kMSBDEjectDomain);
+    NSDictionary *req = @{ @"id": rid, @"volume": root, @"at": @([[NSDate date] timeIntervalSince1970]) };
+    CFPreferencesSetValue(key, (__bridge CFDictionaryRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post(kMSBDEjectRequestName);
+    NSString *polled = nil;
+    for (CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + kMSBDEjectWait; !polled && CFAbsoluteTimeGetCurrent() < until; ) {
+        if (dispatch_semaphore_wait(got, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC))) == 0) break;
+        polled = MSBDEjectReadAnswer(rid);
+    }
+    if (token != NOTIFY_TOKEN_INVALID) notify_cancel(token);
+    __block NSString *line = nil;
+    dispatch_sync(q, ^{ line = answer; });
+    if (line || polled) return line ?: polled;
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (v && CFGetTypeID(v) == CFDictionaryGetTypeID() && [((__bridge NSDictionary *)v)[@"id"] isEqual:rid]) {
+        CFPreferencesSetValue(key, NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }
+    if (v) CFRelease(v);
+    return kMSBDEjectNoAnswerLine;
 }
 
 // ---- running msbdeject, with a time limit ---------------------------------------------------------------------------------------------------

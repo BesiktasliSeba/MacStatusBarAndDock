@@ -186,6 +186,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMRepairRoles(id ctx);   // (SMLimit.h: one wind
 //     and a Home Screen icon menu (both drawn in the Home Screen's window, under the windows) fade the windows away until they close.
 //  B. One desktop for SpringBoard's own transitions (SMDeskJoin.h has the rule, Mac test tools/test-smdeskjoin.sh).
 #include "SMDeskJoin.h"
+#include "SMLaunchAlone.h"   // (an icon launch from the Home Screen that SpringBoard builds as the app's whole last stage opens alone -- Mac test tools/test-smlaunchalone.sh)
 
 // ---- A. the Home Screen behind the windows: the optional rows ------------------------------------------------------------------------------------
 // One row per method the feature replaces: the signature our replacement is written for (a method of another signature is never replaced).
@@ -605,6 +606,34 @@ static BOOL DMSMJoinMinimizedGo(id ctx, NSArray<NSArray *> *asked, NSArray<NSDic
     NSArray<NSArray *> *wins = did ? DMMSWSMDeskWindows(did.integerValue) : nil;   // (alone there: SpringBoard's own transition shows its desktop, below)
     return wins.count > 1 && DMSMCardWriteDesk(ctx, asked, askedW, wins, identity, k, [NSString stringWithFormat:@"its own desktop (%@: minimized there, Go to the App's Desktop)", DMMSWDeskName([gMSWDesks indexOfObject:did])]);
 }
+// An app opened from its icon at the Home Screen that SpringBoard builds as its whole last stage (roles already set, nothing on screen to keep):
+// only that app opens, alone, as a launch from the Home Screen does (SMLaunchAlone.h; DMSMJoinDesktop's "from the Home Screen"). YES when written.
+static BOOL DMSMJoinLaunchAlone(id ctx, NSArray<NSArray *> *asked, NSArray<NSDictionary *> *askedW, NSDictionary<NSString *, id> *askedEntity, id label, id identity, NSString *askedText, NSString **aloneKey) {
+    NSMutableArray<NSString *> *bs = [NSMutableArray array];
+    NSMutableArray<NSNumber *> *rs = [NSMutableArray array];
+    for (NSDictionary *w in askedW) { [bs addObject:w[@"b"]]; [rs addObject:w[@"r"]]; }
+    NSInteger i = DMSMLaunchAloneIndex([label isKindOfClass:[NSString class]] ? label : nil, YES, bs, rs, DMSMHomeTapLaunching());
+    if (i < 0) return NO;
+    NSString *k = askedW[(NSUInteger)i][@"w"];
+    id e = askedEntity[k];
+    id a = e ? DMSMJoinAttributes(k, nil, DMSMOpensAsWindow(k, DMWindowedLaunchOn(), DMSMIsMinimized(k)), 0, nil) : nil;
+    if (!e || !a) { DMLog([NSString stringWithFormat:@"[smjoin] an icon launch built as a whole stage (%@): %@ could not be planned alone, left as SpringBoard built it", askedText, DMSMKeyText(k)]); return NO; }
+    NSArray<NSArray *> *plan = DMSMPlanFitted(identity, @[@[e, @1, a]]);   // (inside the desktop as it is now, as every launch plan)
+    NSString *bad = nil;
+    if (!DMSMPlanValid(plan, nil, &bad)) { DMSMAPIFail(@"an icon launch opened alone", [NSString stringWithFormat:@"plan refused, left as SpringBoard built it (%@)", bad]); return NO; }
+    SEL setE = NSSelectorFromString(@"setEntity:forLayoutRole:");
+    if (!DMSMCtxCanWrite(ctx)) return NO;
+    void (^putBack)(void) = ^{ for (NSArray *x in asked) @try { ((void (*)(id, SEL, id, long long))objc_msgSend)(ctx, setE, x[1], [x[0] longLongValue]); } @catch (id y) {} };
+    @try { for (NSArray *x in asked) ((void (*)(id, SEL, id, long long))objc_msgSend)(ctx, setE, nil, [x[0] longLongValue]); }
+    @catch (NSException *x) { putBack(); DMSMAPIFail(@"an icon launch opened alone: unsetting SpringBoard's roles", [NSString stringWithFormat:@"%@: its roles put back", x.reason ?: @"exception"]); return NO; }
+    if (!DMSMWritePlan(ctx, plan, e)) { putBack(); DMLog([NSString stringWithFormat:@"[smjoin] an icon launch built as a whole stage (%@): writing %@ alone failed, SpringBoard's roles put back", askedText, DMSMKeyText(k)]); return NO; }
+    DMSMCtxClearOtherRoles(ctx, plan);   // (every other window role emptied: left unset, the stage's other windows would stay)
+    DMSMSetMinimized(k, NO);   // (opened again: no longer a minimized window)
+    if (aloneKey) *aloneKey = k;
+    DM_FEATURE_MARK("sm-launch-from-home-alone");
+    DMLog([NSString stringWithFormat:@"[smjoin] an icon launch built as the app's whole last stage (%@): %@ opens alone (nothing on screen to keep)", askedText, DMSMKeyText(k)]);
+    return YES;
+}
 __attribute__((noinline)) MSBD_STAGE_MODULE_SHARED void DMSMJoinStageAsked(id ctx, NSArray<NSArray *> *asked) {   // (noinline: its own range in the release crash map --
     // inlined into DMSMJoinDesktop after the 1.3.8 RC2 edits, test-crashstep's line for it had no symbol on the release build: logic test N-1)
 #if DEBUG
@@ -717,6 +746,13 @@ __attribute__((noinline)) MSBD_STAGE_MODULE_SHARED void DMSMJoinStageAsked(id ct
     long long source = [req respondsToSelector:NSSelectorFromString(@"source")] ? DMSMCtxLong(req, @"source", -1) : -1;
     NSString *askedText = [NSString stringWithFormat:@"%@; %@ source %lld env %lld", [seen componentsJoinedByString:@", "], [label isKindOfClass:[NSString class]] ? label : @"no label", source, env];
     if (!decision) {
+        // (an icon launch from the Home Screen that SpringBoard built as the app's whole last stage: alone, SMLaunchAlone.h -- with Mac Switcher
+        //  desktops too, where the empty current desktop then takes only that window)
+        NSString *alone = nil;
+        if (!tv && !deskW.count && [why isEqualToString:@"no desktop to keep"] && DMSMJoinLaunchAlone(ctx, asked, askedW, askedEntity, label, identity, askedText, &alone)) {
+            if (mswWins && alone) DMMSWSMAskedOnEmpty(@[alone]);
+            return;
+        }
         DMLog([NSString stringWithFormat:@"[smjoin] roles already set (%@): left as SpringBoard built it -- %@", askedText, why]);
         if (mswWins && !deskW.count && [why isEqualToString:@"no desktop to keep"]) {   // (the current Mac Switcher desktop is empty: that stage is it now)
             NSMutableOrderedSet<NSString *> *bs = [NSMutableOrderedSet orderedSet];

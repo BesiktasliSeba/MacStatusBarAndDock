@@ -151,6 +151,33 @@ int main(int argc, char **argv) {
         NSDictionary *weird = MSBDWebEngineStateFrom(@{ @"phase": @"exploded", @"tag": @kMSBDWebEngineTag, @"source": @"", @"bytes": @0, @"total": @0, @"error": @"" });
         CHECK([MSBDWebEngineStateLine(weird, &working) hasPrefix:@"Downloads once"], "an unknown phase reads as absent");
 
+        // ---- 370 (KT 18 Dec): the Web Engine footer names ONE size per state, never both, and nothing about copying from the Reynard app
+        {
+            NSString *dl = [NSString stringWithFormat:@"about %lld MB", (kMSBDWebEngineSize + 500000) / 1000000];
+            NSString *room = [NSString stringWithFormat:@"about %lld MB", (kMSBDWebEngineUnpackedBytes + 500000) / 1000000];
+            NSDictionary *own = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"own", 0, 0, nil));
+            NSDictionary *rey = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"reynard", 0, 0, nil));
+            NSDictionary *half = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", kMSBDWebEngineSize / 2, kMSBDWebEngineSize, nil));
+            NSDictionary *bad = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineFailed, @"", 0, 0, @"No room."));
+            NSString *a = [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version %s). It uses %@ on this iPad. Deleting your last web app removes it.", kMSBDWebEngineTag, room];
+            NSString *b = [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser. It downloads once with your first web app (%@).", dl];
+            CHECK([MSBDWebEngineFooter(own, 3) isEqual:a], "footer (a) the engine on the iPad: KT's words, the room it uses");
+            CHECK([MSBDWebEngineFooter(own, 0) isEqual:a] && [MSBDWebEngineFooter(rey, 2) isEqual:a], "footer (a) also with no record entry left or an engine copied from Reynard");
+            CHECK([MSBDWebEngineFooter(nil, 0) isEqual:b] && [MSBDWebEngineFooter(weird, 0) isEqual:b], "footer (b) no engine yet, no web app: KT's words, the download");
+            CHECK([MSBDWebEngineFooter(half, 0) isEqual:b] && [MSBDWebEngineFooter(bad, 0) isEqual:b], "footer (b) while the first web app downloads it, or after a failed first try");
+            NSString *c = MSBDWebEngineFooter(half, 2);
+            CHECK([c rangeOfString:dl].location != NSNotFound && [c rangeOfString:@"first web app"].location == NSNotFound && [MSBDWebEngineFooter(nil, 1) isEqual:c] && [MSBDWebEngineFooter(bad, 4) isEqual:c],
+                  "footer with web apps but no engine yet (a moved pin, Download Again): the download only, not 'your first web app'");
+            int bothSizes = 0, copyWords = 0, longDash = 0;
+            for (NSString *f in @[MSBDWebEngineFooter(own, 1), MSBDWebEngineFooter(rey, 1), MSBDWebEngineFooter(nil, 0), MSBDWebEngineFooter(half, 0), c]) {
+                if ([f rangeOfString:dl].location != NSNotFound && [f rangeOfString:room].location != NSNotFound) bothSizes++;
+                if ([f rangeOfString:@"copied" options:NSCaseInsensitiveSearch].location != NSNotFound || [f rangeOfString:@"Reynard app"].location != NSNotFound) copyWords++;
+                if ([f rangeOfString:@"\u2014"].location != NSNotFound || [f rangeOfString:@"\u2013"].location != NSNotFound) longDash++;
+            }
+            CHECK(bothSizes == 0, "no footer names both sizes");
+            CHECK(copyWords == 0 && longDash == 0, "no footer tells about copying from the Reynard app; no long dashes");
+        }
+
         // ---- 334 (323-F3): a web app that ended before the engine of a new pin was set up -- what SpringBoard does and says
         {
             double now = [[NSDate date] timeIntervalSince1970];

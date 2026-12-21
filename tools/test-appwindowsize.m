@@ -25,7 +25,8 @@ static NSArray *toForget(bool set, CFDictionaryRef before, CFDictionaryRef after
 static const char *L(NSArray *a) { static char b[4][512]; static int i = 0; i = (i + 1) % 4; snprintf(b[i], 512, "%s", a ? [[a componentsJoinedByString:@","] UTF8String] : "(nil)"); return b[i]; }
 
 // Row A6 / A12b (1.8.8 F2): Fit to Window on and two apps tiled (the tiles as StatusBar.x DMLayoutFrameInArea cuts "left" / "right", 6 pt apart),
-// two apps at iPhone opened one after the other, each left out of the tiles and cascaded over them by the engines' one rule (MSBDWindowCascadeIn).
+// two free windows opened one after the other (an app at Fill, or No Fit; 381d: an app's own size other than Fill is tiled), each cascaded over them by
+// the engines' one rule (MSBDWindowCascadeIn).
 // The second must open one step on from the first, down and right (or level), its corner 34 pt or more away: the first's title bar in sight at its
 // left end, where its traffic lights are. Up and left of it, the second's body covers them (the s01 passes, iPad 2: {402, 47} then {302, 20}).
 static BOOL twoPhonesOverTiles(CGRect u, CGRect ph, CGRect *first, CGRect *second, int *h1, int *h2) {
@@ -150,7 +151,7 @@ int main(void) {
                 CHECK(got == expect[a][w][f], "1.1: app %s, Window Size %d, Open at Fill %d: opens %d (expected %d)", appName[a], ws[w], f, got, expect[a][w][f]);
                 for (int own = 0; own < 2; own++) for (int asked = 0; asked < 2; asked++) {
                     bool free_ = MSBDOpensFree(apps[a], f, own, asked);
-                    bool want = !own && !asked && (apps[a] != MSBDAppSizeNone || f);   // (1.3: no place of its own, not asked, and its own size or Fill)
+                    bool want = !own && !asked && (apps[a] == MSBDAppSizeFill || (apps[a] == MSBDAppSizeNone && f));   // (381d: Fit tiles an app's own size other than Fill; only Fill is free)
                     CHECK(free_ == want, "1.3: app %s, Fill %d, own place %d, asked %d: free %d (expected %d)", appName[a], f, own, asked, free_, want);
                     rows++;
                 }
@@ -158,6 +159,19 @@ int main(void) {
                 CHECK(plain == (a == 0 && ws[w] == MSBDWindowSizeDefault && !f), "Aerial 3.0's plain Default: app %s, Window Size %d, Fill %d: %d", appName[a], ws[w], f, plain);
             }
             CHECK(rows == 144, "1.3: 144 rows (%d)", rows);
+            // 381d (KT's report): a window given its own launch size (App Window Sizes) must not be left out of Fit to Window's tiles; an app's
+            // own size other than Fill opens tiled like any other window while Fit to Window is on. Fill stays free (the window fills the desktop:
+            // the app's own Fill or New Windows Open at Fill with no entry).
+            {
+                const int sized[4] = { MSBDAppSizeSmall, MSBDAppSizeMedium, MSBDAppSizeLarge, MSBDAppSizeIPhone };
+                const char *sizedName[4] = { "Small", "Medium", "Large", "iPhone" };
+                for (int i = 0; i < 4; i++) for (int f = 0; f < 2; f++) {
+                    CHECK(!MSBDOpensFree(sized[i], f, false, false), "381d: an app at %s, Open at Fill %d: not free -- Fit to Window tiles it", sizedName[i], f);
+                    CHECK(!MSBDOpensFree(sized[i], f, true, false) && !MSBDOpensFree(sized[i], f, false, true), "381d: an app at %s, own place or asked to a frame: not free either", sizedName[i]);
+                }
+                CHECK(MSBDOpensFree(MSBDAppSizeFill, false, false, false) && MSBDOpensFree(MSBDAppSizeFill, true, false, false), "381d: an app at Fill opens at Fill: still free");
+                CHECK(MSBDOpensFree(MSBDAppSizeNone, true, false, false) && !MSBDOpensFree(MSBDAppSizeNone, false, false, false), "381d: no entry: free with New Windows Open at Fill on, as before");
+            }
             // with no entry, 1.8.7's answers on every input: Fill with Open at Fill on, else Window Size; free exactly as MSBDNewWindowAtFill
             for (int w = 0; w < 3; w++) for (int f = 0; f < 2; f++) {
                 CHECK(MSBDOpeningSize(MSBDAppSizeNone, ws[w], f) == (MSBDNewWindowAtFill(f, false, false) ? kMSBDOpenFill : ws[w]), "no entry is 1.8.7: Window Size %d, Fill %d", ws[w], f);
@@ -219,7 +233,7 @@ int main(void) {
                     CGSize want = o ? CGSizeMake(393, 876) : pd->phoneLand;
                     CHECK(near(ph.size.width, want.width) && near(ph.size.height, want.height), "%s %s: iPhone %.0f x %.0f as 2.1's table (%.0f x %.0f)", pd->name, shape, ph.size.width, ph.size.height, want.width, want.height);
                     printf("  %-30s %-9s desktop %s: iPhone %s\n", pd->name, shape, S(u), S(ph));
-                    // two apps at iPhone with Fit on (1.3): the second one cascade step from the first, both title bars in sight, inside the desktop
+                    // two free windows with Fit on (e.g. apps at Fill): the second one cascade step from the first, both title bars in sight, inside the desktop
                     int how = 0;
                     CGRect second = MSBDWindowCascadeIn(ph, &ph, 1, u, 0, &how);
                     CHECK((how == 1 || how == -1) && inside(second, u) && (fabs(second.origin.x - ph.origin.x) >= kMSBDCascadeNear || fabs(second.origin.y - ph.origin.y) >= kMSBDCascadeNear),

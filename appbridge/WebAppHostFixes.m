@@ -4,6 +4,8 @@
 //  3. With a hardware keyboard or pointer active, pointer/hover media queries report desktop Fine|Hover (reverting to Coarse when touch-only,
 //     0 timers at rest), and hardware Return runs insertText:@"\n" synchronously inside ChildView's key turn so keydown.preventDefault()
 //     submits chat inputs without inserting a newline while Shift-Return makes a new line.
+//  4. 1.9.1.1 (405): UIKit's keyboard housekeeping writing-direction calls never edit the page while another app is focused or when the
+//     direction does not change (keys typed beside / over a web app reached its field as beforeinput + input events).
 #import <Foundation/Foundation.h>
 #import <CoreFoundation/CoreFoundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -299,6 +301,38 @@ static void hWAKbdAddInputString(id self, SEL _cmd, NSString *str, NSUInteger fl
     if (oWAKbdAddInputString) oWAKbdAddInputString(self, _cmd, str, flags, hint);
 }
 
+// ---- Item 405: writing-direction housekeeping from UIKit's keyboard never reaches the page unless it changes something --------------------
+static BOOL gWAChildDirHooked = NO;
+static void (*oWAChildSetDir)(id, SEL, NSInteger, id);
+
+static long MABWAHostViewSceneState(id view) {
+    SEL selWin = sel_registerName("window");
+    id win = [view respondsToSelector:selWin] ? ((id (*)(id, SEL))objc_msgSend)(view, selWin) : nil;
+    SEL selScene = sel_registerName("windowScene");
+    id scene = (win && [win respondsToSelector:selScene]) ? ((id (*)(id, SEL))objc_msgSend)(win, selScene) : nil;
+    SEL selAct = sel_registerName("activationState");
+    if (!scene || ![scene respondsToSelector:selAct]) return kMSBDWASceneUnknown;
+    return (long)((NSInteger (*)(id, SEL))objc_msgSend)(scene, selAct);
+}
+static void hWAChildSetDir(id self, SEL _cmd, NSInteger dir, id range) {
+    long scene = MABWAHostViewSceneState(self);
+    int empty = 0;
+    long cur = kMSBDWADirNatural;
+    if ((dir == kMSBDWADirLTR || dir == kMSBDWADirRTL) && (scene == kMSBDWASceneUnknown || scene == kMSBDWASceneForegroundActive)) {
+        SEL selRange = sel_registerName("selectedTextRange");
+        id sel = [self respondsToSelector:selRange] ? ((id (*)(id, SEL))objc_msgSend)(self, selRange) : nil;
+        SEL selEmpty = sel_registerName("isEmpty");
+        empty = (sel && [sel respondsToSelector:selEmpty] && ((BOOL (*)(id, SEL))objc_msgSend)(sel, selEmpty)) ? 1 : 0;
+        SEL selStart = sel_registerName("start");
+        id start = (empty && [sel respondsToSelector:selStart]) ? ((id (*)(id, SEL))objc_msgSend)(sel, selStart) : nil;
+        SEL selDirAt = sel_registerName("baseWritingDirectionForPosition:inDirection:");
+        if (start && [self respondsToSelector:selDirAt])
+            cur = (long)((NSInteger (*)(id, SEL, id, NSInteger))objc_msgSend)(self, selDirAt, start, (NSInteger)0);
+    }
+    if (!MSBDWAHostShouldForwardWritingDirection((long)dir, cur, empty, scene)) return;
+    if (oWAChildSetDir) oWAChildSetDir(self, _cmd, dir, range);
+}
+
 // ---- Hook installation (idempotent; pure ObjC runtime calls, safe before and after UIApplicationMain) --------------------------------------
 static BOOL MABWAHostInstallHooks(void) {
     if (!gWAFSHooked) {
@@ -355,6 +389,13 @@ static BOOL MABWAHostInstallHooks(void) {
             gWAChildKeyHooked = (oWAChildHandleWeb != NULL || oWAChildHandleWebAsync != NULL);
         }
     }
+    if (!gWAChildDirHooked) {
+        Class c = objc_getClass("ChildView");
+        if (c) {
+            MABWAHostHookMethod(c, sel_registerName("setBaseWritingDirection:forRange:"), (IMP)hWAChildSetDir, (IMP *)&oWAChildSetDir);
+            gWAChildDirHooked = (oWAChildSetDir != NULL);
+        }
+    }
     if (!gWAUIKbdHooked) {
         Class c = objc_getClass("UIKeyboardImpl");
         if (c) {
@@ -363,7 +404,8 @@ static BOOL MABWAHostInstallHooks(void) {
             gWAUIKbdHooked = (oWAKbdAddInputString != NULL);
         }
     }
-    return gWAFSHooked && gWAScrollRecogHooked && gWAContentViewHooked && gWADispatcherHooked && gWAChildKeyHooked && gWAUIKbdHooked;
+    return gWAFSHooked && gWAScrollRecogHooked && gWAContentViewHooked && gWADispatcherHooked && gWAChildKeyHooked && gWAChildDirHooked
+        && gWAUIKbdHooked;
 }
 
 static NSString *MABWAHostNotificationName(const char *sym, NSString *fallback) {

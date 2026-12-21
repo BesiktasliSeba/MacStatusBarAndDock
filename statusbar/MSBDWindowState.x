@@ -2068,8 +2068,9 @@ MSBD_WINDOW_CORE_SHARED void DMWindowLayout(NSString *name) {
     // (the green light's way back with no place of its own kept -- App Window Sizes' forget took the place and the way into the tile, 1.8.8 -- opens
     //  a new window: the record of the tiles it left for full screen ends here, on every engine. MilkyWay4 calls DMFitRejoinAfterFullScreen only for
     //  a frame asked for, so its record stayed, and a later quit of that window closed the tiles up; Aerial's and Zetsu's way back ended it)
-    // (... and when that new window opens free -- the app's own size, or Fill: Fit to Window leaves it out (DMCascadeStage, a window with no place of
-    //  its own kept, this line's condition, and not asked for) -- it does not take its tile back: the windows left close the tile up now, as at its
+    // (... and when that new window opens free -- at Fill (the app's own Fill, or Fill with New Windows Open at Fill): Fit to Window leaves it out
+    //  (DMCascadeStage, a window with no place of its own kept, this line's condition, and not asked for; 381d: an own size other than Fill is tiled)
+    //  -- it does not take its tile back: the windows left close the tile up now, as at its
     //  quit while full screen, and that quit changes nothing more later (KT's decision c, 19 Nov; our Stage Manager engine the same, DMSMFitBackFree).
     //  The record just ended, and the other window kept its half next to the empty one for good)
     if (gPreferRememberedFrame && !gLastWindowFrames[bundleID] && DMFitEnabled() && MSBDOpensFree(DMAppSizeOf(bundleID), gNewWindowsFill, NO, NO)) DMFitFullScreenBackFree(bundleID);

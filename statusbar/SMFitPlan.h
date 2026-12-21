@@ -136,7 +136,8 @@ static NSDictionary<NSString *, NSDictionary *> *DMSMFitMemoryWithout(NSDictiona
 }
 // The windows back from full screen that Fit to Window does not tile (1.8.8 F3): of the windows that went full screen (wentFull: StatusBar.x
 // DMSMFitTick's gSMFitWentFull, window keys), those on screen as windows again (onScreen: in the desktop's stage, not full screen) that are not
-// among tiled. A No Fit window, one the green light opened again at Fill or at its app's own size (App Window Sizes: a free window), a regular
+// among tiled. A No Fit window, one the green light opened again at Fill (App Window Sizes Fill, or New Windows Open at Fill: a free window; 381d:
+// an app's own size other than Fill is tiled), a regular
 // window over the tiles: back, with no tile to take. A window among tiled comes back into its tile (the tick's "back from full screen"); one still
 // full screen is on screen as no window. Keys as they are (a window's own: another window of its app is another window). Before, only a window
 // that takes part was ever seen coming back: the others stayed among the windows full screen until they closed (the smfit trigger listed the green

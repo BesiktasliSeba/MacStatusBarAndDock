@@ -1,7 +1,8 @@
 #!/bin/bash
 # FEATURE: webapps
 # test-webapphostfixes.sh -- 1.9.1 (375): host-layer fixes inside web apps (Items 1, 8, 9: fullscreen video X exit, indirect trackpad scroll
-# pull-to-refresh block, live pointer/hover capabilities and synchronous hardware Return newline delivery).
+# pull-to-refresh block, live pointer/hover capabilities and synchronous hardware Return newline delivery; 1.9.1.1 item 405: UIKit's
+# keyboard writing-direction housekeeping never edits the page while another app is focused or when nothing changes).
 # Runs pure-C + mock ObjC runtime checks under -Wall -Wextra -Werror (and -fsanitize=address,undefined on macOS), made-to-fail mutation copies,
 # and build/constructor wiring checks.
 set -u
@@ -51,6 +52,9 @@ mtf "hardware keyboard left on Coarse pointer" 's/int desktop = \(hasHardwareKey
 mtf "touch-only stuck on Fine pointer" 's/: kMSBDWAGeckoPtrCoarse;/: 6;/'
 mtf "pre-keydown IM Return left unsuppressed" 's/if \(!inInterpretingIM \|\| hasMarkedText/return 0; if (!inInterpretingIM || hasMarkedText/'
 mtf "IME marked text broken by sync Return" 's/if \(!inHardwareKeyTurn \|\| hasMarkedText/if (!inHardwareKeyTurn/'
+mtf "405: inactive web app scene takes writing-direction edits" 's/if \(sceneState != kMSBDWASceneUnknown && sceneState != kMSBDWASceneForegroundActive\) return 0;//'
+mtf "405: unchanged direction at a caret still edits the page" 's/if \(selectionEmpty && current == requested\) return 0;//'
+mtf "405: real direction changes dropped" 's/if \(selectionEmpty && current == requested\) return 0;/if (selectionEmpty) return 0;/'
 
 # Wiring & safety checks
 EM=$(printf '\342\200\224')

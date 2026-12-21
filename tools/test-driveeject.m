@@ -105,6 +105,9 @@ int main(int argc, char **argv) {
         ok(@"a folder inside the drive (not its own folder): refused", !MSBDEjectCheckMount([kVol stringByAppendingString:@"/DCIM"], kVol, @"fat://disk2s1/NO NAME", 0, &why) && [why isEqualToString:@"it isn't a drive's own folder"]);
         ok(@"a network share mounted there: refused", !MSBDEjectCheckMount(kVol, kVol, @"smb://server/share", 0, &why) && [why isEqualToString:@"it isn't a drive connected to this iPad"]);
         ok(@"a source that only looks like a disk: refused", !MSBDEjectCheckMount(kVol, kVol, @"://disk2s1", 0, &why) && !MSBDEjectCheckMount(kVol, kVol, @"fat://server/disk2s1", 0, &why));
+        // (1.9.1: the parser is anchored: the scheme must be a local file system and the disk name strict)
+        for (NSString *b in @[ @"smb://server/disk0/share", @"smb://disk0/share", @"afp://disk2s1/X", @"fat://disk0foo/X", @"fat://disk2s1x/X", @"/dev/disk0foo", @"/dev/rdisk2", @"fake://disk99s1" ])
+            ok([NSString stringWithFormat:@"not a local disk: %@", b], !MSBDEjectCheckMount(kVol, kVol, b, 0, &why) && [why isEqualToString:@"it isn't a drive connected to this iPad"]);
         ok(@"the root file system: refused", !MSBDEjectCheckMount(kVol, kVol, @"/dev/disk0s1s1", MNT_ROOTFS, &why) && [why isEqualToString:@"it is the iPad's own storage"]);
         ok(@"the iPad's own storage (/var/mobile): refused", !MSBDEjectCheckMount(@"/var/mobile", @"/private/var/mobile", @"/dev/disk1s7", 0, &why) && [why isEqualToString:@"it isn't a connected drive"]);
         ok(@"a provider folder that is a mount point itself: refused", !MSBDEjectCheckMount(@"/var/mobile/Library/LiveFiles/p", @"/var/mobile/Library/LiveFiles/p", @"fat://disk2s1/X", 0, &why));
@@ -186,6 +189,23 @@ int main(int argc, char **argv) {
         int st = 0; waitpid(gone, &st, 0);
         ok(@"a pid left by a process that has gone: not running", !MSBDEjectProcessNamed((uint64_t)gone, me));
         ok(@"no pid, or one that can't be a pid: not running", !MSBDEjectProcessNamed(0, me) && !MSBDEjectProcessNamed((uint64_t)INT32_MAX + 5, me));
+        // (1.9.1: the shared ask, for Settings' drive page as for Finder; no helper on this Mac: said at once, no wait)
+        CFAbsoluteTime ask0 = CFAbsoluteTimeGetCurrent();
+        NSString *noH = MSBDEjectAskHelper(kVol);
+        double askTook = CFAbsoluteTimeGetCurrent() - ask0;
+        ok([NSString stringWithFormat:@"ask with no helper running: said so at once (%.3f s)", askTook],
+           [noH isEqualToString:kMSBDEjectNoHelperLine] && askTook < 1.0 && [MSBDEjectAskHelper(@"/var/mobile") isEqualToString:kMSBDEjectNoHelperLine]
+           && [MSBDEjectAskHelper(nil) isEqualToString:kMSBDEjectNoHelperLine]);
+        {   // (a drive row's mount point and source, as common/DriveStorage.h reads them from the mount table, are what the eject request takes)
+            struct statfs fs; memset(&fs, 0, sizeof fs);
+            snprintf(fs.f_mntonname, sizeof fs.f_mntonname, "/private/var/mobile/Library/LiveFiles/com.apple.filesystems.userfsd/NO NAME");
+            snprintf(fs.f_mntfromname, sizeof fs.f_mntfromname, "fat://disk2s1/NO NAME"); fs.f_blocks = 1000; fs.f_bavail = 400; fs.f_bsize = 4096;
+            MSBDDSDrive d; int nd = MSBDDSDrivesFromMounts(&fs, 1, &d, 1);
+            NSDictionary *rq = @{ @"id": kRID, @"volume": @(d.mount), @"at": @(now) };
+            ok(@"a connected drive row's mount and source: the eject request accepts them",
+               nd == 1 && d.usedBytes == 600 * 4096 && MSBDEjectRequestFrom(rq, now, &rid, &vol, &why) && [vol hasPrefix:@"/var/mobile/Library/LiveFiles/"]
+               && [[NSString stringWithUTF8String:d.source] isEqualToString:@"fat://disk2s1/NO NAME"]);
+        }
 
         // ---- msbdeject's run with a time limit ----
         char *quick[] = { "/bin/sh", "-c", "echo note; echo ok", NULL };

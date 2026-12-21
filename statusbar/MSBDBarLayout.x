@@ -1386,6 +1386,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     //  the strip too where it does not fit, as Settings' View of ours does with the switch on; the strip's place kept for what is in front)
     NSString *stripKey = amBundle ?: ([amWant containsObject:kMSBDAppMenuView] ? ([frontApp bundleIdentifier] ?: @"(ours)") : nil);
     DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, stripKey, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd);
+    objc_setAssociatedObject(fg, @selector(dm_layoutLogoBody), @(rtl ? 0.0 : leftEnd), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     gDMNotchNow.n = 0;   // (the dots' zones are this layout's titles' only)
     objc_setAssociatedObject(fg, kAMShownKey, [amShown copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMAMHideSlots(fg, amShown.count);   // (the slots not used now: an app with fewer menus, another app, no room)

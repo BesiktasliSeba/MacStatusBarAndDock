@@ -376,8 +376,8 @@ static BOOL DMSMFitAsksAbout(NSString *bundle, NSArray<NSString *> *stageKeys, N
     for (NSString *k in stageKeys) if (!DMSMKeySetHas(gSMFreeWindows, k)) takingPart++;
     if (gSMSkipFitAsk || !DMFitEnabled() || takingPart != 2 || gSMFitSlots.count != 2 || DMSMKeySetHas(gSMFreeWindows, bundle) || gSMFitPending[bundle] || (gSidePromptCtx && ![gSidePromptCtx[@"decided"] boolValue])) return NO;   // (gSMFitPending: asked already, its launch on the way)
     // (New Windows Open at Fill: a window with no size of its own opens at Fill, which Fit leaves out: no question, as on the other engines,
-    //  DMThirdWindowSides -- the very answer its join gives, DMSMOpensAtOwnSize; and an app with a size of its own, App Window Sizes 1.8.8:
-    //  it opens free, so it is never asked, design 1.3)
+    //  DMThirdWindowSides -- the very answer its join gives, DMSMOpensAtOwnSize; an app with a size of its own other than Fill is tiled under Fit
+    //  and asked like any other window, and an app at Fill is left out as before: 381d)
     if (!MSBDFitTakesOpening(YES, MSBDOpensFree(DMAppSizeOf(DMSMKeyBundle(bundle)), gNewWindowsFill, DMSMOpensAtOwnSize(bundle), NO))) return NO;
     NSString *leftB = nil, *rightB = nil;   // (the two tiled windows' keys)
     for (NSString *k in stageKeys) { NSString *slot = gSMFitSlots[k]; if ([slot isEqualToString:@"left"]) leftB = k; else if ([slot isEqualToString:@"right"]) rightB = k; }
@@ -426,6 +426,12 @@ static void DMSMFitAskThen(NSString *bundle, NSString *leftB, NSString *rightB, 
 }
 // (debug: why an icon tap was not added to the stage -- the normal launch then, joined by DMSMJoinDesktop. Release: just NO)
 static BOOL DMSMAddNo(NSString *bundle, NSString *why) { DMLog([NSString stringWithFormat:@"[smtap] %@: not added to the stage (%@) -- the normal launch", bundle, why]); return NO; }
+// (the app an icon tap at the Home Screen hands to SpringBoard's own launch, and when: a launch that SpringBoard then builds as the app's whole
+//  last stage opens that app alone -- SMLaunchAlone.h, DMSMJoinStageAsked)
+static NSString *gSMHomeTapApp = nil;
+static CFTimeInterval gSMHomeTapAt = 0;
+static void DMSMNoteHomeTap(NSString *bundle) { gSMHomeTapApp = [bundle copy]; gSMHomeTapAt = CACurrentMediaTime(); }
+MSBD_STAGE_MODULE_SHARED NSString *DMSMHomeTapLaunching(void) { return gSMHomeTapApp && CACurrentMediaTime() - gSMHomeTapAt < 2.0 ? gSMHomeTapApp : nil; }
 // A tap on an app's icon at the Home Screen while apps open full screen (Open Apps as Windows off): has the app a minimized WINDOW, one that comes
 // back as that window (DMSMOpensAsWindow, 1.4.5: minimized at a window size of its own, by its yellow light or by Home with Home Minimizes Windows)?
 // Then the tap is SpringBoard's own launch, which opens it, and the join brings it back as that window (DMSMJoinDesktop), as with Open Apps as
@@ -478,8 +484,8 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from) {  
         if (DMMSWSMTVDesktops(identity) && al != DMMSWSMShownOn(identity) && ![al isEqual:DMMSWSMShownOn(identity)]) return DMSMAddNo(bundle, @"the TV shows no stage of its current desktop");
     }
     if (main && !front) {   // (the Home Screen: a new stage, as usual -- full screen when apps do not open as windows, a minimized window as that window)
-        if (windowed || !map.count) { DMSMGrowFromDockAtTapForApp(bundle); return DMSMAddNo(bundle, @"from the Home Screen (no app in front)"); }
-        if (DMSMHomeTapBringsWindow(bundle)) { DMSMGrowFromDockAtTapForApp(bundle); return DMSMAddNo(bundle, @"from the Home Screen: its minimized window comes back as that window"); }
+        if (windowed || !map.count) { DMSMGrowFromDockAtTapForApp(bundle); DMSMNoteHomeTap(bundle); return DMSMAddNo(bundle, @"from the Home Screen (no app in front)"); }
+        if (DMSMHomeTapBringsWindow(bundle)) { DMSMGrowFromDockAtTapForApp(bundle); DMSMNoteHomeTap(bundle); return DMSMAddNo(bundle, @"from the Home Screen: its minimized window comes back as that window"); }
         return DMSMOpenFullScreenStage(bundle, map[map.allKeys.firstObject], identity);
     }
     if (main && ![inStage containsObject:[front bundleIdentifier]]) return DMSMAddNo(bundle, [NSString stringWithFormat:@"the app in front (%@) is not in the front stage (%@)", [front bundleIdentifier], [[inStage allObjects] componentsJoinedByString:@", "]]);
@@ -796,12 +802,12 @@ static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long
                 // New Windows Open at Fill (1.8.3 item 2): the Fill layout instead, not moved on (it is the desktop), and Fit to Window leaves it out --
                 // a free window as No Fit's (DMSMFitTick), as on the other engines (DMCascadeStage).
                 // App Window Sizes (1.8.8, design 4.3): the app's own size first, on the iPad and on a TV alike, else that display's Open at Fill
-                // and Window Size (DMSMOpeningFrameIn). A window at the app's own size that is not Fill is cascaded as Window Size's, and only then
-                // left out of Fit's tiles, as one at Fill is (1.3: cascade, then free, the other engines' DMCascadeStage order).
+                // and Window Size (DMSMOpeningFrameIn). A window at the app's own size that is not Fill is cascaded as Window Size's; it is left
+                // out of Fit's tiles only at Fill (1.3: cascade, then free, the other engines' DMCascadeStage order; 381d: another own size is tiled).
                 int app = DMAppSizeOf(bundle);
                 BOOL atFill = NO;
                 CGRect opening = DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);
-                BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), false, false);   // (Fill, or the app's own size: Fit leaves it out)
+                BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), false, false);   // (Fill: Fit leaves it out; 381d)
                 if (CGRectIsNull(opening)) return nil;   // (no desktop to open it in -- never seen: Stage Manager's own launch, as for attributes refused)
                 CGRect others[32]; int n = 0;
                 NSDictionary *sm = DMSMStageItemsMap(stage);
@@ -1522,8 +1528,9 @@ static void DMSMFitForgetClosed(NSString *opening) {
     if (!tiled) DMLog([NSString stringWithFormat:@"[sm] Fit to Window: %@ closed -- forgotten%@ (no tile of the arrangement)", [names componentsJoinedByString:@", "], when]);
 }
 // A window back from full screen as a free window (1.8.8, KT's decision c, 19 Nov): it joins as a new one -- App Window Sizes' forget took its place
-// before full screen while it was full screen -- at the app's own size or at Fill, which Fit to Window leaves out (DMSMJoinAttributesOn: our green
-// light's way back, DMSMToggleZoom, or its Dock icon, DMSMAddToStage). Its tile from before full screen is not coming back: the windows left close it
+// before full screen while it was full screen -- at Fill (the app's own Fill, or Fill with New Windows Open at Fill), which Fit to Window leaves out
+// (DMSMJoinAttributesOn: our green light's way back, DMSMToggleZoom, or its Dock icon, DMSMAddToStage; 381d: an own size other than Fill is tiled).
+// Its tile from before full screen is not coming back: the windows left close it
 // up at once, as at its quit (DMSMFitForgetClosed, the same order and plan; Fit's next look lays them out), and its later quit changes nothing more.
 // Before, the tile stayed in the arrangement until the window closed: with two tiles the other window kept its half next to the empty one. Aerial,
 // Zetsu and MilkyWay4 the same (DMFitFullScreenBackFree). key: the window joining; the tile that stands for it goes (its key, or its app's: as
@@ -1552,7 +1559,8 @@ static void DMSMFitBackFree(NSString *key) {
            left.count ? [NSString stringWithFormat:@"the %lu window(s) left close up (%@)", (unsigned long)left.count, [tiles componentsJoinedByString:@", "]] : @"no tiled window left"]);
 }
 // ... or back as a window Fit to Window tiles (1.8.8, the review of G1-G2, finding 1): App Window Sizes' forget took its place before full screen
-// while it was full screen and its entry went (Open at Fill off), so it joins at Window Size's place -- a new window (design 1.6). The tile it left
+// while it was full screen and its entry went (Open at Fill off) or is now another own size than Fill (381d), so it joins at Window Size's or its own
+// place -- a new window (design 1.6). The tile it left
 // is no way back then: the forget kept it only for a quit while full screen, which closes it up (DMSMFitForgetClosed). The tile goes with no
 // close-up (the tiled windows keep theirs), and so does what would bring the window back into it: its way back from full screen (gSMFitWentFull,
 // which the tick's full-screen line had noted again while it was in front, and the arrangement it left) and the arrangements remembered with it

@@ -63,8 +63,7 @@ check "one 'opens at its own place' per engine for New Windows Open at Fill, ask
 # the Fill block, and the three lines that read the switch, each the same as 1.8.2.2's with it off (DMOpeningWindowFrame is DMNewWindowFrame then)
 # -- equals 1.8.2.2's (cascade-fixtures/DMCascadeStage-1.8.2.2.txt, from d5f83ff). No iPad has Aerial 3.0 (all four: Aerial 5.1, 7 Nov).
 # Since 1.8.8 also its App Window Sizes parts with no app listed (common/AppWindowSize.h, test-appwindowsize: with no entry every rule is 1.8.7's):
-# the app's lookup, the own-size branch and its free mark after the cascade (ownSizeOpening is false), regularWindow's exception for it, and the
-# lines that read the app's size, each the same as 1.8.2.2's with no entry and the switch off (MSBDOpeningIsPlainDefault(None, ws, NO) is ws ==
+# the app's lookup and the lines that read the app's size, each the same as 1.8.2.2's with no entry and the switch off (MSBDOpeningIsPlainDefault(None, ws, NO) is ws ==
 # Default; DMOpeningWindowFrameFor is DMNewWindowFrame). And the line taking 1.8.7.5's behind-the-Dock mark of a window that opens with no place of
 # its own kept (review R1 of the port): with no entry no place is forgotten, and an app's exit takes the mark with its place, so it takes nothing.
 # (The Fill part taken out holds, since the review of G1-G2, the line that ends Fit's full-screen record as the app's window opens not free,
@@ -96,15 +95,12 @@ fill_off_is_1822() {
   fn 'static void DMCascadeStage(UIView *stage) {'
   python3 -I "$W/h2drop.py" < "$W/fn" > "$W/fn.h2" && mv "$W/fn.h2" "$W/fn"
   awk 'index($0, "    // New Windows Open at Fill (1.8.3 item 2") == 1 {skip=1} skip && /^    }$/ {skip=0; next}
-       index($0, "    // App Window Sizes (1.8.8, design 1.3)") == 1 {own=1} own {if (index($0, "    if (ownSizeOpening) goto regularWindow;") == 1) own=0; next}
-       index($0, "    if (ownSizeOpening) {   // (App Window Sizes") == 1 {mark=1} mark {if ($0 ~ /^    }$/) mark=0; next}
        index($0, "    int app = DMAppSizeOf(me);   // (App Window Sizes, 1.8.8") == 1 {next}
        index($0, "    if (DMActiveEngine() == DMEngineAerial && !gLastWindowFrames[me]) DMBehindDockSet(me, NO, @\"its window opens with no place of its own kept (App Window Sizes)\");") == 1 {next}
        !skip {print}' "$W/fn" \
     | sed -e 's/!MSBDOpeningIsPlainDefault(app, gWindowSizeChoice, gNewWindowsFill)/gWindowSizeChoice != MSBDWindowSizeDefault/' \
           -e 's|DMOpeningWindowFrameFor(me);   // (where a new window opens: the app.s own size, Window Size, or Fill)|DMNewWindowFrame();   // (where a new window opens: Window Size)|' \
-          -e 's/ : MSBDAppSizeValid(app) ? \[NSString stringWithFormat:@"the app.s own size (App Window Sizes %s)", MSBDAppSizeName(app)\] : gNewWindowsFill ? @"Fill (New Windows Open at Fill)" : \[NSString/ : [NSString/' \
-          -e 's/if (\[gFreeWindows containsObject:me\] \&\& !ownSizeOpening) return;/if ([gFreeWindows containsObject:me]) return;/' > "$W/cas"
+          -e 's/ : MSBDAppSizeValid(app) ? \[NSString stringWithFormat:@"the app.s own size (App Window Sizes %s)", MSBDAppSizeName(app)\] : gNewWindowsFill ? @"Fill (New Windows Open at Fill)" : \[NSString/ : [NSString/' > "$W/cas"
   diff -q "$W/cas" cascade-fixtures/DMCascadeStage-1.8.2.2.txt >/dev/null
 }
 check "with every new switch off the cascade (Aerial 3.0 and 5.x, Zetsu, MilkyWay4) is 1.8.2.2's, line for line, but for what reads New Windows Open at Fill (review 1.8.3 P2-4)" \

@@ -12,7 +12,9 @@
 #import <objc/message.h>
 #import <objc/runtime.h>
 #include <notify.h>
+#include <dlfcn.h>
 #import "GuidedAccess.h"
+#include "AlertRoom.h"   // (370: the keyboard's room under a text-field alert in a turned SpringBoard)
 
 #define MSBD_ALERT_ID @"MSBDAlertWindow"
 
@@ -77,14 +79,110 @@ static inline UIWindowScene *MSBDMainWindowScene(void) {
     }
     return first;
 }
+// ---- the keyboard's room under a text-field alert in a turned SpringBoard (370; the rule and its why: AlertRoom.h) --------------------------------
+// Our alert windows are of one class made at run time (MSBDAlertHostWindow, UIWindow's subclass; several libraries include this header, so it is
+// looked up first): each keeps the frames of the keyboard notifications whose frames are in the window scene's space (End and Begin, and the
+// keyboard already up when it came), and its convertRect:fromCoordinateSpace: takes such a frame from the scene's space instead of the screen's
+// turned space, only while the two disagree, on the iPad's own screen. Nothing runs at rest: the window observes only while it exists.
+static inline const void *MSBDAlertKBKey(void) { return (const void *)sel_registerName("msbd_kbFrames"); }   // (one key in every library)
+static inline void MSBDAlertKBKeep(UIWindow *w, CGRect r) {
+    if (!w || !MSBDAlertRectFinite(r) || r.size.width <= 0.0 || r.size.height <= 0.0) return;
+    NSMutableArray<NSValue *> *kept = objc_getAssociatedObject(w, MSBDAlertKBKey());
+    if (!kept) { kept = [NSMutableArray array]; objc_setAssociatedObject(w, MSBDAlertKBKey(), kept, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+    [kept addObject:[NSValue valueWithCGRect:r]];
+    while (kept.count > 8) [kept removeObjectAtIndex:0];
+}
+static inline BOOL MSBDAlertKBSeen(UIWindow *w, CGRect r) {
+    for (NSValue *v in (NSArray<NSValue *> *)objc_getAssociatedObject(w, MSBDAlertKBKey())) if (MSBDAlertKeyboardFrameIs(v.CGRectValue, r)) return YES;
+    return NO;
+}
+// The window's scene space when it disagrees with the screen's turned space (on the main thread, the iPad's own screen), else nil.
+static inline id<UICoordinateSpace> MSBDAlertTurnedSceneSpace(UIWindow *w) {
+    if (![NSThread isMainThread]) return nil;
+    UIScreen *screen = w.screen;
+    UIWindowScene *scene = w.windowScene;
+    if (!screen || screen != [UIScreen mainScreen] || !scene) return nil;
+    id<UICoordinateSpace> sceneSpace = scene.coordinateSpace, turned = screen.coordinateSpace;
+    if (!sceneSpace || !turned) return nil;
+    CGRect probe = MSBDAlertSpaceProbe();
+    return MSBDAlertSpacesAgree(probe, [sceneSpace convertRect:probe toCoordinateSpace:turned]) ? nil : sceneSpace;
+}
+// Which space a keyboard frame is in (AlertRoom.h): 1 the scene's, 0 the turned one, -1 cannot tell.
+static inline int MSBDAlertKBSpace(UIWindow *w, id<UICoordinateSpace> sceneSpace, CGRect r) {
+    if (!MSBDAlertRectFinite(r)) return -1;
+    UIScreen *screen = w.screen;
+    return MSBDAlertKeyboardFrameSpace(r, [sceneSpace convertRect:r toCoordinateSpace:screen.coordinateSpace], screen.bounds);
+}
+static inline BOOL MSBDAlertKBRect(id v, CGRect *r) {
+    if (![v isKindOfClass:[NSValue class]] || strcmp([(NSValue *)v objCType], @encode(CGRect))) return NO;
+    *r = [(NSValue *)v CGRectValue];
+    return YES;
+}
+static inline void MSBDAlertKBNote(id self, SEL _cmd, NSNotification *n) {
+    (void)_cmd;
+    id<UICoordinateSpace> sceneSpace = MSBDAlertTurnedSceneSpace(self);
+    if (!sceneSpace) return;
+    CGRect e = CGRectNull, b = CGRectNull;
+    BOOL he = MSBDAlertKBRect(n.userInfo[UIKeyboardFrameEndUserInfoKey], &e), hb = MSBDAlertKBRect(n.userInfo[UIKeyboardFrameBeginUserInfoKey], &b);
+    int space = MSBDAlertNotificationSpace(he ? MSBDAlertKBSpace(self, sceneSpace, e) : -1, hb ? MSBDAlertKBSpace(self, sceneSpace, b) : -1);
+    if (space != 1) return;   // (the turned space, or cannot tell: UIKit's own reading)
+    if (he) MSBDAlertKBKeep(self, e);
+    if (hb) MSBDAlertKBKeep(self, b);
+}
+// The keyboard already up when the alert comes: UIKit's alert takes UIKeyboardSceneDelegate's visibleFrameInView:nil then (the same test).
+static inline void MSBDAlertKBKeepVisible(UIWindow *w) {
+    id<UICoordinateSpace> sceneSpace = MSBDAlertTurnedSceneSpace(w);
+    Class c = objc_getClass("UIKeyboardSceneDelegate");
+    SEL act = sel_registerName("activeKeyboardSceneDelegate"), vis = sel_registerName("visibleFrameInView:");
+    Method am = (sceneSpace && c) ? class_getClassMethod(c, act) : NULL;
+    if (!am || strcmp(method_getTypeEncoding(am), "@16@0:8")) return;
+    id ksd = ((id (*)(id, SEL))method_getImplementation(am))((id)c, act);
+    Method vm = ksd ? class_getInstanceMethod(object_getClass(ksd), vis) : NULL;
+    const char *vt = vm ? method_getTypeEncoding(vm) : NULL;
+    if (!vt || strncmp(vt, "{CGRect=", 8)) return;
+    CGRect r = ((CGRect (*)(id, SEL, id))method_getImplementation(vm))(ksd, vis, nil);
+    if (MSBDAlertKBSpace(w, sceneSpace, r) == 1) MSBDAlertKBKeep(w, r);
+}
+static inline CGRect MSBDAlertWindowConvert(id self, SEL cmd, CGRect r, id<UICoordinateSpace> space) {
+    CGRect (*base)(id, SEL, CGRect, id<UICoordinateSpace>) = (CGRect (*)(id, SEL, CGRect, id<UICoordinateSpace>))class_getMethodImplementation([UIWindow class], cmd);
+    UIWindow *w = self;
+    if (space && [NSThread isMainThread] && MSBDAlertKBSeen(w, r) && space == (id)w.screen.coordinateSpace) {
+        id<UICoordinateSpace> sceneSpace = MSBDAlertTurnedSceneSpace(w);
+        if (sceneSpace) return base(self, cmd, r, sceneSpace);   // (the keyboard's frame where it is: the scene's space)
+    }
+    return base(self, cmd, r, space);
+}
+static inline Class MSBDAlertWindowClass(void) {
+    Class k = objc_lookUpClass("MSBDAlertHostWindow");
+    if (k) return k;
+    SEL conv = @selector(convertRect:fromCoordinateSpace:);
+    Method m = class_getInstanceMethod([UIWindow class], conv);
+    if (!m || strncmp(method_getTypeEncoding(m), "{CGRect=", 8)) return [UIWindow class];   // (not as read: plain windows, UIKit's own conversion)
+    k = objc_allocateClassPair([UIWindow class], "MSBDAlertHostWindow", 0);
+    if (!k) return objc_lookUpClass("MSBDAlertHostWindow") ?: [UIWindow class];
+    class_addMethod(k, conv, (IMP)MSBDAlertWindowConvert, method_getTypeEncoding(m));
+    class_addMethod(k, sel_registerName("msbd_kbNote:"), (IMP)MSBDAlertKBNote, "v24@0:8@16");
+    objc_registerClassPair(k);
+    return k;
+}
 // A marked alert window at `level`, shown (empty: the caller presents its UIAlertController on the root view controller). On the iPad's own screen.
 static inline UIWindow *MSBDMakeAlertWindow(CGFloat level) {
     UIWindowScene *scene = MSBDMainWindowScene();
-    UIWindow *w = scene ? [[UIWindow alloc] initWithWindowScene:scene] : [[UIWindow alloc] initWithFrame:[UIScreen mainScreen].bounds];
+    Class wc = MSBDAlertWindowClass();
+    UIWindow *w = scene ? [(UIWindow *)[wc alloc] initWithWindowScene:scene] : [(UIWindow *)[wc alloc] initWithFrame:[UIScreen mainScreen].bounds];
     w.accessibilityIdentifier = MSBD_ALERT_ID;
     w.windowLevel = level;
     w.backgroundColor = [UIColor clearColor];
     w.rootViewController = [UIViewController new];
+    if (wc != [UIWindow class]) {   // (370: the keyboard's frames, kept before UIKit's alert reads them -- this window observes first)
+        SEL note = sel_registerName("msbd_kbNote:");
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        NSString * const *priv = (NSString * const *)dlsym(RTLD_DEFAULT, "UIKeyboardPrivateWillChangeFrameNotification");
+        if (priv && [*priv isKindOfClass:[NSString class]]) [nc addObserver:w selector:note name:*priv object:nil];
+        for (NSString *name in @[UIKeyboardWillShowNotification, UIKeyboardWillChangeFrameNotification, UIKeyboardDidChangeFrameNotification, UIKeyboardWillHideNotification])
+            [nc addObserver:w selector:note name:name object:nil];
+        MSBDAlertKBKeepVisible(w);
+    }
     w.hidden = NO;
     return w;
 }

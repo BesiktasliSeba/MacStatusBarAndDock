@@ -150,7 +150,7 @@ static UIView *DockOpensNew(NSString *b, BOOL own, CGRect f) {
     NSMutableArray *others = [NSMutableArray array];
     for (UIView *s in gKStages) if (s != st && !s.hidden && !DMStageMinimized(s)) [others addObject:s];
     KCascadeFitLines(b, YES, DMAppSizeOf(b), own, NO);
-    if (MSBDOpensFree(DMAppSizeOf(b), gNewWindowsFill, own, NO)) DMMarkFreeWindow(b);   // (ownSizeOpening: regularWindow, then the free mark)
+    if (MSBDOpensFree(DMAppSizeOf(b), gNewWindowsFill, own, NO)) DMMarkFreeWindow(b);   // (a window that opens at Fill is free; 381d)
     else if (![gFreeWindows containsObject:b]) KCascadeFitPart(st, b, others, f);
     Tick();
     return st;
@@ -245,10 +245,10 @@ int main(void) {
             note(@"Z11-b", [NSString stringWithFormat:@"%@ Z11 after Settings' Dock icon: %@", en, State()]);
             Check(Tiles(@{kClock: @"left", kSettings: @"right"}) && At(kClock, @"left") && At(kSettings, @"right"), [NSString stringWithFormat:@"%@: Z11 ... Settings back: Clock left, Settings right (C12's halves)", en]);
 
-            // Z8: Large while full screen, Home, Clock's Dock icon (free at Large), Settings' Dock icon
+            // Z8: Fill while full screen, Home, Clock's Dock icon (free at Fill), Settings' Dock icon
             TwoTiles();
             Green(e, kClock);
-            SizeWhileFull(kClock, MSBDAppSizeLarge);
+            SizeWhileFull(kClock, MSBDAppSizeFill);
             Home(); Unslid();
             DockOpensNew(kClock, NO, CGRectMake(41, 34, 942, 650));
             note(@"Z8-a", [NSString stringWithFormat:@"%@ Z8 after Clock's Dock icon: %@", en, State()]);
@@ -257,12 +257,12 @@ int main(void) {
             Check([objc_getAssociatedObject(DMStageForBundle(kSettings), kStageLayoutNameKey) isEqual:@"fill"], [NSString stringWithFormat:@"%@: R6 Z8 ... Settings' layout noted as Fill while minimized: a turn puts it back at Fill (the H2-H5 review, finding 6)", en]);
             DockRestores(kSettings);
             note(@"Z8-b", [NSString stringWithFormat:@"%@ Z8 after Settings' Dock icon: %@", en, State()]);
-            Check(Tiles(@{kSettings: @"fill"}) && At(kSettings, @"fill") && [gFreeWindows containsObject:kClock], [NSString stringWithFormat:@"%@: Z8 ... Settings back: it fills, Clock stays free at Large", en]);
+            Check(Tiles(@{kSettings: @"fill"}) && At(kSettings, @"fill") && [gFreeWindows containsObject:kClock], [NSString stringWithFormat:@"%@: Z8 ... Settings back: it fills, Clock stays free at Fill", en]);
 
             // Z8 counter, no Home (G2 row 3 with Settings on screen): the close-up as designed
             TwoTiles();
             Green(e, kClock);
-            SizeWhileFull(kClock, MSBDAppSizeLarge);
+            SizeWhileFull(kClock, MSBDAppSizeFill);
             DockOpensNew(kClock, NO, CGRectMake(41, 34, 942, 650));
             Check(Logged(@"comes back from full screen as a free window, not into its tile") && Tiles(@{kSettings: @"fill"}), [NSString stringWithFormat:@"%@: counter, no Home: Clock back free closes its tile up, Settings fills (unchanged)", en]);
 
@@ -393,15 +393,15 @@ int main(void) {
                 Check([objc_getAssociatedObject(DMStageForBundle(kClock), kStageLayoutNameKey) isEqual:@"bottomright"], [NSString stringWithFormat:@"%@%@: R6 ... Clock's layout noted as the bottom right quarter while minimized", en, how]);
                 Unslid(); DockRestores(kClock);
                 Check(Tiles(threeLeft) && At(kClock, @"bottomright") && !gKSlid.count && !gKAsked, [NSString stringWithFormat:@"%@%@: R2 ... Clock back: into its tile, nothing moves", en, how]);
-                // ... G2's close-up the same: Notes back free from full screen (Large given while full screen)
+                // ... G2's close-up the same: Notes back free from full screen (Fill given while full screen)
                 Tiled(four);
-                Minimize(kClock); Green(e, kNotes); SizeWhileFull(kNotes, MSBDAppSizeLarge); Unslid();
+                Minimize(kClock); Green(e, kNotes); SizeWhileFull(kNotes, MSBDAppSizeFill); Unslid();
                 DockOpensNew(kNotes, NO, CGRectMake(41, 34, 942, 650));
                 Check(Logged(@"comes back from full screen as a free window, not into its tile") && Tiles(threeLeft) && At(kClock, @"bottomright") && ![gKSlid containsObject:kClock],
                       [NSString stringWithFormat:@"%@%@: R2 four tiles, Clock minimized, Notes back free from full screen: the same close-up, Clock keeps the bottom right", en, how]);
                 // ... counter (O1 on that close-up): three tiles, Clock minimized, Safari back free: Settings fills alone, Clock's tile goes (unchanged)
                 Tiled(@{kSettings: @"left", kSafari: @"topright", kClock: @"bottomright"});
-                Minimize(kClock); Green(e, kSafari); SizeWhileFull(kSafari, MSBDAppSizeLarge);
+                Minimize(kClock); Green(e, kSafari); SizeWhileFull(kSafari, MSBDAppSizeFill);
                 DockOpensNew(kSafari, NO, CGRectMake(41, 34, 942, 650));
                 Check(Tiles(@{kSettings: @"fill"}), [NSString stringWithFormat:@"%@%@: counter (O1): three tiles, Clock minimized, Safari back free: Settings fills alone (unchanged)", en, how]);
             }

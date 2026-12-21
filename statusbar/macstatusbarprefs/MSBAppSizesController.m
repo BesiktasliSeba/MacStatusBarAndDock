@@ -207,7 +207,7 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 		NSMutableArray *s = [NSMutableArray array];
 		if (listed.count) {   // (the list's group only with apps in it: its footer points at them)
 			PSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];
-			[g setProperty:@"These apps open at their own size instead of Window Size. You can still resize them." forKey:@"footerText"];
+			[g setProperty:@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them." forKey:@"footerText"];
 			[s addObject:g];
 		}
 		NSArray *bundles = [listed.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *x, NSString *y) {

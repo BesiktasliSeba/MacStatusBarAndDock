@@ -13,6 +13,7 @@
 #import <dlfcn.h>   // Dl_info/dladdr — used by the (still-off) idiom experiment below in both debug and release builds; only ever imported inside
                      // the #if DEBUG block before, which a real FINALPACKAGE=1 DEBUG=0 build of this exact file had apparently never caught.
 #include "../common/AppBridgeRoute.h"
+#include "../common/KeyboardPillRule.h"
 
 // Tells SpringBoard when this app was tapped or clicked (a click of a trackpad or a mouse at once, a finger tap when it did not move), so its window can be
 // raised; scrolling and dragging do not count. SpringBoard listens for "com.besiktasliseba.appbridge.touched.<hash>". What a tap is: common/TapRule.h,
@@ -2112,6 +2113,22 @@ static void MABInstallMessagesBarFix(void) {
     if (!c || !class_getInstanceMethod(c, s)) return;
     MSHookMessageEx(c, s, (IMP)hMABMaxEntryHeight, (IMP *)&oMABMaxEntryHeight);
 }
+// ===== Keyboard input host flow-layout negative/NaN size guard (GitHub #28) ========================================================================
+// In a Stage Manager window with a hardware or minimized keyboard, UIInputSetHostView lays out synchronously during setInputView: while the compact
+// windowed input assistant container still has zero or pill width. A UICollectionViewFlowLayout delegate inside UIInputSetHostView that subtracts
+// fixed margins from collectionView.bounds.size returns a negative or NaN CGSize, tripping UICollectionViewFlowLayout's assertion in
+// -_getSizingInfosWithExistingSizingDictionary:. Common rule and runtime guard: common/InputFlowGuard.h (only views inside UIInputSetHostView).
+#include "../common/InputFlowGuard.h"
+static BOOL MABInputFlowGuardEnabled(void) {
+    return !MSTestFlag("/tmp/macappbridge-inputflowguard-off");
+}
+static void MABInstallInputFlowGuard(void) {
+    if (MABInSpringBoard()) return;
+    Class flow = objc_getClass("UICollectionViewFlowLayout");
+    Class host = objc_getClass("UIInputSetHostView");
+    if (!flow || !host) return;
+    MSBDInputFlowGuardInstall(flow, host, [UIView class], MABInputFlowGuardEnabled);
+}
 // Tint Resize Handles: this app's accent colour for its window's resize grips (SpringBoard draws them). The tint of its visible navigation bar (the
 // back button's colour) or else its key window's tint, resolved for the current light/dark look, published as notify state
 // "com.besiktasliseba.appbridge.tint.<hash>" (bit 32 = valid, then 8-bit R G B A) -- when it becomes active, after launch, and every 4 s while active.
@@ -2979,6 +2996,148 @@ static void MABRouteStart(void) {
     if (class_getInstanceMethod(sc, act)) MSHookMessageEx(sc, act, (IMP)hMABRouteActions, (IMP *)&oMABRouteActions);
 }
 
+// ---- Keyboard Button in Status Bar: context menu under the moved button (iPadOS 15) ----
+// When SpringBoard moves the hardware keyboard's small pill into the status bar, tapping its keyboard glyph still delivers the touch to
+// UIRemoteKeyboardWindow in the active app, which opens _UIContextMenuContainerView above the pill's stock bottom-right place (clipped by
+// the glyph mask and mapped above the top edge of the screen by the pill transform). While SpringBoard publishes an active moved-button
+// anchor (common/KeyboardPillRule.h), the context menu arbiter places that menu directly under the moved button at 1.0x and tells
+// SpringBoard the menu is open so the hosted keyboard window snaps to 1.0x unmasked (with only the stock bottom-right capsule masked out)
+// until the menu closes or the app deactivates.
+static const void *kMABPillMenuKey = &kMABPillMenuKey;
+static int gMABPillPosTok = -1, gMABPillMenuTok = -1;
+static BOOL gMABPillMenuPublished = NO;
+
+static void MABPillMenuSetOpen(BOOL open) {
+    if (gMABPillMenuTok == -1) {
+        int tok = -1;
+        if (notify_register_check(kMSBDKeyboardPillMenuNotify, &tok) == NOTIFY_STATUS_OK && tok != -1) gMABPillMenuTok = tok;
+    }
+    if (gMABPillMenuTok == -1) return;
+    uint64_t want = open ? MSBDKeyboardPillMenuPack(true, (int)getpid()) : 0ULL;
+    if (!open && !gMABPillMenuPublished) {
+        uint64_t cur = 0;
+        int curPid = 0;
+        if (notify_get_state(gMABPillMenuTok, &cur) == NOTIFY_STATUS_OK && MSBDKeyboardPillMenuUnpack(cur, &curPid) && curPid == (int)getpid()) {
+            notify_set_state(gMABPillMenuTok, 0ULL);
+            notify_post(kMSBDKeyboardPillMenuNotify);
+        }
+        return;
+    }
+    if (open == gMABPillMenuPublished && !open) return;
+    gMABPillMenuPublished = open;
+    notify_set_state(gMABPillMenuTok, want);
+    notify_post(kMSBDKeyboardPillMenuNotify);
+}
+
+static BOOL MABViewInsideInputHost(UIView *v) {
+    for (UIView *cur = v; cur; cur = cur.superview) {
+        NSString *cn = NSStringFromClass([cur class]);
+        if ([cn isEqualToString:@"UIInputSetHostView"] || [cn isEqualToString:@"UIInputSetContainerView"] || [cn isEqualToString:@"UIRemoteKeyboardWindow"]) return YES;
+    }
+    return NO;
+}
+
+static BOOL MABContextMenuIsKeyboardPill(UIView *container, id input) {
+    UIWindow *w = container.window ?: ([container isKindOfClass:[UIWindow class]] ? (UIWindow *)container : nil);
+    if (!w) return NO;
+    NSString *wc = NSStringFromClass([w class]);
+    if ([wc isEqualToString:@"UIRemoteKeyboardWindow"]) return YES;
+    if (![wc isEqualToString:@"UITextEffectsWindow"]) return NO;
+    SEL spSel = NSSelectorFromString(@"sourcePreview");
+    id preview = (input && [input respondsToSelector:spSel]) ? ((id (*)(id, SEL))objc_msgSend)(input, spSel) : nil;
+    SEL viewSel = NSSelectorFromString(@"view"), targetSel = NSSelectorFromString(@"target"), contSel = NSSelectorFromString(@"container");
+    UIView *pv = (preview && [preview respondsToSelector:viewSel]) ? ((id (*)(id, SEL))objc_msgSend)(preview, viewSel) : nil;
+    if ([pv isKindOfClass:[UIView class]] && MABViewInsideInputHost(pv)) return YES;
+    id tgt = (preview && [preview respondsToSelector:targetSel]) ? ((id (*)(id, SEL))objc_msgSend)(preview, targetSel) : nil;
+    UIView *tc = (tgt && [tgt respondsToSelector:contSel]) ? ((id (*)(id, SEL))objc_msgSend)(tgt, contSel) : nil;
+    return [tc isKindOfClass:[UIView class]] && MABViewInsideInputHost(tc);
+}
+
+static BOOL MABPillAdjustMenu(UIView *container, id input, CGRect *ioMenuFrame, CGPoint *outMenuAnchor) {
+    if (![container isKindOfClass:[UIView class]] || !ioMenuFrame) return NO;
+    if (!MABContextMenuIsKeyboardPill(container, input)) return NO;
+    if (gMABPillPosTok == -1) {
+        int tok = -1;
+        if (notify_register_check(kMSBDKeyboardPillPosNotify, &tok) == NOTIFY_STATUS_OK && tok != -1) gMABPillPosTok = tok;
+    }
+    if (gMABPillPosTok == -1) return NO;
+    uint64_t word = 0;
+    if (notify_get_state(gMABPillPosTok, &word) != NOTIFY_STATUS_OK) return NO;
+    long sbOrient = 0;
+    double sx = 0.0, sy = 0.0;
+    if (!MSBDKeyboardPillPosUnpack(word, &sbOrient, &sx, &sy)) return NO;
+    CGRect cb = container.bounds;
+    double ax = 0.0, ay = 0.0;
+    if (!MSBDKeyboardPillMenuAnchor(sbOrient, sx, sy, cb.origin.x, cb.origin.y, cb.size.width, cb.size.height, &ax, &ay)) return NO;
+    double mx = 0.0, my = 0.0, fracX = 0.5;
+    if (!MSBDKeyboardPillMenuPlace(ioMenuFrame->size.width, ioMenuFrame->size.height, ax, ay, cb.origin.x, cb.origin.y, cb.size.width, cb.size.height, &mx, &my, &fracX)) return NO;
+    *ioMenuFrame = CGRectMake(mx, my, ioMenuFrame->size.width, ioMenuFrame->size.height);
+    if (outMenuAnchor) *outMenuAnchor = CGPointMake(fracX, 0.0);
+    objc_setAssociatedObject(container, kMABPillMenuKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MABPillMenuSetOpen(YES);
+    return YES;
+}
+
+static void MABPillContainerDidMove(UIView *container) {
+    if (![objc_getAssociatedObject(container, kMABPillMenuKey) boolValue]) return;
+    if (!container.window) {
+        objc_setAssociatedObject(container, kMABPillMenuKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        MABPillMenuSetOpen(NO);
+    }
+}
+// ---- END Keyboard Button in Status Bar ----
+
+static BOOL MABPillEncIs(id obj, SEL sel, const char *enc) {
+    Method m = obj ? class_getInstanceMethod(object_getClass(obj), sel) : NULL;
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    return e && !strcmp(e, enc);
+}
+static id (*oMABPillMenuLayout)(id, SEL, id);
+static id hMABPillMenuLayout(id self, SEL _cmd, id input) {
+    id out = oMABPillMenuLayout(self, _cmd, input);
+    if (!out) return out;
+    UIView *container = nil;
+    @try { container = [self valueForKey:@"containerView"]; } @catch (id e) {}
+    if (![container isKindOfClass:[UIView class]]) return out;
+    SEL mfSel = NSSelectorFromString(@"menuFrame"), smfSel = NSSelectorFromString(@"setMenuFrame:");
+    if (!MABPillEncIs(out, mfSel, "{CGRect={CGPoint=dd}{CGSize=dd}}16@0:8") || !MABPillEncIs(out, smfSel, "v48@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16")) return out;
+    CGRect mf = ((CGRect (*)(id, SEL))objc_msgSend)(out, mfSel);
+    CGPoint anchor = CGPointMake(0.5, 0.0);
+    if (!MABPillAdjustMenu(container, input, &mf, &anchor)) return out;
+    ((void (*)(id, SEL, CGRect))objc_msgSend)(out, smfSel, mf);
+    SEL sapSel = NSSelectorFromString(@"setMenuAnchorPoint:");
+    if (MABPillEncIs(out, sapSel, "v32@0:8{CGPoint=dd}16")) ((void (*)(id, SEL, CGPoint))objc_msgSend)(out, sapSel, anchor);
+    return out;
+}
+static void (*oMABPillMenuDidMove)(id, SEL);
+static void hMABPillMenuDidMove(UIView *self, SEL _cmd) {
+    oMABPillMenuDidMove(self, _cmd);
+    MABPillContainerDidMove(self);
+}
+static void MABInstallKeyboardPillMenu15(void) {
+    if (MABInSpringBoard() || !MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion)) return;
+    static BOOL installed = NO;
+    if (installed) return;
+    installed = YES;
+    Class arb = objc_getClass("_UIContextMenuLayoutArbiter"), cont = objc_getClass("_UIContextMenuContainerView");
+    SEL laySel = NSSelectorFromString(@"computedLayoutWithInput:"), dmSel = @selector(didMoveToWindow);
+    Method layM = arb ? class_getInstanceMethod(arb, laySel) : NULL;
+    Method dmM = cont ? class_getInstanceMethod(cont, dmSel) : NULL;
+    const char *le = layM ? method_getTypeEncoding(layM) : NULL, *de = dmM ? method_getTypeEncoding(dmM) : NULL;
+    if (!le || strcmp(le, "@24@0:8@16") != 0 || !de || strcmp(de, "v16@0:8") != 0) return;
+    MSHookMessageEx(arb, laySel, (IMP)hMABPillMenuLayout, (IMP *)&oMABPillMenuLayout);
+    MSHookMessageEx(cont, dmSel, (IMP)hMABPillMenuDidMove, (IMP *)&oMABPillMenuDidMove);
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        (void)n;
+        MABPillMenuSetOpen(NO);
+    }];
+    [nc addObserverForName:UISceneWillDeactivateNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        (void)n;
+        MABPillMenuSetOpen(NO);
+    }];
+}
+
 %ctor {
     // MABInstallIdiom();   // (separate experiment, off: an iPhone idiom for universal apps in a compact window; not shown to help SofaScore)
 #if DEBUG
@@ -3044,8 +3203,10 @@ static void MABRouteStart(void) {
         MABRegisterEditBridge();
         MABInstallPopupGuard();   // apps with LNPopupController only (Sileo): popup bar present/dismiss one at a time
         MABInstallMessagesBarFix();   // ChatKit only (Messages): the message bar's height in a window shorter than the screen
+        if (!MABInSpringBoard()) MABInstallInputFlowGuard();   // UIInputSetHostView only: flow layout negative/NaN size clamp (GitHub #28)
         MABRegisterScreenCompat();   // no-op for every app except the small allowlist (see above) — registers only, installs much later
         MABRegisterFinderDrops();   // files dropped on this app's window from Finder (SpringBoard), and Finder's Share: leftover descriptor removed
+        MABInstallKeyboardPillMenu15();   // iPadOS 15 only: context menu under the moved status-bar keyboard button
 #if DEBUG
         MABRegisterFocus();
 #endif

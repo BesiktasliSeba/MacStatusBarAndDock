@@ -83,10 +83,15 @@ line = h[h.index("static inline NSString *MSBDWebEngineStateLine"):]
 line = line[:line.index("\n}\n")]
 if re.search(r'about \d+ MB', line): p.append("WebEngine.h's state sentence names a fixed size")
 if "kMSBDWebEngineSize" not in line: p.append("WebEngine.h's state sentence does not take the size from kMSBDWebEngineSize")
-i = st.find('"WA_ENGINE_GROUP"'); foot = st[i:i + 900] if i >= 0 else ""
-if not foot: p.append("the Settings footer (WA_ENGINE_GROUP) is not found")
-if re.search(r'about \d+ MB', foot): p.append("the Settings footer names a fixed size")
-if "kMSBDWebEngineSize" not in foot or "kMSBDWebEngineUnpackedBytes" not in foot: p.append("the Settings footer does not take both sizes from the pin")
+i = st.find('"WA_ENGINE_GROUP"'); grp = st[i:st.find("]]];", i)] if i >= 0 else ""
+if not grp: p.append("the Settings footer (WA_ENGINE_GROUP) is not found")
+if "MSBDWebEngineFooter(" not in grp: p.append("the Settings footer (WA_ENGINE_GROUP) is not WebEngine.h's MSBDWebEngineFooter (370)")
+if re.search(r'about \d+ MB', grp): p.append("the Settings footer names a fixed size")
+foot = h[h.index("static inline NSString *MSBDWebEngineFooter"):] if "static inline NSString *MSBDWebEngineFooter" in h else ""
+foot = foot[:foot.index("\n}\n")] if foot else ""
+if not foot: p.append("WebEngine.h has no MSBDWebEngineFooter")
+if re.search(r'about \d+ MB', foot): p.append("WebEngine.h's footer names a fixed size")
+if "kMSBDWebEngineSize" not in foot or "kMSBDWebEngineUnpackedBytes" not in foot: p.append("WebEngine.h's footer does not take both sizes (one per state) from the pin")
 print("\n".join(p))
 PY
 )

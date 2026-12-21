@@ -1317,6 +1317,7 @@ static void WatchForMacStatusBarOff(void) { SpringBoardLookIn(5); }   // (the fi
 #include "SleepGuardDaemon.h"   // (battery drain F1: the screen-off look at powerd's assertions)
 #include "TailspinDaemon.h"      // (Keep Tailspin Off, 1.7.9: HangTracer's PDSEPrefAllowEnableTailspin kept false)
 #include "StorageMeasure.h"      // (1.8.9.8 Show What's in System Data: one measurement per ask from Settings' Storage page, SIMeasureRequest)
+#include "DriveStorageMeasure.h" // (1.9.1: a connected drive's breakdown for iPad Storage, scanned only when its page is opened)
 static void WatchScreen(void) {
     static int token = 0; static BOOL paused = NO;
     void (^apply)(int) = ^(int t) {
@@ -2383,6 +2384,8 @@ int main(int argc, char **argv) {
         if (resume && strstr(resume, "iclean")) ICleanRequest(@"Finder (after starting over)");   // (the "daemon start" one below waits for it, then finds no request)
         int t11;   // (1.8.9.8: Settings > General > iPad Storage asks for one measurement of what is in System Data, StorageMeasure.h)
         notify_register_dispatch(MSBD_SI_MEASURE, &t11, dispatch_get_main_queue(), ^(int t) { SIMeasureRequest(); });
+        int t13;   // (1.9.1: Settings' connected drive page asks for the drive's breakdown, DriveStorageMeasure.h)
+        notify_register_dispatch(MSBD_SI_DRIVE_SCAN, &t13, dispatch_get_main_queue(), ^(int t) { SIDSDriveRequest(@"Settings"); });
 #if MSBD_WEBAPPS_SHIPPED
         int t12;   // (section 8: Settings > Web Apps)
         gWebAppQueue = dispatch_queue_create("msbd.webapp", DISPATCH_QUEUE_SERIAL);

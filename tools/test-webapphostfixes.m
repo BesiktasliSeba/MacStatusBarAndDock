@@ -1,6 +1,6 @@
 // test-webapphostfixes.m -- 1.9.1 (375): Mac unit + mock runtime test for common/WebAppHostFixes.h and appbridge/WebAppHostFixes.m
 // (Items 1, 8, 9: fullscreen video X exit, indirect trackpad scroll pull-to-refresh block, live pointer/hover capabilities and synchronous
-// hardware Return newline delivery). Compiled under -Wall -Wextra -Werror and -fsanitize=address,undefined.
+// hardware Return newline delivery; 1.9.1.1 item 405: keyboard writing-direction housekeeping never edits the page needlessly). Compiled under -Wall -Wextra -Werror and -fsanitize=address,undefined.
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #import <objc/runtime.h>
@@ -134,6 +134,30 @@ static void Check(int ok, const char *what) {
 }
 @end
 
+// 405: UIKit text-input objects the writing-direction guard reads (selection, its start, the view's window scene).
+@interface MockTextPosition : NSObject
+@end
+@implementation MockTextPosition
+@end
+@interface MockTextRange : NSObject
+@property (nonatomic) BOOL empty;
+@property (nonatomic, strong) MockTextPosition *start;
+- (BOOL)isEmpty;
+@end
+@implementation MockTextRange
+- (BOOL)isEmpty { return self.empty; }
+@end
+@interface MockScene : NSObject
+@property (nonatomic) NSInteger activationState;   // UISceneActivationState: 0 foregroundActive, 1 foregroundInactive, 2 background
+@end
+@implementation MockScene
+@end
+@interface MockWindow : NSObject
+@property (nonatomic, strong) MockScene *windowScene;
+@end
+@implementation MockWindow
+@end
+
 @interface ChildView : NSObject
 @property (nonatomic, strong) UIKeyboardImpl *kbd;
 @property (nonatomic) BOOL marked;
@@ -145,7 +169,15 @@ static void Check(int ok, const char *what) {
 @property (nonatomic) int syncKeypressCount;
 @property (nonatomic) int asyncUnlinkedNewlines;
 @property (nonatomic, strong) NSMutableString *editorText;
+@property (nonatomic, strong) MockWindow *window;
+@property (nonatomic, strong) MockTextRange *selRange;
+@property (nonatomic) NSInteger fieldDirection;    // the focused field's current direction: 0 LTR, 1 RTL
+@property (nonatomic) int beforeInputEvents;
+@property (nonatomic) int inputEvents;
 - (BOOL)hasMarkedText;
+- (id)selectedTextRange;
+- (NSInteger)baseWritingDirectionForPosition:(id)position inDirection:(NSInteger)storageDirection;
+- (void)setBaseWritingDirection:(NSInteger)direction forRange:(id)range;
 - (void)insertText:(NSString *)text;
 - (void)_handleKeyUIEvent:(id)event;
 - (void)handleKeyWebEvent:(MockKeyEvent *)event;
@@ -157,6 +189,19 @@ static void Check(int ok, const char *what) {
     return self;
 }
 - (BOOL)hasMarkedText { return self.marked; }
+- (id)selectedTextRange { return self.selRange; }
+- (NSInteger)baseWritingDirectionForPosition:(id)position inDirection:(NSInteger)storageDirection {
+    (void)storageDirection;
+    return position ? self.fieldDirection : -1;
+}
+- (void)setBaseWritingDirection:(NSInteger)direction forRange:(id)range {
+    // Exact engine 0.25.1 flow (GeckoEditableSupport.mm + ContentEventHandler + EditorBase::SwitchTextDirectionTo): only the selected
+    // range, Natural ignored; then beforeinput + input "formatSetBlockTextDirection" fire ALWAYS, the dir attribute changes only if different.
+    if (range != self.selRange || direction == -1) return;
+    self.beforeInputEvents++;
+    if (direction != self.fieldDirection) self.fieldDirection = direction;
+    self.inputEvents++;
+}
 - (void)insertText:(NSString *)text {
     if (self.inKeyTurn && !self.marked && !self.interpretingIM) {
         self.keyDownBeforeKeyPress = self.keyDownDispatched;
@@ -258,6 +303,20 @@ int main(void) {
               && MSBDWAHostShouldSyncHardwareReturnInsert(1, 0, "\n", 1, 0) == 0
               && MSBDWAHostShouldSyncHardwareReturnInsert(1, 0, "\n", 0, 1) == 0,
               "item 9B rule: synchronous Return insert fires only inside a ChildView key turn without marked text, flags or hint");
+        Check(MSBDWAHostShouldForwardWritingDirection(0, 0, 1, 1) == 0
+              && MSBDWAHostShouldForwardWritingDirection(1, 0, 1, 1) == 0
+              && MSBDWAHostShouldForwardWritingDirection(1, 0, 0, 2) == 0
+              && MSBDWAHostShouldForwardWritingDirection(0, -1, 1, -1) == 0,
+              "item 405 rule: an inactive, background or unattached web app scene never takes a writing-direction edit");
+        Check(MSBDWAHostShouldForwardWritingDirection(0, 0, 1, 0) == 0
+              && MSBDWAHostShouldForwardWritingDirection(1, 1, 1, kMSBDWASceneUnknown) == 0,
+              "item 405 rule: the same direction at a caret is a no-op (focused or no readable scene)");
+        Check(MSBDWAHostShouldForwardWritingDirection(1, 0, 1, 0) == 1
+              && MSBDWAHostShouldForwardWritingDirection(0, 1, 1, kMSBDWASceneUnknown) == 1
+              && MSBDWAHostShouldForwardWritingDirection(0, 0, 0, 0) == 1
+              && MSBDWAHostShouldForwardWritingDirection(0, -1, 1, 0) == 1
+              && MSBDWAHostShouldForwardWritingDirection(-1, 0, 1, 1) == 1,
+              "item 405 rule: real changes, non-empty selections, unknown current direction and Natural still reach the engine");
 
         // 3. Live Objective-C runtime hooks against mock engine classes
         RegisterSwiftNamedAlias([MockWebContentView class], "Reynard.WebContentView");
@@ -379,6 +438,51 @@ int main(void) {
         [cv handleKeyWebEvent:evChar];
         Check(kbd.asyncQueue.count == 1 && [kbd.asyncQueue[0] isEqualToString:@"a"],
               "item 9B hook: ordinary character keys continue through UIKeyboardImpl normally");
+
+        // Item 405 runtime test: UIKit's keyboard housekeeping -setBaseWritingDirection:forRange: (setInitialDirection) must not reach the
+        // page as beforeinput + input "formatSetBlockTextDirection" while another app is focused or when the direction does not change.
+        ChildView *wv = [ChildView new];
+        wv.window = [MockWindow new];
+        wv.window.windowScene = [MockScene new];
+        wv.selRange = [MockTextRange new];
+        wv.selRange.empty = YES;
+        wv.selRange.start = [MockTextPosition new];
+        wv.fieldDirection = 0;
+
+        wv.window.windowScene.activationState = 1;   // the web app beside / behind the app the user types in (Stage Manager)
+        [wv setBaseWritingDirection:0 forRange:wv.selRange];
+        [wv setBaseWritingDirection:0 forRange:wv.selRange];
+        [wv setBaseWritingDirection:0 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 0 && wv.inputEvents == 0,
+              "item 405 hook: keys typed in another app (web app scene inactive) send ZERO beforeinput / input events to the web app's field");
+        [wv setBaseWritingDirection:1 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 0 && wv.fieldDirection == 0,
+              "item 405 hook: an RTL keyboard in another app never flips the inactive web app's field to RTL");
+        wv.window.windowScene.activationState = 2;
+        [wv setBaseWritingDirection:1 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 0 && wv.fieldDirection == 0,
+              "item 405 hook: a backgrounded web app's field is never edited by keyboard housekeeping");
+
+        wv.window.windowScene.activationState = 0;   // the web app focused, caret in an LTR field
+        [wv setBaseWritingDirection:0 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 0 && wv.inputEvents == 0,
+              "item 405 hook: focused web app, unchanged direction at the caret: no event (WebKit iOS Editor::setBaseWritingDirection rule)");
+        [wv setBaseWritingDirection:1 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 1 && wv.inputEvents == 1 && wv.fieldDirection == 1,
+              "item 405 hook: focused web app, a real direction change (LTR -> RTL) still reaches the page once with its events");
+        [wv setBaseWritingDirection:-1 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 1 && wv.fieldDirection == 1,
+              "item 405 hook: Natural stays the engine's own no-op");
+        wv.selRange.empty = NO;
+        [wv setBaseWritingDirection:1 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 2 && wv.inputEvents == 2,
+              "item 405 hook: a non-empty selection (may span paragraphs) is forwarded unchanged in the focused web app");
+        wv.selRange.empty = YES;
+        wv.window = nil;                              // no window scene readable: only the unchanged-direction rule applies
+        [wv setBaseWritingDirection:1 forRange:wv.selRange];
+        [wv setBaseWritingDirection:0 forRange:wv.selRange];
+        Check(wv.beforeInputEvents == 3 && wv.fieldDirection == 0,
+              "item 405 hook: without a readable scene the unchanged-direction rule still applies and real changes pass");
     }
     if (gFails) { printf("FAIL  test-webapphostfixes: %d check(s) failed\n", gFails); return 1; }
     printf("PASS  test-webapphostfixes: all checks pass\n");

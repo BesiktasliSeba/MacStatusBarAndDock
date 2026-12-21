@@ -523,6 +523,8 @@
 			<string>PSGroupCell</string>
 			<key>footerText</key>
 			<string>With a hardware keyboard on iPadOS 15, the keyboard and dictation buttons iPadOS shows at the bottom of the screen move into the status bar.</string>
+			<key>id</key>
+			<string>KEYBOARD_PILL_GROUP</string>
 			<key>label</key>
 			<string>Keyboard</string>
 			<key>stockHides</key>
@@ -534,13 +536,13 @@
 			<key>cell</key>
 			<string>PSSwitchCell</string>
 			<key>default</key>
-			<false/>
+			<true/>
 			<key>defaults</key>
 			<string>com.besiktasliseba.macstatusbar</string>
 			<key>key</key>
 			<string>tidyKeyboardPill</string>
 			<key>label</key>
-			<string>Keyboard Button in Status Bar (Experimental)</string>
+			<string>Keyboard Button in Status Bar</string>
 		</dict>
 		<dict>
 			<key>cell</key>

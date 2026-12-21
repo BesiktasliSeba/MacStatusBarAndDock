@@ -4162,7 +4162,8 @@ static void DMFitFullScreenTileGoes(NSString *bundleID, NSString *why) {
 // The app that went full screen out of a Fit pair is gone for good: it quit, or was force quit, while full screen.
 static void DMFitFullScreenAppGone(NSString *bundleID) { DMFitFullScreenTileGoes(bundleID, @"quit while full screen"); }
 // ... or it comes back as a free window (1.8.8, KT's decision c, 19 Nov): a new window -- App Window Sizes' forget took its place and the way into the
-// tile while it was full screen -- at the app's own size or at Fill, which Fit to Window leaves out. It does not take its tile back, so the windows
+// tile while it was full screen -- at Fill (the app's own Fill, or Fill with New Windows Open at Fill), which Fit to Window leaves out (381d: an own
+// size other than Fill is tiled as a new window). It does not take its tile back, so the windows
 // left close it up at once, and its later quit changes nothing more, on every engine (our Stage Manager engine: DMSMFitBackFree). From the green
 // light's way back (DMWindowLayout, at the light) and from the free mark (DMMarkFreeWindow: its window opened some other way, its Dock icon). Before,
 // the green light's way back ended the record (the other window kept its half next to the empty one for good), and after its Dock icon the tile
@@ -4759,12 +4760,13 @@ static void DMCascadeStage(UIView *stage) {
     // the cascade below keeps 1.8.2.2's own place (review P2-4: Aerial 3.0 does not reopen a window at our last frame, so holding one is no sign
     // that it stands there; with the new switches off the cascade is 1.8.2.2's).
     // (App Window Sizes, 1.8.8: an app at Fill of its own is put there the same way, Open at Fill on or off; an app with another size of its own is
-    //  not, Open at Fill on or not -- its own size wins, common/AppWindowSize.h MSBDOpeningSize; with no entry the switch decides as before)
+    //  not, Open at Fill on or not -- its own size wins, common/AppWindowSize.h MSBDOpeningSize; with no entry the switch decides as before. 381d:
+    //  such a window is not free -- Fit to Window tiles it below like any other window; only Fill is left out)
     BOOL own = ownPlace || (DMActiveEngine() == DMEngineAerial && DMOpensAtOwnPlace(me));
     BOOL atFill = MSBDNewWindowAtFill(MSBDOpeningSize(app, gWindowSizeChoice, gNewWindowsFill) == kMSBDOpenFill, own, preLaunched);
     // (a window of the app a full-screen record names opening here, not free: the app is back as a window -- the record ends when it keeps no way
-    //  back (App Window Sizes' forget), else it is marked so: DMFitFullScreenOpensNew, the review of G1-G2; free, at Fill or at the app's own size,
-    //  it closes the tile up at the free mark below instead, KT's decision c)
+    //  back (App Window Sizes' forget), else it is marked so: DMFitFullScreenOpensNew, the review of G1-G2; free, at Fill, it closes the tile up
+    //  at the free mark below instead, KT's decision c)
     if (!fitOn || !MSBDOpensFree(app, gNewWindowsFill, own, preLaunched)) DMFitFullScreenOpensNew(me);
     if (atFill) {
         DM_FEATURE_MARK("new-windows-fill-adopt");
@@ -4781,12 +4783,6 @@ static void DMCascadeStage(UIView *stage) {
         DMLog([NSString stringWithFormat:@"[cascade] %@ opens at Fill %@ (%@%@)", me, NSStringFromCGRect(usable), MSBDAppSizeValid(app) ? @"its own size, App Window Sizes" : @"New Windows Open at Fill", fitOn ? @"; Fit to Window leaves it out" : @""]);
         return;
     }
-    // App Window Sizes (1.8.8, design 1.3): a window opening at its app's own size -- no place of its own, not asked for -- is left out of Fit's
-    // tiles, as one at Fill is (no tile taken from the others, no side question before its launch: DMThirdWindowSides), but first kept off the
-    // other windows by the one cascade rule, as our Stage Manager engine's join does (cascade, then free): to regularWindow at once, marked free
-    // there once MSBDWindowCascadeIn has picked its place. Two apps at iPhone: the second one cascade step from the first, both title bars in sight.
-    BOOL ownSizeOpening = fitOn && !atFill && MSBDOpensFree(app, gNewWindowsFill, own, preLaunched);
-    if (ownSizeOpening) goto regularWindow;
     if (fitOn && [gFreeWindows containsObject:me]) goto regularWindow;   // (a free window, No Fit)
     if (fitOn) {
         if (!gFitGroup) gFitGroup = [NSMutableArray array];
@@ -4861,7 +4857,7 @@ static void DMCascadeStage(UIView *stage) {
         gFitGroup = nil; gFitSlots = nil;   // Fit to Window is off: nothing is tiled any more
     }
 regularWindow:;
-    if ([gFreeWindows containsObject:me] && !ownSizeOpening) return;   // (No Fit: it stays in the middle, where it was opened, even over the tiles)
+    if ([gFreeWindows containsObject:me]) return;   // (No Fit: it stays in the middle, where it was opened, even over the tiles)
 
     // Kept off the other windows by the engines' one rule (common/WindowSize.h MSBDWindowCascadeIn, our Stage Manager engine's too: DMSMJoinAttributes):
     // over another window it is moved on 50 pt right and 44 down a step, or up and left, until its corner is clear of every other window's, inside
@@ -4874,11 +4870,6 @@ regularWindow:;
     for (UIView *o in others) if (nOthers < 32) otherFrames[nOthers++] = o.frame;
     int how = MSBDCascadeStays;
     CGRect pick = MSBDWindowCascadeIn(base, otherFrames, nOthers, usable, ownPlace, &how);
-    if (ownSizeOpening) {   // (App Window Sizes: its place picked, it is a free window -- Fit to Window leaves it out, as Stage Manager's join marks it)
-        DM_FEATURE_MARK("app-window-size-free");
-        DMMarkFreeWindow(me);
-        DMLog([NSString stringWithFormat:@"[cascade] %@ opens at its own size (App Window Sizes %s) at %@: cascaded, Fit to Window leaves it out", me, MSBDAppSizeName(app), NSStringFromCGRect(pick)]);
-    }
     if (how == MSBDCascadeOwnKept) {
         DM_FEATURE_MARK("cascade-keeps-own-place");
         DMLog([NSString stringWithFormat:@"[cascade] %@ came back at its own last place %@: kept there", me, NSStringFromCGRect(base)]);
@@ -5727,7 +5718,7 @@ static BOOL DMThirdWindowSides(NSString *bundleID, NSString **leftOut, NSString 
     DMEngine engine = DMActiveEngine();
     if (!bundleID.length || (engine != DMEngineAerial && engine != DMEngineZetsu && engine != DMEngineMilkyWay) || !DMFitEnabled() || DMStageForBundle(bundleID) || DMAppNeedsFullScreen(bundleID)) return NO;
     if (gSidePromptCtx && ![gSidePromptCtx[@"decided"] boolValue]) return NO;   // (a question is already up)
-    if (!MSBDFitTakesOpening(YES, MSBDOpensFree(DMAppSizeOf(bundleID), gNewWindowsFill, DMOpensAtOwnPlace(bundleID), NO))) return NO;   // (it opens at Fill or at its own size, App Window Sizes: Fit leaves it out, no question)
+    if (!MSBDFitTakesOpening(YES, MSBDOpensFree(DMAppSizeOf(bundleID), gNewWindowsFill, DMOpensAtOwnPlace(bundleID), NO))) return NO;   // (it opens at Fill -- App Window Sizes Fill, or Open at Fill: Fit leaves it out, no question; 381d)
     NSMutableArray<UIView *> *open = [NSMutableArray array];
     for (UIView *st in DMAerialStages()) if (DMStageTakesPartInFit(st) && ![DMStageBundle(st) isEqualToString:bundleID]) [open addObject:st];
     if (open.count != 2) return NO;

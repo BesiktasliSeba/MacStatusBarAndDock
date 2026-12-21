@@ -32,7 +32,6 @@
 - (NSString *)identifier;
 - (void)setIdentifier:(NSString *)identifier;
 - (void)setProperty:(id)value forKey:(NSString *)key;
-- (id)propertyForKey:(NSString *)key;
 - (long long)cellType;
 @end
 @interface PSListController : UIViewController @end
@@ -52,20 +51,6 @@ static uint64_t HBPillState(void) {
     if (!token) notify_register_check("com.besiktasliseba.machomebar.pill", &token);
     uint64_t v = 0; notify_get_state(token, &v);
     return v;
-}
-#import "../common/StageManagerAvailable.h"
-#import "../common/HomeBarFooter.h"   // (304b: with Stage Manager iPadOS makes a home bar only for a window in full screen -- the switch says so)
-// The Home Bar switch's footer in the main list (15-17): on the group of the block the switch sits in (Apple's, with Bluetooth), only when that group
-// has no footer of Apple's; the block found by the rows' cell types (MSBDMLCellTypes: never the row Settings fills in on its own queue). Main thread,
-// while the list is handed out, before any table shows it.
-static void MSHomeBarFooterPut(id list, NSArray *specs, NSUInteger row) {
-    NSString *text = MSBDHomeBarFooterFor((long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion, MSBDStageManagerAvailable(), HBPillState());
-    if (!text) return;
-    NSInteger g = MSBDHomeBarFooterGroup(MSBDMLCellTypes(list, specs), (NSInteger)row);
-    if (g == NSNotFound) return;
-    PSSpecifier *group = specs[(NSUInteger)g];
-    if (!MSBDMLReadable(list, group) || !MSBDHomeBarFooterMayPut([group propertyForKey:@"footerText"], text)) return;
-    [group setProperty:text forKey:@"footerText"];
 }
 
 #import "../common/SSHSwitch.h"   // (SSH's state, asking and its notification: one logic for this row, the menu bar and the Control Center control)
@@ -284,8 +269,7 @@ static void MSResyncSidebar(id controller) {
             PSSpecifier *hb = [PSSpecifier preferenceSpecifierNamed:@"Home Bar" target:self set:@selector(dm_setHomeBar:specifier:) get:@selector(dm_homeBarEnabled:) detail:nil cell:6 edit:nil];
             [hb setIdentifier:kHomeBarSwitchID];
             [hb setProperty:HomeBarIcon() forKey:@"iconImage"];
-            [specs insertObject:hb atIndex:next];
-            MSHomeBarFooterPut(self, specs, next++);   // (Stage Manager iPads, 16: where iPadOS shows the home bar)
+            [specs insertObject:hb atIndex:next++];
         }
         if (MSPointerDeviceAttached()) [specs insertObject:MSPointerRowSpecifier(self) atIndex:next++];   // Pointer: only with a trackpad or mouse
         if (MSKeyboardAttached()) [specs insertObject:MSKeyboardRowSpecifier(self) atIndex:next];   // Keyboard: only with a hardware keyboard

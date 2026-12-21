@@ -89,6 +89,7 @@ int main(int argc, char **argv) {
         base.laTimersListed = YES;          // (Live Activities' timers proven on this iPadOS: the Activities page has its Timers row)
         base.laAppsListed = YES;            // (... and other apps' activities: its Apps row)
         base.recentStripOS = YES;           // (15: the recent windows strip's iPadOS, whatever the Mac running this test is)
+        base.keyboardPillOS = YES;          // (15: Keyboard Button in Status Bar's iPadOS, whatever the Mac running this test is)
         Shows(base, @"as installed", B, @[@"MacStatusBar", @"Show Seconds", @"Wi-Fi Menu", @"Battery Menu", @"Control Center Style", @"Hide Grabber", @"Banner Style"], @[@"Control Center"]);
         Shows(base, @"as installed", O, @[@"Crash Reporter", @"Recent Crash Reports", @"Include Background Daemon Crashes", @"Report a Problem…", @"Show in App Library"], @[]);
         Shows(base, @"as installed", W, @[@"Window Size", @"Double-Tap a Title Bar to", @"New Windows Open at Fill", @"Drag a Corner into a Window", @"Windows Behind Full-Screen Apps", @"Resize Handles", @"Tint Resize Handles", @"Show Resize Handles", @"Home Minimizes Windows", @"Mac Switcher", @"Keep Tailspin Off", @"Prewarm Apps"],
@@ -107,6 +108,19 @@ int main(int argc, char **argv) {
           Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"no Group Notifications by App (an iPadOS with no host): only that one row more goes"); }
         Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 5, [NSString stringWithFormat:@"as installed: only the five rows the pages leave out go (Stage Manager's left-edge swipe among them, and Fix View to First Page, 305; %lu of %lu listed)",
                                                                     (unsigned long)MSBDOwnRowsShown(gAll, base).count, (unsigned long)gAll.count]);
+        {   // Keyboard Button in Status Bar -- offered and run on iPadOS 15 only (the pill DMPlaceKeyboardPillIn moves); left out on 16-18 where the switch would do nothing
+            MTIEntry *kb = Row(B, @"Keyboard Button in Status Bar");
+            Expect(kb && [kb.key isEqualToString:@"tidyKeyboardPill"] && [kb.groupID isEqualToString:@"KEYBOARD_PILL_GROUP"],
+                   [NSString stringWithFormat:@"index: Keyboard Button in Status Bar in KEYBOARD_PILL_GROUP, by its key (key %@, group %@)", kb.key, kb.groupID]);
+            Expect(MSBDKeyboardPillOS(15) && !MSBDKeyboardPillOS(14) && !MSBDKeyboardPillOS(16) && !MSBDKeyboardPillOS(17) && !MSBDKeyboardPillOS(18),
+                   @"KeyboardPillRule: offered on iPadOS 15 only (14 and 16-18 out)");
+            Expect(MSBDKeyboardPillOn(true, 15) && !MSBDKeyboardPillOn(false, 15) && !MSBDKeyboardPillOn(true, 16) && !MSBDKeyboardPillOn(true, 17) && !MSBDKeyboardPillOn(true, 18),
+                   @"KeyboardPillRule: stored value applies on iPadOS 15 only, off on 16-18");
+            Expect(Listed(base, B, @"Keyboard Button in Status Bar"), @"iPadOS 15 (keyboardPillOS = YES): Keyboard Button in Status Bar listed");
+            MSBDOwnPages t = base; t.keyboardPillOS = NO;
+            Expect(!Listed(t, B, @"Keyboard Button in Status Bar"), @"iPadOS 16-18 (keyboardPillOS = NO): Keyboard Button in Status Bar left out (a switch that would do nothing)");
+            Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"iPadOS 16-18: only the Keyboard Button row goes (the search leaves it out)");
+        }
 
         MSBDOwnPages s = base; s.ccStyle = kMSBDCCStyleBigSurCenter;   // (1.8.0: the rows go with the Control Center Style)
         Shows(s, @"BigSurCenter", B, @[@"Control Center Style", @"Control Center"], @[@"Hide Grabber"]);

@@ -73,7 +73,8 @@ mtf "the phone not scaled (the M1 in landscape: 393 wide, cut at the desktop)" '
 mtf "the minimum dropped (a 289 pt phone on the iPad 2)" 's/fmax\(appW, min\.width\)/appW/; s/fmax\(appH \+ bar, min\.height\)/appH + bar/'
 mtf "Medium as the 66% x 74% share (the internal medium layout)" 's/case MSBDAppSizeMedium: return MSBDWindowSizeDefault;/case MSBDAppSizeMedium: return 3;/; s/(        case kMSBDOpenIPhone: return MSBDWindowPhoneIn\(u, bar, min\);\n)/$1        case 3: return MSBDWindowMinSlotOf(MSBDWindowShareIn(u, 0.66, 0.74), 0, u, min);\n/'
 mtf "no entry changing 1.8.7's answer (Open at Fill not read)" 's/default: return fillOn \? kMSBDOpenFill : windowSize;/default: return windowSize;/'
-mtf "no entry's free window not 1.8.7's (Open at Fill not read)" 's/\(MSBDAppSizeValid\(app\) \|\| fillOn\)/MSBDAppSizeValid(app)/'
+mtf "381d: the published rule back (an app's own size left out of Fit's tiles)" 's/return !ownPlace && !askedFor && MSBDOpeningSize\(app, MSBDWindowSizeDefault, fillOn\) == kMSBDOpenFill;/return !ownPlace \&\& !askedFor \&\& (MSBDAppSizeValid(app) || fillOn);/'
+mtf "381d: the app's own Fill not free (Open at Fill alone read)" 's/MSBDOpeningSize\(app, MSBDWindowSizeDefault, fillOn\) == kMSBDOpenFill/fillOn/'
 mtf "Aerial 3.0: an app at Medium taken as plain Default" 's/return !MSBDAppSizeValid\(app\) && !fillOn/return (!MSBDAppSizeValid(app) || app == MSBDAppSizeMedium) && !fillOn/'
 mtf "the change list answering the first read's bundles (the baseline not kept)" 's/    if \(!baselineSet\) return CFArrayCreate\(kCFAllocatorDefault, NULL, 0, &kCFTypeArrayCallBacks\);\n//'
 mtf "a NULL table read as {} (a slip forgets every app)" 's/    if \(!before \|\| !after\) return out;/    if (!after) return out;\n    if (!before) before = CFDictionaryCreate(kCFAllocatorDefault, NULL, NULL, 0, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);/'
@@ -113,9 +114,9 @@ sites=(
 "  ... the one window: Default the center layout, Small and Large Window Size's as in 1.8.7, iPhone the phone under our 24 pt bar with the engines' minimum, in the same desktop; Window Size's other uses ask Window Size alone|c_window"
 "no DMOpeningWindowFrame() left: every opening site of Aerial, Zetsu and MilkyWay4 asks DMOpeningWindowFrameFor with its app (MilkyWay4's new window, Zetsu's adopt, the green light's way back, Aerial's cascade, its windowed launch and its warm start)|c_sites"
 "the side question's launches, No Fit's window and the layouts ask no app size (Window Size's own, 1.2)|c_notsites"
-"DMCascadeStage: the app's size read once; Aerial 3.0 keeps its own frame only at Window Size's plain Default; the Fill branch by the rule (an app at Fill too); an own-size opening goes to regularWindow, is let through its first line and is marked free only after MSBDWindowCascadeIn has picked its place (1.3: cascade, then free)|c_cascade"
+"DMCascadeStage: the app's size read once; Aerial 3.0 keeps its own frame only at Window Size's plain Default; the Fill branch by the rule (an app at Fill too) and its free mark under Fit; no own-size branch: an app's own size other than Fill is tiled by Fit like any other window (381d); No Fit's free windows stay free|c_cascade"
 "the way back with no last place still reaches DMCascadeStage on every flavour: Aerial 3.0's DMStyleStage asNew, Aerial 5.x's new stage, Zetsu's adopt, MilkyWay4's 0.6 s call (1.5)|c_wayback"
-"no side question for an app with its own size: DMThirdWindowSides asks MSBDOpensFree (with no entry MSBDNewWindowAtFill exactly)|c_side"
+"no side question for a window that opens at Fill, as on the other engines (381d: an app's own size other than Fill is asked like any other window): DMThirdWindowSides asks MSBDOpensFree (with no entry MSBDNewWindowAtFill exactly)|c_side"
 "the green light keeps the window's place on Aerial and Zetsu as on MilkyWay4: DMRememberStageFrame after the context menu's wait and before the closing mark; their only caller is DMStageLightAction's green branch (1.9, amendment 6)|c_green"
 "the prefs read: DMLoadPrefs reads appWindowSizes through the read rule only (MSBDAppSizesRead), the first read sets the baseline and forgets nothing (MSBDAppSizesToForget with gAppSizesRead, set after), the table never nil after it, each changed app to the forget|c_load"
 "DMAppSizeOf: one lookup in the table, none with the crash guard's piece off (read once, appWindowSizes); the load reads and forgets nothing then|c_piece"
@@ -159,12 +160,14 @@ c_cascade() {
   f1 'static void DMCascadeStage(UIView *stage) {' "$1" > "$W/cs" && [ "$(grep -c 'DMAppSizeOf(' "$W/cs")" = 1 ] && grep -qF '    int app = DMAppSizeOf(me);' "$W/cs" \
     && grep -qF 'BOOL a3Sized = gAerialFlavor == 3 && DMActiveEngine() == DMEngineAerial && !MSBDOpeningIsPlainDefault(app, gWindowSizeChoice, gNewWindowsFill) && !gLastWindowFrames[me];' "$W/cs" \
     && grep -qF 'BOOL atFill = MSBDNewWindowAtFill(MSBDOpeningSize(app, gWindowSizeChoice, gNewWindowsFill) == kMSBDOpenFill, own, preLaunched);' "$W/cs" \
-    && grep -qF 'BOOL ownSizeOpening = fitOn && !atFill && MSBDOpensFree(app, gNewWindowsFill, own, preLaunched);' "$W/cs" \
-    && order '    if (atFill) {' 'BOOL ownSizeOpening = ' "$W/cs" && order '    if (ownSizeOpening) goto regularWindow;' 'if (fitOn && [gFreeWindows containsObject:me]) goto regularWindow;' "$W/cs" \
+    && awk '/    BOOL atFill = MSBDNewWindowAtFill\(/{a=NR} /    if \(!fitOn \|\| !MSBDOpensFree\(app, gNewWindowsFill, own, preLaunched\)\) DMFitFullScreenOpensNew\(me\);/{o=NR} /    if \(atFill\) \{/{f=NR} END{exit !(a && o > a && f > o)}' "$W/cs" \
+    && awk '/    if \(atFill\) \{/{f=1} f{print} f && /^    }$/{exit}' "$W/cs" | grep -qF 'if (fitOn) DMMarkFreeWindow(me);' \
+    && order '    if (atFill) {' 'if (fitOn && [gFreeWindows containsObject:me]) goto regularWindow;' "$W/cs" \
     && order 'if (fitOn && [gFreeWindows containsObject:me]) goto regularWindow;' '    if (fitOn) {' "$W/cs" \
-    && awk '/^regularWindow:;$/ {getline; print; exit}' "$W/cs" | grep -qxF '    if ([gFreeWindows containsObject:me] && !ownSizeOpening) return;   // (No Fit: it stays in the middle, where it was opened, even over the tiles)' \
-    && awk '/CGRect pick = MSBDWindowCascadeIn\(base, otherFrames, nOthers, usable, ownPlace, &how\);/ {p=NR} /DMMarkFreeWindow\(me\);/ && p && !m {m=NR} /if \(how == MSBDCascadeOwnKept\) \{/ && p {k=NR} END {exit !(p && m > p && k > m)}' "$W/cs" \
-    && awk '/^regularWindow:;$/ {r=1} r && /DMMarkFreeWindow\(me\)/ {n++} END {exit !(n == 1)}' "$W/cs" && awk '/    if \(ownSizeOpening\) \{/ {getline; getline; print; exit}' "$W/cs" | grep -qF 'DMMarkFreeWindow(me);'
+    && ! grep -q 'ownSizeOpening\|app-window-size-free' "$W/cs" \
+    && awk '/^regularWindow:;$/ {getline; print; exit}' "$W/cs" | grep -qxF '    if ([gFreeWindows containsObject:me]) return;   // (No Fit: it stays in the middle, where it was opened, even over the tiles)' \
+    && awk '/^regularWindow:;$/ {r=1} r && /DMMarkFreeWindow\(me\)/ {n++} END {exit !(n == 0)}' "$W/cs" \
+    && awk '/CGRect pick = MSBDWindowCascadeIn\(base, otherFrames, nOthers, usable, ownPlace, &how\);/ {p=NR} /if \(how == MSBDCascadeOwnKept\) \{/ {k=NR} /^regularWindow:;$/ {r=NR} END {exit !(r && p > r && (!k || k > p))}' "$W/cs"
 }
 c_wayback() {
   f1 'static void DMStyleStage(UIView *stage) {' "$1" | grep -qF 'dispatch_async(dispatch_get_main_queue(), ^{ if (asNew) DMCascadeStage(stage); DMBeginStageEntrance(stage, inner); });' \
@@ -268,9 +271,9 @@ sites+=(
 "Stage Manager's opening frame: the app's own size first, else the display's Open at Fill, else its Window Size (both by the display it joins, the per-display layer); Fill the Fill layout, the rest DMSMNewWindowFrameAt|c3_opening"
 "  ... the window: Default, Small and Large Window Size's (1.8.7's), iPhone the phone under our 24 pt bar with Stage Manager's minimum; DMSMNewWindowFrameIn (No Fit's place) that display's Window Size alone|c3_window"
 "  ... built from StatusBar.x as it is and run on the iPad's and the TVs' desktops: 1.8.7's window with no entry on every display and input, each choice's window on each display (the TV's 393 x 876 and 320 x 432 phones), a wider minimum, no desktop|c3_behave"
-"the join's fresh window asks DMSMOpeningFrameIn with its app (a second window of the app too) and the display it joins; cascaded, then marked free under Fit when it opens at Fill or the app's own size; the log names the app's size|c3_join"
+"the join's fresh window asks DMSMOpeningFrameIn with its app (a second window of the app too) and the display it joins; cascaded, then marked free under Fit when it opens at Fill (381d: an app's own size other than Fill is tiled); the log names the app's size|c3_join"
 "the way back with no place still joins as a new window (DMSMToggleZoom), the TV's Mac Switcher join through DMSMJoinAttributesOn|c3_wayback"
-"no side question for an app with its own size on Stage Manager: DMSMFitAsksAbout asks MSBDOpensFree (the iPad's Open at Fill: Fit is the iPad's)|c3_side"
+"no side question for a window that opens at Fill on Stage Manager (381d: an app's own size other than Fill is asked like any other window): DMSMFitAsksAbout asks MSBDOpensFree (the iPad's Open at Fill: Fit is the iPad's)|c3_side"
 "the places before full screen of an app's windows go in one place (DMSMForgetPlacesOf: memory only, gSMPreZoom and gSMPreZoomPlaces); its app's quit writes the whole state as before (DMSMForgetApp's rest unchanged)|c3_forgetof"
 "the forget on change on Stage Manager: DMSMForgetPlacesOf then the file's preZoom only, the tile for full screen (gSMFitWentFull, the arrangement only when the app's window left it); from DMAppSizeForgetPlace with every engine; nothing else (minimized and free marks, turn notes, Fit's open arrangement, stages)|c3_smforget"
 "  ... and the behind-the-Dock mark of each window whose place before full screen it forgets (review R1: its keys read before DMSMForgetPlacesOf); DMSMForgetPlacesOf, which an app's quit shares, takes none (the quit hands its marks to the turn's forget with its windows' turn records, 1.8.8 H5: test-smturnclosed)|c3_behind"
@@ -644,13 +647,15 @@ smtf "Zetsu's adopt left on Window Size" S 's/lastPlace.CGRectValue : DMOpeningW
 smtf "Aerial's windowed launch left on Window Size" S 's/CGRect target = DMOpeningWindowFrameFor\(bundleID\);   \/\/ \(where a new window opens/CGRect target = DMNewWindowFrame();   \/\/ (where a new window opens/'
 smtf "the opening frame with Open at Fill winning over the app's size" S 's/    if \(s == kMSBDOpenFill\) \{\n        DM_FEATURE_MARK\("new-windows-fill"\);/    if (s == kMSBDOpenFill || gNewWindowsFill) {\n        DM_FEATURE_MARK("new-windows-fill");/'
 smtf "the iPhone window without the engines' minimum" S 's/MSBDWindowPhoneIn\(u, kMSBDWindowBarHeight, MSBDWindowMinSize\(\)\)/MSBDWindowPhoneIn(u, kMSBDWindowBarHeight, CGSizeZero)/'
-smtf "Fit still tiling an app with its own size (no own-size branch)" S 's/    if \(ownSizeOpening\) goto regularWindow;\n//'
-smtf "the free mark before the cascade (1.8.7's return: marked at once, never cascaded)" S 's/    if \(ownSizeOpening\) goto regularWindow;/    if (ownSizeOpening) { DMMarkFreeWindow(me); goto regularWindow; }/; s/    if \(\[gFreeWindows containsObject:me\] && !ownSizeOpening\) return;/    if ([gFreeWindows containsObject:me]) return;/'
-smtf "the own-size window never marked free (Fit tiles it at the next window)" S 's/        DM_FEATURE_MARK\("app-window-size-free"\);\n        DMMarkFreeWindow\(me\);\n/        DM_FEATURE_MARK("app-window-size-free");\n/'
+smtf "an own-size branch back in the cascade (381d reverted: an app's own size left out of Fit's tiles)" S 's/    if \(fitOn && \[gFreeWindows containsObject:me\]\) goto regularWindow;   \/\/ \(a free window, No Fit\)/    BOOL ownSizeOpening = fitOn \&\& !atFill \&\& MSBDOpensFree(app, gNewWindowsFill, own, preLaunched);\n    if (ownSizeOpening) goto regularWindow;\n    if (fitOn \&\& [gFreeWindows containsObject:me]) goto regularWindow;   \/\/ (a free window, No Fit)/'
+smtf "the Fill free mark gone (a window at Fill tiled or cascaded)" S 's/        if \(fitOn\) DMMarkFreeWindow\(me\);\n//'
+smtf "the cascade's full-screen record check using atFill instead of MSBDOpensFree" S 's/    if \(!fitOn \|\| !MSBDOpensFree\(app, gNewWindowsFill, own, preLaunched\)\) DMFitFullScreenOpensNew\(me\);/    if (!fitOn || !atFill) DMFitFullScreenOpensNew(me);/'
+smtf "a free mark added after the cascade (marked too late, after regularWindow)" S 's/(    CGRect pick = MSBDWindowCascadeIn\(base, otherFrames, nOthers, usable, ownPlace, &how\);\n)/$1    if (fitOn) DMMarkFreeWindow(me);\n/'
+smtf "No Fit windows let through the return (an own-size window freed by the user not kept where it opened)" S 's/    if \(\[gFreeWindows containsObject:me\]\) return;   \/\/ \(No Fit/    if ([gFreeWindows containsObject:me] \&\& !MSBDAppSizeValid(app)) return;   \/\/ (No Fit/'
 smtf "Aerial 3.0 taking an app at Medium for plain Default (its own frame kept)" S 's/!MSBDOpeningIsPlainDefault\(app, gWindowSizeChoice, gNewWindowsFill\)/(gWindowSizeChoice != MSBDWindowSizeDefault || gNewWindowsFill)/'
 smtf "the Fill branch on the switch alone (an app at Fill not put there)" S 's/BOOL atFill = MSBDNewWindowAtFill\(MSBDOpeningSize\(app, gWindowSizeChoice, gNewWindowsFill\) == kMSBDOpenFill, own, preLaunched\);/BOOL atFill = MSBDNewWindowAtFill(gNewWindowsFill, own, preLaunched);/'
 smtf "Aerial 5.x's way-back DMCascadeStage (SB:35282) dropped" S 's/if \(DMAerialGreenOpensNew\(bundle\)\) \{ DM_FEATURE_MARK\("aerial-green-new-window"\); DMCascadeStage\(stage\); \}/if (DMAerialGreenOpensNew(bundle)) { DM_FEATURE_MARK("aerial-green-new-window"); }/'
-smtf "the side question still asked for an app with its own size" S 's/MSBDOpensFree\(DMAppSizeOf\(bundleID\), gNewWindowsFill, DMOpensAtOwnPlace\(bundleID\), NO\)/MSBDNewWindowAtFill(gNewWindowsFill, DMOpensAtOwnPlace(bundleID), NO)/'
+smtf "the side question not asking the shared free rule (an app at Fill asked, or Fill with no entry missed)" S 's/MSBDOpensFree\(DMAppSizeOf\(bundleID\), gNewWindowsFill, DMOpensAtOwnPlace\(bundleID\), NO\)/MSBDNewWindowAtFill(gNewWindowsFill, DMOpensAtOwnPlace(bundleID), NO)/'
 smtf "Aerial's green without the record (A7 b's 1.8.7 hole)" S 's/    DMRememberStageFrame\(stage\);\n    objc_setAssociatedObject\(stage, kStageClosingKey/    objc_setAssociatedObject(stage, kStageClosingKey/'
 smtf "Zetsu's green without the record" S 's/    DMRememberStageFrame\(\(UIView \*\)w\);\n//'
 smtf "Aerial's record after the closing mark (DMRememberStageFrame refuses then)" S 's/    DMRememberStageFrame\(stage\);\n(    objc_setAssociatedObject\(stage, kStageClosingKey, \@YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC\);[^\n]*\n)/$1    DMRememberStageFrame(stage);\n/'
@@ -684,9 +689,9 @@ smtf "the phone not under our title bar" S 's/return MSBDWindowPhoneIn\(u, kSMBa
 smtf "the join left on 1.8.7's window (Window Size and Open at Fill, no app)" S 's/CGRect opening = DMSMOpeningFrameIn\(bundle, u, scr, onDisplay, &atFill\);/atFill = MSBDNewWindowAtFill(DMNewWindowsFillFor(onDisplay), false, false); CGRect opening = atFill ? DMSMLayoutFrameIn(\@"fill", u, scr) : DMSMNewWindowFrameIn(u, scr, onDisplay);/'
 smtf "the TV's join asked for no display (the iPad's)" S 's/DMSMOpeningFrameIn\(bundle, u, scr, onDisplay, &atFill\)/DMSMOpeningFrameIn(bundle, u, scr, nil, &atFill)/'
 smtf "the join's app read from the window's key (a second window of the app at Window Size)" S 's/                int app = DMAppSizeOf\(bundle\);/                int app = DMAppSizeOf(key);/'
-smtf "Fit still tiling a window at the app's own size on Stage Manager" S 's/BOOL opensFree = MSBDOpensFree\(app, DMNewWindowsFillFor\(onDisplay\), false, false\);/BOOL opensFree = atFill;/'
+smtf "Stage Manager's join free test not the shared rule (opensFree not MSBDOpensFree)" S 's/BOOL opensFree = MSBDOpensFree\(app, DMNewWindowsFillFor\(onDisplay\), false, false\);/BOOL opensFree = atFill;/'
 smtf "the free mark before the cascade on Stage Manager" S 's/(                if \(opensFree && DMFitEnabled\(\)\) \{[^\n]*\n)//; s/(                CGRect others\[32\]; int n = 0;\n)/                if (opensFree && DMFitEnabled()) { if (!gSMFreeWindows) gSMFreeWindows = [NSMutableSet set]; [gSMFreeWindows addObject:key]; }\n$1/'
-smtf "the side question still asked for an app with its own size on Stage Manager" S 's/MSBDOpensFree\(DMAppSizeOf\(DMSMKeyBundle\(bundle\)\), gNewWindowsFill, DMSMOpensAtOwnSize\(bundle\), NO\)/MSBDNewWindowAtFill(gNewWindowsFill, DMSMOpensAtOwnSize(bundle), NO)/'
+smtf "Stage Manager's side question not asking the shared free rule (an app at Fill asked, or Fill with no entry missed)" S 's/MSBDOpensFree\(DMAppSizeOf\(DMSMKeyBundle\(bundle\)\), gNewWindowsFill, DMSMOpensAtOwnSize\(bundle\), NO\)/MSBDNewWindowAtFill(gNewWindowsFill, DMSMOpensAtOwnSize(bundle), NO)/'
 smtf "the way back with no place not joining as a new window" S 's/back = DMSMJoinAttributes\(wk, attrs, YES, t - 1, stage\);/back = nil;/'
 smtf "No Fit's place at the app's size (Window Size's other use)" S 's/\? DMSMNewWindowFrameIn\(u, scr, identity\) : MSBDWindowNoFitIn/? DMSMOpeningFrameIn(nil, u, scr, identity, NULL) : MSBDWindowNoFitIn/'
 smtf "the Stage Manager forget leaving gSMPreZoomPlaces" S 's/    for \(NSString \*k in \[DMSMPreZoomPlaces\(\) allKeys\]\) if \(\[DMSMKeyBundle\(k\) isEqualToString:bundle\]\) \{ \[gSMPreZoomPlaces removeObjectForKey:k\]; placesGone = YES; \}\n//'
@@ -752,7 +757,7 @@ c4sites=(
 "  ... the Windows & Multitasking page: the count from the stored list as SpringBoard reads it (\"2 Apps\", \"1 App\", none nothing), its row reloaded each time the page appears (amendment 4)|c4_count"
 "  ... shown wherever Window Size is, on the page and in the search: the rules take the row as Window Size's (MSBDRowRuleKey at the rule's top and at both of the page's engine checks)|c4_rules"
 "the texts: Window Size's page and the TV's Window Size row say apps in App Window Sizes open at their own size; New Windows Open at Fill's paragraph ends \"Apps with their own size open at that size.\", the plist's and the page's words the same|c4_texts"
-"the list: the apps by name, each a link to its page with its size on the right and its icon; one not installed by its bundle id with \"Not Installed\" under it (amendment 5: the Go menu's place); the list's footer the two sentences, its group (header and footer) only with apps in it|c4_list"
+"the list: the apps by name, each a link to its page with its size on the right and its icon; one not installed by its bundle id with \"Not Installed\" under it (amendment 5: the Go menu's place); the list's footer the three sentences (381d: Fit to Window tiles them, except at Fill), its group (header and footer) only with apps in it|c4_list"
 "Add App: AltList's single-app picker by NSClassFromString only, as Custom Shortcuts' App row (Visible apps, the search bar, a getter that checks no app); no ATL class subclassed, named in an interface or category, or made at run time; no AltList in the Makefile|c4_altlist"
 "  ... without the picker's class no Add App row and no footer of its own; 200 apps listed: the row greyed with \"You can add up to 200 apps.\"; an empty list: Add App's own line, \"Apps you add here open at their own size instead of Window Size.\"|c4_noaltlist"
 "  ... the selection writes nothing: the app kept, once per opening of the picker (a second call ignored, amendment 3), and its page opened only from the list settled, never in the setter's turn (dispatch_async) nor from viewDidAppear itself (it queues the settled opener); the settled opener the only push, the pick cleared before it; a tap on any row of the list drops a waiting pick|c4_setter"
@@ -808,7 +813,7 @@ PY
 c4_list() {
   f1 '- (NSMutableArray *)specifiers {' <(awk '/^@implementation MSBAppSizesController/{f=1} f' "$1/A") > "$1/ls" && [ -s "$1/ls" ] \
     && grep -qF 'NSDictionary *listed = MSBASListed(), *installed = MSBASInstalledApps();' "$1/ls" \
-    && python3 -I -c 'import sys; sys.exit(0 if sys.argv[2] in open(sys.argv[1]).read() else 1)' "$1/ls" $'\t\tif (listed.count) {   // (the list\'s group only with apps in it: its footer points at them)\n\t\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];\n\t\t\t[g setProperty:@"These apps open at their own size instead of Window Size. You can still resize them." forKey:@"footerText"];\n\t\t\t[s addObject:g];\n\t\t}\n' \
+    && python3 -I -c 'import sys; sys.exit(0 if sys.argv[2] in open(sys.argv[1]).read() else 1)' "$1/ls" $'\t\tif (listed.count) {   // (the list\'s group only with apps in it: its footer points at them)\n\t\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:@"Apps"];\n\t\t\t[g setProperty:@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them." forKey:@"footerText"];\n\t\t\t[s addObject:g];\n\t\t}\n' \
     && [ "$(grep -c 'footerText' "$1/ls")" = 3 ] && [ "$(grep -c 'groupSpecifierWithName' "$1/ls")" = 2 ] \
     && grep -qF 'return [(installed[x] ?: x) localizedCaseInsensitiveCompare:(installed[y] ?: y)];' "$1/ls" \
     && grep -qF 'PSSpecifier *r = [PSSpecifier preferenceSpecifierNamed:name ?: b target:self set:NULL get:@selector(msbAppValue:) detail:[MSBAppSizeController class] cell:PSLinkListCell edit:Nil];' "$1/ls" \
@@ -975,11 +980,11 @@ c4mtf "a page opened from Add App with Medium checked (something shown as stored
 c4mtf "the uninstalled row's words changed (not the Go menu's)" A 's/self.detailTextLabel.text = \@"Not Installed";/self.detailTextLabel.text = \@"Missing";/'
 c4mtf "\"Not Installed\" on the right (not under the name)" A 's/return \[super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid specifier:specifier\];/return [super initWithStyle:style reuseIdentifier:rid specifier:specifier];/'
 c4mtf "the list's footer with no apps listed (the finding: \"These apps...\" over nothing)" A 's/\t\tif \(listed.count\) \{[^\n]*\n\t\t\tPSSpecifier \*g = \[PSSpecifier groupSpecifierWithName:\@"Apps"\];\n\t\t\t(\[g setProperty:[^\n]*\n)\t\t\t\[s addObject:g\];\n\t\t\}\n/\t\tPSSpecifier *g = [PSSpecifier groupSpecifierWithName:listed.count ? \@"Apps" : nil];\n\t\t$1\t\t[s addObject:g];\n/'
-c4mtf "the list's footer set outside the apps check" A 's/(\t\t\t\[s addObject:g\];\n\t\t\}\n)/$1\t\t[g setProperty:\@"These apps open at their own size instead of Window Size. You can still resize them." forKey:\@"footerText"];\n/'
+c4mtf "the list's footer set outside the apps check" A 's/(\t\t\t\[s addObject:g\];\n\t\t\}\n)/$1\t\t[g setProperty:\@"These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them." forKey:\@"footerText"];\n/'
 c4mtf "an empty list with no line under Add App" A 's/\t\t\tif \(!listed.count\) \[ag setProperty:[^\n]*\n//'
 c4mtf "Add App's empty-list line shown with apps listed" A 's/if \(!listed.count\) \[ag setProperty:/[ag setProperty:/'
 c4mtf "an em dash in Add App's empty-list line" A 's/Apps you add here open at their own size instead of Window Size\./Apps you add here open at their own size \xE2\x80\x94 not Window Size\'"'"'s./'
-c4mtf "the list's footer one sentence" A 's/These apps open at their own size instead of Window Size. You can still resize them./These apps open at their own size instead of Window Size./'
+c4mtf "the list's footer one sentence" A 's/These apps open at their own size instead of Window Size. With Fit to Window on, they are tiled like other windows, except apps set to Fill. You can still resize them./These apps open at their own size instead of Window Size./'
 c4mtf "the row not right under Window Size" PL 's/(\t\t<dict>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSLinkListCell<\/string>\n\t\t\t<key>detail<\/key>\n\t\t\t<string>MSBAppSizesController<\/string>)/\t\t<dict>\n\t\t\t<key>cell<\/key>\n\t\t\t<string>PSSwitchCell<\/string>\n\t\t<\/dict>\n$1/'
 c4mtf "the row a stored value of its own (a key)" PL 's/(\t\t\t<string>APP_WINDOW_SIZES<\/string>\n)/$1\t\t\t<key>key<\/key>\n\t\t\t<string>appWindowSizes<\/string>\n/'
 c4mtf "the row's count not reloaded when the page appears" P 's/\tif \(sizes\) \[self reloadSpecifier:sizes animated:NO\];\n//'
@@ -988,7 +993,7 @@ c4mtf "the search leaving the row out with Stage Manager (the rule by its own ke
 c4mtf "the Window Behavior footer's code words without the sentence (the plist's and the page's differ)" P 's/ Apps with their own size open at that size.",/",/'
 c4mtf "Window Size's page without the sentence" PL 's/ Apps in App Window Sizes open at their own size.<\/string>/<\/string>/'
 c4mtf "the TV's Window Size footer without the sentence" DR 's/ Apps in App Window Sizes open at their own size."/"/'
-c4mtf "an em dash in the list's footer" A 's/instead of Window Size. You can/instead of Window Size \xE2\x80\x94 you can/'
+c4mtf "an em dash in the list's footer" A 's/instead of Window Size. With Fit to Window on/instead of Window Size \xE2\x80\x94 with Fit to Window on/'
 echo "-- F1's made-to-fail copies (Add App on 18's stack, the A12Z's S1 on 18.5; each must fail the checks):"
 c4mtf "18: the picker read as the stack's last entry itself" A 's/MSBSSPageIn\(vcs.lastObject, MSBASPickerClass\(\)\)/[vcs.lastObject isKindOfClass:MSBASPickerClass()]/'
 c4mtf "18: the list read as its own entry under the picker" A 's/vcs\[vcs.count - 2\] == MSBSSEntryOf\(self, nav\)/vcs[vcs.count - 2] == (id)self/'
@@ -1075,7 +1080,7 @@ else echo "SKIP  9ef0e161 not in this repository"; fi
 # entries past 200 for the caller's log, and returned the empty table for a value of another type without a word (AppWindowSize.h
 # MSBDAppSizesRead). It now reports the type, DMAppSizesLoad logs it once. (2) The smfit trigger listed the green light's windows under "full
 # screen" after they became windows: DMSMFitTick saw a window coming back from full screen only among the windows that take part in the tiles, so
-# one back as a free window (opened again at its app's own size: Fit leaves it out) or as a regular window over the tiles stayed in gSMFitWentFull
+# one back as a free window (opened again at Fill: Fit leaves it out; 381d) or as a regular window over the tiles stayed in gSMFitWentFull
 # until it closed. SMFitPlan.h DMSMFitBackUntiled names them, the tick drops them at its first look. Each check takes <StatusBar.x> <root>: root
 # holds common/ and statusbar/ (the headers of the same tree: this one, a made-to-fail copy, or the files before the fix).
 cat > "$W/f3load-main.m" <<'EOF'

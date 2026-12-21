@@ -93,6 +93,7 @@ static inline UIWindowScene *MSBDMainWindowScene(void) __attribute__((noinline))
 #import "../common/ScrollTurn.h"
 #import "../common/NativeTurn.h"
 #import "../common/WindowSceneRule.h"
+#import "../common/KeyboardPillRule.h"   // (the Keyboard Button's iPadOS gate and stored default, shared with the Settings row and the pref read)
 #import "../common/SmoothDrag.h"
 #import "../common/DisplayPrefs.h"
 #import "../common/MenuBarHeight.h"
@@ -209,7 +210,7 @@ static const void *kMuteIconKey = &kMuteIconKey;
 static const void *kIconsStartKey = &kIconsStartKey, *kIconsRecheckKey = &kIconsRecheckKey;   // (a status bar copy's last status icon start, follow-ups in a row)
 static const void *kIconsBornKey = &kIconsBornKey, *kIconsSlowLookKey = &kIconsSlowLookKey;    // (when the copy was first laid out; a slow look is pending)
 static CGFloat gStatusIconsLeft = 0.0;   // screen x where the Control Center icons start (0 = not known yet)
-static BOOL gTidyKeyboardPill = NO;    // Settings > Keyboard: the keyboard / microphone pill moves to the status bar (experimental: off for new installs)
+static BOOL gTidyKeyboardPill = NO;    // Settings > Keyboard: the keyboard / microphone pill moves to the status bar (iPadOS 15, on by default: common/KeyboardPillRule.h)
 static NSString *gEnginePref = nil;   // "aerial", "milkyway", "zetsu", "off" (no windows at all) or nil
 // Aerial 5.0 (and, per static analysis of its actual binary, likely every build after the 3.0 this integration was built against) renames
 // almost its entire custom method surface to a randomized string on every build -- confirmed directly: only the class names themselves and
@@ -1638,42 +1639,247 @@ static id DMPillFilter(UIColor *color) {
 // The pill is drawn in one of two windows: the system's hosted-keyboard window (full-screen apps; portrait-sized in every orientation) or, while an
 // app is in an Aerial window, Aerial's own keyboard window (screen-sized, its hosted keyboard scene turned inside it). Both are handled the same way;
 // only where the window's own space lies differs (the Aerial one is in screen space).
-static const void *kPillMovedKey = &kPillMovedKey;
+static const void *kPillMovedKey = &kPillMovedKey, *kPillStyleKey = &kPillStyleKey, *kPillSavedLevelKey = &kPillSavedLevelKey, *kPillOurLevelKey = &kPillOurLevelKey, *kPillMenuWasOpenKey = &kPillMenuWasOpenKey, *kPillStandInKey = &kPillStandInKey;
 static CFTimeInterval gPillMovedAt = -100.0;   // when DMPlaceKeyboardPillIn last kept a pill moved (DMPlaceKeyboardPill)
+static BOOL gPillMovedAny = NO;                // any pill window stayed moved on the last pass (guarantees restore even after >5 s screen-off)
+static BOOL gPillMenuOpen = NO;                // an app's context menu for the moved keyboard button is currently open
+static int gPillMenuPid = 0;                   // PID of the app owning the open pill context menu
+static CGFloat gPillTransientFloor = 0.0;      // main-screen visible SBTransientOverlayWindow level + 1.0 from DMMeasureKeyboardHosts
+static int gPillPosNotifyTok = -1, gPillMenuNotifyTok = -1;
+static uint64_t gPillLastPublishedPos = 0ULL;
+static BOOL gPillPassPosActive = NO, gPillPassStandIn = NO;
+static long gPillPassOrientation = 1;
+static CGPoint gPillPassKeyBottom = {0.0, 0.0}, gPillPassStandInKB = {0.0, 0.0}, gPillPassStandInMic = {0.0, 0.0};
+static CGFloat gPillPassStandInScale = 0.52;
+static UIColor *gPillPassStandInTint = nil;
+
+static UIView *DMPillActiveScreenBar(void) {
+    UIWindow *sbw = DMStatusBarWindow();
+    UIScreen *mainScreen = [UIScreen mainScreen];
+    UIView *fallback = nil;
+    for (UIView *c in gCopies) {
+        if (!c || c.hidden || c.alpha < 0.01 || !c.window || c.window.hidden || c.bounds.size.width < 300.0) continue;
+        if (c.window.screen && c.window.screen != mainScreen) continue;
+        if (!CGAffineTransformIsIdentity(c.transform)) continue;
+        if (sbw && c.window == sbw) return c;
+        if (!fallback) fallback = c;
+    }
+    return fallback;
+}
+
+// Reads the left menu titles' end and the leftmost visible right-side status bar item directly from the main status bar copy so companion
+// items placed after dm_layoutLogoBody are respected with normal 8*k bar spacing and menu titles are never overlapped.
+static void DMPillBarNeighbours(CGFloat *outTitlesEnd, CGFloat *outRightLeft) {
+    CGFloat titlesEnd = 0.0, rightLeft = gStatusIconsLeft;
+    UIView *fg = rightLeft > 100.0 ? DMPillActiveScreenBar() : nil;
+    if (fg) {
+        NSNumber *te = objc_getAssociatedObject(fg, @selector(dm_layoutLogoBody));
+        if ([te isKindOfClass:[NSNumber class]]) titlesEnd = [te doubleValue];
+        CGFloat barW = fg.bounds.size.width;
+        CGFloat minRightX = MAX(titlesEnd + 4.0, barW * 0.35);
+        Class btnCls = objc_getClass("DMAXButton");
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithArray:fg.subviews];
+        while (stack.count) {
+            UIView *v = stack.lastObject;
+            [stack removeLastObject];
+            if (!v || v.hidden || v.alpha < 0.01) continue;
+            if (btnCls && [v isKindOfClass:btnCls]) continue;   // transparent padded touch wrapper around a label or icon
+            BOOL plainContainer = [v isMemberOfClass:[UIView class]] || [v isKindOfClass:[UIScrollView class]];
+            if (plainContainer) {
+                if (v.clipsToBounds && (v.bounds.size.width < 1.0 || v.bounds.size.height < 1.0)) continue;
+                if (v.subviews.count > 0) { [stack addObjectsFromArray:v.subviews]; continue; }
+                CGFloat bga = 0.0;
+                if (v.backgroundColor) [v.backgroundColor getRed:NULL green:NULL blue:NULL alpha:&bga];
+                if (!v.layer.contents && bga <= 0.01) continue;   // empty layout region container
+            }
+            CGRect r = [v convertRect:v.bounds toView:fg];
+            if (!(r.size.width >= 2.0) || !(r.size.height >= 2.0) || r.size.width > barW * 0.25) continue;
+            CGFloat x = CGRectGetMinX(r);
+            if (x >= minRightX && x < rightLeft) rightLeft = x;
+        }
+    }
+    if (outTitlesEnd) *outTitlesEnd = titlesEnd;
+    if (outRightLeft) *outRightLeft = rightLeft;
+}
+
+static void DMPillPublishPos(BOOL active, long orientation, CGPoint keyBottomScreen) {
+    uint64_t want = MSBDKeyboardPillPosPack(active, orientation, keyBottomScreen.x, keyBottomScreen.y);
+    if (gPillPosNotifyTok == -1) {
+        if (!want) return;
+        int tok = -1;
+        if (notify_register_check(kMSBDKeyboardPillPosNotify, &tok) == NOTIFY_STATUS_OK && tok != -1) gPillPosNotifyTok = tok;
+    }
+    if (gPillPosNotifyTok == -1) return;
+    if (want == gPillLastPublishedPos) return;
+    gPillLastPublishedPos = want;
+    notify_set_state(gPillPosNotifyTok, want);
+}
+
+static void DMPlaceKeyboardPill(void);
+static void DMPillSyncMenuState(void) {
+    if (gPillMenuNotifyTok == -1) {
+        int tok = -1;
+        if (notify_register_dispatch(kMSBDKeyboardPillMenuNotify, &tok, dispatch_get_main_queue(), ^(int t) {
+            (void)t;
+            DMPlaceKeyboardPill();
+        }) == NOTIFY_STATUS_OK && tok != -1) gPillMenuNotifyTok = tok;
+    }
+    if (gPillMenuNotifyTok == -1) { gPillMenuOpen = NO; gPillMenuPid = 0; return; }
+    uint64_t word = 0;
+    int pid = 0;
+    if (notify_get_state(gPillMenuNotifyTok, &word) == NOTIFY_STATUS_OK && MSBDKeyboardPillMenuUnpack(word, &pid)) {
+        if (pid == (int)getpid() || kill(pid, 0) == 0) {
+            gPillMenuOpen = YES;
+            gPillMenuPid = pid;
+            return;
+        }
+        notify_set_state(gPillMenuNotifyTok, 0ULL);
+    }
+    gPillMenuOpen = NO;
+    gPillMenuPid = 0;
+}
+
+static void DMPillSyncWindowLevel(UIView *pillWindow, BOOL move, BOOL menuOpen) {
+    if (![pillWindow isKindOfClass:[UIWindow class]] || ![NSStringFromClass([pillWindow class]) isEqualToString:@"SBMedusaHostedKeyboardWindow"]) return;
+    UIWindow *w = (UIWindow *)pillWindow;
+    NSNumber *saved = objc_getAssociatedObject(w, kPillSavedLevelKey);
+    NSNumber *ours = objc_getAssociatedObject(w, kPillOurLevelKey);
+    if (saved && ours && fabs(w.windowLevel - [ours doubleValue]) > 0.05) {
+        // SpringBoard itself changed windowLevel (e.g. 20.0 -> 1058.2 when Spotlight's transient overlay presented): adopt it and never pull it down.
+        saved = @(w.windowLevel);
+        objc_setAssociatedObject(w, kPillSavedLevelKey, saved, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(w, kPillOurLevelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        ours = nil;
+    }
+    if (move) {
+        UIWindow *sbw = DMStatusBarWindow();
+        CGFloat barLevel = sbw ? sbw.windowLevel : 999.0;
+        CGFloat floorLevel = menuOpen ? MAX(barLevel + 2.0, 1045.0) : (barLevel + 2.0);
+        if (gPillTransientFloor > floorLevel) floorLevel = gPillTransientFloor;
+        CGFloat baseLevel = saved ? [saved doubleValue] : w.windowLevel;
+        CGFloat wantLevel = MAX(baseLevel, floorLevel);
+        if (wantLevel > baseLevel + 0.05) {
+            if (!saved) objc_setAssociatedObject(w, kPillSavedLevelKey, @(baseLevel), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (fabs(w.windowLevel - wantLevel) > 0.05) w.windowLevel = wantLevel;
+            objc_setAssociatedObject(w, kPillOurLevelKey, @(wantLevel), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        } else if (ours) {
+            if (fabs(w.windowLevel - baseLevel) > 0.05) w.windowLevel = baseLevel;
+            objc_setAssociatedObject(w, kPillSavedLevelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(w, kPillOurLevelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+    } else if (saved) {
+        if (ours && fabs(w.windowLevel - [ours doubleValue]) <= 0.05) w.windowLevel = [saved doubleValue];
+        objc_setAssociatedObject(w, kPillSavedLevelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(w, kPillOurLevelKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+}
+
+// Non-interactive stand-in icons on UIStatusBarWindow (never inside _UIStatusBarForegroundView) while the hosted keyboard window is
+// temporarily at 1.0x presenting the moved button's dropdown menu.
+static void DMPillUpdateStandIn(BOOL show, CGPoint kbCenter, CGPoint micCenter, CGFloat scale, UIColor *tint) {
+    UIWindow *sbw = DMStatusBarWindow();
+    UIView *holder = sbw ? objc_getAssociatedObject(sbw, kPillStandInKey) : nil;
+    if (!show || !sbw) {
+        if (holder) holder.hidden = YES;
+        return;
+    }
+    if (!holder) {
+        holder = [[UIView alloc] initWithFrame:sbw.bounds];
+        holder.userInteractionEnabled = NO;
+        UIImageView *kbv = [[UIImageView alloc] initWithFrame:CGRectZero];
+        kbv.userInteractionEnabled = NO;
+        kbv.contentMode = UIViewContentModeScaleAspectFit;
+        UIImageView *micv = [[UIImageView alloc] initWithFrame:CGRectZero];
+        micv.userInteractionEnabled = NO;
+        micv.contentMode = UIViewContentModeScaleAspectFit;
+        [holder addSubview:kbv];
+        [holder addSubview:micv];
+        [sbw addSubview:holder];
+        objc_setAssociatedObject(sbw, kPillStandInKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    holder.frame = sbw.bounds;
+    holder.hidden = NO;
+    NSArray<UIView *> *subs = holder.subviews;
+    if (subs.count >= 2) {
+        UIImageView *kbv = (UIImageView *)subs[0], *micv = (UIImageView *)subs[1];
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:25.0 * scale weight:UIImageSymbolWeightMedium];
+        UIImage *kbImg = [UIImage systemImageNamed:@"keyboard.badge.ellipsis" withConfiguration:cfg] ?: [UIImage systemImageNamed:@"keyboard" withConfiguration:cfg];
+        UIImage *micImg = [UIImage systemImageNamed:@"mic.fill" withConfiguration:cfg] ?: [UIImage systemImageNamed:@"mic" withConfiguration:cfg];
+        kbv.image = [kbImg imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        micv.image = [micImg imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+        kbv.tintColor = tint;
+        kbv.alpha = 0.45;
+        micv.tintColor = tint;
+        micv.alpha = 1.0;
+        kbv.frame = CGRectMake(kbCenter.x - 16.0 * scale, kbCenter.y - 12.0 * scale, 32.0 * scale, 24.0 * scale);
+        micv.frame = CGRectMake(micCenter.x - 11.0 * scale, micCenter.y - 12.0 * scale, 22.0 * scale, 24.0 * scale);
+    }
+}
+
 static void DMPlaceKeyboardPillIn(UIView *pillWindow, BOOL screenSpace, BOOL hardwareKeyboard, CGFloat keyboardH) {
     BOOL wasMoved = [objc_getAssociatedObject(pillWindow, kPillMovedKey) boolValue];
+    BOOL wasMenuOpen = [objc_getAssociatedObject(pillWindow, kPillMenuWasOpenKey) boolValue];
     if (!hardwareKeyboard && !wasMoved) return;   // no hardware keyboard: this window is not ours to touch (it can hold the on-screen keyboard itself)
-    long orientation = ((long (*)(id, SEL))objc_msgSend)([UIApplication sharedApplication], NSSelectorFromString(@"statusBarOrientation"));
+    long orientation = DMRealInterfaceOrientation();   // (the screen's real side: statusBarOrientation follows a windowed app's scene and reads 1 in landscape)
     CGSize screen = [UIScreen mainScreen].bounds.size;
     CGSize native = CGSizeMake(MIN(screen.width, screen.height), MAX(screen.width, screen.height));   // the hosted scene's own space is always portrait
     CGSize space = screenSpace ? screen : native;   // the space the window itself is laid out in
-    BOOL move = hardwareKeyboard && gTidyKeyboardPill && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16 && keyboardH < 1.0 && gStatusIconsLeft > 100.0 && !pillWindow.hidden;   // (iPadOS 16 draws it differently: see the notes)
+    const CGFloat k = MSBDMenuBarSizeScale(gDMBarSize), scale = kMSBDKeyboardPillScale * k;
+    const CGFloat barH = MSBDMenuBarFixedSite(gDMBarSize, DMMenuBarHeight());
+    CGFloat titlesEnd = 0.0, rightLeft = 0.0;
+    DMPillBarNeighbours(&titlesEnd, &rightLeft);
+    CGFloat targetX = MSBDKeyboardPillTargetX(rightLeft, titlesEnd, k);
+    BOOL move = hardwareKeyboard && gTidyKeyboardPill && MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion) && keyboardH < 1.0 && targetX > 0.0 && !pillWindow.hidden;   // (iPadOS 15 only: iPadOS 16 draws it differently, see the notes, and common/KeyboardPillRule.h)
+    BOOL menuOpen = move && gPillMenuOpen;
+    DMPillSyncWindowLevel(pillWindow, move, menuOpen);
+    UIColor *tint = gStatusTextColor ?: [UIColor whiteColor];
     CGAffineTransform want = CGAffineTransformIdentity;
     if (move) {
-        // (Menu Bar Size, 1.7.3: in the middle of the bar -- 12 on the 24 pt bar at Small, as before -- and x our items' scale at Medium and Large)
-        const CGFloat k = MSBDMenuBarSizeScale(gDMBarSize), scale = 0.52 * k, pillW = 125.0;
         CGPoint pill = CGPointMake(screen.width - 67.0, screen.height - 38.0);                 // the pill's centre on the screen, stock place
-        CGPoint target = CGPointMake(gStatusIconsLeft + 11.0 * k - pillW * scale / 2.0 - ((gSSHActive || gMuteIconShown) ? 5.0 * k : 0.0), MSBDMenuBarFixedSite(gDMBarSize, DMMenuBarHeight()) / 2.0);   // just left of the status icons (the capsule around the glyphs is invisible now, so its padding is subtracted)
-        CGPoint C = CGPointMake(space.width / 2.0, space.height / 2.0);
-        CGPoint n0 = screenSpace ? pill : DMScreenToNative(pill, orientation, native), nt = screenSpace ? target : DMScreenToNative(target, orientation, native);
-        want = CGAffineTransformMake(scale, 0, 0, scale, nt.x - C.x - scale * (n0.x - C.x), nt.y - C.y - scale * (n0.y - C.y));
+        CGPoint target = CGPointMake(targetX, barH / 2.0);
+        gPillPassPosActive = YES;
+        gPillPassOrientation = orientation;
+        gPillPassKeyBottom = CGPointMake(target.x + kMSBDKeyboardPillKeyCenterDX * scale, barH);
+        if (menuOpen) {
+            gPillPassStandIn = YES;
+            gPillPassStandInKB = CGPointMake(target.x + kMSBDKeyboardPillKeyCenterDX * scale, target.y);
+            gPillPassStandInMic = CGPointMake(target.x + kMSBDKeyboardPillMicCenterDX * scale, target.y);
+            gPillPassStandInScale = scale;
+            gPillPassStandInTint = tint;
+        } else {
+            CGPoint C = CGPointMake(space.width / 2.0, space.height / 2.0);
+            CGPoint n0 = screenSpace ? pill : DMScreenToNative(pill, orientation, native), nt = screenSpace ? target : DMScreenToNative(target, orientation, native);
+            want = CGAffineTransformMake(scale, 0, 0, scale, nt.x - C.x - scale * (n0.x - C.x), nt.y - C.y - scale * (n0.y - C.y));
+        }
     } else if (!wasMoved) return;
+    BOOL snapMenu = (menuOpen != wasMenuOpen);
     if (screenSpace) {
         // (Aerial's keyboard window: UIKit puts that window back at the screen's origin whenever its position is set, so with the window itself
-        //  scaled and moved the pill landed mid-screen -- only the scale stuck (M1, 15.6.1, 1.7.3 pass: at 0.52 / 0.65 of its place). The picture
-        //  inside the window is moved instead: the window's layer's sublayer transform, about the same centre; the window is never moved. 1.7.4 item 9)
-        if (!CGAffineTransformIsIdentity(pillWindow.transform)) pillWindow.transform = CGAffineTransformIdentity;   // (a move of the window itself, before 1.7.4)
+        //  scaled and moved the pill landed mid-screen -- only the scale stuck. The picture inside the window is moved instead: the window's
+        //  layer's sublayer transform, about the same centre; the window is never moved. 1.7.4 item 9)
+        if (!CGAffineTransformIsIdentity(pillWindow.transform)) pillWindow.transform = CGAffineTransformIdentity;
         CATransform3D want3 = CATransform3DMakeAffineTransform(want), now3 = pillWindow.layer.sublayerTransform;
         if (!CATransform3DEqualToTransform(now3, want3)) {
-            CALayer *shown = pillWindow.layer.presentationLayer ?: pillWindow.layer;
-            CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
-            slide.fromValue = [NSValue valueWithCATransform3D:shown.sublayerTransform]; slide.toValue = [NSValue valueWithCATransform3D:want3];
-            slide.duration = 0.18; slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-            pillWindow.layer.sublayerTransform = want3;
-            [pillWindow.layer addAnimation:slide forKey:@"msbd-pill-move"];
+            if (snapMenu) {
+                [pillWindow.layer removeAnimationForKey:@"msbd-pill-move"];
+                pillWindow.layer.sublayerTransform = want3;
+            } else {
+                CALayer *shown = pillWindow.layer.presentationLayer ?: pillWindow.layer;
+                CABasicAnimation *slide = [CABasicAnimation animationWithKeyPath:@"sublayerTransform"];
+                slide.fromValue = [NSValue valueWithCATransform3D:shown.sublayerTransform]; slide.toValue = [NSValue valueWithCATransform3D:want3];
+                slide.duration = 0.18; slide.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+                pillWindow.layer.sublayerTransform = want3;
+                [pillWindow.layer addAnimation:slide forKey:@"msbd-pill-move"];
+            }
         }
-    } else if (!CGAffineTransformEqualToTransform(pillWindow.transform, want))
-        [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ pillWindow.transform = want; } completion:nil];
+    } else if (!CGAffineTransformEqualToTransform(pillWindow.transform, want)) {
+        if (snapMenu) {
+            [pillWindow.layer removeAllAnimations];
+            pillWindow.transform = want;
+        } else {
+            [UIView animateWithDuration:0.18 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ pillWindow.transform = want; } completion:nil];
+        }
+    }
     // The picture's colour filter and glyph mask. Not only when the pill switches on: the hosted scene of the Aerial keyboard window is built later (the first
     // time an app asks for the keyboard), so whichever views are there and not styled yet (or styled and no longer wanted) are brought in line on every pass.
     NSMutableArray<UIView *> *targets = [NSMutableArray array];
@@ -1686,35 +1892,60 @@ static void DMPlaceKeyboardPillIn(UIView *pillWindow, BOOL screenSpace, BOOL har
             [stack addObjectsFromArray:v.subviews];
         }
     }
-    BOOL restyle = NO;
+    NSString *wantStyle = nil;
+    if (move) {
+        CGFloat tr = 1, tg = 1, tb = 1, ta = 1;
+        [tint getRed:&tr green:&tg blue:&tb alpha:&ta];
+        wantStyle = [NSString stringWithFormat:@"%ld|%.1f|%.1f|%.3f,%.3f,%.3f,%.3f|m%d", orientation, screen.width, screen.height, tr, tg, tb, ta, menuOpen ? 1 : 0];
+    }
+    NSString *prevStyle = objc_getAssociatedObject(pillWindow, kPillStyleKey);
+    BOOL restyle = move && ![wantStyle isEqualToString:prevStyle];
     for (UIView *v in targets) if (move != (v.layer.mask != nil)) restyle = YES;
     if (restyle) {
-        id filter = move ? DMPillFilter(gStatusTextColor ?: [UIColor whiteColor]) : nil;
-        // Only the two glyphs may show: a mask leaves small areas around the keyboard and the microphone (the picture is in the scene's own
-        // portrait space, so their places are converted from the pill's stock place on the screen). The capsule, its edge and its blur never appear.
+        id filter = (move && !menuOpen) ? DMPillFilter(tint) : nil;
         CGPathRef maskPath = NULL;
         if (move) {
-            const CGSize glyphs[2] = { {50.0, 32.0}, {32.0, 32.0} };       // the areas around the keyboard glyph and the microphone glyph
-            const CGFloat centreDX[2] = { -30.0, 19.0 };                     // their centres, left / right of the pill's centre on the screen
             CGPoint pill = CGPointMake(screen.width - 67.0, screen.height - 38.0);
+            BOOL turned = (orientation == 3 || orientation == 4);
             CGMutablePathRef path = CGPathCreateMutable();
-            for (int i = 0; i < 2; i++) {
-                CGPoint c = DMScreenToNative(CGPointMake(pill.x + centreDX[i], pill.y), orientation, native);
-                BOOL turned = (orientation == 3 || orientation == 4);
-                CGSize sz = turned ? CGSizeMake(glyphs[i].height, glyphs[i].width) : glyphs[i];
-                CGPathAddRoundedRect(path, NULL, CGRectMake(c.x - sz.width / 2.0, c.y - sz.height / 2.0, sz.width, sz.height), 8.0, 8.0);
+            if (menuOpen) {
+                // Even-odd hole mask: leaves the whole screen unmasked at 1.0x for the relocated dropdown menu below the status bar, while
+                // cutting out the bottom-right stock pill capsule and its lifted preview ghost.
+                CGPoint c = DMScreenToNative(pill, orientation, native);
+                CGSize hole = turned ? CGSizeMake(68.0, 144.0) : CGSizeMake(144.0, 68.0);
+                CGPathAddRect(path, NULL, CGRectMake(0.0, 0.0, native.width, native.height));
+                CGPathAddRoundedRect(path, NULL, CGRectMake(c.x - hole.width / 2.0, c.y - hole.height / 2.0, hole.width, hole.height), 12.0, 12.0);
+            } else {
+                // Only the two glyphs may show: small areas around the keyboard and the microphone (converted from the pill's stock place).
+                const CGSize glyphs[2] = { {50.0, 32.0}, {32.0, 32.0} };
+                const CGFloat centreDX[2] = { -30.0, 19.0 };
+                for (int i = 0; i < 2; i++) {
+                    CGPoint c = DMScreenToNative(CGPointMake(pill.x + centreDX[i], pill.y), orientation, native);
+                    CGSize sz = turned ? CGSizeMake(glyphs[i].height, glyphs[i].width) : glyphs[i];
+                    CGPathAddRoundedRect(path, NULL, CGRectMake(c.x - sz.width / 2.0, c.y - sz.height / 2.0, sz.width, sz.height), 8.0, 8.0);
+                }
             }
             maskPath = path;   // released below
         }
         for (UIView *v in targets) {
             v.layer.filters = filter ? @[filter] : nil;
-            if (maskPath) { CAShapeLayer *mask = [CAShapeLayer layer]; mask.frame = CGRectMake(0, 0, native.width, native.height); mask.path = maskPath; v.layer.mask = mask; }
-            else v.layer.mask = nil;
+            if (maskPath) {
+                CAShapeLayer *mask = [CAShapeLayer layer];
+                mask.frame = CGRectMake(0, 0, native.width, native.height);
+                mask.fillRule = menuOpen ? kCAFillRuleEvenOdd : kCAFillRuleNonZero;
+                mask.path = maskPath;
+                v.layer.mask = mask;
+            } else {
+                v.layer.mask = nil;
+            }
         }
         if (maskPath) CGPathRelease(maskPath);
-        DMLog([NSString stringWithFormat:@"[pill] %@ colour filter %@ on %lu views (text colour %@)", NSStringFromClass([pillWindow class]), filter ? @"on" : @"off", (unsigned long)targets.count, gStatusTextColor]);
+        DMLog([NSString stringWithFormat:@"[pill] %@ colour filter %@ (menu %d) on %lu views (text colour %@)", NSStringFromClass([pillWindow class]), filter ? @"on" : @"off", menuOpen, (unsigned long)targets.count, tint]);
     }
+    objc_setAssociatedObject(pillWindow, kPillStyleKey, wantStyle, OBJC_ASSOCIATION_COPY_NONATOMIC);
     objc_setAssociatedObject(pillWindow, kPillMovedKey, @(move), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(pillWindow, kPillMenuWasOpenKey, @(menuOpen), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (move) gPillMovedAny = YES;
     if (move || wasMoved) gPillMovedAt = CACurrentMediaTime();
 }
 // Debug timeline (only while the debug flag exists): every window that holds a keyboard host view or a hosted scene, with the geometry, logged whenever
@@ -1969,9 +2200,10 @@ static void DMFixKeyboardOrientation(BOOL barOnly) {
 }
 // Idle trim (2026-09-25): the keyboard walk below (every view of the keyboard windows, 5x a second) is only needed by the Keyboard Button (the
 // pill in the status bar) and by keyboards of apps in windows (gSoftKeyboardH / gKbBarOnly, the window keyboard's lift and turn, Aerial's keyboard
-// window). With the Keyboard Button off and no window (DMWindowWorkNeeded: none for 3 s), nothing reads its results, so it rests; the next watcher
-// pass after a window appears (or the button is switched on) runs it again before anything else asks. It also runs for 5 s after the pill was last
-// moved, so switching the button off still puts the pill back. /tmp/msb-kbcheck-always: the old behaviour (A/B).
+// window). With the keyboard button off, or on with no hardware keyboard attached (the pill's only trigger), and no window (DMWindowWorkNeeded:
+// none for 3 s), nothing reads its results, so it rests; the next watcher pass after a window appears (or the button is switched on) runs it again
+// before anything else asks. It also runs while any pill stays moved (gPillMovedAny, even across screen-off) and for 5 s after the pill was last
+// moved, so switching the button off or detaching the keyboard always puts the pill back. /tmp/msb-kbcheck-always: the old behaviour (A/B).
 // MilkyWay4 (iPadOS 15): its keyboard window is turned -90 degrees in both landscape sides, and the keyboard's picture is drawn for the APP's
 // orientation, so an app on the other landscape side -- it does not list the side the screen turned to and keeps its own (I-7) -- had its keyboard
 // upside down at the top (M1, 9 Oct). The picture gets the half turn then -- the picture, not the host: the Keyboard Button's pill moves the host --
@@ -2035,11 +2267,15 @@ static CGFloat DMMeasureKeyboardHosts(CGFloat *barLevelOut, NSString **hostDebug
     NSString *hostDebug = @"-";
     UIWindow *medusa = nil, *aerialKeyboard = nil;
     UIView *milkyWayKeyboard = nil;   // MilkyWay's keyboard window is turned as a whole, so its hosted keyboard view (in the scene's own portrait space) is what moves
+    gPillTransientFloor = 0.0;
+    UIScreen *mainScreen = [UIScreen mainScreen];
     for (UIWindow *w in DMAllWindows()) {
         NSString *wc = NSStringFromClass([w class]);
-        if ([wc isEqualToString:@"AXPassthroughWindow"]) { for (UIView *v in w.subviews) if ([NSStringFromClass([v class]) isEqualToString:@"_UIKeyboardLayerHostView"]) milkyWayKeyboard = v; continue; }
-        if ([wc isEqualToString:@"SBMedusaHostedKeyboardWindow"]) { medusa = w; continue; }
-        if ([wc isEqualToString:@"AerialKeyboardWindow"]) { aerialKeyboard = w; continue; }
+        BOOL onMain = !w.screen || w.screen == mainScreen;
+        if ([wc isEqualToString:@"SBTransientOverlayWindow"]) { if (onMain && !w.hidden && w.alpha >= 0.01 && w.windowLevel + 1.0 > gPillTransientFloor) gPillTransientFloor = w.windowLevel + 1.0; continue; }
+        if ([wc isEqualToString:@"AXPassthroughWindow"]) { if (onMain) for (UIView *v in w.subviews) if ([NSStringFromClass([v class]) isEqualToString:@"_UIKeyboardLayerHostView"]) milkyWayKeyboard = v; continue; }
+        if ([wc isEqualToString:@"SBMedusaHostedKeyboardWindow"]) { if (onMain) medusa = w; continue; }
+        if ([wc isEqualToString:@"AerialKeyboardWindow"]) { if (onMain) aerialKeyboard = w; continue; }
         if (![wc isEqualToString:@"UITextEffectsWindow"]) continue;
         if (w.hidden) continue;   // (a hidden one always counts 0 below: its views are not walked)
         NSMutableArray *stack = [NSMutableArray arrayWithObject:w];
@@ -2087,8 +2323,13 @@ MSBD_WINDOW_CORE_SHARED CGFloat DMOnScreenKeyboardHeight(void) {
     return (DMHardwareKeyboardAttached() && (h < 100.0 || DMTestFlag("/tmp/msb-kbh-old"))) ? 0.0 : h;
 }
 static void DMPlaceKeyboardPill(void) {
-    if (!gTidyKeyboardPill && CACurrentMediaTime() - gPillMovedAt > 5.0 && !DMWindowWorkNeeded() && !DMTestFlag("/tmp/msb-kbcheck-always")) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }   // (no window: no floor to step aside)
+    // (rests with the switch off -- zero hardware-keyboard checks -- or with the switch on and no hardware keyboard attached when no window is open
+    //  and no pill is still moved: zero at rest with the Keyboard Button on by default, while a pill moved before screen-off still restores on wake)
+    BOOL rest = !gPillMovedAny && CACurrentMediaTime() - gPillMovedAt > 5.0 && !DMWindowWorkNeeded() && !DMTestFlag("/tmp/msb-kbcheck-always");
+    if (rest && !gTidyKeyboardPill) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }   // (no window: no floor to step aside)
     BOOL hardwareKeyboard = DMHardwareKeyboardAttached();
+    if (rest && !hardwareKeyboard) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }
+    DMPillSyncMenuState();
     CGFloat barLevel = -1000.0;   // (barLevel: the highest keyboard window drawing SpringBoard's own keyboard or bar)
     NSString *hostDebug = @"-";
     UIWindow *medusa = nil, *aerialKeyboard = nil;
@@ -2122,9 +2363,15 @@ static void DMPlaceKeyboardPill(void) {
     DMAerialKeyboardOut(@"tick");   // (a host left in an Aerial window goes to Aerial's keyboard window -- the backstop of the hook)
     DMFixKeyboardOrientation(hardwareKeyboard && keyboardH < 100.0);
     gKbLogAgain = NO;   // (with a hardware keyboard the keyboard scene is only the input bar: about 55 pt tall)
+    gPillMovedAny = NO;
+    gPillPassPosActive = NO;
+    gPillPassStandIn = NO;
+    gPillPassStandInTint = nil;
     if (medusa) DMPlaceKeyboardPillIn(medusa, NO, hardwareKeyboard, pillH);
     if (aerialKeyboard) DMPlaceKeyboardPillIn(aerialKeyboard, YES, hardwareKeyboard, pillH);
     if (milkyWayKeyboard) DMPlaceKeyboardPillIn(milkyWayKeyboard, NO, hardwareKeyboard, pillH);
+    DMPillPublishPos(gPillPassPosActive, gPillPassOrientation, gPillPassKeyBottom);
+    DMPillUpdateStandIn(gPillPassStandIn, gPillPassStandInKB, gPillPassStandInMic, gPillPassStandInScale, gPillPassStandInTint ?: [UIColor whiteColor]);
     if (milkyWayKeyboard && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) DMMilkyWayKeyboardTurn(milkyWayKeyboard);   // (M-2)
     // Keyboard Phase (iPad 2, iOS 16): Aerial's keyboard window (level 1052) is above the Cover Sheet (1050), so with a hardware keyboard the window
     // app's input bar (EN / dictation pill) stayed on top of Notification Center and the Lock Screen (globe+N, a pull-down, locking). While the

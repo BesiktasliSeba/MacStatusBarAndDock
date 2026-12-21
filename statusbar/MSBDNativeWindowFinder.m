@@ -2010,10 +2010,8 @@ static NSString *DMFinderDriveLabel(const struct statfs *fs) {
     });
     return nil;
 }
-static BOOL DMFinderFromLocalDisk(NSString *from) {   // "fat://disk2s1/NO NAME", "exfat://disk3s1/X", "/dev/disk4s1"
-    if ([from hasPrefix:@"/dev/disk"]) return YES;
-    NSRange r = [from rangeOfString:@"://"];
-    return r.location != NSNotFound && r.location > 0 && [[from substringFromIndex:r.location + 3] hasPrefix:@"disk"];
+static BOOL DMFinderFromLocalDisk(NSString *from) {   // "fat://disk2s1/NO NAME", "exfat://disk3s1/X", "/dev/disk4s1" (one rule: common/DriveStorage.h)
+    return [from isKindOfClass:NSString.class] && from.UTF8String && MSBDDSIsLocalDiskSource(from.UTF8String);
 }
 // A mounted drive's medium removable or not (DriveStyle.h DMDriveMediumRemovable), read once per mount -- its source and file system id: a disk
 // name is used again by the next drive plugged in. 1 / 0 / -1 (unknown: the external disk picture).

@@ -13,6 +13,7 @@
 #include "LiveActivities.h"   // (Live Activities' Timers row: its key, and the versions where timers run -- 1.8.4, plain C)
 #include "RecentStripRule.h"   // (the recent windows strip's iPadOS: MSBDRecentStripOS, 1.8.8.2 F29)
 #include "MacLockNotifHostKind.h"   // (Group Notifications by App's iPadOS: MLNotifGroupsOffered, 1.8.9.6; plain C)
+#include "KeyboardPillRule.h"   // (Keyboard Button in Status Bar: iPadOS 15 only; plain C)
 // (no TweakIndex.h here: the pages include this, and its helpers are plain static functions; MSBDOwnRowsShown below is there for an includer that
 //  has the index already -- common/TweakSpotlight.h, the Mac test)
 
@@ -38,6 +39,8 @@ typedef struct {
                               //  (a fact of the state, as the two above: the rule never reads the running system's version itself)
     BOOL lockGroupNotifsOff;  // this iPadOS offers no Group Notifications by App (MacLockNotifHostKind.h MLNotifGroupsOffered: no host): the Lock
                               //  Screen page has no such row (a fact of the state too)
+    BOOL keyboardPillOS;      // this iPadOS offers Keyboard Button in Status Bar (KeyboardPillRule.h MSBDKeyboardPillOS): else the Status Bar page
+                              //  has no Keyboard group or switch (a fact of the state, as the others above: the rule never reads the running OS)
 } MSBDOwnPages;
 
 // The rows each condition takes, by the identifiers and keys in our plists (the pages and the rule below ask these).
@@ -100,6 +103,9 @@ static inline BOOL MSBDOptPerfBarRowsShown(BOOL barLine, BOOL stockBar) { return
 // review's 305-F2). Never unreachable where it works: off, the menu bar's View menu has it.
 #define kMSBDFixViewRowID   @"DESKTOP_LOCK_FIRST_PAGE"
 #define kMSBDFixViewGroupID @"DESKTOP_LOCK_FIRST_PAGE_GROUP"
+// Keyboard Button in Status Bar: offered on iPadOS 15 only (KeyboardPillRule.h MSBDKeyboardPillOS), its group and switch left out elsewhere.
+#define kMSBDKeyboardPillKey @"tidyKeyboardPill"
+#define kMSBDKeyboardPillGroupID @"KEYBOARD_PILL_GROUP"
 static inline BOOL MSBDFixViewRowShown(BOOL stockBar, BOOL finder) { return !stockBar && !finder; }
 #define kMSBDLATimersRowKey @MSBD_LA_TIMERS_KEY  // the Activities page's Timers (Live Activities in Menu Bar, 1.8.4)
 #define kMSBDLAAppsRowKey   @MSBD_LA_APPS_KEY    // ... and its Apps (other apps' Live Activities, 17 and later)
@@ -149,6 +155,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
         if (desk || lock) return YES;
     }
     if (s.stockBar && stockHides && ![ident isEqualToString:kMSBDReportRowID]) return YES;
+    if (bar && !s.keyboardPillOS && ([key isEqualToString:kMSBDKeyboardPillKey] || [group isEqualToString:kMSBDKeyboardPillGroupID])) return YES;   // (Keyboard Button in Status Bar, iPadOS 15 only: KeyboardPillRule.h; never a switch that does nothing)
     if (lock && s.lockGroupNotifsOff && [ident isEqualToString:kMSBDLockGroupNotifsRowID]) return YES;   // (statusbar/macstatusbarprefs/MSBMacLockScreenController.m)
     if (desk && ([ident isEqualToString:kMSBDFixViewRowID] || [group isEqualToString:kMSBDFixViewGroupID]) && !MSBDFixViewRowShown(s.stockBar, s.finder)) return YES;   // (305)
     if ([key isEqualToString:kMSBDCCScaleKey] && !MSBDCCSizeRowShown(s.ccStyle, s.stockBar)) return YES;

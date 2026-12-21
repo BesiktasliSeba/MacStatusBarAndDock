@@ -175,8 +175,8 @@ int main(void) {
                         open[n++] = f;
                     }
                 }
-                // 1.8.8 F2: a window that opens over a big one (a window at Fill, or Fit to Window's two tiles, which an app with its own size is left out
-                // of and cascaded over) is moved a step off it; a second one opening at the same place goes one step on from the first, down and right,
+                // 1.8.8 F2: a window that opens over a big one (a window at Fill, or a free window cascaded over Fit to Window's two tiles: No Fit, or
+                // one the user freed; 381d: an app's own size other than Fill is tiled) is moved a step off it; a second one opening at the same place goes one step on from the first, down and right,
                 // never up and left in front of it (until 1.8.8 it did: the first's traffic lights hidden, the s01 passes' row A6 on three iPads)
                 {
                     CGFloat halfW = floor((u.size.width - 6.0) / 2.0), rx = u.origin.x + halfW + 6.0;   // (the tiles as StatusBar.x DMLayoutFrameInArea cuts "left" / "right")

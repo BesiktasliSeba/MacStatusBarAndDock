@@ -85,3 +85,20 @@ static inline int MSBDWAHostShouldSyncHardwareReturnInsert(int inHardwareKeyTurn
     if (!inHardwareKeyTurn || hasMarkedText || !utf8Str || flags != 0 || hasHint) return 0;
     return (utf8Str[0] == '\n' && utf8Str[1] == '\0') ? 1 : 0;
 }
+
+// Item 405 (1.9.1.1): UIKit's keyboard sends -[ChildView setBaseWritingDirection:forRange:] as housekeeping (keyboard focus and keyboard
+// state changes), also when ANOTHER app's field takes the keys while the web app's field keeps first responder beside it (in Stage
+// Manager the web app's scene can stay foreground active then). Engine 0.25.1 turns every call into EditorBase::SwitchTextDirectionTo,
+// which fires beforeinput + input "formatSetBlockTextDirection" even when nothing changes, so a page saw an edit for keyboard activity
+// elsewhere (and for its own field focus). A request reaches the engine only when it is a real
+// direction (LTR 0 / RTL 1), the web app's scene is the active one (no readable scene counts as active), and, for a caret (empty
+// selection), it differs from the direction already there: WebKit's iOS Editor::setBaseWritingDirection rule (same paragraph and same
+// direction at the selection start -> no-op). A real change in the focused web app still reaches the page once.
+enum { kMSBDWADirNatural = -1, kMSBDWADirLTR = 0, kMSBDWADirRTL = 1 };
+enum { kMSBDWASceneUnknown = -9, kMSBDWASceneForegroundActive = 0 };   // UISceneActivationState: -1 unattached, 1 inactive, 2 background
+static inline int MSBDWAHostShouldForwardWritingDirection(long requested, long current, int selectionEmpty, long sceneState) {
+    if (requested != kMSBDWADirLTR && requested != kMSBDWADirRTL) return 1;
+    if (sceneState != kMSBDWASceneUnknown && sceneState != kMSBDWASceneForegroundActive) return 0;
+    if (selectionEmpty && current == requested) return 0;
+    return 1;
+}

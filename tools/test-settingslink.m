@@ -75,7 +75,7 @@ int main(void) {
         Expect(@"prefs:root=MAC_STATUS_BAR#Mix%20Audio%20Between%20Apps", YES, @"prefs:root=General&path=MAC_WINDOWS#Mix%20Audio%20Between%20Apps");
         // ... what stays on the Status Bar page stays (the Keyboard button, Show Mute Icon, Spotlight's Tweak Settings Pages by its identifier)
         Expect(@"prefs:root=MAC_STATUS_BAR#SHOW_MUTE_ICON", NO, @"prefs:root=MAC_STATUS_BAR#SHOW_MUTE_ICON");
-        Expect(@"prefs:root=MAC_STATUS_BAR#Keyboard%20Button%20in%20Status%20Bar%20(Experimental)", NO, @"prefs:root=MAC_STATUS_BAR#Keyboard%20Button%20in%20Status%20Bar%20(Experimental)");
+        Expect(@"prefs:root=MAC_STATUS_BAR#Keyboard%20Button%20in%20Status%20Bar", NO, @"prefs:root=MAC_STATUS_BAR#Keyboard%20Button%20in%20Status%20Bar");
         Expect(@"prefs:root=MAC_STATUS_BAR#SPOTLIGHT_TWEAK_SETTINGS", NO, @"prefs:root=MAC_STATUS_BAR#SPOTLIGHT_TWEAK_SETTINGS");
         // 305: App Menus with the Home Screen rows (Apple's Home Screen page on 15/16, our Dock page on 17/18), the Apple Apps rows on Apple's pages
         ExpectOn(@"prefs:root=MAC_STATUS_BAR#Force%20Quit%20in%20App%20Menus", 15, @"prefs:root=HOME_SCREEN_DOCK#MSBD_FORCE_QUIT_MENU");

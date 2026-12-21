@@ -59,11 +59,12 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
      ! grep -q 'DMSMWindowKeysAfterStart' "$W/SMHome.h"; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: DMSMWindowKeysAfterStart (nil before the start and with no list, no window for an empty list) has the look and the opening as its callers; the start, the 64 cap and the minimized marks' look as before"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: DMSMWindowKeysAfterStart is not as built, or has other callers"; n=$((n + 1)); fi
-  # the opening: SpringBoard's launch right after Fit's own forget, our icon tap right after the minimized marks' look -- its two callers
+  # the opening: SpringBoard's launch right after Fit's own forget, our icon tap right after the minimized marks' look and 372's web engine age
+  # guard (a web app it refuses opens no window, so nothing is forgotten) -- its two callers
   if [ "$(grep -c 'DMSMTurnForgetOpening(' "$X")" = 3 ] &&
      fn "$X" 'static void DMSMJoinDesktop(id ctx) {' | awk '/^    DMSMFitForgetClosed\(key\);/ {c=NR} /^    DMSMTurnForgetOpening\(key\);/ {t=NR} /^    if \(!tv && DMMSWForMain\(\) && DMMSWSMJoin\(ctx, act, key\)\) return;/ {j=NR} END {exit !(c && t == c + 1 && j == t + 1)}' &&
-     fn "$X" 'static BOOL DMSMAddToStage(NSString *bundle, UIView *from) {' | awk '/^    DMSMMinimizedLook\(\);/ {l=NR} /^    DMSMTurnForgetOpening\(bundle\);/ {t=NR} END {exit !(l && t == l + 1)}'; then
-    [ -n "$q" ] || echo "PASS  StatusBar.x: the window opening drops a closed window's records in SpringBoard's launch (DMSMJoinDesktop, after Fit's forget, before the Mac Switcher's join) and at our icon tap (DMSMAddToStage, after the minimized marks' look)"
+     fn "$X" 'static BOOL DMSMAddToStage(NSString *bundle, UIView *from) {' | awk '/^    DMSMMinimizedLook\(\);/ {l=NR} /^    if \(MSBDWebAppEngineBlocksOpen\(bundle\)\) return YES;/ {g=NR} /^    DMSMTurnForgetOpening\(bundle\);/ {t=NR} END {exit !(l && g == l + 1 && t == g + 1)}'; then
+    [ -n "$q" ] || echo "PASS  StatusBar.x: the window opening drops a closed window's records in SpringBoard's launch (DMSMJoinDesktop, after Fit's forget, before the Mac Switcher's join) and at our icon tap (DMSMAddToStage, after the minimized marks' look and the web engine age guard's early return, 372)"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: DMSMTurnForgetOpening is not called where a window opens, or elsewhere"; n=$((n + 1)); fi
   # the forget takes each key's mark exactly; the app's quit hands it the app's marks; the mark's other writers are unchanged (test-smturnbehind.sh)
   if fn "$X" 'static void DMSMTurnForget(NSSet<NSString *> *keys, NSString *why) {' | grep -qF '[gSMTurnPlaced removeObjectForKey:k]; [gSMBehindDock removeObject:k];' &&

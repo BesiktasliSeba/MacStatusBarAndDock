@@ -28,7 +28,7 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # the fix's question: asked in one place, the Home Screen's branch of the icon tap, after Open Apps as Windows and before our full-screen stage
   if [ "$(grep -c 'DMSMHomeTapBringsWindow(' "$X")" = 2 ] &&
      fn "$X" 'static BOOL DMSMAddToStage(NSString *bundle, UIView *from) {' | awk '/^    if \(main && !front\) \{/ {h=NR} h && /if \(windowed \|\| !map.count\)/ {w=NR}
-        h && /^        if \(DMSMHomeTapBringsWindow\(bundle\)\) \{ DMSMGrowFromDockAtTapForApp\(bundle\); return DMSMAddNo\(bundle, / {b=NR} h && /return DMSMOpenFullScreenStage\(bundle,/ {o=NR; exit}
+        h && /^        if \(DMSMHomeTapBringsWindow\(bundle\)\) \{ DMSMGrowFromDockAtTapForApp\(bundle\); (DMSMNoteHomeTap\(bundle\); )?return DMSMAddNo\(bundle, / {b=NR} h && /return DMSMOpenFullScreenStage\(bundle,/ {o=NR; exit}
         END {exit !(h && w > h && b > w && o > b)}'; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: the Home Screen's branch asks DMSMHomeTapBringsWindow (its one caller) before it makes a full-screen stage"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: the Home Screen's branch does not ask for a minimized window before its full-screen stage"; n=$((n + 1)); fi
@@ -97,5 +97,8 @@ if [ -z "$SHT_SB_X" ]; then
   mtf "the join from the Home Screen reads the mark after it was cleared" 's/(    if \(!map.count\) \{.*?        BOOL windowed = DMSMOpensAsWindow\(key, DMWindowedLaunchOn\(\), )wasMinimized\);/$1NO);/s'
   mtf "the tap reads a gone window's mark and picture (no look first)" 's/\n    DMSMMinimizedLook\(\);   \/\/ \(a minimized window gone since the last look[^\n]*//'
   mtf "a tap not added no longer goes on as SpringBoard's launch (17)" 's/(        if \(added\) \{ if \(library\) DMSMLibraryLaunched\(bundle\); return; \}\n    \}\n    gSMInIconTap = YES;\n)    o_SMIconTapMods\(self, _cmd, flags\);/$1/'
+  mtf "a Home Screen tap with apps opening as windows is no longer put on record for the join" 's/(if \(windowed \|\| !map\.count\) \{ DMSMGrowFromDockAtTapForApp\(bundle\); )DMSMNoteHomeTap\(bundle\); /$1/'
+  mtf "a Home Screen tap that brings a minimized window back is no longer put on record for the join" 's/(if \(DMSMHomeTapBringsWindow\(bundle\)\) \{ DMSMGrowFromDockAtTapForApp\(bundle\); )DMSMNoteHomeTap\(bundle\); /$1/'
+  mtf "our own full-screen stage is put on record as a launch of SpringBoard" 's/(\n        )(return DMSMOpenFullScreenStage\(bundle, )/$1DMSMNoteHomeTap(bundle); $2/'
 fi
 exit $rc

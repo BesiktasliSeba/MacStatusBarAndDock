@@ -58,7 +58,7 @@ check "the timed run's pipe: both ends close-on-exec and above fd 2, right after
 mtf() {   # $1 name, $2 a filter on DriveEject.h (stdin to stdout) that takes one part of the fix out
   "$2" < $H > "$W/de.h"
   if cmp -s "$W/de.h" $H; then echo "FAIL  made-to-fail ($1): the copy did not change"; fails=1; return; fi
-  if clang -O2 -fobjc-arc -Wall -Wno-unused-function -DDE_HEADER="\"$W/de.h\"" -framework Foundation -framework CoreFoundation -o "$W/tdem" test-driveeject.m > /dev/null 2>&1 && ! "$W/tdem" > /dev/null 2>&1
+  if clang -O2 -fobjc-arc -Wall -Wno-unused-function -I../common -DDE_HEADER="\"$W/de.h\"" -framework Foundation -framework CoreFoundation -o "$W/tdem" test-driveeject.m > /dev/null 2>&1 && ! "$W/tdem" > /dev/null 2>&1
   then echo "PASS  made-to-fail ($1): caught"; else echo "FAIL  made-to-fail ($1): not caught"; fails=1; fi
 }
 no_cloexec() { grep -v -F "$DUPF"; }

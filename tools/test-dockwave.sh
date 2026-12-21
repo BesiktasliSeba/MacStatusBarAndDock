@@ -1,5 +1,6 @@
 #!/bin/bash
 # test-dockwave.sh -- Mac test of 1.8.9.7, the Dock magnification's wave (common/DockWave.h):
+# 1.9.1 (381): the row holds still while the cursor goes along (KT's M2: "the whole Dock shakes"); the M2's own Dock from KT's recording in test-dockwave.c.
 # test-dockwave.c on the header as it is, then on made-to-fail copies (each must fail there), then the sites in the Dock's code as built, with their
 # own made-to-fail copies: the wave applied in dm_apply, the background grown and never the platter's frame, the dividers and Dock Background's line
 # moved, the layouts putting the wave back, the dots holding still, and the hold switch (MSBD_DOCKWAVE_SHIPPED 0 leaves only the old magnification).
@@ -24,8 +25,14 @@ mutant_h() {   # <name> <old> <new>: DockWave.h with <old> (exactly once) replac
 }
 check "made to fail: no move along the Dock (tx = 0: neighbours overlap)" \
   "mutant_h tx0 'out->tx[i] = prefix + 0.5 * extra[i] - anchor;' 'out->tx[i] = 0.0;'"
-check "made to fail: the wave anchored at the items' centres (the end icons drift off the cursor, the wave jumps)" \
-  "mutant_h mid 'double u = MSBDDockWaveClamp((cursorX - (restX[i] - half)) / (2.0 * half), 0.0, 1.0);' 'double u = cursorX >= restX[i] ? 1.0 : 0.0;'"
+check "made to fail: the wave anchored at the items' centres (the wave jumps)" \
+  "mutant_h mid 'double share = cursorX <= lo ? 0.0 : cursorX >= hi ? 1.0 : mass > 0.0 ? MSBDDockWaveBellMass(lo - cursorX, 0.0, R) / mass : 0.5;' 'double share = cursorX >= restX[i] ? 1.0 : 0.0;'"
+check "made to fail (381): the growth left of the cursor counted by each picture's share, as before 1.9.1 (the row sways; the M2's Dock jumps from side to side)" \
+  "mutant_h picshare 'double share = cursorX <= lo ? 0.0 : cursorX >= hi ? 1.0 : mass > 0.0 ? MSBDDockWaveBellMass(lo - cursorX, 0.0, R) / mass : 0.5;' 'double share = MSBDDockWaveClamp((cursorX - (restX[i] - 0.5 * (wi > 1.0 ? wi : 1.0))) / (wi > 1.0 ? wi : 1.0), 0.0, 1.0);'"
+check "made to fail (381): the bell taken at each item's centre, not over its slot (the growth breathes with every icon)" \
+  "mutant_h pointbell 'double bell = full > 0.0 ? MSBDDockWaveClamp(mass / full, 0.0, 1.0) : 0.0;' 'double bell = fabs(cursorX - restX[i]) < R ? 0.5 * (1.0 + cos(M_PI * fabs(cursorX - restX[i]) / R)) : 0.0;'"
+check "made to fail (381): the slots ignored (each item's bell over its picture only)" \
+  "mutant_h picslot 'double lo = restX[i] - (inL > 0.5 ? inL : 0.5), hi = restX[i] + (inR > 0.5 ? inR : 0.5);' 'double lo = restX[i] - 0.5 * (wi > 1.0 ? wi : 1.0), hi = restX[i] + 0.5 * (wi > 1.0 ? wi : 1.0);'"
 check "made to fail: no baseline (ty = 0: each picture dips below its row)" \
   "mutant_h ty0 'out->ty[i] = -0.5 * hi * (out->scale[i] - 1.0);' 'out->ty[i] = 0.0;'"
 check "made to fail: the move scaled with the icon (CGAffineTransformTranslate on a scale)" \
