@@ -25,8 +25,8 @@ def body(src, start, end):
 # ---- 15-17: the main list ----
 ins = body(sr, "static void InsertWebAppsRow(PSListController *list) {", "\n}")
 check("NSArray *ids = MSBDMLIdentifiers(list, [list specifiers]);" in ins and "NSInteger at = MSBDMLWebAppsAnchor(ids);" in ins
-      and "if (at == NSNotFound || !detail) return;" in ins and "[list insertSpecifier:MakeWebAppsRow(detail) atIndex:at animated:NO];" in ins
-      and ins.find("gWebAppsRowListed = YES;", ins.find("insertSpecifier")) > 0,
+      and "if (at == NSNotFound || !detail) return;" in ins and "MSBDMLInsertRow(list, MakeWebAppsRow(detail), at, nil)" in ins
+      and ins.find("gWebAppsRowListed = YES;", ins.find("MSBDMLInsertRow")) > 0,
       "the row: not placed by MSBDMLWebAppsAnchor from the identifiers read once (never at NSNotFound: GitHub #27's rule), or not marked listed")
 check("if (MSBDMLIndexOf(ids, kWebAppsRowID, NO) != NSNotFound) { gWebAppsRowListed = YES; return; }" in ins, "the row: put in twice")
 row = body(sr, "static void InsertRow(PSListController *list) {", "\n}\n")

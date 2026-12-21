@@ -2,6 +2,11 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.0.2
+
+### Fixes
+- Settings no longer quits right after you open it on iPadOS 17 when sections or alert banners change while the sidebar loads.
+
 ## 1.9.0.1
 
 ### Improvements

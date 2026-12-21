@@ -285,7 +285,7 @@ static void InsertDesktopRow(PSListController *list) {
     NSInteger statusBar = MSBDMLLastIndexOf(ids, kRowID);
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBDesktopListController") : Nil;
     if (statusBar == NSNotFound || !detail) return;
-    [list insertSpecifier:MakeDesktopRow(detail) atIndex:statusBar + 1 animated:NO];
+    if (!MSBDMLInsertRow(list, MakeDesktopRow(detail), statusBar + 1, nil)) return;
     gDesktopRowListed = YES;
 }
 // Right after Desktop (1.7.5), else right after Status Bar (15-17's main list), unless it is there already.
@@ -295,7 +295,7 @@ static void InsertWindowsRow(PSListController *list) {
     NSInteger statusBar = MSBDMLLastIndexOf(ids, kRowID), desktop = MSBDMLLastIndexOf(ids, kDesktopRowID);
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBWindowsListController") : Nil;
     if (statusBar == NSNotFound || !detail) return;
-    [list insertSpecifier:MakeWindowsRow(detail) atIndex:(desktop != NSNotFound ? desktop : statusBar) + 1 animated:NO];
+    if (!MSBDMLInsertRow(list, MakeWindowsRow(detail), (desktop != NSNotFound ? desktop : statusBar) + 1, nil)) return;
     SetWindowsRowListed();
 }
 static void InsertOptPerfRow(PSListController *list) {
@@ -304,7 +304,7 @@ static void InsertOptPerfRow(PSListController *list) {
     NSInteger at = MSBDMLOptimizePerformanceAnchor(ids);
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBOptimizePerformanceController") : Nil;
     if (at == NSNotFound || !detail) return;
-    [list insertSpecifier:MakeOptPerfRow(detail) atIndex:at animated:NO];
+    if (!MSBDMLInsertRow(list, MakeOptPerfRow(detail), at, nil)) return;
     gOptPerfRowListed = YES;
 }
 static void InsertWebAppsRow(PSListController *list) {   // (after Optimize Performance's insert, so it goes directly under it)
@@ -313,7 +313,7 @@ static void InsertWebAppsRow(PSListController *list) {   // (after Optimize Perf
     NSInteger at = MSBDMLWebAppsAnchor(ids);
     Class detail = WebAppsPage();
     if (at == NSNotFound || !detail) return;
-    [list insertSpecifier:MakeWebAppsRow(detail) atIndex:at animated:NO];
+    if (!MSBDMLInsertRow(list, MakeWebAppsRow(detail), at, nil)) return;
     gWebAppsRowListed = YES;
 }
 static void InsertLockScreenRow(PSListController *list) {
@@ -322,7 +322,7 @@ static void InsertLockScreenRow(PSListController *list) {
     NSInteger at = MSBDMLLockScreenAnchor(ids);
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBMacLockScreenController") : Nil;
     if (at == NSNotFound || !detail) return;
-    [list insertSpecifier:MakeLockScreenRow(detail) atIndex:at animated:NO];
+    if (!MSBDMLInsertRow(list, MakeLockScreenRow(detail), at, nil)) return;
     gLockScreenRowListed = YES;
 }
 static void InsertRow(PSListController *list) {
@@ -339,7 +339,7 @@ static void InsertRow(PSListController *list) {
     if (anchor == NSNotFound || !PrefsBundle() || !detail) return;         // not the main list, or the page is missing
 
     PSSpecifier *row = MakeRow(detail, kRowID);
-    [list insertSpecifier:row atIndex:anchor animated:NO];
+    if (!MSBDMLInsertRow(list, row, anchor, @"MAC_SETTINGS_ACCESSIBILITY_GROUP")) return;
     if (newOS) {   // (the same page listed with the other tweaks by the postinst on 17+: hidden while our own row is there -- found by its id, or by our
         // bundle as it was listed before it had one; never another tweak's entry of the same name)
         NSArray *now = [[list specifiers] copy], *nowIDs = MSBDMLIdentifiers(list, now);
@@ -349,7 +349,7 @@ static void InsertRow(PSListController *list) {
             if ([ident isEqualToString:kRowID] || !MSBDMLReadable(list, sp)) continue;   // (ours; or the row Settings is filling in: never read)
             BOOL ours = [ident isEqualToString:@"MSBD_PL_MacStatusBarPrefs"];
             if (!ours && [[sp name] isEqualToString:@"Status Bar"]) { id b = [sp propertyForKey:@"bundle"] ?: [sp propertyForKey:@"lazy-bundle"]; ours = [b isKindOfClass:[NSString class]] && [(NSString *)b containsString:@"MacStatusBarPrefs"]; }
-            if (ours) [list removeSpecifier:sp animated:NO];
+            if (ours) MSBDMLRemoveRow(list, sp);
         }
     }
     InsertDesktopRow(list);
@@ -753,7 +753,7 @@ static void MSAMHideMain(PSListController *list, NSArray<NSString *> *ids) {
     for (NSString *i in ids) {
         id sp = MSBDMLRowFor(list, specs, i, NO);
         if (!sp) continue;
-        @try { [list removeSpecifier:sp animated:NO]; } @catch (NSException *e) { SBRowLog([NSString stringWithFormat:@"apple rows: %@ not taken out of the main list (%@)", i, e.reason]); continue; }
+        @try { if (!MSBDMLRemoveRow(list, sp)) continue; } @catch (NSException *e) { SBRowLog([NSString stringWithFormat:@"apple rows: %@ not taken out of the main list (%@)", i, e.reason]); continue; }
         MSAMKeep(i, sp);
         DM_FEATURE_MARK("settings-multitasking-17-on-windows-page");
         SBRowLog([NSString stringWithFormat:@"apple rows: %@ out of the main list, kept for the Windows & Multitasking page", i]);

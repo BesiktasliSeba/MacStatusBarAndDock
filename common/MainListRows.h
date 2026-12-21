@@ -164,3 +164,177 @@ static inline id MSBDMLRowFor(id list, NSArray *specs, NSString *ident, BOOL any
     NSInteger i = MSBDMLIndexOf(MSBDMLIdentifiers(list, specs), ident, anyCase);
     return i == NSNotFound ? nil : specs[(NSUInteger)i];
 }
+
+// ---- safe main-list mutations (GitHub #27 root fix) ----
+// Exact section count Apple's -[PSListController _createGroupIndices:] computes from _specifiers: 0 when empty; otherwise each
+// PSGroupCell (cellType == 0) starts a section, plus an implicit leading section if cellTypes[0] != 0. Unread rows (-1) are not groups.
+static inline NSInteger MSBDMLGroupCount(NSArray<NSNumber *> *cellTypes) {
+    if (!cellTypes.count) return 0;
+    NSInteger groups = ([cellTypes[0] longLongValue] == 0) ? 0 : 1;
+    for (NSNumber *n in cellTypes) if ([n longLongValue] == 0) groups++;
+    return groups;
+}
+// Pure rule: whether calling -[PSListController insertSpecifier:atIndex:animated:] (which runs UITableView beginUpdates/endUpdates)
+// is guaranteed not to hit _Bug_Detected_In_Client_Of_UITableView_Invalid_Number_Of_Sections:. Requires a non-empty list starting with
+// a group row, 0 < index <= count (index == 0 before a leading group injects a synthetic section), synced _groups, and a mounted,
+// laid-out table whose cached section count matches _specifiers.
+static inline BOOL MSBDMLCanInsertAnimated(NSInteger index, NSArray<NSNumber *> *cellTypes, NSInteger cachedGroups, NSInteger tableSections, BOOL tableInWindow) {
+    if (!cellTypes.count || [cellTypes[0] longLongValue] != 0) return NO;
+    if (index <= 0 || index > (NSInteger)cellTypes.count) return NO;
+    NSInteger groups = MSBDMLGroupCount(cellTypes);
+    if (groups <= 0) return NO;
+    if (cachedGroups != groups) return NO;
+    if (!tableInWindow) return NO;
+    if (tableSections != groups) return NO;
+    return YES;
+}
+static inline BOOL MSBDMLHasVoidNoArg(id obj, SEL sel) {
+    Method m = obj ? class_getInstanceMethod(object_getClass(obj), sel) : NULL;
+    const char *t = m ? method_getTypeEncoding(m) : NULL;
+    return t && t[0] == 'v' && method_getNumberOfArguments(m) == 2;
+}
+static inline BOOL MSBDMLHasVoidOneObj(id obj, SEL sel) {
+    Method m = obj ? class_getInstanceMethod(object_getClass(obj), sel) : NULL;
+    const char *t = m ? method_getTypeEncoding(m) : NULL;
+    return t && t[0] == 'v' && method_getNumberOfArguments(m) == 3;
+}
+static inline NSInteger MSBDMLCachedGroupCount(id list) {
+    Ivar iv = list ? class_getInstanceVariable(object_getClass(list), "_groups") : NULL;
+    id g = iv ? object_getIvar(list, iv) : nil;
+    return [g isKindOfClass:[NSArray class]] ? (NSInteger)[(NSArray *)g count] : -1;
+}
+static inline id MSBDMLTableObject(id list) {
+    Ivar iv = list ? class_getInstanceVariable(object_getClass(list), "_table") : NULL;
+    return iv ? object_getIvar(list, iv) : nil;
+}
+static inline BOOL MSBDMLTableReady(id list) {
+    id t = MSBDMLTableObject(list);
+    if (!t) return NO;
+    SEL winSel = NSSelectorFromString(@"window");
+    if (![t respondsToSelector:winSel]) return NO;
+    if (!((id (*)(id, SEL))objc_msgSend)(t, winSel)) return NO;
+    SEL visSel = NSSelectorFromString(@"visibleCells");
+    if ([t respondsToSelector:visSel]) {
+        id vis = ((id (*)(id, SEL))objc_msgSend)(t, visSel);
+        if ([vis isKindOfClass:[NSArray class]] && [(NSArray *)vis count] == 0) return NO;
+    }
+    return YES;
+}
+static inline NSInteger MSBDMLTableSections(id list) {
+    id t = MSBDMLTableObject(list);
+    SEL secSel = NSSelectorFromString(@"numberOfSections");
+    if (!t || ![t respondsToSelector:secSel]) return -1;
+    Method m = class_getInstanceMethod(object_getClass(t), secSel);
+    const char *te = m ? method_getTypeEncoding(m) : NULL;
+    if (!te || (te[0] != 'q' && te[0] != 'i' && te[0] != 'l') || method_getNumberOfArguments(m) != 2) return -1;
+    return ((NSInteger (*)(id, SEL))objc_msgSend)(t, secSel);
+}
+// Rebuild _groups from cellType ivars only (never prepareSpecifiersMetadata, which reads -identifier on every row including the Apple
+// Account row being filled off the main thread) and reload the table cleanly.
+static inline void MSBDMLSyncGroupsAndReload(id list) {
+    if (!list) return;
+    SEL cg = NSSelectorFromString(@"createGroupIndices");
+    if (MSBDMLHasVoidNoArg(list, cg)) ((void (*)(id, SEL))objc_msgSend)(list, cg);
+    SEL rl = NSSelectorFromString(@"reload");
+    if (MSBDMLHasVoidNoArg(list, rl)) {
+        ((void (*)(id, SEL))objc_msgSend)(list, rl);
+    } else {
+        id t = MSBDMLTableObject(list);
+        SEL rd = NSSelectorFromString(@"reloadData");
+        if (MSBDMLHasVoidNoArg(t, rd)) ((void (*)(id, SEL))objc_msgSend)(t, rd);
+    }
+}
+// If _groups already existed when -specifiers mutated the list (adding a group row or dropping banners), bring _groups and _table back
+// in step right away. During cold viewDidLoad _groups is nil (-1) so viewDidLoad handles it once with zero extra work.
+static inline void MSBDMLSyncIfGroupsStale(id list, NSArray *specs) {
+    NSInteger cached = MSBDMLCachedGroupCount(list);
+    if (cached < 0) return;
+    NSInteger want = MSBDMLGroupCount(MSBDMLCellTypes(list, specs));
+    if (cached != want) MSBDMLSyncGroupsAndReload(list);
+}
+// Safe single-row insert into Settings' main list: uses animated insertSpecifier:atIndex:animated:NO only when the list and table are
+// mounted, laid out, and section-synced; otherwise splices directly into _specifiers and syncs _groups + table via reload (never
+// running UITableView beginUpdates/endUpdates on an unmounted or drifted table). Returns YES if inserted.
+static inline BOOL MSBDMLInsertRow(id list, id row, NSInteger index, NSString *accessibilityGroupID) {
+    if (!list || !row) return NO;
+    NSArray *live = MSBDMLLive(list);
+    NSArray<NSNumber *> *types = MSBDMLCellTypes(list, live);
+    if (!types.count || [types[0] longLongValue] != 0) return NO;
+    BOOL ready = MSBDMLTableReady(list);
+    NSInteger tsec = ready ? MSBDMLTableSections(list) : -1;
+    if (MSBDMLCanInsertAnimated(index, types, MSBDMLCachedGroupCount(list), tsec, ready)) {
+        SEL ins = NSSelectorFromString(@"insertSpecifier:atIndex:animated:");
+        if ([list respondsToSelector:ins]) {
+            ((void (*)(id, SEL, id, NSInteger, BOOL))objc_msgSend)(list, ins, row, index, NO);
+            return YES;
+        }
+    }
+    if (![live isKindOfClass:[NSMutableArray class]]) return NO;
+    NSInteger at = index;
+    if (accessibilityGroupID && MSBDMLGoesBeforeAccessibilityGroup(MSBDMLIdentifiers(list, @[row]))) {
+        at = MSBDMLAccessibilityGroupIndex(MSBDMLIdentifiers(list, live), at, accessibilityGroupID);
+    }
+    if (at < 1) at = 1;
+    if (at > (NSInteger)live.count) at = (NSInteger)live.count;
+    [(NSMutableArray *)live insertObject:row atIndex:(NSUInteger)at];
+    SEL addID = NSSelectorFromString(@"_addIdentifierForSpecifier:");
+    if (MSBDMLHasVoidOneObj(list, addID)) ((void (*)(id, SEL, id))objc_msgSend)(list, addID, row);
+    MSBDMLSyncGroupsAndReload(list);
+    return YES;
+}
+// Safe single-row removal from Settings' main list: avoids beginUpdates/endUpdates when unmounted or drifted, never removes index 0.
+static inline BOOL MSBDMLRemoveRow(id list, id spec) {
+    if (!list || !spec) return NO;
+    NSArray *live = MSBDMLLive(list);
+    NSUInteger idx = [live indexOfObjectIdenticalTo:spec];
+    if (idx == NSNotFound || idx == 0) return NO;
+    NSArray<NSNumber *> *types = MSBDMLCellTypes(list, live);
+    BOOL ready = MSBDMLTableReady(list);
+    NSInteger tsec = ready ? MSBDMLTableSections(list) : -1;
+    if (MSBDMLCanInsertAnimated((NSInteger)idx, types, MSBDMLCachedGroupCount(list), tsec, ready)) {
+        SEL rem = NSSelectorFromString(@"removeSpecifier:animated:");
+        if ([list respondsToSelector:rem]) {
+            ((void (*)(id, SEL, id, BOOL))objc_msgSend)(list, rem, spec, NO);
+            return YES;
+        }
+    }
+    if (![live isKindOfClass:[NSMutableArray class]]) return NO;
+    [(NSMutableArray *)live removeObjectAtIndex:idx];
+    SEL remID = NSSelectorFromString(@"_removeIdentifierForSpecifier:");
+    if (MSBDMLHasVoidOneObj(list, remID)) ((void (*)(id, SEL, id))objc_msgSend)(list, remID, spec);
+    MSBDMLSyncGroupsAndReload(list);
+    return YES;
+}
+// Guard for MacSettings' insertContiguousSpecifiers:atIndex:animated: hook: if _groups or _table has drifted from _specifiers (or the
+// table is not yet mounted/laid out), splice the batch directly and sync via createGroupIndices + reload instead of letting %orig run
+// UITableView endUpdates into an Invalid_Number_Of_Sections abort. Returns YES when handled here, NO when safe to call %orig.
+static inline BOOL MSBDMLInsertBatchIfDrifted(id list, NSArray *specs, NSInteger index) {
+    if (!list || !specs.count) return NO;
+    NSArray *live = MSBDMLLive(list);
+    if (![live isKindOfClass:[NSMutableArray class]]) return NO;
+    NSArray<NSNumber *> *types = MSBDMLCellTypes(list, live);
+    if (!types.count || [types[0] longLongValue] != 0) return NO;
+    BOOL ready = MSBDMLTableReady(list);
+    NSInteger tsec = ready ? MSBDMLTableSections(list) : -1;
+    NSInteger groups = MSBDMLGroupCount(types);
+    NSInteger cached = MSBDMLCachedGroupCount(list);
+    if (ready && cached == groups && tsec == groups && index > 0 && index <= (NSInteger)live.count) return NO;
+    NSInteger at = index;
+    if (at < 0) at = 0;
+    if (at > (NSInteger)live.count) at = (NSInteger)live.count;
+    // Never insert a non-group row at index 0 in front of the leading group row.
+    if (at == 0) {
+        NSArray<NSNumber *> *st = MSBDMLCellTypes(list, @[specs[0]]);
+        if (st.count && [st[0] longLongValue] != 0) at = 1;
+    }
+    NSMutableArray *mlive = (NSMutableArray *)live;
+    SEL addID = NSSelectorFromString(@"_addIdentifierForSpecifier:");
+    BOOL canAddID = MSBDMLHasVoidOneObj(list, addID);
+    for (NSUInteger i = 0; i < specs.count; i++) {
+        id sp = specs[i];
+        [mlive insertObject:sp atIndex:(NSUInteger)at + i];
+        if (canAddID) ((void (*)(id, SEL, id))objc_msgSend)(list, addID, sp);
+    }
+    MSBDMLSyncGroupsAndReload(list);
+    return YES;
+}

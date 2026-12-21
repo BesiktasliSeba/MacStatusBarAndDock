@@ -122,7 +122,7 @@ static void InsertRow(PSListController *list) {
     if (anchor == NSNotFound || !PrefsBundle() || !detail) return;         // not the main list, or the page is missing
 
     PSSpecifier *row = MakeRow(detail, kRowID);
-    [list insertSpecifier:row atIndex:anchor animated:NO];
+    if (!MSBDMLInsertRow(list, row, anchor, @"MAC_SETTINGS_ACCESSIBILITY_GROUP")) return;
     if (newOS) {   // (the same page listed with the other tweaks by the postinst on 17+: hidden while our own row is there -- found by its id, or by our
         // bundle as it was listed before it had one; never another tweak's entry of the same name)
         NSArray *now = [[list specifiers] copy], *nowIDs = MSBDMLIdentifiers(list, now);
@@ -132,7 +132,7 @@ static void InsertRow(PSListController *list) {
             if ([ident isEqualToString:kRowID] || !MSBDMLReadable(list, sp)) continue;   // (ours; or the row Settings is filling in: never read)
             BOOL ours = [ident isEqualToString:@"MSBD_PL_DockMagnificationPrefs"];
             if (!ours && [[sp name] isEqualToString:@"Dock"]) { id b = [sp propertyForKey:@"bundle"] ?: [sp propertyForKey:@"lazy-bundle"]; ours = [b isKindOfClass:[NSString class]] && [(NSString *)b containsString:@"DockMagnificationPrefs"]; }
-            if (ours) [list removeSpecifier:sp animated:NO];
+            if (ours) MSBDMLRemoveRow(list, sp);
         }
     }
 }

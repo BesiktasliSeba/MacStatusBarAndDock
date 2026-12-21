@@ -290,6 +290,7 @@ static void MSResyncSidebar(id controller) {
         if (MSPointerDeviceAttached()) [specs insertObject:MSPointerRowSpecifier(self) atIndex:next++];   // Pointer: only with a trackpad or mouse
         if (MSKeyboardAttached()) [specs insertObject:MSKeyboardRowSpecifier(self) atIndex:next];   // Keyboard: only with a hardware keyboard
     }
+    MSBDMLSyncIfGroupsStale(self, specs);   // (GitHub #27: if _groups already existed when -specifiers added a section or stripped banners, resync now)
     MLog([NSString stringWithFormat:@"list prepared: bluetooth %ld accessibility %ld, home bar pill state %llu, pointer %d", (long)bluetooth, (long)accessibility, HBPillState(), MSPointerDeviceAttached()]);
     if (MSTestFlag("/tmp/macsettings-debug")) { NSMutableString *line = [NSMutableString string]; for (id ident in MSBDMLIdentifiers(self, specs)) [line appendFormat:@" %@", ident == [NSNull null] ? @"(not read)" : ident]; MLog([@"list ids:" stringByAppendingString:line]); }
     return specs;
@@ -411,12 +412,14 @@ static void DMRegisterSSHSync(void) {
 - (void)insertContiguousSpecifiers:(NSArray *)specs atIndex:(NSInteger)index animated:(BOOL)animated {
     if (MSTestFlag("/tmp/macsettings-debug")) { Dl_info di; const char *img = dladdr(__builtin_return_address(0), &di) ? di.dli_fname : "?"; NSMutableString *ids = [NSMutableString string]; for (id ident in MSBDMLIdentifiers(self, specs)) [ids appendFormat:@" %@", ident]; MLog([NSString stringWithFormat:@"insert contiguous%@ at %ld from %s", ids, (long)index, img]); }
     NSArray *kept = WithoutFollowUps(self, specs);
+    if (specs.count && !kept.count) return;
     NSInteger at = AdjustedIndex(self, kept, index);
-    %orig(kept, at, animated);
+    if (!MSBDMLInsertBatchIfDrifted(self, kept, at)) %orig(kept, at, animated);
     MSResyncSidebar(self);
 }
 - (void)insertContiguousSpecifiers:(NSArray *)specs afterSpecifierID:(NSString *)ident animated:(BOOL)animated {
     NSArray *kept = WithoutFollowUps(self, specs);
+    if (specs.count && !kept.count) return;
     %orig(kept, ident, animated);
 }
 - (void)insertSpecifier:(id)spec atIndex:(NSInteger)index animated:(BOOL)animated {
@@ -428,7 +431,7 @@ static void DMRegisterSSHSync(void) {
         NSInteger ssh = MSBDMLIndexOf(MSBDMLIdentifiers(self, MSBDMLLive(self)), kSwitchID, NO);
         if (ssh != NSNotFound && index <= ssh) index = ssh + 1;
     }
-    %orig(spec, index, animated);
+    if (!spec || !MSBDMLInsertBatchIfDrifted(self, @[spec], index)) %orig(spec, index, animated);
     MSResyncSidebar(self);
 }
 - (void)insertSpecifier:(id)spec afterSpecifierID:(NSString *)ident animated:(BOOL)animated {
