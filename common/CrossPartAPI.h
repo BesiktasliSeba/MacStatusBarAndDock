@@ -1,6 +1,6 @@
 // CrossPartAPI.h -- Single canonical contract for every cross-library dlsym export in MacStatusBar&Dock (Wave 0 Pilot).
-// Declares all 64 main-line exports (KeyPilot's 3 V1 symbols + 61 inter-part symbols) and all 14 Desktop-beta
-// (MSBD_EXT15_BETA) Dock exports with explicit default visibility so enabling -fvisibility=hidden in subsequent steps
+// Declares all 64 main-line exports (KeyPilot's 3 V1 symbols + 61 inter-part symbols) and the 18 Dock exports of the
+// iPadOS 15 external desktop (MSBD_EXT15) with explicit default visibility so enabling -fvisibility=hidden in subsequent steps
 // cannot hide any cross-part or third-party entry point. Verified at package build time by tools/check-crosspart-exports.py.
 #pragma once
 
@@ -183,37 +183,52 @@ MSBD_EXPORT BOOL MSBDWebAppsRowListed(void);
 MSBD_EXPORT BOOL MSBDOpenWebAppsRow(void);
 // EXPORT: MacStatusBarSettings MSBDMainListRow main
 MSBD_EXPORT id MSBDMainListRow(NSString *ident);
+// (iPadOS 18: our Settings rows in Settings' sidebar -- statusbar/macstatusbarsettings/SidebarRows18.x; the Dock row and MacSettings' rows hand theirs over)
+// EXPORT: MacStatusBarSettings MSBDSidebar18Provide main
+MSBD_EXPORT void MSBDSidebar18Provide(NSString *owner, NSArray *(^rows)(void));
+// EXPORT: MacStatusBarSettings MSBDSidebar18Reload main
+MSBD_EXPORT void MSBDSidebar18Reload(void);
+// EXPORT: MacStatusBarSettings MSBDSidebar18Active main
+MSBD_EXPORT BOOL MSBDSidebar18Active(void);
 
-// ---- Group F: Ext15Desktop.m (MSBD_EXT15_BETA) -> DockMagnification.dylib (14 beta symbols) ----
-// Declared unconditionally with MSBD_EXPORT so any beta/debug TU defining them inherits default visibility.
-// EXPORT: DockMagnification MSBDMagnification beta
+// ---- Group F: Ext15Desktop.m (MSBD_EXT15) -> DockMagnification.dylib (18 symbols, tier ext15) ----
+// Declared unconditionally with MSBD_EXPORT so the unit defining them inherits default visibility.
+// EXPORT: DockMagnification MSBDMagnification ext15
 MSBD_EXPORT CGFloat MSBDMagnification(void);
-// EXPORT: DockMagnification MSBDLaunchpadClassic beta
+// EXPORT: DockMagnification MSBDLaunchpadClassic ext15
 MSBD_EXPORT BOOL MSBDLaunchpadClassic(void);
-// EXPORT: DockMagnification MSBDLaunchpadImage beta
+// EXPORT: DockMagnification MSBDLaunchpadImage ext15
 MSBD_EXPORT UIImage *MSBDLaunchpadImage(CGFloat side, BOOL classic);
-// EXPORT: DockMagnification MSBDDownloadsShown beta
+// EXPORT: DockMagnification MSBDDownloadsShown ext15
 MSBD_EXPORT BOOL MSBDDownloadsShown(void);
-// EXPORT: DockMagnification MSBDDownloadsFolderImage beta
+// EXPORT: DockMagnification MSBDDownloadsFolderImage ext15
 MSBD_EXPORT UIImage *MSBDDownloadsFolderImage(CGFloat side);
-// EXPORT: DockMagnification MSBDDownloadsRecent beta
+// EXPORT: DockMagnification MSBDDownloadsRecent ext15
 MSBD_EXPORT NSArray<NSDictionary *> *MSBDDownloadsRecent(NSUInteger limit);
-// EXPORT: DockMagnification MSBDDownloadsChosenApps beta
+// EXPORT: DockMagnification MSBDDownloadsChosenApps ext15
 MSBD_EXPORT NSArray<NSString *> *MSBDDownloadsChosenApps(void);
-// EXPORT: DockMagnification MSBDDownloadsKnownBrowsers beta
+// EXPORT: DockMagnification MSBDDownloadsKnownBrowsers ext15
 MSBD_EXPORT NSArray<NSString *> *MSBDDownloadsKnownBrowsers(void);
-// EXPORT: DockMagnification MSBDDownloadsSafariOn beta
+// EXPORT: DockMagnification MSBDDownloadsSafariOn ext15
 MSBD_EXPORT BOOL MSBDDownloadsSafariOn(void);
-// EXPORT: DockMagnification MSBDDownloadsSetSource beta
+// EXPORT: DockMagnification MSBDDownloadsSetSource ext15
 MSBD_EXPORT void MSBDDownloadsSetSource(NSString *bundleOrSafari, BOOL on);
-// EXPORT: DockMagnification MSBDDownloadsOpen beta
+// EXPORT: DockMagnification MSBDDownloadsOpen ext15
 MSBD_EXPORT void MSBDDownloadsOpen(NSString *path, BOOL viaFiles);
-// EXPORT: DockMagnification MSBDFinderShown beta
+// EXPORT: DockMagnification MSBDFinderShown ext15
 MSBD_EXPORT BOOL MSBDFinderShown(void);
-// EXPORT: DockMagnification MSBDFinderDockPicture beta
+// EXPORT: DockMagnification MSBDFinderDockPicture ext15
 MSBD_EXPORT UIImage *MSBDFinderDockPicture(CGFloat side, CGFloat *cornerRatio, BOOL *fill);
-// EXPORT: DockMagnification MSBDFinderImage beta
-MSBD_EXPORT UIImage *MSBDFinderImage(CGFloat side);
+// EXPORT: DockMagnification MSBDDockRunningApps ext15
+MSBD_EXPORT NSSet<NSString *> *MSBDDockRunningApps(void);
+// EXPORT: DockMagnification MSBDDockBadges ext15
+MSBD_EXPORT NSDictionary<NSString *, NSString *> *MSBDDockBadges(void);
+// EXPORT: DockMagnification MSBDDockRecentApps ext15
+MSBD_EXPORT NSArray<NSString *> *MSBDDockRecentApps(void);
+// EXPORT: DockMagnification MSBDDockBouncesOn ext15
+MSBD_EXPORT BOOL MSBDDockBouncesOn(void);
+// EXPORT: DockMagnification MSBDDockBounceAnimation ext15
+MSBD_EXPORT id MSBDDockBounceAnimation(CGFloat pictureHeight, double begin, float repeat);
 #endif
 
 #ifdef __cplusplus

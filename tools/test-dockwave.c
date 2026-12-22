@@ -243,6 +243,25 @@ int main(void) {
         CHECK(fabs(v.scale[5] - 1.5) < 1e-9, "half the influence: scale %.3f at the cursor, not 1.5", v.scale[5]);
     }
 
+    // the cursor's side (MSBDDockWaveHoverStep: the external display's Dock): eased in from nothing, after the cursor, out again, at rest nothing to do
+    for (int hz = 60; hz <= 120; hz += 60) {
+        MSBDDockWaveHover hv; memset(&hv, 0, sizeof hv);
+        double dt = 1.0 / hz; int goesOn, frames;
+        MSBDDockWaveHoverAt(&hv, 300.0);
+        CHECK(hv.smooth == 300.0 && hv.influence == 0.0 && hv.over, "%d Hz: the wave does not start under the arriving cursor", hz);
+        goesOn = MSBDDockWaveHoverStep(&hv, 1, dt);
+        CHECK(goesOn && hv.influence > 0.05 && hv.influence < 0.30, "%d Hz: the first frame shows %.2f of the wave (it must ease in)", hz, hv.influence);
+        MSBDDockWaveHoverAt(&hv, 420.0);
+        for (frames = 0; goesOn && frames < 240; frames++) goesOn = MSBDDockWaveHoverStep(&hv, 1, dt);
+        CHECK(!goesOn && hv.influence == 1.0 && hv.smooth == 420.0, "%d Hz: not settled on a resting cursor after %d frames (%.3f at %.2f)", hz, frames, hv.influence, hv.smooth);
+        hv.over = 0; goesOn = MSBDDockWaveHoverStep(&hv, 1, dt);
+        CHECK(goesOn && hv.influence > 0.80, "%d Hz: the wave is cut off when the cursor leaves (%.2f)", hz, hv.influence);
+        for (frames = 0; goesOn && frames < 240; frames++) goesOn = MSBDDockWaveHoverStep(&hv, 1, dt);
+        CHECK(!goesOn && hv.influence == 0.0, "%d Hz: not gone after %d frames (%.4f)", hz, frames, hv.influence);
+        MSBDDockWaveHoverAt(&hv, 100.0);
+        CHECK(!MSBDDockWaveHoverStep(&hv, 0, dt) && hv.influence == 0.0, "%d Hz: Magnify Icons off, and the wave shows", hz);
+    }
+
     printf("test-dockwave.c: %d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

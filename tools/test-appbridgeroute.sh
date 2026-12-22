@@ -4,7 +4,7 @@
 #  1. protocol word rules, pre-install PID gating rules, and macOS BaseBoard BSAction / XPC / annulment roundtrips (test-appbridgeroute.m);
 #  2. source site checks across app and SpringBoard modules;
 #  3. AB_DEB=<deb>: Mach-O byte scan of MacAppBridge.dylib and MacStatusBarCore.dylib;
-#  4. 26 made-to-fail copies, every one of which must be caught (AB_NO_MTF=1 skips them).
+#  4. 30 made-to-fail copies, every one of which must be caught (AB_NO_MTF=1 skips them).
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"; cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 python3 -I m08view.py ../statusbar > "$W/m08view.x" || { echo "FAIL  tools/m08view.py: the Stage Manager module as one text"; exit 1; }
@@ -21,7 +21,7 @@ fi
 [ -n "${AB_SM:-}" ] || sec AppMenus.h "$W/m04view.x" > "$W/AppMenus.h"
 [ -n "${AB_SD:-}" ] || sec SMDesktop.h "$W/m08view.x" > "$W/SMDesktop.h"
 H=${AB_H:-../common/AppBridgeRoute.h}; A=${AB_A:-../appbridge/AppBridge.x}; AM=${AB_AM:-../appbridge/AppMenus.h}; S=${AB_S:-$W/StatusBar.x}
-SM=${AB_SM:-$W/AppMenus.h}; F=${AB_F:-../statusbar/MSBDNativeWindowFinder.m}; SD=${AB_SD:-$W/SMDesktop.h}
+E15=${AB_E15:-../statusbar/Ext15Desktop.m}; SM=${AB_SM:-$W/AppMenus.h}; F=${AB_F:-../statusbar/MSBDNativeWindowFinder.m}; SD=${AB_SD:-$W/SMDesktop.h}
 rc=0
 
 # -- 1. pure rules + BaseBoard roundtrips
@@ -57,7 +57,7 @@ for path in sys.argv[1:]:
             m = re.match(r'#\s*(if|ifdef|ifndef|elif|else|endif)\b(.*)', s)
             if m:
                 k, c = m.group(1), re.sub(r'//.*', '', m.group(2)).strip()
-                if k == 'if': stack.append(c in ('DEBUG', 'defined(DEBUG)', 'DEBUG || MSBD_EXT15_BETA'))
+                if k == 'if': stack.append(c in ('DEBUG', 'defined(DEBUG)', 'MSBD_EXT15'))
                 elif k == 'ifdef': stack.append(c == 'DEBUG')
                 elif k == 'ifndef': stack.append(False)
                 elif k in ('elif', 'else') and stack: stack[-1] = False
@@ -72,6 +72,9 @@ EOF
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
 
 ALLOWED="anytouch appmenus escends keys menuschanged menushere sofalayout storeupdates tint tintgrips touched wsize"
+# The external display's own word (iPadOS 15, common/ext15.mk): only inside "#if MSBD_EXT15" (relnames above leaves that block out, so one
+# outside it is a FAIL), and in a built package only when it is built in (MSBD_EXT15=0: none). Its clicks and scrolls are scene actions too.
+EXT15_ALLOWED="report"; [ "${MSBD_EXT15:-1}" = 0 ] && EXT15_ALLOWED=""
 COMPAT_ALLOWED="$ALLOWED editask editready editstate menuact menus menusready paste report tvtap %s"
 
 if [ -n "${AB_CACHED_NAMES_BASE:-}" ] && [ -z "${AB_S:-}" ] && [ -z "${AB_F:-}" ] && [ -z "${AB_SD:-}" ]; then
@@ -101,9 +104,13 @@ check "the app: ONE scene hook on -[UIScene scene:didReceiveActions:fromTransiti
    && grep -qF '        MABRouteStart();' '$A' \
    && grep -A1 -F 'static void MABRouteStart(void) {' '$A' | grep -qF 'if (!MABAppProcess()) return;'"
 check "the app: every message goes through MSBDABAccept first; matching actions are removed before calling UIKit" \
-  "awk '/^static void MABRouteAction\\(UIScene \\*scene/{f=1} f{print} f && /^}/{exit}' '$A' | sed -n 2p | grep -qF 'if (!MSBDABAccept(channel, MABAppProcess(), MABAppSceneRole(scene), data.length)) {' \
+  "awk '/^static void MABRouteAction\\(UIScene \\*scene/{f=1} f && /^#if MSBD_EXT15/{x=1} f && !x{print} f && /^#endif/{x=0} f && /^}/{exit}' '$A' | sed -n 2p | grep -qF 'if (!MSBDABAccept(channel, MABAppProcess(), MABAppSceneRole(scene), data.length)) {' \
    && awk '/^static void hMABRouteActions\\(/{f=1} f{print} f && /^}/{exit}' '$A' | grep -qF '[left removeObject:a];' \
    && awk '/^static void hMABRouteActions\\(/{f=1} f{print} f && /^}/{exit}' '$A' | grep -qF 'oMABRouteActions(self, _cmd, fbs, rest, ctx);'"
+check "the app: the external display's messages (its block only) go through MSBDABAcceptTV, are answered, and come no other way" \
+  "awk '/^static void MABRouteAction\\(UIScene \\*scene/{f=1} f && /^#if MSBD_EXT15/{x=1} f && x{print} f && /^#endif/{exit}' '$A' | tr -d '\n' | grep -qF 'if (MSBDABAcceptTV(channel, word, MABAppProcess(), MABAppSceneRole(scene), [NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15)) {        NSArray<NSNumber *> *now = MABTVRouted(scene, channel, word, ^(NSArray<NSNumber *> *r) { MSBDABRespond(action, r, nil); });        if (now) MSBDABRespond(action, now, nil);        return;' \
+   && [ \$(grep -c 'MABTVRouted(' '$A') = 2 ] && ! grep -v '^ *//' '$A' | grep -qE 'appbridge\\.(tvtap|tvscroll)' && ! grep -v '^ *//' '$E15' | grep -qE 'appbridge\\.(tvtap|tvscroll)' \
+   && grep -A5 -F 'static BOOL XSendToApp(NSString *bundle, unsigned long channel, uint64_t word' '$E15' | grep -qF 'MSBDABSendEx(scene, channel, word, nil, nil, nil, answer != nil, 2.0, dispatch_get_main_queue(),'"
 check "the app: all 15 iPad channels (16-30) are handled in MABRouteAction and queries are always answered" \
   "for c in Resign Share Print Updates Undo Redo Cut Copy Paste SelectAll Find EditAsk MenusAsk MenuAct FinderDrop; do awk '/^static void MABRouteAction\\(UIScene \\*scene/{f=1} f{print} f && /^}/{exit}' '$A' | grep -qF \"case MSBDABChan\$c:\" || exit 1; done \
    && grep -qF 'case MSBDABChanEditAsk: MSBDABRespond(action, @[@(MABEditAnswer(word))], nil); break;' '$A' \
@@ -156,13 +163,13 @@ if [ -n "${AB_DEB:-}" ]; then
     if [ -z "$fa" ] || [ -z "$fs" ]; then echo "FAIL  deb: missing MacAppBridge.dylib or MacStatusBarCore.dylib"; rc=1
     else
       LC_ALL=C grep -a -o 'com\.besiktasliseba\.appbridge\.[A-Za-z0-9_%.]*' "$fa" | sed -E 's/^com\.besiktasliseba\.appbridge\.//; s/\.?%08x$//; s/\.$//' | sort -u > "$W/deb-app.txt"
-      bad_app=$(grep -vxF -e "$(echo $ALLOWED | tr ' ' '\n')" "$W/deb-app.txt" | tr '\n' ' ')
+      bad_app=$(grep -vxF -e "$(echo $ALLOWED $EXT15_ALLOWED | tr ' ' '\n')" "$W/deb-app.txt" | tr '\n' ' ')
       [ -z "$bad_app" ] && echo "PASS  deb: MacAppBridge.dylib names only kept state words ($(tr '\n' ' ' < "$W/deb-app.txt"))" || { echo "FAIL  deb: MacAppBridge.dylib names $bad_app"; rc=1; }
       ! LC_ALL=C grep -a -qE 'msb-(drop|menus|paste)\.plist' "$fa" 2>/dev/null || true
       LC_ALL=C grep -a -q -F 'scene:didReceiveActions:fromTransitionContext:' "$fa" 2>/dev/null && echo "PASS  deb: MacAppBridge.dylib has the scene hook" || { echo "FAIL  deb: MacAppBridge.dylib has no scene hook"; rc=1; }
 
       LC_ALL=C grep -a -o 'com\.besiktasliseba\.appbridge\.[A-Za-z0-9_%.]*' "$fs" | sed -E 's/^com\.besiktasliseba\.appbridge\.//; s/\.?%08x$//; s/\.$//' | sort -u > "$W/deb-core.txt"
-      bad_core=$(grep -vxF -e "$(echo $COMPAT_ALLOWED | tr ' ' '\n')" "$W/deb-core.txt" | tr '\n' ' ')
+      bad_core=$(grep -vxF -e "$(echo $COMPAT_ALLOWED $EXT15_ALLOWED | tr ' ' '\n')" "$W/deb-core.txt" | tr '\n' ' ')
       [ -z "$bad_core" ] && echo "PASS  deb: MacStatusBarCore.dylib has no debug appbridge triggers ($(tr '\n' ' ' < "$W/deb-core.txt"))" || { echo "FAIL  deb: MacStatusBarCore.dylib names $bad_core"; rc=1; }
       LC_ALL=C grep -a -q -F 'sendActions:' "$fs" 2>/dev/null && echo "PASS  deb: MacStatusBarCore.dylib sends scene actions" || { echo "FAIL  deb: MacStatusBarCore.dylib does not send scene actions"; rc=1; }
     fi
@@ -195,6 +202,10 @@ static void MABRouteStart(void) {'
 static NSData *MABMenusAnswer(void) {'
   mtf "tvtap observer put back in app" A 'static void MABRegisterFinderDrops(void) {   // (once' 'static void MABTapLegacy(void) { static int t; notify_register_dispatch("com.besiktasliseba.appbridge.tvtap.%08x", &t, dispatch_get_main_queue(), ^(int x) {}); }
 static void MABRegisterFinderDrops(void) {   // (once'
+  mtf "display's click observer put back in its block" A 'static UITouch *gMABTVTouch;' 'static UITouch *gMABTVTouch; static void MABTapNote(void) { static int t; notify_register_dispatch("com.besiktasliseba.appbridge.tvtap.%08x", &t, dispatch_get_main_queue(), ^(int x) {}); }'
+  mtf "display's messages taken without MSBDABAcceptTV" A '    if (MSBDABAcceptTV(channel, word, MABAppProcess(), MABAppSceneRole(scene), [NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15)) {' '    if (channel <= MSBDABChanTVLook) {'
+  mtf "display's messages accepted on every iPadOS" H 'if (!appProcess || !appSceneRole || !iPadOS15) return false;' 'if (!appProcess || !appSceneRole) return false;'
+  mtf "display's touch kinds not checked" H 'return ch == MSBDABChanTVTouch && k >= MSBDABTVClick && k <= MSBDABTVLeft;' 'return ch == MSBDABChanTVTouch && k >= 0;'
   mtf "drop descriptor read from file in app" A 'NSDictionary *d = [gMABDropDesc isKindOfClass:[NSDictionary class]] ? gMABDropDesc : nil;' 'NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-drop.plist"]];'
   mtf "menus snapshot written to file in app" AM '    BOOL wrote = data != nil;' '    BOOL wrote = [snap writeToFile:[NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-menus.plist"] atomically:YES];'
   mtf "message acted on without MSBDABAccept" A '    if (!MSBDABAccept(channel, MABAppProcess(), MABAppSceneRole(scene), data.length)) {' '    if (0) {'

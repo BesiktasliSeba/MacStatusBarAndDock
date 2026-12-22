@@ -43,7 +43,7 @@ build_and_run_module() { # $1 MSBDCrashReporter.m path, $2 workdir, $3 quiet
     ln -s "$(cd ../common && pwd)" "$d/common" || return 99
     cp "$M" "$d/statusbar/MSBDCrashReporter.m" || return 99
     cp ../statusbar/MSBDCrashReporter.h "$d/statusbar/MSBDCrashReporter.h" || return 99
-    cp ../statusbar/MSBDCoreInternal.h "$d/statusbar/MSBDCoreInternal.h" || return 99
+    cp ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h "$d/statusbar/" || return 99
     local mflags=(-target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -fobjc-arc -Wall -Werror)
     if [ ! -f "$W/unit.o" ]; then
         xcrun clang "${mflags[@]}" -c test-crashreporter-unit.m -o "$W/unit.o" 2>"$d/cc-unit.txt" \

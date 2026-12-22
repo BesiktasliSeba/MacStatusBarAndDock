@@ -189,6 +189,15 @@ NSString *DMBounceTapWanted(UIView *iconView, UIGestureRecognizer *g) {
 }
 void DMBounceTapped(UIView *iconView, NSString *bid) { if (bid) DMBounceStart(iconView, bid); }
 
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+// The Dock on the external display bounces an icon with this very bounce: the switch as it applies now, and the bounce of a picture of that height
+// (points, up in a view whose y grows downward), `repeat` times from the layer time `begin`.
+BOOL MSBDDockBouncesOn(void);
+BOOL MSBDDockBouncesOn(void) { return gBounceOn && !UIAccessibilityIsReduceMotionEnabled(); }
+id MSBDDockBounceAnimation(CGFloat pictureHeight, CFTimeInterval begin, float repeat);
+id MSBDDockBounceAnimation(CGFloat pictureHeight, CFTimeInterval begin, float repeat) { return DMBounceAnimation(-MSBDBounceHeight(pictureHeight), begin, repeat); }
+#endif
+
 #if DEBUG
 // (debug: "bounce_<bundle>" in /tmp/dockmag-escape -- that app's Dock icon bounces as if tapped, its app opened or not: the look, the dot, the landing)
 void DMBounceDebug(NSString *bid) {

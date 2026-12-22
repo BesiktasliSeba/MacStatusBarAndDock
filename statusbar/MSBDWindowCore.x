@@ -667,6 +667,11 @@ static void DMIdleWindowFrontInit(void) {
 static void DMIdleWindowFrontTick(BOOL windowsOwnBar, NSString *activeBundle) {
     if (!gDMIdleWindowHooked) return;
     BOOL now = (DMActiveEngine() != DMEngineNone && windowsOwnBar && activeBundle.length > 0) || DMTestFlag("/tmp/msb-idlefront");   // (debug: as if one were)
+#if MSBD_EXT15
+    // (the iPadOS 15 desktop on an external display: the app in front there counts too. The iPad beside it shows its Home Screen, so the time was
+    //  halved, and the lock hides that desktop: with Auto-Lock at 2 minutes the display went dark after one)
+    if (DM_EXT15 && !now) { NSString *there = MSBExt15TVActiveBundle(); if (there.length) { now = YES; activeBundle = there; } }
+#endif
     if (now == gDMIdleWindowFront) return;
     gDMIdleWindowFront = now;
     id coord = DMSBManager("SBIdleTimerGlobalCoordinator");
@@ -786,6 +791,9 @@ static BOOL gCGForwardingCompletion = NO;
     settings = DMPortraitWindowSettings(self, settings);
     { NSString *holdID = nil; if (gVetoFrameHolds.count) { @try { holdID = [self valueForKey:@"identifier"]; } @catch (id e) {} } settings = DMVetoFrameHoldApply(self, settings, holdID); }
     settings = DMBarSizeAerialWindowSettings(self, settings);
+#if MSBD_EXT15
+    if (DM_EXT15) settings = MSBExt15TVSceneSettings(self, settings);   // (the iPadOS 15 TV desktop: a scene on the TV keeps the TV geometry)
+#endif
     if (gA5PicStages.count) completion = DMA5PicCompletion(self, settings, completion);   // (Aerial 5: a window's corner just let go -- the app's picture is held until it has laid itself out)
     if (!gCGForwardingCompletion) completion = MSBDCornerGrabSceneCompletion(self, settings, completion);
     settings = DMWindowSettingsForApp(self, settings);   // (last: a window's frame in the display's space, as its app reads it)
@@ -868,6 +876,9 @@ static BOOL gCGForwardingCompletion = NO;
         }
     }
     settings = DMBarSizeAerialWindowSettings(self, settings);
+#if MSBD_EXT15
+    if (DM_EXT15) settings = MSBExt15TVSceneSettings(self, settings);   // (the iPadOS 15 TV desktop: a scene on the TV keeps the TV geometry)
+#endif
     DMPassWindowFrameToShownScene(self, settings);   // (Aerial: a window's frame sent to another scene of its app goes to the scene the window shows)
     if (!gSceneUpdateTime) gSceneUpdateTime = [NSMutableDictionary dictionary];
     @try { NSString *sid = [self valueForKey:@"identifier"]; if (sid.length) { { DMWeakScene *box = [DMWeakScene new]; box.scene = self; gSceneByID[sid] = box; } gSceneUpdateTime[sid] = @(CACurrentMediaTime()); } } @catch (id e) {}
@@ -1050,6 +1061,9 @@ static BOOL DMSetSceneBackground(id scene) {
     @try {
         id settings = [scene valueForKey:@"settings"];
         if (!DMSettingsForeground(settings)) return NO;
+#if MSBD_EXT15
+        if (DM_EXT15 && MSBExt15SettingsOnOtherDisplay(settings)) return NO;   // (an app on the iPadOS 15 TV desktop keeps running while its iPad window is hidden)
+#endif
         id mutable = [settings mutableCopy];
         if (![mutable respondsToSelector:NSSelectorFromString(@"setForeground:")]) return NO;
         ((void (*)(id, SEL, BOOL))objc_msgSend)(mutable, NSSelectorFromString(@"setForeground:"), NO);
@@ -1829,7 +1843,7 @@ static void DMPlaceKeyboardPillIn(UIView *pillWindow, BOOL screenSpace, BOOL har
     CGFloat titlesEnd = 0.0, rightLeft = 0.0;
     DMPillBarNeighbours(&titlesEnd, &rightLeft);
     CGFloat targetX = MSBDKeyboardPillTargetX(rightLeft, titlesEnd, k);
-    BOOL move = hardwareKeyboard && gTidyKeyboardPill && MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion) && keyboardH < 1.0 && targetX > 0.0 && !pillWindow.hidden;   // (iPadOS 15 only: iPadOS 16 draws it differently, see the notes, and common/KeyboardPillRule.h)
+    BOOL move = hardwareKeyboard && gTidyKeyboardPill && MSBDKeyboardPillWindowMoveOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion) && keyboardH < 1.0 && targetX > 0.0 && !pillWindow.hidden;   // (iPadOS 15 hosted-window move only; 16-18 uses app-side assistant bar + status-bar buttons, common/KeyboardPillRule.h)
     BOOL menuOpen = move && gPillMenuOpen;
     DMPillSyncWindowLevel(pillWindow, move, menuOpen);
     UIColor *tint = gStatusTextColor ?: [UIColor whiteColor];
@@ -2326,7 +2340,8 @@ static void DMPlaceKeyboardPill(void) {
     // (rests with the switch off -- zero hardware-keyboard checks -- or with the switch on and no hardware keyboard attached when no window is open
     //  and no pill is still moved: zero at rest with the Keyboard Button on by default, while a pill moved before screen-off still restores on wake)
     BOOL rest = !gPillMovedAny && CACurrentMediaTime() - gPillMovedAt > 5.0 && !DMWindowWorkNeeded() && !DMTestFlag("/tmp/msb-kbcheck-always");
-    if (rest && !gTidyKeyboardPill) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }   // (no window: no floor to step aside)
+    BOOL pill15 = gTidyKeyboardPill && MSBDKeyboardPillWindowMoveOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);
+    if (rest && !pill15) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }   // (no window and no 15 hosted-window move: 0 Hz idle on 16-18 too)
     BOOL hardwareKeyboard = DMHardwareKeyboardAttached();
     if (rest && !hardwareKeyboard) { gSoftKeyboardH = 0.0; gKbBarOnly = NO; gOwnBarUnderFloor = NO; return; }
     DMPillSyncMenuState();
@@ -2411,7 +2426,11 @@ static void DMSpreadFitGroup(void) {
     DMLog([NSString stringWithFormat:@"[aerial] Fit to Window off: %lu windows back to a normal size, spread apart", (unsigned long)stages.count]);
 }
 // ---- launching an app that already has a window shows that window (either engine) ----
-MSBD_WINDOW_CORE_SHARED BOOL DMHasWindowFor(NSString *bundleID) { return DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu ? DMStageForBundle(bundleID) != nil : DMFindMilkyWayWindow(bundleID) != nil; }
+MSBD_WINDOW_CORE_SHARED BOOL DMHasWindowFor(NSString *bundleID) {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15HasTVWindow(bundleID)) return YES;   // (its window is on the iPadOS 15 TV desktop, also when it never had one on the iPad: Command-Tab, a link, a notification bring that one forward, DMSurfaceWindowForApp)
+#endif
+    return DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu ? DMStageForBundle(bundleID) != nil : DMFindMilkyWayWindow(bundleID) != nil; }
 // Named only for the log line (which app or process asked for this): actually deciding whether to window it is done by target bundle id, not by who asked
 // (see DMActivationNeedsIcon below — an origin-based guess turned out to have too much collateral: AirDrop, Shortcuts, a Safari link, the share sheet's
 // "Open In" and a plain `uiopen` all arrive the same way an incoming call or Handoff does, with no Home Screen icon of their own behind them).
@@ -2447,7 +2466,11 @@ static NSURL *DMPayloadURL(id options) {
 static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {
     // (and FrontBoard's own list for an app whose scene our settings hook has not seen yet: a Stage Manager window just opened on 16, Finder's
     //  Open With -- 1.8.8.1 B67 --, as DMSceneForBundle's other callers that wait for a starting app)
-    id scene = DMSceneForBundle(bundleID) ?: DMFrontBoardSceneForBundle(bundleID);
+    id scene = nil;
+#if MSBD_EXT15
+    if (DM_EXT15) scene = MSBExt15TVSceneOf(bundleID);   // (on the iPadOS 15 TV desktop: the scene shown there)
+#endif
+    if (!scene) scene = DMSceneForBundle(bundleID) ?: DMFrontBoardSceneForBundle(bundleID);
     id settings = scene ? DMCall(scene, @"settings") : nil;
     BOOL fg = [settings respondsToSelector:NSSelectorFromString(@"isForeground")] && ((BOOL (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"isForeground"));
     long long content = [scene respondsToSelector:NSSelectorFromString(@"contentState")] ? ((long long (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState")) : 2;
@@ -2479,7 +2502,11 @@ static NSArray *DMPayloadActions(id options) {
     return out.count ? out : nil;
 }
 static void DMDeliverActionsToWindow(NSString *bundleID, NSArray *actions, int attempt) {
-    id scene = DMSceneForBundle(bundleID);
+    id scene = nil;
+#if MSBD_EXT15
+    if (DM_EXT15) scene = MSBExt15TVSceneOf(bundleID);
+#endif
+    if (!scene) scene = DMSceneForBundle(bundleID);
     id settings = scene ? DMCall(scene, @"settings") : nil;
     BOOL fg = [settings respondsToSelector:NSSelectorFromString(@"isForeground")] && ((BOOL (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"isForeground"));
     long long content = [scene respondsToSelector:NSSelectorFromString(@"contentState")] ? ((long long (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState")) : 2;
@@ -2521,6 +2548,9 @@ static id DMCmdTabPick(id controller, id item) {   // returns the display item t
     //  forward, 1.7.8)
     if (DMNativeAnyActive()) return item;
     NSString *front = [DMActiveApp() bundleIdentifier];   // (the front window's app while windows are in front)
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15PointerOnTV() && MSBExt15TVActiveBundle().length) front = MSBExt15TVActiveBundle();   // (on the iPadOS 15 TV desktop: the window in front there)
+#endif
     if (!b.length || !front.length || ![b isEqualToString:front] || !DMHasWindowFor(b)) return item;
     Ivar vi = class_getInstanceVariable(object_getClass(controller), "_commandTabViewController");
     id vc = vi ? object_getIvar(controller, vi) : nil;
@@ -2607,6 +2637,36 @@ static void DMCoverSheetPutAway(NSString *bundleID) {
 // Opens that come from outside SpringBoard (LaunchServices, links, Spotlight, notifications) arrive as workspace requests.
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id options, id origin);   // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block);   // (372d: MSBDWebAppDock.m)
+#if MSBD_EXT15
+// An open request while the iPadOS 15 TV desktop is up: YES, it was carried out there (the app comes forward or opens on the TV and gets the
+// request's link and actions); NO, it goes on as without a TV.
+static BOOL DMOpenOnTVDesktop(NSString *bundleID, NSString *originName, id options, id result, BOOL hasWindow, BOOL windowable) {
+    int route = MSBExt15OpenRoute(bundleID, originName, hasWindow, windowable);
+    if (route && DMCallCompletion(result)) {
+        DMLog([NSString stringWithFormat:@"[workspace] open request for %@ from %@: on the TV desktop (%d)", bundleID, originName, route]);
+        MSBExt15OpenOnTV(bundleID, originName, route);
+        NSURL *url = DMPayloadURL(options);
+        NSArray *actions = DMPayloadActions(options);
+        if (url) DMDeliverURLToWindow(bundleID, url, 0);
+        if (actions) DMDeliverActionsToWindow(bundleID, actions, 0);
+        return YES;
+    }
+    MSBExt15OpenOnTV(bundleID, originName, 0);   // (the iPad's way: an app on the TV that goes back to the one that opened it leaves the TV)
+    return NO;
+}
+// An app's own request with a link (-[UIApplication openURL:...]) is a "user action": SpringBoard switches to the app from there, never through
+// -_handleOpenApplicationRequest: below (iPadOS 15.6.1), so a game's way back to its launcher on the TV opened the launcher on the iPad, in the
+// TV's geometry, and the TV went black. Ext15Desktop.m's hook asks here first. Only for an app in sight, on the TV or on the iPad: any other one
+// gets SpringBoard's own check, and its refusal.
+BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
+    NSString *bundleID = [request isKindOfClass:[NSString class]] ? request : ([request respondsToSelector:@selector(bundleIdentifier)] ? [request bundleIdentifier] : nil);
+    NSString *originName = DMOriginName(origin);
+    if (!bundleID.length || !originName.length || DMLockUp(DMSBManager("SBLockScreenManager")) || MSBDWebAppEngineBlocksOpenSilent(bundleID)) return NO;
+    if (!MSBExt15InSightOnTV(originName) && ![[DMFrontApp() bundleIdentifier] isEqualToString:originName] && !DMHasWindowFor(originName)) return NO;
+    BOOL hasWindow = DMHasWindowFor(bundleID) || DMMSWWindowElsewhere(bundleID);
+    return DMOpenOnTVDesktop(bundleID, originName, options, result, hasWindow, !DMActivationNeedsIcon(bundleID) && DMWindowedLaunchEligible(bundleID));
+}
+#endif
 %hook SBMainWorkspace
 - (void)_handleOpenApplicationRequest:(id)request options:(id)options activationSettings:(id)settings origin:(id)origin withResult:(id)result {
     // (a link a web app hands to the browser is Web Apps' own (MSBDWebAppLinks.m: Reynard when it starts, else the default browser), whichever
@@ -2644,6 +2704,11 @@ __attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block);
     BOOL hasWindow = !background && bundleID.length && (DMHasWindowFor(bundleID) || DMMSWWindowElsewhere(bundleID));   // (a window on another desktop: its desktop comes, MacSwitcher.h)
     BOOL windowable = !background && bundleID.length && !DMActivationNeedsIcon(bundleID) && DMWindowedLaunchEligible(bundleID);
     BOOL locked = DMLockUp(DMSBManager("SBLockScreenManager"));   // (SpringBoard's own open asks for the unlock first, and makes this call again with the UI unlocked: SBLaunchRule.h)
+#if MSBD_EXT15
+    // (an app that lives on the iPadOS 15 TV desktop, or is opened from there)
+    if (DM_EXT15 && !background && !locked && bundleID.length && [NSThread isMainThread] && DMOpenOnTVDesktop(bundleID, originName, options, result, hasWindow, windowable)) return;
+    if (DM_EXT15 && !background && bundleID.length && [NSThread isMainThread]) MSBExt15AfterTVMenuOpen(bundleID);   // (opened by a click on our UI on the iPadOS 15 TV desktop, a notification say: it opens on the TV)
+#endif
 #if DEBUG
     if (DMTestFlag("/tmp/msb-open-locked-asbuilt")) locked = DMLockUp(DMSBManager("SBLockScreenManager")) || DMCoverSheetShown();   // (debug: as before the code review's finding, to compare)
     DMLog([NSString stringWithFormat:@"[workspace] at the request: %@ -> locked %d", DMLockRead(), locked]);
@@ -3527,3 +3592,12 @@ MSBD_INTERNAL __typeof__(kVPNButtonKey) *MSBDWin_kVPNButtonKey_ref(void) { retur
 MSBD_INTERNAL __typeof__(kVPNIconKey) *MSBDWin_kVPNIconKey_ref(void) { return &kVPNIconKey; }
 MSBD_INTERNAL __typeof__(kWiFiButtonKey) *MSBDWin_kWiFiButtonKey_ref(void) { return &kWiFiButtonKey; }
 MSBD_INTERNAL __typeof__(kWiFiIconKey) *MSBDWin_kWiFiIconKey_ref(void) { return &kWiFiIconKey; }
+#if MSBD_EXT15
+// (Ext15Desktop.m XAutoDesktop: the TV desktop runs only with the Aerial engine -- MSBExt15StageMinimize hides and brings back an app's iPad window through
+//  Aerial's stages, and no other engine was ever run with it. 1 = Aerial is the active engine; 0 = another engine or windowing off; 2 = Aerial's
+//  crash-loop guard has not decided yet, the first seconds of a SpringBoard.)
+int MSBExt15EngineState(void) {
+    if (DMActiveEngine() == DMEngineAerial) return 1;
+    return gAerialGuardWaiting ? 2 : 0;
+}
+#endif

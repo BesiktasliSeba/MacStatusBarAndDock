@@ -1,0 +1,34 @@
+#!/bin/sh
+if [ "$1" = "install" ] || [ "$1" = "upgrade" ]; then
+    Q=/var/jb/usr/bin/dpkg-query
+    present() {   # present <package>...: one of them has its files on disk
+        for pkg in "$@"; do
+            case "$("$Q" -W -f='${db:Status-Status}' "$pkg" 2>/dev/null)" in
+                installed|unpacked|half-configured|triggers-awaited|triggers-pending) return 0 ;;
+            esac
+        done
+        return 1
+    }
+    if ! present com.opa334.choicy com.exile90.icleanerpro; then
+        echo "MacStatusBar&Dock needs Choicy, or iCleaner Pro from its developer's repository. Install Choicy from a package manager (Sileo, Zebra), then install this again."
+        echo "Nothing was changed."
+        exit 1
+    fi
+    if ! present com.opa334.altlist; then
+        echo "MacStatusBar&Dock needs AltList. Install AltList from a package manager (Sileo, Zebra), then install this again."
+        echo "Nothing was changed."
+        exit 1
+    fi
+    if [ "$DPKG_MAINTSCRIPT_PACKAGE" = "com.besiktasliseba.macdesktop" ]; then
+        OTHER=com.besiktasliseba.macstatusbaranddock
+        case "$("$Q" -W -f='${db:Status-Status}' "$OTHER" 2>/dev/null)" in
+            installed|unpacked|half-configured|triggers-awaited|triggers-pending)
+                OP=/var/jb/var/lib/dpkg/info/$OTHER.prerm
+                [ -x "$OP" ] && { "$OP" upgrade 1.8.9.4 || echo "MacDesktop (Beta): MacStatusBar&Dock's own stop step answered $?; going on." >&2; }
+                mkdir -p /var/jb/var/lib/macstatusbaranddock
+                "$Q" -W -f='${Version}' "$OTHER" > /var/jb/var/lib/macstatusbaranddock/swapped-from 2>/dev/null
+                ;;
+        esac
+    fi
+fi
+exit 0

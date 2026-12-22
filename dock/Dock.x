@@ -55,10 +55,10 @@ typedef struct {
 @end
 
 // ===== tunables ==========================================================
-static const CGFloat kRange = 180.0; // px of influence either side of the cursor
-static const CGFloat kFocusTau = 0.035;   // s: how quickly the focus point follows the cursor (smaller = tighter)
-static const CGFloat kInTau    = 0.070;   // s: ease-in when the cursor arrives over the dock
-static const CGFloat kOutTau   = 0.130;   // s: ease-out when it leaves
+static const CGFloat kRange = MSBD_DOCK_WAVE_RANGE; // px of influence either side of the cursor (common/DockWave.h: one set for every Dock of ours)
+static const CGFloat kFocusTau = MSBD_DOCK_WAVE_FOCUS_TAU;   // s: how quickly the focus point follows the cursor (smaller = tighter)
+static const CGFloat kInTau    = MSBD_DOCK_WAVE_IN_TAU;   // s: ease-in when the cursor arrives over the dock
+static const CGFloat kOutTau   = MSBD_DOCK_WAVE_OUT_TAU;   // s: ease-out when it leaves
 
 // ===== preferences (set in Settings > DockMagnification) ==================
 #define DM_DOMAIN CFSTR("com.besiktasliseba.dockmagnification")
@@ -80,6 +80,12 @@ static BOOL    gEscapeClosesLibrary = YES;   // pressing Escape closes the App L
 static BOOL    gLaunchpadIcon = YES;    // the App Library icon drawn like macOS Launchpad
 static BOOL    gLaunchpadClassic = YES; // round rocket (YES) or the silver grid tile (NO)
 static BOOL    gLaunchpadLeft = YES;    // Launchpad at the Dock's start, next to Finder, like macOS (default on for everyone, owner 2 Oct; off: at the end, as iPadOS puts the App Library)
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+BOOL MSBDLaunchpadClassic(void); BOOL MSBDLaunchpadClassic(void) { return gLaunchpadClassic; }   // (the TV desktop's Dock draws the same icon)
+CGFloat MSBDMagnification(void); CGFloat MSBDMagnification(void) { return gEnabled ? gMagnification : 1.0; }   // (the TV Dock magnifies the same way; 1 = off)
+BOOL MSBDDownloadsShown(void); BOOL MSBDDownloadsShown(void) { return gShowDownloads; }
+BOOL MSBDFinderShown(void); BOOL MSBDFinderShown(void) { return gShowFinder; }   // (the TV desktop's Dock: Finder first there too)
+#endif
 static BOOL    gBlockSwipeUp  = YES;    // stop an upward swipe on the Home Screen from opening the App Library
 static BOOL    gPortraitLarger = YES;   // in portrait the (shrunk) Dock grows to the widest size that fits the screen
 static BOOL    gSwipeDownOpensLibrary = YES;   // a downward swipe on the Home Screen opens the App Library (our own replacement for Lynx's "replace Spotlight")
@@ -2941,6 +2947,10 @@ static NSArray<NSString *> *DMRecentsShownApps(void) {
     for (id it in (id<NSFastEnumeration>)items) [out addObject:DMRecentsItemBundle(it) ?: @"?"];
     return out;
 }
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m: its Dock shows the same recent apps; "?": an item that names no app)
+NSArray<NSString *> *MSBDDockRecentApps(void);
+NSArray<NSString *> *MSBDDockRecentApps(void) { return DMRecentsShownApps(); }
+#endif
 #if DEBUG
 // Why SpringBoard did not take it (291c, debug builds): its recents list's own checks for this item and the Dock model's, read-only, each only in
 // the shape it has (BOOL, one object): the list's "disallowed" and "executable here" checks, the model's "should add" (both forms), whether its

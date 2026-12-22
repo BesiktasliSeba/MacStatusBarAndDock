@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = MacStatusBarCore
 
-MacStatusBarCore_FILES = MSBDCoreInit.x StatusBar.x MSBDCrashReporter.m MSBDWebAppUnload.m MSBDWebAppDock.m MSBDWebAppHome.m MSBDWebAppLinks.m MSBDSystemUtilities.m MSBDDesktopNotes.m MSBDNativeWindowFinder.m MSBDSystemMenus.m MSBDMacSwitcher.m MSBDDisplayRegistry.m MSBDInputRouter.x MSBDControlCenterToday.x MSBDStageManager.x MSBDStageModel.x MSBDStagePlacement.x MSBDStageDragResize.x MSBDStageDesktops.x MSBDLegacyEngines.x MSBDWindowCore.x MSBDWindowState.x MSBDWindowChrome.x MSBDWindowMinimize.x MSBDForceQuit.x MSBDMenuBar.x MSBDMenuWindow.x MSBDAppMenusHost.x MSBDBarLook.x MSBDBarLayout.x MSBDBarAutoHide.x MSBDMenuBarSize.x MSBDMenuLooks.x ChargeQuiet.x
+MacStatusBarCore_FILES = MSBDCoreInit.x StatusBar.x MSBDCrashReporter.m MSBDWebAppUnload.m MSBDWebAppDock.m MSBDWebAppHome.m MSBDWebAppLinks.m MSBDSystemUtilities.m MSBDDesktopNotes.m MSBDNativeWindowFinder.m MSBDSystemMenus.m MSBDMacSwitcher.m MSBDDisplayRegistry.m MSBDInputRouter.x MSBDControlCenterToday.x MSBDStageManager.x MSBDStageModel.x MSBDStagePlacement.x MSBDStageDragResize.x MSBDStageDesktops.x MSBDLegacyEngines.x MSBDWindowCore.x MSBDWindowState.x MSBDWindowChrome.x MSBDWindowMinimize.x MSBDForceQuit.x MSBDMenuBar.x MSBDMenuWindow.x MSBDAppMenusHost.x MSBDBarLook.x MSBDBarLayout.x MSBDBarAutoHide.x MSBDMenuBarSize.x MSBDMenuLooks.x ChargeQuiet.x Ext15Desktop.m
 ifneq ($(FINALPACKAGE),1)
 MacStatusBarCore_FILES += MSBDDebugTriggers.x
 endif
@@ -17,7 +17,10 @@ endif
 #  the plain symbols published 1.8.9.5.1 exported: MSBD_PUBLISHED_EXPORT. -ftype-visibility=default keeps the Objective-C classes exported
 #  exactly as published (type visibility; plain C functions and variables follow -fvisibility=hidden). -Werror=objc-method-access: a message no declaration answers fails the
 #  build even where a file turns warnings down; -fno-common: one definition per global, as the default since clang 11.)
-MacStatusBarCore_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls -DMSBD_CORE_SHARED_STATE=1 -fvisibility=hidden -Xclang -ftype-visibility=default -Werror=objc-method-access -fno-common
+# (the iPadOS 15 desktop on an external display: common/ext15.mk)
+MSBD_EXT15_ROOT = ..
+include $(MSBD_EXT15_ROOT)/common/ext15.mk
+MacStatusBarCore_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls -DMSBD_CORE_SHARED_STATE=1 -fvisibility=hidden -Xclang -ftype-visibility=default -Werror=objc-method-access -fno-common $(MSBD_EXT15_CFLAGS)
 MacStatusBarCore_PRIVATE_FRAMEWORKS = BackBoardServices
 MacStatusBarCore_FRAMEWORKS = NetworkExtension UniformTypeIdentifiers ImageIO CoreSpotlight AudioToolbox IOKit   # (PDFKit, AVKit, AVFoundation: opened by Finder at first use, Finder.h DMFinderClass; AudioToolbox: the Trash emptied sound, SpringBoard has it loaded anyway)
 

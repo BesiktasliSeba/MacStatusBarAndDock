@@ -81,14 +81,17 @@ sites() {   # $1 StatusBar.x, $2 BatteryMenu.h, $3 quiet: the number of site che
     [ "$s" = "$want" ] && ok "StatusBar.x: %group $g unchanged (the swipe down from the top right)" || no "StatusBar.x: %group $g changed ($s)"
   done
   # (1.8.8.1, the AirPods menu: its button is one of our controls and stands in as its own icon in the pull region -- exactly that key, once, in
-  #  each list; everything else as in 7e0589ee)
-  [ "$(fndef "$X" DMOurStatusIconsEdge | sed 's/, {kAirPodsButtonKey, NULL} };/ };/' | shasum | cut -c1-16)" = "$SUM_EDGE" ] && [ "$(fndef "$X" DMOurStatusIconsEdge | grep -o kAirPodsButtonKey | wc -l | tr -d ' ')" -le 1 ] \
-    && ok "StatusBar.x: DMOurStatusIconsEdge unchanged but for the AirPods button (1.8.8.1)" || no "StatusBar.x: DMOurStatusIconsEdge changed"
+  #  each list; 1.9.2, Move Keyboard Button to Status Bar: the keyboard and dictation buttons the same way, each key once, at each list's end;
+  #  everything else as in 7e0589ee)
+  [ "$(fndef "$X" DMOurStatusIconsEdge | sed -e 's/, {kPill16KBIconKey, kPill16KBButtonKey}, {kPill16MicIconKey, kPill16MicButtonKey} };/ };/' -e 's/, {kAirPodsButtonKey, NULL} };/ };/' | shasum | cut -c1-16)" = "$SUM_EDGE" ] && [ "$(fndef "$X" DMOurStatusIconsEdge | grep -o kAirPodsButtonKey | wc -l | tr -d ' ')" -le 1 ] \
+       && [ "$(fndef "$X" DMOurStatusIconsEdge | grep -o kPill16KBButtonKey | wc -l | tr -d ' ')" -le 1 ] && [ "$(fndef "$X" DMOurStatusIconsEdge | grep -o kPill16MicButtonKey | wc -l | tr -d ' ')" -le 1 ] \
+    && ok "StatusBar.x: DMOurStatusIconsEdge unchanged but for the AirPods button (1.8.8.1) and the keyboard and dictation buttons (1.9.2)" || no "StatusBar.x: DMOurStatusIconsEdge changed"
   # (1.8.8.2, Scroll Menus That Don't Fit: the scrolling titles' room is ours too -- exactly that line, once, after the Live Activities' pills)
-  [ "$(fndef "$X" DMPointOverOurControl | sed -e 's/kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey/kWiFiButtonKey, kSpotButtonKey/' -e '/^    if (DMStripInRoom(fg, p)) return YES;   \/\/ (the scrolling titles/d' | shasum | cut -c1-16)" = "$SUM_OVER" ] && [ "$(fndef "$X" DMPointOverOurControl | grep -o kAirPodsButtonKey | wc -l | tr -d ' ')" -le 1 ] \
+  [ "$(fndef "$X" DMPointOverOurControl | sed -e 's/kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS/kCCButtonKey, DM_AM_BUTTONS/' -e 's/kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey/kWiFiButtonKey, kSpotButtonKey/' -e '/^    if (DMStripInRoom(fg, p)) return YES;   \/\/ (the scrolling titles/d' | shasum | cut -c1-16)" = "$SUM_OVER" ] && [ "$(fndef "$X" DMPointOverOurControl | grep -o kAirPodsButtonKey | wc -l | tr -d ' ')" -le 1 ] \
        && [ "$(fndef "$X" DMPointOverOurControl | grep -c 'DMStripInRoom')" -le 1 ] \
-    && ok "StatusBar.x: DMPointOverOurControl (our controls) unchanged but for the AirPods button (1.8.8.1) and the scrolling titles' room (1.8.8.2)" || no "StatusBar.x: DMPointOverOurControl changed"
-  [ "$(fndef "$B" DMBattOpenControlCenter | shasum | cut -c1-16)" = "$SUM_OPEN" ] && ok "BatteryMenu.h: DMBattOpenControlCenter (our icon's call) unchanged" || no "BatteryMenu.h: DMBattOpenControlCenter changed"
+       && [ "$(fndef "$X" DMPointOverOurControl | grep -o kPill16KBButtonKey | wc -l | tr -d ' ')" -le 1 ] && [ "$(fndef "$X" DMPointOverOurControl | grep -o kPill16MicButtonKey | wc -l | tr -d ' ')" -le 1 ] \
+    && ok "StatusBar.x: DMPointOverOurControl (our controls) unchanged but for the AirPods button (1.8.8.1), the scrolling titles' room (1.8.8.2) and the keyboard and dictation buttons (1.9.2)" || no "StatusBar.x: DMPointOverOurControl changed"
+  [ "$(fndef "$B" DMBattOpenControlCenter | sed '/^#if MSBD_EXT15$/,/^#endif$/d' | shasum | cut -c1-16)" = "$SUM_OPEN" ] && ok "BatteryMenu.h: DMBattOpenControlCenter (our icon's call) unchanged" || no "BatteryMenu.h: DMBattOpenControlCenter changed"
   # nothing of ours hooks SpringBoard's region handler or Control Center's indirect action (our icon calls the latter)
   if ! cat "$X" ../statusbar/*.h ../statusbar/*.m ../common/*.h | grep -E '^- \([^)]*\)(handleStatusBarHoverActionForRegion:|handleIndirectStatusBarAction)' >/dev/null \
      && ! cat "$X" ../statusbar/*.h ../statusbar/*.m ../common/*.h | grep -E '(MSHookMessageEx|method_setImplementation|class_replaceMethod|method_exchangeImplementations)[^;]*(handleStatusBarHoverActionForRegion|handleIndirectStatusBarAction)' >/dev/null; then
@@ -145,6 +148,7 @@ if [ -z "$IC_SB_X$IC_MENU_H" ]; then
   mtf "the target dropped for any recognizer" 's/ \|\| \(\(id \(\*\)\(id, SEL\)\)objc_msgSend\)\(bar, sAGR\) != g\) return;\n    \(\(void \(\*\)\(id, SEL, id\)\)objc_msgSend\)\(bar, sSet, nil\);/) return;\n    ((void (*)(id, SEL, id))objc_msgSend)(bar, sSet, nil);/'
   mtf "1.8.7.8's hook (our controls only)" 's/\n    if \(!orig \|\| !\(over \|\| icons\)\) return orig;\n    if \(!old\) DMBarDropTarget\(\(UIView \*\)self, g\);\n    return NO;/\n    return (orig && over) ? NO : orig;/'
   mtf "the AirPods button not one of our controls (1.8.8.1: a click on it would run iPadOS's region action, Control Center without our icon)" 's/kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey/kWiFiButtonKey, kSpotButtonKey/'
+  mtf "the keyboard and dictation buttons not our controls (1.9.2: a click on one would run iPadOS's region action, Control Center without our icon)" 's/kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS \};   \/\/ \(the battery/kCCButtonKey, DM_AM_BUTTONS };   \/\/ (the battery/'
   mtf "the debug kill switch not read" 's/\n    old = DMTestFlag\("\/tmp\/msb-iconscc"\);[^\n]*//'
 fi
 exit $rc

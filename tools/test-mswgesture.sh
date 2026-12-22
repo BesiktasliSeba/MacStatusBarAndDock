@@ -7,6 +7,7 @@
 cd "$(dirname "$0")" || exit 1
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
+plain() { sed '/^#if MSBD_EXT15/,/^#endif/d'; }   # without the external display's part (iPadOS 15, one build switch)
 fn() { awk -v h="$2" '!p && index($0, h) == 1 && /\{ *(\/\/.*)?$/ {p=1} p {print} p && /^}/ {exit}' "$1"; }   # one function of a file, from its first line
 M=../statusbar/MSBDMacSwitcher.m
 A='static id DMMSWActivateWith(id self, SEL _cmd, long long dest, id (*orig)(id, SEL, long long)) {'
@@ -25,9 +26,13 @@ check "with Reduce Motion, the Mac Switcher opens where its modifier ends the ge
   "grep -q 'static id DMMSWActivateRM(id self, SEL _cmd, long long dest) { return DMMSWActivateWith(self, _cmd, dest, DMMSWActOrigRM); }' $M \
    && fn $M 'static void DMMSWHookActivation(void) {' | grep -q 'MSHookMessageEx(rm, NSSelectorFromString(@\"_responseForActivatingFinalDestination:\"), (IMP)DMMSWActivateRM, (IMP \*)&o_MSWActivateRM);'"
 check "the gesture's updates and end reach SpringBoard as they are, but for a side swipe's slide that follows the fingers (1.8.7: the end of a push from another display noted first, test-pointerregion)" \
-  "fn $M 'static void DMMSWGUpdate(id self, SEL _cmd, id transaction, id gesture) {' | sed -n 3p | grep -q 'if (inside || (gMSWTrack != 1 && gMSWTrack != 2) || gesture != gMSWTrackGesture) { o_MSWGUpdate(self, _cmd, transaction, gesture); return; }' \
-   && fn $M 'static void DMMSWGEnd(id self, SEL _cmd, id transaction, id gesture) {' | sed -n 3p | grep -q 'if (gesture && gesture == gMSWFromOther && gMSWFromOtherAt > 0) gMSWFromOtherEnd = CACurrentMediaTime();' \
-   && fn $M 'static void DMMSWGEnd(id self, SEL _cmd, id transaction, id gesture) {' | sed -n 4p | grep -q 'if (inside || (gMSWTrack != 1 && gMSWTrack != 2) || gesture != gMSWTrackGesture) { o_MSWGEnd(self, _cmd, transaction, gesture); return; }'"
+  "fn $M 'static void DMMSWGUpdate(id self, SEL _cmd, id transaction, id gesture) {' | plain | sed -n 3p | grep -q 'if (inside || (gMSWTrack != 1 && gMSWTrack != 2) || gesture != gMSWTrackGesture) { o_MSWGUpdate(self, _cmd, transaction, gesture); return; }' \
+   && fn $M 'static void DMMSWGEnd(id self, SEL _cmd, id transaction, id gesture) {' | plain | sed -n 3p | grep -q 'if (gesture && gesture == gMSWFromOther && gMSWFromOtherAt > 0) gMSWFromOtherEnd = CACurrentMediaTime();' \
+   && fn $M 'static void DMMSWGEnd(id self, SEL _cmd, id transaction, id gesture) {' | plain | sed -n 4p | grep -q 'if (inside || (gMSWTrack != 1 && gMSWTrack != 2) || gesture != gMSWTrackGesture) { o_MSWGEnd(self, _cmd, transaction, gesture); return; }'"
+check "  ... and one the iPadOS 15 external display's desktops follow (its part only, inside the build switch): SpringBoard still gets its end, told to stay" \
+  "[ \"\$(for f in Update End; do fn $M \"static void DMMSWG\$f(id self, SEL _cmd, id transaction, id gesture) {\" | grep -c 'MSBExt15DeskSwipe('; done | tr '\n' ' ')\" = '1 1 ' ] \
+   && ! for f in Update End; do fn $M \"static void DMMSWG\$f(id self, SEL _cmd, id transaction, id gesture) {\" | plain; done | grep -q 'Ext15' \
+   && fn $M 'static void DMMSWGEnd(id self, SEL _cmd, id transaction, id gesture) {' | grep -A4 'if (MSBExt15DeskSwipe(2,' | tr -d '\n' | grep -q 'inside = gMSWTrackEnding = YES;.*o_MSWGEnd(self, _cmd, transaction, gesture);.*inside = gMSWTrackEnding = NO;'"
 check "  ... and its fly-in and multitasking: the home gesture's -_hasPausedEnoughForFlyIn is not hooked (the debug probe only reads it)" \
   "! grep -q 'MSHookMessageEx(c, NSSelectorFromString(@\"_hasPausedEnoughForFlyIn\")' $M && ! grep -q 'DMMSWFlyIn(id self' $M"
 check "iPadOS's cards are only not drawn: in multitasking, while the gesture is ours, the switcher draws just the app layout it drags" \

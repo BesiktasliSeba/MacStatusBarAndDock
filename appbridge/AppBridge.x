@@ -2113,6 +2113,25 @@ static void MABInstallMessagesBarFix(void) {
     if (!c || !class_getInstanceMethod(c, s)) return;
     MSHookMessageEx(c, s, (IMP)hMABMaxEntryHeight, (IMP *)&oMABMaxEntryHeight);
 }
+// ===== Keyboard shortcut bar without its button bars (Settings crash on 17.5.1, 21 Dec) ==============================================================
+// With the floating keyboard up first the shortcut bar can be without its button bars; attaching a hardware keyboard then makes UIKit pin the
+// floating pill to them and the app is gone (nil anchor). They are built first, by the bar's own setter. Why and how: common/AssistantBarGuard.h.
+// SpringBoard too: its own text fields (a renamed desktop icon, Spotlight) use the same keyboard code, and a crash there takes the whole screen.
+#include "../common/AssistantBarGuard.h"
+static BOOL MABAssistantBarGuardEnabled(void) {
+    return !MSTestFlag("/tmp/macappbridge-assistantbar-off");
+}
+#if DEBUG
+static void MABAssistantBarNote(BOOL shownBefore) {
+    MABLog([NSString stringWithFormat:@"asstbar: no button bars when the shortcut pill was set up, built (shown before: %d)", shownBefore]);
+}
+#define MAB_ASSISTANT_NOTE MABAssistantBarNote
+#else
+#define MAB_ASSISTANT_NOTE NULL
+#endif
+static void MABInstallAssistantBarGuard(void) {
+    MSBDAssistantBarGuardInstall(objc_getClass("UIInputWindowControllerHostingItem"), MABAssistantBarGuardEnabled, MAB_ASSISTANT_NOTE);
+}
 // ===== Keyboard input host flow-layout negative/NaN size guard (GitHub #28) ========================================================================
 // In a Stage Manager window with a hardware or minimized keyboard, UIInputSetHostView lays out synchronously during setInputView: while the compact
 // windowed input assistant container still has zero or pill width. A UICollectionViewFlowLayout delegate inside UIInputSetHostView that subtracts
@@ -2579,6 +2598,774 @@ static void MABRegisterFinderDrops(void) {   // (once: remove any leftover 1.8.9
     if (!bundle.length || [bundle isEqualToString:@"com.apple.springboard"]) return;
     unlink([NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-drop.plist"].fileSystemRepresentation);
 }
+#if MSBD_EXT15
+// ---- Extend to External Display, iPadOS 15: the in-app part of the TV desktop (statusbar/Ext15Desktop.m) ----
+#if !DEBUG
+// A release build has this part without the debug block above. Of that block it uses two things. MABHardwareAttached: the same one call.
+// MABLog: NOTHING here -- no app writes a mab.log into its container (the expression is only type-checked, never run). None of the debug
+// block's Darwin-notify test channels (typetest, tap, viewtree, focus ...: MABRegisterFocus, MABInstallDebugHooks) exists in a release build;
+// this part's own messages are its feature: scene actions from SpringBoard for a window on the TV (common/AppBridgeRoute.h, the TV channels).
+#import <dlfcn.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#define MABLog(...) ((void)sizeof((__VA_ARGS__)))
+static BOOL MABHardwareAttached(void) {
+    static BOOL (*fn)(void); if (!fn) fn = dlsym(RTLD_DEFAULT, "GSEventIsHardwareKeyboardAttached");
+    return fn ? fn() : NO;
+}
+#endif
+// iPadOS 15 only, and dormant until the desktop is up: MABExt15Start (the constructor's last step) only watches
+// SpringBoard's word "the TV is our desktop" (notify state com.besiktasliseba.ext15.desktop, 1 while it is up). The first time that word reads
+// 1 the parts below are installed (MABExt15Install, once in a process). Before that -- the switch off, or no display attached -- a process
+// carries one notify registration of this part and no hook, no observer and no timer; on iPadOS 16-18 not even the registration.
+// What this part tells SpringBoard (Ext15Desktop.m XWatchReports): notify state of "com.besiktasliseba.appbridge.report" = bundle hash << 32 |
+// kind << 24 | value. Words only (a touch went down or up, the TV screen's appearance, text under the cursor or not), never contents.
+static void MABReport(uint32_t kind, uint32_t value) {
+    static int t = 0; static uint32_t hash = 0;
+    if (!t && notify_register_check("com.besiktasliseba.appbridge.report", &t) != NOTIFY_STATUS_OK) { t = 0; return; }
+    if (!hash) { hash = 2166136261u; for (const char *c = [NSBundle mainBundle].bundleIdentifier.UTF8String ?: ""; *c; c++) { hash ^= (uint8_t)*c; hash *= 16777619u; } }
+    notify_set_state(t, ((uint64_t)hash << 32) | ((uint64_t)(kind & 0xFF) << 24) | (value & 0xFFFFFF));
+    notify_post("com.besiktasliseba.appbridge.report");
+}
+static BOOL gMABTVDesktop;   // the word, as read last (at the start and at each of its notes)
+// A click of SpringBoard's TV cursor delivered INSIDE this app. On iOS 15 backboardd hit-tests touches/pointer only on the iPad's display, so a
+// click on an app window shown on the TV never reaches the app by itself. SpringBoard (Ext15Desktop.m XAppTap) knows where its TV cursor is in
+// the app's scene (scene points) and sends it here as a scene action (common/AppBridgeRoute.h, the TV channels; MABTVRouted below: x*4 in bits 0-23,
+// y*4 in bits 24-47, kind in bits 48-55: MSBDABTVClick and on). This process then builds the touch the way
+// UIKit itself would receive it (a UITouch with a digitizer IOHIDEvent, sent through -[UIApplication sendEvent:] -- the technique UI test
+// frameworks use), so buttons, lists and gesture recognizers react normally.
+// WORKAROUND, named: the root cause (backboardd's per-display hit test / pointer arrangement lacking the TV) stays in backboardd.
+// The channel is a scene action, which only the scene's host can send; a file dropped on an app comes the same way (common/AppBridgeRoute.h).
+#import <mach/mach_time.h>
+typedef struct __IOHIDEvent *MABHIDEv;
+static long gMABTVButton = 1;   // the button of the press that is down (UIEventButtonMask): 1, or 2 for a right click
+static MABHIDEv MABTouchHID(CGPoint p, BOOL touching, BOOL moved) {
+    static MABHIDEv (*createHand)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t, uint32_t, double, double, double, double, double, Boolean, Boolean, uint32_t);
+    static MABHIDEv (*createFinger)(CFAllocatorRef, uint64_t, uint32_t, uint32_t, uint32_t, double, double, double, double, double, Boolean, Boolean, uint32_t);
+    static void (*append)(MABHIDEv, MABHIDEv, uint32_t);
+    static void (*setInt)(MABHIDEv, uint32_t, long);
+    static MABHIDEv (*createPointer)(CFAllocatorRef, uint64_t, double, double, double, uint32_t, uint32_t);
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        void *iokit = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY);
+        createHand = dlsym(iokit, "IOHIDEventCreateDigitizerEvent"); createFinger = dlsym(iokit, "IOHIDEventCreateDigitizerFingerEvent");
+        append = dlsym(iokit, "IOHIDEventAppendEvent"); setInt = dlsym(iokit, "IOHIDEventSetIntegerValue");
+        createPointer = dlsym(iokit, "IOHIDEventCreatePointerEvent");
+    });
+    if (!createHand || !createFinger || !append) return NULL;
+    uint64_t now = mach_absolute_time();
+    MABHIDEv hand = createHand(kCFAllocatorDefault, now, 3 /* hand */, 0, 0, 0x2 /* touch */, touching ? (uint32_t)gMABTVButton : 0 /* the button while pressed: a pointer click */, 0, 0, 0, 0, 0, 0, 1, 0);
+    if (!hand) return NULL;
+    if (setInt) setInt(hand, 0xb0019, 1);   // IsDisplayIntegrated
+    uint32_t mask = moved ? 0x4 /* position */ : (0x1 | 0x2) /* range | touch */;
+    MABHIDEv finger = createFinger(kCFAllocatorDefault, now, 1, 2, mask, p.x, p.y, 0, touching ? 0.5 : 0, 0, touching, touching, 0);
+    if (finger) { if (setInt) { setInt(finger, 0xb0019, 1); setInt(finger, 0xb0003, touching ? gMABTVButton : 0); } append(hand, finger, 0); CFRelease(finger); }
+    // (30 Sep 00:36: UIEvent.buttonMask read 0 for our clicks -- the button on the digitizer event is not where UIKit looks. A real trackpad
+    //  click's event also carries a POINTER child event with the button mask; UIKit's text multi-tap (double/triple click) rejected a pointer
+    //  touch with no button on touch-down. Same shape here: a pointer child with button 1 while pressed.)
+    if (createPointer) { MABHIDEv ptr = createPointer(kCFAllocatorDefault, now, p.x, p.y, 0, touching ? (uint32_t)gMABTVButton : 0, 0); if (ptr) { append(hand, ptr, 0); CFRelease(ptr); } }
+    return hand;
+}
+static UITouch *gMABTVTouch; static void MABHoverLeave(void); static void MABHoverAt(UIWindow *w, UIView *hit, CGPoint wp);
+// The buttons of an alert (known since 58n: the click arrives, the alert stays). UIKit picks an alert's button with a selection gesture of the alert's
+// own, and that gesture does not take our made touch; every other control does. WORKAROUND, named: UIKit gets the click first; when the alert is
+// still up 0.3 s after a click that went down and came up on one and the same button, that button's action is run the way the alert runs it
+// itself (-[UIAlertController _dismissWithAction:]). An alert UIKit has answered is on its way out by then and is left alone.
+static __weak UIAlertAction *gMABAlertDown;
+static UIAlertAction *MABAlertActionIn(UIView *v, UIWindow *w, CGPoint wp, int depth) {   // the action whose button shows at wp (a point of w's)
+    if (v.hidden || v.alpha < 0.01 || depth > 24) return nil;
+    for (UIView *s in [v.subviews reverseObjectEnumerator]) { UIAlertAction *a = MABAlertActionIn(s, w, wp, depth + 1); if (a) return a; }
+    SEL act = NSSelectorFromString(@"action");
+    if (![NSStringFromClass([v class]) containsString:@"AlertControllerActionView"] || ![v respondsToSelector:act]) return nil;
+    UIView *cell = v.superview ?: v;   // (the button: the whole cell the title sits in)
+    if (!CGRectContainsPoint(cell.bounds, [cell convertPoint:wp fromView:w])) return nil;
+    id a = ((id (*)(id, SEL))objc_msgSend)(v, act);
+    return [a isKindOfClass:[UIAlertAction class]] && ((UIAlertAction *)a).enabled ? a : nil;
+}
+static void MABAlertClick(UIView *hit, UIWindow *w, CGPoint wp, BOOL down) {
+    UIAlertController *alert = nil;
+    for (UIResponder *r = hit; r && !alert; r = r.nextResponder) if ([r isKindOfClass:[UIAlertController class]]) alert = (UIAlertController *)r;
+    UIAlertAction *a = alert ? MABAlertActionIn(alert.view, w, wp, 0) : nil;
+    if (down) { gMABAlertDown = a; return; }
+    UIAlertAction *was = gMABAlertDown; gMABAlertDown = nil;
+    if (!a || a != was) return;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        SEL go = NSSelectorFromString(@"_dismissWithAction:");
+        if (!alert.view.window || !alert.presentingViewController || alert.isBeingDismissed || ![alert.actions containsObject:a] || ![alert respondsToSelector:go]) return;
+        MABLog(@"tvtap: an alert kept its button's click: the button's action is run");
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(alert, go, a); } @catch (NSException *e) { MABLog([NSString stringWithFormat:@"tvtap: the alert's action threw %@", e.name]); }
+    });
+}
+static __weak UIScene *gMABTVScene;   // the scene the message now handled came to: the window clicked is looked for in it, not in the app's other scenes
+static UIWindow *MABWindowAtScenePoint(CGPoint p, UIView **hitOut) {
+    NSMutableArray<UIWindow *> *ws = [NSMutableArray array];
+    UIScene *mine = gMABTVScene;
+    if ([mine isKindOfClass:[UIWindowScene class]]) [ws addObjectsFromArray:((UIWindowScene *)mine).windows];
+    else for (UIScene *sc in [UIApplication sharedApplication].connectedScenes)
+        if ([sc isKindOfClass:[UIWindowScene class]] && sc.activationState != UISceneActivationStateBackground) [ws addObjectsFromArray:((UIWindowScene *)sc).windows];
+    [ws sortUsingComparator:^NSComparisonResult(UIWindow *a, UIWindow *b) { return a.windowLevel > b.windowLevel ? NSOrderedAscending : a.windowLevel < b.windowLevel ? NSOrderedDescending : NSOrderedSame; }];
+    for (UIWindow *w in ws) {
+        if (w.hidden || w.alpha < 0.01 || !w.userInteractionEnabled) continue;
+        CGPoint wp = [w convertPoint:p fromCoordinateSpace:w.windowScene.coordinateSpace];
+        UIView *hit = [w hitTest:wp withEvent:nil];
+        if (hit) { if (hitOut) *hitOut = hit; return w; }
+    }
+    return nil;
+}
+// ---- The pointer over a web page ----
+// WebKit takes a press for the pointer's only when it comes in the very touch that hovered over the page before (WKMouseGestureRecognizer's mouseTouch). A
+// press out of nowhere is a finger's to it: the page is told "touch", and nothing in it knows where the pointer is (no hover). So the
+// pointer's way over a page is told to that recognizer as UIKit tells it, entered, moved, exited, and a press on the page is made in the same touch.
+static UITouch *gMABHoverTouch; static UIEvent *gMABHoverEvent; static __weak UIGestureRecognizer *gMABHoverIn;
+static BOOL gMABHoverGone;   // (the pointer left the window with its button down: the page is told when the button comes up)
+static UIGestureRecognizer *MABWebMouse(UIView *hit) {   // the recognizer of the web page the view is in (nil: no web page, or one that wants touches)
+    Class c = NSClassFromString(@"WKMouseGestureRecognizer");
+    if (!c || !NSClassFromString(@"UIHoverEvent") || ![c instancesRespondToSelector:NSSelectorFromString(@"mouseTouch")]) return nil;
+    for (UIView *v = hit; v; v = v.superview) for (UIGestureRecognizer *g in v.gestureRecognizers) if ([g isKindOfClass:c]) return g.enabled ? g : nil;
+    return nil;
+}
+static void MABTouchIsPointer(UITouch *t) {
+    if ([t respondsToSelector:NSSelectorFromString(@"_setType:")]) ((void (*)(id, SEL, long))objc_msgSend)(t, NSSelectorFromString(@"_setType:"), (long)UITouchTypeIndirectPointer);
+    if ([t respondsToSelector:NSSelectorFromString(@"_setIsPointerTouch:")]) ((void (*)(id, SEL, BOOL))objc_msgSend)(t, NSSelectorFromString(@"_setIsPointerTouch:"), YES);
+}
+static void MABHoverSay(NSString *what, CGPoint wp, long phase) {   // (phase: UITouchPhaseRegionEntered 5, Moved 6, Exited 7)
+    UIGestureRecognizer *g = gMABHoverIn; UITouch *t = gMABHoverTouch; SEL s = NSSelectorFromString(what);
+    if (![g respondsToSelector:s] || !t.window) return;
+    @try {
+        ((void (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(t, NSSelectorFromString(@"_setLocationInWindow:resetPrevious:"), wp, phase == 5);
+        ((void (*)(id, SEL, NSTimeInterval))objc_msgSend)(t, NSSelectorFromString(@"setTimestamp:"), [NSProcessInfo processInfo].systemUptime);
+        ((void (*)(id, SEL, long))objc_msgSend)(t, NSSelectorFromString(@"setPhase:"), phase);
+        ((void (*)(id, SEL, id, id))objc_msgSend)(g, s, [NSSet setWithObject:t], gMABHoverEvent);
+    } @catch (NSException *e) { MABLog([NSString stringWithFormat:@"hover: %@ threw %@", what, e.name]); }
+}
+static BOOL MABHoverHolds(UIGestureRecognizer *g) {   // is our touch still the one the page knows? (it forgets it when its recognizer starts over)
+    return g && g == gMABHoverIn && gMABHoverTouch && ((id (*)(id, SEL))objc_msgSend)(g, NSSelectorFromString(@"mouseTouch")) == gMABHoverTouch;
+}
+static void MABHoverLeave(void) {
+    if (gMABHoverTouch && gMABHoverTouch == gMABTVTouch) { gMABHoverGone = YES; return; }
+    if (MABHoverHolds(gMABHoverIn)) MABHoverSay(@"_hoverExited:withEvent:", CGPointMake(-1000, -1000), 7);   // (beside the page: nothing in it stays lit)
+    gMABHoverTouch = nil; gMABHoverEvent = nil; gMABHoverIn = nil; gMABHoverGone = NO;
+}
+static void MABHoverAt(UIWindow *w, UIView *hit, CGPoint wp) {
+    if (gMABTVTouch) return;   // (the button is down: its own touch tells the way)
+    UIGestureRecognizer *g = MABWebMouse(hit);
+    if (gMABHoverTouch && (!MABHoverHolds(g) || gMABHoverTouch.window != w)) MABHoverLeave();
+    if (!g) return;
+    if (gMABHoverTouch) { MABHoverSay(@"_hoverMoved:withEvent:", wp, 6); return; }
+    gMABHoverEvent = ((id (*)(id, SEL))objc_msgSend)([NSClassFromString(@"UIHoverEvent") alloc], NSSelectorFromString(@"_init"));
+    gMABHoverTouch = [[UITouch alloc] init]; gMABHoverIn = g; gMABHoverGone = NO;
+    MABTouchIsPointer(gMABHoverTouch);
+    ((void (*)(id, SEL, id))objc_msgSend)(gMABHoverTouch, NSSelectorFromString(@"setWindow:"), w);
+    ((void (*)(id, SEL, id))objc_msgSend)(gMABHoverTouch, NSSelectorFromString(@"setView:"), hit);
+    MABHoverSay(@"_hoverEntered:withEvent:", wp, 5);
+    MABLog([NSString stringWithFormat:@"hover: the pointer is over a web page, its recognizer %@", MABHoverHolds(g) ? @"has our touch" : @"did not take our touch"]);
+    if (!MABHoverHolds(g)) { gMABHoverTouch = nil; gMABHoverEvent = nil; gMABHoverIn = nil; }
+}
+// ---- Scrolling on the TV (owner, 2 Oct: "apps can't be scrolled on the TV") ----
+// A trackpad / mouse-wheel scroll is not a touch: backboardd sends it as a scroll event to the window under the pointer on the iPad's display
+// (on the TV the real pointer is parked on the iPad under SpringBoard's input shield), so no scroll event ever reaches an app on the TV.
+// SpringBoard (Ext15Desktop.m MSBExt15ScrollEvent) takes the scroll events and sends here the TV cursor's point in this app's scene and the
+// gesture's ACCUMULATED scroll (wrapping counters), as the word of the scene action MSBDABChanTVScroll: x bits 0-12, y bits 13-25 (scene
+// points), accumulated dx bits 26-39, dy bits 40-53 (quarter points, 14-bit wrapping), phase bits 54-55 (0 change, 1 begin, 2 end), gesture
+// number bits 56-63.
+// Here the scroll view under the point moves the way UIKit moves it for a trackpad scroll (contentOffset by the delta, the user's direction
+// already applied, within its content): the innermost one that can scroll along the gesture's main axis and has room that way, latched for the
+// whole gesture (macOS); a paging scroll view settles on the nearest page when the gesture ends.
+static __weak UIScrollView *gMABScrollView; static int gMABScrollGesture = -1; static int gMABScrollAX, gMABScrollAY; static CGPoint gMABScrollPoint; static BOOL gMABScrollLatched;
+static int MABWrap14(int v) { v &= 0x3FFF; return v >= 0x2000 ? v - 0x4000 : v; }
+static BOOL MABCanScroll(UIScrollView *sv, BOOL vertical) {
+    if (!sv.scrollEnabled || sv.hidden || sv.alpha < 0.01 || !sv.window) return NO;
+    UIEdgeInsets in = sv.adjustedContentInset;
+    if (vertical) return sv.contentSize.height + in.top + in.bottom > sv.bounds.size.height + 1;
+    return sv.contentSize.width + in.left + in.right > sv.bounds.size.width + 1;
+}
+static UIScrollView *MABScrollTarget(CGPoint scenePoint, CGFloat dx, CGFloat dy) {
+    UIView *hit = nil; UIWindow *w = MABWindowAtScenePoint(scenePoint, &hit);
+    if (!w || !hit) return nil;
+    BOOL vertical = fabs(dy) >= fabs(dx);
+    UIScrollView *first = nil;
+    for (UIView *v = hit; v; v = v.superview) {
+        if (![v isKindOfClass:[UIScrollView class]]) continue;
+        UIScrollView *sv = (UIScrollView *)v;
+        if (!MABCanScroll(sv, vertical)) continue;
+        UIEdgeInsets in = sv.adjustedContentInset; CGPoint o = sv.contentOffset;
+        BOOL room = vertical ? (dy > 0 ? o.y > -in.top + 0.5 : o.y < sv.contentSize.height + in.bottom - sv.bounds.size.height - 0.5)
+                             : (dx > 0 ? o.x > -in.left + 0.5 : o.x < sv.contentSize.width + in.right - sv.bounds.size.width - 0.5);
+        if (room) return sv;
+        if (!first) first = sv;
+    }
+    return first;
+}
+static void MABTVScrollBy(UIScrollView *sv, CGFloat dx, CGFloat dy) {
+    UIEdgeInsets in = sv.adjustedContentInset;
+    CGFloat maxY = MAX(-in.top, sv.contentSize.height + in.bottom - sv.bounds.size.height), maxX = MAX(-in.left, sv.contentSize.width + in.right - sv.bounds.size.width);
+    CGPoint o = sv.contentOffset;
+    if (MABCanScroll(sv, YES)) o.y = MIN(maxY, MAX(-in.top, o.y - dy));
+    if (MABCanScroll(sv, NO)) o.x = MIN(maxX, MAX(-in.left, o.x - dx));
+    if (!isfinite(o.x) || !isfinite(o.y)) return;
+    if (!CGPointEqualToPoint(o, sv.contentOffset)) [sv setContentOffset:o animated:NO];
+}
+static void MABScrollEnd(UIScrollView *sv) {
+    if (!sv || !sv.pagingEnabled || sv.bounds.size.width <= 0 || sv.bounds.size.height <= 0) return;
+    CGPoint o = sv.contentOffset; UIEdgeInsets in = sv.adjustedContentInset;   // (a paging scroll view settles on a page, as after a swipe)
+    CGFloat maxY = MAX(-in.top, sv.contentSize.height + in.bottom - sv.bounds.size.height), maxX = MAX(-in.left, sv.contentSize.width + in.right - sv.bounds.size.width);
+    o.x = MIN(maxX, MAX(-in.left, round(o.x / sv.bounds.size.width) * sv.bounds.size.width));
+    o.y = MIN(maxY, MAX(-in.top, round(o.y / sv.bounds.size.height) * sv.bounds.size.height));
+    [sv setContentOffset:o animated:YES];
+}
+// ---- A view that scrolls by itself ----
+// A page drawn by an engine of its own (another browser's, a map's) is no scroll view, so nothing above moves it. On the iPad such a view takes a trackpad's
+// scroll through a pan recognizer of its own that asks for scrolls (allowedScrollTypesMask). The recognizer of the view under the pointer gets the scroll here
+// the way its owner hears of one: its own action, called with a stand-in of its own class that says how far the scroll has come. No touch is made up for it:
+// a finger would press on what is under it, a slider or a video's time line, and move that instead of the page.
+static __weak UIPanGestureRecognizer *gMABPan; static UIPanGestureRecognizer *gMABPanIn; static CGPoint gMABPanAt, gMABPanAll, gMABPanNew, gMABPanSpeed; static UIGestureRecognizerState gMABPanState; static CFTimeInterval gMABPanTime;
+static CGPoint MABPanInView(UIView *v, CGPoint d) { CGPoint a = [v convertPoint:CGPointZero fromView:nil], b = [v convertPoint:d fromView:nil]; return v ? CGPointMake(b.x - a.x, b.y - a.y) : d; }
+static Class MABPanClass(Class of) {   // the stand-in's class: the recognizer's own, with these answers
+    NSString *name = [@"MSBDScrollOf_" stringByAppendingString:NSStringFromClass(of)];
+    Class c = NSClassFromString(name); if (c) return c;
+    if (!(c = objc_allocateClassPair(of, name.UTF8String, 0))) return Nil;
+    void (^say)(SEL, id) = ^(SEL s, id block) { Method m = class_getInstanceMethod(of, s); if (m) class_addMethod(c, s, imp_implementationWithBlock(block), method_getTypeEncoding(m)); };
+    say(@selector(state), ^UIGestureRecognizerState(id me) { return gMABPanState; });
+    say(@selector(view), ^UIView *(id me) { return gMABPan.view; });
+    say(@selector(numberOfTouches), ^NSUInteger(id me) { return 0; });
+    say(@selector(translationInView:), ^CGPoint(id me, UIView *v) { return MABPanInView(v, gMABPanNew); });
+    say(@selector(setTranslation:inView:), ^(id me, CGPoint p, UIView *v) { CGPoint o = [v convertPoint:CGPointZero toView:nil], q = [v convertPoint:p toView:nil]; gMABPanNew = v ? CGPointMake(q.x - o.x, q.y - o.y) : p; });
+    say(@selector(velocityInView:), ^CGPoint(id me, UIView *v) { return MABPanInView(v, gMABPanSpeed); });
+    say(@selector(locationInView:), ^CGPoint(id me, UIView *v) { CGPoint p = CGPointMake(gMABPanAt.x + gMABPanAll.x, gMABPanAt.y + gMABPanAll.y); return v ? [v convertPoint:p fromView:nil] : p; });   // (UIKit's goes with the scroll)
+    say(NSSelectorFromString(@"scrollTimestamp"), ^NSTimeInterval(id me) { return [NSProcessInfo processInfo].systemUptime; });   // (Gecko's recognizer keeps the time of the event it never got)
+    objc_registerClassPair(c);
+    return c;
+}
+static UIPanGestureRecognizer *MABPanUnder(CGPoint scenePoint) {
+    UIView *hit = nil; UIWindow *w = MABWindowAtScenePoint(scenePoint, &hit);
+    if (!w || !hit || [hit isKindOfClass:[UIScrollView class]]) return nil;
+    for (UIGestureRecognizer *g in hit.gestureRecognizers) {
+        if (![g isKindOfClass:[UIPanGestureRecognizer class]] || !g.enabled || ((UIPanGestureRecognizer *)g).allowedScrollTypesMask == 0) continue;
+        gMABPanAt = [w convertPoint:scenePoint fromCoordinateSpace:w.windowScene.coordinateSpace];
+        return (UIPanGestureRecognizer *)g;
+    }
+    return nil;
+}
+static void MABPanSay(UIGestureRecognizerState state) {
+    UIPanGestureRecognizer *g = gMABPan;
+    if (!g.view.window) { gMABPan = nil; gMABPanIn = nil; return; }   // (the page is gone: there is nobody to tell)
+    gMABPanState = state;
+    @try {
+        for (id t in [[g valueForKey:@"_targets"] copy]) {
+            Ivar a = class_getInstanceVariable([t class], "_action"); id target = [t valueForKey:@"_target"];
+            SEL act = a ? *(SEL *)((char *)(__bridge void *)t + ivar_getOffset(a)) : NULL;
+            if (act && [target respondsToSelector:act]) ((void (*)(id, SEL, id))objc_msgSend)(target, act, gMABPanIn);
+        }
+    } @catch (NSException *e) { MABLog([NSString stringWithFormat:@"tvscroll: a view's own scroll threw %@", e.name]); gMABPan = nil; }
+}
+static void MABPanEnd(void) {
+    if (gMABPan && gMABPanIn) { gMABPanNew = CGPointZero; MABPanSay(UIGestureRecognizerStateEnded); }
+    gMABPan = nil; gMABPanIn = nil;
+}
+static BOOL MABPanBegin(CGPoint scenePoint) {
+    MABPanEnd();
+    UIPanGestureRecognizer *g = MABPanUnder(scenePoint); Class c = g ? MABPanClass(object_getClass(g)) : Nil;
+    if (!c) return NO;
+    gMABPanIn = [[c alloc] initWithTarget:nil action:NULL]; gMABPan = g; gMABPanAll = gMABPanNew = gMABPanSpeed = CGPointZero; gMABPanTime = 0;
+    return gMABPanIn != nil;
+}
+static void MABPanBy(CGFloat dx, CGFloat dy) {
+    if (!gMABPan || !gMABPanIn) return;
+    CFTimeInterval now = CACurrentMediaTime(), dt = now - gMABPanTime; BOOL first = gMABPanTime == 0;
+    gMABPanTime = now; gMABPanNew.x += dx; gMABPanNew.y += dy; gMABPanAll.x += dx; gMABPanAll.y += dy;
+    gMABPanSpeed = first || dt <= 0 ? CGPointZero : CGPointMake(dx / MAX(dt, 0.004), dy / MAX(dt, 0.004));
+    MABPanSay(first ? UIGestureRecognizerStateBegan : UIGestureRecognizerStateChanged);
+}
+static void MABTVScroll(uint64_t st) {
+    CGPoint p = CGPointMake((double)(st & 0x1FFF), (double)((st >> 13) & 0x1FFF));
+    int ax = (int)((st >> 26) & 0x3FFF), ay = (int)((st >> 40) & 0x3FFF), phase = (int)((st >> 54) & 0x3), gesture = (int)((st >> 56) & 0xFF);
+    if (gesture != gMABScrollGesture) {   // (a new gesture -- its "begin" may have coalesced with its first change: counted from 0)
+        if (gMABScrollLatched) MABScrollEnd(gMABScrollView);
+        MABPanEnd();
+        gMABScrollGesture = gesture; gMABScrollAX = 0; gMABScrollAY = 0; gMABScrollView = nil; gMABScrollPoint = p; gMABScrollLatched = NO;
+    }
+    CGFloat dx = MABWrap14(ax - gMABScrollAX) / 4.0, dy = MABWrap14(ay - gMABScrollAY) / 4.0;
+    gMABScrollAX = ax; gMABScrollAY = ay;
+    if (dx != 0 || dy != 0) {
+        if (!gMABScrollLatched) {
+            gMABScrollView = MABScrollTarget(gMABScrollPoint, dx, dy); gMABScrollLatched = YES;
+            BOOL itself = !gMABScrollView && MABPanBegin(gMABScrollPoint);
+            MABLog([NSString stringWithFormat:@"tvscroll: gesture %d at %@ -> %@", gesture, NSStringFromCGPoint(gMABScrollPoint), gMABScrollView ? NSStringFromClass([gMABScrollView class]) : itself ? [@"the view's own " stringByAppendingString:NSStringFromClass([gMABPan class])] : @"no scroll view"]);
+        }
+        UIScrollView *sv = gMABScrollView;
+        if (sv) {
+            MABTVScrollBy(sv, dx, dy);
+            static CFTimeInterval shownAt; static __weak UIScrollView *shownIn; CFTimeInterval now = CACurrentMediaTime();   // (the scroll bars show while it scrolls: moved by code, a scroll view shows none)
+            if (sv != shownIn || now - shownAt > 0.4) { shownAt = now; shownIn = sv; [sv flashScrollIndicators]; }
+        } else MABPanBy(dx, dy);
+    }
+    if (phase == 2) { MABScrollEnd(gMABScrollView); MABPanEnd(); gMABScrollLatched = NO; gMABScrollView = nil; }
+}
+// TV cursor shape (owner, 29 Sep): "is there text under this point?" -- asked by SpringBoard (MSBDABTVTextAsk, rate-limited there) while the
+// TV cursor moves over this app's window. Most faithful first: the app's own UIPointerInteraction for that spot (what the iPad's pointer
+// would become there): the first enabled interaction up the hit view's chain whose delegate gives a region; its style's shape is a beam
+// -> the I-beam, with its length. Fallback when no interaction answers: editable text (text fields, editable/selectable text views,
+// anything UITextInput that says it is editable). Answer: report kind 9, value = 1 (beam) | beam length in points * 4 << 1 (0 = arrow).
+// A web page is asked the way UIKit asks it: WebKit gives its region later, when the page's own process has looked.
+static uint32_t MABBeamIn(id<UIPointerInteractionDelegate> d, UIPointerInteraction *pi, UIPointerRegion *region) {   // (the answer for a region of d's)
+    UIPointerStyle *st = nil;
+    if (region && [d respondsToSelector:@selector(pointerInteraction:styleForRegion:)]) { @try { st = [d pointerInteraction:pi styleForRegion:region]; } @catch (id e) {} }
+    id shape = nil; @try { shape = [st valueForKey:@"pointerShape"]; } @catch (id e) {}
+    double len = 0;
+    @try { if ([shape respondsToSelector:NSSelectorFromString(@"beamLength")]) len = ((double (*)(id, SEL))objc_msgSend)(shape, NSSelectorFromString(@"beamLength")); } @catch (id e) {}
+    return len > 0 ? 1 | ((uint32_t)MIN(0x7FFFFF, llround(len * 4)) << 1) : 0;
+}
+static uint32_t MABTextUnder(CGPoint scenePoint, void (^later)(uint32_t value), BOOL *isLater) {   // (isLater: the answer comes to `later`, once)
+    UIView *hit = nil; UIWindow *w = MABWindowAtScenePoint(scenePoint, &hit);
+    if (!w || !hit) { MABHoverLeave(); return 0; }
+    CGPoint wp = [w convertPoint:scenePoint fromCoordinateSpace:w.windowScene.coordinateSpace];
+    MABHoverAt(w, hit, wp);
+    Class reqC = NSClassFromString(@"UIPointerRegionRequest");
+    for (UIView *v = hit; v; v = v.superview) {
+        for (id<UIInteraction> ia in v.interactions) {
+            if (![ia isKindOfClass:[UIPointerInteraction class]]) continue;
+            UIPointerInteraction *pi = (UIPointerInteraction *)ia;
+            id<UIPointerInteractionDelegate> d = pi.delegate;
+            if (!pi.enabled) continue;
+            CGPoint lp = [v convertPoint:wp fromView:w];
+            UIPointerRegion *def = [UIPointerRegion regionWithRect:v.bounds identifier:nil];
+            UIPointerRegion *region = def;
+            id req = [[reqC alloc] init];
+            if ([req respondsToSelector:NSSelectorFromString(@"setLocation:")]) ((void (*)(id, SEL, CGPoint))objc_msgSend)(req, NSSelectorFromString(@"setLocation:"), lp);
+            if ([req respondsToSelector:NSSelectorFromString(@"setModifiers:")]) ((void (*)(id, SEL, long))objc_msgSend)(req, NSSelectorFromString(@"setModifiers:"), 0);
+            SEL ask = NSSelectorFromString(@"_pointerInteraction:regionForRequest:defaultRegion:completion:");
+            if (req && [d respondsToSelector:ask]) {
+                __block BOOL said = NO; *isLater = YES;
+                void (^once)(uint32_t) = ^(uint32_t v) { if (!said) { said = YES; later(v); } };
+                @try { ((void (*)(id, SEL, id, id, id, void (^)(UIPointerRegion *)))objc_msgSend)(d, ask, pi, req, def, ^(UIPointerRegion *r) { once(MABBeamIn(d, pi, r)); }); } @catch (id e) { once(0); }
+                if (!said) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(500 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ once(0); });   // (WebKit drops a question when a newer one comes)
+                return 0;
+            }
+            if (req && [d respondsToSelector:@selector(pointerInteraction:regionForRequest:defaultRegion:)]) {
+                @try { region = [d pointerInteraction:pi regionForRequest:req defaultRegion:def]; } @catch (id e) { region = nil; }
+            }
+            if (!region) continue;
+            return MABBeamIn(d, pi, region);
+        }
+        BOOL text = NO;
+        if ([v isKindOfClass:[UITextField class]]) text = ((UITextField *)v).enabled;
+        else if ([v isKindOfClass:[UITextView class]]) text = ((UITextView *)v).editable || ((UITextView *)v).selectable;
+        else if ([v conformsToProtocol:@protocol(UITextInput)] && [v respondsToSelector:NSSelectorFromString(@"isEditable")]) text = ((BOOL (*)(id, SEL))objc_msgSend)(v, NSSelectorFromString(@"isEditable"));
+        if (text) {
+            UIFont *f = [v respondsToSelector:@selector(font)] ? ((UIFont *(*)(id, SEL))objc_msgSend)(v, @selector(font)) : nil;
+            double len = f ? f.lineHeight : 20;
+            return 1 | ((uint32_t)llround(len * 4) << 1);
+        }
+    }
+    return 0;
+}
+// ROOT FIX (29 Sep 21:3x) for text editing in an app on the TV: UIKit placed the (remote) input UI of a TV scene at {{0, 40}, {1920, 540}}
+// -- the floating input assistant a hardware keyboard gets, laid out with the screen's width and the scene's height -- so apps kept a
+// keyboard-sized inset over their whole window (Notes: contentInset.bottom 545 of 540 -> typed text invisible, content jumping, its list's
+// layout went infinite -> abort). That input UI is never shown on the TV (it is the remote keyboard's placeholder). With a hardware keyboard,
+// the input window controller of a window on the TV screen now always takes UIKit's own "off screen" placement, the one it uses when no
+// input UI shows, so the keyboard frame, layout guides, insets and notifications all agree: nothing covers the app (like a Mac).
+static BOOL MABOnTVWithHardware(id iwc) {
+    if (!gMABTVDesktop) return NO;
+    UIWindow *w = [iwc respondsToSelector:@selector(view)] ? ((UIViewController *)iwc).view.window : nil;
+    UIScreen *scr = w.windowScene.screen ?: w.screen;
+    return scr && scr != [UIScreen mainScreen] && MABHardwareAttached();
+}
+static id MABOffscreenPlacement(id p) {
+    Class c = NSClassFromString(@"UIInputViewSetPlacementOffScreenDown");
+    if (!c || [p isKindOfClass:c]) return p;
+    id off = [c respondsToSelector:@selector(placement)] ? ((id (*)(id, SEL))objc_msgSend)(c, @selector(placement)) : nil;
+    static int n = 0; if (off && n++ < 4) MABLog([NSString stringWithFormat:@"input placement on the TV: %@ -> off screen (hardware keyboard)", NSStringFromClass([p class])]);
+    return off ?: p;
+}
+static void (*oIWCSetPlacement)(id, SEL, id);
+static void hIWCSetPlacement(id self, SEL _cmd, id p) { oIWCSetPlacement(self, _cmd, MABOnTVWithHardware(self) ? MABOffscreenPlacement(p) : p); }
+static void (*oIWCSetPlacementSC)(id, SEL, id, id, id);
+static void hIWCSetPlacementSC(id self, SEL _cmd, id p, id start, id c) { oIWCSetPlacementSC(self, _cmd, MABOnTVWithHardware(self) ? MABOffscreenPlacement(p) : p, start, c); }
+static void (*oIWCUpdateTo)(id, SEL, id, BOOL);
+static void hIWCUpdateTo(id self, SEL _cmd, id p, BOOL notify) { oIWCUpdateTo(self, _cmd, MABOnTVWithHardware(self) ? MABOffscreenPlacement(p) : p, notify); }
+static void (*oIWCChain)(id, SEL, id, id, id, id);
+static void hIWCChain(id self, SEL _cmd, id from, id to, id tr, id c) { oIWCChain(self, _cmd, from, MABOnTVWithHardware(self) ? MABOffscreenPlacement(to) : to, tr, c); }
+static void MABInstallInputPlacementFix(void) {
+    static BOOL done; if (done) return;
+    Class c = NSClassFromString(@"UIInputWindowController"); if (!c || !NSClassFromString(@"UIInputViewSetPlacementOffScreenDown")) return;
+    done = YES;
+    SEL a = NSSelectorFromString(@"setPlacement:"), b = NSSelectorFromString(@"setPlacement:starting:completion:"), u = NSSelectorFromString(@"updateToPlacement:withNormalAnimationsAndNotifications:"), ch = NSSelectorFromString(@"chainPlacementsIfNecessaryFrom:toPlacement:transition:completion:");
+    if (class_getInstanceMethod(c, a)) MSHookMessageEx(c, a, (IMP)hIWCSetPlacement, (IMP *)&oIWCSetPlacement);
+    if (class_getInstanceMethod(c, b)) MSHookMessageEx(c, b, (IMP)hIWCSetPlacementSC, (IMP *)&oIWCSetPlacementSC);
+    if (class_getInstanceMethod(c, u)) MSHookMessageEx(c, u, (IMP)hIWCUpdateTo, (IMP *)&oIWCUpdateTo);
+    if (class_getInstanceMethod(c, ch)) MSHookMessageEx(c, ch, (IMP)hIWCChain, (IMP *)&oIWCChain);
+}
+// ROOT CAUSE of "menus/popovers from apps on the TV open invisibly" (29 Sep 23:58, Notes' "..."): a popover avoids the keyboard using UIKit's
+// keyboard notifications, which for a scene on the TV still carried the remote keyboard's frame {{0, 40}, {1920, 540}} -- the placement fix
+// above corrects what UIKit applies itself, not what those notifications say. The popover took 510 of its 511 pt as keyboard
+// (containingFrameInsets {30, 19, 510, 19}), no placement fitted, UIKit gave it no frame (CGRectNull / CGRectInfinite) -> invisible.
+// With a hardware keyboard there is no keyboard on screen: for a first responder in a window on the TV, the keyboard notifications say so
+// (the frame off the bottom of that screen, no height).
+static void (*oMABPostNote)(id, SEL, NSNotificationName, id, NSDictionary *);
+static void hMABPostNote(id self, SEL _cmd, NSNotificationName name, id obj, NSDictionary *info) {
+    // (public AND private keyboard notifications -- UIKeyboardPrivate...: a popover keeps its keyboard state from those, 00:10)
+    if (gMABTVDesktop && info && [name hasPrefix:@"UIKeyboard"] && (info[UIKeyboardFrameEndUserInfoKey] || info[UIKeyboardFrameBeginUserInfoKey])) {
+        UIWindow *kw = nil;
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes)
+            if ([sc isKindOfClass:[UIWindowScene class]]) for (UIWindow *w in ((UIWindowScene *)sc).windows) if (w.isKeyWindow) kw = w;
+        UIScreen *scr = kw.windowScene.screen;
+        if (scr && scr != [UIScreen mainScreen] && MABHardwareAttached()) {
+            CGRect b = scr.bounds, off = CGRectMake(0, b.size.height, b.size.width, 0);
+            NSMutableDictionary *m = [info mutableCopy];
+            m[UIKeyboardFrameBeginUserInfoKey] = [NSValue valueWithCGRect:off]; m[UIKeyboardFrameEndUserInfoKey] = [NSValue valueWithCGRect:off];
+            static int n = 0; if (n++ < 3) MABLog([NSString stringWithFormat:@"keyboard on the TV: %@ frame %@ -> %@ (hardware keyboard: none on screen)", name, info[UIKeyboardFrameEndUserInfoKey], NSStringFromCGRect(off)]);
+            info = m;
+        }
+    }
+    oMABPostNote(self, _cmd, name, obj, info);
+}
+// (00:02: the notifications alone did not do it -- a popover asks UIKeyboardSceneDelegate directly. For a view in a window on the TV, with a
+//  hardware keyboard, its keyboard is not on screen and has no visible frame.)
+static BOOL MABViewOnTVHW(UIView *v) {
+    if (!gMABTVDesktop) return NO;
+    UIScreen *s = v.window.windowScene.screen;
+    if (!s) {   // (no view / not in a window yet: the key window decides)
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes)
+            if ([sc isKindOfClass:[UIWindowScene class]]) for (UIWindow *w in ((UIWindowScene *)sc).windows) if (w.isKeyWindow) s = w.windowScene.screen;
+    }
+    return s && s != [UIScreen mainScreen] && MABHardwareAttached();
+}
+static CGRect (*oKSDVisible)(id, SEL, UIView *);
+static CGRect hKSDVisible(id self, SEL _cmd, UIView *v) { if (MABViewOnTVHW(v)) return CGRectZero; return oKSDVisible(self, _cmd, v); }
+static CGRect (*oKSDVisibleInput)(id, SEL, UIView *);
+static CGRect hKSDVisibleInput(id self, SEL _cmd, UIView *v) { if (MABViewOnTVHW(v)) return CGRectZero; return oKSDVisibleInput(self, _cmd, v); }
+static void MABInstallKeyboardSceneFix(void) {
+    static BOOL done; if (done) return;
+    Class c = NSClassFromString(@"UIKeyboardSceneDelegate"); if (!c) return; done = YES;
+    SEL a = NSSelectorFromString(@"visibleFrameInView:"), b = NSSelectorFromString(@"visibleInputViewFrameInView:");
+    if (class_getInstanceMethod(c, a)) MSHookMessageEx(c, a, (IMP)hKSDVisible, (IMP *)&oKSDVisible);
+    if (class_getInstanceMethod(c, b)) MSHookMessageEx(c, b, (IMP)hKSDVisibleInput, (IMP *)&oKSDVisibleInput);
+}
+// Apps on the TV aborted when a text field took focus with the hardware keyboard attached (Settings > General > About > Name, 29 Sep 19:03,
+// found 19:38): -[_UIRemoteKeyboardPlaceholderView leftButtonBar]: unrecognized selector, in -[TUIInputAssistantHostView
+// updateInputAssistantBackdrop]. ROOT CAUSE: with a hardware keyboard UIKit shows the floating input assistant bar in the app; for a scene
+// on another display (our TV desktop -- iOS 15 itself never puts an app keyboard there) the keyboard is "remote" and the assistant host is
+// given a _UIRemoteKeyboardPlaceholderView instead of a real assistant view, and TextInputUI's backdrop update assumes the real one.
+// Fix: when the assistant host holds that placeholder there is no real assistant view to put a backdrop behind, so the backdrop update is
+// not run (tried first 19:41: answering the missing accessors with nil -> the backdrop then failed building its constraints to a nil bar).
+// Any other exception there is rethrown unchanged.
+static void (*oMABAssistBackdrop)(id, SEL);
+static void hMABAssistBackdrop(id self, SEL _cmd) {
+    id sys = nil; @try { sys = [self valueForKey:@"systemInputAssistantView"]; } @catch (id e) {}
+    if ([NSStringFromClass([sys class]) isEqualToString:@"_UIRemoteKeyboardPlaceholderView"]) {
+        static int n = 0; if (n++ < 3) MABLog(@"assistant backdrop: skipped (the host holds the remote keyboard placeholder: scene on the TV)");
+        return;
+    }
+    oMABAssistBackdrop(self, _cmd);
+}
+static void MABInstallAssistFix(void) {
+    static BOOL done; if (done) return;
+    Class c = NSClassFromString(@"TUIInputAssistantHostView"); SEL s = NSSelectorFromString(@"updateInputAssistantBackdrop");
+    if (!c || !class_getInstanceMethod(c, s)) return;
+    done = YES; MSHookMessageEx(c, s, (IMP)hMABAssistBackdrop, (IMP *)&oMABAssistBackdrop);
+}
+static void MABSendTVTouchRaw(CGPoint p, UITouchPhase phase);
+#if DEBUG   // (who has the press, and how far each recognizer has come: with /tmp/macstatusbar-debug there)
+static void MABTVWhoHas(UITouch *t, UITouchPhase phase) {
+    static int moves; moves = phase == UITouchPhaseMoved ? moves + 1 : 0;
+    if (moves > 3 || !MSTestFlag("/tmp/macstatusbar-debug")) return;
+    NSMutableString *s = [NSMutableString string];
+    for (UIGestureRecognizer *g in t.gestureRecognizers) [s appendFormat:@" %@%@=%ld", NSStringFromClass([g class]), g.name.length ? [NSString stringWithFormat:@"(%@)", g.name] : @"", (long)g.state];
+    MABLog([NSString stringWithFormat:@"tvtap: phase %ld, clicks %lu, %@: recognizers%@", (long)phase, (unsigned long)t.tapCount, t == gMABHoverTouch ? @"the touch that hovers" : @"a touch of its own", s]);
+}
+#endif
+// One phase of a TV click, never an exception out of it: the touch is built with UIKit's private setters and sent as an event of our own, in
+// every app with a window on the TV. Anything thrown on the way ends this click (SpringBoard is told "ended"), not the app.
+static void MABSendTVTouch(CGPoint p, UITouchPhase phase) {
+    @try { MABSendTVTouchRaw(p, phase); }
+    @catch (NSException *e) { MABLog([NSString stringWithFormat:@"tvtap: phase %ld threw %@", (long)phase, e.name]); gMABTVTouch = nil; MABReport(phase == UITouchPhaseBegan ? 1 : 2, 0); }
+}
+static void MABSendTVTouchRaw(CGPoint p, UITouchPhase phase) {
+    UIApplication *app = [UIApplication sharedApplication];
+    static CGPoint heldAt;
+    if (phase == UITouchPhaseBegan && gMABTVTouch) MABSendTVTouchRaw(heldAt, UITouchPhaseEnded);   // (a press that never came up is let go before the next: a touch left down keeps recognizers waiting for it)
+    if (phase != UITouchPhaseBegan && !gMABTVTouch) return;   // (nothing is down: no touch is made out of a move or a release)
+    heldAt = p;
+    UITouch *t = gMABTVTouch;
+    UIView *hit = nil; UIWindow *w = nil;
+    if (phase == UITouchPhaseBegan || !t) {
+        w = MABWindowAtScenePoint(p, &hit);
+        if (!w) { MABReport(1, 0); MABLog([NSString stringWithFormat:@"tvtap: nothing at scene point %@", NSStringFromCGPoint(p)]); return; }
+        MABHoverAt(w, hit, [w convertPoint:p fromCoordinateSpace:w.windowScene.coordinateSpace]);
+        t = gMABHoverTouch ?: [[UITouch alloc] init];   // (on a web page: the touch that hovers there)
+        gMABTVTouch = t;
+        // Pointer model (owner 29 Sep: "text selection doesn't work on the TV, it shifts to the side in Notes"): our TV touches were FINGER
+        // touches, and a finger drag over a text view pans it. The iPad's trackpad gives INDIRECT POINTER touches with the primary button
+        // held (UIKit's text interaction turns a pointer drag into a selection; a finger drag scrolls) -- same here: type indirect pointer,
+        // pointer flag, button 1 in the HID event while pressed. Multi-click: a click within 0.35 s and 6 pt of the last one counts up
+        // (2 = word, 3 = line/paragraph), like a Mac's double/triple click.
+        static CFTimeInterval lastDown; static CGPoint lastP; static NSUInteger clicks;
+        CFTimeInterval now = CACurrentMediaTime();
+        clicks = (now - lastDown < 0.35 && hypot(p.x - lastP.x, p.y - lastP.y) < 6) ? clicks + 1 : 1;
+        lastDown = now; lastP = p;
+        ((void (*)(id, SEL, NSUInteger))objc_msgSend)(t, NSSelectorFromString(@"setTapCount:"), clicks);
+        MABTouchIsPointer(t);
+        if ([t respondsToSelector:NSSelectorFromString(@"_clearGestureRecognizers")]) ((void (*)(id, SEL))objc_msgSend)(t, NSSelectorFromString(@"_clearGestureRecognizers"));   // (the last press's)
+        ((void (*)(id, SEL, id))objc_msgSend)(t, NSSelectorFromString(@"setWindow:"), w);
+        ((void (*)(id, SEL, id))objc_msgSend)(t, NSSelectorFromString(@"setView:"), hit);
+        if ([t respondsToSelector:NSSelectorFromString(@"setGestureView:")]) ((void (*)(id, SEL, id))objc_msgSend)(t, NSSelectorFromString(@"setGestureView:"), hit);
+        if ([t respondsToSelector:NSSelectorFromString(@"_setIsFirstTouchForView:")]) ((void (*)(id, SEL, BOOL))objc_msgSend)(t, NSSelectorFromString(@"_setIsFirstTouchForView:"), YES);
+        if ([t respondsToSelector:NSSelectorFromString(@"setIsTap:")]) ((void (*)(id, SEL, BOOL))objc_msgSend)(t, NSSelectorFromString(@"setIsTap:"), YES);
+    } else w = t.window;
+    // (60b B5) The window of a click that is still down can be gone by the next phase -- a sheet or menu that closed under it, its scene taken
+    // away at an unplug --, and a window without a scene has no coordinate space to convert from. The click ends here then: nothing is sent
+    // to a window that is not there, and SpringBoard is told so (began: nothing hit; later: ended).
+    if (!w || !w.windowScene) {
+        MABLog([NSString stringWithFormat:@"tvtap: phase %ld without a window in a scene: the click ends", (long)phase]);
+        gMABTVTouch = nil; MABReport(phase == UITouchPhaseBegan ? 1 : 2, 0); return;
+    }
+    CGPoint wp = [w convertPoint:p fromCoordinateSpace:w.windowScene.coordinateSpace];
+    ((void (*)(id, SEL, CGPoint, BOOL))objc_msgSend)(t, NSSelectorFromString(@"_setLocationInWindow:resetPrevious:"), wp, phase == UITouchPhaseBegan);
+    ((void (*)(id, SEL, NSTimeInterval))objc_msgSend)(t, NSSelectorFromString(@"setTimestamp:"), [NSProcessInfo processInfo].systemUptime);
+    ((void (*)(id, SEL, long))objc_msgSend)(t, NSSelectorFromString(@"setPhase:"), (long)phase);
+    MABHIDEv hid = MABTouchHID(wp, phase != UITouchPhaseEnded && phase != UITouchPhaseCancelled, phase == UITouchPhaseMoved);
+    if (hid && [t respondsToSelector:NSSelectorFromString(@"_setHidEvent:")]) ((void (*)(id, SEL, void *))objc_msgSend)(t, NSSelectorFromString(@"_setHidEvent:"), hid);
+    UIEvent *ev = ((id (*)(id, SEL))objc_msgSend)(app, NSSelectorFromString(@"_touchesEvent"));
+    if (!ev) {   // (an app that has not had a touch yet has none: PPSSPP right after launch, 29 Sep 08:30) -> our own, kept for the next ones
+        static UIEvent *own;
+        Class c = NSClassFromString(@"UITouchesEvent");
+        if (!own && [c instancesRespondToSelector:NSSelectorFromString(@"_init")]) own = ((id (*)(id, SEL))objc_msgSend)([c alloc], NSSelectorFromString(@"_init"));
+        ev = own;
+    }
+    if (!ev) { MABLog(@"tvtap: no touches event"); if (hid) CFRelease(hid); if (phase == UITouchPhaseEnded || phase == UITouchPhaseCancelled) gMABTVTouch = nil; return; }
+    // (the pointer button of this click: UIEvent.buttonMask read 0 -- it is the event object's own field, not the HID event's)
+    { long want = (phase == UITouchPhaseEnded || phase == UITouchPhaseCancelled) ? 0 : gMABTVButton;
+      @try { [ev setValue:@(want) forKey:@"_buttonMask"]; } @catch (NSException *e) {}
+      // (00:45: for pointer input UIKit takes the CLICK COUNT from the event (_mzClickCount), not from the touch's tapCount -- our second
+      //  click reached the text system as a single click. And the modifier flags for shift-click, from the live hardware keyboard.)
+      @try { [ev setValue:@(MAX((NSUInteger)1, t.tapCount)) forKey:@"_mzClickCount"]; } @catch (id e) {}
+      @try { SEL cm = NSSelectorFromString(@"_currentModifierFlags"); UIApplication *ua = [UIApplication sharedApplication];
+             if ([ua respondsToSelector:cm]) { long mf = ((long (*)(id, SEL))objc_msgSend)(ua, cm); [ev setValue:@(mf) forKey:@"_mzModifierFlags"]; [ev setValue:@YES forKey:@"_hasValidModifiers"]; } } @catch (id e) {} }
+    // (double/triple-click, 30 Sep 00:3x: UIKit's text multi-tap recognizer failed on touch-down for every click -- the reused touches event
+    //  kept the timestamp of the app's last REAL touch, so its tap timing saw a touch that had been down for minutes. The event now carries
+    //  the same time as its touch, as UIKit's own events do.)
+    if ([ev respondsToSelector:NSSelectorFromString(@"_setTimestamp:")]) ((void (*)(id, SEL, NSTimeInterval))objc_msgSend)(ev, NSSelectorFromString(@"_setTimestamp:"), t.timestamp);
+    ((void (*)(id, SEL))objc_msgSend)(ev, NSSelectorFromString(@"_clearTouches"));
+    if (hid && [ev respondsToSelector:NSSelectorFromString(@"_setHIDEvent:")]) ((void (*)(id, SEL, void *))objc_msgSend)(ev, NSSelectorFromString(@"_setHIDEvent:"), hid);
+    ((void (*)(id, SEL, id, BOOL))objc_msgSend)(ev, NSSelectorFromString(@"_addTouch:forDelayedDelivery:"), t, NO);
+    UIView *touched = t.view;
+    @try { [app sendEvent:ev]; } @catch (NSException *e) { MABLog([NSString stringWithFormat:@"tvtap: sendEvent threw %@", e.name]); }
+#if DEBUG
+    MABTVWhoHas(t, phase);
+#endif
+    if (phase == UITouchPhaseBegan || phase == UITouchPhaseEnded) MABAlertClick(touched, w, wp, phase == UITouchPhaseBegan);
+    // (double-click, 00:5x: after a click the double-click recognizer fails, as it should with click count 1, but it was never reset before
+    //  the next press -- the ended touch stayed in the event. UIKit removes an ended touch from its event after delivering it; so do we.)
+    if ((phase == UITouchPhaseEnded || phase == UITouchPhaseCancelled) && [ev respondsToSelector:NSSelectorFromString(@"_removeTouch:")]) {
+        @try { ((void (*)(id, SEL, id))objc_msgSend)(ev, NSSelectorFromString(@"_removeTouch:"), t); } @catch (id e) {}
+    }
+    if (hid) CFRelease(hid);
+    if (phase == UITouchPhaseBegan) MABReport(1, t.view != nil); else if (phase == UITouchPhaseEnded) MABReport(2, 0);
+    if (phase == UITouchPhaseBegan) MABLog([NSString stringWithFormat:@"tvtap: down at scene %@ = window %@ in %@ on %@", NSStringFromCGPoint(p), NSStringFromCGPoint(wp), NSStringFromClass([w class]), NSStringFromClass([t.view class])]);
+    else if (phase == UITouchPhaseEnded || phase == UITouchPhaseCancelled) { gMABTVTouch = nil; if (gMABHoverGone) MABHoverLeave(); }
+}
+// Appearance on the TV desktop (29 Sep 08:06): the app's scene there says dark (userInterfaceStyle 2, like the iPad) but the TV's UIScreen
+// reports LIGHT -- the system's dark/light setting only reaches the main screen -- and sheets follow the screen (Clock's city picker came out
+// light with white text). While the TV is our desktop, every other screen in this app follows the main screen's style, the way apps on
+// iPadOS 16's extended display follow the system appearance.
+// The same for the interface idiom: UIKit gives a screen that is not the main one NO idiom, and an app's window that comes there loses its "Pad". UIKit
+// looks up an alert's look by the idiom, finds none, and ends the app ("UIAlertController is expected to have a visual style during transitioning").
+// And the scale: the override holds the one the screen had when it was made. After a change of the display's resolution an app that stayed there drew on
+// with it, so the override is made again from the screen's own traits.
+static BOOL MABTVTraitsFit(long style, long wantStyle, long idiom, long wantIdiom, BOOL stale) {
+    return !stale && style == wantStyle && (idiom == wantIdiom || wantIdiom == UIUserInterfaceIdiomUnspecified);
+}
+static BOOL MABTVTraitsStale(BOOL overridden, double scale, double screenScale) { return overridden && (scale == 0 || (screenScale > 0 && scale != screenScale)); }
+// And the idiom a screen STORES. UIKit (15: -[UIScreen _updateUserInterfaceIdiom]) gives every screen that is not the main one the idiom -1 when it is made,
+// and a bar picks its parts by that stored value, not by the screen's traits. An app first opened on the display could so come up with an empty title bar
+// and its tab labels under the icons (Clock without Edit and "+"): the traits were put right a moment later, and which came first was luck. The stored
+// value is the app's own idiom from the moment the screen is made now (the hook is in place before the app's first screen: MABExt15Early), and a
+// screen that was there before the desktop gets it with the rest (MABTVScreensFollowStyle). Pure (tools/test-ext15r3.sh).
+static long MABTVStoredIdiom(long idiom, BOOL desktop, long own) { return desktop && idiom == UIUserInterfaceIdiomUnspecified ? own : idiom; }
+static void (*oMABScreenSetIdiom)(id, SEL, long);
+static void hMABScreenSetIdiom(UIScreen *self, SEL _cmd, long idiom) {
+    oMABScreenSetIdiom(self, _cmd, MABTVStoredIdiom(idiom, gMABTVDesktop, [UIDevice currentDevice].userInterfaceIdiom));
+}
+static void MABHookScreenIdiom(void) {   // (not in SpringBoard: what it draws on the display is ours, and has its traits from XPublishDesktop)
+    Class c = objc_getClass("UIScreen"); SEL s = NSSelectorFromString(@"_setUserInterfaceIdiom:");   // (by name: this runs in the constructor, no message goes to UIKit there)
+    Method m = !c || oMABScreenSetIdiom || MABInSpringBoard() ? NULL : class_getInstanceMethod(c, s);
+    const char *t = m ? method_getTypeEncoding(m) : NULL;
+    if (t && !strcmp(t, "v24@0:8q16")) MSHookMessageEx(c, s, (IMP)hMABScreenSetIdiom, (IMP *)&oMABScreenSetIdiom);
+}
+// The iPad's Light / Dark in SpringBoard's own words (notify state com.besiktasliseba.ext15.style: 1 light, 2 dark). An app whose windows are all on the
+// display hears nothing of a change on the iPad: its main screen kept the old look, and the display followed that.
+static long MABTVStyle(void) {
+    static int tok = 0; uint64_t st = 0;
+    if (!tok && notify_register_check("com.besiktasliseba.ext15.style", &tok) != NOTIFY_STATUS_OK) tok = 0;
+    if (tok && notify_get_state(tok, &st) == NOTIFY_STATUS_OK && (st == UIUserInterfaceStyleLight || st == UIUserInterfaceStyleDark)) return (long)st;
+    return [UIScreen mainScreen].traitCollection.userInterfaceStyle;
+}
+static void MABTVScreensFollowStyle(void) {
+    if (!gMABTVDesktop) return;
+    UIScreen *main = [UIScreen mainScreen];
+    long want = MABTVStyle(), idiom = main.traitCollection.userInterfaceIdiom;
+    SEL set = NSSelectorFromString(@"_setUserInterfaceStyleIfNecessary:firstTimeOnly:");
+    for (UIScreen *s in [UIScreen screens]) {
+        if (s == main || ![s respondsToSelector:set]) continue;
+        SEL stored = NSSelectorFromString(@"_userInterfaceIdiom");   // (a screen made before the hook was in)
+        if (oMABScreenSetIdiom && [s respondsToSelector:stored]) {
+            long has = ((long (*)(id, SEL))objc_msgSend)(s, stored), own = MABTVStoredIdiom(has, YES, idiom);
+            if (own != has) oMABScreenSetIdiom(s, NSSelectorFromString(@"_setUserInterfaceIdiom:"), own);
+        }
+        long cur = s.traitCollection.userInterfaceStyle;
+        // ROOT CAUSE of Notes aborting on the TV after an edit (29 Sep 20:39-21:35, "-setFrame: requires finite coordinates {{16, -inf},
+        // {288, inf}}"): the override below used to hold ONLY the interface style, and a UIScreen's override REPLACES its traits -- the TV
+        // screen (and every scene on it) lost displayScale, idiom, gamut and content size category (logged 21:38: only size classes,
+        // style, level). With displayScale 0 UIKit's pixel rounding gives inf/NaN: a list's estimated rows went infinite. Now the override
+        // is the screen's own traits plus the style, and an old style-only override is replaced.
+        SEL ov = NSSelectorFromString(@"_setOverrideTraitCollection:");
+        UITraitCollection *o = nil;
+        if ([s respondsToSelector:ov]) { @try { o = [s valueForKey:@"_overrideTraitCollection"]; } @catch (id e) {} }
+        BOOL stale = MABTVTraitsStale(o != nil, o.displayScale, s.scale);
+        if (MABTVTraitsFit(cur, want, s.traitCollection.userInterfaceIdiom, idiom, stale)) continue;
+        if (stale) { MABLog([NSString stringWithFormat:@"TV screen: a trait override with scale %.1f removed (the screen's is %.1f)", o.displayScale, s.scale]); ((void (*)(id, SEL, id))objc_msgSend)(s, ov, nil); }
+        ((void (*)(id, SEL, long, BOOL))objc_msgSend)(s, set, want, NO);
+        if (!MABTVTraitsFit(s.traitCollection.userInterfaceStyle, want, s.traitCollection.userInterfaceIdiom, idiom, NO) && [s respondsToSelector:ov]) {   // (the setter alone did not change it in SpringBoard, 08:09)
+            UITraitCollection *full = [UITraitCollection traitCollectionWithTraitsFromCollections:@[s.traitCollection, [UITraitCollection traitCollectionWithUserInterfaceStyle:want], [UITraitCollection traitCollectionWithUserInterfaceIdiom:idiom]]];
+            ((void (*)(id, SEL, id))objc_msgSend)(s, ov, full);
+        }
+        MABReport(5, (uint32_t)((cur << 4) | s.traitCollection.userInterfaceStyle));   // (old << 4 | new)
+    }
+}
+// Safari's top bar flashed for a moment each time Safari came onto the TV (owner, 2 Oct 01:45). Its log shows why: on every arrival the TV
+// UIScreen was LIGHT again (UIKit sets the screen's style when a scene of the app joins that display) and MABTVScreensFollowStyle only turned it
+// dark afterwards (0.5 s later, on SpringBoard's notification) -- the blurred bars were drawn light, then dark. Now every style UIKit gives a
+// non-main screen while the TV is our desktop is the main screen's style from the start, so there is no light frame at all.
+static void (*oMABScreenSetStyle)(id, SEL, long, BOOL);
+static void hMABScreenSetStyle(UIScreen *self, SEL _cmd, long style, BOOL firstOnly) {
+    if (gMABTVDesktop && self != [UIScreen mainScreen]) {
+        long want = MABTVStyle();
+        if (want != 0 && style != want) style = want;
+    }
+    oMABScreenSetStyle(self, _cmd, style, firstOnly);
+}
+// Emulators that move their own window to an external screen (PPSSPP, "enable_external_display"): their renderer starts in didBecomeActive for the
+// view on the iPad's screen; the window then moves to the TV (their updateScreen: on UIScreenDidConnect -- right at launch when the TV is already
+// there) and the running render loop keeps drawing into the old drawable: a black TV until a Home round trip, whose willResignActive /
+// didBecomeActive stop and restart the loop with a drawable for the new screen (ROOT CAUSE, PPSSPP 1.18.1 ios/ViewController.mm runGLRenderLoop /
+// requestExitGLRenderLoop, ios/DisplayManager.mm updateScreen:). Here that same round trip is run ONCE, right after the window has landed on the
+// external screen -- only for apps known to need it (calling lifecycle methods on arbitrary apps is not safe; MABRenderRestartApp is asked
+// before every such call, the forced start after 1 s included -- on the branch that one was not limited to the list).
+// KNOWN, open: a fresh launch with the TV already our desktop still stayed black 3 times of 4 (29 Sep 20:02-20:06).
+static BOOL MABRenderRestartApp(void) {
+    static BOOL is; static dispatch_once_t o;
+    dispatch_once(&o, ^{ is = [[NSSet setWithObjects:@"org.ppsspp.ppsspp", nil] containsObject:[NSBundle mainBundle].bundleIdentifier ?: @""]; });
+    return is;
+}
+static void MABRestartRenderingIfMovedToExternal(NSString *why) {
+    if (!MABRenderRestartApp() || !gMABTVDesktop) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    id<UIApplicationDelegate> d = app.delegate;
+    UIWindow *w = [d respondsToSelector:@selector(window)] ? d.window : nil;
+    if (!w || w.screen == [UIScreen mainScreen] || w.hidden || app.applicationState != UIApplicationStateActive) return;
+    static __weak UIScreen *done; if (done == w.screen) return;
+    done = w.screen;
+    MABLog([NSString stringWithFormat:@"render restart (%@): window on the external screen %@ -- its own resign/become-active round trip", why, NSStringFromCGRect(w.screen.bounds)]);
+    if ([d respondsToSelector:@selector(applicationWillResignActive:)]) [d applicationWillResignActive:app];
+    if ([d respondsToSelector:@selector(applicationDidBecomeActive:)]) [d applicationDidBecomeActive:app];
+    MABReport(8, 1);
+}
+static void MABRestartRenderingPoll(NSString *why, int tries) {   // until the app is active with its window on the external screen (max 1 s)
+    if (!MABRenderRestartApp() || !gMABTVDesktop) return;
+    UIApplication *app = [UIApplication sharedApplication];
+    id<UIApplicationDelegate> d = app.delegate; UIWindow *w = [d respondsToSelector:@selector(window)] ? d.window : nil;
+    if (app.applicationState == UIApplicationStateActive && w && w.screen != [UIScreen mainScreen]) { MABRestartRenderingIfMovedToExternal(why); return; }
+    if (tries >= 4) {   // (1 s. Tried 0.3 s on 29 Sep 19:58: too early, black. Not reliable, see KNOWN above)
+        if (w && w.screen != [UIScreen mainScreen] && app.applicationState != UIApplicationStateBackground) {   // (its render loop never started: its own start path now)
+            static BOOL forced; if (forced) return; forced = YES;
+            MABLog(@"render restart: starting its renderer through its own didBecomeActive (the app stays 'inactive')");
+            if ([d respondsToSelector:@selector(applicationDidBecomeActive:)]) [d applicationDidBecomeActive:app];
+            MABReport(8, 2);
+        }
+        return; }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABRestartRenderingPoll(why, tries + 1); });
+}
+// Everything of this part that hooks or observes: once in a process, the first time the TV is our desktop (MABExt15Start).
+static void MABExt15Install(void) {
+    MABHookScreenIdiom();
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter]; NSOperationQueue *mq = [NSOperationQueue mainQueue];
+    if (MABRenderRestartApp()) {
+        [nc addObserverForName:UISceneDidActivateNotification object:nil queue:mq usingBlock:^(NSNotification *n) { MABRestartRenderingPoll(@"scene activated", 0); }];
+        [nc addObserverForName:UIScreenDidConnectNotification object:nil queue:mq usingBlock:^(NSNotification *n) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABRestartRenderingIfMovedToExternal(@"screen connected"); });   // (after its updateScreen:'s async frame + show)
+        }];
+        // (launched with the TV already there: the app becomes ACTIVE only a few seconds after launch -- 1.0 / 2.5 s checks found it inactive, 18:05 --
+        //  so the first time it becomes active with its window on the external screen is the moment; its own didBecomeActive runs first)
+        [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq usingBlock:^(NSNotification *n) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABRestartRenderingIfMovedToExternal(@"became active"); });
+        }];
+        MABRestartRenderingPoll(@"desktop up", 0);
+    }
+    { SEL ss = NSSelectorFromString(@"_setUserInterfaceStyleIfNecessary:firstTimeOnly:"); if (!oMABScreenSetStyle && class_getInstanceMethod([UIScreen class], ss)) MSHookMessageEx([UIScreen class], ss, (IMP)hMABScreenSetStyle, (IMP *)&oMABScreenSetStyle); }
+    for (NSString *n in @[UIScreenDidConnectNotification, UIScreenModeDidChangeNotification, UIApplicationDidBecomeActiveNotification, UISceneWillEnterForegroundNotification])
+        [nc addObserverForName:n object:nil queue:mq usingBlock:^(NSNotification *note) { MABTVScreensFollowStyle(); }];
+    MABInstallAssistFix();
+    MABInstallInputPlacementFix();
+    MABInstallKeyboardSceneFix();
+    if (!oMABPostNote) {   // (the original first: another thread may post while the hook goes in)
+        *(IMP *)&oMABPostNote = class_getMethodImplementation([NSNotificationCenter class], @selector(postNotificationName:object:userInfo:));
+        MSHookMessageEx([NSNotificationCenter class], @selector(postNotificationName:object:userInfo:), (IMP)hMABPostNote, (IMP *)&oMABPostNote);
+    }
+    // (TextInputUI's assistant host class may load only with the first text field: looked for again then, until it is found)
+    for (NSString *n in @[UITextFieldTextDidBeginEditingNotification, UITextViewTextDidBeginEditingNotification, UIKeyboardWillShowNotification])
+        [nc addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *note) { MABInstallAssistFix(); }];
+}
+// SpringBoard's messages for this app's window on the TV (common/AppBridgeRoute.h's TV channels; MABRouteAction hands them here). They used to be Darwin
+// notifications with ONE state word for clicks, moves, releases and the question "is there text here?": any process could post them, and an app
+// that was busy for a moment read only the last word -- a release overwritten by the next question left the press down in the app for good, a
+// click overwritten by it was lost. A scene action comes from the scene's host only, each one arrives, in order, at the very scene that was meant
+// (also after it has gone to the iPad and back, when the app's own word for its screen could be the old one).
+static NSArray<NSNumber *> *MABTVRouted(UIScene *scene, unsigned long channel, uint64_t word, void (^later)(NSArray<NSNumber *> *)) {   // (nil: the answer comes to `later`)
+    gMABTVScene = scene;
+    if (channel == MSBDABChanTVScroll) { MABTVScroll(word); return @[]; }
+    CGPoint p = CGPointMake(MSBDABDropX(word), MSBDABDropY(word));
+    switch (MSBDABDropKind(word)) {
+        case MSBDABTVClick: case MSBDABTVRightClick: {   // (a right click: UIKit's own recognizer for it opens the menu of what is there as the button goes down)
+            gMABTVButton = MSBDABDropKind(word) == MSBDABTVRightClick ? 2 : 1;
+            MABSendTVTouch(p, UITouchPhaseBegan);
+            __weak UITouch *mine = gMABTVTouch;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(70 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{ if (mine && mine == gMABTVTouch) MABSendTVTouch(p, UITouchPhaseEnded); });
+            break; }
+        case MSBDABTVDown: gMABTVButton = 1; MABSendTVTouch(p, UITouchPhaseBegan); break;
+        case MSBDABTVUp: MABSendTVTouch(p, UITouchPhaseEnded); break;
+        case MSBDABTVCancel: MABSendTVTouch(p, UITouchPhaseCancelled); break;   // (the pointer left the display with the button down: no click)
+        case MSBDABTVMoved: MABSendTVTouch(p, UITouchPhaseMoved); break;
+        case MSBDABTVTextAsk: {
+            BOOL isLater = NO; uint32_t v = MABTextUnder(p, ^(uint32_t value) { later(@[@(MSBDABReportWord(MSBDABRepText, value))]); }, &isLater);
+            return isLater ? nil : @[@(MSBDABReportWord(MSBDABRepText, v))]; }
+        case MSBDABTVLeft: MABHoverLeave(); break;
+    }
+    return @[];
+}
+// At load, before the app has a screen: with the desktop up, a screen's stored idiom is right from the start (MABTVStoredIdiom). One look at the word, and only
+// in an app on iPadOS 15; without the desktop nothing else happens here.
+static void MABExt15Early(void) {
+    if (MABInSpringBoard() || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion != 15 || ![[NSBundle mainBundle].bundlePath hasSuffix:@".app"]) return;
+    int t = 0; uint64_t st = 0;
+    if (notify_register_check("com.besiktasliseba.ext15.desktop", &t) != NOTIFY_STATUS_OK) return;
+    gMABTVDesktop = notify_get_state(t, &st) == NOTIFY_STATUS_OK && st == 1;
+    notify_cancel(t);
+    if (gMABTVDesktop) MABHookScreenIdiom();
+}
+static void MABExt15Start(void) {
+    if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion != 15) return;   // (the TV desktop is iPadOS 15's; 16-18: nothing here)
+    static int tok = 0; if (tok) return;
+    void (^read)(int) = ^(int t) {
+        uint64_t st = 0;
+        gMABTVDesktop = notify_get_state(t, &st) == NOTIFY_STATUS_OK && st == 1;
+        if (!gMABTVDesktop) { MABHoverLeave(); return; }
+        static dispatch_once_t once; dispatch_once(&once, ^{ MABExt15Install(); });
+        MABTVScreensFollowStyle();
+    };
+    if (notify_register_dispatch("com.besiktasliseba.ext15.desktop", &tok, dispatch_get_main_queue(), read) == NOTIFY_STATUS_OK) read(tok);
+}
+#endif
 #include "../common/EditMenuRule.h"
 #include <unistd.h>
 
@@ -2930,7 +3717,15 @@ static BOOL MABAppSceneRole(UIScene *sc) {
     @try { role = sc.session.role; } @catch (NSException *e) { role = nil; }
     return [role isEqualToString:UIWindowSceneSessionRoleApplication] || [role hasPrefix:@"UIWindowSceneSessionRoleExternalDisplay"];
 }
+static void MABPill16HandleAction(UIScene *scene, id action, uint64_t word);
 static void MABRouteAction(UIScene *scene, id action, unsigned long channel, uint64_t word, NSData *data) {
+#if MSBD_EXT15
+    if (MSBDABAcceptTV(channel, word, MABAppProcess(), MABAppSceneRole(scene), [NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15)) {
+        NSArray<NSNumber *> *now = MABTVRouted(scene, channel, word, ^(NSArray<NSNumber *> *r) { MSBDABRespond(action, r, nil); });
+        if (now) MSBDABRespond(action, now, nil);
+        return;
+    }
+#endif
     if (!MSBDABAccept(channel, MABAppProcess(), MABAppSceneRole(scene), data.length)) {
 #if DEBUG
         static int n = 0; if (n++ < 5) MABLog([NSString stringWithFormat:@"route: channel %lu refused", channel]);
@@ -2964,6 +3759,9 @@ static void MABRouteAction(UIScene *scene, id action, unsigned long channel, uin
             MABDropAt(CGPointMake(MSBDABDropX(word), MSBDABDropY(word)), kind);
             if (gMABReply == action && !(kind == MSBDABDrop && gMABDropTapped)) MABReplyFlush();
             break; }
+        case MSBDABChanKeyboardPill:
+            MABPill16HandleAction(scene, action, word);
+            return;
         default: MSBDABRespond(action, @[], nil); break;
     }
     if (channel != MSBDABChanFinderDrop) MSBDABRespond(action, @[], nil);   // (acknowledge when a probe attached a reply handler)
@@ -3115,7 +3913,7 @@ static void hMABPillMenuDidMove(UIView *self, SEL _cmd) {
     MABPillContainerDidMove(self);
 }
 static void MABInstallKeyboardPillMenu15(void) {
-    if (MABInSpringBoard() || !MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion)) return;
+    if (MABInSpringBoard() || !MSBDKeyboardPillWindowMoveOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion)) return;
     static BOOL installed = NO;
     if (installed) return;
     installed = YES;
@@ -3136,6 +3934,780 @@ static void MABInstallKeyboardPillMenu15(void) {
         (void)n;
         MABPillMenuSetOpen(NO);
     }];
+}
+
+// ---- Keyboard Button in Status Bar: app-side assistant bar move (iPadOS 16-18) ----
+// On iPadOS 16-18, TUISystemInputAssistantView, TUIInputAssistantHostView, and the top UIKBInputBackdropView live inside each client
+// app's UITextEffectsWindow (Stage Manager windows) or UIRemoteKeyboardWindow (Full Screen) -> UIInputSetContainerView ->
+// UIInputSetHostView. To move the small keyboard pill / minimized assistant bar
+// into SpringBoard's status bar while making GitHub #28 (UICollectionViewFlowLayout negative item size inside TUICandidateView)
+// structurally impossible, we NEVER touch any view's frame, bounds, constraints, intrinsicContentSize, hidden, or UIView.alpha setter:
+// only CALayer.opacity is set to 0.0f and descendant CABackdropLayer instances are disabled while suppressed, hitTest:withEvent: on
+// UIInputSetHostView passes touches on suppressed views straight through to the app below, and active CJK / Pinyin candidate bars
+// immediately un-fade to layer.opacity = 1.0f.
+static const void *kMABPill16SuppressedKey = &kMABPill16SuppressedKey;
+static const void *kMABPill16SavedOpacityKey = &kMABPill16SavedOpacityKey;
+static const void *kMABPill16BackdropSavedKey = &kMABPill16BackdropSavedKey;
+static int gMABPill16SwitchTok = -1, gMABPill16StateTok = -1;
+static uint64_t gMABPill16LastPublished = 0ULL;
+static NSHashTable<UIView *> *gMABPill16SuppressedViews = nil;
+
+static BOOL MABPill16IsSuppressed(UIView *v) {
+    return v && [objc_getAssociatedObject(v, kMABPill16SuppressedKey) boolValue];
+}
+
+// In UIKit, -[UIView alpha] reads self.layer.opacity directly. While a view is suppressed by us (layer.opacity == 0), consult its
+// saved pre-suppression opacity so subsequent MABPill16Sync passes still recognize the active assistant bar and restore its true
+// opacity when unsuppressed.
+static CGFloat MABPill16EffectiveAlpha(UIView *v) {
+    if (!v) return 0.0;
+    if (MABPill16IsSuppressed(v)) {
+        NSNumber *saved = objc_getAssociatedObject(v, kMABPill16SavedOpacityKey);
+        return saved ? (CGFloat)saved.doubleValue : 1.0;
+    }
+    return v.alpha;
+}
+
+static BOOL MABPill16EncBoolGet(id obj, SEL sel) {
+    Method m = obj ? class_getInstanceMethod(object_getClass(obj), sel) : NULL;
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    return e && (!strcmp(e, "B16@0:8") || !strcmp(e, "c16@0:8"));
+}
+
+static BOOL MABPill16EncBoolSet(id obj, SEL sel) {
+    Method m = obj ? class_getInstanceMethod(object_getClass(obj), sel) : NULL;
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    return e && (!strcmp(e, "v20@0:8B16") || !strcmp(e, "v20@0:8c16"));
+}
+
+static void MABPill16SetBackdropLayersSuppressed(CALayer *layer, BOOL sup, int depth) {
+    if (!layer || depth > 8) return;
+    Class bdCls = objc_getClass("CABackdropLayer");
+    NSString *lcn = NSStringFromClass([layer class]);
+    BOOL isBackdrop = (bdCls && [layer isKindOfClass:bdCls])
+                   || (lcn.length && [lcn rangeOfString:@"BackdropLayer"].location != NSNotFound);
+    SEL getSel = @selector(isEnabled), setSel = @selector(setEnabled:);
+    if (isBackdrop && MABPill16EncBoolGet(layer, getSel) && MABPill16EncBoolSet(layer, setSel)) {
+        if (sup) {
+            if (!objc_getAssociatedObject(layer, kMABPill16BackdropSavedKey)) {
+                BOOL cur = ((BOOL (*)(id, SEL))objc_msgSend)(layer, getSel);
+                objc_setAssociatedObject(layer, kMABPill16BackdropSavedKey, @(cur), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            }
+            if (((BOOL (*)(id, SEL))objc_msgSend)(layer, getSel)) {
+                ((void (*)(id, SEL, BOOL))objc_msgSend)(layer, setSel, NO);
+            }
+        } else {
+            NSNumber *saved = objc_getAssociatedObject(layer, kMABPill16BackdropSavedKey);
+            if (saved) {
+                objc_setAssociatedObject(layer, kMABPill16BackdropSavedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                BOOL want = saved.boolValue;
+                if (((BOOL (*)(id, SEL))objc_msgSend)(layer, getSel) != want) {
+                    ((void (*)(id, SEL, BOOL))objc_msgSend)(layer, setSel, want);
+                }
+            }
+        }
+    }
+    for (CALayer *sub in [layer.sublayers copy]) {
+        MABPill16SetBackdropLayersSuppressed(sub, sup, depth + 1);
+    }
+}
+
+static void MABPill16SetViewSuppressed(UIView *v, BOOL sup) {
+    if (!v) return;
+    if (sup) {
+        if (!gMABPill16SuppressedViews) gMABPill16SuppressedViews = [NSHashTable weakObjectsHashTable];
+        [gMABPill16SuppressedViews addObject:v];
+        if (!MABPill16IsSuppressed(v)) {
+            objc_setAssociatedObject(v, kMABPill16SavedOpacityKey, @(v.layer.opacity), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            objc_setAssociatedObject(v, kMABPill16SuppressedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (v.layer.opacity != 0.0f) v.layer.opacity = 0.0f;
+        MABPill16SetBackdropLayersSuppressed(v.layer, YES, 0);
+    } else if (MABPill16IsSuppressed(v)) {
+        NSNumber *saved = objc_getAssociatedObject(v, kMABPill16SavedOpacityKey);
+        float want = saved ? saved.floatValue : 1.0f;
+        objc_setAssociatedObject(v, kMABPill16SuppressedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(v, kMABPill16SavedOpacityKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        MABPill16SetBackdropLayersSuppressed(v.layer, NO, 0);
+        if (v.layer.opacity != want) v.layer.opacity = want;
+    }
+}
+
+static void MABPill16ApplyAlphaAfterOrig(UIView *v, CGFloat requestedAlpha) {
+    if (MABPill16IsSuppressed(v)) {
+        objc_setAssociatedObject(v, kMABPill16SavedOpacityKey, @((float)requestedAlpha), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (v.layer.opacity != 0.0f) v.layer.opacity = 0.0f;
+        MABPill16SetBackdropLayersSuppressed(v.layer, YES, 0);
+    }
+}
+
+static UIView *MABPill16FilterHostHit(UIView *host, UIView *hit) {
+    if (!hit || hit == host) return nil;
+    for (UIView *cur = hit; cur; cur = cur.superview) {
+        if (MABPill16IsSuppressed(cur)) return nil;
+        if (cur == host) break;
+    }
+    return hit;
+}
+
+static void MABPill16FindButtons(UIView *root, int depth, UIView **outKB, UIView **outMic) {
+    if (!root || depth > 8 || root.hidden || MABPill16EffectiveAlpha(root) < 0.05) return;
+    NSString *ax = root.accessibilityIdentifier;
+    if (ax.length) {
+        if (outKB && !*outKB && [ax isEqualToString:@"Keyboard"]) *outKB = root;
+        else if (outMic && !*outMic && ([ax isEqualToString:@"assistantDictation"] || [ax rangeOfString:@"Dictation" options:NSCaseInsensitiveSearch].location != NSNotFound)) *outMic = root;
+    }
+    for (UIView *sub in root.subviews) MABPill16FindButtons(sub, depth + 1, outKB, outMic);
+    if (depth == 0 && outKB && !*outKB) {
+        NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:root];
+        while (stack.count) {
+            UIView *v = stack.lastObject;
+            [stack removeLastObject];
+            if (v.hidden || MABPill16EffectiveAlpha(v) < 0.05) continue;
+            if ([v isKindOfClass:[UIControl class]] && [(UIControl *)v isEnabled] && v.bounds.size.width >= 20.0 && v.bounds.size.height >= 20.0) {
+                SEL mpSel = @selector(showsMenuAsPrimaryAction);
+                BOOL mp = MABPill16EncBoolGet(v, mpSel) && ((BOOL (*)(id, SEL))objc_msgSend)(v, mpSel);
+                NSString *vax = v.accessibilityIdentifier;
+                if (mp && (!vax.length || ![vax hasPrefix:@"assistant"])) { *outKB = v; break; }
+            }
+            [stack addObjectsFromArray:v.subviews];
+        }
+    }
+}
+
+static UIView *MABPill16AssistantInWindow(UIWindow *tew, UIView **outHost) {
+    if (outHost) *outHost = nil;
+    if (!tew || tew.hidden || MABPill16EffectiveAlpha(tew) < 0.01) return nil;
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:tew];
+    while (stack.count) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (v.hidden || MABPill16EffectiveAlpha(v) < 0.01) continue;
+        if ([NSStringFromClass([v class]) isEqualToString:@"UIInputSetHostView"]) {
+            for (UIView *sub in v.subviews) {
+                if (!sub.hidden && MABPill16EffectiveAlpha(sub) >= 0.01 && [NSStringFromClass([sub class]) isEqualToString:@"TUISystemInputAssistantView"]) {
+                    CGRect inWin = [sub convertRect:sub.bounds toView:tew];
+                    CGRect vis = CGRectIntersection(inWin, tew.bounds);
+                    CGFloat minSpan = MIN(vis.size.width, vis.size.height);
+                    CGFloat maxSpan = MAX(vis.size.width, vis.size.height);
+                    if (!CGRectIsNull(vis) && minSpan >= 16.0 && maxSpan >= 48.0) {
+                        if (outHost) *outHost = v;
+                        return sub;
+                    }
+                }
+            }
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return nil;
+}
+
+static NSArray<UIWindow *> *MABPill16WindowsInScene(UIWindowScene *ws) {
+    if (!ws) return @[];
+    NSMutableArray<UIWindow *> *out = [NSMutableArray array];
+    SEL allSel = NSSelectorFromString(@"_allWindows");
+    if ([ws respondsToSelector:allSel]) {
+        id aw = ((id (*)(id, SEL))objc_msgSend)(ws, allSel);
+        if ([aw isKindOfClass:[NSArray class]]) {
+            for (id w in (NSArray *)aw) if ([w isKindOfClass:[UIWindow class]] && ![out containsObject:w]) [out addObject:w];
+        }
+    }
+    SEL sysAllSel = NSSelectorFromString(@"_allWindowsIncludingInternalWindows:onlyVisibleWindows:");
+    Method sysM = class_getClassMethod([UIWindow class], sysAllSel);
+    const char *sysE = sysM ? method_getTypeEncoding(sysM) : NULL;
+    if (sysE && (!strcmp(sysE, "@24@0:8B16B20") || !strcmp(sysE, "@24@0:8c16c20"))) {
+        id gw = ((id (*)(id, SEL, BOOL, BOOL))objc_msgSend)([UIWindow class], sysAllSel, YES, NO);
+        if ([gw isKindOfClass:[NSArray class]]) {
+            for (id w in (NSArray *)gw) {
+                if ([w isKindOfClass:[UIWindow class]] && ((UIWindow *)w).windowScene == ws && ![out containsObject:w]) [out addObject:w];
+            }
+        }
+    }
+    for (UIWindow *w in ws.windows) {
+        if ([w isKindOfClass:[UIWindow class]] && ![out containsObject:w]) [out addObject:w];
+    }
+    if (ws.activationState == 0) {
+        Class rkwCls = objc_getClass("UIRemoteKeyboardWindow");
+        SEL rkwSel = NSSelectorFromString(@"remoteKeyboardWindowForScreen:create:");
+        Method rkwM = rkwCls ? class_getClassMethod(rkwCls, rkwSel) : NULL;
+        const char *rkwE = rkwM ? method_getTypeEncoding(rkwM) : NULL;
+        if (rkwE && (!strcmp(rkwE, "@28@0:8@16B24") || !strcmp(rkwE, "@28@0:8@16c24")
+                  || !strcmp(rkwE, "@32@0:8@16B24") || !strcmp(rkwE, "@32@0:8@16c24"))) {
+            UIScreen *scr = ws.screen ?: [UIScreen mainScreen];
+            if (scr) {
+                id rw = ((id (*)(id, SEL, id, BOOL))objc_msgSend)(rkwCls, rkwSel, scr, NO);
+                if ([rw isKindOfClass:[UIWindow class]] && ![out containsObject:rw]) [out addObject:rw];
+            }
+        }
+    }
+    return out;
+}
+
+static BOOL MABPill16IsKeyboardWindow(UIWindow *w) {
+    if (!w) return NO;
+    Class tewCls = objc_getClass("UITextEffectsWindow");
+    if (tewCls && [w isKindOfClass:tewCls]) return YES;
+    Class rkwCls = objc_getClass("UIRemoteKeyboardWindow");
+    if (rkwCls && [w isKindOfClass:rkwCls]) return YES;
+    NSString *wcn = NSStringFromClass([w class]);
+    return [wcn isEqualToString:@"UITextEffectsWindow"]
+        || [wcn isEqualToString:@"UIRemoteKeyboardWindow"]
+        || [wcn isEqualToString:@"UIRemoteKeyboardWindowHosted"];
+}
+
+static UIView *MABPill16AssistantInScene(UIScene *sc, UIWindow **outWin, UIView **outHost) {
+    if (outWin) *outWin = nil;
+    if (outHost) *outHost = nil;
+    if (![sc isKindOfClass:[UIWindowScene class]]) return nil;
+    UIWindowScene *ws = (UIWindowScene *)sc;
+    for (UIWindow *w in MABPill16WindowsInScene(ws)) {
+        if (!MABPill16IsKeyboardWindow(w)) continue;
+        UIView *host = nil;
+        UIView *asst = MABPill16AssistantInWindow(w, &host);
+        if (asst) {
+            if (outWin) *outWin = w;
+            if (outHost) *outHost = host;
+            return asst;
+        }
+    }
+    return nil;
+}
+
+static BOOL MABPill16TapMicInScene(UIScene *targetScene) {
+    UIView *asst = MABPill16AssistantInScene(targetScene, NULL, NULL);
+    if (!asst) {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (sc.activationState == 0) {
+                asst = MABPill16AssistantInScene(sc, NULL, NULL);
+                if (asst) break;
+            }
+        }
+    }
+    if (!asst) return NO;
+    UIView *mic = nil;
+    MABPill16FindButtons(asst, 0, NULL, &mic);
+    if (![mic isKindOfClass:[UIControl class]]) return NO;
+    [(UIControl *)mic sendActionsForControlEvents:UIControlEventTouchUpInside];
+    return YES;
+}
+
+static uint32_t MABPill16HashOfScene(UIScene *sc) {
+    if (!sc) return 0u;
+    SEL sidSel = NSSelectorFromString(@"_sceneIdentifier");
+    if ([sc respondsToSelector:sidSel]) {
+        id sid = ((id (*)(id, SEL))objc_msgSend)(sc, sidSel);
+        if ([sid isKindOfClass:[NSString class]] && [(NSString *)sid length]) return MSBDKeyboardPill16SceneHash([(NSString *)sid UTF8String]);
+    }
+    NSString *pid = sc.session.persistentIdentifier;
+    return pid.length ? MSBDKeyboardPill16SceneHash(pid.UTF8String) : 0u;
+}
+
+static void MABPill16PublishState(uint64_t want) {
+    if (gMABPill16StateTok == -1) {
+        if (!want) return;
+        int tok = -1;
+        if (notify_register_check(kMSBDKeyboardPill16StateNotify, &tok) == NOTIFY_STATUS_OK && tok != -1) gMABPill16StateTok = tok;
+    }
+    if (gMABPill16StateTok == -1) return;
+    if (!want) {
+        uint64_t cur = 0;
+        int curPid = 0;
+        if (notify_get_state(gMABPill16StateTok, &cur) == NOTIFY_STATUS_OK && MSBDKeyboardPill16Unpack(cur, &curPid, NULL, NULL, NULL) && curPid == (int)getpid()) {
+            notify_set_state(gMABPill16StateTok, 0ULL);
+            notify_post(kMSBDKeyboardPill16StateNotify);
+        }
+        gMABPill16LastPublished = 0ULL;
+        return;
+    }
+    if (want == gMABPill16LastPublished) return;
+    gMABPill16LastPublished = want;
+    notify_set_state(gMABPill16StateTok, want);
+    notify_post(kMSBDKeyboardPill16StateNotify);
+}
+
+static void MABPill16Sync(void);
+static const void *kMABPill16MissingKey = &kMABPill16MissingKey;   // (on a scene: since when the bar has not shown our button for it)
+static void MABPill16LookAgain(void) {   // (nothing else may happen until the wait is over: the app's own button comes back then)
+    static BOOL onItsWay = NO;
+    if (onItsWay) return;
+    onItsWay = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kMSBDKeyboardPill16GiveBackWait + 0.05) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ onItsWay = NO; MABPill16Sync(); });
+}
+
+__attribute__((noinline)) static void MABPill16Sync(void) {
+    long osMajor = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion;
+    if (MABInSpringBoard() || !MABAppProcess() || !MSBDKeyboardPillAppBridgeOS(osMajor)) return;
+
+    if (gMABPill16SwitchTok == -1) {
+        int tok = -1;
+        if (notify_register_check(kMSBDKeyboardPillSwitchNotify, &tok) == NOTIFY_STATUS_OK && tok != -1) gMABPill16SwitchTok = tok;
+    }
+    bool switchOn = false;
+    uint64_t shownFor = 0ULL;
+    if (gMABPill16SwitchTok != -1) {
+        uint64_t swWord = 0;
+        if (notify_get_state(gMABPill16SwitchTok, &swWord) == NOTIFY_STATUS_OK) MSBDKeyboardPillSwitchUnpack(swWord, &switchOn, &shownFor);
+    }
+
+    Class kbCls = objc_getClass("UIKeyboard");
+    SEL minSel = NSSelectorFromString(@"isMinimized");
+    Class implCls = objc_getClass("UIKeyboardImpl");
+    SEL actSel = NSSelectorFromString(@"activeInstance"), candSel = NSSelectorFromString(@"_isShowingCandidateUIWithAvailableCandidates");
+    id impl = (implCls && [implCls respondsToSelector:actSel]) ? ((id (*)(id, SEL))objc_msgSend)((id)implCls, actSel) : nil;
+    BOOL minimized = (kbCls && [kbCls respondsToSelector:minSel]) ? ((BOOL (*)(id, SEL))objc_msgSend)((id)kbCls, minSel) : NO;
+    if (!minimized && impl && [impl respondsToSelector:minSel]) minimized = ((BOOL (*)(id, SEL))objc_msgSend)(impl, minSel);
+    SEL hwSel = NSSelectorFromString(@"isInHardwareKeyboardMode");
+    if (!minimized && impl && [impl respondsToSelector:hwSel]) minimized = ((BOOL (*)(id, SEL))objc_msgSend)(impl, hwSel);
+    BOOL candActive = (impl && [impl respondsToSelector:candSel]) ? ((BOOL (*)(id, SEL))objc_msgSend)(impl, candSel) : NO;
+
+    Class dictCls = objc_getClass("UIDictationController");
+    SEL shSel = NSSelectorFromString(@"sharedInstance"), runSel = NSSelectorFromString(@"isRunning");
+    id dictObj = (dictCls && [dictCls respondsToSelector:shSel]) ? ((id (*)(id, SEL))objc_msgSend)((id)dictCls, shSel) : nil;
+    BOOL dictating = (dictObj && [dictObj respondsToSelector:runSel]) ? ((BOOL (*)(id, SEL))objc_msgSend)(dictObj, runSel) : NO;
+
+    NSMutableSet<UIView *> *keepSuppressed = [NSMutableSet set];
+    uint64_t wantState = 0ULL;
+
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+        NSString *role = sc.session.role;
+        if (role.length && ![role isEqualToString:@"UIWindowSceneSessionRoleApplication"] && ![role hasPrefix:@"UIWindowSceneSessionRoleExternalDisplay"]) continue;
+        BOOL sceneActive = (sc.activationState == 0);
+        UIWindow *tew = nil;
+        UIView *host = nil;
+        UIView *asst = MABPill16AssistantInScene(sc, &tew, &host);
+        if (!asst || !host || !tew) continue;
+
+        UIView *kbBtn = nil, *micBtn = nil;
+        MABPill16FindButtons(asst, 0, &kbBtn, &micBtn);
+        BOOL hasAsst = (kbBtn != nil);
+
+        CGFloat visKBH = 0.0;
+        for (UIView *sub in host.subviews) {
+            if (sub == asst || sub.hidden || sub.alpha < 0.05 || !sub.userInteractionEnabled) continue;
+            NSString *scn = NSStringFromClass([sub class]);
+            if ([scn isEqualToString:@"TUIInputAssistantHostView"] || [scn isEqualToString:@"UIKBInputBackdropView"]) continue;
+            if (sub.bounds.size.height < 110.0) continue;
+            CGRect inWin = [sub convertRect:sub.bounds toView:tew];
+            CGRect vis = CGRectIntersection(inWin, tew.bounds);
+            CGFloat kbSpan = MIN(vis.size.width, vis.size.height);
+            if (!CGRectIsNull(vis) && kbSpan > visKBH) visKBH = kbSpan;
+        }
+        BOOL fullKB = !minimized || visKBH >= 110.0;
+        BOOL report = MSBDKeyboardPill16ShouldReport(osMajor, switchOn, sceneActive ? true : false,
+                                                     hasAsst ? true : false, minimized ? true : false, fullKB ? true : false);
+        uint32_t sceneHash = MABPill16HashOfScene(sc);
+        BOOL shownForUs = shownFor && shownFor == MSBDKeyboardPill16Who((int)getpid(), sceneHash);
+        double missing = [objc_getAssociatedObject(sc, kMABPill16MissingKey) doubleValue];
+        BOOL oursOrSoon = MSBDKeyboardPill16OursOrSoon(report ? true : false, shownForUs ? true : false, CACurrentMediaTime(), &missing);
+        objc_setAssociatedObject(sc, kMABPill16MissingKey, missing > 0.0 ? @(missing) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (oursOrSoon && !shownForUs) MABPill16LookAgain();
+        BOOL suppress = MSBDKeyboardPill16ShouldSuppress(report ? true : false, oursOrSoon ? true : false, candActive ? true : false);
+        if (report && !wantState) {
+            wantState = MSBDKeyboardPill16Pack(true, (int)getpid(), sceneHash, micBtn != nil, dictating ? true : false);
+        }
+        if (suppress) {
+            [keepSuppressed addObject:asst];
+            CGFloat asstH = asst.bounds.size.height;
+            CGFloat asstMaxY = CGRectGetMaxY(asst.frame);
+            for (UIView *sub in host.subviews) {
+                NSString *scn = NSStringFromClass([sub class]);
+                if ([scn isEqualToString:@"TUIInputAssistantHostView"]) {
+                    [keepSuppressed addObject:sub];
+                } else if ([scn isEqualToString:@"UIKBInputBackdropView"] && sub.bounds.size.height <= asstH + 16.0 && CGRectGetMaxY(sub.frame) <= asstMaxY + 8.0) {
+                    [keepSuppressed addObject:sub];
+                }
+            }
+        }
+    }
+
+    for (UIView *oldV in [gMABPill16SuppressedViews.allObjects copy]) {
+        if (![keepSuppressed containsObject:oldV]) MABPill16SetViewSuppressed(oldV, NO);
+    }
+    for (UIView *supV in keepSuppressed) MABPill16SetViewSuppressed(supV, YES);
+    MABPill16PublishState(wantState);
+}
+// ---- END Keyboard Button in Status Bar 16-18 ----
+
+static NSMutableArray *gMABPill16MenuLeaves = nil;
+static BOOL gMABPill16SyncQueued = NO;
+static void MABPill16SyncSoon(void) {
+    if (gMABPill16SyncQueued) return;
+    gMABPill16SyncQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gMABPill16SyncQueued = NO;
+        MABPill16Sync();
+    });
+}
+
+static NSData *MABPill16EncodeMenuImage(UIImage *img, CGFloat *outScale) {
+    if (outScale) *outScale = 2.0;
+    if (![img isKindOfClass:[UIImage class]]) return nil;
+    CGSize sz = img.size;
+    if (!(sz.width > 0.5) || !(sz.height > 0.5)) return nil;
+    CGFloat maxW = 28.0, maxH = 18.0, k = 1.0;
+    if (sz.width > maxW) k = MIN(k, maxW / sz.width);
+    if (sz.height > maxH) k = MIN(k, maxH / sz.height);
+    CGSize dst = CGSizeMake(MAX(1.0, ceil(sz.width * k)), MAX(1.0, ceil(sz.height * k)));
+    CGFloat renderScale = [UIScreen mainScreen].scale >= 2.0 ? [UIScreen mainScreen].scale : 2.0;
+    if (outScale) *outScale = renderScale;
+    UIGraphicsImageRendererFormat *fmt = [UIGraphicsImageRendererFormat defaultFormat];
+    fmt.scale = renderScale;
+    fmt.opaque = NO;
+    UIImage *blackImg = [img imageWithTintColor:[UIColor blackColor] renderingMode:UIImageRenderingModeAlwaysOriginal] ?: img;
+    UIImage *rendered = [[[UIGraphicsImageRenderer alloc] initWithSize:dst format:fmt] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        [blackImg drawInRect:CGRectMake(0.0, 0.0, dst.width, dst.height)];
+    }];
+    return rendered ? UIImagePNGRepresentation(rendered) : nil;
+}
+
+static UIMenu *MABPill16ExtractLiveUIMenu(UIView *kbBtn) {
+    if (!kbBtn) return nil;
+    UIContextMenuInteraction *cmi = nil;
+    if ([kbBtn respondsToSelector:@selector(contextMenuInteraction)]) {
+        id cand = ((id (*)(id, SEL))objc_msgSend)(kbBtn, @selector(contextMenuInteraction));
+        if ([cand isKindOfClass:[UIContextMenuInteraction class]]) cmi = cand;
+    }
+    if (!cmi) {
+        for (id ia in kbBtn.interactions) {
+            if ([ia isKindOfClass:[UIContextMenuInteraction class]]) { cmi = ia; break; }
+        }
+    }
+    CGPoint mid = CGPointMake(CGRectGetMidX(kbBtn.bounds), CGRectGetMidY(kbBtn.bounds));
+    if (cmi) {
+        UIContextMenuConfiguration *cfg = nil;
+        id<UIContextMenuInteractionDelegate> del = cmi.delegate;
+        if ([del respondsToSelector:@selector(contextMenuInteraction:configurationForMenuAtLocation:)]) {
+            @try { cfg = [del contextMenuInteraction:cmi configurationForMenuAtLocation:mid]; } @catch (id e) {}
+        }
+        if (!cfg) {
+            SEL privCfg = NSSelectorFromString(@"_delegate_configurationForMenuAtLocation:");
+            if (MABPillEncIs(cmi, privCfg, "@32@0:8{CGPoint=dd}16")) {
+                @try { cfg = ((id (*)(id, SEL, CGPoint))objc_msgSend)(cmi, privCfg, mid); } @catch (id e) {}
+            }
+        }
+        if (cfg) {
+            UIMenu *(^ap)(NSArray *) = nil;
+            @try { ap = [cfg valueForKey:@"actionProvider"]; } @catch (id e) {}
+            if (ap) {
+                NSArray *suggested = @[];
+                SEL sugSel = NSSelectorFromString(@"_suggestedMenuForConfiguration:atLocation:inCoordinateSpace:");
+                if ([cmi respondsToSelector:sugSel]) {
+                    @try {
+                        id sm = ((id (*)(id, SEL, id, CGPoint, id))objc_msgSend)(cmi, sugSel, cfg, mid, kbBtn);
+                        if ([sm isKindOfClass:[UIMenu class]]) suggested = [(UIMenu *)sm children] ?: @[];
+                        else if ([sm isKindOfClass:[NSArray class]]) suggested = sm;
+                    } @catch (id e) {}
+                }
+                UIMenu *built = nil;
+                @try { built = ap(suggested ?: @[]); } @catch (id e) {}
+                if ([built isKindOfClass:[UIMenu class]] && built.children.count) return built;
+            }
+        }
+    }
+    SEL mmiSel = NSSelectorFromString(@"_menuForMenuInteraction");
+    if ([kbBtn respondsToSelector:mmiSel]) {
+        @try {
+            id m = ((id (*)(id, SEL))objc_msgSend)(kbBtn, mmiSel);
+            if ([m isKindOfClass:[UIMenu class]] && [(UIMenu *)m children].count) return m;
+        } @catch (id e) {}
+    }
+    if ([kbBtn isKindOfClass:[UIButton class]] && [(UIButton *)kbBtn menu].children.count) return [(UIButton *)kbBtn menu];
+    @try {
+        id bbi = [kbBtn valueForKeyPath:@"visualProvider.barButtonItem"];
+        if ([bbi isKindOfClass:[UIBarButtonItem class]] && [(UIBarButtonItem *)bbi menu].children.count) return [(UIBarButtonItem *)bbi menu];
+    } @catch (id e) {}
+    return nil;
+}
+
+static void MABPill16CollectMenuElements(NSArray *elements, NSMutableArray *rows, NSMutableArray *leaves, int depth) {
+    if (![elements isKindOfClass:[NSArray class]] || depth > 5) return;
+    Class defCls = objc_getClass("UIDeferredMenuElement");
+    SEL perfSel = NSSelectorFromString(@"performWithSender:target:");
+    for (id el in elements) {
+        if (rows.count >= 48) return;
+        if ([el isKindOfClass:[UIMenu class]]) {
+            UIMenu *sub = (UIMenu *)el;
+            if ([sub respondsToSelector:@selector(attributes)]) {
+                UIMenuElementAttributes subAttrs = ((UIMenuElementAttributes (*)(id, SEL))objc_msgSend)(sub, @selector(attributes));
+                if ((subAttrs & UIMenuElementAttributesHidden) != 0) continue;
+            }
+            if (rows.count && ![rows.lastObject[@"s"] boolValue]) [rows addObject:@{@"s": @YES}];
+            MABPill16CollectMenuElements(sub.children, rows, leaves, depth + 1);
+            if (rows.count && ![rows.lastObject[@"s"] boolValue]) [rows addObject:@{@"s": @YES}];
+            continue;
+        }
+        if (defCls && [el isKindOfClass:defCls]) {
+            NSArray *fulfilled = nil;
+            SEL fulSel = NSSelectorFromString(@"fulfilledElements");
+            if ([el respondsToSelector:fulSel]) {
+                @try { fulfilled = ((id (*)(id, SEL))objc_msgSend)(el, fulSel); } @catch (id e) {}
+            }
+            if (![fulfilled isKindOfClass:[NSArray class]] || !fulfilled.count) {
+                SEL fnSel = NSSelectorFromString(@"_fulfillIfNecessary");
+                if (MABPillEncIs(el, fnSel, "v16@0:8")) {
+                    @try { ((void (*)(id, SEL))objc_msgSend)(el, fnSel); } @catch (id e) {}
+                    if ([el respondsToSelector:fulSel]) {
+                        @try { fulfilled = ((id (*)(id, SEL))objc_msgSend)(el, fulSel); } @catch (id e) {}
+                    }
+                }
+            }
+            if (![fulfilled isKindOfClass:[NSArray class]] || !fulfilled.count) {
+                void (^provider)(void (^)(NSArray *)) = nil;
+                @try { provider = [el valueForKey:@"elementProvider"]; } @catch (id e) {}
+                if (provider) {
+                    __block NSArray *got = nil;
+                    @try { provider(^(NSArray *items) { got = items; }); } @catch (id e) {}
+                    fulfilled = got;
+                }
+            }
+            if ([fulfilled isKindOfClass:[NSArray class]] && fulfilled.count) {
+                MABPill16CollectMenuElements(fulfilled, rows, leaves, depth + 1);
+            }
+            continue;
+        }
+        if (![el isKindOfClass:[UIMenuElement class]]) continue;
+        UIMenuElement *me = (UIMenuElement *)el;
+        BOOL canPerf = [me respondsToSelector:perfSel] || [me isKindOfClass:[UIAction class]] || [me isKindOfClass:[UICommand class]];
+        if (!canPerf) continue;
+        UIMenuElementAttributes attrs = 0;
+        if ([me respondsToSelector:@selector(attributes)]) {
+            attrs = ((UIMenuElementAttributes (*)(id, SEL))objc_msgSend)(me, @selector(attributes));
+        }
+        if ((attrs & UIMenuElementAttributesHidden) != 0) continue;
+        NSString *title = me.title;
+        if (!title.length && [me respondsToSelector:@selector(discoverabilityTitle)]) {
+            title = ((id (*)(id, SEL))objc_msgSend)(me, @selector(discoverabilityTitle));
+        }
+        if (![title isKindOfClass:[NSString class]] || !title.length) continue;
+        UIMenuElementState st = UIMenuElementStateOff;
+        if ([me respondsToSelector:@selector(state)]) {
+            st = ((UIMenuElementState (*)(id, SEL))objc_msgSend)(me, @selector(state));
+        }
+        uint32_t idx = (uint32_t)leaves.count;
+        [leaves addObject:me];
+        NSMutableDictionary *row = [NSMutableDictionary dictionaryWithObjectsAndKeys:
+            title, @"t",
+            @(idx), @"x",
+            @((attrs & UIMenuElementAttributesDisabled) == 0), @"e",
+            @(st == UIMenuElementStateOn), @"k",
+            nil];
+        CGFloat imgScale = 2.0;
+        NSData *png = MABPill16EncodeMenuImage(me.image, &imgScale);
+        if (png.length && png.length <= 16384) {
+            row[@"i"] = png;
+            row[@"is"] = @(imgScale);
+        }
+        [rows addObject:row];
+    }
+}
+
+static NSData *MABPill16BuildMenuSnapshot(UIScene *scene) {
+    if (!gMABPill16MenuLeaves) gMABPill16MenuLeaves = [NSMutableArray array];
+    [gMABPill16MenuLeaves removeAllObjects];
+    UIView *asst = MABPill16AssistantInScene(scene, NULL, NULL);
+    if (!asst) {
+        for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+            if (sc.activationState == 0) { asst = MABPill16AssistantInScene(sc, NULL, NULL); if (asst) break; }
+        }
+    }
+    UIView *kbBtn = nil;
+    if (asst) MABPill16FindButtons(asst, 0, &kbBtn, NULL);
+    NSMutableArray *rows = [NSMutableArray array];
+    UIMenu *menu = MABPill16ExtractLiveUIMenu(kbBtn);
+    if (menu) MABPill16CollectMenuElements(menu.children, rows, gMABPill16MenuLeaves, 0);
+    while (rows.count && [rows.firstObject[@"s"] boolValue]) [rows removeObjectAtIndex:0];
+    while (rows.count && [rows.lastObject[@"s"] boolValue]) [rows removeLastObject];
+
+    if (!rows.count) {
+        UIAction *settingsAct = [UIAction actionWithTitle:@"Keyboard Settings\u2026" image:[UIImage systemImageNamed:@"gear"] identifier:nil handler:^(__kindof UIAction *a) {
+            (void)a;
+            NSURL *u = [NSURL URLWithString:@"prefs:root=General&path=Keyboard"];
+            if (u) [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:nil];
+        }];
+        UIAction *showKBAct = [UIAction actionWithTitle:@"Show Keyboard" image:[UIImage systemImageNamed:@"keyboard"] identifier:nil handler:^(__kindof UIAction *a) {
+            (void)a;
+            Class implCls = objc_getClass("UIKeyboardImpl");
+            id impl = [implCls respondsToSelector:NSSelectorFromString(@"activeInstance")] ? ((id (*)(id, SEL))objc_msgSend)(implCls, NSSelectorFromString(@"activeInstance")) : nil;
+            SEL showSel = NSSelectorFromString(@"showKeyboard");
+            if (impl && [impl respondsToSelector:showSel]) ((void (*)(id, SEL))objc_msgSend)(impl, showSel);
+        }];
+        MABPill16CollectMenuElements(@[settingsAct, showKBAct], rows, gMABPill16MenuLeaves, 0);
+    }
+    if (!rows.count) return nil;
+    return [NSPropertyListSerialization dataWithPropertyList:@{@"p": @((int)getpid()), @"r": rows} format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+}
+
+static void MABPill16PerformLeaf(UIScene *scene, uint32_t idx) {
+    if (!gMABPill16MenuLeaves || idx >= gMABPill16MenuLeaves.count) return;
+    id leaf = gMABPill16MenuLeaves[idx];
+    UIView *asst = MABPill16AssistantInScene(scene, NULL, NULL);
+    UIView *kbBtn = nil;
+    if (asst) MABPill16FindButtons(asst, 0, &kbBtn, NULL);
+    SEL perfSel = NSSelectorFromString(@"performWithSender:target:");
+    if ([leaf respondsToSelector:perfSel]) {
+        @try { ((void (*)(id, SEL, id, id))objc_msgSend)(leaf, perfSel, kbBtn, nil); } @catch (id e) {}
+    } else if ([leaf isKindOfClass:[UIAction class]]) {
+        void (^handler)(id) = nil;
+        @try { handler = [leaf valueForKey:@"handler"]; } @catch (id e) {}
+        if (handler) { @try { handler(leaf); } @catch (id e) {} }
+    } else if ([leaf isKindOfClass:[UICommand class]]) {
+        SEL act = [(UICommand *)leaf action];
+        if (act) [[UIApplication sharedApplication] sendAction:act to:nil from:kbBtn forEvent:nil];
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPill16Sync(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPill16Sync(); });
+}
+
+static void MABPill16HandleAction(UIScene *scene, id action, uint64_t word) {
+    int kind = MSBDKeyboardPillActKind(word);
+    uint32_t arg = MSBDKeyboardPillActArg(word);
+    if (kind == MSBDKeyboardPillActAskMenu) {
+        NSData *snap = MABPill16BuildMenuSnapshot(scene);
+        MSBDABRespond(action, @[], snap);
+        return;
+    }
+    if (kind == MSBDKeyboardPillActPerformLeaf) {
+        MABPill16PerformLeaf(scene, arg);
+        MSBDABRespond(action, @[], nil);
+        return;
+    }
+    if (kind == MSBDKeyboardPillActTapMic) {
+        MABPill16TapMicInScene(scene);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPill16Sync(); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.50 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPill16Sync(); });
+        MSBDABRespond(action, @[], nil);
+        return;
+    }
+    MSBDABRespond(action, @[], nil);
+}
+
+static void (*oMABPill16AsstLayout)(id, SEL);
+static void hMABPill16AsstLayout(UIView *self, SEL _cmd) {
+    oMABPill16AsstLayout(self, _cmd);
+    MABPill16Sync();
+}
+static void (*oMABPill16AsstDidMove)(id, SEL);
+static void hMABPill16AsstDidMove(UIView *self, SEL _cmd) {
+    oMABPill16AsstDidMove(self, _cmd);
+    MABPill16SyncSoon();
+}
+static void (*oMABPill16AsstSetAlpha)(id, SEL, CGFloat);
+static void hMABPill16AsstSetAlpha(UIView *self, SEL _cmd, CGFloat a) {
+    oMABPill16AsstSetAlpha(self, _cmd, a);
+    MABPill16ApplyAlphaAfterOrig(self, a);
+    if (a < 0.01) MABPill16SyncSoon();
+}
+static void (*oMABPill16TUIHostSetAlpha)(id, SEL, CGFloat);
+static void hMABPill16TUIHostSetAlpha(UIView *self, SEL _cmd, CGFloat a) {
+    oMABPill16TUIHostSetAlpha(self, _cmd, a);
+    MABPill16ApplyAlphaAfterOrig(self, a);
+}
+static void (*oMABPill16TUIHostLayout)(id, SEL);
+static void hMABPill16TUIHostLayout(UIView *self, SEL _cmd) {
+    oMABPill16TUIHostLayout(self, _cmd);
+    if (MABPill16IsSuppressed(self)) MABPill16SetBackdropLayersSuppressed(self.layer, YES, 0);
+    MABPill16SyncSoon();
+}
+static void (*oMABPill16BackdropSetAlpha)(id, SEL, CGFloat);
+static void hMABPill16BackdropSetAlpha(UIView *self, SEL _cmd, CGFloat a) {
+    oMABPill16BackdropSetAlpha(self, _cmd, a);
+    MABPill16ApplyAlphaAfterOrig(self, a);
+}
+static void (*oMABPill16CandLayout)(id, SEL);
+static void hMABPill16CandLayout(UIView *self, SEL _cmd) {
+    oMABPill16CandLayout(self, _cmd);
+    MABPill16SyncSoon();
+}
+static void (*oMABPill16CandSetHidden)(id, SEL, BOOL);
+static void hMABPill16CandSetHidden(UIView *self, SEL _cmd, BOOL h) {
+    oMABPill16CandSetHidden(self, _cmd, h);
+    MABPill16SyncSoon();
+}
+static void (*oMABPill16HostLayout)(id, SEL);
+static void hMABPill16HostLayout(UIView *self, SEL _cmd) {
+    oMABPill16HostLayout(self, _cmd);
+    MABPill16SyncSoon();
+}
+static UIView *(*oMABPill16HostHitTest)(id, SEL, CGPoint, UIEvent *);
+static UIView *hMABPill16HostHitTest(UIView *self, SEL _cmd, CGPoint pt, UIEvent *ev) {
+    UIView *hit = oMABPill16HostHitTest(self, _cmd, pt, ev);
+    if (![NSStringFromClass([self class]) isEqualToString:@"UIInputSetHostView"]) return hit;
+    return MABPill16FilterHostHit(self, hit);
+}
+
+static void MABInstallKeyboardPill16(void) {
+    if (MABInSpringBoard() || !MABAppProcess() || !MSBDKeyboardPillAppBridgeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion)) return;
+    static BOOL installed = NO;
+    if (installed) return;
+    installed = YES;
+
+    dlopen("/System/Library/PrivateFrameworks/TextInputUI.framework/TextInputUI", RTLD_LAZY);
+    Class asstCls = objc_getClass("TUISystemInputAssistantView");
+    Class tuiHostCls = objc_getClass("TUIInputAssistantHostView");
+    Class backdropCls = objc_getClass("UIKBInputBackdropView");
+    Class candCls = objc_getClass("TUICandidateView");
+    Class hostCls = objc_getClass("UIInputSetHostView");
+    if (!asstCls || !hostCls) return;
+
+    Method mLay = class_getInstanceMethod(asstCls, @selector(layoutSubviews));
+    if (mLay && !strcmp(method_getTypeEncoding(mLay) ?: "", "v16@0:8")) MSHookMessageEx(asstCls, @selector(layoutSubviews), (IMP)hMABPill16AsstLayout, (IMP *)&oMABPill16AsstLayout);
+    Method mDM = class_getInstanceMethod(asstCls, @selector(didMoveToWindow));
+    if (mDM && !strcmp(method_getTypeEncoding(mDM) ?: "", "v16@0:8")) MSHookMessageEx(asstCls, @selector(didMoveToWindow), (IMP)hMABPill16AsstDidMove, (IMP *)&oMABPill16AsstDidMove);
+    Method mAA = class_getInstanceMethod(asstCls, @selector(setAlpha:));
+    if (mAA && !strcmp(method_getTypeEncoding(mAA) ?: "", "v24@0:8d16")) MSHookMessageEx(asstCls, @selector(setAlpha:), (IMP)hMABPill16AsstSetAlpha, (IMP *)&oMABPill16AsstSetAlpha);
+    if (tuiHostCls) {
+        Method mTA = class_getInstanceMethod(tuiHostCls, @selector(setAlpha:));
+        if (mTA && !strcmp(method_getTypeEncoding(mTA) ?: "", "v24@0:8d16")) MSHookMessageEx(tuiHostCls, @selector(setAlpha:), (IMP)hMABPill16TUIHostSetAlpha, (IMP *)&oMABPill16TUIHostSetAlpha);
+        Method mTL = class_getInstanceMethod(tuiHostCls, @selector(layoutSubviews));
+        if (mTL && !strcmp(method_getTypeEncoding(mTL) ?: "", "v16@0:8")) MSHookMessageEx(tuiHostCls, @selector(layoutSubviews), (IMP)hMABPill16TUIHostLayout, (IMP *)&oMABPill16TUIHostLayout);
+    }
+    if (backdropCls) {
+        Method mBA = class_getInstanceMethod(backdropCls, @selector(setAlpha:));
+        if (mBA && !strcmp(method_getTypeEncoding(mBA) ?: "", "v24@0:8d16")) MSHookMessageEx(backdropCls, @selector(setAlpha:), (IMP)hMABPill16BackdropSetAlpha, (IMP *)&oMABPill16BackdropSetAlpha);
+    }
+    if (candCls) {
+        Method mCL = class_getInstanceMethod(candCls, @selector(layoutSubviews));
+        if (mCL && !strcmp(method_getTypeEncoding(mCL) ?: "", "v16@0:8")) MSHookMessageEx(candCls, @selector(layoutSubviews), (IMP)hMABPill16CandLayout, (IMP *)&oMABPill16CandLayout);
+        Method mCH = class_getInstanceMethod(candCls, @selector(setHidden:));
+        if (mCH && (!strcmp(method_getTypeEncoding(mCH) ?: "", "v20@0:8B16") || !strcmp(method_getTypeEncoding(mCH) ?: "", "v20@0:8c16"))) {
+            MSHookMessageEx(candCls, @selector(setHidden:), (IMP)hMABPill16CandSetHidden, (IMP *)&oMABPill16CandSetHidden);
+        }
+    }
+    Method mHL = class_getInstanceMethod(hostCls, @selector(layoutSubviews));
+    if (mHL && !strcmp(method_getTypeEncoding(mHL) ?: "", "v16@0:8")) MSHookMessageEx(hostCls, @selector(layoutSubviews), (IMP)hMABPill16HostLayout, (IMP *)&oMABPill16HostLayout);
+    Method mHT = class_getInstanceMethod(hostCls, @selector(hitTest:withEvent:));
+    if (mHT && !strcmp(method_getTypeEncoding(mHT) ?: "", "@40@0:8{CGPoint=dd}16@32")) MSHookMessageEx(hostCls, @selector(hitTest:withEvent:), (IMP)hMABPill16HostHitTest, (IMP *)&oMABPill16HostHitTest);
+
+    int swDispatchTok = -1;
+    if (notify_register_dispatch(kMSBDKeyboardPillSwitchNotify, &swDispatchTok, dispatch_get_main_queue(), ^(int t) {
+        (void)t;
+        MABPill16Sync();
+    }) == NOTIFY_STATUS_OK && swDispatchTok != -1 && gMABPill16SwitchTok == -1) {
+        gMABPill16SwitchTok = swDispatchTok;
+    }
+
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    NSArray<NSNotificationName> *notes = @[
+        UISceneDidActivateNotification,
+        UISceneWillDeactivateNotification,
+        UISceneDidEnterBackgroundNotification,
+        UIApplicationDidBecomeActiveNotification,
+        UIApplicationWillResignActiveNotification,
+        UIKeyboardDidShowNotification,
+        UIKeyboardDidHideNotification,
+        UIKeyboardWillChangeFrameNotification,
+        UIKeyboardDidChangeFrameNotification,
+        UITextInputCurrentInputModeDidChangeNotification,
+    ];
+    for (NSNotificationName name in notes) {
+        [nc addObserverForName:name object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+            (void)n;
+            MABPill16SyncSoon();
+        }];
+    }
+    MABPill16SyncSoon();
 }
 
 %ctor {
@@ -3167,6 +4739,9 @@ static void MABInstallKeyboardPillMenu15(void) {
             });
         }
     }
+#endif
+#if MSBD_EXT15
+    MABExt15Early();   // (iPadOS 15: an app opened on the TV desktop; before its first screen)
 #endif
     if (hooks) MABInstallEscEndsTyping();   // (Esc Ends Typing in Windows)
     MABStartTintReports();   // (Tint Resize Handles)
@@ -3204,11 +4779,16 @@ static void MABInstallKeyboardPillMenu15(void) {
         MABInstallPopupGuard();   // apps with LNPopupController only (Sileo): popup bar present/dismiss one at a time
         MABInstallMessagesBarFix();   // ChatKit only (Messages): the message bar's height in a window shorter than the screen
         if (!MABInSpringBoard()) MABInstallInputFlowGuard();   // UIInputSetHostView only: flow layout negative/NaN size clamp (GitHub #28)
+        MABInstallAssistantBarGuard();   // floating keyboard, then a hardware keyboard: the shortcut pill finds its button bars (17.5.1 Settings crash)
         MABRegisterScreenCompat();   // no-op for every app except the small allowlist (see above) — registers only, installs much later
         MABRegisterFinderDrops();   // files dropped on this app's window from Finder (SpringBoard), and Finder's Share: leftover descriptor removed
         MABInstallKeyboardPillMenu15();   // iPadOS 15 only: context menu under the moved status-bar keyboard button
+        MABInstallKeyboardPill16();       // iPadOS 16-18: app-side assistant bar move into SpringBoard's status bar
 #if DEBUG
         MABRegisterFocus();
+#endif
+#if MSBD_EXT15
+        MABExt15Start();   // (iPadOS 15: the TV desktop's in-app part, dormant until the desktop is up)
 #endif
     });
 }

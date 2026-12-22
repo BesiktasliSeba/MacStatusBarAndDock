@@ -4,6 +4,7 @@ THEOS_PACKAGE_SCHEME = rootless
 INSTALL_TARGET_PROCESSES = SpringBoard Preferences
 
 include $(THEOS)/makefiles/common.mk
+include common/ext15.mk
 
 # The two lines Choicy / iCleaner Pro show: small loaders (loader/Loader.c) for the parts ("payloads") built by the subprojects below.
 TWEAK_NAME = MacStatusBar MacDock
@@ -93,7 +94,7 @@ internal-stage::
 	mkdir -p "$$P/third_party/KeyPilot"; cp -f third_party/KeyPilot/LICENSE "$$P/third_party/KeyPilot/LICENSE"; \
 	for n in $(PAYLOADS); do mv -f "$$D/$$n.dylib" "$$P/$$n.dylib"; rm -f "$$D/$$n.plist"; done; \
 	left=$$(ls "$$D" | grep -v -E '^(MacStatusBar|MacDock)\.(dylib|plist)$$' || true); [ -z "$$left" ] || { echo "unexpected files in the tweak folder: $$left"; exit 1; }; \
-	python3 tools/make-crashmap.py tools/crashmap-rules.txt "$(THEOS_OBJ_DIR)" "$$P" . "$$P/CrashMap.txt"; \
+	MSBD_CRASHMAP_EXT15=$(MSBD_EXT15) python3 tools/make-crashmap.py tools/crashmap-rules.txt "$(THEOS_OBJ_DIR)" "$$P" . "$$P/CrashMap.txt"; \
 	want=$$(tools/prewarm-part-id.sh prewarmblock $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),d,r)); \
 	got=$$(strings -a "$$P/PrewarmBlockTweak.dylib" | sed -n 's/^.*msbd-dasd-part:\([0-9a-f]\{16\}\).*$$/\1/p' | sort -u); \
 	[ -n "$$want" ] && [ "$$got" = "$$want" ] || { echo "the prewarm block's build ID is '$$got', this tree and build kind make '$$want' (common/PrewarmPartID.h)"; exit 1; }; \

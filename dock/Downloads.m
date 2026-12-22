@@ -3015,3 +3015,50 @@ void DMDownloadsNotePress(UIEvent *event) {
         return;
     }
 }
+
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+#pragma mark - for the iOS 15 TV desktop (MacStatusBar's Ext15Desktop.m finds these with dlsym)
+// The TV Dock's Downloads stack: the same folder picture, the same sources and newest-first scan, the same way of opening (Files / Filza).
+UIImage *MSBDDownloadsFolderImage(CGFloat side);
+UIImage *MSBDDownloadsFolderImage(CGFloat side) { return DMFolderImage(CGSizeMake(side, side)); }
+NSArray<NSDictionary *> *MSBDDownloadsRecent(NSUInteger limit);
+NSArray<NSDictionary *> *MSBDDownloadsRecent(NSUInteger limit) {   // (reads folders: call it off the main thread)
+    NSMutableArray *out = [NSMutableArray array];
+    for (DMDownload *d in DMScan(DMSources(), limit)) {
+        UIColor *tint = nil; NSString *symbol = DMSymbolFor(d, &tint);
+        [out addObject:@{ @"name": d.url.lastPathComponent ?: @"", @"path": d.url.path ?: @"", @"date": d.date ?: [NSDate distantPast], @"source": d.source ?: @"",
+                          @"viaFiles": @(d.viaFiles), @"symbol": symbol ?: @"doc.fill", @"tint": tint ?: [UIColor systemGrayColor], @"age": DMAgeText(d.date) ?: @"", @"size": DMSizeText(d) ?: @"" }];
+    }
+    return out;
+}
+void MSBDDownloadsOpen(NSString *path, BOOL viaFiles);
+void MSBDDownloadsOpen(NSString *path, BOOL viaFiles) { if (path.length) DMOpenPath([NSURL fileURLWithPath:path], viaFiles); }
+
+// The TV Dock's Downloads stack edits the SAME sources as Settings > Dock > Downloads From (Ext15Desktop.m, "Downloads From..." on the TV):
+// the same keys, the same first-time seeding, one writer here.
+NSArray<NSString *> *MSBDDownloadsChosenApps(void);
+NSArray<NSString *> *MSBDDownloadsChosenApps(void) { return DMChosenApps(); }
+NSArray<NSString *> *MSBDDownloadsKnownBrowsers(void);
+NSArray<NSString *> *MSBDDownloadsKnownBrowsers(void) { NSMutableArray *m = [NSMutableArray array]; for (NSArray *b in DMBrowserList()) [m addObject:b[0]]; return m; }
+BOOL MSBDDownloadsSafariOn(void);
+BOOL MSBDDownloadsSafariOn(void) {
+    CFPreferencesAppSynchronize(DM_DOMAIN);
+    BOOL on = YES; CFPropertyListRef s = CFPreferencesCopyValue(CFSTR("downloadsSafari"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (s) { if (CFGetTypeID(s) == CFBooleanGetTypeID()) on = CFBooleanGetValue(s); CFRelease(s); }
+    return on;
+}
+void MSBDDownloadsSetSource(NSString *bundleOrSafari, BOOL on);   // ("safari" = Downloads From Safari; otherwise a bundle id in downloadApps)
+void MSBDDownloadsSetSource(NSString *bundleOrSafari, BOOL on) {
+    if (!bundleOrSafari.length) return;
+    if ([bundleOrSafari isEqualToString:@"safari"]) {
+        CFPreferencesSetValue(CFSTR("downloadsSafari"), on ? kCFBooleanTrue : kCFBooleanFalse, DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    } else {
+        NSMutableArray *apps = [DMChosenApps() mutableCopy] ?: [NSMutableArray array];
+        [apps removeObject:bundleOrSafari];
+        if (on) [apps addObject:bundleOrSafari];
+        CFPreferencesSetValue(CFSTR("downloadApps"), (__bridge CFPropertyListRef)apps, DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }
+    CFPreferencesSynchronize(DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    DMLog([NSString stringWithFormat:@"[downloads] source %@ %@ (from the TV)", bundleOrSafari, on ? @"on" : @"off"]);
+}
+#endif

@@ -30,7 +30,8 @@
 #define MSBD_AB_MAX_DATA (256 * 1024)
 
 enum {
-    // TV desktop channels (reserved; Ext15Chan.h defines their words and rules)
+    // the iPadOS 15 desktop on an external display (statusbar/Ext15Desktop.m -> AppBridge.x MABTVRouted): touch = MSBDABDropWord with a kind below; scroll =
+    // the word of Ext15Desktop.m XScrollSendApp. Look is not used.
     MSBDABChanTVTouch = 1, MSBDABChanTVScroll = 2, MSBDABChanTVLook = 3,
     // iPad channels (iPadOS 15-18)
     MSBDABChanResign = 16,     // resign first responder on outside tap or desktop Esc
@@ -44,9 +45,12 @@ enum {
     MSBDABChanMenusAsk = 28,   // response data: binary plist snapshot of the app's menus
     MSBDABChanMenuAct = 29,    // word: MSBDAppMenuActState(key, nonce)
     MSBDABChanFinderDrop = 30, // word: MSBDABDropWord(x, y, kind); data: binary plist drop descriptor
+    MSBDABChanKeyboardPill = 31, // word: MSBDKeyboardPillActWord(kind, arg); AskMenu response data: binary plist menu snapshot
 };
 enum { MSBDABRepProposal = 10, MSBDABRepDropped = 11 };
 enum { MSBDABDropOver = 6, MSBDABDrop = 7, MSBDABDropLeft = 8 };
+enum { MSBDABTVClick = 1, MSBDABTVDown = 2, MSBDABTVUp = 3, MSBDABTVMoved = 4, MSBDABTVTextAsk = 5, MSBDABTVRightClick = 6, MSBDABTVCancel = 7, MSBDABTVLeft = 8 };   // (the TV touch channel's kinds; Left: the pointer is over the app no more)
+enum { MSBDABRepText = 9 };   // (the answer to TextAsk: 1 | the beam's length * 4 << 1, 0 = no text there)
 
 // ---- pure word encoding ----
 static inline uint64_t MSBDABQuarter(double v) { if (!(v > 0)) return 0; double q = v * 4.0 + 0.5; return q >= 16777215.0 ? 0xFFFFFFULL : (uint64_t)q; }
@@ -59,11 +63,12 @@ static inline uint32_t MSBDABReportKind(uint64_t w) { return (uint32_t)((w >> 24
 static inline uint32_t MSBDABReportValue(uint64_t w) { return (uint32_t)(w & 0xFFFFFF); }
 
 // ---- pure transport rules ----
-static inline bool MSBDABIPadChannel(unsigned long ch) { return ch >= MSBDABChanResign && ch <= MSBDABChanFinderDrop; }
+static inline bool MSBDABIPadChannel(unsigned long ch) { return ch >= MSBDABChanResign && ch <= MSBDABChanKeyboardPill; }
 static inline bool MSBDABChannelKnown(unsigned long ch) { return MSBDABIPadChannel(ch) || (ch >= MSBDABChanTVTouch && ch <= MSBDABChanTVLook); }
 static inline bool MSBDABMaySend(bool sceneValid, bool sceneActive, bool sceneTakesActions) { return sceneValid && sceneActive && sceneTakesActions; }
 static inline bool MSBDABWantsAnswer(unsigned long ch, uint64_t word) {
     if (ch == MSBDABChanEditAsk || ch == MSBDABChanMenusAsk) return true;
+    if (ch == MSBDABChanKeyboardPill) return ((word >> 32) & 0xFF) == 1;
     if (ch == MSBDABChanFinderDrop) { int k = MSBDABDropKind(word); return k == MSBDABDropOver || k == MSBDABDrop; }
     return false;
 }
@@ -79,6 +84,13 @@ static inline int MSBDABClosingReport(unsigned long ch, uint64_t word) {
 }
 static inline bool MSBDABAccept(unsigned long ch, bool appProcess, bool appSceneRole, unsigned long dataLength) {
     return MSBDABIPadChannel(ch) && appProcess && appSceneRole && dataLength <= MSBD_AB_MAX_DATA;
+}
+// The TV channels, apart from the iPad's: only SpringBoard, the scene's host, can send them, and it sends them only to the scene that is on its display.
+static inline bool MSBDABAcceptTV(unsigned long ch, uint64_t word, bool appProcess, bool appSceneRole, bool iPadOS15) {
+    if (!appProcess || !appSceneRole || !iPadOS15) return false;
+    if (ch == MSBDABChanTVScroll) return true;
+    int k = MSBDABDropKind(word);
+    return ch == MSBDABChanTVTouch && k >= MSBDABTVClick && k <= MSBDABTVLeft;
 }
 // Upgrade compatibility rule: a client process started before the dylib on disk was installed (and that has never answered a scene action with
 // MSBD_AB_MAGIC) may still have the pre-update library mapped in memory until that process exits. Post-install processes and any process that

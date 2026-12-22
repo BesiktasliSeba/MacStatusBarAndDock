@@ -1,0 +1,31 @@
+#!/bin/sh
+/var/jb/usr/bin/launchctl unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
+[ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --stop >/dev/null 2>&1
+/var/jb/usr/bin/launchctl unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
+[ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --reset >/dev/null 2>&1
+case "$1" in remove|purge|upgrade|deconfigure) [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --tailspin-giveback "$1" ;; esac
+if [ "$1" = "upgrade" ] && [ -n "$2" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.8.0~ 2>/dev/null; then
+    [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --giveback-styles "$2"
+fi
+SWAP=0
+M=/var/jb/var/lib/macstatusbaranddock
+if [ "$DPKG_MAINTSCRIPT_PACKAGE" = "com.besiktasliseba.macdesktop" ] && [ "$1" = "remove" ]; then
+    if [ "$2" = "in-favour" ] && [ "$3" = "com.besiktasliseba.macstatusbaranddock" ]; then SWAP=1
+    elif [ -x /var/jb/usr/libexec/sshtoggled ] && [ "$(/var/jb/usr/libexec/sshtoggled --swap-out-pending 2>/dev/null)" = "swap" ]; then SWAP=1
+    else
+        case "$(/var/jb/usr/bin/dpkg-query -W -f='${db:Status-Status}' com.besiktasliseba.macstatusbaranddock 2>/dev/null)" in
+            installed|unpacked|half-configured|triggers-awaited|triggers-pending) SWAP=2 ;;
+        esac
+    fi
+fi
+if [ "$SWAP" != 0 ]; then
+    mkdir -p "$M"; echo "swap" > "$M/swap-keep"
+    if [ "$SWAP" = 2 ]; then echo "MacDesktop (Beta): going back to MacStatusBar&Dock. Every setting is kept for it. Its files are not on this iPad yet: install MacStatusBar&Dock once more now."
+    else echo "MacDesktop (Beta): going back to MacStatusBar&Dock. Every setting is kept for it; install it now."; fi
+else
+    [ "$DPKG_MAINTSCRIPT_PACKAGE" = "com.besiktasliseba.macdesktop" ] && rm -f "$M/swap-keep"
+    if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
+        [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --uninstall
+    fi
+fi
+exit 0

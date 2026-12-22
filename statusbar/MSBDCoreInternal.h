@@ -6,6 +6,7 @@
 #import <UIKit/UIKit.h>
 #include "../common/CrossPartAPI.h"
 #include "../common/HomeFolderRule.h"
+#include "Ext15Desktop.h"   // (the Mac desktop on an external display, iPadOS 15: DM_EXT15 and what its call sites use)
 
 #ifndef MSB_DOMAIN
 #define MSB_DOMAIN CFSTR("com.besiktasliseba.macstatusbar")

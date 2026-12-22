@@ -247,6 +247,31 @@ extern UITargetedPreview *MSBDDockSideIconPreview(UIView *icon, UIImage *picture
 - (UITargetedPreview *)contextMenuInteraction:(UIContextMenuInteraction *)i previewForDismissingMenuWithConfiguration:(UIContextMenuConfiguration *)c { return [self dm_sidePreview]; }
 @end
 
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+// One Finder picture for both Docks (58k; KT's look, 3 Dec: "the Finder icon is very square on the TV"). ROOT CAUSE: the TV's Dock took the
+// bare face (the whole square, made to be shaped by whoever shows it) and showed it unshaped, where the iPad's Dock shows what
+// -dm_layoutPicture picks: the app icon's picture from the icon chain (a theme's picture, or the face shaped the way SpringBoard or a theme
+// engine shapes an app's own icon: its corners are its own), and where that chain gives none, a theme's Finder picture or the face, cut
+// with SpringBoard's own icon corner. This is that pick for a Dock that is not this view (statusbar/Ext15Desktop.m, via dlsym): the
+// picture, and what the one showing it still has to do -- cornerRatio: cut it with that share of its side, continuous corners (0: nothing,
+// the picture is shaped); fill: shown aspect-fill, as a theme's own picture is.
+UIImage *MSBDFinderDockPicture(CGFloat side, CGFloat *cornerRatio, BOOL *fill);
+UIImage *MSBDFinderDockPicture(CGFloat side, CGFloat *cornerRatio, BOOL *fill) {
+    CGSize size = CGSizeMake(side, side);
+    if (cornerRatio) *cornerRatio = 0;
+    if (fill) *fill = NO;
+    UIImage *pic = DMIconThemePicture(MSBDIconFinder, size, NULL);
+    if (pic) return pic;
+    if (cornerRatio) *cornerRatio = gDMIconCornerRatio;
+    UIImage *themed = DMFinderThemedImage();
+    if (themed) {
+        if (fill) *fill = YES;
+        return themed;
+    }
+    return DMFinderFaceImage(size);
+}
+#endif
+
 // ---- called from Tweak.x ----
 static const void *kFinderIconKey = &kFinderIconKey;
 void DMFinderIconAttach(UIView *platter, CGRect slot, BOOL show) {

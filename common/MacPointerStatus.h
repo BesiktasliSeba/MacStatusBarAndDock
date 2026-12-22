@@ -159,9 +159,10 @@ static inline uint64_t MSBDMPReadState(const char *name) {
 #ifdef __OBJC__
 #import <Foundation/Foundation.h>
 // The note in plain words: what happened and what the user can do; another tweak is never named or blamed there. Report a Problem is on the Optimize
-// Performance page (305, 1.9.0.1; until then on the Status Bar page), which iPadOS 18 has in General (our group there).
-static inline NSString *MSBDMPNoteText(int note, NSString *osVersion) {
-    NSString *report = osVersion.integerValue >= 18 ? @"Settings > General > Optimize Performance" : @"Settings > Optimize Performance";
+// Performance page (305, 1.9.0.1; until then on the Status Bar page): inGeneral says whether our rows are in General (iPadOS 18, while they are not in
+// Settings' sidebar: common/SidebarRows18.h).
+static inline NSString *MSBDMPNoteText(int note, NSString *osVersion, BOOL inGeneral) {
+    NSString *report = inGeneral ? @"Settings > General > Optimize Performance" : @"Settings > Optimize Performance";
     switch (note) {
         case MSBD_MP_NOTE_ASIDE: return @"The Mac pointer is standing aside: another tweak draws its own pointer, and two pointers would show at once. To use the Mac pointer, turn the other pointer off in its settings, and the Mac pointer comes back by itself. To keep the other pointer, set Pointer Style to iPadOS.";
         case MSBD_MP_NOTE_NOT_RUNNING: return [NSString stringWithFormat:@"The Mac pointer is not running in iPadOS's pointer process (pointeruid), so the round pointer shows. If tweaks are turned off for pointeruid, turn them back on, then tap Restart Pointer. If it still shows round, tap Report a Problem in %@.", report];

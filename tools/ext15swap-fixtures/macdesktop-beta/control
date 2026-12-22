@@ -1,0 +1,11 @@
+Package: com.besiktasliseba.macdesktop
+Name: MacDesktop (Beta)
+Version: 1.8.9.4~beta1-7
+Architecture: iphoneos-arm64
+Description: Private beta of MacStatusBar&Dock with the extended Mac desktop on an external display for iPadOS 15. Replaces the release package; not for public release. iPad only.
+Maintainer: besiktasliseba
+Author: besiktasliseba
+Section: Tweaks
+Depends: firmware (>= 15.0), mobilesubstrate | org.coolstar.libhooker | ellekit, com.opa334.altlist, com.opa334.choicy | com.exile90.icleanerpro
+Conflicts: com.mikiyan1978.macdock
+Replaces: com.besiktasliseba.macstatusbaranddock

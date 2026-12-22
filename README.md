@@ -47,7 +47,7 @@ A MacBook-style desktop for your jailbroken iPad. It brings a Mac menu bar with 
 After the respring:
 
 - Apps still open full screen. Tap the green light in the menu bar to put an app in a window, or turn on **Window > Open Apps as Windows** to open every app in one. With the Stage Manager engine, apps open as windows from the start.
-- The switches are in Settings > Status Bar, Desktop, Windows & Multitasking and Dock, right below General (on iPadOS 18, at the top of Settings > General). A few sit on Apple's own pages: App Menus with the Home Screen settings, Hide Large Titles in Display & Brightness, Settings Search in General and Updates Tab in App Store. The [Settings reference](./docs/settings.md) explains each one.
+- The switches are in Settings > Status Bar, Desktop, Windows & Multitasking and Dock, right below General (on iPadOS 18, at the end of Settings' list). A few sit on Apple's own pages: App Menus with the Home Screen settings, Hide Large Titles in Display & Brightness, Settings Search in General and Updates Tab in App Store. The [Settings reference](./docs/settings.md) explains each one.
 - Desktops and Mission Control stay off until you turn on Settings > Windows & Multitasking > Mac Switcher.
 
 Updates come through Sileo, and the Apple menu shows Update Available when your package list has a newer version. The checksum and source commit of every published package are in [RELEASES.md](https://github.com/BesiktasliSeba/repo/blob/main/RELEASES.md).
@@ -59,6 +59,7 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | A charge limit, with the Mac running on its power adapter | Charge Limit and Run on Power Adapter in Settings > Battery |
 | Menu bar with the Apple menu and app menus | The same, plus Wi-Fi, battery, audio and VPN menus |
 | Control Center | A Mac Control Center you can choose in Settings |
+| A second display with its own desktop | The same: with Stage Manager on iPadOS 16 and 18, and with Aerial on iPadOS 15 (Experimental) |
 | Windows with traffic lights | Mac windows on Aerial, Zetsu, MilkyWay4 or Apple's Stage Manager |
 | Mission Control and Spaces | The Mac Switcher, with up to 8 desktops that slide with your fingers |
 | Finder and the desktop | A Finder window, and your files on the first Home Screen page |
@@ -69,6 +70,12 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | Search in System Settings | A search field at the top of the Settings sidebar |
 
 The Mac look is on right after install, and most features have their own switch. Some extras start off, such as Charge Limit, the Mac Switcher, the auto-hiding menu bar, seconds in the clock, tinted resize handles, the keyboard extras and the Lock Screen options. The [Settings reference](./docs/settings.md) shows how each switch starts.
+
+### Mac desktop on an external display (iPadOS 15, Experimental)
+
+- iPadOS 15 itself only mirrors the iPad on a TV or monitor. With Extend to External Display in Settings > Desktop, under Displays, the TV is a Mac desktop of its own: a menu bar for the app you use there, a Dock with your apps, Launchpad, and app windows with their red, yellow and green buttons. The iPad keeps its own desktop next to it.
+- It needs iPadOS 15 and the Aerial window engine, and a mouse or trackpad. To type there, connect a hardware keyboard. It's off until you turn it on.
+- As far as I know, it's the first tweak that does this on iPadOS 15.
 
 ### Charge Limit and Run on Power Adapter
 
@@ -210,7 +217,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 
 ### Settings
 
-- The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are in a group at the top of Settings > General.
+- The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are at the end of Settings' list.
 - On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
 - A search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Show Tweak Settings in Search, in Settings > General, adds your other tweaks' settings.
@@ -279,7 +286,7 @@ Which one? On an iPad with Stage Manager (or TrollPad) on iPadOS 16.1 to 18, a n
 | Other iPads | Newer than 18 | | | Off until you turn on Enable Anyway, at your own risk |
 
 - iPadOS 17: tested on 17.5.1 with the Stage Manager engine (Stage Manager through TrollPad), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and the Spotlight extras. The Home Screen options are on the Dock page in Settings there. iPads with Stage Manager of their own on 17 and external displays on 17 haven't been tried yet; reports are welcome.
-- iPadOS 18: tested on 18.5 with the Stage Manager engine (an iPad with Stage Manager of its own), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and RAM & CPU. Settings has no room for tweak rows in its sidebar there, so the tweak's pages and rows are in a group at the top of Settings > General. The tweak's search field in the Settings sidebar is for iPadOS 15 to 17. An external display was tried on 18.5 with the Stage Manager engine.
+- iPadOS 18: tested on 18.5 with the Stage Manager engine (an iPad with Stage Manager of its own), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and RAM & CPU. The tweak's pages and rows are at the end of Settings' list there. The tweak's search field in the Settings sidebar is for iPadOS 15 to 17. An external display was tried on 18.5 with the Stage Manager engine.
 
 Tried it on another setup? A [compatibility report](https://github.com/BesiktasliSeba/MacStatusBarAndDock/issues/new?template=compatibility.yml) (works or doesn't) helps fill in this table.
 
@@ -289,7 +296,7 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 - Apple's Stage Manager stays off while another window engine runs, because two window systems would fight over the same apps. To use it, pick Stage Manager as the engine.
 - With the Stage Manager engine, a desktop holds up to 7 windows.
 - Some apps, like many games, only run full screen. Except with the Stage Manager engine on iPadOS 18, the Camera app works only full screen (iPadOS pauses it in a window), and Photos opened from the Camera stays full screen.
-- External displays: on iPadOS 15 the iPad is mirrored. On iPadOS 16 to 18 with engines other than Stage Manager, windows stay on the iPad; open apps from the display's App Library to use them there.
+- External displays: on iPadOS 15 the iPad is mirrored, unless you turn on Extend to External Display (Experimental, with Aerial). On iPadOS 16 to 18 with engines other than Stage Manager, windows stay on the iPad; open apps from the display's App Library to use them there.
 - Over Apple's Lightning Digital AV Adapter, a TV's own display settings and desktops last until you plug it in again. AirPlay and USB-C keep them.
 - Finder can't show iCloud Drive (iPadOS doesn't allow it), and drag and drop goes from Finder into apps but not back yet.
 - On iPadOS 15, Safari's sound can stop another app that plays alone, as on a stock iPad. Control Center's Now Playing shows one app at a time.
@@ -319,7 +326,7 @@ Window engines are separate tweaks with their own behaviour. For example, Aerial
 
 ## Report a bug
 
-The easiest way is on the iPad: Settings > Optimize Performance > Report a Problem (on iPadOS 18, Optimize Performance is at the top of Settings > General). It opens a new GitHub issue with your iPad model, iPadOS version, window engine, tweak version and the Mac pointer's state filled in, plus a short crash summary when crash recovery acted in the last 7 days, and what caused SpringBoard's crashes in the last 24 hours. You see the whole text first and can change any of it.
+The easiest way is on the iPad: Settings > Optimize Performance > Report a Problem (on iPadOS 18, Optimize Performance is near the end of Settings' list). It opens a new GitHub issue with your iPad model, iPadOS version, window engine, tweak version and the Mac pointer's state filled in, plus a short crash summary when crash recovery acted in the last 7 days, and what caused SpringBoard's crashes in the last 24 hours. You see the whole text first and can change any of it.
 
 You can also [open an issue](https://github.com/BesiktasliSeba/MacStatusBarAndDock/issues/new/choose) from a computer. The form asks for the same details, the steps, and a screenshot or screen recording if you have one.
 
@@ -337,12 +344,6 @@ On iPads with 2 or 3 GB of memory:
 - Turn off what you don't use, such as Siri Suggestions (Settings > Siri & Search) and Handoff (Settings > General > AirPlay & Handoff).
 - Turn off Prewarm Apps in Settings > Windows & Multitasking, so iPadOS doesn't start apps in the background before you open them. It starts off on iPads with 2 GB of memory.
 - Keep Tailspin Off in Settings > Windows & Multitasking stops iPadOS from turning on tailspin, a diagnostics trace that holds tens of MB of memory. It's on by default on iPads with 2 GB of memory.
-
-## In the works
-
-A real second desktop on external displays for iPadOS 15. An early version already runs its own menu bar, Dock and apps on a TV.
-
-![An early iPadOS 15 second desktop on a TV: its own menu bar, a Clock window and a Dock](./images/ios15-tv-desktop-teaser.jpg)
 
 ## For theme makers
 
@@ -402,5 +403,9 @@ Show Time Until Full estimates the charging time with code derived from [Jikan](
 Thanks to Minh Ton ([minh-ton](https://github.com/minh-ton)) for [Reynard](https://github.com/minh-ton/reynard-browser), which brings Firefox's Gecko engine to older iPadOS. Web Apps are possible because of it.
 
 Each web app is made from [MacStatusBarAndDock-WebApps](https://github.com/BesiktasliSeba/MacStatusBarAndDock-WebApps), my fork of Reynard, used under the GNU General Public License version 3 (GPL-3.0). Web Apps answer cookie banners with the rules of Mozilla's [cookie-banner-rules-list](https://github.com/mozilla/cookie-banner-rules-list), used under the Mozilla Public License 2.0. Reynard and the cookie rules are credited in Settings > Status Bar > Acknowledgements.
+
+Thanks to Duy Tran (khanhduytran0), whose work inspired me to bring a Mac desktop on an external display to iPadOS 15.
+
+Thanks to yyyywaiwai for the [preferenceloader](https://github.com/yyyywaiwai/preferenceloader) fork (LGPL-3.0), which showed me how iPadOS 18's Settings list can take tweak rows. It is credited in Settings > Status Bar > Acknowledgements.
 
 Thanks also to nicho1asdev for [BigSurCenter](https://havoc.app/package/bigsurcenter) and to Jax Roth for [Destra](https://jaxroth.com), which inspired the Mac Control Center and the Mac-style notification banners.

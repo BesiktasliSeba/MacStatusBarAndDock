@@ -36,6 +36,31 @@ static inline int MSBDSettingsRootVerdict(void) {
     if (!build.length || ![d[@"build"] isKindOfClass:[NSString class]] || ![d[@"build"] isEqualToString:build]) return -1;
     return [d[@"swiftUI"] boolValue] ? 1 : 0;
 }
+// iPadOS 18 (brief 428): whether our rows were in Settings' sidebar the last time Settings showed it on this build (statusbar/macstatusbarsettings/
+// SidebarRows18.x; written only when it differs from the record), for links that come before the sidebar is seen and for SpringBoard's notices.
+#define MSBD_SIDEBARROWS_CHECK_KEY CFSTR("settingsSidebarRows18")
+static inline void MSBDSettingsSidebarRowsRecord(BOOL inSidebar) {
+    CFStringRef domain = CFSTR("com.besiktasliseba.macstatusbar");
+    NSString *build = MSBDOSBuild();
+    if (!build.length) return;
+    CFPreferencesAppSynchronize(domain);
+    id v = (__bridge_transfer id)CFPreferencesCopyValue(MSBD_SIDEBARROWS_CHECK_KEY, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if ([v isKindOfClass:[NSDictionary class]] && [((NSDictionary *)v)[@"build"] isEqual:build] && [((NSDictionary *)v)[@"in"] boolValue] == inSidebar) return;
+    CFPreferencesSetValue(MSBD_SIDEBARROWS_CHECK_KEY, (__bridge CFPropertyListRef)@{@"build": build, @"in": @(inSidebar)}, domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+// 1 = in the sidebar on this build, 0 = in General, -1 = not recorded on this build.
+static inline int MSBDSettingsSidebarRowsVerdict(void) {
+    CFStringRef domain = CFSTR("com.besiktasliseba.macstatusbar");
+    CFStringRef user = getuid() == 0 ? CFSTR("mobile") : kCFPreferencesCurrentUser;
+    CFPreferencesSynchronize(domain, user, kCFPreferencesAnyHost);
+    id v = (__bridge_transfer id)CFPreferencesCopyValue(MSBD_SIDEBARROWS_CHECK_KEY, domain, user, kCFPreferencesAnyHost);
+    if (![v isKindOfClass:[NSDictionary class]]) return -1;
+    NSDictionary *d = v;
+    NSString *build = MSBDOSBuild();
+    if (!build.length || ![d[@"build"] isKindOfClass:[NSString class]] || ![d[@"build"] isEqualToString:build]) return -1;
+    return [d[@"in"] boolValue] ? 1 : 0;
+}
 // 1.6.0: the window rows moved from the Status Bar page to the Windows & Multitasking page (its own row, MAC_WINDOWS, right after Status Bar: the
 // sidebar on 15-17, our group in General on 18). A link to one of them on the Status Bar page -- the Window Engine picker (path WINDOW_ENGINE) or a
 // row after "#" (an older search result) -- goes to that page, on every iPadOS version. The rows by Settings' identifiers (a row's "id", else its
@@ -207,9 +232,14 @@ static inline NSString *MSBDPageLink(uint32_t target) {
          : target == 5 ? @"prefs:root=MAC_LOCK_SCREEN" : @"prefs:root=MAC_STATUS_BAR";
 }
 // Where the window settings are, for notices that name the page (Enable Windowing): Settings > Windows & Multitasking (its row in the sidebar), on
-// iPadOS 18 under General (our group there).
+// iPadOS 18 under General while our group is there (brief 428: in the sidebar as Settings last showed it -- a build with the sidebar held records
+// "not in it" --; not recorded: General, as before).
+static inline NSString *MSBDWindowsSettingsPathFor(BOOL swiftUIRoot, BOOL inSidebar) {
+    return swiftUIRoot && !inSidebar ? @"Settings > General > Windows & Multitasking" : @"Settings > Windows & Multitasking";
+}
 static inline NSString *MSBDWindowsSettingsPath(void) {
-    return MSBDSettingsRootSwiftUI() ? @"Settings > General > Windows & Multitasking" : @"Settings > Windows & Multitasking";
+    BOOL swiftUI = MSBDSettingsRootSwiftUI();
+    return MSBDWindowsSettingsPathFor(swiftUI, swiftUI && MSBDSettingsSidebarRowsVerdict() == 1);
 }
 // Where the Window Engine picker is, for notices that name it: on that page.
 static inline NSString *MSBDWindowEngineSettingsPath(void) {

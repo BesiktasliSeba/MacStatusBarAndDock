@@ -157,6 +157,12 @@ static NSSet<NSString *> *RIRunningForStep(BOOL fresh) {
     return running;
 }
 
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+// The apps that have a running dot now, for the Dock on the external display: this Dock's own answer. nil: the dots are switched off.
+NSSet<NSString *> *MSBDDockRunningApps(void);
+NSSet<NSString *> *MSBDDockRunningApps(void) { return RIWanted() ? RIRunningForStep(NO) : nil; }
+#endif
+
 static const void *kDotKey = &kDotKey;
 UIView *DMRunningDotOf(UIView *iconView) { return iconView ? objc_getAssociatedObject(iconView, kDotKey) : nil; }   // (Bounce.m: the dot holds still while its icon bounces)
 // Where a running dot sits below a Dock app's picture (its top, from the picture's bottom edge), as last measured on a real Dock icon: our own
@@ -295,6 +301,36 @@ static void DMCollectDockIconViews(UIView *root, NSMutableArray *out) {
         else DMCollectDockIconViews(v, out);
     }
 }
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+// The badges this Dock shows now: app -> its text. An icon view's own badge view is asked whether one shows (Settings > Notifications' Badges, the
+// apps whose badge we hide -- macsettings/Badge.x -- and Focus are all in that), the icon for what it says.
+NSDictionary<NSString *, NSString *> *MSBDDockBadges(void);
+NSDictionary<NSString *, NSString *> *MSBDDockBadges(void) {
+    NSMutableDictionary<NSString *, NSString *> *out = [NSMutableDictionary dictionary];
+    NSMutableArray<UIView *> *icons = [NSMutableArray array];
+    for (UIWindow *w in [UIWindow allWindowsIncludingInternalWindows:YES onlyVisibleWindows:NO])
+        if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) DMCollectDockIconViews(w, icons);
+    Class badgeClass = objc_getClass("SBIconBadgeView");
+    SEL iconSel = NSSelectorFromString(@"icon"), bidSel = NSSelectorFromString(@"applicationBundleID"), valueSel = NSSelectorFromString(@"badgeNumberOrString");
+    for (UIView *iconView in icons) {
+        BOOL shows = NO;
+        NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithArray:iconView.subviews];   // (the badge view, shown, with nothing hidden above it)
+        while (badgeClass && todo.count && !shows) {
+            UIView *v = todo.lastObject; [todo removeLastObject];
+            if (v.hidden || v.alpha <= 0.01) continue;
+            if ([v isKindOfClass:badgeClass]) shows = YES; else [todo addObjectsFromArray:v.subviews];
+        }
+        id icon = shows && [iconView respondsToSelector:iconSel] ? ((id (*)(id, SEL))objc_msgSend)(iconView, iconSel) : nil;
+        if (![icon respondsToSelector:bidSel] || ![icon respondsToSelector:valueSel]) continue;
+        NSString *bid = ((id (*)(id, SEL))objc_msgSend)(icon, bidSel);
+        id value = ((id (*)(id, SEL))objc_msgSend)(icon, valueSel);
+        NSString *text = [value isKindOfClass:[NSNumber class]] ? ([value integerValue] > 0 ? [NSNumberFormatter localizedStringFromNumber:value numberStyle:NSNumberFormatterDecimalStyle] : nil)
+                       : [value isKindOfClass:[NSString class]] ? value : nil;
+        if (bid.length && text.length) out[bid] = text;
+    }
+    return out;
+}
+#endif
 static void RIResyncDock(void) {
     Class platterClass = objc_getClass("SBFloatingDockPlatterView");
     if (!platterClass) return;

@@ -218,6 +218,9 @@ MSBD_MENU_BAR_SHARED CGFloat DMMenuRowH(void) { return MSBDMenuRowHeight(DMMenuS
 // A TV's menu bar height: iOS's 24 pt at Small, the size's at Medium and Large (the TV's bar follows Menu Bar Size since 1.8.4.3 item 10a; its own since
 // 1.8.7), so the TV's windows, layouts and Center start under it (review 1.8.4.3 M2).
 MSBD_MENU_BAR_SHARED CGFloat DMTVBarHeight(void) { return MSBDMenuBarSizeHeight(DMTVBarSizeNow(), 24.0); }
+#if MSBD_EXT15
+CGFloat MSBExt15BarHeight(void) { return MSBDMenuBarSizeHeight(gDMBarSize, 24.0); }   // (the iPadOS 15 TV desktop's bar, in its own points: its items are laid out at the iPad's Menu Bar Size, DMBarCopySize)
+#endif
 MSBD_MENU_BAR_SHARED CGFloat DMMenuTextPt(void) { return MSBDMenuTextSize(DMMenuSize()); }  // (a menu row's title: 14 pt at Small, 15 Medium, 16 Large)
 // The screen a menu is on and the height of the bar it hangs from (the Wi-Fi menu's room under the bar).
 static CGFloat DMMenuScreenHeight(void) { UIScreen *s = gDMMenuScreen; return (s ?: [UIScreen mainScreen]).bounds.size.height; }

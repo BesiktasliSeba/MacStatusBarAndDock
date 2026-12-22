@@ -150,6 +150,7 @@ static void DMMSWKeysRefresh(void);
 #include "MSWEngineRecords.h"   // (the window records across an engine change -- plain Foundation, tools/test-mswenginerecords.sh)
 #include "../common/MotionFeel.h"   // (a let-go's speed into the spring back, the drag link's lowest rate -- plain C, tools/test-motionfeel.sh)
 #include "MSWAppDesk.h"     // (where an app opens when its windows are on other desktops -- plain Foundation, tools/test-mswappdesk.sh)
+#include "SMLaunchAlone.h"   // (a launch from the Home Screen leaves the current desktop's windows that are not on screen away -- plain Foundation, tools/test-smlaunchalone.sh)
 #include "MSWFlick.h"       // (Swipe Up to Quit: a flick or a two-finger swipe that quits, against a drag that moves -- plain C, tools/test-mswflick.sh)
 #include "MSWDisplays.h"    // (the desktops per display and their file, version 2 -- plain Foundation, tools/test-mswdisplays.sh; 1.8.7)
 
@@ -549,6 +550,14 @@ static void DMMSWArrange(NSArray<DMMSWTile *> *tiles, CGRect area, CGFloat title
         y += tallest + titleH + gap;
     }
 }
+#if MSBD_EXT15   // (the overview on the iPadOS 15 desktop's display, Ext15Overview.h: the same places for its windows)
+void MSBExt15Arrange(const CGRect *from, CGRect *to, NSUInteger n, CGRect area, CGFloat titleH) {
+    NSMutableArray<DMMSWTile *> *tiles = [NSMutableArray array];
+    for (NSUInteger i = 0; i < n; i++) { DMMSWTile *t = [DMMSWTile new]; t.sourceRect = t.layoutRect = from[i]; [tiles addObject:t]; }
+    DMMSWArrange(tiles, area, titleH);
+    for (NSUInteger i = 0; i < n; i++) to[i] = tiles[i].layoutRect;
+}
+#endif
 static BOOL DMMSWRectFinite(CGRect r) {
     return !CGRectIsNull(r) && !CGRectIsInfinite(r) &&
            isfinite(r.origin.x) && isfinite(r.origin.y) &&
@@ -1478,6 +1487,19 @@ static void DMMSWApply(void) {
         NSString *b = DMStageBundle(st);
         if (!b.length) continue;
         [alive addObject:b];
+#if MSBD_EXT15
+        // (the iPadOS 15 TV desktop: an app living on the TV is on none of the iPad's desktops. Its iPad window stays hidden on every one of them, its record is
+        //  the desktop on screen -- where Move to iPad brings it --, and its keyboard focus is never held off: with its hidden window recorded on Desktop 1, going to
+        //  Desktop 2 took the keys from the app on the TV (DMMSWFocusAway), and a window opened on the TV while its desktop was away was shown again on
+        //  the iPad when that desktop came: one scene on both displays)
+        if (DM_EXT15 && MSBExt15BundleOnTV(b)) {
+            DMMSWFocusAway(b, NO);
+            objc_setAssociatedObject(st, kMSWAwayKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (multi && gMSWWinDesk[b].integerValue != cur) { gMSWWinDesk[b] = @(cur); gMSWDesksDirty = YES; }
+            if (![objc_getAssociatedObject(st, kStageHiddenKey) boolValue]) { objc_setAssociatedObject(st, kStageHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); st.hidden = YES; }
+            continue;
+        }
+#endif
         NSNumber *quit = gMSWQuitting[b];
         if (quit && CACurrentMediaTime() < quit.doubleValue) {   // (force quit: its window goes as it is -- an away one stays hidden and away until
             if ([objc_getAssociatedObject(st, kMSWAwayKey) boolValue]) { st.hidden = YES; away++; }   //  the engine has taken it out; with its record
@@ -3409,6 +3431,43 @@ static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {
     gMSWStrip = strip; gMSWStripH = stripH;
     return strip;
 }
+#if MSBD_EXT15   // (the strip of the external display's own desktops, Ext15Overview.h: this one's places, tiles, names, remove buttons and "+")
+UIView *MSBExt15DeskStrip(CGRect b, NSUInteger count, NSUInteger now, void (^fill)(NSUInteger i, UIView *desk), NSMutableArray<NSValue *> *rects, CGRect *plus) {
+    CGFloat stripH = DMMSWStripLayout(b, count, YES, rects, plus);
+    UIView *strip = [[UIView alloc] initWithFrame:CGRectMake(0, 0, b.size.width, stripH)];
+    strip.userInteractionEnabled = NO;
+    for (NSUInteger i = 0; i < rects.count; i++) {
+        CGRect r = rects[i].CGRectValue;
+        UIView *clip = [[UIView alloc] initWithFrame:r];
+        clip.tag = kMSBDStripTile + (NSInteger)i; clip.clipsToBounds = YES; clip.layer.cornerRadius = 6.0; clip.backgroundColor = [UIColor blackColor];
+        if (i == now) { clip.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.9].CGColor; clip.layer.borderWidth = 2.0; }
+        UIView *desk = [[UIView alloc] initWithFrame:b];
+        fill(i, desk);
+        desk.transform = CGAffineTransformMakeScale(r.size.width / b.size.width, r.size.height / b.size.height);
+        desk.center = CGPointMake(r.size.width / 2.0, r.size.height / 2.0);
+        [clip addSubview:desk]; [strip addSubview:clip];
+        UILabel *dl = DMMSWLabel(DMMSWDeskName(i), 12.0, UIFontWeightMedium);
+        dl.tag = kMSBDStripName + (NSInteger)i; dl.frame = CGRectMake(CGRectGetMinX(r) - 20, CGRectGetMaxY(r) + kMSBDMSWStripLabelTop, r.size.width + 40, kMSWStripLabelH);
+        [strip addSubview:dl];
+        if (!i) continue;   // (Desktop 1 stays)
+        UIView *x = [[UIView alloc] initWithFrame:CGRectMake(CGRectGetMinX(r) - 9, CGRectGetMinY(r) - 9, 22, 22)];
+        x.tag = kMSBDStripRemove + (NSInteger)i; x.backgroundColor = [UIColor colorWithWhite:0.25 alpha:0.95]; x.layer.cornerRadius = 11.0;
+        x.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.6].CGColor; x.layer.borderWidth = 1.0; x.hidden = YES;
+        UILabel *xl = DMMSWLabel(@"\u00D7", 16.0, UIFontWeightSemibold); xl.frame = x.bounds; [x addSubview:xl];
+        [strip addSubview:x];
+    }
+    if (CGRectIsNull(*plus)) return strip;
+    UIView *pv = [[UIView alloc] initWithFrame:*plus];
+    pv.tag = kMSBDStripPlus; pv.backgroundColor = [UIColor colorWithWhite:1 alpha:0.14]; pv.layer.cornerRadius = 6.0;
+    pv.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.25].CGColor; pv.layer.borderWidth = 1.0;
+    UILabel *pl = DMMSWLabel(@"+", plus->size.height * 0.45, UIFontWeightLight);
+    pl.textColor = [UIColor colorWithWhite:1 alpha:0.6]; pl.frame = pv.bounds; [pv addSubview:pl];
+    [strip addSubview:pv];
+    return strip;
+}
+UIView *MSBExt15Portal(UIView *source) { UIView *p = DMMSWPortal(source); if (p) [gMSWPortals removeObjectIdenticalTo:p]; return p; }
+void MSBExt15PortalLetGo(UIView *portal) { DMMSWPortalLetGo(portal); }
+#endif
 // A window's thumbnail made ready to show: its portal holder, its title under it (round corners for a full-screen app: its portal fills inner).
 static CGRect DMMSWLabelFrame(DMMSWTile *t) { return CGRectMake(t.layoutRect.origin.x - 10, CGRectGetMaxY(t.layoutRect) + 6.0, t.layoutRect.size.width + 20, 18.0); }
 static void DMMSWTileCorners(DMMSWTile *t, CGRect shownAt) {
@@ -3659,6 +3718,9 @@ static void DMMSWOpenNow(NSString *why);
 // The Mac Switcher asked for on a display (nil: the iPad). Another display's needs the Stage Manager engine (the other engines' windows never reach
 // it, tv-parity-audit row 30): with another engine, the iPad's opens.
 static void DMMSWOpenOn(UIScreen *s, NSString *why) {
+#if MSBD_EXT15
+    if (DM_EXT15 && !DMMSWIsOpen() && MSBExt15MacSwitcherAsked(why)) return;   // (the iPadOS 15 desktop on an external display, with the pointer on it: its own overview)
+#endif
     DMMSWM();
     if (s && s != [UIScreen mainScreen] && !DMSMEngine()) { DMLog([NSString stringWithFormat:@"[macswitcher] %@ on another display: its desktops need the Stage Manager engine -- the iPad's opens", why]); s = nil; }
     DMMSWModel *m = gMSWOn ? DMMSWModelOfScreen(s, YES) : gMSWMain;
@@ -5055,6 +5117,9 @@ static DMMSWModel *DMMSWArrowsModel(UIScreen **onOut, NSString **why) {
 }
 static int DMMSWKeysWanted(void) {
     if (!DMMSWGesturesOn() || (DMSwitcherVisible() && !DMMSWGestureGrace())) return 0;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15DeskArrows()) return 2;   // (the external display's own desktops)
+#endif
     return DMMSWArrowsModel(NULL, NULL) ? 2 : 1;
 }
 // Control-Left (0), -Right (1), -Up (2): one of your own shortcuts is on it.
@@ -5098,6 +5163,9 @@ static void DMMSWControlKey(id self, SEL _cmd, id sender) {
     if (DMMSWKeyYours(side < 0 ? 0 : side > 0 ? 1 : 2)) return;   // (one of your own shortcuts: its key command runs it; a registration not yet made again)
     if (DMSwitcherVisible() && !DMMSWGestureGrace()) { DMLog([NSString stringWithFormat:@"[macswitcher] %@: iPadOS's App Switcher is up -- nothing switches under it", key]); return; }
     DM_FEATURE_MARK("mac-switcher-control-keys");
+#if MSBD_EXT15
+    if (DM_EXT15 && side && MSBExt15DeskArrows()) { MSBExt15DeskStep(side, key); return; }   // (the pointer is on the external display: its own desktops)
+#endif
     // (1.8.7: on the display the keys are for -- the session's, the keyboard focus's, the pointer's last, else the iPad's: DMMSWKeysScreen;
     //  Control-Left / Right: the desktops DMMSWArrowsModel gives -- that display's with two or more, else the iPad's with two or more)
     NSString *why = nil;
@@ -5678,6 +5746,9 @@ static UIScreen *DMMSWGestureScreen(id manager) {
     } @catch (NSException *e) {}
     return nil;
 }
+#if MSBD_EXT15
+static int gMSWExt15Gesture; static CFTimeInterval gMSWExt15At;   // (the gesture that began last: 1 = a swipe while the pointer was on the iPadOS 15 desktop's display, 2 = the pointer's push there)
+#endif
 static void DMMSWGBegin(id self, SEL _cmd, id transaction, id gesture) {
     static BOOL inside = NO;
     if (!inside) {
@@ -5692,6 +5763,12 @@ static void DMMSWGBegin(id self, SEL _cmd, id transaction, id gesture) {
             DMLog([NSString stringWithFormat:@"[macswitcher] a pointer push at the bottom edge %.0f ms after the pointer left another display: it came from there, not ours", (now - DMPtrOtherDisplayAt()) * 1000.0]);
         }
         // (1.8.7: a touch on the iPad's screen is the iPad's -- its desktops in use, made so between sessions; while another display's session runs it is not followed)
+#if MSBD_EXT15
+        // (the pointer is on the iPadOS 15 desktop's display: the trackpad's swipe is that display's, no slide of the iPad's desktops. 2: a push of the pointer, nobody's)
+        gMSWExt15Gesture = DM_EXT15 && MSBExt15PointerOnTV() ? (DMMSWPointerPush(self) ? 2 : 1) : 0; gMSWExt15At = now;
+        if (gMSWExt15Gesture) other = YES;
+        if (gMSWExt15Gesture == 1) { CGPoint tr, ve; MSBExt15DeskSwipe(0, DMMSWGestureMotion(gesture, &tr, &ve) ? tr : CGPointZero); }
+#endif
         if (!other && !gMSWGestureScreen && DMMSWForMain()) @try { DMMSWTrackBegin(gesture); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[macswitcher] tracker begin threw %@", e]); gMSWTrack = 0; }
         if (gMSWTrack == 1) { DMMSWRecBegin(@"gesture (followed)"); DMMSWRecordEvent(gesture, @"B"); }
         inside = NO;
@@ -5700,6 +5777,9 @@ static void DMMSWGBegin(id self, SEL _cmd, id transaction, id gesture) {
 }
 static void DMMSWGUpdate(id self, SEL _cmd, id transaction, id gesture) {
     static BOOL inside = NO;
+#if MSBD_EXT15
+    if (DM_EXT15 && gMSWExt15Gesture == 1) { CGPoint tr, ve; if (DMMSWGestureMotion(gesture, &tr, &ve) && MSBExt15DeskSwipe(1, tr)) return; }   // (the external display's desktops follow the fingers)
+#endif
     if (inside || (gMSWTrack != 1 && gMSWTrack != 2) || gesture != gMSWTrackGesture) { o_MSWGUpdate(self, _cmd, transaction, gesture); return; }
     inside = YES;
     BOOL swallow = NO;
@@ -5710,6 +5790,17 @@ static void DMMSWGUpdate(id self, SEL _cmd, id transaction, id gesture) {
 }
 static void DMMSWGEnd(id self, SEL _cmd, id transaction, id gesture) {
     static BOOL inside = NO;
+#if MSBD_EXT15
+    if (DM_EXT15 && !inside && gMSWExt15Gesture == 1) {
+        CGPoint tr, ve; BOOL have = DMMSWGestureMotion(gesture, &tr, &ve);
+        if (MSBExt15DeskSwipe(2, have ? tr : CGPointMake(NAN, NAN))) {   // (they went to one of them: SpringBoard is told "stay", as for a slide of the iPad's)
+            gMSWExt15Gesture = 0; inside = gMSWTrackEnding = YES;
+            o_MSWGEnd(self, _cmd, transaction, gesture);
+            inside = gMSWTrackEnding = NO;
+            return;
+        }
+    }
+#endif
     if (gesture && gesture == gMSWFromOther && gMSWFromOtherAt > 0) gMSWFromOtherEnd = CACurrentMediaTime();   // (its lift comes now: DMMSWFromOtherNow)
     if (inside || (gMSWTrack != 1 && gMSWTrack != 2) || gesture != gMSWTrackGesture) { o_MSWGEnd(self, _cmd, transaction, gesture); return; }
     inside = YES;
@@ -5784,6 +5875,21 @@ static id DMMSWActivateWith(id self, SEL _cmd, long long dest, id (*orig)(id, SE
         DMLog([NSString stringWithFormat:@"[macswitcher] gesture ended on %lld while the slide follows it: stay", eff]);
         return r;
     }
+#if MSBD_EXT15
+    // (the trackpad's swipe with the pointer on the iPadOS 15 desktop's display: up opens or closes its overview, sideways changes its desktop; the iPad stays as it is)
+    if (!inside && gMSWExt15Gesture && eff >= 1 && eff <= 4 && gMSWGestHooked && DMMSWGesturesOn() && CACurrentMediaTime() - gMSWExt15At < 20.0) {
+        BOOL up = gMSWExt15Gesture == 1 && eff >= 3;
+        NSInteger side = gMSWExt15Gesture == 1 && eff < 3 ? (DMMSWFingersWentRight(self, eff) ? -1 : 1) : 0;   // (a flick the desktops did not follow)
+        gMSWExt15Gesture = 0; gMSWTookOverAt = CACurrentMediaTime();
+        inside = YES;
+        id r = orig(self, _cmd, 0);
+        inside = NO;
+        DMLog([NSString stringWithFormat:@"[macswitcher] gesture ended on %lld with the pointer on the external display: stay%@", eff, up ? @", its overview" : @""]);
+        if (up) DMMSWAsync(^{ DMMSWOpenOn(nil, @"the trackpad's swipe up"); });
+        if (side) DMMSWAsync(^{ MSBExt15DeskStep(side, @"the trackpad's flick"); });
+        return r;
+    }
+#endif
     // (1.8.7: a pointer push that came from another display is not the user's gesture on the iPad, whatever iPadOS made of it -- nothing of ours,
     //  no App Switcher, no app switch and no Home (row 6.6, iPad 2 over the cable on d39: such a push ended on Home took the iPad Home and Home
     //  Minimizes Windows minimized Tips): SpringBoard is told stay. 4 is never given in its place, nor is Home Minimizes Windows' lift run)
@@ -11169,6 +11275,14 @@ static void DMMSWSMDismissOtherFullScreen(NSArray<NSArray *> *wins, NSString *ke
     for (id st in stages) DMSMDismissOtherFullScreen(st, keep);
 }
 #endif
+// A launch that starts from the Home Screen: the layout state its transition starts from is the Home Screen's (environment 1: no stage on screen),
+// what DMSMJoinDesktop's own "from the Home Screen" reads (StatusBar.x). NO when it cannot be read: the join as before.
+static BOOL DMMSWSMLaunchFromHome(id ctx) {
+    SEL pls = NSSelectorFromString(@"previousLayoutState");
+    if (![ctx respondsToSelector:pls] || !DMSMSigOK(ctx, pls, DMSMSigObj(), "previousLayoutState")) return NO;
+    long long env = 0; id shown = nil;
+    return DMSMHomeStateOf(((id (*)(id, SEL))objc_msgSend)(ctx, pls), &env, &shown) && env == 1;
+}
 // A launch (DMSMJoinDesktop: the transition context of an app opened without layout roles) with the Mac Switcher on. Written here:
 //  - the app's window is on another desktop: that desktop's windows, the app in front -- its stage comes, and the strip slides to it;
 //  - the current desktop is full (DMSMWindowCap() windows: as many as a stage holds) and the app is not one of them: what DMMSWSMAtCap says --
@@ -11231,6 +11345,24 @@ static BOOL DMMSWSMJoin(id ctx, id act, NSString *key) {   // (key: the window o
     NSArray *mine = src;   // (the window itself: the one brought here, or among them -- that very window, or the app's newest; wins are newest first)
     if (!mine) for (NSArray *w in wins) if ([w[3] isEqualToString:key]) { mine = w; break; }
     if (!mine) for (NSArray *w in wins) if (DMMSWSMSameWindow(w[3], key)) { mine = w; break; }
+    // From the Home Screen (nothing on screen) the app opens ALONE on the current desktop, as with one desktop (DMSMJoinDesktop's "from the Home
+    // Screen"): the desktop's other windows -- recorded here, not minimized, and not on screen either: they went with a Home SpringBoard made as it
+    // builds it, or SpringBoard started again and the desktop was not brought back -- stay away as minimized windows, back from the Dock or with
+    // their own app. Joined, they came back with the app: Settings opened from the Dock brought back the window it had shared its stage with
+    // (SMLaunchAlone.h DMMSWFromHomeAway; iPadOS 16.6, 21 Dec). The app's own other desktop still comes whole (the target is not the current
+    // desktop then), and another display's desktops are as before.
+    {
+        NSInteger mi = -1;
+        for (NSUInteger i = 0; i < wins.count; i++) if (wins[i] == mine) { mi = (NSInteger)i; break; }
+        NSIndexSet *away = DMMSWFromHomeAway(DMMSWSMLaunchFromHome(ctx), target == cur && DMMSWIsMain(), wins.count, mi);
+        if (away.count) {
+            NSMutableArray<NSString *> *names = [NSMutableArray array];
+            for (NSUInteger i = 0; i < wins.count; i++) if ([away containsIndex:i]) { DMSMSetMinimized(wins[i][3], YES); [names addObject:DMSMKeyText(wins[i][3])]; }
+            wins = mi >= 0 ? @[wins[(NSUInteger)mi]] : @[];
+            DM_FEATURE_MARK("sm-launch-from-home-alone");
+            DMLog([NSString stringWithFormat:@"[macswitcher] %@ opened from the Home Screen (nothing on screen): %lu window(s) of %@ that were not on screen stay away, minimized (%@)", DMSMKeyText(key), (unsigned long)names.count, DMMSWDeskName(gMSWCur), [names componentsJoinedByString:@", "]]);
+        }
+    }
     // (the desktop is full and the window not on it: DMMSWSMAtCap -- a new desktop for it; otherwise (MinimizeOldest) the plan below leaves the
     //  oldest out, minimized and said)
     if (!mine && wins.count >= DMSMWindowCap() && !gMSWSwitching && DMMSWSMAtCap(DMMSWSMCapOpen, NO) == DMMSWSMCapNewDesktop) {

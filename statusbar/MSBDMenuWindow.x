@@ -777,8 +777,69 @@ static BOOL DMRowsHostLocked(void) { return gDMRowsHost == kDMRowsHostCCLocked; 
 // The external display went away (unplugged, or its scene closed): a menu open there closes, and its menu window is let go -- the per-scene layer
 // helper's (SceneLayer.h, 1.8.7: the external display's menu window is its first role, its behaviour kept: class, level, hit test, log lines).
 static void DMRemoveOverlayNow(void);
+#if MSBD_EXT15
+// The iPadOS 15 TV desktop (Ext15Desktop.m): its menu bar's menus open in a window of their own on the TV's screen. A window made with its scene (the
+// initializer that takes a window scene) on the TV's screen-based scene never showed; SpringBoard's own way for a screen -- _UIRootWindow
+// initWithScreen:, as the TV desktop itself is made -- does. At the TV desktop's own scale (MSBExt15MenuWindowBounds: 2x on a 4K TV, bounds = half the
+// screen, scaled; 1x on a 1080p TV), so menus match the menu bar there, and fitted again before every menu: the window is kept per screen, and the TV's
+// size can change under it (made at 3840 wide, then shown on the 1920-wide desktop at 2x: menus twice the size of the bar, Dock and windows). Kept in the
+// menu role's list (DMIsExtMenuHost and the others read it); one whose screen has gone is hidden and dropped here before the next menu.
+// DMExternalScreenOf stays nil on 15: none of the per-display code of 16+ sees this display.
+static void DMExt15FitMenuWindow(UIWindow *w, UIScreen *tv) {
+    CGSize sz = tv.bounds.size; CGFloat s = 1;
+    CGRect b = MSBExt15MenuWindowBounds(sz, &s);
+    if (CGRectEqualToRect(w.bounds, b) && fabs(w.transform.a - s) < 0.001 && fabs(w.transform.d - s) < 0.001
+        && fabs(w.center.x - sz.width / 2) < 0.5 && fabs(w.center.y - sz.height / 2) < 0.5) return;   // (its place too: the same bounds and scale somewhere else is not fitted)
+    w.transform = CGAffineTransformIdentity;
+    w.bounds = b;
+    w.transform = CGAffineTransformMakeScale(s, s);
+    w.center = CGPointMake(sz.width / 2, sz.height / 2);
+    DMLog([NSString stringWithFormat:@"[ext15] menu window fitted to the TV (screen %@, window %@ at %.0fx)", NSStringFromCGRect(tv.bounds), NSStringFromCGRect(b), s]);
+}
+static UIWindow *DMExt15MenuWindowFor(UIView *fg) {
+    UIScreen *tv = fg.window.screen;
+    Class root = objc_getClass("_UIRootWindow");
+    if (!tv || tv == [UIScreen mainScreen] || !root) return nil;
+    gExtMenuWindows = DMSceneLayersOf(@"menu");
+    Class sub = objc_getClass("MSBExtMenuRootWindow");
+    if (!sub) {
+        sub = objc_allocateClassPair(root, "MSBExtMenuRootWindow", 0);
+        if (!sub) return nil;
+        class_addMethod(sub, @selector(hitTest:withEvent:), (IMP)DMMenuWindowHitTest, "@@:{CGPoint=dd}@");
+        objc_registerClassPair(sub);
+    }
+    NSArray<UIScreen *> *screens = [UIScreen screens];
+    for (UIWindow *w in [gExtMenuWindows copy]) {
+        if (![w isKindOfClass:sub]) continue;
+        if (!w.screen || ![screens containsObject:w.screen]) {
+            if (gOverlay && gOverlay.window == w) DMRemoveOverlayNow();
+            w.hidden = YES; [gExtMenuWindows removeObjectIdenticalTo:w]; DMSnapInvalidate();
+            continue;
+        }
+        if (w.screen == tv) { DMExt15FitMenuWindow(w, tv); return w; }
+    }
+    UIWindow *w = nil;
+    @try {
+        w = ((id (*)(id, SEL, id))objc_msgSend)([sub alloc], NSSelectorFromString(@"initWithScreen:"), tv);
+        DMExt15FitMenuWindow(w, tv);
+        w.windowLevel = kMenuWindowLevel;
+        w.backgroundColor = [UIColor clearColor];
+        w.hidden = YES;
+    } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[ext15] menu window: exception %@", e]); return nil; }
+    if (!w) return nil;
+    [gExtMenuWindows addObject:w];
+    DMSnapInvalidate();
+    DMLog([NSString stringWithFormat:@"[ext15] menu window made on the TV (screen %@, window %@)", NSStringFromCGRect(tv.bounds), NSStringFromCGRect(w.bounds)]);
+    return w;
+}
+void MSBExt15CloseMenus(void) { if (gOverlay) DMCloseOverlay(); }   // (Ext15Desktop.m XWindowOff: the TV desktop goes -- an open menu is closed the normal way, so no stale overlay is left)
+BOOL MSBExt15MenuOpen(void) { return gOverlay != nil; }
+#endif
 // The menu window for the external display a status bar copy is on; nil for the iPad's own screen (and always on iPadOS 15).
 static UIWindow *DMExtMenuWindowFor(UIView *fg) {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(fg)) return DMExt15MenuWindowFor(fg);
+#endif
     if (!DMExternalScreenOf(fg)) return nil;
     UIWindowScene *scene = fg.window.windowScene;
     if (![scene isKindOfClass:[UIWindowScene class]]) return nil;
@@ -1152,6 +1213,12 @@ MSBD_MENU_BAR_SHARED UIControl *DMMakeOverlayFor(UIView *host, CGFloat dimAlpha,
     }
     [host addSubview:o];
     if ((host == gMenuWindow || host == gMenuRotator) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, gMenuWindow);   // (Esc reaches us while it is open: DMOverlayPressesBegan)
+#if MSBD_EXT15
+    // (a menu or dialog on the iPadOS 15 TV desktop: the keys as on the iPad -- a menu's stay with the app on the TV, whose MacAppBridge gives us Esc;
+    //  a dialog's, or with no app there to read them, SpringBoard's. The lock is asked with the iPad's menu window: SpringBoard's keys arrive in its
+    //  main scene, the TV's window has none. Before, Esc went to the app on the TV and the menu stayed)
+    else if (DM_EXT15 && MSBExt15IsTVView(host) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, gMenuWindow);
+#endif
     // iPadOS 15: the menu window turns itself, but while hidden it keeps its old shape, and the catch-all made from it then covered only the old
     // (portrait) area: touches right of x 834 in landscape went through to the windows below (seen with the Today View panel under the clock).
     if (host == gMenuWindow && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) o.frame = [UIScreen mainScreen].bounds;
@@ -1166,6 +1233,9 @@ MSBD_MENU_BAR_SHARED UIControl *DMMakeOverlayFor(UIView *host, CGFloat dimAlpha,
     { __weak UIControl *wo = o; dispatch_async(dispatch_get_main_queue(), ^{ UIControl *x = wo; if (x && gOverlay == x) DMAXScreenChanged(nil); }); }
     DMApplyWindowLevel();   // MilkyWay's windows drop below the menu's window (not needed for the menu window itself: it is above them)
     DMMenuKeyboardOrder();   // (a windowed app's keyboard steps under the menu while it is open)
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(host)) { __weak UIControl *wo = o; dispatch_async(dispatch_get_main_queue(), ^{ UIControl *x = wo; if (x.window) MSBExt15Sharpen(x); }); }   // (once the caller has filled it)
+#endif
     return o;
 }
 static UIControl *DMMakeOverlay(UIView *host, CGFloat dimAlpha) { return DMMakeOverlayFor(host, dimAlpha, NO); }
@@ -1217,6 +1287,20 @@ static void DMForceLeftToRight(UIView *v, int depth) {
 - (BOOL)touchesShouldCancelInContentView:(UIView *)view { return YES; }
 @end
 static const void *kPanelRoomKey = &kPanelRoomKey;   // (the room a menu was fitted to: a menu rebuilt in place fits the same way, DMMakePanelLike)
+#if MSBD_EXT15
+// The width a menu needs for its longest plain row (DMRow -layoutSubviews' margins: 16 pt each side, 8 before a shortcut), at most half as wide again
+// as our menus are. Only while the iPadOS 15 TV desktop is armed: "Full-Screen Apps Fill the Display" needs 203 pt of the 198 a row has, and lost its end.
+static CGFloat DMExt15PanelW(NSArray *items, CGFloat w) {
+    CGFloat need = w;
+    for (id it in items) {
+        if (![it isMemberOfClass:[DMRow class]]) continue;
+        DMRow *r = it;
+        CGFloat hint = r.hint.length ? ceil([r.hintLabel sizeThatFits:CGSizeMake(200, 30)].width) + (r.getBadge ? 18.0 : 0.0) + 8.0 : 0.0;
+        need = MAX(need, ceil([r.label sizeThatFits:CGSizeMake(CGFLOAT_MAX, 30)].width) + 32.0 + hint);
+    }
+    return MIN(need, round(w * 1.5));
+}
+#endif
 // maxH: the room the menu has (0: none known -- as tall as its rows). Taller than that, it is that tall and its rows scroll.
 static UIView *DMMakePanelIn(NSArray *items, CGFloat maxH) {
     CGFloat h = kPanelPad * 2.0;
@@ -1224,6 +1308,9 @@ static UIView *DMMakePanelIn(NSArray *items, CGFloat maxH) {
     CGFloat panelH = MSBDMenuFitHeight(h, maxH);
 
     CGFloat panelW = DMMenuPanelW();
+#if MSBD_EXT15
+    if (DM_EXT15) panelW = DMExt15PanelW(items, panelW);
+#endif
     UIView *host = [[UIView alloc] initWithFrame:CGRectMake(0, 0, panelW, panelH)];
     host.layer.shadowColor = [[UIColor blackColor] CGColor];
     host.layer.shadowOpacity = 0.35;
@@ -1527,6 +1614,11 @@ MSBD_MENU_BAR_SHARED void DMOpenMenu(UIButton *btn) {
                           @"Force Quit All", YES, ^{ DMForceQuitAll(); });
         }],
         [NSNull null]]]];
+#if MSBD_EXT15
+    if (gMSWOn && DM_EXT15 && MSBExt15IsTVView(btn))   // (the iPadOS 15 TV desktop's bar: its own overview; the App Switcher would open on the iPad)
+        items = [items arrayByAddingObjectsFromArray:@[[[DMRow alloc] initWithTitle:@"Mac Switcher" enabled:YES handler:DMCloseThen(^{ MSBExt15MacSwitcherAsked(@"Apple menu"); })], [NSNull null]]];
+    else
+#endif
     if (gMSWOn) {   // Mac Switcher (MacSwitcher.h): our Mission Control, and iPadOS's own App Switcher, which it will replace, kept reachable
         items = [items arrayByAddingObjectsFromArray:@[
             [[DMRow alloc] initWithTitle:@"Mac Switcher" enabled:YES handler:DMCloseThen(^{ DMMSWOpenOn(menuScreen, menuScreen ? @"the TV's Apple menu" : @"Apple menu"); })],   // (1.8.7: on the display the menu is on)
@@ -1841,6 +1933,55 @@ MSBD_MENU_BAR_SHARED void DMAttachMenuHover(UIControl *overlay, UIView *fg, UIVi
     objc_setAssociatedObject(overlay, kHoverHandlerKey, handler, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
 
+#if MSBD_EXT15
+// The iPadOS 15 TV desktop's cursor is the desktop's own picture: no hover ever reaches the menus' window there. Its moves over the TV's bar are told
+// here (Ext15Desktop.m XCursorHover) and run the open menu's own hover, DMAttachMenuHover's, as the iPad's pointer does: the menu gives way to the
+// one of the title under the cursor. That block asks its recognizer two things, whether it is over the menus' window and where: this answers both.
+@interface MSBExt15CursorHover : NSObject
+@property (nonatomic, assign) CGPoint at;   // (in the menus' window, the host of every menu on the TV: DMExtMenuWindowFor)
+@end
+@implementation MSBExt15CursorHover
+- (UIGestureRecognizerState)state { return UIGestureRecognizerStateChanged; }
+- (CGPoint)locationInView:(UIView *)v { return self.at; }
+@end
+void MSBExt15MenuHover(UIWindow *from, CGPoint p) {
+    UIView *o = gOverlay;
+    if (!o.window || !from || !MSBExt15IsTVView(o)) return;
+    DMHoverHandler *h = objc_getAssociatedObject(o, kHoverHandlerKey);
+    if (![h isKindOfClass:[DMHoverHandler class]] || !h.block) return;
+    MSBExt15CursorHover *g = [MSBExt15CursorHover new];
+    g.at = [o.window convertPoint:p fromWindow:from];
+    h.block((UIHoverGestureRecognizer *)(id)g);
+}
+// A menu of the TV's Dock (Ext15Desktop.m XDockRightClick): over the icon, its middle on the icon's, as a Mac's Dock shows it, with the bar's menus' own look,
+// rows and closing. NO: nothing was opened.
+BOOL MSBExt15MenuAbove(UIView *icon, NSArray *rows) {
+    if (gOverlay || !icon.window || !rows.count) return NO;
+    { id lm = DMSBManager("SBLockScreenManager"); if (DMLockUp(lm) || DMCoverSheetShown()) return NO; }   // (as every other menu: DMPresentMenu)
+    if (DMGARefuses(@"menu")) return NO;
+    UIView *host = DMHostFor(icon);
+    if (!host || !DMIsExtMenuHost(host)) return NO;
+    DMMenuSizeTakeHost(host);   // (its rows in the size of the bar on that display)
+    NSMutableArray *items = [NSMutableArray array];
+    for (id r in rows) {
+        if (![r isKindOfClass:[NSDictionary class]]) { [items addObject:[NSNull null]]; continue; }
+        DMRow *row = [[DMRow alloc] initWithTitle:r[@"title"] enabled:[r[@"on"] boolValue] handler:DMCloseThen(r[@"act"])];
+        row.checked = [r[@"tick"] boolValue];
+        [items addObject:row];
+    }
+    UIControl *o = DMMakeOverlayFor(host, 0.0, YES);
+    [o addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { DMCloseOverlay(); }] forControlEvents:UIControlEventTouchUpInside];
+    CGRect at = DMConvertToHost(icon.superview, icon.frame, host);   // (its frame: as large as the wave has it now)
+    UIView *panel = DMMakeFitPanel(items, CGRectGetMinY(at) - 10.0 - kPanelPad);
+    CGSize sz = panel.frame.size;
+    CGFloat x = round(CGRectGetMidX(at) - sz.width / 2.0);
+    panel.frame = CGRectMake(MAX(6.0, MIN(x, host.bounds.size.width - sz.width - 6.0)), round(CGRectGetMinY(at) - 10.0 - sz.height), sz.width, sz.height);
+    [o addSubview:panel];
+    DMAXMenuPanel(panel, icon.accessibilityLabel ?: @"Dock");
+    if (MSBDMenuOpenFade() > 0.0) { panel.alpha = 0.0; [UIView animateWithDuration:MSBDMenuOpenFade() animations:^{ panel.alpha = 1.0; }]; }
+    return YES;
+}
+#endif
 // ===== end menu bar module sections =====
 MSBD_INTERNAL BOOL MSBDMenu_DMAXActivateControl(UIControl *c) { return DMAXActivateControl(c); }
 MSBD_INTERNAL void MSBDMenu_DMAXMenuPanel(UIView *panel, NSString *title) { DMAXMenuPanel(panel, title); }

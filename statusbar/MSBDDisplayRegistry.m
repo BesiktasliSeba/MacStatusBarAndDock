@@ -241,6 +241,9 @@ __attribute__((unused)) static BOOL DMSceneLayerIs(UIView *v, NSString *role) {
 //    is read back from the display's scale in use; the start's revert keeps its record until it is taken (or nothing is left to take back, or the
 //    2 minutes are over), trying again when a display connects; the question closes only its own card and comes back if another menu took its place.
 #include "../common/DisplayScale.h"
+#if MSBD_EXT15
+#include "../common/TVDesktopScale.h"   // (the iPadOS 15 desktop's sizes: DMDispMenuOpenExt15)
+#endif
 
 static BOOL DMMoreSpaceOn(void) { return MSBDDispStoreScaleOn(MSBDDispStoreAll()); }
 // SpringBoard's connected displays' infos (SBSConnectedDisplayInfo), on the main queue, with the client that asked. One client of Apple's service per
@@ -599,6 +602,20 @@ static BOOL DMDispMenuWanted(void) { return !gStockBar && DMDispScreens().count 
 // read, nothing of what the switch names (review: a crash in those reads was blamed on Display Settings, the guard switched it off, and the next tap
 // on Display crashed again in the same reads, so the whole tweak went off). "External Display", and whether SpringBoard has a desktop on another
 // screen (a window scene of its own there: Extended) or none (Mirroring).
+#if MSBD_EXT15
+// iPadOS 15, the TV desktop not armed (its switch off, or the window engine is not Aerial): the Display menu still has the switch, as Settings has it.
+// "Extend to External Display" turns it on with the Aerial engine; with another engine (or windowing off) the row is greyed and the row under it says why
+// (Settings: the switch disabled, the same reason in its footer). Pure (tools/test-ext15r3.sh): 0 = no row (not iPadOS 15), 1 = the row, 2 = greyed with
+// the reason, 3 = greyed (the engine is not decided yet: a SpringBoard's first seconds).
+static int DMDispExt15OfferState(int os, int engineState) { return os != 15 ? 0 : engineState == 1 ? 1 : engineState == 0 ? 2 : 3; }
+static void DMDispExt15Offer(NSMutableArray *items, int os) {
+    int st = DMDispExt15OfferState(os, MSBExt15EngineState());
+    if (!st) return;
+    [items addObject:[NSNull null]];
+    [items addObject:[[DMRow alloc] initWithTitle:@"Extend to External Display" enabled:(st == 1) handler:DMCloseThen(^{ MSBExt15SetPref(@"extendDisplay15", YES); })]];
+    if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial Window Engine" enabled:NO handler:nil]];
+}
+#endif
 static void DMDispMenuOpenPlain(UIButton *btn, int os, BOOL onTV) {
     BOOL extended = NO;
     if (os >= 16) {
@@ -610,13 +627,72 @@ static void DMDispMenuOpenPlain(UIButton *btn, int os, BOOL onTV) {
     }
     NSArray *items = @[ [[DMRow alloc] initWithTitle:@"External Display" enabled:NO handler:nil],
                         [[DMRow alloc] initWithTitle:(extended ? @"Extended Display" : @"Mirroring the iPad") enabled:NO handler:nil] ];
+#if MSBD_EXT15
+    // (iPadOS 15: the switch, or why it cannot be turned on. The two rows above stay as they are: tools/test-displayrows.sh reads them)
+    { NSMutableArray *more = [items mutableCopy]; DMDispExt15Offer(more, os); items = more; }
+#endif
     DMPresentMenu(btn, kDispLabelKey, kDispPillKey, items);
     DMLog([NSString stringWithFormat:@"[display] menu opened on the %@'s bar with Display Settings off (%@; no display read)", onTV ? @"TV" : @"iPad", extended ? @"its own desktop" : @"mirroring"]);
 }
+#if MSBD_EXT15
+// iPadOS 15, the switch on (DM_EXT15): the Display menu of the TV desktop (Ext15Desktop.m), from the iPad's bar or the TV's own. What the display is
+// (public calls only), Extend / Mirror, the resolution choice, Full-Screen Apps Fill the Display, the active window to the other display, and the Settings
+// page that has the switch. With the switch off this menu is never built: the menu below is the usual one.
+static void DMDispMenuOpenExt15(UIButton *btn) {
+    NSMutableArray *items = [NSMutableArray array];
+    NSString *line = @"External Display";
+    for (UIScreen *sc in [UIScreen screens]) if (sc != [UIScreen mainScreen]) {
+        CGSize px = sc.currentMode ? sc.currentMode.size : sc.nativeBounds.size;
+        line = [NSString stringWithFormat:@"External Display  %.0f x %.0f", px.width, px.height];
+        break;
+    }
+    BOOL ext = MSBExt15DisplayExtended(), onTVBar = MSBExt15IsTVView(btn);
+    [items addObject:[[DMRow alloc] initWithTitle:line enabled:NO handler:nil]];
+    [items addObject:[NSNull null]];
+    DMRow *extRow = [[DMRow alloc] initWithTitle:@"Extend to External Display" enabled:YES handler:DMCloseThen(^{ MSBExt15SetPref(@"extendDisplay15", YES); })];
+    extRow.checked = ext; [items addObject:extRow];
+    DMRow *mirRow = [[DMRow alloc] initWithTitle:@"Mirror iPad" enabled:YES handler:DMCloseThen(^{ MSBExt15SetPref(@"extendDisplay15", NO); })];
+    mirRow.checked = !ext; [items addObject:mirRow];
+    [items addObject:[NSNull null]];
+    BOOL p1080 = MSBExt15Res1080();
+    DMRow *r4 = [[DMRow alloc] initWithTitle:@"Sharpest (Full Resolution)" enabled:ext handler:DMCloseThen(^{ MSBExt15SetRes1080(NO); })]; r4.checked = !p1080; [items addObject:r4];
+    DMRow *r1 = [[DMRow alloc] initWithTitle:@"1080p (Smoother Video)" enabled:ext handler:DMCloseThen(^{ MSBExt15SetRes1080(YES); })]; r1.checked = p1080; [items addObject:r1];
+    [items addObject:[NSNull null]];
+    // (Larger Text ... More Space: how much room this display's desktop has, only the sizes it has the pixels for)
+    CGSize px = CGSizeZero; int points = MSBExt15DesktopPoints(&px);
+    if (ext && MSBDTVSizeOffered(px.width, MSBDTVSizeAt(1))) {   // (two sizes or more)
+        for (int i = 0; i < MSBD_TV_SIZE_COUNT; i++) {
+            char title[64]; int w = MSBDTVSizeAt(i);
+            if (!MSBDTVSizeTitle(i, px.width, px.height, title, sizeof(title))) continue;
+            DMRow *r = [[DMRow alloc] initWithTitle:@(title) enabled:YES handler:DMCloseThen(^{ MSBExt15SetDesktopPoints(w); })];
+            r.checked = w == points; [items addObject:r];
+        }
+        [items addObject:[NSNull null]];
+    }
+    BOOL fs = MSBExt15FullScreenPref();
+    DMRow *fsRow = [[DMRow alloc] initWithTitle:@"Full-Screen Apps Fill the Display" enabled:YES handler:DMCloseThen(^{ MSBExt15SetPref(@"extendFullScreen15", !fs); })];
+    fsRow.checked = fs; [items addObject:fsRow];
+    [items addObject:[NSNull null]];
+    if (onTVBar) {
+        NSString *active = MSBExt15TVActiveBundle();
+        [items addObject:[[DMRow alloc] initWithTitle:@"Move Window to iPad" enabled:(ext && active.length) handler:DMCloseThen(^{ MSBExt15MoveToIPad(active); })]];
+    } else {
+        NSString *active = DMNativeActiveApp() ? nil : [DMActiveApp() bundleIdentifier];
+        [items addObject:[[DMRow alloc] initWithTitle:@"Move Window to Display" enabled:(ext && active.length) handler:DMCloseThen(^{ MSBExt15MoveToTV(active); })]];
+    }
+    [items addObject:[NSNull null]];
+    [items addObject:[[DMRow alloc] initWithTitle:@"Display Settings…" enabled:YES handler:DMCloseThen(^{ MSBDCoreOpenSettingsLink(@"prefs:root=MAC_DESKTOP#DISPLAY_SETTINGS"); })]];   // (Settings > Desktop, at the Displays group: the switch is there)
+    DMPresentMenu(btn, kDispLabelKey, kDispPillKey, items);
+    DMLog([NSString stringWithFormat:@"[display] iPadOS 15 TV desktop's menu opened on the %@'s bar (%@, extended %d)", onTVBar ? @"TV" : @"iPad", line, ext]);
+}
+#endif
 __attribute__((noinline)) static void DMDispMenuOpen(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
     DM_FEATURE_MARK("display-menu");
     int os = (int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion;
+#if MSBD_EXT15
+    if (DM_EXT15 && os == 15) { DMDispMenuOpenExt15(btn); return; }
+#endif
     BOOL onTV = DMExternalScreenOf(btn) != nil;
     if (!gDMDispLayerOn) { DMDispMenuOpenPlain(btn, os, onTV); return; }   // (the switch off: no key, registry or mode read)
     NSString *display = DMDispMenuDisplayOf(btn);
@@ -638,6 +714,9 @@ __attribute__((noinline)) static void DMDispMenuOpen(UIButton *btn) {
             [items addObject:row];
         }
     }
+#if MSBD_EXT15
+    DMDispExt15Offer(items, os);   // (iPadOS 15: the switch, or why it cannot be turned on)
+#endif
     if (os >= 16 && display) {
         [items addObject:[NSNull null]];
         [items addObject:[[DMRow alloc] initWithTitle:@"Display Settings…" enabled:extended handler:DMCloseThen(^{ DMDispSettingsOpen(display, onTV); })]];
@@ -1950,6 +2029,12 @@ static NSString *DMBarFrontsSig(void) {
 // reaches a TV's app). The iPad alone: DMNativeActiveApp() ? nil : DMActiveApp(), as every menu read it.
 static SBApplication *DMBarFrontOfTitle(UIView *title, NSString **key, BOOL *other) {
     *key = nil; *other = NO;
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop's bar: its own active app, asked by where the title is -- not only while a pointer click on the TV runs (DMActiveApp's
+    //  MSBExt15MenuApp): going from one open menu to the next title is a real tap, delivered later, and the menu under the app's name then showed
+    //  Finder's rows under the title "Settings". No TV app: nil, the title is "Finder" there too)
+    if (DM_EXT15 && MSBExt15IsTVView(title)) { id tvApp = MSBExt15TVActiveApp(); return [tvApp isKindOfClass:[NSNull class]] ? nil : tvApp; }
+#endif
     UIScreen *tv = DMExternalScreenOf(title);
     if ((!tv && !DMBarFrontTV()) || DMBarFrontSkipped()) return DMNativeActiveApp() ? nil : DMActiveApp();
     SBApplication *app = nil; BOOL noLights = NO, native = NO;

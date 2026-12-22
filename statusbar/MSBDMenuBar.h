@@ -91,6 +91,8 @@ MSBD_INTERNAL void MSBDMenuBar_SBClockBackInit(void);
 MSBD_INTERNAL void MSBDMenuBar_SBAttach17Init(void);
 MSBD_INTERNAL void MSBDMenuBarContextMenusInit(BOOL stockBar);
 MSBD_INTERNAL void MSBDMenu_DMAMApplyPref(BOOL on);
+MSBD_INTERNAL void MSBDMenu_DMPill16ApplyPref(BOOL on);
+MSBD_INTERNAL void MSBDMenu_DMPill16Publish(void);
 MSBD_INTERNAL void MSBDMenu_DMDockNotePositionResetForBarSync(void);
 #if DEBUG
 MSBD_INTERNAL void MSBDMenu_DMAMAsk(NSString *bundle, BOOL force);
@@ -373,6 +375,8 @@ MSBD_INTERNAL const void * (*MSBDMenu_kOverlayEscapeKey_ref(void));
 
 #ifndef MSBD_MENU_BAR_TU
 #define DMAMApplyPref MSBDMenu_DMAMApplyPref
+#define DMPill16ApplyPref MSBDMenu_DMPill16ApplyPref
+#define DMPill16Publish MSBDMenu_DMPill16Publish
 #define DMBridgeSend MSBDCoreBridgeSend   // (the sender: MSBDMenuBar.x, declared in MSBDCoreInternal.h)
 #define DMDockNotePositionResetForBarSync MSBDMenu_DMDockNotePositionResetForBarSync
 #if DEBUG

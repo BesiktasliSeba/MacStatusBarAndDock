@@ -74,7 +74,7 @@ run() {   # $1 StatusBar.x, $2 MSBDNativeWindowFinder.m, $3 ActivityMonitor.h, $
     mkdir -p "$d/statusbar" "$d/common"
     cp ../common/*.h "$d/common/"
     cp "$G" "$d/common/CrashGuard.h"
-    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     m11_o="$d/m11.o"

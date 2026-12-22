@@ -128,6 +128,25 @@ __attribute__((unused)) static BOOL MSBDG18PutInPlaceOf(id page, id row, NSArray
     } @catch (NSException *e) {}
     return NO;
 }
+// Our own rows of these identifiers out of the page, and our group with them when nothing is left in it (brief 428: while our rows are in Settings'
+// sidebar, statusbar/macstatusbarsettings/SidebarRows18.x). Never anything not marked ours. Returns how many rows went.
+__attribute__((unused)) static NSUInteger MSBDG18RemoveOurs(id page, NSArray<NSString *> *idents) {
+    NSArray *specs = [MSBDG18Specs(page) copy];
+    if (!specs || !MSBDG18PageOK(object_getClass(page))) return 0;
+    SEL rem = NSSelectorFromString(@"removeSpecifier:animated:");
+    NSUInteger n = 0;
+    for (id sp in specs) {
+        if (!MSBDG18IsOurs(sp) || ![idents containsObject:MSBDG18Ident(sp) ?: @""]) continue;
+        @try { ((void (*)(id, SEL, id, BOOL))objc_msgSend)(page, rem, sp, NO); n++; } @catch (NSException *e) {}
+    }
+    specs = [MSBDG18Specs(page) copy];
+    for (NSUInteger i = 0; i < specs.count; i++) {
+        if (![MSBDG18Ident(specs[i]) isEqualToString:MSBD_G18_GROUP_ID]) continue;
+        if (i + 1 >= specs.count || MSBDG18IsGroupRow(specs[i + 1])) { @try { ((void (*)(id, SEL, id, BOOL))objc_msgSend)(page, rem, specs[i], NO); } @catch (NSException *e) {} }
+        break;
+    }
+    return n;
+}
 // Is a row of ours with this identifier in the page's list?
 __attribute__((unused)) static BOOL MSBDG18Has(id page, NSString *ident) {
     for (id sp in MSBDG18Specs(page)) if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:ident]) return YES;

@@ -220,8 +220,8 @@ int main(int argc, char **argv) {
         for (unsigned m = 1; m < 0x800; m <<= 1) if (!(m & MSBD_MP_MISS_CANNOT_DRAW) && MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_ALONE, 0, m, 1), 500) != MSBD_MP_NOTE_NONE) quiet = NO;
         for (unsigned vv = 0; vv < 7; vv++) if (vv != MSBD_MP_V_ASIDE && vv != MSBD_MP_V_LOADFAIL && MSBDMPNoteFor(1, MSBDMPPack(500, vv, 0, 0, 1), 500) != MSBD_MP_NOTE_NONE) quiet = NO;
         Check(quiet, @"  ... drawing, waiting, a part only Report a Problem needs: nothing on the page", nil);
-        NSArray *texts = @[MSBDMPNoteText(MSBD_MP_NOTE_ASIDE, @"17.7.11"), MSBDMPNoteText(MSBD_MP_NOTE_NOT_RUNNING, @"17.7.11"), MSBDMPNoteText(MSBD_MP_NOTE_LOAD_FAILED, @"17.7.11"), MSBDMPNoteText(MSBD_MP_NOTE_CANNOT_DRAW, @"17.7.11")];
-        BOOL plain = MSBDMPNoteText(MSBD_MP_NOTE_NONE, @"17.7.11") == nil;
+        NSArray *texts = @[MSBDMPNoteText(MSBD_MP_NOTE_ASIDE, @"17.7.11", NO), MSBDMPNoteText(MSBD_MP_NOTE_NOT_RUNNING, @"17.7.11", NO), MSBDMPNoteText(MSBD_MP_NOTE_LOAD_FAILED, @"17.7.11", NO), MSBDMPNoteText(MSBD_MP_NOTE_CANNOT_DRAW, @"17.7.11", NO)];
+        BOOL plain = MSBDMPNoteText(MSBD_MP_NOTE_NONE, @"17.7.11", NO) == nil;
         for (NSString *t in texts) if ([t rangeOfString:@"--"].location != NSNotFound || [t rangeOfString:@"\u2014"].location != NSNotFound || [t rangeOfString:@"\u2013"].location != NSNotFound
                                      || [t rangeOfString:@"dylib"].location != NSNotFound || [t rangeOfString:@"/"].location != NSNotFound || ![t hasSuffix:@"."] || t.length > 330) plain = NO;
         Check(plain, @"  ... every note: plain words, no dash, no library or path named, one short paragraph", [texts componentsJoinedByString:@" | "]);
@@ -230,6 +230,12 @@ int main(int argc, char **argv) {
         Check([texts[1] containsString:@"pointeruid"] && [texts[1] containsString:@"Report a Problem"] && [texts[2] containsString:@"Report a Problem"] && [texts[3] containsString:@"iPadOS 17.7.11"] && [texts[3] containsString:@"Report a Problem"],
               @"  ... not running: where and what to do; could not start, does not fit iPadOS 17.7.11: Report a Problem", nil);
         Check([texts[1] containsString:@"turn them back on, then tap Restart Pointer"] && ![texts[1] containsString:@"reinstall"], @"  ... not running: turn tweaks back on for pointeruid and tap Restart Pointer (no reinstall)", texts[1]);
+        BOOL where = YES;
+        for (int n = MSBD_MP_NOTE_NOT_RUNNING; n <= MSBD_MP_NOTE_CANNOT_DRAW; n++) {
+            NSString *side = MSBDMPNoteText(n, @"18.5", NO), *general = MSBDMPNoteText(n, @"18.5", YES);
+            if (![side containsString:@"Report a Problem in Settings > Optimize Performance."] || ![general containsString:@"Report a Problem in Settings > General > Optimize Performance."]) where = NO;
+        }
+        Check(where, @"  ... Report a Problem's place: Settings > Optimize Performance, under General only while our rows are there (iPadOS 18)", MSBDMPNoteText(MSBD_MP_NOTE_LOAD_FAILED, @"18.5", NO));
         // Restart Pointer: offered with the not-running and could-not-start notes only; the root helper's rules
         BOOL offered = YES;
         for (int n = MSBD_MP_NOTE_NONE; n <= MSBD_MP_NOTE_CANNOT_DRAW; n++) if (MSBDMPNoteHasRestart(n) != (n == MSBD_MP_NOTE_NOT_RUNNING || n == MSBD_MP_NOTE_LOAD_FAILED)) offered = NO;

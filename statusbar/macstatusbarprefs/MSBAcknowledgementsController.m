@@ -2,7 +2,8 @@
 // license. Today: KeyPilot by wanghuangjie (MIT), the base of Custom Shortcuts (common/CustomShortcutsRule.h); its license text as the package
 // carries it (third_party/KeyPilot/LICENSE, installed at /usr/lib/MacStatusBarAndDock/third_party/KeyPilot/LICENSE). MacMemoryMonitor by
 // ryan-helou (MIT, an inspiration only). 1.8.9.6: Jikan by waruhachi (GNU GPLv3), whose estimator
-// common/ChargeEstimate.h is derived from (its notice there), and Poyrik, who contributed Show Time Until Full (pull request #25).
+// common/ChargeEstimate.h is derived from (its notice there), and Poyrik, who contributed Show Time Until Full (pull request #25). 1.9.2:
+// yyyywaiwai's fork of PreferenceLoader (GNU LGPLv3), whose ideas our rows in iPadOS 18's Settings sidebar use (common/SidebarRows18.h).
 // 1.9.0 (Web Apps, only while MSBD_WEBAPPS_SHIPPED): Reynard by Minh Ton (GNU GPLv3): the web app template the package carries
 // (webapps/applayer, staged as WebApps/Template.app) is built from the fork MacStatusBarAndDock-WebApps (GPLv3; its source is public, linked
 // here), the Gecko engine comes from Reynard's own releases; and Mozilla's cookie-banner-rules-list (MPL 2.0), whose reject rules
@@ -76,6 +77,16 @@ static NSString *MSBAckLicense(NSString *name) {
 		pklink.identifier = @"ACK_POYRIK_LINK";
 		pklink.buttonAction = @selector(msb_openPullRequest25:);
 		[s addObject:pklink];
+
+		PSSpecifier *pl = [PSSpecifier groupSpecifierWithID:@"ACK_PREFERENCELOADER"];
+		[pl setProperty:@"PreferenceLoader for iOS 27" forKey:@"label"];
+		[pl setName:@"PreferenceLoader for iOS 27"];
+		[pl setProperty:@"On iPadOS 18, the MacStatusBar&Dock rows in the Settings sidebar are built on ideas from yyyywaiwai's fork of PreferenceLoader, which is available under the GNU Lesser General Public License version 3 (LGPLv3)." forKey:@"footerText"];
+		[s addObject:pl];
+		PSSpecifier *pllink = [PSSpecifier preferenceSpecifierNamed:@"PreferenceLoader for iOS 27 on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
+		pllink.identifier = @"ACK_PREFERENCELOADER_LINK";
+		pllink.buttonAction = @selector(msb_openPreferenceLoader:);
+		[s addObject:pllink];
 #if MSBD_WEBAPPS_SHIPPED
 
 		PSSpecifier *rn = [PSSpecifier groupSpecifierWithID:@"ACK_REYNARD"];
@@ -117,6 +128,9 @@ static NSString *MSBAckLicense(NSString *name) {
 }
 - (void)msb_openPullRequest25:(PSSpecifier *)specifier {
 	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25"] options:@{} completionHandler:nil];
+}
+- (void)msb_openPreferenceLoader:(PSSpecifier *)specifier {
+	[[UIApplication sharedApplication] openURL:[NSURL URLWithString:@"https://github.com/yyyywaiwai/preferenceloader"] options:@{} completionHandler:nil];
 }
 #if MSBD_WEBAPPS_SHIPPED
 - (void)msb_openReynard:(PSSpecifier *)specifier {

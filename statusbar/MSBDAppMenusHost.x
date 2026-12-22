@@ -134,6 +134,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/BarAutoHide.h"
 #include "../common/MenuArrow.h"
 #include "../common/BarReveal.h"
+#include "../common/KeyboardPillRule.h"
 #include "../common/Diag.h"
 #pragma clang diagnostic pop
 #import "MSBDMenuBarCore.h"
@@ -416,6 +417,9 @@ static UIView *DMFindIconView(UIView *v, NSString *bundleID) {   // the Home Scr
 }
 static void DMOpenApp(NSString *bundleID) {
     if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372: refuse before stepping back native windows or clearing quit set)
+#if MSBD_EXT15
+    if (DM_EXT15 && [NSThread isMainThread]) MSBExt15AfterTVMenuOpen(bundleID);   // (an app opened from a menu on the iPadOS 15 TV desktop goes to the TV once it is up)
+#endif
     DMNativeStepBackForOpen(bundleID);   // (the app comes forward, as on a Mac: also when it is the one already in front behind Finder)
     DMPrewarmQuitClear(bundleID);   // (the user is opening it: off the quit set)
     if ([NSThread isMainThread] ? DMWindowedLaunch(bundleID) : NO) return;
@@ -436,6 +440,18 @@ static void DMOpenApp(NSString *bundleID) {
     });
 }
 MSBD_INTERNAL void MSBDOpenApp(NSString *bundleID) { DMOpenApp(bundleID); }
+#if MSBD_EXT15
+void MSBExt15OpenWindowed(NSString *bundle) { if (bundle.length) DMOpenApp(bundle); }   // (the TV's Dock: a not-running app opens in a window first)
+// (an app that opened one on the TV, or has moved there itself, leaves the iPad's screen: only while it is the full-screen app there)
+void MSBExt15IPadHome(NSString *front) {
+    UIApplication *ui = [UIApplication sharedApplication];
+    SEL goHome = NSSelectorFromString(@"_returnToHomeScreenWithCompletion:");
+    NSString *now = [DMFrontApp() bundleIdentifier];
+    BOOL go = front.length && [now isEqualToString:front] && [ui respondsToSelector:goHome];
+    DMLog([NSString stringWithFormat:@"[ext15] %@ went to the TV, or opened an app there: the iPad %@", front, go ? @"goes Home" : [NSString stringWithFormat:@"stays (%@ in front)", now ?: @"nothing"]]);
+    if (go) DMOwnHome(^{ ((void (*)(id, SEL, id))objc_msgSend)(ui, goHome, ^{}); });
+}
+#endif
 
 // The Home Screen folder that holds the jailbreak apps, found by what is inside it (so renaming it
 // does not matter): the folder with the most of Dopamine, TrollStore, Sileo, Zebra, Cydia.
@@ -567,6 +583,9 @@ static dispatch_block_t gAMPendingOpen;
 static NSString *gAMBarLast[2];
 static BOOL DMAMInFront(NSString *b) {
     if ([[DMActiveApp() bundleIdentifier] isEqualToString:b]) return YES;
+#if MSBD_EXT15
+    if (DM_EXT15 && b.length && ([gAMBarLast[0] isEqualToString:b] || [gAMBarLast[1] isEqualToString:b])) return YES;
+#endif
     return b.length && DMBarFrontTV() && ([gAMBarLast[0] isEqualToString:b] || [gAMBarLast[1] isEqualToString:b]);
 }
 
@@ -870,12 +889,18 @@ MSBD_MENU_BAR_SHARED void DMOpenAppOwnMenu(UIButton *btn) {
     NSString *barKey = nil; BOOL otherBar = NO;   // (B69: the app of this bar's own display -- its own menus; the iPad alone: the active app, as before)
     SBApplication *barApp = DMExternalScreenOf(btn) || DMBarFrontTV() ? DMBarFrontOfTitle(btn, &barKey, &otherBar) : nil;
     NSString *bundle = [(otherBar ? barApp : DMActiveApp()) bundleIdentifier];
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(btn)) { barApp = DMBarFrontOfTitle(btn, &barKey, &otherBar); bundle = [barApp bundleIdentifier]; }
+#endif
     // (309: View of ours with no app's answer to wait for -- Show Apps' Own Menus off, our own window or the Home Screen in front --: it opens at
     //  once, Fix View to First Page alone; the layout put it in, AppMenuRules.h MSBDAppMenuOursView. Our own window in front on the iPad's bar:
     //  the app behind it is still the active app, but the bar names our window, as the layout's front app, DMBarFrontToday)
     //  332 (review 329 309-F2): never on another display's bar -- the layout puts no View of ours there (AppMenuRules.h MSBDAppMenuOursView): its
     //  View is that display's app's own, also while one of our windows is the iPad's active one and that display is in use)
     BOOL ours = !DMExternalScreenOf(btn) && [menu isEqualToString:kMSBDAppMenuView] && (!gAMOn || !bundle.length || (!otherBar && DMNativeActiveApp() != nil));
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(btn)) ours = NO;   // (the iPadOS 15 TV desktop's bar, which DMExternalScreenOf does not count: its View is the TV app's own, also while a Finder window is the iPad's active one)
+#endif
     if (!ours && (!bundle.length || !gAMOn)) { if (kept) DMCloseOverlay(); return; }
     __weak UIView *weakFg = fg, *weakKept = kept;
     __weak UIButton *weakBtn = btn;
@@ -1260,7 +1285,11 @@ static void DMOpenFinderMenu(UIButton *btn) {
     if (gFinderOn) [finder addObject:[[DMRow alloc] initWithTitle:@"New Finder Window" enabled:YES handler:DMCloseThen(^{ DMFinderOpen(nil, YES); })]];
     if (DMFinderFront()) [finder addObject:[[DMRow alloc] initWithTitle:@"Empty Trash…" enabled:YES handler:DMCloseThen(^{ DMFinderWindow *f = DMFinderFront(); [f go:kFinderTrash]; [f emptyTrash]; })]];
     {
+#if MSBD_EXT15
+        DMRow *pinRow = (DM_EXT15 && MSBExt15IsTVView(btn)) ? nil : DMWindowPinMenuRow(nil, NO);
+#else
         DMRow *pinRow = DMWindowPinMenuRow(nil, NO);
+#endif
         if (pinRow) [finder addObject:pinRow];
     }
     NSMutableArray *apps = [NSMutableArray array];
@@ -1846,6 +1875,10 @@ MSBD_MENU_BAR_SHARED void DMOpenEditMenu(UIButton *btn) {
     (void)DMShortcutRow;
     if (DMTitleTapWithMenuOpen(btn)) return;
     BOOL onTV = DMExternalScreenOf(btn) != nil;   // (B69: our own windows are the iPad's; another display's bar is about its own app)
+#if MSBD_EXT15
+    BOOL tv15 = DM_EXT15 && MSBExt15IsTVView(btn);
+    if (tv15) onTV = YES;
+#endif
     UIPasteboard *pb = [UIPasteboard generalPasteboard];
     BOOL hasClip = pb.numberOfItems > 0;
     {
@@ -1857,6 +1890,9 @@ MSBD_MENU_BAR_SHARED void DMOpenEditMenu(UIButton *btn) {
     SBApplication *barApp = onTV || DMBarFrontTV() ? DMBarFrontOfTitle(btn, &barKey, &otherBar) : nil;
     SBApplication *targetApp = otherBar ? barApp : DMActiveApp();
     NSString *activeBundle = otherBar ? [barApp bundleIdentifier] : [DMActiveApp() bundleIdentifier];
+#if MSBD_EXT15
+    if (tv15) { targetApp = barApp; activeBundle = [barApp bundleIdentifier]; }
+#endif
     gDMRowsBarKey = otherBar && barKey.length ? barKey : nil; gDMRowsBarStuck = otherBar && !barKey.length;
     NSString *actBarKey = [gDMRowsBarKey copy];
     BOOL barStuck = gDMRowsBarStuck;
@@ -2013,6 +2049,9 @@ MSBD_MENU_BAR_SHARED void DMOpenGoMenu(UIButton *btn) {
         [places addObject:row];
     }
     NSMutableArray *items = [NSMutableArray array];
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(btn)) {} else   // (the iPadOS 15 TV desktop's bar: its app's, never the iPad's Finder window's rows)
+#endif
     if (DMFinderNamedInBar() && !DMExternalScreenOf(btn)) {   // (Finder's own rows: not for TextEdit, Activity Monitor or Display Settings -- audit M7 of 1.8.7.2; the iPad's bar's only, B69)
         DMFinderWindow *f = DMFinderMenuWindow();
         [items addObject:DMFinderRow(@"Back", @"⌘[", f, YES, ^(DMFinderWindow *w) { [w goBack]; })];
@@ -2141,6 +2180,159 @@ MSBD_MENU_BAR_SHARED void DMOpenVPNMenu(UIButton *btn) {
     })]];
     DMPresentMenu(btn, kVPNMenuLabelKey, kVPNMenuPillKey, items);
 }
+
+// ---- Keyboard Button in Status Bar (iPadOS 16-18): live stock menu & dictation action dispatch ----
+static const void *kPill16MenuLabelKey = &kPill16MenuLabelKey, *kPill16MenuPillKey = &kPill16MenuPillKey;
+
+@interface DMPill16Row : DMRow
+@property (nonatomic, strong) UIImageView *rightIconView;
+@end
+@implementation DMPill16Row
+- (void)setRightGlyph:(UIImage *)img {
+    if (!img) {
+        self.rightIconView.hidden = YES;
+        return;
+    }
+    if (!self.rightIconView) {
+        self.rightIconView = [[UIImageView alloc] initWithFrame:CGRectZero];
+        self.rightIconView.contentMode = UIViewContentModeScaleAspectFit;
+        self.rightIconView.userInteractionEnabled = NO;
+        [self addSubview:self.rightIconView];
+    }
+    self.rightIconView.image = [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    self.rightIconView.hidden = NO;
+    [self setNeedsLayout];
+    [self refresh];
+}
+- (void)refresh {
+    [super refresh];
+    if (self.rightIconView) {
+        BOOL lit = !self.highlightView.hidden;
+        self.rightIconView.tintColor = !self.enabled ? [UIColor tertiaryLabelColor]
+                                     : (lit ? [UIColor whiteColor] : [UIColor labelColor]);
+    }
+}
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    if (self.rightIconView && !self.rightIconView.hidden && self.rightIconView.image) {
+        CGSize sz = self.rightIconView.image.size;
+        CGFloat maxH = MSBDMenuTextScaled(DMMenuSize(), 16.0);
+        CGFloat maxW = MSBDMenuTextScaled(DMMenuSize(), 26.0);
+        CGFloat scale = 1.0;
+        if (sz.height > maxH && sz.height > 0.1) scale = MIN(scale, maxH / sz.height);
+        if (sz.width > maxW && sz.width > 0.1) scale = MIN(scale, maxW / sz.width);
+        CGFloat w = ceil(sz.width * scale), h = ceil(sz.height * scale);
+        self.rightIconView.frame = CGRectMake(self.bounds.size.width - 14.0 - w, round((self.bounds.size.height - h) / 2.0), w, h);
+        CGRect lf = self.label.frame;
+        CGFloat maxLabelRight = CGRectGetMinX(self.rightIconView.frame) - 8.0;
+        if (CGRectGetMaxX(lf) > maxLabelRight) {
+            lf.size.width = MAX(20.0, maxLabelRight - lf.origin.x);
+            self.label.frame = lf;
+        }
+    }
+}
+@end
+
+static id DMPill16SceneForPid(int pid, uint32_t sceneHash, NSString **outBundle) {
+    if (outBundle) *outBundle = nil;
+    if (pid <= 0) return nil;
+    __block id exactScene = nil, fallbackScene = nil;
+    __block NSString *exactBundle = nil, *fallbackBundle = nil;
+    Class mgrCls = objc_getClass("FBSceneManager");
+    id mgr = [mgrCls respondsToSelector:@selector(sharedInstance)] ? ((id (*)(id, SEL))objc_msgSend)(mgrCls, @selector(sharedInstance)) : nil;
+    SEL enumSel = NSSelectorFromString(@"enumerateScenesWithBlock:");
+    Method enumM = mgr ? class_getInstanceMethod(object_getClass(mgr), enumSel) : NULL;
+    const char *enc = enumM ? method_getTypeEncoding(enumM) : NULL;
+    if (enc && strstr(enc, "@?")) {
+        ((void (*)(id, SEL, void (^)(id, BOOL *)))objc_msgSend)(mgr, enumSel, ^(id sc, BOOL *stop) {
+            NSString *b = DMSceneClientBundle(sc);
+            if (!b.length || !DMBridgeSceneOK(sc, b)) return;
+            if (DMSceneClientPid(sc, b) != pid) return;
+            NSString *sid = nil;
+            @try { if ([sc respondsToSelector:@selector(identifier)]) sid = [sc valueForKey:@"identifier"]; } @catch (id e) {}
+            if (sceneHash != 0 && [sid isKindOfClass:[NSString class]] && sid.length && MSBDKeyboardPill16SceneHash(sid.UTF8String) == sceneHash) {
+                exactScene = sc; exactBundle = b;
+                if (stop) *stop = YES;
+                return;
+            }
+            if (!fallbackScene) { fallbackScene = sc; fallbackBundle = b; }
+        });
+    }
+    if (exactScene) { if (outBundle) *outBundle = exactBundle; return exactScene; }
+    if (fallbackScene) { if (outBundle) *outBundle = fallbackBundle; return fallbackScene; }
+    for (NSString *cand in @[[DMActiveApp() bundleIdentifier] ?: @"", @"com.apple.Spotlight"]) {
+        if (!cand.length) continue;
+        id sc = DMBridgeScene(cand);
+        if (sc && DMSceneClientPid(sc, cand) == pid) {
+            if (outBundle) *outBundle = cand;
+            return sc;
+        }
+    }
+    return nil;
+}
+
+MSBD_MENU_BAR_SHARED void DMPill16TapMicFromButton(UIButton *btn) {
+    (void)btn;
+    if (!gPill16Active || gPill16Pid <= 0) return;
+    NSString *bundle = nil;
+    id scene = DMPill16SceneForPid(gPill16Pid, gPill16SceneHash, &bundle);
+    if (!scene || !bundle.length) return;
+    DMBridgeSendTo(scene, bundle, MSBDABChanKeyboardPill, MSBDKeyboardPillActWord(MSBDKeyboardPillActTapMic, 0), nil, nil, nil);
+}
+
+MSBD_MENU_BAR_SHARED void DMPill16OpenMenuFromButton(UIButton *btn) {
+    if (!btn || DMTitleTapWithMenuOpen(btn)) return;
+    if (!gPill16Active || gPill16Pid <= 0) return;
+    NSString *bundle = nil;
+    int targetPid = gPill16Pid;
+    uint32_t targetHash = gPill16SceneHash;
+    id scene = DMPill16SceneForPid(targetPid, targetHash, &bundle);
+    if (!scene || !bundle.length) return;
+    __weak UIButton *weakBtn = btn;
+    NSString *bCopy = [bundle copy];
+    DMBridgeSendTo(scene, bCopy, MSBDABChanKeyboardPill, MSBDKeyboardPillActWord(MSBDKeyboardPillActAskMenu, 0), nil, dispatch_get_main_queue(), ^(NSArray<NSNumber *> *reports, NSData *answerData) {
+        (void)reports;
+        UIButton *b = weakBtn;
+        if (!b || !b.window || b.hidden || !answerData.length || answerData.length > MSBD_AB_MAX_DATA) return;
+        id plist = [NSPropertyListSerialization propertyListWithData:answerData options:NSPropertyListImmutable format:NULL error:nil];
+        if (![plist isKindOfClass:[NSDictionary class]]) return;
+        NSArray *rawRows = plist[@"r"];
+        if (![rawRows isKindOfClass:[NSArray class]] || !rawRows.count) return;
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSDictionary *r in rawRows) {
+            if (![r isKindOfClass:[NSDictionary class]]) continue;
+            if ([r[@"s"] isKindOfClass:[NSNumber class]] && [r[@"s"] boolValue]) {
+                if (items.count && items.lastObject != [NSNull null]) [items addObject:[NSNull null]];
+                continue;
+            }
+            NSString *title = [r[@"t"] isKindOfClass:[NSString class]] ? r[@"t"] : nil;
+            NSNumber *idxNum = [r[@"x"] isKindOfClass:[NSNumber class]] ? r[@"x"] : nil;
+            if (!title.length || !idxNum) continue;
+            BOOL enabled = ![r[@"e"] isKindOfClass:[NSNumber class]] || [r[@"e"] boolValue];
+            BOOL checked = [r[@"k"] isKindOfClass:[NSNumber class]] && [r[@"k"] boolValue];
+            uint32_t leafIdx = idxNum.unsignedIntValue;
+            DMPill16Row *row = [[DMPill16Row alloc] initWithTitle:title enabled:enabled handler:enabled ? DMCloseThen(^{
+                NSString *actBundle = nil;
+                id actScene = DMPill16SceneForPid(targetPid, targetHash, &actBundle);
+                if (actScene && actBundle.length) {
+                    DMBridgeSendTo(actScene, actBundle, MSBDABChanKeyboardPill, MSBDKeyboardPillActWord(MSBDKeyboardPillActPerformLeaf, leafIdx), nil, nil, nil);
+                }
+            }) : nil];
+            row.checked = checked;
+            NSData *imgData = [r[@"i"] isKindOfClass:[NSData class]] ? r[@"i"] : nil;
+            NSNumber *imgScale = [r[@"is"] isKindOfClass:[NSNumber class]] ? r[@"is"] : nil;
+            if (imgData.length) {
+                CGFloat sc = (imgScale && imgScale.doubleValue >= 1.0) ? imgScale.doubleValue : 2.0;
+                UIImage *glyph = [UIImage imageWithData:imgData scale:sc];
+                if (glyph) [row setRightGlyph:glyph];
+            }
+            [items addObject:row];
+        }
+        while (items.lastObject == [NSNull null]) [items removeLastObject];
+        if (!items.count) return;
+        DMPresentMenu(b, kPill16MenuLabelKey, kPill16MenuPillKey, items);
+    });
+}
 // Disconnect from the VPN menu. A VPN with Connect On Demand (a VPN app's auto-connect) comes straight back when only its connection is stopped
 // (0.4 s on the M1), and the public NEVPNManager cannot save another app's configuration ("configuration type is wrong"). Settings' own
 // configuration store (NEConfigurationManager, private; SpringBoard can load it -- checked on the iPad 2) is used to turn On Demand off first, as
@@ -2229,8 +2421,18 @@ MSBD_MENU_BAR_SHARED void DMOpenAppMenu(UIButton *btn) {
     }
     {   // (another display's bar: its own window, by its key -- the Stage Manager engine; the other engines can't reach a TV's app: greyed)
         NSString *own = otherBar ? barKey : nil;
+#if MSBD_EXT15
+        // (the iPadOS 15 TV desktop's bar: Minimize is about the TV's active window. A row's action runs 0.15 s after the click, DMCloseThen, when DMActiveApp
+        //  no longer answers with the TV's app -- so DMMinimizeActiveApp minimized the iPad's front app from the TV's menu)
+        if (DM_EXT15 && MSBExt15IsTVView(btn)) [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ MSBExt15TVWindowAction(@"min"); })]];
+        else
+#endif
         [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })]];
+#if MSBD_EXT15
+        DMRow *pinRow = (DM_EXT15 && MSBExt15IsTVView(btn)) ? nil : DMWindowPinMenuRow(barKey, otherBar);
+#else
         DMRow *pinRow = DMWindowPinMenuRow(barKey, otherBar);
+#endif
         if (pinRow) [items addObject:pinRow];
     }
     [items addObject:[NSNull null]];

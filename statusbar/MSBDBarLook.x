@@ -476,6 +476,9 @@ static BOOL DMBackgroundWanted(void) {
     if (gBgMode == DMBackgroundOff) return NO;
     return !DMColorBarActive();
 }
+#if MSBD_EXT15
+BOOL MSBExt15BarHasBackground(void) { return DMBackgroundWanted(); }   // (the iPadOS 15 TV desktop: its bar's own tint only where ours draws no background)
+#endif
 
 // A solid background behind the status bar's contents, and the text on it (1.8.7.5 WHITEBAR, KT 14 Nov: "if I make the status bar white, the
 // text doesnt go black so it becomes a white bar"; the rule: common/BarBackground.h). A light chosen colour is always the background, and when
@@ -746,7 +749,7 @@ MSBD_MENU_BAR_SHARED void DMApplyBarItemColor(UIView *fg, UIColor *c, BOOL backg
         c = DMBarItemColor(fg, time) ?: c;
     }
     const void *labels[] = { kLogoKey, kAppLabelKey, kFileLabelKey, kEditLabelKey, kViewLabelKey, kGoLabelKey, kWinLabelKey, kDispLabelKey, kAudioLabelKey, kDateProxyKey, DM_AM_LABELS };
-    const void *icons[] = { kSpotIconKey, kWiFiIconKey, kVPNIconKey, kMuteIconKey, kSSHIconKey, kCCIconKey, kStripPrevIconKey, kStripNextIconKey };
+    const void *icons[] = { kSpotIconKey, kWiFiIconKey, kVPNIconKey, kMuteIconKey, kSSHIconKey, kCCIconKey, kStripPrevIconKey, kStripNextIconKey, kPill16KBIconKey, kPill16MicIconKey };
     for (size_t i = 0; i < sizeof labels / sizeof labels[0]; i++) {
         UILabel *l = objc_getAssociatedObject(fg, labels[i]);
         if ([l isKindOfClass:[UILabel class]] && ![l.textColor isEqual:c]) l.textColor = c;
@@ -945,6 +948,10 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
     DMBattLockLayout(fg);   // (the Control Center icon goes the same way, and the battery is iOS's own there: BatteryMenu.h)
     DMAirPodsLockLayout(fg);   // (and the AirPods item is iPadOS's own there too: AirPodsMenu.h)
     DMLAHidePills(fg);      // (and the Live Activities' pills: the Lock Screen shows the activities itself -- LiveActivities.h)
+    ((UIView *)objc_getAssociatedObject(fg, kPill16KBIconKey)).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(fg, kPill16KBButtonKey)).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(fg, kPill16MicIconKey)).hidden = YES;
+    ((UIView *)objc_getAssociatedObject(fg, kPill16MicButtonKey)).hidden = YES;
     UIView *prevTrail = objc_getAssociatedObject(fg, kTrailShiftKey);
     if (prevTrail && prevTrail != trailing) prevTrail.transform = CGAffineTransformIdentity;
     objc_setAssociatedObject(fg, kTrailShiftKey, trailing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -975,7 +982,7 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
             CGFloat w = ceil(muteIcon.image.size.width), h = ceil(muteIcon.image.size.height);
             left -= 8.0 * k + w;
             CGFloat midY = [trailing convertPoint:CGPointMake(0, CGRectGetMidY(trailing.bounds)) toView:fg].y;
-            muteIcon.frame = DMBarRect(fg, rtl, CGRectMake(left, round(midY - h / 2.0), w, h));
+            muteIcon.frame = DMBarRect(fg, rtl, CGRectMake(left, MSBD_BAR_TOP(fg, midY - h / 2.0), w, h));
             [fg bringSubviewToFront:muteIcon];
         }
     }

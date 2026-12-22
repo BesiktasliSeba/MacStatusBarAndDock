@@ -4,7 +4,7 @@
 # mode 755), so it read "not installed". The battery menu's Charge Limit job (BatteryMenu.h DMBattChargeJob) and the root helper the engine
 # respring question waits for (StatusBar.x DMEngineHelperInstalled, the same folder). The X_OK checks left in SpringBoard's code ask a real
 # permission: sbreload's before it is started (where it may not be, 18, the respring goes SpringBoard's own way), a folder's search permission
-# (Finder, Downloads), and the battery menu's debug probe.
+# (Finder, a subfolder in the menu of Drop into Nested Folders, Downloads), and the battery menu's debug probe.
 set -e
 cd "$(dirname "$0")"
 fails=0
@@ -23,7 +23,7 @@ check "  ... and the battery menu's Charge Limit rows for the job the same way" 
 check "no exec check of a file of ours in /var/jb/usr/libexec in SpringBoard's code" \
   "! sbcode 'X_OK' | grep -q 'libexec\\|MSBD_BATT_CHARGE_JOB, X_OK) =='"
 check "the X_OK checks left in SpringBoard's code are the known ones (a new one: read installed files from their mode, or add it here with its reason)" \
-  "[ \"\$(sbcode 'X_OK)' | cut -d: -f1 | sort | uniq -c | awk '{print \$2\"=\"\$1}' | tr '\n' ' ')\" = '../dock/Downloads.m=1 ../statusbar/MSBDNativeWindowFinder.m=3 ../statusbar/MSBDSystemMenus.m=1 ../statusbar/StatusBar.x=1 ' ] \
-   && grep -q 'int err = access(sbreload, X_OK) == 0 ? 0 : errno;' $SB && [ \$(grep -c 'access([^)]*R_OK | X_OK) != 0' ../statusbar/MSBDNativeWindowFinder.m) = 3 ] \
+  "[ \"\$(sbcode 'X_OK)' | cut -d: -f1 | sort | uniq -c | awk '{print \$2\"=\"\$1}' | tr '\n' ' ')\" = '../dock/Downloads.m=1 ../statusbar/MSBDNativeWindowFinder.m=4 ../statusbar/MSBDSystemMenus.m=1 ../statusbar/StatusBar.x=1 ' ] \
+   && grep -q 'int err = access(sbreload, X_OK) == 0 ? 0 : errno;' $SB && [ \$(grep -c 'access([^)]*R_OK | X_OK) != 0' ../statusbar/MSBDNativeWindowFinder.m) = 4 ] \
    && grep -q 'access(p.fileSystemRepresentation, R_OK | W_OK | X_OK) != 0' ../dock/Downloads.m && awk '/^static BOOL DMBattTrigger/,/^}/' $B | grep -q 'int x = access(MSBD_BATT_CHARGE_JOB, X_OK), ex = errno;'"
 [ $fails = 0 ] && echo "test-sbexeccheck: wiring checks pass" || { echo "test-sbexeccheck: wiring checks FAILED"; exit 1; }

@@ -131,6 +131,10 @@ static TickWorld TW;
 static BOOL DMSpotlightShown(void) { return TW.spot; }
 static id DMSBManager(const char *cls) { return @"the lock screen manager"; }
 static BOOL DMLockUp(id mgr) { return TW.lock; }
+// (MacDesktop beta, debug builds: the tick's block asks whether the open menu is on the iPadOS 15 TV desktop; this model has no such desktop)
+static BOOL gMSBExt15Armed;
+#define DM_EXT15 gMSBExt15Armed
+static BOOL MSBExt15IsTVView(UIView *v) { return NO; }
 static id DMControlCenterController(void) { return @"cc"; }
 static NSString *DMBoolStr(id obj, NSString *name) { return TW.ccPresented ? @"Y" : @"N"; }
 

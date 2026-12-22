@@ -10,6 +10,9 @@ MacStatusBarPrefs_FILES = MSBRootListController.m MSBGoAppsController.m MSBAckno
 MacStatusBarPrefs_FRAMEWORKS = UIKit PhotosUI ImageIO UniformTypeIdentifiers   # (PhotosUI, ImageIO, UniformTypeIdentifiers: Desktop Picture's gallery and its pickers, MSBWallpaperController.m)
 MacStatusBarPrefs_PRIVATE_FRAMEWORKS = Preferences
 MacStatusBarPrefs_INSTALL_PATH = /Library/PreferenceBundles
-MacStatusBarPrefs_CFLAGS = -fobjc-arc
+# (the iPadOS 15 desktop on an external display: common/ext15.mk)
+MSBD_EXT15_ROOT = ../..
+include $(MSBD_EXT15_ROOT)/common/ext15.mk
+MacStatusBarPrefs_CFLAGS = -fobjc-arc $(MSBD_EXT15_CFLAGS)
 
 include $(THEOS_MAKE_PATH)/bundle.mk

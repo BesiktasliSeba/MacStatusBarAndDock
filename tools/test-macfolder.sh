@@ -81,7 +81,7 @@ run() {   # $1 MSBDNativeWindowFinder.m, $2 Desktop.h, $3 StatusBar.x, $4 rules,
   fn "$D" "$D_M" > "$d/mf-desktop.inc"
   if [ "$M" != "$M0" ] || [ "$P" != "$P0" ]; then
     mkdir -p "$d/statusbar"; ln -s "$(cd ../common && pwd)" "$d/common"
-    cp ../statusbar/MSBDNativeWindowFinder.h "$P" ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h "$P" ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  module did not build"; return 99; }
     m11_o="$d/m11.o"

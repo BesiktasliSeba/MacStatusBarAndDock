@@ -26,6 +26,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #import "../common/DriveStorageState.h"
 #import "../common/DriveEject.h"
 #import "../common/HookTypes.h"
+#import "../statusbar/macstatusbarprefs/MSBSettingsStack.h"   // (the drive page's entry in Settings' stack: itself on 15-17, its hosting controller on 18)
 
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)
 
@@ -76,6 +77,18 @@ static NSString *const kSDDriveInfoKey     = @"msbdDriveInfo";
 static NSString *const kSDDetailRowValKey  = @"msbdRowVal";
 static NSString *const kSDDetailIsEjectKey = @"msbdIsEject";
 static NSString *const kSDDetailIsBarKey   = @"msbdIsBar";
+
+static void SDLog(NSString *line) {   // (debug builds only, with /tmp/macsettings-debug, as BatteryHealthLink.x; never a drive's name or path)
+#if DEBUG
+    if (access("/tmp/macsettings-debug", F_OK) != 0) return;
+    FILE *f = fopen("/tmp/macsettings.log", "a");
+    if (!f) return;
+    fprintf(f, "storagedrives: %s\n", line.UTF8String);
+    fclose(f);
+#else
+    (void)line;
+#endif
+}
 
 static BOOL SDEnabled(void) {
 #if !MSBD_SI_DRIVES
@@ -727,6 +740,7 @@ static dispatch_queue_t gSDEjectQueue;
     NSString *_source;
     NSDictionary *_lastShownModel;
     BOOL _ejecting;
+    BOOL _ejected;   // (the helper ejected this page's drive: the page closes, whatever the mount table still lists)
 }
 
 - (NSDictionary *)sdCurrentModel {
@@ -771,10 +785,9 @@ static dispatch_queue_t gSDEjectQueue;
             if (!strongSelf) return;
             strongSelf->_ejecting = NO;
             if ([line hasPrefix:@"ok"]) {
+                strongSelf->_ejected = YES;
                 SDRefreshAllPages();
-                if (strongSelf.navigationController.topViewController == strongSelf) {
-                    [strongSelf.navigationController popViewControllerAnimated:YES];
-                }
+                [strongSelf sdRefreshFromState];   // (closes the page if the line above did not; a page already closing is left alone)
                 return;
             }
             [strongSelf reloadSpecifiers];
@@ -920,22 +933,39 @@ static dispatch_queue_t gSDEjectQueue;
     return cell;
 }
 
+// The drive is gone (unplugged or ejected): this page closes, back to the page under it (iPad Storage). The stack is read through this page's entry
+// in it (MSBSettingsStack.h): the page itself on 15 to 17; on 18 Settings' navigation is SwiftUI's and the entry is the hosting controller around
+// the page. Until 1.9.1.1 the page looked for itself in the stack, where it never is on 18, so there it stayed open with its drive gone.
+// One change to the stack at a time: with a slide or a rotation running, looked at again one turn after it ends (on 18 SwiftUI takes a change into
+// its own record of the stack only as UIKit shows it, MSBAppSizesController.m). A pop, never setViewControllers, which that record is not told of.
+- (void)sdClosePage {
+    UINavigationController *nav = self.navigationController;
+    if (!nav || !self.view.window) return;   // (closed already, or not up yet: viewDidAppear looks again)
+    id<UIViewControllerTransitionCoordinator> moving = nav.transitionCoordinator;
+    if (moving) {
+        SDLog(@"drive page: its drive is gone, a transition is running, looked at again after it");
+        __weak MSBDStorageDriveDetailController *weakSelf = self;
+        [moving animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> ctx) {
+            (void)ctx;
+            dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf sdRefreshFromState]; });
+        }];
+        return;
+    }
+    UIViewController *entry = MSBSSEntryOf(self, nav);
+    NSArray<UIViewController *> *stack = nav.viewControllers;
+    NSUInteger at = [stack indexOfObjectIdenticalTo:entry];
+    SDLog([NSString stringWithFormat:@"drive page: its drive is gone, entry %@ at %ld of %lu", NSStringFromClass([entry class]),
+           at == NSNotFound ? -1L : (long)at, (unsigned long)stack.count]);
+    if (at == NSNotFound || at == 0) return;
+    if (self.presentedViewController) [self dismissViewControllerAnimated:NO completion:nil];
+    [nav popToViewController:stack[at - 1] animated:YES];
+}
+
 - (void)sdRefreshFromState {
     if (!self.isViewLoaded) return;
-    NSDictionary *now = [self sdCurrentModel];
+    NSDictionary *now = _ejected ? nil : [self sdCurrentModel];
     if (!now) {
-        if (self.presentedViewController) [self dismissViewControllerAnimated:NO completion:nil];
-        if (self.navigationController) {
-            if (self.navigationController.topViewController == self) {
-                [self.navigationController popViewControllerAnimated:YES];
-            } else {
-                NSMutableArray *vcs = [self.navigationController.viewControllers mutableCopy];
-                if ([vcs containsObject:self]) {
-                    [vcs removeObjectIdenticalTo:self];
-                    [self.navigationController setViewControllers:vcs animated:NO];
-                }
-            }
-        }
+        [self sdClosePage];
         return;
     }
     if (![_lastShownModel isEqualToDictionary:now]) {
@@ -947,6 +977,15 @@ static dispatch_queue_t gSDEjectQueue;
     [super viewWillAppear:animated];
     SDNotePageAppeared(self, YES);
     [self sdRefreshFromState];
+}
+
+// (a drive gone while this page was still sliding in: closed once the page is up, a turn later, as the stack has settled by then. Watched again
+//  too, should a viewDidDisappear have come in between: a page not watched never hears that its drive went)
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    SDNotePageAppeared(self, NO);
+    __weak MSBDStorageDriveDetailController *weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf sdRefreshFromState]; });
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -1237,6 +1276,9 @@ static UIViewController *SDFindVisibleVC(UIViewController *vc, Class cls, int de
 
 static void SDRefreshAllPages(void) {
     if (!SDEnabled()) return;
+#if DEBUG
+    SDLog([NSString stringWithFormat:@"refresh: %lu page(s) watched", (unsigned long)gSDActiveControllers.allObjects.count]);
+#endif
 
     Class classicCls = objc_getClass("STStorageController");
     Class swiftCls = objc_getClass("StorageSettingsUIWrapper");

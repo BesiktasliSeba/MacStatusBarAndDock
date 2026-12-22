@@ -310,6 +310,9 @@ static void DMNativeStepBackForOpen(NSString *what);   // (an app or link opened
 // openSensitiveURL is a synchronous round trip; on the main thread it froze
 // SpringBoard for a moment, so it always runs in the background.
 static void DMOpenURL(NSString *urlString, NSString *tag) {
+#if MSBD_EXT15
+    if (DM_EXT15 && [NSThread isMainThread] && [urlString hasPrefix:@"prefs:"]) MSBExt15AfterTVMenuOpen(@"com.apple.Preferences");   // (a Settings page from a TV menu: Settings on the TV)
+#endif
     DMNativeStepBackForOpen(tag);   // (the app the link opens comes forward, the one already in front behind Finder too)
     urlString = MSBDSettingsLink(urlString);   // (a link into our Settings pages as Settings' root list needs it: iPadOS 18's is in General, common/SettingsRoot.h)
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -718,13 +721,13 @@ static void DMLoadPrefs(void) {
         if (pw) CFRelease(pw);
         DMPrewarmAppsSet(MSBDPrewarmAppsOn(stored, MSBDPrewarmRAM()) != 0);
     }
-    {   // Keyboard Button in Status Bar (iPadOS 15 only: common/KeyboardPillRule.h): on unless switched off where it is offered (new installs
-        // and updates that never touched the switch; any stored choice stays); on 16 and later the switch is not offered and stays off
+    {   // Keyboard Button in Status Bar (iPadOS 15-18: common/KeyboardPillRule.h): on unless switched off across supported iPadOS versions
         BOOL tidy = YES;
         CFPropertyListRef pillRef = CFPreferencesCopyValue(CFSTR("tidyKeyboardPill"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         if (pillRef) { if (CFGetTypeID(pillRef) == CFBooleanGetTypeID()) tidy = CFBooleanGetValue(pillRef); CFRelease(pillRef); }
         gTidyKeyboardPill = MSBDKeyboardPillOn(tidy, [NSProcessInfo processInfo].operatingSystemVersion.majorVersion);
     }
+    DMPill16ApplyPref(gTidyKeyboardPill && !gStockBar);
     {   // Window Size (Windows & Multitasking, 1.8.0 item 4): "small" / "large" stored; never set (the default, never written) or anything else Default
         CFPropertyListRef ws = CFPreferencesCopyValue(CFSTR(kMSBDWindowSizeKey), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         int size = MSBDWindowSizeFromStored(ws);
@@ -1433,6 +1436,7 @@ static void DMTickBody(void) {
     }
     DM_PERF("t-level", DMApplyWindowLevel());
     DMStartClockBalanceIfNeeded();
+    DMPill16Publish();   // (iPadOS 16-18's keyboard button: a bar that faded without a layout)
     DM_PERF("t-save", DMSaveWindowState());
     // DEVELOPMENT AID: while /tmp/macstatusbar-dim exists the screen is held at its lowest brightness (a respring puts it back up)
     if (DMTestFlag("/tmp/macstatusbar-dim") && [UIScreen mainScreen].brightness > 0.02) {
@@ -1547,6 +1551,14 @@ static void DMTickBody(void) {
         BOOL coverNow = gOverlay && DMCoverSheetShown();
         gOverlayOpenedOverCover = MSBDCoverSheetStillFromOpen(coverNow, gOverlayOpenedOverCover);
         BOOL appSwitcher = NO;   // (iPadOS's App Switcher closes with the switchers' one close, DMCloseMenusForSwitcher: 1.8.8.2 B71)
+#if MSBD_EXT15
+        // (the iPadOS 15 TV desktop: this rule takes the menu and the system UI to share one display. Spotlight, Control Center, the App Switcher or
+        //  Notification Center on the iPad closed every menu opened on the TV ~0.4 s later. A menu on the TV closes only for the Lock Screen: the TV
+        //  desktop hides then anyway)
+        if (DM_EXT15 && gOverlay && MSBExt15IsTVView(gOverlay)) {
+            if (DMLockUp(DMSBManager("SBLockScreenManager"))) systemUI = @"the Lock Screen";
+        } else
+#endif
         if (gOverlay) {
             if (DMSwitcherVisible()) { systemUI = @"the App Switcher"; appSwitcher = YES; }
             else if (ccActive) systemUI = @"Control Center";
@@ -1787,6 +1799,11 @@ static void DMDiagHooks(void) {
 // ---- Stage Manager engine helpers (tail) ----
 static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of %ctor, its returns too: the cleanup of its first line)
 #include "../common/DndSwitchShim.h"   // (a WORKAROUND for another tweak's Do Not Disturb listener, GitHub #14 crash 4: see there)
+#if DEBUG
+#define MSBD_FOLDER_PUSH_NOTE(location, given, kept) DMLog([NSString stringWithFormat:@"[folderpush] %@: completion %s %p, handed on as %s %p", location, \
+    (given) ? object_getClassName(given) : "none", (__bridge const void *)(given), (kept) ? object_getClassName(kept) : "none", (__bridge const void *)(kept)])
+#endif
+#include "../common/FolderPushGuard.h"   // (a WORKAROUND for another tweak's folder push, which keeps its caller's block without copying it: see there)
 %ctor {
     BOOL inCtor __attribute__((cleanup(DMCtorOver), unused)) = gDMInCtor = YES;   // (SpringBoard's start: no UIKit screens or windows from here, gDMInCtor)
 #if DEBUG
@@ -1812,6 +1829,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         BOOL enabled = !v || (CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v));
         if (v) CFRelease(v);
         if (!enabled) {   // switched off: Aerial 5.0's own settings (held while it was our engine) go back to the user's
+            DMPill16ApplyPref(NO);
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMPointerAnimSync(NO, @"Mac Status Bar is switched off"); });   // (and Pointer Animations)
             MSBDSpotlightPublishOff();   // (nothing of ours in Spotlight either)
             DMPrewarmBlockOff(@"Mac Status Bar is switched off");   // (and no prewarm refused for a quit set nothing keeps now)
@@ -1823,6 +1841,10 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     // Another tweak's class named DndSwitch, a Do Not Disturb listener without the listener's method (common/DndSwitchShim.h, a WORKAROUND): given an
     // empty one once, at the first turn of the main queue, when SpringBoard has loaded its libraries (never from here: dyld's loading). Either bar style.
     if (!DMCtorSkip("dndswitch")) dispatch_async(dispatch_get_main_queue(), ^{ MSBDDndShimResult r = MSBDDndSwitchShim(); DMLog([NSString stringWithFormat:@"[dndswitch] %s", MSBDDndShimText(r)]); });
+    // Another tweak's SpringBoard folder push that keeps its caller's completion block without copying it (common/FolderPushGuard.h, a WORKAROUND): a
+    // controller's HOME button, which opens the App Library's games, crashed SpringBoard. At the first turn of the main queue, after every tweak's
+    // constructor, so that the guard is the outermost. Either bar style.
+    if (!DMCtorSkip("folderpush")) dispatch_async(dispatch_get_main_queue(), ^{ MSBDFolderPushResult r = MSBDFolderPushGuardInstall(); DMLog([NSString stringWithFormat:@"[folderpush] %s", MSBDFolderPushText(r)]); });
     gStockStored = gStockBar = DMStockBarSwitch();   // "Use Stock Status Bar": decided once, before anything is hooked
     DMStockPublish();
     if (!DMCtorSkip("chargequiet")) MSBDChargeQuietInit();   // (the end of the Charge Limit's adapter cut kept quiet, with either bar style: ChargeQuiet.x)
@@ -1840,7 +1862,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("webapphome")) MSBDWebAppHomeInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
-    if (gStockBar) { MSBDSpotlightPublishOff(); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
+    if (gStockBar) { MSBDSpotlightPublishOff(); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
     if (!DMCtorSkip("barsize")) DMBarSizeInit();   // (Menu Bar Size, 1.7.3: iOS's bar at Medium / Large, before SpringBoard makes its first bar; Small: nothing)
     // (the status bar hooks go on the classes SpringBoard's bar uses: 15/16 UIKit's, the same as a plain %init; 17+ SystemStatusUI's, DMSBClass)
     if (!DMCtorSkip("mainhooks")) {
@@ -1900,6 +1922,9 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("scrollturn")) DMScrollTurnInit();   // (a trackpad's scroll in our turned menus and windows: up is up, DMScrollDeltaToFixed)
     if (!DMCtorSkip("ccstyle")) DMCCStyleInit();   // (Control Center Style: the style published for Settings, followed as our settings change -- CCStyleSB.h)
     if (!DMCtorSkip("todaynotifications")) DMTNWatchInit();   // (the Today panel's notifications box: when the Cover Sheet's list changes)
+#if MSBD_EXT15
+    if (!DMCtorSkip("ext15")) MSBExt15Init(^(NSString *line) { DMLog(line); });   // (iPadOS 15: Settings > Desktop > Displays > Extend to External Display, off by default; Ext15Desktop.m; nothing on 16-18)
+#endif
 #if DEBUG
     DMTNTestInit();   // (tests: our own test notifications)
 #endif

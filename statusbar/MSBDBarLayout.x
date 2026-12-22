@@ -133,11 +133,295 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/BarAutoHide.h"
 #include "../common/MenuArrow.h"
 #include "../common/BarReveal.h"
+#include "../common/KeyboardPillRule.h"
 #include "../common/Diag.h"
 #pragma clang diagnostic pop
 #import "MSBDMenuBarCore.h"
 #import "MSBDMenuBar.h"
 #import "MSBDMenuBarInternal.h"
+MSBD_INTERNAL BOOL (*MSBDWin_gTidyKeyboardPill_ref(void));
+#ifndef gTidyKeyboardPill
+#define gTidyKeyboardPill (*MSBDWin_gTidyKeyboardPill_ref())
+#endif
+// (382f: where the status icons start in the bar's leading coordinates, left-to-right and right-to-left: the 16-18 keyboard button's place.
+//  gStatusIconsLeft stays the iPadOS 15 pill's, 0 right-to-left.)
+static CGFloat gPill16IconsLead = 0.0;
+
+// ---- Keyboard Button in Status Bar (iPadOS 16-18): status-bar buttons & state ----
+MSBD_MENU_BAR_SHARED const void *kPill16KBIconKey = &kPill16KBIconKey;
+MSBD_MENU_BAR_SHARED const void *kPill16KBButtonKey = &kPill16KBButtonKey;
+MSBD_MENU_BAR_SHARED const void *kPill16MicIconKey = &kPill16MicIconKey;
+MSBD_MENU_BAR_SHARED const void *kPill16MicButtonKey = &kPill16MicButtonKey;
+static int gPill16SwitchTok = -1;
+static int gPill16StateTok = -1;
+static uint64_t gPill16LastPublishedSwitch = UINT64_MAX;
+static BOOL gPill16SwitchOn = NO;
+MSBD_MENU_BAR_SHARED BOOL gPill16Active = NO;
+MSBD_MENU_BAR_SHARED BOOL gPill16HasMic = NO;
+MSBD_MENU_BAR_SHARED BOOL gPill16Dictating = NO;
+MSBD_MENU_BAR_SHARED int gPill16Pid = 0;
+MSBD_MENU_BAR_SHARED uint32_t gPill16SceneHash = 0;
+static int gPill16NotchCount = 0;
+static double gPill16NotchLo[4];
+static double gPill16NotchHi[4];
+
+static void DMPill16SetNotches(int n, const double *lo, const double *hi) {
+    if (n < 0 || !lo || !hi) n = 0;
+    if (n > 4) n = 4;
+    gPill16NotchCount = n;
+    for (int i = 0; i < n; i++) { gPill16NotchLo[i] = lo[i]; gPill16NotchHi[i] = hi[i]; }
+}
+
+@interface DMPill16BarTarget : NSObject
+- (void)openMenu:(UIButton *)btn;
+- (void)tapMic:(UIButton *)btn;
+@end
+@implementation DMPill16BarTarget
+- (void)openMenu:(UIButton *)btn { DMPill16OpenMenuFromButton(btn); }
+- (void)tapMic:(UIButton *)btn { DMPill16TapMicFromButton(btn); }
+@end
+static DMPill16BarTarget *gPill16BarTarget = nil;
+
+static void DMPill16ShowIn(UIView *fg, BOOL shown) {
+    ((UIView *)objc_getAssociatedObject(fg, kPill16KBIconKey)).hidden = !shown;
+    ((UIView *)objc_getAssociatedObject(fg, kPill16KBButtonKey)).hidden = !shown;
+    ((UIView *)objc_getAssociatedObject(fg, kPill16MicIconKey)).hidden = !shown || !gPill16HasMic;
+    ((UIView *)objc_getAssociatedObject(fg, kPill16MicButtonKey)).hidden = !shown || !gPill16HasMic;
+}
+
+// The bar's word to the apps: the switch, and for which app's window our button is on screen right now. One look over every bar of ours, after each
+// layout and in the watcher's tick (a bar may fade without a layout): Split View can have a bar over each half, and a bar nobody sees lays itself
+// out too. The widest one on screen with the button placed (its icon's tag: for whom) shows it. None of them -- no room, another app's name, no
+// clock (the half without it, after the halves change places), locked, hidden, gone -- names nobody, and the app keeps iPadOS's own button.
+// (Each bar used to say "there is room" to every app, and said nothing when its layout ended early: an app hid its button for a bar that drew none.)
+MSBD_MENU_BAR_SHARED void DMPill16Publish(void) {
+    uint64_t typing = gPill16SwitchOn && gPill16Active ? MSBDKeyboardPill16Who(gPill16Pid, gPill16SceneHash) : 0ULL;
+    UIView *best = nil;
+    if (typing) for (UIView *fg in gCopies.allObjects) {
+        UIView *kb = objc_getAssociatedObject(fg, kPill16KBIconKey);
+        if (!kb || (uint64_t)kb.tag != typing) continue;
+        BOOL seen = fg.window && !fg.window.hidden && DMEffectiveAlpha(fg) >= 0.05;
+        BOOL better = seen && (!best || fg.bounds.size.width > best.bounds.size.width + 0.5);
+        if (better && best) DMPill16ShowIn(best, NO);
+        if (better) best = fg;
+        DMPill16ShowIn(fg, better || !seen);
+    }
+#if DEBUG
+    if (gPill16SwitchOn) {   // (every bar of ours, whenever anything about it changes)
+        static NSString *toldBars = nil;
+        NSMutableString *o = [NSMutableString stringWithFormat:@"typing pid %d scene %u", gPill16Active ? gPill16Pid : 0, gPill16SceneHash];
+        for (UIView *fg in gCopies.allObjects) {
+            UIView *kb = objc_getAssociatedObject(fg, kPill16KBIconKey);
+            [o appendFormat:@"; %@ %p %.0f pt at %.0f, window hidden %d, alpha %.2f, %@, placed %d, shown %d%@", NSStringFromClass([fg.window class]), fg, fg.bounds.size.width,
+             [fg convertPoint:CGPointZero toView:nil].x, !fg.window || fg.window.hidden, DMEffectiveAlpha(fg), objc_getAssociatedObject(fg, @selector(DMPill16Publish)) ?: @"no layout",
+             typing && (uint64_t)kb.tag == typing, kb && !kb.hidden, fg == best ? @" NAMED" : @""];
+        }
+        if (![toldBars isEqualToString:o]) { toldBars = [o copy]; DMLog([@"[kbpill16] bars: " stringByAppendingString:o]); }
+    }
+#endif
+    uint64_t want = MSBDKeyboardPillSwitchPack(gPill16SwitchOn ? true : false, best ? typing : 0ULL);
+    if (gPill16SwitchTok == -1) {
+        int tok = -1;
+        if (notify_register_check(kMSBDKeyboardPillSwitchNotify, &tok) == NOTIFY_STATUS_OK && tok != -1) gPill16SwitchTok = tok;
+    }
+    if (gPill16SwitchTok == -1) return;
+    if (want == gPill16LastPublishedSwitch) return;
+    gPill16LastPublishedSwitch = want;
+    notify_set_state(gPill16SwitchTok, want);
+    notify_post(kMSBDKeyboardPillSwitchNotify);
+}
+
+static void DMPill16SyncState(void) {
+    if (!MSBDKeyboardPillAppBridgeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion) || !gTidyKeyboardPill || gStockBar) {
+        gPill16Active = NO; gPill16HasMic = NO; gPill16Dictating = NO; gPill16Pid = 0; gPill16SceneHash = 0;
+        return;
+    }
+    if (gPill16StateTok == -1) {
+        int tok = -1;
+        if (notify_register_dispatch(kMSBDKeyboardPill16StateNotify, &tok, dispatch_get_main_queue(), ^(int t) {
+            (void)t;
+            DMPill16SyncState();
+            for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];
+        }) == NOTIFY_STATUS_OK && tok != -1) gPill16StateTok = tok;
+    }
+    if (gPill16StateTok == -1) {
+        gPill16Active = NO; gPill16HasMic = NO; gPill16Dictating = NO; gPill16Pid = 0; gPill16SceneHash = 0;
+        return;
+    }
+    uint64_t word = 0;
+    int pid = 0;
+    uint32_t sh = 0;
+    bool hasMic = false, dictating = false;
+    if (notify_get_state(gPill16StateTok, &word) == NOTIFY_STATUS_OK && MSBDKeyboardPill16Unpack(word, &pid, &sh, &hasMic, &dictating)) {
+        if (pid == (int)getpid() || kill(pid, 0) == 0 || errno != ESRCH) {
+            gPill16Active = YES;
+            gPill16Pid = pid;
+            gPill16SceneHash = sh;
+            gPill16HasMic = hasMic ? YES : NO;
+            gPill16Dictating = dictating ? YES : NO;
+            return;
+        }
+        notify_set_state(gPill16StateTok, 0ULL);
+    }
+    gPill16Active = NO; gPill16HasMic = NO; gPill16Dictating = NO; gPill16Pid = 0; gPill16SceneHash = 0;
+}
+
+// What else is drawn in the bar before the status icons' start (iconsLeft), as spans in the bar's leading coordinates, for
+// MSBDKeyboardPill16BarLayoutClear (common/KeyboardPillRule.h): every live view in the bar's right part but the buttons' own, our hit areas and
+// plain containers. 382f: a view that draws nothing never counts. iPadOS 17 and 18 keep three _UILumaTrackingBackdropView in the status bar,
+// 16 pt squares at its two ends and its middle that only measure the screen's brightness behind the bar; the one in the middle was taken for the
+// buttons' right neighbour, so they sat mid-bar (in a window) or left of the multitasking dots (full screen) instead of beside the icons.
+static int DMPill16DrawnViews(UIView *fg, BOOL rtl, CGFloat iconsLeft, CGFloat leftEnd, double *lo, double *hi, int max) {
+    int n = 0;
+    if (!fg || !lo || !hi || max <= 0 || !(iconsLeft > 0.0)) return 0;
+    UIView *kbIcon = objc_getAssociatedObject(fg, kPill16KBIconKey);
+    UIView *micIcon = objc_getAssociatedObject(fg, kPill16MicIconKey);
+    CGFloat barW = fg.bounds.size.width;
+    CGFloat minRightX = barW * 0.35;
+    Class btnCls = objc_getClass("DMAXButton");
+    Class lumaCls = objc_getClass("_UILumaTrackingBackdropView");
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithArray:fg.subviews];
+    while (stack.count && n < max) {
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if (!v || v.hidden || v.alpha < 0.01) continue;
+        if (v == kbIcon || v == micIcon) continue;
+        if (btnCls && [v isKindOfClass:btnCls]) continue;
+        if (lumaCls && [v isKindOfClass:lumaCls]) continue;
+        BOOL plainContainer = [v isMemberOfClass:[UIView class]] || [v isKindOfClass:[UIScrollView class]];
+        if (plainContainer) {
+            if (v.clipsToBounds && (v.bounds.size.width < 1.0 || v.bounds.size.height < 1.0)) continue;
+            if (v.subviews.count > 0) { [stack addObjectsFromArray:v.subviews]; continue; }
+            CGFloat bga = 0.0;
+            if (v.backgroundColor) [v.backgroundColor getRed:NULL green:NULL blue:NULL alpha:&bga];
+            if (!v.layer.contents && bga <= 0.01) continue;
+        }
+        CGRect r = DMBarRect(fg, rtl, [v convertRect:v.bounds toView:fg]);
+        if (!(r.size.width >= 2.0) || !(r.size.height >= 2.0) || r.size.width > barW * 0.25) continue;
+        CGFloat x = CGRectGetMinX(r);
+        if (CGRectGetMaxX(r) > leftEnd + 1.5 && x >= minRightX && x < iconsLeft) {
+            lo[n] = x; hi[n] = CGRectGetMaxX(r); n++;
+#if DEBUG
+            static NSString *told = nil;
+            NSString *now = [NSString stringWithFormat:@"%@ %.1f..%.1f", NSStringFromClass([v class]), x, CGRectGetMaxX(r)];
+            if (![told isEqualToString:now]) { told = now; DMLog([NSString stringWithFormat:@"[kbpill16] a drawn view before the icons' start %.1f: %@", iconsLeft, now]); }
+#endif
+        }
+    }
+    return n;
+}
+
+__attribute__((noinline)) MSBD_MENU_BAR_SHARED void DMPill16LayoutBar(UIView *fg, BOOL rtl, BOOL locked, BOOL isTV,
+                                                                      CGFloat barH, CGFloat midY, CGFloat fontPt, CGFloat k,
+                                                                      CGFloat laidLeft, CGFloat leftEnd, BOOL activeAppMatches) {
+    UIImageView *kbIcon = objc_getAssociatedObject(fg, kPill16KBIconKey);
+    UIButton *kbBtn = objc_getAssociatedObject(fg, kPill16KBButtonKey);
+    UIImageView *micIcon = objc_getAssociatedObject(fg, kPill16MicIconKey);
+    UIButton *micBtn = objc_getAssociatedObject(fg, kPill16MicButtonKey);
+    // (382f: right-to-left too, mirrored -- laidLeft, leftEnd and the dots' zones are in the bar's leading coordinates.)
+    BOOL want = !isTV && !locked && activeAppMatches && gTidyKeyboardPill && !gStockBar && gPill16Active
+             && MSBDKeyboardPillAppBridgeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);
+    kbIcon.tag = 0;   // (not placed, until the end of this function)
+    if (!want) { DMPill16ShowIn(fg, NO); return; }
+    if (!gPill16BarTarget) gPill16BarTarget = [DMPill16BarTarget new];
+    if (!kbIcon) {
+        kbIcon = [[UIImageView alloc] initWithFrame:CGRectZero];
+        kbIcon.contentMode = UIViewContentModeScaleAspectFit;
+        kbIcon.userInteractionEnabled = NO;
+        [fg addSubview:kbIcon];
+        objc_setAssociatedObject(fg, kPill16KBIconKey, kbIcon, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+        kbBtn = [DMAXButton buttonWithType:UIButtonTypeCustom];
+        kbBtn.pointerInteractionEnabled = DMButtonPointerEffects();
+        kbBtn.accessibilityLabel = @"Keyboard";
+        kbBtn.accessibilityHint = @"Opens the keyboard options menu.";
+        [kbBtn addTarget:gPill16BarTarget action:@selector(openMenu:) forControlEvents:UIControlEventTouchUpInside];
+        [fg addSubview:kbBtn];
+        objc_setAssociatedObject(fg, kPill16KBButtonKey, kbBtn, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!micIcon) {
+        micIcon = [[UIImageView alloc] initWithFrame:CGRectZero];
+        micIcon.contentMode = UIViewContentModeScaleAspectFit;
+        micIcon.userInteractionEnabled = NO;
+        [fg addSubview:micIcon];
+        objc_setAssociatedObject(fg, kPill16MicIconKey, micIcon, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+        micBtn = [DMAXButton buttonWithType:UIButtonTypeCustom];
+        micBtn.pointerInteractionEnabled = DMButtonPointerEffects();
+        micBtn.accessibilityLabel = @"Dictation";
+        micBtn.accessibilityHint = @"Starts or stops dictation.";
+        [micBtn addTarget:gPill16BarTarget action:@selector(tapMic:) forControlEvents:UIControlEventTouchUpInside];
+        [fg addSubview:micBtn];
+        objc_setAssociatedObject(fg, kPill16MicButtonKey, micBtn, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    UIImageSymbolConfiguration *symCfg = [UIImageSymbolConfiguration configurationWithPointSize:MAX(11.0, fontPt + 0.5) weight:UIImageSymbolWeightMedium];
+    UIImage *kbGlyph = [UIImage systemImageNamed:@"keyboard" withConfiguration:symCfg] ?: [UIImage systemImageNamed:@"keyboard"];
+    kbIcon.image = [kbGlyph imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    NSString *micSymName = gPill16Dictating ? @"mic.fill" : @"mic";
+    UIImage *micGlyph = [UIImage systemImageNamed:micSymName withConfiguration:symCfg] ?: [UIImage systemImageNamed:@"mic"];
+    micIcon.image = [micGlyph imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+
+    CGFloat kbW = kbIcon.image ? ceil(kbIcon.image.size.width) : ceil(18.0 * k);
+    CGFloat kbH = kbIcon.image ? ceil(kbIcon.image.size.height) : ceil(13.0 * k);
+    CGFloat micW = micIcon.image ? ceil(micIcon.image.size.width) : ceil(12.0 * k);
+    CGFloat micH = micIcon.image ? ceil(micIcon.image.size.height) : ceil(14.0 * k);
+    // (382f: beside the icons -- one gap left of where the status icons start, moved only by a drawn view or a dots zone in that very place)
+    CGFloat iconsLeft = (laidLeft > 0.0 && laidLeft <= fg.bounds.size.width) ? laidLeft : 0.0;   // (0: no icons in this bar, so no place either)
+    double viewLo[kMSBDKeyboardPill16MaxViews], viewHi[kMSBDKeyboardPill16MaxViews];
+    int viewCount = DMPill16DrawnViews(fg, rtl, iconsLeft, leftEnd, viewLo, viewHi, kMSBDKeyboardPill16MaxViews);
+    double kbX = 0.0, micX = 0.0;
+    BOOL fits = MSBDKeyboardPill16BarLayoutClear(iconsLeft, leftEnd, k, kbW, micW, gPill16HasMic ? true : false,
+                                                 gPill16NotchCount, gPill16NotchLo, gPill16NotchHi, viewCount, viewLo, viewHi, &kbX, &micX);
+#if DEBUG
+    {
+        static NSString *toldPlace = nil;
+        NSString *place = [NSString stringWithFormat:@"icons start %.1f, titles end %.1f, k %.3f, keyboard %.1f (w %.1f)%@, drawn views in the way %d, dots zones %d, fits %d, rtl %d",
+                           iconsLeft, leftEnd, k, kbX, kbW, gPill16HasMic ? [NSString stringWithFormat:@", mic %.1f (w %.1f)", micX, micW] : @"", viewCount, gPill16NotchCount, fits, rtl];
+        if (![toldPlace isEqualToString:place]) { toldPlace = place; DMLog([@"[kbpill16] place: " stringByAppendingString:place]); }
+    }
+#endif
+    if (!fits) { DMPill16ShowIn(fg, NO); return; }
+    UIColor *tint = gStatusTextColor ?: [UIColor whiteColor];
+    kbIcon.tintColor = tint;
+    kbIcon.frame = DMBarSnapRect(fg, rtl, CGRectMake(kbX, midY - kbH / 2.0, kbW, kbH));
+    kbBtn.frame = DMBarRect(fg, rtl, CGRectMake(kbX - 4.0 * k, 0.0, kbW + 8.0 * k, barH));
+    [fg bringSubviewToFront:kbIcon];
+    [fg bringSubviewToFront:kbBtn];
+    if (gPill16HasMic) {
+        micIcon.tintColor = tint;
+        micIcon.frame = DMBarSnapRect(fg, rtl, CGRectMake(micX, midY - micH / 2.0, micW, micH));
+        micBtn.frame = DMBarRect(fg, rtl, CGRectMake(micX - 4.0 * k, 0.0, micW + 8.0 * k, barH));
+        [fg bringSubviewToFront:micIcon];
+        [fg bringSubviewToFront:micBtn];
+    }
+    kbIcon.tag = (NSInteger)MSBDKeyboardPill16Who(gPill16Pid, gPill16SceneHash);
+    DMPill16ShowIn(fg, YES);
+}
+// ---- END Keyboard Button in Status Bar 16-18 ----
+
+static BOOL DMPill16PidMatchesActive(int pid, SBApplication *frontApp, BOOL barNative) {
+    if (pid <= 0 || barNative) return NO;
+    SEL pidSel = NSSelectorFromString(@"pid");
+    if (frontApp) {
+        id ps = DMCall(frontApp, @"processState");
+        int fp = (ps && [ps respondsToSelector:pidSel]) ? ((int (*)(id, SEL))objc_msgSend)(ps, pidSel) : 0;
+        if (fp == pid) return YES;
+    }
+    id spotScene = MSBDCoreBridgeScene(@"com.apple.Spotlight");
+    if (spotScene) {
+        id proc = [spotScene respondsToSelector:NSSelectorFromString(@"clientProcess")] ? [spotScene valueForKey:@"clientProcess"] : nil;
+        int sp = (proc && [proc respondsToSelector:pidSel]) ? ((int (*)(id, SEL))objc_msgSend)(proc, pidSel) : 0;
+        if (sp == pid) return YES;
+    }
+    return NO;
+}
+
+MSBD_MENU_BAR_SHARED void DMPill16ApplyPref(BOOL on) {
+    gPill16SwitchOn = on && MSBDKeyboardPillAppBridgeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);
+    DMPill16SyncState();
+    DMPill16Publish();
+    for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];
+}
 %group MSBDMenuBarMain
 // ---- Mute icon (Settings > Status Bar > Audio > Show Mute Icon) ----
 %hook SBRingerControl
@@ -675,6 +959,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
 // count and could leave a second Apple logo). Exceptions included.
 %new
 - (void)dm_layoutLogo {
+    ((UIView *)objc_getAssociatedObject(self, kPill16KBIconKey)).tag = 0;   // (the keyboard button counts only if this very layout places it: one that ends early has hidden it)
     UIView *prev = gDMBarLayingOut;
     gDMBarLayoutDepth++; gDMBarLayingOut = (UIView *)self;
     @try {
@@ -682,6 +967,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     } @finally {
         gDMBarLayingOut = prev; gDMBarLayoutDepth--;
     }
+    DMPill16Publish();   // (whichever way out that layout took)
     // (an ask of iOS's items that found no bar or no data is made now -- held, its release asks: DMBarItemsAskAgain)
     if ([objc_getAssociatedObject(self, kItemsAskKey) intValue] == 2 && ![objc_getAssociatedObject(self, kHoldKey) boolValue]) DMBarItemsAskAgain((UIView *)self);
 }
@@ -709,7 +995,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         DMSBDiagStep(@"b-narrow");
         // A copy that has collapsed (an app card being dismissed, say) must not leave our
         // views behind at their old positions, or a stale app name lingers that nobody updates.
-        const void *keys[] = { kSSHIconKey, kSSHButtonKey, kVPNIconKey, kVPNButtonKey, kWiFiIconKey, kWiFiButtonKey, kBattButtonKey, kAirPodsButtonKey, kCCIconKey, kCCButtonKey, kCCPillKey, kMuteIconKey, kLogoKey, kButtonKey, kPillKey, kAppLabelKey, kAppButtonKey, kAppPillKey, kDateProxyKey, kClockButtonKey, kSpotIconKey, kSpotButtonKey, kEditLabelKey, kEditButtonKey, kEditPillKey, kGoLabelKey, kGoButtonKey, kGoPillKey, kWinLabelKey, kWinButtonKey, kWinPillKey, kDispLabelKey, kDispButtonKey, kDispPillKey, kAudioLabelKey, kAudioButtonKey, kAudioPillKey, kBackgroundKey, kLightsKey , kFileLabelKey, kFileButtonKey, kFilePillKey, kViewLabelKey, kViewButtonKey, kViewPillKey, DM_AM_LABELS, DM_AM_BUTTONS, DM_AM_PILLS };
+        const void *keys[] = { kSSHIconKey, kSSHButtonKey, kVPNIconKey, kVPNButtonKey, kWiFiIconKey, kWiFiButtonKey, kBattButtonKey, kAirPodsButtonKey, kCCIconKey, kCCButtonKey, kCCPillKey, kMuteIconKey, kPill16KBIconKey, kPill16KBButtonKey, kPill16MicIconKey, kPill16MicButtonKey, kLogoKey, kButtonKey, kPillKey, kAppLabelKey, kAppButtonKey, kAppPillKey, kDateProxyKey, kClockButtonKey, kSpotIconKey, kSpotButtonKey, kEditLabelKey, kEditButtonKey, kEditPillKey, kGoLabelKey, kGoButtonKey, kGoPillKey, kWinLabelKey, kWinButtonKey, kWinPillKey, kDispLabelKey, kDispButtonKey, kDispPillKey, kAudioLabelKey, kAudioButtonKey, kAudioPillKey, kBackgroundKey, kLightsKey , kFileLabelKey, kFileButtonKey, kFilePillKey, kViewLabelKey, kViewButtonKey, kViewPillKey, DM_AM_LABELS, DM_AM_BUTTONS, DM_AM_PILLS };
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++)
             ((UIView *)objc_getAssociatedObject(fg, keys[i])).hidden = YES;
         DMLAHidePills(fg);   // (the Live Activities' pills too)
@@ -886,6 +1172,14 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     UIScreen *barTV = DMExternalScreenOf(fg);
     SBApplication *frontApp = nil; NSString *barKey = nil; BOOL activeIsWindow = NO, barNative = NO;
     int barWay = DMBarFrontOn(barTV, &frontApp, &barKey, &activeIsWindow, &barNative);
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(fg)) {   // the iPadOS 15 TV desktop's menu bar follows the TV's active window (macOS: one menu bar per display)
+        barTV = fg.window.screen;   // (this is the TV's bar: no iPad native window name, Finder File/View or Desktop View here, and its own AppMenus slot)
+        id tv = MSBExt15TVActiveApp();
+        frontApp = [tv isKindOfClass:[NSNull class]] ? nil : tv; barKey = nil;
+        activeIsWindow = !MSBExt15TVActiveIsFullScreen();   // (a TV window has its own lights; a full-screen TV app gets them in the bar)
+    }
+#endif
     NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @"Finder");
 
     // ---- traffic lights, right after the logo, while an app is full screen; the titles move right to make room ----
@@ -1024,6 +1318,12 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
 
     if (needProxy && !dateOff) {
         dateProxy.frame = DMBarSnapRect(fg, rtl, CGRectMake(clockLeft, timeCentre.y - proxyH / 2.0, proxyW, proxyH));
+#if MSBD_EXT15
+        if (DM_EXT15 && tw > 0 && MSBExt15IsTVView(fg)) {   // (the iPadOS 15 TV desktop's bar: the time on whole pixels, the date on its line)
+            CGRect line = dateProxy.frame; line.size.height = timeLabel.bounds.size.height; line.origin.y = MSBExt15BarTop(timeCentre.y - line.size.height / 2.0);
+            dateProxy.frame = line;
+        }
+#endif
         [fg bringSubviewToFront:dateProxy];
     }
     {   // the clock (date + time) opens the Today View (DMToggleTodayView)
@@ -1074,6 +1374,10 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
             [UIView animateWithDuration:0.25 delay:0 options:UIViewAnimationOptionBeginFromCurrentState animations:^{ trailing.transform = DMBarShift(rtl, want); } completion:nil];
         else trailing.transform = DMBarShift(rtl, want);
     }
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(fg) && tw > 0) MSBExt15TimeOnPixels(timeLabel);
+    if (DM_EXT15 && MSBExt15IsTVView(fg)) MSBExt15SpreadIcons(trailing, 8.0 * k, rtl);   // (the iPadOS 15 TV desktop's bar: iPadOS's own icons as far apart as ours beside them)
+#endif
     {   // where the Control Center icons start (for the keyboard pill, which sits just left of them)
         CGFloat left = CGFLOAT_MAX;
         for (UIView *sub in trailing.subviews) {
@@ -1235,6 +1539,9 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         left = DMLALayoutPills(fg, left, timeCentre.y, k);
         if (left < CGFLOAT_MAX && fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0) gStatusIconsLeft = rtl ? 0.0 : left;   // (the keyboard button's place: left-to-right only, see DMPlaceKeyboardPill)
         if (left < pillsFrom) { rightLead = MSBDBarEndWithPills(rightLead, left); rightLeadOther = MSBDBarEndWithPills(rightLeadOther, left); }
+        // (the 16-18 keyboard button's place, either direction; 0: this bar has no status icons, as beside another app in landscape, where iPadOS
+        //  gives them to the other bar -- never the last bar's start, which lay beyond this one's end)
+        gPill16IconsLead = left < CGFLOAT_MAX && fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0 ? left : 0.0;
     }
 
     // ---- the menu titles: the app's name (or "Finder" with no app open), File, Edit, the app's own menus, Go, Window, Display, Audio ----
@@ -1387,6 +1694,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     NSString *stripKey = amBundle ?: ([amWant containsObject:kMSBDAppMenuView] ? ([frontApp bundleIdentifier] ?: @"(ours)") : nil);
     DMStripLayout(fg, rtl, timeFont, timeCentre.y, k, stripKey, barTV ? 1 : 0, amWant, amShown, appRight, titleMaxRight - amReserve, titleMaxRight, &leftEnd);
     objc_setAssociatedObject(fg, @selector(dm_layoutLogoBody), @(rtl ? 0.0 : leftEnd), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MSBDNotch pillNotch = gDMNotchNow;
     gDMNotchNow.n = 0;   // (the dots' zones are this layout's titles' only)
     objc_setAssociatedObject(fg, kAMShownKey, [amShown copy], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMAMHideSlots(fg, amShown.count);   // (the slots not used now: an app with fewer menus, another app, no room)
@@ -1403,6 +1711,25 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     }
 
     DMApplyBarItemColor(fg, barColor, YES);   // (every item of ours, in one place: DMBarItemColor)
+    if (!gDMBarDateTurn) {
+        DMPill16SyncState();
+        BOOL pillMatch = gPill16Active && DMPill16PidMatchesActive(gPill16Pid, frontApp, barNative);
+#if DEBUG
+        objc_setAssociatedObject(fg, @selector(DMPill16Publish), [NSString stringWithFormat:@"front %@ native %d locked %d TV %d match %d", [frontApp bundleIdentifier], barNative, locked, barTV != nil, pillMatch], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+#endif
+        DMPill16SetNotches(pillNotch.n, pillNotch.lo, pillNotch.hi);
+        DMPill16LayoutBar(fg, rtl, locked, barTV != nil, barH, timeCentre.y, timeFont.pointSize, k, gPill16IconsLead, leftEnd, pillMatch);
+        DMPill16SetNotches(0, NULL, NULL);
+        if (pillMatch) {
+            UIView *kbI = objc_getAssociatedObject(fg, kPill16KBIconKey);
+            UIView *micI = objc_getAssociatedObject(fg, kPill16MicIconKey);
+            if (kbI) kbI.tintColor = barColor;
+            if (micI) micI.tintColor = barColor;
+        }
+    }
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(fg)) MSBExt15Sharpen(fg);   // (the iPadOS 15 TV desktop's bar, on a display with more than one pixel a point)
+#endif
     if (lookWasLocked && !locked) DMBarFadeBack(fg, shownBefore, timeLabel, ![shownBefore containsObject:[NSValue valueWithPointer:kDateProxyKey]]);   // (the locked look ends: what comes back fades in, once)
 
     if (DMLabelShown(timeLabel) && timeLabel.bounds.size.width > 1.0) {   // where the time is drawn, for the Lock Screen (see DMShowTimeProxy)
@@ -1558,7 +1885,7 @@ static BOOL DMPointOverOurControl(UIView *bar, UIGestureRecognizer *g) {
     UIView *lightsView = objc_getAssociatedObject(fg, kLightsKey);
     if (lightsView && !lightsView.hidden && CGRectContainsPoint(lightsView.frame, p)) return YES;
     const void *keys[] = { kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kSSHButtonKey,
-                           kVPNButtonKey, kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };   // (the battery: our menu, not Control Center, while Battery Menu is on)
+                           kVPNButtonKey, kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS };   // (the battery: our menu, not Control Center, while Battery Menu is on)
 #if DEBUG
     if (DMTestFlag("/tmp/msb-bar-apple-actions")) {   // (tests: the set before 1.7.1 -- the clock and the icons left to iPadOS's region actions)
         const void *old[] = { kAppButtonKey, kEditButtonKey, kGoButtonKey, kSpotButtonKey };
@@ -1673,7 +2000,7 @@ MSBD_MENU_BAR_SHARED UIView *DMBarControlAtScreenPoint(CGPoint p) {
         UIView *lightsView = objc_getAssociatedObject(fg, kLightsKey);
         if (lightsView && !lightsView.hidden && CGRectContainsPoint(lightsView.frame, q)) return lightsView;
         const void *keys[] = { kButtonKey, kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kAirPodsButtonKey,
-                               kVPNButtonKey, kWiFiButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };
+                               kVPNButtonKey, kWiFiButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS };
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             UIButton *b = objc_getAssociatedObject(fg, keys[i]);
             if (b && !b.hidden && b.alpha > 0.05 && CGRectContainsPoint(b.frame, q)) return b;
@@ -1702,7 +2029,7 @@ static BOOL DMOurStatusIconsEdge(CGFloat *edge, BOOL *rtl) {
         CGRect bar = [fg convertRect:fg.bounds toCoordinateSpace:main.coordinateSpace];
         if (bar.origin.y > 1.0 || bar.size.width < W - 1.0) continue;   // (the menu bar at the top of the screen: not a window card's strip, not Control Center's copy)
         BOOL r = DMBarRTL(fg); BOOL any = NO; CGFloat best = r ? -CGFLOAT_MAX : CGFLOAT_MAX;
-        const void *keys[][2] = { {kSSHIconKey, kSSHButtonKey}, {kVPNIconKey, kVPNButtonKey}, {kMuteIconKey, NULL}, {kWiFiIconKey, kWiFiButtonKey}, {kAirPodsButtonKey, NULL} };
+        const void *keys[][2] = { {kSSHIconKey, kSSHButtonKey}, {kVPNIconKey, kVPNButtonKey}, {kMuteIconKey, NULL}, {kWiFiIconKey, kWiFiButtonKey}, {kAirPodsButtonKey, NULL}, {kPill16KBIconKey, kPill16KBButtonKey}, {kPill16MicIconKey, kPill16MicButtonKey} };
         for (unsigned i = 0; i < sizeof(keys) / sizeof(keys[0]); i++) {
             UIView *icon = objc_getAssociatedObject(fg, keys[i][0]);
             if (!icon || icon.hidden || icon.alpha < 0.05 || icon.window != w) continue;
@@ -1983,3 +2310,5 @@ MSBD_INTERNAL void MSBDMenuBarMainHooksInit(void) {
           UIStatusBar_Modern = DMSBClass("UIStatusBar_Modern"), _UIStatusBar = DMSBClass("_UIStatusBar"), UIStatusBarWindow = DMSBClass("UIStatusBarWindow"));
 }
 MSBD_INTERNAL void MSBDMenu_DMCCRegionInit(void) { DMCCRegionInit(); }
+MSBD_INTERNAL void MSBDMenu_DMPill16ApplyPref(BOOL on) { DMPill16ApplyPref(on); }
+MSBD_INTERNAL void MSBDMenu_DMPill16Publish(void) { DMPill16Publish(); }

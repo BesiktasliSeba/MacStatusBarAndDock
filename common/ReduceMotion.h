@@ -13,6 +13,7 @@ static const CGFloat kMSBRMScale = 0.98;             // the "tiny scale" that go
 static inline BOOL MSBReduceMotion(void) { return UIAccessibilityIsReduceMotionEnabled(); }
 
 #include "MotionFeel.h"   // (1.8.9.7: a spring that ends a gesture starts at the finger's speed: MSBDSpringVelocity, MSBAnimateWithVelocity)
+#include "MotionSprings.h"   // (the shared springs by name: MSBAnimateSpring)
 
 // Runs the animation as it was designed (spring when damping > 0, otherwise the given curve), or with Reduce Motion on as one
 // kMSBRMDuration ease-in-out without a spring and without the delay (a stagger makes a cross-fade look slow). The caller chooses the start
@@ -31,4 +32,8 @@ static inline void MSBAnimateWithVelocity(NSTimeInterval duration, NSTimeInterva
 static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions options,
                               void (^animations)(void), void (^completion)(BOOL)) {
     MSBAnimateWithVelocity(duration, delay, damping, 0, options, animations, completion);
+}
+// One of the shared springs (MotionSprings.h), from rest or from `velocity` (MotionFeel.h MSBDSpringVelocity). With Reduce Motion the cross-fade above.
+static inline void MSBAnimateSpring(MSBDSpring spring, CGFloat velocity, UIViewAnimationOptions options, void (^animations)(void), void (^completion)(BOOL)) {
+    MSBAnimateWithVelocity(MSBDSpringSettle(spring), 0, MSBDSpringRatio(spring), velocity, options, animations, completion);
 }

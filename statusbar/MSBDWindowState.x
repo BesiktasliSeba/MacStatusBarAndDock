@@ -715,9 +715,22 @@ static long DMWantedSceneOrientationOf(id scene, long current) {
     return want;
 }
 long DMWantedSceneOrientationForBundle(NSString *bundleID, long current) { return DMWantedSceneOrientationOf(bundleID.length ? DMSceneForBundle(bundleID) : nil, current); }   // (Zetsu's record of the app's orientation, DMZetsuSyncAppOrientation above: as its scene gets it)
+#if MSBD_EXT15
+// (the iPadOS 15 TV desktop) A scene whose settings put it on another display than the iPad's is not an iPad window: our iPad window rules (landscape
+// orientation, minimized -> background, the keyboard's focus) leave it alone. Asked only while the TV desktop is armed (DM_EXT15).
+BOOL MSBExt15SettingsOnOtherDisplay(id settings) {
+    id cfg = [settings respondsToSelector:NSSelectorFromString(@"displayConfiguration")] ? DMCall(settings, @"displayConfiguration") : nil;
+    id mainCfg = [[UIScreen mainScreen] respondsToSelector:NSSelectorFromString(@"displayConfiguration")] ? DMCall([UIScreen mainScreen], @"displayConfiguration") : nil;
+    id ident = DMCall(cfg, @"identity"), mainIdent = DMCall(mainCfg, @"identity");
+    return ident && mainIdent && ![ident isEqual:mainIdent];
+}
+#endif
 MSBD_WINDOW_CORE_SHARED id DMPortraitWindowSettings(id scene, id settings) {
     SEL orientationSel = NSSelectorFromString(@"interfaceOrientation"), setOrientation = NSSelectorFromString(@"setInterfaceOrientation:"), frameSel = NSSelectorFromString(@"frame"), setFrame = NSSelectorFromString(@"setFrame:");
     if (![settings respondsToSelector:orientationSel] || ![settings respondsToSelector:frameSel]) return settings;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15SettingsOnOtherDisplay(settings)) return settings;   // (a TV scene follows the TV, not the iPad's landscape)
+#endif
     long so = ((long (*)(id, SEL))objc_msgSend)(settings, orientationSel);
     long want = DMWantedSceneOrientationOf(scene, so);   // (I-7: a half turn only to a side the app supports)
     if (want == so) return settings;
@@ -1300,6 +1313,9 @@ static void DMSyncMinimizedScenes(void) {
         for (UIView *st in DMAerialStagesAll())   /* (windows on other desktops too: hidden, so their apps go to the background) */ {
             NSString *b = DMStageBundle(st); if (!b.length) continue;
             BOOL m = DMStageMinimized(st) || st.hidden;
+#if MSBD_EXT15
+            if (DM_EXT15 && m && MSBExt15InSightOnTV(b)) m = NO;   // (its window is in sight on the iPadOS 15 desktop's display: the app is asked about its own notifications, as with a window on the iPad)
+#endif
             allMin[b] = @((allMin[b] ? allMin[b].boolValue : YES) && m);
         }
         NSString *front = [DMFrontApp() bundleIdentifier];
@@ -1727,6 +1743,10 @@ static CGRect DMSnapFrameFor(NSString *who, CGRect window, unsigned how, const C
     }
     return s;
 }
+#if MSBD_EXT15
+// (Ext15Desktop.m: a window of the iPadOS 15 TV desktop moved or resized by hand and let go -- the same places, distances and switch as on the iPad; TV points)
+CGRect MSBExt15SnapFrame(NSString *who, CGRect window, unsigned how, const CGRect *others, int n, CGRect area) { return DMSnapFrameFor(who, window, how, others, n, area); }
+#endif
 // Settings > Dock > Position, on Aerial, Zetsu and MilkyWay4: a window let go under the Dock at a screen side comes out of it, as Stage Manager's own area does
 // (DMSMAttrsFitScreen): a move keeps its size, a resize its other sides (common/DockSide.h). On the bottom nothing changes: a window may lie behind the Dock.
 static BOOL DMDockSideKeepsOut(void) { return DMDockSideNow([UIScreen mainScreen].bounds.size) != MSBDDockBottom; }
@@ -1910,6 +1930,18 @@ static CGRect DMOpeningWindowFrameFor(NSString *bundle) {
     }
     return DMA5StageFromWindow(DMNewWindowFrameWindowAt(s));
 }
+#if MSBD_EXT15
+// (Ext15Desktop.m: where a window with no place of its own opens on the iPadOS 15 TV desktop -- DMOpeningWindowFrameFor's choice, App Window Sizes over
+//  New Windows Open at Fill over Window Size, cut from the TV's desktop; the caller moves it on off the other windows. TV points.
+//  CGRectNull: nothing chosen, the TV's own default size and cascade)
+CGRect MSBExt15OpeningFrame(NSString *bundle, CGRect area, CGSize screen) {
+    int app = DMAppSizeOf(bundle);
+    if (!MSBDAppSizeValid(app) && !gNewWindowsFill && gWindowSizeChoice == MSBDWindowSizeDefault) return CGRectNull;
+    int s = MSBDOpeningSize(app, gWindowSizeChoice, gNewWindowsFill);
+    if (s == kMSBDOpenFill) return area;
+    return s == kMSBDOpenIPhone ? MSBDWindowPhoneIn(area, kMSBDWindowBarHeight, MSBDWindowMinSize()) : MSBDWindowSizeFrameIn(s, area, screen, DMCenterTopFor(screen), MSBDWindowMinSize());
+}
+#endif
 // Puts the active app's window at a layout, smoothly. A window slides and resizes there; a full-screen app is first turned into
 // a window (the usual green-button transition) that opens straight at that place and size.
 MSBD_WINDOW_CORE_SHARED NSMutableArray<NSString *> *gFitGroup = nil;   // apps whose windows Fit to Window tiles, newest first (at most four)
@@ -2250,6 +2282,9 @@ MSBD_WINDOW_CORE_SHARED void DMOpenFullScreen(NSString *bundleID) {
 MSBD_WINDOW_CORE_SHARED NSString *DMActiveBundleForLights(void) { return DMNativeLightsToken() ?: (DMSMEngine() ? DMSMFrontWindowKey() : nil) ?: [DMActiveApp() bundleIdentifier]; }
 static void DMLightAction(NSInteger which) {
     if (DMGARefuses(@"traffic light")) return;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15LightAction(which)) return;   // (the TV bar's lights act on the TV's full-screen app)
+#endif
     SBApplication *app = DMActiveApp() ?: DMFrontApp();
     NSString *bundleID = [app bundleIdentifier];
     DMLog([NSString stringWithFormat:@"[lights] tap %ld, front app %@", (long)which, bundleID]);
@@ -3637,6 +3672,9 @@ static void DMKeyboardFocusFollowsFrontWindow(void) {
     id focused = [kfc respondsToSelector:NSSelectorFromString(@"externalSceneWithFocus")] ? DMCall(kfc, @"externalSceneWithFocus") : nil;
     NSString *fb = DMBundleOfSceneID(focused);
     if ([fb isEqualToString:front]) { asked = YES; return; }
+#if MSBD_EXT15
+    if (DM_EXT15 && [focused respondsToSelector:NSSelectorFromString(@"settings")] && MSBExt15SettingsOnOtherDisplay(DMCall(focused, @"settings"))) { asked = YES; return; }   // (the keyboard is with a window on the iPadOS 15 TV desktop: the iPad's front window must not take it away)
+#endif
     // (focus on SpringBoard itself -- nothing: the window in front asks for it unless something of SpringBoard's has the keys (Spotlight, a menu,
     //  the desktop...), FrontWindowKeys.h, 385: the gate's ask when the app came to the front (DMKeyboardFocusBehindWindows) was taken back by
     //  SpringBoard's own late pass. A banner's scene or another non-app scene: left alone, as before)
@@ -3894,6 +3932,11 @@ MSBD_WINDOW_CORE_SHARED void DMKeyboardFocusBehindWindows(void) {
     NSMutableDictionary<NSString *, NSMutableArray *> *scenesOf = [NSMutableDictionary dictionary];
     if (can) for (UIView *st in DMAerialStagesAll()) {   // (every desktop's windows: one on another desktop types no more than one behind)
         NSString *b = DMStageBundle(st);
+#if MSBD_EXT15
+        // (the iPadOS 15 TV desktop: an app living on the TV keeps its iPad window hidden, and a hidden window is "behind" here -- a window moved with
+        //  Move to Display never got the keys, one opened from the TV's Dock did. On the TV it is its own display's window: not behind the iPad's)
+        if (DM_EXT15 && MSBExt15BundleOnTV(b)) continue;
+#endif
         id scene = b.length ? DMStageScene(st, b) : nil;
         if (!scene) continue;
         [bundles addObject:b];

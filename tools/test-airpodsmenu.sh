@@ -121,12 +121,12 @@ pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 common/AirPodsMenu.h
   ck "the button laid out right before the battery's (its comment between), so the battery's is in front and its pins hold" \
      "awk 'index(\$0, \"        DMAirPodsLayoutButton(fg, left, k);\") == 1 { a = NR } index(\$0, \"        DMBattLayoutButton(fg, left, k);\") == 1 { b = NR } END { exit !(a && b == a + 2) }' $X"
   ck "our control: the bar's own region action refused over it (DMPointOverOurControl, between the Wi-Fi and Spotlight buttons)" \
-     "fn $X 'static BOOL DMPointOverOurControl(' | grep -qF 'kVPNButtonKey, kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };'"
+     "fn $X 'static BOOL DMPointOverOurControl(' | grep -qF 'kVPNButtonKey, kWiFiButtonKey, kAirPodsButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS };'"
   ck "iPadOS 16's first touch after a respring sent again on it (DMBarControlAtScreenPoint; test-touchreplay's two lines whole)" \
-     "fn $X 'static UIView *DMBarControlAtScreenPoint(' | grep -qF 'kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kAirPodsButtonKey,' && fn $X 'static UIView *DMBarControlAtScreenPoint(' | grep -qF 'kVPNButtonKey, kWiFiButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };'"
-  ck "with another menu open, a touch on it switches to the AirPods menu (DMTitleTapSwitch -titleAt: and both openers)" \
+     "fn $X 'static UIView *DMBarControlAtScreenPoint(' | grep -qF 'kDispButtonKey, kAudioButtonKey, kSSHButtonKey, kAirPodsButtonKey,' && fn $X 'static UIView *DMBarControlAtScreenPoint(' | grep -qF 'kVPNButtonKey, kWiFiButtonKey, kSpotButtonKey, kClockButtonKey, kBattButtonKey, kCCButtonKey, kPill16KBButtonKey, kPill16MicButtonKey, DM_AM_BUTTONS };'"
+  ck "with another menu open, a touch on it switches to the AirPods menu (DMTitleTapSwitch -titleAt: and every opener list that has the battery's)" \
      "awk 'index(\$0, \"- (UIButton *)titleAt:(CGPoint)p {\") == 1 { f = 1 } f && index(\$0, \"kAirPodsButtonKey, kBattButtonKey, kCCButtonKey, DM_AM_BUTTONS };\") { ok = 1 } f && /^}/ { exit } END { exit !ok }' $X \
-      && [ \$(grep -cF 'else if (b == objc_getAssociatedObject(bfg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);' $X) = 1 ] && [ \$(cat $X $([ "$DT" = "$X" ] || echo $DT) | grep -cF 'else if (b == objc_getAssociatedObject(fg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);') = 2 ]"
+      && [ \$(grep -cF 'else if (b == objc_getAssociatedObject(bfg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);' $X) = 1 ] && openers=\$(cat $X $([ "$DT" = "$X" ] || echo $DT) | grep -cF 'else if (b == objc_getAssociatedObject(fg, kAirPodsButtonKey)) DMOpenAirPodsMenu(b);') && [ \$openers -ge 2 ] && [ \$openers = \$(cat $X $([ "$DT" = "$X" ] || echo $DT) | grep -cF 'else if (b == objc_getAssociatedObject(fg, kBattButtonKey)) DMOpenBatteryMenu(b);') ]"
   ck "every way a menu closes forgets the AirPods menu's state (DMRemoveOverlayNow, DMCloseOverlay)" \
      "fn $X 'static void DMRemoveOverlayNow(' | grep -qF 'DMAirPodsMenuGone(@\"removed\");' && fn $X 'static void DMCloseOverlay(' | grep -qF 'DMAirPodsMenuGone(@\"closed\");'"
   ck "the Lock Screen's layout and copies with no clock: no button (DMAirPodsLockLayout right after DMBattLockLayout)" \
@@ -137,7 +137,7 @@ pins() {   # $1 StatusBar.x, $2 statusbar/AirPodsMenu.h, $3 common/AirPodsMenu.h
   ck "  ... its debug counters (podmenu_probe) inside #if DEBUG only (test-wifirecheck builds it without)" \
      "[ \"\$(ifdebug $X 'gDMIconsUpdatedCalls++;')\" = yes ] && [ \"\$(ifdebug $X 'gDMIconsUpdatedLayouts++;')\" = yes ] && [ \"\$(ifdebug $X 'static unsigned gDMIconsUpdatedCalls = 0')\" = yes ]"
   ck "the pull from the top right starting on it brings Control Center down: the button in DMOurStatusIconsEdge's list (it stands in as its own icon)" \
-     "fn $X 'static BOOL DMOurStatusIconsEdge(' | grep -qF '{kWiFiIconKey, kWiFiButtonKey}, {kAirPodsButtonKey, NULL} };'"
+     "fn $X 'static BOOL DMOurStatusIconsEdge(' | grep -qF '{kWiFiIconKey, kWiFiButtonKey}, {kAirPodsButtonKey, NULL}, {kPill16KBIconKey, kPill16KBButtonKey}, {kPill16MicIconKey, kPill16MicButtonKey} };'"
   ck "the switch read in DMLoadPrefs, on unless switched off (MSBDAirPodsMenuOn), applied by DMAirPodsApplyPref" \
      "fn $X 'static void DMLoadPrefs(' | grep -qF 'CFPreferencesCopyValue(CFSTR(MSBD_AIRPODS_MENU_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);' \
       && fn $X 'static void DMLoadPrefs(' | grep -qF 'DMAirPodsApplyPref(MSBDAirPodsMenuOn(isBool, isBool && CFBooleanGetValue(apRef)));' && grep -qF '#define MSBD_AIRPODS_MENU_KEY \"airpodsMenu\"' $C"
@@ -331,7 +331,7 @@ if [ -z "$AP_ROOT" ]; then
   mp "no lock layout" X 's/    DMAirPodsLockLayout\(fg\);[^\n]*\n//'
   mp "the narrow copies' list without it" X 's/kBattButtonKey, kAirPodsButtonKey, kCCIconKey,/kBattButtonKey, kCCIconKey,/'
   mp "the data updates' gate without the switch" X 's/ \|\| gWiFiMenuOn \|\| gAirPodsMenuOn\)\) return;/ || gWiFiMenuOn)) return;/'
-  mp "the pull region without the button" X 's/, \{kAirPodsButtonKey, NULL\} \};/ };/'
+  mp "the pull region without the button" X 's/, \{kAirPodsButtonKey, NULL\}, \{kPill16KBIconKey, kPill16KBButtonKey\}/, {kPill16KBIconKey, kPill16KBButtonKey}/'
   mp "laid out after the battery's button" X 's/(        DMAirPodsLayoutButton\(fg, left, k\);\n)([^\n]*\n        DMBattLayoutButton\(fg, left, k\);\n)/$2$1/'
   mp "the switch not read at the start" X 's/        DMAirPodsApplyPref\(MSBDAirPodsMenuOn\(isBool, isBool && CFBooleanGetValue\(apRef\)\)\);\n//'
   mp "Settings' row off by default" P 's/(<key>default<\/key>\n\t\t\t<)true(\/>\n\t\t\t<key>defaults<\/key>\n\t\t\t<string>com.besiktasliseba.macstatusbar<\/string>\n\t\t\t<key>id<\/key>\n\t\t\t<string>AIRPODS_MENU<\/string>)/$1false$2/'

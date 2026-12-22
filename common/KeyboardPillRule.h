@@ -1,30 +1,31 @@
-// KeyboardPillRule.h -- the Keyboard Button in Status Bar's rules, plain C, no UIKit: SpringBoard's pill move
-// (statusbar/MSBDWindowCore.x DMPlaceKeyboardPillIn), MacAppBridge's pill context-menu arbiter (appbridge/AppBridge.x),
-// the Settings row (common/OwnPageRows.h, common/OwnPageState.h, MSBRootListController.m), the pref read
-// (statusbar/MSBDCoreInit.x) and the Mac test tools/test-kbpill.sh all ask these.
-//  - where it is offered and runs: iPadOS 15 only. iPadOS 15 draws the hardware keyboard's small pill (keyboard and microphone) in
-//    SpringBoard's hosted keyboard window, the window DMPlaceKeyboardPillIn scales and moves into the status bar. iPadOS 16 and later draw
-//    the input bar differently (and the window engines' own keyboard windows already carry it, DMFixKeyboardOrientation): their placement
-//    is not proven yet, so the move stays off there and the switch is left out there too (never a switch that does nothing).
-//  - the stored switch as SpringBoard reads it: on unless switched off where it is offered; off on the other iPadOS versions, whatever an
-//    earlier build stored.
-//  - horizontal placement in the status bar: measured from the real visible ink bounds of the stock iPadOS 15 pill relative to its stock
-//    centre (W - 67, H - 38): keyboard glyph [-42.5, -15.5] (centre -29.0), microphone glyph [+12.0, +25.0] (centre +18.5). At scale
-//    0.52 * k, the moved microphone's right ink sits one normal bar gap (8.0 * k) left of the leftmost visible right-side status bar item,
-//    and only moves when the moved keyboard glyph's left ink clears the left menu titles by at least 8.0 * k.
-//  - context menu handoff when the moved keyboard button is tapped: SpringBoard publishes the moved keyboard glyph's bottom-of-bar anchor
-//    in screen coordinates (kMSBDKeyboardPillPosNotify), and MacAppBridge places UIRemoteKeyboardWindow's context menu directly below that
-//    button while publishing open state + PID (kMSBDKeyboardPillMenuNotify) so SpringBoard temporarily snaps the hosted keyboard window to
-//    1.0x unmasked (with only the stock bottom-right pill capsule masked out by an even-odd hole).
+// KeyboardPillRule.h -- the Keyboard Button in Status Bar's rules, plain C, no UIKit: SpringBoard's 15 pill move
+// (statusbar/MSBDWindowCore.x DMPlaceKeyboardPillIn), SpringBoard's 16-18 status-bar keyboard and dictation buttons
+// (statusbar/MSBDBarLayout.x, statusbar/MSBDAppMenusHost.x), MacAppBridge's 15 context-menu arbiter and 16-18 assistant-bar
+// bridge (appbridge/AppBridge.x), the Settings row (common/OwnPageRows.h, common/OwnPageState.h, MSBRootListController.m),
+// the pref read (statusbar/MSBDCoreInit.x) and the Mac test tools/test-kbpill.sh all ask these.
+//  - where it is offered and runs: iPadOS 15-18 (MSBDKeyboardPillOS).
+//    * iPadOS 15 (MSBDKeyboardPillWindowMoveOS): SpringBoard scales and moves the hosted keyboard window's small pill into the status bar,
+//      and MacAppBridge places UIRemoteKeyboardWindow's context menu below the moved button.
+//    * iPadOS 16-18 (MSBDKeyboardPillAppBridgeOS): TUISystemInputAssistantView lives inside each client app's UITextEffectsWindow
+//      (Stage Manager windows) or UIRemoteKeyboardWindow (Full Screen).
+//      MacAppBridge suppresses only layer.opacity (never frame, bounds, constraints, hidden, or alpha, preserving UICollectionView
+//      candidate bar layout) with hit-test passthrough while candidates are inactive, and SpringBoard draws native status-bar Keyboard
+//      and Dictation buttons that present the app's live UIMenu items or trigger dictation over MSBDABChanKeyboardPill.
+//  - the stored switch as SpringBoard reads it: on unless switched off across iPadOS 15-18; off outside 15-18.
 #ifndef MSBD_KEYBOARD_PILL_RULE_H
 #define MSBD_KEYBOARD_PILL_RULE_H
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include <math.h>
+#include <errno.h>
 
 #define MSBD_KEYBOARD_PILL_RULE_V2 1
-#define kMSBDKeyboardPillPosNotify  "com.besiktasliseba.macstatusbar.kbpillpos"
-#define kMSBDKeyboardPillMenuNotify "com.besiktasliseba.macstatusbar.kbpillmenu"
+#define MSBD_KEYBOARD_PILL_RULE_V3 1
+#define kMSBDKeyboardPillPosNotify     "com.besiktasliseba.macstatusbar.kbpillpos"
+#define kMSBDKeyboardPillMenuNotify    "com.besiktasliseba.macstatusbar.kbpillmenu"
+#define kMSBDKeyboardPillSwitchNotify  "com.besiktasliseba.macstatusbar.kbpillon"
+#define kMSBDKeyboardPill16StateNotify "com.besiktasliseba.macstatusbar.kbpill16"
 
 #define kMSBDKeyboardPillScale       0.52
 #define kMSBDKeyboardPillBarGap      8.0
@@ -33,7 +34,9 @@
 #define kMSBDKeyboardPillKeyCenterDX (-29.0)
 #define kMSBDKeyboardPillMicCenterDX 18.5
 
-static inline bool MSBDKeyboardPillOS(long major) { return major == 15; }
+static inline bool MSBDKeyboardPillOS(long major) { return major >= 15 && major <= 18; }
+static inline bool MSBDKeyboardPillWindowMoveOS(long major) { return major == 15; }
+static inline bool MSBDKeyboardPillAppBridgeOS(long major) { return major >= 16 && major <= 18; }
 static inline bool MSBDKeyboardPillOn(bool stored, long major) { return MSBDKeyboardPillOS(major) && stored; }
 
 // Returns the moved pill centre's X in screen coordinates, or 0.0 when there is not enough room between leftTitlesEnd and rightNeighbourLeft.
@@ -125,4 +128,162 @@ static inline bool MSBDKeyboardPillMenuPlace(double menuW, double menuH, double 
     if (outAnchorFracX) *outAnchorFracX = frac;
     return true;
 }
+
+// ---- iPadOS 16-18 app-side suppression + SpringBoard status-bar buttons (V3) ----
+
+// One app's one window, as both words name it: client PID (24 bits) + scene hash (22 bits). 0 = nobody.
+static inline uint64_t MSBDKeyboardPill16Who(int pid, uint32_t sceneHash) {
+    return (pid <= 0 || pid > 0xFFFFFF) ? 0ULL : (((uint64_t)sceneHash & 0x3FFFFFULL) << 24) | (uint64_t)pid;
+}
+
+// The bar's word: the switch, and for whom the bar shows its button right now (who; 0 = nobody: no room, another app's bar, locked, hidden).
+static inline uint64_t MSBDKeyboardPillSwitchPack(bool switchOn, uint64_t who) {
+    if (!switchOn) return 0ULL;
+    return (0x4B53ULL << 48) | ((who & 0x3FFFFFFFFFFFULL) << 2) | 2ULL | (who ? 1ULL : 0ULL);
+}
+
+static inline bool MSBDKeyboardPillSwitchUnpack(uint64_t word, bool *outSwitchOn, uint64_t *outWho) {
+    bool ok = ((word >> 48) == 0x4B53ULL) && ((word & 2ULL) != 0ULL);
+    if (outSwitchOn) *outSwitchOn = ok;
+    if (outWho) *outWho = ok ? (word >> 2) & 0x3FFFFFFFFFFFULL : 0ULL;
+    return ok;
+}
+
+// The app's side: its own button stays away while the bar shows ours for this very window, and for a moment while it does not (the bar needs
+// that long to follow a new app in front; without it the app's own button would flash at every switch). Then it comes back: never none.
+// *missing: since when ours has been missing (0: it is shown, or this window has nothing to report).
+#define kMSBDKeyboardPill16GiveBackWait 0.5
+static inline bool MSBDKeyboardPill16OursOrSoon(bool report, bool shownForUs, double now, double *missing) {
+    if (!report || shownForUs) { *missing = 0.0; return report; }
+    if (!(*missing > 0.0)) *missing = now;
+    return now - *missing < kMSBDKeyboardPill16GiveBackWait;
+}
+
+// Nonzero 22-bit FNV-1a hash of a scene identifier (0 when null/empty) so multi-window apps route actions to the exact typing scene.
+static inline uint32_t MSBDKeyboardPill16SceneHash(const char *ident) {
+    if (!ident || !*ident) return 0u;
+    uint32_t h = 2166136261u;
+    for (const char *p = ident; *p; p++) {
+        h ^= (uint8_t)*p;
+        h *= 16777619u;
+    }
+    h = (h ^ (h >> 22)) & 0x3FFFFFu;
+    return h ? h : 1u;
+}
+
+// Packs active 16-18 assistant-bar state (24-bit client PID, 22-bit scene hash, hasMic, dictating) into a 64-bit notify word (0 = inactive).
+static inline uint64_t MSBDKeyboardPill16Pack(bool active, int pid, uint32_t sceneHash, bool hasMic, bool dictating) {
+    if (!active || pid <= 0 || pid > 0xFFFFFF) return 0ULL;
+    uint64_t flags = (hasMic ? 1ULL : 0ULL) | (dictating ? 2ULL : 0ULL);
+    return (0x4B36ULL << 48) | (flags << 46) | (((uint64_t)sceneHash & 0x3FFFFFULL) << 24) | ((uint64_t)(uint32_t)pid & 0xFFFFFFULL);
+}
+
+static inline bool MSBDKeyboardPill16Unpack(uint64_t word, int *outPid, uint32_t *outSceneHash, bool *outHasMic, bool *outDictating) {
+    if ((word >> 48) != 0x4B36ULL) return false;
+    int pid = (int)(word & 0xFFFFFFULL);
+    if (pid <= 0) return false;
+    if (outPid) *outPid = pid;
+    if (outSceneHash) *outSceneHash = (uint32_t)((word >> 24) & 0x3FFFFFULL);
+    if (outHasMic) *outHasMic = ((word >> 46) & 1ULL) != 0ULL;
+    if (outDictating) *outDictating = ((word >> 46) & 2ULL) != 0ULL;
+    return true;
+}
+
+// Whether MacAppBridge reports an active movable keyboard button to SpringBoard (stays true during Pinyin candidate selection or cramped
+// menu titles so the status-bar state never oscillates).
+static inline bool MSBDKeyboardPill16ShouldReport(long osMajor, bool switchOn, bool sceneActiveForeground,
+                                                  bool hasAssistantBar, bool isMinimized, bool fullSoftwareKeyboardShown) {
+    return MSBDKeyboardPillAppBridgeOS(osMajor) && switchOn && sceneActiveForeground
+        && hasAssistantBar && isMinimized && !fullSoftwareKeyboardShown;
+}
+
+// Whether MacAppBridge visually suppresses the bottom assistant bar via layer.opacity = 0 (un-fades when the bar does not show ours for this
+// window or when Pinyin / CJK candidate UI has live candidates to show and tap).
+static inline bool MSBDKeyboardPill16ShouldSuppress(bool report, bool oursOrSoon, bool candidateUIActive) {
+    return report && oursOrSoon && !candidateUIActive;
+}
+
+// Places the 16-18 status-bar keyboard icon (and optional microphone icon) with 8.0 * k gaps left of rightNeighbourLeft,
+// returning false when rightNeighbourLeft is unplaced (<= 100) or kbX would not clear leftTitlesEnd by at least 8.0 * k.
+static inline bool MSBDKeyboardPill16BarLayout(double rightNeighbourLeft, double leftTitlesEnd, double k,
+                                               double kbW, double micW, bool hasMic,
+                                               double *outKbX, double *outMicX) {
+    if (!(rightNeighbourLeft > 100.0) || !(k > 0.0) || !(kbW > 0.0) || (hasMic && !(micW > 0.0))) return false;
+    double gap = kMSBDKeyboardPillBarGap * k;
+    double micX = rightNeighbourLeft - gap - (hasMic ? micW : 0.0);
+    double kbX = hasMic ? (micX - gap - kbW) : (rightNeighbourLeft - gap - kbW);
+    double minLeft = (leftTitlesEnd > 0.0 ? leftTitlesEnd : 0.0) + gap;
+    if (kbX < minLeft) return false;
+    if (outKbX) *outKbX = kbX;
+    if (outMicX) *outMicX = hasMic ? micX : 0.0;
+    return true;
+}
+
+// Places the 16-18 buttons one gap left of the status icons' start (iconsLeft: the leftmost icon the bar's layout placed, in the bar's
+// leading coordinates, so right-to-left is the same sum mirrored by the caller), wherever anything else in the bar is:
+//  - a drawn view (viewLo[i]..viewHi[i]) moves them left of it only when it reaches into the place they would take, from one gap before
+//    the keyboard icon up to their right neighbour (a companion item right before the icons). A view anywhere else changes nothing. They
+//    used to go left of the leftmost live view in the bar's right part, drawn or not: iPadOS 17 and 18 keep three small views in the status
+//    bar that only measure the screen's brightness (its two ends and its middle), so the buttons sat at the bar's middle, far from the icons;
+//  - a multitasking-dots zone [notchLo[i], notchHi[i]] their touch cluster would overlap moves them to its other side, so they never land in
+//    iPadOS's dots touch zone in a narrow Full Screen bar (768 pt portrait);
+//  - false when the icons' start is unplaced (<= 100) or the keyboard icon would not clear leftTitlesEnd by one gap.
+#define kMSBDKeyboardPill16MaxViews 24
+static inline bool MSBDKeyboardPill16BarLayoutClear(double iconsLeft, double leftTitlesEnd, double k,
+                                                    double kbW, double micW, bool hasMic,
+                                                    int notchCount, const double *notchLo, const double *notchHi,
+                                                    int viewCount, const double *viewLo, const double *viewHi,
+                                                    double *outKbX, double *outMicX) {
+    double curRight = iconsLeft;
+    double gap = kMSBDKeyboardPillBarGap * k;
+    int notches = (notchCount > 0 && notchLo && notchHi) ? (notchCount > 4 ? 4 : notchCount) : 0;
+    int views = (viewCount > 0 && viewLo && viewHi) ? (viewCount > kMSBDKeyboardPill16MaxViews ? kMSBDKeyboardPill16MaxViews : viewCount) : 0;
+    for (int pass = 0; pass <= notches + views; pass++) {
+        double kbX = 0.0, micX = 0.0;
+        if (!MSBDKeyboardPill16BarLayout(curRight, leftTitlesEnd, k, kbW, micW, hasMic, &kbX, &micX)) return false;
+        double next = curRight;
+        for (int i = 0; i < views; i++) {
+            if (viewLo[i] < viewHi[i] && viewLo[i] < curRight && viewHi[i] > kbX - gap && viewLo[i] < next) next = viewLo[i];
+        }
+        if (next < curRight) { curRight = next; continue; }
+        double clusterLeft = kbX - 4.0 * k;
+        double clusterRight = (hasMic ? (micX + micW) : (kbX + kbW)) + 4.0 * k;
+        bool hit = false;
+        for (int i = notches - 1; i >= 0; i--) {
+            if (notchLo[i] < notchHi[i] && clusterLeft < notchHi[i] && clusterRight > notchLo[i]) {
+                double nextRight = notchLo[i] - 4.0 * k + gap;
+                if (nextRight >= curRight - 0.05) return false;
+                curRight = nextRight;
+                hit = true;
+                break;
+            }
+        }
+        if (!hit) {
+            if (outKbX) *outKbX = kbX;
+            if (outMicX) *outMicX = micX;
+            return true;
+        }
+    }
+    return false;
+}
+
+// The same with the dots zones alone (no other view in the buttons' place).
+static inline bool MSBDKeyboardPill16BarLayoutNotched(double rightNeighbourLeft, double leftTitlesEnd, double k,
+                                                      double kbW, double micW, bool hasMic,
+                                                      int notchCount, const double *notchLo, const double *notchHi,
+                                                      double *outKbX, double *outMicX) {
+    return MSBDKeyboardPill16BarLayoutClear(rightNeighbourLeft, leftTitlesEnd, k, kbW, micW, hasMic,
+                                            notchCount, notchLo, notchHi, 0, NULL, NULL, outKbX, outMicX);
+}
+
+enum {
+    MSBDKeyboardPillActAskMenu     = 1,
+    MSBDKeyboardPillActPerformLeaf = 2,
+    MSBDKeyboardPillActTapMic      = 3,
+};
+static inline uint64_t MSBDKeyboardPillActWord(int kind, uint32_t arg) {
+    return (((uint64_t)(kind & 0xFF)) << 32) | (uint64_t)arg;
+}
+static inline int MSBDKeyboardPillActKind(uint64_t word) { return (int)((word >> 32) & 0xFF); }
+static inline uint32_t MSBDKeyboardPillActArg(uint64_t word) { return (uint32_t)(word & 0xFFFFFFFFULL); }
 #endif

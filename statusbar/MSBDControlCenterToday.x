@@ -7975,7 +7975,21 @@ static void DMBannerDismissWithReason(UIView *bannerView, BOOL animated, NSStrin
     DMLog([NSString stringWithFormat:@"[banner] dismiss (%@): controller %@ presentable %@", animated ? @"animated" : @"after the swipe", c ? @"yes" : @"no", presentable ? NSStringFromClass([presentable class]) : @"none"]);
     if (presentable && [c respondsToSelector:@selector(_dismissPresentable:withReason:animated:userInfo:)]) [c _dismissPresentable:presentable withReason:reason animated:animated userInfo:nil];
 }
-static BOOL DMInBannerWindow(UIView *v) { return [NSStringFromClass([v.window class]) isEqualToString:@"SBBannerWindow"]; }
+static BOOL DMInBannerWindow(UIView *v) {
+#if MSBD_EXT15
+    // (the iPadOS 15 desktop on an external display: a banner there lives in that desktop's own window, Ext15Desktop.m XBannerViewTo; the Today panel's
+    //  rows there are the same class of view, with no banner controller above them)
+    if (DM_EXT15 && MSBExt15IsTVView(v)) return DMBannerContentController(v) != nil;
+#endif
+    return [NSStringFromClass([v.window class]) isEqualToString:@"SBBannerWindow"];
+}
+#if MSBD_EXT15
+static BOOL DMOnlyNotificationBanners(UIViewController *banners, id asked) {   // (the banner asked about, and every other one that is up)
+    if (!DMIsNotificationBannerVC(asked)) return NO;
+    for (UIViewController *c in banners.childViewControllers) if (c.viewIfLoaded.window && !DMIsNotificationBannerVC(c)) return NO;
+    return YES;
+}
+#endif
 
 @interface DMBannerHelper : NSObject <UIGestureRecognizerDelegate>
 @property (nonatomic, weak) UIView *banner;
@@ -8075,7 +8089,12 @@ static void DMBannerDebug(NSString *what) {
 %group MacBanners
 %hook BNContentViewController
 - (CGRect)_presentedFrameForViewController:(id)vc withContainerBounds:(CGRect)cb {
+#if MSBD_EXT15
+    if (DM_EXT15) { MSBExt15BannerWillPresent(DMOnlyNotificationBanners(self, vc)); cb = MSBExt15BannerContainer(cb); }   // (the iPadOS 15 TV desktop: a notification shows on the display the user works on, any other banner on the iPad)
+    CGRect r = %orig(vc, cb);
+#else
     CGRect r = %orig;
+#endif
     if (!DMBannersOn() || !DMIsBannerFrame(vc, r, cb)) return r;
     CGRect f = DMBannerPresentedFrame(r, cb);
     // the system measured the banner for its own (wider) width: measure it again for ours, so a third line of text is not cut off
@@ -8088,12 +8107,22 @@ static void DMBannerDebug(NSString *what) {
     return f;
 }
 - (CGRect)_dismissedFrameForViewController:(id)vc withContainerBounds:(CGRect)cb {
+#if MSBD_EXT15
+    if (DM_EXT15) cb = MSBExt15BannerContainer(cb);
+    CGRect r = %orig(vc, cb);
+#else
     CGRect r = %orig;
+#endif
     if (!DMBannersOn() || !DMIsBannerFrame(vc, r, cb)) return r;
     return DMBannerDismissedFrame(r, cb);
 }
 - (CGRect)_dismissedFrameWithPaddingForViewController:(id)vc withContainerBounds:(CGRect)cb {
+#if MSBD_EXT15
+    if (DM_EXT15) cb = MSBExt15BannerContainer(cb);
+    CGRect r = %orig(vc, cb);
+#else
     CGRect r = %orig;
+#endif
     if (!DMBannersOn() || !DMIsBannerFrame(vc, r, cb)) return r;
     return DMBannerDismissedFrame(r, cb);
 }
@@ -8143,6 +8172,9 @@ static void DMBannerDebug(NSString *what) {
     if (!DMBannersOn()) { h.closeButton.hidden = YES; h.optionsButton.hidden = YES; return; }
     if (!h) { h = [DMBannerHelper new]; objc_setAssociatedObject(v, kDMBannerHelperKey, h, OBJC_ASSOCIATION_RETAIN_NONATOMIC); [h install:v]; }
     h.closeButton.hidden = NO; h.optionsButton.hidden = NO;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(v)) { h.optionsButton.hidden = YES; MSBExt15Sharpen(v); }   // (its platter is SpringBoard's own presentation, made for the iPad's display; the text at the desktop's own scale)
+#endif
     [h layout];
     // macOS look: a 14 pt continuous corner and a hairline edge on the platter (the material and the shadow stay the system's)
     // (the look is common/MacCardLook.h's, shared with Mac Lock Screen's Mac-Style Cards, 1.8.9: the same card on the Lock Screen)
@@ -8152,6 +8184,18 @@ static void DMBannerDebug(NSString *what) {
 %end
 %end
 static void DMBannersInit(void) { static BOOL done; if (done) return; done = YES; %init(MacBanners); }
+#if MSBD_EXT15
+// (Ext15Desktop.m XBannerHover: what the cursor of the iPadOS 15 desktop's display is on in a banner there; nil: nothing)
+void MSBExt15BannerHover(UIView *under) {
+    static __weak DMBannerHelper *lit;
+    DMBannerHelper *h = nil, *old = lit;
+    for (UIView *v = under; v && !h; v = v.superview) h = objc_getAssociatedObject(v, kDMBannerHelperKey);
+    if (h == old) return;
+    lit = h;
+    [h layout];
+    [UIView animateWithDuration:0.15 animations:^{ old.closeButton.alpha = 0; h.closeButton.alpha = 1; }];
+}
+#endif
 // ===== end Mac-style notification banners ============================================================================================================
 
 

@@ -1,0 +1,63 @@
+#!/bin/sh
+L=/var/jb/usr/bin/launchctl
+H=/var/jb/usr/libexec/sshtoggled
+if [ "$1" = "configure" ]; then
+    if [ -x "$H" ]; then
+        "$H" --is-ipad; rc=$?
+        if [ "$rc" = 2 ]; then
+            echo "MacStatusBar&Dock is made for iPad. It does nothing on this device; you can remove it."
+            exit 0
+        elif [ "$rc" != 0 ]; then
+            echo "MacStatusBar&Dock: the iPad check could not run (code $rc); setting up as on an iPad." >&2
+        fi
+    fi
+    FROM="$2"
+    if [ "$DPKG_MAINTSCRIPT_PACKAGE" = "com.besiktasliseba.macdesktop" ]; then
+        SF=/var/jb/var/lib/macstatusbaranddock/swapped-from
+        if [ -s "$SF" ]; then FROM=$(head -n 1 "$SF"); fi
+        rm -f "$SF"
+    fi
+    [ -x "$H" ] && "$H" --welcome-check "$FROM"   # (first: before anything of ours is written; the version upgraded from, empty on a first install)
+    [ -x "$H" ] && "$H" --defaults-check "$FROM"   # (new defaults for new installs only: decided now, before anything of ours is written ...)
+    [ -x "$H" ] && "$H" --migrate
+    [ -x "$H" ] && "$H" --freeze-defaults   # (... and an update keeps the old defaults of untouched settings, after the move from the old packages)
+    [ -x "$H" ] && "$H" --after-install
+    PL=/var/jb/Library/PreferenceLoader/Preferences
+    OSMAJ=$([ -x "$H" ] && "$H" --os-major 2>/dev/null)
+    if [ -n "$OSMAJ" ] && [ "$OSMAJ" -ge 17 ] 2>/dev/null && [ -d "$PL" ]; then
+        for e in "MacStatusBarPrefs MSBRootListController Status_Bar" "DockMagnificationPrefs DMRootListController Dock"; do
+            bundle=${e%% *}; rest=${e#* }; detail=${rest%% *}; label=$(echo "${rest#* }" | tr '_' ' ')   # (named variables: the script's own $1 and $2 stay intact)
+            cat > "$PL/MacStatusBarAndDock-$bundle.plist" <<PLIST
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict><key>entry</key><dict>
+<key>bundle</key><string>$bundle</string><key>cell</key><string>PSLinkCell</string><key>detail</key><string>$detail</string>
+<key>icon</key><string>icon.png</string><key>id</key><string>MSBD_PL_$bundle</string><key>isController</key><true/><key>label</key><string>$label</string>
+</dict></dict></plist>
+PLIST
+            chmod 644 "$PL/MacStatusBarAndDock-$bundle.plist"
+        done
+    else
+        rm -f "$PL/MacStatusBarAndDock-MacStatusBarPrefs.plist" "$PL/MacStatusBarAndDock-DockMagnificationPrefs.plist"
+    fi
+    $L unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
+    $L load /var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist 2>/dev/null
+    [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --stop >/dev/null 2>&1
+    $L unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
+    [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --reset >/dev/null 2>&1
+    $L load /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
+    /var/jb/usr/bin/killall -9 pointeruid 2>/dev/null
+    rm -f /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockOff.txt /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockStarts.txt
+    QS=/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmQuitSet.plist
+    kept=2; [ -x "$H" ] && { "$H" --quit-set-kept; kept=$?; }
+    if [ "$kept" = 0 ]; then "$H" --quit-set-copy
+    elif [ "$kept" = 1 ]; then rm -f "$QS"; fi
+    if [ -x "$H" ] && "$H" --dasd-part-current; then :; else /var/jb/usr/bin/killall -9 dasd 2>/dev/null; fi
+elif [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-remove" ] || [ "$1" = "abort-deconfigure" ]; then
+    if [ "$1" = "abort-upgrade" ] && [ -n "$2" ] && [ -x "$H" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.8.0~ 2>/dev/null; then "$H" --after-install; fi
+    P=/var/jb/Library/LaunchDaemons/com.besiktasliseba.sshtoggled.plist
+    [ -f "$P" ] && $L load "$P" 2>/dev/null
+    P=/var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist   # (and the Charge Limit's job)
+    [ -f "$P" ] && $L load "$P" 2>/dev/null
+fi
+exit 0

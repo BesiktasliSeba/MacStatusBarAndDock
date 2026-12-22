@@ -1575,6 +1575,9 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
     DMNativeUpdateRotation();   // (now that the layer is on screen: its real turn)
     self.frame = DMNativeClamp(self.frame, self.minSize);
     DMNativeSetActive(self);
+#if MSBD_EXT15
+    if (DM_EXT15) MSBExt15OwnWindowShown(self.appName);   // (opened from a menu on the iPadOS 15 TV desktop: the TV says that it opens on the iPad)
+#endif
     // (back from the Dock: grows out of Finder's icon -- or out of its app's card in the Recent Windows Strip when that card is on the screen, 1.8.8.4)
     CGRect strip = self.dm_wasMinimized ? DMRStripNativeFlight(self, NO) : CGRectNull;
     CGRect target = (self.dm_wasMinimized && !MSBReduceMotion()) ? (CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace]) : CGRectNull;

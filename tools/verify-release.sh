@@ -26,6 +26,12 @@ for f in Package Name Architecture Description Maintainer Author Section Depends
 done
 ok "control fields compared with the tree's control"
 
+echo "== package size (tools/package-size.py)"
+# the limit and why there is one: that script. Over it the largest files are listed here.
+sout=$(python3 -I "$TREE/tools/package-size.py" "$DEB" 2>&1); src=$?
+echo "$sout" | grep -v '^SIZE:' | sed 's/^/  /'
+if [ $src = 0 ] && [ "$(echo "$sout" | tail -1)" = "SIZE: GO" ]; then ok "the package is within the size limit"; else bad "the package is over the size limit (or its size could not be checked)"; fi
+
 echo "== built from this tree's current commit"
 HEAD=$(git -C "$TREE" rev-parse HEAD 2>/dev/null)
 BI=d/var/jb/usr/lib/MacStatusBarAndDock/BuildInfo.txt
@@ -82,9 +88,10 @@ PAT='msb-shotmode|unlockpass_|tapsys|dragsys|devorient_|memdump_|mpdump_|a5trace
 ALLOW_CORE='^/tmp/macstatusbar-(restore-guard|menuwindow-guard|aerial5-probation|smrestore-guard|mswtv-guard)$'
 # (1.9.0) The Web Apps share (WebApps/): Template.app, GeckoView, GeckoView-Info.plist and 0-webapps.js are not built here. tools/stage-webapps.py
 # copies them byte for byte from the fork's CI build of the Reynard browser (MacStatusBarAndDock-WebApps, public), which webapps/applayer/applayer.lock
-# pins by sha256. Each such file must be that build's own (wa_pinned). For those files the test machinery scan asks for our own debug names only
-# (/tmp/ narrowed to /tmp/msb and /tmp/macstatusbar: Reynard's own code names /private/tmp/), and the name scan below asks only that they are
-# the pinned build's (its translations hold the name inside other words). Every other file of the share is scanned as ours.
+# pins by sha256; one file it makes smaller, the template's Assets.car (429: webapps/applayer/slim-assets.py). Each such file must be that build's own
+# (wa_pinned), or for Assets.car what this tree's staging makes of it (the share's section below). For those files the test machinery scan asks for
+# our own debug names only (/tmp/ narrowed to /tmp/msb and /tmp/macstatusbar: Reynard's own code names /private/tmp/), and the name scan below asks
+# only that they are the pinned build's (its translations hold the name inside other words). Every other file of the share is scanned as ours.
 WA_DIR='d/var/jb/usr/lib/MacStatusBarAndDock/WebApps/'
 WA_REF="$W/wa-ref"
 WAPAT=$(printf '%s' "$PAT" | sed 's#|/tmp/|#|/tmp/msb|/tmp/macstatusbar|#')

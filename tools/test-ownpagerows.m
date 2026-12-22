@@ -108,18 +108,24 @@ int main(int argc, char **argv) {
           Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"no Group Notifications by App (an iPadOS with no host): only that one row more goes"); }
         Expect(MSBDOwnRowsShown(gAll, base).count == gAll.count - 5, [NSString stringWithFormat:@"as installed: only the five rows the pages leave out go (Stage Manager's left-edge swipe among them, and Fix View to First Page, 305; %lu of %lu listed)",
                                                                     (unsigned long)MSBDOwnRowsShown(gAll, base).count, (unsigned long)gAll.count]);
-        {   // Keyboard Button in Status Bar -- offered and run on iPadOS 15 only (the pill DMPlaceKeyboardPillIn moves); left out on 16-18 where the switch would do nothing
+        {   // Keyboard Button in Status Bar -- offered and on by default across iPadOS 15-18 (15: hosted keyboard window move; 16-18: app-side assistant bar move); left out on unsupported OSes
             MTIEntry *kb = Row(B, @"Keyboard Button in Status Bar");
             Expect(kb && [kb.key isEqualToString:@"tidyKeyboardPill"] && [kb.groupID isEqualToString:@"KEYBOARD_PILL_GROUP"],
                    [NSString stringWithFormat:@"index: Keyboard Button in Status Bar in KEYBOARD_PILL_GROUP, by its key (key %@, group %@)", kb.key, kb.groupID]);
-            Expect(MSBDKeyboardPillOS(15) && !MSBDKeyboardPillOS(14) && !MSBDKeyboardPillOS(16) && !MSBDKeyboardPillOS(17) && !MSBDKeyboardPillOS(18),
-                   @"KeyboardPillRule: offered on iPadOS 15 only (14 and 16-18 out)");
-            Expect(MSBDKeyboardPillOn(true, 15) && !MSBDKeyboardPillOn(false, 15) && !MSBDKeyboardPillOn(true, 16) && !MSBDKeyboardPillOn(true, 17) && !MSBDKeyboardPillOn(true, 18),
-                   @"KeyboardPillRule: stored value applies on iPadOS 15 only, off on 16-18");
-            Expect(Listed(base, B, @"Keyboard Button in Status Bar"), @"iPadOS 15 (keyboardPillOS = YES): Keyboard Button in Status Bar listed");
+            Expect(!MSBDKeyboardPillOS(14) && MSBDKeyboardPillOS(15) && MSBDKeyboardPillOS(16) && MSBDKeyboardPillOS(17) && MSBDKeyboardPillOS(18) && !MSBDKeyboardPillOS(19),
+                   @"KeyboardPillRule: offered on iPadOS 15-18 (14 and 19 out)");
+            Expect(MSBDKeyboardPillWindowMoveOS(15) && !MSBDKeyboardPillWindowMoveOS(16) && !MSBDKeyboardPillWindowMoveOS(17) && !MSBDKeyboardPillWindowMoveOS(18),
+                   @"KeyboardPillRule: SpringBoard hosted-window move is iPadOS 15 only");
+            Expect(!MSBDKeyboardPillAppBridgeOS(15) && MSBDKeyboardPillAppBridgeOS(16) && MSBDKeyboardPillAppBridgeOS(17) && MSBDKeyboardPillAppBridgeOS(18) && !MSBDKeyboardPillAppBridgeOS(19),
+                   @"KeyboardPillRule: MacAppBridge + status-bar button path runs on iPadOS 16-18");
+            Expect(MSBDKeyboardPillOn(true, 15) && MSBDKeyboardPillOn(true, 16) && MSBDKeyboardPillOn(true, 17) && MSBDKeyboardPillOn(true, 18)
+                   && !MSBDKeyboardPillOn(false, 15) && !MSBDKeyboardPillOn(false, 16) && !MSBDKeyboardPillOn(false, 17) && !MSBDKeyboardPillOn(false, 18)
+                   && !MSBDKeyboardPillOn(true, 14) && !MSBDKeyboardPillOn(true, 19),
+                   @"KeyboardPillRule: stored value applies across iPadOS 15-18 (unset/true = ON, stored false = OFF)");
+            Expect(Listed(base, B, @"Keyboard Button in Status Bar"), @"iPadOS 15-18 (keyboardPillOS = YES): Keyboard Button in Status Bar listed");
             MSBDOwnPages t = base; t.keyboardPillOS = NO;
-            Expect(!Listed(t, B, @"Keyboard Button in Status Bar"), @"iPadOS 16-18 (keyboardPillOS = NO): Keyboard Button in Status Bar left out (a switch that would do nothing)");
-            Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"iPadOS 16-18: only the Keyboard Button row goes (the search leaves it out)");
+            Expect(!Listed(t, B, @"Keyboard Button in Status Bar"), @"unsupported OS (keyboardPillOS = NO): Keyboard Button in Status Bar left out");
+            Expect(MSBDOwnRowsShown(gAll, t).count == MSBDOwnRowsShown(gAll, base).count - 1, @"unsupported OS: only the Keyboard Button row goes (the search leaves it out)");
         }
 
         MSBDOwnPages s = base; s.ccStyle = kMSBDCCStyleBigSurCenter;   // (1.8.0: the rows go with the Control Center Style)

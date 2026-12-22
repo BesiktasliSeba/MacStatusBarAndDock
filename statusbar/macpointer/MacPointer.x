@@ -182,6 +182,12 @@ static void __attribute__((unused)) MPProbePaths(void) {
 @interface PUIDPointerShapeView : UIView @end
 #endif
 static int gMPConfigToken, gMPOrientToken, gMPHideToken;
+// (iPadOS 15 only, Extend to External Display: a fourth state, "tv" -- 1 while SpringBoard's TV desktop draws its own cursor on the external
+//  display; the iPad's pointer would otherwise stay visible, pinned at the iPad's edge. Opened only on iPadOS 15; elsewhere its token stays 0
+//  and every read of it answers 0.)
+#if MSBD_EXT15
+static MSBDNotifyWord gMPTVWord;   // (kept and read again with the three below; SpringBoard posts "changed" after setting it)
+#endif
 static BOOL gMPStandDown = NO;          // the Mac pointer does not draw: another pointer is drawn, or not looked at yet (gMPAside)
 static BOOL gMPHovering = NO;           // the renderer's state has content (a hover effect is showing)
 #if !DEBUG
@@ -202,7 +208,11 @@ static const void *kMPCursorKey = &kMPCursorKey, *kMPHidNativeKey = &kMPHidNativ
 // asks while the pointer rests on a target (up to 120 a second), and was one message to notifyd each until 1.8.9.3. Without the
 // note watched (its registration failed) each read asks notifyd, as before.
 static MSBDNotifyWord gMPWords[3];
+#if MSBD_EXT15
+static void MPReadWords(void) { for (int i = 0; i < 3; i++) MSBDNotifyWordRead(&gMPWords[i]); MSBDNotifyWordRead(&gMPTVWord); }
+#else
 static void MPReadWords(void) { for (int i = 0; i < 3; i++) MSBDNotifyWordRead(&gMPWords[i]); }
+#endif
 static uint64_t MPState(int token) {
     for (int i = 0; i < 3; i++) if (token && gMPWords[i].token == token) return MSBDNotifyWordLive(&gMPWords[i]);
     return 0;
@@ -956,6 +966,9 @@ static void MPUpdate(PUIDPointerShapeView *view) {
 static void MPApplyVisibility(void) {
     UIViewController *c = gMPController; if (!c) return;
     BOOL hide = !gMPStandDown && MPState(gMPHideToken) == 1;
+#if MSBD_EXT15
+    if (!gMPStandDown && MSBDNotifyWordLive(&gMPTVWord) == 1) hide = YES;   // (iPadOS 15: the pointer is on the TV desktop, which draws its own cursor)
+#endif
     if (!hide && !gMPWeHidRoot) return;   // (the usual case, with the pointer's updates: nothing to read)
     UIView *root = MPIvar(c, "_pointerRootView");
     if (!root) { @try { root = [c valueForKey:@"_pointerRootView"]; } @catch (id e) {} }
@@ -1186,9 +1199,15 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
     MSBDNotifyWordOpen(&gMPWords[0], "com.besiktasliseba.macpointer.config"); gMPConfigToken = gMPWords[0].token;
     MSBDNotifyWordOpen(&gMPWords[1], "com.besiktasliseba.macpointer.orient"); gMPOrientToken = gMPWords[1].token;
     MSBDNotifyWordOpen(&gMPWords[2], "com.besiktasliseba.macpointer.hide"); gMPHideToken = gMPWords[2].token;
+#if MSBD_EXT15
+    if (![[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) MSBDNotifyWordOpen(&gMPTVWord, "com.besiktasliseba.macpointer.tv");
+#endif
     int changed = 0;
     BOOL watched = notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;
     for (int i = 0; i < 3; i++) gMPWords[i].watched = watched;
+#if MSBD_EXT15
+    gMPTVWord.watched = watched;
+#endif
     MPReadWords();    // (1.8.9.3: once the note is watched -- a change from here on reads them again)
     MPResizeRead();   // (1.8.9: Mac Resize Pointers, from the config word as it stands)
     // (1.8.9, F51: SpringBoard's resize fact, kept at each change -- the order of it and the pointer's own update does not matter, whichever

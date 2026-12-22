@@ -56,10 +56,16 @@ static NSString *MSPointerStyle(void) {
 // (1.8.8.2, GitHub #17) When the Mac pointer is not drawn as Pointer Style asks, why, in plain words, and what can be done (common/MacPointerStatus.h):
 // it stands aside for another tweak's pointer, it is not running in iPadOS's pointer process, it could not start there, or it does not fit this
 // iPadOS's pointer. Read from MacPointer's word and SpringBoard's (which pointeruid runs). nil: nothing to say. Another tweak is never named here.
+// (iPadOS 18: our rows are in General while Settings' sidebar does not have them -- statusbar/macstatusbarsettings/SidebarRows18.x, by dlsym)
+static BOOL MSOurRowsInGeneral(void) {
+    if ([UIDevice currentDevice].systemVersion.integerValue < 18) return NO;
+    BOOL (*inSidebar)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Active");
+    return !(inSidebar && inSidebar());
+}
 static NSString *MSPointerStatusNoteIs(int *note) {
     int n = MSBDMPNoteFor(YES, MSBDMPReadState(MSBD_MP_STATUS), MSBDMPReadState(MSBD_MP_PROCESS));
     if (note) *note = n;
-    return MSBDMPNoteText(n, [UIDevice currentDevice].systemVersion);
+    return MSBDMPNoteText(n, [UIDevice currentDevice].systemVersion, MSOurRowsInGeneral());
 }
 static NSString *MSPointerStatusNote(void) { return MSPointerStatusNoteIs(NULL); }
 // Restart Pointer (1.8.8.2, B70; with the not-running and could-not-start notes): our root helper stops iPadOS's pointer process as our install does,

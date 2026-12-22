@@ -3261,6 +3261,9 @@ static void DMRunTrigger(NSString *cmd) {
             DMScreenOnAndUnlocked(), locked, blank, MSBDAlertCallBool(MSBDAlertShared("SBLockScreenManager"), @"isUILocked"), MSBDAlertCallBool(cs, @"isVisible"), MSBDAlertCallBool(cs, @"isPresented"),
             MSBDAlertBusy(nil), gEngineWarningWindow, DMProcessAge(), acked, libs]);
     }
+#if MSBD_EXT15
+    else if ([cmd hasPrefix:@"ext15_"]) MSBExt15Command([cmd substringFromIndex:6], ^(NSString *line) { DMLog(line); });   // ext15_<cmd>: the iPadOS 15 TV desktop's probes and test drivers (Ext15Desktop.m)
+#endif
     else if ([cmd isEqualToString:@"screens"]) {   // screens: every UIScreen (bounds, scale, orientation) and which windows (hidden ones too) live on each (read-only; external display)
         NSArray<UIScreen *> *all = [UIScreen screens];
         NSMutableString *out = [NSMutableString stringWithFormat:@"[screens] %lu screen(s); main %p", (unsigned long)all.count, [UIScreen mainScreen]];
@@ -7967,6 +7970,38 @@ static void DMRunTrigger(NSString *cmd) {
             ((void (*)(id, SEL))objc_msgSend)(ct, NSSelectorFromString(@"launchCurrentSelectedApplication"));
         });
     }
+#if MSBD_EXT15
+    else if ([cmd hasPrefix:@"cmdtabto_"]) {   // cmdtabto_<bundle>: as cmdtab_, but Tab until that app is marked, two seconds to look at the strip, then Command
+                                               // let go on it; the app is not in the strip: put away, nothing opened
+        NSString *want = [cmd substringFromIndex:9];
+        Class c = objc_getClass("SBCommandTabController");
+        id ct = c && DMMSWHasMethod(object_getClass((id)c), @"sharedInstance", @"@@:") ? ((id (*)(id, SEL))objc_msgSend)((id)c, NSSelectorFromString(@"sharedInstance")) : nil;
+        Class k = ct ? object_getClass(ct) : Nil;
+        if (!ct || !DMMSWHasMethod(k, @"_activateWithForwardDirection:", @"v@:B") || !DMMSWHasMethod(k, @"next", @"v@:") || !DMMSWHasMethod(k, @"launchCurrentSelectedApplication", @"v@:")) {
+            DMLog(@"[cmdtab] cmdtabto_: iPadOS's Command-Tab controller is not as expected here"); return;
+        }
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(ct, NSSelectorFromString(@"_activateWithForwardDirection:"), YES);
+        __block NSInteger left = 24;
+        [NSTimer scheduledTimerWithTimeInterval:0.12 repeats:YES block:^(NSTimer *t) {
+            id vc = nil; Ivar iv = class_getInstanceVariable(object_getClass(ct), "_commandTabViewController"); if (iv) vc = object_getIvar(ct, iv);
+            id item = DMCmdTabSelectedItem(vc);
+            if ([item respondsToSelector:@selector(bundleIdentifier)] && [[item bundleIdentifier] isEqualToString:want]) {
+                [t invalidate];
+                DMLog([NSString stringWithFormat:@"[cmdtab] cmdtabto_: %@ is marked, Command let go in 2 s", want]);
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    if (![[DMCmdTabSelectedItem(vc) bundleIdentifier] isEqualToString:want]) { DMLog(@"[cmdtab] cmdtabto_: another app is marked now: nothing opened"); return; }
+                    ((void (*)(id, SEL))objc_msgSend)(ct, NSSelectorFromString(@"launchCurrentSelectedApplication"));
+                });
+                return;
+            }
+            if (--left > 0) { ((void (*)(id, SEL))objc_msgSend)(ct, NSSelectorFromString(@"next")); return; }
+            [t invalidate];
+            BOOL gone = NO;
+            for (NSString *n in @[@"dismiss", @"_dismiss", @"cancel", @"_cancel"]) if (!gone && DMMSWHasMethod(k, n, @"v@:")) { gone = YES; ((void (*)(id, SEL))objc_msgSend)(ct, NSSelectorFromString(n)); }
+            DMLog([NSString stringWithFormat:@"[cmdtab] cmdtabto_: %@ is not in the strip: nothing opened, the strip %@", want, gone ? @"is put away" : @"stays (Esc)"]);
+        }];
+    }
+#endif
     else if ([cmd hasPrefix:@"iconlaunch_"]) {   // iconlaunch_<bundle>: launch the app the way an icon does (SBIcon launchFromLocation:context:), like an App Library or folder icon
         NSString *bid = [cmd substringFromIndex:11];
         id model = DMCall(DMCall(DMCall(objc_getClass("SBIconController"), @"sharedInstance"), @"iconManager"), @"iconModel");

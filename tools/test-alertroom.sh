@@ -5,6 +5,8 @@
 # space); UIKit's alert converts it from the screen's turned space, so the keyboard's top reads 0 and the alert goes up past the screen's top.
 # Frames that already come in the turned space (a dragged-down or floating keyboard, upside down) must stay UIKit's own. Runs: (1) the real AlertQueue.h alert window under Mac Catalyst in a stand-in turned SpringBoard (release and DEBUG builds);
 # (2) wiring checks; (3) made-to-fail copies of AlertQueue.h / AlertRoom.h, each must be caught. Fails on a tree without the fix (1.9.0.1).
+# 1.9.2: frames of no height that UIKit sends right after the docked keyboard (iPadOS 16.7.7, both landscapes) stand for that keyboard, so the
+# alert stays above it (1.9.1.1 RC 5 read them as no keyboard: the alert sat behind the keyboard). Fails on a tree without that rule (1.9.1.1).
 set -u
 cd "$(dirname "$0")" || exit 1
 fails=0
@@ -66,4 +68,14 @@ mtf "the private notification not observed" AlertQueue.h 's/\[nc addObserver:w s
 mtf "a frame matched loosely (within 2 points)" AlertRoom.h 's/<= 0\.01/<= 2.0/g'
 mtf "CGRectZero taken as a keyboard" "AlertRoom.h AlertQueue.h" 's/ \|\| seen\.size\.width <= 0\.0 \|\| seen\.size\.height <= 0\.0\) return 0;/) return 0;/; s/if \(!w \|\| !MSBDAlertRectFinite\(r\) \|\| r\.size\.width <= 0\.0 \|\| r\.size\.height <= 0\.0\) return;/if (!w) return;/'
 mtf "another screen not left alone" AlertQueue.h 's/if \(!screen \|\| screen != \[UIScreen mainScreen\] \|\| !scene\)/if (!screen || !scene)/'
+mtf "frames of no height never stand for the docked keyboard (1.9.1.1)" AlertQueue.h 's/if \(MSBDAlertSliverStandsIn\(e,/if (0 \&\& MSBDAlertSliverStandsIn(e,/'
+mtf "a frame of no height stands for it however late" AlertRoom.h 's/\(ofAnother \|\| sinceDocked <= MSBD_ALERT_SLIVER_S\)/((void)ofAnother, 1)/'
+mtf "another app's no-height frame only within half a second (16.6: the box behind the keyboard)" AlertRoom.h 's/\(ofAnother \|\| sinceDocked <= MSBD_ALERT_SLIVER_S\)/((void)ofAnother, sinceDocked <= MSBD_ALERT_SLIVER_S)/'
+mtf "the stand-ins kept through \"will hide\"" AlertQueue.h 's/\(\[name isEqualToString:UIKeyboardWillHideNotification\] \|\| \(he && endSpace == 0\)\)/(he \&\& endSpace == 0)/'
+mtf "another app's \"will hide\" taken for ours" AlertQueue.h 's/BOOL another = d && !local && \[d\[@"local"\] boolValue\];/BOOL another = NO;/'
+mtf "every message of another app left out (its own docked keyboard never ends)" AlertQueue.h 's/BOOL another = d && !local && \[d\[@"local"\] boolValue\];/BOOL another = d \&\& !local;/'
+mtf "whose docked keyboard it is not kept" AlertQueue.h 's/d\[@"local"\] = @\(local\);/if (!d[@"local"]) d[@"local"] = @(local);/'
+mtf "the stand-ins kept after a keyboard in the turned space" AlertQueue.h 's/ \|\| \(he && endSpace == 0\)\)\) \{/)) {/'
+mtf "CGRectZero taken as a frame of no height" AlertRoom.h 's/r\.size\.width >= 1\.0 && fabs\(r\.size\.height\) <= 0\.01/r.size.width >= 0.0 \&\& fabs(r.size.height) <= 0.01/'
+mtf "a frame of no height matched loosely (within 2 points)" AlertRoom.h 's/(static inline int MSBDAlertSameRect.*?)<= 0\.01/$1<= 2.0/s'
 [ $fails = 0 ] && echo "test-alertroom: all pass" || { echo "test-alertroom: FAILED"; exit 1; }

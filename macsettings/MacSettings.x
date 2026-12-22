@@ -22,6 +22,7 @@
 #import <os/lock.h>
 #include <stdatomic.h>
 #import "../common/General18Group.h"
+#import "../common/InputDevices.h"   // (MSBD_POINTER_CHANGED / MSBD_KEYBOARD_CHANGED: our rows in iPadOS 18's sidebar follow them, brief 428)
 #import "../common/CCModuleRegister.h"   // (15-17: RAM & CPU in Settings > Control Center's list of controls)
 #import "../common/SidebarScroll.h"   // (the launch correction below leaves a scroll of ours alone)
 #import "../common/MainListRows.h"   // (the main list's rows read once, never the row Settings fills in on its own queue: 1.7.9)
@@ -295,7 +296,7 @@ static void DMRefreshSSHRow(void) {
     id spec = MSBDMLRowFor(vc, MSBDMLLive(vc), kSwitchID, NO);
     if (spec) { ((void (*)(id, SEL, id))objc_msgSend)(vc, reload, spec); MLog(@"SSH row refreshed from an outside change"); }
 }
-static void DMRefreshSSHRowWhenDone(void) {
+static void DMSSHWhenDone(void (^redraw)(void)) {
     static int generation = 0;
     int mine = ++generation;
     BOOL before = SSHOn();
@@ -303,10 +304,11 @@ static void DMRefreshSSHRowWhenDone(void) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
             static int doneFor = 0;
             if (mine != generation || doneFor == mine) return;   // (a newer request took over, or this one is finished)
-            if (SSHOn() != before || i == 16) { doneFor = mine; DMRefreshSSHRow(); }
+            if (SSHOn() != before || i == 16) { doneFor = mine; redraw(); }
         });
     }
 }
+static void DMRefreshSSHRowWhenDone(void) { DMSSHWhenDone(^{ DMRefreshSSHRow(); }); }
 static void DMRegisterSSHSync(void) {
     static BOOL done = NO;
     if (done) return;
@@ -529,11 +531,14 @@ static BOOL MSMethodTypesAre(Class c, SEL sel, const char *ret, NSArray<NSString
 }
 // (General's page hands out a frozen copy of its list on 18.5 -- __NSFrozenArrayM, nothing can be put into it -- so the rows go in through the
 //  page's own insert call, the one General uses itself when a trackpad turns up, right after the list is handed out; again after a reload)
-static void MSGeneralInsertOurRows(PSListController *list) {
-    NSArray *specs = ((id (*)(id, SEL))objc_msgSend)(list, @selector(specifiers));
-    if (![specs isKindOfClass:[NSArray class]] || MSGeneralHasOurRows(specs)) return;
-    SEL ins = NSSelectorFromString(@"insertContiguousSpecifiers:atIndex:animated:");
-    if (!MSMethodTypesAre(object_getClass(list), ins, "v", @[@"@", @"q", @"B"])) return;
+// (brief 428: while our rows are in Settings' sidebar -- statusbar/macstatusbarsettings/SidebarRows18.x, by dlsym: MacStatusBarSettings loads with
+//  Settings too -- the same rows are handed over there instead, and General keeps none of them)
+static BOOL MSInSidebar18(void) {
+    static BOOL (*active)(void);
+    if (!active) active = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Active");
+    return active && active();
+}
+static NSArray *MSGeneralRows(void) {
     static MSGeneralRowsTarget *target;
     if (!target) target = [MSGeneralRowsTarget new];
     NSMutableArray *rows = [NSMutableArray array];
@@ -551,6 +556,21 @@ static void MSGeneralInsertOurRows(PSListController *list) {
     }
     if (MSPointerDeviceAttached()) [rows addObject:MSPointerRowSpecifier(target)];   // Pointer: only with a trackpad or mouse (as in the sidebar)
     if (MSKeyboardAttached()) [rows addObject:MSKeyboardRowSpecifier(target)];       // Keyboard: only with a hardware keyboard (as in the sidebar)
+    return rows;
+}
+static __weak PSListController *gMSGeneral18Page;   // (General's page: our rows back in if the sidebar turns out not as expected)
+static void MSGeneralInsertOurRows(PSListController *list) {
+    gMSGeneral18Page = list;
+    if (MSInSidebar18()) {
+        NSUInteger n = MSBDG18RemoveOurs(list, @[kSwitchID, kHomeBarSwitchID, @"MAC_POINTER", @"MAC_KEYBOARD"]);
+        if (n) MLog([NSString stringWithFormat:@"iPadOS 18: our rows are in the sidebar: %lu out of General", (unsigned long)n]);
+        return;
+    }
+    NSArray *specs = ((id (*)(id, SEL))objc_msgSend)(list, @selector(specifiers));
+    if (![specs isKindOfClass:[NSArray class]] || MSGeneralHasOurRows(specs)) return;
+    SEL ins = NSSelectorFromString(@"insertContiguousSpecifiers:atIndex:animated:");
+    if (!MSMethodTypesAre(object_getClass(list), ins, "v", @[@"@", @"q", @"B"])) return;
+    NSArray *rows = MSGeneralRows();
     if (!rows.count) return;
     // (in our group right below General's first group -- its header card; About and the rest start the second group --, after the Status Bar and
     //  Dock rows: the group is made by whichever of us comes first, common/General18Group.h)
@@ -568,7 +588,8 @@ static void MSGeneralInsertOurRows(PSListController *list) {
 - (id)specifiers {
     id specs = %orig;
     if (![specs isKindOfClass:[NSArray class]]) return specs;
-    if (MSGeneralHasOurRows(specs)) return specs;
+    if (MSInSidebar18()) { gMSGeneral18Page = (PSListController *)self; if (!MSGeneralHasOurRows(specs)) return specs; }   // (in the sidebar: none of ours in General)
+    else if (MSGeneralHasOurRows(specs)) return specs;
     // (once the list is handed out, on the next turn of the main loop; asked for again and again while it is built: one try a second at most --
     //  with nothing of ours to show, no try after try)
     static const void *kTriedKey = &kTriedKey;
@@ -598,8 +619,34 @@ static void MSGeneral18Install(void) {
     if (MSMethodTypesAre(c, @selector(specifiers), "@", @[])) { %init(General18); MLog(@"iPadOS 18: SSH, Home Bar, Pointer and Keyboard go into General"); }
 }
 static void MSGeneral18ImageAdded(const struct mach_header *mh, intptr_t slide) { MSGeneral18Install(); MSFollowUps18Install(); }
+// (brief 428) The same rows handed to Settings' sidebar (SidebarRows18.x), after every library is in (the main queue's first turn), and redrawn there
+// on what redraws them in a list: SSH's state (its helper says when it has written it; read again for a helper from before), a trackpad, mouse or
+// keyboard attached or detached, the pointer style, the home bar found or not. Where our rows move between the sidebar and General while General is
+// open (the sidebar not as expected after all), General gets ours again or loses them.
+static void MSSidebar18Hand(void) {
+    void (*provide)(NSString *, NSArray *(^)(void)) = (void (*)(NSString *, NSArray *(^)(void)))dlsym(RTLD_DEFAULT, "MSBDSidebar18Provide");
+    void (*reload)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Reload");
+    if (!provide || !reload || objc_getClass("PSUIPrefsListController")) return;
+    provide(@"macsettings", ^NSArray *{ return MSGeneralRows(); });
+    void (^now)(int) = ^(int t) { reload(); };
+    void (^soon)(int) = ^(int t) { DMSSHWhenDone(^{ reload(); }); };   // (never at once: the helper has not written the new state yet, and the switch would jump back)
+    static int t[8];
+    notify_register_dispatch(kMSBDSSHStateNote, &t[0], dispatch_get_main_queue(), now);
+    notify_register_dispatch("com.besiktasliseba.sshtoggle.enable", &t[1], dispatch_get_main_queue(), soon);
+    notify_register_dispatch("com.besiktasliseba.sshtoggle.disable", &t[2], dispatch_get_main_queue(), soon);
+    notify_register_dispatch(kMSBDSSHAskNote, &t[3], dispatch_get_main_queue(), soon);
+    notify_register_dispatch(MSBD_POINTER_CHANGED, &t[4], dispatch_get_main_queue(), now);
+    notify_register_dispatch(MSBD_KEYBOARD_CHANGED, &t[5], dispatch_get_main_queue(), now);
+    notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &t[6], dispatch_get_main_queue(), now);
+    notify_register_dispatch("com.besiktasliseba.machomebar.pill.changed", &t[7], dispatch_get_main_queue(), now);
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"MSBDSidebar18Changed" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        PSListController *l = gMSGeneral18Page;
+        if (l) MSGeneralInsertOurRows(l);
+    }];
+}
 %ctor {
     %init;
     if (!objc_getClass("PSUIPrefsListController")) _dyld_register_func_for_add_image(MSGeneral18ImageAdded);   // (15-17: the sidebar's rows, as before; 18: General's rows and the list's alert banners)
+    if (!objc_getClass("PSUIPrefsListController") && objc_getClass("PSListController")) dispatch_async(dispatch_get_main_queue(), ^{ MSSidebar18Hand(); });   // (18: the same rows in the sidebar, brief 428)
     if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 18) MSBDCCModuleRegisterWhenLoaded();   // (15-17: Control Center's page lists RAM & CPU; 18 has no such page)
 }

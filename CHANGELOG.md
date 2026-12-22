@@ -2,6 +2,39 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.2
+
+### New
+- Experimental and off by default: a Mac desktop on a TV or monitor for iPadOS 15. iPadOS 15 itself only mirrors the iPad there. With the Aerial window engine and Extend to External Display in Settings > Desktop, under Displays, the TV gets its own menu bar, Dock, Mac Switcher and app windows, while the iPad keeps its own. As far as I know, it's the first tweak that does this on iPadOS 15. You need a mouse or trackpad for it, and a hardware keyboard to type there. Thanks to Duy Tran (khanhduytran0), whose work inspired me to do this.
+- Windows on that desktop snap, tile and resize like the ones on the iPad, and come back after a respring or when you connect the display again.
+- The TV can have several desktops. Its Mac Switcher shows them at the top: add one with +, click one to go there, or drag a window onto it. Right-click an app in the TV's Dock for its windows, Move to iPad and Quit.
+- If you used the MacDesktop beta, this version replaces it and keeps your settings.
+
+### Improvements
+- On iPadOS 18, Status Bar, Desktop, Windows & Multitasking, Dock and the tweak's other rows are now in Settings' own list, as on iPadOS 15 to 17, instead of a group in Settings > General. Settings' search finds them too.
+- Keyboard Button in Status Bar now works on iPadOS 16 to 18 too, and is on by default: with a hardware keyboard, the keyboard and dictation buttons move from the bottom of the screen into the status bar, next to its icons. In Split View and in a Slide Over window they stay at the bottom. Its switch is in Settings > Status Bar.
+- The download is smaller, 9.2 MB instead of 10.9 MB, and each new web app takes about 3 MB less space.
+
+### Fixes
+- With Stage Manager, an app you open from the Home Screen or the Dock no longer brings back the app it last shared the screen with when that app had quit by itself in the meantime.
+- On iPadOS 17, Settings no longer quits when you connect a hardware keyboard while Settings is beside another app with the on-screen keyboard open.
+- On iPadOS 18, a USB drive's page in iPad Storage now closes when you unplug the drive.
+- On iPadOS 16, turning the iPad while you rename a web app no longer leaves the Rename box behind the on-screen keyboard.
+- On iPadOS 18, with Group Notifications by App, the first tap on another app's icon now shows its notifications. Before, some needed a second tap.
+- With ClassicFolders 3 installed, pressing the HOME button on a game controller could crash the iPad into Safe Mode. This version prevents that.
+
+### Known issues
+- On the TV's desktop, PPSSPP often shows a black picture.
+- Apps that can't be in a window, such as some games, open full screen on the iPad instead of the TV.
+- The TV's desktop has no desktop icons and no View menu yet.
+- Over AirPlay, the TV's desktop may only start after a respring.
+- A file you drag from Finder onto a web page on the TV is not taken.
+- An app that also has a window on the iPad can keep running while its window on the TV is in the Dock or on another of the TV's desktops.
+- After a respring, a desktop of the TV you have not opened yet shows app icons instead of window pictures in the Mac Switcher.
+- When a window moves to the TV, the iPad's other windows keep their size until you arrange them again.
+- Web apps on an external display: at the largest text size (1280 points) pages are drawn too large and cut off at the right, and clicks can miss. Use 1920 or 2560 points for now.
+- In a web app, the first letter you type after opening it can get lost. That needs an update of the web engine, which comes later.
+
 ## 1.9.1.1
 
 ### Improvements

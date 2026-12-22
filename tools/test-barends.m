@@ -63,6 +63,7 @@ static BOOL gAirPodsMenuOn = YES, gAPSourcesStarted = NO;
 static BOOL gWiFiMenuOn = YES, gMuteOn = NO, gDispWanted = NO, gShowSeconds = YES, gMuteIconShown = NO, gCCIconLit = NO;
 static NSString *gVPNConfigName = @"";
 static CGFloat gStatusIconsLeft = 0;
+static CGFloat gPill16IconsLead = 0;
 static unsigned gDMLocaleGen = 0;
 static NSLocale *gLocale; static NSDate *gNow;
 static NSLocale *TLocale(void) { return gLocale; }
@@ -96,6 +97,7 @@ static void DMOpenSSHMenu(UIButton *b) {} static void DMOpenWiFiMenu(UIButton *b
 static void DMBattInsideBar(UIView *fg) {}
 static void DMBattHoldBar(UIView *fg) {}
 static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k);   // (a stand-in pill, below: never before 12 pt past the middle, MSBDLARoom)
+#define MSBD_BAR_TOP(bar, y) round(y)   // (Ext15Desktop.h, as on the iPad's own bar: an icon's top, in whole points)
 static CGFloat DMMemMonLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, UIFont *timeFont, CGFloat k) { return left; }   // (1.8.9.2's Memory Monitor
                                                                     //  item, MemoryMenu.h: off by default, where it returns left as it is)
 static BOOL DMSBUseSTUI(void) { return YES; }   // (SystemStatusUI's names: the Mac has none of them, so the stand-ins below are the only ones)

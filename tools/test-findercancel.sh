@@ -34,7 +34,7 @@ build() {   # $1 MSBDNativeWindowFinder.m, $2 dir, $3 extra flags...
   local F=$1 d=$2; shift 2
   mkdir -p "$d/statusbar"
   ln -s "$(cd ../common && pwd)" "$d/common"
-  cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
+  cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
   cp "$F" "$d/statusbar/MSBDNativeWindowFinder.m"
   if [[ " $* " == *" -fsanitize="* ]]; then
     PCH_ARG=(); [ "$*" = "-O0" ] && PCH_ARG=(-include-pch "$W/pch.h.pch"); xcrun clang "${MFLAGS[@]}" "$@" "${PCH_ARG[@]}" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/build.err" || { cat "$d/build.err"; return 1; }

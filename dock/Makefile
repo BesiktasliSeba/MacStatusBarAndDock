@@ -11,7 +11,10 @@ DockMagnification_FILES = Dock.x Downloads.m Launchpad.m RunningIndicator.m Find
 DockMagnification_FRAMEWORKS = UIKit AVFoundation ImageIO
 # (1.8.7.7, GitHub #14: every hook keeps its own stack frame while the original runs -- no tail calls -- so a crash under one of our hooks shows
 #  our code on the crashing stack, and the crash guard pins it on us and on the feature, CrashBlame.h / CrashFeature.h. Code generation only.)
-DockMagnification_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls
+# (the iPadOS 15 desktop on an external display: common/ext15.mk)
+MSBD_EXT15_ROOT = ..
+include $(MSBD_EXT15_ROOT)/common/ext15.mk
+DockMagnification_CFLAGS = -fobjc-arc -fno-optimize-sibling-calls $(MSBD_EXT15_CFLAGS)
 
 SUBPROJECTS += dockmagnificationprefs dockmagnificationsettings
 

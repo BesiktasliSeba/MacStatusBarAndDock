@@ -1363,6 +1363,30 @@ static void MLNotifNoteHostFacts(MLNotifFailOpenFacts f) {
     if (f.hostAlive && gNotifStrip.window != nil && !gNotifStrip.window.hidden) gNotifShown.alive = YES;
 }
 
+// Would these cards be the list's first older ones (iPadOS's history section) beside new ones? What is shown is looked up in that section; for
+// one still to come iPadOS's own choice of its section is asked, the one its insert makes. Where that cannot be asked: yes (right for both kinds).
+static BOOL MLNotifFirstOlder(UIViewController *vc, NSArray *toInsert) {
+    id model = MLObjCall(vc, NSSelectorFromString(@"listModel")) ?: MLObjCall(vc, NSSelectorFromString(@"masterList"));
+    id history = MLObjCall(model, NSSelectorFromString(@"historySectionList"));
+    for (NSString *rid in gNotifShownInSLVC) if (MLNotifListBoolCall(history, NSSelectorFromString(@"containsNotificationRequest:"), gNotifHeldReqs[rid])) return NO;
+    SEL choose = NSSelectorFromString(@"_sectionForInsertingNotificationRequest:");
+    Method m = model ? class_getInstanceMethod(object_getClass(model), choose) : NULL;
+    const char *e = m ? method_getTypeEncoding(m) : NULL;
+    if (!history || !e || e[0] != '@' || method_getNumberOfArguments(m) != 3) return YES;
+    for (id req in toInsert) if (((id (*)(id, SEL, id))objc_msgSend)(model, choose, req) == history) return YES;
+    return NO;
+}
+static void MLNotifTakeOut(UIViewController *slvc, NSArray<NSString *> *ids) {   // out of the list, still held
+    for (NSString *rid in ids) {
+        id req = gNotifHeldReqs[rid];
+        if (req) MLNotifListRemove(slvc, req);
+        [gNotifShownInSLVC removeObject:rid];
+    }
+}
+static void MLNotifLayOut(UIViewController *vc) {
+    [vc.view setNeedsLayout];
+    [vc.view layoutIfNeeded];
+}
 static void MLNotifSyncSLVC(const char *why) {
     MLNotifDiscoverControllers();
     if (!MLNotifFeatureEnabled()) {
@@ -1401,11 +1425,14 @@ static void MLNotifSyncSLVC(const char *why) {
             [removeIDs addObject:rid];
         }
     }
-    for (NSString *rid in removeIDs) {
-        id req = gNotifHeldReqs[rid];
-        if (req) MLNotifListRemove(slvc, req);
-        [gNotifShownInSLVC removeObject:rid];
+    if (gOS < 18) {   // (nothing scrolls away there, and cards put in while the other app's are still in the list stay a stack: out first, then the new ones stand spread out)
+        MLNotifTakeOut(slvc, removeIDs);
+        [removeIDs removeAllObjects];
     }
+    BOOL lays = gOS >= 18 && why && strcmp(why, "tap") == 0 && slvc.isViewLoaded && slvc.view.window;   // (a tap only: other syncs can run inside a layout pass of iPadOS's own)
+    // On iPadOS 18 the selected app's cards go in before the other app's come out: the list is never empty on the way. A list emptied for a moment while
+    // its cards are on the screen makes iPadOS 18 fold its history and scroll back to the top, and the reveal below does not stop that scroll
+    // (the list still counts as being at its cards): the tapped app's cards were in the list, below the screen, until its icon was tapped again.
     if (selSec.length) {
         NSMutableArray *toInsert = [NSMutableArray array];
         for (NSString *rid in gNotifHeldReqs) {
@@ -1416,6 +1443,14 @@ static void MLNotifSyncSLVC(const char *why) {
                 [toInsert addObject:req];
             }
         }
+        // One case is the other way round: with only new notifications shown, the first older one put in beside them makes iPadOS 18 scroll to
+        // its new ones, and it keeps to that through every layout until it is there. So the shown ones come out first and the list is laid out
+        // without them.
+        if (lays && removeIDs.count && MLNotifFirstOlder(slvc, toInsert)) {
+            MLNotifTakeOut(slvc, removeIDs);
+            [removeIDs removeAllObjects];
+            MLNotifLayOut(slvc);
+        }
         for (id req in MLNotifSortedRequests(toInsert)) {
             NSString *rid = nil;
             if (MLNotifRequestIsGroupable(req, &rid, nil) && rid.length) {
@@ -1423,6 +1458,13 @@ static void MLNotifSyncSLVC(const char *why) {
                 [gNotifShownInSLVC addObject:rid];
             }
         }
+    }
+    MLNotifTakeOut(slvc, removeIDs);
+    // iPadOS 18's list finds the place to scroll to in what its last layout left it: with new and older notifications of one app together, a
+    // reveal asked before the layout was answered from the list as it was, so a close left it a little below its top and the next app opened
+    // stayed below the screen. So a tap lays it out first.
+    if (lays) MLNotifLayOut(slvc);
+    if (selSec.length) {
         MLNotifCallSLVCReveal(slvc, YES, NO);
     } else {
         MLNotifCallSLVCReveal(slvc, NO, NO);

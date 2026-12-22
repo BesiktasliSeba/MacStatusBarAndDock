@@ -42,6 +42,7 @@ static const void *kGoButtonKey = &kGoButtonKey, *kWinButtonKey = &kWinButtonKey
 static const void *kSSHButtonKey = &kSSHButtonKey, *kVPNButtonKey = &kVPNButtonKey, *kWiFiButtonKey = &kWiFiButtonKey, *kSpotButtonKey = &kSpotButtonKey;
 static const void *kClockButtonKey = &kClockButtonKey, *kBattButtonKey = &kBattButtonKey, *kCCButtonKey = &kCCButtonKey;
 static const void *kAirPodsButtonKey = &kAirPodsButtonKey;   // (1.8.8.1: the AirPods menu's button over iPadOS's AirPods item, one of our controls)
+static const void *kPill16KBButtonKey = &kPill16KBButtonKey, *kPill16MicButtonKey = &kPill16MicButtonKey;   // (1.9.2: the keyboard and dictation buttons beside the status icons, our controls)
 static char gAMButtonKeys[7];
 #define DM_AM_BUTTONS (const void *)&gAMButtonKeys[0], (const void *)&gAMButtonKeys[1], (const void *)&gAMButtonKeys[2], (const void *)&gAMButtonKeys[3], (const void *)&gAMButtonKeys[4], (const void *)&gAMButtonKeys[5], (const void *)&gAMButtonKeys[6]
 static id DMLAPillAt(UIView *fg, CGPoint p) { return nil; }   // (no Live Activity pill of ours here)
@@ -167,7 +168,8 @@ static BOOL gLateTarget;
 // Control Center button 1088-1104 lie inside its frame, as on 15/16) and the time (1110-1194, under our clock's button). Our logo button at 8-38.
 static const CGPoint kAirPods = {900, 12}, kWiFi = {932, 12}, kPill = {970, 12}, kMute = {1006, 12}, kStrip = {1034, 12}, kBattery = {1060, 12},
                      kCC = {1096, 12}, kTime = {1150, 12}, kLogo = {20, 12}, kEmpty = {500, 12};
-typedef struct { BOOL ours, ccIcon, battMenu, clockButton, airPods; } TSetup;
+static const CGPoint kDictation = {1001, 12}, kKeyboard = {1021, 12};   // (1.9.2: our two buttons, where the mute icon stands in the other cases: 991-1011 and 1011-1031)
+typedef struct { BOOL ours, ccIcon, battMenu, clockButton, airPods, kbButtons; } TSetup;
 static const TSetup kUsual = {YES, YES, YES, YES};
 static TDisplayItem *Item(NSString *ident, CGFloat x, CGFloat w, id item, id action) {
     TDisplayItem *d = [TDisplayItem new]; d.identifier = ident; d.frame = CGRectMake(x, 0, w, 24); d.item = item; d.action = action; d.enabled = YES; return d;
@@ -193,6 +195,8 @@ static TBarBase *MakeBarOf(Class cls, TSetup s, id trailing) {
         Button(fg, kCCButtonKey, 1088, 16, s.ccIcon);
         Button(fg, kClockButtonKey, 1110, 84, s.clockButton);
         Button(fg, kAirPodsButtonKey, 881, 38, s.airPods);   // (AirPods Menu on, iPadOS's AirPods item showing its battery: 4 pt past it)
+        Button(fg, kPill16MicButtonKey, 991, 20, s.kbButtons);   // (1.9.2, Move Keyboard Button to Status Bar: the dictation button, then the keyboard button,
+        Button(fg, kPill16KBButtonKey, 1011, 20, s.kbButtons);   //  on the icons' region where no item of iPadOS's is)
     }
     return bar;
 }
@@ -330,6 +334,16 @@ int main(int argc, char **argv) {
             Expect(Click(MakeBar(u), kAirPods), kRefusedTap, @"C12 ... with our Control Center icon: the same (our control, before 1.8.7.9's rule)");
             s.airPods = NO;
             Expect(Click(MakeBar(s), kAirPods), @"taken, runs Control Center", @"C12 ... AirPods Menu off (no button), no icon of ours: Control Center as before (C8)");
+        }
+        CASE("C18") {   // 1.9.2: the keyboard and dictation buttons in the bar are our controls: their own menu and dictation, never iPadOS's region action
+            TSetup s = kUsual; s.ccIcon = NO; s.battMenu = NO; s.kbButtons = YES;   // (no Control Center icon of ours: 1.8.7.9's rule does not apply there)
+            Expect(Click(MakeBar(s), kKeyboard), kRefusedTap, @"C18 click on the keyboard button (on the icons' region, no Control Center icon of ours): not the bar's -- our menu, not Control Center");
+            Expect(Click(MakeBar(s), kDictation), kRefusedTap, @"C18 ... on the dictation button: the same");
+            TSetup u = kUsual; u.kbButtons = YES;
+            Expect(Click(MakeBar(u), kKeyboard), kRefusedTap, @"C18 ... with our Control Center icon: the same (our control, before 1.8.7.9's rule)");
+            s.kbButtons = NO;
+            Expect(Click(MakeBar(s), kKeyboard), @"taken, runs Control Center", @"C18 ... no keyboard button there (the switch off), no icon of ours: Control Center as before (C8)");
+            Expect(Click(MakeBar(s), kDictation), @"taken, runs Control Center", @"C18 ... nor a dictation button: the same");
         }
         CASE("C11") {   // other recognizers asked through the same method: iPadOS's answer, the target as iPadOS left it
             for (int over = 0; over < 2; over++) {

@@ -25,6 +25,7 @@ if "$W/mtf/t2" >/dev/null 2>&1; then echo "made-to-fail copy (the provider's hei
 cp ../common/MenuBarHeight.h "$W/mtf/common/MenuBarHeight.h"
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
+# (the three places that may read a copy's own height: the two that work out the bar's from it, and where iPadOS's multitasking dots stand in the copy)
 sites() {   # sites <StatusBar.x> <BatteryMenu.h> <WiFiMenu.h> <LiveActivities.h>
   local S="$1" B="$2" F="$3" L="$4"
   check "DMBarCopyHeight: the provider's +height (both type-checked) or the copy's, through MSBDMenuBarCopyHeight with the known bar height" \
@@ -32,7 +33,7 @@ sites() {   # sites <StatusBar.x> <BatteryMenu.h> <WiFiMenu.h> <LiveActivities.h
   check "the logo: its ink and its middle from the bar's height (DMBarCopyHeight), not the copy's" \
     "grep -qF 'CGFloat barH = DMBarCopyHeight(fg);' $S && grep -qF 'CGFloat targetInk = MSBDMenuBarLogoInk(copySize, barH, timeFont.pointSize);' $S && grep -qF 'lf = CGRectMake(baseLeft, barH / 2.0 - inkMidFromTop,' $S"
   check "no layout of ours in a copy takes the copy's own height (dm_layoutLogoBody, the Spotlight button, the battery and Control Center buttons and pill, the Wi-Fi button, the Live Activities' pills)" \
-    "[ \$(awk '/^- \\(void\\)dm_layoutLogoBody \\{/{f=1} f&&/fg\\.bounds\\.size\\.height/{n++} f&&/^}/{print n+0; exit}' $S) = 0 ] && [ \$(grep -c 'fg.bounds.size.height' $S) = 2 ] && ! grep -q 'fg.bounds.size.height' $B $F $L"
+    "[ \$(awk '/^- \\(void\\)dm_layoutLogoBody \\{/{f=1} f&&/fg\\.bounds\\.size\\.height/{n++} f&&/^}/{print n+0; exit}' $S) = 0 ] && [ \$(grep -c 'fg.bounds.size.height' $S) = 3 ] && grep -qF 'return MSBDMenuBarCopyHeight(provided, fg.bounds.size.height, DMMenuBarKnownHeight());' $S && grep -qF 'double h = MSBDMenuBarHeightOf(provided, fg.bounds.size.height);' $S && grep -qF 'CGFloat width = fg.bounds.size.width, barH = MAX(fg.bounds.size.height, 1.0);' $S && ! grep -q 'fg.bounds.size.height' $B $F $L"
   check "the logo's button, the lights, Spotlight, the clock, VPN and SSH buttons: the bar's height (barH)" \
     "[ \$(grep -c 'lf.size.width + 2.0 \\* kLogoHitSlop \\* k, barH));\\|(noWindows ? 2.0 : 3.0), barH);\\|side.spotBtnTrail - side.spotBtnLead, barH));\\|clockW + 8.0 \\* k, barH));\\|w + 12.0 \\* k, barH));' $S) = 6 ]"
   check "the battery's and Control Center's buttons and pill, the Wi-Fi button, the Live Activities' pills: DMBarCopyHeight(fg)" \

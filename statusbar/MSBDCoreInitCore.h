@@ -211,6 +211,8 @@ typedef NS_ENUM(int, DMBackgroundMode) { DMBackgroundAuto = 0, DMBackgroundOn = 
 #define kDMTerminalToken @"@terminal"
 #define kDMGoAppsSeed (@[@"com.apple.mobilecal", kDMTerminalToken, @"com.apple.Maps", @"com.minh-ton.Reynard"])
 #define DMAMApplyPref MSBDMenu_DMAMApplyPref
+#define DMPill16ApplyPref MSBDMenu_DMPill16ApplyPref
+#define DMPill16Publish MSBDMenu_DMPill16Publish
 #define DMAutoHideRefreshTimerIfStarted MSBDMenu_DMAutoHideRefreshTimerIfStarted
 #define DMAutoHideStart MSBDMenu_DMAutoHideStart
 #define DMBarForegroundInit MSBDMenu_DMBarForegroundInit
@@ -515,6 +517,8 @@ MSBD_INTERNAL void MSBDMenuBar_SBClockBackInit(void);
 MSBD_INTERNAL void MSBDMenuBar_SBAttach17Init(void);
 MSBD_INTERNAL void MSBDMenuBarContextMenusInit(BOOL stockBar);
 MSBD_INTERNAL void MSBDMenu_DMAMApplyPref(BOOL on);
+MSBD_INTERNAL void MSBDMenu_DMPill16ApplyPref(BOOL on);
+MSBD_INTERNAL void MSBDMenu_DMPill16Publish(void);
 MSBD_INTERNAL void MSBDMenu_DMAutoHideRefreshTimerIfStarted(void);
 MSBD_INTERNAL void MSBDMenu_DMAutoHideStart(void);
 MSBD_INTERNAL void MSBDMenu_DMBarForegroundInit(void);

@@ -78,6 +78,7 @@ static UIView *DMTrailingContainer(UIView *fg) { return fg; }
 @end
 static void DMOpenBatteryMenu(UIButton *btn) { (void)btn; }
 static NSString *DMBattAXValue(void) { return @"(battery)"; }
+#define MSBD_BAR_TOP(bar, y) round(y)   // (Ext15Desktop.h, as on the iPad's own bar: an icon's top, in whole points)
 #include "ap-bar.inc"        // (StatusBar.x: DMBarRTL, DMBarRect, DMBarLead, DMBarTrail)
 #include "ap-batt.inc"       // (BatteryMenu.h: DMBattItemClass, DMBattViewShown, DMBattItemViews, DMBattItemRect, DMBattCoverAX, DMBattLayoutButton)
 #include "ap-types.inc"      // (AirPodsMenu.h: DMAPTypes, DMAPObj, DMAPStr, DMAPCopyStr, the headphones' record)

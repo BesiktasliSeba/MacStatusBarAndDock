@@ -135,6 +135,14 @@ check "Settings UI: detail page reuses MSBDEjectAskHelper + MSBDEjectMessage on 
   "grep -q 'MSBDDSCanEjectForMajor(major, hasSK)' $U && grep -q 'MSBDEjectAskHelper(mount)' $U && grep -q 'MSBDEjectMessage(line, driveName' $U \
    && grep -q 'MSBDDSBarSegments(_total, _used, _kinds' $U && grep -q 'willSelectRowAtIndexPath:' $U \
    && ! grep -q 'STSizeOfSystemVolume\|SAAppSizer\|STSizeDict' $U"
+check "Settings UI: the drive page closes through its entry in Settings' stack (MSBSettingsStack.h: 18's pages sit in hosting controllers), never by looking for itself in it" \
+  "grep -q '^#import \"../statusbar/macstatusbarprefs/MSBSettingsStack.h\"' $U && grep -qF 'UIViewController *entry = MSBSSEntryOf(self, nav);' $U \
+   && grep -qF '[nav popToViewController:stack[at - 1] animated:YES];' $U \
+   && ! grep -q 'topViewController *[!=]= *self\|topViewController *[!=]= *strongSelf\|containsObject:self\]\|setViewControllers:' $U"
+check "Settings UI: a drive gone or ejected closes the page on both routes, one stack change at a time, and again once the page is up" \
+  "grep -qF 'NSDictionary *now = _ejected ? nil : [self sdCurrentModel];' $U && grep -qF 'strongSelf->_ejected = YES;' $U \
+   && [ \$(grep -cF '[self sdClosePage];' $U) = 1 ] && grep -qF 'id<UIViewControllerTransitionCoordinator> moving = nav.transitionCoordinator;' $U \
+   && awk '/^- \(void\)viewDidAppear:\(BOOL\)animated \{/{f=1} f&&/SDNotePageAppeared\(self, NO\);/{n=1} f&&n&&/sdRefreshFromState/{print \"ok\"; exit} f&&/^}/{exit}' $U | grep -q ok"
 check "no em dash in what the user reads" "! grep -n \"\\\"[^\\\"]*\$EM\" $S $T $M $E $U | grep -q ."
 
 echo "-- 4. Made-to-fail mutation checks (strict: compile must succeed, run must exit 1-127 with FAIL output)"

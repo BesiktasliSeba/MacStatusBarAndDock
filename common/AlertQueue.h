@@ -118,13 +118,52 @@ static inline BOOL MSBDAlertKBRect(id v, CGRect *r) {
     *r = [(NSValue *)v CGRectValue];
     return YES;
 }
+// Frames of no height right after the docked keyboard (1.9.2, AlertRoom.h MSBDAlertSliverStandsIn): the window keeps the docked keyboard's last
+// frame in the scene's space and when it came, and the frames of no height that stand for it (until "will hide" or a keyboard in the turned space).
+// Whose keyboard a message is about counts (UIKeyboardIsLocalUserInfoKey; `local`): while the docked keyboard is this app's own, another app's "will
+// hide" or keyboard does not end it, and its frames of no height stand for ours whenever they come (AlertRoom.h).
+static inline const void *MSBDAlertKBDockedKey(void) { return (const void *)sel_registerName("msbd_kbDocked"); }   // (one key in every library)
+static inline void MSBDAlertKBDockedNote(UIWindow *w, NSString *name, BOOL local, BOOL he, CGRect e, int endSpace) {
+    double now = [NSProcessInfo processInfo].systemUptime;
+    NSMutableDictionary *d = objc_getAssociatedObject(w, MSBDAlertKBDockedKey());
+    BOOL another = d && !local && [d[@"local"] boolValue];   // (our own docked keyboard is up, this is about another app's)
+    if (!another && ([name isEqualToString:UIKeyboardWillHideNotification] || (he && endSpace == 0))) {   // (the keyboard goes, or is in the turned space)
+        if (d) objc_setAssociatedObject(w, MSBDAlertKBDockedKey(), nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return;
+    }
+    if (!he) return;
+    if (endSpace == 1) {   // (the docked keyboard on the screen, its frame in the scene's space)
+        if (another) return;
+        if (!d) { d = [NSMutableDictionary dictionary]; objc_setAssociatedObject(w, MSBDAlertKBDockedKey(), d, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        d[@"frame"] = [NSValue valueWithCGRect:e];
+        d[@"at"] = @(now);
+        d[@"local"] = @(local);
+        return;
+    }
+    if (!d || !MSBDAlertRectIsSliver(e)) return;
+    NSMutableArray<NSValue *> *slivers = d[@"slivers"];
+    if (!slivers) d[@"slivers"] = slivers = [NSMutableArray array];
+    for (NSUInteger i = slivers.count; i-- > 0;) if (MSBDAlertSameRect(slivers[i].CGRectValue, e)) [slivers removeObjectAtIndex:i];
+    if (MSBDAlertSliverStandsIn(e, [d[@"frame"] CGRectValue], now - [d[@"at"] doubleValue], another)) [slivers addObject:[NSValue valueWithCGRect:e]];
+    while (slivers.count > 8) [slivers removeObjectAtIndex:0];
+}
+// Does `r` stand for the docked keyboard (a frame of no height kept above)? Its frame in the scene's space, in `docked`.
+static inline BOOL MSBDAlertKBStandIn(UIWindow *w, CGRect r, CGRect *docked) {
+    NSDictionary *d = objc_getAssociatedObject(w, MSBDAlertKBDockedKey());
+    if (!d || !MSBDAlertRectIsSliver(r)) return NO;
+    for (NSValue *v in (NSArray<NSValue *> *)d[@"slivers"]) if (MSBDAlertSameRect(v.CGRectValue, r)) { *docked = [d[@"frame"] CGRectValue]; return YES; }
+    return NO;
+}
 static inline void MSBDAlertKBNote(id self, SEL _cmd, NSNotification *n) {
     (void)_cmd;
     id<UICoordinateSpace> sceneSpace = MSBDAlertTurnedSceneSpace(self);
     if (!sceneSpace) return;
     CGRect e = CGRectNull, b = CGRectNull;
     BOOL he = MSBDAlertKBRect(n.userInfo[UIKeyboardFrameEndUserInfoKey], &e), hb = MSBDAlertKBRect(n.userInfo[UIKeyboardFrameBeginUserInfoKey], &b);
-    int space = MSBDAlertNotificationSpace(he ? MSBDAlertKBSpace(self, sceneSpace, e) : -1, hb ? MSBDAlertKBSpace(self, sceneSpace, b) : -1);
+    int endSpace = he ? MSBDAlertKBSpace(self, sceneSpace, e) : -1;
+    id mine = n.userInfo[UIKeyboardIsLocalUserInfoKey];
+    MSBDAlertKBDockedNote(self, n.name, ![mine respondsToSelector:@selector(boolValue)] || [mine boolValue], he, e, endSpace);   // (1.9.2: before the test below; a frame of no height tells no space)
+    int space = MSBDAlertNotificationSpace(endSpace, hb ? MSBDAlertKBSpace(self, sceneSpace, b) : -1);
     if (space != 1) return;   // (the turned space, or cannot tell: UIKit's own reading)
     if (he) MSBDAlertKBKeep(self, e);
     if (hb) MSBDAlertKBKeep(self, b);
@@ -149,6 +188,11 @@ static inline CGRect MSBDAlertWindowConvert(id self, SEL cmd, CGRect r, id<UICoo
     if (space && [NSThread isMainThread] && MSBDAlertKBSeen(w, r) && space == (id)w.screen.coordinateSpace) {
         id<UICoordinateSpace> sceneSpace = MSBDAlertTurnedSceneSpace(w);
         if (sceneSpace) return base(self, cmd, r, sceneSpace);   // (the keyboard's frame where it is: the scene's space)
+    }
+    CGRect docked = CGRectNull;
+    if (space && [NSThread isMainThread] && MSBDAlertKBStandIn(w, r, &docked) && space == (id)w.screen.coordinateSpace) {
+        id<UICoordinateSpace> sceneSpace = MSBDAlertTurnedSceneSpace(w);
+        if (sceneSpace) return base(self, cmd, docked, sceneSpace);   // (1.9.2: a frame of no height right after the docked keyboard: that keyboard)
     }
     return base(self, cmd, r, space);
 }

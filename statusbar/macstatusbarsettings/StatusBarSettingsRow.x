@@ -25,6 +25,7 @@
 #import <os/lock.h>
 #import "../../common/General18Group.h"
 #import "../../common/SettingsRoot.h"
+#import "../../common/SidebarRows18.h"   // (brief 428: our rows in iPadOS 18's sidebar -- which General links are ours, SidebarRows18.x)
 #import "../../common/SidebarScroll.h"   // (a page opened at launch keeps its row on screen in the sidebar)
 #import "../../common/OptPerfIcon.h"   // (the Optimize Performance row's icon, 1.8.9.2)
 #import "../../common/WebAppsIcon.h"   // (the Web Apps row's icon, 1.9.0 291e)
@@ -118,7 +119,9 @@ static MSBStatusBarRowValue *gRowValue;
 static __weak PSListController *gRowList;   // (the list our row is in: Settings' main list; on iPadOS 18 General's page)
 static NSString *gRowID = kRowID;           // (our row's identifier there: on iPadOS 18 PreferenceLoader's, kPLRowID -- common/General18Group.h)
 static void MSAMRecheckMain(void);   // (17: Apple's Multitasking & Gestures row back in the main list when our page stops being its place -- below)
+void MSBDSidebar18Reload(void);   // (SidebarRows18.x: our rows in iPadOS 18's sidebar, the Status Bar row's On / Off with them)
 static void RefreshRowValue(void) {
+    if (MSBDG18Root()) MSBDSidebar18Reload();
     PSListController *l = gRowList;
     SEL r = NSSelectorFromString(@"reloadSpecifierID:");
     if (!l || ![l respondsToSelector:r]) return;
@@ -419,9 +422,22 @@ static void InsertWebAppsRow18(PSListController *page) {   // (right after Optim
     Class detail = WebAppsPage();
     if (detail) MSBDG18Put(page, @[MakeWebAppsRow(detail)], @[kPLRowID, kDesktopRowID, kWindowsRowID, @"MSBD_PL_DockMagnificationPrefs", kLockScreenRowID, kOptPerfRowID]);
 }
+// (brief 428: while our rows are in Settings' sidebar -- SidebarRows18.x -- General keeps none of ours, nor PreferenceLoader's entry of our page)
+BOOL MSBDSidebar18Active(void);
+void MSBDSidebar18Provide(NSString *owner, NSArray *(^rows)(void));
+void MSBDSidebar18Reload(void);
+__attribute__((visibility("hidden"))) void MSBDSidebar18Start(void);
+__attribute__((visibility("hidden"))) BOOL MSBDSidebar18OpenLink(NSString *ident, NSString *rest, NSDictionary *link, void (^giveBack)(void));
+static void SBRowLog(NSString *line);   // (below)
 static void InsertRow18(PSListController *page) {
     gRowID = kPLRowID;
     WatchRowValue(page);
+    if (MSBDSidebar18Active()) {
+        NSUInteger n = MSBDG18RemoveOurs(page, @[kPLRowID, kDesktopRowID, kWindowsRowID, kLockScreenRowID, kOptPerfRowID, kWebAppsRowID]);
+        n += MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs");
+        if (n) SBRowLog([NSString stringWithFormat:@"iPadOS 18: our rows are in the sidebar: %lu out of General", (unsigned long)n]);
+        return;
+    }
     if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); InsertLockScreenRow18(page); InsertOptPerfRow18(page); InsertWebAppsRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBRootListController") : Nil;
     if (detail) MSBDG18PutInPlaceOf(page, MakeRow(detail, kPLRowID), @[], kPLRowID, @"MacStatusBarPrefs");   // (first in the group)
@@ -445,7 +461,10 @@ static void InsertRow18(PSListController *page) {
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kLockScreenRowID]) lockScreen = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kWebAppsRowID]) webApps = YES;
     }
-    if (ours && !listed && windows && desktop && optPerf && lockScreen && webApps) return specs;
+    if (MSBDSidebar18Active()) {   // (in the sidebar: nothing of ours left in General; the page kept, for our rows back if the sidebar is not as expected)
+        gRowList = (PSListController *)self;
+        if (!ours && !listed && !windows && !desktop && !optPerf && !lockScreen && !(webApps && WebAppsPage())) return specs;
+    } else if (ours && !listed && windows && desktop && optPerf && lockScreen && webApps) return specs;
     // (once the list is handed out, on the next turn of the main loop; asked for again and again while it is built: one try a second at most)
     static const void *kTriedKey = &kTriedKey;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
@@ -473,6 +492,67 @@ static void General18ImageAdded(const struct mach_header *mh, intptr_t slide) {
     int expected = 0;
     if (!objc_getClass("PSGGeneralController") || !atomic_compare_exchange_strong(&queued, &expected, 1)) return;
     dispatch_async(dispatch_get_main_queue(), ^{ General18TryInit(); });
+}
+// (brief 428) Our rows handed to Settings' sidebar (SidebarRows18.x): the same rows our group in General has, made the same way, each with its page
+// from our bundle (Web Apps only while it is shipped). Where our rows move between the sidebar and General while General is open (the sidebar not
+// as expected after all), General gets ours again or loses them. The row's On / Off: RefreshRowValue, on the line's notifications (WatchRowValue,
+// also when General was never opened).
+static NSArray *Sidebar18Rows(void) {
+    NSMutableArray *rows = [NSMutableArray array];
+    Class c = PrefsBundle() ? NSClassFromString(@"MSBRootListController") : Nil;
+    if (c) [rows addObject:MakeRow(c, kPLRowID)];
+    if ((c = PrefsBundle() ? NSClassFromString(@"MSBDesktopListController") : Nil)) [rows addObject:MakeDesktopRow(c)];
+    if ((c = PrefsBundle() ? NSClassFromString(@"MSBWindowsListController") : Nil)) [rows addObject:MakeWindowsRow(c)];
+    if ((c = PrefsBundle() ? NSClassFromString(@"MSBMacLockScreenController") : Nil)) [rows addObject:MakeLockScreenRow(c)];
+    if ((c = PrefsBundle() ? NSClassFromString(@"MSBOptimizePerformanceController") : Nil)) [rows addObject:MakeOptPerfRow(c)];
+    if ((c = WebAppsPage())) [rows addObject:MakeWebAppsRow(c)];
+    return rows;
+}
+static void Sidebar18Start(void) {
+    if (!MSBDG18Root()) return;
+    gRowID = kPLRowID;
+    MSBDSidebar18Provide(@"statusbar", ^NSArray *{ return Sidebar18Rows(); });
+    WatchRowValue(gRowList);
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"MSBDSidebar18Changed" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        PSListController *l = gRowList;
+        if (l && [NSStringFromClass([l class]) isEqualToString:@"PSGGeneralController"]) InsertRow18(l);
+    }];
+    MSBDSidebar18Start();
+}
+// A link into one of our pages that Settings handed General's page (prefs:root=General&path=<our row>[/...]: Settings' search, Spotlight, SpringBoard,
+// other apps): while our rows are in the sidebar General has no such row, so our row's page opens from the sidebar as a tap opens it, with the rest
+// of the link (SidebarRows18.x). Once per link: Settings can ask General twice (its prepare step, then -handleURL:withCompletion:). NO: not ours,
+// or not now (General follows the link itself). Taken but no list of ours came to open it from: our rows are in General again by then and General
+// gets the link back.
+// The path of a link the prepare step was asked for: its dictionary's "path" is the link's whole path (it starts with the row asked for: 18.5 hands
+// "<row>" or "<row>/<rest>"); one that does not is the rest after the row. The same path as -handleURL: gets, so the two count as one link.
+static NSString *Sidebar18PreparePath(NSString *specID, NSDictionary *dict) {
+    return MSBDSR18PreparePath(specID, [dict isKindOfClass:[NSDictionary class]] ? dict[@"path"] : nil);   // (common/SidebarRows18.h, tested on the Mac)
+}
+static BOOL Sidebar18Link(id page, NSString *path, NSDictionary *link) {
+    static BOOL givenBack;   // (the link handed back to General: its own to follow)
+    if (givenBack || !MSBDG18Root() || ![path isKindOfClass:[NSString class]] || ![NSStringFromClass([page class]) isEqualToString:@"PSGGeneralController"] || !MSBDSidebar18Active()) return NO;
+    NSString *ident = nil, *rest = nil;
+    if (!MSBDSR18LinkFor(path, MSBDSR18PageIDs(), &ident, &rest)) return NO;
+    static NSString *lastPath; static CFAbsoluteTime lastAt;
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (lastPath && [lastPath isEqualToString:path] && now - lastAt < 1.5) return YES;
+    lastPath = [path copy]; lastAt = now;
+    SBRowLog([NSString stringWithFormat:@"iPadOS 18 sidebar: link %@ on General -> our row %@, rest \"%@\"", path, ident, rest]);
+    NSDictionary *d = [link isKindOfClass:[NSDictionary class]] ? link : nil;
+    __weak PSListController *general = (PSListController *)page;
+    BOOL taken = MSBDSidebar18OpenLink(ident, rest, d, ^{
+        PSListController *g = general;
+        SBRowLog([NSString stringWithFormat:@"iPadOS 18 sidebar: link %@ given back to General%@", path, g ? @"" : @" (gone)"]);
+        if (!g) return;
+        NSMutableDictionary *whole = d ? [d mutableCopy] : [NSMutableDictionary dictionary];
+        whole[@"path"] = path;
+        givenBack = YES;
+        @try { ((void (*)(id, SEL, id, id))objc_msgSend)(g, @selector(handleURL:withCompletion:), whole, nil); } @catch (NSException *e) {}
+        givenBack = NO;
+    });
+    if (!taken) lastPath = nil;   // (General follows it: the same link asked for again is a new one)
+    return taken;
 }
 
 // The welcome alert's "Take Me There" (2026-09-25): SpringBoard opens Settings full screen and publishes the time of the request in a notify state;
@@ -903,6 +983,7 @@ static NSURL *MovedRowLink(NSURL *url, NSString *how) {
 }
 - (void)handleURL:(NSDictionary *)url withCompletion:(id)completion {
     NSString *path = [url isKindOfClass:[NSDictionary class]] ? url[@"path"] : nil;
+    if (Sidebar18Link(self, path, url)) { if (completion) ((void (^)(void))completion)(); return; }   // (brief 428: our row's page from iPadOS 18's sidebar)
     NSString *row = nil;
     int entry = [path isKindOfClass:[NSString class]] && MSAMSourcesFor(MSAMOS()).count
         ? MSAMRedirect(MSAMOS(), NSStringFromClass([self class]), path, ^NSArray<NSString *> *(int e) { return MSAMEntryRowIDs(e); }, &row) : -1;
@@ -946,6 +1027,10 @@ static NSURL *MovedRowLink(NSURL *url, NSString *how) {
 // (Settings' URL handler on a page already shown -- a search result while General is open -- asks the page to prepare the next row of the path
 //  instead of handing it the link: the same redirect there; YES = handled here, as a page that handles its own rows answers)
 - (BOOL)prepareHandlingURLForSpecifierID:(NSString *)specID resourceDictionary:(NSDictionary *)dict animatePush:(BOOL *)animate withCompletion:(id)completion {
+    if ([specID isKindOfClass:[NSString class]] && Sidebar18Link(self, Sidebar18PreparePath(specID, dict), dict)) {
+        if (completion) ((void (^)(void))completion)();   // (brief 428: our row's page from iPadOS 18's sidebar)
+        return YES;
+    }
     NSString *row = nil;
     int entry = [specID isKindOfClass:[NSString class]] && MSAMSourcesFor(MSAMOS()).count
         ? MSAMRedirect(MSAMOS(), NSStringFromClass([self class]), [dict[@"path"] isKindOfClass:[NSString class]] && [dict[@"path"] length] ? [NSString stringWithFormat:@"%@/%@", specID, dict[@"path"]] : specID,
@@ -1005,7 +1090,7 @@ static NSURL *MovedRowLink(NSURL *url, NSString *how) {
             } else SBRowLog([NSString stringWithFormat:@"apple rows: Multitasking & Gestures stays in the main list (the list's calls %d, Settings' URL handler %d)", calls, links]);
         }
     }
-    if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
+    if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); dispatch_async(dispatch_get_main_queue(), ^{ Sidebar18Start(); }); }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
     dispatch_async(dispatch_get_main_queue(), ^{ MSBDSettingsRootRecord(MSBDG18Root()); });   // (for links into our pages from outside Settings: common/SettingsRoot.h)
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *n) { CheckOpenPageRequest(); }];

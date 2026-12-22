@@ -6780,6 +6780,9 @@ __attribute__((noinline)) static void DMLockFirstPagePrependMenuRow(NSMutableArr
 // keeps is the iPad's, so another display's bar shows the app's rows as they are (as Finder's View menu there, DMLockFirstPagePrependMenuRow).
 __attribute__((noinline)) static NSArray *DMLockFirstPageViewMenuRows(NSArray *appRows, UIButton *btn) {
     if (DMExternalScreenOf(btn) != nil) return appRows ?: @[];
+#if MSBD_EXT15 && !defined(MSBD_LOCK_FIRST_PAGE_SIM)
+    if (DM_EXT15 && MSBExt15IsTVView(btn)) return appRows ?: @[];   // (the iPadOS 15 TV desktop's bar: the Home Screen the row keeps is the iPad's)
+#endif
     NSMutableArray *items = [NSMutableArray arrayWithArray:appRows ?: @[]];
     while (items.count && items.lastObject == [NSNull null]) [items removeLastObject];
     NSUInteger appCount = items.count;

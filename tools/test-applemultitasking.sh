@@ -27,7 +27,7 @@ wiring() {   # <row.x> <page.m> <AppleMultitasking.h> -> prints FAIL lines, retu
   local r=$1 p=$2 a=$3 n=0
   # the main list: Apple's row found the safe way and kept, never -specifierForID: / MSNEHideRows there (17.5.1 Apple Account row crash)
   awk '/^static void MSAMHideMain\(/,/^}/' "$r" > "$W/hm.txt"
-  grep -q 'MSBDMLRowFor(list, specs, i, NO)' "$W/hm.txt" && grep -q 'MSAMKeep(i, sp)' "$W/hm.txt" && grep -q 'removeSpecifier:sp animated:NO' "$W/hm.txt" \
+  grep -q 'MSBDMLRowFor(list, specs, i, NO)' "$W/hm.txt" && grep -q 'MSAMKeep(i, sp)' "$W/hm.txt" && grep -q 'MSBDMLRemoveRow(list, sp)' "$W/hm.txt" \
     && ! grep -q 'specifierForID' "$W/hm.txt" && grep -q 'gMSAMMainOK' "$W/hm.txt" || { echo "FAIL  main list: Apple's row is found by MSBDMLRowFor, removed through the list and kept (gMSAMMainOK)"; n=$((n+1)); }
   grep -q 'if (MSAMIsMainList(list)) MSAMHideMain((PSListController \*)list, h); else MSNEHideRows(list, h);' "$r" || { echo "FAIL  MSAMHide: the main list never goes through MSNEHideRows"; n=$((n+1)); }
   grep -q 'return MSBDMLRowFor(l, \[l specifiers\], ident, NO) ?: MSAMKept(ident);' "$r" || { echo "FAIL  MSBDMainListRow: the kept row once Apple's is out of the list (title, icon, page)"; n=$((n+1)); }

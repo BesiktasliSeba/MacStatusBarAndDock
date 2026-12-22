@@ -306,3 +306,9 @@ static void DMLaunchpadDraw(UIView *imageView, UIImageView *overlay, BOOL enable
     if (overlay.superview != imageView) [imageView addSubview:overlay];
     [imageView bringSubviewToFront:overlay];
 }
+
+#if MSBD_EXT15   // (for the iPadOS 15 desktop on an external display, statusbar/Ext15Desktop.m)
+// for the iOS 15 TV desktop's Dock (MacStatusBar's Ext15Desktop.m, via dlsym): the App Library icon in the style the Dock uses
+UIImage *MSBDLaunchpadImage(CGFloat side, BOOL classic);
+UIImage *MSBDLaunchpadImage(CGFloat side, BOOL classic) { CGSize s = CGSizeMake(side, side); return classic ? DMLaunchpadRocketImage(s) : DMLaunchpadImage(s); }
+#endif

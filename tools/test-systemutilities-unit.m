@@ -197,6 +197,12 @@ MSBD_INTERNAL BOOL MSBDCoreLockUp(id mgr) { (void)mgr; return NO; }
 MSBD_INTERNAL void MSBDCoreLockScreen(void) {}
 MSBD_EXPORT BOOL MSBDCCMacLayoutInForce(void) { return NO; }
 
+#if MSBD_EXT15
+BOOL gMSBExt15Armed = NO;   // (the desktop on an external display: off here)
+MSBD_INTERNAL BOOL MSBExt15IsTVView(UIView *v) { (void)v; return NO; }
+MSBD_INTERNAL CGFloat MSBExt15BarTop(CGFloat top) { return top; }
+MSBD_INTERNAL void MSBExt15CmdTabShown(UIViewController *strip) { (void)strip; }
+#endif
 MSBD_INTERNAL NSArray<UIView *> *MSBDCoreBarCopies(void) { return @[]; }
 MSBD_INTERNAL UIColor *MSBDCoreStatusTextColor(void) { return [UIColor whiteColor]; }
 MSBD_INTERNAL CGFloat MSBDCoreBarCopyHeight(UIView *fg) { return fg ? fg.bounds.size.height : 24.0; }

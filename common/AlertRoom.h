@@ -50,6 +50,31 @@ static inline int MSBDAlertKeyboardFrameSpace(CGRect asGiven, CGRect fromScene, 
 }
 // One notification's frames: the End frame tells, else the Begin frame. 1 the scene's space, 0 the turned space, -1 cannot tell.
 static inline int MSBDAlertNotificationSpace(int endSpace, int beginSpace) { return endSpace >= 0 ? endSpace : beginSpace; }
+// Frames of no height right after the docked keyboard (1.9.2; logged on iPadOS 16.7.7, 9.7-inch, both landscapes): after the docked keyboard's
+// frame in the scene's space UIKit sends two more frames, {0, 1024, 768, 0} and {0, 768, 1024, 0}, 7 to 290 ms later, with no "will hide",
+// while the keyboard stays docked. Read as they are they say "no keyboard": UIKit's alert sat in the middle of the screen, behind the docked
+// keyboard (only its title showed). So a frame of no height (a width and no height, or a height and no width; never CGRectZero, never one
+// that is not a number) that a notification brings within MSBD_ALERT_SLIVER_S of the docked keyboard's frame in the scene's space stands for that
+// keyboard. Later than that, from "will hide" on, or after a keyboard in the turned space (a floating one) it is UIKit's own reading, as before.
+// Where the frames come from: another app, whose field had the keyboard before (UIKeyboardIsLocalUserInfoKey is no). At every turn it sends its own
+// "will hide", "will show" and frames of no height, 7 ms after our docked keyboard or 0.8 s after it (16.6, 11-inch). While the docked keyboard is
+// this app's own, none of that is about it: no message of another app ends it, and the other app's frame of no height stands for it at any time.
+#define MSBD_ALERT_SLIVER_S 0.5
+static inline int MSBDAlertRectIsSliver(CGRect r) {
+    if (!MSBDAlertRectFinite(r)) return 0;
+    return (r.size.width >= 1.0 && fabs(r.size.height) <= 0.01) || (r.size.height >= 1.0 && fabs(r.size.width) <= 0.01);
+}
+// Does the no-height frame `r`, brought `sinceDocked` seconds after the docked keyboard's frame `docked` (in the scene's space), stand for it?
+// `ofAnother`: the docked keyboard is this app's own and the frame is about another app's.
+static inline int MSBDAlertSliverStandsIn(CGRect r, CGRect docked, double sinceDocked, int ofAnother) {
+    return MSBDAlertRectIsSliver(r) && MSBDAlertRectFinite(docked) && docked.size.width > 0.0 && docked.size.height > 0.0
+        && sinceDocked >= 0.0 && (ofAnother || sinceDocked <= MSBD_ALERT_SLIVER_S);
+}
+// The same four numbers within a hundredth of a point (for frames of no height: MSBDAlertKeyboardFrameIs takes only frames with a size).
+static inline int MSBDAlertSameRect(CGRect a, CGRect b) {
+    return MSBDAlertRectFinite(a) && MSBDAlertRectFinite(b) && fabs(a.origin.x - b.origin.x) <= 0.01 && fabs(a.origin.y - b.origin.y) <= 0.01
+        && fabs(a.size.width - b.size.width) <= 0.01 && fabs(a.size.height - b.size.height) <= 0.01;
+}
 // The room UIKit leaves for the alert above the keyboard in a container of height `containerH` (the keyboard's frame in the container): from the
 // container's top to the keyboard's top, none when the keyboard's top is at or above the top, the whole height when it is below. For the Mac test.
 static inline double MSBDAlertRoomAbove(CGRect kbInContainer, double containerH) {

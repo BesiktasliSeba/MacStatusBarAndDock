@@ -39,6 +39,30 @@ typedef struct {
 
 static inline double MSBDDockWaveClamp(double x, double lo, double hi) { return x < lo ? lo : x > hi ? hi : x; }
 
+// The pointer's side of the wave: how far the bell reaches on either side of the cursor (points), and how quickly the wave follows the cursor and
+// comes and goes (seconds). One set for every Dock of ours: the iPad's (dock/Dock.x) and the one the iPadOS 15 desktop draws on an external
+// display (statusbar/Ext15Desktop.m).
+#define MSBD_DOCK_WAVE_RANGE     180.0
+#define MSBD_DOCK_WAVE_FOCUS_TAU 0.035   // the focus after the cursor (smaller: tighter)
+#define MSBD_DOCK_WAVE_IN_TAU    0.070   // in, when the cursor arrives over the Dock
+#define MSBD_DOCK_WAVE_OUT_TAU   0.130   // out, when it leaves
+// The cursor over one Dock, for a Dock that keeps its own state (the external display's; Dock.x -dm_tick: does the same with its globals): where the
+// cursor is, where the wave is centred now, how much of it shows (0...1), and whether the cursor is over the Dock.
+typedef struct { double focus, smooth, influence; int over; } MSBDDockWaveHover;
+static inline void MSBDDockWaveHoverAt(MSBDDockWaveHover *h, double x) {
+    if (!h->over && h->influence < 0.01) h->smooth = x;   // (arriving fresh: under the cursor at once, no slide in from where it last was)
+    h->over = 1; h->focus = x;
+}
+// One frame of dt seconds. 1: it goes on; 0: nothing moves any more -- settled on a resting cursor (influence 1) or gone (influence 0).
+static inline int MSBDDockWaveHoverStep(MSBDDockWaveHover *h, int magnifies, double dt) {
+    int want = magnifies && h->over;
+    h->smooth += (h->focus - h->smooth) * (1.0 - exp(-dt / MSBD_DOCK_WAVE_FOCUS_TAU));
+    h->influence += ((want ? 1.0 : 0.0) - h->influence) * (1.0 - exp(-dt / (want ? MSBD_DOCK_WAVE_IN_TAU : MSBD_DOCK_WAVE_OUT_TAU)));
+    if (!want && h->influence < 0.002) { h->influence = 0.0; return 0; }
+    if (want && fabs(h->focus - h->smooth) < 0.05 && h->influence > 0.998) { h->smooth = h->focus; h->influence = 1.0; return 0; }
+    return 1;
+}
+
 // The raised cosine 0.5 * (1 + cos(pi * t / R)) summed over t in [a, b] (it is 0 past -R and R).
 static inline double MSBDDockWaveBellMass(double a, double b, double R) {
     if (a < -R) a = -R;

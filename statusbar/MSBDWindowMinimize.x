@@ -904,6 +904,9 @@ __attribute__((noinline)) static void DMHomeAwayHookDismissTap(void) {   // (onc
 // Cmd-H: SpringBoard's Home shortcut marked while it runs and when it is done (DMHomeFromKeys: its Home stays SpringBoard's own, as before).
 static void (*o_HomeAwayKeysHome)(id, SEL, id);
 static void DMHomeAwayKeysHome(id self, SEL _cmd, id sender) {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15KeyHide()) return;   // (typed in a window on the iPadOS 15 TV desktop: that window hides, as on a Mac; the iPad stays as it is)
+#endif
     gDMKeysHomeAt = CACurrentMediaTime();
     gDMKeysHomeDepth++;
     o_HomeAwayKeysHome(self, _cmd, sender);

@@ -137,7 +137,7 @@ own = fn(P, 'NSArray *MSPointerOwnSpecifiers(id target, BOOL onApplePage) {')
 mac = own[own.find('if ([MSPointerStyle() isEqualToString:@"mac"]) {'):]
 check('S10 Settings > Pointer: the note right under Pointer Style, only with the Mac style and only when there is something to say; from both words',
       before(mac, 'NSString *note = MSPointerStatusNoteIs(&noteKind);', 'if (MSBDHypervisorCapable()) {') and '[gn setIdentifier:@"MAC_POINTER_STATUS"];' in mac and '[gn setProperty:note forKey:@"footerText"];' in mac
-      and 'int n = MSBDMPNoteFor(YES, MSBDMPReadState(MSBD_MP_STATUS), MSBDMPReadState(MSBD_MP_PROCESS));' in P and 'return MSBDMPNoteText(n, [UIDevice currentDevice].systemVersion);' in P
+      and 'int n = MSBDMPNoteFor(YES, MSBDMPReadState(MSBD_MP_STATUS), MSBDMPReadState(MSBD_MP_PROCESS));' in P and 'return MSBDMPNoteText(n, [UIDevice currentDevice].systemVersion, MSOurRowsInGeneral());' in P
       and own.count('MSPointerStatusNote') == 1)
 check('S11 ... the open page follows both words, listening only while it is shown, built again only when the note changes',
       'notify_register_dispatch(MSBD_MP_STATUS, &_msStatusToken' in fn(P, '- (void)viewDidAppear:(BOOL)animated {') and 'notify_register_dispatch(MSBD_MP_PROCESS, &_msProcessToken' in fn(P, '- (void)viewDidAppear:(BOOL)animated {')

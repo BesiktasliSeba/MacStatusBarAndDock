@@ -24,6 +24,7 @@ def run(args, timeout=60):
 
 def load_rules(path):
     targets, images, rules, titles = {}, {}, [], {}
+    no_ext15 = os.environ.get('MSBD_CRASHMAP_EXT15') == '0'
     for raw in open(path):
         line = re.split(r'\s+#', raw, 1)[0].strip()   # (a comment: a whole line, or after a space)
         if not line or line.startswith('#'):
@@ -31,12 +32,18 @@ def load_rules(path):
         f = line.split()
         kind = f[0]
         if kind == 'target':
+            if no_ext15 and f[1] == 'extendDisplay15':
+                continue
             targets[f[1]] = f[2:]
         elif kind == 'title':
             titles[f[1]] = ' '.join(f[2:])
         elif kind == 'image':
             images[f[1]] = {'target': f[2], 'map': len(f) > 3 and f[3] == 'map'}
         elif kind in ('sym', 'sec', 'file'):
+            if f[4:] not in ([], ['ext15']):   # (the one word a rule may end in: ext15, a rule for the TV desktop's code only)
+                sys.exit('crashmap rules: unknown line: ' + line)
+            if no_ext15 and (f[3] == 'extendDisplay15' or f[4:] == ['ext15']):   # (no TV desktop in this build: its rules would match nothing)
+                continue
             rules.append((kind, f[1], re.compile(f[2]), f[3]))
         else:
             sys.exit('crashmap rules: unknown line: ' + line)

@@ -83,10 +83,11 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 + (UIImage *)systemImageNamed:(NSString *)name withConfiguration:(UIImageSymbolConfiguration *)cfg;
 - (UIImage *)imageWithRenderingMode:(UIImageRenderingMode)mode;
 @end
+static CGSize gTSymbolSize = { 16.0, 14.0 };   // (382f: the bars as seen on the devices set the keyboard symbol's real size, 24 x 16)
 @implementation UIImage
 + (UIImage *)systemImageNamed:(NSString *)name {
     if (!name.length) return nil;
-    UIImage *img = [UIImage new]; img.size = CGSizeMake(16.0, 14.0); return img;
+    UIImage *img = [UIImage new]; img.size = gTSymbolSize; return img;
 }
 + (UIImage *)systemImageNamed:(NSString *)name withConfiguration:(UIImageSymbolConfiguration *)cfg {
     (void)cfg; return [self systemImageNamed:name];
@@ -94,13 +95,23 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 - (UIImage *)imageWithRenderingMode:(UIImageRenderingMode)mode { (void)mode; return self; }
 @end
 
-@class UIWindow;
+@interface UIFont : NSObject
+@property (nonatomic) CGFloat pointSize;
++ (UIFont *)systemFontOfSize:(CGFloat)pt;
+@end
+@implementation UIFont
++ (UIFont *)systemFontOfSize:(CGFloat)pt { UIFont *f = [UIFont new]; f.pointSize = pt; return f; }
+@end
+
+@class UIWindow, UIWindowScene, UIEvent;
 @interface UIView : NSObject
 @property (nonatomic) CGRect frame, bounds;
 @property (nonatomic) CGPoint center;
 @property (nonatomic) CGAffineTransform transform;
 @property (nonatomic) BOOL hidden, clipsToBounds, userInteractionEnabled;
 @property (nonatomic) CGFloat alpha;
+@property (nonatomic) NSInteger tag;
+@property (nonatomic, copy) NSString *accessibilityIdentifier, *accessibilityLabel, *accessibilityHint;
 @property (nonatomic, strong) UIColor *tintColor, *backgroundColor;
 @property (nonatomic, strong) CALayer *layer;
 @property (nonatomic, weak) UIView *superview;
@@ -109,7 +120,12 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 - (UIWindow *)window;
 - (NSArray<UIView *> *)subviews;
 - (void)addSubview:(UIView *)v;
+- (void)bringSubviewToFront:(UIView *)v;
 - (void)removeFromSuperview;
+- (void)setNeedsLayout;
+- (BOOL)isDescendantOfView:(UIView *)v;
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event;
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event;
 - (void)dm_layoutLogoBody;
 - (CGPoint)convertPoint:(CGPoint)p toView:(UIView *)v;
 - (CGPoint)convertPoint:(CGPoint)p fromView:(UIView *)v;
@@ -118,24 +134,86 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 + (void)animateWithDuration:(NSTimeInterval)d delay:(NSTimeInterval)dl options:(UIViewAnimationOptions)o animations:(void (^)(void))a completion:(void (^)(BOOL))c;
 @end
 
+@interface UISceneSession : NSObject
+@property (nonatomic, copy) NSString *role, *persistentIdentifier;
+@end
+@implementation UISceneSession @end
+
+@interface UIScene : NSObject
+@property (nonatomic) NSInteger activationState;
+@property (nonatomic, strong) UISceneSession *session;
+@property (nonatomic, copy) NSString *_sceneIdentifier;
+@end
+@implementation UIScene @end
+
+@interface UIWindowScene : UIScene
+@property (nonatomic, strong) UIScreen *screen;
+@property (nonatomic, strong) NSMutableArray<UIWindow *> *mutWindows;
+- (NSArray<UIWindow *> *)windows;
+- (NSArray<UIWindow *> *)_allWindows;
+@end
+
 @interface UIWindow : UIView
 @property (nonatomic, strong) UIScreen *screen;
+@property (nonatomic, weak) UIWindowScene *windowScene;
 @property (nonatomic) CGFloat windowLevel;
 @end
 
+@implementation UIWindowScene
+- (instancetype)init {
+    if ((self = [super init])) {
+        _screen = gMainScreen;
+        _mutWindows = [NSMutableArray array];
+        UISceneSession *ss = [UISceneSession new];
+        ss.role = @"UIWindowSceneSessionRoleApplication";
+        ss.persistentIdentifier = @"scene-main";
+        self.session = ss;
+        self._sceneIdentifier = @"sceneID:com.apple.Translate-default";
+    }
+    return self;
+}
+- (NSArray<UIWindow *> *)windows {
+    NSMutableArray<UIWindow *> *pub = [NSMutableArray array];
+    for (UIWindow *w in _mutWindows) {
+        if (![NSStringFromClass([w class]) isEqualToString:@"UITextEffectsWindow"]) [pub addObject:w];
+    }
+    return pub;
+}
+- (NSArray<UIWindow *> *)_allWindows { return [_mutWindows copy]; }
+@end
+
+@interface TBackdropLayer : CALayer
+@property (nonatomic, getter=isEnabled) BOOL enabled;
+@end
+@implementation TBackdropLayer
+- (instancetype)init {
+    if ((self = [super init])) _enabled = YES;
+    return self;
+}
+@end
+@interface UICABackdropLayer : TBackdropLayer @end
+@implementation UICABackdropLayer @end
+
 @implementation UIView
++ (Class)layerClass { return [CALayer class]; }
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super init])) {
         _frame = f;
         _bounds = CGRectMake(0, 0, f.size.width, f.size.height);
         _center = CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f));
         _transform = CGAffineTransformIdentity;
-        _alpha = 1.0;
         _userInteractionEnabled = YES;
-        _layer = [CALayer layer];
+        _layer = [[[self class] layerClass] layer];
+        _layer.opacity = 1.0f;
         _mutSubviews = [NSMutableArray array];
     }
     return self;
+}
+- (CGFloat)alpha {
+    return (CGFloat)_layer.opacity;
+}
+- (void)setAlpha:(CGFloat)alpha {
+    _layer.opacity = (float)alpha;
 }
 - (void)setFrame:(CGRect)f {
     _frame = f;
@@ -148,13 +226,43 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 }
 - (NSArray<UIView *> *)subviews { return [_mutSubviews copy]; }
 - (void)addSubview:(UIView *)v {
-    if (v.superview) [v.superview.mutSubviews removeObject:v];
+    if (v.superview) {
+        [v.superview.mutSubviews removeObject:v];
+        [v.layer removeFromSuperlayer];
+    }
     v.superview = self;
     [_mutSubviews addObject:v];
+    if (v.layer) [_layer addSublayer:v.layer];
+}
+- (void)bringSubviewToFront:(UIView *)v {
+    if (v && [_mutSubviews containsObject:v]) {
+        [_mutSubviews removeObject:v];
+        [_mutSubviews addObject:v];
+    }
 }
 - (void)removeFromSuperview {
     [self.superview.mutSubviews removeObject:self];
+    [self.layer removeFromSuperlayer];
     self.superview = nil;
+}
+- (void)setNeedsLayout {}
+- (BOOL)isDescendantOfView:(UIView *)v {
+    for (UIView *cur = self; cur; cur = cur.superview) if (cur == v) return YES;
+    return NO;
+}
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {
+    (void)event;
+    return CGRectContainsPoint(self.bounds, point);
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
+    if (self.hidden || !self.userInteractionEnabled || self.alpha <= 0.01) return nil;
+    if (![self pointInside:point withEvent:event]) return nil;
+    for (UIView *sub in [_mutSubviews reverseObjectEnumerator]) {
+        CGPoint sp = [self convertPoint:point toView:sub];
+        UIView *hit = [sub hitTest:sp withEvent:event];
+        if (hit) return hit;
+    }
+    return self;
 }
 - (void)dm_layoutLogoBody {}
 - (CGPoint) dm_screenOrigin {
@@ -197,6 +305,8 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 
 @interface UIScrollView : UIView @end
 @implementation UIScrollView @end
+@interface UICollectionView : UIScrollView @end
+@implementation UICollectionView @end
 @interface UIImageView : UIView
 @property (nonatomic, strong) UIImage *image;
 @property (nonatomic) UIViewContentMode contentMode;
@@ -204,16 +314,88 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 @implementation UIImageView @end
 @interface UILabel : UIView @end
 @implementation UILabel @end
-@interface UIControl : UIView @end
-@implementation UIControl @end
-@interface DMAXButton : UIControl @end
+enum { UIControlEventTouchUpInside = 1 << 6 };
+typedef NSUInteger UIControlEvents;
+enum { UIButtonTypeCustom = 0 };
+typedef NSInteger UIButtonType;
+@interface UIControl : UIView
+@property (nonatomic, getter=isEnabled) BOOL enabled;
+@property (nonatomic) int sentTouchUpInsideCount;
+@property (nonatomic, weak) id targetObj;
+@property (nonatomic) SEL actionSel;
+- (void)addTarget:(id)target action:(SEL)action forControlEvents:(UIControlEvents)controlEvents;
+- (void)sendActionsForControlEvents:(UIControlEvents)controlEvents;
+@end
+@implementation UIControl
+- (instancetype)initWithFrame:(CGRect)f {
+    if ((self = [super initWithFrame:f])) _enabled = YES;
+    return self;
+}
+- (void)addTarget:(id)target action:(SEL)action forControlEvents:(UIControlEvents)controlEvents {
+    if (controlEvents & UIControlEventTouchUpInside) { _targetObj = target; _actionSel = action; }
+}
+- (void)sendActionsForControlEvents:(UIControlEvents)controlEvents {
+    if (controlEvents & UIControlEventTouchUpInside) {
+        _sentTouchUpInsideCount++;
+        if (_targetObj && _actionSel && [_targetObj respondsToSelector:_actionSel]) {
+            ((void (*)(id, SEL, id))objc_msgSend)(_targetObj, _actionSel, self);
+        }
+    }
+}
+@end
+@interface UIButton : UIControl
+@property (nonatomic) BOOL pointerInteractionEnabled;
++ (instancetype)buttonWithType:(UIButtonType)buttonType;
+@end
+@implementation UIButton
++ (instancetype)buttonWithType:(UIButtonType)buttonType { (void)buttonType; return [[self alloc] initWithFrame:CGRectZero]; }
+@end
+@interface DMAXButton : UIButton @end
 @implementation DMAXButton @end
 @interface IthilOrbView : UIControl @end
 @implementation IthilOrbView @end
+@interface _UILumaTrackingBackdropView : UIView @end   // (382f: iPadOS 17 and 18's brightness probes in the status bar: they draw nothing)
+@implementation _UILumaTrackingBackdropView @end
 @interface _UIStatusBarForegroundView : UIView @end
 @implementation _UIStatusBarForegroundView @end
 @interface UIStatusBarWindow : UIWindow @end
 @implementation UIStatusBarWindow @end
+@interface UITextEffectsWindow : UIWindow @end
+@implementation UITextEffectsWindow @end
+@interface UIRemoteKeyboardWindow : UITextEffectsWindow
++ (instancetype)remoteKeyboardWindowForScreen:(UIScreen *)screen create:(BOOL)create;
+@end
+static UIRemoteKeyboardWindow *gTRemoteKBWin = nil;
+@implementation UIRemoteKeyboardWindow
++ (instancetype)remoteKeyboardWindowForScreen:(UIScreen *)screen create:(BOOL)create {
+    (void)create;
+    return (gTRemoteKBWin && (!screen || !gTRemoteKBWin.screen || gTRemoteKBWin.screen == screen)) ? gTRemoteKBWin : nil;
+}
+@end
+@interface UIInputSetContainerView : UIView @end
+@implementation UIInputSetContainerView @end
+@interface UIInputSetHostView : UIView @end
+@implementation UIInputSetHostView @end
+@interface UIKBInputBackdropView : UIView @end
+@implementation UIKBInputBackdropView @end
+@interface _UIKBCompatInputView : UIView @end
+@implementation _UIKBCompatInputView @end
+@interface _UIRemoteKeyboardPlaceholderView : UIView @end
+@implementation _UIRemoteKeyboardPlaceholderView @end
+@interface TUIInputAssistantHostView : UIView @end
+@implementation TUIInputAssistantHostView @end
+@interface _UIVisualEffectBackdropView : UIView @end
+@implementation _UIVisualEffectBackdropView
++ (Class)layerClass { return [UICABackdropLayer class]; }
+@end
+@interface TUISystemInputAssistantView : UIView
+@property (nonatomic, strong) UIView *centerView;
+@end
+@implementation TUISystemInputAssistantView @end
+@interface TUICandidateView : UIView @end
+@implementation TUICandidateView @end
+@interface _UIButtonBarButton : UIControl @end
+@implementation _UIButtonBarButton @end
 @interface _UIScenePresentationView : UIView @end
 @implementation _UIScenePresentationView @end
 @interface _UIKeyboardLayerHostView : UIView @end
@@ -227,13 +409,35 @@ enum { UIImageSymbolWeightMedium = 5, UIImageSymbolWeightSemibold = 6 };
 @interface AXPassthroughWindow : UIWindow @end
 @implementation AXPassthroughWindow @end
 
+static BOOL gTKBIsMinimized = YES, gTKBInHWMode = YES, gTKBShowingCandidates = NO;
+@interface UIKeyboard : NSObject
++ (BOOL)isMinimized;
++ (BOOL)isInHardwareKeyboardMode;
+@end
+@implementation UIKeyboard
++ (BOOL)isMinimized { return gTKBIsMinimized; }
++ (BOOL)isInHardwareKeyboardMode { return gTKBInHWMode; }
+@end
+@interface UIKeyboardImpl : UIView
++ (instancetype)activeInstance;
+- (BOOL)_isShowingCandidateUIWithAvailableCandidates;
+@end
+static UIKeyboardImpl *gTKBImpl;
+@implementation UIKeyboardImpl
++ (instancetype)activeInstance { return gTKBImpl; }
+- (BOOL)_isShowingCandidateUIWithAvailableCandidates { return gTKBShowingCandidates; }
+@end
+
 @interface UIApplication : NSObject
 @property (nonatomic) long statusBarOrientation;
+@property (nonatomic, strong) NSMutableArray<UIScene *> *mutScenes;
 + (UIApplication *)sharedApplication;
+- (NSSet<UIScene *> *)connectedScenes;
 @end
 static UIApplication *gApp;
 @implementation UIApplication
 + (UIApplication *)sharedApplication { return gApp; }
+- (NSSet<UIScene *> *)connectedScenes { return [NSSet setWithArray:_mutScenes ?: @[]]; }
 @end
 
 @interface PSSpecifier : NSObject
@@ -323,9 +527,134 @@ static BOOL gTidyKeyboardPill = NO;
 static UIColor *gStatusTextColor = nil;
 static BOOL gSSHActive = NO, gMuteIconShown = NO;
 static CGFloat gStatusIconsLeft = 0.0;
+static BOOL gStockBar = NO;
+static BOOL DMButtonPointerEffects(void) { return NO; }
+static CGRect DMBarRect(UIView *fg, BOOL rtl, CGRect r) {   // (as StatusBar.x's: leading coordinates <-> the view's own, the same turn both ways)
+    if (rtl) r.origin.x = fg.bounds.size.width - r.origin.x - r.size.width;
+    return r;
+}
+static CGRect DMBarSnapRect(UIView *fg, BOOL rtl, CGRect r) { return DMBarRect(fg, rtl, r); }
+static BOOL MABInSpringBoard(void) { return NO; }
+static BOOL gTMABEligible = YES;
+static BOOL MABAppProcess(void) { return gTMABEligible; }
+static void DMPill16OpenMenuFromButton(UIButton *btn) { (void)btn; }
+static void DMPill16TapMicFromButton(UIButton *btn) { (void)btn; }
+__attribute__((unused)) static CGFloat DMEffectiveAlpha(UIView *v) {   // (as MSBDBarLook.x's, without an animation running)
+    CGFloat a = 1.0;
+    for (UIView *x = v; x; x = x.superview) a *= x.hidden ? 0.0 : x.alpha;
+    return a;
+}
+static double gTClock = 1000.0;   // (the time both sides read: it moves only when a check moves it)
+#define CACurrentMediaTime() (gTClock)
 
 #include "kbp.inc"
 #include "bridge.inc"
+#include "bar16.inc"
+#include "bridge16.inc"
+
+#if defined(HAVE_MAB_PILL16) && defined(HAVE_BAR_PILL16)
+#ifdef HAVE_PILL16_PUBLISH   // (after a layout, whichever way out it took, the bar looks at all its copies: -dm_layoutLogo)
+#define DMPill16LayoutBar(...) do { (DMPill16LayoutBar)(__VA_ARGS__); DMPill16Publish(); } while (0)
+static void TSwitch(BOOL on) { gPill16SwitchOn = on; DMPill16Publish(); }
+static void TTick(void) { DMPill16Publish(); }
+static BOOL TNamed(void) {
+    bool on = false; uint64_t who = 0;
+    return MSBDKeyboardPillSwitchUnpack([gNotifyByName[@(kMSBDKeyboardPillSwitchNotify)] unsignedLongLongValue], &on, &who) && who != 0;
+}
+#else   // (the code before the fix)
+static void TSwitch(BOOL on) { DMPill16PublishSwitch(on, YES); }
+static void TTick(void) { }
+static BOOL TNamed(void) { return gPill16BarHasRoom; }
+#endif
+static void TSettle(void) { MABPill16Sync(); gTClock += 0.6; MABPill16Sync(); }   // (past the app's short wait for the bar)
+
+// 14k. Exactly one button. Every way the bar's layout can go, with every bar iPadOS can have on screen at once.
+enum { TOnScreen, TWindowHidden, TFadedOut, TNoWindow, TFadesLater, TEndsEarly };
+// TFadesLater: laid out while shown, then faded out with no layout after it. TEndsEarly: laid out, then every layout ends before the button (no clock).
+// icons: where the layout says the status icons start (0: 120 pt before the bar's end; -1: this bar has none).
+typedef struct { int where; BOOL tv, locked, match, room; CGFloat width, icons; } TBarSpec;
+typedef struct { const char *name; BOOL on, stock; int n; TBarSpec b[3]; } TBarRow;
+static const TBarRow kTBarRows[] = {
+    { "one bar, it names the app", YES, NO, 1, { { TOnScreen, NO, NO, YES, YES, 1024, 0 } } },
+    { "one bar, no room left of the icons", YES, NO, 1, { { TOnScreen, NO, NO, YES, NO, 1024, 0 } } },
+    { "one bar, it names another app", YES, NO, 1, { { TOnScreen, NO, NO, NO, YES, 1024, 0 } } },
+    { "one bar, locked", YES, NO, 1, { { TOnScreen, NO, YES, YES, YES, 1024, 0 } } },
+    { "one bar, its window hidden", YES, NO, 1, { { TWindowHidden, NO, NO, YES, YES, 1024, 0 } } },
+    { "one bar, faded out by the app", YES, NO, 1, { { TFadedOut, NO, NO, YES, YES, 1024, 0 } } },
+    { "one bar, faded out with no layout after it", YES, NO, 1, { { TFadesLater, NO, NO, YES, YES, 1024, 0 } } },
+    { "one bar, its layout ends early (the clock went to the other half)", YES, NO, 1, { { TEndsEarly, NO, NO, YES, YES, 504, 0 } } },
+    { "Split View, the halves changed places: the wide bar's layout ends early, no room in the other", YES, NO, 2, { { TOnScreen, NO, NO, YES, NO, 320, 0 }, { TEndsEarly, NO, NO, YES, YES, 504, 0 } } },
+    { "one bar, in no window", YES, NO, 1, { { TNoWindow, NO, NO, YES, YES, 1024, 0 } } },
+    { "no bar at all", YES, NO, 0, { { 0, NO, NO, NO, NO, 0, 0 } } },
+    { "a TV's bar names the app, the iPad's another one", YES, NO, 2, { { TOnScreen, YES, NO, YES, YES, 1920, 0 }, { TOnScreen, NO, NO, NO, YES, 1024, 0 } } },
+    { "a TV's bar beside the iPad's, which names the app", YES, NO, 2, { { TOnScreen, YES, NO, NO, YES, 1920, 0 }, { TOnScreen, NO, NO, YES, YES, 1024, 0 } } },
+    { "Split View, a bar over each half: room in the wide one", YES, NO, 2, { { TOnScreen, NO, NO, YES, NO, 320, 0 }, { TOnScreen, NO, NO, YES, YES, 504, 0 } } },
+    { "Split View swapped: the wide half first", YES, NO, 2, { { TOnScreen, NO, NO, YES, YES, 504, 0 }, { TOnScreen, NO, NO, YES, NO, 320, 0 } } },
+    { "Split View, equal halves: room in both", YES, NO, 2, { { TOnScreen, NO, NO, YES, YES, 502, 0 }, { TOnScreen, NO, NO, YES, YES, 502, 0 } } },
+    { "Split View, both bars name the other app", YES, NO, 2, { { TOnScreen, NO, NO, NO, YES, 320, 0 }, { TOnScreen, NO, NO, NO, YES, 504, 0 } } },
+    { "Split View, only the narrow half's bar names the app, no room there", YES, NO, 2, { { TOnScreen, NO, NO, YES, NO, 320, 0 }, { TOnScreen, NO, NO, NO, YES, 504, 0 } } },
+    { "Split View without room, and a whole bar nobody sees that has room", YES, NO, 3, { { TOnScreen, NO, NO, YES, NO, 320, 0 }, { TOnScreen, NO, NO, NO, YES, 504, 0 }, { TWindowHidden, NO, NO, YES, YES, 1024, 0 } } },
+    { "Split View with room, and a faded whole bar that names the app", YES, NO, 3, { { TOnScreen, NO, NO, NO, YES, 320, 0 }, { TOnScreen, NO, NO, YES, YES, 504, 0 }, { TFadedOut, NO, NO, YES, YES, 1024, 0 } } },
+    { "Split View in landscape: the typing half's bar has no status icons", YES, NO, 2, { { TOnScreen, NO, NO, YES, YES, 592, -1 }, { TEndsEarly, NO, NO, NO, YES, 592, 0 } } },
+    { "Split View in landscape: the icons' start is another bar's, beyond this one's end", YES, NO, 3, { { TOnScreen, NO, NO, YES, YES, 592, 875 }, { TOnScreen, NO, NO, NO, YES, 592, 0 }, { TFadedOut, NO, NO, YES, YES, 1194, 0 } } },
+    { "an app opening over another: two whole bars", YES, NO, 2, { { TOnScreen, NO, NO, YES, YES, 1024, 0 }, { TOnScreen, NO, NO, YES, YES, 1024, 0 } } },
+    { "the switch off", NO, NO, 1, { { TOnScreen, NO, NO, YES, YES, 1024, 0 } } },
+    { "the stock status bar", NO, YES, 1, { { TOnScreen, NO, NO, YES, YES, 1024, 0 } } },
+};
+enum { kTBarRowCount = sizeof(kTBarRows) / sizeof(kTBarRows[0]) };
+static NSMutableArray<UIView *> *gTRowBars;
+static void TRowBegin(const TBarRow *r) {
+    [gCopies removeAllObjects];
+    gTRowBars = [NSMutableArray array];
+    for (int i = 0; i < r->n; i++) {
+        const TBarSpec *s = &r->b[i];
+        UIStatusBarWindow *w = [[UIStatusBarWindow alloc] initWithFrame:CGRectMake(0, 0, s->width, 30)];
+        UIView *modern = [[UIView alloc] initWithFrame:CGRectMake(0, 0, s->width, 30)];
+        _UIStatusBarForegroundView *bar = [[_UIStatusBarForegroundView alloc] initWithFrame:CGRectMake(0, 0, s->width, 30)];
+        [bar addSubview:[[UIImageView alloc] initWithFrame:CGRectMake(s->width - 120.0, 8.0, 20.0, 15.0)]];
+        [modern addSubview:bar];
+        if (s->where != TNoWindow) { [w addSubview:modern]; [gWindows addObject:w]; }
+        w.hidden = s->where == TWindowHidden;
+        modern.alpha = s->where == TFadedOut ? 0.0 : 1.0;
+        [gTRowBars addObject:modern];
+        [gCopies addObject:bar];
+    }
+    gTidyKeyboardPill = r->on; gStockBar = r->stock;
+    TSwitch(r->on && !r->stock);
+}
+static void TRowRound(const TBarRow *r, BOOL backwards, int round) {   // one pass of every bar, the watcher's tick, the app's look; 0.1 s
+    for (int j = 0; j < r->n; j++) {
+        int i = backwards ? r->n - 1 - j : j;
+        const TBarSpec *s = &r->b[i];
+        UIView *modern = gTRowBars[i], *bar = modern.subviews.firstObject;
+        if (s->where == TFadesLater && round > 0) { modern.alpha = 0.0; continue; }
+        if (s->where == TEndsEarly && round > 0) {   // (as -dm_layoutLogo and DMLayoutWithoutClock do it)
+            ((UIView *)objc_getAssociatedObject(bar, kPill16KBIconKey)).tag = 0;
+            for (NSValue *key in @[[NSValue valueWithPointer:kPill16KBIconKey], [NSValue valueWithPointer:kPill16KBButtonKey], [NSValue valueWithPointer:kPill16MicIconKey], [NSValue valueWithPointer:kPill16MicButtonKey]])
+                ((UIView *)objc_getAssociatedObject(bar, key.pointerValue)).hidden = YES;
+            TTick();
+            continue;
+        }
+        DMPill16SyncState();
+        DMPill16LayoutBar(bar, NO, s->locked, s->tv, 30.0, 15.0, 13.0, 1.0, s->icons < 0.0 ? 0.0 : s->icons > 0.0 ? s->icons : s->width - 120.0, s->room ? 60.0 : s->width - 130.0, s->match && gPill16Active);
+    }
+    TTick();
+    MABPill16Sync();
+    gTClock += 0.1;
+}
+static int TRowButtons(const TBarRow *r, UIView *appsOwn, NSString **what) {   // the buttons a person sees
+    int n = appsOwn.layer.opacity > 0.5f ? 1 : 0;
+    NSMutableString *o = [NSMutableString stringWithFormat:@"the app's own %@", n ? @"shown" : @"hidden"];
+    for (int i = 0; i < r->n; i++) {
+        UIView *kb = objc_getAssociatedObject(gTRowBars[i].subviews.firstObject, kPill16KBIconKey);
+        BOOL seen = kb && kb.window && !kb.window.hidden && DMEffectiveAlpha(kb) > 0.5 && CGRectContainsRect(kb.superview.bounds, kb.frame);   // (beyond the bar's end nobody sees it)
+        if (seen) n++;
+        [o appendFormat:@", bar %d %@", i + 1, seen ? @"draws one" : @"none"];
+    }
+    if (what) *what = o;
+    return n;
+}
+#endif
 
 // ---- the tidyKeyboardPill pref read (MSBDCoreInit.x DMLoadPrefs) ----
 #define MSB_DOMAIN CFSTR("com.besiktasliseba.macstatusbar")
@@ -426,17 +755,41 @@ static void TReset(void) {
     gPillMenuOpen = NO; gPillMenuPid = 0; gPillLastPublishedPos = 0ULL;
 #endif
     gStatusBarWin = nil;
+    gTRemoteKBWin = nil;
+    gStockBar = NO;
+    gTKBIsMinimized = YES; gTKBInHWMode = YES; gTKBShowingCandidates = NO;
+    gTMABEligible = YES;
+    gTSymbolSize = CGSizeMake(16.0, 14.0);
+    [gApp.mutScenes removeAllObjects];
     [gCopies removeAllObjects];
     [gWindows removeAllObjects];
     if (gNotifyByName) {
         for (NSString *k in [gNotifyByName allKeys]) gNotifyByName[k] = @0ULL;
     }
+#ifdef HAVE_BAR_PILL16
+    gPill16SwitchTok = -1; gPill16StateTok = -1;
+    gPill16LastPublishedSwitch = UINT64_MAX;
+#ifdef HAVE_PILL16_PUBLISH
+    gPill16SwitchOn = NO;
+#else
+    gPill16BarHasRoom = YES;
+#endif
+    gPill16Active = NO; gPill16HasMic = NO; gPill16Dictating = NO;
+    gPill16Pid = 0; gPill16SceneHash = 0;
+    DMPill16SetNotches(0, NULL, NULL);
+#endif
+#ifdef HAVE_MAB_PILL16
+    gMABPill16SwitchTok = -1; gMABPill16StateTok = -1;
+    gMABPill16LastPublished = 0ULL;
+#endif
 }
 
 int main(void) {
     @autoreleasepool {
         gMainScreen = [UIScreen new];
         gApp = [UIApplication new];
+        gApp.mutScenes = [NSMutableArray array];
+        gTKBImpl = [[UIKeyboardImpl alloc] initWithFrame:CGRectZero];
         gWindows = [NSMutableArray array];
         gCopies = [NSHashTable weakObjectsHashTable];
         gNotifyByName = [NSMutableDictionary dictionary];
@@ -444,14 +797,23 @@ int main(void) {
         const CGFloat scale = 0.52;
         Check(objc_getClass("CAFilter") != NULL, @"QuartzCore provides CAFilter for colorMatrix verification");
 
-        // 0. pure KeyboardPillRule.h boundary checks
-#ifdef MSBD_KEYBOARD_PILL_RULE_H
-        Check(!MSBDKeyboardPillOS(-1) && !MSBDKeyboardPillOS(0) && !MSBDKeyboardPillOS(14) && MSBDKeyboardPillOS(15)
-              && !MSBDKeyboardPillOS(16) && !MSBDKeyboardPillOS(17) && !MSBDKeyboardPillOS(18) && !MSBDKeyboardPillOS(19),
-              @"KeyboardPillRule: MSBDKeyboardPillOS is true only for major == 15");
-        Check(MSBDKeyboardPillOn(true, 15) && !MSBDKeyboardPillOn(false, 15)
-              && !MSBDKeyboardPillOn(true, 14) && !MSBDKeyboardPillOn(true, 16) && !MSBDKeyboardPillOn(true, 17) && !MSBDKeyboardPillOn(true, 18),
-              @"KeyboardPillRule: MSBDKeyboardPillOn gates stored switch on major == 15");
+        // 0. pure KeyboardPillRule.h boundary checks (15-18 offered & ON by default, 15 window move, 16-18 app-side bridge)
+#ifdef MSBD_KEYBOARD_PILL_RULE_V3
+        Check(!MSBDKeyboardPillOS(-1) && !MSBDKeyboardPillOS(0) && !MSBDKeyboardPillOS(14)
+              && MSBDKeyboardPillOS(15) && MSBDKeyboardPillOS(16) && MSBDKeyboardPillOS(17) && MSBDKeyboardPillOS(18) && !MSBDKeyboardPillOS(19),
+              @"KeyboardPillRule: MSBDKeyboardPillOS is true across iPadOS 15-18 and false outside 15-18");
+        Check(MSBDKeyboardPillWindowMoveOS(15) && !MSBDKeyboardPillWindowMoveOS(14)
+              && !MSBDKeyboardPillWindowMoveOS(16) && !MSBDKeyboardPillWindowMoveOS(17) && !MSBDKeyboardPillWindowMoveOS(18),
+              @"KeyboardPillRule: MSBDKeyboardPillWindowMoveOS restricts SpringBoard hosted-window move to iPadOS 15");
+        Check(!MSBDKeyboardPillAppBridgeOS(14) && !MSBDKeyboardPillAppBridgeOS(15)
+              && MSBDKeyboardPillAppBridgeOS(16) && MSBDKeyboardPillAppBridgeOS(17) && MSBDKeyboardPillAppBridgeOS(18) && !MSBDKeyboardPillAppBridgeOS(19),
+              @"KeyboardPillRule: MSBDKeyboardPillAppBridgeOS enables app-side pill move on iPadOS 16-18");
+        Check(MSBDKeyboardPillOn(true, 15) && MSBDKeyboardPillOn(true, 16) && MSBDKeyboardPillOn(true, 17) && MSBDKeyboardPillOn(true, 18)
+              && !MSBDKeyboardPillOn(false, 15) && !MSBDKeyboardPillOn(false, 16) && !MSBDKeyboardPillOn(false, 17) && !MSBDKeyboardPillOn(false, 18)
+              && !MSBDKeyboardPillOn(true, 14) && !MSBDKeyboardPillOn(true, 19),
+              @"KeyboardPillRule: MSBDKeyboardPillOn honors stored switch across iPadOS 15-18");
+#else
+        Check(NO, @"KeyboardPillRule V3 functions (15-18 OS gates, 16+ state packing & bar layout) present");
 #endif
 #ifdef MSBD_KEYBOARD_PILL_RULE_V2
         {
@@ -651,39 +1013,49 @@ int main(void) {
             Check(gAllWinCalls == 1, @"debug flag /tmp/msb-kbcheck-always: measures every tick");
         }
 
-        // 8. tidyKeyboardPill pref read (MSBDCoreInit.x DMLoadPrefs)
+        // 8. tidyKeyboardPill pref read (MSBDCoreInit.x DMLoadPrefs): ON by default across 15-18, stored OFF respected
         {
             TReset();
-            gPrefSet = NO; TLoadTidy();
-            Check(gTidyKeyboardPill, @"iPadOS 15, switch never set: on by default");
-            gPrefSet = YES; gPrefBool = NO; TLoadTidy();
-            Check(!gTidyKeyboardPill, @"iPadOS 15, switch stored off: off");
-            gPrefSet = YES; gPrefBool = YES; TLoadTidy();
-            Check(gTidyKeyboardPill, @"iPadOS 15, switch stored on: on");
-            for (long major = 16; major <= 18; major++) {
+            for (long major = 15; major <= 18; major++) {
                 gOSMajor = major;
                 gPrefSet = NO; TLoadTidy();
-                Check(!gTidyKeyboardPill, [NSString stringWithFormat:@"iPadOS %ld, never set: off (not offered there)", major]);
+                Check(gTidyKeyboardPill, [NSString stringWithFormat:@"iPadOS %ld, switch never set: on by default", major]);
+                gPrefSet = YES; gPrefBool = NO; TLoadTidy();
+                Check(!gTidyKeyboardPill, [NSString stringWithFormat:@"iPadOS %ld, switch stored off: off (respected)", major]);
                 gPrefSet = YES; gPrefBool = YES; TLoadTidy();
-                Check(!gTidyKeyboardPill, [NSString stringWithFormat:@"iPadOS %ld, stored on from earlier build: off (nothing changes there)", major]);
+                Check(gTidyKeyboardPill, [NSString stringWithFormat:@"iPadOS %ld, switch stored on: on", major]);
+            }
+            const long outOS1[2] = {14, 19};
+            for (size_t mi = 0; mi < 2; mi++) {
+                long major = outOS1[mi];
+                gOSMajor = major;
+                gPrefSet = NO; TLoadTidy();
+                Check(!gTidyKeyboardPill, [NSString stringWithFormat:@"iPadOS %ld (unsupported): off", major]);
             }
         }
 
-        // 9. Status Bar page filter (MSBRootListController.m -specifiers)
+        // 9. Status Bar page filter (MSBRootListController.m -specifiers): row stays across 15-18, leaves outside 15-18
         {
             PSSpecifier *grp = [PSSpecifier new]; grp.identifier = kMSBDKeyboardPillGroupID;
             PSSpecifier *row = [PSSpecifier new]; row.props = @{@"key": kMSBDKeyboardPillKey};
             PSSpecifier *other = [PSSpecifier new]; other.identifier = @"OTHER_ROW";
             TController *c = [TController new];
-            TReset(); gRootPage = YES; gOSMajor = 15;
-            c->_specifiers = [@[grp, row, other] mutableCopy]; [c t_filter];
-            Check(c->_specifiers.count == 3, @"Status Bar page on iPadOS 15: Keyboard group and switch stay");
-            for (long major = 16; major <= 18; major++) {
+            TReset(); gRootPage = YES;
+            for (long major = 15; major <= 18; major++) {
+                gOSMajor = major;
+                c->_specifiers = [@[grp, row, other] mutableCopy]; [c t_filter];
+                Check(c->_specifiers.count == 3,
+                      [NSString stringWithFormat:@"Status Bar page on iPadOS %ld: Keyboard group and switch stay", major]);
+            }
+            const long outOS2[2] = {14, 19};
+            for (size_t mi = 0; mi < 2; mi++) {
+                long major = outOS2[mi];
                 gOSMajor = major;
                 c->_specifiers = [@[grp, row, other] mutableCopy]; [c t_filter];
                 Check(c->_specifiers.count == 1 && c->_specifiers.firstObject == other,
                       [NSString stringWithFormat:@"Status Bar page on iPadOS %ld: Keyboard group and switch leave, other rows stay", major]);
             }
+            gOSMajor = 14;
             gRootPage = NO; c->_specifiers = [@[grp, row, other] mutableCopy]; [c t_filter];
             Check(c->_specifiers.count == 3, @"non-root Settings page: filter leaves its rows alone");
         }
@@ -912,6 +1284,563 @@ int main(void) {
                   @"382d Defect 3 (MacAppBridge): menu container dismissal clears kbpillmenu back to 0");
 #else
             Check(NO, @"382d Defect 3 (MacAppBridge): pill context menu arbiter and dismissal lifecycle present in appbridge/AppBridge.x");
+#endif
+        }
+
+        // 14. iPadOS 16-18 idle rest in DMPlaceKeyboardPill + end-to-end app-side & SpringBoard status-bar move:
+        //     - 0 Hz idle on 16-18 even with gTidyKeyboardPill=YES and HWKB attached;
+        //     - HWKB and minimized SWKB move into status bar across 16, 17, 18;
+        //     - GH #28 strict zero-layout-change guarantee (frame, bounds, hidden, alpha, and child UICollectionView geometry 100% untouched;
+        //       Pinyin active candidate UI restores layer.opacity = 1.0f without status-bar flicker, then re-fades on commit);
+        //     - Full on-screen SWKB left 100% untouched;
+        //     - Custom inputAccessoryView (_UIKBCompatInputView) left visible and interactive while assistant bar hit-testing passes through;
+        //     - Status-bar neighbour spacing (8*k), 5-pass layout idempotency (0.000 pt drift), cramped title fallback (the bar shows none: the app un-fades its own),
+        //       cross-app notify ownership safety, and dead-PID self-heal.
+        {
+            for (long major = 16; major <= 18; major++) {
+                TReset(); gOSMajor = major; gTidyKeyboardPill = YES; gHardware = YES; gWindowWork = NO;
+                DMPlaceKeyboardPill();
+                Check(gAllWinCalls == 0 && gHWCalls == 0,
+                      [NSString stringWithFormat:@"iPadOS %ld: DMPlaceKeyboardPill rests with 0 window walks and 0 HWKB checks when no engine window is open", major]);
+            }
+
+#if defined(MSBD_KEYBOARD_PILL_RULE_V3) && defined(HAVE_MAB_PILL16) && defined(HAVE_BAR_PILL16)
+            // Pure-C V3 rule checks
+            {
+#ifdef HAVE_PILL16_PUBLISH
+                bool sw = false;
+                uint64_t who = 0, big = MSBDKeyboardPill16Who(0xFFFFFF, 0x3FFFFFu), one = MSBDKeyboardPill16Who(4321, 77u);
+                Check(MSBDKeyboardPillSwitchUnpack(MSBDKeyboardPillSwitchPack(true, big), &sw, &who) && sw && who == big
+                      && MSBDKeyboardPillSwitchUnpack(MSBDKeyboardPillSwitchPack(true, one), &sw, &who) && sw && who == one
+                      && one != MSBDKeyboardPill16Who(4321, 78u) && one != MSBDKeyboardPill16Who(4322, 77u),
+                      @"KeyboardPillRule: the bar's word names one app's one window (largest pid and scene hash too)");
+                Check(MSBDKeyboardPillSwitchUnpack(MSBDKeyboardPillSwitchPack(true, 0), &sw, &who) && sw && who == 0
+                      && MSBDKeyboardPill16Who(0, 77u) == 0 && MSBDKeyboardPill16Who(-5, 77u) == 0 && MSBDKeyboardPill16Who(0x1000000, 77u) == 0,
+                      @"KeyboardPillRule: the switch on, nobody named; a process id that is none names nobody");
+                Check(!MSBDKeyboardPillSwitchUnpack(MSBDKeyboardPillSwitchPack(false, one), &sw, &who) && !sw && who == 0
+                      && !MSBDKeyboardPillSwitchUnpack(0x4B36ULL << 48 | 3ULL, &sw, &who),
+                      @"KeyboardPillRule: the switch off names nobody (safe mode / stock bar / switch off), and another word is not this one");
+                double miss = 0.0;
+                Check(MSBDKeyboardPill16OursOrSoon(true, false, 10.0, &miss) && MSBDKeyboardPill16OursOrSoon(true, false, 10.4, &miss)
+                      && !MSBDKeyboardPill16OursOrSoon(true, false, 10.6, &miss) && !MSBDKeyboardPill16OursOrSoon(true, false, 99.0, &miss)
+                      && MSBDKeyboardPill16OursOrSoon(true, true, 99.1, &miss) && miss == 0.0 && MSBDKeyboardPill16OursOrSoon(true, true, 200.0, &miss)
+                      && MSBDKeyboardPill16OursOrSoon(true, false, 200.1, &miss) && !MSBDKeyboardPill16OursOrSoon(true, false, 200.7, &miss)
+                      && !MSBDKeyboardPill16OursOrSoon(false, true, 201.0, &miss) && miss == 0.0,
+                      @"KeyboardPillRule: the app waits half a second for the bar, from the moment ours went missing, then gives its own back");
+#endif
+
+                int upid = 0; uint32_t ush = 0; bool umic = false, udict = false;
+                uint32_t sh = MSBDKeyboardPill16SceneHash("sceneID:com.apple.Translate-default");
+                uint64_t w16 = MSBDKeyboardPill16Pack(true, 12345, sh, true, false);
+                Check(sh != 0 && MSBDKeyboardPill16Unpack(w16, &upid, &ush, &umic, &udict)
+                      && upid == 12345 && ush == sh && umic && !udict,
+                      @"KeyboardPillRule: MSBDKeyboardPill16Pack/Unpack round-trips pid, 22-bit sceneHash, hasMic, dictating");
+                Check(MSBDKeyboardPill16Pack(false, 12345, sh, true, false) == 0ULL && !MSBDKeyboardPill16Unpack(0ULL, &upid, &ush, &umic, &udict),
+                      @"KeyboardPillRule: MSBDKeyboardPill16Unpack rejects inactive or untagged words");
+
+                uint64_t actAsk = MSBDKeyboardPillActWord(MSBDKeyboardPillActAskMenu, 0);
+                uint64_t actLeaf = MSBDKeyboardPillActWord(MSBDKeyboardPillActPerformLeaf, 7);
+                uint64_t actMic = MSBDKeyboardPillActWord(MSBDKeyboardPillActTapMic, 0);
+                Check(MSBDKeyboardPillActKind(actAsk) == MSBDKeyboardPillActAskMenu
+                      && MSBDKeyboardPillActKind(actLeaf) == MSBDKeyboardPillActPerformLeaf && MSBDKeyboardPillActArg(actLeaf) == 7u
+                      && MSBDKeyboardPillActKind(actMic) == MSBDKeyboardPillActTapMic,
+                      @"KeyboardPillRule: MSBDKeyboardPillActWord round-trips AskMenu, PerformLeaf(idx), and TapMic");
+
+                double kbx = 0, micx = 0;
+                Check(MSBDKeyboardPill16BarLayout(764.0, 303.5, 1.0, 22.0, 14.0, true, &kbx, &micx)
+                      && Near(micx + 14.0, 764.0 - 8.0) && Near(kbx + 22.0, micx - 8.0),
+                      @"KeyboardPillRule: MSBDKeyboardPill16BarLayout places kb and mic with exact 8*k gaps");
+                Check(MSBDKeyboardPill16BarLayout(764.0, 303.5, 1.0, 22.0, 14.0, false, &kbx, &micx)
+                      && Near(kbx + 22.0, 764.0 - 8.0),
+                      @"KeyboardPillRule: MSBDKeyboardPill16BarLayout places kb alone 8*k left of neighbour when Dictation is off");
+                Check(!MSBDKeyboardPill16BarLayout(764.0, 730.0, 1.0, 22.0, 14.0, true, &kbx, &micx),
+                      @"KeyboardPillRule: MSBDKeyboardPill16BarLayout returns false when menu titles leave < 8*k room");
+#ifdef kMSBDKeyboardPill16MaxViews
+                {   // 382f: beside the icons. Only a drawn view in the buttons' own place moves them (1024 pt bar, k 1.25: gap 10, keyboard 24, mic 16)
+                    double vx = 0, vm = 0;
+                    double farLo[1] = { 504.0 }, farHi[1] = { 520.0 };
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 1, farLo, farHi, &vx, &vm) && Near(vx, 608.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: a view at the bar's middle (504..520) leaves the keyboard icon one gap left of the icons' start 642 (got %.1f, want 608.0)", vx]);
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, true, 0, NULL, NULL, 1, farLo, farHi, &vx, &vm) && Near(vm, 616.0) && Near(vx, 582.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: with the dictation button the mic is one gap left of the icons, the keyboard one gap left of the mic (got kb %.1f mic %.1f, want 582.0 / 616.0)", vx, vm]);
+                    double inLo[1] = { 600.0 }, inHi[1] = { 620.0 };
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 1, inLo, inHi, &vx, &vm) && Near(vx, 566.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: a drawn view in the buttons' place (600..620) moves the keyboard icon one gap left of it (got %.1f, want 566.0)", vx]);
+                    double edgeLo[1] = { 580.0 }, edgeHi[1] = { 598.0 };
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 1, edgeLo, edgeHi, &vx, &vm) && Near(vx, 608.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: a view that ends one gap before the keyboard icon is not in its place (got %.1f, want 608.0)", vx]);
+                    double chainLo[2] = { 600.0, 560.0 }, chainHi[2] = { 620.0, 575.0 };
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 2, chainLo, chainHi, &vx, &vm) && Near(vx, 526.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: two views in a row in the buttons' place: left of both (got %.1f, want 526.0)", vx]);
+                    double zLo[1] = { 456.0 }, zHi[1] = { 568.0 };
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 302.0, 1.25, 24.0, 16.0, false, 1, zLo, zHi, 1, farLo, farHi, &vx, &vm) && Near(vx, 608.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: full screen with room between the dots' zone (456..568) and the icons: between them, beside the icons (got %.1f, want 608.0)", vx]);
+                    double pLo[1] = { 596.0 }, pHi[1] = { 620.0 };
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 302.0, 1.25, 24.0, 16.0, false, 1, zLo, zHi, 1, pLo, pHi, &vx, &vm) && Near(vx, 427.0),
+                          [NSString stringWithFormat:@"KeyboardPillRule 382f: a view that leaves no room before the dots' zone: to the zone's other side (got %.1f, want 427.0)", vx]);
+                    Check(!MSBDKeyboardPill16BarLayoutClear(642.0, 600.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 1, farLo, farHi, &vx, &vm)
+                          && !MSBDKeyboardPill16BarLayoutClear(0.0, 322.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 0, NULL, NULL, &vx, &vm),
+                          @"KeyboardPillRule 382f: no place when the titles end less than a gap before it, or the icons' start is not known");
+                    double manyLo[40], manyHi[40];
+                    for (int i = 0; i < 40; i++) { manyLo[i] = 400.0 + i; manyHi[i] = 402.0 + i; }
+                    double nx = 0, nm = 0;
+                    Check(MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, false, 0, NULL, NULL, 40, manyLo, manyHi, &vx, &vm) && Near(vx, 608.0)
+                          && MSBDKeyboardPill16BarLayoutClear(642.0, 322.0, 1.25, 24.0, 16.0, false, -3, NULL, NULL, 5, NULL, NULL, &vx, &vm) && Near(vx, 608.0)
+                          && MSBDKeyboardPill16BarLayoutNotched(426.0, 247.0, 1.25, 16.0, 16.0, true, 1, (double[]){ 330.5 }, (double[]){ 437.5 }, &nx, &nm)
+                          && MSBDKeyboardPill16BarLayoutClear(426.0, 247.0, 1.25, 16.0, 16.0, true, 1, (double[]){ 330.5 }, (double[]){ 437.5 }, 0, NULL, NULL, &vx, &vm)
+                          && Near(nx, vx) && Near(nm, vm) && Near(vx, 283.5),
+                          @"KeyboardPillRule 382f: more views than the rule looks at, missing lists and the dots-only form all place safely (768 pt: 283.5)");
+                }
+#else
+                Check(NO, @"KeyboardPillRule 382f: MSBDKeyboardPill16BarLayoutClear (the buttons beside the icons) is present");
+#endif
+            }
+
+            // End-to-end across iPadOS 16, 17, 18 (real cut MacAppBridge + MacStatusBarCore functions)
+            for (long major = 16; major <= 18; major++) {
+                TReset();
+                gOSMajor = major;
+                CGFloat asstH = (major == 18) ? 69.0 : 55.0;
+                gMainScreen.bounds = CGRectMake(0, 0, 1194, 834);
+
+                TSwitch(YES);
+
+                // Build client app scene + UITextEffectsWindow + UIInputSetHostView matching measured iPadOS 16-18 client hierarchy
+                UIWindowScene *ws = [UIWindowScene new];
+                ws.activationState = 0;   // UISceneActivationStateForegroundActive
+                [gApp.mutScenes addObject:ws];
+
+                UIWindow *appMainWin = [[UIWindow alloc] initWithFrame:CGRectMake(0, 0, 799, 750)];
+                appMainWin.windowScene = ws;
+                [ws.mutWindows addObject:appMainWin];
+                UITextEffectsWindow *tew = [[UITextEffectsWindow alloc] initWithFrame:CGRectMake(0, 0, 799, 750)];
+                tew.windowScene = ws;
+                [ws.mutWindows addObject:tew];
+                Check(![ws.windows containsObject:tew] && [[ws _allWindows] containsObject:tew],
+                      [NSString stringWithFormat:@"iPadOS %ld: mock UIWindowScene omits internal UITextEffectsWindow from public .windows (matching UIKit)", major]);
+                UIInputSetContainerView *cont = [[UIInputSetContainerView alloc] initWithFrame:CGRectMake(0, 0, 799, 750)];
+                [tew addSubview:cont];
+                UIInputSetHostView *host = [[UIInputSetHostView alloc] initWithFrame:CGRectMake(0, 750.0 - asstH, 799, asstH + 340.0)];
+                [cont addSubview:host];
+
+                UIKBInputBackdropView *asstBackdrop = [[UIKBInputBackdropView alloc] initWithFrame:CGRectMake(0, 0, 799, asstH)];
+                TUIInputAssistantHostView *tuiHost = [[TUIInputAssistantHostView alloc] initWithFrame:CGRectMake(0, 0, 799, asstH + 340.0)];
+                UIView *tuiCapsule = [[UIView alloc] initWithFrame:CGRectMake(666, 2.5, 117, 50)];
+                _UIVisualEffectBackdropView *tuiBackdropView = [[_UIVisualEffectBackdropView alloc] initWithFrame:CGRectMake(0, 0, 117, 50)];
+                UICABackdropLayer *tuiBackdropLayer = (UICABackdropLayer *)tuiBackdropView.layer;
+                [tuiCapsule addSubview:tuiBackdropView];
+                [tuiHost addSubview:tuiCapsule];
+
+                // Off-bottom minimized keyboard view (alpha 0, below window bottom, just like real UIKit)
+                _UIKBCompatInputView *offKB = [[_UIKBCompatInputView alloc] initWithFrame:CGRectMake(0, asstH, 799, 340)];
+                offKB.alpha = 0.0;
+
+                TUISystemInputAssistantView *asst = [[TUISystemInputAssistantView alloc] initWithFrame:CGRectMake(0, 0, 799, asstH)];
+                // Embedded Pinyin candidate view + UICollectionView to prove zero geometry mutation (GitHub #28)
+                TUICandidateView *candView = [[TUICandidateView alloc] initWithFrame:CGRectMake(80, 4, 520, 44)];
+                candView.hidden = YES;
+                UICollectionView *candCV = [[UICollectionView alloc] initWithFrame:CGRectMake(0, 0, 520, 44)];
+                [candView addSubview:candCV];
+                asst.centerView = candView;
+                [asst addSubview:candView];
+
+                _UIButtonBarButton *kbBtn = [[_UIButtonBarButton alloc] initWithFrame:CGRectMake(680, 4, 42, 42)];
+                kbBtn.accessibilityIdentifier = @"Keyboard";
+                _UIButtonBarButton *micBtn = [[_UIButtonBarButton alloc] initWithFrame:CGRectMake(728, 4, 42, 42)];
+                micBtn.accessibilityIdentifier = @"assistantDictation";
+                [asst addSubview:kbBtn];
+                [asst addSubview:micBtn];
+
+                [host addSubview:asstBackdrop];
+                [host addSubview:tuiHost];
+                [host addSubview:offKB];
+                [host addSubview:asst];
+
+                CGRect origAsstFrame = asst.frame, origAsstBounds = asst.bounds;
+                CGRect origCVFrame = candCV.frame, origCVBounds = candCV.bounds;
+
+                // 14a. HWKB attached (isMinimized=YES, isInHWMode=YES): suppresses layer.opacity to 0 and disables UICABackdropLayer across
+                //      repeated sync passes (matching real UIKit where -[UIView alpha] reads self.layer.opacity), zero geometry change, publishes kbpill16
+                gTKBIsMinimized = YES; gTKBInHWMode = YES; gTKBShowingCandidates = NO;
+                MABPill16Sync();
+                MABPill16Sync();
+                MABPill16Sync();
+                Check(asst.layer.opacity == 0.0f && tuiHost.layer.opacity == 0.0f && asstBackdrop.layer.opacity == 0.0f && !tuiBackdropLayer.isEnabled,
+                      [NSString stringWithFormat:@"iPadOS %ld (HWKB): assistant bar, capsule host, backdrop layer, and UICABackdropLayer remain suppressed across repeated syncs", major]);
+                Check(CGRectEqualToRect(asst.frame, origAsstFrame) && CGRectEqualToRect(asst.bounds, origAsstBounds)
+                      && !asst.hidden && Near(MABPill16EffectiveAlpha(asst), 1.0)
+                      && CGRectEqualToRect(candCV.frame, origCVFrame) && CGRectEqualToRect(candCV.bounds, origCVBounds) && !candCV.hidden && Near(candCV.alpha, 1.0),
+                      [NSString stringWithFormat:@"iPadOS %ld (GH #28 guarantee): assistant view & child UICollectionView frame/bounds/hidden/opacity 100%% untouched", major]);
+                // UIKit animation calling setAlpha:1.0 while suppressed must NOT flash layer.opacity back to 1.0
+                asst.alpha = 1.0;
+                MABPill16ApplyAlphaAfterOrig(asst, 1.0);
+                Check(asst.layer.opacity == 0.0f && Near(MABPill16EffectiveAlpha(asst), 1.0),
+                      [NSString stringWithFormat:@"iPadOS %ld: UIKit setAlpha:1.0 during animation keeps layer.opacity=0 while preserving saved effective alpha 1.0", major]);
+                // Hit-test passthrough: touch on suppressed bottom-right pill (whether UIKit returns host or kbBtn) returns nil (passes through to app below)
+                UIView *rawHit = [host hitTest:CGPointMake(700, 20) withEvent:nil];
+                Check(MABPill16FilterHostHit(host, rawHit) == nil && MABPill16FilterHostHit(host, kbBtn) == nil,
+                      [NSString stringWithFormat:@"iPadOS %ld: hitTest on suppressed bottom-right pill passes straight through to app content", major]);
+
+                // 14b. Custom inputAccessoryView inside UIInputSetHostView stays visible & interactive!
+                _UIKBCompatInputView *customAcc = [[_UIKBCompatInputView alloc] initWithFrame:CGRectMake(0, 0, 400, 44)];
+                UIButton *sendBtn = [[UIButton alloc] initWithFrame:CGRectMake(340, 4, 50, 36)];
+                [customAcc addSubview:sendBtn];
+                [host addSubview:customAcc];
+                MABPill16Sync();
+                UIView *accHit = [host hitTest:CGPointMake(360, 20) withEvent:nil];
+                Check(customAcc.layer.opacity == 1.0f && MABPill16FilterHostHit(host, accHit) == sendBtn,
+                      [NSString stringWithFormat:@"iPadOS %ld: custom inputAccessoryView inside UIInputSetHostView stays visible and interactive", major]);
+                [customAcc removeFromSuperview];
+
+                // 14c. SpringBoard reads kbpill16 and lays out kbIcon + micIcon in _UIStatusBarForegroundView with 0.000 pt 5-pass drift
+                DMPill16SyncState();
+                Check(gPill16Active && gPill16Pid == (int)getpid() && gPill16HasMic,
+                      [NSString stringWithFormat:@"iPadOS %ld: SpringBoard receives active kbpill16 state (pid=%d, hasMic=1)", major, gPill16Pid]);
+
+                UIStatusBarWindow *sbw = [[UIStatusBarWindow alloc] initWithFrame:CGRectMake(0, 0, 1194, 30)];
+                _UIStatusBarForegroundView *fg = [[_UIStatusBarForegroundView alloc] initWithFrame:CGRectMake(0, 0, 1194, 30)];
+                [sbw addSubview:fg];
+                UIImageView *sshIcon = [[UIImageView alloc] initWithFrame:CGRectMake(798.5, 8.0, 20.0, 15.0)];
+                [fg addSubview:sshIcon];
+                IthilOrbView *orb = [[IthilOrbView alloc] initWithFrame:CGRectMake(764.0, 5.0, 20.0, 20.0)];
+                [fg addSubview:orb];
+                gStatusBarWin = sbw;
+                [gCopies addObject:fg];
+
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, YES);
+                UIView *sbKB = objc_getAssociatedObject(fg, kPill16KBIconKey);
+                UIView *sbMic = objc_getAssociatedObject(fg, kPill16MicIconKey);
+                CGRect kbF1 = sbKB.frame, micF1 = sbMic.frame;
+                Check(sbKB && !sbKB.hidden && sbMic && !sbMic.hidden
+                      && Near(CGRectGetMaxX(micF1), 764.0 - 9.0) && Near(CGRectGetMaxX(kbF1), CGRectGetMinX(micF1) - 9.0)
+                      && CGRectGetMinX(kbF1) >= 303.5 + 9.0,
+                      [NSString stringWithFormat:@"iPadOS %ld: SpringBoard places kb & mic 8*k (9.0 pt) left of companion orb at 764.0", major]);
+                for (int pass = 0; pass < 5; pass++) DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, YES);
+                Check(CGRectEqualToRect(sbKB.frame, kbF1) && CGRectEqualToRect(sbMic.frame, micF1),
+                      [NSString stringWithFormat:@"iPadOS %ld: 5-pass bar layout idempotency (0.000 pt drift)", major]);
+
+                // 14d. Cramped menu titles (leftEnd=745 leaves < 8*k room): SpringBoard hides bar icons and names nobody -> the app un-fades its own!
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 745.0, YES);
+                TSettle();
+                Check(sbKB.hidden && sbMic.hidden && asst.layer.opacity == 1.0f && gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld: cramped menu titles hide bar icons with zero overlap and un-fade stock app pill", major]);
+                // Room returns (leftEnd=303.5): SpringBoard shows bar icons and names the app -> it re-fades its own!
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, YES);
+                MABPill16Sync();
+                Check(!sbKB.hidden && !sbMic.hidden && asst.layer.opacity == 0.0f,
+                      [NSString stringWithFormat:@"iPadOS %ld: when bar room returns, bar icons show and stock app pill re-fades", major]);
+
+                // 14e. Simplified Chinese Pinyin active candidates: un-fades assistant bar for candidate selection while keeping status-bar button steady!
+                gTKBShowingCandidates = YES; candView.hidden = NO;
+                MABPill16Sync();
+                DMPill16SyncState();
+                Check(asst.layer.opacity == 1.0f && MABPill16FilterHostHit(host, [host hitTest:CGPointMake(200, 20) withEvent:nil]) != nil
+                      && gPill16Active && CGRectEqualToRect(candCV.bounds, origCVBounds),
+                      [NSString stringWithFormat:@"iPadOS %ld (Pinyin candidates): candidate bar visible & tappable with zero UICollectionView resize and steady bar button", major]);
+                gTKBShowingCandidates = NO; candView.hidden = YES;
+                MABPill16Sync();
+                Check(asst.layer.opacity == 0.0f,
+                      [NSString stringWithFormat:@"iPadOS %ld (Pinyin commit): pill re-fades cleanly after candidate commit", major]);
+
+                // 14f. Minimized software keyboard (HWKB detached, isMinimized=YES): stays moved into status bar!
+                gTKBInHWMode = NO; gTKBIsMinimized = YES;
+                MABPill16Sync();
+                DMPill16SyncState();
+                Check(asst.layer.opacity == 0.0f && gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (minimized SWKB): minimized software keyboard pill moves into status bar", major]);
+
+                // 14g. Full on-screen software keyboard (isMinimized=NO or transient isMinimized=YES while 340 pt keyboard view is onscreen):
+                //      untouched (layer.opacity=1.0, kbpill16 cleared)!
+                gTKBIsMinimized = NO; offKB.alpha = 1.0; host.frame = CGRectMake(0, 750.0 - asstH - 340.0, 799, asstH + 340.0);
+                MABPill16Sync();
+                DMPill16SyncState();
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, YES);
+                Check(asst.layer.opacity == 1.0f && tuiHost.layer.opacity == 1.0f && !gPill16Active && sbKB.hidden && sbMic.hidden,
+                      [NSString stringWithFormat:@"iPadOS %ld (full SWKB): full on-screen keyboard and its prediction bar left 100%% untouched", major]);
+                gTKBIsMinimized = YES;   // transient slide frame where isMinimized flipped early while 340 pt keyboard view is still visible onscreen
+                MABPill16Sync();
+                DMPill16SyncState();
+                Check(asst.layer.opacity == 1.0f && tuiHost.layer.opacity == 1.0f && !gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (full SWKB visKBH guard): onscreen >=110 pt keyboard view blocks suppression even if isMinimized flips early", major]);
+
+                // Back to minimized pill, then test TapMic dispatch & Switch-OFF-Teardown & dead-PID self-heal
+                gTKBIsMinimized = YES; offKB.alpha = 0.0; host.frame = CGRectMake(0, 750.0 - asstH, 799, asstH + 340.0);
+                MABPill16Sync();
+                Check(MABPill16TapMicInScene(ws) && micBtn.sentTouchUpInsideCount == 1,
+                      [NSString stringWithFormat:@"iPadOS %ld: status-bar mic tap triggers assistantDictation button action", major]);
+
+                // Non-matching active app (e.g. Home Screen or non-typing window in front) hides status-bar icons immediately
+                DMPill16SyncState();
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, NO);
+                Check(sbKB.hidden && sbMic.hidden,
+                      [NSString stringWithFormat:@"iPadOS %ld: switching focus to non-typing app or Home Screen hides status-bar keyboard icons", major]);
+
+                // 14i. The app being typed in is not the one the bar names (the other half of Split View, a Slide Over window, another display): the bar
+                //      draws nothing for it, so its own button must come back -- after a short wait, since at an app switch the typing app is known
+                //      a moment before the bar's front app is -- and fade again once the bar names it.
+                MABPill16Sync();
+                Check(asst.layer.opacity == 0.0f && sbKB.hidden && gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (another app's bar): an app switch alone does not flash the app's own button", major]);
+                gTClock += 0.6;
+                CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.7, false);   // (nothing else happens: the app looks again by itself)
+                Check(asst.layer.opacity == 1.0f && tuiHost.layer.opacity == 1.0f && sbKB.hidden && sbMic.hidden && gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (another app's bar): the bar draws no button for the app being typed in, so its own comes back by itself", major]);
+                for (int pass = 0; pass < 5; pass++) { DMPill16SyncState(); DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, NO); MABPill16Sync(); }
+                Check(asst.layer.opacity == 1.0f && gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (another app's bar): five more layouts change nothing", major]);
+                DMPill16SyncState();
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, YES);
+                MABPill16Sync();
+                Check(asst.layer.opacity == 0.0f && !sbKB.hidden && !sbMic.hidden,
+                      [NSString stringWithFormat:@"iPadOS %ld (another app's bar): once the bar names the app, the buttons are in the bar and its own fades", major]);
+                gTClock += 30.0;
+                DMPill16LayoutBar(fg, NO, NO, NO, 30.0, 15.0, 13.0, 1.125, 798.5, 303.5, NO);
+                MABPill16Sync();
+                Check(asst.layer.opacity == 0.0f && sbKB.hidden,
+                      [NSString stringWithFormat:@"iPadOS %ld (another app's bar): the wait starts anew after the bar named the app", major]);
+
+                // Switch-OFF-Teardown live: SpringBoard publishes switchOn=NO -> app immediately restores layer.opacity=1.0, UICABackdropLayer.enabled=YES, and clears kbpill16
+                TSwitch(NO);
+                MABPill16Sync();
+                DMPill16SyncState();
+                Check(asst.layer.opacity == 1.0f && tuiHost.layer.opacity == 1.0f && asstBackdrop.layer.opacity == 1.0f && tuiBackdropLayer.isEnabled && !gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (Switch-OFF-Teardown): turning switch OFF immediately restores stock bottom pill and backdrop blur", major]);
+
+                // Dead-PID self-heal in SpringBoard
+                gNotifyByName[@(kMSBDKeyboardPill16StateNotify)] = @(MSBDKeyboardPill16Pack(true, 999999, 123u, true, false));
+                DMPill16SyncState();
+                Check(!gPill16Active && [gNotifyByName[@(kMSBDKeyboardPill16StateNotify)] unsignedLongLongValue] == 0ULL,
+                      [NSString stringWithFormat:@"iPadOS %ld: dead client PID in kbpill16 is self-healed to 0", major]);
+
+                // 14h. Full Screen mode (Medusa remote keyboard scene): UITextEffectsWindow in ws._allWindows holds only
+                //      _UIRemoteKeyboardPlaceholderView, while the real TUISystemInputAssistantView + TUIInputAssistantHostView live inside
+                //      UIRemoteKeyboardWindow (+remoteKeyboardWindowForScreen:create:NO, hosted on an internal _UIScreenBasedWindowScene).
+                TSwitch(YES);
+                [cont.mutSubviews removeAllObjects];
+                UIInputSetHostView *placeholderHost = [[UIInputSetHostView alloc] initWithFrame:CGRectMake(0, 750.0 - asstH, 799, asstH)];
+                _UIRemoteKeyboardPlaceholderView *ph = [[_UIRemoteKeyboardPlaceholderView alloc] initWithFrame:CGRectMake(0, 0, 799, asstH)];
+                ph.alpha = 0.0;
+                [placeholderHost addSubview:ph];
+                [cont addSubview:placeholderHost];
+
+                UIRemoteKeyboardWindow *rkw = [[UIRemoteKeyboardWindow alloc] initWithFrame:CGRectMake(0, 0, 1194, 834)];
+                rkw.screen = gMainScreen;
+                rkw.windowScene = nil;   // internal _UIScreenBasedWindowScene, never equal to ws
+                UIInputSetContainerView *rCont = [[UIInputSetContainerView alloc] initWithFrame:CGRectMake(0, 0, 1194, 834)];
+                [rkw addSubview:rCont];
+                host.frame = CGRectMake(0, 834.0 - asstH, 1194, asstH + 340.0);
+                [rCont addSubview:host];
+                gTRemoteKBWin = rkw;
+                gTKBIsMinimized = YES; gTKBInHWMode = YES; gTKBShowingCandidates = NO;
+
+                MABPill16Sync();
+                MABPill16Sync();
+                DMPill16SyncState();
+                int beforeMicCount = micBtn.sentTouchUpInsideCount;
+                Check(asst.layer.opacity == 0.0f && tuiHost.layer.opacity == 0.0f && asstBackdrop.layer.opacity == 0.0f
+                      && !tuiBackdropLayer.isEnabled && gPill16Active
+                      && MABPill16TapMicInScene(ws) && micBtn.sentTouchUpInsideCount == beforeMicCount + 1,
+                      [NSString stringWithFormat:@"iPadOS %ld (Full Screen UIRemoteKeyboardWindow): assistant bar suppressed, kbpill16 active, and mic tap forwarded", major]);
+
+                // Background / inactive scene must NOT claim the screen's shared UIRemoteKeyboardWindow
+                ws.activationState = 1;
+                MABPill16Sync();
+                DMPill16SyncState();
+                Check(asst.layer.opacity == 1.0f && tuiHost.layer.opacity == 1.0f && tuiBackdropLayer.isEnabled && !gPill16Active,
+                      [NSString stringWithFormat:@"iPadOS %ld (Full Screen inactive scene): inactive scene releases UIRemoteKeyboardWindow suppression", major]);
+                gTRemoteKBWin = nil;
+
+                // 14i. Narrow 9.7" 768 pt portrait Full Screen with visible top-affordance multitasking dots:
+                //      status-bar keyboard and mic buttons step left of the dots touch zone [330.5, 437.5] so taps never open the dots menu.
+                ws.activationState = 0;
+                [cont.mutSubviews removeAllObjects];
+                host.frame = CGRectMake(0, 750.0 - asstH, 799, asstH + 340.0);
+                [cont addSubview:host];
+                MABPill16Sync();
+                DMPill16SyncState();
+                fg.frame = CGRectMake(0, 0, 768, 24);
+                sshIcon.frame = CGRectMake(426.0, 5.0, 18.0, 14.0);
+                orb.hidden = YES;
+                double nLo[1] = { 330.5 }, nHi[1] = { 437.5 };
+                DMPill16SetNotches(1, nLo, nHi);
+                DMPill16LayoutBar(fg, NO, NO, NO, 24.0, 12.0, 12.0, 1.25, 426.0, 247.0, YES);
+                UIButton *sbKBBtn = objc_getAssociatedObject(fg, kPill16KBButtonKey);
+                UIButton *sbMicBtn = objc_getAssociatedObject(fg, kPill16MicButtonKey);
+                Check(!sbKB.hidden && !sbMic.hidden && sbKBBtn && !sbKBBtn.hidden && sbMicBtn && !sbMicBtn.hidden
+                      && CGRectGetMaxX(sbMicBtn.frame) <= 330.5 + 0.01 && CGRectGetMaxX(sbKBBtn.frame) <= 330.5 + 0.01
+                      && CGRectGetMinX(sbKB.frame) >= 247.0 + 10.0 - 0.01,
+                      [NSString stringWithFormat:@"iPadOS %ld (768 pt portrait Full Screen dots notch): keyboard & mic buttons step left of top-affordance dots touch zone", major]);
+                DMPill16LayoutBar(fg, NO, NO, NO, 24.0, 12.0, 12.0, 1.25, 426.0, 280.0, YES);
+                TSettle();
+                Check(sbKB.hidden && sbMic.hidden && asst.layer.opacity == 1.0f,
+                      [NSString stringWithFormat:@"iPadOS %ld (768 pt portrait cramped left of dots notch): hides bar buttons and un-fades bottom pill", major]);
+                DMPill16SetNotches(0, NULL, NULL);
+                orb.hidden = NO;
+
+                // 14j (382f). Beside the icons: the bars as the debug view dumps showed them on the devices. iPadOS 17 and 18 keep three 16 pt
+                //      brightness probes in the status bar (x 6, the middle, the end); the layout took the middle one for the buttons' neighbour.
+                {
+                    gTSymbolSize = CGSizeMake(24.0, 16.0);   // (the keyboard symbol at this Menu Bar Size, k 1.25: gap 10)
+                    gPill16Active = YES; gPill16HasMic = NO; gPill16Dictating = NO; gPill16Pid = (int)getpid(); gPill16SceneHash = 1u;
+                    [gCopies removeAllObjects];
+                    UIStatusBarWindow *w17 = [[UIStatusBarWindow alloc] initWithFrame:CGRectMake(0, 0, 1024, 37)];
+                    _UIStatusBarForegroundView *bar = [[_UIStatusBarForegroundView alloc] initWithFrame:CGRectMake(0, 0, 1024, 37)];
+                    [w17 addSubview:bar];
+                    [gCopies addObject:bar];
+                    for (NSNumber *px in @[@6.0, @504.0, @1003.0]) [bar addSubview:[[_UILumaTrackingBackdropView alloc] initWithFrame:CGRectMake(px.doubleValue, 10.5, 16.0, 16.0)]];
+                    UIImageView *ssh17 = [[UIImageView alloc] initWithFrame:CGRectMake(642.0, 9.5, 22.0, 18.0)];
+                    [bar addSubview:ssh17];
+                    [bar addSubview:[[UIImageView alloc] initWithFrame:CGRectMake(674.0, 12.0, 19.0, 13.0)]];
+                    UIView *region = [[UIView alloc] initWithFrame:CGRectMake(294.0, 13.5, 499.0, 10.5)];   // (a status bar region: a plain container with the stock items)
+                    [region addSubview:[[UIImageView alloc] initWithFrame:CGRectMake(409.0, -2.0, 15.5, 14.5)]];
+                    [region addSubview:[[UILabel alloc] initWithFrame:CGRectMake(428.5, -4.0, 35.5, 18.0)]];
+                    [bar addSubview:region];
+                    UIView *kb17 = nil; UIButton *kbBtn17 = nil; UIView *mic17 = nil;
+                    #define T382F_LAYOUT(RTL, ICONS, TITLES) do { DMPill16LayoutBar(bar, RTL, NO, NO, 37.0, 18.5, 13.0, 1.25, ICONS, TITLES, YES); \
+                        kb17 = objc_getAssociatedObject(bar, kPill16KBIconKey); kbBtn17 = objc_getAssociatedObject(bar, kPill16KBButtonKey); \
+                        mic17 = objc_getAssociatedObject(bar, kPill16MicIconKey); } while (0)
+
+                    // SAW 1: 17.5.1 in a window, 1024 pt. Seen: the keyboard icon at 470..494, the icons from 642 (a 150 pt hole).
+                    T382F_LAYOUT(NO, 642.0, 322.0);
+                    Check(kb17 && !kb17.hidden && Near(CGRectGetMinX(kb17.frame), 608.0) && Near(CGRectGetMaxX(kb17.frame), 642.0 - 10.0) && TNamed(),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f SAW 1 (1024 pt, in a window): the keyboard icon is one gap left of the leftmost status icon at 642 (got %.1f..%.1f, want 608.0..632.0)",
+                           major, CGRectGetMinX(kb17.frame), CGRectGetMaxX(kb17.frame)]);
+                    // SAW 2: 17.5.1 full screen, the dots' zone 456..568. Seen: 427..451, left of the dots, with room between the dots and the icons.
+                    double z17Lo[1] = { 456.0 }, z17Hi[1] = { 568.0 };
+                    DMPill16SetNotches(1, z17Lo, z17Hi);
+                    T382F_LAYOUT(NO, 642.0, 302.0);
+                    Check(kb17 && !kb17.hidden && Near(CGRectGetMinX(kb17.frame), 608.0) && CGRectGetMinX(kbBtn17.frame) >= 568.0 && CGRectGetMaxX(kbBtn17.frame) <= 642.0,
+                          [NSString stringWithFormat:@"iPadOS %ld 382f SAW 2 (1024 pt, full screen): between the dots' zone and the icons, beside the icons (got %.1f..%.1f, want 608.0..632.0)",
+                           major, CGRectGetMinX(kb17.frame), CGRectGetMaxX(kb17.frame)]);
+                    DMPill16SetNotches(0, NULL, NULL);
+                    // SAW 3: 18.5 full screen, 1366 pt, the dots' zone 627..739, the icons from about 1008. Seen: 598..622, left of the dots.
+                    {
+                        UIStatusBarWindow *w18 = [[UIStatusBarWindow alloc] initWithFrame:CGRectMake(0, 0, 1366, 37)];
+                        _UIStatusBarForegroundView *bar18 = [[_UIStatusBarForegroundView alloc] initWithFrame:CGRectMake(0, 0, 1366, 37)];
+                        [w18 addSubview:bar18];
+                        for (NSNumber *px in @[@6.0, @675.0, @1344.0]) [bar18 addSubview:[[_UILumaTrackingBackdropView alloc] initWithFrame:CGRectMake(px.doubleValue, 10.5, 16.0, 16.0)]];
+                        [bar18 addSubview:[[UIImageView alloc] initWithFrame:CGRectMake(1008.0, 9.5, 22.0, 18.0)]];
+                        double z18Lo[1] = { 627.0 }, z18Hi[1] = { 739.0 };
+                        DMPill16SetNotches(1, z18Lo, z18Hi);
+                        DMPill16LayoutBar(bar18, NO, NO, NO, 37.0, 18.5, 13.0, 1.25, 1008.0, 310.0, YES);
+                        UIView *kb18 = objc_getAssociatedObject(bar18, kPill16KBIconKey);
+                        Check(kb18 && !kb18.hidden && Near(CGRectGetMinX(kb18.frame), 974.0) && Near(CGRectGetMaxX(kb18.frame), 1008.0 - 10.0),
+                              [NSString stringWithFormat:@"iPadOS %ld 382f SAW 3 (1366 pt, full screen): beside the icons at 1008, right of the dots (got %.1f..%.1f, want 974.0..998.0)",
+                               major, CGRectGetMinX(kb18.frame), CGRectGetMaxX(kb18.frame)]);
+                        DMPill16SetNotches(0, NULL, NULL);
+                    }
+
+                    // Icons that come and go: the button keeps its place one gap before them, at once, with no memory of where it was.
+                    BOOL follows = YES;
+                    for (NSNumber *start in @[@610.0, @578.5, @626.0, @642.0]) {
+                        ssh17.frame = CGRectMake(start.doubleValue, 9.5, 22.0, 18.0);
+                        T382F_LAYOUT(NO, start.doubleValue, 322.0);
+                        follows = follows && !kb17.hidden && Near(CGRectGetMaxX(kb17.frame), start.doubleValue - 10.0) && CGRectGetMaxX(kbBtn17.frame) <= start.doubleValue;
+                    }
+                    CGRect kbHome = kb17.frame;
+                    for (int pass = 0; pass < 5; pass++) T382F_LAYOUT(NO, 642.0, 322.0);
+                    Check(follows && CGRectEqualToRect(kb17.frame, kbHome) && Near(CGRectGetMinX(kbHome), 608.0),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: as status icons come and go (their start 610, 578.5, 626, 642) the keyboard button stays one gap before them, never over one, and 5 more passes do not move it", major]);
+                    // With the dictation button: the mic one gap before the icons, the keyboard one gap before the mic.
+                    gPill16HasMic = YES;
+                    T382F_LAYOUT(NO, 642.0, 322.0);
+                    Check(!kb17.hidden && !mic17.hidden && Near(CGRectGetMaxX(mic17.frame), 632.0) && Near(CGRectGetMaxX(kb17.frame), CGRectGetMinX(mic17.frame) - 10.0)
+                          && Near(CGRectGetMinX(kb17.frame), 574.0),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: with the dictation button both sit beside the icons (got kb %.1f mic %.1f..%.1f, want 574.0 / 608.0..632.0)",
+                           major, CGRectGetMinX(kb17.frame), CGRectGetMinX(mic17.frame), CGRectGetMaxX(mic17.frame)]);
+                    gPill16HasMic = NO;
+                    // A drawn item in the button's place (a companion item right before the icons): one gap left of it, never over it.
+                    UIImageView *comp = [[UIImageView alloc] initWithFrame:CGRectMake(600.0, 9.0, 20.0, 19.0)];
+                    [bar addSubview:comp];
+                    T382F_LAYOUT(NO, 642.0, 322.0);
+                    Check(!kb17.hidden && Near(CGRectGetMaxX(kb17.frame), 600.0 - 10.0) && CGRectGetMaxX(kbBtn17.frame) <= 600.0,
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: a drawn item at 600..620, where the button would go, moves it one gap left of that item (got %.1f..%.1f, want 566.0..590.0)",
+                           major, CGRectGetMinX(kb17.frame), CGRectGetMaxX(kb17.frame)]);
+                    // A drawn item anywhere else changes nothing (the leftmost live view is no longer the neighbour).
+                    comp.frame = CGRectMake(420.0, 9.0, 20.0, 19.0);
+                    T382F_LAYOUT(NO, 642.0, 322.0);
+                    Check(!kb17.hidden && Near(CGRectGetMinX(kb17.frame), 608.0),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: a drawn item at 420..440, away from the button's place, leaves it beside the icons (got %.1f, want 608.0)", major, CGRectGetMinX(kb17.frame)]);
+                    comp.hidden = YES;
+                    // A brightness probe right in the button's place (more icons: their start at 560, the probe at 504..520): it draws nothing, no move.
+                    ssh17.frame = CGRectMake(560.0, 9.5, 22.0, 18.0);
+                    T382F_LAYOUT(NO, 560.0, 322.0);
+                    Check(!kb17.hidden && Near(CGRectGetMinX(kb17.frame), 526.0),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: a brightness probe in the button's own place does not move it (got %.1f, want 526.0)", major, CGRectGetMinX(kb17.frame)]);
+                    // No room left of the icons: no button in the bar, nobody is named, and the app keeps its own.
+                    ssh17.frame = CGRectMake(642.0, 9.5, 22.0, 18.0);
+                    T382F_LAYOUT(NO, 642.0, 600.0);
+                    Check(kb17.hidden && kbBtn17.hidden && !TNamed(),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: titles up to 600 leave no place before the icons at 642: no bar button, the app is told there is no room", major]);
+                    T382F_LAYOUT(NO, 642.0, 322.0);
+                    Check(!kb17.hidden && TNamed() && Near(CGRectGetMinX(kb17.frame), 608.0),
+                          [NSString stringWithFormat:@"iPadOS %ld 382f: room again: the button is back beside the icons", major]);
+
+                    // Right-to-left: the bar mirrored. The icons at the left (642..664 from the leading end = 360..382 on screen), the button one gap after them.
+                    {
+                        UIStatusBarWindow *wR = [[UIStatusBarWindow alloc] initWithFrame:CGRectMake(0, 0, 1024, 37)];
+                        _UIStatusBarForegroundView *barR = [[_UIStatusBarForegroundView alloc] initWithFrame:CGRectMake(0, 0, 1024, 37)];
+                        [wR addSubview:barR];
+                        [gCopies removeAllObjects]; [gCopies addObject:barR];
+                        for (NSNumber *px in @[@6.0, @504.0, @1003.0]) [barR addSubview:[[_UILumaTrackingBackdropView alloc] initWithFrame:CGRectMake(px.doubleValue, 10.5, 16.0, 16.0)]];
+                        [barR addSubview:[[UIImageView alloc] initWithFrame:CGRectMake(360.0, 9.5, 22.0, 18.0)]];
+                        DMPill16LayoutBar(barR, YES, NO, NO, 37.0, 18.5, 13.0, 1.25, 642.0, 322.0, YES);
+                        UIView *kbR = objc_getAssociatedObject(barR, kPill16KBIconKey);
+                        UIButton *kbBtnR = objc_getAssociatedObject(barR, kPill16KBButtonKey);
+                        BOOL shownR = kbR && !kbR.hidden && kbBtnR && !kbBtnR.hidden;
+                        Check((shownR && Near(CGRectGetMinX(kbR.frame), 382.0 + 10.0) && Near(CGRectGetMaxX(kbR.frame), 416.0) && CGRectGetMinX(kbBtnR.frame) >= 382.0 && TNamed())
+                              || (!shownR && !TNamed()),
+                              [NSString stringWithFormat:@"iPadOS %ld 382f right-to-left: the button is drawn one gap after the icons (392..416 on screen), or the app keeps its own button; never neither (shown %d at %.1f..%.1f, bar has room %d)",
+                               major, shownR, CGRectGetMinX(kbR.frame), CGRectGetMaxX(kbR.frame), TNamed()]);
+                        Check(shownR && Near(CGRectGetMinX(kbR.frame), 392.0),
+                              [NSString stringWithFormat:@"iPadOS %ld 382f right-to-left: mirrored, beside the icons (got %.1f, want 392.0)", major, CGRectGetMinX(kbR.frame)]);
+                        gPill16HasMic = YES;
+                        DMPill16LayoutBar(barR, YES, NO, NO, 37.0, 18.5, 13.0, 1.25, 642.0, 322.0, YES);
+                        UIView *micR = objc_getAssociatedObject(barR, kPill16MicIconKey);
+                        Check(shownR && micR && !micR.hidden && Near(CGRectGetMinX(micR.frame), 392.0) && Near(CGRectGetMinX(kbR.frame), CGRectGetMaxX(micR.frame) + 10.0),
+                              [NSString stringWithFormat:@"iPadOS %ld 382f right-to-left with the dictation button: the mic next to the icons, the keyboard one gap after it", major]);
+                        gPill16HasMic = NO;
+                        DMPill16LayoutBar(barR, YES, NO, NO, 37.0, 18.5, 13.0, 1.25, 642.0, 600.0, YES);
+                        Check(kbR.hidden && !TNamed(),
+                              [NSString stringWithFormat:@"iPadOS %ld 382f right-to-left without room: no bar button, the app keeps its own", major]);
+                    }
+                    #undef T382F_LAYOUT
+                    gTSymbolSize = CGSizeMake(16.0, 14.0);
+                }
+
+                // 14k. Exactly one button: from every row to every other, the bars laid out in either order.
+                {
+                    int bad = 0, none = 0, late = 0, pairs = 0;
+                    ws.activationState = 0;
+                    for (int from = 0; from < kTBarRowCount; from++) for (int to = 0; to < kTBarRowCount; to++) for (int back = 0; back < 2; back++) @autoreleasepool {
+                        for (int leg = 0; leg < 2; leg++) {
+                            const TBarRow *r = &kTBarRows[leg ? to : from];
+                            TRowBegin(r);
+                            double emptyFor = 0.0, longest = 0.0;
+                            NSString *what = nil;
+                            for (int round = 0; round < 9; round++) {
+                                TRowRound(r, back, round);
+                                int n = TRowButtons(r, asst, &what);
+                                emptyFor = n == 0 ? emptyFor + 0.1 : 0.0;
+                                if (emptyFor > longest) longest = emptyFor;
+                            }
+                            int n = TRowButtons(r, asst, &what);
+                            if (longest > 0.65) late++;
+                            if (n != 1) {
+                                bad++; if (n == 0) none++;
+                                if (from == to && !back && !leg) printf("FAIL  iPadOS %ld exactly one button: \"%s\": %d (%s)\n", major, r->name, n, what.UTF8String);
+                            }
+                        }
+                        pairs++;
+                    }
+                    Check(bad == 0, [NSString stringWithFormat:@"iPadOS %ld exactly one button: %d of %d legs end with none or two (%d with none)", major, bad, pairs * 2, none]);
+                    Check(late == 0, [NSString stringWithFormat:@"iPadOS %ld exactly one button: %d of %d legs had no button for longer than 0.6 s", major, late, pairs * 2]);
+                    gTRowBars = nil; [gCopies removeAllObjects]; [gWindows removeAllObjects];
+                    gTidyKeyboardPill = YES; gStockBar = NO;
+                }
+            }
+#else
+            Check(NO, @"iPadOS 16-18 app-side & status-bar pill move functions present in KeyboardPillRule.h, AppBridge.x, and MSBDBarLayout.x");
 #endif
         }
 

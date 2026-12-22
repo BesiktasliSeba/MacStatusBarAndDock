@@ -28,8 +28,8 @@ run() {
      'grep -qF "Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/)" "$R/webapps/cookies/README.md" && grep -qF "Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/)" "$R/webapps/cookies/msbd-webapps.cfg.js" && grep -qF "https://github.com/mozilla/cookie-banner-rules-list" "$R/webapps/cookies/README.md"'
   ck "both credits only while Web Apps ships: the groups, buttons and actions inside #if MSBD_WEBAPPS_SHIPPED, the switch from common/WebAppsRule.h" \
      'grep -qF "#include \"../../common/WebAppsRule.h\"" "$A" && [ "$(grep -c "^#if MSBD_WEBAPPS_SHIPPED$" "$A")" = 2 ] && [ "$(grep -c "^#endif$" "$A")" = 2 ] && [ "$(grep -c "groupSpecifierWithID:@\"ACK_REYNARD\"\|groupSpecifierWithID:@\"ACK_COOKIE_RULES\"\|- (void)msb_openReynard:\|- (void)msb_openWebAppsSource:\|- (void)msb_openCookieRules:" "$W/guarded")" = 5 ] && grep -q "^#define MSBD_WEBAPPS_SHIPPED 1" "$R/common/WebAppsRule.h"'
-  ck "the page lists them after the older credits, each group and button once (KeyPilot, MacMemoryMonitor, Jikan, Poyrik, Reynard, cookie rules)" \
-     '[ "$(awk "match(\$0, /\[s addObject:[A-Za-z]+\];/) { o = o substr(\$0, RSTART + 13, RLENGTH - 15) \" \" } END { print o }" "$A")" = "kp link mm mmlink jk jklink pk pklink rn rnlink rnsrc cr crlink " ]'
+  ck "the page lists them after the older credits, each group and button once (KeyPilot, MacMemoryMonitor, Jikan, Poyrik, PreferenceLoader, Reynard, cookie rules)" \
+     '[ "$(awk "match(\$0, /\[s addObject:[A-Za-z]+\];/) { o = o substr(\$0, RSTART + 13, RLENGTH - 15) \" \" } END { print o }" "$A")" = "kp link mm mmlink jk jklink pk pklink pl pllink rn rnlink rnsrc cr crlink " ]'
   ck "no em dash on the page" '! grep -q "$(printf "\342\200\224")" "$A"'
   return $s
 }

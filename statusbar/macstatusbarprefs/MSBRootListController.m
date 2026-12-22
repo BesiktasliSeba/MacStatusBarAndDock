@@ -3,6 +3,10 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <notify.h>
+#include "../../common/Ext15Engine.h"   // (the engine word, for the Extend to External Display switch)
+#if MSBD_EXT15
+#include "../../common/TVDesktopScale.h"   // (... and the desktop's sizes, Larger Text ... More Space)
+#endif
 #import <unistd.h>
 #import <objc/message.h>
 #import <sys/sysctl.h>
@@ -1160,8 +1164,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			}
 			_specifiers = kept;
 		}
-		// Keyboard Button in Status Bar: offered on iPadOS 15 only, where SpringBoard's pill move runs (common/KeyboardPillRule.h MSBDKeyboardPillOS);
-		// 16 and later draw the input bar differently, so there the group and switch are left out (OwnPageRows.h: the search leaves them out too).
+		// Keyboard Button in Status Bar: offered across iPadOS 15-18 (common/KeyboardPillRule.h MSBDKeyboardPillOS; OwnPageRows.h: the search leaves it out outside 15-18).
 		if ([self msb_rootPage] && !MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion)) {
 			NSMutableArray *kept = [_specifiers mutableCopy];
 			for (PSSpecifier *spec in _specifiers)
@@ -2066,6 +2069,14 @@ static MSBDDispCtx MSBDispCtxFor(NSDictionary *all, NSDictionary *info) {
 	return c;
 }
 // The Displays group's rows, in place of the plist's placeholder row (DISPLAY_SETTINGS, which the Settings search indexes with the group's title).
+#if MSBD_EXT15
+// The display the iPadOS 15 desktop was last built for, as SpringBoard wrote it (id, its size in pixels, the desktop's width in points); nil: none yet.
+static NSDictionary *MSBExt15Pref(CFStringRef key) {
+	CFPreferencesAppSynchronize(CFSTR("com.besiktasliseba.macstatusbar"));
+	id v = CFBridgingRelease(CFPreferencesCopyAppValue(key, CFSTR("com.besiktasliseba.macstatusbar")));
+	return [v isKindOfClass:[NSDictionary class]] ? v : nil;
+}
+#endif
 static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpecifier *group) {
 	NSDictionary *all = MSBDDispStoreAll();
 	NSArray *connected = MSBDDispStoreConnected(all), *remembered = MSBDDispStoreRemembered(all);
@@ -2107,6 +2118,55 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 	const char *soon = MSBDDispSoonText((int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion);   // (1.8.8: iPadOS 15 only, its own paragraph, the switch on or off)
 	if (soon) [footer appendFormat:@"\n\n%s", soon];
 	[group setProperty:footer forKey:@"footerText"];
+#if MSBD_EXT15
+	// iPadOS 15 only: Extend to External Display, the experimental second desktop on a TV or monitor (statusbar/Ext15Desktop.m).
+	// Its rows open the Displays group and its words take the place of the footer above. Off by default.
+	// It needs the Aerial window engine (Ext15Desktop.m XExt15Allowed). SpringBoard says which engine is active in a notify word
+	// (com.besiktasliseba.ext15.engine: 1 = Aerial, 2 = another engine or windowing off, 0 = not said yet); with 2 both switches are shown
+	// disabled and the footer's first line says why. SpringBoard itself never runs the desktop then, whatever the stored value is.
+	if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15) {
+		BOOL needsAerial = NO;
+		{ int tok = 0; uint64_t st = 0;
+		  if (notify_register_check(MSBD_EXT15_ENGINE_WORD, &tok) == NOTIFY_STATUS_OK) { if (notify_get_state(tok, &st) == NOTIFY_STATUS_OK) needsAerial = MSBDExt15SwitchDisabled(st); notify_cancel(tok); } }
+		// (these first. Below them only what iPadOS 15 has use for: Display Settings and the displays it remembers have none here, every one of their
+		//  rows is greyed, so they show only while Display Settings is off, where the crash guard's step is switched back on)
+		if (layerOn) [rows removeAllObjects];
+		NSUInteger at = 0;
+		NSArray *spec = @[ @[@"Extend to External Display (Experimental)", @"extendDisplay15", @NO, layerOn ? @"DISPLAY_SETTINGS" : @"EXTEND_DISPLAY_15"],   // (the search's result lands on the group's first row)
+		                   @[@"Full-Screen Apps Fill the Display", @"extendFullScreen15", @YES, @"EXTEND_FULLSCREEN_15"] ];
+		for (NSArray *e in spec) {
+			PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:e[0] target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:Nil cell:PSSwitchCell edit:Nil];
+			[sw setProperty:@"com.besiktasliseba.macstatusbar" forKey:@"defaults"];
+			[sw setProperty:e[1] forKey:@"key"];
+			[sw setProperty:e[2] forKey:@"default"];
+			[sw setProperty:@"com.besiktasliseba.macstatusbar/prefsChanged" forKey:@"PostNotification"];
+			[sw setProperty:e[3] forKey:@"id"];
+			if (needsAerial) [sw setProperty:@NO forKey:@"enabled"];
+			[rows insertObject:sw atIndex:at++];
+		}
+		// (Text and Window Size: how much room the desktop has on the display it was last shown on, only the sizes that display has the pixels for)
+		NSDictionary *display = MSBExt15Pref(CFSTR(MSBD_TV_DISPLAY_KEY));
+		double w = [display[@"w"] respondsToSelector:@selector(doubleValue)] ? [display[@"w"] doubleValue] : 0, h = [display[@"h"] respondsToSelector:@selector(doubleValue)] ? [display[@"h"] doubleValue] : 0;
+		NSMutableArray *values = [NSMutableArray array], *titles = [NSMutableArray array];
+		for (int i = 0; i < MSBD_TV_SIZE_COUNT; i++) { char t[64]; if (MSBDTVSizeTitle(i, w, h, t, sizeof(t))) { [values addObject:@(MSBDTVSizeAt(i))]; [titles addObject:@(t)]; } }
+		if (values.count > 1 && [display[@"id"] isKindOfClass:[NSString class]]) {
+			PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:@"Text and Window Size" target:target set:@selector(msb_setTVSize:specifier:) get:@selector(msb_tvSize:) detail:[PSListItemsController class] cell:PSLinkListCell edit:Nil];
+			[s setProperty:@"EXTEND_SIZE_15" forKey:@"id"];
+			SEL sv = NSSelectorFromString(@"setValues:titles:shortTitles:");
+			if ([s respondsToSelector:sv]) ((void (*)(id, SEL, id, id, id))objc_msgSend)(s, sv, values, titles, titles);
+			[s setProperty:values forKey:@"validValues"]; [s setProperty:titles forKey:@"validTitles"];
+			if (needsAerial) [s setProperty:@NO forKey:@"enabled"];
+			[rows insertObject:s atIndex:at++];
+		}
+		NSMutableString *words = [NSMutableString string];
+		if (!layerOn) [words appendFormat:@"%s\n\n", MSBD_DISP_TEXT_OFF];
+		if (needsAerial) [words appendString:@"Extend to External Display needs the Aerial window engine.\n\n"];
+		[words appendString:@"A TV or monitor shows the iPad's screen. With Extend to External Display on, it is a second desktop with its own menu bar, Dock and app windows. This is experimental. You need a mouse or trackpad for it, and a hardware keyboard to type there.\n\nTo move the pointer to the display, hold it at the top edge of the iPad's screen. To bring it back, keep pushing it against the bottom edge of the display.\n\nFull-Screen Apps Fill the Display is for apps that can't be windows, such as games. "];
+		if (values.count > 1) [words appendString:@"Text and Window Size sets how much fits on the display. "];
+		[words appendString:@"The display's resolution is in the menu bar's Display menu. When you unplug the display, its windows open on the iPad."];
+		[group setProperty:words forKey:@"footerText"];
+	}
+#endif
 	return rows;
 }
 
@@ -2295,6 +2355,23 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 	if (!MSBDDispStoreSetSwitch(key.UTF8String, on)) return;
 	MSBDNoteSwitch(@MSBD_DISP_DOMAIN, key, spec.name, was, on);
 }
+#if MSBD_EXT15
+// (iPadOS 15: Text and Window Size, kept for the display it was chosen for -- common/TVDesktopScale.h)
+- (id)msb_tvSize:(PSSpecifier *)spec {
+	NSDictionary *d = MSBExt15Pref(CFSTR(MSBD_TV_DISPLAY_KEY));
+	id chosen = d[@"id"] ? MSBExt15Pref(CFSTR(MSBD_TV_SIZES_KEY))[d[@"id"]] : nil;
+	return @((int)MSBDTVPoints([d[@"w"] doubleValue], [chosen isKindOfClass:[NSNumber class]] ? [chosen intValue] : 0));
+}
+- (void)msb_setTVSize:(id)value specifier:(PSSpecifier *)spec {
+	NSDictionary *d = MSBExt15Pref(CFSTR(MSBD_TV_DISPLAY_KEY));
+	if (!d[@"id"] || ![value isKindOfClass:[NSNumber class]]) return;
+	NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:MSBExt15Pref(CFSTR(MSBD_TV_SIZES_KEY)) ?: @{}];
+	all[d[@"id"]] = value;
+	CFPreferencesSetAppValue(CFSTR(MSBD_TV_SIZES_KEY), (__bridge CFDictionaryRef)all, CFSTR("com.besiktasliseba.macstatusbar"));
+	CFPreferencesAppSynchronize(CFSTR("com.besiktasliseba.macstatusbar"));
+	notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
+}
+#endif
 - (id)msb_displayStatus:(PSSpecifier *)spec {   // (a remembered display's row: Connected or Not Connected)
 	return [MSBDDispStoreConnected(MSBDDispStoreAll()) containsObject:[spec propertyForKey:@"msbdDisplay"] ?: @""] ? @"Connected" : @MSBD_DISP_TEXT_NOT_CONNECTED;
 }

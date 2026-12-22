@@ -4,7 +4,7 @@ Every switch MacStatusBar&Dock adds, where to find it, what it does, and how it 
 
 On an iPadOS version that hasn't been tested, the top of the Status Bar and Dock pages shows **Enable Anyway** (off), which lets the tweak run at your own risk. After Automatic Crash Recovery has acted, the same place says what it turned off or set back, with **Turn Back On** and **Report a Problem**.
 
-On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar, Desktop, Windows & Multitasking and Dock are in a MacStatusBar&Dock group at the top of Settings > General, together with the sidebar rows further down this page.
+On iPadOS 18, Status Bar, Desktop, Windows & Multitasking and Dock are at the end of Settings' list, together with the sidebar rows further down this page. Should Settings' list ever not take them, they are in a MacStatusBar&Dock group at the top of Settings > General instead.
 
 ## Settings > Status Bar
 
@@ -31,7 +31,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 | Control Center Style | Which Control Center opens. Mac: a Control Center like the Mac's, with Airplane Mode, Wi-Fi and Bluetooth (with pages for networks and devices), Display and Sound sliders (Sound's page has a volume for each app) and Now Playing above your other controls. On iPadOS 18, + and the power button sit at its top, Display's page has Dark Mode, Night Shift and True Tone, and Mac has its own list of controls, made once from yours, so iPadOS's own list isn't changed. Mac needs Status Bar Style Mac, and with it the menu bar's Control Center icon shows also while Battery Menu is off. iPadOS: Apple's own. BigSurCenter: while it's installed, with a GET button on iPadOS 15 and 16 while it isn't. Only the chosen one loads, and a switch to or from BigSurCenter takes a respring. | BigSurCenter if it's installed, else iPadOS |
 | Hide Grabber (with Control Center Style iPadOS) | Hides the short line at the top right of Control Center. | On |
 | Control Center size (with Mac or BigSurCenter) | How large Control Center opens. With Mac on iPadOS 18 it doesn't resize it yet. Not shown with Status Bar Style Stock. | 100% with Mac, 82% with BigSurCenter |
-| Keyboard Button in Status Bar | iPadOS 15 with a hardware keyboard: the floating keyboard and dictation button moves into the menu bar, and a tap on it opens its menu there. Shown on iPadOS 15 only. | On |
+| Keyboard Button in Status Bar | With a hardware keyboard, the floating keyboard and dictation buttons at the bottom of the screen move into the menu bar, next to its icons, and a tap opens their menu there. On iPadOS 16 to 18, they stay at the bottom in Split View and in a Slide Over window. | On |
 | Show Mute Icon | A mute icon in the menu bar while the iPad is muted. | On |
 | Wi-Fi Menu | The Wi-Fi icon opens a Wi-Fi menu. | On |
 | Battery Menu | The battery in the menu bar opens a battery menu, as on a Mac, with its level and power source, a Low Power Mode switch, Charge Limit and what it's doing (such as Charging On Hold at 80%), Sleep Guard and Battery Settings, which opens Battery Health. When the iPad is plugged in but not charging, the menu says why, such as a hold by iPadOS, a power adapter too weak for what the iPad is using, a battery too warm or too cold, or a full battery. A Control Center icon next to the clock opens Control Center, and the swipe down from the top right still does. Off: a click on the battery opens Control Center, and there's no icon. With Control Center Style Mac, the icon stays, and a click on the battery opens nothing. The icon lights up while Control Center is open, and a second tap closes it. | On, also after an update |
@@ -44,7 +44,7 @@ On iPadOS 18, Settings has no room for tweak rows in its sidebar, so Status Bar,
 
 ## Settings > Lock Screen
 
-Its own row in the Settings sidebar, right above Home Screen (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General). With Mac Lock Screen on, the Lock Screen looks like a Mac's. Each part can go back to iPadOS's own, and your notifications stay where iPadOS puts them unless you turn on Group Notifications by App. If another tweak already changes a part of the Lock Screen, such as its clock, Mac Lock Screen leaves that part to the other tweak.
+Its own row in the Settings sidebar, right above Home Screen (on iPadOS 18, at the end of Settings' list). With Mac Lock Screen on, the Lock Screen looks like a Mac's. Each part can go back to iPadOS's own, and your notifications stay where iPadOS puts them unless you turn on Group Notifications by App. If another tweak already changes a part of the Lock Screen, such as its clock, Mac Lock Screen leaves that part to the other tweak.
 
 | Setting | What it does | New install |
 |---|---|---|
@@ -88,7 +88,10 @@ At the end of the page, Displays: settings for a TV or monitor connected to the 
 | Setting | What it does | New install |
 |---|---|---|
 | Display Settings | Lets each external display have settings of its own (below). Off: every display uses your iPad's settings. | On |
-| A display's row | One for each display you've connected, up to 8. A connected one opens that display's settings, the same page as Display Settings in the menu bar's Display menu. One that isn't connected says Not Connected and has Forget This Display, which deletes its settings. On iPadOS 15 a display mirrors the iPad, so it has nothing to set. | |
+| A display's row | One for each display you've connected, up to 8. A connected one opens that display's settings, the same page as Display Settings in the menu bar's Display menu. One that isn't connected says Not Connected and has Forget This Display, which deletes its settings. On iPadOS 15 a display mirrors the iPad, so it has nothing to set, unless Extend to External Display is on. | |
+| Extend to External Display (Experimental) | iPadOS 15 with the Aerial window engine: a connected TV or monitor becomes a Mac desktop of its own, with its own menu bar, Dock and app windows, instead of showing the iPad's screen. You need a mouse or trackpad for it, and a hardware keyboard to type there. | Off |
+| Full-Screen Apps Fill the Display | With Extend to External Display: apps that can't be windows, such as games, fill the whole display. | On |
+| Text and Window Size | With Extend to External Display: how much fits on the display. Shown once a display with more than one size was connected. At 1280 points, web apps are drawn too large for now. | 2560 points wide on a 4K TV, 1920 on a 1080p one |
 
 A display's settings, on iPadOS 16 to 18 while it's a desktop of its own. Each starts as your iPad's setting and follows it until you change it for that display. A row you changed has Use the iPad's Setting under it, and Use iPad Settings puts every row back. Each row shows only where it applies.
 
@@ -204,7 +207,7 @@ On iPadOS 15 this page is called Home Screen (Home Screen & Dock while the Dock 
 
 ## Rows in the Settings sidebar
 
-These show up only when they apply. While the Pointer and Keyboard rows are there, Apple's own copies of those settings move into them, so each setting has one place. On iPadOS 18 the rows are in the MacStatusBar&Dock group at the top of Settings > General, Apple's pages keep their own rows, and Apple's Hardware Keyboard and Trackpad pages start with the switches from the Keyboard and Pointer pages below.
+These show up only when they apply. While the Pointer and Keyboard rows are there, Apple's own copies of those settings move into them, so each setting has one place. On iPadOS 18 the rows are at the end of Settings' list, Apple's pages keep their own rows, and Apple's Hardware Keyboard and Trackpad pages start with the switches from the Keyboard and Pointer pages below.
 
 | Row | What it does | New install |
 |---|---|---|
@@ -219,7 +222,7 @@ On iPadOS 15 to 17, Notifications and Sounds share one row, Notifications & Soun
 
 ### Optimize Performance
 
-Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General), and opens from Settings > Windows & Multitasking too. Opening the page changes nothing on its own.
+Sits in the Settings sidebar right under Accessibility (on iPadOS 18, at the end of Settings' list), and opens from Settings > Windows & Multitasking too. Opening the page changes nothing on its own.
 
 | Setting | What it does | New install |
 |---|---|---|
@@ -239,7 +242,7 @@ Sits in the Settings sidebar right under Accessibility (on iPadOS 18, in the Mac
 
 ### Web Apps
 
-Sits in the Settings sidebar right under Optimize Performance (on iPadOS 18, in the MacStatusBar&Dock group at the top of Settings > General). A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock. Its website data stays apart from your web browser's. Its icon's menu on the Home Screen has Rename, and Remove App deletes it like any app. Settings > General > iPad Storage lists each web app with its own size, and the Web Engine once.
+Sits in the Settings sidebar right under Optimize Performance (on iPadOS 18, at the end of Settings' list). A web app opens one website in its own window, with its own icon on the Home Screen and in the Dock. Its website data stays apart from your web browser's. Its icon's menu on the Home Screen has Rename, and Remove App deletes it like any app. Settings > General > iPad Storage lists each web app with its own size, and the Web Engine once.
 
 | Setting | What it does | New install |
 |---|---|---|

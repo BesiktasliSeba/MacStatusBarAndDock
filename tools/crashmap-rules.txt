@@ -15,6 +15,8 @@
 # sec <Image> <regex> <target>                        a function whose first line sits under a matching section header (// ==== ... / // ---- ... /
 #                                                     %group) in its source file; an "// ===== end ..." header ends a section
 # file <Image> <regex> <target>                       a function from a matching source file
+# <rule> ext15                                        (a sym, sec or file rule ending in the word ext15) a rule for the external desktop's code
+#                                                     only: left out, as the extendDisplay15 rules are, in a build without it (MSBD_CRASHMAP_EXT15=0)
 # Order: sym rules, then sec, then file, then the image's target; the first match wins. A switch that is already off falls back to "part".
 # Every rule must match at least one function (make-crashmap.py stops the build otherwise): keep the section headers the sec rules name when
 # comments are edited, or change the rule with them.
@@ -32,7 +34,7 @@ target stock pref com.besiktasliseba.macstatusbar stockStatusBar 1 0 Status Bar 
 target macBanners pref com.besiktasliseba.macstatusbar bannerStyle 0 1 offtext=stock Banner Style|the Mac-style banners
 target autoHideStatusBar pref com.besiktasliseba.macstatusbar autoHideStatusBar 0 0 Automatically Hide and Show the Status Bar|the auto-hiding status bar
 target menuBarSize pref com.besiktasliseba.macstatusbar menuBarSize 0 0 Menu Bar Size|the larger menu bar
-target tidyKeyboardPill pref com.besiktasliseba.macstatusbar tidyKeyboardPill 0 0 Keyboard Button in Status Bar|the keyboard button
+target tidyKeyboardPill pref com.besiktasliseba.macstatusbar tidyKeyboardPill 0 1 Keyboard Button in Status Bar|the keyboard button
 target windowingEnabled pref com.besiktasliseba.macstatusbar windowingEnabled 0 1 Enable Windowing|the window code
 target windowsBehindApps pref com.besiktasliseba.macstatusbar windowsBehindApps 0 1 Windows Behind Full-Screen Apps|the windows behind full-screen apps
 target flexResizeWindows pref com.besiktasliseba.macstatusbar flexResizeWindows 0 1 Resize Apps to Fit Windows|the window resizing
@@ -233,6 +235,8 @@ file MacAppBridge ^AppMenus\.h$ appOwnMenus
 # MacAppBridge's Safari/Files download progress bridge (appbridge/DownloadBridge.m, 1.8.9.3): Show Downloads in Dock, not the whole part
 sym MacAppBridge ^_*(MABDL|MABDownloadBridge|MSBDDL) showDownloads
 file MacAppBridge ^(DownloadBridge\.m|DownloadProgressRule\.h)$ showDownloads
+# MacAppBridge's iPadOS 16-18 Keyboard Button in Status Bar bridge (appbridge/AppBridge.x): turns tidyKeyboardPill off, not the whole part
+sym MacAppBridge ^_*(hMABPill16|MABPill16|MABInstallKeyboardPill16) tidyKeyboardPill
 
 # ---- the Dock (MacDock line): by source file; the Dock itself = the part ----
 image DockMagnification part map
@@ -792,6 +796,8 @@ sym MacStatusBarCore ^(_*(DMBatt|DMOpenBatteryMenu|MSBDBatt)|([0-9]*|___[0-9]*)[
 #  out of line, MSBDBattWhyLine at -Os, whose first line is in ChargeWhy.h: Battery Menu's too, not the whole bar)
 file MacStatusBarCore ^(BatteryMenu|ChargeWhy)\.h$ batteryMenu
 # Live Activities in the menu bar (1.8.4): its functions and blocks (DMLA..., not DMLAApps...) and LiveActivities.h's methods (the pills, the cards, the
+# Keyboard Button in Status Bar (iPadOS 16-18): status-bar buttons, state sync, and live menu/dictation bridge
+sym MacStatusBarCore (([0-9]*|___[0-9]*)[-+]\[DMPill16|^_*(DMPill16|MSBDMenu_DMPill16)) tidyKeyboardPill
 # sources; common/LiveActivities.h's rules, inlined into them in a release build) -- Live Activities in Menu Bar off; other apps' activities
 # (LiveActivityApps.h: DMLAApps... and the observer's and host delegate's methods) -- only Apps off
 sym MacStatusBarCore ^(_*DMLAApps|([0-9]*|___[0-9]*)[-+]\[(DMLAActivityObserver|DMLAHost)) liveActivitiesApps
@@ -825,6 +831,17 @@ sym MacStatusBarCore ^_*DMPinSM(ContentLayout|TapForward|ClickForward)$ transpar
 sym MacStatusBarCore ^_*(DMMinimizeAllForHome|DMMinimizeNativeWindowsForHome|DMUnpinnedVisibleWindowCount|DMNativeUnpinnedVisibleWindowCount|DMPinHomeSkipped|DMPinKeepsAtHome|DMPinKeyKeepsAtHomeOnMain|DMPinKeyFor|DMSMHomePinnedSet|DMSMHomePlanPinned|DMSMMinimizeUnpinnedForHome|DMSMHGAllPinnedOnMain)(_block_invoke(_[0-9]+)?(\.[0-9]+)?)?$ pinHome
 sym MacStatusBarCore ([-+]\[DMPinBarButtonTarget\s|^_*DM(Window)?Pin[A-Z]) pinWindow
 file MacStatusBarCore ^WindowPin\.h$ pinWindow
+# Extend to External Display, iPadOS 15: the TV desktop (statusbar/Ext15Desktop.m). A crash in it turns its own switch off and not the whole
+# status bar (with no rule its functions fell to the image's target, "stock"). Left out when the build has no TV desktop (make MSBD_EXT15=0).
+target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extend to External Display (Experimental)|the external display desktop
+# Its pass-through of -[SpringBoard sendEvent:] (hSendEvent: hooked once the switch has been on in that SpringBoard and kept for its life, so on
+# nearly every touch stack) is transparent like the other sendEvent: hooks, so a crash in Apple's code under it is not the TV desktop's; the scroll
+# work it calls is its own function (MSBExt15ScrollEvent, kept out of line), which stays Extend to External Display's by the file rule.
+sym MacStatusBarCore ^_*hSendEvent$ transparent ext15
+# The TV desktop's traffic lights: the iPad's light code driven by the TV's cursor. Its entry points (MSBDWindowChrome.x) live with the light
+# group's code and are called by the TV desktop only, so a crash in one of them is Extend to External Display's, not the status bar's.
+sym MacStatusBarCore ^(_*MSBExt15(MakeWindowLights|Lights(Cursor|Press|ShownIn|Follow|Refresh)|LightAt|HasIPadWindow|IPadHome|BarHeight|BarHasBackground|MenuHover|MenuAbove|BannerHover|Arrange|DeskStrip|Portal(LetGo)?|OpeningFrame|SnapFrame|SettingsOnOtherDisplay|DockTransform|MinimizeAnimate|RestoreAnimate)$|_*DMExt15PanelW$|-\[DMLightGroup\(MSBExt15TV\)\s|-\[MSBExt15CursorHover\s) extendDisplay15
+file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h)$ extendDisplay15
 # Show Resize Handles (1.8.9.5): its SpringBoard glue and pure rules (kept out of line on DMShowResizeHandles* so both rules always match)
 sym MacStatusBarCore ^_*(DMShowResizeHandles|MSBDShowHandles|MSBDGrabber)[A-Z] showResizeHandles
 file MacStatusBarCore ^ShowResizeHandles(Rule)?\.h$ showResizeHandles
@@ -881,6 +898,11 @@ file MacStatusBarCore ^StockBar\.h$ part
 # the empty Do Not Disturb listener method given to another tweak's DndSwitch (common/DndSwitchShim.h, 1.8.7.8, a workaround): it runs with
 # either bar style, so Stock mode would not stop it -- the part
 file MacStatusBarCore ^DndSwitchShim\.h$ part
+# the guard before another tweak's SpringBoard folder push (common/FolderPushGuard.h, 1.9.2, a workaround): it is on the stack of every folder that
+# opens there and only copies the caller's block, so a crash under it is decided by the frame below it (that tweak's, or Apple's): transparent.
+# Its installing runs with either bar style: the part
+sym MacStatusBarCore ^_*MSBDFolderPushGuarded$ transparent
+file MacStatusBarCore ^FolderPushGuard\.h$ part
 # banners
 sym MacStatusBarCore \$MacBanners\$ macBanners
 sym MacStatusBarCore ^_?DMBanner macBanners

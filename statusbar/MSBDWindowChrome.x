@@ -187,6 +187,9 @@ static const void *kLightDisabledKey = &kLightDisabledKey;   // (a dot shown gre
 @end
 #endif   // (MSBD_DMLIGHTGROUP_DECLARED)
 static NSHashTable<DMLightGroup *> *gLightGroups;
+#if MSBD_EXT15
+static char kExt15LightActiveKey;   // (on a DMLightGroup of the iPadOS 15 TV desktop: a block, is its window the TV's active one -- MSBExt15LightsFollow)
+#endif
 // Guided Access (1.3.7, audit M-7): while a session runs every set of lights takes no touches -- red would close or force quit the one app the iPad
 // is kept in, yellow would send it home. The container (the lights' view, or the title bar they sit in) is switched off and what it was is kept,
 // so the end of the session gives exactly that back (DMGuidedAccessChanged); a set made during the session starts off. It is also hidden from
@@ -236,6 +239,9 @@ static void DMLightGlyphTo(UIView *g, BOOL lit, double fade) {
     NSString *mine = self.bundle ? self.bundle() : nil;
     if (self.bundle && !gLightsActiveKnown) { gLightsActiveBundle = DMActiveBundleForLights(); gLightsActiveKnown = YES; }
     BOOL active = !self.bundle || (mine.length && [mine isEqualToString:gLightsActiveBundle]);
+#if MSBD_EXT15
+    { BOOL (^tv)(void) = objc_getAssociatedObject(self, &kExt15LightActiveKey); if (tv) active = tv(); }   // (a window on the TV: the TV's own active window)
+#endif
     double fade = MSBDLightGlyphFade(_glyphSeen, _glyphLit, self.lit);
     _glyphSeen = YES; _glyphLit = self.lit;
     for (UIView *dot in self.dots) {
@@ -381,6 +387,9 @@ static const void *kLightMagnifierKey = &kLightMagnifierKey;
 @property (nonatomic) unsigned ptrHoldGen;        // each hold's own chain of looks (a look of an earlier hold's stops)
 @property (nonatomic) int ptrHoldLooks;
 @property (nonatomic) long ptrLogState;           // the hover's state last logged
+#if MSBD_EXT15
+@property (nonatomic) BOOL tvOver;                // the iPadOS 15 TV desktop's cursor is over the lights: -tvCursorOver:at:
+#endif
 @end
 static __weak DMLightMagnifier *gLightPtrHolder;   // the set whose hover is held (one pointer: one at a time)
 static BOOL gLightPtrLive = NO;   // a set has something of the pointer's on it (MSBDLightPtrWantsTouches): the sendEvent: pass-through's gate, a plain load
@@ -754,6 +763,9 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     return NO;
 }
 - (BOOL)pointerHovering {   // the lights' hover now (UIKit's Began or Changed), read live
+#if MSBD_EXT15
+    if (self.tvOver) return YES;   // (the TV desktop's cursor is over them: its report stands for the hover the TV's window never gets)
+#endif
     UIHoverGestureRecognizer *g = self.ptrHover;
     return g && (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged);
 }
@@ -937,6 +949,21 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
         });
     });
 }
+#if MSBD_EXT15
+// The iPadOS 15 TV desktop's cursor. The TV's window has no pointer of UIKit's: the cursor there is a picture of ours, and no hover report ever comes for a
+// view under it, so the lights on the TV never showed their symbols and never grew. The desktop's cursor reports instead (MSBExt15LightsCursor ->
+// DMLightGroup -tvCursor:at:), and this is -pointerHover:over:at: for it: the sizes under the cursor by the same rule and timings (-pointerAt:), the same way
+// back (-pointerRest:why:). Nothing is held here: the cursor's place is known at every one of its frames, it does not fade, and a click on the TV is the
+// desktop's own (no touch of SpringBoard's to tell from a hover's cancel).
+- (BOOL)tvCursorOver:(BOOL)over at:(CGPoint)p {
+    if (!over && !self.tvOver) return NO;   // (off the lights with nothing of the cursor's on them: no work)
+    self.tvOver = over;
+    if (over) { [self pointerAt:p]; return NO; }
+    self.ptrBoxValid = NO;   // (the window box is taken once per visit to the lights, as with the hover)
+    if (_lp.grown) [self pointerRest:YES why:@"the TV's cursor left the lights"];
+    return NO;
+}
+#endif
 // ---- end of the pointer
 @end
 
@@ -979,6 +1006,13 @@ __attribute__((noinline)) static void DMLightMagnifyCheck(UIView *container) {
     DMLightMagnifier *m = container ? objc_getAssociatedObject(container, kLightMagnifierKey) : nil;
     [m pointerCheck];
 }
+#if MSBD_EXT15
+// The TV desktop's cursor over a set of lights on the TV, or off them (DMLightGroup -tvCursor:at:, every frame of the cursor).
+__attribute__((noinline)) static BOOL DMLightMagnifyTVCursor(UIView *container, BOOL over, CGPoint p) {
+    DMLightMagnifier *m = container ? objc_getAssociatedObject(container, kLightMagnifierKey) : nil;
+    return m ? [m tvCursorOver:over at:p] : NO;
+}
+#endif
 // A touch SpringBoard sees (any type but a finger on the trackpad, as the Dock's hold notes them, dock/Dock.x): a hover's cancel right after it is the
 // touch's, never held, and a hold running ends. Only while a set has something of the pointer's on it (gLightPtrLive): the set that turned it on gone
 // or with nothing left turns it off here.
@@ -1596,6 +1630,44 @@ static void DMWindowMenuOnlyActing(NSMutableArray *items, BOOL onlyActing) {
 }
 static void DMOpenWindowMenu(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(btn)) {   // the iPadOS 15 TV desktop's own Window menu: it acts on the TV's active window (Ext15Desktop.m), not on iPad windows
+        id tvApp = MSBExt15TVActiveApp();
+        BOOL has = ![tvApp isKindOfClass:[NSNull class]], full = MSBExt15TVActiveIsFullScreen(), overFull = NO;
+        NSUInteger shown = MSBExt15TVShownWindows(&overFull);
+        NSString *tvBundle = has ? [tvApp bundleIdentifier] : nil, *now = MSBExt15TVLayoutNow();
+        BOOL places = has && !full && !MSBExt15NeedsFullScreen(tvBundle);   // (a full-screen-only app: its window layouts greyed out, as on the iPad)
+        NSMutableArray *tvItems = [NSMutableArray array];
+        void (^add)(NSString *, NSString *, BOOL) = ^(NSString *title, NSString *what, BOOL on) {
+            DMRow *row = [[DMRow alloc] initWithTitle:title enabled:on handler:DMCloseThen(^{ MSBExt15TVWindowAction(what); })];
+            row.checked = [what isEqualToString:now];
+            [tvItems addObject:row];
+        };
+        add(@"Minimize", @"min", has);
+        add(@"Minimize All Windows", @"minall", shown > 0);
+        add(full ? @"Exit Full Screen" : @"Enter Full Screen", @"zoom", has && !MSBExt15NeedsFullScreen(tvBundle));
+        add(@"Bring All to Front", @"allfront", has);
+        if (overFull) add(@"Send All to Back", @"allback", has);   // (a window fills the TV and others are there: the iPad's rule for this row)
+        for (NSArray *section in @[ @[ @[@"Fill Screen", @"fill"], @[@"Center", @"center"] ],
+                                    @[ @[@"Left Half", @"left"], @[@"Right Half", @"right"], @[@"Top Half", @"top"], @[@"Bottom Half", @"bottom"] ],
+                                    @[ @[@"Top Left", @"topleft"], @[@"Top Right", @"topright"], @[@"Bottom Left", @"bottomleft"], @[@"Bottom Right", @"bottomright"] ],
+                                    @[ @[@"Small", @"small"], @[@"Large", @"large"] ] ]) {
+            [tvItems addObject:[NSNull null]];
+            for (NSArray *e in section) add(e[0], e[1], places);
+        }
+        if (has) {   // (the front app's window, ticked, as the iPad's Window menu lists it)
+            [tvItems addObject:[NSNull null]];
+            DMRow *own = [[DMRow alloc] initWithTitle:[tvApp displayName] ?: tvBundle enabled:YES handler:DMCloseThen(^{ (void)MSBExt15SurfaceOnTV(tvBundle); })];
+            own.checked = YES;
+            [tvItems addObject:own];
+        }
+        [tvItems addObject:[NSNull null]];
+        add(@"Move to iPad", @"ipad", has);
+        DMWindowMenuOnlyActing(tvItems, !has);   // (no app in front on the TV: only the rows that act, 1.8.9.3)
+        DMPresentMenu(btn, kWinLabelKey, kWinPillKey, tvItems);
+        return;
+    }
+#endif
     BOOL onTV = DMExternalScreenOf(btn) != nil;
     if (!onTV && DMNativeActiveApp()) { DMOpenNativeWindowMenu(btn); return; }   // (our Finder window in front: the Window menu is about it; the iPad's bar's only, B69)
     // (B69 D: every row here is about the active window -- its layouts, its stage's windows, its swaps. Opened from another display's bar, that bar's
@@ -1703,6 +1775,13 @@ static void DMOpenWindowMenu(UIButton *btn) {
     }
     NSArray *listed = DMWindowListRows();   // (the front app's windows, as a Mac's Window menu lists them: a pick brings one to the front -- WindowFront.h)
     if (listed.count && aboutActive) { [items addObject:[NSNull null]]; [items addObjectsFromArray:listed]; }
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15DesktopUp()) {   // the iPadOS 15 TV desktop is up: the active window can go to the TV (the TV's own Window menu has "Move to iPad")
+        NSString *activeBundle = [DMActiveApp() bundleIdentifier];
+        [items addObject:[NSNull null]];
+        [items addObject:[[DMRow alloc] initWithTitle:@"Move to Display" enabled:activeBundle.length > 0 handler:DMCloseThen(^{ MSBExt15MoveToTV(activeBundle); })]];
+    }
+#endif
     DMWindowMenuOnlyActing(items, MSBDWinMenuOnlyActing(namesApp, !onTV && DMNativeActiveApp() != nil));   // (only the rows that act)
     DMPresentMenu(btn, kWinLabelKey, kWinPillKey, items);
     DMLog([NSString stringWithFormat:@"[window] menu opened (active app %@)", [DMActiveApp() bundleIdentifier]]);
@@ -3420,6 +3499,134 @@ __attribute__((noinline)) static void DMShowResizeHandlesInfo(void) {
 #endif
 // ==== END SECTION: ShowResizeHandles.h ====
 // ---- Stage Manager engine helpers (study, 28 Sep) ----
+#if MSBD_EXT15
+// The TV desktop's traffic lights are the iPad's (Ext15Desktop.m). (No section header here: the crash map gives this code to Extend to External Display by
+// name -- the rule for MSBExt15MakeWindowLights and the others in tools/crashmap-rules.txt --, not to the traffic lights' own switch.)
+// Everything the lights do on the iPad starts from UIKit's hover (DMLightGroup -hover:), and the TV's window never gets one: the cursor there is a picture of
+// ours. So there is ONE set of rules for both screens: a TV window's lights are built here from the iPad's own pieces (DMMakeLightDot in kLightCell cells on
+// a DMLightGroup, at the TV's scale the way the bar's own lights take a Menu Bar Size), and the TV's cursor reports to every set of lights on the TV what the
+// hover reports on the iPad: over any of the three all three show their symbols, the one under the cursor grows by Magnify Traffic Lights' rule and timings
+// (0.16 s / 0.12 s out, 0.22 s back), a press lights them as a finger does (-down / -up; the bar's lights dim while pressed: DMLightCell).
+@interface DMLightGroup (MSBExt15TV)
+- (void)tvCursor:(BOOL)present at:(CGPoint)p;
+@end
+@implementation DMLightGroup (MSBExt15TV)
+- (void)tvCursor:(BOOL)present at:(CGPoint)p {   // (-hover: for the TV's cursor: the same band round each light's cell, in the container's space)
+    BOOL over = NO;
+    if (present) {
+        for (UIView *dot in self.dots) {
+            UIView *cell = dot.superview ?: dot;
+            CGRect r = [cell convertRect:cell.bounds toView:self.container];
+            if (CGRectContainsPoint(CGRectInset(r, -2.0, -4.0), p)) { over = YES; break; }
+        }
+    }
+    BOOL held = DMLightMagnifyTVCursor(self.container, over, p);
+    self.lit = over || held;
+}
+@end
+// A TV window's three lights: the view to put at the left of its title strip (height: the strip's). k: the TV's scale. greenOff: the window
+// cannot go full screen (an app with its own TV scene): green greyed and inert, as the bar's is for a full-screen-only app.
+UIView *MSBExt15MakeWindowLights(CGFloat k, CGFloat height, BOOL greenOff);
+UIView *MSBExt15MakeWindowLights(CGFloat k, CGFloat height, BOOL greenOff) {
+    if (!(k > 0.0)) k = 1.0;
+    CGFloat cell = kLightCell * k, d = kLightDot * k;
+    UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 3 * cell, height)];
+    NSMutableArray<UIControl *> *cells = [NSMutableArray array];
+    NSMutableArray<UIView *> *dots = [NSMutableArray array];
+    for (NSInteger i = 0; i < 3; i++) {
+        UIControl *c = [[UIControl alloc] initWithFrame:CGRectMake(i * cell, 0, cell, height)];
+        c.tag = i;
+        UIImageView *glyph = nil;
+        UIView *dot = DMMakeLightDot(i, NO, &glyph);   // (outward arrows: green takes this window to full screen)
+        dot.bounds = CGRectMake(0, 0, d, d);   // (the dot and its symbol at the TV's scale, as DMLights -layoutSubviews sizes the bar's)
+        dot.layer.cornerRadius = d / 2.0;
+        glyph.frame = dot.bounds;
+        glyph.image = [UIImage systemImageNamed:DMLightSymbolName(i, NO) withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:7.0 * k weight:UIImageSymbolWeightHeavy]];
+        dot.center = CGPointMake(cell / 2.0, height / 2.0);
+        if (i == 2 && greenOff) {
+            c.enabled = NO;
+            dot.backgroundColor = [UIColor colorWithWhite:0.62 alpha:0.55];
+            objc_setAssociatedObject(dot, kLightDisabledKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            glyph.hidden = YES;
+        }
+        [c addSubview:dot];
+        [v addSubview:c];
+        [cells addObject:c]; [dots addObject:dot];
+    }
+    DMLightGroupAttach(v, cells, dots, nil);   // (always coloured, as the TV's windows were and as the bar's lights are; symbols on hover or press)
+    return v;
+}
+// A TV window's lights are grey while another window is the TV's active one, as an inactive window's on the iPad: active() is asked at every look.
+void MSBExt15LightsFollow(UIView *lights, BOOL (^active)(void)) {
+    DMLightGroup *g = lights ? objc_getAssociatedObject(lights, kLightGroupKey) : nil;
+    if (!g) return;
+    objc_setAssociatedObject(g, &kExt15LightActiveKey, active, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    [g apply];
+}
+void MSBExt15LightsRefresh(void) {   // (the TV's active window is another one)
+    for (DMLightGroup *g in gLightGroups.allObjects) if (objc_getAssociatedObject(g, &kExt15LightActiveKey)) [g apply];
+}
+// Is `c`, a set of lights, shown inside `front` (the view of the TV desktop that is in front at the cursor: a window's box, the menu bar)?
+static BOOL MSBExt15LightsShownIn(UIView *c, UIView *front) {
+    if (!front || !c.window || ![c isDescendantOfView:front]) return NO;
+    for (UIView *v = c; v; v = v.superview) { if (v.hidden || v.alpha < 0.01) return NO; if (v == front) break; }
+    return YES;
+}
+// The TV's cursor at p (in `space`, the desktop's root view), with `front` in front there (nil: something else of the desktop, a menu, or the
+// cursor is not on the TV): every set of lights on that screen is told, as -hover: is told on the iPad. Called at each frame of the cursor
+// that moved; a set with nothing of the cursor's on it costs its screen check and one walk up to `front`.
+void MSBExt15LightsCursor(UIView *front, UIView *space, CGPoint p);
+void MSBExt15LightsCursor(UIView *front, UIView *space, CGPoint p) {
+    UIScreen *screen = space.window.screen;
+    if (!screen || screen == [UIScreen mainScreen]) return;   // (never the iPad's own lights: they have UIKit's hover)
+    for (DMLightGroup *g in gLightGroups.allObjects) {
+        UIView *c = g.container;
+        if (!c.window || c.window.screen != screen) continue;
+        BOOL present = MSBExt15LightsShownIn(c, front);
+        [g tvCursor:present at:present ? [space convertPoint:p toView:c] : CGPointZero];
+    }
+}
+// The light of one set whose cell holds p (0 red, 1 yellow, 2 green; -1: none, or that light is switched off): a click's target, by the cell
+// as on the iPad (the light's own button, kLightCell wide and as tall as its bar).
+NSInteger MSBExt15LightAt(UIView *lights, UIView *space, CGPoint p);
+NSInteger MSBExt15LightAt(UIView *lights, UIView *space, CGPoint p) {
+    DMLightGroup *g = lights ? objc_getAssociatedObject(lights, kLightGroupKey) : nil;
+    for (UIView *dot in g.dots) {
+        UIControl *cell = (UIControl *)dot.superview;
+        if (![cell isKindOfClass:[UIControl class]] || !cell.enabled || cell.hidden) continue;
+        if (CGRectContainsPoint(cell.bounds, [space convertPoint:p toView:cell])) return dot.tag - 300;
+    }
+    return -1;
+}
+// The cursor's button goes down at p (front as above) or comes up: the light under it is pressed for as long -- its group's own -down and
+// -up (what a finger's or the pointer's touch runs on the iPad) and its cell highlighted. YES: a light was pressed / let go.
+static __weak UIControl *gExt15LightPressed;
+static __weak DMLightGroup *gExt15LightPressedGroup;
+BOOL MSBExt15LightsPress(UIView *front, UIView *space, CGPoint p, BOOL down);
+BOOL MSBExt15LightsPress(UIView *front, UIView *space, CGPoint p, BOOL down) {
+    UIControl *was = gExt15LightPressed;
+    DMLightGroup *wasGroup = gExt15LightPressedGroup;
+    gExt15LightPressed = nil; gExt15LightPressedGroup = nil;
+    if (was) { was.highlighted = NO; [wasGroup up]; }
+    if (!down) return was != nil;
+    UIScreen *screen = space.window.screen;
+    if (!screen || screen == [UIScreen mainScreen]) return NO;
+    for (DMLightGroup *g in gLightGroups.allObjects) {
+        UIView *c = g.container;
+        if (!c.window || c.window.screen != screen || !MSBExt15LightsShownIn(c, front)) continue;
+        for (UIView *dot in g.dots) {
+            UIControl *cell = (UIControl *)dot.superview;
+            if (![cell isKindOfClass:[UIControl class]] || !cell.enabled || cell.hidden) continue;
+            if (!CGRectContainsPoint(cell.bounds, [space convertPoint:p toView:cell])) continue;
+            gExt15LightPressed = cell; gExt15LightPressedGroup = g;
+            cell.highlighted = YES;
+            [g down];
+            return YES;
+        }
+    }
+    return NO;
+}
+#endif
 // ==== SECTION: KeepCovered.h ====
 // KeepCovered.h -- Keep Covered Windows in Front (Settings > Windows & Multitasking, 1.8.4.1 item 7, KT 8 Nov ~00:40; off unless switched on; the rule
 // and why: common/WindowOrder.h MSBDOrderKeepCovered). Included at the end of StatusBar.x after WindowFront.h, whose raise it follows.

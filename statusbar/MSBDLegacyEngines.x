@@ -948,16 +948,70 @@ static void DMRestoreStageNow(UIView *stage) {
     objc_setAssociatedObject(stage, kStageHiddenKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMRestoreAnimate(stage);   // (out of its Dock icon)
 }
+#if MSBD_EXT15
+static BOOL gExt15StageCall;   // (MSBExt15StageMinimize, below, is running: the TV desktop itself hides / brings back an iPad window)
+#endif
 static void DMRestoreStage(UIView *stage) {
     if (![objc_getAssociatedObject(stage, kStageHiddenKey) boolValue]) return;
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop: an app living on the TV keeps its iPad window hidden. Opening a URL in Safari while Safari was on the TV brought its
+    //  hidden iPad window back -- one scene shown on BOTH displays, both copies flashing. The TV window comes forward instead, as a Dock click does)
+    if (DM_EXT15 && !gExt15StageCall && MSBExt15SurfaceOnTV(DMStageBundle(stage))) { DMLog([NSString stringWithFormat:@"[ext15] %@ lives on the TV: its iPad window stays hidden, the TV window comes forward", DMStageBundle(stage)]); return; }
+#endif
     if (DMA5ShowWaits(stage)) return;
     DMRestoreStageNow(stage);
 }
+#if MSBD_EXT15
+// An iPad window whose app goes to the TV is gone at once, with no flight into the iPad's Dock: from that moment its scene is the TV's and is shown
+// there, so a flight of 0.36 s drew one scene on both displays, laid out for the TV -- the cause found for flashing windows there (2 Oct), and that
+// night for a crash of the render server. A Mac's window does not go into the Dock either when it moves to another display.
+static void DMExt15HideStageNow(UIView *stage) {
+    if ([objc_getAssociatedObject(stage, kStageHiddenKey) boolValue]) return;
+    if (DMWaitForContextMenu([NSString stringWithFormat:@"to the TV %p", stage], ^{ DMExt15HideStageNow(stage); })) return;
+    [UIView performWithoutAnimation:^{ stage.hidden = YES; }];
+    DMRStripWillMinimize(stage);   // (hidden already: the Recent Windows Strip takes no picture of it)
+    objc_setAssociatedObject(stage, kStageHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    DMApplyWindowLevel();
+    DMRStripLanded(stage);
+}
+// (Ext15Desktop.m: hide / bring back an app's iPad window while the app is on the TV)
+void MSBExt15StageMinimize(NSString *bundle, BOOL minimize) {
+    UIView *st = DMStageForBundle(bundle);
+    if (!st) { DMLog([NSString stringWithFormat:@"[ext15] no iPad window for %@", bundle]); return; }
+    gExt15StageCall = YES; if (minimize) DMExt15HideStageNow(st); else DMRestoreStage(st); gExt15StageCall = NO;
+}
+BOOL MSBExt15HasIPadWindow(NSString *bundle) { return bundle.length && DMStageForBundle(bundle) != nil; }   // (XTVBack: an app first opened on the TV has none -- it is opened on the iPad instead of "brought back")
+// (Ext15Desktop.m: a TV window minimizes and comes back with the engines' own flight. icon: its Dock place on the TV, in the window's superview's
+//  space, null without a Dock. The transform is DMMinimizedTransform's, for a window of another display and a Dock place that is given)
+static CGAffineTransform MSBExt15DockTransform(UIView *box, CGRect icon) {
+    if (MSBReduceMotion()) return CGAffineTransformMakeScale(kMSBRMScale, kMSBRMScale);
+    CGSize b = box.bounds.size;
+    CGFloat sc = CGRectIsNull(icon) || b.width < 1.0 || b.height < 1.0 ? 0.0 : MIN(icon.size.width / b.width, icon.size.height / b.height);
+    if (!isfinite(sc) || sc <= 0.0) return CGAffineTransformMakeScale(0.94, 0.94);
+    return CGAffineTransformScale(CGAffineTransformMakeTranslation(CGRectGetMidX(icon) - box.center.x, CGRectGetMidY(icon) - box.center.y), sc, sc);
+}
+void MSBExt15MinimizeAnimate(UIView *box, CGRect icon, void (^done)(BOOL)) { DMMinimizeAnimate(box, MSBExt15DockTransform(box, icon), done); }
+// Out of its Dock place: it lands a little past its size and comes back to it. One that is still on its way in is turned round where it is seen (it was put
+// into its Dock place first and jumped).
+void MSBExt15RestoreAnimate(UIView *box, CGRect icon) {
+    CGAffineTransform from = MSBExt15DockTransform(box, icon);
+    BOOL onItsWay = !box.hidden && !CGAffineTransformIsIdentity(box.transform);
+    if (!onItsWay) [UIView performWithoutAnimation:^{ box.transform = from; box.alpha = 0.0; box.hidden = NO; }];
+    UIViewAnimationOptions how = UIViewAnimationOptionAllowUserInteraction | (onItsWay ? UIViewAnimationOptionBeginFromCurrentState : 0);
+    MSBAnimate(kMSBDFadeTime, 0, 0, how | UIViewAnimationOptionCurveEaseOut, ^{ box.alpha = 1.0; }, nil);
+    MSBAnimateSpring(DMMinimizeFlies(from) ? kMSBDSpringLand : kMSBDSpringCalm, 0, how, ^{ box.transform = CGAffineTransformIdentity; }, nil);
+}
+#endif
 // The app was launched from somewhere: if it has a MilkyWay window, show that (un-minimize it, bring it to the front, and over
 // a full-screen app if needed) and report YES so the caller skips the full-screen launch.
 static void DMFitShownAgain(NSString *bundleID);   // (1.8.8 H2: a minimized window of Fit's arrangement shown again -- below, with Fit's tiles)
 static BOOL DMSurfaceWindowForApp(NSString *bundleID) {
     if (gForceFullScreenLaunch || !bundleID.length || DMActiveEngine() == DMEngineNone) return NO;
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop: an app living on the TV comes forward there -- before the Mac Switcher looks for its hidden iPad window on another desktop and
+    //  brings that, and also when it has no iPad window at all, one first opened on the TV: Command-Tab opened that one full screen on the iPad)
+    if (DM_EXT15 && MSBExt15SurfaceOnTV(bundleID)) { DMLog([NSString stringWithFormat:@"[ext15] launch of %@: it lives on the TV -- its TV window comes forward, the iPad window stays hidden", bundleID]); return YES; }
+#endif
     if (DMMSWLaunchSwitches(bundleID)) return YES;   // (its window, or its full-screen app, is on another desktop: that desktop comes, as on a Mac)
     if (DMActiveEngine() == DMEngineZetsu) {   // a Zetsu window: shown again if we minimized it, brought to the front (over a full-screen app if needed)
         UIWindow *zw = DMZetsuWindowFor(bundleID);
@@ -2594,6 +2648,9 @@ static void DMWatchZetsu(void) {
 }
 static UIView *DMA5ComingBackTop(void);   // (the front one of the windows the lock hid, on their way back after the unlock: Aerial 5, below)
 static SBApplication *DMActiveApp(void) {
+#if MSBD_EXT15
+    if (DM_EXT15) { id tv = MSBExt15MenuApp(); if (tv) return [tv isKindOfClass:[NSNull class]] ? nil : tv; }   // (while a click on the TV's menu bar builds a menu: the TV's active app; NSNull = none, "Finder")
+#endif
     if (DMSMEngine()) {   // (Stage Manager as the engine: the front window of the stage on screen -- the newest interaction)
         NSString *b = DMSMFrontWindowBundle();
         SBApplication *app = b.length ? DMAppForBundle(b) : nil;
@@ -4076,6 +4133,11 @@ static long gResetSeq = 0;   // (each full screen given back, numbered)
 static NSMutableSet<NSNumber *> *gResetLaidOut;   // the numbers whose app has laid itself out for it (the update's completion)
 static void DMResetSceneFrameForBundle(NSString *bundleID) {
     if (!bundleID.length) return;
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop: Settings on the TV opened a page with a text field, its leftover iPad stage went away, and this reset -- a frame
+    //  update with a transition context -- reached the scene that now lives on the TV: its TV window went blank. Not ours to reset)
+    if (DM_EXT15 && MSBExt15BundleOnTV(bundleID)) { DMLog([NSString stringWithFormat:@"[aerial] %@ lives on the TV: not given the iPad's full screen back", bundleID]); return; }
+#endif
     id scene = nil;
     scene = DMSceneForBundle(bundleID);
     if (!scene) { DMLog([NSString stringWithFormat:@"[aerial] no scene known for %@, cannot give the screen back", bundleID]); return; }
@@ -8608,6 +8670,17 @@ static void DMAerial5AdoptNewStage(UIView *stage) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ UIView *st = ws; if (st && st.alpha < 0.01 && !DMStageMinimized(st)) st.alpha = 1.0; });
     } }
     DMLog([NSString stringWithFormat:@"[aerial5] new window: %@", bundle]);
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop: Safari lived on the TV, a URL was opened in it, and Aerial made it a NEW iPad window for the same scene -- one scene
+    //  drawn on both displays, both copies flashing, and the TV render thread later crashed in its backdrop pass. An app living on the TV gets no iPad
+    //  window: hidden in this very transaction, the TV window comes forward)
+    if (DM_EXT15 && MSBExt15BundleOnTV(bundle)) {
+        stage.alpha = 0.0; stage.hidden = YES;
+        objc_setAssociatedObject(stage, kStageHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        DMLog([NSString stringWithFormat:@"[ext15] %@ lives on the TV: its new iPad window is hidden at once, the TV window comes forward", bundle]);
+        NSString *tvBundle = bundle; dispatch_async(dispatch_get_main_queue(), ^{ MSBExt15SurfaceOnTV(tvBundle); DMApplyWindowLevel(); });
+    }
+#endif
     if (DMA5ReopenKeepsFrame(bundle)) {   // (opened again because the first window never got its app's picture: exactly where that one was, DMA5WatchSceneHost)
         CGRect f = [gA5Reopen[bundle][@"frame"] CGRectValue]; [gA5Reopen removeObjectForKey:bundle];
         objc_setAssociatedObject(stage, kStageCascadedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

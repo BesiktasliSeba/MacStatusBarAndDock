@@ -10,7 +10,7 @@ cd "$(dirname "$0")"
 W=$(mktemp -d "${TMPDIR:-/tmp}/test-dockwave.XXXXXX"); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
-H=../common/DockWave.h; D=../dock/Dock.x; S=../dock/DockStyle.m; C=../dock/DockColor.m; RI=../dock/RunningIndicator.m; FI=../dock/FinderIcon.m; E=../dock/EditProxy.m
+H=../common/DockWave.h; X=../statusbar/Ext15Desktop.m; D=../dock/Dock.x; S=../dock/DockStyle.m; C=../dock/DockColor.m; RI=../dock/RunningIndicator.m; FI=../dock/FinderIcon.m; E=../dock/EditProxy.m
 build() { clang -O2 -Wall -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-variable -framework CoreGraphics -DDOCKWAVE_HEADER="\"$1\"" -o "$2" test-dockwave.c > "$2.log" 2>&1; }
 
 # ---- the rules, as built ----
@@ -41,6 +41,8 @@ check "made to fail: the screen's edges ignored" \
   "mutant_h room '    if (anchor > rl) anchor = rl;' ''"
 check "made to fail: a divider moved by its order instead of its place" \
   "mutant_h divorder 'if (restX[i] < divX) before +=' 'if (i < wv->n / 2) before +='"
+check "made to fail: the wave at full size in the cursor's first frame (no easing in or out)" \
+  "mutant_h noease '(want ? MSBD_DOCK_WAVE_IN_TAU : MSBD_DOCK_WAVE_OUT_TAU)' '1e-9'"
 check "made to fail: the background grown on one side only" \
   "mutant_h widen '*x = restX - l; *width = restW + l + r;' '*x = restX; *width = restW + l + r;'"
 
@@ -78,6 +80,14 @@ c_platter() {   # <Dock.x> <DockStyle.m>: the background grows, never the platte
     && grep -qF 'CGPathRef top = MSBDShelfTopPath(sv.bounds, sv.shelf);' "$W/w" && grep -qF '[CATransaction setDisableActions:YES];' "$W/w" \
     && ! grep -qE 'platter\.(frame|bounds) *=|\[platter set(Frame|Bounds):' "$W/w" \
     && fn 'static void DMWaveWidenApple(int k, UIView *v, CGFloat left, CGFloat right) {' "$2" | grep -qF 'CGRect rest = held && DMWaveSame(now, gWaveSlotSet[k]) ? gWaveSlotRest[k] : now;'
+}
+c_tv() {   # <Ext15Desktop.m>: the external display's Dock (iPadOS 15) runs this very wave: eased and solved by DockWave.h, no curve of its own, its bar never the Dock's own frame
+  fn 'static void XDockWaveApply(UIView *dock) {' "$1" > "$W/tv"
+  grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gDockWave.smooth, XDockMagnification(), gDockWave.influence, MSBD_DOCK_WAVE_RANGE, roomL, roomR, &wv);' "$W/tv" \
+    && grep -qF 'MSBDDockWaveDividerTx(&wv, restX, w, v.center.x)' "$W/tv" && grep -qF 'MSBDDockWaveWiden(0, restW,' "$W/tv" && ! grep -qE 'dock\.(frame|bounds) *=' "$W/tv" \
+    && grep -qF 'MSBDDockWaveHoverStep(&gDockWave, XDockMagnification() > 1.0001, dt);' "$1" \
+    && fn 'static void XDockMagnify(CGPoint p) {' "$1" | grep -qF 'MSBDDockWaveHoverAt(&gDockWave, l.x);' && ! fn 'static void XDockMagnify(CGPoint p) {' "$1" | grep -qE 'cos\(|transform' \
+    && fn 'static void XTVDock(void) {' "$1" | grep -qF 'if (gDockWave.influence > 0.0) { if (gDockWave.over) XDockMagnify(gTVCursorPos); XDockWaveApply(box); }'
 }
 c_layouts() {   # <Dock.x>: a layout while the pointer magnifies puts the wave back (the dividers laid out unmoved first)
   awk '/^%hook SBFloatingDockPlatterView/{f=1} f && /^- \(void\)layoutSubviews \{/{g=1} g{print} g && /^}/{exit}' "$1" > "$W/l1"
@@ -118,6 +128,7 @@ check "a Dock layout under a magnifying pointer puts the wave back (the dividers
 check "the dividers (the Dock's, our second one, Dock Background's line) move by place, and only over a plain move of ours" "c_dividers $D $C"
 check "running dots hold their place while their icon carries the wave (apps and Finder)" "c_dots $RI $FI"
 check "our Dock looks stretch their picture by its middle column while the wave grows them: no redraw, no icon walk per frame" "c_look $S"
+check "the external display's Dock (iPadOS 15) runs the same wave: DockWave.h eases and solves it, also after a rebuild under the cursor" "c_tv $X"
 check "hold switch: MSBD_DOCKWAVE_SHIPPED 1; at 0 only the old magnification is left in Dock.x, DockStyle.m, RunningIndicator.m and FinderIcon.m" "c_hold"
 check "Edit Home Screen's Launchpad stand-in moves with the wave" "fn 'void DMEditProxyMagnifyBy(UIView *library, CGFloat s, UIView *platter, CGFloat tx, CGFloat ty) {' $E | grep -qF 'MSBDEditProxyCentre(f.mid.x, f.off.x, f.k, s) + d.x'"
 

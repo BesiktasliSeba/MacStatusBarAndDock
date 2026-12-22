@@ -88,7 +88,7 @@ PY
 
   if [ "$M" != "$M0" ]; then
     mkdir -p "$d/statusbar"; ln -s "$(cd ../common && pwd)" "$d/common"
-    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
+    cp ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h "$d/statusbar/"
     cp "$M" "$d/statusbar/MSBDNativeWindowFinder.m"
     clang "${MFLAGS[@]}" -O0 -include-pch "$W/pch.h.pch" -c "$d/statusbar/MSBDNativeWindowFinder.m" -o "$d/m11.o" 2> "$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  module did not build"; return 99; }
     [ -s "$d/cc.txt" ] && { [ -n "$q" ] || cat "$d/cc.txt"; echo "FAIL  warnings building module"; s=$((s + 1)); }

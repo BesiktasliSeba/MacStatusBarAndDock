@@ -24,6 +24,20 @@ int main(void) {
         ck(DMSMLaunchAloneIndex(icon, YES, @[@"a", @"b"], @[@1, @2], @"c") == -1, @"the tapped app is not in the stage asked for");
         ck(DMSMLaunchAloneIndex(icon, YES, @[@"a", @"b"], @[@1], @"a") == -1, @"mismatched lists");
         ck(DMSMLaunchAloneIndex(icon, YES, @[], @[], @"a") == -1, @"nothing asked");
+        // the Mac Switcher's current desktop, a launch from the Home Screen (DMMSWFromHomeAway): the windows that stay away, minimized
+        NSIndexSet *(^S)(NSArray<NSNumber *> *) = ^NSIndexSet *(NSArray<NSNumber *> *a) { NSMutableIndexSet *m = [NSMutableIndexSet indexSet]; for (NSNumber *n in a) [m addIndex:n.unsignedIntegerValue]; return m; };
+        // the 16.6 repro: Desktop 1 = Settings + Clock, neither on screen nor minimized (SpringBoard started again, the desktop not brought back)
+        ck([DMMSWFromHomeAway(YES, YES, 2, 0) isEqualToIndexSet:S(@[@1])], @"Settings comes forward alone, Clock stays away");
+        ck([DMMSWFromHomeAway(YES, YES, 2, 1) isEqualToIndexSet:S(@[@0])], @"the second window opens, the first stays away");
+        ck([DMMSWFromHomeAway(YES, YES, 2, -1) isEqualToIndexSet:S(@[@0, @1])], @"an app that is none of the desktop's windows: both stay away");
+        ck([DMMSWFromHomeAway(YES, YES, 4, 2) isEqualToIndexSet:S(@[@0, @1, @3])], @"four windows, the third opens");
+        ck(DMMSWFromHomeAway(YES, YES, 1, 0).count == 0, @"its own window alone: nothing stays away");
+        ck(DMMSWFromHomeAway(YES, YES, 0, -1).count == 0, @"an empty desktop");
+        // not from the Home Screen (the desktop is on screen), or the app's own other desktop comes: every window joins, as before
+        ck(DMMSWFromHomeAway(NO, YES, 2, 0).count == 0, @"a desktop on screen: its windows join");
+        ck(DMMSWFromHomeAway(NO, YES, 3, -1).count == 0, @"a desktop on screen, a new app: its windows join");
+        ck(DMMSWFromHomeAway(YES, NO, 3, 1).count == 0, @"the app's own other desktop comes whole");
+        ck(DMMSWFromHomeAway(NO, NO, 3, 1).count == 0, @"neither");
         printf("test-smlaunchalone: %d passed, %d failed\n", pass, fail);
         return fail ? 1 : 0;
     }

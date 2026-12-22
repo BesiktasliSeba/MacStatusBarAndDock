@@ -12,6 +12,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <notify.h>
+#import <dlfcn.h>
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #import "../../common/LineSwitch.h"
@@ -429,9 +430,17 @@ static NSUInteger DMHSIndex(NSArray *specs) {
 // With PreferenceLoader's identifier (its entry at the end of General goes while our row is there, so prefs:root=General&path=MSBD_PL_DockMagnification
 // Prefs reaches our row as it reached the entry), the line's On / Off as on 15-17, and the page from our bundle.
 #define kPLRowID @"MSBD_PL_DockMagnificationPrefs"
+// (brief 428: while our rows are in Settings' sidebar -- statusbar/macstatusbarsettings/SidebarRows18.x, by dlsym: MacStatusBarSettings loads
+//  with Settings too -- the row is there instead, handed over below; General keeps neither ours nor PreferenceLoader's entry)
+static BOOL InSidebar18(void) {
+    static BOOL (*active)(void);
+    if (!active) active = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Active");
+    return active && active();
+}
 static void InsertRow18(PSListController *page) {
     gRowID = kPLRowID;
     WatchRowValue(page);
+    if (InSidebar18()) { MSBDG18RemoveOurs(page, @[kPLRowID]); MSBDG18RemoveListed(page, kPLRowID, @"DockMagnificationPrefs"); return; }
     if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"DockMagnificationPrefs"); return; }   // (ours in; PreferenceLoader's entry out)
     Class detail = PrefsBundle() ? NSClassFromString(@"DMRootListController") : Nil;
     if (detail) MSBDG18PutInPlaceOf(page, MakeRow(detail, kPLRowID), @[@"MSBD_PL_MacStatusBarPrefs", kDesktopRowID, kWindowsRowID], kPLRowID, @"DockMagnificationPrefs");   // (after Status Bar, Desktop and Windows & Multitasking, else first)
@@ -443,7 +452,8 @@ static void InsertRow18(PSListController *page) {
     if (![specs isKindOfClass:[NSArray class]]) return specs;
     BOOL ours = NO, listed = NO;   // (ours there and PreferenceLoader's gone: nothing to do -- read from the list handed out, never asked again here)
     for (id sp in specs) if ([MSBDG18Ident(sp) isEqualToString:kPLRowID]) { if (MSBDG18IsOurs(sp)) ours = YES; else listed = YES; }
-    if (ours && !listed) return specs;
+    if (InSidebar18()) gRowList = (PSListController *)self;   // (kept: General gets our row back if the sidebar turns out not as expected)
+    if (InSidebar18() ? !ours && !listed : ours && !listed) return specs;   // (in the sidebar: nothing of ours left in General)
     // (once the list is handed out, on the next turn of the main loop; asked for again and again while it is built: one try a second at most)
     static const void *kTriedKey = &kTriedKey;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
@@ -463,6 +473,32 @@ static void General18TryInit(void) {
     if (!c) return;
     done = YES;
     if (MSBDG18PageOK(c)) %init(General18);
+}
+// (brief 428) The Dock row handed to Settings' sidebar (SidebarRows18.x), after every library is in (the main queue's first turn); the row's On /
+// Off follows the line there as in General (WatchRowValue's notifications, RefreshRowValue). Where our rows move between the sidebar and General
+// while General is open (the sidebar not as expected after all), General gets ours again or loses them.
+static void Sidebar18Hand(void) {
+    void (*provide)(NSString *, NSArray *(^)(void)) = (void (*)(NSString *, NSArray *(^)(void)))dlsym(RTLD_DEFAULT, "MSBDSidebar18Provide");
+    if (!provide || !MSBDG18Root()) return;
+    provide(@"dock", ^NSArray *{
+        Class detail = PrefsBundle() ? NSClassFromString(@"DMRootListController") : Nil;
+        return detail ? @[MakeRow(detail, kPLRowID)] : @[];
+    });
+    void (*reload)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Reload");
+    if (reload) {   // (the row's On / Off, as WatchRowValue redraws it in a list: the line's switch, Choicy, Enable Anyway)
+        static int t1 = 0, t2 = 0, t3 = 0;
+        void (^h)(int) = ^(int t) {
+            reload();
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ reload(); });
+        };
+        notify_register_dispatch("com.opa334.choicyprefs/ReloadPrefs", &t1, dispatch_get_main_queue(), h);
+        notify_register_dispatch("com.besiktasliseba.lines.apply", &t2, dispatch_get_main_queue(), h);
+        notify_register_dispatch(MSBD_UNTESTED_CHANGED, &t3, dispatch_get_main_queue(), h);
+    }
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"MSBDSidebar18Changed" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        PSListController *l = gRowList;
+        if (l && [NSStringFromClass([l class]) isEqualToString:@"PSGGeneralController"]) InsertRow18(l);
+    }];
 }
 static void General18ImageAdded(const struct mach_header *mh, intptr_t slide) {
     static atomic_int queued = 0;
@@ -486,5 +522,5 @@ static void DMHSImageAdded(const struct mach_header *mh, intptr_t slide) {
     %init;
     DMHSTryInit();
     _dyld_register_func_for_add_image(DMHSImageAdded);
-    if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
+    if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); dispatch_async(dispatch_get_main_queue(), ^{ Sidebar18Hand(); }); }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
 }

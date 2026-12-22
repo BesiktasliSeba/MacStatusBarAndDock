@@ -79,8 +79,8 @@ check "  ... once the app is up in front (its scene foreground: ours or FrontBoa
 check "  ... a copy that can't be made: a sheet says why, nothing opens" \
   "has \"\$H\" 't be opened in %@\", name, app] message:why' && awk '/if \(!ok\) \{/{k=NR} /sheetTitle:/{s=NR} /return;/{if (k && !r) r=NR} END{exit !(k && s > k && r > s)}' <<< \"\$H\""
 DL=$(fn 'static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {' $S)
-check "the URL reaches a window just opened: the scene our hook saw, else FrontBoard's own (a 16 Stage Manager window, an app starting)" \
-  "has \"\$DL\" 'id scene = DMSceneForBundle(bundleID) ?: DMFrontBoardSceneForBundle(bundleID);' && has \"\$DL\" 'if (!scene || !fg || content < 2) {' && has \"\$DL\" 'UIOpenURLAction' \
+check "the URL reaches a window just opened: the scene on an external display (iPadOS 15's desktop there), else the scene our hook saw, else FrontBoard's own (a 16 Stage Manager window, an app starting)" \
+  "has \"\$DL\" 'if (DM_EXT15) scene = MSBExt15TVSceneOf(bundleID);' && has \"\$DL\" 'if (!scene) scene = DMSceneForBundle(bundleID) ?: DMFrontBoardSceneForBundle(bundleID);' && has \"\$DL\" 'if (!scene || !fg || content < 2) {' && has \"\$DL\" 'UIOpenURLAction' \
    && { awk '/^static id DMFrontBoardSceneForBundle\(NSString \*bundleID\) \{/{a=NR} /^static void DMDeliverURLToWindow\(NSString \*bundleID, NSURL \*url, int attempt\) \{/{b=NR} END{exit !(a && b > a)}' $S \
         || { grep -q '^static id DMFrontBoardSceneForBundle(NSString \*bundleID) {' $S && grep -qxF 'MSBD_WINDOW_CORE_SHARED id DMFrontBoardSceneForBundle(NSString *bundleID);' ../statusbar/MSBDWindowCoreInternal.h; }; }"   # (1.8.9.9 split: defined before its caller as in the one file, or shared and declared in MSBDWindowCoreInternal.h)
 check "  ... a row may do something first (the Dock's Downloads stack closes itself, as its other rows do: its item menu is Finder's own); Finder's and the desktop's pass nothing" \

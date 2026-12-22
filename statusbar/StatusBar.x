@@ -206,6 +206,13 @@ static inline CGRect DMBarRect(UIView *fg, BOOL rtl, CGRect r) {   // leading co
     return r;
 }
 static inline CGRect DMBarSnapRect(UIView *fg, BOOL rtl, CGRect r) {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(fg)) {   // (the iPadOS 15 TV desktop's bar is shown at the desktop's scale)
+        CGFloat top = MSBExt15BarTop(r.origin.y);
+        r = MSBDPixelSnapRect(r, MSBExt15GridScale()); r.origin.y = top;
+        return DMBarRect(fg, rtl, r);
+    }
+#endif
     return DMBarRect(fg, rtl, MSBDPixelSnapRect(r, MSBDScreenScaleForView(fg)));
 }
 static inline CGFloat DMBarLead(UIView *fg, BOOL rtl, CGRect r) { return DMBarRect(fg, rtl, r).origin.x; }          // a rect's edge nearest the leading end
@@ -650,6 +657,9 @@ static BOOL DMAppNeedsFullScreen(NSString *bundleID) {
     DMLog([NSString stringWithFormat:@"[fullscreenonly] %@: %@ (orientations %lu, landscape only %d, portrait only %d, UIRequiresFullScreen %d, UIStatusBarHidden %d)", bundleID, needs ? @"opens full screen only" : @"can be a window", (unsigned long)orients.count, landscapeOnly, portraitOnly, requiresFull, barHidden]);
     return needs;
 }
+#if MSBD_EXT15
+BOOL MSBExt15NeedsFullScreen(NSString *bundle) { return DMAppNeedsFullScreen(bundle); }   // (Ext15Desktop.m: the iPadOS 15 TV desktop opens these full screen on the TV)
+#endif
 // Whether UIRequiresFullScreen is the only one of iPadOS's conditions for a resizable app that the app's Info.plist misses (264c, review 268 F1: the
 // Stage Manager engine turns SpringBoard's -isMedusaCapable NO into YES only then; MedusaRule.h MSBDMedusaFlagIsOnlyReason): 1 yes, 0 no (another
 // condition fails too, or the flag is not set), -1 the Info.plist cannot be read now (F4: SpringBoard's answer kept; read again after 5 s, not at every

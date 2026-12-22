@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-# check-crosspart-exports.py <source-root> [<staged-part-dir>] [--beta] [--archs arm64,arm64e]
+# check-crosspart-exports.py <source-root> [<staged-part-dir>] [--no-ext15] [--archs arm64,arm64e]
 #
 # Build-time and contract verifier for common/CrossPartAPI.h (Wave 0 Pilot):
-#   1. Parses common/CrossPartAPI.h and verifies all 63 main + 14 Desktop-beta (77 total) exports carry MSBD_EXPORT
+#   1. Parses common/CrossPartAPI.h and verifies all 63 main + 13 external desktop (tier ext15) exports carry MSBD_EXPORT
 #      (default visibility) and map to their owning library.
 #   2. Scans the entire repository (excluding .git, .theos, packages, third_party, tools) for every dlsym(...) and
 #      MSBDGuardHelper(...) call targeting an MSBD* or DMDock* symbol (resolving string-literal #define constants too),
@@ -57,7 +57,7 @@ def parse_crosspart_header(api_path):
     lines = raw.splitlines()
     pending = None
     for idx, ln in enumerate(lines, 1):
-        m_tag = re.match(r"^\s*//\s*EXPORT:\s*(\w+)\s+(\w+)\s+(main|beta)\s*$", ln)
+        m_tag = re.match(r"^\s*//\s*EXPORT:\s*(\w+)\s+(\w+)\s+(main|ext15)\s*$", ln)
         if m_tag:
             pending = (m_tag.group(1), m_tag.group(2), m_tag.group(3), idx)
             continue
@@ -128,17 +128,17 @@ def read_nm_text_exports(dylib_path, arch):
 def main():
     args = sys.argv[1:]
     if not args or "-h" in args or "--help" in args:
-        print("usage: check-crosspart-exports.py <source-root> [<staged-part-dir>] [--beta] [--archs arm64,arm64e]")
+        print("usage: check-crosspart-exports.py <source-root> [<staged-part-dir>] [--no-ext15] [--archs arm64,arm64e]")
         return 0 if ("-h" in args or "--help" in args) else 2
 
-    beta = os.environ.get("MSBD_EXT15_BETA") == "1"
+    ext15 = os.environ.get("MSBD_EXT15", "1") != "0"   # (common/ext15.mk: the build switch, 1 in every shipped build)
     archs = ["arm64", "arm64e"]
     pos = []
     i = 0
     while i < len(args):
         a = args[i]
-        if a == "--beta":
-            beta = True
+        if a == "--no-ext15":
+            ext15 = False
             i += 1
         elif a == "--archs" and i + 1 < len(args):
             archs = [x.strip() for x in args[i + 1].split(",") if x.strip()]
@@ -151,7 +151,7 @@ def main():
             i += 1
 
     if len(pos) not in (1, 2):
-        print("usage: check-crosspart-exports.py <source-root> [<staged-part-dir>] [--beta] [--archs arm64,arm64e]", file=sys.stderr)
+        print("usage: check-crosspart-exports.py <source-root> [<staged-part-dir>] [--no-ext15] [--archs arm64,arm64e]", file=sys.stderr)
         return 2
 
     src_root = os.path.abspath(pos[0])
@@ -165,11 +165,11 @@ def main():
         return 1
 
     main_syms = {s for s, v in entries.items() if v["tier"] == "main"}
-    beta_syms = {s for s, v in entries.items() if v["tier"] == "beta"}
+    ext15_syms = {s for s, v in entries.items() if v["tier"] == "ext15"}
     if len(main_syms) < 63:
         problems.append(f"CrossPartAPI.h declares only {len(main_syms)} main symbols (expected >= 63)")
-    if len(beta_syms) < 14:
-        problems.append(f"CrossPartAPI.h declares only {len(beta_syms)} beta symbols (expected >= 14)")
+    if len(ext15_syms) < 13:
+        problems.append(f"CrossPartAPI.h declares only {len(ext15_syms)} ext15 symbols (expected >= 13)")
 
     dlsym_targets = scan_repo_dlsym_targets(src_root)
     for sym, callers in sorted(dlsym_targets.items()):
@@ -177,13 +177,13 @@ def main():
             problems.append(
                 f"dlsym target '{sym}' ({', '.join(callers)}) is NOT declared in common/CrossPartAPI.h"
             )
-        elif not beta and entries[sym]["tier"] == "beta":
+        elif entries[sym]["tier"] == "ext15" and any(not c.startswith("statusbar/Ext15Desktop.m:") for c in callers):
             problems.append(
-                f"dlsym target '{sym}' ({', '.join(callers)}) is marked beta-only in CrossPartAPI.h but called in non-beta source"
+                f"dlsym target '{sym}' ({', '.join(callers)}) is the external desktop's only (tier ext15) in CrossPartAPI.h but called outside statusbar/Ext15Desktop.m"
             )
 
     if part_dir is not None:
-        active_syms = {s: v for s, v in entries.items() if v["tier"] == "main" or beta}
+        active_syms = {s: v for s, v in entries.items() if v["tier"] == "main" or ext15}
         by_dylib = {}
         for s, v in active_syms.items():
             by_dylib.setdefault(v["dylib"], []).append(s)
@@ -212,11 +212,11 @@ def main():
         return 1
 
     msg = (
-        f"crosspart-exports: PASS ({len(main_syms)} main + {len(beta_syms)} beta declared, "
+        f"crosspart-exports: PASS ({len(main_syms)} main + {len(ext15_syms)} ext15 declared, "
         f"{len(dlsym_targets)} repo dlsym targets matched"
     )
     if part_dir is not None:
-        checked_n = len(main_syms) + (len(beta_syms) if beta else 0)
+        checked_n = len(main_syms) + (len(ext15_syms) if ext15 else 0)
         msg += f", {checked_n} exports verified across {'+'.join(archs)}"
     msg += ")"
     print(msg)

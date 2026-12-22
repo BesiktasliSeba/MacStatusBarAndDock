@@ -854,6 +854,9 @@ static BOOL DMWiFiMenuWindowKeyable(id self, SEL _cmd) { return gWiFiSheet != ni
 @end
 static UIView *DMWiFiSheetHost(void) {
     for (UIView *fg in gCopies.allObjects) {
+#if MSBD_EXT15
+        if (DM_EXT15 && MSBExt15IsTVView(fg)) continue;   // (the iPadOS 15 TV desktop's bar: SpringBoard's typing never reaches a window there -- the sheet is the iPad's, whichever bar the network was picked in)
+#endif
         UIButton *b = objc_getAssociatedObject(fg, kWiFiButtonKey);
         if (b && !b.hidden && fg.window && !fg.window.hidden) return DMHostFor(fg);
     }
@@ -2873,6 +2876,9 @@ static void DMBattOpenControlCenter(UIButton *btn) {
     { id lm = DMSBManager("SBLockScreenManager"); if (DMLockUp(lm) || DMCoverSheetShown()) { DMLog(@"[battmenu] the Lock Screen or Cover Sheet is up: Control Center not opened"); return; } }
     if (DMGARefuses(@"Control Center")) return;
     DM_FEATURE_MARK("control-center-icon");
+#if MSBD_EXT15
+    if (DM_EXT15 && btn && MSBExt15IsTVView(btn)) { MSBExt15ShowControlCenter(); return; }   // (the iPadOS 15 TV desktop's bar: Control Center on the TV, as a click on the status icons there; it opened on the iPad)
+#endif
     id cc = DMControlCenterController();
     BOOL up = DMControlCenterActive();
     if (!up && (DMBattTypes(cc, @"handleIndirectStatusBarAction", "v16@0:8") || DMBattTypes(cc, @"handleIndirectStatusBarAction", "B16@0:8"))) {
@@ -4175,7 +4181,7 @@ __attribute__((noinline)) static CGFloat DMAirPodsLayoutOwnIcon(UIView *fg, CGFl
     CGFloat w = ceil(g.size.width), h = ceil(g.size.height);
     left -= 8.0 * k + w;
     BOOL rtl = DMBarRTL(fg);
-    icon.frame = DMBarRect(fg, rtl, CGRectMake(left, round(midY - h / 2.0), w, h));
+    icon.frame = DMBarRect(fg, rtl, CGRectMake(left, MSBD_BAR_TOP(fg, midY - h / 2.0), w, h));
     UIButton *btn = DMAPButton(fg);
     btn.frame = DMBarRect(fg, rtl, CGRectMake(left - 6.0 * k, 0, w + 12.0 * k, DMBarCopyHeight(fg)));
     icon.hidden = btn.hidden = NO;
@@ -5530,7 +5536,7 @@ static CGFloat DMLALayoutPills(UIView *fg, CGFloat left, CGFloat midY, CGFloat k
     BOOL onScreen = fg.window && !fg.window.hidden && fg.bounds.size.width > 300.0;
     void (^place)(DMLAPill *, CGFloat) = ^(DMLAPill *p, CGFloat w) {
         BOOL appear = p.hidden;
-        p.frame = DMBarRect(fg, rtl, CGRectMake(x, round(midY - H / 2.0), w, H));
+        p.frame = DMBarRect(fg, rtl, CGRectMake(x, MSBD_BAR_TOP(fg, midY - H / 2.0), w, H));
         p.capsule.frame = p.bounds; p.capsule.layer.cornerRadius = H / 2.0;
         if (rtl) DMLAMirrorPill(p, w);
         p.hidden = NO;
@@ -8046,6 +8052,9 @@ static BOOL DMAboutOpenAsWindow(UIView *host, BOOL classic, UIImage *picture, NS
                                 NSAttributedString *note, dispatch_block_t moreInfo) {
     UIScreen *scr = host.window.screen;
     int shipped = MSBD_ABOUT_WINDOW_SHIPPED, skipped = MSBDCrashSkipped(MSBD_ABOUT_WINDOW_PIECE) ? 1 : 0, other = (scr && scr != [UIScreen mainScreen]) ? 1 : 0;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(host)) other = 1;   // (the iPadOS 15 TV desktop's Apple menu: its host is the TV's menu window itself, whose own -window can be nil)
+#endif
     int early = shipped && !skipped && !other;
     int may = early ? (MSBDNativeMayOpen(@"About This iPad") ? 1 : 0) : 1;
     int layer = (early && may) ? (MSBDNativeHost() != nil) : 1;

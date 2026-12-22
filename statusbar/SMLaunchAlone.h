@@ -23,4 +23,21 @@ static inline NSInteger DMSMLaunchAloneIndex(NSString *label, BOOL noDesktop, NS
     }
     return other ? best : -1;
 }
+// The Mac Switcher's desktops, two or more (MacSwitcherSM.h DMMSWSMJoin): a launch joins the CURRENT desktop's windows -- every window recorded
+// there that is not minimized. With nothing on screen (the launch starts from the Home Screen) none of them is on screen either: they went with a
+// Home SpringBoard made as it builds it, or SpringBoard started again and the desktop was not brought back (no Home Screen within 20 min of the
+// start: the iPad left locked). Joined, they came back with the app -- Settings opened from the Dock at the empty Home Screen brought back the
+// window it had shared its stage with (iPadOS 16.6, 21 Dec: "Settings comes forward on Desktop 1 (1 window(s) with it)"), where with one desktop
+// the launch join's own "from the Home Screen: alone" held (DMSMJoinDesktop). From the Home Screen the app opens alone here too, and the
+// desktop's other windows stay away as minimized windows: back from the Dock or with their own app, as after a Home press.
+// fromHome: the launch starts from the Home Screen (nothing on screen); onCurrent: it opens on the iPad's current desktop (the app's own other
+// desktop comes whole, Go to the App's Desktop); count: the current desktop's windows that are not minimized; mine: the index among them of the
+// window that opens (it comes forward), -1 when it is none of them.
+// The indexes of the windows that stay away, to be marked minimized (empty: every window joins, as before).
+static inline NSIndexSet *DMMSWFromHomeAway(BOOL fromHome, BOOL onCurrent, NSUInteger count, NSInteger mine) {
+    NSMutableIndexSet *away = [NSMutableIndexSet indexSet];
+    if (!fromHome || !onCurrent) return away;
+    for (NSUInteger i = 0; i < count; i++) if ((NSInteger)i != mine) [away addIndex:i];
+    return away;
+}
 #endif

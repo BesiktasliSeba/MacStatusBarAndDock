@@ -1107,7 +1107,7 @@ static CGFloat DMMemMonLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, UIFont
     CGFloat w = ceil(sz.width), h = ceil(sz.height);
     left -= 8.0 * k + w;
     BOOL rtl = DMBarRTL(fg);
-    pill.frame = DMBarRect(fg, rtl, CGRectMake(left, round(midY - h / 2.0), w, h));
+    pill.frame = DMBarRect(fg, rtl, CGRectMake(left, MSBD_BAR_TOP(fg, midY - h / 2.0), w, h));
     btn.frame = DMBarRect(fg, rtl, CGRectMake(left - 5.0 * k, 0, w + 10.0 * k, DMBarCopyHeight(fg)));
     pill.hidden = btn.hidden = NO;
     [fg bringSubviewToFront:pill];
@@ -2654,6 +2654,9 @@ static void DMAMCmdTabActivate(id self, SEL _cmd, BOOL forward) {
     id before = DMALIvarObj(self, "_commandTabViewController");
     o_DMAMCmdTabActivate(self, _cmd, forward);
     id vc = DMALIvarObj(self, "_commandTabViewController");
+#if MSBD_EXT15
+    if (DM_EXT15 && !before && [vc isKindOfClass:[UIViewController class]]) MSBExt15CmdTabShown(vc);   // (the iPadOS 15 TV desktop: the strip shows where the pointer is)
+#endif
     if (before || !vc || !forward || !gDMAMCmdTabReady || !DMAMActiveNow() || !DMAMIsRecentsItem(DMCmdTabSelectedItem(vc))) return;
     if (!DMMSWHasMethod(object_getClass(self), @"next", @"v@:")) return;
     ((void (*)(id, SEL))objc_msgSend)(self, NSSelectorFromString(@"next"));

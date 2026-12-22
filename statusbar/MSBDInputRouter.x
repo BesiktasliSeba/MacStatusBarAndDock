@@ -551,6 +551,9 @@ static void DMPtrStart(void) {
 %hook SBCoverSheetSystemGesturesDelegate
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gr {
     UIGestureRecognizer *indirect = [self respondsToSelector:@selector(indirectPresentGestureRecognizer)] ? [self indirectPresentGestureRecognizer] : nil;   // (a private selector: guarded)
+#if MSBD_EXT15
+    if (DM_EXT15 && gr != nil && indirect && gr == indirect && MSBExt15PointerPushedTop(gr)) return NO;   // the iPadOS 15 TV desktop is up: the push at the top edge crosses to the TV, no Cover Sheet
+#endif
     if (!gStockBar && gr != nil && indirect && gr == indirect && DMBarRevealPointerPull()) return NO;   // a full-screen app that hides the bar: the push shows it over the app (BarReveal.h)
     if (!gStockBar && gr != nil && indirect && gr == indirect && DMAutoHideHandlePointerPull()) return NO;   // auto-hiding status bar: the push shows our bar instead (like macOS)
     if (gBlockPointerPull && gr != nil && indirect && gr == indirect) return NO;
@@ -2131,6 +2134,9 @@ static void DMNativeLayout(DMNativeWindow *w, NSString *name) {
 
 // ---- the front window at a layout: the Window menu's own ways ----
 static void DMLayoutFrontWindow(NSString *name, NSString *why) {
+#if MSBD_EXT15
+    if (DM_EXT15 && name.length && MSBExt15KeyPlace(@[name], NO, why)) return;   // (a custom shortcut's or KeyPilot's layout, typed in a window on the iPadOS 15 TV desktop)
+#endif
     DMNativeWindow *nw = DMNativeActiveApp();
     DMLog([NSString stringWithFormat:@"[winapi] %@: %@ for %@", why, name, nw ? (nw.title ?: @"our window") : ([DMActiveApp() bundleIdentifier] ?: @"no app")]);
     if (nw) { DMNativeLayout(nw, name); return; }
@@ -2163,6 +2169,9 @@ __attribute__((visibility("default"), used)) int MSBDKeyPilotLayoutV1(const char
         f.nativeFront = DMNativeActiveApp() != nil;
         f.engine = DMActiveEngine() != DMEngineNone || DMSMEngine();
         NSString *bundle = [DMActiveApp() bundleIdentifier];
+#if MSBD_EXT15
+        if (DM_EXT15 && MSBExt15KeyApp().length) bundle = MSBExt15KeyApp();   // (the window that would move is the one on the TV)
+#endif
         f.activeApp = bundle.length > 0;
         f.fullScreenOnly = f.activeApp && DMAppNeedsFullScreen(bundle);
     }
@@ -2736,6 +2745,14 @@ static BOOL DMWinKeyRun(size_t i) {
     if (i == lastRow && at - lastAt < 0.15) return YES;
     lastRow = i; lastAt = at;
     DM_FEATURE_MARK("window-tiling-keys");
+#if MSBD_EXT15
+    if (DM_EXT15) {   // (a window on the iPadOS 15 TV desktop has the keyboard: the key is about that window, on the TV)
+        NSMutableArray<NSString *> *slots = [NSMutableArray array];
+        if (a.kind == kMSBDWinKeyActCenter) [slots addObject:@"center"];
+        else for (int s = 0; s < a.count && s < 3; s++) if (a.slots[s]) [slots addObject:@(a.slots[s])];
+        if (MSBExt15KeyPlace(slots, a.kind == kMSBDWinKeyActPrevious, title)) return YES;
+    }
+#endif
     switch (a.kind) {
         case kMSBDWinKeyActLayout: DMLayoutFrontWindow(@(a.slots[0]), title); break;
         case kMSBDWinKeyActCenter: DMCenterFrontWindow(title); break;
@@ -3398,6 +3415,18 @@ static BOOL DMRunCommandQNow(void) {
     if (DMGARefuses(@"Command-Q")) return NO;
     static CFTimeInterval lastAt = -100.0;
     CFTimeInterval now = CACurrentMediaTime();
+#if MSBD_EXT15
+    if (DM_EXT15) {   // (the iPadOS 15 TV desktop: the keyboard is with a window there -- that app quits, as its red light does; never the app in front on the iPad)
+        NSString *tv = MSBExt15KeyApp();
+        if (tv.length) {
+            if (MSBDQuitAppKeepsCmdQ(tv.UTF8String)) return NO;
+            if (now - lastAt < 0.25) return YES;
+            lastAt = now;
+            MSBExt15CloseOnTV(tv);
+            return YES;
+        }
+    }
+#endif
     DMNativeWindow *nw = DMNativeActiveApp();
     if (nw) {
         if ([nw isKindOfClass:[DMFinderWindow class]]) return NO;   // Mac Finder does not quit on Command-Q
@@ -3446,6 +3475,9 @@ static void DMQuitInstallCmdQShortcut(void) {
         if (!DMHardwareKeyboardAttached() && !DMTestFlag("/tmp/macstatusbar-debug")) return;
         if (DMQuitCommandTabVisible()) return;
         SBApplication *fg = DMActiveApp();
+#if MSBD_EXT15
+        if (DM_EXT15 && MSBExt15KeyApp().length) {} else   // (typed in a window on the iPadOS 15 TV desktop: the app in front on the iPad has no say)
+#endif
         if (!DMNativeActiveApp() && DMQuitAppIsExcluded(fg)) return;
         if (gOverlay) DMOverlayEscape(nil);
         (void)DMRunCommandQNow();

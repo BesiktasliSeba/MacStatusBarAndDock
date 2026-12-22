@@ -3,14 +3,15 @@
 # package time (Makefile internal-stage when MSBD_WEBAPPS_SHIPPED is 1; tools/test-webapptool.sh into a scratch root). Python 3 standard library
 # only (every build slot has it). Refuses an app layer zip that is not the one applayer.lock pins, one built against another engine or from
 # another commit, and a zip whose own MANIFEST.sha256 does not match its files.
-#   stage-webapps.py <webapps/applayer> <out folder>   writes <out>/Template.app (Reynard.app of the zip without Frameworks and its own icons),
+#   stage-webapps.py <webapps/applayer> <out folder>   writes <out>/Template.app (Reynard.app of the zip without Frameworks and its own icons,
+#       its Assets.car without the pictures a web app never shows: webapps/applayer/slim-assets.py + unused-assets.txt, 429),
 #       GeckoView + GeckoView-Info.plist (the app layer's, put into each engine copy), 0-webapps.js (the engine defaults), engine-<tag>.sha256 /
 #       .codeid, ents-app / ents-helper / ents-tsjit.plist, Template.stamp (what makes a web app's bundle: a new stamp = rebuilt on upgrade),
 #       and from webapps/cookies (291b, ADD 3): 1-webapps-autoconfig.js (engine defaults naming the start-up file) + msbd-webapps.cfg (the
 #       start-up script with the bundled reject-only cookie rules put in), both put into each engine copy by msbdwebapp.
 #   stage-webapps.py --filter-cookie-rules <cookie-banner-rules-list.json> <out.json>   the opt-out cookie rules of Mozilla's list, as
 #       webapps/cookies/optout-rules.json keeps them (id, domains, cookies.optOut; no opt-in cookies, no click rules)
-import hashlib, io, json, os, stat, sys, zipfile
+import hashlib, importlib.util, io, json, os, stat, sys, zipfile
 
 def die(msg):
     sys.stderr.write("stage-webapps: %s\n" % msg)
@@ -99,6 +100,20 @@ pref("apz.wr.activate_all_scroll_frames", false);
 pref("apz.wr.activate_all_scroll_frames_when_fission", false);
 """.lstrip("\n")
 
+def slim_catalog(src, commit, data):
+    """The template's Assets.car without what a web app never shows (429). The list holds for the fork commit it was checked at, only."""
+    sys.dont_write_bytecode = True   # (nothing new in the tree: the build slots compare it file by file)
+    spec = importlib.util.spec_from_file_location("slim_assets", os.path.join(src, "slim-assets.py"))
+    m = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(m)
+    try:
+        checked, names = m.list_of(os.path.join(src, "unused-assets.txt"))
+        if checked != commit:
+            die("unused-assets.txt was checked at %s, the app layer is %s: check it again (its first lines say how)" % (checked[:12], commit[:12]))
+        return m.slim(data, names)
+    except (m.Bad, m.struct.error, IndexError, KeyError) as e:
+        die("Assets.car: %s" % (e or type(e).__name__))
+
 def stage_cookies(cookies_dir, out):
     tpl = open(os.path.join(cookies_dir, "msbd-webapps.cfg.js"), encoding="utf-8").read()
     if tpl.count("/*MSBD_RULES*/[]") != 1:
@@ -155,6 +170,7 @@ def main():
     tpl = os.path.join(out, "Template.app")
     pre = "Reynard.app/"
     n = 0
+    slimmed = None
     for zi in z.infolist():
         name = zi.filename
         if not name.startswith(pre):
@@ -173,13 +189,19 @@ def main():
             os.makedirs(dest, exist_ok=True)
             continue
         os.makedirs(os.path.dirname(dest), exist_ok=True)
+        raw = z.read(zi)
+        if rel == "Assets.car":
+            slimmed = slim_catalog(src, lock["APPLAYER_COMMIT"], raw)
+            raw = slimmed[0]
         with open(dest, "wb") as f:
-            f.write(z.read(zi))
+            f.write(raw)
         os.chmod(dest, 0o755 if mode & 0o111 else 0o644)
         n += 1
     for exe in ("Reynard", "PlugIns/Reynard Helper.appex/Reynard Helper", "ts_ptrace_jit", "Info.plist", "PlugIns/Reynard Helper.appex/Info.plist"):
         if not os.path.isfile(os.path.join(tpl, exe)):
             die("the app layer lacks Reynard.app/%s" % exe)
+    if not slimmed:
+        die("the app layer lacks Reynard.app/Assets.car")
     if os.path.exists(os.path.join(tpl, "PlugIns", "OpenIn.appex")):
         die("the app layer has OpenIn.appex (a web app has no share extension)")
     for a, b in (("Reynard.app/Frameworks/GeckoView.framework/GeckoView", "GeckoView"),
@@ -194,6 +216,7 @@ def main():
         with open(os.path.join(out, b), "wb") as f:
             f.write(raw)
         os.chmod(os.path.join(out, b), 0o755 if b == "GeckoView" else 0o644)
+    # (the stamp does not count the slimming: a web app made before it keeps its larger catalog, which shows the same, until the next app layer)
     stamp = hashlib.sha256()
     stamp.update(("format %s\napplayer %s\n" % (lock["BUNDLE_FORMAT"], lock["APPLAYER_SHA256"])).encode())
     for f in ("engine-%s.sha256" % tag, "engine-%s.codeid" % tag, "ents-app.plist", "ents-helper.plist", "ents-tsjit.plist"):
@@ -205,6 +228,7 @@ def main():
     with open(os.path.join(out, "Template.stamp"), "w") as f:
         f.write(stamp.hexdigest()[:16] + "\n")
     nrules = stage_cookies(os.path.join(os.path.dirname(os.path.abspath(src)), "cookies"), out)
+    print("stage-webapps: Assets.car %d bytes, %d names left out, %d symbols stored plain" % (len(slimmed[0]), slimmed[1], slimmed[3]))
     print("stage-webapps: Template.app (%d files), engine %s lists, stamp %s, %d cookie rules" % (n, tag, stamp.hexdigest()[:16], nrules))
 
 def lock_of_text(text):

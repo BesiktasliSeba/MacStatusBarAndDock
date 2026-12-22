@@ -116,7 +116,7 @@ if [ -z "$IA_ROOT" ]; then
     local m=$W/m$RANDOM$RANDOM
     mkdir -p "$m/statusbar" "$m/tools"
     cp -R "$R0/common" "$m/common"
-    cp ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h $W/m02/StatusBar.x ../statusbar/MSBDDebugTriggers.x "$m/statusbar/"; python3 -I m08view.py ../statusbar > "$m/statusbar/MSBDStageManager.x"   # (the Stage Manager module as one text: 1.9.0.0 splits MSBDStageManager.x into unit files)
+    cp ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDNativeWindowFinder.h ../statusbar/MacFolder.h ../statusbar/MSBDCoreInternal.h ../statusbar/Ext15Desktop.h ../statusbar/TitleBarRule.h ../statusbar/WindowSnap.h $W/m02/StatusBar.x ../statusbar/MSBDDebugTriggers.x "$m/statusbar/"; python3 -I m08view.py ../statusbar > "$m/statusbar/MSBDStageManager.x"   # (the Stage Manager module as one text: 1.9.0.0 splits MSBDStageManager.x into unit files)
     cp crashmap-rules.txt "$m/tools/"
     perl -0pi -e "$3" "$m/$2"
     local o="../$2"; [ "$2" = statusbar/StatusBar.x ] && o=$W/m02/StatusBar.x   # (Wave 2 M02: the copy's source)

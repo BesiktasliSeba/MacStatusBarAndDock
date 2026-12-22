@@ -68,9 +68,9 @@ fi
 # 4. Wiring
 fails=0
 ck() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=$((fails+1)); fi; }
-ck "the rule runs on the finished menu, right before it is shown (after the window list), and nowhere else" \
+ck "the rule runs on the finished menu, right before it is shown (after the window list), and nowhere else (the menu of the display's own bar on iPadOS 15: the same, on its own rows)" \
   "fn $X0 'static void DMOpenWindowMenu(UIButton *btn) {' > $W/wm && awk '/NSArray \\*listed = DMWindowListRows\\(\\);/{a=NR} /DMWindowMenuOnlyActing\\(items, MSBDWinMenuOnlyActing\\(namesApp, !onTV && DMNativeActiveApp\\(\\) != nil\\)\\);/{b=NR} /DMPresentMenu\\(btn, kWinLabelKey, kWinPillKey, items\\);/{c=NR} END{exit !(a && b && c && a < b && b + 1 == c)}' $W/wm \
-   && [ \$(grep -c 'DMWindowMenuOnlyActing(' $X0) = 2 ]"
+   && [ \$(grep -c 'DMWindowMenuOnlyActing(' $X0) = 3 ] && grep -A1 -F 'DMWindowMenuOnlyActing(tvItems, !has);' $X0 | grep -qF 'DMPresentMenu(btn, kWinLabelKey, kWinPillKey, tvItems);'"
 ck "our own windows' Window menu (Finder, TextEdit: always about a window) is left as it was" \
   "! fn $X0 'static void DMOpenNativeWindowMenu(UIButton *btn) {' | grep -q 'MSBDWinMenu\\|DMWindowMenuOnlyActing'"
 ck "the bar's own front: another display's bar decides by the app it names, the iPad alone by the active app" \

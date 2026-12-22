@@ -73,14 +73,14 @@ api, out = sys.argv[1], sys.argv[2]
 by_lib = {}
 pending = None
 for ln in open(api):
-    m = re.match(r"^\s*//\s*EXPORT:\s*(\w+)\s+(\w+)\s+(main|beta)\s*$", ln)
+    m = re.match(r"^\s*//\s*EXPORT:\s*(\w+)\s+(\w+)\s+(main|ext15)\s*$", ln)
     if m:
         pending = m.groups()
         continue
     if pending:
         lib, sym, tier = pending
         pending = None
-        if tier == "main":
+        if tier == "main" or os.environ.get("SYN_EXT15", "1") == "1":
             by_lib.setdefault(lib, []).append(sym)
 for lib, syms in by_lib.items():
     p = os.path.join(out, f"{lib}.c")
@@ -118,12 +118,21 @@ PY
         fi
         $CC_ALL -o "$W/syn/parts/MacStatusBarCore.dylib" "$W/syn/MacStatusBarCore.c"
 
-        # MTF 3: --beta mode catches missing MSBD_EXT15_BETA exports in DockMagnification.dylib
-        if ! python3 -I check-crosspart-exports.py "$W/syn" "$W/syn/parts" --beta $ARCH_ARG >/dev/null 2>&1; then
-            pass "caught MTF 3: --beta rejects DockMagnification missing the 14 beta exports"
+        # MTF 3: one of the external desktop's exports (tier ext15) missing in DockMagnification.dylib; a build without that desktop
+        # (--no-ext15, make MSBD_EXT15=0) does not ask for them
+        grep -v 'MSBDDownloadsRecent' "$W/syn/DockMagnification.c" > "$W/syn/DockMagnification_x.c"
+        $CC_ALL -o "$W/syn/parts/DockMagnification.dylib" "$W/syn/DockMagnification_x.c"
+        if ! python3 -I check-crosspart-exports.py "$W/syn" "$W/syn/parts" $ARCH_ARG >/dev/null 2>&1; then
+            pass "caught MTF 3: DockMagnification without MSBDDownloadsRecent (tier ext15)"
         else
-            fail "missed MTF 3: --beta did not catch missing beta exports"
+            fail "missed MTF 3: a missing ext15 export"
         fi
+        if python3 -I check-crosspart-exports.py "$W/syn" "$W/syn/parts" --no-ext15 $ARCH_ARG >/dev/null 2>&1; then
+            pass "a build without the external desktop (--no-ext15) does not ask for its exports"
+        else
+            fail "--no-ext15 still asks for the external desktop's exports"
+        fi
+        $CC_ALL -o "$W/syn/parts/DockMagnification.dylib" "$W/syn/DockMagnification.c"
 
         # MTF 4: removing MSBD_EXPORT from a prototype in CrossPartAPI.h
         sed 's/^MSBD_EXPORT void MSBDOpenLatestSpringBoardCrashReport/void MSBDOpenLatestSpringBoardCrashReport/' "$ROOT/common/CrossPartAPI.h" > "$W/syn/common/CrossPartAPI.h"

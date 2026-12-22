@@ -275,6 +275,71 @@ ok_pin_noinline = ('__attribute__((noinline)) static BOOL DMPinTouchInsideHigher
 check(ok_pin_noinline, 'Pin Window\'s tap/click helpers under transparent Stage Manager hooks are __attribute__((noinline)) so release builds cannot inline them into transparent frames')
 sys.exit(1 if bad else 0)
 PY
+echo "== the TV desktop's pass-through of -[SpringBoard sendEvent:] (MacDesktop (Beta), statusbar/Ext15Desktop.m) in the rules"
+# hSendEvent is hooked once Extend to External Display has been on in that SpringBoard and stays for its life, so it is on nearly every touch stack:
+# transparent, as the TV panel's DMDispPanelSendEvent above, or a crash in Apple's code under it is pinned on the TV desktop and turns it off. Its
+# scroll work is its own out-of-line function, which stays the TV desktop's. The rule ends in "ext15": left out with the extendDisplay15 rules when
+# the build has no TV desktop (MSBD_CRASHMAP_EXT15=0, Ext15Desktop.m compiles empty; a rule that matches no function stops the build). The answers
+# come from make-crashmap.py's own code (sym before sec before file).
+ext15pass() {   # $1 the rules, $2 make-crashmap.py, $3 Ext15Desktop.m
+  python3 -I - "$1" "$2" "$3" <<'PY'
+import glob, os, re, sys
+rules_p, mk_p, e15_p = sys.argv[1:4]
+src = open(mk_p).read().rstrip()
+assert src.endswith('main()'); g = {'__name__': 'e15'}; exec(compile(src[:-len('main()')], mk_p, 'exec'), g)
+bad = 0
+def check(ok, what):
+    global bad
+    print(('PASS  ' if ok else 'FAIL  ') + what)
+    if not ok: bad += 1
+def load(flag):   # the rules as a build loads them: MSBD_CRASHMAP_EXT15 unset (a debug build's map), 1 (the beta's), 0 (no TV desktop)
+    if flag is None: os.environ.pop('MSBD_CRASHMAP_EXT15', None)
+    else: os.environ['MSBD_CRASHMAP_EXT15'] = flag
+    targets, images, rules, titles = g['load_rules'](rules_p)
+    fb = object()
+    def of(image, name, fname='Ext15Desktop.m'):
+        t = g['classify'](image, name, fname, '', rules, fb, [0] * len(rules))
+        return None if t is fb else t
+    return targets, rules, of
+names = ('_hSendEvent', 'hSendEvent', '_MSBExt15ScrollEvent', '_hToggleSearch', '_hSendEventX', '_XhSendEvent')
+for flag in (None, '1'):
+    targets, rules, of = load(flag)
+    got = [of('MacStatusBarCore', n) for n in names]
+    check(got == ['transparent'] * 2 + ['extendDisplay15'] * 4, 'with the TV desktop (MSBD_CRASHMAP_EXT15 %s): hSendEvent is passed over (on every touch stack), its scroll work (MSBExt15ScrollEvent) and the rest of Ext15Desktop.m stay Extend to External Display\'s, a longer name is not passed over (got %s)' % (flag or 'unset', got))
+check(of('DockMagnification', '_hSendEvent', 'Other.m') != 'transparent', '  ... the rule is MacStatusBarCore\'s only')
+targets, rules, of = load('0')
+named = [r[2].pattern for r in rules if r[2].search('_hSendEvent')]
+check('extendDisplay15' not in targets and not named and of('MacStatusBarCore', '_hSendEvent') is None,
+      'without the TV desktop (MSBD_CRASHMAP_EXT15=0): no rule names hSendEvent, so a build whose Ext15Desktop.m is empty does not stop on a rule that matches no function (got %s)' % named)
+e15 = open(e15_p).read()
+defs = re.findall(r'^static void hSendEvent\(id self, SEL _cmd, UIEvent \*event\) \{[^\n]*\n(.*?)^\}', e15, re.M | re.S)
+body = [l.strip() for l in defs[0].split('\n') if l.strip()] if len(defs) == 1 else defs
+check(body == ['if (gMSBExt15Armed && event && (long)event.type == 10 && MSBExt15ScrollEvent(event)) return;', 'oSendEvent(self, _cmd, event);']
+      and re.search(r'^__attribute__\(\(noinline\)\) BOOL MSBExt15ScrollEvent\(UIEvent \*event\) \{', e15, re.M) is not None,
+      '  ... hSendEvent only passes the event on, its scroll work is MSBExt15ScrollEvent, kept out of line: a transparent frame hides none of the TV desktop\'s own code (got %s)' % body)
+other = [p for p in glob.glob('../statusbar/**/*.[mxhc]', recursive=True) + glob.glob('../common/**/*.[mxhc]', recursive=True)
+         if os.path.basename(p) != 'Ext15Desktop.m' and re.search(r'\bhSendEvent\s*\([^;)]*\)\s*\{', open(p, errors='ignore').read())]
+check(not other, '  ... and the name is the TV desktop\'s alone: no other function hSendEvent in the status bar\'s or the common sources (got %s)' % other)
+sys.exit(1 if bad else 0)
+PY
+}
+ext15pass crashmap-rules.txt make-crashmap.py ../statusbar/Ext15Desktop.m || fails=1
+# made to fail: the rule taken out (the hook is the TV desktop's again), the rule without "ext15" or make-crashmap.py without its skip (a build
+# without the TV desktop keeps a rule that matches nothing), the rule without its anchors (it takes longer names), the scroll work let inline
+M4=$(mktemp -d)
+grep -v '^sym MacStatusBarCore ^_\*hSendEvent\$ ' crashmap-rules.txt > "$M4/norule.txt"
+sed 's/^\(sym MacStatusBarCore ^_\*hSendEvent\$ transparent\) ext15$/\1/' crashmap-rules.txt > "$M4/noflag.txt"
+sed 's/^sym MacStatusBarCore ^_\*hSendEvent\$ transparent ext15$/sym MacStatusBarCore hSendEvent transparent ext15/' crashmap-rules.txt > "$M4/wide.txt"
+sed "s/ or f\[4:\] == \['ext15'\])/)/" make-crashmap.py > "$M4/noskip.py"
+sed 's/^__attribute__((noinline)) BOOL MSBExt15ScrollEvent(UIEvent \*event) {/BOOL MSBExt15ScrollEvent(UIEvent *event) {/' ../statusbar/Ext15Desktop.m > "$M4/inline.m"
+for c in "norule R $M4/norule.txt" "noflag R $M4/noflag.txt" "wide R $M4/wide.txt" "noskip P $M4/noskip.py" "inline E $M4/inline.m"; do
+  read -r m k f <<< "$c"; R=crashmap-rules.txt; P=make-crashmap.py; E=../statusbar/Ext15Desktop.m
+  case $k in R) o=$R; R=$f;; P) o=$P; P=$f;; E) o=$E; E=$f;; esac
+  if cmp -s "$o" "$f"; then echo "FAIL  made to fail ($m): the change did not apply"; fails=1
+  elif ext15pass "$R" "$P" "$E" >/dev/null; then echo "FAIL  made to fail ($m): the check still passes"; fails=1
+  else echo "PASS  made to fail ($m): the check fails"; fi
+done
+rm -rf "$M4"
 echo "== Window Tiling Shortcuts and Custom Shortcuts in the rules (review of 1.8.7: on for new installs, no rule named them; crashmap-keys-check.py)"
 python3 -I crashmap-keys-check.py crashmap-rules.txt .. || fails=1
 # made to fail: the rules without either switch's sym rule, with the file rule the review first suggested (it takes the title bar's records), without

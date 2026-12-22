@@ -149,6 +149,12 @@ static int gPresenting;
 @end
 static _UIKeyboardArbiter *gArb;
 
+// (The external display on iPadOS 15: the pass skips a stage whose app is on that display. The switch is off in these runs and no app is there, so
+//  the line never skips; tools/test-ext15r6.sh checks the line itself.)
+static BOOL gMSBExt15Armed = NO;
+#define DM_EXT15 gMSBExt15Armed
+static BOOL MSBExt15BundleOnTV(NSString *bundle) { (void)bundle; return NO; }
+
 // The window in front asking for the keys (MSBDWindowState.x DMFrontWindowTakesKeys, FrontWindowKeys.h: its own Mac test is test-frontwindowkeys):
 // the pass's call when an app comes to the front, recorded as "app<the gate's list"
 static NSMutableArray<NSString *> *gFrontAsks;

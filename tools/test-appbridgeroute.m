@@ -31,11 +31,14 @@ static void pure(void) {
     ok(MSBDABReportKind(r) == MSBDABRepDropped && MSBDABReportValue(r) == (1 | (77 << 12)), @"pure: report word kind and value roundtrip");
 
     BOOL answers = MSBDABWantsAnswer(MSBDABChanEditAsk, 0) && MSBDABWantsAnswer(MSBDABChanMenusAsk, 0)
-                && MSBDABWantsAnswer(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDropOver)) && MSBDABWantsAnswer(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDrop));
-    ok(answers, @"pure: queries, drop hover and drop perform expect a response");
+                && MSBDABWantsAnswer(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDropOver)) && MSBDABWantsAnswer(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDrop))
+                && MSBDABWantsAnswer(MSBDABChanKeyboardPill, (1ULL << 32));
+    ok(answers, @"pure: queries, drop hover, drop perform and keyboard-pill menu ask expect a response");
     BOOL none = YES;
     for (unsigned long ch = MSBDABChanResign; ch <= MSBDABChanMenuAct; ch++) if (ch != MSBDABChanEditAsk && ch != MSBDABChanMenusAsk && MSBDABWantsAnswer(ch, 0)) none = NO;
-    ok(none && !MSBDABWantsAnswer(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDropLeft)), @"pure: commands and drop left expect no response by default");
+    ok(none && !MSBDABWantsAnswer(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDropLeft))
+       && !MSBDABWantsAnswer(MSBDABChanKeyboardPill, (2ULL << 32)) && !MSBDABWantsAnswer(MSBDABChanKeyboardPill, (3ULL << 32)),
+       @"pure: commands, drop left and keyboard-pill leaf/mic actions expect no response by default");
     ok(MSBDABAnswerWait(MSBDABChanFinderDrop, MSBDABDropWord(1, 1, MSBDABDrop)) == 6.0 && MSBDABAnswerWait(MSBDABChanMenusAsk, 0) == 3.0 && MSBDABAnswerWait(MSBDABChanEditAsk, 0) == 2.0,
        @"pure: response timeouts (drop 6 s, menus 3 s, others 2 s)");
     ok(MSBDABClosingReport(MSBDABChanFinderDrop, MSBDABDropWord(0, 0, MSBDABDropOver)) == MSBDABRepProposal && MSBDABClosingReport(MSBDABChanFinderDrop, MSBDABDropWord(0, 0, MSBDABDrop)) == MSBDABRepDropped
@@ -45,12 +48,24 @@ static void pure(void) {
     ok(sendable == 1 && MSBDABMaySend(true, true, true), @"pure: MSBDABMaySend requires valid AND active AND sendActions: (1 of 8)");
 
     BOOL acc = YES;
-    for (unsigned long ch = MSBDABChanResign; ch <= MSBDABChanFinderDrop; ch++) acc = acc && MSBDABAccept(ch, true, true, 0) && MSBDABAccept(ch, true, true, MSBD_AB_MAX_DATA);
+    for (unsigned long ch = MSBDABChanResign; ch <= MSBDABChanKeyboardPill; ch++) acc = acc && MSBDABAccept(ch, true, true, 0) && MSBDABAccept(ch, true, true, MSBD_AB_MAX_DATA);
     ok(acc, @"pure: every iPad channel accepted in an app process on an app scene within cap");
     BOOL refused = !MSBDABAccept(MSBDABChanPaste, false, true, 10) && !MSBDABAccept(MSBDABChanPaste, true, false, 10) && !MSBDABAccept(MSBDABChanPaste, true, true, MSBD_AB_MAX_DATA + 1)
-                && !MSBDABAccept(MSBDABChanTVTouch, true, true, 0) && !MSBDABAccept(MSBDABChanTVScroll, true, true, 0) && !MSBDABAccept(0, true, true, 0) && !MSBDABAccept(15, true, true, 0) && !MSBDABAccept(31, true, true, 0);
+                && !MSBDABAccept(MSBDABChanTVTouch, true, true, 0) && !MSBDABAccept(MSBDABChanTVScroll, true, true, 0) && !MSBDABAccept(0, true, true, 0) && !MSBDABAccept(15, true, true, 0) && !MSBDABAccept(32, true, true, 0);
     ok(refused, @"pure: rejected in extensions, non-app scene roles, over cap, TV channels and unknown channels");
-    ok(MSBDABChannelKnown(MSBDABChanTVTouch) && MSBDABChannelKnown(MSBDABChanTVLook) && !MSBDABChannelKnown(4) && !MSBDABChannelKnown(31), @"pure: known channels include reserved TV 1-3");
+    ok(MSBDABChannelKnown(MSBDABChanTVTouch) && MSBDABChannelKnown(MSBDABChanTVLook) && MSBDABChannelKnown(MSBDABChanKeyboardPill) && !MSBDABChannelKnown(4) && !MSBDABChannelKnown(32), @"pure: known channels include reserved TV 1-3 and keyboard pill 31");
+
+    // The external display's channels (iPadOS 15): a rule of their own
+    BOOL tv = MSBDABAcceptTV(MSBDABChanTVScroll, ~0ULL, true, true, true);
+    for (int k = MSBDABTVClick; k <= MSBDABTVLeft; k++) tv = tv && MSBDABAcceptTV(MSBDABChanTVTouch, MSBDABDropWord(12.25, 900.5, k), true, true, true);
+    ok(tv, @"pure: the display's touch kinds and its scroll accepted in an app process on an app scene on iPadOS 15");
+    BOOL tvno = !MSBDABAcceptTV(MSBDABChanTVTouch, MSBDABDropWord(1, 1, 0), true, true, true) && !MSBDABAcceptTV(MSBDABChanTVTouch, MSBDABDropWord(1, 1, 9), true, true, true) && !MSBDABAcceptTV(MSBDABChanTVTouch, MSBDABDropWord(1, 1, 255), true, true, true)
+             && !MSBDABAcceptTV(MSBDABChanTVLook, MSBDABDropWord(1, 1, 1), true, true, true) && !MSBDABAcceptTV(0, MSBDABDropWord(1, 1, 1), true, true, true);
+    for (unsigned long ch = MSBDABChanResign; ch <= MSBDABChanFinderDrop; ch++) tvno = tvno && !MSBDABAcceptTV(ch, MSBDABDropWord(1, 1, 1), true, true, true);
+    for (int m = 0; m < 7; m++) tvno = tvno && !MSBDABAcceptTV(MSBDABChanTVTouch, MSBDABDropWord(1, 1, 1), m & 1, m & 2, m & 4) && !MSBDABAcceptTV(MSBDABChanTVScroll, 0, m & 1, m & 2, m & 4);
+    ok(tvno, @"pure: the display's messages refused for other kinds and channels, in extensions, on other scene roles and off iPadOS 15");
+    uint64_t rw = MSBDABReportWord(MSBDABRepText, 1u | (82u << 1));
+    ok(MSBDABReportKind(rw) == MSBDABRepText && MSBDABReportValue(rw) == (1u | (82u << 1)) && MSBDABRepText != MSBDABRepProposal && MSBDABRepText != MSBDABRepDropped, @"pure: the text answer's word carries the beam and its length, apart from the drop's answers");
 
     // Pre-update process compatibility rule
     BOOL preOK = MSBDABProcPredatesInstall(412, 1000, 2000, false) && MSBDABProcPredatesInstall(412, 2000, 2000, false) && MSBDABProcPredatesInstall(412, 2001, 2000, false);

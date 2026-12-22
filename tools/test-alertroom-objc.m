@@ -9,13 +9,20 @@
 //   - portrait (the two spaces agree), another screen, or a plain UIWindow: UIKit's own conversion;
 //   - UIKit's own computation (the alert's _UIKeyboardLayoutAlignmentView, Mac Catalyst's UIKitCore, run when present): it converts with the
 //     window's convertRect:fromCoordinateSpace: from screen.coordinateSpace; a plain window leaves no room, ours puts the keyboard at the bottom edge;
+//   - frames of no height right after the docked keyboard (1.9.2; the numbers logged on iPadOS 16.7.7): within MSBD_ALERT_SLIVER_S, with no
+//     "will hide", they stand for that keyboard (also in UIKit's own computation); later, from "will hide" on, after a keyboard in the turned
+//     space, a point off, CGRectZero, or in portrait: UIKit's own;
 //   - the class is made once, and an alert window goes away with its alert (no observer keeps it).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <stdio.h>
 #include <math.h>
+#include <unistd.h>
 #include "../common/AlertQueue.h"
+#ifndef MSBD_ALERT_SLIVER_S
+#define MSBD_ALERT_SLIVER_S 0.5   // (a tree without the 1.9.2 rule: the same wait)
+#endif
 
 // UIKit's own computation of the room under an alert (the alert's _UIKeyboardLayoutAlignmentView; private, present in Mac Catalyst's UIKitCore).
 @interface NSObject (ARUIKit)
@@ -98,6 +105,10 @@ static void post(NSString *name, CGRect beginIface, CGRect endIface) {
 }
 static void postRaw(NSString *name, CGRect begin, CGRect end) {   // (the numbers as given: logged frames, frames in the turned space)
     [[NSNotificationCenter defaultCenter] postNotificationName:name object:nil userInfo:@{
+        UIKeyboardFrameBeginUserInfoKey: [NSValue valueWithCGRect:begin], UIKeyboardFrameEndUserInfoKey: [NSValue valueWithCGRect:end] }];
+}
+static void postOther(NSString *name, CGRect begin, CGRect end) {   // (another app's keyboard: "is local" no)
+    [[NSNotificationCenter defaultCenter] postNotificationName:name object:nil userInfo:@{ UIKeyboardIsLocalUserInfoKey: @NO,
         UIKeyboardFrameBeginUserInfoKey: [NSValue valueWithCGRect:begin], UIKeyboardFrameEndUserInfoKey: [NSValue valueWithCGRect:end] }];
 }
 static NSString *privName(void) {
@@ -216,6 +227,121 @@ int main(void) { @autoreleasepool {
         CHECK(same([w convertRect:pDocked fromCoordinateSpace:gIface], pDocked) && gLastSpace == (id)gIface, "portrait: the spaces agree, UIKit's own conversion");
         [w convertRect:logged[1].seen fromCoordinateSpace:gIface];   // (kept in landscape above; the iPad turned to portrait with the alert up)
         CHECK(gLastSpace == (id)gIface, "portrait after landscape: a frame kept in landscape is UIKit's own once the spaces agree");
+        // the numbers logged on iPadOS 16.7.7 (9.7-inch, 1.9.1.1 RC 5, F1): in each landscape the docked keyboard's frame comes in the scene's space,
+        // then two frames of no height with no "will hide" ({0, 1024, 768, 0} and {0, 768, 1024, 0}, 7 to 290 ms later) while the keyboard stays
+        // docked; read as they are, UIKit's alert sat in the middle behind the keyboard. Right after the docked keyboard they stand for it.
+        struct { int turn; CGRect seen, below; } logged16[] = { { 1, { { 0, 0 }, { 408, 1024 } }, { { 0, 1024 }, { 408, 1024 } } },
+                                                                { 3, { { 360, 0 }, { 408, 1024 } }, { { 360, 1024 }, { 408, 1024 } } } };
+        const CGRect sliverA = CGRectMake(0, 1024, 768, 0), sliverB = CGRectMake(0, 768, 1024, 0), want16 = CGRectMake(0, 360, 1024, 408);
+        for (unsigned i = 0; i < sizeof(logged16) / sizeof(logged16[0]); i++) {
+            world(logged16[i].turn, 1024, 768);
+            CGRect seen = logged16[i].seen;
+            postRaw(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            CGRect got = [w convertRect:seen fromCoordinateSpace:gIface];
+            CHECK(same(got, want16) && gLastSpace == (id)gFixed, "16.7.7 numbers, turn %d: the docked keyboard %s comes to %s", logged16[i].turn,
+                  NSStringFromCGRect(seen).UTF8String, NSStringFromCGRect(got).UTF8String);
+            // (Begin as UIKit gives it, the frame before; and CGRectZero, a Begin that tells nothing)
+            postRaw(UIKeyboardWillChangeFrameNotification, i ? CGRectZero : seen, sliverA);
+            postRaw(UIKeyboardWillChangeFrameNotification, i ? CGRectZero : sliverA, sliverB);
+            for (int s = 0; s < 2; s++) {
+                CGRect sl = s ? sliverB : sliverA, g = [w convertRect:sl fromCoordinateSpace:gIface];
+                CHECK(same(g, want16) && gLastSpace == (id)gFixed && MSBDAlertRoomAbove(g, 768) >= alertH + barH,
+                      "16.7.7 numbers, turn %d: the no-height frame %s right after it stands for the docked keyboard: %s (room %.0f)", logged16[i].turn,
+                      NSStringFromCGRect(sl).UTF8String, NSStringFromCGRect(g).UTF8String, MSBDAlertRoomAbove(g, 768));
+            }
+            if (i == 0 && K && [K respondsToSelector:@selector(_frameInBoundsForKeyboardFrame:inView:)]) {   // (UIKit's own computation)
+                gSceneOn = NO;
+                w.frame = CGRectMake(0, 0, 1024, 768);
+                UIView *oc = [[UIView alloc] initWithFrame:w.bounds];
+                [w addSubview:oc];
+                gSceneOn = YES;
+                CGRect kb = [(id)K _frameInBoundsForKeyboardFrame:sliverB inView:oc];
+                CHECK(same(kb, want16) && MSBDAlertRoomAbove(kb, 768) >= alertH + barH, "16.7.7 numbers, UIKit's own computation, our alert window: the no-height frame gives the docked keyboard, room %.0f (keyboard %s)",
+                      MSBDAlertRoomAbove(kb, 768), NSStringFromCGRect(kb).UTF8String);
+                gSceneOn = NO;
+                [oc removeFromSuperview];
+                gSceneOn = YES;
+            }
+            [w convertRect:CGRectOffset(sliverB, 1, 0) fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: a rect a point off the no-height frame is UIKit's own", logged16[i].turn);
+            [w convertRect:CGRectZero fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: CGRectZero is still UIKit's own", logged16[i].turn);
+            postRaw(UIKeyboardWillChangeFrameNotification, seen, CGRectZero);
+            [w convertRect:CGRectZero fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: CGRectZero brought right after the docked keyboard is still UIKit's own", logged16[i].turn);
+            // the keyboard going away: from "will hide" on, a no-height frame is UIKit's own (also the ones seen before, and one "will hide" brings)
+            postRaw(UIKeyboardWillHideNotification, seen, logged16[i].below);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: after \"will hide\" the no-height frame seen before is UIKit's own", logged16[i].turn);
+            postRaw(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            postRaw(UIKeyboardWillHideNotification, seen, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: a no-height frame \"will hide\" brings is UIKit's own", logged16[i].turn);
+            postRaw(UIKeyboardWillChangeFrameNotification, seen, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: a no-height frame after \"will hide\" with no docked keyboard since is UIKit's own", logged16[i].turn);
+            // another app's keyboard (a minimized window with a focused field) going away at the turn: not ours, which stays docked
+            for (int s = 0; s < 2; s++) {   // (its "will hide" first, then the frames; and only its "will hide")
+                postRaw(UIKeyboardWillHideNotification, seen, logged16[i].below);
+                postRaw(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+                postOther(UIKeyboardWillHideNotification, sliverA, sliverB);
+                if (s == 0) postOther(UIKeyboardWillChangeFrameNotification, sliverB, sliverA);
+                CGRect sl = s == 0 ? sliverA : sliverB, g = [w convertRect:sl fromCoordinateSpace:gIface];
+                CHECK(same(g, want16) && gLastSpace == (id)gFixed, "16.7.7 numbers, turn %d: %s stands for the docked keyboard: %s", logged16[i].turn,
+                      s == 0 ? "a no-height frame after another app's \"will hide\"" : "a no-height frame another app's \"will hide\" brings", NSStringFromCGRect(g).UTF8String);
+            }
+            // ... however late it comes (16.6, 11-inch, turn 3: 0.8 s after the docked keyboard), and a frame with a size of its own changes nothing here
+            usleep((useconds_t)((MSBD_ALERT_SLIVER_S + 0.15) * 1e6));
+            postOther(UIKeyboardWillShowNotification, sliverA, sliverA);
+            CHECK(same([w convertRect:sliverA fromCoordinateSpace:gIface], want16) && gLastSpace == (id)gFixed, "16.6: another app's no-height frame %.2f s after our docked keyboard stands for it, turn %d",
+                  MSBD_ALERT_SLIVER_S + 0.15, logged16[i].turn);
+            postOther(UIKeyboardWillChangeFrameNotification, CGRectZero, CGRectMake(200, 300, 700, 260));   // (fits only as given: the turned space)
+            postOther(UIKeyboardWillShowNotification, sliverA, sliverB);
+            CHECK(same([w convertRect:sliverB fromCoordinateSpace:gIface], want16) && gLastSpace == (id)gFixed, "16.6: ... also after another app's floating keyboard, turn %d", logged16[i].turn);
+            postRaw(UIKeyboardWillHideNotification, seen, logged16[i].below);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: ... until our own \"will hide\"", logged16[i].turn);
+            // another app's docked keyboard: its own "will hide" ends it, and nothing stands for it late
+            postOther(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            postOther(UIKeyboardWillHideNotification, seen, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "another app's docked keyboard goes with its own \"will hide\", turn %d", logged16[i].turn);
+            postOther(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            usleep((useconds_t)((MSBD_ALERT_SLIVER_S + 0.15) * 1e6));
+            postOther(UIKeyboardWillChangeFrameNotification, seen, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "a no-height frame long after another app's docked keyboard is UIKit's own, turn %d", logged16[i].turn);
+            postOther(UIKeyboardWillHideNotification, seen, logged16[i].below);
+            // another app's docked keyboard, then ours: ours counts
+            postOther(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            postRaw(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            postOther(UIKeyboardWillHideNotification, seen, sliverB);
+            CHECK(same([w convertRect:sliverB fromCoordinateSpace:gIface], want16) && gLastSpace == (id)gFixed, "our docked keyboard after another app's: the other app's \"will hide\" does not end it, turn %d", logged16[i].turn);
+            postRaw(UIKeyboardWillHideNotification, seen, logged16[i].below);
+            // a keyboard in the turned space in between (a floating one): UIKit's own
+            postRaw(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            postRaw(UIKeyboardWillChangeFrameNotification, seen, CGRectMake(200, 300, 700, 260));   // (fits only as given: the turned space)
+            postRaw(UIKeyboardWillChangeFrameNotification, CGRectZero, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: a no-height frame after a floating keyboard is UIKit's own", logged16[i].turn);
+            // later than MSBD_ALERT_SLIVER_S after the docked keyboard: UIKit's own (also for a no-height frame that stood for it before)
+            postRaw(UIKeyboardWillChangeFrameNotification, logged16[i].below, seen);
+            postRaw(UIKeyboardWillChangeFrameNotification, CGRectZero, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gFixed, "16.7.7 numbers, turn %d: (set-up) the no-height frame stands for the docked keyboard", logged16[i].turn);
+            usleep((useconds_t)((MSBD_ALERT_SLIVER_S + 0.15) * 1e6));
+            postRaw(UIKeyboardWillChangeFrameNotification, CGRectZero, sliverB);
+            [w convertRect:sliverB fromCoordinateSpace:gIface];
+            CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, turn %d: a no-height frame %.2f s after the docked keyboard is UIKit's own", logged16[i].turn, MSBD_ALERT_SLIVER_S + 0.15);
+            postRaw(UIKeyboardWillHideNotification, seen, logged16[i].below);
+        }
+        // portrait (the spaces agree): a no-height frame right after the docked keyboard is UIKit's own
+        world(0, 768, 1024);
+        post(UIKeyboardWillChangeFrameNotification, CGRectMake(0, 1024, 768, 313), CGRectMake(0, 711, 768, 313));
+        postRaw(UIKeyboardWillChangeFrameNotification, CGRectZero, sliverA);
+        [w convertRect:sliverA fromCoordinateSpace:gIface];
+        CHECK(gLastSpace == (id)gIface, "16.7.7 numbers, portrait: a no-height frame is UIKit's own");
+        postRaw(UIKeyboardWillHideNotification, CGRectMake(0, 711, 768, 313), CGRectMake(0, 1024, 768, 313));
         // not a number, no size
         world(3, 1194, 834);
         [w convertRect:CGRectMake(NAN, 0, 398, 1194) fromCoordinateSpace:gIface];

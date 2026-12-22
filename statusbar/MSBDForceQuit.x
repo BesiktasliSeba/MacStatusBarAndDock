@@ -277,6 +277,12 @@ MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
     bundleID = DMSMKeyBundle(bundleID);
     if (!bundleID.length) return;
     if (DMGARefuses([@"force quit " stringByAppendingString:bundleID])) return;   // (the app Guided Access keeps the iPad in, or any other)
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop: an app whose window is on the TV is closed the way its red light closes it -- its scene goes back to the iPad's
+    //  display first, then this function runs again for it, 0.25 s later, when it is no longer on the TV. Quit here directly, the app was ended
+    //  with its scene still on the TV's display: Force Quit seemed to do nothing, and the app could open empty until a respring)
+    if (DM_EXT15 && MSBExt15BundleOnTV(bundleID)) { DMLog([NSString stringWithFormat:@"[action] force quit %@: on the TV desktop, closed there first", bundleID]); MSBExt15CloseOnTV(bundleID); return; }
+#endif
     if (DMWaitForContextMenu([@"force quit " stringByAppendingString:bundleID], ^{ DMForceQuitBundle(bundleID); })) return;
     // (Stage Manager as the engine: a strip a swipe brought out goes first, and the force quit runs once Stage Manager no longer presents it. Its
     //  windows leave their stages, hidden ones too (DMSMTakeOutOfHiddenStages: the very stages the strip shows as cards), and the app's stage is
@@ -371,6 +377,9 @@ MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
     }
 }
 MSBD_WINDOW_CORE_SHARED void DMForceQuit(SBApplication *app) { DMForceQuitBundle([app bundleIdentifier]); }
+#if MSBD_EXT15
+void MSBExt15ForceQuitBundle(NSString *bundle) { DMForceQuitBundle(bundle); }   // (Ext15Desktop.m: red on a TV window)
+#endif
 
 static NSString *DMQuitAppExecPath(SBApplication *app) {
     id info = app ? DMCall(app, @"info") : nil;
