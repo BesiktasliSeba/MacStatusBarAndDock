@@ -5,7 +5,8 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 ## 1.9.2
 
 ### New
-- Experimental and off by default: a Mac desktop on a TV or monitor for iPadOS 15. iPadOS 15 itself only mirrors the iPad there. With the Aerial window engine and Extend to External Display in Settings > Desktop, under Displays, the TV gets its own menu bar, Dock, Mac Switcher and app windows, while the iPad keeps its own. As far as I know, it's the first tweak that does this on iPadOS 15. You need a mouse or trackpad for it, and a hardware keyboard to type there. Thanks to Duy Tran (khanhduytran0), whose work inspired me to do this.
+- **Full-screen extended display on iPadOS 15:** connect a TV or monitor and it's now a second screen, filled edge to edge, with a Mac desktop of its own: menu bar, Dock, Mac Switcher and app windows. Use apps there in windows or full screen while you use other apps on the iPad. As far as I know, it's the first tweak that does this on iPadOS 15.
+- To use it, choose the Aerial window engine and turn on Extend to External Display in Settings > Desktop, under Displays. It's experimental and off by default. You need a mouse or trackpad, and a hardware keyboard to type there. Thanks to Duy Tran (khanhduytran0), whose work inspired me to do this.
 - Windows on that desktop snap, tile and resize like the ones on the iPad, and come back after a respring or when you connect the display again.
 - The TV can have several desktops. Its Mac Switcher shows them at the top: add one with +, click one to go there, or drag a window onto it. Right-click an app in the TV's Dock for its windows, Move to iPad and Quit.
 - If you used the MacDesktop beta, this version replaces it and keeps your settings.

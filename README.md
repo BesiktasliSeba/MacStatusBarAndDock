@@ -71,10 +71,10 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 
 The Mac look is on right after install, and most features have their own switch. Some extras start off, such as Charge Limit, the Mac Switcher, the auto-hiding menu bar, seconds in the clock, tinted resize handles, the keyboard extras and the Lock Screen options. The [Settings reference](./docs/settings.md) shows how each switch starts.
 
-### Mac desktop on an external display (iPadOS 15, Experimental)
+### Full-screen extended display (iPadOS 15, Experimental)
 
-- iPadOS 15 itself only mirrors the iPad on a TV or monitor. With Extend to External Display in Settings > Desktop, under Displays, the TV is a Mac desktop of its own: a menu bar for the app you use there, a Dock with your apps, Launchpad, and app windows with their red, yellow and green buttons. The iPad keeps its own desktop next to it.
-- It needs iPadOS 15 and the Aerial window engine, and a mouse or trackpad. To type there, connect a hardware keyboard. It's off until you turn it on.
+- Connect a TV or monitor and it's a second screen, filled edge to edge, with a Mac desktop of its own: a menu bar for the app you use there, a Dock with your apps, Launchpad, and app windows with their red, yellow and green buttons. Use apps there in windows or full screen while you use other apps on the iPad.
+- To turn it on, choose the Aerial window engine and switch on Extend to External Display in Settings > Desktop, under Displays. You need a mouse or trackpad, and a hardware keyboard to type there. It's off until you turn it on.
 - As far as I know, it's the first tweak that does this on iPadOS 15.
 
 ### Charge Limit and Run on Power Adapter
