@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        A short report is enough. If something is broken, a bug report (or Report a Problem in Settings > Status Bar) gets it fixed faster.
+        A short report is enough. If something is broken, a bug report (or Report a Problem in Settings > Optimize Performance) gets it fixed faster.
   - type: dropdown
     id: result
     attributes:
@@ -41,7 +41,7 @@ body:
     id: version
     attributes:
       label: MacStatusBar&Dock version
-      placeholder: "1.4.2"
+      placeholder: "1.9.2"
     validations:
       required: true
   - type: input

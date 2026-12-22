@@ -14,7 +14,7 @@ If you're not comfortable granting #2, please say so in your pull request to dis
 
 ## Reporting bugs
 
-Use Settings > Status Bar > Report a Problem on the iPad, or the bug report form when you open an issue. Please report security problems privately, as described in [SECURITY.md](./SECURITY.md).
+Use Settings > Optimize Performance > Report a Problem on the iPad, or the bug report form when you open an issue. Please report security problems privately, as described in [SECURITY.md](./SECURITY.md).
 
 ## What's a good contribution
 

@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        The quickest way to report is on the iPad: **Settings > Status Bar > Report a Problem**. It opens an issue with your iPad, iPadOS version, window engine and tweak version already filled in. Use this form when you're on a computer.
+        The quickest way to report is on the iPad: **Settings > Optimize Performance > Report a Problem**. It opens an issue with your iPad, iPadOS version, window engine and tweak version already filled in. Use this form when you're on a computer.
 
         Please report security problems privately instead, as described in SECURITY.md.
   - type: input
@@ -13,7 +13,7 @@ body:
     attributes:
       label: MacStatusBar&Dock version
       description: Shown in Sileo under Installed.
-      placeholder: "1.4.2"
+      placeholder: "1.9.2"
     validations:
       required: true
   - type: input

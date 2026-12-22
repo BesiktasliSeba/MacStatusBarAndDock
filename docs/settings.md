@@ -55,7 +55,7 @@ Its own row in the Settings sidebar, right above Home Screen (on iPadOS 18, at t
 | Group Notifications by App | Your notifications show as a row of app icons, each with its count, on the Lock Screen and in Notification Center. Tap an icon to see that app's notifications and tap it again to hide them. A hold or a two-finger click on an icon offers to clear that app's notifications or all of them. | Off |
 | Wi-Fi and Battery | Wi-Fi and battery icons at the top right, as on a Mac, in place of the Lock Screen's own status icons. | On |
 | Picture and Name | Your picture and name at the bottom, like a Mac's login, with iPadOS's unlock hint under them when the Lock Screen shows one. They show to anyone who wakes the iPad. | On |
-| Picture | Your initials in a circle. | Initials |
+| Picture | Your initials in a circle, or a photo you pick with Choose from Photos. Picking Initials again deletes the copy of the photo. | Initials |
 | Name | The name under the picture. Left empty, it comes from the iPad's name. | The iPad's name |
 | Show Message When Locked | Shows up to two lines of text at the bottom of the Lock Screen to anyone who wakes the iPad. System prompts always take priority. | Off |
 | Message | The text shown when Show Message When Locked is on. | Empty |
@@ -70,7 +70,7 @@ The desktop's settings and Finder's, on their own page between Status Bar and Wi
 |---|---|---|
 | Finder | Off removes Finder completely, with its Dock icon and the desktop. | On |
 | Keep Folders on Top | In Finder windows sorted by name, folders come before files, as on a Mac. | Off |
-| Desktop Picture | A picture behind the first page of the Home Screen, where the desktop is. The other pages keep your iPadOS wallpaper, and so does the Lock Screen. On iPadOS 18, an external display shows it too. Pick None, a picture from Photos, one from Mac Wallpapers (the pictures in On My iPad > MacStatusBar&Dock > Wallpapers; add your Mac's wallpapers there with the Files app, AirDrop or Add from Files) or one of iPadOS's own still wallpapers. Your iPadOS wallpaper itself isn't changed. | None |
+| Desktop Picture | A picture behind the first page of the Home Screen, where the desktop is. The other pages keep your iPadOS wallpaper, and so does the Lock Screen. On iPadOS 18, and on iPadOS 15 with Extend to External Display, an external display shows it too. Pick None, a picture from Photos, one from Mac Wallpapers (the pictures in On My iPad > MacStatusBar&Dock > Wallpapers; add your Mac's wallpapers there with the Files app, AirDrop or Add from Files) or one of iPadOS's own still wallpapers. Your iPadOS wallpaper itself isn't changed. | None |
 | Fix View to First Page | Keeps the Home Screen on its first page so sideways swipes stay on the desktop, while Today View, Edit Home Screen, downward Spotlight search, the Dock and the App Library icon in the Dock keep working. It's at the top of the desktop's View menu in the menu bar on the Home Screen (with Clean Up, Icon Size and switches for desktop icons, icon names and sticky notes while Finder is on). This page shows it only while there's no such menu: with Finder off. Not shown with Status Bar Style Stock. | Off |
 | Show Desktop Icons | Files and folders from On My iPad > Desktop on the first Home Screen page. They are separate from your app icons, which stay as they are. | On |
 | Hide Desktop Icon Names | Hides the names under every desktop icon. VoiceOver still reads them. An icon's own menu has Hide Name for just that icon. Greyed out while Show Desktop Icons is off. | Off |
@@ -87,10 +87,10 @@ At the end of the page, Displays: settings for a TV or monitor connected to the 
 
 | Setting | What it does | New install |
 |---|---|---|
-| Display Settings | Lets each external display have settings of its own (below). Off: every display uses your iPad's settings. | On |
-| A display's row | One for each display you've connected, up to 8. A connected one opens that display's settings, the same page as Display Settings in the menu bar's Display menu. One that isn't connected says Not Connected and has Forget This Display, which deletes its settings. On iPadOS 15 a display mirrors the iPad, so it has nothing to set, unless Extend to External Display is on. | |
-| Extend to External Display (Experimental) | iPadOS 15 with the Aerial window engine: a connected TV or monitor becomes a Mac desktop of its own, with its own menu bar, Dock and app windows, instead of showing the iPad's screen. You need a mouse or trackpad for it, and a hardware keyboard to type there. | Off |
-| Full-Screen Apps Fill the Display | With Extend to External Display: apps that can't be windows, such as games, fill the whole display. | On |
+| Display Settings | iPadOS 16 to 18. Lets each external display have settings of its own (below). Off: every display uses your iPad's settings. | On |
+| A display's row | iPadOS 16 to 18: one for each display you've connected, up to 8. A connected one opens that display's settings, the same page as Display Settings in the menu bar's Display menu. One that isn't connected says Not Connected and has Forget This Display, which deletes its settings. On iPadOS 15 this group has the three settings below instead. They need the Aerial window engine and are greyed out with another one. | |
+| Extend to External Display (Experimental) | iPadOS 15 with the Aerial window engine: a connected TV or monitor becomes a second screen with a Mac desktop of its own: menu bar, Dock, Mac Switcher and app windows. To move the pointer there, hold it at the top edge of the iPad's screen. To bring it back, keep pushing it against the bottom edge of the display. When you unplug the display, its windows open on the iPad. You need a mouse or trackpad for it, and a hardware keyboard to type there. | Off |
+| Full-Screen Apps Fill the Display | With Extend to External Display: apps that can't be windows, such as games, fill the whole display. Some of them open on the iPad for now. | On |
 | Text and Window Size | With Extend to External Display: how much fits on the display. Shown once a display with more than one size was connected. At 1280 points, web apps are drawn too large for now. | 2560 points wide on a 4K TV, 1920 on a 1080p one |
 
 A display's settings, on iPadOS 16 to 18 while it's a desktop of its own. Each starts as your iPad's setting and follows it until you change it for that display. A row you changed has Use the iPad's Setting under it, and Use iPad Settings puts every row back. Each row shows only where it applies.
@@ -98,6 +98,7 @@ A display's settings, on iPadOS 16 to 18 while it's a desktop of its own. Each s
 | Setting | What it does | New display |
 |---|---|---|
 | Menu Bar Size | Small, Medium or Large for that display's menu bar. A change applies the next time the display connects. | The iPad's |
+| Resolution | The sizes iPadOS offers for this display, where there is more than one. More Space fits more on the screen, with smaller text. | iPadOS's choice |
 | Automatically Hide and Show the Menu Bar | That display's menu bar hides until the pointer reaches its top edge. | The iPad's |
 | Dock Size, Magnification and Magnification Amount | The size of that display's Dock icons and how they magnify. | The iPad's |
 | Automatically Hide and Show the Dock | That display's Dock hides until the pointer reaches its edge. With the Stage Manager engine. | The iPad's |
@@ -115,7 +116,7 @@ The window settings, on their own page between Desktop and Dock. After Enable Wi
 | Window Size | The size a new window opens at, with every engine: Small, Default or Large. A window that opens where it last was keeps its size. The Window menu's Small and Large are the same sizes. | Default |
 | App Window Sizes | Opens the page of apps that open at a size of their own instead of Window Size's (below). The row shows how many apps have one. Hidden while no window engine runs. | No apps |
 | Double-Tap a Title Bar to | What a double tap on a window's title bar does, as on a Mac, with every engine. Fill: the window fills the desktop. Zoom: the window becomes as large as it fits while keeping its shape, centred. After Fill or Zoom, a second double tap gives it its size from before. Minimize: the window goes into its app's icon in the Dock. With no window engine, it sets Finder and TextEdit windows. | Do Nothing (Finder and TextEdit windows zoom until you pick one) |
-| Windows Behind Full-Screen Apps | A full-screen app comes in front of your windows, and Window > Bring All to Front brings them back. Off: windows stay in front. | On |
+| Windows Behind Full-Screen Apps | A full-screen app comes in front of your windows, and Window > Bring All to Front brings them back. Off: windows stay in front. With Aerial, Zetsu and MilkyWay4: hidden with the Stage Manager engine and while no window engine runs. | On |
 | Resize Handles | Opens the Resize Handles page (below): Handle Style, Show Resize Handles and Tint Resize Handles. Hidden while no window engine runs. | |
 | Mac Switcher | Desktops and Mission Control in place of the App Switcher. Turning it off keeps your desktops for when you turn it on again. | Off |
 | Go to the App's Desktop | With the Mac Switcher on, opening an app whose window is on another desktop takes you to that desktop. Off: the window comes to the desktop you're on. | Off |
@@ -306,7 +307,7 @@ On iPad, MacStatusBar&Dock opens Apple's Battery Health page (Battery Health & C
 
 ## Elsewhere in Settings
 
-- Settings > General > Settings Search: Search Field in Settings (on) puts a search field at the top of the Settings sidebar, with Apple's own results, on iPadOS 15 to 17. Show Tweak Settings in Search (off) makes the search also find other tweaks' settings. MacStatusBar&Dock's own settings are found either way, as long as their page shows them. On iPadOS 17 and 18, Updates Tab in App Store is in this page too.
+- Settings > General > Settings Search: Search Field in Settings (on) puts a search field at the top of the Settings sidebar, with Apple's own results, on iPadOS 15 to 17. Show Tweak Settings in Search (off) makes the search also find other tweaks' settings. On iPadOS 15 to 17, MacStatusBar&Dock's own settings are found either way, as long as their page shows them. On iPadOS 18, Settings' own search finds the tweak's pages by name. On iPadOS 17 and 18, Updates Tab in App Store is in this page too.
 - Settings > App Store (iPadOS 15 and 16): Updates Tab in App Store (on) shows the Updates tab in place of Arcade.
 - Settings > Display & Brightness: Hide Large Titles (on) gives Apple's own apps compact titles, like Mac apps. It applies the next time an app opens.
 - These three groups and App Menus are there while MacStatusBar is on.
@@ -322,7 +323,7 @@ These two live in the Window menu instead of Settings, so you can change them wh
 | Open Apps as Windows | Apps open as windows from anywhere: the Home Screen, the Dock, Spotlight, links, notifications and other tweaks' launchers. With Aerial it is Aerial's own Control Center toggle. | Off (Stage Manager engine: On) |
 | Fit to Window | Tiles your windows side by side, from edge to edge with 6 points between them. When a third app opens, you pick its side, or No Fit. Windows keep their places when one closes or another joins, a minimized window keeps its tile, and a fifth window opens over the tiles, as an app set to Fill in App Window Sizes does. Switched off, it spreads the windows back out at a normal size. | Off |
 
-The Window menu also has Minimize All Windows, Bring All to Front or Send All to Back, the layouts (Fill Screen, Center, halves, quarters, Small, Large) and, with the Stage Manager engine and a display connected, Move to Other Display. With the Recent Windows Strip on, Move to Strip puts the front window there, and while the strip has stepped aside, Show Recent Windows brings it out. At its end it lists the front app's windows, and a pick brings that window to the front. With no app or window in front, the menu shows only the items you can use. Fill Screen, the halves and the quarters reach the screen's edges, from right under the menu bar down to the Dock.
+The Window menu also has Minimize All Windows, Bring All to Front or Send All to Back, the layouts (Fill Screen, Center, halves, quarters, Small, Large), Swap Top and Bottom, Swap Left and Right and Swap Half and Quarter for windows side by side, and, with a display connected, Move to Other Display (Stage Manager engine) or Move to Display and Move to iPad (iPadOS 15 with Extend to External Display). With the Recent Windows Strip on, Move to Strip puts the front window there, and while the strip has stepped aside, Show Recent Windows brings it out. At its end it lists the front app's windows, and a pick brings that window to the front. With no app or window in front, the menu shows only the items you can use. Fill Screen, the halves and the quarters reach the screen's edges, from right under the menu bar down to the Dock.
 
 ## Always on
 
@@ -335,7 +336,7 @@ These have no switch:
 - New windows open at the same place and size with every window engine, and a new window that would cover another steps aside from it.
 - When you turn the iPad, a window in a layout (Fill Screen, a half or a quarter) takes the same layout in the new orientation, and any other window goes back to where it last was in that orientation, with every window engine.
 - Windows can be moved partly off the left, right and bottom edges of the screen to keep them out of the way, with every window engine and on an external display with Stage Manager.
-- Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows on that display and desktop while you work in the windows behind it, with a pin button on its title bar to unpin it. A pinned window stays on screen when going Home minimizes your other windows.
+- Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows on that display and desktop while you work in the windows behind it, with a pin button on its title bar to unpin it. A pinned window stays on screen when going Home minimizes your other windows. Pin Window isn't on an iPadOS 15 external display yet.
 - With Aerial, Zetsu or MilkyWay4 on iPadOS 15 to 18, every app with a window has its card in iPadOS's App Switcher, with a picture of the window. A tap on the card brings the window forward.
 - On iPads with a Home button, windows saved before 1.7.1 move up under the menu bar once.
 - In portrait, a Home Screen page whose icon layout only fits landscape (for example one tuned with Atria, which keeps one layout for both orientations) keeps its landscape positions, so no icon ends up off the screen. Pages that fit in portrait are left as they are, and so is editing the Home Screen.
@@ -343,4 +344,4 @@ These have no switch:
 - With the official iCleaner Pro installed, Finder's sidebar has an iCleaner row: it runs iCleaner's clean, or a clean and respring, from a Mac-style panel and shows how much space was freed. It cleans what you chose in iCleaner's own settings.
 - While Charge Limit or Run on Power Adapter holds the charge, the battery menu says what it's doing, such as Charging On Hold at 80%, and on iPadOS 16 and 17 the menu bar's battery shows a plug instead of the charging bolt, as on a Mac.
 - On an external display with Stage Manager, apps you open there join its desktop as windows at your Window Size, windows snap to its edges, its menu bar and its Dock, and closing the last window leaves its desktop empty. Its Dock has the Trash, Escape closes its App Library, and on iPadOS 18 it shows your Desktop Picture.
-- While a display is connected, the menu bar has a Display menu with the display's name and resolution, whether it mirrors the iPad or is a desktop of its own, and, on iPadOS 16 to 18, Display Settings.
+- While a display is connected, the menu bar has a Display menu with the display's name and resolution. On iPadOS 15, turn on Extend to External Display there or go back to Mirror iPad, pick the resolution and text size, and move a window to the display or back. On iPadOS 16 to 18, it shows whether the display mirrors the iPad or is a desktop of its own, and opens Display Settings.

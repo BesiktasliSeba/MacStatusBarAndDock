@@ -16,12 +16,12 @@ MacStatusBar&Dock
 │
 ├── SpringBoard (Home Screen, windows, Dock)
 │   ├── MacStatusBarCore    menu bar and app menus, windows and the Window menu, the Stage Manager engine,
-│   │                       Mac Switcher, Finder, the desktop, the TextEdit and Activity Monitor windows, Wi-Fi and battery menus, banners, Today panel, the Mac Control Center, Mac Lock Screen, Memory Monitor, Crash Reporter
+│   │                       Mac Switcher, Finder, the desktop, the TextEdit and Activity Monitor windows, Wi-Fi and battery menus, banners, Today panel, the Mac Control Center, the Mac desktop on an external display on iPadOS 15, Memory Monitor, Crash Reporter
 │   ├── DockMagnification   Dock, magnification, recent apps, Launchpad, Downloads stack, Trash
 │   ├── Home Screen parts   MacIconLabels, MacPageDots, MacFolderMenu, MacAppSizeMenu, ForceQuitMenu, MacAddToFolder
 │   ├── MacRAMCPU, MacSSH   the RAM & CPU and SSH controls, modules Control Center loads from the tweak's folder
 │   ├── MacConnectivity, MacDisplay, MacSound, MacNowPlaying   the Mac Control Center's tiles on iPadOS 18, modules too; MacStatusBarCore draws them
-│   └── MacHomeBar, MacLockStatusBar, MacCCGrabber, MacSettingsBadge, VolumeGlobeTweak
+│   └── MacHomeBar, MacLockScreen, MacLockStatusBar, MacCCGrabber, MacSettingsBadge, VolumeGlobeTweak
 │
 ├── Apps (apps, app extensions and XPC services that use UIKit, never bare daemons; MixAudio stays out of app extensions)
 │   ├── MacAppBridge        window interaction: menus, typing and Esc, button color for resize handles, small per-app fixes
@@ -33,7 +33,15 @@ MacStatusBar&Dock
 │   └── MacPopupGuard       keeps their queue bar working in a window: one popup bar change at a time
 │
 ├── Settings app
-│   └── MacSettings, MacEthernetFix, the Status Bar, Desktop, Windows & Multitasking, Dock and Optimize Performance pages, and the Battery Health page with its Charging and Battery Use groups
+│   └── MacSettings, MacEthernetFix, the Status Bar, Desktop, Windows & Multitasking, Dock, Lock Screen, Optimize Performance and Web Apps pages, and the Battery Health page with its Charging and Battery Use groups
+│
+├── Spotlight
+│   └── MacSpotlight        the Spotlight extras
+│
+├── dasd
+│   └── PrewarmBlockTweak   Prewarm Apps
+│
+├── Calculator app (iPadOS 15 to 17)
 │
 ├── pointeruid (the pointer)
 │   └── MacPointer          the Mac pointer
@@ -71,7 +79,11 @@ Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` ta
 | `loader/` | The two loaders and crash recovery's helpers |
 | `statusbar/` | MacStatusBarCore, the Status Bar and Windows & Multitasking pages, and MacPointer |
 | `dock/` | The Dock and its page |
-| `ccmodule/` | The RAM & CPU, SSH and Mac tile Control Center modules |
+| `ccmodule/` | The RAM & CPU, SSH, Calculator and Mac tile Control Center modules |
+| `calculatorapp/` | The Calculator app |
+| `spotlight/` | The Spotlight extras |
+| `prewarmblock/` | Prewarm Apps |
+| `popupguard/` | MacPopupGuard |
 | `ejecthelper/` | The eject helper (`msbdeject`), which the root helper runs for Finder's Eject and the Dock's Trash |
 | `chargehelper/` | The charge helper (`msbdcharge`) for Charge Limit and Run on Power Adapter |
 | `macsettings/` | The Settings app changes, the smaller Home Screen parts and the root helper (`sshtoggled/`) |
@@ -90,7 +102,7 @@ Other tweaks in SpringBoard can lay out the front window and go Home through thr
 - `int MSBDKeyPilotHomeV1(void)`: Home, with every window minimized, with every window engine. Returns 0 dispatched, 1 not on the main thread, 6 locked or in Guided Access. A second call within a second is the same Home, and at the Home Screen it only minimizes the windows.
 - `int MSBDKeyPilotHomeEnvironmentV1(void)`: 1 Home Screen, 2 App Switcher, 3 an app; -1 not on the main thread or unknown, -2 locked.
 
-The API was designed by wanghuangjie for [KeyPilot](https://github.com/wanghuangjie/KeyPilot), and its names, arguments and return codes are his: see [WINDOW_MANAGEMENT.md](https://github.com/wanghuangjie/KeyPilot/blob/main/integrations/WINDOW_MANAGEMENT.md). The code is in `statusbar/WindowAPI.h` and `statusbar/WindowAPIRule.h`, and `tools/test-windowapi.sh` tests its rules.
+The API was designed by wanghuangjie for [KeyPilot](https://github.com/wanghuangjie/KeyPilot), and its names, arguments and return codes are his: see [WINDOW_MANAGEMENT.md](https://github.com/wanghuangjie/KeyPilot/blob/main/integrations/WINDOW_MANAGEMENT.md). The code is in `statusbar/MSBDInputRouter.x` and `statusbar/WindowAPIRule.h`, and `tools/test-windowapi.sh` tests its rules.
 
 ## Building
 
