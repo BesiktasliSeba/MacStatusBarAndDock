@@ -2,6 +2,11 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.3.1
+
+### Fixes
+- On iPadOS 16 and 17, your unsent text stays when you leave an app while typing, such as a chat app. Apps with a bar of buttons above the keyboard used to close after about ten seconds.
+
 ## 1.9.3
 
 ### New

@@ -4633,10 +4633,20 @@ static void hMABPill16CandSetHidden(UIView *self, SEL _cmd, BOOL h) {
     oMABPill16CandSetHidden(self, _cmd, h);
     MABPill16SyncSoon();
 }
-static void (*oMABPill16HostLayout)(id, SEL);
-static void hMABPill16HostLayout(UIView *self, SEL _cmd) {
-    oMABPill16HostLayout(self, _cmd);
+// The keyboard's layout is watched at its controller, never at UIInputSetHostView: that view has no layoutSubviews of its own, and its own
+// layoutIfNeeded never comes to rest in an app that is hidden with the caret in a text field once somebody gives it one. iPadOS then ends the
+// app after 10 s, and the text in the field is lost (web apps, and any app whose field has a bar above the keyboard; 1.9.2 and 1.9.3).
+static void (*oMABPill16KeyboardLaidOut)(id, SEL);
+static void hMABPill16KeyboardLaidOut(id self, SEL _cmd) {
+    oMABPill16KeyboardLaidOut(self, _cmd);
     MABPill16SyncSoon();
+}
+static Method MABPill16OwnMethod(Class c, SEL sel) {   // (only what the class itself has: a hook on an inherited method would add one to it)
+    unsigned int n = 0;
+    Method *all = c ? class_copyMethodList(c, &n) : NULL, found = NULL;
+    for (unsigned int i = 0; i < n && !found; i++) if (method_getName(all[i]) == sel) found = all[i];
+    free(all);
+    return found;
 }
 static UIView *(*oMABPill16HostHitTest)(id, SEL, CGPoint, UIEvent *);
 static UIView *hMABPill16HostHitTest(UIView *self, SEL _cmd, CGPoint pt, UIEvent *ev) {
@@ -4683,8 +4693,9 @@ static void MABInstallKeyboardPill16(void) {
             MSHookMessageEx(candCls, @selector(setHidden:), (IMP)hMABPill16CandSetHidden, (IMP *)&oMABPill16CandSetHidden);
         }
     }
-    Method mHL = class_getInstanceMethod(hostCls, @selector(layoutSubviews));
-    if (mHL && !strcmp(method_getTypeEncoding(mHL) ?: "", "v16@0:8")) MSHookMessageEx(hostCls, @selector(layoutSubviews), (IMP)hMABPill16HostLayout, (IMP *)&oMABPill16HostLayout);
+    Class kbdCtlCls = objc_getClass("UIInputWindowController");
+    Method mKL = MABPill16OwnMethod(kbdCtlCls, @selector(viewDidLayoutSubviews));
+    if (mKL && !strcmp(method_getTypeEncoding(mKL) ?: "", "v16@0:8")) MSHookMessageEx(kbdCtlCls, @selector(viewDidLayoutSubviews), (IMP)hMABPill16KeyboardLaidOut, (IMP *)&oMABPill16KeyboardLaidOut);
     Method mHT = class_getInstanceMethod(hostCls, @selector(hitTest:withEvent:));
     if (mHT && !strcmp(method_getTypeEncoding(mHT) ?: "", "@40@0:8{CGPoint=dd}16@32")) MSHookMessageEx(hostCls, @selector(hitTest:withEvent:), (IMP)hMABPill16HostHitTest, (IMP *)&oMABPill16HostHitTest);
 

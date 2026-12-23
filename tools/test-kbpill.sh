@@ -315,5 +315,22 @@ one16 "the app waits for the bar for ever" KeyboardPillRule.h 's/return now - \*
   echo '/* (the filter taken out) */' > "$d/inc/controller.inc"
   run_mtf "page filter taken out" "$d"
 }
+# 1.9.4: UIInputSetHostView has no layoutSubviews of its own; with one added its layout never rests in an app hidden with the caret in a field (ended after 10 s)
+layout_ok() {   # $1 AppBridge.x: the keyboard's layout is watched at UIInputWindowController's own viewDidLayoutSubviews, and the host view is given no layoutSubviews
+  local in; in=$(fn "$1" 'static void MABInstallKeyboardPill16(void) {')
+  ! printf '%s\n' "$in" | grep -qE 'MSHookMessageEx\(hostCls, @selector\(layout' \
+    && printf '%s\n' "$in" | grep -qF 'Method mKL = MABPill16OwnMethod(kbdCtlCls, @selector(viewDidLayoutSubviews));' \
+    && printf '%s\n' "$in" | grep -qF 'MSHookMessageEx(kbdCtlCls, @selector(viewDidLayoutSubviews), (IMP)hMABPill16KeyboardLaidOut, (IMP *)&oMABPill16KeyboardLaidOut);' \
+    && fn "$1" 'static void hMABPill16KeyboardLaidOut(id self, SEL _cmd) {' | grep -qF 'MABPill16SyncSoon();'
+}
+if layout_ok "$B"; then echo "PASS  the keyboard's host view is given no layoutSubviews; its controller's own viewDidLayoutSubviews tells of a new layout"; else echo "FAIL  the keyboard's host view is given no layoutSubviews; its controller's own viewDidLayoutSubviews tells of a new layout"; rc=1; fi
+lay() {   # $1 label, $2 perl expression on AppBridge.x
+  perl -0777 -pe "$2" "$B" > "$W/lay.x"
+  if cmp -s "$W/lay.x" "$B"; then echo "FAIL  made-to-fail copy \"$1\": nothing changed"; rc=1
+  elif layout_ok "$W/lay.x"; then echo "FAIL  made-to-fail copy \"$1\" was not caught"; rc=1; else echo "PASS  made-to-fail copy \"$1\" is caught"; fi
+}
+lay "layoutSubviews added to the host view again (a hidden app with the caret in a field is ended)" 's/MSHookMessageEx\(kbdCtlCls, \@selector\(viewDidLayoutSubviews\)/MSHookMessageEx(hostCls, \@selector(layoutSubviews)/'
+lay "an inherited method would be hooked" 's/MABPill16OwnMethod\(kbdCtlCls, /class_getInstanceMethod(kbdCtlCls, /'
+lay "a new layout is told to nobody" 's/(oMABPill16KeyboardLaidOut\(self, _cmd\);)\n    MABPill16SyncSoon\(\);/$1/'
 [ $rc = 0 ] && echo "test-kbpill: all pass" || echo "test-kbpill: FAILED"
 exit $rc
