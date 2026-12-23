@@ -137,7 +137,7 @@ MSBD_INTERNAL void MSBDCoreQuitPurgeFromCmdTab(NSString *bundleID);
 MSBD_INTERNAL id MSBDCoreCmdTabSelectedItem(id vc);
 MSBD_INTERNAL BOOL MSBDCoreFullScreenAppInFront(void);
 MSBD_INTERNAL void MSBDCoreMinimize(void);
-MSBD_INTERNAL void MSBDCoreMinimizeAllWindows(void);
+MSBD_INTERNAL NSUInteger MSBDCoreMinimizeAllWindowsOn(UIScreen *screen);
 MSBD_INTERNAL BOOL MSBDCoreSurfaceWindowForApp(NSString *bundleID);
 MSBD_INTERNAL BOOL MSBDCoreSpotlightShown(void);
 MSBD_INTERNAL BOOL MSBDCoreSwitcherVisible(void);

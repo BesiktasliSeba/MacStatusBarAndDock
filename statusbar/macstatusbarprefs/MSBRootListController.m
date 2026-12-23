@@ -1525,6 +1525,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 			_specifiers = [[_specifiers arrayByAddingObjectsFromArray:@[ag, ack]] mutableCopy];
 		}
 		[self msb_updateGoToDesktopRow:NO];
+		[self msb_updateTapEnlargeRow:NO];
 		[self msb_updateHomeAdaptRow:NO];
 		[self msb_updateDesktopNamesRow:NO];
 	}
@@ -1551,6 +1552,7 @@ static NSString *MSBGroupedRowSentence(NSString *rowKey) {
 		@"flexResizeWindows": @"Resize Apps to Fit Windows: apps lay themselves out to fit their window, like on a Mac. When it's off, an app keeps its full-screen layout and is scaled down to fit.",
 		@"hideTrafficLights": @"Turn Off Traffic Lights: hides the window buttons in the status bar for full-screen apps.",
 		@"magnifyTrafficLights": @"Magnify Traffic Lights: touching a window's buttons with a finger makes them bigger, so you can pick one. Slide to another, lift to use it, or lift away to cancel. With a trackpad or mouse, the button under the pointer grows a little.",
+		@"tapEnlargesTrafficLights": @"Tap to Enlarge: a tap with a finger makes the buttons bigger and leaves them so. Tap one to use it, or tap anywhere else to put them back. When it's off, a tap uses the button at once. A click always does.",
 		@"prewarmApps": @"Prewarm Apps: iPadOS starts some apps in the background before you open them, so they open faster. Turn this off to keep that memory free on an iPad with little RAM.",
 		@"keepTailspinOff": @"Keep Tailspin Off: iPadOS turns on tailspin, a performance trace for Apple's diagnostics, for a few days at a time. It holds tens of MB of memory and samples the whole system many times a second.",
 	}; });
@@ -1670,6 +1672,21 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		if (![spec.identifier isEqualToString:@"MSW_GO_TO_APP_DESKTOP"] && ![spec.identifier isEqualToString:@"MSW_SWIPE_UP_QUIT"]) continue;   // (and Swipe Up to Quit, 1.8.6)
 		[spec setProperty:@(on) forKey:@"enabled"];
 		if (reload) [self reloadSpecifier:spec animated:YES];
+	}
+}
+
+// "Tap to Enlarge" (453) is part of Magnify Traffic Lights: greyed while that is off, live when it changes.
+- (void)msb_updateTapEnlargeRow:(BOOL)reload {
+	CFPreferencesAppSynchronize(kMSBBarDomain);
+	CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR("magnifyTrafficLights"), kMSBBarDomain);
+	BOOL on = !v || CFGetTypeID(v) != CFBooleanGetTypeID() || CFBooleanGetValue(v);   // (never set: on)
+	if (v) CFRelease(v);
+	if (!MSBDGateWanted()) on = NO;   // (untested iPadOS / safe mode: every row greyed, LineSwitch.h -- this one stays so)
+	for (PSSpecifier *spec in _specifiers) {
+		if (![spec.identifier isEqualToString:@"LIGHTS_TAP_ENLARGE"]) continue;
+		[spec setProperty:@(on) forKey:@"enabled"];
+		if (reload) [self reloadSpecifier:spec animated:YES];
+		break;
 	}
 }
 
@@ -1912,6 +1929,7 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	}
 	if ([[specifier propertyForKey:@"key"] isEqual:@"desktopIcons"]) { [self msb_updateDesktopNamesRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"macSwitcher"]) { [self msb_updateGoToDesktopRow:YES]; return; }
+	if ([[specifier propertyForKey:@"key"] isEqual:@"magnifyTrafficLights"]) { [self msb_updateTapEnlargeRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows and Adapt to Trackpad & Mouse, 1.8.9.6 H68)
 #if MSBD_HOME_SHOWN_SHIPPED
 	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesAdapt"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows shows what Home does now, 1.8.9.6 H68)
@@ -2185,7 +2203,9 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 - (void)dealloc { for (int i = 0; i < 3; i++) if (_tokens[i]) notify_cancel(_tokens[i]); }
 // (live: a change from the window, the iPad's own settings or a display gone shows at once; a display gone leaves the page)
 - (void)msb_follow {
-	if (![MSBDDispStoreConnected(MSBDDispStoreAll()) containsObject:_display ?: @""] && self.navigationController.topViewController == self) { [self.navigationController popViewControllerAnimated:YES]; return; }
+	UINavigationController *nav = self.navigationController;
+	// (1.9.3: on iPadOS 18 the stack's entry is the hosting controller around the page, never the page itself, so the page stayed: MSBSettingsStack.h)
+	if (nav && ![MSBDDispStoreConnected(MSBDDispStoreAll()) containsObject:_display ?: @""] && nav.topViewController == MSBSSEntryOf(self, nav)) { [nav popViewControllerAnimated:YES]; return; }
 	_specifiers = nil; [self reloadSpecifiers];
 }
 - (NSArray *)specifiers {

@@ -16,6 +16,8 @@
 //                                                          it gets the engine as `engine get` does (334: after a pin change)
 //   msbdwebapp refresh                                     postinst on an upgrade: each web app rebuilt from the new template (id and data kept)
 //   msbdwebapp uninstall-all                               prerm on removal: every web app as remove does, the engine, the record, our folders
+//   msbdwebapp [--rid <id>] links on|off|look|uninstall    1.9.3: Open Links in Reynard (ReynardLinksTool.h): the http / https claims of the
+//                                                          installed Reynard put back into its Info.plist, or TrollStore's file back
 //   msbdwebapp list | probe                                what is there (text)
 //   msbdwebapp sizes                                       1.9.0.1: what each web app and the engine take on the disk (binary plist), for iPad Storage
 // With --rid the one-line answer goes to that request's own answer file (root's, MSBDWebAppAnswerPath; 314) and kMSBDWebAppAnswerName is
@@ -43,6 +45,7 @@
 #include "../../common/DriveEject.h"   // (MSBDRunHelperTimed)
 #include "../../common/WebAppSizes.h"  // (1.9.0.1, brief 306: `sizes`, what each web app takes, for iPad Storage)
 #include "../../common/StorageItems.h" // (375: MSBDSIRecordStampOfPath + MSBD_SI_MEASURE after web-app / engine changes)
+#include "../../common/ReynardLinks.h"    // (1.9.3, brief 452: `links`, Open Links in Reynard)
 #include "../../common/PrewarmQuitSet.h"  // (375: a deleted web app's id off dasd's prewarm quit-set file)
 
 extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
@@ -1644,6 +1647,8 @@ static NSString *Icon(NSString *appID, NSString *src) {
     return rc == 0 ? @"ok" : @"error: The new icon is in place but the Home Screen didn't take it yet. It shows after the next respring.";
 }
 
+#include "../../common/ReynardLinksTool.h" // (1.9.3, brief 452: `links on|off|look|uninstall`, Open Links in Reynard)
+
 static void Answer(NSString *rid, NSString *line) {
     printf("%s\n", line.UTF8String);
     if (!MSBDWebAppIsRequestID(rid)) return;
@@ -1712,7 +1717,7 @@ int main(int argc, char **argv) {
         int a = 1;
         NSString *rid = nil;
         if (argc > a + 1 && strcmp(argv[a], "--rid") == 0) { rid = @(argv[a + 1]); a += 2; }
-        if (argc <= a) { fprintf(stderr, "usage: msbdwebapp [--rid id] add <address> <name> | remove <id> | icon <id> <inbox png>|site|site-auto|pending | rename <id> <name> | engine get|remove|status | reconcile | reconcile-start | refresh | uninstall-all | list | probe | sizes\n"); return 2; }
+        if (argc <= a) { fprintf(stderr, "usage: msbdwebapp [--rid id] add <address> <name> | remove <id> | icon <id> <inbox png>|site|site-auto|pending | rename <id> <name> | engine get|remove|status | reconcile | reconcile-start | refresh | uninstall-all | links on|off|look|uninstall | list | probe | sizes\n"); return 2; }
         NSString *verb = @(argv[a]);
         MkdirP(R(@"/var/jb/var/lib/macstatusbaranddock"), 0755);
         MkdirP([R(@kWALog) stringByDeletingLastPathComponent], 0755);
@@ -1747,10 +1752,11 @@ int main(int argc, char **argv) {
         else if ([verb isEqualToString:@"reconcile-start"] && argc == a + 1) { gAtStart = YES; line = Reconcile(NO, YES); }   // (the root helper's start: LaunchServices may not be up; 334: the engine got)
         else if ([verb isEqualToString:@"refresh"] && argc == a + 1) line = Refresh();
         else if ([verb isEqualToString:@"uninstall-all"] && argc == a + 1) line = UninstallAll();
+        else if ([verb isEqualToString:@"links"] && argc == a + 2) line = Links(@(argv[a + 1]));   // (1.9.3)
         else if ([verb isEqualToString:@"list"] && argc == a + 1) line = List();
         else if ([verb isEqualToString:@"probe"] && argc == a + 1) line = Probe();
         else line = @"error: that isn't something the web app tool does";
-        if (![verb isEqualToString:@"reconcile-start"]) FrontBoardForget(gForget);
+        if (![verb isEqualToString:@"reconcile-start"] && ![verb isEqualToString:@"links"]) FrontBoardForget(gForget);
         dispatch_source_cancel(beat);
         os_unfair_lock_lock(&gStateLock); os_unfair_lock_unlock(&gStateLock);   // (a beat that holds the lock now writes before the answer; a later one only the same state again)
         WLog(@"done: %@", [[line componentsSeparatedByString:@"\n"] lastObject]);

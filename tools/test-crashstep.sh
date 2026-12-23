@@ -1,34 +1,50 @@
 #!/bin/bash
 # Mac tests of the crash guard's step 1b (only what crashed goes off): the lookup (common/CrashFeature.h, test-crashfeature.m), the guard's order
 # (common/CrashGuard.h + CrashStep.h, test-crashstep.c) and, if a package was built, the real CrashMap.txt against the real symbols.
-# Writes to the Mac's preference domains com.besiktasliseba.macstatusbaranddock and com.besiktasliseba.test-crashstep (removed at the end).
+# Every preference domain it writes is this run's own (com.besiktasliseba.tcs<pid>.*, removed at the end): it works on copies of the headers, the
+# test programs and the maps with the names changed, so a second run, another test and this Mac's own settings are never in its way.
 set -e
 cd "$(dirname "$0")"
 FIXDIR="$PWD/crash-fixtures"
-W=$(mktemp -d); export FIX="$FIXDIR" REPORTS="$W/reports"
+W=$(mktemp -d); export REPORTS="$W/reports"
+RUN=com.besiktasliseba.tcs$$; G=$RUN.guard; T=$RUN.test   # (the guard's domain; the synthetic map's, with $T.displays and $T.dock)
 python3 -I m07view.py ../statusbar > "$W/m07view.x" || { echo "FAIL  tools/m07view.py: the window core module as one text"; exit 1; }
 python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04view.py: the menu bar module as one text"; exit 1; }
 mkdir -p "$W/m02"; { cat ../statusbar/StatusBar.x; awk 'FNR==NR{if(/^\/\/ ---- .* ----$/)h[$0]=1; next} f&&/^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} f&&!s&&!($0 in h){print} /^\/\/ ==== END SECTION: /{s=0} /^#import "MSBDCoreInit\.h"$/{f=1}' ../statusbar/StatusBar.x ../statusbar/MSBDCoreInit.x; } > "$W/m02/StatusBar.x"; awk '$0=="// ==== END SECTION: StockBar.h ===="{f=0} f{print} $0=="// ==== SECTION: StockBar.h ===="{f=1}' ../statusbar/MSBDCoreInit.x > "$W/m02/StockBar.h"   # (Wave 2 M02: StatusBar.x + the code moved to MSBDCoreInit.x, without the section headers it re-states for the crash map that StatusBar.x has too: the M08 chain splices at one; StockBar.h folded into it)
 mkdir -p "$W/m07"; { cat $W/m02/StatusBar.x; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; } > "$W/m07/StatusBar.x"   # (Wave 2 M07: StatusBar.x + the code moved to MSBDWindowCore.x)
-cleanup() {   # (the domains go, and their empty files -- com.besiktasliseba.macstatusbar only when this script made it, for the Mac Switcher lines)
-  for d in com.besiktasliseba.macstatusbaranddock com.besiktasliseba.test-crashstep com.besiktasliseba.test-crashstep.displays com.besiktasliseba.test-crashstep.dock ${MSW_DOMAIN_MADE:+com.besiktasliseba.macstatusbar}; do
-    defaults delete $d >/dev/null 2>&1 || true
-    defaults read $d >/dev/null 2>&1 || rm -f ~/Library/Preferences/$d.plist
+cleanup() {   # (this run's domains go, and their empty files)
+  for d in "$G" "$T" "$T.displays" "$T.dock" "$RUN.macstatusbar"; do
+    defaults delete "$d" >/dev/null 2>&1 || true
+    defaults read "$d" >/dev/null 2>&1 || rm -f ~/Library/Preferences/"$d.plist"
   done
   rm -rf "$W"
 }
-if defaults read com.besiktasliseba.macstatusbaranddock >/dev/null 2>&1; then echo "the Mac has settings in com.besiktasliseba.macstatusbaranddock: not touching them"; exit 1; fi
 trap cleanup EXIT
+owntree() {   # owntree <new folder> <common> <loader>: a copy whose guard writes $G (the three *_DOMAIN defines) and whose test names are $T
+  mkdir -p "$1"; cp -R "$2" "$1/common"; cp -R "$3" "$1/loader"; ownnames "$1"
+}
+ownnames() {   # (every source file under $1)
+  find "$1" -type f \( -name '*.h' -o -name '*.m' -o -name '*.c' -o -name 'test-crashmap.txt' \) -exec sed -i '' \
+    -e "/^#define MSBD_[A-Z]*_*DOMAIN /s/\"com\.besiktasliseba\.macstatusbaranddock\"/\"$G\"/" -e "s/com\.besiktasliseba\.test-crashstep/$T/g" {} +
+}
+OWN="$W/own"; mkdir -p "$OWN/tools"; cp -R crash-fixtures "$OWN/tools/"; cp test-crashfeature.m test-crashstep.c test-crashsteppages.m "$OWN/tools/"
+owntree "$OWN" ../common ../loader
+FIXDIR="$OWN/tools/crash-fixtures"; export FIX="$FIXDIR"
+n=$(grep -l "$G" "$OWN/common/VersionGate.h" "$OWN/common/CrashExplain.h" "$OWN/tools/test-crashsteppages.m" | grep -c . || true)
+[ "$n" = 3 ] && grep -q "$T" "$FIXDIR/test-crashmap.txt" || { echo "FAIL  the names of this run's own did not take: the guard's defines moved ($n of 3)"; exit 1; }
 fails=0
 echo "== lookup (synthetic map)"
-TDISP=(-DMSBD_DISP_DOMAIN='"com.besiktasliseba.test-crashstep.displays"' -DMSBD_DISP_MSB_DOMAIN='"com.besiktasliseba.test-crashstep"' -DMSBD_DISP_DOCK_DOMAIN='"com.besiktasliseba.test-crashstep.dock"')   # (1.8.7: the displays domain and its parts' domains, test ones)
-clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation "${TDISP[@]}" -o "$W/tcf-synthetic" test-crashfeature.m
+TDISP=("-DMSBD_DISP_DOMAIN=\"$T.displays\"" "-DMSBD_DISP_MSB_DOMAIN=\"$T\"" "-DMSBD_DISP_DOCK_DOMAIN=\"$T.dock\"")   # (1.8.7: the displays domain and its parts' domains, test ones)
+clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation "${TDISP[@]}" -o "$W/tcf-synthetic" "$OWN/tools/test-crashfeature.m"
 "$W/tcf-synthetic" "$FIXDIR" || fails=1
-clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -o "$W/tcf" test-crashfeature.m   # (the real domains: a built map's cases below)
+# (a built map's cases below: the real domains' names with this run's prefix, as in the copy of that map)
+clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation "-DMSBD_DISP_DOMAIN=\"$RUN.macstatusbar.displays\"" "-DMSBD_DISP_MSB_DOMAIN=\"$RUN.macstatusbar\"" \
+  "-DMSBD_DISP_DOCK_DOMAIN=\"$RUN.dockmagnification\"" -o "$W/tcf" "$OWN/tools/test-crashfeature.m"
 echo "== guard order"
 # (1.8.7.7: the helper's death record, #16's UUID named, no tweak installed and no Choicy on the Mac; CRASHSTEP_HELPER_ROOT=<tree>: the helper from
 #  there, e.g. the code before the fix, with CRASHSTEP_GUARD_DIR=<tree>/common)
-HR=${CRASHSTEP_HELPER_ROOT:-$PWD/..}; mkdir -p "$W/tweaks"
+HR=$OWN; mkdir -p "$W/tweaks"
+if [ -n "$CRASHSTEP_HELPER_ROOT" ]; then HR="$W/ownhr"; owntree "$HR" "$CRASHSTEP_HELPER_ROOT/common" "$CRASHSTEP_HELPER_ROOT/loader"; fi
 echo "0c9f9299-b5ee-334d-b59e-0105d845aa36 /var/jb/usr/lib/MacStatusBarAndDock/MacStatusBarCore.dylib" > "$W/uuidmap.txt"
 helper() {   # $1 the tree whose loader/ and common/ it is built from, $2 the library
   clang -fobjc-arc -dynamiclib -framework Foundation -framework CoreFoundation -DMSBD_CRASHMAP="\"$FIXDIR/test-crashmap.txt\"" "${TDISP[@]}" -DMSBD_CAUSE_FILE="\"$W/causes.txt\"" \
@@ -37,22 +53,22 @@ helper() {   # $1 the tree whose loader/ and common/ it is built from, $2 the li
 helper "$HR" "$W/MacCrashBlame.dylib"
 # (CRASHSTEP_GUARD_DIR=<folder>: CrashGuard.h, CrashStep.h, CrashExplain.h and LineSwitch.h from there, e.g. the code before a fix; CRASHSTEP_PREFS_M=<file>:
 #  another MSBRootListController.m for the L104 pages' check. The other common headers come from ../common.)
-GD=${CRASHSTEP_GUARD_DIR:-$PWD/../common}; PM=${CRASHSTEP_PREFS_M:-$PWD/../statusbar/macstatusbarprefs/MSBRootListController.m}
+if [ -n "$CRASHSTEP_GUARD_DIR" ]; then for f in CrashGuard.h CrashStep.h CrashExplain.h LineSwitch.h; do cp "$CRASHSTEP_GUARD_DIR/$f" "$OWN/common/"; done; ownnames "$OWN/common"; fi
+GD=$OWN/common; PM=${CRASHSTEP_PREFS_M:-$PWD/../statusbar/macstatusbarprefs/MSBRootListController.m}
 tcs() {   # $1 the guard's header, $2 the helper library, $3 the program
-  clang -Wall -Wno-unused-function -framework CoreFoundation -iquote ../common -DMSBD_TEST_GUARD_H="\"$1\"" -DMSBD_GUARD_REPORTS="\"$REPORTS\"" -DMSBD_GUARD_VERDICTS="\"$W/verdicts.txt\"" \
+  clang -Wall -Wno-unused-function -framework CoreFoundation -iquote "$OWN/common" -DMSBD_TEST_GUARD_H="\"$1\"" -DMSBD_GUARD_REPORTS="\"$REPORTS\"" -DMSBD_GUARD_VERDICTS="\"$W/verdicts.txt\"" \
     -DMSBD_GUARD_BLAME_LIB="\"$2\"" -DMSBD_STEP_FILE="\"$W/step.txt\"" -DMSBD_CRASHMAP="\"$FIXDIR/test-crashmap.txt\"" \
     -DMSBD_GUARD_RECORD="\"$W/record.txt\"" -DMSBD_GUARD_RECENT="\"$W/recent.txt\"" \
-    -DMSBD_DISP_DOMAIN="\"com.besiktasliseba.test-crashstep.displays\"" -DMSBD_DISP_MSB_DOMAIN="\"com.besiktasliseba.test-crashstep\"" \
-    -o "$3" test-crashstep.c
+    -DMSBD_DISP_DOMAIN="\"$T.displays\"" -DMSBD_DISP_MSB_DOMAIN="\"$T\"" \
+    -o "$3" "$OWN/tools/test-crashstep.c"
 }
 tcs "$GD/CrashGuard.h" "$W/MacCrashBlame.dylib" "$W/tcs"
 run() {   # run <scenario> <fixture for 10:00> [<fixture for 10:01>]
   rm -rf "$REPORTS" "$W/verdicts.txt" "$W/step.txt" "$W/record.txt" "$W/recent.txt"; mkdir -p "$REPORTS"
-  case "$1" in recent|issue14recent) echo "$(date -j -f '%Y-%m-%d %H:%M:%S' '2026-09-26 09:59:30' +%s) com.besiktasliseba.test-crashstep recentSwitch Recent Switch" > "$W/recent.txt";; esac
+  case "$1" in recent|issue14recent) echo "$(date -j -f '%Y-%m-%d %H:%M:%S' '2026-09-26 09:59:30' +%s) $T recentSwitch Recent Switch" > "$W/recent.txt";; esac
   # (1.8.7.7: our death record's line for the SpringBoard of real-issue14-popover-1.ips -- pid 24198, captured 2026-11-16 16:30:49 +0800)
   printf '24198\t1794817849\tmain\tNSGenericException\tUIPopoverPresentationController (<UIPopoverPresentationController: 0x10a1b2c00>) should have a non-nil sourceView or barButtonItem set before the presentation occurs.\tNSException\n' > "$W/causes.txt"
-  defaults delete com.besiktasliseba.macstatusbaranddock >/dev/null 2>&1 || true; defaults delete com.besiktasliseba.test-crashstep >/dev/null 2>&1 || true
-  defaults delete com.besiktasliseba.test-crashstep.displays >/dev/null 2>&1 || true
+  for d in "$G" "$T" "$T.displays"; do defaults delete "$d" >/dev/null 2>&1 || true; done
   cp "$FIXDIR/$2" "$REPORTS/SpringBoard-2026-09-26-100000.ips"
   [ -n "$3" ] && cp "$FIXDIR/$3" "$REPORTS/SpringBoard-2026-09-26-100100.ips"
   if [ -n "$QUIET" ]; then "${TCS:-$W/tcs}" "$1" >/dev/null 2>&1; return; fi   # (a made-to-fail copy: its status only)
@@ -61,19 +77,19 @@ run() {   # run <scenario> <fixture for 10:00> [<fixture for 10:01>]
 run banners step1b-core-banners.ips step1b-core-banners-exception.ips
 run parts step1b-dock.ips step1b-small-part.ips
 echo "-- the loaders' skip list"
-defaults write com.besiktasliseba.macstatusbaranddock crashGuardAction -int 4
+defaults write "$G" crashGuardAction -int 4
 "$W/tcs" skip MixAudio && r=0 || r=$?; [ $r = 10 ] && echo "PASS  MixAudio not loaded while the note is there" || { echo "FAIL  MixAudio skip ($r)"; fails=1; }
 "$W/tcs" skip MacStatusBarCore && r=0 || r=$?; [ $r = 20 ] && echo "PASS  MacStatusBarCore still loaded" || { echo "FAIL  MacStatusBarCore ($r)"; fails=1; }
-defaults delete com.besiktasliseba.macstatusbaranddock crashGuardAction
+defaults delete "$G" crashGuardAction
 "$W/tcs" skip MixAudio && r=0 || r=$?; [ $r = 20 ] && echo "PASS  note cleared: MixAudio loads again" || { echo "FAIL  MixAudio after clearing ($r)"; fails=1; }
 [ ! -e "$W/step.txt" ] && echo "PASS  note cleared: the skip list is removed" || { echo "FAIL  skip list still there"; fails=1; }
 rm -f "$W/step.txt"; "$W/tcs" skip MixAudio && r=0 || r=$?; [ $r = 20 ] && echo "PASS  no skip list: everything loads" || { echo "FAIL  no list ($r)"; fails=1; }
 # a piece (review of 1.8.6: the battery icon's plug, statusbar/BatteryMenu.h reads it by its target's name): off while the note is there, back once
 # it is cleared (Turn Back On)
 printf 'row 1\nskip batteryHoldPlug the battery icon|the plug in the battery icon during a charge hold\n' > "$W/step.txt"
-defaults write com.besiktasliseba.macstatusbaranddock crashGuardAction -int 4
+defaults write "$G" crashGuardAction -int 4
 "$W/tcs" skip batteryHoldPlug && r=0 || r=$?; [ $r = 10 ] && echo "PASS  the plug (a piece) stays off while the note is there" || { echo "FAIL  the plug's skip ($r)"; fails=1; }
-defaults delete com.besiktasliseba.macstatusbaranddock crashGuardAction
+defaults delete "$G" crashGuardAction
 "$W/tcs" skip batteryHoldPlug && r=0 || r=$?; [ $r = 20 ] && [ ! -e "$W/step.txt" ] && echo "PASS  note cleared (Turn Back On): the plug comes back, the list goes" || { echo "FAIL  the plug after clearing ($r)"; fails=1; }
 run apple apple-only-our-class-in-reason.ips apple-only-our-class-in-reason.ips
 run mixed step1b-loader.ips step1b-dock-downloads.ips
@@ -89,13 +105,13 @@ run dispdefault step1b-core-banners.ips
 # Mac / Stock picker's lines cut out of the real files, by crashstep-pagescut.py) on the record and the note the guard left.
 run l104 step1b-dock.ips step1b-dock.ips
 "$W/tcs" skip DockMagnification && r=0 || r=$?
-[ $r = 10 ] && [ "$(defaults read com.besiktasliseba.macstatusbaranddock crashGuardAction 2>/dev/null)" = 1 ] && echo "PASS  under step 1's note the Dock is still not loaded (the skip list kept)" || { echo "FAIL  the Dock under step 1's note ($r)"; fails=1; }
+[ $r = 10 ] && [ "$(defaults read "$G" crashGuardAction 2>/dev/null)" = 1 ] && echo "PASS  under step 1's note the Dock is still not loaded (the skip list kept)" || { echo "FAIL  the Dock under step 1's note ($r)"; fails=1; }
 if python3 -I crashstep-pagescut.py "$GD/LineSwitch.h" "$PM" "$W/pages-cut.h" "$W/picker-cut.h"; then
   for v in tested untested; do
     o=-O0; a=; [ $v = untested ] && o="-DDEBUG=1 -DMSBD_GATE_FAKE_STATE=\"com.besiktasliseba.test-crashstep.fakeversion.$$\"" && a=untested   # (a state of this run's own: notifyd's are the system's)
-    clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation $o -iquote ../common -DMSBD_TEST_EXPLAIN_H="\"$GD/CrashExplain.h\"" \
+    clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation $o -iquote "$OWN/common" -DMSBD_TEST_EXPLAIN_H="\"$GD/CrashExplain.h\"" \
       -DMSBD_TEST_LINESWITCH_CUT="\"$W/pages-cut.h\"" -DMSBD_TEST_PICKER_CUT="\"$W/picker-cut.h\"" -DMSBD_GUARD_RECORD="\"$W/record.txt\"" \
-      -DMSBD_GUARD_RECENT="\"$W/recent.txt\"" -o "$W/tsp-$v" test-crashsteppages.m && "$W/tsp-$v" $a || fails=1
+      -DMSBD_GUARD_RECENT="\"$W/recent.txt\"" -o "$W/tsp-$v" "$OWN/tools/test-crashsteppages.m" && "$W/tsp-$v" $a || fails=1
   done
 else echo "FAIL  the pages' lines not found in LineSwitch.h / MSBRootListController.m"; fails=1; fi
 # 1.8.7.7 (GitHub #14): the guard's rows with REAL reports (tools/crash-fixtures/real-*, trimmed): crashes not pinned on anyone (only Apple code on
@@ -123,9 +139,9 @@ rows() {   # the rows above, quiet: 0 if all pass
 if [ -z "$CRASHSTEP_GUARD_DIR$CRASHSTEP_HELPER_ROOT" ]; then   # made-to-fail copies: each takes one part of the fix out, and the rows must fail
   mtfrow() {   # $1 name, $2 file (common/CrashGuard.h, common/CrashBlame.h, loader/CrashBlameHelper.m), $3.. sed arguments
     local name=$1 file=$2; shift 2
-    rm -rf "$W/mtf"; mkdir -p "$W/mtf"; cp -R ../common ../loader "$W/mtf/"
+    rm -rf "$W/mtf"; mkdir -p "$W/mtf"; cp -R "$OWN/common" "$OWN/loader" "$W/mtf/"
     sed -i '' "$@" "$W/mtf/$file"
-    if cmp -s "$W/mtf/$file" "../$file"; then echo "FAIL  made to fail ($name): the copy did not change"; fails=1; return; fi
+    if cmp -s "$W/mtf/$file" "$OWN/$file"; then echo "FAIL  made to fail ($name): the copy did not change"; fails=1; return; fi
     helper "$W/mtf" "$W/mtf/MacCrashBlame.dylib" 2>/dev/null && tcs "$W/mtf/common/CrashGuard.h" "$W/mtf/MacCrashBlame.dylib" "$W/mtf/tcs" 2>/dev/null || { echo "FAIL  made to fail ($name): did not build"; fails=1; return; }
     if TCS="$W/mtf/tcs" rows; then echo "FAIL  made to fail ($name): the rows still pass"; fails=1; else echo "PASS  made to fail ($name): caught"; fi
   }
@@ -407,17 +423,17 @@ for o in ../.theos/obj ../.theos/obj/debug; do
 done
 if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
   echo "== the built map ($(wc -c < "$MAP" | tr -d ' ') bytes)"
-  real() {   # real <name> <expected answer> <fixture args...>
-    local n=$1 want=$2; shift 2
-    python3 make-crash-fixture.py "$W/$n.ips" "$@" >/dev/null && "$W/tcf" "$MAP" "$W/$n.ips" "$want" || fails=1
+  sed "s/com\.besiktasliseba\./$RUN./g" "$MAP" > "$W/CrashMap-own.txt"   # (the same map, its domains with this run's prefix: nothing stored in them)
+  real() {   # real <name> <expected answer, the real domains' names> <fixture args...>
+    local n=$1 want=${2//com.besiktasliseba./$RUN.}; shift 2
+    python3 make-crash-fixture.py "$W/$n.ips" "$@" >/dev/null && "$W/tcf" "$W/CrashMap-own.txt" "$W/$n.ips" "$want" || fails=1
   }
   D=com.besiktasliseba.macstatusbar
   ccmac() {   # ccmac <real|cclook> <args...>: a line in our Control Center's code, with Control Center Style "mac" stored (ours runs only when picked,
-              # KT 3 Nov: nothing stored is not ours) -- in this Mac's $D domain, made for it and removed again; skipped when the Mac has that domain
-    if defaults read $D >/dev/null 2>&1; then echo "SKIP  $2: this Mac has a $D domain (not touched)"; return; fi
-    MSW_DOMAIN_MADE=1; defaults write $D controlCenterStyle -string mac
+              # KT 3 Nov: nothing stored is not ours) -- in this run's own copy of the domain
+    defaults write "$RUN.macstatusbar" controlCenterStyle -string mac
     "$@"
-    defaults delete $D >/dev/null 2>&1 || true
+    defaults delete "$RUN.macstatusbar" >/dev/null 2>&1 || true
   }
   real core-banner "pref MacStatusBarCore $D bannerStyle 0 *" --symbol "$DSYM" MacStatusBarCore 'logos_method\$MacBanners\$'
   real core-menu "pref MacStatusBarCore $D stockStatusBar 1 *" --symbol "$DSYM" MacStatusBarCore 'DMShowMenu|DMMenuWindow|DMMenu'
@@ -427,17 +443,14 @@ if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
   # its caller's (under a getter: Display Settings; under the TV's auto-hide: auto-hide, off here, so Stock status bar mode); the per-scene layer
   # helper (1.8.6's TV menu window, the TV's strip) the status bar's: Stock status bar mode, as 1.8.6
   DD=com.besiktasliseba.macstatusbar.displays
-  if defaults read $DD >/dev/null 2>&1; then echo "SKIP  the per-display settings' built-map cases: this Mac has a $DD domain (not touched)"; else
-    real core-disp-registry "pref MacStatusBarCore $DD displaySettings 0 *" --symbol "$DSYM" MacStatusBarCore '^_DMDispRegistryUpdate$'
-    real core-disp-getter-key "pref MacStatusBarCore $DD displaySettings 0 *" --symbol "$DSYM" MacStatusBarCore '^_DMDispKeyOfScreen$' --then '^_DMDispBool$'
-    real core-disp-autohide-key "pref MacStatusBarCore $D stockStatusBar 1 *" --symbol "$DSYM" MacStatusBarCore '^_DMDispKeyOfScreen$' --then '^_DMAutoHide'
-    real core-scenelayer "pref MacStatusBarCore $D stockStatusBar 1 *" --symbol "$DSYM" MacStatusBarCore '^___DMSceneLayerInScene_block_invoke$'
-  fi
+  real core-disp-registry "pref MacStatusBarCore $DD displaySettings 0 *" --symbol "$DSYM" MacStatusBarCore '^_DMDispRegistryUpdate$'
+  real core-disp-getter-key "pref MacStatusBarCore $DD displaySettings 0 *" --symbol "$DSYM" MacStatusBarCore '^_DMDispKeyOfScreen$' --then '^_DMDispBool$'
+  real core-disp-autohide-key "pref MacStatusBarCore $D stockStatusBar 1 *" --symbol "$DSYM" MacStatusBarCore '^_DMDispKeyOfScreen$' --then '^_DMAutoHide'
+  real core-scenelayer "pref MacStatusBarCore $D stockStatusBar 1 *" --symbol "$DSYM" MacStatusBarCore '^___DMSceneLayerInScene_block_invoke$'
   # Window Tiling Shortcuts and Custom Shortcuts (review of 1.8.7): never set on this Mac, so on (their default 1): a crash in their key code is their
   # own switch's, not Stock status bar mode; a rule's plain function is its caller's; the title bar's records in WindowKeys.h, the shortcuts' load and
   # Yours over a built-in stay with the status bar. (A map built before these rules has no target for them: skipped, as a stale build.)
   if ! grep -q '^T windowTilingKeys ' "$MAP"; then echo "SKIP  the keyboard shortcuts' built-map cases: the map was built before their rules"
-  elif defaults read $D windowTilingKeys >/dev/null 2>&1 || defaults read com.besiktasliseba.customshortcuts >/dev/null 2>&1; then echo "SKIP  the keyboard shortcuts' built-map cases: this Mac has their switches set (not touched)"
   else
     real core-winkeys "pref MacStatusBarCore $D windowTilingKeys 0 *" --symbol "$DSYM" MacStatusBarCore '^_DMWinKeyRun$'
     real core-winkeys-arrange "pref MacStatusBarCore $D windowTilingKeys 0 *" --symbol "$DSYM" MacStatusBarCore '^___DMArrangeWindows_block_invoke$'
@@ -506,7 +519,7 @@ if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
   real core-sm-fqblock "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^___DMSMForceQuitWindows_block_invoke'
   # (the Mac Switcher, 1.4: its Stage Manager desktops' functions and blocks, the Home button's blocks -> its own switch; the blocks fell to Stock
   #  status bar mode in the 1.4~int6 map. Its switch is off by default -- a crash then falls to Stock status bar mode -- so it is on for these lines,
-  #  in this Mac's com.besiktasliseba.macstatusbar domain, which is removed again; skipped when the Mac has that domain already)
+  #  in this run's own copy of the domain, which is removed again)
   # the shared Control Center lookups (1.8.0: transparent), with a trap in Apple code above them: the caller one frame lower decides. Only the
   # lookups this build has as functions (a release build inlines MSBDControlCenterController), in their calling order, then the caller.
   LOOKS=$(nm -s __TEXT __text "$DSYM" | sed -n -E 's/^[0-9a-f]+ [tT] _(MSBDControlCenterController|DMControlCenterController|DMControlCenterActive|DMCCTypes|DMCCGet|DMCCIvarOf)$/\1/p')
@@ -516,15 +529,13 @@ if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
     [ -n "$top" ] || { echo "FAIL  $n: none of the lookups ($*) in this build"; fails=1; return; }
     real "$n" "$want" --symbol "$DSYM" MacStatusBarCore "$top" "${more[@]}" --then "$caller" --apple-top
   }
-  if ! defaults read $D >/dev/null 2>&1; then
-    MSW_DOMAIN_MADE=1; defaults write $D macSwitcher -bool YES
-    # (the Mac Switcher's Home button asks whether Control Center is up: its own switch)
-    cclook core-cclook-msw "pref MacStatusBarCore $D macSwitcher 0 *" '^_?DMMSWHomeDoubleTakesOver$' MSBDControlCenterController DMControlCenterController DMControlCenterActive
-    real core-msw-sm "pref MacStatusBarCore $D macSwitcher 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMMSWSMJoin$'
-    real core-msw-sm-block "pref MacStatusBarCore $D macSwitcher 0 *" --symbol "$DSYM" MacStatusBarCore '^___DMMSWSMSwitch_block_invoke'
-    real core-msw-button-block "pref MacStatusBarCore $D macSwitcher 0 *" --symbol "$DSYM" MacStatusBarCore '^___DMMSWHomeDoubleTakesOver_block_invoke'
-    defaults delete $D >/dev/null 2>&1 || true
-  else echo "SKIP  the Mac Switcher lines: this Mac has a $D domain (not touched)"; fi
+  defaults write "$RUN.macstatusbar" macSwitcher -bool YES
+  # (the Mac Switcher's Home button asks whether Control Center is up: its own switch)
+  cclook core-cclook-msw "pref MacStatusBarCore $D macSwitcher 0 *" '^_?DMMSWHomeDoubleTakesOver$' MSBDControlCenterController DMControlCenterController DMControlCenterActive
+  real core-msw-sm "pref MacStatusBarCore $D macSwitcher 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMMSWSMJoin$'
+  real core-msw-sm-block "pref MacStatusBarCore $D macSwitcher 0 *" --symbol "$DSYM" MacStatusBarCore '^___DMMSWSMSwitch_block_invoke'
+  real core-msw-button-block "pref MacStatusBarCore $D macSwitcher 0 *" --symbol "$DSYM" MacStatusBarCore '^___DMMSWHomeDoubleTakesOver_block_invoke'
+  defaults delete "$RUN.macstatusbar" >/dev/null 2>&1 || true
   # every Stage Manager hook group of this build (%group SM...): Windowing off -- 16.0's SMLayout160 / SMGrid160 fell to the image's target in the
   # first 1.3.4 build (the stock status bar instead, logic test); a new SM group must not
   smgroups=$(nm -s __TEXT __text "$DSYM" | grep -oE 'logos_method\$SM[A-Za-z0-9]*\$' | sed 's/^logos_method\$//; s/\$$//' | sort -u)

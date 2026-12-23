@@ -155,6 +155,37 @@ int main(void) {
     Check(Near(MSBDDesktopCornerShown(1, 0.12, theme), 0.12, 1e-12) && Near(MSBDDesktopCornerShown(1, 0.12, MSBDDesktopThemeCornerState(0.45, 0)), 0.12, 1e-12),
           "set: the user's corner, whatever the Home Screen's shape is or becomes (KT 2 Nov)");
     Check(Near(MSBDDesktopCornerShown(1, NAN, theme), 0.3849, 1e-9), "a stored value that is no number: shown as never set");
+    // ---- the app icon views' clip (About, Force Quit, Today notifications; common/AppIconClip.h): their own stock corner while no
+    //      icon theme engine shapes the app icons; else the Home Screen's shape -- the engine's corner, or no clip for its own shape ----
+    {
+        unsigned long long stock = MSBDDesktopThemeCornerState(0.225, 0);
+        unsigned long long engineCorner = MSBDDesktopThemeCornerStateEx(0.39, 0, 1);
+        unsigned long long engineOwn = MSBDDesktopThemeCornerStateEx(0.2, 1, 1);
+        unsigned long long engineSq = MSBDDesktopThemeCornerStateEx(0, 0, 1);
+        int clipCustom = -1;
+        double pFrac = -99.0, pRad = -99.0;
+        Check(Near(MSBDDesktopThemeCornerFromState(engineCorner, &custom), 0.39, 1e-9) && custom == 0, "an engine's corner published with its flag: the same corner, read back for Settings");
+        Check(Near(MSBDDesktopThemeCornerFromState(engineOwn, &custom), 0.2, 1e-9) && custom == 1, "  ... a theme's own shape: its nearest corner and the flag");
+        Check(MSBDDesktopThemeCornerEngine(engineCorner) && MSBDDesktopThemeCornerEngine(engineOwn), "the engine's flag tells an engine's shape from iPadOS's own");
+        Check(!MSBDDesktopThemeCornerEngine(stock) && !MSBDDesktopThemeCornerEngine(0), "  ... iPadOS's own corner, nothing published: no engine");
+        Check(!MSBDDesktopThemeCornerEngine(MSBD_DESKTOP_THEMECORNER_ENGINE) && !MSBDDesktopThemeCornerEngine(MSBD_DESKTOP_THEMECORNER_ENGINE | 5002ULL), "  ... engine flag with out-of-range value: not a valid engine state");
+        Check(MSBDDesktopThemeCornerEngine(MSBDDesktopThemeCornerState(0.2, 1)), "  ... a theme's own shape is an engine's, its flag alone");
+        Check(MSBDDesktopThemeCornerStateEx(0.2, 0, 0) == MSBDDesktopThemeCornerState(0.2, 0) && MSBDDesktopThemeCornerStateEx(-1, 0, 1) == 0, "an engine's flag is only added to a real corner");
+        Check(MSBDAppIconClipPlan(0, 72, 72 * 0.225, &pFrac, &pRad) == MSBDAppIconClipStock && pFrac < 0 && Near(pRad, 72 * 0.225, 1e-12), "clip plan nothing published: stock clip");
+        Check(MSBDAppIconClipPlan(stock, 30, 7.0, &pFrac, &pRad) == MSBDAppIconClipStock && Near(pRad, 7.0, 1e-12), "clip plan iPadOS own shape: stock clip (7 pt on 30 pt)");
+        Check(MSBDAppIconClipPlan(engineCorner, 72, 72 * 0.225, &pFrac, &pRad) == MSBDAppIconClipPath && Near(pFrac, 0.39, 1e-9) && Near(pRad, 72 * 0.39, 1e-9), "clip plan engine rounded square: desktop path at its fraction");
+        Check(MSBDAppIconClipPlan(engineOwn, 72, 72 * 0.225, &pFrac, &pRad) == MSBDAppIconClipNone && Near(pRad, 0.0, 1e-12), "clip plan engine own shape: no clip (picture carries mask)");
+        Check(MSBDAppIconClipPlan(engineSq, 72, 16.2, &pFrac, &pRad) == MSBDAppIconClipSquare && Near(pFrac, 0.0, 1e-12) && Near(pRad, 0.0, 1e-12), "clip plan engine square (corner 0): square clip");
+        Check(MSBDAppIconClipPlan(MSBD_DESKTOP_THEMECORNER_ENGINE, 72, 16.2, &pFrac, &pRad) == MSBDAppIconClipStock && Near(pRad, 16.2, 1e-12), "clip plan engine flag with no valid corner: stock clip");
+        Check(MSBDAppIconClipPlan(0, 72, NAN, &pFrac, &pRad) == MSBDAppIconClipStock && Near(pRad, 0.0, 1e-12) && MSBDAppIconClipPlan(0, 72, -5.0, &pFrac, &pRad) == MSBDAppIconClipStock && Near(pRad, 0.0, 1e-12), "clip plan non-finite or negative stockRadius: clamped to 0");
+        Check(MSBDAppIconClipPlan(engineCorner, 0.0, 16.2, &pFrac, &pRad) == MSBDAppIconClipSquare && Near(pRad, 0.0, 1e-12), "clip plan zero side under engine: safe 0 radius");
+        Check(Near(MSBDAppIconClipRadius(0, 72, 72 * 0.225, &clipCustom), 72 * 0.225, 1e-12) && clipCustom == 0, "nothing published: the stock clip radius (72 pt)");
+        Check(Near(MSBDAppIconClipRadius(stock, 30, 7.0, &clipCustom), 7.0, 1e-12) && clipCustom == 0, "iPadOS's own shape (no engine): the stock clip radius as it was (7 pt on 30 pt)");
+        Check(Near(MSBDAppIconClipRadius(engineCorner, 72, 72 * 0.225, &clipCustom), 72 * 0.39, 1e-9) && clipCustom == 0, "an engine's rounded square: its corner at the icon's side");
+        Check(Near(MSBDAppIconClipRadius(engineOwn, 72, 72 * 0.225, &clipCustom), 0, 1e-12) && clipCustom == 1, "an engine's own shape: no clip, the picture carrying its mask");
+        Check(Near(MSBDAppIconClipRadius(engineSq, 72, 16.2, &clipCustom), 0, 1e-12) && clipCustom == 0, "an engine's square (corner 0): no rounding, not a shape of its own");
+        Check(Near(MSBDAppIconClipRadius(MSBD_DESKTOP_THEMECORNER_ENGINE, 72, 16.2, &clipCustom), 16.2, 1e-12), "an engine's flag with no valid corner: the stock clip radius");
+    }
 
     // ---- the shape: iPadOS's corner at the usual sizes, a square to an exact circle without a jump (UIBezierPath's rounded rectangle jumps to a
     //      circle past a third of the side, Core Animation's continuous corner pinches at the sides near a circle: both seen on the iPad) ----
@@ -313,6 +344,19 @@ int main(void) {
         if (out > 0) { inside = 0; printf("  (corner %.2f: %d pixels of the square outside the tile)\n", r, out); }
     }
     Check(inside, "  ... and that part stays inside the tile's shape at every corner (240 px raster)");
+    // ---- no app icon to read with the desktop off: asked again soon at first, then once a minute; a theme's refresh at once ----
+    MSBDCornerAsk ask = { 0, 0, 0 };
+    int early = 0, late = 0;
+    for (int i = 0; i < 5 * 600; i++) {   // (ten minutes of ticks, five a second)
+        double t = 1000.0 + i * 0.2;
+        if (!MSBDCornerAskDue(&ask, 3, t)) continue;
+        if (i < 5 * 64) early++; else late++;
+    }
+    Check(early == 7, "no app icon to read: seven looks in the first 64 seconds (1, 2, 4 ... 32 s apart)");
+    Check(late >= 8 && late <= 9, "  ... then one a minute, not one a tick");
+    Check(MSBDCornerAskDue(&ask, 4, 1600.0) && !MSBDCornerAskDue(&ask, 4, 1600.2) && MSBDCornerAskDue(&ask, 4, 1601.1), "  ... a theme engine's refresh: at once, and soon again");
+    MSBDCornerAsk first = { 0, 0, 0 };
+    Check(MSBDCornerAskDue(&first, 0, 5.0), "  ... the first look of all is not held back");
     printf("%d checks, %d failed\n", checks, fails);
   }
   return fails ? 1 : 0;

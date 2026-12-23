@@ -1202,7 +1202,7 @@ MSBD_INTERNAL void MSBDCoreQuitPurgeFromCmdTab(NSString *bundleID) { DMQuitPurge
 MSBD_INTERNAL id MSBDCoreCmdTabSelectedItem(id vc) { return DMCmdTabSelectedItem(vc); }
 MSBD_INTERNAL BOOL MSBDCoreFullScreenAppInFront(void) { return DMFullScreenAppInFront(); }
 MSBD_INTERNAL void MSBDCoreMinimize(void) { DMMinimize(); }
-MSBD_INTERNAL void MSBDCoreMinimizeAllWindows(void) { DMMinimizeAllWindows(); }
+MSBD_INTERNAL NSUInteger MSBDCoreMinimizeAllWindowsOn(UIScreen *screen) { return DMMinimizeAllWindowsOn(screen); }
 MSBD_INTERNAL BOOL MSBDCoreSurfaceWindowForApp(NSString *bundleID) { return DMSurfaceWindowForApp(bundleID); }
 MSBD_INTERNAL BOOL MSBDCoreSpotlightShown(void) { return DMSpotlightShown(); }
 MSBD_INTERNAL BOOL MSBDCoreSwitcherVisible(void) { return DMSwitcherVisible(); }
@@ -1650,7 +1650,7 @@ MSBD_INTERNAL CGFloat MSBDCCCore_DMMenuBarHeight(void) { return DMMenuBarHeight(
 MSBD_INTERNAL CGFloat MSBDCCCore_DMMenuBarStockHeight(void) { return DMMenuBarStockHeight(); }
 MSBD_INTERNAL UIColor * MSBDCCCore_DMMenuDividerColor(void) { return DMMenuDividerColor(); }
 MSBD_INTERNAL CGFloat MSBDCCCore_DMMenuTextPt(void) { return DMMenuTextPt(); }
-MSBD_INTERNAL void MSBDCCCore_DMMinimizeAllWindows(void) { DMMinimizeAllWindows(); }
+MSBD_INTERNAL NSUInteger MSBDCCCore_DMMinimizeAllWindowsOn(UIScreen *screen) { return DMMinimizeAllWindowsOn(screen); }
 MSBD_INTERNAL void MSBDCCCore_DMOpenURL(NSString *urlString, NSString *tag) { DMOpenURL(urlString, tag); }
 MSBD_INTERNAL CGFloat MSBDCCCore_DMPanelItemHeight(id it) { return DMPanelItemHeight(it); }
 MSBD_INTERNAL BOOL MSBDCCCore_DMPlainEngineLoaded(void) { return DMPlainEngineLoaded(); }

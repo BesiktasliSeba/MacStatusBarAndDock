@@ -322,7 +322,7 @@ MSBD_INTERNAL void MSBDMenuCore_DMCCTScreenOff(void);
 MSBD_INTERNAL BOOL MSBDMenuCore_DMCC18PanelEscape(NSSet<UIPress *> *presses);
 MSBD_INTERNAL BOOL MSBDMenuCore_DMCC18OwnsCCBars(void);
 MSBD_INTERNAL void MSBDMenuCore_DMPromptBeforeLaunch(NSString *newBundle, NSString *leftBundle, NSString *rightBundle, void (^launch)(CGRect frame));
-MSBD_INTERNAL void MSBDMenuCore_DMMinimizeAllWindows(void);
+MSBD_INTERNAL DMRow *MSBDMenuCore_DMMinimizeAllRowFor(UIView *barItem);
 MSBD_INTERNAL void MSBDMenuCore_DMOpenWindowMenu(UIButton *btn);
 MSBD_INTERNAL BOOL (*MSBDMenuCore_gShowSeconds_ref(void));
 MSBD_INTERNAL BOOL (*MSBDMenuCore_gShowWindowButtons_ref(void));
@@ -630,7 +630,7 @@ MSBD_INTERNAL UIView *MSBDMenuCore_DMKeepCoveredActive(UIView *top);
 #define DMCC18PanelEscape MSBDMenuCore_DMCC18PanelEscape
 #define DMCC18OwnsCCBars MSBDMenuCore_DMCC18OwnsCCBars
 #define DMPromptBeforeLaunch MSBDMenuCore_DMPromptBeforeLaunch
-#define DMMinimizeAllWindows MSBDMenuCore_DMMinimizeAllWindows
+#define DMMinimizeAllRowFor MSBDMenuCore_DMMinimizeAllRowFor
 #define DMOpenWindowMenu MSBDMenuCore_DMOpenWindowMenu
 #define gShowSeconds (*MSBDMenuCore_gShowSeconds_ref())
 #define gShowWindowButtons (*MSBDMenuCore_gShowWindowButtons_ref())

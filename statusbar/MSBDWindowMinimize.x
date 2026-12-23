@@ -119,7 +119,7 @@ static void DMPromptBeforeLaunch(NSString *newBundle, NSString *leftBundle, NSSt
 static void DMHomeAwayLift(void);
 static BOOL DMHomeAwayPressCovered(void);
 static void DMHomeAwayPress(BOOL handled, BOOL coveredBefore);
-MSBD_WINDOW_CORE_SHARED void DMMinimizeAllWindows(void);
+MSBD_WINDOW_CORE_SHARED NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen);
 // ==== the prewarm quit set ========================================================================================================================
 // Settings > Windows & Multitasking > Home Minimizes Windows (homeMinimizesWindows, on unless switched off, for every user, updaters too: KT,
 // 1.7.9): going Home -- a swipe up from the bottom, four fingers or the trackpad, the Home button -- minimizes every window of the desktop, so the
@@ -196,6 +196,19 @@ static void DMMinimizeBody(void) {
         }
     }
     DMLog(@"[action] minimize: no known selector available");
+}
+// The home bar under the Dock (Settings > Mac Settings > Home Bar, 1.9.3; dock/DockHomeBar.m finds this with dlsym): a click on it is the user's Home, the
+// same single press as above and NOT marked as our own (DMOwnHome), so whatever hangs on a press of the Home button hears it: Home Minimizes Windows with
+// Adapt to Trackpad & Mouse and pinned windows (DMHomeAwayPress), Stage Manager's Home rule (SMHome.h), the Mac Switcher's view closing (DMMSWHomeSingle).
+// 1: pressed, 0: not now (locked).
+MSBD_EXPORT_USED int MSBDDockHomeBarHome(void) {
+    if (![NSThread isMainThread]) return 0;
+    id lock = DMSBManager("SBLockScreenManager");
+    if (lock && DMLockUp(lock)) return 0;
+    DM_FEATURE_MARK("dock-home-bar-home");
+    DMLog(@"[action] Home: a click on the home bar under the Dock");
+    DMMinimizeBody();
+    return 1;
 }
 
 // ---- MilkyWay windows behind full-screen apps ------------------------------------------------------------------
@@ -682,10 +695,7 @@ MSBD_WINDOW_CORE_SHARED void DMSwapHalfWithQuarter(void) {
     DMLog([NSString stringWithFormat:@"[window] asking which quarter trades places with the half %@", halfName]);
 }
 
-// Minimizes every open window (or Aerial stage) at once, the same way each one minimizes individually — not a distinct "all windows"
-// concept of its own, just DMMinimizeStage/DMMinimizeWindow called once per window currently on screen. Already-minimized or hidden
-// windows are skipped (nothing to do, and re-minimizing would just restart their own animation pointlessly). Our own windows (Finder,
-// TextEdit) go too, into the Dock's Finder icon as with their yellow light, whichever engine runs (they were left on screen: M1 report 27 Oct).
+// (Home Minimizes Windows: the iPad's windows a Home takes -- on screen, not pinned)
 static NSUInteger DMUnpinnedVisibleWindowCount(void) {
     if (DMSMEngine()) return 0;
     if (DMActiveEngine() == DMEngineZetsu) {
@@ -715,45 +725,77 @@ static NSUInteger DMNativeUnpinnedVisibleWindowCount(void) {
     for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && w.superview && !DMPinKeepsAtHome(w)) n++;
     return n;
 }
-MSBD_WINDOW_CORE_SHARED void DMMinimizeAllWindows(void) {
-    for (DMNativeWindow *nw in [gNativeWindows copy]) if (!nw.hidden && nw.superview) [nw minimize];
+// Minimizes every open window (or Aerial stage) at once, the same way each one minimizes individually, not a distinct "all windows"
+// concept of its own, just DMMinimizeStage/DMMinimizeWindow called once per window currently on screen. Already-minimized or hidden
+// windows are skipped (nothing to do, and re-minimizing would just restart their own animation pointlessly). Our own windows (Finder,
+// TextEdit) go too, into the Dock's Finder icon as with their yellow light, whichever engine runs (they were left on screen: seen on 27 Oct).
+// On the display it was chosen from (1.9.3): only the windows on that screen, each by the screen its view is on (DMSnapScreenOf; a Stage Manager card
+// through DMSMWindowKeysOn). It took every display's: the iPad's Window menu at the iPad's Home Screen minimized the TV's Tips, and the TV's menu bar
+// took the iPad's windows. nil: every display (Spotlight's Show Desktop, which puts every window aside).
+// DMMinimizeAllTaken: the engine's windows it takes there (every engine but Stage Manager, whose windows are keys), in the order it takes them.
+static BOOL DMMinimizeAllIsOn(UIView *v, UIScreen *screen) { return !screen || DMSnapScreenOf(v) == screen; }
+static NSArray<UIView *> *DMMinimizeAllTaken(UIScreen *screen) {
+    NSMutableArray<UIView *> *out = [NSMutableArray array];
+    DMEngine e = DMActiveEngine();
+    if (e == DMEngineZetsu || e == DMEngineAerial) {   // (Zetsu as the engine: each window fades away like an Aerial stage, not Zetsu's own title-bar pill)
+        for (UIView *st in DMAerialStages())
+            if (!st.hidden && !DMStageMinimized(st) && (e == DMEngineZetsu || DMStageBundle(st).length) && DMMinimizeAllIsOn(st, screen)) [out addObject:st];
+    } else if (e == DMEngineMilkyWay) {   // (as DMMilkyWayWindowCount: not one on another desktop, not one on its way out)
+        Class viewClass = objc_getClass("AXWindowView");
+        for (UIView *v in DMMilkyWayLayer().subviews) {
+            if (!viewClass || ![v isKindOfClass:viewClass] || v.hidden || DMWindowMinimized(v) || !DMMinimizeAllIsOn(v, screen)) continue;
+            if ([objc_getAssociatedObject(v, kMSWAwayKey) boolValue] || [objc_getAssociatedObject(v, kStageClosingKey) boolValue]) continue;
+            [out addObject:v];
+        }
+    }
+    return out;
+}
+// Zetsu's own windows beside the engine (Zetsu parity: they can be open alongside or instead of the others; as the engine they are its stages, above).
+static NSArray<UIWindow *> *DMMinimizeAllZetsuBeside(UIScreen *screen) {
+    if (DMSMEngine() || DMActiveEngine() == DMEngineZetsu) return @[];
+    NSMutableArray<UIWindow *> *out = [NSMutableArray array];
+    for (UIWindow *zw in DMZetsuWindows()) if (DMMinimizeAllIsOn(zw, screen)) [out addObject:zw];
+    return out;
+}
+static NSArray<DMNativeWindow *> *DMMinimizeAllOurs(UIScreen *screen) {
+    NSMutableArray<DMNativeWindow *> *out = [NSMutableArray array];
+    for (DMNativeWindow *nw in gNativeWindows) if (!nw.hidden && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];
+    return out;
+}
+MSBD_WINDOW_CORE_SHARED NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen) {   // (how many it took)
+    NSArray<DMNativeWindow *> *ours = DMMinimizeAllOurs(screen);
+    for (DMNativeWindow *nw in ours) [nw minimize];
     if (DMSMEngine()) {   // Stage Manager: each window's own Minimize, a moment apart (one stage transition at a time) -- every window, two of one app too
-        NSArray<NSString *> *bundles = DMSMWindowKeys();
+        NSArray<NSString *> *bundles = DMSMWindowKeysOn(screen);
         for (NSUInteger i = 0; i < bundles.count; i++) {
             NSString *b = bundles[i];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMWindowAction(b, @"removeFromSet"); });
         }
-        return;
+        return ours.count + bundles.count;
     }
-    // (the Recent Windows Strip, 1.8.8.4: every window these loops take gets its slot first, so each flies into its place in the final list, 30 ms
+    // (the Recent Windows Strip, 1.8.8.4: every window this takes gets its slot first, so each flies into its place in the final list, 30 ms
     //  apart -- RecentStrip.h; nil with the strip off)
-    NSArray<UIView *> *burst = DMRStripBurstBegin();
-    if (DMActiveEngine() == DMEngineZetsu) {   // Zetsu as the engine: each window fades away like an Aerial stage (not Zetsu's own title-bar pill)
-        for (UIView *w in [DMAerialStages() copy]) if (!w.hidden && !DMStageMinimized(w)) DMMinimizeStage(w);
-        DMRStripBurstEnd(burst);
-        return;
-    }
-    if (DMActiveEngine() == DMEngineAerial) {
-        for (UIView *stage in [DMAerialStages() copy]) {
-            if (stage.hidden || DMStageMinimized(stage) || !DMStageBundle(stage).length) continue;
-            DMMinimizeStage(stage);
-        }
-    } else if (DMActiveEngine() == DMEngineMilkyWay) {
-        Class viewClass = objc_getClass("AXWindowView");
-        for (UIView *v in [DMMilkyWayLayer().subviews copy]) {
-            if (viewClass && [v isKindOfClass:viewClass] && !v.hidden && !DMWindowMinimized(v)) DMMinimizeWindow(v);
-        }
-    }
+    NSArray<UIView *> *taking = DMMinimizeAllTaken(screen), *burst = DMRStripBurstBeginForViews(taking);
+    BOOL milkyWay = DMActiveEngine() == DMEngineMilkyWay;
+    for (UIView *w in taking) { if (milkyWay) DMMinimizeWindow(w); else DMMinimizeStage(w); }
     DMRStripBurstEnd(burst);
-    // Zetsu parity: independent of which of the two engines above is active (Zetsu can have windows open alongside/instead of either),
-    // so this runs regardless, not as another `else if`. -MinibtnEvent is a real, existing ZetsuAppController method (confirmed via
-    // methsearch on a live instance) -- the same one its own minimize button already calls; this fires it directly the way DMForceQuitBundle
-    // above already does for -CloseAppWindow:, not a reimplementation of what it does.
-    for (UIWindow *zw in DMZetsuWindows()) {
+    // -MinibtnEvent is a real, existing ZetsuAppController method (confirmed via methsearch on a live instance) -- the same one its own minimize button
+    // already calls; this fires it directly the way DMForceQuitBundle already does for -CloseAppWindow:, not a reimplementation of what it does.
+    NSArray<UIWindow *> *beside = DMMinimizeAllZetsuBeside(screen);
+    for (UIWindow *zw in beside) {
         id appCtl = nil; @try { appCtl = [zw valueForKey:@"ZetsuApp"]; } @catch (id e) {}
         SEL miniSel = NSSelectorFromString(@"MinibtnEvent");
         if ([appCtl respondsToSelector:miniSel]) ((void (*)(id, SEL))objc_msgSend)(appCtl, miniSel);
     }
+    return ours.count + taking.count + beside.count;
+}
+// The Window menu's "Minimize All Windows" (its three forms: an app's with Aerial, Zetsu or MilkyWay4, Stage Manager's, ours with a native window in
+// front): for the display of the bar it hangs from (DMExternalScreenOf: a TV's bar, else the iPad's own screen), enabled while that display shows a
+// window it takes. The row holds that screen: a TV unplugged meanwhile (its menu closes) leaves nothing to take, never the iPad's windows.
+MSBD_WINDOW_CORE_SHARED DMRow *DMMinimizeAllRowFor(UIView *barItem) {
+    UIScreen *screen = DMExternalScreenOf(barItem) ?: [UIScreen mainScreen];
+    NSUInteger n = DMMinimizeAllOurs(screen).count + (DMSMEngine() ? DMSMWindowKeysOn(screen).count : DMMinimizeAllTaken(screen).count + DMMinimizeAllZetsuBeside(screen).count);
+    return [[DMRow alloc] initWithTitle:@"Minimize All Windows" enabled:n > 0 handler:DMCloseThen(^{ DMMinimizeAllWindowsOn(screen); })];
 }
 __attribute__((noinline)) static void DMMinimizeNativeWindowsForHome(void) {
     for (DMNativeWindow *nw in [gNativeWindows copy]) {
@@ -891,15 +933,39 @@ static void DMHomeAwayDismissTap(id self, SEL _cmd, id recognizer) {
     o_HomeAwayDismissTap(self, _cmd, recognizer);
     if (main) DMHomeAwayRun(@"a tap beside the App Switcher's cards", DMHomeIsOurs(), NO, NO);
 }
+static void DMHomeAwayHookBarClick(void);   // (below)
 __attribute__((noinline)) static void DMHomeAwayHookDismissTap(void) {   // (once, when Home Minimizes Windows is first on; the exact type only)
     static BOOL done = NO;
     if (done) return;
     done = YES;
+    DMHomeAwayHookBarClick();
     Class c = objc_getClass("SBFluidSwitcherViewController");
     SEL s = NSSelectorFromString(@"_handleDismissTapGesture:");
     Method m = c ? class_getInstanceMethod(c, s) : NULL;
     if (!m || ![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(void), @encode(id), NULL)]) { DMLog(@"[homeaway] the App Switcher's tap beside its cards is not as expected here: it minimizes nothing"); return; }
     MSHookMessageEx(c, s, (IMP)DMHomeAwayDismissTap, (IMP *)&o_HomeAwayDismissTap);
+}
+// A click on iPadOS's own home bar, under a full-screen app or window (-[SBFluidSwitcherGestureManager homeGrabberViewDidReceiveClick:], 15 to 18): Home by
+// SpringBoard's switcher, with no gesture's lift and no button's press, so Home Minimizes Windows did not hear it and the engines' windows stayed (seen with
+// Adapt to Trackpad & Mouse off; on, a click comes from a pointer, so they stay by design). The bar under the Dock (1.9.3) is heard as a press: both do the
+// same now. Slide Over's small bar puts Slide Over away and is no Home.
+static void (*o_HomeAwayBarClick)(id, SEL, id);
+static void DMHomeAwayBarClick(id self, SEL _cmd, id bar) {
+    UIView *v = gHomeMinimizes && [bar isKindOfClass:[UIView class]] ? bar : nil;
+    UIScreen *s = v.window.windowScene.screen ?: v.window.screen;
+    BOOL home = v.window && s == [UIScreen mainScreen] && v.bounds.size.width >= s.bounds.size.width * 0.9;
+    o_HomeAwayBarClick(self, _cmd, bar);
+    if (home) DMHomeAwayRun(@"a click on iPadOS's home bar", DMHomeIsOurs(), NO, NO);
+}
+__attribute__((noinline)) static void DMHomeAwayHookBarClick(void) {   // (once, when Home Minimizes Windows is first on; the exact type only)
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Class c = objc_getClass("SBFluidSwitcherGestureManager");
+    SEL s = NSSelectorFromString(@"homeGrabberViewDidReceiveClick:");
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    if (!m || ![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(void), @encode(id), NULL)]) { DMLog(@"[homeaway] a click on iPadOS's home bar is not as expected here: it minimizes nothing"); return; }
+    MSHookMessageEx(c, s, (IMP)DMHomeAwayBarClick, (IMP *)&o_HomeAwayBarClick);
 }
 // Cmd-H: SpringBoard's Home shortcut marked while it runs and when it is done (DMHomeFromKeys: its Home stays SpringBoard's own, as before).
 static void (*o_HomeAwayKeysHome)(id, SEL, id);
@@ -979,7 +1045,8 @@ MSBD_INTERNAL BOOL MSBDWin_DMHomeFromKeys(void) { return DMHomeFromKeys(); }
 MSBD_INTERNAL BOOL MSBDWin_DMHomeIsOurs(void) { return DMHomeIsOurs(); }
 MSBD_INTERNAL void MSBDWin_DMMinimize(void) { DMMinimize(); }
 MSBD_INTERNAL void MSBDWin_DMMinimizeAllForHome(void) { DMMinimizeAllForHome(); }
-MSBD_INTERNAL void MSBDWin_DMMinimizeAllWindows(void) { DMMinimizeAllWindows(); }
+MSBD_INTERNAL NSUInteger MSBDWin_DMMinimizeAllWindowsOn(UIScreen *screen) { return DMMinimizeAllWindowsOn(screen); }
+MSBD_INTERNAL DMRow *MSBDWin_DMMinimizeAllRowFor(UIView *barItem) { return DMMinimizeAllRowFor(barItem); }
 MSBD_INTERNAL void MSBDWin_DMMinimizeNativeWindowsForHome(void) { DMMinimizeNativeWindowsForHome(); }
 #if DEBUG
 MSBD_INTERNAL NSUInteger MSBDWin_DMNativeUnpinnedVisibleWindowCount(void) { return DMNativeUnpinnedVisibleWindowCount(); }

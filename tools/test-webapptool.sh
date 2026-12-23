@@ -13,14 +13,35 @@
 # download; the earlier pin's engine kept until then; no network / a damaged download: kept, Download Again), Settings' reconcile never downloads;
 # 307's rename (the names, signing on copies, a running app's later registration -- also when its own executables run: the old ones kept
 # until it has ended -- refusals, failures put back).
-# Then made-to-fail copies of main.m, each of which the flows must catch.
+# Then made-to-fail copies of main.m, each of which the flows must catch. They take 40 to 60 s each, one after the other, and all in one run went
+# past a 50 minute limit (1.9.2), so they are in parts that a suite can spread over its machines:
+#   test-webapptool.sh              the flows, the hold switch, and that every copy still differs from main.m and is in one part
+#   test-webapptool-mtf<k>.sh       part k of 8 of the copies (= test-webapptool.sh --part <k>/8), after the flows on main.m as it is: they must
+#                                   pass there, or a broken machine would look like a caught copy
+#   test-webapptool.sh --all        everything in one run
 set -e
 cd "$(dirname "$0")"
+PARTS=8; MODE=main; K=0; N=$PARTS
+case "$#:${1:-}" in
+  0:) ;;
+  1:--all) MODE=all ;;
+  2:--part) MODE=part; K=${2%%/*}; N=${2##*/}
+    case "$2" in [1-9]/[1-9]|[1-9]/[1-9][0-9]|[1-9][0-9]/[1-9][0-9]) ;; *) echo "FAIL  not a part: $2"; exit 2 ;; esac
+    [ "$K" -le "$N" ] || { echo "FAIL  not a part: $2"; exit 2; } ;;
+  *) echo "usage: test-webapptool.sh [--all | --part <k>/<n>]"; exit 2 ;;
+esac
 W=$(mktemp -d); SRV=
 cleanup() { [ -n "$SRV" ] && kill "$SRV" 2>/dev/null; rm -rf "${W:?}"; }
 trap cleanup EXIT
 CC="clang -O1 -fobjc-arc -Wall -Wextra -Werror -Wno-unused-parameter -Wno-unused-function -DMSBDWA_MACTEST=1 -framework Foundation -framework CoreGraphics -framework CoreText -framework ImageIO -lz"
-$CC -DMSBD_WEBAPPS_SHIPPED=1 -o "$W/msbdwebapp" ../webapps/helper/main.m
+# (the note to SpringBoard about a new icon has one name for the whole Mac: this run's build and flows use one of their own, so that two parts on one
+#  Mac never read each other's note; everything else of the headers is as it is)
+export MSBDWA_SHOWN=com.besiktasliseba.msbd.test.iconshown.$$
+cp -R ../common "$W/common"; sed -i '' "s/^#define kMSBDWebAppIconShownName .*/#define kMSBDWebAppIconShownName \"$MSBDWA_SHOWN\"/" "$W/common/WebAppRecord.h"
+grep -q "^#define kMSBDWebAppIconShownName \"$MSBDWA_SHOWN\"\$" "$W/common/WebAppRecord.h" || { echo "FAIL  the icon note's name moved in common/WebAppRecord.h"; exit 1; }
+owncommon() { sed 's|#include "\.\./\.\./common/|#include "'"$W"'/common/|'; }   # (main.m on stdin, its headers from that copy)
+owncommon < ../webapps/helper/main.m > "$W/main.m"
+$CC -DMSBD_WEBAPPS_SHIPPED=1 -o "$W/msbdwebapp" "$W/main.m"
 clang -O1 -fobjc-arc -Wall -Werror -Wno-unused-function -framework Foundation -lz -o "$W/tweng" test-webengine.m
 # (291d: a web app's running process -- copied into a bundle and started by the flows; our own build, as macOS kills a copied system binary)
 printf '#include <unistd.h>\nint main(void) { for (;;) pause(); }\n' > "$W/running.c"
@@ -38,7 +59,7 @@ clang -dynamiclib -arch arm64 -o "$W/src/XUL" "$W/a.c"
 clang -dynamiclib -arch arm64 -o "$W/src/GeckoView.framework/GeckoView" "$W/b.c"
 codesign -f -s - -i org.mozilla.xul "$W/src/XUL" 2>/dev/null
 codesign -f -s - -i org.mozilla.geckoview "$W/src/GeckoView.framework/GeckoView" 2>/dev/null
-plutil -create xml1 "$W/src/GeckoView.framework/Info.plist"; plutil -insert CFBundleIdentifier -string org.mozilla.geckoview "$W/src/GeckoView.framework/Info.plist"
+python3 -I -c 'import plistlib, sys; plistlib.dump({"CFBundleIdentifier": "org.mozilla.geckoview"}, open(sys.argv[1], "wb"))' "$W/src/GeckoView.framework/Info.plist"   # (no plutil -create before macOS 12)
 printf 'seal-1\n' > "$W/src/GeckoView.framework/_CodeSignature/CodeResources"
 printf 'pref("a", 1);\n' > "$W/src/GeckoView.framework/Frameworks/defaults/pref/mobile.js"
 printf '\n' > "$W/src/GeckoView.framework/Frameworks/.purgecaches"   # (the official engine ships this 1-byte developer-build marker)
@@ -59,24 +80,32 @@ flows() {   # $1 the tool binary, $2 a fresh work folder, $3 (optional) a held b
   ln -s "$W/http.log" "$2/http.log"
   python3 -I test-webapptool.py "$1" "$W/tweng" "$2" ../webapps/applayer stage-webapps.py ${3:+"$3"}
 }
+if [ $MODE = part ]; then
+  flows "$W/msbdwebapp" "$W/run0" > "$W/flows.txt" 2>&1 || { cat "$W/flows.txt"; echo "FAIL  part $K of $N: the flows fail on main.m as it is, so nothing can be said about the copies"; exit 1; }
+  echo "PASS  the flows pass on main.m as it is (part $K of $N)"
+else
 # ---- the hold switch: a build with MSBD_WEBAPPS_SHIPPED 0 makes and rebuilds nothing, but deletes (section 10 of the flows; review 282 W3)
-$CC -DMSBD_WEBAPPS_SHIPPED=0 -o "$W/msbdwebapp-held" ../webapps/helper/main.m
+$CC -DMSBD_WEBAPPS_SHIPPED=0 -o "$W/msbdwebapp-held" "$W/main.m"
 flows "$W/msbdwebapp" "$W/run0" "$W/msbdwebapp-held"
 
 mkdir -p "$W/held/var/jb/usr/lib/MacStatusBarAndDock"
 out=$(MSBDWA_TEST_ROOT="$W/held" "$W/msbdwebapp-held" add https://en.wikipedia.org Wikipedia || true)
 if [ "$out" = "error: Web Apps isn't part of this version." ] && [ ! -e "$W/held/var/jb/var/lib/macstatusbaranddock/engine" ]; then echo "PASS  hold switch 0: add refused, nothing downloaded"; else echo "FAIL  hold switch 0: $out"; exit 1; fi
+fi
 
 # ---- made-to-fail copies of main.m: each takes one rule out; the flows must fail
 fails=0
 M=../webapps/helper/main.m
-n=0
+n=0; ran=0
 mtf() {   # $1 name, $2 a filter on main.m (stdin to stdout)
   n=$((n + 1))
+  if [ $MODE = part ] && [ $((n % N)) != $((K % N)) ]; then return; fi
+  ran=$((ran + 1))
   "$2" < $M > "$W/mtf.m"
   if cmp -s "$W/mtf.m" $M; then echo "FAIL  made-to-fail ($1): the copy did not change"; fails=1; return; fi
-  sed -i '' 's|#include "\.\./\.\./common/|#include "'"$PWD"'/../common/|' "$W/mtf.m"
-  if $CC -DMSBD_WEBAPPS_SHIPPED=1 -o "$W/mtf-bin" "$W/mtf.m" > /dev/null 2>&1 && ! flows "$W/mtf-bin" "$W/mtf$n" > /dev/null 2>&1
+  if [ $MODE = main ]; then return; fi
+  owncommon < "$W/mtf.m" > "$W/mtf-own.m"
+  if $CC -DMSBD_WEBAPPS_SHIPPED=1 -o "$W/mtf-bin" "$W/mtf-own.m" > /dev/null 2>&1 && ! (export MSBDWA_FIRST_FAIL=1; flows "$W/mtf-bin" "$W/mtf$n") > /dev/null 2>&1
   then echo "PASS  made-to-fail ($1): caught"; else echo "FAIL  made-to-fail ($1): not caught"; fails=1; fi
 }
 sizesnolock() { sed 's/    if (lk < 0 || flock(lk, LOCK_SH | LOCK_NB) != 0) { fprintf(stdout, "busy\\n"); return 75; }//'; }
@@ -185,4 +214,13 @@ mtf "334: Settings' own look (reconcile) downloads the engine" lookgets
 mtf "306: sizes measures while an add or a delete holds the lock" sizesnolock
 mtf "306: sizes leaves the Helper's container out of Documents & Data" sizesnohelper
 mtf "358a: shared Safe Browsing cache left behind when the engine goes" nosbclean
+if [ $MODE = main ]; then
+  for k in $(seq $PARTS); do
+    grep -qx "exec bash \"\$(dirname \"\$0\")/test-webapptool.sh\" --part $k/$PARTS" "test-webapptool-mtf$k.sh" 2>/dev/null || { echo "FAIL  test-webapptool-mtf$k.sh does not run part $k of $PARTS"; fails=1; }
+  done
+  [ "$(ls test-webapptool-mtf*.sh | grep -c .)" = $PARTS ] || { echo "FAIL  not $PARTS part files: $(ls test-webapptool-mtf*.sh | tr '\n' ' ')"; fails=1; }
+  [ $fails = 0 ] && echo "PASS  the $n made-to-fail copies all differ from main.m; test-webapptool-mtf1.sh to -mtf$PARTS.sh run them"
+else
+  if [ $ran = 0 ]; then echo "FAIL  part $K of $N has no copy to run"; fails=1; else echo "      $ran of $n made-to-fail copies run here"; fi
+fi
 [ $fails = 0 ] && echo "test-webapptool: all checks pass" || { echo "test-webapptool: checks FAILED"; exit 1; }

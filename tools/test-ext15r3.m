@@ -171,9 +171,9 @@ int main(int argc, char **argv) {
             Check(XResPreferSDR(low420, pq60, cur, pref60, 1920, 1080, @"fmt:YCbCr420_8bit", nil) == sdr60, @"below 4K a 4:2:0 mode is the last choice, also when it is the current format");
             NSString *why = nil;
             id got = XResPick(tv4k, sdr60, kpq, NO, nil, &why);
-            Check(got == kpq, [NSString stringWithFormat:@"XResPick, full on a 4K TV whose preferred mode is PQ: that very mode, it came up at the plug-in: %@ (%@)", [got description], why]);
+            Check(got == k420, [NSString stringWithFormat:@"XResPick, full on a 4K TV whose preferred mode is PQ: its SDR twin, which needs no more of the link: %@ (%@)", [got description], why]);
             got = XResPick(tv4k, sdr60, kpq, NO, [kpq description], &why);
-            Check(got == kpq, @"XResPick: the TV's own first-seen mode is the way back as it was (iPadOS's own pick), also when it is HDR");
+            Check(got == k420, @"XResPick: the TV's own first-seen mode is the way back, its SDR twin when it is HDR");
             NSArray *tv1080 = @[pq60, sdr24, sdr60, rgb60];
             got = XResPick(tv1080, k420, M(1920, 1080, 60, @"YCbCr422_PQ_12bit range:limited"), NO, nil, &why);
             Check(got == sdr60 || got == rgb60, [NSString stringWithFormat:@"XResPick, full on a 1080p TV whose preferred mode is listed as PQ: an SDR 60 Hz mode (%@)", [got description]]);

@@ -25,7 +25,7 @@ int main(int argc, char **argv) {
         s = MSBDGuardExplanation(1, NO, NO);
         Check(@"footer, one switch", [s isEqualToString:@"SpringBoard crashed twice after “Mac-Style Banners” was turned on, so it was turned off. If this keeps happening, tap Report a Problem."], s);
         s = MSBDGuardExplanation(1, NO, YES);
-        Check(@"alert, one switch", [s hasSuffix:@"tap Report a Problem in Settings."], s);
+        Check(@"alert, one switch", [s hasSuffix:@"tap Report a Problem on the Optimize Performance page in Settings."], s);
         Check(@"alert title, one switch", [MSBDGuardAlertTitle(1) isEqualToString:@"Feature Turned Off"], MSBDGuardAlertTitle(1));
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 1\ntested 1\nverdict 1\nblamed x\nswitch d a Dock Magnification\nswitch d b Mac-Style Banners\nswitch d c Seconds\n", now]);
         s = MSBDGuardExplanation(1, NO, NO);
@@ -41,7 +41,7 @@ int main(int argc, char **argv) {
         s = MSBDGuardExplanation(1, NO, NO);
         Check(@"footer, Menu Bar Size: set back to Small, no switch words", [s isEqualToString:@"SpringBoard crashed twice after a larger Menu Bar Size was picked, so it was set back to Small. If this keeps happening, tap Report a Problem."], s);
         s = MSBDGuardExplanation(1, NO, YES);
-        Check(@"alert, Menu Bar Size", [s isEqualToString:@"SpringBoard crashed twice after a larger Menu Bar Size was picked, so it was set back to Small. If this keeps happening, tap Report a Problem in Settings."], s);
+        Check(@"alert, Menu Bar Size", [s isEqualToString:@"SpringBoard crashed twice after a larger Menu Bar Size was picked, so it was set back to Small. If this keeps happening, tap Report a Problem on the Optimize Performance page in Settings."], s);
         Check(@"alert title, Menu Bar Size", [MSBDGuardAlertTitle(1) isEqualToString:@"Menu Bar Size Set Back"], MSBDGuardAlertTitle(1));
         Check(@"Report a Problem, Menu Bar Size", [MSBDGuardActionWords(MSBDCrashRecord()) isEqualToString:@"set Menu Bar Size back to Small"], MSBDGuardActionWords(MSBDCrashRecord()));
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 1\ntested 1\nverdict 2\nblamed x\nswitch com.besiktasliseba.macstatusbar wifiMenu Wi-Fi Menu\n%@", now, sizeLine]);

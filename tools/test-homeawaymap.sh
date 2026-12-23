@@ -32,7 +32,7 @@ def check(ok, what):
 # the features: the prefix of their functions, the crash map target, its switch (domain, key, off, default) and the functions there must be
 FEATURES = [
     ('DMHomeAway', 'homeMinimizes', ['pref', 'com.besiktasliseba.macstatusbar', 'homeMinimizesWindows', '0', '1'],
-     ['Run', 'Lift', 'Press', 'PressCovered', 'Covered', 'DismissTap', 'HookDismissTap', 'KeysHome', 'HookKeys', 'KeysOther', 'ScanKeys']),
+     ['Run', 'Lift', 'Press', 'PressCovered', 'Covered', 'DismissTap', 'HookDismissTap', 'BarClick', 'HookBarClick', 'KeysHome', 'HookKeys', 'KeysOther', 'ScanKeys']),
     # Adapt to Trackpad & Mouse (1.8.8.1, F28): the pointer's read and the rule that asks it (called from the run and SMHome.h)
     ('DMHomeAdapt', 'homeAdapt', ['pref', 'com.besiktasliseba.macstatusbar', 'homeMinimizesAdapt', '0', '1'], ['Pointer', 'Minimizes']),
 ]

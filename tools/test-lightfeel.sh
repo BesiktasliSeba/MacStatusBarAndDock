@@ -15,10 +15,11 @@ fails=0
 H=../common/LightFeel.h
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
 sites() {   # $1 dir with common/ statusbar/
-  local n=0 C=$1/m07view.x A=$1/statusbar/MSBDSystemMenus.m apply glyph lay col move xshow hover
+  local n=0 C=$1/m07view.x A=$1/statusbar/MSBDSystemMenus.m apply glyph lay col move xshow hover dot
   python3 -I m07view.py "$1/statusbar" > "$C" || return 1   # (the window core module as one text: 1.8.9.9 split MSBDWindowCore.x into unit files)
   apply=$(fn "$C" '- (void)apply {'); glyph=$(fn "$C" 'static void DMLightGlyphTo(UIView *g, BOOL lit, double fade) {')
   lay=$(fn "$C" '- (void)applyLayout:(MSBDLightMag)L {'); col=$(fn "$C" '- (void)collapse:(UIView *)outer pill:(UIView *)pill big:(NSArray<UIView *> *)big {'); move=$(fn "$C" '- (void)moveTo:(CGPoint)p {')
+  dot=$(fn "$1/statusbar/MSBDNativeWindowFinder.m" '- (void)setDocumentEdited:(BOOL)edited {')
   xshow=$(fn "$A" 'static void DMAboutXShow(UIView *x, BOOL on, double fade) {'); hover=$(fn "$A" '- (void)hover:(UIHoverGestureRecognizer *)g {')
   sc() { if ! eval "$2"; then echo "  site FAIL  $1"; n=$((n+1)); fi; }
   sc "the hold switch ships (1)" "grep -qx '#define MSBD_FEEL_FB11_SHIPPED 1' $1/common/LightFeel.h"
@@ -41,6 +42,10 @@ sites() {   # $1 dir with common/ statusbar/
     "[ \$(grep -c 'DMAboutXShow(wx, YES, 0); }] forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];' $A) = 2 ] && [ \$(grep -c 'DMAboutXShow(wx, NO, 0); }] forControlEvents:UIControlEventTouchCancel | UIControlEventTouchDragExit];' $A) = 2 ] && ! grep -qF 'wx.hidden = ' $A"
   sc "  ... the show: unhidden at alpha 0 first, then at once or faded" \
     "printf 2>/dev/null '%s\n' \"\$xshow\" | grep -qF 'if (x.hidden) { x.alpha = 0.0; x.hidden = NO; }' && printf 2>/dev/null '%s\n' \"\$xshow\" | grep -qF 'if (!(fade > 0.0)) { x.alpha = on ? 1.0 : 0.0; return; }'"
+  sc "the dot of unsaved changes: -apply fades it against the symbols, so it is never under the x" \
+    "printf 2>/dev/null '%s\n' \"\$apply\" | grep -qF 'else if (g.tag == kMSBDLightEditedTag) DMLightGlyphTo(g, !self.lit, fade);'"
+  sc "  ... put into the red light once, taken out when saved, and only our own text window says so" \
+    "printf 2>/dev/null '%s\n' \"\$dot\" | grep -qF 'if (!edited) { [mark removeFromSuperview]; return; }' && printf 2>/dev/null '%s\n' \"\$dot\" | grep -qF 'if (mark || !red) return;' && [ \$(grep -h 'documentEdited = _edited;' $1/statusbar/*.m $1/statusbar/*.x | grep -c 'self') = 1 ]"
   return $n
 }
 mkdir -p "$W/s"; cp -R ../common ../statusbar "$W/s/"
@@ -63,6 +68,8 @@ mut shadownosize statusbar/MSBDWindowCore.x '_shadowW = L.pillW; _shadowH = L.pi
 mut collapsekeeps statusbar/MSBDWindowCore.x '_shadowW = 0; _shadowH = 0;' ''
 mut aboutnofade statusbar/MSBDSystemMenus.m 'DMAboutXShow(self.glyph, over, MSBDLightGlyphFade(1, _over, over));' 'DMAboutXShow(self.glyph, over, 0);'
 mut abouthidden statusbar/MSBDSystemMenus.m '{ DMAboutXShow(wx, YES, 0); }]' '{ wx.hidden = NO; }]'
+mut dotunderx statusbar/MSBDWindowCore.x 'DMLightGlyphTo(g, !self.lit, fade);' 'DMLightGlyphTo(g, self.lit, fade);'
+mut dotstays statusbar/MSBDNativeWindowFinder.m 'if (!edited) { [mark removeFromSuperview]; return; }' 'if (!edited) return;'
 mut aboutnostate statusbar/MSBDSystemMenus.m '    _over = over;
 }' '}'
 hmut() {

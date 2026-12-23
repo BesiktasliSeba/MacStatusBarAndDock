@@ -40,6 +40,7 @@ MSBD_INTERNAL void MSBD_DBG_DMAudioSingleSourceUpdate(NSArray<NSString *> *playi
 MSBD_INTERNAL float MSBD_DBG_DMAudioVolumeForBundle(NSString *bid) { return DMAudioVolumeForBundle(bid); }
 MSBD_INTERNAL int MSBD_DBG_DMAudioVolumeToken(NSString *bid) { return DMAudioVolumeToken(bid); }
 MSBD_INTERNAL void MSBD_DBG_DMAutoHideDebugInfo(void) { DMAutoHideDebugInfo(); }
+MSBD_INTERNAL void MSBD_DBG_DMAutoHideRefreshTimerIfStarted(void) { DMAutoHideRefreshTimerIfStarted(); }
 MSBD_INTERNAL void MSBD_DBG_DMBannerDebug(NSString *what) { DMBannerDebug(what); }
 MSBD_INTERNAL void MSBD_DBG_DMBannerStyleLook(NSString *why) { DMBannerStyleLook(why); }
 MSBD_INTERNAL BOOL MSBD_DBG_DMBannerStyleSwitchDue(void) { return DMBannerStyleSwitchDue(); }
@@ -156,7 +157,7 @@ MSBD_INTERNAL UIWindow * MSBD_DBG_DMMilkyWayLayer(void) { return DMMilkyWayLayer
 MSBD_INTERNAL NSUInteger MSBD_DBG_DMMilkyWayWindowCount(void) { return DMMilkyWayWindowCount(); }
 MSBD_INTERNAL void MSBD_DBG_DMMinimize(void) { DMMinimize(); }
 MSBD_INTERNAL void MSBD_DBG_DMMinimizeActiveApp(void) { DMMinimizeActiveApp(); }
-MSBD_INTERNAL void MSBD_DBG_DMMinimizeAllWindows(void) { DMMinimizeAllWindows(); }
+MSBD_INTERNAL NSUInteger MSBD_DBG_DMMinimizeAllWindowsOn(UIScreen *screen) { return DMMinimizeAllWindowsOn(screen); }
 MSBD_INTERNAL DMNativeWindow * MSBD_DBG_DMNativeActiveApp(void) { return DMNativeActiveApp(); }
 MSBD_INTERNAL CGRect MSBD_DBG_DMNewWindowFrame(void) { return DMNewWindowFrame(); }
 MSBD_INTERNAL void MSBD_DBG_DMOfferRAMCPU(void) { DMOfferRAMCPU(); }

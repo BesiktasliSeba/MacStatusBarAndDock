@@ -118,7 +118,7 @@ if [ -z "$NH_SB_X$NH_MODULE_M$NH_AM_H$NH_DS_H$NH_GUARD_H" ]; then
   mtf "the guard's record read without its note" nw 's/return MSBDStepGuardAction\(\) != 0 && MSBDGuardRecordNames/return MSBDGuardRecordNames/'
   mtf "the guard's refusal kept with Finder switched back on" nw 's/if \(gFinderOn \|\| !DMNativeGuardTookFinder\(\)\) return YES;/if (!DMNativeGuardTookFinder()) return YES;/'
   mtf "the guard's note read once" nw 's/(static BOOL DMNativeGuardTookFinder\(void\) \{\n)/$1    static int once = -1; if (once < 0) once = MSBDStepGuardAction() != 0 \&\& MSBDGuardRecordNames(MSBD_GUARD_RECORD, "com.besiktasliseba.macstatusbar", "finderEnabled"); return once;\n/'
-  mtf "Finder switched off closes every native window again" nw 's/for \(DMNativeWindow \*w in \[gNativeWindows copy\]\) if \(DMNativeIsFinders\(w\)\) \{/for (DMNativeWindow *w in [gNativeWindows copy]) {/'
+  mtf "Finder switched off closes every native window again" nw 's/for \(DMNativeWindow \*w in DMNativeWindowsEverywhere\(\)\) if \(DMNativeIsFinders\(w\)\) \{/for (DMNativeWindow *w in DMNativeWindowsEverywhere()) {/'
   mtf "Finder switched off brings another native window forward" nw 's/\n    if \(gNativeActive != keep\) DMNativeSetActive\(keep\);//'
   mtf "TextEdit no longer counted as Finder's" nw 's/ \|\| \[w isKindOfClass:\[DMTextWindow class\]\];/;/'
   mtf "the reader takes any domain" guard 's/ && !strcmp\(d, domain\) && !strcmp\(k, key\)\)/ \&\& !strcmp(k, key))/'

@@ -16,8 +16,11 @@ build() {   # $1 Ext15Desktop.m, $2 dir, $3 quiet
   fn "$1" 'static BOOL XModeDescIsHDR(NSString *desc) {' >> "$2/one-res.inc"
   fn "$1" 'static double XModeHz(id mode) {' >> "$2/one-res.inc"
   fn "$1" 'static id XResPreferSDR(NSArray *modes, id picked, id cur, id pref, long w, long h, NSString *fmt, NSString *prefFmt) {' >> "$2/one-res.inc"
+  fn "$1" 'static double XModeBits(NSString *desc) {' >> "$2/one-res.inc"
+  fn "$1" 'static id XResSDRTwin(NSArray *modes, id hdr) {' >> "$2/one-res.inc"
   fn "$1" 'static id XResPick(NSArray *modes, id cur, id pref, BOOL want1080, NSString *origDesc, NSString **why) {' >> "$2/one-res.inc"
   fn "$1" 'static id XResFirst(NSArray *modes, id cur, NSString *first) {' >> "$2/one-res.inc"
+  fn "$1" 'static NSString *XResHome(NSArray *modes, id cur, NSString *first) {' >> "$2/one-res.inc"
   fn "$1" 'static id XResPreferred(NSArray *modes, id pref) {' >> "$2/one-res.inc"
   grep -q '^static id XResPick(' "$2/one-res.inc" || { echo "FAIL  XResPick was not found in $1"; return 99; }
   clang -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration -I"$2" -framework Foundation -o "$2/t" test-ext15res.m 2> "$2/cc.txt" \
@@ -43,8 +46,8 @@ sites() {   # $1 Ext15Desktop.m, $2 quiet: the number of site checks that fail
   echo "$A" | grep -qF '    id want = XResPick(XCall(tv, @"availableModes"), cur, pref, want1080, gTVOrigDesc, &why);' \
     && echo "$A" | grep -qF '    if (!want) { XL(@"[ext15] resolution: no switch (%@)", why); return NO; }' \
     && ok "XApplyResolution asks XResPick, and no pick means no switch" || no "XApplyResolution does not go through XResPick"
-  echo "$A" | grep -qF 'if (!XResChosen() && pref == own) { want = XResFirst(XCall(tv, @"availableModes"), cur, gTVFirstDesc);' && echo "$A" | grep -qF 'pref = XResPreferred(XCall(tv, @"availableModes"), pref);' \
-    && ok "nothing chosen: only the mode the display came with is asked for, or 1080p60 on a 4K TV whose 1080p iPadOS passed over" || no "a mode is asked for that nobody chose"
+  echo "$A" | grep -qF 'if (!XResChosen() && pref == own) { want = XResFirst(XCall(tv, @"availableModes"), cur, base);' && echo "$A" | grep -qF 'NSString *home = XResHome(XCall(tv, @"availableModes"), cur, gTVFirstDesc)' && echo "$A" | grep -qF 'pref = XResPreferred(XCall(tv, @"availableModes"), pref);' \
+    && ok "nothing chosen: only the mode the display came with is asked for, its SDR twin, or 1080p60 on a 4K TV whose 1080p iPadOS passed over" || no "a mode is asked for that nobody chose"
   [ "$(echo "$A" | grep -c 'setCurrentMode:')" = 1 ] && echo "$A" | grep -qF '(tv, @selector(setCurrentMode:), want);' \
     && ok "XApplyResolution's one setCurrentMode: asks for XResPick's mode" || no "XApplyResolution sets a mode of its own"
   ! echo "$A" | grep -qE '3840|2160' && ! fn "$X" 'static id XResPick(NSArray *modes, id cur, id pref, BOOL want1080, NSString *origDesc, NSString **why) {' | grep -qE '(^|[^<>=])= 3840|== 3840|2160' \
@@ -93,7 +96,14 @@ if [ -z "$E15_M" ]; then
   mtf "the first-seen mode's way back dropped" 's/if \(origDesc && \[\[m description\] isEqualToString:origDesc\]\) \{ want = m; exact = YES; break; \}//'
   mtf "below 4K the preferred mode itself not preferred" 's/    if \(own && !exact && w < 3840\) want = own;//'
   mtf "the preferred mode's format not used when the mode itself is not listed" 's/        if \(!own && prefFmt && \[\[m description\] containsString:prefFmt\]\) own = m;\n//'
-  mtf "nothing chosen: a mode is asked for all the same" 's/    if \(!XResChosen\(\) && pref == own\) \{[^\n]*\n//'
+  mtf "nothing chosen: a mode is asked for all the same" 's/    if \(!XResChosen\(\) && pref == own\) \{[^\n]*\n    else if /    if /'
+  mtf "an HDR mode stays because the size is right (1.9.2)" 's/    if \(twin\) \{ \*why = \@"the size is right[^\n]*\n//'
+  mtf "back from 1080p: iPadOS's HDR mode (1.9.2)" 's/    twin = exact \? XResSDRTwin\(modes, want\) : nil;/    twin = nil;/'
+  mtf "nothing chosen: the HDR mode it came with (1.9.2)" 's/    return \[XResSDRTwin\(modes, m\) description\] \?: first;/    return first;/'
+  mtf "an SDR mode that needs more of the cable" 's/ \|\| bits > XModeBits\(name\)\) continue;/) continue;/'
+  mtf "an SDR mode of another rate" 's/ \|\| fabs\(XModeHz\(m\) - XModeHz\(hdr\)\) > 0\.6//'
+  mtf "the least colour first" 's/YCbCr420"\] \? 0 : \[d containsString:\@"YCbCr422"\] \? 100 : 200/YCbCr420"] ? 200 : [d containsString:\@"YCbCr422"] ? 100 : 0/'
+  mtf "back to a first mode at any rate" 's/if \(hz <= 0 \|\| fabs\(XModeHz\(m\) - hz\) < 0\.6\) return m;/return m;/'
   mtf "a 4K TV with 30 Hz only keeps iPadOS's small pick" 's/return slow4K && hd \? hd : pref;/return pref;/'
   mtf "made-up 60 Hz 4K modes count as a 4K TV" 's/hz > 20 && hz < 49\) slow4K/hz > 20) slow4K/'
   mtf "the preferred mode not read" 's/    id pref = XCall\(tv, \@"preferredMode"\);/    id pref = nil;/'

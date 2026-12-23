@@ -2,6 +2,45 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.3
+
+### New
+- **Save Downloads To:** choose Downloads, Desktop or Ask for Each Download, which shows a Mac-like save window where you can rename the file and pick a folder. It works in Safari, Reynard and web apps made with Web Apps. Find it in Settings > Dock > Downloads > Save Downloads To, where it starts as Downloads.
+- Tap a window's traffic lights with a finger and they stay big, so the next tap hits the one you want. A tap elsewhere, or 5 seconds without a touch, makes them small again. A mouse, trackpad or Apple Pencil still acts at once. To turn it off, go to Settings > Windows & Multitasking > Tap to Enlarge.
+- Open links from any app in Reynard, which still gets updates on iPads that no longer get iPadOS updates. Turn on Open Links in Reynard in Settings > Web Apps. On iPadOS 18, then choose Reynard in the Default Apps list, which a row under the switch opens. You need Reynard 0.22.1 or newer, installed with TrollStore.
+- Your TV can now have a real desktop, with icons, sticky notes and a View menu. Finder, TextEdit, Activity Monitor and Quick Look windows open there too, and you can drag files between the desktop and Finder. It works on iPadOS 15 with Aerial and Extend to External Display. It is experimental and off until you turn it on.
+
+### Improvements
+- With Home Bar on, there is now a home bar under the Dock on the Home Screen and beside windows. Click it to go Home. The switch is in Settings > Mac Settings > Home Bar, off until turned on, and iPads with a Home button have no bar.
+- The Dock moves up a little to make room for that bar if Gap to Screen Edge is under 11.5 points.
+- On iPadOS 18, icon themes such as SnowBoard's now change Finder, Launchpad, Downloads, the Trash and Activity Monitor without a respring. Icons in About This iPad, Force Quit and on the desktop take the theme's shape too.
+- The text window shows a dark dot in its red light while something is not saved. It saves by itself a second after you stop typing.
+- App icons in Finder's lists now take much less memory.
+- Automatically hide and show the menu bar no longer does any work while no mouse or trackpad is connected.
+
+### Fixes
+- On iPadOS 15, an HDR TV or monitor with Extend to External Display now uses its ordinary picture mode, so the desktop no longer looks pale. HDR films in full screen on it now play as ordinary pictures. A display without an ordinary mode at the same size and refresh rate stays as before.
+- After you close a Slide Over window, the menu bar shows its clock and icons in the right place at once.
+- With windowing off, the clock, date and Search stay in the menu bar after swapping Split View halves, and beside Slide Over. Menu titles no longer cover iPadOS's three dots or the status icons.
+- Minimize All Windows now minimizes only the windows on the display whose menu bar you chose it from.
+- A mouse click on iPadOS's home bar under a full-screen app now counts for Home Minimizes Windows.
+- With a TV connected, Esc now closes the Mac Switcher after you drag a desktop's last window to another desktop.
+- On iPadOS 17 and 18, a picture chosen in SnowBoard's double-tap menu for Finder, Launchpad, Downloads or the Trash shows on the Dock right away.
+- On iPadOS 18, links to the tweak's Settings pages now open the right page, even from deep inside Settings.
+- On iPadOS 18, a display's page in Settings now closes when you unplug that display.
+- The note after a crash now names the page where you find Report a Problem.
+
+### Known issues
+- On the TV's desktop, PPSSPP often shows a black picture.
+- Apps that can't be in a window, such as some games, open full screen on the iPad instead of the TV.
+- Over AirPlay, the TV's desktop may only start after a respring.
+- A file you drag from Finder onto a web page on the TV is not taken.
+- An app that also has a window on the iPad can keep running while its window on the TV is in the Dock or on another of the TV's desktops.
+- After a respring, a desktop of the TV you have not opened yet shows app icons instead of window pictures in the Mac Switcher.
+- When a window moves to the TV, the iPad's other windows keep their size until you arrange them again.
+- Web apps on an external display: at the largest text size (1280 points) pages are drawn too large and cut off at the right, and clicks can miss. Use 1920 or 2560 points for now.
+- In a web app, the first letter you type after opening it can get lost. That needs an update of the web engine, which comes later.
+
 ## 1.9.2
 
 ### New

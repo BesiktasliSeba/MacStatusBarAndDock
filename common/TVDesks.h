@@ -34,6 +34,18 @@ static inline double MSBDTVDeskPull(double way, BOOL left, BOOL right) {
     if (a > most) { double over = a - most; a = most + (1.0 - 1.0 / (over * 0.55 / 0.25 + 1.0)) * 0.25; }
     return way < 0 ? -a : a;
 }
+// A window moved by its box's transform (the overview, a slide). The box turns about its own middle, which stands at `at`; the window is the part `in` of
+// it: all of an app's box, but only a part of the holder of a window of ours, which is as large as the display.
+typedef struct { double s, tx, ty; } MSBDTVOnto;
+static inline MSBDTVOnto MSBDTVBoxOnto(CGRect in, CGSize box, CGPoint at, CGRect to) {   // (the scale and then the move that put the window on `to`)
+    MSBDTVOnto o; o.s = to.size.width / (in.size.width > 1 ? in.size.width : 1);
+    o.tx = to.origin.x + to.size.width / 2 - at.x - o.s * (in.origin.x + in.size.width / 2 - box.width / 2);
+    o.ty = to.origin.y + to.size.height / 2 - at.y - o.s * (in.origin.y + in.size.height / 2 - box.height / 2);
+    return o;
+}
+static inline CGRect MSBDTVBoxHome(CGRect in, CGSize box, CGPoint at, double k) {   // (where it stands at rest, its box k times its own size)
+    return CGRectMake(at.x + k * (in.origin.x - box.width / 2), at.y + k * (in.origin.y - box.height / 2), k * in.size.width, k * in.size.height);
+}
 // What is stored. Anything that is no entry counts as one desktop.
 static inline MSBDTVDesks MSBDTVDesksRead(id stored, NSString *display) {
     id e = [stored isKindOfClass:[NSDictionary class]] && display.length ? stored[display] : nil;

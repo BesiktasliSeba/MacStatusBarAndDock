@@ -75,6 +75,8 @@ static BOOL DMSMApplyPlacesMarkedIn(NSDictionary<NSString *, id> *places, id sta
 }
 static void DMTitleRecordFollowDesktopView(UIView *v, CGRect oldFill, CGRect newFill) { (void)v; (void)oldFill; (void)newFill; }
 static void DMTitleRecordFollowDesktopSM(NSString *key, CGRect oldFill, CGRect newFill) { (void)key; (void)oldFill; (void)newFill; }
+static int gTTicks;   // (the tick itself: how often the stop asks it for one last look)
+static void DMAutoHideTick(void) { gTTicks++; }
 #include "aht-retop.inc"   // (StatusBar.x: DMAutoHideRetopAll and its keys; DMAutoHideSMRetop, DMAutoHideSMWindowFrame, its globals; DMSMPastEdgeMoved, DMSMAttrsForFrameIn)
 
 // ---- our title bars: DMSMBarFrame as on iPadOS 16 (the bar on the card's top edge, 24 pt) ----
@@ -316,17 +318,21 @@ int main(void) {
             NSRunLoop *rl = [NSRunLoop mainRunLoop];
             NSTimer *old = [NSTimer timerWithTimeInterval:100 repeats:YES block:^(NSTimer *x) { (void)x; }];
             gAutoHideTimer = nil; gSMRetopPending = 0;   // (the setting off; our windows still to go under the bar)
+            gTTicks = 0;
             DMAutoHideStopTimerLater(old, 0);
             [rl runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.9]];
             Check(old.valid && gSMRetopPending == 0, @"tick, the setting off while our windows still wait to go under the bar: it runs on (1.5 s and more)");
             gSMRetopPending = -1;   // (they went under it)
             [rl runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.8]];
             Check(!old.valid && [gTLog.lastObject isEqualToString:@"[autohide] setting off: its tick stopped"], @"  ... and stops once they are under the bar");
+            Check(gTTicks >= 1, @"tick, asleep with the screen while it is to stop (a timer that never fires here): one look of its own first, so a hidden bar comes back");
+            gTTicks = 0;
             NSTimer *old2 = [NSTimer timerWithTimeInterval:100 repeats:YES block:^(NSTimer *x) { (void)x; }], *fresh = [NSTimer timerWithTimeInterval:100 repeats:YES block:^(NSTimer *x) { (void)x; }];
             gAutoHideTimer = nil; gSMRetopPending = 0;
             DMAutoHideStopTimerLater(old2, 0);
             gAutoHideTimer = fresh; gSMRetopPending = 1;   // (on again meanwhile: DMAutoHideRefreshTimer's new tick, its own switch -- the room given -- waiting)
             [rl runUntilDate:[NSDate dateWithTimeIntervalSinceNow:1.9]];
+            Check(gTTicks == 0, @"tick, on again meanwhile: the old one takes no last look (the new tick looks)");
             Check(!old2.valid && fresh.valid && gSMRetopPending == 1, [NSString stringWithFormat:@"tick, the setting on again while our windows waited: the old tick stops at 1.5 s as before (not beside the new one), the new tick and its waiting switch kept (old %d, new %d, waiting %d)", old2.valid, fresh.valid, gSMRetopPending]);
             [rl runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.8]];
             Check(fresh.valid && gSMRetopPending == 1, @"  ... and nothing of it comes later");

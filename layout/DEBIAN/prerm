@@ -54,4 +54,11 @@ if [ -x "$WT" ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ] || { [ "$1" = "up
         /var/jb/var/log/msbdwebapp.log /var/jb/var/log/msbdwebapp.log.old /var/jb/var/lib/macstatusbaranddock/.webapps.lock /var/jb/var/lib/macstatusbaranddock/engine-test.plist
 fi
 # <<< webapps
+# >>> reynardlinks (1.9.3, brief 452; tools/test-reynardlinks.sh): Open Links in Reynard gives Reynard's Info.plist back exactly as TrollStore
+# installed it, and iPadOS reads it again: links go back to the browser from before. Also on a downgrade to a version before 1.9.3, which knows
+# nothing of it. Never turned on (no record): nothing runs.
+if [ -f /var/jb/var/lib/macstatusbaranddock/reynard-links.plist ] && [ -x /var/jb/usr/libexec/msbdwebapp ] && { [ "$1" = "remove" ] || [ "$1" = "purge" ] || { [ "$1" = "upgrade" ] && [ -n "$2" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.9.3~ 2>/dev/null; }; }; then
+    /var/jb/usr/libexec/msbdwebapp links uninstall >/dev/null 2>&1 || echo "MacStatusBar&Dock: Reynard could not be put back as TrollStore installed it; install it again in TrollStore." >&2
+fi
+# <<< reynardlinks
 exit 0

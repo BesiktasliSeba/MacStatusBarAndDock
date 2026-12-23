@@ -265,6 +265,7 @@ MSBD_INTERNAL BOOL MSBDMSWCore_MSBReduceMotion(void);
 MSBD_INTERNAL void MSBDMSWCore_MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions options, void (^animations)(void), void (^completion)(BOOL));
 MSBD_INTERNAL void MSBDMSWCore_MSBAnimateWithVelocity(NSTimeInterval duration, NSTimeInterval delay, CGFloat damping, CGFloat velocity, UIViewAnimationOptions options, void (^animations)(void), void (^completion)(BOOL));
 MSBD_INTERNAL id MSBDMSWCore_MSBDFocusLock(UIWindowScene *scene, NSString *why, NSString **how);
+MSBD_INTERNAL id MSBDMSWCore_MSBDFocusLockSwitcher(UIWindowScene *scene, NSString *why, NSString **how);
 MSBD_INTERNAL void MSBDMSWCore_MSBDFocusUnlock(id lock);
 MSBD_INTERNAL BOOL (*MSBDMSWCore_gDMInCtor_ref(void));
 MSBD_INTERNAL int (*MSBDMSWCore_gDMBarSize_ref(void));
@@ -580,6 +581,7 @@ MSBD_INTERNAL UIView *MSBDMSWCore_DMKeepCoveredActive(UIView *top);
 #define MSBAnimate MSBDMSWCore_MSBAnimate
 #define MSBAnimateWithVelocity MSBDMSWCore_MSBAnimateWithVelocity
 #define MSBDFocusLock MSBDMSWCore_MSBDFocusLock
+#define MSBDFocusLockSwitcher MSBDMSWCore_MSBDFocusLockSwitcher
 #define MSBDFocusUnlock MSBDMSWCore_MSBDFocusUnlock
 #define gDMInCtor (*MSBDMSWCore_gDMInCtor_ref())
 #define gDMBarSize (*MSBDMSWCore_gDMBarSize_ref())

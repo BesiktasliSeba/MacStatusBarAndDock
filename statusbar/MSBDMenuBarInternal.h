@@ -160,6 +160,7 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg);
 extern MSBD_MENU_BAR_SHARED int gDMBarLayoutDepth;
 extern MSBD_MENU_BAR_SHARED __unsafe_unretained UIView *gDMBarLayingOut;
 extern MSBD_MENU_BAR_SHARED const void *kBarClosedUpKey;
+extern MSBD_MENU_BAR_SHARED const void *kTitlesOffKey;
 MSBD_MENU_BAR_SHARED void DMAttachIfFilled(UIView *fg, const char *why);
 MSBD_MENU_BAR_SHARED BOOL DMIsTimeLabel(UIView *v);
 extern MSBD_MENU_BAR_SHARED const void *kBarLookLockedKey;

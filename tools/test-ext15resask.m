@@ -21,6 +21,8 @@ static void XResShow(int left) { gQuestion = YES; gLastLeft = left; }
 static BOOL gNoModes; static int gReplug;   // (the link refused the mode: no modes left; the iPad says so)
 static BOOL XResNoModes(void) { return gNoModes; }
 static void XResSayReplug(void) { gReplug++; }
+static NSString *gNote;   // (the SDR twin nobody was asked about, written down)
+static void XResSetSDRNote(NSString *note) { gNote = note; }
 static BOOL XWants1080(void);
 static BOOL XApplyResolution(void) {   // (as the real one: no display, or already so, or a second ask within 5 s: NO)
     if (gNoModes) return NO;
@@ -71,5 +73,11 @@ int main(void) { @autoreleasepool {
     Check(gNever && !XResChosen(), "... no answer: still nothing chosen");
     Fresh(); gDisplay = NO; MSBExt15SetRes1080(YES); Check(gKept && !gQuestion, "no display: stored, nothing to ask");
     Fresh(); gCanChange = NO; MSBExt15SetRes1080(YES); Run(30); Check(gKept && gKeeps == 1 && !gQuestion, "a display whose mode does not change by it: stored, nothing to ask");
+    Fresh(); NSString *one = XResSDRAsk(nil, @"TV mode"), *two = XResSDRAsk(one, @"TV mode");
+    Check([one isEqualToString:@"1 TV mode"] && [two isEqualToString:@"2 TV mode"] && !XResSDRAsk(two, @"TV mode"), "an SDR twin is asked for, once more when nobody saw it land, then no more");
+    Check([XResSDRAsk(two, @"other") isEqualToString:@"1 other"] && [XResSDRAsk(@"rubbish", @"TV mode") isEqualToString:one], "... another display or mode has its own count");
+    gNote = one; XResSDRLook(@"TV mode", gResPlug); Check(!gNote && gReplug == 0, "it landed: forgotten, nothing said");
+    gNote = one; gNoModes = YES; XResSDRLook(@"TV mode", gResPlug); Check([gNote isEqualToString:two] && gReplug == 1, "the display did not take it: written down, and the iPad says to plug it in again");
+    gNote = one; gReplug = 0; unsigned plug = gResPlug; XResForget(@"unplugged"); XResSDRLook(@"TV mode", plug); Check([gNote isEqualToString:one] && gReplug == 0, "unplugged before the look: the note stays as it is, nothing said");
     printf("%d failed\n", fails); return fails ? 1 : 0;
 } }

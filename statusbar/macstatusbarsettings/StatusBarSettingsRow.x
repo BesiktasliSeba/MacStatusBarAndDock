@@ -427,7 +427,7 @@ BOOL MSBDSidebar18Active(void);
 void MSBDSidebar18Provide(NSString *owner, NSArray *(^rows)(void));
 void MSBDSidebar18Reload(void);
 __attribute__((visibility("hidden"))) void MSBDSidebar18Start(void);
-__attribute__((visibility("hidden"))) BOOL MSBDSidebar18OpenLink(NSString *ident, NSString *rest, NSDictionary *link, void (^giveBack)(void));
+__attribute__((visibility("hidden"))) BOOL MSBDSidebar18OpenLink(NSString *ident, NSString *rest, NSDictionary *link, UIViewController *under, void (^giveBack)(void));
 static void SBRowLog(NSString *line);   // (below)
 static void InsertRow18(PSListController *page) {
     gRowID = kPLRowID;
@@ -529,11 +529,21 @@ static void Sidebar18Start(void) {
 static NSString *Sidebar18PreparePath(NSString *specID, NSDictionary *dict) {
     return MSBDSR18PreparePath(specID, [dict isKindOfClass:[NSDictionary class]] ? dict[@"path"] : nil);   // (common/SidebarRows18.h, tested on the Mac)
 }
+// A link from another page of Settings reaches its page before that page is in the column: Settings keeps it there and gives it to the page a second
+// time once it is in its window (PSViewController's isURLHandlingDeferredForViewControllerContainment). That second time is the one to take.
+static BOOL Sidebar18Kept(UIViewController *page) {
+    SEL kept = NSSelectorFromString(@"isURLHandlingDeferredForViewControllerContainment");
+    Method m = class_getInstanceMethod([page class], kept);
+    char t[8] = {0};
+    if (m) method_getReturnType(m, t, sizeof(t));
+    return !strcmp(t, @encode(BOOL)) && ((BOOL (*)(id, SEL))objc_msgSend)(page, kept) && !page.viewIfLoaded.window;
+}
 static BOOL Sidebar18Link(id page, NSString *path, NSDictionary *link) {
     static BOOL givenBack;   // (the link handed back to General: its own to follow)
     if (givenBack || !MSBDG18Root() || ![path isKindOfClass:[NSString class]] || ![NSStringFromClass([page class]) isEqualToString:@"PSGGeneralController"] || !MSBDSidebar18Active()) return NO;
     NSString *ident = nil, *rest = nil;
     if (!MSBDSR18LinkFor(path, MSBDSR18PageIDs(), &ident, &rest)) return NO;
+    if (Sidebar18Kept(page)) { SBRowLog([NSString stringWithFormat:@"iPadOS 18 sidebar: link %@ on General: comes again with the page", path]); return NO; }
     static NSString *lastPath; static CFAbsoluteTime lastAt;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
     if (lastPath && [lastPath isEqualToString:path] && now - lastAt < 1.5) return YES;
@@ -541,7 +551,7 @@ static BOOL Sidebar18Link(id page, NSString *path, NSDictionary *link) {
     SBRowLog([NSString stringWithFormat:@"iPadOS 18 sidebar: link %@ on General -> our row %@, rest \"%@\"", path, ident, rest]);
     NSDictionary *d = [link isKindOfClass:[NSDictionary class]] ? link : nil;
     __weak PSListController *general = (PSListController *)page;
-    BOOL taken = MSBDSidebar18OpenLink(ident, rest, d, ^{
+    BOOL taken = MSBDSidebar18OpenLink(ident, rest, d, page, ^{
         PSListController *g = general;
         SBRowLog([NSString stringWithFormat:@"iPadOS 18 sidebar: link %@ given back to General%@", path, g ? @"" : @" (gone)"]);
         if (!g) return;

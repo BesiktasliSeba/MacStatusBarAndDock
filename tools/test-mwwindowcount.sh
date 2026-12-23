@@ -38,13 +38,12 @@ run() {   # $1 StatusBar.x, $2 work dir, $3 quiet; the number of failed checks (
   out=$("$d/t1"); h=$?
   if [ $h != $n ]; then [ -n "$q" ] || { echo "FAIL  the DEBUG build answers otherwise ($h failed checks, release $n)"; echo "$out" | /usr/bin/grep '^FAIL'; }; n=$((n + 1))
   else [ -n "$q" ] || echo "PASS  the DEBUG build answers the same"; fi
-  # (site checks) the count's users: the Window menu's Minimize All rows, the Dock tap's "no windows over it" test, Home Minimizes (WindowAPI.h), and
+  # (site checks) the count's users (the Window menu's Minimize All rows count their own display's, 1.9.3: test-minimizealldisplay.sh): the Dock tap's "no windows over it" test, Home Minimizes (WindowAPI.h), and
   # the menu's host with windows on screen (DMHostFor) -- all of them mean windows the user sees
-  if [ "$(/usr/bin/grep -cF 'initWithTitle:@"Minimize All Windows" enabled:DMVisibleWindowCount() + DMNativeVisibleWindowCount() > 0' "$X")" = 3 ] \
-     && /usr/bin/grep -qF 'if (!DMVisibleWindowCount() || DMDesiredWindowLevel() == kMilkyWayBackLevel) return NO;' "$X" \
+  if /usr/bin/grep -qF 'if (!DMVisibleWindowCount() || DMDesiredWindowLevel() == kMilkyWayBackLevel) return NO;' "$X" \
      && cutfn "$X" 'static UIView *DMHostFor(UIView *fg) {' | /usr/bin/grep -qF 'if (bar && fg.window != bar && DMMilkyWayWindowCount() > 0) return bar;' \
      && { WA_F="$(dirname "$X")/WindowAPI.h"; [ -f "$WA_F" ] || WA_F="$W/orig-WindowAPI.h"; /usr/bin/grep -qF '(unsigned long)(DMUnpinnedVisibleWindowCount() + DMNativeUnpinnedVisibleWindowCount())' "$WA_F"; }; then
-    [ -n "$q" ] || echo "PASS  StatusBar.x / WindowAPI.h: Minimize All, the Dock tap's test, Home Minimizes and the menu's host read the count of windows on screen"
+    [ -n "$q" ] || echo "PASS  StatusBar.x / WindowAPI.h: the Dock tap's test, Home Minimizes and the menu's host read the count of windows on screen"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x / WindowAPI.h: the count's users are not as expected"; n=$((n + 1)); fi
   return $n
 }

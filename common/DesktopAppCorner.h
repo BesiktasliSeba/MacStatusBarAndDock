@@ -36,18 +36,69 @@ static inline double MSBDDesktopCornerRadius(double fraction, double side) {
 }
 
 // The Home Screen's shape as published (SpringBoard -> Settings): its corner as a fraction in ten-thousandths, plus one (0 = not known yet), and
-// whether the shape is no rounded square at all (an icon theme's own shape: then the fraction is the nearest rounded square).
+// whether the shape is no rounded square at all (an icon theme's own shape: then the fraction is the nearest rounded square). The engine's bit
+// (with a theme's own shape, or alone) says an icon theme engine shapes the app icons; without it the shape is iPadOS's own (or not read yet).
 #define MSBD_DESKTOP_THEMECORNER_CUSTOM (1ULL << 32)
+#define MSBD_DESKTOP_THEMECORNER_ENGINE (1ULL << 33)
 static inline unsigned long long MSBDDesktopThemeCornerState(double fraction, int custom) {
     if (!isfinite(fraction) || fraction < 0.0) return 0ULL;
     unsigned long long s = (unsigned long long)llround(fmin(MSBD_DESKTOP_CORNER_MAX, fraction) * 10000.0) + 1ULL;
     return s | (custom ? MSBD_DESKTOP_THEMECORNER_CUSTOM : 0ULL);
+}
+static inline unsigned long long MSBDDesktopThemeCornerStateEx(double fraction, int custom, int engine) {
+    unsigned long long s = MSBDDesktopThemeCornerState(fraction, custom);
+    return s && engine ? (s | MSBD_DESKTOP_THEMECORNER_ENGINE) : s;
 }
 static inline double MSBDDesktopThemeCornerFromState(unsigned long long state, int *custom) {
     unsigned long long v = state & 0xFFFFFFFFULL;
     if (custom) *custom = (state & MSBD_DESKTOP_THEMECORNER_CUSTOM) != 0;
     if (!v || v > 5001ULL) { if (custom) *custom = 0; return -1.0; }
     return (double)(v - 1ULL) / 10000.0;
+}
+static inline int MSBDDesktopThemeCornerEngine(unsigned long long state) {
+    unsigned long long v = state & 0xFFFFFFFFULL;
+    return v >= 1ULL && v <= 5001ULL && (state & (MSBD_DESKTOP_THEMECORNER_CUSTOM | MSBD_DESKTOP_THEMECORNER_ENGINE)) != 0;
+}
+// How an app icon view (About, Force Quit, Today notifications; common/AppIconClip.h) clips a picture from the system's icon lookup:
+//   - MSBDAppIconClipStock:  no icon theme engine shapes the app icons -> the stock clip radius as before;
+//   - MSBDAppIconClipNone:   an engine's own non-rounded-square mask -> no clip (the picture carries its mask);
+//   - MSBDAppIconClipSquare: an engine's square (corner 0) -> no rounding;
+//   - MSBDAppIconClipPath:   an engine's rounded square / squircle / circle -> MSBDDesktopCornerPathCreate(side, fraction), matching the desktop's
+//                            shape without Core Animation's continuous-corner pinch near 0.39..0.50.
+typedef enum {
+    MSBDAppIconClipStock = 0,
+    MSBDAppIconClipPath,
+    MSBDAppIconClipSquare,
+    MSBDAppIconClipNone
+} MSBDAppIconClipKind;
+static inline MSBDAppIconClipKind MSBDAppIconClipPlan(unsigned long long themeState, double side, double stockRadius, double *fractionOut, double *radiusOut) {
+    double stock = (isfinite(stockRadius) && stockRadius >= 0.0) ? stockRadius : 0.0;
+    if (fractionOut) *fractionOut = -1.0;
+    if (radiusOut) *radiusOut = stock;
+    if (!MSBDDesktopThemeCornerEngine(themeState)) return MSBDAppIconClipStock;
+    int custom = 0;
+    double f = MSBDDesktopThemeCornerFromState(themeState, &custom);
+    if (f < 0.0) return MSBDAppIconClipStock;
+    if (fractionOut) *fractionOut = f;
+    if (custom) {
+        if (radiusOut) *radiusOut = 0.0;
+        return MSBDAppIconClipNone;
+    }
+    double r = MSBDDesktopCornerRadius(f, side);
+    if (r < 1e-6) {
+        if (radiusOut) *radiusOut = 0.0;
+        return MSBDAppIconClipSquare;
+    }
+    if (radiusOut) *radiusOut = r;
+    return MSBDAppIconClipPath;
+}
+// The clip radius (points) for the same rule; *customOut = 1 when the engine uses a custom shape (no clip).
+static inline double MSBDAppIconClipRadius(unsigned long long themeState, double side, double stockRadius, int *customOut) {
+    if (customOut) *customOut = 0;
+    double r = 0.0;
+    MSBDAppIconClipKind k = MSBDAppIconClipPlan(themeState, side, stockRadius, NULL, &r);
+    if (customOut && k == MSBDAppIconClipNone) *customOut = 1;
+    return r;
 }
 // What Settings' slider shows: the stored corner (snapped) once moved; else the Home Screen's as SpringBoard published it; else iPadOS's own.
 static inline double MSBDDesktopCornerShown(int stored, double storedValue, unsigned long long themeState) {
@@ -134,8 +185,8 @@ static inline double MSBDCornerFit(const unsigned char *alpha, int n, MSBDCorner
     return best;
 }
 static inline int MSBDCornerIsCustom(double gap) { return !(gap <= MSBD_DESKTOP_CORNER_CUSTOM_PX); }
-// Where no app icon of our own can be read (iPadOS 18: the icon theme path is off there, and an engine there shapes the pictures SpringBoard asks
-// IconServices for -- FrostBoard: its Icon Shape --, not an icon of ours), the Home Screen's own app icons are read instead, each one's mask as
+// Where no app icon of our own can be read (iPadOS 18 when the icon theme path's probe did not pass, an engine there shaping the pictures
+// SpringBoard asks IconServices for -- FrostBoard: its Icon Shape --, not an icon of ours), the Home Screen's own app icons are read instead, each one's mask as
 // above: the shape most of them show is the median reading. Within MSBD_DESKTOP_CORNER_OWN of SpringBoard's own corner and a rounded square, it
 // is iPadOS's own mask (18.5 without an engine: 0.224, 0.02 px from our shape, where SpringBoard says 0.225) and no engine shapes the icons.
 #define MSBD_DESKTOP_CORNER_OWN 0.01
@@ -153,6 +204,18 @@ static inline MSBDCornerReading MSBDCornerMedian(MSBDCornerReading *r, int n) {
 }
 static inline int MSBDCornerIsSpringBoards(MSBDCornerReading r, double springBoardCorner) {
     return r.fraction >= 0.0 && !MSBDCornerIsCustom(r.gap) && fabs(r.fraction - springBoardCorner) <= MSBD_DESKTOP_CORNER_OWN;
+}
+
+// While no app icon of the Home Screen can be read (Show Desktop Icons off, and folders or the App Library hold every app) the shape is asked for
+// again and again: soon at first (SpringBoard's start), then once a minute. A theme engine's refresh (gen moved on) asks at once.
+#define MSBD_DESKTOP_CORNER_ASK 60.0
+typedef struct { unsigned long gen; int tries; double nextAt; } MSBDCornerAsk;
+static inline int MSBDCornerAskDue(MSBDCornerAsk *a, unsigned long gen, double now) {
+    if (a->tries && a->gen == gen && now < a->nextAt) return 0;
+    if (a->gen != gen) { a->gen = gen; a->tries = 0; }
+    a->nextAt = now + (a->tries < 6 ? (double)(1 << a->tries) : MSBD_DESKTOP_CORNER_ASK);   // (1, 2, 4 ... 32 s, then 60)
+    if (a->tries < 6) a->tries++;
+    return 1;
 }
 
 // ---- a theme picture's painted frame (KT 2 Nov: trim it) -----------------------------------------------------------------------------------------

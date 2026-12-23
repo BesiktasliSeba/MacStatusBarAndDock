@@ -97,6 +97,7 @@ static BOOL DMSMKeySetRemove(NSMutableSet<NSString *> *set, NSString *key) __att
 #import "../common/MenuBarSize.h"
 #import "../common/BarEnds.h"
 #import "../common/MacCardLook.h"
+#import "../common/IconThemeIDs.h"
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"   // (their helpers StatusBar.x alone calls)
 #include "SMWindowKey.h"   // (StatusBar.x includes it before the moved code too)
@@ -156,6 +157,7 @@ static UIView *DMMakeLightDot(NSInteger i, BOOL inward, UIImageView **glyphOut) 
     UIView *dot = [[UIView alloc] initWithFrame:CGRectMake(0, 0, kLightDot, kLightDot)];
     dot.backgroundColor = DMLightColor(i);
     dot.layer.cornerRadius = kLightDot / 2.0;
+    dot.layer.allowsEdgeAntialiasing = YES;   // (grown by the pointer or on a small card its edges fall between pixels: without this the circle is cut flat there)
     dot.userInteractionEnabled = NO;
     dot.tag = 300 + i;   // (which light: DMLightGroup reads it)
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:7.0 weight:UIImageSymbolWeightHeavy];
@@ -167,6 +169,43 @@ static UIView *DMMakeLightDot(NSInteger i, BOOL inward, UIImageView **glyphOut) 
     [dot addSubview:glyph];
     if (glyphOut) *glyphOut = glyph;
     return dot;
+}
+// ---- a light's symbol, sharp at the size it is shown at (KT 22 Dec) ----
+// A symbol is a finished picture: a light grown by its transform only stretched the 7 pt one. So a grown light gets the same symbol drawn with the
+// pixels it needs (kMSBDLightPtrSwell more), shown at the same size in the light; at rest its own picture comes back. The big lights of the pill
+// (openAt:, latchStart:) get theirs drawn into exactly their box.
+#include "../common/LightMagnify.h"   // (kMSBDLightPtrSwell: how much a light grows under the pointer)
+static UIImage *DMLightSymbolInto(UIImage *sym, CGSize box, CGFloat pt, CGFloat scale) {   // sym drawn from pt points, as large as fits the box, in its middle
+    UIImage *big = sym ? [sym imageByApplyingSymbolConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:pt weight:UIImageSymbolWeightHeavy]] : nil;
+    if (!big || !(big.size.width > 0) || !(big.size.height > 0) || !(box.width > 0) || !(box.height > 0) || !(scale > 0)) return nil;
+    CGFloat k = MIN(box.width / big.size.width, box.height / big.size.height);
+    CGRect r = CGRectMake((box.width - big.size.width * k) / 2.0, (box.height - big.size.height * k) / 2.0, big.size.width * k, big.size.height * k);
+    UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat];
+    f.scale = scale; f.opaque = NO;
+    UIImage *out = [[[UIGraphicsImageRenderer alloc] initWithSize:box format:f] imageWithActions:^(UIGraphicsImageRendererContext *ctx) { [big drawInRect:r]; }];
+    return [out imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+static const void *kLightSharpKey = &kLightSharpKey;   // (on a symbol's view: its own picture and the one for the grown light, made once)
+static UIImage *DMLightOwnSymbol(UIImageView *g) {
+    NSArray<UIImage *> *pair = objc_getAssociatedObject(g, kLightSharpKey);
+    return pair.count == 2 && g.image == pair[1] ? pair[0] : g.image;
+}
+static void DMLightSymbolSharp(UIView *dot, BOOL grown) {
+    for (UIImageView *g in dot.subviews) {
+        if (![g isKindOfClass:[UIImageView class]]) continue;
+        UIImage *own = DMLightOwnSymbol(g);
+        if (!grown || !own) { if (g.image != own) g.image = own; continue; }
+        if (g.image != own) continue;   // (the sharp one is there)
+        NSArray<UIImage *> *pair = objc_getAssociatedObject(g, kLightSharpKey);
+        if (pair.count != 2 || pair[0] != own) {
+            CGFloat more = 1.0 + kMSBDLightPtrSwell, s = dot.window.screen.scale ?: [UIScreen mainScreen].scale;
+            UIImage *sharp = DMLightSymbolInto(own, own.size, 7.0 * dot.bounds.size.width / kLightDot * more, s * more);
+            if (!sharp) continue;
+            pair = @[own, sharp];
+            objc_setAssociatedObject(g, kLightSharpKey, pair, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        g.image = pair[1];
+    }
 }
 // ---- one behaviour for every set of traffic lights (28 Sep, from Stage Manager / macOS) -------------------------------------------------
 // Colored on the active app's window, grey on the others; the symbols (x, -, arrows) only while a finger is down on a light or a pointer is over the
@@ -248,7 +287,7 @@ static void DMLightGlyphTo(UIView *g, BOOL lit, double fade) {
         if ([objc_getAssociatedObject(dot, kLightDisabledKey) boolValue]) continue;
         dot.backgroundColor = active || self.lit ? DMLightColor(dot.tag - 300) : DMLightOffColor();
 #if MSBD_FEEL_FB11_SHIPPED
-        for (UIView *g in dot.subviews) if ([g isKindOfClass:[UIImageView class]]) DMLightGlyphTo(g, self.lit, fade);
+        for (UIView *g in dot.subviews) { if ([g isKindOfClass:[UIImageView class]]) DMLightGlyphTo(g, self.lit, fade); else if (g.tag == kMSBDLightEditedTag) DMLightGlyphTo(g, !self.lit, fade); }   // (the dot of unsaved changes makes room for the x)
 #else
         (void)fade;
         for (UIView *g in dot.subviews) if ([g isKindOfClass:[UIImageView class]]) g.hidden = !self.lit;
@@ -341,6 +380,7 @@ static void DMTitleTapSettingChanged(void);   // (TitleBarTap.h: the setting cha
 // Windows & Multitasking > Magnify Traffic Lights, one switch for both): the recognizer takes no touch, nothing grows, and every light behaves
 // exactly as before.
 #include "../common/LightMagnify.h"
+#include "../common/LightLatch.h"   // (348: a tap or a hold leaves the lights big -- the section "LightLatch.h" below this one)
 static void DMLightMagnifyWatchTouches(void);   // (below: SpringBoard's touches noted from the first hover over a set of lights, 1.8.8)
 static double gLightPtrTouchAt = 0;   // (... the last one: a hover's cancel right after a touch is the touch's, never held)
 static BOOL gLightPtrTouchesNoted = NO;   // (... and they are: the hook is in -- without it a hold could not end at a touch, and none is made)
@@ -348,6 +388,7 @@ static unsigned long long DMLightPtrFadeState(void);   // (below: pointeruid's w
 static void DMLightMagnifyWatchFade(void);   // (below: ... watched from the first hold)
 
 static BOOL gLightMagnify = YES;   // (Magnify Traffic Lights, key magnifyTrafficLights: on unless switched off -- DMLoadPrefs)
+static BOOL gLightTapStays = YES;   // (Tap to Enlarge, key tapEnlargesTrafficLights: on unless switched off; only with Magnify Traffic Lights -- DMLoadPrefs)
 static const void *kLightMagnifierKey = &kLightMagnifierKey;
 
 @interface DMLightMagnifier : NSObject <UIGestureRecognizerDelegate>
@@ -391,11 +432,63 @@ static const void *kLightMagnifierKey = &kLightMagnifierKey;
 @property (nonatomic) BOOL tvOver;                // the iPadOS 15 TV desktop's cursor is over the lights: -tvCursorOver:at:
 #endif
 @end
+// the hold (348, common/LightLatch.h): its state and what a latched set keeps -- the section "LightLatch.h" below this one
+@interface DMLightMagnifier () {
+    MSBDLightLatch _ll;
+}
+@property (nonatomic, strong) UILongPressGestureRecognizer *latchPress;   // the hold's press: a pointer's click, or a finger with Magnify off
+@property (nonatomic) NSInteger pressFirst;          // the light the pill's press stood on first (openAt: its place in the pill)
+@property (nonatomic) unsigned latchGen;            // each latch's own chain of looks
+@property (nonatomic) CGRect latchPlace;            // the lights' place in the screen's fixed space at the latch ...
+@property (nonatomic) long latchOri;                // ... the interface orientation then
+@property (nonatomic, copy) NSString *latchFront;   // ... the app in front then (a set with no app of its own: the menu bar's)
+@property (nonatomic) BOOL latchActive;             // the set's own app in front at the last look
+@property (nonatomic) BOOL latchHovering;           // the pointer over the latched pill now
+@property (nonatomic) BOOL latchPressPointer;       // the hold's press is the pointer's (else a finger's)
+@property (nonatomic, strong) UILongPressGestureRecognizer *latchTap;     // the latched pill's own press and hover: on the lights' window while latched
+@property (nonatomic, strong) UIHoverGestureRecognizer *latchHover;
+@end
+#define kDMLightPickQuiet (-2)   // (closeRunning: the pill closes, nothing acts and nothing is logged there: a latch's end logs its own why)
+@interface DMLightMagnifier (Latch)
+- (BOOL)latchEnabled;
+- (BOOL)latchShouldReceive:(UIGestureRecognizer *)g touch:(UITouch *)touch;
+- (BOOL)latchOnPill:(UITouch *)touch;
+- (BOOL)latchTakesHover:(UIHoverGestureRecognizer *)g over:(BOOL)over at:(CGPoint)p;
+- (void)latchHeld:(UILongPressGestureRecognizer *)g;
+- (void)latchDropFor:(NSString *)why;
+- (void)latchStart:(NSString *)how;
+- (void)latchEnd:(NSString *)why now:(BOOL)now pick:(NSInteger)pick;
+- (void)latchFadeNote;
+- (void)latchTouch:(UITouch *)t;
+- (void)latchTakeDown;
+@end
+// The latched pill's space: laid over the lights' container in their window, it takes the touches on the pill while latched (only there).
+@interface DMLightPillSpace : UIView
+@property (nonatomic, weak) DMLightMagnifier *owner;
+@end
+static BOOL gLightLatchLive = NO;   // a set is latched: the sendEvent: pass-through's gate, a plain load
+static __weak DMLightMagnifier *gLightLatchSet;   // ... that set (one at a time)
+static void DMLightLatchTouchNote(UIEvent *event);   // (the section "LightLatch.h": a touch elsewhere puts it back)
 static __weak DMLightMagnifier *gLightPtrHolder;   // the set whose hover is held (one pointer: one at a time)
 static BOOL gLightPtrLive = NO;   // a set has something of the pointer's on it (MSBDLightPtrWantsTouches): the sendEvent: pass-through's gate, a plain load
 static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned it on last (one pointer: one at a time)
 
+// The lights of a window on the iPadOS 15 desktop's display: a click of the cursor there is a touch of ours, of the plain finger's type (Ext15Desktop.m
+// XSBTouch), so by its type it would be a finger's tap: the lights would get big and only a second click would act.
+static BOOL DMLightsOnTV(UIView *c) {
+#if MSBD_EXT15
+    if (DM_EXT15 && c && MSBExt15IsTVView(c)) return YES;
+#endif
+    return NO;
+}
 @implementation DMLightMagnifier
+// The set goes with the lights' view. What it laid into the view's WINDOW does not: the window can stay (a window of ours closed, an app that quit,
+// while the lights are big), and the big lights' press without its set would take every touch in it.
+- (void)dealloc {
+    [self latchTakeDown];   // (dealloc: the big lights' press and hover)
+    [_outer removeFromSuperview]; [_space removeFromSuperview];
+    if (!gLightLatchSet) gLightLatchLive = NO;   // (weak: already nil for this one; another set that is big keeps the look at every touch)
+}
 // Visible lights: a hidden green (windowing off, an app that has no full-screen) is left out of the pill.
 - (NSArray<NSNumber *> *)visibleLights {
     NSMutableArray *v = [NSMutableArray array];
@@ -408,6 +501,9 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     return v;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+#if MSBD_LIGHT_LATCH_SHIPPED
+    if (g != self.press) return [self latchShouldReceive:g touch:touch];   // (348: the hold's press and the latched pill's: the section "LightLatch.h")
+#endif
     NSString *why = nil;
     UIView *c = self.container;
     NSArray *vis = nil;
@@ -415,7 +511,11 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     else if (gGALightsInert) why = @"Guided Access";
     else if (touch.type != UITouchTypeDirect) why = @"not a finger";
     else if (DMDesktopPointerTouch(touch, nil)) why = @"not a finger (pointer)";   // (a click on a light is the light's own click, as before)
+    else if (DMLightsOnTV(c)) why = @"the display's cursor: the light's own click";
     else if (!c || !c.window || !c.userInteractionEnabled) why = @"no window";
+#if MSBD_LIGHT_LATCH_SHIPPED
+    else if ([self latchOnPill:touch]) why = @"the big lights take it";   // (348: latched, and the touch is on the pill: its own press, on the window)
+#endif
     else if ((vis = [self visibleLights]).count < 2) why = @"fewer than two lights shown";
     else {
         CGRect u = CGRectNull;
@@ -427,6 +527,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     return why == nil;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if (g != self.press) return YES;   // (348: the hold's press and the latched pill's log their own begin)
     DMLog([NSString stringWithFormat:@"[lights] magnify: the press may begin (in %@)", NSStringFromClass([self.container.window class])]);
     return YES;
 }
@@ -462,7 +563,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
         d.layer.cornerRadius = s / 2.0;
         UIView *glyph = d.subviews.firstObject;
         glyph.frame = CGRectInset(d.bounds, s * 0.2, s * 0.2);
-        glyph.alpha = self.pick < 0 ? 0.55 : ((NSInteger)k == self.pick ? 1.0 : 0.7);
+        glyph.alpha = self.pick < 0 ? (MSBDLightLatchIsOut(&_ll) ? 1.0 : 0.55) : ((NSInteger)k == self.pick ? 1.0 : 0.7);   // (staying big: as dark as under the pointer)
     }
 }
 // The pill as it starts and ends: each light where it is now, the pill round them (outer, its pill and big lights given: a closing pill keeps its own
@@ -490,6 +591,9 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
 }
 - (void)openAt:(CGPoint)p {
     if (_lp.grown || _lp.held) { _lp.held = 0; [self pointerRest:NO why:@"a finger"]; }   // (1.8.8: a finger after the pointer: the lights at their own size first, its animation gone, so the pill opens from their size)
+#if MSBD_LIGHT_LATCH_SHIPPED
+    [self latchDropFor:@"a new press on the lights"];   // (348: a pill still latched here goes at once: one pill per set)
+#endif
     UIView *c = self.container, *h = c.window, *bv = [self findBoxView];
     NSArray *vis = [self visibleLights];
     if (!h || !bv || vis.count < 2) return;
@@ -499,7 +603,11 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     //  space -- and an engine's window lays its own subviews out)
     CGPoint o = [c convertPoint:CGPointZero toView:h], ux = [c convertPoint:CGPointMake(1, 0) toView:h], uy = [c convertPoint:CGPointMake(0, 1) toView:h];
     CGAffineTransform U = CGAffineTransformMake(ux.x - o.x, ux.y - o.y, uy.x - o.x, uy.y - o.y, 0, 0);
+#if MSBD_LIGHT_LATCH_SHIPPED
+    UIView *space = [[DMLightPillSpace alloc] initWithFrame:CGRectZero];   // (348: a plain view until its pill is latched -- then it takes the touches on the pill)
+#else
     UIView *space = [[UIView alloc] initWithFrame:CGRectZero];
+#endif
     space.userInteractionEnabled = NO;
     space.bounds = c.bounds;
     space.transform = U;
@@ -528,11 +636,13 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
         BOOL disabled = [objc_getAssociatedObject(real, kLightDisabledKey) boolValue];
         UIView *d = [[UIView alloc] initWithFrame:CGRectZero];
         d.backgroundColor = disabled ? real.backgroundColor : DMLightColor(which >= 0 && which <= 2 ? which : (NSInteger)i.unsignedIntegerValue);
+        d.layer.allowsEdgeAntialiasing = YES;   // (as DMMakeLightDot: round at every step of its way)
         UIImageView *rg = nil;
         for (UIView *s in real.subviews) if ([s isKindOfClass:[UIImageView class]]) { rg = (UIImageView *)s; break; }
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:roundf(self.base * 1.2) weight:UIImageSymbolWeightHeavy];
-        UIImage *img = rg.image ? [rg.image imageByApplyingSymbolConfiguration:cfg] : [UIImage systemImageNamed:DMLightSymbolName(which, NO) withConfiguration:cfg];
-        UIImageView *g = [[UIImageView alloc] initWithImage:img];
+        UIImage *sym = DMLightOwnSymbol(rg) ?: [UIImage systemImageNamed:DMLightSymbolName(which, NO)];
+        CGFloat most = self.base * (kMSBDLightMagGrow + kMSBDLightMagSwell) * 0.6;   // (its box in the light under the finger, the largest: applyLayout:)
+        UIImageView *g = [[UIImageView alloc] initWithImage:DMLightSymbolInto(sym, CGSizeMake(most, most), most, c.window.screen.scale ?: 2.0) ?: sym];
+        objc_setAssociatedObject(g, kLightSharpKey, sym, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (the symbol itself: latchStart: draws it again for its size)
         g.contentMode = UIViewContentModeScaleAspectFit;
         g.tintColor = [UIColor colorWithWhite:0.0 alpha:disabled ? 0.3 : 0.62];
         [d addSubview:g];
@@ -542,8 +652,13 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     }
     [space addSubview:self.outer];
     [self collapse:self.outer pill:self.pill big:self.bigDots];
+    // (the shadow comes in when the glass has nearly its size: its path takes the full size at once and would stand out beside the small glass)
+    CABasicAnimation *shade = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+    shade.fromValue = @0; shade.toValue = @(self.outer.layer.shadowOpacity); shade.duration = 0.16;
+    shade.beginTime = [self.outer.layer convertTime:CACurrentMediaTime() fromLayer:nil] + 0.14; shade.fillMode = kCAFillModeBackwards;
+    [self.outer.layer addAnimation:shade forKey:@"msbdShade"];
     for (NSNumber *i in vis) self.dots[i.unsignedIntegerValue].alpha = 0.0;   // (the real lights wait under the pill: they come back as it goes)
-    CGPoint fp = [self.press locationInView:c];
+    CGPoint fp = p;   // (the press's place in the container: the magnifier's press, or the hold's -- 348)
     // (the light under the finger by the lights' own places stands for the finger: drawn the biggest, and a lift without a slide picks it)
     int touched = 0; CGFloat best = CGFLOAT_MAX;
     for (NSUInteger k = 0; k < vis.count; k++) {
@@ -551,15 +666,14 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
         CGFloat dx = fabs(CGRectGetMidX([d convertRect:d.bounds toView:c]) - fp.x);
         if (dx < best) { best = dx; touched = (int)k; }
     }
+    self.pressFirst = touched;   // (348: the hold latches only on the light it stood on first)
     CGFloat vx = MSBDLightMagVirtualX((int)vis.count, touched, self.anchor.x, self.anchor.y, self.base, fp.x,
                                       CGRectGetMinX(self.box), CGRectGetMinY(self.box), CGRectGetMaxX(self.box), CGRectGetMaxY(self.box));
     self.offset = vx - fp.x;
     MSBDLightMag L = [self layoutAt:vx finger:YES];
     self.pick = MSBDLightMagPick(L, vx, fp.y);
     self.drawn = L;
-    [UIView animateWithDuration:0.36 delay:0 usingSpringWithDamping:0.74 initialSpringVelocity:0
-                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
-                     animations:^{ [self applyLayout:L]; } completion:nil];
+    MSBAnimateSpring(kMSBDSpringArrive, 0, UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState, ^{ [self applyLayout:L]; }, nil);
     DMLog([NSString stringWithFormat:@"[lights] magnify: %lu lights out under a finger (base %.1f pt, pill %@, in %@)", (unsigned long)vis.count, self.base,
            NSStringFromCGRect(CGRectMake(L.pillX, L.pillY, L.pillW, L.pillH)), NSStringFromClass([h class])]);
     DMLog([NSString stringWithFormat:@"[lights] magnify: kept inside %@ %@ (the lights' own space; turned %.0f deg in the window)", NSStringFromClass([bv class]), NSStringFromCGRect(self.box), atan2(U.b, U.a) * 180.0 / M_PI]);
@@ -583,8 +697,24 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     NSArray *shown = self.shown, *alphas = [self.dotAlphas copy];
     NSArray *dots = self.dots, *buttons = self.buttons;
     self.outer = nil; self.pill = nil; self.bigDots = nil; self.space = nil;
-    if (outer) {
-        [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
+    BOOL acts = pick >= 0 && pick < (NSInteger)shown.count;
+    if (outer && !acts) {
+        // (453: nothing acts: they go back with a spring, in full colour. Only the glass and its shadow fade, at once; the big lights stay whole until
+        //  they stand on the window's own, which come back under them then, and fade over those: never dim, never doubled on the way. Glass fading
+        //  over the own lights shaded them)
+        UIViewAnimationOptions keep = UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
+        MSBAnimateSpring(kMSBDSpringLetGo, 0, keep, ^{ [self collapse:outer pill:pill big:big]; }, nil);
+        [UIView animateWithDuration:0.16 delay:0 options:keep animations:^{ pill.alpha = 0.0; } completion:nil];
+        CABasicAnimation *shade = [CABasicAnimation animationWithKeyPath:@"shadowOpacity"];
+        shade.fromValue = @(outer.layer.shadowOpacity); shade.toValue = @0; shade.duration = 0.16;
+        outer.layer.shadowOpacity = 0;
+        [outer.layer addAnimation:shade forKey:@"msbdShade"];
+        [UIView animateWithDuration:0.02 delay:0.22 options:keep animations:^{
+            for (NSUInteger k = 0; k < shown.count && k < alphas.count; k++) if ([shown[k] unsignedIntegerValue] < dots.count) ((UIView *)dots[[shown[k] unsignedIntegerValue]]).alpha = [alphas[k] doubleValue];
+        } completion:nil];
+        [UIView animateWithDuration:kMSBDFadeTime delay:0.26 options:keep animations:^{ outer.alpha = 0.0; } completion:^(BOOL done) { [outer removeFromSuperview]; [space removeFromSuperview]; }];
+    } else if (outer) {   // (a light acts: the window may go at once, and what closes is quick)
+        [UIView animateWithDuration:kMSBDLeaveTime delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseIn animations:^{
             [self collapse:outer pill:pill big:big];
             outer.alpha = 0.0;
         } completion:^(BOOL done) {
@@ -592,7 +722,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
             for (NSUInteger k = 0; k < shown.count && k < alphas.count; k++) if ([shown[k] unsignedIntegerValue] < dots.count) ((UIView *)dots[[shown[k] unsignedIntegerValue]]).alpha = [alphas[k] doubleValue];
         }];
     }
-    if (pick < 0 || pick >= (NSInteger)shown.count) { DMLog(@"[lights] magnify: let go away from the lights: nothing"); return; }
+    if (pick < 0 || pick >= (NSInteger)shown.count) { if (pick != kDMLightPickQuiet) DMLog(@"[lights] magnify: let go away from the lights: nothing"); return; }
     NSUInteger i = [shown[pick] unsignedIntegerValue];
     if (i >= buttons.count) return;
     UIControl *b = buttons[i];
@@ -603,15 +733,41 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
 }
 - (void)pressed:(UILongPressGestureRecognizer *)g {
     switch (g.state) {
-        case UIGestureRecognizerStateBegan: [self openAt:[g locationInView:self.container]]; break;
-        case UIGestureRecognizerStateChanged: if (self.outer) [self moveTo:[g locationInView:self.container]]; break;
+        case UIGestureRecognizerStateBegan:
+            [self openAt:[g locationInView:self.container]];
+#if MSBD_LIGHT_LATCH_SHIPPED
+            if (self.outer) MSBDLightLatchBegin(&_ll, MSBDLatchByFinger, (int)self.pressFirst, CACurrentMediaTime(), 0);   // (348: a hold of it latches at its lift)
+            // (453, Tap to Enlarge: a short tap too -- not with VoiceOver or Switch Control, whose "activate" is a tap that is to act)
+            MSBDLightLatchTapStays(&_ll, gLightTapStays && !UIAccessibilityIsVoiceOverRunning() && !UIAccessibilityIsSwitchControlRunning());
+#endif
+            break;
+        case UIGestureRecognizerStateChanged:
+            if (self.outer) [self moveTo:[g locationInView:self.container]];
+#if MSBD_LIGHT_LATCH_SHIPPED
+            if (self.outer) MSBDLightLatchMove(&_ll, (int)self.pick);
+#endif
+            break;
         case UIGestureRecognizerStateEnded: {
             NSInteger pick = -1;
             if (self.outer) { CGPoint p = [g locationInView:self.container]; pick = MSBDLightMagPick(self.drawn, p.x + self.offset, p.y); }
+#if MSBD_LIGHT_LATCH_SHIPPED
+            // (348: held on the light it stood on first, never slid to another: the pill stays, nothing acts -- a short tap or a slide acts as before)
+            if (self.outer && MSBDLightLatchLift(&_ll, [self latchEnabled], (int)pick, CACurrentMediaTime()) == MSBDLatchLatch) {
+                CGPoint at = [g locationInView:self.container];
+                MSBDLightLatchLiftedAt(&_ll, at.x, at.y);
+                [self latchStart:CACurrentMediaTime() - _ll.downAt < kMSBDLightLatchHold ? @"a finger's tap" : @"a finger's hold"];
+                break;
+            }
+#endif
             [self closeRunning:pick];
             break;
         }
-        case UIGestureRecognizerStateCancelled: case UIGestureRecognizerStateFailed: [self closeRunning:-1]; break;
+        case UIGestureRecognizerStateCancelled: case UIGestureRecognizerStateFailed:
+#if MSBD_LIGHT_LATCH_SHIPPED
+            MSBDLightLatchCancelled(&_ll);
+#endif
+            [self closeRunning:-1];
+            break;
         default: break;
     }
 }
@@ -619,8 +775,8 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
 // The lights' hover (DMLightGroup -hover:) hands every report to the magnifier (DMLightMagnifyHover, below the class). Inside a usable light's own
 // button every shown light gets its size from common/LightMagnify.h (MSBDLightPtrScales: 1.4x under the pointer, its neighbours a little, each kept
 // inside its own button and its window, never below 1), as its dot's transform. Nothing else is written here: no frame, bounds, centre or alpha, no
-// recognizer; a click is the light's own as before, and the light drawn biggest is the one it hits. 0.16 s to grow, 0.12 s to follow, 0.22 s back,
-// ease-out / in-out, no spring (an overshoot would pass a capped light's edge); a new animation only when a size moves by more than kMSBDLightPtrMove.
+// recognizer; a click is the light's own as before, and the light drawn biggest is the one it hits. They grow and go back with the shared springs (453;
+// kMSBDSpringArrive, kMSBDSpringLetGo: a swing past of 2 % of a light at most, a tenth of a point) and follow the pointer in 0.12 s; a new animation only when a size moves by more than kMSBDLightPtrMove.
 // The state and its decisions are plain C (MSBDLightPtr, Mac-tested): a click in either order with UIKit's cancel; a finger after the pointer
 // (openAt's first statement); a stale grow (-apply's look: the pointer's last place in its screen's fixed space, every view up to the window shown);
 // UIKit's cancel under a resting pointer held as the Dock holds it (backboardd's place, on the iPad's own screen) until the pointer fades (D48).
@@ -678,14 +834,18 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     }
     r->boxMinX = CGRectGetMinX(self.ptrBox); r->boxMinY = CGRectGetMinY(self.ptrBox); r->boxMaxX = CGRectGetMaxX(self.ptrBox); r->boxMaxY = CGRectGetMaxY(self.ptrBox);
 }
-- (void)pointerDraw:(NSArray<NSNumber *> *)t over:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {   // each light's size as its dot's transform
+- (void)pointerDraw:(NSArray<NSNumber *> *)t over:(NSTimeInterval)duration curve:(UIViewAnimationOptions)curve {   // each light's size as its dot's transform (duration 0: the shared spring)
     NSArray<UIView *> *dots = self.dots;
-    [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | curve animations:^{
+    for (NSUInteger i = 0; i < dots.count && i < t.count; i++) DMLightSymbolSharp(dots[i], t[i].doubleValue > 1.0);   // (its symbol drawn for the grown size)
+    void (^sizes)(void) = ^{
         for (NSUInteger i = 0; i < dots.count && i < t.count; i++) {
             CGFloat k = t[i].doubleValue;
             dots[i].transform = k > 1.0 ? CGAffineTransformMakeScale(k, k) : CGAffineTransformIdentity;
         }
-    } completion:nil];
+    };
+    UIViewAnimationOptions keep = UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState;
+    if (duration > 0.0) [UIView animateWithDuration:duration delay:0 options:keep | curve animations:sizes completion:nil];
+    else MSBAnimateSpring(kMSBDSpringArrive, 0, keep, sizes, nil);
 }
 - (NSString *)pointerSizes {   // each light's size read back from its dot's transform (a capture may miss a grown view: the log tells)
     NSMutableArray *a = [NSMutableArray array];
@@ -721,7 +881,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     if (!moved) return;   // (a pointer moving straight up and down starts nothing)
     _lp.grown = 1;
     self.ptrTarget = t;
-    [self pointerDraw:t over:first ? 0.16 : 0.12 curve:UIViewAnimationOptionCurveEaseOut];
+    [self pointerDraw:t over:first ? 0.0 : 0.12 curve:UIViewAnimationOptionCurveEaseOut];
     NSInteger big = (NSInteger)map[under];
     if (first) DM_FEATURE_MARK("lights-pointer-grow");
     if (first || big != self.ptrBig) {
@@ -730,7 +890,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
                (long)(self.dots[big].tag - 300), [self pointerSizes], NSStringFromCGRect(self.ptrBox), NSStringFromClass([c.window class])]);
     }
 }
-// Back to their own size: over 0.22 s, or at once -- then a grow still running is taken off too (setting the transform does not take it off, and it
+// Back to their own size: with a spring, or at once -- then a grow still running is taken off too (setting the transform does not take it off, and it
 // kept drawing the grow on a visible window). Its last sizes are kept for a click right after (ptrLastTarget).
 - (void)pointerRest:(BOOL)animated why:(NSString *)why {
     if (self.ptrTarget) self.ptrLastTarget = self.ptrTarget;
@@ -739,7 +899,7 @@ static __weak DMLightMagnifier *gLightPtrLiveSet;   // ... the set that turned i
     [self pointerLiveOff];
     NSArray<UIView *> *dots = self.dots;
     void (^back)(void) = ^{ for (UIView *d in dots) if (!CGAffineTransformIsIdentity(d.transform)) d.transform = CGAffineTransformIdentity; };
-    if (animated) [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseInOut animations:back completion:nil];
+    if (animated) MSBAnimateSpring(kMSBDSpringLetGo, 0, UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState, back, nil);
     else {
         [UIView performWithoutAnimation:back];
         for (UIView *d in dots) for (NSString *k in d.layer.animationKeys) {
@@ -982,6 +1142,18 @@ static void DMLightMagnifyAttach(UIView *container, NSArray<UIControl *> *button
         press.delegate = m;
         m.press = press;
         [container addGestureRecognizer:press];
+#if MSBD_LIGHT_LATCH_SHIPPED
+        // (348: the hold's press -- a pointer's click, or a finger with Magnify off: nothing before UIKit's long press time, so a short tap or click
+        //  is the light's own as before; at that time the pill opens and the light's own touch is cancelled, so its lift acts on nothing)
+        UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:m action:@selector(latchHeld:)];
+        hold.minimumPressDuration = kMSBDLightLatchHold;
+        hold.allowableMovement = kMSBDLightLatchSlop;
+        hold.cancelsTouchesInView = YES;
+        hold.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypeIndirectPointer)];
+        hold.delegate = m;
+        m.latchPress = hold;
+        [container addGestureRecognizer:hold];
+#endif
         objc_setAssociatedObject(container, kLightMagnifierKey, m, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     m.buttons = buttons;
@@ -994,6 +1166,9 @@ static void DMLightMagnifyAttach(UIView *container, NSArray<UIControl *> *button
 // (the group keeps them lit, the symbols on).
 __attribute__((noinline)) static BOOL DMLightMagnifyHover(UIView *container, UIHoverGestureRecognizer *g, BOOL over, CGPoint p) {
     DMLightMagnifier *m = container ? objc_getAssociatedObject(container, kLightMagnifierKey) : nil;
+#if MSBD_LIGHT_LATCH_SHIPPED
+    if ([m latchTakesHover:g over:over at:p]) return NO;   // (348: the big lights have the pointer, latchHovered:; the small ones under them stay as they are)
+#endif
     return m ? [m pointerHover:g over:over at:p] : NO;
 }
 // A light's touch down (TouchDown, TouchDragEnter: down YES) or up (TouchUpInside, TouchUpOutside, TouchCancel, TouchDragExit).
@@ -1034,6 +1209,7 @@ __attribute__((noinline)) static void DMLightMagnifyTouchNote(UIEvent *event) {
 // Access, or with nothing of the pointer's on any set of lights, an event costs those loads and no message.
 static void (*o_DMLightMagnifySendEvent)(id, SEL, UIEvent *);
 __attribute__((noinline)) static void DMLightMagnifySendEvent(id self, SEL _cmd, UIEvent *event) {
+    if (gLightLatchLive && event.type == UIEventTypeTouches) DMLightLatchTouchNote(event);   // (348: a set latched -- a touch elsewhere puts it back)
     if (gLightMagnify && !gGALightsInert && gLightPtrLive && event.type == UIEventTypeTouches) DMLightMagnifyTouchNote(event);
     o_DMLightMagnifySendEvent(self, _cmd, event);
 }
@@ -1067,10 +1243,307 @@ static void DMLightMagnifyWatchFade(void) {
         DMLog([NSString stringWithFormat:@"[lights] pointer: pointeruid says the pointer %@%@", DMLightPtrFadeState() == MSBDPointerFadeHidden ? @"faded" : @"shows",
                gLightPtrHolder ? @" (a set is held)" : @""]);
         [gLightPtrHolder pointerFadeNote];
+        [gLightLatchSet latchFadeNote];   // (348: a pill the pointer latched goes back when iPadOS hides that pointer)
     }) == NOTIFY_STATUS_OK;
     DMLog([NSString stringWithFormat:@"[lights] pointer: the pointer's fade heard from now on (pointeruid's word: %llu, 0 nothing said, 1 faded, 2 shows)", DMLightPtrFadeState()]);
 }
 // ==== END SECTION: LightMagnify.h ====
+// ==== SECTION: LightLatch.h ====
+// LightLatch.h -- the traffic lights stay big after a finger's tap or a hold (348, KT 17 Dec: "if held and left, it stays big and zoomed like on
+// current ipados"; 453, KT 22 Dec: "with a tap like in latest ipados"; Tap to Enlarge, gLightTapStays: off, a tap acts at once and a hold latches). The
+// rule and its state: common/LightLatch.h (tools/test-lightlatch.sh); the reference (iPadOS 26 / 27's window controls) and the state machine:
+// answers/348-traffic-lights-hold-latch-report.md. Every set of lights has it (DMLightMagnifyAttach: the windows' on every engine, the menu bar's).
+//  - The hold: Magnify Traffic Lights on, a finger's pill opens at touch down as before and -pressed:'s lift latches when MSBDLightLatchLift says so;
+//    a pointer's click, or a finger with Magnify off, goes to the hold's own press (latchPress: UIKit's long press, 0.5 s, 10 pt) -- nothing of
+//    ours before that time, so a short tap or click is the light's own as before; at that time the pill opens and the light's touch is cancelled.
+//  - Latched: the pill stays with every light the same size and its symbol (the magnifier's look, no finger); its own press and hover sit on the
+//    lights' WINDOW and take what is on the pill by its place (its hit area: MSBDLightLatchOnPill): Stage Manager's window (SBMainSwitcherWindow)
+//    asks only its own content for the view under a touch, so a view of ours laid in it is never hit (iPadOS 18, 453: the second tap went to the
+//    small lights below). The pill's space (DMLightPillSpace) covers the hit area too, so a part over the app's content is not the app's. A tap or
+//    click there picks on what is drawn (nothing moves under it) and acts at its lift on a light; a lift away puts it back.
+//  - It goes back (nothing acts) at a touch elsewhere (-[SpringBoard sendEvent:]'s pass-through, gLightLatchLive), the pointer leaving a pill it
+//    made or fading (D48), and at the looks (kMSBDLightLatchLook, only while latched): the lights moved, turned, hid or went (at once), another app
+//    in front, the screen off or locked, Guided Access, the crash guard's piece "lightsHoldLatch", 5 s with nothing on it.
+// Nothing is stored; logs "[lights] hold:".
+static int DMLightLatchSkipped(void) { static int s = -1; if (s < 0) s = MSBDCrashSkipped("lightsHoldLatch"); return s; }   // (read once: the crash guard's piece)
+
+@implementation DMLightPillSpace
+- (BOOL)pointInside:(CGPoint)point withEvent:(UIEvent *)event {   // (the space's bounds are the lights' container's: the pill's own coordinates)
+    DMLightMagnifier *m = self.owner;
+    if (!m || !self.userInteractionEnabled) return NO;
+    MSBDLightMag L = m.drawn;
+    return MSBDLightLatchOnPill(&L, point.x, point.y) != 0;
+}
+- (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event { return [self pointInside:point withEvent:event] ? self : nil; }
+@end
+
+@implementation DMLightMagnifier (Latch)
+- (BOOL)latchEnabled { return MSBDLightLatchEnabled(DMLightLatchSkipped()) && !gGALightsInert; }
+// The hold's press (latchPress) and the latched pill's own press: -gestureRecognizer:shouldReceiveTouch: hands them here.
+- (BOOL)latchShouldReceive:(UIGestureRecognizer *)g touch:(UITouch *)touch {
+    if (touch.type == UITouchTypeIndirect) return NO;   // (a finger on the trackpad: the pointer's click comes as its own touch)
+    if (g != self.latchPress) return [self latchOnPill:touch];   // (the pill's own press, on the window: only while latched, only on the pill)
+    if (DMLightsOnTV(self.container)) return NO;   // (the display's cursor: always the light's own click)
+    BOOL pointer = touch.type == UITouchTypeIndirectPointer || DMDesktopPointerTouch(touch, nil);
+    if (MSBDLightLatchPressFor([self latchEnabled], gLightMagnify, pointer) != 2) return NO;   // (a finger with Magnify on: the magnifier's press; off: nothing new)
+    UIView *c = self.container;
+    NSArray *vis = nil;
+    NSString *why = nil;
+    if (!c || !c.window || !c.userInteractionEnabled) why = @"no window";
+    else if (self.outer) why = @"a pill is out";
+    else if ((vis = [self visibleLights]).count < 2) why = @"fewer than two lights shown";
+    else {
+        CGRect u = CGRectNull;
+        for (NSNumber *i in vis) { UIView *b = self.buttons[i.unsignedIntegerValue]; u = CGRectUnion(u, [b convertRect:b.bounds toView:c]); }
+        if (!CGRectContainsPoint(CGRectInset(u, -4.0, -4.0), [touch locationInView:c])) why = @"off the lights";
+    }
+    if (why) { DMLog([NSString stringWithFormat:@"[lights] hold: not for this touch (%@, in %@)", why, NSStringFromClass([c.window class])]); return NO; }
+    self.latchPressPointer = pointer;
+    return YES;
+}
+- (BOOL)latchOnPill:(UITouch *)touch {   // latched, and the touch is on the pill's hit area, in the lights' own window (a window over it has its own touches)
+    UIView *space = self.space;
+    if (!space.window || touch.window != space.window || !space.userInteractionEnabled || !MSBDLightLatchIsOut(&_ll)) return NO;
+    CGPoint p = [touch locationInView:space];
+    MSBDLightMag L = self.drawn;
+    return MSBDLightLatchOnPill(&L, p.x, p.y) != 0;
+}
+// A touch as SpringBoard sees it begin. Each one comes twice: first in the system gestures' window, which lies over everything, then in the window
+// it is really for. The first counts by its place on the screen (on the pill: not a touch elsewhere); the second by its window, as latchOnPill:.
+- (BOOL)latchSeesOnPill:(UITouch *)touch {
+    UIWindow *w = touch.window;
+    UIView *space = self.space;
+    if (!w) return YES;   // (no window told yet: not a touch elsewhere)
+    if (!space.window || w == space.window || ![NSStringFromClass([w class]) isEqualToString:@"_UISystemGestureWindow"]) return [self latchOnPill:touch];
+    UIScreen *scr = w.screen;
+    if (!scr || scr != space.window.screen) return NO;
+    CGPoint p = [space convertPoint:[w convertPoint:[touch locationInView:nil] toCoordinateSpace:scr.coordinateSpace] fromCoordinateSpace:scr.coordinateSpace];
+    MSBDLightMag L = self.drawn;
+    return MSBDLightLatchOnPill(&L, p.x, p.y) != 0;
+}
+// The pointer over the small lights while they are latched: the pill's own hover has it. But a pointer that leaves in one quick step was never in
+// that one: the small lights' hover, ended with the pointer off the pill, puts a set the pointer made back too.
+- (BOOL)latchTakesHover:(UIHoverGestureRecognizer *)g over:(BOOL)over at:(CGPoint)p {
+    if (!MSBDLightLatchIsOut(&_ll)) return NO;
+    self.ptrOver = NO;
+    MSBDLightMag L = self.drawn;
+    if (!over && !self.latchHovering && g.state == UIGestureRecognizerStateEnded && !MSBDLightLatchOnPill(&L, p.x, p.y)
+        && MSBDLightLatchHover(&_ll, (long)g.state, 0, CACurrentMediaTime()) == MSBDLatchEnd) [self latchEnd:@"the pointer left the lights it made big" now:NO pick:kDMLightPickQuiet];
+    return YES;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    return g == self.latchHover;   // (the pill's hover beside the hovers of the views under it; no other recognizer of ours shares a touch)
+}
+// The hold's press: at UIKit's long press time the pill opens under it (the light's own touch cancelled), it follows as the magnifier's does, and
+// its lift latches (on the light first under it, never slid away), acts (slid to another light) or does nothing (away from the pill).
+- (void)latchHeld:(UILongPressGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self.container];
+    double now = CACurrentMediaTime();
+    switch (g.state) {
+        case UIGestureRecognizerStateBegan:
+            [self openAt:p];
+            if (!self.outer) { DMLog(@"[lights] hold: held, but no pill could open here"); break; }
+            MSBDLightLatchBegin(&_ll, self.latchPressPointer ? MSBDLatchByPointer : MSBDLatchByFinger, (int)self.pressFirst, now, 1);
+            DMLog([NSString stringWithFormat:@"[lights] hold: %@ held %.1f s on light %ld: the lights grow (Magnify %@)", self.latchPressPointer ? @"the pointer's click" : @"a finger",
+                   kMSBDLightLatchHold, (long)self.pressFirst, gLightMagnify ? @"on" : @"off"]);
+            break;
+        case UIGestureRecognizerStateChanged:
+            if (self.outer) { [self moveTo:p]; MSBDLightLatchMove(&_ll, (int)self.pick); }
+            break;
+        case UIGestureRecognizerStateEnded: {
+            if (!self.outer) break;
+            NSInteger pick = MSBDLightMagPick(self.drawn, p.x + self.offset, p.y);
+            if (MSBDLightLatchLift(&_ll, [self latchEnabled], (int)pick, now) == MSBDLatchLatch) { [self latchStart:self.latchPressPointer ? @"the pointer's hold" : @"a finger's hold"]; break; }
+            [self closeRunning:pick];   // (slid to another light: it acts, as the magnifier's lift; away from the pill: nothing)
+            break;
+        }
+        case UIGestureRecognizerStateCancelled: case UIGestureRecognizerStateFailed:
+            if (self.outer) { MSBDLightLatchCancelled(&_ll); [self closeRunning:-1]; }
+            break;
+        default: break;
+    }
+}
+- (long)latchOrientation { UIWindowScene *ws = self.container.window.windowScene; return ws ? (long)ws.interfaceOrientation : 0; }
+- (CGRect)latchPlaceNow {   // the lights' container in the screen's fixed space (CGRectNull: not on a screen)
+    UIView *c = self.container;
+    UIScreen *sc = c.window.screen;
+    return sc ? [c convertRect:c.bounds toCoordinateSpace:sc.fixedCoordinateSpace] : CGRectNull;
+}
+- (BOOL)latchSetActive {   // the set's own app in front (a set with no app of its own -- the menu bar's -- always)
+    DMLightGroup *grp = objc_getAssociatedObject(self.container, kLightGroupKey);
+    if (!grp.bundle) return YES;
+    NSString *mine = grp.bundle();
+    return mine.length && [mine isEqualToString:gLightsActiveBundle];
+}
+// The pill stays: every light the same size, its symbol shown; its space takes the touches and the pointer on it; the looks start.
+- (void)latchStart:(NSString *)how {
+    DMLightPillSpace *space = (DMLightPillSpace *)self.space;
+    if (![space isKindOfClass:[DMLightPillSpace class]] || !self.outer) { MSBDLightLatchDrop(&_ll); [self closeRunning:-1]; return; }
+    DMLightMagnifier *other = gLightLatchSet;
+    if (other && other != self) [other latchEnd:@"another set of lights latched" now:NO pick:kDMLightPickQuiet];
+    MSBDLightMag L = [self latchWholePixels:[self layoutAt:0 finger:NO]];
+    self.pick = -1;
+    self.drawn = L;
+    MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState, ^{ [self applyLayout:L]; }, nil);
+    UILongPressGestureRecognizer *tap = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(latchTapped:)];
+    tap.minimumPressDuration = 0.0;
+    tap.allowableMovement = CGFLOAT_MAX;
+    tap.cancelsTouchesInView = YES;
+    tap.allowedTouchTypes = @[@(UITouchTypeDirect), @(UITouchTypeIndirectPointer)];
+    tap.delegate = self;
+    UIHoverGestureRecognizer *hover = [[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(latchHovered:)];
+    hover.delegate = self;
+    [self latchTakeDown];
+    self.latchTap = tap; self.latchHover = hover;
+    [space.window addGestureRecognizer:tap];
+    [space.window addGestureRecognizer:hover];
+    // (the space over the pill's hit area: its own coordinates stay the container's, only what it covers grows)
+    CGRect area = CGRectUnion(self.container.bounds, CGRectInset(CGRectMake(L.pillX, L.pillY, L.pillW, L.pillH), -kMSBDLightLatchHitPad, -kMSBDLightLatchHitPad));
+    CGPoint mid = [space convertPoint:CGPointMake(CGRectGetMidX(area), CGRectGetMidY(area)) toView:space.superview];
+    [UIView performWithoutAnimation:^{ space.bounds = area; space.center = mid; }];
+    space.owner = self;
+    space.userInteractionEnabled = YES;
+    self.latchPlace = [self latchPlaceNow];
+    self.latchOri = [self latchOrientation];
+    self.latchFront = gLightsActiveBundle;
+    self.latchActive = [self latchSetActive];
+    self.latchHovering = NO;
+    gLightLatchSet = self;
+    gLightLatchLive = YES;
+    DMLightMagnifyWatchTouches();   // (SpringBoard's touches: one elsewhere puts the set back)
+    DMLightMagnifyWatchFade();      // (pointeruid's word: a pill the pointer made goes back with the pointer)
+#if MSBD_LIGHT_LATCH_SHIPPED
+    DM_FEATURE_MARK("lights-hold-latch");
+#endif
+    DMLog([NSString stringWithFormat:@"[lights] hold: latched by %@ (nothing acts): %d lights stay big (%.1f pt each, pill %@, hit area %.0f pt round it), in %@", how, L.n, L.size[0],
+           NSStringFromCGRect(CGRectMake(L.pillX, L.pillY, L.pillW, L.pillH)), kMSBDLightLatchHitPad, NSStringFromClass([self.container.window class])]);
+    unsigned gen = ++self.latchGen;
+    [self latchLookLater:gen];
+}
+- (MSBDLightMag)latchWholePixels:(MSBDLightMag)L {   // the big lights on whole pixels of their screen, their symbols drawn for exactly that size
+    UIView *c = self.container;
+    UIScreen *sc = c.window.screen;
+    if (!sc) return L;
+    id<UICoordinateSpace> fixed = sc.fixedCoordinateSpace;
+    CGPoint o = [c convertPoint:CGPointZero toCoordinateSpace:fixed], x = [c convertPoint:CGPointMake(1, 0) toCoordinateSpace:fixed], y = [c convertPoint:CGPointMake(0, 1) toCoordinateSpace:fixed];
+    CGFloat xx = x.x - o.x, xy = x.y - o.y, yx = y.x - o.x, yy = y.y - o.y;
+    if (fabs(hypot(xx, xy) - 1.0) < 0.001 && fabs(hypot(yx, yy) - 1.0) < 0.001) L = MSBDLightLatchSnap(L, sc.scale, o.x * xx + o.y * xy, o.x * yx + o.y * yy);   // (a set drawn smaller or larger has no whole pixels)
+    CGFloat side = L.size[0] * 0.6;   // (the symbol's box: applyLayout:)
+    for (UIView *d in self.bigDots) {
+        UIImageView *g = (UIImageView *)d.subviews.firstObject;
+        UIImage *sharp = [g isKindOfClass:[UIImageView class]] ? DMLightSymbolInto(objc_getAssociatedObject(g, kLightSharpKey), CGSizeMake(side, side), side, sc.scale) : nil;
+        if (sharp) g.image = sharp;
+    }
+    return L;
+}
+- (void)latchTakeDown {   // the pill's press and hover off the window
+    UILongPressGestureRecognizer *tap = self.latchTap;
+    UIHoverGestureRecognizer *hover = self.latchHover;
+    self.latchTap = nil; self.latchHover = nil;
+    [tap.view removeGestureRecognizer:tap];
+    [hover.view removeGestureRecognizer:hover];
+}
+- (void)latchLookLater:(unsigned)gen {
+    __weak DMLightMagnifier *ws = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDLightLatchLook * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [ws latchLook:gen]; });
+}
+- (void)latchLook:(unsigned)gen {
+    if (gen != self.latchGen || !MSBDLightLatchIsOut(&_ll)) return;   // (ended, or a later latch has its own looks)
+    BOOL visible = self.outer && self.space.window && [self pointerVisible];
+    CGRect was = self.latchPlace, now = visible ? [self latchPlaceNow] : CGRectNull;
+    BOOL samePlace = visible && !CGRectIsNull(was) && !CGRectIsNull(now) && MSBDLightLatchSamePlace(was.origin.x, was.origin.y, was.size.width, was.size.height, self.latchOri,
+                                                                                                     now.origin.x, now.origin.y, now.size.width, now.size.height, [self latchOrientation]);
+    DMLightGroup *grp = objc_getAssociatedObject(self.container, kLightGroupKey);
+    BOOL active = [self latchSetActive], sameFront;
+    if (!grp.bundle) sameFront = self.latchFront == gLightsActiveBundle || [self.latchFront isEqualToString:gLightsActiveBundle];   // (the menu bar's: the app it is for)
+    else sameFront = !(self.latchActive && !active);   // (the set's own window lost the front; one latched behind that comes to the front is fine)
+    self.latchActive = active;
+    BOOL awake = DMScreenOnAndUnlocked(), enabled = [self latchEnabled];
+    switch (MSBDLightLatchLook(&_ll, CACurrentMediaTime(), visible, samePlace, sameFront, awake, enabled, self.latchHovering)) {
+        case MSBDLatchEndNow: [self latchEnd:!visible ? @"the lights hid or went (their window closed, minimised or hidden)" : @"the lights moved or turned (a move, a resize, a rotation)" now:YES pick:kDMLightPickQuiet]; break;
+        case MSBDLatchEnd: [self latchEnd:!enabled ? @"Guided Access, or the crash guard's piece" : (!awake ? @"the screen is off or locked" : (!sameFront ? @"another app in front"
+                                         : @"5 s with nothing on them")) now:NO pick:kDMLightPickQuiet]; break;
+        case MSBDLatchKeep: [self latchLookLater:gen]; break;
+        default: break;
+    }
+}
+// The latch is over (the state already says so, or is put to rest here): its looks stop, its space takes nothing, the pill closes -- animated, at once
+// (the lights moved or went: no collapse towards a place that is not theirs any more), or with a light's action (pick).
+- (void)latchEnd:(NSString *)why now:(BOOL)now pick:(NSInteger)pick {
+    MSBDLightLatchDrop(&_ll);
+    self.latchGen++;
+    self.latchHovering = NO;
+    if (gLightLatchSet == self || !gLightLatchSet) { gLightLatchSet = nil; gLightLatchLive = NO; }
+    DMLightPillSpace *space = (DMLightPillSpace *)self.space;
+    if ([space isKindOfClass:[DMLightPillSpace class]]) { space.userInteractionEnabled = NO; space.owner = nil; }
+    [self latchTakeDown];
+    if (!self.outer) return;
+    DMLog([NSString stringWithFormat:@"[lights] hold: back to rest%@ (%@)", now ? @" at once" : @"", why]);
+    if (!now) { [self closeRunning:pick]; return; }
+    UIView *outer = self.outer, *sp = self.space;
+    NSArray *shown = self.shown, *alphas = [self.dotAlphas copy], *dots = self.dots;
+    self.outer = nil; self.pill = nil; self.bigDots = nil; self.space = nil;
+    [outer removeFromSuperview]; [sp removeFromSuperview];
+    for (NSUInteger k = 0; k < shown.count && k < alphas.count; k++) if ([shown[k] unsignedIntegerValue] < dots.count) ((UIView *)dots[[shown[k] unsignedIntegerValue]]).alpha = [alphas[k] doubleValue];
+}
+- (void)latchDropFor:(NSString *)why { if (MSBDLightLatchIsOut(&_ll)) [self latchEnd:why now:YES pick:kDMLightPickQuiet]; }
+- (void)latchHighlight:(CGPoint)p {   // the light a tap or the pointer is on shows its symbol brighter; nothing moves (it picks on what is drawn)
+    MSBDLightMag L = self.drawn;
+    NSInteger pick = MSBDLightLatchTapPick(&_ll, &L, p.x, p.y);
+    if (pick == self.pick) return;
+    self.pick = pick;
+    [self applyLayout:self.drawn];
+}
+// The latched pill's own press (a touch or a click on it): its lift on a light does what that light does; away from the pill, back to rest.
+- (void)latchTapped:(UILongPressGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self.space];   // (the space's bounds are the lights' container's)
+    switch (g.state) {
+        case UIGestureRecognizerStateBegan: MSBDLightLatchTapBegan(&_ll, CACurrentMediaTime()); MSBDLightLatchTapAt(&_ll, p.x, p.y, CACurrentMediaTime()); [self latchHighlight:p]; break;
+        case UIGestureRecognizerStateChanged: [self latchHighlight:p]; break;
+        case UIGestureRecognizerStateEnded: {
+            MSBDLightMag L = self.drawn;
+            NSInteger pick = MSBDLightLatchTapPick(&_ll, &L, p.x, p.y);
+            switch (MSBDLightLatchTapEnded(&_ll, (int)pick)) {
+                case MSBDLatchAct: [self latchEnd:[NSString stringWithFormat:@"a tap on the big light %ld", (long)pick] now:NO pick:pick]; break;
+                case MSBDLatchEnd: [self latchEnd:@"a lift away from the big lights" now:NO pick:kDMLightPickQuiet]; break;
+                default: break;
+            }
+            break;
+        }
+        case UIGestureRecognizerStateCancelled: case UIGestureRecognizerStateFailed:
+            if (MSBDLightLatchTapEnded(&_ll, -1) == MSBDLatchEnd) [self latchEnd:@"the tap on them was cancelled" now:NO pick:kDMLightPickQuiet];
+            break;
+        default: break;
+    }
+}
+// The pointer over the latched pill: the light under it shows its symbol brighter; leaving a pill it made puts it back.
+- (void)latchHovered:(UIHoverGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self.space];
+    MSBDLightMag L = self.drawn;
+    int inside = MSBDLightLatchOnPill(&L, p.x, p.y);
+    self.latchHovering = (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) && inside;
+    switch (MSBDLightLatchHover(&_ll, (long)g.state, inside, CACurrentMediaTime())) {
+        case MSBDLatchKeep: [self latchHighlight:p]; break;
+        case MSBDLatchEnd: [self latchEnd:@"the pointer left the lights it made big" now:NO pick:kDMLightPickQuiet]; break;
+        default: if (!self.latchHovering && _ll.phase == MSBDLatchLatched && self.pick >= 0) { self.pick = -1; [self applyLayout:self.drawn]; } break;
+    }
+}
+- (void)latchFadeNote {   // pointeruid said the pointer faded (D48): a pill the pointer made goes back
+    if (MSBDLightLatchFade(&_ll, DMLightPtrFadeState()) == MSBDLatchEnd) [self latchEnd:@"iPadOS hid the pointer" now:NO pick:kDMLightPickQuiet];
+}
+- (void)latchTouch:(UITouch *)t {   // SpringBoard saw a touch begin while this set is latched
+    if (MSBDLightLatchTouch(&_ll, [self latchSeesOnPill:t], CACurrentMediaTime()) == MSBDLatchEnd)
+        [self latchEnd:[NSString stringWithFormat:@"a touch or a click elsewhere, in %@", NSStringFromClass([t.window class])] now:NO pick:kDMLightPickQuiet];
+}
+@end
+// -[SpringBoard sendEvent:]'s pass-through (LightMagnify.h) while a set is latched (gLightLatchLive): every touch that begins (any type but a
+// finger on the trackpad; one event can hold a touch's copies for two windows) goes to that set; the set gone, the gate goes off here.
+__attribute__((noinline)) static void DMLightLatchTouchNote(UIEvent *event) {
+    DMLightMagnifier *m = gLightLatchSet;
+    if (!m) { gLightLatchLive = NO; return; }
+    for (UITouch *t in event.allTouches) if (t.phase == UITouchPhaseBegan && t.type != UITouchTypeIndirect) [m latchTouch:t];
+}
+// ==== END SECTION: LightLatch.h ====
 // ---- Window Size (Settings > Windows & Multitasking, 1.8.0 item 4, KT 2 Nov): the size a new window opens at, on every engine ----
 #define MSBD_APP_SIZES_PIECE "appWindowSizes"
 MSBD_WINDOW_CORE_SHARED BOOL DMAppSizesSkipped(void) { static int s = -1; if (s < 0) s = MSBDCrashSkipped(MSBD_APP_SIZES_PIECE); return s != 0; }
@@ -1094,7 +1567,16 @@ static UIColor *DMResizeGripColor(BOOL dark) {
 // nil when too few of them are coloured (a black-and-white icon like X's). Worked out once per app, from a 24 x 24 copy of the icon.
 UIColor *DMIconAccent(NSString *bundleID) {
     static NSMutableDictionary<NSString *, id> *cache;
+    static int token = NOTIFY_TOKEN_INVALID;
+    static BOOL watching = NO;
     if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!watching) {
+        watching = YES;
+        notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed, &token, dispatch_get_main_queue(), ^(int t) {
+            [cache removeAllObjects];   // (a theme engine refreshed its pictures: the app's icon colour asked again)
+        });
+    }
+    if (!bundleID.length) return nil;
     id hit = cache[bundleID]; if (hit) return hit == [NSNull null] ? nil : hit;
     // The icon as it is shown (a themed icon from SnowBoard and the like counts): the app's icon view in the Dock or on the Home Screen, drawn small;
     // the app's own icon image when it is not on screen anywhere.
@@ -1716,7 +2198,7 @@ static void DMOpenWindowMenu(UIButton *btn) {
         })];
         fitRow.checked = fit;
         [items addObject:fitRow];
-        [items addObject:[[DMRow alloc] initWithTitle:@"Minimize All Windows" enabled:DMVisibleWindowCount() + DMNativeVisibleWindowCount() > 0 handler:DMCloseThen(^{ DMMinimizeAllWindows(); })]];
+        [items addObject:DMMinimizeAllRowFor(btn)];
         // Bring All to Front, as on a Mac: the front app's windows above the other apps' windows -- and the windows tucked behind a full-screen app over it,
         // as this row did alone before 1.8.4.1 (WindowFront.h DMBringAllToFrontNow; item 6). Send All to Back, ours: the windows behind the full-screen app
         // again, offered while they are pinned in front of it (also after a Dock tap brought the full-screen app over the windows with Windows Behind
@@ -1744,7 +2226,7 @@ static void DMOpenWindowMenu(UIButton *btn) {
         })];
         fitRow.checked = DMFitEnabled();
         [items addObject:fitRow];
-        [items addObject:[[DMRow alloc] initWithTitle:@"Minimize All Windows" enabled:DMVisibleWindowCount() + DMNativeVisibleWindowCount() > 0 handler:DMCloseThen(^{ DMMinimizeAllWindows(); })]];
+        [items addObject:DMMinimizeAllRowFor(btn)];
         NSString *active = [DMActiveApp() bundleIdentifier];
         if (aboutActive && [UIScreen screens].count > 1 && active.length)   // (a TV or monitor connected: the active app's window to the other screen -- Stage Manager's own move)
             [items addObject:[[DMRow alloc] initWithTitle:@"Move to Other Display" enabled:YES handler:DMCloseThen(^{
@@ -3853,6 +4335,7 @@ MSBD_INTERNAL __typeof__(gDMShowHandlesSMCardFn) *MSBDWin_gDMShowHandlesSMCardFn
 MSBD_INTERNAL __typeof__(gGALightsInert) *MSBDWin_gGALightsInert_ref(void) { return &gGALightsInert; }
 MSBD_INTERNAL __typeof__(gLightGroups) *MSBDWin_gLightGroups_ref(void) { return &gLightGroups; }
 MSBD_INTERNAL __typeof__(gLightMagnify) *MSBDWin_gLightMagnify_ref(void) { return &gLightMagnify; }
+MSBD_INTERNAL __typeof__(gLightTapStays) *MSBDWin_gLightTapStays_ref(void) { return &gLightTapStays; }
 MSBD_INTERNAL __typeof__(gSMAppleHandles) *MSBDWin_gSMAppleHandles_ref(void) { return &gSMAppleHandles; }
 MSBD_INTERNAL __typeof__(gSMStripSwipe) *MSBDWin_gSMStripSwipe_ref(void) { return &gSMStripSwipe; }
 MSBD_INTERNAL __typeof__(gStyleMilkyWay) *MSBDWin_gStyleMilkyWay_ref(void) { return &gStyleMilkyWay; }

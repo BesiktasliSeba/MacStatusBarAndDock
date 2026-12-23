@@ -219,7 +219,7 @@ sites() {   # $1 Ext15Desktop.m, $2 the units, $3 MSBDWindowChrome.x, $4 FinderI
   cfn "$X" 'void MSBExt15LightsCursor(UIView *front, UIView *space, CGPoint p) {' | grep -qF 'if (!screen || screen == [UIScreen mainScreen]) return;' && ok "the TV cursor never drives a set of lights on the iPad's own screen" || no "the TV cursor can drive the iPad's lights"
   B=$(cfn "$L" '- (BOOL)tvCursorOver:(BOOL)over at:(CGPoint)p {')
   has 'if (over) { [self pointerAt:p]; return NO; }' && has '[self pointerRest:YES why:' && ! has 'animateWithDuration' \
-    && [ "$(grep -cF 'over:first ? 0.16 : 0.12' "$L")" = 1 ] \
+    && [ "$(grep -cF 'over:first ? 0.0 : 0.12' "$L")" = 1 ] \
     && ok "the grow under the TV cursor and the way back are the pointer's own (-pointerAt:, -pointerRest:why:): one set of sizes and timings" || no "the TV cursor has a grow of its own"
   # -- 6: Finder on the TV's Dock
   B=$(cfn "$E" 'static void XTVDock(void) {')

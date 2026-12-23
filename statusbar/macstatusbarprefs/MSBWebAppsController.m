@@ -18,6 +18,8 @@
 #include "../../common/WebEngine.h"
 #include "../../common/WebAppUnload.h"
 #include "../../common/WebAppLinkPlace.h"
+#include "../../common/ReynardLinks.h"   // (1.9.3, brief 452: Open Links in Reynard, the page's last group)
+#include <dlfcn.h>
 #import "MSBSettingsStack.h"   // (291h: the page's entry in Settings' stack, itself on 15-17, its hosting controller on 18)
 #if MSBD_WEBAPPS_SHIPPED   // (held: nothing of the page is in the build)
 
@@ -523,6 +525,41 @@ static void MSBWATellDock(NSString *appID) {
     notify_post(kMSBDWebAppDockPinName);
     notify_cancel(t);
 }
+// ---- Open Links in Reynard (1.9.3, brief 452): what the page asks iPadOS ----------------------------------------------------------------------------
+#define kMSBRLReynard @"com.minh-ton.Reynard"
+static long MSBRLMajor(void) { return (long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion; }
+static id MSBRLProxy(NSString *bid) {
+    Class c = objc_getClass("LSApplicationProxy");
+    SEL s = sel_registerName("applicationProxyForIdentifier:"), i = sel_registerName("isInstalled");
+    id p = bid && [c respondsToSelector:s] ? ((id (*)(id, SEL, id))objc_msgSend)(c, s, bid) : nil;
+    return [p respondsToSelector:i] && ((BOOL (*)(id, SEL))objc_msgSend)(p, i) ? p : nil;
+}
+// The app iPadOS opens https links with now: its bundle id, or nil when it does not say.
+static NSString *MSBRLOpensLinks(void) {
+    Class c = objc_getClass("LSClaimBinding");
+    SEL s = sel_registerName("initWithURL:error:"), r = sel_registerName("bundleRecord"), b = sel_registerName("bundleIdentifier");
+    if (![c instancesRespondToSelector:s]) return nil;
+    NSError *e = nil;
+    id bind = ((id (*)(id, SEL, id, NSError **))objc_msgSend)([c alloc], s, [NSURL URLWithString:@"https://example.com/"], &e);
+    id rec = [bind respondsToSelector:r] ? ((id (*)(id, SEL))objc_msgSend)(bind, r) : nil;
+    id bid = [rec respondsToSelector:b] ? ((id (*)(id, SEL))objc_msgSend)(rec, b) : nil;
+    return [bid isKindOfClass:[NSString class]] ? bid : nil;
+}
+static NSString *MSBRLAppName(NSString *bid) {
+    id p = MSBRLProxy(bid);
+    SEL n = sel_registerName("localizedName");
+    id name = [p respondsToSelector:n] ? ((id (*)(id, SEL))objc_msgSend)(p, n) : nil;
+    return [name isKindOfClass:[NSString class]] ? name : @"";
+}
+// iPadOS 18's own list of default apps, by the address UIKit gives for it (UIApplicationOpenDefaultApplicationsSettingsURLString); not there: said in words.
+static void MSBRLOpenChooser(UIViewController *vc) {
+    NSString *const __unsafe_unretained *sym = (NSString *const __unsafe_unretained *)dlsym(RTLD_DEFAULT, "UIApplicationOpenDefaultApplicationsSettingsURLString");
+    NSURL *u = sym && [*sym isKindOfClass:[NSString class]] ? [NSURL URLWithString:*sym] : nil;
+    void (^say)(void) = ^{ MSBWAAlert(vc, kMSBDRLChooserTitle, @"Open Settings > Apps > Default Apps > Browser App."); };
+    if (!u) { say(); return; }
+    [[UIApplication sharedApplication] openURL:u options:@{} completionHandler:^(BOOL ok) { if (!ok) say(); }];
+}
+
 // ---- the page -------------------------------------------------------------------------------------------------------------------------------
 @interface PSListController (MSBWAURL)
 - (void)handleURL:(NSDictionary *)url withCompletion:(id)completion;   // (Settings' link to a place on a page; as MSBRootListController.m declares it)
@@ -534,6 +571,8 @@ static void MSBWATellDock(NSString *appID) {
     NSString *_adding;        // (the row shown while a request that changes the list is waited for: "Adding “Wikipedia”…")
     NSTimer *_stateTick;      // (the engine row's progress, only while the add's request is waited for)
     NSString *_shape;
+    MSBWARequest *_linksReq;  // (452: Open Links in Reynard's request, apart from the list's)
+    NSNumber *_linksWant;     // (what its switch was set to, until the answer)
     unsigned _msbLinkShown;   // (291f: the link place this page showed, by its number; 0 none)
 }
 // (291f: the link place's state for the main list's row request, StatusBarSettingsRow.x OpenPage: common/WebAppLinkPlace.h)
@@ -618,10 +657,67 @@ static void MSBWATellDock(NSString *appID) {
             [out addObject:again];
             [shape appendString:@"again;"];
         }
+        if (MSBD_REYNARDLINKS_SHIPPED) [self msb_addLinksRows:out];
         _shape = shape;
         _specifiers = out;
     }
     return _specifiers;
+}
+// 1.9.3 (brief 452): Open Links in Reynard. The switch is the record's (common/ReynardLinks.h, root's file); on iPadOS 18 the row under it is Apple's own
+// list of browsers, where Reynard is chosen.
+- (void)msb_addLinksRows:(NSMutableArray *)out {
+    NSDictionary *rec = MSBDRLRecordRead(kMSBDReynardLinksFile, 0);
+    BOOL installed = MSBRLProxy(kMSBRLReynard) != nil, on = _linksWant ? _linksWant.boolValue : MSBDRLIsOn(rec);
+    [out addObject:[self msb_group:@"WA_LINKS_GROUP" name:nil footer:MSBDRLFooter(rec, installed, MSBRLMajor())]];
+    PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:kMSBDRLRowTitle target:self set:@selector(msb_setLinks:specifier:) get:@selector(msb_links:) detail:Nil cell:PSSwitchCell edit:Nil];
+    sw.identifier = @"WA_LINKS";
+    [sw setProperty:@((installed || on) && !_linksWant) forKey:@"enabled"];
+    [out addObject:sw];
+    if (MSBRLMajor() < 18) return;
+    NSString *now = MSBRLOpensLinks();
+    if (!MSBDRLIsOn(rec) && ![now isEqualToString:kMSBRLReynard]) return;
+    PSSpecifier *ch = [PSSpecifier preferenceSpecifierNamed:kMSBDRLChooserTitle target:self set:NULL get:@selector(msb_get:) detail:Nil cell:PSTitleValueCell edit:Nil];
+    ch.identifier = @"WA_LINKS_CHOOSER";
+    [ch setProperty:MSBRLAppName(now) forKey:@"msbdValue"];
+    [out addObject:ch];
+}
+- (id)msb_links:(PSSpecifier *)s { return _linksWant ?: @(MSBDRLIsOn(MSBDRLRecordRead(kMSBDReynardLinksFile, 0))); }
+- (void)msb_setLinks:(id)value specifier:(PSSpecifier *)s {
+    BOOL on = [value boolValue];
+    NSString *now = !on && MSBRLMajor() >= 18 ? MSBRLOpensLinks() ?: kMSBRLReynard : nil;
+    if (![now isEqualToString:kMSBRLReynard]) { [self msb_sendLinks:on]; return; }
+    // (18: the person's choice in Apple's list stays when the claims go: links would go on opening in Reynard with this switch off)
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Choose Safari First" message:@"iPadOS keeps opening links in Reynard until you choose Safari as the default browser app." preferredStyle:UIAlertControllerStyleAlert];
+    __weak MSBWebAppsController *ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:^(UIAlertAction *x) { [ws msb_rebuild]; }]];
+    [a addAction:[UIAlertAction actionWithTitle:@"Turn Off Anyway" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { [ws msb_sendLinks:NO]; }]];
+    UIAlertAction *go = [UIAlertAction actionWithTitle:@"Choose Safari…" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { MSBWebAppsController *me = ws; [me msb_rebuild]; if (me) MSBRLOpenChooser(me); }];
+    [a addAction:go];
+    a.preferredAction = go;
+    [self presentViewController:a animated:YES completion:nil];
+}
+- (void)msb_sendLinks:(BOOL)on {
+    if (_linksReq) return;
+    _linksWant = @(on);
+    PSSpecifier *sw = [self specifierForID:@"WA_LINKS"];
+    [sw setProperty:@NO forKey:@"enabled"]; [self reloadSpecifier:sw];   // (no second change before the answer)
+    __weak MSBWebAppsController *ws = self;
+    _linksReq = [MSBWARequest send:@"links" args:@{ @"do": on ? @"on" : @"off" } done:^(NSString *line) {
+        MSBWebAppsController *me = ws;
+        if (!me) return;
+        me->_linksReq = nil; me->_linksWant = nil;
+        [me msb_rebuild];
+        if (![line hasPrefix:@"ok"] && me.view.window) MSBWAAlert(me, on ? @"Links can't open in Reynard" : @"This can't be turned off", MSBWAErrorText(line));
+    }];
+}
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [super tableView:tv cellForRowAtIndexPath:ip];
+    if ([[self specifierAtIndexPath:ip].identifier isEqualToString:@"WA_LINKS_CHOOSER"]) { c.accessoryType = UITableViewCellAccessoryDisclosureIndicator; c.selectionStyle = UITableViewCellSelectionStyleDefault; }
+    return c;
+}
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if ([[self specifierAtIndexPath:ip].identifier isEqualToString:@"WA_LINKS_CHOOSER"]) { [tv deselectRowAtIndexPath:ip animated:YES]; MSBRLOpenChooser(self); return; }
+    [super tableView:tv didSelectRowAtIndexPath:ip];
 }
 - (void)msb_rebuild { _specifiers = nil; [self reloadSpecifiers]; }
 - (void)msb_refreshEngineRow {
@@ -813,6 +909,6 @@ static void MSBWATellDock(NSString *appID) {
             MSBWAAlert(s, @"The web engine can't be downloaded", [MSBWAErrorText(line) stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()]);
     }];
 }
-- (void)dealloc { [_req cancel]; [_stateTick invalidate]; }
+- (void)dealloc { [_req cancel]; [_linksReq cancel]; [_stateTick invalidate]; }
 @end
 #endif

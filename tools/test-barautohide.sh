@@ -47,8 +47,25 @@ c_strip() {   # the TV's strip: in the per-scene layer helper, on while the TV's
 c_ipad() {   # the iPad's machine: as before, run with the TV's in the same tick; its zone not read with the pointer on a TV's bar; a TV menu holds only the TV's
   fn 'static void DMAutoHideTick(void) {' "$1" > "$W/it" && awk '/    DMAutoHideTVTick\(\);/{a=NR} /    if \(!active\) \{ gSBZone = 0; return; \}/{b=NR} END{exit !(a && b > a)}' "$W/it" \
     && grep -qF '(!gOverlay || DMMenuOpenOnTV())' "$W/it" && fn 'static void DMAutoHideSetZone(uint64_t z) {' "$1" | grep -qF 'z = MSBDBarAHIPadZone(z, DMAutoHidePointerOnTV());' \
-    && fn 'static void DMAutoHideRefreshTimer(void) {' "$1" | grep -qF 'BOOL on = DMAutoHidePref() || DMAutoHideTVSetting(DMAutoHideTVScreen());'
+    && fn 'static void DMAutoHideRefreshTimer(void) {' "$1" | grep -qF 'BOOL on = MSBDBarAHTickWanted(DMAutoHidePref(), DMAutoHideTVSetting(DMAutoHideTVScreen()), DMAutoHidePointerAttached());'
 }
+# (the pointer's side is the input module's own file and the debug trigger the trigger module's: a broken copy of either is named by PR= / DT=)
+PR=../statusbar/MSBDInputRouter.x; DT=../statusbar/MSBDDebugTriggers.x
+c_pointer_gate() {   # 1.9.3 (E7): the tick only with a pointer (either setting), started / let go when one comes or goes (and a debug stand-in); one last look before it stops; the bridge's pace from the pointer alone
+  fn 'static void DMAutoHideRefreshTimer(void) {' "$1" > "$W/pg" && grep -qF 'BOOL on = MSBDBarAHTickWanted(DMAutoHidePref(), DMAutoHideTVSetting(DMAutoHideTVScreen()), DMAutoHidePointerAttached());' "$W/pg" \
+    && grep -qF 'if (on && !gAutoHideTimer) {' "$W/pg" && grep -qF '} else if (!on && gAutoHideTimer) {' "$W/pg" && grep -qF 'DMAutoHideStopTimerLater(t, 0);' "$W/pg" \
+    && fn 'static void DMAutoHideStopTimerLater(NSTimer *t, int waited) {' "$1" > "$W/ps" \
+    && awk '/BOOL again = gAutoHideTimer != nil;/{a=NR} /if \(!again\) DMAutoHideTick\(\);/{b=NR} /if \(!again && gSMRetopPending >= 0 && waited/{c=NR} /\[t invalidate\]/{d=NR} END{exit !(a && b > a && c > b && d > c)}' "$W/ps" \
+    && fn 'static void DMPointerDeviceApply(uint64_t attached) {   // (main queue)' "$PR" > "$W/pd" \
+    && awk '/    gDMPointerAttached = attached == 1;/{z=NR} /    if \(attached != last\) \{/{a=NR} /        DMAutoHideRefreshTimerIfStarted\(\);/{b=NR} /^    }$/{if (a && !c) c=NR} END{exit !(z && a > z && b > a && c > b)}' "$W/pd" \
+    && grep -qxF 'static BOOL DMAutoHidePointerAttached(void) { return gDMPointerAttached || (gSBFakePointer.y >= 0 && DMTestFlag("/tmp/macstatusbar-debug")); }' "$1" \
+    && awk '/else if \(\[cmd hasPrefix:@"ptrfake_"\]\)/{f=1} f && /DMAutoHideRefreshTimerIfStarted\(\);/{ok=1} f && /^    }$/{exit !ok} END{if (!f) exit 1}' "$DT" \
+    && fn 'static void DMPointerBridgeSchedule(void) {' "$PR" > "$W/pb" && grep -qF 'NSTimeInterval want = MSBDPointerBridgePace(gDMPointerAttached);' "$W/pb" && ! grep -qF 'DMAutoHidePref()' "$W/pb" \
+    && grep -qF 'static void DMAutoHideRefreshTimerIfStarted(void) { if (gAutoHideStarted) DMAutoHideRefreshTimer(); }' "$1" \
+    && fn 'static void DMPointerBridgeTick(void) {' "$PR" | grep -qF '(DMAutoHideActive() ? 4 : 0)'   # (the bit the faster pace was for: false without a pointer)
+}
+c_pointer_gate_pr() { PR="$1" c_pointer_gate "$S"; }
+c_pointer_gate_dt() { DT="$1" c_pointer_gate "$S"; }
 c_no_window() {   # the TV's machine moves no window (Stage Manager parity): none of the window movers in it
   for f in 'static void DMAutoHideTVApply(NSString *why) {' 'static void DMAutoHideTVTick(void) {'; do
     fn "$f" "$1" | grep -qE 'DMStatusBarMoveWindows|DMAutoHideRetopAll|DMAutoHideSM|DMAerialMoveStage|DMSMRequestWindow|DMSMApply' && return 1
@@ -105,6 +122,7 @@ check "the TV's bar: a hover ended with the pointer still on it is a fade (iPadO
 check "the TV's top-edge strip in the per-scene layer helper, on while its bar is hidden; its hover brings the bar" "c_strip $S"
 check "the iPad's machine as before, with the TV's in the same tick; its zone not read while the pointer is on a TV's bar; a TV's menu holds only the TV's bar; the tick runs for either setting" "c_ipad $S"
 check "the TV's bar hides with no window moved (as the iPad's Stage Manager engine)" "c_no_window $S"
+check "1.9.3 (E7): the 0.1 s tick runs only with a pointer attached (either setting), started or let go when one comes or goes, one last look before it stops; the pointer bridge at 0.25 s only with a pointer" "c_pointer_gate $S"
 check "crash rules: the TV's auto-hide functions are the auto-hide's (^_?DMAutoHide), the strip's hit test in its section" "grep -q '^sym MacStatusBarCore \^_?DMAutoHide autoHideStatusBar\$' crashmap-rules.txt && [ \$(grep -cE '^static [A-Za-z]+ \**DMAutoHideTV[A-Za-z]*\(' $S) -ge 5 ]"
 mutant() {   # <name> <file> <old> <new> <check function>
   local M="$W/m-$1"; mkdir -p "$M"
@@ -146,6 +164,11 @@ check "made to fail: a switch at the Home Screen dropped" "mutant smhome $S '   
 check "made to fail: the tick stopped with our windows still waiting to go under the bar" "mutant smtimer $S '        if (!again && gSMRetopPending >= 0 && waited < 20) { DMAutoHideStopTimerLater(t, waited + 1); return; }
 ' '' c_sm_retop"
 check "made to fail: the old tick left waiting beside a new one (the setting on again meanwhile)" "mutant smagain $S '        BOOL again = gAutoHideTimer != nil;' '        BOOL again = NO;' c_sm_retop"
+check "made to fail: the tick back to running with no pointer (1.9.2's rule)" "mutant e7tick $S 'BOOL on = MSBDBarAHTickWanted(DMAutoHidePref(), DMAutoHideTVSetting(DMAutoHideTVScreen()), DMAutoHidePointerAttached());' 'BOOL on = DMAutoHidePref() || DMAutoHideTVSetting(DMAutoHideTVScreen());' c_pointer_gate"
+check "made to fail: the tick stopped without a last look (a pointer taken away as the screen goes off)" "mutant e7last $S '        if (!again) DMAutoHideTick();' '        ' c_pointer_gate"
+check "made to fail: the tick not told when a pointer comes or goes" "mutant e7attach $PR '        DMAutoHideRefreshTimerIfStarted();' '        ' c_pointer_gate_pr"
+check "made to fail: the debug stand-in pointer not starting the tick (its tests would run without one)" "mutant e7fake $DT '        DMAutoHideRefreshTimerIfStarted();' '        ' c_pointer_gate_dt"
+check "made to fail: the bridge at 0.25 s again for the setting alone" "mutant e7pace $PR 'NSTimeInterval want = MSBDPointerBridgePace(gDMPointerAttached);' 'NSTimeInterval want = (gDMPointerAttached || DMAutoHidePref()) ? 0.25 : 1.0;' c_pointer_gate_pr"
 check "made to fail: the slide inlined into DMSMBarFrameNow (a crash in it the window code's)" "mutant smslideinl $S '__attribute__((noinline)) static CGFloat DMAutoHideSMSlideFor(UIView *card, UIView *bar);' 'static CGFloat DMAutoHideSMSlideFor(UIView *card, UIView *bar);' c_sm_rule"
 check "made to fail: the bake inlined into -dm_pan: (a crash in it the traffic lights')" "mutant smbakeinl $S '__attribute__((noinline)) static CGFloat DMAutoHideSMBake(UIView *bar);' 'static CGFloat DMAutoHideSMBake(UIView *bar);' c_sm_rule"
 check "made to fail: our title bars not slid with the bar" "mutant smslide $S '    DMAutoHideSMSlideBars(show, h, animated);   // (1.8.8.4' '    // (1.8.8.4' c_sm_slide"

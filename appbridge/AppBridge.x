@@ -478,15 +478,23 @@ static void MABRegisterActions(void) {
 // published by SpringBoard as notify state "com.besiktasliseba.appbridge.escends" (1 on, 2 off, 0 not yet published = on).
 #include "EscRule.h"
 #include <ptrauth.h>
-static UIResponder *MABTypingResponder(void) {
+static UIResponder *MABTypingResponder(void) {   // (every window's first responder; which one counts: EscRule.h MSBDEscTypingWindow)
+    enum { kMost = 32 };
+    MSBDEscWindow list[kMost]; UIResponder *who[kMost];
+    int n = 0, scene = 0;
     for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
         if (![sc isKindOfClass:[UIWindowScene class]]) continue;
         for (UIWindow *w in ((UIWindowScene *)sc).windows) {
+            if (n == kMost) break;
             UIResponder *r = nil; @try { r = [w valueForKey:@"firstResponder"]; } @catch (id e) {}
-            if (r.isFirstResponder && [r conformsToProtocol:@protocol(UITextInput)]) return r;
+            if (!r.isFirstResponder) r = nil;
+            who[n] = r;
+            list[n++] = (MSBDEscWindow){ scene, w.isKeyWindow, !r ? MSBDEscNobody : [r conformsToProtocol:@protocol(UITextInput)] ? MSBDEscText : MSBDEscOther };
         }
+        scene++;
     }
-    return nil;
+    int at = MSBDEscTypingWindow(list, n);
+    return at < 0 ? nil : who[at];
 }
 // The app reads the hardware keys itself at the text input or above it (up to its window): a -pressesBegan:withEvent: of the app's own code -- its
 // executable or a framework in its bundle -- on the responder's class or on a view or view controller above it. UIKit's own classes, other system

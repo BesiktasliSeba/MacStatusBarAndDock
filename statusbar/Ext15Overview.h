@@ -6,10 +6,11 @@
 // (DMMSWArrange): each window's box is made smaller with a transform and goes back when the view closes; nothing is copied and no app is told anything.
 // A click on a window brings it to the front, a click beside them, Esc or the same gesture again goes back as it was. A click on a desktop goes there;
 // "+" makes one more and goes there; a window dragged onto a desktop or onto "+" moves to it; the x on a desktop removes it, its windows go to the
-// one on its left. All as on the iPad.
+// one on its left. All as on the iPad. Our own windows (Finder, TextEdit, Activity Monitor) are tiles like the apps'; the desktop's icons and notes
+// go under the view's wallpaper, and each desktop in the strip shows them.
 #include "MSWFlick.h"   // (which desktop a window is let go on: the iPad's own rule)
 @interface MSBExt15Tile : NSObject
-@property (nonatomic, copy) NSString *bundle;
+@property (nonatomic, copy) NSString *bundle, *name;   // (what it is called here: an app's bundle id, a window of ours by its holder; the title under it)
 @property (nonatomic, strong) UIView *box;
 @property (nonatomic, strong) UILabel *title;
 @property (nonatomic) CGRect to;   // (its place in the view, in the root's pixels)
@@ -17,7 +18,7 @@
 @implementation MSBExt15Tile
 @end
 static NSArray<MSBExt15Tile *> *gOvTiles;                 // left to right, top to bottom
-static UIView *gOvBack, *gOvTop, *gOvFrame;               // the shade under the windows; the strip, the titles and the frame over them
+static UIView *gOvBack, *gOvTop, *gOvFrame;               // the wallpaper and its shade under the windows; the strip, the titles and the frame over them
 static MSBExt15Tile *gOvOver, *gOvPressed;                // the window under the pointer (or chosen with the arrow keys); the one the button went down on
 static id gOvFocusLock;                                   // SpringBoard has the hardware keys meanwhile (Esc)
 static long gOvKey = -1;                                  // the last key taken here: its release is taken too
@@ -26,6 +27,17 @@ static NSMutableArray<UIView *> *gOvPortals;              // the live copies in 
 enum { kOvNone = -1, kOvNew = 100, kOvRemove = 200 };     // what is in the strip under the pointer: a desktop, "+", the x of a desktop (kOvRemove + its place)
 static int gOvSpot = kOvNone, gOvSpotPressed = kOvNone, gOvGoTo = -1;   // (gOvGoTo: the desktop it closes to)
 
+static NSString *XOvKey(UIView *box) {   // (nil: no window of the display)
+    if (XOwnOf(box)) return XOwnKey(box);
+    for (NSString *b in gTVApps) if (gTVApps[b].box == box) return b;
+    return nil;
+}
+static CGRect XOvInner(UIView *box) {   // the window in its box's own points: all of an app's box, a part of the holder of one of ours
+    CGRect f = box.bounds; if (XOwnOf(box)) MSBDDisplayWinIn(box, &f, NULL);
+    return f;
+}
+// Where it stands on its desktop, in the root's pixels: at rest, also while it is moved or still on its way in.
+static CGRect XOvHome(UIView *box) { return MSBDTVBoxHome(XOvInner(box), box.bounds.size, box.center, XOwnOf(box) ? XTVScale() : 1); }
 static MSBExt15Tile *XOvTileAt(CGPoint p) { for (MSBExt15Tile *t in gOvTiles) if (CGRectContainsPoint(t.to, p)) return t; return nil; }
 static void XOvFrame(CGRect r, CGFloat corner) {   // the blue frame goes round this (null: nothing)
     BOOL on = !CGRectIsNull(r);
@@ -74,14 +86,24 @@ static UIView *XOvCard(MSBExt15TVApp *a, NSString *bundle) {   // a window of a 
     i.bounds = CGRectMake(0, 0, side, side); i.center = CGPointMake(CGRectGetMidX(c.bounds), CGRectGetMidY(c.bounds)); [c addSubview:i];
     return c;
 }
-static void XOvFill(int desk, UIView *into) {   // what a desktop's tile shows: its wallpaper and its windows, the shown one's live
-    UIView *px = [[UIView alloc] initWithFrame:gTVRoot.bounds]; CGFloat k = XTVScale();
+static UIView *XOvOwnCard(MSBExt15OwnHolder *h) {   // (one of ours of such a desktop: as it was left, else a plain window where it stands)
+    UIView *pic = h.picture ? XPictureOf(h.picture) : nil; if (pic) return pic;
+    UIView *c = [[UIView alloc] initWithFrame:h.bounds], *w = [[UIView alloc] initWithFrame:XOvInner(h)];
+    w.backgroundColor = UIColor.secondarySystemBackgroundColor; w.layer.cornerRadius = 10; [c addSubview:w];
+    return c;
+}
+static void XOvFill(int desk, UIView *into) {   // what a desktop's tile shows: its wallpaper, the icons and notes, and its windows, the shown one's live
+    UIView *px = [[UIView alloc] initWithFrame:gTVRoot.bounds], *icons = XIconsCopy(); CGFloat k = XTVScale();
     UIImageView *wall = XWallCopy(); wall.layer.minificationFilter = kCAFilterTrilinear; [px addSubview:wall];
-    for (NSString *b in XTVKeysBackToFront()) {
-        MSBExt15TVApp *a = gTVApps[b]; if (a.desk != desk || a.minimized || a.leaving || !a.box) continue;
-        UIView *v = desk == gTVDesks.now && !a.box.hidden ? MSBExt15Portal(a.box) : nil;
-        if (v) { [gOvPortals addObject:v]; v.bounds = a.box.bounds; } else v = XOvCard(a, b);
-        v.center = a.box.center; [px addSubview:v];
+    if (icons) { [gOvPortals addObject:icons]; [px addSubview:icons]; }
+    for (UIView *box in gTVRoot.subviews) {   // (back to front, the apps' and ours)
+        NSString *b = XOvKey(box); if (!b) continue;
+        MSBExt15OwnHolder *own = XOwnOf(box); MSBExt15TVApp *a = own ? nil : gTVApps[b];
+        if (own ? own.desk != desk || !MSBDDisplayWinIn(own, NULL, NULL) : a.desk != desk || a.minimized || a.leaving) continue;
+        UIView *v = desk == gTVDesks.now && !box.hidden ? MSBExt15Portal(box) : nil;
+        if (v) { [gOvPortals addObject:v]; v.bounds = box.bounds; } else v = own ? XOvOwnCard(own) : XOvCard(a, b);
+        if (own) v.transform = XOwnRest();
+        v.center = box.center; [px addSubview:v];
     }
     px.transform = CGAffineTransformMakeScale(1 / k, 1 / k); px.center = CGPointMake(CGRectGetMidX(into.bounds), CGRectGetMidY(into.bounds));
     [into addSubview:px];
@@ -120,17 +142,20 @@ static void XOvStrip(int (^was)(int desk)) {
 }
 // ---- the windows ----
 static CGAffineTransform XOvOnto(UIView *box, CGRect r) {
-    CGFloat s = r.size.width / MAX(1, box.bounds.size.width);
-    return CGAffineTransformConcat(CGAffineTransformMakeScale(s, s), CGAffineTransformMakeTranslation(CGRectGetMidX(r) - box.center.x, CGRectGetMidY(r) - box.center.y));
+    MSBDTVOnto o = MSBDTVBoxOnto(XOvInner(box), box.bounds.size, box.center, r);
+    return CGAffineTransformConcat(CGAffineTransformMakeScale(o.s, o.s), CGAffineTransformMakeTranslation(o.tx, o.ty));
 }
 static void XOvGather(void) { for (MSBExt15Tile *t in gOvTiles) { t.box.alpha = 1; t.box.transform = XOvOnto(t.box, t.to); } }
 static void XOvPlaces(void) {   // the windows of the shown desktop, and where each goes
     for (MSBExt15Tile *t in gOvTiles) [t.title removeFromSuperview];
     NSMutableArray<MSBExt15Tile *> *tiles = [NSMutableArray array];
-    for (NSString *b in XTVKeysBackToFront()) {
-        MSBExt15TVApp *a = gTVApps[b];
-        if (!a.box.superview || a.box.hidden || a.leaving || a.minimized || a.desk != gTVDesks.now || a.box.bounds.size.width < 20 || a.box.bounds.size.height < 20) continue;
-        MSBExt15Tile *t = [MSBExt15Tile new]; t.bundle = b; t.box = a.box;
+    for (UIView *box in gTVRoot.subviews) {   // (back to front)
+        NSString *b = XOvKey(box), *title = nil; if (!b || box.hidden) continue;
+        MSBExt15OwnHolder *own = XOwnOf(box); MSBExt15TVApp *a = own ? nil : gTVApps[b];
+        if (own ? own.desk != gTVDesks.now || !MSBDDisplayWinIn(own, NULL, &title) : a.leaving || a.minimized || a.desk != gTVDesks.now) continue;
+        CGRect home = XOvHome(box);
+        if (home.size.width < 20 || home.size.height < 20) continue;
+        MSBExt15Tile *t = [MSBExt15Tile new]; t.bundle = b; t.name = own ? title : XAppName(b); t.box = box;
         [tiles addObject:t];
     }
     gOvTiles = tiles; gOvOver = gOvPressed = nil; XOvFrame(CGRectNull, 0);
@@ -142,16 +167,13 @@ static void XOvPlaces(void) {   // the windows of the shown desktop, and where e
     CGRect area = CGRectMake(48, top, sz.width / k - 96, MAX(100, bottom - top));
     CGRect *from = calloc(n, sizeof(CGRect)), *to = calloc(n, sizeof(CGRect));
     if (!from || !to) { free(from); free(to); gOvTiles = nil; return; }
-    for (NSUInteger i = 0; i < n; i++) {   // (in the desktop's points, at rest: a window still on its way in counts where it is going)
-        UIView *v = tiles[i].box;
-        from[i] = CGRectMake((v.center.x - v.bounds.size.width / 2) / k, (v.center.y - v.bounds.size.height / 2) / k, v.bounds.size.width / k, v.bounds.size.height / k);
-    }
+    for (NSUInteger i = 0; i < n; i++) from[i] = XRectTimes(XOvHome(tiles[i].box), 1 / k);   // (in the desktop's points, at rest: a window still on its way in counts where it is going)
     MSBExt15Arrange(from, to, n, area, titleH);
     for (NSUInteger i = 0; i < n; i++) {
         MSBExt15Tile *t = tiles[i];
         t.to = CGRectMake(to[i].origin.x * k, to[i].origin.y * k, to[i].size.width * k, to[i].size.height * k);
         UILabel *l = [UILabel new];
-        l.text = XAppName(t.bundle); l.font = [UIFont systemFontOfSize:13 * k weight:UIFontWeightSemibold]; l.textColor = UIColor.whiteColor;
+        l.text = t.name; l.font = [UIFont systemFontOfSize:13 * k weight:UIFontWeightSemibold]; l.textColor = UIColor.whiteColor;
         l.textAlignment = NSTextAlignmentCenter; l.lineBreakMode = NSLineBreakByTruncatingTail;
         l.shadowColor = [UIColor colorWithWhite:0 alpha:0.6]; l.shadowOffset = CGSizeMake(0, k);
         CGFloat w = MIN(MAX(t.to.size.width, 120 * k), ceil([l sizeThatFits:CGSizeMake(CGFLOAT_MAX, titleH * k)].width) + 8 * k);
@@ -174,9 +196,12 @@ static void XOvAgain(NSSet<NSString *> *fresh) {   // the windows take their pla
 }
 static void XOvActive(void) {   // (the active window went to another desktop: the one in front here is it now; the keyboard goes to it when the view closes)
     MSBExt15TVApp *a = gTVActiveBundle ? gTVApps[gTVActiveBundle] : nil;
-    if (a && a.desk == gTVDesks.now && !a.box.hidden) return;
+    UIView *ours = MSBDDisplayWinActiveHolder(), *own = XOwnFront();
+    if ((a && a.desk == gTVDesks.now && !a.box.hidden) || XOwnHere(ours)) return;
+    if (ours) MSBDDisplayWinStepBack(@"it went to another desktop");
     gTVActiveBundle = nil;
-    MSBExt15TVApp *next = XFrontTVApp();
+    MSBExt15TVApp *next = XFrontTVApp(); NSArray<UIView *> *all = gTVRoot.subviews;
+    if (own && (!next || [all indexOfObjectIdenticalTo:own] > [all indexOfObjectIdenticalTo:next.box])) { MSBDDisplayWinActivate(own); next = nil; }   // (one of ours has the keys at once: SpringBoard has them for the view already)
     for (NSString *b in gTVApps) if (next && gTVApps[b] == next) gTVActiveBundle = b;
     XRelayoutTVBar();
 }
@@ -216,30 +241,32 @@ static void XOvDragStart(MSBExt15Tile *t, CGPoint p) {
 static void XOvLayerBack(UIView *box) { if (gOvLayer < gTVRoot.subviews.count && box.superview == gTVRoot) [gTVRoot insertSubview:box atIndex:(NSInteger)gOvLayer]; }   // (not dropped anywhere: the windows lie over each other as before)
 static void XOvDragOff(void) { UIView *s = gOvShadow; gOvShadow = nil; gOvDrag = nil; MSBAnimate(kMSBDFadeTime, 0, 0, kXTurns, ^{ s.alpha = 0; }, ^(BOOL f) { [s removeFromSuperview]; }); }
 static void XOvDrop(CGPoint p, BOOL cancelled) {
-    MSBExt15Tile *t = gOvDrag; MSBExt15TVApp *a = gTVApps[t.bundle]; int spot = cancelled ? kOvNone : XOvSpotAt(p, YES);
+    MSBExt15Tile *t = gOvDrag; MSBExt15TVApp *a = gTVApps[t.bundle]; MSBExt15OwnHolder *own = XOwnOf(t.box); int spot = cancelled ? kOvNone : XOvSpotAt(p, YES);
     double vx = 0, vy = 0; MSBDHandSpeed(&gOvHand, CACurrentMediaTime(), &vx, &vy);
+    CGRect held = gOvShadow.frame;   // (where it is in the hand)
     XOvDragOff(); XOvSpot(kOvNone, YES); gOvFrame.backgroundColor = nil;
     int desk = spot == kOvNew ? XDeskAdd() : spot;
-    CGRect to = t.to;
-    if (a && desk >= 0 && desk != gTVDesks.now) {
-        a.desk = desk; XOvActive();
+    CGRect to = t.to; BOOL goes = (a || own) && desk >= 0 && desk != gTVDesks.now;
+    if (goes) {
+        if (own) own.desk = desk; else a.desk = desk;
+        XOvActive();
         if (spot == kOvNew) XOvStrip(^int(int i) { return i == desk ? -1 : i; });
-        CGRect r = XOvFromStrip(gOvDesks[desk].CGRectValue); UIView *box = a.box; CGFloat s = r.size.width / gTVRoot.bounds.size.width; CGSize z = box.bounds.size;
-        to = CGRectMake(r.origin.x + (box.center.x - z.width / 2) * s, r.origin.y + (box.center.y - z.height / 2) * s, z.width * s, z.height * s);   // (its place on that desktop)
+        CGRect r = XOvFromStrip(gOvDesks[desk].CGRectValue), z = XRectTimes(XOvHome(t.box), r.size.width / gTVRoot.bounds.size.width);
+        to = CGRectOffset(z, r.origin.x, r.origin.y);   // (its place on that desktop)
         XL(@"[ext15] overview: %@ goes to desktop %d", t.bundle, desk + 1);
-    } else { XOvLayerBack(t.box); t.title.alpha = 0.85; a = nil; }
-    CGPoint now = CGPointMake(CGRectGetMidX(t.box.frame), CGRectGetMidY(t.box.frame));
+    } else { XOvLayerBack(t.box); t.title.alpha = 0.85; }
+    CGPoint now = CGPointMake(CGRectGetMidX(held), CGRectGetMidY(held));
     double v = MSBDSpringVelocityAlong(vx, vy, CGRectGetMidX(to) - now.x, CGRectGetMidY(to) - now.y);
     MSBAnimateSpring(kMSBDSpringLetGo, v, kXTurns, ^{ t.box.transform = XOvOnto(t.box, to); }, ^(BOOL f) {
-        if (!a || a.desk == gTVDesks.now || a.box.hidden || gTVApps[t.bundle] != a) return;
-        XDeskAway(a, t.bundle);
+        if (!goes || t.box.hidden || t.box.superview != gTVRoot || (own ? own.desk : a.desk) == gTVDesks.now || (a && gTVApps[t.bundle] != a)) return;
+        if (own) XOwnAway(own); else XDeskAway(a, t.bundle);
         if (gOverviewUp) XOvStrip(nil);   // (its picture is on that desktop's tile now)
     });
-    if (a) XOvAgain(nil);
+    if (goes) XOvAgain(nil);
 }
 static void XOvRemove(int desk) {
     if (!MSBDTVDeskCanGo(gTVDesks, desk)) return;
-    NSMutableSet<NSString *> *fresh = [NSMutableSet set]; for (NSString *b in gTVApps) if (gTVApps[b].box.hidden) [fresh addObject:b];
+    NSMutableSet<NSString *> *fresh = [NSMutableSet set]; for (UIView *v in gTVRoot.subviews) { NSString *b = v.hidden ? XOvKey(v) : nil; if (b) [fresh addObject:b]; }
     if (!XDeskRemove(desk)) return;
     XOvActive(); XOvStrip(^int(int i) { return i >= desk ? i + 1 : i; }); XOvAgain(fresh);
 }
@@ -256,6 +283,7 @@ static void XOvClose(MSBExt15Tile *pick, BOOL animated, NSString *why) {
     if (go >= 0) {   // to another desktop: its windows go as small as they stand here, with their desktop
         NSMutableDictionary<NSString *, NSValue *> *from = [NSMutableDictionary dictionary];
         for (MSBExt15Tile *t in tiles) from[t.bundle] = [NSValue valueWithCGAffineTransform:t.box.transform];
+        if (!MSBReduceMotion()) [back.subviews.firstObject removeFromSuperview];   // (the desktops that slide have their own wallpaper: only the shade goes)
         MSBAnimate(kMSBDLeaveTime, 0, 0, kXTurns, ^{ back.alpha = 0; top.alpha = 0; }, gone);
         if (go == gTVDesks.now) XPagesUp(from); else XDeskGo(go, 0, from, why);   // (the same one: a swipe takes them from here)
         XUpdateChrome();
@@ -264,7 +292,8 @@ static void XOvClose(MSBExt15Tile *pick, BOOL animated, NSString *why) {
     if (pick && pick.box.superview) XBoxToFront(pick.box);
     MSBExt15TVApp *app = pick ? gTVApps[pick.bundle] : gTVActiveBundle ? gTVApps[gTVActiveBundle] : nil;
     if (app && !app.box.hidden && !gTVLocked) XFocusScene(app.scene, @"MSBExt15Overview");
-    void (^home)(void) = ^{ for (MSBExt15Tile *t in tiles) t.box.transform = CGAffineTransformIdentity; back.alpha = 0; top.alpha = 0; };
+    if (pick && XOwnOf(pick.box) && !gTVLocked) MSBDDisplayWinActivate(pick.box);
+    void (^home)(void) = ^{ for (MSBExt15Tile *t in tiles) { if (XOwnOf(t.box)) t.box.transform = XOwnRest(); else t.box.transform = CGAffineTransformIdentity; } back.alpha = 0; top.alpha = 0; };
     XDesksSettle();   // (a window let go on another desktop, still on its way there)
     if (animated && !UIAccessibilityIsReduceMotionEnabled()) {
         MSBAnimateSpring(kMSBDSpringPlace, 0, kXTurns, home, gone);
@@ -278,17 +307,21 @@ static void XOvLeave(int to, NSString *why) { gOvGoTo = to; XOvClose(nil, YES, w
 static NSDictionary *XOvLetGoForSwipe(void) { XOvLeave(gTVDesks.now, @"the trackpad's swipe"); return nil; }   // (its windows go on from where they stand here)
 static void XOvOpen(NSString *why) {
     if (gOverviewUp || !gTVRoot || !gTVWindow || gTVWindow.hidden || gTVLocked) return;
-    if (gMoveBox || gResizeApp || gDragBundle || gFileDrag || gSysDrag) { XL(@"[ext15] overview (%@): not while something is dragged", why); return; }
+    if (gMoveBox || gResizeApp || gDragBundle || gFileDrag || gSysDrag || gLayerDrag) { XL(@"[ext15] overview (%@): not while something is dragged", why); return; }
     XClosePanel(@"the overview opens");
     if (MSBExt15MenuOpen()) MSBExt15CloseMenus();
+    MSBDDisplayDesktopClick(CGPointZero, 0, NO);   // (a name or a note typed in on the desktop ends: it goes out of sight)
     XPagesEnd();
     gOverviewUp = YES;
     XUpdateChrome();   // (over a full-screen app the menu bar and the Dock are there while the view is up)
     CGFloat k = XTVScale();
-    UIView *back = [[UIView alloc] initWithFrame:gTVRoot.bounds], *over = [[UIView alloc] initWithFrame:gTVRoot.bounds];
-    back.backgroundColor = [UIColor colorWithWhite:0 alpha:0.28]; back.userInteractionEnabled = NO; back.alpha = 0;
+    // ROOT CAUSE of icons and notes that lay between the windows' tiles, and over the strip's end: the view only put a shade over the Desktop Picture, and
+    // the desktop's holder stands over that. The view has the wallpaper itself, over them, as the iPad's Mac Switcher has.
+    UIView *back = [[UIView alloc] initWithFrame:gTVRoot.bounds], *over = [[UIView alloc] initWithFrame:gTVRoot.bounds], *shade = [[UIView alloc] initWithFrame:gTVRoot.bounds], *floor = XFloor();
+    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:0.28]; back.userInteractionEnabled = NO; back.alpha = 0;
+    [back addSubview:XWallCopy()]; [back addSubview:shade];
     over.userInteractionEnabled = NO; over.alpha = 0;
-    if (gTVWallView.superview == gTVRoot) [gTVRoot insertSubview:back aboveSubview:gTVWallView]; else [gTVRoot insertSubview:back atIndex:0];
+    if (floor) [gTVRoot insertSubview:back aboveSubview:floor]; else [gTVRoot insertSubview:back atIndex:0];
     UIView *frame = [UIView new];
     frame.layer.borderColor = [UIColor systemBlueColor].CGColor; frame.layer.borderWidth = 3 * k; frame.layer.cornerRadius = 12 * k; frame.layer.cornerCurve = kCACornerCurveContinuous; frame.hidden = YES;
     [over addSubview:frame];
@@ -306,6 +339,9 @@ static void XOvOpen(NSString *why) {
     }
     XOvPoint(XOvTileAt(gTVCursorPos));
     XL(@"[ext15] overview open (%@): %lu windows, desktop %d of %d, keys %d", why, (unsigned long)gOvTiles.count, gTVDesks.now + 1, gTVDesks.count, gOvFocusLock != nil);
+#if DEBUG
+    for (MSBExt15Tile *t in gOvTiles) XL(@"[ext15] overview tile %@ at %@ px, from %@ px", t.bundle, NSStringFromCGRect(t.to), NSStringFromCGRect(XOvHome(t.box)));   // (never a window's title)
+#endif
 }
 // The Mac Switcher asked for (any of its ways in). YES: the pointer is on the display, so its overview opens or closes and not the iPad's Mac Switcher,
 // where the pointer could not reach it.
@@ -369,7 +405,7 @@ static BOOL XOverviewTakes(int kind, CGPoint p, id event) {
 static void XOverviewSecond(void) {
     XDesksSecond();
     if (!gOverviewUp) return;
-    for (MSBExt15Tile *t in gOvTiles) if (t.box.superview != gTVRoot || !gTVApps[t.bundle]) { XOvClose(nil, YES, @"a window has gone"); return; }
+    for (MSBExt15Tile *t in gOvTiles) if (t.box.superview != gTVRoot || !(XOwnOf(t.box) ? MSBDDisplayWinIn(t.box, NULL, NULL) : gTVApps[t.bundle] != nil)) { XOvClose(nil, YES, @"a window has gone"); return; }
 }
 // The desktop came into sight, or is no longer (a lock, an unplug, a rebuild, the switch): the overview is let go before its windows are.
 static void XOverviewParts(BOOL up, NSString *why) { if (!up) XOvClose(nil, NO, why); }

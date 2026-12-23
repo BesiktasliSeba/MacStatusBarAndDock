@@ -19,7 +19,7 @@
 // entrance cover is placed as Zetsu's and MilkyWay4's (finding 5); R6 a minimized window put in its tile notes the tile's layout (finding 6).
 // The real code is cut out of statusbar/StatusBar.x by test-fitminimized.sh into fm-real.inc: the closure check, the full-screen record, the free
 // mark, DMApplyGroupSlots, DMCascadeStage's Fit part as written (KCascadeFitPart), DMFitKeepsTile and DMFitShownAgain (when the file has them).
-// A Home press with Home Minimizes Windows is DMMinimizeAllWindows (every window on screen minimized: hidden, or Zetsu's pill), a Dock icon of a
+// A Home press with Home Minimizes Windows is DMMinimizeAllForHome (every window on screen minimized: hidden, or Zetsu's pill), a Dock icon of a
 // minimized window DMSurfaceWindowForApp (DMFitShownAgain while it is still minimized, then shown again): their calls are checked by the .sh.
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
@@ -135,7 +135,7 @@ static void Green(KEngine e, NSString *b) {
     else if (e == KZetsu) objc_setAssociatedObject(s, kStageClosingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     Tick(); Gone(b); Tick(); Tick();
 }
-// A minimize (the yellow light; Home with Home Minimizes Windows: DMMinimizeAllWindows, every window on screen): ours hide the window (Aerial's and
+// A minimize (the yellow light; Home with Home Minimizes Windows: DMMinimizeAllForHome, every window on screen): ours hide the window (Aerial's and
 // Zetsu's DMMinimizeStage, MilkyWay4's DMMinimizeWindow); pill: Zetsu's own title-bar pill instead (minimized, not hidden)
 static BOOL gKPill = NO;
 static void Minimize(NSString *b) { UIView *s = DMStageForBundle(b); objc_setAssociatedObject(s, &kKMinKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); if (!gKPill) s.hidden = YES; Tick(); }

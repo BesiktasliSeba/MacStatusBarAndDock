@@ -33,6 +33,7 @@
 #include "../common/MenuBarSize.h"
 #include "../common/BarEnds.h"
 #include "../common/MacCardLook.h"
+#include "../common/AppIconClip.h"
 #include "../common/DockSide.h"
 #include "../common/PixelGrid.h"
 #import "../common/CrashExplain.h"
@@ -6762,7 +6763,7 @@ static DMTNRow *DMTNMakeRow(id r, CGFloat W) {
     CGFloat x0 = kTNPad + kTNIcon + 10.0, tw = W - x0 - kTNPad, y = 10.0;
     UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(kTNPad, 11.0, kTNIcon, kTNIcon)];
     iv.accessibilityIgnoresInvertColors = YES;
-    iv.image = icon; iv.contentMode = UIViewContentModeScaleAspectFit; iv.layer.cornerRadius = 7.0; iv.layer.cornerCurve = kCACornerCurveContinuous; iv.clipsToBounds = YES;
+    iv.image = icon; iv.contentMode = UIViewContentModeScaleAspectFit; MSBDAppIconClipLayer(iv.layer, kTNIcon, 7.0);   // (the stock corner, or the icon theme engine's shape: common/AppIconClip.h)
     [slide addSubview:iv];
     UILabel *tl = DMTNLabel(12, UIFontWeightRegular, [UIColor secondaryLabelColor]); tl.text = DMTNAgo(row.date); [tl sizeToFit];
     CGFloat tlw = MIN(tl.bounds.size.width + 2.0, tw * 0.45);
@@ -7883,7 +7884,7 @@ static void DMWatchTodayView(void) {   // (every tick) once the Today View we op
         if (!why && editing) {   // editing the widgets (Edit, or a long press's Edit Home Screen): done in SpringBoard's own Today View, where it belongs
             DMTodayGiveBack(@"widget editing");
             if (gOverlay == o && o) DMCloseOverlay();
-            DMMinimizeAllWindows();   // (the windows go down to the Dock, so the Home Screen's Today View is in view)
+            DMMinimizeAllWindowsOn([UIScreen mainScreen]);   // (the iPad's windows go down to the Dock, so its Home Screen's Today View is in view)
             SEL present = NSSelectorFromString(@"presentTodayOverlayForIconManager:");
             id ic = DMCall(objc_getClass("SBIconController"), @"sharedInstance");
             if ([ic respondsToSelector:present]) ((void (*)(id, SEL, id))objc_msgSend)(ic, present, im);

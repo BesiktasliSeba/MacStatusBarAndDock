@@ -91,7 +91,7 @@ static UIImage *DMFinderShaped(CGSize size, CGFloat scale, CGFloat radius, BOOL 
     }];
 }
 
-// Where SpringBoard's icon chain is not as read (DMIconThemePicture nil: iPadOS 18, ...) -- the way before 1.7.5: an icon theme's Finder picture,
+// Where SpringBoard's icon chain is not as read (DMIconThemePicture nil: iPadOS 19+, or the probe failed) -- the way before 1.7.5: an icon theme's Finder picture,
 // when an active SnowBoard theme has one: IconBundles/com.apple.finder-large.png (the macOS Finder's id, as icon
 // themes name their pictures) or com.besiktasliseba.finder-large.png, checked in SnowBoard's own order (its active themes list), then SnowBoard's
 // per-icon overrides for those ids. It is cut with the same corners as the apps' themed pictures. Looked up again only when SnowBoard's settings

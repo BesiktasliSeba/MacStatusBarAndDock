@@ -204,7 +204,6 @@ MSBD_INTERNAL CGFloat MSBDMenu_DMMenuTextPt(void);
 MSBD_INTERNAL BOOL MSBDMenu_DMMenusOfOursShown(void);
 MSBD_INTERNAL void MSBDMenu_DMMinimizeActiveApp(void);
 MSBD_INTERNAL void MSBDMenu_DMNativeMenuBarChanged(void);
-MSBD_INTERNAL NSUInteger MSBDMenu_DMNativeVisibleWindowCount(void);
 MSBD_INTERNAL void MSBDMenu_DMOpenApp(NSString *bundleID);
 #if DEBUG
 MSBD_INTERNAL void MSBDMenu_DMOpenAppMenu(UIButton *btn);
@@ -489,7 +488,6 @@ MSBD_INTERNAL const void * (*MSBDMenu_kOverlayEscapeKey_ref(void));
 #define DMMenusOfOursShown MSBDMenu_DMMenusOfOursShown
 #define DMMinimizeActiveApp MSBDMenu_DMMinimizeActiveApp
 #define DMNativeMenuBarChanged MSBDMenu_DMNativeMenuBarChanged
-#define DMNativeVisibleWindowCount MSBDMenu_DMNativeVisibleWindowCount
 #define DMOpenApp MSBDMenu_DMOpenApp
 #if DEBUG
 #define DMOpenAppMenu MSBDMenu_DMOpenAppMenu

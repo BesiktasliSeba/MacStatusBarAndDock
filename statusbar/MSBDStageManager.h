@@ -433,7 +433,7 @@ MSBD_INTERNAL UIView * MSBDStageCore_DMMakeResizeGrip(void);
 MSBD_INTERNAL CGFloat MSBDStageCore_DMMenuBarHeight(void);
 MSBD_INTERNAL UIView * MSBDStageCore_DMMenuHost(void);
 MSBD_INTERNAL void MSBDStageCore_DMMinimize(void);
-MSBD_INTERNAL void MSBDStageCore_DMMinimizeAllWindows(void);
+MSBD_INTERNAL NSUInteger MSBDStageCore_DMMinimizeAllWindowsOn(UIScreen *screen);
 MSBD_INTERNAL void MSBDStageCore_DMNativeTick(void);
 MSBD_INTERNAL BOOL MSBDStageCore_DMNewOS(void);
 MSBD_INTERNAL void MSBDStageCore_DMNoteAppQuitting(NSString *bid);
@@ -488,7 +488,6 @@ MSBD_INTERNAL void MSBDStageCore_DMTitleTapAttach(UIView *bar, int kind);
 MSBD_INTERNAL CGFloat MSBDStageCore_DMTopLimit(void);
 MSBD_INTERNAL void MSBDStageCore_DMUpdateFocusCatchers(void);
 MSBD_INTERNAL CGRect MSBDStageCore_DMUsableArea(void);
-MSBD_INTERNAL NSUInteger MSBDStageCore_DMVisibleWindowCount(void);
 MSBD_INTERNAL void MSBDStageCore_DMWatchBarOverHidingApp(void);
 MSBD_INTERNAL void MSBDStageCore_DMWatchDockChanges(void);
 MSBD_INTERNAL void MSBDStageCore_DMWatchFitClosures(void);
@@ -972,7 +971,7 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMMenuBarHeight MSBDStageCore_DMMenuBarHeight
 #define DMMenuHost MSBDStageCore_DMMenuHost
 #define DMMinimize MSBDStageCore_DMMinimize
-#define DMMinimizeAllWindows MSBDStageCore_DMMinimizeAllWindows
+#define DMMinimizeAllWindowsOn MSBDStageCore_DMMinimizeAllWindowsOn
 #define DMNativeTick MSBDStageCore_DMNativeTick
 #define DMNewOS MSBDStageCore_DMNewOS
 #define DMNoteAppQuitting MSBDStageCore_DMNoteAppQuitting
@@ -1027,7 +1026,6 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMTopLimit MSBDStageCore_DMTopLimit
 #define DMUpdateFocusCatchers MSBDStageCore_DMUpdateFocusCatchers
 #define DMUsableArea MSBDStageCore_DMUsableArea
-#define DMVisibleWindowCount MSBDStageCore_DMVisibleWindowCount
 #define DMWatchBarOverHidingApp MSBDStageCore_DMWatchBarOverHidingApp
 #define DMWatchDockChanges MSBDStageCore_DMWatchDockChanges
 #define DMWatchFitClosures MSBDStageCore_DMWatchFitClosures

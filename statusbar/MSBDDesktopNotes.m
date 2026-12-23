@@ -55,6 +55,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/PreviewStep.h"
 #include "../common/SmoothDrag.h"
 #include "../common/StickyNotes.h"
+#include "../common/TVDesktopRule.h"   // (which desktop shows an icon or a note, with an external display: plain C, tools/test-tvdesktop.sh)
 #include "KeyboardDock.h"
 
 #ifndef DM_FEATURE_MARK
@@ -84,6 +85,12 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #define DMNativeDesktop MSBDNativeDesktop
 #define gNativeLayer (MSBDNativeLayerWindow())
 #define gNativeWindows (MSBDCoreNativeWindows())
+#if MSBD_EXT15
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void);   // (MSBDNativeWindowFinder.m: with the ones on an external display)
+#define gNativeWindowsEverywhere (MSBDNativeWindowsEverywhere())
+#else
+#define gNativeWindowsEverywhere gNativeWindows
+#endif
 #define gNativeActive (MSBDCoreNativeActiveWindow())
 #define gFinderOn (MSBDCoreIsFinderOn())
 #define gOverlay (MSBDCoreOverlayView())
@@ -229,17 +236,17 @@ static NSMutableDictionary<NSString *, DMDesktop *> *gDesktopsByDisplay;
 //    DMFinderIcon). SpringBoard publishes that shape for Settings' slider to start from: an icon theme engine's mask, read from what the engine
 //    makes of an opaque square handed to SpringBoard's own app icon chain as an app's own icon (an app icon of our own, common/IconTheme.h: the
 //    engine shapes it as every app it has no theme picture for -- SnowBoard: its corner radius, its mask), else iPadOS's own corner for the Home
-//    Screen's icon size (SpringBoard's SBIconImageInfo). On iPadOS 18 no app icon of our own runs (common/IconTheme.h: 15-17), and an engine
-//    there shapes the pictures SpringBoard asks IconServices for (FrostBoard 0.0.1~beta5: ISIcon's), so the shape is read from the Home Screen's
-//    own app icons as SpringBoard draws them; one that shows iPadOS's own mask means no engine shapes them.
+//    Screen's icon size (SpringBoard's SBIconImageInfo). On iPadOS 18 where the chain is off (the probe did not pass) or an engine shapes the
+//    pictures SpringBoard asks IconServices for (FrostBoard 0.0.1~beta5: ISIcon's) rather than an icon of ours, the shape is read from the Home
+//    Screen's own app icons as SpringBoard draws them; one that shows iPadOS's own mask means no engine shapes them.
 //  - Set: the app's own picture before any mask -- SpringBoard's own app icon for that app (-unmaskedIconImageWithInfo:, which an icon theme
 //    engine answers with its theme's picture: SnowBoard 1.5.37 hands back the theme's square PNG as it is, 256 px on iPadOS 15.6.1), else the .app's
 //    own icon files -- with the user's corner. Where SpringBoard's picture does not show what the Home Screen shows (SnowBoard themes the live
 //    Clock apart: SpringBoard's is Apple's), the Home Screen's own picture, masked as it is. A theme's picture with a painted frame (a tile inside
 //    a band the engine's mask cuts away: KT's iOSX) is trimmed to its tile (KT 2 Nov): our square shows only as much of the tile as stays inside
 //    the tile's own shape at that corner, so neither the band nor its edge ever shows (common/DesktopAppCorner.h MSBDPaintedTileFind /
-//    MSBDTileWindow). Only an engine's pictures are read so (where an engine shapes the app icons: the probe says so on 15-17, the Home Screen's
-//    own app icons on 18); without an engine, and for the .app's own files, the picture is drawn whole.
+//    MSBDTileWindow). Only an engine's pictures are read so (where an engine shapes the app icons: the probe says so, or on iPadOS 18 the Home
+//    Screen's own app icons); without an engine, and for the .app's own files, the picture is drawn whole.
 // The shape is common/DesktopAppCorner.h's (MSBDDesktopCornerPathCreate): iPadOS's own corner, smoothed into the sides, up to an exact circle --
 // KT's SnowBoard mask reads as 0.39 of the side with it, 0.2 to 0.4 px from it at 120 to 240 px.
 // A theme engine's refresh (SnowBoard's refreshComplete) reads the shape again and draws the desktop's app icons again, set or not.
@@ -316,7 +323,7 @@ static NSString *DMDesktopHomeIconInfo(UIView *list, UIView *iconView, CGFloat m
     return @"the picture's size (iPadOS's usual corner)";
 }
 
-// The app icon of our own the shape is read with (common/IconTheme.h's app icon class and data source, 15-17 where the icon theme path is on):
+// The app icon of our own the shape is read with (common/IconTheme.h's app icon class and data source, iPadOS 15-18 where the icon theme path is on):
 // its own picture is an opaque square -- masked with SpringBoard's corner when SpringBoard asks for the masked one (no engine shapes app icons),
 // whole when an engine asks for the unmasked one to shape it itself.
 static int gDesktopProbeAsked;      // (bits: 1 the masked picture was asked, 2 the unmasked one)
@@ -384,7 +391,34 @@ static int DMDesktopReadHomeApps(MSBDIconImageInfo info, MSBDCornerReading *r, i
     }
     return n;
 }
-static BOOL gDesktopHomeEngine;   // (iPadOS 18: the Home Screen's own app icons show an engine's shape, not iPadOS's -- what the probe tells on 15-17)
+// The app icons through UIImage's lookup (+[UIImage _applicationIconImageForBundleIdentifier:format:scale:]): on iPadOS 18 when an engine
+// masks app icons in the UIImage lookup while SBIcon still renders stock, read the same Home Screen apps' lookup pictures so About, Force Quit,
+// Today notifications and desktop tile trimming still follow the engine's shape without touching any Home Screen icon view.
+static int DMDesktopReadAppLookup(MSBDIconImageInfo info, MSBDCornerReading *r, int max, NSMutableString *said) {
+    SEL imgSel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+    if (![UIImage respondsToSelector:imgSel]) return 0;
+    id icons = DMCall(DMCall(DMCall(DMCall(DMSBManager("SBIconController"), @"iconManager"), @"iconModel"), @"rootFolder"), @"icons");
+    if (![icons isKindOfClass:[NSArray class]]) return 0;
+    SEL isApp = @selector(isApplicationIcon), bidSel = @selector(applicationBundleID);
+    int n = 0;
+    for (id icon in (NSArray *)icons) {
+        if (n >= max) break;
+        Method ma = class_getInstanceMethod([icon class], isApp), mb = class_getInstanceMethod([icon class], bidSel);
+        if (!ma || !MSBDIconTypesAre(method_getTypeEncoding(ma), @"B@:") || !((BOOL (*)(id, SEL))objc_msgSend)(icon, isApp)) continue;
+        if (!mb || !MSBDIconTypesAre(method_getTypeEncoding(mb), @"@@:")) continue;
+        id bid = ((id (*)(id, SEL))objc_msgSend)(icon, bidSel);
+        if (![bid isKindOfClass:[NSString class]] || ![(NSString *)bid length]) continue;
+        UIImage *img = nil;
+        @try { img = ((UIImage *(*)(id, SEL, id, int, CGFloat))objc_msgSend)([UIImage class], imgSel, bid, 2, info.scale); } @catch (NSException *e) { img = nil; }
+        if (![img isKindOfClass:[UIImage class]] || !img.CGImage || fabs(img.size.width - img.size.height) > 0.5 || img.size.width < 20.0) continue;
+        double gap = 1e9, f = DMDesktopReadEngineMask(img, &gap);
+        if (f < 0) continue;
+        r[n].fraction = f; r[n].gap = gap; n++;
+        [said appendFormat:@"%@%.3f (%.2f px)", n > 1 ? @", " : @"", f, gap];
+    }
+    return n;
+}
+static BOOL gDesktopHomeEngine;   // (iPadOS 18: the Home Screen's own app icons show an engine's shape, not iPadOS's -- what the probe tells elsewhere)
 static BOOL DMDesktopEngineShapes(void) { return gDesktopProbeEngine || gDesktopHomeEngine; }   // (an engine shapes the app icons: its pictures may have a painted frame)
 static void DMDesktopThemeCornerRead(MSBDIconImageInfo home, NSString *infoFrom) {
     if (gDesktopThemeGen == gDesktopCornerGen && gDesktopThemeCorner >= 0 && fabs(gDesktopThemeInfo.size.width - home.size.width) < 0.01
@@ -392,14 +426,15 @@ static void DMDesktopThemeCornerRead(MSBDIconImageInfo home, NSString *infoFrom)
     gDesktopThemeGen = gDesktopCornerGen; gDesktopThemeInfo = home;
     CFTimeInterval t0 = CACurrentMediaTime();
     double f = home.continuousCornerRadius / home.size.width, gap = 0;
-    BOOL custom = NO, engine = NO;
+    BOOL custom = NO, engine = NO, readHome = NO;
     NSString *from = @"iPadOS's own corner", *read = @", no reading picture (no icon theme path)";
     UIImage *pic = DMDesktopCornerProbe(home, &engine);
     if (pic && engine) {
         double fit = DMDesktopReadEngineMask(pic, &gap);
         if (fit >= 0) { f = fit; custom = MSBDCornerIsCustom(gap); from = custom ? @"an icon theme's own shape (the nearest rounded square)" : @"an icon theme's mask"; }
         else from = @"iPadOS's own corner (the theme's mask could not be read)";
-    } else if (!pic) {   // (no app icon of our own -- iPadOS 18 --: the Home Screen's own app icons, as SpringBoard draws them)
+    } else if (!pic || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 18) {   // (no app icon of our own, or iPadOS 18 where an engine shapes IconServices or UIImage rather than the probe)
+        readHome = YES;
         MSBDCornerReading r[7]; NSMutableString *said = [NSMutableString string];
         int n = DMDesktopReadHomeApps(home, r, 7, said);
         MSBDCornerReading m = MSBDCornerMedian(r, n);
@@ -410,18 +445,37 @@ static void DMDesktopThemeCornerRead(MSBDIconImageInfo home, NSString *infoFrom)
             toldNone = YES; from = @"iPadOS's own corner (no app icon of the Home Screen read yet)";
         } else {
             readOnce = YES;
-            if (MSBDCornerIsSpringBoards(m, f)) from = @"iPadOS's own corner (the Home Screen's app icons show iPadOS's mask)";
-            else { f = m.fraction; gap = m.gap; custom = MSBDCornerIsCustom(gap); engine = YES; from = custom ? @"an icon theme's own shape (the nearest rounded square)" : @"an icon theme's mask"; }
+            if (MSBDCornerIsSpringBoards(m, f)) {
+                MSBDCornerReading r2[7]; NSMutableString *said2 = [NSMutableString string];
+                int n2 = DMDesktopReadAppLookup(home, r2, 7, said2);
+                MSBDCornerReading m2 = MSBDCornerMedian(r2, n2);
+                if (n2 && !MSBDCornerIsSpringBoards(m2, f)) {
+                    f = m2.fraction; gap = m2.gap; custom = MSBDCornerIsCustom(gap); engine = YES;
+                    from = custom ? @"an icon theme's own shape (the nearest rounded square)" : @"an icon theme's mask";
+                    said = said2; n = n2;
+                } else {
+                    from = @"iPadOS's own corner (the Home Screen's app icons show iPadOS's mask)";
+                }
+            } else { f = m.fraction; gap = m.gap; custom = MSBDCornerIsCustom(gap); engine = YES; from = custom ? @"an icon theme's own shape (the nearest rounded square)" : @"an icon theme's mask"; }
             gDesktopHomeEngine = engine;
         }
         read = n ? [NSString stringWithFormat:@", read from %d of the Home Screen's app icons (the median of %@)", n, said] : @", no Home Screen app icon to read";
     }
     gDesktopThemeCorner = f; gDesktopThemeCustom = custom; gDesktopThemeFrom = from;
-    static int token = 0;
-    if (token || notify_register_check(MSBD_DESKTOP_THEMECORNER_STATE, &token) == NOTIFY_STATUS_OK) notify_set_state(token, MSBDDesktopThemeCornerState(f, custom));
+    static int token = NOTIFY_TOKEN_INVALID;
+    if (token != NOTIFY_TOKEN_INVALID || notify_register_check(MSBD_DESKTOP_THEMECORNER_STATE, &token) == NOTIFY_STATUS_OK) notify_set_state(token, MSBDDesktopThemeCornerStateEx(f, custom, engine));
     DMLog([NSString stringWithFormat:@"[desktop] the Home Screen's app icon shape: corner %.4f of the side (%.2f of %.1f pt), %@ -- icon info from %@%@ (%.1f ms)", f, f * home.size.width,
-           home.size.width, from, infoFrom, pic ? [NSString stringWithFormat:@", read %@ (outline gap %.2f px)", engine ? @"from the engine's picture" : @"without an engine", gap] : read,
+           home.size.width, from, infoFrom, (!readHome && pic) ? [NSString stringWithFormat:@", read %@ (outline gap %.2f px)", engine ? @"from the engine's picture" : @"without an engine", gap] : read,
            (CACurrentMediaTime() - t0) * 1000.0]);
+}
+// Publish the Home Screen's app icon shape even when Show Desktop Icons or Finder is off (so About, Force Quit and Today notifications still
+// follow an active theme engine, and update on SnowBoard's refreshComplete without polling; never called from a constructor).
+static void DMDesktopEnsureThemeCorner(void) {
+    if (gDesktopThemeGen == gDesktopCornerGen && gDesktopThemeCorner >= 0) return;
+    MSBDIconImageInfo home = gDesktopThemeCorner >= 0
+        ? gDesktopThemeInfo
+        : (MSBDIconImageInfo){ CGSizeMake(60.0, 60.0), [UIScreen mainScreen].scale, MSBDDesktopCornerRadius(MSBD_DESKTOP_CORNER_IPADOS, 60.0) };
+    DMDesktopThemeCornerRead(home, gDesktopThemeCorner >= 0 ? @"the previous Home Screen icon info" : @"the usual app icon size (desktop off)");
 }
 
 // ---- the app's picture before any mask --------------------------------------------------------------------------------------------------------
@@ -663,7 +717,7 @@ __attribute__((noinline)) static void DMDriveIconStyleApply(void) {
     DMDrivePicturesForget();
     DMLog([NSString stringWithFormat:@"[desktop] Disk Icon Style %@", style == MSBD_DRIVE_STYLE_CLASSIC ? @"Classic" : @"Modern"]);
     if (gDesktop) [gDesktop dm_volumesChanged];
-    for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_drivesChanged];
+    for (DMNativeWindow *w in [gNativeWindowsEverywhere copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_drivesChanged];
 }
 
 __attribute__((noinline)) static DMFinderItem *DMDeskIPadMakeItem(void) {
@@ -1106,8 +1160,17 @@ __attribute__((visibility("default"))) void MSBDDesktopFollowPage(void) { [gDesk
 static id gDesktopFocusLock;
 static void DMKeyboardDockWatch(void);
 static void DMDesktopTypingWatch(void);   // (below: SpringBoard's layout transitions end the typing for Spotlight and full screen, 1.8.8.2 B74)
+#if MSBD_EXT15
+// (a name or a note typed in on an external display -- MSBDDesktopDisplay.h, at this file's end: its desktop's own holder and its own focus lock)
+static BOOL gDDTyping;
+static UIView *MSBDDisplayDesktopTypeHost(void);
+static BOOL MSBDDisplayDesktopFocus(BOOL take);
+#endif
 static void DMDesktopFocus(BOOL take) {
     if (take) { DMKeyboardDockWatch(); DMDesktopTypingWatch(); }
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayDesktopFocus(take)) return;
+#endif
     if (!take) { id l = gDesktopFocusLock; gDesktopFocusLock = nil; MSBDFocusUnlock(l); return; }
     if (gDesktopFocusLock) return;
     NSString *how = nil;
@@ -1517,6 +1580,9 @@ static BOOL DMDesktopTypingWindowCan(void) {
 }
 // The container the field goes in, its window shown at its level; nil: no such window here (the field then stays in the desktop).
 static UIView *DMDesktopRenameHost(void) {
+#if MSBD_EXT15
+    if (DM_EXT15 && gDDTyping) return MSBDDisplayDesktopTypeHost();
+#endif
     if (!DMDesktopTypingWindowCan()) { DMLog(@"[desktop] rename window: the window class or initializer is missing (the field stays in the desktop)"); return nil; }
     if (!gDesktopRenameWindow) {
         @try {
@@ -1602,7 +1668,31 @@ __attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onG
     if (onGrip) *onGrip = DMStickyGripAt(p);
     return YES;
 }
-@implementation DMDesktop {
+#if MSBD_EXT15
+// The desktop of an external display (MSBDDesktopDisplay.h, included at this file's end): what this desktop asks it, and tells it.
+static NSArray<DMFinderItem *> *MSBDDisplayDesktopLeaveOut(DMDesktop *asks, NSArray<DMFinderItem *> *items, NSDictionary *inodes);
+static BOOL MSBDDisplayDesktopMade(NSArray<NSString *> *paths);
+static void MSBDDisplayDesktopMenuRows(DMDesktop *asks, DMDesktopItemView *v, NSArray<DMFinderItem *> *sel, CGPoint sp, NSMutableArray *top, NSMutableArray *end);
+static BOOL MSBDDisplayDesktopHas(NSString *name);
+static void MSBDDisplayDesktopHiddenKept(DMDesktop *asks, NSSet<NSString *> *hidden, NSMutableSet<NSString *> *keep);
+static void MSBDDisplayDesktopVolumes(DMDesktop *from);
+static void MSBDDisplayDesktopNotes(void);
+static void MSBDDisplayDesktopLookSoon(void);
+static void MSBDDisplayDesktopViewMenuFrom(UIView *button);
+static BOOL MSBDDisplayDesktopViewMenu(BOOL *hasItems);
+static BOOL MSBDDisplayDesktopCleanUp(BOOL onDisplay);
+#if DEBUG
+static void MSBDDisplayDesktopDebug(NSString *arg);
+#endif
+// (with the feature the instance variables are in a class extension, for this library only: the display's desktop is a subclass and reads them)
+@interface DMDesktop ()
+#else
+@implementation DMDesktop
+#endif
+{   // (one brace for both, here and below: tools/ctornouikit-walk.py reads the file as text)
+#if MSBD_EXT15
+@package
+#endif
     __weak UIView *_list;                                  // page 1's icon list (SBIconListView), our superview
     NSArray<DMFinderItem *> *_items, *_volItems;
     NSMutableDictionary<NSString *, DMDesktopItemView *> *_views;   // by name
@@ -1652,6 +1742,10 @@ __attribute__((noinline)) static BOOL DMDesktopTypingTouch(UITouch *t, BOOL *onG
     BOOL _renamePlaced;   // (the field had its first place: later moves are animated)
     DMNotesState *_notes;   // (1.8.8.1: the sticky notes on this desktop -- DesktopNotes.h)
 }
+#if MSBD_EXT15
+@end
+@implementation DMDesktop
+#endif
 - (instancetype)initWithFolder:(NSString *)folder {
     if (!(self = [super initWithFrame:CGRectZero])) return nil;
     DM_FEATURE_MARK("desktop-icons");
@@ -2133,8 +2227,14 @@ static void DMDesktopEditHomeScreen(void) {
     }
     _placeDirty = YES;
     [self setNeedsLayout];
+#if MSBD_EXT15
+    if (DM_EXT15) MSBDDisplayDesktopVolumes(self);   // (every desktop shows the drives)
+#endif
 }
 - (void)dm_setItems:(NSArray<DMFinderItem *> *)items inodes:(NSDictionary *)inodes returned:(NSDictionary *)returned {
+#if MSBD_EXT15
+    if (DM_EXT15) items = MSBDDisplayDesktopLeaveOut(self, items, inodes);   // (an icon is on one desktop: what a display's desktop shows is left out here, TVDesktopRule.h)
+#endif
     NSSet *names = [NSSet setWithArray:[items valueForKey:@"name"]];
     // (a rename, wherever it was made: the same file -- its inode -- under a new name keeps its place)
     NSMutableDictionary *byInode = [NSMutableDictionary dictionary];
@@ -2162,6 +2262,9 @@ static void DMDesktopEditHomeScreen(void) {
     //  a listing that failed forgets nothing; slash-prefixed volume keys are preserved across file listings)
     NSMutableSet<NSString *> *volHidden = [NSMutableSet set];
     for (NSString *hk in _hiddenNames) if (MSBDVolIsNonFileKey(hk.UTF8String)) [volHidden addObject:hk];
+#if MSBD_EXT15
+    MSBDDisplayDesktopHiddenKept(self, _hiddenNames, volHidden);   // (and those of icons that are on a display now)
+#endif
     BOOL namesDirty = DMNamesHiddenFollowListing(_hiddenNames, names, inodes, _inodes, _folderMissing || _listFailed);
     for (NSString *hk in volHidden) [_hiddenNames addObject:hk];
     if (namesDirty) [self dm_saveNames];
@@ -2357,6 +2460,9 @@ static void DMDesktopEditHomeScreen(void) {
                 if (MSBDVolIsExternalKey(n.UTF8String) && ![volKeys containsObject:n]) [unpluggedVols addObject:n];
                 continue;
             }
+#if MSBD_EXT15
+            if (MSBDDisplayDesktopHas(n)) continue;   // (it is on a display, not gone: its place here waits for it, whether or not that display ever comes back)
+#endif
             if (_items && ![names containsObject:n]) [_places removeObjectForKey:n];
         }
         if (unpluggedVols.count > MSBD_VOL_MAX_SAVED_PLACES) {
@@ -2440,9 +2546,19 @@ static void DMDesktopEditHomeScreen(void) {
     //  as a tap, not through accessibilityActivate, since SpringBoard's accessibility finds Home Screen icons through its icon model, which ours are
     //  not part of; read as a tap it only selected the icon: logic test 6 Oct, both iPads)
     if (UIAccessibilityIsVoiceOverRunning()) { [self dm_axOpen:v]; return; }
+#if MSBD_EXT15
+    [self dm_clickOn:v flags:[self dm_flags:g] pointer:_lastTapPointer || ({ BOOL b = NO; if (@available(iOS 13.4, *)) b = g.buttonMask != 0; b; })];
+}
+// A click or a tap on an icon, whatever brought it (the tap's gesture here; the display's cursor, MSBDDesktopDisplay.h): the selection by a Mac's
+// rules for a pointer, a finger's for a finger; the second one within 0.45 s opens.
+- (void)dm_clickOn:(DMDesktopItemView *)v flags:(UIKeyModifierFlags)m pointer:(BOOL)pointer {
+    [self dm_endRename:YES];
+    [self dm_setHasKeys:YES];
+#else
     [self dm_endRename:YES];
     [self dm_setHasKeys:YES];
     UIKeyModifierFlags m = [self dm_flags:g];
+#endif
     NSString *p = v.item.path;
     CFTimeInterval now = CACurrentMediaTime();
     BOOL twice = [_lastTapPath isEqualToString:p] && now - _lastTapAt < 0.45;
@@ -2450,7 +2566,12 @@ static void DMDesktopEditHomeScreen(void) {
     if (twice) { if (![_sel containsObject:p]) [_sel addObject:p]; [self dm_showSelection]; DMLog(@"[desktop] double tap: open"); [self dm_openItems:@[v.item]]; return; }
     if (m & UIKeyModifierCommand) { if ([_sel containsObject:p]) [_sel removeObject:p]; else [_sel addObject:p]; }   // (Command-click: one more, or one less)
     else if (m & UIKeyModifierShift) [_sel addObject:p];                                                                // (Shift-click: one more)
-    else if (!(_lastTapPointer || ({ BOOL b = NO; if (@available(iOS 13.4, *)) b = g.buttonMask != 0; b; })) && _sel.count && !([_sel containsObject:p] && _sel.count == 1)) {   // (a finger, while a selection exists: adds or removes)
+#if MSBD_EXT15
+    else if (!pointer && _sel.count && !([_sel containsObject:p] && _sel.count == 1))   // (a finger, while a selection exists: adds or removes)
+#else
+    else if (!(_lastTapPointer || ({ BOOL b = NO; if (@available(iOS 13.4, *)) b = g.buttonMask != 0; b; })) && _sel.count && !([_sel containsObject:p] && _sel.count == 1))   // (a finger, while a selection exists: adds or removes)
+#endif
+    {
         if ([_sel containsObject:p]) [_sel removeObject:p]; else [_sel addObject:p];
     }
     else { [_sel removeAllObjects]; [_sel addObject:p]; }                                                          // (a plain click / first tap: only it)
@@ -2808,6 +2929,12 @@ static void DMDesktopEditHomeScreen(void) {
         //  Screen is a row of it -- iPadOS's own icon menus have the same "Edit Home Screen"; the desktop steps aside meanwhile, -dm_tick)
         if (DMDesktopHomeEditor()) [end addObject:A(@"Edit Home Screen", @"apps.ipad", ^{ DMDesktopEditHomeScreen(); })];
     }
+#if MSBD_EXT15
+    // (asked also while the feature is off: the notes made on a display are never shown on the iPad by themselves, -dm_noteOwn, so the way to them has
+    //  to be there whenever there is such a note. ROOT CAUSE of notes nobody could reach after the switch went off or another engine came: only the
+    //  running feature asked for the row. Without a display's desktop and without such a note it adds nothing.)
+    MSBDDisplayDesktopMenuRows(self, v, v ? ([[self dm_selectedItems] containsObject:v.item] ? [self dm_selectedItems] : @[v.item]) : @[], sp, top, end);   // (Move to the display / to the iPad; the notes on other displays)
+#endif
     NSMutableArray *groups = [NSMutableArray array];
     for (NSArray *g in @[top, end]) if (g.count) [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:g]];
     return [UIMenu menuWithTitle:@"" children:groups];
@@ -3307,7 +3434,7 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
 // (YES only when the selection moved: otherwise the key goes on as it did before the desktop had arrows; nothing under the Cover Sheet or the App Switcher, whose keys these are)
 - (BOOL)dm_arrow:(int)move { DM_FEATURE_MARK("desktop-arrow-keys"); if (DMCoverSheetShown() || DMSwitcherVisible()) return NO; return [self dm_stepSelection:move] != nil; }
 - (DMQuickLookWindow *)dm_quickLookWindow {
-    for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMQuickLookWindow class]] && ((DMQuickLookWindow *)w).browser == (id)self && !w.hidden) return (DMQuickLookWindow *)w;
+    for (DMNativeWindow *w in gNativeWindowsEverywhere) if ([w isKindOfClass:[DMQuickLookWindow class]] && ((DMQuickLookWindow *)w).browser == (id)self && !w.hidden) return (DMQuickLookWindow *)w;
     return nil;
 }
 // Space: Quick Look on the selected icon; Space again while it is open closes it, as in Finder.
@@ -3444,6 +3571,9 @@ static BOOL DMSBTextFieldTyping(UIResponder *except) {
                  [self dm_savePlaces]; [self dm_placeAgain]; } }
     else if ([act isEqualToString:@"folderimage"]) { _folderImage = nil; [self dm_list]; }
     else if ([act isEqualToString:@"note"]) [self dm_noteDebug:arg ?: @"state"];   // note:<what>[,<args>]: the sticky notes (DesktopNotes.h)
+#if MSBD_EXT15
+    else if ([act isEqualToString:@"display"]) MSBDDisplayDesktopDebug(arg ?: @"state");   // display:<what>[,<args>]: the desktop on an external display (MSBDDesktopDisplay.h)
+#endif
     // ---- the app icons' corners (1.7.9 item 4, DesktopCorner.h) ----
     else if ([act isEqualToString:@"corner"]) {   // corner: the corner in force, the Home Screen's shape read and where from, each app icon's picture source
         DMLog([NSString stringWithFormat:@"[desktop] test corner: set %.4f, home %.4f custom %d (%@), info %.1f pt x%.0f r %.2f, gen %lu, force %d, side %.1f, engine: probe %d, Home Screen's icons %d",
@@ -3604,15 +3734,22 @@ static double DMDesktopIconSizePref(void) {
 // Home Screen's shape is read again (Settings' slider starts there), and the desktop's app icons are drawn again -- with the theme's new look
 // while the corner was never set; the picture before the mask with the user's own corner otherwise (the corner itself stays as the user set it).
 static void DMDesktopCornerWatch(void) {
-    static int token = 0;
-    if (token) return;
+    static int token = NOTIFY_TOKEN_INVALID;
+    static BOOL watching = NO;
+    if (watching) return;
+    watching = YES;
     notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed, &token, dispatch_get_main_queue(), ^(int t) {
         gDesktopCornerGen++; gFinderAppIconGen++;
         DMLog([NSString stringWithFormat:@"[desktop] an icon theme engine refreshed its pictures (%lu): the Home Screen's shape is read again, the app icons drawn again", (unsigned long)gDesktopCornerGen]);
-        [gDesktop dm_themeRefreshed];
+        if (gDesktop) [gDesktop dm_themeRefreshed];
+        else DMDesktopEnsureThemeCorner();
+        for (DMDesktop *dk in [gDesktopsByDisplay.allValues copy]) [dk dm_themeRefreshed];
     });
 }
 static void DMDesktopApplyPref(void) {
+#if MSBD_EXT15
+    if (DM_EXT15) MSBDDisplayDesktopLookSoon();   // (a display's desktop: the same settings, once this pass has read them)
+#endif
     gDesktopOn = DMDesktopPrefOn();
     BOOL notes = DMStickyPref();   // (Show Sticky Notes, 1.8.8.1: hides them and their menu row; nothing is deleted)
     if (notes != gDesktopNotesOn) { gDesktopNotesOn = notes; DMLog([NSString stringWithFormat:@"[desktop] Show Sticky Notes %@", notes ? @"on" : @"off"]); [gDesktop dm_notePrefChanged]; }
@@ -3733,19 +3870,32 @@ static void DMDesktopTick(void) {
     DMDesktopDiag();
     BOOL want = gFinderOn && gDesktopOn && !DMCtorSkip("desktop");
     if (want && DMNewOS() && !DMDesktopNewOSReady()) want = NO;   // (iPadOS 17+: only with every Home Screen part it needs, checked once)
-    if (!want) { if (gDesktop) { [gDesktop dm_teardown]; gDesktop = nil; DMLog(@"[desktop] off: icons removed"); } return; }
+    if (!want) {
+        if (gDesktop) { [gDesktop dm_teardown]; gDesktop = nil; DMLog(@"[desktop] off: icons removed"); }
+        static MSBDCornerAsk ask;   // (no app icon to read: not at every tick)
+        if (gDesktopThemeGen != gDesktopCornerGen && MSBDCornerAskDue(&ask, gDesktopCornerGen, CACurrentMediaTime())) DMDesktopEnsureThemeCorner();
+        return;
+    }
     if (!gDesktop) {
         static CFTimeInterval tried; if (CACurrentMediaTime() - tried < 5.0) return; tried = CACurrentMediaTime();
         NSString *folder = DMFinderDesktopFolder(YES);
         if (!folder) return;
         gDesktop = [[DMDesktop alloc] initWithFolder:folder];
+#if MSBD_EXT15
+        if (DM_EXT15) MSBDDisplayDesktopLookSoon();   // (a display's desktop takes its look from this one)
+#endif
         DMDesktopHookFocusGuides();
         gFinderDesktopPlaceFor = DMDesktopPlaceFor;
         gFinderDesktopFoldersChanged = DMDesktopFoldersChanged;
         DMFinderOpsHost *ops = (DMFinderOpsHost *)DMFinderOps();
         ops.path = folder;
         __weak DMDesktop *wd = gDesktop;
-        ops.madeItems = ^(NSArray<NSString *> *paths) { [wd dm_made:paths]; };
+        ops.madeItems = ^(NSArray<NSString *> *paths) {
+#if MSBD_EXT15
+            if (DM_EXT15 && MSBDDisplayDesktopMade(paths)) return;   // (made from a display's desktop: its to select and to name)
+#endif
+            [wd dm_made:paths];
+        };
     }
     [gDesktop dm_tick];
 }
@@ -4490,6 +4640,18 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
     if (!_notes || _notes.layer.hidden) return;
     for (DMNoteView *v in _notes.views.allValues) if (v.superview == _notes.layer && v != _notes.dragging) DMPlacerTake(pl, v.frame);   // (page 1's only, 1.8.8.2 F36)
 }
+#if MSBD_EXT15
+// The notes this desktop shows: the iPad's are the ones that name no display (common/TVDesktopRule.h; the display's desktop has its own answer).
+// None names one: the store's own array, as before.
+- (NSArray<NSDictionary *> *)dm_noteOwn {
+    NSMutableArray *mine = nil;
+    for (NSDictionary *e in gNotes) if (MSBDTVDeskNoteDisplay(e)) { mine = [NSMutableArray array]; break; }
+    if (!mine) return gNotes;
+    for (NSDictionary *e in gNotes) if (!MSBDTVDeskNoteDisplay(e)) [mine addObject:e];
+    return mine;
+}
+- (void)dm_noteStampNew:(NSMutableDictionary *)e {}   // (a new note's own keys before it is stored: the display's desktop names its display)
+#endif
 // The views made, removed and drawn as the store has the notes; then a layout pass (the icons step aside).
 - (void)dm_noteStoreChanged {
     if (!_notes) return;
@@ -4497,7 +4659,12 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
     _notes.layer.hidden = !shown;
     [self dm_noteReadPages];   // (1.8.8.2 F36: which page each note shows on)
     NSMutableSet *ids = [NSMutableSet set];
-    for (NSDictionary *e in shown ? gNotes : @[]) {
+#if MSBD_EXT15
+    for (NSDictionary *e in shown ? [self dm_noteOwn] : @[])   // (this desktop's notes: a note that lives on a display is that display's only)
+#else
+    for (NSDictionary *e in shown ? gNotes : @[])
+#endif
+    {
         NSString *noteId = e[@"id"]; [ids addObject:noteId];
         DMNoteView *v = _notes.views[noteId];
         if (!v) {
@@ -4684,6 +4851,9 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
     free(r);
     NSArray *c = [self dm_fractionFor:CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)) area:area];
     NSMutableDictionary *e = [@{@"id": [NSUUID UUID].UUIDString, @"color": @"Yellow", @"x": c[0], @"y": c[1], @"w": @(MSBD_NOTE_W), @"h": @(MSBD_NOTE_H), @"text": @""} mutableCopy];
+#if MSBD_EXT15
+    [self dm_noteStampNew:e];
+#endif
     [gNotes addObject:e];
     DMStickyChanged(0.3);
     [self dm_noteStoreChanged];
@@ -5530,7 +5700,11 @@ __attribute__((noinline)) static void DMStickyFlush(void) {
 }
 // The screen going off, a lock, the Cover Sheet coming down (StatusBar.x): the typing ends, saved.
 __attribute__((noinline)) static void DMStickyEnd(NSString *why) { if (gDesktop) [gDesktop dm_noteEnd:why]; }
+#if MSBD_EXT15
+__attribute__((noinline)) static void DMStickyStoreChangedForDesktop(void) { [gDesktop dm_noteStoreChanged]; if (DM_EXT15) MSBDDisplayDesktopNotes(); }   // (a display's desktop shows its own notes)
+#else
 __attribute__((noinline)) static void DMStickyStoreChangedForDesktop(void) { [gDesktop dm_noteStoreChanged]; }
+#endif
 #if DEBUG   // axdump (StatusBar.x, debug): a note's value is its text -- only its length is printed. nil: not a note's view.
 __attribute__((noinline)) static NSString *DMStickyAXDumpValue(UIView *v) {
     if ([v isKindOfClass:[DMNoteView class]]) return [NSString stringWithFormat:@"(%lu characters)", (unsigned long)[(DMNoteView *)v dm_bodyLength]];
@@ -6872,10 +7046,18 @@ __attribute__((noinline)) static NSArray *DMFinderDesktopViewBuildMenuItems(void
     int ids[16];
     BOOL ready = DMFinderDesktopViewAvailable();
     BOOL hasItems = ready && gDesktopOn && DMFinderDesktopViewHasItems();
+#if MSBD_EXT15
+    // (opened on an external display's bar: the rows are for that display's desktop -- its icons, its Clean Up; the Home Screen is the iPad's)
+    BOOL theirs = NO, onDisplay = DM_EXT15 && MSBDDisplayDesktopViewMenu(&theirs);
+    if (onDisplay) hasItems = ready && gDesktopOn && theirs;
+#endif
     int count = MSBDDesktopViewBuildRows(ready ? 1 : 0, gDesktopOn ? 1 : 0, hasItems ? 1 : 0, gDesktopHideNames ? 1 : 0, gDesktopNotesOn ? 1 : 0, ids, 16);
     NSMutableArray *items = [NSMutableArray array];
     for (int i = 0; i < count && i < 16; i++) {
         int idv = ids[i];
+#if MSBD_EXT15
+        if (onDisplay && (idv == kMSBDDesktopViewFixFirstPage || (idv == kMSBDDesktopViewDivider && !items.count))) continue;
+#endif
         if (idv == kMSBDDesktopViewDivider) {
             [items addObject:[NSNull null]];
             continue;
@@ -6889,6 +7071,9 @@ __attribute__((noinline)) static NSArray *DMFinderDesktopViewBuildMenuItems(void
             [items addObject:r];
         } else if (idv == kMSBDDesktopViewCleanUp) {
             DMRow *r = [[DMRow alloc] initWithTitle:title enabled:YES handler:DMCloseThen(^{
+#if MSBD_EXT15
+                if (DM_EXT15 && MSBDDisplayDesktopCleanUp(onDisplay)) return;
+#endif
                 [gDesktop dm_cleanUp];
             })];
             [items addObject:r];
@@ -6935,7 +7120,13 @@ __attribute__((noinline)) static NSArray *DMFinderDesktopViewBuildMenuItems(void
 __attribute__((noinline)) static void DMFinderDesktopViewMenuOpen(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
     for (UIView *v in [gOverlay.subviews copy]) if (v.tag >= 2) [v removeFromSuperview];
+#if MSBD_EXT15
+    if (DM_EXT15) MSBDDisplayDesktopViewMenuFrom(btn);
+#endif
     DMPresentMenu(btn, kViewLabelKey, kViewPillKey, DMFinderDesktopViewBuildMenuItems());
+#if MSBD_EXT15
+    if (DM_EXT15) MSBDDisplayDesktopViewMenuFrom(nil);
+#endif
 }
 
 #if DEBUG && !defined(MSBD_LOCK_FIRST_PAGE_SIM)
@@ -7102,6 +7293,10 @@ __attribute__((visibility("default"))) BOOL MSBDLockFirstPageHoldsHome(UIView *v
 MSBD_INTERNAL void MSBDLockFirstPagePrependMenuRow(NSMutableArray *items, UIButton *btn) { DMLockFirstPagePrependMenuRow(items, btn); }
 MSBD_INTERNAL NSArray *MSBDLockFirstPageViewMenuRows(NSArray *appRows, UIButton *btn) { return DMLockFirstPageViewMenuRows(appRows, btn); }   // (309: the app menus' View, AppMenus.h)
 MSBD_INTERNAL void MSBDFinderDesktopViewMenuOpen(UIButton *btn) { DMFinderDesktopViewMenuOpen(btn); }
+
+#if MSBD_EXT15
+#include "MSBDDesktopDisplay.h"   // (the desktop's icons and sticky notes on an external display: this file's classes, on that display)
+#endif
 
 #if DEBUG
 MSBD_INTERNAL NSString *MSBDStickyAXDumpValue(UIView *v) { return DMStickyAXDumpValue(v); }

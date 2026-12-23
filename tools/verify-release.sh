@@ -123,6 +123,20 @@ while IFS= read -r f; do
     [ -n "$hits" ] && while IFS= read -r h; do bad "${f##*/}: $h"; done <<< "$hits"
 done < <(find d -type f | sort)
 
+echo "== iPadOS 15 can load every class (tools/classro-scan.py)"
+# a signed class_ro pointer in an arm64e file (newer SDKs make them) is a crash on iPadOS 15: none may ship while the package supports it
+cout=$(python3 -I "$TREE/tools/classro-scan.py" d c/control 2>&1); crc=$?
+echo "$cout" | grep -v '^CLASSRO:' | sed 's/^/  /'
+if [ $crc = 0 ] && [ "$(echo "$cout" | tail -1)" = "CLASSRO: GO" ]; then ok "no signed class_ro pointer that iPadOS 15 would meet"
+else bad "signed class_ro pointers in a package for iPadOS 15 (or they could not be counted)"; fi
+
+echo "== app messages: only the kept names in the binaries (tools/test-appbridgeroute.sh)"
+# the byte scan of the two binaries that talk to apps: a debug trigger's name, or no scene actions at all, never ships
+aout=$(AB_DEB="$DEB" AB_SKIP_LOGIC=1 AB_NO_MTF=1 bash "$TREE/tools/test-appbridgeroute.sh" 2>&1); arc=$?
+echo "$aout" | grep -E '^FAIL|^PASS  deb:' | sed 's/^/  /'
+if [ $arc = 0 ] && [ "$(echo "$aout" | grep -c '^PASS  deb: ')" = 4 ]; then ok "the byte scan of the app messages passes"
+else bad "the byte scan of the app messages fails (or it did not run)"; fi
+
 echo "== the Web Apps share = this tree's own staging, file for file"
 # (315, review 310 F1.2.1) The share is what tools/stage-webapps.py makes of webapps/applayer at package time (the Makefile): the pinned app layer's
 # Template.app, GeckoView, GeckoView-Info.plist and 0-webapps.js, the tree's engine lists and entitlements, the stamp, the cookie rules. wa_pinned

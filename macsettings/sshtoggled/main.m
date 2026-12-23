@@ -67,6 +67,8 @@
 #include "../../common/MacPointerStatus.h"   // (1.8.8.2: Settings > Pointer's Restart Pointer: which process, how often; Mac-tested)
 #include "../../common/ICleaner.h"         // (iCleaner in Finder, 1.8.5: the request, iCleaner's run and the answer, Mac-tested)
 #include "../../common/WebAppRecord.h"     // (1.9.0 Web Apps, section 8: the request Settings makes and the record; hold switch MSBD_WEBAPPS_SHIPPED; Mac-tested)
+#include "../../common/ReynardLinks.h"          // (1.9.3 Open Links in Reynard, section 8: when the tool looks at Reynard again; Mac-tested)
+#include "../../common/ReynardLinksWatch.h"     // (the same: hears of a changed Reynard; Mac-tested)
 #include "../AutoLockLongest.h"            // (MS_AUTOLOCK_CHECK: removal and switch-off tell SpringBoard to look at the stored Auto-Lock)
 #include "../../common/SSHSwitch.h"        // (the SSH state every switch reads, and its notification, 1.7.6; Mac-tested)
 #include "../../common/CCModuleList.h"     // (our Control Center controls' identifiers: taken out of the user's lists on removal)
@@ -2211,6 +2213,9 @@ static void WebAppWriteAnswer(NSString *rid, NSString *line) {   // (a refusal o
     notify_post(kMSBDWebAppAnswerName);
 }
 static void WebAppRequest(NSString *why);
+static void LinksWatch(void);
+static BOOL gLinksLook = NO;   // (a look at Reynard asked for while the tool ran)
+static void LinksLookIn(double seconds);
 // (356, RC 2; the RC 1 pass on 16.7.7, 316 D2/D3) This daemon is an adaptive launchd job (its plist names no ProcessType: launchctl print says
 // "spawn type = adaptive (6)", base priority 4). A child it starts with no process type runs every thread at QoS background: measured on
 // 16.7.7 from a launchd job of that type, QoS 9 on the child's main thread and on its queues; started as a standard daemon,
@@ -2255,6 +2260,8 @@ static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {
                 if (!WebAppSpawn(next, &err)) { ELog(@"webapp: the tool could not start (%s)", strerror(err)); WebAppWriteAnswer(next[1], @"error: The web app tool of MacStatusBar&Dock is missing. Reinstall it."); }
                 else ELog(@"webapp: %@ (waited) handed to the tool", next[2]);
             }
+            LinksWatch();   // (the run may have turned Open Links in Reynard on or off)
+            if (gLinksLook && !gWebAppBusy) LinksLookIn(0);
         });
     });
     return YES;
@@ -2282,6 +2289,7 @@ static void WebAppRequest(NSString *why) {
     else if ([verb isEqualToString:@"set"]) args = @[@"--rid", rid, @"set", a[@"app"], a[@"key"], a[@"value"]];   // (WA4: Keep Running, Block Trackers)
     else if ([verb isEqualToString:@"icon"]) args = @[@"--rid", rid, @"icon", a[@"app"], a[@"png"] ?: a[@"from"]];   // (WA6: a chosen picture, or the site's icon)
     else if ([verb isEqualToString:@"rename"]) args = @[@"--rid", rid, @"rename", a[@"app"], a[@"name"]];   // (307: Settings' Name row, the icon menus' Rename)
+    else if ([verb isEqualToString:@"links"]) args = @[@"--rid", rid, @"links", a[@"do"]];   // (1.9.3: Open Links in Reynard's switch)
     else if ([verb isEqualToString:@"list"] || [verb isEqualToString:@"reconcile"] || [verb isEqualToString:@"probe"]) args = @[@"--rid", rid, verb];
     if (!args) { WebAppWriteAnswer(rid, @"error: That isn't part of this version."); return; }
     if (gWebAppBusy) {   // (the tool is running: this checked request waits its turn here, not in the preferences)
@@ -2305,6 +2313,67 @@ static void WebAppStartCheck(void) {
     if (![rec[@"apps"] count]) return;
     int err = 0;
     if (!WebAppSpawn(@[@"reconcile-start"], &err)) ELog(@"webapp: the start check could not run (%s)", strerror(err));
+}
+// Open Links in Reynard (1.9.3, brief 452; common/ReynardLinks.h). TrollStore takes Reynard's http and https claims away at every update: while the
+// option is on (its record, root's file) this daemon hears from the kernel when Reynard's folders change (common/ReynardLinksWatch.h) and, once they
+// are quiet, compares Reynard's Info.plist with the record, two small files; the tool runs only when they differ. Off (the default): nothing is
+// watched and nothing of this runs, only the record is looked for at the start and after a run of the tool.
+#define kLinksAppsFolder @"/var/containers/Bundle/Application"
+static int gLinksRuns = 0;   // (runs of the tool since the last change: a record that cannot be written must not make this go round for ever)
+static BOOL gLinksOn = NO;
+static NSData *LinksInstalled(void) {   // (the installed Reynard's Info.plist, or nil)
+    NSString *base = kLinksAppsFolder;
+    for (NSString *u in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:base error:nil] ?: @[]) {
+        NSString *p = [NSString stringWithFormat:@"%@/%@/Reynard.app/Info.plist", base, u];
+        struct stat st;
+        if (lstat(p.fileSystemRepresentation, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > (off_t)kMSBDReynardLinksPlistMax) continue;
+        NSData *d = [NSData dataWithContentsOfFile:p];
+        if (MSBDRLParse(d, NULL)) return d;
+    }
+    return nil;
+}
+static void LinksLook(void) { @autoreleasepool {
+    NSDictionary *rec = MSBDRLRecordRead(kMSBDReynardLinksFile, 0);
+    MSBDRLNeed need = rec[@"original"] ? MSBDRLNeedFor(rec, LinksInstalled(), [[NSDate date] timeIntervalSince1970]) : MSBDRLNothing;
+    if (need == MSBDRLNothing) return;
+    if (need == MSBDRLLookLater) { LinksLookIn(kMSBDReynardLinksGoneAfter); return; }
+    if (gWebAppBusy) { gLinksLook = YES; return; }
+    if (++gLinksRuns > 6) return;
+    int err = 0;
+    if (!WebAppSpawn(@[@"links", @"look"], &err)) { ELog(@"links: the tool could not start (%s)", strerror(err)); return; }
+    ELog(@"links: Reynard changed: the tool looks");
+    if (MSBDRLIsOn(rec)) LinksLookIn(kMSBDReynardLinksGoneAfter + 5.0);   // (gone, or not taken: looked at once more; nothing to do then in every other case)
+} }
+// One look at a time.
+static void LinksLookIn(double seconds) {
+    static unsigned long latest = 0; static CFAbsoluteTime due = 0;
+    gLinksLook = NO;
+    CFAbsoluteTime at = CFAbsoluteTimeGetCurrent() + seconds;
+    if (due && due <= at) return;   // (an earlier one is on its way)
+    due = at;
+    unsigned long mine = ++latest;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (mine != latest) return;
+        due = 0;
+        LinksLook();
+    });
+}
+static void LinksChanged(void) {   // (an update writes there for seconds: looked at when nothing changed for a while)
+    static unsigned long latest = 0;
+    unsigned long mine = ++latest;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDReynardLinksQuiet * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (mine != latest || !gLinksOn) return;
+        gLinksRuns = 0;
+        LinksWatch();   // (first the folders as they are now, then the look)
+        LinksLookIn(0);
+    });
+}
+static void LinksWatch(void) {
+    BOOL on = MSBDRLIsOn(MSBDRLRecordRead(kMSBDReynardLinksFile, 0));
+    if (!on && !gLinksOn) return;
+    NSUInteger n = MSBDRLWatch(on ? MSBDRLWatchFolders(kLinksAppsFolder) : nil, dispatch_get_main_queue(), ^{ LinksChanged(); });
+    if (on != gLinksOn) ELog(on ? @"links: on, %lu folders watched" : @"links: off, nothing watched", (unsigned long)n);
+    gLinksOn = on;
 }
 #endif
 
@@ -2403,6 +2472,8 @@ int main(int argc, char **argv) {
 #if MSBD_WEBAPPS_SHIPPED
         WebAppRequest(@"daemon start");   // (the same for a web app request; then the record's check, after it in the tool's lock)
         if (!gWebAppBusy) WebAppStartCheck();
+        LinksWatch();
+        LinksLookIn(gWebAppBusy ? 5.0 : 2.0);   // (Reynard updated, or a run cut short, while this helper was away)
 #endif
         WatchPrefsDaemons(gPrefsDaemons);   // (the cfprefsd processes noted at the start: their end is a restart)
         WatchForMacStatusBarOff();

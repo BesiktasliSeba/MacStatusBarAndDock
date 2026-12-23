@@ -1698,6 +1698,8 @@ MSBD_INTERNAL int MSBD_DBG_DMAudioVolumeToken(NSString *bid);
 #define DMAudioVolumeToken MSBD_DBG_DMAudioVolumeToken
 MSBD_INTERNAL void MSBD_DBG_DMAutoHideDebugInfo(void);
 #define DMAutoHideDebugInfo MSBD_DBG_DMAutoHideDebugInfo
+MSBD_INTERNAL void MSBD_DBG_DMAutoHideRefreshTimerIfStarted(void);
+#define DMAutoHideRefreshTimerIfStarted MSBD_DBG_DMAutoHideRefreshTimerIfStarted
 MSBD_INTERNAL void MSBD_DBG_DMBannerDebug(NSString *what);
 #define DMBannerDebug MSBD_DBG_DMBannerDebug
 MSBD_INTERNAL void MSBD_DBG_DMBannerStyleLook(NSString *why);
@@ -1933,8 +1935,8 @@ MSBD_INTERNAL void MSBD_DBG_DMMinimize(void);
 #define DMMinimize MSBD_DBG_DMMinimize
 MSBD_INTERNAL void MSBD_DBG_DMMinimizeActiveApp(void);
 #define DMMinimizeActiveApp MSBD_DBG_DMMinimizeActiveApp
-MSBD_INTERNAL void MSBD_DBG_DMMinimizeAllWindows(void);
-#define DMMinimizeAllWindows MSBD_DBG_DMMinimizeAllWindows
+MSBD_INTERNAL NSUInteger MSBD_DBG_DMMinimizeAllWindowsOn(UIScreen *screen);
+#define DMMinimizeAllWindowsOn MSBD_DBG_DMMinimizeAllWindowsOn
 MSBD_INTERNAL DMNativeWindow * MSBD_DBG_DMNativeActiveApp(void);
 #define DMNativeActiveApp MSBD_DBG_DMNativeActiveApp
 MSBD_INTERNAL CGRect MSBD_DBG_DMNewWindowFrame(void);

@@ -26,6 +26,14 @@ typedef struct { int on, hidden, pointerIn; double revealedAt, lastExit; } MSBDB
 
 // The switch for one display: its setting (resolved for it), a pointer attached, and not on the Lock Screen.
 static inline int MSBDBarAHActive(int setting, int pointerAttached, int locked) { return setting && pointerAttached && !locked; }
+// The 0.1 s tick that watches the pointer for it (MSBDBarAutoHide.x DMAutoHideRefreshTimer, 1.9.3): runs only while one of the settings -- the
+// iPad's or a TV's own -- is on AND a trackpad or mouse is attached. Without one no bar ever hides (MSBDBarAHActive above), so the tick had nothing
+// to watch and woke SpringBoard ten times a second for nothing. A pointer taken away while it runs: the tick runs on for its 1.5 s settle (the bar
+// shown again, the windows back under it), as when the setting goes off.
+static inline int MSBDBarAHTickWanted(int iPadSetting, int tvSetting, int pointerAttached) { return (iPadSetting || tvSetting) && pointerAttached; }
+// The pointer bridge's pace in seconds (MSBDInputRouter.x DMPointerBridgeSchedule): every 0.25 s while a trackpad or mouse is attached, else once a
+// second. The setting alone no longer speeds it up: what it tells MacPointer for the auto-hiding bar (its config bit 2) is 0 without a pointer.
+static inline double MSBDPointerBridgePace(int pointerAttached) { return pointerAttached ? 0.25 : 1.0; }
 
 // Its state follows its switch: turned on or off, the pointer's last exit is now; turned off while hidden, it shows -- returns 1 then (show it).
 static inline int MSBDBarAHSetOn(MSBDBarAHState *s, int on, double now) {

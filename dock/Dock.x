@@ -1267,6 +1267,17 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     UIPreviewTarget *target = [[UIPreviewTarget alloc] initWithContainer:over center:CGPointMake(CGRectGetMidX(r), CGRectGetMidY(r))];
     return [[UITargetedPreview alloc] initWithView:copy parameters:parameters ?: [UIPreviewParameters new] target:target];
 }
+// The home bar under the Dock (Settings > Mac Settings > Home Bar, 1.9.3: DockHomeBar.m, common/DockHomeBarRule.h). The gap the Dock is laid out with is Gap to
+// Screen Edge, or the room the bar needs when that is more; with the switch off it is the setting, untouched.
+extern CGFloat DMDockHomeBarGap(CGFloat gap, int side, BOOL otherDisplay);
+extern void DMDockHomeBarLaidOut(UIView *dock, UIView *root, int side, CGFloat gap);
+extern BOOL DMDockHomeBarOn(void);
+extern void DMDockHomeBarTick(void);
+extern void DMDockHomeBarStart(void);
+static CGFloat DMDockGapOf(UIView *dockView, int side) {
+    UIWindow *w = dockView.window;
+    return DMDockHomeBarGap(gBottomGap, side, w && !DMDockOnMainScreen(w));
+}
 %hook SBFloatingDockView
 - (void)layoutSubviews {
 #if MSBD_DOCKWAVE_SHIPPED
@@ -1304,6 +1315,8 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
             DMDockSideHomeLaidOut(DMDockSideRestingRoom((UIView *)self, platter));
         }
     }
+    if (((UIView *)self).window && DMDockOnMainScreen(((UIView *)self).window))   // (the home bar under the iPad's Dock: DockHomeBar.m)
+        DMDockHomeBarLaidOut((UIView *)self, gDockSideRoot.isViewLoaded ? gDockSideRoot.view : nil, DMDockSideOf((UIView *)self), gTweakOn ? gBottomGap : -1.0);
 #if MSBD_DOCKWAVE_SHIPPED
     DMWaveDockLaidOut((UIView *)self, YES);   // (the wave on this Dock's new layout while the pointer magnifies it)
 #endif
@@ -1323,7 +1336,8 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
 }
 - (CGFloat)platterVerticalMargin {
     CGFloat stock = %orig;
-    return (stock > gBottomGap) ? gBottomGap : stock;
+    CGFloat gap = gTweakOn ? DMDockGapOf((UIView *)self, DMDockSideOf((UIView *)self)) : gBottomGap;
+    return (stock > gap) ? gap : stock;
 }
 // Icon size: scale every number of the layout together, so the icons, the spacing and the background (platter) shrink as
 // one and stay centred. The platter's bottom edge stays where it was (the gap above), so a smaller Dock never floats up.
@@ -1516,7 +1530,7 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     };
     gFinderSlot = scaledIcon(finderSlot);
     if (!endOn && fabs(f - 1.0) < 0.001 && fabs(fCross - 1.0) < 0.001) {
-        if (gTweakOn && isfinite(gBottomGap)) m->platter.origin.y = CGRectGetMaxY(bounds) - gBottomGap - m->platter.size.height;   // (Gap to Screen Edge, below)
+        if (gTweakOn && isfinite(gBottomGap)) m->platter.origin.y = CGRectGetMaxY(bounds) - DMDockGapOf((UIView *)self, dockSide) - m->platter.size.height;   // (Gap to Screen Edge, below)
 #if DEBUG
         if (CACurrentMediaTime() < gDMMetricsLogUntil) DMLog([NSString stringWithFormat:@"[metricslog] view %p bounds %@: f 1 (no Downloads, no Trash), platter %@", self, NSStringFromCGRect(bounds), NSStringFromCGRect(m->platter)]);
 #endif
@@ -1577,7 +1591,7 @@ __attribute__((visibility("default"))) UITargetedPreview *MSBDDockSideIconPrevie
     // Dock, iPad 2, 29 Sep). The icons are placed relative to the platter, so they move with it. Taken on every layout: a change shows at once.
     // It is its own setting (Settings: its own group, not under Magnification): applied whenever the Dock part is on, with Magnify Icons on or off -- it
     // used to wait for magnification, so with Magnify Icons off the Dock stayed at iPadOS's own height whatever the slider said (K-2 report: 18.5 pt).
-    if (gTweakOn && isfinite(gBottomGap)) { DM_FEATURE_MARK("dock-bottom-gap"); m->platter.origin.y = CGRectGetMaxY(bounds) - gBottomGap - m->platter.size.height; }
+    if (gTweakOn && isfinite(gBottomGap)) { DM_FEATURE_MARK("dock-bottom-gap"); m->platter.origin.y = CGRectGetMaxY(bounds) - DMDockGapOf((UIView *)self, dockSide) - m->platter.size.height; }
     if (dockSide) m->platter.origin.x = MSBDDockSideFinalPlatterX(sidePlace, bounds.size.width, sideLayoutBar, sideRevealBar, m->platter.size.width);   // (in the room under the menu bar)
     m->platter = MSBDPixelSnapRect(m->platter, dockScale);
     m->userList = MSBDPixelSnapRect(m->userList, dockScale);
@@ -1767,9 +1781,11 @@ static void DMDockFloorWatchStart(void);   // (stock mode / line off: lowers the
 extern BOOL gKeepDockVisible;
 static CFTimeInterval gDockTickReassertAt = 0;   // the status bar's tick asked last (it does not run in stock mode or with its line off)
 static void DMDockReassertLevelNow(BOOL systemUIUp);
+static void DMDockHomeBarSideSync(void);   // (below)
 __attribute__((visibility("default"))) void DMDockReassertLevel(BOOL systemUIUp) {   // (systemUIUp: App Switcher, Control Center or a software keyboard)
     gDockTickReassertAt = CACurrentMediaTime();
     DMDockReassertLevelNow(systemUIUp);
+    if (DMDockHomeBarOn()) { DMDockHomeBarTick(); DMDockHomeBarSideSync(); }   // (the home bar under the Dock: nothing with its switch off)
 }
 static void DMDockReassertLevelNow(BOOL systemUIUp) {
     gDockFloorSuppressed = systemUIUp;
@@ -1852,6 +1868,18 @@ static void DMRelayoutDock(void) {
             }
         }
     }
+}
+// (for DockHomeBar.m: every Dock laid out now, and whether the iPad's Dock is on the screen)
+void DMDockHomeBarRelayoutDock(void) { DMRelayoutDock(); }
+BOOL DMDockHomeBarDockOut(void) { UIWindow *w = gDockWindow; return w && !w.hidden && !CGRectIsNull(DMDockPlatterScreenRect(w)); }
+// (a Dock at a side comes and goes without a layout of its own, and its bar is not in it: brought and taken here)
+static void DMDockHomeBarSideSync(void) {
+    static BOOL out = NO;
+    UIViewController *root = gDockSideRoot;
+    UIView *dockView = gDockSideApplied && root.isViewLoaded ? DMDockSideDockViewIn(gDockSideHost) : nil;
+    if (!dockView || DMDockHomeBarDockOut() == out) return;
+    out = !out;
+    DMDockHomeBarLaidOut(dockView, root.view, gDockSideApplied, gTweakOn ? gBottomGap : -1.0);
 }
 // One of our Dock items changed its picture with no layout of the Dock to follow (the Trash filled or emptied, the Launchpad tile switched in
 // Settings, a theme engine's new picture): the Dock lays out again where something shows that picture -- Glass Shelf's reflection (the platter's
@@ -4372,6 +4400,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     dispatch_async(dispatch_get_main_queue(), ^{ DMDownloadsSyncWatch(gShowDownloads && gTweakOn); });
     if (gDockPosition != MSBDDockBottom) DMDockSideChoose();   // (Position: its hooks before the Dock is laid out)
     DMLastPageInit();   // (after the switch is read: the App Library's last page, KT 1.7.8)
+    DMDockHomeBarStart();   // (the home bar under the Dock, DockHomeBar.m: reads its switch; anything more only with it on)
     DMStartRunningIndicatorPoll();   // periodic dot resync (RunningIndicator.m) -- catches Force Quit All / 3D-Touch quit / App Switcher, not just layoutSubviews
     CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(), NULL,
                                     DMPrefsChanged, DM_NOTIFY, NULL,

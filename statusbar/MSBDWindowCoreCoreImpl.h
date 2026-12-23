@@ -273,7 +273,6 @@ MSBD_INTERNAL BOOL MSBDWinCore_DMWindowedLaunch(NSString *bundleID) { return DMW
 MSBD_INTERNAL void MSBDWinCore_DMPresentMenu(UIButton *btn, const void *labelKey, const void *pillKey, NSArray *items) { DMPresentMenu(btn, labelKey, pillKey, items); }
 MSBD_INTERNAL BOOL MSBDWinCore_DMDesktopPointerTouch(UITouch *t, UIEvent *e) { return DMDesktopPointerTouch(t, e); }
 MSBD_INTERNAL void MSBDWinCore_DMDesktopAreaChanged(void) { DMDesktopAreaChanged(); }
-MSBD_INTERNAL NSUInteger MSBDWinCore_DMNativeVisibleWindowCount(void) { return DMNativeVisibleWindowCount(); }
 MSBD_INTERNAL void MSBDWinCore_DMOpenNativeWindowMenu(UIButton *btn) { DMOpenNativeWindowMenu(btn); }
 MSBD_INTERNAL void MSBDWinCore_DMMinimizeActiveApp(void) { DMMinimizeActiveApp(); }
 MSBD_INTERNAL void MSBDWinCore_DMDotsApply(void) { DMDotsApply(); }

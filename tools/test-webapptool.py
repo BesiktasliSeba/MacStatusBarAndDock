@@ -28,6 +28,18 @@ ICONCACHE = r("/var/mobile/Library/Caches/com.besiktasliseba.macsettings.landsca
 fails = 0
 passes = 0
 
+# (a made-to-fail copy is caught at the first check that fails, so its run ends there: MSBDWA_FIRST_FAIL=1; what the flows started ends with them)
+FIRST_FAIL = os.environ.get("MSBDWA_FIRST_FAIL") == "1"
+if FIRST_FAIL:
+    import atexit
+    started = []
+    class CountedPopen(subprocess.Popen):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            started.append(self)
+    subprocess.Popen = CountedPopen
+    atexit.register(lambda: [p.kill() for p in started if p.poll() is None])
+
 def check(cond, what):
     global fails, passes
     if cond:
@@ -35,6 +47,8 @@ def check(cond, what):
     else:
         fails += 1
         print("FAIL  " + what)
+        if FIRST_FAIL:
+            sys.exit(1)
 
 def run(*args):
     env = dict(os.environ, MSBDWA_TEST_ROOT=T)
@@ -989,7 +1003,7 @@ open(SHARE + "/Template.stamp", "w").write(STAMP + "\n")
 # the app runs. Read here through this test's own registration (libnotify by ctypes: a name's state lives while someone holds it, as SpringBoard
 # does); a host whose notifyd does not answer (a runner's macOS userland) skips these checks, said so.
 import ctypes
-SHOWN = b"com.besiktasliseba.msbd.webapp.iconshown"
+SHOWN = os.environb.get(b"MSBDWA_SHOWN", b"com.besiktasliseba.msbd.webapp.iconshown")   # (test-webapptool.sh: a name of the run's own)
 try:
     _ny = ctypes.CDLL("/usr/lib/system/libsystem_notify.dylib")
 except OSError:

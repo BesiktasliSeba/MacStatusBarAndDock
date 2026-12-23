@@ -40,7 +40,7 @@ typedef enum { DMEngineNone = 0, DMEngineMilkyWay, DMEngineAerial, DMEngineZetsu
 typedef struct {
     DMEngine engine; BOOL sm;
     SBApplication *active;            // DMActiveApp()
-    NSUInteger visible, nativeVisible;
+    NSUInteger visible, nativeVisible, elsewhere;   // (elsewhere: how many of them are not on the bar's own display)
     BOOL nativeActive;                // DMNativeActiveApp() != nil
     BOOL onTV, tvAttached;            // the button is on the TV's bar / a TV's bar exists
     SBApplication *barApp; BOOL barOther; NSString *barKey;   // DMBarFrontOfTitle
@@ -96,8 +96,7 @@ static BOOL DMFitEnabled(void) { return gFitOn; }
 static void DMSetFitEnabled(BOOL on) { gFitOn = on; }
 static void DMSMFitTick(BOOL force) { (void)force; }
 static NSUInteger DMVisibleWindowCount(void) { return T.visible; }
-static NSUInteger DMNativeVisibleWindowCount(void) { return T.nativeVisible; }
-static void DMMinimizeAllWindows(void) {}
+static DMRow *DMMinimizeAllRowFor(UIView *barItem) { (void)barItem; return [[DMRow alloc] initWithTitle:@"Minimize All Windows" enabled:T.visible + T.nativeVisible > T.elsewhere handler:^{}]; }   // (1.9.3: its display's windows, test-minimizealldisplay.sh)
 static void DMBringAllToFrontNow(void) {}
 static void DMToggleWindowsForward(void) {}
 static BOOL DMRStripMoveOffered(void) { return T.stripMove; }
@@ -236,18 +235,18 @@ int main(void) {
             // 4. two windows that can swap, a second display connected
             s = TBase(engines[e].e, engines[e].sm); s.active = notes; s.visible = 2; s.listed = engines[e].sm ? 2 : 1; s.swapH = YES; s.screens = 2; s.tvAttached = YES; s.barApp = notes;
             TSame(s, [E stringByAppendingString:@", two windows side by side, a TV connected (the iPad's bar)"]);
-            // 5. no window in front on the iPad (its bar the one in use), a window on the TV: Minimize All Windows and Bring All to Front act
-            s = TBase(engines[e].e, engines[e].sm); s.visible = 1; s.screens = 2; s.tvAttached = YES;
-            TOnly(s, @"Open Apps as Windows, Fit to Window, Minimize All Windows, Bring All to Front", [E stringByAppendingString:@", the iPad's bar with the desktop in front, a window on the TV (Bring All to Front: a window exists)"]);
+            // 5. no window in front on the iPad (its bar the one in use), a window on the TV: Bring All to Front acts (Minimize All Windows takes its own display's, 1.9.3)
+            s = TBase(engines[e].e, engines[e].sm); s.visible = 1; s.elsewhere = 1; s.screens = 2; s.tvAttached = YES;
+            TOnly(s, @"Open Apps as Windows, Fit to Window, Bring All to Front", [E stringByAppendingString:@", the iPad's bar with the desktop in front, a window on the TV (Bring All to Front: a window exists)"]);
             // 6. another display's bar with no window there (Finder), an app in front on the iPad
-            s = TBase(engines[e].e, engines[e].sm); s.active = notes; s.visible = 1; s.listed = 1; s.onTV = YES; s.screens = 2; s.barOther = YES; s.layout = @"fill";
-            TOnly(s, @"Open Apps as Windows, Fit to Window, Minimize All Windows", [E stringByAppendingString:@", the TV's bar with no window on the TV"]);
+            s = TBase(engines[e].e, engines[e].sm); s.active = notes; s.visible = 1; s.elsewhere = 1; s.listed = 1; s.onTV = YES; s.screens = 2; s.barOther = YES; s.layout = @"fill";
+            TOnly(s, @"Open Apps as Windows, Fit to Window", [E stringByAppendingString:@", the TV's bar with no window on the TV"]);
             // 7. ... and a swap that acts on the iPad: one separator before the swaps
             s.swapH = YES; s.halfQuarter = YES;
-            TOnly(s, @"Open Apps as Windows, Fit to Window, Minimize All Windows, |, Swap Left and Right, Swap Half and Quarter", [E stringByAppendingString:@", the TV's bar with no window there, two windows on the iPad that can swap"]);
+            TOnly(s, @"Open Apps as Windows, Fit to Window, |, Swap Left and Right, Swap Half and Quarter", [E stringByAppendingString:@", the TV's bar with no window there, two windows on the iPad that can swap"]);
             // 8. our own window active on the iPad, the TV's bar with no window
-            s = TBase(engines[e].e, engines[e].sm); s.nativeActive = YES; s.nativeVisible = 1; s.onTV = YES; s.screens = 2; s.barOther = YES;
-            TOnly(s, @"Open Apps as Windows, Fit to Window, Minimize All Windows", [E stringByAppendingString:@", the TV's bar with no window there, our Finder window active on the iPad"]);
+            s = TBase(engines[e].e, engines[e].sm); s.nativeActive = YES; s.nativeVisible = 1; s.elsewhere = 1; s.onTV = YES; s.screens = 2; s.barOther = YES;
+            TOnly(s, @"Open Apps as Windows, Fit to Window", [E stringByAppendingString:@", the TV's bar with no window there, our Finder window active on the iPad"]);
             // 9. our own window active, the iPad's bar: its own Window menu
             s = TBase(engines[e].e, engines[e].sm); s.nativeActive = YES; s.nativeVisible = 1;
             (void)TOpen(s, NO);

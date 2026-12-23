@@ -41,6 +41,7 @@
 @property (nonatomic, assign) CGFloat titleBarHeight;
 @property (nonatomic, assign) BOOL fullSizeContent;
 @property (nonatomic, assign) BOOL showsTitle;
+@property (nonatomic, assign) BOOL documentEdited;
 @property (nonatomic, assign) CGRect restoreFrame;
 @property (nonatomic, copy) void (^onClose)(DMNativeWindow *w);
 @property (nonatomic, assign) BOOL dm_wasMinimized;

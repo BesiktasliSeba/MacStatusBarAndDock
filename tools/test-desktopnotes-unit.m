@@ -182,7 +182,7 @@ MSBD_INTERNAL void MSBDCoreQuitPurgeFromCmdTab(NSString *bundleID) { (void)bundl
 MSBD_INTERNAL id MSBDCoreCmdTabSelectedItem(id vc) { (void)vc; return nil; }
 MSBD_INTERNAL BOOL MSBDCoreFullScreenAppInFront(void) { return NO; }
 MSBD_INTERNAL void MSBDCoreMinimize(void) {}
-MSBD_INTERNAL void MSBDCoreMinimizeAllWindows(void) {}
+MSBD_INTERNAL NSUInteger MSBDCoreMinimizeAllWindowsOn(UIScreen *screen) { (void)screen; return 0; }
 MSBD_INTERNAL BOOL MSBDCoreSurfaceWindowForApp(NSString *bundleID) { (void)bundleID; return NO; }
 MSBD_INTERNAL BOOL MSBDCoreSpotlightShown(void) { return NO; }
 MSBD_INTERNAL BOOL MSBDCoreSwitcherVisible(void) { return NO; }

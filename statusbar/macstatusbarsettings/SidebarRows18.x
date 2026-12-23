@@ -421,7 +421,7 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
 - (void)collectionView:(UICollectionView *)cv didSelectItemAtIndexPath:(NSIndexPath *)ip {
     PSSpecifier *sp = [self rowAt:ip in:cv];
     if ([self isResults:cv]) [cv deselectItemAtIndexPath:ip animated:YES];   // (a result opens its page; the highlight goes to our row in the sidebar)
-    if (sp) [self ask:sp rest:nil link:nil else:nil];
+    if (sp) [self ask:sp rest:nil link:nil under:nil else:nil];
 }
 
 // Our rows in their groups; the footer's height from Apple's own rhythm (first group: Apple's gap less the space already after Apple's last
@@ -602,19 +602,29 @@ static UIViewController *SROursIn(UIViewController *vc) {
 static NSUInteger SRFirstOfOurs(UINavigationController *nav) {
     return nav ? [nav.viewControllers indexOfObjectPassingTest:^BOOL(UIViewController *vc, NSUInteger i, BOOL *stop) { return SROursIn(vc) != nil; }] : NSNotFound;
 }
+static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
+    if (!vc.viewIfLoaded.window) return NO;
+    while (vc && vc != nav) vc = vc.parentViewController;
+    return vc != nil;
+}
 // A row asked for; the newest one counts. Served when the column can take a page: not while it moves, nor before SwiftUI has taken our last page
 // into its controller (it is replaced then, not covered). No column to put it in: `giveBack` (a link goes to General).
-- (void)ask:(PSSpecifier *)row rest:(NSString *)rest link:(NSDictionary *)link else:(void (^)(void))giveBack {
-    [self serve:++self.asks row:row rest:rest link:link else:giveBack tries:20];
+// under: Apple's page that was given the link. It may not be in the column yet (a link from another page of Settings): SwiftUI is about to put it
+// there, and a page of ours that is there first throws SwiftUI's column out of step for good (empty pages). So ours waits until it is on screen.
+- (void)ask:(PSSpecifier *)row rest:(NSString *)rest link:(NSDictionary *)link under:(UIViewController *)under else:(void (^)(void))giveBack {
+    NSUInteger number = ++self.asks;
+    if (!under) { [self serve:number row:row rest:rest link:link under:nil else:giveBack tries:20]; return; }
+    __weak MSBDSR18Sidebar *weakSelf = self; __weak UIViewController *weakUnder = under;
+    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf serve:number row:row rest:rest link:link under:weakUnder else:giveBack tries:20]; });   // (after SwiftUI's own change of the column)
 }
-- (void)serve:(NSUInteger)number row:(PSSpecifier *)row rest:(NSString *)rest link:(NSDictionary *)link else:(void (^)(void))giveBack tries:(int)left {
+- (void)serve:(NSUInteger)number row:(PSSpecifier *)row rest:(NSString *)rest link:(NSDictionary *)link under:(UIViewController *)under else:(void (^)(void))giveBack tries:(int)left {
     if (number != self.asks) return;
     UINavigationController *nav = [self pageNav];
     MSBDSR18Visit *last = self.visit;
     BOOL settling = last && last.nav == nav && last.page && !last.settled && CFAbsoluteTimeGetCurrent() - last.began < 1.0;
-    if (nav && left > 0 && (nav.transitionCoordinator || settling)) {
-        __weak MSBDSR18Sidebar *weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf serve:number row:row rest:rest link:link else:giveBack tries:left - 1]; });
+    if (nav && left > 0 && (nav.transitionCoordinator || settling || (under && !SROnScreenIn(under, nav)))) {
+        __weak MSBDSR18Sidebar *weakSelf = self; __weak UIViewController *weakUnder = under;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf serve:number row:row rest:rest link:link under:weakUnder else:giveBack tries:left - 1]; });
         return;
     }
     if (!nav) { SRLog([NSString stringWithFormat:@"open %@: no column to put it in%@", row.identifier, giveBack ? @": General's" : @""]); if (giveBack) giveBack(); return; }
@@ -742,7 +752,7 @@ static NSUInteger SRFirstOfOurs(UINavigationController *nav) {
     self.lent = v.lent;
     SRLog([NSString stringWithFormat:@"%@ left%@", v.row, back ? @"" : @": a row of Apple's was tapped"]);
     // (its window was widened: SwiftUI drops a page opened in one column, and shows Apple's; opened again beside the list)
-    if (back && v.oneColumn && [self twoColumns]) { PSSpecifier *row = [self rowNamed:v.row]; if (row) [self ask:row rest:nil link:nil else:nil]; }
+    if (back && v.oneColumn && [self twoColumns]) { PSSpecifier *row = [self rowNamed:v.row]; if (row) [self ask:row rest:nil link:nil under:nil else:nil]; }
 }
 // A row of Apple's tapped. For another row SwiftUI puts its page in the column and ours goes with that; for the row whose page is below ours
 // nothing changes for SwiftUI, so ours is taken off here.
@@ -945,30 +955,31 @@ __attribute__((visibility("hidden"))) void MSBDSidebar18Start(void) {
 // of the link. NO: not now (no sidebar of ours, or no such row in it): General follows it itself. YES: taken; when the list does not come (a
 // Settings just started; a narrow window opened by the link, whose list is only made when Back shows it), `giveBack` hands the link to General
 // once our rows are there again: a link is never lost.
-static BOOL SRLinkNow(NSString *ident, NSString *rest, NSDictionary *link, void (^giveBack)(void)) {
+static BOOL SRLinkNow(NSString *ident, NSString *rest, NSDictionary *link, UIViewController *under, void (^giveBack)(void)) {
     PSSpecifier *row = [gSR rowNamed:ident];
     if (!row) { [gSR refreshRows]; row = [gSR rowNamed:ident]; }
     if (!row) { SRLog([NSString stringWithFormat:@"link %@: no such row of ours", ident]); return NO; }
     SRLog([NSString stringWithFormat:@"link %@ (rest \"%@\")", ident, rest]);
     UISearchController *sc = SRSearchFor(gSR.sidebar);
     if (sc.active) { sc.searchBar.text = @""; sc.active = NO; }
-    [gSR ask:row rest:rest link:link else:giveBack];
+    [gSR ask:row rest:rest link:link under:under else:giveBack];
     return YES;
 }
 static BOOL SRListReady(void) { return gSRLive == 1 && gSR.sidebar && SRHoldsList(gSR.sidebar); }
-static void SRLinkWait(NSString *ident, NSString *rest, NSDictionary *link, void (^giveBack)(void), int tries) {
+static void SRLinkWait(NSString *ident, NSString *rest, NSDictionary *link, UIViewController *page, void (^giveBack)(void), int tries) {
+    __weak UIViewController *under = page;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         SRLook(@"a link", NO);
-        if (SRListReady()) { if (!SRLinkNow(ident, rest, link, giveBack) && giveBack) giveBack(); return; }
-        if (gSRLive != 0 && tries < (gSRSplit.collapsed ? 5 : 20)) { SRLinkWait(ident, rest, link, giveBack, tries + 1); return; }
+        if (SRListReady()) { if (!SRLinkNow(ident, rest, link, under, giveBack) && giveBack) giveBack(); return; }
+        if (gSRLive != 0 && tries < (gSRSplit.collapsed ? 5 : 20)) { SRLinkWait(ident, rest, link, under, giveBack, tries + 1); return; }
         SRSetLive(0, NO, [NSString stringWithFormat:@"link %@: no sidebar of ours after %d tries", ident, tries]);   // (our rows back in General first)
         if (giveBack) giveBack();
     });
 }
-__attribute__((visibility("hidden"))) BOOL MSBDSidebar18OpenLink(NSString *ident, NSString *rest, NSDictionary *link, void (^giveBack)(void)) {
+__attribute__((visibility("hidden"))) BOOL MSBDSidebar18OpenLink(NSString *ident, NSString *rest, NSDictionary *link, UIViewController *under, void (^giveBack)(void)) {
     if (!MSBDSidebar18Active()) return NO;
     SRLook(@"a link", NO);
-    if (SRListReady()) return SRLinkNow(ident, rest, link, giveBack);
-    SRLinkWait(ident, rest, link, giveBack, 1);
+    if (SRListReady()) return SRLinkNow(ident, rest, link, under, giveBack);
+    SRLinkWait(ident, rest, link, under, giveBack, 1);
     return YES;
 }

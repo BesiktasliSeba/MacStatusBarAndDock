@@ -169,6 +169,7 @@ static inline BOOL MSBDStepOnlyStockBar(NSDictionary *record) {
 }
 
 // What the guard did and why, in plain words. forAlert: the notice's text (its buttons differ from the page's rows); else the pages' footer.
+// The notice names the page Report a Problem is on (Optimize Performance since 1.9.0.1); the pages have the button right under the footer.
 // untested: an iPadOS version other than 15/16 ("Enable Anyway" is what the guard switched off). nil if the guard did nothing.
 static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL forAlert) {
     if (action < 1 || action > 4) return nil;
@@ -180,7 +181,7 @@ static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL for
         if (MSBDStepPartsOff(r)) next = untested ? (forAlert ? @" To try again, turn Enable Anyway off and on in Settings." : @" Turn Enable Anyway off and on to try again, or tap Report a Problem.")
                                                  : (forAlert ? @" To try again, tap Turn Back On in Settings." : @" Tap Turn Back On to try again, or Report a Problem.");
         else if (MSBDStepOnlyStockBar(r)) next = forAlert ? @" To try again, set Status Bar Style back to Mac in Settings." : @" Set Status Bar Style back to Mac to try again, or tap Report a Problem.";
-        else next = forAlert ? @" You can switch it back in Settings; if this keeps happening, tap Report a Problem." : @" You can switch it back here; if this keeps happening, tap Report a Problem.";
+        else next = forAlert ? @" You can switch it back in Settings; if this keeps happening, tap Report a Problem on the Optimize Performance page there." : @" You can switch it back here; if this keeps happening, tap Report a Problem.";
         return [what stringByAppendingString:next];
     }
     if (action == 1) {
@@ -203,7 +204,7 @@ static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL for
             return [what stringByAppendingString:untested ? (forAlert ? @" To try again, turn Enable Anyway off and on in Settings." : @" Turn Enable Anyway off and on to try again, or tap Report a Problem.")
                                                           : (forAlert ? @" To try again, tap Turn Back On in Settings." : @" Tap Turn Back On to try again, or Report a Problem.")];
         }
-        return [what stringByAppendingString:forAlert ? @" If this keeps happening, tap Report a Problem in Settings." : @" If this keeps happening, tap Report a Problem."];
+        return [what stringByAppendingString:forAlert ? @" If this keeps happening, tap Report a Problem on the Optimize Performance page in Settings." : @" If this keeps happening, tap Report a Problem."];
     }
     // (1.8.7.7, #14: the loop breaker -- SpringBoard kept crashing, nothing pinned on anyone: said so, and what tells whose it was)
     NSDictionary *loopRecord = MSBDCrashRecord();

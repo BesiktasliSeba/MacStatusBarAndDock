@@ -690,7 +690,7 @@ static NSUInteger DMMilkyWayWindowCount(void) {
 }
 static NSUInteger DMVisibleWindowCount(void) {   // windowed apps on screen (not minimized), whichever engine, PLUS any Zetsu windows (a
     // separate, independent engine that can have windows open alongside/instead of either of the two above -- counted unconditionally,
-    // not gated on DMActiveEngine(), the same reasoning as DMMinimizeAllWindows just above).
+    // not gated on DMActiveEngine(), the same reasoning as DMMinimizeAllWindowsOn).
     if (DMSMEngine()) return DMSMWindowKeys().count;   // (windows, not apps)
     if (DMActiveEngine() == DMEngineZetsu) { NSUInteger z = 0; for (UIView *s in DMAerialStages()) if (!s.hidden && !DMStageMinimized(s)) z++; return z; }
     NSUInteger n = DMZetsuWindows().count;

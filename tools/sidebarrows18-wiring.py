@@ -48,6 +48,11 @@ link = fn(B, 'static BOOL Sidebar18Link(')
 check('... and General follows it itself, once',
       'whole[@"path"] = path;' in link and before(link, 'givenBack = YES;', '@selector(handleURL:withCompletion:)')
       and before(link, '@selector(handleURL:withCompletion:)', 'givenBack = NO;') and 'if (givenBack ||' in link)
+ask, serve = fn(S, '- (void)ask:(PSSpecifier *)row'), fn(S, '- (void)serve:(NSUInteger)number')
+check("a link from another page of Settings: Settings' own second call taken, and our page put over Apple's only once that is on screen in the column",
+      before(link, 'if (Sidebar18Kept(page)) {', 'lastAt = now;') and 'isURLHandlingDeferredForViewControllerContainment' in fn(B, 'static BOOL Sidebar18Kept(') and '&& !page.viewIfLoaded.window' in fn(B, 'static BOOL Sidebar18Kept(')
+      and before(ask, 'dispatch_async(dispatch_get_main_queue()', '[weakSelf serve:number') and before(serve, '(under && !SROnScreenIn(under, nav))', 'pushViewController:page')
+      and 'MSBDSidebar18OpenLink(ident, rest, d, page, ^{' in link)
 hand = fn(M, 'static void MSSidebar18Hand(void) {')
 check('SSH asked for: never redrawn at once',
       'void (^soon)(int) = ^(int t) { DMSSHWhenDone(^{ reload(); }); };' in hand and 'for (NSNumber *d in @[@0' not in hand)
@@ -61,7 +66,7 @@ check('Back on our page: in one column only, and to the list',
 check('one column or two changed: the page keeps its visit and gets its Back, on every look',
       before(stock, 'v.nav = nav;', '[self dress:v];') and '[gSR takeStock:when];' in fn(S, 'static void SRLook(NSString *when, BOOL last) {') and 'SRLook(@"a page shown", NO);' in S)
 check('a window widened over our page: the page opened again beside the list',
-      'if (back && v.oneColumn && [self twoColumns])' in end and '[self ask:row rest:nil link:nil else:nil]' in end)
+      'if (back && v.oneColumn && [self twoColumns])' in end and '[self ask:row rest:nil link:nil under:nil else:nil]' in end)
 check("one column: our rows' disclosure marks as Apple's, made again when the columns change",
       'if (!result && !self.wide) [acc addObject:[UICellAccessoryDisclosureIndicator new]];' in S and 'self.wide = [self twoColumns];' in fn(S, '- (void)refreshRows {')
       and 'self.wide != [self twoColumns]) [self refreshRows];' in stock)

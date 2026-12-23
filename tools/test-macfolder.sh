@@ -135,6 +135,9 @@ if [ -z "$MF_MODULE_M$MF_DESKTOP_H$MF_SB_X$MF_RULES$MF_PICTURES" ]; then
   mtf "the crash map without the painter's rule (Finder's file rule takes the desktop's crash)" rules 's/\nsym MacStatusBarCore \^_\*DMDesktop\(DrawFolder\|FolderFill\)\$ transparent//'
   mtf "the painter's rule after the desktop's (the desktop's wins)" rules 's/\n(sym MacStatusBarCore \^_\*DMDesktop\(DrawFolder\|FolderFill\)\$ transparent)((?:\n(?!sym MacStatusBarCore \^_\?DMDesktop\[A-Z\] )[^\n]*)*)(\nsym MacStatusBarCore \^_\?DMDesktop\[A-Z\] desktopIcons)/$2$3\n$1/'
   mtf "StatusBar.x includes MacFolder.h again (a second painter)" sbx 's/(#import "MSBDNativeWindowFinder\.h"[^\n]*\n)/$1#include "MacFolder.h"\n/'
+  # E33: an app's icon from the small size where it is shown at 29 pt or less
+  mtf "an app in the list asked at the Home Screen's size again (E33)" finder 's/MSBDAppIconImage\(bid, side, /MSBDAppIconImage(bid, 64.0, /'
+  mtf "the icon on an app's folder sized by the folder, not by the box it is drawn in (E33)" finder 's/MSBDAppIconImage\(it\.appFolder, side \* 92\.0 \/ 256\.0, /MSBDAppIconImage(it.appFolder, side, /'
   mtf "the desktop draws its own copy again" desktop 's/(- \(UIImage \*\)dm_folderImage \{)/static void DMDesktopFolderFillCopy(void) { (void)(unsigned[]){ 0x41A2D6, 0x2F96D2, 0x007AC9 }; }\n$1/'
 fi
 exit $rc

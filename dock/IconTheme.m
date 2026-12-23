@@ -3,6 +3,8 @@
 #import "DMLog.h"
 #import "../common/IconTheme.h"
 #import "DMIconTheme.h"
+#import <fcntl.h>
+#import <unistd.h>
 
 extern CGFloat gDMIconCornerRatio;   // (FinderIcon.m: SpringBoard's app icon corner as a share of the icon's width, read from the Dock at each layout)
 NSString *const DMIconThemeChangedNotification = kMSBDIconThemeChanged;
@@ -13,9 +15,55 @@ BOOL DMIconThemeOn(void) {
     if (on) MSBDIconThemeWatch();
     return on;
 }
+// SnowBoard's settings file (its per-icon choices), nil without SnowBoard in this SpringBoard.
+static NSString *DMSnowBoardFile(void) {
+    if (!objc_getClass("SnowBoardThemeLoader")) return nil;
+    for (NSString *p in @[@"/var/jb/var/mobile/Library/Preferences/com.spark.snowboardprefs.plist", @"/var/mobile/Library/Preferences/com.spark.snowboardprefs.plist"])
+        if ([[NSFileManager defaultManager] fileExistsAtPath:p]) return p;
+    return nil;
+}
+// The item's original chosen in SnowBoard's menu (IconThemeIDs.h MSBDIconChoseOwn); the file is read once for each time the items ask again.
+static BOOL DMIconChoseOwn(MSBDIconItem item) {
+    static NSUInteger seen = NSNotFound; static NSDictionary *choices = nil;
+    if (seen != gMSBDIconGeneration) {
+        seen = gMSBDIconGeneration;
+        NSString *file = DMSnowBoardFile();
+        id d = file ? [NSDictionary dictionaryWithContentsOfFile:file][@"IconOverrides"] : nil;
+        choices = [d isKindOfClass:[NSDictionary class]] ? d : nil;
+    }
+    return MSBDIconChoseOwn(choices, item);
+}
+// SnowBoard ends Edit Home Screen as its menu opens (2.0.5: -[SnowBoardFolderViewController setHomeScreenEditing:]), so the items had asked before
+// the choice was made, and from iPadOS 17 on it no longer reloads the icon itself (+refreshIconView:fully:animated: goes over the image cache):
+// the choice showed only after the next edit. It writes its settings file at each choice, so from the first edit on that file is watched and the
+// items ask again. (A file put in its place is a new one: the watch starts again on it.)
+void DMIconChoicesWatch(void) {
+    static dispatch_source_t watch = nil;
+    if (watch) return;
+    NSString *file = DMSnowBoardFile();
+    int fd = file ? open(file.fileSystemRepresentation, O_EVTONLY | O_CLOEXEC) : -1;
+    if (fd < 0) return;
+    dispatch_source_t w = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME, dispatch_get_main_queue());
+    if (!w) { close(fd); return; }
+    dispatch_source_set_cancel_handler(w, ^{ close(fd); });
+    dispatch_source_set_event_handler(w, ^{
+        if (!watch) return;
+        dispatch_source_cancel(watch); watch = nil;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{   // (its own caches are emptied by then)
+            DMIconChoicesWatch();
+            DMIconThemeAskAgain(@"SnowBoard's choices changed");
+        });
+    });
+    watch = w;
+    dispatch_resume(w);
+}
 UIImage *DMIconThemePicture(MSBDIconItem item, CGSize size, BOOL *themed) {
     if (!DMIconThemeOn()) { if (themed) *themed = NO; return nil; }
     CGFloat side = MIN(size.width, size.height);
+    if (side >= 4.0 && [NSThread isMainThread] && DMIconChoseOwn(item)) {
+        UIImage *own = MSBDIconOwnPicture(item, size, [UIScreen mainScreen].scale, gDMIconCornerRatio * side);
+        if (own) { if (themed) *themed = NO; return own; }
+    }
     return MSBDIconThemePicture(item, size, [UIScreen mainScreen].scale, gDMIconCornerRatio * side, themed);
 }
 NSUInteger DMIconThemeGeneration(void) { return gMSBDIconGeneration; }

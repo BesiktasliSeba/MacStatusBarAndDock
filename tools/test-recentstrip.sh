@@ -41,7 +41,7 @@ fn "$S" 'static void DMMinimizeStage(UIView *stage) {' > "$W/mins"
 fn "$S" 'static CGAffineTransform DMMinimizedTransform(UIView *window) {' > "$W/mint"
 fn "$S" 'static void DMMinimizeAnimate(UIView *window, CGAffineTransform away, void (^done)(BOOL)) {' > "$W/mina"
 fn "$S" 'static void DMRestoreAnimate(UIView *window) {' > "$W/resa"
-fn "$S" 'static void DMMinimizeAllWindows(void) {' > "$W/minall"
+fn "$S" 'static NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen) {' > "$W/minall"
 fn "$S" 'static void DMSaveWindowState(void) {' > "$W/save"
 fn "$H" 'static void DMRStripPick(DMRStripCard *card, BOOL shift, NSString *how) {' > "$W/pick"
 fn "$H" 'static void DMRStripPicture(UIView *stage, NSString *k, NSString *why) {' > "$W/pic"
@@ -53,7 +53,7 @@ fn "$H" '__attribute__((noinline)) static void DMRStripWillMinimize(UIView *stag
 fn "$H" 'static NSArray<NSString *> *DMRStripCollect(NSDictionary<NSString *, UIView *> **stageOfOut, BOOL *anyShownOut) {' > "$W/collect"
 fn "$H" 'static BOOL DMRStripRelayout(BOOL animated) {' > "$W/relayout"
 fn "$H" 'static void DMRStripGoneStep(CFTimeInterval now) {' > "$W/gone"
-{ fn "$H" '__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBegin(void) {'; fn "$H" '__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBeginForViews(NSArray<UIView *> *taking) {'; } > "$W/burst"   # (1.8.9.6: the slots are set in ...ForViews, which Home's pinned-window path calls too)
+fn "$H" '__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBeginForViews(NSArray<UIView *> *taking) {' > "$W/burst"   # (1.8.9.6: Home's pinned-window path; since 1.9.3 Minimize All's too, one display's windows)
 fn "$H" '__attribute__((noinline)) static void DMRStripSwitchedOff(void) {' > "$W/off"
 fn "$H" 'static DMRStripCard *DMRStripCardFor(NSString *k) {' > "$W/card"
 fn "$H" 'static BOOL DMRStripCoveredNow(BOOL laid) {' > "$W/cover"
@@ -101,9 +101,8 @@ ck "before every minimize of ours its entry (a swap's, a burst's or a respring's
 ck "  ... and its card shown where its flight landed (after its window is hidden), on both minimizes" \
    "grep -A1 -F 'DMApplyWindowLevel();' \"$W/minw\" | grep -qF 'DMRStripLanded(window);' && grep -A1 -F 'DMApplyWindowLevel();' \"$W/mins\" | grep -qF 'DMRStripLanded(stage);'"
 ck "Minimize All and Home: every window's slot set first (the rules' times, the one in front newest), each flight 30 ms after the one before, the burst ended on every way out" \
-   "grep -qF 'NSArray<UIView *> *burst = DMRStripBurstBegin();' \"$W/minall\" && [ \"\$(grep -c 'DMRStripBurstEnd(burst);' \"$W/minall\")\" = 2 ] \
-    && grep -B1 -F 'return;' \"$W/minall\" | grep -qF 'DMRStripBurstEnd(burst);' \
-    && grep -qF 'return DMRStripBurstBeginForViews(out);' \"$W/burst\" && grep -qF '@[@(MSBDRStripBurstAt(now, (int)i)), @(MSBDRStripWhyMinimized)]' \"$W/burst\" && grep -qF '@(MSBDRStripBurstDelay((int)i))' \"$W/burst\" \
+   "grep -qF '*burst = DMRStripBurstBeginForViews(taking);' \"$W/minall\" && [ \"\$(grep -c 'DMRStripBurstEnd(burst);' \"$W/minall\")\" = 1 ] \
+    && grep -qF '@[@(MSBDRStripBurstAt(now, (int)i)), @(MSBDRStripWhyMinimized)]' \"$W/burst\" && grep -qF '@(MSBDRStripBurstDelay((int)i))' \"$W/burst\" \
     && grep -qF 'double delay = DMRStripFlightDelay(window);' \"$W/mina\" && grep -qF 'animateKeyframesWithDuration:0.36 delay:delay options:' \"$W/mina\""
 ck "a pick is taken by the rules (settled, one at a time), the window in front read before the picked one comes back, the swap by the rules, the front one into the card's slot (its time)" \
    "grep -qF 'if (!MSBDRStripPickTakes(now, card.settledAt, gRStripLastPickAt))' \"$W/pick\" && grep -qF 'BOOL swaps = MSBDRStripPickSwaps(YES, shift, front != nil, frontJoins, front == st);' \"$W/pick\" \
@@ -126,7 +125,7 @@ ck "the order kept across a respring: a minimized window's entry in the windows'
     && fn $H '__attribute__((noinline)) static void DMRStripRestoreEntry(UIView *st, NSDictionary *saved) {' | grep -qF 'MSBDRStripSavedEntry(saved[@\"stripAt\"], saved[@\"stripWhy\"], &at, &why)' \
     && fn $H '__attribute__((noinline)) static NSDictionary *DMRStripSavedEntry(UIView *st) {' | grep -qF 'if (!DMRStripOn() || !DMRStripEntryOf(st, &at, &why) || !isfinite(at)) return nil;'"
 ck "every strip function another part's code calls keeps its own frame (out of line: a crash in it is the strip's)" \
-   "( for f in DMRStripTick DMRStripWillMinimize DMRStripFlightRect DMRStripFlightDelay DMRStripLanded DMRStripBurstBegin DMRStripBurstEnd DMRStripSwitchedOff DMRStripSavedEntry DMRStripRestoreEntry DMRStripMenuOffered DMRStripMenuReveal DMRStripMoveOffered DMRStripTrigger \
+   "( for f in DMRStripTick DMRStripWillMinimize DMRStripFlightRect DMRStripFlightDelay DMRStripLanded DMRStripBurstBeginForViews DMRStripBurstEnd DMRStripSwitchedOff DMRStripSavedEntry DMRStripRestoreEntry DMRStripMenuOffered DMRStripMenuReveal DMRStripMoveOffered DMRStripTrigger \
              DMRStripWindowDrag DMRStripTouchOnScreen DMRStripHomeBandStep DMRStripHomeAreaBeside DMRStripHomeBandOn DMRStripKeys DMRStripNativeFlight DMRStripNativeLanded; do \
       grep -qE \"^__attribute__\\(\\(noinline\\)\\) static [^(]*\\b\$f\\(\" $H || exit 1; done )"
 ck "when it shows is the rules' answer, the reveal's too, one step for the tick, a drag and a flight (a drop target in it; a card dragged out counts, 1.8.8.4 fix round)" "grep -qF 'MSBDRStripShow show = MSBDRStripShowFor(s);' \"$W/apply\" && grep -qF 'gRStripMayRevealNow = MSBDRStripMayReveal(s);' \"$W/apply\" \
@@ -292,7 +291,7 @@ ck "our own windows (Finder, TextEdit, Activity Monitor, Display Settings) wait 
     && grep -qF 'static NSString *DMRStripNativeKey(DMNativeWindow *w) { return [@\"native:\" stringByAppendingString:w.appName.length ? w.appName : @\"Window\"]; }' $H \
     && grep -qF 'if ([st isKindOfClass:[DMNativeWindow class]]) return st.hidden && ((DMNativeWindow *)st).dm_wasMinimized;' $H"
 ck "  ... their minimize flies into their app's card and their way back grows out of it (NativeWindow.h asks the strip first, the Dock's Finder icon as before otherwise), the card stays while others of the app wait" \
-   "fn \$NW '- (void)minimize {' > \"$W/nmin\" && grep -v '^ *//' \"$W/nmin\" | sed -n 2p | grep -qF 'if (!self.minimizable) {' \
+   "fn \$NW '- (void)minimize {' | sed '/^#if MSBD_EXT15$/,/^#endif$/d' > \"$W/nmin\" && grep -v '^ *//' \"$W/nmin\" | sed -n 2p | grep -qF 'if (!self.minimizable) {' \
     && grep -v '^ *//' \"$W/nmin\" | sed -n 3p | grep -qF 'CGRect strip = DMRStripNativeFlight(self, YES);' \
     && grep -qF 'CGRect target = CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace];' \"$W/nmin\" \
     && [ \"\$(grep -c 'DMRStripNativeLanded(self);' \"$W/nmin\")\" = 2 ] && fn \$NW '- (void)show {' | grep -qF 'CGRect strip = self.dm_wasMinimized ? DMRStripNativeFlight(self, NO) : CGRectNull;' \

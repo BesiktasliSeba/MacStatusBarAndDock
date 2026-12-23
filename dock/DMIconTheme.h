@@ -1,6 +1,6 @@
 // DMIconTheme.h -- the Dock's items as app icons an icon theme can change (1.7.5 item 7): what FinderIcon.m, Launchpad.m, Downloads.m and
 // TrashIcon.m call (IconTheme.m, over common/IconTheme.h). Each view registers its item's own drawing once, then shows DMIconThemePicture at its
-// size; nil = the path is off here (iPadOS 18, SpringBoard's classes not as read): the view draws its picture itself, as before.
+// size; nil = the path is off here (iPadOS 19+, SpringBoard's classes not as read, or the probe failed): the view draws its picture itself, as before.
 #import <UIKit/UIKit.h>
 #import "../common/IconThemeIDs.h"
 typedef UIImage *(^DMIconDrawer)(CGSize size, CGFloat scale, CGFloat radius, BOOL masked);
@@ -12,6 +12,8 @@ BOOL DMIconThemeOn(void);
 id DMIconThemeIcon(MSBDIconItem item);
 // Every item's picture asked again (a theme engine changed one without its refresh note: SnowBoard's per-icon menu).
 void DMIconThemeAskAgain(NSString *why);
+// From the first Edit Home Screen on: SnowBoard's per-icon choices watched, the items asking again at each (EditProxy.m calls it as editing begins).
+void DMIconChoicesWatch(void);
 // Bumped (and DMIconThemeChangedNotification posted) when a theme engine refreshed its icons: ask again.
 NSUInteger DMIconThemeGeneration(void);
 extern NSString *const DMIconThemeChangedNotification;

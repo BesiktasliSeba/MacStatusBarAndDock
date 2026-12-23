@@ -20,6 +20,7 @@
 #import <objc/message.h>
 #import <unistd.h>
 #import <dlfcn.h>
+#include "../common/DockHomeBarRule.h"
 
 // Settings > Mac Settings > Home Bar (a switch next to the SSH one, added in Tweak.x) — labelled and read as "is the home bar showing",
 // not "is it being hidden": OFF (the default — matching Trim's own default, which is hidden) means no home bar; ON shows it normally.
@@ -53,13 +54,13 @@ static BOOL HBIsPillView(UIView *v) {
 // catches gesture tweaks that draw one on Home-button devices), or when MobileGestalt's HomeButtonType says there is no Home button (2).
 // Only the HOME pill: SpringBoard uses the same pill view for other things too (the corner resize grabbers of app windows, seen on the iPad 2),
 // which must stay as they are. Home pills live in a home grabber (apps, Home Screen) or the Lock Screen's home affordance.
+// The bar under our Dock (1.9.3, dock/DockHomeBar.m: SpringBoard's own bar view, a class of its own) is the Dock's: it comes and goes with the switch and the
+// Dock there, with its own movement, and is no sign that the iPad has a home bar. (The rule: common/DockHomeBarRule.h, MSBDHomePillIsPads.)
 static BOOL HBIsHomePill(UIView *pill) {
-    for (UIView *u = pill.superview; u; u = u.superview) {
-        NSString *n = NSStringFromClass([u class]);
-        if ([n containsString:@"HomeGrabber"] || [n containsString:@"HomeAffordance"]) return YES;
-        if ([n containsString:@"ResizeGrabber"]) return NO;
-    }
-    return NO;
+    const char *in[48];
+    int n = 0;
+    for (UIView *u = pill.superview; u && n < 48; u = u.superview) in[n++] = class_getName([u class]);
+    return MSBDHomePillIsPads(in, n);
 }
 static uint64_t gHBPillPublished = 0;
 static void HBPublishPill(uint64_t v, NSString *why) {
@@ -84,23 +85,37 @@ static void HBCheckPillInUse(UIView *pill) {
         HBPublishPill(2, [NSString stringWithFormat:@"a pill in use in %@", NSStringFromClass([p.window class])]);
     });
 }
+// The Dock part keeps a bar of ours under the Dock wherever iPadOS has none (1.9.3): it is told, in SpringBoard only, when one of iPadOS's own came, changed or
+// went. With the switch off nobody is told anything.
+static const void *kHBToldKey = &kHBToldKey;   // (on a pill the Dock was told of: its going is told too, when it is in no home grabber any more)
+static void HBTellDock(UIView *pill, BOOL home) {
+    if (home) objc_setAssociatedObject(pill, kHBToldKey, (id)kCFBooleanTrue, OBJC_ASSOCIATION_ASSIGN);
+    else if (!objc_getAssociatedObject(pill, kHBToldKey)) return;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"MSBDPadHomeBar" object:pill];
+}
 %group HBSpringBoard
 %hook MTLumaDodgePillView
 - (void)didMoveToWindow {
     %orig;
-    if (!HBIsHomePill((UIView *)self)) return;
+    BOOL home = HBIsHomePill((UIView *)self);
+    if (!home && !objc_getAssociatedObject(self, kHBToldKey)) return;   // (a pill that is no home bar and never was one)
+    BOOL showing = HBShowing();
+    if (showing) HBTellDock((UIView *)self, home);
+    if (!home) return;
     if (((UIView *)self).window) HBCheckPillInUse((UIView *)self);
-    if (!HBShowing()) self.hidden = YES;
+    if (!showing) self.hidden = YES;
 }
 - (void)layoutSubviews {
     %orig;
     if (!HBIsHomePill((UIView *)self)) return;
     HBCheckPillInUse((UIView *)self);
-    if (!HBShowing() && !self.hidden) self.hidden = YES;
+    if (HBShowing()) HBTellDock((UIView *)self, YES);
+    else if (!self.hidden) self.hidden = YES;
 }
 - (void)setHidden:(BOOL)hidden {
-    BOOL want = (HBShowing() || !HBIsHomePill((UIView *)self)) ? hidden : YES;
-    %orig(want);
+    BOOL home = HBIsHomePill((UIView *)self), showing = HBShowing();
+    %orig((showing || !home) ? hidden : YES);
+    if (showing && home) HBTellDock((UIView *)self, YES);
 }
 %end
 // With the Home Bar OFF the pointer must not use the (invisible) bar either: no snap, hover or click at the bottom edge. The grabber asks

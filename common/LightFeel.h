@@ -15,6 +15,10 @@
 #define kMSBDLightGlyphIn   0.10   // s: the symbols coming in
 #define kMSBDLightGlyphOut  0.12   // s: and going
 #define kMSBDLightShadowStep 0.5   // pt: the pill's size change that makes its shadow path again
+// The dark dot in the red light of a window with changes that are not saved yet, as on a Mac (NSWindow's documentEdited): only where we know it for
+// certain (our own text window). The symbols take its place while they show: DMLightGroup -apply finds it by its tag.
+#define kMSBDLightEditedTag 331
+#define kMSBDLightEditedDot 4.0    // pt, in a 12 pt light (a third, as a Mac's)
 
 // How long the symbols take to reach their new state: `seen` = the group was shown before (its last state is known), `wasLit` that state,
 // `lit` the new one. Lit or unlit since the last time: kMSBDLightGlyphIn / Out; the first time, or no change (a refresh): 0, at once.

@@ -1032,6 +1032,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     }
     objc_setAssociatedObject(fg, kNoClockLayoutKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(fg, kBarClosedUpKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(fg, kTitlesOffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (every title is placed anew below)
     BOOL lookWasLocked = [objc_getAssociatedObject(fg, kBarLookLockedKey) boolValue];   // (the unlocked look coming back: DMBarFadeBack at the end)
     NSSet<NSValue *> *shownBefore = lookWasLocked ? DMBarShownItems(fg) : nil;
     UIView *trailing = DMTrailingContainer(fg);
@@ -1181,6 +1182,10 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     }
 #endif
     NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @"Finder");
+#if MSBD_EXT15
+    NSString *tvOwn = DM_EXT15 && barTV && !frontApp && MSBExt15IsTVView(fg) ? MSBDDisplayWinActiveName() : nil;   // (an external display's bar: TextEdit or Activity Monitor is the active window there -- its name, as on the iPad's bar)
+    if (tvOwn) appName = tvOwn;
+#endif
 
     // ---- traffic lights, right after the logo, while an app is full screen; the titles move right to make room ----
     CGFloat titlesStart = CGRectGetMaxX(lf) + kAppGap * k;
@@ -1559,6 +1564,9 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     BOOL finderTitles = !barTV && DMFinderNamedInBar() && appRight > 0;   // (our Finder in front, a Finder window or its Quick Look: File and View too, like a Mac's Finder;
                                                                   //  not for TextEdit, Activity Monitor or Display Settings, our other windows -- audit M7 of 1.8.7.2)
     BOOL desktopView = !barTV && gFinderOn && !finderTitles && !frontApp && !DMNativeActiveApp() && appRight > 0;   // (1.8.9.4: the desktop's own View menu on the iPad's bar)
+#if MSBD_EXT15
+    if (DM_EXT15 && barTV && gFinderOn && !frontApp && appRight > 0 && !tvOwn && MSBDDisplayDesktopViewTitle()) desktopView = YES;   // (an external display's own desktop, with its icons and notes: its View menu on that display's bar)
+#endif
     BOOL viewShown = NO;
     if (!finderTitles) for (NSValue *k in @[[NSValue valueWithPointer:kFileLabelKey], [NSValue valueWithPointer:kFileButtonKey]])
         ((UIView *)objc_getAssociatedObject(fg, k.pointerValue)).hidden = YES;
@@ -1702,7 +1710,8 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     // ---- the bar's two ends never meet: the date gives way to the titles first (common/BarEnds.h) ----
     // The date shows when the titles, laid out as without it, leave it room too; else it goes, and comes back when they do (half a point
     // either way). A change lays the copy out again at once, the date and the icons as they now go, with no slide; once per layout.
-    if (MSBDBarDateShows(tw > 0, !dateOff, leftEnd, dateOff ? rightLeadOther : rightLead, endsGap) == dateOff) {
+    // (and to iPadOS's dots, where the right end with it would lie over them: a narrow half of Split View, common/DotsNotch.h)
+    if (MSBDBarDateShows(tw > 0, !dateOff, MAX(leftEnd, MSBDNotchDateEnd(&pillNotch, dateOff ? rightLead : rightLeadOther, endsGap)), dateOff ? rightLeadOther : rightLead, endsGap) == dateOff) {
         objc_setAssociatedObject(fg, kBarDateOffKey, dateOff ? nil : @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!gDMBarDateTurn) {
             gDMBarDateTurn = YES;

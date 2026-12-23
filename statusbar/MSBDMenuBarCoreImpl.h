@@ -274,7 +274,7 @@ MSBD_INTERNAL void MSBDMenuCore_DMCCTScreenOff(void) { DMCCTScreenOff(); }
 MSBD_INTERNAL BOOL MSBDMenuCore_DMCC18PanelEscape(NSSet<UIPress *> *presses) { return DMCC18PanelEscape(presses); }
 MSBD_INTERNAL BOOL MSBDMenuCore_DMCC18OwnsCCBars(void) { return DMCC18OwnsCCBars(); }
 MSBD_INTERNAL void MSBDMenuCore_DMPromptBeforeLaunch(NSString *newBundle, NSString *leftBundle, NSString *rightBundle, void (^launch)(CGRect frame)) { DMPromptBeforeLaunch(newBundle, leftBundle, rightBundle, launch); }
-MSBD_INTERNAL void MSBDMenuCore_DMMinimizeAllWindows(void) { DMMinimizeAllWindows(); }
+MSBD_INTERNAL DMRow *MSBDMenuCore_DMMinimizeAllRowFor(UIView *barItem) { return DMMinimizeAllRowFor(barItem); }
 MSBD_INTERNAL void MSBDMenuCore_DMOpenWindowMenu(UIButton *btn) { DMOpenWindowMenu(btn); }
 MSBD_INTERNAL __typeof__(gShowSeconds) *MSBDMenuCore_gShowSeconds_ref(void) { return &gShowSeconds; }
 MSBD_INTERNAL __typeof__(gShowWindowButtons) *MSBDMenuCore_gShowWindowButtons_ref(void) { return &gShowWindowButtons; }

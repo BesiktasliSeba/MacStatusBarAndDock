@@ -40,7 +40,7 @@ int main(void) {
         Expect(@"status bar: Report a Problem line", MSBDGuardActionWords(MSBDCrashRecord()), @"switched to the stock status bar (only what crashed)");
         Record(@"feature com.besiktasliseba.macstatusbar controlCenterStyle 0 Control Center Style|our Control Center\n");   // (1.8.0: tools/crashmap-rules.txt controlcenter)
         Expect(@"our Control Center: footer", MSBDGuardExplanation(4, NO, NO), @"SpringBoard crashed twice in our Control Center, so iPadOS's Control Center is used for now. You can switch it back here; if this keeps happening, tap Report a Problem.");
-        Expect(@"our Control Center: notice", MSBDGuardExplanation(4, NO, YES), @"SpringBoard crashed twice in our Control Center, so iPadOS's Control Center is used for now. You can switch it back in Settings; if this keeps happening, tap Report a Problem.");
+        Expect(@"our Control Center: notice", MSBDGuardExplanation(4, NO, YES), @"SpringBoard crashed twice in our Control Center, so iPadOS's Control Center is used for now. You can switch it back in Settings; if this keeps happening, tap Report a Problem on the Optimize Performance page there.");
         Expect(@"our Control Center: notice title", MSBDGuardAlertTitle(4), @"Feature Turned Off");
         Expect(@"our Control Center: Report a Problem line", MSBDGuardActionWords(MSBDCrashRecord()), @"switched to iPadOS's Control Center (only what crashed)");
         Record(@"part DockMagnification the Dock|the Dock\n");

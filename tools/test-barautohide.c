@@ -15,6 +15,18 @@ int main(void) {
     Expect("  ... no pointer attached: off", MSBDBarAHActive(1, 0, 0), 0);
     Expect("  ... the Lock Screen: off", MSBDBarAHActive(1, 1, 1), 0);
     Expect("  ... the setting off: off", MSBDBarAHActive(0, 1, 0), 0);
+    // 1.9.3 (E7): the 0.1 s tick only with a pointer attached; the bridge's pace from the pointer alone
+    Expect("tick: the iPad's setting on, a pointer: runs", MSBDBarAHTickWanted(1, 0, 1), 1);
+    Expect("  ... a TV's own setting on, a pointer: runs", MSBDBarAHTickWanted(0, 1, 1), 1);
+    Expect("  ... the iPad's setting on, NO pointer: stopped (no bar can hide)", MSBDBarAHTickWanted(1, 0, 0), 0);
+    Expect("  ... a TV's setting on, NO pointer: stopped", MSBDBarAHTickWanted(0, 1, 0), 0);
+    Expect("  ... both settings off, a pointer: stopped", MSBDBarAHTickWanted(0, 0, 1), 0);
+    for (int a = 0; a <= 1; a++) for (int b = 0; b <= 1; b++) for (int c = 0; c <= 1; c++) {   // (it runs exactly when one of the bars could hide: either display's switch)
+        char what[96]; snprintf(what, sizeof what, "  ... runs iff a bar could hide (iPad %d, TV %d, pointer %d)", a, b, c);
+        Expect(what, MSBDBarAHTickWanted(a, b, c), MSBDBarAHActive(a, c, 0) || MSBDBarAHActive(b, c, 0));
+    }
+    Expect("bridge pace: a pointer attached: 0.25 s", MSBDPointerBridgePace(1), 0.25);
+    Expect("  ... none attached: 1 s (the setting on or not)", MSBDPointerBridgePace(0), 1.0);
     // the TV on only (the iPad's off): the TV hides, the iPad's never
     MSBDBarAHSetOn(&tv, 1, 10.0);
     Expect("TV on: not hidden at once (the pointer's exit is now)", MSBDBarAHShouldHide(&tv, 0, 10.5), 0);

@@ -63,7 +63,13 @@ int main(void) {
         ok(@"the icon's picture methods", MSBDIconTypesAre("@48@0:8{SBIconImageInfo={CGSize=dd}dd}16", MSBDIconImageMethodTypes()));
         ok(@"a picture method of another shape is refused", !MSBDIconTypesAre("@64@0:8{SBIconImageInfo={CGSize=dd}ddd}16", MSBDIconImageMethodTypes()) && !MSBDIconTypesAre(NULL, @"@@:"));
         // where it runs
-        ok(@"iPadOS 15 to 17 only (18: our own pictures, KT 1 Nov)", !MSBDIconThemeOS(14) && MSBDIconThemeOS(15) && MSBDIconThemeOS(16) && MSBDIconThemeOS(17) && !MSBDIconThemeOS(18) && !MSBDIconThemeOS(26));
+        ok(@"iPadOS 15 to 18 (19 and later: our own pictures; the probe still guards the path)", !MSBDIconThemeOS(14) && MSBDIconThemeOS(15) && MSBDIconThemeOS(16) && MSBDIconThemeOS(17) && MSBDIconThemeOS(18) && !MSBDIconThemeOS(19) && !MSBDIconThemeOS(26));
+        // ---- SnowBoard's own menu: the item's original is ours to draw, any other choice SnowBoard's ----
+        NSDictionary *ch = @{ @"com.besiktasliseba.finder": @"Original-com.besiktasliseba.finder", @"com.besiktasliseba.macstatusbar.downloads": @"/var/jb/Library/Themes/A.theme/IconBundles/x.png",
+                              @"com.besiktasliseba.macstatusbar.trash": @"Original-com.apple.mobilesafari", @"com.besiktasliseba.macstatusbar.launchpad": @7 };
+        ok(@"its original chosen: the item draws itself", MSBDIconChoseOwn(ch, MSBDIconFinder));
+        ok(@"a theme's picture, another app's original, no choice: SnowBoard's", !MSBDIconChoseOwn(ch, MSBDIconDownloads) && !MSBDIconChoseOwn(ch, MSBDIconTrashEmpty) && !MSBDIconChoseOwn(ch, MSBDIconTrashFull));
+        ok(@"a value or a file of another kind: nothing", !MSBDIconChoseOwn(ch, MSBDIconLaunchpad) && !MSBDIconChoseOwn(nil, MSBDIconFinder) && !MSBDIconChoseOwn((NSDictionary *)@[@1], MSBDIconFinder) && !MSBDIconChoseOwn(ch, MSBDIconItemCount));
         ok(@"SnowBoard's refresh notification", !strcmp(kMSBDIconThemeSnowBoardRefreshed, "com.spark.snowboard.refreshComplete"));
     }
     printf("test-icontheme rules: %d failure(s)\n", fails);

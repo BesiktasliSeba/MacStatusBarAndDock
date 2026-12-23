@@ -71,7 +71,7 @@ sites() {   # $1 Ext15Desktop.m, $2 the units, $3 quiet: the number of site chec
     && cfn "$E" 'static void XWindowOff(void) {' | grep -qF 'gTVBuiltSize = CGSizeZero; gTVPoints = 0;' \
     && ok "the built size is set with the desktop and cleared with it" || no "the built size is not kept with the desktop"
   A=$(cfn "$E" 'static void XAutoDesktop(NSString *why) {')
-  echo "$A" | grep -qF 'if (!gFollowingMode && XApplyResolution()) {' \
+  echo "$A" | grep -qF 'if (!gFollowingMode && XApplyResolution() && !gResSameSize) {' \
     && ok "a follow asks for no TV mode itself (it cannot fight iPadOS over the mode)" || no "a follow can ask for a TV mode"
   echo "$A" | grep -qF 'if (!gTVWindow) XAutoDesktop(@"no word of the mode landing after 3 s");' \
     && ok "a mode landing that is never announced does not leave the TV without a desktop" || no "no second try when a landing is never announced"
@@ -151,7 +151,7 @@ if [ -z "$E15_M" ] && [ -z "$E15_X" ]; then
   mtf "the follow compares the root view, which a window opening refits" E 's/CGSize built = gTVBuiltSize, now = ext\.bounds\.size;/CGSize built = gTVRoot.bounds.size, now = ext.bounds.size;/'
   mtf "a changed size is never stale" E 's/    return fabs\(built\.width - now\.width\) >= 1 \|\| fabs\(built\.height - now\.height\) >= 1;/    return NO;/'
   mtf "only a changed width is followed" E 's/    return fabs\(built\.width - now\.width\) >= 1 \|\| fabs\(built\.height - now\.height\) >= 1;/    return fabs(built.width - now.width) >= 1;/'
-  mtf "a follow asks for a TV mode" E 's/if \(!gFollowingMode && XApplyResolution\(\)\) \{/if (XApplyResolution()) {/'
+  mtf "a follow asks for a TV mode" E 's/if \(!gFollowingMode && XApplyResolution\(\) && !gResSameSize\) \{/if (XApplyResolution() && !gResSameSize) {/'
   mtf "the dark picture is never shown" E 's/    if \(darkNow && \[dark isKindOfClass:\[NSString class\]\] && dark\.length && allowed\(dark\)\) return dark;\n//'
   mtf "the dark picture in Light appearance too" E 's/    if \(darkNow && \[dark isKindOfClass/    if ([dark isKindOfClass/'
   mtf "a path outside the allowed places is shown" E 's/ \|\| !light\.length \|\| !allowed\(light\)\) return nil;/ || !light.length) return nil;/'

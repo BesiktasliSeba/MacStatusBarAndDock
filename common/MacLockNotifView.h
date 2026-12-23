@@ -30,6 +30,12 @@ static NSCache<NSString *, NSArray *> *MLNotifColorCache(void) {
     return c;
 }
 
+// A theme engine's refresh (SnowBoard's refreshComplete): the strip asks each app's icon and pill colour again (macsettings/MacLockScreen.x).
+static inline void MLNotifThemeRefreshed(void) {
+    [MLNotifIconCache() removeAllObjects];
+    [MLNotifColorCache() removeAllObjects];
+}
+
 static UIImage *MLNotifFallbackBellIcon(void) {
     static UIImage *bell;
     static dispatch_once_t once;

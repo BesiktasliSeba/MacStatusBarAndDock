@@ -946,6 +946,7 @@ static BOOL DMSafeRead(uintptr_t addr, void *out, size_t len) {
     vm_size_t got = 0;
     return vm_read_overwrite(mach_task_self(), (vm_address_t)addr, (vm_size_t)len, (vm_address_t)out, &got) == KERN_SUCCESS && got == len;
 }
+#include "../common/AppIconFormat.h"   // (E33: iconsizes_)
 #include "../common/TriggerDrops.h"   // (289c: how a new trigger is told, and the drop folder)
 static void DMRunTrigger(NSString *cmd);
 __attribute__((visibility("hidden"))) void MSBDWebAppUnloadDebugTrigger(BOOL pressure);   // (1.9.0 Web Apps WA4: MSBDWebAppUnload.m, debug builds)
@@ -4306,6 +4307,7 @@ static void DMRunTrigger(NSString *cmd) {
         NSArray *a = [[cmd substringFromIndex:8] componentsSeparatedByString:@"_"];
         gSBFakePointer = a.count >= 2 ? CGPointMake([a[0] doubleValue], [a[1] doubleValue]) : CGPointMake(-1, -1);
         DMLog([NSString stringWithFormat:@"[autohide] fake pointer %@", NSStringFromCGPoint(gSBFakePointer)]);
+        DMAutoHideRefreshTimerIfStarted();   // (a stand-in pointer counts as attached: the tick runs with it, 1.9.3)
     }
     else if ([cmd isEqualToString:@"ptrpos"]) {   // ptrpos: backboardd's global pointer position (debug)
         id svc = DMCall(objc_getClass("BKSMousePointerService"), @"sharedInstance");
@@ -6216,6 +6218,19 @@ static void DMRunTrigger(NSString *cmd) {
         Boolean ok = (send && c <= 2) ? send(c, NULL) : 0;
         DMLog([NSString stringWithFormat:@"[debug] mrcmd %u sent: %d", c, ok]);
     }
+    else if ([cmd hasPrefix:@"iconsizes_"]) {   // iconsizes_<bundle id>: the app icon sizes SpringBoard gives, and what an 18 pt row gets (read-only; E33)
+        NSString *bid = [cmd substringFromIndex:10];
+        SEL sel = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
+        CGFloat sc = [UIScreen mainScreen].scale;
+        NSMutableString *out = [NSMutableString stringWithFormat:@"[iconsizes] %@ at %.0fx:", bid, sc];
+        for (int f = 0; f <= 2 && [UIImage respondsToSelector:sel]; f += 2) {
+            UIImage *i = ((UIImage *(*)(id, SEL, NSString *, int, CGFloat))objc_msgSend)([UIImage class], sel, bid, f, sc);
+            CGImageRef cg = i.CGImage;
+            [out appendFormat:@" format %d = %.0fx%.0f pt, %zu bytes;", f, i.size.width, i.size.height, cg ? CGImageGetBytesPerRow(cg) * CGImageGetHeight(cg) : (size_t)0];
+        }
+        [out appendFormat:@" an 18 pt row gets %.0f pt", MSBDAppIconImage(bid, 18.0, sc).size.width];
+        DMLog(out);
+    }
     else if ([cmd isEqualToString:@"audiosessions"]) {   // read-only: what the system's audio controller says is playing right now (shared singleton, getters only)
         id avsc = DMCall(objc_getClass("AVSystemController"), @"sharedAVSystemController");
         SEL get = NSSelectorFromString(@"attributeForKey:");
@@ -7951,7 +7966,7 @@ static void DMRunTrigger(NSString *cmd) {
         }
     }
     else if ([cmd isEqualToString:@"appstoreupdates"]) DMAppStoreUpdates();   // the same thing "Check for Updates…" runs, for testing without navigating menus
-    else if ([cmd isEqualToString:@"minimizeall"]) DMMinimizeAllWindows();   // the same thing "Minimize All Windows" runs, for testing without navigating menus
+    else if ([cmd isEqualToString:@"minimizeall"]) DMMinimizeAllWindowsOn([UIScreen mainScreen]);   // the same thing the iPad's "Minimize All Windows" runs, for testing without navigating menus
     else if ([cmd hasPrefix:@"cmdtab_"]) {   // cmdtab_<n>: iPadOS's Command-Tab without a keyboard (tests): its switcher brought up as Command-Tab does, Tab n
                                              // times, then Command let go -- -launchCurrentSelectedApplication, the path our SBCommandTabController hook takes
         NSInteger n = MAX(1, [[cmd substringFromIndex:7] integerValue]);

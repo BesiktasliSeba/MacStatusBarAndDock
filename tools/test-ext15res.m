@@ -66,10 +66,12 @@ int main(void) {
 
         printf("-- the brief's four cases\n");
         Case(@"C1 1080p TV with 4K modes listed, full", tv1080, at1080, p1080, NO, nil, nil);
-        Case(@"C2 4K TV back from 1080p, full: iPadOS's own 4K mode, HDR or not (it came up at the plug-in)", tv4k, at1080on4k, p4k, NO, nil, [p4k description]);
+        Case(@"C2 4K TV back from 1080p, full: the SDR twin of iPadOS's own HDR mode, 4:2:0 as that one", tv4k, at1080on4k, p4k, NO, nil, @"<CADisplayMode 3840 x 2160 fmt:YCbCr420_8bit range:limited>");
         Case(@"C2b the same with its own mode not listed as such: the 4K 4:2:0 mode, which every link carries", tv4k, at1080on4k, M(3840, 2160, @"YCbCr422_PQ_12bit range:limited"), NO, nil, @"<CADisplayMode 3840 x 2160 fmt:YCbCr420_8bit range:limited>");
         NSArray *no420 = @[ M(3840, 2160, @"RGB_8bit range:full"), M(3840, 2160, @"YCbCr444_8bit range:limited"), M(3840, 2160, @"YCbCr422_PQ_12bit range:limited"), M(1920, 1080, @"YCbCr444_8bit range:limited") ];
-        Case(@"C2c a 4K TV that lists no 4:2:0: its own 4:2:2 mode, never the 4:4:4 one that takes nearly the whole link", no420, no420[3], M(3840, 2160, @"YCbCr422_PQ_12bit range:limited"), NO, nil, @"<CADisplayMode 3840 x 2160 fmt:YCbCr422_PQ_12bit range:limited>");
+        Case(@"C2c a 4K TV that lists no 4:2:0, own mode 4:2:2 PQ 12-bit (24 bits a point): the 4:4:4 8-bit one (24 bits too), in its range", no420, no420[3], M(3840, 2160, @"YCbCr422_PQ_12bit range:limited"), NO, nil, @"<CADisplayMode 3840 x 2160 fmt:YCbCr444_8bit range:limited>");
+        NSArray *only422 = @[ M(3840, 2160, @"RGB_8bit range:full"), M(3840, 2160, @"YCbCr444_8bit range:limited"), M(3840, 2160, @"YCbCr422_PQ_10bit range:limited"), M(1920, 1080, @"YCbCr444_8bit range:limited") ];
+        Case(@"C2d the same with 4:2:2 PQ 10-bit (20 bits): the 4:4:4 modes need more of the link, so its own mode as it is, HDR or not", only422, only422[3], only422[2], NO, nil, [only422[2] description]);
         Case(@"C3 4K TV, 1080p chosen: 1920 x 1080", tv4k, rgb4k, p4k, YES, nil, @"<CADisplayMode 1920 x 1080 fmt:RGB_8bit range:limited>");
         Case(@"C4 1080p TV, no preferred mode, full", tv1080, at1080, nil, NO, nil, nil);
 
@@ -85,8 +87,10 @@ int main(void) {
         Case(@"T9 left at 3840, full, the first-seen mode known: that one", tv1080, at4kBug, p1080, NO, @"<CADisplayMode 1920 x 1080 fmt:RGB_8bit range:full>", @"<CADisplayMode 1920 x 1080 fmt:RGB_8bit range:full>");
 
         printf("-- the 4K TV (as before the fix)\n");
-        Case(@"K1 at its own 4K mode, full", tv4k, own4k, p4k, NO, nil, nil);
-        Case(@"K2 back from 1080p, full, the first-seen 4K mode known: exactly that one", tv4k, at1080on4k, p4k, NO, [own4k description], [own4k description]);
+        Case(@"K1 at its own 4K mode, HDR, full: its SDR twin", tv4k, own4k, p4k, NO, nil, [tv4k[2] description]);
+        Case(@"K1b at that twin: no switch", tv4k, tv4k[2], p4k, NO, nil, nil);
+        Case(@"K2 back from 1080p, full, the first-seen 4K mode known: that one's SDR twin", tv4k, at1080on4k, p4k, NO, [own4k description], [tv4k[2] description]);
+        Case(@"K2b the first-seen 4K mode an SDR one: exactly that one", tv4k, at1080on4k, p4k, NO, [rgb4k description], [rgb4k description]);
         // (58f, 60b S8: the first 1920 x 1080 mode listed is an HDR one (PQ) -- never asked for while the TV lists an SDR mode of that size)
         Case(@"K3 at 4K (4:2:0 PQ), 1080p: no 1080p mode in that format, the first SDR 1920 x 1080 mode (never the PQ one listed first)", tv4k, own4k, p4k, YES, nil, @"<CADisplayMode 1920 x 1080 fmt:YCbCr444_8bit range:limited>");
         Case(@"K4 at 1920 x 1080, 1080p", tv4k, at1080on4k, p4k, YES, nil, nil);
@@ -121,6 +125,22 @@ int main(void) {
         Check(XResFirst(slow, small, [small description]) == nil && XResFirst(slow, small, nil) == nil, @"Q7 nothing chosen, at the first mode: no switch");
         Check(XResFirst(slow, hd60, [small description]) == small, @"Q8 nothing chosen, a try not kept: back to the first mode");
         Check(XResFirst(slow, hd60, @"<CADisplayMode 5 x 5 fmt:none>") == nil, @"Q9 the first mode is no longer listed: no switch");
+
+        printf("-- the TV of 22 Dec (iPadOS 15.6.1, 3840 x 2160 at 60 Hz, HDR): its own list at that size, a slower mode of the same name first\n");
+        id slow444 = R(3840, 2160, 23.98, @"YCbCr444_8bit range:limited"), pq = R(3840, 2160, 60, @"YCbCr422_PQ_12bit range:limited"), s444 = R(3840, 2160, 60, @"YCbCr444_8bit range:limited"), s422 = R(3840, 2160, 60, @"YCbCr422_8bit range:limited");
+        id pqSlow = R(3840, 2160, 23.98, @"YCbCr422_PQ_12bit range:limited"), hd = R(1920, 1080, 60, @"YCbCr444_8bit range:limited"), hdPQ = R(1920, 1080, 60, @"YCbCr422_PQ_12bit range:limited");
+        NSArray *dec = @[ slow444, pqSlow, pq, s444, s422, R(3840, 2160, 60, @"RGB_8bit range:limited"), R(3840, 2160, 60, @"RGB_8bit range:full"), hdPQ, hd ];
+        Check(XResSDRTwin(dec, pq) == s444, @"D1 the SDR twin: 4:4:4 at 60 Hz, as many bits a point as the HDR mode");
+        Check(XResSDRTwin(@[ pq, s422 ], pq) == s422 && XResSDRTwin(@[ pq, slow444 ], pq) == nil && XResSDRTwin(@[ pq, hd ], pq) == nil, @"D2 only 4:2:2 listed: that one; only another rate or size: none");
+        Check(XResSDRTwin(dec, s444) == nil && XResSDRTwin(dec, nil) == nil && XResSDRTwin(nil, pq) == nil, @"D3 an SDR mode has no twin, nor has no mode or no list");
+        Check(XResSDRTwin(@[ pq, R(3840, 2160, 60, @"odd") ], pq) == nil && XResSDRTwin(dec, R(3840, 2160, 60, @"PQ")) == nil, @"D4 a name that cannot be read: none");
+        Check([XResHome(dec, pq, [pq description]) isEqualToString:[s444 description]] && [XResHome(dec, hd, [pq description]) isEqualToString:[s444 description]] && [XResHome(dec, s444, [s444 description]) isEqualToString:[s444 description]], @"D5 nothing chosen: at home in the SDR twin of an HDR mode, else in the mode it came with");
+        Check(XResFirst(dec, pq, XResHome(dec, pq, [pq description])) == s444 && XResFirst(dec, s444, XResHome(dec, s444, [pq description])) == nil, @"D6 ... asked for once, at the present rate; then no switch");
+        Check(XResFirst(dec, hd, [pq description]) == pq, @"D7 back to the first mode: the one at the present rate, not a 24 Hz one of the same name");
+        Case(@"D8 Sharpest while the HDR mode is on", dec, pq, pq, NO, [pq description], [s444 description]);
+        Case(@"D9 1080p while a 1080p HDR mode is on", dec, hdPQ, pq, YES, nil, [hd description]);
+        Case(@"D10 1080p while the SDR one is on: no switch", dec, hd, pq, YES, nil, nil);
+        Check(XModeBits([pq description]) == 24 && XModeBits([s444 description]) == 24 && XModeBits([s422 description]) == 16 && XModeBits(@"fmt:YCbCr420_PQ_10bit range:limited") == 15 && XModeBits(@"fmt:RGB_PQ_10bit") == 30 && XModeBits(@"nothing") == 0, @"D11 bits for one point");
 
         printf("-- never wider than the preferred mode (every mode as the current one, both choices, every TV)\n");
         int wider = 0, tried = 0;

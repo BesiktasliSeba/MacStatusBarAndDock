@@ -58,6 +58,7 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/AlertQueue.h"
 #include "../common/MacPointerActive.h"
 #include "../common/ReduceMotion.h"
+#include "../common/LightFeel.h"   // (the red light's dot for unsaved changes)
 #include "../common/GuidedAccess.h"
 #include "../common/AXText.h"
 #include "../common/FocusLock.h"
@@ -73,6 +74,7 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/ZoomStill.h"   // (MSBD_FB06_SHIPPED: our windows' minimize and restore move as the app windows' do, FB06 part A)
 #include "TitleBarRule.h"
 #include "WindowSnap.h"
+#include "../common/AppIconFormat.h"   // (E33: an app's icon from the small size when it is shown at 29 pt or less)
 #include "../common/FinderSideCell.h"   // (Finder's sidebar rows: one icon slot, one name edge -- 220)
 
 @interface LSApplicationWorkspace : NSObject
@@ -933,6 +935,40 @@ static void DMAMCmdTabAppsForward(void);   // (ActMonDock.h: the apps have the s
 // The active window has the keys: SpringBoard holds the keyboard focus, the layer is the key window, and our key view its first responder -- unless
 // something is presented over the windows, or a text field of this window has the typing.
 #include "../common/WindowPin.h"
+#if MSBD_EXT15
+// Our own windows on an external display (MSBDNativeWindowDisplay.h, at this file's end): a window shown there is never one of the iPad's.
+static BOOL MSBDDisplayWinIs(DMNativeWindow *w);
+static BOOL MSBDDisplayWinIsActive(DMNativeWindow *w);
+static BOOL MSBDDisplayWinSetActive(DMNativeWindow *w);
+static BOOL MSBDDisplayWinShow(DMNativeWindow *w);
+static BOOL MSBDDisplayWinClosed(DMNativeWindow *w);
+static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now);
+static int MSBDDisplayWinEnter(DMNativeWindow *w);
+static void MSBDDisplayWinLeave(int *entered);
+static BOOL MSBDDisplayWinDesk(CGRect *out);
+static DMNativeWindow *MSBDDisplayFinderFront(void);
+static BOOL MSBDDisplayFinderDockTapped(void);
+static UIView *MSBDDisplayWinMenuHost(void);
+static BOOL MSBDDisplayWinSecondary(UIView *in);
+@class DMFDrag;
+static UIView *MSBDDisplayDragHost(DMFDrag *d);
+static BOOL MSBDDisplayDragMove(DMFDrag *d, CGPoint sp, BOOL option);
+static BOOL MSBDDisplayDragEnd(DMFDrag *d, CGPoint sp, BOOL drop, BOOL option);
+static NSArray<DMNativeWindow *> *MSBDDisplayWinsWith(NSArray<DMNativeWindow *> *ipads);
+#endif
+// Every window of ours, wherever it is shown: the iPad's and the ones on an external display. For what has to reach a window by what it shows -- a
+// folder's size, a drive that went, Quick Look of a file, Finder switched off. ROOT CAUSE of a Finder window on the display whose folder sizes and
+// Get Info never filled in, and of a second window for a file that was open there: those loops went through the iPad's list, in which such a window
+// never is. The iPad's own stacking, places, desktops and Dock keep to gNativeWindows.
+static NSArray<DMNativeWindow *> *DMNativeWindowsEverywhere(void) {
+#if MSBD_EXT15
+    return MSBDDisplayWinsWith(gNativeWindows);
+#else
+    return [gNativeWindows copy];
+#endif
+}
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void);   // (the desktop's: MSBDDesktopNotes.m)
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void) { return DMNativeWindowsEverywhere(); }
 static void DMNativeTakeKeys(DMNativeWindow *w) {
     DMNativeFocus(YES);
     // (typing goes to the active window only: a text field / view of this window keeps its own host layer -- gNativePinnedLayer when pinned, else
@@ -950,6 +986,9 @@ static void DMNativeTakeKeys(DMNativeWindow *w) {
     }
 }
 static void DMNativeSetActive(DMNativeWindow *w) {
+#if MSBD_EXT15
+    if (DM_EXT15 && w && MSBDDisplayWinSetActive(w)) return;   // (a window on an external display: that display's active one, never the iPad's)
+#endif
     if (!w) DMNativeFocus(NO);   // (no native window active: the keyboard goes back to the apps, whatever the path here)
     if (w && w != gNativeActive) DMHomeFolderMovedOn(@"a native window was made active");   // (a folder the windows stepped aside for no longer counts, StatusBar.x)
     // (a native window made active -- touched, opened, brought forward -- has the keys again, not the desktop that was clicked meanwhile, 1.7.8)
@@ -979,6 +1018,9 @@ static void DMNativeSetActive(DMNativeWindow *w) {
 // makes them (the front-app watcher can't see the app that was already in front behind them come forward).
 #include "../common/WindowOrder.h"
 static void DMNativeStepBack(NSString *why) {
+#if MSBD_EXT15
+    if (DM_EXT15) { MSBDDisplayWinStepBack(why); MSBExt15OwnWindowKeys(NO); }   // (and the ones on an external display; the keyboard there is no longer SpringBoard's)
+#endif
     if (!gNativeActive) return;
     DMLog([NSString stringWithFormat:@"[native] %@: native windows inactive", why]);
     DMNativeSetActive(nil);
@@ -1169,6 +1211,9 @@ __attribute__((noinline)) static void DMNativeNotePress(UIEvent *e) {   // (a sy
 // YES, once, when the press now down in that view (or a view in it) began with the secondary button: its menu is the caller's to open. A finger
 // (no button), a primary click, a press that has ended, or one elsewhere: NO.
 static BOOL DMNativeTakeSecondaryPress(UIView *in) {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayWinSecondary(in)) return YES;   // (a secondary click of an external display's cursor in a window there)
+#endif
     UITouch *t = gNativePressTouch;
     if (!t || !in || gNativePressTaken || !(gNativePressButtons & UIEventButtonMaskSecondary)) return NO;
     if (t.phase == UITouchPhaseEnded || t.phase == UITouchPhaseCancelled) return NO;
@@ -1184,6 +1229,9 @@ static CGFloat DMDesktopWindowLevel(void);          // (Desktop.h: the level of 
 __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kept a symbol of its own: the crash guard names it -- tools/test-crashstep.sh)
     if (!gNativeLayer || (gNativeLayer.hidden && (!gNativePinnedLayer || gNativePinnedLayer.hidden)) || !gNativeWindows.count) return;
     DM_FEATURE_MARK("native-touch-activation");
+#if MSBD_EXT15
+    if (DM_EXT15 && t.window.screen && t.window.screen != [UIScreen mainScreen]) return;   // (a touch on an external display is never on the iPad's windows: its point is that display's)
+#endif
     // (only a finger (direct) or a pointer click (indirect pointer) decides which window is active, as on a Mac: a trackpad's scroll / movement
     //  arrives as an INDIRECT touch (type 1) -- one of those, 288 ms after a Dock tap and away from the Dock, sent Finder back, iPadOS 15 30 Sep 13:49)
     if (t.type == UITouchTypeIndirect) return;
@@ -1382,6 +1430,20 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     return self;
 }
 - (void)setTitle:(NSString *)title { _title = [title copy]; _titleLabel.text = title; }
+- (void)setDocumentEdited:(BOOL)edited {   // (a dark dot in the red light while there are changes that are not saved: LightFeel.h)
+    UIView *red = _dots.firstObject, *mark = [red viewWithTag:kMSBDLightEditedTag];
+    _documentEdited = edited;
+    if (!edited) { [mark removeFromSuperview]; return; }
+    if (mark || !red) return;
+    mark = [[UIView alloc] initWithFrame:CGRectMake((red.bounds.size.width - kMSBDLightEditedDot) / 2.0, (red.bounds.size.height - kMSBDLightEditedDot) / 2.0, kMSBDLightEditedDot, kMSBDLightEditedDot)];
+    mark.tag = kMSBDLightEditedTag;
+    mark.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.62];   // (as the symbols)
+    mark.layer.cornerRadius = kMSBDLightEditedDot / 2.0;
+    mark.layer.allowsEdgeAntialiasing = YES;
+    mark.userInteractionEnabled = NO;
+    [red addSubview:mark];
+    [(DMLightGroup *)objc_getAssociatedObject(_lights, kLightGroupKey) apply];   // (the x shown now: the dot waits under it)
+}
 - (BOOL)dm_isChrome:(UIView *)v { return v && ([v isDescendantOfView:_titleBar] || [v isDescendantOfView:_gripL] || [v isDescendantOfView:_gripR]); }
 - (BOOL)dm_takesPoint:(CGPoint)q { return CGRectContainsPoint(self.bounds, q) || (!_gripL.hidden && CGRectContainsPoint(_gripL.frame, q)) || (!_gripR.hidden && CGRectContainsPoint(_gripR.frame, q)); }
 - (BOOL)pointInside:(CGPoint)q withEvent:(UIEvent *)e { return [self dm_takesPoint:q]; }   // (so the grips' parts outside the window get their touches)
@@ -1407,9 +1469,16 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     [_titleBar bringSubviewToFront:_lights];
     _titleLabel.hidden = !self.showsTitle;
     BOOL active = (self == gNativeActive);
+#if MSBD_EXT15
+    BOOL onDisplay = DM_EXT15 && MSBDDisplayWinIs(self);   // (on an external display: that display's active window; no pin there)
+    if (onDisplay) active = MSBDDisplayWinIsActive(self);
+#endif
     [(DMLightGroup *)objc_getAssociatedObject(_lights, kLightGroupKey) apply];   // (colored only while this window is the active one, see DMNativeLightsToken)
     _titleLabel.frame = CGRectMake(kLightCell * 3.0 + 16.0, 0, b.size.width - 2.0 * (kLightCell * 3.0 + 16.0), th);
     _titleLabel.alpha = active ? 1.0 : 0.55;
+#if MSBD_EXT15
+    if (!onDisplay)
+#endif
     DMPinSyncBarButton(_titleBar, [NSString stringWithFormat:@"native:%p", self], NO, active);
     _gripL.frame = CGRectMake(-kNWGrip / 2.0 + 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);
     _gripR.frame = CGRectMake(b.size.width - kNWGrip / 2.0 - 6.0, b.size.height - kNWGrip / 2.0 - 6.0, kNWGrip, kNWGrip);
@@ -1446,6 +1515,9 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
 }
 // The desktop a native window may use: under the menu bar, above the Dock (the same area the Window menu's layouts use).
 static CGRect DMNativeDesktop(void) {
+#if MSBD_EXT15
+    if (DM_EXT15) { CGRect onDisplay; if (MSBDDisplayWinDesk(&onDisplay)) return onDisplay; }   // (asked for a window on an external display: that display's free area)
+#endif
     CGRect u = DMUsableArea();
     CGRect d = CGRectIsEmpty(u) ? CGRectInset([UIScreen mainScreen].bounds, 0, 30) : u;
     return MSBDPixelSnapRect(d, MSBDScreenScaleForWindow(gNativeLayer));
@@ -1497,6 +1569,9 @@ static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRec
 - (void)dm_move:(UIPanGestureRecognizer *)g {
     UIView *sup = self.superview;
     if (!sup) return;
+#if MSBD_EXT15
+    __attribute__((cleanup(MSBDDisplayWinLeave))) int onDisplay = DM_EXT15 ? MSBDDisplayWinEnter(self) : 0;   // (on an external display: that display's desktop until this returns)
+#endif
     UITouch *dt = _moveDownTouch;
     BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
     CGPoint p = [g locationInView:sup], raw = [g translationInView:sup];
@@ -1513,6 +1588,9 @@ static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRec
     CGRect clamped = DMNativeClamp(f, self.minSize);
     if (end) clamped = MSBDPixelSnapRect(clamped, MSBDScreenScaleForView(self));
     self.frame = clamped;
+#if MSBD_EXT15
+    if (onDisplay) { if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; } return; }   // (the Recent Windows Strip and a side Dock are the iPad's)
+#endif
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once; let go at its edge, the window goes in and comes back where it was)
     if (DMRStripWindowDrag(self, g, g.state)) return;
     if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; DMTitleRecordMovedView(self); [self dm_keepOutOfSideDock:MSBDSnapMove]; }   // (moved by hand: no way back of the title bar's from before it, P4-1)
@@ -1544,6 +1622,9 @@ static CGRect DMNativeResized(CGRect start, CGPoint d, int tag, CGSize minSize, 
 - (void)dm_resize:(UIPanGestureRecognizer *)g {
     UIView *sup = self.superview;
     if (!sup) return;
+#if MSBD_EXT15
+    __attribute__((cleanup(MSBDDisplayWinLeave))) int onDisplay = DM_EXT15 ? MSBDDisplayWinEnter(self) : 0;
+#endif
     UITouch *dt = _resizeDownTouch;
     BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
     CGPoint p = [g locationInView:sup], raw = [g translationInView:sup];
@@ -1559,11 +1640,17 @@ static CGRect DMNativeResized(CGRect start, CGPoint d, int tag, CGSize minSize, 
     CGRect rf = DMNativeResized(_panStart, d, (int)g.view.tag, self.minSize, DMNativeDesktop(), NO);
     if (end) rf = MSBDPixelSnapRect(rf, MSBDScreenScaleForView(self));
     self.frame = rf;
+#if MSBD_EXT15
+    if (onDisplay) { if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; } return; }
+#endif
     if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; DMTitleRecordMovedView(self); [self dm_keepOutOfSideDock:(g.view.tag == 0 ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom]; }   // (as a move)
 }
 static CGRect DMRStripNativeFlight(DMNativeWindow *w, BOOL into);   // (RecentStrip.h: the Recent Windows Strip's card a window flies into or comes out of)
 static void DMRStripNativeLanded(DMNativeWindow *w);
 - (void)show {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayWinShow(self)) return;   // (asked for on an external display: it is shown there)
+#endif
     UIView *host = DMNativeHost();
     if (!host) return;
     DMNativeHooksInit();   // (its touches and keys, before it takes the keyboard -- whichever native window comes first, Finder on or off: audit M12)
@@ -1607,6 +1694,9 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
     // (gNativeActive is NOT cleared here: DMNativeSetActive below must see the change, or it returned early and never gave the keyboard back --
     //  apps could not be typed in after a Finder window was closed, iPadOS 16 30 Sep 12:41)
     MSBAnimate(0.15, 0, 0, UIViewAnimationOptionCurveEaseOut, ^{ self.alpha = 0; self.transform = CGAffineTransformMakeScale(0.96, 0.96); }, ^(BOOL f) { [self removeFromSuperview]; });
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayWinClosed(self)) return;   // (it was on an external display: the next window there is that display's active one)
+#endif
     DMNativeWindow *next = gNativeWindows.lastObject;
     DMNativeSetActive(next && !next.hidden ? next : nil);
     DMNativeApplyLevel();
@@ -1637,6 +1727,9 @@ static CGRect DMNativeDockTarget(void) {
     return CGAffineTransformScale(t, k, k);
 }
 - (void)minimize {   // (put away into the Dock's Finder icon; the icon / the Window menu / File > New Finder Window bring it back)
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayWinMinimize(self, NO)) return;   // (on an external display: into that display's Dock)
+#endif
     // (174: one that can not be minimized stays as it is, whichever way it was asked -- its yellow light, Command-M, the Window menu, Move to Strip,
     //  Minimize All Windows, Home Minimizes Windows: every one of them comes here)
     if (!self.minimizable) { DMLog([NSString stringWithFormat:@"[native] %@: minimize asked, this window has none", self.title ?: @"a window"]); return; }
@@ -1668,6 +1761,9 @@ static CGRect DMNativeDockTarget(void) {
     DMRStripNativeLanded(self);
 }
 - (void)dm_minimizeNow {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayWinMinimize(self, YES)) return;
+#endif
     if (!self.minimizable) return;   // (174: as -minimize)
     self.dm_wasMinimized = YES;
     self.hidden = YES;
@@ -1680,6 +1776,9 @@ static CGRect DMNativeDockTarget(void) {
 - (void)zoom {
     if (!self.resizable) { DMLog([NSString stringWithFormat:@"[native] %@: zoom asked, this window keeps its size", self.title ?: @"a window"]); return; }   // (174: green, the Window menu, the title double-tap)
     self.layoutName = nil;
+#if MSBD_EXT15
+    __attribute__((cleanup(MSBDDisplayWinLeave), unused)) int onDisplay = DM_EXT15 ? MSBDDisplayWinEnter(self) : 0;   // (on an external display: that display's desktop is filled)
+#endif
     if (!CGRectIsNull(self.restoreFrame)) {
         CGRect r = DMNativeClamp(self.restoreFrame, self.minSize);
         self.restoreFrame = CGRectNull;
@@ -2897,11 +2996,10 @@ static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side) {
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:side * 0.8 weight:UIImageSymbolWeightRegular];
     if (it.appFolder.length && !it.locked) {   // (an app's folder in On My iPad: the folder with the app's icon on its front, as the Files app draws it; made once per app and size)
         static NSCache *appFolderIcons; if (!appFolderIcons) appFolderIcons = [NSCache new];
-        NSString *ck = [NSString stringWithFormat:@"%@|%.0f", it.appFolder, side];
+        NSString *ck = [NSString stringWithFormat:@"%@|%.0f|%lu", it.appFolder, side, (unsigned long)gFinderAppIconGen];   // (and again after a theme's refresh)
         UIImage *hit = [appFolderIcons objectForKey:ck]; if (hit) return hit;
         UIImage *folder = DMFinderFolderPicture(side);
-        SEL s = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
-        UIImage *app = [UIImage respondsToSelector:s] ? ((id (*)(id, SEL, id, int, CGFloat))objc_msgSend)([UIImage class], s, it.appFolder, 2, [UIScreen mainScreen].scale) : nil;
+        UIImage *app = MSBDAppIconImage(it.appFolder, side * 92.0 / 256.0, [UIScreen mainScreen].scale);   // (drawn 92 of the folder's 256 wide, below)
         if (folder && app) {
             UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:folder.size];
             UIImage *both = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
@@ -2926,8 +3024,7 @@ static UIImage *DMFinderIcon(DMFinderItem *it, CGFloat side) {
         UIImage *cached = [appIcons objectForKey:ck]; if (cached) return cached;
         NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[it.path stringByAppendingPathComponent:@"Info.plist"]];
         NSString *bid = info[@"CFBundleIdentifier"];
-        SEL s = NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:");
-        if (bid && [UIImage respondsToSelector:s]) { UIImage *i = ((id (*)(id, SEL, id, int, CGFloat))objc_msgSend)([UIImage class], s, bid, 2, [UIScreen mainScreen].scale); if (i) { [appIcons setObject:i forKey:ck]; return i; } }
+        if (bid) { UIImage *i = MSBDAppIconImage(bid, side, [UIScreen mainScreen].scale); if (i) { [appIcons setObject:i forKey:ck]; return i; } }   // (the list's 18 pt rows: the small size)
     }
     // (a file type's icon: the same for every file with that extension, made once per size -- a big folder asked for it per row)
     static NSCache *typeIcons; if (!typeIcons) typeIcons = [NSCache new];
@@ -3382,7 +3479,7 @@ static UIImage *DMQLDecode(NSString *path, double px) {
 - (void)dm_imageRedecode {
     UIImageView *iv = (UIImageView *)[self.contentView viewWithTag:100];
     double want = [self dm_imageWantPx];
-    if ([gNativeWindows indexOfObjectIdenticalTo:self] == NSNotFound) return;   // (closed while the resize settled: nothing decoded for it)
+    if ([DMNativeWindowsEverywhere() indexOfObjectIdenticalTo:self] == NSNotFound) return;   // (closed while the resize settled: nothing decoded for it)
     if (_shown != MSBD_PV_IMAGE || ![iv isKindOfClass:[UIImageView class]] || !MSBDPreviewRedecode(_imgPx, want)) return;
     NSString *path = _file; unsigned gen = ++_imgGen; _imgPx = want;
     __weak DMQuickLookWindow *ws = self;
@@ -3685,7 +3782,7 @@ static void DMQuickLookProbe(void) {
 // Quick Look for a file; from a Finder window (browser), the one Quick Look window of that Finder window shows it (item 3: it moves with the selection).
 static void DMQuickLookOpenFrom(NSString *path, id<DMQuickLookBrowser> browser) {
     DM_FEATURE_MARK("finder-quick-look");
-    for (DMNativeWindow *w in gNativeWindows) {
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) {
         if (![w isKindOfClass:[DMQuickLookWindow class]]) continue;
         DMQuickLookWindow *q = (DMQuickLookWindow *)w;
         if (!(browser && q.browser == browser) && ![q.file isEqualToString:path]) continue;
@@ -3920,6 +4017,9 @@ static void DMFDHitTestsOpaque(CALayer *layer, BOOL opaque) {
     if ([layer respondsToSelector:s]) ((void (*)(id, SEL, BOOL))objc_msgSend)(layer, s, opaque);
 }
 static UIView *DMFDTileHost(DMFDrag *d) {
+#if MSBD_EXT15
+    if (DM_EXT15) { UIView *onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }   // (out of a window on an external display: its picture rides there)
+#endif
     if (DMFDFromFinderWindow(d)) return gNativeRotator;
     UIView *host = DMMenuHost();
     if (host && gMenuWindow.hidden) gMenuWindow.hidden = NO;
@@ -4239,6 +4339,9 @@ __attribute__((noinline)) static void DMFinderDragMove(CGPoint sp, BOOL option) 
     d.option = option;
     DMFDPlaceTile(d, sp);
     if (DMNCDragMove(d, sp, option)) return;   // (261: on the nested folder menus of a folder it rested on -- they are in front of everything)
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayDragMove(d, sp, option)) return;   // (a drag on an external display: what it is over is asked there, never of the iPad's Dock, desktop and windows)
+#endif
     // (over the Dock's Trash: it lights up and takes the drop -- Move to Trash, or Eject for drives; it never opens a window under a resting drag)
     UIView *bin = DMFDTrashIconAt(sp);
     if (bin) {
@@ -4472,6 +4575,9 @@ static void DMFDDropInto(DMFDrag *d, NSString *dest, DMFinderWindow *host, NSStr
 static void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) {
     DMFDrag *d = gFD;
     if (!d || d.finished || !d.tile || d.answered) return;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayDragEnd(d, sp, drop, option)) return;   // (a drag on an external display ends there)
+#endif
     d.option = option;
     if (DMNCDragEnd(d, sp, drop, option)) return;   // (261: let go on the nested folder menus: into the folder there)
     if (!drop) { if (d.app) DMFDSend(d, d.app, CGPointZero, 8); DMFDFinish(d, NO); return; }
@@ -5695,6 +5801,9 @@ static void DMFinderShowMenu(UIMenu *menu, CGPoint screenPoint) {
 #ifdef MSBD_M11_UNIT_TEST
     if (gMSBDTestShowMenuFn) { gMSBDTestShowMenuFn(menu, screenPoint); return; }
 #endif
+#if MSBD_EXT15
+    if (DM_EXT15) { UIView *onDisplay = MSBDDisplayWinMenuHost(); if (onDisplay) { DMFinderShowMenuIn(onDisplay, menu, screenPoint); return; } }   // (asked in a window on an external display: there)
+#endif
     DMFinderShowMenuIn(gNativeRotator, menu, screenPoint);
 }
 static NSMutableArray<NSString *> *gFinderClipboard;   // Copy / Paste of files between folders
@@ -5982,6 +6091,45 @@ static NSError *DMFinderRemove(NSString *p) {   // (deletes ONLY inside Finder's
     if (!DMFinderCoordinated(p)) { [fm removeItemAtPath:p error:&e]; return e; }
     [[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateWritingItemAtURL:[NSURL fileURLWithPath:p] options:NSFileCoordinatorWritingForDeleting error:&ce byAccessor:^(NSURL *u) { [fm removeItemAtURL:u error:&e]; }];
     return e ?: ce;
+}
+// Save Downloads To (F64; statusbar/MSBDDownloadPlace.m asks, on DMFinderFileQueue): one finished download into a folder, as Finder moves a file: the same
+// places, the same room and FAT32 rules, a taken name gets " 2". `own`: in an app's own Downloads, checked by the caller (Finder's rule for the user's
+// places is asked otherwise). Returns where it is, or nil and why: then the file is where it was. The move itself: common/DownloadPlaceMove.h.
+#include "../common/DownloadPlaceMove.h"
+static BOOL DMFinderMayPlace(NSString *dir, unsigned long long bytes, NSError **err) {   // (the same questions for a file that only its app can see: its size, this folder)
+    NSError *e = nil;
+    struct stat a, b;
+    if (!DMFinderCanWriteInto(dir)) e = DMFinderError([NSString stringWithFormat:@"The folder “%@” isn’t there or can’t be written to.", dir.lastPathComponent ?: @""]);
+    else if (stat("/private/var/mobile", &a) == 0 && stat(dir.fileSystemRepresentation, &b) == 0 && a.st_dev != b.st_dev) {
+        if (DMFinderFATDriveOf(dir) && bytes > 4294967295ULL) e = DMFinderError(@"It is larger than 4 GB. The drive is formatted as FAT32, which can’t store files larger than 4 GB.");
+        else if (bytes + (DMFinderDriveRoot(DMFinderReal(dir)) ? 0 : 200ULL * 1024 * 1024) > DMFinderFreeSpace(dir)) e = DMFinderError([NSString stringWithFormat:@"There isn’t enough free space in “%@”.", dir.lastPathComponent]);
+    }
+    if (e && err) *err = e;
+    return !e;
+}
+static NSString *DMFinderPlaceDownload(NSString *src, NSString *dir, NSString *name, NSString *ident, BOOL own, NSError **err) {
+    NSString *shown = name.length ? name : src.lastPathComponent;
+    NSError *e = nil;
+    BOOL same = [DMFinderReal(src.stringByDeletingLastPathComponent) isEqualToString:DMFinderReal(dir)];
+    if (!own && !DMFinderCanChange(src)) e = DMFinderError(@"It can’t be moved from where it is.");
+    else if (!(own && same) && !DMFinderCanWriteInto(dir)) e = DMFinderError([NSString stringWithFormat:@"The folder “%@” isn’t there or can’t be written to.", dir.lastPathComponent ?: @""]);
+    struct stat a, b;
+    BOOL other = !e && lstat(src.fileSystemRepresentation, &a) == 0 && stat(dir.fileSystemRepresentation, &b) == 0 && a.st_dev != b.st_dev;
+    if (other) {
+        if (DMFinderFATDriveOf(dir) && DMFinderTooBigForFAT(src)) e = DMFinderError(@"It is larger than 4 GB. The drive is formatted as FAT32, which can’t store files larger than 4 GB.");
+        else {
+            unsigned long long need = S_ISDIR(a.st_mode) ? (unsigned long long)MAX(0LL, DMFDFolderSize(src, DMFinderFreeSpace(dir))) : (unsigned long long)a.st_size;
+            if (need + (DMFinderDriveRoot(DMFinderReal(dir)) ? 0 : 200ULL * 1024 * 1024) > DMFinderFreeSpace(dir)) e = DMFinderError([NSString stringWithFormat:@"There isn’t enough free space in “%@”.", dir.lastPathComponent]);
+        }
+    }
+    NSString *made = nil;
+    if (!e) {
+        made = MSBDSaveToMoveFile(src, dir, name, ident, DMFinderCoordinated(src) || DMFinderCoordinated(dir), ^NSString *(NSString *d, NSString *n) { return DMFinderFreeName(d, n, @""); }, &e);
+        if (!made) e = DMFinderDriveGoneError(e, @[dir]);
+    }
+    DMLog([NSString stringWithFormat:@"[saveto] %@%@", made ? @"put in its place" : @"stays in Downloads: ", made ? (other ? @" (another volume)" : @"") : e.localizedDescription]);
+    if (!made && err) *err = e ?: DMFinderError([NSString stringWithFormat:@"“%@” can’t be moved.", shown]);
+    return made;
 }
 // Every Finder window showing one of these folders reads it again.
 static void (*gFinderDesktopFoldersChanged)(NSSet<NSString *> *folders);   // (set by Desktop.h: the desktop reads its folder again too)
@@ -6629,7 +6777,7 @@ static void DMFinderDrivesCheck(NSString *why);
 // As Space-preview on a Mac: this window's Quick Look window shows the selected item, whatever moved the selection -- an arrow in Quick Look
 // (-dm_previewStep:, common/PreviewStep.h), a swipe there, an arrow or a click here, Quick Look's own paging (-dm_previewSelect:).
 - (DMQuickLookWindow *)dm_quickLookWindow {
-    for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMQuickLookWindow class]] && ((DMQuickLookWindow *)w).browser == (id)self && !w.hidden) return (DMQuickLookWindow *)w;
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMQuickLookWindow class]] && ((DMQuickLookWindow *)w).browser == (id)self && !w.hidden) return (DMQuickLookWindow *)w;
     return nil;
 }
 - (NSInteger)dm_gridColumns {   // (the icons in the grid's first row: Up and Down move by that many)
@@ -6792,9 +6940,10 @@ static void DMFinderDrivesCheck(NSString *why);
     if (!MSBDSortValid(c) || !self.path) return;
     DMFinderSortKeep(self.path, c);
     DMLog([NSString stringWithFormat:@"[finder] sort by %s, %@", MSBDSortTitle(c.key), c.ascending ? @"ascending" : @"descending"]);
-    for (DMNativeWindow *w in [gNativeWindows copy])
+    NSArray<DMNativeWindow *> *all = DMNativeWindowsEverywhere();
+    for (DMNativeWindow *w in all)
         if ([w isKindOfClass:[DMFinderWindow class]] && [((DMFinderWindow *)w).path isEqualToString:self.path]) [(DMFinderWindow *)w dm_applySort:c];
-    if (![gNativeWindows containsObject:self]) [self dm_applySort:c];
+    if (![all containsObject:self]) [self dm_applySort:c];
 }
 - (void)dm_applySort:(MSBDSortChoice)c {
     BOOL leftSize = _sort.key == MSBD_SORT_SIZE && c.key != MSBD_SORT_SIZE;
@@ -7932,6 +8081,9 @@ static NSString *DMFinderResolveTyped(NSString *p) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 DMFinderWindow *s = ws; UIView *v = view;
                 if (!s || !v || s->_pressSerial != serial || !s->_pressActive || s->_dragLifted) return;
+#if MSBD_EXT15
+                if (DM_EXT15 && MSBDDisplayWinIs(s)) return;   // (on an external display a cursor drives it: the menu is the secondary click's, a held press only holds the item)
+#endif
                 [s dm_menuByHoldIn:v at:down];
             });
         }
@@ -8101,11 +8253,11 @@ static NSString *DMFinderResolveTyped(NSString *p) {
 @end
 static NSSet<NSString *> *DMFinderShownFolders(void) {
     NSMutableSet<NSString *> *shown = [NSMutableSet set];
-    for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_addListedPathsTo:shown];
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_addListedPathsTo:shown];
     return shown;
 }
 static void DMFinderSizeDone(NSString *path, int state, const void *owner) {   // (every Finder and Quick Look window: the folder may be shown in several)
-    for (DMNativeWindow *w in [gNativeWindows copy]) {
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) {
         if (state == MSBD_FS_CANCELLED && (__bridge const void *)w == owner) continue;   // (its own walk, stopped as it closed or left the folder: not asked again)
         if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_folderSizeDone:path state:state];
         else if ([w isKindOfClass:[DMQuickLookWindow class]]) [(DMQuickLookWindow *)w dm_folderSizeDone:path state:state];
@@ -8116,7 +8268,7 @@ static void DMFinderSortChanged(void) {   // (Finder's settings changed -- DMFin
     DMFinderSortReadPrefs();
     if (read && was == gFinderFoldersOnTop) return;
     DMLog([NSString stringWithFormat:@"[finder] Keep Folders on Top %@", gFinderFoldersOnTop ? @"on" : @"off"]);
-    for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_sortAgain];
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_sortAgain];
 }
 
 // ---- Finder's file operations outside a Finder window ---------------------------------------------------------------------------------------
@@ -8332,7 +8484,7 @@ static void DMFinderDrivesCheck(NSString *why) {
     DMDockTrashDrivesChanged();   // (the Dock's Trash: a drive's Trash is counted, or no longer)
     DMDeskVolDrivesChanged(drives, first);
     if (first) return;
-    for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_drivesChanged];
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMFinderWindow class]]) [(DMFinderWindow *)w dm_drivesChanged];
 }
 // The second signal: LiveFiles and its provider folders are watched too (a volume's folder appears there when a drive is mounted, and goes when
 // it is unmounted). Either signal leads to the same check, which only acts on a real change.
@@ -8418,6 +8570,9 @@ static void DMFinderOpen(NSString *path, BOOL newWindow) {
     if (!gFinderOn) { DMLog(@"[finder] Finder is switched off in Settings: no window"); return; }
     if (DMGARefuses(@"Finder window")) return;   // (its files open other apps; Guided Access does not know our windows: 1.3.7, audit M-7)
     DMFinderWindow *f = newWindow ? nil : DMFinderFront();
+#if MSBD_EXT15
+    if (DM_EXT15 && !newWindow && MSBExt15AskedOnTV()) f = (DMFinderWindow *)MSBDDisplayFinderFront();   // (asked on an external display: the Finder window in front there, or a new one, which opens there)
+#endif
     if (!f) {
         CGRect d = DMNativeDesktop();
         CGFloat w = MIN(760.0, d.size.width - 40.0), h = MIN(500.0, d.size.height - 40.0);
@@ -8437,6 +8592,9 @@ static void DMFinderOpen(NSString *path, BOOL newWindow) {
 static void DMFinderDockTapped(void) {
     if (!gFinderOn || DMGARefuses(@"Finder (Dock icon)")) return;   // (no Finder while a Guided Access session runs: 1.3.7, audit M-7)
     DM_FEATURE_MARK("finder-dock-tap");
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBDDisplayFinderDockTapped()) return;   // (the Finder icon of an external display's Dock: Finder's windows there)
+#endif
     NSMutableArray<DMNativeWindow *> *open = [NSMutableArray array], *mini = [NSMutableArray array];
     for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMFinderWindow class]]) [w.hidden ? mini : open addObject:w];
     if (open.count) { for (DMNativeWindow *w in open) [w.superview bringSubviewToFront:w]; [open.lastObject activate]; }
@@ -8821,6 +8979,7 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
     else if (!_editable) t = [t stringByAppendingString:@" • Read Only"];
     else if (_edited) t = [t stringByAppendingString:@" • Edited"];
     self.title = t;
+    self.documentEdited = _edited;
     for (UIView *v in self.titleBar.subviews) if ([v isKindOfClass:[UILabel class]]) ((UILabel *)v).text = t;   // (the title bar's label shows the title)
 }
 - (void)show {
@@ -8983,7 +9142,7 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
 static BOOL DMTextWindowOpen(NSString *path, dispatch_block_t otherwise) {
     if (!gFinderOn || !path.length) return NO;
     NSString *norm = DMFinderNorm(path);
-    DMTextWindow *(^existing)(void) = ^DMTextWindow *{ for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMTextWindow class]] && [((DMTextWindow *)w).file isEqualToString:norm]) return (DMTextWindow *)w; return nil; };
+    DMTextWindow *(^existing)(void) = ^DMTextWindow *{ for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMTextWindow class]] && [((DMTextWindow *)w).file isEqualToString:norm]) return (DMTextWindow *)w; return nil; };
     DMTextWindow *had = existing();
     if (had) { [had show]; return YES; }
     dispatch_async(DMTextQueue(), ^{   // (after any save still being written)
@@ -9041,7 +9200,7 @@ static BOOL DMDriveCanEject(void) {
 static NSMutableSet<NSString *> *gDriveEjecting;
 static BOOL DMDriveEjecting(NSString *root) { return root && [gDriveEjecting containsObject:DMFinderNorm(root)]; }
 static void DMDriveEjectingChanged(void) {
-    for (DMNativeWindow *w in [gNativeWindows copy]) if ([w isKindOfClass:[DMFinderWindow class]] && ![w isKindOfClass:[DMFinderOpsHost class]]) [(DMFinderWindow *)w dm_reloadSidebar];
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMFinderWindow class]] && ![w isKindOfClass:[DMFinderOpsHost class]]) [(DMFinderWindow *)w dm_reloadSidebar];
     DMDeskVolEjectStateChanged();
 }
 
@@ -9635,7 +9794,7 @@ static void DMFinderApplyPref(void) {
     // (a close makes the last native window active, so one that was not -- Activity Monitor behind the apps while Finder is switched off in
     //  Settings -- would come forward with the keyboard: the active window stays so, else none is active)
     DMNativeWindow *keep = gNativeActive && !DMNativeIsFinders(gNativeActive) ? gNativeActive : nil;
-    for (DMNativeWindow *w in [gNativeWindows copy]) if (DMNativeIsFinders(w)) { [w close]; [gNativeWindows removeObjectIdenticalTo:w]; }
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if (DMNativeIsFinders(w)) { [w close]; [gNativeWindows removeObjectIdenticalTo:w]; }
     if (gNativeActive != keep) DMNativeSetActive(keep);
     DMNativeApplyLevel();
 }
@@ -9779,6 +9938,9 @@ MSBD_INTERNAL BOOL MSBDFinderMenuCanAct(DMFinderWindow *f) { return DMFinderMenu
 MSBD_INTERNAL DMFinderWindow *MSBDFinderMenuWindow(void) { return DMFinderMenuWindow(); }
 MSBD_INTERNAL void MSBDFinderOpenLegacy(NSString *path, BOOL newWindow) { DMFinderOpen(path, newWindow); }
 MSBD_INTERNAL void MSBDFinderDockInit(void) { DMFinderDockInit(); }
+// (F64, statusbar/MSBDDownloadPlace.m)
+MSBD_INTERNAL BOOL MSBDFinderMayPlace(NSString *dir, unsigned long long bytes, NSError **err) { return DMFinderMayPlace(dir, bytes, err); }
+MSBD_INTERNAL NSString *MSBDFinderPlaceDownload(NSString *src, NSString *dir, NSString *name, NSString *ident, BOOL own, NSError **err) { return DMFinderPlaceDownload(src, dir, name, ident, own, err); }
 
 MSBD_INTERNAL void MSBDFinderICleanRespring(NSString *line) { DMFinderICleanRespring(line); }
 MSBD_INTERNAL void MSBDFinderICleanAfterTick(void) { DMFinderICleanAfterTick(); }
@@ -9819,6 +9981,9 @@ MSBD_INTERNAL void MSBDDockTrashTest(NSString *spec) {
 #endif
 }
 
+#if MSBD_EXT15
+#include "MSBDNativeWindowDisplay.h"   // (our own windows on an external display: the last part of this unit)
+#endif
 #ifdef MSBD_M11_UNIT_TEST
 int (*gMSBDTestGuardActionFn)(void) = NULL;
 const char *gMSBDTestGuardRecordPath = NULL;

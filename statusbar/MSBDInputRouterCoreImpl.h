@@ -110,7 +110,7 @@ MSBD_INTERNAL __typeof__(kA5MinWatchedKey) *MSBDInputCore_kA5MinWatchedKey_ref(v
 MSBD_INTERNAL void MSBDInputCore_DMA5HoldStageAt(UIView *stage, CGRect target, CFTimeInterval until) { DMA5HoldStageAt(stage, target, until); }
 MSBD_INTERNAL BOOL MSBDInputCore_DMBeingSwitchedOff(void) { return DMBeingSwitchedOff(); }
 MSBD_INTERNAL BOOL MSBDInputCore_DMCoverSheetShown(void) { return DMCoverSheetShown(); }
-MSBD_INTERNAL BOOL MSBDInputCore_DMAutoHidePref(void) { return DMAutoHidePref(); }
+MSBD_INTERNAL void MSBDInputCore_DMAutoHideRefreshTimerIfStarted(void) { DMAutoHideRefreshTimerIfStarted(); }
 MSBD_INTERNAL BOOL MSBDInputCore_DMAutoHideActive(void) { return DMAutoHideActive(); }
 MSBD_INTERNAL void MSBDInputCore_DMAutoHideTVSystemHover(UIHoverGestureRecognizer *g, BOOL inside) { DMAutoHideTVSystemHover(g, inside); }
 MSBD_INTERNAL void MSBDInputCore_DMAutoHideTVPointerOnIPad(void) { DMAutoHideTVPointerOnIPad(); }

@@ -194,7 +194,7 @@ static void DMLaunchpadSetDrawers(void) {
     DMIconThemeSetDrawer(MSBDIconLaunchpad, ^UIImage *(CGSize size, CGFloat scale, CGFloat radius, BOOL masked) { return DMLaunchpadDrawGrid(size, masked); });
     DMIconThemeSetDrawer(MSBDIconLaunchpadClassic, ^UIImage *(CGSize size, CGFloat scale, CGFloat radius, BOOL masked) { return DMLaunchpadRocketImage(size); });
 }
-static __weak UIView *gDMLaunchpadIconView;   // (the App Library icon last refreshed: laid out again when a theme engine refreshed its icons)
+static NSHashTable<UIView *> *gDMLaunchpadIconViews;   // (every Dock's App Library icon, weakly: laid out again when a theme engine refreshed its icons)
 
 // What the tile shows -- the picture Glass Shelf's reflection and Edit Home Screen's stand-in copy: our picture and its shape, or the App Library
 // icon's own. A change lays the Dock out again for them (Dock.x DMDockItemPictureChanged; regression 1.8.4 F1: Launchpad Icon switched in
@@ -222,9 +222,10 @@ void DMLaunchpadRefresh(UIView *iconView, BOOL enabled, BOOL classic) {
     UIView *imageView = DMIconImageView(iconView);
     if (!imageView) return;
     UIImageView *overlay = objc_getAssociatedObject(imageView, kOverlayKey);
-    gDMLaunchpadIconView = iconView;
+    if (!gDMLaunchpadIconViews) gDMLaunchpadIconViews = [NSHashTable weakObjectsHashTable];
+    [gDMLaunchpadIconViews addObject:iconView];   // (with a display connected there are two Docks: only the last one refreshed was told before)
     static BOOL watching;
-    if (!watching) { watching = YES; [[NSNotificationCenter defaultCenter] addObserverForName:DMIconThemeChangedNotification object:nil queue:nil usingBlock:^(NSNotification *n) { [gDMLaunchpadIconView setNeedsLayout]; }]; }
+    if (!watching) { watching = YES; [[NSNotificationCenter defaultCenter] addObserverForName:DMIconThemeChangedNotification object:nil queue:nil usingBlock:^(NSNotification *n) { for (UIView *v in gDMLaunchpadIconViews.allObjects) [v setNeedsLayout]; }]; }
 
     DMLaunchpadShown before = DMLaunchpadShownNow(imageView);
     DMLaunchpadDraw(imageView, overlay, enabled, classic);

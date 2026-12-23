@@ -57,7 +57,7 @@ typedef struct {
 // (Prewarm Apps, Keep Tailspin Off). The rules below go by each row's own identifier now, not by a group of its own; the pages compose each
 // grouped footer from the rows they show (MSBRootListController.m msb_composeFooters).
 #define kMSBDWindowBehaviorGroupID @"WINDOW_BEHAVIOR_GROUP"
-#define kMSBDTrafficLightsGroupID @"TRAFFIC_LIGHTS_GROUP"   // Traffic Lights: Turn Off Traffic Lights and Magnify Traffic Lights (1.8.6), one footer sentence each
+#define kMSBDTrafficLightsGroupID @"TRAFFIC_LIGHTS_GROUP"   // Traffic Lights: Turn Off Traffic Lights, Magnify Traffic Lights (1.8.6) and Tap to Enlarge, one footer sentence each
 #define kMSBDAdvancedGroupID @"ADVANCED_GROUP"
 #define kMSBDResizeRowKey   @"flexResizeWindows"  // Resize Apps to Fit Windows (MilkyWay4 only)
 #define kMSBDNewWindowsFillRowID @"NEW_WINDOWS_FILL" // New Windows Open at Fill: the windows an engine opens (none without one, audit 1.8.3 M4)
@@ -89,6 +89,8 @@ static inline BOOL MSBDStripSwipeOS(long major) { return major >= 16 && major <=
 #define kMSBDPrewarmRowID   @"PREWARM_APPS"
 #define kMSBDDockFinderRowID @"FINDER"            // the Dock page's Show Finder in Dock (and its group)
 #define kMSBDDockFinderGroupID @"FINDER_GROUP"
+#define kMSBDSaveDownloadsRowID @"SAVE_DOWNLOADS_TO"          // ... its Save Downloads To (F64): MacStatusBar's SpringBoard part moves the files
+#define kMSBDSaveDownloadsGroupID @"SAVE_DOWNLOADS_GROUP"
 #define kMSBDLockGroupNotifsRowID @"MLS_GROUP_NOTIFS" // the Lock Screen page's Group Notifications by App (1.8.9.6: left out where MLNotifGroupsOffered says no)
 // 305 (1.9.0.1): the Optimize Performance page's groups from the Status Bar page -- Diagnostics (the crash reporter) and Activity Monitor's Show in App
 // Library -- are MacStatusBar's, run by its SpringBoard part: left out while MacStatusBar is off, and with the stock status bar (stockHides, as there).
@@ -144,7 +146,8 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
     key = MSBDRowRuleKey(key, ident);   // (App Window Sizes: Window Size's rules)
     if ([ident isEqualToString:kMSBDResizeHandlesPageRowID]) key = kMSBDShowResizeHandlesKey;   // (Resize Handles sub-page link: Show Resize Handles' rules)
     if ([pane isEqualToString:@"DOCK_MAGNIFICATION"])
-        return (!s.dockLine && belowLine) || (!s.finder && ([ident isEqualToString:kMSBDDockFinderRowID] || [group isEqualToString:kMSBDDockFinderGroupID]));
+        return (!s.dockLine && belowLine) || (!s.finder && ([ident isEqualToString:kMSBDDockFinderRowID] || [group isEqualToString:kMSBDDockFinderGroupID]))
+            || (!s.barLine && ([ident isEqualToString:kMSBDSaveDownloadsRowID] || [group isEqualToString:kMSBDSaveDownloadsGroupID]));
     if ([pane isEqualToString:@"MAC_OPTIMIZE_PERFORMANCE"])   // (305: the rest of that page shows whatever the bar does)
         return MSBDOptPerfBarGroup(group) && !MSBDOptPerfBarRowsShown(s.barLine, s.stockBar);
     BOOL bar = [pane isEqualToString:@"MAC_STATUS_BAR"], windows = [pane isEqualToString:@"MAC_WINDOWS"], desk = [pane isEqualToString:@"MAC_DESKTOP"], lock = [pane isEqualToString:@"MAC_LOCK_SCREEN"];

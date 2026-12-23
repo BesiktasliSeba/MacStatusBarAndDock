@@ -46,6 +46,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #import "MSBDCoreInternal.h"
 #import "MSBDMacSwitcherCore.h"
 #import "MSBDMacSwitcher.h"
+#include "../common/IconThemeIDs.h"
 
 // ---- the forward declarations StatusBar.x gave this code before it was included (moved with it) ----
 @class DMMSWRecTarget, DMMSWSlideDelegate, DMMSWSlotHolder, DMMSWTarget, DMMSWTile, DMRStripCard, DMRStripDrag, DMRStripPress, DMRStripTarget, DMWinCardBar;
@@ -361,8 +362,16 @@ static UIView *DMMSWPortalInPlace(UIView *src, UIView *space, UIView *holder, CG
 // ---- the keyboard: SpringBoard holds the keyboard focus while the view is open (Esc reaches us even when an app was being typed in; the
 // keys do not go on into the app under the view), and gives it back on close. The same calls as a native window's (NativeWindow.h DMNativeFocus,
 // common/FocusLock.h): -lockFocusToSpringBoardWindowScene:forReason: on iPadOS 16/17, -lockFocusToSpringBoardForReason: on 15, the typed
-// -focusLockSpringBoardWindowScene:forReason: on 18, each checked first. ----
+// -focusLockSpringBoardWindowScene:forReason: on 18, each checked first. On 18 with the reason iPadOS's own App Switcher locks with, +appSwitcher,
+// not our overlays' +activeTransientOverlay (1.9.3; FocusLock.h has SpringBoard's rule). A drop that empties the iPad's desktop goes Home under the
+// open view (DMMSWSMMoveFinish; DMMSWOwnHome and a quit from the view the same); with a TV app in front, the TV's display then asks for the focus
+// and takes it from an overlay lock, which wins over another display only while it is new: Esc went to the TV's app and the view stayed open. A
+// second overlay lock taken after that Home (1.8.7's DMMSWFocusAgain) changed nothing: an equal reason taken while the first is held is never new
+// (read on 18.5 only: iPadOS 15 to 17, whose locks are named by a string, keep that second lock as it was).
+// The App Switcher's reason keeps the view's display against the other one's requests for as long as the view is open, as iPadOS's App Switcher
+// does; only a newer lock of that strength on the other display (its Control Center, Command-Tab) can take it. ----
 static id gMSWFocusLock;
+static BOOL gMSWFocusLasts;   // that lock is the App Switcher's own (iPadOS 18): it holds through a Home of ours, no second one is taken
 static void DMMSWFocus(BOOL take) {
     if (!take) {
         id l = gMSWFocusLock; gMSWFocusLock = nil;
@@ -372,7 +381,8 @@ static void DMMSWFocus(BOOL take) {
     }
     if (gMSWFocusLock) return;
     NSString *how = nil;
-    gMSWFocusLock = MSBDFocusLock(gMSWWindow.windowScene, @"MacStatusBar Mac Switcher", &how);
+    gMSWFocusLock = MSBDFocusLockSwitcher(gMSWWindow.windowScene, @"MacStatusBar Mac Switcher", &how);
+    gMSWFocusLasts = gMSWFocusLock && [how isEqualToString:@"18 +appSwitcher"];
     DMLog([NSString stringWithFormat:@"[macswitcher] keyboard focus to SpringBoard: %@%@", gMSWFocusLock ? NSStringFromClass([gMSWFocusLock class]) : @"no lock", how ? [NSString stringWithFormat:@" (the %@ call)", how] : @""]);
 }
 
@@ -4250,8 +4260,10 @@ static void DMMSWOwnHome(void) {
 // taken once, before SpringBoard's Home re-chose the focus. Once that Home's transition is over (no workspace transaction, at most 2 s), a new lock
 // is taken and then the old one given back, so SpringBoard holds the focus again for as long as the view stays open (no moment without one).
 // With the iPad alone the new lock changes nothing. Not taken when the view is closing or closed (DMMSWFocus(NO) gave its lock back).
+// Since 1.9.3 only where the view's lock is not the App Switcher's own (iPadOS 15 to 17, unchanged there): DMMSWFocus above has why.
 static void DMMSWFocusAgain(NSString *why) {
     if (!gMSWOpen || gMSWClosing || !gMSWFocusLock) return;
+    if (gMSWFocusLasts) return;   // (iPadOS 18: the App Switcher's lock holds through that Home, a second one is never needed)
     __block int tries = 0;
     __block void (^step)(void);
     void (^s)(void) = ^{
@@ -7879,7 +7891,7 @@ static BOOL gRStripRight = NO;
 static NSString *gRStripLayoutSig;
 static NSString *gRStripFront = @"";                             // the app whose window was in front at the last look ("" none)
 static NSString *gRStripBurstFront;                              // a burst (Minimize All, Home) under way: the window in front at its start
-static BOOL gRStripBursting = NO;                                // ... between DMRStripBurstBegin and DMRStripBurstEnd
+static BOOL gRStripBursting = NO;                                // ... between DMRStripBurstBeginForViews and DMRStripBurstEnd
 static UIHoverGestureRecognizer *gRStripSysHover;
 static __weak UIWindow *gRStripSysHoverWindow;
 static UIView *gRStripHighlight;                                 // the band's soft highlight while a window drag is over the drop zone
@@ -8079,10 +8091,10 @@ static UIImage *DMRStripNativeIcon(NSString *app) {
     if (img) icons[app ?: @""] = img;
     return img;
 }
+static NSMutableDictionary<NSString *, UIColor *> *gDMRStripTints;   // (key -> its card's tint; emptied on a theme engine's refresh)
 static UIColor *DMRStripIconTint(NSString *b, UIImage *icon) {
-    static NSMutableDictionary<NSString *, UIColor *> *tints;
-    if (!tints) tints = [NSMutableDictionary dictionary];
-    UIColor *c = b.length ? tints[b] : nil;
+    if (!gDMRStripTints) gDMRStripTints = [NSMutableDictionary dictionary];
+    UIColor *c = b.length ? gDMRStripTints[b] : nil;
     if (c) return c;
     c = [UIColor colorWithWhite:0.86 alpha:1.0];
     CGImageRef img = icon.CGImage;
@@ -8102,7 +8114,7 @@ static UIColor *DMRStripIconTint(NSString *b, UIImage *icon) {
             }
         }
     }
-    if (b.length) tints[b] = c;
+    if (b.length) gDMRStripTints[b] = c;
     return c;
 }
 
@@ -8351,8 +8363,29 @@ static void DMRStripTurnIn(void) {
     gRStripLayoutSig = nil;
     if (gRStripCardDrag) DMRStripCardDragReturn(@"the iPad turned", NO);   // (a turn cuts a card drag short: back to its slot in the new layout)
 }
+// A theme engine's refresh (SnowBoard's refreshComplete): the strip's app icons and tints are asked again; the cards stay where they are.
+static void DMRStripThemeRefreshed(void) {
+    for (DMRStripCard *c in gRStripCards.allValues) {
+        if (!c.key.length || DMRStripIsNativeKey(c.key)) continue;
+        UIImage *img = DMAppIcon(c.key);
+        if (!img) continue;
+        c.icon.image = img;
+        c.pic.backgroundColor = DMRStripIconTint(c.key, img);
+    }
+}
+static void DMRStripThemeWatch(void) {
+    static int token = NOTIFY_TOKEN_INVALID;
+    static BOOL watching = NO;
+    if (watching) return;
+    watching = YES;
+    notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed, &token, dispatch_get_main_queue(), ^(int t) {
+        if (gDMRStripTints) [gDMRStripTints removeAllObjects];
+        DMRStripThemeRefreshed();
+    });
+}
 static void DMRStripCloseCard(NSString *k);
 static DMRStripCard *DMRStripCardFor(NSString *k) {
+    DMRStripThemeWatch();
     if (!gRStripCards) gRStripCards = [NSMutableDictionary dictionary];
     DMRStripCard *c = gRStripCards[k];
     if (c) return c;
@@ -9108,7 +9141,7 @@ __attribute__((noinline)) static void DMRStripLanded(UIView *window) {
     }
     if (gRStripReveal == MSBDRStripRevealFlight) gRStripTouchedAt = CACurrentMediaTime();
 }
-// Minimize All and Home Minimizes Windows (StatusBar.x DMMinimizeAllWindows): every window it takes gets its time first, back to front (the one in
+// Minimize All and Home Minimizes Windows (MSBDWindowMinimize.x DMMinimizeAllWindowsOn): every window it takes gets its time first, back to front (the one in
 // front newest), and its flight's delay, so each flies into its slot of the final list, 30 ms apart. Returns them for DMRStripBurstEnd.
 __attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBeginForViews(NSArray<UIView *> *taking) {
     if (!DMRStripOn() || taking.count < 2) return nil;   // (one window: a single minimize)
@@ -9121,15 +9154,6 @@ __attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBeginForViews(N
     }
     DM_FEATURE_MARK("recent-strip-burst");
     return out;
-}
-__attribute__((noinline)) static NSArray<UIView *> *DMRStripBurstBegin(void) {
-    if (!DMRStripOn()) return nil;
-    NSMutableArray<UIView *> *out = [NSMutableArray array];
-    DMEngine e = DMActiveEngine();
-    if (e == DMEngineZetsu) { for (UIView *w in DMAerialStages()) if (!w.hidden && !DMStageMinimized(w)) [out addObject:w]; }   // (the loops' own choice and order)
-    else if (e == DMEngineAerial) { for (UIView *s in DMAerialStages()) if (!s.hidden && !DMStageMinimized(s) && DMStageBundle(s).length) [out addObject:s]; }
-    else if (e == DMEngineMilkyWay) { Class vc = objc_getClass("AXWindowView"); for (UIView *v in DMMilkyWayLayer().subviews) if (vc && [v isKindOfClass:vc] && !v.hidden && !DMWindowMinimized(v)) [out addObject:v]; }
-    return DMRStripBurstBeginForViews(out);
 }
 __attribute__((noinline)) static void DMRStripBurstEnd(NSArray<UIView *> *burst) {
     for (UIView *w in burst) {   // (a window the loop did not take after all: no burst entry left on it)
@@ -11950,7 +11974,6 @@ MSBD_INTERNAL void MSBDMSW_DMMSWTick(void) { DMMSWTick(); }
 MSBD_INTERNAL BOOL MSBDMSW_DMMSWTrigger(NSString *cmd) { return DMMSWTrigger(cmd); }
 #endif
 MSBD_INTERNAL BOOL MSBDMSW_DMMSWWindowElsewhere(NSString *b) { return DMMSWWindowElsewhere(b); }
-MSBD_INTERNAL NSArray<UIView *> *MSBDMSW_DMRStripBurstBegin(void) { return DMRStripBurstBegin(); }
 MSBD_INTERNAL NSArray<UIView *> *MSBDMSW_DMRStripBurstBeginForViews(NSArray<UIView *> *taking) { return DMRStripBurstBeginForViews(taking); }
 MSBD_INTERNAL void MSBDMSW_DMRStripBurstEnd(NSArray<UIView *> *burst) { DMRStripBurstEnd(burst); }
 MSBD_INTERNAL double MSBDMSW_DMRStripFlightDelay(UIView *window) { return DMRStripFlightDelay(window); }

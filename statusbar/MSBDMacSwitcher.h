@@ -108,7 +108,6 @@ MSBD_INTERNAL void MSBDMSW_DMMSWTick(void);
 MSBD_INTERNAL BOOL MSBDMSW_DMMSWTrigger(NSString *cmd);
 #endif
 MSBD_INTERNAL BOOL MSBDMSW_DMMSWWindowElsewhere(NSString *b);
-MSBD_INTERNAL NSArray<UIView *> *MSBDMSW_DMRStripBurstBegin(void);
 MSBD_INTERNAL NSArray<UIView *> *MSBDMSW_DMRStripBurstBeginForViews(NSArray<UIView *> *taking);
 MSBD_INTERNAL void MSBDMSW_DMRStripBurstEnd(NSArray<UIView *> *burst);
 MSBD_INTERNAL double MSBDMSW_DMRStripFlightDelay(UIView *window);
@@ -243,7 +242,6 @@ MSBD_INTERNAL const void * (*MSBDMSW_kMSWNativeDeskKey_ref(void));
 #define DMMSWTrigger MSBDMSW_DMMSWTrigger
 #endif
 #define DMMSWWindowElsewhere MSBDMSW_DMMSWWindowElsewhere
-#define DMRStripBurstBegin MSBDMSW_DMRStripBurstBegin
 #define DMRStripBurstBeginForViews MSBDMSW_DMRStripBurstBeginForViews
 #define DMRStripBurstEnd MSBDMSW_DMRStripBurstEnd
 #define DMRStripFlightDelay MSBDMSW_DMRStripFlightDelay

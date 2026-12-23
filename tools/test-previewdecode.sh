@@ -34,7 +34,7 @@ sites() {   # $1 MSBDNativeWindowFinder.m: prints failed checks, returns their c
     "printf '%s\n' \"\$lay\" | grep -qF 'if (_shown == MSBD_PV_IMAGE && MSBDPreviewRedecode(_imgPx, [self dm_imageWantPx])) {' && printf '%s\n' \"\$lay\" | grep -qF '[NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(dm_imageRedecode) object:nil];' && printf '%s\n' \"\$lay\" | grep -qF '[self performSelector:@selector(dm_imageRedecode) withObject:nil afterDelay:0.25];'"
   sc "  ... the re-decode: only a picture still shown, only when it is still wanted, the latest wins, off the main thread" \
     "printf '%s\n' \"\$re\" | grep -qF 'if (_shown != MSBD_PV_IMAGE || ![iv isKindOfClass:[UIImageView class]] || !MSBDPreviewRedecode(_imgPx, want)) return;' && printf '%s\n' \"\$re\" | grep -qF 'unsigned gen = ++_imgGen; _imgPx = want;' && printf '%s\n' \"\$re\" | grep -qF 's->_imgGen != gen' && printf '%s\n' \"\$re\" | grep -qF 'dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{'"
-  sc "a window closed while its resize settled decodes nothing (it is no longer among the open windows)" "printf '%s\n' \"\$re\" | grep -qF 'if ([gNativeWindows indexOfObjectIdenticalTo:self] == NSNotFound) return;'"
+  sc "a window closed while its resize settled decodes nothing (it is no longer among the open windows)" "printf '%s\n' \"\$re\" | grep -qF 'if ([DMNativeWindowsEverywhere() indexOfObjectIdenticalTo:self] == NSNotFound) return;'"
   return $n
 }
 out=$(sites ../statusbar/MSBDNativeWindowFinder.m) && echo "PASS  site checks (MSBDNativeWindowFinder.m)" || { echo "$out"; echo "FAIL  site checks"; fails=1; }
@@ -48,7 +48,7 @@ mut notransform '(id)kCGImageSourceCreateThumbnailWithTransform: @YES}) : NULL;
     UIImage *img = cg'
 mut oldwins 'if (w && w->_imgGen != gen && img) return;' ''
 mut everyframe '[self performSelector:@selector(dm_imageRedecode) withObject:nil afterDelay:0.25];' '[self dm_imageRedecode];'
-mut closeddecodes 'if ([gNativeWindows indexOfObjectIdenticalTo:self] == NSNotFound) return;' ''
+mut closeddecodes 'if ([DMNativeWindowsEverywhere() indexOfObjectIdenticalTo:self] == NSNotFound) return;' ''
 mut mainscale 'UIScreen *sc = self.window.screen ?: [UIScreen mainScreen];' 'UIScreen *sc = [UIScreen mainScreen];'
 mut nogen2 'if (!img || !s || s->_imgGen != gen ||' 'if (!img || !s ||'
 mut mainthread 'dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{   // (a thumbnail of at most 2048 px' 'dispatch_async(dispatch_get_main_queue(), ^{   // (a thumbnail of at most 2048 px'

@@ -95,7 +95,7 @@ def sites(F):
                "S6 -apply ends with the magnifier's look; a light's touch down and up tell it (a pointer click keeps the sizes)")
     W, P = F['statusbar/macstatusbarprefs/Resources/Windows.plist'], F['statusbar/macstatusbarprefs/MSBRootListController.m']
     full = "Magnify Traffic Lights: touching a window's buttons with a finger makes them bigger, so you can pick one. Slide to another, lift to use it, or lift away to cancel. " + SENT
-    R['S7'] = (full + '</string>' in W and '@"magnifyTrafficLights": @"' + full + '",' in P
+    R['S7'] = (full + '\n\nTap to Enlarge: ' in W and '@"magnifyTrafficLights": @"' + full + '",' in P
                and 'a finger or the pointer on the lights grows them' in S,
                "S7 Settings says so, the same in the footer and in the search (one switch for the finger and the pointer)")
     shd = method(L, '- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {')
@@ -151,8 +151,11 @@ def sites(F):
     # The re-review (19 Nov), finding 1: the pass-through stays in for SpringBoard's life, so it looks at an event only through plain C loads first
     # (S19); a set turns them on where it starts to have something of the pointer's on it (S20) and off, its own only, where nothing is left (S21).
     sb = [x.strip() for x in snd.strip().split('\n')[1:-1]]
-    R['S19'] = (sb == ['if (gLightMagnify && !gGALightsInert && gLightPtrLive && event.type == UIEventTypeTouches) DMLightMagnifyTouchNote(event);',
+    # (348: a latched set's gate first -- a plain load too, gLightLatchLive, the hold's own code in the section "LightLatch.h")
+    R['S19'] = (sb == ['if (gLightLatchLive && event.type == UIEventTypeTouches) DMLightLatchTouchNote(event);   // (348: a set latched -- a touch elsewhere puts it back)',
+                       'if (gLightMagnify && !gGALightsInert && gLightPtrLive && event.type == UIEventTypeTouches) DMLightMagnifyTouchNote(event);',
                        'o_DMLightMagnifySendEvent(self, _cmd, event);']
+                and 'static BOOL gLightLatchLive = NO;' in L
                 and 'static BOOL gLightPtrLive = NO;' in L and 'static BOOL gLightMagnify = YES;' in L and 'static BOOL gGALightsInert = NO;' in S,
                 "S19 the sendEvent: pass-through looks at an event only after plain loads (switched on, not Guided Access, a set with something of the pointer's on it), then passes every event on")
     lon = method(L, '- (void)pointerLiveOn {')

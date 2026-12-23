@@ -43,12 +43,15 @@ __attribute__((unused)) static inline void MSHookMessageEx(Class _c, SEL _s, IMP
 #include "../common/AXText.h"
 #include "../common/AirPodsMenu.h"
 #include "../common/LiveActivities.h"
+#include "../common/AppIconFormat.h"   // (E33: the pill's app icon from the small size)
 #include "../common/AboutWindow.h"
 #include "../common/AboutClassicRule.h"
 #include "../common/SmoothDrag.h"
 #include "../common/MemoryMonitorModel.h"
 #include "../common/CrashExplain.h"
 #include "../common/CrashGuard.h"
+#include "../common/IconThemeIDs.h"
+#include "../common/AppIconClip.h"
 #include "../common/OtherTweaks.h"
 #include "../common/ShotMode.h"
 #include "../common/AudioTitle.h"
@@ -5407,12 +5410,23 @@ static NSString *DMLAShapeOf(NSString *text) { char buf[64]; MSBDLATextShape(tex
 static UIImage *DMLAGlyph(NSString *name, CGFloat pt) {
     return [DMCCTSymbol(name, pt, UIImageSymbolWeightSemibold) imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
 }
-static UIImage *DMLAAppIconSmall(NSString *bid) {
+static void DMLAThemeRefreshLive(void);
+static UIImage *DMLAAppIconSmall(NSString *bid, CGFloat shown) {   // (shown: its side in points -- the pill's from the small size, E33)
     static NSMutableDictionary<NSString *, UIImage *> *cache;
+    static int token = NOTIFY_TOKEN_INVALID;
+    static BOOL watching = NO;
     if (!cache) cache = [NSMutableDictionary dictionary];
+    if (!watching) {
+        watching = YES;
+        notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed, &token, dispatch_get_main_queue(), ^(int t) {
+            [cache removeAllObjects];   // (a theme engine refreshed its pictures: the small app icons asked again)
+            DMLAThemeRefreshLive();
+        });
+    }
     if (!bid.length) return nil;
-    UIImage *img = cache[bid];
-    if (!img) { img = DMAppIcon(bid); if (img) { if (cache.count > 32) [cache removeAllObjects]; cache[bid] = img; } }
+    NSString *key = [NSString stringWithFormat:@"%@|%d", bid, MSBDAppIconFormatFor(shown)];
+    UIImage *img = cache[key];
+    if (!img) { img = MSBDAppIconImage(bid, shown, [UIScreen mainScreen].scale); if (img) { if (cache.count > 32) [cache removeAllObjects]; cache[key] = img; } }
     return img;
 }
 // One pill's look and width for its item (or the "+N" pill for `plus` > 0), at height H and the bar's scale k.
@@ -5456,7 +5470,7 @@ static CGFloat DMLAConfigurePill(DMLAPill *p, DMLAItem *it, int plus, CGFloat H,
     CGFloat iconW;
     if (it.kind == kMSBDLAApp) {
         iconW = H - round(5.0 * k);
-        p.glyph.image = DMLAAppIconSmall(it.bundleID); p.glyph.contentMode = UIViewContentModeScaleAspectFit;
+        p.glyph.image = DMLAAppIconSmall(it.bundleID, iconW); p.glyph.contentMode = UIViewContentModeScaleAspectFit;
         p.glyph.clipsToBounds = YES; p.glyph.layer.cornerRadius = round(iconW * 0.225);
     } else {
         p.glyph.image = DMLAGlyph(it.kind == kMSBDLACall ? (it.video ? @"video.fill" : @"phone.fill") : @"timer", round(10.0 * k));
@@ -5911,7 +5925,7 @@ static DMLASection *DMLAAppSectionFor(DMLAItem *it, CGFloat W) {
     UIControl *head = DMLATitleControl(it, it.title ?: @"Live Activity");
     head.frame = CGRectMake(pad, y, W - 2 * pad, icon);
     [s addSubview:head];
-    UIImageView *iv = [[UIImageView alloc] initWithImage:DMLAAppIconSmall(it.bundleID)];
+    UIImageView *iv = [[UIImageView alloc] initWithImage:DMLAAppIconSmall(it.bundleID, icon)];
     iv.frame = CGRectMake(0, 0, icon, icon); iv.layer.cornerRadius = round(icon * 0.225); iv.layer.cornerCurve = kCACornerCurveContinuous; iv.clipsToBounds = YES;
     iv.alpha = ended ? 0.5 : 1.0;
     UILabel *name = DMLALabel(LZ(14.0), UIFontWeightSemibold, [UIColor labelColor], NO); name.frame = CGRectMake(icon + LZ(10), 0, head.bounds.size.width - icon - LZ(10), LZ(19)); name.text = it.title;
@@ -6034,6 +6048,12 @@ static void DMLARebuildOpenCard(void) {
     gLACard = card;
     DMLAAppsHostsKeep(hosting ?: [NSSet set]);   // (a live view moved into the new card stays; one no section holds now goes -- its activity left the card or ended: review 1.8.4 P2-L2)
     DMLAAppsHostsAppear();
+}
+// After SnowBoard's refreshComplete: live app-icon pills in the menu bar and any open card re-read the freshly resolved app icons immediately.
+static void DMLAThemeRefreshLive(void) {
+    if (!gLAOn) return;
+    for (DMLAItem *it in [gLAItems.allValues copy]) if (it.kind == kMSBDLAApp) DMLARefreshPillsOf(it.uid);
+    if (gLACard) { gLACardSignature = nil; DMLARebuildOpenCard(); }
 }
 static void DMLAOpenCard(DMLAPill *pill) {
     if (DMTitleTapWithMenuOpen(pill)) return;
@@ -8178,9 +8198,7 @@ static void DMShowAppAbout(UIView *host, SBApplication *app) {
     icon.accessibilityIgnoresInvertColors = YES;
     icon.image = DMAppIcon(bid);
     icon.backgroundColor = icon.image ? nil : [UIColor tertiarySystemFillColor];
-    icon.layer.cornerRadius = 72.0 * 0.225;
-    icon.layer.cornerCurve = kCACornerCurveContinuous;
-    icon.clipsToBounds = YES;
+    MSBDAppIconClipLayer(icon.layer, 72.0, 72.0 * 0.225);   // (the stock corner, or the icon theme engine's shape: common/AppIconClip.h)
 
     // Same idea as AppData's "Open in Filza": jump to the app's data folder if Filza is installed.
     NSURL *dataURL = DMCall(proxy, @"dataContainerURL");

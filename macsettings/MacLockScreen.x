@@ -41,6 +41,7 @@
 #include "MacLockNotifHost.h"   // (Group Notifications by App's host per iPadOS: MacLockNotifHostStack.x 15-17, MacLockNotifHost18.m 18)
 #include "../common/ReduceMotion.h"     // (MSBAnimate: a tap's cards move with a spring, or Reduce Motion's short cross-fade)
 #include "../common/NotifGroupFeel.h"   // (how a tap on an app in the strip moves the cards -- plain C, tools/test-notifgroupfeel.sh)
+#include "../common/IconThemeIDs.h"      // (kMSBDIconThemeSnowBoardRefreshed: the strip's icons and colours asked again)
 
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -1155,9 +1156,11 @@ static void MLNotifScanStructuredVC(UIViewController *vc) {
 
 static void MLNotifTapSection(NSString *secID);
 static void MLNotifPresentLongPressMenu(NSString *secID, NSString *appName, UIView *sourceView);
+static void MLNotifThemeWatch(void);
 
 static BOOL MLNotifEnsureStripMounted(void) {
     if (!MLNotifFeatureEnabled() || MLNotifDebugFault()) return NO;
+    MLNotifThemeWatch();
     MLNotifDiscoverControllers();
     if (!gNotifStrip) {
         gNotifStrip = [[MLNotifStripView alloc] initWithFrame:CGRectMake(0.0, 0.0, 320.0, MLS_NOTIF_STRIP_H)];
@@ -1280,6 +1283,27 @@ static void MLNotifRefreshStrip(BOOL forceLayout) {
         gNotifStripWasVisible = wantVisible;
         MLNotifNotifyHostLayout();
     }
+}
+
+// A theme engine's refresh (SnowBoard's refreshComplete): both notification caches are emptied and the cached strip signatures cleared
+// unconditionally (so even a refresh while unlocked forces fresh icons on the next Lock Screen appearance); a currently shown strip reloads at once.
+static void MLNotifThemeChanged(void) {
+    MLNotifThemeRefreshed();
+    gNotifLastGroupsSig = nil;
+    gNotifLastStripSig = nil;
+    if (MLNotifFeatureEnabled() && gNotifStrip && !gNotifStrip.hidden && gNotifStrip.window && !gNotifStrip.window.hidden && gNotifModel) {
+        MLNotifRefreshStrip(NO);
+    }
+}
+static void MLNotifThemeWatch(void) {
+    static int token = NOTIFY_TOKEN_INVALID;
+    static BOOL watching = NO;
+    if (watching) return;
+    watching = YES;
+    notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed, &token, dispatch_get_main_queue(), ^(int t) {
+        MLLog(@"notifications: a theme engine refreshed its icons: the strip's icons asked again");
+        MLNotifThemeChanged();
+    });
 }
 
 // The picture of an app's cards a tap closed, while it fades (MLNotifTapMove): ours, under nothing iPadOS reads; gone at the fade's end, at the

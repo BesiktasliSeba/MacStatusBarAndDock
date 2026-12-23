@@ -43,6 +43,16 @@ static inline NSArray<NSString *> *MSBDIconLookup(MSBDIconItem item) {
     }
 }
 
+// SnowBoard's own menu (a double tap in Edit Home Screen) keeps a choice in its settings' IconOverrides, by the icon's identifier: a picture's path,
+// or "Original-" and an identifier for "without the theme", which it takes from that app. Our items have no app: it gets iPadOS's blank grid there
+// (read on 18.5, SnowBoard 2.0.5). So the item's own original is ours to draw; any other choice stays SnowBoard's.
+#define kMSBDIconOriginalPrefix @"Original-"
+static inline BOOL MSBDIconChoseOwn(NSDictionary *overrides, MSBDIconItem item) {
+    NSString *ident = MSBDIconID(item);
+    id c = ident && [overrides isKindOfClass:[NSDictionary class]] ? overrides[ident] : nil;
+    return [c isKindOfClass:[NSString class]] && [c isEqualToString:[kMSBDIconOriginalPrefix stringByAppendingString:ident]];
+}
+
 // Which item an identifier of the lookup draws by default (an alias draws its item's own picture).
 static inline MSBDIconItem MSBDIconItemForID(NSString *ident) {
     if ([ident isEqualToString:@"com.apple.finder"]) return MSBDIconFinder;
@@ -122,8 +132,8 @@ static inline BOOL MSBDIconTypesAre(const char *enc, NSString *want) { NSString 
 static inline NSString *MSBDIconImageMethodTypes(void) { return @"@@:" kMSBDIconImageInfoType; }
 static inline NSString *MSBDIconSourceMethodTypes(void) { return @"@@:@" kMSBDIconImageInfoType; }
 
-// The iPadOS versions the path runs on: 15 to 17, where SnowBoard themes (KT 1 Nov: on 18 our own pictures stay, nothing changes there).
-static inline BOOL MSBDIconThemeOS(NSInteger major) { return major >= 15 && major <= 17; }
+// The iPadOS versions the path runs on: 15 to 18, where SnowBoard themes (19 and later: our own pictures stay; the shapes and the probe still guard it).
+static inline BOOL MSBDIconThemeOS(NSInteger major) { return major >= 15 && major <= 18; }
 
 // Darwin notifications after which a theme engine's pictures may differ (its themes, their order, a per-app choice, the light / dark set):
 // SnowBoard posts this one when its refresh is done.

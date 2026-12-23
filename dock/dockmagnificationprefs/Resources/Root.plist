@@ -543,6 +543,44 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerText</key>
+			<string>For downloads in Safari, in your web apps and in Reynard. A download is moved when it is complete. If it can’t be moved, it stays in Downloads. Desktop is the Desktop folder in On My iPad.</string>
+			<key>id</key>
+			<string>SAVE_DOWNLOADS_GROUP</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.dockmagnification/prefsChanged</string>
+			<key>cell</key>
+			<string>PSLinkListCell</string>
+			<key>default</key>
+			<string>downloads</string>
+			<key>defaults</key>
+			<string>com.besiktasliseba.dockmagnification</string>
+			<key>detail</key>
+			<string>PSListItemsController</string>
+			<key>id</key>
+			<string>SAVE_DOWNLOADS_TO</string>
+			<key>key</key>
+			<string>saveDownloadsTo</string>
+			<key>label</key>
+			<string>Save Downloads To</string>
+			<key>validTitles</key>
+			<array>
+				<string>Downloads</string>
+				<string>Desktop</string>
+				<string>Ask for Each Download</string>
+			</array>
+			<key>validValues</key>
+			<array>
+				<string>downloads</string>
+				<string>desktop</string>
+				<string>ask</string>
+			</array>
+		</dict>
+		<dict>
+			<key>cell</key>
+			<string>PSGroupCell</string>
 			<key>label</key>
 			<string>Downloads From</string>
 		</dict>

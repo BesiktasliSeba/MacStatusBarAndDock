@@ -11,6 +11,47 @@ static void XDesksWrite(void) {
     CFPreferencesSetValue(CFSTR(MSBD_TV_DESKS_KEY), (__bridge CFDictionaryRef)all, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
+// ---- our own windows here: Finder, TextEdit, Activity Monitor (Ext15OwnWindows.h) ----
+// Each is in a holder as large as the display, and the holder is on one of the desktops, as an app's window is. It is hidden with its desktop; the window
+// in it knows nothing of that, so a window in the Dock stays there and one that goes to the iPad is seen there.
+@interface MSBExt15OwnHolder : MSBExt15PassThroughView
+@property (nonatomic) int desk;
+@property (nonatomic, strong) UIView *picture;   // (as it was left, for its desktop's tile: never seen in the holder)
+@end
+@implementation MSBExt15OwnHolder
+@end
+static UIView *gDeskHolder;                     // (Ext15OwnWindows.h: the desktop's icons and notes; every desktop has the same ones)
+static NSMutableArray<UIView *> *gWinHolders;   // (Ext15OwnWindows.h)
+static MSBExt15OwnHolder *XOwnOf(UIView *box) { return [box isKindOfClass:[MSBExt15OwnHolder class]] ? (MSBExt15OwnHolder *)box : nil; }
+static BOOL XOwnHere(UIView *box) { MSBExt15OwnHolder *h = XOwnOf(box); return h && h.superview == gTVRoot && h.desk == gTVDesks.now; }
+static NSString *XOwnKey(UIView *box) { return [NSString stringWithFormat:@"own:%p", box]; }   // (beside the apps' bundle ids)
+static CGAffineTransform XOwnRest(void) { CGFloat k = XTVScale(); return CGAffineTransformMakeScale(k, k); }
+static NSArray<MSBExt15OwnHolder *> *XOwnOn(int desk) {   // (-1: on all of them)
+    NSMutableArray<MSBExt15OwnHolder *> *a = [NSMutableArray array];
+    for (UIView *v in gWinHolders) { MSBExt15OwnHolder *h = XOwnOf(v); if (h && (desk < 0 || h.desk == desk)) [a addObject:h]; }
+    return a;
+}
+static UIView *XOwnFront(void) {   // (the one in front on the desktop that is shown)
+    for (UIView *v in [gTVRoot.subviews reverseObjectEnumerator]) if (XOwnHere(v) && !v.hidden && MSBDDisplayWinIn(v, NULL, NULL)) return v;
+    return nil;
+}
+static void XOwnForward(MSBExt15OwnHolder *h) { [h.picture removeFromSuperview]; h.picture = nil; h.hidden = NO; h.alpha = 1; }
+static void XOwnAway(MSBExt15OwnHolder *h) {
+    UIView *shot = !h.hidden && !h.picture && MSBDDisplayWinIn(h, NULL, NULL) ? [h snapshotViewAfterScreenUpdates:NO] : nil;
+    if (shot) {   // (behind the window, never drawn there; the view itself is kept: its picture may go with it)
+        UIView *v = [[UIView alloc] initWithFrame:h.bounds]; shot.frame = v.bounds; [v addSubview:shot];
+        v.hidden = YES; v.userInteractionEnabled = NO; [h addSubview:v]; h.picture = v;
+    }
+    h.hidden = YES; h.alpha = 1;
+    [UIView performWithoutAnimation:^{ h.transform = XOwnRest(); }];
+}
+// What the wallpaper copies of a slide and of the overview go over: the desktop's icons and notes, else the Desktop Picture (nil: neither is there).
+static UIView *XFloor(void) { return gDeskHolder && gDeskHolder.superview == gTVRoot ? gDeskHolder : gTVWallView.superview == gTVRoot ? gTVWallView : nil; }
+static UIView *XIconsCopy(void) {   // (a live one, as large as the display; let go with MSBExt15PortalLetGo)
+    UIView *v = gDeskHolder && gDeskHolder.superview == gTVRoot ? MSBExt15Portal(gDeskHolder) : nil;
+    v.bounds = gDeskHolder.bounds; v.transform = gDeskHolder.transform; v.center = gDeskHolder.center;
+    return v;
+}
 // ---- a window put away with its desktop, and back ----
 static UIView *XPictureOf(UIView *picture) {   // (another view of the same picture, for its desktop's tile: nothing is copied; nil: it has none that can be shown twice)
     UIView *shot = picture.subviews.firstObject; CALayer *l = shot.layer;
@@ -59,11 +100,12 @@ static void XDesksSettle(void) {   // each window as its desktop says
         if (a.desk != gTVDesks.now) { if (!a.box.hidden) XDeskAway(a, b); }
         else if (a.box.hidden && !a.minimized) XDeskForward(a, b);
     }
+    for (MSBExt15OwnHolder *h in XOwnOn(-1)) { if (h.desk != gTVDesks.now) { if (!h.hidden) XOwnAway(h); } else if (h.hidden) XOwnForward(h); }
 }
 // ---- the slide ----
-@interface MSBExt15Page : NSObject   // one desktop on its way: its place in the row, its wallpaper, and how its windows stood in the overview it was left from
+@interface MSBExt15Page : NSObject   // one desktop on its way: its place in the row, its wallpaper with the icons and notes on it, and how its windows stood in the overview it was left from
 @property (nonatomic) int desk, slot;
-@property (nonatomic, strong) UIView *wall;
+@property (nonatomic, strong) UIView *wall, *icons;
 @property (nonatomic, copy) NSDictionary<NSString *, NSValue *> *from;
 @end
 @implementation MSBExt15Page
@@ -92,6 +134,7 @@ static void XPagesHeld(void) {   // (the fingers take a row that still slides: i
     for (MSBExt15Page *p in gPages) {
         [p.wall.layer removeAllAnimations];
         for (NSString *b in gTVApps) if (gTVApps[b].desk == p.desk && !gTVApps[b].leaving && !gTVApps[b].minimized) [gTVApps[b].box.layer removeAllAnimations];
+        for (MSBExt15OwnHolder *h in XOwnOn(p.desk)) [h.layer removeAllAnimations];
     }
 }
 static void XPageAt(MSBExt15Page *p, double at) {
@@ -102,24 +145,32 @@ static void XPageAt(MSBExt15Page *p, double at) {
         NSValue *small = p.from[b];
         a.box.transform = small ? CGAffineTransformConcat(small.CGAffineTransformValue, t) : t;
     }
+    for (MSBExt15OwnHolder *h in XOwnOn(p.desk)) { NSValue *small = p.from[XOwnKey(h)]; h.transform = CGAffineTransformConcat(small ? small.CGAffineTransformValue : XOwnRest(), t); }
+}
+static void XPageWall(MSBExt15Page *p) {   // (its wallpaper, and the desktop's icons and notes as they are: they go with it, as each desktop has them)
+    p.wall = XWallCopy(); p.icons = XIconsCopy();
+    if (p.icons) [p.wall addSubview:p.icons];
+    [gTVRoot insertSubview:p.wall aboveSubview:gPageBack];
 }
 static MSBExt15Page *XPageOf(int desk) { for (MSBExt15Page *p in gPages) if (p.desk == desk) return p; return nil; }
 static MSBExt15Page *XPageUp(int desk, int slot, double at) {
-    MSBExt15Page *p = [MSBExt15Page new]; p.desk = desk; p.slot = slot; p.wall = XWallCopy();
-    [gTVRoot insertSubview:p.wall aboveSubview:gPageBack];
+    MSBExt15Page *p = [MSBExt15Page new]; p.desk = desk; p.slot = slot; XPageWall(p);
     for (NSString *b in gTVApps) if (gTVApps[b].desk == desk && gTVApps[b].box.hidden) XDeskForward(gTVApps[b], b);
+    for (MSBExt15OwnHolder *h in XOwnOn(desk)) if (h.hidden) XOwnForward(h);
     [gPages addObject:p];
     [UIView performWithoutAnimation:^{ XPageAt(p, at); }];
     return p;
 }
-static void XPageDown(MSBExt15Page *p) { [p.wall removeFromSuperview]; [gPages removeObjectIdenticalTo:p]; }
+static void XPageDown(MSBExt15Page *p) { if (p.icons) MSBExt15PortalLetGo(p.icons); [p.wall removeFromSuperview]; [gPages removeObjectIdenticalTo:p]; }
 static void XPagesUp(NSDictionary *from) {   // (the desktop that is shown is the first one of the row)
     if (gPages || !gTVRoot) return;
     gPages = [NSMutableArray array]; gPageFrom = gPageTo = 0; gPageV = 0; gPageAt = 0;
     gPageBack = [[UIView alloc] initWithFrame:gTVRoot.bounds]; gPageBack.backgroundColor = UIColor.blackColor; gPageBack.userInteractionEnabled = NO;
-    if (gTVWallView.superview == gTVRoot) [gTVRoot insertSubview:gPageBack aboveSubview:gTVWallView]; else [gTVRoot insertSubview:gPageBack atIndex:0];
-    MSBExt15Page *p = [MSBExt15Page new]; p.desk = gTVDesks.now; p.slot = 0; p.wall = XWallCopy(); p.from = from;
-    [gTVRoot insertSubview:p.wall aboveSubview:gPageBack]; [gPages addObject:p];
+    UIView *floor = XFloor();
+    if (floor) [gTVRoot insertSubview:gPageBack aboveSubview:floor]; else [gTVRoot insertSubview:gPageBack atIndex:0];
+    MSBExt15Page *p = [MSBExt15Page new]; p.desk = gTVDesks.now; p.slot = 0; p.from = from; XPageWall(p); [gPages addObject:p];
+    if (!from || !p.icons) return;
+    p.icons.alpha = 0; MSBAnimate(kMSBDLeaveTime, 0, 0, kXTurns, ^{ p.icons.alpha = 1; }, nil);   // (they were under the overview's wallpaper)
 }
 // The desktop beside the one the row goes to; one that stood at that place in the row makes room.
 static MSBExt15Page *XPageBeside(MSBExt15Page *aim, int desk, double at) {
@@ -128,6 +179,7 @@ static MSBExt15Page *XPageBeside(MSBExt15Page *aim, int desk, double at) {
     for (MSBExt15Page *o in [gPages copy]) if (o.slot == slot) {
         XPageDown(o);
         for (NSString *b in gTVApps.allKeys) if (gTVApps[b].desk == o.desk && !gTVApps[b].leaving) XDeskAway(gTVApps[b], b);
+        for (MSBExt15OwnHolder *h in XOwnOn(o.desk)) XOwnAway(h);
     }
     return XPageUp(desk, slot, at);
 }
@@ -139,8 +191,19 @@ static void XPagesEnd(void) {   // it has landed, or ends here
     [gPageBack removeFromSuperview]; gPageBack = nil; gPages = nil; gPageAt = 0;
     [UIView performWithoutAnimation:^{
         for (NSString *b in gTVApps) { MSBExt15TVApp *a = gTVApps[b]; if (a.desk == gTVDesks.now && !a.box.hidden && !a.minimized && !a.leaving) a.box.transform = CGAffineTransformIdentity; }
+        for (MSBExt15OwnHolder *h in XOwnOn(gTVDesks.now)) h.transform = XOwnRest();
     }];
     XDesksSettle(); XUpdateChrome();
+}
+// Another desktop is shown: what is in front on it is the active one, an app's window or one of ours. One of ours that went with its desktop steps back,
+// else the keys would still be its own.
+static void XDeskFocus(void) {
+    UIView *active = MSBDDisplayWinActiveHolder(), *own = XOwnFront(); MSBExt15TVApp *app = XFrontTVApp();
+    if (XOwnHere(active)) { XUpdateChrome(); return; }   // (it was asked for, and its desktop came with it)
+    if (active) MSBDDisplayWinStepBack(@"its desktop is not shown any more");
+    NSArray<UIView *> *all = gTVRoot.subviews;
+    if (own && gOnTV && (!app || [all indexOfObjectIdenticalTo:own] > [all indexOfObjectIdenticalTo:app.box])) { MSBDDisplayWinActivate(own); return; }
+    XTVFocusNext(gTVActiveBundle, @"MSBExt15TVDesktop");
 }
 // To another desktop of the display. speed: the fingers', in desktops a second (0: from rest, or on from a slide that runs); from: how the windows that go
 // stood in the overview.
@@ -156,6 +219,9 @@ static void XDeskGo(int to, double speed, NSDictionary *from, NSString *why) {
             if (a.minimized || a.leaving) continue;
             if (a.desk == to) { if (a.box.hidden) { XDeskForward(a, b); a.box.alpha = 0; } [come addObject:a.box]; }
             else if (!a.box.hidden) [go addObject:a.box]; }
+        for (MSBExt15OwnHolder *h in XOwnOn(-1)) {
+            if (h.desk == to) { if (h.hidden) { XOwnForward(h); h.alpha = 0; } [come addObject:h]; }
+            else if (!h.hidden) [go addObject:h]; }
         int run = ++gPageRun;
         MSBAnimate(kMSBRMDuration, 0, 0, kXTurns, ^{ for (UIView *v in come) v.alpha = 1; for (UIView *v in go) v.alpha = 0; }, ^(BOOL f) { if (run == gPageRun) XDesksSettle(); });
     } else {
@@ -170,7 +236,7 @@ static void XDeskGo(int to, double speed, NSDictionary *from, NSString *why) {
         int run = ++gPageRun;
         MSBAnimateSpring(kMSBDSpringCalm, gPageV, kXTurns, ^{ for (MSBExt15Page *o in gPages) XPageAt(o, p.slot); }, ^(BOOL f) { if (run == gPageRun) XPagesEnd(); });
     }
-    if (to != was) { XDesksWrite(); XTVFocusNext(gTVActiveBundle, @"MSBExt15TVDesktop"); }   // (its front window is the active one)
+    if (to != was) { XDesksWrite(); XDeskFocus(); }   // (its front window is the active one)
     XL(@"[ext15] desktop %d of %d on the display (%@)", to + 1, gTVDesks.count, why);
 }
 // ---- one more, one less ----
@@ -184,6 +250,7 @@ static BOOL XDeskRemove(int desk) {   // its windows go to the one on the left
     if (!MSBDTVDeskCanGo(gTVDesks, desk)) return NO;
     XPagesEnd();
     for (NSString *b in gTVApps) gTVApps[b].desk = MSBDTVDeskAfter(gTVApps[b].desk, desk);
+    for (MSBExt15OwnHolder *h in XOwnOn(-1)) h.desk = MSBDTVDeskAfter(h.desk, desk);
     gTVDesks = MSBDTVDesksWithout(gTVDesks, desk); XDesksWrite();
     XDesksSettle(); XUpdateChrome();
     XL(@"[ext15] desktop %d is gone, the display has %d", desk + 1, gTVDesks.count);
@@ -195,6 +262,11 @@ static void XDeskBring(MSBExt15TVApp *a) {
     if (a.desk == gTVDesks.now) return;
     if (XPrefBool(CFSTR("goToAppDesktop"), NO)) { XDeskGo(a.desk, 0, nil, @"its window is there"); return; }
     a.desk = gTVDesks.now; XPictureGoes(a);
+}
+static void XOwnBring(MSBExt15OwnHolder *h) {   // (one of ours: a file opened again, a window out of the Dock)
+    if (!h || h.desk == gTVDesks.now) return;
+    if (XPrefBool(CFSTR("goToAppDesktop"), NO)) { XDeskGo(h.desk, 0, nil, @"its window is there"); return; }
+    h.desk = gTVDesks.now; XOwnForward(h);
 }
 // ---- the trackpad's sideways swipe and Control-Left / Control-Right, while the pointer is on the display (MSBDMacSwitcher.m) ----
 static BOOL XDesksBusy(void) { return !gTVRoot || !gTVWindow || gTVWindow.hidden || gTVLocked || gMoveBox || gResizeApp || gDragBundle || gFileDrag || gSysDrag || gLayerDrag; }
@@ -263,6 +335,7 @@ static void XDesksCommand(NSArray<NSString *> *q) {
     NSMutableString *m = [NSMutableString stringWithFormat:@"[ext15] desktops %d, shown %d, slide %d, overview %d, active %@", gTVDesks.count, gTVDesks.now + 1, gPages != nil, gOverviewUp, gTVActiveBundle ?: @"none"];
     for (NSString *b in XTVKeysBackToFront()) { MSBExt15TVApp *a = gTVApps[b];
         [m appendFormat:@"\n  %@ on %d%@%@ fg %d picture %d", b, a.desk + 1, a.box.hidden ? @" hidden" : @"", a.minimized ? @" in the Dock" : @"", XBool(XCall(a.scene, @"settings"), @"isForeground"), a.picture != nil]; }
+    for (UIView *v in gTVRoot.subviews) { MSBExt15OwnHolder *h = XOwnOf(v); if (h) [m appendFormat:@"\n  %@ on %d%@ seen %d active %d picture %d", XOwnKey(h), h.desk + 1, h.hidden ? @" hidden" : @"", MSBDDisplayWinIn(h, NULL, NULL), h == MSBDDisplayWinActiveHolder(), h.picture != nil]; }
     XL(@"%@", m);
 }
 #endif

@@ -52,6 +52,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString 
 #import "../common/VersionGate.h"
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
+#import "../common/AppIconClip.h"
 #import "../common/RestoreReveal.h"
 #import "../common/EngineBuilds.h"
 #import "../common/MacPointerActive.h"
@@ -661,9 +662,7 @@ static const NSUInteger kListMaxRows = 7;
     row.iconView.accessibilityIgnoresInvertColors = YES;   // (Smart Invert leaves pictures as they are, like Apple's own icons: 1.3.3, audit L-3)
     row.iconView.image = DMAppIcon(bid);
     row.iconView.backgroundColor = row.iconView.image ? nil : [UIColor tertiarySystemFillColor];
-    row.iconView.layer.cornerRadius = 30.0 * 0.225;
-    row.iconView.layer.cornerCurve = kCACornerCurveContinuous;
-    row.iconView.clipsToBounds = YES;
+    MSBDAppIconClipLayer(row.iconView.layer, 30.0, 30.0 * 0.225);   // (the stock corner, or the icon theme engine's shape: common/AppIconClip.h)
     if (!row.iconView.image) DMLog([NSString stringWithFormat:@"[fqlist] no icon image for %@", bid]);
     [row addSubview:row.iconView];
 

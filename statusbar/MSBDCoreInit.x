@@ -51,6 +51,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppUnloadNoteFront(NSString *b
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *bundleID);   // (1.9.0 Web Apps WA6, 291b: MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppLinksNoteFront(NSString *bundleID);    // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m, common/WebAppLinks.h)
 __attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID);     // (1.9.0 Web Apps, 291e: MSBDWebAppDock.m)
+__attribute__((visibility("hidden"))) void MSBDDownloadPlaceInit(void);                       // (F64: Save Downloads To, MSBDDownloadPlace.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppHomeInit(void);                         // (307: Delete App and Rename on web app icons, MSBDWebAppHome.m)
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
@@ -704,6 +705,11 @@ static void DMLoadPrefs(void) {
         if (magRef) { if (CFGetTypeID(magRef) == CFBooleanGetTypeID()) mag = CFBooleanGetValue(magRef); CFRelease(magRef); }
         if (mag != gLightMagnify) DMLog([NSString stringWithFormat:@"[lights] Magnify Traffic Lights %@", mag ? @"on: a finger or the pointer on the lights grows them" : @"off: the lights as before"]);
         gLightMagnify = mag;
+        BOOL stays = YES;   // Tap to Enlarge (453, KT 22 Dec): on unless switched off -- a finger's tap makes the lights big, the next tap acts (LightLatch.h); only with Magnify Traffic Lights
+        CFPropertyListRef staysRef = CFPreferencesCopyValue(CFSTR("tapEnlargesTrafficLights"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        if (staysRef) { if (CFGetTypeID(staysRef) == CFBooleanGetTypeID()) stays = CFBooleanGetValue(staysRef); CFRelease(staysRef); }
+        if (stays != gLightTapStays) DMLog([NSString stringWithFormat:@"[lights] Tap to Enlarge %@", stays ? @"on: a tap makes the lights big, the next one acts" : @"off: a tap acts at once"]);
+        gLightTapStays = stays;
     }
     {
         BOOL hideDots = YES;
@@ -1860,6 +1866,8 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     }
     // (307: a web app's icon offers Delete App and Rename as any app's -- with either status bar style; nothing hooked before Web Apps is used)
     if (!DMCtorSkip("webapphome")) MSBDWebAppHomeInit();
+    // (F64: Save Downloads To -- the choice for the apps, and finished downloads put in their place; Finder's file rules, with either status bar style)
+    if (!DMCtorSkip("saveto")) MSBDDownloadPlaceInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
     if (gStockBar) { MSBDSpotlightPublishOff(); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs

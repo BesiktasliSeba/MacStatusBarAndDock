@@ -277,7 +277,8 @@ MSBD_INTERNAL UIView *MSBDWin_DMMakeResizeGrip(void);
 MSBD_INTERNAL BOOL MSBDWin_DMMilkyWayInstalled(void);
 MSBD_INTERNAL void MSBDWin_DMMinimize(void);
 MSBD_INTERNAL void MSBDWin_DMMinimizeAllForHome(void);
-MSBD_INTERNAL void MSBDWin_DMMinimizeAllWindows(void);
+MSBD_INTERNAL NSUInteger MSBDWin_DMMinimizeAllWindowsOn(UIScreen *screen);
+MSBD_INTERNAL DMRow *MSBDWin_DMMinimizeAllRowFor(UIView *barItem);
 MSBD_INTERNAL void MSBDWin_DMMinimizeNativeWindowsForHome(void);
 #if DEBUG
 MSBD_INTERNAL NSUInteger MSBDWin_DMNativeUnpinnedVisibleWindowCount(void);
@@ -549,6 +550,7 @@ MSBD_INTERNAL NSDictionary * __strong (*MSBDWin_gLastWindowState_ref(void));
 MSBD_INTERNAL BOOL (*MSBDWin_gLibraryTransitionHooked_ref(void));
 MSBD_INTERNAL NSHashTable<DMLightGroup *> * __strong (*MSBDWin_gLightGroups_ref(void));
 MSBD_INTERNAL BOOL (*MSBDWin_gLightMagnify_ref(void));
+MSBD_INTERNAL BOOL (*MSBDWin_gLightTapStays_ref(void));
 MSBD_INTERNAL CFTimeInterval (*MSBDWin_gLockingUntil_ref(void));
 MSBD_INTERNAL NSSet<NSString *> * __strong (*MSBDWin_gMinimizedOnlyApps_ref(void));
 MSBD_INTERNAL NSObject * __strong (*MSBDWin_gMinimizedOnlyLock_ref(void));
@@ -817,7 +819,8 @@ MSBD_INTERNAL const void * (*MSBDWin_kWiFiIconKey_ref(void));
 #define DMMilkyWayInstalled MSBDWin_DMMilkyWayInstalled
 #define DMMinimize MSBDWin_DMMinimize
 #define DMMinimizeAllForHome MSBDWin_DMMinimizeAllForHome
-#define DMMinimizeAllWindows MSBDWin_DMMinimizeAllWindows
+#define DMMinimizeAllWindowsOn MSBDWin_DMMinimizeAllWindowsOn
+#define DMMinimizeAllRowFor MSBDWin_DMMinimizeAllRowFor
 #define DMMinimizeNativeWindowsForHome MSBDWin_DMMinimizeNativeWindowsForHome
 #if DEBUG
 #define DMNativeUnpinnedVisibleWindowCount MSBDWin_DMNativeUnpinnedVisibleWindowCount
@@ -1088,6 +1091,7 @@ MSBD_INTERNAL const void * (*MSBDWin_kWiFiIconKey_ref(void));
 #define gLibraryTransitionHooked (*MSBDWin_gLibraryTransitionHooked_ref())
 #define gLightGroups (*MSBDWin_gLightGroups_ref())
 #define gLightMagnify (*MSBDWin_gLightMagnify_ref())
+#define gLightTapStays (*MSBDWin_gLightTapStays_ref())
 #define gLockingUntil (*MSBDWin_gLockingUntil_ref())
 #define gMinimizedOnlyApps (*MSBDWin_gMinimizedOnlyApps_ref())
 #define gMinimizedOnlyLock (*MSBDWin_gMinimizedOnlyLock_ref())

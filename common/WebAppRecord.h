@@ -362,6 +362,7 @@ static inline BOOL MSBDWebAppRecordWrite(NSDictionary *record, const char *path,
 //   engine    { do: "get" (Download Again after Reynard changed) | "remove" (only with no web app) }
 //   set       { app: a web app id, key: "keepRunning" | "blockTrackers", value: MSBDWebAppSettingValid (WA4) }
 //   rename    { app: a web app id, name: MSBDWebAppNameValid } (307: the record's name and the bundle's; Settings' Name row, the icon menus)
+//   links     { do: "on" | "off" } (1.9.3: Open Links in Reynard, common/ReynardLinks.h)
 //   list, reconcile, probe   {} (no arguments)
 static inline BOOL MSBDWebAppIsRequestID(id s) {
     if (![s isKindOfClass:[NSString class]] || [s length] != 32) return NO;
@@ -451,6 +452,8 @@ static inline BOOL MSBDWebAppRequestFrom(id plist, NSTimeInterval now, NSString 
         if (args0.count != 2 || !MSBDWebAppIsID(args0[@"app"]) || !MSBDWebAppNameValid(args0[@"name"])) MSBD_RQ_NO(@"a rename needs one web app and its new name");
     } else if ([v isEqualToString:@"engine"]) {
         if (args0.count != 1 || !([args0[@"do"] isEqual:@"get"] || [args0[@"do"] isEqual:@"remove"])) MSBD_RQ_NO(@"an engine request is get or remove");
+    } else if ([v isEqualToString:@"links"]) {
+        if (args0.count != 1 || !([args0[@"do"] isEqual:@"on"] || [args0[@"do"] isEqual:@"off"])) MSBD_RQ_NO(@"a links request is on or off");
     } else if ([v isEqualToString:@"list"] || [v isEqualToString:@"reconcile"] || [v isEqualToString:@"probe"]) {
         if (args0.count) MSBD_RQ_NO(@"that verb takes no arguments");
     } else MSBD_RQ_NO(@"that isn't something the web app tool does");

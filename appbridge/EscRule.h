@@ -33,4 +33,20 @@ static inline int MSBDEscEndsTyping(MSBDEscState s) {
     return s.inWindow ? 1 : 0;
 }
 
+// Which of the app's windows is typed in. The key window has the keyboard's keys: when something in it has them, that decides, and the cursor that a page
+// behind a sheet's own window keeps counts for nothing (else Esc ended the typing in the page and the sheet never saw it). Without that, the first
+// window with a text input, as ever: an app's other scene, a scene without a key window.
+enum { MSBDEscNobody = 0, MSBDEscOther = 1, MSBDEscText = 2 };   // (a window's first responder: none, something else, a text input)
+typedef struct { int scene, key, responder; } MSBDEscWindow;
+static inline int MSBDEscTypingWindow(const MSBDEscWindow *w, int n) {   // (its index, -1: nobody types)
+    for (int i = 0; i < n; i++) if (w[i].key && w[i].responder == MSBDEscText) return i;
+    for (int i = 0; i < n; i++) {
+        if (w[i].responder != MSBDEscText) continue;
+        int taken = 0;
+        for (int k = 0; k < n; k++) if (w[k].scene == w[i].scene && w[k].key && w[k].responder == MSBDEscOther) taken = 1;
+        if (!taken) return i;
+    }
+    return -1;
+}
+
 #endif

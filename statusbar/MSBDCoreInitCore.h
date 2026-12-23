@@ -194,6 +194,7 @@ typedef BOOL (*MSBDStageShowHandlesCardFn)(UIView *);
 #define gKeepCoveredInFront (*MSBDWin_gKeepCoveredInFront_ref())
 #define gKeepFgFlood (*MSBDWin_gKeepFgFlood_ref())
 #define gLightMagnify (*MSBDWin_gLightMagnify_ref())
+#define gLightTapStays (*MSBDWin_gLightTapStays_ref())
 #define gSSHActive (*MSBDWin_gSSHActive_ref())
 #define gSaneSceneFrames (*MSBDWin_gSaneSceneFrames_ref())
 #define gSceneByID (*MSBDWin_gSceneByID_ref())
@@ -499,6 +500,7 @@ extern MSBD_INTERNAL NSMutableArray<NSString *> * __strong (*MSBDWin_gPrewarmQui
 extern MSBD_INTERNAL BOOL (*MSBDWin_gKeepCoveredInFront_ref(void));
 extern MSBD_INTERNAL NSMutableDictionary<NSString *, NSMutableArray *> * __strong (*MSBDWin_gKeepFgFlood_ref(void));
 extern MSBD_INTERNAL BOOL (*MSBDWin_gLightMagnify_ref(void));
+extern MSBD_INTERNAL BOOL (*MSBDWin_gLightTapStays_ref(void));
 extern MSBD_INTERNAL BOOL (*MSBDWin_gSSHActive_ref(void));
 extern MSBD_INTERNAL NSMutableDictionary<NSString *, NSValue *> * __strong (*MSBDWin_gSaneSceneFrames_ref(void));
 extern MSBD_INTERNAL NSMutableDictionary<NSString *, DMWeakScene *> * __strong (*MSBDWin_gSceneByID_ref(void));

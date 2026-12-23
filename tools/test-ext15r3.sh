@@ -35,6 +35,8 @@ PURE=(
   'static BOOL XModeDescIsHDR(NSString *desc) {'
   'static double XModeHz(id mode) {'
   'static id XResPreferSDR(NSArray *modes, id picked, id cur, id pref, long w, long h, NSString *fmt, NSString *prefFmt) {'
+  'static double XModeBits(NSString *desc) {'
+  'static id XResSDRTwin(NSArray *modes, id hdr) {'
   'static id XResPick(NSArray *modes, id cur, id pref, BOOL want1080, NSString *origDesc, NSString **why) {'
   'static BOOL XTVFrameFractions(CGRect frame, CGSize desktop, CGRect *out) {'
   'static long XTVBackOrientation(long oldScene, long oldIPad, long nowIPad) {'

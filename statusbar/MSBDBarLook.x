@@ -397,7 +397,7 @@ MSBD_MENU_BAR_SHARED BOOL DMAMNotchRoom(CGFloat x, const double *lead, int nLead
 
 // iPadOS's multitasking dots in this bar, as zones the titles go on past (common/DotsNotch.h). With no window engine (stock multitasking) iPadOS
 // shows them at the top middle of each app, over our bar. Only real dots count: SpringBoard's dots view in an affordance view seen by our hook,
-// in a window on this bar's screen, at the screen's top where the bar is, with neither it, its affordance view, any view above them nor its window
+// in a window on this bar's screen, where the bar is, with neither it, its affordance view, any view above them nor its window
 // hidden (our Hide Multitasking Dots hides the affordance view: an engine user's bar never has one), and not kept invisible by our Stage Manager
 // engine's title bars (its -[SBTopAffordanceDotsView setAlpha:]). The dots' own fading is not read: iPadOS 17 and 18 fade them out a few seconds
 // after a touch and in again, and the titles stay where they are meanwhile. Split View and Slide Over: each app's dots, a zone each.
@@ -419,8 +419,9 @@ MSBD_MENU_BAR_SHARED MSBDNotch DMDotsNotchFor(UIView *fg, BOOL rtl, CGFloat k) {
         for (UIView *sup = aff.superview; sup && !off; sup = sup.superview) off = sup.hidden || sup.alpha < 0.01;
         if (off) continue;
         CGRect f = [dots convertRect:dots.bounds toCoordinateSpace:screen.coordinateSpace];
+        f = [fg convertRect:f fromCoordinateSpace:screen.coordinateSpace];   // (in this bar: a Slide Over window's own is not at the screen's top)
         if (CGRectIsEmpty(f) || CGRectGetMinY(f) >= barH || CGRectGetMaxY(f) <= 0.0) continue;   // (not up in the bar: a window's own dots, lower down)
-        CGFloat mid = [fg convertPoint:CGPointMake(CGRectGetMidX(f), CGRectGetMidY(f)) fromCoordinateSpace:screen.coordinateSpace].x;
+        CGFloat mid = CGRectGetMidX(f);
         if (mid < 0.0 || mid > width) continue;
         MSBDNotchAdd(&z, rtl ? width - mid : mid, f.size.width / 2.0, kTitleGap * k);
     }
@@ -930,6 +931,42 @@ static void DMRinger18Init(void) {
 // their right) close up to the right edge, with the same spacing as elsewhere. Going back (unlocking) the icons slide back left as the clock returns.
 // (The earlier time stand-in, DMShowTimeProxy, is no longer shown: it needed the time's place seen before in the same status bar copy, and the
 // Lock Screen's copy had never had one, so on the M1 it never appeared.)
+// Not locked, a bar can be without the time for as long as it stands (no window engine: Split View's second half, a Slide Over window). The layout
+// that places the titles (-dm_layoutLogoBody) needs the time, so there they stayed where the app's bar had them when it last had it, at another
+// width, and lay over iPadOS's dots and status icons. The first title that reaches into the dots' zone (DMDotsNotchFor), or closer than a title gap
+// to the icons (iconsLead: where they start, ours with them; none: CGFLOAT_MAX), goes with every title after it, as titles without room go from
+// the end. They are looked at again at each such layout and are back where there is room; the layout with the clock places every title anew.
+MSBD_MENU_BAR_SHARED const void *kTitlesOffKey = &kTitlesOffKey;   // (the titles and their buttons taken away here)
+static void DMTitlesKeepClear(UIView *fg, BOOL rtl, CGFloat iconsLead, CGFloat k) {
+    NSArray<UIView *> *off = objc_getAssociatedObject(fg, kTitlesOffKey);
+    objc_setAssociatedObject(fg, kTitlesOffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (DMBarLockedNow()) return;   // (every title is hidden there, DMHideAppBarItemsOf)
+    for (UIView *v in off) v.hidden = NO;
+    const void *labels[] = { kAppLabelKey, kFileLabelKey, kEditLabelKey, kViewLabelKey, kGoLabelKey, kWinLabelKey, kDispLabelKey, kAudioLabelKey, kStripPrevIconKey, kStripNextIconKey, DM_AM_LABELS };
+    const void *buttons[] = { kAppButtonKey, kFileButtonKey, kEditButtonKey, kViewButtonKey, kGoButtonKey, kWinButtonKey, kDispButtonKey, kAudioButtonKey, kStripPrevButtonKey, kStripNextButtonKey, DM_AM_BUTTONS };
+    const void *pills[] = { kAppPillKey, kFilePillKey, kEditPillKey, kViewPillKey, kGoPillKey, kWinPillKey, kDispPillKey, kAudioPillKey, NULL, NULL, DM_AM_PILLS };
+    const size_t n = sizeof labels / sizeof labels[0];
+    MSBDNotch z = DMDotsNotchFor(fg, rtl, k);
+    double end = iconsLead < CGFLOAT_MAX ? iconsLead - kTitleGap * k : fg.bounds.size.width, from = DBL_MAX;
+    for (size_t i = 0; i < n; i++) {
+        UIView *l = objc_getAssociatedObject(fg, labels[i]);
+        if (!l || l.hidden) continue;
+        CGRect r = DMBarRect(fg, rtl, l.frame);
+        double lead = r.origin.x + 0.5, w = r.size.width - 1.0;   // (half a point each side: the titles stand on whole pixels)
+        if (lead + w > end || MSBDNotchSkip(&z, lead, w) != lead) from = MIN(from, r.origin.x);
+    }
+    if (from == DBL_MAX) return;   // (all clear)
+    NSMutableArray<UIView *> *gone = [NSMutableArray array];
+    for (size_t i = 0; i < n; i++) {
+        UIView *l = objc_getAssociatedObject(fg, labels[i]), *b = objc_getAssociatedObject(fg, buttons[i]);
+        if (!l || l.hidden || DMBarRect(fg, rtl, l.frame).origin.x < from - 0.5) continue;
+        l.hidden = YES; [gone addObject:l];
+        if (b) { b.hidden = YES; [gone addObject:b]; }
+        if (pills[i]) ((UIView *)objc_getAssociatedObject(fg, pills[i])).hidden = YES;
+    }
+    objc_setAssociatedObject(fg, kTitlesOffKey, gone, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[titles] %p has no time: %lu of its titles have no room from %.0f on (icons from %.0f, %d dots, width %.0f)", fg, (unsigned long)gone.count / 2, from, iconsLead < CGFLOAT_MAX ? iconsLead : -1.0, z.n, fg.bounds.size.width]);
+}
 // Returns whether it laid the copy out (a copy with no status icons region is left alone). (x in leading coordinates, DMBarRTL: in a right-to-left
 // language the icons close up to the left edge, ours on their right.)
 MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
@@ -937,8 +974,8 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
     ((UIView *)objc_getAssociatedObject(fg, kDateProxyKey)).hidden = YES;
     ((UIView *)objc_getAssociatedObject(fg, kClockButtonKey)).hidden = YES;
     UIView *trailing = DMTrailingContainer(fg);
-    if (!trailing) return NO;
     BOOL rtl = DMBarRTL(fg);
+    if (!trailing) { DMTitlesKeepClear(fg, rtl, CGFLOAT_MAX, DMBarItemScale(fg)); return NO; }
     UIImageView *spotIcon = objc_getAssociatedObject(fg, kSpotIconKey);
     UIButton *spotBtn = objc_getAssociatedObject(fg, kSpotButtonKey);
     CGFloat shift = 0.0;
@@ -987,6 +1024,7 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
         }
     }
     closeUp(kSSHIconKey, kSSHButtonKey);
+    DMTitlesKeepClear(fg, rtl, left, k);
     DMApplyBarItemColor(fg, DMBarItemColor(fg, nil), NO);   // (the icons that show here, in the status icons' colour: no time label on this copy)
     if (fabs(DMBarShiftOf(rtl, trailing.transform) - shift) < 0.5) return YES;
     BOOL onScreen = fg.window && !fg.window.hidden;
@@ -2049,6 +2087,15 @@ static NSArray<NSArray<UIView *> *> *DMCopiesByScreen(NSArray<UIView *> *visible
     }
     return order;
 }
+// Two copies can also stay side by side: Split View's halves, an app with a Slide Over window over it. iPadOS gives the time to the first half (the
+// app behind) only; the other bar has none and cannot draw the clock. Chosen by opacity alone such a bar kept or got the clock, and the one that
+// has the time stayed without: no clock and no Search icon anywhere after the halves changed places, nor over the app behind a Slide Over window.
+static BOOL DMCopyHasTime(UIView *fg) { UIView *c = DMLeadingContainer(fg); return c && DMFirstStringView(c); }
+static NSArray<UIView *> *DMCopiesWithTime(NSArray<UIView *> *group) {   // (none has it: all of them, as they are)
+    NSMutableArray *a = [NSMutableArray array];
+    for (UIView *fg in group) if (DMCopyHasTime(fg)) [a addObject:fg];
+    return a.count ? a : group;
+}
 static BOOL DMAnyScreenHasTwoCopies(NSArray<UIView *> *visible) {
     if (visible.count < 2) return NO;
     for (NSArray *g in DMCopiesByScreen(visible)) if (g.count >= 2) return YES;
@@ -2065,17 +2112,21 @@ static void DMSetClockSuppressed(UIView *fg, BOOL suppressed) {
     ((UIView *)objc_getAssociatedObject(fg, kSpotIconKey)).alpha = a;
     ((UIView *)objc_getAssociatedObject(fg, kSpotButtonKey)).alpha = a;
     if (timeL) timeL.alpha = a;
+    // (the clock is back: the copy is laid out again. A layout while it was hidden here -- a new minute, a key typed, the front app changing before
+    //  the other bar went -- counted no time and moved the icons and the date over its place; they stayed there, the time past the screen's edge
+    //  or the battery over the Search icon, until something else laid the copy out: a Slide Over window put away, 17.5.1)
+    if (!suppressed) [fg setNeedsLayout];
 }
 // Battery (layering audit F2): the link is for the crossfade (~0.3 s). A steady state with two copies visible (a window over a full-screen app,
 // the status bar over a game) kept it running every frame for as long as it lasted. Once the copies and their opacities have not changed for
 // 0.5 s the link pauses with the clock left where it is; the 0.25 s tick (DMStartClockBalanceIfNeeded) restarts it when anything changes and
 // gives the clock back when only one copy is left.
-static NSString *gBalanceSig = nil;          // the copies and their opacities as last seen
+static NSString *gBalanceSig = nil;          // the copies, their opacities and which of them have the time, as last seen
 static CFTimeInterval gBalanceSteadySince = 0;
 static BOOL gBalancePaused = NO;             // paused while steady (the clocks stay as they were balanced)
 static NSString *DMBalanceSignature(NSArray<UIView *> *visible) {
     NSMutableString *sig = [NSMutableString string];
-    for (UIView *fg in visible) [sig appendFormat:@"%p:%.2f;", fg, DMEffectiveAlpha(fg)];
+    for (UIView *fg in visible) [sig appendFormat:@"%p:%.2f:%d;", fg, DMEffectiveAlpha(fg), DMCopyHasTime(fg)];
     return sig;
 }
 static void DMClockBalanceRestore(void) {   // back to a single status bar: give the clock back
@@ -2094,11 +2145,12 @@ static void DMClockBalanceRestore(void) {   // back to a single status bar: give
     for (NSArray<UIView *> *group in DMCopiesByScreen(visible)) {
         UIScreen *sc = group[0].window.screen ?: [UIScreen mainScreen];
         if (group.count < 2) { DMSetClockSuppressed(group[0], NO); [gClockOwners removeObjectForKey:sc]; continue; }   // (alone on its screen: its own clock)
-        UIView *best = group[0];
-        for (UIView *fg in group) if (DMEffectiveAlpha(fg) > DMEffectiveAlpha(best)) best = fg;
+        NSArray<UIView *> *can = DMCopiesWithTime(group);   // (those that can draw it)
+        UIView *best = can[0];
+        for (UIView *fg in can) if (DMEffectiveAlpha(fg) > DMEffectiveAlpha(best)) best = fg;
         UIView *owner = [gClockOwners objectForKey:sc];
         // keep the current owner unless another copy is clearly more opaque (no flicker when they are level)
-        if (!owner || ![group containsObject:owner] || DMEffectiveAlpha(best) > DMEffectiveAlpha(owner) + 0.03) owner = best;
+        if (!owner || ![can containsObject:owner] || DMEffectiveAlpha(best) > DMEffectiveAlpha(owner) + 0.03) owner = best;
         if (owner != [gClockOwners objectForKey:sc]) { [gClockOwners setObject:owner forKey:sc]; DMLog([NSString stringWithFormat:@"[clock] two status bars: the clock is drawn by %p", owner]); }
         for (UIView *fg in group) DMSetClockSuppressed(fg, fg != owner);
     }

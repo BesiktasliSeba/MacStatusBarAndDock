@@ -195,8 +195,8 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - A Trash at its end, on for new installs (Show Trash in Dock in Settings > Dock). Drop files on it to move them to the Trash, a Dock app to take it out of the Dock, or a drive to eject it (iPadOS 16 to 18).
 - Haptic Touch menus get Force Quit, App Size and Add App to Folder on app icons, and a folder's menu lists its apps. Add App to Folder moves the app into a Home Screen folder or a new one, as a drag would, also from the App Library.
 - Menus that open from the Dock and the Downloads stack sit over their icon with the Mac's arrow pointing at it.
-- On iPadOS 15 to 17, icon themes such as SnowBoard's change Finder, Launchpad, Downloads, the Trash and Activity Monitor like any app icon. The identifiers are under [For theme makers](#for-theme-makers).
-- In Edit Home Screen, Finder, Launchpad, Downloads and the Trash jiggle with the other Dock icons and don't open when tapped. On iPadOS 15 to 17, SnowBoard's double-tap menu works on them too.
+- On iPadOS 15 to 18, icon themes such as SnowBoard's change Finder, Launchpad, Downloads, the Trash and Activity Monitor like any app icon. The identifiers are under [For theme makers](#for-theme-makers).
+- In Edit Home Screen, Finder, Launchpad, Downloads and the Trash jiggle with the other Dock icons and don't open when tapped. On iPadOS 15 to 18, SnowBoard's double-tap menu works on them too.
 
 ### Web Apps
 
@@ -353,7 +353,7 @@ On iPads with 2 or 3 GB of memory:
 
 ## For theme makers
 
-On iPadOS 15 to 17, SnowBoard and other engines that theme app icons can change the Dock's own items like any app icon. Name the pictures in the theme's IconBundles folder after these identifiers, for example `IconBundles/com.besiktasliseba.macstatusbar.trash-large.png`. Without a picture in the theme, an item keeps its own, shaped like your other icons.
+On iPadOS 15 to 18, SnowBoard and other engines that theme app icons can change the Dock's own items like any app icon. Name the pictures in the theme's IconBundles folder after these identifiers, for example `IconBundles/com.besiktasliseba.macstatusbar.trash-large.png`. Without a picture in the theme, an item keeps its own, shaped like your other icons.
 
 | Item | Identifier |
 |---|---|

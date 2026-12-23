@@ -87,7 +87,7 @@ check "  ... the decision from HomeAway.h, after SpringBoard's own handling; one
    && fn $X 'static void DMHomeAwayRun(' | grep -q 'dispatch_async(dispatch_get_main_queue(), ^{' && fn $X 'static void DMHomeAwayRun(' | grep -q 'DMMinimizeAllForHome();' \
    && fn $X 'static void DMHomeAwayRun(' | grep -q 'DMMinimizeNativeWindowsForHome();' \
    && fn $X '__attribute__((noinline)) static void DMMinimizeAllForHome(void) {' | grep -q 'DMRStripBurstBeginForViews(taking)' \
-   && fn $X 'static void DMMinimizeAllWindows(void) {' | grep -q 'DMRStripBurstBegin()' \
+   && fn $X 'static NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen) {' | grep -qF 'DMRStripBurstBeginForViews(taking)' \
    && grep -q 'DMMinimizeAllForHome();' ../statusbar/MSBDInputRouter.x \
    && grep -q 'DMSMMinimizeUnpinnedForHome(why);' ../statusbar/MSBDInputRouter.x \
    && fn $X '__attribute__((noinline)) static void DMHomeAwayLift(void) {' | grep -q 'DMHomeAwayOnce(CACurrentMediaTime(), &gHomeAwayLiftAt)' && fn $X '__attribute__((noinline)) static void DMHomeAwayPress(BOOL handled, BOOL coveredBefore) {' | grep -q 'DMHomeAwayOnce(CACurrentMediaTime(), &gHomeAwayPressAt)' \
@@ -164,7 +164,7 @@ for f in files:
         if t.startswith('}'): cur = None
 want = {
     'gHomeMinimizes': {'StatusBar.x:(file scope)', 'StatusBar.x:DMHomeAdaptMinimizes', 'StatusBar.x:DMHomeAwayPressCovered', 'StatusBar.x:DMHomeAwayRun', 'StatusBar.x:DMHomeAwayLift',
-                       'StatusBar.x:DMHomeAwayPress', 'StatusBar.x:DMHomeAwayDismissTap', 'StatusBar.x:DMHomeAwayScanKeys', 'StatusBar.x:DMLoadPrefs', 'StatusBar.x:DMTickBody',
+                       'StatusBar.x:DMHomeAwayPress', 'StatusBar.x:DMHomeAwayDismissTap', 'StatusBar.x:DMHomeAwayBarClick', 'StatusBar.x:DMHomeAwayScanKeys', 'StatusBar.x:DMLoadPrefs', 'StatusBar.x:DMTickBody',
                        'MSBDMacSwitcher.m:DMMSWHookHomeButton'},
     'gHomeAdapt': {'StatusBar.x:(file scope)', 'StatusBar.x:DMHomeAdaptMinimizes', 'StatusBar.x:DMHomeAwayRun', 'StatusBar.x:DMLoadPrefs'},
     'DMHomeAdaptMinimizes(': {'StatusBar.x:DMHomeAwayRun', 'SMHome.h:DMSMHomeKeepsDesktop', 'SMHome.h:DMSMHGOverDesk'},

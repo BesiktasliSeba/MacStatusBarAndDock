@@ -171,7 +171,7 @@ MSBD_INTERNAL char (*MSBDInputCore_kA5MinWatchedKey_ref(void));
 MSBD_INTERNAL void MSBDInputCore_DMA5HoldStageAt(UIView *stage, CGRect target, CFTimeInterval until);
 MSBD_INTERNAL BOOL MSBDInputCore_DMBeingSwitchedOff(void);
 MSBD_INTERNAL BOOL MSBDInputCore_DMCoverSheetShown(void);
-MSBD_INTERNAL BOOL MSBDInputCore_DMAutoHidePref(void);
+MSBD_INTERNAL void MSBDInputCore_DMAutoHideRefreshTimerIfStarted(void);
 MSBD_INTERNAL BOOL MSBDInputCore_DMAutoHideActive(void);
 MSBD_INTERNAL void MSBDInputCore_DMAutoHideTVSystemHover(UIHoverGestureRecognizer *g, BOOL inside);
 MSBD_INTERNAL void MSBDInputCore_DMAutoHideTVPointerOnIPad(void);
@@ -311,7 +311,7 @@ MSBD_INTERNAL BOOL MSBDInputCore_DMBarRevealPointerPull(void);
 #define DMA5HoldStageAt MSBDInputCore_DMA5HoldStageAt
 #define DMBeingSwitchedOff MSBDInputCore_DMBeingSwitchedOff
 #define DMCoverSheetShown MSBDInputCore_DMCoverSheetShown
-#define DMAutoHidePref MSBDInputCore_DMAutoHidePref
+#define DMAutoHideRefreshTimerIfStarted MSBDInputCore_DMAutoHideRefreshTimerIfStarted
 #define DMAutoHideActive MSBDInputCore_DMAutoHideActive
 #define DMAutoHideTVSystemHover MSBDInputCore_DMAutoHideTVSystemHover
 #define DMAutoHideTVPointerOnIPad MSBDInputCore_DMAutoHideTVPointerOnIPad

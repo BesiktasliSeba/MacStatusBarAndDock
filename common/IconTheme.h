@@ -13,7 +13,7 @@
 //
 // Safety: the shapes are checked once (classes, methods and their type strings, the data source protocol) and a probe icon runs SpringBoard's own
 // -[SBLeafIcon generateIconImageWithInfo:] / -unmaskedIconImageWithInfo: once: the path is on only when both come back with the probe's own
-// pictures. Otherwise, and on iPadOS 18 (KT 1 Nov: no theming there, our pictures stay), the callers draw their pictures themselves as before.
+// pictures. Otherwise (and on iPadOS 19 and later, where MSBDIconThemeOS is off), the callers draw their pictures themselves as before.
 #pragma once
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -255,6 +255,11 @@ __attribute__((unused)) static NSArray *MSBDIconFor(NSString *ident) {
     gMSBDIconsByID[ident] = @[icon, src];
     DMLog([NSString stringWithFormat:@"[icontheme] %@: an app icon of its own (%@)", ident, MSBDIconName(item)]);
     return gMSBDIconsByID[ident];
+}
+// The item's own picture as its view registered it, cut with SpringBoard's corner, no engine asked (IconThemeIDs.h MSBDIconChoseOwn).
+__attribute__((unused)) static UIImage *MSBDIconOwnPicture(MSBDIconItem item, CGSize size, CGFloat scale, CGFloat radius) {
+    MSBDIconDrawer d = item >= 0 && item < MSBDIconItemCount ? gMSBDIconDrawers[item] : nil;
+    return d ? d(size, scale, radius, YES) : nil;
 }
 // One identifier's picture from SpringBoard's chain (and the engine in it), and whether a theme made it (IconThemeIDs.h MSBDIconPick).
 __attribute__((unused)) static UIImage *MSBDIconAsk(NSArray *pair, MSBDIconImageInfo info, BOOL *themed) {

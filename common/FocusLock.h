@@ -9,6 +9,17 @@
 //          +appSwitcher, ...) and no initialiser that takes a string: a string there would be sent messages it does not answer. We take
 //          +activeTransientOverlay (a transient overlay over the apps is what our windows are), else +systemModalAlert. The lock it returns is a
 //          _BSCompoundAssertionAcquisitionReference: each holder invalidates its own.
+//          The Mac Switcher stands in for iPadOS's App Switcher and takes the App Switcher's own reason, +appSwitcher (what
+//          -[SBMainSwitcherControllerCoordinator _lockKeyboardFocusForSwitcherController:] locks with), else the overlays' (MSBDFocusLockSwitcher;
+//          1.9.3). Why it matters, read in 18.5's SpringBoard: each display has its own focus member, and with Stage Manager and a second display
+//          SBEmbeddedChamoisKeyboardFocusCoalition chooses between them each time a member asks or a lock changes
+//          (-updatePolicyForArbitrationRequestFromMember:reason:). A lock reason of strength 2 (+appSwitcher, +commandTab, +systemModalAlert,
+//          +controlCenter, +coverSheet) keeps its display against a display without one; with strength 1 or none on both sides, the display whose
+//          strength-1 reason is new since the last choice wins, else the member that asked. +activeTransientOverlay is strength 1, so a lock with it
+//          wins only while it is new: the other display's next request (its app asking the keyboard arbiter for the keys, its scene leaving or
+//          coming, the pointer moving there) takes the focus back. A second lock with the same reason taken while the first is held never counts as
+//          new: reasons are equal by name and strength (-[SBKeyboardFocusLockReason isEqual:]), so the display's preferences stay equal
+//          (-[SBKeyboardFocusCoalitionMember updateCoalitionPreferencesWithReason:] keeps the old object, its old time).
 // Anything missing or of another shape: nil, nothing is called (the field then simply gets no hardware keys while an app holds the focus).
 #pragma once
 #import <UIKit/UIKit.h>
@@ -41,22 +52,25 @@ __attribute__((unused)) static id MSBDFocusController(void) {
 }
 // The 18 reason's factories, in the order they are taken (one list for the lock and for its readiness check below).
 __attribute__((unused)) static NSArray<NSString *> *MSBDFocusReasonFactories18(void) { return @[@"activeTransientOverlay", @"systemModalAlert"]; }
-// The 18 reason object (see above), or nil.
-__attribute__((unused)) static id MSBDFocusLockReason18(void) {
+// The Mac Switcher's (the App Switcher's own reason first, see above; the overlays' after it, so a lock is still taken should it ever be gone).
+__attribute__((unused)) static NSArray<NSString *> *MSBDFocusReasonFactoriesSwitcher18(void) { return [@[@"appSwitcher"] arrayByAddingObjectsFromArray:MSBDFocusReasonFactories18()]; }
+// The 18 reason object: the first of factories that is there (see above), or nil. *name (optional): that factory.
+__attribute__((unused)) static id MSBDFocusLockReason18(NSArray<NSString *> *factories, NSString **name) {
+    if (name) *name = nil;
     Class rc = objc_getClass("SBKeyboardFocusLockReason");
     if (!rc) return nil;
-    for (NSString *f in MSBDFocusReasonFactories18()) {
+    for (NSString *f in factories) {
         SEL fs = NSSelectorFromString(f);
         Method fm = class_getClassMethod(rc, fs);
         if (!fm || ![MSBDFocusBareTypes(fm) isEqualToString:@"@@:"]) continue;
         id r = ((id (*)(id, SEL))objc_msgSend)((id)rc, fs);
-        if ([r isKindOfClass:rc]) return r;
+        if ([r isKindOfClass:rc]) { if (name) *name = f; return r; }
     }
     return nil;
 }
-// The lock for scene (the window's scene; the 15 call takes none). why names it in SpringBoard's own focus logs on 15-17. *how (optional) says
-// which call was made, for our log: "16", "15", "18", or nil when none fits.
-__attribute__((unused)) static id MSBDFocusLock(UIWindowScene *scene, NSString *why, NSString **how) {
+// The lock for scene (the window's scene; the 15 call takes none), its 18 reason the first there of reasons18. why names it in SpringBoard's own
+// focus logs on 15-17. *how (optional) says which call was made, for our log: "16", "15", "18 +<the reason>", or nil when none fits.
+__attribute__((unused)) static id MSBDFocusLockAs(UIWindowScene *scene, NSString *why, NSArray<NSString *> *reasons18, NSString **how) {
     if (how) *how = nil;
     id kfc = MSBDFocusController();
     if (!kfc) return nil;
@@ -67,12 +81,17 @@ __attribute__((unused)) static id MSBDFocusLock(UIWindowScene *scene, NSString *
         if (scene && MSBDFocusHas(kfc, s16, @"@@:@@")) { lock = ((id (*)(id, SEL, id, id))objc_msgSend)(kfc, s16, scene, why); if (how) *how = @"16"; }
         else if (MSBDFocusHas(kfc, s15, @"@@:@")) { lock = ((id (*)(id, SEL, id))objc_msgSend)(kfc, s15, why); if (how) *how = @"15"; }
         else if (scene && MSBDFocusHas(kfc, s18, @"@@:@@")) {
-            id reason = MSBDFocusLockReason18();
-            if (reason) { lock = ((id (*)(id, SEL, id, id))objc_msgSend)(kfc, s18, scene, reason); if (how) *how = @"18"; }
+            NSString *name = nil;
+            id reason = MSBDFocusLockReason18(reasons18, &name);
+            if (reason) { lock = ((id (*)(id, SEL, id, id))objc_msgSend)(kfc, s18, scene, reason); if (how) *how = [@"18 +" stringByAppendingString:name]; }
         }
     } @catch (NSException *e) { lock = nil; }
     return lock;
 }
+// The lock for one of our overlays (menus, panels, windows, a field being typed in): on 18 with the overlays' reason.
+__attribute__((unused)) static id MSBDFocusLock(UIWindowScene *scene, NSString *why, NSString **how) { return MSBDFocusLockAs(scene, why, MSBDFocusReasonFactories18(), how); }
+// The Mac Switcher's lock: on 18 with the App Switcher's own reason.
+__attribute__((unused)) static id MSBDFocusLockSwitcher(UIWindowScene *scene, NSString *why, NSString **how) { return MSBDFocusLockAs(scene, why, MSBDFocusReasonFactoriesSwitcher18(), how); }
 // Gives a lock back (nil: nothing).
 __attribute__((unused)) static void MSBDFocusUnlock(id lock) {
     if (lock && [lock respondsToSelector:@selector(invalidate)]) ((void (*)(id, SEL))objc_msgSend)(lock, @selector(invalidate));

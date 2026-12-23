@@ -363,7 +363,6 @@ MSBD_INTERNAL BOOL MSBDWinCore_DMWindowedLaunch(NSString *bundleID);
 MSBD_INTERNAL void MSBDWinCore_DMPresentMenu(UIButton *btn, const void *labelKey, const void *pillKey, NSArray *items);
 MSBD_INTERNAL BOOL MSBDWinCore_DMDesktopPointerTouch(UITouch *t, UIEvent *e);
 MSBD_INTERNAL void MSBDWinCore_DMDesktopAreaChanged(void);
-MSBD_INTERNAL NSUInteger MSBDWinCore_DMNativeVisibleWindowCount(void);
 MSBD_INTERNAL void MSBDWinCore_DMOpenNativeWindowMenu(UIButton *btn);
 MSBD_INTERNAL void MSBDWinCore_DMMinimizeActiveApp(void);
 MSBD_INTERNAL void MSBDWinCore_DMDotsApply(void);
@@ -717,7 +716,6 @@ MSBD_INTERNAL void MSBDWinCore_DMSnapForgetSMFront(void);
 #define DMPresentMenu MSBDWinCore_DMPresentMenu
 #define DMDesktopPointerTouch MSBDWinCore_DMDesktopPointerTouch
 #define DMDesktopAreaChanged MSBDWinCore_DMDesktopAreaChanged
-#define DMNativeVisibleWindowCount MSBDWinCore_DMNativeVisibleWindowCount
 #define DMOpenNativeWindowMenu MSBDWinCore_DMOpenNativeWindowMenu
 #define DMMinimizeActiveApp MSBDWinCore_DMMinimizeActiveApp
 #define DMDotsApply MSBDWinCore_DMDotsApply

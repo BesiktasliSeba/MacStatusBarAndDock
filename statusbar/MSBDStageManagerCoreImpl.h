@@ -66,7 +66,7 @@ MSBD_INTERNAL UIView * MSBDStageCore_DMMakeResizeGrip(void) { return DMMakeResiz
 MSBD_INTERNAL CGFloat MSBDStageCore_DMMenuBarHeight(void) { return DMMenuBarHeight(); }
 MSBD_INTERNAL UIView * MSBDStageCore_DMMenuHost(void) { return DMMenuHost(); }
 MSBD_INTERNAL void MSBDStageCore_DMMinimize(void) { DMMinimize(); }
-MSBD_INTERNAL void MSBDStageCore_DMMinimizeAllWindows(void) { DMMinimizeAllWindows(); }
+MSBD_INTERNAL NSUInteger MSBDStageCore_DMMinimizeAllWindowsOn(UIScreen *screen) { return DMMinimizeAllWindowsOn(screen); }
 MSBD_INTERNAL void MSBDStageCore_DMNativeTick(void) { DMNativeTick(); }
 MSBD_INTERNAL BOOL MSBDStageCore_DMNewOS(void) { return DMNewOS(); }
 MSBD_INTERNAL void MSBDStageCore_DMNoteAppQuitting(NSString *bid) { DMNoteAppQuitting(bid); }
@@ -121,7 +121,6 @@ MSBD_INTERNAL void MSBDStageCore_DMTitleTapAttach(UIView *bar, int kind) { DMTit
 MSBD_INTERNAL CGFloat MSBDStageCore_DMTopLimit(void) { return DMTopLimit(); }
 MSBD_INTERNAL void MSBDStageCore_DMUpdateFocusCatchers(void) { DMUpdateFocusCatchers(); }
 MSBD_INTERNAL CGRect MSBDStageCore_DMUsableArea(void) { return DMUsableArea(); }
-MSBD_INTERNAL NSUInteger MSBDStageCore_DMVisibleWindowCount(void) { return DMVisibleWindowCount(); }
 MSBD_INTERNAL void MSBDStageCore_DMWatchBarOverHidingApp(void) { DMWatchBarOverHidingApp(); }
 MSBD_INTERNAL void MSBDStageCore_DMWatchDockChanges(void) { DMWatchDockChanges(); }
 MSBD_INTERNAL void MSBDStageCore_DMWatchFitClosures(void) { DMWatchFitClosures(); }

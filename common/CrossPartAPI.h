@@ -1,5 +1,5 @@
 // CrossPartAPI.h -- Single canonical contract for every cross-library dlsym export in MacStatusBar&Dock (Wave 0 Pilot).
-// Declares all 64 main-line exports (KeyPilot's 3 V1 symbols + 61 inter-part symbols) and the 18 Dock exports of the
+// Declares all 65 main-line exports (KeyPilot's 3 V1 symbols + 62 inter-part symbols) and the 18 Dock exports of the
 // iPadOS 15 external desktop (MSBD_EXT15) with explicit default visibility so enabling -fvisibility=hidden in subsequent steps
 // cannot hide any cross-part or third-party entry point. Verified at package build time by tools/check-crosspart-exports.py.
 #pragma once
@@ -121,6 +121,8 @@ MSBD_EXPORT NSSet<NSString *> *MSBDAppsBeingQuit(void);
 MSBD_EXPORT BOOL MSBDFinderStackItemMenu(NSString *path, CGPoint sp, UIView *from, dispatch_block_t open, dispatch_block_t closeStack);
 // EXPORT: MacStatusBarCore MSBDFinderStackMenuIsOpen main
 MSBD_EXPORT BOOL MSBDFinderStackMenuIsOpen(void);
+// EXPORT: MacStatusBarCore MSBDDockHomeBarHome main
+MSBD_EXPORT int MSBDDockHomeBarHome(void);
 // EXPORT: MacStatusBarCore MSBDDockLevelAfterKeyboard main
 MSBD_EXPORT BOOL MSBDDockLevelAfterKeyboard(UIWindow *w, CGFloat level);
 // EXPORT: MacStatusBarCore MSBDFinderStackOpenFolder main

@@ -57,6 +57,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/MacPointerActive.h"
 #include "../common/MacPointerStatus.h"
 #include "../common/MacResizeCursor.h"
+#include "../common/BarAutoHide.h"
 #include "../common/PointerAnim.h"
 #include "../common/PointerFade.h"
 #include "../common/PointerRegion.h"
@@ -583,6 +584,7 @@ static void DMPointerDeviceApply(uint64_t attached) {   // (main queue)
         notify_set_state(tDevice, attached);
         notify_post("com.besiktasliseba.macpointer.device.changed");
         DMLog([NSString stringWithFormat:@"[pointer] trackpad or mouse attached: %llu", attached]);
+        DMAutoHideRefreshTimerIfStarted();   // (1.9.3: the auto-hide tick runs only with a pointer -- started or let go now, MSBDBarAHTickWanted)
     }
     DMPointerBridgeSchedule();   // (no pointer: the bridge ticks slowly; one attached: every 0.25 s again)
 }
@@ -865,13 +867,13 @@ static void DMPointerBridgeTick(void) {
     static CFTimeInterval lastShakeFollow = -10;
     if (CACurrentMediaTime() - lastShakeFollow > 1.9) { lastShakeFollow = CACurrentMediaTime(); DMPtrShakeFollow(gDMPtrShakeOn); }
 }
-// The bridge's pace (performance audit P4): every 0.25 s while a trackpad or mouse is attached (or the auto-hiding status bar is on), otherwise
-// once a second -- its per-tick work (orientation, front app, settings for MacPointer) matters only with a pointer, and the 2 s device check still
-// sees one being attached as soon as before.
+// The bridge's pace (performance audit P4): every 0.25 s while a trackpad or mouse is attached, otherwise once a second -- its per-tick work
+// (orientation, front app, settings for MacPointer) matters only with a pointer, and the 2 s device check still sees one being attached as soon as
+// before. (1.9.3: the auto-hiding status bar's setting alone no longer keeps it at 0.25 s: common/BarAutoHide.h MSBDPointerBridgePace.)
 static NSTimer *gDMPointerTimer = nil;
 static void DMPointerBridgeSchedule(void) {
     if (!gDMPointerTimer) return;   // (not started yet: DMPointerBridgeStart makes the first one)
-    NSTimeInterval want = (gDMPointerAttached || DMAutoHidePref()) ? 0.25 : 1.0;
+    NSTimeInterval want = MSBDPointerBridgePace(gDMPointerAttached);
     if (gDMPointerTimer.valid && fabs(gDMPointerTimer.timeInterval - want) < 0.01) return;
     [gDMPointerTimer invalidate];
     gDMPointerTimer = [NSTimer timerWithTimeInterval:want repeats:YES block:^(NSTimer *timer) { DMPointerBridgeTick(); }];

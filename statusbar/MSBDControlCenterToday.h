@@ -266,7 +266,7 @@ MSBD_INTERNAL CGFloat MSBDCCCore_DMMenuBarHeight(void);
 MSBD_INTERNAL CGFloat MSBDCCCore_DMMenuBarStockHeight(void);
 MSBD_INTERNAL UIColor * MSBDCCCore_DMMenuDividerColor(void);
 MSBD_INTERNAL CGFloat MSBDCCCore_DMMenuTextPt(void);
-MSBD_INTERNAL void MSBDCCCore_DMMinimizeAllWindows(void);
+MSBD_INTERNAL NSUInteger MSBDCCCore_DMMinimizeAllWindowsOn(UIScreen *screen);
 MSBD_INTERNAL void MSBDCCCore_DMOpenURL(NSString *urlString, NSString *tag);
 MSBD_INTERNAL CGFloat MSBDCCCore_DMPanelItemHeight(id it);
 MSBD_INTERNAL BOOL MSBDCCCore_DMPlainEngineLoaded(void);
@@ -548,7 +548,7 @@ MSBD_INTERNAL const void * MSBDCCCore_kLogoKey(void);
 #define DMMenuBarStockHeight MSBDCCCore_DMMenuBarStockHeight
 #define DMMenuDividerColor MSBDCCCore_DMMenuDividerColor
 #define DMMenuTextPt MSBDCCCore_DMMenuTextPt
-#define DMMinimizeAllWindows MSBDCCCore_DMMinimizeAllWindows
+#define DMMinimizeAllWindowsOn MSBDCCCore_DMMinimizeAllWindowsOn
 #define DMOpenURL MSBDCCCore_DMOpenURL
 #define DMPanelItemHeight MSBDCCCore_DMPanelItemHeight
 #define DMPlainEngineLoaded MSBDCCCore_DMPlainEngineLoaded

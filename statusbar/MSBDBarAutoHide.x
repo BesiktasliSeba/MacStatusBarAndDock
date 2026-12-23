@@ -857,8 +857,10 @@ static void DMAutoHideTick(void) {   // every 0.1 s
     CFTimeInterval leftAt = MAX(gSBLastExit, gSBZone == 3 || gSBZone == 0 ? gSBZoneAt : 0);
     if (!gSBHidden && !pointerAtBar && (!gOverlay || DMMenuOpenOnTV()) && now - leftAt > 0.7 && now - gSBRevealedAt > 1.0) DMStatusBarSetHidden(YES, @"the pointer left the bar");   // (1.8.7: a menu on a TV holds only the TV's)
 }
-// The 0.1 s tick only runs while the setting is on (off by default: then nothing of this runs at all). Switched off, it runs on for 1.5 s so the
-// bar, the windows and the tiles settle back (DMAutoHideTick's "off" transition), then stops. Checked at start and on every preferences change.
+// The 0.1 s tick only runs while the setting is on (off by default: then nothing of this runs at all) and, since 1.9.3, a trackpad or mouse is
+// attached (common/BarAutoHide.h MSBDBarAHTickWanted). Switched off or the pointer taken away, it runs on for 1.5 s so the bar, the windows and the
+// tiles settle back (DMAutoHideTick's "off" transition), then stops. Checked at start, on every preferences change, when a pointer comes or goes
+// (DMPointerDeviceApply) and every 5 s.
 static NSTimer *gAutoHideTimer = nil;
 // (1.8.8.4: and on while our Stage Manager engine's windows still wait to go back under the bar -- DMAutoHideSMRetop --, at most 10 s more. Turned on
 //  again meanwhile, DMAutoHideRefreshTimer has started a new tick, which takes any waiting switch on: this one stops at once, as before 1.8.8.4 -- left
@@ -867,6 +869,7 @@ static void DMAutoHideStopTimerLater(NSTimer *t, int waited) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((waited ? 0.5 : 1.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (gAutoHideTimer == t) return;   // (it is the running tick: nothing to stop)
         BOOL again = gAutoHideTimer != nil;   // (on again meanwhile: a new tick runs)
+        if (!again) DMAutoHideTick();   // (1.9.3: one look of its own before it stops. The tick sleeps with the screen: a pointer taken away just as the screen went off left the bar hidden, and no tick to show it)
         if (!again && gSMRetopPending >= 0 && waited < 20) { DMAutoHideStopTimerLater(t, waited + 1); return; }
         if (!again && gSMRetopPending >= 0) { gSMRetopPending = -1; DMLog(@"[autohide] setting off: Stage Manager's windows still could not be put under the bar after 10 s"); }
         [t invalidate]; DMLog(again ? @"[autohide] setting off: its tick stopped (on again: the new tick goes on)" : @"[autohide] setting off: its tick stopped");
@@ -874,13 +877,14 @@ static void DMAutoHideStopTimerLater(NSTimer *t, int waited) {
 }
 static void DMAutoHideRefreshTimer(void) {
     gAutoHideReadAt = -10;   // (read the preference again now)
-    BOOL on = DMAutoHidePref() || DMAutoHideTVSetting(DMAutoHideTVScreen());   // (1.8.7 row 14: a TV's own setting runs it too)
+    // (1.8.7 row 14: a TV's own setting runs it too; 1.9.3: either only with a pointer attached)
+    BOOL on = MSBDBarAHTickWanted(DMAutoHidePref(), DMAutoHideTVSetting(DMAutoHideTVScreen()), DMAutoHidePointerAttached());
     if (on && !gAutoHideTimer) {
         gAutoHideTimer = [NSTimer timerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *timer) { DMAutoHideTick(); }];
         [[NSRunLoop mainRunLoop] addTimer:gAutoHideTimer forMode:NSRunLoopCommonModes];
         DMGateTimer(gAutoHideTimer);
         if (gDMScreenOff) gAutoHideTimer.fireDate = [NSDate distantFuture];
-        DMLog(@"[autohide] setting on: its tick started");
+        DMLog(@"[autohide] setting on, a pointer attached: its tick started");
     } else if (!on && gAutoHideTimer) {
         NSTimer *t = gAutoHideTimer; gAutoHideTimer = nil;
         DMAutoHideStopTimerLater(t, 0);

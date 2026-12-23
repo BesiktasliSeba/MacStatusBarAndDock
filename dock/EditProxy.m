@@ -286,6 +286,11 @@ static void EPFollow(UIView *proxy, UIView *library) {
         want = CGRectMake(box.origin.x + r.origin.x - library.bounds.origin.x, box.origin.y + r.origin.y - library.bounds.origin.y, r.size.width, r.size.height);
     }
     EPFit(proxy, want, t);
+#if DEBUG
+    static CGRect said; if (!CGRectEqualToRect(said, want)) { said = want; DMLog([NSString stringWithFormat:@"[editmode] Launchpad's stand-in: library centre %@ bounds %@ transform %@, picture %@, wanted %@, ours centre %@ bounds %@ transform %@",
+        NSStringFromCGPoint(library.center), NSStringFromCGRect(library.bounds), NSStringFromCGAffineTransform(library.transform), NSStringFromCGRect([img isKindOfClass:[UIView class]] ? [img convertRect:img.bounds toView:library.superview] : CGRectZero),
+        NSStringFromCGRect(want), NSStringFromCGPoint(proxy.center), NSStringFromCGRect(proxy.bounds), NSStringFromCGAffineTransform(proxy.transform)]); }
+#endif
     proxy.layer.sublayerTransform = DMDockSideTurnFor(library);
     // (fitted at its rest size: under a resting pointer -- the Dock's link at rest -- the magnification is put back on it at once, else it waited for the
     //  pointer to move: review 1.8.4 L1-L4 L-1, with the hover held through UIKit's cancel, Dock.x DMDockHoverReapply)
@@ -362,6 +367,7 @@ void DMEditProxiesApply(UIView *platter, BOOL editing, BOOL animated, BOOL launc
         for (UIView *l in [EPChanged(platter, kEPLibraryKey, NO) allObjects]) EPUndoLibrary(l);
         [EPChanged(platter, kEPOursKey, NO) removeAllObjects]; [EPChanged(platter, kEPLibraryKey, NO) removeAllObjects];
     }
+    if (editing && !was) DMIconChoicesWatch();   // (SnowBoard's menu ends editing as it opens: a choice made in it comes after)
     if (!editing && was) DMIconThemeAskAgain(@"Edit Home Screen ended");   // (a per-icon choice made in SnowBoard's menu meanwhile: our views show it now)
     if (editing != was || logAlways) {
         DMLog([NSString stringWithFormat:@"[editmode] %@: Finder %@, Downloads %@, Trash %@, Launchpad %@ (model %@)", editing ? @"on" : @"off",

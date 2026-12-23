@@ -21,6 +21,15 @@ int main(void) { @autoreleasepool {
     T(MSBDTVDeskPull(0.4, YES, NO) < 0.2 && MSBDTVDeskPull(0.4, YES, NO) > 0.05 && MSBDTVDeskPull(-9, NO, YES) > -0.25 && MSBDTVDeskPull(9, YES, YES) < 1.25 && MSBDTVDeskPull(NAN, YES, YES) == 0, "... less and less where there is none, and past it");
     ok = YES; for (double x = -3; x < 3; x += 0.01) if (MSBDTVDeskPull(x + 0.01, NO, YES) < MSBDTVDeskPull(x, NO, YES)) ok = NO;
     T(ok, "... never backwards");
+    // a window moved by its box's transform: an app's fills its box, one of ours is a part of a holder as large as the display
+    CGSize R = CGSizeMake(3840, 2160); double k = 2.4; CGRect goal = CGRectMake(700, 500, 480, 300), in = CGRectMake(120, 60, 640, 400); CGPoint mid = CGPointMake(R.width / 2, R.height / 2);
+    MSBDTVOnto app = MSBDTVBoxOnto(CGRectMake(0, 0, 960, 600), CGSizeMake(960, 600), CGPointMake(2000, 1000), goal);
+    T(app.s == 0.5 && app.tx == 940 - 2000 && app.ty == 650 - 1000, "an app's window: its box is the window");
+    CGSize holder = CGSizeMake(R.width / k, R.height / k); MSBDTVOnto o = MSBDTVBoxOnto(in, holder, mid, goal);
+    double left = mid.x + o.tx + o.s * (in.origin.x - holder.width / 2), top = mid.y + o.ty + o.s * (in.origin.y - holder.height / 2);
+    T(fabs(o.s - 0.75) < 1e-9 && fabs(left - goal.origin.x) < 1e-6 && fabs(top - goal.origin.y) < 1e-6 && fabs(o.s * in.size.width - goal.size.width) < 1e-6 && fabs(o.s * in.size.height - goal.size.height) < 1e-6, "one of ours: the window itself lands on its tile, not its holder");
+    CGRect home = MSBDTVBoxHome(in, holder, mid, k); MSBDTVOnto rest = MSBDTVBoxOnto(in, holder, mid, home);
+    T(fabs(home.origin.x - 288) < 1e-6 && fabs(home.origin.y - 144) < 1e-6 && fabs(home.size.width - 1536) < 1e-6 && fabs(rest.s - k) < 1e-9 && fabs(rest.tx) < 1e-6 && fabs(rest.ty) < 1e-6, "... and goes back to where it stood");
     // stored
     NSDictionary *s = MSBDTVDesksStored(nil, @"A", four), *t = MSBDTVDesksStored(s, @"B", MSBDTVDesksMake(2, 1));
     MSBDTVDesks a = MSBDTVDesksRead(t, @"A"), b = MSBDTVDesksRead(t, @"B"), c = MSBDTVDesksRead(t, @"C");

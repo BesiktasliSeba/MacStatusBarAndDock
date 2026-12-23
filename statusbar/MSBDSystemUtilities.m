@@ -98,7 +98,7 @@ enum { DMEngineNone = 0 };
 #define DMQuitPurgeFromCmdTab MSBDCoreQuitPurgeFromCmdTab
 #define DMFullScreenAppInFront MSBDCoreFullScreenAppInFront
 #define DMMinimize MSBDCoreMinimize
-#define DMMinimizeAllWindows MSBDCoreMinimizeAllWindows
+#define DMMinimizeAllWindowsOn MSBDCoreMinimizeAllWindowsOn
 #define DMSurfaceWindowForApp MSBDCoreSurfaceWindowForApp
 #define DMSpotlightShown MSBDCoreSpotlightShown
 #define DMSwitcherVisible MSBDCoreSwitcherVisible
@@ -3342,7 +3342,7 @@ static UIView *DMSpotHost(void) {   // (where a question or a panel opens: the m
 static void DMSpotShowDesktop(void) {
     DM_FEATURE_MARK("spotlight-show-desktop");
     NSUInteger natives = 0;
-    DMMinimizeAllWindows();
+    DMMinimizeAllWindowsOn(nil);   // (every display, as before: Show Desktop puts every window aside -- Minimize All Windows takes one display's)
     for (DMNativeWindow *w in [MSBDCoreNativeWindows() copy]) if (!w.hidden && w.superview) { [w minimize]; natives++; }
     BOOL fullScreen = DMFrontApp() && DMFullScreenAppInFront();
     if (fullScreen) DMMinimize();

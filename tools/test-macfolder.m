@@ -39,13 +39,16 @@ static int gDesktopFolderFrom;
 #endif
 
 // ---- an app's icon (SpringBoard's +[UIImage _applicationIconImageForBundleIdentifier:format:scale:]: a stand-in, one colour per app)
-static int gMFAppIcons;
-static UIColor *MFAppColor(NSString *bid) { return [bid hasSuffix:@"two"] ? [UIColor colorWithRed:0.2 green:0.8 blue:0.3 alpha:1] : [UIColor colorWithRed:0.96 green:0.2 blue:0.36 alpha:1]; }
+static int gMFAppIcons, gMFFormats[3];   // (E33: the sizes asked for -- format 0 the small icon, 29 pt; 2 the Home Screen's, 60 pt)
+static CGFloat gMFSmallPt = 29.0;      // (the small icon's side: 12 stands for an iPadOS whose small size is less than shown)
+static BOOL gMFAppAfterTheme;   // (a theme refresh changed the app's icon: green now, was red)
+static UIColor *MFAppColor(NSString *bid) { if (gMFAppAfterTheme) return [UIColor colorWithRed:0.2 green:0.8 blue:0.3 alpha:1]; return [bid hasSuffix:@"two"] ? [UIColor colorWithRed:0.2 green:0.8 blue:0.3 alpha:1] : [UIColor colorWithRed:0.96 green:0.2 blue:0.36 alpha:1]; }
 static id MFAppIcon(id self, SEL _cmd, NSString *bid, int format, CGFloat scale) {
-    gMFAppIcons++;
+    gMFAppIcons++; if (format >= 0 && format <= 2) gMFFormats[format]++;
+    CGFloat pt = format == 0 ? gMFSmallPt : 60.0;
     UIGraphicsImageRendererFormat *f = [UIGraphicsImageRendererFormat preferredFormat]; f.scale = scale;
-    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(60, 60) format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {
-        [MFAppColor(bid) setFill]; UIRectFill(CGRectMake(0, 0, 60, 60));
+    return [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(pt, pt) format:f] imageWithActions:^(UIGraphicsImageRendererContext *c) {
+        [MFAppColor(bid) setFill]; UIRectFill(CGRectMake(0, 0, pt, pt));
     }];
 }
 
@@ -193,12 +196,30 @@ static void MFScenario(NSString *s) {
         MFCheck(ti && best && ti == DMFinderIcon(txt, side) && CGSizeEqualToSize(ti.size, best.size) && [MFShown(ti, side).px isEqualToData:MFShown(best, side).px], @"a file: its type's icon, as before");
         int paints = gMFPaints; DMFinderIcon(txt, side);
         MFCheck(gMFPaints == paints, @"... and no folder drawn for it");
+    } else if ([s isEqualToString:@"appicon"]) {   // E33: an app in Applications -- its icon from the small size in the list's 18 pt rows
+        NSString *top = [tmp stringByAppendingPathComponent:[NSString stringWithFormat:@"mf-%d", getpid()]], *app = [top stringByAppendingPathComponent:@"Example.app"], *app2 = [top stringByAppendingPathComponent:@"Other.app"];
+        for (NSString *a in @[app, app2]) {
+            [[NSFileManager defaultManager] createDirectoryAtPath:a withIntermediateDirectories:YES attributes:nil error:nil];
+            [@{ @"CFBundleIdentifier": @"com.example.one" } writeToFile:[a stringByAppendingPathComponent:@"Info.plist"] atomically:YES];
+        }
+        const CGFloat sides[] = { 18, 29, 30, 56, 128 }; const int want[] = { 0, 0, 2, 2, 2 };
+        for (size_t i = 0; i < 5; i++) {
+            memset(gMFFormats, 0, sizeof gMFFormats);
+            UIImage *a = DMFinderIcon(MFItem(app, YES), sides[i]);
+            MFCheck(a && gMFFormats[want[i]] == 1 && gMFFormats[2 - want[i]] == 0 && (want[i] ? a.size.width == 60.0 : (a.size.width == 29.0 && a.size.width >= sides[i])),
+                    [NSString stringWithFormat:@"an app shown at %.0f pt: asked once, at the %@ size (%.0f pt wide)", sides[i], want[i] ? @"Home Screen's" : @"small", a.size.width]);
+        }
+        gMFSmallPt = 12.0; memset(gMFFormats, 0, sizeof gMFFormats);   // (an iPadOS whose small icon is narrower than the row: another app's path, so nothing is cached)
+        UIImage *b = DMFinderIcon(MFItem(app2, YES), 18);
+        MFCheck(b && b.size.width == 60.0 && gMFFormats[0] == 1 && gMFFormats[2] == 1, [NSString stringWithFormat:@"a small icon narrower than the 18 pt row (12 pt) is not used: the Home Screen's, as before (%.0f pt)", b.size.width]);
+        gMFSmallPt = 29.0;
+        [[NSFileManager defaultManager] removeItemAtPath:top error:nil];
     } else if ([s isEqualToString:@"appfolder"]) {   // an app's folder in On My iPad: the macOS folder with the app's icon on its front
         const CGFloat sides[] = { 18, 56, 128 };
         for (size_t i = 0; i < 3; i++) {
             CGFloat side = sides[i];
             DMFinderItem *it = MFItem([tmp stringByAppendingPathComponent:@"5F3A-UUID"], YES); it.appFolder = @"com.example.one"; it.display = @"Example";
-            int icons = gMFAppIcons, paints = gMFPaints;
+            int icons = gMFAppIcons, paints = gMFPaints; memset(gMFFormats, 0, sizeof gMFFormats);
             UIImage *a = DMFinderIcon(it, side), *plain = DMFinderIcon(MFItem([tmp stringByAppendingPathComponent:@"Projects"], YES), side);
             MFCheck(a && CGSizeEqualToSize(a.size, CGSizeMake(side, side)), [NSString stringWithFormat:@"%.0f pt: an app's folder is the folder's square (%.1f x %.1f)", side, a.size.width, a.size.height]);
             MFPix p = MFPixels(a), q = MFPixels(plain);
@@ -222,6 +243,8 @@ static void MFScenario(NSString *s) {
             }
             MFCheck(reach == 4, [NSString stringWithFormat:@"%.0f pt: the app's icon fills its box, 92 of 256 wide and high (its colour at the middle of each side, pixels %ld..%ld x %ld..%ld: %d of 4)", side, x0, x1, y0, y1, reach]);
             MFCheck(MFClearLine(MFShown(a, side)) == -1, [NSString stringWithFormat:@"%.0f pt: no clear line across an app's folder either", side]);
+            const int wantFormat[] = { 0, 0, 2 };   // (the app's icon is drawn 92 of 256: 6.5, 20.1 and 46 pt -- the small icon up to 29 pt, E33)
+            MFCheck(gMFFormats[wantFormat[i]] > 0 && gMFFormats[2 - wantFormat[i]] == 0, [NSString stringWithFormat:@"%.0f pt: the app's icon on it (%.1f pt) asked at the %@ size", side, side * 92.0 / 256.0, wantFormat[i] ? @"Home Screen's" : @"small"]);
             UIImage *again = DMFinderIcon(it, side);
             MFCheck(again == a && gMFAppIcons == icons + 1 && gMFPaints <= paints + 1, [NSString stringWithFormat:@"%.0f pt: made once per app and side (app icon asked %d time(s), folder drawn %d time(s))", side, gMFAppIcons - icons, gMFPaints - paints]);
             DMFinderItem *two = MFItem([tmp stringByAppendingPathComponent:@"9C1B-UUID"], YES); two.appFolder = @"com.example.two";
@@ -229,6 +252,25 @@ static void MFScenario(NSString *s) {
             unsigned char *d = r.px ? (unsigned char *)r.px.mutableBytes + ((size_t)cy * r.w + (size_t)cx) * 4 : NULL;
             MFCheck(b != a && d && d[1] > 150 && d[0] < 100, [NSString stringWithFormat:@"%.0f pt: another app's folder has its own icon on it", side]);
         }
+    } else if ([s isEqualToString:@"appfolderrefresh"]) {   // a theme engine's refresh (SnowBoard's refreshComplete): an app's folder is made again with the new icon
+        CGFloat side = 56.0;
+        DMFinderItem *it = MFItem([tmp stringByAppendingPathComponent:@"5F3A-UUID"], YES); it.appFolder = @"com.example.one";
+        UIImage *a = DMFinderIcon(it, side);
+        MFPix pa = MFPixels(a); double k = pa.w / 256.0; long cx = lround(130.5 * k), cy = lround(140.75 * k);
+        unsigned char *c0 = pa.px ? (unsigned char *)pa.px.mutableBytes + ((size_t)cy * pa.w + (size_t)cx) * 4 : NULL;
+        MFCheck(c0 && c0[0] > 200 && c0[1] < 90, [NSString stringWithFormat:@"before the refresh: the app's icon on its folder is the app's first icon (%d,%d,%d)", c0 ? c0[0] : -1, c0 ? c0[1] : -1, c0 ? c0[2] : -1]);
+        int icons = gMFAppIcons;
+        gMFAppAfterTheme = YES;   // (the engine now hands back the new icon)
+        *MSBDFinderAppIconGenPtr() += 1;   // (as DMDesktopCornerWatch does on com.spark.snowboard.refreshComplete)
+        UIImage *b = DMFinderIcon(it, side);
+        MFPix pb = MFPixels(b);
+        unsigned char *c1 = pb.px ? (unsigned char *)pb.px.mutableBytes + ((size_t)cy * pb.w + (size_t)cx) * 4 : NULL;
+        MFCheck(b != a && gMFAppIcons == icons + 1 && c1 && c1[1] > 150 && c1[0] < 100,
+                [NSString stringWithFormat:@"after the refresh: the app's folder has the new icon (asked %d time(s), colour %d,%d,%d)", gMFAppIcons - icons, c1 ? c1[0] : -1, c1 ? c1[1] : -1, c1 ? c1[2] : -1]);
+        DMFinderItem *plain = MFItem([tmp stringByAppendingPathComponent:@"Projects"], YES);
+        int paints = gMFPaints;
+        UIImage *p = DMFinderIcon(plain, side), *p2 = DMFinderIcon(plain, side);
+        MFCheck(p && p == p2 && gMFPaints == paints, @"a plain folder is not drawn again by the refresh");
     } else if ([s isEqualToString:@"look"]) {   // the macOS folder: its blues where the painter puts them, clear around it
         NSString *d = MFLook(MFDesktop(256)), *f = MFLook(DMFinderIcon(MFItem([tmp stringByAppendingPathComponent:@"Projects"], YES), 256));
         MFCheck(!d, [NSString stringWithFormat:@"the desktop's folder at 256 pt: the macOS folder's tab, back and front colours, clear around it%@", d ? [@" -- " stringByAppendingString:d] : @""]);
@@ -291,7 +333,7 @@ int main(int argc, char **argv) {
         if (!m) class_addMethod(object_getClass([UIImage class]), NSSelectorFromString(@"_applicationIconImageForBundleIdentifier:format:scale:"), (IMP)MFAppIcon, "@@:@id");
         gMFLog = [NSMutableArray array]; gMSBDStubLogHook = MFLogLine; gMSBDTestDrawFolderObserver = MFNotePaint;
         NSString *s = argc > 1 ? @(argv[1]) : @"list";
-        if ([s isEqualToString:@"list"]) { printf("same\nnoline\nlook\ncache\nkinds\nappfolder\n"); return 0; }
+        if ([s isEqualToString:@"list"]) { printf("same\nnoline\nlook\ncache\nkinds\nappfolder\nappfolderrefresh\nappicon\n"); return 0; }
         if ([s isEqualToString:@"png"] && argc > 3) return MFSavePNG(DMFinderIcon(MFItem(@"/tmp/Projects", YES), atof(argv[2])), @(argv[3])) ? 0 : 1;
         if ([s isEqualToString:@"pngapp"] && argc > 3) { DMFinderItem *it = MFItem(@"/tmp/5F3A", YES); it.appFolder = @"com.example.one"; return MFSavePNG(DMFinderIcon(it, atof(argv[2])), @(argv[3])) ? 0 : 1; }
         if ([s isEqualToString:@"sheet"] && argc > 4) {   // sheet <out> <side> <png>...: each picture in a side x side box (aspect fit), on a light and a dark row, 2x

@@ -187,6 +187,8 @@ int main(void) {
             { @"remove with a non-id", @{ @"id": kRID, @"verb": @"remove", @"at": @(now), @"args": @{ @"app": @"com.apple.mobilesafari" } } },
             { @"icon outside the inbox", @{ @"id": kRID, @"verb": @"icon", @"at": @(now), @"args": @{ @"app": kA, @"png": @"/var/mobile/x.png" } } },
             { @"icon with .. in its path", @{ @"id": kRID, @"verb": @"icon", @"at": @(now), @"args": @{ @"app": kA, @"png": @kMSBDWebAppIconInbox "/../0123456789abcdef0123456789abcd.png" } } },
+            { @"452: links look (the root helper's own word)", @{ @"id": kRID, @"verb": @"links", @"at": @(now), @"args": @{ @"do": @"look" } } },
+            { @"452: links without on or off", @{ @"id": kRID, @"verb": @"links", @"at": @(now) } },
             { @"args not a dictionary", @{ @"id": kRID, @"verb": @"list", @"at": @(now), @"args": @[] } },
             { @"WA6: icon from somewhere that isn't the site", @{ @"id": kRID, @"verb": @"icon", @"at": @(now), @"args": @{ @"app": kA, @"from": @"web" } } },
             { @"291d: a pending registration with a picture as well", @{ @"id": kRID, @"verb": @"icon", @"at": @(now), @"args": @{ @"app": kA, @"from": @"pending", @"png": @kMSBDWebAppIconInbox "/0123456789abcdef0123456789abcdef.png" } } },

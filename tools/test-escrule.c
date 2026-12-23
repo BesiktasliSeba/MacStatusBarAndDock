@@ -36,6 +36,20 @@ int main(void) {
     Expect("Esc with Cmd, Ctrl or Alt: a shortcut, not ours", MSBDEscEndsTyping(s), 0);
     s = Base(); s.typing = 0;
     Expect("nothing typing: nothing to end", MSBDEscEndsTyping(s), 0);
+    // which window is typed in: { scene, key window, its first responder }
+    MSBDEscWindow one[] = { { 0, 0, MSBDEscNobody }, { 0, 1, MSBDEscText } };
+    Expect("the key window's text input", MSBDEscTypingWindow(one, 2), 1);
+    MSBDEscWindow sheet[] = { { 0, 0, MSBDEscText }, { 0, 1, MSBDEscText } };
+    Expect("a sheet's name field over a page that keeps its own cursor: the sheet's", MSBDEscTypingWindow(sheet, 2), 1);
+    MSBDEscWindow plain[] = { { 0, 0, MSBDEscText }, { 0, 1, MSBDEscOther } };
+    Expect("a sheet without a cursor over such a page: nobody types", MSBDEscTypingWindow(plain, 2), -1);
+    MSBDEscWindow idle[] = { { 0, 0, MSBDEscText }, { 0, 1, MSBDEscNobody } };
+    Expect("a key window where nothing has the keys: the text input elsewhere, as before", MSBDEscTypingWindow(idle, 2), 0);
+    MSBDEscWindow nokey[] = { { 0, 0, MSBDEscNobody }, { 0, 0, MSBDEscText }, { 0, 0, MSBDEscText } };
+    Expect("no key window: the first text input, as before", MSBDEscTypingWindow(nokey, 3), 1);
+    MSBDEscWindow two[] = { { 0, 1, MSBDEscOther }, { 1, 0, MSBDEscText } };
+    Expect("another window of the app (its own scene) is typed in: found, as before", MSBDEscTypingWindow(two, 2), 1);
+    Expect("no windows: nobody", MSBDEscTypingWindow(two, 0), -1);
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

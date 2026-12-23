@@ -1011,6 +1011,7 @@ static BOOL gOverviewUp;   // (the overview of all windows is open: Ext15Overvie
 static MSBDTVDesks gTVDesks = { 1, 0 };   // (the display's desktops and the one that is shown: Ext15Desks.h)
 static void XOverviewEnd(NSString *why, BOOL animated);   // (it closes before a window comes, goes or moves)
 static void XOverviewSecond(void);
+static void XOwnWindowsPointerGone(void);   // (our own windows here step back when the pointer leaves: Ext15OwnWindows.h)
 static BOOL gLayerDrag;   // (the press that is down was taken by one of them: its moves and its release are too)
 static void XCursorHover(CGPoint p) {
     if (XLayerTakes(XLayerMove, p, nil)) return;
@@ -1307,19 +1308,18 @@ static void XShowControlCenterOnTV(void); static BOOL XInSystemHolder(CGPoint tv
 static void XBoxToFront(UIView *box);
 static BOOL XBannerPortalClick(CGPoint tvPoint);
 static NSString *gTVActiveBundle;   // (the TV's active app: with XFocusScene below)
-// The TV Dock's Finder icon (owner, 2 Oct). Finder's windows are native windows of ours, all in ONE layer window on the iPad's screen
-// (NativeWindow.h, gNativeLayer), laid out for the iPad's desktop: today they cannot live on the TV, so a click brings Finder forward ON THE
-// IPAD (the iPad Dock icon's own path: open windows come forward, a minimized one comes back, none -> a new window). See tv-oct.md for what
-// a TV Finder would take.
+// The TV Dock's Finder icon (owner, 2 Oct). Finder's windows are native windows of ours. One asked for here is shown here, in a holder of this
+// desktop (statusbar/MSBDNativeWindowDisplay.h, Ext15OwnWindows.h): the icon's click is the iPad Dock icon's own path -- Finder's windows HERE come
+// forward, one put away here comes back, none -> a new window here. The click's time is what says "asked on the TV" (MSBExt15AskedOnTV).
 static void XHintOnTV(NSString *text);
 static void XFinderFromTV(void) {
     XClosePanel(@"Finder");
-    XL(@"[ext15] TV Dock: Finder -> forward on the iPad (native windows live on the iPad's screen)");
+    gTVMenuClickAt = CACurrentMediaTime();
+    XL(@"[ext15] TV Dock: Finder, on the TV");
     notify_post("com.besiktasliseba.macstatusbar.finder.dock");
-    XHintOnTV(@"Finder opens on the iPad");
 }
-// Any other window of our own opened from the TV -- a place in its Go menu, New Finder Window, Activity Monitor -- opens on the iPad too, and nothing on the
-// TV said so. Called by -[DMNativeWindow show]; only within a second and a half of a click in a menu on the TV (the row runs after the menu's close).
+// A window of our own that already is on the iPad and is asked for from the TV -- Activity Monitor open there, say -- comes forward on the iPad, and the TV
+// says so. Called by -[DMNativeWindow show] for a window it shows on the iPad; only within a second and a half of a click on the TV (a menu's row runs after the menu's close).
 void MSBExt15OwnWindowShown(NSString *appName) {
     if (!gOnTV || CACurrentMediaTime() - gTVMenuClickAt > 1.5) return;
     gTVMenuClickAt = 0;
@@ -2285,6 +2285,7 @@ static void XLeaveTV(double xFraction) {
     gShield.hidden = YES; gShield = nil;
     XLightsCursorGone();
     XOverviewEnd(@"the pointer leaves the display", YES);
+    XOwnWindowsPointerGone();
     XPanelKeys();
     XChromePointerGone();
     XDockPointerGone();   // (a finger on the iPad takes the pointer back from anywhere, also from over the Dock)
@@ -2733,12 +2734,38 @@ static id XResPreferSDR(NSArray *modes, id picked, id cur, id pref, long w, long
     }
     return best ?: picked;
 }
+// The bits a mode sends for one point of the picture, by its description (fmt:YCbCr422_PQ_12bit: 2 x 12 = 24), 0 when it cannot be read. Pure.
+static double XModeBits(NSString *desc) {
+    NSRange r = [desc rangeOfString:@"fmt:"];
+    NSString *f = r.location == NSNotFound ? nil : [[desc substringFromIndex:NSMaxRange(r)] componentsSeparatedByString:@" "].firstObject; int depth = 0;
+    for (NSString *part in [f componentsSeparatedByString:@"_"]) if ([part hasSuffix:@"bit"]) depth = part.intValue;
+    return depth * ([f hasPrefix:@"YCbCr420"] ? 1.5 : [f hasPrefix:@"YCbCr422"] ? 2 : [f hasPrefix:@"YCbCr444"] || [f hasPrefix:@"RGB"] ? 3 : 0);
+}
+// iPadOS takes an HDR mode by itself on a display that has one, and our SDR desktop then looks washed out there. Its SDR twin: the same size and rate,
+// and no more bits for a point than the HDR mode sends, which came up on this very cable and adapter. Colour for every point (4:4:4, RGB) before
+// 4:2:2 before 4:2:0, the HDR mode's own range first. nil: not an HDR mode, or no such twin (it stays then). Pure (tools/test-ext15res.sh).
+static id XResSDRTwin(NSArray *modes, id hdr) {
+    NSString *name = [hdr description];
+    if (!hdr || !XModeDescIsHDR(name)) return nil;
+    SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
+    long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+    id best = nil; double bestScore = -1;
+    for (id m in modes) {
+        NSString *d = [m description]; double bits = XModeBits(d);
+        if (len(m, sw) != len(hdr, sw) || len(m, sh) != len(hdr, sh) || fabs(XModeHz(m) - XModeHz(hdr)) > 0.6 || XModeDescIsHDR(d) || bits <= 0 || bits > XModeBits(name)) continue;
+        double score = ([d containsString:@"YCbCr420"] ? 0 : [d containsString:@"YCbCr422"] ? 100 : 200) + bits + ([d containsString:@"range:full"] == [name containsString:@"range:full"] ? 0.5 : 0);
+        if (score > bestScore) { best = m; bestScore = score; }
+    }
+    return best;
+}
 static id XResPick(NSArray *modes, id cur, id pref, BOOL want1080, NSString *origDesc, NSString **why) {
     SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
     long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
     long cw = [cur respondsToSelector:sw] ? len(cur, sw) : 0, ch = [cur respondsToSelector:sh] ? len(cur, sh) : 0;
     long pw = [pref respondsToSelector:sw] ? len(pref, sw) : 0, ph = [pref respondsToSelector:sh] ? len(pref, sh) : 0;
     long w = 1920, h = 1080;
+    id twin = (want1080 ? cw == 1920 : pw > 0 && ph > 0 && cw == pw && ch == ph) ? XResSDRTwin(modes, cur) : nil;
+    if (twin) { *why = @"the size is right, the mode is HDR: its SDR twin"; return twin; }
     if (want1080) {
         if (cw == 1920) { *why = @"already 1920 wide"; return nil; }
         if (w > (pw > 0 ? pw : cw)) { *why = pw > 0 ? @"1080p is wider than the TV's preferred mode" : @"no preferred mode, and 1080p is wider than now"; return nil; }
@@ -2764,22 +2791,30 @@ static id XResPick(NSArray *modes, id cur, id pref, BOOL want1080, NSString *ori
     }
     if (own && !exact && w < 3840) want = own;   // (below 4K the TV's own preferred mode or its format, not the first or the current format: 2 Dec,
                                                  //  the first 1920 x 1080 mode listed for the 1080p TV was YCbCr422_PQ_12bit, an HDR format)
-    // (a 4K TV: iPadOS's own mode as it is, HDR or not. It came up at the plug-in on this very cable and adapter; another 4K mode can need nearly
+    // (a 4K TV: iPadOS's own mode, or its SDR twin. It came up at the plug-in on this very cable and adapter; another 4K mode can need nearly
     //  all the link carries, and which one it was depended on whether SpringBoard had started again since)
     if (!want1080 && !exact && listed && w >= 3840) { want = own; exact = YES; }
     if (want && !exact) {   // (not the TV's own first-seen mode, which is a way back, not a pick)
         id sdr = XResPreferSDR(modes, want, cur, pref, w, h, fmt, prefFmt);
         if (sdr != want) { want = sdr; *why = [NSString stringWithFormat:@"%ld x %ld, the SDR mode at the TV's own rate", w, h]; return want; }
     }
+    twin = exact ? XResSDRTwin(modes, want) : nil;
+    if (twin) { *why = [NSString stringWithFormat:@"%ld x %ld, the SDR twin of the TV's own mode", w, h]; return twin; }
     *why = want ? [NSString stringWithFormat:@"%ld x %ld", w, h] : [NSString stringWithFormat:@"no %ld x %ld mode", w, h];
     return want;
 }
-// Nothing chosen in the Display menu yet: the desktop asks for no mode. iPadOS took one that came up; another can be more than the adapter or the cable
-// carries. The one switch then is back to that first mode (a choice that was tried and not kept). Pure (tools/test-ext15res.sh).
+// Nothing chosen in the Display menu yet: the desktop keeps the mode iPadOS took, which came up; another can be more than the adapter or the cable
+// carries. Two switches only: from an HDR mode to its SDR twin (XResHome), and back from a choice that was tried and not kept. Pure (tools/test-ext15res.sh).
 static id XResFirst(NSArray *modes, id cur, NSString *first) {
     if (!first.length || [[cur description] isEqualToString:first]) return nil;
-    for (id m in modes) if ([[m description] isEqualToString:first]) return m;
-    return nil;
+    id any = nil; double hz = XModeHz(cur);   // (a mode's description has no rate: the one at the present rate, else the first listed)
+    for (id m in modes) if ([[m description] isEqualToString:first]) { if (hz <= 0 || fabs(XModeHz(m) - hz) < 0.6) return m; if (!any) any = m; }
+    return any;
+}
+// The mode a display has while nothing is chosen, by its description: the one it came with, or that one's SDR twin. Pure.
+static NSString *XResHome(NSArray *modes, id cur, NSString *first) {
+    id m = [[cur description] isEqualToString:first] ? cur : XResFirst(modes, cur, first);
+    return [XResSDRTwin(modes, m) description] ?: first;
 }
 // The one mode iPadOS picks badly: it passes over 1920 x 1080 whenever the display lists 3840 x 2160 at any rate, and never takes one under 49 Hz by
 // itself. A 4K TV that gets 30 Hz at most (its input's setting, an adapter for 30 Hz) and has no 2560 x 1440 then gets 1680 x 1050 or 1280 x 720. For
@@ -2797,6 +2832,31 @@ static id XResPreferred(NSArray *modes, id pref) {
     }
     return slow4K && hd ? hd : pref;
 }
+// The desktop asks for an SDR twin by itself, without the question and the way back of a choice made in the menu. A display that does not take it has no
+// modes left until it is plugged in again, so the ask is written down first and forgotten once the display is seen with its modes 5 s later. "2 <display>
+// <mode>": refused, or asked twice and never seen; that display keeps iPadOS's own mode until a resolution is kept in the menu. "1 ...": asked once.
+static NSString *XResSDRNote(void) {
+    id s = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("ext15ResolutionSDR"), CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    return [s isKindOfClass:[NSString class]] ? s : nil;
+}
+static void XResSetSDRNote(NSString *note) {
+    if (!note && !XResSDRNote()) return;
+    CFPreferencesSetValue(CFSTR("ext15ResolutionSDR"), (__bridge CFStringRef)note, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+static NSString *XResSDRAsk(NSString *note, NSString *key) {   // the note to write before the ask, nil: do not ask. Pure (tools/test-ext15resask.sh)
+    if ([note isEqualToString:[@"2 " stringByAppendingString:key]]) return nil;
+    return [([note isEqualToString:[@"1 " stringByAppendingString:key]] ? @"2 " : @"1 ") stringByAppendingString:key];
+}
+static BOOL XResNoModes(void); static void XResSayReplug(void);
+static unsigned gResPlug;   // (each connection's number: a look that comes after an unplug says nothing about the next display)
+static void XResSDRLook(NSString *key, unsigned plug) {   // 5 s after the ask: a mode change that works has landed by then
+    if (plug != gResPlug) return;
+    if (!XResNoModes()) { XResSetSDRNote(nil); return; }
+    XResSetSDRNote([@"2 " stringByAppendingString:key]);
+    XResSayReplug();
+}
+static BOOL gResSameSize;   // the mode asked for last has the size of the one before: the desktop does not wait for it
 static BOOL XApplyResolution(void) {   // YES when a mode change was asked (the desktop rebuilds itself when it lands)
     id tv = nil;   // (the external display WITH modes: there are empty wireless ones too -- picking the last external one took an empty one)
     for (id d in XCADisplays()) if ((XBool(d, @"isExternal") || [XCall(d, @"name") isEqualToString:@"TVOut"]) && [XCall(d, @"availableModes") count]) { tv = d; break; }
@@ -2819,11 +2879,20 @@ static BOOL XApplyResolution(void) {   // YES when a mode change was asked (the 
     if (!gTVOrigDesc && atPref) gTVOrigDesc = [cur description];
     NSString *why = nil;
     id want = XResPick(XCall(tv, @"availableModes"), cur, pref, want1080, gTVOrigDesc, &why);
-    if (!XResChosen() && pref == own) { want = XResFirst(XCall(tv, @"availableModes"), cur, gTVFirstDesc); why = want ? @"nothing chosen: back to the mode it came with" : @"nothing chosen: iPadOS's own pick stays"; }
+    NSString *home = XResHome(XCall(tv, @"availableModes"), cur, gTVFirstDesc), *key = [NSString stringWithFormat:@"%@ %@", XTVDisplayKey(), gTVFirstDesc];
+    BOOL twin = gResTry < 0 && ![home isEqualToString:gTVFirstDesc];   // (an SDR twin that nobody is asked about; a choice being tried has its question)
+    NSString *note = twin ? XResSDRAsk(XResSDRNote(), key) : nil, *base = twin && !note ? gTVFirstDesc : home;
+    if (!XResChosen() && pref == own) { want = XResFirst(XCall(tv, @"availableModes"), cur, base); why = want ? @"nothing chosen: the mode it came with, or its SDR twin" : @"nothing chosen: the mode stays"; }
+    else if (base != home && [[want description] isEqualToString:home]) { want = XResFirst(XCall(tv, @"availableModes"), cur, base); why = @"this display did not take its SDR twin: the mode it came with"; }
     if (!want) { XL(@"[ext15] resolution: no switch (%@)", why); return NO; }
     if (gTVLastModeAsk > 0 && CACurrentMediaTime() - gTVLastModeAsk < 5) return NO;   // (a switch that does not land never holds the desktop back)
     gTVLastModeAsk = CACurrentMediaTime();
+    gResSameSize = len(want, sw) == cw && len(want, sh) == len(cur, sh);
     XL(@"[ext15] resolution: TV mode %@ -> %@ (%@)", cur, want, why);
+    if (note && [[want description] isEqualToString:home]) {
+        XResSetSDRNote(note); unsigned plug = gResPlug;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XResSDRLook(key, plug); });
+    }
     @try { ((void (*)(id, SEL, id))objc_msgSend)(tv, @selector(setCurrentMode:), want); } @catch (NSException *e) { XL(@"[ext15] setCurrentMode threw %@", e); return NO; }
     return YES;
 }
@@ -2845,6 +2914,7 @@ static CFTimeInterval gResUntil;   // when the choice being tried goes back by i
 static unsigned gResRound;         // (each try's own clock: an older one ends at its next look)
 static UIWindow *gResAlert; static UILabel *gResNote;   // the iPad's question, the display's line
 static void XResKeep(BOOL on) {
+    XResSetSDRNote(nil);
     CFPreferencesSetValue(CFSTR("ext15Resolution"), (__bridge CFStringRef)(on ? @"1080" : @"4k"), CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
@@ -2871,7 +2941,7 @@ static void XResSayReplug(void) {
     MSBDAlertCloseOnLock(w, nil);
 }
 static void XResForget(NSString *why) {   // (the display is gone: the choice kept before stands, and no mode is asked for)
-    gTVFirstDesc = nil; XResSetBefore(nil);   // (the next one has its own)
+    gTVFirstDesc = nil; XResSetBefore(nil); gResPlug++;   // (the next one has its own)
     if (gResTry < 0) return;
     gResTry = -1; XResHide();
     XL(@"[ext15] the resolution being tried is forgotten (%@)", why);
@@ -3360,6 +3430,9 @@ MSBD_INTERNAL void MSBDNativeStepBack(NSString *why);        // MSBDNativeWindow
 MSBD_INTERNAL BOOL MSBDCoreDesktopHasKeysNow(void); MSBD_INTERNAL void MSBDCoreDesktopYieldKeys(void);   // StatusBar.x
 static void XFocusScene(id scene, NSString *why) {
     if (scene) { MSBDNativeStepBack(@"a window on the TV desktop is the active one"); if (MSBDCoreDesktopHasKeysNow()) MSBDCoreDesktopYieldKeys(); }
+    // ROOT CAUSE of keys that stayed with a note or a name on the TV desktop after an app's window there became the active one without a click on it
+    // (opened from the Dock, the overview, the next window in line): that typing has a focus lock of its own, and only a click ended it.
+    if (scene) MSBDDisplayDesktopClick(CGPointZero, 0, NO);
     NSString *before = gTVActiveBundle;
     [gTVApps enumerateKeysAndObjectsUsingBlock:^(NSString *k, MSBExt15TVApp *a, BOOL *stop) { if (a.scene == scene) { gTVActiveBundle = k; *stop = YES; } }];
     if (![before isEqualToString:gTVActiveBundle]) dispatch_async(dispatch_get_main_queue(), ^{ XRelayoutTVBar(); });
@@ -6343,7 +6416,7 @@ static void XAutoDesktop(NSString *why) {
     }
     if (want && !gTVWindow) {
         XL(@"[ext15] extended desktop ON (%@)", why);
-        if (!gFollowingMode && XApplyResolution()) {
+        if (!gFollowingMode && XApplyResolution() && !gResSameSize) {   // (the same size: the desktop is built at once, the display's picture comes back with it)
             XL(@"[ext15] (the desktop comes up when the chosen resolution has landed)");
             // (a landing that is never announced must not leave the TV without a desktop: asked again once; inside XApplyResolution's 5 s guard
             //  no second mode is asked for, so the desktop then comes up at the TV's mode as it is)
@@ -6901,7 +6974,9 @@ void MSBExt15Command(NSString *cmd, void (^log)(NSString *)) {
     else if ([verb isEqualToString:@"cdbl"]) { int n = q.count > 1 ? MAX(2, MIN(3, [q[1] intValue])) : 2; XCursorClick(); for (int i = 1; i < n; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XCursorClick(); }); }   // cdbl[_3]: a double (triple) click at the TV cursor
     else if ([verb isEqualToString:@"dbegin"]) { gTestDragFrom = gTVCursorPos; XDragBegin(NO); XL(@"[ext15] drag begun at %@ (file drag %d)", NSStringFromCGPoint(gTVCursorPos), gFileDrag); }   // (stepwise drag for tests: dbegin, dmove_<x>_<y>, dend)
     else if ([verb isEqualToString:@"dmove"] && q.count > 2) { XCursorMoveTo(CGPointMake([q[1] doubleValue], [q[2] doubleValue])); CGFloat k = XTVScale(); XDragMove(CGPointMake((gTVCursorPos.x - gTestDragFrom.x) / k, (gTVCursorPos.y - gTestDragFrom.y) / k), NO); }
-    else if ([verb isEqualToString:@"dend"]) { CGFloat k = XTVScale(); XDragMove(CGPointMake((gTVCursorPos.x - gTestDragFrom.x) / k, (gTVCursorPos.y - gTestDragFrom.y) / k), YES); }
+    else if ([verb isEqualToString:@"dend"] || [verb isEqualToString:@"dcut"]) {   // dcut: the press is cut off (a touch on the iPad, the cable), not let go
+        CGFloat k = XTVScale(); gPressCancelled = [verb isEqualToString:@"dcut"];
+        XDragMove(CGPointMake((gTVCursorPos.x - gTestDragFrom.x) / k, (gTVCursorPos.y - gTestDragFrom.y) / k), YES); gPressCancelled = NO; }
     else if ([verb isEqualToString:@"dwell"] && q.count > 1) { gEdgeDwell = [q[1] doubleValue] / 1000; XL(@"[ext15] edge dwell %.0f ms", 1000 * gEdgeDwell); }
     else if ([verb isEqualToString:@"edge"] && q.count > 2) { gEdgePush = [q[1] doubleValue]; gEdgeWindow = [q[2] doubleValue] / 1000; XL(@"[ext15] edge resistance: %.0f pt, window %.0f ms", gEdgePush, 1000 * gEdgeWindow); }
     else if ([verb isEqualToString:@"cstat"]) XCStatStart(q.count > 1 ? [q[1] doubleValue] : 3);

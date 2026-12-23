@@ -18,7 +18,8 @@
 # built for the Mac with tools/crash-fixtures/test-crashmap.txt) and the step1b-* fixtures. CRASHGUARD_H=<file>: another copy of the guard (e.g.
 # the code before the fix: it must fail; its CrashStep.h is the one next to it). Without it, made-to-fail copies follow.
 # The guard writes com.besiktasliseba.macstatusbaranddock and step 1b com.besiktasliseba.test-crashstep (the test map's domain): run it only while
-# holding the mac-tests lock (as test-crashstep.sh and test-crashguardhang.sh, which use them too). Refused if the Mac has the first.
+# holding the mac-tests lock (as test-crashguardhang.sh, which uses the first too; test-crashstep.sh has names of its own since 1.9.3). Refused if
+# the Mac has the first.
 cd "$(dirname "$0")" || exit 1
 GATE=com.besiktasliseba.macstatusbaranddock TD=com.besiktasliseba.test-crashstep DISP=com.besiktasliseba.test-crashguardlook.displays
 if defaults read $GATE >/dev/null 2>&1; then echo "the Mac has settings in $GATE: not touching them"; exit 1; fi

@@ -194,6 +194,8 @@ MSBD_LINE_SWITCH_METHODS
 		// (Finder switched off on the Desktop page -- 305; the Status Bar page until 1.9.0.1: no Finder in the Dock, so no row for it -- Finder read as
 		//  SpringBoard reads it, and the Settings search leaves the row out the same way: common/OwnPageState.h, OwnPageRows.h)
 		if (!MSBDFinderStored()) for (PSSpecifier *sp in [specs copy]) if ([sp.identifier isEqual:kMSBDDockFinderRowID] || [sp.identifier isEqual:kMSBDDockFinderGroupID]) [specs removeObject:sp];
+		// (F64: with MacStatusBar off nothing moves a download: no row that does nothing; the search as above)
+		if (!MSBDLineEnabled(@"MacStatusBar")) for (PSSpecifier *sp in [specs copy]) if ([sp.identifier isEqual:kMSBDSaveDownloadsRowID] || [sp.identifier isEqual:kMSBDSaveDownloadsGroupID]) [specs removeObject:sp];
 		NSMutableArray *shown = [[self msbd_hideRowsWhenLineOff:specs offFooter:@"The Dock features are off. Turn them on to change their settings. Takes effect after a respring."] mutableCopy];
 		// (305, iPadOS 17+: App Menus, from the Status Bar page, right after our Home Screen group -- where Apple's Home Screen page has it on 15/16. Its
 		//  menus are MacStatusBar's, so it is put in after the rows below the MacDock switch are hidden: with MacDock off it stays, after the switch.

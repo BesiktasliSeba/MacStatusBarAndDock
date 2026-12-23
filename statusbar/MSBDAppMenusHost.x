@@ -1211,12 +1211,6 @@ MSBD_MENU_BAR_SHARED void DMOpenFinderFileMenu(UIButton *btn) {
     items = DMDriveEjectMenuWith(items, f);   // (1.7.3: Eject after Move to Trash, where this iPadOS can eject -- DriveEject.h)
     DMPresentMenu(btn, kFileLabelKey, kFilePillKey, items);
 }
-// Our own windows on screen (Finder, TextEdit; not minimized, not away on another desktop): "Minimize All Windows" takes them too.
-static NSUInteger DMNativeVisibleWindowCount(void) {
-    NSUInteger n = 0;
-    for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && w.superview) n++;
-    return n;
-}
 // The Window menu while a native window is active: Minimize / Zoom / Minimize All Windows, the same layouts as for app windows (placed in the
 // desktop above the Dock), and the native windows by name -- a minimized one comes back from here.
 static void DMOpenNativeWindowMenu(UIButton *btn) {
@@ -1228,7 +1222,7 @@ static void DMOpenNativeWindowMenu(UIButton *btn) {
     DMRow *(^R)(NSString *, NSString *, dispatch_block_t) = ^DMRow *(NSString *t, NSString *k, dispatch_block_t h) { return RE(t, k, YES, h); };
     [items addObject:RE(@"Minimize", @"⌘M", w.minimizable, ^{ [w minimize]; })];
     [items addObject:RE(@"Zoom", nil, w.resizable, ^{ [w zoom]; })];
-    [items addObject:[[DMRow alloc] initWithTitle:@"Minimize All Windows" enabled:DMVisibleWindowCount() + DMNativeVisibleWindowCount() > 0 handler:DMCloseThen(^{ DMMinimizeAllWindows(); })]];
+    [items addObject:DMMinimizeAllRowFor(btn)];
     [items addObject:[NSNull null]];
     NSArray *sections = @[ @[ @[@"Fill Screen", @"fill"], @[@"Center", @"center"] ],
                            @[ @[@"Left Half", @"left"], @[@"Right Half", @"right"], @[@"Top Half", @"top"], @[@"Bottom Half", @"bottom"] ],
@@ -1255,6 +1249,9 @@ static void DMOpenNativeWindowMenu(UIButton *btn) {
 }
 MSBD_MENU_BAR_SHARED void DMOpenFinderViewMenu(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15IsTVView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }   // (an external display's bar: its View menu is that display's desktop's, whatever is in front on the iPad)
+#endif
     DMFinderWindow *f = DMFinderMenuWindow();
     NSMutableArray *items = [NSMutableArray arrayWithArray:@[
         DMFinderRow(@"as Icons", @"⌘1", f, f != nil, ^(DMFinderWindow *w) { [w dm_setIcons:YES]; }),
@@ -2491,7 +2488,6 @@ MSBD_INTERNAL BOOL MSBDMenu_DMHasHomeIcon(NSString *bundleID) { return DMHasHome
 MSBD_INTERNAL void MSBDMenu_DMLaunchIntoTile(NSString *bundleID, CGRect frame) { DMLaunchIntoTile(bundleID, frame); }
 MSBD_INTERNAL void MSBDMenu_DMMinimizeActiveApp(void) { DMMinimizeActiveApp(); }
 MSBD_INTERNAL void MSBDMenu_DMNativeMenuBarChanged(void) { DMNativeMenuBarChanged(); }
-MSBD_INTERNAL NSUInteger MSBDMenu_DMNativeVisibleWindowCount(void) { return DMNativeVisibleWindowCount(); }
 MSBD_INTERNAL void MSBDMenu_DMOpenApp(NSString *bundleID) { DMOpenApp(bundleID); }
 #if DEBUG
 MSBD_INTERNAL void MSBDMenu_DMOpenAppMenu(UIButton *btn) { DMOpenAppMenu(btn); }

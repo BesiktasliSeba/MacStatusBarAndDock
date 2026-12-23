@@ -112,9 +112,10 @@ check "  ... drawn as the part of the tile that stays inside it at that corner; 
 check "the Home Screen's shape: read with an app icon of our own an engine shapes (only when it asked for the unmasked picture), else SpringBoard's corner" \
   "fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'double f = home.continuousCornerRadius / home.size.width' && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'if (pic && engine) {' \
    && fn 'static UIImage *DMDesktopCornerProbe(' $C | grep -q 'gDesktopProbeAsked |= masked ? 1 : 2;' && fn 'static double DMDesktopReadEngineMask(' $C | grep -q 'MSBDCornerFit(a, n, DMDesktopCornerModel, NULL, s, &gap)'"
-check "  ... iPadOS 18 (no app icon of our own: the probe gives no picture): the Home Screen's own app icons read, their median, iPadOS's own mask told from an engine's" \
-  "fn 'static void DMDesktopThemeCornerRead(' $C | grep -q '} else if (!pic) {' && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'int n = DMDesktopReadHomeApps(home, r, 7, said);' \
+check "  ... iPadOS 18 when the probe gave no picture or no engine: the Home Screen's own app icons (and UIImage lookup fallback) read, their median, iPadOS's own mask told from an engine's" \
+  "fn 'static void DMDesktopThemeCornerRead(' $C | grep -q '} else if (!pic || \[NSProcessInfo processInfo\].operatingSystemVersion.majorVersion >= 18) {' && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'int n = DMDesktopReadHomeApps(home, r, 7, said);' \
    && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'MSBDCornerReading m = MSBDCornerMedian(r, n);' && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'if (MSBDCornerIsSpringBoards(m, f))' \
+   && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'int n2 = DMDesktopReadAppLookup(home, r2, 7, said2);' \
    && fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'gDesktopHomeEngine = engine;' && [ \$(grep -c 'gDesktopHomeEngine = ' $C) = 1 ]"
 check "  ... the first app icons of its pages in their order (the icon model: page 1 may be the desktop's empty page), SpringBoard's own picture at the Home Screen's size and corner, shape-checked" \
   "fn 'static int DMDesktopReadHomeApps(' $C | grep -q '@\"iconModel\"), @\"rootFolder\"), @\"icons\");' && fn 'static int DMDesktopReadHomeApps(' $C | grep -q 'MSBDIconTypesAre(method_getTypeEncoding(ma), @\"B@:\")' && fn 'static int DMDesktopReadHomeApps(' $C | grep -q 'MSBDIconTypesAre(method_getTypeEncoding(mi), MSBDIconImageMethodTypes())' \
@@ -126,9 +127,11 @@ check "  ... the painted tile looked for where an engine shapes the app icons, a
    && fn 'static UIImage *DMDesktopAppArtwork(' $C | grep -q '(unsigned long)gDesktopCornerGen, force, DMDesktopEngineShapes()\];' \
    && grep -q 'if (from) DMDesktopThemeCornerRead(home, from);' $D && grep -q 'if (gDesktopHomeEngine != engine && gDesktopAppCorner >= 0) \[self dm_appIconsRedraw\];' $D"
 check "  ... published for Settings, read again after a theme engine's refresh (SnowBoard's refreshComplete) -- which draws the app icons again too" \
-  "fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'notify_set_state(token, MSBDDesktopThemeCornerState(f, custom));' && fn 'static void DMDesktopCornerWatch(void) {' $D | grep -q 'notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed' \
+  "fn 'static void DMDesktopThemeCornerRead(' $C | grep -q 'notify_set_state(token, MSBDDesktopThemeCornerStateEx(f, custom, engine));' && fn 'static void DMDesktopCornerWatch(void) {' $D | grep -q 'notify_register_dispatch(kMSBDIconThemeSnowBoardRefreshed' \
    && fn 'static void DMDesktopCornerWatch(void) {' $D | grep -q 'gDesktopCornerGen++; gFinderAppIconGen++;' && fn '- (void)dm_themeRefreshed {' $D | grep -q '\[self dm_appIconsRedraw\];' \
    && grep -q 'NSString \*ck = \[NSString stringWithFormat:@\"%@|%.0f|%lu\", it.path, side, (unsigned long)gFinderAppIconGen\];' $F"
+check "  ... with the desktop off and no app icon to read: not at every tick, by MSBDCornerAskDue's times" \
+  "fn 'static void DMDesktopTick(void) {' $D | grep -q 'if (gDesktopThemeGen != gDesktopCornerGen && MSBDCornerAskDue(&ask, gDesktopCornerGen, CACurrentMediaTime())) DMDesktopEnsureThemeCorner();'"
 check "the user's corner is never changed by SpringBoard (only a debug trigger writes it) -- a theme change leaves it alone (KT 2 Nov)" \
   "[ \$(cat $X ../statusbar/MSBDDebugTriggers.x | grep -c 'CFPreferencesSetValue(CFSTR(MSBD_DESKTOP_CORNER_KEY)') = 1 ] && awk '/deskcorner_/{f=1} f' ../statusbar/MSBDDebugTriggers.x | head -3 | grep -q 'CFPreferencesSetValue(CFSTR(MSBD_DESKTOP_CORNER_KEY)' \
    && ! grep -q 'CFPreferencesSet[A-Za-z]*(CFSTR(MSBD_DESKTOP_CORNER_KEY)' $D $C"

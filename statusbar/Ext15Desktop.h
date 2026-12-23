@@ -68,6 +68,57 @@ MSBD_INTERNAL void MSBExt15DeskStep(NSInteger side, NSString *why);   // the des
 MSBD_INTERNAL BOOL MSBExt15DeskSwipe(int phase, CGPoint tr);       // the trackpad's swipe there: 0 began, 1 moved, 2 lifted. YES: its desktops follow it, the iPad does nothing
 // -- our own windows and the desktop's icons
 MSBD_INTERNAL void MSBExt15OwnWindowShown(NSString *appName);   // (-[DMNativeWindow show]: opened from a menu on the TV, the TV says that it opens on the iPad)
+// (the desktop's icons and sticky notes there, statusbar/MSBDDesktopDisplay.h: asked by Ext15OwnWindows.h; points in the holder's own points)
+MSBD_INTERNAL void MSBDDisplayDesktopUp(UIView *host, NSString *display, CGRect area);
+MSBD_INTERNAL void MSBDDisplayDesktopDown(NSString *why);
+MSBD_INTERNAL void MSBDDisplayDesktopRest(void);
+MSBD_INTERNAL int MSBDDisplayDesktopHit(CGPoint p);
+MSBD_INTERNAL BOOL MSBDDisplayDesktopTyping(void);
+MSBD_INTERNAL BOOL MSBDDisplayDesktopClick(CGPoint p, long mods, BOOL onDesktop);
+MSBD_INTERNAL BOOL MSBDDisplayDesktopMenu(CGPoint p);
+MSBD_INTERNAL BOOL MSBDDisplayDesktopPress(CGPoint p, long mods);
+MSBD_INTERNAL void MSBDDisplayDesktopDrag(CGPoint p);
+MSBD_INTERNAL void MSBDDisplayDesktopRelease(CGPoint p);
+MSBD_INTERNAL void MSBDDisplayDesktopDragCancel(void);   // (the press was cut off, not let go)
+MSBD_INTERNAL BOOL MSBDDisplayDesktopKey(long code, long mods, BOOL down, NSString *typed);
+// (a key that came from the display's key hook, for the -dm_handleKey: of our windows and of the desktop: what they read of a UIKey)
+@interface DMDisplayKey : NSObject
+@property (nonatomic) long keyCode;
+@property (nonatomic) long modifierFlags;
+@property (nonatomic, copy) NSString *characters, *charactersIgnoringModifiers;
+@end
+// (our own windows there, statusbar/MSBDNativeWindowDisplay.h: asked by Ext15OwnWindows.h)
+MSBD_INTERNAL BOOL MSBDDisplayWinAt(UIView *hit);
+MSBD_INTERNAL void MSBDDisplayWinPressed(UIView *hit);
+MSBD_INTERNAL BOOL MSBDDisplayWinAny(void);
+MSBD_INTERNAL void MSBDDisplayWinMenu(UIView *hit, CGPoint windowPoint);
+MSBD_INTERNAL NSString *MSBDDisplayWinActiveName(void);   // (the name an external display's bar shows in place of Finder, nil for none)
+MSBD_INTERNAL BOOL MSBDDisplayDesktopViewTitle(void);   // (an external display has a place for its desktop: a View title on its bar)
+MSBD_INTERNAL BOOL MSBDDisplayWinTakeItems(NSArray *items, CGPoint screenPoint, BOOL option);   // (icons of the display's desktop let go over a Finder window there)
+MSBD_INTERNAL NSString *MSBDDisplayDesktopFolderAt(CGPoint screenPoint, BOOL *ontoIcon);          // (the folder a drop on the display's desktop goes into)
+MSBD_INTERNAL BOOL MSBDDisplayDesktopTakeDrop(id drag, CGPoint screenPoint);                      // (a Finder drag let go on the display's desktop)
+MSBD_INTERNAL UIView *MSBExt15OwnWindowDragHolder(void);
+MSBD_INTERNAL int MSBExt15OwnWindowDragOver(CGPoint screenPoint, UIView *__autoreleasing *hit);
+MSBD_INTERNAL void MSBDDisplayWinStepBack(NSString *why);
+// (the display's desktops and its overview: a window by its holder; NO: none is to be seen in it. frame: in the holder's points)
+MSBD_INTERNAL BOOL MSBDDisplayWinIn(UIView *holder, CGRect *frame, NSString *__autoreleasing *title);
+MSBD_INTERNAL UIView *MSBDDisplayWinActiveHolder(void);
+MSBD_INTERNAL void MSBDDisplayWinActivate(UIView *holder);
+MSBD_INTERNAL void MSBDDisplayWinsToIPad(NSString *why);
+MSBD_INTERNAL void MSBDDisplayWinsArea(void);
+MSBD_INTERNAL BOOL MSBDDisplayWinKey(long code, long mods, BOOL down, NSString *typed, NSString *plain);
+// (and what those windows ask of the display's desktop: rects in a holder's own points)
+MSBD_INTERNAL BOOL MSBExt15AskedOnTV(void);
+MSBD_INTERNAL UIView *MSBExt15OwnWindowHolder(void);
+MSBD_INTERNAL void MSBExt15OwnWindowHolderGone(UIView *holder);
+MSBD_INTERNAL void MSBExt15OwnWindowFront(UIView *holder);
+MSBD_INTERNAL BOOL MSBExt15OwnWindowHere(UIView *holder);   // (it is on the desktop that is shown)
+MSBD_INTERNAL void MSBExt15OwnWindowKeys(BOOL take);
+MSBD_INTERNAL CGRect MSBExt15OwnWindowArea(void);
+MSBD_INTERNAL CGRect MSBExt15OwnWindowDockRect(void);
+#if DEBUG
+MSBD_INTERNAL void MSBDDisplayWinDebug(BOOL close);   // (desk_display:windows, desk_display:closewins)
+#endif
 #if DEBUG
 MSBD_INTERNAL void MSBExt15Command(NSString *cmd, void (^log)(NSString *));
 #endif

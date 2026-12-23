@@ -33,6 +33,7 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 @property (nonatomic, assign) CGFloat titleBarHeight;      // 30 (a plain title bar); a unified toolbar is taller (Finder: 52)
 @property (nonatomic, assign) BOOL fullSizeContent;        // the content reaches under the title bar (a sidebar up to the top, like a Mac's Finder)
 @property (nonatomic, assign) BOOL showsTitle;             // the centred title in the title bar (NO when a toolbar shows it)
+@property (nonatomic, assign) BOOL documentEdited;         // changes not saved yet: a dark dot in the red light, as on a Mac
 @property (nonatomic, assign) CGRect restoreFrame;         // the frame before Zoom filled the desktop (CGRectNull: not zoomed)
 @property (nonatomic, copy) void (^onClose)(DMNativeWindow *w);
 @property (nonatomic, assign) BOOL dm_wasMinimized;

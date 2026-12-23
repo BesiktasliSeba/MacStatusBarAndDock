@@ -851,9 +851,9 @@ static void DMCheckSMEngineNotice(void) {
     if (available) {
         [a addAction:[UIAlertAction actionWithTitle:@"Not Now" style:UIAlertActionStyleCancel handler:^(UIAlertAction *act) { close(@"Not Now"); }]];
         UIAlertAction *choose = [UIAlertAction actionWithTitle:@"Choose Engine" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) { close(@"Choose Engine");
-            // (windows minimized first: logic test F4 -- Settings opening full screen made Fit to Window re-tile a window over the picker)
-            BOOL windows = DMVisibleWindowCount() > 0;
-            if (windows) DMMinimizeAllWindows();
+            // (windows minimized first: logic test F4 -- Settings opening full screen made Fit to Window re-tile a window over the picker; the
+            //  iPad's, where Settings opens)
+            BOOL windows = DMMinimizeAllWindowsOn([UIScreen mainScreen]) > 0;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((windows ? 0.8 : 0.0) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMOpenStatusBarSettings(2); });   // (straight to the Window Engine picker)
         }];
         [a addAction:choose];

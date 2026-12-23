@@ -54,6 +54,7 @@ static void TAfter(double delay, dispatch_block_t b) { [gQueue addObject:@[@(gNo
 // ---- UIKit stand-ins ----
 @class UIWindow;
 @interface UIView : NSObject
+@property (nonatomic) NSInteger tag;
 @property (nonatomic) CGFloat alpha;
 @property (nonatomic) BOOL hidden, needsLayout;
 @property (nonatomic) CGRect bounds;
@@ -175,6 +176,8 @@ static BOOL DMNoPasscodeSet(void) { return gPass == 1 || (gPass == 2 && gNow >= 
 static BOOL DMTryUnlock(id mgr, int mode, int n) { (void)mgr; (void)mode; (void)n; gUnlockAsked = YES; return YES; }
 static void DMSnapBegin(void) {}
 static void DMSnapEnd(void) {}
+static const void *kPill16KBIconKey = &kPill16KBIconKey;   // (the keyboard button of iPadOS 16 to 18: the wrapper marks it and says it once laid out; none here)
+static void DMPill16Publish(void) {}
 static BOOL DMPerfOn(void) { return NO; }
 static DMPerfSlot *DMPerfSlotFor(const char *name) { (void)name; return NULL; }
 #define CATransaction TCATransaction   // (macOS has a CATransaction of its own: the stand-in under another name, the real code's word kept)

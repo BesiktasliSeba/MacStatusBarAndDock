@@ -39,4 +39,14 @@ static inline double MSBDNotchRunEnd(const MSBDNotch *z, double x, const double 
     return end;
 }
 
+// The dots' say in whether the date shows (common/BarEnds.h MSBDBarDateShows, a title gap added there): as if the titles ended a title gap before
+// the end of the dots' own touch area. In a narrow half of Split View the Search and Control Center icons lay over the dots with the date there.
+// leadNoDate: where the right end starts without the date; dots it covers even then ask for nothing. No dots: 0.
+static inline double MSBDNotchDateEnd(const MSBDNotch *z, double leadNoDate, double gap) {
+    double e = 0.0;
+    for (int i = 0; z && i < z->n && i < kMSBDNotchMax; i++)
+        if ((z->lo[i] + z->hi[i]) / 2.0 < leadNoDate && z->hi[i] - 2.0 * gap > e) e = z->hi[i] - 2.0 * gap;
+    return e;
+}
+
 #endif
