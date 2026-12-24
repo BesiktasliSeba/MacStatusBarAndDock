@@ -257,7 +257,7 @@ The menu bar and the Dock work on their own. App windows come from a window engi
 
 | Engine | iPadOS | Notes |
 |---|---|---|
-| Stage Manager, by Apple | 16, 17, 18 | Needs Stage Manager on the iPad (TrollPad adds it to older iPads). A new install on iPadOS 16.1 to 18 starts with it where it runs. Up to 7 windows per desktop. Gives an external display a desktop of its own (tried on 16 and 18). Tested on 16.7.7, 17.5.1 and 18.5. |
+| Stage Manager, by Apple | 16, 17, 18 | Needs Stage Manager on the iPad (TrollPad adds it to older iPads). A new install on iPadOS 16.1 to 18 starts with it where it runs. Up to 7 windows per desktop. Gives an external display a desktop of its own (tried on 16 and 18). Tested on 16.6, 16.7.7, 17.5.1 and 18.5. |
 | Aerial 5.1, 5.0 or 3.0, by uz.ra | 15, 16 (17 and 18: 5.1) | On iPadOS 15, gives an external display a desktop of its own (Experimental). Aerial 5.0 and 5.1 have to be activated in their own settings before they open windows. |
 | Zetsu 1.6.6 or 1.6.2, by Dcsyhi | 15, 16 (17 and 18: 1.6.6) | A good alternative. Desktops were tested with 1.6.6. |
 | MilkyWay4 0.1.1, by akusio | 15 | Adds the Resize Apps to Fit Windows switch. |
@@ -274,7 +274,7 @@ Which one? On an iPad with Stage Manager (or TrollPad) on iPadOS 16.1 to 18, a n
 | iPad Pro 9.7" | 16.7.7 | palera1n, Dopamine | Aerial 5.0 and 5.1, Zetsu, Stage Manager (with TrollPad) | Tested by the developer |
 | iPad Pro 12.9" (2nd generation) | 17.5.1 | Dopamine | Stage Manager (with TrollPad), Aerial 5.1, Zetsu 1.6.6 | Tested by the developer |
 | iPad Pro 12.9" (4th generation) | 18.5 | Dopamine | Stage Manager (the iPad's own), Aerial 5.1, Zetsu 1.6.6 | Tested by the developer, also with a TV (Stage Manager) |
-| iPad Pro 11" (M2, 2022) | 16.6 | Dopamine | Stage Manager (the iPad's own) | Tested by the developer |
+| iPad Pro 11" (M2, 2022) | 16.6 | Dopamine | Stage Manager (the iPad's own) | Tested by the developer, also with a TV (Stage Manager) |
 | iPad Pro 10.5" | 16.6.1 | rootless | not reported | Reported working by a user |
 | iPad Pro 10.5" | 17.7.11 | Dopamine | Stage Manager (enabled through MobileGestalt) | Reported running by a user |
 | iPad (5th generation) | 16.7.16 | rootless | not reported | Reported working by a user |
