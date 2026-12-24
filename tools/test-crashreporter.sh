@@ -183,6 +183,8 @@ mtf_mod() { # $1 label, $2 perl expr
 mk=0
 mtf_mod "dropping MSBDMemorySetUserQuitCallback registration in MSBDCrashReporterLoadPrefs" 's/MSBDMemorySetUserQuitCallback\(MSBDCrashReporterRecordUserQuit\);//'
 mtf_mod "running SpringBoard/UIKit queries synchronously inside %ctor (dropping MSBDIsInCtor guard)" 's/if \(MSBDIsInCtor\(\)\) \{/if (0) {/'
+mtf_mod "an old report's card with the next report of any app (1.9.3)" 's/if \(alreadySeen \|\| \(nowEpoch - mtime\) > kCrashNews\) continue;/if (alreadySeen) continue;/'
+mtf_mod "no card for a new report either" 's/kCrashNews = 180\.0;/kCrashNews = -10.0;/'
 mtf_mod "ignoring MSBDNativeMayOpen crash-guard check in DMCrashReportOpen" 's/if \(!MSBDNativeMayOpen\(\@"Crash Reporter"\)\) \{/if (0) {/'
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-crashreporter" || echo "FAILED: test-crashreporter"

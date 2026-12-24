@@ -49,7 +49,7 @@ MacDock_CFLAGS += -DMSBD_PERFPROBE=1
 endif
 
 # Each part keeps its own project (it used to be a tweak of its own); they are moved out of the tweak folder when packaged.
-SUBPROJECTS += statusbar macsettings dock appbridge mixaudio forcequitmenu graveescape tabmute volumeglobe brightnesskey spotlight prewarmblock ccmodule
+SUBPROJECTS += statusbar macsettings dock appbridge mixaudio forcequitmenu graveescape tabmute volumeglobe brightnesskey spotlight prewarmblock ccmodule installanyway
 # The Dock's Trash ejects a drive dropped on it through this helper (it has StorageKit's eject entitlement; SpringBoard does not): ejecthelper/.
 SUBPROJECTS += ejecthelper
 # The Charge Limit's job (launchd com.besiktasliseba.chargelimit, root): holds the battery at the limit set in Settings: chargehelper/.
@@ -82,6 +82,7 @@ PAYLOADS = BrightnessKeyTweak DockMagnification DockMagnificationSettings ForceQ
 # The crash guard's step 1b map (common/CrashStep.h): which feature a crash address in a part belongs to, from the build's debug symbols
 # (tools/make-crashmap.py, tools/crashmap-rules.txt); shipped as CrashMap.txt next to the parts, read only after crashes that count.
 # Only the two loaders stay in the tweak folder; every part goes to usr/lib/MacStatusBarAndDock (not a tweak folder, so no Choicy/iCleaner line of its own).
+# Install Anyway's part for installd (1.9.4) goes there too, with its filter plist: the root helper copies both into the tweak folder at its first use.
 # The prewarm block's build ID in the part packaged must be the one its sources and this build kind make (common/PrewarmPartID.h): an install
 # leaves dasd running when the ID is the one dasd's block was built with, so a wrong ID would keep an old block there.
 # The window API V1 (statusbar/WindowAPI.h, 1.8.3: KeyPilot's bridge) must stay exported from MacStatusBarCore under its names, in both slices:
@@ -93,6 +94,7 @@ internal-stage::
 	mkdir -p "$$P"; \
 	mkdir -p "$$P/third_party/KeyPilot"; cp -f third_party/KeyPilot/LICENSE "$$P/third_party/KeyPilot/LICENSE"; \
 	for n in $(PAYLOADS); do mv -f "$$D/$$n.dylib" "$$P/$$n.dylib"; rm -f "$$D/$$n.plist"; done; \
+	mv -f "$$D/MacInstallAnyway.dylib" "$$D/MacInstallAnyway.plist" "$$P/"; \
 	left=$$(ls "$$D" | grep -v -E '^(MacStatusBar|MacDock)\.(dylib|plist)$$' || true); [ -z "$$left" ] || { echo "unexpected files in the tweak folder: $$left"; exit 1; }; \
 	MSBD_CRASHMAP_EXT15=$(MSBD_EXT15) python3 tools/make-crashmap.py tools/crashmap-rules.txt "$(THEOS_OBJ_DIR)" "$$P" . "$$P/CrashMap.txt"; \
 	want=$$(tools/prewarm-part-id.sh prewarmblock $(if $(findstring DEBUG,$(_THEOS_ON_SCHEMA)),d,r)); \

@@ -500,6 +500,10 @@ if [ -f "$MAP" ] && [ -n "$DSYM" ]; then
   # (1.3.6: one window, one role -- the context put right before SpringBoard reads it, and its rule)
   real core-sm-rolerepair "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMRepairRoles$'
   real core-sm-rolerepairplan "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMRoleRepairPlan$'
+  # (1.9.4: a removed app's window leaves -- the check of every transition, its rule, the watcher's step)
+  real core-sm-gonewindows "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMDropGoneWindows$'
+  real core-sm-goneplan "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMGoneWindowsPlan$'
+  real core-sm-goneleave "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMRemovedAppsLeave$'
   # (sm-free: the windows stay at Home -- the rewrite, its rule, the Home gesture's blur answer)
   real core-sm-home "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMHomeKeepsDesktop$'
   real core-sm-homeplan "pref MacStatusBarCore $D windowingEnabled 0 *" --symbol "$DSYM" MacStatusBarCore '^_?DMSMHomePlan$'

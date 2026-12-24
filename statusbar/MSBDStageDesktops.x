@@ -1656,6 +1656,147 @@ static void DMSMHomeKeepAfterGesture(NSArray<NSArray *> *rows, id front, NSArray
     }
 }
 
+// ---- A removed app's window leaves the desktop (511; SMRoleRepair.h DMSMWindowIsOf / DMSMGoneWindowsPlan have the why and the rule, Mac test
+// tools/test-smrolerepair.sh) ----------------------------------------------------------------------------------------------------------------------
+// The apps removed since SpringBoard started and not installed again (SpringBoard's own notification names them; an update names none).
+static NSMutableSet<NSString *> *gSMGoneApps = nil;
+// What a role of a transition would hold, in the shape of SMRoleRepair.h; NO when it could not be read.
+static BOOL DMSMSlotRead(id ctx, id state, long long r, NSMutableDictionary *s, id *entity) {
+    BOOL ok = NO;
+    id e = DMSMCtxEntityForRole(ctx, r, &ok);
+    NSString *was = nil;
+    if (!ok || (state && !DMSMStateWindowInRole(state, r, &was))) return NO;
+    s[@"r"] = @(r);
+    if (was) s[@"was"] = was;
+    *entity = e;
+    SEL prevRole = NSSelectorFromString(@"previousLayoutRole");
+    if (!e) s[@"k"] = @(DMSMSlotUnset);
+    else if (DMSMEntityFlag(e, @"isPreviousWorkspaceEntity")) {
+        s[@"k"] = @(DMSMSlotPrev);
+        if (![e respondsToSelector:prevRole] || !DMSMSigOK(e, prevRole, DMSMSigTime(), "previousLayoutRole")) return NO;
+        long long to = ((long long (*)(id, SEL))objc_msgSend)(e, prevRole);
+        s[@"to"] = @(to >= 1 && to <= 9 ? to : 0);
+    } else if (DMSMIsEntity(e)) { NSString *i = DMSMEntityIdent(e); if (!i) return NO; s[@"k"] = @(DMSMSlotApp); s[@"id"] = i; }
+    else s[@"k"] = @(DMSMEntityFlag(e, @"isEmptyWorkspaceEntity") ? DMSMSlotEmpty : DMSMSlotOther);
+    return YES;
+}
+// Last in the finalize hook, after the desktop join and the role repair: whoever built this transition, no role names or keeps a window of a removed
+// app. The others close up into the primary role; with none left the iPad goes to its Home Screen. Nothing at all until an app was removed.
+__attribute__((noinline)) MSBD_STAGE_MODULE_SHARED void DMSMDropGoneWindows(id ctx) {   // (noinline: its own range in the release crash map)
+    if (!ctx || !gSMGoneApps.count || !DMSMEngine()) return;
+    SEL bg = NSSelectorFromString(@"isBackground"), pls = NSSelectorFromString(@"previousLayoutState");
+    if ([ctx respondsToSelector:bg] && DMSMSigOK(ctx, bg, DMSMSigBool(), "isBackground") && ((BOOL (*)(id, SEL))objc_msgSend)(ctx, bg)) return;
+    id act = [ctx respondsToSelector:NSSelectorFromString(@"activatingEntity")] ? DMCall(ctx, @"activatingEntity") : nil;
+    long long requested = DMSMCtxLong(ctx, @"requestedUnlockedEnvironmentMode", 0);
+    if (requested != 3 && DMSMEntityFlag(act, @"isHomeScreenEntity")) return;   // (going Home: no window of a stage is asked for)
+    id state = [ctx respondsToSelector:pls] && DMSMSigOK(ctx, pls, DMSMSigObj(), "previousLayoutState") ? ((id (*)(id, SEL))objc_msgSend)(ctx, pls) : nil;
+    size_t n = 0;
+    const long long *list = DMSMRepairRoleList(&n);
+    NSMutableArray<NSDictionary *> *slots = [NSMutableArray array];
+    NSMutableDictionary<NSNumber *, id> *entities = [NSMutableDictionary dictionary];
+    for (size_t i = 0; i < n; i++) {
+        NSMutableDictionary *s = [NSMutableDictionary dictionary]; id e = nil;
+        if (!DMSMSlotRead(ctx, state, list[i], s, &e)) return;   // (refused: DMSMAPIFail said why)
+        if (e) entities[s[@"r"]] = e;
+        [slots addObject:s];
+    }
+    // (an app that is there and is being opened: it is never turned away -- its window, or nothing is touched when it can't be read)
+    BOOL app = DMSMIsEntity(act), actGone = app && DMSMWindowIsOf(DMSMEntityIdent(act), gSMGoneApps);
+    NSString *opening = app && !actGone ? DMSMEntityIdent(act) : nil;
+    if (app && !actGone && !opening) return;
+    NSDictionary *plan = DMSMGoneWindowsPlan(slots, gSMGoneApps, opening);
+    if (!plan || !DMSMCtxCanWrite(ctx)) return;
+    SEL setE = NSSelectorFromString(@"setEntity:forLayoutRole:"), setAct = NSSelectorFromString(@"setActivatingEntity:"), setMode = NSSelectorFromString(@"setRequestedUnlockedEnvironmentMode:");
+    BOOL canAct = [ctx respondsToSelector:setAct] && DMSMSigOK(ctx, setAct, DMSMSigVoidObj(), "setActivatingEntity:");
+    BOOL home = [plan[@"home"] boolValue] && requested != 2 && !opening;   // (the App Switcher stays asked for)
+    id first = nil;   // (the window that moves into the primary role: read before its own role is emptied)
+    NSNumber *from = plan[@"first"], *opens = plan[@"opens"];
+    if (from) {
+        id e = entities[from];
+        first = DMSMIsEntity(e) ? e : nil;
+        if (!first) {
+            long long to = 0;
+            for (NSDictionary *s in slots) if ([s[@"r"] isEqual:from]) to = [s[@"to"] longLongValue];
+            first = DMSMPreviousEntityNew(to > 0 ? to : from.longLongValue);
+        }
+    } else if (home) {
+        first = DMCall(objc_getClass("SBHomeScreenEntity"), @"entity");
+        if (!DMSMEntityFlag(first, @"isHomeScreenEntity") || !canAct || ![ctx respondsToSelector:setMode] || !DMSMSigOK(ctx, setMode, DMSMSigVoidLong(), "setRequestedUnlockedEnvironmentMode:")) { home = NO; first = nil; }
+    }
+    @try {
+        for (NSNumber *r in plan[@"empty"]) {
+            id none = DMSMEmptyEntityNew();
+            if (!none) { DMSMAPIFail(@"a removed app's window", @"SpringBoard's empty entity is not there: left"); return; }
+            ((void (*)(id, SEL, id, long long))objc_msgSend)(ctx, setE, none, r.longLongValue);
+        }
+        if (opens) {   // (writing an entity into a role takes it out of "activating", read on 18.5: named there again)
+            ((void (*)(id, SEL, id, long long))objc_msgSend)(ctx, setE, act, opens.longLongValue);
+            if (canAct) ((void (*)(id, SEL, id))objc_msgSend)(ctx, setAct, act);
+        }
+        if (home) ((void (*)(id, SEL, long long))objc_msgSend)(ctx, setMode, 1);
+        if (first) ((void (*)(id, SEL, id, long long))objc_msgSend)(ctx, setE, first, 1);
+        if (home) ((void (*)(id, SEL, id))objc_msgSend)(ctx, setAct, first);
+        else if (actGone && canAct) ((void (*)(id, SEL, id))objc_msgSend)(ctx, setAct, DMSMIsEntity(first) ? first : nil);
+    } @catch (NSException *x) { DMSMAPIFail(@"a removed app's window", x.reason ?: @"exception"); return; }
+    DM_FEATURE_MARK("sm-removed-app-window");
+    DMLog([NSString stringWithFormat:@"[smgone] a transition named a removed app's window: role(s) %@ emptied%@%@%@", [plan[@"empty"] componentsJoinedByString:@", "],
+        opens ? [NSString stringWithFormat:@", the app being opened in role %@", opens] : @"",
+        from ? [NSString stringWithFormat:@", the window of role %@ in front", from] : @"", home ? @", no window left: the Home Screen" : @""]);
+}
+// Right after an app was removed: its window goes from the desktop the iPad shows, as on a Mac an app put in the Trash and quit leaves no window. The
+// others stay in their places; the desktop's last window goes to the Home Screen.
+__attribute__((noinline)) static void DMSMRemovedAppsLeave(void) {   // (noinline: its own range in the release crash map)
+    if (!gSMGoneApps.count || !DMSMFree()) return;
+    long long env = 0; id stage = nil;
+    id state = DMSMHomeCurrentState();
+    if (!DMSMHomeStateOf(state, &env, &stage) || env != 3) return;
+    NSDictionary *map = stage ? DMSMStageItemsMap(stage) : nil;
+    NSMutableArray *left = [NSMutableArray array];
+    NSUInteger gone = 0;
+    size_t nr = 0; const long long *rl = DMSMRepairRoleList(&nr);
+    for (size_t i = 0; i < nr; i++) { NSString *w = nil; if (DMSMStateWindowInRole(state, rl[i], &w) && DMSMWindowIsOf(w, gSMGoneApps)) gone++; }   // (SpringBoard's own list: its stage may name another one by now)
+    for (id it in map) { if (DMSMWindowIsOf(DMSMHomeItemIdent(it), gSMGoneApps)) gone++; else [left addObject:it]; }
+    if (!gone) return;
+    DM_FEATURE_MARK("sm-removed-app-leaves");
+    if (left.count) {
+        [left sortUsingComparator:^NSComparisonResult(id a, id b) { return [@(DMSMRoleOr(stage, a, 99)) compare:@(DMSMRoleOr(stage, b, 99))]; }];
+        size_t n = 0; const long long *list = DMSMRepairRoleList(&n);
+        NSMutableArray<NSArray *> *plan = [NSMutableArray array];
+        id front = nil; long long newest = 0;
+        for (NSUInteger i = 0; i < left.count && i < n; i++) {
+            id e = DMSMEntityForStageItem(stage, left[i]), a = map[left[i]]; long long t = 0;
+            if (!e || !DMSMAttrLastInteractionTime(a, &t)) { plan = nil; break; }
+            [plan addObject:@[e, @(list[i]), a]];
+            if (!front || t > newest) { front = e; newest = t; }
+        }
+        BOOL asked = plan.count && DMSMRequestPlan(nil, YES, @"MSBDAppRemoved", plan, DMSMNewWindowRoles(), front, YES);
+        DMLog([NSString stringWithFormat:@"[smgone] a removed app's window leaves the desktop, %lu stay(s): %@", (unsigned long)left.count, asked ? @"asked" : @"NOT asked"]);
+        return;
+    }
+    DMLog(@"[smgone] the desktop's last window was a removed app's: the Home Screen");
+    DMSMGoHomeForReal(@"the desktop's last window was a removed app's");
+}
+MSBD_STAGE_MODULE_SHARED void DMSMWatchRemovedApps(void) {   // (once, with the engine)
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    gSMGoneApps = [NSMutableSet set];
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"SBInstalledApplicationsDidChangeNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) {
+        NSDictionary *u = note.userInfo;
+        NSSet<NSString *> *(^ids)(NSString *) = ^NSSet<NSString *> *(NSString *name) {   // (a set or an array of names, whichever this iPadOS sends)
+            id v = u[[NSString stringWithFormat:@"SBInstalledApplications%@BundleIDs", name]];
+            NSMutableSet *s = [NSMutableSet set];
+            if ([v isKindOfClass:[NSSet class]] || [v isKindOfClass:[NSArray class]]) for (id b in v) if ([b isKindOfClass:[NSString class]]) [s addObject:b];
+            return s;
+        };
+        NSSet *removed = ids(@"Removed");
+        [gSMGoneApps unionSet:removed];
+        for (NSString *back in @[@"Added", @"Replaced", @"Updated"]) [gSMGoneApps minusSet:ids(back)];
+        if (removed.count && DMTestFlag("/tmp/msb-smgone-guardonly")) { DMLog(@"[smgone] test: the watcher stands aside, only the check of each transition"); return; }   // (DMTestFlag: never in a release build)
+        if (removed.count) dispatch_async(dispatch_get_main_queue(), ^{ @try { DMSMRemovedAppsLeave(); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[smgone] failed: %@", e.reason]); } });
+    }];
+}
+
 // ---- A. the rule's rewrite ---------------------------------------------------------------------------------------------------------------------
 // Called first in the finalize hook (StatusBar.x, %group SMEngine), for every transition context while our engine runs. Cheap unless the transition
 // is SpringBoard's Home (its activating entity is the Home Screen).
@@ -2816,10 +2957,102 @@ MSBD_STAGE_MODULE_SHARED void DMSMAfterTVEmpty(NSString *what, id identity, id i
     [gSMAfterTVEmpty addObject:w];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kSMAfterHomeMaxWait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMAfterTVEmptyCap(w); });
 }
+// B1: one of several windows on another display closed or minimized. SpringBoard carries the window's own Close out on its RECORD of what a display
+// shows -- the layout state of the window scene whose display the window's scene handle names (iPadOS 18.5, -[SBMainSwitcherControllerCoordinator
+// handleApplicationSceneEntityDestructionIntent:forEntities:]) --: the record's windows less this one are that display's next stage. On 11 Nov the
+// record held neither of the two other windows the TV showed: the close emptied the TV and SpringBoard raised inside it ("Trying to add an icon overlay
+// but the item container for this app layout doesn't exist"). So the record is read first, the way SpringBoard will read it. A window of the stage
+// missing there: a moment for a transition on its way, then the stage is asked for once more, whole (a transition writes the record, and it gives each
+// window's scene to that display), and the action runs as soon as the record is right; still not after 3 s: the window stays open. The app's own
+// switcher clean-up after a quit takes its windows out the same way, so it waits with it (DMSMAfterTVEmptyHolds).
+static NSMutableArray<NSMutableDictionary *> *gSMTVRecordWaits;   // (k: the window's key, item, name, users, asked, n: looks, held: the clean-ups held)
+// How many of the stage's windows SpringBoard's record lacks; -1: not readable. where (for the log): what the record names.
+__attribute__((noinline)) static int DMSMTVRecordMissing(id stage, id item, NSString **where) {
+    id identity = DMSMStageDisplayIdentity(stage);
+    id e = DMSMEntityForStageItem(stage, item);
+    SEL hs = NSSelectorFromString(@"sceneHandle"), di = NSSelectorFromString(@"displayIdentity"), lp = NSSelectorFromString(@"layoutStateProvider"), ls = NSSelectorFromString(@"layoutState");
+    id handle = [e respondsToSelector:hs] ? DMCall(e, @"sceneHandle") : nil;
+    id on = ([handle respondsToSelector:di] ? DMCall(handle, @"displayIdentity") : nil) ?: identity;   // (the display SpringBoard will close it on)
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) {
+        if (![sc isKindOfClass:[UIWindowScene class]] || ![sc respondsToSelector:lp] || ![DMSMIdentityOfScreen(((UIWindowScene *)sc).screen) isEqual:on]) continue;
+        id provider = DMCall(sc, @"layoutStateProvider");
+        id state = [provider respondsToSelector:ls] ? DMCall(provider, @"layoutState") : nil;
+        long long env = 0; id named = nil;
+        if (!DMSMHomeStateOf(state, &env, &named)) return -1;
+        NSMutableArray<NSString *> *has = [NSMutableArray array];
+        if (env != 1) for (id it in named ? DMSMStageItemsMap(named) : nil) { NSString *k = DMSMItemKey(it); if (k) [has addObject:k]; }
+        int missing = 0;
+        for (id it in DMSMStageItemsMap(stage)) if (![has containsObject:DMSMItemKey(it) ?: @""]) missing++;
+        NSMutableArray<NSString *> *said = [NSMutableArray array]; for (NSString *k in has) [said addObject:DMSMKeyText(k)];
+        if (where) *where = [NSString stringWithFormat:@"%@, environment %lld: %@", [on isEqual:identity] ? @"that display" : @"ANOTHER display (its scene is still that one's)", env, said.count ? [said componentsJoinedByString:@", "] : @"no window"];
+        return missing;
+    }
+    return -1;
+}
+// The stage asked for again, whole: every window in its role at its place, the front one in front.
+static BOOL DMSMTVRecordAsk(id stage) {
+    NSDictionary *map = DMSMStageItemsMap(stage);
+    NSMutableArray *plan = [NSMutableArray array]; id front = nil; long long newest = LLONG_MIN;
+    for (id it in map) {
+        id a = map[it], e = DMSMEntityForStageItem(stage, it);   // (each window's own scene)
+        long long role = DMSMRoleOr(stage, it, 0), t = DMSMAttrTimeOr(a, 0);
+        if (!e || role <= 0) return NO;
+        [plan addObject:@[e, @(role), a]];
+        if (t > newest) { newest = t; front = e; }
+    }
+    id identity = DMSMStageDisplayIdentity(stage);
+    return DMSMRequestPlan(identity, NO, @"MSBDStageRecord", DMSMPlanFitted(identity, plan), nil, front, YES);
+}
+__attribute__((noinline)) static void DMSMTVRecordLook(NSMutableDictionary *w) {
+    NSString *wk = w[@"k"], *where = nil;
+    id st = nil;
+    for (id al in DMSMRecentStages()) if (DMSMStageItemsMap(al)[w[@"item"]]) { st = al; break; }
+    id identity = st ? DMSMStageDisplayIdentity(st) : nil;
+    // (closed, moved to the iPad, alone or off screen meanwhile: nothing of this left to wait for)
+    BOOL still = st && !DMSMIsMainIdentity(identity) && [DMSMStageItemsMap(st) count] > 1 && DMSMStageShownOnDisplay(st, identity);
+    int missing = still ? DMSMTVRecordMissing(st, w[@"item"], &where) : 0, looks = [w[@"n"] intValue] + 1;
+    int step = DMSMTVRecordStep(missing, [w[@"asked"] boolValue], looks);
+    w[@"n"] = @(looks);
+    if (step == kMSBDTVRecordAsk) {
+        BOOL ok = DMSMTVRecordAsk(st);
+        DMLog([NSString stringWithFormat:@"[smengine] %@: SpringBoard's record (%@) lacks %d of the %lu windows shown: the stage %@", w[@"what"], where ?: @"?", missing, (unsigned long)[DMSMStageItemsMap(st) count], ok ? @"asked for once more, whole" : @"could not be asked for"]);
+        w[@"asked"] = @YES; w[@"n"] = @0;
+    }
+    if (step == kMSBDTVRecordAsk || step == kMSBDTVRecordWait) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMTVRecordLook(w); });
+        return;
+    }
+    [gSMTVRecordWaits removeObjectIdenticalTo:w];
+    if (step == kMSBDTVRecordLeave) {   // (the clean-ups held take the window out of the same record: not run either)
+        DMLog([NSString stringWithFormat:@"[smengine] %@: SpringBoard's record (%@) still lacks %d window(s): NOT run, the window stays", w[@"what"], where ?: @"?", missing]);
+        return;
+    }
+    DMLog([NSString stringWithFormat:@"[smengine] %@: %@", w[@"what"], !st ? @"the window is gone already" : (still ? @"SpringBoard's record has every window: now" : @"its stage is another one now: the usual way")]);
+    if (st) DMSMWindowActionAs(wk, w[@"name"], [w[@"users"] boolValue]);
+    NSArray *held = w[@"held"];
+    if (held.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{   // (after the window's close, as DMForceQuitBundle's own)
+        for (dispatch_block_t b in held) { @try { b(); } @catch (NSException *x) { DMLog([NSString stringWithFormat:@"[smengine] a held clean-up failed: %@", x.reason]); } }
+    });
+}
+// The action is held (or waits already): YES. NO: run it now.
+__attribute__((noinline)) MSBD_STAGE_MODULE_SHARED BOOL DMSMTVRecordFirst(id stage, id item, NSString *wk, NSString *name, BOOL users) {
+    if (!item || !wk.length || [DMSMStageItemsMap(stage) count] < 2) return NO;
+    for (NSDictionary *w in gSMTVRecordWaits) if ([w[@"k"] isEqualToString:wk]) return YES;   // (pressed again meanwhile: one action)
+    if (!DMSMStageShownOnDisplay(stage, DMSMStageDisplayIdentity(stage))) return NO;
+    if (DMSMTVRecordStep(DMSMTVRecordMissing(stage, item, NULL), NO, 0) == kMSBDTVRecordGo) return NO;
+    DM_FEATURE_MARK("sm-tv-record-first");
+    if (!gSMTVRecordWaits) gSMTVRecordWaits = [NSMutableArray array];
+    NSMutableDictionary *w = [@{@"k": [wk copy], @"item": item, @"name": [name copy], @"users": @(users), @"n": @0, @"held": [NSMutableArray array],
+                                @"what": [NSString stringWithFormat:@"%@ on %@ (one of %lu on another display)", name, DMSMKeyText(wk), (unsigned long)[DMSMStageItemsMap(stage) count]]} mutableCopy];
+    [gSMTVRecordWaits addObject:w];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMTVRecordLook(w); });
+    return YES;
+}
 // An app's switcher clean-up (DMForceQuitBundle) while the TV's empty desktop for its window there is still to come: held, and run right after
 // that window's removal. NO: nothing waits for that app (run it now).
 static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) {
     if (!bundle.length || !block) return NO;
+    for (NSDictionary *w in gSMTVRecordWaits) if ([DMSMItemBundle(w[@"item"]) isEqualToString:bundle]) { [(NSMutableArray *)w[@"held"] addObject:[block copy]]; return YES; }   // (B1, above)
     for (NSArray *w in gSMAfterTVEmpty) {
         if (![DMSMItemBundle(w[2]) isEqualToString:bundle]) continue;
         [(NSMutableArray *)w[5] addObject:[block copy]];

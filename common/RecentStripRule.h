@@ -143,6 +143,10 @@ static inline BOOL MSBDRStripSavedEntry(id at, id why, double *outAt, int *outWh
 // out of the Dock icon.
 static inline BOOL MSBDRStripFliesIn(BOOL on, BOOL calm, BOOL windowsFront) { return on && calm && windowsFront; }
 static inline BOOL MSBDRStripGrowsOut(BOOL cardOnScreen, BOOL stripShown, BOOL landing) { return cardOnScreen && stripShown && !landing; }
+// A window's drag is over although its end never reached the strip (its window or its recognizer went meanwhile): the recognizer tracks no touch any
+// more. moving: it is still in its began or changed state -- a window held still at the strip's edge, however long, is still being dragged (B103: let
+// go of after 2 s without a move, its drop then snapped at the edge instead of going in). since: how long ago it last told the strip.
+static inline BOOL MSBDRStripDragOver(BOOL moving, double since) { return !moving && since > 0.5; }
 // A pick: does the window in front go into the strip (a swap, as Stage Manager)? onCard: a tap or click on a card (the Dock icon, Command-Tab, the App
 // Switcher, Spotlight, a notification only bring back); shift: Shift held (the Mac's Shift-click: bring back only); front: a window is in
 // front (none on the Home Screen: bring back only); frontJoins: that window can wait in the strip; frontIsPicked: it is the picked one itself.

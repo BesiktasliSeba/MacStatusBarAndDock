@@ -197,6 +197,7 @@ MSBD_INTERNAL CGFloat (*MSBDMenuCore_gStatusIconsLeft_ref(void));
 MSBD_INTERNAL int (*MSBDMenuCore_gAerialFlavor_ref(void));
 MSBD_INTERNAL NSString *MSBDMenuCore_DMAerialImageUUID(void);
 MSBD_INTERNAL double MSBDMenuCore_DMProcessAge(void);
+MSBD_INTERNAL CGRect MSBDMenuCore_DMAerialOpeningFor(NSString *bundleID, CGRect usable);
 MSBD_INTERNAL void MSBDMenuCore_DMAerialTrigger(NSString *bundleID, CGRect frame);
 MSBD_INTERNAL DMEngine MSBDMenuCore_DMActiveEngine(void);
 MSBD_INTERNAL NSString *MSBDMenuCore_DMSMNormEncoding(const char *e);
@@ -356,6 +357,7 @@ MSBD_INTERNAL void MSBDMenuCore_DMSMFitTick(BOOL force);
 MSBD_INTERNAL void MSBDMenuCore_DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated);
 MSBD_INTERNAL BOOL MSBDMenuCore_DMSMFree(void);
 MSBD_INTERNAL void MSBDMenuCore_DMAutoHideSMRetop(BOOL layout, BOOL active, BOOL modeChanged);
+MSBD_INTERNAL BOOL MSBDMenuCore_DMAutoHideSMPressHolds(void);
 MSBD_INTERNAL DMRow *MSBDMenuCore_DMWindowPinMenuRow(NSString *barKey, BOOL otherBar);
 MSBD_INTERNAL UIView *MSBDMenuCore_DMKeepCoveredActive(UIView *top);
 
@@ -505,6 +507,7 @@ MSBD_INTERNAL UIView *MSBDMenuCore_DMKeepCoveredActive(UIView *top);
 #define gAerialFlavor (*MSBDMenuCore_gAerialFlavor_ref())
 #define DMAerialImageUUID MSBDMenuCore_DMAerialImageUUID
 #define DMProcessAge MSBDMenuCore_DMProcessAge
+#define DMAerialOpeningFor MSBDMenuCore_DMAerialOpeningFor
 #define DMAerialTrigger MSBDMenuCore_DMAerialTrigger
 #define DMActiveEngine MSBDMenuCore_DMActiveEngine
 #define DMSMNormEncoding MSBDMenuCore_DMSMNormEncoding
@@ -664,6 +667,7 @@ MSBD_INTERNAL UIView *MSBDMenuCore_DMKeepCoveredActive(UIView *top);
 #define DMAutoHideSMSlideBars MSBDMenuCore_DMAutoHideSMSlideBars
 #define DMSMFree MSBDMenuCore_DMSMFree
 #define DMAutoHideSMRetop MSBDMenuCore_DMAutoHideSMRetop
+#define DMAutoHideSMPressHolds MSBDMenuCore_DMAutoHideSMPressHolds
 #define DMWindowPinMenuRow MSBDMenuCore_DMWindowPinMenuRow
 #define DMKeepCoveredActive MSBDMenuCore_DMKeepCoveredActive
 void DMWhenAppDrawn(NSString *bundleID, BOOL needFront, double timeout, void (^done)(BOOL ready));

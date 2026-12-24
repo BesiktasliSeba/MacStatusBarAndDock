@@ -36,6 +36,7 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 #include "../common/CCModuleList.h"
 #include "../common/QuitPurge.h"
 #include "../common/ProcSample.h"
+#include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
 #include "../common/ActMonText.h"
 #include "../common/ActMonColumns.h"
 #include "../common/MemoryMonitorModel.h"
@@ -92,6 +93,10 @@ enum { DMEngineNone = 0 };
 #define DMUserRunningApps MSBDCoreUserRunningApps
 #define DMLiveRunningBundleIDs MSBDCoreLiveRunningBundleIDs
 #define DMAppPid MSBDCoreAppPid
+#define DMAppEndingPid MSBDWin_DMAppEndingPid
+#define DMAppIsEnding MSBDWin_DMAppIsEnding
+#define DMAppEndOver MSBDWin_DMAppEndOver
+#define DMPrewarmQuitClear MSBDWin_DMPrewarmQuitClear
 #define DMPidForApp MSBDCorePidForApp
 #define DMForceQuitBundle MSBDCoreForceQuitBundle
 #define DMForceQuit(app) MSBDCoreForceQuitBundle([(app) bundleIdentifier])
@@ -164,6 +169,7 @@ struct MSBDProcTaskInfo {
 @property (nonatomic) int threads;                   // -1 when not readable
 @property (nonatomic) BOOL haveStats;                // the figures above were read (else the process shows by name only, "–")
 @property (nonatomic) BOOL isTraced;                 // P_TRACED set in kp_proc.p_flag (debugger attached)
+@property (nonatomic) BOOL ofHiddenApp;              // it runs from the bundle of an app hidden with Face ID: no list shows it (D54, common/HiddenApps.h)
 @property (nonatomic) double cpuPercent;             // filled by the window from two snapshots; -1 until then
 @end
 @implementation DMProcInfo
@@ -189,6 +195,7 @@ static NSArray<DMProcInfo *> *DMProcListSnapshot(void) {
     if (!procs || sysctl(mib, 4, procs, &len, NULL, 0) != 0) { free(procs); return @[]; }
     size_t n = len / sizeof(struct kinfo_proc);
     NSMutableArray<DMProcInfo *> *out = [NSMutableArray arrayWithCapacity:n];
+    NSArray<NSString *> *hidden = MSBDSystemHiddenAppFolders();   // (none on iPadOS 15 to 17)
     for (size_t i = 0; i < n; i++) {
         int pid = procs[i].kp_proc.p_pid; if (pid <= 0) continue;
         DMProcInfo *e = [DMProcInfo new];
@@ -200,6 +207,7 @@ static NSArray<DMProcInfo *> *DMProcListSnapshot(void) {
         if (proc_pidpath(pid, path, sizeof path) > 0) { const char *base = strrchr(path, '/'); base = base ? base + 1 : path; name = DMProcNameFrom(base, strlen(base)); }
         if (!name.length) name = DMProcNameFrom(procs[i].kp_proc.p_comm, strnlen(procs[i].kp_proc.p_comm, sizeof procs[i].kp_proc.p_comm));
         e.name = name;   // (nil: nothing readable at all -- the getter's "(<pid>)")
+        if (hidden.count && path[0]) e.ofHiddenApp = MSBDPathInFolders(@(path), hidden);
         struct rusage_info_v2 ri; memset(&ri, 0, sizeof ri);
         if (proc_pid_rusage(pid, RUSAGE_INFO_V2, (rusage_info_t *)&ri) == 0) {
             e.haveStats = YES;
@@ -444,6 +452,7 @@ static dispatch_queue_t DMAMSampleQueue(void) {
     NSString *q = [_query lowercaseString];
     NSMutableArray<DMProcInfo *> *rows = [NSMutableArray array];
     for (DMProcInfo *p in _all) {
+        if (p.ofHiddenApp) continue;
         if (_filter == DMAMFilterMine && p.uid == 0) continue;
         if (_filter == DMAMFilterSystem && p.uid != 0) continue;
         if (q.length && [p.name.lowercaseString rangeOfString:q].location == NSNotFound) continue;
@@ -1186,6 +1195,7 @@ static void DMMemMonTriggerSample(BOOL forceWriteSnapshot) {
             NSMutableArray<MSBDMemProcEntry *> *entries = [NSMutableArray arrayWithCapacity:rawProcs.count];
             NSMutableSet<NSString *> *tracedBids = [NSMutableSet set];
             for (DMProcInfo *p in rawProcs) {
+                if (p.ofHiddenApp) continue;   // (neither the memory list nor its alerts name it)
                 MSBDMemProcEntry *e = [MSBDMemProcEntry new];
                 e.pid = p.pid;
                 e.ppid = p.ppid;
@@ -1496,6 +1506,18 @@ static void DMMemMonLoadPrefs(void) {
 // DMQuitActsOn; DMOpenApp ends the quit, DMQuitOpenedAgain), and the open waits for the old window: seen gone by the window watcher's
 // tick (DMMemRelaunchTick, nothing to do unless a relaunch waits), not after a time.
 static NSMutableDictionary<NSString *, NSNumber *> *gMemRelaunchWaiting = nil;   // app -> since when its relaunch waits for its old window to go
+// An app opened again before the end of its quit is over (Aerial only, QuitPurge.h MSBDOpenWaitsForEnd): the open is kept and run once by the same
+// step, in Relaunch's place. app -> the open, the last one asked for.
+static NSMutableDictionary<NSString *, dispatch_block_t> *gMemOpenHeld = nil;
+MSBD_INTERNAL BOOL MSBDMemoryHoldOpen(NSString *bid, dispatch_block_t open) {   // NO: nothing of a quit is under way, open it now
+    if (!DMAppIsEnding(bid) || DMTestFlag("/tmp/msb-noopenhold")) return NO;   // (debug switch: opened at once, as before 1.9.5)
+    if (!gMemOpenHeld) gMemOpenHeld = [NSMutableDictionary dictionary];
+    gMemOpenHeld[bid] = [open copy];
+    DMLog([NSString stringWithFormat:@"[action] %@ opened again while its quit still ends (process %d): opened once that is over", bid, DMAppEndingPid(bid)]);
+    return YES;
+}
+MSBD_INTERNAL BOOL MSBDMemoryOpenIsHeld(NSString *bid) { return bid.length && gMemOpenHeld[bid] && (DMAppIsEnding(bid) || gMemRelaunchWaiting[bid]); }
+MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid) { [gMemOpenHeld removeObjectForKey:bid]; }
 static BOOL DMMemEngineWindowLeft(NSString *bid) {   // a window of the app still in its engine's list: closing or not, on any desktop
     for (UIView *st in DMAerialStagesAll()) if ([DMStageBundle(st) isEqualToString:bid]) return YES;
     return NO;
@@ -1506,6 +1528,7 @@ static void DMMemRelaunchStep(NSString *bid, BOOL exitSeen) {
     NSNumber *since = gMemRelaunchWaiting[bid];
     if (since && CACurrentMediaTime() - since.doubleValue > 10.0) {   // (a window that never went, or a watcher that slept: given up, the app stays quit)
         [gMemRelaunchWaiting removeObjectForKey:bid];
+        [gMemOpenHeld removeObjectForKey:bid];
         DMLog([NSString stringWithFormat:@"[memory] relaunch of %@: its old window had not gone after 10 s: not opened again", bid]);
         return;
     }
@@ -1523,8 +1546,12 @@ static void DMMemRelaunchStep(NSString *bid, BOOL exitSeen) {
         }
         return;
     }
+    dispatch_block_t held = gMemOpenHeld[bid];
+    [gMemOpenHeld removeObjectForKey:bid];
     [gMemRelaunchWaiting removeObjectForKey:bid];
+    DMAppEndOver(bid, DMAppEndingPid(bid));
     DMLog([NSString stringWithFormat:@"[memory] relaunch of %@: its quit is over (process ended, no window of it left): opened again", bid]);
+    if (held) { DMPrewarmQuitClear(bid); held(); return; }   // (the user's own open: at its place; the quit ends here for it, as in DMOpenApp)
     DMOpenApp(bid);
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemMonTriggerSample(YES); });
 }
@@ -1547,15 +1574,23 @@ static void DMMemRelaunchBegin(NSString *bid, int pid) {
     });
 }
 
+// SpringBoard heard that an app's process has ended. A Relaunch, or an open kept for this end, goes on once the window engine had its turn with it.
+// Returns YES for Relaunch's quit: not an end for the memory history.
+static BOOL DMMemEndHeard(NSString *bid) {
+    BOOL relaunch = gMemPendingRelaunch[bid] != nil;
+    int ending = DMAppEndingPid(bid);   // (0: not the user's quit)
+    [gMemPendingRelaunch removeObjectForKey:bid];
+    if (relaunch || ending) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDEndSettleS * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        DMAppEndOver(bid, ending);
+        if (relaunch || gMemOpenHeld[bid]) DMMemRelaunchStep(bid, YES);
+    });
+    return relaunch;
+}
+
 // Called from DMSharedAppDidExit in SwitcherExitKind.
 static void DMMemMonNoteAppExit(SBApplication *app, NSString *bid, unsigned domain, unsigned long long code, BOOL wasVoluntaryQuit) {
     if (!bid.length) return;
-    // Complete pending Relaunch once the old process has exited cleanly!
-    if (gMemPendingRelaunch[bid]) {
-        [gMemPendingRelaunch removeObjectForKey:bid];
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.18 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemRelaunchStep(bid, YES); });
-        return;
-    }
+    if (DMMemEndHeard(bid)) return;   // (a pending Relaunch goes on, the old process has exited cleanly)
     BOOL wasUserOpened = MSBDCoreWasAppOpenedByUser(bid);
     NSString *reason = MSBDJetsamReasonString(domain, code, wasVoluntaryQuit, wasUserOpened);
     if (!reason) return;

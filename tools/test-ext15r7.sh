@@ -113,7 +113,7 @@ sites() {   # $1 Ext15Desktop.m, $2 not used here, $3 quiet: the number of site 
     && ok "press: a pointer's touch is a press from its first moment to its last, the tap is a finger's only" || no "press: the pointer's touches do not all reach the press"
   B=$(fn "$E" '- (void)press:(UITouch *)t phase:(int)phase {')
   has 'gTVCursorPos = gPressCursor; XDragBegin(NO); gTVCursorPos = at;' && ok "press: a drag begins where the button went down" || no "press: a drag begins where it was noticed"
-  has 'if (what & XPressEnd) { gPressCancelled = phase == 3; XDragMove(moved, YES); gPressCancelled = NO; }' && fn "$E" 'static void XDragMove(CGPoint translation, BOOL end) {' | grep -qF 'gPressCancelled ? MSBDABTVCancel : MSBDABTVUp' \
+  has 'if (what & XPressEnd) { gPressCancelled = phase == 3; XDragMove(over ? CGPointZero : moved, YES); gPressCancelled = NO; }' && fn "$E" 'static void XDragMove(CGPoint translation, BOOL end) {' | grep -qF 'gPressCancelled ? MSBDABTVCancel : MSBDABTVUp' \
     && ok "press: a press that is cancelled is no click in the app" || no "press: a cancelled press clicks"
   B=$(fn "$E" 'static BOOL XPressAtOnce(void) {')
   has 'if (gTVPanel || MSBExt15MenuOpen() || (gCCHolder.superview && gCCHolder.subviews.count) || XInSystemHolder(gTVCursorPos) || XLayerTakes(XLayerMove, gTVCursorPos, nil)) return NO;' \

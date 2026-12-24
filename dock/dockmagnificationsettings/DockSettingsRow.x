@@ -478,6 +478,9 @@ static void General18TryInit(void) {
 // Off follows the line there as in General (WatchRowValue's notifications, RefreshRowValue). Where our rows move between the sidebar and General
 // while General is open (the sidebar not as expected after all), General gets ours again or loses them.
 static void Sidebar18Hand(void) {
+    static BOOL handed = NO;   // (once: the first turn, or before it when the sidebar is laid out already, 0478)
+    if (handed) return;
+    handed = YES;
     void (*provide)(NSString *, NSArray *(^)(void)) = (void (*)(NSString *, NSArray *(^)(void)))dlsym(RTLD_DEFAULT, "MSBDSidebar18Provide");
     if (!provide || !MSBDG18Root()) return;
     provide(@"dock", ^NSArray *{
@@ -522,5 +525,6 @@ static void DMHSImageAdded(const struct mach_header *mh, intptr_t slide) {
     %init;
     DMHSTryInit();
     _dyld_register_func_for_add_image(DMHSImageAdded);
-    if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); dispatch_async(dispatch_get_main_queue(), ^{ Sidebar18Hand(); }); }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
+    if (MSBDG18Root()) { General18TryInit(); _dyld_register_func_for_add_image(General18ImageAdded); dispatch_async(dispatch_get_main_queue(), ^{ Sidebar18Hand(); });
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"MSBDSidebar18NeedsRows" object:nil queue:nil usingBlock:^(NSNotification *n) { Sidebar18Hand(); }]; }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
 }

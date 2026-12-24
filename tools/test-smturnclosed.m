@@ -185,6 +185,8 @@ static BOOL DMSMWorkspaceBusy(void) { return gBusy; }
 static BOOL DMSwitcherVisible(void) { return NO; }
 static BOOL DMSMGestureLive(void) { return gGesture; }
 static void DMSMMinimizedLook(void) { }   // (the minimized marks' own look: test-smminpictures)
+static void DMSMSeenLook(BOOL now) { }     // (DMSMWatchTurn's looks for where closed windows were: the real ones in test-closedplace)
+static void DMSMClosedLook(NSString *app) { }
 static BOOL DMFitEnabled(void) { return NO; }
 static BOOL DMDockRoomChangedSinceSave(void) { return NO; }
 static int DMDockSideNow(CGSize screen) { (void)screen; return 0; }
@@ -197,6 +199,9 @@ static void DMSMStateWrite(void) { gWrites++; gSMTurnLayoutWritten = [gSMTurnLay
 static void DMSMFitHiddenStages(id onScreen, NSDictionary<NSString *, NSString *> *layouts, NSDictionary<NSString *, NSDictionary *> *places) { (void)onScreen; (void)layouts; (void)places; }
 static NSString *DMSMFrontWindowKey(void) { return nil; }
 static NSMutableDictionary<NSString *, NSDictionary *> *DMSMPreZoomPlaces(void) { if (!gSMPreZoomPlaces) gSMPreZoomPlaces = [NSMutableDictionary dictionary]; return gSMPreZoomPlaces; }
+// (where closed windows were, SMClosedPlace.h: tools/test-closedplace.sh runs the real ones; none here)
+static NSMutableDictionary<NSString *, NSDictionary *> *DMSMClosedPlaces(void) { static NSMutableDictionary *c; return c ?: (c = [NSMutableDictionary dictionary]); }
+static void DMSMClosedPlaceSizeChanged(NSString *bundle) { }
 static void DMAppSizeWriteSMPreZoom(void) { }
 static void DMSMSetMinimized(NSString *key, BOOL on) { if (!on) [gUnminimized addObject:key ?: @"(nil)"]; }
 

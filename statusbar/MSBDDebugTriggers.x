@@ -6433,6 +6433,12 @@ static void DMRunTrigger(NSString *cmd) {
             DMLog([NSString stringWithFormat:@"[pill] medusa keyboard window alpha %.0f", w.alpha]);
         }
     }
+    else if ([cmd isEqualToString:@"iconreload"]) {   // iconreload: the Home Screen's icons reloaded as SnowBoard does it, without the -layout iPadOS sends after it (MSBDIconZoom.m)
+        id model = DMCall(DMCall(DMCall(objc_getClass("SBIconController"), @"sharedInstance"), @"iconManager"), @"iconModel");
+        SEL s = NSSelectorFromString(@"reloadIcons");
+        if ([model respondsToSelector:s]) ((void (*)(id, SEL))objc_msgSend)(model, s);
+        DMLog([NSString stringWithFormat:@"[iconreload] %@", [model respondsToSelector:s] ? @"done" : @"no icon model with -reloadIcons here"]);
+    }
     else if ([cmd isEqualToString:@"spotlight"]) {   // opens / closes Spotlight (its search field takes the keyboard)
         SpringBoard *sbApp = (SpringBoard *)[UIApplication sharedApplication];
         SEL s = NSSelectorFromString(@"_toggleSearch");

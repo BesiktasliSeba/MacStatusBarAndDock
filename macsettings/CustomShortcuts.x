@@ -10,6 +10,7 @@
 #import <dlfcn.h>
 #import "../common/ChoicePage.h"            // (kMSBDKeyPilotApp)
 #import "../common/CustomShortcutsRule.h"
+#include "../common/HiddenApps.h"           // (D54: apps hidden with Face ID)
 #import "../common/KeyboardChords.h"        // (1.8.7: a shortcut on a built-in one's keys wins, and the recorder says so)
 #import "../common/ModifierTap.h"           // (kMSBDModTapUsedNote: a chord the recorder takes is no volume or backlight tap)
 
@@ -70,8 +71,9 @@ void MSCSYoursNow(MSBDKCYoursSet *y) {
     BOOL kp = MSKeyPilotIsInstalled();
     MSBDKCYoursFromRules(y, MSCSRules(), MSCSSwitchOn() && !kp, kp ? MSCSKeyPilotRules() : @[], kp);
 }
-// An app's name, from its bundle ID (the system's app record), or the ID.
+// An app's name, from its bundle ID (the system's app record), or the ID. (D54: an app hidden with Face ID is not named)
 static NSString *MSCSAppName(NSString *bundleID) {
+    if ([MSBDSystemHiddenApps() containsObject:bundleID]) return @"Hidden App";
     Class c = objc_getClass("LSApplicationProxy");
     SEL make = NSSelectorFromString(@"applicationProxyForIdentifier:");
     id proxy = [(id)c respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)((id)c, make, bundleID) : nil;
@@ -177,7 +179,7 @@ static void MSCSSetRecording(BOOL on) {
             Class picker = NSClassFromString(@"ATLApplicationListSelectionController");
             // (AltList's picker reads and writes through this row's getter and setter: the bundle ID. Its value shown is the app's name: the cell, below)
             PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:@"App" target:self set:@selector(msSetApp:specifier:) get:@selector(msApp:) detail:picker cell:kCSCellLinkList edit:nil];
-            [a setProperty:@[@{ @"sectionType": @"Visible" }] forKey:@"sections"];   // (AltList: the apps on the Home Screen)
+            [a setProperty:MSBDPickerSections(@[@{ @"sectionType": @"Visible" }]) forKey:@"sections"];   // (AltList: the apps on the Home Screen)
             [a setProperty:@YES forKey:@"useSearchBar"];
             [a setProperty:@YES forKey:@"hideSearchBarWhileScrolling"];
             [a setIdentifier:@"CS_APP"];

@@ -326,6 +326,7 @@ MSBD_INTERNAL void MSBDWin_DMRememberStageFrame(UIView *stage);
 #if DEBUG
 MSBD_INTERNAL CGFloat MSBDWin_DMRemoteKeyboardHeight(void);
 #endif
+MSBD_INTERNAL BOOL MSBDWin_DMRemoteKeyboardRects(CGRect *f, CGRect *g);
 MSBD_INTERNAL void MSBDWin_DMRepairCollapsedStage(UIView *stage);
 MSBD_INTERNAL void MSBDWin_DMResignWindowedKeyboards(NSString *exceptBundle);
 MSBD_INTERNAL UIColor *MSBDWin_DMResizeGripColor(BOOL dark);
@@ -867,6 +868,7 @@ MSBD_INTERNAL const void * (*MSBDWin_kWiFiIconKey_ref(void));
 #if DEBUG
 #define DMRemoteKeyboardHeight MSBDWin_DMRemoteKeyboardHeight
 #endif
+#define DMRemoteKeyboardRects MSBDWin_DMRemoteKeyboardRects
 #define DMRepairCollapsedStage MSBDWin_DMRepairCollapsedStage
 #define DMResignWindowedKeyboards MSBDWin_DMResignWindowedKeyboards
 #define DMResizeGripColor MSBDWin_DMResizeGripColor

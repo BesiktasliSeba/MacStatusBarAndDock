@@ -32,7 +32,7 @@ check "one opening frame: Window Size's window, or Fill with the switch on (the 
   "fn 'static CGRect DMOpeningWindowFrameFor(NSString *bundle) {' && grep -q 'int app = DMAppSizeOf(bundle), s = MSBDOpeningSize(app, gWindowSizeChoice, gNewWindowsFill);' \$W/fn \
    && grep -q 'if (s == kMSBDOpenFill) {' \$W/fn && grep -q 'return DMLayoutFrame(@\"fill\");' \$W/fn && grep -q 'return DMA5StageFromWindow(DMNewWindowFrameWindowAt(s));' \$W/fn"
 check "asked by every engine's opening: the windowed launch (twice), Zetsu's and MilkyWay4's new window, Aerial's cascade, the green light's way back" \
-  "[ \$(grep -c 'DMOpeningWindowFrameFor(\\(bundle\\|bundleID\\|me\\))' $S) = 6 ] && ! grep -q 'DMOpeningWindowFrame()' $S && fn 'static BOOL DMWindowedLaunch(NSString *bundleID) {' && grep -q 'CGRect target = DMOpeningWindowFrameFor(bundleID);' \$W/fn \
+  "[ \$(grep -c 'DMOpeningWindowFrameFor(\\(bundle\\|bundleID\\|me\\))' $S) = 5 ] && ! grep -q 'DMOpeningWindowFrame()' $S && fn 'static BOOL DMWindowedLaunch(NSString *bundleID) {' && grep -q 'CGRect target = DMAerialOpeningFor(bundleID, DMLayoutFrame(@\"fill\"));' \$W/fn \
    && fn 'static void DMZetsuAdopt(UIWindow *w) {' && grep -q 'lastPlace.CGRectValue : DMOpeningWindowFrameFor(bundleID)));' \$W/fn \
    && fn 'static BOOL DMEnlargeNewWindow(UIView *window) {' && grep -q ': DMOpeningWindowFrameFor(bundle);' \$W/fn \
    && fn 'static void DMWindowLayout(NSString *name) {' && grep -q 'if (gPreferRememberedFrame) target = gLastWindowFrames\\[bundleID\\] ? gLastWindowFrames\\[bundleID\\].CGRectValue : DMOpeningWindowFrameFor(bundleID);' \$W/fn"
@@ -43,11 +43,11 @@ check "Aerial, Zetsu, MilkyWay4: where a window is adopted (DMCascadeStage) one 
    && grep -q 'BOOL atFill = MSBDNewWindowAtFill(MSBDOpeningSize(app, gWindowSizeChoice, gNewWindowsFill) == kMSBDOpenFill, own, preLaunched);' \$W/fn && grep -q '    if (atFill) {' \$W/fn \
    && grep -q 'if (fabs(base.origin.x - usable.origin.x) > 1.0 || fabs(base.origin.y - usable.origin.y) > 1.0 || fabs(base.size.width - usable.size.width) > 1.0 || fabs(base.size.height - usable.size.height) > 1.0) {' \$W/fn && grep -q 'if (!DMIsZetsuWindow(stage)) DMSetStageIntent(stage, usable);' \$W/fn && grep -q 'if (fitOn) DMMarkFreeWindow(me);' \$W/fn \
    && awk '/    if \(atFill\) \{/{a=NR} /if \(fitOn && \[gFreeWindows containsObject:me\]\) goto regularWindow;/{b=NR} END{exit !(a && b > a)}' \$W/fn \
-   && grep -q '!MSBDOpeningIsPlainDefault(app, gWindowSizeChoice, gNewWindowsFill) && !gLastWindowFrames\\[me\\];' \$W/fn"
+   && grep -q 'BOOL a3Sized = gAerialFlavor == 3 && DMActiveEngine() == DMEngineAerial;' \$W/fn"
 check "Stage Manager: the join's window with no size of its own is Fill, not moved on, out of Fit's tiles (a free window); since 1.8.8 the app's own size first (DMSMOpeningFrameIn: with no entry the switch of the display it joins decides as before)" \
-  "fn 'static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage, id identity) {' && grep -q 'CGRect opening = DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);' \$W/fn \
-   && grep -q 'BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), false, false);' \$W/fn \
-   && grep -q 'CGRect placed = atFill ? opening : MSBDWindowCascadeIn(opening, others, n, u, NO, &how);' \$W/fn \
+  "fn 'static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage, id identity) {' && grep -q 'CGRect opening = reopened ? closedAt : DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);' \$W/fn \
+   && grep -q 'BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), reopened, false);' \$W/fn \
+   && grep -q 'CGRect placed = atFill ? opening : MSBDWindowCascadeIn(opening, others, n, u, reopened, &how);' \$W/fn \
    && grep -q 'if (opensFree && DMFitEnabled()) { if (!gSMFreeWindows) gSMFreeWindows = \\[NSMutableSet set\\]; \\[gSMFreeWindows addObject:key\\]; }' \$W/fn \
    && fn 'static CGRect DMSMOpeningFrameIn(NSString *bundle, CGRect u, CGSize scr, id identity, BOOL *atFill) {' && grep -q 'if (atFill) \\*atFill = s == kMSBDOpenFill;' \$W/fn \
    && grep -q 'if (s == kMSBDOpenFill) return DMSMLayoutFrameIn(@\"fill\", u, scr);' \$W/fn"
@@ -60,11 +60,14 @@ check "one 'opens at its own place' per engine for New Windows Open at Fill, ask
    && grep -q 'if (remembered) ownPlace = YES;' \$W/fn && [ \$(grep -c 'DMOpensAtOwnPlace(' \$W/fn) = 1 ] && [ \$(grep -c 'DMOpensAtOwnPlace(' $S) = 4 ] \
    && awk '/^static void DMAppSizeDebugTrigger\(NSString \*cmd\) \{/,/^}/' $S | grep -qF 'MSBDOpensFree(app, gNewWindowsFill, DMOpensAtOwnPlace(b), NO)'"
 # The cascade with every new switch off is 1.8.2.2's (review 1.8.3 P2-4): DMCascadeStage as built, its New Windows Open at Fill parts taken out --
-# the Fill block, and the three lines that read the switch, each the same as 1.8.2.2's with it off (DMOpeningWindowFrame is DMNewWindowFrame then)
-# -- equals 1.8.2.2's (cascade-fixtures/DMCascadeStage-1.8.2.2.txt, from d5f83ff). No iPad has Aerial 3.0 (all four: Aerial 5.1, 7 Nov).
+# the Fill block, and the two lines that read the switch, each the same as 1.8.2.2's with it off (DMOpeningWindowFrame is DMNewWindowFrame then)
+# -- equals 1.8.2.2's (cascade-fixtures/DMCascadeStage-1.8.2.2.txt, from d5f83ff), but for two changes made on purpose: Aerial 3.0's Window Size
+# Default (test-aerial3default) and its last place (test-closedplace): a3Sized reads no size, no switch and no last place, so 3.0's own window is
+# moved to the middle place at Default too, or to where we last had it, as 5.x's (DMAerialOpeningFor: one target). Its words and its line, exactly as built, are put back to 1.8.2.2's here (h2drop.py); anything else that differs fails. No iPad has Aerial 3.0
+# (all four: Aerial 5.1, 7 Nov).
 # Since 1.8.8 also its App Window Sizes parts with no app listed (common/AppWindowSize.h, test-appwindowsize: with no entry every rule is 1.8.7's):
-# the app's lookup and the lines that read the app's size, each the same as 1.8.2.2's with no entry and the switch off (MSBDOpeningIsPlainDefault(None, ws, NO) is ws ==
-# Default; DMOpeningWindowFrameFor is DMNewWindowFrame). And the line taking 1.8.7.5's behind-the-Dock mark of a window that opens with no place of
+# the app's lookup and the lines that read the app's size, each the same as 1.8.2.2's with no entry and the switch off (DMOpeningWindowFrameFor
+# is DMNewWindowFrame). And the line taking 1.8.7.5's behind-the-Dock mark of a window that opens with no place of
 # its own kept (review R1 of the port): with no entry no place is forgotten, and an app's exit takes the mark with its place, so it takes nothing.
 # (The Fill part taken out holds, since the review of G1-G2, the line that ends Fit's full-screen record as the app's window opens not free,
 # DMFitFullScreenOpensNew: it reads the opening's free test, and moves no window -- it is Fit's record, not the cascade's place; test-fitgreen.)
@@ -77,6 +80,8 @@ cat > "$W/h2drop.py" <<'EOF'
 import sys
 s = sys.stdin.read()
 for new, old in [
+    ("    // (Aerial 3.0 opens the window of an icon tap at its own size -- nothing of ours asked for it: it is moved here to where a new window opens, as\n    //  on 5.x, at every Window Size: Default's middle place too, as on every engine (it kept 3.0's own frame at Default), or Fill, or the app's own\n    //  size -- and to where we last had it when we hold that, as 5.x's: a window closed while its app runs; it stayed as 3.0 opened it, review P2-4)\n    BOOL a3Sized = gAerialFlavor == 3 && DMActiveEngine() == DMEngineAerial;\n",
+     "    // (Aerial 3.0 opens the window of an icon tap at its own size -- nothing of ours asked for it: at Window Size's Small or Large it gets that size\n    //  here, as on 5.x; at Default, and where we last had its window, it stays as 3.0 has always opened it)\n    BOOL a3Sized = gAerialFlavor == 3 && DMActiveEngine() == DMEngineAerial && gWindowSizeChoice != MSBDWindowSizeDefault && !gLastWindowFrames[me];\n"),   # (Aerial 3.0's Default and its last place, above)
     ('    // (Aerial, a window asked to open at a place of the user\'s -- the green light\'s way back to where it was, a Window menu layout -- that came with\n    //  no entrance cover (the cover\'s entrance places it and marks it so: DMAerial5BeginEntrance, DMBeginStageEntrance): kept there and marked\n    //  placed, as Zetsu\'s and MilkyWay4\'s adoption marks theirs (DMMarkStagePlaced); the way back gives it its tile 0.6 s later (DMWindowLayout:\n    //  DMFitRejoinAfterFullScreen). It went through Fit\'s part below as a new window first, tiled with the windows on screen, then the way back put\n    //  it into its tile: with the other tiles minimized it was logged and marked as opened on its own, or tiled with a window that had, which was\n    //  then left on its half, outside the tiles -- the H2-H5 review, finding 5)\n    CGRect askedAt = CGRectNull;\n    if (DMActiveEngine() == DMEngineAerial && DMAerialAskedPlaceTake(me, &askedAt)) {\n        if (fabs(askedAt.origin.x - base.origin.x) > 1.0 || fabs(askedAt.origin.y - base.origin.y) > 1.0 || fabs(askedAt.size.width - base.size.width) > 1.0 || fabs(askedAt.size.height - base.size.height) > 1.0) {\n            gStageFrameBypass = YES;\n            [UIView performWithoutAnimation:^{ DMSetStageFrameSafe(stage, askedAt); [stage layoutIfNeeded]; }];\n            gStageFrameBypass = NO;\n        }\n        DM_FEATURE_MARK("aerial-asked-place-no-cover");\n        DMMarkStagePlaced(stage, askedAt);\n        if (gAerialFlavor == 5 && !DMTestFlag("/tmp/msb-a5-nohold")) DMA5HoldStageAt(stage, askedAt, CACurrentMediaTime() + 1.5);\n        return;\n    }\n',
      ''),
     ("        // Windows that have gone (closed, or on another desktop: no stage here), windows on their way out (closing, to full screen) and hidden ones\n        // leave the arrangement. A minimized window stays in it with its tile (1.8.8 H2, KT's decision A, 19 Nov: minimized tiled windows keep their\n        // tiles on every engine, as our Stage Manager engine keeps them -- DMSMFitKeptAway), and comes back into it (DMFitShownAgain). Before, every\n        // window not on screen left it here: Settings minimized by Home while Clock was full screen, Clock's Dock icon, and Settings shown again\n        // was in no tile (Z11c, Z11 of p03 on the iPad 2, Zetsu; Aerial and MilkyWay4 the same).\n        for (NSString *b in [gFitGroup copy]) if (!DMFitKeepsTile(DMStageForBundle(b))) [gFitGroup removeObject:b];\n",
@@ -98,15 +103,14 @@ fill_off_is_1822() {
        index($0, "    int app = DMAppSizeOf(me);   // (App Window Sizes, 1.8.8") == 1 {next}
        index($0, "    if (DMActiveEngine() == DMEngineAerial && !gLastWindowFrames[me]) DMBehindDockSet(me, NO, @\"its window opens with no place of its own kept (App Window Sizes)\");") == 1 {next}
        !skip {print}' "$W/fn" \
-    | sed -e 's/!MSBDOpeningIsPlainDefault(app, gWindowSizeChoice, gNewWindowsFill)/gWindowSizeChoice != MSBDWindowSizeDefault/' \
-          -e 's|DMOpeningWindowFrameFor(me);   // (where a new window opens: the app.s own size, Window Size, or Fill)|DMNewWindowFrame();   // (where a new window opens: Window Size)|' \
+    | sed -e 's|DMAerialOpeningFor(me, usable);   // (where we last had it, else where a new window opens: the app.s own size, Window Size, or Fill)|remembered ? DMFitInto(remembered.CGRectValue, usable) : DMNewWindowFrame();   // (where a new window opens: Window Size)|' \
           -e 's/ : MSBDAppSizeValid(app) ? \[NSString stringWithFormat:@"the app.s own size (App Window Sizes %s)", MSBDAppSizeName(app)\] : gNewWindowsFill ? @"Fill (New Windows Open at Fill)" : \[NSString/ : [NSString/' > "$W/cas"
   diff -q "$W/cas" cascade-fixtures/DMCascadeStage-1.8.2.2.txt >/dev/null
 }
-check "with every new switch off the cascade (Aerial 3.0 and 5.x, Zetsu, MilkyWay4) is 1.8.2.2's, line for line, but for what reads New Windows Open at Fill (review 1.8.3 P2-4)" \
+check "with every new switch off the cascade (Aerial 3.0 and 5.x, Zetsu, MilkyWay4) is 1.8.2.2's, line for line, but for what reads New Windows Open at Fill (review 1.8.3 P2-4) and Aerial 3.0's Default and last place (as 5.x's)" \
   "fill_off_is_1822 && fn 'static CGRect DMOpeningWindowFrameFor(NSString *bundle) {' && grep -q 'int app = DMAppSizeOf(bundle), s = MSBDOpeningSize(app, gWindowSizeChoice, gNewWindowsFill);' \$W/fn"
 check "  ... Stage Manager's: the side question and the join read the same size of its own (its own window's, one from before our full screen; not one Stage Manager works out itself)" \
-  "grep -q 'static BOOL DMSMOpensAtOwnSize(NSString \\*key) { return DMSMAttrsOwnSize(DMSMOwnAttrsFor(key, YES, NULL)); }' $S \
+  "grep -q 'static BOOL DMSMOpensAtOwnSize(NSString \\*key) { return DMSMAttrsOwnSize(DMSMOwnAttrsFor(key, YES, NULL)) || !CGRectIsNull(DMSMClosedPlaceOn(key, nil, \\[UIScreen mainScreen\\].bounds.size)); }' $S \
    && fn 'static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage, id identity) {' && grep -q 'id own = DMSMOwnAttrsFor(key, windowed, &ownItem);' \$W/fn && grep -q 'BOOL fresh = !DMSMAttrsOwnSize(own);' \$W/fn \
    && fn 'static BOOL DMSMAttrsOwnSize(id attrs) {' && grep -q 'return attrs && !DMSMAttrsFullScreen(attrs) && DMSMAttrAttributedSize(attrs, &sz) && sz.type != 3 && sz.normalizedSize.width > 0 && sz.normalizedSize.height > 0;' \$W/fn"
 check "never on a layout pass: the layouts and Fit's own tiling ask no opening frame" \

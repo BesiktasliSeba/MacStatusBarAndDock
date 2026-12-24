@@ -166,4 +166,20 @@ static inline bool MSBDNewWindowAtFill(bool fillOn, bool ownPlace, bool askedFor
 // Whether Fit to Window takes a window that opens into its tiles (or asks the side question for it): not one that opens at Fill.
 static inline bool MSBDFitTakesOpening(bool fitOn, bool atFill) { return fitOn && !atFill; }
 
+// ---- A window closed while its app runs opens again where it was -- one rule on every engine, as on a Mac: an app keeps one place while it runs,
+// where its window was when it closed last (Aerial, Zetsu and MilkyWay4 have one window per app: where it last was, gLastWindowFrames; our Stage
+// Manager engine: statusbar/SMClosedPlace.h), its next window opens there (kept by MSBDWindowCascadeIn's own place), and the app's exit forgets it.
+// Whether a window closed while its app was running is read from the app's state, never from a time window (an App Switcher swipe closes the window
+// and quits the app while the switcher is up, and what notices the close can run seconds later): a window counts as seen open only while its app
+// runs (seenRunningAt: the last time it was seen so; 0 never), and its place is kept only if the app has not exited since (exitedAt: the app's last
+// exit, 0 none). A window seen after its app had ended (iPadOS ended it in the background and the window stayed) and closed before the app ran again
+// leaves no place, as after a quit.
+static inline bool MSBDClosedPlaceKept(double seenRunningAt, double exitedAt) { return seenRunningAt > 0.0 && !(exitedAt > 0.0 && exitedAt >= seenRunningAt); }
+// An app's exit forgets only places of windows that are not open (Aerial, Zetsu, MilkyWay4: its one place). A window of it still open when it
+// exits keeps its place: waited on (MSBDExitPlaceWait) while that window is there and the app not running; forgotten (MSBDExitPlaceForget) once
+// no window of it is open while it is not running -- the window closed with its app gone; kept for good (MSBDExitPlaceStays) once the app runs
+// again (the window is its open window again, or closed while it runs). Read at the exit too (running NO there): open waits, none forgets now.
+enum { MSBDExitPlaceWait = 0, MSBDExitPlaceForget = 1, MSBDExitPlaceStays = 2 };
+static inline int MSBDExitPlaceStepFor(bool windowOpen, bool running) { return running ? MSBDExitPlaceStays : (windowOpen ? MSBDExitPlaceWait : MSBDExitPlaceForget); }
+
 #endif

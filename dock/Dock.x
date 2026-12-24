@@ -21,6 +21,7 @@
 #include "../common/DockSide.h"   // (Settings > Dock > Position, 1.8.2: the rules of the Dock at a screen side)
 #include "../common/DockBounce.h"   // (Settings > Dock > Animate Opening Applications, 1.8.4 item 2: the bounce's rules -- Bounce.m draws it)
 #include "../common/DockStyle.h"    // (Settings > Dock > Dock Style, 1.8.4 item 3: Glass Shelf and Frosted -- DockStyle.m draws them)
+#include "../common/DockHit.h"   // (1.9.4: which item a touch, a click or the pointer is on: the one whose picture is there)
 #include "../common/DockWave.h"   // (1.8.9.7: the magnification's wave -- neighbours part, pictures rise from their row, background and dividers follow)
 #include "../common/DockAutoHide.h" // (Settings > Dock > Automatically Hide and Show the Dock, 1.8.4 item 4 -- DockAutoHide.m)
 #include "../common/DockAppLibrary.h"   // (Apple's Show App Library in Dock from our Dock page, at once: 1.8.4.1 item 2)
@@ -1278,7 +1279,12 @@ static CGFloat DMDockGapOf(UIView *dockView, int side) {
     UIWindow *w = dockView.window;
     return DMDockHomeBarGap(gBottomGap, side, w && !DMDockOnMainScreen(w));
 }
+static BOOL DMDockHitGrown(UIView *dockView, CGPoint p, UIEvent *e);   // (below, with the rule of a hit)
 %hook SBFloatingDockView
+- (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
+    BOOL in = %orig;   // (alone on its line: Logos drops what follows a bare %orig in an expression)
+    return in || DMDockHitGrown((UIView *)self, p, e);
+}
 - (void)layoutSubviews {
 #if MSBD_DOCKWAVE_SHIPPED
     DMWaveDockLaidOut((UIView *)self, NO);   // (the dividers back where they rest before this layout places them: a frame set over a move lands off)
@@ -1923,6 +1929,7 @@ static void DMRefreshLaunchpadIcons(void) {
 }
 static void DMLastPageApply(NSString *why);   // (below, with the App Library's last page)
 static void DMDockSideChoose(void);   // (Position: below, with its hooks)
+static void DMDockZoomHook(void);     // (an app's zoom into its icon in a magnified Dock: below)
 static void DMPrefsChanged(CFNotificationCenterRef c, void *o, CFNotificationName n,
                            const void *obj, CFDictionaryRef info) {
     BOOL lastPage = gLastPageOpensLibrary;
@@ -1980,32 +1987,18 @@ static BOOL DMIsDockIcon(UIView *icon) {
 - (void)dm_stopLink;
 @end
 
-#if MSBD_DOCKWAVE_SHIPPED
-// ===== 1.8.9.7: the magnification's wave, as macOS's Dock does it (the rules: common/DockWave.h, Mac test tools/test-dockwave.sh) =====
-// Before, each icon grew about its own centre: neighbours overlapped past about 1.3x, each icon dipped below its row, the platter and the dividers stayed
-// put. Now the icons part by what they grow (the point under the pointer stays under it), each picture rises from its row, the dividers move with the
-// icons beside them and the Dock's background grows along the Dock -- never the platter's own frame (its hover recognizer and the side Dock's window
-// tiling read it). Per item of gIcons (same index), measured with it: its drawn picture in the platter's space and how a move in the platter's space
-// reads in the item's superview (the same in a side Dock: its host turns both).
-static int gWaveCount = 0;
-static double gWavePicW[MSBD_DOCK_WAVE_MAX], gWavePicH[MSBD_DOCK_WAVE_MAX];
-static CGAffineTransform gWaveToSuper[MSBD_DOCK_WAVE_MAX];
-static double gWaveRoomL = INFINITY, gWaveRoomR = INFINITY;   // (the room up to the screen's edges along the Dock, less 2 pt)
-static BOOL gWaveMoved = NO;   // (the dividers carry a move of ours)
-
-// An item's drawn picture in its own view's space (RunningIndicator.m reads it the same way): on 17+ the icon image view as drawn; on 15 / 16
-// iconImageFrame shrunk about its centre by the Dock's icon content scale (the view stays 76 pt while a small Icon Size draws a 41.65 pt picture);
-// our own items (Finder, Downloads, the Trash) are only their picture.
-static CGRect DMWavePicture(UIView *icon) {
+// An item's drawn picture in its own view's space (RunningIndicator.m reads it the same way): on 17+ the icon image view as drawn, wherever it lies under the
+// icon view (1.9.4: 17.5.1 and 18 have it in a container that carries the scale -- the whole 68 pt view was taken for a 48 pt picture, so magnified icons parted
+// and rose too far, off the Dock's floor); on 15 / 16, and when it is not found, iconImageFrame shrunk about its centre by the Dock's icon content scale (the
+// view stays 76 pt while a small Icon Size draws a 41.65 pt picture); our own items (Finder, Downloads, the Trash) are only their picture.
+extern UIView *DMDockPictureView(UIView *icon);   // (DockStyle.m)
+static CGRect DMDockPicture(UIView *icon) {
     CGRect b = icon.bounds;
     if (![icon isKindOfClass:objc_getClass("SBIconView")]) return b;
     if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17) {
-        for (UIView *sub in icon.subviews) {
-            if (sub.hidden || [NSStringFromClass([sub class]) rangeOfString:@"IconImageView"].location == NSNotFound) continue;
-            CGRect r = [sub convertRect:sub.bounds toView:icon];
-            if (r.size.width > 8.0 && r.size.height > 8.0 && isfinite(r.origin.x) && isfinite(r.origin.y)) return r;
-        }
-        return b;
+        UIView *pic = DMDockPictureView(icon);
+        CGRect r = pic ? [pic convertRect:pic.bounds toView:icon] : CGRectNull;
+        if (r.size.width > 8.0 && r.size.height > 8.0 && isfinite(r.origin.x) && isfinite(r.origin.y)) return r;
     }
     SEL imgSel = NSSelectorFromString(@"iconImageFrame");
     if (![icon respondsToSelector:imgSel]) return b;
@@ -2020,6 +2013,19 @@ static CGRect DMWavePicture(UIView *icon) {
     }
     return CGRectMake(CGRectGetMidX(img) - img.size.width * sc / 2.0, CGRectGetMidY(img) - img.size.height * sc / 2.0, img.size.width * sc, img.size.height * sc);
 }
+#if MSBD_DOCKWAVE_SHIPPED
+// ===== 1.8.9.7: the magnification's wave, as macOS's Dock does it (the rules: common/DockWave.h, Mac test tools/test-dockwave.sh) =====
+// Before, each icon grew about its own centre: neighbours overlapped past about 1.3x, each icon dipped below its row, the platter and the dividers stayed
+// put. Now the icons part by what they grow (the point under the pointer stays under it), each picture rises from its row, the dividers move with the
+// icons beside them and the Dock's background grows along the Dock -- never the platter's own frame (its hover recognizer and the side Dock's window
+// tiling read it). Per item of gIcons (same index), measured with it: its drawn picture in the platter's space and how a move in the platter's space
+// reads in the item's superview (the same in a side Dock: its host turns both).
+static int gWaveCount = 0;
+static double gWavePicW[MSBD_DOCK_WAVE_MAX], gWavePicH[MSBD_DOCK_WAVE_MAX];
+static CGAffineTransform gWaveToSuper[MSBD_DOCK_WAVE_MAX];
+static double gWaveRoomL = INFINITY, gWaveRoomR = INFINITY;   // (the room up to the screen's edges along the Dock, less 2 pt)
+static BOOL gWaveMoved = NO;   // (the dividers carry a move of ours)
+
 // With each new icon list (gIcons): every item's picture size (h: twice its bottom below the item's centre) where it rests, the platter -> superview map
 // of a move, and the room to the screen's edges (the Dock's window is its screen's; converted, the room runs along the Dock in a side Dock too).
 static void DMWaveMeasure(UIView *platter, NSArray *icons) {
@@ -2028,7 +2034,7 @@ static void DMWaveMeasure(UIView *platter, NSArray *icons) {
         UIView *icon = icons[i], *sup = icon.superview;
         gWavePicW[i] = gWavePicH[i] = 0.0; gWaveToSuper[i] = CGAffineTransformIdentity;
         if (!sup) continue;
-        CGRect pic = DMWavePicture(icon), b = icon.bounds;
+        CGRect pic = DMDockPicture(icon), b = icon.bounds;
         CGPoint c = icon.center;   // (where it rests: a view's centre is not moved by its own transform; nor is its bounds)
         CGRect inSup = CGRectMake(c.x - b.size.width / 2.0 + (pic.origin.x - b.origin.x), c.y - b.size.height / 2.0 + (pic.origin.y - b.origin.y), pic.size.width, pic.size.height);
         CGRect r = [sup convertRect:inSup toView:platter];
@@ -2218,8 +2224,178 @@ void DMDockHoverReapply(void) {
     if (gHovering && !gLink && pl.window) [(SBFloatingDockPlatterView *)pl dm_startLink];
 }
 
+// ===== 1.9.4: a touch, a click and the pointer go to the item whose picture is there (the rule and the cause: common/DockHit.h) =====
+// Asked once per hit test, at the platter, after iPadOS's own answer: every item is in there -- the apps, the recents, folders, the App Library, Finder,
+// Downloads, the Trash, Edit Home Screen's stand-ins -- in every Dock (the iPad's, an external display's, one at a screen side). The tap, the drag, the menu
+// and the pointer's highlight all follow the view a hit test names.
+#if DEBUG
+static int gDockHitOff = 0;   // (debug, "hitoff<n>" in /tmp/dockmag-escape: 1 the rule off, 2 the part of a magnified picture outside the Dock off, 3 both: iPadOS's own answer)
+#define DM_DOCK_HIT_ON(bit) (!(gDockHitOff & (bit)))
+#else
+#define DM_DOCK_HIT_ON(bit) 1
+#endif
+static BOOL DMDockHitIsItem(UIView *v) { Class ic = objc_getClass("SBIconView"); return (ic && [v isKindOfClass:ic]) || DMDockSideIsOwnIcon(v); }
+static int DMDockHitItems(UIView *root, __unsafe_unretained UIView **out, int n) {   // (the items that can be touched, as UIKit asks it: shown, and interaction on all the way down)
+    for (UIView *v in root.subviews) {
+        if (n >= MSBD_DOCK_HIT_MAX) break;
+        if (v.hidden || v.alpha <= 0.01 || !v.userInteractionEnabled) continue;
+        if (DMDockHitIsItem(v)) out[n++] = v;
+        else n = DMDockHitItems(v, out, n);
+    }
+    return n;
+}
+// An item's picture as it is drawn now, in the platter's space: with its magnification, and, while a layout moves the Dock's items (one came or went), where
+// the animation has it, not where it will end.
+static CGRect DMDockHitDrawn(UIView *item, UIView *platter) {
+    CGRect r = DMDockPicture(item);
+    BOOL moving = NO;
+    for (CALayer *l = item.layer; l && l != platter.layer; l = l.superlayer) if (l.animationKeys.count) { moving = YES; break; }
+    if (!moving) return [item convertRect:r toView:platter];
+    for (CALayer *l = item.layer; l && l != platter.layer; l = l.superlayer) {
+        CALayer *q = l.presentationLayer ?: l;
+        CGRect b = q.bounds; CGPoint a = q.anchorPoint, c = q.position;
+        CGAffineTransform t = CATransform3DIsAffine(q.transform) ? CATransform3DGetAffineTransform(q.transform) : CGAffineTransformIdentity;
+        r = CGRectApplyAffineTransform(CGRectOffset(r, -(b.origin.x + a.x * b.size.width), -(b.origin.y + a.y * b.size.height)), t);
+        r = CGRectOffset(r, c.x, c.y);
+    }
+    return r;
+}
+static MSBDDockPic DMDockHitPic(UIView *item, UIView *platter) {
+    CGRect r = DMDockHitDrawn(item, platter);
+    return (MSBDDockPic){ CGRectGetMinX(r), CGRectGetMaxX(r), CGRectGetMinY(r), CGRectGetMaxY(r) };
+}
+// (a drag over the Dock, UIEvent's type 9 as the Dock's window asks it: where it may be dropped, also the empty place between two icons, stays iPadOS's own,
+//  in a Dock at a side with each icon's share of the row: DockSide.h MSBDDockIconTakesTouch)
+static BOOL DMDockHitAsked(UIEvent *e) { return gTweakOn && (!e || (long)e.type != 9); }
+static UIView *DMDockHit(UIView *platter, CGPoint p, UIEvent *e, UIView *hit) {   // (hit: iPadOS's answer for this platter, nil outside it)
+    if (!DMDockHitAsked(e) || !DM_DOCK_HIT_ON(1) || platter.hidden || platter.alpha <= 0.01 || !platter.userInteractionEnabled) return hit;
+    UIView *mine = hit;
+    while (mine && mine != platter && !DMDockHitIsItem(mine)) mine = mine.superview;
+    if (mine == platter) mine = nil;
+    if (mine && mine != hit) return hit;   // (something on an item that takes its own taps: a close box)
+    if (mine) { MSBDDockPic m = DMDockHitPic(mine, platter); if (MSBDDockPicHolds(&m, p.x, p.y)) return hit; }   // (nearly every time: no list needed)
+    __unsafe_unretained UIView *items[MSBD_DOCK_HIT_MAX];
+    MSBDDockPic pic[MSBD_DOCK_HIT_MAX];
+    int n = DMDockHitItems(platter, items, 0);
+    for (int i = 0; i < n; i++) pic[i] = DMDockHitPic(items[i], platter);
+    int i = MSBDDockHitNearest(n, pic, p.x);
+    if (i < 0 || items[i] == mine) return hit;
+    for (UIView *v = mine ? nil : hit; v && v != platter; v = v.superview) {   // (something in the Dock that is no item and takes taps itself keeps them; a row of items is no such thing)
+        if (![v isKindOfClass:[UIControl class]] && !v.gestureRecognizers.count) continue;
+        BOOL row = NO;
+        for (int k = 0; k < n && !row; k++) row = [items[k] isDescendantOfView:v];
+        if (!row) return hit;
+    }
+    CGRect bar = platter.bounds;
+    if (!mine && !MSBDDockHitTakes(n, pic, i, p.x, p.y, CGRectGetMinY(bar), CGRectGetMaxY(bar))) return hit;
+    // (beside its picture the item is asked at the picture's middle: one that takes no taps now -- Finder, Downloads and the Trash in Edit Home Screen --
+    //  gets none there either, and a close box at its corner is never meant)
+    CGPoint q = MSBDDockPicHolds(&pic[i], p.x, p.y) ? p : CGPointMake(0.5 * (pic[i].lo + pic[i].hi), 0.5 * (pic[i].top + pic[i].bottom));
+    UIView *its = [items[i] hitTest:[platter convertPoint:q toView:items[i]] withEvent:e];
+    if (!its) return hit;
+    DM_FEATURE_MARK("dock-hit");
+    return its;
+}
+// A magnified picture stands out of the Dock (over its bar, past its ends): the Dock's view takes the points on it too.
+static BOOL DMDockHitGrown(UIView *dockView, CGPoint p, UIEvent *e) {
+    UIView *platter = gLinkPlatter;
+    if (!(gInfluence > 0.0) || !platter || !DMDockHitAsked(e) || !DM_DOCK_HIT_ON(2) || ![platter isDescendantOfView:dockView]) return NO;
+    CGPoint q = [dockView convertPoint:p toView:platter];
+    __unsafe_unretained UIView *items[MSBD_DOCK_HIT_MAX];
+    int n = DMDockHitItems(platter, items, 0);
+    for (int i = 0; i < n; i++) { MSBDDockPic m = DMDockHitPic(items[i], platter); if (MSBDDockPicHolds(&m, q.x, q.y)) return YES; }
+    return NO;
+}
+#if DEBUG
+// (debug, "hits" in /tmp/dockmag-escape: the measuring table. For every Dock on a screen: each item's picture, then for lines across the Dock which item a hit
+//  test of its window names at every point, as a touch and as the pointer, with iPadOS's answer alone ("before") and with the rule ("now"). Nothing is
+//  touched or opened. Items by their place from the left and their kind, never by name.)
+@interface MSBDDockHitHover : UIEvent
+@end
+@implementation MSBDDockHitHover
+- (UIEventType)type { return (UIEventType)11; }
+@end
+static BOOL gHitMapShort = NO;   // (one line, as a touch: while a layout runs)
+static void DMDockHitMapOf(UIWindow *w, UIView *platter) {
+    __unsafe_unretained UIView *items[MSBD_DOCK_HIT_MAX]; MSBDDockPic pic[MSBD_DOCK_HIT_MAX];
+    int n = DMDockHitItems(platter, items, 0);
+    for (int i = 0; i < n; i++) pic[i] = DMDockHitPic(items[i], platter);
+    for (int i = 1; i < n; i++) for (int j = i; j > 0 && pic[j].lo < pic[j - 1].lo; j--) { MSBDDockPic t = pic[j]; pic[j] = pic[j - 1]; pic[j - 1] = t; __unsafe_unretained UIView *v = items[j]; items[j] = items[j - 1]; items[j - 1] = v; }
+    if (!n) return;
+    CGRect bar = platter.bounds;
+    DMLog([NSString stringWithFormat:@"[hits] Dock %p on %@: %d items, bar %@ in window %@, influence %.2f, iOS %@", platter, w.screen == [UIScreen mainScreen] ? @"the iPad" : @"a display", n, NSStringFromCGRect(bar),
+           NSStringFromCGRect([platter convertRect:bar toView:nil]), gLinkPlatter == platter ? gInfluence : 0.0, [UIDevice currentDevice].systemVersion]);
+    double top = INFINITY, bottom = -INFINITY;
+    for (int i = 0; i < n; i++) {
+        CGRect s = [platter convertRect:CGRectMake(pic[i].lo, pic[i].top, pic[i].hi - pic[i].lo, pic[i].bottom - pic[i].top) toView:nil];
+        DMLog([NSString stringWithFormat:@"[hits] #%d %@ picture %.1f..%.1f x %.1f..%.1f window %.1f,%.1f %.1fx%.1f view %.1f scale %.3f", i, NSStringFromClass([items[i] class]), pic[i].lo, pic[i].hi, pic[i].top, pic[i].bottom,
+               s.origin.x, s.origin.y, s.size.width, s.size.height, items[i].bounds.size.width, items[i].transform.a]);
+        top = MIN(top, pic[i].top); bottom = MAX(bottom, pic[i].bottom);
+    }
+    double midY = 0.5 * (pic[0].top + pic[0].bottom), ys[6] = { midY, bottom - 1.0, CGRectGetMinY(bar) + 2.0, CGRectGetMaxY(bar) - 2.0, 0.5 * (top + CGRectGetMinY(bar)), top + 1.0 };
+    const char *names[6] = { "middle", "picture bottom", "bar top", "bar bottom", "half over the bar", "highest picture" };
+    int was = gDockHitOff;
+    for (int r = 0; r < 6; r++) {
+        if (gHitMapShort ? r > 0 : r >= 4 && top >= CGRectGetMinY(bar)) continue;   // (no picture stands over the bar)
+        for (int hover = 0; hover < (gHitMapShort ? 1 : 2); hover++) for (int now = 0; now < 2; now++) {
+            gDockHitOff = now ? was : 3;
+            UIEvent *e = hover ? [MSBDDockHitHover new] : nil;
+            NSMutableString *o = [NSMutableString string];
+            int last = -9, wrong = 0, inPic = 0, gapWrong = 0, gap = 0; double from = 0, x0 = floor(pic[0].lo) - 14.0, x1 = ceil(pic[n - 1].hi) + 14.0;
+            for (double x = x0; x <= x1 + 0.1; x += 1.0) {
+                CGPoint q = [platter convertPoint:CGPointMake(x, ys[r]) toView:w];
+                UIView *v = [w hitTest:q withEvent:e];
+                while (v && !DMDockHitIsItem(v)) v = v.superview;
+                int k = -1; for (int i = 0; i < n; i++) if (items[i] == v) k = i;
+                int want = MSBDDockHitNearest(n, pic, x);
+                if (MSBDDockPicHolds(&pic[want], x, ys[r])) { inPic++; if (k != want) wrong++; }
+                else if (x > pic[0].lo && x < pic[n - 1].hi && ys[r] >= CGRectGetMinY(bar)) { gap++; if (k != want) gapWrong++; }
+                if (k != last) { if (last != -9) [o appendFormat:@" %.0f-%.0f:%@", from, x - 1.0, last < 0 ? @"." : [NSString stringWithFormat:@"#%d", last]]; last = k; from = x; }
+            }
+            [o appendFormat:@" %.0f-%.0f:%@", from, x1, last < 0 ? @"." : [NSString stringWithFormat:@"#%d", last]];
+            DMLog([NSString stringWithFormat:@"[hits] %s y %.1f, %s, %s: on a picture %d points, %d wrong; beside %d, %d wrong |%@", names[r], ys[r], hover ? "pointer" : "touch", now ? "now" : "before", inPic, wrong, gap, gapWrong, o]);
+        }
+    }
+    gDockHitOff = was;
+}
+static void DMDockHitMap(void) {
+    Class wc = objc_getClass("SBFloatingDockWindow"), pc = objc_getClass("SBFloatingDockPlatterView");
+    for (UIWindow *w in [UIWindow allWindowsIncludingInternalWindows:YES onlyVisibleWindows:YES]) {
+        if (!wc || ![w isKindOfClass:wc]) continue;
+        NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
+        while (todo.count) {
+            UIView *v = todo.lastObject; [todo removeLastObject];
+            if (pc && [v isKindOfClass:pc]) { if (!v.hidden) DMDockHitMapOf(w, v); }
+            else [todo addObjectsFromArray:v.subviews];
+        }
+    }
+    DMLog(@"[hits] end");
+}
+// (debug, "hitsmove": the same for one line while the Dock's rows are on their way 40 pt to the side, four seconds long, measured in the middle; then back)
+static void DMDockHitMapMoving(void) {
+    UIView *platter = nil;
+    for (UIWindow *w in [UIWindow allWindowsIncludingInternalWindows:YES onlyVisibleWindows:YES]) if (!platter && w.screen == [UIScreen mainScreen] && [w isKindOfClass:objc_getClass("SBFloatingDockWindow")]) {
+        NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
+        while (todo.count && !platter) { UIView *v = todo.lastObject; [todo removeLastObject]; if ([v isKindOfClass:objc_getClass("SBFloatingDockPlatterView")]) platter = v; else [todo addObjectsFromArray:v.subviews]; }
+    }
+    __unsafe_unretained UIView *items[MSBD_DOCK_HIT_MAX];
+    int n = platter ? DMDockHitItems(platter, items, 0) : 0;
+    NSMutableSet<UIView *> *rows = [NSMutableSet set];
+    for (int i = 0; i < n; i++) if (items[i].superview != platter) [rows addObject:items[i].superview];
+    [UIView animateWithDuration:4.0 delay:0.0 options:UIViewAnimationOptionCurveLinear animations:^{ for (UIView *v in rows) v.transform = CGAffineTransformMakeTranslation(40, 0); } completion:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        gHitMapShort = YES; DMDockHitMap(); gHitMapShort = NO;
+        for (UIView *v in rows) { [v.layer removeAllAnimations]; v.transform = CGAffineTransformIdentity; }
+    });
+}
+#endif
+
 %hook SBFloatingDockPlatterView
 
+- (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
+    UIView *hit = %orig;
+    return DMDockHit((UIView *)self, p, e, hit);
+}
 // Dock Style (1.8.4 item 3): our look at the back of the platter, laid out with it; Default: nothing of ours (DockStyle.m). Dock Background
 // (1.8.8.1): our colour inside iPadOS's material or in Frosted's place, after the look; Automatic: nothing of ours (DockColor.m)
 - (void)layoutSubviews {
@@ -2267,6 +2443,7 @@ void DMDockHoverReapply(void) {
             gHoverEasedByTouch = NO;
             if (!gHovering) {
                 DMLog(@"[hover] began");
+                if (gHoverMagOn) DMDockZoomHook();   // (1.9.4: a window minimized under a magnified Dock lands on its icon)
                 gStatFrames = 0; gStatMaxJump = 0.0;
                 if (gInfluence < 0.01) gSmoothX = x;   // arriving fresh: start under the cursor, do not slide in from where it last was
             }
@@ -2307,14 +2484,17 @@ void DMDockHoverReapply(void) {
     gIcons = nil;
 }
 
+static BOOL DMZoomStandHolds(void);   // (below, with a window's zoom into its icon)
 %new
 - (void)dm_tick:(CADisplayLink *)link {
     // (to the frame this tick is shown on, one frame on the first tick; 1/240 .. 1/20 s, a hitch must not make the icons jump: MotionFeel.h)
     CGFloat dt = (CGFloat)MSBDLinkStep(link.timestamp, link.targetTimestamp, &gLastTimestamp);
 
     BOOL want = gHoverMagOn && gHovering;
-    gSmoothX += (gFocusX - gSmoothX) * (1.0 - exp(-dt / kFocusTau));
-    gInfluence += ((want ? 1.0 : 0.0) - gInfluence) * (1.0 - exp(-dt / (want ? kInTau : kOutTau)));
+    if (want || !DMZoomStandHolds()) {   // (the pointer left while a window goes into an icon: the Dock keeps its size until the window is in, then both ease out as one)
+        gSmoothX += (gFocusX - gSmoothX) * (1.0 - exp(-dt / kFocusTau));
+        gInfluence += ((want ? 1.0 : 0.0) - gInfluence) * (1.0 - exp(-dt / (want ? kInTau : kOutTau)));
+    }
 
     [self dm_apply];
 
@@ -2440,6 +2620,8 @@ extern void DMLaunchpadRefresh(UIView *iconView, BOOL enabled, BOOL classic);
 // while we are hovering is what would fight us (system pointer effect, layout).
 extern void DMUpdateRunningIndicator(UIView *iconView);
 extern void DMStartRunningIndicatorPoll(void);
+static int gZoomStands = 0;   // (1.9.4: stand-ins on an icon now, with DMDockZoomFollows below)
+static void DMZoomStandFollow(UIView *icon);
 %hook SBIconView
 - (void)layoutSubviews {
     %orig;
@@ -2452,6 +2634,7 @@ extern void DMStartRunningIndicatorPoll(void);
 }
 - (void)setTransform:(CGAffineTransform)t {
     %orig;
+    if (gZoomStands) DMZoomStandFollow((UIView *)self);   // (a window is on its way into an icon: its stand-in keeps out this icon's new scale)
     BOOL dockIcon = DMIsDockIcon((UIView *)self) && !DMEditProxyIs((UIView *)self);   // (Edit Home Screen's icon views set their own fit: not a magnified icon reset, audit 1.8.3 M1)
     if (gHovering && !gApplying && !gLink && dockIcon) {
         // (the link rests while the pointer rests on the Dock: something else reset a magnified icon, so it runs again and puts the scale back)
@@ -3971,6 +4154,81 @@ static BOOL DMDockSideZoomLeavesOut(id switcher, id response) {
 }
 %end
 %end
+// ===== 1.9.4: a window goes into the icon of a magnified Dock as it is drawn (517, 526) =====
+// The switcher works out where the icon is drawn (right, magnified or not) and then hangs its whole view on the icon's layer by CAMatchMoveAnimation, so that the
+// window goes along when the icon moves: one point, the middle of the screen, written in the icon's own space as if that layer had no scale (15.6.1 to 18.5 alike).
+// Under a pointer the layer has one (magnification): at 1.1 the window ended a tenth of the way from the icon to the middle of the screen, stood there and jumped
+// (DockSide.h MSBDZoomMatchedAt; 16.7.7: 97 pt above and 49 pt left of the icon). So the same animation gets a stand-in for its source: an empty layer on the
+// icon's own, at the same place and of the same size, that keeps the icon's scale out -- the icon as iPadOS thinks of it. It goes where the icon goes, also when
+// the pointer moves on, and stays 1:1. Without a scale it is the icon's layer itself: nothing changes. Anything not as read: iPadOS's own animation stays.
+static char kDMZoomStandKey;   // (on the switcher's view: its stand-in)
+static CFTimeInterval gZoomStandAt = 0;   // (when the last one was set)
+// The window's copy keeps the size the icon had when the zoom began, so the magnification does not ease out before the window is in; 1 s at most, should its end never come.
+static BOOL DMZoomStandHolds(void) { return gZoomStands > 0 && gInfluence > 0.0 && CACurrentMediaTime() - gZoomStandAt < 1.0; }
+#if DEBUG
+static BOOL gZoomStandOff = NO;   // (debug, "zoomstand0" / "zoomstand1" in /tmp/dockmag-escape: iPadOS's own match-move, to see the difference)
+#endif
+static void DMZoomStandPlace(CALayer *stand, CALayer *icon) {
+    CGAffineTransform t = icon.affineTransform, k = CGAffineTransformMake(t.a, t.b, t.c, t.d, 0.0, 0.0);
+    double det = t.a * t.d - t.b * t.c;
+    CGRect b = icon.bounds;
+    CGPoint a = icon.anchorPoint;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    stand.bounds = CGRectMake(0, 0, b.size.width, b.size.height);
+    stand.anchorPoint = a;
+    stand.position = CGPointMake(b.origin.x + a.x * b.size.width, b.origin.y + a.y * b.size.height);   // (the point the icon scales about)
+    stand.affineTransform = isfinite(det) && fabs(det) > 0.01 ? CGAffineTransformInvert(k) : CGAffineTransformIdentity;
+    [CATransaction commit];
+}
+static void DMZoomStandFollow(UIView *icon) {
+    for (CALayer *l in icon.layer.sublayers) if ([l.name isEqualToString:@"msbd-zoom-stand"]) DMZoomStandPlace(l, icon.layer);
+}
+static void DMDockZoomFollows(UIViewController *switcher) {   // (after iPadOS's own answer to a match-move's start or end)
+    static Class mc = Nil;
+    if (!mc) mc = objc_getClass("CAMatchMoveAnimation");
+    CALayer *host = [switcher isKindOfClass:[UIViewController class]] && switcher.isViewLoaded ? switcher.view.layer : nil;
+    if (!mc || !host) return;
+    CALayer *old = objc_getAssociatedObject(host, &kDMZoomStandKey);
+    CAAnimation *a = [host animationForKey:@"MatchMoveToIconViewAnimation"];
+    CALayer *from = [a isKindOfClass:mc] ? ((id (*)(id, SEL))objc_msgSend)(a, @selector(sourceLayer)) : nil;
+    if (old && from == old) return;   // (still the one running)
+    if (old) { [old removeFromSuperlayer]; objc_setAssociatedObject(host, &kDMZoomStandKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); gZoomStands--; DMLog([NSString stringWithFormat:@"[zoomstand] the window is in after %.2f s (stand-ins left %d)", CACurrentMediaTime() - gZoomStandAt, gZoomStands]); }
+    UIView *icon = [from.delegate isKindOfClass:objc_getClass("SBIconView")] ? (UIView *)from.delegate : nil;
+    if (!icon || !DMIsDockIcon(icon) || !gTweakOn || !gHoverMagOn) return;
+#if DEBUG
+    if (gZoomStandOff) { DMLog(@"[zoomstand] off: iPadOS's own match-move"); return; }
+#endif
+    CALayer *stand = [CALayer layer];
+    stand.name = @"msbd-zoom-stand";
+    DMZoomStandPlace(stand, from);
+    [from addSublayer:stand];
+    CAAnimation *mine = [a copy];
+    ((void (*)(id, SEL, id))objc_msgSend)(mine, @selector(setSourceLayer:), stand);
+    [host addAnimation:mine forKey:@"MatchMoveToIconViewAnimation"];
+    objc_setAssociatedObject(host, &kDMZoomStandKey, stand, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    gZoomStands++;
+    gZoomStandAt = CACurrentMediaTime();
+    DM_FEATURE_MARK("dock-icon-zoom");
+    DMLog([NSString stringWithFormat:@"[zoomstand] a window goes into a Dock icon: scale %.3f, move %.1f %.1f, icon %.1fx%.1f", icon.transform.a, icon.transform.tx, icon.transform.ty, icon.bounds.size.width, icon.bounds.size.height]);
+}
+%group DockZoomFollow
+%hook SBFluidSwitcherViewController
+- (void)_performModifierMatchMoveToIconViewResponse:(id)response {
+    %orig;
+    DMDockZoomFollows(self);
+}
+%end
+%end
+static void DMDockZoomHook(void) {   // (hooked once, at the first hover that magnifies a Dock: never on an iPad without a pointer)
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Method m = class_getInstanceMethod(objc_getClass("SBFluidSwitcherViewController"), NSSelectorFromString(@"_performModifierMatchMoveToIconViewResponse:"));
+    Class mc = objc_getClass("CAMatchMoveAnimation");
+    if (m && !strcmp(method_getTypeEncoding(m) ?: "", "v24@0:8@16") && [mc instancesRespondToSelector:@selector(sourceLayer)] && [mc instancesRespondToSelector:@selector(setSourceLayer:)]) %init(DockZoomFollow);
+    else DMLog(@"[zoomstand] the switcher's match-move is not as expected here: a window's zoom into a magnified Dock icon stays iPadOS's");
+}
 #if DEBUG
 // (debug: what the switcher's zoom into a Dock icon asks, read while the Dock is at a side -- which of its questions carries the place)
 static NSString *DMZoomViewText(UIView *v) {
@@ -4022,6 +4280,7 @@ static NSString *DMZoomViewText(UIView *v) {
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)e {
     BOOL r = %orig;
     if (!r || !gDockSideApplied || gDockSideStep <= 0 || !DMIsDockIcon((UIView *)self) || !DMDockSideInHost((UIView *)self)) return r;   // (a TV's Dock icon: its whole view)
+    if (!e || (long)e.type != 9) return r;   // (1.9.4: a touch, a click and the pointer: the platter answers for every item, DMDockHit; a drag still asks each icon, as before)
     return MSBDDockIconTakesTouch(p, ((UIView *)self).bounds, gDockSideStep);
 }
 %end
@@ -4245,6 +4504,17 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
             } else if (!strncmp(word, "trash:", 6)) {   // debug (1.7.0): the Dock's Trash -- trash:tap, trash:empty, trash:hover1/0, trash:eject1/0, trash:state, trash:removeicon_<bundle>
                 extern void DMTrashDebug(NSString *cmd);
                 DMTrashDebug([NSString stringWithUTF8String:word + 6]);
+            } else if (!strcmp(word, "hits")) {   // debug (1.9.4): which item a hit test names at every point along the Dock, before and with the rule (DMDockHitMap)
+                DMDockHitMap();
+            } else if (!strcmp(word, "hitsmove")) {   // debug (1.9.4): the same for one line while the Dock's rows move (DMDockHitMapMoving)
+                DMDockHitMapMoving();
+            } else if (!strncmp(word, "hitoff", 6)) {   // debug (1.9.4): hitoff1 / 2 / 3 -- a half of the rule or both off; hitoff0 -- on
+                gDockHitOff = atoi(word + 6);
+                DMLog([NSString stringWithFormat:@"[hits] switched off: %d", gDockHitOff]);
+            } else if (!strncmp(word, "zoomstand", 9)) {   // debug (1.9.4): a window's zoom into a magnified Dock icon -- zoomstand0 iPadOS's own, zoomstand1 ours
+                gZoomStandOff = word[9] == '0';
+                DMDockZoomHook();
+                DMLog([NSString stringWithFormat:@"[zoomstand] ours %d", !gZoomStandOff]);
             } else if (!strcmp(word, "ithm")) {   // debug (1.7.5 item 7): the items' app-icon pictures, asked and on screen (IconTheme.m)
                 extern void DMIconThemeDebug(void);
                 DMIconThemeDebug();

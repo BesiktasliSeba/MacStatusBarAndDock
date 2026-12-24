@@ -330,6 +330,7 @@ MSBD_INTERNAL UIImage *MSBDCoreDeskFinderIconWithAlias(DMFinderItem *it, CGFloat
 MSBD_INTERNAL NSArray<DMFinderItem *> *MSBDCoreDeskFinderList(NSString *path, BOOL hidden, NSError **err);
 MSBD_INTERNAL void MSBDCoreDeskFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void));
 MSBD_INTERNAL void MSBDCoreDeskFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag);
+MSBD_INTERNAL UIAction *MSBDCoreDeskFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
 MSBD_INTERNAL UIMenu *MSBDCoreDeskFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
 MSBD_INTERNAL DMFinderWindow *MSBDCoreDeskFinderOps(void);
 MSBD_INTERNAL NSString *MSBDCoreDeskFinderOrigin(NSString *p);

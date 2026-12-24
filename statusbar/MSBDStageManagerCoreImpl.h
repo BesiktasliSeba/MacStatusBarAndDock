@@ -51,6 +51,7 @@ MSBD_INTERNAL void MSBDStageCore_DMInitSwitcherLog(void) { DMInitSwitcherLog(); 
 MSBD_INTERNAL id MSBDStageCore_DMKBSceneForApp(NSString *app) { return DMKBSceneForApp(app); }
 MSBD_INTERNAL BOOL MSBDStageCore_DMKBUserFocusRequest(id kfc, id scene, NSString *why) { return DMKBUserFocusRequest(kfc, scene, why); }
 MSBD_INTERNAL void MSBDStageCore_DMKeepKeyboardFocusOnWindowAfterTurn(void) { DMKeepKeyboardFocusOnWindowAfterTurn(); }
+MSBD_INTERNAL BOOL MSBDStageCore_DMRemoteKeyboardRects(CGRect *f, CGRect *g) { return DMRemoteKeyboardRects(f, g); }
 MSBD_INTERNAL void MSBDStageCore_DMKeyboardFocusBehindWindows(void) { DMKeyboardFocusBehindWindows(); }
 MSBD_INTERNAL id MSBDStageCore_DMKeyboardFocusController(void) { return DMKeyboardFocusController(); }
 MSBD_INTERNAL void MSBDStageCore_DMKeyboardFocusFollowsFrontWindow(void) { DMKeyboardFocusFollowsFrontWindow(); }
@@ -98,6 +99,10 @@ MSBD_INTERNAL NSString * MSBDStageCore_DMSMShapeKey(CGSize s) { return DMSMShape
 MSBD_INTERNAL BOOL MSBDStageCore_DMSMSpotlightHolds(void) { return DMSMSpotlightHolds(); }
 MSBD_INTERNAL void MSBDStageCore_DMSMTurnForget(NSSet<NSString *> *keys, NSString *why) { DMSMTurnForget(keys, why); }
 MSBD_INTERNAL void MSBDStageCore_DMSMTurnForgetOpening(NSString *opening) { DMSMTurnForgetOpening(opening); }
+MSBD_INTERNAL void MSBDStageCore_DMInstallAppExitForget(void) { DMInstallAppExitForget(); }
+MSBD_INTERNAL void MSBDStageCore_DMAppExitPlacesTick(void) { DMAppExitPlacesTick(); }
+MSBD_INTERNAL NSSet<NSString *> * MSBDStageCore_DMLiveRunningBundleIDs(void) { return DMLiveRunningBundleIDs(); }
+MSBD_INTERNAL NSMutableDictionary<NSString *, NSNumber *> * __strong *MSBDStageCore_gAppExitedAt_ref(void) { return &gAppExitedAt; }
 MSBD_INTERNAL NSMutableDictionary<NSString *, NSString *> * MSBDStageCore_DMSMTurnLayouts(void) { return DMSMTurnLayouts(); }
 MSBD_INTERNAL void MSBDStageCore_DMSMWatchTurn(void) { DMSMWatchTurn(); }
 MSBD_INTERNAL NSSet<NSString *> * MSBDStageCore_DMSMWindowKeysIn(NSArray *stages) { return DMSMWindowKeysIn(stages); }

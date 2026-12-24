@@ -533,7 +533,7 @@ static BOOL MSMethodTypesAre(Class c, SEL sel, const char *ret, NSArray<NSString
 //  page's own insert call, the one General uses itself when a trackpad turns up, right after the list is handed out; again after a reload)
 // (brief 428: while our rows are in Settings' sidebar -- statusbar/macstatusbarsettings/SidebarRows18.x, by dlsym: MacStatusBarSettings loads with
 //  Settings too -- the same rows are handed over there instead, and General keeps none of them)
-static BOOL MSInSidebar18(void) {
+BOOL MSInSidebar18(void) {   // (NativeRows.x asks too)
     static BOOL (*active)(void);
     if (!active) active = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Active");
     return active && active();
@@ -624,6 +624,9 @@ static void MSGeneral18ImageAdded(const struct mach_header *mh, intptr_t slide) 
 // keyboard attached or detached, the pointer style, the home bar found or not. Where our rows move between the sidebar and General while General is
 // open (the sidebar not as expected after all), General gets ours again or loses them.
 static void MSSidebar18Hand(void) {
+    static BOOL handed = NO;   // (once: the first turn, or before it when the sidebar is laid out already, 0478)
+    if (handed) return;
+    handed = YES;
     void (*provide)(NSString *, NSArray *(^)(void)) = (void (*)(NSString *, NSArray *(^)(void)))dlsym(RTLD_DEFAULT, "MSBDSidebar18Provide");
     void (*reload)(void) = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDSidebar18Reload");
     if (!provide || !reload || objc_getClass("PSUIPrefsListController")) return;
@@ -644,9 +647,27 @@ static void MSSidebar18Hand(void) {
         if (l) MSGeneralInsertOurRows(l);
     }];
 }
+// Settings' own group of updates of the main list's table (15-17): inside it our insert guard leaves the rows to Settings (common/MainListRows.h).
+%group MainListUpdates
+%hook UITableView
+- (void)beginUpdates {
+    id list = self.dataSource;
+    if ([list isKindOfClass:objc_getClass("PSUIPrefsListController")] && MSBDMLTableObject(list) == self) MSBDMLUpdatesBegin(list, self);
+    %orig;
+}
+- (void)endUpdates {
+    MSBDMLUpdatesEnd(self);
+    %orig;
+}
+%end
+%end
 %ctor {
     %init;
+    if (objc_getClass("PSUIPrefsListController")) { %init(MainListUpdates); }
     if (!objc_getClass("PSUIPrefsListController")) _dyld_register_func_for_add_image(MSGeneral18ImageAdded);   // (15-17: the sidebar's rows, as before; 18: General's rows and the list's alert banners)
-    if (!objc_getClass("PSUIPrefsListController") && objc_getClass("PSListController")) dispatch_async(dispatch_get_main_queue(), ^{ MSSidebar18Hand(); });   // (18: the same rows in the sidebar, brief 428)
+    if (!objc_getClass("PSUIPrefsListController") && objc_getClass("PSListController")) {   // (18: the same rows in the sidebar, brief 428)
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"MSBDSidebar18NeedsRows" object:nil queue:nil usingBlock:^(NSNotification *n) { MSSidebar18Hand(); }];
+        dispatch_async(dispatch_get_main_queue(), ^{ MSSidebar18Hand(); });
+    }
     if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 18) MSBDCCModuleRegisterWhenLoaded();   // (15-17: Control Center's page lists RAM & CPU; 18 has no such page)
 }

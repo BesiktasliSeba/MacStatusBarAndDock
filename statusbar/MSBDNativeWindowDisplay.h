@@ -8,6 +8,7 @@
 // because SpringBoard's typing does not reach a window on that display. When the display's desktop goes (unplugged, switched off) its windows
 // are the iPad's. Nothing here runs while nothing happens.
 #include "../common/MotionSprings.h"
+#include "WindowKeysRule.h"   // (what a tile is: MSBDWinIsTileName, MSBDWinNear)
 
 static NSMutableArray<DMNativeWindow *> *gDWList;   // (the windows on the display, back to front)
 static DMNativeWindow *gDWActive;                   // (the display's active one)
@@ -33,12 +34,18 @@ static int MSBDDisplayWinEnter(DMNativeWindow *w) { if (!DWIs(w)) return 0; gDWS
 static void MSBDDisplayWinLeave(int *entered) { if (*entered && gDWScope > 0) gDWScope--; }
 static BOOL MSBDDisplayWinDesk(CGRect *out) {
     if (gDWScope <= 0) return NO;
-    CGRect a = MSBExt15OwnWindowArea();
+    CGRect a = MSBDDeskArea();
     if (CGRectIsEmpty(a)) return NO;
     *out = a;
     return YES;
 }
 static CGRect DWClamp(CGRect f, CGSize minSize) { gDWScope++; CGRect r = DMNativeClamp(f, minSize); gDWScope--; return r; }
+// A list there does not scroll under a press. Where UIKit scrolls it (the wheel, two fingers: iPadOS 16 to 18), its pan stays on and takes no touch.
+static void DWListPan(UIScrollView *s, BOOL touches) {
+    UIPanGestureRecognizer *pan = s.panGestureRecognizer;
+    if (!gMSBDDeskOn || !gMSBDDeskOn->uikitScrolls) { pan.enabled = touches; return; }
+    pan.allowedTouchTypes = touches ? @[@(UITouchTypeDirect), @(UITouchTypeIndirect), @(UITouchTypePencil), @(UITouchTypeIndirectPointer)] : @[];
+}
 // A window there is driven by the display's cursor: a press that moves lifts the item under it, as on a Mac -- the hold before a lift is short and
 // the list does not scroll under the press (the wheel and two fingers scroll it); a drive is not dragged out of the sidebar there (the Trash that
 // would eject it is the iPad's). Back on the iPad the window is a finger's again.
@@ -50,7 +57,7 @@ static void DWCursorWays(DMNativeWindow *w, BOOL cursor) {
             if ([g.name isEqualToString:@"dm.finder.sidedrag"]) g.enabled = !cursor;
             else if ([g.name isEqualToString:@"dm.finder.drag"] && [g isKindOfClass:[UILongPressGestureRecognizer class]]) {
                 ((UILongPressGestureRecognizer *)g).minimumPressDuration = cursor ? 0.12 : 0.3;
-                if ([v isKindOfClass:[UIScrollView class]]) ((UIScrollView *)v).panGestureRecognizer.enabled = !cursor;
+                if ([v isKindOfClass:[UIScrollView class]]) DWListPan((UIScrollView *)v, !cursor);
             }
         }
         [todo addObjectsFromArray:v.subviews];
@@ -60,20 +67,20 @@ static void DWCursorWays(DMNativeWindow *w, BOOL cursor) {
 static void DWPressIn(UIView *hit) {
     for (UIView *v = hit; v && ![v isKindOfClass:[DMNativeWindow class]]; v = v.superview) {
         if (![v isKindOfClass:[UIScrollView class]]) continue;
-        for (UIGestureRecognizer *g in v.gestureRecognizers) if ([g.name isEqualToString:@"dm.finder.drag"]) { ((UIScrollView *)v).panGestureRecognizer.enabled = NO; break; }
+        for (UIGestureRecognizer *g in v.gestureRecognizers) if ([g.name isEqualToString:@"dm.finder.drag"]) { DWListPan((UIScrollView *)v, NO); break; }
     }
 }
 static void DWSetActive(DMNativeWindow *w) {
     DMNativeWindow *was = gDWActive;
-    if (w == was) { if (w) { MSBExt15OwnWindowFront(DWHolder(w)); MSBExt15OwnWindowKeys(YES); } return; }
+    if (w == was) { if (w) { MSBDDeskFront(DWHolder(w)); MSBDDeskKeys(YES); } return; }
     gDWActive = w;
     if (was) { [was endEditing:YES]; [was setNeedsLayout]; if (was.onActiveChanged) was.onActiveChanged(was, NO); }
     if (w) {
         [gDWList removeObjectIdenticalTo:w]; [gDWList addObject:w];
-        MSBExt15OwnWindowFront(DWHolder(w));
+        MSBDDeskFront(DWHolder(w));
         [w setNeedsLayout]; if (w.onActiveChanged) w.onActiveChanged(w, YES);
     }
-    MSBExt15OwnWindowKeys(w != nil);
+    MSBDDeskKeys(w != nil);
     MSBExt15LightsRefresh();
     DMNativeMenuBarChanged();   // (that display's bar names its active window)
     DMLog([NSString stringWithFormat:@"[native] on the display: %@", w ? [@"active: " stringByAppendingString:NSStringFromClass([w class])] : @"none of our windows is the active one"]);
@@ -115,7 +122,7 @@ static void DWToIPad(DMNativeWindow *w, NSString *why) {
         w.frame = DMNativeClamp(w.frame, w.minSize);
         [w setNeedsLayout];
     } else [w removeFromSuperview];
-    MSBExt15OwnWindowHolderGone(holder);
+    MSBDDeskHolderGone(holder);
     DMLog([NSString stringWithFormat:@"[native] %@ comes from the display to the iPad (%@)", NSStringFromClass([w class]), why]);
 }
 // -[DMNativeWindow show], before anything else. YES: the window is on the display, shown there.
@@ -123,11 +130,11 @@ static BOOL MSBDDisplayWinShow(DMNativeWindow *w) {
     BOOL mine = DWIs(w);
     if (!mine) {
         if (w.superview || (gNativeWindows && [gNativeWindows indexOfObjectIdenticalTo:w] != NSNotFound)) return NO;   // (a window of the iPad's stays the iPad's)
-        if (!MSBExt15AskedOnTV()) return NO;
+        if (!MSBDDeskAsked()) return NO;
     }
     UIView *holder = DWHolder(w);
     if (!holder.superview) {
-        holder = MSBExt15OwnWindowHolder();
+        holder = MSBDDeskHolder();
         if (!holder) { if (mine) DWToIPad(w, @"its display's desktop is not up"); return NO; }
         objc_setAssociatedObject(w, &kDWHolderKey, holder, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
@@ -137,7 +144,7 @@ static BOOL MSBDDisplayWinShow(DMNativeWindow *w) {
     if (!mine) [gDWList addObject:w];
     if (w.superview != holder) {   // (new there: in the middle of the display's free area, each a little further down and right)
         [holder addSubview:w];
-        CGRect a = MSBExt15OwnWindowArea(), f = w.frame;
+        CGRect a = MSBDDeskArea(), f = w.frame;
         f.size.width = MIN(f.size.width, a.size.width - 16.0); f.size.height = MIN(f.size.height, a.size.height - 16.0);
         CGFloat step = 24.0 * (CGFloat)((gDWList.count - 1) % 8);
         f.origin = CGPointMake(CGRectGetMidX(a) - f.size.width / 2.0 + step, CGRectGetMidY(a) - f.size.height / 2.0 + step);
@@ -149,7 +156,7 @@ static BOOL MSBDDisplayWinShow(DMNativeWindow *w) {
     w.hidden = NO;
     w.frame = DWClamp(w.frame, w.minSize);
     DWSetActive(w);
-    CGRect target = (w.dm_wasMinimized && !MSBReduceMotion()) ? MSBExt15OwnWindowDockRect() : CGRectNull;
+    CGRect target = (w.dm_wasMinimized && !MSBReduceMotion()) ? MSBDDeskDockRect() : CGRectNull;
     w.dm_wasMinimized = NO;
     [w.layer removeAllAnimations];
     w.userInteractionEnabled = YES;
@@ -169,9 +176,9 @@ static BOOL MSBDDisplayWinClosed(DMNativeWindow *w) {
     UIView *holder = DWHolder(w);
     [gDWList removeObjectIdenticalTo:w];
     objc_setAssociatedObject(w, &kDWHolderKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBExt15OwnWindowHolderGone(holder); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBDDeskHolderGone(holder); });
     if (gDWActive == w) {
-        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && MSBExt15OwnWindowHere(DWHolder(x))) next = x;
+        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && MSBDDeskHere(DWHolder(x))) next = x;
         DWSetActive(next);
     }
     return YES;
@@ -179,10 +186,11 @@ static BOOL MSBDDisplayWinClosed(DMNativeWindow *w) {
 // -[DMNativeWindow minimize] and -dm_minimizeNow, before anything else. YES: it was on the display, and is in that display's Dock now.
 static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now) {
     if (!DWIs(w) || !w.minimizable) return NO;
-    CGRect target = (now || MSBReduceMotion() || w.hidden) ? CGRectNull : MSBExt15OwnWindowDockRect();
+    CGRect target = (now || MSBReduceMotion() || w.hidden) ? CGRectNull : MSBDDeskDockRect();
     void (^landed)(BOOL) = ^(BOOL f) {
         if (!DWIs(w) || !w.dm_wasMinimized) return;   // (closed, moved to the iPad or shown again meanwhile)
         w.transform = CGAffineTransformIdentity; w.alpha = 1; w.userInteractionEnabled = YES; w.hidden = YES;
+        [w endEditing:YES];   // (a text in it had the typing again after its window was put away from the Window menu: iPadOS's keyboard button stayed on the display)
     };
     w.dm_wasMinimized = YES;
     if (!CGRectIsNull(target)) {
@@ -191,7 +199,7 @@ static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now) {
         MSBAnimateSpring(kMSBDSpringCalm, 0, UIViewAnimationOptionBeginFromCurrentState, ^{ w.transform = t; w.alpha = 0.0; }, landed);
     } else landed(YES);
     if (gDWActive == w) {
-        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && x != w && !x.dm_wasMinimized && MSBExt15OwnWindowHere(DWHolder(x))) next = x;
+        DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && x != w && !x.dm_wasMinimized && MSBDDeskHere(DWHolder(x))) next = x;
         DWSetActive(next);
     }
     DMLog([NSString stringWithFormat:@"[native] %@ goes into the display's Dock", NSStringFromClass([w class])]);
@@ -199,16 +207,16 @@ static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now) {
 }
 // Finder asked for on the display (DMFinderOpen): the Finder window in front on the desktop shown there, nil: a new one, which opens there.
 static DMNativeWindow *MSBDDisplayFinderFront(void) {
-    for (DMNativeWindow *w in [gDWList reverseObjectEnumerator]) if ([w isKindOfClass:[DMFinderWindow class]] && MSBExt15OwnWindowHere(DWHolder(w))) return w;
+    for (DMNativeWindow *w in [gDWList reverseObjectEnumerator]) if ([w isKindOfClass:[DMFinderWindow class]] && MSBDDeskHere(DWHolder(w))) return w;
     return nil;
 }
 // The display's Dock's Finder icon (DMFinderDockTapped), as the iPad's: its open windows there come forward, else the last one put away comes back,
 // else a new one. Only the desktop that is shown counts, as on the iPad. NO: not asked on a display.
 static BOOL MSBDDisplayFinderDockTapped(void) {
-    if (!MSBExt15AskedOnTV()) return NO;
+    if (!MSBDDeskAsked()) return NO;
     NSMutableArray<DMNativeWindow *> *open = [NSMutableArray array], *mini = [NSMutableArray array];
-    for (DMNativeWindow *w in gDWList ?: @[]) if ([w isKindOfClass:[DMFinderWindow class]] && MSBExt15OwnWindowHere(DWHolder(w))) [(w.hidden || w.dm_wasMinimized) ? mini : open addObject:w];
-    if (open.count) { for (DMNativeWindow *w in open) MSBExt15OwnWindowFront(DWHolder(w)); DWSetActive(open.lastObject); }
+    for (DMNativeWindow *w in gDWList ?: @[]) if ([w isKindOfClass:[DMFinderWindow class]] && MSBDDeskHere(DWHolder(w))) [(w.hidden || w.dm_wasMinimized) ? mini : open addObject:w];
+    if (open.count) { for (DMNativeWindow *w in open) MSBDDeskFront(DWHolder(w)); DWSetActive(open.lastObject); }
     else if (mini.count) [mini.lastObject show];
     else DMFinderOpen(nil, YES);
     DMLog([NSString stringWithFormat:@"[finder] the display's Dock icon: %lu open there, %lu put away", (unsigned long)open.count, (unsigned long)mini.count]);
@@ -217,7 +225,7 @@ static BOOL MSBDDisplayFinderDockTapped(void) {
 // A menu of a window on the display (DMFinderShowMenu) opens on that display: its menus' window, while the click that asked is a moment old.
 static UIView *MSBDDisplayWinMenuHost(void) {
     DMNativeWindow *w = gDWActive;
-    if (!w || w.hidden || !w.window || !MSBExt15AskedOnTV()) return nil;
+    if (!w || w.hidden || !w.window || !MSBDDeskAsked()) return nil;
     return (UIView *)MSBDCoreExtMenuWindowFor(w);
 }
 
@@ -245,6 +253,30 @@ MSBD_INTERNAL BOOL MSBDDisplayWinIn(UIView *holder, CGRect *frame, NSString *__a
     return YES;
 }
 MSBD_INTERNAL UIView *MSBDDisplayWinActiveHolder(void) { return DWHolder(gDWActive); }
+MSBD_INTERNAL DMNativeWindow *MSBDDisplayWinActiveNow(void) { return DWIs(gDWActive) && !gDWActive.hidden ? gDWActive : nil; }   // (the Window menu's and the window keys' window there)
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDDisplayWinList(void) { return [gDWList copy] ?: @[]; }
+// One of the Window menu's layouts for a window there: in that display's free area; "previous": back to its frame from before it was tiled, while it
+// still stands in that tile (Globe-Control-R). NO: the window is the iPad's.
+static char kDWTileKey;   // (on the window: its frame from before the tile, and the tile)
+MSBD_INTERNAL BOOL MSBDDisplayWinPlace(DMNativeWindow *w, NSString *name) {
+    if (!DWIs(w)) return NO;
+    CGRect a = MSBDDeskArea(), f = w.frame;
+    if (CGRectIsEmpty(a)) return YES;
+    NSArray<NSValue *> *tile = objc_getAssociatedObject(w, &kDWTileKey);
+    BOOL inTile = tile && MSBDWinNear(f, tile[1].CGRectValue);
+    if ([name isEqualToString:@"previous"]) {
+        if (tile) objc_setAssociatedObject(w, &kDWTileKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (!inTile) return YES;
+        f = tile[0].CGRectValue;
+    } else if ([name isEqualToString:@"center"]) f.origin = CGPointMake(round(CGRectGetMidX(a) - f.size.width / 2.0), round(MAX(CGRectGetMinY(a), CGRectGetMidY(a) - f.size.height / 2.0)));
+    else if (w.resizable) f = DMLayoutFrameInArea(name, a, DWHolder(w).bounds.size);
+    if (CGRectIsNull(f) || CGRectIsEmpty(f)) return YES;
+    w.restoreFrame = CGRectNull; w.layoutName = nil;
+    f = DWClamp(f, w.minSize);
+    if (w.resizable && MSBDWinIsTileName(name.UTF8String)) objc_setAssociatedObject(w, &kDWTileKey, @[inTile ? tile[0] : [NSValue valueWithCGRect:w.frame], [NSValue valueWithCGRect:f]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    MSBAnimate(0.2, 0, 0, UIViewAnimationOptionCurveEaseOut, ^{ w.frame = f; }, nil);
+    return YES;
+}
 MSBD_INTERNAL void MSBDDisplayWinActivate(UIView *holder) { DMNativeWindow *w = DWIn(holder); if (w) DWSetActive(w); }
 // A secondary click of the display's cursor in a Finder window there: the menu a secondary click opens in it on the iPad -- an item's, the folder's,
 // a drive's in the sidebar -- (-dm_secondaryClickIn:at:), which opens on that display. Other windows have none.
@@ -270,7 +302,7 @@ MSBD_INTERNAL void MSBDDisplayWinsToIPad(NSString *why) {
     if (!gDWList.count) { gDWActive = nil; return; }
     for (DMNativeWindow *w in [gDWList copy]) DWToIPad(w, why);
     gDWActive = nil;
-    MSBExt15OwnWindowKeys(NO);
+    MSBDDeskKeys(NO);
 }
 MSBD_INTERNAL void MSBDDisplayWinsArea(void) {   // (the display's free area changed: every window keeps its title bar inside it)
     for (DMNativeWindow *w in gDWList ?: @[]) if (!w.hidden && !w.dm_wasMinimized) {
@@ -287,7 +319,7 @@ static DMFinderWindow *DWFinderOf(UIView *hit) {
 // DMFDTileHost: the picture of a drag out of a window on the display rides on that display, in front of its windows.
 static UIView *MSBDDisplayDragHost(DMFDrag *d) {
     if (!d || !d.from || !DWIs((DMNativeWindow *)d.from)) return nil;
-    UIView *h = MSBExt15OwnWindowDragHolder();
+    UIView *h = MSBDDeskDragHolder();
     if (h) gDWDrag = d;
     return h;
 }
@@ -295,7 +327,7 @@ static UIView *MSBDDisplayDragHost(DMFDrag *d) {
 // anything else there (an app's window, the bar, the Dock) it shows that nothing does.
 static BOOL MSBDDisplayDragMove(DMFDrag *d, CGPoint sp, BOOL option) {
     if (!d || d != gDWDrag) return NO;
-    UIView *hit = nil; int over = MSBExt15OwnWindowDragOver(sp, &hit);
+    UIView *hit = nil; int over = MSBDDeskDragOver(sp, &hit);
     DMFinderWindow *fw = over == 1 ? DWFinderOf(hit) : nil;
     NSString *dest = fw ? DMFDFolderIn(fw, sp) : over == 2 ? MSBDDisplayDesktopFolderAt(sp, NULL) : nil;
     if (dest.length) DMFDCheckDest(d, dest, option);
@@ -308,7 +340,7 @@ static BOOL MSBDDisplayDragEnd(DMFDrag *d, CGPoint sp, BOOL drop, BOOL option) {
     gDWDrag = nil;
     d.option = option;   // (asked before the iPad's own end sets it)
     if (!drop) { DMFDFinish(d, NO); return YES; }
-    UIView *hit = nil; int over = MSBExt15OwnWindowDragOver(sp, &hit);
+    UIView *hit = nil; int over = MSBDDeskDragOver(sp, &hit);
     DMFinderWindow *fw = over == 1 ? DWFinderOf(hit) : nil;
     if (fw) { DMFDDropInto(d, DMFDFolderIn(fw, sp), fw, @"a Finder folder on the display"); return YES; }
     if (over == 2 && MSBDDisplayDesktopTakeDrop(d, sp)) return YES;
@@ -320,13 +352,19 @@ static BOOL MSBDDisplayDragEnd(DMFDrag *d, CGPoint sp, BOOL drop, BOOL option) {
 // rules as any drop into a Finder folder. NO: no Finder window of ours there (the icons stay the desktop's).
 MSBD_INTERNAL BOOL MSBDDisplayWinTakeItems(NSArray *items, CGPoint screenPoint, BOOL option) {
     UIView *hit = nil;
-    if (!items.count || MSBExt15OwnWindowDragOver(screenPoint, &hit) != 1) return NO;
+    if (!items.count || MSBDDeskDragOver(screenPoint, &hit) != 1) return NO;
     DMFinderWindow *fw = DWFinderOf(hit);
     if (!fw) return NO;
     DMFDrag *d = [DMFDrag new];
     d.items = items; d.from = DMFinderOps(); d.option = option; d.proposal = -1; d.trashKind = -1;
     DMFDDropInto(d, DMFDFolderIn(fw, screenPoint), fw, @"a Finder folder on the display, from its desktop");
     return YES;
+}
+// The same onto a folder's icon on that desktop (its caller has looked: a plain folder, nothing over it).
+MSBD_INTERNAL void MSBDDisplayDropOntoFolder(NSArray *items, NSString *folder, BOOL option) {
+    DMFDrag *d = [DMFDrag new];
+    d.items = items; d.from = DMFinderOps(); d.option = option; d.proposal = -1; d.trashKind = -1;
+    DMFDDropInto(d, folder, DMFinderOps(), @"a folder on the display's desktop, from that desktop");
 }
 // The field or text of that window that has the typing.
 static UIResponder<UIKeyInput> *DWTyping(DMNativeWindow *w) {
@@ -338,6 +376,11 @@ static UIResponder<UIKeyInput> *DWTyping(DMNativeWindow *w) {
 // Is anything typed into it: a field, or a text that can be changed. ROOT CAUSE of a PDF in Quick Look that let the arrows and Space do nothing: PDFKit's
 // page is a key input too and becomes the first responder as it is shown, and every plain key went to it as typing.
 static BOOL DWTypes(UIResponder *r) { return [r isKindOfClass:[UITextField class]] || ([r isKindOfClass:[UITextView class]] && ((UITextView *)r).editable); }
+MSBD_INTERNAL UIView<UITextInput> *MSBDDisplayWinField(void) {
+    DMNativeWindow *w = gDWActive;
+    UIResponder<UIKeyInput> *f = w && !w.hidden && DWIs(w) ? DWTyping(w) : nil;
+    return DWTypes(f) ? (UIView<UITextInput> *)f : nil;
+}
 // A key of the hardware keyboard while the display's cursor is on the display and a window of ours is its active one. YES: it was that window's.
 // Typing goes into the field or text that has it, as UIKit's own typing would put it (its insert and delete); everything else is the window's own
 // keys (-dm_handleKey:), else the keys every window has.
@@ -353,6 +396,14 @@ MSBD_INTERNAL BOOL MSBDDisplayWinKey(long code, long mods, BOOL down, NSString *
         handledDown = code;
         id<UITextInput> ti = [field conformsToProtocol:@protocol(UITextInput)] ? (id<UITextInput>)field : nil;
         if (code == 42) { [field deleteBackward]; return YES; }
+        if (code == 76 && ti) {   // forward Delete: what is selected, else the character after the caret
+            UITextRange *r = ti.selectedTextRange;
+            UITextPosition *p = r.empty ? [ti positionFromPosition:r.end offset:1] : nil;
+            UITextRange *after = p ? [ti.tokenizer rangeEnclosingPosition:r.end withGranularity:UITextGranularityCharacter inDirection:UITextStorageDirectionForward] ?: [ti textRangeFromPosition:r.end toPosition:p] : nil;
+            if (after) ti.selectedTextRange = [ti textRangeFromPosition:r.end toPosition:after.end];
+            if (after || (r && !r.empty)) [field deleteBackward];
+            return YES;
+        }
         if (code == 40 || code == 88) {
             if (![field isKindOfClass:[UITextField class]]) { [field insertText:@"\n"]; return YES; }
             UITextField *tf = (UITextField *)field; id<UITextFieldDelegate> d = tf.delegate;
@@ -385,6 +436,20 @@ window:;
     if (done) DMLog([NSString stringWithFormat:@"[native] on the display: key 0x%02lx (modifiers 0x%lx) handled by %@", code, mods, NSStringFromClass([w class])]);
     if (done || !command) handledDown = code;
     return done || !command;   // (a plain key the active window has no use for goes nowhere else, as on a Mac)
+}
+MSBD_INTERNAL BOOL MSBDDisplayKeyEvent(id event, BOOL windows, CFTimeInterval *askedAt) {   // (DisplayDesk.h: UIKit's own key event, as SpringBoard's -handleKeyUIEvent: gets it)
+    SEL kc = NSSelectorFromString(@"_keyCode"), dn = NSSelectorFromString(@"_isKeyDown"), mi = NSSelectorFromString(@"_modifiedInput"), ui = NSSelectorFromString(@"_unmodifiedInput"), mf = NSSelectorFromString(@"_modifierFlags");
+    if (![event respondsToSelector:kc] || ![event respondsToSelector:dn]) return NO;
+    long code = ((long (*)(id, SEL))objc_msgSend)(event, kc); BOOL down = ((BOOL (*)(id, SEL))objc_msgSend)(event, dn);
+    long mods = [event respondsToSelector:mf] ? ((long (*)(id, SEL))objc_msgSend)(event, mf) : 0;
+    id typed = [event respondsToSelector:mi] ? ((id (*)(id, SEL))objc_msgSend)(event, mi) : nil, plain = [event respondsToSelector:ui] ? ((id (*)(id, SEL))objc_msgSend)(event, ui) : nil;
+    if (![typed isKindOfClass:[NSString class]]) typed = nil;
+    if (![plain isKindOfClass:[NSString class]]) plain = nil;
+    CFTimeInterval was = *askedAt;
+    if (down) *askedAt = CACurrentMediaTime();   // (a window this key opens -- Quick Look, a folder, Get Info -- opens there)
+    if (windows ? MSBDDisplayWinKey(code, mods, down, typed, plain) : MSBDDisplayDesktopKey(code, mods, down, typed)) return YES;
+    *askedAt = was;   // (not theirs: it asked for nothing there)
+    return NO;
 }
 #if DEBUG
 MSBD_INTERNAL void MSBDDisplayWinDebug(BOOL close) {   // (desk_display:windows / closewins: what is there, for the device rows; a window's title is its folder's or its file's name -- never printed)

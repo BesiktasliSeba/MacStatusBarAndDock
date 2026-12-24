@@ -141,7 +141,7 @@ noourfiles() { sed 's/if (!OurFilesCurrent(OwnDir())) WLog/if (0) WLog/'; }
 noiconheader() { sed 's/if (MSBDWebAppPNGSquareSide(d) != side) {/if (0) {/'; }
 autooverpicture() { sed 's/if (automatic \&\& \[had isEqualToString:@"picture"\]) return/if (automatic \&\& 0 \&\& [had isEqualToString:@"picture"]) return/'; }
 iconoriginlost() { sed 's/if (FileSize(from) > 0) \[fm copyItemAtPath:from/if (0) [fm copyItemAtPath:from/'; }
-noforget() { sed 's/if (!\[verb isEqualToString:@"reconcile-start"\]) FrontBoardForget(gForget);//'; }
+noforget() { sed 's/if (!\[verb isEqualToString:@"reconcile-start"\] && !\[verb isEqualToString:@"links"\]) FrontBoardForget(gForget);//'; }
 noputrecord() { sed 's/        RecordWrite(rec, \&w2);/        (void)w2;/'; }
 nosettings() { sed 's/    if (settings\[@"keepRunning"\]) entryish\[@"keepRunning"\] = settings\[@"keepRunning"\];//'; }
 inplace() { sed 's/if (ok) ok = Sign(tmp, ea, appID, \&w);/if (ok) ok = Sign(exe, ea, appID, \&w);/'; }

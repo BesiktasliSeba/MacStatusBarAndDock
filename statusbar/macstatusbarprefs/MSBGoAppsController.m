@@ -10,6 +10,7 @@
 #import <notify.h>
 #import <Preferences/PSViewController.h>
 #import <Preferences/PSSpecifier.h>
+#include "../../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
 
 #define kGADomain CFSTR("com.besiktasliseba.macstatusbar")
 static NSString *const kGAReynard = @"com.minh-ton.Reynard";
@@ -26,6 +27,7 @@ static NSString *const kGATerminal = @"@terminal";
 @implementation MSBGoAppsController {
 	UITableView *_table;
 	NSMutableArray<NSString *> *_chosen;   // the Go menu, in order
+	NSDictionary<NSString *, NSNumber *> *_kept;   // chosen apps that are hidden with Face ID now: not shown here, back at their place in what is stored
 	NSArray<NSString *> *_others;          // everything else, by name (Reynard not installed: last)
 	NSDictionary<NSString *, NSString *> *_visibleApps;   // (1.8.9.3: queried once per screen load / foreground return, not on every + / Remove tap)
 	NSMutableDictionary<NSString *, NSString *> *_names;
@@ -49,9 +51,10 @@ static NSDictionary<NSString *, NSString *> *GAVisibleApps(void) {
 	id ws = ((id (*)(id, SEL))objc_msgSend)(objc_getClass("LSApplicationWorkspace"), NSSelectorFromString(@"defaultWorkspace"));
 	SEL all = NSSelectorFromString(@"allInstalledApplications");
 	NSArray *apps = [ws respondsToSelector:all] ? ((id (*)(id, SEL))objc_msgSend)(ws, all) : nil;
+	NSSet *hidden = MSBDSystemHiddenApps();
 	for (id p in apps) {
 		NSString *bid = GAValue(p, @"bundleIdentifier"), *name = GAValue(p, @"localizedName");
-		if (![bid isKindOfClass:[NSString class]] || !bid.length) continue;
+		if (![bid isKindOfClass:[NSString class]] || !bid.length || [hidden containsObject:bid]) continue;
 		if ([GAValue(p, @"isLaunchProhibited") boolValue]) continue;
 		NSArray *tags = GAValue(p, @"appTags");
 		if ([tags isKindOfClass:[NSArray class]] && [tags containsObject:@"hidden"]) continue;
@@ -85,8 +88,13 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 	return front;
 }
 
+- (NSArray<NSString *> *)storedList {   // (what is shown, with the hidden apps' entries back where they were)
+	NSMutableArray *all = [_chosen mutableCopy];
+	for (NSString *b in [_kept keysSortedByValueUsingSelector:@selector(compare:)]) if (![all containsObject:b]) [all insertObject:b atIndex:MIN(_kept[b].unsignedIntegerValue, all.count)];
+	return all;
+}
 - (void)save {
-	CFPreferencesSetValue(CFSTR("goApps"), (__bridge CFPropertyListRef)[_chosen copy], kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+	CFPreferencesSetValue(CFSTR("goApps"), (__bridge CFPropertyListRef)[self storedList], kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	CFPreferencesSetValue(CFSTR("goAppsOrdered"), kCFBooleanTrue, kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	CFPreferencesSynchronize(kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
@@ -108,10 +116,15 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 	NSDictionary *known = @{ @"com.apple.mobilecal": @"Calendar" };
 	for (NSString *b in known) if (!_names[b]) _names[b] = known[b];
 	_chosen = [GAStoredOrder(visible) mutableCopy];
+	NSMutableDictionary *kept = [NSMutableDictionary dictionary];
+	NSSet *hidden = MSBDSystemHiddenApps();
+	for (NSUInteger i = 0; i < _chosen.count; i++) if ([hidden containsObject:_chosen[i]]) kept[_chosen[i]] = @(i);
+	[_chosen removeObjectsInArray:kept.allKeys];
+	_kept = kept;
 	NSMutableArray *others = [NSMutableArray array];
 	for (NSString *b in visible) if (![_chosen containsObject:b] && !([b isEqualToString:_terminal] && [_chosen containsObject:kGATerminal])) [others addObject:b];
 	[others sortUsingComparator:^NSComparisonResult(NSString *x, NSString *y) { return [self->_names[x] localizedCaseInsensitiveCompare:self->_names[y]]; }];
-	if (![_installed containsObject:kGAReynard] && ![_chosen containsObject:kGAReynard]) [others addObject:kGAReynard];   // (least prominent: last)
+	if (![_installed containsObject:kGAReynard] && ![_chosen containsObject:kGAReynard] && ![hidden containsObject:kGAReynard]) [others addObject:kGAReynard];   // (least prominent: last)
 	_others = others;
 }
 

@@ -17,6 +17,7 @@
 #include "../statusbar/SMWindowKey.h"
 
 #define DM_FEATURE_MARK(name) do { } while (0)
+static BOOL MSBDAppPictureAllowed(NSString *b) { return YES; }   // (no app locked with Face ID here: common/HiddenApps.h, tools/test-lockedpicture.sh)
 static NSMutableArray<NSString *> *gKLog;
 static void DMLog(NSString *s) { [gKLog addObject:s ?: @""]; }
 // ---- the saved minimized set and its file
@@ -54,6 +55,8 @@ static long DMRealInterfaceOrientation(void) { return 1; }
 static NSMutableDictionary<NSString *, id> *gSMPreZoom;
 static NSMutableDictionary<NSString *, NSDictionary *> *gSMPreZoomPlaces;
 static NSMutableDictionary<NSString *, NSDictionary *> *DMSMPreZoomPlaces(void) { return gSMPreZoomPlaces; }
+// (where closed windows were, SMClosedPlace.h: tools/test-closedplace.sh runs the real ones; none here)
+static NSMutableDictionary<NSString *, NSDictionary *> *DMSMClosedPlaces(void) { static NSMutableDictionary *c; return c ?: (c = [NSMutableDictionary dictionary]); }
 static NSMutableDictionary<NSString *, NSString *> *gKLayouts;
 static NSMutableDictionary<NSString *, NSString *> *DMSMTurnLayouts(void) { return gKLayouts; }
 static NSMutableDictionary<NSString *, NSDictionary<NSString *, NSValue *> *> *gSMTurnFrames;

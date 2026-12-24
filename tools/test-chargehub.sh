@@ -12,6 +12,7 @@
 # 315 (310's review of 304): the stay-awake kept as long as the cut (never the cut alone); no "under our cut" line on a hold unplug; the SMC's word
 # learnt at a look with the cable in whatever cut shows (a reinstall during the cut: m2restart) and kept through a plug-in's settling looks
 # (m2replug lag); used under the cut only where AC-W read an adapter under one (acwcuthides: an AC-W that reads none under the cut).
+# 18 Dec (365 F1): a cut raised in the plug-in's first second, before the charger's ID is read (m2firstsecond).
 #   --baseline <dir>: the same scenarios against an earlier release's job and headers (<dir>/chargehelper, <dir>/common: e.g. git archive of
 #                     the 1.8.9.7 tag): their counts printed, nothing checked.
 set -e
@@ -20,7 +21,7 @@ W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 SCEN="replay storm charging unplug other stable fiddle cutunplug:15.6.1:kbd:2 cutunplug:15.6.1:kbd:30 cutunplug:15.6.1:kbd:58 cutunplug:15.6.1:bare:30
       cutunplug:18.5:bare:2 cutunplug:18.5:kbd:45 cutunplug:16.7.7:bare:30 cutunplug:17.5.1:bare:30 cutblip:15.6.1 cutblip:18.5 cutblip:16.7.7 cutblip:17.5.1
       p4 holdunplug:15.6.1 holdunplug:18.5 holdunplug:16.7.7 holdunplug:17.5.1 nowatch:15.6.1:kbd:30
-      m2cut:2 m2cut:30 m2cut:58 m2replug:30 m2replug:30:lag m2hold m2keylies m2restart acwcuthides"   # (scenario:arguments)
+      m2cut:2 m2cut:30 m2cut:58 m2replug:30 m2replug:30:lag m2firstsecond m2hold m2keylies m2restart acwcuthides"   # (scenario:arguments)
 build() {   # <tools dir> <out>
   clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-deprecated-declarations -DDEBUG=0 -DkStateDir="\"$W/state\"" -DkLogFile="\"$W/msbdcharge.log\"" \
     -framework Foundation -o "$2" "$1/test-chargehub.m"

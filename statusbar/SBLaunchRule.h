@@ -61,6 +61,14 @@ static inline int MSBDOpenRequesterIsBackground(const char *name) {
 static inline int MSBDSBOpenToWindow(int background, int ourFullScreen, int locked, int hasWindow, int windowable) {
     return !background && !ourFullScreen && !locked && (hasWindow || windowable);
 }
+// When an open request that became the window launch is answered. iPadOS gives the requester the app's process with our "no error"
+// (FBSystemService's -openApplication:...: FBProcessManager's processesForBundleIdentifier:, its first one; read on 15.6.1 and 18.5), and an answer
+// without a process is a NO for it (LSApplicationWorkspace's openApplicationWithBundleID:): answered before the app had started, any app that opens
+// another one was told NO although it opened (16 Dec: "the request answered NO (0.0 s)", in front 0.1 s later). So: once the app runs, as after
+// SpringBoard's own open; after 3 s at the latest (Fit's question still up, an app that does not start), as a requester may be waiting on it.
+#define kMSBDOpenAnswerEvery 0.05
+#define kMSBDOpenAnswerLooks 60
+static inline int MSBDOpenAnswerNow(int running, int looks) { return running || looks >= kMSBDOpenAnswerLooks; }
 // Fit's question for a third window holds the app's launch (heldLaunch). The screen going off closes the question and applies the default arrangement; the lock state is read again then, and the
 // launch waits for the user to be back rather than start behind the Lock Screen (the gap above) or run SpringBoard's own open, which asks for the unlock of an iPad just locked: screen off now, off
 // since the user was last back (the Lock Screen after a wake, with no passcode too), or locked (code review 1.8.1, 8). What it carries waits with it.

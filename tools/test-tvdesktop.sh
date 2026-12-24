@@ -48,7 +48,7 @@ wire() {   # wire FILE: the checks on the display desktop's file (the real one, 
 }
 wire "$DD" && echo "PASS  wiring: the display's desktop keeps its own record (6 checks)" || fails=1
 # ... and in the desktop's own source: asked first in a listing, and every line of it inside "#if MSBD_EXT15" (never in its #else).
-awk '/^- \(void\)dm_setItems:/{f=1; next} f{print; n++} n>=3{exit}' "$DN" | tr -d '\n' | grep -q '#if MSBD_EXT15.*if (DM_EXT15) items = MSBDDisplayDesktopLeaveOut(self, items, inodes);.*#endif' \
+awk '/^- \(void\)dm_setItems:/{f=1; next} f{print; n++} n>=3{exit}' "$DN" | tr -d '\n' | grep -q '#if MSBD_EXT15.*if (DM_DISPDESK) items = MSBDDisplayDesktopLeaveOut(self, items, inodes);.*#endif' \
   && echo "PASS  wiring: a listing asks the rule before anything else" || { echo "FAIL  wiring: a listing asks the rule before anything else"; fails=1; }
 out=$(awk '/^#if MSBD_EXT15/ { st[++n] = 1; next } /^#if/ { st[++n] = 0; next } /^#else/ { if (st[n] == 1) st[n] = 2; next } /^#endif/ { n--; next }
   /MSBDDisplayDesktop|gDDTyping|dm_noteOwn([^A-Za-z]|$)|dm_noteStampNew|dm_clickOn|TVDeskNote/ { ok = 0; for (i = 1; i <= n; i++) if (st[i] == 1) ok = 1; for (i = 1; i <= n; i++) if (st[i] == 2) ok = 0; if (!ok) print NR ": " $0 }' "$DN")
@@ -87,7 +87,7 @@ reachwire() {   # reachwire DESKTOPSOURCE DISPLAYDESKTOP: prints FAIL lines, ret
   local bad=0
   grep -q '^    MSBDDisplayDesktopMenuRows(self, v, ' "$1" || { echo "FAIL  reached: the iPad's menu row for notes on other displays depends on the feature running"; bad=1; }
   awk '/^static void MSBDDisplayDesktopMenuRows\(DMDesktop \*asks, /{f=1} f{print} f && /^}/{exit}' "$2" > "$W/rw-rows.txt"
-  grep -qF '    if (asks != gDesktop || !DMStickyShown()) return;' "$W/rw-rows.txt" && ! grep -q -e '^    if (!dd) return;' -e 'DM_EXT15' "$W/rw-rows.txt" && grep -qF 'if (!MSBDTVDeskNoteElsewhere(MSBDTVDeskNoteDisplay(e).UTF8String)) continue;' "$W/rw-rows.txt" \
+  grep -qF '    if (asks != gDesktop || !DMStickyShown()) return;' "$W/rw-rows.txt" && ! grep -q -e '^    if (!dd) return;' -e 'DM_EXT15' -e 'DM_DISPDESK' "$W/rw-rows.txt" && grep -qF 'if (!MSBDTVDeskNoteElsewhere(MSBDTVDeskNoteDisplay(e).UTF8String)) continue;' "$W/rw-rows.txt" \
     || { echo "FAIL  reached: the notes' rows need a display's desktop, or list a note of the iPad's"; bad=1; }
   return $bad
 }
@@ -100,7 +100,7 @@ rmut() {   # rmut NAME WHICH(1 the desktop's source, 2 the display's desktop) 's
   if reachwire "$n" "$d" > "$W/rout-$1.txt"; then echo "FAIL  made to fail ($1): every check still passes"; fails=1
   else echo "PASS  made to fail ($1): caught ($(grep -c '^FAIL' "$W/rout-$1.txt") check(s))"; fi
 }
-rmut note-row-only-while-it-runs 1 's|^    MSBDDisplayDesktopMenuRows(self, v, |    if (DM_EXT15) MSBDDisplayDesktopMenuRows(self, v, |'
+rmut note-row-only-while-it-runs 1 's|^    MSBDDisplayDesktopMenuRows(self, v, |    if (DM_DISPDESK) MSBDDisplayDesktopMenuRows(self, v, |'
 rmut note-row-needs-the-display 2 's|^    if (asks != gDesktop .. !DMStickyShown()) return;$|    if (!dd) return;|'
 # The display's bar has a View title while its desktop is up: the iPad's rule line is as it was, the display's line follows it inside the build
 # switch, the opener goes to the desktop's View menu for a title on a display, and the bars are told when that desktop comes and goes.
@@ -109,13 +109,13 @@ viewwire() {   # viewwire BARLAYOUT APPMENUS DISPLAYDESKTOP: prints FAIL lines, 
   local bad=0
   awk '/^    BOOL desktopView = /{f=1} f{print; n++} n>=4{exit}' "$1" > "$W/vw-bar.txt"
   sed -n 1p "$W/vw-bar.txt" | grep -q '^    BOOL desktopView = !barTV && gFinderOn && !finderTitles && !frontApp && !DMNativeActiveApp() && appRight > 0;' || { echo "FAIL  view title: the iPad's own rule line is changed"; bad=1; }
-  sed -n 2,4p "$W/vw-bar.txt" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_EXT15 && barTV && gFinderOn && !frontApp && appRight > 0 && !tvOwn && MSBDDisplayDesktopViewTitle()) desktopView = YES;.*#endif$' || { echo "FAIL  view title: the display's line is not the three lines after the iPad's"; bad=1; }
+  sed -n 2,4p "$W/vw-bar.txt" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_DISPDESK && barTV && gFinderOn && !frontApp && appRight > 0 && !tvOwn && MSBDDisplayDesktopViewTitle()) desktopView = YES;.*#endif$' || { echo "FAIL  view title: the display's line is not the three lines after the iPad's"; bad=1; }
   # (the name on that display's bar: the line after the iPad's own, inside the build switch; the iPad's line as it was)
   grep -A3 '^    NSString \*appName = frontApp ? (\[frontApp displayName\] ?: \[frontApp bundleIdentifier\]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @"Finder");$' "$1" | tr -d '\n' \
-    | grep -q '#if MSBD_EXT15    NSString \*tvOwn = DM_EXT15 && barTV && !frontApp && MSBExt15IsTVView(fg) ? MSBDDisplayWinActiveName() : nil;.*    if (tvOwn) appName = tvOwn;' || { echo "FAIL  view title: the name on the display's bar is not the lines after the iPad's own name line"; bad=1; }
+    | grep -q '#if MSBD_EXT15    NSString \*tvOwn = DM_DISPDESK && barTV && !frontApp && MSBDDeskIsView(fg) ? MSBDDisplayWinActiveName() : nil;.*    if (tvOwn) appName = tvOwn;' || { echo "FAIL  view title: the name on the display's bar is not the lines after the iPad's own name line"; bad=1; }
   awk '/^MSBD_MENU_BAR_SHARED void DMOpenFinderViewMenu\(UIButton \*btn\) \{/{f=1; next} f{print; n++} n>=4{exit}' "$2" > "$W/vw-open.txt"
   sed -n 1p "$W/vw-open.txt" | grep -q '^    if (DMTitleTapWithMenuOpen(btn)) return;$' || { echo "FAIL  view title: the opener's first line is changed"; bad=1; }
-  sed -n 2,4p "$W/vw-open.txt" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_EXT15 && MSBExt15IsTVView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }.*#endif$' || { echo "FAIL  view title: a title on a display does not open its desktop's View menu"; bad=1; }
+  sed -n 2,4p "$W/vw-open.txt" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_DISPDESK && MSBDDeskIsView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }.*#endif$' || { echo "FAIL  view title: a title on a display does not open its desktop's View menu"; bad=1; }
   awk '/^MSBD_INTERNAL void MSBDDisplayDesktopUp\(UIView \*host, NSString \*display, CGRect area\) \{/{f=1} f{print} f && /^}/{exit}' "$3" | grep -q '^    DDBarSay();$' \
     && grep -q '^MSBD_INTERNAL void MSBDDisplayDesktopDown(NSString \*why) { gDDHost = nil; DDSync(why ?: @"the display.s desktop went"); DDBarSay(); }$' "$3" \
     || { echo "FAIL  view title: the bars are not told when the display's desktop comes and goes"; bad=1; }
@@ -136,9 +136,9 @@ vmut() {   # vmut NAME WHICH(1 bar, 2 opener, 3 desktop) 'sed expression'
   else echo "PASS  made to fail ($1): caught ($(grep -c '^FAIL' "$W/vout-$1.txt") check(s))"; fi
 }
 vmut view-title-on-every-display-bar 1 's|    BOOL desktopView = !barTV \&\& gFinderOn|    BOOL desktopView = gFinderOn|'
-vmut name-on-the-ipads-bar 1 's|NSString \*tvOwn = DM_EXT15 \&\& barTV \&\& !frontApp \&\& MSBExt15IsTVView(fg) ? MSBDDisplayWinActiveName() : nil;|NSString *tvOwn = MSBDDisplayWinActiveName();|'
-vmut view-title-without-the-switch 1 's|if (DM_EXT15 \&\& barTV \&\& gFinderOn|if (barTV \&\& gFinderOn|'
-vmut finder-view-menu-on-the-display 2 's|if (DM_EXT15 \&\& MSBExt15IsTVView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }|if (DM_EXT15 \&\& MSBExt15IsTVView(btn)) { }|'
+vmut name-on-the-ipads-bar 1 's|NSString \*tvOwn = DM_DISPDESK \&\& barTV \&\& !frontApp \&\& MSBDDeskIsView(fg) ? MSBDDisplayWinActiveName() : nil;|NSString *tvOwn = MSBDDisplayWinActiveName();|'
+vmut view-title-without-the-switch 1 's|if (DM_DISPDESK \&\& barTV \&\& gFinderOn|if (barTV \&\& gFinderOn|'
+vmut finder-view-menu-on-the-display 2 's|if (DM_DISPDESK \&\& MSBDDeskIsView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }|if (DM_DISPDESK \&\& MSBDDeskIsView(btn)) { }|'
 vmut bars-not-told 3 's|^    DDBarSay();$||'
 vmut bars-told-every-time 3 's|^    if (now == said) return;$||'
 vmut no-desktop-object-read 3 's|^    if (dd) for (DMDesktopItemView \*v in dd->_views.allValues)|    for (DMDesktopItemView *v in dd->_views.allValues)|'

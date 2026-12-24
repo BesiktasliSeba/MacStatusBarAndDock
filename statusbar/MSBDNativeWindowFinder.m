@@ -64,6 +64,7 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/FocusLock.h"
 #include "../common/AppBridgeRoute.h"
 #include "../common/FinderFolders.h"
+#include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
 #include "../common/ScrollTurn.h"
 #include "../common/NativeTurn.h"
 #include "../common/MenuBarHeight.h"
@@ -321,14 +322,13 @@ static NSString *DMFinderBundleApp(NSString *container) {
 // ==== SECTION: FinderIPA ====
 // FinderIPA.h -- an app shared from Finder, or handed to another app, goes as an .ipa (1.7.7 item 7, KT: "it'd be nice if we can share an ipa
 // like that"): a zip whose root is Payload/<Name>.app, the bundle as installed with its files' permissions, named "<App name> <version>.ipa".
-// Finder's own hand-over makes it (Finder.h DMFDStageItem): the app is cloned (from another volume: copied) into a Payload folder in SpringBoard's
-// tmp, and that folder is zipped by the same Foundation zip a folder gets, under the same size rules (asks above 200 MB, refused above 2 GB). Only
+// Finder's own hand-over makes it (Finder.h DMFDStageItem), written straight from the bundle by DMFinderIPAWrite below (Foundation's zip, which a
+// folder gets, refuses a symbolic link and dropped such an app), under a folder's size rules (asks above 200 MB, refused above 2 GB). Only
 // the bundle goes: the app's data (its Documents, its data container) is never part of it, nor the installer's files beside the bundle
 // (iTunesMetadata.plist, BundleMetadata.plist). An App Store app's main executable is FairPlay-encrypted for the Apple ID that got it (its license
 // is the bundle's SC_Info): the copy opens only on iPads signed in with that Apple ID, and Finder says so before it hands one over
-// (DMFinderIPAEncrypted reads the executable's load commands, read only; nothing is ever decrypted). One limit, the zip's: Foundation's zip refuses
-// a symbolic link anywhere in a folder (macOS 15 and iOS 16.7.7 alike), so a bundle with one gets the "could not be compressed" sheet -- none of
-// iPadOS 16's 197 installed bundles has one. Foundation, UniformTypeIdentifiers, POSIX and the Mach-O headers only: Finder.h runs it,
+// (DMFinderIPAEncrypted reads the executable's load commands, read only; nothing is ever decrypted). Foundation, UniformTypeIdentifiers, zlib, POSIX
+// and the Mach-O headers only: Finder.h runs it,
 // tools/test-finderipa.m checks it on the Mac.
 #import <Foundation/Foundation.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -399,20 +399,128 @@ static NSString *DMFinderStagedPath(NSString *dir, NSString *name) {
         dst = [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@ %d%@", name.stringByDeletingPathExtension, n, name.pathExtension.length ? [@"." stringByAppendingString:name.pathExtension] : @""]];
     return dst;
 }
-// Two paths on one volume (an APFS clone is possible between them).
-static BOOL DMFinderIPASameVolume(NSString *a, NSString *b) {
-    struct stat x, y;
-    return stat(a.fileSystemRepresentation, &x) == 0 && stat(b.fileSystemRepresentation, &y) == 0 && x.st_dev == y.st_dev;
+// ---- the .ipa's zip (1.9.4) -----------------------------------------------------------------------------------------------------------------
+// Written here, straight from the bundle, file by file: Foundation's zip refuses a symbolic link anywhere in a folder (macOS 15 and iOS 16.7.7
+// alike), so an app with one could not be shared at all, and it needed the bundle laid out in a Payload folder first (a whole second copy when the
+// app is on another volume). Everything in the bundle goes as it is -- its extensions, watch app, licence files, empty folders, permissions, links as
+// links (never followed) -- and nothing else: iTunesMetadata.plist (it holds the buyer's e-mail address) lies beside the bundle, and one lying at
+// the bundle's top is left out too. A file that can't be read ends it with a reason: an .ipa with a hole in it would only fail on the other iPad.
+// Sizes and checksums are in front of each file's data as well as in the directory (no data descriptors), as every installer reads them.
+#include <fts.h>
+#include <zlib.h>
+#include <errno.h>
+#include <time.h>
+__asm__(".linker_option \"-lz\"");   // (the system's zlib, for every build of this file: the tweak's and the Mac tests')
+typedef struct { int fd; uint64_t at; BOOL bad; } DMFinderZipOut;
+static void DMFinderZipPut(DMFinderZipOut *z, const void *p, size_t n) {
+    const uint8_t *b = p;
+    while (n && !z->bad) { ssize_t w = write(z->fd, b, n); if (w < 0 && errno == EINTR) continue; if (w <= 0) { z->bad = YES; return; } b += w; n -= (size_t)w; z->at += (uint64_t)w; }
 }
-// The app laid out for the zip: <dir>/Payload/<Name>.app, a clone of the bundle (instant, no space; NSFileManager clones on APFS) or, from another
-// volume (the system's own apps in /Applications, the jailbreak's), a copy -- files, permissions and links as they are. Returns the Payload folder
-// (the zip's root), or nil with *err.
-static NSString *DMFinderIPAStage(NSString *appPath, NSString *dir, NSError **err) {
-    NSFileManager *fm = [NSFileManager defaultManager];
-    NSString *payload = [dir stringByAppendingPathComponent:@"Payload"];
-    if (![fm createDirectoryAtPath:payload withIntermediateDirectories:YES attributes:nil error:err]) return nil;
-    if (![fm copyItemAtPath:appPath toPath:[dir stringByAppendingPathComponent:DMFinderIPAPayloadPath(appPath)] error:err]) return nil;
-    return payload;
+static void DMFinderZip16(NSMutableData *d, uint32_t v) { uint8_t b[2] = {(uint8_t)v, (uint8_t)(v >> 8)}; [d appendBytes:b length:2]; }
+static void DMFinderZip32(NSMutableData *d, uint64_t v) { DMFinderZip16(d, (uint32_t)v & 0xFFFF); DMFinderZip16(d, (uint32_t)(v >> 16) & 0xFFFF); }
+static void DMFinderZip64(NSMutableData *d, uint64_t v) { DMFinderZip32(d, v & 0xFFFFFFFF); DMFinderZip32(d, v >> 32); }
+// The part a file's own header and its directory entry share: version, flags (names are UTF-8), method, time, checksum, sizes, the name's length.
+static void DMFinderZipFields(NSMutableData *d, int method, time_t when, uint32_t crc, uint64_t csize, uint64_t usize, size_t name) {
+    struct tm t; memset(&t, 0, sizeof t); localtime_r(&when, &t);
+    int y = MIN(MAX(t.tm_year - 80, 0), 127);
+    DMFinderZip16(d, 20); DMFinderZip16(d, 0x0800); DMFinderZip16(d, (uint32_t)method);
+    DMFinderZip16(d, (uint32_t)(t.tm_hour << 11 | t.tm_min << 5 | t.tm_sec / 2)); DMFinderZip16(d, (uint32_t)(y << 9 | (t.tm_mon + 1) << 5 | MAX(t.tm_mday, 1)));
+    DMFinderZip32(d, crc); DMFinderZip32(d, csize); DMFinderZip32(d, usize); DMFinderZip16(d, (uint32_t)name); DMFinderZip16(d, 0);
+}
+static int DMFinderZipOrder(const FTSENT **a, const FTSENT **b) { return strcmp((*a)->fts_name, (*b)->fts_name); }
+// One file's bytes, deflated, behind a header that is filled in afterwards. NO when it can't be read or written.
+static BOOL DMFinderZipFile(DMFinderZipOut *z, const char *path, uint32_t *crc, uint64_t *csize, uint64_t *usize, BOOL (*stopped)(void *), void *ctx) {
+    int in = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+    if (in < 0) return NO;
+    enum { kDMFZChunk = 256 * 1024 };
+    NSMutableData *ib = [NSMutableData dataWithLength:kDMFZChunk], *ob = [NSMutableData dataWithLength:kDMFZChunk];
+    z_stream s; memset(&s, 0, sizeof s);
+    BOOL ok = deflateInit2(&s, Z_DEFAULT_COMPRESSION, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) == Z_OK, more = ok;
+    uint64_t from = z->at;
+    *crc = (uint32_t)crc32(0, NULL, 0); *usize = 0;
+    while (ok && more) {
+        ssize_t n = read(in, ib.mutableBytes, kDMFZChunk);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 || (stopped && stopped(ctx))) { ok = NO; break; }
+        more = n > 0;
+        *crc = (uint32_t)crc32(*crc, ib.bytes, (uInt)n); *usize += (uint64_t)n;
+        s.next_in = ib.mutableBytes; s.avail_in = (uInt)n;
+        int r;
+        do { s.next_out = ob.mutableBytes; s.avail_out = kDMFZChunk; r = deflate(&s, more ? Z_NO_FLUSH : Z_FINISH);
+             DMFinderZipPut(z, ob.bytes, kDMFZChunk - s.avail_out); } while (s.avail_out == 0 && r != Z_STREAM_ERROR && !z->bad);
+        if (r == Z_STREAM_ERROR || z->bad) ok = NO;
+    }
+    deflateEnd(&s); close(in);
+    *csize = z->at - from;
+    return ok;
+}
+// The whole .ipa at `zip` (a new file; removed again when it can't be finished): YES, or NO with *why. stopped(ctx), when given, ends it early.
+static BOOL DMFinderIPAWrite(NSString *appPath, NSString *zip, BOOL (*stopped)(void *), void *ctx, NSString **why) {
+    NSString *app = appPath.stringByStandardizingPath, *root = DMFinderIPAPayloadPath(app), *bad = nil;
+    struct stat top;
+    if (stat(app.fileSystemRepresentation, &top) != 0 || !S_ISDIR(top.st_mode)) { if (why) *why = @"the app isn't there"; return NO; }
+    DMFinderZipOut z = {open(zip.fileSystemRepresentation, O_CREAT | O_EXCL | O_RDWR | O_CLOEXEC, 0644), 0, NO};
+    if (z.fd < 0) { if (why) *why = @(strerror(errno)); return NO; }
+    NSMutableData *dir = [NSMutableData data]; uint64_t entries = 0;
+    char *const roots[] = {(char *)app.fileSystemRepresentation, NULL};
+    size_t skip = strlen(roots[0]);
+    FTS *f = fts_open(roots, FTS_PHYSICAL | FTS_NOCHDIR, DMFinderZipOrder);
+    FTSENT *e;
+    if (!f) bad = @(strerror(errno));
+    while (!bad && (errno = 0, (e = fts_read(f)) != NULL)) @autoreleasepool {
+        if (e->fts_info == FTS_DP) continue;
+        const char *rel = e->fts_path + skip;
+        if (!strcasecmp(rel, "/iTunesMetadata.plist")) continue;   // (the buyer's e-mail address: never handed on)
+        BOOL isDir = e->fts_info == FTS_D, link = e->fts_info == FTS_SL || e->fts_info == FTS_SLNONE;
+        if (!isDir && !link && e->fts_info != FTS_F) { bad = [NSString stringWithFormat:@"“%@” can't be read", rel[0] ? @(rel + 1) : app.lastPathComponent]; break; }
+        NSMutableData *name = [[root dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];
+        [name appendBytes:rel length:strlen(rel)]; if (isDir) [name appendBytes:"/" length:1];
+        if (name.length > 0xFFFF) { bad = @"a file name in it is too long"; break; }
+        const struct stat *st = e->fts_statp;
+        int method = !isDir && !link && st->st_size > 0 ? 8 : 0;
+        uint32_t crc = 0; uint64_t csize = 0, usize = 0, at = z.at;
+        NSMutableData *h = [NSMutableData dataWithBytes:"PK\3\4" length:4];
+        DMFinderZipFields(h, method, st->st_mtimespec.tv_sec, 0, 0, 0, name.length); [h appendData:name];
+        DMFinderZipPut(&z, h.bytes, h.length);
+        if (link) {
+            char to[PATH_MAX]; ssize_t n = readlink(e->fts_accpath, to, sizeof to);
+            if (n <= 0) { bad = [NSString stringWithFormat:@"“%@” can't be read", @(rel + 1)]; break; }
+            crc = (uint32_t)crc32(crc32(0, NULL, 0), (const Bytef *)to, (uInt)n); csize = usize = (uint64_t)n;
+            DMFinderZipPut(&z, to, (size_t)n);
+        } else if (method && !DMFinderZipFile(&z, e->fts_accpath, &crc, &csize, &usize, stopped, ctx)) {
+            bad = stopped && stopped(ctx) ? @"cancelled" : z.bad ? @"there isn't enough free space, or the disk can't be written" : [NSString stringWithFormat:@"“%@” can't be read", @(rel + 1)];
+            break;
+        }
+        if (z.bad) { bad = @"there isn't enough free space, or the disk can't be written"; break; }
+        if (z.at > 0xFFFFFFFFULL || usize > 0xFFFFFFFFULL) { bad = @"it is too large for an .ipa"; break; }
+        if (usize) {   // (what the data turned out to be, into its header)
+            NSMutableData *p = [NSMutableData data]; DMFinderZip32(p, crc); DMFinderZip32(p, csize); DMFinderZip32(p, usize);
+            if (pwrite(z.fd, p.bytes, p.length, (off_t)(at + 14)) != (ssize_t)p.length) { bad = @"the disk can't be written"; break; }
+        }
+        [dir appendBytes:"PK\1\2" length:4]; DMFinderZip16(dir, 3 << 8 | 20);   // (made on Unix: the permissions and links below count)
+        DMFinderZipFields(dir, method, st->st_mtimespec.tv_sec, crc, csize, usize, name.length);
+        DMFinderZip16(dir, 0); DMFinderZip16(dir, 0); DMFinderZip16(dir, 0); DMFinderZip32(dir, (uint64_t)st->st_mode << 16 | (isDir ? 0x10 : 0)); DMFinderZip32(dir, at);
+        [dir appendData:name]; entries++;
+    }
+    if (!bad && errno) bad = @(strerror(errno));
+    if (f) fts_close(f);
+    if (!bad) {
+        uint64_t at = z.at, size = dir.length; BOOL many = entries > 0xFFFE || at + size > 0xFFFFFFFEULL;
+        if (many) {   // (more files than the short record can count: the long one in front of it)
+            uint64_t rec = at + size;
+            [dir appendBytes:"PK\6\6" length:4]; DMFinderZip64(dir, 44); DMFinderZip16(dir, 3 << 8 | 45); DMFinderZip16(dir, 45); DMFinderZip32(dir, 0); DMFinderZip32(dir, 0);
+            DMFinderZip64(dir, entries); DMFinderZip64(dir, entries); DMFinderZip64(dir, size); DMFinderZip64(dir, at);
+            [dir appendBytes:"PK\6\7" length:4]; DMFinderZip32(dir, 0); DMFinderZip64(dir, rec); DMFinderZip32(dir, 1);
+        }
+        uint32_t n = many ? 0xFFFF : (uint32_t)entries;
+        [dir appendBytes:"PK\5\6" length:4]; DMFinderZip16(dir, 0); DMFinderZip16(dir, 0); DMFinderZip16(dir, n); DMFinderZip16(dir, n);
+        DMFinderZip32(dir, many ? 0xFFFFFFFF : size); DMFinderZip32(dir, many ? 0xFFFFFFFF : at); DMFinderZip16(dir, 0);
+        DMFinderZipPut(&z, dir.bytes, dir.length);
+        if (z.bad) bad = @"there isn't enough free space, or the disk can't be written";
+    }
+    if (close(z.fd) != 0 && !bad) bad = @(strerror(errno));
+    if (bad) { unlink(zip.fileSystemRepresentation); if (why) *why = bad; }
+    return bad == nil;
 }
 
 // ---- FairPlay -------------------------------------------------------------------------------------------------------------------------------
@@ -480,6 +588,241 @@ static int DMFinderIPAEncrypted(NSString *appPath) {
     return DMFinderMachOEncrypted([appPath stringByAppendingPathComponent:exe]);
 }
 // ==== END SECTION: FinderIPA ====
+// ==== SECTION: FinderInstall ====
+// An .ipa opened in Finder is installed (1.9.4, KT 22 Dec: an app shared from one iPad "could not be opened in a way that could be sideloaded" on the
+// other). Two ways, by what the file is:
+//  - an App Store app, encrypted for its buyer: iPadOS's own installer takes it, the one that installs an .ipa sent by AirDrop. The file goes to
+//    it untouched; Apple's signature and licence are checked by iPadOS as always, and the app opens only with the Apple ID that got it.
+//    Nothing is decrypted, no check is switched off, no licence is made or changed.
+//  - a newer iPadOS or another iPad model needed: said, and Install Anyway offered (KT 23 Dec: the user decides).
+//  - an app that isn't encrypted: TrollStore, as Open With hands it over.
+// What can be known before is said before: the file's own Info.plist is read out of the zip (it is somebody else's file: every size and offset is
+// checked against it, what is unpacked is capped) and compared with this iPad -- lowest iPadOS, the list of iPad models the copy is for, the
+// version that is installed. Foundation, zlib and POSIX only in this section: tools/test-finderinstall.m runs it on the Mac.
+static const uint64_t kDMFinderZipDirMax = 64ULL << 20, kDMFinderPlistMax = 8ULL << 20, kDMFinderExeHead = 32ULL << 20;
+typedef struct { const uint8_t *name; size_t nameLen; uint32_t method, flags; uint64_t csize, usize, local; } DMFinderZipEntry;
+static uint32_t DMFinderLE16(const uint8_t *p) { return (uint32_t)p[0] | (uint32_t)p[1] << 8; }
+static uint32_t DMFinderLE32(const uint8_t *p) { return DMFinderLE16(p) | DMFinderLE16(p + 2) << 16; }
+static uint64_t DMFinderLE64(const uint8_t *p) { return DMFinderLE32(p) | (uint64_t)DMFinderLE32(p + 4) << 32; }
+static NSMutableData *DMFinderReadAt(int fd, uint64_t size, uint64_t at, uint64_t n) {   // (exactly n bytes, or nil)
+    if (at > size || n > size - at || n > kDMFinderZipDirMax) return nil;
+    NSMutableData *d = [NSMutableData dataWithLength:(NSUInteger)n]; size_t got = 0;
+    while (got < n) { ssize_t r = pread(fd, (uint8_t *)d.mutableBytes + got, (size_t)n - got, (off_t)(at + got)); if (r < 0 && errno == EINTR) continue; if (r <= 0) return nil; got += (size_t)r; }
+    return d;
+}
+// The zip's directory (its list of files), or nil: not a zip, cut off, or larger than any app's.
+static NSData *DMFinderZipDirectory(int fd, uint64_t size) {
+    uint64_t n = MIN(size, 22ULL + 0xFFFF);
+    NSData *tail = n >= 22 ? DMFinderReadAt(fd, size, size - n, n) : nil;
+    const uint8_t *b = tail.bytes;
+    for (int64_t i = (int64_t)n - 22; b && i >= 0; i--) {
+        const uint8_t *e = b + i;
+        if (memcmp(e, "PK\5\6", 4) || i + 22 + (int64_t)DMFinderLE16(e + 20) > (int64_t)n) continue;
+        uint64_t count = DMFinderLE16(e + 10), len = DMFinderLE32(e + 12), at = DMFinderLE32(e + 16), end = size - n + (uint64_t)i;
+        if (count == 0xFFFF || len == 0xFFFFFFFF || at == 0xFFFFFFFF) {
+            NSData *l = end >= 20 ? DMFinderReadAt(fd, size, end - 20, 20) : nil;
+            if (l && !memcmp(l.bytes, "PK\6\7", 4)) {
+                NSData *r = DMFinderReadAt(fd, size, DMFinderLE64((const uint8_t *)l.bytes + 8), 56);
+                if (!r || memcmp(r.bytes, "PK\6\6", 4)) return nil;
+                len = DMFinderLE64((const uint8_t *)r.bytes + 40); at = DMFinderLE64((const uint8_t *)r.bytes + 48);
+            }
+        }
+        return len >= 46 ? DMFinderReadAt(fd, size, at, len) : nil;
+    }
+    return nil;
+}
+// The next file in the directory: NO at its end, or at the first record that doesn't fit.
+static BOOL DMFinderZipNext(NSData *dir, uint64_t *at, DMFinderZipEntry *e) {
+    const uint8_t *b = (const uint8_t *)dir.bytes + *at; uint64_t left = dir.length - MIN(*at, dir.length);
+    if (left < 46 || memcmp(b, "PK\1\2", 4)) return NO;
+    size_t n = DMFinderLE16(b + 28), x = DMFinderLE16(b + 30), c = DMFinderLE16(b + 32);
+    if (left < 46 + n + x + c) return NO;
+    *e = (DMFinderZipEntry){b + 46, n, DMFinderLE16(b + 10), DMFinderLE16(b + 8), DMFinderLE32(b + 20), DMFinderLE32(b + 24), DMFinderLE32(b + 42)};
+    const uint8_t *p = b + 46 + n, *stop = p + x;
+    while (stop - p >= 4) {   // (the long sizes of a large file)
+        uint32_t id = DMFinderLE16(p), l = DMFinderLE16(p + 2); const uint8_t *v = p + 4;
+        if ((ptrdiff_t)l > stop - v) break;
+        if (id == 1) {
+            uint64_t *const want[] = {&e->usize, &e->csize, &e->local};
+            for (int i = 0; i < 3; i++) if (*want[i] == 0xFFFFFFFF && v + 8 <= p + 4 + l) { *want[i] = DMFinderLE64(v); v += 8; }
+        }
+        p += 4 + l;
+    }
+    *at += 46 + n + x + c;
+    return YES;
+}
+static BOOL DMFinderZipFind(NSData *dir, NSString *name, DMFinderZipEntry *e) {
+    const char *w = name.UTF8String; size_t n = strlen(w); uint64_t at = 0;
+    while (DMFinderZipNext(dir, &at, e)) if (e->nameLen == n && !memcmp(e->name, w, n)) return YES;
+    return NO;
+}
+// The first `max` bytes of one file in the zip (all of it when it is shorter), or nil when it can't be unpacked.
+static NSData *DMFinderZipHead(int fd, uint64_t size, const DMFinderZipEntry *e, uint64_t max) {
+    NSData *h = DMFinderReadAt(fd, size, e->local, 30);
+    if (!h || memcmp(h.bytes, "PK\3\4", 4) || (e->flags & 1) || (e->method != 0 && e->method != 8)) return nil;   // (bit 0: a zip with a password)
+    uint64_t from = e->local + 30 + DMFinderLE16((const uint8_t *)h.bytes + 26) + DMFinderLE16((const uint8_t *)h.bytes + 28);
+    if (from > size || e->csize > size - from) return nil;
+    uint64_t want = MIN(e->usize, max);
+    if (e->method == 0) return DMFinderReadAt(fd, size, from, MIN(want, e->csize));
+    NSMutableData *out = [NSMutableData dataWithLength:(NSUInteger)want];
+    z_stream s; memset(&s, 0, sizeof s);
+    if (inflateInit2(&s, -MAX_WBITS) != Z_OK) return nil;
+    s.next_out = out.mutableBytes; s.avail_out = (uInt)want;
+    int r = Z_OK; uint64_t at = from, end = from + e->csize;
+    while (r == Z_OK && s.avail_out && at < end) @autoreleasepool {
+        NSMutableData *in = DMFinderReadAt(fd, size, at, MIN(end - at, 256ULL * 1024));
+        if (!in) break;
+        at += in.length; s.next_in = in.mutableBytes; s.avail_in = (uInt)in.length;
+        r = inflate(&s, Z_NO_FLUSH);
+    }
+    BOOL full = s.avail_out == 0;
+    inflateEnd(&s);
+    return full ? out : nil;
+}
+// What an .ipa holds, read without unpacking it: @{info: its app's Info.plist, app: the .app's name, bytes: the file's size, unpacked: the app's,
+// store: encrypted by the App Store, licence: its licence files are there}, or nil -- not an app a device could install.
+static NSDictionary *DMFinderIPARead(NSString *path) {
+    int fd = open(path.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
+    struct stat st;
+    if (fd < 0) return nil;
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode)) { close(fd); return nil; }
+    uint64_t size = (uint64_t)st.st_size, at = 0, unpacked = 0;
+    NSData *dir = DMFinderZipDirectory(fd, size); DMFinderZipEntry e;
+    NSString *app = nil; BOOL two = NO, licence = NO;
+    while (dir && DMFinderZipNext(dir, &at, &e)) {
+        unpacked = e.usize > UINT64_MAX - unpacked ? UINT64_MAX : unpacked + e.usize;
+        if (e.nameLen < 13 || memcmp(e.name, "Payload/", 8)) continue;
+        const uint8_t *n = e.name + 8, *slash = memchr(n, '/', e.nameLen - 8);
+        if (!slash || slash - n < 5 || memcmp(slash - 4, ".app", 4)) continue;
+        NSString *a = [[NSString alloc] initWithBytes:n length:(NSUInteger)(slash - n) encoding:NSUTF8StringEncoding];
+        if (!a) continue;
+        if (!app) app = a; else if (![app isEqualToString:a]) two = YES;
+        size_t rest = e.nameLen - 8 - (size_t)(slash - n);   // ("/SC_Info/<name>.sinf")
+        if (rest > 14 && !memcmp(slash, "/SC_Info/", 9) && !memcmp(slash + rest - 5, ".sinf", 5)) licence = YES;
+    }
+    NSString *root = app && !two ? [@"Payload" stringByAppendingPathComponent:app] : nil;
+    NSData *plist = root && DMFinderZipFind(dir, [root stringByAppendingPathComponent:@"Info.plist"], &e) && e.usize <= kDMFinderPlistMax ? DMFinderZipHead(fd, size, &e, kDMFinderPlistMax) : nil;
+    NSDictionary *info = plist ? [NSPropertyListSerialization propertyListWithData:plist options:NSPropertyListImmutable format:NULL error:NULL] : nil;
+    NSString *exe = [info isKindOfClass:[NSDictionary class]] ? info[@"CFBundleExecutable"] : nil;
+    int enc = -1;
+    if ([exe isKindOfClass:[NSString class]] && exe.length && ![exe containsString:@"/"] && DMFinderZipFind(dir, [root stringByAppendingPathComponent:exe], &e)) @autoreleasepool {
+        // (its load commands are at its start: that much of it goes into a nameless file as long as the whole, for the same check a bundle gets)
+        NSData *head = DMFinderZipHead(fd, size, &e, kDMFinderExeHead);
+        NSString *t = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"msb-ipa-" stringByAppendingString:NSUUID.UUID.UUIDString]];
+        if (head && [head writeToFile:t atomically:NO] && truncate(t.fileSystemRepresentation, (off_t)MIN(e.usize, (uint64_t)INT64_MAX)) == 0) enc = DMFinderMachOEncrypted(t);
+        unlink(t.fileSystemRepresentation);
+    }
+    close(fd);
+    id bid = [info isKindOfClass:[NSDictionary class]] ? info[@"CFBundleIdentifier"] : nil;
+    if (![bid isKindOfClass:[NSString class]] || ![(NSString *)bid length]) return nil;
+    return @{@"info": info, @"app": app, @"bytes": @(size), @"unpacked": @(unpacked), @"store": @(enc == 1 || (enc < 0 && licence)), @"licence": @(licence)};
+}
+// Two versions, number by number ("1.10" is newer than "1.9", "18.0" is 18): -1, 0, 1.
+static int DMFinderVersionCompare(NSString *a, NSString *b) {
+    NSArray *x = [a componentsSeparatedByString:@"."], *y = [b componentsSeparatedByString:@"."];
+    for (NSUInteger i = 0; i < MAX(x.count, y.count); i++) {
+        long long p = i < x.count ? [x[i] longLongValue] : 0, q = i < y.count ? [y[i] longLongValue] : 0;
+        if (p != q) return p < q ? -1 : 1;
+    }
+    return 0;
+}
+static NSString *DMFinderPlainVersion(NSString *v) { while ([v hasSuffix:@".0"]) v = [v substringToIndex:v.length - 2]; return v; }   // ("18.0" reads 18)
+static NSString *DMFinderInfoString(NSDictionary *info, NSString *key) { id v = [info isKindOfClass:[NSDictionary class]] ? info[key] : nil; if ([v isKindOfClass:[NSNumber class]]) v = [v stringValue]; return [v isKindOfClass:[NSString class]] && [v length] ? v : nil; }
+// The lowest iPadOS an app runs on, as its Info.plist says it; nil when it doesn't.
+static NSString *DMFinderIPAMinimum(NSDictionary *info) { NSString *v = DMFinderInfoString(info, @"MinimumOSVersion"); return v ? DMFinderPlainVersion(v) : nil; }
+// Why this iPad can't run it, in one or two plain sentences; nil when nothing speaks against it. `device`: @{os: "15.6.1", models: the names an app's
+// device list may call this iPad by (empty: not known, not checked), free: bytes free}. The same three things iPadOS's installer refuses by.
+// `anyway`: the two that Install Anyway passes over (the iPadOS version, the model) are left out.
+static NSString *DMFinderInstallRefusalBut(NSDictionary *ipa, NSDictionary *device, BOOL anyway) {
+    NSDictionary *info = ipa[@"info"];
+    NSString *min = DMFinderIPAMinimum(info), *os = device[@"os"];
+    id platforms = info[@"CFBundleSupportedPlatforms"], family = info[@"UIDeviceFamily"], list = info[@"UISupportedDevices"] ?: info[@"SupportedDevices"];
+    if ([platforms isKindOfClass:[NSArray class]] && [platforms count] && ![platforms containsObject:@"iPhoneOS"]) return @"This app isn't made for iPad.";
+    if ([family isKindOfClass:[NSNumber class]]) family = @[family];
+    if ([family isKindOfClass:[NSArray class]] && [family count]) {
+        BOOL fits = NO; for (id f in family) if ([f respondsToSelector:@selector(intValue)] && ([f intValue] == 1 || [f intValue] == 2)) fits = YES;
+        if (!fits) return @"This app isn't made for iPad.";
+    }
+    if (!anyway && min && os.length && DMFinderVersionCompare(os, min) < 0) return [NSString stringWithFormat:@"It needs iPadOS %@ or later. This iPad has %@.", min, os];
+    NSArray *models = device[@"models"];
+    if (!anyway && [list isKindOfClass:[NSArray class]] && [list count] && models.count && ![[NSSet setWithArray:list] intersectsSet:[NSSet setWithArray:models]])
+        return @"This copy is made for other iPad models.";
+    if ([ipa[@"store"] boolValue] && ![ipa[@"licence"] boolValue]) return @"This copy has no App Store licence in it, so it couldn't open.";
+    unsigned long long need = [ipa[@"unpacked"] unsignedLongLongValue], room = [device[@"free"] unsignedLongLongValue], spare = 500ULL * 1024 * 1024;
+    if (device[@"free"] && (need > room || room - need < [ipa[@"bytes"] unsignedLongLongValue] + spare)) return @"There isn't enough free space on this iPad.";
+    return nil;
+}
+static NSString *DMFinderInstallRefusal(NSDictionary *ipa, NSDictionary *device) { return DMFinderInstallRefusalBut(ipa, device, NO); }
+// Install Anyway's question, in place of the usual one, when only the iPadOS version or the model speaks against the app: @{t, m}; else nil.
+static NSDictionary *DMFinderInstallAnywayQuestion(NSDictionary *ipa, NSDictionary *device, NSString *name, NSDictionary *have) {
+    NSString *no = DMFinderInstallRefusalBut(ipa, device, NO);
+    if (!no || DMFinderInstallRefusalBut(ipa, device, YES)) return nil;
+    NSMutableArray *m = [NSMutableArray arrayWithObject:[no stringByAppendingString:@" It may not open, or close at once."]];
+    if (have) [m addObject:[NSString stringWithFormat:@"It replaces %@, which this iPad can run. The app's data stays.", DMFinderIPAVersion(have) ? [@"version " stringByAppendingString:DMFinderIPAVersion(have)] : @"the version you have"]];
+    if ([ipa[@"store"] boolValue]) [m addObject:@"From the App Store: it opens only with the Apple ID that got it."];
+    [m addObject:@"This is only for this one install."];
+    return @{@"t": [NSString stringWithFormat:@"Install “%@” anyway?", name], @"m": [m componentsJoinedByString:@"\n"]};
+}
+// The question before the installer runs: @{t: title, m: message}. `have`: the Info.plist of the same app as it is installed now, or nil.
+static NSDictionary *DMFinderInstallQuestion(NSDictionary *ipa, NSString *name, NSDictionary *have) {
+    NSString *v = DMFinderIPAVersion(ipa[@"info"]), *old = DMFinderIPAVersion(have), *size = [NSByteCountFormatter stringFromByteCount:[ipa[@"bytes"] longLongValue] countStyle:NSByteCountFormatterCountStyleFile];
+    NSMutableArray *m = [NSMutableArray arrayWithObject:v ? [NSString stringWithFormat:@"Version %@, %@", v, size] : size];
+    NSString *t = [NSString stringWithFormat:@"Install “%@”?", name];
+    if (have) {
+        int c = v && old ? DMFinderVersionCompare(v, old) : 0;
+        if (c < 0) { t = [NSString stringWithFormat:@"Install an older version of “%@”?", name]; [m addObject:[NSString stringWithFormat:@"This iPad has version %@. The app's data stays, but an older version may not be able to read it.", old]]; }
+        else if (c > 0) [m addObject:[NSString stringWithFormat:@"It replaces version %@. The app's data stays.", old]];
+        else { t = [NSString stringWithFormat:@"Install “%@” again?", name]; [m addObject:@"This iPad has the same version."]; }
+    }
+    [m addObject:@"From the App Store: it opens only with the Apple ID that got it."];
+    return @{@"t": t, @"m": [m componentsJoinedByString:@"\n"]};
+}
+// What iPadOS's installer said, in plain words where its reason is known (the names it gives its errors), else its own words.
+static NSString *DMFinderInstallReason(NSError *err) {
+    NSString *own = nil, *worded = nil;
+    static NSString *const known[][2] = {
+        {@"DeviceOSVersionTooLow", @"The app needs a newer iPadOS than this iPad has."},
+        {@"ApplicationVerificationFailed", @"iPadOS couldn't verify the app: this copy is damaged or was changed."},
+        {@"MismatchedApplicationIdentifierEntitlement", @"The same app from another source is on this iPad. Delete that one first."},
+        {@"InvalidSupportedDevices", @"This copy isn't for this iPad model."},
+        {@"DeviceNotSupportedByThinning", @"This copy isn't for this iPad model."},
+        {@"PackageExtractionFailed", @"The file is damaged or incomplete."},
+        {@"PackageInspectionFailed", @"The file is damaged or incomplete."},
+    };
+    NSError *e = err;
+    for (int i = 0; i < 8 && [e isKindOfClass:[NSError class]]; i++) {
+        id legacy = e.userInfo[@"LegacyErrorString"];
+        for (size_t k = 0; k < sizeof known / sizeof known[0]; k++) if ([legacy isKindOfClass:[NSString class]] && [legacy isEqualToString:known[k][0]]) return known[k][1];
+        if (!worded && [e.domain containsString:@"UserPresentable"]) worded = e.localizedFailureReason ?: e.localizedRecoverySuggestion;   // (iPadOS's own words for a person)
+        if (e.localizedDescription.length) own = e.localizedDescription;   // (the innermost one says the most)
+        e = e.userInfo[NSUnderlyingErrorKey];
+    }
+    if (worded.length) own = worded;
+    if (own.length > 240) own = [[own substringToIndex:[own rangeOfComposedCharacterSequenceAtIndex:240].location] stringByAppendingString:@"…"];
+    return own ?: @"iPadOS gave no reason.";
+}
+// What is said before an app is shared: @{t: title, m: lines}, or nil when there is nothing to say. `apps`: one @{enc: 1 / 0 / -1, min: its lowest
+// iPadOS or ""} each. The one place where an app that can't run on the other iPad can still be kept from being sent for nothing.
+static NSDictionary *DMFinderShareNote(NSArray<NSDictionary *> *apps) {
+    NSUInteger store = 0, other = 0, n = apps.count; NSString *min = nil;
+    for (NSDictionary *a in apps) {
+        if ([a[@"enc"] intValue] == 1) store++; else if ([a[@"enc"] intValue] == 0) other++;
+        NSString *v = a[@"min"]; if ([v length] && (!min || DMFinderVersionCompare(v, min) > 0)) min = v;
+    }
+    if (!store && !other) return nil;
+    BOOL one = n == 1;
+    NSString *needs = !min ? nil : [NSString stringWithFormat:one ? @"The other iPad needs iPadOS %@ or later." : @"The other iPad needs iPadOS %@ or later for all of them.", min];
+    NSString *t, *rule;
+    if (store) {
+        t = one ? @"This app is from the App Store." : store == n ? @"These apps are from the App Store." : store == 1 ? @"One of these apps is from the App Store." : [NSString stringWithFormat:@"%lu of these apps are from the App Store.", (unsigned long)store];
+        rule = store == 1 ? @"It only opens on your own iPads, signed in with the same Apple ID.\nThe file has your name in it." : @"They only open on your own iPads, signed in with the same Apple ID.\nThe files have your name in them.";   // (the App Store's licence files in the app, SC_Info: they hold the buyer's name)
+    } else {
+        t = one ? @"This app isn't from the App Store." : @"These apps aren't from the App Store.";
+        rule = one ? @"The other iPad needs TrollStore to install it." : @"The other iPad needs TrollStore to install them.";
+    }
+    return @{@"t": t, @"m": needs ? [NSString stringWithFormat:@"%@\n%@", needs, rule] : rule};
+}
+// ==== END SECTION: FinderInstall ====
 // ==== SECTION: FinderOpenWith ====
 // FinderOpenWith.h -- Open With, as a Mac's Finder has it (1.8.8.1 B67, KT 21 Nov: "ipa's etc should be able to be opened in trollstore"): which
 // apps open a file, read from the apps' own Info.plists, and where the copy handed to the chosen app goes. The file goes as iOS's own Open In hands
@@ -987,7 +1330,7 @@ static void DMNativeTakeKeys(DMNativeWindow *w) {
 }
 static void DMNativeSetActive(DMNativeWindow *w) {
 #if MSBD_EXT15
-    if (DM_EXT15 && w && MSBDDisplayWinSetActive(w)) return;   // (a window on an external display: that display's active one, never the iPad's)
+    if (DM_DISPDESK && w && MSBDDisplayWinSetActive(w)) return;   // (a window on an external display: that display's active one, never the iPad's)
 #endif
     if (!w) DMNativeFocus(NO);   // (no native window active: the keyboard goes back to the apps, whatever the path here)
     if (w && w != gNativeActive) DMHomeFolderMovedOn(@"a native window was made active");   // (a folder the windows stepped aside for no longer counts, StatusBar.x)
@@ -1019,7 +1362,7 @@ static void DMNativeSetActive(DMNativeWindow *w) {
 #include "../common/WindowOrder.h"
 static void DMNativeStepBack(NSString *why) {
 #if MSBD_EXT15
-    if (DM_EXT15) { MSBDDisplayWinStepBack(why); MSBExt15OwnWindowKeys(NO); }   // (and the ones on an external display; the keyboard there is no longer SpringBoard's)
+    if (DM_DISPDESK) { MSBDDisplayWinStepBack(why); MSBDDeskKeys(NO); }   // (and the ones on an external display; the keyboard there is no longer SpringBoard's)
 #endif
     if (!gNativeActive) return;
     DMLog([NSString stringWithFormat:@"[native] %@: native windows inactive", why]);
@@ -1212,7 +1555,7 @@ __attribute__((noinline)) static void DMNativeNotePress(UIEvent *e) {   // (a sy
 // (no button), a primary click, a press that has ended, or one elsewhere: NO.
 static BOOL DMNativeTakeSecondaryPress(UIView *in) {
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayWinSecondary(in)) return YES;   // (a secondary click of an external display's cursor in a window there)
+    if (DM_DISPDESK && MSBDDisplayWinSecondary(in)) return YES;   // (a secondary click of an external display's cursor in a window there)
 #endif
     UITouch *t = gNativePressTouch;
     if (!t || !in || gNativePressTaken || !(gNativePressButtons & UIEventButtonMaskSecondary)) return NO;
@@ -1226,11 +1569,17 @@ static BOOL DMNativeTakeSecondaryPress(UIView *in) {
 static BOOL DMDesktopShownAtScreen(CGPoint sp);   // (Desktop.h: the desktop shows at that screen point -- Finder's, on the Home Screen's first page)
 static BOOL DMDesktopTypingTakes(CGPoint sp, UIScreen *screen);   // (Desktop.h: the desktop types -- a name, a sticky note -- and the point is its typing's)
 static CGFloat DMDesktopWindowLevel(void);          // (Desktop.h: the level of the Home Screen's window the desktop is in)
+#if MSBD_EXT15
+static void DMNativeTouchElsewhere(UITouch *t) { if (!DM_EXT15 && gNativeActive && t.type != UITouchTypeIndirect && !MSBDSceneDeskChromeTouch(t)) DMNativeSetActive(nil); }   // (on an external display)
+#endif
 __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kept a symbol of its own: the crash guard names it -- tools/test-crashstep.sh)
     if (!gNativeLayer || (gNativeLayer.hidden && (!gNativePinnedLayer || gNativePinnedLayer.hidden)) || !gNativeWindows.count) return;
     DM_FEATURE_MARK("native-touch-activation");
 #if MSBD_EXT15
-    if (DM_EXT15 && t.window.screen && t.window.screen != [UIScreen mainScreen]) return;   // (a touch on an external display is never on the iPad's windows: its point is that display's)
+    // (a touch on an external display is never on the iPad's windows: its point is that display's. ROOT CAUSE of a click on the TV that made the iPad's
+    //  Finder window at the same place the active one, iPadOS 16 to 18: the point was hit-tested against the iPad's windows. A click in an app there makes
+    //  the iPad's windows inactive, one on its bar or its Dock does not)
+    if (t.window.screen && t.window.screen != [UIScreen mainScreen]) { DMNativeTouchElsewhere(t); return; }
 #endif
     // (only a finger (direct) or a pointer click (indirect pointer) decides which window is active, as on a Mac: a trackpad's scroll / movement
     //  arrives as an INDIRECT touch (type 1) -- one of those, 288 ms after a Dock tap and away from the Dock, sent Finder back, iPadOS 15 30 Sep 13:49)
@@ -1470,7 +1819,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
     _titleLabel.hidden = !self.showsTitle;
     BOOL active = (self == gNativeActive);
 #if MSBD_EXT15
-    BOOL onDisplay = DM_EXT15 && MSBDDisplayWinIs(self);   // (on an external display: that display's active window; no pin there)
+    BOOL onDisplay = DM_DISPDESK && MSBDDisplayWinIs(self);   // (on an external display: that display's active window; no pin there)
     if (onDisplay) active = MSBDDisplayWinIsActive(self);
 #endif
     [(DMLightGroup *)objc_getAssociatedObject(_lights, kLightGroupKey) apply];   // (colored only while this window is the active one, see DMNativeLightsToken)
@@ -1516,7 +1865,7 @@ __attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {   // (kep
 // The desktop a native window may use: under the menu bar, above the Dock (the same area the Window menu's layouts use).
 static CGRect DMNativeDesktop(void) {
 #if MSBD_EXT15
-    if (DM_EXT15) { CGRect onDisplay; if (MSBDDisplayWinDesk(&onDisplay)) return onDisplay; }   // (asked for a window on an external display: that display's free area)
+    if (DM_DISPDESK) { CGRect onDisplay; if (MSBDDisplayWinDesk(&onDisplay)) return onDisplay; }   // (asked for a window on an external display: that display's free area)
 #endif
     CGRect u = DMUsableArea();
     CGRect d = CGRectIsEmpty(u) ? CGRectInset([UIScreen mainScreen].bounds, 0, 30) : u;
@@ -1570,7 +1919,7 @@ static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRec
     UIView *sup = self.superview;
     if (!sup) return;
 #if MSBD_EXT15
-    __attribute__((cleanup(MSBDDisplayWinLeave))) int onDisplay = DM_EXT15 ? MSBDDisplayWinEnter(self) : 0;   // (on an external display: that display's desktop until this returns)
+    __attribute__((cleanup(MSBDDisplayWinLeave))) int onDisplay = DM_DISPDESK ? MSBDDisplayWinEnter(self) : 0;   // (on an external display: that display's desktop until this returns)
 #endif
     UITouch *dt = _moveDownTouch;
     BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
@@ -1623,7 +1972,7 @@ static CGRect DMNativeResized(CGRect start, CGPoint d, int tag, CGSize minSize, 
     UIView *sup = self.superview;
     if (!sup) return;
 #if MSBD_EXT15
-    __attribute__((cleanup(MSBDDisplayWinLeave))) int onDisplay = DM_EXT15 ? MSBDDisplayWinEnter(self) : 0;
+    __attribute__((cleanup(MSBDDisplayWinLeave))) int onDisplay = DM_DISPDESK ? MSBDDisplayWinEnter(self) : 0;
 #endif
     UITouch *dt = _resizeDownTouch;
     BOOL dtLive = dt && dt.phase != UITouchPhaseEnded && dt.phase != UITouchPhaseCancelled;
@@ -1649,7 +1998,7 @@ static CGRect DMRStripNativeFlight(DMNativeWindow *w, BOOL into);   // (RecentSt
 static void DMRStripNativeLanded(DMNativeWindow *w);
 - (void)show {
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayWinShow(self)) return;   // (asked for on an external display: it is shown there)
+    if (DM_DISPDESK && MSBDDisplayWinShow(self)) return;   // (asked for on an external display: it is shown there)
 #endif
     UIView *host = DMNativeHost();
     if (!host) return;
@@ -1695,7 +2044,7 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
     //  apps could not be typed in after a Finder window was closed, iPadOS 16 30 Sep 12:41)
     MSBAnimate(0.15, 0, 0, UIViewAnimationOptionCurveEaseOut, ^{ self.alpha = 0; self.transform = CGAffineTransformMakeScale(0.96, 0.96); }, ^(BOOL f) { [self removeFromSuperview]; });
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayWinClosed(self)) return;   // (it was on an external display: the next window there is that display's active one)
+    if (DM_DISPDESK && MSBDDisplayWinClosed(self)) return;   // (it was on an external display: the next window there is that display's active one)
 #endif
     DMNativeWindow *next = gNativeWindows.lastObject;
     DMNativeSetActive(next && !next.hidden ? next : nil);
@@ -1703,22 +2052,23 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
 }
 // Where the Dock's Finder icon is, in the native layer's container (dock/FinderIcon.m's view, found by its class): minimize shrinks into it and
 // the window grows back out of it, like a Mac's Dock. CGRectNull when the Dock has no Finder icon.
-static CGRect DMNativeDockTarget(void) {
+static CGRect DMNativeDockIconOn(UIScreen *screen) {   // (in that screen's points; each display has a Dock of its own)
     Class c = NSClassFromString(@"DMFinderIconView");
-    if (!c || !gNativeRotator) return CGRectNull;
+    if (!c) return CGRectNull;
     for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (w.hidden || (w.screen ?: [UIScreen mainScreen]) != screen || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
         NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
         while (todo.count) {
             UIView *v = todo.lastObject; [todo removeLastObject];
-            if ([v isKindOfClass:c] && !v.hidden && v.window) {
-                CGRect scr = [v convertRect:v.bounds toCoordinateSpace:v.window.screen.coordinateSpace];
-                return [gNativeRotator convertRect:scr fromCoordinateSpace:v.window.screen.coordinateSpace];
-            }
+            if ([v isKindOfClass:c] && !v.hidden && v.window) return [v convertRect:v.bounds toCoordinateSpace:v.window.screen.coordinateSpace];
             [todo addObjectsFromArray:v.subviews];
         }
     }
     return CGRectNull;
+}
+static CGRect DMNativeDockTarget(void) {
+    CGRect scr = gNativeRotator ? DMNativeDockIconOn([UIScreen mainScreen]) : CGRectNull;
+    return CGRectIsNull(scr) ? scr : [gNativeRotator convertRect:scr fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
 }
 - (CGAffineTransform)dm_transformToRect:(CGRect)r {
     CGRect f = self.frame;
@@ -1728,7 +2078,7 @@ static CGRect DMNativeDockTarget(void) {
 }
 - (void)minimize {   // (put away into the Dock's Finder icon; the icon / the Window menu / File > New Finder Window bring it back)
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayWinMinimize(self, NO)) return;   // (on an external display: into that display's Dock)
+    if (DM_DISPDESK && MSBDDisplayWinMinimize(self, NO)) return;   // (on an external display: into that display's Dock)
 #endif
     // (174: one that can not be minimized stays as it is, whichever way it was asked -- its yellow light, Command-M, the Window menu, Move to Strip,
     //  Minimize All Windows, Home Minimizes Windows: every one of them comes here)
@@ -1762,7 +2112,7 @@ static CGRect DMNativeDockTarget(void) {
 }
 - (void)dm_minimizeNow {
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayWinMinimize(self, YES)) return;
+    if (DM_DISPDESK && MSBDDisplayWinMinimize(self, YES)) return;
 #endif
     if (!self.minimizable) return;   // (174: as -minimize)
     self.dm_wasMinimized = YES;
@@ -1777,7 +2127,7 @@ static CGRect DMNativeDockTarget(void) {
     if (!self.resizable) { DMLog([NSString stringWithFormat:@"[native] %@: zoom asked, this window keeps its size", self.title ?: @"a window"]); return; }   // (174: green, the Window menu, the title double-tap)
     self.layoutName = nil;
 #if MSBD_EXT15
-    __attribute__((cleanup(MSBDDisplayWinLeave), unused)) int onDisplay = DM_EXT15 ? MSBDDisplayWinEnter(self) : 0;   // (on an external display: that display's desktop is filled)
+    __attribute__((cleanup(MSBDDisplayWinLeave), unused)) int onDisplay = DM_DISPDESK ? MSBDDisplayWinEnter(self) : 0;   // (on an external display: that display's desktop is filled)
 #endif
     if (!CGRectIsNull(self.restoreFrame)) {
         CGRect r = DMNativeClamp(self.restoreFrame, self.minSize);
@@ -1989,6 +2339,7 @@ static void DMNativeRelayoutForTurn(void) {
 #include <sys/event.h>
 #include <dirent.h>
 #import <AudioToolbox/AudioToolbox.h>   // (the "Trash emptied" sound, DMTrashEmptiedSound)
+#import "../common/InstallAnyway.h"     // (Install Anyway for an .ipa, 1.9.4: the request to the root helper and its answer)
 #import "../common/DriveEject.h"        // (a drive's name, MSBDDriveName: its volume's label, not the folder it is mounted on -- 1.7.3)
 #include "../common/FolderSize.h"   // (a folder's size: the walk, its caps, kept or not, what the list shows -- tools/test-foldersize.sh; 1.8.4.2)
 #include "../common/PreviewPick.h"  // (Quick Look: our own viewer or iPadOS's for a file -- tools/test-previewpick.sh; 1.8.4.2)
@@ -2301,29 +2652,9 @@ static NSArray<NSString *> *DMFinderContainerInfo(NSString *path) {   // @[name,
     return info;
 }
 static NSString *DMFinderContainerName(NSString *path) { NSString *n = DMFinderContainerInfo(path)[0]; return n.length ? n : nil; }
-// Apps the user hides with AppHider (its own list): Finder does not show their bundles or data containers either (they would give the hidden
-// apps away by name). Read at most every 5 s, from any thread.
-static NSSet<NSString *> *DMFinderHiddenApps(void) {
-    static NSSet *hidden; static CFTimeInterval at = -100;
-    os_unfair_lock_lock(&gFinderNamesLock);
-    BOOL stale = CACurrentMediaTime() - at > 5.0; NSSet *have = hidden;
-    os_unfair_lock_unlock(&gFinderNamesLock);
-    if (!stale) return have ?: [NSSet set];
-    NSMutableSet *set = [NSMutableSet set];
-    for (NSString *f in @[@"/var/jb/var/mobile/Library/Preferences/lilliana.apphider.plist", @"/var/mobile/Library/Preferences/lilliana.apphider.plist"]) {
-        NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:f];
-        if (!d) continue;
-        id on = d[@"isEnabled"];
-        if ([on respondsToSelector:@selector(boolValue)] && ![on boolValue]) break;
-        id apps = d[@"apps"];
-        if ([apps isKindOfClass:[NSArray class]]) for (id b in apps) if ([b isKindOfClass:[NSString class]]) [set addObject:b];
-        break;
-    }
-    os_unfair_lock_lock(&gFinderNamesLock);
-    hidden = [set copy]; at = CACurrentMediaTime();
-    os_unfair_lock_unlock(&gFinderNamesLock);
-    return set;
-}
+// The apps no list of ours shows: hidden with iPadOS 18's Hide and Require Face ID or with AppHider (common/HiddenApps.h, the one rule). Finder does not
+// show their bundles or data containers either (they would give the hidden apps away by name). Any thread.
+static NSSet<NSString *> *DMFinderHiddenApps(void) { return MSBDHiddenApps(); }
 // ---- On My iPad's app folders (1.7.2) ----
 // The Files app's On My iPad is its own storage (DMFinderOnMyIPad) plus a folder for each app that shares its Documents folder with Files, mixed in
 // by name. Files' own rules (iPadOS 18.5, read from FileProvider): an app shares it when its Info.plist turns on LSSupportsOpeningDocumentsInPlace
@@ -4018,7 +4349,7 @@ static void DMFDHitTestsOpaque(CALayer *layer, BOOL opaque) {
 }
 static UIView *DMFDTileHost(DMFDrag *d) {
 #if MSBD_EXT15
-    if (DM_EXT15) { UIView *onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }   // (out of a window on an external display: its picture rides there)
+    if (DM_DISPDESK) { UIView *onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }   // (out of a window on an external display: its picture rides there)
 #endif
     if (DMFDFromFinderWindow(d)) return gNativeRotator;
     UIView *host = DMMenuHost();
@@ -4110,18 +4441,25 @@ static void DMFDIconHover(DMFDrag *d, UIView *icon) {   // (the stack lights up 
     d.hoverIcon = icon; d.iconAt = CACurrentMediaTime(); d.iconSprung = NO; d.iconTimed = NO;
     if (icon && [icon respondsToSelector:lit]) ((void (*)(id, SEL, BOOL))objc_msgSend)(icon, lit, YES);
 }
-// Staged copies are removed a minute after the app answered (it may still be loading the file then); anything a respring left behind goes at
-// the next start (DMFDSweep).
+// Staged copies are removed a minute after the app answered (it may still be loading the file then), large ones (over 20 MB) after ten: an app that
+// reads the file only when it is sent (a message with a 130 MB .ipa) had it taken away under it (1.9.4). Anything a respring left behind goes at the
+// next start (DMFDSweep).
+static long long DMFDFolderSize(NSString *path, unsigned long long stop);
 static void DMFDCleanLater(DMFDrag *d) {
     NSSet *containers = [d.containers copy]; uint16_t token = d.token;
     if (!containers.count) return;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
-        NSFileManager *fm = [NSFileManager defaultManager];
-        for (NSString *c in containers) {
-            NSString *dir = [c stringByAppendingPathComponent:@"tmp/msb-drop"];
-            [fm removeItemAtPath:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%u", token]] error:nil];
-            if (![fm contentsOfDirectoryAtPath:dir error:nil].count) [fm removeItemAtPath:dir error:nil];
-        }
+    dispatch_queue_t q = dispatch_get_global_queue(QOS_CLASS_UTILITY, 0);
+    dispatch_async(q, ^{
+        long long most = 0; const long long large = 20LL * 1024 * 1024;
+        for (NSString *c in containers) most = MAX(most, DMFDFolderSize([c stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/msb-drop/%u", token]], (unsigned long long)large));
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((most > large ? 600 : 60) * NSEC_PER_SEC)), q, ^{
+            NSFileManager *fm = [NSFileManager defaultManager];
+            for (NSString *c in containers) {
+                NSString *dir = [c stringByAppendingPathComponent:@"tmp/msb-drop"];
+                [fm removeItemAtPath:[dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%u", token]] error:nil];
+                if (![fm contentsOfDirectoryAtPath:dir error:nil].count) [fm removeItemAtPath:dir error:nil];
+            }
+        });
     });
 }
 static void DMFDSweep(void) {
@@ -4132,7 +4470,7 @@ static void DMFDSweep(void) {
             if ([fm removeItemAtPath:[tmp stringByAppendingPathComponent:@"msb-drop"] error:nil]) n++;
             [fm removeItemAtPath:[tmp stringByAppendingPathComponent:@"msb-drop.plist"] error:nil];
         }
-        [fm removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-finder-drag"] error:nil];
+        for (NSString *n in @[@"msb-finder-drag", @"msb-finder-install"]) [fm removeItemAtPath:[NSTemporaryDirectory() stringByAppendingPathComponent:n] error:nil];
         if (n) DMLog([NSString stringWithFormat:@"[finder] drag: %d staged folders left from before were removed", n]);
     });
 }
@@ -4340,7 +4678,7 @@ __attribute__((noinline)) static void DMFinderDragMove(CGPoint sp, BOOL option) 
     DMFDPlaceTile(d, sp);
     if (DMNCDragMove(d, sp, option)) return;   // (261: on the nested folder menus of a folder it rested on -- they are in front of everything)
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayDragMove(d, sp, option)) return;   // (a drag on an external display: what it is over is asked there, never of the iPad's Dock, desktop and windows)
+    if (DM_DISPDESK && MSBDDisplayDragMove(d, sp, option)) return;   // (a drag on an external display: what it is over is asked there, never of the iPad's Dock, desktop and windows)
 #endif
     // (over the Dock's Trash: it lights up and takes the drop -- Move to Trash, or Eject for drives; it never opens a window under a resting drag)
     UIView *bin = DMFDTrashIconAt(sp);
@@ -4438,8 +4776,9 @@ static dispatch_queue_t DMFDStageQueue(void) {
     return q;
 }
 // One item into the app's container (on the stage queue): an APFS clone, else (another volume) a real copy up to the cap. A folder: zipped
-// first, in SpringBoard's tmp, the zip removed once staged. An app: the same zip of a Payload folder holding the bundle (FinderIPA.h), so the
-// .ipa's root is Payload/<Name>.app. Returns the descriptor entry, or nil with *why.
+// first, in SpringBoard's tmp, the zip removed once staged. An app: its .ipa, written straight from the bundle (FinderIPA.h DMFinderIPAWrite: links
+// and all). Returns the descriptor entry, or nil with *why.
+static BOOL DMFDStopped(void *d) { return ((__bridge DMFDrag *)d).cancelled; }
 static NSDictionary *DMFDStageItem(DMFDrag *d, DMFinderItem *it, NSString *dir, NSString **why) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSString *src = DMFinderReal(it.path), *zip = nil, *name = DMFDHandName(it);
@@ -4450,20 +4789,18 @@ static NSDictionary *DMFDStageItem(DMFDrag *d, DMFinderItem *it, NSString *dir, 
         [fm createDirectoryAtPath:zdir withIntermediateDirectories:YES attributes:nil error:nil];
         unsigned long long room = DMFinderFreeSpace(zdir);
         long long size = DMFDFolderSize(src, room);
-        // (an app on another volume -- the system's own in /Applications, the jailbreak's -- can't be cloned into the Payload folder: it is copied)
-        BOOL clone = !app || DMFinderIPASameVolume(src, zdir);
-        if (size < 0 || (unsigned long long)size * (clone ? 1 : 2) + reserve > room) { [fm removeItemAtPath:zdir error:nil]; *why = [NSString stringWithFormat:@"There isn't enough free space to compress “%@”.", it.name]; return nil; }
+        if (size < 0 || (unsigned long long)size + reserve > room) { [fm removeItemAtPath:zdir error:nil]; *why = [NSString stringWithFormat:@"There isn't enough free space to compress “%@”.", it.name]; return nil; }
         zip = [zdir stringByAppendingPathComponent:name];
-        __block BOOL ok = NO; NSError *err = nil;
-        NSString *what = app ? DMFinderIPAStage(src, zdir, &err) : src;
-        if (!what) { [fm removeItemAtPath:zdir error:nil]; *why = [NSString stringWithFormat:@"“%@” could not be laid out as an .ipa (%@)", it.name, err.localizedDescription ?: @"?"]; return nil; }
-        NSFileCoordinator *fc = [[NSFileCoordinator alloc] initWithFilePresenter:nil]; d.zipper = fc;
-        [fc coordinateReadingItemAtURL:[NSURL fileURLWithPath:what] options:NSFileCoordinatorReadingForUploading error:&err byAccessor:^(NSURL *z) {
-            if (!d.cancelled) ok = [fm copyItemAtURL:z toURL:[NSURL fileURLWithPath:zip] error:nil]; }];
-        d.zipper = nil;
-        if (!ok || d.cancelled) { [fm removeItemAtPath:zdir error:nil]; *why = d.cancelled ? @"cancelled" : [NSString stringWithFormat:@"the folder could not be compressed (%@)", err.localizedDescription ?: @"?"]; return nil; }
-        if (app) DMLog([NSString stringWithFormat:@"[finder] .ipa of %@: Payload/%@ (%@), %lld bytes in, %llu zipped", it.name, src.lastPathComponent, clone ? @"cloned" : @"copied from another volume",
-                        size, [[fm attributesOfItemAtPath:zip error:nil] fileSize]]);
+        __block BOOL ok = NO; NSError *err = nil; NSString *bad = nil;
+        if (app) ok = DMFinderIPAWrite(src, zip, DMFDStopped, (__bridge void *)d, &bad);
+        else {
+            NSFileCoordinator *fc = [[NSFileCoordinator alloc] initWithFilePresenter:nil]; d.zipper = fc;
+            [fc coordinateReadingItemAtURL:[NSURL fileURLWithPath:src] options:NSFileCoordinatorReadingForUploading error:&err byAccessor:^(NSURL *z) {
+                if (!d.cancelled) ok = [fm copyItemAtURL:z toURL:[NSURL fileURLWithPath:zip] error:nil]; }];
+            d.zipper = nil;
+        }
+        if (!ok || d.cancelled) { [fm removeItemAtPath:zdir error:nil]; *why = d.cancelled ? @"cancelled" : [NSString stringWithFormat:@"%@ could not be compressed (%@)", app ? @"The app" : @"the folder", bad ?: err.localizedDescription ?: @"?"]; return nil; }
+        if (app) DMLog([NSString stringWithFormat:@"[finder] .ipa of %@: Payload/%@, %lld bytes in, %llu zipped", it.name, src.lastPathComponent, size, [[fm attributesOfItemAtPath:zip error:nil] fileSize]]);
         src = zip;
     }
     NSString *dst = DMFinderStagedPath(dir, name);   // (a name there already gets " 2", " 3" ...: two copies of an app make one .ipa name, "Tips 9.0 2.ipa" -- FinderIPA.h)
@@ -4481,8 +4818,8 @@ static NSDictionary *DMFDStageItem(DMFDrag *d, DMFinderItem *it, NSString *dir, 
     return @{@"path": dst, @"name": name, @"uti": DMFDUTI(it), @"utis": DMFDUTIs(it)};
 }
 // Before folders or apps are handed over (a drop, or Share before it opens the app: the app's window would cover the question): the folders are
-// counted -- a huge one is refused, a big one asks first --, and an app from the App Store gets one plain line, as its copy is the buyer's
-// (FinderIPA.h): one sheet at most, the line inside the size question when there is one. go() runs when it may go on, stop(why) when not
+// counted -- a huge one is refused, a big one asks first --, and an app gets its note: the iPadOS it needs, and whose iPad it opens on
+// (DMFinderShareNote): one sheet at most, the note inside the size question when there is one. go() runs when it may go on, stop(why) when not
 // ("cancelled": the user said no). Nothing runs once the drag is over -- neither: what they hold goes with them (so they never hold themselves,
 // DMFinderShareTo; a stop here would also end a drop that the next drag's app may be in, DMFDSend's 8).
 static void DMFDAskFirst(DMFDrag *d, DMFinderWindow *w, void (^go)(void), void (^stop)(NSString *why)) {
@@ -4493,20 +4830,19 @@ static void DMFDAskFirst(DMFDrag *d, DMFinderWindow *w, void (^go)(void), void (
         unsigned long long total = 0; BOOL unreadable = NO;
         for (NSString *p in paths) { BOOL isDir = NO; [[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&isDir]; if (!isDir) continue;
                                      long long s = DMFDFolderSize(p, kFDZipCap + 1); if (s < 0) unreadable = YES; else total += (unsigned long long)s; }
-        NSUInteger store = 0; for (NSString *a in apps) if (DMFinderIPAEncrypted(a) == 1) store++;   // (the executable's load commands, read only)
+        NSMutableArray *facts = [NSMutableArray array];   // (each app's executable's load commands, read only, and the lowest iPadOS it runs on)
+        for (NSString *a in apps) [facts addObject:@{@"enc": @(DMFinderIPAEncrypted(a)), @"min": DMFinderIPAMinimum([NSDictionary dictionaryWithContentsOfFile:[a stringByAppendingPathComponent:@"Info.plist"]]) ?: @""}];
+        NSDictionary *note = DMFinderShareNote(facts);
         dispatch_async(dispatch_get_main_queue(), ^{
             if (d.finished) return;
             NSString *size = [NSByteCountFormatter stringFromByteCount:(long long)total countStyle:NSByteCountFormatterCountStyleFile];
             NSString *cap = [NSByteCountFormatter stringFromByteCount:(long long)kFDZipCap countStyle:NSByteCountFormatterCountStyleFile];
             if (unreadable) { stop(onlyApps ? @"The app can't be read." : @"The folder can't be read."); return; }
             if (total > kFDZipCap) { stop(onlyApps ? [NSString stringWithFormat:@"The app is too large to hand over as an .ipa (more than %@).", cap] : [NSString stringWithFormat:@"The folder is too large to compress and hand over (more than %@).", cap]); return; }
-            NSString *storeTitle = !store ? nil : apps.count == 1 ? @"This app is from the App Store." : store == apps.count ? @"These apps are from the App Store." :
-                                   store == 1 ? @"One of these apps is from the App Store." : [NSString stringWithFormat:@"%lu of these apps are from the App Store.", (unsigned long)store];
-            NSString *storeLine = store == 1 ? @"Its copy only opens on iPads signed in with the same Apple ID." : @"Their copies only open on iPads signed in with the same Apple ID.";
-            if (total <= kFDZipAsk && !storeTitle) { go(); return; }
-            if (total <= kFDZipAsk) { [w sheetTitle:storeTitle message:storeLine field:nil action:@"Continue" destructive:NO then:^(NSString *t) { go(); } cancel:^{ stop(@"cancelled"); }]; return; }
+            if (total <= kFDZipAsk && !note) { go(); return; }
+            if (total <= kFDZipAsk) { [w sheetTitle:note[@"t"] message:note[@"m"] field:nil action:@"Continue" destructive:NO then:^(NSString *t) { go(); } cancel:^{ stop(@"cancelled"); }]; return; }
             NSString *how = !onlyApps ? @"The folder is handed to the app as a zip file, made first." : apps.count == 1 ? @"The app is handed over as an .ipa file, made first." : @"The apps are handed over as .ipa files, made first.";
-            [w sheetTitle:[NSString stringWithFormat:@"Compress %@ to hand it over?", size] message:storeTitle ? [NSString stringWithFormat:@"%@ %@ %@", how, storeTitle, storeLine] : how field:nil action:@"Compress" destructive:NO
+            [w sheetTitle:[NSString stringWithFormat:@"Compress %@ to hand it over?", size] message:note ? [NSString stringWithFormat:@"%@\n%@\n%@", how, note[@"t"], note[@"m"]] : how field:nil action:@"Compress" destructive:NO
                      then:^(NSString *t) { go(); } cancel:^{ stop(@"cancelled"); }];
         });
     });
@@ -4576,7 +4912,7 @@ static void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) {
     DMFDrag *d = gFD;
     if (!d || d.finished || !d.tile || d.answered) return;
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayDragEnd(d, sp, drop, option)) return;   // (a drag on an external display ends there)
+    if (DM_DISPDESK && MSBDDisplayDragEnd(d, sp, drop, option)) return;   // (a drag on an external display ends there)
 #endif
     d.option = option;
     if (DMNCDragEnd(d, sp, drop, option)) return;   // (261: let go on the nested folder menus: into the folder there)
@@ -5731,6 +6067,133 @@ static UIMenu *DMFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatc
     for (NSDictionary *a in apps) { NSString *b = a[@"b"]; [rows addObject:[UIAction actionWithTitle:a[@"t"] image:nil identifier:nil handler:^(UIAction *x) { if (first) first(); DMFinderOpenWith(path, b, ws ?: DMFinderOps()); }]]; }
     return [UIMenu menuWithTitle:@"Open With" image:[UIImage systemImageNamed:@"arrow.up.forward.app"] identifier:nil options:0 children:rows];
 }
+// ---- Install (1.9.4) ------------------------------------------------------------------------------------------------------------------------
+// An .ipa's double click, its menus' Install, the desktop's and the Dock's Downloads stack's: FinderInstall's reading and words, then the installer.
+static BOOL DMFinderIsIPA(NSString *path) { return [path.pathExtension.lowercaseString isEqualToString:@"ipa"]; }
+static NSString *gFinderInstalling;   // (the app iPadOS is installing for us now: one at a time; main thread)
+// This iPad, as an app's Info.plist asks for it. The models: the names a copy's device list may use (iPadOS's own list, its installer's; when it
+// can't be read, none -- then only the installer judges).
+static NSDictionary *DMFinderInstallDevice(NSString *dir) {
+    static CFTypeRef (*mg)(CFStringRef); static dispatch_once_t once;
+    dispatch_once(&once, ^{ void *h = dlopen("/usr/lib/libMobileGestalt.dylib", RTLD_LAZY); if (h) mg = (CFTypeRef (*)(CFStringRef))dlsym(h, "MGCopyAnswer"); });
+    CFTypeRef v = mg ? mg(CFSTR("CompatibleAppVariants")) : NULL;
+    id models = v ? CFBridgingRelease(v) : nil;
+    return @{@"os": [UIDevice currentDevice].systemVersion ?: @"", @"models": [models isKindOfClass:[NSArray class]] ? models : @[], @"free": @(DMFinderFreeSpace(dir))};
+}
+// (Screen Time or a profile that keeps apps from being installed keeps this from it too)
+static BOOL DMFinderInstallAllowed(void) {
+    id c = DMCall(objc_getClass("MCProfileConnection"), @"sharedConnection");
+    SEL s = NSSelectorFromString(@"effectiveBoolValueForSetting:");
+    for (NSString *k in @[@"allowAppInstallation", @"allowUIAppInstallation"]) if ([c respondsToSelector:s] && ((int (*)(id, SEL, id))objc_msgSend)(c, s, k) == 2) return NO;
+    return YES;
+}
+static void DMFinderInstallEnd(NSString *name, NSString *dir, NSString *why, DMFinderWindow *w) {
+    gFinderInstalling = nil;
+    dispatch_async(DMFDStageQueue(), ^{ [[NSFileManager defaultManager] removeItemAtPath:dir error:nil]; });
+    DMLog([NSString stringWithFormat:@"[finder] install: %@", why ?: @"done"]);
+    if (why) [w sheetTitle:[NSString stringWithFormat:@"“%@” wasn't installed", name] message:why field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+    else [w sheetTitle:[NSString stringWithFormat:@"“%@” is installed", name] message:@"It is on the Home Screen." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+}
+// Install Anyway (common/InstallAnyway.h): the root helper asked for a permit for this one app and version ("permit"), or told that the install has
+// ended ("done", not waited for). Off the main thread. The answer: "ok...", or why not.
+static BOOL DMFinderInstallAnywayOn(void) {   // (Settings' switch, on unless set; no question at all in a build that does not offer it)
+    if (!MSBD_INSTALL_ANYWAY_SHIPPED) return NO;
+    CFPreferencesSynchronize(MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(kMSBDInstallSwitchKey), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL off = v && CFGetTypeID(v) == CFBooleanGetTypeID() && !CFBooleanGetValue((CFBooleanRef)v);
+    if (v) CFRelease(v);
+    return !off;
+}
+static NSString *DMFinderInstallAsk(NSString *op, NSDictionary *info) {
+    if (!MSBDEjectHelperRunning()) return @"error: no helper";
+    NSString *rid = MSBDEjectNewRequestID(); CFStringRef dom = CFSTR(kMSBDEjectDomain);
+    NSDictionary *req = @{@"id": rid, @"op": op, @"app": DMFinderInfoString(info, @"CFBundleIdentifier") ?: @"", @"version": DMFinderInfoString(info, @"CFBundleVersion") ?: @"", @"at": @([[NSDate date] timeIntervalSince1970])};
+    CFPreferencesSetValue(CFSTR(kMSBDInstallRequestKey), (__bridge CFDictionaryRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post(kMSBDInstallRequestName);
+    if ([op isEqualToString:@"done"]) return @"ok";
+    for (CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + kMSBDInstallWait; CFAbsoluteTimeGetCurrent() < until; usleep(250000)) @autoreleasepool {
+        struct stat st;   // (only root's own file, and only with our request's id)
+        if (lstat(kMSBDInstallAnswerFile, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0 || st.st_size > 4096) continue;
+        NSString *line = MSBDEjectAnswerLine([NSData dataWithContentsOfFile:@kMSBDInstallAnswerFile], rid);
+        if (line) return line;
+    }
+    return @"error: no answer";
+}
+// iPadOS's own installer, given a copy of the file (a clone on the same volume): the user's file is never moved or used up. The installer shows the
+// app's icon with its progress on the Home Screen; its answer comes when the app is in, or why not.
+// `anyway`: the app's Info.plist when the user chose Install Anyway -- its permit first; without one nothing is installed --, else nil.
+static void DMFinderInstallRun(NSString *path, NSString *name, DMFinderWindow *w, NSDictionary *anyway) {
+    if (gFinderInstalling) { [w sheetTitle:[NSString stringWithFormat:@"“%@” is still being installed", gFinderInstalling] message:@"Try again when it is done." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}]; return; }
+    DM_FEATURE_MARK("finder-install");
+    gFinderInstalling = name;
+    __weak DMFinderWindow *ws = w;
+    [w sheetTitle:[NSString stringWithFormat:@"Installing “%@”…", name] message:@"iPadOS checks and installs it. You can go on working." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+    NSString *src = DMFinderReal(path), *dir = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-finder-install"] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
+    __block BOOL ended = NO;
+    void (^end)(NSString *) = ^(NSString *why) { if (ended) return; ended = YES; if (anyway) dispatch_async(DMFDStageQueue(), ^{ DMFinderInstallAsk(@"done", anyway); }); DMFinderInstallEnd(name, dir, why, ws ?: DMFinderOps()); };
+    dispatch_async(DMFDStageQueue(), ^{
+        NSFileManager *fm = [NSFileManager defaultManager]; NSError *e = nil;
+        NSString *copy = [dir stringByAppendingPathComponent:@"App.ipa"];
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        BOOL ok = clonefile(src.fileSystemRepresentation, copy.fileSystemRepresentation, 0) == 0 || [fm copyItemAtPath:src toPath:copy error:&e];
+        if (ok) chmod(copy.fileSystemRepresentation, 0644);
+        NSString *line = ok && anyway ? DMFinderInstallAsk(@"permit", anyway) : @"ok", *off = MSBDInstallAnywayMessage(line);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!ok) { end(e.localizedDescription ?: @"The file can't be read."); return; }
+            if (off) { DMLog([@"[finder] install anyway: " stringByAppendingString:line]); end(off); return; }
+            Class c = objc_getClass("IXAppInstallCoordinator");
+            if (!c && dlopen("/System/Library/PrivateFrameworks/InstallCoordination.framework/InstallCoordination", RTLD_LAZY)) c = objc_getClass("IXAppInstallCoordinator");
+            SEL s = NSSelectorFromString(@"installApplication:options:completion:");
+            if (![c respondsToSelector:s]) { end(@"This iPadOS has no installer Finder can use."); return; }
+            void (^answered)(id, id) = ^(id app, id err) { dispatch_async(dispatch_get_main_queue(), ^{ end([err isKindOfClass:[NSError class]] ? DMFinderInstallReason(err) : nil); }); };
+            @try { ((void (*)(id, SEL, id, id, id))objc_msgSend)(c, s, [NSURL fileURLWithPath:copy], nil, answered); }
+            @catch (NSException *x) { end(x.reason ?: @"The installer refused."); return; }
+            DMLog(@"[finder] install: handed to iPadOS's installer");
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(900 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ end(@"iPadOS didn't finish within 15 minutes."); });
+        });
+    });
+}
+// An .ipa opened: read off the main thread, then the question, the reason why not, or TrollStore. NO when it isn't an .ipa (opened as any file).
+static BOOL DMFinderInstallOpen(NSString *path, DMFinderWindow *w) {
+    if (!gFinderOn || !DMFinderIsIPA(path)) return NO;
+    __weak DMFinderWindow *ws = w; NSString *src = DMFinderReal(path);
+    dispatch_async(DMFDStageQueue(), ^{
+        NSDictionary *ipa = DMFinderIPARead(src), *device = DMFinderInstallDevice(NSTemporaryDirectory());
+        NSString *no = ipa ? DMFinderInstallRefusal(ipa, device) : nil, *name = ipa ? DMFinderIPAAppName(ipa[@"info"], ipa[@"app"], nil) : path.lastPathComponent;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            DMFinderWindow *to = ws ?: DMFinderOps();
+            void (^say)(NSString *, NSString *) = ^(NSString *t, NSString *m) { [to sheetTitle:t message:m field:nil action:@"OK" destructive:NO then:^(NSString *x) {}]; };
+            if (!ipa) { say([NSString stringWithFormat:@"“%@” can't be installed", name], @"There is no app in this file, or the file is damaged or incomplete."); return; }
+            NSString *cant = [NSString stringWithFormat:@"“%@” can't be installed on this iPad", name];
+            DMLog([NSString stringWithFormat:@"[finder] install: an .ipa read (App Store %d), %@", [ipa[@"store"] boolValue], no ? @"not for this iPad" : @"fits this iPad"]);
+            NSString *bid = ipa[@"info"][@"CFBundleIdentifier"]; NSURL *at = nil;
+            if (DMAppInstalled(bid)) @try { at = [DMProxyForBundle(bid) valueForKey:@"bundleURL"]; } @catch (NSException *x) {}
+            NSDictionary *have = [at isKindOfClass:[NSURL class]] ? [NSDictionary dictionaryWithContentsOfURL:[at URLByAppendingPathComponent:@"Info.plist"]] : nil;
+            BOOL store = [ipa[@"store"] boolValue];
+            NSDictionary *anyway = no && DMFinderInstallAnywayOn() ? DMFinderInstallAnywayQuestion(ipa, device, name, have) : nil;
+            if (no && !anyway) { say(cant, no); return; }
+            if (!DMFinderInstallAllowed()) { say(cant, @"Installing apps is turned off on this iPad (Screen Time or a profile)."); return; }
+            if (!store) {   // (TrollStore asks its own question, with the app's name and version, and decides itself: nothing is passed over for it)
+                NSString *troll = nil;
+                for (NSDictionary *a in DMFinderOpenWithAppsFor(path)) if (!troll && [a[@"b"] hasPrefix:@"com.opa334.TrollStore"]) troll = a[@"b"];
+                if (!troll) say(cant, @"It isn't from the App Store. Installing it needs TrollStore, which isn't on this iPad.");
+                else if (!anyway) DMFinderOpenWith(path, troll, to);
+                else [to sheetTitle:anyway[@"t"] message:anyway[@"m"] field:nil action:@"Install Anyway" destructive:NO then:^(NSString *x) { DMFinderOpenWith(path, troll, ws ?: DMFinderOps()); }];
+                return;
+            }
+            NSDictionary *q = anyway ?: DMFinderInstallQuestion(ipa, name, have), *info = anyway ? ipa[@"info"] : nil;
+            [to sheetTitle:q[@"t"] message:q[@"m"] field:nil action:anyway ? @"Install Anyway" : @"Install" destructive:NO then:^(NSString *x) { DMFinderInstallRun(path, name, ws ?: DMFinderOps(), info); }];
+        });
+    });
+    return YES;
+}
+// The Install row for one file's menu, nil when it isn't an .ipa. before: as Open With's (the Downloads stack closes itself first).
+static UIAction *DMFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) {
+    if (!it || it.dir || it.cloud || !DMFinderIsIPA(it.path)) return nil;
+    NSString *path = it.path; __weak DMFinderWindow *ws = w; dispatch_block_t first = [before copy];
+    return [UIAction actionWithTitle:@"Install…" image:[UIImage systemImageNamed:@"square.and.arrow.down"] identifier:nil handler:^(UIAction *x) { if (first) first(); DMFinderInstallOpen(path, ws ?: DMFinderOps()); }];
+}
 // ---- a Mac context menu in the native layer -----------------------------------------------------------------------------------------------
 // A UIMenu drawn as our menus are (DMMakePanel rows over a catch-all that closes it): inline groups between divider lines, a submenu (Share) as a
 // row with › that opens beside it, disabled actions greyed. An action runs after the menu has closed, as a menu bar row does.
@@ -5802,7 +6265,7 @@ static void DMFinderShowMenu(UIMenu *menu, CGPoint screenPoint) {
     if (gMSBDTestShowMenuFn) { gMSBDTestShowMenuFn(menu, screenPoint); return; }
 #endif
 #if MSBD_EXT15
-    if (DM_EXT15) { UIView *onDisplay = MSBDDisplayWinMenuHost(); if (onDisplay) { DMFinderShowMenuIn(onDisplay, menu, screenPoint); return; } }   // (asked in a window on an external display: there)
+    if (DM_DISPDESK) { UIView *onDisplay = MSBDDisplayWinMenuHost(); if (onDisplay) { DMFinderShowMenuIn(onDisplay, menu, screenPoint); return; } }   // (asked in a window on an external display: there)
 #endif
     DMFinderShowMenuIn(gNativeRotator, menu, screenPoint);
 }
@@ -7257,8 +7720,8 @@ static void DMFinderDrivesCheck(NSString *why);
     }
     else if ([act isEqualToString:@"ipainfo"]) {   // ipainfo:<name>: what Share hands over for that item (an app: its .ipa's name and type, FairPlay)
         for (DMFinderItem *it in _items) if ([it.name isEqualToString:arg]) {
-            DMLog([NSString stringWithFormat:@"[finder] test ipainfo %@: app %d, hands over \"%@\" (%@), FairPlay %d, Payload/%@, same volume as tmp %d", it.name, DMFDIsApp(it), DMFDHandName(it), DMFDUTI(it),
-                   DMFDIsApp(it) ? DMFinderIPAEncrypted(DMFinderReal(it.path)) : -2, DMFinderReal(it.path).lastPathComponent, DMFinderIPASameVolume(DMFinderReal(it.path), NSTemporaryDirectory())]);
+            DMLog([NSString stringWithFormat:@"[finder] test ipainfo %@: app %d, hands over \"%@\" (%@), FairPlay %d, Payload/%@", it.name, DMFDIsApp(it), DMFDHandName(it), DMFDUTI(it),
+                   DMFDIsApp(it) ? DMFinderIPAEncrypted(DMFinderReal(it.path)) : -2, DMFinderReal(it.path).lastPathComponent]);
             return;
         }
     }
@@ -7385,6 +7848,7 @@ static void DMFinderDrivesCheck(NSString *why);
         NSString *bid = [NSDictionary dictionaryWithContentsOfFile:[it.path stringByAppendingPathComponent:@"Info.plist"]][@"CFBundleIdentifier"];
         if (bid) { DMOpenApp(bid); return; }
     }
+    if (!it.dir && DMFinderInstallOpen(it.path, self)) return;   // (an .ipa: installed, 1.9.4)
     if (!it.dir && !it.cloud && DMTextWindowOpen(it.path, ^{ [self quickLook:it]; })) return;   // (plain text: TextEdit's window; anything else Quick Look)
     [self quickLook:it];
 }
@@ -7936,6 +8400,8 @@ static NSString *DMFinderResolveTyped(NSString *p) {
             [top addObject:A(@"Open", nil, ^{ [w open:it]; })];
             UIMenu *openWith = DMFinderOpenWithMenu(it, w, nil);   // (the apps that open this file, as a Mac's Open With: an .ipa in TrollStore, 1.8.8.1 B67)
             if (openWith) [top addObject:openWith];
+            UIAction *install = DMFinderInstallAction(it, w, nil);   // (an .ipa, 1.9.4)
+            if (install) [top addObject:install];
             if (it.app || [it.name hasSuffix:@".app"]) [top addObject:A(@"Show Package Contents", @"shippingbox", ^{ [w go:it.app ?: it.path]; })];
             if (!it.dir) [top addObject:A(@"Quick Look", @"eye", ^{ [w quickLook:it]; })];
             BOOL canChange = DMFinderCanChange(it.path), canCopyHere = DMFinderCanWriteInto(it.path.stringByDeletingLastPathComponent);   // (read-only places: greyed, as on a Mac)
@@ -8082,7 +8548,7 @@ static NSString *DMFinderResolveTyped(NSString *p) {
                 DMFinderWindow *s = ws; UIView *v = view;
                 if (!s || !v || s->_pressSerial != serial || !s->_pressActive || s->_dragLifted) return;
 #if MSBD_EXT15
-                if (DM_EXT15 && MSBDDisplayWinIs(s)) return;   // (on an external display a cursor drives it: the menu is the secondary click's, a held press only holds the item)
+                if (DM_DISPDESK && MSBDDisplayWinIs(s)) return;   // (on an external display a cursor drives it: the menu is the secondary click's, a held press only holds the item)
 #endif
                 [s dm_menuByHoldIn:v at:down];
             });
@@ -8445,6 +8911,7 @@ __attribute__((visibility("default"))) BOOL MSBDFinderStackItemMenu(NSString *pa
         if ([e isKindOfClass:[UIAction class]]) ((UIAction *)e).attributes = !usable[k] ? UIMenuElementAttributesDisabled : r == kDMFSMTrash ? UIMenuElementAttributesDestructive : 0;
         [group addObject:e];
         if (r == kDMFSMOpen) { UIMenu *ow = DMFinderOpenWithMenu(it, DMFinderOps(), close); if (ow) [group addObject:ow]; }   // (B67: the apps that open the file, after Open, as in Finder's own menu; its rows close the stack first)
+        if (r == kDMFSMOpen) { UIAction *in = DMFinderInstallAction(it, DMFinderOps(), close); if (in) [group addObject:in]; }   // (an .ipa, 1.9.4)
     }
     DMFinderShowMenuIn(host, [UIMenu menuWithTitle:@"" children:groups], sp);
     gFinderStackMenu = gOverlay;
@@ -8571,7 +9038,7 @@ static void DMFinderOpen(NSString *path, BOOL newWindow) {
     if (DMGARefuses(@"Finder window")) return;   // (its files open other apps; Guided Access does not know our windows: 1.3.7, audit M-7)
     DMFinderWindow *f = newWindow ? nil : DMFinderFront();
 #if MSBD_EXT15
-    if (DM_EXT15 && !newWindow && MSBExt15AskedOnTV()) f = (DMFinderWindow *)MSBDDisplayFinderFront();   // (asked on an external display: the Finder window in front there, or a new one, which opens there)
+    if (DM_DISPDESK && !newWindow && MSBDDeskAsked()) f = (DMFinderWindow *)MSBDDisplayFinderFront();   // (asked on an external display: the Finder window in front there, or a new one, which opens there)
 #endif
     if (!f) {
         CGRect d = DMNativeDesktop();
@@ -8593,7 +9060,7 @@ static void DMFinderDockTapped(void) {
     if (!gFinderOn || DMGARefuses(@"Finder (Dock icon)")) return;   // (no Finder while a Guided Access session runs: 1.3.7, audit M-7)
     DM_FEATURE_MARK("finder-dock-tap");
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayFinderDockTapped()) return;   // (the Finder icon of an external display's Dock: Finder's windows there)
+    if (DM_DISPDESK && MSBDDisplayFinderDockTapped()) return;   // (the Finder icon of an external display's Dock: Finder's windows there)
 #endif
     NSMutableArray<DMNativeWindow *> *open = [NSMutableArray array], *mini = [NSMutableArray array];
     for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMFinderWindow class]]) [w.hidden ? mini : open addObject:w];
@@ -9161,8 +9628,8 @@ static BOOL DMTextWindowOpen(NSString *path, dispatch_block_t otherwise) {
     });
     return YES;
 }
-// The Dock's Downloads stack (dock/Downloads.m) opens text files here too (found with dlsym): `otherwise` when it isn't one.
-__attribute__((visibility("default"))) BOOL MSBDOpenTextFileElse(NSString *path, dispatch_block_t otherwise) { return [path isKindOfClass:[NSString class]] && DMTextWindowOpen(path, otherwise); }
+// The Dock's Downloads stack (dock/Downloads.m) opens text files here too (found with dlsym), and an .ipa (installed, 1.9.4): `otherwise` when it is neither.
+__attribute__((visibility("default"))) BOOL MSBDOpenTextFileElse(NSString *path, dispatch_block_t otherwise) { return [path isKindOfClass:[NSString class]] && (DMFinderInstallOpen(path, DMFinderOps()) || DMTextWindowOpen(path, otherwise)); }
 
 // ---- DriveEject ----
 // DriveEject.h -- Finder's side of a connected drive's eject (1.7.3), included by DockTrash.h (after Finder.h). Every way to eject comes here, to
@@ -9845,6 +10312,9 @@ MSBD_INTERNAL BOOL MSBDNativeAnyActive(void) { return DMNativeAnyActive(); }
 MSBD_INTERNAL NSString *MSBDNativeLightsToken(void) { return DMNativeLightsToken(); }
 MSBD_INTERNAL void MSBDNativeSetActive(DMNativeWindow *w) { DMNativeSetActive(w); }
 MSBD_INTERNAL void MSBDNativeStepBack(NSString *why) { DMNativeStepBack(why); }
+#if MSBD_EXT15
+MSBD_INTERNAL CGRect MSBDNativeFinderDockIcon(UIScreen *screen) { return screen ? DMNativeDockIconOn(screen) : CGRectNull; }
+#endif
 MSBD_INTERNAL void MSBDNativeBringAllToFront(DMNativeWindow *active) { DMNativeBringAllToFront(active); }
 MSBD_INTERNAL UIWindow *MSBDNativeWindowTaking(CGPoint p, CGFloat aboveLevel) { return DMNativeWindowTaking(p, aboveLevel); }
 MSBD_INTERNAL DMNativeWindow *MSBDNativeWindowAtScreenPoint(CGPoint p) { return DMNativeWindowAtScreenPoint(p); }
@@ -9918,6 +10388,7 @@ MSBD_INTERNAL void MSBDFinderTestDragTo(NSString *spec) {
 }
 MSBD_INTERNAL NSArray<NSString *> *MSBDFinderShareApps(void) { return DMFinderShareApps(); }
 MSBD_INTERNAL void MSBDFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from) { DMFinderShareTo(items, bundle, from); }
+MSBD_INTERNAL UIAction *MSBDFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return DMFinderInstallAction(it, w, before); }
 MSBD_INTERNAL UIMenu *MSBDFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return DMFinderOpenWithMenu(it, w, before); }
 MSBD_INTERNAL void MSBDFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag) { DMFinderMenuPanel(o, rows, anchor, beside, tag); }
 MSBD_INTERNAL void MSBDFinderShowMenuIn(UIView *host, UIMenu *menu, CGPoint screenPoint) { DMFinderShowMenuIn(host, menu, screenPoint); }
@@ -10017,8 +10488,16 @@ NSString *MSBDTestFinderIPAVersion(NSDictionary *info) { return DMFinderIPAVersi
 NSArray<NSString *> *MSBDTestFinderIPATypes(void) { return DMFinderIPATypes(); }
 NSString *MSBDTestFinderIPAPayloadPath(NSString *appPath) { return DMFinderIPAPayloadPath(appPath); }
 NSString *MSBDTestFinderStagedPath(NSString *dir, NSString *name) { return DMFinderStagedPath(dir, name); }
-BOOL MSBDTestFinderIPASameVolume(NSString *a, NSString *b) { return DMFinderIPASameVolume(a, b); }
-NSString *MSBDTestFinderIPAStage(NSString *appPath, NSString *dir, NSError **err) { return DMFinderIPAStage(appPath, dir, err); }
+BOOL MSBDTestFinderIPAWrite(NSString *appPath, NSString *zip, BOOL (*stopped)(void *), void *ctx, NSString **why) { return DMFinderIPAWrite(appPath, zip, stopped, ctx, why); }
+NSDictionary *MSBDTestFinderIPARead(NSString *path) { return DMFinderIPARead(path); }
+int MSBDTestFinderVersionCompare(NSString *a, NSString *b) { return DMFinderVersionCompare(a, b); }
+NSString *MSBDTestFinderIPAMinimum(NSDictionary *info) { return DMFinderIPAMinimum(info); }
+NSString *MSBDTestFinderInstallRefusal(NSDictionary *ipa, NSDictionary *device) { return DMFinderInstallRefusal(ipa, device); }
+NSDictionary *MSBDTestFinderInstallQuestion(NSDictionary *ipa, NSString *name, NSDictionary *have) { return DMFinderInstallQuestion(ipa, name, have); }
+BOOL MSBDTestFinderInstallAnywayOn(void) { return DMFinderInstallAnywayOn(); }
+NSDictionary *MSBDTestFinderInstallAnywayQuestion(NSDictionary *ipa, NSDictionary *device, NSString *name, NSDictionary *have) { return DMFinderInstallAnywayQuestion(ipa, device, name, have); }
+NSString *MSBDTestFinderInstallReason(NSError *err) { return DMFinderInstallReason(err); }
+NSDictionary *MSBDTestFinderShareNote(NSArray<NSDictionary *> *apps) { return DMFinderShareNote(apps); }
 int MSBDTestFinderMachOEncrypted(NSString *path) { return DMFinderMachOEncrypted(path); }
 int MSBDTestFinderIPAEncrypted(NSString *appPath) { return DMFinderIPAEncrypted(appPath); }
 

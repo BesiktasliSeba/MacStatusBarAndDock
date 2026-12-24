@@ -32,13 +32,15 @@ c_dock_getters() {   # <dock/DisplayPrefs.h>: the iPad's own screen (or none) re
 c_dock_cache() {   # <dock/DisplayPrefs.h> <Dock.x>: the Dock's own cache (part dock, every display, the master switch), its own key, read with its settings
   fn '__attribute__((noinline)) static void DMDispReload(void) {' "$1" > "$W/c" && grep -q 'gDMDispLayerOn = !\[master isKindOfClass:\[NSNumber class\]\] || \[master boolValue\];' "$W/c" \
     && grep -q 'strcmp(part, "dock") != 0) continue;' "$W/c" && ! grep -q 'connected\|MSBD_DISP_CONNECTED_KEY' "$1" && ! grep -q 'CFPreferencesSet' "$1" \
-    && grep -q 'k = MSBDDispKeyOfScreen(s) ?: @"";' "$1" && grep -q '#include "../common/DisplayIdentity.h"' "$1" \
+    && grep -qF 'NSString *read = MSBDDispKeyOfScreen(s);' "$1" && grep -qF 'k = (read && gDMDispLayerOn ? gDMDispRelinked[read] : nil) ?: read ?: @"";' "$1" \
+    && grep -qF 'gDMDispRelinked = MSBDDispRelinkMap(all);' "$W/c" && grep -q '#include "../common/DisplayIdentity.h"' "$1" \
     && fn 'static void DMLoadPrefs(void) {' "$2" | grep -q '    DMDispReload();   // (1.8.7' \
     && grep -q 'DMDockDisplaysChanged, CFSTR(MSBD_DISP_NOTIFY), NULL,' "$2" && c_dock_note "$1" "$2" && grep -q '    DMDispInit();   // (1.8.7' "$2" && grep -q '#include "DisplayPrefs.h"' "$2"
 }
 c_dock_note() {   # <dock/DisplayPrefs.h> <Dock.x>: the displays domain's note (also the registry's, at every connect / disconnect) relays the Dock out only when a Dock override or the master switch changed
-  fn 'static BOOL DMDispReloadChanged(void) {' "$1" > "$W/rc" && grep -qF 'NSDictionary *was = gDMDispCache; BOOL wasOn = gDMDispLayerOn;' "$W/rc" \
-    && grep -qF 'return wasOn != gDMDispLayerOn || !(was == gDMDispCache || [was isEqualToDictionary:gDMDispCache]);' "$W/rc" \
+  fn 'static BOOL DMDispReloadChanged(void) {' "$1" > "$W/rc" && grep -qF 'NSDictionary *was = gDMDispCache, *wasRelinked = gDMDispRelinked; BOOL wasOn = gDMDispLayerOn;' "$W/rc" \
+    && grep -qF 'if (wasOn != gDMDispLayerOn || !(wasRelinked.count == 0 ? gDMDispRelinked.count == 0 : [wasRelinked isEqualToDictionary:gDMDispRelinked])) {' "$W/rc" \
+    && grep -qF 'return wasOn != gDMDispLayerOn || keys || !(was == gDMDispCache || [was isEqualToDictionary:gDMDispCache]);' "$W/rc" \
     && fn 'static void DMDockDisplaysChanged(CFNotificationCenterRef c, void *o, CFNotificationName n, const void *obj, CFDictionaryRef info) {' "$2" > "$W/dn" \
     && awk '/if \(!DMDispReloadChanged\(\)\) return;/{a=NR} /DMPrefsChanged\(c, o, n, obj, info\);/{b=NR} END{exit !(a && b > a)}' "$W/dn" \
     && [ "$(grep -c 'CFSTR(MSBD_DISP_NOTIFY)' "$2")" = 1 ]
@@ -114,8 +116,8 @@ c_win_rows() {   # <StatusBar.x>: Window Size and New Windows Open at Fill by th
 }
 c_win_join() {   # <StatusBar.x>: a window joining a stage with no size of its own opens by that stage's display's settings (SB:41293, 41310 of becbdeba)
   fn 'static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage, id identity) {' "$1" > "$W/j" \
-    && grep -qF 'id onDisplay = stage ? DMSMStageDisplayIdentity(stage) : identity;' "$W/j" && grep -qF 'CGRect opening = DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);' "$W/j" \
-    && grep -qF 'BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), false, false);' "$W/j" \
+    && grep -qF 'id onDisplay = stage ? DMSMStageDisplayIdentity(stage) : identity;' "$W/j" && grep -qF 'CGRect opening = reopened ? closedAt : DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);' "$W/j" && grep -qF 'CGRect closedAt = DMSMClosedPlaceOn(key, onDisplay, scr);' "$W/j" \
+    && grep -qF 'BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), reopened, false);' "$W/j" \
     && grep -qF 'MSBDWindowSizeName(DMWindowSizeChoiceFor(onDisplay))' "$W/j" && ! grep -qE '\b(gNewWindowsFill|gWindowSizeChoice)\b' "$W/j" \
     && fn 'static CGRect DMSMOpeningFrameIn(NSString *bundle, CGRect u, CGSize scr, id identity, BOOL *atFill) {' "$1" > "$W/of" \
     && grep -qF 'int app = DMAppSizeOf(bundle), s = MSBDOpeningSize(app, DMWindowSizeChoiceFor(identity), DMNewWindowsFillFor(identity));' "$W/of" \
@@ -235,9 +237,10 @@ check "the per-scene layer helper: one window per scene and role in another disp
 check "  ... the external display's menu window is its menu role (class, level, hit test, escape kept); the only other window in a scene is the iPad's own shield" "c_one_maker $S"
 check "  ... no other part of the status bar makes a window in a scene" "[ -z \"\$(grep -l 'initWithWindowScene:' ../statusbar/*.h)\" ] && [ \"\$(grep -c 'initWithWindowScene:' ../statusbar/MSBDDisplayRegistry.m)\" = 1 ]"
 # The getters' callers: only the reader sites listed here (each converted reader asks with its screen or its stage's display).
-check "no other code calls the getters: the layers, the Dock's readers (Dock.x), Finder's bin (DockTrash.h), the Dock's auto-hide on a display (StatusBar.x DMDockAutoHideWantOn, commit 6), the TV's window defaults (commit 7), the TV's Menu Bar Size (commit 8), the TV's menu bar auto-hide (commit 10)" \
+check "no other code calls the getters: the layers, the Dock's readers (Dock.x), Finder's bin (DockTrash.h), the Dock's auto-hide on a display (StatusBar.x DMDockAutoHideWantOn, commit 6), the TV's window defaults (commit 7), the TV's Menu Bar Size (commit 8), the TV's menu bar auto-hide (commit 10), our desktop on a display (SceneDesktop.h, 1.9.4: once, with its screen, off until switched on there)" \
   "grep -rnE --include='*.x' --include='*.h' --include='*.m' --include='*.xm' '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' .. | cut -d: -f1 | python3 -I m04view.py --names ../statusbar | python3 -I m07view.py --names ../statusbar | python3 -I m08view.py --names ../statusbar | sort -u > \$W/callers \
-   && printf '%s\n' ../dock/DisplayPrefs.h ../dock/Dock.x ../statusbar/DisplayPrefs.h ../statusbar/MSBDDisplayRegistry.m ../statusbar/MSBDMenuBar.x ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDStageManager.x ../statusbar/MSBDWindowCore.x | sort > \$W/allowed && diff \$W/allowed \$W/callers \
+   && printf '%s\n' ../dock/DisplayPrefs.h ../dock/Dock.x ../statusbar/DisplayPrefs.h ../statusbar/MSBDDisplayRegistry.m ../statusbar/MSBDMenuBar.x ../statusbar/MSBDNativeWindowFinder.m ../statusbar/MSBDStageManager.x ../statusbar/MSBDWindowCore.x ../statusbar/SceneDesktop.h ../tools/test-displayrelink.m | sort > \$W/allowed && diff \$W/allowed \$W/callers \
+   && [ \$(grep -cE '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' ../statusbar/SceneDesktop.h) = 1 ] && grep -qF 'DMDispBool(s, \"msb\", \"desktopIcons\", NO)' ../statusbar/SceneDesktop.h \
    && [ \$(grep -E '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' ../statusbar/MSBDDisplayRegistry.m | grep -Evc 'MSBDDisp_DMDisp|^static BOOL DMDispBool\(') = 0 ] \
    && grep -nE '\bDMDisp(Bool|Num|Value)(ForIdentity|ForKey)?\(' $S | grep -v '^[0-9]*:static BOOL DMDispBool(UIScreen \*s, const char \*part, const char \*key, BOOL ipad);' > \$W/sb; [ \$(wc -l < \$W/sb) = 5 ] \
    && grep -q 'DMDispBool(s, \"dock\", kMSBDAutoHideKey, ipadWant != 0)' \$W/sb && grep -q 'DMDispValueForIdentity(identity, \"msb\", kMSBDWindowSizeKey, nil)' \$W/sb && grep -q 'DMDispBoolForIdentity(identity, \"msb\", kMSBDNewWindowsFillKey, gNewWindowsFill)' \$W/sb && grep -q 'DMDispNumForKey(key, \"msb\", kMSBDMenuBarSizeKey, -1.0, 0.0, 2.0)' \$W/sb && grep -q 'DMDispBool(tv, \"msb\", \"autoHideStatusBar\", DMAutoHidePref())' \$W/sb"
@@ -255,7 +258,7 @@ check "made to fail: the windows placed in the stage read 1.2 s before" "mutant 
 check "made to fail: a stage of another display taken" "mutant followident $S '                if (!stage || !identity || ![DMSMStageDisplayIdentity(stage) isEqual:identity]) {' '                if (!stage) {' c_follow"
 check "made to fail: the Dock laid out again at every note of the displays domain (the registry's at each connect / disconnect)" "mutant docknote $D '    if (!DMDispReloadChanged()) return;
 ' '' c_dock_note_one"
-check "made to fail: the Dock's comparison ignoring the master switch" "mutant docknoteon $DP 'return wasOn != gDMDispLayerOn || !(was' 'return !(was' c_dock_note_dp"
+check "made to fail: the Dock's comparison ignoring the master switch" "mutant docknoteon $DP 'return wasOn != gDMDispLayerOn || keys || !(was' 'return keys || !(was' c_dock_note_dp"
 check "made to fail: the status bar part's getter deriving a key with Display Settings off" "mutant gatebool $L '    int from, def; if (DMDispOffAnswer(part, key, &from, &def)) return from == kMSBDDispFromDefault ? (def != 0) : ipad;
     return DMDispBoolForKey(' '    return DMDispBoolForKey(' c_gate_getters"
 check "made to fail: the Dock part's size getter deriving a key with Display Settings off" "mutant gatenum $DP '    if (DMDispOffAnswer(part, key, &from, &def)) return from == kMSBDDispFromDefault ? (double)def : ipad;

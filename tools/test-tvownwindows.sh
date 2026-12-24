@@ -22,24 +22,24 @@ check() {
   grep -q 'DMNativeSetActive(' "$wd" && { echo "FAIL  the display's file never makes a window the iPad's active one"; bad=1; }
   # 2 the seams: inside the build switch, never in its #else
   out=$(awk '/^#if MSBD_EXT15/ { st[++n] = 1; next } /^#if/ { st[++n] = 0; next } /^#else/ { if (st[n] == 1) st[n] = 2; next } /^#endif/ { n--; next }
-    /MSBDDisplayWin|MSBDDisplayFinder|MSBDDisplayDrag|onDisplay|MSBExt15AskedOnTV|MSBDNativeWindowDisplay\.h/ { ok = 0; for (i = 1; i <= n; i++) if (st[i] == 1) ok = 1; for (i = 1; i <= n; i++) if (st[i] == 2) ok = 0; if (!ok) print NR ": " $0 }' "$nw")
+    /MSBDDisplayWin|MSBDDisplayFinder|MSBDDisplayDrag|onDisplay|MSBDDeskAsked|MSBDNativeWindowDisplay\.h/ { ok = 0; for (i = 1; i <= n; i++) if (st[i] == 1) ok = 1; for (i = 1; i <= n; i++) if (st[i] == 2) ok = 0; if (!ok) print NR ": " $0 }' "$nw")
   [ -z "$out" ] || { echo "FAIL  a line for the display in the windows' source is outside the build switch:"; echo "$out" | cut -c1-150 | head -5; bad=1; }
   [ "$(grep -c '^#include "MSBDNativeWindowDisplay.h"' "$nw")" = 1 ] || { echo "FAIL  the display's file is included once"; bad=1; }
   # 3 the display is asked first: -show, DMNativeSetActive; a touch on another screen never reaches the iPad's windows
-  awk '/^- \(void\)show \{$/ && !d {d=1; f=1; next} f{print; n++} n>=3{exit}' "$nw" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_EXT15 && MSBDDisplayWinShow(self)) return;.*#endif$' \
+  awk '/^- \(void\)show \{$/ && !d {d=1; f=1; next} f{print; n++} n>=3{exit}' "$nw" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_DISPDESK && MSBDDisplayWinShow(self)) return;.*#endif$' \
     || { echo "FAIL  -show asks the display before anything else"; bad=1; }
-  fnf 'static void DMNativeSetActive(DMNativeWindow *w) {' "$nw" | sed -n 2,4p | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_EXT15 && w && MSBDDisplayWinSetActive(w)) return;.*#endif$' \
+  fnf 'static void DMNativeSetActive(DMNativeWindow *w) {' "$nw" | sed -n 2,4p | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_DISPDESK && w && MSBDDisplayWinSetActive(w)) return;.*#endif$' \
     || { echo "FAIL  DMNativeSetActive asks the display before anything else"; bad=1; }
-  fnf '__attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {' "$nw" | grep -q 'if (DM_EXT15 && t.window.screen && t.window.screen != \[UIScreen mainScreen\]) return;' \
+  fnf '__attribute__((noinline)) static void DMNativeTouchBegan(UITouch *t) {' "$nw" | grep -q 'if (t.window.screen && t.window.screen != \[UIScreen mainScreen\]) { DMNativeTouchElsewhere(t); return; }' \
     || { echo "FAIL  a touch on another screen is never taken for one on the iPad's windows"; bad=1; }
-  awk '/^- \(void\)minimize \{/ && !d {d=1; f=1; next} f{print; n++} n>=3{exit}' "$nw" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_EXT15 && MSBDDisplayWinMinimize(self, NO)) return;.*#endif$' \
+  awk '/^- \(void\)minimize \{/ && !d {d=1; f=1; next} f{print; n++} n>=3{exit}' "$nw" | tr -d '\n' | grep -q '^#if MSBD_EXT15    if (DM_DISPDESK && MSBDDisplayWinMinimize(self, NO)) return;.*#endif$' \
     || { echo "FAIL  -minimize asks the display before the iPad's strip and Dock are asked"; bad=1; }
-  fnf '- (void)close {' "$nw" | grep -q 'if (DM_EXT15 && MSBDDisplayWinClosed(self)) return;' || { echo "FAIL  a window closed on the display leaves the iPad's active window alone"; bad=1; }
+  fnf '- (void)close {' "$nw" | grep -q 'if (DM_DISPDESK && MSBDDisplayWinClosed(self)) return;' || { echo "FAIL  a window closed on the display leaves the iPad's active window alone"; bad=1; }
   # 4 the display's desktop goes: its windows are the iPad's; a lock keeps them; the pointer leaves: the keyboard is the apps' again
   fnf 'static void XOwnWindowsParts(BOOL up, NSString *why) {' "$ow" | grep -q '^    MSBDDisplayWinsToIPad(why);' || { echo "FAIL  the windows come to the iPad when the display's desktop goes"; bad=1; }
   fnf 'static void XOwnWindowsPointerGone(void) {' "$ow" | grep -q 'MSBExt15OwnWindowKeys(NO);' || { echo "FAIL  the keyboard goes back to the apps when the pointer leaves the display"; bad=1; }
   fnf 'void MSBExt15OwnWindowKeys(BOOL take) {' "$ow" | grep -q 'if (take && (!gOnTV || !gTVWindow || gTVLocked)) take = NO;' || { echo "FAIL  SpringBoard takes the keyboard for a window there only while the pointer is there"; bad=1; }
-  fnf 'static void DMNativeStepBack(NSString *why) {' "$nw" | grep -q 'if (DM_EXT15) { MSBDDisplayWinStepBack(why); MSBExt15OwnWindowKeys(NO); }' || { echo "FAIL  the keyboard goes back to the apps when an app's window is the active one"; bad=1; }
+  fnf 'static void DMNativeStepBack(NSString *why) {' "$nw" | grep -q 'if (DM_DISPDESK) { MSBDDisplayWinStepBack(why); MSBDDeskKeys(NO); }' || { echo "FAIL  the keyboard goes back to the apps when an app's window is the active one"; bad=1; }
   # 5 asked on the display: the pointer there, and a click there a moment old
   grep -q '^BOOL MSBExt15AskedOnTV(void) { return gOnTV && gTVRoot && gTVWindow && !gTVLocked && CACurrentMediaTime() - gTVMenuClickAt <= 1.5; }$' "$ow" \
     || { echo "FAIL  asked on the display: the pointer is there and a click there is a moment old"; bad=1; }
@@ -52,10 +52,10 @@ check() {
     && [ "$(grep -c 'MSBDDisplayWinStepBack(@"a click on the display.s desktop");' "$W/take.txt")" = 1 ] || { echo "FAIL  the windows step back before a click on the display's desktop acts"; bad=1; }
   sed -n 2,3p "$W/take.txt" | tr -d '\n' | grep -q 'if (kind == XLayerKey) XDeskModKey(event);    if (kind == XLayerKey && MSBExt15MenuOpen()) return NO;' || { echo "FAIL  with a menu of ours open on the display the keys are the menu's"; bad=1; }
   # 7 a file drag there: where its picture rides, what it is over and where it lands are asked of the display first; a held press there opens no menu
-  grep -q '^    if (DM_EXT15) { UIView \*onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }' "$nw" || { echo "FAIL  a drag out of a window on the display rides on that display"; bad=1; }
-  fnf '__attribute__((noinline)) static void DMFinderDragMove(' "$nw" | grep -q '^    if (DM_EXT15 && MSBDDisplayDragMove(d, sp, option)) return;' || { echo "FAIL  a drag on the display asks the display what it is over"; bad=1; }
-  fnf 'static void DMFinderDragEnd(' "$nw" | grep -q '^    if (DM_EXT15 && MSBDDisplayDragEnd(d, sp, drop, option)) return;' || { echo "FAIL  a drag on the display ends on the display"; bad=1; }
-  awk '/^- \(void\)dm_dragPress:/{f=1} f{print} f && /^}/{exit}' "$nw" | grep -B3 '^                \[s dm_menuByHoldIn:v at:down\];' | tr -d '\n' | grep -q '#if MSBD_EXT15                if (DM_EXT15 && MSBDDisplayWinIs(s)) return;.*#endif                \[s dm_menuByHoldIn:v at:down\];' \
+  grep -q '^    if (DM_DISPDESK) { UIView \*onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }' "$nw" || { echo "FAIL  a drag out of a window on the display rides on that display"; bad=1; }
+  fnf '__attribute__((noinline)) static void DMFinderDragMove(' "$nw" | grep -q '^    if (DM_DISPDESK && MSBDDisplayDragMove(d, sp, option)) return;' || { echo "FAIL  a drag on the display asks the display what it is over"; bad=1; }
+  fnf 'static void DMFinderDragEnd(' "$nw" | grep -q '^    if (DM_DISPDESK && MSBDDisplayDragEnd(d, sp, drop, option)) return;' || { echo "FAIL  a drag on the display ends on the display"; bad=1; }
+  awk '/^- \(void\)dm_dragPress:/{f=1} f{print} f && /^}/{exit}' "$nw" | grep -B3 '^                \[s dm_menuByHoldIn:v at:down\];' | tr -d '\n' | grep -q '#if MSBD_EXT15                if (DM_DISPDESK && MSBDDisplayWinIs(s)) return;.*#endif                \[s dm_menuByHoldIn:v at:down\];' \
     || { echo "FAIL  a held press in a window on the display opens no menu (the secondary click does)"; bad=1; }
   # 8 what has to reach a window by what it shows goes through every window of ours, the ones on the display too; closing Finder's windows as well
   fnf 'static NSArray<DMNativeWindow *> *DMNativeWindowsEverywhere(void) {' "$nw" | tr -d '\n' | grep -q '#if MSBD_EXT15    return MSBDDisplayWinsWith(gNativeWindows);#else    return \[gNativeWindows copy\];#endif' \
@@ -85,18 +85,18 @@ mut() {   # mut NAME wd|nw|ow 'sed expression'
 mut in-the-ipads-list wd 's|    if (!mine) \[gDWList addObject:w\];|    if (!mine) [gNativeWindows addObject:w];|'
 mut the-ipads-active-window wd 's|^    gDWActive = w;$|    gDWActive = w; gNativeActive = w;|'
 mut ipad-window-taken-over wd 's|if (w.superview \|\| (gNativeWindows \&\& \[gNativeWindows indexOfObjectIdenticalTo:w\] != NSNotFound)) return NO;|if (w.superview) return NO;|'
-mut show-never-asks nw 's|^    if (DM_EXT15 \&\& MSBDDisplayWinShow(self)) return;.*$|    (void)0;|'
-mut minimize-asks-the-ipads-strip nw 's|^    if (DM_EXT15 \&\& MSBDDisplayWinMinimize(self, NO)) return;.*$|    (void)0;|'
-mut seam-outside-the-switch nw 's|^    if (DM_EXT15 \&\& MSBDDisplayWinClosed(self)) return;.*$|#endif\n    if (MSBDDisplayWinClosed(self)) return;\n#if MSBD_EXT15|'
-mut tv-touch-on-ipad-windows nw 's|^    if (DM_EXT15 \&\& t.window.screen \&\& t.window.screen != \[UIScreen mainScreen\]) return;.*$|    (void)0;|'
+mut show-never-asks nw 's|^    if (DM_DISPDESK \&\& MSBDDisplayWinShow(self)) return;.*$|    (void)0;|'
+mut minimize-asks-the-ipads-strip nw 's|^    if (DM_DISPDESK \&\& MSBDDisplayWinMinimize(self, NO)) return;.*$|    (void)0;|'
+mut seam-outside-the-switch nw 's|^    if (DM_DISPDESK \&\& MSBDDisplayWinClosed(self)) return;.*$|#endif\n    if (MSBDDisplayWinClosed(self)) return;\n#if MSBD_EXT15|'
+mut tv-touch-on-ipad-windows nw 's|^    if (t.window.screen \&\& t.window.screen != \[UIScreen mainScreen\]) { DMNativeTouchElsewhere(t); return; }.*$|    (void)0;|'
 mut windows-lost-with-the-display ow 's|^    MSBDDisplayWinsToIPad(why);.*$|    (void)0;|'
 mut keyboard-kept-after-leaving ow '/^static void XOwnWindowsPointerGone(void) {$/,/^}$/ s|    MSBExt15OwnWindowKeys(NO);||'
-mut keyboard-kept-under-an-app nw 's|^    if (DM_EXT15) { MSBDDisplayWinStepBack(why); MSBExt15OwnWindowKeys(NO); }|    if (DM_EXT15) { MSBDDisplayWinStepBack(why); }|'
+mut keyboard-kept-under-an-app nw 's|^    if (DM_DISPDESK) { MSBDDisplayWinStepBack(why); MSBDDeskKeys(NO); }|    if (DM_DISPDESK) { MSBDDisplayWinStepBack(why); }|'
 mut opened-window-steps-back ow 's|^        if (bare) MSBDDisplayWinStepBack(@"a click on the display.s desktop");.*$||; s|^        if (bare) MSBExt15OwnWindowKeys(YES);|        if (bare) { MSBDDisplayWinStepBack(@"a click on the display'"'"'s desktop"); MSBExt15OwnWindowKeys(YES); }|'
 mut menu-keys-taken-by-a-window ow 's|^    if (kind == XLayerKey \&\& MSBExt15MenuOpen()) return NO;.*$||'
-mut drag-picture-on-the-ipad nw 's|^    if (DM_EXT15) { UIView \*onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }.*$|    (void)0;|'
-mut drag-ends-on-the-ipad nw 's|^    if (DM_EXT15 \&\& MSBDDisplayDragEnd(d, sp, drop, option)) return;.*$|    (void)0;|'
-mut hold-menu-under-a-cursor nw 's|^                if (DM_EXT15 \&\& MSBDDisplayWinIs(s)) return;.*$|                (void)0;|'
+mut drag-picture-on-the-ipad nw 's|^    if (DM_DISPDESK) { UIView \*onDisplay = MSBDDisplayDragHost(d); if (onDisplay) return onDisplay; }.*$|    (void)0;|'
+mut drag-ends-on-the-ipad nw 's|^    if (DM_DISPDESK \&\& MSBDDisplayDragEnd(d, sp, drop, option)) return;.*$|    (void)0;|'
+mut hold-menu-under-a-cursor nw 's|^                if (DM_DISPDESK \&\& MSBDDisplayWinIs(s)) return;.*$|                (void)0;|'
 mut sizes-never-arrive-there nw '/^static void DMFinderSizeDone(/,/^}/ s|in DMNativeWindowsEverywhere())|in [gNativeWindows copy])|'
 mut text-file-opens-twice nw '/^static BOOL DMTextWindowOpen(/,/^}/ s|in DMNativeWindowsEverywhere())|in gNativeWindows)|'
 mut every-window-but-the-displays wd 's|^    return gDWList.count ? \[all arrayByAddingObjectsFromArray:gDWList\] : all;$|    return all;|'

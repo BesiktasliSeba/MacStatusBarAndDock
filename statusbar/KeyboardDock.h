@@ -95,6 +95,18 @@ static inline bool MSBDOwnBarUnderDockFloor(bool hardwareKeyboard, double barH, 
 static inline double MSBDKeyboardPillMeasure(double ownH, double remoteH) {
     return remoteH >= kMSBDInputBarMinH && remoteH > ownH ? remoteH : ownH;
 }
+// Stage Manager's record of a docked on-screen keyboard (MSBDStageManager.x gSMKeyboardShown) follows the keyboard's show, hide and frame notices.
+// A keyboard already on the screen that docks -- the floating one dragged to the bottom edge, a hardware keyboard on -- may send SpringBoard none of
+// them, only its new place (UIKit's position notice: 3 docked, 0 floating, 2 off the screen), and UIKit posts that one before its own record of the
+// keyboard changes. The place was then refused (no docked keyboard known) and never asked for again: the Dock stayed over the keyboard's bottom row
+// (iPadOS 16.7.7, 22 Dec). So when the two differ, UIKit's record is read a moment later. said: the place says docked; ours: our record; fromLook: ours
+// came from such a look; onScreen, f, g: UIKit's record (f as it holds it, g turned into the interface's space). 1: docked now, 0: no longer, -1: ours stays.
+static inline int MSBDKeyboardSMLook(bool said, bool ours, bool fromLook, bool onScreen, CGRect f, CGRect g, CGSize screen) {
+    if (said == ours) return -1;
+    bool docked = onScreen && MSBDKeyboardNoteDocked(f, g, screen);   // (never a hardware keyboard's bar, nor a place said with no keyboard up)
+    if (said) return docked ? 1 : -1;
+    return fromLook && !docked ? 0 : -1;   // (what a notice said is a notice's to take back)
+}
 // Stage Manager's in-app Dock hides for a software keyboard only while a real docked on-screen keyboard is up (smDockedShown, converted from the
 // fixed space on iPadOS 16/17/18 alike), the Dock itself does not hold that keyboard, and the Dock sits along the bottom edge where the full-width
 // keyboard covers it (another display's Dock is always at the bottom). With the Dock on the left or right edge on the iPad's screen (dockSide != 0),

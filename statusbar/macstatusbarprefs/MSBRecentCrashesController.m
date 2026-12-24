@@ -8,6 +8,7 @@
 #import <Preferences/PSSpecifier.h>
 #import "MSBRecentCrashesController.h"
 #import "../../common/CrashReporterRule.h"
+#include "../../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
 
 #define MSBD_CRASH_LOGS_DIR @"/var/mobile/Library/Logs/CrashReporter"
 #define MSBD_CRASH_PICK_PATH "/var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/OpenCrashReportPath.txt"
@@ -33,6 +34,7 @@
 	NSFileManager *fm = [NSFileManager defaultManager];
 	NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:MSBD_CRASH_LOGS_DIR error:nil] ?: @[];
 	NSMutableArray<NSDictionary *> *items = [NSMutableArray array];
+	NSSet<NSString *> *hidden = MSBDSystemHiddenAppNames();   // (D54: apps hidden with Face ID are not listed)
 
 	for (NSString *fn in names) {
 		if (![fn hasSuffix:@".ips"] && ![fn hasSuffix:@".ips.beta"]) continue;
@@ -52,6 +54,7 @@
 
 		NSString *bug = nil, *app = nil;
 		if (!MSBDCrashHeaderAcceptsBytes(head, (size_t)n, includeDaemons, nil, &bug, &app)) continue;
+		if (app.length && [hidden containsObject:app]) continue;
 		[items addObject:@{
 			@"path": full,
 			@"file": fn,

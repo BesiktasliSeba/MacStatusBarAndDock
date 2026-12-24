@@ -30,6 +30,12 @@ mutant() {   # $1 name, $2 perl substitution, $3 the header (SidebarRows18.h, el
 mutant "Dock before Desktop"        's/MSBD_SR18_DOCK: \@230/MSBD_SR18_DOCK: \@205/'
 mutant "switches after the pages"   's/\@"SSH_TOGGLE": \@100/\@"SSH_TOGGLE": \@250/'
 mutant "one group"                  's/return r == NSNotFound \? NSNotFound : r \/ 100;/return r == NSNotFound ? NSNotFound : 1;/'
+mutant "a place by its number"      's/if \(\[i isEqualToString:want\]\) \{ found = \(NSInteger\)s; times\+\+; \}/if (s == (NSUInteger)g.integerValue) { (void)i; (void)want; found = (NSInteger)s; times = 1; }/'
+mutant "a group without a place lost" 's/if \(times != 1\) \{ \[end addObject:g\]; continue; \}/if (times != 1) continue;/'
+mutant "a row twice taken"          's/if \(times != 1\)/if (times < 1)/'
+mutant "the model never compared"   's/if \(\(NSInteger\)sections\[s\].count != rowsShown\[s\].integerValue\) return NO;/;/'
+mutant "the gaps doubled"           's/gap > sectionBottom \? gap - sectionBottom : 0/gap/'
+mutant "Accessibility beside Bluetooth" 's/group == 3 \? \@"accessibility"/group == 3 ? \@"bluetooth"/'
 mutant "search case-sensitive"      's/NSCaseInsensitiveSearch \| //'
 mutant "search ignores the text"    's/if \(!t.length\) return YES;/return YES;/'
 mutant "prefix match only"          's/NSString \*first = \[path substringToIndex:cut\];/NSString *first = [path substringToIndex:MIN(path.length, (NSUInteger)11)];/'
@@ -45,5 +51,14 @@ mutant "the cards' edges swapped" 's/\*leading = minX > 0 \? minX : 0;/*leading 
 mutant "the switch jumps back"       's/return asked && sinceAsked >= 0 && sinceAsked < MSBD_SR18_SWITCH_WAIT \? want : actual;/return actual;/'
 mutant "the switch never gives in"   's/ && sinceAsked < MSBD_SR18_SWITCH_WAIT//'
 mutant "notices always General"     's/return swiftUIRoot && !inSidebar \?/return swiftUIRoot ?/' SettingsRoot.h
+mutant "Apple's row taken when there twice" 's/return times == 1 && \*count > 1;/return times >= 1 \&\& *count > 1;/'
+mutant "an empty card left"           's/return times == 1 && \*count > 1;/return times == 1;/'
+mutant "gone although our row is not there" 's/if \(!wanted \|\| !ourRow \|\| givenUp\)/if (!wanted || givenUp)/'
+mutant "gone although given up"       's/if \(!wanted \|\| !ourRow \|\| givenUp\)/if (!wanted || !ourRow)/'
+mutant "first or last without corners" 's/return corners \|\| \(item > 0 && item \+ 1 < count\);/return YES;/'
+mutant "sent on for ever"             's/return times >= MSBD_SR18_SEND_ON_MAX \? MSBDSR18GiveUp : MSBDSR18SendOn;/return MSBDSR18SendOn;/'
+mutant "Apple's page taken from ours" 's/if \(!rowGone \|\| ours\) return MSBDSR18Stay;/if (!rowGone) return MSBDSR18Stay;/'
+mutant "a link by the start of a name" 's/\[p hasPrefix:\[t\[1\] stringByAppendingString:\@"\/"\]\]/[p hasPrefix:t[1]]/'
+mutant "Pointer Control on the wrong page" 's/\@"AccessibilitySettingsController", \@"POINTER_CONTROL"/\@"PSGGeneralController", \@"POINTER_CONTROL"/'
 python3 -I sidebarrows18-wiring.py ..
 echo "PASS test-sidebarrows18.sh"

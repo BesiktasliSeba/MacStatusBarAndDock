@@ -233,10 +233,13 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
   B=$(cfn "$X" 'int MSBExt15EngineState(void) {'); has 'if (DMActiveEngine() == DMEngineAerial) return 1;' && has 'return gAerialGuardWaiting ? 2 : 0;' && ok "the engine's state is the active engine's (Aerial, another, undecided)" || no "the engine state is not the active engine's"
   # -- the crash guard, Settings, Report a Problem
   grep -qxF 'target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extend to External Display (Experimental)|the external display desktop' crashmap-rules.txt \
-    && grep -qxF 'file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h)$ extendDisplay15' crashmap-rules.txt && ok "the crash guard: a crash in the TV desktop turns its own switch off" || no "the crash guard has no rule for Ext15Desktop.m"
+    && grep -qxF 'file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h|Carry\.h)$ extendDisplay15' crashmap-rules.txt && ok "the crash guard: a crash in the TV desktop turns its own switch off" || no "the crash guard has no rule for Ext15Desktop.m"
   B=$(cat ../statusbar/macstatusbarprefs/MSBRootListController.m)
   has 'needsAerial = MSBDExt15SwitchDisabled(st);' && has 'if (needsAerial) [sw setProperty:@NO forKey:@"enabled"];' && has 'Extend to External Display needs the Aerial window engine.' \
     && ok "Settings: without Aerial the switches are disabled and one footer line says why" || no "Settings does not say the switch needs Aerial"
+  has 'preferenceSpecifierNamed:@"Arrangement"' && has '[s setProperty:@MSBD_TV_SIDE_KEY forKey:@"key"];' && has 'if (needsAerial) [s setProperty:@NO forKey:@"enabled"];' && ! has 'hold it at the top edge' \
+    && grep -qF 'CFPreferencesCopyValue(CFSTR(MSBD_TV_SIDE_KEY), CFSTR("com.besiktasliseba.macstatusbar")' ../statusbar/Ext15Carry.h && grep -qF 'tv.height / k, gCarrySide, 0.5, corner' ../statusbar/Ext15Carry.h \
+    && ok "Settings: Arrangement (Above, Below, Left, Right) is what the pointer's way over goes by" || no "the Arrangement setting does not reach the pointer"
   B=$(cat "$DS")
   [ "$(grep -c '    DMDispExt15Offer(items, os);' "$DS")" = 1 ] && has '{ NSMutableArray *more = [items mutableCopy]; DMDispExt15Offer(more, os); items = more; }' && has 'initWithTitle:@"Extend to External Display" enabled:(st == 1)' && has 'if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial Window Engine" enabled:NO handler:nil]];' \
     && ok "the Display menu (the switch off or not counting): Extend to External Display, greyed with its reason without Aerial, in both forms of the menu" || no "the Display menu does not offer the switch or its reason"

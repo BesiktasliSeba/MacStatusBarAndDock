@@ -92,4 +92,15 @@ static inline int MSBDInUseWay(int otherUp, int inUse, int firstOn) {
 // that stage until its next transition, and the TV's bar named the quit app for minutes.
 static inline int MSBDShownStageGone(int settled, int inModel, int drawnThere) { return settled && !inModel && !drawnThere; }
 
+// B1: a close or a minimize of one of several windows on another display. SpringBoard carries it out on its own record of that display (the windows
+// of the record less this one are the display's next stage); a record that lacks windows the display shows made it empty the display and raise.
+// missing: how many of the stage's windows the record lacks (negative: not readable). asked: the stage was asked for again, whole. looks: how often
+// the record was read since the press, or since that request (0.15 s apart: a transition still on its way writes the record at its end).
+enum { kMSBDTVRecordGo = 0, kMSBDTVRecordWait = 1, kMSBDTVRecordAsk = 2, kMSBDTVRecordLeave = 3 };
+static inline int DMSMTVRecordStep(int missing, int asked, int looks) {
+    if (missing <= 0) return kMSBDTVRecordGo;   // (all there, or not readable: SpringBoard's own action, as before)
+    if (!asked) return looks < 5 ? kMSBDTVRecordWait : kMSBDTVRecordAsk;
+    return looks < 20 ? kMSBDTVRecordWait : kMSBDTVRecordLeave;
+}
+
 #endif

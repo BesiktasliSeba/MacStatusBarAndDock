@@ -24,6 +24,9 @@ FN2=('static NSArray<NSString *> *DMRStripCollect(NSDictionary<NSString *, UIVie
 ONE2=('static CGRect DMRStripCardScreenRect(DMRStripCard *c) {')
 FN3=('static void DMRStripDragFollow(CGPoint p) {' 'static void DMRStripCardDragBegin(DMRStripCard *c, DMRStripPress *g) {' 'static void DMRStripCardDragReturn(NSString *why, BOOL gone) {'
      'static void DMRStripCardDragEnd(DMRStripPress *g) {' 'static void DMRStripPressed(DMRStripPress *g) {')
+TARGET='static void DMRStripSetDropTarget(BOOL on) {'
+GROWS='static BOOL DMRStripGrowsFromCard(DMRStripCard *c) {'
+LETGO='__attribute__((noinline)) static void DMRStripDragLetGo(CFTimeInterval now) {'
 MS='s/\[UIScreen mainScreen\]\.bounds\.size/TScreenSize()/g'
 
 run() {   # $1 RecentStrip.h, $2 work dir, $3 quiet: the number of failed checks (99: the code could not be cut out or built)
@@ -33,13 +36,18 @@ run() {   # $1 RecentStrip.h, $2 work dir, $3 quiet: the number of failed checks
   for h in "${BLK[@]}"; do [ -n "$(blk "$H" "$h")" ] || { echo "FAIL  $H: no \"$h\""; return 99; }; done
   for h in "${ONE1[@]}" "${ONE2[@]}"; do [ -n "$(line "$H" "$h")" ] || { echo "FAIL  $H: no line \"$h\""; return 99; }; done
   for h in "${FN1[@]}" "${FN2[@]}" "${FN3[@]}"; do [ -n "$(fn "$H" "$h")" ] || { echo "FAIL  $H: no \"$h\""; return 99; }; done
+  local dragg=0; grep -q '^static __weak UIGestureRecognizer \*gRStripDragG;' "$H" && dragg=1   # (the code before has none)
   { echo '@class DMRStripCard;'; range "$H" "$GLOB_A" "$GLOB_B"; } > "$d/rsd-glob.inc"
   for h in "${BLK[@]}"; do blk "$H" "$h"; done > "$d/rsd-decl.inc"
   { for h in "${ONE1[@]}"; do line "$H" "$h"; done; for h in "${FN1[@]}"; do fn "$H" "$h"; done; [ -n "$(line "$H" "$HOLDS")" ] && line "$H" "$HOLDS"
-    for h in "${FN2[@]}"; do fn "$H" "$h"; done; for h in "${ONE2[@]}"; do line "$H" "$h"; done; for h in "${FN3[@]}"; do fn "$H" "$h"; done; } | sed "$MS" > "$d/rsd-real.inc"
+    for h in "${FN2[@]}"; do fn "$H" "$h"; done; for h in "${ONE2[@]}"; do line "$H" "$h"; done; for h in "${FN3[@]}"; do fn "$H" "$h"; done
+    fn "$H" "$TARGET"
+    # (B103, B106: the code before them has neither function: its own expression and its tick's line stand in)
+    if [ -n "$(line "$H" "$GROWS")" ]; then line "$H" "$GROWS"; else echo "$GROWS return MSBDRStripGrowsOut(c && c.superview && !c.going, gRStripShown != MSBDRStripHidden, c.landing); }"; fi
+    if [ -n "$(fn "$H" "$LETGO")" ]; then fn "$H" "$LETGO"; else echo "$LETGO"; grep -m1 '^    if (gRStripDragWin && now - gRStripDragAt > 2.0)' "$H"; echo '}'; fi; } | sed "$MS" > "$d/rsd-real.inc"
   for dbg in 0 1; do
     clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
-          -DDEBUG=$dbg -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-const-variable -Wno-unused-but-set-variable -Werror=implicit-function-declaration \
+          -DDEBUG=$dbg -DRSD_DRAGG=$dragg -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-const-variable -Wno-unused-but-set-variable -Werror=implicit-function-declaration \
           -I"$d" -I. -framework UIKit -framework CoreGraphics -framework QuartzCore -o "$d/t$dbg" test-rstripdragout.m 2>"$d/cc$dbg.txt" \
       || { [ -n "$q" ] || cat "$d/cc$dbg.txt"; echo "FAIL  the real code did not build (DEBUG=$dbg)"; return 99; }
   done
@@ -75,6 +83,10 @@ if [ -z "$RSD_H" ]; then
   mtf "the held card left hidden when its drag ends as gone and it is still in the strip" 's/        if \(left && !left\.going\) \{ left\.landing = NO; left\.alpha = 1\.0; \}\n//'
   mtf "our own windows' card dragged out with its windows left out of its group (the drop takes them for gone: nothing comes out, the card left hidden)" 's/        if \(!groups\[k\]\) \{ groups\[k\] = \[NSMutableArray array\]; if \(!\[k isEqualToString:gRStripDraggingKey \?: \@""\]\) \[off addObject:k\]; \}/        if ([k isEqualToString:gRStripDraggingKey ?: \@""]) continue;\n        if (!groups[k]) { groups[k] = [NSMutableArray array]; [off addObject:k]; }/'
   mtf "the dragged card not counted for the strip's show (the last card's drag cut short by the strip stepping aside)" 's/laid \? \(int\)gRStripItems\.count \+ \(DMRStripDragHolds\(\) \? 1 : 0\) : 0/laid ? (int)gRStripItems.count : 0/'
+  mtf "B106: a window growing out of the hidden card a drag holds" 's/ && !c\.going && c\.alpha > 0\.01, gRStripShown/ \&\& !c.going, gRStripShown/'
+  mtf "B106: the faded cards back while the handle keeps the window up" 's/                if \(!w\.hidden && MSBReduceMotion\(\)\) return;[^\n]*\n//'
+  mtf "B103: a drag held still let go of by time" 's/    BOOL moving = g && [^\n]*\n/    BOOL moving = NO;\n/'
+  mtf "B103: a drop zone with no drag left open" 's/    if \(!gRStripDragWin && gRStripDropTarget\) DMRStripSetDropTarget\(NO\);\n//'
   mtf "the dragged card not counted for the strip's calm and layout (the last card's drag cut short)" 's/\(gRStripList\.count \|\| gRStripDropTarget \|\| DMRStripDragHolds\(\)\) && DMRStripCalm\(\)/(gRStripList.count || gRStripDropTarget) \&\& DMRStripCalm()/'
 fi
 [ $rc = 0 ] && echo "test-rstripdragout: all checks pass" || echo "test-rstripdragout: checks FAILED"

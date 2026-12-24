@@ -43,7 +43,7 @@ check "  ... a change: the override through DMDispWrite (the switch's old state 
    && fn '- (void)dm_useIPadConfirmed {' $D && grep -q 'int n = MSBDDispStoreUseIPad(_display);' \$W/fn && ! grep -q 'CFPreferencesSet' $D"
 check "  ... a dot and a reset arrow only on a row changed for this display; the Trash's reset says Default: On" \
   "fn '- (UIView *)dm_row:(const MSBDDispRow *)r all:(NSDictionary *)all enabled:(BOOL)enabled {' $D && grep -q 'BOOL changed = from == kMSBDDispFromOverride;' \$W/fn \
-   && grep -q 'dot.hidden = !changed;' \$W/fn && grep -q 'reset.hidden = !changed;' \$W/fn && grep -q 'NSString \*back = hasDef ? @MSBD_DISP_TEXT_DEFAULT_ON' \$W/fn"
+   && grep -q 'dot.hidden = !changed;' \$W/fn && grep -q 'reset.hidden = !changed;' \$W/fn && grep -q 'NSString \*back = hasDef ? (def ? @MSBD_DISP_TEXT_DEFAULT_ON : @MSBD_DISP_TEXT_DEFAULT_OFF)' \$W/fn"
 check "  ... it follows the displays domain and the iPad's own settings live (Settings' page and the window follow each other)" \
   "fn '- (void)dm_follow:(BOOL)on {' $D && grep -q 'MSBD_DISP_NOTIFY, \"com.besiktasliseba.macstatusbar/prefsChanged\", \"com.besiktasliseba.dockmagnification/prefsChanged\"' \$W/fn \
    && grep -q '\[weakSelf dm_reload\];' \$W/fn"

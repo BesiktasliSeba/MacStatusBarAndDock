@@ -305,11 +305,38 @@ static inline BOOL MSBDMLRemoveRow(id list, id spec) {
     MSBDMLSyncGroupsAndReload(list);
     return YES;
 }
+// ---- Settings' own group of updates ----
+// When an app is installed or removed, Settings takes app rows out and puts others in between one -beginUpdates and -endUpdates of the table
+// (-displayIdentifiersChanged, -refresh3rdPartyBundles, the block of -reloadAsyncSpecifiersWithCompletion:; read on 16.7.7 and 17.5.1). The guard
+// below took such an insert over while the list was behind one of Settings' pages, and its reload in the middle of the group made the table count
+// the rows twice: "invalid number of rows", Settings aborted (16.6, Preferences-2026-12-23-175209.ips). Inside a group the rows are Settings' own
+// to put in; only a list that was out of step before the group began is still put right by the guard. MacSettings.x tells of both ends of a group.
+static const void *kMSBDMLUpdatesKey = &kMSBDMLUpdatesKey;   // (on the table: how many groups are open, 0 = none)
+static const void *kMSBDMLUpdatesOffKey = &kMSBDMLUpdatesOffKey;   // (on the table: the list was out of step when the outermost one began)
+static inline NSInteger MSBDMLUpdatesOpen(id table) { return table ? [objc_getAssociatedObject(table, kMSBDMLUpdatesKey) integerValue] : 0; }
+static inline void MSBDMLUpdatesBegin(id list, id table) {   // (before Apple's -beginUpdates)
+    if (!table) return;
+    NSInteger open = MSBDMLUpdatesOpen(table);
+    if (!open) {
+        NSInteger groups = MSBDMLGroupCount(MSBDMLCellTypes(list, MSBDMLLive(list)));
+        BOOL off = MSBDMLCachedGroupCount(list) != groups || MSBDMLTableSections(list) != groups;
+        objc_setAssociatedObject(table, kMSBDMLUpdatesOffKey, off ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    objc_setAssociatedObject(table, kMSBDMLUpdatesKey, @(open + 1), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static inline void MSBDMLUpdatesEnd(id table) {   // (before Apple's -endUpdates)
+    NSInteger open = MSBDMLUpdatesOpen(table);
+    if (open > 0) objc_setAssociatedObject(table, kMSBDMLUpdatesKey, open > 1 ? @(open - 1) : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static inline BOOL MSBDMLInSettingsUpdate(id list) {
+    id t = MSBDMLTableObject(list);
+    return MSBDMLUpdatesOpen(t) > 0 && ![objc_getAssociatedObject(t, kMSBDMLUpdatesOffKey) boolValue];
+}
 // Guard for MacSettings' insertContiguousSpecifiers:atIndex:animated: hook: if _groups or _table has drifted from _specifiers (or the
 // table is not yet mounted/laid out), splice the batch directly and sync via createGroupIndices + reload instead of letting %orig run
 // UITableView endUpdates into an Invalid_Number_Of_Sections abort. Returns YES when handled here, NO when safe to call %orig.
 static inline BOOL MSBDMLInsertBatchIfDrifted(id list, NSArray *specs, NSInteger index) {
-    if (!list || !specs.count) return NO;
+    if (!list || !specs.count || MSBDMLInSettingsUpdate(list)) return NO;
     NSArray *live = MSBDMLLive(list);
     if (![live isKindOfClass:[NSMutableArray class]]) return NO;
     NSArray<NSNumber *> *types = MSBDMLCellTypes(list, live);

@@ -6,7 +6,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = MacStatusBarSettings
 
-MacStatusBarSettings_FILES = StatusBarSettingsRow.x SidebarRows18.x MSBDSettingsProbe.m
+MacStatusBarSettings_FILES = StatusBarSettingsRow.x SidebarRows18.x SidebarModel18.m SidebarHide18.m MSBDSettingsProbe.m
 MacStatusBarSettings_CFLAGS = -fobjc-arc
 MacStatusBarSettings_FRAMEWORKS = UIKit
 MacStatusBarSettings_PRIVATE_FRAMEWORKS = Preferences

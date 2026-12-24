@@ -2254,9 +2254,10 @@ static BOOL DMKeyboardHostIsContainer(UIView *v) {
 // Spotlight's full keyboard was up (Show Keyboard, a hardware keyboard attached), so the Keyboard Button's pill tidy took that window for "the
 // pill alone" and shrank it, the keyboard in it, into the status bar a moment after it came (M1 15.6.1, 28 Oct, 1.7.0). UIKit keeps the
 // keyboard that is on the screen, whichever process shows it, in every process: _UIRemoteKeyboards' current state (the keyboard arbiter's last
-// change: on screen, its frame in the screen's fixed space). Only the pill's decision reads it (KeyboardDock.h MSBDKeyboardPillMeasure). Kill
-// switch /tmp/msb-kbremote-off (debug builds).
-static CGFloat DMRemoteKeyboardHeight(void) {
+// change: on screen, its frame in the screen's fixed space). The pill's decision reads it (KeyboardDock.h MSBDKeyboardPillMeasure), and Stage
+// Manager's when only a keyboard's place changed (MSBDKeyboardSMLook). Kill switch /tmp/msb-kbremote-off (debug builds).
+// NO: no keyboard on the screen, or not readable. f: the frame as it holds it, g: turned into the interface's space.
+static BOOL DMRemoteKeyboardRects(CGRect *fOut, CGRect *gOut) {
     static Class rk; static int ok = -1;
     if (ok < 0) {
         rk = objc_getClass("_UIRemoteKeyboards"); Class ci = objc_getClass("_UIKeyboardChangedInformation");
@@ -2267,13 +2268,19 @@ static CGFloat DMRemoteKeyboardHeight(void) {
             && [DMSMSigOfMethod(on) isEqualToString:DMSMExpect(@encode(BOOL), NULL)] && [DMSMSigOfMethod(pos) isEqualToString:DMSMExpect(@encode(CGRect), NULL)];
         if (!ok) DMLog(@"[kbfix] UIKit's record of other processes' keyboards is not as read on 15.6.1: only SpringBoard's own keyboard hosts are measured");
     }
-    if (!ok || DMTestFlag("/tmp/msb-kbremote-off")) return 0.0;
+    if (!ok || DMTestFlag("/tmp/msb-kbremote-off")) return NO;
     id shared = ((id (*)(id, SEL))objc_msgSend)((id)rk, NSSelectorFromString(@"sharedRemoteKeyboards"));
     id st = shared ? ((id (*)(id, SEL))objc_msgSend)(shared, NSSelectorFromString(@"currentState")) : nil;
-    if (!st || ![st isKindOfClass:objc_getClass("_UIKeyboardChangedInformation")] || !((BOOL (*)(id, SEL))objc_msgSend)(st, NSSelectorFromString(@"keyboardOnScreen"))) return 0.0;
-    CGRect f = ((CGRect (*)(id, SEL))objc_msgSend)(st, NSSelectorFromString(@"keyboardPosition"));
+    if (!st || ![st isKindOfClass:objc_getClass("_UIKeyboardChangedInformation")] || !((BOOL (*)(id, SEL))objc_msgSend)(st, NSSelectorFromString(@"keyboardOnScreen"))) return NO;
     UIScreen *screen = [UIScreen mainScreen];
-    CGRect g = [screen.fixedCoordinateSpace convertRect:f toCoordinateSpace:screen.coordinateSpace];
+    *fOut = ((CGRect (*)(id, SEL))objc_msgSend)(st, NSSelectorFromString(@"keyboardPosition"));
+    *gOut = [screen.fixedCoordinateSpace convertRect:*fOut toCoordinateSpace:screen.coordinateSpace];
+    return YES;
+}
+static CGFloat DMRemoteKeyboardHeight(void) {
+    UIScreen *screen = [UIScreen mainScreen];
+    CGRect f = CGRectZero, g = CGRectZero;
+    if (!DMRemoteKeyboardRects(&f, &g)) return 0.0;
     return MSBDKeyboardNoteOnScreen(f, g, screen.bounds.size).size.height;   // (KeyboardDock.h: whichever of the two lies on the screen; 0 when neither)
 }
 static CGFloat DMMeasureKeyboardHosts(CGFloat *barLevelOut, NSString **hostDebugOut, UIWindow **medusaOut, UIWindow **aerialOut, UIView **mwOut) {
@@ -2642,7 +2649,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block);
 // request's link and actions); NO, it goes on as without a TV.
 static BOOL DMOpenOnTVDesktop(NSString *bundleID, NSString *originName, id options, id result, BOOL hasWindow, BOOL windowable) {
     int route = MSBExt15OpenRoute(bundleID, originName, hasWindow, windowable);
-    if (route && DMCallCompletion(result)) {
+    if (route && DMAnswerOpenOnceRunning(result, bundleID)) {
         DMLog([NSString stringWithFormat:@"[workspace] open request for %@ from %@: on the TV desktop (%d)", bundleID, originName, route]);
         MSBExt15OpenOnTV(bundleID, originName, route);
         NSURL *url = DMPayloadURL(options);
@@ -2715,7 +2722,7 @@ BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
 #endif
     DMLog([NSString stringWithFormat:@"[workspace] open request for %@ (%@) from %@ (%@)", bundleID, NSStringFromClass([request class]), originName ?: NSStringFromClass([origin class]), background ? @"a background launch: left alone"
         : ((hasWindow || windowable) && locked ? @"locked: SpringBoard's own open, for the unlock" : (hasWindow ? @"its window comes forward" : (windowable ? @"opens as a window" : @"left alone")))]);
-    if (bundleID.length && MSBDSBOpenToWindow(background, gForceFullScreenLaunch, locked, hasWindow, windowable) && DMCallCompletion(result)) {
+    if (bundleID.length && MSBDSBOpenToWindow(background, gForceFullScreenLaunch, locked, hasWindow, windowable) && DMAnswerOpenOnceRunning(result, bundleID)) {
         DMWindowedLaunch(bundleID);   // an existing window is shown, otherwise the app opens as a window (Open Apps as Windows)
         DMCoverSheetPutAway(bundleID);
         // Keyboard Phase (iPad 2, iOS 16): a Spotlight result (Return with a hardware keyboard, or a tap) that opens an app with a window left Spotlight
@@ -3497,6 +3504,7 @@ MSBD_INTERNAL double MSBDWin_DMProcessAge(void) { return DMProcessAge(); }
 #if DEBUG
 MSBD_INTERNAL CGFloat MSBDWin_DMRemoteKeyboardHeight(void) { return DMRemoteKeyboardHeight(); }
 #endif
+MSBD_INTERNAL BOOL MSBDWin_DMRemoteKeyboardRects(CGRect *f, CGRect *g) { return DMRemoteKeyboardRects(f, g); }
 MSBD_INTERNAL void MSBDWin_DMRunHeldForBack(void) { DMRunHeldForBack(); }
 MSBD_INTERNAL NSString *MSBDWin_DMSMNewestKeyIn(id stage) { return DMSMNewestKeyIn(stage); }
 MSBD_INTERNAL UIScreen *MSBDWin_DMSMScreenOfSize(CGSize size) { return DMSMScreenOfSize(size); }

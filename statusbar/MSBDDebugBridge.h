@@ -1551,6 +1551,7 @@ typedef struct {
 @end
 @interface DMShiftBakeRecognizer : UIGestureRecognizer <UIGestureRecognizerDelegate>
 @property (nonatomic) CGPoint start;
+@property (nonatomic, weak) UITouch *down;   // (the press resting on it, DMAutoHidePressHolds)
 @end
 @interface DMTVStripHover : NSObject
 + (instancetype)shared;

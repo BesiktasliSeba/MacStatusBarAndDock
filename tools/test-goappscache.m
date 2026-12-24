@@ -27,6 +27,13 @@
 @implementation MockAppProxy
 @end
 
+static NSArray *gFaceIDHidden;   // (D54: the apps iPadOS 18 hides, common/HiddenApps.h)
+@interface APApplication : NSObject
+@end
+@implementation APApplication
++ (NSArray *)hiddenApplications { return gFaceIDHidden ?: @[]; }
+@end
+
 static int gLSQueryCount = 0;
 static int gExtraAppInstalled = 0;
 static NSArray *MockAllInstalledApps(id self, SEL _cmd) {
@@ -112,6 +119,23 @@ int main(void) {
         [[NSNotificationCenter defaultCenter] postNotificationName:UIApplicationWillEnterForegroundNotification object:nil];
         [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.02]];
         Check(gLSQueryCount == afterDeallocBeforeNote, "dealloc removes foreground observer (no retain cycle or leaked observer)");
+
+        // (D54: apps hidden with Face ID are neither offered nor shown as chosen, and a change here keeps a chosen one at its place in what is stored)
+        CFPreferencesSetValue(CFSTR("goApps"), (__bridge CFPropertyListRef)@[@"com.test.app00", @"com.test.app03", @"com.test.app01"], kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSetValue(CFSTR("goAppsOrdered"), kCFBooleanTrue, kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        gExtraAppInstalled = 0;
+        gFaceIDHidden = @[@"com.test.app03", @"com.test.app05", @"com.minh-ton.Reynard"];
+        usleep(1100 * 1000);   // (iPadOS's list is asked at most once a second)
+        @autoreleasepool {
+            MSBGoAppsController *vc = [MSBGoAppsController new];
+            [vc loadView];
+            [vc viewDidLoad];
+            Check([[vc testChosen] isEqual:(@[@"com.test.app00", @"com.test.app01"])], "a chosen app that is hidden has no row");
+            Check(![[vc testOthers] containsObject:@"com.test.app05"] && ![[vc testOthers] containsObject:@"com.test.app03"] && ![[vc testOthers] containsObject:@"com.minh-ton.Reynard"] && [vc testOthers].count == 6, "a hidden app is not offered");
+            [vc tableView:(UITableView *)vc.view commitEditingStyle:UITableViewCellEditingStyleInsert forRowAtIndexPath:[NSIndexPath indexPathForRow:0 inSection:1]];
+            NSArray *stored = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("goApps"), kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+            Check([stored isEqual:(@[@"com.test.app00", @"com.test.app03", @"com.test.app01", @"com.test.app02"])], "adding an app keeps the hidden one stored at its place");
+        }
 
         CFPreferencesSetValue(CFSTR("goApps"), NULL, kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         CFPreferencesSetValue(CFSTR("goAppsOrdered"), NULL, kGADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);

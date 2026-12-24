@@ -245,7 +245,7 @@ MSBD_INTERNAL id MSBDWinCore_DMSwitcherDefaults(void);
 MSBD_INTERNAL BOOL MSBDWinCore_DMSMStageManagerOnNow(void);
 MSBD_INTERNAL void MSBDWinCore_DMSyncWindowsForLibraryBody(void);
 MSBD_INTERNAL void MSBDWinCore_DMToggleWindowsForward(void);
-MSBD_INTERNAL BOOL MSBDWinCore_DMCallCompletion(id block);
+MSBD_INTERNAL BOOL MSBDWinCore_DMAnswerOpenOnceRunning(id block, NSString *bundleID);
 MSBD_INTERNAL BOOL (*MSBDWinCore_gForceFullScreenLaunch_ref(void));
 MSBD_INTERNAL void MSBDWinCore_DMMinimizeWindow(UIView *window);
 MSBD_INTERNAL void MSBDWinCore_DMMinimizeStage(UIView *stage);
@@ -598,7 +598,7 @@ MSBD_INTERNAL void MSBDWinCore_DMSnapForgetSMFront(void);
 #define DMSMStageManagerOnNow MSBDWinCore_DMSMStageManagerOnNow
 #define DMSyncWindowsForLibraryBody MSBDWinCore_DMSyncWindowsForLibraryBody
 #define DMToggleWindowsForward MSBDWinCore_DMToggleWindowsForward
-#define DMCallCompletion MSBDWinCore_DMCallCompletion
+#define DMAnswerOpenOnceRunning MSBDWinCore_DMAnswerOpenOnceRunning
 #define gForceFullScreenLaunch (*MSBDWinCore_gForceFullScreenLaunch_ref())
 #define DMMinimizeWindow MSBDWinCore_DMMinimizeWindow
 #define DMMinimizeStage MSBDWinCore_DMMinimizeStage

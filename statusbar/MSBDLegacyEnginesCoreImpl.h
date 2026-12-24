@@ -169,6 +169,7 @@ MSBD_INTERNAL int MSBDLegCore_DMAppSizeOf(NSString *bundle) { return DMAppSizeOf
 MSBD_INTERNAL CGRect MSBDLegCore_DMNewWindowFrame(void) { return DMNewWindowFrame(); }
 MSBD_INTERNAL CGRect MSBDLegCore_DMOpeningWindowFrameFor(NSString *bundle) { return DMOpeningWindowFrameFor(bundle); }
 MSBD_INTERNAL __typeof__(gFitGroup) *MSBDLegCore_gFitGroup_ref(void) { return &gFitGroup; }
+MSBD_INTERNAL __typeof__(gPrewarmQuitSet) *MSBDLegCore_gPrewarmQuitSet_ref(void) { return &gPrewarmQuitSet; }
 MSBD_INTERNAL __typeof__(gFitSlots) *MSBDLegCore_gFitSlots_ref(void) { return &gFitSlots; }
 MSBD_INTERNAL void MSBDLegCore_DMFitGroupForget(NSString *bundleID) { DMFitGroupForget(bundleID); }
 MSBD_INTERNAL void MSBDLegCore_DMAssignDefaultSlots(void) { DMAssignDefaultSlots(); }
@@ -267,6 +268,9 @@ MSBD_INTERNAL CGFloat MSBDLegCore_DMAutoHideShiftOf(UIView *stage) { return DMAu
 MSBD_INTERNAL NSString *MSBDLegCore_DMSMStatePath(void) { return DMSMStatePath(); }
 MSBD_INTERNAL void MSBDLegCore_DMSMStateWrite(void) { DMSMStateWrite(); }
 MSBD_INTERNAL void MSBDLegCore_DMSMMinimizedLook(void) { DMSMMinimizedLook(); }
+MSBD_INTERNAL void MSBDLegCore_DMSMSeenLook(BOOL now) { DMSMSeenLook(now); }
+MSBD_INTERNAL void MSBDLegCore_DMSMClosedLook(NSString *app) { DMSMClosedLook(app); }
+MSBD_INTERNAL void MSBDLegCore_DMSMClosedPlaceForgetApp(NSString *bundle, NSString *why) { DMSMClosedPlaceForgetApp(bundle, why); }
 MSBD_INTERNAL UIView *MSBDLegCore_DMSMDockIconViewFor(NSString *bundle) { return DMSMDockIconViewFor(bundle); }
 MSBD_INTERNAL UIView *MSBDLegCore_DMSMDockViewForTarget(void) { return DMSMDockViewForTarget(); }
 MSBD_INTERNAL id MSBDLegCore_DMSMStageOf(NSString *key) { return DMSMStageOf(key); }

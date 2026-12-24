@@ -63,6 +63,8 @@
 #include "AsidReading.h"                   // (System Address-Space Health: one reading per request from Settings, AsidRequest)
 #endif
 #include "../../statusbar/SMSwitchOn.h"     // (DMSMConsentFrom: the Stage Manager consent values)
+#include "../../common/InstallAnyway.h"    // (Install Anyway in Finder, 1.9.4: the request, the part's files, the permit; Mac-tested)
+#include <pwd.h>
 #include "../../common/DriveEject.h"       // (a drive ejected for Finder: the request, its checks, msbdeject's run and the answer, Mac-tested)
 #include "../../common/MacPointerStatus.h"   // (1.8.8.2: Settings > Pointer's Restart Pointer: which process, how often; Mac-tested)
 #include "../../common/ICleaner.h"         // (iCleaner in Finder, 1.8.5: the request, iCleaner's run and the answer, Mac-tested)
@@ -214,8 +216,9 @@ static NSString *gPrefsDaemons = nil;   // (the cfprefsd processes this helper's
 static char gSelfPath[PATH_MAX] = "/var/jb/usr/libexec/sshtoggled";
 // The work that can be asked for, and is still to be done (a request waiting out its 2 s burst limit, or a package transaction): it is done again
 // after starting over too, whoever notices the restart first (the 10 s check included).
-enum { kWorkEngines = 1, kWorkLines = 2, kWorkSSH = 4, kWorkEject = 8, kWorkIClean = 16, kWorkWebApp = 32 };
+enum { kWorkEngines = 1, kWorkLines = 2, kWorkSSH = 4, kWorkEject = 8, kWorkIClean = 16, kWorkWebApp = 32, kWorkInstall = 64 };
 static unsigned gPendingWork = 0;
+static volatile int gInstallBusy = 0; // (Install Anyway is made ready on its own queue, section 5b: the same)
 static volatile int gEjectBusy = 0;   // (an eject is under way on its own queue, section 5: never started over meanwhile -- the eject and its answer would be lost)
 // (an iCleaner clean is under way, section 6: it runs in a process of its own, which answers by itself, so it never holds a start-over back -- it has
 //  no time limit, and requests read meanwhile from this process's old settings were lost or applied stale until it ended, for good if it hung. The
@@ -236,7 +239,7 @@ static void StartOverIfPrefsDaemonRestarted(unsigned work) {
     NSString *now = PrefsDaemonSignature();
     if (!now.length || [now isEqualToString:gPrefsDaemons]) return;
     // (an eject is under way: started over once it is done -- its end asks again, and so do the next request and the 10 s check)
-    if (gEjectBusy) { gWorkWhileBusy |= work; return; }
+    if (gEjectBusy || gInstallBusy) { gWorkWhileBusy |= work; return; }
     work |= gPendingWork | gWorkWhileBusy;
     gWorkWhileBusy = 0;
     NSMutableArray *kinds = [NSMutableArray array];
@@ -246,6 +249,7 @@ static void StartOverIfPrefsDaemonRestarted(unsigned work) {
     if (work & kWorkEject) [kinds addObject:@"eject"];
     if (work & kWorkIClean) [kinds addObject:@"iclean"];
     if (work & kWorkWebApp) [kinds addObject:@"webapp"];
+    if (work & kWorkInstall) [kinds addObject:@"install"];
     NSString *resume = kinds.count ? [kinds componentsJoinedByString:@","] : @"none";
     pid_t clean = gICleanBusy ? gICleanPid : 0;   // (a clean under way goes on in its own process: the fresh process waits for it)
     char cleanPid[16]; snprintf(cleanPid, sizeof cleanPid, "%d", (int)clean);
@@ -1851,6 +1855,7 @@ static void ForgetCCAutoAddWhereShown(void) {
 }
 // Removal (the prerm, not on an upgrade): everything we changed is given back -- the engines' own settings, our Choicy entries for the engines,
 // BigSurCenter (1.8.0) and the lines, the libraries we renamed for iCleaner Pro -- and our lines' own .disabled files go (dpkg does not know them).
+static void InstallPartOut(NSString *why);   // (section 5b)
 static void Uninstall(void) {
     ELog(@"removal: giving everything back");
     // Spotlight: the rows of tweak settings we donated into Settings' index are deleted by the running SpringBoard (statusbar/SpotlightFiles.x,
@@ -1870,6 +1875,7 @@ static void Uninstall(void) {
     GiveBackPointerAnimations(@"removal");   // (after the running SpringBoard's own give-back, posted above: whichever comes first, the other finds nothing to do)
     GiveBackOptPerf(@"removal");
     ForgetPrewarmPrefs(@"removal");
+    InstallPartOut(@"removal");
     TGGiveBack(@"removal");   // (Keep Tailspin Off: our false in com.apple.da taken away, TailspinDaemon.h)
     NSString *status = DpkgStatus();
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) {
@@ -1999,6 +2005,180 @@ static void EjectRequest(NSString *why) {
             });
         }
     });
+}
+
+// ---- 5b. Install Anyway for Finder (1.9.4; common/InstallAnyway.h, installanyway/) -----------------------------------------------------------------
+// An app made for a newer iPadOS, or for other models: the user was told, and chose Install Anyway. Here: the request read and taken away at once;
+// at the first one the part is copied into the tweak folder with installd's filter, and installd, once it has nothing to do, started again so it is
+// loaded (never again for later ones); then the permit for that one app and version, for ten minutes at most, gone when Finder says the install has
+// ended. A start mark found (the part did not get through a start) keeps all of it off until the switch in Settings is turned off and on. The switch
+// off, a removal and a downgrade take everything of it out again. Nobody who never chooses Install Anyway has anything of ours in installd.
+#define INSTALLD "/usr/libexec/installd"
+#define PARTSDIR "/var/jb/usr/lib/MacStatusBarAndDock"
+static dispatch_queue_t gInstallQueue;
+static BOOL gInstallAgain = NO;
+static unsigned gInstallPermits = 0;   // (main queue: the last permit's number, so an older one's end leaves a newer one alone)
+static const char *const gInstallMarks[2] = { MSBD_IA_MARK_DIR, MSBD_IA_MARK_DIR2 };
+static void InstallWriteAnswer(NSString *rid, NSString *line) {
+    mkdir(ESTATEDIR, 0755);
+    NSData *d = MSBDEjectAnswerData(rid, line);
+    char tmp[] = ESTATEDIR "/.install-anyway-answer.XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) return;
+    BOOL ok = write(fd, d.bytes, d.length) == (ssize_t)d.length;
+    fchmod(fd, 0644); close(fd);
+    if (!ok || rename(tmp, kMSBDInstallAnswerFile) != 0) { unlink(tmp); return; }
+    notify_post(kMSBDInstallAnswerName);
+}
+static pid_t InstalldPid(uid_t *user) {
+    int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 }; size_t len = 0; pid_t found = 0;
+    if (sysctl(mib, 4, NULL, &len, NULL, 0) != 0 || !len) return 0;
+    len += len / 8;
+    struct kinfo_proc *procs = malloc(len);
+    if (!procs || sysctl(mib, 4, procs, &len, NULL, 0) != 0) { free(procs); return 0; }
+    for (size_t i = 0; i < len / sizeof *procs && !found; i++) {
+        char path[1024];
+        if (procs[i].kp_proc.p_pid <= 1 || strncmp(procs[i].kp_proc.p_comm, "installd", sizeof procs[i].kp_proc.p_comm) != 0) continue;
+        if (proc_pidpath(procs[i].kp_proc.p_pid, path, sizeof path) <= 0 || strcmp(path, INSTALLD) != 0) continue;
+        found = procs[i].kp_proc.p_pid; if (user) *user = procs[i].kp_eproc.e_pcred.p_ruid;
+    }
+    free(procs);
+    return found;
+}
+// installd's work so far (processor time and bytes read and written), to see whether it is installing something; NO when it can't be told.
+static BOOL InstalldWork(pid_t pid, uint64_t *work) {
+    struct rusage_info_v2 r; memset(&r, 0, sizeof r);
+    if (proc_pid_rusage(pid, RUSAGE_INFO_V2, &r) != 0) return NO;
+    *work = r.ri_user_time + r.ri_system_time + r.ri_diskio_bytesread + r.ri_diskio_byteswritten;
+    return YES;
+}
+static BOOL InstalldIdle(pid_t pid) {   // three quiet seconds in a row, looked for during kMSBDInstallIdleWait
+    int quiet = 0; uint64_t before = 0, now = 0;
+    if (!InstalldWork(pid, &before)) return kill(pid, 0) != 0;
+    for (int i = 0; i < (int)kMSBDInstallIdleWait && quiet < 3; i++) {
+        sleep(1);
+        if (!InstalldWork(pid, &now)) return kill(pid, 0) != 0;   // (it ended by itself: nothing under way)
+        quiet = now - before < 100000 ? quiet + 1 : 0;
+        before = now;
+    }
+    return quiet >= 3;
+}
+static int InstallPartState(pid_t *pid) {   // what the part said last, and from which installd
+    int t = 0; uint64_t v = 0;
+    if (notify_register_check(MSBD_IA_STATE, &t) == NOTIFY_STATUS_OK) { notify_get_state(t, &v); notify_cancel(t); }
+    *pid = (pid_t)(v >> 8);
+    return (int)(v & 0xff);
+}
+// The folder installd keeps the start mark in: its own user's. Never through a link; mobile owns the folder above.
+static void InstallMarkFolder(uid_t user) {
+    mkdir(MSBD_IA_MARK_DIR, 0755);
+    int fd = open(MSBD_IA_MARK_DIR, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) return;
+    fchown(fd, user, user); fchmod(fd, 0755); close(fd);
+}
+static void InstallPartOut(NSString *why) {
+    BOOL there = MSBDInstallPartInPlace(@TWEAKDIR);
+    unlink(MSBD_IA_PERMIT);
+    MSBDInstallPartRemove(@TWEAKDIR);
+    MSBDInstallMarksRemove(gInstallMarks, 2);
+    rmdir(MSBD_IA_MARK_DIR);
+    if (there) ELog(@"install anyway: taken out of installd (%@); the one running keeps it, without a permit, until it ends by itself", why);
+}
+// The part in installd and up: "ok", or why not. Off the main queue.
+static NSString *InstallPartReady(void) {
+    if (MSBDIAMarkFound(gInstallMarks, 2)) { MSBDInstallPartRemove(@TWEAKDIR); return @"off: the part did not get through its last start"; }
+    if (!TweakFolderIsSane()) return @"error: the tweak folder is not as expected";
+    uid_t user = 33;   // (_installd's, on every iPadOS so far; its own process says it where one runs)
+    struct passwd *pw = getpwnam("_installd"); if (pw) user = pw->pw_uid;
+    pid_t pid = InstalldPid(&user), said = 0; int state = InstallPartState(&said);
+    if (MSBDInstallPartCurrent(@PARTSDIR, @TWEAKDIR) && (!pid || (pid == said && state == MSBD_IA_UP))) return @"ok";   // (not running: the next start loads it)
+    if (pid && !InstalldIdle(pid)) return @"busy: an install is under way";
+    InstallMarkFolder(user);
+    if (!MSBDInstallPartPut(@PARTSDIR, @TWEAKDIR)) { MSBDInstallPartRemove(@TWEAKDIR); return @"error: the part could not be copied"; }
+    pid_t old = InstalldPid(NULL);
+    if (old) { kill(old, SIGTERM); for (int i = 0; i < 50 && InstalldPid(NULL) == old; i++) usleep(100000); }
+    char *start[] = { LAUNCHCTL, "kickstart", "system/com.apple.mobile.installd", NULL };
+    int rc = run(start);
+    BOOL news = NO;
+    for (int i = 0; i < (int)(kMSBDInstallUpWait * 10) && !news; i++) {
+        usleep(100000);
+        pid_t before = said;
+        state = InstallPartState(&said);
+        news = said && said != old && (said != before || state != MSBD_IA_UP || kill(said, 0) == 0);
+        if (rc != 0 && i > 20 && !InstalldPid(NULL)) break;   // (it could not be started from here: it starts with the install, and loads the part then)
+    }
+    if (MSBDIAMarkFound(gInstallMarks, 2)) { MSBDInstallPartRemove(@TWEAKDIR); return @"off: the part did not get through its start"; }
+    if (news && state == MSBD_IA_UP) return @"ok";
+    if (!news && rc != 0 && !InstalldPid(NULL)) return @"ok: loaded with the next start";
+    MSBDInstallPartRemove(@TWEAKDIR);   // (nothing of ours stays where it does nothing)
+    return [NSString stringWithFormat:@"error: the part is not up in installd (%d)", news ? state : 0];
+}
+static BOOL InstallPermit(NSString *app, NSString *version) {
+    char text[512], tmp[] = ESTATEDIR "/.install-anyway.XXXXXX";
+    int n = MSBDIAPermitText(text, sizeof text, app.UTF8String, version.UTF8String, time(NULL) + MSBD_IA_PERMIT_SECONDS);
+    mkdir(ESTATEDIR, 0755);
+    int fd = n ? mkstemp(tmp) : -1;
+    if (fd < 0) return NO;
+    BOOL ok = write(fd, text, (size_t)n) == n;
+    fchmod(fd, 0644); close(fd);
+    if (!ok || rename(tmp, MSBD_IA_PERMIT) != 0) { unlink(tmp); return NO; }
+    return YES;
+}
+static BOOL InstallSwitchOn(void) {   // (off for good in a build that does not offer it: every request refused, a part from another build taken out)
+    if (!MSBD_INSTALL_ANYWAY_SHIPPED) return NO;
+    CFStringRef d = CFSTR("com.besiktasliseba.macstatusbar");
+    CFPreferencesSynchronize(d, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(kMSBDInstallSwitchKey), d, CFSTR("mobile"), kCFPreferencesAnyHost);
+    BOOL off = v && CFGetTypeID(v) == CFBooleanGetTypeID() && !CFBooleanGetValue((CFBooleanRef)v);
+    if (v) CFRelease(v);
+    return !off;
+}
+static void InstallSwitchLook(NSString *why) {   // (Finder's settings changed: the switch off takes the part out)
+    if (gInstallBusy) return;   // (looked at again when that request is done)
+    StartOverIfPrefsDaemonRestarted(0);
+    if (!InstallSwitchOn()) InstallPartOut(why);
+}
+static void InstallAnywayRequest(NSString *why) {
+    if (gInstallBusy) { gInstallAgain = YES; return; }
+    StartOverIfPrefsDaemonRestarted(kWorkInstall);
+    gPendingWork &= ~kWorkInstall;
+    CFStringRef key = CFSTR(kMSBDInstallRequestKey), dom = CFSTR(kMSBDEjectDomain);
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    if (!v) return;
+    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);   // (taken away at once: no later post can replay it)
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    NSString *rid = nil, *op = nil, *app = nil, *version = nil, *bad = nil;
+    BOOL good = MSBDInstallRequestFrom((__bridge id)v, [[NSDate date] timeIntervalSince1970], &rid, &op, &app, &version, &bad);
+    CFRelease(v);
+    if (!rid) { ELog(@"install anyway (%@): a request that isn't one of Finder's -- ignored", why); return; }
+    if (!good) { ELog(@"install anyway (%@): refused -- %@", why, bad); InstallWriteAnswer(rid, [@"error: " stringByAppendingString:bad]); return; }
+    if ([op isEqualToString:@"done"]) { gInstallPermits++; unlink(MSBD_IA_PERMIT); InstallWriteAnswer(rid, @"ok"); return; }
+    if (!InstallSwitchOn()) { InstallWriteAnswer(rid, @"error: Install Anyway is off"); return; }
+    gInstallBusy = 1;
+    dispatch_async(gInstallQueue, ^{ @autoreleasepool {
+        unlink(MSBD_IA_PERMIT);
+        NSString *line = InstallPartReady();
+        if ([line hasPrefix:@"ok"] && !InstallPermit(app, version)) line = @"error: the permit could not be written";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            unsigned mine = ++gInstallPermits;   // (before Finder hears of it: its "done" comes after)
+            if ([line hasPrefix:@"ok"]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)MSBD_IA_PERMIT_SECONDS * (int64_t)NSEC_PER_SEC), dispatch_get_main_queue(), ^{ if (mine == gInstallPermits) unlink(MSBD_IA_PERMIT); });
+            ELog(@"install anyway (%@): %@", why, line);
+            InstallWriteAnswer(rid, line);
+            gInstallBusy = 0;
+            InstallSwitchLook(@"switched off meanwhile");
+            if (gInstallAgain) { gInstallAgain = NO; InstallAnywayRequest(@"a request that came meanwhile"); }
+            else StartOverIfPrefsDaemonRestarted(0);
+        });
+    } });
+}
+// The helper's start (an install of the package too): a permit from before is gone (not where this process only started over: that install goes on),
+// a part in place is this package's or none. installd is left be.
+static void InstallAnywayAtStart(BOOL again) {
+    if (!again) unlink(MSBD_IA_PERMIT);
+    if (!MSBDInstallPartInPlace(@TWEAKDIR)) return;
+    if (!InstallSwitchOn()) InstallPartOut(@"switched off");
+    else if (!MSBDInstallPartCurrent(@PARTSDIR, @TWEAKDIR) && !(TweakFolderIsSane() && MSBDInstallPartPut(@PARTSDIR, @TWEAKDIR))) InstallPartOut(@"this package has none, or it could not be renewed");
 }
 
 // ---- 6. iCleaner in Finder (1.8.5) ---------------------------------------------------------------------------------------------------------------
@@ -2410,6 +2590,7 @@ int main(int argc, char **argv) {
         if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
         if (argc > 1 && strcmp(argv[1], "--uninstall") == 0) { Uninstall(); return 0; }                    // (prerm, on removal only)
         if (argc > 1 && strcmp(argv[1], "--giveback-styles") == 0) { GiveBackStylesForDowngrade(argc > 2 ? argv[2] : NULL); return 0; }   // (prerm, a downgrade to a version before 1.8.0)
+        if (argc > 1 && strcmp(argv[1], "--install-anyway-out") == 0) { InstallPartOut(@"a downgrade"); return 0; }   // (prerm, a downgrade to a version before 1.9.4)
         if (argc > 1 && strcmp(argv[1], "--tailspin-giveback") == 0) { TGGiveBack(argc > 2 ? [NSString stringWithFormat:@"prerm %s", argv[2]] : @"prerm"); return 0; }   // (prerm, every way out: TailspinDaemon.h)
         // (--resume <what>: this daemon started over after a cfprefsd restart, StartOverIfPrefsDaemonRestarted -- the same start, then that work again)
         const char *resume = (argc > 2 && strcmp(argv[1], "--resume") == 0) ? argv[2] : NULL;
@@ -2424,6 +2605,11 @@ int main(int argc, char **argv) {
         int t3, t4, t5, t6, alive;
         gEjectQueue = dispatch_queue_create("msbd.eject", DISPATCH_QUEUE_SERIAL);
         notify_register_dispatch(kMSBDEjectRequestName, &t6, dispatch_get_main_queue(), ^(int t) { EjectRequest(@"Finder"); });   // (section 5)
+        int t14, t15;
+        gInstallQueue = dispatch_queue_create("msbd.installanyway", DISPATCH_QUEUE_SERIAL);
+        notify_register_dispatch(kMSBDInstallRequestName, &t14, dispatch_get_main_queue(), ^(int t) { InstallAnywayRequest(@"Finder"); });   // (section 5b)
+        notify_register_dispatch(kMSBDInstallSwitchNote, &t15, dispatch_get_main_queue(), ^(int t) { InstallSwitchLook(@"switched off"); });
+        InstallAnywayAtStart(resume != NULL);
         int t7;
         gICleanQueue = dispatch_queue_create("msbd.iclean", DISPATCH_QUEUE_SERIAL);
         ICleanCarriedOver(argc, argv);   // (a clean under way when the process before this one started over: waited for, before any request is read)
@@ -2450,6 +2636,7 @@ int main(int argc, char **argv) {
         if (resume && strstr(resume, "lines")) ApplyLines(@"Settings");
         if (resume && strstr(resume, "ssh")) SSHRequest(-1);
         if (resume && strstr(resume, "eject")) EjectRequest(@"Finder (after starting over)");
+        if (resume && strstr(resume, "install")) InstallAnywayRequest(@"Finder (after starting over)");
         if (resume && strstr(resume, "iclean")) ICleanRequest(@"Finder (after starting over)");   // (the "daemon start" one below waits for it, then finds no request)
         int t11;   // (1.8.9.8: Settings > General > iPad Storage asks for one measurement of what is in System Data, StorageMeasure.h)
         notify_register_dispatch(MSBD_SI_MEASURE, &t11, dispatch_get_main_queue(), ^(int t) { SIMeasureRequest(); });

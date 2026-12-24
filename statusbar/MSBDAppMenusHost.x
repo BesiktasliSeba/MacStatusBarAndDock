@@ -72,6 +72,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "TitleBarRule.h"
 #include "WindowMinSize.h"
 #include "SMWindowKey.h"
+#include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
 #include "../common/CrossPartAPI.h"
 #import "../common/AppBridgeRoute.h" // (scene-action transport to active client scenes and action responses)
 #include "../common/VersionGate.h"
@@ -218,6 +219,7 @@ static BOOL DMWindowedLaunch(NSString *bundleID) {
     if (MSBDWebAppEngineBlocksOpen(bundleID)) return YES;   // (372d: refused, the alert shown; not opened full screen either)
     if (!gRestoringWindows) { DMNoteOpenedBeforeRestore(bundleID); DMPrewarmQuitClear(bundleID); }   // (not the restore's own launches)
     if (DMSurfaceWindowForApp(bundleID)) return YES;
+    if (MSBDMemoryOpenIsHeld(bundleID)) return YES;   // (clicked again while its open waits for the end of its quit: that one opens it)
     if (gIconTapLaunch && DMBringFullScreenAppForward(bundleID)) return YES;   // (a Dock tap on the full-screen app in front, under the windows: over them)
     if (!DMWindowedLaunchEligible(bundleID)) return NO;
     if (!gWindowLaunchUntil) gWindowLaunchUntil = [NSMutableDictionary dictionary];
@@ -241,7 +243,9 @@ static BOOL DMWindowedLaunch(NSString *bundleID) {
         DMDismissLibraryForWindow(bundleID);
         return YES;
     }
-    CGRect target = DMOpeningWindowFrameFor(bundleID);   // (where a new window opens: the app's own size, Window Size, or Fill -- Aerial 5.x's own remembered frame is corrected by DMCascadeStage)
+    // (where we last had its window, else where a new window opens -- the app's own size, Window Size, or Fill: Aerial 3.0 opens at the frame asked,
+    //  Aerial 5.x at its own remembered frame, corrected by DMCascadeStage to this same one. The place was never asked, so 3.0 opened at a new window's)
+    CGRect target = DMAerialOpeningFor(bundleID, DMLayoutFrame(@"fill"));
     if (CGRectIsNull(target)) { [gWindowLaunchUntil removeObjectForKey:bundleID]; return NO; }
     MSBDLaunchNameNoteWindowLaunch(bundleID);   // (291c: also for the warm start's full-screen first step: it is the app opened)
     if (DMAerialWarmStartIfNeeded(bundleID)) { DMDismissLibraryForWindow(bundleID); return YES; }
@@ -1215,6 +1219,11 @@ MSBD_MENU_BAR_SHARED void DMOpenFinderFileMenu(UIButton *btn) {
 // desktop above the Dock), and the native windows by name -- a minimized one comes back from here.
 static void DMOpenNativeWindowMenu(UIButton *btn) {
     DMNativeWindow *w = DMNativeActiveApp();
+    NSArray<DMNativeWindow *> *all = [gNativeWindows copy] ?: @[];
+    BOOL there = NO;   // (opened on an external display's bar: that display's windows of ours)
+#if MSBD_EXT15
+    if (DM_DISPDESK && MSBDDeskIsView(btn)) { there = YES; w = MSBDDisplayWinActiveNow(); all = MSBDDisplayWinList(); }
+#endif
     NSMutableArray *items = [NSMutableArray array];
     // (174: a row that would do nothing to this window -- Minimize of one that has none, Zoom or a sizing layout of one of a fixed size -- is greyed,
     //  as a Mac's Window menu has them for About This Mac; AboutWindowMove.h MSBDOwnWindowLayoutAllowed)
@@ -1234,13 +1243,13 @@ static void DMOpenNativeWindowMenu(UIButton *btn) {
         }
         [items addObject:[NSNull null]];
     }
-    [items addObject:R(@"Bring All to Front", nil, ^{ DMNativeBringAllToFront(w); })];
+    if (!there) [items addObject:R(@"Bring All to Front", nil, ^{ DMNativeBringAllToFront(w); })];
     // (the Recent Windows Strip, 1.8.8.4: the same rows as the engines' Window menu -- Move to Strip, this window into it, as its Minimize with the
     //  switch on; Show Recent Windows, the strip stepped aside brought out over the windows)
-    if (w && DMRStripOn()) [items addObject:RE(@"Move to Strip", nil, w.minimizable, ^{ [w minimize]; })];
-    if (DMRStripMenuOffered()) [items addObject:[[DMRow alloc] initWithTitle:@"Show Recent Windows" enabled:YES handler:DMCloseThen(^{ DMRStripMenuReveal(); })]];
-    [items addObject:[NSNull null]];
-    for (DMNativeWindow *x in [gNativeWindows copy]) {
+    if (w && !there && DMRStripOn()) [items addObject:RE(@"Move to Strip", nil, w.minimizable, ^{ [w minimize]; })];
+    if (!there && DMRStripMenuOffered()) [items addObject:[[DMRow alloc] initWithTitle:@"Show Recent Windows" enabled:YES handler:DMCloseThen(^{ DMRStripMenuReveal(); })]];
+    if (items.lastObject != [NSNull null]) [items addObject:[NSNull null]];
+    for (DMNativeWindow *x in all) {
         DMRow *r = [[DMRow alloc] initWithTitle:x.title ?: @"Finder" enabled:YES handler:DMCloseThen(^{ [x show]; })];
         r.checked = x == w;
         [items addObject:r];
@@ -1250,7 +1259,7 @@ static void DMOpenNativeWindowMenu(UIButton *btn) {
 MSBD_MENU_BAR_SHARED void DMOpenFinderViewMenu(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBExt15IsTVView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }   // (an external display's bar: its View menu is that display's desktop's, whatever is in front on the iPad)
+    if (DM_DISPDESK && MSBDDeskIsView(btn)) { DMFinderDesktopViewMenuOpen(btn); return; }   // (an external display's bar: its View menu is that display's desktop's, whatever is in front on the iPad)
 #endif
     DMFinderWindow *f = DMFinderMenuWindow();
     NSMutableArray *items = [NSMutableArray arrayWithArray:@[
@@ -1291,7 +1300,7 @@ static void DMOpenFinderMenu(UIButton *btn) {
     }
     NSMutableArray *apps = [NSMutableArray array];
     for (NSString *bid in @[@"com.tigisoftware.Filza", @"com.apple.DocumentsApp"]) {
-        if (!DMAppInstalled(bid)) continue;   // only what is really on this iPad
+        if (!DMAppInstalled(bid) || [MSBDSystemHiddenApps() containsObject:bid]) continue;   // only what is really on this iPad, and not hidden with Face ID (D54)
         [apps addObject:[[DMRow alloc] initWithTitle:DMCall(DMProxyForBundle(bid), @"localizedName") enabled:YES
                                              handler:DMCloseThen(^{ DMOpenApp(bid); })]];
     }
@@ -1301,7 +1310,7 @@ static void DMOpenFinderMenu(UIButton *btn) {
     if (jbFolder) {
         [jailbreak addObject:[[DMRow alloc] initWithTitle:folderName.length ? folderName : @"Jailbreak" enabled:YES
                                                   handler:DMCloseThen(^{ DMOpenJailbreakFolder(); })]];
-    } else if (DMAppInstalled(@"com.opa334.TrollStore")) {
+    } else if (DMAppInstalled(@"com.opa334.TrollStore") && ![MSBDSystemHiddenApps() containsObject:@"com.opa334.TrollStore"]) {
         [jailbreak addObject:[[DMRow alloc] initWithTitle:DMCall(DMProxyForBundle(@"com.opa334.TrollStore"), @"localizedName") enabled:YES
                                                   handler:DMCloseThen(^{ DMOpenApp(@"com.opa334.TrollStore"); })]];
     }
@@ -2068,11 +2077,13 @@ MSBD_MENU_BAR_SHARED void DMOpenGoMenu(UIButton *btn) {
         [[DMRow alloc] initWithTitle:@"Activity Monitor" enabled:YES handler:DMCloseThen(^{ MSBDActivityMonitorOpen(); })]]];
     NSMutableArray *apps = [NSMutableArray array];
     NSArray<NSString *> *list = DMGoAppBundleIDs();
+    NSSet *hidden = MSBDSystemHiddenApps();   // (D54: an app hidden with Face ID keeps its place in the list and has no row)
     for (NSString *entry in list) {
         NSString *bid = entry;
+        if ([hidden containsObject:bid]) continue;
         if ([entry isEqualToString:kDMTerminalToken]) {   // the first installed terminal; none, or listed on its own too: skipped here
             bid = nil;
-            for (NSString *t in kDMTerminalApps) if (DMAppInstalled(t)) { bid = t; break; }
+            for (NSString *t in kDMTerminalApps) if (DMAppInstalled(t) && ![hidden containsObject:t]) { bid = t; break; }
             if (!bid || [list containsObject:bid]) continue;
             [apps addObject:[[DMRow alloc] initWithTitle:@"Terminal" enabled:YES handler:DMCloseThen(^{ DMOpenApp(bid); })]];
             continue;

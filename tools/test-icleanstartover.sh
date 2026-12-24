@@ -68,12 +68,12 @@ sites() {   # $1 main.m, $2 quiet; the number of failed checks
   local M=$1 q=$2 n=0
   c() { if (eval "$2") >/dev/null 2>&1; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; n=$((n + 1)); fi; }
   c "the start-over waits only for an eject (keeping what was asked); a clean under way does not hold it: its process is named for the fresh one" \
-    "fn $M '$SO' > \$W/so && grep -qF 'if (gEjectBusy) { gWorkWhileBusy |= work; return; }' \$W/so && ! grep -q 'gICleanBusy) {' \$W/so \
+    "fn $M '$SO' > \$W/so && grep -qF 'if (gEjectBusy || gInstallBusy) { gWorkWhileBusy |= work; return; }' \$W/so && ! grep -q 'gICleanBusy) {' \$W/so \
      && grep -qF 'work |= gPendingWork | gWorkWhileBusy;' \$W/so && grep -qF 'if (work & kWorkIClean) [kinds addObject:@\"iclean\"];' \$W/so \
      && grep -qF 'pid_t clean = gICleanBusy ? gICleanPid : 0;' \$W/so \
      && grep -qF 'char *args[] = { gSelfPath, \"--resume\", (char *)resume.UTF8String, clean > 0 ? \"--iclean-running\" : NULL, cleanPid, NULL };' \$W/so"
   c "  ... it looks at the busy eject only once a start-over is due (after the cfprefsd check)" \
-    "fn $M '$SO' | awk '/isEqualToString:gPrefsDaemons\\]\\) return;/{a=NR} /if \\(gEjectBusy\\) \\{ gWorkWhileBusy/{b=NR} END{exit !(a && b > a)}'"
+    "fn $M '$SO' | awk '/isEqualToString:gPrefsDaemons\\]\\) return;/{a=NR} /if \\(gEjectBusy \\|\\| gInstallBusy\\) \\{ gWorkWhileBusy/{b=NR} END{exit !(a && b > a)}'"
   c "a clean request asks for the start-over first, before it reads the request" \
     "fn $M '$REQ' | awk '/if \\(gICleanBusy\\) \\{ gICleanAgain = YES; return; \\}/{a=NR} /StartOverIfPrefsDaemonRestarted\\(kWorkIClean\\);/{b=NR} /CFPreferencesCopyValue\\(key/{c=NR} END{exit !(a && b > a && c > b)}'"
   c "the clean runs in its own process (--iclean-run): none of the helper's descriptors but /dev/null on 0-2, no signal blocked; then waited for" \
@@ -100,7 +100,7 @@ if [ -z "$IS_SSH_M" ]; then
     elif compiled "$W/m.m" quiet; then echo "FAIL  made-to-fail ($1): caught by the site checks only"; rc=1
     else echo "PASS  made-to-fail ($1): caught by the scenarios"; fi
   }
-  held() { sed -e 's/    if (gEjectBusy) { gWorkWhileBusy |= work; return; }/    if (gEjectBusy || gICleanBusy) { gWorkWhileBusy |= work; return; }/'; }
+  held() { sed -e 's/    if (gEjectBusy || gInstallBusy) { gWorkWhileBusy |= work; return; }/    if (gEjectBusy || gInstallBusy || gICleanBusy) { gWorkWhileBusy |= work; return; }/'; }
   not_named() { sed -e 's/clean > 0 ? "--iclean-running" : NULL, cleanPid, NULL };/NULL, cleanPid, NULL };/'; }
   not_waited() { grep -vxF '    ICleanWatch((pid_t)pid);'; }
   fds() { sed -e 's/posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);/posix_spawnattr_setflags(\&at, POSIX_SPAWN_SETSIGMASK);/'; }

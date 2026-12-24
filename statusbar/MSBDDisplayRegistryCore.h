@@ -85,9 +85,7 @@ MSBD_INTERNAL void MSBDDispCore_DMSymbolize(unsigned long long a);
 #endif
 MSBD_INTERNAL int (*MSBDDispCore_gDMSnapDepth_ref(void));
 MSBD_INTERNAL void MSBDDispCore_DMSnapInvalidate(void);
-#if DEBUG
 MSBD_INTERNAL NSArray<UIWindow *> *MSBDDispCore_DMAllWindows(void);
-#endif
 MSBD_INTERNAL BOOL MSBDDispCore_DMDockAutoHideLive(BOOL *loaded);
 MSBD_INTERNAL NSString *MSBDDispCore_DMSMNewestKeyIn(id stage);
 #if DEBUG
@@ -141,9 +139,7 @@ MSBD_INTERNAL BOOL MSBDDispCore_DMSMToggleZoom(NSString *key);
 MSBD_INTERNAL BOOL MSBDDispCore_DMSMItemInFront(NSDictionary *map, id item, long long *newest);
 MSBD_INTERNAL NSString * __strong (*MSBDDispCore_gSMFullActive_ref(void));
 MSBD_INTERNAL id MSBDDispCore_DMSwitcherObjCall(id obj, NSString *name);
-#if DEBUG
 MSBD_INTERNAL CGRect MSBDDispCore_DMSMUsableAreaForIdentity(id identity, CGSize *screenOut);
-#endif
 MSBD_INTERNAL BOOL MSBDDispCore_DMSMHomeStateOf(id state, long long *env, id *stage);
 MSBD_INTERNAL void MSBDDispCore_DMSnapForgetSMFront(void);
 MSBD_INTERNAL void MSBDDispCore_DMSMFullScreenActiveEnd(void);
@@ -212,9 +208,7 @@ MSBD_INTERNAL void MSBDDispCore_DMSMFullScreenActiveEnd(void);
 #endif
 #define gDMSnapDepth (*MSBDDispCore_gDMSnapDepth_ref())
 #define DMSnapInvalidate MSBDDispCore_DMSnapInvalidate
-#if DEBUG
 #define DMAllWindows MSBDDispCore_DMAllWindows
-#endif
 #define DMDockAutoHideLive MSBDDispCore_DMDockAutoHideLive
 #define DMSMNewestKeyIn MSBDDispCore_DMSMNewestKeyIn
 #if DEBUG
@@ -268,9 +262,7 @@ MSBD_INTERNAL void MSBDDispCore_DMSMFullScreenActiveEnd(void);
 #define DMSMItemInFront MSBDDispCore_DMSMItemInFront
 #define gSMFullActive (*MSBDDispCore_gSMFullActive_ref())
 #define DMSwitcherObjCall MSBDDispCore_DMSwitcherObjCall
-#if DEBUG
 #define DMSMUsableAreaForIdentity MSBDDispCore_DMSMUsableAreaForIdentity
-#endif
 #define DMSMHomeStateOf MSBDDispCore_DMSMHomeStateOf
 #define DMSnapForgetSMFront MSBDDispCore_DMSnapForgetSMFront
 #define DMSMFullScreenActiveEnd MSBDDispCore_DMSMFullScreenActiveEnd

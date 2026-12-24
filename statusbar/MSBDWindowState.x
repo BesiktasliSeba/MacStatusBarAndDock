@@ -2279,7 +2279,12 @@ MSBD_WINDOW_CORE_SHARED void DMOpenFullScreen(NSString *bundleID) {
 // (a native window that is active is the active window: every app window's lights go grey -- two windows showed colored lights, iPad 2 30 Sep)
 // (Stage Manager engine: the front WINDOW -- its title bar's lights are keyed by window, so another window of the active app shows grey ones, as on
 //  a Mac: two windows of one app both had colored lights, M-2)
-MSBD_WINDOW_CORE_SHARED NSString *DMActiveBundleForLights(void) { return DMNativeLightsToken() ?: (DMSMEngine() ? DMSMFrontWindowKey() : nil) ?: [DMActiveApp() bundleIdentifier]; }
+MSBD_WINDOW_CORE_SHARED NSString *DMActiveBundleForLights(void) {
+#if MSBD_EXT15
+    if (DM_DISPDESK && MSBDSceneDeskBarOurs(nil)) return @"@desktop";   // (our desktop or a window of ours on a display with Stage Manager: no app's window is the active one)
+#endif
+    return DMNativeLightsToken() ?: (DMSMEngine() ? DMSMFrontWindowKey() : nil) ?: [DMActiveApp() bundleIdentifier];
+}
 static void DMLightAction(NSInteger which) {
     if (DMGARefuses(@"traffic light")) return;
 #if MSBD_EXT15

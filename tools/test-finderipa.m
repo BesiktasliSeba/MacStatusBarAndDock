@@ -1,6 +1,6 @@
 // Mac test of statusbar/FinderIPA.h (the code Finder.h runs, 1.7.7 item 7): an app shared from Finder goes as an .ipa -- its name ("<App name>
-// <version>.ipa"), its types (its own, then a zip named .ipa), its layout (Payload/<Name>.app, staged as a clone and zipped by the same Foundation
-// zip Finder uses for a folder: written to $IPA_OUT for test-finderipa.sh to list), and the FairPlay check (LC_ENCRYPTION_INFO(_64) cryptid) against
+// <version>.ipa"), its types (its own, then a zip named .ipa), its zip (Payload/<Name>.app, written
+// straight from the bundle, links and all: put at $IPA_OUT for test-finderipa.sh to list and unpack), and the FairPlay check (LC_ENCRYPTION_INFO(_64) cryptid) against
 // small Mach-O files built here, thin and fat, and, when test-finderipa.sh hands one in ($IOS_EXE), an iOS executable made by the real linker.
 // Run by test-finderipa.sh.
 #import <Foundation/Foundation.h>
@@ -16,14 +16,15 @@
 #define DMFinderIPATypes MSBDTestFinderIPATypes
 #define DMFinderIPAPayloadPath MSBDTestFinderIPAPayloadPath
 #define DMFinderStagedPath MSBDTestFinderStagedPath
-#define DMFinderIPASameVolume MSBDTestFinderIPASameVolume
-#define DMFinderIPAStage MSBDTestFinderIPAStage
+#define DMFinderIPAWrite MSBDTestFinderIPAWrite
+BOOL MSBDTestFinderIPAWrite(NSString *appPath, NSString *zip, BOOL (*stopped)(void *), void *ctx, NSString **why);
 #define DMFinderMachOEncrypted MSBDTestFinderMachOEncrypted
 #define DMFinderIPAEncrypted MSBDTestFinderIPAEncrypted
 
 static int fails = 0, passes = 0;
 #define CHECK(cond, ...) do { if (cond) { passes++; } else { fails++; printf("FAIL: "); printf(__VA_ARGS__); printf("\n"); } } while (0)
 static NSFileManager *FM;
+static BOOL Stop(void *c) { return YES; }
 static NSString *Root;
 
 // ---- Mach-O fixtures: a header, then load commands (an encryption command when cryptid >= 0) ----
@@ -182,40 +183,24 @@ int main(void) {
         chmod([app stringByAppendingPathComponent:@"Fix"].fileSystemRepresentation, 0755);
         chmod([app stringByAppendingPathComponent:@"Frameworks/A.framework/A"].fileSystemRepresentation, 0755);
         chmod([app stringByAppendingPathComponent:@"Base.lproj/ro.strings"].fileSystemRepresentation, 0444);
-        NSString *stage = [Root stringByAppendingPathComponent:@"stage"]; NSError *err = nil;
-        NSString *payload = DMFinderIPAStage(app, stage, &err);
-        CHECK([payload isEqualToString:[stage stringByAppendingPathComponent:@"Payload"]], "the stage gives the Payload folder: %s (%s)", payload.UTF8String, err.description.UTF8String ?: "");
-        NSString *staged = [stage stringByAppendingPathComponent:@"Payload/Fix.app"];
-        NSArray *want = [[FM subpathsOfDirectoryAtPath:app error:nil] sortedArrayUsingSelector:@selector(compare:)], *got = [[FM subpathsOfDirectoryAtPath:staged error:nil] sortedArrayUsingSelector:@selector(compare:)];
-        CHECK(want.count == 11 && [want isEqualToArray:got], "Payload/Fix.app holds the bundle as it is, every file and folder (%lu / %lu)", (unsigned long)got.count, (unsigned long)want.count);
-        BOOL same = YES; for (NSString *f in want) {
-            struct stat a, b; lstat([app stringByAppendingPathComponent:f].fileSystemRepresentation, &a); lstat([staged stringByAppendingPathComponent:f].fileSystemRepresentation, &b);
-            if ((a.st_mode & 07777) != (b.st_mode & 07777) || a.st_size != b.st_size) { same = NO; printf("  differs: %s %o/%o\n", f.UTF8String, a.st_mode & 07777, b.st_mode & 07777); }
-            BOOL dir = NO; if ([FM fileExistsAtPath:[app stringByAppendingPathComponent:f] isDirectory:&dir] && !dir && ![[NSData dataWithContentsOfFile:[app stringByAppendingPathComponent:f]] isEqualToData:[NSData dataWithContentsOfFile:[staged stringByAppendingPathComponent:f]]]) same = NO;
-        }
-        CHECK(same, "  ... each with its permissions and contents (the executable 755, a read-only file 444)");
-        CHECK(![FM fileExistsAtPath:[stage stringByAppendingPathComponent:@"Payload/iTunesMetadata.plist"]] && ![FM fileExistsAtPath:[stage stringByAppendingPathComponent:@"iTunesMetadata.plist"]] && [FM fileExistsAtPath:[staged stringByAppendingPathComponent:@"SC_Info/Fix.sinf"]],
-              "  ... only the bundle: the installer's files beside it stay out (its SC_Info license is part of it)");
-        CHECK([FM fileExistsAtPath:[app stringByAppendingPathComponent:@"Fix"]] && [[FM subpathsOfDirectoryAtPath:container error:nil] count] == 14, "  ... the installed app is left as it was");
-        {   // (a link in a bundle is kept a link -- never followed out of the bundle; see test-finderipa.sh for what the zip does with one)
-            NSString *withLink = [Root stringByAppendingPathComponent:@"L.app"], *ls = [Root stringByAppendingPathComponent:@"lstage"];
-            [FM createDirectoryAtPath:[withLink stringByAppendingPathComponent:@"Real"] withIntermediateDirectories:YES attributes:nil error:nil];
-            symlink("Real", [withLink stringByAppendingPathComponent:@"Current"].fileSystemRepresentation);
-            DMFinderIPAStage(withLink, ls, NULL);
-            struct stat st; char t[64] = {0};
-            CHECK(lstat([ls stringByAppendingPathComponent:@"Payload/L.app/Current"].fileSystemRepresentation, &st) == 0 && S_ISLNK(st.st_mode) && readlink([ls stringByAppendingPathComponent:@"Payload/L.app/Current"].fileSystemRepresentation, t, sizeof t - 1) == 4 && !strcmp(t, "Real"),
-                  "  ... a link is staged as the link it is");
-        }
-        CHECK(DMFinderIPAStage([Root stringByAppendingPathComponent:@"Gone.app"], [Root stringByAppendingPathComponent:@"gstage"], &err) == nil && err, "an app that isn't there: no Payload, an error");
-        CHECK(DMFinderIPASameVolume(Root, app) && !DMFinderIPASameVolume(Root, @"/dev") && !DMFinderIPASameVolume(Root, [Root stringByAppendingPathComponent:@"nothing"]),
-              "one volume or not (another file system: /dev here, the iPad's /Applications there)");
-        // (the zip Finder makes: the Payload folder through the Foundation zip it uses for every folder -- Finder.h DMFDStageItem)
-        const char *out = getenv("IPA_OUT");
-        if (out) {
-            __block BOOL ok = NO; NSError *ce = nil;
-            [[[NSFileCoordinator alloc] initWithFilePresenter:nil] coordinateReadingItemAtURL:[NSURL fileURLWithPath:payload] options:NSFileCoordinatorReadingForUploading error:&ce byAccessor:^(NSURL *z) {
-                ok = [FM copyItemAtURL:z toURL:[NSURL fileURLWithPath:@(out)] error:nil]; }];
-            CHECK(ok, "the Payload folder zipped as Finder zips a folder (%s)", ce.description.UTF8String ?: "");
+        [FM createDirectoryAtPath:[app stringByAppendingPathComponent:@"Watch/W.app/PlugIns/E.appex"] withIntermediateDirectories:YES attributes:nil error:nil];   // (a watch app with an extension, empty here)
+        [[@"mail" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[app stringByAppendingPathComponent:@"iTunesMetadata.plist"] atomically:NO];
+        symlink("A.framework/A", [app stringByAppendingPathComponent:@"Frameworks/Current"].fileSystemRepresentation);   // (Foundation's zip refused the whole app for one of these)
+        symlink("/etc/hosts", [app stringByAppendingPathComponent:@"outside"].fileSystemRepresentation);
+        NSMutableData *big = [NSMutableData dataWithLength:3 * 1024 * 1024 + 7]; arc4random_buf(big.mutableBytes, big.length / 2); [big writeToFile:[app stringByAppendingPathComponent:@"big é.bin"] atomically:NO];
+        [[NSData data] writeToFile:[app stringByAppendingPathComponent:@"empty"] atomically:NO];
+        NSUInteger held = [[FM subpathsOfDirectoryAtPath:container error:nil] count]; NSString *why = nil;
+        NSString *zip = getenv("IPA_OUT") ? @(getenv("IPA_OUT")) : [Root stringByAppendingPathComponent:@"out.ipa"];
+        CHECK(DMFinderIPAWrite(app, zip, NULL, NULL, &why), "the .ipa is written: %s", why.UTF8String ?: "");
+        CHECK([[FM subpathsOfDirectoryAtPath:container error:nil] count] == held, "  ... the installed app is left as it was");
+        why = nil; CHECK(!DMFinderIPAWrite(app, zip, NULL, NULL, &why) && why.length && [FM fileExistsAtPath:zip], "a name that is taken is never written over: %s", why.UTF8String ?: "-");
+        NSString *z2 = [Root stringByAppendingPathComponent:@"two.ipa"];
+        why = nil; CHECK(!DMFinderIPAWrite(app, z2, Stop, NULL, &why) && [why isEqualToString:@"cancelled"] && ![FM fileExistsAtPath:z2], "stopped half way: \"cancelled\", no half file left");
+        why = nil; CHECK(!DMFinderIPAWrite([Root stringByAppendingPathComponent:@"Gone.app"], z2, NULL, NULL, &why) && why.length && ![FM fileExistsAtPath:z2], "an app that isn't there: a reason, no file");
+        if (getuid() != 0) {
+            chmod([app stringByAppendingPathComponent:@"empty"].fileSystemRepresentation, 0); [[@"x" dataUsingEncoding:NSUTF8StringEncoding] writeToFile:[app stringByAppendingPathComponent:@"locked"] atomically:NO]; chmod([app stringByAppendingPathComponent:@"locked"].fileSystemRepresentation, 0);
+            why = nil; CHECK(!DMFinderIPAWrite(app, z2, NULL, NULL, &why) && [why containsString:@"locked"] && ![FM fileExistsAtPath:z2], "a file that can't be read ends it (no .ipa with a hole in it): %s", why.UTF8String ?: "-");
+            chmod([app stringByAppendingPathComponent:@"locked"].fileSystemRepresentation, 0644); [FM removeItemAtPath:[app stringByAppendingPathComponent:@"locked"] error:nil];
         }
 
         // ---- FairPlay ----

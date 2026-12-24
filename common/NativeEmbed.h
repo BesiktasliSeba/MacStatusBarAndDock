@@ -7,6 +7,7 @@
 //   Accessibility > Pointer Control      AXPointerControlController (AccessibilitySettings.bundle)   row POINTER_CONTROL in AccessibilitySettingsController
 //   General > Trackpad (& Mouse)         PSGMousePointerViewController (PreferencesUI)                row POINTERS in PSGGeneralController
 //   General > Keyboard > Hardware Keyb.  TIHardwareKeyboardController (KeyboardSettings.bundle)       row "Hardware Keyboard" in KeyboardController
+//                                                                                                    ("HardwareKeyboard" on 18.5)
 //   Home Screen & Dock                   DBSHomeScreenPadListController                               rows MULTITASKING_DOCK, SHOW_APP_LIBRARY, ALLOW_RECENTS
 // While our page is the place for them, the row on Apple's page is taken out (MSNEHideRows), right after Apple's page has built or rebuilt its list,
 // through the list's own remove call (so its table stays in step).
@@ -65,12 +66,25 @@ static inline NSArray *MSNESpecifiers(UIViewController *host, NSString *classNam
     return out;
 }
 // Apple's page `list`: its rows `ids` taken out (the list's own remove call, so its table stays in step). Groups last.
+// The page is asked for the row by name, and it can answer with one of a list it no longer has: on 18.5 Accessibility, opened a second time, builds its
+// rows again without renewing that lookup, and taking out the old one takes out nothing. The page then builds its list anew first (its own call, as when
+// a trackpad comes or goes); once, whatever it answers after that.
+static inline BOOL MSNERowIsOld(UIViewController *list, id row) {
+    NSArray *now = MSNECall(list, @"specifiers");
+    return [now isKindOfClass:[NSArray class]] && [now indexOfObjectIdenticalTo:row] == NSNotFound;
+}
 static inline void MSNEHideRows(UIViewController *list, NSArray<NSString *> *ids) {
-    SEL find = NSSelectorFromString(@"specifierForID:"), rem = NSSelectorFromString(@"removeSpecifier:animated:");
+    static BOOL again;   // (the page's -reloadSpecifiers comes back here where it is hooked: NativeRows.x. Main thread only)
+    SEL find = NSSelectorFromString(@"specifierForID:"), rem = NSSelectorFromString(@"removeSpecifier:animated:"), reload = NSSelectorFromString(@"reloadSpecifiers");
     if (![list respondsToSelector:find] || ![list respondsToSelector:rem]) return;
     for (NSString *i in ids) {
         @try {
             id s = ((id (*)(id, SEL, id))objc_msgSend)(list, find, i);
+            if (s && !again && [list respondsToSelector:reload] && MSNERowIsOld(list, s)) {
+                again = YES;
+                @try { ((void (*)(id, SEL))objc_msgSend)(list, reload); } @finally { again = NO; }
+                s = ((id (*)(id, SEL, id))objc_msgSend)(list, find, i);
+            }
             if (s) ((void (*)(id, SEL, id, BOOL))objc_msgSend)(list, rem, s, NO);
         } @catch (NSException *e) {}
     }

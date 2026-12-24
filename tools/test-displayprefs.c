@@ -44,6 +44,7 @@ int main(void) {
     Expect("Show Trash in Dock (dock) has a display default", MSBDDispDisplayDefault("dock", "showTrash", &v), 1);
     Expect("  ... and it is ON", v, 1);
     Expect("Dock auto-hide has none (follows the iPad until changed)", MSBDDispDisplayDefault("dock", "autoHideDock", NULL), 0);
+    v = 1; Expect("Desktop Icons and Finder Windows (msb) has one", MSBDDispDisplayDefault("msb", "desktopIcons", &v), 1); Expect("  ... off", v, 0);
     Expect("Menu Bar Size has none", MSBDDispDisplayDefault("msb", "menuBarSize", NULL), 0);
     Expect("showTrash in another part is not that row", MSBDDispDisplayDefault("msb", "showTrash", NULL), 0);
 

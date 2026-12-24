@@ -16,6 +16,7 @@
 #import "../../common/PrewarmArmed.h"
 #import "../../common/PrewarmDefault.h"
 #import "../../common/TailspinGuard.h"
+#include "../../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
 #include "../../common/AdvDiag.h"   // (1.8.9.7: MSBD_ADVDIAG_SHIPPED -- the Advanced Diagnostics row, MSBAdvancedDiagnosticsController.m)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
@@ -392,9 +393,9 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 
 	// Read SpringBoard's latest snapshot & Jetsam history from cache.
 	NSDictionary *snap = [NSDictionary dictionaryWithContentsOfFile:@MSBD_MEM_SNAP_PATH];
-	NSArray *apps = [snap[@"apps"] isKindOfClass:[NSArray class]] ? snap[@"apps"] : @[];
+	NSArray *apps = MSBDRowsLessHidden([snap[@"apps"] isKindOfClass:[NSArray class]] ? snap[@"apps"] : @[]);
 	NSArray *jetsam = [NSArray arrayWithContentsOfFile:@MSBD_JETSAM_HISTORY_PATH];
-	if (![jetsam isKindOfClass:[NSArray class]]) jetsam = @[];
+	jetsam = MSBDRowsLessHidden([jetsam isKindOfClass:[NSArray class]] ? jetsam : @[]);
 
 	// Filter Prewarm Apps & Keep Tailspin Off visibility identically to Windows & Multitasking.
 	BOOL showPrewarm = MSBDPrewarmAppsShown() != 0;
@@ -419,6 +420,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		NSString *ident = sp.identifier;
 		if (sp.cellType == PSGroupCell) skippingGroup = !barRows && MSBDOptPerfBarGroup(ident);
 		if (skippingGroup) continue;
+		if ([ident isEqualToString:@"OP_AUTO_QUIT_APPS"]) [sp setProperty:MSBDPickerSections([sp propertyForKey:@"sections"]) forKey:@"sections"];
 		if ([ident isEqualToString:@"OP_PREWARM_APPS"] && !showPrewarm) continue;
 		if ([ident isEqualToString:@"OP_KEEP_TAILSPIN_OFF"] && !showTailspin) continue;
 		if (([ident isEqualToString:@"OP_ADVDIAG_GROUP"] || [ident isEqualToString:@"OP_ADVANCED_DIAGNOSTICS"]) && !MSBD_ADVDIAG_SHIPPED) continue;   // (held: no row)
@@ -487,9 +489,9 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 		return;
 	}
 	NSDictionary *snap = [NSDictionary dictionaryWithContentsOfFile:@MSBD_MEM_SNAP_PATH];
-	NSArray *apps = [snap[@"apps"] isKindOfClass:[NSArray class]] ? snap[@"apps"] : @[];
+	NSArray *apps = MSBDRowsLessHidden([snap[@"apps"] isKindOfClass:[NSArray class]] ? snap[@"apps"] : @[]);
 	NSArray *jetsam = [NSArray arrayWithContentsOfFile:@MSBD_JETSAM_HISTORY_PATH];
-	if (![jetsam isKindOfClass:[NSArray class]]) jetsam = @[];
+	jetsam = MSBDRowsLessHidden([jetsam isKindOfClass:[NSArray class]] ? jetsam : @[]);
 
 	NSMutableArray<NSString *> *newAppIDs = [NSMutableArray array];
 	NSMutableArray<NSDictionary *> *validApps = [NSMutableArray array];

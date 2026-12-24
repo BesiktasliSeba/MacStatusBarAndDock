@@ -22,11 +22,12 @@ GONE='static BOOL DMMSWSMStateNamesGone(id identity) {'
 STAGE='static id DMMSWSMStateStage(id identity) {'
 
 run() {   # $1 StatusBar.x, $2 MacSwitcherSM.h, $3 SMAfterHome.h, $4 work dir, $5 quiet: the number of failed checks (99: not cut out or built)
-  local X=$1 M=$2 A=$3 d=$4 q=$5 n=0 h out dbg holds=0
+  local X=$1 M=$2 A=$3 d=$4 q=$5 n=0 h out dbg holds=0 record=0
   mkdir -p "$d"
   for h in "$ACT"; do [ -n "$(cutfn "$X" "$h")" ] || { echo "FAIL  $X: no \"$h\""; return 99; }; done
   [ -n "$(cutfn "$M" "$REQ")" ] || { echo "FAIL  $M: no \"$REQ\""; return 99; }
   has "$A" 'static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) {' && holds=1
+  has "$A" 'static NSMutableArray<NSMutableDictionary *> *gSMTVRecordWaits;' && record=1
   {
     if has "$M" "$STAGE"; then echo 'static id DMMSWSMStateStage(id identity);   // (Wave 1 M13: the forward declaration SMAfterHome.h had is at the top of MSBDMacSwitcher.m)'; fi
     /usr/bin/grep -v '^#pragma once' "$A"
@@ -40,13 +41,15 @@ run() {   # $1 StatusBar.x, $2 MacSwitcherSM.h, $3 SMAfterHome.h, $4 work dir, $
   } > "$d/te-real.inc"
   for dbg in 0 1; do
     clang -target "$(uname -m)-apple-ios14.0-macabi" -isysroot "$SDK" -iframework "$FW" -F "$FW" -L"$SDK/System/iOSSupport/usr/lib" \
-          -DDEBUG=$dbg -DTE_HOLDS=$holds -DMSBD_TV_EMPTY_LONGEST=4.5 -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-incompatible-pointer-types -Werror=implicit-function-declaration -I"$d" \
+          -DDEBUG=$dbg -DTE_HOLDS=$holds -DTE_RECORD=$record -DMSBD_TV_EMPTY_LONGEST=4.5 -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-incompatible-pointer-types -Werror=implicit-function-declaration -I"$d" \
           -framework UIKit -framework QuartzCore -o "$d/t$dbg" test-tvemptyfirst.m 2>"$d/cc$dbg.txt" \
       || { cat "$d/cc$dbg.txt"; echo "FAIL  the real code did not build (DEBUG=$dbg)"; return 99; }
   done
-  out=$("$d/t0"); n=$?
-  [ -n "$q" ] || echo "$out"
-  out=$("$d/t1"); h=$?
+  # (both builds at the same time: they mostly wait)
+  "$d/t0" > "$d/out0.txt" & local p0=$!; "$d/t1" > "$d/out1.txt" & local p1=$!
+  wait $p0; n=$?; wait $p1; h=$?
+  out=$(cat "$d/out0.txt"); [ -n "$q" ] || echo "$out"
+  out=$(cat "$d/out1.txt")
   if [ $h != $n ]; then [ -n "$q" ] || { echo "FAIL  the DEBUG build answers otherwise ($h failed checks, release $n)"; echo "$out" | /usr/bin/grep '^FAIL'; }; n=$((n + 1))
   else [ -n "$q" ] || echo "PASS  the DEBUG build answers the same"; fi
   return $n
@@ -72,6 +75,7 @@ site() { if /usr/bin/grep -Eq -- "$2" "$3"; then echo "PASS  site: $1"; else ech
 site "the force quit's switcher clean-up waits for the TV's empty desktop" '^    if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) remove\(\);' "$X0"
 site "... and so does its second clean-up 0.6 s on" 'dispatch_get_main_queue\(\), \^\{ if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) removeLate\(\); \}\);' "$X0"
 site "the TV desktop's last window: its empty desktop first, before the 1.8.6 close" '^        if \(DMSMTVEmptyFirst\(ownIdentity, ownItem, wk\)\) return YES;' "$X0"
+site "B1: one of several windows on another display: SpringBoard's record read before its own Close or Minimize" '^    if \(ownIdentity && !DMSMIsMainIdentity\(ownIdentity\) && DMSMTVRecordFirst\(own, ownItem, wk, name, users\)\) return YES;' "$X0"
 site "the end of a transition on another display goes to the TV's wait" '^            DMSMAfterTVEmptyEnded\(did, ac, tRead, tenv\);' "$A0"
 site "the request never from a state naming a stage the model no longer has" '^    if \(DMMSWSMStateNamesGone\(identity\)\) \{' "$M0"
 site "no end seen in 4 s: the TV's wait goes on while the stage is on screen" 'dispatch_get_main_queue\(\), \^\{ DMSMAfterTVEmptyCap\(w\); \}\);' "$A0"
@@ -94,6 +98,9 @@ if [ -z "$TE_TREE" ]; then
   mtf "the TV's end never told to its wait" a 's/            DMSMAfterTVEmptyEnded\(did, ac, tRead, tenv\);\n//'
   mtf "a window opened again taken out anyway" x 's/    if \(!st \|\| shown \|\| /    if (!st || /'
   mtf "no end seen in 4 s: taken out while the TV or the iPad still shows the stage" a 's/    if \(DMSMTVStageStillShown\(w\[1\], w\[2\]\)\) \{\n        if \(waited/    if (0) {\n        if (waited/'
+  mtf "B1: the record not read before the close" x 's/ && DMSMTVRecordFirst\(own, ownItem, wk, name, users\)\) return YES;/ \&\& 0) return YES;/'
+  mtf "B1: the record of the stage's display read, not the one the window's scene belongs to" a 's/ \? DMCall\(handle, \@"displayIdentity"\) : nil\) \?: identity;/ ? identity : nil) ?: identity;/'
+  mtf "B1: the quit app's clean-up not held" a 's/    for \(NSDictionary \*w in gSMTVRecordWaits\) if \(\[DMSMItemBundle.*?\n//'
   mtf "the TV's state not read for the stage still on screen" a 's/    return \(named && \(named == st \|\| \[named isEqual:st\]\)\) \|\| /    return /'
 fi
 [ $rc = 0 ] && echo "PASS  test-tvemptyfirst: all parts" || echo "FAIL  test-tvemptyfirst"

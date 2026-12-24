@@ -67,7 +67,9 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
     [ -n "$q" ] || echo "PASS  StatusBar.x: the Window menu's layouts take the mark in each engine's branch for an app opening from full screen, none before the branches"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: a Window menu layout takes the mark before the record, or keeps it for an app opening from full screen"; n=$((n + 1)); fi
   # an app's exit forgets it, with where its window was (every engine: %group AppExitForget)
-  if awk '/^%group AppExitForget/{g=1} g && /^- \(void\)_didExitWithContext:\(id\)context \{/{f=1} f && index($0, "DMBehindDockSet(bundleID, NO, @\"its app exited") {ok=1} f && /^}/{exit} END{exit !ok}' "$S"; then
+  if awk '/^%group AppExitForget/{g=1} g && /^- \(void\)_didExitWithContext:\(id\)context \{/{f=1} f && index($0, "DMAppExitPlaces(b)") {ok=1} f && /^}/{exit} END{exit !ok}' "$S" \
+     && [ "$(fn "$S" 'static void DMAppExitPlaces(NSString *bundleID) {' | grep -c 'DMBehindDockSet(bundleID, NO, @"its app exited')" = 2 ] \
+     && fn "$S" 'static void DMAppExitPlacesTick(void) {' | grep -q 'DMBehindDockSet(b, NO, @"its window went with its app not running'; then
     [ -n "$q" ] || echo "PASS  StatusBar.x: an app's exit forgets its window's mark (every engine)"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: an app's exit keeps the mark"; n=$((n + 1)); fi
   # one writer
@@ -131,7 +133,7 @@ if [ -z "$ETB_SB_X$ETB_WK_H$ETB_TB_H$ETB_MSW_H" ]; then
   mtf "a Window menu layout keeps the mark (an Aerial app opening from full screen into it)" sb 's/(            (?:if \(!gWindowLayoutFrameAsked\) )?DMStageCoverPrepare\(YES\);\n)            if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
   mtf "a Window menu layout keeps the mark (a Zetsu app opening from full screen into it)" sb 's/(DMZetsuAskFrame\(bundleID, target\);\n)            if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
   mtf "a Window menu layout keeps the mark (a MilkyWay4 app opening from full screen into it)" sb 's/(DMMilkyWayAskFrame\(bundleID, target\);\n)        if \(!gPreferRememberedFrame\) DMBehindDockSet\(bundleID, NO, @"placed by a layout of the Window menu"\);[^\n]*\n/$1/'
-  mtf "an app's exit keeps the mark" sb 's/\n    DMBehindDockSet\(bundleID, NO, @"its app exited[^\n]*//'
+  mtf "an app's exit keeps the mark" sb 's/\n            DMBehindDockSet\(bundleID, NO, @"its app exited[^\n]*//'
   mtf "a window from a desktop left in the other shape is fitted above the Dock" msw 's/\n    usable = DMBehindDockTurnArea\(DMStageBundle\(st\), usable\);[^\n]*//'
   mtf "a place of ours keeps the mark" wk 's/\n    if \(!gPreferRememberedFrame\) DMBehindDockPlacedByUs\(v, @"placed by a layout or a place of ours"\);//'
   mtf "the green light's way back takes the mark" wk 's/if \(!gPreferRememberedFrame\) DMBehindDockPlacedByUs\(v, @"placed by a layout/DMBehindDockPlacedByUs(v, @"placed by a layout/'

@@ -49,7 +49,9 @@ MSBD_INTERNAL void MSBDStageManagerMainHooksInit(void);
 MSBD_INTERNAL void MSBDStage_DMAutoHideSMRetop(BOOL layout, BOOL active, BOOL modeChanged);
 MSBD_INTERNAL void MSBDStage_DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated);
 MSBD_INTERNAL CGFloat MSBDStage_DMAutoHideSMSlideDrawn(UIView *bar);
+MSBD_INTERNAL BOOL MSBDStage_DMAutoHideSMPressHolds(void);
 MSBD_INTERNAL BOOL MSBDStage_DMCallCompletion(id block);
+MSBD_INTERNAL BOOL MSBDStage_DMAnswerOpenOnceRunning(id block, NSString *bundleID);
 MSBD_INTERNAL void MSBDStage_DMCheckAerialNote(void);
 MSBD_INTERNAL void MSBDStage_DMCheckSMEngineNotice(void);
 MSBD_INTERNAL void MSBDStage_DMCheckStageManagerNote(void);
@@ -213,6 +215,9 @@ MSBD_INTERNAL UIView * MSBDStage_DMSMMainBarOn(UIScreen *scr, UIView *strip);
 MSBD_INTERNAL CGFloat MSBDStage_DMSMMinWindowWidth(CGSize screen);
 MSBD_INTERNAL void MSBDStage_DMSMMinimizeUnpinnedForHome(NSString *why);
 MSBD_INTERNAL void MSBDStage_DMSMMinimizedLook(void);
+MSBD_INTERNAL void MSBDStage_DMSMSeenLook(BOOL now);
+MSBD_INTERNAL void MSBDStage_DMSMClosedLook(NSString *app);
+MSBD_INTERNAL void MSBDStage_DMSMClosedPlaceForgetApp(NSString *bundle, NSString *why);
 MSBD_INTERNAL NSMutableSet<NSString *> * MSBDStage_DMSMMinimizedSet(void);
 MSBD_INTERNAL id MSBDStage_DMSMNewEntity(NSString *bundle, id identity);
 MSBD_INTERNAL NSSet<NSNumber *> * MSBDStage_DMSMNewWindowRoles(void);
@@ -418,6 +423,7 @@ MSBD_INTERNAL void MSBDStageCore_DMInitSwitcherLog(void);
 MSBD_INTERNAL id MSBDStageCore_DMKBSceneForApp(NSString *app);
 MSBD_INTERNAL BOOL MSBDStageCore_DMKBUserFocusRequest(id kfc, id scene, NSString *why);
 MSBD_INTERNAL void MSBDStageCore_DMKeepKeyboardFocusOnWindowAfterTurn(void);
+MSBD_INTERNAL BOOL MSBDStageCore_DMRemoteKeyboardRects(CGRect *f, CGRect *g);
 MSBD_INTERNAL void MSBDStageCore_DMKeyboardFocusBehindWindows(void);
 MSBD_INTERNAL id MSBDStageCore_DMKeyboardFocusController(void);
 MSBD_INTERNAL void MSBDStageCore_DMKeyboardFocusFollowsFrontWindow(void);
@@ -465,6 +471,10 @@ MSBD_INTERNAL NSString * MSBDStageCore_DMSMShapeKey(CGSize s);
 MSBD_INTERNAL BOOL MSBDStageCore_DMSMSpotlightHolds(void);
 MSBD_INTERNAL void MSBDStageCore_DMSMTurnForget(NSSet<NSString *> *keys, NSString *why);
 MSBD_INTERNAL void MSBDStageCore_DMSMTurnForgetOpening(NSString *opening);
+MSBD_INTERNAL void MSBDStageCore_DMInstallAppExitForget(void);
+MSBD_INTERNAL void MSBDStageCore_DMAppExitPlacesTick(void);
+MSBD_INTERNAL NSSet<NSString *> * MSBDStageCore_DMLiveRunningBundleIDs(void);
+MSBD_INTERNAL NSMutableDictionary<NSString *, NSNumber *> * __strong *MSBDStageCore_gAppExitedAt_ref(void);
 MSBD_INTERNAL NSMutableDictionary<NSString *, NSString *> * MSBDStageCore_DMSMTurnLayouts(void);
 MSBD_INTERNAL void MSBDStageCore_DMSMWatchTurn(void);
 MSBD_INTERNAL NSSet<NSString *> * MSBDStageCore_DMSMWindowKeysIn(NSArray *stages);
@@ -589,7 +599,9 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMAutoHideSMRetop MSBDStage_DMAutoHideSMRetop
 #define DMAutoHideSMSlideBars MSBDStage_DMAutoHideSMSlideBars
 #define DMAutoHideSMSlideDrawn MSBDStage_DMAutoHideSMSlideDrawn
+#define DMAutoHideSMPressHolds MSBDStage_DMAutoHideSMPressHolds
 #define DMCallCompletion MSBDStage_DMCallCompletion
+#define DMAnswerOpenOnceRunning MSBDStage_DMAnswerOpenOnceRunning
 #define DMCheckAerialNote MSBDStage_DMCheckAerialNote
 #define DMCheckSMEngineNotice MSBDStage_DMCheckSMEngineNotice
 #define DMCheckStageManagerNote MSBDStage_DMCheckStageManagerNote
@@ -753,6 +765,9 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMSMMinWindowWidth MSBDStage_DMSMMinWindowWidth
 #define DMSMMinimizeUnpinnedForHome MSBDStage_DMSMMinimizeUnpinnedForHome
 #define DMSMMinimizedLook MSBDStage_DMSMMinimizedLook
+#define DMSMSeenLook MSBDStage_DMSMSeenLook
+#define DMSMClosedLook MSBDStage_DMSMClosedLook
+#define DMSMClosedPlaceForgetApp MSBDStage_DMSMClosedPlaceForgetApp
 #define DMSMMinimizedSet MSBDStage_DMSMMinimizedSet
 #define DMSMNewEntity MSBDStage_DMSMNewEntity
 #define DMSMNewWindowRoles MSBDStage_DMSMNewWindowRoles
@@ -956,6 +971,7 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMKBSceneForApp MSBDStageCore_DMKBSceneForApp
 #define DMKBUserFocusRequest MSBDStageCore_DMKBUserFocusRequest
 #define DMKeepKeyboardFocusOnWindowAfterTurn MSBDStageCore_DMKeepKeyboardFocusOnWindowAfterTurn
+#define DMRemoteKeyboardRects MSBDStageCore_DMRemoteKeyboardRects
 #define DMKeyboardFocusBehindWindows MSBDStageCore_DMKeyboardFocusBehindWindows
 #define DMKeyboardFocusController MSBDStageCore_DMKeyboardFocusController
 #define DMKeyboardFocusFollowsFrontWindow MSBDStageCore_DMKeyboardFocusFollowsFrontWindow
@@ -1003,6 +1019,10 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMSMSpotlightHolds MSBDStageCore_DMSMSpotlightHolds
 #define DMSMTurnForget MSBDStageCore_DMSMTurnForget
 #define DMSMTurnForgetOpening MSBDStageCore_DMSMTurnForgetOpening
+#define DMInstallAppExitForget MSBDStageCore_DMInstallAppExitForget
+#define DMAppExitPlacesTick MSBDStageCore_DMAppExitPlacesTick
+#define DMLiveRunningBundleIDs MSBDStageCore_DMLiveRunningBundleIDs
+#define gAppExitedAt (*MSBDStageCore_gAppExitedAt_ref())
 #define DMSMTurnLayouts MSBDStageCore_DMSMTurnLayouts
 #define DMSMWatchTurn MSBDStageCore_DMSMWatchTurn
 #define DMSMWindowKeysIn MSBDStageCore_DMSMWindowKeysIn

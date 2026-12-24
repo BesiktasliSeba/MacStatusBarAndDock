@@ -14,14 +14,19 @@
 //  3. the strip's last card dragged out: the strip stays out while the drag lives (stepping aside cuts a drag short), and the drop works;
 //  4. a card of our own windows (native:): its windows kept for its drop while it is out of the list, shown again where it is let go;
 //  5. the strip stepping aside mid-drag (its window kept up for the handle): the held card back and stepped aside with the others;
-//  6. a drag that ends as gone while its card is still in the strip: the held card shown again, never left hidden.
+//  6. a drag that ends as gone while its card is still in the strip: the held card shown again, never left hidden;
+//  7. (B106) a window that comes back while its card is dragged out (a Dock tap) does not grow out of the hidden card's old slot;
+//  8. (B103) a window held still at the strip's edge is still being dragged, however long; a drag whose window or recognizer went is let go, the
+//     drop zone with it, also with no drag left at all;
+//  9. (B106) with Reduce Motion the cards faded aside stay faded while the finger's handle keeps the strip's window up.
 // Exit status: the number of failed checks.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #include "../common/DockSide.h"
 // (ReduceMotion.h's, as the device has them with Reduce Motion off; the animations' ends at once: their model values are what is read)
 static const CGFloat kMSBRMScale = 0.98;
-static BOOL MSBReduceMotion(void) { return NO; }
+static BOOL gTReduce = NO;
+static BOOL MSBReduceMotion(void) { return gTReduce; }
 static void MSBAnimate(NSTimeInterval d, NSTimeInterval delay, CGFloat damping, UIViewAnimationOptions o, void (^animations)(void), void (^completion)(BOOL)) {
     (void)d; (void)delay; (void)damping; (void)o;
     [UIView performWithoutAnimation:animations];
@@ -167,6 +172,7 @@ static void DMRStripCardDragReturn(NSString *why, BOOL gone);
 static void DMRStripKeysTake(BOOL take) { (void)take; }
 static BOOL gTHandle = NO;   // (the finger's handle keeps the strip's window up while it has stepped aside: no pointer, something over the strip)
 static BOOL DMRStripHandleWanted(void) { return gTHandle; }
+static BOOL DMRStripCoveredNow(BOOL laid) { (void)laid; return NO; }
 #include "rsd-real.inc"   // (RecentStrip.h: the real code)
 
 static TPress *PressOf(DMRStripCard *c) { for (UIGestureRecognizer *g in c.gestureRecognizers) if ([g isKindOfClass:[TPress class]]) return (TPress *)g; return nil; }
@@ -303,6 +309,50 @@ int main(void) {
         Check(!gRStripCardDrag && TLogHas(@"back to its slot (the strip steps aside") && gRStripCards[@"com.apple.tips"] == tips && tips.window
               && CGAffineTransformEqualToTransform(tips.transform, away) && CGAffineTransformEqualToTransform(clock.transform, away) && !gTWin.hidden,
               [NSString stringWithFormat:@"aside mid-drag: the drag cut short, its card back and stepped aside with the others (tx %.0f, the other %.0f), the window up for the handle", tips.transform.tx, clock.transform.tx]);
+
+        // ==== 7. the dragged card's app opened from the Dock meanwhile: its window does not grow out of the hidden card ====
+        Strip(@[@"com.apple.mobiletimer", @"com.apple.tips"]);
+        tips = gRStripCards[@"com.apple.tips"]; clock = gRStripCards[@"com.apple.mobiletimer"];
+        Check(DMRStripGrowsFromCard(tips) && DMRStripGrowsFromCard(clock), @"B106: a card in its slot: its window grows out of it");
+        g = Lift(tips, out, 0);
+        Check(gRStripCardDrag && !DMRStripGrowsFromCard(tips) && DMRStripGrowsFromCard(clock), @"B106: dragged out: its window does not grow out of its old slot (its Dock icon instead); the other card's still does");
+        LetGo(g, CGPointMake(gRStripBand.x + gRStripBand.w / 2.0, 330.0), 10.5);
+
+        // ==== 8. a window dragged to the strip's edge ====
+        Strip(@[@"com.apple.mobiletimer"]);
+        double t0 = 5000.0;
+        UIView *win = gTStages[@"com.apple.mobilesafari"];
+#if RSD_DRAGG
+        TPress *hand = [[TPress alloc] initWithTarget:nil action:nil];
+        gRStripDragG = hand; hand.kState = UIGestureRecognizerStateChanged;
+#endif
+        gRStripDragWin = win; gRStripDragAt = t0; DMRStripSetDropTarget(YES);
+        for (double dt = 0.2; dt < 9.0; dt += 0.2) DMRStripDragLetGo(t0 + dt);
+        Check(gRStripDragWin == win && gRStripDropTarget && gRStripGapAt == 0, @"B103: held still at the edge for 9 s: still dragged, the slot still open for its drop");
+#if RSD_DRAGG
+        hand.kState = UIGestureRecognizerStatePossible;
+#endif
+        gRStripDragWin = win; gRStripDropTarget = YES;
+        DMRStripDragLetGo(t0 + 0.3);
+        Check(gRStripDragWin == win, @"B103: its touch over just now: a moment for its own end");
+        DMRStripDragLetGo(t0 + 3.0);
+        Check(!gRStripDragWin && !gRStripDropTarget && gRStripGapAt < 0, @"B103: its touch over and its end never told: let go, the slot closed");
+        gRStripDragWin = nil; gRStripDropTarget = NO; DMRStripSetDropTarget(YES);
+        DMRStripDragLetGo(t0 + 0.1);
+        Check(!gRStripDropTarget && gRStripGapAt < 0, @"B103: the dragged window gone altogether over the edge: the slot closed");
+
+        // ==== 9. Reduce Motion, the strip aside with the handle up ====
+        Strip(@[@"com.apple.mobiletimer", @"com.apple.tips"]);
+        gTReduce = YES; gTHandle = YES;
+        clock = gRStripCards[@"com.apple.mobiletimer"];
+        DMRStripShowAs(MSBDRStripHidden, @"a window covers it");
+        Check(!gTWin.hidden && clock.alpha < 0.01, [NSString stringWithFormat:@"Reduce Motion, aside with the handle up: the cards stay faded (alpha %.2f)", clock.alpha]);
+        DMRStripShowAs(MSBDRStripOverWindows, @"the handle");
+        Check(clock.alpha > 0.99, @"  ... and come back with the strip");
+        gTHandle = NO;
+        DMRStripShowAs(MSBDRStripHidden, @"a window covers it");
+        Check(gTWin.hidden && clock.alpha > 0.99, @"  ... with no handle the window goes, the cards ready for the next time");
+        gTReduce = NO;
 
         printf("%d checks, %d failed\n", gChecks, gFails);
     }

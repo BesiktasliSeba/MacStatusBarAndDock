@@ -34,7 +34,7 @@ check "  ... reads the request, takes it away before anything else, accepts only
 check "  ... checks the volume against the mount table itself and runs msbdeject with that one argument, with a time limit" \
   "grep -q 'NSString \*mp = good ? MSBDEjectVolumeAt(vol.fileSystemRepresentation, &from, &no) : nil;' $S && grep -q 'const char \*arg = mp ? mp.fileSystemRepresentation : \"/var/mobile\";' $S && grep -q 'char \*args\[\] = { \"msbdeject\", dry ? \"--check\" : (char \*)arg, dry ? (char \*)arg : NULL, NULL };' $S && grep -q 'if (!mp && !dry) line = ' $S && grep -q 'if (!good && !dry) {' $S && grep -q 'MSBDRunHelperTimed(kMSBDEjectHelperPath, args, kMSBDEjectHelperTimeout' $S"
 check "  ... one at a time, never starting over (a cfprefsd restart) while an eject runs: what is asked meanwhile is done again after it, at the eject's end" \
-  "grep -q 'if (gEjectBusy) { gEjectAgain = YES; return; }' $S && grep -qF 'if (gEjectBusy) { gWorkWhileBusy |= work; return; }' $S \
+  "grep -q 'if (gEjectBusy) { gEjectAgain = YES; return; }' $S && grep -qF 'if (gEjectBusy || gInstallBusy) { gWorkWhileBusy |= work; return; }' $S \
    && awk '/^static void EjectRequest/,/^}/' $S | awk '/gEjectBusy = 0;/{b=1} b && /if \(gEjectAgain\) \{ gEjectAgain = NO; EjectRequest\(/{a=1} a && /else StartOverIfPrefsDaemonRestarted\(0\);/{print \"ok\"; exit}' | grep -q ok"
 check "  ... answers in root's folder: a new file renamed in place, then the post" \
   "awk '/^static void EjectWriteAnswer/,/^}/' $S | awk '/mkstemp/{m=1} m && /rename\(tmp, kMSBDEjectAnswerFile\)/{r=1} r && /notify_post\(kMSBDEjectAnswerName\)/{print \"ok\"; exit}' | grep -q ok"

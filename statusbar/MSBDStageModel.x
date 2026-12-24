@@ -32,6 +32,7 @@
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #import "../common/VersionGate.h"
+#include "../common/HiddenApps.h"   // (MSBDAppPictureAllowed: no kept picture of a locked or hidden app's window)
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
 #import "../common/EngineBuilds.h"
@@ -2000,6 +2001,32 @@ MSBD_STAGE_MODULE_SHARED NSMutableDictionary<NSString *, NSDictionary *> *DMSMPr
     }
     return gSMPreZoomPlaces;
 }
+// Where each app's window closed last, while the app runs (SMClosedPlace.h; app -> its place), in the same file: kept across a respring.
+static NSMutableDictionary<NSString *, NSDictionary *> *gSMClosedPlaces;
+static BOOL gSMClosedOld = NO;   // (read from the file and not looked at yet: DMSMClosedPlacesFirstLook)
+MSBD_STAGE_MODULE_SHARED NSMutableDictionary<NSString *, NSDictionary *> *DMSMClosedPlaces(void) {
+    if (!gSMClosedPlaces) {
+        NSDictionary *st = [NSDictionary dictionaryWithContentsOfFile:DMSMStatePath()];
+        gSMClosedPlaces = DMSMClosedPlacesFromFile([st isKindOfClass:[NSDictionary class]] ? st[@"closed"] : nil);
+        gSMClosedOld = gSMClosedPlaces.count > 0;
+        if (gSMClosedPlaces.count) DMLog([NSString stringWithFormat:@"[smclosed] where closed windows were, from before the respring: %@", [[gSMClosedPlaces.allKeys sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]]);
+    }
+    return gSMClosedPlaces;
+}
+// The first look after a start: a place from the file is kept only for an app that still runs. The exit that would have forgotten it came with the
+// respring or the restart, where nothing of ours saw it, so the app's next window opened where its last one closed before the start.
+MSBD_STAGE_MODULE_SHARED void DMSMClosedPlacesFirstLook(void) {
+    (void)DMSMClosedPlaces();
+    if (!gSMClosedOld) return;
+    gSMClosedOld = NO;
+    NSSet<NSString *> *running = DMLiveRunningBundleIDs();
+    NSMutableArray<NSString *> *gone = [NSMutableArray array];
+    for (NSString *b in gSMClosedPlaces.allKeys) if (![running containsObject:b]) [gone addObject:b];
+    if (!gone.count) return;
+    [gSMClosedPlaces removeObjectsForKeys:gone];
+    DMLog([NSString stringWithFormat:@"[smclosed] not running after the start, where their closed windows were is forgotten: %@", [[gone sortedArrayUsingSelector:@selector(compare:)] componentsJoinedByString:@", "]]);
+    DMSMStateWrite();
+}
 // (an entry goes only when its window zooms back or its app is force-quit: a window closed while full screen -- its red light, a swipe in the App
 //  Switcher -- left its place in the file for good, a new key for every new window of a multi-window app. So once there are more than 64, the ones
 //  of windows in no stage any more go, as DMSMTurnNote keeps gSMTurnFrames; `keep` (the window just kept) stays whatever the stages say. 1.7.4 review)
@@ -2028,6 +2055,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMStateWrite(void) {   // (the minimized set, th
     if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ DMSMStateWrite(); }); return; }
     NSMutableDictionary *st = [@{@"minimized": [[DMSMMinimizedSet() allObjects] sortedArrayUsingSelector:@selector(compare:)]} mutableCopy];
     if (DMSMPreZoomPlaces().count) st[@"preZoom"] = [gSMPreZoomPlaces copy];
+    { NSDictionary *closed = DMSMClosedPlacesForFile(DMSMClosedPlaces()); if (closed.count) st[@"closed"] = closed; }   // (where closed windows were, while their apps run)
     // (the layouts noted, 1.8.2.1: as they are in memory -- a window's go only where it is known to have closed, DMSMTurnForget)
     gSMTurnLayoutWritten = [DMSMTurnLayouts() copy];
     if (gSMTurnLayoutWritten.count) st[@"layouts"] = gSMTurnLayoutWritten;
@@ -2038,14 +2066,16 @@ MSBD_STAGE_MODULE_SHARED void DMSMStateWrite(void) {   // (the minimized set, th
 }
 // App Window Sizes (1.8.8, design 1.6, closing amendment 6): an app whose size changed loses the places before full screen of its windows kept in
 // this file (preZoom), whichever engine runs, so a switch of engine keeps nothing stale. The places as they are in memory, already without the
-// app's (DMSMForgetPlacesOf), put in the file's preZoom on its own writer, so the writes stay in order; the minimized set, the layouts and the
+// app's (DMSMForgetPlacesOf), put in the file's preZoom -- and where closed windows were, in its closed -- on its own writer, so the writes stay in order; the minimized set, the layouts and the
 // Dock's room are left as written (DMSMStateWrite would write them from memory, which is not this start's with Aerial, Zetsu or MilkyWay4).
 MSBD_STAGE_MODULE_SHARED void DMAppSizeWriteSMPreZoom(void) {
     NSDictionary *left = [DMSMPreZoomPlaces() copy];
+    NSDictionary *closed = DMSMClosedPlacesForFile(DMSMClosedPlaces());
     NSString *path = DMSMStatePath();
     dispatch_async(DMSMStateWriteQueue(), ^{
         NSMutableDictionary *st = [[NSDictionary dictionaryWithContentsOfFile:path] mutableCopy] ?: [NSMutableDictionary dictionary];
         if (left.count) st[@"preZoom"] = left; else [st removeObjectForKey:@"preZoom"];   // (as DMSMStateWrite writes it: no empty preZoom)
+        if (closed.count) st[@"closed"] = closed; else [st removeObjectForKey:@"closed"];
         [st writeToFile:path atomically:YES];
     });
 }
@@ -2245,6 +2275,8 @@ static UIView *DMSMScreenRootOf(UIView *card) {
 //  Motion, where the restore is Stage Manager's own appearance and DMSMGrowFromDock drops it unused; they are let go when the system warns of
 //  memory pressure; a window's goes when its app is force quit (DMSMForgetApp) or the window is gone (DMSMMinimizedForgetClosed); a ninth window
 //  pushes out the oldest picture -- it was whichever the dictionary listed first, a window minimized a moment ago as likely as any.)
+// (1.9.4: none of an app locked or hidden with Face ID -- iPadOS asks before it shows the app, and the picture grew out of the Dock before that. Asked
+//  here and once more before a kept one is drawn (DMSMGrowFromDockSince): the app may have been locked while its window was minimized.)
 static char kSMMinPlaceKey, kSMMinCardKey, kSMMinRootKey, kSMMinOrientKey, kSMMinTakenKey;
 // The kept pictures let go under memory pressure (UIKit's memory warning, and the kernel's level through a dispatch memory-pressure source: warning
 // or critical, as the Mac Switcher's own, MacSwitcher.h DMMSWWatchMemory): those windows come back with Stage Manager's own appearance. A picture
@@ -2269,6 +2301,11 @@ static void DMSMWatchMemoryForPictures(void) {   // (once, with the first pictur
 }
 static void DMSMKeepMinPicture(NSString *key, UIView *card, UIView *bar, CGRect cardR, CGRect barR, CGRect full, UIView *root) {
     if (!key.length) return;
+    if (!MSBDAppPictureAllowed(DMSMKeyBundle(key))) {
+        [gSMMinPictures removeObjectForKey:key];
+        DMLog(@"[smengine] minimize: no picture kept, the app is locked or hidden with Face ID or the list of those could not be read (Stage Manager's own appearance)");
+        return;
+    }
     if (MSBReduceMotion()) {   // (no grow under Reduce Motion: no picture taken, and an older one of this window goes -- it would be the wrong one)
         BOOL had = gSMMinPictures[key] != nil;
         [gSMMinPictures removeObjectForKey:key];
@@ -2438,7 +2475,7 @@ static UIWindow *DMSMDockWindowForPictures(void) {
 }
 static void DMSMGrowFromDockSince(NSString *key, int tries, CFTimeInterval askedAt) {
     UIView *keep = gSMMinPictures[key];
-    if (!keep || !DMSMEngine() || MSBReduceMotion()) { [gSMMinPictures removeObjectForKey:key]; return; }
+    if (!keep || !DMSMEngine() || MSBReduceMotion() || !MSBDAppPictureAllowed(DMSMKeyBundle(key))) { [gSMMinPictures removeObjectForKey:key]; return; }   // (locked since it was minimized: iPadOS's own question first)
     // (where to draw, at once: the screen root the window was minimized in, while it is on screen in the same orientation; the card's own screen
     //  root if Stage Manager shows it already; else -- the Home Screen with no window open, the switcher window out of sight -- the bottom of the
     //  Dock's own window. A turned iPad: only once the card is there, the place it was minimized from being the other way round.)
@@ -2682,6 +2719,8 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMWindowActionAs(NSString *key, NSString *name, 
         if (done) { DM_FEATURE_MARK("sm-tv-close-last-window"); DMSMSetMinimized(wk, NO); return YES; }
     }
     if (![action isKindOfClass:[UIAction class]]) return NO;
+    // (one of several windows on another display: SpringBoard's own record of that display must have them all before it takes this one out, B1)
+    if (ownIdentity && !DMSMIsMainIdentity(ownIdentity) && DMSMTVRecordFirst(own, ownItem, wk, name, users)) return YES;
     if (last && close) {
         // (the window being closed -- its display item, the only one in its stage: later exactly that window is taken out, never every stage of
         //  its app. -_deleteAppLayoutsMatchingBundleIdentifier: deleted each layout holding ANY window of the app and quit every app in them: an app

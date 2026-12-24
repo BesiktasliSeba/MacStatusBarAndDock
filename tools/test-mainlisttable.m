@@ -24,11 +24,23 @@
 @property (nonatomic, strong) id window;
 @property (nonatomic) int reloadCalls;
 @property (nonatomic) int beginUpdateCalls;
+// (the group of updates UIKit keeps: what the table showed at its start or at a reload since, and the rows it was told about)
+@property (nonatomic) NSInteger shown, told, depth, aborts;
+@property (nonatomic, copy) NSInteger (^count)(void);
+- (void)beginUpdates;
+- (void)endUpdates;
 @end
 @implementation FakeTable
 - (NSInteger)numberOfSections { return self.sections; }
-- (void)reloadData { self.reloadCalls++; }
+- (void)reloadData { self.reloadCalls++; if (self.count) self.shown = self.count(); }
+// (UIKit's rule: at the end of the outermost group the rows there are now = the rows shown + the ones it was told about, else it aborts)
+- (void)beginUpdates { self.depth++; }
+- (void)endUpdates { if (--self.depth) return; if (self.count && self.count() != self.shown + self.told) self.aborts++; self.shown = self.count ? self.count() : 0; self.told = 0; }
 @end
+#ifdef MSBD_NO_UPDATE_GROUP   // (the code before the repair does not know about the groups)
+#define MSBDMLUpdatesBegin(l, t) ((void)(l), (void)(t))
+#define MSBDMLUpdatesEnd(t) ((void)(t))
+#endif
 
 // Stand-in for PSUIPrefsListController with real _specifiers, _groups, _table ivars and Apple's metadata/update methods.
 @interface FakeList : NSObject {
@@ -139,6 +151,24 @@ static NSMutableArray *Rows(NSString *s) {
     }
     return o;
 }
+
+// What Settings itself does with its app rows when an app is installed or removed (-displayIdentifiersChanged, -refresh3rdPartyBundles and the block of
+// -reloadAsyncSpecifiersWithCompletion:, read on 16.7.7 and 17.5.1): one group of updates around a removal and an insert; the insert goes through
+// MacSettings.x's hook, `ours` is what that hook does.
+@interface GroupList : FakeList
+@end
+@implementation GroupList
+- (void)useTable { __weak GroupList *w = self; self.tableObj.count = ^NSInteger { return (NSInteger)w.rawSpecs.count; }; [self createGroupIndices]; self.tableObj.sections = (NSInteger)self.rawGroups.count; self.tableObj.shown = (NSInteger)self.rawSpecs.count; }
+- (void)begin { MSBDMLUpdatesBegin(self, self.tableObj); [self.tableObj beginUpdates]; }
+- (void)end { MSBDMLUpdatesEnd(self.tableObj); [self.tableObj endUpdates]; }
+- (void)appleRemove:(id)sp { [self begin]; [self.rawSpecs removeObjectIdenticalTo:sp]; [self createGroupIndices]; self.tableObj.told--; [self end]; }
+- (void)hookedInsert:(NSArray *)specs at:(NSInteger)index {
+    if (MSBDMLInsertBatchIfDrifted(self, specs, index)) return;
+    [self.rawSpecs insertObjects:specs atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange((NSUInteger)index, specs.count)]];
+    [self createGroupIndices];
+    [self begin]; self.tableObj.told += (NSInteger)specs.count; [self end];
+}
+@end
 
 static int fails = 0, checks = 0;
 static void Check(BOOL ok, NSString *what) {
@@ -282,6 +312,44 @@ int main(void) {
             // Now synced: returns NO so normal %orig runs
             FakeSpec *eth = MakeSpec(@"ETHERNET", 1);
             Check(!MSBDMLInsertBatchIfDrifted(l, @[eth], 4), @"synced table: MSBDMLInsertBatchIfDrifted returns NO (lets %orig run)");
+        }
+
+        // 9. Case G: Settings' own group of updates (an app installed or removed: iPadOS 16.6, Preferences-2026-12-23-175209.ips, "invalid number of rows").
+        //    Nothing is put in by ourselves and nothing is redrawn in the middle of it, on screen or not, with a section of its own or without.
+        for (int c = 0; c < 6; c++) {
+            BOOL onScreen = c & 1; int kind = c / 2;   // (0: one app gone, another there; 1: the first app ever, with its section; 2: two groups inside each other)
+            GroupList *l = [GroupList new];
+            NSMutableArray *r = Rows(@"ACC_GRP:0 APPLE_ACCOUNT:1 GEN_GRP:0 General:1 APPS_GRP:0 AppA:1 AppB:1");
+            if (kind == 1) [r removeObjectsInRange:NSMakeRange(4, 3)];
+            FakeSpec *acct = r[1];
+            [l setRows:r]; l.account = acct; l.tableObj.window = onScreen ? [NSObject new] : nil;
+            [l useTable];
+            NSString *what = [NSString stringWithFormat:@"Settings' own update (%@, kind %d)", onScreen ? @"on screen" : @"behind a page", kind];
+            if (kind == 2) [l begin];
+            [l begin];
+            NSArray *in = kind == 1 ? Rows(@"APPS_GRP:0 AppC:1") : Rows(@"AppC:1");
+            if (kind != 1) [l appleRemove:r[5]];
+            [l hookedInsert:in at:kind == 1 ? 4 : 5];
+            [l end];
+            if (kind == 2) [l end];
+            Check(l.tableObj.aborts == 0, [what stringByAppendingString:@": the rows add up, no abort"]);
+            Check(l.tableObj.reloadCalls == 0, [what stringByAppendingString:@": not redrawn in the middle"]);
+            Check([l.rawSpecs containsObject:in.lastObject] && l.rawSpecs.count == (kind == 1 ? 6u : 7u) && acct.reads == 0, [what stringByAppendingString:@": the list is right"]);
+            // (after it everything is as before: a list behind a page is put right by ourselves, GitHub #27)
+            FakeSpec *vpn = MakeSpec(@"VPN", 1);
+            l.tableObj.window = nil;
+            Check(MSBDMLInsertBatchIfDrifted(l, @[vpn], 4) && l.rawSpecs[4] == vpn && l.tableObj.reloadCalls == 1, [what stringByAppendingString:@": the next insert outside it is ours again"]);
+        }
+        // 10. Case H: the list was out of step before the group began (GitHub #27): still put right by ourselves
+        {
+            GroupList *l = [GroupList new];
+            NSMutableArray *r = Rows(@"ACC_GRP:0 APPLE_ACCOUNT:1 GEN_GRP:0 General:1");
+            [l setRows:r]; l.account = r[1]; l.tableObj.window = [NSObject new];
+            [l useTable]; l.tableObj.sections = 1; l.tableObj.shown = 2;
+            [l begin];
+            Check(MSBDMLInsertBatchIfDrifted(l, @[MakeSpec(@"VPN", 1)], 4), @"out of step before the group: ours takes over");
+            [l end];
+            Check(l.tableObj.aborts == 0 && l.tableObj.sections == 2, @"out of step before the group: no abort, in step after it");
         }
     }
     printf("test-mainlisttable: %d checks, %d failed\n", checks, fails);

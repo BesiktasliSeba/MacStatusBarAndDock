@@ -5,6 +5,7 @@
 //  2. MSBDCrashReporterOpen() respects MSBDNativeMayOpen(@"Crash Reporter") == NO (does not open DMCrashReportWindow);
 //  3. MSBDCrashReporterOpen() with MSBDNativeMayOpen == YES allocates and shows 620x520 DMCrashReportWindow : DMNativeWindow, lays out Summary / Backtrace / Raw .ips tabs, runs background 3-tier symbolication, and routes Reopen to MSBDOpenApp();
 //  4. Exported MSBDOpenLatestSpringBoardCrashReport() discovers the newest SpringBoard-*.ips in MSBD_CRASH_LOGS_PATH and opens DMCrashReportWindow.
+//  5. An unread report older than three minutes gets no card, a new one does; both count as read.
 
 #import "../statusbar/MSBDCrashReporter.h"
 #define MSBD_CRASH_RULE_NO_IMPL 1
@@ -31,6 +32,7 @@ static void SpinMainRunLoop(double seconds) {
 
 // ---- Stand-in SBLockScreenManager so AlertQueue's MSBDAlertLockedOrCovered() stays headless (never opens a Mac desktop UIWindow) ----
 static BOOL gTestUILocked = YES;
+static int gLockAsked = 0;   // (asked once for each card that is about to come up)
 @interface SBLockScreenManager : NSObject
 + (instancetype)sharedInstance;
 + (instancetype)sharedInstanceIfExists;
@@ -44,7 +46,7 @@ static BOOL gTestUILocked = YES;
     return s;
 }
 + (instancetype)sharedInstanceIfExists { return [self sharedInstance]; }
-- (BOOL)isUILocked { return gTestUILocked; }
+- (BOOL)isUILocked { gLockAsked++; return gTestUILocked; }
 @end
 
 // ---- Stand-in SBApplication & SBApplicationController ----
@@ -200,6 +202,9 @@ int main(int argc, const char *argv[]) {
         gAppCtrl.apps = @[sampleApp];
         gFrontApp = sampleApp;
 
+        // (the state a run before left: everything written in the last two hours is unread)
+        [@{ @"seenFiles": @[], @"watermark": @([[NSDate date] timeIntervalSince1970] - 7200.0) } writeToFile:[workDir stringByAppendingPathComponent:@"state.plist"] atomically:YES];
+
         // 1. Constructor deferral + MemoryMenu quit callback registration
         gTestInCtor = YES;
         MSBDCrashReporterLoadPrefs();
@@ -277,12 +282,35 @@ int main(int argc, const char *argv[]) {
         NSString *sbFixture = [fixturesDir stringByAppendingPathComponent:@"real-156-sb-unrec-selector.ips"];
         if (![[NSFileManager defaultManager] fileExistsAtPath:sbFixture]) sbFixture = ipsFixture;
         NSString *sbDest = [logsDir stringByAppendingPathComponent:@"SpringBoard-2026-12-05-120000.ips"];
-        [[NSFileManager defaultManager] copyItemAtPath:sbFixture toPath:sbDest error:nil];
+        NSString *aside = [workDir stringByAppendingPathComponent:@"aside"];   // (three hours old: before the state's mark, so part 5 starts from that mark)
+        [[NSFileManager defaultManager] copyItemAtPath:sbFixture toPath:aside error:nil];
+        [[NSFileManager defaultManager] setAttributes:@{ NSFileModificationDate: [NSDate dateWithTimeIntervalSinceNow:-10800.0] } ofItemAtPath:aside error:nil];
+        [[NSFileManager defaultManager] moveItemAtPath:aside toPath:sbDest error:nil];
         MSBDOpenLatestSpringBoardCrashReport();
         SpinMainRunLoop(0.08);
         Check(gShownWindows.count == 1 && [gShownWindows.firstObject.title hasPrefix:@"Problem Report"],
               @"exported MSBDOpenLatestSpringBoardCrashReport opens newest SpringBoard-*.ips");
         [gShownWindows.firstObject close];
+
+        // 5. An old report is no news (1.9.4, 469): one written while nobody looked (Safe Mode, the tweak off) got its card hours later, with the next
+        //     report of any app. A card comes only for a report of the last three minutes.
+        NSString *sbReport = [fixturesDir stringByAppendingPathComponent:@"real-156-exception-ours.ips"];
+        NSString *oldOne = [logsDir stringByAppendingPathComponent:@"SpringBoard-old.ips"], *newOne = [logsDir stringByAppendingPathComponent:@"SpringBoard-new.ips"];
+        NSData *report = [NSData dataWithContentsOfFile:sbReport];
+        SpinMainRunLoop(0.6);   // (part 4's file is through)
+        gLockAsked = 0;
+        [report writeToFile:[workDir stringByAppendingPathComponent:@"o"] atomically:NO];
+        [[NSFileManager defaultManager] setAttributes:@{ NSFileModificationDate: [NSDate dateWithTimeIntervalSinceNow:-3600.0] } ofItemAtPath:[workDir stringByAppendingPathComponent:@"o"] error:nil];
+        [[NSFileManager defaultManager] moveItemAtPath:[workDir stringByAppendingPathComponent:@"o"] toPath:oldOne error:nil];
+        SpinMainRunLoop(1.0);
+        Check(report.length > 0 && gLockAsked == 0, @"a report an hour old gets no card when the next look finds it unread");
+        [report writeToFile:newOne atomically:NO];
+        SpinMainRunLoop(1.0);
+        Check(gLockAsked == 1, @"  ... a new one gets its card");
+        NSArray *seen = [NSDictionary dictionaryWithContentsOfFile:[workDir stringByAppendingPathComponent:@"state.plist"]][@"seenFiles"];
+        Check([seen containsObject:@"SpringBoard-old.ips"] && [seen containsObject:@"SpringBoard-new.ips"], @"  ... and both count as read");
+        [[NSFileManager defaultManager] removeItemAtPath:oldOne error:nil];
+        [[NSFileManager defaultManager] removeItemAtPath:newOne error:nil];
 
         return gFails == 0 ? 0 : 1;
     }

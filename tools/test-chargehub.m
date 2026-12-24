@@ -529,6 +529,28 @@ int main(int argc, char **argv) {
                 Expect("  ... pulled again during that cut: out again 20-32 s after the pull, nothing of the job held, published unplugged",
                        took2 >= 20 && took2 <= 32 && !SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "PreventUserIdleSystemSleep") && !MSBDChargeWordPlugged(SimWord()));
             }
+        } else if (!strcmp(s, "m2firstsecond")) {
+            // 18 Dec, 2 of 2 re-plugs: above the limit on the battery, the limit changed there (so a new cut may start at once), then plugged in:
+            // the cut goes up in the plug-in's own second, when the battery service has the charger's watts, kind and name but no ID yet
+            // ("adapter when the cut goes up: 20 W, kind ffffffffe000400a, ID 0"); ID 28687 a second later was "another adapter", and 26 s after
+            // the plug-in "the cable came out" was logged with the cable in, the cut let go and the iPad held for 30 minutes.
+            SimM2(); B.watts = 20; B.soc = 89; B.cable = 0; SimSettings(90, 1);
+            Start(); RunReal(90);
+            SimSettingsWrite(@MSBD_CHARGE_LIMIT_KEY, @85, 1); RunReal(30);
+            Expect("on the battery at 89 % with the limit now 85 %: nothing held", !SimHeldBy(700, "DisableInflow") && !SimHeldBy(700, "ChargeInhibit"));
+            gSimAdapterID = 0; B.cable = 1; Now();
+            Expect("plugged in: the cut up in the plug-in's first second, the adapter's ID not read yet", SimHeldBy(700, "DisableInflow") && SimLogHas(", ID 0;"));
+            SimAdvance(1); gSimAdapterID = 28687; Now();
+            RunReal(5 * 60);
+            printf("(5 minutes on: state %d, battery %d %%)\n", SimPublishedState(), (int)(B.soc + 0.5));
+            Expect("  ... the ID read a second later: the same charger, the cable not taken for out, coming down all along",
+                   !SimLogHas("the cable came out") && SimPublishedState() == kMSBDChargeStateComingDown && SimHeldBy(700, "DisableInflow") && MSBDChargeWordPlugged(SimWord()));
+            double pulled = gSimNow; gPlugGoneAt = 0;
+            B.cable = 0; Now(); RunReal(120);
+            double took = gPlugGoneAt > 0 ? gPlugGoneAt - pulled : -1;
+            printf("TIME  pulled during that cut: the bar's plug gone %.1f s after the pull\n", took);
+            Expect("  ... pulled during that cut: out 20-32 s after the pull, nothing held, published unplugged",
+                   took >= 20 && took <= 32 && SimLogHas("the cable came out") && !SimHeldBy(700, "DisableInflow") && !MSBDChargeWordPlugged(SimWord()));
         } else if (!strcmp(s, "m2hold")) {
             // 304: the M2 on hold at its limit, the hold moved to CHTE (powerd's ChargeInhibit does not reach its charger: 275), the cable pulled
             SimM2(); B.soc = 80; SimSettings(80, 1);

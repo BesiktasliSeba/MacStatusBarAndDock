@@ -760,6 +760,9 @@ static NSArray<UIWindow *> *DMMinimizeAllZetsuBeside(UIScreen *screen) {
 static NSArray<DMNativeWindow *> *DMMinimizeAllOurs(UIScreen *screen) {
     NSMutableArray<DMNativeWindow *> *out = [NSMutableArray array];
     for (DMNativeWindow *nw in gNativeWindows) if (!nw.hidden && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];
+#if MSBD_EXT15
+    if (DM_DISPDESK) for (DMNativeWindow *nw in MSBDDisplayWinList()) if (!nw.hidden && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];   // (ours on an external display)
+#endif
     return out;
 }
 MSBD_WINDOW_CORE_SHARED NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen) {   // (how many it took)

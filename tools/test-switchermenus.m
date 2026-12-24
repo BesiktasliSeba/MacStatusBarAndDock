@@ -147,6 +147,7 @@ static BOOL DMMSWAsyncPicturesOK(void) { return gAsyncPicturesOK; }
 // iPadOS's App Switcher asked for from the Apple menu while the Mac Switcher is on (MacSwitcher.h DMMSWStockOnce)
 static BOOL gStockOnce;
 static BOOL DMMSWStockOnce(void) { return gStockOnce; }
+static void DMMSWDropProtectedPictures(void) {}   // (kept pictures of hidden and locked apps: test-hiddenapps)
 // ---- the code under test ----
 #include "close.inc"
 #include "stack.inc"

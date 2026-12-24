@@ -75,7 +75,7 @@ static inline NSArray<NSString *> *MSBDWindowsPageRowIDs(void) {
 // 1.7.5: Show Desktop Icons and Hide Desktop Icon Names moved from the Status Bar page's Finder group to the Desktop page (MAC_DESKTOP, right after
 // Status Bar): links to them go there the same way. 305 (1.9.0.1): the Finder group itself followed them (Finder, Keep Folders on Top).
 static inline NSArray<NSString *> *MSBDDesktopPageRowIDs(void) {
-    return @[@"FINDER_GROUP", @"FINDER", @"Finder", @"FINDER_FOLDERS_ON_TOP", @"Keep Folders on Top",
+    return @[@"FINDER_GROUP", @"FINDER", @"Finder", @"FINDER_FOLDERS_ON_TOP", @"Keep Folders on Top", @"FINDER_INSTALL_ANYWAY", @"Install Anyway",
              @"DESKTOP_ICONS", @"Show Desktop Icons", @"DESKTOP_HIDE_NAMES", @"Hide Desktop Icon Names", @"DESKTOP_STICKY_NOTES", @"Show Sticky Notes"];
 }
 // 305 (1.9.0.1, KT 17 Dec): Diagnostics (Crash Reporter, Recent Crash Reports, Include Background Daemon Crashes), Report a Problem and Activity

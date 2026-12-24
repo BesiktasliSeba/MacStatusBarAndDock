@@ -855,7 +855,7 @@ static void DMAutoHideTick(void) {   // every 0.1 s
     CFTimeInterval now = CACurrentMediaTime();
     BOOL pointerAtBar = gSBZone == 1 || gSBZone == 2 || gSBPointerInBar;
     CFTimeInterval leftAt = MAX(gSBLastExit, gSBZone == 3 || gSBZone == 0 ? gSBZoneAt : 0);
-    if (!gSBHidden && !pointerAtBar && (!gOverlay || DMMenuOpenOnTV()) && now - leftAt > 0.7 && now - gSBRevealedAt > 1.0) DMStatusBarSetHidden(YES, @"the pointer left the bar");   // (1.8.7: a menu on a TV holds only the TV's)
+    if (!gSBHidden && !pointerAtBar && (!gOverlay || DMMenuOpenOnTV()) && now - leftAt > 0.7 && now - gSBRevealedAt > 1.0 && !DMAutoHidePressHolds()) DMStatusBarSetHidden(YES, @"the pointer left the bar");   // (1.8.7: a menu on a TV holds only the TV's)
 }
 // The 0.1 s tick only runs while the setting is on (off by default: then nothing of this runs at all) and, since 1.9.3, a trackpad or mouse is
 // attached (common/BarAutoHide.h MSBDBarAHTickWanted). Switched off or the pointer taken away, it runs on for 1.5 s so the bar, the windows and the

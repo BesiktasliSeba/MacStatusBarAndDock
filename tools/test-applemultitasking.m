@@ -22,6 +22,7 @@ int main(void) {
         // the table itself: each entry complete for its kind
         for (int i = 0; i < MSAM_SOURCE_COUNT; i++) {
             const MSAMSource *s = &kMSAMSources[i];
+            Check(!s->sidebar || (s->os == 18 && s->kind == MSAMPage && s->bundle && !s->from), [NSString stringWithFormat:@"entry %d: only 18 has a row of the SwiftUI sidebar", i]);
             Check(s->os >= 15 && s->page && *s->page, [NSString stringWithFormat:@"entry %d has its version and Apple's page", i]);
             if (s->kind == MSAMRows) {
                 Check(s->from && *s->from, [NSString stringWithFormat:@"rows entry %d names Apple's page that leads there", i]);
@@ -57,10 +58,17 @@ int main(void) {
         Redirect(15, @"PSGGeneralController", @"PiP_SPEC", @"PSGPiPController", @"AUTO_PIP");
         Redirect(15, @"PSGGeneralController", @"Multitasking_Gesture_Switch", @"PSGGesturesController", @"MULTITASKING_GESTURES");
         // 17 and 18: one row that opens Apple's Multitasking & Gestures page (a SwiftUI page: no rows to show). 18 (no URL handler of Settings') Apple's
-        // page shown from ours, Apple's row stays. 17 (1.8.9.7, hold switch on): the same kind of row, and Apple's row of the main list taken out while
+        // page shown from ours; Apple's row of the SwiftUI sidebar has no room there while ours shows its page (1.9.4, hold switch on), named as
+        // Settings' own model names it; hold switch off: it stays. 17 (1.8.9.7, hold switch on): the same kind of row, and Apple's row of the main list taken out while
         // ours shows its page (15 / 16's way); hold switch off: 1.8.9.6's link row by Apple's own link through Settings' URL handler, Apple's row stays.
         NSArray *s17 = MSAMSourcesFor(17), *s18 = MSAMSourcesFor(18);
-        Check(s18.count == 1 && kMSAMSources[[s18[0] intValue]].kind == MSAMPage && !kMSAMSources[[s18[0] intValue]].from, @"18: one page row, Apple's row stays");
+        Check(s18.count == 1 && kMSAMSources[[s18[0] intValue]].kind == MSAMPage && !kMSAMSources[[s18[0] intValue]].from, @"18: one page row, nothing taken out of a list of Apple's");
+#if MSBD_AM18_HIDE_SHIPPED
+        Check(MSAMSidebarEntry(18) == [s18.firstObject intValue] && kMSAMSources[MSAMSidebarEntry(18)].sidebar && !strcmp(kMSAMSources[MSAMSidebarEntry(18)].sidebar, "multitaskingAndGestures"), @"18: Apple's row of the sidebar is the one without room, by Settings' own name");
+#else
+        Check(MSAMSidebarEntry(18) == -1, @"18 (hold switch off): Apple's row of the sidebar stays");
+#endif
+        Check(MSAMSidebarEntry(14) == -1 && MSAMSidebarEntry(15) == -1 && MSAMSidebarEntry(16) == -1 && MSAMSidebarEntry(17) == -1 && MSAMSidebarEntry(19) == -1, @"15 to 17: no SwiftUI sidebar");
         NSString *mg = @"com.apple.MultitaskingAndGesturesSettings";
 #if MSBD_AM17_HIDE_SHIPPED
         Check(s17.count == 1 && kMSAMSources[[s17[0] intValue]].kind == MSAMPage, @"17: one page row (1.8.9.7)");
@@ -126,7 +134,7 @@ int main(void) {
         for (NSString *r in @[@"GESTURES", @"PiP_SPEC"]) {
             Check(MSAMSourceTaking(17, @"PSUIPrefsListController", r) == -1 && MSAMSourceTaking(18, @"PSGGeneralController", r) == -1, [NSString stringWithFormat:@"17/18: %@ stays", r]);
         }
-        Check(MSAMSourceTaking(18, @"PSGGeneralController", @"com.apple.MultitaskingAndGesturesSettings") == -1, @"18: Apple's sidebar item stays (SwiftUI: not ours to take)");
+        Check(MSAMSourceTaking(18, @"PSGGeneralController", @"com.apple.MultitaskingAndGesturesSettings") == -1, @"18: Apple's sidebar item is in no list a row can be taken out of");
         for (NSNumber *n in s16) Check(!strcmp(kMSAMSources[n.intValue].from, "PSGGeneralController"), @"16: both from General");
         // 16: Stage Manager stays on Apple's Home Screen & Multitasking page (not taken: only where Settings itself sees Stage Manager, and with
         // TrollPad Apple's switch reads another key than SpringBoard acts on)

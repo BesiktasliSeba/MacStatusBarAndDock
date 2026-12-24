@@ -98,7 +98,7 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     NSMutableSet<NSString *> *_movedDrives;                 // (the drives moved by hand there: only their places are kept)
     NSString *_ddStem, *_ddExt; BOOL _ddFresh;              // (a name typed in there: the part before the extension, as typed so far)
     // a press of the display's cursor that became a drag: icons moved, a note moved, or the selection rectangle
-    int _ddDrag; CGPoint _ddGrab; NSArray<NSValue *> *_ddStart; __weak DMNoteView *_ddNote; CGPoint _ddNoteOff; long _ddMods;
+    int _ddDrag, _ddPart; CGPoint _ddGrab; NSArray<NSValue *> *_ddStart; __weak DMNoteView *_ddNote; __weak DMDesktopItemView *_ddInto; CGPoint _ddNoteOff; long _ddMods;
 }
 - (instancetype)initWithFolder:(NSString *)folder display:(NSString *)display host:(UIView *)host area:(CGRect)area {
     _displayKey = [display copy]; _host = host; _areaGiven = area;   // (before the desktop's own start-up: that already measures and lists)
@@ -147,7 +147,7 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
 }
 - (void)layoutSubviews {
     [super layoutSubviews];
-    DDSharpen(self, MSBExt15GridScale());
+    DDSharpen(self, MSBDDeskScale());
 }
 // ---- what it keeps: its display's record, never the iPad's ----
 - (void)dm_savePlaces {
@@ -179,8 +179,9 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
 - (void)dm_noteReadPages {}
 // ---- the keys: a flag here; SpringBoard's keyboard focus only while something is typed in (MSBDDisplayDesktopFocus) ----
 - (void)dm_setHasKeys:(BOOL)has { _hasKeys = has; }
-// ---- typing there: the same field and the same editor, in this desktop's holder; the text itself comes key by key (-dd_key:...), as the
-//      display's Spotlight is typed in -- SpringBoard's typing does not reach a window on that display ----
+// ---- typing there: the same field and the same editor, in this desktop's holder. On iPadOS 16 and 17 with Stage Manager iPadOS types into them
+//      (SceneDesktop.h, SDTypes); elsewhere the text comes key by key (-dd_key:...), as the display's Spotlight is typed in -- SpringBoard's typing
+//      does not reach a window on that display there ----
 - (void)dd_typingBegins {
     DMDesktop *ipad = gDesktop;
     if (ipad && ipad != self && [ipad dm_typingNow]) [ipad dm_typingEnd:@"typing began on a display"];
@@ -198,12 +199,13 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     _ddStem = ext ? name.stringByDeletingPathExtension : name; _ddExt = ext ? [@"." stringByAppendingString:name.pathExtension] : @""; _ddFresh = YES;
     if (self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
     [tf becomeFirstResponder];
-    DDSharpen(tf, MSBExt15GridScale());
+    DDSharpen(tf, MSBDDeskScale());
     DMLog([NSString stringWithFormat:@"[desktop] a name is edited on the display (first responder %d)", tf.isFirstResponder]);
 }
 - (void)dm_endRename:(BOOL)commit {
     if (!_renameField) return;
-    if (commit && !_ddStem.length) commit = NO;   // (nothing left of the name: the old one stays)
+    NSString *left = _renameField.text ?: @"";
+    if (commit && (!left.length || [left isEqualToString:_ddExt ?: @""])) commit = NO;   // (nothing left of the name: the old one stays)
     BOOL was = gDDTyping; gDDTyping = YES;
     @try { [super dm_endRename:commit]; } @finally { gDDTyping = was; }
     _ddStem = nil; _ddExt = nil;
@@ -216,7 +218,7 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     if (!ed) return;
     if (self.window && !self.window.isKeyWindow) [self.window makeKeyWindow];
     [ed.textView becomeFirstResponder];
-    DDSharpen(ed, MSBExt15GridScale());
+    DDSharpen(ed, MSBDDeskScale());
 }
 - (void)dm_noteEnd:(NSString *)why {
     if (!_notes.editor) return;
@@ -226,14 +228,26 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
 // A key of the hardware keyboard while the display's cursor is there. YES: it was this desktop's.
 - (BOOL)dd_key:(long)code mods:(long)mods down:(BOOL)down typed:(NSString *)typed {
     BOOL printable = typed.length && [typed characterAtIndex:0] >= 32 && [typed characterAtIndex:0] != 127 && ![typed hasPrefix:@"UIKeyInput"];
+    BOOL all = code == 4 && (mods & UIKeyModifierCommand) && !(mods & (UIKeyModifierControl | UIKeyModifierAlternate | UIKeyModifierShift));   // (Command-A: all of the name or the text, the next key replaces it)
     UITextField *tf = _renameField;
     if (tf) {
+        NSString *now = tf.text ?: @"";
+        if (![now isEqualToString:[_ddStem ?: @"" stringByAppendingString:_ddExt ?: @""]]) {   // (iPadOS typed into it, with the keys or its on-screen keyboard: on from there)
+            if (_ddExt.length && [now hasSuffix:_ddExt]) _ddStem = [now substringToIndex:now.length - _ddExt.length]; else { _ddStem = now; _ddExt = @""; }
+            _ddFresh = NO;
+        }
+        if (all) {
+            UITextPosition *from = tf.beginningOfDocument, *to = [tf positionFromPosition:from offset:(NSInteger)_ddStem.length];
+            if (down && to) { _ddFresh = YES; tf.selectedTextRange = [tf textRangeFromPosition:from toPosition:to]; }
+            return YES;
+        }
         if (mods & (UIKeyModifierCommand | UIKeyModifierControl)) return NO;
         if (!down) return YES;
         if (code == 41) { [self dm_endRename:NO]; return YES; }                  // Esc: the old name
         if (code == 40 || code == 88) { [self dm_endRename:YES]; return YES; }   // Return / Enter
         NSString *stem = _ddStem ?: @"";
         if (code == 42) stem = _ddFresh || !stem.length ? @"" : [stem substringToIndex:[stem rangeOfComposedCharacterSequenceAtIndex:stem.length - 1].location];   // Delete
+        else if (code == 76 && _ddFresh) stem = @"";   // (forward Delete: the selected name; after the last letter there is nothing to take)
         else if (printable && ![typed containsString:@"/"] && ![typed containsString:@":"]) stem = _ddFresh ? typed : [stem stringByAppendingString:typed];   // (the name was selected: the first key replaces it, as on a Mac)
         else return YES;
         if ([stem stringByAppendingString:_ddExt ?: @""].length > MSBD_TVDESK_NAME_MAX) return YES;
@@ -246,12 +260,16 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     }
     DMNoteEditor *ed = _notes.editor;
     if (ed) {
+        UITextView *tv = ed.textView;
+        NSString *text = tv.text ?: @"", *next = nil;
+        if (all) { if (down) tv.selectedRange = NSMakeRange(0, text.length); return YES; }
         if (mods & (UIKeyModifierCommand | UIKeyModifierControl)) return NO;
         if (!down) return YES;
         if (code == 41) { [self dm_noteEnd:@"Esc"]; return YES; }
-        UITextView *tv = ed.textView;
-        NSString *text = tv.text ?: @"", *next = nil;
-        if (code == 42) next = text.length ? [text substringToIndex:[text rangeOfComposedCharacterSequenceAtIndex:text.length - 1].location] : nil;
+        BOOL whole = text.length && NSEqualRanges(tv.selectedRange, NSMakeRange(0, text.length));   // (all of it is selected: a key replaces it. Else typing goes on at the end)
+        if (whole && (code == 42 || code == 76)) next = @"";
+        else if (whole && (code == 40 || code == 88 || printable)) next = printable && code != 40 && code != 88 ? typed : @"\n";
+        else if (code == 42) next = text.length ? [text substringToIndex:[text rangeOfComposedCharacterSequenceAtIndex:text.length - 1].location] : nil;
         else if (code == 40 || code == 88) next = [text stringByAppendingString:@"\n"];
         else if (printable) next = [text stringByAppendingString:typed];
         if (!next || next.length > MSBD_NOTE_TEXT_MAX) return YES;
@@ -268,10 +286,38 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     return [self dm_handleKey:(UIKey *)(id)key];
 }
 // ---- the display's cursor: a click, a right click, a press that moves ----
+// The note typed in there: which part of it a point is on (a grip or its top bar; nil: its text), where it goes while that part is pulled, and what is
+// kept at the let go -- the rules of -dm_noteMove: and -dm_noteResize:, without a page's app icons to keep clear of. The typing goes on.
+- (UIView *)dd_editorPartAt:(CGPoint)p {
+    DMNoteEditor *ed = _notes.editor;
+    if (!ed.superview) return nil;
+    for (UIView *part in @[ed.gripL, ed.gripR, ed.band]) if (!part.hidden && CGRectContainsPoint([self convertRect:part.bounds fromView:part], p)) return part;
+    return nil;
+}
+- (void)dd_editorTo:(CGPoint)p {
+    DMNoteEditor *ed = _notes.editor; UIView *host = ed.superview;
+    if (!host) return;
+    CGPoint a = [host convertPoint:_ddGrab fromView:self], b = [host convertPoint:p fromView:self], d = CGPointMake(b.x - a.x, b.y - a.y);
+    CGRect desk = [host convertRect:[self dm_area] fromView:self], was = _notes.resizeStart;
+    CGRect f = _ddPart < 0 ? CGRectOffset(was, d.x, d.y) : DMNativeResized(was, d, _ddPart, CGSizeMake(MSBD_NOTE_MIN_W, MSBD_NOTE_MIN_H), desk, YES);
+    DMStickySetFrame(ed, MSBDStickyClampInside(f, desk), "the display's editor pulled");
+}
+- (void)dd_editorDone {
+    DMNoteEditor *ed = _notes.editor; NSMutableDictionary *e = DMStickyEntry(ed.noteId);
+    _notes.resizing = NO;
+    if (!e || !ed.superview) return;
+    CGRect mine = [self convertRect:ed.frame fromView:ed.superview];
+    NSArray *c = [self dm_fractionFor:CGPointMake(CGRectGetMidX(mine), CGRectGetMidY(mine)) area:[self dm_area]];
+    e[@"x"] = c[0]; e[@"y"] = c[1];
+    if (_ddPart >= 0) { e[@"w"] = @(mine.size.width); e[@"h"] = @(mine.size.height); }
+    DMStickyChanged(0.3);
+    DMLog([NSString stringWithFormat:@"[notes] note %@ %@ on the display while typed in", MSBDStickyShortId(ed.noteId), _ddPart < 0 ? @"moved" : @"resized"]);
+    [self dm_placeAgain]; [self layoutIfNeeded];
+}
 // 0 nothing of the desktop's there, 1 an icon, 2 a sticky note, 3 a name or a note being typed in.
 - (int)dd_hit:(CGPoint)p {
     if (_renameField && CGRectContainsPoint(CGRectInset([self convertRect:_renameField.bounds fromView:_renameField], -4, -4), p)) return 3;
-    if (_notes.editor && CGRectContainsPoint([self convertRect:_notes.editor.bounds fromView:_notes.editor], p)) return 3;
+    if (_notes.editor && [_notes.editor pointInside:[_notes.editor convertPoint:p fromView:self] withEvent:nil]) return 3;   // (its grips stand out of it)
     if ([self dm_viewAt:p]) return 1;
     return [self dm_noteHitAt:p] ? 2 : 0;
 }
@@ -333,11 +379,17 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     DMFinderShowMenuIn(host, menu, sp);
 }
 // A press that moves. On an icon: the selection moves with the cursor (this desktop only, for now). On a note: the note. On the empty desktop: the
-// selection rectangle. NO: the press is not this desktop's (a name or a note being typed in).
+// selection rectangle. On the note typed in: its bar moves it, a grip resizes it. NO: the press is not this desktop's (in a name or a text typed in).
 - (BOOL)dd_press:(CGPoint)p mods:(long)mods {
     _ddDrag = 0;
     int hit = [self dd_hit:p];
-    if (hit == 3) return NO;
+    if (hit == 3) {
+        UIView *part = [self dd_editorPartAt:p];
+        if (!part) return NO;
+        _ddPart = part == _notes.editor.band ? -1 : (int)part.tag; _ddGrab = p; _ddDrag = 4;
+        _notes.resizeStart = _notes.editor.frame; _notes.resizing = YES;
+        return YES;
+    }
     [self dm_endRename:YES];
     if (hit == 1) {
         [self dm_noteEnd:@"an icon is moved"];
@@ -347,7 +399,7 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
         for (DMFinderItem *it in [self dm_selectedItems]) { DMDesktopItemView *x = _views[it.name]; if (x) { [views addObject:x]; [start addObject:[NSValue valueWithCGPoint:x.center]]; [self bringSubviewToFront:x]; } }
         if (!views.count) return NO;
         _dragViews = views; _ddStart = start; _ddGrab = p; _ddDrag = 1; _hasKeys = YES; _ddMods = mods;
-        UIView *lift = MSBExt15OwnWindowDragHolder();   // (in hand they ride in front of this display's windows: never under one, as on a Mac)
+        UIView *lift = MSBDDeskDragHolder();   // (in hand they ride in front of this display's windows: never under one, as on a Mac)
         if (lift) for (DMDesktopItemView *x in views) { CGPoint c = [lift convertPoint:x.center fromView:self]; [lift addSubview:x]; x.center = c; }
         return YES;
     }
@@ -365,8 +417,25 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     _ddDrag = 3;
     return YES;
 }
+// The folder icon there that what is in hand would go into (nil: none, or a window lies over it), and its look while it is under the cursor.
+- (DMDesktopItemView *)dd_folderUnder:(CGPoint)p {
+    if (_ddDrag != 1 || MSBDDeskDragOver([self dm_screen:p], NULL) != 2) return nil;
+    for (DMDesktopItemView *v in _dragViews) if (MSBDVolIsNonFileKey(v.item.name.UTF8String)) return nil;   // (a drive goes into no folder)
+    for (UIView *u in self.subviews.reverseObjectEnumerator) {
+        if (![u isKindOfClass:[DMDesktopItemView class]] || u.hidden || !CGRectContainsPoint(u.frame, p) || [_dragViews indexOfObjectIdenticalTo:(DMDesktopItemView *)u] != NSNotFound) continue;
+        DMFinderItem *it = ((DMDesktopItemView *)u).item;
+        return it.dir && !it.locked && !it.package && ![it.name hasSuffix:@".app"] && !MSBDVolIsNonFileKey(it.name.UTF8String) ? (DMDesktopItemView *)u : nil;
+    }
+    return nil;
+}
+- (void)dd_lightFolder:(DMDesktopItemView *)v {
+    DMDesktopItemView *was = _ddInto;
+    if (was == v) return;
+    _ddInto = v; [was dm_setDropHover:NO]; [v dm_setDropHover:YES];
+}
 - (void)dd_drag:(CGPoint)p {
     if (_ddDrag == 1) {
+        [self dd_lightFolder:[self dd_folderUnder:p]];
         CGFloat dx = p.x - _ddGrab.x, dy = p.y - _ddGrab.y;
         for (NSUInteger i = 0; i < _dragViews.count && i < _ddStart.count; i++) {
             CGPoint c = _ddStart[i].CGPointValue; DMDesktopItemView *v = _dragViews[i];
@@ -378,8 +447,10 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
         if (nv) nv.center = CGPointMake(MAX(CGRectGetMinX(a) + nv.bounds.size.width / 2, MIN(CGRectGetMaxX(a) - nv.bounds.size.width / 2, p.x - _ddNoteOff.x)),
                                         MAX(CGRectGetMinY(a) + nv.bounds.size.height / 2, MIN(CGRectGetMaxY(a) - nv.bounds.size.height / 2, p.y - _ddNoteOff.y)));
     } else if (_ddDrag == 3) [self dm_bandTo:p];
+    else if (_ddDrag == 4) [self dd_editorTo:p];
 }
 - (void)dd_release:(CGPoint)p {
+    DMDesktopItemView *into = [self dd_folderUnder:p]; [self dd_lightFolder:nil];
     int was = _ddDrag; _ddDrag = 0;
     if (was == 1) {
         NSArray<DMDesktopItemView *> *views = _dragViews; _dragViews = nil; _ddStart = nil;
@@ -391,6 +462,13 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
             _placeDirty = YES;
             MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionAllowUserInteraction, ^{ [self setNeedsLayout]; [self layoutIfNeeded]; }, nil);
             DMLog([NSString stringWithFormat:@"[desktop] %lu icon(s) let go over a Finder window on the display", (unsigned long)views.count]);
+            return;
+        }
+        if (into && files.count) {   // (let go on a folder's icon: into it, by the same rules)
+            MSBDDisplayDropOntoFolder(files, into.item.path, (_ddMods & UIKeyModifierAlternate) != 0);
+            _placeDirty = YES;
+            MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionAllowUserInteraction, ^{ [self setNeedsLayout]; [self layoutIfNeeded]; }, nil);
+            DMLog([NSString stringWithFormat:@"[desktop] %lu icon(s) let go on a folder of the display's desktop", (unsigned long)files.count]);
             return;
         }
         CGRect a = [self dm_area], pa = [self dm_placesArea:a];
@@ -416,13 +494,16 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
             [self dm_placeAgain];
         }
     } else if (was == 3) [self dm_bandEnd];
+    else if (was == 4) [self dd_editorDone];
 }
 // A press that is cut off (the pointer is taken back to the iPad, the iPad locks): nothing was let go, so nothing is moved and nothing is written.
 // What was in hand springs back to the place it has.
 - (void)dd_dragCancel {
+    [self dd_lightFolder:nil];
     int was = _ddDrag; _ddDrag = 0;
     if (!was) return;
     if (was == 3) { [self dm_bandEnd]; return; }
+    if (was == 4) { _notes.resizing = NO; if (_notes.editor) DMStickySetFrame(_notes.editor, _notes.resizeStart, "the display's editor back"); return; }
     if (was == 1) {
         for (DMDesktopItemView *v in _dragViews) if (v.superview && v.superview != self) { CGPoint c = [self convertPoint:v.center fromView:v.superview]; [self addSubview:v]; v.center = c; }
         _dragViews = nil; _ddStart = nil;
@@ -683,6 +764,7 @@ static void DDSync(NSString *why) {
     }
     [gDisplayDesk dd_setArea:gDDArea];
 }
+static void MSBDDisplayDesktopTheme(void) { [gDisplayDesk dm_themeRefreshed]; }   // (a theme engine refreshed its pictures: the icons there are drawn again too)
 static void MSBDDisplayDesktopLookSoon(void) {   // (the desktop's settings were read again, or the iPad's desktop was made: after that pass)
     static BOOL pending; if (pending) return; pending = YES;
     dispatch_async(dispatch_get_main_queue(), ^{
@@ -735,7 +817,7 @@ static void DDBarSay(void) {   // (the bars lay their titles out again when that
     said = now; MSBDCoreNativeMenuBarChanged();
 }
 static BOOL gDDViewMenu;   // (only while that menu's rows are built)
-static void MSBDDisplayDesktopViewMenuFrom(UIView *button) { gDDViewMenu = button && MSBDDisplayDesktopViewTitle() && MSBExt15IsTVView(button); }
+static void MSBDDisplayDesktopViewMenuFrom(UIView *button) { gDDViewMenu = button && MSBDDisplayDesktopViewTitle() && MSBDDeskIsView(button); }
 static BOOL MSBDDisplayDesktopViewMenu(BOOL *hasItems) {
     DMDisplayDesktop *dd = gDisplayDesk;   // (none while Show Desktop Icons is off: the rows are still that display's)
     if (!gDDViewMenu) return NO;
@@ -762,7 +844,8 @@ static BOOL MSBDDisplayDesktopFocus(BOOL take) {
     if (!take) { id l = gDDFocusLock; gDDFocusLock = nil; MSBDFocusUnlock(l); return YES; }
     if (gDDFocusLock || !dd.window) return YES;
     NSString *how = nil;
-    gDDFocusLock = MSBDFocusLock(dd.window.windowScene, @"MacStatusBar Desktop on a display", &how);
+    NSString *const why = @"MacStatusBar Desktop on a display";
+    gDDFocusLock = MSBDDeskKeyLocks() ? MSBDDeskKeyLock(why, &how) : MSBDFocusLock(dd.window.windowScene, why, &how);
     DMLog([NSString stringWithFormat:@"[desktop] keyboard focus to SpringBoard while something is typed in on the display: %@%@", gDDFocusLock ? NSStringFromClass([gDDFocusLock class]) : @"no lock", how ? [NSString stringWithFormat:@" (the %@ call)", how] : @""]);
     return YES;
 }
@@ -782,6 +865,11 @@ MSBD_INTERNAL void MSBDDisplayDesktopRest(void) {   // (the iPad locked: nothing
 }
 MSBD_INTERNAL int MSBDDisplayDesktopHit(CGPoint p) { return gDisplayDesk ? [gDisplayDesk dd_hit:p] : 0; }
 MSBD_INTERNAL BOOL MSBDDisplayDesktopTyping(void) { return gDisplayDesk && [gDisplayDesk dm_typingNow]; }
+MSBD_INTERNAL UIView<UITextInput> *MSBDDisplayDesktopField(void) {
+    DMDisplayDesktop *dd = gDisplayDesk;
+    UIView<UITextInput> *f = !dd ? nil : dd->_renameField ? (UIView<UITextInput> *)dd->_renameField : (UIView<UITextInput> *)dd->_notes.editor.textView;
+    return f.isFirstResponder ? f : nil;
+}
 MSBD_INTERNAL BOOL MSBDDisplayDesktopClick(CGPoint p, long mods, BOOL onDesktop) {
     DMDisplayDesktop *dd = gDisplayDesk;
     if (!dd) return NO;
@@ -804,7 +892,7 @@ static void MSBDDisplayDesktopDebug(NSString *arg) {
     NSArray<NSString *> *q = [arg componentsSeparatedByString:@","];
     NSString *what = q.firstObject ?: @"state";
     DMDisplayDesktop *dd = gDisplayDesk; DMDesktop *ipad = gDesktop;
-    CGFloat k = MAX(MSBExt15GridScale(), 0.01);
+    CGFloat k = MAX(MSBDDeskScale(), 0.01);
     NSArray<DMFinderItem *> *ddItems = dd ? dd->_items : nil, *ipadItems = ipad ? ipad->_items : nil;
     if ([what isEqualToString:@"state"]) {
         DDRecordsLoad();
@@ -834,6 +922,8 @@ static void MSBDDisplayDesktopDebug(NSString *arg) {
         DMLog([NSString stringWithFormat:@"[desktop] test display hit at %@,%@ px: %d", q[1], q[2], dd ? [dd dd_hit:CGPointMake([q[1] doubleValue] / k, [q[2] doubleValue] / k)] : -1]);
     } else if ([what isEqualToString:@"menu"] && q.count > 2) {   // menu,<x>,<y>: the menu a right click there opens
         if (dd) [dd dd_menu:CGPointMake([q[1] doubleValue] / k, [q[2] doubleValue] / k)];
+    } else if ([what isEqualToString:@"scene"]) {   // scene: SpringBoard's and our windows on the display (SceneDesktop.h, iPadOS 16 to 18)
+        MSBDSceneDeskDebug();
     } else if ([what isEqualToString:@"windows"]) {   // windows: our own windows on the display (MSBDNativeWindowDisplay.h)
         MSBDDisplayWinDebug(NO);
     } else if ([what isEqualToString:@"closewins"]) {   // closewins: the test's windows close, also the ones that came over to the iPad

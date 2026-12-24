@@ -756,6 +756,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
         card.center = c;   // (in place at once; the stage then lays itself out there)
         if (snapped) DMSMSetWindowGeometry(w, at, CGSizeZero);
         else if (b.width > 0 && b.height > 0) DMSMSetWindowGeometry(w, CGPointMake(mid.x / b.width, mid.y / b.height), CGSizeZero);
+        DMSMSeenLook(YES);   // (where it was dropped is its place at once -- a close right after the move leaves this one, not the last tick's)
         DMLog([NSString stringWithFormat:@"[smchrome] %@ moved by %@%@", DMSMKeyText(w), NSStringFromCGPoint(t),
                followed ? [NSString stringWithFormat:@" (the finger's whole way from where it went down; UIKit's pan began %@ after it)", NSStringFromCGPoint(_panBefore)]
                : handed ? @" (the finger's way from where it went down, then UIKit's translation: another finger went on with the drag)" : @" (UIKit's translation: no touch-down to follow from)"]);
@@ -1610,6 +1611,16 @@ static void DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated) {
 }
 // A drag that starts on a title bar slid down with the bar: the slide goes (no slide while its drag goes on) and the window moves down by it, under the
 // finger, then the drag as always -- as the other engines' DMAutoHideBake. -dm_pan: adds what this returns to the drag's travel (0: no slide).
+// B107: a press rests on a title bar slid down with the bar (DMAutoHidePressHolds: the bar stays meanwhile). Not once its drag began: the slide is
+// gone then, taken by the window (below).
+static BOOL DMAutoHideSMPressHolds(void) {
+    if (!(gSMSlideBarH > 0)) return NO;
+    for (DMSMTitleBar *bar in gSMBars.allObjects) {
+        UITouch *t = bar.downTouch;
+        if (t && t.phase != UITouchPhaseEnded && t.phase != UITouchPhaseCancelled && DMAutoHideSMSlideDrawn(bar) > 0) return YES;
+    }
+    return NO;
+}
 static CGFloat DMAutoHideSMBake(UIView *v) {
     if (![v isKindOfClass:[DMSMTitleBar class]]) return 0.0;
     DMSMTitleBar *bar = (DMSMTitleBar *)v;
@@ -2219,6 +2230,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMResizeAnchorInstall(int gen) {   // (optional:
 // ===== end Stage Manager module body =====
 MSBD_INTERNAL void MSBDStage_DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated) { DMAutoHideSMSlideBars(show, h, animated); }
 MSBD_INTERNAL CGFloat MSBDStage_DMAutoHideSMSlideDrawn(UIView *bar) { return DMAutoHideSMSlideDrawn(bar); }
+MSBD_INTERNAL BOOL MSBDStage_DMAutoHideSMPressHolds(void) { return DMAutoHideSMPressHolds(); }
 MSBD_INTERNAL void MSBDStage_DMSMBarsForEnvironment(long long mode) { DMSMBarsForEnvironment(mode); }
 MSBD_INTERNAL void MSBDStage_DMSMBringToFront(NSString *key) { DMSMBringToFront(key); }
 MSBD_INTERNAL NSString * MSBDStage_DMSMCardBundle(UIView *card) { return DMSMCardBundle(card); }

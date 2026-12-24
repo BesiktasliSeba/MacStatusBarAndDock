@@ -6,6 +6,7 @@
 #import <Foundation/Foundation.h>
 #include <os/lock.h>
 #import "OwnPageRows.h"
+#include "InstallAnywayOffer.h"     // (whether this build offers Finder's Install Anyway)
 #import "LineSwitch.h"              // (MSBDLineEnabled: MacStatusBar's and MacDock's switches)
 #import "DesktopCheck.h"            // (MSBDDesktopVerdict, MSBDFocusLockVerdict)
 #import "EngineBuilds.h"            // (MSBDEngineFileTested, MSBDDefaultEngine)
@@ -131,6 +132,7 @@ static inline MSBDOwnPages MSBDOwnPagesNow(void) {
     s.recentStripOS = MSBDRecentStripOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);   // (RecentStripRule.h, through OwnPageRows.h)
     s.lockGroupNotifsOff = !MLNotifGroupsOffered([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);   // (MacLockNotifHostKind.h, through OwnPageRows.h)
     s.keyboardPillOS = MSBDKeyboardPillOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion);   // (KeyboardPillRule.h, through OwnPageRows.h)
+    s.installAnywayOff = !MSBD_INSTALL_ANYWAY_SHIPPED;
     os_unfair_lock_lock(&lock);
     last = s; at = now;
     os_unfair_lock_unlock(&lock);

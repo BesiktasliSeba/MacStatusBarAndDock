@@ -139,11 +139,6 @@ static inline int MSBDOpeningSize(int app, int windowSize, bool fillOn) {
 static inline bool MSBDOpensFree(int app, bool fillOn, bool ownPlace, bool askedFor) {
     return !ownPlace && !askedFor && MSBDOpeningSize(app, MSBDWindowSizeDefault, fillOn) == kMSBDOpenFill;
 }
-// Aerial 3.0 keeps its own opening frame only when what opens is Default by Window Size itself (no app entry, Open at Fill off), as 1.8.7's
-// a3Sized; an app the user put at Medium is not plain Default, so it gets the middle place there too.
-static inline bool MSBDOpeningIsPlainDefault(int app, int windowSize, bool fillOn) {
-    return !MSBDAppSizeValid(app) && !fillOn && windowSize == MSBDWindowSizeDefault;
-}
 
 // ---- the frames (2, 2.1) ------------------------------------------------------------------------------------------------------------------
 // A desktop the frames can be cut from: not null, every number finite, a width and a height above zero as given (a negative size is not one).

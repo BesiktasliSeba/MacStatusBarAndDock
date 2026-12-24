@@ -61,6 +61,7 @@ static const CGFloat kMenuWindowLevel = 1040.0;
 @end
 @interface DMShiftBakeRecognizer : UIGestureRecognizer <UIGestureRecognizerDelegate>
 @property (nonatomic) CGPoint start;
+@property (nonatomic, weak) UITouch *down;   // (the press resting on it, DMAutoHidePressHolds)
 @end
 // ---- functions and variables one file defines for another (MSBD_MENU_BAR_SHARED) ----
 extern MSBD_MENU_BAR_SHARED int gDMBarSize;
@@ -207,6 +208,7 @@ MSBD_MENU_BAR_SHARED void DMStatusBarApplyOffset(UIView *b, CGFloat dy, BOOL ani
 extern MSBD_MENU_BAR_SHARED const void *kSBBakeKey;
 MSBD_MENU_BAR_SHARED void DMAutoHideDropBakeRecognizer(UIView *st);
 MSBD_MENU_BAR_SHARED void DMAutoHideUnshift(UIView *st);
+MSBD_MENU_BAR_SHARED BOOL DMAutoHidePressHolds(void);
 MSBD_MENU_BAR_SHARED CGFloat DMAutoHideTitleShiftOf(UIView *stage);
 MSBD_MENU_BAR_SHARED void DMAutoHideSetTitleShift(UIView *st, CGFloat want, BOOL animated);
 MSBD_MENU_BAR_SHARED BOOL DMEdgeStripAtScreenPoint(CGPoint p);

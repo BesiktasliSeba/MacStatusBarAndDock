@@ -187,6 +187,7 @@ static int gMPConfigToken, gMPOrientToken, gMPHideToken;
 //  and every read of it answers 0.)
 #if MSBD_EXT15
 static MSBDNotifyWord gMPTVWord;   // (kept and read again with the three below; SpringBoard posts "changed" after setting it)
+static BOOL gCarryHid;             // (1.9.4: we carry the pointer on the display ourselves, MPCarry.h)
 #endif
 static BOOL gMPStandDown = NO;          // the Mac pointer does not draw: another pointer is drawn, or not looked at yet (gMPAside)
 static BOOL gMPHovering = NO;           // the renderer's state has content (a hover effect is showing)
@@ -967,7 +968,7 @@ static void MPApplyVisibility(void) {
     UIViewController *c = gMPController; if (!c) return;
     BOOL hide = !gMPStandDown && MPState(gMPHideToken) == 1;
 #if MSBD_EXT15
-    if (!gMPStandDown && MSBDNotifyWordLive(&gMPTVWord) == 1) hide = YES;   // (iPadOS 15: the pointer is on the TV desktop, which draws its own cursor)
+    if (gCarryHid || (!gMPStandDown && MSBDNotifyWordLive(&gMPTVWord) == 1)) hide = YES;   // (iPadOS 15: the pointer is on the TV desktop, which draws its own cursor)
 #endif
     if (!hide && !gMPWeHidRoot) return;   // (the usual case, with the pointer's updates: nothing to read)
     UIView *root = MPIvar(c, "_pointerRootView");
@@ -976,6 +977,8 @@ static void MPApplyVisibility(void) {
     if (hide) { if (!root.hidden) root.hidden = YES; gMPWeHidRoot = YES; }
     else { root.hidden = NO; gMPWeHidRoot = NO; }
 }
+
+#include "MPCarry.h"   // (1.9.4, iPadOS 15 only: the pointer on an external display)
 
 // ---- where the pointer is, for Mac Status Bar's auto-hiding status bar (config bit 2 set by the bridge while that is on) ------------------------
 %hook PUIDPointerShapeView
@@ -1200,7 +1203,7 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
     MSBDNotifyWordOpen(&gMPWords[1], "com.besiktasliseba.macpointer.orient"); gMPOrientToken = gMPWords[1].token;
     MSBDNotifyWordOpen(&gMPWords[2], "com.besiktasliseba.macpointer.hide"); gMPHideToken = gMPWords[2].token;
 #if MSBD_EXT15
-    if (![[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) MSBDNotifyWordOpen(&gMPTVWord, "com.besiktasliseba.macpointer.tv");
+    if (![[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) { MSBDNotifyWordOpen(&gMPTVWord, "com.besiktasliseba.macpointer.tv"); MPCarryOpen(); }
 #endif
     int changed = 0;
     BOOL watched = notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;

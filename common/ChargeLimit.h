@@ -321,9 +321,12 @@ static inline int MSBDChargePMUHoldShown(int chargingOverride, uint64_t notCharg
 // keyboard's 3 W). So: in while the adapter is the one seen when the cut went up.
 typedef struct { long long watts, familyCode, adapterID; unsigned long descriptionHash; } MSBDChargeAdapter;
 // (The wattage itself may change -- an adapter renegotiating -- so only "none" counts; the adapter's kind, ID and name must stay.) No adapter
-// figure when the cut went up: no way to tell, so in until the limit, as the cut lasts no longer.
+// figure when the cut went up: no way to tell, so in until the limit, as the cut lasts no longer. An ID of 0 is one not read yet: a USB-C charger
+// has its watts, kind and name in the plug-in's first second and its ID (28687) only after it. A cut raised in that second took the ID coming in
+// for another adapter, and let go 26 s later as if the cable had come out (18 Dec, 2 of 2); the kind and name decide until both sides have one.
 static inline int MSBDChargeSameAdapter(MSBDChargeAdapter atCut, MSBDChargeAdapter now) {
-    return now.watts > 0 && atCut.familyCode == now.familyCode && atCut.adapterID == now.adapterID && atCut.descriptionHash == now.descriptionHash;
+    return now.watts > 0 && atCut.familyCode == now.familyCode && atCut.descriptionHash == now.descriptionHash &&
+           (atCut.adapterID == now.adapterID || !atCut.adapterID || !now.adapterID);
 }
 static inline int MSBDChargePlugged(int raw, int ourCutUp, MSBDChargeAdapter atCut, MSBDChargeAdapter now) {
     return raw == 1 || (ourCutUp && (atCut.watts <= 0 || MSBDChargeSameAdapter(atCut, now)));

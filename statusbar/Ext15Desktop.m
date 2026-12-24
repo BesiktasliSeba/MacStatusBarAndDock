@@ -18,6 +18,7 @@
 #import <unistd.h>
 #include <sys/clonefile.h>
 #import <ImageIO/ImageIO.h>
+#include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
 #include "../common/Ext15Engine.h"   // (the window engine word Settings reads: this desktop runs only with Aerial)
 #include "../common/DesktopWallpaper.h"   // (Settings > Desktop > Desktop Picture: its preference keys, allowed places and Fill Screen rule)
 #include "../common/FocusLock.h"   // (SpringBoard takes the hardware keys while the overview or a panel of ours is open on the display)
@@ -363,6 +364,9 @@ id MSBExt15TVActiveApp(void);
 static UIWindow *gCursorWindow;   // the TV cursor's own window (above our TV menus); cleared in XWindowOff
 static void XChromePointerGone(void);   // (with the menu bar's and the Dock's hiding below)
 static BOOL gOnTV;   // the pointer is on the TV (input shield up on the iPad); left in XWindowOff
+static BOOL gLeaveUnderBar;   // the desktop goes: the pointer is put under the iPad's menu bar, not on it (XWindowOff)
+static BOOL gStayCarried;   // ... and pointeruid carries it there (Ext15Carry.h): this stay's motion and its end are pointeruid's
+static UIImageView *gArrowKept; static BOOL XCarryTick(CADisplayLink *l); static void XCarryAsk(int on, double x, double y); static void XArrowRest(void); static void XCarryShow(void); static void XCarrySay(void);
 static void XLeaveTV(double xFraction); static void XPanelKeys(void);
 static void XWindowInfo(void) {
     UIWindow *w = gTVWindow;
@@ -509,15 +513,18 @@ static void XWindowOff(void) {
             }
     }
     XWatchDisconnect(NO);
-    if (gOnTV) XLeaveTV(0.5);   // (shield down, MacPointer shows the iPad pointer again)
+    if (gOnTV) { gLeaveUnderBar = YES; XLeaveTV(0.5); gLeaveUnderBar = NO; }   // (shield down, MacPointer shows the iPad pointer again; not on the menu bar: the
+                                                                             //  next click would land on its empty middle, and a tweak that hides the bar at a tap there took it)
     [gTVTimer invalidate]; gTVTimer = nil;
     [gTVBarBox removeFromSuperview]; gTVBarBox = nil;
     [gTVDock removeFromSuperview]; gTVDock = nil;
     [gTVPanel removeFromSuperview]; gTVPanel = nil; gTVPanelScroll = nil;
-    [gTVCursor removeFromSuperview]; gTVCursor = nil; gCursorWindow.hidden = YES; gCursorWindow = nil;
+    if (gTVCursor != gArrowKept) [gTVCursor removeFromSuperview];
+    gTVCursor = nil; gCursorWindow.hidden = YES; gCursorWindow = nil;
     gSuppressAssertion = nil; gGlobalMouseAssertion = nil;
     gTVWallView.image = nil; gTVWallView = nil; gTVWallKey = nil;   // (the decoded Desktop Picture goes with the desktop: nothing of it kept at rest)
     gTVWindow.hidden = YES; gTVWindow = nil; gTVLabel = nil; gTVRoot = nil; gTVBuiltSize = CGSizeZero; gTVPoints = 0;
+    XCarryShow(); XCarrySay();   // (no desktop: pointeruid's layer goes, and it hears that the iPad's display is alone again)
     if (!gFollowingMode) gTVIdentity = nil;   // (a rebuild for a new size stands on the same display; XWindowOn notes it again either way)
     XL(@"[ext15] TV window removed");
 }
@@ -977,6 +984,7 @@ static void XBoxAddLights(UIView *box, CGFloat k, CGFloat title, BOOL greenOff);
 static void XLightsCursorGone(void) { if (gTVRoot) { MSBExt15LightsPress(nil, gTVRoot, CGPointZero, NO); MSBExt15LightsCursor(nil, gTVRoot, CGPointZero); } }   // (no cursor on the TV: no light is lit, grown or pressed by it)
 static void XCursor(BOOL on) {
     if (!on) { XLightsCursorGone();
+        if (gTVCursor && gTVCursor == gArrowKept) { gTVCursor = nil; gCursorShape = 0; gCursorFaded = gCursorBig = NO; XArrowRest(); return; }   // (carried: it is out of sight already, and ready for the next time)
         [gTVCursor removeFromSuperview]; gTVCursor = nil; gCursorWindow.hidden = YES; gCursorWindow = nil;
         if (gTVHover) { [gTVRoot removeGestureRecognizer:gTVHover]; gTVHover = nil; }
         XL(@"[ext15] TV cursor hidden"); return; }
@@ -988,6 +996,7 @@ static void XCursor(BOOL on) {
     double s = XTVScale();
     XPointerRead(); XCursorWatchFade();
     gCursorFaded = gCursorBig = NO; MSBDPtrShakeReset(&gCursorShake);
+    if (gStayCarried) { gTVCursor = gArrowKept; gCursorShape = 0; if (gArrowKept.image != XCursorArrow(NO)) XArrowRest(); return; }   // (Ext15Carry.h: it rides on pointeruid's layer, in this same window)
     if (!gTVCursor) {
         gTVCursor = [[UIImageView alloc] initWithImage:XCursorArrow(NO)];
         gCursorShape = 0;
@@ -1130,7 +1139,7 @@ static void XDockMagnify(CGPoint p) {   // (the cursor's frame work: once per TV
     MSBDDockWaveHoverAt(&gDockWave, l.x);
     XDockLinkStart();
 }
-static CGPoint XCursorShownPos(void) { return gTVCursor ? gTVCursor.layer.position : CGPointZero; }
+static CGPoint XCursorShownPos(void) { return gStayCarried ? gTVCursorPos : gTVCursor ? gTVCursor.layer.position : CGPointZero; }
 // Cursor smoothness (owner, 29 Sep 18:3x). Measured on the real path (125 Hz trackpad events -> backboardd -> 120 hover events/s; TV 60 Hz):
 // the cursor was drawn wherever the last event put it, so each TV frame showed 1, 2 or 3 events' worth of motion depending on where the
 // events fell against the TV's frames -- step per frame sd 21 %, min 6 max 24 px at a steady 12.4 px (aliasing), and every event made its own
@@ -1166,6 +1175,7 @@ static void XCursorDraw(CGPoint p) {
 @implementation MSBExt15CursorLink
 + (instancetype)shared { static MSBExt15CursorLink *s; static dispatch_once_t o; dispatch_once(&o, ^{ s = [MSBExt15CursorLink new]; }); return s; }
 - (void)tick:(CADisplayLink *)l {
+    if ((gStayCarried || !gOnTV) && XCarryTick(l)) return;
     if (!gTVCursor) { [gCurLink invalidate]; gCurLink = nil; gCurCount = 0; return; }
     if (gCurCount == 0) { l.paused = YES; return; }
     double D = MIN(0.02, MAX(0.004, gCurInterval * 1.2));
@@ -1219,7 +1229,7 @@ static void XCursorMoveTo(CGPoint p) {   // teleport: drawn now
     if (!gTVCursor || !gTVRoot) return;
     p = XCursorClamp(p);
     gTVCursorPos = p; gCurCount = 0; gCurDirty = NO;
-    XCursorDraw(p);
+    if (gStayCarried) { CGFloat k = XPointerGain(); XCarryAsk(1, p.x / k, p.y / k); } else XCursorDraw(p);
     XCursorFrameWork(p);
 }
 static BOOL gCursorResample = YES;   // (ext15_resample_0: the old immediate drawing, for before/after measurements)
@@ -2063,6 +2073,10 @@ static int XPressStep(XPress *s, int phase, BOOL atOnce, double far) {
     return phase == 2 ? XPressClick : XPressNone;
 }
 static XPress gPress; static CGPoint gPressCursor, gPressLast, gPressStep, gPressMoved;   // (the cursor as it went down; the touch's last place and step; its way since, in points)
+static CGPoint gPressDown, gPressUp; static BOOL gPressWasUp;   // (where the unseen pointer was as the button went down and came up; no hover has started since)
+// Where the hover that starts at L counts from. After a drag it may start at the place it had before the drag, although the pointer has gone on: its next
+// event was the whole drag's motion once more. Such a start counts from where the button came up. Pure (tools/test-tvdragjump.sh).
+static CGPoint XHoverStart(CGPoint L, CGPoint down, CGPoint up, BOOL afterPress) { return afterPress && hypot(L.x - down.x, L.y - down.y) < 2 ? up : L; }
 static BOOL gPressCancelled;   // (the end now sent is no lift of the button: XDragMove)
 static BOOL XPressAtOnce(void);
 static BOOL XTouchIsPointer(UITouch *t) {
@@ -2079,7 +2093,10 @@ static void XPressDrop(void) {
     gPressCancelled = YES; XDragMove(CGPointMake(gPressMoved.x * toDesktop, gPressMoved.y * toDesktop), YES); gPressCancelled = NO;
 }
 @interface MSBExt15ShieldView : UIView <UIGestureRecognizerDelegate>
+- (void)press:(UITouch *)t phase:(int)phase;
 @end
+static NSString *XWindowHeldApp(void);
+#include "Ext15Carry.h"
 @implementation MSBExt15ShieldView
 - (void)hover:(UIHoverGestureRecognizer *)g {
     CFTimeInterval w0 = CACurrentMediaTime();
@@ -2095,6 +2112,11 @@ static void XPressDrop(void) {
     CGPoint L = [self convertPoint:[g locationInView:self] toCoordinateSpace:scr.coordinateSpace];
     CGRect b = scr.bounds;
     CGPoint c = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
+    if (gStayCarried) {   // (the motion is pointeruid's; the unseen pointer only has to stay off the iPad's edges, should iPadOS not hold it still)
+        XCarryRead(); if (!gOnTV || gCarryAway) return;   // (it may be back on the iPad already, at its edge, and we have not heard of it yet)
+        if (XRecentreWarps(XRecentreNear(L, b.size, CGPointZero), CACurrentMediaTime(), gWarpAt, 0.25)) { gWarpAt = CACurrentMediaTime(); gVisitWarps++; XWarpGlobal(XInterfaceToGlobal(c)); }
+        return;
+    }
     // ROOT CAUSE of the 05:06 "exit right after entry" bug (trace 29 Sep 07:10): when the hover ends (the pointer is warped, or leaves and comes
     // back) UIKit sends an Ended/Cancelled hover whose location is meaningless ({0, 834} = the view's origin in interface space); it was taken as
     // motion d(-400, +833), which threw the TV cursor to the bottom-left corner = "pushed past the TV's bottom" and x 0. Only Changed is motion.
@@ -2110,8 +2132,10 @@ static void XPressDrop(void) {
         return; }
     if (!gShieldHaveLast || (g.state == UIGestureRecognizerStateBegan && !warpPending)) {   // (a hover that starts: nothing to measure from -- but the centre, when it is our warp's landing)
         gShieldStep = CGPointZero; gShieldHaveLast = YES;
+        BOOL afterPress = gPressWasUp; gPressWasUp = NO;
         if (warpPending && hypot(L.x - c.x, L.y - c.y) < 80) gShieldLast = c;
-        else { gShieldLast = L;
+        else {
+            gShieldLast = XHoverStart(L, gPressDown, gPressUp, afterPress);
             if (gHoverTrace > 0) XLINE([NSString stringWithFormat:@"[ext15] shield hover state %ld at %@ (baseline)", (long)g.state, NSStringFromCGPoint(L)]); return; }
     }
     double wa = gWarpAt; BOOL landed = NO;
@@ -2176,7 +2200,10 @@ static BOOL XEventIsRightClick(UIEvent *e) {
     CGPoint L = [self convertPoint:[t locationInView:self] toCoordinateSpace:scr.coordinateSpace];
     CGRect b = scr.bounds; CGPoint c = CGPointMake(CGRectGetMidX(b), CGRectGetMidY(b));
     CGFloat k = XPointerGain(), toDesktop = k / XTVScale();   // (what is dragged moves in the desktop's points, exactly as far as the cursor)
-    if (phase == 0) { gPressCursor = gTVCursorPos; gPressLast = L; gPressStep = gPressMoved = CGPointZero; }
+    if (gStayCarried && phase >= 2) XCarryRead();
+    NSString *over = gCarryAway && phase == 2 ? XWindowHeldApp() : nil;   // (let go on the iPad: the window comes too)
+    if (phase == 0) { gPressCursor = gTVCursorPos; gPressLast = gPressDown = L; gPressStep = gPressMoved = CGPointZero; gPressWasUp = NO; }
+    else if (gStayCarried) gPressMoved = CGPointMake((gTVCursorPos.x - gPressCursor.x) / k, (gTVCursorPos.y - gPressCursor.y) / k);
     else {
         double wa = gWarpAt; BOOL landed = NO; CGPoint d = XDragStep(L, c, &gPressLast, &gPressStep, &wa, CACurrentMediaTime(), 0.25, 400, &landed);
         if (landed) { gWarpAt = 0; gVisitBridged++; }
@@ -2185,16 +2212,22 @@ static BOOL XEventIsRightClick(UIEvent *e) {
             XCursorPointerMoved(CGPointMake(gPressCursor.x + gPressMoved.x * k, gPressCursor.y + gPressMoved.y * k));
         }
     }
+    // "After a window is dragged on the display the pointer jumps by the length of the drag once more" (tools/test-tvdragjump.sh shows it): the press moves the arrow, and the hover kept
+    // its own last place, from before the press. One hover event told before the lift was then measured from there. Now both have one last place.
+    if (!gStayCarried) { gShieldLast = gPressUp = L; gShieldStep = gPressStep; }
     int what = XPressStep(&gPress, phase, phase == 0 && XPressAtOnce(), hypot(gPressMoved.x, gPressMoved.y));
     CGPoint moved = (what & XPressMove) ? CGPointMake(gPressMoved.x * toDesktop, gPressMoved.y * toDesktop) : CGPointZero;
     if (what & XPressBegin) {   // (where the button went down, also when the drag is only known 3 points later)
         CGPoint at = gTVCursorPos; gTVCursorPos = gPressCursor; XDragBegin(NO); gTVCursorPos = at;
         XLINE([NSString stringWithFormat:@"[ext15] shield: press %@", phase ? @"became a drag" : @"into the app under the cursor"]);
     }
-    if (what & XPressEnd) { gPressCancelled = phase == 3; XDragMove(moved, YES); gPressCancelled = NO; }
+    if (what & XPressEnd) { gPressCancelled = phase == 3; XDragMove(over ? CGPointZero : moved, YES); gPressCancelled = NO; }   // (over: its place here stays the one it was taken from, not the edge it left by)
     else if (what & XPressMove) XDragMove(moved, NO);
     if (what & XPressClick) XCursorClick();
-    if (phase >= 2) { gShieldHaveLast = NO; XLINE([NSString stringWithFormat:@"[ext15] shield: press %@, moved %@", phase == 2 ? @"up" : @"cancelled", NSStringFromCGPoint(gPressMoved)]); return; }   // (the hover after it starts from where it is then)
+    if (phase >= 2) { gShieldHaveLast = NO; gPressWasUp = !gStayCarried; XLINE([NSString stringWithFormat:@"[ext15] shield: press %@, moved %@", phase == 2 ? @"up" : @"cancelled", NSStringFromCGPoint(gPressMoved)]);
+        if (gCarryAway) { XLeaveTV(-1); if (over) MSBExt15MoveToIPad(over); }
+        return; }   // (the hover after it starts from where it is then)
+    if (gStayCarried) return;
     BOOL nearEdge = XRecentreNear(L, b.size, gPressStep);
     if (XRecentreWarps(nearEdge, CACurrentMediaTime(), gWarpAt, 0.25)) { gWarpAt = CACurrentMediaTime(); gVisitWarps++; XWarpGlobal(XInterfaceToGlobal(c)); }
     else if (nearEdge) gVisitNotSent++;
@@ -2219,11 +2252,13 @@ static BOOL XEventIsRightClick(UIEvent *e) {
     [super touchesBegan:touches withEvent:event];
     UITouch *t = touches.anyObject;
     if (!gOnTV || !XTouchIsPointer(t)) return;
+    if (gStayCarried) XCarryRead();
     if (XEventIsRightClick(event)) { gShieldHeardAt = CACurrentMediaTime(); if (!gPress.down) XCursorRightClick(); return; }
     XLightsPress(YES);
     [self press:t phase:0];
 }
-- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesMoved:touches withEvent:event]; if (XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:1]; }
+// (a move while pointeruid carries the pointer: at each picture of the display, XCarryTick)
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesMoved:touches withEvent:event]; if (!gStayCarried && XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:1]; }
 - (void)touchesEnded:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesEnded:touches withEvent:event]; XLightsPress(NO); if (XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:2]; }
 - (void)touchesCancelled:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { [super touchesCancelled:touches withEvent:event]; XLightsPress(NO); if (XTouchIsPointer(touches.anyObject)) [self press:touches.anyObject phase:3]; }
 @end
@@ -2250,18 +2285,26 @@ static void XShieldUp(void) {   // the shield's window, with its recognizers, an
     [v addGestureRecognizer:scroll];
     [w addSubview:v];
     w.hidden = NO;
-    gShield = w; gShieldHaveLast = NO; gShieldHeardAt = CACurrentMediaTime(); gPress = (XPress){NO, NO, NO};
+    gShield = w; gShieldHaveLast = gPressWasUp = NO; gShieldHeardAt = CACurrentMediaTime(); gPress = (XPress){NO, NO, NO};
+}
+static void XStayOver(void) {   // (the pointer is on the display from here on)
+    gTVPush = (XEdgePush){0, 0, 0}; gOnTV = YES; gEnteredAt = CACurrentMediaTime(); gHoverTrace = 12;
+    XPanelKeys();
+    gVisitEvents = gVisitWarps = gVisitBridged = gVisitNotSent = gVisitHard = 0; gVisitT0 = gEnteredAt;
 }
 static void XEnterTV(double xFraction) {
     if (gOnTV) return;
     if (!gTVRoot || !XExternalScreen()) { XL(@"[ext15] enter TV: no TV desktop"); return; }
+    if (XCarried()) {   // (asked for by us, not crossed by the hand)
+        CGSize s = gTVRoot.bounds.size; CGPoint p = CGPointMake(MAX(0, MIN(1, xFraction)) * s.width, s.height - 30 * XTVScale()); CGFloat g = XPointerGain();
+        XCarryAsk(1, p.x / g, p.y / g); XCarryOver(p); XCursorLinkWake();
+        return;
+    }
+    gStayCarried = NO;
     XCursor(YES);
     CGFloat k = XTVScale();
     XCursorMoveTo(CGPointMake(MAX(0, MIN(1, xFraction)) * gTVRoot.bounds.size.width, gTVRoot.bounds.size.height - 30 * k));
-    XShieldUp();
-    gTVPush = (XEdgePush){0, 0, 0}; gOnTV = YES; gEnteredAt = CACurrentMediaTime(); gHoverTrace = 12;
-    XPanelKeys();
-    gVisitEvents = gVisitWarps = gVisitBridged = gVisitNotSent = gVisitHard = 0; gVisitT0 = gEnteredAt;
+    XShieldUp(); XStayOver();
     XSetPointerOnTV(YES);
     // (smooth crossing: the iPad pointer is hidden first -- pointeruid applies it on its next update -- and only then recentred, 2 frames
     //  later, so it is never seen jumping to the iPad's centre; the TV arrow is already drawn at the matching x in this same pass)
@@ -2274,8 +2317,9 @@ static void XEnterTV(double xFraction) {
     });
     XL(@"[ext15] pointer ON THE TV (entered at x %.2f); shield %@ level %.0f", xFraction, NSStringFromCGRect(gShield.bounds), gShield.windowLevel);
 }
-static void XLeaveTV(double xFraction) {
+static void XLeaveTV(double xFraction) {   // (-1: pointeruid has it on the iPad already)
     if (!gOnTV) return;
+    gCarryAway = NO;
     XPtrStatStop();
     XL(@"[ext15] pointer stay on the TV: %.1f s, %d move events, %d recentres sent (%d seen landing, %d more not sent while one was on its way), %d hard pushes at the bottom edge",
        CACurrentMediaTime() - gVisitT0, gVisitEvents, gVisitWarps, gVisitBridged, gVisitNotSent, gVisitHard);
@@ -2289,10 +2333,18 @@ static void XLeaveTV(double xFraction) {
     XPanelKeys();
     XChromePointerGone();
     XDockPointerGone();   // (a finger on the iPad takes the pointer back from anywhere, also from over the Dock)
+    CGFloat under = gLeaveUnderBar ? 48 : 12;   // (the largest menu bar is 37 points high)
+    if (gStayCarried) {
+        gStayCarried = NO;
+        if (xFraction >= 0) { CGSize s = [UIScreen mainScreen].bounds.size; XCarryAsk(0, MIN(1, xFraction) * s.width, under); }
+        XCursor(NO);
+        XL(@"[ext15] pointer back ON THE IPAD (carried%@)", xFraction < 0 ? @", by the hand" : @"");
+        return;
+    }
     // (smooth crossing: the still-hidden iPad pointer is put under the iPad's top edge FIRST; 2 frames later it is shown there and the TV
     //  arrow removed in the same pass -- no frame with the arrow on neither screen, none with it at the iPad's centre)
     CGRect b = [UIScreen mainScreen].bounds;
-    XWarpGlobal(XInterfaceToGlobal(CGPointMake(MAX(0, MIN(1, xFraction)) * b.size.width, 12)));   // just under the iPad's top edge
+    XWarpGlobal(XInterfaceToGlobal(CGPointMake(MAX(0, MIN(1, xFraction)) * b.size.width, under)));   // just under the iPad's top edge
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(34 * NSEC_PER_MSEC)), dispatch_get_main_queue(), ^{
         if (gOnTV) return;
         XCursor(NO);
@@ -2401,15 +2453,25 @@ static void XShieldCheck(void) {
 // The desktop's watches (the 10 Hz edge watch, the 1 s external-scene watch) run only while a desktop is up and the iPad is neither locked nor
 // its screen off. Pure (tools/test-ext15r3.sh).
 static BOOL XTVWatchesRun(BOOL desktopUp, BOOL locked, BOOL blanked) { return desktopUp && !locked && !blanked; }
+// No trackpad or mouse any more (switched off, asleep, unplugged) while the pointer is on the display: nobody could move the arrow away, or the shield on
+// the iPad with it. The pointer is the iPad's again, where iPadOS hides it. SpringBoard's own answer, the one that decides whether iPadOS shows a pointer
+// (DMPointerDeviceCheck asks it too, but every 2 s); no answer: as if one was there.
+static BOOL XPointerDeviceThere(void) {
+    id m = XCall([UIApplication sharedApplication], @"mousePointerManager"); SEL s = NSSelectorFromString(@"isHardwarePointingDeviceAttached");
+    return ![m respondsToSelector:s] || ((BOOL (*)(id, SEL))objc_msgSend)(m, s);
+}
 static void XEdgeSensor(BOOL on) {
     [gEdgeWatch invalidate]; gEdgeWatch = nil;
-    if (!on || !XTVWatchesRun(gTVWindow != nil, gTVLocked, gTVBlanked)) return;   // (nothing runs at rest: XTVRestApply starts it again)
+    if (!on || !XTVWatchesRun(gTVWindow != nil, gTVLocked, gTVBlanked)) { XCarrySay(); return; }   // (nothing runs at rest: XTVRestApply starts it again)
+    XCarryOpen(); XCarryShow(); XCarrySay();
     gEdgeWatch = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer *t) {
         // (a TV window whose app died leaves the TV within a second -- 30 Sep 01:19: the old 1 s watch lived in a timer that only exists in the
         //  early test mode, so a force-quit app's presenter kept its dead scene; relaunched meanwhile, the app got NO scene (black window))
         static int tick = 0; if (++tick % 10 == 0) XTVWatchStale();
+        BOOL carried = XCarryWatch();   // (Ext15Carry.h: the crossings are pointeruid's then)
+        if (gOnTV && !XPointerDeviceThere()) { XL(@"[ext15] no trackpad or mouse any more: the pointer goes back to the iPad"); XLeaveTV(0.5); return; }
         if (gOnTV) { XShieldCheck(); return; }
-        if (!gTVRoot || gArmLink) return;
+        if (!gTVRoot || gArmLink || carried) return;
         CGPoint ip = XPointerInterface(); CGFloat W = [UIScreen mainScreen].bounds.size.width;
         if (ip.y <= 1 && ip.x > 40 && ip.x < W - 40) XArm(@"pointer at the top");
     }];
@@ -3759,6 +3821,8 @@ static NSString *XAppAt(CGPoint tvPoint, CGPoint *scenePoint) {
 // two-finger trackpad scroll = a finger drag at the cursor (content follows the fingers, like a finger on the glass). Same in-app route as clicks.
 static NSString *gDragBundle; static CGPoint gDragStart; static BOOL gDragIsScroll; static CGFloat gDragPer = 1;   // (gDragPer: the app's points for one of the desktop's)
 static UIView *gMoveBox; static CGPoint gMoveOrigin;   // a TV window being moved by its title strip
+static BOOL XWindowHeld(void) { return gMoveBox != nil; }
+static NSString *XWindowHeldApp(void) { for (NSString *b in gTVApps) if (gMoveBox && ((MSBExt15TVApp *)gTVApps[b]).box == gMoveBox) return b; return nil; }
 static MSBDHand gMoveHand;   // (where the last drag's moves were, for its speed as it lets go)
 static CGRect gResizeFrom; static unsigned gResizeSides;   // a TV window dragged by an edge or a corner: its frame at the press and the sides that follow the pointer (gResizeApp: declared with XTVKeepSceneUnderStrip)
 static CGPoint gPanelScrollStart; static BOOL gPanelScrolling; static __weak UIScrollView *gOurScroll;
@@ -4206,7 +4270,7 @@ static void XDragBegin(BOOL scroll) {
         if (sv) { gOurScroll = sv; gPanelScrolling = YES; XPagesCaught(sv); gPanelScrollStart = sv.contentOffset;
             XL(@"[ext15] %@ on our %@ (content %@)", scroll ? @"scroll" : @"drag", NSStringFromClass([sv class]), NSStringFromCGSize(sv.contentSize)); return; }
     }
-    if (!scroll && XBoxDragBegin()) return;
+    if (!scroll && XBoxDragBegin()) { XCarrySay(); return; }   // (a held window may go over the border: pointeruid is told before it gets there)
     CGPoint sp; NSString *b = XAppAt(gTVCursorPos, &sp);
     gDragBundle = b; gDragStart = sp; gDragIsScroll = scroll;
     if (!b) return;
@@ -5336,11 +5400,7 @@ static void XShowPanel(UIView *panel, NSString *what) {
     }, nil);
     XL(@"[ext15] TV %@ opened", what);
 }
-static NSSet *XHiddenApps(void) {   // apps hidden with AppHider are not listed (its own "apps" list, while it is enabled)
-    NSDictionary *d = [NSDictionary dictionaryWithContentsOfFile:@"/var/jb/var/mobile/Library/Preferences/lilliana.apphider.plist"];
-    if (![d[@"isEnabled"] boolValue] || ![d[@"apps"] isKindOfClass:[NSArray class]]) return [NSSet set];
-    return [NSSet setWithArray:d[@"apps"]];
-}
+static NSSet *XHiddenApps(void) { return MSBDHiddenApps(); }   // (common/HiddenApps.h: the one rule)
 static void XLaunchpadDots(UIScrollView *sv) {   // the TV App Library's page dots follow its page
     UIView *dots = objc_getAssociatedObject(sv, @selector(subviews));
     if (!dots || sv.bounds.size.width <= 0) return;
@@ -6377,10 +6437,14 @@ static void XTVWallpaper(void) {
 // Armed: the switch is on (or a test trigger ran), or the desktop / an app of it still exists. StatusBar.x's call sites into this file ask it
 // first, so with the switch off since SpringBoard started none of this file's code runs from them, and no hook of this file is installed.
 BOOL gMSBExt15Armed = NO;
+const MSBDDeskDisplay *gMSBDDeskOn = NULL;       // (DisplayDesk.h: this display, or SceneDesktop.h's on iPadOS 16 to 18)
+static const MSBDDeskDisplay kExt15Desk;         // (Ext15OwnWindows.h)
+static BOOL XDeskSkipped(void) { static int s = -1; if (s < 0) s = MSBDCoreDeskCrashSkipped(MSBD_DISPDESK_PIECE); return s != 0; }
 static void XInstallHooks(void);
 static void XExt15Arm(BOOL on) {
     if (on) { static dispatch_once_t once; dispatch_once(&once, ^{ XInstallHooks(); }); }
     gMSBExt15Armed = on || gTVWindow != nil || gTVApps.count > 0;
+    gMSBDDeskOn = gMSBExt15Armed && !XDeskSkipped() ? &kExt15Desk : NULL;
 }
 // The TV desktop needs the Aerial window engine: its windows are hidden from and brought back to the iPad through Aerial's stages
 // (StatusBar.x MSBExt15StageMinimize, DMStageForBundle), and nothing of it was ever run with MilkyWay, Zetsu, Stage Manager's engine or with
@@ -6679,13 +6743,13 @@ static void XInstallHooks(void) {   // (once, the first time the switch is found
     }
 #endif
 }
-// A SpringBoard that ended while the TV desktop was up (a respring, an update, a crash) leaves its two words set in notifyd: "the pointer is on
+// A SpringBoard that ended while the TV desktop was up (a respring, an update, a crash) leaves its words set in notifyd: "the pointer is on
 // the TV" would keep the iPad's pointer hidden (MacPointer.x) and "the TV is our desktop" would keep the apps' TV parts on (AppBridge.x).
-// Nothing is on the TV when SpringBoard starts, so both go back to 0 there -- only a word that is not 0 is written and announced.
+// Nothing is on the TV when SpringBoard starts, so they go back to 0 there -- only a word that is not 0 is written and announced.
 static void XClearStaleWords(void) {
-    const char *words[2] = { "com.besiktasliseba.macpointer.tv", "com.besiktasliseba.ext15.desktop" };
-    const char *notes[2] = { "com.besiktasliseba.macpointer.changed", "com.besiktasliseba.ext15.desktop" };
-    for (int i = 0; i < 2; i++) {
+    const char *words[3] = { "com.besiktasliseba.macpointer.tv", "com.besiktasliseba.ext15.desktop", MSBD_CARRY_PLAN };
+    const char *notes[3] = { "com.besiktasliseba.macpointer.changed", "com.besiktasliseba.ext15.desktop", MSBD_CARRY_PLAN };
+    for (int i = 0; i < 3; i++) {
         int t = 0; uint64_t st = 0;
         if (notify_register_check(words[i], &t) != NOTIFY_STATUS_OK) continue;
         if (notify_get_state(t, &st) == NOTIFY_STATUS_OK && st != 0) { notify_set_state(t, 0); notify_post(notes[i]); XL(@"[ext15] start: %s was still %llu from the SpringBoard before -> 0", words[i], st); }
@@ -6749,7 +6813,7 @@ void MSBExt15Init(void (^log)(NSString *)) {
         XTVFollowMode(@"the mode-change notice");   // (whichever screen object the notice names: the sizes decide, see XTVFollowMode)
     }];
     int tok = 0;
-    notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &tok, dispatch_get_main_queue(), ^(int t) { XAutoDesktop(@"switch changed"); });
+    notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &tok, dispatch_get_main_queue(), ^(int t) { XAutoDesktop(@"switch changed"); if (gCarryPlanTok) { XCarrySideRead(); XCarrySay(); } });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XAutoDesktop(@"SpringBoard start"); });
 }
 #if DEBUG   // (the test triggers, ext15_<cmd>: debug builds only -- a release build has no way in from outside SpringBoard)
@@ -6977,6 +7041,10 @@ void MSBExt15Command(NSString *cmd, void (^log)(NSString *)) {
     else if ([verb isEqualToString:@"dend"] || [verb isEqualToString:@"dcut"]) {   // dcut: the press is cut off (a touch on the iPad, the cable), not let go
         CGFloat k = XTVScale(); gPressCancelled = [verb isEqualToString:@"dcut"];
         XDragMove(CGPointMake((gTVCursorPos.x - gTestDragFrom.x) / k, (gTVCursorPos.y - gTestDragFrom.y) / k), YES); gPressCancelled = NO; }
+    else if ([verb isEqualToString:@"carry"]) {   // carry_<0|1>: pointeruid carries the pointer on the display, or the way it went before 1.9.4 (for measuring)
+        if (gOnTV) XLeaveTV(0.5);
+        gCarryWanted = !(q.count > 1 && [q[1] isEqualToString:@"0"]); gCarryFalls = 0; XCarryShow(); XCarrySay(); XL(@"[ext15] carry wanted %d, carried %d", gCarryWanted, XCarried()); }
+    else if ([verb isEqualToString:@"slack"]) { gCarrySlack = q.count > 1 ? [q[1] doubleValue] : 0; XCarrySay(); XL(@"[ext15] the border takes up %.0f points of push", gCarrySlack); }
     else if ([verb isEqualToString:@"dwell"] && q.count > 1) { gEdgeDwell = [q[1] doubleValue] / 1000; XL(@"[ext15] edge dwell %.0f ms", 1000 * gEdgeDwell); }
     else if ([verb isEqualToString:@"edge"] && q.count > 2) { gEdgePush = [q[1] doubleValue]; gEdgeWindow = [q[2] doubleValue] / 1000; XL(@"[ext15] edge resistance: %.0f pt, window %.0f ms", gEdgePush, 1000 * gEdgeWindow); }
     else if ([verb isEqualToString:@"cstat"]) XCStatStart(q.count > 1 ? [q[1] doubleValue] : 3);

@@ -1,8 +1,9 @@
-// SidebarRows18.h -- iPadOS 18 (Settings' SwiftUI root): our Settings rows in Settings' own sidebar, right after Apple's last row, instead of in a
+// SidebarRows18.h -- iPadOS 18 (Settings' SwiftUI root): our Settings rows in Settings' own sidebar instead of in a
 // group at the top of General (common/General18Group.h): KT 21 Dec 2026 (brief 428), the same place as on the other iPadOS versions. On 15-17
 // the rows are in the sidebar's own list (common/MainListRows.h); 18's sidebar is a SwiftUI List whose rows come from Swift providers (no row
-// can be added to its list), so ours go into one footer of the
-// sidebar's own layout, after its last section, which adds no row and moves no index of Apple's (statusbar/macstatusbarsettings/SidebarRows18.x).
+// can be added to its list), so ours go into footers of the sidebar's own layout, which add no row and move no index of Apple's: each group in the
+// footer of the section with Apple's row it belongs to (brief 0478, KT 22 Dec), what has no place in one footer after the last section
+// (statusbar/macstatusbarsettings/SidebarRows18.x).
 // Thanks to yyyywaiwai's fork of PreferenceLoader for iOS 27 (LGPL-3.0, github.com/yyyywaiwai/preferenceloader): the layout-wide footer of the
 // sidebar's compositional layout is an idea of that project (more in SidebarRows18.x).
 // This header: the rules, pure (Foundation only; tools/test-sidebarrows18.sh runs them on the Mac).
@@ -11,6 +12,9 @@
 
 // Hold switch (PIPELINE Rule B): 0 = our group stays in General on 18, exactly as 1.9.1 (nothing of SidebarRows18.x runs).
 #define MSBD_SIDEBAR18_SHIPPED 1
+// Hold switch for the places (brief 0478): 1 = our groups beside Apple's network, General and Accessibility rows, as on 15-17; 0 = all of them in one
+// footer after Apple's last row, exactly as 1.9.2 (no layout and no model of Settings' is looked at).
+#define MSBD_SIDEBAR18_IN_PLACE 1
 
 // Our rows' identifiers on 18 (the Status Bar and Dock rows keep PreferenceLoader's identifiers there, common/General18Group.h, so Settings' links
 // prefs:root=General&path=MSBD_PL_... name them as before).
@@ -53,6 +57,93 @@ static inline NSArray<NSArray<NSString *> *> *MSBDSR18Groups(NSArray<NSString *>
         [(NSMutableArray *)groups.lastObject addObject:i];
     }
     return groups;
+}
+// ---- the places (brief 0478, KT 22 Dec 2026: "place them like how they are normally on other ipads") ----
+// On 15-17 our rows are inside Apple's groups: the network group's end (after Bluetooth), right after General, under Accessibility. On 18 no row can
+// go into a card of Apple's (SwiftUI makes and diffs them), so each group is a card of its own right after the card that has Apple's row in it.
+// Apple's row a group belongs to, by Apple's own name for it (statusbar/macstatusbarsettings/SidebarModel18.m).
+static inline NSString *MSBDSR18Neighbour(NSInteger group) { return group == 1 ? @"bluetooth" : group == 2 ? @"general" : group == 3 ? @"accessibility" : nil; }
+// Where our groups go in a sidebar with these sections (each its rows' names, top to bottom; nil: not readable): the section's number -> our groups
+// after it, in order. What has no place (Apple's row is not there, or there twice, which no list of Settings has) is in `rest`: after Apple's last
+// row, as before. Two of ours after the same card (18 has Accessibility in General's card) follow one another there.
+static inline NSDictionary<NSNumber *, NSArray<NSNumber *> *> *MSBDSR18Places(NSArray<NSArray<NSString *> *> *sections, NSArray<NSNumber *> *groups, NSArray<NSNumber *> **rest) {
+    NSMutableDictionary<NSNumber *, NSMutableArray<NSNumber *> *> *at = [NSMutableDictionary dictionary];
+    NSMutableArray<NSNumber *> *end = [NSMutableArray array];
+    for (NSNumber *g in [groups sortedArrayUsingSelector:@selector(compare:)]) {
+        NSString *want = MSBDSR18Neighbour(g.integerValue);
+        NSInteger found = NSNotFound; NSUInteger times = 0;
+        for (NSUInteger s = 0; want && s < sections.count; s++) for (NSString *i in sections[s]) if ([i isEqualToString:want]) { found = (NSInteger)s; times++; }
+        if (times != 1) { [end addObject:g]; continue; }
+        if (!at[@(found)]) at[@(found)] = [NSMutableArray array];
+        [at[@(found)] addObject:g];
+    }
+    if (rest) *rest = end;
+    return at;
+}
+// Is the model the list on screen? Every section has to have as many rows as the list shows in it, the same number of sections; else the numbers
+// of the model's sections are not the list's (SwiftUI follows a change of the model a moment later) and are not used.
+static inline BOOL MSBDSR18SameList(NSArray<NSArray<NSString *> *> *sections, NSArray<NSNumber *> *rowsShown) {
+    if (!sections.count || sections.count != rowsShown.count) return NO;
+    for (NSUInteger s = 0; s < sections.count; s++) if ((NSInteger)sections[s].count != rowsShown[s].integerValue) return NO;
+    return YES;
+}
+// ---- Apple's rows whose pages ours show (brief 0478b, KT 22 Dec 2026: "hide stuff in Apple's cards", as on 15-17) ----
+// Where Apple's row `name` is in a sidebar with these sections. NO: not there, there twice, or the sections are not known (nothing is guessed), or
+// it is the only row of its card, which would leave an empty card. count: the rows of its section.
+static inline BOOL MSBDSR18RowPlace(NSArray<NSArray<NSString *> *> *sections, NSString *name, NSInteger *section, NSInteger *item, NSInteger *count) {
+    NSUInteger times = 0;
+    for (NSUInteger s = 0; name.length && s < sections.count; s++) for (NSUInteger i = 0; i < sections[s].count; i++) {
+        if (![sections[s][i] isEqualToString:name]) continue;
+        times++;
+        *section = (NSInteger)s; *item = (NSInteger)i; *count = (NSInteger)sections[s].count;
+    }
+    return times == 1 && *count > 1;
+}
+// Does it go without room? wanted: our page shows its page now (common/AppleMultitasking.h: MSAMWanted and the way to Apple's page); ourRow: our
+// page's row is in the sidebar; givenUp: links to it could not be sent on. The first or last row of a card goes only when the next one can take over
+// the card's round corners (corners).
+static inline BOOL MSBDSR18RowGoes(BOOL wanted, BOOL ourRow, BOOL givenUp, NSInteger item, NSInteger count, BOOL corners) {
+    if (!wanted || !ourRow || givenUp) return NO;
+    return corners || (item > 0 && item + 1 < count);
+}
+// Apple's page is in the column, asked for by a link, Settings' search or its own memory of the last page: is it sent on to our page's row that opens
+// it? ours: a page of ours is in the column (ours has opened Apple's page itself, or lies over it). times: how often it was sent on lately. When that
+// does not hold there is something in the way, and Apple's row is given back instead of trying for ever.
+typedef enum { MSBDSR18Stay = 0, MSBDSR18SendOn = 1, MSBDSR18GiveUp = 2 } MSBDSR18Way;
+#define MSBD_SR18_SEND_ON_MAX 3        // (times ...
+#define MSBD_SR18_SEND_ON_WITHIN 8.0   //  ... within this, s)
+static inline MSBDSR18Way MSBDSR18WayFor(BOOL rowGone, BOOL ours, int times) {
+    if (!rowGone || ours) return MSBDSR18Stay;
+    return times >= MSBD_SR18_SEND_ON_MAX ? MSBDSR18GiveUp : MSBDSR18SendOn;
+}
+// Apple's rows of General, Keyboard and Accessibility that our Pointer and Keyboard pages show (macsettings/NativeRows.x takes them out there): our row
+// and the rest of a link one of those pages is asked to follow (`page`: its class; `path`: "POINTERS", "Keyboard/HardwareKeyboard/<row>", as
+// Settings hands it over; the keyboard row by its name of 15-17 too, "%20" for the space). NO: not such a link.
+static inline BOOL MSBDSR18NativeLinkFor(NSString *page, NSString *path, NSString **ident, NSString **rest) {
+    static NSArray<NSArray<NSString *> *> *table;   // (Apple's page, the path to its row, our row)
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ table = @[
+        @[@"PSGGeneralController", @"POINTERS", @"MAC_POINTER"], @[@"PSGGeneralController", @"Keyboard/HardwareKeyboard", @"MAC_KEYBOARD"],
+        @[@"PSGGeneralController", @"Keyboard/Hardware Keyboard", @"MAC_KEYBOARD"], @[@"KeyboardController", @"HardwareKeyboard", @"MAC_KEYBOARD"],
+        @[@"KeyboardController", @"Hardware Keyboard", @"MAC_KEYBOARD"], @[@"AccessibilitySettingsController", @"POINTER_CONTROL", @"MAC_POINTER"],
+    ]; });
+    if (ident) *ident = nil;
+    if (rest) *rest = nil;
+    if (![path isKindOfClass:[NSString class]] || !path.length) return NO;
+    NSString *p = [path.stringByRemovingPercentEncoding ?: path stringByReplacingOccurrencesOfString:@"#" withString:@"/"];
+    for (NSArray<NSString *> *t in table) {
+        if (![page isEqualToString:t[0]] || !([p isEqualToString:t[1]] || [p hasPrefix:[t[1] stringByAppendingString:@"/"]])) continue;
+        if (ident) *ident = t[2];
+        if (rest) *rest = p.length > t[1].length ? [p substringFromIndex:t[1].length + 1] : @"";
+        return YES;
+    }
+    return NO;
+}
+// The space above our first card and below our last one after a section of Apple's: the gap between two cards, less what the section itself leaves
+// under its last row (our cards come after that) and the next one above its first.
+static inline void MSBDSR18CardInsets(double gap, double sectionTop, double sectionBottom, double *above, double *below) {
+    *above = gap > sectionBottom ? gap - sectionBottom : 0;
+    *below = gap > sectionTop ? gap - sectionTop : 0;
 }
 // While Settings' search field has text, a row shows when its title has the text in it (case, accents and width ignored, as Apple's own search
 // matches titles); with no text (or only spaces) every row shows.

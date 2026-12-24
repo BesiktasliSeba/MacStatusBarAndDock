@@ -66,9 +66,7 @@ MSBD_INTERNAL void MSBDDispCore_DMSymbolize(unsigned long long a) { DMSymbolize(
 #endif
 MSBD_INTERNAL __typeof__(gDMSnapDepth) *MSBDDispCore_gDMSnapDepth_ref(void) { return &gDMSnapDepth; }
 MSBD_INTERNAL void MSBDDispCore_DMSnapInvalidate(void) { DMSnapInvalidate(); }
-#if DEBUG
 MSBD_INTERNAL NSArray<UIWindow *> *MSBDDispCore_DMAllWindows(void) { return DMAllWindows(); }
-#endif
 MSBD_INTERNAL BOOL MSBDDispCore_DMDockAutoHideLive(BOOL *loaded) { return DMDockAutoHideLive(loaded); }
 MSBD_INTERNAL NSString *MSBDDispCore_DMSMNewestKeyIn(id stage) { return DMSMNewestKeyIn(stage); }
 #if DEBUG
@@ -122,9 +120,7 @@ MSBD_INTERNAL BOOL MSBDDispCore_DMSMToggleZoom(NSString *key) { return DMSMToggl
 MSBD_INTERNAL BOOL MSBDDispCore_DMSMItemInFront(NSDictionary *map, id item, long long *newest) { return DMSMItemInFront(map, item, newest); }
 MSBD_INTERNAL __typeof__(gSMFullActive) *MSBDDispCore_gSMFullActive_ref(void) { return &gSMFullActive; }
 MSBD_INTERNAL id MSBDDispCore_DMSwitcherObjCall(id obj, NSString *name) { return DMSwitcherObjCall(obj, name); }
-#if DEBUG
 MSBD_INTERNAL CGRect MSBDDispCore_DMSMUsableAreaForIdentity(id identity, CGSize *screenOut) { return DMSMUsableAreaForIdentity(identity, screenOut); }
-#endif
 MSBD_INTERNAL BOOL MSBDDispCore_DMSMHomeStateOf(id state, long long *env, id *stage) { return DMSMHomeStateOf(state, env, stage); }
 MSBD_INTERNAL void MSBDDispCore_DMSnapForgetSMFront(void) { DMSnapForgetSMFront(); }
 MSBD_INTERNAL void MSBDDispCore_DMSMFullScreenActiveEnd(void) { DMSMFullScreenActiveEnd(); }

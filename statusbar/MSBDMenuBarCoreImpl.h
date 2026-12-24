@@ -147,6 +147,7 @@ MSBD_INTERNAL __typeof__(gStatusIconsLeft) *MSBDMenuCore_gStatusIconsLeft_ref(vo
 MSBD_INTERNAL __typeof__(gAerialFlavor) *MSBDMenuCore_gAerialFlavor_ref(void) { return &gAerialFlavor; }
 MSBD_INTERNAL NSString *MSBDMenuCore_DMAerialImageUUID(void) { return DMAerialImageUUID(); }
 MSBD_INTERNAL double MSBDMenuCore_DMProcessAge(void) { return DMProcessAge(); }
+MSBD_INTERNAL CGRect MSBDMenuCore_DMAerialOpeningFor(NSString *bundleID, CGRect usable) { return DMAerialOpeningFor(bundleID, usable); }
 MSBD_INTERNAL void MSBDMenuCore_DMAerialTrigger(NSString *bundleID, CGRect frame) { DMAerialTrigger(bundleID, frame); }
 MSBD_INTERNAL DMEngine MSBDMenuCore_DMActiveEngine(void) { return DMActiveEngine(); }
 MSBD_INTERNAL NSString *MSBDMenuCore_DMSMNormEncoding(const char *e) { return DMSMNormEncoding(e); }
@@ -308,5 +309,6 @@ MSBD_INTERNAL void MSBDMenuCore_DMSMFitTick(BOOL force) { DMSMFitTick(force); }
 MSBD_INTERNAL void MSBDMenuCore_DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated) { DMAutoHideSMSlideBars(show, h, animated); }
 MSBD_INTERNAL BOOL MSBDMenuCore_DMSMFree(void) { return DMSMFree(); }
 MSBD_INTERNAL void MSBDMenuCore_DMAutoHideSMRetop(BOOL layout, BOOL active, BOOL modeChanged) { DMAutoHideSMRetop(layout, active, modeChanged); }
+MSBD_INTERNAL BOOL MSBDMenuCore_DMAutoHideSMPressHolds(void) { return DMAutoHideSMPressHolds(); }
 MSBD_INTERNAL DMRow *MSBDMenuCore_DMWindowPinMenuRow(NSString *barKey, BOOL otherBar) { return DMWindowPinMenuRow(barKey, otherBar); }
 MSBD_INTERNAL UIView *MSBDMenuCore_DMKeepCoveredActive(UIView *top) { return DMKeepCoveredActive(top); }

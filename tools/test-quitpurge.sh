@@ -142,7 +142,7 @@ grep -A3 'void (^kill)(void) = ^{' "$SB" | grep -q 'if (!DMQuitActsOn(bundleID))
 grep -B1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -qx '}'                # (test-switcherquit's copy needs the two functions next to each other)
 grep -qE '(DMMemRelaunchTick|MSBDMemoryRelaunchTick)\(\);' "$SB" "$W/m08view.x"
 [ "$(grep -c 'DMOpenApp(bid)' "$MM")" = 1 ]                                                         # Relaunch opens in one place only,
-grep -B3 'DMOpenApp(bid);' "$MM" | grep -q 'removeObjectForKey:bid'                                 # after the ordered step,
+awk '/^static void DMMemRelaunchStep\(/ {f=1} f && /^    \[gMemRelaunchWaiting removeObjectForKey:bid\];$/ {w=NR} f && /^    DMOpenApp\(bid\);$/ {o=NR} f && /^[}]/ {exit} END {exit !(w && o > w)}' "$MM"   # after the ordered step,
 grep -q 'MSBDRelaunchStep step = MSBDRelaunchNextStep(exitSeen || DMAppPid(bid) == 0, DMMemEngineWindowLeft(bid));' "$MM"
 [ "$(grep -c 'DMMemRelaunchBegin(bid, ' "$MM")" = 2 ]                                               # from the menu's row and the page's action
 echo "PASS  site checks (Relaunch): the quit's kill and removals ask MSBDQuitActsOnApp, an open ends the quit, Relaunch opens only through MSBDRelaunchNextStep"

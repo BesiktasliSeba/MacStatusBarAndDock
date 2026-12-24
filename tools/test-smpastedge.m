@@ -70,6 +70,7 @@ static BOOL gTAutoHide = NO;   // (the iPad's Dock hides itself: its desktop dow
 // 100 pt Dock.
 static CGFloat gTIPadDock = 117.0, gTIPadTop = 24.0;
 #ifdef SPE_REAL_DESK   // (test-pastedgeparity.sh: StatusBar.x's own desktop and stage top, below -- spe-desk.inc)
+static CGFloat DMSMDockSeen(id screen) { return 0; }   // (a display's Dock measured before an app has opened there, tools/test-scenedesktop.sh: none seen here)
 static CGRect DMSMUsableAreaForIdentity(id identity, CGSize *screenOut);
 #else
 static CGRect DMSMUsableAreaForIdentity(id identity, CGSize *screenOut) {
@@ -136,6 +137,7 @@ static NSSet<NSString *> *DMSMWindowKeysIn(NSArray *stages) { (void)stages; retu
 // the place asked for (normalized centre) and what our request then hands Stage Manager: the real DMSMAttrsFitScreen on the window's attributes
 static id DMSMAttrsFitScreen(id attrs, id identity, BOOL behindDock, NSString *bundle);
 static int gTPlaces; static CGPoint gTPlace; static TAttrs *gTAsked;
+static void DMSMSeenLook(BOOL now) { (void)now; }   // (1.9.4: the drop notes where the window is at once -- test-closedplace.sh)
 static BOOL DMSMSetWindowGeometry(NSString *key, CGPoint center, CGSize size) {
     (void)size;
     gTPlaces++; gTPlace = center;

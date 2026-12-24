@@ -244,6 +244,7 @@ static BOOL DMAerialLockedDrag(UIView *stage, UIGestureRecognizer *g);
 static void DMAerialMarkWorking(void);
 static void DMAerialToFullScreen(UIView *stage);
 static BOOL DMAerialToggleOn(void);
+static CGRect DMAerialOpeningFor(NSString *bundleID, CGRect usable);
 static void DMAerialTrigger(NSString *bundleID, CGRect frame);
 static void DMAerialTrimFollow(UIView *stage, CGFloat dx, CGFloat dy);
 static BOOL DMAppJustExited(NSString *b);
@@ -589,6 +590,7 @@ static void DMAerialCheckItWorked(NSString *bundleID) {
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372: MSBDWebAppDock.m)
 static void DMAerialTrigger(NSString *bundleID, CGRect frame) {
     if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372: before DMAerialCheckItWorked, which would mark Aerial broken after 3 s)
+    if (MSBDMemoryHoldOpen(bundleID, ^{ DMLaunchIntoTile(bundleID, frame); })) return;   // (quit a moment ago: Aerial would take the new window for the old one, QuitPurge.h)
     if (!DMAppNeedsFullScreen(bundleID)) DMAerialCheckItWorked(bundleID);   // (a full-screen-only app is never asked for, so no window is expected)
     if (DMAppNeedsFullScreen(bundleID)) {
         DMLog([NSString stringWithFormat:@"[fullscreenonly] %@ cannot live in a window: opened full screen instead of an Aerial window", bundleID]);
@@ -606,6 +608,11 @@ static void DMAerialTrigger(NSString *bundleID, CGRect frame) {
     }
 }
 static BOOL DMAerialInstalled(void) { return objc_getClass("AerialCore") != Nil && !gAerialNotWorking && DMAerialCompatible(); }
+// A tap that Aerial would open as a window by itself: kept too while the app's quit still ends (DMAerialTrigger).
+static BOOL DMAerialHoldsTap(NSString *bundleID) {
+    if (!bundleID.length || DMActiveEngine() != DMEngineAerial) return NO;
+    return MSBDMemoryHoldOpen(bundleID, ^{ DMLaunchIntoTile(bundleID, DMAerialOpeningFor(bundleID, DMLayoutFrame(@"fill"))); });
+}
 // Aerial's Control Center toggle ("open new apps as windows"): a plain boolean in Aerial's own preferences, read the same way Aerial reads it.
 static BOOL DMAerialToggleOn(void) {
     CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
@@ -3409,6 +3416,10 @@ static void DMSMWatchTurn(void) {
         if (!turnPending && now - lastSnap >= 1.0 && !(gSidePromptCtx && ![gSidePromptCtx[@"decided"] boolValue]) && !DMSwitcherVisible() && !gMSWSwitching && DMFrontApp() && !DMSMWorkspaceBusy()) { lastSnap = now; DMSMTurnNote(); }
         if (!turnPending && !DMSwitcherVisible() && !gMSWSwitching && !DMSMGestureLive() && !DMSMWorkspaceBusy()) DMSMTurnForgetClosed();   // (also with no app in front: a closed window's records go, 1.8.2.1)
         if (!turnPending) DMSMMinimizedLook();   // (a gone window's minimized mark and picture, 1.8.7.5: also under the App Switcher, DMSMMinimizedLook)
+        // (every window's place while its app runs -- also under the App Switcher, only reading -- and the windows that closed leave their app its
+        //  place, with nothing moving: SMClosedPlace.h. Its own look, whether or not the turn has notes: that one returns at once without them)
+        if (!turnPending) DMSMSeenLook(NO);
+        if (!turnPending && !DMSwitcherVisible() && !gMSWSwitching && !DMSMGestureLive() && !DMSMWorkspaceBusy()) DMSMClosedLook(nil);
         return;
     }
     BOOL first = CGSizeEqualToSize(lastScreen, CGSizeZero);
@@ -3840,6 +3851,25 @@ static void DMZetsuAdoptContent(UIView *host, UIView *v) {
 }
 %end
 %end
+// An app's picture that Aerial 5 lets go of while the app's scene lives on (1.9.5): UIKit's view for it (_UISceneLayerHostContainerView) aborts SpringBoard
+// in its -dealloc unless it was invalidated before ("Must be invalidated before deallocating", iPadOS 15.6.1: an app opened again while its quit still
+// ended, and earlier an app that ended while its window was opening). Aerial leaves that to the scene's own end, which does not come for the app's next
+// process. So a picture that gets here still valid is invalidated first, by UIKit's own call, and then freed as usual, as SceneMonitorGuard does for
+// FrontBoard's monitor (MSBDWindowCore.x). It acts only where the abort would come. Off switch: /tmp/msb-nohostnet.
+%group AerialSceneHostNet
+%hook _UISceneLayerHostContainerView
+- (void)dealloc {
+    static ptrdiff_t off = -2;
+    if (off == -2) { Ivar iv = class_getInstanceVariable(objc_getClass("_UISceneLayerHostContainerView"), "_invalidated"); off = iv ? ivar_getOffset(iv) : -1; }
+    if (off >= 0 && !*((BOOL *)((uint8_t *)(__bridge void *)self + off)) && !DMTestFlag("/tmp/msb-nohostnet")) {
+        DM_FEATURE_MARK("aerial-scene-host-net");
+        DMLog(@"[aerial] an app's picture was let go without being invalidated: invalidated first (UIKit would abort)");
+        @try { [(id)self performSelector:@selector(invalidate)]; } @catch (id e) {}
+    }
+    %orig;
+}
+%end
+%end
 #define MSBD_ZG_LOG(...) DMLog(__VA_ARGS__)
 #include "../common/ZetsuGuard.h"   // (a workaround for Zetsu's own dangling observer, Zetsu as the engine only)
 // Zetsu as the engine: the observer Zetsu registers for its own "CloseSwitcherRemoveAlert" notification each time an App Switcher card container
@@ -4140,7 +4170,15 @@ static void DMResetSceneFrameForBundle(NSString *bundleID) {
 #endif
     id scene = nil;
     scene = DMSceneForBundle(bundleID);
-    if (!scene) { DMLog([NSString stringWithFormat:@"[aerial] no scene known for %@, cannot give the screen back", bundleID]); return; }
+    if (!scene) {
+        // (1.9.5: its window went away before the app's scene came -- opened while its last process was still ending, or closed as it started. The
+        //  engine still sends that window's frame to the scene when it comes, and with no window there nothing turns it: the app laid itself out 668
+        //  points wide, the window's height, and stays so in full screen, black beside it (iPadOS 15.6.1, landscape). So the full screen is kept for
+        //  the scene to come, by the guard a window we close has anyway; a new window of the app ends it. Kill switch: /tmp/msb-nofullowed)
+        if (gAerialFlavor == 5 && !DMTestFlag("/tmp/msb-nofullowed")) { gFullFrameGuardBundle = [bundleID copy]; gFullFrameGuardUntil = CACurrentMediaTime() + 3.0; }
+        DMLog([NSString stringWithFormat:@"[aerial] no scene known for %@, cannot give the screen back%@", bundleID, gAerialFlavor == 5 ? @" now: kept for the one to come" : @""]);
+        return;
+    }
     CGSize screen = [UIScreen mainScreen].bounds.size;
     CGRect before = CGRectZero; @try { before = ((CGRect (*)(id, SEL))objc_msgSend)([scene valueForKey:@"settings"], NSSelectorFromString(@"frame")); } @catch (id e) {}
     gSceneFullOrientation = DMRealInterfaceOrientation();   // (and in the screen's orientation: DMSetSceneFrame, below)
@@ -4696,6 +4734,15 @@ static void DMMarkOwnPlace(UIView *stage, CGRect frame) {
 // new place as it moves the window, so the cascade reads their own-place mark, made from this same record before the move (DMMarkOwnPlace). Stage
 // Manager's own: DMSMOpensAtOwnSize.
 static BOOL DMOpensAtOwnPlace(NSString *bundleID) { return bundleID.length && gLastWindowFrames[bundleID] != nil; }
+// Where an Aerial window of this app opens: where we last had it (gLastWindowFrames, kept until the app quits), fitted into the desktop, else where
+// a new window opens (the app's own size, Window Size's window, or Fill). One answer for our windowed launch, which asks Aerial for it (Aerial 3.0
+// opens at the frame asked), and for the cascade, which moves the window Aerial opened by itself there (both 3.0 and 5.x). The launch asked only a
+// new window's frame and the cascade left 3.0's window where 3.0 opened it while we held a place, so a window closed while its app ran came back at
+// a new window's place on Aerial 3.0, where every other engine opens it where it was.
+static CGRect DMAerialOpeningFor(NSString *bundleID, CGRect usable) {
+    NSValue *remembered = bundleID.length ? gLastWindowFrames[bundleID] : nil;
+    return remembered && !CGRectIsNull(usable) ? DMFitInto(remembered.CGRectValue, usable) : DMOpeningWindowFrameFor(bundleID);   // (where a new window opens: the app's own size, Window Size, or Fill)
+}
 // A window joins Fit's arrangement on this desktop -- it opens (DMCascadeStage) or comes from another desktop (MacSwitcher.h DMMSWFitBringHere) --
 // while every window of the arrangement here is minimized (1.8.8 H2, KT's decision A, 19 Nov: minimized tiled windows keep their tiles on every
 // engine). group: the arrangement's windows here, without it (each keeps its tile: DMFitKeepsTile); loose: the regular windows on screen. YES: it
@@ -4795,15 +4842,16 @@ static void DMCascadeStage(UIView *stage) {
     objc_setAssociatedObject(stage, kStageOwnPlaceKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     BOOL ownPlace = ownMark && fabs(ownMark.CGRectValue.origin.x - base.origin.x) <= 1.0 && fabs(ownMark.CGRectValue.origin.y - base.origin.y) <= 1.0
                     && fabs(ownMark.CGRectValue.size.width - base.size.width) <= 1.0 && fabs(ownMark.CGRectValue.size.height - base.size.height) <= 1.0;
-    int app = DMAppSizeOf(me);   // (App Window Sizes, 1.8.8: the app's own size, or none -- with none every line below is 1.8.7's. Aerial 3.0 below: an app with a size of its own, Medium too -- the middle place, as on every engine --, gets it as Small and Large do)
-    // (Aerial 3.0 opens the window of an icon tap at its own size -- nothing of ours asked for it: at Window Size's Small or Large it gets that size
-    //  here, as on 5.x; at Default, and where we last had its window, it stays as 3.0 has always opened it)
-    BOOL a3Sized = gAerialFlavor == 3 && DMActiveEngine() == DMEngineAerial && !MSBDOpeningIsPlainDefault(app, gWindowSizeChoice, gNewWindowsFill) && !gLastWindowFrames[me];
+    int app = DMAppSizeOf(me);   // (App Window Sizes, 1.8.8: the app's own size, or none -- with none every line below is 1.8.7's)
+    // (Aerial 3.0 opens the window of an icon tap at its own size -- nothing of ours asked for it: it is moved here to where a new window opens, as
+    //  on 5.x, at every Window Size: Default's middle place too, as on every engine (it kept 3.0's own frame at Default), or Fill, or the app's own
+    //  size -- and to where we last had it when we hold that, as 5.x's: a window closed while its app runs; it stayed as 3.0 opened it, review P2-4)
+    BOOL a3Sized = gAerialFlavor == 3 && DMActiveEngine() == DMEngineAerial;
     if (DMActiveEngine() == DMEngineAerial && !gLastWindowFrames[me]) DMBehindDockSet(me, NO, @"its window opens with no place of its own kept (App Window Sizes)");   // (every flavour, as MilkyWay4's DMEnlargeNewWindow and Zetsu's adopt: review R1)
     if ((gAerialFlavor == 5 || a3Sized) && !preLaunched) {
         NSValue *remembered = gLastWindowFrames[me];
         if (remembered) ownPlace = YES;
-        CGRect want = remembered ? DMFitInto(remembered.CGRectValue, usable) : DMOpeningWindowFrameFor(me);   // (where a new window opens: the app's own size, Window Size, or Fill)
+        CGRect want = DMAerialOpeningFor(me, usable);   // (where we last had it, else where a new window opens: the app's own size, Window Size, or Fill)
         if (!CGRectIsNull(want) && (fabs(want.size.width - base.size.width) > 4.0 || fabs(want.size.height - base.size.height) > 4.0 || fabs(want.origin.x - base.origin.x) > 4.0 || fabs(want.origin.y - base.origin.y) > 4.0)) {
             DMLog([NSString stringWithFormat:@"[cascade] %@: Aerial %@ opened it at its own place %@, moved to %@ %@", me, a3Sized ? @"3.0" : @"5.x", NSStringFromCGRect(base),
                    remembered ? @"where we last had it" : MSBDAppSizeValid(app) ? [NSString stringWithFormat:@"the app's own size (App Window Sizes %s)", MSBDAppSizeName(app)] : gNewWindowsFill ? @"Fill (New Windows Open at Fill)" : [NSString stringWithFormat:@"where a new window opens (Window Size %s)", MSBDWindowSizeName(gWindowSizeChoice)], NSStringFromCGRect(want)]);
@@ -4818,9 +4866,9 @@ static void DMCascadeStage(UIView *stage) {
     // New Windows Open at Fill (1.8.3 item 2, common/WindowSize.h): a window that opens with no place of its own is at Fill -- the launch asked for it
     // there; one an engine opened elsewhere by itself (MilkyWay4's own, Aerial 3.0's at its size) is put there now, before it is drawn --, and Fit to
     // Window leaves it out: no side question, no tile taken from the others; a free window as No Fit's is. A place of its own here is also, on
-    // Aerial, a last place we hold (DMOpensAtOwnPlace), as the question before the launch counts it (review 1.8.3 F5) -- for this decision only:
-    // the cascade below keeps 1.8.2.2's own place (review P2-4: Aerial 3.0 does not reopen a window at our last frame, so holding one is no sign
-    // that it stands there; with the new switches off the cascade is 1.8.2.2's).
+    // Aerial, a last place we hold (DMOpensAtOwnPlace), as the question before the launch counts it (review 1.8.3 F5). With the new switches off the
+    // cascade is 1.8.2.2's, but for Aerial 3.0: the middle place at Default, as 5.x's, and where we last had it, as 5.x's (review P2-4 kept 3.0's own
+    // place out of the cascade's own-place rule while 3.0 did not reopen there).
     // (App Window Sizes, 1.8.8: an app at Fill of its own is put there the same way, Open at Fill on or off; an app with another size of its own is
     //  not, Open at Fill on or not -- its own size wins, common/AppWindowSize.h MSBDOpeningSize; with no entry the switch decides as before. 381d:
     //  such a window is not free -- Fit to Window tiles it below like any other window; only Fill is left out)
@@ -5889,6 +5937,7 @@ static NSString *DMIconViewApp(id iconView) {
             { if (library) DMDismissLibraryForWindow(tapped); return; }
         }
         if (DMAerialWarmStartIfNeeded(bundleID)) { if (library) DMDismissLibraryForWindow(tapped); return; }   // (WhatsApp cold start: full screen first, then a window -- see there)
+        if (DMAerialHoldsTap(bundleID)) { if (library) DMDismissLibraryForWindow(tapped); return; }
     }
     %orig;
     // (Aerial's own window -- its tap handling makes it, with no launch of ours to close the App Library -- closes it here, now or once the window
@@ -5927,20 +5976,66 @@ static void DMA5WakeTraceLock(void);   // (debug /tmp/msb-a5-waketrace: Aerial 5
 // Force quitting (or any exit of) an app forgets where its window was. Its Fit to Window tile is NOT dropped here: DMWatchFitClosures does that
 // when the window itself goes, and re-tiles the others -- dropping it here first (the red light force-quits the app while its window is still
 // fading out) hid the closure from that watcher, so the other tiles never grew back (iPad 2, Aerial 3.0: a closed tile left an empty half).
-// On every window engine (Aerial, Zetsu, MilkyWay4: DMInstallAppExitForget from each engine's hook set-up). It sat in the Aerial-only group, so
-// under Zetsu and MilkyWay4 a force-quit app's next window opened where the old one was, under Aerial in the middle (1.4.2, engine parity).
-static NSMutableDictionary<NSString *, NSNumber *> *gAppExitedAt;   // when each app last exited (CACurrentMediaTime): DMAppJustExited
+// On every window engine (Aerial, Zetsu, MilkyWay4: DMInstallAppExitForget from each engine's hook set-up; our Stage Manager engine: from its own,
+// DMSMSelfCheck, for the place its closed window left). It sat in the Aerial-only group, so under Zetsu and MilkyWay4 a force-quit app's next window
+// opened where the old one was, under Aerial in the middle (1.4.2, engine parity).
+static NSMutableDictionary<NSString *, NSNumber *> *gAppExitedAt;   // when each app last exited (CACurrentMediaTime): DMAppJustExited, the closed windows' places
 static BOOL DMAppJustExited(NSString *b) { NSNumber *t = b.length ? gAppExitedAt[b] : nil; return t && CACurrentMediaTime() - t.doubleValue < 3.0; }
+// An app's exit forgets only places of windows that are not open, on every engine (common/WindowSize.h MSBDExitPlaceStepFor). Aerial, Zetsu,
+// MilkyWay4: its one place (gLastWindowFrames) is forgotten at the exit when no window of it is open on any desktop (one we are closing -- the red
+// light's, Force Quit's, still fading out -- is not open); a window still open (iPadOS ended the app in the background and the engine kept its
+// window) keeps it, and the tick below forgets it once that window is gone with the app not running, or stops watching once the app runs again.
+// Until then the exit forgot it whatever was on screen, where our Stage Manager engine keeps such a window's size (Stage Manager's own attributes).
+// The user's quit -- the App Switcher's swipe-up, our red light, Force Quit: on the prewarm quit set from its kill on, DMPrewarmQuitAddFromKill --
+// forgets at once, whatever window is still fading out (Aerial 5.1's own close animation marks none). The behind-Dock mark goes with the place.
+// Stage Manager: the place its closed window left (SMClosedPlace.h) is never an open window's: forgotten at the exit.
+static NSMutableSet<NSString *> *gExitKeptPlaces;   // (apps that exited with a window still open: their place waits for that window)
+static BOOL DMAppWindowOpenAnywhere(NSString *b) {   // (Aerial, Zetsu, MilkyWay4: a window of the app on any desktop, not one being closed)
+    if (!b.length) return NO;
+    for (UIView *s in DMAerialStagesAll()) if ([DMStageBundle(s) isEqualToString:b] && ![objc_getAssociatedObject(s, kStageClosingKey) boolValue]) return YES;
+    return NO;
+}
+static void DMAppExitPlaces(NSString *bundleID) {
+    if (!bundleID.length) return;
+    if (gLastWindowFrames[bundleID]) {
+        BOOL open = ![gPrewarmQuitSet containsObject:bundleID] && DMAppWindowOpenAnywhere(bundleID);
+        if (MSBDExitPlaceStepFor(open, false) == MSBDExitPlaceForget) {
+            DMLog([NSString stringWithFormat:@"[exit] %@ exited: where its window was (%@) is forgotten", bundleID, NSStringFromCGRect(gLastWindowFrames[bundleID].CGRectValue)]);
+            [gLastWindowFrames removeObjectForKey:bundleID];
+            [gExitKeptPlaces removeObject:bundleID];
+            DMBehindDockSet(bundleID, NO, @"its app exited: its next window opens at a place of its own");   // (with where its window was: 1.8.7.5)
+        } else {
+            DM_FEATURE_MARK("exit-keeps-open-window-place");
+            if (!gExitKeptPlaces) gExitKeptPlaces = [NSMutableSet set];
+            [gExitKeptPlaces addObject:bundleID];
+            DMLog([NSString stringWithFormat:@"[exit] %@ exited with its window still open: where it is (%@) stays while that window is there", bundleID, NSStringFromCGRect(gLastWindowFrames[bundleID].CGRectValue)]);
+        }
+    } else DMBehindDockSet(bundleID, NO, @"its app exited: its next window opens at a place of its own");
+    if (DMSMEngine()) DMSMClosedPlaceForgetApp(bundleID, @"its app exited");
+}
+static void DMAppExitPlacesTick(void) {
+    if (!gExitKeptPlaces.count) return;
+    NSSet<NSString *> *running = DMLiveRunningBundleIDs();
+    for (NSString *b in [gExitKeptPlaces allObjects]) {
+        if (!gLastWindowFrames[b]) { [gExitKeptPlaces removeObject:b]; continue; }   // (forgotten another way: nothing to wait for)
+        int step = MSBDExitPlaceStepFor(DMAppWindowOpenAnywhere(b), [running containsObject:b]);
+        if (step == MSBDExitPlaceWait) continue;
+        [gExitKeptPlaces removeObject:b];
+        if (step == MSBDExitPlaceStays) { DMLog([NSString stringWithFormat:@"[exit] %@ runs again: where its window is stays its place", b]); continue; }
+        DMLog([NSString stringWithFormat:@"[exit] %@'s window is gone with its app not running: where it was (%@) is forgotten", b, NSStringFromCGRect(gLastWindowFrames[b].CGRectValue)]);
+        [gLastWindowFrames removeObjectForKey:b];
+        DMBehindDockSet(b, NO, @"its window went with its app not running: its next window opens at a place of its own");
+    }
+}
 %group AppExitForget
 %hook SBApplication
 - (void)_didExitWithContext:(id)context {
     NSString *bundleID = [(SBApplication *)self bundleIdentifier];
     if (bundleID.length) { if (!gAppExitedAt) gAppExitedAt = [NSMutableDictionary dictionary]; gAppExitedAt[bundleID] = @(CACurrentMediaTime()); }
-    if (bundleID.length && gLastWindowFrames[bundleID]) {
-        DMLog([NSString stringWithFormat:@"[exit] %@ exited: where its window was (%@) is forgotten", bundleID, NSStringFromCGRect(gLastWindowFrames[bundleID].CGRectValue)]);
-        [gLastWindowFrames removeObjectForKey:bundleID];
+    if (bundleID.length) {   // (where its windows were: above -- on the main thread, where the windows and the places are kept)
+        NSString *b = [bundleID copy];
+        if ([NSThread isMainThread]) DMAppExitPlaces(b); else dispatch_async(dispatch_get_main_queue(), ^{ DMAppExitPlaces(b); });
     }
-    DMBehindDockSet(bundleID, NO, @"its app exited: its next window opens at a place of its own");   // (with where its window was: 1.8.7.5)
     { extern BOOL gFitClosureCheckDue; gFitClosureCheckDue = YES; }
     DMFitFullScreenAppGone(bundleID);   // (it had gone full screen out of a Fit pair: the tile it kept is closed up now)
     %orig;
@@ -6095,6 +6190,10 @@ MSBD_INTERNAL void DMTryHookAerial(int attempt) {
         if (gAerialFlavor == 5 && objc_getClass("_UIKeyboardLayerHostView")) {
             %init(AerialKeyboardHost);   // (a UIKit class, not Aerial's: the keyboard host leaves the app's stage as it arrives, DMAerialKeyboardOut)
             DMLog(@"[aerial] keyboard host hook installed (moved into Aerial's keyboard window at once)");
+        }
+        if (gAerialFlavor == 5 && [objc_getClass("_UISceneLayerHostContainerView") instancesRespondToSelector:@selector(invalidate)]) {
+            %init(AerialSceneHostNet);   // (a UIKit class, not Aerial's)
+            DMLog(@"[aerial] an app's picture is invalidated before it is freed");
         }
         DMInstallAppExitForget();   // (SpringBoard's SBApplication, as before: in AerialSpringBoard until 1.4.2)
         DMInitSwitcherLog();
@@ -9394,7 +9493,11 @@ MSBD_INTERNAL BOOL MSBDLeg_DMAerialStageLocked(UIView *stage) { return DMAerialS
 MSBD_INTERNAL BOOL MSBDLeg_DMAerialToggleOn(void) { return DMAerialToggleOn(); }
 MSBD_INTERNAL void MSBDLeg_DMAerialTrigger(NSString *bundleID, CGRect frame) { DMAerialTrigger(bundleID, frame); }
 MSBD_INTERNAL UIWindow *MSBDLeg_DMAerialWindow(void) { return DMAerialWindow(); }
+MSBD_INTERNAL CGRect MSBDLeg_DMAerialOpeningFor(NSString *bundleID, CGRect usable) { return DMAerialOpeningFor(bundleID, usable); }
+MSBD_INTERNAL void MSBDLeg_DMAppExitPlacesTick(void) { DMAppExitPlacesTick(); }
 MSBD_INTERNAL BOOL MSBDLeg_DMAppJustExited(NSString *b) { return DMAppJustExited(b); }
+MSBD_INTERNAL void MSBDLeg_DMInstallAppExitForget(void) { DMInstallAppExitForget(); }
+MSBD_INTERNAL __typeof__(gAppExitedAt) *MSBDLeg_gAppExitedAt_ref(void) { return &gAppExitedAt; }
 MSBD_INTERNAL void MSBDLeg_DMApplyGroupSlots(UIView *fresh) { DMApplyGroupSlots(fresh); }
 MSBD_INTERNAL void MSBDLeg_DMApplySideChoice(UIView *stage, NSString *newBundle, NSString *leftBundle, NSString *rightBundle, NSString *side) { DMApplySideChoice(stage, newBundle, leftBundle, rightBundle, side); }
 MSBD_INTERNAL void MSBDLeg_DMApplyWindowLevel(void) { DMApplyWindowLevel(); }

@@ -30,6 +30,38 @@ int main(void) {
         Check(MSBDSR18Groups(@[]).count == 0 && MSBDSR18Groups(@[@"About"]).count == 0, @"no rows: no group");
         Check(MSBDSR18Rank(nil) == NSNotFound && MSBDSR18Rank((NSString *)(id)@3) == NSNotFound, @"not a string: not ours");
         Check(![MSBDSR18PageIDs() containsObject:@"SSH_TOGGLE"] && ![MSBDSR18PageIDs() containsObject:@"HOMEBAR_TOGGLE"] && MSBDSR18PageIDs().count == 9, @"page rows: every row but the two switches");
+        // the places: beside Apple's rows as on 15-17, found by the rows' names, never by a number
+        {
+            NSArray *G = @[@1, @2, @3], *rest = nil;
+            NSArray *a12z = @[@[@"primaryAppleAccount"], @[@"airplaneMode", @"wifi", @"bluetooth", @"vpn", @"battery"], @[@"general", @"accessibility", @"camera", @"siri"], @[@"notifications"], @[@"apps"]];
+            NSDictionary *p = MSBDSR18Places(a12z, G, &rest);
+            Check(p.count == 2 && [p[@1] isEqualToArray:@[@1]] && [p[@2] isEqualToArray:(@[@2, @3])] && rest.count == 0, [NSString stringWithFormat:@"places: after the network card, after General's card: %@ rest %@", p, rest]);
+            NSArray *more = [@[@[@"primaryAppleAccount"], @[@"followUpHeader", @"followUpLink"], @[@"connectedHeadphone"]] arrayByAddingObjectsFromArray:[a12z subarrayWithRange:NSMakeRange(1, 4)]];
+            p = MSBDSR18Places(more, G, &rest);
+            Check([p[@3] isEqualToArray:@[@1]] && [p[@4] isEqualToArray:(@[@2, @3])] && p.count == 2 && rest.count == 0, @"places: cards of Apple's above them (updates, headphones): the same neighbours");
+            NSArray *apart = @[@[@"primaryAppleAccount"], @[@"bluetooth"], @[@"general"], @[@"accessibility", @"siri"]];
+            p = MSBDSR18Places(apart, G, &rest);
+            Check([p[@1] isEqualToArray:@[@1]] && [p[@2] isEqualToArray:@[@2]] && [p[@3] isEqualToArray:@[@3]] && rest.count == 0, @"places: Accessibility in a card of its own (15-17's way)");
+            p = MSBDSR18Places(@[@[@"wifi"], @[@"general"], @[@"apps"]], G, &rest);
+            Check(p.count == 1 && [p[@1] isEqualToArray:@[@2]] && [rest isEqualToArray:(@[@1, @3])], @"places: no Bluetooth, no Accessibility: those two at the end, General's in its place");
+            p = MSBDSR18Places(@[@[@"bluetooth"], @[@"general", @"accessibility"], @[@"general"]], G, &rest);
+            Check(p.count == 2 && [p[@0] isEqualToArray:@[@1]] && [p[@1] isEqualToArray:@[@3]] && [rest isEqualToArray:@[@2]], @"places: a row twice is not as expected: that group at the end");
+            p = MSBDSR18Places(nil, G, &rest);
+            Check(p.count == 0 && [rest isEqualToArray:G], @"places: nothing readable: all at the end, as before");
+            p = MSBDSR18Places(a12z, @[@3, @2], &rest);
+            Check(p.count == 1 && [p[@2] isEqualToArray:(@[@2, @3])] && rest.count == 0, @"places: only the groups that have rows, in order");
+            p = MSBDSR18Places(a12z, @[@1, @9], &rest);
+            Check([p[@1] isEqualToArray:@[@1]] && [rest isEqualToArray:@[@9]], @"places: a group without a neighbour: at the end, never lost");
+            Check(MSBDSR18SameList(a12z, @[@1, @5, @4, @1, @1]), @"the model is the list on screen");
+            Check(!MSBDSR18SameList(a12z, @[@1, @5, @4, @1]) && !MSBDSR18SameList(a12z, @[@1, @5, @5, @1, @1]) && !MSBDSR18SameList(nil, @[]) && !MSBDSR18SameList(@[], @[]), @"another number of sections or rows: not the list on screen");
+            double up = -1, down = -1;
+            MSBDSR18CardInsets(35, 17.5, 17.5, &up, &down);
+            Check(up == 17.5 && down == 17.5, @"insets: Apple's gap above and below our cards");
+            MSBDSR18CardInsets(35, 35, 0, &up, &down);
+            Check(up == 35 && down == 0, @"insets: the gap all on one side of a section");
+            MSBDSR18CardInsets(10, 17.5, 17.5, &up, &down);
+            Check(up == 0 && down == 0, @"insets: never below 0");
+        }
         // search: title contains the text, case / accents / width ignored; no text: every row
         Check(MSBDSR18Shows(@"Status Bar", nil) && MSBDSR18Shows(@"Status Bar", @"") && MSBDSR18Shows(@"Status Bar", @"   "), @"no search text: shows");
         Check(MSBDSR18Shows(@"Status Bar", @"stat") && MSBDSR18Shows(@"Status Bar", @"BAR") && MSBDSR18Shows(@"Windows & Multitasking", @"multi"), @"title contains the text");
@@ -65,6 +97,46 @@ int main(void) {
             MSBDSR18LinkFor(MSBDSR18PreparePath(@"MSBD_PL_MacStatusBarPrefs", @"MSBD_PL_MacStatusBarPrefs"), MSBDSR18PageIDs(), &i1, &r1);
             MSBDSR18LinkFor(@"MSBD_PL_MacStatusBarPrefs", MSBDSR18PageIDs(), &i2, &r2);
             Check([i1 isEqualToString:i2] && [r1 isEqualToString:r2] && [r1 isEqualToString:@""], [NSString stringWithFormat:@"prepare and handle: one link (%@ / %@ vs %@ / %@)", i1, r1, i2, r2]);
+        }
+        // Apple's rows whose pages ours show (0478b): found by their names, once, never the only row of a card
+        {
+            NSArray *plain = @[@[@"account"], @[@"airplane", @"wifi", @"bluetooth"], @[@"general", @"accessibility", @"multitaskingAndGestures", @"wallpaper"], @[@"multitaskingAndGesturesX", @"focus"], @[@"alone"]];
+            NSInteger sec = -1, item = -1, n = -1;
+            Check(MSBDSR18RowPlace(plain, @"multitaskingAndGestures", &sec, &item, &n) && sec == 2 && item == 2 && n == 4, @"Apple's row by its name: section 2, row 2 of 4");
+            NSArray *pencil = @[@[@"account"], @[@"airplane", @"wifi", @"bluetooth"], @[@"general", @"accessibility", @"applePencil", @"multitaskingAndGestures", @"wallpaper"]];
+            Check(MSBDSR18RowPlace(pencil, @"multitaskingAndGestures", &sec, &item, &n) && sec == 2 && item == 3 && n == 5, @"... one further down with Apple Pencil's row above it");
+            Check(MSBDSR18RowPlace(plain, @"general", &sec, &item, &n) && item == 0 && MSBDSR18RowPlace(plain, @"wallpaper", &sec, &item, &n) && item == 3, @"... a card's first and last row");
+            Check(!MSBDSR18RowPlace(plain, @"Multitasking & Gestures", &sec, &item, &n) && !MSBDSR18RowPlace(plain, @"stageManager", &sec, &item, &n), @"no row of that name (a title is none): nothing");
+            Check(!MSBDSR18RowPlace(@[@[@"a", @"x"], @[@"x", @"b"]], @"x", &sec, &item, &n) && !MSBDSR18RowPlace(@[@[@"a", @"x", @"x"]], @"x", &sec, &item, &n), @"there twice: nothing");
+            Check(!MSBDSR18RowPlace(nil, @"general", &sec, &item, &n) && !MSBDSR18RowPlace(@[], @"general", &sec, &item, &n) && !MSBDSR18RowPlace(plain, nil, &sec, &item, &n) && !MSBDSR18RowPlace(plain, @"", &sec, &item, &n), @"the sections or the name not known: nothing");
+            Check(!MSBDSR18RowPlace(plain, @"alone", &sec, &item, &n), @"the only row of a card: nothing (no empty card)");
+            // it goes while our page is the place for it
+            Check(MSBDSR18RowGoes(YES, YES, NO, 2, 4, YES) && MSBDSR18RowGoes(YES, YES, NO, 2, 4, NO), @"in the middle of its card: it goes");
+            Check(!MSBDSR18RowGoes(NO, YES, NO, 2, 4, YES), @"our page is not the place (off, stock bar, untested iPadOS): Apple's row stays");
+            Check(!MSBDSR18RowGoes(YES, NO, NO, 2, 4, YES), @"our row is not in the sidebar: Apple's row stays");
+            Check(!MSBDSR18RowGoes(YES, YES, YES, 2, 4, YES), @"links could not be sent on: Apple's row stays");
+            Check(MSBDSR18RowGoes(YES, YES, NO, 0, 4, YES) && MSBDSR18RowGoes(YES, YES, NO, 3, 4, YES) && !MSBDSR18RowGoes(YES, YES, NO, 0, 4, NO) && !MSBDSR18RowGoes(YES, YES, NO, 3, 4, NO), @"a card's first or last row: only when its neighbour can have the round corners");
+            // Apple's page asked for (a link, search, Settings' memory): on to our page's row, a few times at most
+            Check(MSBDSR18WayFor(YES, NO, 0) == MSBDSR18SendOn && MSBDSR18WayFor(YES, NO, MSBD_SR18_SEND_ON_MAX - 1) == MSBDSR18SendOn, @"Apple's page alone in the column: sent on");
+            Check(MSBDSR18WayFor(YES, YES, 0) == MSBDSR18Stay, @"Apple's page opened by ours: it stays");
+            Check(MSBDSR18WayFor(NO, NO, 0) == MSBDSR18Stay && MSBDSR18WayFor(NO, NO, 9) == MSBDSR18Stay, @"Apple's row is there: its page stays");
+            Check(MSBDSR18WayFor(YES, NO, MSBD_SR18_SEND_ON_MAX) == MSBDSR18GiveUp, @"it does not hold: given up, never a loop");
+            // links to Apple's rows our Pointer and Keyboard pages show
+            struct { NSString *page, *path, *ident, *rest; } l[] = {
+                {@"PSGGeneralController", @"POINTERS", @"MAC_POINTER", @""}, {@"PSGGeneralController", @"POINTERS/SCROLL", @"MAC_POINTER", @"SCROLL"},
+                {@"PSGGeneralController", @"POINTERS#SCROLL", @"MAC_POINTER", @"SCROLL"}, {@"PSGGeneralController", @"POINTERS%23SCROLL", @"MAC_POINTER", @"SCROLL"},
+                {@"PSGGeneralController", @"Keyboard/Hardware Keyboard", @"MAC_KEYBOARD", @""}, {@"PSGGeneralController", @"Keyboard/Hardware%20Keyboard/MODS", @"MAC_KEYBOARD", @"MODS"},
+                {@"KeyboardController", @"Hardware Keyboard", @"MAC_KEYBOARD", @""},
+                {@"PSGGeneralController", @"Keyboard/HardwareKeyboard", @"MAC_KEYBOARD", @""}, {@"KeyboardController", @"HardwareKeyboard/MODS", @"MAC_KEYBOARD", @"MODS"}, {@"AccessibilitySettingsController", @"POINTER_CONTROL", @"MAC_POINTER", @""},
+                {@"PSGGeneralController", @"Keyboard", nil, nil}, {@"PSGGeneralController", @"Keyboard/SHORTCUTS", nil, nil}, {@"PSGGeneralController", @"POINTERSX", nil, nil},
+                {@"PSGGeneralController", @"POINTER_CONTROL", nil, nil}, {@"KeyboardController", @"POINTERS", nil, nil}, {@"AccessibilitySettingsController", @"VOICEOVER", nil, nil},
+                {@"PSGGeneralController", @"", nil, nil}, {@"PSGGeneralController", nil, nil, nil}, {nil, @"POINTERS", nil, nil},
+            };
+            for (size_t k = 0; k < sizeof(l) / sizeof(l[0]); k++) {
+                NSString *i = @"unset", *r = @"unset";
+                BOOL is = MSBDSR18NativeLinkFor(l[k].page, l[k].path, &i, &r);
+                Check(is == (l[k].ident != nil) && (is ? [i isEqualToString:l[k].ident] && [r isEqualToString:l[k].rest] : !i && !r), [NSString stringWithFormat:@"link %@ on %@ -> %d %@ \"%@\"", l[k].path, l[k].page, is, i, r]);
+            }
         }
         // where the rows are
         Check(!MSBDSR18InSidebar(NO, 1, 1), @"15-17: never the sidebar code");

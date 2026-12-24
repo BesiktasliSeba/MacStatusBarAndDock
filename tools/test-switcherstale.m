@@ -109,6 +109,9 @@ static void DMPrewarmQuitAdd(NSString *b) { if (b.length && ![gPrewarmQuitSet co
 static void DMMSWForgetApp(NSString *b) {}
 static void DMMSWMWCloseQuitAway(NSString *b) {}
 static void DMWindowPinOnBundleClosed(NSString *b) { (void)b; }
+// (1.9.5: the kill hook also notes the process the quit ends, for an open that comes before its end -- test-reopenending runs the real one)
+static int DMAppPid(NSString *b) { (void)b; return 0; }
+static void DMNoteAppEnding(NSString *b, int pid) { (void)b; (void)pid; }
 // (SBMainSwitcherViewController: its cards as app layouts of display items, and the delete it is asked for)
 @interface SSTItem : NSObject
 @property (nonatomic, copy) NSString *bundleIdentifier;

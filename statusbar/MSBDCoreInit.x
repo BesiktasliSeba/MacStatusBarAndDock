@@ -52,6 +52,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteLeft(NSString *
 __attribute__((visibility("hidden"))) void MSBDWebAppLinksNoteFront(NSString *bundleID);    // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m, common/WebAppLinks.h)
 __attribute__((visibility("hidden"))) void MSBDWebAppDockNoteFront(NSString *bundleID);     // (1.9.0 Web Apps, 291e: MSBDWebAppDock.m)
 __attribute__((visibility("hidden"))) void MSBDDownloadPlaceInit(void);                       // (F64: Save Downloads To, MSBDDownloadPlace.m)
+__attribute__((visibility("hidden"))) void MSBDIconZoomInit(void);                            // (a window grows out of its icon after SnowBoard's reload, MSBDIconZoom.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppHomeInit(void);                         // (307: Delete App and Rename on web app icons, MSBDWebAppHome.m)
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
@@ -1868,6 +1869,8 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("webapphome")) MSBDWebAppHomeInit();
     // (F64: Save Downloads To -- the choice for the apps, and finished downloads put in their place; Finder's file rules, with either status bar style)
     if (!DMCtorSkip("saveto")) MSBDDownloadPlaceInit();
+    // (a window grows out of its icon, not in from the side, after another tweak has reloaded the Home Screen's icons; classes and one notification only)
+    if (!DMCtorSkip("iconzoom")) MSBDIconZoomInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
     if (gStockBar) { MSBDSpotlightPublishOff(); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs

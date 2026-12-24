@@ -8,11 +8,16 @@
 // whole (the end of SpringBoard's transitions, the TV's wait, the force quit's clean-up held). SpringBoard is a world model: the switcher's model
 // (the stages), each display's settled layout state, a workspace whose transition raises -- and then refuses every later request and launch, as seen
 // on iPadOS 18.5 -- when it begins from a state naming a stage the model no longer has, a transition in flight that queues a request, its end.
+// And B1 (1.9.4): one of several windows on the TV closed or minimized. The world's own Close is iPadOS 18.5's: it takes the window out of SpringBoard's
+// record of the display the window's scene belongs to, and raises when that record holds none of the stage's other windows (the crash of 11 Nov).
 #import <UIKit/UIKit.h>
 #import <QuartzCore/QuartzCore.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include "../statusbar/SMWindowKey.h"
+#if TE_RECORD
+#include "../common/DisplayInUse.h"
+#endif
 
 #define DM_FEATURE_MARK(name) do { } while (0)
 static NSMutableArray<NSString *> *gLog;
@@ -78,7 +83,44 @@ static void DMSMSetMinimized(NSString *key, BOOL on) { if (on) [gMin addObject:k
 static void DMSMNoteRemoving(NSString *key, id stage) { }
 static void DMSMFlyToDock(NSString *key) { }
 static void DMSMEndGrowNow(NSString *key) { }
-static void DMSMRunAction(UIAction *action, id sender) { [gOrder addObject:@"own close"]; }
+static KStage *gRecord; static BOOL gRecordSame = YES;   // (SpringBoard's record of the TV: the stage it names; YES: the one the switcher names)
+static NSString *gSceneOn = @"tv";   // (the display the TV windows' scenes belong to)
+static BOOL gRecordNo, gPlanNoHelp;  // (the record not readable; the stage asked for whole changes nothing)
+static int gWhole, gClosed;          // (the stage asked for whole; windows closed by their own Close)
+static NSString *gClosing;           // (the window whose Close runs)
+static KStage *RecordOf(NSString *ident) { return [ident isEqualToString:@"tv"] ? (gRecordSame ? gTVNamed : gRecord) : gIPadShown; }
+static void DMSMRunAction(UIAction *action, id sender) {
+    [gOrder addObject:@"own close"];
+    KStage *own = DMSMStageOf(gClosing);
+    if (!own || own.map.count < 2) return;
+    NSMutableArray *left = [NSMutableArray array]; int others = 0;
+    for (id it in own.map) if (![DMSMItemKey(it) isEqualToString:gClosing]) { others++; if (RecordOf(gSceneOn).map[it]) [left addObject:DMSMItemKey(it)]; }
+    if (left.count < others) { gRaised++; gStuck = YES; return; }   // (its next stage misses windows on screen: the display emptied, the assertion)
+    NSMutableDictionary *m = [own.map mutableCopy]; for (id it in own.map) if ([DMSMItemKey(it) isEqualToString:gClosing]) [m removeObjectForKey:it];
+    own.map = m; gClosed++;
+}
+@interface KHandle : NSObject
+@end
+@implementation KHandle
+- (id)displayIdentity { return gSceneOn; }
+@end
+@interface KEntity : NSObject
+@property (nonatomic, copy) NSString *key;
+@end
+@implementation KEntity
+- (id)sceneHandle { return [KHandle new]; }
+@end
+static id DMSMEntityForStageItem(id stage, id item) { KEntity *e = [KEntity new]; e.key = DMSMItemKey(item); return e; }
+static long long DMSMRoleOr(id stage, id item, long long d) { return 1; }
+static long long DMSMAttrTimeOr(id a, long long d) { return [a longLongValue]; }
+static NSArray *DMSMPlanFitted(id identity, NSArray *plan) { return plan; }
+static BOOL DMSMRequestPlan(id identity, BOOL onMain, NSString *label, NSArray *plan, NSSet *allowed, id front, BOOL whole) {
+    if (onMain || !whole) return NO;
+    gWhole++; [gOrder addObject:@"stage asked whole"];
+    NSMutableArray *keys = [NSMutableArray array]; for (NSArray *r in plan) [keys addObject:((KEntity *)r[0]).key];
+    if (!gPlanNoHelp) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ gRecordSame = NO; gRecord = Stage(@"tv", keys); gSceneOn = @"tv"; });
+    return YES;
+}
 static void DMSMGoHomeForReal(NSString *why) { [gOrder addObject:@"home"]; }
 static void DMSnapForgetSMFront(void) { }
 static BOOL DMBarFrontSkipped(void) { return gSkipped; }
@@ -220,15 +262,22 @@ static id DMCall(id obj, NSString *name) {
 @end
 @implementation TScene
 @end
+@interface KProvider : NSObject
+@property (nonatomic, copy) NSString *ident;
+@end
+@implementation KProvider
+- (id)layoutState { if (gRecordNo) return nil; KStage *r = RecordOf(self.ident); KState *s = [KState new]; s.env = r ? 3 : 1; s.stage = r; return s; }
+@end
 @interface TWindowScene : TScene
 @end
 @implementation TWindowScene
+- (id)layoutStateProvider { KProvider *p = [KProvider new]; p.ident = self.screen; return p; }
 @end
 @interface TApplication : NSObject
 @end
 @implementation TApplication
 + (instancetype)sharedApplication { static TApplication *a; if (!a) a = [TApplication new]; return a; }
-- (NSSet *)connectedScenes { if (gTVGone) return [NSSet set]; TWindowScene *s = [TWindowScene new]; s.screen = @"tv"; s.ctl = [KCtl new]; return [NSSet setWithObject:s]; }
+- (NSSet *)connectedScenes { if (gTVGone) return [NSSet set]; TWindowScene *s = [TWindowScene new], *p = [TWindowScene new]; s.screen = @"tv"; s.ctl = [KCtl new]; p.screen = @"ipad"; return [NSSet setWithObjects:s, p, nil]; }
 @end
 static id DMSMIdentityOfScreen(id screen) { return screen; }
 // (the code before the fix asked from DMSMTVEmptyAfterLastWindow, reading the TV's state through the per-display bar's functions)
@@ -254,7 +303,12 @@ static void TEnd(id ctx) { DMSMTransitionDidEnd(gCoord, @selector(description), 
 // (-_deleteAppLayoutsMatchingBundleIdentifier:, its stages where it is alone) -- held by the real DMSMAfterTVEmptyHolds -- and again 0.6 s later.
 static void TKill(NSString *bundle) {
     void (^remove)(void) = ^{
-        for (KStage *s in [gStages copy]) { BOOL has = NO; for (id it in s.map) if ([DMSMItemBundle(it) isEqualToString:bundle]) has = YES; if (has && s.map.count == 1) { [gStages removeObject:s]; [gOrder addObject:@"app's stages deleted"]; } }
+        for (KStage *s in [gStages copy]) { BOOL has = NO; for (id it in s.map) if ([DMSMItemBundle(it) isEqualToString:bundle]) has = YES; if (has && s.map.count == 1) { [gStages removeObject:s]; [gOrder addObject:@"app's stages deleted"]; }
+            else if (has) {   // (since 28 Nov its windows out of a stage with others too, one by one, on SpringBoard's record: DMQuitPurgeSwitcherItems)
+                NSString *was = gClosing;
+                for (id it in [s.map copy]) if ([DMSMItemBundle(it) isEqualToString:bundle]) { gClosing = DMSMItemKey(it); DMSMRunAction(nil, nil); }
+                gClosing = was;
+            } }
     };
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (!DMSMAfterTVEmptyHolds(bundle, remove)) remove();
@@ -279,6 +333,17 @@ static void Setup(void) {
     gIPadShown = Stage(@"ipad", @[kSettings]);
     gStages = [NSMutableArray arrayWithObjects:gTipsStage, gIPadShown, nil];
     gTVNamed = gTipsStage; gTVEnv = 3;
+    gRecord = nil; gRecordSame = YES; gSceneOn = @"tv"; gRecordNo = gPlanNoHelp = NO; gWhole = gClosed = 0; gClosing = nil;
+#if TE_RECORD
+    [gSMTVRecordWaits removeAllObjects];
+#endif
+}
+static NSString *const kClock = @"com.apple.mobiletimer|sceneID:com.apple.mobiletimer-default";
+static NSString *const kCalc = @"com.apple.calculator|sceneID:com.apple.calculator-default";
+static BOOL Act3(NSString *name) { gClosing = kTips; return DMSMWindowActionAs(kTips, name, YES); }
+static void Setup3(void) {   // (B1: Clock, Calculator and Tips in one stage on the TV, Tips in front)
+    Setup();
+    gTipsStage.map = @{It(kClock): @1, It(kCalc): @2, It(kTips): @3};
 }
 
 int main(void) {
@@ -407,6 +472,44 @@ int main(void) {
 #else
         Check(NO, @"opened again on the TV before its removal: no removal after the TV's empty desktop in this code");
 #endif
+        // 8. B1: one of three windows on the TV closed, SpringBoard's record right: its own Close at once, nothing asked
+        Setup3();
+        r = Act3(@"close");
+        Check(r && gClosed == 1 && gWhole == 0 && gRaised == 0 && gTipsStage.map.count == 2, @"B1, the record right: the window closes at once, the other two stay, nothing asked");
+        // 9. the record holds neither of the other two (11 Nov): never SpringBoard's Close on that record
+        Setup3();
+        gRecordSame = NO; gRecord = Stage(@"tv", @[kTips]);
+        r = Act3(@"close"); (void)Act3(@"close");
+        Check(r && gRaised == 0, [NSString stringWithFormat:@"B1, the record without the other windows: SpringBoard raised in no close of ours (%d raised)", gRaised]);
+        TKill(@"com.apple.tips");
+        Spin(0.6);
+        Check(gRaised == 0 && gTipsStage.map.count == 3 && [gStages containsObject:gTipsStage], @"B1, ... nothing leaves the stage while the record is wrong, the quit app's clean-up neither");
+        Spin(1.9);
+        Check(gWhole == 1 && gClosed == 1 && gRaised == 0 && gTipsStage.map.count == 2 && TLaunch(), [NSString stringWithFormat:@"B1, ... the stage asked for once, whole, then the window closed once, the others stay, launches work (%d asked, %d closed, %d raised)", gWhole, gClosed, gRaised]);
+        // 10. the window's scene still belongs to the iPad: SpringBoard would close it on the iPad's record
+        Setup3();
+        gSceneOn = @"ipad";
+        r = Act3(@"close");
+        Spin(1.9);
+        Check(r && gWhole == 1 && gClosed == 1 && gRaised == 0, @"B1, a TV window whose scene is still the iPad's: given to the TV first, then closed");
+        // 11. a transition on its way: the record is right a moment later -- nothing asked
+        Setup3();
+        gRecordSame = NO; gRecord = Stage(@"tv", @[kTips]);
+        r = Act3(@"removeFromSet");
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ gRecordSame = YES; });
+        Spin(1.0);
+        Check(r && gWhole == 0 && gClosed == 1 && gRaised == 0 && [gMin containsObject:kTips], @"B1, minimized while a transition ends: a moment later, nothing asked");
+        // 12. asking did not help: the window stays, nothing raised
+        Setup3();
+        gRecordSame = NO; gRecord = nil; gPlanNoHelp = YES;
+        r = Act3(@"close");
+        Spin(4.4);
+        Check(r && gWhole == 1 && gClosed == 0 && gRaised == 0 && gTipsStage.map.count == 3 && Logged(@"the window stays"), @"B1, the record still wrong 3 s after asking: the window stays open, nothing raised");
+        // 13. the record not readable (another iPadOS): SpringBoard's own Close, as before
+        Setup3();
+        gRecordNo = YES;
+        r = Act3(@"close");
+        Check(r && gClosed == 1 && gWhole == 0, @"B1, the record not readable: the window's own Close at once, as before");
         printf("%s  %d of %d checks\n", gFails ? "FAIL" : "PASS", gChecks - gFails, gChecks);
     }
     return gFails;

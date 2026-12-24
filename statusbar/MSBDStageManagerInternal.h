@@ -12,6 +12,7 @@
 #pragma clang diagnostic push   // (static helpers a file does not call: not a warning, as for the prelude's own headers)
 #pragma clang diagnostic ignored "-Wunused-function"
 #include "SMFitPlan.h"     // (Fit to Window on a Stage Manager desktop of more than four windows: four tiles keep their places, sm-nolimit)
+#include "SMClosedPlace.h" // (a window closed while its app runs opens again where it was; Mac test tools/test-closedplace.sh)
 #include "SMFit.h"         // (where a Stage Manager window may go: sizes in points of their own reference, fitted into the desktop, 3 Oct; Mac test tools/test-smfit.sh)
 #include "SMPastEdge.h"    // (a window let go partly past the screen's edges keeps that place, 1.8.8.3: the rule, plain C; Mac test tools/test-smpastedge.sh)
 #include "SMHomeRule.h"    // (the Home rule and the desktop choice, plain Foundation: sm-free 4 Oct, 1.3.8 logic test fixes; Mac test tools/test-smhomerule.sh)
@@ -228,6 +229,8 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMEngine(void);
 MSBD_STAGE_MODULE_SHARED NSMutableSet<NSString *> *DMSMMinimizedSet(void);
 extern MSBD_STAGE_MODULE_SHARED NSMutableDictionary<NSString *, NSDictionary *> *gSMPreZoomPlaces;
 MSBD_STAGE_MODULE_SHARED NSMutableDictionary<NSString *, NSDictionary *> *DMSMPreZoomPlaces(void);
+MSBD_STAGE_MODULE_SHARED NSMutableDictionary<NSString *, NSDictionary *> *DMSMClosedPlaces(void);
+MSBD_STAGE_MODULE_SHARED void DMSMClosedPlacesFirstLook(void);
 MSBD_STAGE_MODULE_SHARED void DMSMPreZoomPrune(NSString *keep);
 MSBD_STAGE_MODULE_SHARED void DMSMStateWrite(void);
 MSBD_STAGE_MODULE_SHARED void DMAppSizeWriteSMPreZoom(void);
@@ -278,6 +281,7 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from);
 MSBD_STAGE_MODULE_SHARED id DMSMFrontStage(void);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMRequestWindow(NSString *key, id attrs, long policy);
 MSBD_STAGE_MODULE_SHARED void DMSMForgetApp(NSString *bundle);
+MSBD_STAGE_MODULE_SHARED void DMSMSeenLook(BOOL now);
 MSBD_STAGE_MODULE_SHARED void DMSMOpenRequestInstall(void);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMOpensAsWindow(NSString *key, BOOL windowed, BOOL minimized);
 MSBD_STAGE_MODULE_SHARED id DMSMJoinAttributes(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage);
@@ -350,6 +354,8 @@ extern MSBD_STAGE_MODULE_SHARED NSString *gSMRemovingId;
 extern MSBD_STAGE_MODULE_SHARED CFTimeInterval gSMRemovingAt;
 MSBD_STAGE_MODULE_SHARED void DMSMNoteRemoving(NSString *key, id stage);
 MSBD_STAGE_MODULE_SHARED __attribute__((noinline)) void DMSMRepairRoles(id ctx);
+MSBD_STAGE_MODULE_SHARED __attribute__((noinline)) void DMSMDropGoneWindows(id ctx);
+MSBD_STAGE_MODULE_SHARED void DMSMWatchRemovedApps(void);
 #if DEBUG
 MSBD_STAGE_MODULE_SHARED void DMSMHookOrientCheckDebug(void);
 #endif
@@ -370,6 +376,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMRefitOldTopTick(void);
 MSBD_STAGE_MODULE_SHARED void DMSMGestureHoldInstall(void);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMAfterHomeEnded(void);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMTVStageStillShown(id identity, id item);
+MSBD_STAGE_MODULE_SHARED BOOL DMSMTVRecordFirst(id stage, id item, NSString *wk, NSString *name, BOOL users);
 MSBD_STAGE_MODULE_SHARED void DMSMAfterTVEmpty(NSString *what, id identity, id item, void (^block)(BOOL ended));
 MSBD_STAGE_MODULE_SHARED void DMSMAfterOurHome(NSString *what, id item, dispatch_block_t block);
 MSBD_STAGE_MODULE_SHARED void DMSMAfterHomeInstall(void);

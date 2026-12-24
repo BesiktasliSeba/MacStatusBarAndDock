@@ -22,6 +22,7 @@
 #include "../common/CrashExplain.h"
 #include "../common/AlertQueue.h"
 #include "../common/CrashNotice.h"
+#include "../common/HiddenApps.h"   // (D54: a crash of an app hidden with Face ID is not told by name)
 
 #ifndef MSBD_CRASH_LOGS_PATH
 #define MSBD_CRASH_LOGS_PATH "/var/mobile/Library/Logs/CrashReporter"
@@ -136,10 +137,11 @@ static void DMCrashRefreshAppSnapshotOnMain(void) {
     NSArray *allApps = [MSBDCall(appCtrl, @"allApplications") isKindOfClass:[NSArray class]] ? MSBDCall(appCtrl, @"allApplications") : @[];
     SEL fgSel = NSSelectorFromString(@"isForeground");
     NSMutableSet<NSNumber *> *livePids = [NSMutableSet set];
+    NSSet<NSString *> *hiddenApps = MSBDSystemHiddenApps();
 
     for (id app in allApps) {
         NSString *bid = [MSBDCall(app, @"bundleIdentifier") isKindOfClass:[NSString class]] ? MSBDCall(app, @"bundleIdentifier") : nil;
-        if (!bid.length) continue;
+        if (!bid.length || [hiddenApps containsObject:bid]) continue;   // (a hidden app is no app we know: its crash file is passed over)
         [bundles addObject:bid];
         NSString *disp = [MSBDCall(app, @"displayName") isKindOfClass:[NSString class]] ? MSBDCall(app, @"displayName") : nil;
         if (disp.length) {
@@ -931,6 +933,7 @@ static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NS
 }
 
 // ---- Directory Scanner & Dormant Vnode Watcher ----
+static const double kCrashNews = 180.0;   // (s: a report older than this gets no card)
 static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
     NSFileManager *fm = [NSFileManager defaultManager];
     NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:@MSBD_CRASH_LOGS_PATH error:nil];
@@ -957,7 +960,7 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
         NSDictionary *attrs = [fm attributesOfItemAtPath:full error:nil];
         double mtime = [attrs[NSFileModificationDate] timeIntervalSince1970];
         if (startupSpringBoardOnly) {
-            if (![fn hasPrefix:@"SpringBoard-"] || (nowEpoch - mtime) > 180.0) continue;
+            if (![fn hasPrefix:@"SpringBoard-"] || (nowEpoch - mtime) > kCrashNews) continue;
         } else {
             if (mtime + 1.0 < watermark) continue;
         }
@@ -971,7 +974,7 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
             stateDirty = YES;
         }
         os_unfair_lock_unlock(&gCrashStateLock);
-        if (alreadySeen) continue;
+        if (alreadySeen || (nowEpoch - mtime) > kCrashNews) continue;   // (one written while nobody looked -- Safe Mode, the tweak off -- counts as read: its card came hours later, with the next report of any app)
 
         int fd = open(full.fileSystemRepresentation, O_RDONLY | O_CLOEXEC);
         if (fd < 0) continue;
@@ -1147,6 +1150,7 @@ MSBD_INTERNAL void MSBDCrashReporterNoteAppExit(SBApplication *app, NSString *bi
         return;
     }
 
+    if ([MSBDSystemHiddenApps() containsObject:bid]) return;
     MSBDPendingExit *pe = [MSBDPendingExit new];
     pe.bundleID = bid;
     pe.appName = [MSBDCall(app, @"displayName") isKindOfClass:[NSString class]] ? MSBDCall(app, @"displayName") : bid;

@@ -178,6 +178,8 @@ static BOOL DMSwitcherVisible(void) { return NO; }
 static BOOL DMSMGestureLive(void) { return NO; }
 static void DMSMTurnForgetClosed(void) { }
 static void DMSMMinimizedLook(void) { }   // (DMSMWatchTurn's look for gone minimized windows, 1.8.7.5 audit L37: the real one in test-smminpictures)
+static void DMSMSeenLook(BOOL now) { }     // (DMSMWatchTurn's looks for where closed windows were: the real ones in test-closedplace)
+static void DMSMClosedLook(NSString *app) { }
 static BOOL DMFitEnabled(void) { return NO; }
 static BOOL DMDockRoomChangedSinceSave(void) { return NO; }
 static int DMDockSideNow(CGSize screen) { (void)screen; return 0; }

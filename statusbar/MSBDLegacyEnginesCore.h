@@ -238,6 +238,7 @@ MSBD_INTERNAL int MSBDLegCore_DMAppSizeOf(NSString *bundle);
 MSBD_INTERNAL CGRect MSBDLegCore_DMNewWindowFrame(void);
 MSBD_INTERNAL CGRect MSBDLegCore_DMOpeningWindowFrameFor(NSString *bundle);
 MSBD_INTERNAL NSMutableArray<NSString *> * __strong (*MSBDLegCore_gFitGroup_ref(void));
+MSBD_INTERNAL NSMutableArray<NSString *> * __strong (*MSBDLegCore_gPrewarmQuitSet_ref(void));
 MSBD_INTERNAL NSMutableDictionary<NSString *, NSString *> * __strong (*MSBDLegCore_gFitSlots_ref(void));
 MSBD_INTERNAL void MSBDLegCore_DMFitGroupForget(NSString *bundleID);
 MSBD_INTERNAL void MSBDLegCore_DMAssignDefaultSlots(void);
@@ -334,6 +335,9 @@ MSBD_INTERNAL CGFloat MSBDLegCore_DMAutoHideShiftOf(UIView *stage);
 MSBD_INTERNAL NSString *MSBDLegCore_DMSMStatePath(void);
 MSBD_INTERNAL void MSBDLegCore_DMSMStateWrite(void);
 MSBD_INTERNAL void MSBDLegCore_DMSMMinimizedLook(void);
+MSBD_INTERNAL void MSBDLegCore_DMSMSeenLook(BOOL now);
+MSBD_INTERNAL void MSBDLegCore_DMSMClosedLook(NSString *app);
+MSBD_INTERNAL void MSBDLegCore_DMSMClosedPlaceForgetApp(NSString *bundle, NSString *why);
 MSBD_INTERNAL UIView *MSBDLegCore_DMSMDockIconViewFor(NSString *bundle);
 MSBD_INTERNAL UIView *MSBDLegCore_DMSMDockViewForTarget(void);
 MSBD_INTERNAL id MSBDLegCore_DMSMStageOf(NSString *key);
@@ -539,6 +543,7 @@ MSBD_INTERNAL void MSBDLegCore_DMKeepCoveredByHand(UIView *v);
 #define DMNewWindowFrame MSBDLegCore_DMNewWindowFrame
 #define DMOpeningWindowFrameFor MSBDLegCore_DMOpeningWindowFrameFor
 #define gFitGroup (*MSBDLegCore_gFitGroup_ref())
+#define gPrewarmQuitSet (*MSBDLegCore_gPrewarmQuitSet_ref())
 #define gFitSlots (*MSBDLegCore_gFitSlots_ref())
 #define DMFitGroupForget MSBDLegCore_DMFitGroupForget
 #define DMAssignDefaultSlots MSBDLegCore_DMAssignDefaultSlots
@@ -635,6 +640,9 @@ MSBD_INTERNAL void MSBDLegCore_DMKeepCoveredByHand(UIView *v);
 #define DMSMStatePath MSBDLegCore_DMSMStatePath
 #define DMSMStateWrite MSBDLegCore_DMSMStateWrite
 #define DMSMMinimizedLook MSBDLegCore_DMSMMinimizedLook
+#define DMSMSeenLook MSBDLegCore_DMSMSeenLook
+#define DMSMClosedLook MSBDLegCore_DMSMClosedLook
+#define DMSMClosedPlaceForgetApp MSBDLegCore_DMSMClosedPlaceForgetApp
 #define DMSMDockIconViewFor MSBDLegCore_DMSMDockIconViewFor
 #define DMSMDockViewForTarget MSBDLegCore_DMSMDockViewForTarget
 #define DMSMStageOf MSBDLegCore_DMSMStageOf

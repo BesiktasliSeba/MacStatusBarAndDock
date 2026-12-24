@@ -2,6 +2,33 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.4
+
+### New
+- **Desktop Icons and Finder Windows**: Put desktop icons, sticky notes, drives, and Finder, TextEdit or Activity Monitor windows on your external display. Find it in Settings > Desktop > Displays > (the display), with the Stage Manager engine and Finder on (iPadOS 16 to 18). Icons and notes also need Show Desktop Icons on the iPad, and it all starts off. You need a mouse or trackpad, and a keyboard to type there.
+- Install an app file (.ipa) from the App Store by double-clicking it in Finder, then choosing Install. The iPad needs the same Apple ID.
+- Move the pointer between your iPad and external display without waiting at the edge. You need iPadOS 15, a mouse or trackpad, and Extend to External Display.
+- Say where your external display stands: Above, Below, Left or Right. On iPadOS 15, choose it in Settings > Desktop > Displays > Arrangement. It starts at Above.
+- Before you share an App Store app from Finder, a note tells you what the other iPad needs. It also tells you that the file has your name in it.
+
+### Improvements
+- On iPadOS 18, my rows in Settings now stand next to the Apple rows they belong to. SSH, Home Bar, Pointer and Keyboard come after the card with Wi-Fi and Bluetooth. Status Bar, Desktop, Windows & Multitasking, Dock, Lock Screen, Optimize Performance and Web Apps follow the General and Accessibility card.
+- On iPadOS 18, you find Multitasking & Gestures in my Windows & Multitasking page, as on iPadOS 15 to 17. Trackpad & Mouse, Pointer Control and Hardware Keyboard are likewise in my Pointer and Keyboard pages. Links and Settings' search still find Apple's pages.
+
+### Fixes
+- Stage Manager: deleting an app now also closes its open window. It used to leave an empty window, or crash the Home Screen into Safe Mode.
+- On iPadOS 15 with Aerial, opening an app again right after you quit it no longer crashes the Home Screen into Safe Mode, or leaves the right side of the screen black in full screen.
+- Stage Manager on iPadOS 16 and later: one finger between two windows no longer starts Split View's resize and ends on the Home Screen.
+- Stage Manager: an app you open from the Dock grows out of its icon again, and a minimized one goes back into it. With a theme tweak, or after you turned the iPad, it slid in from the side.
+- Dock: a tap or click at the edge of an icon now opens that icon. It could open the one next to it, most of all in a small Dock.
+- Dock: with magnification on, a window you minimize with the pointer on the Dock lands on its icon. It used to stop above it and jump.
+- External display: clicking or scrolling there no longer reaches a Finder window at the same place on the iPad.
+- External display: Esc now closes a menu there.
+- The hidden menu bar now stays while you hold the button on a title bar.
+- Charge Limit no longer thinks the cable came out in the first second after plugging in.
+- Settings no longer closes by itself when apps are installed or deleted while one of its pages is open.
+- Crash Reporter: an old crash no longer shows its card hours later, together with the next one.
+
 ## 1.9.3.1
 
 ### Fixes

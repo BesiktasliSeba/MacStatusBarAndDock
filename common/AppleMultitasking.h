@@ -103,6 +103,15 @@ static inline BOOL MSAMRouteOK(int i) {
     if (s->kind == MSAMPage) { Class c = MSNEClass(@(s->page), s->bundle ? @[@(s->bundle)] : @[]); return c && [c isSubclassOfClass:[UIViewController class]]; }
     return NO;
 }
+// ... and before Apple's bundle is loaded (18, where the answer is wanted while Settings' list comes up): the bundle names that class as its main one.
+static inline BOOL MSAMRouteLikely(int i) {
+    if (i < 0 || i >= MSAM_SOURCE_COUNT || kMSAMSources[i].kind != MSAMPage || !kMSAMSources[i].bundle || NSClassFromString(@(kMSAMSources[i].page))) return MSAMRouteOK(i);
+#if DEBUG
+    if (access("/tmp/msb-amroute-off", F_OK) == 0) return NO;
+#endif
+    id main = [[NSBundle bundleWithPath:@(kMSAMSources[i].bundle)] objectForInfoDictionaryKey:@"NSPrincipalClass"];
+    return [main isKindOfClass:[NSString class]] && [main isEqualToString:@(kMSAMSources[i].page)];
+}
 // The row: Apple's title and icon where its main-list row has them (MSAMLink; MSAMPage from the main list, 17), else the table's title and no icon.
 // MSAMLink rows carry the link (property msbdAppleLink: our page opens it when the row is picked, MSAMOpenLink); MSAMPage rows show Apple's page as
 // their detail -- from the main list (17) they also name Apple's row (property msbdAppleRow), whose page our page makes when the row is picked
@@ -130,6 +139,7 @@ static inline id MSAMLinkRowSpecifier(int i, id target) {
         else if ([row respondsToSelector:@selector(propertyForKey:)])   // (not drawn yet: its lazy icon, as Settings' own cell loads it)
             for (NSString *k in @[@"useLazyIcons", @"iconUTTypeIdentifier", @"dontUnloadLazyIcon"]) { id v = [row propertyForKey:k]; if (v) lazyIcon[k] = v; }
     }
+    if (s->sidebar) { lazyIcon[@"useLazyIcons"] = @YES; lazyIcon[@"iconUTTypeIdentifier"] = @"com.apple.graphic-icon.stage-manager"; }   // (18: its sidebar's row is no specifier; the same icon, by the keys 17.5's has)
     Class detail = s->kind == MSAMPage ? MSNEClass(@(s->page), s->bundle ? @[@(s->bundle)] : @[]) : Nil;
     id spec = ((id (*)(id, SEL, id, id, SEL, SEL, Class, long long, Class))objc_msgSend)(specClass, make, title ?: @"", target, NULL, NULL, detail, 1, Nil);   // (1: PSLinkCell)
     if (!spec) return nil;

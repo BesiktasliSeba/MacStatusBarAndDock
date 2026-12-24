@@ -292,6 +292,16 @@ int main(void) {
         DMAutoHideSMSlideBars(YES, 24.0, NO);
         Check(Near(gBar.frame.origin.y, 0), @"slid again for the drag as UIKit reports it");
         CGRect before = gCard.frame;
+        // (B107: a press that rests on the slid title bar holds the menu bar -- hidden 0.7 s after the pointer left it, the title bar slid away from
+        //  under the button and the drag after it had the window the bar's height off)
+        KTouch *rest = DownOn(CGPointMake(300, 12), UITouchTypeIndirectPointer);
+        Check(!DMAutoHideSMPressHolds(), @"B107: nothing pressed: nothing holds the menu bar");
+        (void)[gBar gestureRecognizer:[KPan new] shouldReceiveTouch:rest];
+        Check(DMAutoHideSMPressHolds(), @"B107: a press rests on the slid title bar: the menu bar stays");
+        rest.kPhase = UITouchPhaseStationary;
+        Check(DMAutoHideSMPressHolds(), @"  ... for as long as it is held still");
+        rest.kPhase = UITouchPhaseEnded;
+        Check(!DMAutoHideSMPressHolds(), @"  ... let go: the menu bar may hide");
         KTouch *ft = DownOn(CGPointMake(300, 12), UITouchTypeDirect);   // (on the slid bar: the screen's 0..24)
         DragTouch(ft, Pts(4, 300.0, 24.0, 300.0, 40.0, 300.0, 80.0, 300.0, 112.0), UIGestureRecognizerStateEnded, 1);
         Check(Near(StepAt(0).ty, 24) && Near(gTLastMove.ty, 24 + 68) && Near(gCard.frame.origin.y - before.origin.y, 24 + 100),

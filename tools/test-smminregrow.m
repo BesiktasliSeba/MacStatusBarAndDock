@@ -16,6 +16,7 @@
 #include "../statusbar/SMWindowKey.h"
 
 #define DM_FEATURE_MARK(name) do { } while (0)
+static BOOL MSBDAppPictureAllowed(NSString *b) { return YES; }   // (no app locked with Face ID here: common/HiddenApps.h, tools/test-lockedpicture.sh)
 static NSMutableArray<NSString *> *gKLog;
 static void DMLog(NSString *s) { [gKLog addObject:s ?: @""]; }
 static BOOL MSBReduceMotion(void) { return NO; }
@@ -80,6 +81,7 @@ static BOOL DMSMIsMainIdentity(id identity) { return YES; }
 static BOOL DMSMStageShownOnDisplay(id al, id identity) { return NO; }
 static void DMSMTVEmptyAfterLastWindow(id identity, NSString *what) { }   // (1.8.8.2, B86's first version: the TV's empty desktop after its last window; never reached here, the iPad alone)
 static BOOL DMSMTVEmptyFirst(id identity, id item, NSString *wk) { return NO; }   // (1.8.8.2, B86: the TV's empty desktop first; never reached here, the iPad alone)
+static BOOL DMSMTVRecordFirst(id stage, id item, NSString *wk, NSString *name, BOOL users) { return NO; }   // (another display with several windows, tools/test-tvemptyfirst.sh: never reached here either)
 static id DMSMCoordinator(void) { return nil; }
 static NSString *DMSMExpect(const char *ret, ...) { return @""; }
 static BOOL DMSMSigOK(id obj, SEL sel, NSString *want, const char *what) { return NO; }

@@ -18,6 +18,10 @@
 //  - The crash guard (commit 4): a change for one display goes through DMDispWrite, which notes a switch turned on in the guard's RecentlyOn list by
 //    its flat key (step 1 then sets that override off) and posts the domain's prefsChanged; step 1b clears every display's override of a switch it
 //    sets (CrashStep.h). Its callers: the Display Settings window (commit 11, DisplaySettings.h); Settings writes through the same writer.
+//  - The relink (fixes after 1.8.7.9, B4; the rule common/DisplayPrefs.h MSBDDispRelinkPick): the cable TV's id is new at every connect. A display
+//    read with an id no remembered display has is the one remembered display not connected now with its fingerprint (DMDispRelinkOf: decided at
+//    its first key, before anything reads its settings), and the registry update keeps that id in the display's info ("ids"), so it stays that
+//    display after a respring and at every later read. With the master switch off nothing is relinked: each display is its id, as in 1.8.7.9.
 #pragma once
 #include "../common/DisplayPrefs.h"
 #include "../common/DisplayIdentity.h"
@@ -29,13 +33,21 @@ static NSDictionary<NSString *, NSDictionary<NSString *, id> *> *gDMDispCache;  
 static NSArray<NSString *> *gDMDispConnected;   // the display keys connected now, as SpringBoard last wrote them
 static NSMapTable<UIScreen *, NSString *> *gDMDispScreenKeys;   // (each screen's key, "" for the iPad's; cleared on every connect / disconnect)
 static NSMutableSet<NSString *> *gDMDispTypeLogged;   // (an override of the wrong type is logged once per key)
+static NSDictionary<NSString *, NSDictionary *> *gDMDispInfos;   // (B4: every remembered display's info, read with the cache: its fingerprint)
+static NSDictionary<NSString *, NSString *> *gDMDispRelinked;   // (B4: an id taken for a remembered display -> that display, DisplayIdentity.h MSBDDispRelinkMap)
 
 // ---- which display ------------------------------------------------------------------------------------------------------------------------------
+static NSString *DMDispRelinkOf(NSString *read, UIScreen *s);
+// A screen's display key: the id it has now (DisplayIdentity.h MSBDDispKeyOfScreen), relinked with the master switch on (B4, DMDispRelinkOf).
 __attribute__((noinline)) static NSString *DMDispKeyOfScreen(UIScreen *s) {
     if (!s || s == [UIScreen mainScreen]) return nil;
     if (!gDMDispScreenKeys) gDMDispScreenKeys = [NSMapTable weakToStrongObjectsMapTable];
     NSString *k = [gDMDispScreenKeys objectForKey:s];
-    if (!k) { k = MSBDDispKeyOfScreen(s) ?: @""; [gDMDispScreenKeys setObject:k forKey:s]; }
+    if (!k) {
+        NSString *read = MSBDDispKeyOfScreen(s);
+        k = (read && gDMDispLayerOn ? DMDispRelinkOf(read, s) : read) ?: @"";
+        [gDMDispScreenKeys setObject:k forKey:s];
+    }
     return k.length ? k : nil;
 }
 __attribute__((unused)) static NSString *DMDispKeyOfView(UIView *v) {
@@ -90,6 +102,14 @@ __attribute__((noinline)) static void DMDispReload(void) {
         mine[flat] = all[flat];
     }
     gDMDispCache = cache;
+    NSMutableDictionary<NSString *, NSDictionary *> *infos = [NSMutableDictionary dictionary];   // (B4: what the relink reads, DMDispRelinkOf)
+    for (NSString *k in all) {
+        if (![k isKindOfClass:[NSString class]] || ![k hasSuffix:@MSBD_DISP_INFO_SUFFIX] || ![all[k] isKindOfClass:[NSDictionary class]]) continue;
+        NSString *d = [k substringToIndex:k.length - strlen(MSBD_DISP_INFO_SUFFIX)];
+        if (MSBDDispKeyValid(d.UTF8String)) infos[d] = all[k];
+    }
+    gDMDispInfos = infos;
+    gDMDispRelinked = MSBDDispRelinkMap(all);
 }
 static int DMDispKindOf(id v, double *num) {
     *num = 0;
@@ -199,6 +219,53 @@ static unsigned long DMDispGetUnsigned(id o, const char *name) {
         return t[0] == 'I' ? ((unsigned (*)(id, SEL))objc_msgSend)(o, s) : ((unsigned long (*)(id, SEL))objc_msgSend)(o, s);
     } @catch (NSException *e) { return 0; }
 }
+
+// The relink (B4; in the registry's part: its own functions are Display Settings', DMDisp...):
+// What a screen's display reads like (common/DisplayPrefs.h MSBDDispFingerprint), from the CADisplay it stands for: its route, its name (the EDID
+// product name, else the configuration's, as the registry's name is first read), its preferred mode, how many modes it lists and whether it is
+// overscanned. nil when any of them was not read, or it lists one mode.
+__attribute__((noinline)) static NSString *DMDispFingerprintOf(UIScreen *s) {
+    id cfg = MSBDDispConfigOfScreen(s), cad = MSBDDispCADisplayOfConfig(cfg);
+    if (!cad) return nil;
+    NSString *name = MSBDDispStr(MSBDDispGet(cad, "productName")) ?: MSBDDispStr(MSBDDispGet(cfg, "name"));
+    id pref = MSBDDispGet(cad, "preferredMode"), modes = MSBDDispGet(cad, "availableModes");
+    char fp[MSBD_DISP_FLAT_MAX + 1];
+    size_t n = MSBDDispFingerprint(fp, sizeof fp, MSBDDispRouteOf(MSBDDispStr(MSBDDispGet(cad, "deviceName")).UTF8String), name.UTF8String, DMDispGetUnsigned(pref, "width"),
+                                   DMDispGetUnsigned(pref, "height"), [modes isKindOfClass:[NSArray class]] ? (unsigned long)[(NSArray *)modes count] : 0, MSBDDispGetBool(cad, "isOverscanned"));
+    return n ? @(fp) : nil;
+}
+// The display key of a screen read with the id `read` (only with the master switch on, DMDispKeyOfScreen): itself when a remembered display has it;
+// else the display it was taken for before (the registry's "ids"); else the one remembered display not connected now with its fingerprint
+// (MSBDDispRelinkPick: none, or two or more, and it is a new display), which the next registry update writes into that display's ids; else itself.
+// Connected now: what the other screens are, by their own id (the same display's other screens left out; iPadOS drives one external display).
+__attribute__((noinline)) static NSString *DMDispRelinkOf(NSString *read, UIScreen *s) {
+    if (![read hasPrefix:@"u-"] || gDMDispInfos[read]) return read;
+    NSString *to = gDMDispRelinked[read];
+    if (to) return to;
+    NSString *fp = gDMDispInfos.count ? DMDispFingerprintOf(s) : nil;
+    if (!fp) return read;
+    NSMutableSet<NSString *> *busy = [NSMutableSet set];
+    for (UIScreen *o in DMDispScreens()) {
+        NSString *r = o == s || o == [UIScreen mainScreen] ? nil : MSBDDispKeyOfScreen(o);
+        if (r && ![r isEqualToString:read]) [busy addObject:gDMDispRelinked[r] ?: r];
+    }
+    NSArray<NSString *> *keys = [[gDMDispInfos allKeys] sortedArrayUsingSelector:@selector(compare:)];
+    int n = (int)keys.count;
+    MSBDDispKnown *list = calloc((size_t)n, sizeof(MSBDDispKnown));
+    if (!list) return read;
+    for (int i = 0; i < n; i++) {
+        NSString *f = gDMDispInfos[keys[i]][@MSBD_DISP_FP_KEY];
+        list[i].key = keys[i].UTF8String; list[i].fp = [f isKindOfClass:[NSString class]] ? f.UTF8String : NULL; list[i].connected = [busy containsObject:keys[i]];
+    }
+    int pick = MSBDDispRelinkPick(list, n, fp.UTF8String);
+    free(list);
+    return pick >= 0 ? keys[pick] : read;
+}
+// The display key an id read from Apple's own display list stands for (SBSConnectedDisplayInfo -identifier: SpringBoard's names, More Space): the
+// display it was taken for (the registry's "ids"), else itself.
+__attribute__((noinline)) static NSString *DMDispRelinkedTo(NSString *read) {
+    return read && !gDMDispInfos[read] && gDMDispRelinked[read] ? gDMDispRelinked[read] : read;
+}
 // The screen that stands for a display: the one SpringBoard's own window scene on it uses (the shell UI screen, where the bar, the Dock and the
 // windows are: S1, never the first non-main screen, which has no scene), else the first with that key.
 __attribute__((noinline)) static UIScreen *DMDispDesktopScreen(NSString *display, NSArray<UIScreen *> *screens) {
@@ -256,15 +323,17 @@ static void DMDispAskNames(void) {
                 for (id i in list) {
                     NSString *ident = MSBDDispStr(MSBDDispGet(i, "identifier")), *name = MSBDDispStr(MSBDDispGet(i, "displayName"));
                     char key[96];
-                    if (!ident || !name || MSBDDispKeyFrom(0, ident.UTF8String, NULL, key, sizeof key) != kMSBDDispKeyId || ![gDMDispConnected containsObject:@(key)]) continue;
-                    NSString *ik = [@(key) stringByAppendingString:@MSBD_DISP_INFO_SUFFIX];
+                    if (!ident || !name || MSBDDispKeyFrom(0, ident.UTF8String, NULL, key, sizeof key) != kMSBDDispKeyId) continue;
+                    NSString *d = DMDispRelinkedTo(@(key));   // (B4: Apple lists the id the display has now)
+                    if (![gDMDispConnected containsObject:d]) continue;
+                    NSString *ik = [d stringByAppendingString:@MSBD_DISP_INFO_SUFFIX];
                     NSDictionary *old = CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)ik, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
                     if (![old isKindOfClass:[NSDictionary class]] || [old[@"name"] isEqual:name]) continue;
                     NSMutableDictionary *info = [old mutableCopy];
                     info[@"name"] = name;
                     CFPreferencesSetValue((__bridge CFStringRef)ik, (__bridge CFPropertyListRef)info, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
                     wrote = YES;
-                    DMLog([NSString stringWithFormat:@"[dispprefs] %@ is called %@ (SpringBoard's name)", @(key), name]);
+                    DMLog([NSString stringWithFormat:@"[dispprefs] %@ is called %@ (SpringBoard's name)", d, name]);
                 }
                 if (wrote) { CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost); notify_post(MSBD_DISP_NOTIFY); }
                 gDMDispNameClient = nil;
@@ -298,20 +367,45 @@ static BOOL DMDispHasOwn(NSDictionary *all, NSString *display, NSSet<NSString *>
     if (MSBDDispStoreHasOwn(all, display) || [mswOwn containsObject:display]) return YES;
     return MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, "disp", MSBD_DISP_SCALE_PENDING_KEY) && all[@(flat)] != nil;
 }
+// B4: a display's ids (its info's "ids") with the ones taken for it now, each once, the newest last, at most MSBD_DISP_IDS_MAX (the oldest go); nil
+// for none.
+static NSArray<NSString *> *DMDispIdsWith(id old, NSArray<NSString *> *now) {
+    NSMutableArray<NSString *> *ids = [NSMutableArray array];
+    if ([old isKindOfClass:[NSArray class]]) for (NSString *i in old) if ([i isKindOfClass:[NSString class]] && MSBDDispKeyValid(i.UTF8String) && ![ids containsObject:i]) [ids addObject:i];
+    for (NSString *i in now) { [ids removeObject:i]; [ids addObject:i]; }
+    while (ids.count > MSBD_DISP_IDS_MAX) [ids removeObjectAtIndex:0];
+    return ids.count ? ids : nil;
+}
 // The registry brought up to date with the screens now (on connect, on disconnect, once after the start): each connected display's info (its
 // first and last time seen), the ones gone since seen until now, "connected", the 8-display limit (the plain ones first); then the cache.
+#if MSBD_EXT15   // (our desktop on an external display with Stage Manager follows its display and its switch: SceneDesktop.h)
+#define MSBD_DISP_DESK_SYNC(why) MSBDSceneDeskSync(why)
+#define MSBD_DISP_DESK_SOON(why) MSBDSceneDeskSoon(why)
+#else
+#define MSBD_DISP_DESK_SYNC(why) ((void)0)
+#define MSBD_DISP_DESK_SOON(why) ((void)0)
+#endif
 __attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {
     [gDMDispScreenKeys removeAllObjects];
+    DMDispReload();   // (B4: each screen's key below relinks by the registry as it is now)
     if (!gDMDispLayerOn) {   // (the master switch gates it: DMDispInit; "connected" is let go, as nothing keeps it now)
         gDMDispConnected = @[];
         BOOL dropped = MSBDDispStoreDropConnected();
         DMLog([NSString stringWithFormat:@"[dispprefs] %@: Display Settings is off, the registry is not written%@", why, dropped ? @" (its connected list let go)" : @""]);
+        MSBD_DISP_DESK_SYNC(why);
         return;
     }
     NSArray<UIScreen *> *screens = DMDispScreens();
     NSMutableArray<NSString *> *now = [NSMutableArray array];
     for (UIScreen *s in screens) { NSString *k = DMDispKeyOfScreen(s); if (k && ![now containsObject:k]) [now addObject:k]; }
     [now sortUsingSelector:@selector(compare:)];
+    NSMutableDictionary<NSString *, NSMutableArray<NSString *> *> *taken = [NSMutableDictionary dictionary];   // (B4: a display -> the ids it has now that are not its key)
+    for (UIScreen *s in screens) {
+        NSString *k = DMDispKeyOfScreen(s), *read = k ? MSBDDispKeyOfScreen(s) : nil;
+        if (!read || [read isEqualToString:k]) continue;
+        if (!taken[k]) taken[k] = [NSMutableArray array];
+        if (![taken[k] containsObject:read]) [taken[k] addObject:read];
+    }
     CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     NSDictionary *all = CFBridgingRelease(CFPreferencesCopyMultiple(NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
@@ -331,6 +425,14 @@ __attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {
         NSMutableDictionary *info = DMDispInfoNow(d, screens);
         if ([old[@"name"] isKindOfClass:[NSString class]]) info[@"name"] = old[@"name"];   // (SpringBoard's own name, once known, stays)
         for (NSString *f in @[@"scales", @"scaleNow", @"scaleNames", @"overscan"]) if (old[f]) info[f] = old[f];   // (More Space's reading, MoreSpace.h: read again after a connect)
+        // (B4: its fingerprint as first read, kept; the ids taken for it, the newest last)
+        NSString *fp = [old[@MSBD_DISP_FP_KEY] isKindOfClass:[NSString class]] ? old[@MSBD_DISP_FP_KEY] : DMDispFingerprintOf(DMDispDesktopScreen(d, screens));
+        if (fp) info[@MSBD_DISP_FP_KEY] = fp;
+        NSArray<NSString *> *ids = DMDispIdsWith(old[@MSBD_DISP_IDS_KEY], taken[d]);
+        if (ids) info[@MSBD_DISP_IDS_KEY] = ids;
+        for (NSString *i in taken[d])
+            if (![old[@MSBD_DISP_IDS_KEY] isKindOfClass:[NSArray class]] || ![old[@MSBD_DISP_IDS_KEY] containsObject:i])
+                DMLog([NSString stringWithFormat:@"[dispprefs] %@ is %@ again: relinked by what it reads like (%@), its settings and desktops kept", i, d, fp ?: @"?"]);
         info[@"firstSeen"] = [old[@"firstSeen"] isKindOfClass:[NSNumber class]] ? old[@"firstSeen"] : @(t);
         info[@"lastSeen"] = @(t);
         infos[d] = info; write[[d stringByAppendingString:@MSBD_DISP_INFO_SUFFIX]] = info;
@@ -379,6 +481,7 @@ __attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {
     DMDispReload();
     if (changed || write.count) DMLog([NSString stringWithFormat:@"[dispprefs] %@: connected %@; %lu written, %lu removed", why, now.count ? [now componentsJoinedByString:@", "] : @"none", (unsigned long)write.count, (unsigned long)remove.count]);
     if (changed && now.count) DMDispAskNames();
+    MSBD_DISP_DESK_SYNC(why);
 }
 // Connect and disconnect come as several notes (the TV's three screens one by one): one update 0.6 s after the last.
 static void DMDispScheduleUpdate(NSString *why) {
@@ -410,6 +513,7 @@ static void DMDispInit(void) {
         DMDispReload();
         if (!was && gDMDispLayerOn) DMDispScheduleUpdate(@"Display Settings switched on");
         if (was && !gDMDispLayerOn) DMDispRegistryUpdate(@"Display Settings switched off");   // (its connected list let go: nothing keeps it now)
+        MSBD_DISP_DESK_SOON(@"a setting changed");
     });
     if (gDMDispLayerOn) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gDMDispLayerOn) DMDispRegistryUpdate(@"SpringBoard started"); });
 }

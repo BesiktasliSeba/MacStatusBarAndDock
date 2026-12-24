@@ -155,7 +155,7 @@ MSBD_INTERNAL id MSBDWinCore_DMSwitcherDefaults(void) { return DMSwitcherDefault
 MSBD_INTERNAL BOOL MSBDWinCore_DMSMStageManagerOnNow(void) { return DMSMStageManagerOnNow(); }
 MSBD_INTERNAL void MSBDWinCore_DMSyncWindowsForLibraryBody(void) { DMSyncWindowsForLibraryBody(); }
 MSBD_INTERNAL void MSBDWinCore_DMToggleWindowsForward(void) { DMToggleWindowsForward(); }
-MSBD_INTERNAL BOOL MSBDWinCore_DMCallCompletion(id block) { return DMCallCompletion(block); }
+MSBD_INTERNAL BOOL MSBDWinCore_DMAnswerOpenOnceRunning(id block, NSString *bundleID) { return DMAnswerOpenOnceRunning(block, bundleID); }
 MSBD_INTERNAL __typeof__(gForceFullScreenLaunch) *MSBDWinCore_gForceFullScreenLaunch_ref(void) { return &gForceFullScreenLaunch; }
 MSBD_INTERNAL void MSBDWinCore_DMMinimizeWindow(UIView *window) { DMMinimizeWindow(window); }
 MSBD_INTERNAL void MSBDWinCore_DMMinimizeStage(UIView *stage) { DMMinimizeStage(stage); }

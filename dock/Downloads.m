@@ -27,6 +27,7 @@
 #import "../common/AXText.h"         // (MSBDAXJoin: a row read as one element, 1.3.7)
 #import "../common/FocusLock.h"      // (MSBDFocusLock: SpringBoard holds the keyboard focus while the panel is open, so Esc reaches it -- 15-18)
 #include "../common/DockSide.h"   // (Settings > Dock > Position: the panel beside the Dock)
+#include "../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
 #import "../common/MenuArrow.h"      // (the Mac's arrow under the panel, pointing at the stack: 1.7.5 item 5)
 #include "../statusbar/KeyboardDock.h"   // (MSBDKeyboardPanelFrame: the keyboard in whichever space shows one -- 1.8.2.2)
 
@@ -227,7 +228,7 @@ static NSArray<DMDownloadSource *> *DMSources(void) {
     }
     NSMutableArray<DMDownloadSource *> *apps = [NSMutableArray array];
     for (NSString *bundleID in DMChosenApps()) {
-        if (![bundleID isKindOfClass:[NSString class]]) continue;
+        if (![bundleID isKindOfClass:[NSString class]] || [MSBDSystemHiddenApps() containsObject:bundleID]) continue;   // (D54: a hidden app's downloads are not shown, nor its name)
         NSURL *dir = DMDownloadFolder(bundleID);
         if (!dir) continue;   // not installed, or nothing to read
         DMDownloadSource *src = [DMDownloadSource new];

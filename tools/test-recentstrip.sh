@@ -90,7 +90,8 @@ ck "  ... into it only as the rules say (the switch on, calm, the windows in fro
    "grep -qF 'if (!laid || !MSBDRStripFliesIn(YES, gRStripCalmNow, gRStripFrontNow) || (!gRStripAnyShown && !gRStripHomeBand)) {' \"$W/flight\" && grep -qF 'int at = MSBDRStripFlightSlot(slot, gRStripFit, &past);' \"$W/flight\" \
     && grep -qF 'NSUInteger slot = [gRStripList indexOfObject:k];' \"$W/flight\" && grep -qF 'if (!past) DMRStripCardLanding(c, delay);' \"$W/flight\""
 ck "  ... out of its card as the rules say (on screen, landed), the card going into the window's flight, its entry cleared, the gap closed" \
-   "grep -qF 'if (!r && MSBDRStripGrowsOut(c && c.superview && !c.going, gRStripShown != MSBDRStripHidden, c.landing)) r = [NSValue valueWithCGRect:DMRStripCardScreenRect(c)];' \"$W/flight\" \
+   "grep -qF 'if (!r && DMRStripGrowsFromCard(c)) r = [NSValue valueWithCGRect:DMRStripCardScreenRect(c)];' \"$W/flight\" \
+    && grep -qF 'static BOOL DMRStripGrowsFromCard(DMRStripCard *c) { return MSBDRStripGrowsOut(c && c.superview && !c.going && c.alpha > 0.01, gRStripShown != MSBDRStripHidden, c.landing); }' \"$W/RecentStrip.h\" \
     && grep -qF 'DMRStripCardGoes(k, r != nil);' \"$W/flight\" && grep -qF 'DMRStripClearEntry(window);' \"$W/flight\""
 ck "  ... a strip stepped aside comes out for the landing (the Flight reveal) and steps aside again by the rules' time" \
    "grep -qF 'gRStripReveal = MSBDRStripRevealFlight;' \"$W/flight\" && grep -qF 'if (gRStripReveal && MSBDRStripRevealEnds(gRStripReveal, now - gRStripTouchedAt, gRStripPointerOutAt > 0 ? now - gRStripPointerOutAt : 0, DMRStripAssistive()))' \"$W/tick\""
@@ -411,8 +412,8 @@ ck "review 1.8.8.4: one of our own windows dropped into the strip comes back whe
     && grep -qF 'if (isfinite(t.x) && isfinite(t.y)) gRStripDragFrom = CGRectOffset(win.frame, -t.x, -t.y);' \"$W/drag\" \
     && grep -qF 'w.frame = DMNativeClamp(back.CGRectValue, w.minSize);' $H"
 ck "review 1.8.8.4: Finder's own Window menu has the strip's rows as the engines' has (Move to Strip, Show Recent Windows)" \
-   "grep -qF 'if (w && DMRStripOn()) [items addObject:RE(@\"Move to Strip\", nil, w.minimizable, ^{ [w minimize]; })];' \"$W/nwmenu\" \
-    && grep -qF 'if (DMRStripMenuOffered()) [items addObject:[[DMRow alloc] initWithTitle:@\"Show Recent Windows\" enabled:YES handler:DMCloseThen(^{ DMRStripMenuReveal(); })]];' \"$W/nwmenu\" \
+   "grep -qF 'if (w && !there && DMRStripOn()) [items addObject:RE(@\"Move to Strip\", nil, w.minimizable, ^{ [w minimize]; })];' \"$W/nwmenu\" \
+    && grep -qF 'if (!there && DMRStripMenuOffered()) [items addObject:[[DMRow alloc] initWithTitle:@\"Show Recent Windows\" enabled:YES handler:DMCloseThen(^{ DMRStripMenuReveal(); })]];' \"$W/nwmenu\" \
     && [ \"\$(grep -n '^#import \"MSBDMacSwitcher.h\"' $S | cut -d: -f1)\" -lt \"\$(grep -n '^static void DMOpenNativeWindowMenu(UIButton \*btn) {' $S | cut -d: -f1)\" ]"
 # (review of 1.8.8.4: the press, the ends of a reveal, the drop zone on a turn, jiggle mode, rest)
 fn "$H" 'static void DMRStripTapOutside(void) {' > "$W/outside"

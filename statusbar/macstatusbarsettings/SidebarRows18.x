@@ -1,10 +1,17 @@
-// SidebarRows18.x -- iPadOS 18: our Settings rows in Settings' sidebar, after Apple's last row, the way 15-17 have them in the sidebar (brief 428,
-// KT 21 Dec 2026). Rules (order, groups, search, links, place): common/SidebarRows18.h, tested on the Mac.
+// SidebarRows18.x -- iPadOS 18: our Settings rows in Settings' sidebar, beside the rows of Apple's they are beside on 15-17 (briefs 428 and 0478,
+// KT 21 and 22 Dec 2026). Rules (order, groups, places, search, links): common/SidebarRows18.h, tested on the Mac.
 // iPadOS 18's sidebar is a SwiftUI List: a collection view whose rows SwiftUI makes from Settings' Swift providers and diffs on every update, so no row
 // of ours can go into its list. What does go in, without adding a row or moving an index of Apple's: one footer of the sidebar's own compositional
 // layout, after its last section (a layout-wide boundary supplementary item). Our rows are a small list in that footer, made like the sidebar's own:
 // list cells with the sidebar's content and background configurations, Apple's rhythm and place (row height, section gap, the cards' edges: read
 // from the sidebar's own layout), our icons, the Status Bar row's On / Off, the SSH and Home Bar switches.
+// The places (0478): the same kind of footer, but of ONE section, so each group is a card of its own right after the card of Apple's it belongs to
+// (the one with Bluetooth; the one with General; the one with Accessibility), and Apple's next card comes after it. A layout asks its section
+// provider for each section; Settings makes the layout with UIKit's public -initWithSectionProvider:configuration:, where ours goes around it
+// and adds the footer to the section it is for. Which section that is: by the rows in it, as Settings' own list model names them
+// (SidebarModel18.m), and only while the model has the same sections and rows as the list on screen. The footers are there from the list's
+// first layout pass on (SRPass), so nothing moves once it is on screen. A group without its place (or all of them: the layout not made that way,
+// the model not readable) is in the one footer after Apple's last section, as before 0478.
 // Thanks to yyyywaiwai's fork of PreferenceLoader for iOS 27 (LGPL-3.0, github.com/yyyywaiwai/preferenceloader): the layout-wide footer, a page in the
 // detail column over Apple's and the highlight handed back after it are ideas of that project. The code here is written for this tweak.
 //  - Rows: each part that has rows hands them over (MSBDSidebar18Provide: this tweak's Status Bar, Desktop, Windows & Multitasking, Lock Screen,
@@ -22,14 +29,21 @@
 //    General's page hands them here (StatusBarSettingsRow.x's link hooks): our row's page opens as a tap opens it and gets the rest of the link.
 //    No list of ours to open it from: General gets our rows and the link back.
 //  - General keeps none of our rows while they are here (StatusBarSettingsRow.x, DockSettingsRow.x, MacSettings.x ask MSBDSidebar18Active).
+// Apple's row whose page one of ours shows (0478b: Multitasking & Gestures, on our Windows & Multitasking page) has no room in the list, as it is
+// taken out on 17: SidebarHide18.m does it in the layout's answers, for the row found by its name in Settings' own model; it stays in Settings'
+// data, so links to it, Settings' search and Settings' own memory of the last page still open Apple's page. That page is then sent on: our page is
+// opened over it, at its row that opens Apple's page, with the rest of the link (-sendOn:). Our page not the place any more (MacStatusBar off, the
+// stock bar, the untested-iPadOS note, our row not there, links that cannot be sent on): Apple's row has its room again at once.
 // Checked before anything is done, else nothing of ours is in the sidebar and our group stays in General as before: the SwiftUI root; the sidebar
 // = the collection view that is the first page of the split view's list column, with a compositional layout; its data source answers the
 // supplementary-view call and its delegate the selection call with the types expected (runtime hooks of those two only, each type-checked; the
 // collection view's -layoutSubviews to keep the footer in its layout; PSListController's -viewDidDisappear: to see our page leave). What the
 // sidebar was is recorded per iPadOS build (SettingsRoot.h), for links that come before the sidebar is seen and for SpringBoard's notices
 // ("Settings > Windows & Multitasking").
-// Hold switch: MSBD_SIDEBAR18_SHIPPED (common/SidebarRows18.h); debug builds: /tmp/msbd-nosidebar18 = as if held (our group in General),
-// /tmp/msbd-sidebar18-noonecolumn = as if a narrow window's list were not there.
+// Hold switches: MSBD_SIDEBAR18_SHIPPED and MSBD_SIDEBAR18_IN_PLACE (common/SidebarRows18.h); debug builds: /tmp/msbd-sidebar18-atend = as if
+// the places were not known (all after Apple's last row), /tmp/msbd-nosidebar18 = as if held (our group in General),
+// /tmp/msbd-sidebar18-noonecolumn = as if a narrow window's list were not there, /tmp/msbd-sidebar18-hide = the row with the name in this file goes
+// without room too (a card's first or last row).
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <notify.h>
@@ -39,6 +53,8 @@
 #import "../../common/SidebarRows18.h"
 #import "../../common/General18Group.h"
 #import "../../common/SettingsRoot.h"
+#import "SidebarModel18.h"
+#import "SidebarHide18.h"
 #import "../macstatusbarprefs/MSBSettingsStack.h"   // (a page's place in its navigation: SwiftUI's controller around it)
 
 @interface PSSpecifier : NSObject
@@ -54,12 +70,16 @@
 - (UIViewController *)controllerForSpecifier:(PSSpecifier *)specifier;
 - (void)handleURL:(NSDictionary *)url withCompletion:(id)completion;
 @end
+// Apple's row whose page our Windows & Multitasking page shows now (StatusBarSettingsRow.x): its name in Settings' model ("row"), our row ("ours"), the
+// link our page opens Apple's page by ("path"), Apple's page ("page": its class's name). nil: Apple's row stays.
+__attribute__((visibility("hidden"))) NSDictionary<NSString *, NSString *> *MSBDSidebar18AppleRow(void);
 @interface MSBDSR18Host : PSListController   // (never shown: makes our rows' pages the way a list makes them)
 @end
 @implementation MSBDSR18Host
 @end
 
-#define kSRKind @"MSBD.SidebarRows18"
+#define kSRKind @"MSBD.SidebarRows18"                                 // (the footer of the whole list)
+#define kSRKindIn @"MSBD.SidebarRows18.section"                       // (the footer of one section)
 static const void *kSRPage = &kSRPage;   // (on a page of ours opened from the sidebar)
 static void SRLog(NSString *line) {
 #if DEBUG
@@ -75,14 +95,16 @@ static BOOL SRHeld(void) {
 #endif
     return !MSBD_SIDEBAR18_SHIPPED;
 }
+static BOOL gSRInPass;     // (Settings' list is asking for its sections: its layout is not to be touched now)
 static int gSRLive = -1;   // (this Settings' sidebar: 1 our footer is in the list in use, 0 not: our rows in General, -1 not seen yet)
 // record: said for the next Settings and the notices too (not for a list that is just not there now).
 static void SRSetLive(int v, BOOL record, NSString *why) {
-    if (record) MSBDSettingsSidebarRowsRecord(v == 1);
+    if (record) { if (gSRInPass) dispatch_async(dispatch_get_main_queue(), ^{ MSBDSettingsSidebarRowsRecord(v == 1); }); else MSBDSettingsSidebarRowsRecord(v == 1); }
     if (gSRLive == v) return;
     gSRLive = v;
     SRLog([NSString stringWithFormat:@"sidebar: %@ (%@)", v == 1 ? @"our rows in it" : @"our rows in General", why]);
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"MSBDSidebar18Changed" object:nil];
+    void (^say)(void) = ^{ [[NSNotificationCenter defaultCenter] postNotificationName:@"MSBDSidebar18Changed" object:nil]; };
+    if (gSRInPass) dispatch_async(dispatch_get_main_queue(), say); else say();
 }
 static void SRPlaceDoubt(void);
 MSBD_EXPORT BOOL MSBDSidebar18Active(void) {
@@ -137,23 +159,46 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 @end
 @implementation MSBDSR18Visit
 @end
+// One place of ours in the sidebar: the end of the whole list, or right after one of Apple's sections.
+@class MSBDSR18Footer;
+@interface MSBDSR18Slot : NSObject
+@property (nonatomic) NSInteger key;                                  // (0: the end; else the first group in it)
+@property (nonatomic) NSInteger section;                              // (Apple's section it comes after; NSNotFound: the end)
+@property (nonatomic, strong) NSArray<NSArray<PSSpecifier *> *> *shown;   // (our groups here, each a card)
+@property (nonatomic) CGFloat height, above, below;                   // (the footer's; the space above our first card and below our last)
+@property (nonatomic, copy) NSString *laidOut;                        // (what `height` was measured for: our own list's answer)
+@property (nonatomic) CGFloat laidOutHeight;
+@property (nonatomic) NSUInteger version;                             // (one more each time its rows are made again)
+@property (nonatomic) BOOL dressed;                                   // (its footer is in the section, as of the list's last pass)
+@property (nonatomic, weak) MSBDSR18Footer *footer;
+@end
+@implementation MSBDSR18Slot
+@end
 @interface MSBDSR18Footer : UICollectionReusableView
 @property (nonatomic, strong) UICollectionView *list;
+@property (nonatomic, strong) MSBDSR18Slot *slot;                     // (what it shows, in the sidebar)
+@property (nonatomic) NSUInteger version;                             // (... and which rows of it)
 @property (nonatomic) BOOL results;                                   // (in Settings' search results, not the sidebar)
 @end
 @interface MSBDSR18Sidebar : NSObject <UICollectionViewDataSource, UICollectionViewDelegate>
 @property (nonatomic, weak) UICollectionView *sidebar;
 @property (nonatomic, weak) UICollectionViewLayout *layout;          // (the layout our footer item is in)
 @property (nonatomic, strong) NSCollectionLayoutBoundarySupplementaryItem *item;
-@property (nonatomic) CGFloat itemHeight, rowHeight, gap;
+@property (nonatomic) CGFloat rowHeight, gap;
+@property (nonatomic) BOOL gapKnown;                                  // (from Apple's sections themselves)
+@property (nonatomic, strong) MSBDSR18Slot *end;                      // (after Apple's last section: what has no place)
+@property (nonatomic, strong) NSArray<MSBDSR18Slot *> *places;        // (after Apple's sections)
+@property (nonatomic, strong) NSArray<NSArray<NSString *> *> *sections;   // (Apple's rows by section, as the list on screen has them; nil: not known)
+@property (nonatomic) CFAbsoluteTime askedModel;
+@property (nonatomic, copy) NSString *passed;                         // (our places as the list took them in its last pass)
+@property (nonatomic) int missed;                                     // (passes in which a footer of ours was not taken)
+@property (nonatomic) BOOL noPlaces;                                  // (given up in this list: all at the end)
 @property (nonatomic) CGFloat tail;                                   // (the sidebar's space after Apple's last section)
 @property (nonatomic) CGFloat leading, trailing;                      // (Apple's cards' edges from the sidebar's edges)
 @property (nonatomic, strong) NSIndexPath *refRow;                    // (the Apple row those are read from: its frame only)
 @property (nonatomic) BOOL wide;                                      // (two columns, when our rows were last made)
 @property (nonatomic) BOOL insetGrouped;                              // (Apple's sections as cards: inset grouped; else the plain sidebar look)
 @property (nonatomic, strong) NSArray<PSSpecifier *> *rows;
-@property (nonatomic, strong) NSArray<NSArray<PSSpecifier *> *> *shown;
-@property (nonatomic, weak) MSBDSR18Footer *footer;
 // (Settings' search results: their list, our footer item in it, the text, our rows found)
 @property (nonatomic, weak) UICollectionView *results;
 @property (nonatomic, weak) UICollectionViewLayout *resultsLayout;
@@ -169,12 +214,35 @@ static NSArray<PSSpecifier *> *SRAllRows(void) {
 @property (nonatomic, strong) NSMutableDictionary<NSString *, NSArray *> *asked;   // (our switches: what was asked for, when)
 @property (nonatomic, strong) MSBDSR18Host *host;
 @property (nonatomic, strong) UICollectionViewCellRegistration *cellReg, *resultReg;
+// (Apple's row without room)
+@property (nonatomic, strong) NSDictionary<NSString *, NSString *> *apple;   // (MSBDSidebar18AppleRow)
+@property (nonatomic, copy) NSString *appleRest;                      // (the rest of the link to Apple's page, to go on with it ...
+@property (nonatomic) CFAbsoluteTime appleRestAt;                     //  ... and since when)
+@property (nonatomic) BOOL looksAgain;                                // (-sendOn: comes again in a moment)
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *sentOn;     // (when it was sent on)
+@property (nonatomic, weak) UIViewController *sentPage;               // (Apple's page it was the last time)
+@property (nonatomic) BOOL keepsRow;                                  // (given up in this Settings: Apple's row stays)
+@property (nonatomic) int unroomed;                                   // (passes in which the row on screen still had room)
+- (void)hideAppleRow;
+- (void)sendOn:(NSString *)when;
+- (BOOL)takesLinkOf:(UIViewController *)page path:(NSString *)path;
 - (void)applyItem;
 - (void)applyResultsItem;
 - (void)syncHighlight;
 - (void)takeStock:(NSString *)when;
+- (void)refreshRows;
+- (void)askPass;
+- (BOOL)isIn;
+- (BOOL)readSections;
+- (NSArray<MSBDSR18Slot *> *)slots;
+- (NSString *)measureOf:(MSBDSR18Slot *)slot;
+- (void)pass:(NSInteger)s section:(NSCollectionLayoutSection *)sec;
 @end
 static MSBDSR18Sidebar *gSR;
+// The row of Settings' list without room, and the layout it is in (asked for on every call of a layout: a look at two variables).
+static MSBDSH18Row gSRFlat = {NSNotFound, 0, 0};
+static __weak UICollectionViewLayout *gSRFlatLayout;
+static MSBDSH18Row SRFlatIn(UICollectionViewLayout *lay) { return gSRFlat.section != NSNotFound && lay == gSRFlatLayout ? gSRFlat : MSBDSH18_NONE; }
 
 static UIViewController *SROwner(UIView *v) {
     UIResponder *r = v;
@@ -217,6 +285,16 @@ static NSString *SRSearchText(UICollectionView *cv) {
     return t ?: @"";
 }
 
+// Our small list tells its footer when its rows got another height by themselves (larger text): the footer's own size is what follows it.
+@interface MSBDSR18List : UICollectionView
+@end
+@implementation MSBDSR18List
+- (void)setContentSize:(CGSize)size {
+    BOOL other = fabs(size.height - self.contentSize.height) >= 0.5;
+    [super setContentSize:size];
+    if (other) [self.superview setNeedsLayout];
+}
+@end
 @implementation MSBDSR18Footer
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
@@ -224,7 +302,7 @@ static NSString *SRSearchText(UICollectionView *cv) {
         UICollectionViewCompositionalLayout *lay = [[UICollectionViewCompositionalLayout alloc] initWithSectionProvider:^NSCollectionLayoutSection *(NSInteger s, id<NSCollectionLayoutEnvironment> env) {
             return [weakSelf sectionAt:s environment:env];
         }];
-        _list = [[UICollectionView alloc] initWithFrame:self.bounds collectionViewLayout:lay];
+        _list = [[MSBDSR18List alloc] initWithFrame:self.bounds collectionViewLayout:lay];
         _list.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         _list.backgroundColor = UIColor.clearColor;
         _list.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
@@ -259,9 +337,11 @@ static NSString *SRSearchText(UICollectionView *cv) {
         return [NSCollectionLayoutSection sectionWithListConfiguration:lc layoutEnvironment:env];
     }
     NSCollectionLayoutSection *sec = [NSCollectionLayoutSection sectionWithListConfiguration:lc layoutEnvironment:env];
-    NSInteger n = (NSInteger)c.shown.count;
+    MSBDSR18Slot *here = self.slot;
+    // (a section's footer is as wide as Apple's cards, the whole list's as wide as the list)
+    BOOL asCards = here.section != NSNotFound && self.bounds.size.width < c.sidebar.bounds.size.width - (c.leading + c.trailing) / 2;
     sec.contentInsetsReference = UIContentInsetsReferenceNone;
-    sec.contentInsets = NSDirectionalEdgeInsetsMake(s == 0 ? MAX(0, c.gap - c.tail) : c.gap, c.leading, s == n - 1 ? c.tail : 0, c.trailing);
+    sec.contentInsets = NSDirectionalEdgeInsetsMake(s == 0 ? here.above : c.gap, asCards ? 0 : c.leading, s == (NSInteger)here.shown.count - 1 ? here.below : 0, asCards ? 0 : c.trailing);
     return sec;
 }
 // (after light / dark SwiftUI selects Apple's row again: put right on the next turn, and once SwiftUI is done)
@@ -276,22 +356,32 @@ static NSString *SRSearchText(UICollectionView *cv) {
     CGFloat h = self.list.collectionViewLayout.collectionViewContentSize.height;
     MSBDSR18Sidebar *c = gSR;
     BOOL res = self.results;
-    CGFloat have = res ? c.resultsHeight : c.itemHeight;
-    if ((res ? c.resultsFooter : c.footer) != self || h < 1 || !have || fabs(h - have) < 0.5) return;
+    MSBDSR18Slot *here = self.slot;
+    if (!res && here.footer == self && self.version == here.version && h >= 1) { here.laidOut = [c measureOf:here]; here.laidOutHeight = h; }
+    CGFloat have = res ? c.resultsHeight : here.height;
+    if ((res ? c.resultsFooter : here.footer) != self || h < 1 || !have || fabs(h - have) < 0.5) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        CGFloat now = res ? c.resultsHeight : c.itemHeight;
-        if ((res ? c.resultsFooter : c.footer) != self || !now || fabs(h - now) < 0.5) return;
+        CGFloat now = res ? c.resultsHeight : here.height;
+        if ((res ? c.resultsFooter : here.footer) != self || self.slot != here || !now || fabs(h - now) < 0.5) return;
         if (res) { c.resultsHeight = h; [c applyResultsItem]; }
-        else { c.itemHeight = h; [c applyItem]; }
+        else { here.height = h; if (here == c.end) [c applyItem]; else [c askPass]; }
     });
 }
 @end
 
 static void SRHookViews(Class c);
+static NSString *SRReuse(NSInteger key) { return [NSString stringWithFormat:@"%@.%ld", kSRKindIn, (long)key]; }
+static void SRRegister(UICollectionView *cv) {
+    [cv registerClass:[MSBDSR18Footer class] forSupplementaryViewOfKind:kSRKind withReuseIdentifier:kSRKind];
+    for (NSInteger k = 0; k <= 3; k++) [cv registerClass:[MSBDSR18Footer class] forSupplementaryViewOfKind:kSRKindIn withReuseIdentifier:SRReuse(k)];   // (0: a place that is gone)
+}
+static BOOL SRLayoutIsOurs(UICollectionViewLayout *lay);
+static NSArray<NSNumber *> *SRRowsShown(UICollectionView *cv);
 
 @implementation MSBDSR18Sidebar
 - (instancetype)init {
     if ((self = [super init])) {
+        _end = [MSBDSR18Slot new]; _end.section = NSNotFound; _places = @[];
         _rowHeight = 44; _gap = 35; _tail = 20; _leading = 16; _trailing = 16; _resultRowHeight = 61; _search = @"";
         __weak MSBDSR18Sidebar *weakSelf = self;
         _cellReg = [UICollectionViewCellRegistration registrationWithCellClass:[UICollectionViewListCell class] configurationHandler:^(UICollectionViewListCell *cell, NSIndexPath *ip, PSSpecifier *sp) {
@@ -308,14 +398,17 @@ static void SRHookViews(Class c);
 - (BOOL)isResults:(UICollectionView *)list { return list && list == self.resultsFooter.list; }
 - (PSSpecifier *)rowAt:(NSIndexPath *)ip in:(UICollectionView *)list {
     if ([self isResults:list]) return ip.section == 0 && ip.item < (NSInteger)self.found.count ? self.found[ip.item] : nil;
-    return ip.section < (NSInteger)self.shown.count && ip.item < (NSInteger)self.shown[ip.section].count ? self.shown[ip.section][ip.item] : nil;
+    NSArray<NSArray<PSSpecifier *> *> *shown = [self slotOf:list].shown;
+    return ip.section < (NSInteger)shown.count && ip.item < (NSInteger)shown[ip.section].count ? shown[ip.section][ip.item] : nil;
 }
+- (MSBDSR18Slot *)slotOf:(UICollectionView *)list { UIView *f = list.superview; return [f isKindOfClass:[MSBDSR18Footer class]] ? ((MSBDSR18Footer *)f).slot : nil; }
+- (NSArray<MSBDSR18Slot *> *)slots { return [self.places arrayByAddingObject:self.end]; }
 - (PSSpecifier *)rowNamed:(NSString *)ident {
     for (PSSpecifier *sp in self.rows) if ([sp.identifier isEqualToString:ident]) return sp;
     return nil;
 }
-- (NSIndexPath *)indexPathOf:(NSString *)ident {
-    for (NSUInteger s = 0; s < self.shown.count; s++) for (NSUInteger i = 0; i < self.shown[s].count; i++) if ([self.shown[s][i].identifier isEqualToString:ident]) return [NSIndexPath indexPathForItem:(NSInteger)i inSection:(NSInteger)s];
+- (NSIndexPath *)indexPathOf:(NSString *)ident in:(MSBDSR18Slot *)slot {
+    for (NSUInteger s = 0; s < slot.shown.count; s++) for (NSUInteger i = 0; i < slot.shown[s].count; i++) if ([slot.shown[s][i].identifier isEqualToString:ident]) return [NSIndexPath indexPathForItem:(NSInteger)i inSection:(NSInteger)s];
     return nil;
 }
 static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selector(cellType)] && [sp cellType] == 6; }   // (6: PSSwitchCell)
@@ -408,10 +501,11 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
     return show;
 }
 // UICollectionViewDataSource / Delegate (our small list)
-- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)cv { return [self isResults:cv] ? (self.found.count ? 1 : 0) : (NSInteger)self.shown.count; }
+- (NSInteger)numberOfSectionsInCollectionView:(UICollectionView *)cv { return [self isResults:cv] ? (self.found.count ? 1 : 0) : (NSInteger)[self slotOf:cv].shown.count; }
 - (NSInteger)collectionView:(UICollectionView *)cv numberOfItemsInSection:(NSInteger)s {
     if ([self isResults:cv]) return s == 0 ? (NSInteger)self.found.count : 0;
-    return s < (NSInteger)self.shown.count ? (NSInteger)self.shown[s].count : 0;
+    NSArray<NSArray<PSSpecifier *> *> *shown = [self slotOf:cv].shown;
+    return s < (NSInteger)shown.count ? (NSInteger)shown[s].count : 0;
 }
 - (UICollectionViewCell *)collectionView:(UICollectionView *)cv cellForItemAtIndexPath:(NSIndexPath *)ip {
     return [cv dequeueConfiguredReusableCellWithRegistration:[self isResults:cv] ? self.resultReg : self.cellReg forIndexPath:ip item:[self rowAt:ip in:cv]];
@@ -424,27 +518,153 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
     if (sp) [self ask:sp rest:nil link:nil under:nil else:nil];
 }
 
-// Our rows in their groups; the footer's height from Apple's own rhythm (first group: Apple's gap less the space already after Apple's last
-// section; that space again after our last: the same sum as a gap per group).
+// Our rows in their groups, each group in its place.
 - (void)refreshRows {
     self.wide = [self twoColumns];
     self.rows = SRAllRows();
-    NSMutableArray *ids = [NSMutableArray array];
-    for (PSSpecifier *sp in self.rows) [ids addObject:sp.identifier];
-    NSMutableArray *shown = [NSMutableArray array];
-    for (NSArray<NSString *> *g in MSBDSR18Groups(ids)) {
-        NSMutableArray *rows = [NSMutableArray array];
-        for (NSString *i in g) for (PSSpecifier *sp in self.rows) if ([sp.identifier isEqualToString:i]) { [rows addObject:sp]; break; }
-        [shown addObject:rows];
+    [self putGroups];
+    if (self.results) [self refreshResults];
+}
+// Which groups go where: after Apple's sections as the list on screen has them (MSBDSR18Places), what is left at the end. A place keeps its object
+// (and its footer on screen) while its groups are the same, whatever number Apple's section has by now.
+- (void)putGroups {
+    [self hideAppleRow];
+    NSMutableDictionary<NSNumber *, NSMutableArray<PSSpecifier *> *> *by = [NSMutableDictionary dictionary];
+    for (PSSpecifier *sp in self.rows) {
+        NSNumber *g = @(MSBDSR18Group(sp.identifier));
+        if (!by[g]) by[g] = [NSMutableArray array];
+        [by[g] addObject:sp];
     }
-    self.shown = shown;
-    NSUInteger n = 0; for (NSArray *g in shown) n += g.count;
-    self.itemHeight = n ? n * self.rowHeight + shown.count * self.gap : 0;
-    [self.footer.list reloadData];
-    [self.footer.list.collectionViewLayout invalidateLayout];
+    BOOL can = !self.noPlaces && self.sections && SRLayoutIsOurs(self.sidebar.collectionViewLayout);
+    NSArray<NSNumber *> *rest = nil;
+    NSDictionary<NSNumber *, NSArray<NSNumber *> *> *at = MSBDSR18Places(can ? self.sections : nil, by.allKeys, &rest);
+    NSMutableArray<MSBDSR18Slot *> *places = [NSMutableArray array];
+    for (NSNumber *sec in [at.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        MSBDSR18Slot *slot = nil;
+        for (MSBDSR18Slot *o in self.places) if (o.key == at[sec].firstObject.integerValue) slot = o;
+        if (!slot) { slot = [MSBDSR18Slot new]; slot.key = at[sec].firstObject.integerValue; double up = 0, down = 0; MSBDSR18CardInsets(self.gap, self.gap / 2, self.gap / 2, &up, &down); slot.above = up; slot.below = down; }
+        slot.section = sec.integerValue;
+        [self slot:slot shows:at[sec] of:by];
+        [places addObject:slot];
+    }
+    for (MSBDSR18Slot *o in self.places) if (![places containsObject:o]) { o.footer.slot = nil; [o.footer.list reloadData]; o.footer = nil; }   // (gone: its footer shows nothing)
+    self.places = places;
+    [self slot:self.end shows:rest of:by];
+#if DEBUG
+    NSMutableString *say = [NSMutableString string];
+    for (MSBDSR18Slot *o in [self slots]) if (o.shown.count) [say appendFormat:@" %@: %lu cards, %.1f high;", o.section == NSNotFound ? @"end" : [NSString stringWithFormat:@"after section %ld", (long)o.section], (unsigned long)o.shown.count, o.height];
+    static NSString *said; if (![say isEqualToString:said ?: @""]) { said = say; SRLog([NSString stringWithFormat:@"places:%@ (Apple's rows: %@)", say, can ? @"known" : self.noPlaces ? @"given up" : MSBDSM18Why()]); }
+#endif
+    if (gSRInPass) return;   // (the layout and the highlight: right after the pass, -sidebarLaidOut)
+    [self askPass];
     [self applyItem];
     [self syncHighlight];
-    if (self.results) [self refreshResults];
+}
+// Apple's row whose page ours shows, without room while it is so (common/SidebarRows18.h MSBDSR18RowGoes): its place by its name in Settings' model,
+// as the list on screen has it. Changed outside a pass, the list is laid out again at once.
+- (void)hideAppleRow {
+    UICollectionViewLayout *lay = self.sidebar.collectionViewLayout;
+    NSInteger sec = 0, item = 0, count = 0;
+    NSString *name = self.apple[@"row"];
+    BOOL wanted = name != nil, ourRow = wanted && [self rowNamed:self.apple[@"ours"]] != nil;
+#if DEBUG
+    NSString *other = [[NSString stringWithContentsOfFile:@"/tmp/msbd-sidebar18-hide" encoding:NSUTF8StringEncoding error:NULL] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (other.length) { name = other; wanted = ourRow = YES; }
+#endif
+    MSBDSH18Row row = MSBDSH18_NONE;
+    if (wanted && !self.noPlaces && SRLayoutIsOurs(lay) && MSBDSR18RowPlace(self.sections, name, &sec, &item, &count) && MSBDSR18RowGoes(wanted, ourRow, self.keepsRow, item, count, MSBDSH18Corners()))
+        row = (MSBDSH18Row){sec, item, count};
+    if (lay == gSRFlatLayout && row.section == gSRFlat.section && row.item == gSRFlat.item && row.count == gSRFlat.count) return;
+    BOOL flips = lay != gSRFlatLayout || (row.section == NSNotFound) != (gSRFlat.section == NSNotFound);
+    gSRFlat = row; gSRFlatLayout = lay;
+    self.unroomed = 0;
+    if (flips) SRLog(row.section == NSNotFound ? [NSString stringWithFormat:@"Apple's row %@ has its room", name ?: @"(none of ours)"] : [NSString stringWithFormat:@"Apple's row %@ without room: section %ld, row %ld of %ld", name, (long)sec, (long)item, (long)count]);
+    if (!gSRInPass) [lay invalidateLayout];
+}
+- (BOOL)appleRowGone { return gSRFlat.section != NSNotFound && gSRFlatLayout && gSRFlatLayout == self.sidebar.collectionViewLayout; }
+// The row is on screen with its height still (made before it was to go): the list asks its rows again.
+- (void)unroom {
+    if (![self appleRowGone] || self.unroomed >= 4) return;
+    NSIndexPath *ip = [NSIndexPath indexPathForItem:gSRFlat.item inSection:gSRFlat.section];
+    if (!SRHasItem(self.sidebar, ip) || ![self.sidebar cellForItemAtIndexPath:ip] || [self.sidebar.collectionViewLayout layoutAttributesForItemAtIndexPath:ip].frame.size.height < 0.5) return;
+    self.unroomed++;
+    SRLog([NSString stringWithFormat:@"Apple's row still has its height: the list laid out again (%d)", self.unroomed]);
+    [self.sidebar.collectionViewLayout invalidateLayout];
+}
+- (void)slot:(MSBDSR18Slot *)slot shows:(NSArray<NSNumber *> *)groups of:(NSDictionary<NSNumber *, NSArray<PSSpecifier *> *> *)by {
+    NSMutableArray *shown = [NSMutableArray array];
+    for (NSNumber *g in groups) if (by[g].count) [shown addObject:by[g]];
+    slot.shown = shown;
+    slot.version++;
+    [self sizeSlot:slot];
+    MSBDSR18Footer *f = slot.footer;
+    if (f) { f.version = slot.version; [f.list reloadData]; [f.list.collectionViewLayout invalidateLayout]; [f setNeedsLayout]; }
+}
+// What a footer's height depends on.
+- (NSString *)measureOf:(MSBDSR18Slot *)slot {
+    NSMutableString *m = [NSMutableString stringWithFormat:@"%.1f %.1f %.1f %.1f %.1f", self.rowHeight, self.gap, slot.above, slot.below, self.sidebar.bounds.size.width];
+    for (NSArray *g in slot.shown) [m appendFormat:@" %lu", (unsigned long)g.count];
+    return m;
+}
+// The footer's height from Apple's own rhythm: the space above, our rows, a gap between two cards of ours, the space below; what our own list
+// answered for the same rows when it has laid them out before (larger text).
+- (void)sizeSlot:(MSBDSR18Slot *)slot {
+    if (slot == self.end) { slot.above = MAX(0, self.gap - self.tail); slot.below = self.tail; }   // (the list's own space after Apple's last section counts; again after ours)
+    NSUInteger n = 0; for (NSArray *g in slot.shown) n += g.count;
+    CGFloat h = n ? n * self.rowHeight + (slot.shown.count - 1) * self.gap + slot.above + slot.below : 0;
+    slot.height = n && [slot.laidOut isEqualToString:[self measureOf:slot]] ? slot.laidOutHeight : h;
+}
+static NSString *SRTaken(MSBDSR18Slot *o) { return [NSString stringWithFormat:@"%ld %ld %.1f;", (long)o.key, (long)o.section, o.height]; }
+// The list asked for its sections again (a public invalidation: it asks its section provider for each), when our footers in them are to change.
+- (void)askPass {
+    if (gSRInPass || !SRLayoutIsOurs(self.sidebar.collectionViewLayout)) return;
+    NSMutableString *want = [NSMutableString string];
+    for (MSBDSR18Slot *o in self.places) [want appendString:SRTaken(o)];
+    if ([want isEqualToString:self.passed ?: @""]) return;
+    [self.sidebar.collectionViewLayout invalidateLayout];
+}
+// Apple's rows by section, taken when the model and the list on screen agree. YES: known, and not as they were.
+- (BOOL)readSections {
+#if DEBUG
+    if (access("/tmp/msbd-sidebar18-atend", F_OK) == 0) return NO;
+#endif
+    if (!MSBD_SIDEBAR18_IN_PLACE || self.noPlaces) return NO;
+    NSArray<NSNumber *> *rows = SRRowsShown(self.sidebar);
+    self.askedModel = CFAbsoluteTimeGetCurrent();
+    NSArray<NSArray<NSString *> *> *now = MSBDSM18Sections();
+    if (MSBDSR18SameList(now, rows)) {
+        if ([now isEqualToArray:self.sections ?: @[]]) return NO;
+        self.sections = now;
+        return YES;
+    }
+    if (!self.sections || MSBDSR18SameList(self.sections, rows)) return NO;   // (the list has not followed the model yet: as it was)
+    SRLog([NSString stringWithFormat:@"the list and the model differ (%lu / %lu sections, %@)", (unsigned long)rows.count, (unsigned long)now.count, MSBDSM18Why()]);
+    self.sections = nil;
+    return YES;
+}
+// The list asks for one of its sections: ours after it, when there is one. Nothing here may touch the layout itself.
+- (void)pass:(NSInteger)s section:(NSCollectionLayoutSection *)sec {
+    CGFloat top = sec.contentInsets.top, bottom = sec.contentInsets.bottom;
+    if (s == 0) {
+        for (MSBDSR18Slot *o in self.places) o.dressed = NO;
+        self.passed = @"";
+        if ([self readSections]) [self putGroups]; else [self hideAppleRow];
+    } else if (s + 1 < (NSInteger)self.sections.count && top + bottom > 4 && top + bottom < 80) { self.gap = top + bottom; self.gapKnown = YES; }   // (not the last one's: the space after the list)
+    for (MSBDSR18Slot *o in self.places) if (o.section == s && o.shown.count) {
+        double up = 0, down = 0;
+        MSBDSR18CardInsets(self.gap, top, bottom, &up, &down);
+        if (fabs(up - o.above) >= 0.5 || fabs(down - o.below) >= 0.5) {
+            o.above = up; o.below = down; [self sizeSlot:o];
+            MSBDSR18Footer *f = o.footer;
+            if (f) dispatch_async(dispatch_get_main_queue(), ^{ [f.list.collectionViewLayout invalidateLayout]; });
+        }
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSCollectionLayoutBoundarySupplementaryItem *it in sec.boundarySupplementaryItems) if (![it.elementKind isEqualToString:kSRKindIn]) [items addObject:it];
+        [items addObject:[NSCollectionLayoutBoundarySupplementaryItem boundarySupplementaryItemWithLayoutSize:[NSCollectionLayoutSize sizeWithWidthDimension:[NSCollectionLayoutDimension fractionalWidthDimension:1] heightDimension:[NSCollectionLayoutDimension absoluteDimension:o.height]] elementKind:kSRKindIn alignment:NSRectAlignmentBottom]];
+        sec.boundarySupplementaryItems = items;
+        o.dressed = YES;
+        self.passed = [self.passed stringByAppendingString:SRTaken(o)];
+    }
 }
 // Our rows whose titles have the search text, after Apple's results.
 - (void)refreshResults {
@@ -471,7 +691,7 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
         UICollectionViewLayoutAttributes *aN = [lay layoutAttributesForItemAtIndexPath:[NSIndexPath indexPathForItem:n - 1 inSection:s]];
         if (!a0 || !aN) continue;
         if (s > 0 && !ref && a0.frame.size.height > 30 && a0.frame.size.height < 80) ref = a0;
-        if (s > 1 && prevLast && gap < 0) { CGFloat g = CGRectGetMinY(a0.frame) - CGRectGetMaxY(prevLast.frame); if (g >= 0 && g < 80) gap = g; }
+        if (!self.gapKnown && s > 1 && prevLast && gap < 0) { CGFloat g = CGRectGetMinY(a0.frame) - CGRectGetMaxY(prevLast.frame); if (g >= 0 && g < 80) gap = g; }
         prevLast = aN; last = aN;
     }
     if (ref) {
@@ -494,10 +714,11 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
 }
 // Our footer item in a list's layout (again when SwiftUI gave it a new layout or a new configuration), at our rows' height; none while none show.
 - (void)putItemInResults:(BOOL)res {
+    if (gSRInPass) return;   // (put in right after the pass: -sidebarLaidOut)
     UICollectionView *cv = res ? self.results : self.sidebar;
     if (![cv.collectionViewLayout isKindOfClass:[UICollectionViewCompositionalLayout class]]) return;
     UICollectionViewCompositionalLayout *lay = (UICollectionViewCompositionalLayout *)cv.collectionViewLayout;
-    CGFloat height = res ? self.resultsHeight : self.itemHeight;
+    CGFloat height = res ? self.resultsHeight : self.end.height;
     NSCollectionLayoutBoundarySupplementaryItem *mine = res ? self.resultsItem : self.item;
     UICollectionViewLayout *known = res ? self.resultsLayout : self.layout;
     UICollectionViewCompositionalLayoutConfiguration *c = lay.configuration;
@@ -519,38 +740,54 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
 }
 - (void)applyItem { [self putItemInResults:NO]; }
 - (void)applyResultsItem { [self putItemInResults:YES]; }
-- (UICollectionReusableView *)footerFor:(UICollectionView *)cv at:(NSIndexPath *)ip {
-    MSBDSR18Footer *f = (MSBDSR18Footer *)[cv dequeueReusableSupplementaryViewOfKind:kSRKind withReuseIdentifier:kSRKind forIndexPath:ip];
+// (a footer comes back for the same place, by its own name: scrolled away and back it still has its rows)
+- (UICollectionReusableView *)footerFor:(UICollectionView *)cv kind:(NSString *)kind at:(NSIndexPath *)ip {
+    BOOL res = cv == self.results && cv, whole = [kind isEqualToString:kSRKind];
+    MSBDSR18Slot *slot = nil;
+    if (!res && cv == self.sidebar) { if (whole) slot = self.end; else for (MSBDSR18Slot *o in self.places) if (o.section == ip.section) slot = o; }
+    MSBDSR18Footer *f = (MSBDSR18Footer *)[cv dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:whole ? kSRKind : SRReuse(slot.key) forIndexPath:ip];
     if (![f isKindOfClass:[MSBDSR18Footer class]]) return f;
-    BOOL res = cv == self.results && cv;
-    if (cv != self.sidebar && !res) return f;
     f.results = res;
-    if (res) self.resultsFooter = f; else self.footer = f;
+    BOOL same = !res && slot && f.slot == slot && f.version == slot.version && f.list.dataSource == self;
+    f.slot = slot;
+    f.version = slot.version;
+    if (res) self.resultsFooter = f; else slot.footer = f;
     f.list.dataSource = self;
     f.list.delegate = self;
-    [f.list reloadData];
-    [f.list.collectionViewLayout invalidateLayout];
     f.list.semanticContentAttribute = cv.semanticContentAttribute;   // (the same writing direction as the list it is in)
+    if (!same) { [f.list reloadData]; [f.list.collectionViewLayout invalidateLayout]; }
     if (!res) dispatch_async(dispatch_get_main_queue(), ^{ [self syncHighlight]; });
     return f;
 }
+- (BOOL)isIn { if (self.item) return YES; for (MSBDSR18Slot *o in self.places) if (o.dressed) return YES; return NO; }   // (a footer of ours in the list)
+- (void)footersAgain { for (MSBDSR18Slot *o in [self slots]) [o.footer.list.collectionViewLayout invalidateLayout]; }
 // Each layout pass of the sidebar: our cards at Apple's edges (they move with the window's size), our item still in its layout.
 - (void)sidebarLaidOut {
     UICollectionView *cv = self.sidebar;
     NSIndexPath *r = self.refRow;
     if (!r) {   // (attached before Apple's rows were there: measured now)
         [self measure];
-        if (self.refRow) { [self refreshRows]; [self.footer.list.collectionViewLayout invalidateLayout]; }
+        if (self.refRow) { [self refreshRows]; [self footersAgain]; }
     } else if (SRHasItem(cv, r)) {
         CGRect f = [cv.collectionViewLayout layoutAttributesForItemAtIndexPath:r].frame;
         double l = 0, t = 0;
         MSBDSR18Edges(CGRectGetMinX(f), CGRectGetMaxX(f), cv.bounds.size.width, &l, &t);
         if (f.size.width > 0 && (fabs(l - self.leading) >= 0.5 || fabs(t - self.trailing) >= 0.5)) {
             self.leading = l; self.trailing = t;
-            [self.footer.list.collectionViewLayout invalidateLayout];
+            [self footersAgain];
         }
     }
+    if (SRSplitOf(cv) && self.wide != [self twoColumns]) [self refreshRows];   // (known only once the list is in the window)
+    // (the places: Apple's rows not known yet; then every place's footer taken in the pass, else asked for again, and after some passes given up)
+    if (MSBD_SIDEBAR18_IN_PLACE && !self.sections && !self.noPlaces && SRLayoutIsOurs(cv.collectionViewLayout) && CFAbsoluteTimeGetCurrent() - self.askedModel > 0.3 && [self readSections]) [self refreshRows];
+    BOOL all = YES;
+    for (MSBDSR18Slot *o in self.places) if (!o.dressed && o.shown.count) all = NO;
+    if (all) self.missed = 0;
+    else if (++self.missed > 8 || !SRLayoutIsOurs(cv.collectionViewLayout)) { SRLog(@"places not taken by the list: all at the end"); self.noPlaces = YES; [self refreshRows]; }
+    else if (self.missed % 2 == 0) [self askPass];
     [self applyItem];
+    if (gSRFlatLayout != cv.collectionViewLayout) [self hideAppleRow];   // (SwiftUI gave the list another layout)
+    [self unroom];
     MSBDSR18Visit *v = self.visit;
     if (v && !v.page) [self endVisit:v back:YES];   // (our page is no more, however it went)
     else if (v) [self syncHighlight];
@@ -567,7 +804,7 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
             return;
         }
         SRHookViews(object_getClass(ds));
-        [cv registerClass:[MSBDSR18Footer class] forSupplementaryViewOfKind:kSRKind withReuseIdentifier:kSRKind];
+        SRRegister(cv);
         self.results = cv; self.resultsLayout = nil; self.resultsFooter = nil; self.resultsItem = nil; self.search = @"";
         SRLog([NSString stringWithFormat:@"search results %p (%@)", cv, NSStringFromClass(object_getClass(ds))]);
     }
@@ -584,7 +821,13 @@ static BOOL SRIsSwitch(PSSpecifier *sp) { return [sp respondsToSelector:@selecto
 // One visit at a time: a row of ours was asked for (a tap, a link) and its page is in the column until something else is. The highlight is not
 // switched step by step: it is worked out from the visit (-syncHighlight) after every change and on every layout pass of the sidebar, so it is
 // right again by itself when SwiftUI selects Apple's row on its own (after light / dark, for one).
-- (BOOL)twoColumns { UISplitViewController *sp = SRSplitOf(self.sidebar); return sp && !sp.collapsed; }
+- (BOOL)twoColumns {
+    UISplitViewController *sp = SRSplitOf(self.sidebar);
+    if (sp) return !sp.collapsed;
+    if (self.sidebar.window) return NO;   // (below: a list not in its window yet; its scene says how wide it will be)
+    for (UIScene *sc in [UIApplication sharedApplication].connectedScenes) if ([sc isKindOfClass:[UIWindowScene class]]) return ((UIWindowScene *)sc).traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
+    return NO;
+}
 // Where a row's page goes: the detail column's navigation; in one column the list's own.
 - (UINavigationController *)pageNav {
     if (![self twoColumns]) return SROwner(self.sidebar).navigationController;
@@ -701,7 +944,7 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
     if (SRSplitOf(self.sidebar) && self.wide != [self twoColumns]) [self refreshRows];   // (the list stays the same object: its rows look different in one column)
     UINavigationController *nav = [self pageNav];
     NSUInteger at = SRFirstOfOurs(nav);
-    if (at == NSNotFound) return;
+    if (at == NSNotFound) { [self sendOn:when]; return; }
     UIViewController *page = SROursIn(nav.viewControllers[at]);
     MSBDSR18Visit *v = self.visit;
     if ((v.page && v.page != page) || page == self.leaving) return;   // (another page of ours is on its way in, or this one on its way out)
@@ -734,21 +977,26 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
 // column (a tapped row is only lit for the moment), none of ours has it.
 - (void)syncHighlight {
     MSBDSR18Visit *v = self.visit;
-    UICollectionView *ours = self.footer.list, *apple = self.sidebar;
-    BOOL two = [self twoColumns];
-    NSIndexPath *mine = v && two ? [self indexPathOf:v.row] : nil;
-    for (NSIndexPath *ip in ours.indexPathsForSelectedItems) if (![ip isEqual:mine]) [ours deselectItemAtIndexPath:ip animated:!two];
-    if (!mine) return;
-    if (SRHasItem(ours, mine) && ![ours.indexPathsForSelectedItems containsObject:mine]) [ours selectItemAtIndexPath:mine animated:NO scrollPosition:UICollectionViewScrollPositionNone];
+    UICollectionView *apple = self.sidebar;
+    BOOL two = [self twoColumns], any = NO;
+    for (MSBDSR18Slot *slot in [self slots]) {
+        UICollectionView *ours = slot.footer.list;
+        NSIndexPath *mine = v && two ? [self indexPathOf:v.row in:slot] : nil;
+        if (mine) any = YES;
+        for (NSIndexPath *ip in ours.indexPathsForSelectedItems) if (![ip isEqual:mine]) [ours deselectItemAtIndexPath:ip animated:!two];
+        if (mine && SRHasItem(ours, mine) && ![ours.indexPathsForSelectedItems containsObject:mine]) [ours selectItemAtIndexPath:mine animated:NO scrollPosition:UICollectionViewScrollPositionNone];
+    }
+    if (!any) return;
     for (NSIndexPath *ip in apple.indexPathsForSelectedItems) { v.lent = ip; [apple deselectItemAtIndexPath:ip animated:NO]; }
 }
+- (BOOL)isGone:(NSIndexPath *)ip { return [self appleRowGone] && ip.section == gSRFlat.section && ip.item == gSRFlat.item; }
 // The visit is over. back: Apple's row gets the highlight it lent, when no other row of Apple's has it by now.
 - (void)endVisit:(MSBDSR18Visit *)v back:(BOOL)back {
     if (!v || v != self.visit) return;
     self.visit = nil;
     [self syncHighlight];
     UICollectionView *apple = self.sidebar;
-    if (back && [self twoColumns] && !apple.indexPathsForSelectedItems.count && SRHasItem(apple, v.lent)) [apple selectItemAtIndexPath:v.lent animated:NO scrollPosition:UICollectionViewScrollPositionNone];
+    if (back && [self twoColumns] && !apple.indexPathsForSelectedItems.count && SRHasItem(apple, v.lent) && ![self isGone:v.lent]) [apple selectItemAtIndexPath:v.lent animated:NO scrollPosition:UICollectionViewScrollPositionNone];
     self.lent = v.lent;
     SRLog([NSString stringWithFormat:@"%@ left%@", v.row, back ? @"" : @": a row of Apple's was tapped"]);
     // (its window was widened: SwiftUI drops a page opened in one column, and shows Apple's; opened again beside the list)
@@ -773,6 +1021,79 @@ static BOOL SROnScreenIn(UIViewController *vc, UINavigationController *nav) {
         SRLog(@"our page taken off Apple's");
         [n popToViewController:n.viewControllers[ours - 1] animated:NO];
     });
+}
+// ---- Apple's page whose row has no room (0478b) ----
+// A page of that class in a controller (SwiftUI's own around it looked into); its place among a navigation's pages, NSNotFound: not there.
+static UIViewController *SRPageIn(UIViewController *vc, Class c) {
+    if ([vc isKindOfClass:c]) return vc;
+    for (UIViewController *k in vc.childViewControllers) { UIViewController *p = SRPageIn(k, c); if (p) return p; }
+    return nil;
+}
+- (NSUInteger)placeOfApplePageIn:(UINavigationController *)nav {
+    Class c = self.apple[@"page"] ? NSClassFromString(self.apple[@"page"]) : Nil;
+    return nav && c ? [nav.viewControllers indexOfObjectPassingTest:^BOOL(UIViewController *vc, NSUInteger i, BOOL *stop) { return SRPageIn(vc, c) != nil; }] : NSNotFound;
+}
+// Apple's page is in the column with none of ours there (a link, a search result, Settings' memory of its last page): our page opened over it at its
+// row that opens Apple's page. In one column Back from ours leads to the list; a swipe back that uncovers Apple's page goes on to the list too.
+- (void)sendOn:(NSString *)when {
+    if (!self.apple || gSRInPass) return;
+    UINavigationController *nav = [self pageNav];
+    NSUInteger at = [self placeOfApplePageIn:nav];
+    if (at == NSNotFound) return;
+    UIViewController *page = SRPageIn(nav.viewControllers[at], NSClassFromString(self.apple[@"page"]));
+    BOOL ours = SRFirstOfOurs(nav) != NSNotFound || (self.visit && self.visit.nav == nav && self.visit.page);
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (nav.transitionCoordinator || (!ours && self.sentOn.count && fabs(now - self.sentOn.lastObject.doubleValue) < 1.0)) {   // (the column moves, a finger may still turn back; or it is on its way already)
+        if (self.looksAgain) return;
+        self.looksAgain = YES;
+        __weak MSBDSR18Sidebar *weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ weakSelf.looksAgain = NO; [weakSelf sendOn:when]; });
+        return;
+    }
+    if (!ours && page && page == self.sentPage && ![self twoColumns] && [self appleRowGone]) {
+        SRLog(@"Apple's page uncovered in one column: to the list");
+        [nav popToRootViewControllerAnimated:NO];
+        return;
+    }
+    if (!self.sentOn) self.sentOn = [NSMutableArray array];
+    [self.sentOn filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSNumber *t, id b) { return now - t.doubleValue < MSBD_SR18_SEND_ON_WITHIN && t.doubleValue <= now; }]];
+    MSBDSR18Way way = MSBDSR18WayFor([self appleRowGone], ours, (int)self.sentOn.count);
+    if (way == MSBDSR18Stay) return;
+    PSSpecifier *row = [self rowNamed:self.apple[@"ours"]];
+    if (way == MSBDSR18GiveUp || !row) { [self keepAppleRow:[NSString stringWithFormat:@"sent on %lu times", (unsigned long)self.sentOn.count]]; return; }
+    [self.sentOn addObject:@(now)];
+    self.sentPage = page;
+    NSString *rest = self.appleRest.length && now - self.appleRestAt < 5 ? [NSString stringWithFormat:@"%@/%@", self.apple[@"path"], self.appleRest] : self.apple[@"path"];
+    self.appleRest = nil;
+    SRLog([NSString stringWithFormat:@"Apple's page %@ (%@): on to %@, %@", self.apple[@"page"], when, self.apple[@"ours"], rest]);
+    __weak MSBDSR18Sidebar *weakSelf = self;
+    [self ask:row rest:rest link:@{} under:page else:^{ [weakSelf keepAppleRow:@"no column for our page"]; }];
+}
+- (void)keepAppleRow:(NSString *)why {
+    if (self.keepsRow) return;
+    self.keepsRow = YES;
+    SRLog([NSString stringWithFormat:@"Apple's row stays from now on: %@", why]);
+    [self hideAppleRow];
+}
+// A link with a rest reaches Apple's page: for the one that is sent on, the rest goes along. NO: the page follows it itself (the page our row opened).
+- (BOOL)takesLinkOf:(UIViewController *)page path:(NSString *)path {
+    if (![self appleRowGone] || !path.length) return NO;
+    UINavigationController *nav = [self pageNav];
+    NSUInteger ours = SRFirstOfOurs(nav), at = NSNotFound;
+    for (NSUInteger i = 0; i < nav.viewControllers.count && at == NSNotFound; i++) if (SRPageIn(nav.viewControllers[i], [page class]) == page) at = i;
+    if (ours != NSNotFound && (at == NSNotFound || at > ours)) return NO;
+    self.appleRest = path; self.appleRestAt = CFAbsoluteTimeGetCurrent();
+    MSBDSR18Visit *v = self.visit;
+    if (v.page && [v.row isEqualToString:self.apple[@"ours"]] && CFAbsoluteTimeGetCurrent() - v.began < 3) {   // (on its way already: the rest after it)
+        NSString *rest = [NSString stringWithFormat:@"%@/%@", self.apple[@"path"], path];
+        self.appleRest = nil;
+        [self forwardLink:@{} rest:rest to:v.page attempt:0];
+    } else if (v.page) {   // (under another page of ours: a new wish)
+        PSSpecifier *row = [self rowNamed:self.apple[@"ours"]];
+        self.appleRest = nil;
+        if (row) [self ask:row rest:[NSString stringWithFormat:@"%@/%@", self.apple[@"path"], path] link:@{} under:nil else:nil];
+    } else { __weak MSBDSR18Sidebar *weakSelf = self; dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf sendOn:@"its link"]; }); }
+    return YES;
 }
 // Our page is off the screen: over when it is out of the column (Back in one column, the edge swipe, SwiftUI's own new page); a page opened from
 // ours on top of it, or the whole column off screen, is not the end.
@@ -806,9 +1127,10 @@ static void SRHookViews(Class c) {
     SEL sel = @selector(collectionView:viewForSupplementaryElementOfKind:atIndexPath:);
     SRHook(c, sel, ^id(IMP *was) {
         return ^UICollectionReusableView *(id self, UICollectionView *cv, NSString *kind, NSIndexPath *ip) {
-            if (![kind isEqualToString:kSRKind]) return ((UICollectionReusableView *(*)(id, SEL, id, id, id))*was)(self, sel, cv, kind, ip);
-            if (gSR && cv && (cv == gSR.sidebar || cv == gSR.results)) return [gSR footerFor:cv at:ip];
-            return [cv dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:kind forIndexPath:ip];   // (an old list: an empty one)
+            BOOL one = [kind isEqualToString:kSRKindIn];
+            if (!one && ![kind isEqualToString:kSRKind]) return ((UICollectionReusableView *(*)(id, SEL, id, id, id))*was)(self, sel, cv, kind, ip);
+            if (gSR && cv && (cv == gSR.sidebar || cv == gSR.results)) return [gSR footerFor:cv kind:kind at:ip];
+            return [cv dequeueReusableSupplementaryViewOfKind:kind withReuseIdentifier:one ? SRReuse(0) : kind forIndexPath:ip];   // (an old list: an empty one)
         };
     });
 }
@@ -816,7 +1138,7 @@ static void SRHookTap(Class c) {
     SEL sel = @selector(collectionView:didSelectItemAtIndexPath:);
     SRHook(c, sel, ^id(IMP *was) {
         return ^void(id self, UICollectionView *cv, NSIndexPath *ip) {
-            if (gSR && cv == gSR.sidebar) [gSR appleRowTapped];
+            if (gSR && cv && (cv == gSR.sidebar || cv == gSR.results)) [gSR appleRowTapped];   // (a search result of Apple's too: the page it is on may lie under ours)
             ((void (*)(id, SEL, id, id))*was)(self, sel, cv, ip);
         };
     });
@@ -845,6 +1167,69 @@ static void SRHookGone(Class c) {
 
 static __weak UICollectionView *gSRRefused;   // (a list that is not as expected: said once)
 static void SRAttach(UICollectionView *cv);
+// ---- the sections of Settings' list, as its layout asks for them (0478) ----
+// Where the list's layout is made, our block goes around its section provider: the section comes from Settings' own, and a footer of ours is
+// added to it when it is one a group of ours comes after. Every other layout of Settings made so passes through as it is.
+@interface MSBDSR18LayoutRef : NSObject
+@property (nonatomic, weak) UICollectionViewLayout *layout;
+@end
+@implementation MSBDSR18LayoutRef
+@end
+static const void *kSRLayoutOurs = &kSRLayoutOurs;
+static BOOL SRLayoutIsOurs(UICollectionViewLayout *lay) { return lay && objc_getAssociatedObject(lay, kSRLayoutOurs) != nil; }
+static BOOL SRIsPrimaryList(UICollectionView *cv) { id ds = cv.dataSource; return ds && strstr(object_getClassName(ds), "PrimarySettingsListItemIdentifier") != NULL; }
+static NSArray<NSNumber *> *SRRowsShown(UICollectionView *cv) {   // (the data source's own answer: inside a pass the list itself is not to be asked)
+    id<UICollectionViewDataSource> ds = cv.dataSource;
+    if (![ds respondsToSelector:@selector(numberOfSectionsInCollectionView:)] || ![ds respondsToSelector:@selector(collectionView:numberOfItemsInSection:)]) return @[];
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSInteger s = 0, n = [ds numberOfSectionsInCollectionView:cv]; s < n && s < 64; s++) [rows addObject:@([ds collectionView:cv numberOfItemsInSection:s])];
+    return rows;
+}
+static void SRPass(UICollectionViewLayout *lay, NSInteger s, NSCollectionLayoutSection *sec) {
+    if (![NSThread isMainThread] || !lay || SRHeld()) return;
+    UICollectionView *cv = lay.collectionView;
+    if (!cv) return;
+    gSRInPass = YES;
+    // (Settings' list, asking for the first time: ours in from its first picture on, checked as ever; not while another list has ours in use)
+    if (s == 0 && cv != gSR.sidebar && cv != gSRRefused && !(gSR.sidebar && SRIsSidebar(gSR.sidebar)) && SRIsPrimaryList(cv)) {
+        SRLog(@"sidebar found (its first pass)");
+        static BOOL asked = NO;   // (the parts hand their rows over on the first turn, which can be after this list is on screen: asked for now)
+        if (!asked) { asked = YES; [[NSNotificationCenter defaultCenter] postNotificationName:@"MSBDSidebar18NeedsRows" object:nil]; }
+        SRAttach(cv);
+        if (gSR.sidebar == cv) dispatch_async(dispatch_get_main_queue(), ^{ SRListLaidOut(cv); });
+    }
+    if (sec && cv == gSR.sidebar) [gSR pass:s section:sec];
+    gSRInPass = NO;
+}
+static UICollectionViewCompositionalLayoutSectionProvider SRAround(UICollectionViewCompositionalLayoutSectionProvider was, MSBDSR18LayoutRef *ref) {
+    return ^NSCollectionLayoutSection *(NSInteger s, id<NSCollectionLayoutEnvironment> env) {
+        NSCollectionLayoutSection *sec = was(s, env);
+        SRPass(ref.layout, s, sec);
+        return sec;
+    };
+}
+static void SRHookLayoutMade(void) {
+    Class c = objc_getClass("UICollectionViewCompositionalLayout");
+    SEL one = @selector(initWithSectionProvider:), two = @selector(initWithSectionProvider:configuration:);
+    if (!MSBDG18Types(c, one, "@", @[@"@?"]) || !MSBDG18Types(c, two, "@", @[@"@?", @"@"])) { SRLog(@"the layout's inits are not as expected: our rows at the end"); return; }
+    SRHook(c, one, ^id(IMP *was) {
+        return ^id(id self, UICollectionViewCompositionalLayoutSectionProvider provider) {
+            MSBDSR18LayoutRef *ref = [MSBDSR18LayoutRef new];
+            UICollectionViewLayout *lay = ((id (*)(id, SEL, id))*was)(self, one, provider ? SRAround(provider, ref) : nil);
+            if (lay && provider) { ref.layout = lay; objc_setAssociatedObject(lay, kSRLayoutOurs, ref, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            return lay;
+        };
+    });
+    SRHook(c, two, ^id(IMP *was) {
+        return ^id(id self, UICollectionViewCompositionalLayoutSectionProvider provider, id configuration) {
+            MSBDSR18LayoutRef *ref = [MSBDSR18LayoutRef new];
+            UICollectionViewLayout *lay = ((id (*)(id, SEL, id, id))*was)(self, two, provider ? SRAround(provider, ref) : nil, configuration);
+            if (lay && provider) { ref.layout = lay; objc_setAssociatedObject(lay, kSRLayoutOurs, ref, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+            return lay;
+        };
+    });
+}
+
 // A list of Settings laid out (every SwiftUI list comes here: the shared method).
 static void SRListLaidOut(UICollectionView *cv) {
     if (!gSR) return;
@@ -875,9 +1260,13 @@ static void SRAttach(UICollectionView *cv) {
     SRHookLayout(object_getClass(cv));
     SRHookGone(pl);
     if (!gSR) gSR = [MSBDSR18Sidebar new];
-    gSR.sidebar = cv; gSR.layout = nil; gSR.footer = nil; gSR.refRow = nil;
-    [cv registerClass:[MSBDSR18Footer class] forSupplementaryViewOfKind:kSRKind withReuseIdentifier:kSRKind];
-    [gSR measure];
+    gSR.sidebar = cv; gSR.layout = nil; gSR.refRow = nil;
+    for (MSBDSR18Slot *o in [gSR slots]) o.footer = nil;
+    gSR.apple = MSBDSidebar18AppleRow();
+    gSR.places = @[]; gSR.sections = nil; gSR.passed = nil; gSR.missed = 0; gSR.noPlaces = NO; gSR.askedModel = 0;
+    SRRegister(cv);
+    if (!gSRInPass) [gSR measure];   // (in the list's first pass: right after it, -sidebarLaidOut)
+    if ([gSR readSections]) SRLog(@"Apple's rows known");
     [gSR refreshRows];
     SRSetLive(1, YES, [NSString stringWithFormat:@"%@, data source %@, %@", NSStringFromClass(object_getClass(cv)), NSStringFromClass(object_getClass(ds)), [gSR twoColumns] ? @"two columns" : @"one column"]);
     SRLog([NSString stringWithFormat:@"sidebar %p: %lu rows of ours, row %.1f, gap %.1f", cv, (unsigned long)gSR.rows.count, gSR.rowHeight, gSR.gap]);
@@ -911,7 +1300,7 @@ static void SRLook(NSString *when, BOOL last) {
         }
         if (best) { SRLog([NSString stringWithFormat:@"sidebar found (%@)", when]); SRAttach(best); }
     }
-    BOOL inUse = gSR.sidebar && gSR.item && SRHoldsList(gSR.sidebar);
+    BOOL inUse = gSR.sidebar && [gSR isIn] && SRHoldsList(gSR.sidebar);
     int place = MSBDSR18PlaceAfter(gSRLive, inUse, last && gSRSplit);
     [gSR takeStock:when];
     if (place != gSRLive) SRSetLive(place, NO, [NSString stringWithFormat:@"%@, %@", when, gSRSplit.collapsed ? @"one column" : @"two columns"]);
@@ -934,7 +1323,46 @@ static void SRPlaceDoubt(void) {
     dispatch_async(dispatch_get_main_queue(), ^{ SRLookSeries(@"General asked", @[@0.3, @1.0]); });
 }
 
+// ---- Apple's row whose page ours shows: asked again, and Apple's page watched (0478b) ----
+// Our page is the place for Apple's or not any more (StatusBarSettingsRow.x says when to look): Apple's row goes, or is back at once.
+__attribute__((visibility("hidden"))) void MSBDSidebar18Recheck(void) {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ MSBDSidebar18Recheck(); }); return; }
+    if (!gSR.sidebar) return;
+    gSR.apple = MSBDSidebar18AppleRow();
+    [gSR hideAppleRow];
+    if (gSR.apple) [gSR sendOn:@"looked again"];
+}
+// Apple's page class, once its bundle is loaded: seen as it comes up, and the rest of a link to it. (Without these the page is still found in the
+// column after it is up: SRLook, -takeStock:.)
+__attribute__((visibility("hidden"))) void MSBDSidebar18WatchPage(Class c) {
+    SEL will = @selector(viewWillAppear:), url = @selector(handleURL:withCompletion:);
+    if (!c || SRHeld() || !MSBDG18Root()) return;
+    if (MSBDG18Types(c, will, "v", @[@"B"])) SRHook(c, will, ^id(IMP *was) {
+        return ^void(UIViewController *self, BOOL animated) {
+            ((void (*)(id, SEL, BOOL))*was)(self, will, animated);
+            dispatch_async(dispatch_get_main_queue(), ^{ [gSR sendOn:@"it came up"]; });
+        };
+    });
+    if (MSBDG18Types(c, url, "v", @[@"@", @"@?"])) SRHook(c, url, ^id(IMP *was) {
+        return ^void(UIViewController *self, NSDictionary *link, void (^completion)(void)) {
+            NSString *path = [link isKindOfClass:[NSDictionary class]] ? link[@"path"] : nil;
+            if ([path isKindOfClass:[NSString class]] && [gSR takesLinkOf:self path:path]) { if (completion) completion(); return; }
+            ((void (*)(id, SEL, id, id))*was)(self, url, link, completion);
+        };
+    });
+}
+
 // ---- start (iPadOS 18's SwiftUI root only) ----
+// From the constructor: Settings makes its row providers and its list's layout before our start below (the runtime's calls only, nothing of UIKit's).
+__attribute__((visibility("hidden"))) void MSBDSidebar18Early(void) {
+    static BOOL early = NO;
+    if (early || !MSBD_SIDEBAR18_IN_PLACE || !MSBDG18Root() || SRHeld()) return;
+    early = YES;
+    if (MSBDSM18Start()) {
+        SRHookLayoutMade();
+        if (!MSBDSH18Start(SRHook, SRFlatIn)) SRLog(@"the layout's calls are not as expected: Apple's rows keep their room");
+    } else SRLog([NSString stringWithFormat:@"no places: %@", MSBDSM18Why()]);
+}
 __attribute__((visibility("hidden"))) void MSBDSidebar18Start(void) {
     static BOOL started = NO;
     if (started || !MSBDG18Root()) return;

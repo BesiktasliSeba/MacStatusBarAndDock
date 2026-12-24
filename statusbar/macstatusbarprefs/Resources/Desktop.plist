@@ -8,7 +8,9 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>Keep Folders on Top: in Finder windows sorted by name, folders come before files, as on a Mac.</string>
+			<string>Keep Folders on Top: in Finder windows sorted by name, folders come before files, as on a Mac.
+
+Install Anyway: Finder can also install an app made for a newer iPadOS or for another iPad model, after asking you. It may not open.</string>
 			<key>id</key>
 			<string>FINDER_GROUP</string>
 			<key>label</key>
@@ -45,6 +47,22 @@
 			<string>finderFoldersOnTop</string>
 			<key>label</key>
 			<string>Keep Folders on Top</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar.finder.pref</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>FINDER_INSTALL_ANYWAY</string>
+			<key>key</key>
+			<string>finderInstallAnyway</string>
+			<key>label</key>
+			<string>Install Anyway</string>
 		</dict>
 		<dict>
 			<key>cell</key>

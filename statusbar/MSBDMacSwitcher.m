@@ -149,6 +149,7 @@ static void DMMSWKeysRefresh(void);
 #include "MSWSlideMath.h"   // (the slide's arithmetic: the spring, its speed, the slot a taken slide goes to -- plain C, tools/test-mswslide.sh)
 #include "MSWKept.h"        // (the desktops kept while it is off and what of them comes back -- plain Foundation, tools/test-mswkept.sh)
 #include "MSWEngineRecords.h"   // (the window records across an engine change -- plain Foundation, tools/test-mswenginerecords.sh)
+#include "../common/HiddenApps.h"   // (D54: the hidden and locked apps, one rule)
 #include "../common/MotionFeel.h"   // (a let-go's speed into the spring back, the drag link's lowest rate -- plain C, tools/test-motionfeel.sh)
 #include "MSWAppDesk.h"     // (where an app opens when its windows are on other desktops -- plain Foundation, tools/test-mswappdesk.sh)
 #include "SMLaunchAlone.h"   // (a launch from the Home Screen leaves the current desktop's windows that are not on screen away -- plain Foundation, tools/test-smlaunchalone.sh)
@@ -1157,6 +1158,17 @@ static NSArray *DMMSWWindowSet(NSInteger did) {
     for (NSString *b in gMSWWinDesk) if (gMSWWinDesk[b].integerValue == did && MSWRecordIsWindowHere(b, appsOnly)) [a addObject:b];
     return [a sortedArrayUsingSelector:@selector(compare:)];
 }
+// (D54: iPadOS 18 covers a locked or hidden app with its own question as soon as it is left; a picture we kept of its window, or of a desktop it is
+//  on, would still show what is in it. Such pictures go before a desktop is drawn or slid in: it is drawn from its parts then, with that app's card.
+//  Nothing to do on iPadOS 15 to 17 and for a person who locks no app. The lists not readable: every app's go, common/HiddenApps.h.)
+static void DMMSWDropProtectedPictures(void) {
+    if (!gMSWShots.count && !gMSWWinShots.count) return;
+    BOOL (^has)(NSArray *) = ^BOOL(NSArray *keys) { for (NSString *k in keys) if (!MSBDAppPictureAllowed(DMSMKeyBundle(k) ?: k)) return YES; return NO; };
+    NSUInteger desks = 0, windows = 0;
+    for (NSString *k in gMSWWinShots.allKeys) if (has(@[k])) { [gMSWWinShots removeObjectForKey:k]; windows++; }
+    for (NSNumber *d in gMSWShots.allKeys) if (has(gMSWShotSet[d]) || has(DMMSWWindowSet(d.integerValue))) { [gMSWShots removeObjectForKey:d]; [gMSWShotSet removeObjectForKey:d]; desks++; }
+    if (desks || windows) DMLog([NSString stringWithFormat:@"[macswitcher] kept pictures let go (locked or hidden apps): %lu desktops, %lu windows", (unsigned long)desks, (unsigned long)windows]);
+}
 static void DMMSWSave(void) {
     gMSWDesksDirty = NO;
     DMMSWM();
@@ -1761,10 +1773,13 @@ static void DMMSWRelaunchAt(NSString *b, BOOL afterMWClose) {
     gMSWRelaunching[b] = @(CACurrentMediaTime() + 8.0);
     BOOL placed = !CGRectIsNull(f) && f.size.width > 100 && f.size.height > 100;
     DMEngine e = DMActiveEngine();
+    // (the window is this desktop's still -- the Mac Switcher kept it while its app was gone: its place is the app's remembered frame on every
+    //  engine, which Zetsu's and MilkyWay4's adoption and Aerial's cascade (3.0 and 5.x, DMAerialOpeningFor) open it at. Only Zetsu and MilkyWay4
+    //  had it: Aerial's opened at a new window's place, the app's exit having forgotten where its window was)
+    if (placed) { if (!gLastWindowFrames) gLastWindowFrames = [NSMutableDictionary dictionary]; gLastWindowFrames[b] = [NSValue valueWithCGRect:f]; }
     if (e == DMEngineZetsu || e == DMEngineMilkyWay) {
         // (Zetsu / MilkyWay4: the engine's own launch makes the window, placed at its frame when it appears -- the place it is given as the app's
         //  remembered frame, which their adoption takes. DMLaunchIntoTile is Aerial's: under Zetsu nothing opened, iPad 2 7 Oct.)
-        if (placed) { if (!gLastWindowFrames) gLastWindowFrames = [NSMutableDictionary dictionary]; gLastWindowFrames[b] = [NSValue valueWithCGRect:f]; }
         if (e == DMEngineZetsu) DMZetsuLaunch(b);
         else if (afterMWClose) { NSString *bb = [b copy]; DMMSWAfter(0.4, ^{ DMLaunchAsWindow(bb); }); }   // (once MilkyWay's close is through)
         else DMLaunchAsWindow(b);
@@ -3127,6 +3142,7 @@ static void DMMSWBringBackAt(BOOL start, BOOL startSM) {
 // A window without a picture, where it is (f): a dark card with its app's icon (nil: too small to show).
 static UIView *DMMSWIconCard(NSString *bundle, CGRect f) {
     if (f.size.width < 40.0 || f.size.height < 40.0) return nil;
+    if ([MSBDSystemHiddenApps() containsObject:bundle]) return nil;   // (D54: a hidden app has no card either)
     UIView *card = [[UIView alloc] initWithFrame:f];
     card.userInteractionEnabled = NO;
     card.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.92];
@@ -3144,6 +3160,7 @@ static UIView *DMMSWIconCard(NSString *bundle, CGRect f) {
 // An away desktop drawn from its parts, when its picture is stale (windows moved onto it by a remove, or one closed while away): the wallpaper
 // and each of its windows' own pictures at their places, back to front. b: the screen in root coordinates.
 static UIView *DMMSWComposedDesktop(NSInteger did, CGRect b) {
+    DMMSWDropProtectedPictures();
     if (DMSMEngine()) return DMMSWSMComposedDesktop(did, b);   // (Stage Manager: its window cards' pictures, MacSwitcherSM.h)
     DMMSWWallLazy();
     UIView *c = [[UIView alloc] initWithFrame:b];
@@ -3183,6 +3200,7 @@ static UIView *DMMSWComposedDesktop(NSInteger did, CGRect b) {
 // windows, made once the slide is up: DMMSWSlShared), and its windows' own pictures where they were (when it was left in this shape). Stage
 // Manager: its own pictures (MacSwitcherSM.h); none yet: the wallpaper.
 static UIView *DMMSWDeskPicture(NSUInteger i, CGRect b) {
+    DMMSWDropProtectedPictures();
     if (i >= gMSWDesks.count) return nil;
     NSInteger did = gMSWDesks[i].integerValue;
     UIView *pic = DMSMEngine() ? DMMSWSMDeskPicture(did, b) : nil;
@@ -3350,6 +3368,7 @@ static CGFloat DMMSWStripLayout(CGRect b, NSUInteger count, BOOL withPlus, NSMut
 // The strip: the desktops (the current one live, the others as they were left) and "+". Made for root (on screen; b its bounds) and returned
 // (the caller adds it); its places and views are kept in gMSWDeskRects / gMSWDeskClips / gMSWDeskLabels / gMSWXViews / gMSWPlusRect.
 static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {
+    DMMSWDropProtectedPictures();   // (built again while the view is open: a window that landed on a desktop is in that desktop's picture)
     NSMutableArray<NSValue *> *rects = [NSMutableArray array];
     CGRect plusRect = CGRectNull;
     // (desktops with every engine: DMMSWDesktopsHere is NO only while the Mac Switcher is off -- the desktop on screen alone then, and no "+")
@@ -3817,6 +3836,7 @@ static void DMMSWOpenNow(NSString *why) {
     if ((DMSwitcherVisible() && !DMMSWGestureGrace()) || DMCoverSheetShown() || gMSWSwitching || gMSWTrack >= 2) { DMLog(@"[macswitcher] not opened: the App Switcher or the Lock Screen is up, or a desktop is sliding in"); return; }
     UIWindow *w = DMMSWLayer();
     if (!w) return;
+    DMMSWDropProtectedPictures();
     // (1.8.8.1: a name or a sticky note being typed ends first, its typing kept: the view's layer is above the typing window, its keyboard would be under it)
     DMDesktopTypingEnd(@"the Mac Switcher opens");
     // (1.8.8.2 B71: every menu of ours goes as the view opens, as Mission Control closes an open menu on a Mac: a menu, panel or question, and the
@@ -7900,7 +7920,8 @@ static CGRect gRStripDragFrom;                                   // ... its engi
 static MSBDRRect gRStripDragBand; static BOOL gRStripDragRight;  // ... the drop zone's band as the drag began
 static CGSize gRStripDragScreen;                                 // ... for this shape of the screen (a turn during the drag: the new shape's band)
 static BOOL gRStripDragCovers = NO;                              // ... it lay over the cards at its last move
-static CFTimeInterval gRStripDragAt;                             // ... when it last moved (a drag with no end call, its window closed meanwhile, is let go)
+static __weak UIGestureRecognizer *gRStripDragG;                 // ... its recognizer: the drag lives as long as this one tracks its touch (DMRStripDragLetGo)
+static CFTimeInterval gRStripDragAt;                             // ... when it last moved
 static BOOL gRStripDropTarget = NO;                              // a window drag is over the drop zone: out over the windows, a slot open at the top
 static int gRStripGapAt = -1;                                    // the slot open among the cards (-1 none)
 static __weak UIView *gRStripDropTakenWin; static CFTimeInterval gRStripDropTakenAt;   // (the last drop taken: the same drag's second end call skips its snap too)
@@ -8047,8 +8068,13 @@ static BOOL DMRStripPictureAsync(UIView *v, double k, void (^done)(UIView *pic, 
     return YES;
 }
 static void DMRStripCardRefresh(NSString *k);   // (below, with the cards)
+// (1.9.4: a card shows no picture of an app locked or hidden with Face ID, only its icon: iPadOS asks before it shows the app. None is asked for, one
+//  that comes late is not kept, and one of an app locked since goes before its card is drawn -- and from a card already there, DMRStripTick.)
+static BOOL DMRStripPicAllowed(NSString *k) { return [k hasPrefix:@"nw:"] || MSBDAppPictureAllowed(DMSMKeyBundle(k) ?: k); }   // (nw: a window of ours)
+static void DMRStripPicForget(NSString *k) { [gRStripPics removeObjectForKey:k]; [gRStripPicAt removeObjectForKey:k]; }
 static void DMRStripPicture(UIView *stage, NSString *k, NSString *why) {
     if (!stage || !k.length || [gRStripPicAsking containsObject:k] || DMTestFlag("/tmp/msb-rstrip-nopics")) return;
+    if (!DMRStripPicAllowed(k)) { DMRStripPicForget(k); return; }
     CGSize sc = [UIScreen mainScreen].bounds.size;
     CGRect bb = stage.bounds;
     double scale = MSBDRStripPicScale(bb.size.width, bb.size.height, MSBDRStripCardW(sc.width, sc.height), MSBDRStripCardH(sc.width, sc.height));
@@ -8059,7 +8085,7 @@ static void DMRStripPicture(UIView *stage, NSString *k, NSString *why) {
     BOOL asked = DMRStripPictureAsync(stage, scale, ^(UIView *pic, double ms) {
         [gRStripPicAsking removeObject:k2];
         if (!pic) { static int told = 0; if (told++ < 3) DMLog([NSString stringWithFormat:@"[recentstrip] %@: no picture of its window (%@, %.1f ms)", k2, why2, ms]); return; }
-        if (!DMRStripOn()) return;
+        if (!DMRStripOn() || !DMRStripPicAllowed(k2)) return;
         if (!gRStripPics) gRStripPics = [NSMutableDictionary dictionary];
         if (!gRStripPicAt) gRStripPicAt = [NSMutableDictionary dictionary];
         UIView *old = gRStripPics[k2];
@@ -8455,6 +8481,7 @@ static DMRStripCard *DMRStripCardFor(NSString *k) {
 // A card's picture: the window's picture as its picture layer's contents (none yet: the tinted card with the icon).
 static void DMRStripCardPicture(DMRStripCard *c) {
     NSArray<DMNativeWindow *> *members = DMRStripIsNativeKey(c.key) ? gRStripGroups[c.key] : nil;
+    if (!members && gRStripPics[c.key] && !DMRStripPicAllowed(c.key)) DMRStripPicForget(c.key);
     UIView *p = gRStripPics[members ? DMRStripNativePicKey(members.firstObject) : c.key];
     id contents = p.layer.contents;
     if (c.pic.layer.contents != contents) c.pic.layer.contents = contents;
@@ -8498,6 +8525,9 @@ static void DMRStripCardRefresh(NSString *k) {   // (a picture came: its card sh
     if ([k hasPrefix:@"nw:"]) { for (NSString *ck in gRStripGroups) { DMRStripCard *g = gRStripCards[ck]; if (g) DMRStripCardPicture(g); } return; }
     DMRStripCard *c = gRStripCards[k];
     if (c) DMRStripCardPicture(c);
+}
+static void DMRStripDropProtected(void) {   // (an app locked while its card shows a picture: the card keeps its icon)
+    for (NSString *k in gRStripPics.allKeys) if (!DMRStripPicAllowed(k)) { DMRStripPicForget(k); DMRStripCardRefresh(k); }
 }
 // The strip's offset of a card while away: past its side's edge (Reduce Motion: a fade, with the tiny scale).
 static CGAffineTransform DMRStripAway(void) {
@@ -8880,6 +8910,7 @@ static void DMRStripShowAs(MSBDRStripShow show, NSString *why) {
             MSBAnimate(kMSBDRStripAsideTime, 0, 0, UIViewAnimationOptionCurveEaseIn | UIViewAnimationOptionBeginFromCurrentState, ^{ c.transform = DMRStripAway(); if (MSBReduceMotion()) c.alpha = 0.0; }, ^(BOOL f) {
                 if (--left || gRStripShown != MSBDRStripHidden) return;
                 if (!DMRStripHandleWanted()) w.hidden = YES;   // (the handle alone keeps it up)
+                if (!w.hidden && MSBReduceMotion()) return;   // (faded, not moved off the screen: they stay faded while the handle keeps the window up)
                 for (DMRStripCard *x in cards) if (!x.landing && !x.going) x.alpha = 1.0;
             });
         return;
@@ -8987,6 +9018,9 @@ static BOOL DMRStripCoveredNow(BOOL laid) {
 }
 // The card's place on the screen as laid out (a flight's end or start).
 static CGRect DMRStripCardScreenRect(DMRStripCard *c) { return c ? DMRStripCGRect(c.screenRect) : CGRectNull; }
+// A window coming back grows out of its card: one on the screen, landed and seen. A card being dragged out waits hidden in its old slot, under the
+// others' new places: a Dock tap on its app meanwhile grew the window out of there (B106).
+static BOOL DMRStripGrowsFromCard(DMRStripCard *c) { return MSBDRStripGrowsOut(c && c.superview && !c.going && c.alpha > 0.01, gRStripShown != MSBDRStripHidden, c.landing); }
 // The place of a minimize's or a way back's flight (StatusBar.x DMMinimizedTransform asks this first, for both): a window going into the strip
 // flies into the slot it takes in the list as it is now (laid out at once, the others making room; past the cap into the last slot, *faded); a
 // window coming back grows out of its card when the card is on the screen. CGRectNull: its Dock icon, as before (the switch off, the strip
@@ -9000,7 +9034,7 @@ __attribute__((noinline)) static CGRect DMRStripFlightRect(UIView *window, BOOL 
         NSValue *r = gRStripLeaving[k];
         [gRStripLeaving removeObjectForKey:k]; [gRStripLeavingAt removeObjectForKey:k];
         DMRStripCard *c = gRStripCards[k];
-        if (!r && MSBDRStripGrowsOut(c && c.superview && !c.going, gRStripShown != MSBDRStripHidden, c.landing)) r = [NSValue valueWithCGRect:DMRStripCardScreenRect(c)];
+        if (!r && DMRStripGrowsFromCard(c)) r = [NSValue valueWithCGRect:DMRStripCardScreenRect(c)];
         DMRStripCardGoes(k, r != nil);
         DMRStripClearEntry(window);
         DMRStripRelayout(YES);   // (the gap closes with a spring)
@@ -9052,7 +9086,7 @@ __attribute__((noinline)) static CGRect DMRStripNativeFlight(DMNativeWindow *w, 
         objc_setAssociatedObject(w, kRStripGoingKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         NSValue *r = gRStripLeaving[k];   // (a pick of its card: every window of it grows out of it; the mark lapses by itself)
         DMRStripCard *c = gRStripCards[k];
-        if (!r && MSBDRStripGrowsOut(c && c.superview && !c.going, gRStripShown != MSBDRStripHidden, c.landing)) r = [NSValue valueWithCGRect:DMRStripCardScreenRect(c)];
+        if (!r && DMRStripGrowsFromCard(c)) r = [NSValue valueWithCGRect:DMRStripCardScreenRect(c)];
         NSUInteger others = 0;
         for (DMNativeWindow *o in gRStripGroups[k]) if (o != w && DMRStripHiddenByUs(o)) others++;
         if (!others) DMRStripCardGoes(k, r != nil);   // (its app's last one: the card goes into it)
@@ -9200,6 +9234,14 @@ static void DMRStripSetDropTarget(BOOL on) {
     if (hl) MSBAnimate(kMSBDRStripMoveTime, 0, kMSBDRStripMoveDamp, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ hl.alpha = on ? 1.0 : 0.0; }, nil);
     DMRStripApplyShow(laid, DMRStripCoveredNow(laid), on ? @"a window dragged to its edge" : @"the window dragged away from its edge");
 }
+// A drag that never told its end (its window or its recognizer went meanwhile) is let go, and so is a drop zone held open with no drag any more: the
+// strip stayed out with its slot open until the next window drag (B103).
+__attribute__((noinline)) static void DMRStripDragLetGo(CFTimeInterval now) {
+    UIGestureRecognizer *g = gRStripDragG;
+    BOOL moving = g && (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged);
+    if (gRStripDragWin && MSBDRStripDragOver(moving, now - gRStripDragAt)) gRStripDragWin = nil;
+    if (!gRStripDragWin && gRStripDropTarget) DMRStripSetDropTarget(NO);
+}
 // A window's drag by hand (StatusBar.x: Zetsu's title bar, MilkyWay4's title bar, Aerial's drags through DMAerialGestureAfter, Aerial 5's
 // -dragTrace: and -areaDrag:; NativeWindow.h: our own windows), at every state with its recognizer (its touch on the screen read here, after the
 // switch's test). Over the cards: the strip steps aside
@@ -9231,7 +9273,7 @@ __attribute__((noinline)) static BOOL DMRStripWindowDrag(UIView *win, UIGestureR
         gRStripDragRight = MSBDRStripOnRight(DMDockSideNow(sc) == MSBDDockLeft);
         gRStripDragBand = MSBDRStripBand(sc.width, sc.height, DMRStripRectOf(DMUsableArea()), gRStripDragRight);
     }
-    gRStripDragAt = now;
+    gRStripDragAt = now; gRStripDragG = g;
     BOOL joins = DMRStripCanJoin(win);
     BOOL inZone = joins && isfinite(p.x) && isfinite(p.y) && MSBDRStripInDropZone(p.x, p.y, gRStripDragBand, gRStripDragRight);
     if (!end) {
@@ -9785,12 +9827,15 @@ __attribute__((noinline)) static void DMRStripTick(void) {
         return;
     }
     gRStripActive = YES;
+    if (gRStripDragWin || gRStripDropTarget) DMRStripDragLetGo(CACurrentMediaTime());   // (before the rest's test: with its last window gone too)
     gRStripTicks++;
     BOOL none = !DMWindowWorkNeeded() && !gRStripGhosts.count && !gRStripGone.count && !gNativeWindows.count;
     if (none) gRStripWaiting = 0;   // (no window at all: none waits in it)
     DMRStripHomeBandStep();   // (the Home Screen's band: a few numbers while it has a card or a band to take away, nothing read while empty; handed on only when it changes)
     if (none) { gRStripStageOf = nil; DMRStripShowAs(MSBDRStripHidden, @"no window"); DMRStripSysHoverUpdate(NO); return; }
     CFTimeInterval now = CACurrentMediaTime();
+    static CFTimeInterval lockedAt = 0;   // (with the strip on screen and a picture in it, every 2 s; nothing on iPadOS 15 to 17, which lock no app)
+    if (gRStripPics.count && gRStripShown != MSBDRStripHidden && now - lockedAt > 2.0 && MSBDHACanLock()) { lockedAt = now; DMRStripDropProtected(); }
     // (nothing at rest: the look is skipped while nothing it reads changed and nothing time-bound waits -- the rules' MSBDRStripTickWorks)
     static uint64_t lastSig = 0;
     uint64_t sig = DMRStripRestSig();
@@ -9803,7 +9848,6 @@ __attribute__((noinline)) static void DMRStripTick(void) {
     lastSig = sig;
     gRStripWorkTicks++;
     for (NSString *k in [gRStripLeavingAt allKeys]) if (now - [gRStripLeavingAt[k] doubleValue] > 1.5) { [gRStripLeaving removeObjectForKey:k]; [gRStripLeavingAt removeObjectForKey:k]; }   // (a pick that did not take)
-    if (gRStripDragWin && now - gRStripDragAt > 2.0) { gRStripDragWin = nil; DMRStripSetDropTarget(NO); }   // (a drag that never ended: its window went meanwhile)
     for (NSString *k in [gRStripRelaunch allKeys]) if (now >= [gRStripRelaunch[k][@"due"] doubleValue]) { CGRect f = [gRStripRelaunch[k][@"place"] CGRectValue]; [gRStripRelaunch removeObjectForKey:k]; DMRStripRelaunchNow(k, f); }
     BOOL laid = DMRStripRelayout(gRStripShown != MSBDRStripHidden);
     DMRStripGoneStep(now);
@@ -10775,6 +10819,7 @@ static UIView *DMMSWSMNotOnStrip(UIView *pic) {
     return pic;
 }
 static UIView *DMMSWSMDeskPicture(NSInteger did, CGRect b) {
+    DMMSWDropProtectedPictures();
     UIView *shot = gMSWShots[@(did)];
     NSArray *set = DMMSWWindowSet(did);
     if (shot && [gMSWShotSet[@(did)] isEqualToArray:set]) {
@@ -11780,6 +11825,7 @@ static UIView *DMMSWSMHomeBackdrop(CGRect b) {
 // windows -- the Home Screen as last left (since 1.3.5 every Stage Manager desktop has the Home Screen behind its windows, sm-desktop), else the
 // wallpaper -- and its windows' pictures at their places, back to front.
 static UIView *DMMSWSMComposedDesktop(NSInteger did, CGRect b) {
+    DMMSWDropProtectedPictures();
     UIView *c = [[UIView alloc] initWithFrame:b];
     c.backgroundColor = [UIColor blackColor];
     c.clipsToBounds = YES;

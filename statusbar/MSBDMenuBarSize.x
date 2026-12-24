@@ -1048,8 +1048,19 @@ MSBD_MENU_BAR_SHARED void DMAutoHideUnshift(UIView *st) {   // (before something
     if (fabs(st.transform.ty - shift) > 0.5 && fabs(st.transform.ty) < 0.5) return;   // (already gone: the engine reset it)
     [UIView performWithoutAnimation:^{ st.transform = CGAffineTransformTranslate(st.transform, 0, -shift); }];
 }
+// B107: a press rests on a window the shown bar moved down, or on a title bar slid down with it (Aerial's, Zetsu's and MilkyWay4's here, our Stage Manager
+// engine's its own): the bar stays until it is let go or its drag begins, which takes the move over (DMAutoHideBake, DMAutoHideSMBake). It hid 0.7 s
+// after the pointer left it, button held or not: the title bar slid away from under the pointer and the drag carried the window the bar's height off.
+MSBD_MENU_BAR_SHARED BOOL DMAutoHidePressHolds(void) {
+    for (UIView *st in DMAerialStages()) {
+        DMShiftBakeRecognizer *r = objc_getAssociatedObject(st, kSBBakeKey);
+        UITouch *t = r.down;
+        if (t && t.phase != UITouchPhaseEnded && t.phase != UITouchPhaseCancelled) return YES;
+    }
+    return DMAutoHideSMPressHolds();
+}
 @implementation DMShiftBakeRecognizer
-- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.start = [touches.anyObject locationInView:nil]; }
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event { self.down = touches.anyObject; self.start = [touches.anyObject locationInView:nil]; }
 - (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
     CGPoint p = [touches.anyObject locationInView:nil];
     if (hypot(p.x - self.start.x, p.y - self.start.y) < 2.0) return;

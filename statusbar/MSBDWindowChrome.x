@@ -2113,6 +2113,7 @@ static void DMWindowMenuOnlyActing(NSMutableArray *items, BOOL onlyActing) {
 static void DMOpenWindowMenu(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
 #if MSBD_EXT15
+    if (DM_DISPDESK && MSBDDeskIsView(btn) && MSBDDisplayWinActiveNow()) { DMOpenNativeWindowMenu(btn); return; }   // (a window of ours is the active one on an external display: the menu is about it)
     if (DM_EXT15 && MSBExt15IsTVView(btn)) {   // the iPadOS 15 TV desktop's own Window menu: it acts on the TV's active window (Ext15Desktop.m), not on iPad windows
         id tvApp = MSBExt15TVActiveApp();
         BOOL has = ![tvApp isKindOfClass:[NSNull class]], full = MSBExt15TVActiveIsFullScreen(), overFull = NO;

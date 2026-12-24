@@ -1,6 +1,9 @@
 // DisplayIdentity.h -- which display a UIScreen is, as a per-display settings key (MacStatusBar&Dock 1.8.7; plans/design-1.8.7-displays.md
 // section 2). Header-only ObjC; every process derives the key itself (SpringBoard's status bar and Dock parts, Settings has no screens), so no
 // process waits on another to have written a registry. The rule is plain C (DisplayPrefs.h MSBDDispKeyFrom, tools/test-displayprefs.c).
+// Fixes after 1.8.7.9 (B4): the key read here is the id the display has now. A display read with a new id that was taken for a remembered one (the
+// cable TV's id is new at every connect) is that one: the registry's relink, MSBDDispRelinkMap below; SpringBoard's status bar part decides it
+// (statusbar/DisplayPrefs.h DMDispRelinkOf) and writes it, both parts read it.
 //
 // The readings (S1, A12Z 18.5 + Samsung 4K TV over USB-C HDMI, 11 Nov): UIKit lists three UIScreens for the one TV (AirPlay[2-3], its shell UI
 // screen, its noninteractive screen), and the display configuration (-[UIScreen displayConfiguration], FBSDisplayConfiguration) of each has the same
@@ -75,4 +78,26 @@ static inline NSString *MSBDDispKeyOfScreen(UIScreen *s) {
     char key[96];
     int kind = MSBDDispKeyFrom(0, hw.UTF8String, u.UTF8String, key, sizeof key);
     return kind == kMSBDDispKeyMain ? nil : [NSString stringWithUTF8String:key];
+}
+// The relink in a reading of the displays domain (common/DisplayPrefs.h MSBDDispRelinkPick; fixes after 1.8.7.9, B4): each id a remembered display
+// was taken for (its info's "ids") -> that display's key. An id that is a remembered display of its own stays its own; one that two displays name
+// goes to neither (never a guess). Foundation only: both SpringBoard parts read it with their cache.
+static inline NSDictionary<NSString *, NSString *> *MSBDDispRelinkMap(NSDictionary *all) {
+    NSMutableDictionary<NSString *, NSString *> *map = [NSMutableDictionary dictionary];
+    NSMutableSet<NSString *> *twice = [NSMutableSet set];
+    for (NSString *k in all) {
+        if (![k isKindOfClass:[NSString class]] || ![k hasSuffix:@MSBD_DISP_INFO_SUFFIX]) continue;
+        NSString *d = [k substringToIndex:k.length - strlen(MSBD_DISP_INFO_SUFFIX)];
+        NSDictionary *info = [all[k] isKindOfClass:[NSDictionary class]] ? all[k] : nil;
+        NSArray *ids = [info[@MSBD_DISP_IDS_KEY] isKindOfClass:[NSArray class]] ? info[@MSBD_DISP_IDS_KEY] : nil;
+        if (!ids || !MSBDDispKeyValid(d.UTF8String)) continue;
+        for (NSString *i in ids) {
+            if (![i isKindOfClass:[NSString class]] || ![i hasPrefix:@"u-"] || !MSBDDispKeyValid(i.UTF8String) || [i isEqualToString:d]) continue;
+            if (map[i] && ![map[i] isEqualToString:d]) [twice addObject:i];
+            map[i] = d;
+        }
+    }
+    for (NSString *i in twice) [map removeObjectForKey:i];
+    for (NSString *i in [map allKeys]) if ([all[[i stringByAppendingString:@MSBD_DISP_INFO_SUFFIX]] isKindOfClass:[NSDictionary class]]) [map removeObjectForKey:i];
+    return map;
 }

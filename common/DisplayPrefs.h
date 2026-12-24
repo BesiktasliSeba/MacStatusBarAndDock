@@ -3,7 +3,7 @@
 //
 // Model (KT 10 Nov): every per-display setting is "the same as the iPad until changed": no override follows the iPad live; a change made for one
 // display writes an override for that display only, which then sticks (even when it equals the iPad's value). A display is known by a key:
-//   u-<id>   the display's own id, upper case: its display configuration's hardwareIdentifier, which on the A12Z's 4K TV equals the CADisplay
+//   u-<id>   the display's own id, upper case: its display configuration's hardwareIdentifier, which on a 4K TV on iPadOS 18 equals the CADisplay
 //            uniqueId on all three of its UIScreens (S1 reading, 11 Nov) and which SpringBoard keys its own per-display store on
 //   any      an external display with no readable id (KT's "any display"): one bucket, as iPadOS drives one external display at a time
 //   (none)   the iPad's own screen: it has no key and always takes the iPad's settings, with no lookup
@@ -126,10 +126,11 @@ static inline const char *MSBDDispPartOfDomain(const char *domain) {
 }
 
 // ---- the rule -------------------------------------------------------------------------------------------------------------------------------------
-// The rows whose display default is not the iPad's value: only Show Trash in Dock, ON (KT 10 Nov ~21:20: a display shows the Trash, even when the
-// iPad's is off). Returns 1 with *value set, or 0 (the row follows the iPad until changed).
+// The rows whose display default is not the iPad's value: Show Trash in Dock, ON (KT 10 Nov ~21:20: a display shows the Trash, even when the iPad's is
+// off), and Desktop Icons and Finder Windows, OFF (1.9.4: a display's look stays as it was until that is switched on there). Returns 1 with *value set, or 0 (the row follows the iPad until changed).
 static inline int MSBDDispDisplayDefault(const char *part, const char *key, int *value) {
     if (part && key && strcmp(part, "dock") == 0 && strcmp(key, "showTrash") == 0) { if (value) *value = 1; return 1; }
+    if (part && key && strcmp(part, "msb") == 0 && strcmp(key, "desktopIcons") == 0) { if (value) *value = 0; return 1; }
     return 0;
 }
 // Where a display's value comes from:
@@ -159,9 +160,9 @@ static inline bool MSBDDispTypeOK(int want, int got, double num, int hasRange, d
 }
 
 // ---- the registry (SpringBoard's status bar part writes it on connect and disconnect only) --------------------------------------------------------
-// "<display>/info" = {name, route, px "WxH", points "WxH", scale, firstSeen, lastSeen}; "connected" = the keys connected now. At most 8 displays
-// are remembered: a 9th forgets one that is not connected now, with its keys: the one seen longest ago of those with nothing of the user's own,
-// and only when every one has something, the one seen longest ago of all.
+// "<display>/info" = {name, route, px "WxH", points "WxH", scale, firstSeen, lastSeen; fp, ids: the relink below}; "connected" = the keys connected
+// now. At most 8 displays are remembered: a 9th forgets one that is not connected now, with its keys: the one seen longest ago of those with nothing
+// of the user's own, and only when every one has something, the one seen longest ago of all.
 #define MSBD_DISP_CONNECTED_KEY "connected"
 #define MSBD_DISP_INFO_SUFFIX "/info"
 #define MSBD_DISP_REMEMBER_MAX 8
@@ -198,6 +199,46 @@ static inline const char *MSBDDispRouteOf(const char *deviceName) {
     if (strncmp(deviceName, "external-", 9) == 0 && deviceName[9]) return "direct";
     if (strncmp(deviceName, "wireless", 8) == 0) return "encoded";
     return NULL;
+}
+
+// ---- the relink by fingerprint (fixes after 1.8.7.9, B4) ----------------------------------------------------------------------------------------
+// iPadOS gives a TV on the Lightning Digital AV Adapter a new id at every connect (iPadOS 16, 12 Nov: 7 ids in one night, one per connect and one per
+// wake after a long sleep; CADisplay uniqueId = the configuration's hardwareIdentifier = SpringBoard's own identifier, whose SBDisplayModeSettings
+// held 82 of them), so that TV's own settings and its Mac Switcher desktops were left behind at each replug (release-1.8.7.md:709). AirPlay keeps its
+// id (the same at every start, 11-12 Nov); USB-C's comes from the display's EDID. So a display read with an id that no remembered display has is
+// matched by what it reads like, its fingerprint: route|name|preferred mode|how many modes it lists|overscanned. Read: the cable TV
+// encoded|Wireless|1920x1080|6|1; the same TV over AirPlay 1 mode, not overscanned; a 4K TV on iPadOS 18 over USB-C direct|SAMSUNG|3840x2160|199|0.
+// A display that lists one mode has none: an AirPlay stream lists the one mode its receiver takes, so two receivers would read the same (and AirPlay
+// keeps its id). The new id takes the remembered display with its fingerprint when exactly one not connected now has it; two or more: a new
+// display, never a guess. That display's info keeps the ids taken for it ("ids", the newest last, at most 8) and its fingerprint as first read
+// ("fp"); a display forgotten (the 9th, Forget This Display) takes both with it.
+#define MSBD_DISP_FP_KEY "fp"
+#define MSBD_DISP_IDS_KEY "ids"
+#define MSBD_DISP_IDS_MAX 8
+// The fingerprint into out (n bytes): its length, or 0 (out "") when a part was not read -- no preferred mode, fewer than two modes, overscan unknown
+// (-1) -- or it does not fit. No route or no name reads as "-"; in the name a '|' reads as '/', a control character as a space.
+static inline size_t MSBDDispFingerprint(char *out, size_t n, const char *route, const char *name, unsigned long w, unsigned long h, unsigned long modes, int overscanned) {
+    if (out && n) out[0] = 0;
+    if (!out || !n || !w || !h || modes < 2 || (overscanned != 0 && overscanned != 1)) return 0;
+    char nm[64]; size_t k = 0;
+    for (const char *c = (name && *name) ? name : "-"; *c && k < sizeof nm - 1; c++) nm[k++] = *c == '|' ? '/' : ((unsigned char)*c < ' ' || *c == 0x7f) ? ' ' : *c;
+    nm[k] = 0;
+    int len = snprintf(out, n, "%s|%s|%lux%lu|%lu|%d", (route && *route) ? route : "-", nm, w, h, modes, overscanned);
+    if (len < 0 || (size_t)len >= n) { out[0] = 0; return 0; }
+    return (size_t)len;
+}
+typedef struct { const char *key; const char *fp; int connected; } MSBDDispKnown;
+// Which remembered display one read with a new id is: the index of the only one not connected now whose fingerprint is fp; -1 when none, two or
+// more (never a guess), or fp is empty.
+static inline int MSBDDispRelinkPick(const MSBDDispKnown *list, int n, const char *fp) {
+    if (!list || !fp || !*fp) return -1;
+    int pick = -1;
+    for (int i = 0; i < n; i++) {
+        if (!list[i].key || !list[i].fp || list[i].connected || strcmp(list[i].fp, fp) != 0) continue;
+        if (pick >= 0) return -1;   // (two read the same: a new display)
+        pick = i;
+    }
+    return pick;
 }
 
 // ---- the crash guard's note of a switch turned on for a display (commit 4) ----------------------------------------------------------------------

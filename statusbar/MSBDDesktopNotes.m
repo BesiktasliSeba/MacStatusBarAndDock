@@ -199,6 +199,7 @@ MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void);   //
 #define DMFinderList MSBDCoreDeskFinderList
 #define DMFinderLooseSheet MSBDCoreDeskFinderLooseSheet
 #define DMFinderMenuPanel MSBDCoreDeskFinderMenuPanel
+#define DMFinderInstallAction MSBDCoreDeskFinderInstallAction
 #define DMFinderOpenWithMenu MSBDCoreDeskFinderOpenWithMenu
 #define DMFinderOps MSBDCoreDeskFinderOps
 #define DMFinderOrigin MSBDCoreDeskFinderOrigin
@@ -1169,7 +1170,7 @@ static BOOL MSBDDisplayDesktopFocus(BOOL take);
 static void DMDesktopFocus(BOOL take) {
     if (take) { DMKeyboardDockWatch(); DMDesktopTypingWatch(); }
 #if MSBD_EXT15
-    if (DM_EXT15 && MSBDDisplayDesktopFocus(take)) return;
+    if (DM_DISPDESK && MSBDDisplayDesktopFocus(take)) return;
 #endif
     if (!take) { id l = gDesktopFocusLock; gDesktopFocusLock = nil; MSBDFocusUnlock(l); return; }
     if (gDesktopFocusLock) return;
@@ -1581,7 +1582,7 @@ static BOOL DMDesktopTypingWindowCan(void) {
 // The container the field goes in, its window shown at its level; nil: no such window here (the field then stays in the desktop).
 static UIView *DMDesktopRenameHost(void) {
 #if MSBD_EXT15
-    if (DM_EXT15 && gDDTyping) return MSBDDisplayDesktopTypeHost();
+    if (DM_DISPDESK && gDDTyping) return MSBDDisplayDesktopTypeHost();
 #endif
     if (!DMDesktopTypingWindowCan()) { DMLog(@"[desktop] rename window: the window class or initializer is missing (the field stays in the desktop)"); return nil; }
     if (!gDesktopRenameWindow) {
@@ -1678,6 +1679,7 @@ static void MSBDDisplayDesktopHiddenKept(DMDesktop *asks, NSSet<NSString *> *hid
 static void MSBDDisplayDesktopVolumes(DMDesktop *from);
 static void MSBDDisplayDesktopNotes(void);
 static void MSBDDisplayDesktopLookSoon(void);
+static void MSBDDisplayDesktopTheme(void);
 static void MSBDDisplayDesktopViewMenuFrom(UIView *button);
 static BOOL MSBDDisplayDesktopViewMenu(BOOL *hasItems);
 static BOOL MSBDDisplayDesktopCleanUp(BOOL onDisplay);
@@ -2228,12 +2230,12 @@ static void DMDesktopEditHomeScreen(void) {
     _placeDirty = YES;
     [self setNeedsLayout];
 #if MSBD_EXT15
-    if (DM_EXT15) MSBDDisplayDesktopVolumes(self);   // (every desktop shows the drives)
+    if (DM_DISPDESK) MSBDDisplayDesktopVolumes(self);   // (every desktop shows the drives)
 #endif
 }
 - (void)dm_setItems:(NSArray<DMFinderItem *> *)items inodes:(NSDictionary *)inodes returned:(NSDictionary *)returned {
 #if MSBD_EXT15
-    if (DM_EXT15) items = MSBDDisplayDesktopLeaveOut(self, items, inodes);   // (an icon is on one desktop: what a display's desktop shows is left out here, TVDesktopRule.h)
+    if (DM_DISPDESK) items = MSBDDisplayDesktopLeaveOut(self, items, inodes);   // (an icon is on one desktop: what a display's desktop shows is left out here, TVDesktopRule.h)
 #endif
     NSSet *names = [NSSet setWithArray:[items valueForKey:@"name"]];
     // (a rename, wherever it was made: the same file -- its inode -- under a new name keeps its place)
@@ -2894,6 +2896,8 @@ static void DMDesktopEditHomeScreen(void) {
             [top addObject:A(@"Open", nil, ^{ [ws dm_openItems:sel newWindow:NO]; })];
             UIMenu *openWith = many ? nil : DMFinderOpenWithMenu(v.item, ops, nil);   // (one file: the apps that open it, as Finder's menu, 1.8.8.1 B67)
             if (openWith) [top addObject:openWith];
+            UIAction *install = many ? nil : DMFinderInstallAction(v.item, ops, nil);   // (an .ipa, 1.9.4)
+            if (install) [top addObject:install];
             if (dirs) [top addObject:A(@"Open in New Window", @"macwindow.badge.plus", ^{ [ws dm_openItems:sel newWindow:YES]; })];
             if (fileSel.count) [top addObject:A(@"Quick Look", @"eye", ^{ DMQuickLookOpen(fileSel.firstObject.path); })];
             [top addObject:A(@"Get Info", @"info.circle", ^{ for (DMFinderItem *x in sel) [ops getInfo:x]; })];
@@ -3744,11 +3748,14 @@ static void DMDesktopCornerWatch(void) {
         if (gDesktop) [gDesktop dm_themeRefreshed];
         else DMDesktopEnsureThemeCorner();
         for (DMDesktop *dk in [gDesktopsByDisplay.allValues copy]) [dk dm_themeRefreshed];
+#if MSBD_EXT15
+        if (DM_DISPDESK) MSBDDisplayDesktopTheme();   // (... and the desktop on an external display)
+#endif
     });
 }
 static void DMDesktopApplyPref(void) {
 #if MSBD_EXT15
-    if (DM_EXT15) MSBDDisplayDesktopLookSoon();   // (a display's desktop: the same settings, once this pass has read them)
+    if (DM_DISPDESK) MSBDDisplayDesktopLookSoon();   // (a display's desktop: the same settings, once this pass has read them)
 #endif
     gDesktopOn = DMDesktopPrefOn();
     BOOL notes = DMStickyPref();   // (Show Sticky Notes, 1.8.8.1: hides them and their menu row; nothing is deleted)
@@ -3882,7 +3889,7 @@ static void DMDesktopTick(void) {
         if (!folder) return;
         gDesktop = [[DMDesktop alloc] initWithFolder:folder];
 #if MSBD_EXT15
-        if (DM_EXT15) MSBDDisplayDesktopLookSoon();   // (a display's desktop takes its look from this one)
+        if (DM_DISPDESK) MSBDDisplayDesktopLookSoon();   // (a display's desktop takes its look from this one)
 #endif
         DMDesktopHookFocusGuides();
         gFinderDesktopPlaceFor = DMDesktopPlaceFor;
@@ -3892,7 +3899,7 @@ static void DMDesktopTick(void) {
         __weak DMDesktop *wd = gDesktop;
         ops.madeItems = ^(NSArray<NSString *> *paths) {
 #if MSBD_EXT15
-            if (DM_EXT15 && MSBDDisplayDesktopMade(paths)) return;   // (made from a display's desktop: its to select and to name)
+            if (DM_DISPDESK && MSBDDisplayDesktopMade(paths)) return;   // (made from a display's desktop: its to select and to name)
 #endif
             [wd dm_made:paths];
         };
@@ -5701,7 +5708,7 @@ __attribute__((noinline)) static void DMStickyFlush(void) {
 // The screen going off, a lock, the Cover Sheet coming down (StatusBar.x): the typing ends, saved.
 __attribute__((noinline)) static void DMStickyEnd(NSString *why) { if (gDesktop) [gDesktop dm_noteEnd:why]; }
 #if MSBD_EXT15
-__attribute__((noinline)) static void DMStickyStoreChangedForDesktop(void) { [gDesktop dm_noteStoreChanged]; if (DM_EXT15) MSBDDisplayDesktopNotes(); }   // (a display's desktop shows its own notes)
+__attribute__((noinline)) static void DMStickyStoreChangedForDesktop(void) { [gDesktop dm_noteStoreChanged]; if (DM_DISPDESK) MSBDDisplayDesktopNotes(); }   // (a display's desktop shows its own notes)
 #else
 __attribute__((noinline)) static void DMStickyStoreChangedForDesktop(void) { [gDesktop dm_noteStoreChanged]; }
 #endif
@@ -7048,7 +7055,7 @@ __attribute__((noinline)) static NSArray *DMFinderDesktopViewBuildMenuItems(void
     BOOL hasItems = ready && gDesktopOn && DMFinderDesktopViewHasItems();
 #if MSBD_EXT15
     // (opened on an external display's bar: the rows are for that display's desktop -- its icons, its Clean Up; the Home Screen is the iPad's)
-    BOOL theirs = NO, onDisplay = DM_EXT15 && MSBDDisplayDesktopViewMenu(&theirs);
+    BOOL theirs = NO, onDisplay = DM_DISPDESK && MSBDDisplayDesktopViewMenu(&theirs);
     if (onDisplay) hasItems = ready && gDesktopOn && theirs;
 #endif
     int count = MSBDDesktopViewBuildRows(ready ? 1 : 0, gDesktopOn ? 1 : 0, hasItems ? 1 : 0, gDesktopHideNames ? 1 : 0, gDesktopNotesOn ? 1 : 0, ids, 16);
@@ -7072,7 +7079,7 @@ __attribute__((noinline)) static NSArray *DMFinderDesktopViewBuildMenuItems(void
         } else if (idv == kMSBDDesktopViewCleanUp) {
             DMRow *r = [[DMRow alloc] initWithTitle:title enabled:YES handler:DMCloseThen(^{
 #if MSBD_EXT15
-                if (DM_EXT15 && MSBDDisplayDesktopCleanUp(onDisplay)) return;
+                if (DM_DISPDESK && MSBDDisplayDesktopCleanUp(onDisplay)) return;
 #endif
                 [gDesktop dm_cleanUp];
             })];
@@ -7094,6 +7101,9 @@ __attribute__((noinline)) static NSArray *DMFinderDesktopViewBuildMenuItems(void
             })]];
         } else if (idv == kMSBDDesktopViewHideIcons) {
             [items addObject:[[DMRow alloc] initWithTitle:title enabled:YES handler:DMCloseThen(^{
+#if MSBD_EXT15
+                if (onDisplay && MSBDDeskHideIcons()) return;   // (a display with a switch of its own: the iPad keeps its icons)
+#endif
                 DMFinderDesktopViewSetSwitch("desktopIcons", "Show Desktop Icons", YES, NO);
             })]];
         } else if (idv == kMSBDDesktopViewShowIconNames) {
@@ -7121,11 +7131,11 @@ __attribute__((noinline)) static void DMFinderDesktopViewMenuOpen(UIButton *btn)
     if (DMTitleTapWithMenuOpen(btn)) return;
     for (UIView *v in [gOverlay.subviews copy]) if (v.tag >= 2) [v removeFromSuperview];
 #if MSBD_EXT15
-    if (DM_EXT15) MSBDDisplayDesktopViewMenuFrom(btn);
+    if (DM_DISPDESK) MSBDDisplayDesktopViewMenuFrom(btn);
 #endif
     DMPresentMenu(btn, kViewLabelKey, kViewPillKey, DMFinderDesktopViewBuildMenuItems());
 #if MSBD_EXT15
-    if (DM_EXT15) MSBDDisplayDesktopViewMenuFrom(nil);
+    if (DM_DISPDESK) MSBDDisplayDesktopViewMenuFrom(nil);
 #endif
 }
 

@@ -14,7 +14,7 @@ CC="xcrun clang -target ${ARCH}-apple-ios15.0-macabi -isysroot $SDK -iframework 
 
 prep_inc() {
   grep -v '#import <Preferences/' "$1" \
-    | sed 's/#define kGADomain CFSTR("com.besiktasliseba.macstatusbar")/#define kGADomain kGADomainOverride/' > "$2"
+    | sed -e 's/#define kGADomain CFSTR("com.besiktasliseba.macstatusbar")/#define kGADomain kGADomainOverride/' -e "s|#include \"../../common/|#include \"$T/common/|" > "$2"
 }
 
 prep_inc "$M" "$W/goapps.inc"

@@ -77,7 +77,7 @@ static void XDeskModKey(id event) {
 
 // The holder in its place and the desktop told its display and its free area: when the desktop comes into sight, and when the area changed.
 static void XDeskFit(NSString *why) {
-    if (!gTVRoot || !gTVWindow) return;
+    if (!gTVRoot || !gTVWindow || XDeskSkipped()) return;
     CGFloat k = XTVScale(); CGSize R = gTVRoot.bounds.size;
     if (k <= 0 || R.width < 1 || R.height < 1) return;
     if (!gDeskHolder) {
@@ -150,18 +150,7 @@ static BOOL XOwnWindowsTake(int kind, CGPoint p, id event) {
             return YES;
         }
     }
-    if (kind == XLayerKey && gOnTV && MSBDDisplayWinAny()) {
-        SEL kc = NSSelectorFromString(@"_keyCode"), dn = NSSelectorFromString(@"_isKeyDown"), mi = NSSelectorFromString(@"_modifiedInput"), ui = NSSelectorFromString(@"_unmodifiedInput"), mf = NSSelectorFromString(@"_modifierFlags");
-        if ([event respondsToSelector:kc] && [event respondsToSelector:dn]) {
-            long code = ((long (*)(id, SEL))objc_msgSend)(event, kc); BOOL down = ((BOOL (*)(id, SEL))objc_msgSend)(event, dn);
-            long mods = [event respondsToSelector:mf] ? ((long (*)(id, SEL))objc_msgSend)(event, mf) : 0;
-            id typed = [event respondsToSelector:mi] ? ((id (*)(id, SEL))objc_msgSend)(event, mi) : nil, plain = [event respondsToSelector:ui] ? ((id (*)(id, SEL))objc_msgSend)(event, ui) : nil;
-            CFTimeInterval was = gTVMenuClickAt;
-            if (down) gTVMenuClickAt = CACurrentMediaTime();   // (a window this key opens -- Quick Look, a folder, a new window -- opens here)
-            if (MSBDDisplayWinKey(code, mods, down, [typed isKindOfClass:[NSString class]] ? typed : nil, [plain isKindOfClass:[NSString class]] ? plain : nil)) return YES;
-            gTVMenuClickAt = was;   // (not a key of our windows: it asked for nothing here)
-        }
-    }
+    if (kind == XLayerKey && gOnTV && MSBDDisplayWinAny() && MSBDDisplayKeyEvent(event, YES, &gTVMenuClickAt)) return YES;
     if (!gDeskHolder || gDeskHolder.superview != gTVRoot) return NO;
     if (kind == XLayerDrag || kind == XLayerRelease) {
         if (!gDeskDrag) return NO;
@@ -178,16 +167,7 @@ static BOOL XOwnWindowsTake(int kind, CGPoint p, id event) {
             if (MSBDDisplayDesktopTyping()) MSBDDisplayDesktopClick(CGPointZero, 0, NO);
             return NO;
         }
-        SEL kc = NSSelectorFromString(@"_keyCode"), dn = NSSelectorFromString(@"_isKeyDown"), mi = NSSelectorFromString(@"_modifiedInput"), mf = NSSelectorFromString(@"_modifierFlags");
-        if (![event respondsToSelector:kc] || ![event respondsToSelector:dn]) return NO;
-        long code = ((long (*)(id, SEL))objc_msgSend)(event, kc); BOOL down = ((BOOL (*)(id, SEL))objc_msgSend)(event, dn);
-        long mods = [event respondsToSelector:mf] ? ((long (*)(id, SEL))objc_msgSend)(event, mf) : 0;
-        id typed = [event respondsToSelector:mi] ? ((id (*)(id, SEL))objc_msgSend)(event, mi) : nil;
-        CFTimeInterval was = gTVMenuClickAt;
-        if (down) gTVMenuClickAt = CACurrentMediaTime();   // (a window this key opens -- Quick Look, a folder, Get Info -- opens here)
-        if (MSBDDisplayDesktopKey(code, mods, down, [typed isKindOfClass:[NSString class]] ? typed : nil)) return YES;
-        gTVMenuClickAt = was;
-        return NO;
+        return MSBDDisplayKeyEvent(event, NO, &gTVMenuClickAt);
     }
     if (kind != XLayerClick && kind != XLayerRightClick && kind != XLayerPress) return NO;
     CGPoint q = [gDeskHolder convertPoint:p fromView:gTVRoot];
@@ -233,3 +213,10 @@ static void XOwnWindowsParts(BOOL up, NSString *why) {
     MSBDDisplayDesktopDown(why);
     [gDeskHolder removeFromSuperview]; gDeskHolder = nil; gDeskAreaTold = CGRectZero;
 }
+// What the shared files ask of this display (DisplayDesk.h), while the desktop is armed (XExt15Arm).
+static BOOL XHideIcons(void) { return NO; }   // (one switch for both desktops here)
+static const MSBDDeskDisplay kExt15Desk = {
+    .asked = MSBExt15AskedOnTV, .isView = MSBExt15IsTVView, .scale = MSBExt15GridScale, .area = MSBExt15OwnWindowArea, .holder = MSBExt15OwnWindowHolder,
+    .holderGone = MSBExt15OwnWindowHolderGone, .front = MSBExt15OwnWindowFront, .here = MSBExt15OwnWindowHere, .keys = MSBExt15OwnWindowKeys,
+    .dockRect = MSBExt15OwnWindowDockRect, .dragHolder = MSBExt15OwnWindowDragHolder, .dragOver = MSBExt15OwnWindowDragOver, .hideIcons = XHideIcons, .uikitScrolls = NO,
+};

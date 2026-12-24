@@ -8,10 +8,13 @@
 //   MSAMLink  where Apple's page has no rows to show (a SwiftUI page): a row on our page that opens it by Apple's own link, through Settings' own
 //             URL handler, selecting Apple's row in Settings' main list -- which must be there; its title and icon are the row's. Apple's row stays.
 //   MSAMPage  Apple's page itself, shown from ours the way Settings shows a preference bundle's page: where Settings has no URL handler of its
-//             own to call (iPadOS 18; Apple's row stays), and on 17 (1.8.9.7: 17 made consistent with 15 / 16) with Apple's
+//             own to call (iPadOS 18), and on 17 (1.8.9.7: 17 made consistent with 15 / 16) with Apple's
 //             row of Settings' main list taken out while ours shows its page (`from` "PSUIPrefsListController", `fromRows` that row): the row is
 //             kept for our page, whose row shows Apple's title and icon and makes Apple's page from Apple's own row (-controllerForSpecifier:,
 //             as the sidebar does), and links to it (prefs:root=<that row>, Settings' search) go to our page's row instead (MSAMRewriteLink).
+//             18 (brief 0478b, KT 22 Dec 2026): no row can go out of Settings' SwiftUI sidebar, so Apple's (`sidebar`: Settings' own name for it)
+//             stays in its data and gets no room in the list while ours shows its page; Apple's page asked for by a link or Settings' search is
+//             followed by our page's row that opens it (statusbar/macstatusbarsettings/SidebarRows18.x, SidebarHide18.m).
 // Read on the devices with the Settings probe (MSBDSettingsProbe.m: embed, rootids, classes, methods):
 //   16.7.7 20H330 (iPad 2): General > Picture in Picture = PSGPiPController (AUTO_PIP group, ALLOW_PIP = com.apple.springboard SBAllowAutoPIP);
 //     General > Gestures = PSGGesturesController (MULTITASKING_GESTURES group, SBUseSystemGestures; CORNER_GESTURES group,
@@ -44,6 +47,11 @@
 #ifndef MSBD_AM17_HIDE_SHIPPED
 #define MSBD_AM17_HIDE_SHIPPED 1
 #endif
+// Hold switch (1.9.4): 1 = on 18 Apple's Multitasking & Gestures has no row in Settings' sidebar while our Windows & Multitasking page shows it, as
+// on 17; 0 = 18 as before (Apple's row stays beside ours).
+#ifndef MSBD_AM18_HIDE_SHIPPED
+#define MSBD_AM18_HIDE_SHIPPED 1
+#endif
 // Our Windows & Multitasking page's row in Settings' main list (statusbar/macstatusbarsettings/StatusBarSettingsRow.x kWindowsRowID): where a link
 // to a page of Apple's that our page shows instead goes.
 #define MSAM_OUR_PAGE_ROW "MAC_WINDOWS"
@@ -64,6 +72,8 @@ typedef struct {
                             // "Gestures" result is prefs:root=General#Multitasking_Gesture_Switch, a row of no page 16 shows)
     const char *link;       // MSAMLink: Apple's own link to the page, opened by Settings' own URL handler
     const char *linkRow;    // MSAMLink: Apple's row in Settings' main list that link selects (it must be there)
+    const char *sidebar;    // MSAMPage (18): Settings' own name for Apple's row of its SwiftUI sidebar, which has no room there while ours shows its
+                            // page (NULL: Apple's row stays)
     int debugOnly;          // (debug builds: only while /tmp/msb-amlink-test exists -- MSAMSourcesFor)
 } MSAMSource;
 
@@ -84,7 +94,11 @@ static const MSAMSource kMSAMSources[] = {
     {.os = 17, .kind = MSAMLink, .page = "MultitaskingAndGesturesSettings", .bundle = MSAM_MG_BUNDLE, .title = "Multitasking & Gestures",
      .link = "prefs:root=com.apple.MultitaskingAndGesturesSettings", .linkRow = "com.apple.MultitaskingAndGesturesSettings"},
 #endif
-    {.os = 18, .kind = MSAMPage, .page = "MultitaskingAndGesturesSettings", .bundle = MSAM_MG_BUNDLE, .title = "Multitasking & Gestures"},
+    {.os = 18, .kind = MSAMPage, .page = "MultitaskingAndGesturesSettings", .bundle = MSAM_MG_BUNDLE, .title = "Multitasking & Gestures",
+#if MSBD_AM18_HIDE_SHIPPED
+     .sidebar = "multitaskingAndGestures"
+#endif
+    },
 #if DEBUG
     // (debug builds, while /tmp/msb-amlink-test exists: the 17 and 18 kinds of row on 16, where they can be checked on the iPad 2 -- a link to Apple's
     //  Home Screen & Multitasking row of the main list, and Apple's Picture in Picture page shown from ours)
@@ -120,6 +134,11 @@ static inline int MSAMSourceTaking(int os, NSString *pageClass, NSString *rowID)
         if ((s->kind != MSAMRows && s->kind != MSAMPage) || !s->from) continue;   // (a link row takes nothing: Apple's row stays; a page row only with `from`, 17)
         if ([pageClass isEqualToString:@(s->from)] && ([MSAMList(s->fromRows) containsObject:rowID] || [MSAMList(s->aliases) containsObject:rowID])) return n.intValue;
     }
+    return -1;
+}
+// The entry of this version whose row of Apple's SwiftUI sidebar has no room while our page shows its page (18; -1: none).
+static inline int MSAMSidebarEntry(int os) {
+    for (NSNumber *n in MSAMSourcesFor(os)) { const MSAMSource *s = &kMSAMSources[n.intValue]; if (s->kind == MSAMPage && s->sidebar && s->bundle) return n.intValue; }
     return -1;
 }
 // Our page's row for entry i's page (MSAMLink, MSAMPage): its identifier on our page (AppleMultitasking.h MSAMLinkRowSpecifier).

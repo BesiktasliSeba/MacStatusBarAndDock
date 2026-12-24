@@ -244,10 +244,32 @@ static void DMQuitOpenedAgain(NSString *bundleID) {   // the app is being opened
     [gQuitInstancePid removeObjectForKey:bundleID];
     DMLog([NSString stringWithFormat:@"[action] %@ opened again after its quit: the quit is over for it", bundleID]);
 }
+// The process a quit is ending: noted at our quit (below) and at the App Switcher's swipe-up (DMNoteAppQuitting), until its end is over
+// (MSBDSystemUtilities.m DMMemEndHeard). An open with Aerial waits for that (QuitPurge.h MSBDOpenWaitsForEnd). app -> its pid, and when. Main thread only.
+static NSMutableDictionary<NSString *, NSArray<NSNumber *> *> *gAppEnding;
+static int DMAppEndingPid(NSString *bundleID) {   // the process a quit is ending, 0: none
+    NSArray<NSNumber *> *e = bundleID.length ? gAppEnding[bundleID] : nil;
+    return e && CACurrentMediaTime() - e[1].doubleValue < kMSBDEndGiveUpS ? e[0].intValue : 0;
+}
+static void DMNoteAppEnding(NSString *bundleID, int pid) {
+    if (!bundleID.length || pid <= 0) return;   // (not running, or only starting: nothing ends)
+    if (DMAppEndingPid(bundleID) != pid) MSBDMemoryForgetHeldOpen(bundleID);   // (another quit: an open that waited for an end that never came is not for this one)
+    if (!gAppEnding) gAppEnding = [NSMutableDictionary dictionary];
+    gAppEnding[bundleID] = @[@(pid), @(CACurrentMediaTime())];
+}
+static BOOL DMAppIsEnding(NSString *bundleID) {
+    NSArray<NSNumber *> *e = bundleID.length ? gAppEnding[bundleID] : nil;
+    return e && MSBDOpenWaitsForEnd(e[0].intValue, CACurrentMediaTime() - e[1].doubleValue, DMAppPid(bundleID));
+}
+static void DMAppEndOver(NSString *bundleID, int pid) {   // that process's end is over (not a later one's, quit again meanwhile)
+    if (bundleID.length && gAppEnding[bundleID][0].intValue == pid) [gAppEnding removeObjectForKey:bundleID];
+}
 static void DMQuitNoteInstance(NSString *bundleID) {   // a quit by us begins: the instance it ends, until the app is opened again (DMQuitOpenedAgain)
     if (!bundleID.length) return;
     if (!gQuitInstancePid) gQuitInstancePid = [NSMutableDictionary dictionary];
     gQuitInstancePid[bundleID] = @(DMAppPid(bundleID));
+    DMNoteAppEnding(bundleID, DMAppPid(bundleID));
+    MSBDMemoryForgetHeldOpen(bundleID);   // (quit again while an open of it waited: it stays quit)
 }
 static BOOL DMQuitActsOn(NSString *bundleID) {   // may this quit still act on the app -- its kill, its switcher removals?
     NSNumber *quitPid = bundleID.length ? gQuitInstancePid[bundleID] : nil;
@@ -878,7 +900,7 @@ static void DMNoteAppExit(NSString *bid, id context) {
 static void DMNoteAppQuitting(NSString *bid) {   // (the kill for the user's quit, DMPrewarmQuitAddFromKill: before the end it brings)
     if (!bid.length) return;
     NSString *b = [bid copy];
-    dispatch_block_t note = ^{ if (!gAppsQuitting) gAppsQuitting = [NSMutableSet set]; [gAppsQuitting addObject:b]; };
+    dispatch_block_t note = ^{ if (!gAppsQuitting) gAppsQuitting = [NSMutableSet set]; [gAppsQuitting addObject:b]; DMNoteAppEnding(b, DMAppPid(b)); };
     if ([NSThread isMainThread]) note();
     else dispatch_async(dispatch_get_main_queue(), note);   // (in order with the exit's own note, which comes after the kill)
 }
@@ -1116,6 +1138,9 @@ static void DMSwitcherHooksInit(void) {
 // (forward declarations StatusBar.x had for the code below)
 // ==== the trampolines the rest of MacStatusBarCore calls (MSBDWindowCore.h) ============================================================
 MSBD_INTERNAL UIImage *MSBDWin_DMAppIcon(NSString *bundleID) { return DMAppIcon(bundleID); }
+MSBD_INTERNAL void MSBDWin_DMAppEndOver(NSString *bundleID, int pid) { DMAppEndOver(bundleID, pid); }
+MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID) { return DMAppEndingPid(bundleID); }
+MSBD_INTERNAL BOOL MSBDWin_DMAppIsEnding(NSString *bundleID) { return DMAppIsEnding(bundleID); }
 MSBD_INTERNAL BOOL MSBDWin_DMAppQuitRecently(NSString *b) { return DMAppQuitRecently(b); }
 MSBD_INTERNAL void MSBDWin_DMForceQuit(SBApplication *app) { DMForceQuit(app); }
 MSBD_INTERNAL void MSBDWin_DMForceQuitAll(void) { DMForceQuitAll(); }

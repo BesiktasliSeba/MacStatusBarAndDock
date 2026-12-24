@@ -336,6 +336,7 @@ MSBD_INTERNAL UIImage *MSBDCoreDeskFinderIconWithAlias(DMFinderItem *it, CGFloat
 MSBD_INTERNAL NSArray<DMFinderItem *> *MSBDCoreDeskFinderList(NSString *path, BOOL hidden, NSError **err) { (void)path; (void)hidden; if (err) *err = nil; return @[]; }
 MSBD_INTERNAL void MSBDCoreDeskFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void)) { (void)title; (void)message; (void)action; (void)destructive; (void)then; (void)cancel; }
 MSBD_INTERNAL void MSBDCoreDeskFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag) { (void)o; (void)rows; (void)anchor; (void)beside; (void)tag; }
+MSBD_INTERNAL UIAction *MSBDCoreDeskFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { (void)it; (void)w; (void)before; return nil; }
 MSBD_INTERNAL UIMenu *MSBDCoreDeskFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { (void)it; (void)w; (void)before; return nil; }
 MSBD_INTERNAL DMFinderWindow *MSBDCoreDeskFinderOps(void) { static DMFinderWindow *w; if (!w) w = [[DMFinderWindow alloc] initWithTitle:@"Finder" frame:CGRectZero]; return w; }
 MSBD_INTERNAL NSString *MSBDCoreDeskFinderOrigin(NSString *p) { (void)p; return nil; }

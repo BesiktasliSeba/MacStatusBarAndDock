@@ -76,6 +76,9 @@ MSBD_INTERNAL void MSBDMemoryMonitorLoadPrefs(void);
 MSBD_INTERNAL CGFloat MSBDMemoryMonitorLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, UIFont *barFont, CGFloat k);
 MSBD_INTERNAL void MSBDMemoryMonitorNoteAppExit(SBApplication *app, NSString *bid, unsigned domain, unsigned long long code, BOOL wasVoluntaryQuit);
 MSBD_INTERNAL void MSBDMemoryRelaunchTick(void);
+MSBD_INTERNAL BOOL MSBDMemoryHoldOpen(NSString *bid, dispatch_block_t open);   // (an open while the app's quit still ends: kept until that is over)
+MSBD_INTERNAL BOOL MSBDMemoryOpenIsHeld(NSString *bid);
+MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid);
 MSBD_INTERNAL const void *MSBDMemoryMenuTextKey(void);
 MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg);
 
@@ -131,6 +134,10 @@ MSBD_INTERNAL NSArray *MSBDCoreUserRunningApps(void);
 MSBD_INTERNAL NSSet<NSString *> *MSBDCoreLiveRunningBundleIDs(void);
 MSBD_INTERNAL BOOL MSBDCoreWasAppOpenedByUser(NSString *bundleID);
 MSBD_INTERNAL int MSBDCoreAppPid(NSString *bundleID);
+MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID);   // (these four: MSBDForceQuit.x)
+MSBD_INTERNAL BOOL MSBDWin_DMAppIsEnding(NSString *bundleID);
+MSBD_INTERNAL void MSBDWin_DMAppEndOver(NSString *bundleID, int pid);
+MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID);
 MSBD_INTERNAL int MSBDCorePidForApp(SBApplication *app);
 MSBD_INTERNAL void MSBDCoreForceQuitBundle(NSString *bundleID);
 MSBD_INTERNAL void MSBDCoreQuitPurgeFromCmdTab(NSString *bundleID);

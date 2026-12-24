@@ -40,8 +40,8 @@ sites() {   # E Ext15Desktop.m, D Ext15Desks.h, O Ext15Overview.h, R Ext15Record
   B=$(fn "$O" 'static void XOvClose('); has 't.box.transform = XOwnRest();' && has 'MSBDDisplayWinActivate(pick.box);'; site "ours: back at its own size, and the one that was picked has the keys" $?
   B=$(fn "$O" 'static void XOvDrop('); has 'own.desk = desk;' && has 'XOwnAway(own)' && has 'CGRect held = gOvShadow.frame;'; site "ours: dragged onto a desktop, it goes there" $?
   B=$(fn "$H" 'UIView *MSBExt15OwnWindowHolder(void) {'); before "$B" 'XOverviewEnd(' 'alloc] initWithFrame' && has 'h.desk = gTVDesks.now;' && B=$(fn "$H" 'void MSBExt15OwnWindowFront(') && has 'XOwnBring('; site "ours: opens on the desktop that is shown, and comes there when it is asked for" $?
-  B=$(fn "$H" 'static BOOL XOwnWindowsTake('); before "$B" 'XDeskModKey(event);' 'if (kind == XLayerKey && gOverviewUp) return NO;' && before "$B" 'if (kind == XLayerKey && gOverviewUp) return NO;' 'MSBDDisplayWinKey('; site "ours: no key reaches one behind the overview" $?
-  [ "$(grep -c 'MSBExt15OwnWindowHere(DWHolder(' "$N")" -eq 4 ]; site "ours: the next one, and Finder from the Dock, are of the desktop that is shown" $?
+  B=$(fn "$H" 'static BOOL XOwnWindowsTake('); before "$B" 'XDeskModKey(event);' 'if (kind == XLayerKey && gOverviewUp) return NO;' && before "$B" 'if (kind == XLayerKey && gOverviewUp) return NO;' 'MSBDDisplayKeyEvent('; site "ours: no key reaches one behind the overview" $?
+  [ "$(grep -c 'MSBDDeskHere(DWHolder(' "$N")" -eq 4 ]; site "ours: the next one, and Finder from the Dock, are of the desktop that is shown" $?
   return $bad
 }
 E=../statusbar/Ext15Desktop.m; D=../statusbar/Ext15Desks.h; O=../statusbar/Ext15Overview.h; R=../statusbar/Ext15Records.h; S=../statusbar/MSBDMacSwitcher.m; H=../statusbar/Ext15OwnWindows.h; N=../statusbar/MSBDNativeWindowDisplay.h
@@ -89,6 +89,6 @@ mts "a Finder window keeps the tile'\''s size" O 's/if \(XOwnOf\(t\.box\)\) t\.b
 mts "a Finder window opens on Desktop 1" H 's/ h\.desk = gTVDesks\.now;//'
 mts "a file that is open on another desktop does not come" H 's/    XOwnBring\([^\n]*\n//'
 mts "Command-W closes a window behind the overview" H 's/    if \(kind == XLayerKey && gOverviewUp\) return NO;[^\n]*\n//'
-mts "the Dock brings a Finder window that is not to be seen" N 's/ && MSBExt15OwnWindowHere\(DWHolder\(w\)\)\) return w;/) return w;/'
+mts "the Dock brings a Finder window that is not to be seen" N 's/ && MSBDDeskHere\(DWHolder\(w\)\)\) return w;/) return w;/'
 [ $rc = 0 ] && echo "test-ext15desks.sh: all pass" || echo "test-ext15desks.sh: FAILED"
 exit $rc

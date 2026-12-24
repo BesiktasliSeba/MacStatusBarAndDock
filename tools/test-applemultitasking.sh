@@ -13,13 +13,14 @@ fail() { echo "FAIL  $1"; fails=$((fails + 1)); }
 tablecheck() {   # <dir with common/ and tools/> <label> -> 0 when both builds pass
   local d=$1 ok=0
   for v in 1 0; do
-    clang -O2 -fobjc-arc -Wall -Wno-unused-function -DMSBD_AM17_HIDE_SHIPPED=$v -framework Foundation -o "$W/tam$v" "$d/tools/test-applemultitasking.m" 2> "$W/cc.txt" || { cat "$W/cc.txt"; ok=1; continue; }
+    clang -O2 -fobjc-arc -Wall -Wno-unused-function -DMSBD_AM17_HIDE_SHIPPED=$v -DMSBD_AM18_HIDE_SHIPPED=$v -framework Foundation -o "$W/tam$v" "$d/tools/test-applemultitasking.m" 2> "$W/cc.txt" || { cat "$W/cc.txt"; ok=1; continue; }
     "$W/tam$v" > "$W/out$v.txt" || ok=1
   done
   return $ok
 }
 if tablecheck .. real; then pass "table + links, hold switch on and off: $(tail -1 "$W/out1.txt"); $(tail -1 "$W/out0.txt")"; else cat "$W/out1.txt" "$W/out0.txt" 2>/dev/null | grep FAIL | head -20; fail "table + links"; fi
 grep -q '^#define MSBD_AM17_HIDE_SHIPPED 1$' ../common/AppleMultitaskingTable.h && pass "hold switch MSBD_AM17_HIDE_SHIPPED ships on (1)" || fail "hold switch MSBD_AM17_HIDE_SHIPPED is not 1"
+grep -q '^#define MSBD_AM18_HIDE_SHIPPED 1$' ../common/AppleMultitaskingTable.h && pass "hold switch MSBD_AM18_HIDE_SHIPPED ships on (1)" || fail "hold switch MSBD_AM18_HIDE_SHIPPED is not 1"
 
 # 2. wiring (source checks): what the device rows rely on
 R=../statusbar/macstatusbarsettings/StatusBarSettingsRow.x; P=../statusbar/macstatusbarprefs/MSBRootListController.m; A=../common/AppleMultitasking.h
@@ -64,9 +65,19 @@ wiring() {   # <row.x> <page.m> <AppleMultitasking.h> -> prints FAIL lines, retu
     || { echo "FAIL  the row: Apple's title / icon from its main-list row, and the row it stands for"; n=$((n+1)); }
   grep -q 'if (s->kind == MSAMRows ? MSAMEntryOK(n.intValue) : MSAMRouteOK(n.intValue)) \[out addObjectsFromArray:MSAMList(s->fromRows)\];' "$a" \
     || { echo "FAIL  MSAMHiddenOn: a page entry's row goes only where our page can show Apple's page"; n=$((n+1)); }
+  # iPadOS 18 (0478b): asked with the same answer as 17's, and while our page can show Apple's page; looked at again on the same notes
+  awk '/^__attribute__.*MSBDSidebar18AppleRow\(void\) \{/,/^}/' "$r" > "$W/ar.txt"
+  grep -q '!MSAMWanted(MSBDWindowsRowListed())' "$W/ar.txt" && grep -q 'gMSAM18Route < 0 ? MSAMRouteLikely(e) : gMSAM18Route' "$W/ar.txt" && grep -q 'return nil;' "$W/ar.txt" \
+    && grep -q 'gMSAM18Route = MSAMRouteOK(e);' "$r" \
+    || { echo "FAIL  18: Apple's row goes only while our page is the place and can show Apple's page"; n=$((n+1)); }
+  grep -q 'if (MSBDG18Root()) { MSAM18Look(); MSBDSidebar18Recheck(); return; }' "$W/rc.txt" \
+    && grep -q '"com.besiktasliseba.macstatusbar/prefsChanged", &ts18, dispatch_get_main_queue(), ^(int tok) { MSAMRecheckMain(); }' "$r" \
+    || { echo "FAIL  18: Apple's row back, or gone, on the same notes as on 17"; n=$((n+1)); }
+  grep -q 'return \[main isKindOfClass:\[NSString class\]\] && \[main isEqualToString:@(kMSAMSources\[i\].page)\];' "$a" \
+    || { echo "FAIL  18: before Apple's bundle is loaded its own word for its main class counts"; n=$((n+1)); }
   return $n
 }
-if out=$(wiring "$R" "$P" "$A"); then pass "wiring: main list, switch-off, links, search, our page (17 checks)"; else echo "$out"; fail "wiring"; fi
+if out=$(wiring "$R" "$P" "$A"); then pass "wiring: main list, switch-off, links, search, our page, 18 (20 checks)"; else echo "$out"; fail "wiring"; fi
 
 # 3. made-to-fail copies: each must be caught
 mkdir -p "$W/m/common" "$W/m/tools"
@@ -101,4 +112,8 @@ mutant "controllerForSpecifier: unguarded" page 's/\@try \{ c = \(\(id \(\*\)\(i
 mutant "MSAM_LINK_ links not taken by our page" page 's/\[path hasPrefix:@"MSAM_LINK_"\]\) \{/[path hasPrefix:@"MSAM_LINK_X"]) {/'
 mutant "hidden even when our page cannot show Apple's page" am 's/if \(s->kind == MSAMRows \? MSAMEntryOK\(n\.intValue\) : MSAMRouteOK\(n\.intValue\)\)/if (s->kind == MSAMRows ? MSAMEntryOK(n.intValue) : YES)/'
 mutant "the row forgets which Apple row it stands for" am 's/    if \(appleRow\) \(\(void \(\*\)\(id, SEL, id, id\)\)objc_msgSend\)\(spec, setProp, appleRow, @"msbdAppleRow"\);\n//'
+mutant "18: Apple's sidebar row by another name" table 's/\.sidebar = "multitaskingAndGestures"/.sidebar = "Multitasking & Gestures"/'
+mutant "18: Apple's row gone although our page is not the place" row 's/if \(e < 0 \|\| !MSAMWanted\(MSBDWindowsRowListed\(\)\) \|\| !\(gMSAM18Route/if (e < 0 || !(gMSAM18Route/'
+mutant "18: Apple's row gone although our page cannot show its page" row 's/ \|\| !\(gMSAM18Route < 0 \? MSAMRouteLikely\(e\) : gMSAM18Route\)\) return nil;/) return nil;/'
+mutant "18: no recheck on the stock-bar note" row 's/&ts18, dispatch_get_main_queue\(\), \^\(int tok\) \{ MSAMRecheckMain\(\); \}/&ts18, dispatch_get_main_queue(), ^(int tok) { }/'
 [ $fails = 0 ] && echo "test-applemultitasking: ALL PASSED" || { echo "test-applemultitasking: $fails FAILED"; exit 1; }

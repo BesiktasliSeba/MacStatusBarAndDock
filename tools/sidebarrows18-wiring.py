@@ -1,7 +1,7 @@
 # sidebarrows18-wiring.py <tree> -- wiring of our rows in iPadOS 18's Settings sidebar (briefs 428, 438; run by test-sidebarrows18.sh): each hook makes the
 # call it took the place of, its own one; a link without a list of ours goes back to General; the SSH switch waits for the helper; the Pointer
 # note names the place the rows are in; the thanks are there. Exit 1 when one is missing.
-import os
+import re, os
 import sys
 
 R = sys.argv[1]
@@ -37,7 +37,7 @@ gone = fn(S, 'static void SRHookGone(Class c) {')
 check('a page gone: the call ours took the place of comes first, on every path',
       before(gone, '*was)(self, sel, animated);', 'if (gSR') and 'return;' not in gone.split('^void(UIViewController')[-1])
 check('every hook keeps its own original (none looked up by the class of the object)',
-      S.count('SRHook(c, sel, ^id(IMP *was) {') == 4 and 'SROrigFor' not in S and 'object_getClass(self), _cmd' not in S)
+      S.count('SRHook(c, sel, ^id(IMP *was) {') == 4 and 'hook(c, rect, ^id(IMP *was) {' in rd('statusbar/macstatusbarsettings/SidebarHide18.m') and 'SROrigFor' not in S and 'object_getClass(self), _cmd' not in S)
 check("one column: the split view's compact column, and only its first page's list",
       'sp.collapsed ? [sp viewControllerForColumn:UISplitViewControllerColumnCompact]' in S and '.viewControllers.firstObject != below) return NO;' in S)
 check('the columns changed: looked at again, and only the newest series of looks decides',
@@ -70,6 +70,46 @@ check('a window widened over our page: the page opened again beside the list',
 check("one column: our rows' disclosure marks as Apple's, made again when the columns change",
       'if (!result && !self.wide) [acc addObject:[UICellAccessoryDisclosureIndicator new]];' in S and 'self.wide = [self twoColumns];' in fn(S, '- (void)refreshRows {')
       and 'self.wide != [self twoColumns]) [self refreshRows];' in stock)
+mp = fn(S, '- (void)pass:(NSInteger)s section:(NSCollectionLayoutSection *)sec {')
+run, put, laid = fn(S, 'static void SRPass('), fn(S, '- (void)putGroups {'), fn(S, '- (void)sidebarLaidOut {')
+check("the places: Settings' own section first, ours only added to it (never twice), and the layout never touched inside a pass",
+      before(fn(S, 'static UICollectionViewCompositionalLayoutSectionProvider SRAround('), 'was(s, env);', 'SRPass(') and "if (![it.elementKind isEqualToString:kSRKindIn]) [items addObject:it];" in mp
+      and 'invalidateLayout];' not in mp.replace("dispatch_async(dispatch_get_main_queue(), ^{ [f.list.collectionViewLayout invalidateLayout]; });", '')
+      and 'if (gSRInPass) return;' in fn(S, '- (void)putItemInResults:(BOOL)res {') and 'if (gSRInPass ||' in fn(S, '- (void)askPass {')
+      and before(put, 'if (gSRInPass) return;', '[self askPass];') and before(run, 'gSRInPass = YES;', 'gSRInPass = NO;') and 'return;' not in run.split('gSRInPass = YES;')[-1])
+check("... by Apple's names for its rows, and only while the model is the list on screen",
+      'MSBDSR18SameList(now, rows)' in fn(S, '- (BOOL)readSections {') and 'MSBDSR18Places(can ? self.sections : nil, by.allKeys, &rest)' in put)
+check('... what has no place is at the end, and places the list does not take are given up', '[self slot:self.end shows:rest of:by];' in put and 'self.noPlaces = YES; [self refreshRows];' in laid)
+D = rd('dock/dockmagnificationsettings/DockSettingsRow.x')
+check('... with our rows in from its first picture on: each part hands them over when the list asks, once',
+      'NeedsRows" object:nil];' in S and all('MSBDSidebar18NeedsRows" object:nil queue:nil usingBlock:^(NSNotification *n) { %s(); }];' % f in t and before(fn(t, 'static void %s(void) {' % f), 'if (handed', 'handed = YES;')
+                                               for t, f in ((M, 'MSSidebar18Hand'), (D, 'Sidebar18Hand'), (B, 'Sidebar18Start'))))
+check("... and the gap never the last section's", 's + 1 < (NSInteger)self.sections.count &&' in mp)
+check('... and a footer that follows its rows when they grow by themselves (larger text)',
+      '[[MSBDSR18List alloc]' in S and 'if (other) [self.superview setNeedsLayout];' in fn(S, '- (void)setContentSize:(CGSize)size {'))
+check('... with a hold switch', '#define MSBD_SIDEBAR18_IN_PLACE 1' in H and '!MSBD_SIDEBAR18_IN_PLACE ||' in fn(S, 'void MSBDSidebar18Early(void) {') and before(fn(S, 'void MSBDSidebar18Early(void) {'), 'if (MSBDSM18Start()) {', 'SRHookLayoutMade();') and 'MSBDSH18Start(SRHook, SRFlatIn)' in fn(S, 'void MSBDSidebar18Early(void) {'))
+check('... from the constructor, before Settings makes its list', re.search(r'%ctor \{\s*%init;\s*MSBDSidebar18Early\(\);', rd('statusbar/macstatusbarsettings/StatusBarSettingsRow.x')) is not None)
+F, X = rd('statusbar/macstatusbarsettings/SidebarHide18.m'), rd('macsettings/NativeRows.x')
+hide, on, sync = fn(S, '- (void)hideAppleRow {'), fn(S, '- (void)sendOn:(NSString *)when {'), fn(S, '- (void)syncHighlight {')
+check("Apple's row whose page ours shows (0478b): by its name in the list on screen, only in a layout of ours, never while the places are given up",
+      'MSBDSR18RowPlace(self.sections, name,' in hide and 'MSBDSR18RowGoes(wanted, ourRow, self.keepsRow, item, count, MSBDSH18Corners())' in hide and '!self.noPlaces && SRLayoutIsOurs(lay)' in hide
+      and before(put, '[self hideAppleRow];', 'MSBDSR18Places(') and 'else [self hideAppleRow];' in mp and 'if (!gSRInPass) [lay invalidateLayout];' in hide)
+check('... hidden only in the layout it is in', 'lay == gSRFlatLayout ? gSRFlat : MSBDSH18_NONE' in S and 'if (gSRFlatLayout != cv.collectionViewLayout) [self hideAppleRow];' in laid)
+check('... never given the highlight back, and the line beside it right', '&& ![self isGone:v.lent])' in end)
+check('... and the list never laid out again for a highlight (it would light the row again, without end)', 'invalidat' not in sync and 'invalidat' not in F)
+check("... Apple's page sent on by the rule, by our own row's page, after the column has stopped moving; Apple's row back when that fails",
+      before(on, 'nav.transitionCoordinator', 'MSBDSR18WayFor(') and '[self ask:row rest:rest link:@{} under:page else:^{ [weakSelf keepAppleRow:' in on and 'way == MSBDSR18GiveUp || !row' in on
+      and 'self.keepsRow = YES;' in fn(S, '- (void)keepAppleRow:(NSString *)why {'))
+check('... asked again on the notes, and with a column that has none of ours', 'gSR.apple = MSBDSidebar18AppleRow();' in fn(S, 'void MSBDSidebar18Recheck(void) {') and 'if (at == NSNotFound) { [self sendOn:when]; return; }' in stock)
+check('... in the layout: every call checked before any is hooked, the row hidden only once it has no height, the layout asked for its own answer first',
+      before(F, '!Is(c, ask,', 'hook(c, kItemSel,') and 'c.flat = own && own.frame.size.height < 0.5;' in F and F.count('Changed(((id') == 2 and 'if (IsOf(a, c)) return Hidden(a);' in F
+      and '|| !IsRow(a)) return a;' in F and 'invalidateEverything = ' not in F)
+check('... and its file is in the build', 'SidebarHide18.m' in rd('statusbar/macstatusbarsettings/Makefile'))
+check("Pointer and Keyboard: Apple's rows out of General, Keyboard and Accessibility on 18 only while ours are in the sidebar, and back when they leave it",
+      'return uikit == 1 || (MSBD_NATIVE18_HIDE_SHIPPED && MSInSidebar18());' in X and 'if (!MSOurRowsInSidebar()) return nil;' in X and 'MSBDSidebar18Changed' in X and '#define MSBD_NATIVE18_HIDE_SHIPPED 1' in X)
+check('... and a link to one of them opens our page', 'MSBDSR18NativeLinkFor(on, path, &ident, &rest)' in link and before(link, 'MSBDSR18NativeLinkFor(', '!MSBDSidebar18Active()'))
+N = rd('statusbar/macstatusbarsettings/SidebarModel18.m')
+check("the model is only read (no write, no other row data than its name)", 'mach_vm_write' not in N and 'swift_EnumCaseName' in N and 'primaryText' not in N and 'NSPointerFunctionsWeakMemory' in N)
 check('no trial code left in it', 'sidebar18-way' not in S)
 check('the thanks in both headers and on the Acknowledgements page',
       all('github.com/yyyywaiwai/preferenceloader' in t for t in (S, H, A)) and 'none of its code' not in S + H)

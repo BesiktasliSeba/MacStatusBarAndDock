@@ -524,6 +524,8 @@ sym MacStatusBarCore ^_(MSBDStage_DMSMEntityKey|MSBDStage_DMSMExpect|MSBDStage_D
 sym MacStatusBarCore ^_(MSBDStage_DMSMFullScreenActiveEnd|MSBDStage_DMSMFullScreenBundle|MSBDStage_DMSMFullScreenKeyIn|MSBDStage_DMSMGestureLive|MSBDStage_DMSMGoHomeForReal|MSBDStage_DMSMGrabberAlphaOurs|MSBDStage_DMSMHomeCurrentState|MSBDStage_DMSMHomeStateOf|MSBDStage_DMSMHomeSwitcherController)(?:\.cold\.\d+)?$ windowingEnabled
 sym MacStatusBarCore ^_(MSBDStage_DMSMHomeUILocked|MSBDStage_DMSMHookBottomInsets17|MSBDStage_DMSMIPadStageShown|MSBDStage_DMSMIdentityOfScreen|MSBDStage_DMSMInFullScreenCard|MSBDStage_DMSMIsEntity|MSBDStage_DMSMIsMainIdentity|MSBDStage_DMSMIsMinimized|MSBDStage_DMSMIsStage|MSBDStage_DMSMItemBundle)(?:\.cold\.\d+)?$ windowingEnabled
 sym MacStatusBarCore ^_(MSBDStage_DMSMItemFor|MSBDStage_DMSMItemInFront|MSBDStage_DMSMItemKey|MSBDStage_DMSMItemUid|MSBDStage_DMSMJoinAttributes|MSBDStage_DMSMJoinAttributesOn|MSBDStage_DMSMLayoutFrameIn|MSBDStage_DMSMMainBarChanged|MSBDStage_DMSMMainBarOn|MSBDStage_DMSMMinWindowWidth)(?:\.cold\.\d+)?$ windowingEnabled
+# (a window closed while its app runs opens again where it was, SMClosedPlace.h: the bridges to its looks, the exit's places and Aerial's opening frame)
+sym MacStatusBarCore ^_(MSBDStage_DMSMSeenLook|MSBDStage_DMSMClosedLook|MSBDStage_DMSMClosedPlaceForgetApp|MSBDStageCore_DMInstallAppExitForget|MSBDStageCore_DMAppExitPlacesTick|MSBDStageCore_DMLiveRunningBundleIDs|MSBDLegCore_DMSMSeenLook|MSBDLegCore_DMSMClosedLook|MSBDLegCore_DMSMClosedPlaceForgetApp|MSBDLeg_DMAerialOpeningFor|MSBDLeg_DMAppExitPlacesTick|MSBDLeg_DMInstallAppExitForget|MSBDMenuCore_DMAerialOpeningFor)(?:\.cold\.\d+)?$ windowingEnabled
 sym MacStatusBarCore ^_(MSBDStage_DMSMMinimizedLook|MSBDStage_DMSMMinimizedSet|MSBDStage_DMSMNewEntity|MSBDStage_DMSMNewWindowRoles|MSBDStage_DMSMNormEncoding|MSBDStage_DMSMNoteRemoving|MSBDStage_DMSMOpenWindowFrames|MSBDStage_DMSMPageViewOf|MSBDStage_DMSMPerWindow|MSBDStage_DMSMPlaceGrips)(?:\.cold\.\d+)?$ windowingEnabled
 sym MacStatusBarCore ^_(MSBDStage_DMSMPlanFitted|MSBDStage_DMSMPlanValid|MSBDStage_DMSMRecentStages|MSBDStage_DMSMRedLight|MSBDStage_DMSMRequestStageOrderAs|MSBDStage_DMSMRequestWindow|MSBDStage_DMSMScreenInSwitcher|MSBDStage_DMSMSetFullScreenInStage|MSBDStage_DMSMSetMinimized|MSBDStage_DMSMSetWindowGeometry)(?:\.cold\.\d+)?$ windowingEnabled
 sym MacStatusBarCore ^_(MSBDStage_DMSMShownByGesture|MSBDStage_DMSMShownMainStage|MSBDStage_DMSMSigOK|MSBDStage_DMSMSigObj|MSBDStage_DMSMSigObjObj|MSBDStage_DMSMSigOfMethod|MSBDStage_DMSMSigRequestOnDisplay|MSBDStage_DMSMSigTime|MSBDStage_DMSMSigVoidLong|MSBDStage_DMSMSigVoidObj)(?:\.cold\.\d+)?$ windowingEnabled
@@ -856,12 +858,14 @@ sym MacStatusBarCore ^_*hSendEvent$ transparent ext15
 # The TV desktop's traffic lights: the iPad's light code driven by the TV's cursor. Its entry points (MSBDWindowChrome.x) live with the light
 # group's code and are called by the TV desktop only, so a crash in one of them is Extend to External Display's, not the status bar's.
 sym MacStatusBarCore ^(_*MSBExt15(MakeWindowLights|Lights(Cursor|Press|ShownIn|Follow|Refresh)|LightAt|HasIPadWindow|IPadHome|BarHeight|BarHasBackground|MenuHover|MenuAbove|BannerHover|Arrange|DeskStrip|Portal(LetGo)?|OpeningFrame|SnapFrame|SettingsOnOtherDisplay|DockTransform|MinimizeAnimate|RestoreAnimate)$|_*DMExt15PanelW$|-\[DMLightGroup\(MSBExt15TV\)\s|-\[MSBExt15CursorHover\s) extendDisplay15
-file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h)$ extendDisplay15
-# (the desktop's icons and sticky notes on that display: the iPad's desktop classes on another display, statusbar/MSBDDesktopDisplay.h -- a fault
-#  there turns the display's desktop off, never the iPad's icons)
-file MacStatusBarCore ^MSBDDesktopDisplay\.h$ extendDisplay15
-# (and Finder's and our other windows shown there: the iPad's own window class in a holder of that display's desktop, statusbar/MSBDNativeWindowDisplay.h)
-file MacStatusBarCore ^MSBDNativeWindowDisplay\.h$ extendDisplay15
+file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h|Carry\.h)$ extendDisplay15
+# Our desktop on an external display (1.9.4): the icons, notes and drives there (statusbar/MSBDDesktopDisplay.h, the iPad's desktop classes on another
+# display), our own windows there (MSBDNativeWindowDisplay.h) and the display they stand on with the Stage Manager engine, iPadOS 16 to 18
+# (SceneDesktop.h). A piece of its own: off, no display has one, the iPad's own icons and windows and the rest of Extend to External Display stay. Its
+# switch is each display's own (Displays), which a pref target can not name
+target displayDesktop piece the desktop on an external display|desktop icons and Finder windows on an external display
+sym MacStatusBarCore ^_*h_SDHandleKey$ transparent ext15
+file MacStatusBarCore ^(MSBDDesktopDisplay|MSBDNativeWindowDisplay|SceneDesktop|DisplayDesk|SceneDesktopRule)\.h$ displayDesktop ext15
 # Show Resize Handles (1.8.9.5): its SpringBoard glue and pure rules (kept out of line on DMShowResizeHandles* so both rules always match)
 sym MacStatusBarCore ^_*(DMShowResizeHandles|MSBDShowHandles|MSBDGrabber)[A-Z] showResizeHandles
 file MacStatusBarCore ^ShowResizeHandles(Rule)?\.h$ showResizeHandles
@@ -979,7 +983,7 @@ sym MacStatusBarCore ^_*(DMFit(?!IfNeeded|WindowContent)[A-Za-z]+|DMSetFitEnable
 # windowing: the engines (Aerial 3.0/5.0, MilkyWay4, Zetsu) and our window work
 sym MacStatusBarCore \$(Aerial\w*|Zetsu\w*|MilkyWay\w*|WindowLaunch|EngineMedusa|AppExitForget)\$ windowingEnabled
 # (AppExitForget: the app exit hook that forgets where a quit app's window was, out of the Aerial-only group since 1.4.2 so every engine has it)
-sym MacStatusBarCore ^_?(DMZetsu|DMAerial|DMMilky|DMMinimize|DMSwap|DMCascade|DMRestoreWindow|DMSaveWindow|DMRememberStage|DMWindowed|DMNewWindow|DMInstallAppExitForget) windowingEnabled
+sym MacStatusBarCore ^_?(DMZetsu|DMAerial|DMMilky|DMMinimize|DMSwap|DMCascade|DMRestoreWindow|DMSaveWindow|DMRememberStage|DMWindowed|DMNewWindow|DMInstallAppExitForget|DMAppExitPlaces|DMAppWindowOpenAnywhere) windowingEnabled
 # App Window Sizes' rule (common/AppWindowSize.h: the read rule, which size wins, the iPhone frame, the change list), any of it left out of line
 file MacStatusBarCore ^AppWindowSize\.h$ appWindowSizes
 # (the windows' App Switcher cards, 1.7.0: SpringBoard asked for each window's card and its picture -- window code, every function and block in it;
@@ -1001,11 +1005,14 @@ sym MacStatusBarCore ^_*(DMAppNeedsFullScreen|DMAppMedusaFlagOnly|DMInfoBool)(_b
 # (unnamed, it fell to the image's target: Stock status bar mode, which stopped the engine too but also took the menu bar; iPadOS 17 runs the
 # engine's 17 layout code untested, so a crash there must cost the engine, not the bar)
 # (also the blocks inside those functions: a block's symbol is the function's name with "___" before it and "_block_invoke[_N]" after it)
+sym MacStatusBarCore ^_+(DMAnswerOpenLook|DMAnswerOpenOnceRunning|DMOpenedAppRuns)(_block_invoke)?$ windowingEnabled
 sym MacStatusBarCore ^_*DMSM[A-Z0-9] windowingEnabled
 # Guided Access (1.3.7): the engines' windows put away for a session are window code; the rest (the session watcher, its state, the lights' and
 # the gates' part) has no switch of its own and runs whatever the status bar style ("stock" would not stop it): the part goes
 sym MacStatusBarCore ^_*DMGAWindowsApply windowingEnabled
 sym MacStatusBarCore ^_*(DMGA[A-Z]|DMGuidedAccessChanged|DMWatchGuidedAccess|MSBDGuidedAccess) part
+# the hidden apps' rule (common/HiddenApps.h, D54, 1.9.4), static inline in each file that asks it: a crash in it is its caller's
+sym MacStatusBarCore ^_*(MSBDHA[A-Z]|MSBD(SystemHiddenApp|HiddenApps$|ProtectedApps$|AppPictureAllowed$|PathInFolders$)) transparent
 # (force quit: the window engines close the app's window first -- the Apple menu's Force Quit and, since 1.3.5, the app icons' menus through
 #  MSBDForceQuitApp; and the windowed apps the Dock asks about. Their sections fell to "part" / "traffic lights" before, 1.3.5 logic test R2-L1;
 #  the force quit's own blocks -- the kill and the switcher clean-up, run after the window closed -- too, 1.3.5 round 2 R3-L3)
@@ -1027,7 +1034,7 @@ sec MacStatusBarCore Stage\sManager\s(as\sthe\sengine|engine) windowingEnabled
 #  in them, whatever its name)
 # (the App Switcher's snapshot cache's guard, SMGestureHook.h: passes the call on to Apple's; a crash in Apple's code under it is not the engine's)
 sym MacStatusBarCore ^_?DMSMCacheRange$ transparent
-file MacStatusBarCore ^(SMEngineAPI|SMFit|SMPastEdge|SMDesktop|SMDeskJoin|SMRoles|SMLimit|SMFitPlan|SMRoleRepair|SMHome|SMHomeRule|SMWindowKey|SMGestureHold|SMGestureCap|SMGestureHook|SMAfterHome|SMCards|SMCardPlan|SMResizeEdges|SMResizeAnchor|SMResizeAnchorMath)\.h$ windowingEnabled
+file MacStatusBarCore ^(SMEngineAPI|SMFit|SMPastEdge|SMClosedPlace|SMDesktop|SMDeskJoin|SMRoles|SMLimit|SMFitPlan|SMRoleRepair|SMHome|SMHomeRule|SMWindowKey|SMGestureHold|SMGestureCap|SMGestureHook|SMAfterHome|SMCards|SMCardPlan|SMResizeEdges|SMResizeAnchor|SMResizeAnchorMath)\.h$ windowingEnabled
 sec MacStatusBarCore iPadOS\s17's\slayout\sengine windowingEnabled
 # three sections of StatusBar.x around Fit's tiles and the turn: window code (the Window menu's layouts and what they send the app, the lights'
 # actions, the windows' frames at a turn, SofaScore's relaunch in its window and the windows' focus catchers). They had no rule and fell to Stock

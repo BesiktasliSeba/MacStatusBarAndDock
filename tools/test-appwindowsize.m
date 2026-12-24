@@ -155,8 +155,6 @@ int main(void) {
                     CHECK(free_ == want, "1.3: app %s, Fill %d, own place %d, asked %d: free %d (expected %d)", appName[a], f, own, asked, free_, want);
                     rows++;
                 }
-                bool plain = MSBDOpeningIsPlainDefault(apps[a], ws[w], f);
-                CHECK(plain == (a == 0 && ws[w] == MSBDWindowSizeDefault && !f), "Aerial 3.0's plain Default: app %s, Window Size %d, Fill %d: %d", appName[a], ws[w], f, plain);
             }
             CHECK(rows == 144, "1.3: 144 rows (%d)", rows);
             // 381d (KT's report): a window given its own launch size (App Window Sizes) must not be left out of Fit to Window's tiles; an app's
@@ -181,8 +179,7 @@ int main(void) {
             // a value that is not a choice (a later build's, a bad number) is no entry
             const int junk[] = { 0, 6, 7, -7, 99 };
             for (size_t j = 0; j < sizeof junk / sizeof junk[0]; j++) for (int w = 0; w < 3; w++) for (int f = 0; f < 2; f++)
-                CHECK(MSBDOpeningSize(junk[j], ws[w], f) == MSBDOpeningSize(MSBDAppSizeNone, ws[w], f) && MSBDOpensFree(junk[j], f, false, false) == MSBDOpensFree(MSBDAppSizeNone, f, false, false)
-                      && MSBDOpeningIsPlainDefault(junk[j], ws[w], f) == MSBDOpeningIsPlainDefault(MSBDAppSizeNone, ws[w], f), "a value %d that is no choice: as no entry", junk[j]);
+                CHECK(MSBDOpeningSize(junk[j], ws[w], f) == MSBDOpeningSize(MSBDAppSizeNone, ws[w], f) && MSBDOpensFree(junk[j], f, false, false) == MSBDOpensFree(MSBDAppSizeNone, f, false, false), "a value %d that is no choice: as no entry", junk[j]);
             CHECK(MSBDOpeningSize(MSBDAppSizeMedium, MSBDWindowSizeLarge, true) == MSBDWindowSizeDefault && MSBDOpeningSize(MSBDAppSizeFill, MSBDWindowSizeSmall, false) == kMSBDOpenFill,
                   "the app's choice wins: Medium with Open at Fill on and Window Size Large is the Default window; Fill with Open at Fill off is Fill");
         }

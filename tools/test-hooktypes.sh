@@ -70,6 +70,7 @@ for key, want, line in [
     ("-[SBFluidSwitcherGestureManager _shouldBeginTapToBringItemContainerForwardGesture:]", "B@:@", "NSString *want = DMSMExpect(@encode(BOOL), @encode(id), NULL);"),
     ("-[SBFluidSwitcherGestureManager _shouldBeginClickDownToBringItemContainerForwardGesture:]", "B@:@", "NSString *want = DMSMExpect(@encode(BOOL), @encode(id), NULL);"),
     ("-[SBFluidSwitcherGestureManager _shouldBeginLiveWindowResizeGesture:]", "B@:@", "NSString *want = DMSMExpect(@encode(BOOL), @encode(id), NULL);"),
+    ("-[SBFluidSwitcherGestureManager _shouldSceneResizeGesture:receiveTouch:]", "B@:@@", "DMSMExpect(@encode(BOOL), @encode(id), @encode(id), NULL)"),
     ("-[SBFluidSwitcherGestureManager _shouldTapToBringItemContainerForward:receiveTouch:]", "B@:@@", "DMSMExpect(@encode(BOOL), @encode(id), @encode(id), NULL)")]:
     rows = real.get(key, [])
     ok = bool(rows) and all(b == want for _, b in rows) and line in src

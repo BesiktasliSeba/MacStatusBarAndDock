@@ -41,6 +41,7 @@ typedef struct {
                               //  Screen page has no such row (a fact of the state too)
     BOOL keyboardPillOS;      // this iPadOS offers Keyboard Button in Status Bar (KeyboardPillRule.h MSBDKeyboardPillOS): else the Status Bar page
                               //  has no Keyboard group or switch (a fact of the state, as the others above: the rule never reads the running OS)
+    BOOL installAnywayOff;    // this build does not offer Install Anyway (InstallAnywayOffer.h): the Desktop page has no such row
 } MSBDOwnPages;
 
 // The rows each condition takes, by the identifiers and keys in our plists (the pages and the rule below ask these).
@@ -108,6 +109,12 @@ static inline BOOL MSBDOptPerfBarRowsShown(BOOL barLine, BOOL stockBar) { return
 // Keyboard Button in Status Bar: offered on iPadOS 15 only (KeyboardPillRule.h MSBDKeyboardPillOS), its group and switch left out elsewhere.
 #define kMSBDKeyboardPillKey @"tidyKeyboardPill"
 #define kMSBDKeyboardPillGroupID @"KEYBOARD_PILL_GROUP"
+// Install Anyway in Finder's group on the Desktop page, and its part of that group's footer (its own paragraph, the last one).
+#define kMSBDInstallAnywayRowID @"FINDER_INSTALL_ANYWAY"
+static inline NSString *MSBDFinderFooterWithoutInstallAnyway(NSString *footer) {
+    NSRange r = footer ? [footer rangeOfString:@"\n\nInstall Anyway: "] : NSMakeRange(NSNotFound, 0);
+    return r.location == NSNotFound ? footer : [footer substringToIndex:r.location];
+}
 static inline BOOL MSBDFixViewRowShown(BOOL stockBar, BOOL finder) { return !stockBar && !finder; }
 #define kMSBDLATimersRowKey @MSBD_LA_TIMERS_KEY  // the Activities page's Timers (Live Activities in Menu Bar, 1.8.4)
 #define kMSBDLAAppsRowKey   @MSBD_LA_APPS_KEY    // ... and its Apps (other apps' Live Activities, 17 and later)
@@ -161,6 +168,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
     if (bar && !s.keyboardPillOS && ([key isEqualToString:kMSBDKeyboardPillKey] || [group isEqualToString:kMSBDKeyboardPillGroupID])) return YES;   // (Keyboard Button in Status Bar, iPadOS 15 only: KeyboardPillRule.h; never a switch that does nothing)
     if (lock && s.lockGroupNotifsOff && [ident isEqualToString:kMSBDLockGroupNotifsRowID]) return YES;   // (statusbar/macstatusbarprefs/MSBMacLockScreenController.m)
     if (desk && ([ident isEqualToString:kMSBDFixViewRowID] || [group isEqualToString:kMSBDFixViewGroupID]) && !MSBDFixViewRowShown(s.stockBar, s.finder)) return YES;   // (305)
+    if (desk && s.installAnywayOff && [ident isEqualToString:kMSBDInstallAnywayRowID]) return YES;   // (MSBRootListController.m msb_desktopInstallAnywayRow:)
     if ([key isEqualToString:kMSBDCCScaleKey] && !MSBDCCSizeRowShown(s.ccStyle, s.stockBar)) return YES;
     if ([ident isEqualToString:kMSBDCCGrabberRowID] && (s.ccStyle == kMSBDCCStyleMac || s.ccStyle == kMSBDCCStyleBigSurCenter)) return YES;
     if (s.desktopFailed && MSBDDesktopCheckRow(key, ident)) return YES;

@@ -47,7 +47,7 @@ A MacBook-style desktop for your jailbroken iPad. You get a Mac menu bar with re
 After the respring:
 
 - Apps still open full screen. Tap the green light in the menu bar to put an app in a window, or turn on **Window > Open Apps as Windows** to open every app in one. With the Stage Manager engine, apps open as windows from the start.
-- The switches are in Settings > Status Bar, Desktop, Windows & Multitasking and Dock, right below General (on iPadOS 18, at the end of Settings' list). Lock Screen, Optimize Performance and Web Apps have rows of their own. A few switches sit on Apple's own pages: Hide Large Titles in Display & Brightness, Settings Search in General and, on iPadOS 15 and 16, App Menus with the Home Screen settings and Updates Tab in App Store. On iPadOS 17 and 18, App Menus is in Settings > Dock and Updates Tab in General. The [Settings reference](./docs/settings.md) explains each one.
+- The switches are in Settings > Status Bar, Desktop, Windows & Multitasking and Dock, right below General (on iPadOS 18, after the card with General and Accessibility). Lock Screen, Optimize Performance and Web Apps have rows of their own. A few switches sit on Apple's own pages: Hide Large Titles in Display & Brightness, Settings Search in General and, on iPadOS 15 and 16, App Menus with the Home Screen settings and Updates Tab in App Store. On iPadOS 17 and 18, App Menus is in Settings > Dock and Updates Tab in General. The [Settings reference](./docs/settings.md) explains each one.
 - Desktops and Mission Control stay off until you turn on Settings > Windows & Multitasking > Mac Switcher.
 
 Updates come through Sileo, and the Apple menu shows Update Available when your package list has a newer version. The checksum and source commit of every published package are in [RELEASES.md](https://github.com/BesiktasliSeba/repo/blob/main/RELEASES.md).
@@ -76,7 +76,7 @@ The Mac look is on right after install, and most features have their own switch.
 - Connect a TV or monitor and use it as a second screen, filled edge to edge. It has a Mac desktop of its own, with a menu bar for the app you use there. You also get a Dock with your apps, Launchpad, and app windows with red, yellow and green buttons. Use apps there in windows or full screen while you use other apps on the iPad.
 - Windows there snap, tile and resize like the ones on the iPad. They come back after a respring or when you connect the display again.
 - You can have several desktops on the display, shown at the top of its Mac Switcher. Add one with +, click one to go there, or drag a window onto it. Right-click an app in the display's Dock for its windows, Move to iPad and Quit.
-- To move the pointer to the display, hold it at the top edge of the iPad's screen. To bring it back, keep pushing it against the bottom edge of the display. When you unplug the display, its windows open on the iPad.
+- To move the pointer to the display, push it over the iPad's edge where the display stands, without waiting. Choose that side with Arrangement in Settings > Desktop > Displays. The pointer comes back the same way. If it does not go over there, hold it against the iPad's top edge for a moment. When you unplug the display, its windows open on the iPad.
 - Set how much fits on the display with Text and Window Size in Settings > Desktop.
 - To turn it on, choose the Aerial window engine in Settings > Windows & Multitasking. Then switch on Extend to External Display in Settings > Desktop, under Displays. You need a mouse or trackpad, and a hardware keyboard to type there. It's off until you turn it on.
 - As far as I know, it's the first tweak that does this on iPadOS 15.
@@ -142,7 +142,7 @@ The Mac look is on right after install, and most features have their own switch.
 - Only the window you're using keeps a text cursor, and Esc ends typing.
 - With the Stage Manager engine on iPadOS 16 to 18, windows float over your Home Screen and stay where you put them, and an external display gets its own Mac desktop (tried on iPadOS 16 and 18).
 - On an external display with Stage Manager, apps you open there join its desktop as windows at your Window Size, windows snap to its edges, its menu bar and its Dock, and closing the last window leaves its desktop empty. Its Dock has the Trash, Escape closes its App Library, and on iPadOS 18 it shows your Desktop Picture.
-- On iPadOS 16 to 18, Display Settings, in the menu bar's Display menu or in Settings > Desktop > Displays, gives an external display its own Menu Bar Size, auto-hiding menu bar, Dock (size, magnification, auto-hide and Trash), Window Size and New Windows Open at Fill. A display follows your iPad's settings until you change one for it, and Use iPad Settings puts them back.
+- On iPadOS 16 to 18, Display Settings, in the menu bar's Display menu or in Settings > Desktop > Displays, gives an external display its own Menu Bar Size, auto-hiding menu bar, Dock (size, magnification, auto-hide and Trash), Window Size, New Windows Open at Fill, and Desktop Icons and Finder Windows (off until you switch it on). A display follows your iPad's settings until you change one for it, and Use iPad Settings puts them back.
 
 ### Mac Switcher (Mission Control and Spaces)
 
@@ -168,6 +168,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Drop into Nested Folders in Settings > Desktop (on by default): hold a dragged item over a folder on the desktop or the Downloads stack in the Dock to open a menu of the folders inside, then drop it into any of them.
 - Share on an app, in Applications or any .app in Finder or on the desktop, hands it over as an .ipa named after the app and its version. For an App Store app, a note says first that the copy only opens on iPads signed in with the same Apple ID. Nothing is decrypted.
 - Open With in a file's menu, in Finder and on the desktop, lists the apps that open the file, as on a Mac. The app gets a copy and opens as a window when apps open as windows, so an .ipa opens straight in TrollStore.
+- A double click on an .ipa in Finder asks first and then installs it. An app from the App Store installs on an iPad with the same Apple ID. Any other app goes to TrollStore.
 - Files and folders from On My iPad > Desktop sit on the first Home Screen page, never over your apps. A long press or a right click opens their menus over your windows, and Hide Name hides an icon's name. In Settings > Desktop, Hide Desktop Icon Names hides them all and Icon Size sets their size. App Icon Corner Radius there sets how round the desktop's app icons are, from square to circle.
 - On the desktop, with an item selected, the arrow keys move the selection and Space opens Quick Look, as in Finder.
 - Desktop Picture in Settings > Desktop puts a picture behind the first Home Screen page, where the desktop is: one from Photos, one from On My iPad > MacStatusBar&Dock > Wallpapers (add your Mac's wallpapers there with the Files app, AirDrop or Add from Files), or one of iPadOS's own still wallpapers. The Lock Screen and the other pages keep your wallpaper.
@@ -222,7 +223,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 
 ### Settings
 
-- The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are at the end of Settings' list.
+- The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are after the card with General and Accessibility.
 - On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
 - On iPadOS 15 to 17, a search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Show Tweak Settings in Search, in Settings > General, adds your other tweaks' settings. On iPadOS 18, Settings' own search finds the tweak's pages by name.
@@ -291,7 +292,7 @@ Which one? On an iPad with Stage Manager (or TrollPad) on iPadOS 16.1 to 18, a n
 | Other iPads | Newer than 18 | | | Off until you turn on Enable Anyway, at your own risk |
 
 - iPadOS 17: tested on 17.5.1 with the Stage Manager engine (Stage Manager through TrollPad), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and the Spotlight extras. The Home Screen options are on the Dock page in Settings there. iPads with Stage Manager of their own on 17 and external displays on 17 haven't been tried yet; reports are welcome.
-- iPadOS 18: tested on 18.5 with the Stage Manager engine (an iPad with Stage Manager of its own), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and RAM & CPU. The tweak's pages and rows are at the end of Settings' list there, and the Home Screen options are on the Dock page, as on iPadOS 17. The tweak's search field in the Settings sidebar is for iPadOS 15 to 17. An external display was tried on 18.5 with the Stage Manager engine.
+- iPadOS 18: tested on 18.5 with the Stage Manager engine (an iPad with Stage Manager of its own), Aerial 5.1 and Zetsu, together with the desktop, Finder, the Wi-Fi menu, the Mac Switcher and RAM & CPU. The tweak's rows stand next to the Apple rows they belong to: SSH, Home Bar, Pointer and Keyboard after the card with Wi-Fi and Bluetooth, the others after the General and Accessibility card. The Home Screen options are on the Dock page, as on iPadOS 17. The tweak's search field in the Settings sidebar is for iPadOS 15 to 17. An external display was tried on 18.5 with the Stage Manager engine.
 
 Tried it on another setup? A [compatibility report](https://github.com/BesiktasliSeba/MacStatusBarAndDock/issues/new?template=compatibility.yml) (works or doesn't) helps fill in this table.
 
@@ -302,7 +303,8 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 - With the Stage Manager engine, a desktop holds up to 7 windows.
 - Some apps, like many games, only run full screen. Except with the Stage Manager engine on iPadOS 18, the Camera app works only full screen (iPadOS pauses it in a window), and Photos opened from the Camera stays full screen.
 - An external display gets its own desktop with Aerial on iPadOS 15 and with Stage Manager on iPadOS 16 to 18. With the other engines on iPadOS 16 to 18, windows stay on the iPad; open apps from the display's App Library to use them there.
-- The extended display on iPadOS 15 is new. Its desktop has no desktop icons yet. Apps that can't be in a window, such as some games, can open on the iPad instead. The [changelog](./CHANGELOG.md) lists what I'm still working on.
+- External display on iPadOS 16 to 18: if the pointer does not reach the Dock or the display's edge, or the display shows only one app, close that app. Then open Settings > Display & Brightness > Arrangement, turn Mirror Display on and tap Set, then turn it off and tap Set again. iPadOS does this when an app with its own picture for a display was open while the display still mirrored the iPad.
+- The extended display on iPadOS 15 is experimental. Apps that can't be in a window, such as some games, can open on the iPad instead. The [changelog](./CHANGELOG.md) lists what I'm still working on.
 - AirPlay and USB-C keep a TV's own display settings and desktops. Over Apple's Lightning Digital AV Adapter, they last until you plug it in again.
 - Use the Files app for iCloud Drive, which isn't in Finder yet. You can drag files from Finder into apps, but not back yet.
 - Control Center's Now Playing shows one app at a time. On iPadOS 15, Safari's sound can stop another app that plays alone, as on a stock iPad.

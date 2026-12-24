@@ -10,6 +10,7 @@
 #define MSBD_EXT15 0
 #endif
 #if MSBD_EXT15
+#include "DisplayDesk.h"   // (the display a desktop of ours stands on: this one, or SpringBoard's own scene on iPadOS 16 to 18)
 MSBD_INTERNAL extern BOOL gMSBExt15Armed;
 #define DM_EXT15 gMSBExt15Armed
 MSBD_INTERNAL void MSBExt15Init(void (^log)(NSString *));
@@ -74,6 +75,7 @@ MSBD_INTERNAL void MSBDDisplayDesktopDown(NSString *why);
 MSBD_INTERNAL void MSBDDisplayDesktopRest(void);
 MSBD_INTERNAL int MSBDDisplayDesktopHit(CGPoint p);
 MSBD_INTERNAL BOOL MSBDDisplayDesktopTyping(void);
+MSBD_INTERNAL UIView<UITextInput> *MSBDDisplayDesktopField(void);   // the name or the note that has the typing there, nil: none
 MSBD_INTERNAL BOOL MSBDDisplayDesktopClick(CGPoint p, long mods, BOOL onDesktop);
 MSBD_INTERNAL BOOL MSBDDisplayDesktopMenu(CGPoint p);
 MSBD_INTERNAL BOOL MSBDDisplayDesktopPress(CGPoint p, long mods);
@@ -95,6 +97,7 @@ MSBD_INTERNAL void MSBDDisplayWinMenu(UIView *hit, CGPoint windowPoint);
 MSBD_INTERNAL NSString *MSBDDisplayWinActiveName(void);   // (the name an external display's bar shows in place of Finder, nil for none)
 MSBD_INTERNAL BOOL MSBDDisplayDesktopViewTitle(void);   // (an external display has a place for its desktop: a View title on its bar)
 MSBD_INTERNAL BOOL MSBDDisplayWinTakeItems(NSArray *items, CGPoint screenPoint, BOOL option);   // (icons of the display's desktop let go over a Finder window there)
+MSBD_INTERNAL void MSBDDisplayDropOntoFolder(NSArray *items, NSString *folder, BOOL option);   // (... and onto a folder's icon on that desktop)
 MSBD_INTERNAL NSString *MSBDDisplayDesktopFolderAt(CGPoint screenPoint, BOOL *ontoIcon);          // (the folder a drop on the display's desktop goes into)
 MSBD_INTERNAL BOOL MSBDDisplayDesktopTakeDrop(id drag, CGPoint screenPoint);                      // (a Finder drag let go on the display's desktop)
 MSBD_INTERNAL UIView *MSBExt15OwnWindowDragHolder(void);
@@ -104,9 +107,14 @@ MSBD_INTERNAL void MSBDDisplayWinStepBack(NSString *why);
 MSBD_INTERNAL BOOL MSBDDisplayWinIn(UIView *holder, CGRect *frame, NSString *__autoreleasing *title);
 MSBD_INTERNAL UIView *MSBDDisplayWinActiveHolder(void);
 MSBD_INTERNAL void MSBDDisplayWinActivate(UIView *holder);
+@class DMNativeWindow;
+MSBD_INTERNAL DMNativeWindow *MSBDDisplayWinActiveNow(void);
+MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDDisplayWinList(void);
+MSBD_INTERNAL BOOL MSBDDisplayWinPlace(DMNativeWindow *w, NSString *name);   // (a layout of the Window menu for a window there; NO: it is the iPad's)
 MSBD_INTERNAL void MSBDDisplayWinsToIPad(NSString *why);
 MSBD_INTERNAL void MSBDDisplayWinsArea(void);
 MSBD_INTERNAL BOOL MSBDDisplayWinKey(long code, long mods, BOOL down, NSString *typed, NSString *plain);
+MSBD_INTERNAL UIView<UITextInput> *MSBDDisplayWinField(void);   // the field or text in the active window there that has the typing, nil: none
 // (and what those windows ask of the display's desktop: rects in a holder's own points)
 MSBD_INTERNAL BOOL MSBExt15AskedOnTV(void);
 MSBD_INTERNAL UIView *MSBExt15OwnWindowHolder(void);

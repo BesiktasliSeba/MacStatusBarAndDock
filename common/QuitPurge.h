@@ -95,6 +95,21 @@ static inline MSBDRelaunchStep MSBDRelaunchNextStep(bool processEnded, bool engi
     return MSBDRelaunchOpens;
 }
 
+// An app opened again while the process its quit ended is still ending (the Dock clicked again at once): with Aerial the open waits until that end is
+// over, then runs once, by Relaunch's own last step. When SpringBoard hears that a process has ended, Aerial 5.1 takes away the window it finds under
+// the app's NAME. A window asked for before that was taken in the old one's place, with the new process's picture in it, and SpringBoard aborted as
+// that window was let go ("Must be invalidated before deallocating", iPadOS 15.6.1: quit in full screen, the Dock clicked 1.3 s later, 3 ms before the
+// process ended and 23 ms before SpringBoard heard of it).
+// endingPid: the process a quit is ending, 0: none, noted from the quit until kMSBDEndSettleS after its end was heard (the time Relaunch leaves the
+// engine too); sentAgo: seconds since; pidNow: the app's process as above. Never for a later instance, and no longer than kMSBDEndGiveUpS for a
+// process that does not end.
+#define kMSBDEndSettleS 0.18
+#define kMSBDEndGiveUpS 10.0
+static inline bool MSBDOpenWaitsForEnd(int endingPid, double sentAgo, int pidNow) {
+    if (endingPid <= 0 || sentAgo >= kMSBDEndGiveUpS) return false;
+    return pidNow == endingPid || pidNow == 0;
+}
+
 static inline char MSBDQuitLower(char c) { return (c >= 'A' && c <= 'Z') ? (char)(c - 'A' + 'a') : c; }
 
 static inline bool MSBDQuitHasSubstrCI(const char *hay, const char *needle) {

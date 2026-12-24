@@ -22,6 +22,10 @@ case "$1" in remove|purge|upgrade|deconfigure) [ -x /var/jb/usr/libexec/sshtoggl
 if [ "$1" = "upgrade" ] && [ -n "$2" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.8.0~ 2>/dev/null; then
     [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --giveback-styles "$2"
 fi
+# A downgrade to a version before 1.9.4, which knows nothing of Install Anyway: its part goes out of the tweak folder (common/InstallAnyway.h).
+if [ "$1" = "upgrade" ] && [ -n "$2" ] && /var/jb/usr/bin/dpkg --compare-versions "$2" lt 1.9.4~ 2>/dev/null; then
+    [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --install-anyway-out
+fi
 if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --uninstall
 fi

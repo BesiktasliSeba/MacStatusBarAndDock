@@ -67,7 +67,7 @@ c_apply() {   # <Dock.x>: dm_apply solves the wave on the stack and sets each ic
     && grep -qF 'DMWaveMeasure(self, icons);' "$W/a" && grep -qF 'DM_FEATURE_MARK("dock-wave");' "$W/a" \
     && grep -qF 'while (j > 0 && restX[j - 1] > x)' "$W/a" \
     && fn 'static void DMWaveMeasure(UIView *platter, NSArray *icons) {' "$1" | grep -qF 'CGPoint c = icon.center;' \
-    && fn 'static CGRect DMWavePicture(UIView *icon) {' "$1" | grep -qF 'img.size.width * sc' \
+    && fn 'static CGRect DMDockPicture(UIView *icon) {' "$1" | grep -qF 'img.size.width * sc' \
     && ! pp "$1" 1 | awk 'index($0, "- (void)dm_apply {") == 1 {f=1} f {print} f && /^}/ {exit}' | grep -qF 'CGAffineTransformMakeScale(s, s)'
 }
 c_platter() {   # <Dock.x> <DockStyle.m>: the background grows, never the platter's own frame or bounds (its hover recognizer and the side Dock's tiling read them)

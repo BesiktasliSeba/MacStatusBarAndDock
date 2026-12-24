@@ -719,6 +719,7 @@ static void DMSyncWindowsForLibraryBody(void) {
     DM_PERF("audio", DMWatchAudioPlaying());
     DM_PERF("fittoggle", DMWatchFitToggle());
     DM_PERF("fitclosures", DMWatchFitClosures());
+    DMAppExitPlacesTick();   // (a window still open when its app exited keeps its place until it is gone with the app not running)
     MSBDMemoryRelaunchTick();   // (MSBDSystemUtilities.m: a Relaunch that waits for its app's old window to go -- nothing to do unless one waits)
     DM_PERF("focuscatch", DMUpdateFocusCatchers());
     DM_PERF("sofa", DMWatchSofaScore());   // SofaScore only: quick relaunch into its phone/iPad layout when its window crosses 700 pt
@@ -776,24 +777,54 @@ static void DMToggleWindowsForward(void) {
 // Calls a completion block whose signature we don't know at compile time with "success" arguments (nil / YES / nothing).
 // Returns NO, without calling it, when the block has an argument shape we don't recognise.
 struct DMBlockLiteral { void *isa; int flags; int reserved; void *invoke; void **descriptor; };
-static BOOL DMCallCompletion(id block) {
-    if (!block) return YES;
+static char DMCompletionShape(id block) {   // 'v' no argument, '@' an object, 'B' a BOOL; 0 unknown
     Class blockClass = NSClassFromString(@"NSBlock");
-    if (!blockClass || ![block isKindOfClass:blockClass]) return NO;   // (not a block: never called as one)
+    if (!blockClass || ![block isKindOfClass:blockClass]) return 0;   // (not a block: never called as one)
     struct DMBlockLiteral *b = (__bridge struct DMBlockLiteral *)block;
-    if (!(b->flags & (1 << 30))) return NO;   // no signature recorded
+    if (!(b->flags & (1 << 30))) return 0;   // no signature recorded
     const char *sig = (const char *)b->descriptor[(b->flags & (1 << 25)) ? 4 : 2];
-    if (!sig) return NO;
+    if (!sig) return 0;
     NSMethodSignature *ms = [NSMethodSignature signatureWithObjCTypes:sig];
     DMLog([NSString stringWithFormat:@"[workspace] completion block signature %s (%lu args)", sig, (unsigned long)ms.numberOfArguments - 1]);
     NSUInteger n = ms.numberOfArguments - 1;   // index 0 is the block itself
-    if (n == 0) { ((void (^)(void))block)(); return YES; }
-    if (n == 1) {
-        const char *type = [ms getArgumentTypeAtIndex:1];
-        if (type[0] == '@') { ((void (^)(id))block)(nil); return YES; }
-        if (type[0] == 'B' || type[0] == 'c') { ((void (^)(BOOL))block)(YES); return YES; }
+    if (n == 0) return 'v';
+    const char *type = n == 1 ? [ms getArgumentTypeAtIndex:1] : "";
+    return type[0] == '@' ? '@' : type[0] == 'B' || type[0] == 'c' ? 'B' : 0;
+}
+static BOOL DMCallCompletion(id block) {
+    if (!block) return YES;
+    switch (DMCompletionShape(block)) {
+        case 'v': ((void (^)(void))block)(); return YES;
+        case '@': ((void (^)(id))block)(nil); return YES;
+        case 'B': ((void (^)(BOOL))block)(YES); return YES;
     }
     return NO;
+}
+// The answer to an open request that becomes the window launch: at once for an app that runs, else once it does (SBLaunchRule.h MSBDOpenAnswerNow;
+// the app's process looked up as iPadOS does for the answer). NO, nothing called now or later: a block of an unknown shape, as above.
+static BOOL DMOpenedAppRuns(NSString *bundleID) {
+    id pm = NSClassFromString(@"FBProcessManager");
+    SEL shared = NSSelectorFromString(@"sharedInstance"), find = NSSelectorFromString(@"processesForBundleIdentifier:");
+    pm = [pm respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(pm, shared) : nil;
+    if (![pm respondsToSelector:find]) return YES;   // (cannot be asked: answered at once)
+    id found = ((id (*)(id, SEL, id))objc_msgSend)(pm, find, bundleID);
+    if (!found) return NO;   // (no answer for an app without a process: not running yet, looked at again; the limit is MSBDOpenAnswerNow's)
+    return ![found respondsToSelector:@selector(count)] || [found count] > 0;
+}
+static void DMAnswerOpenLook(id block, NSString *bundleID, int looks) {
+    BOOL runs = DMOpenedAppRuns(bundleID);
+    if (MSBDOpenAnswerNow(runs, looks)) {
+        if (looks) DMLog([NSString stringWithFormat:@"[workspace] open request for %@ answered after %.2f s: %@", bundleID, looks * kMSBDOpenAnswerEvery, runs ? @"it runs" : @"not started yet"]);
+        DMCallCompletion(block);
+        return;
+    }
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDOpenAnswerEvery * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMAnswerOpenLook(block, bundleID, looks + 1); });
+}
+static BOOL DMAnswerOpenOnceRunning(id block, NSString *bundleID) {
+    if (!block) return YES;
+    if (!DMCompletionShape(block)) return NO;
+    DMAnswerOpenLook([block copy], bundleID, 0);
+    return YES;
 }
 
 // ===== drop-down UI (drawn by us, inside the status bar window) =============
@@ -1312,6 +1343,18 @@ static BOOL DMSMLiveResizeBegin(id self, SEL _cmd, id g) {   // (the Mac Switche
     if (DMSMFree() && DMSMGestureStartOnDock(g)) { DM_FEATURE_MARK("sm-dock-no-live-resize"); return NO; }   // (begun on the Dock over a window's corner: the Dock's, GitHub #20)
     return o_SMLiveResizeBegin(self, _cmd, g);
 }
+// Split View's divider: SpringBoard's own gate for it (read on 18.5; the same method on 16.7.7 and 17.5.1) takes a touch in a 44 x 84 pt box at the middle of the seam
+// between the primary and the side window, and never asks whether those two are Stage Manager's. One finger there, on two windows side by side, began Split View's
+// resize on a stage: its layout for "no app" followed and the iPad stood on the Home Screen (P24). A stage has no divider: not while our engine runs.
+static BOOL (*o_SMDividerTouch)(id, SEL, id, id);
+static BOOL DMSMDividerTouch(id self, SEL _cmd, id g, id touch) {
+    if (!DMSMFree()) return o_SMDividerTouch(self, _cmd, g, touch);
+#if DEBUG
+    if (DMTestFlag("/tmp/macstatusbar-debug") && o_SMDividerTouch(self, _cmd, g, touch)) DMLog(@"[smchrome] a touch at Split View's divider between two windows of a stage: left out");
+#endif
+    DM_FEATURE_MARK("sm-no-divider-resize");
+    return NO;
+}
 // Stage Manager's window drag takes a touch on the top card that holds the point and begins in that card's top part, up to the screen's edge above it (-[SBFluidSwitcherGestureManager
 // _shouldSplitViewApplicationUnpinGesture:receiveTouch:], read on 18.5; a full-screen Clock there: down to some 105 pt, its toolbar, sideways too), knowing nothing of the menu bar over it
 // or of the windows we keep in front of it. Three kinds of touch stay out of it from their start: one on the menu bar (above), one on a full-screen window under windows, which stays
@@ -1655,6 +1698,12 @@ static void DMSMHookStripReveal(void) {
         if (mlr && [DMSMSigOfMethod(mlr) isEqualToString:want]) MSHookMessageEx(gm, lr, (IMP)DMSMLiveResizeBegin, (IMP *)&o_SMLiveResizeBegin);
         else DMLog(@"[smengine] Stage Manager's live window resize gesture is not as expected here: it may act under the Mac Switcher's view and our menus");
     }
+    {   // (Split View's divider, which a stage does not have)
+        SEL dv = NSSelectorFromString(@"_shouldSceneResizeGesture:receiveTouch:");
+        Method mdv = gm ? class_getInstanceMethod(gm, dv) : NULL;
+        if (mdv && [DMSMSigOfMethod(mdv) isEqualToString:DMSMExpect(@encode(BOOL), @encode(id), @encode(id), NULL)]) MSHookMessageEx(gm, dv, (IMP)DMSMDividerTouch, (IMP *)&o_SMDividerTouch);
+        else DMLog(@"[smengine] Split View's divider gesture is not as expected here: a touch between two windows of a stage may begin it");
+    }
     SEL s = NSSelectorFromString(@"_shouldBeginContinuousExposeStripRevealGesture:"), u = NSSelectorFromString(@"_shouldBeginSplitViewApplicationUnpinGesture:");
     Method m = gm ? class_getInstanceMethod(gm, s) : NULL, mu = gm ? class_getInstanceMethod(gm, u) : NULL;
     if (mu && [DMSMSigOfMethod(mu) isEqualToString:want]) MSHookMessageEx(gm, u, (IMP)DMSMUnpinBegin, (IMP *)&o_SMUnpinBegin);
@@ -1708,6 +1757,7 @@ static BOOL DMSMDockOwnsKeyboard(void) {
     return ans;
 }
 static NSHashTable *gSMSwitcherKBVCs;
+static BOOL gSMKeyboardFromLook = NO;   // (gSMKeyboardShown came from DMSMKeyboardLook below, not from a notice)
 static void DMSMSyncKeyboardDockLevel(void) {
     int dockSide = DMDockSideNow([UIScreen mainScreen].bounds.size);
     BOOL under = MSBDKeyboardSMDockUnder(DMSMFree(), gSMKeyboardShown, DMSMDockOwnsKeyboard(), dockSide);
@@ -1726,11 +1776,38 @@ static BOOL DMSMUpdateKeyboardFromNotification(id n, CGRect *rawOut) {
         DMSMSyncKeyboardDockLevel();
         return gSMKeyboardShown;
     }
-    gSMKeyboardShown = docked;
+    gSMKeyboardShown = docked; gSMKeyboardFromLook = NO;
     gSMKeyboardOwnsGen++;
     gSMKeyboardFrame = docked ? MSBDKeyboardNoteOnScreen(f, g, scr) : CGRectZero;
     DMSMSyncKeyboardDockLevel();
     return docked;
+}
+// The keyboard's place said docked (or no longer) and no notice did: UIKit's record of the keyboard, read once this turn of the main thread is over --
+// UIKit posts the place just before it changes that record (-[_UIRemoteKeyboards didHandleKeyboardChange:...], 16.7.7) -- decides (KeyboardDock.h
+// MSBDKeyboardSMLook), and SpringBoard's switchers are told, so they decide the Dock again.
+static BOOL gSMKeyboardSaid = NO, gSMKeyboardLookDue = NO;
+static void DMSMKeyboardLook(void) {
+    gSMKeyboardLookDue = NO;
+    if (!DMSMFree()) return;
+    CGRect f = CGRectZero, g = CGRectZero;
+    BOOL on = DMRemoteKeyboardRects(&f, &g);
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    int now = MSBDKeyboardSMLook(gSMKeyboardSaid, gSMKeyboardShown, gSMKeyboardFromLook, on, f, g, scr);
+    if (now < 0) return;
+    DM_FEATURE_MARK("sm-keyboard-place-read");
+    gSMKeyboardShown = gSMKeyboardFromLook = now != 0;
+    gSMKeyboardOwnsGen++;
+    gSMKeyboardFrame = now ? MSBDKeyboardNoteOnScreen(f, g, scr) : CGRectZero;
+    DMSMSyncKeyboardDockLevel();
+    DMLog([NSString stringWithFormat:@"[sm] the keyboard's place says %@ and no notice did: UIKit's record %@", now ? @"docked" : @"not docked", now ? NSStringFromCGRect(gSMKeyboardFrame) : @"agrees"]);
+    SEL upd = NSSelectorFromString(@"_updateSoftwareKeyboardVisibleWithKeyboardShowing:");
+    for (id c in [gSMSwitcherKBVCs allObjects]) if ([c respondsToSelector:upd]) ((void (*)(id, SEL, BOOL))objc_msgSend)(c, upd, now != 0);
+}
+static void DMSMKeyboardLookSoon(BOOL said) {
+    gSMKeyboardSaid = said;
+    if (gSMKeyboardLookDue) return;
+    gSMKeyboardLookDue = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ DMSMKeyboardLook(); });
 }
 static void DMSMWatchKeyboardFrameChanges(id vc) {
     if (!gSMSwitcherKBVCs) gSMSwitcherKBVCs = [NSHashTable weakObjectsHashTable];
@@ -1816,7 +1893,7 @@ static void DMSMWatchKeyboardFrameChanges(id vc) {
 // pass (a turn, a window opened) with no keyboard on screen, until some app's keyboard showed and hid (iPad 2, 16.7.7, 1.5.0 RC: the Downloads
 // search in portrait, then a turn: "in-app Dock hidden 1 (keyboard 1)").
 - (void)_keyboardWillHide:(id)n {
-    gSMKeyboardShown = NO; gSMKeyboardFrame = CGRectZero;
+    gSMKeyboardShown = NO; gSMKeyboardFromLook = NO; gSMKeyboardFrame = CGRectZero;
     DMSMSyncKeyboardDockLevel();
     if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog(@"[sm] keyboard will hide");
     %orig;
@@ -1827,6 +1904,7 @@ static void DMSMWatchKeyboardFrameChanges(id vc) {
 - (void)_updateSoftwareKeyboardVisibleWithKeyboardShowing:(BOOL)showing {
     DMSMWatchKeyboardFrameChanges(self);
     %orig(DMSMFree() ? (showing && gSMKeyboardShown) : showing);
+    if (DMSMFree() && showing != gSMKeyboardShown) DMSMKeyboardLookSoon(showing);   // (a place no notice told us of: a floating keyboard dragged down to dock)
 }
 - (BOOL)prefersStripHidden {
     // (Recent Apps with Left-Edge Swipe keeps this YES too: a hidden strip is what Apple's own swipe reveals for a moment and hides again after a pick
@@ -2018,6 +2096,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMReapplyGrabbers(UIView *card) {   // (Settings
     NSString *removing = DMSMRemovingNow();   // (our Minimize's window: the context that takes it out -- the role repair consumes the note -- also keeps the others' places)
     @try { DMSMRepairRoles(me); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[smroles] checking the roles failed: %@", e.reason]); }
     if (removing && !DMSMRemovingNow()) @try { DMSMPlacesInMinimize(me, removing); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[sm] the windows' places in a Minimize failed: %@", e.reason]); }
+    // (last: no window of an app that was removed, whoever named it -- SpringBoard would start the app again for it and raise, 511)
+    @try { DMSMDropGoneWindows(me); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[smgone] checking the windows failed: %@", e.reason]); }
     %orig;
     if (gesture) @try { DMSMGestureHold(DMCall(DMCall(me, @"layoutState"), @"appLayout")); } @catch (NSException *e) {}   // (and the one it goes to)
     // (and where SpringBoard went, now that it is decided: the App Switcher's bookkeeping for the Home rule -- SMHome.h)
@@ -3020,6 +3100,9 @@ static void DMSMSelfCheck(void) {
     if (gSMCheckOK) {
         DMLog([NSString stringWithFormat:@"[smcheck] Stage Manager engine API verified: %lu classes/methods/signatures, hooks installed (%.1f ms; engine picked: %d)",
               (unsigned long)checked, (CACurrentMediaTime() - t0) * 1000.0, [gEnginePref isEqualToString:@"stagemanager"]]);
+        // (an app's exit forgets the place its closed window left, as on every engine: AppExitForget was installed only from the Aerial, Zetsu and
+        //  MilkyWay4 hook set-ups, so with this engine nothing heard an app exit. SpringBoard's own SBApplication hook)
+        DMInstallAppExitForget();
 
     } else {
         DMLog([NSString stringWithFormat:@"[smcheck] Stage Manager engine NOT available: %@", gSMCheckReason]);
@@ -3029,6 +3112,7 @@ static void DMSMSelfCheck(void) {
 }
 static void DMSMEngineInit(void) {
     DMSMSelfCheck();
+    DMSMWatchRemovedApps();
 }
 // Where SpringBoard starts without the engine's part (the stock status bar -- also what Automatic Crash Recovery switches to after a crash) the
 // verdict was never written, and "not checked" counted as usable: Settings still offered Stage Manager on a build where it crashed (issue #2,
@@ -3199,6 +3283,7 @@ MSBD_INTERNAL void MSBDStageManagerMainHooksInit(void) {
     %init(SMMainHooks);
 }
 MSBD_INTERNAL BOOL MSBDStage_DMCallCompletion(id block) { return DMCallCompletion(block); }
+MSBD_INTERNAL BOOL MSBDStage_DMAnswerOpenOnceRunning(id block, NSString *bundleID) { return DMAnswerOpenOnceRunning(block, bundleID); }
 MSBD_INTERNAL void MSBDStage_DMCheckAerialNote(void) { DMCheckAerialNote(); }
 MSBD_INTERNAL void MSBDStage_DMCheckSMEngineNotice(void) { DMCheckSMEngineNotice(); }
 MSBD_INTERNAL void MSBDStage_DMCheckStageManagerNote(void) { DMCheckStageManagerNote(); }

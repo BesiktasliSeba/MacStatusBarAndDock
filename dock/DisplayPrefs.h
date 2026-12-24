@@ -8,6 +8,9 @@
 //  - The master switch off: the getters answer by the rule with no display key derived (the crash guard's displaySettings target then switches off
 //    the code it names: the key's private calls). The key's derivation (DMDispKeyOfScreen) is passed over in the crash map, so the feature that asked
 //    decides; it and the getters stay out of line (noinline), each a frame of its own.
+//  - The relink (fixes after 1.8.7.9, B4): a display read with an id the registry took for a remembered display (the cable TV's id is new at every
+//    connect) is that display, by the registry's "ids" (DisplayIdentity.h MSBDDispRelinkMap), with the master switch on; the status bar part decides
+//    and writes it, a moment after the display comes. Its note makes each screen's key read again here, and the Dock is laid out with that display's own.
 // Nothing here writes: the Dock part only reads the displays domain.
 #pragma once
 #include "../common/DisplayPrefs.h"
@@ -17,13 +20,18 @@ static BOOL gDMDispLayerOn = YES;   // (the master switch, read with the cache)
 static NSDictionary<NSString *, NSDictionary<NSString *, id> *> *gDMDispCache;   // display key -> {flat key -> value}: the Dock's overrides
 static NSMapTable<UIScreen *, NSString *> *gDMDispScreenKeys;   // (each screen's key, "" for the iPad's; cleared when a display comes or goes)
 static NSMutableSet<NSString *> *gDMDispTypeLogged;   // (an override of the wrong type is logged once per key)
+static NSDictionary<NSString *, NSString *> *gDMDispRelinked;   // (B4: an id taken for a remembered display -> that display)
 
 // ---- which display ------------------------------------------------------------------------------------------------------------------------------
 __attribute__((noinline)) static NSString *DMDispKeyOfScreen(UIScreen *s) {
     if (!s || s == [UIScreen mainScreen]) return nil;
     if (!gDMDispScreenKeys) gDMDispScreenKeys = [NSMapTable weakToStrongObjectsMapTable];
     NSString *k = [gDMDispScreenKeys objectForKey:s];
-    if (!k) { k = MSBDDispKeyOfScreen(s) ?: @""; [gDMDispScreenKeys setObject:k forKey:s]; }
+    if (!k) {
+        NSString *read = MSBDDispKeyOfScreen(s);
+        k = (read && gDMDispLayerOn ? gDMDispRelinked[read] : nil) ?: read ?: @"";   // (B4: the display that id was taken for)
+        [gDMDispScreenKeys setObject:k forKey:s];
+    }
     return k.length ? k : nil;
 }
 
@@ -46,13 +54,21 @@ __attribute__((noinline)) static void DMDispReload(void) {
         mine[flat] = all[flat];
     }
     gDMDispCache = cache;
+    gDMDispRelinked = MSBDDispRelinkMap(all);
 }
-// The same, telling whether anything the Dock part reads changed (its Dock overrides, the master switch): the domain's note is also posted by the status
-// bar part's registry at every connect and disconnect and with SpringBoard's names, which change nothing of the Dock's.
+// The same, telling whether anything the Dock part reads changed (its Dock overrides, the master switch, a screen's display): the domain's note is also
+// posted by the status bar part's registry at every connect and disconnect and with SpringBoard's names, which change nothing of the Dock's. A relink
+// kept or the switch turned can change which display a screen is (B4): each screen's key is read again, a change only when one is another display now.
 static BOOL DMDispReloadChanged(void) {
-    NSDictionary *was = gDMDispCache; BOOL wasOn = gDMDispLayerOn;
+    NSDictionary *was = gDMDispCache, *wasRelinked = gDMDispRelinked; BOOL wasOn = gDMDispLayerOn;
     DMDispReload();
-    return wasOn != gDMDispLayerOn || !(was == gDMDispCache || [was isEqualToDictionary:gDMDispCache]);
+    BOOL keys = NO;
+    if (wasOn != gDMDispLayerOn || !(wasRelinked.count == 0 ? gDMDispRelinked.count == 0 : [wasRelinked isEqualToDictionary:gDMDispRelinked])) {
+        NSMapTable<UIScreen *, NSString *> *old = [gDMDispScreenKeys copy];
+        [gDMDispScreenKeys removeAllObjects];
+        for (UIScreen *s in old) if (![(DMDispKeyOfScreen(s) ?: @"") isEqualToString:[old objectForKey:s] ?: @""]) keys = YES;
+    }
+    return wasOn != gDMDispLayerOn || keys || !(was == gDMDispCache || [was isEqualToDictionary:gDMDispCache]);
 }
 static int DMDispKindOf(id v, double *num) {
     *num = 0;

@@ -4,6 +4,7 @@
 #import <dlfcn.h>
 #import <notify.h>
 #include "../../common/Ext15Engine.h"   // (the engine word, for the Extend to External Display switch)
+#include "../../common/PointerCross.h"   // (Arrangement: its key and its four words)
 #if MSBD_EXT15
 #include "../../common/TVDesktopScale.h"   // (... and the desktop's sizes, Larger Text ... More Space)
 #endif
@@ -1467,6 +1468,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		if ([self msb_windowsPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_resizeHandlesPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_windowsPage]) _specifiers = MSBComposeGroupFooters(_specifiers);   // (1.8.6: the grouped rows' footers, from the rows shown)
+		if ([self msb_desktopPage]) _specifiers = [[self msb_desktopInstallAnywayRow:_specifiers] mutableCopy];
 		if ([self msb_desktopPage]) _specifiers = [[self msb_desktopFixViewRows:_specifiers] mutableCopy];   // (305: before the note, which may go after Finder's group)
 		if ([self msb_desktopPage]) _specifiers = [self msb_desktopPageNotes:_specifiers];
 		// The Activities page's Timers row only where SpringBoard runs the timers source, its Apps row (and the group's footer about apps) only where
@@ -1649,6 +1651,18 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	NSMutableArray *out = [specs mutableCopy];
 	[out insertObject:note atIndex:at];   // (greyed rows below)
 	return out;
+}
+// Install Anyway (1.9.4): no row and no word in the footer in a build that does not offer it (common/InstallAnywayOffer.h; the search the same).
+- (NSArray *)msb_desktopInstallAnywayRow:(NSArray *)specs {
+	if (MSBD_INSTALL_ANYWAY_SHIPPED) return specs;
+	NSMutableArray *kept = [NSMutableArray arrayWithCapacity:specs.count];
+	for (PSSpecifier *sp in specs) {
+		if ([sp.identifier isEqualToString:kMSBDInstallAnywayRowID]) continue;
+		NSString *footer = [sp.identifier isEqualToString:@"FINDER_GROUP"] ? [sp propertyForKey:@"footerText"] : nil;
+		if ([footer isKindOfClass:[NSString class]]) [sp setProperty:MSBDFinderFooterWithoutInstallAnyway(footer) forKey:@"footerText"];
+		[kept addObject:sp];
+	}
+	return kept;
 }
 // Fix View to First Page (305, KT 17 Dec): the desktop's View menu has it, so the page shows it only where there is no View menu and it works -- with
 // Finder off the Home Screen has no View menu; the stock status bar has no menus, but SpringBoard runs no Fix View there either (347) --
@@ -2176,10 +2190,21 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 			if (needsAerial) [s setProperty:@NO forKey:@"enabled"];
 			[rows insertObject:s atIndex:at++];
 		}
+		// (Arrangement, iPadOS 16's word for it: iPadOS 15 has no such setting of its own)
+		{ NSMutableArray *sides = [NSMutableArray array], *names = [NSMutableArray array];
+		  for (int i = 0; i < 4; i++) { int side = (const int[]){ MSBDCrossAbove, MSBDCrossBelow, MSBDCrossLeft, MSBDCrossRight }[i]; [sides addObject:@(side)]; [names addObject:@(MSBDCrossSideTitle(side))]; }
+		  PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:@"Arrangement" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:[PSListItemsController class] cell:PSLinkListCell edit:Nil];
+		  [s setProperty:@"com.besiktasliseba.macstatusbar" forKey:@"defaults"]; [s setProperty:@MSBD_TV_SIDE_KEY forKey:@"key"]; [s setProperty:@(MSBDCrossAbove) forKey:@"default"];
+		  [s setProperty:@"com.besiktasliseba.macstatusbar/prefsChanged" forKey:@"PostNotification"]; [s setProperty:@"EXTEND_ARRANGEMENT_15" forKey:@"id"];
+		  SEL sv = NSSelectorFromString(@"setValues:titles:shortTitles:");
+		  if ([s respondsToSelector:sv]) ((void (*)(id, SEL, id, id, id))objc_msgSend)(s, sv, sides, names, names);
+		  [s setProperty:sides forKey:@"validValues"]; [s setProperty:names forKey:@"validTitles"];
+		  if (needsAerial) [s setProperty:@NO forKey:@"enabled"];
+		  [rows insertObject:s atIndex:at++]; }
 		NSMutableString *words = [NSMutableString string];
 		if (!layerOn) [words appendFormat:@"%s\n\n", MSBD_DISP_TEXT_OFF];
 		if (needsAerial) [words appendString:@"Extend to External Display needs the Aerial window engine.\n\n"];
-		[words appendString:@"A TV or monitor shows the iPad's screen. With Extend to External Display on, it is a second desktop with its own menu bar, Dock and app windows. This is experimental. You need a mouse or trackpad for it, and a hardware keyboard to type there.\n\nTo move the pointer to the display, hold it at the top edge of the iPad's screen. To bring it back, keep pushing it against the bottom edge of the display.\n\nFull-Screen Apps Fill the Display is for apps that can't be windows, such as games. "];
+		[words appendString:@"With Extend to External Display, a TV or monitor is a second screen with a Mac desktop of its own: menu bar, Dock and app windows. You need a mouse or trackpad, and a hardware keyboard to type there. This is experimental.\n\nArrangement is where the display stands, seen from the iPad. Move the pointer over that edge of the iPad to get to the display, and back the same way. If the pointer doesn't go over at that edge, hold it against the iPad's top edge for a moment: the display is above the iPad then, whichever you choose.\n\nFull-Screen Apps Fill the Display is for apps that can't be windows, such as games. "];
 		if (values.count > 1) [words appendString:@"Text and Window Size sets how much fits on the display. "];
 		[words appendString:@"The display's resolution is in the menu bar's Display menu. When you unplug the display, its windows open on the iPad."];
 		[group setProperty:words forKey:@"footerText"];
@@ -2248,7 +2273,7 @@ static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpec
 		id v = MSBDDispRowShownValue(all, _display, r, &from);
 		BOOL changed = from == kMSBDDispFromOverride;
 		int def = 0; BOOL hasDef = MSBDDispDisplayDefault(r->part, r->key, &def);
-		NSString *back = hasDef ? @MSBD_DISP_TEXT_DEFAULT_ON : [@"iPad: " stringByAppendingString:MSBDDispRowValueText(r, MSBDDispRowIPadValue(r))];
+		NSString *back = hasDef ? (def ? @MSBD_DISP_TEXT_DEFAULT_ON : @MSBD_DISP_TEXT_DEFAULT_OFF) : [@"iPad: " stringByAppendingString:MSBDDispRowValueText(r, MSBDDispRowIPadValue(r))];
 		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:[NSString stringWithFormat:@"%s_GROUP", r->rowId]];
 		if (r->kind == kMSBDRowSlider) g.name = @(r->title);   // (a slider cell has no title of its own: its group's header names it, as the Dock page's Size; a group's header is its name -- "label" is only the plist's key for it)
 		NSMutableArray *notes = [NSMutableArray array];

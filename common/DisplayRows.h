@@ -8,7 +8,7 @@
 // the part and key of the iPad's setting it overrides (common/DisplayPrefs.h: part msb or dock; disp for a display-only row), the iPad's value when
 // that was never set (the iPad's own Settings default), when it shows (the iPadOS floor and what the display has: our menu bar, our Dock, a Stage
 // Manager desktop, Finder on, more than one scale) and when a change applies. Rows of a later release (slot) are in the table and never shown.
-// Show Trash in Dock's display default (ON) is the rule's (DisplayPrefs.h MSBDDispDisplayDefault), not the table's.
+// The display defaults (Show Trash in Dock ON, Desktop Icons and Finder Windows OFF) are the rule's (DisplayPrefs.h MSBDDispDisplayDefault), not the table's.
 #pragma once
 #include <string.h>
 #include <stdbool.h>
@@ -25,7 +25,8 @@ enum {
     kMSBDRowNeedsFinder = 1 << 3,   // Finder on (the Trash is Finder's)
     kMSBDRowNeedsScales = 1 << 4,   // iPadOS lists more than one scale for that display (S2: Apple's own call, no hooks)
 };
-#define MSBD_DISP_RELEASE 187   // (the rows of this release; a row with a later slot stays in the table, hidden)
+#define MSBD_DISP_RELEASE 194   // (the rows of this release; a row with a later slot stays in the table, hidden)
+#define MSBD_DISP_LATER 999     // (the slot of a row no release has yet)
 #define MSBD_DISP_ROW_CHOICES 3
 
 typedef struct {
@@ -37,7 +38,7 @@ typedef struct {
     int needs;                // kMSBDRowNeeds... bits
     int minOS;                // iPadOS floor (a display is its own desktop from 16; 15 mirrors on every engine)
     int applies;              // kMSBDRowApplies...
-    int slot;                 // the release it belongs to (187 = 1.8.7; 190 = 1.9.0, hidden until then)
+    int slot;                 // the release it belongs to (187 = 1.8.7, 194 = 1.9.4; MSBD_DISP_LATER: none yet, hidden)
     double ipadDefault;       // the iPad's value when it was never set (switch 0 / 1, slider, a numeric choice's index)
     double lo, hi, step;      // a slider's range and step (inside what its reader takes: Dock.x DMDockIconSizeOn 0.4-1.5, DMDockMagOf 1.0-3.0)
     int choices;              // a choice's count
@@ -68,11 +69,13 @@ static const MSBDDispRow kMSBDDispRows[] = {
       kMSBDRowNeedsSM, 16, kMSBDRowAppliesNextWindow, 187, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
     { "RESOLUTION", "Resolution", "The sizes iPadOS offers for this display. More Space fits more on the screen, with smaller text.", kMSBDRowScale, "disp", "scale",
       kMSBDRowNeedsScales, 16, kMSBDRowAppliesNow, 187, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
-    // (1.9.0, in the table and hidden until then: the release's rows table, KT 10 Nov)
-    { "DESKTOP_PICTURE", "Desktop Picture", NULL, kMSBDRowSwitch, "msb", "desktopPicture", kMSBDRowNeedsBar, 16, kMSBDRowAppliesNow, 190, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
-    { "DESKTOP_ICONS", "Show Desktop Icons", NULL, kMSBDRowSwitch, "msb", "desktopIcons", kMSBDRowNeedsFinder, 16, kMSBDRowAppliesNow, 190, 1, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
-    { "DIM_IPAD", "Dim the iPad", NULL, kMSBDRowSwitch, "disp", "dimIPad", 0, 16, kMSBDRowAppliesNow, 190, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
-    { "FILL_WHEN_MIRRORING", "Fill the TV When Mirroring", NULL, kMSBDRowSwitch, "disp", "fillWhenMirroring", 0, 15, kMSBDRowAppliesNow, 190, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
+    // (1.9.4: our desktop on a display with the Stage Manager engine, statusbar/SceneDesktop.h; off until switched on there)
+    { "DESKTOP_ICONS", "Desktop Icons and Finder Windows", "Shows desktop icons, sticky notes and Finder windows on this display. The icons and notes need Show Desktop Icons on the iPad too.", kMSBDRowSwitch,
+      "msb", "desktopIcons", kMSBDRowNeedsFinder | kMSBDRowNeedsSM, 16, kMSBDRowAppliesNow, 194, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
+    // (in the table and hidden until a release has them: the rows table, KT 10 Nov)
+    { "DESKTOP_PICTURE", "Desktop Picture", NULL, kMSBDRowSwitch, "msb", "desktopPicture", kMSBDRowNeedsBar, 16, kMSBDRowAppliesNow, MSBD_DISP_LATER, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
+    { "DIM_IPAD", "Dim the iPad", NULL, kMSBDRowSwitch, "disp", "dimIPad", 0, 16, kMSBDRowAppliesNow, MSBD_DISP_LATER, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
+    { "FILL_WHEN_MIRRORING", "Fill the TV When Mirroring", NULL, kMSBDRowSwitch, "disp", "fillWhenMirroring", 0, 15, kMSBDRowAppliesNow, MSBD_DISP_LATER, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
 };
 #define MSBD_DISP_ROW_COUNT ((int)(sizeof(kMSBDDispRows) / sizeof(kMSBDDispRows[0])))
 
@@ -90,6 +93,7 @@ static const MSBDDispRow kMSBDDispRows[] = {
 #define MSBD_DISP_TEXT_OVERSCAN   "If the edges are cut off, set the TV's picture size to Just Scan or Screen Fit."
 #define MSBD_DISP_TEXT_RESET      "Use the iPad's Setting"
 #define MSBD_DISP_TEXT_DEFAULT_ON "Default: On"
+#define MSBD_DISP_TEXT_DEFAULT_OFF "Default: Off"
 #define MSBD_DISP_TEXT_SWITCH     "Display Settings"   // (the master switch's row: the crash guard's displaySettings target, its row title in crashmap-rules.txt)
 #define MSBD_DISP_TEXT_SCALE_SWITCH "More Space"       // (More Space's own switch: the guard's displayScale target)
 #define MSBD_DISP_TEXT_EXTENDED_SOON "Full-screen extended display is coming soon."   // (1.8.8: the Displays group's note on iPadOS 15, MSBDDispSoonText)

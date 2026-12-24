@@ -137,6 +137,7 @@ static UIView *DMStylePicture(UIView *icon) {
         return [(UIViewController *)ctl view];
     return nil;
 }
+UIView *DMDockPictureView(UIView *icon) { return DMStylePicture(icon); }   // (Dock.x: the magnification and the hits read the picture as it is drawn)
 static double DMStylePictureHeight(UIView *platter, NSArray<UIView *> *icons) {
     for (UIView *icon in icons) {
         UIView *p = DMStylePicture(icon);

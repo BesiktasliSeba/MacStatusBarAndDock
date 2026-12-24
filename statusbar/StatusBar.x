@@ -988,6 +988,9 @@ static void DMNativeTick(void) {
     DMWPTick();        // (the desktop picture: behind page 1 while one is chosen -- DesktopWallpaper.h)
     DMWPBarBackdropTick();   // (what the menu bar is over: the bars laid out again when it changes -- DesktopWallpaper.h, 1.8.7.5)
     if (gNativeFocusLock && !DMNativeActiveApp()) DMNativeFocus(NO);   // (safety net: the keyboard lock is only ever held while a native window is active)
+#if MSBD_EXT15
+    if (DM_DISPDESK) MSBDSceneDeskTick();   // (our desktop on an external display with Stage Manager)
+#endif
     if (!gNativeLayer || gNativeLayer.hidden) return;
     {   // (the App Library, a Home Screen icon menu or the App Switcher takes over the screen: the native windows fade out of its way, like the
         //  engines' windows (DMSyncWindowFade) -- Finder stayed over the App Library, 30 Sep -- and come back when it is gone)
@@ -1355,6 +1358,7 @@ MSBD_INTERNAL UIImage *MSBDCoreDeskFinderIconWithAlias(DMFinderItem *it, CGFloat
 MSBD_INTERNAL NSArray<DMFinderItem *> *MSBDCoreDeskFinderList(NSString *path, BOOL hidden, NSError **err) { return DMFinderList(path, hidden, err); }
 MSBD_INTERNAL void MSBDCoreDeskFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void)) { DMFinderLooseSheet(title, message, action, destructive, then, cancel); }
 MSBD_INTERNAL void MSBDCoreDeskFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag) { DMFinderMenuPanel(o, rows, anchor, beside, tag); }
+MSBD_INTERNAL UIAction *MSBDCoreDeskFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return DMFinderInstallAction(it, w, before); }
 MSBD_INTERNAL UIMenu *MSBDCoreDeskFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return DMFinderOpenWithMenu(it, w, before); }
 MSBD_INTERNAL DMFinderWindow *MSBDCoreDeskFinderOps(void) { return DMFinderOps(); }
 MSBD_INTERNAL NSString *MSBDCoreDeskFinderOrigin(NSString *p) { return DMFinderOrigin(p); }

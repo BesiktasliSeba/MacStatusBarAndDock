@@ -17,7 +17,7 @@ static bool shown(const char *id, MSBDDispCtx c) { return MSBDDispRowShown(MSBDD
 
 int main(void) {
     // ---- the table itself
-    int r187 = 0;
+    int r187 = 0, r194 = 0;
     for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) {
         const MSBDDispRow *r = MSBDDispRowAt(i);
         EXPECT(r->rowId && *r->rowId && r->title && *r->title, "every row has an identifier and a title");
@@ -31,18 +31,20 @@ int main(void) {
         EXPECT(MSBDDispFlatKey(flat, sizeof flat, "u-4C2D0372-0000-0000-0120-0103808E5078", r->part, r->key) > 0, "a row's flat key for the A12Z's TV is made (127 at most)");
         EXPECT(MSBDDispTextPublicOK(r->title) && MSBDDispTextPublicOK(r->footer), "titles and footers are public text (no em dash, no --)");
         if (r->footer) EXPECT(r->footer[strlen(r->footer) - 1] == '.', "a footer is a sentence");
-        EXPECT(r->minOS >= 15 && (r->slot == 187 || r->slot == 190), "a row's iPadOS floor and release");
+        EXPECT(r->minOS >= 15 && (r->slot == 187 || r->slot == 194 || r->slot == MSBD_DISP_LATER), "a row's iPadOS floor and release");
         if (r->slot == 187) r187++;
+        if (r->slot == 194) r194++;
         if (r->kind == kMSBDRowSlider) EXPECT(r->lo < r->hi && r->ipadDefault >= r->lo && r->ipadDefault <= r->hi && r->step > 0, "a slider's range holds its default");
         if (r->kind == kMSBDRowChoice) EXPECT(r->choices >= 2 && r->choices <= MSBD_DISP_ROW_CHOICES && r->ipadDefault >= 0 && r->ipadDefault < r->choices, "a choice's count and default");
         if (r->dependsOn) EXPECT(MSBDDispRowFor(r->part, r->dependsOn) && MSBDDispRowFor(r->part, r->dependsOn)->kind == kMSBDRowSwitch, "a row follows a switch of its own part");
         int d = 0;
-        if (MSBDDispDisplayDefault(r->part, r->key, &d)) EXPECT(strcmp(r->key, "showTrash") == 0 && d == 1 && r->footer && strstr(r->footer, "even when it is off on the iPad"),
-                                                              "only Show Trash in Dock has a display default (ON), and its footer says so");
+        if (MSBDDispDisplayDefault(r->part, r->key, &d)) EXPECT((strcmp(r->key, "showTrash") == 0 && d == 1 && r->footer && strstr(r->footer, "even when it is off on the iPad")) || (strcmp(r->key, "desktopIcons") == 0 && d == 0 && r->slot == 194),
+                                                              "only Show Trash in Dock (ON, its footer says so) and Desktop Icons and Finder Windows (OFF) have a display default");
     }
     EXPECT(r187 == 10, "1.8.7's rows: Menu Bar Size, auto-hide, Dock Size, Magnification and its amount, Dock auto-hide, Trash, Window Size, Open at Fill, Resolution");
+    EXPECT(r194 == 1 && MSBDDispRowById("DESKTOP_ICONS")->slot == 194, "1.9.4's row: Desktop Icons and Finder Windows");
     const char *texts[] = { MSBD_DISP_TEXT_GROUP, MSBD_DISP_TEXT_NONE, MSBD_DISP_TEXT_TOP, MSBD_DISP_TEXT_USE_IPAD, MSBD_DISP_TEXT_USE_IPAD_ASK, MSBD_DISP_TEXT_MIRROR,
-                            MSBD_DISP_TEXT_OFF, MSBD_DISP_TEXT_FORGET, MSBD_DISP_TEXT_FORGET_ASK, MSBD_DISP_TEXT_NOT_CONNECTED, MSBD_DISP_TEXT_OVERSCAN, MSBD_DISP_TEXT_RESET, MSBD_DISP_TEXT_DEFAULT_ON,
+                            MSBD_DISP_TEXT_OFF, MSBD_DISP_TEXT_FORGET, MSBD_DISP_TEXT_FORGET_ASK, MSBD_DISP_TEXT_NOT_CONNECTED, MSBD_DISP_TEXT_OVERSCAN, MSBD_DISP_TEXT_RESET, MSBD_DISP_TEXT_DEFAULT_ON, MSBD_DISP_TEXT_DEFAULT_OFF,
                             MSBD_DISP_TEXT_EXTENDED_SOON };
     for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) EXPECT(MSBDDispTextPublicOK(texts[i]), "the page's and the window's texts are public text");
     EXPECT(!MSBDDispTextPublicOK("Menu Bar Size \xE2\x80\x94 Large.") && !MSBDDispTextPublicOK("a -- b.") && !MSBDDispTextPublicOK("a \xE2\x80\x93 b."), "an em dash, an en dash or -- is refused");
@@ -66,16 +68,19 @@ int main(void) {
     }
     // ---- shown when
     MSBDDispCtx c = full();
-    EXPECT(shownCount(c) == 9 && !shown("RESOLUTION", c), "18, our bar and Dock, Stage Manager, Finder, one scale (the A12Z's TV, S2): the 9 rows of 1.8.7 (no Resolution; 1.9.0's hidden)");
-    c.scales = 2; EXPECT(shownCount(c) == 10 && shown("RESOLUTION", c), "a display listing two scales: the Resolution row too (commit 13)");
+    EXPECT(shownCount(c) == 10 && !shown("RESOLUTION", c) && shown("DESKTOP_ICONS", c), "18, our bar and Dock, Stage Manager, Finder, one scale (a 1080p TV, S2): the 9 rows of 1.8.7 and 1.9.4's (no Resolution; later ones hidden)");
+    c.scales = 2; EXPECT(shownCount(c) == 11 && shown("RESOLUTION", c), "a display listing two scales: the Resolution row too (commit 13)");
     c.scales = 0; EXPECT(!shown("RESOLUTION", c), "no scales read: no Resolution row");
-    c = full(); c.release = 190; EXPECT(shownCount(c) == 13, "... a 1.9.0 build would show the 1.9.0 rows too");
+    c = full(); c.release = MSBD_DISP_LATER; EXPECT(shownCount(c) == 13, "... a build that has them shows the later rows too");
+    c = full(); c.smEngine = 0; EXPECT(!shown("DESKTOP_ICONS", c), "another engine: no Desktop Icons and Finder Windows (its desktop there needs Stage Manager)");
+    c = full(); c.finder = 0; EXPECT(!shown("DESKTOP_ICONS", c), "Finder off: neither");
     c = full(); c.ourBar = 0; EXPECT(!shown("MENU_BAR_SIZE", c) && !shown("AUTO_HIDE_MENU_BAR", c) && shown("DOCK_SIZE", c), "no Mac menu bar (stock bar): no menu bar rows");
     c = full(); c.ourDock = 0; EXPECT(!shown("DOCK_SIZE", c) && !shown("MAGNIFICATION", c) && !shown("SHOW_TRASH", c) && !shown("AUTO_HIDE_DOCK", c) && shown("MENU_BAR_SIZE", c), "the Dock part off: no Dock rows");
     c = full(); c.smEngine = 0; EXPECT(!shown("WINDOW_SIZE", c) && !shown("NEW_WINDOWS_FILL", c) && !shown("AUTO_HIDE_DOCK", c) && shown("DOCK_SIZE", c), "another engine: no window rows (A / Z / M windows never reach a TV), no Dock auto-hide (Stage Manager's)");
     c = full(); c.finder = 0; EXPECT(!shown("SHOW_TRASH", c) && shown("DOCK_SIZE", c), "Finder off: no Trash row");
     c = full(); c.osMajor = 15; c.extended = 0;
-    EXPECT(shownCount(c) == 9, "iPadOS 15: the rows are listed");
+    EXPECT(shownCount(c) == 10, "iPadOS 15: the rows are listed");
+    c.smEngine = 0; EXPECT(!shown("DESKTOP_ICONS", c), "... without the Stage Manager engine's, which iPadOS 15 does not have: its desktop on a display is Extend to External Display's");
     for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) EXPECT(!MSBDDispRowEnabled(MSBDDispRowAt(i), &c, 1, 1), "... and greyed (the display mirrors on every engine)");
     c = full(); c.extended = 0;
     for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) EXPECT(!MSBDDispRowEnabled(MSBDDispRowAt(i), &c, 1, 1), "a mirroring display: greyed");

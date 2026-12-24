@@ -119,3 +119,87 @@ __attribute__((noinline)) static NSDictionary<NSString *, NSArray<NSNumber *> *>
     if (why) *why = notes.count ? [notes componentsJoinedByString:@"; "] : nil;
     return @{@"keep": [keep.allObjects sortedArrayUsingSelector:@selector(compare:)], @"empty": [empty.allObjects sortedArrayUsingSelector:@selector(compare:)]};
 }
+
+// ---- A removed app has no window (511) --------------------------------------------------------------------------------------------------------------
+// iPadOS removes an app from its Home Screen, where no window is open. On a desktop whose windows stay at Home an app can be removed with its window
+// there. SpringBoard then ends its process, says "An application that SpringBoard is not tracking ... just exited" and changes no window (18.5 read
+// and logged, 16.6 seen): alone on the desktop, its place stayed "an app in front" with no app in it, and the next older window moved up as an empty
+// title bar. Beside another window, the next transition (Fit to Window laying out the windows left, 0.2 s later) kept its role "as it was", started the
+// removed app again for it, and SpringBoard raised in -[SBSceneManager _addScene:] (16.6, Safe Mode).
+// Whether a window's identifier (SpringBoard's layout elements and entities: "sceneID:<app>-default", "sceneID:<app>-<UUID>", or the app itself)
+// belongs to one of these apps. The whole app name is compared: com.a.b is not com.a.b-c.
+static BOOL DMSMWindowIsOf(NSString *ident, NSSet<NSString *> *apps) {
+    if (![ident isKindOfClass:[NSString class]] || !ident.length || !apps.count) return NO;
+    if ([ident hasPrefix:@"sceneID:"]) ident = [ident substringFromIndex:8];
+    if ([apps containsObject:ident]) return YES;
+    if ([ident hasSuffix:@"-default"]) return [apps containsObject:[ident substringToIndex:ident.length - 8]];
+    if (ident.length > 37 && [ident characterAtIndex:ident.length - 37] == '-' && [[NSUUID alloc] initWithUUIDString:[ident substringFromIndex:ident.length - 36]])
+        return [apps containsObject:[ident substringToIndex:ident.length - 37]];
+    return NO;
+}
+// Whether two identifiers name one window: SpringBoard has an app's first window as "sceneID:<app>-default" or by the app itself.
+static BOOL DMSMSameWindow(NSString *a, NSString *b) {
+    NSString *(^plain)(NSString *) = ^NSString *(NSString *s) {
+        if ([s hasPrefix:@"sceneID:"]) s = [s substringFromIndex:8];
+        return [s hasSuffix:@"-default"] ? [s substringToIndex:s.length - 8] : s;
+    };
+    return a.length && b.length && [plain(a) isEqualToString:plain(b)];
+}
+// The same slots as above; gone: the apps removed since SpringBoard started; opening: the window of an app that is there which this context opens (nil:
+// none). nil: no role would hold a window of theirs (nothing to do). Otherwise @"empty": the roles to empty (ascending); @"first": the role whose window
+// moves into the primary role, where that one is left empty (absent: none has to move; the role is among @"empty" too); @"home": @YES when no window is
+// left and the context goes nowhere else: the Home Screen; @"opens": the role the opened window takes.
+// An app being opened is never turned away (511b, a second reader's finding: where the desktop's join leaves a launch as SpringBoard built it, no role
+// names the app, and the rule saw "no window left"):
+//  - no role written by anybody: SpringBoard shows the app in a stage of its own and keeps no window of before. Left as built: once one role is written
+//    it reads the roles only, and in a switcher gesture a stage of ours would share windows with the one the gesture holds (SMGestureHold.h).
+//  - roles written, the app in none of them: it takes the primary role where that is free, else the first role emptied.
+// The neighbour named in another role while its old one says nothing (Fit to Window writes only the windows that are left): SpringBoard puts it back into
+// the old role and fills the new one from the desktop of before -- with the removed app's window, which it cannot build (read in its log on 16.6). So where
+// the desktop of before held such a window, the neighbour's old role is emptied as well, the primary and side roles among them (DMSMRoleRepairPlan leaves
+// those two alone).
+__attribute__((noinline)) static NSDictionary<NSString *, id> *DMSMGoneWindowsPlan(NSArray<NSDictionary *> *slots, NSSet<NSString *> *gone, NSString *opening) {
+    if (!gone.count) return nil;
+    NSMutableDictionary<NSNumber *, NSDictionary *> *byRole = [NSMutableDictionary dictionary];
+    for (NSDictionary *s in slots) { long long r = [s[@"r"] longLongValue]; if (r > 0) byRole[@(r)] = s; }
+    NSMutableArray<NSNumber *> *empty = [NSMutableArray array], *left = [NSMutableArray array];
+    BOOL other = NO, written = NO, named = !opening.length, held = NO;   // (held: the desktop of before had a window of theirs)
+    NSMutableDictionary<NSNumber *, NSString *> *moved = [NSMutableDictionary dictionary];   // (the windows a role names itself)
+    for (NSNumber *role in byRole) {
+        NSDictionary *s = byRole[role];
+        int k = [s[@"k"] intValue];
+        long long to = [s[@"to"] longLongValue];
+        if (DMSMWindowIsOf(s[@"was"], gone)) held = YES;
+        NSString *w = k == DMSMSlotApp ? s[@"id"] : k == DMSMSlotPrev ? (to > 0 ? byRole[@(to)][@"was"] : s[@"was"]) : nil;
+        if (w.length) moved[role] = w;
+    }
+    for (NSNumber *role in [byRole.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        NSDictionary *s = byRole[role];
+        long long to = [s[@"to"] longLongValue];
+        NSString *w = nil;
+        if ([s[@"k"] intValue] != DMSMSlotUnset) written = YES;
+        switch ([s[@"k"] intValue]) {
+            case DMSMSlotUnset: w = s[@"was"]; break;
+            case DMSMSlotPrev: w = to > 0 ? byRole[@(to)][@"was"] : s[@"was"]; break;
+            case DMSMSlotApp: w = s[@"id"]; break;
+            case DMSMSlotOther: other = YES; break;
+            default: break;
+        }
+        if (!w.length) continue;
+        if (DMSMSameWindow(w, opening)) named = YES;
+        BOOL twice = NO;
+        if (held && [s[@"k"] intValue] == DMSMSlotUnset) for (NSNumber *r in moved) if (DMSMSameWindow(moved[r], w)) twice = YES;
+        [twice || DMSMWindowIsOf(w, gone) ? empty : left addObject:role];
+    }
+    if (!empty.count || (!named && !written)) return nil;
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    if (!named) {
+        if (!other) out[@"opens"] = [left containsObject:@1] ? empty.firstObject : @1;   // (a Home Screen or the like written there: left to SpringBoard)
+        out[@"empty"] = [empty copy];
+        return out;
+    }
+    if (left.count && [empty containsObject:@1]) { out[@"first"] = left.firstObject; [empty addObject:left.firstObject]; }
+    if (!left.count && !other) out[@"home"] = @YES;
+    out[@"empty"] = [empty sortedArrayUsingSelector:@selector(compare:)];
+    return out;
+}

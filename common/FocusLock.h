@@ -20,6 +20,11 @@
 //          coming, the pointer moving there) takes the focus back. A second lock with the same reason taken while the first is held never counts as
 //          new: reasons are equal by name and strength (-[SBKeyboardFocusLockReason isEqual:]), so the display's preferences stay equal
 //          (-[SBKeyboardFocusCoalitionMember updateCoalitionPreferencesWithReason:] keeps the old object, its old time).
+//   16 and 17 with a second display (read in 16.6's and 17.5.1's -[SBWorkspaceKeyboardFocusController
+//          _keyboardFocusPolicyForCurrentUIStateWithAppFocusTarget:]): a lock counts only while the scene it names is the one of the display the
+//          focused app is on, or of the display used last. A lock on any other scene is taken and passed over, and the app keeps the keys. The
+//          scene that counts then is also UIKit's: its key window is the application's, so UIKit types into the field that has it there. On 18 only
+//          the iPad's own scene works. MSBDFocusLockOnDisplay is the lock for something of ours on a display that is not the iPad's.
 // Anything missing or of another shape: nil, nothing is called (the field then simply gets no hardware keys while an app holds the focus).
 #pragma once
 #import <UIKit/UIKit.h>
@@ -42,7 +47,7 @@ __attribute__((unused)) static BOOL MSBDFocusHas(id obj, SEL sel, NSString *type
     if (!obj || ![obj respondsToSelector:sel]) return NO;
     return [MSBDFocusBareTypes(class_getInstanceMethod(object_getClass(obj), sel)) isEqualToString:types];
 }
-// SpringBoard's keyboard focus controller (SBWorkspaceKeyboardFocusController on 15/16, SBKeyboardFocusCoordinator on 17+), or nil.
+// SpringBoard's keyboard focus controller (SBWorkspaceKeyboardFocusController on 15 to 17, SBKeyboardFocusCoordinator on 18), or nil.
 __attribute__((unused)) static id MSBDFocusController(void) {
     Class wsc = objc_getClass("SBMainWorkspace");
     if (!wsc || ![(id)wsc respondsToSelector:@selector(sharedInstance)]) return nil;
@@ -92,8 +97,19 @@ __attribute__((unused)) static id MSBDFocusLockAs(UIWindowScene *scene, NSString
 __attribute__((unused)) static id MSBDFocusLock(UIWindowScene *scene, NSString *why, NSString **how) { return MSBDFocusLockAs(scene, why, MSBDFocusReasonFactories18(), how); }
 // The Mac Switcher's lock: on 18 with the App Switcher's own reason.
 __attribute__((unused)) static id MSBDFocusLockSwitcher(UIWindowScene *scene, NSString *why, NSString **how) { return MSBDFocusLockAs(scene, why, MSBDFocusReasonFactoriesSwitcher18(), how); }
-// Gives a lock back (nil: nothing).
+// Does a lock count only on the display in use (16 and 17: the call that names a scene and takes a string)?
+__attribute__((unused)) static BOOL MSBDFocusLocksByDisplay(void) { return MSBDFocusHas(MSBDFocusController(), NSSelectorFromString(@"lockFocusToSpringBoardWindowScene:forReason:"), @"@@:@@"); }
+// The lock for something of ours on an external display. By display (16 and 17): one on that display's scene and one on the iPad's, so SpringBoard
+// keeps the keys also while the pointer rests on the iPad -- with one alone the app in use on the other display gets what is typed for us. Their
+// reasons differ: SpringBoard keeps one scene per reason. Elsewhere (18) the iPad's scene, as before. Given back by MSBDFocusUnlock, whole.
+__attribute__((unused)) static id MSBDFocusLockOnDisplay(UIWindowScene *display, UIWindowScene *ipad, NSString *why, NSString **how) {
+    if (!MSBDFocusLocksByDisplay()) return MSBDFocusLock(ipad, why, how);
+    id there = display ? MSBDFocusLock(display, why, how) : nil, here = ipad ? MSBDFocusLock(ipad, [why stringByAppendingString:@", the iPad's scene"], how) : nil;
+    return there && here ? @[there, here] : there ?: here;
+}
+// Gives a lock back (nil: nothing), or each of them.
 __attribute__((unused)) static void MSBDFocusUnlock(id lock) {
+    if ([lock isKindOfClass:[NSArray class]]) { for (id l in (NSArray *)lock) MSBDFocusUnlock(l); return; }
     if (lock && [lock respondsToSelector:@selector(invalidate)]) ((void (*)(id, SEL))objc_msgSend)(lock, @selector(invalidate));
 }
 // iPadOS 18+: is the typed call above there, with a reason to give it? Class lookups only (nothing is made, called or initialised), so it can be

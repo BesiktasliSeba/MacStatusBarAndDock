@@ -89,7 +89,8 @@ sites() {   # $1 Ext15Desktop.m, $2 MSBDMacSwitcher.m, $3 Ext15Overview.h, $4 qu
   grep -qF 'if (DM_EXT15 && MSBExt15IsTVView(fg) && tw > 0) MSBExt15TimeOnPixels(timeLabel);' "$(dirname "$E0")/MSBDBarLayout.x" && ok "bar: the time stands on whole pixels" || no "bar: the time is drawn between pixels"
   # -- the panels' keys
   B=$(fn "$E" 'static void XClosePanel(NSString *why) {'); before "$B" 'gTVPanel = nil;' 'XPanelKeys();' && ok "panel: closed, the app has the keys again" || no "panel: the keys stay with SpringBoard"
-  has2 "$(fn "$E" 'static void XLeaveTV(double xFraction) {')" 'XPanelKeys();' && has2 "$(fn "$E" 'static void XEnterTV(double xFraction) {')" 'XPanelKeys();' \
+  has2 "$(fn "$E" 'static void XLeaveTV(double xFraction) {')" 'XPanelKeys();' && has2 "$(fn "$E" 'static void XStayOver(void) {')" 'XPanelKeys();' \
+    && has2 "$(fn "$E" 'static void XEnterTV(double xFraction) {')" 'XStayOver();' && has2 "$(fn "$(dirname "$E0")/Ext15Carry.h" 'static void XCarryOver(CGPoint px) {')" 'XStayOver();' \
     && ok "panel: the pointer on the iPad again, the keys are the iPad's" || no "panel: it takes what is typed on the iPad"
   has2 "$(fn "$E" 'static void XDesktopStateOff(void) {')" 'gPanelFocusLock = nil; MSBDFocusUnlock(l);' && ok "panel: the keys come back with the desktop's end" || no "panel: the keys outlive the desktop"
   has2 "$(fn "$E" 'static void hHandleKey(id self, SEL _cmd, id ev) {')" '!gTVLocked && XPanelKey(ev)' && ok "panel: never a key of the Lock Screen's" || no "panel: a passcode typed goes to the panel"

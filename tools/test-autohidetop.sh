@@ -61,6 +61,7 @@ SL_LINES=('static CGFloat gSMSlideBarH = 0;' 'static BOOL DMAutoHideSMBarDragged
 CB_FN='static UIView *DMAutoHideSMCardOf(UIView *bar) {'   # (a title bar's card: its layout's, the bar anywhere under it -- cut when there: the code before has none)
 SL_FN=('static CGFloat DMAutoHideSMSlideFor(UIView *card, UIView *bar) {' 'static CGRect DMSMBarFrameNow(UIView *card, UIView *bar) {' 'static CGFloat DMAutoHideSMSlideDrawn(UIView *bar) {'
        'static BOOL DMAutoHideSMBarDragged(UIView *bar) {' 'static void DMAutoHideSMSlideBars(BOOL show, CGFloat h, BOOL animated) {' 'static CGFloat DMAutoHideSMBake(UIView *v) {')
+HOLD_FN='static BOOL DMAutoHideSMPressHolds(void) {'   # (B107: the code before has none, nothing held the bar then)
 NW_FN=('static CGRect DMNewWindowFrameWindowAt(int choice) {' 'static CGRect DMSMNewWindowDesk(CGRect u, CGSize scr) {' 'static CGRect DMSMNewWindowFrameAt(int choice, CGRect u, CGSize scr) {')
 MS='s/\[UIScreen mainScreen\]/TMainScreen()/g; s/\[UIScreen screens\]/TScreens()/g'
 
@@ -90,7 +91,8 @@ run() {   # $1 StatusBar.x, $2 work dir, $3 quiet: the number of failed checks (
     fn "$X" "$HOOK_FN" | sed 's/^- (CGFloat)_statusBarHeight {$/static CGFloat TSMStatusBarHeight(void) {/; s/%orig/gTIOSStatusBarH/'
   } | sed "$MS" > "$d/spe-desk.inc"
   { for h in "${RT_LINES[@]}"; do line "$X" "$h"; done; for h in "${RT_FN[@]}"; do fn "$X" "$h"; done; } | sed "$MS" > "$d/aht-retop.inc"
-  { for h in "${SL_LINES[@]}"; do line "$X" "$h"; done; [ -n "$(fn "$X" "$CB_FN")" ] && fn "$X" "$CB_FN"; for h in "${SL_FN[@]}"; do fn "$X" "$h"; done; } | sed "$MS" > "$d/aht-slide.inc"
+  { for h in "${SL_LINES[@]}"; do line "$X" "$h"; done; [ -n "$(fn "$X" "$CB_FN")" ] && fn "$X" "$CB_FN"; for h in "${SL_FN[@]}"; do fn "$X" "$h"; done
+    if [ -n "$(fn "$X" "$HOLD_FN")" ]; then fn "$X" "$HOLD_FN"; else echo "$HOLD_FN return NO; }"; fi; } | sed "$MS" > "$d/aht-slide.inc"
   for h in "${NW_FN[@]}"; do fn "$X" "$h"; done | sed "$MS" > "$d/aht-newwin.inc"
   grep -q '%orig' "$d/spe-desk.inc" && { echo "FAIL  $X: a %orig left in the hook cut out"; return 99; }
   for dbg in 0 1; do
@@ -151,6 +153,8 @@ if [ -z "$AHT_SB_X" ]; then
   mtf "the once-a-second pass reading the desktop with nothing at the bar's line (review of 1.8.8.4)" 's/    if \(!atSwitch && !DMAutoHideSMAnyAtLine\(m\)\) return;[^\n]*\n//'
   mtf "the old tick left waiting beside a new one when the setting is turned on again (review of 1.8.8.4)" 's/        BOOL again = gAutoHideTimer != nil;/        BOOL again = NO;/'
   mtf "the tick stopped with our windows still waiting to go under the bar" 's/        if \(!again && gSMRetopPending >= 0 && waited < 20\) \{ DMAutoHideStopTimerLater\(t, waited \+ 1\); return; \}\n//'
+  mtf "B107: the bar hidden from under a press on a slid title bar" 's/(static BOOL DMAutoHideSMPressHolds\(void\) \{\n)/$1    return NO;\n/'
+  mtf "B107: the bar held after the press is over" 's/        if \(t && t\.phase != UITouchPhaseEnded && t\.phase != UITouchPhaseCancelled && DMAutoHideSMSlideDrawn\(bar\) > 0\) return YES;/        if (t && DMAutoHideSMSlideDrawn(bar) > 0) return YES;/'
   mtf "our new window in the desktop from the top edge while the bar hides itself (not the other engines' under the bar)" 's/    if \(choice != MSBDWindowSizeDefault\) u = DMSMNewWindowDesk\(u, scr\);[^\n]*\n//'
 fi
 [ $rc = 0 ] && echo "test-autohidetop: all checks pass" || echo "test-autohidetop: checks FAILED"

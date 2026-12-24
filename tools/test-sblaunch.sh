@@ -43,7 +43,7 @@ check "our own full-screen launch goes through it marked (gForceFullScreenLaunch
 awk '/^- \(void\)_handleOpenApplicationRequest:\(id\)request options:\(id\)options activationSettings:\(id\)settings origin:\(id\)origin withResult:\(id\)result \{/{f=1} f {print} f && /^}/ {exit}' $S > "$W/open"
 check "the open requests from outside (SBMainWorkspace's hook): SBLaunchRule.h's rule with -isUILocked alone (1.8.1 item 3; the Cover Sheet in the test sent SpringBoard's second call, the unlocked one, to its own open too: review 1.8.1, 1), before our launch takes the request" \
   "grep -q '^    BOOL locked = DMLockUp(DMSBManager(\"SBLockScreenManager\"));' \$W/open && ! grep -v 'msb-open-locked-asbuilt' \$W/open | grep -q 'DMCoverSheetShown' \
-   && grep -q 'if (bundleID.length && MSBDSBOpenToWindow(background, gForceFullScreenLaunch, locked, hasWindow, windowable) && DMCallCompletion(result)) {' \$W/open \
+   && grep -q 'if (bundleID.length && MSBDSBOpenToWindow(background, gForceFullScreenLaunch, locked, hasWindow, windowable) && DMAnswerOpenOnceRunning(result, bundleID)) {' \$W/open \
    && awk '/BOOL locked = DMLockUp/{l=NR} /MSBDSBOpenToWindow\(/{r=NR} /DMWindowedLaunch\(bundleID\);/{w=NR} /DMCoverSheetPutAway\(bundleID\);/{p=NR} END{exit !(l && r > l && w > r && p > w)}' \$W/open \
    && awk '/#include \"SBLaunchRule.h\"/{i=NR} /^%group WindowLaunch\$/{g=NR} END{exit !(i && g > i)}' $S"
 check "who asked (1.8.8.1 B67): SBLaunchRule.h's MSBDOpenRequesterIsBackground alone, in the open request hook and in the Stage Manager engine's; no sharingd case anywhere (AirDrop's and the share sheet's opens are opens like any other, their URL handed to the window)" \

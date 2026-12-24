@@ -185,6 +185,17 @@ int main(int argc, char **argv) {
                && MSBDOptPerfBarGroup(@"CRASH_REPORTER_GROUP") && MSBDOptPerfBarGroup(@"ACTMON_GROUP") && !MSBDOptPerfBarGroup(@"REPORT_GROUP") && !MSBDOptPerfBarGroup(nil),
                @"Optimize Performance: Diagnostics and Activity Monitor only with MacStatusBar on and our status bar; Report a Problem always");
 
+        s = base;   // (Install Anyway: in builds that offer it, InstallAnywayOffer.h; the page's footer drops its part with the row)
+        Shows(s, @"Install Anyway offered", D, @[@"Finder", @"Keep Folders on Top", @"Install Anyway"], @[]);
+        s.installAnywayOff = YES;
+        Shows(s, @"Install Anyway not offered", D, @[@"Finder", @"Keep Folders on Top", @"Show Desktop Icons"], @[@"Install Anyway"]);
+        Expect(MSBDOwnRowsShown(gAll, s).count == MSBDOwnRowsShown(gAll, base).count - 1, @"Install Anyway not offered: only its row goes");
+        NSString *foot = nil;
+        for (NSDictionary *i in [NSDictionary dictionaryWithContentsOfFile:[sb stringByAppendingPathComponent:@"Desktop.plist"]][@"items"]) if ([i[@"id"] isEqual:@"FINDER_GROUP"]) foot = i[@"footerText"];
+        Expect([foot containsString:@"Install Anyway: "] && [MSBDFinderFooterWithoutInstallAnyway(foot) hasPrefix:@"Keep Folders on Top: "] && [MSBDFinderFooterWithoutInstallAnyway(foot) hasSuffix:@"."]
+               && ![MSBDFinderFooterWithoutInstallAnyway(foot) containsString:@"Install"] && [MSBDFinderFooterWithoutInstallAnyway(@"Other.") isEqualToString:@"Other."] && !MSBDFinderFooterWithoutInstallAnyway(nil),
+               @"Install Anyway not offered: the Finder group's footer without its part");
+
         s = base; s.desktopFailed = YES;   // (17+: the desktop's check failed)
         Shows(s, @"desktop check failed", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"]);
         Shows(s, @"desktop check failed", W, @[@"Mac Switcher"], @[]);

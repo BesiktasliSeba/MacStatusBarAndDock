@@ -20,6 +20,7 @@
 #import "MSBAppSizesController.h"
 #import "MSBSettingsStack.h"
 #import "../../common/AppWindowSize.h"
+#include "../../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
 
 #define kMSBASDomain CFSTR("com.besiktasliseba.macstatusbar")
 static NSString *const kMSBASBundleKey = @"msbBundle";   // (the app of a list row and of its page: the specifier's property)
@@ -214,7 +215,9 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 			return [(installed[x] ?: x) localizedCaseInsensitiveCompare:(installed[y] ?: y)];
 		}];
 		CGFloat scale = [UIScreen mainScreen].scale;
+		NSSet *hidden = MSBDSystemHiddenApps();
 		for (NSString *b in bundles) {
+			if ([hidden containsObject:b]) continue;   // (its size stays stored)
 			NSString *name = installed[b];
 			PSSpecifier *r = [PSSpecifier preferenceSpecifierNamed:name ?: b target:self set:NULL get:@selector(msbAppValue:) detail:[MSBAppSizeController class] cell:PSLinkListCell edit:Nil];
 			[r setProperty:b forKey:kMSBASBundleKey];
@@ -235,7 +238,7 @@ static PSSpecifier *MSBASSpecAt(PSListController *c, NSIndexPath *ip) {
 			[s addObject:ag];
 			// (AltList's picker reads and writes through this row's getter and setter, the bundle id, as Custom Shortcuts' App row)
 			PSSpecifier *a = [PSSpecifier preferenceSpecifierNamed:@"Add App…" target:self set:@selector(msbPickedApp:specifier:) get:@selector(msbPickerApp:) detail:picker cell:PSLinkListCell edit:Nil];
-			[a setProperty:@[@{ @"sectionType": @"Visible" }] forKey:@"sections"];   // (AltList: the apps on the Home Screen)
+			[a setProperty:MSBDPickerSections(@[@{ @"sectionType": @"Visible" }]) forKey:@"sections"];   // (AltList: the apps on the Home Screen)
 			[a setProperty:@YES forKey:@"useSearchBar"];
 			[a setProperty:@YES forKey:@"hideSearchBarWhileScrolling"];
 			[a setProperty:@(canAdd) forKey:@"enabled"];

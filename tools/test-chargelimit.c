@@ -168,6 +168,13 @@ int main(void) {
     MSBDChargeAdapter a12z9 = { 9, 0xe0024005LL, 0, 0 }, other = { 13, 0xe0004003LL, 0, 0 };
     Expect("  ... the adapter renegotiating (13 -> 9 W) during the cut: still in", MSBDChargePlugged(0, 1, a12z, a12z9), 1);
     Expect("  ... another kind of adapter (unplugged, another plugged in): out", MSBDChargePlugged(0, 1, a12z, other), 0);
+    // 18 Dec, a 20 W USB-C charger: in the plug-in's first second its watts, kind and name, no ID yet
+    MSBDChargeAdapter early = { 20, (long long)0xFFFFFFFFE000400AULL, 0, 4242 }, full = { 20, (long long)0xFFFFFFFFE000400AULL, 28687, 4242 };
+    MSBDChargeAdapter otherID = { 20, (long long)0xFFFFFFFFE000400AULL, 28690, 4242 }, otherName = { 20, (long long)0xFFFFFFFFE000400AULL, 28687, 77 };
+    Expect("  ... the cut up in the plug-in's first second (no ID yet), then the ID read: still in", MSBDChargePlugged(0, 1, early, full), 1);
+    Expect("  ... the ID known at the cut, a look without one (a plug-in settling): the same", MSBDChargeSameAdapter(full, early), 1);
+    Expect("  ... another ID, both read: another adapter, out", MSBDChargePlugged(0, 1, full, otherID), 0);
+    Expect("  ... no ID yet but another name: another adapter, out", MSBDChargePlugged(0, 1, early, otherName), 0);
     MSBDChargeIn noCut = { 80, 100, 1, 0, kMSBDChargeAllow, 1, 0, 1 };
     o = MSBDChargeDecide(noCut); Expect("at 100 % with a new cut not allowed now: held there instead", o.action == kMSBDChargeHold && o.state == kMSBDChargeStateOnHold, 1);
     noCut.prev = kMSBDChargeDown; noCut.soc = 90;

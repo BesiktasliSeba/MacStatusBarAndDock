@@ -27,6 +27,15 @@
 # in hooktypes-unread.txt, other tweaks' classes in hooktypes-thirdparty.txt.
 # <iPadOS version> <TAB> -[Class selector] <TAB> <types as the runtime reports them> [<TAB> inherited -[Superclass selector] ...]
 # 18 Dec 2026 (362, 1.9.0.1 RC 3): -[STStorageAppDetailController specifiers] (16.7.7 StorageSettings.bundle, 18.5 StorageSettingsUI.bundle: their class lists in 144's disassembly) and -[STStorageAppHeaderCell refreshCellContentsWithSpecifier:] (16.7.7: the runtime's own type string, read in a test process).
+# 22 Dec 2026 (1.9.4, Split View's divider on a stage, MSBDStageManager.x DMSMDividerTouch): -[SBFluidSwitcherGestureManager
+# _shouldSceneResizeGesture:receiveTouch:] read from the 16.7.7, 17.5.1 and 18.5 IPSWs (SpringBoard's method list): the same on all three.
+# 23 Dec 2026 (1.9.4, Settings' main list while Apple's own update runs, macsettings/MacSettings.x MainListUpdates): -[UITableView beginUpdates]
+# and -[UITableView endUpdates] read from the four IPSWs (UIKitCore's method list, found by the method's address): the same on all four.
+# 24 Dec 2026 (1.9.4, a touch on a Dock icon's edge, dock/Dock.x): -[SBFloatingDockView pointInside:withEvent:] (SpringBoardHome) and
+# -[UIView(Geometry) hitTest:withEvent:] (UIKitCore; the Dock's platter has none of its own), read from the four IPSWs the same way as on
+# 30 Nov: the same types on all four.
+# 24 Dec 2026 (1.9.5, an app's picture Aerial lets go of, statusbar/MSBDLegacyEngines.x AerialSceneHostNet): -[_UISceneLayerHostContainerView dealloc]
+# (UIKitCore): the method is in the symbol list of all four IPSWs, its code read on 15.6.1, 16.7.7 and 18.5 (it takes no argument and gives none back).
 15.6.1	+[CADisplayLink displayLinkWithTarget:selector:]	@32@0:8@16:24
 15.6.1	+[SBIconView activateShortcut:withBundleIdentifier:forIconView:]	v40@0:8@16@24@32
 15.6.1	+[_UIStatusBarVisualProvider_Pad baselineOffset]	d16@0:8
@@ -186,6 +195,7 @@
 15.6.1	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 15.6.1	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 15.6.1	-[SBFloatingDockController gestureRecognizerShouldBegin:]	B24@0:8@16
+15.6.1	-[SBFloatingDockPlatterView hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32	inherited -[UIView(Geometry) hitTest:withEvent:] (the class has none of its own here)
 15.6.1	-[SBFloatingDockPlatterView layoutSubviews]	v16@0:8
 15.6.1	-[SBFloatingDockRootViewController viewDidLayoutSubviews]	v16@0:8
 15.6.1	-[SBFloatingDockSuggestionsModel _filterRecentDisplayItems:filteredOutItems:]	@32@0:8@16^@24
@@ -204,6 +214,7 @@
 15.6.1	-[SBFloatingDockView getMetrics:forBounds:]	v56@0:8^{?={CGRect={CGPoint=dd}{CGSize=dd}}{UIEdgeInsets=dddd}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}dd}16{CGRect={CGPoint=dd}{CGSize=dd}}24
 15.6.1	-[SBFloatingDockView layoutSubviews]	v16@0:8
 15.6.1	-[SBFloatingDockView platterVerticalMargin]	d16@0:8
+15.6.1	-[SBFloatingDockView pointInside:withEvent:]	B40@0:8{CGPoint=dd}16@32
 15.6.1	-[SBFloatingDockView updateDividerVisualStyling]	v16@0:8
 15.6.1	-[SBFloatingDockWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 15.6.1	-[SBFluidSwitcherGestureManager gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
@@ -312,6 +323,8 @@
 15.6.1	-[UIStatusBarManager defaultStatusBarHeight]	d16@0:8
 15.6.1	-[UIStatusBarWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 15.6.1	-[UITabBar setItems:animated:]	v28@0:8@16B24
+15.6.1	-[UITableView beginUpdates]	v16@0:8
+15.6.1	-[UITableView endUpdates]	v16@0:8
 15.6.1	-[UIWindow setRootViewController:]	v24@0:8@16
 15.6.1	-[UNSApplicationLauncher willPresentNotification:forBundleIdentifier:withCompletionHandler:]	v40@0:8@16@24@?32
 15.6.1	-[WFNetworkSettingsViewController viewDidLoad]	v16@0:8
@@ -328,6 +341,7 @@
 15.6.1	-[_UIContextMenuLayoutArbiter computedLayoutWithInput:]	@24@0:8@16
 15.6.1	-[_UIContextMenuListView layoutSubviews]	v16@0:8
 15.6.1	-[_UIContextMenuView layoutSubviews]	v16@0:8
+15.6.1	-[_UISceneLayerHostContainerView dealloc]	v16@0:8
 15.6.1	-[_UIStatusBar _updateRegionItems]	v16@0:8
 15.6.1	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 15.6.1	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
@@ -528,6 +542,7 @@
 16.7.7	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 16.7.7	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 16.7.7	-[SBFloatingDockController gestureRecognizerShouldBegin:]	B24@0:8@16
+16.7.7	-[SBFloatingDockPlatterView hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32	inherited -[UIView(Geometry) hitTest:withEvent:] (the class has none of its own here)
 16.7.7	-[SBFloatingDockPlatterView layoutSubviews]	v16@0:8
 16.7.7	-[SBFloatingDockRootViewController viewDidLayoutSubviews]	v16@0:8
 16.7.7	-[SBFloatingDockSuggestionsModel _filterRecentDisplayItems:filteredOutItems:]	@32@0:8@16^@24
@@ -546,10 +561,12 @@
 16.7.7	-[SBFloatingDockView getMetrics:forBounds:]	v56@0:8^{?={CGRect={CGPoint=dd}{CGSize=dd}}{UIEdgeInsets=dddd}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}dd}16{CGRect={CGPoint=dd}{CGSize=dd}}24
 16.7.7	-[SBFloatingDockView layoutSubviews]	v16@0:8
 16.7.7	-[SBFloatingDockView platterVerticalMargin]	d16@0:8
+16.7.7	-[SBFloatingDockView pointInside:withEvent:]	B40@0:8{CGPoint=dd}16@32
 16.7.7	-[SBFloatingDockView updateDividerVisualStyling]	v16@0:8
 16.7.7	-[SBFloatingDockWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 16.7.7	-[SBFluidSwitcherGestureManager _shouldBeginLiveWindowResizeGesture:]	B24@0:8@16
 16.7.7	-[SBFluidSwitcherGestureManager _shouldBeginTapToBringItemContainerForwardGesture:]	B24@0:8@16
+16.7.7	-[SBFluidSwitcherGestureManager _shouldSceneResizeGesture:receiveTouch:]	B32@0:8@16@24
 16.7.7	-[SBFluidSwitcherGestureManager _shouldTapToBringItemContainerForward:receiveTouch:]	B32@0:8@16@24
 16.7.7	-[SBFluidSwitcherGestureManager gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 16.7.7	-[SBFluidSwitcherGestureManager grabberTongue:shouldReceiveTouch:]	B32@0:8@16@24
@@ -684,6 +701,8 @@
 16.7.7	-[UIStatusBarManager defaultStatusBarHeight]	d16@0:8
 16.7.7	-[UIStatusBarWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 16.7.7	-[UITabBar setItems:animated:]	v28@0:8@16B24
+16.7.7	-[UITableView beginUpdates]	v16@0:8
+16.7.7	-[UITableView endUpdates]	v16@0:8
 16.7.7	-[UIWindow setRootViewController:]	v24@0:8@16
 16.7.7	-[UNSApplicationLauncher willPresentNotification:forBundleIdentifier:withCompletionHandler:]	v40@0:8@16@24@?32
 16.7.7	-[WFNetworkSettingsViewController viewDidLoad]	v16@0:8
@@ -700,6 +719,7 @@
 16.7.7	-[_UIContextMenuLayoutArbiter computedLayoutWithInput:]	@24@0:8@16
 16.7.7	-[_UIContextMenuListView layoutSubviews]	v16@0:8
 16.7.7	-[_UIContextMenuView layoutSubviews]	v16@0:8
+16.7.7	-[_UISceneLayerHostContainerView dealloc]	v16@0:8
 16.7.7	-[_UIStatusBar _updateRegionItems]	v16@0:8
 16.7.7	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 16.7.7	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
@@ -892,6 +912,7 @@
 17.5.1	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 17.5.1	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 17.5.1	-[SBFloatingDockController gestureRecognizerShouldBegin:]	B24@0:8@16
+17.5.1	-[SBFloatingDockPlatterView hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32	inherited -[UIView(Geometry) hitTest:withEvent:] (the class has none of its own here)
 17.5.1	-[SBFloatingDockPlatterView layoutSubviews]	v16@0:8
 17.5.1	-[SBFloatingDockRootViewController viewDidLayoutSubviews]	v16@0:8
 17.5.1	-[SBFloatingDockSuggestionsModel _filterRecentDisplayItems:filteredOutItems:]	@32@0:8@16^@24
@@ -910,11 +931,13 @@
 17.5.1	-[SBFloatingDockView getMetrics:forBounds:]	v56@0:8^{?={CGRect={CGPoint=dd}{CGSize=dd}}{UIEdgeInsets=dddd}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}dd}16{CGRect={CGPoint=dd}{CGSize=dd}}24
 17.5.1	-[SBFloatingDockView layoutSubviews]	v16@0:8
 17.5.1	-[SBFloatingDockView platterVerticalMargin]	d16@0:8
+17.5.1	-[SBFloatingDockView pointInside:withEvent:]	B40@0:8{CGPoint=dd}16@32
 17.5.1	-[SBFloatingDockView updateDividerVisualStyling]	v16@0:8
 17.5.1	-[SBFloatingDockWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 17.5.1	-[SBFluidSwitcherGestureManager _shouldBeginClickDownToBringItemContainerForwardGesture:]	B24@0:8@16
 17.5.1	-[SBFluidSwitcherGestureManager _shouldBeginLiveWindowResizeGesture:]	B24@0:8@16
 17.5.1	-[SBFluidSwitcherGestureManager _shouldBeginTapToBringItemContainerForwardGesture:]	B24@0:8@16
+17.5.1	-[SBFluidSwitcherGestureManager _shouldSceneResizeGesture:receiveTouch:]	B32@0:8@16@24
 17.5.1	-[SBFluidSwitcherGestureManager _shouldTapToBringItemContainerForward:receiveTouch:]	B32@0:8@16@24
 17.5.1	-[SBFluidSwitcherGestureManager gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 17.5.1	-[SBFluidSwitcherGestureManager grabberTongue:shouldReceiveTouch:]	B32@0:8@16@24
@@ -1038,6 +1061,8 @@
 17.5.1	-[UIStatusBarManager defaultStatusBarHeight]	d16@0:8
 17.5.1	-[UIStatusBarWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 17.5.1	-[UITabBar setItems:animated:]	v28@0:8@16B24
+17.5.1	-[UITableView beginUpdates]	v16@0:8
+17.5.1	-[UITableView endUpdates]	v16@0:8
 17.5.1	-[UIWindow setRootViewController:]	v24@0:8@16
 17.5.1	-[UNSApplicationLauncher willPresentNotification:forBundleIdentifier:withCompletionHandler:]	v40@0:8@16@24@?32
 17.5.1	-[WFNetworkSettingsViewController viewDidLoad]	v16@0:8
@@ -1054,6 +1079,7 @@
 17.5.1	-[_UIContextMenuLayoutArbiter computedLayoutWithInput:]	@24@0:8@16
 17.5.1	-[_UIContextMenuListView layoutSubviews]	v16@0:8
 17.5.1	-[_UIContextMenuView layoutSubviews]	v16@0:8
+17.5.1	-[_UISceneLayerHostContainerView dealloc]	v16@0:8
 17.5.1	-[_UIStatusBar _updateRegionItems]	v16@0:8
 17.5.1	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 17.5.1	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
@@ -1235,6 +1261,7 @@
 18.5	-[SBFloatingDockController floatingDockRootViewControllerDidEndPresentationTransition:]	v24@0:8@16
 18.5	-[SBFloatingDockController gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 18.5	-[SBFloatingDockController gestureRecognizerShouldBegin:]	B24@0:8@16
+18.5	-[SBFloatingDockPlatterView hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32	inherited -[UIView(Geometry) hitTest:withEvent:] (the class has none of its own here)
 18.5	-[SBFloatingDockPlatterView layoutSubviews]	v16@0:8
 18.5	-[SBFloatingDockRootViewController viewDidLayoutSubviews]	v16@0:8
 18.5	-[SBFloatingDockSuggestionsModel _filterRecentDisplayItems:filteredOutItems:]	@32@0:8@16^@24
@@ -1253,11 +1280,13 @@
 18.5	-[SBFloatingDockView getMetrics:forBounds:]	v56@0:8^{?={CGRect={CGPoint=dd}{CGSize=dd}}{UIEdgeInsets=dddd}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}{CGRect={CGPoint=dd}{CGSize=dd}}dd}16{CGRect={CGPoint=dd}{CGSize=dd}}24
 18.5	-[SBFloatingDockView layoutSubviews]	v16@0:8
 18.5	-[SBFloatingDockView platterVerticalMargin]	d16@0:8
+18.5	-[SBFloatingDockView pointInside:withEvent:]	B40@0:8{CGPoint=dd}16@32
 18.5	-[SBFloatingDockView updateDividerVisualStyling]	v16@0:8
 18.5	-[SBFloatingDockWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 18.5	-[SBFluidSwitcherGestureManager _shouldBeginClickDownToBringItemContainerForwardGesture:]	B24@0:8@16
 18.5	-[SBFluidSwitcherGestureManager _shouldBeginLiveWindowResizeGesture:]	B24@0:8@16
 18.5	-[SBFluidSwitcherGestureManager _shouldBeginTapToBringItemContainerForwardGesture:]	B24@0:8@16
+18.5	-[SBFluidSwitcherGestureManager _shouldSceneResizeGesture:receiveTouch:]	B32@0:8@16@24
 18.5	-[SBFluidSwitcherGestureManager _shouldTapToBringItemContainerForward:receiveTouch:]	B32@0:8@16@24
 18.5	-[SBFluidSwitcherGestureManager gestureRecognizer:shouldReceiveTouch:]	B32@0:8@16@24
 18.5	-[SBFluidSwitcherGestureManager grabberTongue:shouldReceiveTouch:]	B32@0:8@16@24
@@ -1392,6 +1421,8 @@
 18.5	-[UIStatusBarManager defaultStatusBarHeight]	d16@0:8
 18.5	-[UIStatusBarWindow hitTest:withEvent:]	@40@0:8{CGPoint=dd}16@32
 18.5	-[UITabBar setItems:animated:]	v28@0:8@16B24
+18.5	-[UITableView beginUpdates]	v16@0:8
+18.5	-[UITableView endUpdates]	v16@0:8
 18.5	-[UIWindow setRootViewController:]	v24@0:8@16
 18.5	-[UNSApplicationLauncher willPresentNotification:forBundleIdentifier:withCompletionHandler:]	v40@0:8@16@24@?32
 18.5	-[WFNetworkSettingsViewController viewDidLoad]	v16@0:8
@@ -1408,6 +1439,7 @@
 18.5	-[_UIContextMenuLayoutArbiter computedLayoutWithInput:]	@24@0:8@16
 18.5	-[_UIContextMenuListView layoutSubviews]	v16@0:8
 18.5	-[_UIContextMenuView layoutSubviews]	v16@0:8
+18.5	-[_UISceneLayerHostContainerView dealloc]	v16@0:8
 18.5	-[_UIStatusBar _updateRegionItems]	v16@0:8
 18.5	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 18.5	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16

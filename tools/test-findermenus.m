@@ -121,6 +121,7 @@ static NSArray<NSString *> *DMGoAppBundleIDs(void) { return @[]; }
 #define kDMReynardBundle @"com.minh-ton.Reynard"
 #define kDMReynardPage @"https://example.invalid/reynard"
 static BOOL DMAppInstalled(NSString *b) { (void)b; return NO; }
+static NSSet<NSString *> *MSBDSystemHiddenApps(void) { return NSSet.set; }   // (common/HiddenApps.h, checked by test-hiddenapps)
 static id DMProxyForBundle(NSString *b) { (void)b; return nil; }
 static id DMCall(id o, NSString *n) { (void)o; (void)n; return nil; }
 static void DMOpenApp(NSString *b) { (void)b; }

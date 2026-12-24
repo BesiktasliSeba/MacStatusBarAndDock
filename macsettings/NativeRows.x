@@ -10,8 +10,13 @@
 
 BOOL MSPointerDeviceAttached(void);
 BOOL MSKeyboardAttached(void);
+BOOL MSInSidebar18(void);   // MacSettings.x (18: our rows are in Settings' sidebar, not in General)
+
+// Hold switch (1.9.4, brief 0478b): 1 = on iPadOS 18 too while our rows are in the sidebar; 0 = Apple's rows stay there, as before.
+#define MSBD_NATIVE18_HIDE_SHIPPED 1
 
 @interface PSListController : UIViewController
+- (void)reloadSpecifiers;
 @end
 
 
@@ -27,20 +32,21 @@ static void NRLog(UIViewController *list, NSString *what, NSArray *specs) {   //
 
 // Apple's pages also add these rows later, once they learn a device is attached (General adds Trackpad & Mouse a moment after it appears): such an
 // insert is simply left out (nothing reaches the table, so it stays in step).
-// Only where our rows can be in the sidebar at all: they are added by MacSettings.x's hook of the UIKit root list (PSUIPrefsListController). iPadOS 18
-// builds that root in SwiftUI and has no such class -- our Pointer and Keyboard rows never appear there, and taking Apple's out left no way to the
-// trackpad, Pointer Control or Hardware Keyboard settings at all (A12Z 18.5 with a Magic Keyboard: General without Trackpad & Mouse, 24 Oct).
-static BOOL MSOurSidebarRowsPossible(void) {
-    static int possible = -1;
-    if (possible < 0) possible = objc_getClass("PSUIPrefsListController") != Nil;
-    return possible == 1;
+// Only while our rows are in the sidebar at all: on 15-17 they are added by MacSettings.x's hook of the UIKit root list (PSUIPrefsListController);
+// iPadOS 18 builds that root in SwiftUI, and ours are in it by another way (statusbar/macstatusbarsettings/SidebarRows18.x, brief 428). Where that way
+// is not there our rows are in a group of ours in General and Apple's stay as they are; before 428 taking them out on 18 left no way to the
+// trackpad, Pointer Control and Hardware Keyboard settings at all (24 Oct).
+static BOOL MSOurRowsInSidebar(void) {
+    static int uikit = -1;
+    if (uikit < 0) uikit = objc_getClass("PSUIPrefsListController") != Nil;
+    return uikit == 1 || (MSBD_NATIVE18_HIDE_SHIPPED && MSInSidebar18());
 }
 static NSArray *MSNativeRowsHidden(UIViewController *list) {
-    if (!MSOurSidebarRowsPossible()) return nil;
+    if (!MSOurRowsInSidebar()) return nil;
     NSString *c = NSStringFromClass([list class]);
     if ([c isEqualToString:@"AccessibilitySettingsController"]) return MSPointerDeviceAttached() ? @[@"POINTER_CONTROL"] : nil;
     if ([c isEqualToString:@"PSGGeneralController"]) return MSPointerDeviceAttached() ? @[@"POINTERS"] : nil;
-    if ([c isEqualToString:@"KeyboardController"]) return MSKeyboardAttached() ? @[@"Hardware Keyboard"] : nil;
+    if ([c isEqualToString:@"KeyboardController"]) return MSKeyboardAttached() ? @[@"Hardware Keyboard", @"HardwareKeyboard"] : nil;   // (15-17; 18)
     return nil;
 }
 static NSArray *MSNativeRowsKept(UIViewController *list, NSArray *specs, NSString *what) {
@@ -94,3 +100,28 @@ static NSArray *MSNativeRowsKept(UIViewController *list, NSArray *specs, NSStrin
     if (h.count) MSNEHideRows((UIViewController *)self, h);
 }
 %end
+
+// iPadOS 18: our rows move between the sidebar and General while Settings runs (a list of Settings' that is not as expected): Apple's page on screen
+// builds its list again, with its rows back, or without them.
+static __weak UIViewController *gNRPage;
+static BOOL gNRThen;   // (our rows were in the sidebar when it came up)
+%group Native18
+%hook PSListController
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    NSString *c = NSStringFromClass([self class]);
+    if ([c isEqualToString:@"AccessibilitySettingsController"] || [c isEqualToString:@"PSGGeneralController"] || [c isEqualToString:@"KeyboardController"]) { gNRPage = (UIViewController *)self; gNRThen = MSInSidebar18(); }
+}
+%end
+%end
+%ctor {
+    %init;
+    if (objc_getClass("PSUIPrefsListController") || !objc_getClass("PSListController") || !MSBD_NATIVE18_HIDE_SHIPPED) return;
+    %init(Native18);
+    [[NSNotificationCenter defaultCenter] addObserverForName:@"MSBDSidebar18Changed" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        PSListController *l = (PSListController *)gNRPage;
+        if (!l || gNRThen == MSInSidebar18() || ![l respondsToSelector:@selector(reloadSpecifiers)]) return;
+        gNRThen = !gNRThen;
+        [l reloadSpecifiers];
+    }];
+}

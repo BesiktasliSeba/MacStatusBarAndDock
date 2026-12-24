@@ -68,7 +68,7 @@ check "the window and Settings write the same keys: Settings only through the st
 check "  ... a slider's title in its group's header and the display's name and mode on top, as the groups' names (a slider cell shows none; a \"label\" property is not a header: found on the A12Z with d17 and d18)" \
   "grep -q 'if (r->kind == kMSBDRowSlider) g.name = @(r->title);' $M && grep -q 'top.name = mode ? ' $M && ! grep -q 'forKey:@\"label\"' $M"
 check "  ... a changed row says so with its reset (the Trash's: Default: On); Use iPad Settings asks first" \
-  "grep -q 'Changed for this display. %@.' $M && grep -q 'NSString \*back = hasDef ? @MSBD_DISP_TEXT_DEFAULT_ON' $M && fn '- (void)msb_useIPad:(PSSpecifier *)spec {' $M && grep -q 'alertControllerWithTitle:@MSBD_DISP_TEXT_USE_IPAD message:@MSBD_DISP_TEXT_USE_IPAD_ASK' \$W/fn"
+  "grep -q 'Changed for this display. %@.' $M && grep -q 'NSString \*back = hasDef ? (def ? @MSBD_DISP_TEXT_DEFAULT_ON : @MSBD_DISP_TEXT_DEFAULT_OFF)' $M && fn '- (void)msb_useIPad:(PSSpecifier *)spec {' $M && grep -q 'alertControllerWithTitle:@MSBD_DISP_TEXT_USE_IPAD message:@MSBD_DISP_TEXT_USE_IPAD_ASK' \$W/fn"
 check "  ... the page follows the window and the iPad's settings live, and leaves when its display goes" \
   "fn '- (void)viewDidLoad {' <(awk '/^@implementation MSBDisplayListController/{f=1} f' $M) && grep -q 'MSBD_DISP_NOTIFY, \"com.besiktasliseba.macstatusbar/prefsChanged\", \"com.besiktasliseba.dockmagnification/prefsChanged\"' \$W/fn \
    && fn '- (void)msb_follow {' $M && grep -q 'popViewControllerAnimated:YES' \$W/fn"

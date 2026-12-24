@@ -53,7 +53,11 @@ MSBD_INTERNAL BOOL MSBDLeg_DMAerialStageLocked(UIView *stage);
 MSBD_INTERNAL BOOL MSBDLeg_DMAerialToggleOn(void);
 MSBD_INTERNAL void MSBDLeg_DMAerialTrigger(NSString *bundleID, CGRect frame);
 MSBD_INTERNAL UIWindow *MSBDLeg_DMAerialWindow(void);
+MSBD_INTERNAL CGRect MSBDLeg_DMAerialOpeningFor(NSString *bundleID, CGRect usable);
+MSBD_INTERNAL void MSBDLeg_DMAppExitPlacesTick(void);
 MSBD_INTERNAL BOOL MSBDLeg_DMAppJustExited(NSString *b);
+MSBD_INTERNAL void MSBDLeg_DMInstallAppExitForget(void);
+MSBD_INTERNAL NSMutableDictionary<NSString *, NSNumber *> * __strong (*MSBDLeg_gAppExitedAt_ref(void));
 MSBD_INTERNAL void MSBDLeg_DMApplyGroupSlots(UIView *fresh);
 MSBD_INTERNAL void MSBDLeg_DMApplySideChoice(UIView *stage, NSString *newBundle, NSString *leftBundle, NSString *rightBundle, NSString *side);
 MSBD_INTERNAL void MSBDLeg_DMApplyWindowLevel(void);
@@ -327,7 +331,11 @@ MSBD_INTERNAL id (**MSBDLeg_o_ZGAddBlock_ref(void))(id, SEL, NSString *, id, NSO
 #define DMAerialToggleOn MSBDLeg_DMAerialToggleOn
 #define DMAerialTrigger MSBDLeg_DMAerialTrigger
 #define DMAerialWindow MSBDLeg_DMAerialWindow
+#define DMAerialOpeningFor MSBDLeg_DMAerialOpeningFor
+#define DMAppExitPlacesTick MSBDLeg_DMAppExitPlacesTick
 #define DMAppJustExited MSBDLeg_DMAppJustExited
+#define DMInstallAppExitForget MSBDLeg_DMInstallAppExitForget
+#define gAppExitedAt (*MSBDLeg_gAppExitedAt_ref())
 #define DMApplyGroupSlots MSBDLeg_DMApplyGroupSlots
 #define DMApplySideChoice MSBDLeg_DMApplySideChoice
 #define DMApplyWindowLevel MSBDLeg_DMApplyWindowLevel

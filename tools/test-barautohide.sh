@@ -82,6 +82,13 @@ c_sm_top() {   # 1.8.8.4: our Stage Manager engine's top is every engine's -- th
     && grep -qF 'if (!MSBDBarAHIsOurTop(was, gSMStatusBarOrigH, bar, gSMStatusBarTitle, gSMStatusBarLowered)) {' "$W/tb" \
     && grep -qF 'MSBDBarAHPassTop(was, gSMStatusBarOrigH, bar, gSMStatusBarTitle, DMAutoHideLayout(), gSMStatusBarLowered, tv, DMTVBarSizeNow() == gDMBarSize, DMTVBarHeight());' "$W/tb"
 }
+c_press() {   # B107: a press resting on a window the shown bar moved, or on a slid title bar, holds the iPad's bar, every engine's; its drag, or its end, lets go
+  fn 'static void DMAutoHideTick(void) {' "$1" | grep -qF ' && !DMAutoHidePressHolds()) DMStatusBarSetHidden(YES, @"the pointer left the bar");' \
+    && fn 'static BOOL DMAutoHidePressHolds(void) {' "$1" > "$W/ph" && grep -qF 'DMShiftBakeRecognizer *r = objc_getAssociatedObject(st, kSBBakeKey);' "$W/ph" \
+    && grep -qF 'if (t && t.phase != UITouchPhaseEnded && t.phase != UITouchPhaseCancelled) return YES;' "$W/ph" && grep -qF 'return DMAutoHideSMPressHolds();' "$W/ph" \
+    && fn 'static void DMAutoHideBake(UIView *st, NSString *why) {' "$1" | sed -n 2p | grep -qF 'DMAutoHideDropBakeRecognizer(st);' \
+    && grep -qF 'withEvent:(UIEvent *)event { self.down = touches.anyObject; self.start = ' "$1"
+}
 c_sm_retop() {   # ... its windows at the top as the other engines' at a mode change and once a second: one rule (MSBDBarAHRetop), the stage on screen of the iPad
   fn 'static void DMAutoHideTick(void) {' "$1" > "$W/rt" && grep -qF 'DMAutoHideSMRetop(layout, active, modeChanged);' "$W/rt" && grep -qF 'wasLayout = layout; modeChanged = YES;' "$W/rt" \
     && grep -qF 'if (DMSMFree() && DMFitEnabled() && gSMFitSlots.count >= 2) DMSMFitTick(YES);' "$W/rt" \
@@ -114,6 +121,7 @@ c_sm_rule() {   # ... and the crash guard's rule for its new functions: the auto
 }
 check "1.8.8.4: our Stage Manager engine's top is every engine's while the bar hides itself: its stage top (our answer), its desktop, the size grid's tallest window; a pass's top for the iPad by its bar now, a TV's with its own room" "c_sm_top $S"
 check "1.8.8.4: ... its windows at the top move as the other engines' (one rule) at a mode change and once a second, its tiles laid out again, the iPad's stages only" "c_sm_retop $S"
+check "B107: a press resting on a window moved down with the bar, or on a slid title bar, holds the bar until its drag or its end" "c_press $S"
 check "1.8.8.4: ... its title bars slide down with the bar as the other engines' (one rule), kept in the bar's frame; a drag on a slid one moves the window down to it first" "c_sm_slide $S"
 check "1.8.8.4: ... its new functions under the auto-hide's crash rule (the slide and the drag's bake their own functions)" "c_sm_rule $S && grep -q '^sym MacStatusBarCore \^_?DMAutoHide autoHideStatusBar\$' crashmap-rules.txt"
 check "the iPad's machine moves only the iPad's bar copies; a TV's by the TV's own state (each copy its own display's)" "c_split $S"
@@ -156,6 +164,8 @@ check "made to fail: our desktop raised to the bar while it hides itself (1.8.8.
 check "made to fail: the iPad's own pass left as it carried it (the main screen skipped, 1.8.8.3)" "mutant smpass $S '    if (!s || !(gSMStatusBarAnswer > 0) || !(gSMStatusBarOrigH >= 0)) return r;
     BOOL tv = s != [UIScreen mainScreen];' '    if (!s || !(gSMStatusBarAnswer > 0) || !(gSMStatusBarOrigH >= 0)) return r;
     BOOL tv = s != [UIScreen mainScreen]; if (s == [UIScreen mainScreen] || 0) return r;' c_sm_top"
+check "made to fail: the bar hidden with a press resting on a slid title bar (B107)" "mutant presshold $S ' && !DMAutoHidePressHolds()) DMStatusBarSetHidden(YES' ') DMStatusBarSetHidden(YES' c_press"
+check "made to fail: our Stage Manager engine's title bars left out of the hold (B107)" "mutant presssm $S '    return DMAutoHideSMPressHolds();' '    return NO;' c_press"
 check "made to fail: our windows not retopped" "mutant smretop $S '    DMAutoHideSMRetop(layout, active, modeChanged);' '' c_sm_retop"
 check "made to fail: our retop by a rule of its own (the bar's line taken as 24 exactly)" "mutant smrule $S 'BOOL moved = MSBDBarAHRetop(&y, &h, bottom, bar, give, NO);' 'BOOL moved = fabs(y - 24.0) < 0.5; if (moved) y = 0;' c_sm_retop"
 check "made to fail: the bar's room taken back without the fit (a window Stage Manager's own pass moved down first stays 24 pt past the Dock's line)" "mutant smfit $S '            id fa = a ? DMSMAttrsFitScreen(a, nil, DMSMKeySetHas(gSMBehindDock, k), DMSMKeyText(k)) : nil;' '            id fa = a;' c_sm_retop"

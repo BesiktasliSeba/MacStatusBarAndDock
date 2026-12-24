@@ -956,6 +956,7 @@ static BOOL DMNativeScrollIsOurs(UIEvent *event, UIWindow *named) {
     if (gNativeAway || !gNativeRotator || gNativeRotator.alpha < 0.01 || !gNativeRotator.userInteractionEnabled) return NO;
     if (named && ![NSStringFromClass([named class]) isEqualToString:@"_UISystemGestureWindow"]) return NO;
     if (!DMScrollOldPath() && DMScrollAlsoToLayer(event, layer)) return NO;   // (the layer's own copy is UIKit's; tests: 1.7.1 took every global copy)
+    if (named && named.screen != layer.screen) return NO;   // (a scroll on another display: its point is that display's)
     CGPoint p = ((CGPoint (*)(id, SEL, id))objc_msgSend)(event, locSel, layer);
     // (our own windows first, as a touch's test asks them, DMNativeWindowAtScreenPoint: most scrolls are over an app, where the layer answers nothing
     //  at once; only a point on a native window walks the windows above the layer, each hit-tested -- before, every scroll did, 60-120 a second)
@@ -967,6 +968,14 @@ static BOOL DMNativeScrollIsOurs(UIEvent *event, UIWindow *named) {
     for (UIView *v = hit; v && v != layer; v = v.superview) if ([v isKindOfClass:[DMNativeWindow class]]) { inWindow = YES; break; }
     return inWindow || (gOverlay && [gOverlay isDescendantOfView:layer]) || layer.rootViewController.presentedViewController;   // (a Finder item menu in the layer, or its modal)
 }
+#if MSBD_EXT15
+// The same for our windows on an external display with Stage Manager (SceneDesktop.h): their layer there.
+static BOOL DMSceneDeskScrollIsOurs(UIEvent *event, UIWindow *named, UIWindow *layer) {
+    NSString *to = NSStringFromClass([named class]);   // (or the stage's window, which is over ours while an app is the active thing there)
+    if ((![to isEqualToString:@"_UISystemGestureWindow"] && ![to containsString:@"SwitcherWindow"]) || DMScrollAlsoToLayer(event, layer)) return NO;
+    return MSBDSceneDeskScrollAt(((CGPoint (*)(id, SEL, id))objc_msgSend)(event, @selector(locationInView:), layer));
+}
+#endif
 // -[UIScrollEvent _windowServerHitTestWindow] (@16@0:8): our layer for a scroll that is ours (DMNativeScrollIsOurs). UIKit asks it several times
 // for each event (the windows to send it to, the recognisers to find, the event's location), so it is decided once per event: the first ask, on
 // the main thread; the location the decision needs asks again inside it and gets the window server's own answer.
@@ -978,6 +987,10 @@ static id DMScrollWSWindow(id self, SEL _cmd) {
     UIWindow *named = o_DMScrollWS(self, _cmd);
     static __thread BOOL deciding;
     UIWindow *layer = gNativeLayer;
+    BOOL there = NO;
+#if MSBD_EXT15
+    if (DM_DISPDESK && !deciding) { UIWindow *t = MSBDSceneDeskScrollLayer(named); if (t) { layer = t; there = YES; } }
+#endif
     if (deciding || !layer || named == layer) return named;
     void *hid = [self respondsToSelector:@selector(_hidEvent)] ? ((void *(*)(id, SEL))objc_msgSend)(self, @selector(_hidEvent)) : NULL;
     NSTimeInterval ts = ((UIEvent *)self).timestamp;
@@ -987,7 +1000,11 @@ static id DMScrollWSWindow(id self, SEL _cmd) {
     if (!known) {
         if (![NSThread isMainThread] || DMScrollOldPath() || DMScrollNone()) return named;
         deciding = YES;
+#if MSBD_EXT15
+        ours = there ? DMSceneDeskScrollIsOurs((UIEvent *)self, named, layer) : DMNativeScrollIsOurs((UIEvent *)self, named);
+#else
         ours = DMNativeScrollIsOurs((UIEvent *)self, named);
+#endif
         deciding = NO;
         os_unfair_lock_lock(&gDMScrollWSLock);
         gDMScrollWSHID = hid; gDMScrollWSTime = ts; gDMScrollWSOurs = ours;
@@ -1149,9 +1166,23 @@ static BOOL DMDownloadsPanelTakesEsc(NSSet<UIPress *> *presses) {
     }
     return NO;
 }
+#if MSBD_EXT15
+// An app icon tapped while our desktop or a window of ours is an external display's active thing (1.9.4): that app comes forward and has the keys again,
+// also the app that is already in front there, which SceneDesktop.h's tick cannot see change.
+static void DMSceneDeskIconTapped(id icon) {
+    if (!DM_DISPDESK || !MSBDSceneDeskBarOurs(nil)) return;
+    NSString *b = DMIconViewApp(icon);
+    if ([b isKindOfClass:[NSString class]] && b.length) MSBDNativeStepBack([NSString stringWithFormat:@"an app icon was tapped (%@)", b]);
+}
+#else
+#define DMSceneDeskIconTapped(icon) do {} while (0)
+#endif
 %group DMNativeHooks
 %hook SpringBoard
 - (void)sendEvent:(UIEvent *)event {
+#if MSBD_EXT15
+    if (DM_DISPDESK && event.type == UIEventTypeTouches) MSBDSceneDeskEvent(event);   // (our desktop on an external display with Stage Manager: what this press is for there)
+#endif
     if ((long)event.type == 10 && ((gNativeLayer && !gNativeLayer.hidden) || (gNativePinnedLayer && !gNativePinnedLayer.hidden)) && DMNativeScrollEvent(event)) return;   // (UIEventTypeScroll: a mouse wheel / trackpad over a native window)
     if (event.type == UIEventTypeTouches && gNativeLayer && !gNativeLayer.hidden) DMNativeNotePress(event);   // (a press's buttons as it begins: a secondary click's menu, NativeWindow.h)
     else if (event.type == UIEventTypeTouches && gNativePinnedLayer && !gNativePinnedLayer.hidden) DMNativeNotePress(event);
@@ -1166,6 +1197,15 @@ static BOOL DMDownloadsPanelTakesEsc(NSSet<UIPress *> *presses) {
 }
 - (void)pressesBegan:(NSSet<UIPress *> *)presses withEvent:(UIPressesEvent *)event {
     if (DMDownloadsPanelTakesEsc(presses)) return;
+#if MSBD_EXT15
+    if (DM_DISPDESK) for (UIPress *p in presses) {
+        if (MSBDSceneDeskPressKey(p)) return;
+        if (!MSBDSceneDeskPressTyped(p)) continue;
+        // (iPadOS types it into a field of ours on that display next: no key for the iPad's desktop or windows)
+        %orig;
+        return;
+    }
+#endif
     // (the desktop first while it has the keys -- clicked last, a name edited on it, or nothing in front of it --, also with a native window active
     //  in front: the desktop is Finder's and a touch on it leaves the native windows active, 1.7.8. What it does not take goes on as usual, never to
     //  the native window: Space with nothing selected would Quick Look the Finder window's selection; a rename's typing is its field's)
@@ -1183,6 +1223,7 @@ static BOOL DMDownloadsPanelTakesEsc(NSSet<UIPress *> *presses) {
 // icon left Finder in front).
 %hook SBIconView
 - (void)_handleTap {
+    DMSceneDeskIconTapped(self);
     if (gNativeActive) {
         NSString *b = DMIconViewApp(self);   // (none for Activity Monitor's icon: its tap opens a native window of ours)
         if ([b isKindOfClass:[NSString class]] && b.length) { DMLog([NSString stringWithFormat:@"[native] app icon tapped (%@): native windows inactive", b]); DMNativeSetActive(nil); }
@@ -1198,6 +1239,7 @@ static BOOL DMDownloadsPanelTakesEsc(NSSet<UIPress *> *presses) {
 // still calls; the Stage Manager engine's 17 tap hook (DMSMHookIconTap17) wraps this one. The method missing or of another shape: nothing here.
 static void (*o_IconTap17)(id, SEL, long long);
 static void DMIconTap17(id self, SEL _cmd, long long flags) {
+    DMSceneDeskIconTapped(self);
     if (gNativeActive) {
         NSString *b = DMIconViewApp(self);   // (none for Activity Monitor's icon: its tap opens a native window of ours)
         if ([b isKindOfClass:[NSString class]] && b.length) { DMLog([NSString stringWithFormat:@"[native] app icon tapped (%@, iPadOS 17): native windows inactive", b]); DMNativeSetActive(nil); }
@@ -1349,7 +1391,10 @@ static BOOL DMSMTapToFrontOnOwnKeyboard(id manager, UIGestureRecognizer *g, UITo
     UIView *h = %orig;
     static BOOL inside = NO;
     UIWindow *me = (UIWindow *)self;
-    if (!h || !event || inside || !gNativeLayer || gNativeLayer.hidden || gNativeLayer.windowLevel >= me.windowLevel) return h;
+#if MSBD_EXT15
+    if (DM_DISPDESK && h && event && MSBDSceneDeskUnderStage(me, h)) return nil;   // (an external display's empty stage: our windows and our desktop there lie under it)
+#endif
+    if (!h || !event || inside || !gNativeLayer || gNativeLayer.hidden || gNativeLayer.windowLevel >= me.windowLevel || (me.screen ?: [UIScreen mainScreen]) != gNativeLayer.screen) return h;
     if (h != me && h != me.rootViewController.view && ![NSStringFromClass([h class]) isEqualToString:@"SBFluidSwitcherContentView"]) return h;   // (an app window: its own)
     inside = YES;
     DMNativeWindow *w = DMNativeWindowAtScreenPoint([me convertPoint:point toCoordinateSpace:(me.screen ?: [UIScreen mainScreen]).coordinateSpace]);
@@ -2116,6 +2161,9 @@ static void DMTitleRecordNativeTo(DMNativeWindow *w, CGRect to);   // (WindowKey
 // Our own windows (Finder, TextEdit): one of the Window menu's layouts, in the desktop above the Dock, kept for a turn (DMNativeRelayoutForTurn) --
 // the Window menu's rows, the window API and the window keys.
 static void DMNativeLayout(DMNativeWindow *w, NSString *name) {
+#if MSBD_EXT15
+    if (DM_DISPDESK && w && MSBDDisplayWinPlace(w, name)) return;   // (a window of ours on an external display: in that display's free area)
+#endif
     if (w && !w.resizable) {   // (174: a window of a fixed size -- About This iPad -- takes only Center, at its own size: every other layout sizes it)
         if (!MSBDOwnWindowLayoutAllowed(0, name.UTF8String)) { DMLog([NSString stringWithFormat:@"[winapi] %@ for %@: not for a window of a fixed size", name, w.title ?: @"our window"]); return; }
         CGRect d = DMNativeDesktop(), c = w.frame;
@@ -2140,6 +2188,9 @@ static void DMLayoutFrontWindow(NSString *name, NSString *why) {
     if (DM_EXT15 && name.length && MSBExt15KeyPlace(@[name], NO, why)) return;   // (a custom shortcut's or KeyPilot's layout, typed in a window on the iPadOS 15 TV desktop)
 #endif
     DMNativeWindow *nw = DMNativeActiveApp();
+#if MSBD_EXT15
+    if (DM_DISPDESK) nw = MSBDDisplayWinActiveNow() ?: nw;
+#endif
     DMLog([NSString stringWithFormat:@"[winapi] %@: %@ for %@", why, name, nw ? (nw.title ?: @"our window") : ([DMActiveApp() bundleIdentifier] ?: @"no app")]);
     if (nw) { DMNativeLayout(nw, name); return; }
     DMWindowLayout(name);
@@ -2753,6 +2804,11 @@ static BOOL DMWinKeyRun(size_t i) {
         if (a.kind == kMSBDWinKeyActCenter) [slots addObject:@"center"];
         else for (int s = 0; s < a.count && s < 3; s++) if (a.slots[s]) [slots addObject:@(a.slots[s])];
         if (MSBExt15KeyPlace(slots, a.kind == kMSBDWinKeyActPrevious, title)) return YES;
+    }
+    if (DM_DISPDESK && MSBDDisplayWinActiveNow()) {   // (a window of ours is the active one on an external display: the key is about that window, never an app's)
+        NSString *slot = a.kind == kMSBDWinKeyActCenter ? @"center" : a.kind == kMSBDWinKeyActPrevious ? @"previous" : (a.kind == kMSBDWinKeyActLayout || a.kind == kMSBDWinKeyActArrange) && a.slots[0] ? @(a.slots[0]) : nil;
+        if (slot) DMNativeLayout(MSBDDisplayWinActiveNow(), slot);
+        return YES;
     }
 #endif
     switch (a.kind) {
@@ -3427,6 +3483,14 @@ static BOOL DMRunCommandQNow(void) {
             MSBExt15CloseOnTV(tv);
             return YES;
         }
+    }
+    // (our desktop or a window of ours is the active one on an external display: Finder does not quit, our other apps' window closes -- never the app
+    //  that was in front before)
+    DMNativeWindow *there = DM_DISPDESK ? MSBDDisplayWinActiveNow() : nil;
+    if (there || (DM_DISPDESK && MSBDSceneDeskBarOurs(nil))) {
+        if (!there || [there isKindOfClass:[DMFinderWindow class]]) return YES;
+        if (now - lastAt >= 0.25) { lastAt = now; [there close]; }
+        return YES;
     }
 #endif
     DMNativeWindow *nw = DMNativeActiveApp();

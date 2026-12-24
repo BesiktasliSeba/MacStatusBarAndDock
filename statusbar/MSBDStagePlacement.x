@@ -151,6 +151,8 @@ static id DMSMWorkingStage(void);
 static NSString *DMSMSlotNameForFrameIn(CGRect f, id stage);
 MSBD_STAGE_MODULE_SHARED void DMSMFitTick(BOOL force);
 static void DMSMFitForgetClosed(NSString *opening);   // (Fit forgets the windows that closed: DMSMFitTick, and where a window opens)
+static CGRect DMSMClosedPlaceOn(NSString *key, id identity, CGSize scr);   // (where a window of the app closed last while it runs: DMSMOpensAtOwnSize)
+static void DMSMClosedPlaceSizeChanged(NSString *bundle);   // (App Window Sizes: DMSMAppSizeForgetPlace)
 static void DMSMFitBackFree(NSString *key);   // (a window back from full screen as a free window gives its tile up: DMSMJoinAttributesOn)
 static void DMSMFitBackAsNew(NSString *key);   // (... as a window Fit tiles, with no place of its own: a new window, its old tile no way back -- DMSMJoinAttributesOn)
 #if DEBUG
@@ -638,10 +640,11 @@ static BOOL DMSMAttrsOwnSize(id attrs) {
 }
 // A window opens at a size of its own (Stage Manager): else where a new window opens, Window Size's window or Fill. One answer before the launch
 // (Fit's side question, DMSMFitAsksAbout) and as it joins (DMSMJoinAttributes): review 1.8.3 F5 -- the question counted a full-screen window's size
-// from before, or a size Stage Manager works out itself, otherwise than the join did.
-static BOOL DMSMOpensAtOwnSize(NSString *key) { return DMSMAttrsOwnSize(DMSMOwnAttrsFor(key, YES, NULL)); }
+// from before, or a size Stage Manager works out itself, otherwise than the join did. (Or the place its app's window closed at while the app runs, on
+// the iPad, where the question is asked: the join opens it there, DMSMClosedPlaceOn.)
+static BOOL DMSMOpensAtOwnSize(NSString *key) { return DMSMAttrsOwnSize(DMSMOwnAttrsFor(key, YES, NULL)) || !CGRectIsNull(DMSMClosedPlaceOn(key, nil, [UIScreen mainScreen].bounds.size)); }
 // The places before our full screen of every window of an app, in memory: this SpringBoard's attributes (gSMPreZoom) and the places kept across a
-// respring (gSMPreZoomPlaces, read from the state file at their first use). YES when a kept place went: the caller puts that in the file (its app
+// respring (gSMPreZoomPlaces, read from the state file at their first use); and where its closed window was (DMSMClosedPlaces). YES when a kept place went: the caller puts that in the file (its app
 // quit: the whole state, DMSMStateWrite; App Window Sizes' forget, with any engine: the file's preZoom only, DMAppSizeWriteSMPreZoom).
 static BOOL DMSMForgetPlacesOf(NSString *bundle) {
     bundle = DMSMKeyBundle(bundle);
@@ -649,6 +652,7 @@ static BOOL DMSMForgetPlacesOf(NSString *bundle) {
     for (NSString *k in [gSMPreZoom allKeys]) if ([DMSMKeyBundle(k) isEqualToString:bundle]) [gSMPreZoom removeObjectForKey:k];
     BOOL placesGone = NO;
     for (NSString *k in [DMSMPreZoomPlaces() allKeys]) if ([DMSMKeyBundle(k) isEqualToString:bundle]) { [gSMPreZoomPlaces removeObjectForKey:k]; placesGone = YES; }
+    if (DMSMClosedPlaces()[bundle]) { [DMSMClosedPlaces() removeObjectForKey:bundle]; placesGone = YES; }   // (and where its closed window was)
     return placesGone;
 }
 MSBD_STAGE_MODULE_SHARED void DMSMForgetApp(NSString *bundle) {   // (the app quit: its windows' places from before full screen go -- every window of it)
@@ -751,13 +755,114 @@ static CGRect DMSMWindowFrameOfAttrs(id attrs, CGSize scr) {
     if (!(pts.width > 0) || !(pts.height > 0)) return CGRectNull;
     return MSBDWindowOfCard(CGPointMake(c.x * scr.width, c.y * scr.height), pts, kSMBarH);
 }
+// A window closed while its app runs opens again where it was, at that size, as with Aerial, Zetsu and MilkyWay4 (gLastWindowFrames) -- Stage Manager
+// keeps nothing of a closed window, so it opened as a new one. SMClosedPlace.h has the rule; here: the looks and where a window opens.
+static NSMutableDictionary<NSString *, NSDictionary *> *gSMSeen;           // (window key -> its record: where it is while its app runs)
+static CGSize DMSMScreenSizeOfIdentity(id identity) {   // (the screen a stage is on: the iPad's, or the TV's -- as DMSMUsableAreaForIdentity finds it)
+    if (!DMSMIsMainIdentity(identity)) for (UIScreen *sc in [UIScreen screens]) if ([DMSMIdentityOfScreen(sc) isEqual:identity]) return sc.bounds.size;
+    return [UIScreen mainScreen].bounds.size;
+}
+// Every window of every recent stage (both displays, the hidden ones too) as Stage Manager has it now, noted while its app runs (SMClosedPlace.h
+// DMSMSeenNote): read on every tick where the stages changed and at least once a second -- also under the App Switcher, only reading --, and at
+// once (now) at the end of our move by hand (a close right after it leaves the place it was dropped at). Stage Manager's own resize reaches
+// its model at the gesture's end, a new stage object: the next tick.
+MSBD_STAGE_MODULE_SHARED void DMSMSeenLook(BOOL now) {
+    if (!DMSMEngine()) return;
+    NSArray *stages = DMSMRecentStages();
+    if (!stages) return;
+    DMSMClosedPlacesFirstLook();
+    static NSArray *last = nil; static CFTimeInterval lastAt = 0;
+    CFTimeInterval t = CACurrentMediaTime();
+    if (!now) {
+        BOOL same = last.count == stages.count && t - lastAt < 1.0;
+        for (NSUInteger i = 0; same && i < stages.count; i++) if (last[i] != stages[i]) same = NO;
+        if (same) return;
+    }
+    last = [stages copy]; lastAt = t;
+    if (!gSMSeen) gSMSeen = [NSMutableDictionary dictionary];
+    NSSet<NSString *> *running = nil;
+    for (id al in stages) {
+        NSDictionary *m = DMSMStageItemsMap(al);
+        if (!m.count) continue;
+        id identity = DMSMStageDisplayIdentity(al);
+        CGSize scr = DMSMScreenSizeOfIdentity(identity);
+        BOOL main = DMSMIsMainIdentity(identity);
+        for (id it in m) {
+            NSString *k = DMSMItemKey(it);
+            if (!k.length) continue;
+            if (!running) running = DMLiveRunningBundleIDs();
+            id a = m[it];
+            CGRect f = DMSMAttrsFullScreen(a) ? CGRectNull : DMSMWindowFrameOfAttrs(a, scr);
+            DMSMSeenNote(gSMSeen, k, f, scr, main, [running containsObject:DMSMKeyBundle(k)], t, DMSMAttrTimeOr(a, 0));
+        }
+    }
+}
+// The windows that closed since the last look leave their app its place (SMClosedPlace.h DMSMClosedTake: unless the app exited since the window
+// was last seen running -- an App Switcher swipe-quit's, a force quit's). With nothing moving -- the tick's look, under the turn notes' gates
+// (DMSMWatchTurn) -- and for one app where its window opens (app: DMSMClosedPlaceOn), as Fit's look forgets a closed window there
+// (DMSMFitForgetClosed): a reopen right after the close finds the place. Never under a Mac Switcher slide or a gesture, or before the start has
+// settled; nothing when a stage can't be read.
+static void DMSMClosedLook(NSString *app) {
+    if (!DMSMEngine() || !gSMSeen.count || !gSMTurnStartSettled || gMSWSwitching || DMSMGestureLive()) return;
+    NSArray *stages = DMSMRecentStages();
+    if (!stages) return;
+    if (!app.length) {
+        static NSArray *last = nil; static CFTimeInterval lastAt = 0;
+        CFTimeInterval now = CACurrentMediaTime();
+        BOOL same = last.count == stages.count && now - lastAt < 1.0;
+        for (NSUInteger i = 0; same && i < stages.count; i++) if (last[i] != stages[i]) same = NO;
+        if (same) return;
+        last = [stages copy]; lastAt = now;
+    }
+    NSMutableSet<NSString *> *present = [NSMutableSet set];   // (every window of every stage: the hidden ones, another desktop's, the TV's)
+    for (id al in stages) {
+        NSDictionary *m = DMSMStageItemsMap(al);
+        if (!m) return;
+        for (id it in m) { NSString *k = DMSMItemKey(it); if (!k.length) return; [present addObject:k]; }
+    }
+    NSMutableArray<NSString *> *dropped = [NSMutableArray array];
+    NSArray<NSString *> *placed = DMSMClosedTake(gSMSeen, present, gAppExitedAt, DMSMClosedPlaces(), app, dropped);
+    for (NSString *b in placed) {
+        DM_FEATURE_MARK("sm-closed-window-place");
+        NSDictionary *p = DMSMClosedPlaces()[b];
+        DMLog([NSString stringWithFormat:@"[smclosed] %@'s window closed while it runs: its next window opens where it was, %@ on %@", b, NSStringFromCGRect(DMSMPlaceArrRect(p[@"f"])), [p[@"m"] boolValue] ? @"the iPad" : @"the TV"]);
+    }
+    if (dropped.count) {
+        NSMutableArray *names = [NSMutableArray array]; for (NSString *k in dropped) [names addObject:DMSMKeyText(k)];
+        DMLog([NSString stringWithFormat:@"[smclosed] closed with its app quit or not running, no place kept: %@", [names componentsJoinedByString:@", "]]);
+    }
+    if (placed.count) DMSMStateWrite();
+}
+// Where a window of this app opens on that display (identity; nil: the iPad's), whose screen is scr: where its window closed last while the app
+// runs -- CGRectNull for none there. Its windows that closed since the last look are looked at first.
+static CGRect DMSMClosedPlaceOn(NSString *key, id identity, CGSize scr) {
+    NSString *b = DMSMKeyBundle(key);
+    if (!b.length || !DMSMEngine()) return CGRectNull;
+    DMSMClosedPlacesFirstLook();
+    DMSMClosedLook(b);
+    return DMSMClosedPlaceIn(DMSMClosedPlaces()[b], DMSMIsMainIdentity(identity), scr);
+}
+static void DMSMClosedPlaceForgetApp(NSString *bundle, NSString *why) {   // (the app quit: its next window is a new one)
+    if (!bundle.length || !DMSMClosedPlaces()[bundle]) return;
+    [DMSMClosedPlaces() removeObjectForKey:bundle];
+    DMLog([NSString stringWithFormat:@"[smclosed] %@: where its closed window was is forgotten (%@)", bundle, why]);
+    DMSMStateWrite();
+}
+// App Window Sizes: the app's size was changed in Settings. Its closed window's place is gone with the others (DMSMForgetPlacesOf); its open windows
+// stay as they are, and closed so they leave no place (DMSMSeenSizeChanged): the next window opens at the size just picked.
+static void DMSMClosedPlaceSizeChanged(NSString *bundle) {
+    if (![UIApplication sharedApplication]) return;   // (the settings' first read, in SpringBoard's start: no window seen yet, and no stage may be asked for)
+    DMSMSeenLook(YES);   // (a window opened since the last look too)
+    DMSMSeenSizeChanged(gSMSeen, bundle);
+}
 MSBD_STAGE_MODULE_SHARED id DMSMJoinAttributes(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage) {   // stage: the one it joins (its screen and Dock)
     return DMSMJoinAttributesOn(key, frontAttrs, windowed, newest, stage, DMSMStageDisplayIdentity(stage));
 }
 // identity: the display it opens on when there is no stage to join yet (a launch on an empty TV desktop: the TV's Window Size, not the iPad's)
 static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage, id identity) {
     // (key: the joining window -- its own last place is that window's; a NEW window of an app (a second scene) has none and is cascaded, it no
-    //  longer opens exactly on the app's other window; an app key: the app's newest window's, as before)
+    //  longer opens exactly on the app's other window -- unless a window of the app closed while it runs: there; an app key: the app's newest
+    //  window's, as before)
     NSString *bundle = DMSMKeyBundle(key) ?: key;
     id ownItem = nil;
     id own = DMSMOwnAttrsFor(key, windowed, &ownItem);   // (full screen by our green button: its window size from before)
@@ -804,10 +909,14 @@ static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long
                 // App Window Sizes (1.8.8, design 4.3): the app's own size first, on the iPad and on a TV alike, else that display's Open at Fill
                 // and Window Size (DMSMOpeningFrameIn). A window at the app's own size that is not Fill is cascaded as Window Size's; it is left
                 // out of Fit's tiles only at Fill (1.3: cascade, then free, the other engines' DMCascadeStage order; 381d: another own size is tiled).
+                // First of all where the app's window closed last while it runs (SMClosedPlace.h, on this display) -- as Aerial, Zetsu and MilkyWay4 open
+                // the app's window where it last was (gLastWindowFrames). A place of its own: not Fill, and the cascade's own place (MSBDWindowCascadeIn
+                // own: moved a step only when its corner sits on another window's), as theirs (DMCascadeStage's ownPlace).
                 int app = DMAppSizeOf(bundle);
-                BOOL atFill = NO;
-                CGRect opening = DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);
-                BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), false, false);   // (Fill: Fit leaves it out; 381d)
+                CGRect closedAt = DMSMClosedPlaceOn(key, onDisplay, scr);
+                BOOL reopened = !CGRectIsNull(closedAt), atFill = NO;
+                CGRect opening = reopened ? closedAt : DMSMOpeningFrameIn(bundle, u, scr, onDisplay, &atFill);
+                BOOL opensFree = MSBDOpensFree(app, DMNewWindowsFillFor(onDisplay), reopened, false);   // (Fill: Fit leaves it out; 381d)
                 if (CGRectIsNull(opening)) return nil;   // (no desktop to open it in -- never seen: Stage Manager's own launch, as for attributes refused)
                 CGRect others[32]; int n = 0;
                 NSDictionary *sm = DMSMStageItemsMap(stage);
@@ -817,8 +926,9 @@ static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long
                     if (!CGRectIsNull(o)) others[n++] = o;
                 }
                 int how = MSBDCascadeStays;
-                CGRect placed = atFill ? opening : MSBDWindowCascadeIn(opening, others, n, u, NO, &how);
-                if (how != MSBDCascadeStays && how != MSBDCascadeNoRoom) DM_FEATURE_MARK("sm-window-cascade-engines");
+                CGRect placed = atFill ? opening : MSBDWindowCascadeIn(opening, others, n, u, reopened, &how);
+                if (how != MSBDCascadeStays && how != MSBDCascadeNoRoom && how != MSBDCascadeOwnKept) DM_FEATURE_MARK("sm-window-cascade-engines");
+                if (reopened) DM_FEATURE_MARK("sm-reopen-closed-place");
                 if (atFill) DM_FEATURE_MARK("new-windows-fill-sm");
                 if (opensFree && DMFitEnabled()) { if (!gSMFreeWindows) gSMFreeWindows = [NSMutableSet set]; [gSMFreeWindows addObject:key]; }   // (after the cascade)
                 // (a window back from full screen so -- its place before full screen forgotten: App Window Sizes, 1.8.8 -- gives its tile up at once,
@@ -827,10 +937,10 @@ static id DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long
                 // (... and one that Fit tiles -- its entry removed, Open at Fill off -- is a new window: its old tile is no way back, it takes a tile as any new
                 //  window does, as on the other engines: DMSMFitBackAsNew, the review of G1-G2)
                 if (!opensFree && DMFitEnabled() && own && DMSMAttrsFullScreen(own)) DMSMFitBackAsNew(key);
-                NSString *what = MSBDAppSizeValid(app) ? [NSString stringWithFormat:@"App Window Sizes %s", MSBDAppSizeName(app)]
+                NSString *what = reopened ? @"where its window closed last, its app still running" : MSBDAppSizeValid(app) ? [NSString stringWithFormat:@"App Window Sizes %s", MSBDAppSizeName(app)]
                                : atFill ? @"Fill (New Windows Open at Fill)" : [NSString stringWithFormat:@"Window Size %s", MSBDWindowSizeName(DMWindowSizeChoiceFor(onDisplay))];
                 DMLog([NSString stringWithFormat:@"[smjoin] %@: no size of its own -- %@ at %@%@%@", bundle, what, NSStringFromCGRect(opening),
-                       how == MSBDCascadeStays ? @"" : how == MSBDCascadeNoRoom ? @" (over another window: no clear place, kept there)"
+                       how == MSBDCascadeStays ? @"" : how == MSBDCascadeNoRoom ? @" (over another window: no clear place, kept there)" : how == MSBDCascadeOwnKept ? @" (over another window, its corner clear: kept there)"
                        : [NSString stringWithFormat:@", over another window: moved %@ step %d to %@", how > 0 ? @"down and right" : @"up and left", abs(how), NSStringFromCGRect(placed)],
                        opensFree && DMFitEnabled() ? @"; Fit to Window leaves it out" : @""]);
                 CGRect card = MSBDWindowCardOf(placed, kSMBarH);   // (the card: under our title bar)
@@ -1107,6 +1217,28 @@ MSBD_STAGE_MODULE_SHARED CGFloat DMSMTopBarOf(CGSize size) {
     CGSize main = [UIScreen mainScreen].bounds.size;
     return CGSizeEqualToSize(size, main) || CGSizeEqualToSize(size, CGSizeMake(main.height, main.width)) ? DMTopLimit() : DMTVBarHeight();
 }
+// That display's Dock as it stands there: from the top of its platter to the screen's bottom (what Stage Manager's own number is, too). While it is away or
+// moves: as it was last seen on a display of that size; 0: never seen. Asked only until Stage Manager has laid out a first app there and told its number
+// (until then a fifth of the screen was taken for the Dock: a filled window ended 130 pt above it, and the icons of a desktop there moved with that first app).
+static CGFloat DMSMDockSeen(UIScreen *sc) {
+    static CGSize lastOn; static CGFloat last;
+    CGFloat H = sc.bounds.size.height;
+    for (UIWindow *w in DMAllWindows()) {
+        if (w.hidden || w.windowScene.screen != sc || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithObject:w];
+        while (todo.count) {
+            UIView *v = todo.lastObject; [todo removeLastObject];
+            if ([NSStringFromClass([v class]) isEqualToString:@"SBFloatingDockPlatterView"]) {
+                CGRect r = [v convertRect:v.bounds toCoordinateSpace:sc.coordinateSpace];
+                CGFloat h = round(H - CGRectGetMinY(r));
+                if (!v.hidden && CGRectGetMaxY(r) <= H + 0.5 && h >= 30.0 && h <= H * 0.3) { lastOn = sc.bounds.size; last = h; }
+                return CGSizeEqualToSize(lastOn, sc.bounds.size) ? last : 0;
+            }
+            [todo addObjectsFromArray:v.subviews];
+        }
+    }
+    return CGSizeEqualToSize(lastOn, sc.bounds.size) ? last : 0;
+}
 MSBD_STAGE_MODULE_SHARED CGRect DMSMUsableAreaForIdentity(id identity, CGSize *screenOut) {   // (the same for the display a plan is asked on)
     if (!DMSMIsMainIdentity(identity)) {
         for (UIScreen *sc in [UIScreen screens]) {
@@ -1114,6 +1246,7 @@ MSBD_STAGE_MODULE_SHARED CGRect DMSMUsableAreaForIdentity(id identity, CGSize *s
             CGSize size = sc.bounds.size;
             NSNumber *dock = gSMDockHeightBySize[NSStringFromCGSize(size)];
             CGFloat dh = dock ? dock.doubleValue : round(size.height * 0.2), top = DMTVBarHeight();
+            if (!dock) { CGFloat seen = DMSMDockSeen(sc); if (seen > 0) dh = seen; }   // (no app has opened there yet: its Dock measured, not guessed)
             if (screenOut) *screenOut = size;
             CGFloat bottom = MSBDAutoHideRoomEdge(DMDockAutoHidesOn(sc), size.height - dh - 2.0, size.height);   // (1.8.7: its Dock hiding itself takes no room)
             return CGRectMake(0, top, size.width, MAX(100.0, bottom - top));
@@ -1332,6 +1465,7 @@ static void DMSMAppSizeForgetPlace(NSString *bundle) {
     for (NSString *k in gSMPreZoom) if ([DMSMKeyBundle(k) isEqualToString:bundle]) [went addObject:k];
     for (NSString *k in DMSMPreZoomPlaces()) if ([DMSMKeyBundle(k) isEqualToString:bundle]) [went addObject:k];
     if (DMSMForgetPlacesOf(bundle)) DMAppSizeWriteSMPreZoom();
+    DMSMClosedPlaceSizeChanged(bundle);
     for (NSString *k in went) if (DMSMKeySetRemove(gSMBehindDock, k)) marks++;
     BOOL leftTile = NO;
     for (NSString *k in [gSMFitWentFull allObjects]) if ([DMSMKeyBundle(k) isEqualToString:bundle]) {
@@ -2102,6 +2236,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMJoinDesktop(id ctx) {
     // then written into Apple's context (DMSMWritePlan, which empties what it wrote if a write fails). Any refusal on the way returns with the
     // context untouched: the launch goes on as Stage Manager's own (a new stage).
     if (DMSMCtxIsOurs(ctx)) return;   // (our own plan, or a request of ours: as we wrote it)
+    if (DMTestFlag("/tmp/msb-sm-nojoin")) { DMLog(@"[smjoin] left as SpringBoard built it (debug /tmp/msb-sm-nojoin)"); return; }
     // A background activation -- an app launched or woken without being shown (background refresh, SpringBoard's auto-launch, a VoIP wake, a
     // suspended launch: -[SBWorkspaceApplicationSceneTransitionContext isBackground]) -- is no launch: SpringBoard's layout builder keeps the layout
     // state as it is for these and drops any roles written. The join took them for launches: a minimized window lost its "minimized" mark (the next
@@ -2738,6 +2873,9 @@ MSBD_INTERNAL NSString * MSBDStage_DMSMFullScreenBundle(void) { return DMSMFullS
 MSBD_INTERNAL NSString * MSBDStage_DMSMFullScreenKey(void) { return DMSMFullScreenKey(); }
 #endif
 MSBD_INTERNAL NSString * MSBDStage_DMSMFullScreenKeyIn(id stage) { return DMSMFullScreenKeyIn(stage); }
+MSBD_INTERNAL void MSBDStage_DMSMSeenLook(BOOL now) { DMSMSeenLook(now); }
+MSBD_INTERNAL void MSBDStage_DMSMClosedLook(NSString *app) { DMSMClosedLook(app); }
+MSBD_INTERNAL void MSBDStage_DMSMClosedPlaceForgetApp(NSString *bundle, NSString *why) { DMSMClosedPlaceForgetApp(bundle, why); }
 MSBD_INTERNAL id MSBDStage_DMSMJoinAttributes(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage) { return DMSMJoinAttributes(key, frontAttrs, windowed, newest, stage); }
 MSBD_INTERNAL id MSBDStage_DMSMJoinAttributesOn(NSString *key, id frontAttrs, BOOL windowed, long newest, id stage, id identity) { return DMSMJoinAttributesOn(key, frontAttrs, windowed, newest, stage, identity); }
 MSBD_INTERNAL CGRect MSBDStage_DMSMLayoutFrameIn(NSString *name, CGRect u, CGSize screen) { return DMSMLayoutFrameIn(name, u, screen); }

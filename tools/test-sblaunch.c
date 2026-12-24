@@ -89,6 +89,11 @@ int main(void) {
     CHECK(!MSBDSMOpenMayAsk(0, 0, 0, 1, 1, 0, 0), "  ... not a full-screen-only app (no window: no tile)");
     CHECK(!MSBDSMOpenMayAsk(0, 0, 0, 1, 0, 1, 0), "  ... not an app already on the desktop (it comes forward)");
     CHECK(!MSBDSMOpenMayAsk(0, 0, 0, 1, 0, 0, 1), "  ... not an app with a window on another desktop (that desktop comes)");
+    // the answer to an open request that became the window launch (16 Dec: NO to the requester although the app opened)
+    CHECK(MSBDOpenAnswerNow(1, 0), "the opened app runs: answered at once");
+    CHECK(!MSBDOpenAnswerNow(0, 0) && !MSBDOpenAnswerNow(0, kMSBDOpenAnswerLooks - 1), "  ... not started yet: the answer waits for its process");
+    CHECK(MSBDOpenAnswerNow(1, 7), "  ... started meanwhile: answered then");
+    CHECK(MSBDOpenAnswerNow(0, kMSBDOpenAnswerLooks) && kMSBDOpenAnswerLooks * kMSBDOpenAnswerEvery <= 3.001, "  ... never started (Fit's question still up): answered after 3 s all the same");
     printf("test-sblaunch: %d passed, %d failed\n", passes, fails);
     return fails ? 1 : 0;
 }

@@ -313,6 +313,7 @@ MSBD_INTERNAL void MSBDFinderDragEnd(CGPoint sp, BOOL drop, BOOL option);
 MSBD_INTERNAL void MSBDFinderTestDragTo(NSString *spec);
 MSBD_INTERNAL NSArray<NSString *> *MSBDFinderShareApps(void);
 MSBD_INTERNAL void MSBDFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from);
+MSBD_INTERNAL UIAction *MSBDFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
 MSBD_INTERNAL UIMenu *MSBDFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before);
 MSBD_INTERNAL void MSBDFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag);
 MSBD_INTERNAL void MSBDFinderShowMenuIn(UIView *host, UIMenu *menu, CGPoint screenPoint);
@@ -461,6 +462,7 @@ static inline void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) { MSBDFin
 static inline void DMFinderTestDragTo(NSString *spec) { MSBDFinderTestDragTo(spec); }
 static inline NSArray<NSString *> *DMFinderShareApps(void) { return MSBDFinderShareApps(); }
 static inline void DMFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DMFinderWindow *from) { MSBDFinderShareTo(items, bundle, from); }
+static inline UIAction *DMFinderInstallAction(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return MSBDFinderInstallAction(it, w, before); }
 static inline UIMenu *DMFinderOpenWithMenu(DMFinderItem *it, DMFinderWindow *w, dispatch_block_t before) { return MSBDFinderOpenWithMenu(it, w, before); }
 static inline void DMFinderMenuPanel(UIControl *o, NSArray *rows, CGRect anchor, BOOL beside, NSInteger tag) { MSBDFinderMenuPanel(o, rows, anchor, beside, tag); }
 static inline void DMFinderShowMenuIn(UIView *host, UIMenu *menu, CGPoint screenPoint) { MSBDFinderShowMenuIn(host, menu, screenPoint); }

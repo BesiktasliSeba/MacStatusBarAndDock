@@ -1219,6 +1219,8 @@ MSBD_MENU_BAR_SHARED UIControl *DMMakeOverlayFor(UIView *host, CGFloat dimAlpha,
     //  main scene, the TV's window has none. Before, Esc went to the app on the TV and the menu stayed)
     else if (DM_EXT15 && MSBExt15IsTVView(host) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, gMenuWindow);
 #endif
+    // (iPadOS 16 and later: the same for a menu or dialog on an external display. Nothing asked for the keys there, so Esc went to the app and it stayed)
+    else if (DMIsExtMenuHost(host) && !(menu && DMMenuKeysBegin())) DMOverlayFocus(YES, gMenuWindow);
     // iPadOS 15: the menu window turns itself, but while hidden it keeps its old shape, and the catch-all made from it then covered only the old
     // (portrait) area: touches right of x 834 in landscape went through to the windows below (seen with the Today View panel under the clock).
     if (host == gMenuWindow && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) o.frame = [UIScreen mainScreen].bounds;

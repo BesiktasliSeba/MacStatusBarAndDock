@@ -86,6 +86,7 @@ static SimBattery B = { 1, 1, 0, 1, 1, 17, (long long)0xFFFFFFFFE0024005ULL, "",
 // What the battery service says of the adapter with the cable out (218b): 0 no adapter (0 W; an 18.5 iPad on its own), 1 the Magic Keyboard's
 // Smart Connector input on an iPad that sits on it (3 W, "orion", no charger in its port: plans/battery-charging.md, read 1.8.6).
 static int gSimUnpluggedAdapter;
+static int gSimAdapterID;   // the plug-in's adapter ID (0: not read yet, as in a plug-in's first second, or an adapter without one)
 // 304: the M2 on 16.6, 16 Dec 22:49-23:39: the cable was pulled during the job's cut, and its battery service went on reading the adapter of the
 // plug-in (the job's minute looks read the same adapter for 50 minutes: coming down, the cut and the stay-awake kept, the plug in the bar) --
 // AppleRawExternalConnected and ExternalConnected 0 as under any cut. Read anew once the cut ended (the job stopped at 23:38:58: "orion", 3 W).
@@ -187,7 +188,7 @@ static NSDictionary *SimBatteryPropsAll(void) {
     }
     gSimCableWas = B.cable;
     NSDictionary *ad = gSimSourceAway && B.cable ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"" }   // (iPad feeding the hub)
-                     : B.cable || gSimAdapterKept ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @0, @"Description": @(B.desc) }
+                     : B.cable || gSimAdapterKept ? @{ @"Watts": @(B.watts), @"FamilyCode": @(B.family), @"AdapterID": @(gSimAdapterID), @"Description": @(B.desc) }
                      : gSimUnpluggedAdapter == 1 ? @{ @"Watts": @3, @"FamilyCode": @0, @"AdapterID": @0, @"Description": @"orion" }
                                : @{ @"Watts": @0, @"FamilyCode": @0, @"Description": @"batt" };
     return @{ @"CurrentCapacity": @(soc), @"AppleRawExternalConnected": @(raw ? YES : NO), @"ExternalConnected": @(B.cable && B.allowInflow && !gSimSourceAway && (!gSimReadAway || gSimReadAwayKeepExt) && !lingers ? YES : NO),

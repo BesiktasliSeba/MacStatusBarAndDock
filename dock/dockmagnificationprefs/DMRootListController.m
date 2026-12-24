@@ -9,6 +9,7 @@
 #import "../../common/MacDockActive.h"
 #import "../../common/NativeEmbed.h"
 #import "../../common/OwnPageState.h"   // (1.7.9: Finder as stored and the rows this page leaves out, shared with the Settings search)
+#include "../../common/HiddenApps.h"   // (D54: apps hidden with Face ID)
 #import "../../common/DockColor.h"   // (1.8.8.1 DOCKCOLOR: Dock Background's keys, its colour and the first time it is stored)
 #import "../../common/SliderCells.h"   // (1.8.8.1 DOCKSLIDER: the opacity slider live, value labels that fit; shared with the Status Bar page)
 #import <Preferences/PSTableCell.h>
@@ -165,6 +166,7 @@ MSBD_LINE_SWITCH_METHODS
 - (NSArray *)specifiers {
 	if (!_specifiers) {
 		NSMutableArray *specs = [[self loadSpecifiersFromPlistName:@"Root" target:self] mutableCopy];
+		for (PSSpecifier *sp in specs) if ([sp.identifier isEqual:@"DOWNLOADS_FROM"]) [sp setProperty:MSBDPickerSections([sp propertyForKey:@"sections"]) forKey:@"sections"];
 		NSArray *untested = [self msbd_untestedSpecifiers];   // (on top: "Enable Anyway" on an untested iPadOS version, or the crash guard's note)
 		if (untested.count) [specs insertObjects:untested atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(0, untested.count)]];
 		if (MSBDMacDockActive()) {

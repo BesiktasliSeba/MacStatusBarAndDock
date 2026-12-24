@@ -235,6 +235,82 @@ int main(void) {
             CHECK(![other[@"empty"] containsObject:@5] && [res[@5] isEqualToString:fA], "the note naming the app's other window: its role 5 is not emptied, it stays there (got %s)", [res[@5] UTF8String] ?: "nothing");
             CHECK([[res allValues] containsObject:fB], "... and the window of role 9 stays -- why the note must name the window itself, not its app");
         }
+        // 10. A removed app has no window (511): an app removed from the iPad while its window was open on the desktop.
+        {
+            NSString *u = @"9F0A6C1E-3B7D-4E52-8A11-0C2D3E4F5A6B", *b = [@"sceneID:lab.t511.b-" stringByAppendingString:u], *a = @"sceneID:lab.t511.a-default";
+            NSSet *gone = [NSSet setWithObject:@"lab.t511.b"];
+            CHECK(DMSMWindowIsOf(b, gone) && DMSMWindowIsOf(@"sceneID:lab.t511.b-default", gone) && DMSMWindowIsOf(@"lab.t511.b", gone), "every form of a removed app's window is known as its");
+            CHECK(!DMSMWindowIsOf(a, gone) && !DMSMWindowIsOf([@"sceneID:lab.t511.b-c-" stringByAppendingString:u], gone) && !DMSMWindowIsOf(@"sceneID:lab.t511.b-c-default", gone) && !DMSMWindowIsOf(@"sceneID:lab.t511.bb-default", gone)
+                  && !DMSMWindowIsOf(@"sceneID:lab.t511-default", gone) && !DMSMWindowIsOf(nil, gone) && !DMSMWindowIsOf(b, [NSSet set]), "another app whose name only begins the same is not");
+            NSArray *(^ctx)(NSDictionary *, NSDictionary *) = ^NSArray *(NSDictionary *was, NSDictionary *set) {
+                NSMutableArray *o = [NSMutableArray array];
+                for (NSNumber *r in @[@1, @2, @5, @6, @7, @8, @9]) { NSMutableDictionary *s = [@{@"r": r, @"k": @(DMSMSlotUnset)} mutableCopy]; if (was[r]) s[@"was"] = was[r]; if (set[r]) [s addEntriesFromDictionary:set[r]]; [o addObject:s]; }
+                return o;
+            };
+            // (the crash of 23 Dec: any transition after the removal keeps the other roles "as they were")
+            NSArray *crash = ctx(@{@1: b, @2: a}, @{@2: @{@"k": @(DMSMSlotApp), @"id": a}});
+            CHECK([[Resolve(crash, DMSMRoleRepairPlan(crash, 5, 0, nil, &why)) allValues] containsObject:b], "without the rule the removed app's window is asked for again (SpringBoard raised here)");
+            NSDictionary *p = DMSMGoneWindowsPlan(crash, gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@1, @2])] && [p[@"first"] isEqual:@2] && !p[@"home"], "with it: its role emptied, the neighbour moves to the front role (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: a, @2: b}, @{}), gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@2])] && !p[@"first"] && !p[@"home"], "a removed app's window behind: only its role (%s)", p.description.UTF8String);
+            // (KT's empty title bar of 23 Dec: its window alone)
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b}, @{}), gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@1])] && [p[@"home"] boolValue] && !p[@"first"], "alone on the desktop: the Home Screen (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b}, @{@1: @{@"k": @(DMSMSlotOther)}}), gone, nil);
+            CHECK(p == nil, "a transition that puts the Home Screen there already: nothing to do");
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b}, @{@1: @{@"k": @(DMSMSlotApp), @"id": a}}), gone, nil);
+            CHECK(p == nil, "another app opened in its place: nothing to do");
+            p = DMSMGoneWindowsPlan(ctx(@{@1: a, @2: b, @5: @"sceneID:x-default"}, @{@1: @{@"k": @(DMSMSlotPrev), @"to": @2}, @2: @{@"k": @(DMSMSlotPrev), @"to": @5}, @5: @{@"k": @(DMSMSlotEmpty)}}), gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@1, @2])] && [p[@"first"] isEqual:@2], "a Minimize that moves it into the front role: the next one goes there (%s)", p.description.UTF8String);
+            // 11. A living app being opened (X) is never turned away and always gets a place.
+            NSString *x = @"sceneID:lab.t511.x-default";
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b}, @{}), gone, x);
+            CHECK(p == nil, "X opened where only the removed app's window was, no role written: SpringBoard's own launch stands, no Home Screen (%s)", p.description.UTF8String ?: "nothing to do");
+            p = DMSMGoneWindowsPlan(ctx(@{@1: a, @2: b}, @{}), gone, x);
+            CHECK(p == nil, "... beside another window, no role written: as built too -- one role written would leave X out (%s)", p.description.UTF8String ?: "nothing to do");
+            NSDictionary *none = @{@"k": @(DMSMSlotEmpty)}, *asA = @{@"k": @(DMSMSlotApp), @"id": a}, *asX = @{@"k": @(DMSMSlotApp), @"id": x};
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b}, @{@5: none}), gone, x);
+            CHECK([p[@"opens"] isEqual:@1] && [p[@"empty"] isEqual:(@[@1])] && !p[@"home"] && !p[@"first"], "roles written, X in none of them: X in the front role, no Home Screen (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: a, @2: b}, @{@1: asA}), gone, x);
+            CHECK([p[@"opens"] isEqual:@2] && [p[@"empty"] isEqual:(@[@2])] && !p[@"home"], "... beside another window: X where the removed app's was (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b, @2: a}, @{@2: asA}), gone, x);
+            CHECK([p[@"opens"] isEqual:@1] && [p[@"empty"] isEqual:(@[@1])] && !p[@"first"] && !p[@"home"], "... the removed one in front: X in front, the neighbour keeps its role (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@2: b}, @{@1: none}), gone, x);
+            CHECK([p[@"opens"] isEqual:@1] && [p[@"empty"] isEqual:(@[@2])], "... no window in the front role: X there, not behind an empty one (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b, @2: a}, @{@5: asX}), gone, x);
+            CHECK(!p[@"opens"] && [p[@"first"] isEqual:@2] && !p[@"home"], "X in a role already: never in a second one (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: x, @2: b}, @{}), gone, x);
+            CHECK(!p[@"opens"] && [p[@"empty"] isEqual:(@[@2])] && !p[@"home"], "X on the desktop already, asked for again: only the removed app's role (%s)", p.description.UTF8String);
+            p = DMSMGoneWindowsPlan(ctx(@{@1: b, @2: @"lab.t511.x"}, @{@2: @{@"k": @(DMSMSlotPrev), @"to": @2}}), gone, x);
+            CHECK(!p[@"opens"] && [p[@"first"] isEqual:@2], "... named in SpringBoard's other form: the same window (%s)", p.description.UTF8String);
+            CHECK(DMSMSameWindow(x, @"lab.t511.x") && DMSMSameWindow(b, b) && !DMSMSameWindow(b, @"lab.t511.b") && !DMSMSameWindow(x, @"sceneID:lab.t511.xx-default") && !DMSMSameWindow(nil, nil), "one window in both forms; an app's second window is another one");
+            // 12. The neighbour named in the removed app's role, its own old role left unwritten: once on the desktop, not twice.
+            NSArray *(^after)(NSArray *, NSDictionary *) = ^NSArray *(NSArray *c, NSDictionary *plan) {   // (what every role holds once the plan is written)
+                NSMutableDictionary *o = [Resolve(c, nil) mutableCopy];
+                id front = plan[@"first"] ? o[plan[@"first"]] : nil;
+                for (NSNumber *r in plan[@"empty"]) [o removeObjectForKey:r];
+                if (front) o[@1] = front;
+                return [o.allValues sortedArrayUsingSelector:@selector(compare:)];
+            };
+            NSArray *closeUp = ctx(@{@1: b, @2: a}, @{@1: asA});
+            CHECK((after(closeUp, nil).count == 2), "that request as it was built: one window in two roles (SpringBoard refills one of them with the removed app's)");
+            p = DMSMGoneWindowsPlan(closeUp, gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@2])] && !p[@"first"] && !p[@"home"] && [after(closeUp, p) isEqual:(@[a])], "the neighbour moved up: its old side role emptied (%s)", p.description.UTF8String ?: "nothing to do");
+            p = DMSMGoneWindowsPlan(closeUp, gone, a);
+            CHECK([p[@"empty"] isEqual:(@[@2])] && !p[@"opens"] && !p[@"home"], "... opened by that request too: the same (%s)", p.description.UTF8String ?: "nothing to do");
+            NSArray *three = ctx(@{@1: b, @2: a, @5: x}, @{@1: asA, @2: asX});
+            p = DMSMGoneWindowsPlan(three, gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@5])] && [after(three, p) isEqual:(@[a, x])], "two neighbours moved up: both once (%s)", p.description.UTF8String ?: "nothing to do");
+            NSArray *byPrev = ctx(@{@1: b, @2: a, @5: x}, @{@1: @{@"k": @(DMSMSlotPrev), @"to": @2}});
+            p = DMSMGoneWindowsPlan(byPrev, gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@2])] && [after(byPrev, p) isEqual:(@[a, x])], "... moved up as 'the window of role 2': the same, the third stays in its role (%s)", p.description.UTF8String ?: "nothing to do");
+            NSArray *swapped = ctx(@{@1: a, @2: b, @5: x}, @{@5: asA});
+            p = DMSMGoneWindowsPlan(swapped, gone, nil);
+            CHECK([p[@"empty"] isEqual:(@[@1, @2, @5])] && [p[@"first"] isEqual:@5] && [after(swapped, p) isEqual:(@[a])], "the front window moved to a side role: still a front window, once (%s)", p.description.UTF8String ?: "nothing to do");
+            CHECK(DMSMGoneWindowsPlan(ctx(@{@1: x, @2: a}, @{@1: asA}), gone, nil) == nil, "a desktop without a removed app's window: left as it was built");
+            CHECK(DMSMGoneWindowsPlan(crash, [NSSet set], nil) == nil && DMSMGoneWindowsPlan(crash, [NSSet setWithObject:@"other.app"], nil) == nil, "no app removed, or another one: every transition left as it was built");
+        }
         printf("test-smrolerepair: %d passed, %d failed\n", passes, fails);
         return fails ? 1 : 0;
     }

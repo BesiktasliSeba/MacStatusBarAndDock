@@ -31,6 +31,9 @@ static NSMutableSet<NSString *> *gMin;
 static NSMutableSet<NSString *> *DMSMMinimizedSet(void) { return gMin; }
 static NSMutableDictionary<NSString *, NSDictionary *> *gSMPreZoomPlaces;
 static NSMutableDictionary<NSString *, NSDictionary *> *DMSMPreZoomPlaces(void) { return gSMPreZoomPlaces; }
+// (where closed windows were, SMClosedPlace.h: tools/test-closedplace.sh runs the real ones; none here)
+static NSMutableDictionary<NSString *, NSDictionary *> *DMSMClosedPlaces(void) { static NSMutableDictionary *c; return c ?: (c = [NSMutableDictionary dictionary]); }
+static NSDictionary *DMSMClosedPlacesForFile(NSDictionary<NSString *, NSDictionary *> *closed) { return closed; }
 static NSString *gPath;
 static NSString *DMSMStatePath(void) { return gPath; }
 static BOOL gMinOnMain = YES;   // (DMSMMinimizedSet asked on the main thread: where the writer makes its dictionary)

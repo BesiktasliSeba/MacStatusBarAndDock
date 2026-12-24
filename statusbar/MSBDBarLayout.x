@@ -1183,7 +1183,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
 #endif
     NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @"Finder");
 #if MSBD_EXT15
-    NSString *tvOwn = DM_EXT15 && barTV && !frontApp && MSBExt15IsTVView(fg) ? MSBDDisplayWinActiveName() : nil;   // (an external display's bar: TextEdit or Activity Monitor is the active window there -- its name, as on the iPad's bar)
+    NSString *tvOwn = DM_DISPDESK && barTV && !frontApp && MSBDDeskIsView(fg) ? MSBDDisplayWinActiveName() : nil;   // (an external display's bar: TextEdit or Activity Monitor is the active window there -- its name, as on the iPad's bar)
     if (tvOwn) appName = tvOwn;
 #endif
 
@@ -1565,7 +1565,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
                                                                   //  not for TextEdit, Activity Monitor or Display Settings, our other windows -- audit M7 of 1.8.7.2)
     BOOL desktopView = !barTV && gFinderOn && !finderTitles && !frontApp && !DMNativeActiveApp() && appRight > 0;   // (1.8.9.4: the desktop's own View menu on the iPad's bar)
 #if MSBD_EXT15
-    if (DM_EXT15 && barTV && gFinderOn && !frontApp && appRight > 0 && !tvOwn && MSBDDisplayDesktopViewTitle()) desktopView = YES;   // (an external display's own desktop, with its icons and notes: its View menu on that display's bar)
+    if (DM_DISPDESK && barTV && gFinderOn && !frontApp && appRight > 0 && !tvOwn && MSBDDisplayDesktopViewTitle()) desktopView = YES;   // (an external display's own desktop, with its icons and notes: its View menu on that display's bar)
 #endif
     BOOL viewShown = NO;
     if (!finderTitles) for (NSValue *k in @[[NSValue valueWithPointer:kFileLabelKey], [NSValue valueWithPointer:kFileButtonKey]])

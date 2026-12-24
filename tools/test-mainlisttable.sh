@@ -44,6 +44,9 @@ check "DockSettingsRow.x routes main-list insert and PreferenceLoader removal th
 check "MacSettings.x guards empty WithoutFollowUps inserts, syncs stale _groups in -specifiers, and guards drifted table inserts" \
     "grep -q 'if (specs.count && !kept.count) return;' $M && grep -q 'MSBDMLSyncIfGroupsStale(self, specs);' $M && grep -q 'MSBDMLInsertBatchIfDrifted(self, kept, at)' $M"
 
+check "MacSettings.x tells MainListRows.h of both ends of Settings' own group of updates, before Apple's method, and only for the main list's table" \
+    "tr -d '\\n' < $M | grep -q 'MSBDMLTableObject(list) == self) MSBDMLUpdatesBegin(list, self);    %orig;' && tr -d '\\n' < $M | grep -q 'MSBDMLUpdatesEnd(self);    %orig;' && grep -q 'if (objc_getClass(\"PSUIPrefsListController\")) { %init(MainListUpdates); }' $M"
+
 echo "== strict exit-1 made-to-fail checks"
 mtf_hdr() {
     local name="$1" old="$2" new="$3"
@@ -85,6 +88,12 @@ mtf_hdr "allow animated insert at index 0 before leading group" \
     "if (index <= 0 || index > (NSInteger)cellTypes.count) return NO;" "if (index < 0 || index > (NSInteger)cellTypes.count) return NO;"
 mtf_hdr "skip Accessibility group adjustment on direct splice" \
     "if (accessibilityGroupID && MSBDMLGoesBeforeAccessibilityGroup(MSBDMLIdentifiers(list, @[row])))" "if (0 && accessibilityGroupID && MSBDMLGoesBeforeAccessibilityGroup(MSBDMLIdentifiers(list, @[row])))"
+mtf_hdr "put rows in ourselves inside Settings' own group of updates" \
+    "|| MSBDMLInSettingsUpdate(list)) return NO;" "|| (0 && MSBDMLInSettingsUpdate(list))) return NO;"
+mtf_hdr "leave a list that was out of step before the group to Settings" \
+    "off ? @YES : nil" "off && 0 ? @YES : nil"
+mtf_hdr "lose the outer of two groups at the inner one's end" \
+    "open > 1 ? @(open - 1) : nil" "open > 1 && 0 ? @(open - 1) : nil"
 mtf_hdr "allow removing leading group cell at index 0" \
     "if (idx == NSNotFound || idx == 0) return NO;" "if (idx == NSNotFound) return NO;"
 

@@ -273,10 +273,11 @@ static id DMMoreSpaceMake(unsigned long long mask, int scale, long long overscan
     @try { return ((id (*)(id, SEL, unsigned long long, long long))objc_msgSend)([SC alloc], init, (unsigned long long)scale, overscan); }
     @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[morespace] scale %d refused by SpringBoardServices: %@", scale, e.reason]); return nil; }
 }
+// A listed display's key: its identifier is the id it has now; a display relinked to a remembered one is that one (B4, DisplayPrefs.h DMDispRelinkedTo).
 static NSString *DMMoreSpaceKeyOf(id info) {
     NSString *ident = MSBDDispStr(MSBDDispGet(info, "identifier"));
     char key[96];
-    return ident && MSBDDispKeyFrom(0, ident.UTF8String, NULL, key, sizeof key) == kMSBDDispKeyId ? @(key) : nil;
+    return ident && MSBDDispKeyFrom(0, ident.UTF8String, NULL, key, sizeof key) == kMSBDDispKeyId ? DMDispRelinkedTo(@(key)) : nil;
 }
 static id DMMoreSpaceInfoOf(NSArray *infos, NSString *display) {
     for (id i in infos) if ([DMMoreSpaceKeyOf(i) isEqualToString:display]) return i;
@@ -844,7 +845,7 @@ static UILabel *DMDispLabel(NSString *t, UIFont *f, UIColor *c) {
     [reset setImage:[UIImage systemImageNamed:@"arrow.uturn.backward.circle"] forState:UIControlStateNormal];
     int def = 0;
     BOOL hasDef = MSBDDispDisplayDefault(r->part, r->key, &def);
-    NSString *back = hasDef ? @MSBD_DISP_TEXT_DEFAULT_ON : [@"iPad: " stringByAppendingString:MSBDDispRowValueText(r, MSBDDispRowIPadValue(r))];
+    NSString *back = hasDef ? (def ? @MSBD_DISP_TEXT_DEFAULT_ON : @MSBD_DISP_TEXT_DEFAULT_OFF) : [@"iPad: " stringByAppendingString:MSBDDispRowValueText(r, MSBDDispRowIPadValue(r))];
     reset.accessibilityLabel = [NSString stringWithFormat:@"%s, %@", MSBD_DISP_TEXT_RESET, back];
     reset.hidden = !changed; reset.enabled = enabled;
     [reset addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { [ws dm_resetRow:rowId]; }] forControlEvents:UIControlEventTouchUpInside];
@@ -1963,6 +1964,9 @@ static BOOL DMBarFrontStageHas(id stage, NSString *bundle) {   // (an app's wind
 // (noinline: a function of its own in a release build, so the crash map has it under its own piece, not under the bar's layout: Stock status bar)
 __attribute__((noinline)) static int DMBarFrontOn(UIScreen *tv, SBApplication **app, NSString **key, BOOL *noLights, BOOL *native) {
     *app = nil; *key = nil; *noLights = NO; *native = NO;
+#if MSBD_EXT15
+    if (DM_DISPDESK && tv && MSBDSceneDeskBarOurs(tv)) { *noLights = YES; return kMSBDBarFrontActive; }   // (our desktop or a window of ours is the active one there: Finder, as on a Mac)
+#endif
     if ((!tv && !DMBarFrontTV()) || DMBarFrontSkipped()) return DMBarFrontToday(app, noLights, native);   // (the iPad alone, or the piece off)
     DM_FEATURE_MARK("bar-per-display");
     BOOL onTV = tv != nil, sm = DMSMEngine();
@@ -2284,6 +2288,10 @@ __attribute__((noinline)) static BOOL DMBarFrontInUseKeepsKeys(UIWindowScene *sc
     int d = screen.screen == [UIScreen mainScreen] ? 0 : [DMSMIdentityOfScreen(screen.screen) isEqual:gDMInUseOther] ? 1 : -1;
     return d >= 0 && MSBDInUseKeepsKeys(&gDMInUse, d, CACurrentMediaTime());
 }
+
+#if MSBD_EXT15
+#include "SceneDesktop.h"   // (our desktop on an external display with the Stage Manager engine, 1.9.4)
+#endif
 
 // ==== the trampolines the rest of MacStatusBarCore calls (MSBDDisplayRegistry.h) =======================================================
 MSBD_INTERNAL void MSBDDisp_DMBarFrontForget(void) { DMBarFrontForget(); }
