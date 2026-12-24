@@ -2481,7 +2481,7 @@ static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {
     id settings = scene ? DMCall(scene, @"settings") : nil;
     BOOL fg = [settings respondsToSelector:NSSelectorFromString(@"isForeground")] && ((BOOL (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"isForeground"));
     long long content = [scene respondsToSelector:NSSelectorFromString(@"contentState")] ? ((long long (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState")) : 2;
-    if (!scene || !fg || content < 2) {   // (a fresh launch: its scene and content come up within a second or two)
+    if (!scene || !fg || content < 2 || MSBDMemoryOpenIsHeld(bundleID)) {   // (a fresh launch: its scene and content come up within a second or two; its open waits for the end of its quit: the scene there is the old process's)
         if (attempt < 100) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMDeliverURLToWindow(bundleID, url, attempt + 1); });
         else DMLog([NSString stringWithFormat:@"[openurl] %@: gave up handing over %@ (scene %d, foreground %d, content %lld)", bundleID, url.scheme, scene != nil, fg, content]);
         return;
@@ -2517,7 +2517,7 @@ static void DMDeliverActionsToWindow(NSString *bundleID, NSArray *actions, int a
     id settings = scene ? DMCall(scene, @"settings") : nil;
     BOOL fg = [settings respondsToSelector:NSSelectorFromString(@"isForeground")] && ((BOOL (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"isForeground"));
     long long content = [scene respondsToSelector:NSSelectorFromString(@"contentState")] ? ((long long (*)(id, SEL))objc_msgSend)(scene, NSSelectorFromString(@"contentState")) : 2;
-    if (!scene || !fg || content < 2) {   // (a window coming up: its scene and content within a second or two)
+    if (!scene || !fg || content < 2 || MSBDMemoryOpenIsHeld(bundleID)) {   // (a window coming up: its scene and content within a second or two; as for a link, above)
         if (attempt < 100) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMDeliverActionsToWindow(bundleID, actions, attempt + 1); });
         else DMLog([NSString stringWithFormat:@"[openactions] %@: gave up handing over %lu action(s)", bundleID, (unsigned long)actions.count]);
         return;
@@ -3045,6 +3045,44 @@ static void DMHookSwitcherCards(void) {
     if (!o_DMCardSelect && !o_DMCardSelect15) { DMLog(@"[appswitcher] iPadOS's App Switcher cards are not as expected here: a card opens its app iPadOS's way"); return; }
     DMLog([NSString stringWithFormat:@"[appswitcher] a card of an app that has a window brings its window forward (as Cmd-Tab; %@)", o_DMCardSelect ? @"16+" : @"15"]);
 }
+// Every other way an app is opened (Spotlight, a link, a notification, our menus, Finder, iPadOS itself): the transition that brings the app forward
+// ends its quit as SpringBoard closes that transition, before the app's process starts. Not one that only wakes an app in the background.
+MSBD_INTERNAL BOOL MSBDStage_DMSMIsEntity(id e);   // (MSBDStageModel.x)
+static void DMQuitEndsAtTransition(id ctx) {
+    SEL as = NSSelectorFromString(@"activatingEntity"), bg = NSSelectorFromString(@"isBackground");
+    if (![ctx respondsToSelector:as] || !DMSMSigOK(ctx, as, DMSMSigObj(), "activatingEntity")) return;
+    if (![ctx respondsToSelector:bg] || !DMSMSigOK(ctx, bg, DMSMExpect(@encode(BOOL), NULL), "isBackground") || ((BOOL (*)(id, SEL))objc_msgSend)(ctx, bg)) return;
+    id act = ((id (*)(id, SEL))objc_msgSend)(ctx, as);
+    NSString *bundleID = MSBDStage_DMSMIsEntity(act) ? DMCall(DMCall(act, @"application"), @"bundleIdentifier") : nil;
+    if ([bundleID isKindOfClass:[NSString class]]) MSBDWin_DMQuitOpenedAgain(bundleID);
+}
+// An icon tapped while its app's quit still ends (MSBDMemoryLaunchWaits): SpringBoard would bring the process forward that is ending, and nothing opens
+// once it is gone. A hook of its own, there without a window engine too: WindowLaunch's, below, are only installed with one. Installed first, so with
+// an engine it is asked last, before SpringBoard has the tap.
+%group QuitTapHold
+%hook SBUIController
+- (void)activateApplication:(id)app fromIcon:(id)icon location:(id)location activationSettings:(id)settings actions:(id)actions {
+    NSString *bundleID = [app bundleIdentifier];
+    if (icon) MSBDWin_DMQuitOpenedAgain(bundleID);   // (the tap ends a quit whose process has ended: what it still has to come is not for the new one)
+    if (icon && MSBDMemoryHoldLaunch(bundleID, ^{ MSBDOpenApp(bundleID); })) return;
+    %orig;
+}
+%end
+%hook SBWorkspaceApplicationSceneTransitionContext
+- (void)finalize {
+    DMQuitEndsAtTransition(self);
+    %orig;
+}
+%end
+%end
+static void DMHookQuitTapHold(void) {
+    static BOOL done = NO; if (done) return;
+    done = YES;
+    Method m = class_getInstanceMethod(objc_getClass("SBUIController"), @selector(activateApplication:fromIcon:location:activationSettings:actions:));
+    const char *enc = m ? method_getTypeEncoding(m) : NULL;
+    if (!enc || strcmp(enc, "v56@0:8@16@24@32@40@48")) { DMLog([NSString stringWithFormat:@"[action] an icon's launch is not as read on 15.6.1 to 18.5 (%s): a tap while the app's quit ends does not wait", enc ?: "missing"]); return; }
+    %init(QuitTapHold);
+}
 static BOOL gLaunchHooked = NO;
 // Asked again every 2 s for 30 s, like the engines' own hooks (DMTryHookAerial): the engine can be "none" for the first seconds after a quick
 // respring (Aerial 5.0's crash-loop guard decides once SpringBoard is 6 s old), and the one try at 3 s then left this SpringBoard without its launch
@@ -3052,6 +3090,7 @@ static BOOL gLaunchHooked = NO;
 // 14 s after the first: "[engine] active engine changed 0 -> 2" at 6 s, no "launch hooks installed").
 static void DMTryHookWindowLaunch(int attempt) {
     if (gLaunchHooked) return;
+    DMHookQuitTapHold();
     if (DMActiveEngine() == DMEngineNone) {
         if (attempt < 15) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMTryHookWindowLaunch(attempt + 1); });
         return;

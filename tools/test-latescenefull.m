@@ -49,6 +49,9 @@ static DMEngine DMActiveEngine(void) { return gEngine; }
 static int gAerialFlavor = 5;
 static NSString *gFullFrameGuardBundle; static CFTimeInterval gFullFrameGuardUntil;
 static const void *kStageClosingKey = &kStageClosingKey;
+static int gPid; static BOOL gEnding;                             // (the app's process: 0 none, -1 starting; its quit still under way)
+static int MSBDCoreAppPid(NSString *b) { return gPid; }
+static BOOL MSBDWin_DMAppIsEnding(NSString *b) { return gEnding; }
 static NSMutableDictionary<NSString *, UIView *> *gStages;     // app -> its window
 static NSMutableDictionary<NSString *, Scene *> *gScenes;      // app -> the scene our hook has seen
 static UIView *DMStageForBundle(NSString *b) { return gStages[b]; }
@@ -79,7 +82,7 @@ static CGSize layout(Scene *sc) {   // the size its app lays itself out for: the
     return sc.settings.interfaceOrientation >= 3 ? CGSizeMake(z.height, z.width) : z;
 }
 static Scene *newScene(NSString *app) { Scene *s = [Scene new]; s.identifier = [NSString stringWithFormat:@"sceneID:%@-default", app]; s.settings = [Settings new]; return s; }
-static void fresh(void) { T += 100; gStages = [NSMutableDictionary dictionary]; gScenes = [NSMutableDictionary dictionary]; gFullFrameGuardBundle = nil; gFullFrameGuardUntil = 0; gAerialFlavor = 5; gEngine = DMEngineAerial; gScreenOri = 3; gSwitchOff = NO; }
+static void fresh(void) { T += 100; gStages = [NSMutableDictionary dictionary]; gScenes = [NSMutableDictionary dictionary]; gFullFrameGuardBundle = nil; gFullFrameGuardUntil = 0; gAerialFlavor = 5; gEngine = DMEngineAerial; gScreenOri = 3; gSwitchOff = NO; gPid = 4711; gEnding = NO; }
 static int fails = 0, n = 0;
 static void ck(BOOL ok, NSString *what, Scene *sc) {
     n++; if (!ok) fails++;
@@ -107,6 +110,12 @@ int main(int argc, char **argv) { @autoreleasepool {
     fresh(); { Scene *s = newScene(A); DMResetSceneFrameForBundle(A); T += 0.1;   // a window again (DMAerial5AdoptNewStage ends the guard)
         gStages[A] = [UIView new]; if ([gFullFrameGuardBundle isEqualToString:A]) gFullFrameGuardBundle = nil;
         T += 0.4; send(s, CGRectMake(125, 60, 643, 931), 3); ck(SIZE(s, 931, 643), @"opened as a window again: the window's size", s); }
+    fresh(); gPid = -1; { Scene *s = newScene(A); DMResetSceneFrameForBundle(A); T += 0.4; send(s, late, 3); ck(SIZE(s, 1194, 834), @"its process only starting: the full screen", s); }
+    for (int e = 0; e < 2; e++) { fresh(); gPid = e ? 4711 : 0; gEnding = e; Scene *s = newScene(A); DMResetSceneFrameForBundle(A); T += 1.0; gPid = 4712; gEnding = NO; send(s, CGRectMake(0, 0, 834, 592), 3);
+        ck(SIZE(s, 592, 834), e ? @"its quit still under way, then opened in Split View: its half" : @"quit, then opened in Split View 1 s later: its half", s); }
+    fresh(); { Scene *a = newScene(A), *b = newScene(B); gFullFrameGuardBundle = A; gFullFrameGuardUntil = T + 3.0;   // app A went full screen (green), then B's window goes
+        T += 1.0; DMResetSceneFrameForBundle(B); T += 0.2; send(a, late, 3); ck(SIZE(a, 1194, 834), @"another app's window goes meanwhile: the app that went full screen keeps the guard", a);
+        T += 3.0; DMResetSceneFrameForBundle(B); T += 0.2; send(b, late, 3); ck(SIZE(b, 1194, 834), @"... once that guard is over the other app has it", b); }
     fresh(); { Scene *s = newScene(A); DMResetSceneFrameForBundle(A); T += 3.5; send(s, CGRectMake(0, 0, 834, 592), 3); ck(SIZE(s, 592, 834), @"3.5 s later in Split View: its half", s); }
     fresh(); { Scene *s = newScene(A); gStages[A] = [UIView new]; send(s, CGRectMake(125, 60, 643, 931), 3); [gStages removeObjectForKey:A];   // a window closed with its scene known: as before
         DMResetSceneFrameForBundle(A); ck(SIZE(s, 1194, 834), @"a window closed as ever: the full screen, sent", s);

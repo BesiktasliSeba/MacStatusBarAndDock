@@ -28,6 +28,7 @@
 #import "../../common/SidebarRows18.h"   // (brief 428: our rows in iPadOS 18's sidebar -- which General links are ours, SidebarRows18.x)
 #import "../../common/SidebarScroll.h"   // (a page opened at launch keeps its row on screen in the sidebar)
 #import "../../common/OptPerfIcon.h"   // (the Optimize Performance row's icon, 1.8.9.2)
+#import "../../common/DisplayPresent.h"   // (the Displays row: is a display connected, 1.9.5)
 #import "../../common/WebAppsIcon.h"   // (the Web Apps row's icon, 1.9.0 291e)
 #import "../../common/WebAppLinkPlace.h"   // (291f: a Web Apps link's place on the Web Apps page, kept from this request's re-checks)
 #import "../../common/MainListRows.h"   // (where the rows go, from the main list read once -- never the row Settings fills in on its own queue: 1.7.9)
@@ -37,6 +38,7 @@
 #define kDesktopRowID @"MAC_DESKTOP"   // (1.7.5: the Desktop page, right after Status Bar, before Windows & Multitasking -- MSBDesktopListController)
 #define kOptPerfRowID @"MAC_OPTIMIZE_PERFORMANCE"   // (1.8.9.2: Optimize Performance & Memory Monitor, directly under Accessibility)
 #define kLockScreenRowID @"MAC_LOCK_SCREEN"   // (1.8.9.5: Mac Lock Screen, directly above iPadOS's Home Screen row in the sidebar)
+#define kDisplaysRowID @"MAC_DISPLAYS"   // (1.9.5: Displays, directly under Web Apps, there only while a display is connected -- the same bundle, MSBDisplaysController)
 #define kWebAppsRowID @"MAC_WEB_APPS"   // (1.9.0, 291e ADD 1: Web Apps, directly under Optimize Performance -- the same bundle, MSBWebAppsController)
 #define kDockRowID    @"DOCK_MAGNIFICATION"
 #define kBundlePath   @"/var/jb/Library/PreferenceBundles/MacStatusBarPrefs.bundle"
@@ -230,6 +232,36 @@ __attribute__((visibility("default"))) BOOL MSBDWebAppsRowListed(void) {
 #endif
     return gWebAppsRowListed;
 }
+// The Displays row (1.9.5, KT 23 Dec: as the Pointer and Keyboard rows, there only while a display is connected): directly under Web Apps, a plain
+// link to its page (MSBDisplaysController). Its icon: Apple's own symbol of two displays, white on flat blue, drawn here; the same in light and dark
+// mode as Apple's tiles.
+static UIImage *MakeDisplaysIcon(void) {
+    static UIImage *cached = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cached = [[[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(29, 29)] imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+            [[[UIColor systemBlueColor] resolvedColorWithTraitCollection:[UITraitCollection traitCollectionWithUserInterfaceStyle:UIUserInterfaceStyleLight]] setFill];
+            [[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0, 0, 29, 29) cornerRadius:6.5] fill];
+            UIImageSymbolConfiguration *cfg = [[UIImageSymbolConfiguration configurationWithPointSize:14 weight:UIImageSymbolWeightSemibold]
+                configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithHierarchicalColor:[UIColor whiteColor]]];   // (the screens lighter, as the symbol has them)
+            UIImage *glyph = [UIImage systemImageNamed:@"display.2" withConfiguration:cfg];
+            if (!(glyph.size.width > 0)) return;
+            CGFloat w = 21, h = w * glyph.size.height / glyph.size.width;
+            [glyph drawInRect:CGRectMake((29 - w) / 2, (29 - h) / 2, w, h)];
+        }];
+    });
+    return cached;
+}
+static PSSpecifier *MakeDisplaysRow(Class detail) {
+    PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:@"Displays" target:nil set:NULL get:NULL detail:detail cell:kPSLinkCell edit:nil];
+    row.identifier = kDisplaysRowID;
+    [row setProperty:kDisplaysRowID forKey:@"id"];
+    [row setProperty:@YES forKey:@"hasSelectionStyle"];
+    UIImage *icon = MakeDisplaysIcon();
+    if (icon) [row setProperty:icon forKey:@"iconImage"];
+    return row;
+}
+static Class DisplaysPage(void) { return PrefsBundle() ? NSClassFromString(@"MSBDisplaysController") : Nil; }
 // The Mac Lock Screen row (1.8.9.5: directly above iPadOS's Home Screen row in Settings' sidebar on 15-17, our group in General on 18):
 // a plain link to its page (MSBMacLockScreenController).
 static PSSpecifier *MakeLockScreenRow(Class detail) {
@@ -319,6 +351,19 @@ static void InsertWebAppsRow(PSListController *list) {   // (after Optimize Perf
     if (!MSBDMLInsertRow(list, MakeWebAppsRow(detail), at, nil)) return;
     gWebAppsRowListed = YES;
 }
+// (after Web Apps' insert, so it goes directly under it; out again when no display is connected -- one row in or out, the list is not built again)
+static void InsertDisplaysRow(PSListController *list) {
+    NSArray *ids = MSBDMLIdentifiers(list, [list specifiers]);
+    BOOL shown = MSBDMLIndexOf(ids, kDisplaysRowID, NO) != NSNotFound;
+    if (!MSBDDisplayThere()) {
+        PSSpecifier *row = shown ? MSBDMLRowFor(list, [list specifiers], kDisplaysRowID, NO) : nil;
+        if (row) MSBDMLRemoveRow(list, row);
+        return;
+    }
+    NSInteger at = shown ? NSNotFound : MSBDMLDisplaysAnchor(ids);
+    Class detail = DisplaysPage();
+    if (at != NSNotFound && detail) MSBDMLInsertRow(list, MakeDisplaysRow(detail), at, nil);
+}
 static void InsertLockScreenRow(PSListController *list) {
     NSArray *ids = MSBDMLIdentifiers(list, [list specifiers]);
     if (MSBDMLIndexOf(ids, kLockScreenRowID, NO) != NSNotFound) { gLockScreenRowListed = YES; return; }
@@ -334,7 +379,7 @@ static void InsertRow(PSListController *list) {
     // (the rows' identifiers read once, never the Apple Account row Settings is filling in on its own queue right after a reload -- reading every
     //  row then crashed Settings, 17.5.1: common/MainListRows.h)
     NSArray *ids = MSBDMLIdentifiers(list, specs);
-    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); InsertWebAppsRow(list); InsertLockScreenRow(list); MSAMHideMainNow(list); return; }   // already there
+    if (MSBDMLIndexOf(ids, kRowID, NO) != NSNotFound) { InsertDesktopRow(list); InsertWindowsRow(list); InsertOptPerfRow(list); InsertWebAppsRow(list); InsertDisplaysRow(list); InsertLockScreenRow(list); MSAMHideMainNow(list); return; }   // already there
     NSInteger anchor = MSBDMLAnchor(ids, kDockRowID, nil);
     BOOL newOS = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 17;   // (15/16: exactly as before)
     if (anchor == NSNotFound && newOS) anchor = MSBDMLTop(MSBDMLCellTypes(list, specs));   // (only ever the main list: this runs from PSUIPrefsListController alone)
@@ -359,6 +404,7 @@ static void InsertRow(PSListController *list) {
     InsertWindowsRow(list);
     InsertOptPerfRow(list);
     InsertWebAppsRow(list);
+    InsertDisplaysRow(list);
     InsertLockScreenRow(list);
     MSAMHideMainNow(list);
 }
@@ -383,7 +429,7 @@ static void InsertRow(PSListController *list) {
 - (id)specifierForID:(NSString *)identifier {
     static BOOL inserting = NO;
     id r = %orig;
-    if (!r && !inserting && ([identifier isEqualToString:kRowID] || [identifier isEqualToString:kWindowsRowID] || [identifier isEqualToString:kDesktopRowID] || [identifier isEqualToString:kOptPerfRowID] || [identifier isEqualToString:kWebAppsRowID] || [identifier isEqualToString:kLockScreenRowID])) {
+    if (!r && !inserting && ([identifier isEqualToString:kRowID] || [identifier isEqualToString:kWindowsRowID] || [identifier isEqualToString:kDesktopRowID] || [identifier isEqualToString:kOptPerfRowID] || [identifier isEqualToString:kWebAppsRowID] || [identifier isEqualToString:kDisplaysRowID] || [identifier isEqualToString:kLockScreenRowID])) {
         inserting = YES;
         InsertRow((PSListController *)self);
         inserting = NO;
@@ -422,6 +468,12 @@ static void InsertWebAppsRow18(PSListController *page) {   // (right after Optim
     Class detail = WebAppsPage();
     if (detail) MSBDG18Put(page, @[MakeWebAppsRow(detail)], @[kPLRowID, kDesktopRowID, kWindowsRowID, @"MSBD_PL_DockMagnificationPrefs", kLockScreenRowID, kOptPerfRowID]);
 }
+static void InsertDisplaysRow18(PSListController *page) {   // (right after Web Apps in our group, only while a display is connected)
+    BOOL has = MSBDG18Has(page, kDisplaysRowID);
+    if (!MSBDDisplayThere()) { if (has) MSBDG18RemoveOurs(page, @[kDisplaysRowID]); return; }
+    Class detail = DisplaysPage();
+    if (!has && detail) MSBDG18Put(page, @[MakeDisplaysRow(detail)], @[kPLRowID, kDesktopRowID, kWindowsRowID, @"MSBD_PL_DockMagnificationPrefs", kLockScreenRowID, kOptPerfRowID, kWebAppsRowID]);
+}
 // (brief 428: while our rows are in Settings' sidebar -- SidebarRows18.x -- General keeps none of ours, nor PreferenceLoader's entry of our page)
 BOOL MSBDSidebar18Active(void);
 void MSBDSidebar18Provide(NSString *owner, NSArray *(^rows)(void));
@@ -437,12 +489,12 @@ static void InsertRow18(PSListController *page) {
     gRowID = kPLRowID;
     WatchRowValue(page);
     if (MSBDSidebar18Active()) {
-        NSUInteger n = MSBDG18RemoveOurs(page, @[kPLRowID, kDesktopRowID, kWindowsRowID, kLockScreenRowID, kOptPerfRowID, kWebAppsRowID]);
+        NSUInteger n = MSBDG18RemoveOurs(page, @[kPLRowID, kDesktopRowID, kWindowsRowID, kLockScreenRowID, kOptPerfRowID, kWebAppsRowID, kDisplaysRowID]);
         n += MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs");
         if (n) SBRowLog([NSString stringWithFormat:@"iPadOS 18: our rows are in the sidebar: %lu out of General", (unsigned long)n]);
         return;
     }
-    if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); InsertLockScreenRow18(page); InsertOptPerfRow18(page); InsertWebAppsRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
+    if (MSBDG18Has(page, kPLRowID)) { MSBDG18RemoveListed(page, kPLRowID, @"MacStatusBarPrefs"); InsertDesktopRow18(page); InsertWindowsRow18(page); InsertLockScreenRow18(page); InsertOptPerfRow18(page); InsertWebAppsRow18(page); InsertDisplaysRow18(page); return; }   // (ours in; PreferenceLoader's entry out)
     Class detail = PrefsBundle() ? NSClassFromString(@"MSBRootListController") : Nil;
     if (detail) MSBDG18PutInPlaceOf(page, MakeRow(detail, kPLRowID), @[], kPLRowID, @"MacStatusBarPrefs");   // (first in the group)
     InsertDesktopRow18(page);
@@ -450,6 +502,7 @@ static void InsertRow18(PSListController *page) {
     InsertLockScreenRow18(page);
     InsertOptPerfRow18(page);
     InsertWebAppsRow18(page);
+    InsertDisplaysRow18(page);
 }
 %group General18
 %hook PSGGeneralController
@@ -457,6 +510,7 @@ static void InsertRow18(PSListController *page) {
     id specs = %orig;
     if (![specs isKindOfClass:[NSArray class]]) return specs;
     BOOL ours = NO, listed = NO, windows = NO, desktop = NO, optPerf = NO, lockScreen = NO, webApps = !WebAppsPage();   // (held: no row to wait for)   // (ours there and PreferenceLoader's gone: nothing to do -- read from the list handed out, never asked again here)
+    BOOL displays = NO;
     for (id sp in specs) {
         if ([MSBDG18Ident(sp) isEqualToString:kPLRowID]) { if (MSBDG18IsOurs(sp)) ours = YES; else listed = YES; }
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kWindowsRowID]) windows = YES;
@@ -464,11 +518,12 @@ static void InsertRow18(PSListController *page) {
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kOptPerfRowID]) optPerf = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kLockScreenRowID]) lockScreen = YES;
         if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kWebAppsRowID]) webApps = YES;
+        if (MSBDG18IsOurs(sp) && [MSBDG18Ident(sp) isEqualToString:kDisplaysRowID]) displays = YES;
     }
     if (MSBDSidebar18Active()) {   // (in the sidebar: nothing of ours left in General; the page kept, for our rows back if the sidebar is not as expected)
         gRowList = (PSListController *)self;
-        if (!ours && !listed && !windows && !desktop && !optPerf && !lockScreen && !(webApps && WebAppsPage())) return specs;
-    } else if (ours && !listed && windows && desktop && optPerf && lockScreen && webApps) return specs;
+        if (!ours && !listed && !windows && !desktop && !optPerf && !lockScreen && !(webApps && WebAppsPage()) && !displays) return specs;
+    } else if (ours && !listed && windows && desktop && optPerf && lockScreen && webApps && displays == (MSBDDisplayThere() && DisplaysPage() != Nil)) return specs;
     // (once the list is handed out, on the next turn of the main loop; asked for again and again while it is built: one try a second at most)
     static const void *kTriedKey = &kTriedKey;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
@@ -514,6 +569,7 @@ static NSArray *Sidebar18Rows(void) {
     if ((c = PrefsBundle() ? NSClassFromString(@"MSBMacLockScreenController") : Nil)) [rows addObject:MakeLockScreenRow(c)];
     if ((c = PrefsBundle() ? NSClassFromString(@"MSBOptimizePerformanceController") : Nil)) [rows addObject:MakeOptPerfRow(c)];
     if ((c = WebAppsPage())) [rows addObject:MakeWebAppsRow(c)];
+    if (MSBDDisplayThere() && (c = DisplaysPage())) [rows addObject:MakeDisplaysRow(c)];   // (asked again when a display comes or goes: DisplaysFollow)
     return rows;
 }
 static void Sidebar18Start(void) {
@@ -680,6 +736,60 @@ static void ShowSidebarRow(UITableView *t, NSIndexPath *ip) {
     [t scrollToRowAtIndexPath:ip atScrollPosition:UITableViewScrollPositionMiddle animated:NO];
     SBRowLog([NSString stringWithFormat:@"our row put on screen in the sidebar (the page was shown already; it was at y %.0f-%.0f, the list showed %.0f-%.0f)",
               CGRectGetMinY(r), CGRectGetMaxY(r), CGRectGetMinY(seen), CGRectGetMaxY(seen)]);
+}
+// A display came or went while Settings is open (SpringBoard's note, common/DisplayPresent.h): the row comes or goes in the list as it
+// is, what is on screen stays where it is, and nothing is asked at rest. The page closes by itself where another page is below it (MSBDisplaysController);
+// as the first page of its column (15-17, beside the list) there is none below: General takes its place, the page Settings itself starts with.
+static void DisplaysRowKeepScroll(PSListController *l) {
+    UITableView *t = nil; @try { t = [l valueForKey:@"table"]; } @catch (NSException *e) {}
+    if (![t isKindOfClass:[UITableView class]]) { InsertDisplaysRow(l); return; }
+    CGPoint off = t.contentOffset;
+    CGFloat before = t.contentSize.height;
+    NSInteger at = MSBDMLIndexOf(MSBDMLIdentifiers(l, [l specifiers]), kWebAppsRowID, NO);
+    PSSpecifier *over = at != NSNotFound ? [l specifiers][(NSUInteger)at] : nil;
+    NSIndexPath *ip = over ? [l indexPathForSpecifier:over] : nil;
+    BOOL above = ip && CGRectGetMaxY([t rectForRowAtIndexPath:ip]) <= off.y + t.adjustedContentInset.top;   // (the row's place is above what is on screen)
+    InsertDisplaysRow(l);
+    [t layoutIfNeeded];
+    if (above) off.y += t.contentSize.height - before;
+    CGFloat top = -t.adjustedContentInset.top, end = MAX(top, t.contentSize.height + t.adjustedContentInset.bottom - t.bounds.size.height);
+    off.y = MIN(MAX(off.y, top), end);
+    if (fabs(t.contentOffset.y - off.y) > 0.5) [t setContentOffset:off animated:NO];
+}
+static void DisplaysPageBack(void) {
+    PSListController *list = gRowList;
+    if (!list || MSBDDisplayThere()) return;
+    UIViewController *page = DisplaysPage() ? FindController(list.splitViewController ?: list.navigationController, DisplaysPage()) : nil;
+    if (!page || page.navigationController.viewControllers.firstObject != page || ![[page valueForKey:@"msb_seenThere"] boolValue]) return;
+    // (a question it asked, "Forget ...?", goes first: the page closes it itself only where another page is below it)
+    if ([page.navigationController.presentedViewController isKindOfClass:[UIAlertController class]]) [page.navigationController dismissViewControllerAnimated:NO completion:nil];
+    UINavigationController *own = list.navigationController;
+    if (list.splitViewController.isCollapsed && [own.viewControllers containsObject:list]) {   // (one column: back to the list, as its Back button)
+        [own popToViewController:list animated:YES];
+        SBRowLog(@"displays: the last display is gone, its page goes back to the list");
+        return;
+    }
+    PSSpecifier *row = MSBDMLRowFor(list, [list specifiers], @"General", NO);
+    NSIndexPath *ip = row ? [list indexPathForSpecifier:row] : nil;
+    UITableView *t = nil; @try { t = [list valueForKey:@"table"]; } @catch (NSException *e) {}
+    if (!ip || ![t isKindOfClass:[UITableView class]]) return;
+    [t selectRowAtIndexPath:ip animated:NO scrollPosition:UITableViewScrollPositionNone];
+    [list tableView:t didSelectRowAtIndexPath:ip];
+    SBRowLog(@"displays: the last display is gone, its page gives way to General");
+}
+static void DisplaysFollow(void) {
+    PSListController *l = gRowList;
+    if (MSBDG18Root()) {
+        MSBDSidebar18Reload();
+        if (l && !MSBDSidebar18Active() && [NSStringFromClass([l class]) isEqualToString:@"PSGGeneralController"]) InsertRow18(l);
+        return;
+    }
+    if (!l) return;
+    BOOL shown = MSBDMLIndexOf(MSBDMLIdentifiers(l, [l specifiers]), kDisplaysRowID, NO) != NSNotFound;
+    int change = MSBDDisplayRowChange(shown, MSBDDisplayWord());
+    SBRowLog([NSString stringWithFormat:@"displays: a display %@, the row %@", MSBDDisplayThere() ? @"is there" : @"is gone", change > 0 ? @"comes" : change < 0 ? @"goes" : @"stays as it is"]);
+    if (change) DisplaysRowKeepScroll(l);
+    if (!MSBDDisplayThere()) DisplaysPageBack();   // (also when the row is gone already: Settings was in the background and built its list before it heard this)
 }
 // 291f: the Web Apps page's link place (MSBWebAppsController +msb_linkPlaceState, only in exactly that shape; none: no place) and its own
 // -msb_takePending (the place shown once the page is settled), by name: the page lives in the Settings bundle, loaded with Settings' page.
@@ -1139,6 +1249,8 @@ static NSURL *MovedRowLink(NSURL *url, NSString *how) {
         int ts18 = 0;   // (0478b: the Status Bar Style picker's note, as on 17: the stock status bar on or off)
         notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &ts18, dispatch_get_main_queue(), ^(int tok) { MSAMRecheckMain(); });
     }   // (iPadOS 18's SwiftUI root; 15-17: the main list's row above)
+    static int displays = 0;   // (1.9.5: the Displays row and its page)
+    notify_register_dispatch(MSBD_DISPLAY_CHANGED, &displays, dispatch_get_main_queue(), ^(int tok) { DisplaysFollow(); });
     dispatch_async(dispatch_get_main_queue(), ^{ MSBDSettingsRootRecord(MSBDG18Root()); });   // (for links into our pages from outside Settings: common/SettingsRoot.h)
     [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:[NSOperationQueue mainQueue]
                                                   usingBlock:^(NSNotification *n) { CheckOpenPageRequest(); }];

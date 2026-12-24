@@ -29,7 +29,8 @@ int main(void) {
         Check(g2.count == 2 && [g2[0] isEqualToArray:@[@"MSBD_PL_MacStatusBarPrefs", @"MAC_WINDOWS"]] && [g2[1] isEqualToArray:@[@"MAC_WEB_APPS"]], @"an empty group is left out");
         Check(MSBDSR18Groups(@[]).count == 0 && MSBDSR18Groups(@[@"About"]).count == 0, @"no rows: no group");
         Check(MSBDSR18Rank(nil) == NSNotFound && MSBDSR18Rank((NSString *)(id)@3) == NSNotFound, @"not a string: not ours");
-        Check(![MSBDSR18PageIDs() containsObject:@"SSH_TOGGLE"] && ![MSBDSR18PageIDs() containsObject:@"HOMEBAR_TOGGLE"] && MSBDSR18PageIDs().count == 9, @"page rows: every row but the two switches");
+        Check(![MSBDSR18PageIDs() containsObject:@"SSH_TOGGLE"] && ![MSBDSR18PageIDs() containsObject:@"HOMEBAR_TOGGLE"] && MSBDSR18PageIDs().count == 10, @"page rows: every row but the two switches");
+        Check([MSBDSR18Groups(@[@"MAC_DISPLAYS", @"MAC_WEB_APPS", @"MAC_OPTIMIZE_PERFORMANCE"]).firstObject isEqualToArray:@[@"MAC_OPTIMIZE_PERFORMANCE", @"MAC_WEB_APPS", @"MAC_DISPLAYS"]], @"Displays (while a display is connected): directly under Web Apps");
         // the places: beside Apple's rows as on 15-17, found by the rows' names, never by a number
         {
             NSArray *G = @[@1, @2, @3], *rest = nil;

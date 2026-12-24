@@ -52,6 +52,7 @@ static void MTSLog(NSString *line) {   // (debug builds only: release builds wri
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"
 #import "../common/TweakSpotlight.h"
+#import "../common/IndexGuard.h"       // (the loop guard's rule)
 #import "TweakSearchCheck.h"   // (SidebarSearch.x's check functions come with it; this file uses only its own)
 #pragma clang diagnostic pop
 
@@ -77,7 +78,7 @@ static NSString *gMTSWhyResults, *gMTSWhyOpening;
 
 // ---- state (read from the query's queue too: atomics, and the index behind a lock) -----------------------------------------------------------
 static _Atomic bool gMTSTweaksOn;     // other tweaks' pages in the Settings search: "Search Field in Settings" and "Include Tweak Settings"
-static BOOL gMTSOwnOn;                // our own pages and rows in it: always, unless the loop guard left them out (set once, at load)
+static _Atomic bool gMTSOwnOn;        // our own pages and rows in it: always, unless the loop guard left them out (MTSOwnListedAtStart)
 static _Atomic bool gMTSSpotOn;       // "Tweak Settings" (Spotlight)
 static os_unfair_lock gMTSLock = OS_UNFAIR_LOCK_INIT;
 static NSArray<MTIEntry *> *gMTSIndex;                         // (guarded) the last index built
@@ -97,19 +98,38 @@ static BOOL MTSListsAny(void) { return gMTSOwnOn || atomic_load(&gMTSTweaksOn); 
 static void MTSReadSwitches(void) {
     atomic_store(&gMTSTweaksOn, MTSBool(CFSTR("sidebarSearch"), kMTSSettingsDomain, YES) && MTSBool(CFSTR("sidebarTweaks"), kMTSSettingsDomain, NO));
     atomic_store(&gMTSSpotOn, MTSSpotlightSwitch());
+    MSBDIndexGuardFollow();   // (a switch the guard had turned off is on again)
 }
 
-// ---- the loop guard ---------------------------------------------------------------------------------------------------------------------------
+// ---- the loop guard (common/IndexGuard.h: the rule, and what Settings says) --------------------------------------------------------------------
 // The index (and the donation) is built a moment after every Settings start. Should that ever crash Settings -- a tweak's malformed text once did
-// (1.4.3 external test H-1) -- it would crash at every start and the switches could not be reached. A mark kept while that work runs counts the
-// starts that ended during it; after two in a row, both switches that build the index (Include Tweak Settings and Spotlight's Tweak Settings) are
-// turned off, as the crash guard turns a part off for SpringBoard. Since 1.7.9 our own pages and rows are indexed with both switches off too (the
-// Settings search always lists them), from our own files alone: the mark says which kind of build it was (TweakIndex.h MTIGuardKind), and two
-// starts in a row that ended in a build of our own rows alone leave them out of the Settings search for this build of the part (its file's stamp,
-// MTSPartStamp: an update or a reinstall tries again).
+// (1.4.3 external test H-1) -- it would crash at every start and the switches could not be reached. A mark kept while that work runs says at the next
+// start that the last one ended during it; two crashes in a row (their reports: 1.9.5; an end alone proves nothing) and both switches that build the
+// index (Include Tweak Settings and Spotlight's Tweak Settings) are turned off, as the crash guard turns a part off for SpringBoard. Since 1.7.9 our
+// own pages and rows are indexed with both switches off too (the Settings search always lists them), from our own files alone: the mark says which
+// kind of build it was (TweakIndex.h MTIGuardKind), and two crashes in a row in a build of our own rows alone leave them out of the Settings search
+// for this build of the part (its file's stamp, MTSPartStamp: an update or a reinstall tries again, and so does Search Field in Settings switched on).
+// A row is kept per kind: how many starts ended, how many of them with Settings in front, and when the first of them began the work.
+static _Atomic int gMTSGuardBusy;   // (the kind now marked; 0 none)
+static BOOL gMTSGuardWaits;         // (main thread: nothing is built until the last end's report can be there)
+static CFStringRef MTSGuardRowKey(int kind) { return kind == 1 ? CFSTR("tweakIndexOwnRow") : CFSTR("tweakIndexRow"); }
+static NSDictionary *MTSGuardRow(int kind) {
+    CFPropertyListRef v = CFPreferencesCopyAppValue(MTSGuardRowKey(kind), kMTSSettingsDomain);
+    id row = CFBridgingRelease(v);
+    return [row isKindOfClass:[NSDictionary class]] ? row : nil;
+}
+static double MTSGuardOf(NSDictionary *row, NSString *what) { id n = row[what]; return [n isKindOfClass:[NSNumber class]] ? [n doubleValue] : 0; }
 static void MTSGuardMark(int kind) {   // (1 our own pages and rows alone, 2 other tweaks' pages too; 0 the build is done)
     CFPreferencesSetAppValue(CFSTR("tweakIndexBusy"), kind ? (__bridge CFNumberRef)@(kind) : NULL, kMTSSettingsDomain);
-    if (!kind) { CFPreferencesSetAppValue(CFSTR("tweakIndexDeaths"), NULL, kMTSSettingsDomain); CFPreferencesSetAppValue(CFSTR("tweakIndexOwnDeaths"), NULL, kMTSSettingsDomain); }
+    if (!kind) for (int k = 1; k <= 2; k++) CFPreferencesSetAppValue(MTSGuardRowKey(k), NULL, kMTSSettingsDomain);
+    else if (!MTSGuardRow(kind)) CFPreferencesSetAppValue(MTSGuardRowKey(kind), (__bridge CFDictionaryRef)@{@"since": @(MSBD_INDEX_NOW())}, kMTSSettingsDomain);
+    CFPreferencesSetAppValue(CFSTR("tweakIndexLeft"), NULL, kMTSSettingsDomain);
+    CFPreferencesAppSynchronize(kMTSSettingsDomain);
+    atomic_store(&gMTSGuardBusy, kind);
+}
+static void MTSGuardLeft(BOOL left) {   // (Settings went to the background, or came back, while the work runs: what ends it there is no crash)
+    if (!atomic_load(&gMTSGuardBusy)) return;
+    CFPreferencesSetAppValue(CFSTR("tweakIndexLeft"), left ? kCFBooleanTrue : NULL, kMTSSettingsDomain);
     CFPreferencesAppSynchronize(kMTSSettingsDomain);
 }
 // This part's file as installed (its inode and time: an install puts a new file there).
@@ -118,30 +138,56 @@ static NSString *MTSPartStamp(void) {
     if (!dladdr((const void *)&MTSPartStamp, &di) || !di.dli_fname || stat(di.dli_fname, &st) != 0) return @"?";
     return [NSString stringWithFormat:@"%llu-%ld", (unsigned long long)st.st_ino, (long)st.st_mtimespec.tv_sec];
 }
+static void MTSGuardAct(int kind) {   // (this kind of build crashed Settings again and again: off, and Settings says so where the switch is)
+    CFPreferencesSetAppValue(MTSGuardRowKey(kind), NULL, kMTSSettingsDomain);
+    if (kind == 1) {
+        CFPreferencesSetAppValue(CFSTR("tweakIndexOwnOff"), (__bridge CFStringRef)MTSPartStamp(), kMTSSettingsDomain);
+        CFPreferencesAppSynchronize(kMTSSettingsDomain);
+        MTSLog(@"guard: Settings crashed again and again while it built the index of our own rows: left out of the Settings search for this build");
+        return;
+    }
+    int were = MSBDIndexOnNow();
+    CFPreferencesSetAppValue(CFSTR("sidebarTweaks"), kCFBooleanFalse, kMTSSettingsDomain);
+    CFPreferencesAppSynchronize(kMTSSettingsDomain);
+    CFPreferencesSetValue(CFSTR("spotlightTweakSettings"), kCFBooleanFalse, kMTSBarDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(kMTSBarDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    MSBDIndexGuardStore(were);
+    notify_post("com.besiktasliseba.macsettings/searchChanged");
+    notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
+    notify_post(MSBD_INDEX_PAGE_NOTE);
+    MTSLog(@"guard: Settings crashed again and again while it built the index: Include Tweak Settings and Spotlight's Tweak Settings switched off");
+}
+// Both rows judged, `age` seconds after this start. YES: it cannot be told yet, the last end's report may still come.
+static BOOL MTSGuardJudge(double age) {
+    BOOL waits = NO;
+    for (int kind = 1; kind <= 2; kind++) {
+        NSDictionary *row = MTSGuardRow(kind);
+        int ends = (int)MTSGuardOf(row, @"ends"), inFront = (int)MTSGuardOf(row, @"front");
+        if (!ends) continue;
+        int crashes = ends < 2 ? 0 : MSBDCrashReportsBetween(MSBD_INDEX_REPORTS, "Preferences", MTSGuardOf(row, @"since"), MSBD_INDEX_NOW());
+        MSBDIndexAnswer says = MSBDIndexGuardSays(ends, inFront, crashes, age);
+        MTSLog([NSString stringWithFormat:@"guard: %d start(s) in a row ended while they built the index (%@), %d with Settings in front, %d crash report(s): %@", ends, kind == 1 ? @"our own rows" : @"other tweaks' too", inFront, crashes,
+            says == kMSBDIndexOff ? @"off" : says == kMSBDIndexWait ? @"looks again when Settings is 8 s old" : @"goes on"]);
+        if (says == kMSBDIndexOff) MTSGuardAct(kind);
+        else if (says == kMSBDIndexWait) waits = YES;
+    }
+    return waits;
+}
 static void MTSGuardAtStart(void) {   // (%ctor: did the last start end while it built the index?)
     CFPreferencesAppSynchronize(kMTSSettingsDomain);
     CFPropertyListRef m = CFPreferencesCopyAppValue(CFSTR("tweakIndexBusy"), kMTSSettingsDomain);
     int kind = MTIGuardKind((__bridge id)m);
     if (m) CFRelease(m);
-    if (!kind) return;
-    CFStringRef counter = kind == 1 ? CFSTR("tweakIndexOwnDeaths") : CFSTR("tweakIndexDeaths");
-    int deaths = 0;
-    CFPropertyListRef v = CFPreferencesCopyAppValue(counter, kMTSSettingsDomain);
-    if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue((CFNumberRef)v, kCFNumberIntType, &deaths);
-    if (v) CFRelease(v);
-    deaths++;
-    CFPreferencesSetAppValue(CFSTR("tweakIndexBusy"), NULL, kMTSSettingsDomain);
-    CFPreferencesSetAppValue(counter, deaths >= 2 ? NULL : (__bridge CFNumberRef)@(deaths), kMTSSettingsDomain);
-    if (deaths >= 2 && kind == 1) CFPreferencesSetAppValue(CFSTR("tweakIndexOwnOff"), (__bridge CFStringRef)MTSPartStamp(), kMTSSettingsDomain);
-    if (deaths >= 2 && kind == 2) CFPreferencesSetAppValue(CFSTR("sidebarTweaks"), kCFBooleanFalse, kMTSSettingsDomain);
-    CFPreferencesAppSynchronize(kMTSSettingsDomain);
-    if (deaths < 2) { MTSLog(kind == 1 ? @"guard: the last start ended while it built the index of our own rows (once)" : @"guard: the last start ended while it built the index (once)"); return; }
-    if (kind == 1) { MTSLog(@"guard: two starts in a row ended while they built the index of our own rows: left out of the Settings search for this build"); return; }
-    CFPreferencesSetValue(CFSTR("spotlightTweakSettings"), kCFBooleanFalse, kMTSBarDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(kMTSBarDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    notify_post("com.besiktasliseba.macsettings/searchChanged");
-    notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
-    MTSLog(@"guard: two starts in a row ended while they built the index: Include Tweak Settings and Spotlight's Tweak Settings switched off");
+    if (kind) {
+        NSDictionary *row = MTSGuardRow(kind);
+        double since = MTSGuardOf(row, @"since");   // (none: a mark of a version before 1.9.5, whose crashes are not held against this one)
+        BOOL left = MSBDIndexStoredOn(CFSTR("tweakIndexLeft"), kMTSSettingsDomain);
+        NSDictionary *now = @{@"since": @(since > 0 ? since : MSBD_INDEX_NOW()), @"ends": @(MTSGuardOf(row, @"ends") + 1), @"front": @(MTSGuardOf(row, @"front") + (left ? 0 : 1))};
+        CFPreferencesSetAppValue(MTSGuardRowKey(kind), (__bridge CFDictionaryRef)now, kMTSSettingsDomain);
+        for (id k in @[@"tweakIndexBusy", @"tweakIndexLeft", @"tweakIndexDeaths", @"tweakIndexOwnDeaths"]) CFPreferencesSetAppValue((__bridge CFStringRef)k, NULL, kMTSSettingsDomain);   // (the last two: the counts up to 1.9.4)
+        CFPreferencesAppSynchronize(kMTSSettingsDomain);
+    }
+    gMTSGuardWaits = MTSGuardJudge(0);
 }
 // Our own rows in the Settings search: where its hooks are in, unless the guard left them out for this build (a mark of an older build is removed).
 static BOOL MTSOwnListedAtStart(void) {
@@ -151,6 +197,26 @@ static BOOL MTSOwnListedAtStart(void) {
     return gMTSResultsOK && !off;
 }
 
+// The General page's rows ask (macsettings/AppleAppRows.x): are our own rows left out by the guard now, and Search Field in Settings switched on: again.
+__attribute__((visibility("hidden"))) BOOL MTSGuardLeftOwnOut(void) { return gMTSResultsOK && !gMTSOwnOn; }
+static void MTSRebuild(NSString *why);
+// A moment after Settings starts: the index, and the donation brought up to date (also deleted if it was switched off elsewhere). The guard could not
+// tell yet: once the last end's report must be there, 8 s, and only what it does not switch off then.
+static void MTSFirstBuild(void) {
+    double first = gMTSGuardWaits ? kMSBDIndexReportBy : 1.5;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(first * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gMTSGuardWaits) { gMTSGuardWaits = NO; MTSGuardJudge(first); gMTSOwnOn = MTSOwnListedAtStart(); MTSReadSwitches(); }
+        MTSRebuild(@"Settings started");
+    });
+}
+__attribute__((visibility("hidden"))) void MTSGuardOwnAgain(void) {
+    if (!MTSGuardLeftOwnOut()) return;
+    CFPreferencesSetAppValue(CFSTR("tweakIndexOwnOff"), NULL, kMTSSettingsDomain);
+    CFPreferencesAppSynchronize(kMTSSettingsDomain);
+    gMTSOwnOn = MTSOwnListedAtStart();
+    MTSRebuild(@"our own rows switched on again");
+}
+
 // ---- building the index ---------------------------------------------------------------------------------------------------------------------
 static void MTSRequery(BOOL force);
 // The index (off the main thread): our own pages and rows (the Settings search always lists them), and other tweaks' pages while a switch lists
@@ -158,6 +224,7 @@ static void MTSRequery(BOOL force);
 // (also deleted when switched off). The Settings search also finds Pointer and Keyboard (our pages while a trackpad / keyboard is attached); the
 // donation never has them.
 static void MTSRebuild(NSString *why) {
+    if (gMTSGuardWaits) { MTSLog([NSString stringWithFormat:@"no index yet (%@): the guard looks again first", why]); return; }   // (%ctor builds it then)
     BOOL tweaks = atomic_load(&gMTSTweaksOn), spot = atomic_load(&gMTSSpotOn) && gMTSOpeningOK;
     if (!gMTSOwnOn && !tweaks && !spot) { dispatch_async(gMTSQueue, ^{ MTSSyncSpotlight(nil, NO, why); }); return; }
     MTIConfig *donated = MTSBaseConfig(), *cfg = MTSBaseConfig();
@@ -450,6 +517,7 @@ BOOL MTSTestCommand(NSString *cmd) {
     notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &t2, dispatch_get_main_queue(), changed);
     MTSWatch(kMTSPLDir);
     MTSWatch(kMTSBundleDir);
-    // (a moment after Settings starts: the index, and the donation brought up to date -- also deleted if it was switched off elsewhere)
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MTSRebuild(@"Settings started"); });
+    for (NSNotificationName n in @[UIApplicationDidEnterBackgroundNotification, UIApplicationWillEnterForegroundNotification])   // (the guard's mark: the user left Settings)
+        [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:nil usingBlock:^(NSNotification *note) { MTSGuardLeft([note.name isEqualToString:UIApplicationDidEnterBackgroundNotification]); }];
+    MTSFirstBuild();
 }

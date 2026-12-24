@@ -90,6 +90,12 @@ static NSArray<NSDictionary *> *MTSOwnRows(void) {
         [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"MSBD_SIDEBAR_SEARCH", @"title": @"Search Field in Settings", @"group": @"Settings Search"}];
         [rows addObject:@{@"pane": @"General", @"paneTitle": @"General", @"row": @"SEARCH_TWEAK_SETTINGS", @"title": @"Show Tweak Settings in Search", @"group": @"Settings Search"}];
     }
+    // (1.9.5: the Displays page, by way of the Desktop page: its own row is in the list only while a display is connected, common/SettingsRoot.h MSBDDisplaysLink)
+    if (MSBDMacStatusBarActive() && os >= 15 && os <= 18) {
+        [rows addObject:@{@"pane": @"MAC_DESKTOP", @"paneTitle": @"Desktop", @"row": @"MAC_DISPLAYS", @"title": @"Displays", @"group": @"Displays"}];
+        [rows addObject:@{@"pane": @"MAC_DESKTOP", @"paneTitle": @"Desktop", @"row": @"DISPLAY_SETTINGS", @"title": @"Display Settings", @"group": @"Displays"}];
+        if (os == 15) [rows addObject:@{@"pane": @"MAC_DESKTOP", @"paneTitle": @"Desktop", @"row": @"EXTEND_DISPLAY_15", @"title": @"Extended Display", @"group": @"Displays"}];
+    }
     if (os >= 15 && os <= 18 && access("/System/Library/PreferenceBundles/BatteryUsageUI.bundle", F_OK) == 0)
         [rows addObject:@{@"pane": @"BATTERY_USAGE", @"paneTitle": @"Battery", @"page": @"BATTERY_HEALTH", @"pageTitle": os >= 16 ? @"Battery Health & Charging" : @"Battery Health",
                           @"row": @"MSBD_SLEEP_GUARD", @"title": @"Sleep Guard", @"group": @"Battery Use", @"link": @"BATTERY_HEALTH/MSBD_BATTERY_USE_GROUP"}];

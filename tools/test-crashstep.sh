@@ -401,13 +401,13 @@ for name, dom, key in targets:
     missing.append('%s (%s %s)' % (name, dom, key))
 ok = not missing and len(targets) >= 40
 print(('PASS  ' if ok else 'FAIL  ') + 'every pref target (%d) has a row in Settings that writes its key (a piece is brought back by Turn Back On)%s' % (len(targets), ' -- none for: ' + ', '.join(missing) if missing else ''))
-m = open(os.path.join(root, 'statusbar/macstatusbarprefs/MSBRootListController.m')).read()
-ok2 = 'set:@selector(msb_setDisplaySwitch:specifier:)' in m and '[master setProperty:@MSBD_DISP_MASTER_KEY forKey:@"msbdSwitch"];' in m and '[scale setProperty:@MSBD_DISP_SCALE_SWITCH_KEY forKey:@"msbdSwitch"];' in m
-print(('PASS  ' if ok2 else 'FAIL  ') + '  ... Display Settings and More Space: their switches in Settings > Desktop > Displays')
+m = open(os.path.join(root, 'statusbar/macstatusbarprefs/MSBDisplaysController.m')).read()
+ok2 = '@selector(msb_setDisplaySwitch:specifier:)' in m and '[master setProperty:@MSBD_DISP_MASTER_KEY forKey:@"msbdSwitch"];' in m and '[scale setProperty:@MSBD_DISP_SCALE_SWITCH_KEY forKey:@"msbdSwitch"];' in m
+print(('PASS  ' if ok2 else 'FAIL  ') + '  ... Display Settings and More Space: their switches in Settings > Displays')
 sys.exit(0 if ok and ok2 else 1)
 PY
 M2=$(mktemp -d); mkdir -p "$M2/statusbar" "$M2/dock" "$M2/common"; cp -R ../statusbar/macstatusbarprefs "$M2/statusbar/"; cp -R ../dock/dockmagnificationprefs "$M2/dock/"; cp -R ../macsettings "$M2/"; cp ../common/*.h "$M2/common/"; cp ../statusbar/*.h "$M2/statusbar/"
-sed -i '' 's/@MSBD_DISP_MASTER_KEY forKey/@"x" forKey/' "$M2/statusbar/macstatusbarprefs/MSBRootListController.m"
+sed -i '' 's/@MSBD_DISP_MASTER_KEY forKey/@"x" forKey/' "$M2/statusbar/macstatusbarprefs/MSBDisplaysController.m"
 if sed -n '/^python3 -I - crashmap-rules.txt \.\. <<.PY/,/^PY$/p' test-crashstep.sh | sed '1d;$d' | python3 -I - crashmap-rules.txt "$M2" >/dev/null; then echo "FAIL  made to fail: Display Settings' switch row taken out, and the check still passes"; fails=1
 else echo "PASS  made to fail: Display Settings' switch row taken out: the check fails"; fi
 rm -rf "$M2"

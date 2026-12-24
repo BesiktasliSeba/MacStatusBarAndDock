@@ -975,7 +975,13 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
     ((UIView *)objc_getAssociatedObject(fg, kClockButtonKey)).hidden = YES;
     UIView *trailing = DMTrailingContainer(fg);
     BOOL rtl = DMBarRTL(fg);
-    if (!trailing) { DMTitlesKeepClear(fg, rtl, CGFLOAT_MAX, DMBarItemScale(fg)); return NO; }
+    // (a bar of ours that is not locked: Split View's second half, a Slide Over window)
+    BOOL anew = objc_getAssociatedObject(fg, kLogoKey) != nil && !DMBarLockedNow() && ![objc_getAssociatedObject(fg, kBarLookLockedKey) boolValue];
+    if (!trailing) {   // (a Slide Over window has no status icons: ours, from when its app was a half of Split View, stood there on their own)
+        const void *own[] = { kWiFiIconKey, kWiFiButtonKey, kVPNIconKey, kVPNButtonKey, kMuteIconKey, kSSHIconKey, kSSHButtonKey };
+        for (size_t i = 0; anew && i < sizeof own / sizeof own[0]; i++) ((UIView *)objc_getAssociatedObject(fg, own[i])).hidden = YES;
+        DMTitlesKeepClear(fg, rtl, CGFLOAT_MAX, DMBarItemScale(fg)); return NO;
+    }
     UIImageView *spotIcon = objc_getAssociatedObject(fg, kSpotIconKey);
     UIButton *spotBtn = objc_getAssociatedObject(fg, kSpotButtonKey);
     CGFloat shift = 0.0;
@@ -1007,23 +1013,44 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
         CGRect f = DMBarRect(fg, rtl, icon.frame); left -= 8.0 * k + f.size.width; f.origin.x = left; icon.frame = DMBarRect(fg, rtl, f);
         CGRect b = DMBarRect(fg, rtl, btn.frame); b.origin.x = left - 6.0 * k; btn.frame = DMBarRect(fg, rtl, b);
     };
-    DMWiFiRefreshIcon(fg);
-    closeUp(kWiFiIconKey, kWiFiButtonKey);   // (the Wi-Fi icon nearest the status icons, as elsewhere)
-    closeUp(kVPNIconKey, kVPNButtonKey);
+    // (anew: the bar was laid out with the clock before, as Split View's first half, which has no status icons: Wi-Fi, VPN and SSH had no place there and were hidden, and closing up only moves what shows. After the halves changed
+    //  places they stayed away, iPadOS's own Wi-Fi item too -- it is left out of our bars. They are placed anew here, or hidden without a place.
+    //  In a narrow half they reach iPadOS's dots: one that would lie there is left out, MSBDNotchTakesIcon)
+    MSBDNotch dots = { 0 };
+    if (anew) dots = DMDotsNotchFor(fg, rtl, k);
+    CGFloat iconMidY = [trailing convertPoint:CGPointMake(0, CGRectGetMidY(trailing.bounds)) toView:fg].y;
+    void (^place)(const void *, const void *, BOOL) = ^(const void *iconKey, const void *btnKey, BOOL wanted) {
+        UIImageView *icon = objc_getAssociatedObject(fg, iconKey); UIView *btn = objc_getAssociatedObject(fg, btnKey);
+        CGFloat ik = iconKey == kVPNIconKey ? k : 1.0;   // (iPadOS's own badge picture is drawn x k; the SSH symbol is made in the bar's size)
+        CGFloat w = ceil(icon.image.size.width * ik), h = ceil(icon.image.size.height * ik);
+        BOOL show = wanted && left < CGFLOAT_MAX && icon.image && !MSBDNotchTakesIcon(&dots, left - 8.0 * k - w, w, kTitleGap * k, 1);
+        icon.hidden = btn.hidden = !show;
+        if (!show) return;
+        left -= 8.0 * k + w;
+        icon.frame = DMBarSnapRect(fg, rtl, CGRectMake(left, iconMidY - h / 2.0, w, h));
+        btn.frame = DMBarRect(fg, rtl, CGRectMake(left - 6.0 * k, 0, w + 12.0 * k, DMBarCopyHeight(fg)));
+        [fg bringSubviewToFront:icon]; [fg bringSubviewToFront:btn];
+    };
+    if (anew) {
+        CGFloat was = left; UIView *wifi = objc_getAssociatedObject(fg, kWiFiIconKey);
+        left = DMWiFiLayoutIcon(fg, left, iconMidY, k);
+        if (left < was && MSBDNotchTakesIcon(&dots, left, wifi.frame.size.width, kTitleGap * k, 1)) { wifi.hidden = YES; ((UIView *)objc_getAssociatedObject(fg, kWiFiButtonKey)).hidden = YES; left = was; }
+    } else { DMWiFiRefreshIcon(fg); closeUp(kWiFiIconKey, kWiFiButtonKey); }   // (the Wi-Fi icon nearest the status icons, as elsewhere)
+    if (anew) place(kVPNIconKey, kVPNButtonKey, gVPNActive); else closeUp(kVPNIconKey, kVPNButtonKey);
     {   // the mute icon (ours) after the VPN icon, as elsewhere (DMMuteIconWanted)
         DMReadRingerState();
         UIImageView *muteIcon = DMMuteIcon(fg, k);
-        BOOL show = DMMuteIconWanted() && left < CGFLOAT_MAX && muteIcon.image;
+        CGFloat w = ceil(muteIcon.image.size.width), h = ceil(muteIcon.image.size.height);
+        BOOL show = DMMuteIconWanted() && left < CGFLOAT_MAX && muteIcon.image && !MSBDNotchTakesIcon(&dots, left - 8.0 * k - w, w, kTitleGap * k, 0);
         muteIcon.hidden = !show;
         if (show) {
-            CGFloat w = ceil(muteIcon.image.size.width), h = ceil(muteIcon.image.size.height);
             left -= 8.0 * k + w;
             CGFloat midY = [trailing convertPoint:CGPointMake(0, CGRectGetMidY(trailing.bounds)) toView:fg].y;
             muteIcon.frame = DMBarRect(fg, rtl, CGRectMake(left, MSBD_BAR_TOP(fg, midY - h / 2.0), w, h));
             [fg bringSubviewToFront:muteIcon];
         }
     }
-    closeUp(kSSHIconKey, kSSHButtonKey);
+    if (anew) place(kSSHIconKey, kSSHButtonKey, gSSHActive); else closeUp(kSSHIconKey, kSSHButtonKey);
     DMTitlesKeepClear(fg, rtl, left, k);
     DMApplyBarItemColor(fg, DMBarItemColor(fg, nil), NO);   // (the icons that show here, in the status icons' colour: no time label on this copy)
     if (fabs(DMBarShiftOf(rtl, trailing.transform) - shift) < 0.5) return YES;
@@ -1612,13 +1639,14 @@ static void DMClockBackNow(UIView *fg) {
         if ([fg isKindOfClass:DMSBClass("_UIStatusBarForegroundView")]) DMClosedUpClockBack(fg);
         return;
     }
-    // (ours from here: one in the locked look; not ours yet: the screen's own copy, last laid out by us without a clock)
-    if (!ours && (!objc_getAssociatedObject(fg, kBarClosedUpKey) || !DMSBIsBarWindowName(NSStringFromClass([fg.window class])))) return;
+    // (ours from here: one in the locked look; not ours yet: the screen's own copy, last laid out by us without a clock, or one the hold gave up on in any
+    //  window: Split View's half without the time, which gets it when the halves are swapped and stayed iPadOS's plain bar for good, 16.6)
+    if (!ours && (!objc_getAssociatedObject(fg, kBarClosedUpKey) || !(DMSBIsBarWindowName(NSStringFromClass([fg.window class])) || objc_getAssociatedObject(fg, kHoldGaveUpKey)))) return;
     if (gDMBarLayoutDepth > 0 && fg == gDMBarLayingOut) return;   // (inside that copy's own layout pass: the pass lays it out)
     if (![fg isKindOfClass:DMSBClass("_UIStatusBarForegroundView")]) return;
     UIView *c = DMLeadingContainer(fg);
     if (!c || !DMFirstStringView(c) || DMBarLockedNow()) return;   // (the Lock Screen's copy has no time there; locked, the locked look stays)
-    if (!ours) DMHoldStatusBarCopy(fg);   // (released by the layout that makes it ours: iOS's items asked then, DMBarItemsAskAgain)
+    if (!ours) DMHoldStatusBarCopy(fg);   // (released by the layout that makes it ours: iOS's items asked then, DMBarItemsAskAgain; a given-up copy is not held, that layout asks)
     DMClockBackLayout(fg);
 }
 // The time label's arrivals (17+: DMAttachIfFilledNow; 15/16: DMClockBackNow, since 1.8.7.6; BarUnlock.h MSBDClosedUpBarLaidOutAgain): a copy of ours laid out

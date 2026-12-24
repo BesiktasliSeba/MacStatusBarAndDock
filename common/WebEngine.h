@@ -9,7 +9,7 @@
 //  - Our own copy: downloaded into kMSBDWebEngineRoot/.partial/<tag>.tipa (resumed with an HTTP Range when a part is there), accepted only at the
 //    pinned size and sha256 (anything else: the part is deleted, "download damaged"); then only the engine part of the tipa (its Frameworks
 //    folder) is unpacked into <tag>.staging/ -- every name checked (no "..", no absolute path, no link), every file's sha256 against the
-//    manifest our package ships (the official engine's 2,718 files (0.25.1), no file more, none missing) --, renamed to <tag>/ and the tipa deleted.
+//    manifest our package ships (the official engine's 2,718 files (0.26.0), no file more, none missing) --, renamed to <tag>/ and the tipa deleted.
 //    Our GeckoView (the app layer's) and our pref file (0-webapps.js) are put in afterwards, outside the official files' check.
 //  - Room: before the download (what is left of it + the unpacked engine + 10 %) and again before the unpack; not enough: one sentence, nothing
 //    half made (a part kept for a later resume is the only thing left).
@@ -38,14 +38,14 @@
 #include "WebEngineAge.h"
 
 // ---- the pin (Reynard's official release; the fork's tools/sitemode/engine.lock) --------------------------------------------------------------
-#define kMSBDWebEngineTag           "0.25.1"
+#define kMSBDWebEngineTag           "0.26.0"
 #define kMSBDWebEngineAsset         "Reynard-TrollStore.tipa"
-#define kMSBDWebEngineSHA256        "c99a8665cb2363f46e5e6ce1fd5211c0d1cab5632e0281da2fcc04a8fee0ff3f"
+#define kMSBDWebEngineSHA256        "ea7825dca6a2c1ffd2d653663f115aff924cf0fe29796949ae75909d7d00acb7"
 #define kMSBDWebEngineURL           "https://github.com/minh-ton/reynard-browser/releases/download/" kMSBDWebEngineTag "/" kMSBDWebEngineAsset
 #define kMSBDWebEngineZipPrefix     "Payload/Reynard.app/Frameworks/"
 #define kMSBDReynardBundleID        "com.minh-ton.Reynard"
-static const long long kMSBDWebEngineSize = 111237702LL;           // the tipa
-static const long long kMSBDWebEngineUnpackedBytes = 294330076LL;  // its Frameworks folder, unpacked (the Mac test checks both against the tipa)
+static const long long kMSBDWebEngineSize = 111444893LL;           // the tipa
+static const long long kMSBDWebEngineUnpackedBytes = 294399745LL;  // its Frameworks folder, unpacked (the Mac test checks both against the tipa)
 static const NSUInteger kMSBDWebEngineFileCount = 2718;            // the official engine's files (the manifest's lines)
 
 // ---- places ---------------------------------------------------------------------------------------------------------------------------------
@@ -520,7 +520,7 @@ static inline NSString *MSBDWebEngineFooter(NSDictionary *s, NSUInteger appCount
 }
 
 // ---- 334 (323-F3): a web app opened before the engine of a new pin is set up ------------------------------------------------------------------
-// An update that moves the pin (1.9.0 -> 1.9.0.1: Reynard 0.22.1 -> 0.25.1) rebuilds every web app for the new engine at once (postinst refresh),
+// An update that moves the pin (1.9.0 -> 1.9.0.1: Reynard 0.22.1 -> 0.25.1; 1.9.5: 0.26.0) rebuilds every web app for the new engine at once (postinst refresh),
 // and the root helper's start, which the postinst runs right after it (and every boot), gets that engine by itself (msbdwebapp reconcile-start:
 // copied from a Reynard of exactly the pinned version, else the checked download; the earlier pin's engine stays until the new one is ready).
 // Until then a web app's icon cannot open: its engine folder is not there yet, and the app ends at once. SpringBoard, at a web app's end with the
@@ -556,6 +556,19 @@ static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineR
     if (askedAt > 0 && MSBDWebEngineStateAt(state) < askedAt) { line = @"Getting the web engine…"; working = YES; }
     if (!working) return line;   // (failed: its reason; Settings > Web Apps has Download Again)
     return [NSString stringWithFormat:@"%@\n\n%@ “%@” opens once it is set up.", line, MSBDWebEngineWhyLine(), name];
+}
+
+// ---- 514b (544 E2): a web app the update could not rebuild ------------------------------------------------------------------------------------
+// It stays an app layer for the engine it was made with, so msbdwebapp never links it to the new one, and once that engine is gone its link leads
+// nowhere although the pinned engine is ready: only that case is this one. The tool's answer when any is left starts with this line (Settings and
+// SpringBoard show it, without the "error: "); SpringBoard asks for the tool's look (reconcile, which rebuilds it) when such an app is tapped.
+#define kMSBDWebAppNotUpdated "error: Not every web app could be updated"
+static inline NSString *MSBDWebAppUpdateMessage(NSString *appName, NSString *answer, double waited) {   // (answer: the tool's, nil until it is there)
+    NSString *name = appName.length ? appName : @"Web App";
+    if ([answer hasPrefix:@"ok"]) return [NSString stringWithFormat:@"“%@” is up to date now. Open it again.", name];
+    if ([answer hasPrefix:@"error: "]) return [answer substringFromIndex:7];
+    if (waited > 120) return @"MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps.";
+    return [NSString stringWithFormat:@"“%@” is being updated for this version of MacStatusBar&Dock. Its sign-ins are kept.", name];
 }
 
 // ---- 372: a web app must not start on an engine older than the one its profile was last used with ----------------------------------------------

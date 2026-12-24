@@ -54,6 +54,8 @@ SUBPROJECTS += statusbar macsettings dock appbridge mixaudio forcequitmenu grave
 SUBPROJECTS += ejecthelper
 # The Charge Limit's job (launchd com.besiktasliseba.chargelimit, root): holds the battery at the limit set in Settings: chargehelper/.
 SUBPROJECTS += chargehelper
+# Settings > Displays > Rotation, iPadOS 16 to 18: turns the motion of mice and trackpads while a display stands turned: tvpointerhelper/.
+SUBPROJECTS += tvpointerhelper
 # The LNPopupController race guard alone, for the package managers built on that library (Sileo, Zebra), which get no other part: popupguard/.
 SUBPROJECTS += popupguard
 # 1.8.9.9 (F43): our Calculator for iPadOS 15-17 (calculatorapp/: an app staged next to the parts, registered by the postinst on 15-17 only).

@@ -62,11 +62,32 @@ int main(int argc, char **argv) {
             NSMutableArray *st = [NSMutableArray array]; for (int i = 0; i < 5; i++) [st addObject:@(gSimNow - 60 * (i + 1))];
             mkdir(kStateDir, 0755); [@{ @"starts": st } writeToFile:@kStateFile atomically:YES];
             SimStartJob(500);
-            Expect("five starts in 10 minutes: idle for this run", SimLogHas("holding nothing in this run"));
+            Expect("five starts in 10 minutes: idle, for an hour", SimLogHas("holding nothing for an hour"));
             Restart();
             B.cable = 0; SimPowerSourceChanged();
             Looks(30);
             Expect("  ... the copy old, the cable out: no fresh start", gSimFreshStarts == 0);
+        } else if (!strcmp(s, "looprest")) {   // (1.9.5) the idle run ends after an hour: the limit is held again without a restart
+            SimM1(); SimSettings(80, 1); B.soc = 80;
+            NSMutableArray *st = [NSMutableArray array]; for (int i = 0; i < 5; i++) [st addObject:@(gSimNow - 60 * (i + 1))];
+            mkdir(kStateDir, 0755); [@{ @"starts": st } writeToFile:@kStateFile atomically:YES];
+            SimStartJob(500);
+            Looks(58);
+            Expect("five starts in 10 minutes, at the limit on the cable: nothing held for the hour", SimOursHeld() == 0 && SimPublishedState() == kMSBDChargeStateStopped);
+            Looks(4);
+            Expect("  ... after the hour the same job is back at work: charged past the limit meanwhile, it comes down", SimOursHeld() > 0 && SimPublishedState() == kMSBDChargeStateComingDown && SimLogHas("back at work"));
+            for (int i = 0; i < 100 && SimPublishedState() == kMSBDChargeStateComingDown; i++) Looks(10);
+            Expect("  ... and holds at 80 % again", SimOursHeld() > 0 && SimPublishedState() == kMSBDChargeStateOnHold && B.soc <= 82 && B.soc >= 78);
+        } else if (!strcmp(s, "installs")) {   // (1.9.5) six installs in ten minutes: --reset by the package before each start of the job
+            SimM1(); SimSettings(80, 1); B.soc = 80;
+            for (int i = 0; i < 6; i++) { SimStartJob(500 + i); Looks(1); SimKill(500 + i); SimCommand(900 + i, "--reset"); SimAdvance(30); }
+            SimStartJob(600); Looks(3);
+            Expect("six installs in ten minutes are no start loop: held at 80 %", SimOursHeld() > 0 && !SimLogHas("holding nothing"));
+        } else if (!strcmp(s, "crashloop")) {   // a job that ends again and again by itself (launchd starts it anew): idle at the fifth start, as before
+            SimM1(); SimSettings(80, 1); B.soc = 80;
+            int at = 0;
+            for (int i = 1; i <= 8 && !at; i++) { SimStartJob(500 + i); Looks(1); if (SimLogHas("holding nothing")) at = i; SimKill(500 + i); SimAdvance(10); }
+            Expect("a job that crashes a minute after each start: idle at its fifth start, as before", at == 5);
         } else if (!strcmp(s, "freshstart")) {   // the fresh job: lets go of nothing, counts no start, runs as the job
             SimM1(); SimSettings(80, 1); B.soc = 60; B.cable = 0;
             SimStartJob(500);

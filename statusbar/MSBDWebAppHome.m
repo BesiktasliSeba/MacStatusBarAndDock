@@ -170,7 +170,7 @@ static void WHWait(NSString *rid, CFAbsoluteTime lastSign, void (^done)(NSString
     double at = [st[@"at"] doubleValue] - kCFAbsoluteTimeIntervalSince1970;
     if (at > lastSign) lastSign = at;
     BOOL working = NO; MSBDWebEngineStateLine(st, &working);
-    if (CFAbsoluteTimeGetCurrent() - lastSign >= (working ? 90.0 : 20.0)) { done(@"error: MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, reinstall MacStatusBar&Dock."); return; }
+    if (CFAbsoluteTimeGetCurrent() - lastSign >= (working ? 90.0 : 20.0)) { done(@"error: MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps."); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WHWait(rid, lastSign, done); });
 }
 static void WHSend(NSString *verb, NSDictionary *args, int tries, void (^done)(NSString *)) {

@@ -21,9 +21,16 @@ if [ "$1" = "configure" ]; then
     [ -x "$H" ] && "$H" --migrate
     [ -x "$H" ] && "$H" --freeze-defaults   # (... and an update keeps the old defaults of untouched settings, after the move from the old packages)
     [ -x "$H" ] && "$H" --after-install
+    # the crash guard's mark of the version before (common/CrashGuard.h): its crashes are not held against this one, which may be the very repair --
+    # installed from Safe Mode after two crashes, it was switched off at its first start. A new row begins with this version's first start; what
+    # the guard has switched off stays off, with its way back in Settings (its note and its record are other files).
+    rm -f /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt
     # iPadOS 17 and newer (untested): our own Settings rows may not find their place in Settings' main list there, so the Status Bar and Dock
     # pages are also listed the ordinary way, with the other tweaks (PreferenceLoader); the rows hide these entries when they do show. On 15/16
     # nothing is added (and any left from an earlier install on a newer iPadOS goes).
+    # Not tested on this iPadOS yet, and not switched on there (1.9.5; the helper says 3): none of our parts loads, only the Settings rows. Nothing is
+    # started for them then: no Charge Limit job, no web app refresh, no restart of the pointer process or dasd. Any other answer: as ever.
+    run=1; [ -x "$H" ] && { "$H" --may-run; [ $? = 3 ] && run=0; }
     PL=/var/jb/Library/PreferenceLoader/Preferences
     OSMAJ=$([ -x "$H" ] && "$H" --os-major 2>/dev/null)
     if [ -n "$OSMAJ" ] && [ "$OSMAJ" -ge 17 ] 2>/dev/null && [ -d "$PL" ]; then
@@ -65,7 +72,7 @@ PLIST
     WT=/var/jb/usr/libexec/msbdwebapp; WR=/var/jb/var/lib/macstatusbaranddock/webapps.plist
     if [ -x "$WT" ] && [ -f "$WR" ]; then
         if [ -f /var/jb/usr/lib/MacStatusBarAndDock/WebApps/Template.stamp ]; then
-            "$WT" refresh >/dev/null 2>&1 || echo "MacStatusBar&Dock: not every web app could be updated; open Settings > Web Apps." >&2
+            [ "$run" = 0 ] || "$WT" refresh >/dev/null 2>&1 || echo "MacStatusBar&Dock: not every web app could be updated; open Settings > Web Apps." >&2
         else
             "$WT" uninstall-all >/dev/null 2>&1 || echo "MacStatusBar&Dock: not every web app could be deleted." >&2
             echo "MacStatusBar&Dock: Web Apps is not part of this version; its web apps were deleted."
@@ -83,10 +90,10 @@ PLIST
     [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --stop >/dev/null 2>&1
     $L unload /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
     [ -x /var/jb/usr/libexec/msbdcharge ] && /var/jb/usr/libexec/msbdcharge --reset >/dev/null 2>&1
-    $L load /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
+    [ "$run" = 0 ] || $L load /var/jb/Library/LaunchDaemons/com.besiktasliseba.chargelimit.plist 2>/dev/null
     # the system pointer process keeps the Mac pointer code it loaded at start, and a respring does not restart it on iPadOS 16: it is stopped
     # here (launchd starts it again at once) so an install or update reaches the pointer without a reboot. A plain kill is ignored: -9.
-    /var/jb/usr/bin/killall -9 pointeruid 2>/dev/null
+    [ "$run" = 0 ] || /var/jb/usr/bin/killall -9 pointeruid 2>/dev/null
     # the prewarm scheduler (dasd) likewise keeps whatever it loaded at start, and a respring does not restart it: it is stopped at the end of this
     # step when it does not have the prewarm block just installed, so the block loads (or updates) without a reboot. The part's own crash-loop
     # switch-off is cleared, so a dasd started again starts it fresh. launchd starts dasd again at once.
@@ -107,7 +114,7 @@ PLIST
     # time, the block's build ID), and the helper answers 0 only when that stamp is the running dasd's and names the build ID of the part installed
     # now. A dasd started again works 10 to 26 minutes of CPU before it settles (M1, 1.7.1), and most updates do not change the block: a dasd
     # that has it keeps it, refusing the quit set's apps from its file without a gap. No stamp, another build or no answer: restarted as before.
-    if [ -x "$H" ] && "$H" --dasd-part-current; then :; else /var/jb/usr/bin/killall -9 dasd 2>/dev/null; fi
+    if [ "$run" = 0 ]; then :; elif [ -x "$H" ] && "$H" --dasd-part-current; then :; else /var/jb/usr/bin/killall -9 dasd 2>/dev/null; fi
 elif [ "$1" = "abort-upgrade" ] || [ "$1" = "abort-remove" ] || [ "$1" = "abort-deconfigure" ]; then
     # an upgrade or removal failed after the prerm stopped the helper (dpkg calls this on the version that stays): it is started again, so SSH
     # toggling, engine exclusivity and the switch-off watcher do not stay dead until the next reboot. A downgrade to a version before 1.8.0 that failed:

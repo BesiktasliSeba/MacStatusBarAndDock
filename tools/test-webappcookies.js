@@ -15,7 +15,7 @@ function check(ok, what) { if (!ok) fails++; if (!quiet || !ok) console.log((ok 
 
 const TYPE_DOCUMENT = 6, TYPE_IMAGE = 3;
 function world(opts = {}) {
-  const added = [], removed = [], observers = {}, files = {}, opened = [], notifications = [], registeredActors = {}, pendingTimers = [];
+  const added = [], removed = [], observers = {}, files = {}, opened = [], notifications = [], pagesAsked = [], gaveBack = [], prefSaves = [], registeredActors = {}, pendingTimers = [];
   let forceGCCalls = 0;
   const jar = opts.jar || [];   // existing cookies: {host, path, name, value, oa}
   const profDir = opts.profDir || fs.mkdtempSync(path.join(os.tmpdir(), "wacookies-"));
@@ -78,6 +78,7 @@ function world(opts = {}) {
     setCharPref(k, v) { userPrefs[k] = String(v); },
     getIntPref(k, d) { return k in userPrefs ? Number(userPrefs[k]) : (k in defaultPrefs ? Number(defaultPrefs[k]) : d); },
     setIntPref(k, v) { userPrefs[k] = Number(v); },
+    savePrefFile() { prefSaves.push(Object.assign({}, userPrefs)); },
     prefHasUserValue(k) { return Object.prototype.hasOwnProperty.call(userPrefs, k); },
     clearUserPref(k) { delete userPrefs[k]; },
   } : undefined;
@@ -121,7 +122,8 @@ function world(opts = {}) {
     } }; } },
     "@mozilla.org/binaryoutputstream;1": { createInstance() { let o; return { setOutputStream(x) { o = x; }, writeByteArray(a) { o.write(Buffer.from(a).toString("latin1")); } }; } },
   };
-  const ChromeUtils = { registerWindowActor(name, spec) { registeredActors[name] = spec; } };
+  const ChromeUtils = { registerWindowActor(name, spec) { registeredActors[name] = spec; },
+    importESModule() { return { pagesHidden() { pagesAsked.push("hidden"); }, pagesShown() { pagesAsked.push("shown"); }, giveBackFreed() { gaveBack.push(notifications.filter(n => n.data === "heap-minimize").length); } }; } };
   const ctx = opts.sandboxed ? { ChromeUtils: {} } : {
     Services, ChromeUtils,
     Components: { interfaces: Ci, classes, utils: { importGlobalProperties() {}, forceGC() { forceGCCalls++; } } },
@@ -133,7 +135,7 @@ function world(opts = {}) {
   let threw = null;
   try { vm.runInContext(src.split("\n").slice(1).join("\n"), ctx, { filename: "msbd-webapps.cfg" }); } catch (e) { threw = e; }
   return { added, removed, jar, observers, profDir, threw, Ci, Services, siteIcon: ctx.__msbdSiteIcon, phase0: ctx.__msbdPhase0, ctx, opened,
-    defaultPrefs, userPrefs, notifications, registeredActors, pendingTimers, forceGCCalls: () => forceGCCalls,
+    defaultPrefs, userPrefs, notifications, pagesAsked, gaveBack, prefSaves, registeredActors, pendingTimers, forceGCCalls: () => forceGCCalls,
     load(url, type = TYPE_DOCUMENT, oa = {}) {
       const o = observers["http-on-modify-request-before-cookies"];
       if (!o) return;
@@ -375,6 +377,29 @@ function world(opts = {}) {
   });
   check(!wp1.threw && wp1.registeredActors.WebAppsPacer && wp1.registeredActors.WebAppsPacer.safeForUntrustedWebProcess === true,
     "358a: registers WebAppsPacer JSWindowActor with safeForUntrustedWebProcess");
+  {
+    const pages = wp1.registeredActors.WebAppsPages;
+    wp1.Services.obs.notifyObservers(null, "application-background", "");
+    wp1.Services.obs.notifyObservers(null, "application-foreground", "");
+    check(pages && pages.allFrames === true && !pages.child.events && pages.safeForUntrustedWebProcess === true && wp1.pagesAsked.join() === "hidden,shown",
+      "505: every frame can be asked, nothing listens in a page, and the web app's hiding asks (" + wp1.pagesAsked.join() + ")");
+  }
+  // ---- 505: our module changed under a web app that was already there (an update): Gecko's compiled copy goes, once
+  {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wastale-")), mod = path.join(dir, "modules", "WebAppsPacer.sys.mjs");
+    fs.mkdirSync(path.dirname(mod)); fs.writeFileSync(mod, "one");
+    const start = prefs => { const w = world({ withPrefs: true, profDir: dir, userPrefs: prefs }); w.observers["profile-after-change"].observe(null, "profile-after-change");
+      return { thrown: w.notifications.filter(n => n.topic === "startupcache-invalidate").length, prefs: Object.assign({}, w.userPrefs), saved: w.prefSaves.length }; };
+    const a = start({}), b = start(a.prefs);
+    check(a.thrown === 1 && a.saved === 1, "505: a web app that never said which module it has: its start-up caches go once");
+    check(b.thrown === 0 && b.saved === 0, "505: the same module: the caches stay, nothing is written");
+    fs.writeFileSync(mod, "one, changed");
+    const c = start(b.prefs), d = start(c.prefs);
+    check(c.thrown === 1 && d.thrown === 0, "505: a changed module: the caches go once, not at every start");
+    fs.rmSync(mod);
+    check(start(d.prefs).thrown === 0, "505: no module there: nothing is thrown away");
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
   check(wp1.defaultPrefs["gfx.display.max-frame-rate"] === 0 && wp1.defaultPrefs["layout.frame_rate"] === -1
     && !("gfx.display.max-frame-rate" in wp1.userPrefs) && !("layout.frame_rate" in wp1.userPrefs),
     "358a: start-up restores full native display refresh rate (0 / -1) and clears any stale persisted frame-rate cap");
@@ -403,6 +428,8 @@ function world(opts = {}) {
     && wp1.notifications.some(n => n.topic === "memory-pressure" && n.data === "heap-minimize")
     && wp1.defaultPrefs["browser.safebrowsing.update.enabled"] === true,
     "358a: post-update publishes compiled Safe Browsing lists to shared cache, runs GC + heap-minimize after Safe Browsing and RemoteSettings polls, and re-enables due updates after deferral");
+
+  check(wp1.gaveBack.length === 2 && wp1.gaveBack[0] === 1 && wp1.gaveBack[1] === 2, "505: after each of the two list updates the freed memory goes back, after the clean-up (" + wp1.gaveBack.join() + ")");
 
   // A brand-new web app profile #2 seeds its Safe Browsing tables and timestamps at start-up from the shared cache
   const wp2 = world({ withPrefs: true, manualTimers: true, sbBase });
@@ -506,6 +533,82 @@ function world(opts = {}) {
     for (const [id, entry] of [...timersMap.entries()]) { timersMap.delete(id); entry.fn(); }
     check(pPrefs["gfx.display.max-frame-rate"] === 0 && pPrefs["layout.frame_rate"] === -1 && timersMap.size === 0,
       "358a pacer: when streaming stops, quiet timeout restores full native refresh rate with 0 timers left");
+
+    // ---- 505: what the pages of a hidden web app would lose with the graphics helper
+    const el = (localName, more) => Object.assign({ localName, openOrClosedShadowRoot: null, paused: true, readyState: 0, srcObject: null }, more || {});
+    const tree = (...els) => ({ querySelectorAll: () => els });
+    const { pageBits, askPages, pagesHidden, pagesShown } = pacerMod;
+    check(pageBits(tree(el("p"), el("img"), el("video"))) === 0, "505: a page of text, pictures and an empty video player loses nothing");
+    check(pageBits(tree(el("div"), el("canvas"))) === 1, "505: a canvas is said (2D and 3D alike)");
+    check(pageBits(tree(el("div", { openOrClosedShadowRoot: tree(el("p", { openOrClosedShadowRoot: tree(el("canvas")) })) }))) === 1, "505: a canvas inside nested shadow trees is said");
+    check(pageBits(tree(el("video", { readyState: 2 }))) === 2 && pageBits(tree(el("video", { paused: false }))) === 2 && pageBits(tree(el("video", { srcObject: {} }))) === 2,
+      "505: a video that has a picture, plays or is live is said");
+    const frame = (answer, more) => ({ currentWindowGlobal: Object.assign({ getActor: () => ({ sendQuery: () => typeof answer === "function" ? answer() : Promise.resolve(answer) }) }, more || {}) });
+    const never = () => new Promise(() => {});
+    const env5 = {};
+    const svc = (...frames) => ({
+      wm: { getEnumerator: () => [{ document: { querySelectorAll: () => frames.length ? [{ browsingContext: { getAllBrowsingContextsInSubtree: () => frames } }] : [] } }] },
+      env: { set: (k, v) => { env5[k] = v; } },
+    });
+    const soon = (ms, fn) => setTimeout(fn, 5);
+    const within = p => Promise.race([p, new Promise(r => setTimeout(() => r("hangs"), 400))]);
+    check(await within(askPages(svc(frame(0), frame(0)), soon)) === 0, "505: every frame answers nothing: nothing to lose");
+    check(await within(askPages(svc(frame(0), frame(1), frame(2)), soon)) === 3, "505: the frames' answers add up");
+    check(await within(askPages(svc(frame(0), frame(() => Promise.reject(new Error("gone")))), soon)) === 8, "505: a frame that fails: not sure");
+    check(await within(askPages(svc(frame(0), frame(never)), soon)) === 8, "505: a frame that never answers: not sure, and not waited for");
+    check(await within(askPages(svc(), soon)) === 8, "505: no page found: not sure");
+    check(await within(askPages(svc(frame(0, { getActor: () => { throw new Error("no actor"); } })), soon)) === 8, "505: a frame that can't be asked: not sure");
+    check(await within(askPages(svc(frame(0, { hasActivePeerConnections: () => true })), soon)) === 4, "505: a call is said");
+    const h5 = Date.now();
+    await within(pagesHidden(svc(frame(1)), soon));
+    const m5 = /^(\d+):1$/.exec(env5.MSBD_WEBAPP_PAGES || "");
+    check(m5 && Number(m5[1]) >= h5, "505: the answer stands in the environment with its time");
+    const lateAnswer = pagesHidden(svc(frame(0)), soon);
+    pagesShown(svc());
+    await within(lateAnswer);
+    check(env5.MSBD_WEBAPP_PAGES === "", "505: shown again before the answer: none is left standing");
+    // ---- 505: on the way back the page says when a paint of it reached the screen
+    {
+      const { WebAppsPagesParent, WebAppsPagesChild } = pacerMod;
+      const told = [], sent = [], heard = {};
+      const page = { currentWindowGlobal: { getActor: () => ({ sendAsyncMessage: n => told.push(n) }) }, getAllBrowsingContextsInSubtree: () => [] };
+      const sv = { wm: { getEnumerator: () => [{ document: { querySelectorAll: () => [{ browsingContext: page }] } }] }, env: { set: (k, v) => { env5[k] = v; } } };
+      const child = new WebAppsPagesChild(), parent = new WebAppsPagesParent();
+      Object.defineProperty(child, "docShell", { value: { chromeEventHandler: { addEventListener: (n, f) => { heard[n] = f; }, removeEventListener: n => { delete heard[n]; } } } });
+      child.sendAsyncMessage = n => sent.push(n);
+      await within(pagesHidden(sv, soon));
+      told.length = 0;
+      env5.MSBD_WEBAPP_PAINTED = "";
+      parent.receiveMessage({ name: "WebAppsPages:Painted" });
+      check(!env5.MSBD_WEBAPP_PAINTED, "505: a paint while hidden says nothing");
+      env5.MSBD_WEBAPP_PAINTED = "1798014663297";
+      pagesShown(sv);
+      check(env5.MSBD_WEBAPP_PAINTED === "" && told.join() === "WebAppsPages:Watch", "505: the way back: the last way back's paint is gone, the page is told to watch");
+      child.receiveMessage({ name: "WebAppsPages:Watch" });
+      const at = Date.now();
+      heard.MozAfterPaint(); heard.MozAfterPaint();
+      check(sent.length === 1 && sent[0] === "WebAppsPages:Painted", "505: a paint is said, two in a row once");
+      parent.receiveMessage({ name: sent[0] });
+      check(Number(env5.MSBD_WEBAPP_PAINTED) >= at, "505: the paint stands in the environment with its time");
+      told.length = 0;
+      let reads = 0;
+      globalThis.Ci = { nsIMemoryReporterManager: {} };
+      globalThis.Cc = { "@mozilla.org/memory-reporter-manager;1": { getService: () => ({ get resident() { reads++; return 1; } }) } };
+      const hides = pagesHidden(sv, soon);
+      check(reads === 0, "505: nothing is given back before the pages have answered");
+      await within(hides);
+      check(reads === 1 && told[1] === "WebAppsPages:GiveBack", "505: hidden: the web app gives its freed memory back and tells the page to do the same");
+      child.receiveMessage({ name: told[1] });
+      check(reads === 2, "505: the page's process gives its freed memory back");
+      const again = pagesHidden(sv, soon);
+      pagesShown(sv);
+      await within(again);
+      check(reads === 2, "505: shown again before the answer: nothing is given back while it is in use");
+      delete globalThis.Cc;
+      check(pacerMod.giveBackFreed() === -1, "505: an engine without its memory reporter: nothing happens");
+      child.receiveMessage({ name: told[0] });
+      check(told[0] === "WebAppsPages:Rest" && !heard.MozAfterPaint, "505: hidden again: nothing listens in the page any more");
+    }
   }
 
   if (!quiet) console.log(fails ? "FAIL  " + fails + " check(s)" : "PASS  all");

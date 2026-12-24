@@ -148,6 +148,9 @@ int main(void) {
     double starts[6] = { 1000, 1100, 1200, 1300, 1400, 0 };
     Expect("5 starts in 10 minutes: a start loop", MSBDChargeStartLoop(starts, 6, 1500), 1);
     Expect("  ... 5 starts over 20 minutes: not", MSBDChargeStartLoop(starts, 6, 1000 + 1200), 0);
+    Expect("  ... idle for an hour, not longer", MSBDChargeLoopOver(5000, 5000 + 3599) == 0 && MSBDChargeLoopOver(5000, 5000 + 3600) == 1, 1);
+    Expect("  ... the clock set back: never stuck, nor ended by a second's step", MSBDChargeLoopOver(50000, 40000) == 1 && MSBDChargeLoopOver(50000, 49998) == 0, 1);
+    Expect("  ... nothing to end where it was not idle", MSBDChargeLoopOver(0, 90000), 0);
     // the battery service as read on the iPads, 1 Nov (ct178): a cut shows on PMU iPads as the cable in but not connected, on SMC iPads in the
     // charger data only
     Expect("cut shown: PMU (17.5 / iPad 2: raw 1, connected 0, reason 0x80)", MSBDChargeCutShown(1, 0, 0x80, -1), 1);

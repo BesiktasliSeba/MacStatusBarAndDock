@@ -18,6 +18,7 @@ if [ "\$1" = "--quit-set-copy" ]; then   # (the helper's CopyQuitSetForDasd, as 
     exit 0
 fi
 [ "\$1" = "--dasd-part-current" ] && exit \$(cat "$W/dasd-rc" 2>/dev/null || echo 1)
+[ "\$1" = "--may-run" ] && exit \$(cat "$W/may-rc" 2>/dev/null || echo 0)
 exit 0
 EOF
 cat > "$R/usr/bin/killall" <<EOF
@@ -107,6 +108,17 @@ rm -f "$W/copy-nothing" "$QP"
 for rc in 1 139; do echo $rc > "$W/kept-rc"; : > "$W/calls"; "$W/postinst" configure 1.7.0 >/dev/null 2>&1; grep -q -- "--quit-set-copy" "$W/calls" && break; done
 qs "  ... never asked where no set is kept or the helper could not answer" '! grep -q -- "--quit-set-copy" "$W/calls"'
 qs "  ... the postinst has no copy of mobile's file of its own (no cp, no read of the set's file)" '! grep -q "cp \"\$QP\"\|com.besiktasliseba.macstatusbar.prewarm.plist" layout/DEBIAN/postinst'
+# the crash guard's mark (1.9.5): an update starts clean -- its crashes were the version before's (tools/test-crashguardlook.sh row Q plays it). What the
+# guard switched off stays off: its record and step 1b's list are other files. No other action of dpkg's, and nothing on an iPhone, touches it.
+GM="$P/MacStatusBarAndDock-CrashGuard.txt"; GR="$P/MacStatusBarAndDock-CrashRecord.txt"; GS="$P/MacStatusBarAndDock-CrashStep.txt"
+echo 0 > "$W/ipad-rc"; echo "1 2 0 0 0" > "$GM"; echo "time 2" > "$GR"; echo "row 2" > "$GS"; "$W/postinst" configure 1.9.4 >/dev/null 2>&1
+qs "crash guard: an update removes its mark, and keeps its record and step 1b's list" '[ ! -e "$GM" ] && [ -s "$GR" ] && [ -s "$GS" ]'
+qs "  ... the file the guard writes" 'grep -q "^#define MSBD_GUARD_FILE \"/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt\"" common/CrashGuard.h'
+echo "1 2 0 0 0" > "$GM"; for a in "abort-upgrade 1.9.4" "abort-remove 1.9.4" "abort-deconfigure 1.9.4" triggered; do "$W/postinst" $a >/dev/null 2>&1; done
+qs "  ... an update that did not happen keeps it" '[ -s "$GM" ]'
+echo 2 > "$W/ipad-rc"; "$W/postinst" configure "" >/dev/null 2>&1
+qs "  ... nothing on an iPhone" '[ -s "$GM" ]'
+echo 0 > "$W/ipad-rc"; rm -f "$GM" "$GR" "$GS"
 # dasd (1.7.2 item 8): restarted only when it lacks the prewarm block just installed -- the helper answers from the block's start stamp; any other
 # answer, or no helper, restarts it as every install did before. The pointer process is restarted every time (unchanged).
 echo 0 > "$W/ipad-rc"; echo 0 > "$W/kept-rc"
@@ -128,6 +140,29 @@ qs "dasd: the helper is asked after the quit set's file is settled (a dasd start
 printf '#!/bin/sh\necho "msbdcharge $*" >> "%s"\n' "$W/calls" > "$R/usr/libexec/msbdcharge"; chmod +x "$R/usr/libexec/msbdcharge"
 echo 0 > "$W/ipad-rc"; : > "$W/calls"; "$W/postinst" configure 1.8.5 >/dev/null 2>&1
 qs "the Charge Limit's job: msbdcharge --stop, unload, msbdcharge --reset, then load" 'awk "/^msbdcharge --stop/{s=NR} /launchctl unload .*chargelimit/{u=NR} /^msbdcharge --reset/{r=NR} /launchctl load .*chargelimit/{l=NR} END{exit !(s && u && r && l && s < u && u < r && r < l)}" "$W/calls"'
+# an iPadOS not tested yet, and not switched on there (1.9.5: the helper says 3): none of our parts loads there, so the installer starts nothing for them
+# -- no Charge Limit job, no web app refresh, the pointer process and dasd left alone. The helper itself (Settings, Enable Anyway) starts as before.
+# Any other answer (tested, switched on, a helper that crashed or is missing) = every step as before.
+printf '#!/bin/sh\necho "msbdwebapp $*" >> "%s"\n' "$W/calls" > "$R/usr/libexec/msbdwebapp"; chmod +x "$R/usr/libexec/msbdwebapp"
+mkdir -p "$R/var/lib/macstatusbaranddock" "$R/usr/lib/MacStatusBarAndDock/WebApps"
+: > "$R/var/lib/macstatusbaranddock/webapps.plist"; : > "$R/usr/lib/MacStatusBarAndDock/WebApps/Template.stamp"
+steps() {   # which of the four steps ran, by one letter each: c charge job loaded, w web apps refreshed, p pointer process, d dasd
+    local o=; grep -q "^launchctl load .*chargelimit" "$W/calls" && o=${o}c; grep -q "^msbdwebapp refresh" "$W/calls" && o=${o}w
+    grep -q "^killall -9 pointeruid" "$W/calls" && o=${o}p; grep -q "^killall -9 dasd" "$W/calls" && o=${o}d; echo "$o"
+}
+echo 0 > "$W/ipad-rc"; echo 1 > "$W/kept-rc"; echo 1 > "$W/dasd-rc"
+for v in "" 1.9.4; do
+    echo 3 > "$W/may-rc"; : > "$W/calls"; "$W/postinst" configure "$v" >/dev/null 2>&1; prc=$?
+    qs "untested iPadOS, not switched on (${v:-first install}): none of the four steps, the helper started" '[ "$prc" = 0 ] && [ -z "$(steps)" ] && grep -q "^launchctl load .*sshtoggled" "$W/calls"'
+done
+qs "  ... an update there still ends an older version's charge job and gives its hold back" 'grep -q "^msbdcharge --stop" "$W/calls" && grep -q "^launchctl unload .*chargelimit" "$W/calls" && grep -q "^msbdcharge --reset" "$W/calls"'
+for a in 0 1 139; do
+    echo $a > "$W/may-rc"; : > "$W/calls"; "$W/postinst" configure 1.9.4 >/dev/null 2>&1
+    qs "the helper answers $a: every step as before" '[ "$(steps)" = cwpd ]'
+done
+echo 0 > "$W/may-rc"; chmod -x "$R/usr/libexec/sshtoggled"; : > "$W/calls"; "$W/postinst" configure 1.9.4 >/dev/null 2>&1; chmod +x "$R/usr/libexec/sshtoggled"
+qs "no helper to ask: every step as before" '[ "$(steps)" = cwpd ]'
+qs "the helper answers 3 only for an untested iPadOS where the tweak is not meant to run" 'grep -q "strcmp(argv\[1\], \"--may-run\") == 0) return MSBDVersionTested() || TweakMeantToRun() ? 0 : 3;" macsettings/sshtoggled/main.m'
 rm -f "$R/usr/libexec/msbdcharge"
 echo "postinst: $pass passed, $fail failed"
 [ "$fail" = 0 ]

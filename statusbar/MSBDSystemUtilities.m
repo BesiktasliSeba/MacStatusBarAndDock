@@ -48,6 +48,7 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 #include "../common/StandardRenderer.h"
 #include "../common/MemoryPressure.h"
 #include "../common/AdvDiag.h"          // (1.8.9.7 Advanced Diagnostics: the hold switch, the diag lease, the cache file)
+#include "../common/SpotlightGuard.h"   // (1.9.5: which ends of the Spotlight app switch our additions there off, and the line in Settings)
 #include "../common/TweakCostWalk.h"    // (1.8.9.7 Advanced Diagnostics: our images' memory in this process, TweakCostRule.h)
 
 #ifndef DM_FEATURE_MARK
@@ -55,7 +56,7 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 #endif
 
 // ---- Thin local aliases to MSBDCoreInternal.h / MSBDSystemUtilities.h bridge functions ----
-enum { DMEngineNone = 0 };
+enum { DMEngineNone = 0, DMEngineMilkyWay, DMEngineAerial, DMEngineZetsu };   // (DMEngine in the other modules)
 #define DMCmdTabSelectedItem MSBDCoreCmdTabSelectedItem
 #if DEBUG   // (as StatusBar.x: the /tmp/msb-ctorskip bisect switch exists in debug builds only) (87)
 #define DMCtorSkip MSBDCtorSkip
@@ -1506,18 +1507,31 @@ static void DMMemMonLoadPrefs(void) {
 // DMQuitActsOn; DMOpenApp ends the quit, DMQuitOpenedAgain), and the open waits for the old window: seen gone by the window watcher's
 // tick (DMMemRelaunchTick, nothing to do unless a relaunch waits), not after a time.
 static NSMutableDictionary<NSString *, NSNumber *> *gMemRelaunchWaiting = nil;   // app -> since when its relaunch waits for its old window to go
-// An app opened again before the end of its quit is over (Aerial only, QuitPurge.h MSBDOpenWaitsForEnd): the open is kept and run once by the same
+// An app opened again before the end of its quit is over (QuitPurge.h MSBDOpenWaitsForEnd): the open is kept and run once by the same
 // step, in Relaunch's place. app -> the open, the last one asked for.
 static NSMutableDictionary<NSString *, dispatch_block_t> *gMemOpenHeld = nil;
 MSBD_INTERNAL BOOL MSBDMemoryHoldOpen(NSString *bid, dispatch_block_t open) {   // NO: nothing of a quit is under way, open it now
-    if (!DMAppIsEnding(bid) || DMTestFlag("/tmp/msb-noopenhold")) return NO;   // (debug switch: opened at once, as before 1.9.5)
+    BOOL waitsForWindow = gMemRelaunchWaiting[bid] != nil;   // (its process has ended; the open kept for it, or Relaunch's own, still waits for the old window: one open)
+    if ((!DMAppIsEnding(bid) && !waitsForWindow) || DMTestFlag("/tmp/msb-noopenhold")) return NO;   // (debug switch: opened at once, as before 1.9.5)
     if (!gMemOpenHeld) gMemOpenHeld = [NSMutableDictionary dictionary];
     gMemOpenHeld[bid] = [open copy];
     DMLog([NSString stringWithFormat:@"[action] %@ opened again while its quit still ends (process %d): opened once that is over", bid, DMAppEndingPid(bid)]);
     return YES;
 }
 MSBD_INTERNAL BOOL MSBDMemoryOpenIsHeld(NSString *bid) { return bid.length && gMemOpenHeld[bid] && (DMAppIsEnding(bid) || gMemRelaunchWaiting[bid]); }
-MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid) { [gMemOpenHeld removeObjectForKey:bid]; }
+// The same with Stage Manager, Zetsu and without a window engine: the icon tapped (with Zetsu: a window asked for) while the app's quit still ends went
+// to the process that was ending, and nothing opened (iPadOS 16.6, Stage Manager: 13 of 30 taps in the first second after Command-Q). Not with
+// MilkyWay4: it keeps the window of an app that has ended, and nobody has counted there. The one place to switch it off: return NO here (debug switch
+// /tmp/msb-nolaunchwait).
+MSBD_INTERNAL BOOL MSBDMemoryLaunchWaits(NSString *bid) {
+    if (!bid.length || DMActiveEngine() == DMEngineMilkyWay || DMTestFlag("/tmp/msb-nolaunchwait")) return NO;
+    return DMAppIsEnding(bid) || gMemRelaunchWaiting[bid] != nil;
+}
+MSBD_INTERNAL BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open) { return MSBDMemoryLaunchWaits(bid) && MSBDMemoryHoldOpen(bid, open); }
+MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid) {   // (and its wait for the old window, else the app just quit again opened by itself)
+    if (gMemOpenHeld[bid]) [gMemRelaunchWaiting removeObjectForKey:bid];
+    [gMemOpenHeld removeObjectForKey:bid];
+}
 static BOOL DMMemEngineWindowLeft(NSString *bid) {   // a window of the app still in its engine's list: closing or not, on any desktop
     for (UIView *st in DMAerialStagesAll()) if ([DMStageBundle(st) isEqualToString:bid]) return YES;
     return NO;
@@ -1576,13 +1590,22 @@ static void DMMemRelaunchBegin(NSString *bid, int pid) {
 
 // SpringBoard heard that an app's process has ended. A Relaunch, or an open kept for this end, goes on once the window engine had its turn with it.
 // Returns YES for Relaunch's quit: not an end for the memory history.
+static void DMMemEndSettled(NSString *bid, int ending, BOOL relaunch) {
+    if (!relaunch && ending && !gMemOpenHeld[bid] && DMAppIsEnding(bid) && DMActiveEngine() != DMEngineMilkyWay && DMMemEngineWindowLeft(bid)) {
+        // (the engine still lets the old window go, Aerial 0.36 s after the end in the iPad's log: a click until then is kept, not lost on a window that goes.
+        //  kMSBDEndGiveUpS ends it, as every wait for an end)
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMMemEndSettled(bid, ending, NO); });
+        return;
+    }
+    DMAppEndOver(bid, ending);
+    if (relaunch || gMemOpenHeld[bid]) DMMemRelaunchStep(bid, YES);
+}
 static BOOL DMMemEndHeard(NSString *bid) {
     BOOL relaunch = gMemPendingRelaunch[bid] != nil;
     int ending = DMAppEndingPid(bid);   // (0: not the user's quit)
     [gMemPendingRelaunch removeObjectForKey:bid];
     if (relaunch || ending) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDEndSettleS * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        DMAppEndOver(bid, ending);
-        if (relaunch || gMemOpenHeld[bid]) DMMemRelaunchStep(bid, YES);
+        DMMemEndSettled(bid, ending, relaunch);
     });
     return relaunch;
 }
@@ -3325,7 +3348,6 @@ static void DMActMonProbe(void) {
 #define DM_SPOT_ESC     "com.besiktasliseba.macstatusbar.spotlight.esc"      // (MacAppBridge in the Spotlight app: Esc was pressed there)
 
 static BOOL gSpotActions = NO, gSpotWindows = NO, gSpotTweaks = NO;
-static BOOL gSpotGuardTripped = NO;   // (the Spotlight app went away twice while showing our list: nothing of ours until the next respring)
 static NSArray<NSDictionary *> *gSpotItems;      // the list last written: each row's file fields plus "run" (a block, kept here only)
 static uint64_t gSpotGen = 0;
 static CFTimeInterval gSpotWrittenAt = 0;
@@ -3340,7 +3362,7 @@ static NSString *DMSpotPath(void) { return [DMSpotDir() stringByAppendingPathCom
 static void DMSpotPublishState(void) {
     static int token = 0;
     if (!token && notify_register_check(DM_SPOT_STATE, &token) != NOTIFY_STATUS_OK) token = 0;
-    uint64_t st = gSpotGuardTripped ? 0 : (gSpotActions ? 1 : 0) | (gSpotWindows ? 2 : 0) | (gSpotTweaks ? 4 : 0);
+    uint64_t st = (gSpotActions ? 1 : 0) | (gSpotWindows ? 2 : 0) | (gSpotTweaks ? 4 : 0);
     if (token) notify_set_state(token, st);
     notify_post(DM_SPOT_STATE);
     if (!gSpotActions && !gSpotWindows) {   // (nothing of ours to list: no list is left behind, nor its folder)
@@ -3348,6 +3370,14 @@ static void DMSpotPublishState(void) {
         if ([[NSFileManager defaultManager] removeItemAtPath:DMSpotPath() error:nil]) DMLog(@"[spotlight] list removed (Actions and Windows are off)");
         rmdir(DMSpotDir().fileSystemRepresentation);   // (only when empty)
     }
+}
+static void DMSpotGuardSetNote(BOOL on) {   // (the guard has the three off: Settings says so under them, common/SpotlightGuard.h)
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(MSBD_SPOT_GUARD_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL stored = v != NULL;
+    if (v) CFRelease(v);
+    if (stored == on) return;
+    CFPreferencesSetValue(CFSTR(MSBD_SPOT_GUARD_KEY), on ? kCFBooleanTrue : NULL, MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
 // (DMLoadPrefs, on every settings change: the three switches, each off unless switched on)
 static void DMSpotReadPrefs(void) {
@@ -3363,6 +3393,7 @@ static void DMSpotReadPrefs(void) {
     if (told && a == gSpotActions && w == gSpotWindows && t == gSpotTweaks) return;
     told = YES;
     gSpotActions = a; gSpotWindows = w; gSpotTweaks = t;
+    if (a || w || t) DMSpotGuardSetNote(NO);   // (switched on again after the guard: it works at once, and Settings has nothing to say any more)
     DMLog([NSString stringWithFormat:@"[spotlight] Actions %@, Windows %@ (Tweak Settings %@)", a ? @"on" : @"off", w ? @"on" : @"off", t ? @"on" : @"off"]);
     DMSpotPublishState();
 }
@@ -3542,7 +3573,7 @@ static BOOL DMSpotLocked(void) {
 }
 // outside: Spotlight hosted elsewhere than its own window (the Today view, the Lock Screen's): an empty list, so no rows of ours show there.
 static void DMSpotWriteList(NSString *why, BOOL outside) {
-    if ((!gSpotActions && !gSpotWindows) || gSpotGuardTripped) return;
+    if (!gSpotActions && !gSpotWindows) return;
     NSMutableArray *rows = [NSMutableArray array];
     BOOL locked = DMSpotLocked(), none = locked || outside;
     @try {
@@ -3607,35 +3638,46 @@ static void DMSpotPicked(uint64_t st) {
     dispatch_block_t run = r[@"run"];
     if (run) DMSpotRunAfterSpotlight(run, [r[@"clear"] boolValue], 0);
 }
-// ---- the guard: the Spotlight app gone twice while our code was in it ----
-// SpringBoard hears when the Spotlight app's scene dies while it is on the screen (SpotlightUI: -[SPUIRemoteSearchViewController
-// didInvalidateSceneWhenForeground], the search view's own, in 15.6.1 and 16.7.7). With any of our three switches on, MacSpotlight's hooks are in
-// that app (Actions and Windows, and the move of Tweak Settings below Apple's results, which runs for every search). Twice within ten minutes:
-// all three are switched off for good (Settings shows them off; Tweak Settings' rows leave Spotlight too), and nothing of ours reaches the
-// Spotlight app until the next respring (the state it reads goes to 0, so it hooks nothing more), as the crash guard does for SpringBoard.
-static void (*o_SpotSceneDied)(id, SEL);
-static void DMSpotSceneDied(id self, SEL _cmd) {
-    o_SpotSceneDied(self, _cmd);
-    static CFTimeInterval first = 0;
+// ---- the guard: the Spotlight app failed twice with our code in it (common/SpotlightGuard.h) ----
+// With any of our three switches on, MacSpotlight's hooks are in that app (Actions and Windows, and the move of Tweak Settings below Apple's
+// results, which runs for every search). SpringBoard hears how every app ends (MSBDForceQuit.x SwitcherExitKind). When the Spotlight app crashes or
+// no longer answers while Spotlight is on the screen, twice within ten minutes, all three are switched off: Settings shows them off and says why,
+// Tweak Settings' rows leave Spotlight too, and the state the app reads goes to 0, so it hooks nothing more. An end for memory, or a kill, never
+// counts (up to 1.9.4 it did), and neither does a crash while Spotlight is closing. Switched on again they work at once, and the guard counts anew.
+static unsigned long long gSpotIntent = 0;   // (what SpringBoard last told the Spotlight app to be: opening, open, closing, closed)
+static double gSpotIntentAt = 0.0, gSpotClosingAt = 0.0;   // (when it was told, and when it was last told to close)
+static void (*o_SpotIntent)(id, SEL, unsigned long long);
+static void DMSpotIntent(id self, SEL _cmd, unsigned long long intent) {
+    gSpotIntent = intent; gSpotIntentAt = CACurrentMediaTime();
+    if (MSBDSpotIntentCloses(intent)) gSpotClosingAt = gSpotIntentAt;
+#if DEBUG
+    DMLog([NSString stringWithFormat:@"[spotlight] intent %llu (%p)", intent, self]);
+#endif
+    o_SpotIntent(self, _cmd, intent);
+}
+static void DMSpotEnded(id context, unsigned domain, unsigned long long code) {   // (main thread, for the Spotlight app only)
+    static double first = 0.0;
+    int front = MSBDSpotEndWasInFront(context);
+    BOOL ours = gSpotActions || gSpotWindows || gSpotTweaks, up = front < 0 ? DMSpotlightShown() : front, fault = MSBDSpotEndIsFault(domain, code);
     CFTimeInterval now = CACurrentMediaTime();
-    BOOL ours = !gSpotGuardTripped && (gSpotActions || gSpotWindows || gSpotTweaks);
-    DMLog([NSString stringWithFormat:@"[spotlight] the Spotlight app went away while it was on the screen%@", ours ? [NSString stringWithFormat:@" (our code in it; it came up %.0f s ago)", gSpotAskedAt > 0 ? now - gSpotAskedAt : -1.0] : @""]);
-    if (!ours) return;
-    if (!first || now - first > 600.0) { first = now; return; }
-    first = 0;
-    gSpotGuardTripped = YES;
+    BOOL closing = MSBDSpotClosing(gSpotIntent, gSpotIntentAt, gSpotAskedAt, gSpotClosingAt, now);
+    DMLog([NSString stringWithFormat:@"[spotlight] the Spotlight app ended: %@ (%u, 0x%llx), %@%@, %@", fault ? @"a failure" : @"no failure", domain, code, [NSString stringWithFormat:@"%@ (%@)", up ? @"on the screen" : @"not on the screen", front < 0 ? @"by its window" : @"by its exit"], closing ? @", closing" : @"",
+           ours ? [NSString stringWithFormat:@"our code in it, it came up %.0f s ago", gSpotAskedAt > 0 ? now - gSpotAskedAt : -1.0] : @"none of our switches on"]);
+    if (!ours || !up || !fault || closing || !MSBDSpotGuardFault(&first, now)) return;
     for (NSString *k in @[@"spotlightActions", @"spotlightWindows", @"spotlightTweakSettings"])
         CFPreferencesSetValue((__bridge CFStringRef)k, kCFBooleanFalse, MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    DMSpotGuardSetNote(YES);
     gSpotActions = gSpotWindows = gSpotTweaks = NO;
     DMSpotPublishState();
     notify_post("com.besiktasliseba.macstatusbar/prefsChanged");   // (Tweak Settings' donation is taken back: SpotlightFiles.x, Settings)
-    DMLog(@"[spotlight] the Spotlight app went away twice in ten minutes with our code in it: Actions, Windows and Tweak Settings switched off, Spotlight left as Apple's until the next respring");
+    notify_post(MSBD_SPOT_GUARD_NOTIFY);   // (an open Status Bar page shows it at once)
+    DMLog(@"[spotlight] the Spotlight app failed twice in ten minutes with our code in it: Actions, Windows and Tweak Settings switched off, until one is switched on again");
 }
 // The Spotlight app asks for the list as it comes up (any switch of ours on). Locked: the empty list at once. Our rows only in Spotlight's own
 // window (SpringBoard puts it up first: up to a second for it to show); the Today view and anything else posting the name get the empty list.
 static void DMSpotAsked(int tries) {
-    if (gSpotGuardTripped || (!gSpotActions && !gSpotWindows && !gSpotTweaks)) return;
+    if (!gSpotActions && !gSpotWindows && !gSpotTweaks) return;
     if (!tries) gSpotAskedAt = CACurrentMediaTime();
     if (DMSpotLocked()) { DMSpotWriteList(@"Spotlight asked", NO); return; }
     BOOL shown = DMSpotlightShown();
@@ -3644,9 +3686,8 @@ static void DMSpotAsked(int tries) {
 }
 static void DMSpotGuardInit(void) {
     Class c = objc_getClass("SPUIRemoteSearchViewController");
-    SEL sel = NSSelectorFromString(@"didInvalidateSceneWhenForeground");
-    if (!DMMSWHasMethod(c, @"didInvalidateSceneWhenForeground", @"v@:")) { DMLog(@"[spotlight] guard: SpotlightUI's scene-gone call not found (not watched)"); return; }
-    MSHookMessageEx(c, sel, (IMP)DMSpotSceneDied, (IMP *)&o_SpotSceneDied);
+    if (!DMMSWHasMethod(c, @"updateIntent:", @"v@:Q") && !DMMSWHasMethod(c, @"updateIntent:", @"v@:q")) { DMLog(@"[spotlight] guard: SpotlightUI's intent call is not as read here: a crash while closing counts too"); return; }
+    MSHookMessageEx(c, NSSelectorFromString(@"updateIntent:"), (IMP)DMSpotIntent, (IMP *)&o_SpotIntent);
 }
 // (%ctor, full runs only: a stock status bar or the switched-off tweak leave the state at 0 -- DMSpotPublishOff -- so Spotlight is untouched)
 static void DMSpotInit(void) {
@@ -4169,6 +4210,9 @@ MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg) {
 MSBD_INTERNAL void MSBDSpotlightBridgeInit(void) { DMSpotInit(); }
 MSBD_INTERNAL void MSBDSpotlightPublishOff(void) { DMSpotPublishOff(); }
 MSBD_INTERNAL void MSBDSpotlightReadPrefs(void) { DMSpotReadPrefs(); }
+MSBD_INTERNAL void MSBDSpotlightNoteAppExit(NSString *bid, id context, unsigned domain, unsigned long long code) {   // (the guard of our additions there)
+    if ([bid isEqualToString:@"com.apple.Spotlight"]) DMSpotEnded(context, domain, code);
+}
 
 #if DEBUG
 MSBD_INTERNAL void MSBDActMonDebugTrigger(NSString *cmd) { DMAMDebugTrigger(cmd); }

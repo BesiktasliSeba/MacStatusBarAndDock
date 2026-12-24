@@ -191,6 +191,16 @@ static inline int MSBDDispForgetPick(const MSBDDispSeen *list, int n, int max) {
 static inline bool MSBDDispMSWBusy(int desks, int records) { return desks > 1 || records > 0; }
 // The Mac Switcher's desktops file, under the home folder (statusbar/MacSwitcher.h DMMSWStatePath; MSWDisplays.h has its format).
 #define MSBD_MSW_STATE_FILE "Library/Preferences/com.besiktasliseba.macstatusbar.desktops.plist"
+// An inner name of iPadOS (external-0, wireless0), never a display's own: SpringBoard answers it for a TV on iPadOS 16.
+static inline bool MSBDDispInnerName(const char *name) {
+    const char *d = !name ? NULL : strncmp(name, "external-", 9) == 0 ? name + 9 : strncmp(name, "wireless", 8) == 0 ? name + 8 : NULL;
+    return d && d[strspn(d, "0123456789")] == 0;
+}
+// What iPadOS calls an encoded display that says no name of its own (Wireless, Wireless-1): an AirPlay receiver, and a TV on the Lightning adapter.
+static inline bool MSBDDispWirelessName(const char *name) {
+    const char *d = name && strncmp(name, "Wireless", 8) == 0 ? name + 8 : NULL;
+    return d && (!*d || (*d == '-' && d[1] && d[1 + strspn(d + 1, "0123456789")] == 0));
+}
 // The route, metadata only (never part of the key; 1.8.8's pointer defaults): read from the CADisplay whose id is the key, by its deviceName --
 // external-* is a direct link (USB-C), wireless* an encoded one (AirPlay, and the Lightning Digital AV Adapter); anything else unknown (NULL, not
 // written). Never from FBS names (the wired TV is "AirPlay[2-3]") or from the idle "Wireless" CADisplays every iPad lists.

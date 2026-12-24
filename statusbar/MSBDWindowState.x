@@ -55,6 +55,8 @@ static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGF
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
 #import "../common/RestoreReveal.h"
+#import "../common/RestoreGuard.h"
+#import "../common/CrashReports.h"
 #import "../common/EngineBuilds.h"
 #import "../common/MacPointerActive.h"
 #import "../common/MacPointerStatus.h"
@@ -3103,7 +3105,7 @@ static void DMFinishRestore(NSDictionary *state) {
                                                                                                                   //  with them from here on; not known yet: kept, M1)
     if (gRestoreRefitTop) { gRestoreRefitTop = NO; DMRefitTopDone(1); }   // (every saved window has been through the re-fit: 1.7.2 item 9, once)
     gRestoreRefitSize = NO;   // (Menu Bar Size: the windows are saved again with this bar's height from now on, the state's "bar")
-    unlink("/tmp/macstatusbar-restore-guard");
+    unlink(MSBD_RESTORE_MARK);
     DMLog([NSString stringWithFormat:@"[restore] done: %lu windows, fit group %lu", (unsigned long)DMAerialStages().count, (unsigned long)group.count]);
     if (gFitGroup.count >= 2 && DMFitEnabled()) {   // the tiles exactly in their slots for the screen as it is now (saved frames can be from another shape)
         gMoveKeepsOrder = YES;
@@ -3459,6 +3461,12 @@ static BOOL DMRestoreStartReady(void) {
     for (UIWindow *w in DMAllWindows()) if ([NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) return YES;
     return NO;
 }
+// A crash of the SpringBoard whose restore the mark stands for, begun at `at`: whoever is blamed (DMSpringBoardCrashedSince leaves out the crashes of other
+// tweaks: one inside the window engine would then come back with its windows at every start).
+static BOOL DMRestoreCrashedAt(double at) {
+    return access("/var/mobile/.eksafemode", F_OK) == 0 || MSBDGuardFakeReport() >= 0
+        || MSBDCrashReportsBetween(MSBD_GUARD_REPORTS, "SpringBoard", at, at + kMSBDRestoreEndsIn) > 0;
+}
 static void DMRestoreWindows(int attempt) {
     if (gWindowSaveOn || gRestoringWindows) return;
     // (a start whose engine only stands in for a picked Stage Manager -- DMSMStandInRun: the saved state is that engine's last real session's, maybe
@@ -3481,18 +3489,26 @@ static void DMRestoreWindows(int attempt) {
     BOOL locked = [lockMgr respondsToSelector:NSSelectorFromString(@"isUILocked")] && ((BOOL (*)(id, SEL))objc_msgSend)(lockMgr, NSSelectorFromString(@"isUILocked"));
     if (locked || gOverlay) {   // wait for the unlock (the state file is read only after it)
         // (performance audit P7: no file read while waiting, no polling with the screen off -- the lock-state and screen notifications wake it,
-        // plus a 2 s look while the screen is on -- and at most 20 min in all, as before)
+        // plus a 2 s look while the screen is on, for 20 min from the last of them. Then the looks rest, not the restore: gWindowSaveOn stays off,
+        // so the saved windows are not written over while they wait -- RestoreGuard.h, 1)
         static CFTimeInterval waitStart = 0; static int generation = 0, tokLock = 0, tokBlank = 0;
         CFTimeInterval now = CACurrentMediaTime();
         if (!waitStart) waitStart = now;
-        if (now - waitStart > 1200.0) { gWindowSaveOn = YES; DMLog(@"[restore] still locked after 20 min: not restored"); return; }
         int mine = ++generation;
         void (^again)(void) = ^{ if (generation == mine && !gWindowSaveOn && !gRestoringWindows) { generation++; DMRestoreWindows(attempt + 1); } };
         if (!tokLock) {
-            notify_register_dispatch("com.apple.springboard.lockstate", &tokLock, dispatch_get_main_queue(), ^(int t) { if (waitStart && !gWindowSaveOn && !gRestoringWindows) { generation++; DMRestoreWindows(0); } });
-            notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &tokBlank, dispatch_get_main_queue(), ^(int t) { if (waitStart && !gWindowSaveOn && !gRestoringWindows) { generation++; DMRestoreWindows(0); } });
+            notify_register_dispatch("com.apple.springboard.lockstate", &tokLock, dispatch_get_main_queue(), ^(int t) { if (waitStart && !gWindowSaveOn && !gRestoringWindows) { waitStart = CACurrentMediaTime(); generation++; DMRestoreWindows(0); } });
+            notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &tokBlank, dispatch_get_main_queue(), ^(int t) { if (waitStart && !gWindowSaveOn && !gRestoringWindows) { waitStart = CACurrentMediaTime(); generation++; DMRestoreWindows(0); } });
         }
-        if (!gDMScreenOff) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), again);
+        if (MSBDRestoreLooksAgain(locked, gDMScreenOff, now - waitStart)) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), again);
+        else if (!gDMScreenOff) DMLog(@"[restore] still locked after 20 min: looked at again when the iPad wakes or is unlocked");
+        return;
+    }
+    // (the last start ended in the middle of a restore: a crash, or only a respring -- RestoreGuard.h, 2; asked before anything of the saved state is used)
+    double markAt = 0;
+    int ends = MSBDRestoreMarkRead(MSBD_RESTORE_MARK, &markAt), says = MSBDRestoreMarkSays(ends, ends >= 0 && DMRestoreCrashedAt(markAt), DMProcessAge());
+    if (says == MSBDRestoreWait) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMRestoreWindows(attempt); });
         return;
     }
     NSDictionary *state = [NSDictionary dictionaryWithContentsOfFile:DMWindowStatePath()];
@@ -3504,13 +3520,13 @@ static void DMRestoreWindows(int attempt) {
         DMMSWRecordsBeforeRestore(savedApps);   // (before their windows are made: one of another desktop is away from its first frame, DMMSWNewStage)
     }
     if (!wins.count) { gWindowSaveOn = YES; return; }
-    // a start that ended during the last restore skips it once (a crash loop must not repeat itself)
-    struct stat st;
-    if (stat("/tmp/macstatusbar-restore-guard", &st) == 0 && difftime(time(NULL), st.st_mtime) < 60.0) {
-        DMLog(@"[restore] skipped: the previous start ended during a restore");
-        unlink("/tmp/macstatusbar-restore-guard"); gWindowSaveOn = YES; return;
+    // a start that crashed during the last restore skips it once (a crash loop must not repeat itself)
+    if (says == MSBDRestoreSkip) {
+        DMLog(@"[restore] skipped: the previous start crashed during a restore, or ended in one twice in a row");
+        unlink(MSBD_RESTORE_MARK); gWindowSaveOn = YES; return;
     }
-    FILE *g = fopen("/tmp/macstatusbar-restore-guard", "w"); if (g) fclose(g);
+    if (ends >= 0) DMLog(@"[restore] the previous start ended during a restore, but without a crash (a respring): the windows are brought back again");
+    MSBDRestoreMarkWrite(MSBD_RESTORE_MARK, ends + 1);
     gRestoringWindows = YES;
     gRestorePlan = [NSMutableDictionary dictionary]; gRestorePlaced = nil; gRestorePending = 0; gRestoreAskedFirst = 0; gRestoreLastAppeared = 0;
     gRestoreRefitTop = DMRefitTopWanted(1);   // (1.7.2 item 9)
@@ -3529,7 +3545,7 @@ static void DMRestoreWindows(int attempt) {
         if (DMDockRoomChangedSinceSave()) DMLog([NSString stringWithFormat:@"[restore] the windows were placed with the Dock %@, it %@ now: each one in a layout comes back in that layout of the desktop as it is",
                                                  gDMWindowsRoomPending ? @"hiding itself" : @"shown", gDMWindowsRoomPending ? @"shows" : @"hides itself"]);
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gRestoringWindows) { gRestoringWindows = NO; gWindowSaveOn = YES; gDMWindowsRoomPending = -1; unlink("/tmp/macstatusbar-restore-guard"); DMLog(@"[restore] gave up after 120 s"); DMRestoreUnveilAll(@"the restore gave up"); } });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(120.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gRestoringWindows) { gRestoringWindows = NO; gWindowSaveOn = YES; gDMWindowsRoomPending = -1; unlink(MSBD_RESTORE_MARK); DMLog(@"[restore] gave up after 120 s"); DMRestoreUnveilAll(@"the restore gave up"); } });
     DMRestoreStep(wins, 0, state, 0);
 }
 // LIVE-REPORTED BUG (2026-09-23): a menu left open across a real device rotation can keep showing the PREVIOUS orientation's turn until it is

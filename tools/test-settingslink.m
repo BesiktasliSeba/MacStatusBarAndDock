@@ -163,6 +163,23 @@ int main(void) {
         checks++; if (MSBDSettingsLinkAction(NO, NO, NO, NO, NO, 4) != MSBDSettingsLinkWait) { fails++; printf("FAIL non-SM full-screen link waiting for front at attempt 4\n"); }
         checks++; if (MSBDSettingsLinkAction(NO, NO, YES, NO, NO, 4) != MSBDSettingsLinkOpenNow) { fails++; printf("FAIL non-SM full-screen link once front at attempt 4 must open now\n"); }
     }
+    @autoreleasepool {   // (1.9.5) Settings > Displays: its own row while a display is connected, else by way of the Desktop page; old links and search results too
+        NSArray<NSArray<NSString *> *> *cases = @[
+            @[@"prefs:root=MAC_DISPLAYS", @"prefs:root=MAC_DISPLAYS", @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS"],
+            @[@"prefs:root=MAC_DESKTOP#DISPLAY_SETTINGS", @"prefs:root=MAC_DISPLAYS#DISPLAY_SETTINGS", @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS#DISPLAY_SETTINGS"],
+            @[@"prefs:root=MAC_DESKTOP#DISPLAYS_GROUP", @"prefs:root=MAC_DISPLAYS", @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS"],
+            @[@"prefs:root=MAC_DESKTOP#MAC_DISPLAYS", @"prefs:root=MAC_DISPLAYS", @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS"],
+            @[@"prefs:root=MAC_DESKTOP#EXTEND_DISPLAY_15", @"prefs:root=MAC_DISPLAYS#EXTEND_DISPLAY_15", @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS#EXTEND_DISPLAY_15"],
+            @[@"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS", @"prefs:root=MAC_DISPLAYS", @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS"],
+            @[@"prefs:root=MAC_DESKTOP", @"prefs:root=MAC_DESKTOP", @"prefs:root=MAC_DESKTOP"],
+            @[@"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE", @"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE", @"prefs:root=MAC_DESKTOP#DESKTOP_ICON_SIZE"],
+            @[@"prefs:root=MAC_STATUS_BAR#Displays", @"prefs:root=MAC_STATUS_BAR#Displays", @"prefs:root=MAC_STATUS_BAR#Displays"] ];
+        for (NSArray<NSString *> *c in cases) for (int there = 1; there >= 0; there--) {
+            NSString *got = MSBDDisplaysLink(c[0], there), *want = c[there ? 1 : 2];
+            checks++; if (![got isEqualToString:want]) { fails++; printf("FAIL displays: %s with%s a display -> %s, not %s\n", c[0].UTF8String, there ? "" : "out", got.UTF8String, want.UTF8String); }
+            checks++; if (![MSBDDisplaysLink(got, there) isEqualToString:got]) { fails++; printf("FAIL displays: %s asked twice changes again\n", got.UTF8String); }
+        }
+    }
     printf("%d checks, %d failed\n", checks, fails);
     return fails ? 1 : 0;
 }

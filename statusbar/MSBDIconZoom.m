@@ -82,6 +82,30 @@ static id (*o_IZManagerFirst)(id, SEL, id, NSUInteger);
 static id IZManagerFirst(id self, SEL _cmd, id icon, NSUInteger options) { return IZAskPlace(icon, ^id(id i) { return o_IZManagerFirst(self, _cmd, i, options); }); }
 static id (*o_IZDockFirst)(id, SEL, id, NSUInteger);
 static id IZDockFirst(id self, SEL _cmd, id icon, NSUInteger options) { return IZAskPlace(icon, ^id(id i) { return o_IZDockFirst(self, _cmd, i, options); }); }
+// On another display no place is named to its Dock: its own question goes through a set of the Dock's two places, and with their names the recents come out
+// first (read on 15.6.1-18.5, the set's order computed). An app kept in the Dock that is new in the recents after a reload grew out of the copy there, though
+// the kept icon was tapped. So the places iPadOS has for this launch go first -- the tapped one is the first of them --, then the kept icons, then the rest.
+static NSArray *gIZPlaces;   // (this lookup's places)
+static id (*o_IZPlacesFor)(id, SEL, long);
+static id IZPlacesFor(id self, SEL _cmd, long source) {
+    id places = o_IZPlacesFor(self, _cmd, source);
+    if (gIZLooking && [NSThread isMainThread]) gIZPlaces = [places isKindOfClass:[NSArray class]] ? places : nil;
+    return places;
+}
+static id IZGet(id o, const char *sel);
+static id (*o_IZDockAny)(id, SEL, id);
+static id IZDockAny(id self, SEL _cmd, id icon) {
+    SEL in = NSSelectorFromString(@"iconViewForIcon:location:");
+    if (gIZLooking && [NSThread isMainThread]) {
+        id kept = IZGet(self, "userIconLocation");
+        for (id place in [gIZPlaces ?: @[] arrayByAddingObjectsFromArray:kept ? @[kept] : @[]]) {
+            id view = ((id (*)(id, SEL, id, id))objc_msgSend)(self, in, icon, place);   // (IZDockView: the icon of before too)
+            if (view) return view;
+        }
+    }
+    return o_IZDockAny(self, _cmd, icon);
+}
+// (The App Library on another display needs nothing here: iPadOS starts to put it away before it looks for the icon, and never asks it. Seen on 16.6.)
 // A name the model no longer knows (an app's second icon): its newest object of before.
 static id (*o_IZModelIcon)(id, SEL, id);
 static id IZModelIcon(id self, SEL _cmd, id name) {
@@ -113,7 +137,7 @@ static id IZIconView(id self, SEL _cmd, id item, BOOL *visible) {
     if (gIZLooking || ![NSThread isMainThread]) return o_IZIconView(self, _cmd, item, visible);
     id view = nil;
     gIZLooking = gIZEarlier != nil;
-    @try { view = o_IZIconView(self, _cmd, item, visible); } @finally { gIZLooking = NO; }
+    @try { view = o_IZIconView(self, _cmd, item, visible); } @finally { gIZLooking = NO; gIZPlaces = nil; }
     if (view && visible && !*visible && IZStoodAlready(self, view, item)) *visible = YES;
     return view;
 }
@@ -137,6 +161,8 @@ HIDDEN void MSBDIconZoomInit(void) {
     if (ok) {   // (each of these for itself: without one the rest stays as it is)
         IZHook("SBHIconManager", "firstIconViewForIcon:options:", "@32@0:8@16Q24", (IMP)IZManagerFirst, (IMP *)&o_IZManagerFirst);
         IZHook("SBFloatingDockViewController", "firstIconViewForIcon:options:", "@32@0:8@16Q24", (IMP)IZDockFirst, (IMP *)&o_IZDockFirst);
+        IZHook("SBFluidSwitcherViewController", "_iconLocationsForActivationSource:", "@24@0:8q16", (IMP)IZPlacesFor, (IMP *)&o_IZPlacesFor);
+        IZHook("SBFloatingDockViewController", "firstIconViewForIcon:", "@24@0:8@16", (IMP)IZDockAny, (IMP *)&o_IZDockAny);
         IZHook("SBHIconModel", "leafIconForIdentifier:", "@24@0:8@16", (IMP)IZModelIcon, (IMP *)&o_IZModelIcon);
         [[NSNotificationCenter defaultCenter] addObserverForName:@"SBIconModelWillReloadIconsNotification" object:nil queue:nil usingBlock:^(NSNotification *n) { IZWillReload(n); }];
     }

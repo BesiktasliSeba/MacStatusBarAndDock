@@ -33,7 +33,10 @@ static uint32_t TNotifyPost(const char *name) { [gPosted addObject:@(name)]; ret
 #define CFPreferencesSetValue TSetValue
 #define notify_post TNotifyPost
 
+static BOOL gTestOwnOut; static int gTestOwnAgain;   // (TweakSearch.x's two answers, tools/test-indexguard.sh)
 #import "macsettings/AppleAppRows.m"
+BOOL MTSGuardLeftOwnOut(void) { return gTestOwnOut; }
+void MTSGuardOwnAgain(void) { gTestOwnAgain++; gTestOwnOut = NO; }
 
 #undef notify_post
 static int gN, gFail;
@@ -208,6 +211,33 @@ int main(void) {
         Expect(gPrefs[@"com.besiktasliseba.macsettings"][@"sidebarSearch"] == (__bridge id)kCFBooleanFalse && [gPosted containsObject:@"com.besiktasliseba.macsettings/searchChanged"]
                && [[Find(w, @"SEARCH_TWEAK_SETTINGS") propertyForKey:@"enabled"] isEqual:@NO],
                @"Search Field in Settings switched off on the page: stored false, its notification posted, Show Tweak Settings in Search greyed at once");
+
+        // 1.9.5: what the guard of the tweak settings' list switched off is said first in the group's footer, only while it is off
+        NSString *(^Foot)(PSListController *) = ^NSString *(PSListController *p) { return [Find(p, @"MSBD_SETTINGS_SEARCH_GROUP") propertyForKey:@"footerText"]; };
+        id (^PrefsOf)(PSListController *) = ^id(PSListController *p) { return objc_getAssociatedObject(p, kAARPrefsKey); };
+        gPrefs[@"com.besiktasliseba.macsettings"] = [NSMutableDictionary dictionary];
+        PSListController *y = Page("PSGGeneralController", GeneralRows());
+        Specifiers(y); Spin(0.05);
+        NSString *plain = Foot(y);
+        Expect([plain hasPrefix:@"Search Field in Settings puts"] && [plain hasSuffix:@"own settings are always found."], @"the group's footer with nothing switched off by the guard: as ever");
+        gPrefs[@"com.besiktasliseba.macsettings"][@"tweakIndexGuardOff"] = @3;
+        [y viewWillAppear:NO]; Spin(0.6);
+        Expect([Foot(y) isEqual:[@MSBD_INDEX_SEARCH_TEXT "\n\n" stringByAppendingString:plain]] && Count(y, @"MSBD_SETTINGS_SEARCH_GROUP") == 1 && Count(y, @"SEARCH_TWEAK_SETTINGS") == 1
+               && [y->_specs indexOfObject:Find(y, @"MSBD_SETTINGS_SEARCH_GROUP")] + 3 == [y->_specs indexOfObject:Find(y, @"RESET_GROUP")],
+               @"Show Tweak Settings in Search switched off by the guard: the footer says so first when the page comes up, our rows once, in their place");
+        ((void (*)(id, SEL, id, id))objc_msgSend)(PrefsOf(y), @selector(setPreferenceValue:specifier:), @YES, Find(y, @"SEARCH_TWEAK_SETTINGS"));
+        BOOL still = Count(y, @"SEARCH_TWEAK_SETTINGS") == 1 && ![Foot(y) isEqual:plain]; MSBDIndexGuardFollow(); Spin(0.6);   // (TweakSearch.x follows the switch's notification)
+        Expect(still && [Foot(y) isEqual:plain] && Count(y, @"SEARCH_TWEAK_SETTINGS") == 1, @"  ... switched on again there: the line goes once the switch has moved");
+        int inserts = gInserts;
+        ((void (*)(id, SEL, id, id))objc_msgSend)(PrefsOf(y), @selector(setPreferenceValue:specifier:), @NO, Find(y, @"SEARCH_TWEAK_SETTINGS")); Spin(0.6);
+        Expect(gInserts > inserts ? NO : gPrefs[@"com.besiktasliseba.macsettings"][@"sidebarTweaks"] == (__bridge id)kCFBooleanFalse, @"  ... an ordinary switch changes nothing else on the page");
+        gPrefs[@"com.besiktasliseba.macsettings"] = [NSMutableDictionary dictionary]; gTestOwnOut = YES;
+        [y viewWillAppear:NO]; Spin(0.6);
+        Expect([Foot(y) hasPrefix:@MSBD_INDEX_OWN_TEXT] && ![Foot(y) containsString:@"always found"], @"our own settings left out by the guard: said first, and not that they are always found");
+        ((void (*)(id, SEL, id, id))objc_msgSend)(PrefsOf(y), @selector(setPreferenceValue:specifier:), @NO, Find(y, @"MSBD_SIDEBAR_SEARCH")); Spin(0.6);
+        BOOL notYet = gTestOwnAgain == 0 && [Foot(y) hasPrefix:@MSBD_INDEX_OWN_TEXT];
+        ((void (*)(id, SEL, id, id))objc_msgSend)(PrefsOf(y), @selector(setPreferenceValue:specifier:), @YES, Find(y, @"MSBD_SIDEBAR_SEARCH")); Spin(0.6);
+        Expect(notYet && gTestOwnAgain == 1 && [Foot(y) isEqual:plain], @"  ... Search Field in Settings off and on: tried again, the line gone");
 
         // 305-F6 (2): MacStatusBar switched off while Settings runs: no rows of ours on a page opened then, and taken out of one coming back
         gAARTestBarLine = NO;

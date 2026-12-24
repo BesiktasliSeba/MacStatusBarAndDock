@@ -1022,7 +1022,7 @@ static BOOL DMSurfaceWindowForApp(NSString *bundleID) {
     if (DMMSWLaunchSwitches(bundleID)) return YES;   // (its window, or its full-screen app, is on another desktop: that desktop comes, as on a Mac)
     if (DMActiveEngine() == DMEngineZetsu) {   // a Zetsu window: shown again if we minimized it, brought to the front (over a full-screen app if needed)
         UIWindow *zw = DMZetsuWindowFor(bundleID);
-        if (!zw || [objc_getAssociatedObject(zw, kStageClosingKey) boolValue]) return NO;
+        if (!zw || [objc_getAssociatedObject(zw, kStageClosingKey) boolValue] || MSBDMemoryLaunchWaits(bundleID)) return NO;   // (or its app's quit is under way: as Aerial's, below)
         DMLog([NSString stringWithFormat:@"[zetsu] launch of %@ turned into showing its window (minimized %d)", bundleID, DMStageMinimized(zw)]);
         if (DMFrontApp()) gWindowsPinnedForward = YES;
         gFullScreenActivatedBundle = nil;   // (opening an app makes it the status bar's app, as on a Mac, even when its window was already on top)
@@ -1034,8 +1034,9 @@ static BOOL DMSurfaceWindowForApp(NSString *bundleID) {
     if (DMActiveEngine() == DMEngineAerial) {   // an Aerial stage: un-minimize it and bring it to the front (over a full-screen app if needed)
         UIView *stage = DMStageForBundle(bundleID);
         // (a window on its way out -- closed, or the green button's way to full screen: the launch goes on as a launch, as Zetsu's and MilkyWay4's
-        //  branches have it; "showing" it swallowed the tap while it went)
-        if (!stage || [objc_getAssociatedObject(stage, kStageClosingKey) boolValue]) return NO;
+        //  branches have it; "showing" it swallowed the tap while it went. The same for the window of an app whose quit is still under way, not
+        //  marked as closing yet: the App Switcher's swipe up, the red light's first 0.3 s. The launch then waits for that end, DMAerialTrigger)
+        if (!stage || [objc_getAssociatedObject(stage, kStageClosingKey) boolValue] || MSBDWin_DMAppIsEnding(bundleID)) return NO;
         BOOL minimized = DMStageMinimized(stage);
         DMLog([NSString stringWithFormat:@"[lights] launch of %@ turned into showing its Aerial stage (minimized %d)", bundleID, minimized]);
         if (DMFrontApp()) gWindowsPinnedForward = YES;
@@ -1561,6 +1562,7 @@ static void DMZetsuAskWhenClosed(NSString *bundleID) {
 }
 static void DMZetsuLaunch(NSString *bundleID) {
     if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372d: its profile was last used with a newer web engine)
+    if (MSBDMemoryHoldLaunch(bundleID, ^{ DMLaunchIntoTile(bundleID, DMNewWindowFrame()); })) return;   // (quit a moment ago: asked once that process has ended)
     if (DMAppNeedsFullScreen(bundleID)) {
         DMLog([NSString stringWithFormat:@"[fullscreenonly] %@ cannot live in a window: opened full screen instead of a Zetsu window", bundleID]);
         dispatch_async(dispatch_get_main_queue(), ^{ DMOpenFullScreen(bundleID); });
@@ -4174,9 +4176,13 @@ static void DMResetSceneFrameForBundle(NSString *bundleID) {
         // (1.9.5: its window went away before the app's scene came -- opened while its last process was still ending, or closed as it started. The
         //  engine still sends that window's frame to the scene when it comes, and with no window there nothing turns it: the app laid itself out 668
         //  points wide, the window's height, and stays so in full screen, black beside it (iPadOS 15.6.1, landscape). So the full screen is kept for
-        //  the scene to come, by the guard a window we close has anyway; a new window of the app ends it. Kill switch: /tmp/msb-nofullowed)
-        if (gAerialFlavor == 5 && !DMTestFlag("/tmp/msb-nofullowed")) { gFullFrameGuardBundle = [bundleID copy]; gFullFrameGuardUntil = CACurrentMediaTime() + 3.0; }
-        DMLog([NSString stringWithFormat:@"[aerial] no scene known for %@, cannot give the screen back%@", bundleID, gAerialFlavor == 5 ? @" now: kept for the one to come" : @""]);
+        //  the scene to come, by the guard a window we close has anyway; a new window of the app ends it. Only while there is a scene to come: its
+        //  process is there or starting (pid -1) and not on its way out -- an app that was quit, opened in Split View next, keeps its half --
+        //  and never out of the hands of another app that still needs the guard. Kill switch: /tmp/msb-nofullowed)
+        BOOL taken = gFullFrameGuardBundle.length && ![gFullFrameGuardBundle isEqualToString:bundleID] && CACurrentMediaTime() < gFullFrameGuardUntil;
+        BOOL comes = MSBDCoreAppPid(bundleID) != 0 && !MSBDWin_DMAppIsEnding(bundleID);
+        if (gAerialFlavor == 5 && comes && !taken && !DMTestFlag("/tmp/msb-nofullowed")) { gFullFrameGuardBundle = [bundleID copy]; gFullFrameGuardUntil = CACurrentMediaTime() + 3.0; }
+        DMLog([NSString stringWithFormat:@"[aerial] no scene known for %@, cannot give the screen back%@", bundleID, gAerialFlavor == 5 && comes && !taken ? @" now: kept for the one to come" : @""]);
         return;
     }
     CGSize screen = [UIScreen mainScreen].bounds.size;
@@ -5930,6 +5936,7 @@ static NSString *DMIconViewApp(id iconView) {
         }
         extern BOOL DMAerialWarmStartIfNeeded(NSString *bundleID);
         extern BOOL DMAerialNeedsWarmStartFlag(NSString *bundleID);
+        if (MSBDMemoryOpenIsHeld(bundleID)) { if (library) DMDismissLibraryForWindow(tapped); return; }   // (tapped again while its open waits for the end of its quit: asked once)
         NSString *leftB = nil, *rightB = nil;
         if (!DMAerialNeedsWarmStartFlag(bundleID) && DMThirdWindowSides(bundleID, &leftB, &rightB)) {   // the third window: which side first, then the launch
             NSString *b = [bundleID copy];

@@ -934,6 +934,7 @@ static double StateDouble(NSString *k) { return [gState[k] respondsToSelector:@s
 
 // ---- the decision, applied
 static int gPrev = kMSBDChargeAllow, gRunning = 1;
+static double gIdleSince;   // (a start loop: idle since then, MSBDChargeLoopOver)
 static double gActionSince, gLastPulse, gCutSeenSince, gFullSince, gLastLoggedFull;
 static BOOL gHoldPulsed, gCutPulsed;           // the self-checks' one raise-and-let-go per episode (a second would not help: something else is the cause)
 // Why iPad is not charging on the adapter (1.8.8.1 BATTWHY, common/ChargeWhy.h), published with the state for Settings' footer: how long the
@@ -1131,6 +1132,7 @@ static void Evaluate(NSString *why) { @autoreleasepool {   // (run-loop callback
     gLastEvalAt = now;
     if (MSBDChargeStopping(gStopAsked, now)) { LetGoForStop(NO); return; }   // (about to be stopped: nothing raised again)
     if (gStopAsked > 0) { gStopAsked = 0; Log(@"still running 2 minutes after --stop (the package step failed?): back at work"); }
+    if (!gRunning && MSBDChargeLoopOver(gIdleSince, now)) { gRunning = 1; gIdleSince = 0; Log(@"an hour without another start: back at work"); }
     if (!b) { SetTimer(1); HoldOff(); gNoChargeSince = 0; gStayAwakePaused = NO; CutOff(now); StayAwakeOff(); BattServiceWatch(NO); Publish(0); return; }
     int soc = BatterySoc(b), isCharging = Int(b, @"IsCharging") == 1, full = Int(b, @"FullyCharged") == 1, amp = Int(b, @"Amperage");
     int raw = Int(b, @"AppleRawExternalConnected") == 1;
@@ -1763,6 +1765,10 @@ int main(int argc, char **argv) {
             BOOL jobRuns = !JobLockTake();
             for (int i = 0; jobRuns && i < 20; i++) { usleep(100000); jobRuns = !JobLockTake(); }
             ResetCharging(@"--reset", YES, jobRuns);
+            if (!jobRuns) {   // (the package restarts the job: no start loop, common/ChargeLimit.h MSBDChargeStartLoop)
+                NSMutableDictionary *st = [NSMutableDictionary dictionaryWithContentsOfFile:@kStateFile];
+                if (st[@"starts"]) { [st removeObjectForKey:@"starts"]; [st writeToFile:@kStateFile atomically:YES]; }
+            }
             int socLeft = 0;
             NSUInteger kept = SocKeptCount([NSDictionary dictionaryWithContentsOfFile:@kStateFile]);
             if (SocQueryOurs(&socLeft) && socLeft) {
@@ -1906,7 +1912,7 @@ int main(int argc, char **argv) {
         SaveState();
         double times[8] = {0}; int n = 0;
         for (id s in starts) if (n < 8) times[n++] = [s doubleValue];
-        if (MSBDChargeStartLoop(times, n, now)) { gRunning = 0; Log(@"started %d times in 10 minutes: holding nothing in this run", n); }
+        if (MSBDChargeStartLoop(times, n, now)) { gRunning = 0; gIdleSince = now; Log(@"started %d times in 10 minutes: holding nothing for an hour", n); }
         // the hold on this iPad: iPadOS's own charge limit where powerd offers it (an SMC iPad whose SMC has CHLS: the A12Z on 18), else as before
         gSoc = 0; gSocWant = -1;
         if (gBattery && !gPMU && SocQueryOurs(NULL)) gSoc = 1;

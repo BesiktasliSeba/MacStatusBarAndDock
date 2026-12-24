@@ -105,6 +105,48 @@ int main(void) {
            && !MSBDWebAppEngineHoldsForeground(&(MSBDWebAppFacts){ hidden, 4321, NO, kMSBDWAWindowsHidden, 0, 1, NO, 0 })
            && !MSBDWebAppEngineHoldsForeground(&(MSBDWebAppFacts){ hidden, 4321, YES, kMSBDWAWindowsNone, 0, 1, NO, 0 }));
 
+        // 529: nothing is ended while the iPad is locked, and that time does not count; a memory warning goes first
+        {
+            MSBDWebAppFacts f = { hidden, 4321, NO, kMSBDWAWindowsNone, 0, 0, NO, 0, YES, NO, 0 };
+            ok("locked, hidden for hours: not ended, decided after the unlock, no timer", MSBDWebAppUnloadVerdictFor(&f, t0 + 36000, after, NO, &due, &why) == MSBDWAUnloadAfterUnlock && due == 0 && strstr(why, "locked"));
+            ok("locked, hidden 1 min: no timer either", MSBDWebAppUnloadVerdictFor(&f, t0 + 60, after, NO, &due, NULL) == MSBDWAUnloadAfterUnlock && due == 0);
+            ok("locked, memory warning: as before, 30 s", MSBDWebAppUnloadVerdictFor(&f, t0 + 31, after, YES, NULL, NULL) == MSBDWAUnloadNow && MSBDWebAppUnloadVerdictFor(&f, t0 + 10, after, YES, &due, NULL) == MSBDWAUnloadLater && due == t0 + 30);
+            f.memoryShort = YES;
+            ok("locked, memory short without a warning: one that is due goes", MSBDWebAppUnloadVerdictFor(&f, t0 + 1300, after, NO, NULL, &why) == MSBDWAUnloadNow && strstr(why, "hidden long enough"));
+            {   // (SpringBoard's own order: a look; Later = the next look 1 s after its time; the time spent locked is told at each look. Hidden, and locked 1,196 s later)
+                double lockedAt = t0 + 1196, t = lockedAt; int looks = 0; MSBDWAUnloadVerdict v = MSBDWAUnloadNo;
+                while (t < lockedAt + 7200 && looks < 5000) { f.lockedFor = MSBDWebAppLockedSince(t0, lockedAt, t); looks++; v = MSBDWebAppUnloadVerdictFor(&f, t, after, NO, &due, NULL); if (v != MSBDWAUnloadLater) break; t = MAX(t + 1, due + 1); }
+                ok("locked for 2 hours, memory short, 4 s before its time: one look, the next after the unlock", looks == 1 && v == MSBDWAUnloadAfterUnlock && due == 0);
+                if (looks != 1) printf("      %d looks\n", looks);
+                f.lockedFor = 0;
+            }
+            f.locked = NO; f.cover = YES;
+            ok("under the Cover Sheet, memory short: one that is due goes", MSBDWebAppUnloadVerdictFor(&f, t0 + 1300, after, NO, NULL, NULL) == MSBDWAUnloadNow);
+            f.locked = YES; f.cover = NO; f.memoryShort = NO;
+            f.recordKeep = YES;
+            ok("locked, Keep Running: never, not held", MSBDWebAppUnloadVerdictFor(&f, t0 + 36000, after, NO, NULL, NULL) == MSBDWAUnloadNo);
+            f.recordKeep = NO; f.nowPlaying = kMSBDWANowPlayingPlaying;
+            ok("locked with music on: looked at again in 5 min, as before", MSBDWebAppUnloadVerdictFor(&f, t0 + 36000, after, NO, &due, NULL) == MSBDWAUnloadLater && due == t0 + 36300);
+            f.nowPlaying = 0; f.locked = NO; f.cover = YES;
+            ok("under the Cover Sheet: due, but not ended; again in 30 s", MSBDWebAppUnloadVerdictFor(&f, t0 + 1300, after, NO, &due, &why) == MSBDWAUnloadLater && due == t0 + 1330 && strstr(why, "Cover Sheet"));
+            ok("under the Cover Sheet, not due yet: its own time", MSBDWebAppUnloadVerdictFor(&f, t0 + 1000, after, NO, &due, NULL) == MSBDWAUnloadLater && due == t0 + 1200);
+            ok("under the Cover Sheet, memory warning: now", MSBDWebAppUnloadVerdictFor(&f, t0 + 31, after, YES, NULL, NULL) == MSBDWAUnloadNow);
+            f.cover = NO; f.lockedFor = 28800;   // (hidden 5 min, locked for 8 hours, unlocked)
+            ok("unlocked after 8 hours: the time counts on, 15 of 20 min are left", MSBDWebAppUnloadVerdictFor(&f, t0 + 300 + 28800, after, NO, &due, NULL) == MSBDWAUnloadLater && due == t0 + 28800 + 1200);
+            ok("and then it goes", MSBDWebAppUnloadVerdictFor(&f, t0 + 28800 + 1200, after, NO, NULL, NULL) == MSBDWAUnloadNow);
+            ok("a memory warning does not wait for the locked time", MSBDWebAppUnloadVerdictFor(&f, t0 + 60, after, YES, NULL, NULL) == MSBDWAUnloadNow);
+            ok("the locked part of the time: before, after and without the hide", MSBDWebAppLockedSince(100, 150, 400) == 250 && MSBDWebAppLockedSince(100, 50, 400) == 300 && MSBDWebAppLockedSince(500, 50, 400) == 0
+               && MSBDWebAppLockedSince(100, 0, 400) == 0 && MSBDWebAppLockedSince(0, 50, 400) == 0);
+            NSString *a = @"local.webapp.aaaaaaaaaaaaaaaa", *b = @"local.webapp.bbbbbbbbbbbbbbbb", *c = @"local.webapp.cccccccccccccccc";
+            NSDictionary *one = MSBDWebAppLockOver(nil, @{ a: @100, b: @0, c: @160 }, 150, 400);      // (a hid before the lock, c after it, b is shown)
+            ok("a lock is over: kept for the hidden ones", [one isEqual:(@{ a: @[@100, @250], c: @[@160, @240] })]);
+            NSDictionary *two = MSBDWebAppLockOver(one, @{ a: @100, c: @450 }, 500, 600);             // (c was shown and hid again)
+            ok("a second lock adds up for the same hide, and starts anew for another", [two isEqual:(@{ a: @[@100, @350], c: @[@450, @100] })]);
+            ok("locked for: what is kept and the lock that lasts; another hide has nothing", MSBDWebAppLockedFor(two, a, 100, 700, 710) == 360 && MSBDWebAppLockedFor(two, a, 100, 0, 710) == 350
+               && MSBDWebAppLockedFor(two, a, 101, 0, 710) == 0 && MSBDWebAppLockedFor(two, b, 100, 0, 710) == 0);
+            ok("a web app that has ended is forgotten", MSBDWebAppLockOver(two, @{}, 700, 800).count == 0);
+        }
+
         // the memory warning's order: hidden longest first, then by id
         NSArray *order = MSBDWebAppPressureOrder(@[ @{ @"id": @"local.webapp.cccccccccccccccc", @"since": @300 }, @{ @"id": @"local.webapp.aaaaaaaaaaaaaaaa", @"since": @100 },
                                                    @{ @"id": @"local.webapp.bbbbbbbbbbbbbbbb", @"since": @300 }, @{ @"since": @50 } ]);

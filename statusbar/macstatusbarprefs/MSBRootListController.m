@@ -3,11 +3,6 @@
 #import <objc/runtime.h>
 #import <dlfcn.h>
 #import <notify.h>
-#include "../../common/Ext15Engine.h"   // (the engine word, for the Extend to External Display switch)
-#include "../../common/PointerCross.h"   // (Arrangement: its key and its four words)
-#if MSBD_EXT15
-#include "../../common/TVDesktopScale.h"   // (... and the desktop's sizes, Larger Text ... More Space)
-#endif
 #import <unistd.h>
 #import <objc/message.h>
 #import <sys/sysctl.h>
@@ -40,9 +35,10 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 #import "../../common/ChoicePage.h"   // (1.8.0: what each row of a choice page shows -- Window Engine, Control Center Style, Banner Style)
 #import "../../common/BannerStyleNow.h"   // (Banner Style, 1.8.0 item 2: the rule and what it is given -- Mac, iPadOS or Destra)
 #import "../../common/WindowSize.h"   // (Window Size, 1.8.0 item 4: the stored text read as SpringBoard reads it; Default is never written)
-#import "../../common/DisplayRowStore.h"   // (Settings > Desktop > Displays, 1.8.7: the displays SpringBoard remembers, their rows and the one writer of a display's change)
 #import "../../common/CCLayout.h"   // (Control Center Size, 1.8.0: the slider's value never set -- ours 1, BigSurCenter's 0.82 -- as SpringBoard reads it)
 #import "../../common/LockFirstPageRule.h"   // (Fix View to First Page and the desktop View menu's Settings sync, 1.8.9.4)
+#import "../../common/SpotlightGuard.h"   // (1.9.5: the line under the Spotlight switches while SpringBoard's guard has them off)
+#import "../../common/IndexGuard.h"       // (1.9.5: the same for Tweak Settings Pages, switched off by Settings' own guard)
 #include "../../common/ShowResizeHandlesRule.h"   // (Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, 1.8.9.5)
 #include "../HomeAway.h"   // (Home Minimizes Windows + Adapt to Trackpad & Mouse row rules, 1.8.9.6 H68: DMHomeAwayRowFor, DMHomeAdaptRowFor)
 #import "../../common/InputDevices.h"   // (... with the trackpad or mouse SpringBoard publishes: MSBDPointerAttached, MSBD_POINTER_CHANGED)
@@ -575,6 +571,7 @@ static NSMutableArray *MSBComposeGroupFooters(NSArray *specs);   // (1.8.6: the 
 - (void)msb_updateHomeRows:(BOOL)reload;
 - (void)msb_updateHomeShownRow:(BOOL)reload;
 - (void)msb_openWebAppsPage:(int)attempt;
+- (void)msb_openDisplaysPage:(int)attempt;
 @end
 // The Windows & Multitasking row is in Settings' list next to ours (StatusBarSettingsRow.x: the sidebar on 15-17, General's group on 18). Where it is
 // not -- the row tweak not loaded, or Settings' list not as expected, so this page came from PreferenceLoader's entry --, a link to that page takes
@@ -610,6 +607,7 @@ static BOOL MSBFinderStored(void) { return MSBDFinderStored(); }   // (as Spring
 
 @implementation MSBRootListController {
 	int _msbConsentToken, _msbSMOnToken;   // (Stage Manager's state and the consent answers, followed while the page exists)
+	int _msbSpotGuardToken;   // (the Status Bar page: SpringBoard's guard just switched our additions to Spotlight off, SpotlightGuard.h)
 	NSMutableArray *_msbApplePages;   // (the Windows & Multitasking page: Apple's pages whose rows it shows, never shown themselves -- AppleMultitasking.h)
 	BOOL _msbPrewarmShown;   // (the Windows & Multitasking page: whether the prewarm block was armed when the list was built -- msb_prewarmMaybeChanged)
 	BOOL _msbTailspinShown;   // (... and whether the root helper found Keep Tailspin Off doing something then -- the same)
@@ -633,15 +631,17 @@ MSBD_LINE_SWITCH_METHODS
 // Manager follow at once, while the page is open (logic test I1).
 - (void)viewDidLoad {
 	[super viewDidLoad];
-	if (!MSBStageManagerAvailable()) return;
 	__weak MSBRootListController *weakSelf = self;
 	void (^follow)(int) = ^(int t) { MSBRootListController *me = weakSelf; if (!me) return; me->_specifiers = nil; [me reloadSpecifiers]; };
+	if ([self msb_rootPage]) notify_register_dispatch(MSBD_SPOT_GUARD_NOTIFY, &_msbSpotGuardToken, dispatch_get_main_queue(), follow);
+	if (!MSBStageManagerAvailable()) return;
 	notify_register_dispatch("com.besiktasliseba.macstatusbar.smconsent", &_msbConsentToken, dispatch_get_main_queue(), follow);
 	notify_register_dispatch("com.besiktasliseba.macstatusbar.smon", &_msbSMOnToken, dispatch_get_main_queue(), follow);
 }
 - (void)dealloc {
 	if (_msbConsentToken) notify_cancel(_msbConsentToken);
 	if (_msbSMOnToken) notify_cancel(_msbSMOnToken);
+	if (_msbSpotGuardToken) notify_cancel(_msbSpotGuardToken);
 }
 
 - (void)msb_stockChanged:(BOOL)on {
@@ -861,6 +861,14 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		if (completion) ((void (^)(void))completion)();
 		return;
 	}
+	// (1.9.5: the display settings have a page of their own, whose row is in Settings' list only while a display is connected. A link to it, or an old
+	//  one to the Desktop page's Displays group, comes here when none is -- common/SettingsRoot.h MSBDDisplaysLink --: the page opens from this one)
+	if ([self msb_desktopPage] && [path isKindOfClass:[NSString class]] && ([path isEqualToString:@"MAC_DISPLAYS"] || [path hasPrefix:@"MAC_DISPLAYS#"])) {
+		__weak MSBRootListController *weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openDisplaysPage:0]; });
+		if (completion) ((void (^)(void))completion)();
+		return;
+	}
 	if ([path isEqual:@"GO_APPS"] || [path isEqual:@"WINDOW_ENGINE"]) {
 		__weak MSBRootListController *weakSelf = self;
 		dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf msb_openRowForPath:path attempt:0]; });
@@ -952,6 +960,25 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 // (StatusBarSettingsRow.x MSBDOpenWebAppsRow: the sidebar shows Web Apps); else (18: our group in General) the Web Apps page pushed from this one,
 // as its row's tap did, once the page is on screen and Settings' navigation has settled. The link's place on that page was kept for it
 // (MSBWebAppsTakeLinkPath), which the page takes when it appears.
+- (void)msb_openDisplaysPage:(int)attempt {
+	Class c = NSClassFromString(@"MSBDisplaysController");
+	UINavigationController *nav = self.navigationController;
+	UIViewController *mine = MSBSSEntryOf(self, nav);
+	if (nav && MSBSSPageIn(nav.topViewController, c)) return;   // (shown already: SpringBoard sends a link again once Settings is in front)
+	if (!self.view.window || (nav && (nav.topViewController != mine || nav.transitionCoordinator))) {
+		__weak MSBRootListController *weakSelf = self;
+		if (attempt < 16) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakSelf msb_openDisplaysPage:attempt + 1]; });
+		else MSBURLLog(@"MAC_DISPLAYS: the page did not settle: the Displays page not shown");
+		return;
+	}
+	PSSpecifier *link = [PSSpecifier preferenceSpecifierNamed:@"Displays" target:self set:NULL get:NULL detail:c cell:PSLinkCell edit:Nil];
+	link.identifier = @"MAC_DISPLAYS";
+	SEL make = NSSelectorFromString(@"controllerForSpecifier:");
+	UIViewController *page = [self respondsToSelector:make] ? ((id (*)(id, SEL, id))objc_msgSend)(self, make, link) : nil;
+	if (![page isKindOfClass:c]) { MSBURLLog(@"MAC_DISPLAYS: the Displays page not made"); return; }
+	[self showController:(PSViewController *)page animate:NO];
+	MSBURLLog([NSString stringWithFormat:@"MAC_DISPLAYS: the Displays page shown from this page (try %d)", attempt]);
+}
 - (void)msb_openWebAppsPage:(int)attempt {
 	BOOL (*openRow)(void) = (BOOL (*)(void))dlsym(RTLD_DEFAULT, "MSBDOpenWebAppsRow");
 	if (attempt == 0 && openRow && openRow()) { MSBURLLog(@"WEB_APPS: to the Web Apps row of Settings' list"); return; }
@@ -1455,6 +1482,16 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		NSString *muteBy = MSBDOtherTweakDoing(kMSBDDupMuteIcon, NO);
 		if (muteBy) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"AUDIO_GROUP"])
 			[spec setProperty:[NSString stringWithFormat:@"%@ is showing the mute icon.", muteBy] forKey:@"footerText"];
+		// The Spotlight group (1.9.5): SpringBoard's guard switched its three additions off (SpotlightGuard.h): said first in its footer, until one is on again.
+		if ([self msb_rootPage] && MSBDSpotGuardSays(kMSBBarDomain)) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"SPOTLIGHT_GROUP"]) {
+			NSString *footer = [spec propertyForKey:@"footerText"];
+			[spec setProperty:[@MSBD_SPOT_GUARD_TEXT stringByAppendingString:[footer isKindOfClass:[NSString class]] ? [@"\n\n" stringByAppendingString:footer] : @""] forKey:@"footerText"];
+		}
+		// ... and Tweak Settings Pages switched off by Settings' own guard (IndexGuard.h), until it is on again.
+		if ([self msb_rootPage] && MSBDIndexGuardOff(kMSBDIndexSpotlight)) for (PSSpecifier *spec in _specifiers) if ([spec.identifier isEqualToString:@"SPOTLIGHT_GROUP"]) {
+			NSString *footer = [spec propertyForKey:@"footerText"];
+			[spec setProperty:[@MSBD_INDEX_SPOT_TEXT stringByAppendingString:[footer isKindOfClass:[NSString class]] ? [@"\n\n" stringByAppendingString:footer] : @""] forKey:@"footerText"];
+		}
 		if (MSBStockBarStored()) {   // stock status bar: what only our status bar and windows use is hidden (Report a Problem: on Optimize Performance since 305, never hidden)
 			NSMutableArray *kept = [NSMutableArray array];
 			BOOL hiding = NO;
@@ -1932,7 +1969,20 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 		if (first) [self msb_setCornerMatchRow:YES reload:YES];   // (Match Home Screen Icons can be used now -- that row only, never the slider being dragged)
 		return;
 	}
+	NSString *key = [specifier propertyForKey:@"key"];
+	BOOL spotSaid = [key isKindOfClass:[NSString class]] && [key hasPrefix:@"spotlight"] && MSBDSpotGuardSays(kMSBBarDomain);
+	BOOL indexSaid = [key isEqual:@"spotlightTweakSettings"] && MSBDIndexGuardOff(kMSBDIndexSpotlight);
 	[super setPreferenceValue:value specifier:specifier];
+	if (indexSaid && !MSBDIndexGuardOff(kMSBDIndexSpotlight)) {   // (Tweak Settings Pages is on again: that line goes too)
+		__weak MSBRootListController *weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{ MSBRootListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
+		return;
+	}
+	if (spotSaid && !MSBDSpotGuardSays(kMSBBarDomain)) {   // (one of the three is on again: the guard's line goes, once the switch has moved)
+		__weak MSBRootListController *weakSelf = self;
+		dispatch_async(dispatch_get_main_queue(), ^{ MSBRootListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
+		return;
+	}
 	if ([[specifier propertyForKey:@"key"] isEqual:@"finderEnabled"]) {   // (the Dock shows or hides its Finder icon too)
 		notify_post("com.besiktasliseba.dockmagnification/prefsChanged");
 		if (![self msb_desktopPage]) { [self msb_updateDesktopNamesRow:YES]; return; }
@@ -2081,356 +2131,21 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 - (id)msb_appWindowSizesValue:(PSSpecifier *)spec { return MSBAppSizesRowValue(); }
 @end
 
-// ---- Settings > Desktop > Displays (1.8.7 commit 12; plans/design-1.8.7-displays.md section 6): the last group of the Desktop page lists every
-// remembered display (the registry SpringBoard writes, common/DisplayRowStore.h); a connected one opens its page (MSBDisplayListController), the same
-// rows as the Display Settings window (common/DisplayRows.h) written through the same writer; one not connected is greyed, "Not Connected", with Forget
-// This Display. With no display connected the group is greyed and says so; iPadOS 15: the rows are greyed with the mirror footer (the display mirrors
-// on every engine there). Settings has no screens: what it knows of a display is what SpringBoard wrote. The page follows the displays domain live.
-// The page's conditions, as SpringBoard reads them for its window (statusbar/DisplaySettings.h DMDispCtxFor).
-static MSBDDispCtx MSBDispCtxFor(NSDictionary *all, NSDictionary *info) {
-	MSBDOwnPages own = MSBDOwnPagesNow();
-	MSBDDispCtx c;
-	c.osMajor = (int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion;
-	c.extended = c.osMajor >= 16 && [info[@"desktop"] isKindOfClass:[NSNumber class]] && [info[@"desktop"] boolValue];
-	c.ourBar = own.barLine && !own.stockBar;
-	c.ourDock = MSBDDispStoreOurDock(own.dockLine);   // (its line on and its own switch on: as SpringBoard's window reads it, DisplayRowStore.h)
-	c.smEngine = own.stageManagerEngine;
-	c.finder = own.finder;
-	c.scales = (int)MSBDDispStoreScaleChoices(all, info, NULL).count;   // (More Space, commit 13: a choice only where iPadOS lists 2+)
-	c.release = MSBD_DISP_RELEASE;
-	return c;
-}
-// The Displays group's rows, in place of the plist's placeholder row (DISPLAY_SETTINGS, which the Settings search indexes with the group's title).
-#if MSBD_EXT15
-// The display the iPadOS 15 desktop was last built for, as SpringBoard wrote it (id, its size in pixels, the desktop's width in points); nil: none yet.
-static NSDictionary *MSBExt15Pref(CFStringRef key) {
-	CFPreferencesAppSynchronize(CFSTR("com.besiktasliseba.macstatusbar"));
-	id v = CFBridgingRelease(CFPreferencesCopyAppValue(key, CFSTR("com.besiktasliseba.macstatusbar")));
-	return [v isKindOfClass:[NSDictionary class]] ? v : nil;
-}
-#endif
-static NSArray<PSSpecifier *> *MSBDisplaysGroup(PSListController *target, PSSpecifier *group) {
-	NSDictionary *all = MSBDDispStoreAll();
-	NSArray *connected = MSBDDispStoreConnected(all), *remembered = MSBDDispStoreRemembered(all);
-	BOOL layerOn = MSBDDispStoreLayerOn(all), os15 = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16;
-	NSMutableArray *rows = [NSMutableArray array];
-	// (the displays domain's two switches first: Display Settings, and More Space where it means something -- the crash guard's targets, switched back on here)
-	PSSpecifier *master = [PSSpecifier preferenceSpecifierNamed:@MSBD_DISP_TEXT_SWITCH target:target set:@selector(msb_setDisplaySwitch:specifier:) get:@selector(msb_displaySwitch:) detail:Nil cell:PSSwitchCell edit:Nil];
-	[master setProperty:@MSBD_DISP_MASTER_KEY forKey:@"msbdSwitch"];
-	[rows addObject:master];
-	if (MSBDDispStoreScaleSwitchShown(all)) {
-		PSSpecifier *scale = [PSSpecifier preferenceSpecifierNamed:@MSBD_DISP_TEXT_SCALE_SWITCH target:target set:@selector(msb_setDisplaySwitch:specifier:) get:@selector(msb_displaySwitch:) detail:Nil cell:PSSwitchCell edit:Nil];
-		[scale setProperty:@MSBD_DISP_SCALE_SWITCH_KEY forKey:@"msbdSwitch"];
-		[scale setProperty:@"DISPLAY_MORE_SPACE" forKey:@"id"];
-		[scale setProperty:@(layerOn) forKey:@"enabled"];
-		[rows addObject:scale];
-	}
-	for (NSString *d in remembered) {
-		NSDictionary *info = MSBDDispStoreInfo(all, d);
-		BOOL on = [connected containsObject:d];
-		PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:MSBDDispStoreName(info) target:target set:NULL get:@selector(msb_displayStatus:)
-		                                                  detail:on ? NSClassFromString(@"MSBDisplayListController") : Nil cell:on ? PSLinkListCell : PSTitleValueCell edit:Nil];
-		[row setProperty:d forKey:@"msbdDisplay"];
-		[row setProperty:[@"DISPLAY_" stringByAppendingString:d] forKey:@"id"];
-		[row setProperty:@(on && layerOn && !os15) forKey:@"enabled"];
-		[rows addObject:row];
-		if (!on) {
-			PSSpecifier *forget = [PSSpecifier preferenceSpecifierNamed:@MSBD_DISP_TEXT_FORGET target:target set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
-			forget.buttonAction = @selector(msb_forgetDisplay:);
-			[forget setProperty:d forKey:@"msbdDisplay"];
-			[forget setProperty:[@"FORGET_" stringByAppendingString:d] forKey:@"id"];
-			[rows addObject:forget];
-		}
-	}
-	[master setProperty:@"DISPLAY_SETTINGS" forKey:@"id"];   // (the search's result lands on the group's first row: the switch, there with no display remembered too)
-	NSMutableString *footer = [NSMutableString stringWithString:@MSBD_DISP_TEXT_GROUP];
-	if (!layerOn) [footer setString:@MSBD_DISP_TEXT_OFF];
-	else if (os15) [footer appendFormat:@" %s", MSBD_DISP_TEXT_MIRROR];
-	else if (!connected.count) [footer appendFormat:@" %s", MSBD_DISP_TEXT_NONE];
-	const char *soon = MSBDDispSoonText((int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion);   // (1.8.8: iPadOS 15 only, its own paragraph, the switch on or off)
-	if (soon) [footer appendFormat:@"\n\n%s", soon];
-	[group setProperty:footer forKey:@"footerText"];
-#if MSBD_EXT15
-	// iPadOS 15 only: Extend to External Display, the experimental second desktop on a TV or monitor (statusbar/Ext15Desktop.m).
-	// Its rows open the Displays group and its words take the place of the footer above. Off by default.
-	// It needs the Aerial window engine (Ext15Desktop.m XExt15Allowed). SpringBoard says which engine is active in a notify word
-	// (com.besiktasliseba.ext15.engine: 1 = Aerial, 2 = another engine or windowing off, 0 = not said yet); with 2 both switches are shown
-	// disabled and the footer's first line says why. SpringBoard itself never runs the desktop then, whatever the stored value is.
-	if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15) {
-		BOOL needsAerial = NO;
-		{ int tok = 0; uint64_t st = 0;
-		  if (notify_register_check(MSBD_EXT15_ENGINE_WORD, &tok) == NOTIFY_STATUS_OK) { if (notify_get_state(tok, &st) == NOTIFY_STATUS_OK) needsAerial = MSBDExt15SwitchDisabled(st); notify_cancel(tok); } }
-		// (these first. Below them only what iPadOS 15 has use for: Display Settings and the displays it remembers have none here, every one of their
-		//  rows is greyed, so they show only while Display Settings is off, where the crash guard's step is switched back on)
-		if (layerOn) [rows removeAllObjects];
-		NSUInteger at = 0;
-		NSArray *spec = @[ @[@"Extend to External Display (Experimental)", @"extendDisplay15", @NO, layerOn ? @"DISPLAY_SETTINGS" : @"EXTEND_DISPLAY_15"],   // (the search's result lands on the group's first row)
-		                   @[@"Full-Screen Apps Fill the Display", @"extendFullScreen15", @YES, @"EXTEND_FULLSCREEN_15"] ];
-		for (NSArray *e in spec) {
-			PSSpecifier *sw = [PSSpecifier preferenceSpecifierNamed:e[0] target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:Nil cell:PSSwitchCell edit:Nil];
-			[sw setProperty:@"com.besiktasliseba.macstatusbar" forKey:@"defaults"];
-			[sw setProperty:e[1] forKey:@"key"];
-			[sw setProperty:e[2] forKey:@"default"];
-			[sw setProperty:@"com.besiktasliseba.macstatusbar/prefsChanged" forKey:@"PostNotification"];
-			[sw setProperty:e[3] forKey:@"id"];
-			if (needsAerial) [sw setProperty:@NO forKey:@"enabled"];
-			[rows insertObject:sw atIndex:at++];
-		}
-		// (Text and Window Size: how much room the desktop has on the display it was last shown on, only the sizes that display has the pixels for)
-		NSDictionary *display = MSBExt15Pref(CFSTR(MSBD_TV_DISPLAY_KEY));
-		double w = [display[@"w"] respondsToSelector:@selector(doubleValue)] ? [display[@"w"] doubleValue] : 0, h = [display[@"h"] respondsToSelector:@selector(doubleValue)] ? [display[@"h"] doubleValue] : 0;
-		NSMutableArray *values = [NSMutableArray array], *titles = [NSMutableArray array];
-		for (int i = 0; i < MSBD_TV_SIZE_COUNT; i++) { char t[64]; if (MSBDTVSizeTitle(i, w, h, t, sizeof(t))) { [values addObject:@(MSBDTVSizeAt(i))]; [titles addObject:@(t)]; } }
-		if (values.count > 1 && [display[@"id"] isKindOfClass:[NSString class]]) {
-			PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:@"Text and Window Size" target:target set:@selector(msb_setTVSize:specifier:) get:@selector(msb_tvSize:) detail:[PSListItemsController class] cell:PSLinkListCell edit:Nil];
-			[s setProperty:@"EXTEND_SIZE_15" forKey:@"id"];
-			SEL sv = NSSelectorFromString(@"setValues:titles:shortTitles:");
-			if ([s respondsToSelector:sv]) ((void (*)(id, SEL, id, id, id))objc_msgSend)(s, sv, values, titles, titles);
-			[s setProperty:values forKey:@"validValues"]; [s setProperty:titles forKey:@"validTitles"];
-			if (needsAerial) [s setProperty:@NO forKey:@"enabled"];
-			[rows insertObject:s atIndex:at++];
-		}
-		// (Arrangement, iPadOS 16's word for it: iPadOS 15 has no such setting of its own)
-		{ NSMutableArray *sides = [NSMutableArray array], *names = [NSMutableArray array];
-		  for (int i = 0; i < 4; i++) { int side = (const int[]){ MSBDCrossAbove, MSBDCrossBelow, MSBDCrossLeft, MSBDCrossRight }[i]; [sides addObject:@(side)]; [names addObject:@(MSBDCrossSideTitle(side))]; }
-		  PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:@"Arrangement" target:target set:@selector(setPreferenceValue:specifier:) get:@selector(readPreferenceValue:) detail:[PSListItemsController class] cell:PSLinkListCell edit:Nil];
-		  [s setProperty:@"com.besiktasliseba.macstatusbar" forKey:@"defaults"]; [s setProperty:@MSBD_TV_SIDE_KEY forKey:@"key"]; [s setProperty:@(MSBDCrossAbove) forKey:@"default"];
-		  [s setProperty:@"com.besiktasliseba.macstatusbar/prefsChanged" forKey:@"PostNotification"]; [s setProperty:@"EXTEND_ARRANGEMENT_15" forKey:@"id"];
-		  SEL sv = NSSelectorFromString(@"setValues:titles:shortTitles:");
-		  if ([s respondsToSelector:sv]) ((void (*)(id, SEL, id, id, id))objc_msgSend)(s, sv, sides, names, names);
-		  [s setProperty:sides forKey:@"validValues"]; [s setProperty:names forKey:@"validTitles"];
-		  if (needsAerial) [s setProperty:@NO forKey:@"enabled"];
-		  [rows insertObject:s atIndex:at++]; }
-		NSMutableString *words = [NSMutableString string];
-		if (!layerOn) [words appendFormat:@"%s\n\n", MSBD_DISP_TEXT_OFF];
-		if (needsAerial) [words appendString:@"Extend to External Display needs the Aerial window engine.\n\n"];
-		[words appendString:@"With Extend to External Display, a TV or monitor is a second screen with a Mac desktop of its own: menu bar, Dock and app windows. You need a mouse or trackpad, and a hardware keyboard to type there. This is experimental.\n\nArrangement is where the display stands, seen from the iPad. Move the pointer over that edge of the iPad to get to the display, and back the same way. If the pointer doesn't go over at that edge, hold it against the iPad's top edge for a moment: the display is above the iPad then, whichever you choose.\n\nFull-Screen Apps Fill the Display is for apps that can't be windows, such as games. "];
-		if (values.count > 1) [words appendString:@"Text and Window Size sets how much fits on the display. "];
-		[words appendString:@"The display's resolution is in the menu bar's Display menu. When you unplug the display, its windows open on the iPad."];
-		[group setProperty:words forKey:@"footerText"];
-	}
-#endif
-	return rows;
-}
-
-@interface MSBDisplayListController : PSListController
-@end
-@implementation MSBDisplayListController {
-	int _tokens[3];
-	NSString *_display;
-}
-- (void)viewDidLoad {
-	[super viewDidLoad];
-	const char *names[3] = { MSBD_DISP_NOTIFY, "com.besiktasliseba.macstatusbar/prefsChanged", "com.besiktasliseba.dockmagnification/prefsChanged" };
-	__weak MSBDisplayListController *weakSelf = self;
-	for (int i = 0; i < 3; i++) notify_register_dispatch(names[i], &_tokens[i], dispatch_get_main_queue(), ^(int t) { [weakSelf msb_follow]; });
-}
-- (void)dealloc { for (int i = 0; i < 3; i++) if (_tokens[i]) notify_cancel(_tokens[i]); }
-// (live: a change from the window, the iPad's own settings or a display gone shows at once; a display gone leaves the page)
-- (void)msb_follow {
-	UINavigationController *nav = self.navigationController;
-	// (1.9.3: on iPadOS 18 the stack's entry is the hosting controller around the page, never the page itself, so the page stayed: MSBSettingsStack.h)
-	if (nav && ![MSBDDispStoreConnected(MSBDDispStoreAll()) containsObject:_display ?: @""] && nav.topViewController == MSBSSEntryOf(self, nav)) { [nav popViewControllerAnimated:YES]; return; }
-	_specifiers = nil; [self reloadSpecifiers];
-}
-- (NSArray *)specifiers {
-	if (_specifiers) return _specifiers;
-	_display = [[self.specifier propertyForKey:@"msbdDisplay"] copy];
-	NSDictionary *all = MSBDDispStoreAll(), *info = MSBDDispStoreInfo(all, _display);
-	BOOL layerOn = MSBDDispStoreLayerOn(all), connected = [MSBDDispStoreConnected(all) containsObject:_display ?: @""];
-	MSBDDispCtx ctx = MSBDispCtxFor(all, info);
-	self.title = MSBDDispStoreName(info);
-	NSMutableArray *specs = [NSMutableArray array];
-	PSSpecifier *top = [PSSpecifier groupSpecifierWithID:@"DISPLAY_TOP"];
-	NSString *mode = MSBDDispStoreMode(info);
-	top.name = mode ? [NSString stringWithFormat:@"%@, %@", MSBDDispStoreName(info), mode] : MSBDDispStoreName(info);   // (the header: the display's name and mode)
-	NSString *topText = @(MSBDDispTopText(layerOn, connected, ctx.extended));
-	if (ctx.extended && MSBDDispStoreOverscanTip(info)) topText = [topText stringByAppendingFormat:@" %s", MSBD_DISP_TEXT_OVERSCAN];   // (iPadOS does not shrink the picture: commit 13)
-	[top setProperty:topText forKey:@"footerText"];
-	[specs addObject:top];
-	BOOL anyOwn = MSBDDispStoreHasOwn(all, _display);   // (its rows' changes, shown or not, never More Space's records: as the window)
-	for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) {
-		const MSBDDispRow *r = MSBDDispRowAt(i);
-		if (!MSBDDispRowShown(r, &ctx)) continue;
-		BOOL enabled = MSBDDispRowEnabled(r, &ctx, connected, layerOn);
-		if (enabled && r->dependsOn) { const MSBDDispRow *dep = MSBDDispRowFor(r->part, r->dependsOn); if (dep && ![MSBDDispRowShownValue(all, _display, dep, NULL) boolValue]) enabled = NO; }
-		if (r->kind == kMSBDRowScale) {   // (More Space, commit 13: Apple's own scales; SpringBoard sets the one asked for by a request key)
-			NSArray<NSArray *> *choices = MSBDDispStoreScaleChoices(all, info, NULL);
-			PSSpecifier *g = [PSSpecifier groupSpecifierWithID:@"RESOLUTION_GROUP"];
-			if (r->footer) [g setProperty:@(r->footer) forKey:@"footerText"];
-			[specs addObject:g];
-			PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:@(r->title) target:self set:@selector(msb_set:specifier:) get:@selector(msb_get:) detail:[PSListItemsController class] cell:PSLinkListCell edit:Nil];
-			[s setProperty:@(r->rowId) forKey:@"id"]; [s setProperty:@(r->rowId) forKey:@"msbdRow"]; [s setProperty:@(enabled) forKey:@"enabled"];
-			NSMutableArray *values = [NSMutableArray array], *titles = [NSMutableArray array];
-			for (NSArray *c in choices) { [values addObject:c[0]]; [titles addObject:c[1]]; }
-			SEL sv = NSSelectorFromString(@"setValues:titles:shortTitles:");
-			if ([s respondsToSelector:sv]) ((void (*)(id, SEL, id, id, id))objc_msgSend)(s, sv, values, titles, titles);
-			[s setProperty:values forKey:@"validValues"]; [s setProperty:titles forKey:@"validTitles"];
-			[specs addObject:s];
-			continue;
-		}
-		int from = 0;
-		id v = MSBDDispRowShownValue(all, _display, r, &from);
-		BOOL changed = from == kMSBDDispFromOverride;
-		int def = 0; BOOL hasDef = MSBDDispDisplayDefault(r->part, r->key, &def);
-		NSString *back = hasDef ? (def ? @MSBD_DISP_TEXT_DEFAULT_ON : @MSBD_DISP_TEXT_DEFAULT_OFF) : [@"iPad: " stringByAppendingString:MSBDDispRowValueText(r, MSBDDispRowIPadValue(r))];
-		PSSpecifier *g = [PSSpecifier groupSpecifierWithID:[NSString stringWithFormat:@"%s_GROUP", r->rowId]];
-		if (r->kind == kMSBDRowSlider) g.name = @(r->title);   // (a slider cell has no title of its own: its group's header names it, as the Dock page's Size; a group's header is its name -- "label" is only the plist's key for it)
-		NSMutableArray *notes = [NSMutableArray array];
-		if (r->footer) [notes addObject:@(r->footer)];
-		if (changed) [notes addObject:[NSString stringWithFormat:@"Changed for this display. %@.", back]];
-		if (notes.count) [g setProperty:[notes componentsJoinedByString:@" "] forKey:@"footerText"];
-		[specs addObject:g];
-		PSCellType cell = r->kind == kMSBDRowSwitch ? PSSwitchCell : r->kind == kMSBDRowSlider ? PSSliderCell : PSLinkListCell;
-		PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:@(r->title) target:self set:@selector(msb_set:specifier:) get:@selector(msb_get:)
-		                                                detail:(r->kind == kMSBDRowChoice ? [PSListItemsController class] : Nil) cell:cell edit:Nil];
-		[s setProperty:@(r->rowId) forKey:@"id"];
-		[s setProperty:@(r->rowId) forKey:@"msbdRow"];
-		[s setProperty:@(enabled) forKey:@"enabled"];
-		if (r->kind == kMSBDRowSlider) { [s setProperty:@(r->lo) forKey:@"min"]; [s setProperty:@(r->hi) forKey:@"max"]; [s setProperty:@YES forKey:@"showValue"]; }
-		if (r->kind == kMSBDRowChoice) {
-			NSMutableArray *titles = [NSMutableArray array], *values = [NSMutableArray array];
-			for (int k = 0; k < r->choices; k++) { [titles addObject:@(r->choiceTitles[k])]; [values addObject:r->choiceValues[0] ? (id)@(r->choiceValues[k]) : (id)@(k)]; }
-			SEL sv = NSSelectorFromString(@"setValues:titles:shortTitles:");   // (Preferences' own, as the Window Engine row uses it)
-			if ([s respondsToSelector:sv]) ((void (*)(id, SEL, id, id, id))objc_msgSend)(s, sv, values, titles, titles);
-			[s setProperty:values forKey:@"validValues"]; [s setProperty:titles forKey:@"validTitles"];
-		}
-		(void)v;
-		[specs addObject:s];
-		if (changed) {
-			PSSpecifier *reset = [PSSpecifier preferenceSpecifierNamed:[NSString stringWithFormat:@"%s (%@)", MSBD_DISP_TEXT_RESET, back] target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
-			reset.buttonAction = @selector(msb_reset:);
-			[reset setProperty:@(r->rowId) forKey:@"msbdRow"];
-			[reset setProperty:[NSString stringWithFormat:@"%s_RESET", r->rowId] forKey:@"id"];
-			[reset setProperty:@(enabled || (connected && layerOn)) forKey:@"enabled"];
-			[specs addObject:reset];
-		}
-	}
-	[specs addObject:[PSSpecifier groupSpecifierWithID:@"USE_IPAD_GROUP"]];
-	PSSpecifier *use = [PSSpecifier preferenceSpecifierNamed:@MSBD_DISP_TEXT_USE_IPAD target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
-	use.buttonAction = @selector(msb_useIPad:);
-	[use setProperty:@"USE_IPAD" forKey:@"id"];
-	[use setProperty:@(anyOwn && layerOn) forKey:@"enabled"];
-	[specs addObject:use];
-	_specifiers = specs;
-	return _specifiers;
-}
-- (id)msb_get:(PSSpecifier *)spec {
-	const MSBDDispRow *r = MSBDDispRowById([[spec propertyForKey:@"msbdRow"] UTF8String]);
-	if (r && r->kind == kMSBDRowScale) { NSDictionary *all = MSBDDispStoreAll(); int now = 0; MSBDDispStoreScaleChoices(all, MSBDDispStoreInfo(all, _display), &now); return @(now); }
-	return r ? MSBDDispRowShownValue(MSBDDispStoreAll(), _display, r, NULL) : nil;
-}
-// A change for this display: the override through the one writer (common/DisplayRowStore.h), the switch's old state for the crash guard.
-- (void)msb_set:(id)value specifier:(PSSpecifier *)spec {
-	const MSBDDispRow *r = MSBDDispRowById([[spec propertyForKey:@"msbdRow"] UTF8String]);
-	if (!r || !_display) return;
-	if (r->kind == kMSBDRowScale) {   // (Settings has no display service: SpringBoard sets it, then asks keep or revert on the iPad's screen)
-		if ([value isKindOfClass:[NSNumber class]]) MSBDDispStoreWrite(_display, "disp", MSBD_DISP_SCALE_REQUEST_KEY, value, NO, nil);
-		return;
-	}
-	id stored = r->kind == kMSBDRowSlider ? @(MSBDDispSliderValue(r, [value doubleValue])) : MSBDDispRowForm(r, value);
-	if (r->kind == kMSBDRowSwitch) stored = [value boolValue] ? (__bridge id)kCFBooleanTrue : (__bridge id)kCFBooleanFalse;
-	if (!stored) return;
-	BOOL was = r->kind == kMSBDRowSwitch && [MSBDDispRowShownValue(MSBDDispStoreAll(), _display, r, NULL) boolValue];
-	MSBDDispStoreWrite(_display, r->part, r->key, stored, was, @(r->title));
-	if (r->kind != kMSBDRowSlider) { _specifiers = nil; [self reloadSpecifiers]; }   // (the dot's footer and the reset row; a slider follows at its note)
-}
-- (void)msb_reset:(PSSpecifier *)spec {
-	const MSBDDispRow *r = MSBDDispRowById([[spec propertyForKey:@"msbdRow"] UTF8String]);
-	if (!r || !_display) return;
-	BOOL was = r->kind == kMSBDRowSwitch && [MSBDDispRowShownValue(MSBDDispStoreAll(), _display, r, NULL) boolValue];
-	MSBDDispStoreWrite(_display, r->part, r->key, nil, was, @(r->title));
-	_specifiers = nil; [self reloadSpecifiers];
-}
-- (void)msb_useIPad:(PSSpecifier *)spec {
-	UIAlertController *a = [UIAlertController alertControllerWithTitle:@MSBD_DISP_TEXT_USE_IPAD message:@MSBD_DISP_TEXT_USE_IPAD_ASK preferredStyle:UIAlertControllerStyleAlert];
-	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[a addAction:[UIAlertAction actionWithTitle:@MSBD_DISP_TEXT_USE_IPAD style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-		MSBDDispStoreUseIPad(self->_display);
-		self->_specifiers = nil; [self reloadSpecifiers];
-	}]];
-	[self presentViewController:a animated:YES completion:nil];
-}
-@end
-
 // ---- The Desktop page (1.7.5 item 1): the Status Bar page's controller with Desktop.plist -- Show Desktop Icons and Hide Desktop Icon Names
 // (moved here from the Status Bar page's Finder group, same keys), Icon Size (item 4) ----
 @interface MSBDesktopListController : MSBRootListController
 @end
 @implementation MSBDesktopListController {
-	int _msbDispToken;       // (1.8.7: the displays domain's note, while the page lives)
 	int _msbViewMenuToken;   // (1.8.9.4: the desktop View menu's note, while the page lives)
 }
 - (NSString *)msb_plistName { return @"Desktop"; }
 - (BOOL)msb_desktopPage { return YES; }
-// (1.8.7) the Displays group: the plist's placeholder row (DISPLAY_SETTINGS) becomes one row per remembered display (MSBDisplaysGroup), each time the
-// list is built; it follows the displays domain (a display connecting or going, a name read, a change from the window)
-- (NSArray *)specifiers {
-	BOOL fresh = _specifiers == nil;
-	NSArray *specs = [super specifiers];
-	if (!fresh) return specs;
-	NSMutableArray *m = [specs mutableCopy];
-	PSSpecifier *group = nil; NSUInteger at = NSNotFound;
-	for (NSUInteger i = 0; i < m.count; i++) {
-		PSSpecifier *x = m[i];
-		if ([x.identifier isEqualToString:@"DISPLAYS_GROUP"]) group = x;
-		else if (group && [x.identifier isEqualToString:@"DISPLAY_SETTINGS"]) at = i;
-	}
-	if (group && at != NSNotFound) {
-		[m removeObjectAtIndex:at];
-		NSArray *rows = MSBDisplaysGroup(self, group);
-		[m insertObjects:rows atIndexes:[NSIndexSet indexSetWithIndexesInRange:NSMakeRange(at, rows.count)]];
-	}
-	_specifiers = m;
-	return _specifiers;
-}
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	__weak MSBDesktopListController *weakSelf = self;
-	notify_register_dispatch(MSBD_DISP_NOTIFY, &_msbDispToken, dispatch_get_main_queue(), ^(int t) { MSBDesktopListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
 	notify_register_dispatch(MSBD_DESKTOP_VIEWMENU_NOTIFY, &_msbViewMenuToken, dispatch_get_main_queue(), ^(int t) { MSBDesktopListController *me = weakSelf; if (me) { gMSBDesktopIconWritten = -1; me->_specifiers = nil; [me reloadSpecifiers]; } });
 }
-- (void)dealloc { if (_msbDispToken) notify_cancel(_msbDispToken); if (_msbViewMenuToken) notify_cancel(_msbViewMenuToken); }
-// The displays domain's switches (Display Settings, More Space): written through the store, the crash guard's RecentlyOn line for one turned on, as every
-// switch of Settings (LineSwitch.h MSBDNoteSwitch).
-- (id)msb_displaySwitch:(PSSpecifier *)spec { return @(MSBDDispStoreSwitchOn(MSBDDispStoreAll(), [[spec propertyForKey:@"msbdSwitch"] UTF8String])); }
-- (void)msb_setDisplaySwitch:(id)value specifier:(PSSpecifier *)spec {
-	NSString *key = [spec propertyForKey:@"msbdSwitch"];
-	BOOL was = MSBDDispStoreSwitchOn(MSBDDispStoreAll(), key.UTF8String), on = [value boolValue];
-	if (!MSBDDispStoreSetSwitch(key.UTF8String, on)) return;
-	MSBDNoteSwitch(@MSBD_DISP_DOMAIN, key, spec.name, was, on);
-}
-#if MSBD_EXT15
-// (iPadOS 15: Text and Window Size, kept for the display it was chosen for -- common/TVDesktopScale.h)
-- (id)msb_tvSize:(PSSpecifier *)spec {
-	NSDictionary *d = MSBExt15Pref(CFSTR(MSBD_TV_DISPLAY_KEY));
-	id chosen = d[@"id"] ? MSBExt15Pref(CFSTR(MSBD_TV_SIZES_KEY))[d[@"id"]] : nil;
-	return @((int)MSBDTVPoints([d[@"w"] doubleValue], [chosen isKindOfClass:[NSNumber class]] ? [chosen intValue] : 0));
-}
-- (void)msb_setTVSize:(id)value specifier:(PSSpecifier *)spec {
-	NSDictionary *d = MSBExt15Pref(CFSTR(MSBD_TV_DISPLAY_KEY));
-	if (!d[@"id"] || ![value isKindOfClass:[NSNumber class]]) return;
-	NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:MSBExt15Pref(CFSTR(MSBD_TV_SIZES_KEY)) ?: @{}];
-	all[d[@"id"]] = value;
-	CFPreferencesSetAppValue(CFSTR(MSBD_TV_SIZES_KEY), (__bridge CFDictionaryRef)all, CFSTR("com.besiktasliseba.macstatusbar"));
-	CFPreferencesAppSynchronize(CFSTR("com.besiktasliseba.macstatusbar"));
-	notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
-}
-#endif
-- (id)msb_displayStatus:(PSSpecifier *)spec {   // (a remembered display's row: Connected or Not Connected)
-	return [MSBDDispStoreConnected(MSBDDispStoreAll()) containsObject:[spec propertyForKey:@"msbdDisplay"] ?: @""] ? @"Connected" : @MSBD_DISP_TEXT_NOT_CONNECTED;
-}
-- (void)msb_forgetDisplay:(PSSpecifier *)spec {   // (Forget This Display: asked first; its settings go, a display connected is never forgotten)
-	NSString *d = [spec propertyForKey:@"msbdDisplay"];
-	NSString *name = MSBDDispStoreName(MSBDDispStoreInfo(MSBDDispStoreAll(), d));
-	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Forget %@?", name] message:@MSBD_DISP_TEXT_FORGET_ASK preferredStyle:UIAlertControllerStyleAlert];
-	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
-	[a addAction:[UIAlertAction actionWithTitle:@MSBD_DISP_TEXT_FORGET style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
-		MSBDDispStoreForget(d);
-		self->_specifiers = nil; [self reloadSpecifiers];
-	}]];
-	[self presentViewController:a animated:YES completion:nil];
-}
+- (void)dealloc { if (_msbViewMenuToken) notify_cancel(_msbViewMenuToken); }
 // Back on the page: Finder, MacStatusBar or the gate changed elsewhere -- the note comes or goes (built again); otherwise the greyed rows follow
 // Finder and Show Desktop Icons, and the slider shows the size in force (the Home Screen's may have been measured since).
 - (void)viewWillAppear:(BOOL)animated {

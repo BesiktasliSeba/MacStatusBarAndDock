@@ -86,6 +86,7 @@ MSBD_INTERNAL CGFloat MSBD_DBG_DMDesiredWindowLevel(void) { return DMDesiredWind
 MSBD_INTERNAL UIView * MSBD_DBG_DMDesktopFindPageOne(void) { return DMDesktopFindPageOne(); }
 MSBD_INTERNAL NSString * MSBD_DBG_DMDispKeyOfScreen(UIScreen *s) { return DMDispKeyOfScreen(s); }
 MSBD_INTERNAL BOOL MSBD_DBG_DMDispSettingsTrigger(NSString *cmd) { return DMDispSettingsTrigger(cmd); }
+MSBD_INTERNAL BOOL MSBD_DBG_DMTVTurnTrigger(NSString *cmd) { return DMTVTurnTrigger(cmd); }
 MSBD_INTERNAL BOOL MSBD_DBG_DMDispSpikeTrigger(NSString *cmd) { return DMDispSpikeTrigger(cmd); }
 MSBD_INTERNAL int MSBD_DBG_DMDockSideNow(CGSize screen) { return DMDockSideNow(screen); }
 MSBD_INTERNAL double MSBD_DBG_DMDockSideStripNow(CGSize screen, int side) { return DMDockSideStripNow(screen, side); }

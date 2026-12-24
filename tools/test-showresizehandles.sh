@@ -216,7 +216,7 @@ check_subpage_search() {   # $1 Windows.plist, $2 ResizeHandles.plist, $3 OwnPag
     cp "$wp" "$d/bundle/Windows.plist" || return 99
     cp "$rhp" "$d/bundle/ResizeHandles.plist" || return 99
     cp "$op" "$d/inc/OwnPageRows.h" || return 99
-    cp "$sr" "$d/inc/SettingsRoot.h" || return 99
+    cp "$sr" "$d/inc/SettingsRoot.h" && cp ../common/DisplayPresent.h "$d/inc/" || return 99
     cat > "$d/tidx.m" <<'OBJC'
 #import <Foundation/Foundation.h>
 #import "TweakIndex.h"

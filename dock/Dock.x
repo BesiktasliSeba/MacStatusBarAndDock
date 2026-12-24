@@ -97,6 +97,7 @@ int            gDockSideApplied = 0;           // the side the Dock stands on no
 // ===== logging (no system log on this setup) ==============================
 #import "DMLog.h"
 #include "../common/Diag.h"
+#include "../common/DockRecord.h"   // (1.9.5: is SpringBoard's Dock layout record the known one -- asked before anything is hooked)
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 #if DEBUG
 void DMLogWrite(NSString *line) {
@@ -403,6 +404,7 @@ extern void DMDownloadsSyncWatch(BOOL showDownloads);
 static CGRect gTrashSlot = {{0, 0}, {0, 0}};       // where the Trash goes: after Downloads, the Dock's right end (set by getMetrics)
 extern void DMTrashAttach(UIView *platter, CGRect slot, BOOL show);
 extern UIView *DMTrashIcon(UIView *platter);
+#include "../common/DockRecentsMatch.h"   // (the recents' icons against the apps shown)
 #import "../common/DockTrash.h"   // (MSBDDockEndLayout: Downloads and the Trash at the Dock's end)
 #import "../common/CCController.h"   // (MSBDControlCenterController: Control Center's controller -- iPadOS 18 has no shared instance)
 
@@ -3334,6 +3336,55 @@ static void DMFlushDeferredDockIconsAfter(NSString *why, double delay, int tries
 // MacStatusBar's Activity Monitor in the recents (1.7.7, statusbar/ActMonDock.h: its running entry): its own changes of the shown list are run the
 // same way (found with dlsym).
 __attribute__((visibility("default"))) void MSBDDockRecentsFlush(NSString *why) { DMFlushDeferredDockIcons(why); }
+// After each change of the recents: do the Dock's icons still belong to the apps shown? (common/DockRecentsMatch.h: why they can part.) If not, the
+// list is given to the Dock whole, with the call SpringBoard itself makes for that (it runs what is parked, empties the list and fills it again).
+static NSString *DMRecentsIconName(id icon) {
+    SEL leaf = NSSelectorFromString(@"leafIdentifier");
+    NSString *n = [icon respondsToSelector:leaf] ? ((id (*)(id, SEL))objc_msgSend)(icon, leaf) : nil;
+    return [n isKindOfClass:[NSString class]] && n.length ? n : [NSString stringWithFormat:@"%p", icon];
+}
+static MSBDDockRecentsState DMRecentsMatchLook(id vc, NSString *why) {
+    SEL modelSel = NSSelectorFromString(@"suggestionsModel"), itemsSel = NSSelectorFromString(@"currentDisplayItems"), iconSel = NSSelectorFromString(@"_iconForDisplayItem:");
+    SEL listSel = NSSelectorFromString(@"listView"), lmSel = NSSelectorFromString(@"model"), iconsSel = NSSelectorFromString(@"icons"), roomSel = NSSelectorFromString(@"maxNumberOfIcons");
+    SEL pendingSel = NSSelectorFromString(@"deferredIconUpdates"), coordSel = NSSelectorFromString(@"layoutStateTransitionCoordinator"), busySel = NSSelectorFromString(@"isTransitioning");
+    SEL reload = NSSelectorFromString(@"dockSuggestionsModel:didReloadItems:withItems:");
+    for (NSValue *v in @[[NSValue valueWithPointer:modelSel], [NSValue valueWithPointer:iconSel], [NSValue valueWithPointer:listSel], [NSValue valueWithPointer:pendingSel], [NSValue valueWithPointer:reload]])
+        if (![vc respondsToSelector:(SEL)v.pointerValue]) return MSBDDockRecentsSame;
+    id (*get)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id model = get(vc, modelSel), list = get(vc, listSel), lm = [list respondsToSelector:lmSel] ? get(list, lmSel) : nil;
+    NSOrderedSet *items = [model respondsToSelector:itemsSel] ? get(model, itemsSel) : nil;
+    NSArray *icons = [lm respondsToSelector:iconsSel] ? get(lm, iconsSel) : nil, *pending = get(vc, pendingSel);
+    if (![items isKindOfClass:[NSOrderedSet class]] || ![icons isKindOfClass:[NSArray class]] || items.count > 32 || icons.count > 32) return MSBDDockRecentsSame;
+    const char *want[32], *have[32]; int wants = 0, haves = 0;
+    NSMutableArray<NSString *> *names = [NSMutableArray array];   // (keeps the texts below)
+    for (id item in items) { id icon = ((id (*)(id, SEL, id))objc_msgSend)(vc, iconSel, item); if (icon) { [names addObject:DMRecentsIconName(icon)]; want[wants++] = names.lastObject.UTF8String; } }
+    for (id icon in icons) { [names addObject:DMRecentsIconName(icon)]; have[haves++] = names.lastObject.UTF8String; }
+    id coord = [vc respondsToSelector:coordSel] ? get(vc, coordSel) : nil;
+    BOOL busy = DMDockIconFading(vc) || ([coord respondsToSelector:busySel] && ((BOOL (*)(id, SEL))objc_msgSend)(coord, busySel));
+    int room = [lm respondsToSelector:roomSel] ? (int)MIN(32ULL, ((unsigned long long (*)(id, SEL))objc_msgSend)(lm, roomSel)) : 0;
+    MSBDDockRecentsState state = MSBDDockRecentsLook(want, wants, have, haves, room, [pending isKindOfClass:[NSArray class]] ? (int)pending.count : 0, busy);
+    if (state != MSBDDockRecentsReload) return state;
+    DMLog([NSString stringWithFormat:@"[recents] the Dock's icons are not the apps shown (%@; %d icons, %d apps): the list is made again", why, haves, wants]);
+    [names removeAllObjects];
+    ((void (*)(id, SEL, id, id, id))objc_msgSend)(vc, reload, model, [NSOrderedSet orderedSetWithArray:icons], [items copy]);   // (old: anything unlike the new; only compared and counted)
+    return state;
+}
+static void DMRecentsMatchAfter(NSString *why, double delay, int looks) {
+    static BOOL queued = NO, again = NO;
+    if (queued && looks == 0) { again = YES; return; }
+#if DEBUG   // (test kill switch: never in a release build)
+    if (access("/tmp/msb-norecentsmatch", F_OK) == 0) return;
+#endif
+    queued = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        id vc = gDMSuggestionsVC;
+        int n = again ? 0 : looks; again = NO;
+        MSBDDockRecentsState state = MSBDDockRecentsSame;
+        @try { if (vc) state = DMRecentsMatchLook(vc, why); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[recents] the look at the icons: %@", e.reason]); }
+        queued = NO;
+        if (state == MSBDDockRecentsLater && n + 1 < kMSBDDockRecentsLooks) DMRecentsMatchAfter(why, 0.5, n + 1);
+    });
+}
 // ---- Apple's "Show App Library in Dock" from our Dock page, at once (1.8.4.1 item 2; common/DockAppLibrary.h) ----
 // Our page posts kMSBDDockAppLibraryNote once Apple's own switch has written its value. Each of the Dock's view controllers that has icon updates parked
 // runs them -- the no-argument call SpringBoard makes when a full-screen layout transition ends, which window engines never make (15.6.1: the App
@@ -3536,6 +3587,7 @@ static unsigned long long DMRecentsMaxFor(unsigned long long stockMax) {
     if (mx && places > 1) *mx = places;
     %orig;
     if (mx && places > 1) *mx = before;
+    if (notify) DMRecentsMatchAfter(@"a change of the recents", kMSBDDockRecentsLookAfter, 0);
 }
 %end
 %end
@@ -4437,6 +4489,14 @@ extern void DMBounceTapped(UIView *iconView, NSString *bid);
 static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of %ctor: the cleanup of its first line)
 %ctor {
     BOOL inCtor __attribute__((cleanup(DMCtorOver), unused)) = gDMInCtor = YES;   // (SpringBoard's start: no UIKit screens or windows from here, gDMInCtor)
+    if (!MSBDDockRecordKnown(objc_getClass("SBFloatingDockView"), @encode(DMDockMetrics *))) {   // (1.9.5, common/DockRecord.h: iPadOS 26's Dock
+        // fills a longer record than ours: nothing of the Dock part is hooked there, the Dock is iPadOS's own. The two watches are not the Dock's.)
+        DMLog(@"[dock] SpringBoard's Dock layout record is not the known one: the Dock is left as iPadOS has it");
+        if (MSBDDiagEnabled()) dispatch_async(dispatch_get_main_queue(), ^{ MSBDDiagWrite(@"Dock", @"SpringBoard's Dock layout record is not the known one: the Dock part is off"); });
+        MSBDWatchMacStatusBarOff();
+        MSAutoLockWatchFromDock(^(NSString *l) { DMLog(l); });
+        return;
+    }
     %init;
     DMEditHook();
     {   // (Animate Opening Applications: the icon tap's recognizer action, in its 15-18 shape -- v@:@ with any frame sizes)

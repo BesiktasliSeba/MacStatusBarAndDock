@@ -114,7 +114,7 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
   cfn "$E" 'static void XTVAddExternal(NSString *bundle) {' | grep -qF 'if (![pv isKindOfClass:[UIView class]]) {' && ok "XTVAddExternal: no presenter, no box" || no "XTVAddExternal goes on without a presenter"
   cfn "$E" 'static BOOL XSceneHasContent(id scene, NSUInteger *count) {' | grep -qF '@catch (NSException *e) { known = NO; n = 0; }' && ok "reading a scene's layers is caught (not known = shown, as before)" || no "XSceneHasContent can throw"
   # -- remembered frames
-  cfn "$E" 'static void XTVRememberFrame(NSString *bundle) {' | grep -qF 'XTVFrameFractions(keep, gTVBuiltSize.width >= 1 ? gTVBuiltSize : gTVRoot.bounds.size, &frac)' \
+  cfn "$E" 'static void XTVRememberFrame(NSString *bundle) {' | grep -qF 'XTVFrameFractions(keep, gTVBuiltSize.width >= 1 ? XTVDesk() : gTVRoot.bounds.size, &frac)' \
     && ok "a window's frame is remembered as fractions of the size the desktop was built for" || no "frames are remembered against the root view's size"
   B=$(cfn "$E" 'static void XTVBack(NSString *bundle) {')
   has 'long orient = XTVBackOrientation(a.oldOrientation, a.oldIPadOrientation, XIPadOrientation());' && has 'NSSelectorFromString(@"setInterfaceOrientation:"), orient);' \
@@ -232,18 +232,18 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
   cfn "$X" 'static void DMExt15FitMenuWindow(UIWindow *w, UIScreen *tv) {' | grep -qF 'fabs(w.center.x - sz.width / 2) < 0.5' && ok "the menus' window counts as fitted only when it is also in place" || no "the menus' window's place is not checked"
   B=$(cfn "$X" 'int MSBExt15EngineState(void) {'); has 'if (DMActiveEngine() == DMEngineAerial) return 1;' && has 'return gAerialGuardWaiting ? 2 : 0;' && ok "the engine's state is the active engine's (Aerial, another, undecided)" || no "the engine state is not the active engine's"
   # -- the crash guard, Settings, Report a Problem
-  grep -qxF 'target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extend to External Display (Experimental)|the external display desktop' crashmap-rules.txt \
+  grep -qxF 'target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extended Display|the external display desktop' crashmap-rules.txt \
     && grep -qxF 'file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h|Carry\.h)$ extendDisplay15' crashmap-rules.txt && ok "the crash guard: a crash in the TV desktop turns its own switch off" || no "the crash guard has no rule for Ext15Desktop.m"
-  B=$(cat ../statusbar/macstatusbarprefs/MSBRootListController.m)
-  has 'needsAerial = MSBDExt15SwitchDisabled(st);' && has 'if (needsAerial) [sw setProperty:@NO forKey:@"enabled"];' && has 'Extend to External Display needs the Aerial window engine.' \
+  B=$(cat ../statusbar/macstatusbarprefs/MSBDisplaysController.m)
+  has 'needs = MSBDExt15SwitchDisabled(st);' && has 'if (MSBDispNeedsAerial()) [s setProperty:@NO forKey:@"enabled"];' && has 'aerial ? @MSBD_PAGE_TEXT_AERIAL' && grep -qF 'Extended Display needs the Aerial window engine.' ../common/DisplaysPage.h \
     && ok "Settings: without Aerial the switches are disabled and one footer line says why" || no "Settings does not say the switch needs Aerial"
-  has 'preferenceSpecifierNamed:@"Arrangement"' && has '[s setProperty:@MSBD_TV_SIDE_KEY forKey:@"key"];' && has 'if (needsAerial) [s setProperty:@NO forKey:@"enabled"];' && ! has 'hold it at the top edge' \
+  has 'MSBDispSetValue(@MSBD_TV_SIDE_KEY, @(side));' && has 'BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsAerial();' && has 'BOOL drag = extended15 && connected.count == 1;' \
     && grep -qF 'CFPreferencesCopyValue(CFSTR(MSBD_TV_SIDE_KEY), CFSTR("com.besiktasliseba.macstatusbar")' ../statusbar/Ext15Carry.h && grep -qF 'tv.height / k, gCarrySide, 0.5, corner' ../statusbar/Ext15Carry.h \
     && ok "Settings: Arrangement (Above, Below, Left, Right) is what the pointer's way over goes by" || no "the Arrangement setting does not reach the pointer"
   B=$(cat "$DS")
   [ "$(grep -c '    DMDispExt15Offer(items, os);' "$DS")" = 1 ] && has '{ NSMutableArray *more = [items mutableCopy]; DMDispExt15Offer(more, os); items = more; }' && has 'initWithTitle:@"Extend to External Display" enabled:(st == 1)' && has 'if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial Window Engine" enabled:NO handler:nil]];' \
     && ok "the Display menu (the switch off or not counting): Extend to External Display, greyed with its reason without Aerial, in both forms of the menu" || no "the Display menu does not offer the switch or its reason"
-  has 'initWithTitle:@"Full-Screen Apps Fill the Display" enabled:YES' && grep -qF '@[@"Full-Screen Apps Fill the Display", @"extendFullScreen15", @YES' ../statusbar/macstatusbarprefs/MSBRootListController.m \
+  has 'initWithTitle:@"Full-Screen Apps Fill the Display" enabled:YES' && grep -qF 'title:@"Full-Screen Apps Fill the Display" key:@"extendFullScreen15" on:YES' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
     && grep -qF 'initWithTitle:@"Move to Display" enabled:activeBundle.length > 0' "$X" && ! grep -qF '"Move to TV"' "$X" && ok "the menus' labels are Settings' words (Fill the Display; Move to Display / Move to iPad)" || no "a menu label differs from Settings' words"
   # -- the build switch: on unless a build turns it off, in every Makefile with code of the desktop
   local T="$W/sw$RANDOM"; mkdir -p "$T/common" "$T/sub"; cp ../common/ext15.mk "$T/common/"

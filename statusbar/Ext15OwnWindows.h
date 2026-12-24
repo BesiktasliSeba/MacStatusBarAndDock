@@ -215,8 +215,14 @@ static void XOwnWindowsParts(BOOL up, NSString *why) {
 }
 // What the shared files ask of this display (DisplayDesk.h), while the desktop is armed (XExt15Arm).
 static BOOL XHideIcons(void) { return NO; }   // (one switch for both desktops here)
+static BOOL XDeskTake(NSString *why) {   // (the keys come here only while the pointer is on the display)
+    if (!gOnTV || gTVLocked || !gDeskHolder || MSBExt15MenuOpen()) return NO;
+    MSBDDisplayWinStepBack(why); MSBExt15OwnWindowKeys(YES);
+    if (gTVActiveBundle) { gTVActiveBundle = nil; XRelayoutTVBar(); }
+    return YES;
+}
 static const MSBDDeskDisplay kExt15Desk = {
     .asked = MSBExt15AskedOnTV, .isView = MSBExt15IsTVView, .scale = MSBExt15GridScale, .area = MSBExt15OwnWindowArea, .holder = MSBExt15OwnWindowHolder,
     .holderGone = MSBExt15OwnWindowHolderGone, .front = MSBExt15OwnWindowFront, .here = MSBExt15OwnWindowHere, .keys = MSBExt15OwnWindowKeys,
-    .dockRect = MSBExt15OwnWindowDockRect, .dragHolder = MSBExt15OwnWindowDragHolder, .dragOver = MSBExt15OwnWindowDragOver, .hideIcons = XHideIcons, .uikitScrolls = NO,
+    .take = XDeskTake, .dockRect = MSBExt15OwnWindowDockRect, .dragHolder = MSBExt15OwnWindowDragHolder, .dragOver = MSBExt15OwnWindowDragOver, .hideIcons = XHideIcons, .uikitScrolls = NO,
 };

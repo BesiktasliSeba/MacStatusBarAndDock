@@ -1034,7 +1034,7 @@ static void DMCaptureExternalDisplay(void) {
     long mw = w, mh = h;
     for (UIScreen *sc in [UIScreen screens]) {
         if (sc == [UIScreen mainScreen] || sc.mirroredScreen) continue;
-        CGSize n = sc.nativeBounds.size;
+        CGSize n = sc.nativeBounds.size; if ((n.width > n.height) != (mw > mh)) n = CGSizeMake(n.height, n.width);   // (a turned display: the picture lies)
         if (n.width > w && n.height > h && n.width <= 8000 && n.height <= 8000 && fabs(n.width / n.height - (double)mw / (double)mh) < 0.01) { w = (long)n.width; h = (long)n.height; }
     }
     void (*render)(mach_port_t, CFStringRef, void *, int, int) = dlsym(RTLD_DEFAULT, "CARenderServerRenderDisplay");
@@ -6778,6 +6778,7 @@ static void DMRunTrigger(NSString *cmd) {
     else if ([cmd hasPrefix:@"wincard"] && DMWinCardTrigger(cmd)) {}   // the windows' App Switcher cards (WindowCards.h)
     else if ([cmd hasPrefix:@"rstrip"] && DMRStripTrigger(cmd)) {}   // the recent windows strip: rstrip, rstrip_reveal, rstrip_edge, rstrip_pick_<n> (RecentStrip.h)
     else if ([cmd hasPrefix:@"smcards"] && DMSMCardsTrigger(cmd)) {}   // the App Switcher's cards with the Stage Manager engine (SMCards.h)
+    else if ([cmd hasPrefix:@"tvturn_"] && DMTVTurnTrigger(cmd)) {}   // Rotation of an extended display (TVTurn.h)
     else if ([cmd hasPrefix:@"dset_"] && DMDispSettingsTrigger(cmd)) {}   // Display Settings: dset_open_ipad / _tv, dset_state, dset_set_<ROW>_<v>, dset_reset_<ROW>, dset_useipad_ask / _ok, dset_close (DisplaySettings.h)
     else if (([cmd hasPrefix:@"lockpage_"] || [cmd hasPrefix:@"deskview_"]) && DMLockFirstPageTrigger(cmd)) {}   // Fix View to First Page and Desktop View menu tests (LockFirstPage.h)
     else if ([cmd isEqualToString:@"rzinfo"]) DMRZInfo();   // rzinfo: macOS's resize pointers -- the engines' grips, the recognizers, the fact (ResizeFact.h; read-only)

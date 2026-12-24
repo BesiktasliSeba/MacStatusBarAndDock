@@ -3,7 +3,7 @@
 # the commit below; stage-webapps.py refuses the list for an app layer of another commit. After a re-pin, in the fork's checkout at the new commit:
 #   python3 -I webapps/applayer/slim-assets.py --check-source <fork>/browser webapps/applayer/unused-assets.txt
 # says which lines no longer hold; read the files it names, then set the commit here.
-CHECKED_COMMIT=a97700bbb011c8ae9c55f7667c08294702e6fdd0
+CHECKED_COMMIT=57b8e9b8fb7d7b45678fb5893bba0904d0fcc04d
 
 # Reynard's own icon, 1024 px, iPhone and iPad, light / dark / tinted. A web app's Info.plist has no CFBundleIconName and its own icon files
 # (msbdwebapp BuildBundle). In the code only the release notes of Reynard's updater draw it: a site app never looks for updates (BrowserUpdates.swift),
@@ -11,21 +11,14 @@ CHECKED_COMMIT=a97700bbb011c8ae9c55f7667c08294702e6fdd0
 AppIcon                      UpdateReleaseNotesCell.swift
 
 # The homepage's donation card, and its tiles for well-known sites (HomepageFaviconLoader.swift builds those names from the address). A site app has
-# no homepage: isHomepageTab is never true (HomepageOverlayCoordinator.swift), and there is no address bar whose focus could show it.
-bmc                          DonationRecommendationViewController.swift
-amazon.com
+# no homepage: showsHomepage is never true (Tab.swift), and there is no address bar whose focus could show it.
+bmc                          DonationRecommendationCollectionViewCell.swift
 apple.com
-chatgpt.com
-facebook.com
-github.com
 google.com
-reddit.com
-wikipedia.org
-x.com
 youtube.com
 
 # The private tabs' page of the tab overview, which a site app never opens (no toolbar, no address bar, no key command for it).
-private.mode.icon            TabOverviewCollection.swift
+private.mode.icon            TabOverview.swift
 
 # Symbols no source file names, so Reynard itself never shows them either.
 reynard.bolt

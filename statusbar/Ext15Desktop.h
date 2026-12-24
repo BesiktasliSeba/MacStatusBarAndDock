@@ -1,5 +1,5 @@
 // Ext15Desktop.h -- the Mac desktop on an external display for iPadOS 15 (statusbar/Ext15Desktop.m): what the other units of this library call
-// there, and what that file calls back here. Settings > Desktop > Displays > Extend to External Display (extendDisplay15), experimental, OFF by
+// there, and what that file calls back here. Settings > Displays > Use As > Extended Display (extendDisplay15), experimental, OFF by
 // default; iPadOS 15 with the Aerial window engine only. Every call site is `if (DM_EXT15 && ...)` inside #if MSBD_EXT15: gMSBExt15Armed is NO
 // until the switch is on with the Aerial engine active (XExt15Arm), so with the switch off, with another engine, and on iPadOS 16-18, where it is
 // never set, no site calls into that file. The test triggers (MSBExt15Command, ext15_<cmd>) are debug builds only.
@@ -51,6 +51,7 @@ MSBD_INTERNAL void MSBExt15SetRes1080(BOOL on);
 MSBD_INTERNAL int MSBExt15DesktopPoints(CGSize *px);        // the desktop's width in points (0: none is up), its display's size in pixels
 MSBD_INTERNAL void MSBExt15SetDesktopPoints(int points);    // Larger Text ... More Space for the display that is connected
 MSBD_INTERNAL CGRect MSBExt15MenuWindowBounds(CGSize tv, CGFloat *scale);
+MSBD_INTERNAL CGAffineTransform MSBExt15Turned(CGFloat k);        // the transform of a window over the whole display there: its scale and the display's rotation
 MSBD_INTERNAL void MSBExt15Sharpen(UIView *top);            // the text of a view in the menu bar or a menu there, drawn at the desktop's own scale
 MSBD_INTERNAL CGFloat MSBExt15GridScale(void);              // the display's pixels for one point there
 MSBD_INTERNAL void MSBExt15SpreadIcons(UIView *icons, CGFloat gap, BOOL rtl);   // iPadOS's own status icons in the bar there, at least that far apart

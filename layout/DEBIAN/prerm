@@ -15,6 +15,9 @@
 # nothing of it and left it there for good (a downgrade, then a removal: code review). The version that follows writes it again within seconds of
 # its postinst starting the helper, where its switch is on. Not on failed-upgrade: dpkg runs that while the helper on disk is the old version's.
 case "$1" in remove|purge|upgrade|deconfigure) [ -x /var/jb/usr/libexec/sshtoggled ] && /var/jb/usr/libexec/sshtoggled --tailspin-giveback "$1" ;; esac
+# The crash guard's mark goes with this version (common/CrashGuard.h): an older one put back after two crashes of this one would count them as its own
+# and switch itself off at its first start. 1.9.5 and later take it away when they are installed (postinst); an older postinst does not.
+if [ "$1" = "upgrade" ]; then rm -f /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt; fi
 # A downgrade to a version before 1.8.0 (every 1.8.0 build, a ~ one too, is 1.8.0~ or later): BigSurCenter and Destra, which this version keeps out
 # of SpringBoard for Control Center Style and Banner Style, are given back from our records (our Choicy entries for them, their iCleaner Pro
 # renames); the engines' stay as the older version expects them. That version knows only the engines' entries: the other two stayed off for good

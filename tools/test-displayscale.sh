@@ -15,7 +15,7 @@ awk '/^\/\/ ==== SECTION: MoreSpace\.h ====$/{f=1;next} /^\/\/ ==== END SECTION:
 awk '/^\/\/ ==== SECTION: DisplaySettings\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySettings\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySettings.h"
 awk '/^\/\/ ==== SECTION: DisplaySpike\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: DisplaySpike\.h ====$/{exit} f{print}' ../statusbar/MSBDDisplayRegistry.m > "$W/DisplaySpike.h"
 C=../common/DisplayScale.h; MS="$W/MoreSpace.h"; ST=../common/DisplayRowStore.h; D="$W/DisplaySettings.h"; SP="$W/DisplaySpike.h"; L=../statusbar/DisplayPrefs.h
-M=../statusbar/macstatusbarprefs/MSBRootListController.m; S=$W/m02/StatusBar.x; R=../common/DisplayRows.h
+M=../statusbar/macstatusbarprefs/MSBDisplaysController.m; S=$W/m02/StatusBar.x; R=../common/DisplayRows.h
 check "DisplayScale.h is plain C: no ObjC, no CoreFoundation" "! grep -E '^#(import|include) <(UIKit|Foundation|CoreFoundation)' $C && ! grep -q '@interface\|@\"\|NSString' $C"
 check "only a listed scale is ever made (SpringBoardServices asserts on any other: S2), its initializer shape-checked, in @try" \
   "fn 'static id DMMoreSpaceMake(unsigned long long mask, int scale, long long overscan) {' $MS && grep -q 'if (!MSBDDispScaleIsListed(mask, scale)) return nil;' \$W/fn \
@@ -59,7 +59,7 @@ check "  ... the keep-or-revert question closes only its own card, and shows aga
 check "its own switch (displayScale) and Display Settings' gate the reads, the row and the sets; Settings asks by a request key SpringBoard takes" \
   "fn 'static inline BOOL MSBDDispStoreScaleOn(NSDictionary *all) {' $ST && grep -q 'MSBDDispStoreSwitchOn(all, MSBD_DISP_SCALE_SWITCH_KEY)' \$W/fn && grep -q '#define MSBD_DISP_SCALE_SWITCH_KEY \"displayScale\"' $ST && grep -q 'MSBDDispStoreLayerOn(all)' \$W/fn \
    && grep -q 'static BOOL DMMoreSpaceOn(void) { return MSBDDispStoreScaleOn(MSBDDispStoreAll()); }' $MS && grep -q 'if (!DMMoreSpaceOn()) return;' $MS \
-   && grep -q 'MSBDDispStoreWrite(_display, \"disp\", MSBD_DISP_SCALE_REQUEST_KEY, value, NO, nil);' $M && fn 'static void DMMoreSpaceRequests(void) {' $MS && grep -q 'MSBD_DISP_SCALE_REQUEST_KEY, nil, NO, nil);' \$W/fn"
+   && grep -q 'MSBDDispStoreWrite(_chosen, \"disp\", MSBD_DISP_SCALE_REQUEST_KEY, value, NO, nil);' $M && fn 'static void DMMoreSpaceRequests(void) {' $MS && grep -q 'MSBD_DISP_SCALE_REQUEST_KEY, nil, NO, nil);' \$W/fn"
 check "the registry keeps what was read across its updates (scales, in use, Apple's names, overscan)" \
   "grep -q 'for (NSString \*f in @\[@\"scales\", @\"scaleNow\", @\"scaleNames\", @\"overscan\"\]) if (old\[f\]) info\[f\] = old\[f\];' $L"
 check "the Resolution row only with a choice (the window, the page and the menu by the store's choices: empty with one scale)" \
@@ -68,7 +68,7 @@ check "the Resolution row only with a choice (the window, the page and the menu 
    && grep -q 'c.scales = (int)MSBDDispStoreScaleChoices(all, MSBDDispStoreInfo(all, display), NULL).count;' $D && grep -q 'c.scales = (int)MSBDDispStoreScaleChoices(all, info, NULL).count;' $M \
    && grep -q 'NSArray<NSArray \*> \*scales = extended ? MSBDDispStoreScaleChoices(MSBDDispStoreAll(), info, &scaleNow) : @\[\];' $D"
 check "the overscan tip where iPadOS reads .None, in the window and on the page" \
-  "grep -q 'if (ctx.extended && MSBDDispStoreOverscanTip(info)) {' $D && grep -q 'if (ctx.extended && MSBDDispStoreOverscanTip(info)) topText = ' $M && grep -q 'MSBDDispOverscanTip(\[o UTF8String\])' $ST"
+  "grep -q 'if (ctx.extended && MSBDDispStoreOverscanTip(info)) {' $D && grep -qF 'ctx.extended ? (MSBDDispStoreOverscanTip(info) ? @MSBD_DISP_TEXT_OVERSCAN : nil)' $M && grep -q 'MSBDDispOverscanTip(\[o UTF8String\])' $ST"
 check "crash map: More Space's file and functions are its own switch's (displayScale)" \
   "grep -q '^sym MacStatusBarCore ^_\*DMMoreSpace\[A-Z\] displayScale' crashmap-rules.txt && grep -q '^file MacStatusBarCore ^(MoreSpace|DisplayScale)\\\\.h\$ displayScale' crashmap-rules.txt \
    && ! grep -E '^(static|__attribute__).*\b(DM[A-Za-z]+)\(' $MS | grep -v 'DMMoreSpace[A-Z]' | grep -q ."

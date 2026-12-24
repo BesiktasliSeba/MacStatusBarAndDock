@@ -83,11 +83,12 @@ static void WLog(NSString *fmt, ...) {
 // ---- the pin, and (debug / Mac test builds) the test file's changes to it ------------------------------------------------------------------------
 // The test file (root's, mode 0644, debug builds only): url (another place for the tipa), size / sha256 / unpacked / files (a stand-in engine's),
 // manifest / codeid (their files), stopAfterBytes (the download stops there: an interrupted download), stopBeforeVerify, freeBytes (the room
-// the iPad has, as told), reynardBundle (Reynard's bundle as found: a test copy, never the user's own) or noReynard, flipByteAt (one byte of the
+// the iPad has, as told), freeMore (the bytes it has more once no other pin's folder is left in the engine folder) and freeMoreLate (that many
+// looks later: room given back late, 514b), reynardBundle (Reynard's bundle as found: a test copy, never the user's own) or noReynard, flipByteAt (one byte of the
 // finished download changed before the check: a damaged download), slowLeftovers (seconds a delete's files take more: a slow delete, 316).
 typedef struct {
     NSString *url, *sha256, *manifest, *codeid;
-    long long size, unpacked, stopAfterBytes, freeBytes, flipByteAt;
+    long long size, unpacked, stopAfterBytes, freeBytes, freeMore, freeMoreLate, flipByteAt;
     double slowLeftovers;
     NSUInteger files;
     BOOL stopBeforeVerify, noReynard;
@@ -127,6 +128,8 @@ static void PinLoad(void) {
     if ([t[@"codeid"] isKindOfClass:[NSString class]]) gPin.codeid = R(t[@"codeid"]);
     if ([t[@"stopAfterBytes"] isKindOfClass:[NSNumber class]]) gPin.stopAfterBytes = [t[@"stopAfterBytes"] longLongValue];
     if ([t[@"freeBytes"] isKindOfClass:[NSNumber class]]) gPin.freeBytes = [t[@"freeBytes"] longLongValue];
+    if ([t[@"freeMore"] isKindOfClass:[NSNumber class]]) gPin.freeMore = [t[@"freeMore"] longLongValue];
+    if ([t[@"freeMoreLate"] isKindOfClass:[NSNumber class]]) gPin.freeMoreLate = [t[@"freeMoreLate"] longLongValue];
     if ([t[@"flipByteAt"] isKindOfClass:[NSNumber class]]) gPin.flipByteAt = [t[@"flipByteAt"] longLongValue];
     if ([t[@"slowLeftovers"] isKindOfClass:[NSNumber class]]) gPin.slowLeftovers = MIN(MAX([t[@"slowLeftovers"] doubleValue], 0.0), 120.0);
     gPin.stopBeforeVerify = [t[@"stopBeforeVerify"] boolValue];
@@ -134,9 +137,11 @@ static void PinLoad(void) {
     if ([t[@"reynardBundle"] isKindOfClass:[NSString class]]) gPin.reynardBundle = t[@"reynardBundle"];
 }
 // The room the iPad's data volume has (the test file may say less).
+static BOOL OtherTags(BOOL remove);
 static long long FreeBytes(void) {
-    long long f = MSBDFreeBytesAt(RC("/var/jb/var/lib"));
-    if (gPin.freeBytes >= 0 && (f < 0 || gPin.freeBytes < f)) f = gPin.freeBytes;
+    long long f = MSBDFreeBytesAt(RC("/var/jb/var/lib")), told = gPin.freeBytes;
+    if (told >= 0 && gPin.freeMore > 0 && !OtherTags(NO) && gPin.freeMoreLate-- <= 0) told += gPin.freeMore;   // (the test file's iPad)
+    if (told >= 0 && (f < 0 || told < f)) f = told;
     return f;
 }
 
@@ -494,16 +499,43 @@ static BOOL OurFilesCurrent(NSString *engineDir) {
     return YES;
 }
 
+// 514b (544 E1): the room for the new engine. Too little: what an earlier pin left goes first (RemoveOtherTags) -- every web app is made for this pin
+// since the update (one it could not rebuild: at the next look), and its ~290 MB are often all that is missing on a nearly full iPad: before, it
+// waited for the new engine while the new engine waited for its room, and no web app opened. Then the room is read again, for up to 5 s: the system may give
+// deleted files' room back a moment late. With enough room the earlier engine stays until the new one is ready, as before. The room, or -1.
+static BOOL RemoveOtherTags(void);
+static long long RoomFor(long long need) {
+    long long room = FreeBytes();
+    if (room < 0 || room >= need || !RemoveOtherTags()) return room;
+    long long before = room;
+    for (int i = 0; i < 10 && (room = FreeBytes()) >= 0 && room < need; i++) usleep(500000);
+    WLog(@"room: need %lld, had %lld: an earlier pin's files removed first, now %lld", need, before, room);
+    return room;
+}
+static NSString *RoomSentence(long long need, long long room, BOOL setUp) {
+    return [NSString stringWithFormat:@"The web engine needs %lld MB of free storage%@; this iPad has %lld MB. Free some storage and try again.",
+            (need + 999999) / 1000000, setUp ? @" to be set up" : @"", room / 1000000];
+}
 static void ChownTree(NSString *p);
+// 563: a file (or folder) is on the disk now. ldid and copyfile leave theirs in memory: a forced restart soon after the rename could leave an empty
+// one behind a mark that says "ready", and nothing would make it again (a web app that never opens; the way out was to delete it, with its sign-ins).
+static BOOL Flushed(NSString *p) {
+    int fd = open(p.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    BOOL ok = fd >= 0 && fsync(fd) == 0;
+    int e = errno;
+    if (fd >= 0) close(fd);
+    errno = e;
+    return ok;
+}
 // Our own copy made from Reynard's bundle `rb` (its version the pinned one, its files already checked the same): every official file copied
 // (Reynard's files only read), each Mach-O then signed ad hoc again as the pinned tipa ships it, the copy checked as a download is (every file by
 // sha256, code by its code identity, nothing extra), our files in, renamed into place. Not links into Reynard's bundle: a web app is a platform
 // binary and dyld refuses to map a file TrollStore signed into it ("mapping process is a platform binary, but mapped file is not": device
 // row 273, iPadOS 15.6.1, 15 Dec). It saves the download, not the room: the copy is as big as a downloaded one. YES, or NO + *why.
 static BOOL CopyFromReynard(NSString *rb, NSDictionary *manifest, NSDictionary *codeIDs, NSString **why) {
-    long long need = MSBDWebEngineRoomFor(gPin.size, gPin.size, gPin.unpacked), room = FreeBytes();
+    long long need = MSBDWebEngineRoomFor(gPin.size, gPin.size, gPin.unpacked), room = RoomFor(need);
     if (room >= 0 && room < need) {
-        if (why) *why = [NSString stringWithFormat:@"The web engine needs %lld MB of free storage to be set up; this iPad has %lld MB. Free some storage and try again.", (need + 999999) / 1000000, room / 1000000];
+        if (why) *why = RoomSentence(need, room, YES);
         WLog(@"room: need %lld, have %lld: refused before the copy from Reynard", need, room);
         return NO;
     }
@@ -527,6 +559,7 @@ static BOOL CopyFromReynard(NSString *rb, NSDictionary *manifest, NSDictionary *
             int rc = Run(R(@kWALdid), @[@"-S", to], 300.0, &out);
             if (rc != 0) { WLog(@"ldid %@: rc %d %@", rel, rc, out); w = [NSString stringWithFormat:@"%@ can't be signed (ldid %d)", rel, rc]; break; }
         }
+        if (!Flushed(to)) { w = [NSString stringWithFormat:@"%@ can't be written", rel]; break; }
         copied += st.st_size;
         if (copied - lastNote >= (16 << 20)) { lastNote = copied; StateWrite(MSBDWebEngineUnpacking, @"reynard", copied, gPin.unpacked, nil); }
     }
@@ -711,18 +744,18 @@ static BOOL GetOwnEngine(NSString **why) {
         unlink(PartialPath().fileSystemRepresentation);
         part = -1;
     }
-    long long need = MSBDWebEngineRoomFor(part, gPin.size, gPin.unpacked), room = FreeBytes();
+    long long need = MSBDWebEngineRoomFor(part, gPin.size, gPin.unpacked), room = RoomFor(need);
     if (room >= 0 && room < need) {
-        if (why) *why = [NSString stringWithFormat:@"The web engine needs %lld MB of free storage; this iPad has %lld MB. Free some storage and try again.", (need + 999999) / 1000000, room / 1000000];
+        if (why) *why = RoomSentence(need, room, NO);
         WLog(@"room: need %lld, have %lld: refused before the download", need, room);
         return NO;
     }
     if (!Download(why)) return NO;
     if (gPin.stopBeforeVerify) { if (why) *why = @"The download stopped before its check (test)."; return NO; }
     if (!VerifyTipa(why)) return NO;
-    need = MSBDWebEngineRoomFor(gPin.size, gPin.size, gPin.unpacked); room = FreeBytes();
+    need = MSBDWebEngineRoomFor(gPin.size, gPin.size, gPin.unpacked); room = RoomFor(need);
     if (room >= 0 && room < need) {
-        if (why) *why = [NSString stringWithFormat:@"The web engine needs %lld MB of free storage to be set up; this iPad has %lld MB. Free some storage and try again.", (need + 999999) / 1000000, room / 1000000];
+        if (why) *why = RoomSentence(need, room, YES);
         WLog(@"room: need %lld, have %lld: refused before the unpack (the download is kept)", need, room);
         return NO;
     }
@@ -757,18 +790,27 @@ static BOOL GetOwnEngine(NSString **why) {
 // Once this package's engine is ready, what an earlier pin left in the engine folder goes: another tag's folder (~305 MB each), its staging or
 // links-only overlay, its part of a download. Kept: this tag's folder, the state, this tag's part, a signing file of a run now. The folder is
 // root's and holds only our files (review 282 W4: before, the first pin bump left the old engine for good, package removal included).
-static void RemoveOtherTags(void) {
+// (514b: `remove` NO only looks. YES: there is, or was, something.)
+static BOOL OtherTags(BOOL remove) {
     NSString *root = R(@kMSBDWebEngineRoot), *part = [PartialPath() lastPathComponent];
+    BOOL any = NO;
     for (NSString *n in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:root error:nil] ?: @[]) {
         if ([n isEqualToString:@kMSBDWebEngineOwnName] || [n isEqualToString:[@kMSBDWebEngineState lastPathComponent]] || [n hasPrefix:@".ents-"]) continue;
+        if ([n hasPrefix:[@kMSBDWebEngineState lastPathComponent]]) { if (remove) RemoveTree([root stringByAppendingPathComponent:n]); continue; }   // (the state's file being written, or left by a run that was stopped: no pin's)
         if ([n isEqualToString:[[PartialPath() stringByDeletingLastPathComponent] lastPathComponent]]) {
-            for (NSString *p in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:[root stringByAppendingPathComponent:n] error:nil] ?: @[])
-                if (![p isEqualToString:part] && RemoveTree([[root stringByAppendingPathComponent:n] stringByAppendingPathComponent:p])) WLog(@"engine: an earlier pin's download part %@ removed", p);
+            for (NSString *p in [[NSFileManager defaultManager] contentsOfDirectoryAtPath:[root stringByAppendingPathComponent:n] error:nil] ?: @[]) {
+                if ([p isEqualToString:part]) continue;
+                if (!remove) any = YES;
+                else if (RemoveTree([[root stringByAppendingPathComponent:n] stringByAppendingPathComponent:p])) { any = YES; WLog(@"engine: an earlier pin's download part %@ removed", p); }
+            }
             continue;
         }
-        if (RemoveTree([root stringByAppendingPathComponent:n])) WLog(@"engine: %@ of an earlier pin removed", n);
+        if (!remove) any = YES;
+        else if (RemoveTree([root stringByAppendingPathComponent:n])) { any = YES; WLog(@"engine: %@ of an earlier pin removed", n); }
     }
+    return any;
 }
+static BOOL RemoveOtherTags(void) { return OtherTags(YES); }
 static NSString *EnsureEngine(BOOL mayGet, NSString **source, NSString **why) {
     if (source) *source = nil;
     RemoveTree(ReuseDir());   // (a links-only overlay an earlier test build made: never loadable, see CopyFromReynard)
@@ -918,6 +960,8 @@ static BOOL Sign(NSString *binary, NSDictionary *ents, NSString *ident, NSString
     int rc = Run(R(@kWALdid), @[[@"-S" stringByAppendingString:tmp], [@"-I" stringByAppendingString:ident], binary], 120.0, &out);
     unlink(tmp.fileSystemRepresentation);
     if (rc != 0) { WLog(@"ldid %@: rc %d %@", binary.lastPathComponent, rc, out); if (why) *why = [NSString stringWithFormat:@"the app can't be signed (ldid %d)", rc]; return NO; }
+    if (!Flushed(binary)) { WLog(@"%@: can't be flushed (%s)", binary.lastPathComponent, strerror(errno)); if (why) *why = @"the app can't be signed"; return NO; }
+    (void)Flushed([binary stringByDeletingLastPathComponent]);   // (its folder's entry too, where the system can; only the file decides)
     return YES;
 }
 static void ChownTree(NSString *p) {
@@ -936,7 +980,9 @@ static BOOL BuildBundle(NSString *dest, NSString *appID, NSString *name, NSStrin
     NSString *tpl = R(@kMSBDWebAppsShare "/Template.app");
     RemoveTree(dest);
 #define WA_FAIL(text) do { if (why) *why = (text); RemoveTree(dest); return NO; } while (0)
-    if (!IsRealDir(tpl) || ![fm copyItemAtPath:tpl toPath:dest error:nil]) WA_FAIL(@"the web app template of MacStatusBar&Dock is missing; reinstall it");
+    NSError *ce = nil;
+    if (!IsRealDir(tpl) || ![fm copyItemAtPath:tpl toPath:dest error:&ce])
+        WA_FAIL(ce.code == NSFileWriteOutOfSpaceError ? @"there isn't enough storage left on this iPad" : @"the web app template of MacStatusBar&Dock is missing; reinstall it");
     NSString *exe = ExecName(appID), *hexe = [exe stringByAppendingString:@" Helper"];
     NSString *hx = [dest stringByAppendingPathComponent:@"PlugIns/Reynard Helper.appex"];
     if (rename([dest stringByAppendingPathComponent:@"Reynard"].fileSystemRepresentation, [dest stringByAppendingPathComponent:exe].fileSystemRepresentation) != 0
@@ -1240,8 +1286,13 @@ static NSString *Remove(NSString *appID) {
 // 334 (323-F3): `getEngine` (reconcile-start, the root helper's start): with web apps and the pinned engine not ready, the engine is got now
 // (EnsureEngine(YES): a Reynard of exactly the pinned version copied first, else the https download checked against the pin's size and sha256)
 // -- the install's refresh has just rebuilt every web app for a new pin's engine (1.9.0 -> 1.9.0.1), and without it no web app opened until
-// someone tapped Download Again in Settings. The earlier pin's engine stays until the new one is ready (RemoveOtherTags runs only then); the
-// apps' data is not touched. Settings' own look (reconcile) still never downloads.
+// someone tapped Download Again in Settings. The earlier pin's engine stays until the new one is ready, or until its room is needed for it (RoomFor);
+// the apps' data is not touched. Settings' own look (reconcile) still never downloads.
+// 514b (544 E2): a web app that is still another template's (the update could not rebuild it) is an app layer for the engine it was made with: it is
+// never linked to this pin's (it would end at its first page, at every start, without a word). `registerApps` (Settings' look, Download Again, and
+// SpringBoard's ask when such an app is tapped): it is rebuilt now; what still can't be is the answer.
+static NSString *RebuildOld(NSDictionary *rec, NSString *target, int *done);
+static BOOL IsThisTemplate(NSDictionary *e, NSString *stamp);
 static NSString *Reconcile(BOOL registerApps, BOOL getEngine) {
     NSString *w = nil;
     NSDictionary *rec = RecordRead(&w);
@@ -1272,14 +1323,17 @@ static NSString *Reconcile(BOOL registerApps, BOOL getEngine) {
     if (getEngine && !OwnReady()) WLog(@"reconcile: %lu web apps and the pinned engine (%s) is not ready: getting it now", (unsigned long)[rec[@"apps"] count], kMSBDWebEngineTag);
     NSString *engine = EnsureEngine(getEngine, &source, &w);
     if (getEngine && !engine) WLog(@"reconcile: the engine could not be got now (%@): Download Again in Settings, or the next start", w);
+    NSString *noEngine = w;
     NSString *target = engine ? Logical(engine) : @kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName;   // (no engine: where a Download Again puts it)
+    NSString *stamp = TemplateStamp(), *old = registerApps && MSBD_WEBAPPS_SHIPPED ? RebuildOld(rec, target, NULL) : nil;
     NSMutableDictionary *r = [rec mutableCopy];
     NSMutableArray *apps = [NSMutableArray array];
     for (NSDictionary *e in rec[@"apps"]) {
         NSString *fw = [R(e[@"path"]) stringByAppendingPathComponent:@"Frameworks"];
         char buf[PATH_MAX]; ssize_t n = readlink(fw.fileSystemRepresentation, buf, sizeof buf - 1);
         NSString *now = n > 0 ? [[NSString alloc] initWithBytes:buf length:(NSUInteger)n encoding:NSUTF8StringEncoding] : nil;
-        if (![now isEqualToString:target]) {
+        if (![now isEqualToString:target] && MSBD_WEBAPPS_SHIPPED && !IsThisTemplate(e, stamp)) WLog(@"reconcile: %@ is not rebuilt yet: not linked to %@ (stays at %@)", e[@"id"], target, now ?: @"nothing");
+        else if (![now isEqualToString:target]) {
             NSString *tmpLink = [fw stringByAppendingString:@".new"];
             unlink(tmpLink.fileSystemRepresentation);
             if (symlink(target.fileSystemRepresentation, tmpLink.fileSystemRepresentation) == 0 && rename(tmpLink.fileSystemRepresentation, fw.fileSystemRepresentation) == 0) {
@@ -1296,43 +1350,57 @@ static NSString *Reconcile(BOOL registerApps, BOOL getEngine) {
     r[@"apps"] = apps;
     if (![r isEqual:rec]) RecordWrite(r, &w);
     if (!engine) {
-        StateWrite(MSBDWebEngineFailed, @"", 0, 0, @"The web engine is missing. Tap Download Again to get the web engine.");
+        // (the start keeps the real reason -- too little storage, no network -- and a look says the storage's too while it is short: 544 E1)
+        long long need = MSBDWebEngineRoomFor(FileSize(PartialPath()), gPin.size, gPin.unpacked), room = FreeBytes();
+        NSString *say = getEngine && noEngine.length ? noEngine : room >= 0 && room < need && !OtherTags(NO) ? RoomSentence(need, room, NO)
+                                                                : @"The web engine is missing. Tap Download Again to get the web engine.";
+        StateWrite(MSBDWebEngineFailed, @"", 0, 0, say);
         return [NSString stringWithFormat:@"error: The web engine is missing. Download it again in Settings > Web Apps. (%lu apps, relinked %d, retired %d)", (unsigned long)apps.count, relinked, retired];
     }
+    if (old) return old;
     return [NSString stringWithFormat:@"ok %lu apps, engine %@, relinked %d, retired %d", (unsigned long)apps.count, source, relinked, retired];
 }
 
-// Package upgrade: each web app whose template stamp differs is rebuilt from the new template (id, name, address, icon and data kept), put in
-// place of the old one, registered again.
+static BOOL IsThisTemplate(NSDictionary *e, NSString *stamp) {
+    return [[NSDictionary dictionaryWithContentsOfFile:[R(e[@"path"]) stringByAppendingPathComponent:@"Info.plist"]][@"MSBDWebApp"][@"template"] isEqual:stamp];
+}
+// Each web app whose template stamp differs from the package's is rebuilt from its template (id, name, address, icon and data kept), put in place
+// of the old one, registered again. nil: none is left; else the answer that says which one is, and why (the first one's reason).
+static NSString *RebuildOld(NSDictionary *rec, NSString *target, int *doneOut) {
+    NSString *stamp = TemplateStamp(), *w = nil, *say = nil;
+    int done = 0, failed = 0;
+    for (NSDictionary *e in rec[@"apps"]) {
+        if (IsThisTemplate(e, stamp)) continue;
+        NSString *physical = R(e[@"path"]), *tmp = R([NSString stringWithFormat:@"%s/.%@.app.new", kMSBDWebAppsFolder, e[@"id"]]);
+        BOOL ok = BuildBundle(tmp, e[@"id"], e[@"name"], e[@"startURL"], e[@"scope"], e, target, physical, &w);
+        if (ok) {
+            EndProcessesIn(physical);
+            // (one atomic swap: the new bundle takes the app's place and `tmp` then holds the old one -- at no moment is the app's place empty, so a
+            // stop here (power, a killed dpkg) never leaves reconcile a "gone" app to retire with its data; review 282 W7)
+            if (renamex_np(tmp.fileSystemRepresentation, physical.fileSystemRepresentation, RENAME_SWAP) != 0) {
+                WLog(@"refresh %@: the swap failed (%s)", e[@"id"], strerror(errno)); w = @"the web app can't be put in place"; ok = NO;
+            }
+            DeleteBundle(tmp);
+        }
+        if (ok) { UICache(@"-p", physical); done++; continue; }
+        failed++; WLog(@"refresh %@: %@", e[@"id"], w);
+        if (!say) say = [NSString stringWithFormat:@"%s. “%@”: %@. Its sign-ins are kept.", kMSBDWebAppNotUpdated, e[@"name"], w ?: @"?"];
+    }
+    if (done || failed || doneOut) WLog(@"refresh: %d rebuilt, %d failed (template %@)", done, failed, stamp);
+    if (doneOut) *doneOut = done;
+    return say;
+}
+// Package upgrade. (514b, 544 E2: a web app that could not be rebuilt makes the answer an error: the postinst then says so.)
 static NSString *Refresh(void) {
     if (!MSBD_WEBAPPS_SHIPPED) return @"error: Web Apps isn't part of this version.";   // (a held build has no template: its postinst runs uninstall-all)
     NSString *w = nil;
     NSDictionary *rec = RecordRead(&w);
     if (!rec) return [NSString stringWithFormat:@"error: the record can't be read (%@)", w];
     if (![rec[@"apps"] count]) return @"ok 0 apps";
-    NSString *stamp = TemplateStamp();
-    NSString *source = nil;
-    NSString *engine = EnsureEngine(NO, &source, &w);
-    NSString *target = engine ? Logical(engine) : @kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName;
-    int done = 0, failed = 0;
-    for (NSDictionary *e in rec[@"apps"]) {
-        NSString *physical = R(e[@"path"]);
-        NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:[physical stringByAppendingPathComponent:@"Info.plist"]];
-        if ([info[@"MSBDWebApp"][@"template"] isEqual:stamp]) continue;
-        NSString *tmp = R([NSString stringWithFormat:@"%s/.%@.app.new", kMSBDWebAppsFolder, e[@"id"]]);
-        if (!BuildBundle(tmp, e[@"id"], e[@"name"], e[@"startURL"], e[@"scope"], e, target, physical, &w)) { failed++; WLog(@"refresh %@: %@", e[@"id"], w); continue; }
-        EndProcessesIn(physical);
-        // (one atomic swap: the new bundle takes the app's place and `tmp` then holds the old one -- at no moment is the app's place empty, so a
-        // stop here (power, a killed dpkg) never leaves reconcile a "gone" app to retire with its data; review 282 W7)
-        if (renamex_np(tmp.fileSystemRepresentation, physical.fileSystemRepresentation, RENAME_SWAP) != 0) {
-            WLog(@"refresh %@: the swap failed (%s)", e[@"id"], strerror(errno)); DeleteBundle(tmp); failed++; continue;
-        }
-        DeleteBundle(tmp);
-        UICache(@"-p", physical);
-        done++;
-    }
-    WLog(@"refresh: %d rebuilt, %d failed (template %@)", done, failed, stamp);
-    return [NSString stringWithFormat:@"ok %d rebuilt, %d failed", done, failed];
+    NSString *source = nil, *engine = EnsureEngine(NO, &source, &w);
+    int done = 0;
+    NSString *say = RebuildOld(rec, engine ? Logical(engine) : @kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName, &done);
+    return say ?: [NSString stringWithFormat:@"ok %d rebuilt, 0 failed", done];
 }
 
 // WA4: one app's Keep Running (on | off) or Block Trackers (standard | strict | off). The record first, then the app's Info.plist (its SiteMode

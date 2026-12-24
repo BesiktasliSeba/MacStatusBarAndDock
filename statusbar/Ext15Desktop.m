@@ -1,4 +1,4 @@
-// Ext15Desktop.m -- the Mac desktop on an external display for iPadOS 15 (Settings > Desktop > Displays > Extend to External Display, pref
+// Ext15Desktop.m -- the Mac desktop on an external display for iPadOS 15 (Settings > Displays > Use As > Extended Display, pref
 // extendDisplay15: experimental, OFF by default; iPadOS 15 with the Aerial window engine only; common/ext15.mk is its build switch).
 // Test triggers (ext15_<cmd>, MSBExt15Command): debug builds only.
 // Inert until the switch is on: MSBExt15Init only registers for the switch's change note and a display's arrival; the SpringBoard hooks of this
@@ -30,6 +30,7 @@
 #include "../common/ReduceMotion.h"   // (the shared springs, MotionSprings.h, and what they are with Reduce Motion on)
 #include "Ext15Motion.h"   // (... and the movements this desktop makes of them)
 #include "../common/DockBounce.h"   // (an app's icon bounces while it opens: when that ends)
+#include "../common/TVRotation.h"
 #include "../common/TVDesktopScale.h"   // (Larger Text ... More Space: the desktop's width in points)
 #include "../common/WindowSize.h"   // (a window that opens moves on off the others: the engines' one rule)
 #import "../common/TVDesks.h"          // (the display's own desktops: Ext15Desks.h)
@@ -320,8 +321,10 @@ static void XBurst(int frames, int ms) {
 static UIWindow *gTVWindow;
 static UIView *gTVRoot;
 static CGSize gTVBuiltSize;   // the TV screen size this desktop was built for (XWindowOn); XTVFollowMode compares it with the screen's size now
+static int gTVTurn;          // the quarter turns it was built with (Rotation, common/TVRotation.h); 0 in every release build
 static CGFloat gTVPoints;     // the width in points that desktop was built for (Larger Text ... More Space); 0: none is up. MSBExt15ScaleForWidth
 static void XTVPointsTake(void);
+static void XModeSay(void);
 // At rest: the iPad is locked (the TV desktop's window is hidden, the TV mirrors the Lock Screen) or its screen is off. Read when the lock
 // watch starts (XWatchLock) and looked at again at each of its two notices (locked: XTVLockedNow, SpringBoard's own answer first); the
 // desktop's watches (edge watch, external-scene watch) do not run then (XTVRestApply).
@@ -523,7 +526,7 @@ static void XWindowOff(void) {
     gTVCursor = nil; gCursorWindow.hidden = YES; gCursorWindow = nil;
     gSuppressAssertion = nil; gGlobalMouseAssertion = nil;
     gTVWallView.image = nil; gTVWallView = nil; gTVWallKey = nil;   // (the decoded Desktop Picture goes with the desktop: nothing of it kept at rest)
-    gTVWindow.hidden = YES; gTVWindow = nil; gTVLabel = nil; gTVRoot = nil; gTVBuiltSize = CGSizeZero; gTVPoints = 0;
+    gTVWindow.hidden = YES; gTVWindow = nil; gTVLabel = nil; gTVRoot = nil; gTVBuiltSize = CGSizeZero; gTVTurn = 0; gTVPoints = 0;
     XCarryShow(); XCarrySay();   // (no desktop: pointeruid's layer goes, and it hears that the iPad's display is alone again)
     if (!gFollowingMode) gTVIdentity = nil;   // (a rebuild for a new size stands on the same display; XWindowOn notes it again either way)
     XL(@"[ext15] TV window removed");
@@ -569,6 +572,7 @@ static void XPublishDesktop(BOOL on) {
         }
     } @catch (NSException *e) { XL(@"[ext15] TV screen appearance threw %@", e); }
 }
+static int XTurnWanted(void); static void XTVFit(UIWindow *w, CGFloat k);
 static void XWindowOn(NSString *variant) {
     UIScreen *ext = XExternalScreen();
     if (!ext) { XL(@"[ext15] no external screen"); return; }
@@ -588,23 +592,24 @@ static void XWindowOn(NSString *variant) {
     } @catch (NSException *e) { XL(@"[ext15] window %@ threw %@", variant, e); return; }
     if (!w) { XL(@"[ext15] window %@: nil", variant); return; }
     gTVWindow = w;
-    w.frame = ext.bounds;
+    gTVBuiltSize = ext.bounds.size; gTVTurn = XTurnWanted();
+    XTVFit(w, 1);
     w.windowLevel = 1;
     w.backgroundColor = [UIColor colorWithRed:0.10 green:0.22 blue:0.45 alpha:1];
     // no root view controller: a view controller asks the iPad's interface orientation and turned the whole TV picture a quarter
     // turn (first test, 29 Sep 00:55: window frame {2160, 3840}). A plain container view keeps the TV upright.
-    UIView *root = [[UIView alloc] initWithFrame:ext.bounds];
+    UIView *root = [[UIView alloc] initWithFrame:w.bounds];
     root.backgroundColor = UIColor.clearColor;
     [w addSubview:root];
-    gTVRoot = root; gTVBuiltSize = ext.bounds.size; XTVPointsTake();
+    gTVRoot = root; XTVPointsTake(); XModeSay();
 #if DEBUG   // (the test label, its touch band and its 1 Hz clock: the test mode's, never in a release build)
-    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 40, ext.bounds.size.width, 160)];
+    UILabel *l = [[UILabel alloc] initWithFrame:CGRectMake(0, 40, w.bounds.size.width, 160)];
     l.textAlignment = NSTextAlignmentCenter; l.textColor = UIColor.whiteColor;
-    l.font = [UIFont boldSystemFontOfSize:ext.bounds.size.width / 40];
+    l.font = [UIFont boldSystemFontOfSize:w.bounds.size.width / 40];
     l.text = @"Second desktop test";
     [root addSubview:l];
     gTVLabel = l;
-    UIControl *tapZone = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, ext.bounds.size.width, 240)];
+    UIControl *tapZone = [[UIControl alloc] initWithFrame:CGRectMake(0, 0, w.bounds.size.width, 240)];
     tapZone.backgroundColor = [UIColor colorWithWhite:1 alpha:0.02];
     [tapZone addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { XL(@"[ext15] TOUCH RECEIVED by our TV window (top band)"); gTVWindow.backgroundColor = [UIColor colorWithRed:0.1 green:0.45 blue:0.2 alpha:1]; }] forControlEvents:UIControlEventTouchDown];
     [root addSubview:tapZone];
@@ -970,7 +975,7 @@ static UIHoverGestureRecognizer *gTVHover;
 static UIView *XCursorLayer(void) {
     if (!gCursorWindow && gTVWindow) {
         @try { gCursorWindow = ((id (*)(id, SEL, id))objc_msgSend)([objc_getClass("_UIRootWindow") alloc], NSSelectorFromString(@"initWithScreen:"), gTVWindow.screen); } @catch (id e) {}
-        gCursorWindow.frame = gTVWindow.frame; gCursorWindow.windowLevel = 5000; gCursorWindow.userInteractionEnabled = NO;
+        XTVFit(gCursorWindow, 1); gCursorWindow.windowLevel = 5000; gCursorWindow.userInteractionEnabled = NO;
         gCursorWindow.backgroundColor = UIColor.clearColor; gCursorWindow.hidden = NO;
     }
     return gCursorWindow ?: gTVRoot;
@@ -1769,23 +1774,44 @@ static NSDictionary *XTVPrefDict(CFStringRef key) {
     return [v isKindOfClass:[NSDictionary class]] ? v : nil;
 }
 static int XTVPointsChosen(void) { id n = XTVPrefDict(CFSTR(MSBD_TV_SIZES_KEY))[XTVDisplayKey()]; return [n isKindOfClass:[NSNumber class]] ? [n intValue] : 0; }
+// ---- a display that stands upright (common/TVRotation.h) ----
+// The windows we have on the display are turned, each as a whole: inside them everything is laid out in the desktop as one sees it, and a point of one
+// is a point of the next. No view controller: one takes the iPad's orientation.
+#if MSBD_TV_ROTATION
+static int gTurnTry = -1;   // a rotation being tried (see "a rotation is tried first" below), -1 = none
+static int XTurnKept(void) { id n = XTVPrefDict(CFSTR(MSBD_TV_TURNS_KEY))[XTVDisplayKey()]; return [n isKindOfClass:[NSNumber class]] ? MSBDTVTurnOf([n longValue]) : 0; }
+static int XTurnWanted(void) { return gTurnTry >= 0 ? gTurnTry : XTurnKept(); }
+#else
+static int XTurnWanted(void) { return 0; }
+#endif
+static CGSize XTVDesk(void) { double w, h; MSBDTVTurned(gTVTurn, gTVBuiltSize.width, gTVBuiltSize.height, &w, &h); return CGSizeMake(w, h); }   // (the display's pixels as the desktop lies on it)
+static CGFloat XTVLong(void) { return MSBDTVLong(gTVRoot.bounds.size.width, gTVRoot.bounds.size.height); }   // (the sizes, the scale and the pointer's speed go by the long side)
+CGAffineTransform MSBExt15Turned(CGFloat k);
+CGAffineTransform MSBExt15Turned(CGFloat k) { MSBDTVMatrix m = MSBDTVTurnMatrix(gTVTurn, k); return CGAffineTransformMake(m.a, m.b, m.c, m.d, m.tx, m.ty); }
+static void XTVFit(UIWindow *w, CGFloat k) {   // a window over the whole display, k of its pixels for one point
+    CGSize tv = gTVBuiltSize, desk = XTVDesk();
+    w.transform = CGAffineTransformIdentity; w.bounds = CGRectMake(0, 0, desk.width / k, desk.height / k);
+    w.transform = MSBExt15Turned(k); w.center = CGPointMake(tv.width / 2, tv.height / 2);
+}
 // Is another size chosen for this display than the desktop has? (asked when a setting changed, never at rest)
 static BOOL XTVPointsStale(void) {
-    CGFloat px = gTVBuiltSize.width;
+    CGFloat px = MSBDTVLong(gTVBuiltSize.width, gTVBuiltSize.height);
     return gTVWindow && px >= 1 && fabs(MSBDTVPoints(px, XTVPointsChosen()) - MSBDTVPoints(px, (int)gTVPoints)) >= 1;
 }
 // A desktop is being built: its size is the display's choice, or the rule's; and what it is, for Settings' choice there (written when it changed only).
 static void XTVPointsTake(void) {
-    CGSize px = gTVBuiltSize; NSString *key = XTVDisplayKey(); gTVBuiltKey = key;
-    gTVPoints = MSBDTVPoints(px.width, XTVPointsChosen());
-    NSDictionary *now = @{ @"id": key, @"w": @((int)px.width), @"h": @((int)px.height), @"points": @((int)gTVPoints) };
-    XL(@"[ext15] the desktop is %.0f points wide on a display of %.0f x %.0f pixels (%.2f pixels a point)", gTVPoints, px.width, px.height, MSBDTVScale(px.width, gTVPoints));
+    CGSize px = XTVDesk(); NSString *key = XTVDisplayKey(); gTVBuiltKey = key;
+    CGFloat side = MSBDTVLong(px.width, px.height);
+    gTVPoints = MSBDTVPoints(side, XTVPointsChosen());
+    NSMutableDictionary *now = [NSMutableDictionary dictionaryWithDictionary:@{ @"id": key, @"w": @((int)px.width), @"h": @((int)px.height), @"points": @((int)gTVPoints) }];
+    if (gTVTurn) now[@"turn"] = @(gTVTurn);
+    XL(@"[ext15] the desktop is %.0f points wide on a display of %.0f x %.0f pixels (%.2f pixels a point)", gTVPoints, px.width, px.height, MSBDTVScale(side, gTVPoints));
     if ([now isEqualToDictionary:XTVPrefDict(CFSTR(MSBD_TV_DISPLAY_KEY)) ?: @{}]) return;
     CFPreferencesSetValue(CFSTR(MSBD_TV_DISPLAY_KEY), (__bridge CFDictionaryRef)now, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 }
 // The Display menu's rows (MSBDDisplayRegistry.m): the display's size in pixels, the desktop's width in points now; a choice for this display.
-int MSBExt15DesktopPoints(CGSize *px) { if (px) *px = gTVBuiltSize; return (int)gTVPoints; }
+int MSBExt15DesktopPoints(CGSize *px) { if (px) *px = XTVDesk(); return (int)gTVPoints; }
 void MSBExt15SetDesktopPoints(int points) {
     if (!gTVWindow) return;
     NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:XTVPrefDict(CFSTR(MSBD_TV_SIZES_KEY)) ?: @{}];
@@ -1795,15 +1821,16 @@ void MSBExt15SetDesktopPoints(int points) {
     XL(@"[ext15] Display menu: a desktop %d points wide", points);
     notify_post("com.besiktasliseba.macstatusbar/prefsChanged");
 }
-static CGFloat XPointerGain(void) { return MSBDTVPointerGain(gTVRoot.bounds.size.width); }   // (the TV's pixels for one point of the pointer's motion)
+static CGFloat XPointerGain(void) { return MSBDTVPointerGain(XTVLong()); }   // (the TV's pixels for one point of the pointer's motion)
 // The menus' window on a TV of that size (the TV screen's own points = its pixels): its bounds in the desktop's points, and its scale.
 CGRect MSBExt15MenuWindowBounds(CGSize tv, CGFloat *scale);
 CGRect MSBExt15MenuWindowBounds(CGSize tv, CGFloat *scale) {
-    CGFloat s = MSBExt15ScaleForWidth(tv.width);
+    CGFloat s = MSBExt15ScaleForWidth(MSBDTVLong(tv.width, tv.height)); double w, h;
     if (scale) *scale = s;
-    return CGRectMake(0, 0, tv.width / s, tv.height / s);
+    MSBDTVTurned(gTVTurn, tv.width / s, tv.height / s, &w, &h);
+    return CGRectMake(0, 0, w, h);
 }
-static CGFloat XTVScale(void) { return MSBExt15ScaleForWidth(gTVRoot.bounds.size.width); }
+static CGFloat XTVScale(void) { return MSBExt15ScaleForWidth(XTVLong()); }
 // The menu bar and the menus are laid out in the desktop's points and shown at its scale, while the display's screen itself has one pixel a point: UIKit
 // draws their text and symbols for one, and a display with 1.5 or 2 pixels a point showed them enlarged, soft next to the apps' own windows.
 // Text: each label is drawn at the desktop's own scale, no finer either (here; it keeps it when its words change). Symbols: UIKit draws them at the display scale of the
@@ -2613,7 +2640,7 @@ static void XDemoTV(NSString *bundle) {
         gDemoOldOrientation = ((long (*)(id, SEL))objc_msgSend)(st, NSSelectorFromString(@"interfaceOrientation"));
         gDemoOldDisplay = XCall(st, @"displayConfiguration");
     }
-    gTVWindow.frame = XExternalScreen().bounds; gTVRoot.frame = gTVWindow.bounds;
+    gTVBuiltSize = XExternalScreen().bounds.size; XTVFit(gTVWindow, 1); gTVRoot.frame = gTVWindow.bounds;
     CGRect b = gTVRoot.bounds;
     CGRect area = CGRectIntegral(CGRectMake(b.size.width * 0.08, b.size.height * 0.16, b.size.width * 0.84, b.size.height * 0.76));
     id m = [st mutableCopy];
@@ -2918,10 +2945,142 @@ static void XResSDRLook(NSString *key, unsigned plug) {   // 5 s after the ask: 
     XResSetSDRNote([@"2 " stringByAppendingString:key]);
     XResSayReplug();
 }
+static id XModeDisplay(void) {   // (the external display WITH modes: there are empty wireless ones too -- picking the last external one took an empty one)
+    for (id d in XCADisplays()) if ((XBool(d, @"isExternal") || [XCall(d, @"name") isEqualToString:@"TVOut"]) && [XCall(d, @"availableModes") count]) return d;
+    return nil;
+}
+// ---------- Refresh Rate and High Dynamic Range (Settings > Displays; debug builds only: TVDesktopScale.h MSBD_TV_MODES) ----------
+static NSDictionary *gModeTry;          // a rate or HDR being tried ({ hz, hdr }), as gResTry for the resolution; never set in a release build
+#if MSBD_TV_MODES
+// Kept per display (pref ext15ModeChoice, { display: { hz, hdr } }), nothing kept: as the rules above leave it, an SDR mode at the display's own rate.
+// They come last: the size is chosen above, and among that size's modes the one with the rate and the range asked for.
+static double XModeSends(id m) {   // what a mode sends in a second, 0 when it cannot be read. Pure (tools/test-ext15mode.sh)
+    SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
+    long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+    return [m respondsToSelector:sw] ? XModeBits([m description]) * XModeHz(m) * len(m, sw) * len(m, sh) : 0;
+}
+// `base`: the mode the rules above end at; hz 0 / hdr -1: not asked for, as the base has it; `most`: what the mode the display came with sends in a
+// second (0: not known, the base's). A mode that sends no more comes first: that much came up on this cable and adapter, whatever mode stands now.
+// Then colour for every point, and PQ before Dolby Vision, which needs more than a picture. The rate counts more than the range. No such mode: the
+// base. Pure (tools/test-ext15res.sh).
+static id XModeFor(NSArray *modes, id base, double hz, int hdr, double most) {
+    SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
+    long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+    if (![base respondsToSelector:sw] || (hz <= 0 && hdr < 0)) return base;
+    NSString *is = [base description];
+    double rate = hz > 0 ? hz : XModeHz(base); BOOL range = hdr < 0 ? XModeDescIsHDR(is) : hdr > 0;
+    if (most <= 0) most = XModeSends(base);
+    if (fabs(XModeHz(base) - rate) < 0.6 && XModeDescIsHDR(is) == range) return base;
+    id best = nil; double bestScore = 0;
+    for (id m in modes) {
+        if (len(m, sw) != len(base, sw) || len(m, sh) != len(base, sh) || fabs(XModeHz(m) - rate) > 0.6) continue;
+        NSString *d = [m description]; double bits = XModeBits(d);
+        double score = 1 + (XModeDescIsHDR(d) == range ? 10000 : 0) - fabs(XModeHz(m) - rate);   // (59.94 beside 60: the nearer one)
+        if (most <= 0 || XModeSends(m) <= most * 1.002) score += 1000 + ([d containsString:@"YCbCr420"] ? 0 : [d containsString:@"YCbCr422"] ? 100 : 200) + bits + ([d isEqualToString:is] ? 0.7 : 0);
+        else score += 500 - bits;   // (more than came up: the least of them)
+        if ([d containsString:@"Dolby"] || [d containsString:@"DoVi"]) score -= 400;
+        if (!best || score > bestScore) { best = m; bestScore = score; }
+    }
+    return best ?: base;
+}
+// The rates a display offers at the size it has, whole numbers, the highest first; and whether it has an HDR mode of that size. Pure.
+static NSArray<NSNumber *> *XModeRates(NSArray *modes, long w, long h, BOOL *hdr) {
+    SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
+    long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+    NSMutableSet *all = [NSMutableSet set]; BOOL any = NO;
+    for (id m in modes) {
+        if (len(m, sw) != w || len(m, sh) != h) continue;
+        int hz = (int)round(XModeHz(m));
+        if (MSBDExt15RateOK(hz)) [all addObject:@(hz)];
+        if (XModeDescIsHDR([m description])) any = YES;
+    }
+    if (hdr) *hdr = any;
+    return [[all allObjects] sortedArrayUsingComparator:^NSComparisonResult(NSNumber *a, NSNumber *b) { return [b compare:a]; }];
+}
+// iPadOS lists PQ modes for a display without HDR too. What it says of the display itself (15.6.1: "HDR10, SDR" for an HDR TV): NO only when that is SDR
+// alone; no answer = the modes decide.
+static BOOL XModeSaysHDR(id tv) {
+    id all = XCall(tv, @"supportedHDRModes");
+    if (![all respondsToSelector:@selector(count)] || ![all conformsToProtocol:@protocol(NSFastEnumeration)] || ![all count]) return YES;
+    for (id m in all) if (![[m description] isEqualToString:@"SDR"]) return YES;
+    return NO;
+}
+static double gModeWasHz; static int gModeWasHDR = -1; static NSString *gModeWas;   // what the display had before a try that nobody kept (its rate, its range, that very mode): asked for until it is unplugged
+static NSDictionary *XModeKept(void) { NSDictionary *d = XTVPrefDict(CFSTR(MSBD_TV_MODE_KEY))[XTVDisplayKey()]; return [d isKindOfClass:[NSDictionary class]] ? d : nil; }
+static void XModeWant(double *hz, int *hdr) {   // what is asked for now: the try, else what was kept, else what was there before a try
+    NSDictionary *d = gModeTry ?: XModeKept(); id r = d[@"hz"], h = d[@"hdr"];
+    *hz = [r isKindOfClass:[NSNumber class]] ? [r doubleValue] : gModeWasHz;
+    *hdr = [h isKindOfClass:[NSNumber class]] ? [h boolValue] : gModeWasHDR;
+}
+static void XModeKeep(NSDictionary *choice) {
+    NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:XTVPrefDict(CFSTR(MSBD_TV_MODE_KEY)) ?: @{}];
+    all[XTVDisplayKey()] = choice;
+    CFPreferencesSetValue(CFSTR(MSBD_TV_MODE_KEY), (__bridge CFDictionaryRef)all, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+// The mode the display came with (gTVFirstDesc) and its rate, which a description does not have. While a rate or HDR is tried or kept both are written
+// down ("<display>\t<mode>\t<Hz>"), so a SpringBoard that starts again does not take the chosen mode for it; gone with the cable.
+static double gTVFirstHz;
+static NSString *XModeFirstRecord(void) {
+    id s = CFBridgingRelease(CFPreferencesCopyValue(CFSTR("ext15FirstMode"), CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    return [s isKindOfClass:[NSString class]] ? s : nil;
+}
+static void XModeFirstWrite(NSString *note) {   // (nil: gone)
+    NSString *was = XModeFirstRecord();
+    if (note == was || [note isEqualToString:was]) return;
+    CFPreferencesSetValue(CFSTR("ext15FirstMode"), (__bridge CFStringRef)note, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+static void XModeFirstNote(void) { if (gTVFirstDesc && gTVFirstHz > 0) XModeFirstWrite([NSString stringWithFormat:@"%@\t%@\t%.3f", XTVDisplayKey(), gTVFirstDesc, gTVFirstHz]); }
+static void XModeFirst(id cur) {   // the first look at a display, before XApplyResolution takes the mode it has now for the one it came with
+    if (gTVFirstDesc) return;
+    NSArray<NSString *> *note = [XModeFirstRecord() componentsSeparatedByString:@"\t"];
+    if (note.count != 3 || ![note[0] isEqualToString:XTVDisplayKey()] || [note[2] doubleValue] <= 0) {
+        gTVFirstHz = XModeHz(cur);
+        if (!XResBefore() && XModeKept()) { gTVFirstDesc = [cur description]; XModeFirstNote(); }   // (what was kept is asked for next)
+        return;
+    }
+    gTVFirstDesc = note[1]; gTVFirstHz = [note[2] doubleValue];
+    if (XResBefore()) { gModeWasHz = gTVFirstHz; XResSetBefore(nil); }   // (SpringBoard ended in the middle of a try: that rate again)
+}
+static void XModeForget(void) { gModeWas = nil; gModeWasHz = 0; gModeWasHDR = -1; gTVFirstHz = 0; XModeFirstWrite(nil); }
+// The mode asked for in the end: `base` (the resolution rules' mode, else the one now) while no rate and no range is chosen or tried. The one now when it
+// is what is asked for already: a kept choice asks once. For the way back exactly the mode from before the try. Else the rule's.
+static id XModeTuned(NSArray *modes, id base, id cur, double hz, int hdr) {
+    SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
+    long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+    if (![base respondsToSelector:sw] || (hz <= 0 && hdr < 0)) return base;
+    double rate = hz > 0 ? hz : XModeHz(base); BOOL range = hdr < 0 ? XModeDescIsHDR([base description]) : hdr > 0;
+    if (len(cur, sw) == len(base, sw) && len(cur, sh) == len(base, sh) && fabs(XModeHz(cur) - rate) < 0.6 && XModeDescIsHDR([cur description]) == range) return cur;
+    double most = 0;
+    for (id m in modes) {
+        NSString *d = [m description];
+        if (gModeWas && hdr == gModeWasHDR && fabs(rate - gModeWasHz) < 0.6 && [d isEqualToString:gModeWas] && fabs(XModeHz(m) - gModeWasHz) < 0.01 && len(m, sw) == len(base, sw) && len(m, sh) == len(base, sh)) return m;
+        if (most <= 0 && [d isEqualToString:gTVFirstDesc] && fabs(XModeHz(m) - gTVFirstHz) < 0.6) most = XModeSends(m);
+    }
+    return XModeFor(modes, base, hz, hdr, most);
+}
+// What the display offers and has, for Settings' two rows (written when it changed only, then said).
+static void XModeSay(void) {
+    id tv = XModeDisplay(), cur = XCall(tv, @"currentMode");
+    if (!cur) return;
+    long (*len)(id, SEL) = (long (*)(id, SEL))objc_msgSend; BOOL hdr = NO, is = XModeDescIsHDR([cur description]);
+    NSArray *rates = XModeRates(XCall(tv, @"availableModes"), len(cur, NSSelectorFromString(@"width")), len(cur, NSSelectorFromString(@"height")), &hdr);
+    NSDictionary *now = @{ @"id": XTVDisplayKey(), @"rates": rates, @"hz": @((int)round(XModeHz(cur))), @"canHDR": @(hdr && (is || XModeSaysHDR(tv))), @"hdr": @(is) };
+    if ([now isEqualToDictionary:XTVPrefDict(CFSTR(MSBD_TV_MODES_KEY)) ?: @{}]) return;
+    CFPreferencesSetValue(CFSTR(MSBD_TV_MODES_KEY), (__bridge CFDictionaryRef)now, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    notify_post(MSBD_EXT15_RES_CHANGED);
+}
+#else
+static void XModeKeep(NSDictionary *choice) {}
+static void XModeFirst(id cur) {}
+static void XModeForget(void) {}
+static void XModeSay(void) {}
+#endif
 static BOOL gResSameSize;   // the mode asked for last has the size of the one before: the desktop does not wait for it
 static BOOL XApplyResolution(void) {   // YES when a mode change was asked (the desktop rebuilds itself when it lands)
-    id tv = nil;   // (the external display WITH modes: there are empty wireless ones too -- picking the last external one took an empty one)
-    for (id d in XCADisplays()) if ((XBool(d, @"isExternal") || [XCall(d, @"name") isEqualToString:@"TVOut"]) && [XCall(d, @"availableModes") count]) { tv = d; break; }
+    id tv = XModeDisplay();
     if (!tv) { XL(@"[ext15] resolution: no TV display"); return NO; }
     id cur = XCall(tv, @"currentMode");
     long cw = cur ? ((long (*)(id, SEL))objc_msgSend)(cur, NSSelectorFromString(@"width")) : 0;
@@ -2930,6 +3089,7 @@ static BOOL XApplyResolution(void) {   // YES when a mode change was asked (the 
     BOOL want1080 = XWants1080();
     id pref = XCall(tv, @"preferredMode");   // (-[CADisplay preferredMode] is in iPadOS 15.6.1's QuartzCore; XCall asks respondsToSelector: first)
     id own = pref; pref = XResPreferred(XCall(tv, @"availableModes"), pref);
+    XModeFirst(cur);
     if (!gTVFirstDesc) { gTVFirstDesc = XResBefore() ?: [cur description]; XResSetBefore(nil); }
     XL(@"[ext15] resolution check: current %ld wide, preferred %@, want %@", cw, pref ?: @"none", want1080 ? @"1080p" : @"full");
     SEL sw = NSSelectorFromString(@"width"), sh = NSSelectorFromString(@"height");
@@ -2942,10 +3102,15 @@ static BOOL XApplyResolution(void) {   // YES when a mode change was asked (the 
     NSString *why = nil;
     id want = XResPick(XCall(tv, @"availableModes"), cur, pref, want1080, gTVOrigDesc, &why);
     NSString *home = XResHome(XCall(tv, @"availableModes"), cur, gTVFirstDesc), *key = [NSString stringWithFormat:@"%@ %@", XTVDisplayKey(), gTVFirstDesc];
-    BOOL twin = gResTry < 0 && ![home isEqualToString:gTVFirstDesc];   // (an SDR twin that nobody is asked about; a choice being tried has its question)
+    BOOL twin = gResTry < 0 && !gModeTry && ![home isEqualToString:gTVFirstDesc];   // (an SDR twin that nobody is asked about; a choice being tried has its question)
     NSString *note = twin ? XResSDRAsk(XResSDRNote(), key) : nil, *base = twin && !note ? gTVFirstDesc : home;
     if (!XResChosen() && pref == own) { want = XResFirst(XCall(tv, @"availableModes"), cur, base); why = want ? @"nothing chosen: the mode it came with, or its SDR twin" : @"nothing chosen: the mode stays"; }
     else if (base != home && [[want description] isEqualToString:home]) { want = XResFirst(XCall(tv, @"availableModes"), cur, base); why = @"this display did not take its SDR twin: the mode it came with"; }
+#if MSBD_TV_MODES
+    double hz = 0; int hdr = -1; XModeWant(&hz, &hdr);
+    id tuned = XModeTuned(XCall(tv, @"availableModes"), want ?: cur, cur, hz, hdr);
+    if (tuned != (want ?: cur)) { want = [[tuned description] isEqualToString:[cur description]] && fabs(XModeHz(tuned) - XModeHz(cur)) < 0.01 ? nil : tuned; why = [NSString stringWithFormat:@"%.0f Hz, HDR %d chosen", hz, hdr]; }
+#endif
     if (!want) { XL(@"[ext15] resolution: no switch (%@)", why); return NO; }
     if (gTVLastModeAsk > 0 && CACurrentMediaTime() - gTVLastModeAsk < 5) return NO;   // (a switch that does not land never holds the desktop back)
     gTVLastModeAsk = CACurrentMediaTime();
@@ -2972,6 +3137,7 @@ BOOL MSBExt15Res1080(void) {   // (the Display menu's tick: the choice; none mad
 // the display's mode does not change, or for the way back to the choice that was kept. The clock (one look a second) runs only while a choice is
 // tried. The rules: tools/test-ext15resask.sh runs these very functions.
 #define kResSeconds 20
+static BOOL XResTrying(void) { return gResTry >= 0 || gModeTry; }
 static CFTimeInterval gResUntil;   // when the choice being tried goes back by itself
 static unsigned gResRound;         // (each try's own clock: an older one ends at its next look)
 static UIWindow *gResAlert; static UILabel *gResNote;   // the iPad's question, the display's line
@@ -3003,25 +3169,43 @@ static void XResSayReplug(void) {
     MSBDAlertCloseOnLock(w, nil);
 }
 static void XResForget(NSString *why) {   // (the display is gone: the choice kept before stands, and no mode is asked for)
-    gTVFirstDesc = nil; XResSetBefore(nil); gResPlug++;   // (the next one has its own)
-    if (gResTry < 0) return;
-    gResTry = -1; XResHide();
+    gTVFirstDesc = nil; XResSetBefore(nil); gResPlug++; XModeForget();   // (the next one has its own)
+#if MSBD_TV_ROTATION
+    if (gTurnTry >= 0) { gTurnTry = -1; XResHide(); }
+#endif
+    if (!XResTrying()) return;
+    gResTry = -1; gModeTry = nil; XResHide();
     XL(@"[ext15] the resolution being tried is forgotten (%@)", why);
 }
+#if MSBD_TV_ROTATION
+static BOOL XTurnEnd(BOOL keep, NSString *why);
+#endif
 static void XResEnd(BOOL keep, NSString *why) {
-    if (gResTry < 0) return;
-    BOOL on = gResTry == 1;
-    gResTry = -1; XResHide(); XResSetBefore(nil);
-    XL(@"[ext15] resolution %@ %@ (%@)", on ? @"1920 x 1080" : @"full", keep ? @"kept" : @"not kept: the one before comes back", why);
-    if (keep) { XResKeep(on); return; }
+#if MSBD_TV_ROTATION
+    if (XTurnEnd(keep, why)) return;
+#endif
+    if (!XResTrying()) return;
+    BOOL on = gResTry == 1; NSDictionary *mode = gModeTry;
+    gResTry = -1; gModeTry = nil; XResHide(); XResSetBefore(nil);
+    XL(@"[ext15] resolution %@ %@ (%@)", mode ?: on ? @"1920 x 1080" : @"full", keep ? @"kept" : @"not kept: the one before comes back", why);
+    if (keep) { if (mode) XModeKeep(mode); else XResKeep(on); notify_post(MSBD_EXT15_RES_CHANGED); return; }
+    notify_post(MSBD_EXT15_RES_CHANGED);
     gTVLastModeAsk = 0;   // (the way back never waits)
     if (!XApplyResolution() && XResNoModes()) XResSayReplug();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XModeSay(); });   // (Settings shows what came back)
 }
 static void XResShow(int left) {   // the question on the iPad, the line on the display; asked again every second for the seconds left
-    NSString *text = [NSString stringWithFormat:@"If the external display shows no picture, wait: the resolution before comes back in %d second%@.", left, left == 1 ? @"" : @"s"];
+    NSString *text = [NSString stringWithFormat:@"If the external display shows no picture, wait: the %@ before comes back in %d second%@.", gModeTry ? @"setting" : @"resolution", left, left == 1 ? @"" : @"s"];
+    NSString *what = gModeTry ? @"setting" : @"resolution", *title = gModeTry ? @"Keep This Setting?" : @"Keep This Resolution?";
+#if MSBD_TV_ROTATION
+    if (gTurnTry >= 0) {
+        int kept = XTurnKept(); what = @"rotation"; title = @"Keep This Rotation?";
+        text = [NSString stringWithFormat:@"If you do not answer, the display goes back to %@ in %d second%@.", kept ? [NSString stringWithFormat:@"%d\u00b0", kept * 90] : @"Standard", left, left == 1 ? @"" : @"s"];
+    }
+#endif
     if (!gResAlert && !gOnTV && !MSBDAlertBusy(nil) && !MSBDAlertLockedOrCovered()) {   // (with the pointer on the display the iPad's alert would take it away: once it is back)
         UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 10.0);
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"Keep This Resolution?" message:text preferredStyle:UIAlertControllerStyleAlert];
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:text preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"Go Back" style:UIAlertActionStyleCancel handler:^(UIAlertAction *act) { if (gResAlert == w) XResEnd(NO, @"Go Back"); }]];
         [a addAction:[UIAlertAction actionWithTitle:@"Keep" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) { if (gResAlert == w) XResEnd(YES, @"Keep"); }]];
         gResAlert = w;
@@ -3039,22 +3223,26 @@ static void XResShow(int left) {   // the question on the iPad, the line on the 
         l.backgroundColor = [UIColor colorWithWhite:0.1 alpha:0.85]; l.layer.cornerRadius = 10 * k; l.clipsToBounds = YES;
         [gTVRoot addSubview:l];
     }
-    gResNote.text = [NSString stringWithFormat:@"Keep this resolution? Answer on the iPad (%d)", left];
+    gResNote.text = [NSString stringWithFormat:@"Keep this %@? Answer on the iPad (%d)", what, left];
     CGSize sz = [gResNote sizeThatFits:CGSizeMake(1000 * k, 100 * k)], tv = gTVRoot.bounds.size;
     gResNote.frame = CGRectMake((tv.width - sz.width) / 2 - 14 * k, tv.height * 0.2, sz.width + 28 * k, sz.height + 14 * k);
     [gTVRoot bringSubviewToFront:gResNote];
 }
 static void XResLook(unsigned round) {
-    if (gResTry < 0 || round != gResRound) return;
+    if (!XResTrying() || round != gResRound) return;
     double left = gResUntil - CACurrentMediaTime();
     if (left <= 0) { XResEnd(NO, @"no answer"); return; }
     if (left < kResSeconds - 4 && XResNoModes()) { XResEnd(NO, @"the display did not take it"); return; }   // (4 s: a mode change that works has landed by then)
+    XModeSay();
     XResShow((int)ceil(left));
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XResLook(round); });
 }
 void MSBExt15SetRes1080(BOOL on);
 void MSBExt15SetRes1080(BOOL on) {
-    XResHide(); XResSetBefore(nil);
+#if MSBD_TV_ROTATION
+    XTurnEnd(NO, @"a resolution was chosen");
+#endif
+    XResHide(); XResSetBefore(nil); gModeTry = nil;
     gResTry = on != XResKept() ? on : -1; gResRound++;
     XL(@"[ext15] Display menu: resolution %@%@", on ? @"1920 x 1080" : @"full (the TV's preferred mode)", gResTry < 0 ? @" (the one kept)" : @"");
     gTVLastModeAsk = 0;   // (asked for by hand)
@@ -3065,6 +3253,71 @@ void MSBExt15SetRes1080(BOOL on) {
     gResUntil = CACurrentMediaTime() + kResSeconds;
     XResLook(gResRound);
 }
+#if MSBD_TV_MODES
+// Settings' Refresh Rate and High Dynamic Range (hz 0 / hdr -1: that one as it is), tried and kept the same way.
+static void XModeTake(double hz, int hdr) {
+    id cur = XCall(XModeDisplay(), @"currentMode");
+    if (!cur) return;
+#if MSBD_TV_ROTATION
+    XTurnEnd(NO, @"another setting was chosen");
+#endif
+    XResHide(); XResSetBefore(nil); gResTry = -1; gResRound++;
+    if (!gModeTry) { gModeWas = [cur description]; gModeWasHz = XModeHz(cur); gModeWasHDR = XModeDescIsHDR([cur description]); }   // (one chosen while another is tried: back to before both)
+    NSMutableDictionary *want = [NSMutableDictionary dictionaryWithDictionary:gModeTry ?: XModeKept() ?: @{}];
+    if (hz > 0) want[@"hz"] = @((int)round(hz));
+    if (hdr >= 0) want[@"hdr"] = @(hdr > 0);
+    gModeTry = want; gTVLastModeAsk = 0;   // (asked for by hand)
+    XModeFirstNote();
+    XL(@"[ext15] Settings: %@", want);
+    if (!XApplyResolution()) {   // (the display's mode stays as it is: nothing to confirm; kept when that is what was asked for)
+        gModeTry = nil;
+        if ((hz <= 0 || fabs(XModeHz(cur) - hz) < 0.6) && (hdr < 0 || XModeDescIsHDR([cur description]) == (hdr > 0))) XModeKeep(want);
+        return;
+    }
+    XResSetBefore(gTVFirstDesc);
+    gResUntil = CACurrentMediaTime() + kResSeconds;
+    XResLook(gResRound);
+}
+#endif
+
+#if MSBD_TV_ROTATION
+// ---------- a rotation is tried first ----------
+// Settings > Displays > Rotation: the desktop is built again standing, the same question is asked with the same clock and window as above, and without
+// an answer it goes back to the rotation that was kept. The display's own mode does not change.
+static BOOL XTVFollowMode(NSString *how);
+static CFTimeInterval gTurnAt;
+static BOOL XTurnEnd(BOOL keep, NSString *why) {   // NO: none was being tried
+    if (gTurnTry < 0) return NO;
+    int turn = gTurnTry; gTurnTry = -1; XResHide();
+    XL(@"[ext15] rotation %d: %@ (%@)", turn * 90, keep ? @"kept" : @"not kept: the one before comes back", why);
+    if (keep) {
+        NSMutableDictionary *all = [NSMutableDictionary dictionaryWithDictionary:XTVPrefDict(CFSTR(MSBD_TV_TURNS_KEY)) ?: @{}];
+        all[XTVDisplayKey()] = @(turn);
+        CFPreferencesSetValue(CFSTR(MSBD_TV_TURNS_KEY), (__bridge CFDictionaryRef)all, CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macstatusbar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    } else XTVFollowMode(@"a rotation that was not kept");
+    notify_post(MSBD_EXT15_RES_CHANGED);
+    return YES;
+}
+static void XTurnLook(unsigned round) {
+    if (gTurnTry < 0 || round != gResRound) return;
+    double secs = CACurrentMediaTime() - gTurnAt;
+    if (MSBDTVTurnNow(XTurnKept(), gTurnTry, 0, secs, XExternalScreen() != nil) != gTurnTry) { XTurnEnd(NO, @"no answer"); return; }
+    XResShow((int)ceil(MSBD_TV_TURN_SECONDS - secs));
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XTurnLook(round); });
+}
+static void XTurnTake(int turn) {
+    if (XResTrying()) XResEnd(NO, @"a rotation was chosen");
+    XResHide(); gResRound++;
+    gTurnTry = turn != XTurnKept() ? turn : -1;   // (back to the one that was kept: nothing to ask)
+    XL(@"[ext15] Settings: rotation %d%@", turn * 90, gTurnTry < 0 ? @" (the one kept)" : @"");
+    XTVFollowMode(@"a rotation");
+    notify_post(MSBD_EXT15_RES_CHANGED);
+    if (gTurnTry < 0) return;
+    gTurnAt = CACurrentMediaTime();
+    XTurnLook(gResRound);
+}
+#endif
 
 // ---------- several apps on the TV desktop, and moving them between the screens ----------
 // tvadd_<bundle>: the app's scene moves to the TV (TV display configuration, orientation 1, a window-sized frame in TV points), its iPad window
@@ -3356,7 +3609,7 @@ static void XTVAdd(NSString *bundle, double scale) {
     CGRect b = gTVRoot.bounds;
     NSUInteger n = gTVApps.count;
     BOOL fs = XWantsFullScreen(bundle);
-    double sc = fs ? MSBDTVFullAppScale(b.size.width) : MAX(1, scale);   // (a game keeps its size on a TV whatever the desktop's; never below one pixel a point)
+    double sc = fs ? MSBDTVFullAppScale(XTVLong()) : MAX(1, scale);   // (a game keeps its size on a TV whatever the desktop's; never below one pixel a point)
     CGSize size = CGSizeMake(round(b.size.width * XTV_NEW_W / sc), round(b.size.height * XTV_NEW_H / sc));   // (scene points)
     CGFloat title = fs ? 0 : kXTVTitle * sc;
     // (cascade: each new window a step right and down, wrapping so it always stays whole on the TV -- the 5th window used to land at x 4032
@@ -3377,7 +3630,11 @@ static void XTVAdd(NSString *bundle, double scale) {
     if (!CGRectIsNull(old)) { rem = old; XL(@"[ext15] %@ stood still since the desktop was %d points wide: its place of then", bundle, points); }
     else if (remembered) {   // (kept on a desktop of another size: Larger Text ... More Space -- the place is converted, as a Mac does)
         double x = rem.origin.x, y = rem.origin.y, w = rem.size.width, h = rem.size.height, was = gTVRememberedPoints[bundle].doubleValue;
-        if (MSBDTVFrameConvert(&x, &y, &w, &h, was, b.size.width / sc, b.size.width, XTV_NEW_W, XTV_NEW_H)) {
+        BOOL turned = NO;
+#if MSBD_TV_ROTATION
+        turned = XTVPrefDict(CFSTR(MSBD_TV_TURNS_KEY))[XTVDisplayKey()] && MSBDTVFrameTurned(&x, &y, &w, &h, was, b.size.width / sc, b.size.height / sc);
+#endif
+        if (turned || MSBDTVFrameConvert(&x, &y, &w, &h, was, b.size.width / sc, b.size.width, XTV_NEW_W, XTV_NEW_H)) {
             MSBDTVFrameAboveDock(&y, &h, CGRectGetMinY(XTVDesktopArea()) / b.size.height, CGRectGetMaxY(XTVDesktopArea()) / b.size.height);   // (fewer points: a tall window's end came to lie under the Dock)
             XL(@"[ext15] %@'s place from a desktop %.0f points wide, now %.0f: %@ -> {{%.3f, %.3f}, {%.3f, %.3f}}", bundle, was, b.size.width / sc, NSStringFromCGRect(rem), x, y, w, h);
             rem = CGRectMake(x, y, w, h);
@@ -4646,9 +4903,7 @@ static void XBannerToScene(BOOL toTV, NSString *why) {
         if (toTV) {
             if (!gBannerHomeScene) gBannerHomeScene = bw.windowScene;
             bw.windowScene = tvScene;
-            CGSize tv = gTVWindow.bounds.size; CGFloat k = XTVScale();
-            bw.transform = CGAffineTransformIdentity; bw.bounds = CGRectMake(0, 0, tv.width / k, tv.height / k);
-            bw.transform = CGAffineTransformMakeScale(k, k); bw.center = CGPointMake(tv.width / 2, tv.height / 2);
+            XTVFit(bw, XTVScale());
         } else {
             UIWindowScene *home = gBannerHomeScene;
             if (!home) return;
@@ -4785,9 +5040,7 @@ void MSBExt15CmdTabShown(UIViewController *strip) {
     UIWindowScene *home = w.windowScene;
     @try {
         w.windowScene = gTVWindow.windowScene;
-        CGSize tv = gTVWindow.bounds.size; CGFloat k = XTVScale();
-        w.transform = CGAffineTransformIdentity; w.bounds = CGRectMake(0, 0, tv.width / k, tv.height / k);
-        w.transform = CGAffineTransformMakeScale(k, k); w.center = CGPointMake(tv.width / 2, tv.height / 2);
+        XTVFit(w, XTVScale());
         [w layoutIfNeeded];
     } @catch (NSException *e) { XL(@"[ext15] Command-Tab's window to the TV threw %@", e); }
     gCmdTabWindow = w; gCmdTabHome = home;
@@ -5216,8 +5469,8 @@ static void XTVRememberFrame(NSString *bundle) {
         // (stored as fractions of the desktop: the same place and size at 4K and at 1080p. Of the size the desktop was BUILT for, which is the
         //  size its windows were laid out in -- not of the root view's size at this moment; and only a frame that is one: XTVFrameFractions)
         CGRect frac = CGRectZero;
-        if (!XTVFrameFractions(keep, gTVBuiltSize.width >= 1 ? gTVBuiltSize : gTVRoot.bounds.size, &frac)) {
-            XL(@"[ext15] %@'s TV window frame %@ is not remembered (desktop %@)", bundle, NSStringFromCGRect(keep), NSStringFromCGSize(gTVBuiltSize)); return; }
+        if (!XTVFrameFractions(keep, gTVBuiltSize.width >= 1 ? XTVDesk() : gTVRoot.bounds.size, &frac)) {
+            XL(@"[ext15] %@'s TV window frame %@ is not remembered (desktop %@)", bundle, NSStringFromCGRect(keep), NSStringFromCGSize(XTVDesk())); return; }
         keep = frac;
         gTVRememberedFrames[bundle] = [NSValue valueWithCGRect:keep];
         if (!gTVRememberedPoints) gTVRememberedPoints = [NSMutableDictionary dictionary];
@@ -6556,7 +6809,7 @@ static BOOL XTVFollowMode(NSString *how) {
     UIScreen *ext = XExternalScreen();
     if (!gTVWindow || !gTVRoot || !ext || gFollowingMode) return NO;
     CGSize built = gTVBuiltSize, now = ext.bounds.size;   // (not gTVRoot's bounds: XTVAdd fits the root to the screen without building the bar and Dock again)
-    if (!XTVSizeStale(built, now) && !XTVPointsStale()) return NO;
+    if (!XTVSizeStale(built, now) && !XTVPointsStale() && gTVTurn == XTurnWanted()) return NO;
     XOverviewEnd(@"the desktop is built again", NO);   // (the windows' places are read here)
     // (they come back after the rebuild -- also those an earlier rebuild has not put back yet; an app's own TV scene is found again by the watch)
     NSArray<NSDictionary *> *back = MSBDTVRecordsMerge(gTVComing.count ? gTVComing.allValues : gTVPendingBack, XTVRecords());
@@ -6571,6 +6824,9 @@ static BOOL XTVFollowMode(NSString *how) {
     }
     @finally { gFollowingMode = NO; }
     if (hidden && gTVWindow) gTVWindow.hidden = YES;
+#if MSBD_TV_ROTATION
+    there = there && gTurnTry < 0;   // (answered on the iPad as well)
+#endif
     if (there && gResTry < 0 && gTVWindow && !gTVWindow.hidden) {   // (the pointer stays where the person works: a size chosen in the menu there put it on the iPad; a resolution being tried is answered on the iPad)
         XEnterTV(at.x); XCursorMoveTo(CGPointMake(at.x * gTVRoot.bounds.size.width, at.y * gTVRoot.bounds.size.height));
     }
@@ -6810,8 +7066,26 @@ void MSBExt15Init(void (^log)(NSString *)) {
     [[NSNotificationCenter defaultCenter] addObserverForName:UIScreenModeDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
         UIScreen *ext = XExternalScreen();
         if (!gTVWindow && n.object == ext) { XAutoDesktop(@"TV mode landed"); return; }
+        if (gTVWindow) XModeSay();   // (another rate or range of the same size builds nothing)
         XTVFollowMode(@"the mode-change notice");   // (whichever screen object the notice names: the sizes decide, see XTVFollowMode)
     }];
+    int ask = 0;   // (Settings > Displays > Advanced: the same choice as the Display menu's; the display then stands as the extended desktop)
+    notify_register_dispatch(MSBD_EXT15_RES_ASK, &ask, dispatch_get_main_queue(), ^(int t) {
+        uint64_t w = 0;
+        if (notify_get_state(t, &w) != NOTIFY_STATUS_OK) return;
+        int what = MSBDExt15AskRead(w, (unsigned long long)time(NULL));
+        if (what && MSBExt15DisplayExtended()) {
+            if (what == kMSBDExt15ResFull || what == kMSBDExt15Res1080) MSBExt15SetRes1080(what == kMSBDExt15Res1080);
+#if MSBD_TV_MODES
+            else if (MSBDExt15RateOK(what)) XModeTake(what, -1);
+            else if (what == kMSBDExt15HDROff || what == kMSBDExt15HDROn) XModeTake(0, what == kMSBDExt15HDROn);
+#endif
+#if MSBD_TV_ROTATION
+            else if (what >= kMSBDExt15Turn0 && what <= kMSBDExt15Turn270) XTurnTake(MSBDTVTurnOf(what - kMSBDExt15Turn0));
+#endif
+        }
+        if (!XResTrying()) notify_post(MSBD_EXT15_RES_CHANGED);   // (nothing is being tried: the page shows what is)
+    });
     int tok = 0;
     notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &tok, dispatch_get_main_queue(), ^(int t) { XAutoDesktop(@"switch changed"); if (gCarryPlanTok) { XCarrySideRead(); XCarrySay(); } });
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ XAutoDesktop(@"SpringBoard start"); });
@@ -7010,6 +7284,9 @@ void MSBExt15Command(NSString *cmd, void (^log)(NSString *)) {
             XL(@"[ext15] uiscale +2 s: TV UIScreen bounds %@ scale %.1f nativeScale %.1f, mode %@ preferredScale %.1f, config %@", NSStringFromCGRect(ext.bounds), ext.scale, ext.nativeScale, XCall(disp, @"currentMode"), ((double (*)(id, SEL))objc_msgSend)(XCall(disp, @"currentMode"), NSSelectorFromString(@"preferredScale")), XShort(XCall(ext, @"displayConfiguration"), 140));
         });
     }
+#if MSBD_TV_ROTATION
+    else if ([verb isEqualToString:@"turn"] && q.count > 1) { if ([q[1] isEqualToString:@"keep"]) XTurnEnd(YES, @"trigger"); else XTurnTake(MSBDTVTurnOf([q[1] intValue])); }   // (turn_<0-3>, turn_keep)
+#endif
     else if ([verb isEqualToString:@"res"] && q.count > 1) MSBExt15SetRes1080([q[1] isEqualToString:@"1080"]);   // res_<1080|4k>
     else if ([verb isEqualToString:@"points"] && q.count > 1) MSBExt15SetDesktopPoints([q[1] intValue]);   // points_<1280|1920|2560>: the Display menu's size rows
     else if ([verb isEqualToString:@"modes2"]) {   // modes2: the TV's modes with preferredScale / isVirtual, with and without virtual modes (read-only; the flag is restored)

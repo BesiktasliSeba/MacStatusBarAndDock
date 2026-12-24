@@ -18,6 +18,12 @@
 //    app's flag, or SpringBoard's now playing app while it really plays -- not while it only stays the now playing app, paused: 289b-A6), and
 //    for kMSBDWebAppMediaGrace after SpringBoard saw it stop, as a browser keeps a tab that has just played; a download running (the app's flag);
 //    a process still running in the background (iPadOS lets it run for audio, a call, a task -- not counted where the engine keeps it running).
+//  - Not while the iPad is locked or its screen is off (529): the web app in front stands there as hidden like any other, nobody uses the freed memory
+//    then, and it would load anew after every unlock. The locked time does not count either: after the unlock a hidden web app has as long left as it
+//    had when the iPad was locked. Under the Cover Sheet (Notification Center, or the Lock Screen of an iPad without a passcode) the time runs on, but
+//    nothing is ended until it is up. A memory warning goes first: then the 30 s above count, locked or not. While memory stays short without a
+//    new warning, one that was due already may go; the others wait for the unlock too, without a timer: their time stands still, so a timer set to
+//    it would only find it as far away as before, again and again.
 //  - Nothing at rest: SpringBoard starts listening only once a web app has been in front; no repeating timer (one dispatch_after to the next
 //    app due); the memory warning comes through MemoryPressure.h's one lazy source.
 #pragma once
@@ -39,6 +45,7 @@ static const uint8_t kMSBDWAStateBusy = kMSBDWAStateKeep | kMSBDWAStateMedia | k
 static const double kMSBDWebAppPressureMinHidden = 30.0;
 static const double kMSBDWebAppBusyRecheck = 300.0;   // (a hidden app held back for a passing reason is decided again this much later)
 static const double kMSBDWebAppMediaGrace = 60.0;     // (media stopped: the app is kept this much longer -- a pause, then play again from Control Center)
+static const double kMSBDWebAppCoverRecheck = 30.0;   // (due, but the Cover Sheet is down with the screen on: that goes, or the screen does)
 
 // Where SpringBoard's window engine has the app (statusbar/MSBDWindowState.x MSBDWindowAppPlacement): no window of an engine (the process state
 // decides), a window of it on screen (or the app in front full screen), or windows of which none is on screen (all minimized or on another desktop).
@@ -62,7 +69,8 @@ static inline double MSBDWebAppUnloadAfter(unsigned long long physicalBytes) {
     return gb <= 2.5 ? 600.0 : (gb <= 4.5 ? 1200.0 : 1800.0);
 }
 
-typedef enum { MSBDWAUnloadNo = 0, MSBDWAUnloadLater = 1, MSBDWAUnloadNow = 2 } MSBDWAUnloadVerdict;
+// (AfterUnlock: hidden and may go some time, but the iPad is locked: decided again after the unlock, no timer until then)
+typedef enum { MSBDWAUnloadNo = 0, MSBDWAUnloadLater = 1, MSBDWAUnloadNow = 2, MSBDWAUnloadAfterUnlock = 3 } MSBDWAUnloadVerdict;
 
 // One running web app's facts at a decision (SpringBoard reads them; statusbar/MSBDWebAppUnload.m).
 typedef struct {
@@ -74,6 +82,10 @@ typedef struct {
     int taskRunning;        // 1 its process runs (not suspended), 0 suspended, -1 unknown
     BOOL recordKeep;        // Keep Running in its record entry
     double mediaStoppedAt;  // when SpringBoard saw its media stop (seconds since 1970; 0: not since it last played, or never)
+    BOOL locked;            // the iPad is locked or its screen is off
+    BOOL cover;             // not that, but the Cover Sheet is down
+    double lockedFor;       // how long the iPad was locked since the app hid (seconds: MSBDWebAppLockedSince)
+    BOOL memoryShort;       // iPadOS says the memory is short: one that is due may go, locked or under the Cover Sheet
 } MSBDWebAppFacts;
 
 // The window engine keeps the app in the foreground although none of its windows is on screen (Aerial, a minimized window): its process state
@@ -87,6 +99,26 @@ static inline BOOL MSBDWebAppMediaNow(uint8_t flags, int nowPlaying, int taskRun
     if (nowPlaying == kMSBDWANowPlayingPlaying) return YES;
     if (nowPlaying == kMSBDWANowPlayingUnknown) return taskRunning != 0;
     return NO;
+}
+
+// Of the time since the app hid, what a lock that began at lockedAt and lasts until `until` took (seconds; lockedAt 0: not locked).
+static inline double MSBDWebAppLockedSince(double hiddenSince, double lockedAt, double until) {
+    if (!(lockedAt > 0) || !(hiddenSince > 0) || !isfinite(lockedAt + hiddenSince + until)) return 0;
+    return MAX(0, until - MAX(hiddenSince, lockedAt));
+}
+// The locks since each web app hid. kept: bundle id -> [hidden since, seconds], the locks that are over, for that very hide (another hide: 0).
+static inline double MSBDWebAppLockedFor(NSDictionary<NSString *, NSArray<NSNumber *> *> *kept, NSString *bid, double hiddenSince, double lockedAt, double now) {
+    NSArray<NSNumber *> *k = kept[bid];
+    return (k.count == 2 && k[0].doubleValue == hiddenSince ? k[1].doubleValue : 0) + MSBDWebAppLockedSince(hiddenSince, lockedAt, now);
+}
+// A lock is over: what is kept from now on. hidden: the running web apps, bundle id -> hidden since (0: shown); the others are forgotten.
+static inline NSDictionary<NSString *, NSArray<NSNumber *> *> *MSBDWebAppLockOver(NSDictionary<NSString *, NSArray<NSNumber *> *> *kept, NSDictionary<NSString *, NSNumber *> *hidden, double lockedAt, double now) {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSString *bid in hidden) {
+        double since = hidden[bid].doubleValue, was = MSBDWebAppLockedFor(kept, bid, since, lockedAt, now);
+        if (since > 0 && was > 0) out[bid] = @[@(since), @(was)];
+    }
+    return out;
 }
 
 // now: seconds since 1970; after: seconds hidden before an unload; pressure: a memory warning (kMSBDWebAppPressureMinHidden instead of `after`).
@@ -105,7 +137,7 @@ static inline MSBDWAUnloadVerdict MSBDWebAppUnloadVerdictFor(const MSBDWebAppFac
         MSBD_WU(MSBDWAUnloadNo, engineHolds ? "shown (the app says so; its windows are minimized, its window engine keeps it in the foreground)" : "shown");
     if ((s.flags & kMSBDWAStateKeep) || f->recordKeep) MSBD_WU(MSBDWAUnloadNo, "Keep Running is on");
     if (!isfinite(after) || after < 0) after = 0;
-    double due = (double)s.hiddenSince + (pressure ? kMSBDWebAppPressureMinHidden : after);
+    double due = (double)s.hiddenSince + (pressure ? kMSBDWebAppPressureMinHidden : after + (f->lockedFor > 0 && isfinite(f->lockedFor) ? f->lockedFor : 0));
     // (passing reasons: not now, and decided again kMSBDWebAppBusyRecheck later -- or when the app's state or the now playing app's playing
     //  changes, whichever comes first -- so an app that once played media or ran a task while hidden is still unloaded once it stops)
     double busyDue = MAX(due, now + kMSBDWebAppBusyRecheck);
@@ -118,6 +150,8 @@ static inline MSBDWAUnloadVerdict MSBDWebAppUnloadVerdictFor(const MSBDWebAppFac
     if (now < graceEnd) { if (dueAt) *dueAt = MAX(due, graceEnd); MSBD_WU(MSBDWAUnloadLater, "its media stopped a moment ago"); }
     if (s.flags & kMSBDWAStateDownload) { if (dueAt) *dueAt = busyDue; MSBD_WU(MSBDWAUnloadLater, "a download runs"); }
     if (task == 1) { if (dueAt) *dueAt = busyDue; MSBD_WU(MSBDWAUnloadLater, "runs in the background (audio, a call or a task)"); }
+    if (f->locked && !pressure && !(f->memoryShort && now >= due)) MSBD_WU(MSBDWAUnloadAfterUnlock, "the iPad is locked or its screen is off");
+    if (f->cover && !pressure && !f->memoryShort && now >= due) { if (dueAt) *dueAt = now + kMSBDWebAppCoverRecheck; MSBD_WU(MSBDWAUnloadLater, "the Cover Sheet is down"); }
     if (dueAt) *dueAt = due;
     if (now >= due) MSBD_WU(MSBDWAUnloadNow, pressure ? "hidden, memory is short" : "hidden long enough");
     MSBD_WU(MSBDWAUnloadLater, "hidden, not long enough yet");

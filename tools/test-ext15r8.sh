@@ -90,7 +90,7 @@ sites() {   # $1 Ext15Desktop.m, $2 MSBDWindowCore.x, $3 MSBDLegacyEngines.x, $4
   [ "$(grep -c 'if (!bundle.length || gTVApps\[bundle\] || XTVJustLeft(gTVLeftAt\[bundle\].doubleValue, CACurrentMediaTime())) continue;' "$E")" = 1 ] && [ "$(grep -c 'gTVLeftAt\[origin\] = @(CACurrentMediaTime());' "$E")" = 1 ] \
     && ok "away: a game that went back is not put over its launcher again" || no "away: the 1 s watch puts a game that went back over its launcher again (black)"
   B=$(fn "$E" 'static void XTVAdd(NSString *bundle, double scale) {')
-  has 'double sc = fs ? MSBDTVFullAppScale(b.size.width) : MAX(1, scale);' && has 'size = CGSizeMake(round(b.size.width / sc), round(b.size.height / sc)); }' && has 'id tvCfg = XTVConfigAtScale(sc);' && has 'a.fullScreen = fs; a.k = sc;' \
+  has 'double sc = fs ? MSBDTVFullAppScale(XTVLong()) : MAX(1, scale);' && has 'size = CGSizeMake(round(b.size.width / sc), round(b.size.height / sc)); }' && has 'id tvCfg = XTVConfigAtScale(sc);' && has 'a.fullScreen = fs; a.k = sc;' \
     && [ "$(grep -c 'q.count > 2 ? \[q\[2\] doubleValue\] : XTVScale());' "$E")" = 1 ] && ok "size: a full-screen app has its own scale on the display, whichever way it comes and whatever the desktop's size" || no "size: a full-screen app can come at the wrong scale (twice too big, cut off)"
   B=$(fn "$E" 'id MSBExt15TVSceneSettings(id scene, id settings) {')
   before "$B" 'id s = XTVSentSettings(i, settings); if (s) return s;' 'if (!gTVApps.count ||' && [ "$(grep -c 'XTVSentToIPad(bundle, NO);' "$E")" = 2 ] && [ "$(grep -c 'if (!XSceneQuiet(b)) XTVSentToIPad(b, NO);' "$E")" = 1 ] \
@@ -183,7 +183,7 @@ mtf "25 to the iPad from the TV's Dock, asleep" E 's/\(opens != 0 \|\| !gTVLocke
 mtf "18 Move to iPad is not remembered (back on the TV half a second later)" E 's/    XTVSentToIPad\(bundle, YES\);\n//'
 mtf "19 an app moved to the iPad never comes to the TV again" E 's/    XTVSentToIPad\(bundle, NO\);\n//g'
 mtf "20 the iPad stays black when its full-screen app moves to the TV" E 's/    if \(a && !a\.external\) MSBExt15IPadHome\(bundle\);[^\n]*\n//'
-mtf "21 a full-screen app takes the scale it is asked for (twice too big on a 4K display)" E 's/double sc = fs \? MSBDTVFullAppScale\(b\.size\.width\) : MAX\(1, scale\);/double sc = MAX(1, scale);/'
+mtf "21 a full-screen app takes the scale it is asked for (twice too big on a 4K display)" E 's/double sc = fs \? MSBDTVFullAppScale\(XTVLong\(\)\) : MAX\(1, scale\);/double sc = MAX(1, scale);/'
 mtf "22 a game that went back comes over its launcher again, black" E 's/return leftAt > 0 && now >= leftAt && now - leftAt < 3\.0;/return NO;/'
 mtf "10 a left game's TV scene is put back" E 's/\n[^\n]*!XBool\(sst, @"isForeground"\)\) continue;//'
 mtf "11 the iPad's icon opens the TV scene on the iPad" L 's/DM_EXT15 && MSBExt15SurfaceOnTV\(bundleID\)/NO/'

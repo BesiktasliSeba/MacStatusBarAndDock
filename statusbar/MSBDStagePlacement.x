@@ -452,6 +452,9 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from) {  
     if (!DMSMEngine() || !bundle.length || DMTestFlag("/tmp/msb-sm-noadd")) return NO;
     DMSMMinimizedLook();   // (a minimized window gone since the last look -- its card swiped away, the Dock tapped in the App Switcher -- is not read below as the app's new window: no old picture over it)
     if (MSBDWebAppEngineBlocksOpen(bundle)) return YES;   // (372d: its profile was last used with a newer web engine: no launch, the tap handled)
+    MSBDWin_DMQuitOpenedAgain(bundle);   // (the tap ends a quit whose process has ended, before the new one starts: its late removal took the new window, and its neighbour)
+    // (quit a moment ago, its process still ends: the tap is kept and done again once that is over -- before the stage is read, which then no longer has it)
+    if (MSBDMemoryHoldLaunch(bundle, ^{ if (!DMSMAddToStage(bundle, from)) DMOpenApp(bundle); })) return YES;
     DMSMTurnForgetOpening(bundle);   // (and a closed window's turn records: the app's next window is a new one -- 1.8.8 H5)
     BOOL windowed = DMWindowedLaunchOn();   // (Window menu > Open Apps as Windows: off = the app opens full screen, in front of the windows)
     id identity = DMSMIdentityOfScreen(from.window.screen ?: [UIScreen mainScreen]);

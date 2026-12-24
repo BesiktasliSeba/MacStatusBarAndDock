@@ -99,7 +99,7 @@ static void removeFromAppSwitcher(NSString *bundleID) {
                 }
             }
         }
-        MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, hasPerItem, false, soloCount, sharedCount);
+        MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, hasPerItem, false, false, soloCount, sharedCount);
         if (plan.usePerDisplayItemDelete) {
             for (id it in itemsToDelete) {
                 @try { (void)((BOOL (*)(id, SEL, id))objc_msgSend)(switcher, delItemSel, it); } @catch (id e) {}

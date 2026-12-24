@@ -60,7 +60,7 @@ rules() {
   has "$e" 'comeDownTo = comeDown && holdAt == limit;' &&
   has 'static ChargeSettings SettingsHere(BOOL gate) {' ': kMSBDChargeComeDownDefault;' &&
   has "$e" 'MSBDChargeLeverCheck(' && has "$e" 'MSBDChargeCutAllowed(now, gCutStarted, gCutMisread)' && has "$e" 'CutShown(b)' &&
-  grep -q 'if (MSBDChargeStartLoop(times, n, now)) { gRunning = 0;' "$M" && grep -q 'return MSBDChargeCutShown(' "$M"
+  grep -q 'if (MSBDChargeStartLoop(times, n, now)) { gRunning = 0; gIdleSince = now;' "$M" && has "$e" 'if (!gRunning && MSBDChargeLoopOver(gIdleSince, now)) {' && grep -q 'return MSBDChargeCutShown(' "$M"
 }
 order() { has 'static void Evaluate(NSString *why) {' 'case kMSBDChargeHold: HoldOn(held); CutOff(now); break;'; }
 cable() {

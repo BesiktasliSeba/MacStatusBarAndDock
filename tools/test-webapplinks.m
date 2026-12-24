@@ -75,6 +75,19 @@ int main(void) {
            && MSBDWebLinkRouteFor(YES, @"/A/Reynard.app|2", @"/A/Reynard.app|1") == MSBDWebLinkToReynard);
         ok("Reynard removed after a failure: the browser", MSBDWebLinkRouteFor(NO, nil, @"/A/Reynard.app|1") == MSBDWebLinkToBrowser);
 
+        // one failed start is no proof (1.9.5): Reynard ended for memory or by the user, the iPad locked meanwhile
+        NSString *a1 = @"/A/Reynard.app|1", *b1 = @"/B/Reynard.app|1";
+        int row = MSBDWebLinkFailedRow(nil, a1, 0, 1e6);
+        ok("the first failed start: one in a row, the next link tries Reynard again", row == 1 && MSBDWebLinkSkips(a1, row, 0) == nil && MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 5)) == MSBDWebLinkToReynard);
+        row = MSBDWebLinkFailedRow(a1, a1, row, 20);
+        ok("the second in a row: the next links go to the browser at once, for ten minutes", row == 2 && MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 0)) == MSBDWebLinkToBrowser
+           && MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 599)) == MSBDWebLinkToBrowser);
+        ok("  ... then one link tries Reynard again", MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 600)) == MSBDWebLinkToReynard);
+        ok("  ... an install that failed twice and fails again: skipped again at once (a Reynard that cannot start costs one wait in ten minutes)",
+           MSBDWebLinkFailedRow(a1, a1, row, 5000) == 3 && MSBDWebLinkSkips(a1, 3, 1) != nil);
+        ok("a failed start more than ten minutes after another: a first one", MSBDWebLinkFailedRow(a1, a1, 1, 600) == 1 && MSBDWebLinkFailedRow(a1, a1, 1, 599) == 2);
+        ok("a failed start of a new install: a first one", MSBDWebLinkFailedRow(a1, b1, 5, 1) == 1 && MSBDWebLinkRouteFor(YES, b1, MSBDWebLinkSkips(a1, 5, 1)) == MSBDWebLinkToReynard);
+
         // the verdict on Reynard's start (wait 3 s)
         const double w = 3.0;
         ok("open refused: failed at once", MSBDWebLinkWatchVerdict(0.25, w, YES, 0, 0, NO, -1) == MSBDWebLinkFailed);

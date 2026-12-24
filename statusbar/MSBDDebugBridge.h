@@ -1793,6 +1793,8 @@ MSBD_INTERNAL NSString * MSBD_DBG_DMDispKeyOfScreen(UIScreen *s);
 #define DMDispKeyOfScreen MSBD_DBG_DMDispKeyOfScreen
 MSBD_INTERNAL BOOL MSBD_DBG_DMDispSettingsTrigger(NSString *cmd);
 #define DMDispSettingsTrigger MSBD_DBG_DMDispSettingsTrigger
+MSBD_INTERNAL BOOL MSBD_DBG_DMTVTurnTrigger(NSString *cmd);
+#define DMTVTurnTrigger MSBD_DBG_DMTVTurnTrigger
 MSBD_INTERNAL BOOL MSBD_DBG_DMDispSpikeTrigger(NSString *cmd);
 #define DMDispSpikeTrigger MSBD_DBG_DMDispSpikeTrigger
 MSBD_INTERNAL int MSBD_DBG_DMDockSideNow(CGSize screen);

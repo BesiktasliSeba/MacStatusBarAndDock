@@ -280,6 +280,7 @@ static id DMCall(id obj, NSString *name) {
 - (NSSet *)connectedScenes { if (gTVGone) return [NSSet set]; TWindowScene *s = [TWindowScene new], *p = [TWindowScene new]; s.screen = @"tv"; s.ctl = [KCtl new]; p.screen = @"ipad"; return [NSSet setWithObjects:s, p, nil]; }
 @end
 static id DMSMIdentityOfScreen(id screen) { return screen; }
+static BOOL MSBDWin_DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked) { return NO; }   // (the app is not opened again here: test-quitreopen)
 // (the code before the fix asked from DMSMTVEmptyAfterLastWindow, reading the TV's state through the per-display bar's functions)
 static id DMBarFrontInUseScreen(id identity) { return [identity isEqual:@"tv"] ? @"tv" : nil; }
 static BOOL DMBarFrontSwitcherOn(id screen, long long *env, id *stage) { *env = gTVEnv; *stage = gTVNamed; return YES; }

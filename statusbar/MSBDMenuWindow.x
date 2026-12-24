@@ -788,11 +788,12 @@ static void DMRemoveOverlayNow(void);
 static void DMExt15FitMenuWindow(UIWindow *w, UIScreen *tv) {
     CGSize sz = tv.bounds.size; CGFloat s = 1;
     CGRect b = MSBExt15MenuWindowBounds(sz, &s);
-    if (CGRectEqualToRect(w.bounds, b) && fabs(w.transform.a - s) < 0.001 && fabs(w.transform.d - s) < 0.001
+    CGAffineTransform t = MSBExt15Turned(s), is = w.transform;   // (its scale, and the display's rotation)
+    if (CGRectEqualToRect(w.bounds, b) && fabs(is.a - t.a) < 0.001 && fabs(is.b - t.b) < 0.001 && fabs(is.c - t.c) < 0.001 && fabs(is.d - t.d) < 0.001
         && fabs(w.center.x - sz.width / 2) < 0.5 && fabs(w.center.y - sz.height / 2) < 0.5) return;   // (its place too: the same bounds and scale somewhere else is not fitted)
     w.transform = CGAffineTransformIdentity;
     w.bounds = b;
-    w.transform = CGAffineTransformMakeScale(s, s);
+    w.transform = t;
     w.center = CGPointMake(sz.width / 2, sz.height / 2);
     DMLog([NSString stringWithFormat:@"[ext15] menu window fitted to the TV (screen %@, window %@ at %.0fx)", NSStringFromCGRect(tv.bounds), NSStringFromCGRect(b), s]);
 }

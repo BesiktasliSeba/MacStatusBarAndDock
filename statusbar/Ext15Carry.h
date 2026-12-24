@@ -38,7 +38,7 @@ static void XCarrySay(void) {
     if (!gCarryPlanTok) return;
     MSBDCarryPlan p = { 0 }; UIScreen *s = [UIScreen mainScreen]; uint32_t art = 0;
     if (gCarryWanted && gTVRoot && XTVWatchesRun(gTVWindow != nil, gTVLocked, gTVBlanked)) {
-        CGSize tv = gTVRoot.bounds.size, pad = s.bounds.size; double k = MSBDTVPointerGain(tv.width), corner = 0;
+        CGSize tv = gTVRoot.bounds.size, pad = s.bounds.size; double k = XPointerGain(), corner = 0;
         @try { corner = [[s valueForKey:@"_displayCornerRadius"] doubleValue]; } @catch (id e) {}
         CGPoint o = [s.fixedCoordinateSpace convertPoint:CGPointZero toCoordinateSpace:s.coordinateSpace], r = [s.fixedCoordinateSpace convertPoint:CGPointMake(1, 0) toCoordinateSpace:s.coordinateSpace];
         p.on = 1; p.gain = (int)k; p.turn = MSBDCarryTurnOf(r.x - o.x, r.y - o.y);

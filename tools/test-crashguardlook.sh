@@ -13,6 +13,10 @@
 # written late can name a later second. Before, a count from a start took every report of that start's second, so the crash the skip was to
 # forgive sent the next start to safe mode when the restart was quick. The guard tells that SpringBoard's reports by their pid (the reports here
 # carry one where it matters, as the system's do); the new SpringBoard's own crash in its first second still counts.
+# 1.9.5 (faults 2 and 3 of the reading of our guards): the whole tweak goes off at a start only. With the second report found at the 8 s look the
+# safe mode was stored though that SpringBoard went on well: the tweak was gone at some later respring, with nothing wrong. Now the look leaves it to
+# the next start, if there is one within the row (rows M to P; the loops played to their end: off at the same start as before). And an update starts
+# clean: the mark goes with it (layout/DEBIAN/postinst, its own line run here; row Q). POSTINST=<file>: another copy of it.
 # Real starts of the guard (common/CrashGuard.h MSBDCrashGuardStart) in test-crashguardlook.c, one process each, each on its own clock and wall
 # clock (the timers fired and the reports placed by the program in time order), with the real report judge and step 1b's lookup (MacCrashBlame
 # built for the Mac with tools/crash-fixtures/test-crashmap.txt) and the step1b-* fixtures. CRASHGUARD_H=<file>: another copy of the guard (e.g.
@@ -52,11 +56,28 @@ place() {   # $1 the report's wall time (the crash it tells about), $2 fixture, 
   if [ -n "$3" ]; then sed '2s/^{$/{ "pid": '"$3"',/' "$FIX/$2" > "$to"; else cp "$FIX/$2" "$to"; fi
 }
 start() {   # $1 program, $2 wall at the start, $3 end s (0: runs 70 s), then "<at s>:<wall>:<fixture>[:<pid>|:self]"...: one SpringBoard start;
-  local p=$1; shift   # SKIPPED and SPID (its pid) from its line
+  local p=$1; shift   # SKIPPED, SPID (its pid) and OFF (the loader left our parts out) from its lines
   local line; line=$("$p" "$@" 2>/dev/null)
   SKIPPED=$(echo "$line" | sed -n 's/^pid [0-9]* skipped \([01]\)$/\1/p')
   SPID=$(echo "$line" | sed -n 's/^pid \([0-9]*\) skipped [01]$/\1/p')
+  OFF=$(echo "$line" | sed -n 's/^off \([01]\)$/\1/p')
 }
+loop() {   # $1 program, $2 wall of its first start, $3 seconds each SpringBoard runs before it crashes, $4 the report: "once" (there before the next
+  local p=$1 w=$2 run=$3 when=$4 f=$FIX/$5 k prev=   # start) or "late" (4 s into the next one), $5 fixture: a crash loop from a clean start on, to
+  LOOPOFF=0                                          # its end. LOOPOFF: the start that found the tweak off (0: none of 8)
+  for k in 1 2 3 4 5 6 7 8; do
+    if [ $when = once ]; then start "$p" $w $run "$run:$((w + run)):$f:self"
+    elif [ -n "$prev" ]; then start "$p" $w $run "4:$prev:$f"
+    else start "$p" $w $run; fi
+    if [ "$OFF" = 1 ]; then LOOPOFF=$k; return; fi
+    prev=$((w + run)); w=$((w + run + 3))
+  done
+}
+update() {   # the installer's own line for the guard's mark, on the test's file (configure: every install and update)
+  local line; line=$(sed -n 's|^ *\(rm -f \)/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt *$|\1|p' "$PI")
+  [ "$line" = "rm -f " ] && rm -f "$W/guard.txt"
+}
+PI=${POSTINST:-$PWD/../layout/DEBIAN/postinst}
 fld() { awk -v i="$1" 'NR == 1 { print $i }' "$W/guard.txt" 2>/dev/null; }   # the guard's mark: pid t0 stage ta fakes [next [prev]]
 recent() { echo "$1 $TD $2 $3" > "$W/recent.txt"; }   # (a switch noted by the pages: time, key, row title)
 note() { defaults read $GATE crashGuardAction 2>/dev/null; }
@@ -150,6 +171,14 @@ scenarios() {   # $1 program, $2 quiet; the number of failed checks
     "[ -n '$P1' ] && [ \"\$(note)\" = 4 ] && [ -z \"\$(safe)\" ] && [ \"\$(fld 3)\" = 1 ] && [ \"\$(fld 4)\" = $((WS + 1)) ]"
   start "$T" $((WS + 24)) 0
   c "  start 3, after a crash of start 2: step 2, safe mode on" "[ \"\$(note)\" = 3 ] && [ \"\$(safe)\" = 1 ]"
+  # (1.9.5) the same, but start 2 ends at 20 s without a crash (a respring): start 3 does not hold start 1's crash against the skip either. Up to
+  # 1.9.4 a report of a later second that was not told apart showed at start 2's look; the look never goes to safe mode now, the next start would
+  fresh; echo "1 $T0 0 0 0" > "$W/guard.txt"; place $((T0 + 10)) step1b-dock.ips
+  start "$T" $W1 30 "4:$((W1 - 2)):$FIX/step1b-dock.ips:1"; P1=$SPID
+  start "$T" $((WS + 1)) 20 "3:$((WS + 2)):$FIX/step1b-dock.ips:$P1"
+  start "$T" $((WS + 24)) 0
+  c "  the same with start 2 ended by a respring: start 3 does not count start 1's crash (no action, no safe mode), the row over at 60 s" \
+    "[ -n '$P1' ] && [ \"\$OFF\" = 0 ] && [ \"\$(note)\" = 4 ] && [ -z \"\$(safe)\" ] && [ ! -e '$W/guard.txt' ]"
   # III. (review of round 2) start 2's own crash in its own first second (the second of start 1's crash) counts: only start 1's is before it
   fresh; echo "1 $T0 0 0 0" > "$W/guard.txt"; place $((T0 + 10)) step1b-dock.ips
   start "$T" $W1 30 "4:$((W1 - 2)):$FIX/step1b-dock.ips:1" "30:$WS:$FIX/step1b-dock.ips:self"
@@ -202,6 +231,42 @@ scenarios() {   # $1 program, $2 quiet; the number of failed checks
   start "$T" $W1 0 "4:$((W1 - 2)):$FIX/$P14"
   c "L. a crash of ours and one not pinned on anyone, the second found at the look: step 1b (the status bar's fallback), no safe mode" \
     "[ \"\$(note)\" = 4 ] && [ \"\$(defaults read $TD stockStatusBar)\" = 1 ] && grep -qx 'verdict 1' '$W/record.txt' && [ -z \"\$(safe)\" ]"
+  # 1.9.5. M. two crashes with nothing narrower to switch off, the second found at the look, and SpringBoard then runs well: nothing is switched off
+  #    (up to 1.9.4 the safe mode was stored at the look, and the tweak was gone at the next respring, whenever that came)
+  fresh; echo "1 $T0 0 0 0" > "$W/guard.txt"; place $((T0 + 10)) $A
+  start "$T" $W1 20 "4:$((W1 - 2)):$FIX/$A"
+  c "M. two crashes of ours, the second found at the look: the whole tweak is not switched off there (no safe mode, no note, no record)" \
+    "[ \"\$OFF\" = 0 ] && [ -z \"\$(safe)\" ] && [ -z \"\$(note)\" ] && [ ! -e '$W/record.txt' ]"
+  c "  ... the row goes on (the mark as it was: stage 0, its first start)" "[ \"\$(fld 3)\" = 0 ] && [ \"\$(fld 2)\" = $T0 ]"
+  start "$T" $W2 0
+  c "  that SpringBoard ends early too: off at the next start, before any part loads, with the note, the record and its reason" \
+    "[ \"\$OFF\" = 1 ] && [ \"\$(note)\" = 2 ] && [ \"\$(safe)\" = 1 ] && grep -qx 'action 2' '$W/record.txt' && grep -qx 'verdict 1' '$W/record.txt' && [ ! -e '$W/guard.txt' ]"
+  fresh; echo "1 $T0 0 0 0" > "$W/guard.txt"; place $((T0 + 10)) $A
+  start "$T" $W1 0 "4:$((W1 - 2)):$FIX/$A"
+  c "N. the same, and that SpringBoard runs: the row is over at 60 s, nothing was switched off" "[ -z \"\$(safe)\" ] && [ -z \"\$(note)\" ] && [ ! -e '$W/record.txt' ] && [ ! -e '$W/guard.txt' ]"
+  start "$T" $((W1 + 7200)) 0
+  c "  ... and a respring two hours later finds the tweak on" "[ \"\$OFF\" = 0 ] && [ -z \"\$(safe)\" ]"
+  # O. the same after a step 1: one more crash, its report found at the look, and SpringBoard runs well
+  fresh; echo "1 $T0 1 $((W1 - 20)) 0 0 0" > "$W/guard.txt"
+  start "$T" $W1 0 "4:$((W1 - 2)):$FIX/$A"
+  c "O. after a step 1, one more crash found at the look, then SpringBoard runs: no safe mode, the row over" "[ \"\$OFF\" = 0 ] && [ -z \"\$(safe)\" ] && [ ! -e '$W/record.txt' ] && [ ! -e '$W/guard.txt' ]"
+  fresh; echo "1 $T0 1 $((W1 - 20)) 0 0 0" > "$W/guard.txt"
+  start "$T" $W1 20 "4:$((W1 - 2)):$FIX/$A"; start "$T" $W2 0
+  c "  ... it ends early instead: off at the next start (action 3)" "[ \"\$OFF\" = 1 ] && [ \"\$(note)\" = 3 ] && [ \"\$(safe)\" = 1 ] && grep -qx 'action 3' '$W/record.txt'"
+  # P. real crash loops from a clean start to their end: the tweak is off at the same start as up to 1.9.4 (the numbers are those of that code too)
+  fresh; loop "$T" $T0 20 once $A
+  c "P. a crash loop, each report there at once: the third start finds the tweak off (as before)" "[ \"\$LOOPOFF\" = 3 ] && [ \"\$(note)\" = 2 ] && grep -qx 'action 2' '$W/record.txt'"
+  fresh; loop "$T" $T0 20 late $A
+  c "  ... each report 4 s into the next start: the fourth start (as before)" "[ \"\$LOOPOFF\" = 4 ] && [ \"\$(note)\" = 2 ] && grep -qx 'action 2' '$W/record.txt'"
+  fresh; loop "$T" $T0 5 late $A
+  c "  ... and each SpringBoard gone before its 8 s look: the fourth start (as before)" "[ \"\$LOOPOFF\" = 4 ] && grep -qx 'action 2' '$W/record.txt'"
+  # Q. an update after two crashes (from Safe Mode, or in the minute after them): the new version is not judged by the old one's crashes; one that
+  #    crashes itself is switched off after two crashes of its own, as after any install
+  fresh; echo "1 $T0 0 0 0" > "$W/guard.txt"; place $((T0 + 10)) $A; place $((T0 + 25)) $A; update; local UPD=$?
+  start "$T" $W2 0
+  c "Q. two crashes, then an update: the new version's first start has everything on, no note, no safe mode" "[ $UPD = 0 ] && [ \"\$OFF\" = 0 ] && [ -z \"\$(safe)\" ] && [ -z \"\$(note)\" ]"
+  fresh; echo "1 $T0 0 0 0" > "$W/guard.txt"; place $((T0 + 10)) $A; place $((T0 + 25)) $A; update; loop "$T" $((W2 + 60)) 20 once $A
+  c "  ... a new version that crashes at every start: off at its third start, as after a first install" "[ \"\$LOOPOFF\" = 3 ] && [ \"\$(note)\" = 2 ]"
   return $n
 }
 
@@ -237,6 +302,12 @@ if [ -z "$CRASHGUARD_H" ]; then
   mtf "a seven-field mark not read" CrashGuard.h -e 's/ok = n >= 5;/ok = n >= 5 \&\& n < 7;/'
   mtf "an Apple-only crash with other tweaks loaded is strong (the code before 1.8.7.7)" CrashGuard.h -e 's/{ return v == kMSBDVerdictUnpinned; }/{ return 0; }/'
   mtf "no rule 2 (a weak crash cannot second one of ours)" CrashGuard.h -e 's/if (S >= 2 || (S == 1 \&\& W >= 1))/if (S >= 2)/'
+  mtf "the whole tweak switched off at the look (the code before 1.9.5)" CrashGuard.h -e 's/if (!gMSBDGuardAtStart \&\& action != 1 \&\& action != MSBD_GUARD_ACTION_FEATURE) {/if (0) {/'
+  mtf "the look drops the mark with it (a loop never ends)" CrashGuard.h -e 's/^    if (!gMSBDGuardAtStart \&\& action != 1 \&\& action != MSBD_GUARD_ACTION_FEATURE) {/&unlink(MSBD_GUARD_FILE);/'
+  mtf "the whole tweak never switched off" CrashGuard.h -e 's/if (!gMSBDGuardAtStart \&\& action != 1 \&\& action != MSBD_GUARD_ACTION_FEATURE) {/if (action != 1 \&\& action != MSBD_GUARD_ACTION_FEATURE) {/'
+  mtf "the look leaves the narrow steps to the next start too" CrashGuard.h -e 's/if (!gMSBDGuardAtStart \&\& action != 1 \&\& action != MSBD_GUARD_ACTION_FEATURE) {/if (!gMSBDGuardAtStart) {/'
+  sed '/^ *rm -f .*MacStatusBarAndDock-CrashGuard.txt *$/d' "$PI" > "$W/postinst-old"
+  if PI="$W/postinst-old" scenarios "$W/t" quiet; then echo "FAIL  made-to-fail (an update keeps the mark, the installer before 1.9.5): the checks still pass"; rc=1; else echo "PASS  made-to-fail (an update keeps the mark, the installer before 1.9.5): caught"; fi
   mtf "no rule 3 (no step 1 for crashes right after a switch)" CrashGuard.h -e 's/else if (S == 0 \&\& W >= 2 \&\& recent) {/else if (0) {/'
 fi
 [ $rc = 0 ] && echo "test-crashguardlook: all pass" || echo "test-crashguardlook: FAILED"

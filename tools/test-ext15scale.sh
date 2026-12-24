@@ -3,17 +3,17 @@
 # functions run on the Mac (test-ext15scale.c), then the places that must use them are looked at, then made-to-fail copies, each must fail.
 cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
-H=../common/TVDesktopScale.h; E=../statusbar/Ext15Desktop.m; M=../statusbar/MSBDDisplayRegistry.m; P=../statusbar/macstatusbarprefs/MSBRootListController.m
+H=../common/TVDesktopScale.h; E=../statusbar/Ext15Desktop.m; M=../statusbar/MSBDDisplayRegistry.m; P=../statusbar/macstatusbarprefs/MSBDisplaysController.m
 one() { clang -Wall -Wextra -Wno-unused-function -Wno-unused-parameter -Werror -I"$1" -o "$1/t" test-ext15scale.c -lm 2> "$1/cc.txt" || { cat "$1/cc.txt"; return 99; }; "$1/t"; }
 mkdir "$W/real"; cp "$H" "$W/real/"; one "$W/real"; rc=$?
 site() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; rc=1; fi; }
-site "a desktop takes its size when it is built, and loses it with it" "grep -qF 'gTVBuiltSize = ext.bounds.size; XTVPointsTake();' $E && grep -qF 'gTVBuiltSize = CGSizeZero; gTVPoints = 0;' $E"
-site "a size chosen while it is up builds it again" "grep -qF 'if (!gFollowingMode && XTVPointsStale())' $E && grep -qF '&& !XTVPointsStale()) return NO;' $E"
-site "a full-screen-only app has a scale of its own" "grep -qF 'double sc = fs ? MSBDTVFullAppScale(b.size.width) : MAX(1, scale);' $E && grep -qF 'a.k = sc;' $E"
-site "a kept place says for which size, and is converted" "grep -qF 'gTVRememberedPoints[bundle] = @(round(gTVRoot.bounds.size.width / XTVScale()));' $E && grep -qF 'if (MSBDTVFrameConvert(' $E"
-site "... and ends above the Dock" "grep -A3 -F 'if (MSBDTVFrameConvert(' $E | grep -qF 'MSBDTVFrameAboveDock(&y, &h, CGRectGetMinY(XTVDesktopArea()) / b.size.height, CGRectGetMaxY(XTVDesktopArea()) / b.size.height);'"
+site "a desktop takes its size when it is built, and loses it with it" "grep -qF 'gTVBuiltSize = ext.bounds.size; gTVTurn = XTurnWanted();' $E && grep -qF 'gTVRoot = root; XTVPointsTake();' $E && grep -qF 'gTVBuiltSize = CGSizeZero; gTVTurn = 0; gTVPoints = 0;' $E"
+site "a size chosen while it is up builds it again" "grep -qF 'if (!gFollowingMode && XTVPointsStale())' $E && grep -qF '&& !XTVPointsStale() && gTVTurn == XTurnWanted()) return NO;' $E"
+site "a full-screen-only app has a scale of its own" "grep -qF 'double sc = fs ? MSBDTVFullAppScale(XTVLong()) : MAX(1, scale);' $E && grep -qF 'a.k = sc;' $E"
+site "a kept place says for which size, and is converted" "grep -qF 'gTVRememberedPoints[bundle] = @(round(gTVRoot.bounds.size.width / XTVScale()));' $E && grep -qF 'if (turned || MSBDTVFrameConvert(' $E"
+site "... and ends above the Dock" "grep -A3 -F 'if (turned || MSBDTVFrameConvert(' $E | grep -qF 'MSBDTVFrameAboveDock(&y, &h, CGRectGetMinY(XTVDesktopArea()) / b.size.height, CGRectGetMaxY(XTVDesktopArea()) / b.size.height);'"
 site "the pointer's motion does not depend on the size" "[ \$(grep -c 'CGFloat k = XPointerGain()' $E) -ge 2 ] && grep -qE 'CGPointMake\((accum|gPressMoved)\.x \* toDesktop, (accum|gPressMoved)\.y \* toDesktop\)' $E"
-site "the Display menu and Settings use one set of sizes and words" "grep -q 'MSBDTVSizeTitle(' $M && grep -q 'MSBDTVSizeTitle(' $P"
+site "the Display menu and Settings use one set of sizes and words" "grep -q 'MSBDTVTurnedTitle(' $M && grep -q 'MSBDTVSizeOffered(' $P && grep -qF 'Larger Text' $P && grep -qF 'More Space' $P && grep -qF 'Larger Text (' $H && grep -qF 'More Space (' $H"
 arrow() {   # the display's arrow is the iPad's: the same seven corners
   python3 -I - "$1" ../statusbar/macpointer/MacPointer.x <<'PY'
 import re, sys

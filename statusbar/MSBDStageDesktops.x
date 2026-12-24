@@ -67,6 +67,7 @@ static inline BOOL MSBDGuidedAccessActive(void) __attribute__((noinline));   // 
 #include "../common/WindowOrder.h"
 #include "../common/DockSide.h"
 #include "../common/DockAutoHide.h"
+#include "../common/RestoreGuard.h"
 #include "../common/BarAutoHide.h"
 #include "../common/HookList.h"
 #include "../common/Diag.h"
@@ -2220,7 +2221,7 @@ static void DMSMHGProbeKick(id mod) {
 // recent stages but starts on the Home Screen, and the first app opened brought every window back with it (the desktop join) -- "I open one app
 // and it opens others". Now, once per SpringBoard start, when the Home Screen is up after the unlock, the desktop is asked for by itself (its
 // windows' apps start, as with the other engines); an app opened later only adds its own window. Not when something was opened first (the join
-// took the desktop along), on the Lock Screen, with the screen off, after 20 min, or when the last start ended while a restore was running (a
+// took the desktop along), on the Lock Screen, with the screen off, after 20 min of use, or when the last start ended while a restore was running (a
 // crash loop must not repeat itself). debug /tmp/msb-sm-norestore: not restored.
 static CFTimeInterval gSMHomeStart = 0;
 MSBD_STAGE_MODULE_SHARED BOOL gSMRestoreDone = NO;
@@ -2280,15 +2281,19 @@ static void DMSMRestoreLookLater(NSString *what) {
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);   // (372: MSBDWebAppDock.m, silent restore)
 MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     DMSMRoomTick();
-    if (gSMRestoreDone || !gSMHomeOn || !DMSMFree() || gSMHomeStart <= 0) return;
+    if (gSMRestoreDone || !gSMHomeOn || gSMHomeStart <= 0) return;
     CFTimeInterval age = CACurrentMediaTime() - gSMHomeStart;
+    // (an iPad left locked after the respring: its time counts from the unlock, RestoreGuard.h, 3. With Stage Manager off as well: switched on in Control
+    //  Center hours later, the desktop of before the respring is not opened behind it. From 12 s: the lock is read for sure by then)
+    static double usedFrom = 0;
+    if (!DMSMFree()) { if (usedFrom <= 0 && age > 12.0 && !gDMScreenOff && !DMSMHomeUILocked() && !DMCoverSheetShown()) usedFrom = CACurrentMediaTime(); return; }
     // (1.8.9.8: from 1 s, once SpringBoard's recent stages are read and its Home Screen is what is up -- 6 s before: the windows came 3 s after the
     //  Home Screen, 17.5.1 9 Dec. Until 6 s nothing else is decided early: no stage read yet -- a model still loading must not read as "nothing to
     //  bring back" -- or SpringBoard not at Home yet -- it may still be bringing back the stage in front itself, iPadOS 16.7.7 -- waits for 6 s as before)
     if (age < 1.0) return;
     if (age < 6.0) { long long env0 = 0; id shown0 = nil; if (!DMSMRecentStages().count || !DMSMHomeStateOf(DMSMHomeCurrentState(), &env0, &shown0) || env0 != 1) return; }
-    if (age > 1200.0) { gSMRestoreDone = YES; if (DMSMEngine()) gDMWindowsRoomPending = -1; DMLog(@"[smhome] the desktop was not brought back: no Home Screen within 20 min of the start"); return; }
     if (gDMScreenOff || DMSMHomeUILocked() || DMCoverSheetShown() || gOverlay) return;
+    if (MSBDRestoreTimeOver(&usedFrom, CACurrentMediaTime())) { gSMRestoreDone = YES; if (DMSMEngine()) gDMWindowsRoomPending = -1; DMLog(@"[smhome] the desktop was not brought back: no Home Screen within 20 min of the unlock"); return; }
     if (!DMSMSwitchOnSettled()) {   // (Stage Manager still being switched on by SpringBoard: the desktop is asked for once that is over)
         DM_FEATURE_MARK("sm-desktop-waits-switch-on");
         static BOOL told = NO;
@@ -3028,7 +3033,7 @@ __attribute__((noinline)) static void DMSMTVRecordLook(NSMutableDictionary *w) {
         return;
     }
     DMLog([NSString stringWithFormat:@"[smengine] %@: %@", w[@"what"], !st ? @"the window is gone already" : (still ? @"SpringBoard's record has every window: now" : @"its stage is another one now: the usual way")]);
-    if (st) DMSMWindowActionAs(wk, w[@"name"], [w[@"users"] boolValue]);
+    if (st && !MSBDWin_DMQuitReopenedSince(DMSMKeyBundle(wk), [w[@"at"] doubleValue])) DMSMWindowActionAs(wk, w[@"name"], [w[@"users"] boolValue]);
     NSArray *held = w[@"held"];
     if (held.count) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{   // (after the window's close, as DMForceQuitBundle's own)
         for (dispatch_block_t b in held) { @try { b(); } @catch (NSException *x) { DMLog([NSString stringWithFormat:@"[smengine] a held clean-up failed: %@", x.reason]); } }
@@ -3042,7 +3047,7 @@ __attribute__((noinline)) MSBD_STAGE_MODULE_SHARED BOOL DMSMTVRecordFirst(id sta
     if (DMSMTVRecordStep(DMSMTVRecordMissing(stage, item, NULL), NO, 0) == kMSBDTVRecordGo) return NO;
     DM_FEATURE_MARK("sm-tv-record-first");
     if (!gSMTVRecordWaits) gSMTVRecordWaits = [NSMutableArray array];
-    NSMutableDictionary *w = [@{@"k": [wk copy], @"item": item, @"name": [name copy], @"users": @(users), @"n": @0, @"held": [NSMutableArray array],
+    NSMutableDictionary *w = [@{@"k": [wk copy], @"item": item, @"name": [name copy], @"users": @(users), @"n": @0, @"at": @(CACurrentMediaTime()), @"held": [NSMutableArray array],
                                 @"what": [NSString stringWithFormat:@"%@ on %@ (one of %lu on another display)", name, DMSMKeyText(wk), (unsigned long)[DMSMStageItemsMap(stage) count]]} mutableCopy];
     [gSMTVRecordWaits addObject:w];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMTVRecordLook(w); });

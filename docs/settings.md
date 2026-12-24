@@ -83,28 +83,38 @@ The desktop's settings and Finder's, on their own page between Status Bar and Wi
 | App Icon Corner Radius | How round the corners of the app icons on the desktop are, from square to a circle. The icons change as you drag the slider. Folders, files and Home Screen icons keep their look. Until you move it, desktop app icons have the same shape as your Home Screen icons, icon theme included. | The Home Screen icons' shape |
 | Match Home Screen Icons | Gives desktop app icons your Home Screen icons' shape again, and they follow it from then on. | |
 
-At the end of the page, Displays: settings for a TV or monitor connected to the iPad by HDMI, USB-C or AirPlay.
+## Settings > Displays
+
+The settings of a TV or monitor connected to the iPad by HDMI, USB-C or AirPlay. The row stands in Settings' list right under Web Apps while a display is connected. A picture at the top shows your iPad (Built-in Display) and the display (Extended Display, or Mirroring the iPad). Tap one to see its settings.
 
 | Setting | What it does | New install |
 |---|---|---|
+| Display & Brightness, or Arrangement and Mirroring | Opens iPadOS's own page. With the iPad tapped: its brightness, appearance and text size. With a display tapped, on iPadOS 16 to 18: where the display stands, and mirroring. | |
+| Remembered Displays | Each display you've connected, up to 8. The settings stay with each display and come back when you connect it. One that isn't connected has Forget This Display, which deletes its settings. | |
 | Display Settings | iPadOS 16 to 18. Lets each external display have settings of its own (below). Off: every display uses your iPad's settings. | On |
-| A display's row | iPadOS 16 to 18: one for each display you've connected, up to 8. A connected one opens that display's settings, the same page as Display Settings in the menu bar's Display menu. One that isn't connected says Not Connected and has Forget This Display, which deletes its settings. On iPadOS 15 this group has the four settings below instead. They need the Aerial window engine and are greyed out with another one. | |
-| Extend to External Display (Experimental) | iPadOS 15 with the Aerial window engine: a connected TV or monitor becomes a second screen with a Mac desktop of its own: menu bar, Dock, Mac Switcher and app windows. That desktop also has desktop icons, sticky notes and a View menu. Finder, TextEdit, Activity Monitor and Quick Look windows open there too. You can drag files between that desktop and Finder windows. The pointer goes there without waiting, over the edge where the display stands (set in Arrangement). It comes back the same way. When you unplug the display, its windows open on the iPad. You need a mouse or trackpad for it, and a hardware keyboard to type there. On a display that can show HDR, the desktop uses the display's ordinary picture mode, so colours look right. The size and refresh rate stay the same. HDR films in full screen play there as ordinary pictures. | Off |
-| Full-Screen Apps Fill the Display | With Extend to External Display: apps that can't be windows, such as games, fill the whole display. Some of them open on the iPad for now. | On |
-| Text and Window Size | With Extend to External Display: how much fits on the display. Shown once a display with more than one size was connected. At 1280 points, web apps are drawn too large for now. | 2560 points wide on a 4K TV, 1920 on a 1080p one |
-| Arrangement | Says where the display stands, seen from the iPad: Above, Below, Left or Right. The pointer goes to the display over that edge of the iPad, and back the same way. If it does not go over there, hold it against the iPad's top edge for a moment. That works whichever side is chosen. For iPadOS 15, with Extend to External Display. | Above |
 
-A display's settings, on iPadOS 16 to 18 while it's a desktop of its own. Each starts as your iPad's setting and follows it until you change it for that display. A row you changed has Use the iPad's Setting under it, and Use iPad Settings puts every row back. Each row shows only where it applies.
+On iPadOS 15, tap the display for these. They need the Aerial window engine and are greyed out with another one.
+
+| Setting | What it does | New install |
+|---|---|---|
+| Use As (Experimental) | Extended Display: a connected TV or monitor becomes a second screen with a Mac desktop of its own: menu bar, Dock, Mac Switcher and app windows. That desktop also has desktop icons, sticky notes and a View menu. Finder, TextEdit, Activity Monitor and Quick Look windows open there too. You can drag files between that desktop and Finder windows. When you unplug the display, its windows open on the iPad. You need a mouse or trackpad for it, and a hardware keyboard to type there. On a display that can show HDR, the desktop uses the display's ordinary picture mode, so colours look right. The size and refresh rate stay the same. HDR films in full screen play there as ordinary pictures. Mirror the iPad: the display shows the iPad's screen. | Mirror the iPad |
+| The display's place in the picture | With Extended Display: drag the display to the side of the iPad where it stands. The pointer goes to the display over that edge of the iPad, without waiting, and comes back the same way. If it doesn't go over there, hold it against the iPad's top edge for a moment. That works whichever side is chosen. | Above the iPad |
+| Resolution | With Extended Display: how much fits on the display. More Space fits more, with smaller text. Shown for a display with more than one size. At 1280 points, web apps are drawn too large for now. | 2560 points wide on a 4K TV, 1920 on a 1080p one |
+| Advanced | With Extended Display: Sharpest (Full Resolution) uses every pixel of the display. 1080p (Smoother Video) can make video smoother. The iPad asks if you want to keep the new resolution. | Sharpest (Full Resolution) |
+| Full-Screen Apps Fill the Display | With Extended Display: apps that can't be windows, such as games, fill the whole display. Some of them open on the iPad for now. | On |
+
+On iPadOS 16 to 18, tap the display for its settings while it's a desktop of its own. Each starts as your iPad's setting and follows it until you change it for that display. Swipe a changed row to the left for Use the iPad's Setting, and Use iPad Settings puts every row back. Each row shows only where it applies. Display Settings in the menu bar's Display menu has the same settings, without Rotation.
 
 | Setting | What it does | New display |
 |---|---|---|
-| Menu Bar Size | Small, Medium or Large for that display's menu bar. A change applies the next time the display connects. | The iPad's |
 | Resolution | The sizes iPadOS offers for this display, where there is more than one. More Space fits more on the screen, with smaller text. | iPadOS's choice |
-| Automatically Hide and Show the Menu Bar | That display's menu bar hides until the pointer reaches its top edge. | The iPad's |
-| Dock Size, Magnification and Magnification Amount | The size of that display's Dock icons and how they magnify. | The iPad's |
-| Automatically Hide and Show the Dock | That display's Dock hides until the pointer reaches its edge. With the Stage Manager engine. | The iPad's |
-| Show Trash in Dock | The Trash at the end of that display's Dock. While Finder is on. | On, also when it's off on the iPad |
-| Window Size and New Windows Open at Fill | How new windows open on that display. With the Stage Manager engine. | The iPad's |
+| Rotation | Turns the display's picture by 90°, 180° or 270°, for example for a monitor that stands upright. The iPad asks Keep this rotation? and turns it back after 15 seconds without an answer. Each display keeps its own. Tried on iPadOS 16. | Standard |
+| Menu Bar: Size | Small, Medium or Large for that display's menu bar. A change applies the next time the display connects. | The iPad's |
+| Menu Bar: Automatically Hide and Show | That display's menu bar hides until the pointer reaches its top edge. | The iPad's |
+| Dock: Size, Magnification and Magnification Size | The size of that display's Dock icons and how they magnify. | The iPad's |
+| Dock: Automatically Hide and Show | That display's Dock hides until the pointer reaches its edge. With the Stage Manager engine. | The iPad's |
+| Dock: Show Trash | The Trash at the end of that display's Dock. While Finder is on. | On, also when it's off on the iPad |
+| Window Size and New Windows Fill the Display | How new windows open on that display. With the Stage Manager engine. | The iPad's |
 | Desktop Icons and Finder Windows | Shows desktop icons, sticky notes, drives, and Finder, TextEdit and Activity Monitor windows on this display. Works with the Stage Manager engine, while Finder is on. The icons and notes also need Show Desktop Icons on the iPad. You need a mouse or trackpad there, and a keyboard to type. | Off |
 
 ## Settings > Windows & Multitasking
@@ -255,7 +265,7 @@ Sits in the Settings sidebar right under Optimize Performance (on iPadOS 18, at 
 | A web app's page | Its name (tap Name to rename it), address and where its engine came from, with Open, Change Icon, Use the Website's Icon and Delete Web App, which deletes it with its website data. An open web app shows its new name once it has closed. | |
 | Keep Running in Background | Keeps the web app open when you haven't used it for a while, for example for new messages. Without it, the web app is closed to free memory and opens again where you left it. A change counts from the next time the web app opens. | Off |
 | Block Trackers | Stops known trackers on the web app's pages. Strict blocks more but can break parts of some websites. | Standard |
-| Web Engine and Download Again | Reynard's Gecko engine, set up with the first web app: copied from Reynard when version 0.25.1 is installed, otherwise downloaded (about 111 MB). It takes about 294 MB. After an update of the tweak that brings a newer engine, the new one is set up the same way by itself, once, and this row shows its progress. Deleting the last web app deletes it. | |
+| Web Engine and Download Again | Reynard's Gecko engine, set up with the first web app: copied from Reynard when version 0.26.0 is installed, otherwise downloaded (about 111 MB). It takes about 294 MB. After an update of the tweak that brings a newer engine, the new one is set up the same way by itself, once, and this row shows its progress. Deleting the last web app deletes it. | |
 | Open Links in Reynard | Links tapped in any app open in the browser Reynard instead of Safari. Needs Reynard 0.22.1 or newer, installed with TrollStore. On iPadOS 18, also choose Reynard in the Default Apps list, which a row under the switch opens. On iPadOS 18, choose Safari in that list before turning the switch off. With the switch off again, links go back to Safari. | Off |
 
 ### Pointer

@@ -147,7 +147,7 @@ static NSArray<NSString *> *MSWDispTrim(NSMutableDictionary<NSString *, DMMSWMod
     }
     return gone;
 }
-// A display forgotten (Settings > Desktop > Displays > Forget This Display, or the 9th): its model goes with every record and per-desktop entry of
+// A display forgotten (Settings > Displays > Forget This Display, or the 9th): its model goes with every record and per-desktop entry of
 // its desktops (windows / frames by window key; fullscreen / leftSizes / fit by desktop id as a string). The ids it had, or nil when it had none.
 static NSArray<NSNumber *> *MSWDispForget(NSMutableDictionary<NSString *, DMMSWModel *> *displays, NSString *key, NSMutableDictionary *windows,
                                           NSMutableDictionary *frames, NSArray<NSMutableDictionary *> *byDesk) {

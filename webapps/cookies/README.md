@@ -15,7 +15,7 @@ A web app opens straight to the site's content: no cookie consent page ("Before 
 - Known limitation (291c): "pay or accept" walls. Some sites (La Vanguardia: "Rechazar y suscribirse / Aceptar y continuar") offer
   rejection only together with a subscription. No reject cookie can answer that, so the wall shows and the person chooses on the page.
   The script never accepts for the person. Seen on the A12Z on 16 Dec (291b-a12z, row C3).
-- Why not Gecko's own Cookie Banner Handling: the pinned engine (Reynard 0.22.1, and 0.25.1 / Gecko 162 the same) is built without it (no `cookiebanners.*` prefs, no
+- Why not Gecko's own Cookie Banner Handling: the pinned engine (Reynard 0.22.1, and 0.25.1 and 0.26.0 / Gecko 162 the same) is built without it (no `cookiebanners.*` prefs, no
   service, no rules list). The script does what that service's cookie injector does in mode 1 (reject), with the same rules.
 
 To update the rules: download the list from that repository, filter it with `tools/stage-webapps.py --filter-cookie-rules <list.json> webapps/cookies/optout-rules.json`,

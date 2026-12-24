@@ -9,8 +9,8 @@ static NSArray<NSDictionary *> *XTVRecords(void) {   // (an app's own TV scene i
         BOOL green = a.fullScreen && !CGRectIsEmpty(a.unzoomedBox);
         CGSize s = a.box.bounds.size; CGPoint c = a.box.center;   // (not its frame: a window on its way into the Dock, or in the Mac Switcher, is scaled)
         CGRect at = green ? a.unzoomedBox : CGRectMake(c.x - s.width / 2, c.y - s.height / 2, s.width, s.height), f = CGRectNull;
-        if ((a.fullScreen && !green) || !XTVFrameFractions(at, gTVBuiltSize, &f)) f = CGRectNull;
-        [list addObject:MSBDTVRecordOnDesk(MSBDTVRecord(b, f, (int)gTVPoints, a.minimized || (a.box.hidden && a.desk == gTVDesks.now), green, [b isEqualToString:gTVActiveBundle]), a.desk)];
+        if ((a.fullScreen && !green) || !XTVFrameFractions(at, XTVDesk(), &f)) f = CGRectNull;
+        [list addObject:MSBDTVRecordOnDesk(MSBDTVRecord(b, f, (int)round(gTVRoot.bounds.size.width / XTVScale()), a.minimized || (a.box.hidden && a.desk == gTVDesks.now), green, [b isEqualToString:gTVActiveBundle]), a.desk)];
     }
     return list;
 }

@@ -185,6 +185,7 @@ if [ -z "$WR_SB_X" ]; then
   mtf "an ask taken as made whatever it found" 's/    if \(!data \|\| !\[bar respondsToSelector:upd\]\) return NO;\n/    if (!data || ![bar respondsToSelector:upd]) return YES;\n/'
   mtf "DMRelayoutUnattachedBars on 17+ only again" 's/(static void DMRelayoutUnattachedBars\(NSString \*why\) \{\n)/$1    if (!DMSBUseSTUI()) return;\n/'
   mtf "the time label's arrival lays out only a copy of ours (as before)" 's/    if \(!ours && \(!objc_getAssociatedObject\(fg, kBarClosedUpKey\) [^\n]*\n/    if (!ours) return;\n/'
+  mtf "15/16: a given-up copy outside the bar's window left to iPadOS when its time comes (Split View's halves swapped, before 1.9.5)" 's/!\(DMSBIsBarWindowName\(NSStringFromClass\(\[fg\.window class\]\)\) \|\| objc_getAssociatedObject\(fg, kHoldGaveUpKey\)\)/!DMSBIsBarWindowName(NSStringFromClass([fg.window class]))/'
   # (1.8.7.6, the iPad 2's f03 pass: a Notification Center pull let go)
   CLOSEDUP='    if \(ours && !\[objc_getAssociatedObject\(fg, kBarLookLockedKey\) boolValue\]\) \{[^\n]*\n[^\n]*DMClosedUpClockBack\(fg\);\n        return;\n    \}\n'
   mtf "15/16: a closed-up copy of ours left so at its time label's return (1.8.7.5's rule: the locked look only)" "s/$CLOSEDUP/    if (ours \&\& ![objc_getAssociatedObject(fg, kBarLookLockedKey) boolValue]) return;\n/"

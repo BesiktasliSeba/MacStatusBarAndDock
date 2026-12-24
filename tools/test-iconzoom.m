@@ -120,6 +120,7 @@ static View *ViewIn(NSString *place, Icon *icon) {
 @interface SBFloatingDockViewController : NSObject
 @end
 @implementation SBFloatingDockViewController
+- (NSString *)userIconLocation { return @"dock"; }
 @end
 @interface SBHIconManager : NSObject
 @end
@@ -130,6 +131,11 @@ static id StandInDock(id me, SEL _cmd, Icon *icon, NSString *place) { return Vie
 static id StandInManager(id me, SEL _cmd, Icon *icon, NSString *place, NSUInteger options) {
     return [place isEqualToString:@"dock"] || [place isEqualToString:@"recents"] ? ((id (*)(id, SEL, id, id))objc_msgSend)(gDock, sel_registerName("iconViewForIcon:location:"), icon, place) : ViewIn(place, icon);
 }
+static id StandInDockAny(id me, SEL _cmd, Icon *icon) {   // (as read: a set's order, which has the recents first)
+    for (NSString *place in @[@"recents", @"dock"]) { id v = ((id (*)(id, SEL, id, id))objc_msgSend)(me, sel_registerName("iconViewForIcon:location:"), icon, place); if (v) return v; }
+    return nil;
+}
+static id StandInPlacesFor(id me, SEL _cmd, long source) { return gPlaces; }
 static id StandInDockFirst(id me, SEL _cmd, Icon *icon, NSUInteger options) { return ViewIn(@"dock", icon) ?: ViewIn(@"recents", icon); }
 static id StandInManagerFirst(id me, SEL _cmd, Icon *icon, NSUInteger options) {
     return ((id (*)(id, SEL, id, NSUInteger))objc_msgSend)(gDock, sel_registerName("firstIconViewForIcon:options:"), icon, options) ?: ViewIn(@"dockfolder", icon) ?: ViewIn(@"page", icon);
@@ -148,13 +154,14 @@ static id StandInLookup(id me, SEL _cmd, Item *item, BOOL *visible) {   // (iPad
     if (gThrow) [NSException raise:@"standin" format:@"a lookup that raises"];
     if (!icon) return nil;
     View *v = nil;
-    for (NSString *place in gPlaces) {
+    NSArray *places = ((id (*)(id, SEL, long))objc_msgSend)(me, sel_registerName("_iconLocationsForActivationSource:"), 1);
+    if (gOtherDisplay) { v = ((id (*)(id, SEL, id))objc_msgSend)(gDock, sel_registerName("firstIconViewForIcon:"), icon); if (visible) *visible = v.window != nil; return v; }   // (no place is named)
+    for (NSString *place in places) {
         gAsked++;
-        v = gOtherDisplay ? ((id (*)(id, SEL, id, id))objc_msgSend)(gDock, sel_registerName("iconViewForIcon:location:"), icon, place)
-                          : ((id (*)(id, SEL, id, id, NSUInteger))objc_msgSend)(gManager, sel_registerName("iconViewForIcon:location:options:"), icon, place, 0xbf);
+        v = ((id (*)(id, SEL, id, id, NSUInteger))objc_msgSend)(gManager, sel_registerName("iconViewForIcon:location:options:"), icon, place, 0xbf);
         if (v) break;
     }
-    if (!gOtherDisplay) v = v ?: ((id (*)(id, SEL, id, NSUInteger))objc_msgSend)(gManager, sel_registerName("firstIconViewForIcon:options:"), icon, 0xbf) ?: ([icon.app hasPrefix:@"web"] ? nil : ByApp(icon.app));
+    v = v ?: ((id (*)(id, SEL, id, NSUInteger))objc_msgSend)(gManager, sel_registerName("firstIconViewForIcon:options:"), icon, 0xbf) ?: ([icon.app hasPrefix:@"web"] ? nil : ByApp(icon.app));
     BOOL seen = v ? v.window != nil : YES;   // (as read: no view, and "seen" stays as the launch's settings have it)
     if ([v.what hasPrefix:@"dock/"] || [v.what hasPrefix:@"recents/"]) seen = seen && gContext.transitioningFromLayoutState.interfaceOrientation == gContext.transitioningToLayoutState.interfaceOrientation;
     if (visible) *visible = seen && !gApp.hidden;
@@ -200,6 +207,8 @@ int main(int argc, char **argv) { @autoreleasepool {
     BOOL without = argc > 1;   // (an iPadOS whose further ways are not as read: the way with places stays repaired)
     class_addMethod(objc_getClass("SBHIconManager"), sel_registerName("firstIconViewForIcon:options:"), (IMP)StandInManagerFirst, without ? "@32@0:8@16@24" : "@32@0:8@16Q24");
     class_addMethod(objc_getClass("SBFloatingDockViewController"), sel_registerName("firstIconViewForIcon:options:"), (IMP)StandInDockFirst, without ? "@32@0:8@16@24" : "@32@0:8@16Q24");
+    class_addMethod(objc_getClass("SBFloatingDockViewController"), sel_registerName("firstIconViewForIcon:"), (IMP)StandInDockAny, without ? "@24@0:8q16" : "@24@0:8@16");
+    class_addMethod(objc_getClass("SBFluidSwitcherViewController"), sel_registerName("_iconLocationsForActivationSource:"), (IMP)StandInPlacesFor, without ? "@24@0:8@16" : "@24@0:8q16");
     class_addMethod(objc_getClass("SBFluidSwitcherViewController"), sel_registerName("_iconViewForDisplayItem:isVisible:"), (IMP)StandInLookup, "@32@0:8@16^B24");
     MSBDIconZoomInit(); MSBDIconZoomInit();   // (once, however often it is asked)
     gSwitcher = [SBFluidSwitcherViewController new]; gDock = [SBFloatingDockViewController new]; gManager = [SBHIconManager new];
@@ -272,6 +281,16 @@ int main(int argc, char **argv) { @autoreleasepool {
     gPlaces = @[@"recents", @"dock", @"page"];
     CHECK([Ask(@"clock") isEqual:@"recents/clock"] && [Ask(@"tips") isEqual:@"recents/tips"], @"3 opened from the recents: %@", Ask(@"clock"));
     gPlaces = @[@"dock", @"recents", @"dockfolder", @"page"];
+    // 3b. ... on another display, whose Dock is asked without a place: iPadOS's own order has the recents first
+    gOtherDisplay = YES; gPlaces = @[@"dock"];
+    CHECK([Ask(@"tips") isEqual:@"dock/tips"], @"3b there, the kept icon tapped: %@", Ask(@"tips"));
+    gPlaces = @[@"recents"];
+    CHECK([Ask(@"tips") isEqual:@"recents/tips"], @"3b there, the copy in the recents tapped: %@", Ask(@"tips"));
+    gPlaces = @[];
+    CHECK([Ask(@"tips") isEqual:@"dock/tips"], @"3b there, opened from no icon: the kept one: %@", Ask(@"tips"));
+    CHECK([Ask(@"notes") isEqual:@"recents/notes"] && [Ask(@"clock") isEqual:@"recents/clock"] && !Ask(@"away"), @"3b there, in the recents only: %@", Ask(@"notes"));
+    CHECK([((View *)((id (*)(id, SEL, id))objc_msgSend)(gDock, sel_registerName("firstIconViewForIcon:"), gModel.map[@"tips"])).what isEqual:@"recents/tips"] && !gIZPlaces, @"3b everybody but the lookup gets the Dock's own answer");
+    gOtherDisplay = NO;
     [recents.icons removeLastObject]; [recents.icons removeLastObject];
     CHECK([Ask(@"clock") isEqual:@"page/clock"], @"3 gone from the recents: %@", Ask(@"clock"));
 

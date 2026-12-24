@@ -27,9 +27,9 @@
 #include <sys/stat.h>
 #include <limits.h>
 
-// The Gecko version of the pinned Reynard release (0.25.1 -> Gecko 162.0; 0.22.1 was Gecko 160.0). Used as fallback when the engine's own
+// The Gecko version of the pinned Reynard release (0.26.0 -> Gecko 162.0.2; 0.25.1 was 162.0, 0.22.1 160.0). Used as fallback when the engine's own
 // platform.ini / application.ini is not yet on disk (e.g. before a new pin's download finishes).
-#define kMSBDWebEngineGeckoVersion        "162.0"
+#define kMSBDWebEngineGeckoVersion        "162.0.2"
 
 #define kMSBDWebAppProfilesRoot           "Library/Application Support/.mozilla/firefox"
 #define kMSBDWebAppProfilesIni            "profiles.ini"

@@ -374,7 +374,7 @@ static BOOL WDEngineAgeCheck(NSString *bundleID, NSString **nameOut, NSString **
 }
 // 417 (K6): a gecko web app whose engine is not there is not started at all: dyld would end it at once, with a crash report each time
 // (WebEngine.h MSBDWebAppEngineLinkMissing). Only while the pinned engine is not ready -- the state 334's alert is about; a dangling link with
-// the engine ready is left to start as before.
+// the engine ready is WDLeftBehind's.
 static BOOL WDEngineReady(void);
 static void WDEngineNoteEnded(NSString *bundleID);
 static BOOL WDEngineMissingFor(NSString *bundleID) {
@@ -383,9 +383,26 @@ static BOOL WDEngineMissingFor(NSString *bundleID) {
     if (!e || ![e[@"engine"] isEqual:@"gecko"]) return NO;
     return MSBDWebAppEngineLinkMissing([e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil) && !WDEngineReady();
 }
+// 514b (544 E2): the same link with the pinned engine ready: a web app the update could not rebuild (msbdwebapp never links it to an engine it is
+// not made for). Not started either; a tap has it rebuilt (the tool's look) and says how that goes.
+static void WDUpdateShow(NSString *bundleID);
+static BOOL WDLeftBehind(NSString *bundleID) {
+    if (!MSBDWebAppIsID(bundleID)) return NO;
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
+    if (!e || ![e[@"engine"] isEqual:@"gecko"]) return NO;
+    return MSBDWebAppEngineLinkMissing([e[@"path"] isKindOfClass:[NSString class]] ? e[@"path"] : nil) && WDEngineReady();
+}
+// 514b: for the crash notice: this web app's engine is not there, or came within the last 10 s (a report is read 1 to 3 s after the end it is about).
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppWaitsForEngine(NSString *bundleID) {
+    if (!MSBDWebAppIsID(bundleID)) return NO;
+    struct stat st;
+    if (lstat(kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName "/.complete", &st) == 0 && time(NULL) - st.st_mtimespec.tv_sec < 10) return YES;
+    return WDEngineMissingFor(bundleID) || WDLeftBehind(bundleID);
+}
 // Silent refusal for background/suspended launches, automatic desktop restores and stage joins (no unsolicited modal alert).
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID) {
     if (WDEngineMissingFor(bundleID)) { WDLog(@"%@: its engine is not there: not started (silently)", bundleID); return YES; }
+    if (WDLeftBehind(bundleID)) { WDLog(@"%@: not updated yet: not started (silently)", bundleID); return YES; }
     NSString *eng = nil, *prof = nil;
     if (!WDEngineAgeCheck(bundleID, NULL, &eng, &prof)) return NO;
     WDLog(@"%@: engine %@ is older than profile %@: refused silently", bundleID, eng ?: @kMSBDWebEngineGeckoVersion, prof ?: @"?");
@@ -399,6 +416,13 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *
         NSString *b = [bundleID copy];
         if ([NSThread isMainThread]) WDEngineNoteEnded(b);
         else dispatch_async(dispatch_get_main_queue(), ^{ WDEngineNoteEnded(b); });
+        return YES;
+    }
+    if (WDLeftBehind(bundleID)) {
+        WDLog(@"%@: not updated yet: not started, its update asked for", bundleID);
+        WDEngineAgePostBlocked(bundleID);
+        NSString *b = [bundleID copy];
+        dispatch_async(dispatch_get_main_queue(), ^{ WDUpdateShow(b); });
         return YES;
     }
     NSString *name = nil, *eng = nil, *prof = nil;
@@ -549,18 +573,28 @@ static double gWDEngineAskedAt;      // (seconds since 1970 of the last ask; mai
 static UIWindow *gWDEngineWindow;    // (the alert's window while it is up)
 static __weak UIAlertController *gWDEngineAlert;
 static NSString *gWDEngineApp;       // (the name the alert gives)
+static BOOL gWDUpdating;             // (514b: the alert is about a web app that was not updated: the tool's look asked for, its answer awaited)
+static NSString *gWDUpdateAsk;       // (that request's id, nil while another request waits in the one place: asked at the next look)
+static double gWDUpdateSince;
 static BOOL WDEngineReady(void) {
     struct stat st;
     return lstat(kMSBDWebEngineRoot "/" kMSBDWebEngineOwnName "/.complete", &st) == 0 && S_ISREG(st.st_mode);
 }
 static NSDictionary *WDEngineState(void) { return MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]); }
 static BOOL WDEngineAlertUp(void) { return gWDEngineWindow && !gWDEngineWindow.hidden && gWDEngineAlert; }
+static NSString *WDEngineAlertText(BOOL *over) {   // (*over: its last words)
+    if (!gWDUpdating) { *over = WDEngineReady(); return MSBDWebEngineOpenMessage(gWDEngineApp, *over, WDEngineState(), gWDEngineAskedAt); }
+    if (!gWDUpdateAsk) gWDUpdateAsk = MSBDWebAppAsk(@"reconcile", nil);
+    NSString *line = gWDUpdateAsk ? MSBDWebAppAnswerLine([NSData dataWithContentsOfFile:MSBDWebAppAnswerPath(gWDUpdateAsk)], gWDUpdateAsk) : nil;
+    *over = line != nil;
+    return MSBDWebAppUpdateMessage(gWDEngineApp, line, [[NSDate date] timeIntervalSince1970] - gWDUpdateSince);
+}
 static void WDEngineAlertTick(void) {   // (once a second, only while the alert is up; the last one once the engine is ready)
     if (!WDEngineAlertUp()) return;
-    BOOL ready = WDEngineReady();
-    NSString *m = MSBDWebEngineOpenMessage(gWDEngineApp, ready, WDEngineState(), gWDEngineAskedAt);
+    BOOL over = NO;
+    NSString *m = WDEngineAlertText(&over);
     if (![gWDEngineAlert.message isEqualToString:m]) gWDEngineAlert.message = m;
-    if (ready) { WDLog(@"engine: ready while the alert was up"); return; }
+    if (over) { WDLog(@"engine: %@", gWDUpdating ? @"the web app's update was answered while the alert was up" : @"ready while the alert was up"); return; }
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC), dispatch_get_main_queue(), ^{ WDEngineAlertTick(); });
 }
 static void WDEngineAlertShow(NSString *name) {
@@ -569,8 +603,8 @@ static void WDEngineAlertShow(NSString *name) {
     if (MSBDAlertLockedOrCovered() || MSBDAlertBusy(nil)) { WDLog(@"engine: its alert not shown (locked, covered or another alert of ours up)"); return; }
     UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 8.0);
     gWDEngineWindow = w;
-    UIAlertController *a = [UIAlertController alertControllerWithTitle:MSBDWebEngineOpenTitle(name)
-        message:MSBDWebEngineOpenMessage(name, WDEngineReady(), WDEngineState(), gWDEngineAskedAt) preferredStyle:UIAlertControllerStyleAlert];
+    BOOL over = NO;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:MSBDWebEngineOpenTitle(name) message:WDEngineAlertText(&over) preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"Show in Settings" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
         w.hidden = YES; if (gWDEngineWindow == w) gWDEngineWindow = nil;
         MSBDCoreOpenSettingsLink(@"prefs:root=MAC_STATUS_BAR&path=WEB_APPS");
@@ -596,6 +630,14 @@ static void WDEngineNoteEnded(NSString *bundleID) {
         if (MSBDWebAppAsk(@"engine", @{ @"do": @"get" }) != nil) { gWDEngineAskedAt = now; WDLog(@"%@ ended, the pinned engine not ready and nothing working on it: the engine asked for", bundleID); }
         else WDLog(@"%@ ended, the pinned engine not ready: another request is waiting, the engine not asked for now (at the next end)", bundleID);
     } else WDLog(@"%@ ended, the pinned engine not ready: its work goes on (or was asked for), shown", bundleID);
+    gWDUpdating = NO;
+    WDEngineAlertShow([e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : nil);
+}
+static void WDUpdateShow(NSString *bundleID) {   // (514b; main thread)
+    if (WDEngineAlertUp()) return;   // (its words are about another app's wait: that first)
+    gWDUpdating = YES; gWDUpdateSince = [[NSDate date] timeIntervalSince1970];
+    gWDUpdateAsk = MSBDWebAppAsk(@"reconcile", nil);   // (also when no alert can be shown now)
+    NSDictionary *e = MSBDWebAppEntryForID(WDRecord(), bundleID);
     WDEngineAlertShow([e[@"name"] isKindOfClass:[NSString class]] ? e[@"name"] : nil);
 }
 __attribute__((visibility("hidden"))) void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {
@@ -970,6 +1012,7 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppAddToDockRow(NSString *bund
 __attribute__((visibility("hidden"))) void MSBDWebAppAddToDockPick(NSString *address, NSString *name) {}
 __attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) { return nil; }
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID) { return NO; }
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppWaitsForEngine(NSString *bundleID) { return NO; }
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID) { return NO; }
 __attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block) {}
 __attribute__((visibility("hidden"))) void MSBDWebAppGuardStart(void) {}

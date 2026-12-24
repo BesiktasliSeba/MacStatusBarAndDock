@@ -34,6 +34,7 @@ static inline MSAutoLockStep MSAutoLockDecide(double stored, BOOL kept, BOOL lea
         if (ours) return removing ? MSAutoLockLower : MSAutoLockLowerAndRecord;
         return removing && record != 0 ? MSAutoLockForget : MSAutoLockStay;   // (removed: nothing is given back later)
     }
+    if (!isfinite(stored)) return MSAutoLockStay;   // (not known now: no word on whether another time was picked, the record stays)
     if (record == 0) return MSAutoLockStay;
     return recorded && stored == MS_AUTOLOCK_STOCK_LONGEST ? MSAutoLockGiveBack : MSAutoLockForget;   // (another time picked meanwhile: the user's stays)
 }

@@ -1,4 +1,4 @@
-// TVDesktopScale.h: how much room the iPadOS 15 desktop on an external display has (Settings > Desktop > Displays, the Display menu there:
+// TVDesktopScale.h: how much room the iPadOS 15 desktop on an external display has (Settings > Displays, the Display menu there:
 // Larger Text ... More Space). The desktop is laid out in points; a choice is its width in points, and every part of it, the menu bar, the Dock,
 // the menus, the windows and the apps in them, is that size. One rule for SpringBoard (statusbar/Ext15Desktop.m) and Settings. Plain C, no state:
 // tools/test-ext15scale.sh runs these very functions on the Mac.
@@ -8,7 +8,18 @@
 #include <stdio.h>
 
 #define MSBD_TV_SIZES_KEY   "ext15Points"        // { a display's identifier: the width in points chosen for it }
-#define MSBD_TV_DISPLAY_KEY "ext15Display"       // { id, w, h, points }: the display the desktop was last built for (SpringBoard writes it, Settings reads it)
+#define MSBD_TV_DISPLAY_KEY "ext15Display"       // { id, w, h, points, turn }: the display the desktop was last built for (SpringBoard writes it, Settings reads it)
+#define MSBD_TV_MODES_KEY   "ext15Modes"         // { id, rates, hz, canHDR, hdr }: what that display offers at its size and has now (SpringBoard writes it, Settings reads it)
+#define MSBD_TV_MODE_KEY    "ext15ModeChoice"    // { a display's identifier: { hz, hdr } }: Refresh Rate and High Dynamic Range kept for it
+// Refresh Rate and High Dynamic Range on iPadOS 15: in debug builds only, until an iPad with iPadOS 15 has shown them right on a real display. A release
+// build has no rows for them, no way to ask for them, and does not read what a debug build kept: the display's mode is the resolution rules' alone.
+#ifndef MSBD_TV_MODES
+#if DEBUG
+#define MSBD_TV_MODES 1
+#else
+#define MSBD_TV_MODES 0
+#endif
+#endif
 #define MSBD_TV_FRAMES_POINTS_KEY "ext15FramePoints"   // { bundle: the desktop's width in points when the app's window frame (ext15Frames) was kept }
 
 #define MSBD_TV_SIZE_COUNT 3

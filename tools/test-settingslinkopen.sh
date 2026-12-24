@@ -30,7 +30,7 @@ run_case() {
   local core="$1" hdr="$2" rl="$3" dir="$4" san="$5"
   mkdir -p "$dir"
   cp "$hdr" "$dir/SettingsRoot.h"
-  cp ../common/StageManagerAvailable.h "$dir/StageManagerAvailable.h"
+  cp ../common/StageManagerAvailable.h "$dir/StageManagerAvailable.h"; cp ../common/DisplayPresent.h "$dir/"
   cp ../statusbar/macstatusbarprefs/MSBSettingsStack.h "$dir/MSBSettingsStack.h"
   extract_fn "$core" 'static void DMOpenSettingsLinkAs(NSString *link, BOOL windowed, int attempt) {' > "$dir/settingslinkopen-gen.inc"
   [ -s "$dir/settingslinkopen-gen.inc" ] || { echo "missing DMOpenSettingsLinkAs" > "$dir/out"; return 2; }

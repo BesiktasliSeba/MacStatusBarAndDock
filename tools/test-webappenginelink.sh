@@ -74,4 +74,61 @@ check "MSBDWebAppDock.m: 334's end path unchanged (an app that did start and end
   "fn $M 'void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {' && grep -q 'WDEngineNoteEnded(bundleID)' \$W/fn \
    && fn $M 'static void WDEngineNoteEnded(NSString *bundleID) {' && grep -q 'if (WDEngineReady()) return;' \$W/fn"
 
+# (514b, 544 E2: the same link with the pinned engine ready = a web app the update could not rebuild)
+check "MSBDWebAppDock.m: WDLeftBehind = a gecko app of the record, its Frameworks link leading nowhere, the pinned engine ready" \
+  "fn $M 'static BOOL WDLeftBehind(NSString *bundleID) {' && grep -q 'MSBDWebAppIsID(bundleID)' \$W/fn && grep -q 'isEqual:@\"gecko\"' \$W/fn \
+   && grep -q 'MSBDWebAppEngineLinkMissing(.*) && WDEngineReady()' \$W/fn"
+
+check "MSBDWebAppDock.m: both guards refuse such an app before the age check; the silent one shows and asks nothing" \
+  "fn $M 'BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID) {' && order_ok \$W/fn 'WDLeftBehind(bundleID)' 'WDEngineAgeCheck(' && ! grep -q 'WDUpdateShow' \$W/fn \
+   && fn $M 'BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID) {' && order_ok \$W/fn 'WDLeftBehind(bundleID)' 'WDEngineAgeCheck(' && grep -q 'WDUpdateShow(b)' \$W/fn"
+
+check "MSBDWebAppDock.m: its tap asks for the tool's look and the alert ends with that look's answer" \
+  "fn $M 'static void WDUpdateShow(NSString *bundleID) {' && grep -q 'MSBDWebAppAsk(@\"reconcile\", nil)' \$W/fn && grep -q 'WDEngineAlertShow(' \$W/fn \
+   && fn $M 'static NSString *WDEngineAlertText(BOOL *over) {' && grep -q 'MSBDWebAppAnswerPath(gWDUpdateAsk)' \$W/fn && grep -q 'MSBDWebAppUpdateMessage(' \$W/fn"
+
+check "MSBDWebAppDock.m: a web app waits for its engine = not there, not updated yet, or the engine complete for under 10 s; the crash notice asks it for dyld's ends only" \
+  "fn $M 'BOOL MSBDWebAppWaitsForEngine(NSString *bundleID) {' && order_ok \$W/fn 'MSBDWebAppIsID(bundleID)' 'lstat(' && grep -q 'st_mtimespec.tv_sec < 10' \$W/fn \
+   && grep -q 'return WDEngineMissingFor(bundleID) || WDLeftBehind(bundleID);' \$W/fn \
+   && fn ../statusbar/MSBDCrashReporter.m 'static void DMCrashPresentAlert(MSBDCrashSummary *summary' && order_ok \$W/fn 'summary.byDyld && MSBDWebAppWaitsForEngine(' 'evaluateBundle:'"
+
+S=../statusbar/macstatusbarprefs/MSBWebAppsController.m
+check "Settings: the look and Download Again both say when a web app could not be updated" \
+  "fn $S '- (BOOL)msb_sayNotUpdated:(NSString *)line {' && grep -q 'kMSBDWebAppNotUpdated' \$W/fn && [ \$(grep -c 'msb_sayNotUpdated:line\]' $S) = 2 ]"
+
+# ---- 563: Settings' Download Again is there for every failed state. The page's own method, taken from its source, on states a file holds: with too
+# little storage or no network the line says "try again", so there must be a button to tap.
+fn $S '- (NSString *)msb_engineLine:(BOOL *)changed {'
+{ printf '#import <Foundation/Foundation.h>\n#include "WebEngine.h"\n#undef kMSBDWebEngineState\n#define kMSBDWebEngineState "%s/state.plist"\n@interface P : NSObject\n@end\n@implementation P\n' "$W"
+  cat "$W/fn"; cat <<'M'
+@end
+int main(void) { @autoreleasepool {
+    struct { const char *phase, *error; BOOL again; } row[] = {
+        { "failed", "The web engine is missing. Tap Download Again to get the web engine.", YES },
+        { "failed", "The web engine needs 442 MB of free storage; this iPad has 120 MB. Free some storage and try again.", YES },
+        { "failed", "This iPad isn't connected to the internet.", YES },
+        { "ready", "", NO }, { "downloading", "", NO }, { "unpacking", "", NO }, { "absent", "", NO },
+    };
+    int bad = 0;
+    for (unsigned i = 0; i < sizeof row / sizeof *row; i++) {
+        NSDictionary *st = @{ @"phase": @(row[i].phase), @"error": @(row[i].error), @"tag": @kMSBDWebEngineTag, @"source": @"own", @"bytes": @0, @"total": @0, @"at": @([[NSDate date] timeIntervalSince1970]), @"pid": @1 };
+        [st writeToFile:@kMSBDWebEngineState atomically:YES];
+        BOOL changed = !row[i].again;
+        NSString *line = [[P new] msb_engineLine:&changed];
+        if (changed != row[i].again) { bad = 1; printf("      %s, \"%s\": the button is %s\n", row[i].phase, line.UTF8String, changed ? "there" : "missing"); }
+    }
+    return bad;
+} }
+M
+} > "$W/again.m"
+if $CC -o "$W/again" "$W/again.m" && "$W/again"; then echo "PASS  Settings: Download Again for every failed state (missing, too little storage, no network), only then"
+else echo "FAIL  Settings: Download Again for every failed state (missing, too little storage, no network), only then"; fails=1; fi
+
+# (563: removing the package deletes the web apps with their sign-ins; installed again over this one it keeps them)
+OVER="MacStatusBar\&Dock's helper did not answer\. Try again; if it keeps happening, install MacStatusBar\&Dock again over this one\. Don't remove it first: that deletes your web apps\.\""
+for f in ../common/WebEngine.h ../statusbar/MSBDWebAppHome.m $S; do
+  if [ "$(grep -cE "$OVER" $f)" = 1 ] && [ "$(grep -c "did not answer\." $f)" = 1 ]; then echo "PASS  $(basename $f): no answer: installed again over this one, never removed first"
+  else echo "FAIL  $(basename $f): no answer: installed again over this one, never removed first"; fails=1; fi
+done
+
 [ $fails = 0 ] && echo "test-webappenginelink: all checks and wiring pass" || { echo "test-webappenginelink: FAILED"; exit 1; }

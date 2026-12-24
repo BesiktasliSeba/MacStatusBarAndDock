@@ -13,8 +13,8 @@
 //    app's open succeeded) and SpringBoard opens the link itself with UIApplication's open, as SpringBoard's other links do (requests SpringBoard
 //    makes are never taken: their requester is SpringBoard, not a web app, so they open as windows as any other link). Reynard:
 //    reynard://open?url=..., then its process read every 0.25 s for 3 s (MSBDWebLinkWatchVerdict); a refused open, a process that ends, or no Reynard
-//    running in front at 3 s -> the same URL in the default browser, and Reynard skipped for later links until SpringBoard starts again or Reynard's
-//    install changes (MSBDWebLinkRouteFor).
+//    running in front at 3 s -> the same URL in the default browser. Twice in a row, and Reynard is skipped for ten minutes, or until its install
+//    changes (MSBDWebLinkSkips, MSBDWebLinkRouteFor).
 //  - Logs (debug builds only, "[weblink]"): the link's host, never its path or query. Debug flags for the device rows: /tmp/msb-weblink-noreynard
 //    (Reynard treated as not installed: the "Reynard absent" rows without touching the person's Reynard), /tmp/msb-weblink-wait (1-20 s, not 3).
 #import <Foundation/Foundation.h>
@@ -51,7 +51,9 @@ __attribute__((visibility("hidden"))) BOOL MSBDStage_DMCallCompletion(id block);
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppProcessOf(id app, int *pid, BOOL *onScreen, int *taskRunning);   // (MSBDWebAppUnload.m)
 
 static BOOL gWLTried, gWLHooked;
-static NSString *gWLFailedFor;   // Reynard's install identity a failed start was seen for, until SpringBoard starts again (main thread only)
+static NSString *gWLFailedFor;   // Reynard's install identity a failed start was seen for (main thread only) ...
+static int gWLFailedRow;         // ... how many in a row
+static double gWLFailedAt;       // ... and when the last one was (CACurrentMediaTime)
 static void (*o_WLOpenRequest)(id, SEL, id, id, id, id, id);
 
 static id WLCall(id o, NSString *sel) {
@@ -150,21 +152,23 @@ static void WLWatchStep(NSURL *web, NSString *install, NSMutableDictionary *st) 
     }
     st[@"done"] = @YES;
     if (v == MSBDWebLinkStarted) {
+        gWLFailedFor = nil; gWLFailedRow = 0;
         WLLog(@"%@: Reynard started (pid %d, %@, %.2f s)", WLHost(web), pid, onScreen ? @"in front" : @"running", elapsed);
         return;
     }
-    gWLFailedFor = install;
-    WLLog(@"%@: Reynard did not start (%@; first pid %d, now %d, task %d, %.2f s): the default browser for this link and the next ones until SpringBoard starts again",
+    gWLFailedRow = MSBDWebLinkFailedRow(gWLFailedFor, install, gWLFailedRow, CACurrentMediaTime() - gWLFailedAt);
+    gWLFailedFor = install; gWLFailedAt = CACurrentMediaTime();
+    WLLog(@"%@: Reynard did not start (%@; first pid %d, now %d, task %d, %.2f s; %d in a row): the default browser for this link%@",
           WLHost(web), [st[@"refused"] boolValue] ? @"its open was refused" : (firstPid > 0 && pid != firstPid ? @"its process ended" : @"not running in front in time"),
-          firstPid, pid, task, elapsed);
+          firstPid, pid, task, elapsed, gWLFailedRow, MSBDWebLinkSkips(gWLFailedFor, gWLFailedRow, 0) ? @" and the next ones, for ten minutes" : @"");
     WLToBrowser(web, @"Reynard did not start");
 }
 
 static void WLOpen(NSURL *web, NSString *from) {
     id app = WLDebugFlag("/tmp/msb-weblink-noreynard") ? nil : WLReynardApp();
     NSString *install = app ? WLInstallOf(app) : nil;
-    if (MSBDWebLinkRouteFor(app != nil, install, gWLFailedFor) == MSBDWebLinkToBrowser) {
-        WLToBrowser(web, app ? @"Reynard did not start before, same install" : @"Reynard is not installed");
+    if (MSBDWebLinkRouteFor(app != nil, install, MSBDWebLinkSkips(gWLFailedFor, gWLFailedRow, CACurrentMediaTime() - gWLFailedAt)) == MSBDWebLinkToBrowser) {
+        WLToBrowser(web, app ? @"Reynard did not start twice in a row, same install" : @"Reynard is not installed");
         return;
     }
     NSURL *ru = MSBDWebLinkReynardURL(web);

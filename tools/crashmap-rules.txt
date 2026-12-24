@@ -571,7 +571,7 @@ sym MacStatusBarCore ^_MSBDWin_(DMBundleOfSceneID|DMCardWindowApp|DMCloseStockSw
 sym MacStatusBarCore ^_MSBDWin_(DMFitGroupForget|DMFitInto|DMFitKeepsTile|DMFitLeftAtCloseUp|DMForceQuitBundle|DMFrontBoardSceneForBundle|DMHasWindowFor|DMKBSceneForApp|DMKBUserFocusRequest|DMKeepWindowedApp|DMKeyboardFocusBehindWindows|DMKeyboardFocusController)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWin_(DMKeyboardHostIsContainer|DMKeyboardHostOwningScene|DMKeyboardPresentingHost|DMLaunchAsWindow|DMLibraryShowCall|DMMWKeepMinSize|DMMWKeepStepRecord|DMMainSwitcherContent|DMMainSwitcherController|DMMainSwitcherVisible|DMMakeResizeGrip|DMMilkyWayInstalled)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWin_(DMMinimizeAllWindowsOn|DMMinimizeAllRowFor|DMNewOS|DMNewWindowFrame|DMOpenFullScreen|DMOpeningWindowFrameFor|DMOrientKey|DMOriginName|DMPortraitWindowSettings|DMPostAppBridgeAction|DMProcessAge|DMPromptBeforeLaunch|DMPromptForSideApply)$ windowingEnabled
-sym MacStatusBarCore ^_MSBDWin_(DMQuitOpenedAgain|DMRaiseStageForBundle|DMRegisterTouchListeners|DMRelayoutForOrientation|DMRememberStageFrame|DMResignWindowedKeyboards|DMResizeGripColor|DMResizeGripColorFor|DMRestoreWindows|DMRestyleWindowButtons|DMSMFitLetGo|DMSMNewestKeyIn)$ windowingEnabled
+sym MacStatusBarCore ^_MSBDWin_(DMQuitOpenedAgain|DMQuitReopenedSince|DMRaiseStageForBundle|DMRegisterTouchListeners|DMRelayoutForOrientation|DMRememberStageFrame|DMResignWindowedKeyboards|DMResizeGripColor|DMResizeGripColorFor|DMRestoreWindows|DMRestyleWindowButtons|DMSMFitLetGo|DMSMNewestKeyIn)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWin_(DMSMScreenOfSize|DMSMWindowKeyOf|DMSaveWindowState|DMScaleFrame|DMSceneAlive|DMSceneForBundle|DMSceneFrameIsCanvas|DMSceneIsStageScene|DMSceneSide|DMScreenOnAndUnlocked|DMSendWindowSize|DMSetSceneFrame)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWin_(DMSetStageFrameSafe|DMSetStageIntent|DMSlotFrame|DMSlotNameForFrame|DMSpotlightShownOn|DMSpringBoardCrashedSince|DMStageBundle|DMStageCoverPrepare|DMStageCoverRemove|DMStageForBundle|DMStageMinimized|DMStagePutBack)$ windowingEnabled
 sym MacStatusBarCore ^_MSBDWin_(DMStageScene|DMStageSetLayoutNote|DMStageTakesPartInFit|DMStageValue|DMToggleMainSwitcher18|DMTopStage|DMTryHookWindowLaunch|DMWantedSceneOrientationOf|DMWindowLayout|DMWindowStatePath|DMWindowWorkNeeded|DMWindowedLaunchOn)$ windowingEnabled
@@ -637,6 +637,9 @@ sym MacStatusBarCore ^_*DMDisp[A-Z] displaySettings
 sym MacStatusBarCore ^_*DMMoreSpace[A-Z] displayScale
 file MacStatusBarCore ^(MoreSpace|DisplayScale)\.h$ displayScale
 file MacStatusBarCore ^(DisplayPrefs|DisplayIdentity|DisplayRows|DisplayRowStore|DisplaySettings)\.h$ displaySettings
+# Rotation of an extended display (1.9.5, statusbar/TVTurn.h with common/TVRotation.h and common/TVTurnPointer.h): off with Display Settings
+sym MacStatusBarCore ^_*(DMTVTurn[A-Z]|h_DMTurn[A-Z]) displaySettings
+file MacStatusBarCore ^(TVTurn|TVTurnPointer|TVRotation)\.h$ displaySettings
 file MacStatusBarCore ^PointerRegion\.h$ pointerRegion
 file MacStatusBarCore ^(ResizeFact|MacResizeCursor)\.h$ resizePointers
 file MacStatusBarCore ^PointerShake(SB)?\.h$ shakePointer
@@ -834,7 +837,7 @@ file MacStatusBarCore ^Tweak(Index|Spotlight)\.h$ spotlightTweakSettings
 sym MacStatusBarCore ^_*(SF[A-Z]|MSBDSpotlightFiles) spotlightFiles
 # our sections in Spotlight (MSBDSystemUtilities.m, 1.4.3): the window list has its own switch, everything else is the actions'
 sym MacStatusBarCore ^_*DMSpot(WindowRows|Where|OnDesktopThen) spotlightWindows
-sym MacStatusBarCore ^_*(DMSpot[A-Z]|MSBDSpotlight(Bridge|Publish|Read)) spotlightActions
+sym MacStatusBarCore ^_*(DMSpot[A-Z]|MSBDSpotlight(Bridge|Publish|Read|Note)|MSBDSpot(End|Guard|Closing|Intent)) spotlightActions
 # the Mac Switcher (MacSwitcher.h, 1.4; its Stage Manager desktops MacSwitcherSM.h and Home button MacSwitcherButton.h): its own switch -- the
 # functions and their blocks (a block's symbol is the function's name with "___" before it, as in 1.3.6 R3-L3: in the 1.4~int6 release map every
 # block of MacSwitcherSM.h and MacSwitcherButton.h -- the desktop switch's, the notice's, the drag's move, the Home double press -- fell to Stock
@@ -850,7 +853,7 @@ sym MacStatusBarCore ([-+]\[DMPinBarButtonTarget\s|^_*DM(Window)?Pin[A-Z]) pinWi
 file MacStatusBarCore ^WindowPin\.h$ pinWindow
 # Extend to External Display, iPadOS 15: the TV desktop (statusbar/Ext15Desktop.m). A crash in it turns its own switch off and not the whole
 # status bar (with no rule its functions fell to the image's target, "stock"). Left out when the build has no TV desktop (make MSBD_EXT15=0).
-target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extend to External Display (Experimental)|the external display desktop
+target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extended Display|the external display desktop
 # Its pass-through of -[SpringBoard sendEvent:] (hSendEvent: hooked once the switch has been on in that SpringBoard and kept for its life, so on
 # nearly every touch stack) is transparent like the other sendEvent: hooks, so a crash in Apple's code under it is not the TV desktop's; the scroll
 # work it calls is its own function (MSBExt15ScrollEvent, kept out of line), which stays Extend to External Display's by the file rule.
@@ -981,9 +984,10 @@ sym MacStatusBarCore ^_*DMFit(IfNeeded|WindowContent)(_block_invoke(_[0-9]+)?(\.
 # Windowing (1.8.0 engine parity pass). The Stage Manager engine's Fit is DMSM... (below); where its windows go, FitPlan.h, is the file rule below.
 sym MacStatusBarCore ^_*(DMFit(?!IfNeeded|WindowContent)[A-Za-z]+|DMSetFitEnabled|DMInvalidateFitCache|DMStageTakesPartInFit|DMAssign(DefaultSlots|TilesKeepingPlaces)|DMDefaultSlotNames|DMSlot(Frame|NameForFrame)|DMTilesText|DMMirrorSlot|DMApplyGroupSlots|DMWatchFit(Closures|Toggle)|DMRelayout(ForOrientation|StageWhenLanded)|DMRememberFitForFullScreen|DMSetSideChoiceGroup|DMSideChoiceFrame|DMApplySideChoice|DMPromptForSide(Apply)?|DMPromptBeforeLaunch|DMThirdWindowSides|DMLaunchIntoTile|DMPreSideTileFor|DMNoFitFrame|DMMarkFreeWindow|DMTileOpenWindows|DMSpreadFitGroup)(_block_invoke(_[0-9]+)?(\.[0-9]+)?)?$ windowingEnabled
 # windowing: the engines (Aerial 3.0/5.0, MilkyWay4, Zetsu) and our window work
-sym MacStatusBarCore \$(Aerial\w*|Zetsu\w*|MilkyWay\w*|WindowLaunch|EngineMedusa|AppExitForget)\$ windowingEnabled
+sym MacStatusBarCore \$(Aerial\w*|Zetsu\w*|MilkyWay\w*|WindowLaunch|QuitTapHold|EngineMedusa|AppExitForget)\$ windowingEnabled
 # (AppExitForget: the app exit hook that forgets where a quit app's window was, out of the Aerial-only group since 1.4.2 so every engine has it)
-sym MacStatusBarCore ^_?(DMZetsu|DMAerial|DMMilky|DMMinimize|DMSwap|DMCascade|DMRestoreWindow|DMSaveWindow|DMRememberStage|DMWindowed|DMNewWindow|DMInstallAppExitForget|DMAppExitPlaces|DMAppWindowOpenAnywhere) windowingEnabled
+# (QuitTapHold: an icon tapped while its app's quit still ends, 1.9.5. DMHookQuitTapHold has no rule of its own: a release build puts it into its caller)
+sym MacStatusBarCore ^_?(DMZetsu|DMAerial|DMMilky|DMMinimize|DMSwap|DMCascade|DMRestoreWindow|DMSaveWindow|DMRememberStage|DMWindowed|DMNewWindow|DMInstallAppExitForget|DMAppExitPlaces|DMAppWindowOpenAnywhere|DMHookQuitTapHold) windowingEnabled
 # App Window Sizes' rule (common/AppWindowSize.h: the read rule, which size wins, the iPhone frame, the change list), any of it left out of line
 file MacStatusBarCore ^AppWindowSize\.h$ appWindowSizes
 # (the windows' App Switcher cards, 1.7.0: SpringBoard asked for each window's card and its picture -- window code, every function and block in it;
@@ -1058,4 +1062,4 @@ sec MacStatusBarCore launching\san\sapp\sthat\salready\shas\sa\swindow windowing
 sec MacStatusBarCore third\swindow windowingEnabled
 sec MacStatusBarCore swap\s(the\swindows|a\shalf) windowingEnabled
 sec MacStatusBarCore window\sengine\sthat\scannot\sbe\sused windowingEnabled
-sec MacStatusBarCore ^%group\s(Aerial\w*|Zetsu\w*|MilkyWay\w*|WindowLaunch|EngineMedusa|AppExitForget)\b windowingEnabled
+sec MacStatusBarCore ^%group\s(Aerial\w*|Zetsu\w*|MilkyWay\w*|WindowLaunch|QuitTapHold|EngineMedusa|AppExitForget)\b windowingEnabled

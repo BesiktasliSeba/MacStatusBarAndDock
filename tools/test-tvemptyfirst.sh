@@ -72,7 +72,7 @@ run "$X0" "$M0" "$A0" "$W/real"; n=$?; [ $n = 0 ] || rc=1
 
 # ---- the sites (the code the harness cannot reach: the force quit's own clean-up, the hook's TV branch, the crash map's names) ----
 site() { if /usr/bin/grep -Eq -- "$2" "$3"; then echo "PASS  site: $1"; else echo "FAIL  site: $1"; rc=1; fi; }
-site "the force quit's switcher clean-up waits for the TV's empty desktop" '^    if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) remove\(\);' "$X0"
+site "the force quit's switcher clean-up waits for the TV's empty desktop" '^    if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) remove\(NO\);' "$X0"
 site "... and so does its second clean-up 0.6 s on" 'dispatch_get_main_queue\(\), \^\{ if \(!DMSMAfterTVEmptyHolds\(bundleID, removeLate\)\) removeLate\(\); \}\);' "$X0"
 site "the TV desktop's last window: its empty desktop first, before the 1.8.6 close" '^        if \(DMSMTVEmptyFirst\(ownIdentity, ownItem, wk\)\) return YES;' "$X0"
 site "B1: one of several windows on another display: SpringBoard's record read before its own Close or Minimize" '^    if \(ownIdentity && !DMSMIsMainIdentity\(ownIdentity\) && DMSMTVRecordFirst\(own, ownItem, wk, name, users\)\) return YES;' "$X0"

@@ -46,7 +46,7 @@ check(r18.count("InsertOptPerfRow18(page); InsertWebAppsRow18(page);") == 1 and 
       "18: the Web Apps row not put in after Optimize Performance on both paths")
 check("kLockScreenRowID, kOptPerfRowID]);" in body(sr, "static void InsertWebAppsRow18(PSListController *page) {", "\n}"), "18: not after Optimize Performance in our group")
 gen = body(sr, "%hook PSGGeneralController", "%end")
-check("webApps = !WebAppsPage();" in gen and "isEqualToString:kWebAppsRowID]) webApps = YES;" in gen and "&& lockScreen && webApps) return specs;" in gen,
+check("webApps = !WebAppsPage();" in gen and "isEqualToString:kWebAppsRowID]) webApps = YES;" in gen and "&& lockScreen && webApps && displays == (MSBDDisplayThere() && DisplaysPage() != Nil)) return specs;" in gen,
       "18: General's list is not checked for the Web Apps row")
 check("gWebAppsRowListed = WebAppsPage() != Nil;" in body(sr, "static void General18TryInit(void) {", "\n}"), "18: the row not counted as listed with General's group")
 

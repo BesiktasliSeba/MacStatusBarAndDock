@@ -128,16 +128,16 @@ int main(int argc, char **argv) {
         CHECK(MSBDWebEngineRoomNeeded(LLONG_MAX) == MSBDWebEngineRoomNeeded(kMSBDWebEngineSize), "room: overflow-safe");
         CHECK(MSBDWebEngineRoomNeeded(50000000) < MSBDWebEngineRoomNeeded(0), "room shrinks as the download goes");
         CHECK(MSBDWebEngineRoomNeeded(0) == (kMSBDWebEngineSize + kMSBDWebEngineUnpackedBytes) + (kMSBDWebEngineSize + kMSBDWebEngineUnpackedBytes) / 10
-              && MSBDWebEngineRoomNeeded(0) > 400000000LL && MSBDWebEngineRoomNeeded(0) < 500000000LL, "room before a download: the pinned tipa + its engine + 10 % (446 MB for 0.25.1)");
+              && MSBDWebEngineRoomNeeded(0) > 400000000LL && MSBDWebEngineRoomNeeded(0) < 500000000LL, "room before a download: the pinned tipa + its engine + 10 % (446 MB for 0.26.0)");
         CHECK(MSBDFreeBytesAt(W.fileSystemRepresentation) > 0 && MSBDFreeBytesAt("/nonexistent/x") == -1, "free bytes");
 
         // ---- the state and Settings' sentence
         BOOL working = NO;
         CHECK([MSBDWebEngineStateLine(nil, &working) hasPrefix:@"Downloads once with the first web app"] && !working, "no state: will download once");
-        // (323: the sentence names the pinned download's size, not an earlier pin's: 0.22.1 was 114 MB, 0.25.1 is 111 MB)
+        // (323: the sentence names the pinned download's size, not an earlier pin's: 0.22.1 was 114 MB, 0.25.1 and 0.26.0 are 111 MB)
         NSString *sizeNamed = [NSString stringWithFormat:@"(about %lld MB)", (kMSBDWebEngineSize + 500000) / 1000000];
         CHECK([MSBDWebEngineStateLine(nil, &working) hasSuffix:sizeNamed], "no state: the size named is the pinned download's");
-        NSDictionary *s = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", kMSBDWebEngineSize / 2, kMSBDWebEngineSize, nil));
+        NSDictionary *s = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", (kMSBDWebEngineSize + 1) / 2, kMSBDWebEngineSize, nil));
         CHECK([MSBDWebEngineStateLine(s, &working) isEqual:@"Downloading the web engine… 50 %"] && working, "downloading: percent, working");
         s = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"reynard", 0, 0, nil));
         CHECK([MSBDWebEngineStateLine(s, &working) rangeOfString:@"Reynard"].location != NSNotFound && !working, "ready from Reynard");
@@ -157,7 +157,7 @@ int main(int argc, char **argv) {
             NSString *room = [NSString stringWithFormat:@"about %lld MB", (kMSBDWebEngineUnpackedBytes + 500000) / 1000000];
             NSDictionary *own = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"own", 0, 0, nil));
             NSDictionary *rey = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"reynard", 0, 0, nil));
-            NSDictionary *half = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", kMSBDWebEngineSize / 2, kMSBDWebEngineSize, nil));
+            NSDictionary *half = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", (kMSBDWebEngineSize + 1) / 2, kMSBDWebEngineSize, nil));
             NSDictionary *bad = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineFailed, @"", 0, 0, @"No room."));
             NSString *a = [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version %s). It uses %@ on this iPad. Deleting your last web app removes it.", kMSBDWebEngineTag, room];
             NSString *b = [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser. It downloads once with your first web app (%@).", dl];
@@ -181,7 +181,7 @@ int main(int argc, char **argv) {
         // ---- 334 (323-F3): a web app that ended before the engine of a new pin was set up -- what SpringBoard does and says
         {
             double now = [[NSDate date] timeIntervalSince1970];
-            NSMutableDictionary *dl = [MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", kMSBDWebEngineSize / 2, kMSBDWebEngineSize, nil)) mutableCopy];
+            NSMutableDictionary *dl = [MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineDownloading, @"own", (kMSBDWebEngineSize + 1) / 2, kMSBDWebEngineSize, nil)) mutableCopy];
             NSDictionary *failed = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineFailed, @"", 0, 0, @"The web engine is missing. Tap Download Again to get the web engine."));
             NSDictionary *ready = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineReady, @"own", 0, 0, nil));
             CHECK(MSBDWebEngineOpenNeed(YES, nil, now, 0) == MSBDWebEngineOpenNothing && MSBDWebEngineOpenNeed(YES, failed, now, 0) == MSBDWebEngineOpenNothing,
@@ -210,6 +210,15 @@ int main(int argc, char **argv) {
             CHECK([m rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"\u2014"]].location == NSNotFound
                   && ![m containsString:@"Reynard"] && ![m containsString:@"Gecko"], "375: the alert's why has no mechanism words and no em dash");
             CHECK([MSBDWebEngineOpenMessage(@"YouTube", NO, failed, now + 1) containsString:whyText], "375: the alert while the ask is under way says why too");
+            // 514b (544 E2): a web app the update could not rebuild, tapped: the tool's look is asked for, its answer is the alert's last words
+            NSString *busy = MSBDWebAppUpdateMessage(@"YouTube", nil, 3);
+            CHECK([busy isEqual:@"“YouTube” is being updated for this version of MacStatusBar&Dock. Its sign-ins are kept."], "514b: no answer yet: it is being updated");
+            CHECK([MSBDWebAppUpdateMessage(@"YouTube", @"ok 2 apps, engine own, relinked 1, retired 0", 5) isEqual:@"“YouTube” is up to date now. Open it again."], "514b: rebuilt: open it again");
+            CHECK([MSBDWebAppUpdateMessage(@"YouTube", @kMSBDWebAppNotUpdated ". “YouTube”: signing failed. Its sign-ins are kept.", 5)
+                   isEqual:@"Not every web app could be updated. “YouTube”: signing failed. Its sign-ins are kept."], "514b: it can't be: the tool's reason, without its \"error: \"");
+            CHECK([MSBDWebAppUpdateMessage(@"YouTube", nil, 121) containsString:@"did not answer"] && [MSBDWebAppUpdateMessage(@"YouTube", nil, 119) isEqual:busy], "514b: no answer for two minutes is said");
+            CHECK([MSBDWebAppUpdateMessage(@"YouTube", nil, 121) hasSuffix:@"again over this one. Don't remove it first: that deletes your web apps."], "563: ... and that the package is installed over this one, not removed first");
+            CHECK([MSBDWebAppUpdateMessage(nil, nil, 0) hasPrefix:@"“Web App” is"], "514b: an app without a name");
         }
 
         // ---- paths

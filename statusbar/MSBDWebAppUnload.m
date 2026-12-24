@@ -12,19 +12,29 @@
 //    decision). MediaRemote's "now playing app started or stopped playing" decides again 1 s later (registered with the rest, at the start).
 //  - The unload: RunningBoard's terminate request for that pid (no report), as MSBDForceQuit.x's orphan path asks it. Not the user's quit (its
 //    App Switcher card stays: SwitcherStale.h takes cards only after a quit or a crash) and not a crash. The app opens where it was.
-//  - Debug builds: /tmp/msb-webunload-after holds the minutes' replacement in seconds (20-7200) for device rows; every decision is logged
+//  - 505: a hidden web app that iPadOS has suspended gives back its graphics helper (110 to 150 MB) and keeps its page: the same decision asks
+//    common/WebAppHiddenHelperRule.h too, with what the web app says about its helper (appbridge/WebAppStill.m), and ends exactly that process --
+//    one inside the web app's own bundle, started when the web app says it did. No timer of its own: the next look is on the one above. A web app
+//    is told that it may keep a still picture of its page when it comes to the front, and again at each decision (never a hidden or locked one).
+//  - 529: while the iPad is locked or its screen is off no web app is unloaded, and that time does not count (WULockNote): only a memory warning goes on.
+//  - Debug builds: /tmp/msb-webunload-after holds the minutes' replacement in seconds (20-7200) for device rows, and with /tmp/msb-webhelper-soon
+//    there a graphics helper is ended after the short wait; every decision is logged
 //    ("[webunload]").
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <notify.h>
+#include <unistd.h>
 #include <sys/sysctl.h>
 #include <dlfcn.h>
 #include "../common/WebAppsRule.h"
 #include "../common/WebAppRecord.h"
 #include "../common/WebAppUnload.h"
 #include "../common/MemoryPressure.h"
+#include "../common/WebAppHiddenHelperRule.h"
+#include "../common/HiddenApps.h"
+extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 
 #if DEBUG
 __attribute__((visibility("hidden"))) void MSBDCoreLogWrite(NSString *line);
@@ -43,6 +53,11 @@ static BOOL gWUPressureRound;
 static NSMutableSet<NSString *> *gWUMediaPlaying;                      // (apps seen with media playing at the last decision; main thread)
 static NSMutableDictionary<NSString *, NSNumber *> *gWUMediaStoppedAt; // (bundle id -> when its media was seen to stop, seconds since 1970)
 static unsigned long gWUMediaNoteGeneration;
+static NSMutableDictionary<NSString *, NSNumber *> *gWUHelperTokens;   // (505: bundle id -> its helper state's token; main thread only)
+static NSMutableDictionary<NSString *, NSNumber *> *gWUStillTokens;    // (505: bundle id -> the token of "it may keep a still picture")
+static NSMutableDictionary<NSString *, NSNumber *> *gWUHelperEndedAt;  // (505: bundle id -> when its helper was last ended, seconds since 1970)
+static double gWULockedAt;                                             // (529: locked, or the screen off, since then; seconds since 1970, 0: not now)
+static NSDictionary<NSString *, NSArray<NSNumber *> *> *gWULockedFor;    // (529: the locks since each web app hid: MSBDWebAppLockOver)
 
 // Where the window engine has the app (MSBDWindowState.x, 289c): kMSBDWAWindows*.
 __attribute__((visibility("hidden"))) int MSBDWindowAppPlacement(NSString *bundle);
@@ -97,18 +112,37 @@ static BOOL WUProcess(id app, int *pid, BOOL *foreground, int *taskRunning) {
     return YES;
 }
 
-static uint64_t WUStateOf(NSString *bid) {
-    if (!gWUStateTokens) gWUStateTokens = [NSMutableDictionary dictionary];
-    NSNumber *t = gWUStateTokens[bid];
-    int token = 0;
-    if (t) token = t.intValue;
-    else {
-        NSString *name = [@kMSBDWebAppStatePrefix stringByAppendingString:bid];
-        if (notify_register_check(name.UTF8String, &token) != NOTIFY_STATUS_OK) return 0;
-        gWUStateTokens[bid] = @(token);
-    }
-    uint64_t v = 0;
-    return notify_get_state(token, &v) == NOTIFY_STATUS_OK ? v : 0;
+static BOOL WUToken(NSMutableDictionary<NSString *, NSNumber *> *__strong *kept, NSString *prefix, NSString *bid, int *token) {
+    if (!*kept) *kept = [NSMutableDictionary dictionary];
+    NSNumber *t = (*kept)[bid];
+    if (t) { *token = t.intValue; return YES; }
+    if (notify_register_check([prefix stringByAppendingString:bid].UTF8String, token) != NOTIFY_STATUS_OK) return NO;
+    (*kept)[bid] = @(*token);
+    return YES;
+}
+static uint64_t WUStateIn(NSMutableDictionary<NSString *, NSNumber *> *__strong *kept, NSString *prefix, NSString *bid) {
+    int token = 0; uint64_t v = 0;
+    return WUToken(kept, prefix, bid, &token) && notify_get_state(token, &v) == NOTIFY_STATUS_OK ? v : 0;
+}
+static uint64_t WUStateOf(NSString *bid) { return WUStateIn(&gWUStateTokens, @kMSBDWebAppStatePrefix, bid); }
+
+// ---- 505: a hidden web app's graphics helper -----------------------------------------------------------------------------------------------
+// May this web app keep a still picture of its page while it is hidden? Said to it, and the answer used here too.
+static BOOL WUStillAllowed(NSString *bid) {
+    BOOL yes = MSBD_WEBAPP_HELPER_ENDS && MSBDAppPictureAllowed(bid);
+    int token = 0; uint64_t was = 0;
+    if (WUToken(&gWUStillTokens, @kMSBDWebAppStillAllowedPrefix, bid, &token) && notify_get_state(token, &was) == NOTIFY_STATUS_OK && was != (yes ? 1 : 0))
+        notify_set_state(token, yes ? 1 : 0);
+    return yes;
+}
+// The process the web app calls its helper: running, a program inside this web app's own bundle, started when the web app says.
+static BOOL WUHelperIsIts(NSString *bid, MSBDWebAppHelperState s) {
+    if (s.pid <= 1) return NO;
+    char path[1024]; path[0] = 0;
+    if (proc_pidpath(s.pid, path, sizeof path) <= 0) return NO;
+    if (![@(path) containsString:[NSString stringWithFormat:@"/%@.app/PlugIns/", bid]]) return NO;
+    struct kinfo_proc kp; size_t len = sizeof kp; int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, s.pid };
+    return sysctl(mib, 4, &kp, &len, NULL, 0) == 0 && len >= sizeof kp && kp.kp_proc.p_pid == s.pid && (uint32_t)kp.kp_proc.p_starttime.tv_sec == s.startedAt;
 }
 
 // SpringBoard's now playing app and whether it plays (-[SBMediaController isPlaying], read in the shape it has): 1 playing, 0 paused or
@@ -155,6 +189,74 @@ static BOOL WUTerminate(int pid, NSString *explanation) {
 
 static void WUEvaluate(BOOL pressure, NSString *reason);
 
+// May somebody be using the iPad now (kMSBDWALock*, the rule's reason)? SpringBoard's "UI locked" alone is not enough: without a passcode it says no
+// while the Lock Screen is still down (15.6.1). What was held meanwhile is decided once after the unlock (gWUHeldByLock, WULockLook).
+__attribute__((visibility("hidden"))) BOOL MSBDCoreCoverSheetShown(void);
+static BOOL gWUHeldByLock;
+static int gWUScreenToken;   // (the state word "screen blanked", registered in WUStart)
+static int WULockNow(void) {
+    id lm = WUCall((id)objc_getClass("SBLockScreenManager"), @"sharedInstance");
+    SEL s = NSSelectorFromString(@"isUILocked");
+    BOOL ui = WUShape(object_getClass(lm), s, "B16@0:8") && ((BOOL (*)(id, SEL))objc_msgSend)(lm, s);
+    uint64_t blank = 0;
+    BOOL off = gWUScreenToken && notify_get_state(gWUScreenToken, &blank) == NOTIFY_STATUS_OK && blank != 0;
+    return MSBDWebAppLockNow(ui, off, MSBDCoreCoverSheetShown());
+}
+// 529: is the iPad locked now? The moment it begins is noted, and when it is over each hidden web app gets the time that went by.
+static int WULockNote(void) {
+    int lock = WULockNow();
+    double now = [[NSDate date] timeIntervalSince1970];
+    if (lock == kMSBDWALockLocked) { if (!gWULockedAt) gWULockedAt = now; return lock; }
+    if (!gWULockedAt) return lock;
+    NSMutableDictionary<NSString *, NSNumber *> *hidden = [NSMutableDictionary dictionary];
+    for (NSString *bid in WURunningWebApps()) hidden[bid] = @(MSBDWebAppStateFrom(WUStateOf(bid)).hiddenSince);
+    gWULockedFor = MSBDWebAppLockOver(gWULockedFor, hidden, gWULockedAt, now);
+    WULog(@"the iPad was locked for %.0f s: not counted for %lu hidden web apps", now - gWULockedAt, (unsigned long)gWULockedFor.count);
+    gWULockedAt = 0;
+    return lock;
+}
+// The Lock Screen came or went, the screen went on or off: noted, and a moment to look when a web app or a helper waits for it (2 s: the app in front
+// is back then).
+static void WULockLook(void) {
+    WULockNote();
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        WULockNote();
+        if (gWUHeldByLock && WULockNow() != kMSBDWALockLocked) { gWUHeldByLock = NO; WUEvaluate(NO, @"unlocked"); }
+    });
+}
+
+// One web app's helper at a decision: ended now, or when to look again (0: not before something changes).
+static double WUHelperDecide(NSString *bid, const MSBDWebAppFacts *u, double now, BOOL memoryShort, NSString *reason) {
+#if DEBUG
+    if (access("/tmp/msb-webhelper-soon", F_OK) == 0) memoryShort = YES;   // (device rows: the short wait)
+#endif
+    BOOL allowed = WUStillAllowed(bid);
+    uint64_t raw = WUStateIn(&gWUHelperTokens, @kMSBDWebAppHelperStatePrefix, bid);
+    if (!raw) return 0;
+    MSBDWebAppState s = MSBDWebAppStateFrom(u->raw);
+    MSBDWebAppHelperState h = MSBDWebAppHelperStateFrom(raw);
+    BOOL its = (s.flags & kMSBDWAStateValid) && s.pid == u->runningPid;
+    MSBDWebAppHelperFacts f = { raw, its && (s.flags & kMSBDWAStateHidden), its ? s.hiddenSince : 0,
+                                MSBDWebAppMediaNow(s.flags, u->nowPlaying, u->taskRunning) || (s.flags & kMSBDWAStateDownload),
+                                u->windows == kMSBDWAWindowsShown || (u->foreground && !MSBDWebAppEngineHoldsForeground(u)), u->taskRunning, !allowed,
+                                WUHelperIsIts(bid, h), gWUHelperEndedAt[bid].doubleValue, memoryShort, (s.flags & kMSBDWAStateKeep) || u->recordKeep,
+                                u->mediaStoppedAt > 0 ? u->mediaStoppedAt + kMSBDWebAppMediaGrace : 0, WULockNow() };
+    double due = 0; const char *why = "";
+    MSBDWAHelperVerdict v = MSBDWebAppHelperVerdictFor(&f, now, &due, &why);
+    WULog(@"(%@) %@ graphics helper %d: %s%@", reason, bid, h.pid, why, v == MSBDWAHelperLater ? [NSString stringWithFormat:@" (due in %.0f s)", due - now] : @"");
+    if (v == MSBDWAHelperLater) return due;
+    if (v == MSBDWAHelperAfterUnlock) gWUHeldByLock = YES;
+    if (v == MSBDWAHelperEndNow) {
+        BOOL ok = WUTerminate(h.pid, @"web app hidden: its graphics helper gives back its memory, the page stays");
+        if (ok) {
+            if (!gWUHelperEndedAt) gWUHelperEndedAt = [NSMutableDictionary dictionary];
+            gWUHelperEndedAt[bid] = @(now);
+        }
+        WULog(@"%@ graphics helper %d -> %@ (hidden %.0f s)", bid, h.pid, ok ? @"ended" : @"NOT ended", now - f.hiddenSince);
+    }
+    return 0;
+}
+
 static void WUScheduleAt(double dueAt) {
     double now = [[NSDate date] timeIntervalSince1970];
     double wait = MAX(1.0, dueAt - now + 1.0);
@@ -173,6 +275,8 @@ static void WUEvaluate(BOOL pressure, NSString *reason) {
     [gWUMediaPlaying intersectSet:[NSSet setWithArray:apps.allKeys]];
     if (!apps.count) { ++gWUTimerGeneration; return; }   // (nothing to wait for: a pending timer finds nothing)
     double now = [[NSDate date] timeIntervalSince1970], after = WUAfter(), next = 0;
+    int lock = WULockNote();
+    BOOL memoryShort = pressure || WUPressureLevel() > 1;
     int npPlaying = -1;
     NSString *playing = WUNowPlaying(&npPlaying), *w = nil;
     NSDictionary *record = MSBDWebAppRecordRead(kMSBDWebAppRecordFile, 0, &w);
@@ -183,7 +287,9 @@ static void WUEvaluate(BOOL pressure, NSString *reason) {
         if (!known) { WULog(@"%@: process state not readable, left alone", bid); continue; }
         uint64_t raw = WUStateOf(bid);
         MSBDWebAppFacts f = { raw, pid, foreground, MSBDWindowAppPlacement(bid), kMSBDWANowPlayingNo, taskRunning,
-                              [MSBDWebAppEntryForID(record, bid)[@"keepRunning"] isEqual:@YES], 0 };
+                              [MSBDWebAppEntryForID(record, bid)[@"keepRunning"] isEqual:@YES], 0,
+                              lock == kMSBDWALockLocked, lock == kMSBDWALockCover,
+                              MSBDWebAppLockedFor(gWULockedFor, bid, MSBDWebAppStateFrom(raw).hiddenSince, gWULockedAt, now), memoryShort };
         if ([playing isEqualToString:bid]) f.nowPlaying = npPlaying == 1 ? kMSBDWANowPlayingPlaying : npPlaying == 0 ? kMSBDWANowPlayingPaused : kMSBDWANowPlayingUnknown;
         {   // (when its media stopped: playing now, or seen playing at the last decision and not now; the app's flag and the now playing app alike)
             BOOL mediaNow = (MSBDWebAppStateFrom(raw).flags & kMSBDWAStateValid) && MSBDWebAppMediaNow(MSBDWebAppStateFrom(raw).flags, f.nowPlaying, MSBDWebAppEngineHoldsForeground(&f) ? -1 : taskRunning);
@@ -196,8 +302,13 @@ static void WUEvaluate(BOOL pressure, NSString *reason) {
         MSBDWAUnloadVerdict v = MSBDWebAppUnloadVerdictFor(&f, now, after, pressure, &due, &why);
         if (v == MSBDWAUnloadNow) [now_ addObject:@{ @"id": bid, @"pid": @(pid), @"since": @(MSBDWebAppStateFrom(raw).hiddenSince), @"why": @(why) }];
         else if (v == MSBDWAUnloadLater && (!next || due < next)) next = due;
+        else if (v == MSBDWAUnloadAfterUnlock) gWUHeldByLock = YES;
         WULog(@"(%@) %@ pid %d: %s%@%@", reason, bid, pid, why, v == MSBDWAUnloadLater ? [NSString stringWithFormat:@" (due in %.0f s)", due - now] : @"",
               f.windows == kMSBDWAWindowsHidden ? (MSBDWebAppEngineHoldsForeground(&f) ? @" [windows minimized; its engine keeps it in the foreground]" : @" [windows minimized]") : @"");
+        if (v != MSBDWAUnloadNow) {   // (505: it stays: its graphics helper may go)
+            double look = WUHelperDecide(bid, &f, now, memoryShort, reason);
+            if (look > 0 && (!next || look < next)) next = look;
+        }
     }
     NSArray<NSString *> *order = MSBDWebAppPressureOrder(now_);
     if (pressure && order.count > 1) order = @[order.firstObject];
@@ -227,6 +338,17 @@ static void WUStart(void) {
         (void)token;
         WUEvaluate(NO, @"a web app's state changed");
     });
+#if MSBD_WEBAPP_HELPER_ENDS
+    {   // (505: said a moment after the web app hid, once its picture is packed and its pages have answered)
+        static int token;
+        notify_register_dispatch(kMSBDWebAppHelperStateChanged, &token, dispatch_get_main_queue(), ^(int t) { (void)t; WUEvaluate(NO, @"a web app's graphics helper"); });
+    }
+#endif
+    {   // (505b, 529: nothing is ended while the iPad is locked)
+        static int lockToken;
+        notify_register_dispatch("com.apple.springboard.lockstate", &lockToken, dispatch_get_main_queue(), ^(int t) { (void)t; WULockLook(); });
+        notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &gWUScreenToken, dispatch_get_main_queue(), ^(int t) { (void)t; WULockLook(); });
+    }
     MSBDOnMemoryPressure(^{ if (!gWUPressureRound) WUEvaluate(YES, @"memory warning"); });
     {   // the now playing app started or stopped playing (289b-A6: a pause must count, not 5 min later): MediaRemote's own notification, its name
         // read from the framework (as Control Center's tiles read it); one decision 1 s later for a burst
@@ -262,8 +384,9 @@ void MSBDWebAppUnloadDebugTrigger(BOOL pressure) {
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppProcessOf(id app, int *pid, BOOL *onScreen, int *taskRunning) { return WUProcess(app, pid, onScreen, taskRunning); }
 
 void MSBDWebAppUnloadNoteFront(NSString *bundleID) {
-    if (gWUStarted || !MSBDWebAppIsID(bundleID)) return;
+    if (!MSBDWebAppIsID(bundleID)) return;
     if (![NSThread isMainThread]) { NSString *b = [bundleID copy]; dispatch_async(dispatch_get_main_queue(), ^{ MSBDWebAppUnloadNoteFront(b); }); return; }
+    WUStillAllowed(bundleID);
     WUStart();
 }
 

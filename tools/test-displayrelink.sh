@@ -21,7 +21,7 @@ fn() { awk -v head="$1" 'index($0, head) == 1 {f=1} f {print} f && /^}/ {exit}' 
 
 stage() {   # $1 tree, $2 dir: the files the test builds on, at their paths
   mkdir -p "$2/common" "$2/statusbar" "$2/dock" "$2/tools"
-  cp "$1"/common/*.h "$2/common/" && cp "$1/statusbar/DisplayPrefs.h" "$1/statusbar/MSBDDisplayRegistry.m" "$2/statusbar/" && cp "$1/dock/DisplayPrefs.h" "$2/dock/" \
+  cp "$1"/common/*.h "$2/common/" && cp "$1/statusbar/DisplayPrefs.h" "$1/statusbar/MSBDDisplayRegistry.m" "$2/statusbar/" && { [ ! -f "$1/statusbar/MirrorTurn.h" ] || cp "$1/statusbar/MirrorTurn.h" "$2/statusbar/"; } && cp "$1/dock/DisplayPrefs.h" "$2/dock/" \
     && cp test-displayrelink.m "$2/tools/"
 }
 run() {   # $1 staged dir, $2 part (sb | dock), $3 DEBUG 0 / 1, $4 quiet: 0 when the test passed, 1 when it failed, 99 when it did not build
@@ -29,7 +29,7 @@ run() {   # $1 staged dir, $2 part (sb | dock), $3 DEBUG 0 / 1, $4 quiet: 0 when
   runs=$((runs + 1)); n=$runs
   [ "$part" = dock ] && extra+=(-DRELINK_DOCK)
   grep -q 'static inline int MSBDDispRelinkPick(' "$d/common/DisplayPrefs.h" || extra+=(-DRELINK_BEFORE)
-  clang -fobjc-arc -Wall -Wno-unused-function -Werror=implicit-function-declaration -framework Foundation -I"$W/inc" -DDEBUG=$g "${extra[@]}" \
+  clang -fobjc-arc -Wall -Wno-unused-function -Werror=implicit-function-declaration -framework Foundation -I"$W/inc" -DDEBUG=$g -DMSBD_TV_ROTATION=0 "${extra[@]}" \
         -DMSBD_DISP_DOMAIN="\"$P.$n\"" -DMSBD_DISP_MSB_DOMAIN="\"$P.$n.msb\"" -DMSBD_DISP_DOCK_DOMAIN="\"$P.$n.dock\"" -DMSBD_GUARD_RECENT="\"$W/recent-$n.txt\"" \
         -o "$d/t-$part-$g" "$d/tools/test-displayrelink.m" 2> "$d/cc-$part-$g.txt" || { [ -n "$q" ] || { cat "$d/cc-$part-$g.txt"; echo "FAIL  $part DEBUG=$g did not build"; }; return 99; }
   [ -s "$d/cc-$part-$g.txt" ] && [ -z "$q" ] && { echo "FAIL  $part DEBUG=$g built with warnings:"; cat "$d/cc-$part-$g.txt"; return 1; }

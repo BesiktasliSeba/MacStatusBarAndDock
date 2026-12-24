@@ -7,10 +7,10 @@
 import json, hashlib, os, plistlib, shutil, signal, struct, subprocess, sys, time, uuid, zipfile, zlib
 
 BIN, TWENG, W, APPLAYER, STAGE = sys.argv[1:6]
-# the pinned Reynard tag, as the root tool has it (common/WebEngine.h); PREV: the tag 1.9.0 pinned (an iPad updated from it has that engine)
+# the pinned Reynard tag, as the root tool has it (common/WebEngine.h); PREV: the tag 1.9.0.1 to 1.9.4 pinned (an iPad updated from them has that engine)
 import re
 TAG = re.search(r'#define kMSBDWebEngineTag\s+"([^"]+)"', open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(APPLAYER))), "common", "WebEngine.h")).read()).group(1)
-PREV = "0.22.1"
+PREV = "0.25.1"
 HELD = sys.argv[6] if len(sys.argv) > 6 else None   # (a build with MSBD_WEBAPPS_SHIPPED 0: section 10)
 T = os.path.join(W, "root")
 def r(p): return T + p
@@ -50,8 +50,9 @@ def check(cond, what):
         if FIRST_FAIL:
             sys.exit(1)
 
+EXTRA = {}   # (more of the tool's environment, for the runs that log its flushes)
 def run(*args):
-    env = dict(os.environ, MSBDWA_TEST_ROOT=T)
+    env = dict(os.environ, MSBDWA_TEST_ROOT=T, **EXTRA)
     p = subprocess.run([BIN] + list(args), env=env, capture_output=True, text=True, timeout=300)
     return p.returncode, (p.stdout or "").strip().splitlines()[-1] if (p.stdout or "").strip() else ""
 
@@ -73,6 +74,31 @@ def log_of(name):
         return open(os.path.join(W, name)).read().splitlines()
     except FileNotFoundError:
         return []
+
+# 563: the files the tool flushed (test-webapptool-fsync.c), each as (path, file number, change time, size); `fail`: the flush of a path with this
+# end fails. `kept`: these files are on the disk as they are now: flushed after their last change.
+FSYNC = os.path.join(W, "fsync.log")
+def run_flushes(*args, fail=""):
+    open(FSYNC, "w").close()
+    EXTRA.update(DYLD_INSERT_LIBRARIES=os.environ["MSBDWA_FSYNC_LIB"], MSBDWA_FSYNC_LOG=FSYNC, MSBDWA_FSYNC_FAIL=fail)
+    try:
+        return run(*args)
+    finally:
+        EXTRA.clear()
+def flushes():
+    return [tuple([p] + [int(x) for x in rest]) for p, *rest in (l.split("\t") for l in log_of("fsync.log"))]
+def not_kept(paths):
+    done = {f[1:] for f in flushes()}
+    out = []
+    for p in paths:
+        st = os.stat(p) if os.path.exists(p) else None
+        if not st or (st.st_ino, st.st_mtime_ns, st.st_size) not in done:
+            out.append(os.path.basename(p))
+    return out
+def programs(a):
+    exe = "WebApp-" + a[len("local.webapp."):]
+    b = os.path.join(APPS, a + ".app")
+    return [os.path.join(b, exe), os.path.join(b, "PlugIns", "Reynard Helper.appex", exe + " Helper"), os.path.join(b, "ts_ptrace_jit")]
 
 def record():
     return plist(REC) if os.path.exists(REC) else None
@@ -126,9 +152,11 @@ with open(r("/var/jb/usr/bin/ldid"), "w") as f:
 echo "$*" >> '%(W)s/ldid.log'
 rc=$(cat '%(W)s/ldid.rc' 2>/dev/null || echo 0)
 [ "$rc" = 0 ] || exit "$rc"
+no=$(cat '%(W)s/ldid.not' 2>/dev/null); case "$*" in *"${no:-nothing-refused}"*) exit 7 ;; esac   # (one app that can't be signed)
 if [ "$1" = -S ] && [ $# = 2 ]; then codesign -f -s - "$2" 2>/dev/null; exit $?; fi   # (ad hoc, no entitlements: the reuse copy's code)
 mkdir -p '%(W)s/ents'
 cp "${1#-S}" "%(W)s/ents/$(basename "$3").plist"
+touch "$3"   # (signed: the file has changed)
 """ % {"W": W})
 os.chmod(r("/var/jb/usr/bin/uicache"), 0o755)
 os.chmod(r("/var/jb/usr/bin/ldid"), 0o755)
@@ -281,8 +309,8 @@ check(cfg.startswith("//") and "/*MSBD_RULES*/" not in cfg and len(cfg_rules) ==
 check(all(set(r) == {"id", "domains", "optOut"} for r in cfg_rules) and "optIn" not in cfg and "click" not in json.dumps(cfg_rules),
       "291b: reject only -- no opt-in cookie and no click rule in the shipped script")
 lockf = {l.split("=", 1)[0]: l.split("=", 1)[1].strip() for l in open(os.path.join(APPLAYER, "applayer.lock")) if "=" in l and not l.startswith("#")}
-check(lockf.get("APPLAYER_COMMIT") == zipfile.ZipFile(os.path.join(APPLAYER, lockf["APPLAYER_ZIP"])).read("BUILT_COMMIT").decode().strip() == "a97700bbb011c8ae9c55f7667c08294702e6fdd0",
-      "W1: the app layer is the wa5-reynard-0251 build (a97700b: wa1c-arms 629af24's site mode on Reynard 0.25.1, CI 50037408751, 323)")
+check(lockf.get("APPLAYER_COMMIT") == zipfile.ZipFile(os.path.join(APPLAYER, lockf["APPLAYER_ZIP"])).read("BUILT_COMMIT").decode().strip() == "57b8e9b8fb7d7b45678fb5893bba0904d0fcc04d",
+      "W1: the app layer is the wa6-reynard-0260 build (57b8e9b: the site mode of wa5-reynard-0251 on Reynard 0.26.0, a page keeps at least 768 MB, CI 51357851971, 514)")
 check(lockf.get("ENGINE_TAG") == TAG and ('ENGINE_TAG=%s' % TAG) in zipfile.ZipFile(os.path.join(APPLAYER, lockf["APPLAYER_ZIP"])).read("engine.lock").decode()
       and 'pref("network.process.enabled"' not in prefs,
       "323: the app layer is built against the pinned engine %s, and its 0-webapps.js has no socket-process pref (Gecko 162 has no socket process)" % TAG)
@@ -493,14 +521,23 @@ def reynard_info(version):
 reynard_info(TAG)
 before = tree_state(os.path.dirname(RB))
 write_test()
+# (563: a file of the copy that can't be flushed: the copy is given up, the download runs instead)
+n0 = len(http_lines())
+rc, out = run_flushes("add", "https://en.wikipedia.org", "Wikipedia", fail="/omni.ja")
+check(rc == 1 or (len(http_lines()) > n0 and plist(STATE).get("source") != "reynard"), "563: reuse: a file that can't be flushed: no copy made from Reynard (%s, %s)" % (out, plist(STATE).get("source")))
+check(tree_state(os.path.dirname(RB)) == before, "563: reuse: Reynard's bundle unchanged after a copy given up")
+run("uninstall-all"); write_test()
 os.makedirs(OVL + "/GeckoView.framework")   # (the links-only overlay an earlier test build made: removed)
 os.symlink(RB + "/Frameworks/XUL", OVL + "/XUL")
 n0 = len(http_lines())
 nl = len(log_of("ldid.log"))
 rc, out = run("probe")
 check(("reynard=" + RB) in out and ("(%s)" % TAG) in out, "probe finds Reynard %s (%s)" % (TAG, out))
-rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
+rc, out = run_flushes("add", "https://en.wikipedia.org", "Wikipedia")
 R1 = out.split()[1] if rc == 0 else "local.webapp.cccccccccccccccc"
+# (not the package's own files among them: those are compared byte for byte at every start and put back, OurFilesCurrent)
+left = not_kept([os.path.join(OWN, rel) for rel, _ in files if not rel.endswith(("CodeResources", MARKER, "GeckoView.framework/GeckoView", "GeckoView.framework/Info.plist"))])
+check(left == [], "563: reuse: every engine file of the copy is flushed to the disk after its last change, before the engine counts as complete (not: %s)" % left)
 check(rc == 0 and len(http_lines()) == n0, "reuse: app made with nothing downloaded (%s)" % out)
 check_app(R1, "Wikipedia", "https://en.wikipedia.org/", "/var/jb/var/lib/macstatusbaranddock/engine/" + TAG, "reuse app")
 check(record()["apps"][0]["engineSource"] == "reynard" and plist(STATE).get("source") == "reynard", "reuse: record and state say reynard")
@@ -546,7 +583,7 @@ n0 = len(http_lines())
 rc, out = run("add", "https://en.wikipedia.org", "Wikipedia")
 check(rc == 0 and len(http_lines()) > n0 and record()["apps"][0]["engineSource"] == "own", "Reynard 0.21.0: not used, our own copy downloaded (%s)" % out)
 run("uninstall-all"); write_test()
-# the previous pin's Reynard (1.9.0's 0.22.1, still on iPads updated from it): not used either once the pin moved
+# the previous pin's Reynard (0.25.1, still on iPads updated from 1.9.0.1 to 1.9.4): not used either once the pin moved
 if PREV != TAG:
     reynard_info(PREV)
     n0 = len(http_lines())
@@ -676,7 +713,7 @@ check((os.stat(LOGF).st_mode & 0o777) == 0o600, "W14: a 0644 log of an earlier b
 # W4: an earlier pin's engine folders and part go once this tag's engine is ready; the whole engine folder goes with the last app
 def plant_old_tag():
     out = []
-    for d in (ENG + "/0.21.0", ENG + "/0.21.0.staging", ENG + "/0.21.0-reynard") + ((ENG + "/" + PREV, ENG + "/" + PREV + ".staging") if PREV != TAG else ()):
+    for d in (ENG + "/0.21.0", ENG + "/0.21.0.staging", ENG + "/0.21.0-reynard", ENG + "/0.22.1") + ((ENG + "/" + PREV, ENG + "/" + PREV + ".staging") if PREV != TAG else ()):
         os.makedirs(d + "/sub", exist_ok=True)
         open(d + "/sub/XUL", "w").write("old engine")
         out.append(d)
@@ -1345,7 +1382,7 @@ run("uninstall-all")
 # The earlier pin's engine stays until the new one is ready; the apps' data stays; Settings' own look (reconcile) never downloads.
 OLDTAG = PREV if PREV != TAG else "0.21.0"
 OLDENG = ENG + "/" + OLDTAG
-def before_update(apps, stamp):
+def before_update(apps, stamp, refresh=run):
     # (an iPad still on the earlier pin: its engine in engine/<OLDTAG>, every app linked to it, that pin's state; then the update's new template)
     if os.path.isdir(OWN):
         os.rename(OWN, OLDENG)
@@ -1356,7 +1393,7 @@ def before_update(apps, stamp):
     with open(STATE, "wb") as f:
         plistlib.dump({"phase": "ready", "tag": OLDTAG, "source": "own", "bytes": 0, "total": 0, "error": "", "at": time.time(), "pid": 1}, f)
     open(SHARE + "/Template.stamp", "w").write(stamp + "\n")
-    return run("refresh")
+    return refresh("refresh")
 def links_of(apps):
     return [os.readlink(os.path.join(APPS, a + ".app", "Frameworks")) for a in apps]
 write_test()
@@ -1387,8 +1424,11 @@ rc, out = before_update(PA, "0334000000000002")
 write_test(url="http://127.0.0.1:9/e.tipa")
 rc, out = run("reconcile-start")
 st = plist(STATE) if os.path.exists(STATE) else {}
-check(rc == 1 and "missing" in out and os.path.isdir(OLDENG) and not os.path.exists(OWN) and st.get("phase") == "failed" and "Download Again" in st.get("error", "")
-      and ids() == PA and all(os.path.exists(p) for p in pdata), "334: no network at the start: the earlier pin's engine and the apps kept, Settings offers Download Again (%s)" % out)
+check(rc == 1 and "missing" in out and os.path.isdir(OLDENG) and not os.path.exists(OWN) and st.get("phase") == "failed" and "connected to the internet" in st.get("error", "")
+      and ids() == PA and all(os.path.exists(p) for p in pdata), "334: no network at the start: the earlier pin's engine and the apps kept, the state says why (%s; %s)" % (out, st.get("error")))
+rc, out = run("reconcile")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 1 and "Download Again" in st.get("error", ""), "334: Settings' own look then: Download Again (%s)" % st.get("error"))
 # a damaged download at the start: deleted, never unpacked, the earlier pin's engine kept
 write_test(flipByteAt=1000)
 rc, out = run("reconcile-start")
@@ -1408,6 +1448,108 @@ check(rc == 0 and out.startswith("ok 2 apps, engine reynard") and len(http_lines
 check_copied_engine("334 at the start")
 check(not os.path.exists(OLDENG) and tree_state(os.path.dirname(RB)) == before, "334: the earlier pin's engine gone, Reynard's bundle unchanged")
 shutil.rmtree(os.path.dirname(RB))
+
+# ---- 17b. 514b (544 E1): the update on a nearly full iPad. The earlier pin's engine, which no web app can use any more, is often all the room the
+# new one lacks: it goes first when the room is short, and only then. `freeMore`: the room the test's iPad has more once no other pin's folder is
+# left, from the `freeMoreLate`-th look on (the system may give deleted files' room back late).
+NEED = (SIZE + UNPACKED) * 11 // 10
+write_test(url="http://127.0.0.1:9/e.tipa")
+rc, out = before_update(PA, "0544000000000001")
+write_test(freeBytes=NEED - 5000, freeMore=6000)
+rc, out = run("reconcile-start")
+check(rc == 0 and out.startswith("ok 2 apps, engine own") and not os.path.exists(OLDENG) and all(os.path.exists(p) for p in pdata) and ids() == PA,
+      "544 E1: too little room only because of the earlier pin's engine: it goes first, the new one is set up, the apps' data kept (%s)" % out)
+check_own_engine("544 E1")
+rc, out = before_update(PA, "0544000000000002")
+write_test(freeBytes=NEED - 5000, freeMore=6000, freeMoreLate=3)
+rc, out = run("reconcile-start")
+check(rc == 0 and out.startswith("ok 2 apps, engine own"), "544 E1: the room given back a moment late: waited for (%s)" % out)
+rc, out = before_update(PA, "0544000000000003")
+write_test(freeBytes=1000000, freeMore=6000)
+n0 = len(http_lines())
+rc, out = run("reconcile-start")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 1 and not os.path.exists(OLDENG) and len(http_lines()) == n0 and st.get("phase") == "failed" and "free storage" in st.get("error", "") and "has 1 MB" in st.get("error", "")
+      and ids() == PA and all(os.path.exists(p) for p in pdata), "544 E1: still too little: nothing downloaded, the state says how much is missing, not that the engine is missing (%s)" % st.get("error"))
+rc, out = run("reconcile")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 1 and "free storage" in st.get("error", ""), "544 E1: Settings' own look says it too (%s)" % st.get("error"))
+t0 = time.time()
+rc, out = run("engine", "get")
+check(rc == 1 and "free storage" in out and time.time() - t0 < 3, "544 E1: nothing left to delete: refused at once, no wait (%.1f s, %s)" % (time.time() - t0, out))
+write_test(url="http://127.0.0.1:9/e.tipa")
+rc, out = run("reconcile-start")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 1 and st.get("phase") == "failed" and "isn't connected to the internet" in st.get("error", ""), "544 E1: no network at the start: the state keeps that reason (%s)" % st.get("error"))
+write_test()
+rc, out = run("reconcile")
+st = plist(STATE) if os.path.exists(STATE) else {}
+check(rc == 1 and "Download Again" in st.get("error", ""), "544 E1: storage freed: Settings' own look offers Download Again (%s)" % st.get("error"))
+rc, out = run("engine", "get")
+check(rc == 0 and os.path.isfile(OWN + "/.complete"), "544 E1: and that gets it (%s)" % out)
+# (a Reynard of exactly the new pin and too little room: the same before its copy)
+rc, out = before_update(PA, "0544000000000004")
+os.makedirs(RB)
+shutil.copytree(os.path.join(W, "reynard-src"), RB + "/Frameworks", symlinks=True, copy_function=shutil.copy2)
+reynard_info(TAG)
+write_test(freeBytes=UNPACKED * 11 // 10 - 5000, freeMore=6000)
+n0 = len(http_lines())
+rc, out = run("reconcile-start")
+check(rc == 0 and out.startswith("ok 2 apps, engine reynard") and len(http_lines()) == n0 and not os.path.exists(OLDENG),
+      "544 E1: the same before Reynard's engine is copied (%s)" % out)
+shutil.rmtree(os.path.dirname(RB))
+
+# ---- 17c. 514b (544 E2): a web app the update could not rebuild. It is an app layer for the earlier engine: never linked to the new one (it would
+# end at its first page, at every start, without a word). The update says so, and Settings' look (SpringBoard asks for the same one when the app is
+# tapped) tries again and says why it does not work.
+def template_of(a):
+    return plist(os.path.join(APPS, a + ".app", "Info.plist"))["MSBDWebApp"]["template"]
+NEWLINK, OLDLINK = "/var/jb/var/lib/macstatusbaranddock/engine/" + TAG, "/var/jb/var/lib/macstatusbaranddock/engine/" + OLDTAG
+write_test()
+open(os.path.join(W, "ldid.not"), "w").write(P2.split(".")[-1])
+rc, out = before_update(PA, "0544000000000005")
+check(rc == 1 and out.startswith("error: Not every web app could be updated") and "“Example”" in out and "Wikipedia" not in out and links_of(PA) == [NEWLINK, OLDLINK],
+      "544 E2: one of two can't be rebuilt: the update says which one, the other is done (%s)" % out)
+rc, out = run("reconcile-start")
+check(rc == 0 and os.path.isfile(OWN + "/.complete") and not os.path.exists(OLDENG) and links_of(PA) == [NEWLINK, OLDLINK],
+      "544 E2: the new engine is set up, the app that was not rebuilt is not linked to it (%s, %s)" % (out, links_of(PA)))
+wiki = tree_state(os.path.join(APPS, P1 + ".app"))
+rc, out = run("reconcile")
+check(rc == 1 and out.startswith("error: Not every web app could be updated") and "“Example”" in out and links_of(PA) == [NEWLINK, OLDLINK] and not [n for n in os.listdir(APPS) if n.startswith(".")],
+      "544 E2: Settings' look tries again and says why (%s)" % out)
+rc, out = run("engine", "get")
+check(rc == 1 and out.startswith("error: Not every web app could be updated"), "544 E2: Download Again too (%s)" % out)
+os.remove(os.path.join(W, "ldid.not"))
+n0 = len(log_of("uicache.log"))
+rc, out = run("reconcile")
+check(rc == 0 and links_of(PA) == [NEWLINK, NEWLINK] and template_of(P2) == template_of(P1) == "0544000000000005" and ids() == PA and all(os.path.exists(p) for p in pdata)
+      and log_of("uicache.log")[n0:] == ["-p " + os.path.join(APPS, P2 + ".app")], "544 E2: the look after that rebuilds it, registers it, keeps its data (%s, %s)" % (out, log_of("uicache.log")[n0:]))
+check(tree_state(os.path.join(APPS, P1 + ".app")) == wiki, "544 E2: the web app that was right all along is not touched")
+n0 = len(log_of("uicache.log"))
+rc, out = run("reconcile")
+check(rc == 0 and log_of("uicache.log")[n0:] == [], "544 E2: nothing to do the next time (%s)" % out)
+
+# ---- 17d. 563: a forced restart soon after the update must not leave a web app without its programs. Its stamp is right then, so nothing would
+# rebuild it, and the way out would be to delete it, with its sign-ins: each program is flushed to the disk after ldid, before the old one goes.
+rc, out = before_update(PA, "0563000000000001", run_flushes)
+progs = [p for a in PA for p in programs(a)]
+left = not_kept(progs)
+check(rc == 0 and out == "ok 2 rebuilt, 0 failed" and left == [], "563: the update flushes the three programs of each web app after signing them (%s; not: %s)" % (out, left))
+first = [f[0] for f in flushes() if os.path.basename(f[0]) in [os.path.basename(p) for p in progs]]
+check(len(first) >= 6 and all("/." + PA[0] + ".app.new/" in p or "/." + PA[1] + ".app.new/" in p for p in first), "563: ... before the new web app takes the old one's place (%s)" % first[:1])
+run("reconcile-start")
+apps_before = [tree_state(os.path.join(APPS, a + ".app")) for a in PA]
+rc, out = before_update(PA, "0563000000000002", lambda v: run_flushes(v, fail="/ts_ptrace_jit"))
+check(rc == 1 and out.startswith("error: Not every web app could be updated") and "can't be signed. Its sign-ins are kept." in out and [t != "0563000000000001" for t in map(template_of, PA)] == [False, False],
+      "563: a program that can't be flushed: the old web app stays, and the update says so (%s)" % out)
+same = [k for a, b in zip(PA, apps_before) for k, v in tree_state(os.path.join(APPS, a + ".app")).items() if k != "Frameworks" and v != b.get(k)]
+check(same == [] and ids() == PA and all(os.path.exists(p) for p in pdata) and not [n for n in os.listdir(APPS) if n.startswith(".")],
+      "563: ... whole, with its data, nothing half made left (changed: %s)" % same[:3])
+run("reconcile-start")
+rc, out = run_flushes("reconcile")
+check(rc == 0 and [template_of(a) for a in PA] == ["0563000000000002"] * 2 and not_kept(progs) == [], "563: the next look rebuilds it, flushed (%s)" % out)
+rc, out = run_flushes("rename", P2, "Example two")
+check(rc == 0 and not_kept(programs(P2)[:2]) == [], "563: a rename flushes the two programs it signs again (%s; not: %s)" % (out, not_kept(programs(P2)[:2])))
 run("uninstall-all")
 open(SHARE + "/Template.stamp", "w").write(STAMP + "\n")
 write_test()

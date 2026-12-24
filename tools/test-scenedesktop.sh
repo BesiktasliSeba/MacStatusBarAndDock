@@ -15,6 +15,31 @@ mkdir "$W/caps"; sed 's/ || code == 57 || code == 144 || code == 145;/;/' ../com
 if cmp -s ../common/SceneDesktopRule.h "$W/caps/SceneDesktopRule.h" || ! "${CC[@]}" -I"$W/caps" -I../common -o "$W/caps/t" "$W/caps/t.c" || "$W/caps/t" > /dev/null 2>&1; then echo "FAIL  made to fail: caps-lock-lost is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: caps-lock-lost"; fi
 
 fn() { awk -v p="$2" 'index($0, p) == 1 && !/;[ \t]*(\/\/.*)?$/ || (index($0, p) == 1 && /\{.*\}/) {f=1} f{print} f && (/^}/ || (index($0, p) == 1 && /\}[ \t]*(\/\/.*)?$/)) {exit}' "$1"; }   # a function by the start of its line
+# the marks of the keys our desktop took, with the shipped SDKeys and SDKeyEvent
+keysrun() {   # <dir> <SceneDesktop.h>
+  mkdir -p "$1/tools"; ln -s "$PWD/../common" "$1/common"; cp test-scenedeskkeys.m "$1/tools/"
+  { fn "$2" 'static void SDKeys('; fn "$2" '__attribute__((noinline)) static BOOL SDKeyEvent('; } > "$1/tools/scenedeskkeys.inc"
+  "${CC[@]}" -fobjc-arc -framework Foundation -o "$1/t" "$1/tools/test-scenedeskkeys.m" && "$1/t"
+}
+keysrun "$W/keys" ../statusbar/SceneDesktop.h || { echo "FAIL  the marks of the keys"; fails=$((fails+1)); }
+perl -pe 's/^        gSDKeysOurs = \(MSBDSceneDeskKeysGiven\)\{ \{ 0 \} \};\n//' ../statusbar/SceneDesktop.h > "$W/marks.h"
+if cmp -s ../statusbar/SceneDesktop.h "$W/marks.h" || ! keysrun "$W/marks" "$W/marks.h" 2>&1 | grep -q '^test-scenedeskkeys: .* [1-9][0-9]* failed$'; then echo "FAIL  made to fail: mark-left-behind is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: mark-left-behind"; fi
+# a note there used by VoiceOver, with the shipped code from the note's view to the display's next look
+noterun() {   # <dir> <SceneDesktop.h> <MSBDDesktopDisplay.h>
+  mkdir -p "$1/tools"; ln -s "$PWD/../common" "$1/common"; cp test-scenedesknote.m "$1/tools/"
+  fn "$2" 'static BOOL SDDeskTake(' > "$1/tools/scenedesknote-desk.inc"; fn "$3" 'static BOOL MSBDDisplayDesktopNoteActivate(' > "$1/tools/scenedesknote-use.inc"
+  awk '/^@implementation DMNoteView/{c=1} c && /^- \(BOOL\)accessibilityActivate/{f=1} f{print} f && /\}[ \t]*(\/\/.*)?$/ && (/^}/ || /^- /){exit}' ../statusbar/MSBDDesktopNotes.m > "$1/tools/scenedesknote-view.inc"
+  grep -E '^    if \(gSDActive == kMSBDSDActiveApps && MSBDDisplayDesktopTyping\(\)\)' "$2" > "$1/tools/scenedesknote-look.inc"
+  "${CC[@]}" -fobjc-arc -framework Foundation -o "$1/t" "$1/tools/test-scenedesknote.m" && "$1/t"
+}
+noterun "$W/note" ../statusbar/SceneDesktop.h ../statusbar/MSBDDesktopDisplay.h || { echo "FAIL  a note there used by VoiceOver"; fails=$((fails+1)); }
+notemut() {   # <name> <perl substitution on SceneDesktop.h> <perl substitution on MSBDDesktopDisplay.h>
+  perl -0pe "$2" ../statusbar/SceneDesktop.h > "$W/n1.h"; perl -0pe "$3" ../statusbar/MSBDDesktopDisplay.h > "$W/n2.h"
+  if { cmp -s ../statusbar/SceneDesktop.h "$W/n1.h" && cmp -s ../statusbar/MSBDDesktopDisplay.h "$W/n2.h"; } || ! noterun "$W/note-$1" "$W/n1.h" "$W/n2.h" 2>&1 | grep -q '^test-scenedesknote: .* [1-9][0-9]* failed$'; then echo "FAIL  made to fail: $1 is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: $1"; fi
+}
+notemut note-closes-again '' 's/return MSBDDeskTake\(\@"a note there was used by an assistive feature"\) && /MSBDDeskTake(\@""); gSDActive = 0; return /'
+notemut note-typed-in-while-locked 's/(static BOOL SDDeskTake\(NSString \*why\) \{[^\n]*\n[^\n]*) \|\| SDLocked\(\)/$1/' ''
+notemut anybodys-note-takes-the-keys '' 's/ \|\| dd->_notes\.views\[\(\(DMNoteView \*\)v\)\.noteId \?: \@""\] != v \|\| !v\.window\) return NO;/) return NO;/'
 sites() {   # $1: a copy of the files
   local d=$1 bad=0 B
   site() { if [ "$2" = 0 ]; then [ -n "$QUIET" ] || echo "PASS  site: $1"; else [ -n "$QUIET" ] || echo "FAIL  site: $1"; bad=1; fi; }
@@ -62,6 +87,7 @@ sites() {   # $1: a copy of the files
     && B=$(fn "$S" '__attribute__((noinline)) static BOOL SDKeyEvent(') && has 'SDOthersTyping()) return NO;' && B=$(fn "$S" '__attribute__((noinline)) static BOOL SDTypes(') && before 'SDOthersTyping()) return NO;' 'SDUIKitTypes(field)' \
     && B=$(fn "$S" 'MSBD_INTERNAL BOOL MSBDSceneDeskPressKey(') && has 'SDOthersTyping()) return NO;' && B=$(fn "$S" 'static void SDPressBegan(') && before '[SDOthersField(NULL) resignFirstResponder];' 'SDSetActive(kMSBDSDActiveDesktop'; site "a search in that display's Dock has its own keys: none works the desktop or goes into a note, until our desktop is clicked" $?
   B=$(fn "$I" 'static void DMSceneDeskIconTapped('); has 'MSBDSceneDeskBarOurs(nil)) return;' && has 'MSBDNativeStepBack(' && B=$(fn "$I" 'static void DMIconTap17(') && has 'DMSceneDeskIconTapped(self);' && B=$(fn "$I" '- (void)_handleTap {') && has 'DMSceneDeskIconTapped(self);'; site "the Dock icon of the app already in front there gives it the keys" $?
+  grep -qF '.take = SDDeskTake,' "$S" && grep -qF '.take = XDeskTake,' "$d/Ext15OwnWindows.h" && B=$(fn "$S" 'static BOOL SDDeskTake(') && before 'SDSetActive(kMSBDSDActiveDesktop' 'SDKeys(YES);' && has 'SDOthersField(NULL) resignFirstResponder'; site "both displays' desktops can be used without a click" $?
   B=$(fn "$S" '__attribute__((noinline)) static BOOL SDTypes('); before 'DMExternalScreenOf(gOverlay) != gSDScreen || [field isDescendantOfView:gOverlay]' 'if (gOverlay) { *nowhere = YES; return NO; }' && before 'if (!MSBDSceneDeskKeyTypes(&k)) return NO;' '*nowhere = YES;' && has '.marked = !gOverlay && field.markedTextRange != nil' \
     && before '*nowhere = YES;' 'MSBDSceneDeskKeyGive(&gSDKeysGiven, code, 1);'; site "nothing is typed behind an open menu; a dialog's own field and Esc keep their keys" $?
   [ "$(grep -c 'gSDKeysGiven = ' "$S")" = 0 ]; site "a key held across a click still gets its way up" $?

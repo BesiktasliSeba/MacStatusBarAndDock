@@ -22,8 +22,11 @@ build() {   # $1 Ext15Desktop.m, $2 dir, $3 quiet
   fn "$1" 'static id XResFirst(NSArray *modes, id cur, NSString *first) {' >> "$2/one-res.inc"
   fn "$1" 'static NSString *XResHome(NSArray *modes, id cur, NSString *first) {' >> "$2/one-res.inc"
   fn "$1" 'static id XResPreferred(NSArray *modes, id pref) {' >> "$2/one-res.inc"
+  fn "$1" 'static double XModeSends(id m) {' >> "$2/one-res.inc"
+  fn "$1" 'static id XModeFor(NSArray *modes, id base, double hz, int hdr, double most) {' >> "$2/one-res.inc"
+  fn "$1" 'static NSArray<NSNumber *> *XModeRates(NSArray *modes, long w, long h, BOOL *hdr) {' >> "$2/one-res.inc"
   grep -q '^static id XResPick(' "$2/one-res.inc" || { echo "FAIL  XResPick was not found in $1"; return 99; }
-  clang -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration -I"$2" -framework Foundation -o "$2/t" test-ext15res.m 2> "$2/cc.txt" \
+  clang -fobjc-arc -Wall -Wextra -Wno-unused-parameter -Werror=implicit-function-declaration -I"$2" -I../common -framework Foundation -o "$2/t" test-ext15res.m 2> "$2/cc.txt" \
     || { [ -n "$3" ] || cat "$2/cc.txt"; echo "FAIL  the real code did not build"; return 99; }
   [ -s "$2/cc.txt" ] && [ -z "$3" ] && { echo "FAIL  warnings:"; cat "$2/cc.txt"; return 1; }
   return 0
@@ -55,8 +58,10 @@ sites() {   # $1 Ext15Desktop.m, $2 quiet: the number of site checks that fail
   fn "$X" 'void MSBExt15SetRes1080(BOOL on) {' | grep -qF '    BOOL changes = XApplyResolution();' \
     && grep -qF 'else if ([verb isEqualToString:@"res"] && q.count > 1) MSBExt15SetRes1080([q[1] isEqualToString:@"1080"]);' "$X" \
     && ok "the Display menu's choice and the res_<1080|4k> trigger go through the same XApplyResolution" || no "the res_ trigger or the menu bypasses XApplyResolution"
-  [ "$(grep -c 'XApplyResolution()' "$X")" = 3 ] && [ "$(fn "$X" 'static void XResEnd(BOOL keep, NSString *why) {' | grep -c 'XApplyResolution()')" = 1 ] \
-    && ok "XApplyResolution has its three callers only (the desktop's start, the menu / trigger, the way back from a choice nobody kept)" || no "XApplyResolution has other callers: $(grep -c 'XApplyResolution()' "$X")"
+  echo "$A" | grep -qF 'id tuned = XModeTuned(XCall(tv, @"availableModes"), want ?: cur, cur, hz, hdr);' && [ "$(echo "$A" | grep -n 'XModeTuned(' | cut -d: -f1)" -gt "$(echo "$A" | grep -n 'XResPick(' | cut -d: -f1)" ] \
+    && ok "Refresh Rate and High Dynamic Range come last, among the modes of the size chosen" || no "the chosen rate or range is not asked for after the size"
+  [ "$(grep -c 'XApplyResolution()' "$X")" = 4 ] && fn "$X" 'static void XModeTake(double hz, int hdr) {' | grep -qF 'XApplyResolution()' && [ "$(fn "$X" 'static void XResEnd(BOOL keep, NSString *why) {' | grep -c 'XApplyResolution()')" = 1 ] \
+    && ok "XApplyResolution has its four callers only (the desktop's start, the menu / trigger, Settings' rate and HDR, the way back from a choice nobody kept)" || no "XApplyResolution has other callers: $(grep -c 'XApplyResolution()' "$X")"
   [ "$(ifdebug "$X" 'static id XResPick(')" = yes ] && [ "$(ifdebug "$X" 'static BOOL XApplyResolution(void) {')" = yes ] \
     && ok "the choice is inside #if MSBD_EXT15 (as the whole desktop)" || no "the choice is outside the build switch"
   return $n
@@ -108,6 +113,10 @@ if [ -z "$E15_M" ]; then
   mtf "made-up 60 Hz 4K modes count as a 4K TV" 's/hz > 20 && hz < 49\) slow4K/hz > 20) slow4K/'
   mtf "the preferred mode not read" 's/    id pref = XCall\(tv, \@"preferredMode"\);/    id pref = nil;/'
   mtf "the preferred mode not in the check line" 's/resolution check: current %ld wide, preferred %\@, want %\@", cw, pref \?: \@"none", /resolution check: current %ld wide, want %\@", /'
+  mtf "a chosen rate at any size" 's/ if \(len\(m, sw\) != len\(base, sw\) \|\| len\(m, sh\) != len\(base, sh\) \|\| fabs/ if (fabs/'
+  mtf "the most of the cable first" 's/else score \+= 500 - bits;/else score += 1500 + bits;/'
+  mtf "HDR stays with the switch off" 's/\(XModeDescIsHDR\(d\) == range \? 10000 : 0\)/(XModeDescIsHDR(d) ? 10000 : 0)/'
+  mtf "the rates of every size listed" 's/        if \(len\(m, sw\) != w \|\| len\(m, sh\) != h\) continue;\n        int hz/        int hz/'
   mtf "the res_ trigger sets the mode by itself" 's/(else if \(\[verb isEqualToString:\@"res"\] && q\.count > 1\)) MSBExt15SetRes1080\(\[q\[1\] isEqualToString:\@"1080"\]\);/$1 XMode(\@[\@"mode", \@"3840", \@"2160"]);/'
 fi
 exit $rc

@@ -152,6 +152,7 @@ static BOOL DMWindowedLaunchEligible(NSString *bundleID);
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372d: MSBDWebAppDock.m)
 static void DMLaunchIntoTile(NSString *bundleID, CGRect frame);
 static void DMMinimizeActiveApp(void);
+__attribute__((visibility("hidden"))) SBApplication *MSBDQuitAppInUse(SBApplication *front);   // (MSBDForceQuit.x: in Split View the app with the keyboard)
 static BOOL DMBridgeSceneOK(id scene, NSString *bundleID);   // defined below
 static id DMBridgeScene(NSString *bundleID);   // defined below
 static BOOL DMBridgeSend(NSString *bundleID, unsigned long channel, uint64_t word, NSData *data, dispatch_queue_t queue, void (^answer)(NSArray<NSNumber *> *reports, NSData *answerData));   // defined below
@@ -2453,8 +2454,15 @@ MSBD_MENU_BAR_SHARED void DMOpenAppMenu(UIButton *btn) {
     [items addObject:[NSNull null]];
     {   // (another display's bar: its app quits there, the display in use stays as it is -- B81, as Minimize)
         NSString *own = otherBar ? barKey : nil;
-        DMRow *quitRow = [[DMRow alloc] initWithTitle:[NSString stringWithFormat:@"Quit %@", name] enabled:YES
-                                              handler:DMCloseThen(^{ if (own.length) DMBarFrontInUseBarAction(own); DMForceQuit(app); })];
+        // (the iPad's own bar, Split View without a window engine: the app with the keyboard, the one Command-Q quits -- the bar's title is SpringBoard's
+        //  front app, always the first half)
+        BOOL padBar = !otherBar && !DMExternalScreenOf(btn);
+#if MSBD_EXT15
+        if (DM_EXT15 && MSBExt15IsTVView(btn)) padBar = NO;   // (the iPadOS 15 TV desktop's bar: its own app, never one on the iPad)
+#endif
+        SBApplication *quitApp = padBar ? MSBDQuitAppInUse(app) ?: app : app;
+        DMRow *quitRow = [[DMRow alloc] initWithTitle:[NSString stringWithFormat:@"Quit %@", quitApp == app ? name : [quitApp displayName] ?: [quitApp bundleIdentifier]] enabled:YES
+                                              handler:DMCloseThen(^{ if (own.length) DMBarFrontInUseBarAction(own); DMForceQuit(quitApp); })];
         quitRow.hint = @"⌘Q";
         [items addObject:quitRow];
         [items addObject:[[DMRow alloc] initWithTitle:[NSString stringWithFormat:@"Force Quit %@", name] enabled:YES

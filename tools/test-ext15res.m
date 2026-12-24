@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 
+#include "Ext15Engine.h"
 #include "one-res.inc"
 
 @interface TMode : NSObject
@@ -46,6 +47,23 @@ static void Case(NSString *name, NSArray *modes, id cur, id pref, BOOL want1080,
 
 int main(void) {
     @autoreleasepool {
+        {   // Refresh Rate and High Dynamic Range (1.9.5): among the modes of the size the rules end at
+            NSArray *tv = @[ R(3840, 2160, 60, @"YCbCr420_8bit range:limited"), R(3840, 2160, 60, @"YCbCr422_PQ_12bit range:limited"), R(3840, 2160, 60, @"YCbCr420_PQ_10bit range:limited"), R(3840, 2160, 60, @"YCbCr422_Dolby_12bit range:limited"),
+                R(3840, 2160, 59.94, @"YCbCr420_8bit range:limited"), R(3840, 2160, 50, @"YCbCr420_8bit range:limited"), R(3840, 2160, 50, @"YCbCr420_PQ_10bit range:limited"), R(3840, 2160, 24, @"RGB_8bit range:full"),
+                R(1920, 1080, 60, @"RGB_8bit range:full"), R(1920, 1080, 60, @"YCbCr422_PQ_12bit range:limited"), R(1920, 1080, 120, @"RGB_8bit range:full") ];
+            id base = tv[0];
+            Check(XModeFor(tv, base, 0, -1, 0) == base && XModeFor(tv, base, 60, 0, 0) == base, @"rate and range: nothing chosen, or what the mode is already: that mode");
+            Check(XModeFor(tv, base, 50, -1, 0) == tv[5] && XModeFor(tv, base, 24, 0, 0) == tv[7], @"... 50 and 24 Hertz: that size at that rate, the range as it was");
+            Check(XModeFor(tv, base, 60, 1, 0) == tv[2] && XModeFor(tv, base, 50, 1, 0) == tv[6], @"... High Dynamic Range: the HDR mode that needs the least of the cable, not Dolby Vision, at the rate chosen");
+            Check(XModeFor(tv, tv[1], 60, 0, 0) == tv[0] && XModeFor(tv, tv[2], 0, 0, 0) == tv[0], @"... High Dynamic Range off: the ordinary mode");
+            Check(XModeFor(tv, tv[8], 60, 1, 0) == tv[9] && XModeFor(tv, tv[8], 120, 0, 0) == tv[10], @"... at 1920 x 1080: that size's own");
+            Check(XModeFor(tv, base, 24, 1, 0) == tv[7], @"... no HDR mode at 24 Hertz: the rate counts more");
+            Check(XModeFor(tv, base, 75, 0, 0) == base && XModeFor(tv, tv[8], 24, 0, 0) == tv[8] && !XModeFor(tv, nil, 60, 1, 0), @"... a rate this size does not have: no change");
+            BOOL hdr = NO; NSArray *r = XModeRates(tv, 3840, 2160, &hdr);
+            Check([r isEqual:(@[@60, @50, @24])] && hdr, @"the rates listed at 4K: 60, 50, 24, each once, and it can do HDR");
+            r = XModeRates(tv, 1280, 720, &hdr); Check(!r.count && !hdr, @"... at a size without modes: none");
+            r = XModeRates(@[ M(1920, 1080, @"RGB_8bit range:full") ], 1920, 1080, &hdr); Check(!r.count && !hdr, @"... rates that cannot be read are not listed");
+        }
         NSArray *tv1080 = @[ M(3840, 2160, @"YCbCr420_8bit range:limited"),
             M(1920, 1080, @"YCbCr422_PQ_12bit range:limited"), M(1920, 1080, @"YCbCr444_8bit range:limited"), M(1920, 1080, @"RGB_8bit range:limited"), M(1920, 1080, @"RGB_8bit range:full"),
             M(1280, 720, @"YCbCr422_PQ_12bit range:limited"), M(1280, 720, @"YCbCr444_8bit range:limited"), M(1280, 720, @"RGB_8bit range:limited"), M(1280, 720, @"RGB_8bit range:full"),

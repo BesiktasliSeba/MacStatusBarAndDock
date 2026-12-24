@@ -83,7 +83,7 @@ static void hWAFSEnterWithState(id self, SEL _cmd, id state) {
 static BOOL gWAScrollRecogHooked = NO;
 static BOOL gWAContentViewHooked = NO;
 static BOOL (*oWAScrollIsContinuous)(id, SEL);
-static void (*oWATrackpadBegin)(id, SEL, CGPoint);
+static void (*oWATrackpadBegin)(id, SEL, CGPoint, NSUInteger);   // (Reynard 0.26.0 names the device category too)
 static void (*oWATrackpadUpdate)(id, SEL, CGPoint);
 static void (*oWATrackpadEnd)(id, SEL);
 static void (*oWATrackpadCancel)(id, SEL);
@@ -95,9 +95,9 @@ static BOOL hWAScrollIsContinuous(id self, SEL _cmd) {
     if (!MSBDWAHostAllowIndirectPullToRefresh(1)) return NO;
     return oWAScrollIsContinuous ? oWAScrollIsContinuous(self, _cmd) : NO;
 }
-static void hWATrackpadBegin(id self, SEL _cmd, CGPoint delta) {
+static void hWATrackpadBegin(id self, SEL _cmd, CGPoint delta, NSUInteger category) {
     if (!MSBDWAHostAllowIndirectPullToRefresh(1)) return;
-    if (oWATrackpadBegin) oWATrackpadBegin(self, _cmd, delta);
+    if (oWATrackpadBegin) oWATrackpadBegin(self, _cmd, delta, category);
 }
 static void hWATrackpadUpdate(id self, SEL _cmd, CGPoint delta) {
     if (!MSBDWAHostAllowIndirectPullToRefresh(1)) return;
@@ -356,7 +356,7 @@ static BOOL MABWAHostInstallHooks(void) {
         static const char *const kWCVNames[] = { "Reynard.WebContentView", "_TtC7Reynard14WebContentView", NULL };
         Class c = MABWAHostFindClass(kWCVNames);
         if (c) {
-            MABWAHostHookMethod(c, sel_registerName("trackpadScrollDidBegin:"), (IMP)hWATrackpadBegin, (IMP *)&oWATrackpadBegin);
+            MABWAHostHookMethod(c, sel_registerName("trackpadScrollDidBegin:deviceCategory:"), (IMP)hWATrackpadBegin, (IMP *)&oWATrackpadBegin);
             MABWAHostHookMethod(c, sel_registerName("trackpadScrollDidUpdate:"), (IMP)hWATrackpadUpdate, (IMP *)&oWATrackpadUpdate);
             MABWAHostHookMethod(c, sel_registerName("trackpadScrollDidEnd"), (IMP)hWATrackpadEnd, (IMP *)&oWATrackpadEnd);
             MABWAHostHookMethod(c, sel_registerName("trackpadScrollDidCancel"), (IMP)hWATrackpadCancel, (IMP *)&oWATrackpadCancel);

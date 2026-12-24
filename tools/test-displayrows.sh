@@ -49,9 +49,9 @@ check "  ... it follows the displays domain and the iPad's own settings live (Se
    && grep -q '\[weakSelf dm_reload\];' \$W/fn"
 check "  ... the window and Settings' page agree: Use iPad Settings offered by the same test (the rows' changes only), the same words on top (a display gone: not the mirror's), the same \"has our Dock\"" \
   "fn '- (void)dm_reload {' $D && grep -q 'BOOL anyOwn = MSBDDispStoreHasOwn(all, _display);' \$W/fn && grep -q 'NSString \*top = @(MSBDDispTopText(layerOn, connected, ctx.extended));' \$W/fn \
-   && grep -q 'BOOL anyOwn = MSBDDispStoreHasOwn(all, _display);' ../statusbar/macstatusbarprefs/MSBRootListController.m && grep -q 'NSString \*topText = @(MSBDDispTopText(layerOn, connected, ctx.extended));' ../statusbar/macstatusbarprefs/MSBRootListController.m \
-   && ! grep -q 'anyOwn = YES' $D ../statusbar/macstatusbarprefs/MSBRootListController.m && ! grep -q 'MSBD_DISP_TEXT_MIRROR : !connected' $D ../statusbar/macstatusbarprefs/MSBRootListController.m \
-   && fn 'static MSBDDispCtx DMDispCtxFor(NSString *display) {' $D && grep -q 'c.ourDock = MSBDDispStoreOurDock(dockLoaded);' \$W/fn && grep -q 'c.ourDock = MSBDDispStoreOurDock(own.dockLine);' ../statusbar/macstatusbarprefs/MSBRootListController.m"
+   && grep -q 'BOOL own = MSBDDispStoreHasOwn(all, display);' ../statusbar/macstatusbarprefs/MSBDisplaysController.m && grep -q 'NSString \*note = ctx.extended ? (MSBDDispStoreOverscanTip(info) ? @MSBD_DISP_TEXT_OVERSCAN : nil) : @MSBD_DISP_TEXT_MIRROR;' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
+   && ! grep -q 'anyOwn = YES' $D && ! grep -q 'MSBD_DISP_TEXT_MIRROR : !connected' $D \
+   && fn 'static MSBDDispCtx DMDispCtxFor(NSString *display) {' $D && grep -q 'c.ourDock = MSBDDispStoreOurDock(dockLoaded);' \$W/fn && grep -q 'c.ourDock = MSBDDispStoreOurDock(own.dockLine);' ../statusbar/macstatusbarprefs/MSBDisplaysController.m"
 # (review: every control's action holds the view weakly -- the cycle view -> stack -> row -> control -> action -> block -> view kept every closed
 #  Display Settings view alive, rebuilding on every post; its notes are taken only while it is in a window)
 actionself() { python3 -I - "$1" <<'PY'
@@ -181,6 +181,4 @@ check "made to fail: a choice's number out of range taken (clamped)" "mutant cla
 check "made to fail: the mirror's words for a display gone" "mutant topnone 'return !layerOn ? MSBD_DISP_TEXT_OFF : !connected ? MSBD_DISP_TEXT_NONE : !extended ? MSBD_DISP_TEXT_MIRROR : MSBD_DISP_TEXT_TOP;' 'return !layerOn ? MSBD_DISP_TEXT_OFF : !extended ? MSBD_DISP_TEXT_MIRROR : !connected ? MSBD_DISP_TEXT_NONE : MSBD_DISP_TEXT_TOP;'"
 check "made to fail: a slider's value left off its range" "mutant slider '    if (v < r->lo) v = r->lo;' ''"
 check "made to fail: the Trash's footer without its display default" "mutant trash 'On for displays unless you switch it off here, even when it is off on the iPad.' 'Shows the Trash.'"
-check "made to fail: the iPadOS 15 note on 16-18 too" "mutant soon16 '    return osMajor == 15 ? MSBD_DISP_TEXT_EXTENDED_SOON : NULL;' '    return osMajor >= 15 ? MSBD_DISP_TEXT_EXTENDED_SOON : NULL;'"
-check "made to fail: no iPadOS 15 note" "mutant soon15 '    return osMajor == 15 ? MSBD_DISP_TEXT_EXTENDED_SOON : NULL;' '    return NULL;'"
 [ $fails = 0 ] && echo "test-displayrows: wiring checks pass" || { echo "test-displayrows: wiring checks FAILED"; exit 1; }

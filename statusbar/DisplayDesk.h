@@ -16,6 +16,7 @@ typedef struct {
     void (*front)(UIView *holder);           // that window is the display's active one
     BOOL (*here)(UIView *holder);            // it is on the desktop that is shown
     void (*keys)(BOOL take);                 // SpringBoard has the hardware keyboard, for our windows and the desktop there
+    BOOL (*take)(NSString *why);             // the desktop there is used without a click: it is the active thing with the keyboard, as after one. NO: not now
     id (*keyLock)(NSString *why, NSString **how);   // SpringBoard's focus lock for that (MSBDFocusUnlock gives it back); none given: one on the desktop's own scene
     CGRect (*dockRect)(void);                // the Finder icon of that display's Dock; null: no Dock to fly to
     UIView *(*dragHolder)(void);             // where what a drag carries rides
@@ -36,6 +37,7 @@ static inline void MSBDDeskHolderGone(UIView *holder) { if (gMSBDDeskOn) gMSBDDe
 static inline void MSBDDeskFront(UIView *holder) { if (gMSBDDeskOn) gMSBDDeskOn->front(holder); }
 static inline BOOL MSBDDeskHere(UIView *holder) { return gMSBDDeskOn && gMSBDDeskOn->here(holder); }
 static inline void MSBDDeskKeys(BOOL take) { if (gMSBDDeskOn) gMSBDDeskOn->keys(take); }
+static inline BOOL MSBDDeskTake(NSString *why) { return gMSBDDeskOn && gMSBDDeskOn->take(why); }
 static inline BOOL MSBDDeskKeyLocks(void) { return gMSBDDeskOn && gMSBDDeskOn->keyLock; }
 static inline id MSBDDeskKeyLock(NSString *why, NSString **how) { return MSBDDeskKeyLocks() ? gMSBDDeskOn->keyLock(why, how) : nil; }
 static inline CGRect MSBDDeskDockRect(void) { return gMSBDDeskOn ? gMSBDDeskOn->dockRect() : CGRectNull; }

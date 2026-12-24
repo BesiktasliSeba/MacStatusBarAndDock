@@ -23,6 +23,7 @@ if [ -n "${SST_SB_X:-}" ]; then X0="$SST_SB_X"; else mkdir -p "$W/sb-m08"; msbd_
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }   # one function of a file, from its first line
 SST_SBX=('static NSSet<NSString *> *DMSwitcherBundleIDs(id sw) {' 'static NSMutableDictionary<NSString *, NSNumber *> *DMStaleCandidates(void) {'
          'static void DMNoteAppInFront(NSString *bid) {' 'static void DMCleanStaleSwitcherCards(id sw, NSString *reason) {')
+SST_SBX_CARD=('static BOOL DMQuitActsOn(NSString *bundleID) {' 'static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) {')   # (529b: the card rule the clean-up asks)
 SST_SBX_NEW='static void DMNoteAppExit(NSString *bid, id context) {'   # (cut out when there: the code before the fix has none)
 SST_SBX_QUIT='static void DMNoteAppQuitting(NSString *bid) {'   # (cut out when there: the M3 fix before its review has none)
 SST_SBX_KILL='static void DMPrewarmQuitAddFromKill(id process, long long reason) {'   # (the kill hook's body: last, it calls the one above)
@@ -57,12 +58,14 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
 run() {   # $1 SwitcherStale.h, $2 StatusBar.x, $3 work dir, $4 quiet; the number of failed checks (99: did not build)
   local H=$1 X=$2 d=$3 q=$4 n=0 s h out defs=""
   mkdir -p "$d/statusbar" "$d/tools"
+  mkdir -p "$d/common" && cp ../common/QuitPurge.h "$d/common/" || return 99
   cp "$H" "$d/statusbar/SwitcherStale.h" && cp test-switcherstale.m "$d/tools/" || return 99
   grep -qF 'NSSet<NSString *> *quit,' "$d/statusbar/SwitcherStale.h" || defs="$defs -DSST_OLD_RULE"
   grep -q 'MSBDExitContextIsCrash' "$d/statusbar/SwitcherStale.h" || defs="$defs -DSST_NO_EXIT_RULE"
   for h in "${SST_SBX[@]}"; do [ -n "$(fn "$X" "$h")" ] || { echo "FAIL  $X: no function starting \"$h\""; return 99; }; done
   [ -n "$(fn "$X" "$SST_SBX_KILL")" ] || { echo "FAIL  $X: no function starting \"$SST_SBX_KILL\""; return 99; }
-  { for h in "${SST_SBX[@]}"; do fn "$X" "$h"; done; fn "$X" "$SST_SBX_NEW"; fn "$X" "$SST_SBX_QUIT"; fn "$X" "$SST_SBX_KILL"; } > "$d/tools/sst-real.inc"
+  for h in "${SST_SBX_CARD[@]}"; do [ -n "$(fn "$X" "$h")" ] || { echo "FAIL  $X: no function starting \"$h\""; return 99; }; done
+  { for h in "${SST_SBX_CARD[@]}" "${SST_SBX[@]}"; do fn "$X" "$h"; done; fn "$X" "$SST_SBX_NEW"; fn "$X" "$SST_SBX_QUIT"; fn "$X" "$SST_SBX_KILL"; } > "$d/tools/sst-real.inc"
   [ -n "$(fn "$X" "$SST_SBX_NEW")" ] || defs="$defs -DSST_NO_EXIT_NOTE"
   [ -n "$(fn "$X" "$SST_SBX_QUIT")" ] || defs="$defs -DSST_NO_QUIT_END"
   clang -O1 -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Werror=implicit-function-declaration $defs -framework Foundation \
@@ -106,6 +109,9 @@ if [ -z "$SST_H$SST_SB_X" ]; then
   mtf "the exit hook installed only with an engine (none: no crash noted)" sbx 's/\n    %init\(SwitcherExitKind\);[^\n]*//; s/(\n    %init\(AppExitForget\);)/$1\n    %init(SwitcherExitKind);/'
   mtf "a web app's end no longer asks for its new icon (291d)" sbx 's/\n        if \(\[b hasPrefix:\@"local.webapp."\]\) MSBDWebAppSiteIconNoteEnded\(b\);[^\n]*//'
   mtf "the exit hook no longer notes the end" sbx 's/\n    DMNoteAppExit\(\[\(SBApplication \*\)self bundleIdentifier\], context\);//'
+  mtf "the clean-up deletes by the app's name again, the whole card (until 1.9.4)" sbx 's/for \(NSString \*bid in stale\) DMQuitPurgeSwitcherItems\(sw, bid\);/for (NSString *bid in stale) ((void (*)(id, SEL, id))objc_msgSend)(sw, \@selector(_deleteAppLayoutsMatchingBundleIdentifier:), bid);/'
+  mtf "the other app of a shared card counts for nothing" sbx 's/\&\& MSBDQuitOtherCounts\(/\&\& 0 \&\& MSBDQuitOtherCounts(/'
+  mtf "an app of the card that was quit too keeps the card" sbx 's/\&\& MSBDQuitOtherCounts\(DMQuitActsOn\(b\), DMAppPid\(b\) != 0, .*?\)\) others/\&\& (DMQuitActsOn(b) || YES)) others/'
   mtf "the grace shortened (a launch's card taken)" h 's/kMSBDStaleCardGrace = 4\.0;/kMSBDStaleCardGrace = 0.0;/'
 fi
 exit $rc

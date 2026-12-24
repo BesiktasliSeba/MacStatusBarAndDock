@@ -42,26 +42,34 @@ cat > "$W/model.m" <<'EOF'
 @interface QPSwitcher : NSObject
 @property (nonatomic, strong) NSMutableArray<QPLayout *> *layouts;
 @property (nonatomic, strong) NSMutableArray<NSString *> *terminated;
+@property (nonatomic, strong) NSMutableSet<NSString *> *quit;
 - (NSArray *)recentAppLayouts;
 - (BOOL)deleteAppLayoutForDisplayItem:(QPItem *)item;
 - (void)layoutStateTransitionCoordinator:(id)coord transitionDidEndWithTransitionContext:(id)ctx;
 @end
-@implementation QPSwitcher
+@implementation QPSwitcher   // (a card goes as a whole and every app of it ends: seen on 16.7.7 with Split View, on 16.6 and 18.5 with a stage)
 - (NSArray *)recentAppLayouts { return [self.layouts copy]; }
 - (void)layoutStateTransitionCoordinator:(id)coord transitionDidEndWithTransitionContext:(id)ctx { (void)coord; (void)ctx; }
 - (BOOL)deleteAppLayoutForDisplayItem:(QPItem *)item {
     BOOL changed = NO;
     for (QPLayout *al in [self.layouts copy]) {
         if (![al.items containsObject:item]) continue;
-        [al.items removeObject:item];
-        changed = YES;
-        if (al.items.count == 0) [self.layouts removeObjectIdenticalTo:al];
+        for (QPItem *it in al.items) [self.terminated addObject:it.bundleIdentifier];
+        [self.layouts removeObjectIdenticalTo:al]; changed = YES;
     }
-    if (changed) [self.terminated addObject:item.bundleIdentifier];
     return changed;
 }
 @end
 
+static void Purge(QPSwitcher *sw, NSString *app) {   // (as DMQuitPurgeSwitcherItems goes through the cards)
+    if (!sw.quit) sw.quit = [NSMutableSet set];
+    [sw.quit addObject:app];
+    for (QPLayout *al in [sw.recentAppLayouts copy]) {
+        int others = 0; for (QPItem *it in al.allItems) if (![it.bundleIdentifier isEqualToString:app] && MSBDQuitOtherCounts([sw.quit containsObject:it.bundleIdentifier], true, false)) others++;
+        if (!MSBDQuitTakesFromCard(others)) continue;
+        for (QPItem *it in [al.allItems copy]) if ([it.bundleIdentifier isEqualToString:app]) [sw deleteAppLayoutForDisplayItem:it];
+    }
+}
 int main(void) {
     @autoreleasepool {
         QPItem *saf1 = [QPItem new]; saf1.bundleIdentifier = @"com.apple.mobilesafari"; saf1.uid = @"saf-1";
@@ -73,15 +81,22 @@ int main(void) {
         sw.layouts = [@[solo, shared] mutableCopy];
         sw.terminated = [NSMutableArray array];
 
-        // Purge Safari per-SBDisplayItem: solo layout vanishes, shared layout trims to {Notes} without killing Notes!
-        for (QPLayout *al in [sw.recentAppLayouts copy]) {
-            for (QPItem *it in [al.allItems copy]) {
-                if ([it.bundleIdentifier isEqualToString:@"com.apple.mobilesafari"]) [sw deleteAppLayoutForDisplayItem:it];
-            }
-        }
-        if (sw.layouts.count != 1 || sw.layouts[0].allItems.count != 1) return 1;
-        QPItem *rem = sw.layouts[0].allItems[0];
-        if (![rem.bundleIdentifier isEqualToString:@"com.apple.mobilenotes"]) return 2;
+        // Windowing off: the solo card goes, Split View's card stays, and nobody but Safari ends
+        QPSwitcher *split = [QPSwitcher new]; split.terminated = [NSMutableArray array];
+        QPLayout *solo2 = [QPLayout new]; solo2.items = [@[saf1] mutableCopy];
+        QPLayout *pair = [QPLayout new]; pair.items = [@[saf2, notes] mutableCopy];
+        split.layouts = [@[solo2, pair] mutableCopy];
+        Purge(split, @"com.apple.mobilesafari");
+        if (split.layouts.count != 1 || split.layouts[0] != pair || pair.items.count != 2) return 6;
+        if ([split.terminated containsObject:@"com.apple.mobilenotes"]) return 7;
+        Purge(split, @"com.apple.mobilenotes");   // (the other app quit too, Force Quit All: the card goes)
+        if (split.layouts.count != 0) return 8;
+
+        // A stage: once Safari's window has left it by its own Close only its solo card goes; while the window is still in it, nothing of the stage does
+        [shared.items removeObject:saf2];
+        Purge(sw, @"com.apple.mobilesafari");
+        if (sw.layouts.count != 1 || sw.layouts[0] != shared || shared.items.count != 1) return 1;
+        if (![shared.items[0].bundleIdentifier isEqualToString:@"com.apple.mobilenotes"]) return 2;
         if ([sw.terminated containsObject:@"com.apple.mobilenotes"]) return 3;
         // Verify 64-bit ObjC encoding digit-stripping matches both transitionDidEnd ("v@:@@") and deleteAppLayoutForDisplayItem: ("B@:@"/"c@:@")
         Method mTrans = class_getInstanceMethod([QPSwitcher class], @selector(layoutStateTransitionCoordinator:transitionDidEndWithTransitionContext:));
@@ -97,7 +112,10 @@ int main(void) {
 EOF
 clang -O2 -fobjc-arc -Wall -Werror -I.. -framework Foundation -o "$W/model" "$W/model.m"
 "$W/model"
-echo "PASS  ObjC switcher model simulation: solo card deleted and shared stage trimmed to companion app without collateral kill"
+sed 's/MSBDQuitTakesFromCard(others)/(others >= 0)/' "$W/model.m" > "$W/model-old.m"
+clang -O2 -fobjc-arc -Wall -Werror -I.. -framework Foundation -o "$W/model-old" "$W/model-old.m"
+r=0; "$W/model-old" || r=$?; [ $r = 6 ] || { echo "FAIL  the model without the card rule passes (rc $r)"; exit 1; }
+echo "PASS  ObjC switcher model simulation: a card of its own deleted, a card with another app (a stage, Split View) left alone (without the rule it ends both apps)"
 
 # Site checks
 msbd_m08_sb() {
@@ -123,6 +141,25 @@ grep -q 'DMQuitPurgeFromCmdTab(' "$AMD"
 grep -q 'deleteAppLayoutForDisplayItem:' "$FQM" && grep -q 'FQMethodHasBareTypes(' "$FQM"
 echo "PASS  site checks across StatusBar.x, AppBridge.x, RecentStrip.h, MacSwitcher.h, ActMonDock.h, and ForceQuitMenu.x"
 
+# Site checks: Command-Q in Split View quits the app in use and leaves the other one
+grep -q 'SBApplication \*app = MSBDQuitAppInUse(DMActiveApp());' "$IR" && grep -q 'DMQuitAppIsExcluded(MSBDQuitAppInUse(DMActiveApp()))' "$IR" && grep -q 'SBApplication \*fg = MSBDQuitAppInUse(DMActiveApp());' "$IR"
+grep -q 'MSBDQuitPurgePlan(true, true, fgNonWin, half, 1, 0)' "$SB"
+grep -q 'if (half && afterHome && MSBDStage_DMCloseHalf(bundleID)) { DMQuitAfterHalf(\[bundleID copy\], kMSBDQuitHalfLooks, afterHome); return YES; }' "$SB"
+grep -q 'if (!MSBDQuitTakesFromCard(others)) continue;' "$SB"
+grep -q 'id vc = bundleID.length ? DMTopAffordanceOfApp(bundleID) : nil;' ../statusbar/MSBDStageManager.x
+grep -q 'if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMSMStageManagerOnNow()) return out;' "$SB"
+grep -q 'MSBDQuitKeysAppFirst(false, (int)on.count, keys.length && \[on containsObject:keys\])' "$SB"
+grep -q 'MSBDQuitOtherCounts(DMQuitActsOn(b), DMAppPid(b) != 0, \[gAppsEndedByQuit containsObject:b\] || \[gAppsEndedInCrash containsObject:b\])) others++;' "$SB"
+[ "$(grep -c '^    for (NSString \*bid in stale) DMQuitPurgeSwitcherItems(sw, bid);$' "$SB")" = 1 ]      # the stale-card clean-up goes card by card too,
+[ "$(grep -v '^ *//' ../statusbar/MSBDForceQuit.x | grep -c '_deleteAppLayoutsMatchingBundleIdentifier:')" = 2 ]   # by name only a quit deletes, where there is no other way (its two lines)
+grep -q 'MSBDQuitSlideOverParked(((long long (\*)(id, SEL))objc_msgSend)(state, fc));' "$SB" && grep -q "for (NSString \*name in parked ? @\[@\"appLayout\"\] : @\[@\"appLayout\", @\"floatingAppLayout\"\])" "$SB"
+echo "PASS  site checks (Split View): the app with the keyboard is quit, no Home while another app is on the screen; no card with another live app is deleted by the clean-up; a Slide Over app put away is not on the screen"
+AMH=../statusbar/MSBDAppMenusHost.x
+grep -q '^        BOOL padBar = !otherBar && !DMExternalScreenOf(btn);$' "$AMH" && grep -q '^        if (DM_EXT15 && MSBExt15IsTVView(btn)) padBar = NO;' "$AMH"
+grep -q '^        SBApplication \*quitApp = padBar ? MSBDQuitAppInUse(app) ?: app : app;$' "$AMH"
+grep -A2 'SBApplication \*quitApp = padBar' "$AMH" | grep -q 'quitApp == app ? name :' && grep -A2 'SBApplication \*quitApp = padBar' "$AMH" | grep -q 'DMForceQuit(quitApp); })\];'
+echo "PASS  site checks (the app's menu): on the iPad's own bar its Quit row names and quits the app Command-Q quits"
+
 # Site checks, 1.8.9.5 Relaunch: what a quit does to its app is the quit instance's own, and Relaunch is a whole quit, then an open
 MM=../statusbar/MSBDSystemUtilities.m
 [ -f "$MM" ] || MM=../statusbar/MemoryMenu.h
@@ -138,7 +175,7 @@ grep -q 'if (!DMQuitActsOn(b)) { \[gQuitPurgeUntil removeObjectForKey:b\];' "$SB
 [ "$(grep -c 'if (DMQuitActsOn(bid)) DMQuitPurgeSwitcherItems(' "$SB")" = 2 ]
 grep -q 'return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bundleID));' "$SB"
 grep -A3 'void (^kill)(void) = ^{' "$SB" | grep -q 'if (!DMQuitActsOn(bundleID))'                   # the kill asks, before anything else
-[ "$(grep -c 'DMQuitActsOn(' "$SB")" = 6 ]                                                          # (its definition + the five places that ask)
+[ "$(grep -c 'DMQuitActsOn(' "$SB")" = 7 ]                                                          # (its definition + the six places that ask)
 grep -B1 'static void DMPrewarmQuitClear(NSString \*bundleID) {' "$SB" | grep -qx '}'                # (test-switcherquit's copy needs the two functions next to each other)
 grep -qE '(DMMemRelaunchTick|MSBDMemoryRelaunchTick)\(\);' "$SB" "$W/m08view.x"
 [ "$(grep -c 'DMOpenApp(bid)' "$MM")" = 1 ]                                                         # Relaunch opens in one place only,
@@ -168,7 +205,20 @@ PY
 }
 
 mtf "minimize purges cards too" 'if (!isUserQuit) return d;' '(void)isUserQuit;'
-mtf "foreground non-windowed skips going Home first" 'd.goHomeFirst = isForegroundNonWindowed;' 'd.goHomeFirst = false; (void)isForegroundNonWindowed;'
+mtf "foreground non-windowed skips going Home first" 'd.goHomeFirst = isForegroundNonWindowed && !othersOnScreen;' 'd.goHomeFirst = false; (void)isForegroundNonWindowed; (void)othersOnScreen;'
+mtf "Split View: Home takes the other app away" 'isForegroundNonWindowed && !othersOnScreen;' 'isForegroundNonWindowed; (void)othersOnScreen;'
+mtf "Split View: the first half is quit, whichever is used" 'return !windowEngine && appsOnScreen > 1 && keysAppOnScreen;' '(void)windowEngine; (void)appsOnScreen; (void)keysAppOnScreen; return false;'
+mtf "Split View: an app that is not on the screen is quit" 'appsOnScreen > 1 && keysAppOnScreen' '((void)keysAppOnScreen, appsOnScreen > 1)'
+mtf "Split View: the process ends first, and both apps leave the screen" 'return !windowed && appsOnScreen > 1 && appOnScreen;' '(void)windowed; (void)appsOnScreen; (void)appOnScreen; return false;'
+mtf "Split View: a quit in the background closes a half" 'appsOnScreen > 1 && appOnScreen;' '((void)appOnScreen, appsOnScreen > 1);'
+mtf "Split View: the kill does not wait for the half" 'return appOnScreen && looksLeft > 0;' '(void)appOnScreen; (void)looksLeft; return false;'
+mtf "Split View: the other app's card is taken away with it" 'return othersInCard <= 0;' '(void)othersInCard; return true;'
+mtf "Split View: the card stays although both apps were quit" 'return othersInCard <= 0;' '(void)othersInCard; return false;'
+mtf "Split View: an app ended for memory does not count, its card goes" 'return !quitOpen && (running || !endedByQuitOrCrash);' '(void)endedByQuitOrCrash; return !quitOpen && running;'
+mtf "Split View: an app that was quit or crashed keeps the card for ever" 'return !quitOpen && (running || !endedByQuitOrCrash);' '(void)running; (void)endedByQuitOrCrash; return !quitOpen;'
+mtf "Split View: an app whose quit is open still counts" 'return !quitOpen && (running' 'return (quitOpen || true) && (running'
+mtf "a Slide Over app put away counts as on the screen" 'return floatingConfiguration == 3 || floatingConfiguration == 4;' '(void)floatingConfiguration; return false;'
+mtf "a Slide Over app on the screen counts as put away" 'return floatingConfiguration == 3 || floatingConfiguration == 4;' 'return floatingConfiguration >= 1;'
 mtf "shared stage bails out even with per-item delete" 'd.usePerDisplayItemDelete = (matchingSoloLayouts > 0 || matchingSharedItems > 0);' 'd.usePerDisplayItemDelete = (matchingSharedItems == 0 && matchingSoloLayouts > 0);'
 mtf "Control-Command-Q Lock Screen treated as Quit" '(modifierFlags & kMSBDQuitModMask) != kMSBDQuitModCommand' '!(modifierFlags & kMSBDQuitModCommand)'
 mtf "VM and remote desktop viewers killed by Command-Q" 'if (MSBDQuitHasSubstrCI(bundleID, kRemoteAndVMTokens[i])) return true;' '(void)kRemoteAndVMTokens;'

@@ -16,6 +16,8 @@
 #include <time.h>
 #include "DisplayPrefs.h"
 #include "DisplayRows.h"
+#include "TVDesktopScale.h"
+#include "TVRotation.h"
 #include "DisplayScale.h"   // (More Space, commit 13: a display's scales as iPadOS lists them)
 #include "CrashGuard.h"   // (MSBD_GUARD_RECENT: the crash guard's list of switches turned on)
 
@@ -60,10 +62,13 @@ static inline NSArray<NSString *> *MSBDDispStoreRemembered(NSDictionary *all) {
     }];
     return list;
 }
-// The name shown: SpringBoard's (or the display's own) name from the registry, else "External Display"; the mode as "3840 x 2160".
+// The name shown: SpringBoard's (or the display's own) name from the registry; for one of iPadOS's inner names what kind of display it is, else "External
+// Display"; the mode as "3840 x 2160". An AirPlay receiver and a TV on the Lightning adapter have the same inner name and route; the receiver lists one
+// mode, so it never has a fingerprint (DisplayPrefs.h MSBDDispFingerprint).
 static inline NSString *MSBDDispStoreName(NSDictionary *info) {
     NSString *n = [info[@"name"] isKindOfClass:[NSString class]] ? info[@"name"] : nil;
-    return n.length ? n : @"External Display";
+    if (n.length && !MSBDDispInnerName(n.UTF8String) && !MSBDDispWirelessName(n.UTF8String)) return n;
+    return [n.lowercaseString hasPrefix:@"wireless"] && !info[@MSBD_DISP_FP_KEY] ? @"AirPlay Display" : @"External Display";
 }
 static inline NSString *MSBDDispStoreMode(NSDictionary *info) {
     NSString *px = [info[@"px"] isKindOfClass:[NSString class]] ? info[@"px"] : nil;
@@ -204,8 +209,32 @@ static inline int MSBDDispStoreUseIPad(NSString *display) {
     notify_post(MSBD_DISP_NOTIFY);
     return (int)gone.count;
 }
-// Forget This Display (one remembered, not connected): every key of it -- "<display>/info" and its overrides. A connected display is never
-// forgotten (SpringBoard would write it again at once). Returns the number of keys deleted, -1 when refused.
+// iPadOS 15's extended desktop keeps what was chosen for a display (Resolution; in debug builds its mode and its turn) in the tweak's own domain, under
+// the id as iPadOS reads it (statusbar/Ext15Desktop.m XTVDisplayKey). A display's entries there: under its key's id and every id it was known by. The
+// entry of a display without a readable id ("display") is nobody's in particular and stays.
+static inline void MSBDDispStoreForget15(NSString *display, NSDictionary *info) {
+    CFStringRef dom = CFSTR(MSBD_DISP_MSB_DOMAIN);
+    NSArray *ids = [info[@MSBD_DISP_IDS_KEY] isKindOfClass:[NSArray class]] ? info[@MSBD_DISP_IDS_KEY] : @[];
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    BOOL wrote = NO;
+    for (NSString *key in @[@MSBD_TV_SIZES_KEY, @MSBD_TV_MODE_KEY, @MSBD_TV_TURNS_KEY]) {
+        NSDictionary *was = CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+        if (![was isKindOfClass:[NSDictionary class]]) continue;
+        NSMutableDictionary *left = [was mutableCopy];
+        for (id raw in was) {
+            char k[96];
+            if (![raw isKindOfClass:[NSString class]] || MSBDDispKeyFrom(0, [raw UTF8String], NULL, k, sizeof k) != kMSBDDispKeyId) continue;
+            NSString *mine = @(k);
+            if ([mine isEqualToString:display] || [ids containsObject:mine]) [left removeObjectForKey:raw];
+        }
+        if (left.count == was.count) continue;
+        CFPreferencesSetValue((__bridge CFStringRef)key, left.count ? (__bridge CFPropertyListRef)left : NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        wrote = YES;
+    }
+    if (wrote) CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+}
+// Forget This Display (one remembered, not connected): every key of it -- "<display>/info" and its overrides -- and its entries of iPadOS 15's desktop.
+// A connected display is never forgotten (SpringBoard would write it again at once). Returns the number of keys deleted, -1 when refused.
 static inline int MSBDDispStoreForget(NSString *display) {
     if (!MSBDDispKeyValid(display.UTF8String)) return -1;
     NSDictionary *all = MSBDDispStoreAll();
@@ -214,6 +243,7 @@ static inline int MSBDDispStoreForget(NSString *display) {
     NSMutableArray *gone = [NSMutableArray array];
     for (NSString *k in all) if ([k isKindOfClass:[NSString class]] && [k hasPrefix:prefix]) [gone addObject:k];
     if (!gone.count) return 0;
+    MSBDDispStoreForget15(display, MSBDDispStoreInfo(all, display));
     CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);
     CFPreferencesSetMultiple(NULL, (__bridge CFArrayRef)gone, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -222,7 +252,7 @@ static inline int MSBDDispStoreForget(NSString *display) {
     return (int)gone.count;
 }
 // The two switches of the displays domain, Display Settings (MSBD_DISP_MASTER_KEY) and More Space (MSBD_DISP_SCALE_SWITCH_KEY): the crash guard's
-// targets displaySettings and displayScale, so each has its row in Settings > Desktop > Displays, where a guard's step that set it off is switched back
+// targets displaySettings and displayScale, so each has its row in Settings > Displays, where a guard's step that set it off is switched back
 // on (absent or true: on). More Space's row is offered where it means something: while it is off, or once a remembered display lists two scales.
 static inline BOOL MSBDDispStoreSetSwitch(const char *key, BOOL on) {
     if (!key || (strcmp(key, MSBD_DISP_MASTER_KEY) != 0 && strcmp(key, MSBD_DISP_SCALE_SWITCH_KEY) != 0)) return NO;

@@ -41,4 +41,30 @@ mtf "a minimized window's app counted on screen (Aerial keeps it in the foregrou
 mtf "a PAUSED now playing app counted as playing (289b-A6)" pausedplays
 mtf "no grace after the media stops" nograce
 mtf "the engine's foreground running taken for a background task" enginetask
+# 529: the iPad is locked
+endedlocked() { sed 's/    if (f->locked \&\& !pressure \&\& /    if (0 \&\& f->locked \&\& /'; }
+lockshort() { sed 's/    if (f->locked \&\& !pressure \&\& /    if (f->locked \&\& /'; }
+locktimer() { sed 's/ \&\& !(f->memoryShort \&\& now >= due)) MSBD_WU(/ \&\& !f->memoryShort) MSBD_WU(/'; }
+lockdue() { sed 's/ \&\& !(f->memoryShort \&\& now >= due)) MSBD_WU(/) MSBD_WU(/'; }
+covershort() { sed 's/    if (f->cover \&\& !pressure \&\& !f->memoryShort/    if (f->cover \&\& !pressure/'; }
+undercover() { sed 's/    if (f->cover \&\& !pressure/    if (0 \&\& f->cover/'; }
+lockcounts() { sed 's/ + (f->lockedFor > 0 \&\& isfinite(f->lockedFor) ? f->lockedFor : 0));/);/'; }
+otherhide() { sed 's/k.count == 2 \&\& k\[0\].doubleValue == hiddenSince ?/k.count == 2 ?/'; }
+beforehide() { sed 's/until - MAX(hiddenSince, lockedAt))/until - lockedAt)/'; }
+mtf "a web app ended while the iPad is locked" endedlocked
+mtf "the lock keeps it although a memory warning came" lockshort
+mtf "a timer again and again through the lock while memory is short" locktimer
+mtf "the lock keeps one that is due although memory is short" lockdue
+mtf "the Cover Sheet keeps one that is due although memory is short" covershort
+mtf "ended under the Cover Sheet" undercover
+mtf "the locked time counts" lockcounts
+mtf "an earlier hide's lock counts for this one" otherhide
+mtf "a lock from before the hide counts whole" beforehide
+U=../statusbar/MSBDWebAppUnload.m
+wired() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
+wired "SpringBoard tells the rule: locked, the Cover Sheet, how long, and whether memory is short" \
+  'grep -qF "lock == kMSBDWALockLocked, lock == kMSBDWALockCover," $U && grep -qF "MSBDWebAppLockedFor(gWULockedFor, bid, MSBDWebAppStateFrom(raw).hiddenSince, gWULockedAt, now), memoryShort };" $U && grep -qF "BOOL memoryShort = pressure || WUPressureLevel() > 1;" $U'
+wired "a web app held by the lock is decided after the unlock" 'grep -qF "else if (v == MSBDWAUnloadAfterUnlock) gWUHeldByLock = YES;" $U'
+wired "the lock's begin and end are noted when they happen, and at each decision" '[ $(grep -c "^ *WULockNote();$" $U) -eq 2 ] && [ $(grep -c "int lock = WULockNote();" $U) -eq 1 ] && [ $(grep -c "WULockLook(); });" $U) -eq 2 ]'
+wired "the lock is listened to also without the helpers' half" 'awk "/^#if MSBD_WEBAPP_HELPER_ENDS/{i=1} /^#endif/{i=0} /WULockLook\(\); }\);/{if(i)bad=1} END{exit bad}" $U'
 [ $fails = 0 ] && echo "test-webappunload: all wiring checks pass" || { echo "test-webappunload: wiring checks FAILED"; exit 1; }

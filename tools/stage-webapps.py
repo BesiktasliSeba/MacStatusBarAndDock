@@ -80,7 +80,14 @@ def cookie_rules(path):
 #   - dom.serviceWorkers.idle_timeout / idle_extended_timeout = 10000: winds down idle ServiceWorker threads after 10 s;
 #   - apz.x_stationary/skate_size_multiplier = "1.0", apz.displayport_expiry_ms = 3000, apz.enlarge_displayport_when_clipped = false,
 #     apz.wr.activate_all_scroll_frames* = false: trims unseen horizontal and un-scrolled overflow sub-frame IOSurface margins while
-#     keeping full Retina @2x resolution and native 120 Hz scrolling.
+#     keeping full Retina @2x resolution and native 120 Hz scrolling;
+#   - layers.gpu-process.stable.frame-threshold = 1 (Gecko: 10): a hidden web app's graphics helper is ended on purpose (505). Gecko counts an
+#     end against it unless the helper is 30 s old AND has drawn that many pictures; a short look at a still page draws fewer, and after seven
+#     such ends in a row Gecko draws the web app without the graphics chip for the rest of its run. The 30 s stay (ours: 60 s);
+#   - (516, a long AI chat) javascript.options.mem.nursery.max_kb = 16384: the script engine's area for new objects grew to its 64 MB while an
+#     answer streams on slower chips (on fast ones it stays under 10 MB); 16 MB is as quick there and leaves 50 MB more;
+#   - (516) javascript.options.compact_on_user_inactive_delay = 8000 (Gecko: 300000): the engine's own thorough clean-up of script memory
+#     once nobody touches the web app. It works in small pieces between pictures and stops at the first touch.
 PHASE0_PREFS = """
 // Phase 0 lean runtime defaults (Safe Browsing kept on; full native refresh rate kept)
 pref("extensions.webextensions.remote", false);
@@ -98,6 +105,9 @@ pref("apz.displayport_expiry_ms", 3000);
 pref("apz.enlarge_displayport_when_clipped", false);
 pref("apz.wr.activate_all_scroll_frames", false);
 pref("apz.wr.activate_all_scroll_frames_when_fission", false);
+pref("layers.gpu-process.stable.frame-threshold", 1);
+pref("javascript.options.mem.nursery.max_kb", 16384);
+pref("javascript.options.compact_on_user_inactive_delay", 8000);
 """.lstrip("\n")
 
 def slim_catalog(src, commit, data):

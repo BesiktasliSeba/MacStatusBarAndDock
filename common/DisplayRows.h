@@ -1,6 +1,6 @@
 // DisplayRows.h -- the per-display settings' rows (MacStatusBar&Dock 1.8.7 commit 11; plans/design-1.8.7-displays.md sections 4 and 6). Plain C:
-// one table drives the Display Settings window (statusbar/DisplaySettings.h, on the iPad and on the TV), the Settings page (Settings > Desktop >
-// Displays, statusbar/macstatusbarprefs/MSBRootListController.m MSBDisplayListController) and the Mac test (tools/test-displayrows.c), so the window and Settings show the
+// one table drives the Display Settings window (statusbar/DisplaySettings.h, on the iPad and on the TV), the Settings page (Settings >
+// Displays, statusbar/macstatusbarprefs/MSBDisplaysController.m) and the Mac test (tools/test-displayrows.c), so the window and Settings show the
 // same rows and write the same keys.
 //
 // Each row is judged "does this mean something on a TV?" (KT 10 Nov ~19:40): Home Minimizes Windows, Dock Position, Larger Dock in Portrait, Open
@@ -80,7 +80,6 @@ static const MSBDDispRow kMSBDDispRows[] = {
 #define MSBD_DISP_ROW_COUNT ((int)(sizeof(kMSBDDispRows) / sizeof(kMSBDDispRows[0])))
 
 // Public text for the page and the window (the same words in both).
-#define MSBD_DISP_TEXT_GROUP      "Settings for a TV or monitor connected to this iPad. A display starts with your iPad's settings and keeps following them until you change one for that display. Connect a display or start AirPlay to change its settings."
 #define MSBD_DISP_TEXT_NONE       "No display is connected."
 #define MSBD_DISP_TEXT_TOP        "Changes here apply to this display only."
 #define MSBD_DISP_TEXT_USE_IPAD   "Use iPad Settings"
@@ -96,17 +95,10 @@ static const MSBDDispRow kMSBDDispRows[] = {
 #define MSBD_DISP_TEXT_DEFAULT_OFF "Default: Off"
 #define MSBD_DISP_TEXT_SWITCH     "Display Settings"   // (the master switch's row: the crash guard's displaySettings target, its row title in crashmap-rules.txt)
 #define MSBD_DISP_TEXT_SCALE_SWITCH "More Space"       // (More Space's own switch: the guard's displayScale target)
-#define MSBD_DISP_TEXT_EXTENDED_SOON "Full-screen extended display is coming soon."   // (1.8.8: the Displays group's note on iPadOS 15, MSBDDispSoonText)
 // The words on top of a display's rows, the same in the window and on Settings' page: Display Settings off; else the display gone (not connected:
 // before the mirror's words, which a display gone would read as, its desktop gone with it); else a mirror; else "this display only".
 static inline const char *MSBDDispTopText(int layerOn, int connected, int extended) {
     return !layerOn ? MSBD_DISP_TEXT_OFF : !connected ? MSBD_DISP_TEXT_NONE : !extended ? MSBD_DISP_TEXT_MIRROR : MSBD_DISP_TEXT_TOP;
-}
-// (1.8.8, KT 20 Nov ~01:40) The note at the end of Settings' Displays group (the Desktop page, under the Display Settings switch), on iPadOS 15 only:
-// a display there mirrors the iPad on every engine, and its full-screen extended desktop is still to come. 16+ (a display can be its own desktop):
-// none. Text only: it changes nothing else on the page. NULL: no note.
-static inline const char *MSBDDispSoonText(int osMajor) {
-    return osMajor == 15 ? MSBD_DISP_TEXT_EXTENDED_SOON : NULL;
 }
 
 // What the display has now, for "shown when".

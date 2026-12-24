@@ -73,6 +73,10 @@ static void TAfter(double delay, dispatch_block_t b) { [gQueue addObject:@[@(gNo
 @end
 @implementation UIStatusBarWindow
 @end
+@interface SBMainSwitcherWindow : UIWindow   // (Split View's bars and the App Switcher's: not the screen's own bar window)
+@end
+@implementation SBMainSwitcherWindow
+@end
 @interface SBStatusBarWindow : UIWindow   // (17+: SystemStatusUI's family, DMSBName("UIStatusBarWindow"))
 @end
 @implementation SBStatusBarWindow
@@ -453,6 +457,7 @@ static void TLock(void) {
 // a new world: SpringBoard starts (locked = onto the Lock Screen); the copy made with its data (iOS asks the items), into its window (the
 // -didMoveToWindow hook), iOS's first layout pass due; the constructor's timeline (the watcher, DMEnsureLogo at 2 s, the library timer at 8 s,
 // 17+: "start-up over" at 8.5 s)
+static BOOL gHalf;   // (the copy stands in Split View's window, one half's bar)
 static void TWorld(BOOL stui, BOOL locked) {
     gSTUI = stui; gUILocked = gCover = locked; gClock = !locked; gNoData = NO;
     gWindows = [NSMutableArray array]; gQueue = [NSMutableArray array]; gLog = [NSMutableArray array];
@@ -463,7 +468,7 @@ static void TWorld(BOOL stui, BOOL locked) {
     gLeading.superview = gFG; gTrailing.superview = gFG; [gFG.subs addObject:gLeading]; [gFG.subs addObject:gTrailing];
     if (gClock) { [gLeading.subs addObject:gTimeLabel]; gTimeLabel.superview = gLeading; }
     for (int i = 0; i < 2; i++) { UIView *icon = [UIView new]; icon.bounds = (CGRect){{0, 0}, {20, 12}}; icon.superview = gTrailing; [gTrailing.subs addObject:icon]; }
-    gBarWindow = stui ? [SBStatusBarWindow new] : [UIStatusBarWindow new];
+    gBarWindow = gHalf ? [SBMainSwitcherWindow new] : stui ? [SBStatusBarWindow new] : [UIStatusBarWindow new];
     [gWindows addObject:[UIWindow new]]; [gWindows addObject:gBarWindow];
     [gBarWindow.subs addObject:gBar]; gBar.superview = gBarWindow;
     [gBarWindow.subs addObject:gHolder]; gHolder.superview = gBarWindow;
@@ -562,6 +567,22 @@ static void RowGaveUp(BOOL stui) {
     });
     check(gaveUp, [NSString stringWithFormat:@"%@ given-up copy: the safety release gave it up first (%d, as before)", fam(), gaveUp]);
     TRow(@"1.8.1.1's copy the safety release gave up on, made ours by its own pass", 0, YES);
+}
+// 1.9.5: Split View, the half without the time. Its copy is given up after 2 s; the halves are swapped at 20 s and iPadOS puts the time into it, with no
+// layout pass of the copy (16.6: the half stayed iPadOS's plain bar for good, no Apple menu, no search, no Control Center icon)
+static void RowGaveUpHalf(BOOL stui) {
+    gSkip = YES; gPass = 1; gHalf = YES;
+    TWorld(stui, NO);
+    gClock = NO; [gLeading.subs removeObject:gTimeLabel]; gTimeLabel.superview = nil;
+    gLabelAt = 20.0;
+    __block BOOL l = NO, gaveUp = NO;
+    TRun(0, 30.0, ^(double w) {
+        if (!l && objc_getAssociatedObject(gFG, kHoldGaveUpKey)) gaveUp = YES;
+        if (!l && w >= 20.0 - 1e-9) { l = YES; TLabelBack(YES, NO); }
+        TProbe(w);
+    });
+    check(gaveUp, [NSString stringWithFormat:@"%@ Split View's half without the time: given up before the halves were swapped (%d)", fam(), gaveUp]);
+    TRow(@"Split View's half without the time gets it when the halves are swapped", 0, YES);
 }
 // Stage Manager's direct layouts: the Lock Screen's copy (released, not ours), its time back with no hook and laid out directly with no hold
 // (DMSMRefreshBars' way); or held and laid out directly with nothing more (DMSMChrome's way), released by its own pass a moment later
@@ -762,6 +783,7 @@ static int RunRow(int r) {
         case 26: RowLockInCommit(s, @"Lock Screen start, unlock at 60.9 s, the screen on, the label in the commit (f04 r2a)", 60.9, -1, -1); break;
         case 27: RowLockInCommit(s, @"Lock Screen start, unlock at 180.8 s, asleep from 20 s to 178 s, the label in the commit (f04 r2c)", 180.8, 20.0, 178.0); break;
         case 28: RowAirPodsGate(s); break;
+        case 29: RowGaveUpHalf(s); break;
         default: return -1;
     }
     // (every row with a held ask, W2: the bar laid out right after it, with no animation -- our first layout after it has the final icons start, and
@@ -783,7 +805,7 @@ int main(int argc, char **argv) {
     (void)argc; (void)argv;
     int fails = 0, rows = 0;
     for (int f = 0; f < 2; f++)
-        for (int k = 0; k < 29; k++) {
+        for (int k = 0; k < 30; k++) {
             int r = f * 100 + k;
             fflush(stdout);
             pid_t pid = fork();

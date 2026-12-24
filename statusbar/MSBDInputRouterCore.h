@@ -84,6 +84,7 @@ MSBD_INTERNAL bool MSBDInputCore_MSBDQuitCmdQMatches(long keyCode, const char *c
 MSBD_INTERNAL bool MSBDInputCore_MSBDQuitAppKeepsCmdQ(const char *bundleID);
 MSBD_INTERNAL uint64_t MSBDInputCore_MSBDQuitStateWord(bool macBarListening, bool customTakesCmdQ);
 MSBD_INTERNAL void MSBDInputCore_DMForceQuit(SBApplication *app);
+MSBD_INTERNAL SBApplication *MSBDQuitAppInUse(SBApplication *front);   // (MSBDForceQuit.x: in Split View the app with the keyboard)
 MSBD_INTERNAL SBApplication *MSBDInputCore_DMFrontApp(void);
 MSBD_INTERNAL BOOL MSBDInputCore_DMHomeIsOurs(void);
 MSBD_INTERNAL BOOL MSBDInputCore_DMHomeFromKeys(void);

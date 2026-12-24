@@ -26,10 +26,13 @@ mutant "everybody's questions are answered so" "if (view || !gIZLooking || gIZOl
 mutant "only the manager is hooked: another display's Dock" "return IZAskPlace(icon, ^id(id i) { return o_IZDockView(self, _cmd, i, place); });" "return o_IZDockView(self, _cmd, icon, place);"
 mutant "Command-Tab and Spotlight slide" "return IZAskPlace(icon, ^id(id i) { return o_IZManagerFirst(self, _cmd, i, options); });" "return o_IZManagerFirst(self, _cmd, icon, options);"
 mutant "another place's new icon goes before the Dock's" "return IZAskPlace(icon, ^id(id i) { return o_IZDockFirst(self, _cmd, i, options); });" "return o_IZDockFirst(self, _cmd, icon, options);"
+mutant "another display: the copy in the recents goes first" "id kept = IZGet(self, \"userIconLocation\");" "id kept = nil;"
+mutant "another display: the kept icon goes before the tapped copy" "[gIZPlaces ?: @[] arrayByAddingObjectsFromArray:kept ? @[kept] : @[]]" "(kept ? @[kept] : @[])"
+mutant "a launch's places stay behind" "gIZLooking = NO; gIZPlaces = nil; }" "gIZLooking = NO; }"
 mutant "an app's second icon slides" "return icon || !gIZLooking ||" "return YES ||"
 mutant "everybody's model hands out objects of before" "return icon || !gIZLooking || !" "return icon || !"
 mutant "the old objects are kept alive" "NSPointerArray *a = now[k] ?: (now[k] = [NSPointerArray weakObjectsPointerArray]);" "NSPointerArray *a = now[k] ?: (now[k] = [NSPointerArray strongObjectsPointerArray]);"
-mutant "a raise leaves the lookup on" "@finally { gIZLooking = NO; }" "@finally { }"
+mutant "a raise leaves the lookup on" "@finally { gIZLooking = NO; gIZPlaces = nil; }" "@finally { }"
 mutant "any icon model is noted" "![n.object isKindOfClass:own] || " ""
 mutant "the first window after a turn slides" "answer = now == t;" "answer = NO;"
 mutant "a real turn counts as none" "answer = now == t;" "answer = YES;"
@@ -44,5 +47,5 @@ elif not (i.index('MSBDDownloadPlaceInit();   ') if 'MSBDDownloadPlaceInit();   
 if not re.search(r'(?m)^MacStatusBarCore_FILES = .* MSBDIconZoom\.m ', m): bad.append('not in the build')
 print('test-iconzoom wiring: ' + ('FAIL: ' + '; '.join(bad) if bad else 'ok')); sys.exit(1 if bad else 0)
 PY
-[ $bad = 0 ] && echo "test-iconzoom: ok (16 copies made to fail, all caught)"
+[ $bad = 0 ] && echo "test-iconzoom: ok (19 copies made to fail, all caught)"
 exit $bad

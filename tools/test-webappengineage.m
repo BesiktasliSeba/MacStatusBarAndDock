@@ -37,7 +37,7 @@ int main(int argc, char **argv) {
         NSString *ini163 = @"[Compatibility]\nLastVersion=163.0_20270101000000/20270101000000\nLastOSABI=Darwin\n";
 
         // ---- pinned Gecko version and profile root constant
-        ok(@"pinned Gecko version is 162.0 (Reynard 0.25.1)", [@kMSBDWebEngineGeckoVersion isEqualToString:@"162.0"]);
+        ok(@"pinned Gecko version is 162.0.2 (Reynard 0.26.0)", [@kMSBDWebEngineGeckoVersion isEqualToString:@"162.0.2"]);
         ok(@"profiles root is Library/Application Support/.mozilla/firefox",
            [@kMSBDWebAppProfilesRoot isEqualToString:@"Library/Application Support/.mozilla/firefox"]);
 
@@ -113,8 +113,8 @@ int main(int argc, char **argv) {
         ok(@"falls back to application.ini [App] Version= when platform.ini is absent",
            [MSBDWebAppEngineGeckoVersionAt(engAppOnly) isEqualToString:@"161.5"]);
         ok(@"falls back to pinned kMSBDWebEngineGeckoVersion when engine folder is absent",
-           [MSBDWebAppEngineGeckoVersionAt([W stringByAppendingPathComponent:@"missing-engine"]) isEqualToString:@"162.0"]
-           && [MSBDWebAppEngineGeckoVersionAt(nil) isEqualToString:@"162.0"]);
+           [MSBDWebAppEngineGeckoVersionAt([W stringByAppendingPathComponent:@"missing-engine"]) isEqualToString:@kMSBDWebEngineGeckoVersion]
+           && [MSBDWebAppEngineGeckoVersionAt(nil) isEqualToString:@kMSBDWebEngineGeckoVersion]);
 
         // ---- real Gecko container layout: profiles.ini -> <random>.default/compatibility.ini
         NSString *boxReal = [W stringByAppendingPathComponent:@"box-real"];
@@ -252,7 +252,7 @@ int main(int argc, char **argv) {
         NSString *fakeExec = [fakeApp stringByAppendingPathComponent:@"WebApp-a1b2c3d4e5f60708"];
         char engOut[64], profOut[64];
         uint64_t gState = 0;
-        ok(@"MSBDWebAppGuardProcessC blocks web app linked to 0.22.1 (160.0) opening 162.0 profile (even when fallback is 162.0)",
+        ok(@"MSBDWebAppGuardProcessC blocks web app linked to 0.22.1 (160.0) opening 162.0 profile (even when the fallback is newer)",
            MSBDWebAppGuardProcessC(fakeExec.fileSystemRepresentation, boxReal.fileSystemRepresentation, kMSBDWebEngineGeckoVersion, engOut, sizeof engOut, profOut, sizeof profOut, &gState) == 1
            && strcmp(engOut, "160.0") == 0 && strcmp(profOut, "162.0") == 0 && gState == 0xa1b2c3d4e5f60708ULL);
 
@@ -286,6 +286,16 @@ int main(int argc, char **argv) {
         writeStr([devRoot stringByAppendingPathComponent:@"4q4nywb3.default/compatibility.ini"], devIni160);
         ok(@"device files: profile last used on 0.22.1 opens on 0.22.1 and on 0.25.1 (the update path)",
            !MSBDWebAppContainerBlockedByEngineAge(devBox, devEng160, nil, nil) && !MSBDWebAppContainerBlockedByEngineAge(devBox, devEng162, nil, nil));
+        // 514: Reynard 0.26.0 (Gecko 162.0.2, its own ini files' values): the update from 0.25.1 opens the profile; back on 0.25.1 it is refused
+        NSString *devEng1622 = [W stringByAppendingPathComponent:@"dev-eng-0.26.0"];
+        writeStr([devEng1622 stringByAppendingPathComponent:@kMSBDWebAppEnginePlatformIni], @"[Build]\nBuildID=20261222152234\nMilestone=162.0.2\n");
+        writeStr([devRoot stringByAppendingPathComponent:@"4q4nywb3.default/compatibility.ini"], devIni162);
+        BOOL updateOpens = !MSBDWebAppContainerBlockedByEngineAge(devBox, devEng1622, nil, nil);
+        writeStr([devRoot stringByAppendingPathComponent:@"4q4nywb3.default/compatibility.ini"],
+                 [devIni162 stringByReplacingOccurrencesOfString:@"162.0_20261215141104/20261215141104" withString:@"162.0.2_20261222152234/20261222152234"]);
+        ok(@"device files: profile last used on 0.25.1 opens on 0.26.0; last used on 0.26.0 (162.0.2) refused on 0.25.1 (162.0), allowed on 0.26.0",
+           updateOpens && MSBDWebAppContainerBlockedByEngineAge(devBox, devEng162, &ev, &pv) && [ev isEqualToString:@"162.0"] && [pv isEqualToString:@"162.0.2"]
+           && !MSBDWebAppContainerBlockedByEngineAge(devBox, devEng1622, nil, nil));
         [[NSFileManager defaultManager] removeItemAtPath:[devEng162 stringByAppendingPathComponent:@kMSBDWebAppEnginePlatformIni] error:nil];
         ok(@"device files: 0.25.1's own application.ini read when platform.ini is gone",
            [MSBDWebAppEngineGeckoVersionAt(devEng162) isEqualToString:@"162.0"]);

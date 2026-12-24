@@ -3,7 +3,7 @@
 // filled in by the prefilled link prefs:root=MAC_STATUS_BAR&path=WEB_APPS/ADD-<b64>, MSBDWebAppAddFromPath), and the web engine's state (its
 // state file, common/WebEngine.h) with Download Again when the engine is missing or failed. Each web app's page: its name, address and
 // engine, Open, Change Icon... / Use the Website's Icon (WA6), Delete Web App. Every change is a request to the root helper (sshtoggled section 8 -> msbdwebapp), answered in root's answer file;
-// the page waits for the answer while the engine's state says the work goes on (the first add downloads the engine, about 111 MB for Reynard 0.25.1).
+// the page waits for the answer while the engine's state says the work goes on (the first add downloads the engine, about 111 MB for Reynard 0.26.0).
 // Nothing runs while the page is not on screen: the 0.5 s look at the answer and the state exists only while a request is waited for on screen.
 // Shown only while MSBD_WEBAPPS_SHIPPED (common/WebAppsRule.h) is 1: MSBRootListController adds its row then, and only then.
 #import <Foundation/Foundation.h>
@@ -173,7 +173,7 @@ static NSString *MSBWANewRID(void) {
         BOOL working = NO; MSBDWebEngineStateLine(st, &working);
         // (no answer and no sign of work for 20 s -- 90 s while the engine's state says it is downloading or unpacking: the helper is not there)
         if (CFAbsoluteTimeGetCurrent() - _lastSign < (working ? 90.0 : 20.0)) return;
-        line = @"error: MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, reinstall MacStatusBar&Dock.";
+        line = @"error: MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps.";
     }
     void (^d)(NSString *) = _done;
     [self cancel];
@@ -604,7 +604,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 }
 - (NSString *)msb_engineLine:(BOOL *)changed {
     NSDictionary *st = MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]);
-    if (changed) *changed = [st[@"phase"] isEqual:@"failed"] && [st[@"error"] rangeOfString:@"Download Again"].location != NSNotFound;
+    if (changed) *changed = [st[@"phase"] isEqual:@"failed"];   // (563: also with too little storage or no network, where the line says "try again")
     return MSBDWebEngineStateLine(st, NULL);
 }
 - (NSArray *)specifiers {
@@ -750,8 +750,15 @@ static void MSBRLOpenChooser(UIViewController *vc) {
             s->_req = nil;
             [s->_stateTick invalidate]; s->_stateTick = nil;
             [s msb_rebuild];
+            [s msb_sayNotUpdated:line];
         }];
     }
+}
+// 514b (544 E2): the look (and Download Again) rebuilds a web app an update could not; one that still can't be is said, with the reason. YES: said.
+- (BOOL)msb_sayNotUpdated:(NSString *)line {
+    if (![line hasPrefix:@kMSBDWebAppNotUpdated]) return NO;
+    if (self.view.window && !self.presentedViewController) MSBWAAlert(self, @"Web Apps", MSBWAErrorText(line));
+    return YES;
 }
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
@@ -905,7 +912,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
         s->_req = nil; s->_adding = nil;
         [s->_stateTick invalidate]; s->_stateTick = nil;
         [s msb_rebuild];
-        if (![line hasPrefix:@"ok"] && s.view.window)
+        if (![s msb_sayNotUpdated:line] && ![line hasPrefix:@"ok"] && s.view.window)
             MSBWAAlert(s, @"The web engine can't be downloaded", [MSBWAErrorText(line) stringByAppendingFormat:@"\n\n%@", MSBDWebEngineWhyLine()]);
     }];
 }

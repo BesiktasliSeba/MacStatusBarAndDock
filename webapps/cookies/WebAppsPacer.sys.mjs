@@ -369,6 +369,220 @@ export class WebAppsPacerChild extends BaseChild {
   }
 }
 
+// ---- WebAppsPages (505): what a hidden web app's pages would lose with the engine's graphics helper ------------------------------------------
+// MacStatusBar&Dock ends a hidden web app's graphics helper (110 to 150 MB); the page stays. Lost with it is what only the helper holds: the
+// contents of every canvas (2D and 3D), a video's picture, a call. So when the web app hides, every frame is asked ONCE whether it has any of
+// these; nothing listens, runs or is created in a page before that. A frame that does not answer in time makes the answer "not sure", and a web
+// app that is not sure keeps its helper (common/WebAppHiddenHelperRule.h).
+const PAGE_CANVAS = 1;
+const PAGE_VIDEO = 2;
+const PAGE_CAPTURE = 4;
+const PAGE_UNSURE = 8;
+const PAGES_ANSWER_MS = 1500;
+const PAGES_ENV = "MSBD_WEBAPP_PAGES";
+const PAINTED_ENV = "MSBD_WEBAPP_PAINTED";
+const PAINTED_WATCH_MS = 5000;
+const PAINTED_GAP_MS = 40;
+const PAINTED_MOST = 25;
+
+// The engine's allocator marks freed pages as reusable, and iPadOS goes on counting them against the app until they are really given back. The
+// engine gives them back (freed pages only, nothing in use, no cache dropped) when its own memory reporter is asked for `resident`.
+export function giveBackFreed() {
+  try {
+    return Cc["@mozilla.org/memory-reporter-manager;1"].getService(Ci.nsIMemoryReporterManager).resident;
+  } catch (e) {
+    return -1;
+  }
+}
+
+// One document and the shadow trees in it (its frames answer for themselves).
+export function pageBits(root) {
+  let bits = 0;
+  const all = root.querySelectorAll("*");
+  for (let i = 0; i < all.length; i++) {
+    const el = all[i];
+    const name = el.localName;
+    if (name === "canvas") {
+      bits |= PAGE_CANVAS;
+    } else if (name === "video") {
+      if (el.srcObject || !el.paused || el.readyState >= 2) {
+        bits |= PAGE_VIDEO;
+      }
+    }
+    const shadow = el.openOrClosedShadowRoot;
+    if (shadow) {
+      bits |= pageBits(shadow);
+    }
+  }
+  return bits;
+}
+
+export class WebAppsPagesParent extends BaseParent {
+  receiveMessage(msg) {
+    if (msg && msg.name === "WebAppsPages:Painted") {
+      pagePainted();
+    }
+  }
+}
+
+export class WebAppsPagesChild extends BaseChild {
+  // On the way back only: says when a paint of this page has reached the screen (the engine's own MozAfterPaint: after the graphics helper has
+  // shown it), a few times, for five seconds at most.
+  watchPaints() {
+    this.stopPaints();
+    const at = this.docShell && this.docShell.chromeEventHandler;
+    if (!at) {
+      return;
+    }
+    const from = Date.now();
+    let last = 0;
+    let said = 0;
+    const heard = () => {
+      const now = Date.now();
+      if (now - from > PAINTED_WATCH_MS || said >= PAINTED_MOST) {
+        this.stopPaints();
+      } else if (now - last >= PAINTED_GAP_MS) {
+        last = now;
+        said++;
+        try {
+          this.sendAsyncMessage("WebAppsPages:Painted");
+        } catch (e) {
+          this.stopPaints();
+        }
+      }
+    };
+    at.addEventListener("MozAfterPaint", heard, true);
+    this.paints = () => at.removeEventListener("MozAfterPaint", heard, true);
+  }
+  stopPaints() {
+    const stop = this.paints;
+    this.paints = null;
+    if (stop) {
+      try {
+        stop();
+      } catch (e) {}
+    }
+  }
+  didDestroy() {
+    this.stopPaints();
+  }
+  receiveMessage(msg) {
+    if (msg && msg.name === "WebAppsPages:Watch") {
+      this.watchPaints();
+      return undefined;
+    }
+    if (msg && msg.name === "WebAppsPages:Rest") {
+      this.stopPaints();
+      return undefined;
+    }
+    if (msg && msg.name === "WebAppsPages:GiveBack") {
+      giveBackFreed();
+      return undefined;
+    }
+    if (!msg || msg.name !== "WebAppsPages:Ask") {
+      return undefined;
+    }
+    let bits = 0;
+    try {
+      bits = this.document ? pageBits(this.document) : PAGE_UNSURE;
+    } catch (e) {
+      return PAGE_UNSURE;
+    }
+    try {
+      const svc = Cc["@mozilla.org/mediaManagerService;1"].getService(Ci.nsIMediaManagerService);
+      const list = svc.activeMediaCaptureWindows;
+      if (list && list.length > 0) {
+        bits |= PAGE_CAPTURE;
+      }
+    } catch (e) {
+      bits |= PAGE_UNSURE;
+    }
+    return bits;
+  }
+}
+
+// Every frame of every window of the web app. Resolves to the bits; never rejects.
+export async function askPages(services, after) {
+  let bits = 0;
+  const waits = [];
+  try {
+    for (const win of services.wm.getEnumerator(null)) {
+      const browsers = win.document ? win.document.querySelectorAll("browser") : [];
+      for (const b of browsers) {
+        const top = b.browsingContext;
+        if (!top) {
+          continue;
+        }
+        for (const bc of top.getAllBrowsingContextsInSubtree()) {
+          const wg = bc.currentWindowGlobal;
+          if (!wg) {
+            continue;
+          }
+          if (typeof wg.hasActivePeerConnections === "function" && wg.hasActivePeerConnections()) {
+            bits |= PAGE_CAPTURE;
+          }
+          waits.push(wg.getActor("WebAppsPages").sendQuery("WebAppsPages:Ask").catch(() => PAGE_UNSURE));
+        }
+      }
+    }
+  } catch (e) {
+    return bits | PAGE_UNSURE;
+  }
+  if (!waits.length) {
+    return bits | PAGE_UNSURE;
+  }
+  const late = new Promise(done => after(PAGES_ANSWER_MS, () => done(null)));
+  const got = await Promise.race([Promise.all(waits), late]);
+  if (!got) {
+    return bits | PAGE_UNSURE;
+  }
+  for (const g of got) {
+    bits |= typeof g === "number" ? g : PAGE_UNSURE;
+  }
+  return bits;
+}
+
+let pagesTurn = 0;
+let pagesEnv = null;
+// Every web app window's own page (not its frames): one message.
+function tellPages(services, name) {
+  try {
+    for (const win of services.wm.getEnumerator(null)) {
+      for (const b of win.document ? win.document.querySelectorAll("browser") : []) {
+        const wg = b.browsingContext && b.browsingContext.currentWindowGlobal;
+        if (wg) {
+          wg.getActor("WebAppsPages").sendAsyncMessage(name);
+        }
+      }
+    }
+  } catch (e) {}
+}
+function pagePainted() {
+  if (pagesEnv) {
+    pagesEnv.set(PAINTED_ENV, String(Date.now()));
+  }
+}
+export function pagesHidden(services, after) {
+  const turn = ++pagesTurn;
+  services.env.set(PAGES_ENV, "");
+  pagesEnv = null;
+  tellPages(services, "WebAppsPages:Rest");
+  return askPages(services, after).then(bits => {
+    if (turn === pagesTurn) {
+      services.env.set(PAGES_ENV, Date.now() + ":" + bits);
+      giveBackFreed();
+      tellPages(services, "WebAppsPages:GiveBack");
+    }
+  });
+}
+export function pagesShown(services) {
+  pagesTurn++;
+  services.env.set(PAGES_ENV, "");
+  services.env.set(PAINTED_ENV, "");
+  pagesEnv = services.env;
+  tellPages(services, "WebAppsPages:Watch");
+}
+
 export const WebAppsPacerConstants = {
   PACED_HZ,
   HOLD_FULL_MS,

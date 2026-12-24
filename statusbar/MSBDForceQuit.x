@@ -236,12 +236,23 @@ static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHo
 // removals that run later, the purge at a transition's end -- is for the instance that was quit and never for a later one (QuitPurge.h
 // MSBDQuitActsOnApp). app -> the process the quit ends (DMAppPid: 0 none, -1 starting); no entry: not quit by us since it was last opened.
 static NSMutableDictionary<NSString *, NSNumber *> *gQuitInstancePid;
+// When a quit was last over because its app was opened again: a removal asked for by the quit and still to come (the last window of the iPad or the TV
+// goes once their empty desktop is there) is not for the app's new window (DMQuitReopenedSince). app -> when.
+static NSMutableDictionary<NSString *, NSNumber *> *gQuitReopenedAt;
+static BOOL DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked) {
+    NSNumber *at = bundleID.length ? gQuitReopenedAt[bundleID] : nil;
+    if (!at || at.doubleValue < asked) return NO;
+    DMLog([NSString stringWithFormat:@"[action] %@ opened again since its quit: its last window's removal is not run", bundleID]);
+    return YES;
+}
 static void DMQuitOpenedAgain(NSString *bundleID) {   // the app is being opened, or is in front again (the user, Relaunch): is its quit over?
     NSNumber *quitPid = bundleID.length ? gQuitInstancePid[bundleID] : nil;
     if (!quitPid) return;
     // (not while the instance that was quit still runs -- its kill comes a moment after its window's close: the quit goes on, as it always did)
     if (!MSBDQuitEndsAtOpen(quitPid.intValue, DMAppPid(bundleID))) return;
     [gQuitInstancePid removeObjectForKey:bundleID];
+    if (!gQuitReopenedAt) gQuitReopenedAt = [NSMutableDictionary dictionary];
+    gQuitReopenedAt[bundleID] = @(CACurrentMediaTime());
     DMLog([NSString stringWithFormat:@"[action] %@ opened again after its quit: the quit is over for it", bundleID]);
 }
 // The process a quit is ending: noted at our quit (below) and at the App Switcher's swipe-up (DMNoteAppQuitting), until its end is over
@@ -256,6 +267,7 @@ static void DMNoteAppEnding(NSString *bundleID, int pid) {
     if (DMAppEndingPid(bundleID) != pid) MSBDMemoryForgetHeldOpen(bundleID);   // (another quit: an open that waited for an end that never came is not for this one)
     if (!gAppEnding) gAppEnding = [NSMutableDictionary dictionary];
     gAppEnding[bundleID] = @[@(pid), @(CACurrentMediaTime())];
+    [gWindowLaunchUntil removeObjectForKey:bundleID];   // (the open before this quit is over: the next one within its 4 s is a new one, in a window again)
 }
 static BOOL DMAppIsEnding(NSString *bundleID) {
     NSArray<NSNumber *> *e = bundleID.length ? gAppEnding[bundleID] : nil;
@@ -918,6 +930,7 @@ static void DMSharedAppDidExit(SBApplication *app, id context) {
         BOOL wasQuitting = [gAppsEndedByQuit containsObject:b];
         MSBDMemoryMonitorNoteAppExit(app, b, domain, code, wasQuitting);
         MSBDCrashReporterNoteAppExit(app, b, context, domain, code, wasQuitting);
+        MSBDSpotlightNoteAppExit(b, context, domain, code);
     };
     if ([NSThread isMainThread]) run();
     else dispatch_async(dispatch_get_main_queue(), run);
@@ -934,8 +947,7 @@ static void DMSharedAppDidExit(SBApplication *app, id context) {
 %end
 %end
 MSBD_WINDOW_CORE_SHARED void DMCleanStaleSwitcherCards(id sw, NSString *reason) {
-    SEL deleteSel = @selector(_deleteAppLayoutsMatchingBundleIdentifier:);
-    if (!sw || ![sw respondsToSelector:deleteSel] || DMTestFlag("/tmp/msb-noswitchergc")) return;
+    if (!sw || DMTestFlag("/tmp/msb-noswitchergc")) return;
     if (DMSMEngine()) return;   // (Stage Manager as the engine: a minimized window's app can be suspended while its window -- its card -- is valid; Stage Manager keeps its own cards)
     NSString *frontBid = [DMFrontApp() bundleIdentifier];   // (the app in front is never "stale", even while its process is still starting)
     NSMutableSet<NSString *> *quit = [NSMutableSet set];   // (the only cards that may go: the app's last end was the user's quit, or a crash)
@@ -945,7 +957,9 @@ MSBD_WINDOW_CORE_SHARED void DMCleanStaleSwitcherCards(id sw, NSString *reason) 
     if (!stale.count) return;
     DMLog([NSString stringWithFormat:@"[switchergc] (%@) removing %lu stale switcher card(s) after %.0fs grace: %@",
            reason, (unsigned long)stale.count, kMSBDStaleCardGrace, [stale componentsJoinedByString:@", "]]);
-    for (NSString *bid in stale) ((void (*)(id, SEL, id))objc_msgSend)(sw, deleteSel, bid);
+    // (card by card, as a quit takes them: a card with another app in it that is still the user's stays -- deleted by the app's name it went whole, and
+    //  Split View's other app was ended 15 to 30 s after the quit or the crash of the first)
+    for (NSString *bid in stale) DMQuitPurgeSwitcherItems(sw, bid);
 }
 
 // Runs the sweep every 15 s in the background -- cheap (a couple of small in-memory arrays, no I/O,
@@ -1039,6 +1053,12 @@ static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) {
             if ([map isKindOfClass:[NSDictionary class]]) all = map.allKeys;
         }
         if (![all isKindOfClass:[NSArray class]]) continue;
+        int others = 0;
+        for (id it in all) {
+            NSString *b = DMCall(it, @"bundleIdentifier");
+            if (![b isEqual:bundleID] && MSBDQuitOtherCounts(DMQuitActsOn(b), DMAppPid(b) != 0, [gAppsEndedByQuit containsObject:b] || [gAppsEndedInCrash containsObject:b])) others++;
+        }
+        if (!MSBDQuitTakesFromCard(others)) continue;   // (it would end the other apps too)
         for (id it in all) {
             if ([DMCall(it, @"bundleIdentifier") isEqual:bundleID] && ![items containsObject:it]) {
                 [items addObject:it];
@@ -1046,7 +1066,7 @@ static BOOL DMQuitPurgeSwitcherItems(id sw, NSString *bundleID) {
             }
         }
     }
-    MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, false, soloCount, sharedCount);
+    MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, false, false, soloCount, sharedCount);
     if (plan.usePerDisplayItemDelete) {
         for (id it in items) {
             @try { (void)((BOOL (*)(id, SEL, id))objc_msgSend)(sw, delItemSel, it); }
@@ -1067,10 +1087,51 @@ static void DMQuitPurgeOurLists(NSString *bundleID) {
     DMMSWPurgeOpenTiles(bundleID);
 }
 
+// The apps on the iPad's screen without a window engine: the full-screen one, or both halves of Split View, and the one in Slide Over. Empty with an engine
+// of ours, with iPadOS's Stage Manager on (its windows are the stage's), at the Home Screen, or when the layout cannot be read.
+MSBD_INTERNAL id MSBDStage_DMSMHomeCurrentState(void);   // (MSBDStageDesktops.x)
+static NSSet<NSString *> *DMQuitAppsOnScreen(void) {
+    NSMutableSet<NSString *> *out = [NSMutableSet set];
+    if (DMActiveEngine() != DMEngineNone || DMSMEngine() || DMSMStageManagerOnNow()) return out;
+    id state = MSBDStage_DMSMHomeCurrentState();   // (16 to 18: the iPad's own switcher; 15: the one there is)
+    if (!state) state = DMCall(DMCall(DMCall(DMSwitcherController(), @"contentViewController"), @"layoutContext"), @"layoutState");
+    SEL fc = NSSelectorFromString(@"floatingConfiguration");
+    Method fm = state ? class_getInstanceMethod(object_getClass(state), fc) : NULL;
+    BOOL parked = fm && strcmp(method_getTypeEncoding(fm), "q16@0:8") == 0 && MSBDQuitSlideOverParked(((long long (*)(id, SEL))objc_msgSend)(state, fc));
+    for (NSString *name in parked ? @[@"appLayout"] : @[@"appLayout", @"floatingAppLayout"]) {   // (put away at the side: not on the screen)
+        id layout = [state respondsToSelector:NSSelectorFromString(name)] ? DMCall(state, name) : nil;
+        NSArray *items = [layout respondsToSelector:NSSelectorFromString(@"allItems")] ? DMCall(layout, @"allItems") : nil;
+        for (id it in [items isKindOfClass:[NSArray class]] ? items : @[]) { NSString *b = DMCall(it, @"bundleIdentifier"); if ([b isKindOfClass:[NSString class]] && b.length) [out addObject:b]; }
+    }
+    return out;
+}
+// The app Command-Q quits: front, or the one of the apps on screen that has the keyboard (MSBDQuitKeysAppFirst).
+MSBD_INTERNAL SBApplication *MSBDQuitAppInUse(SBApplication *front) {
+    NSSet<NSString *> *on = front ? DMQuitAppsOnScreen() : nil;
+    if (on.count < 2) return front;
+    id kfc = MSBDWin_DMKeyboardFocusController(); SEL s = NSSelectorFromString(@"externalSceneWithFocus");
+    NSString *keys = MSBDFocusHas(kfc, s, @"@@:") ? MSBDCoreBundleOfSceneID(DMCall(kfc, @"externalSceneWithFocus")) : nil;
+    BOOL first = MSBDQuitKeysAppFirst(false, (int)on.count, keys.length && [on containsObject:keys]);
+    SBApplication *app = first ? DMAppForBundle(keys) : nil;
+    DMLog([NSString stringWithFormat:@"[quitpurge] %lu apps on screen, SpringBoard's front one %@, the keyboard with %@", (unsigned long)on.count, [front bundleIdentifier], keys.length ? keys : @"none of them"]);
+    return app ?: front;
+}
+
+// The kill once the app's half is gone, 0.35 s for the change's own animation (as after Home, below).
+static void DMQuitAfterHalf(NSString *bundleID, int looks, void (^kill)(void)) {
+    BOOL wait = MSBDQuitHalfWaits([DMQuitAppsOnScreen() containsObject:bundleID], looks);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((wait ? 0.1 : 0.35) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (wait) DMQuitAfterHalf(bundleID, looks - 1, kill); else kill();
+    });
+}
+MSBD_INTERNAL BOOL MSBDStage_DMCloseHalf(NSString *bundleID);   // (MSBDStageManager.x)
 static BOOL DMQuitPurgePrepare(NSString *bundleID, BOOL windowed, void (^afterHome)(void)) {
     DMQuitPurgeOurLists(bundleID);
+    NSSet<NSString *> *on = windowed || !bundleID.length ? nil : DMQuitAppsOnScreen();
+    BOOL half = MSBDQuitClosesHalfFirst(windowed, (int)on.count, bundleID.length && [on containsObject:bundleID]);
+    if (half && afterHome && MSBDStage_DMCloseHalf(bundleID)) { DMQuitAfterHalf([bundleID copy], kMSBDQuitHalfLooks, afterHome); return YES; }
     BOOL fgNonWin = !windowed && bundleID.length && [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID];
-    MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, fgNonWin, 1, 0);
+    MSBDQuitPurgeDecision plan = MSBDQuitPurgePlan(true, true, fgNonWin, half, 1, 0);
     if (!plan.goHomeFirst || !afterHome) return NO;
     DMLog([NSString stringWithFormat:@"[quitpurge] %@ is foreground non-windowed: going Home before switcher removal", bundleID]);
     DMMinimize();
@@ -1155,6 +1216,7 @@ MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID) { DMPrewarmQui
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitLoad(void) { DMPrewarmQuitLoad(); }
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitPublish(void) { DMPrewarmQuitPublish(); }
 MSBD_INTERNAL void MSBDWin_DMQuitOpenedAgain(NSString *bundleID) { DMQuitOpenedAgain(bundleID); }
+MSBD_INTERNAL BOOL MSBDWin_DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked) { return DMQuitReopenedSince(bundleID, asked); }
 MSBD_INTERNAL SBApplication *MSBDWin_DMQuitOrphanAppForPid(int pid) { return DMQuitOrphanAppForPid(pid); }
 MSBD_INTERNAL void MSBDWin_DMQuitPurgeFromCmdTab(NSString *bundleID) { DMQuitPurgeFromCmdTab(bundleID); }
 MSBD_INTERNAL void MSBDWin_DMShowForceQuitList(UIView *host) { DMShowForceQuitList(host); }

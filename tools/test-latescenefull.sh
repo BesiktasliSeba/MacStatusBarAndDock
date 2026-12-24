@@ -52,7 +52,11 @@ bad() {   # $1: name, $2: sed expression on MSBDLegacyEngines.x
   if "$W/badb/t" > "$W/bad.log" 2>&1; then echo "FAIL  not caught: $1"; exit 1; fi
   echo "PASS  caught: $1"
 }
-bad "nothing kept for the scene to come"  's/^        if (gAerialFlavor == 5 \&\& !DMTestFlag("\/tmp\/msb-nofullowed"))/        if (0 \&\& gAerialFlavor == 5)/'
-bad "for another engine too"              's/^        if (gAerialFlavor == 5 \&\& !DMTestFlag("\/tmp\/msb-nofullowed"))/        if (1)/'
-bad "kept without an end"                 '/^        if (gAerialFlavor == 5 && !DMTestFlag("\/tmp\/msb-nofullowed"))/s/+ 3\.0/+ 3000.0/'
+L='gAerialFlavor == 5 \&\& comes \&\& !taken \&\& !DMTestFlag("\/tmp\/msb-nofullowed")'
+bad "nothing kept for the scene to come"        "s/^        if ($L)/        if (0)/"
+bad "for another engine too"                    "s/^        if ($L)/        if (comes \&\& !taken)/"
+bad "kept without an end"                       "/^        if (gAerialFlavor == 5 && comes/s/+ 3\\.0/+ 3000.0/"
+bad "kept for an app that was quit"             's/^        BOOL comes = .*/        BOOL comes = YES;/'
+bad "kept while its quit is under way"          's/ \&\& !MSBDWin_DMAppIsEnding(bundleID);$/;/'
+bad "taken from another app that needs it"      's/^        BOOL taken = .*/        BOOL taken = NO;/'
 echo "ALL PASS"

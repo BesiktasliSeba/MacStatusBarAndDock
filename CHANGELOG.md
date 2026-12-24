@@ -2,6 +2,27 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5
+
+### New
+- **Displays** is a page of its own in Settings, right under Web Apps. It's there while a TV or monitor is connected, by cable or AirPlay. A picture shows your iPad and the display: tap one to see its settings. Everything about displays moved there from Settings > Desktop.
+- **Rotation**: turn the picture on your external display by 90°, 180° or 270°, for example for a monitor that stands upright. Tap the display in Settings > Displays, then choose Rotation. If you don't tap Keep, it turns back after 15 seconds. It needs iPadOS 16 to 18 and a display that doesn't mirror the iPad. I tried it on iPadOS 16.
+
+### Improvements
+- Web apps now run on Reynard 0.26.0. The new engine sets itself up once, after this update or when you first open a web app: copied from Reynard 0.26.0 if you have it, otherwise downloaded (about 111 MB). A web app opened before it's ready shows the progress. Your sign-ins stay.
+- A web app you hide gives back memory after about a minute. Your page, the text you typed and your sign-ins stay. Not with the Aerial window engine, which keeps hidden apps awake.
+- Long AI chats in a web app need less memory.
+
+### Fixes
+- Dock: tapping an app right after you quit it opens it again, and the apps beside it stay open.
+- Split View: Command-Q now quits only the app you're using.
+- Split View: the Wi-Fi icon stays in the menu bar when the two apps change places.
+- Dock: an app you deleted no longer leaves a blank icon.
+- External display: a window you open from the display's Dock now grows out of its icon.
+- Spotlight: Tweak Settings Pages, Actions and Windows no longer turn off when Spotlight only crashed while closing. If they're off, turn them on once in Settings > Status Bar.
+- Web Apps: if a web app couldn't be updated, a tap on it now says why and tries again.
+- An update no longer starts switched off because of crashes in the version before it.
+
 ## 1.9.4
 
 ### New

@@ -42,6 +42,7 @@ MSBD_INTERNAL BOOL MSBDDisp_DMDispBool(UIScreen *s, const char *part, const char
 MSBD_INTERNAL BOOL MSBDDisp_DMDispBoolForIdentity(id identity, const char *part, const char *key, BOOL ipad);
 MSBD_INTERNAL UIScreen *MSBDDisp_DMDispDesktopScreen(NSString *display, NSArray<UIScreen *> *screens);
 MSBD_INTERNAL void MSBDDisp_DMDispInit(void);
+MSBD_INTERNAL void MSBDDisp_DMDisplayPresentInit(BOOL stock);
 MSBD_INTERNAL NSString *MSBDDisp_DMDispKeyOfScreen(UIScreen *s);
 MSBD_INTERNAL void MSBDDisp_DMDispMenuOpen(UIButton *btn);
 MSBD_INTERNAL BOOL MSBDDisp_DMDispMenuWanted(void);
@@ -68,6 +69,10 @@ MSBD_INTERNAL void MSBDDisp_DMMenuSizeTake(UIView *barItem);
 MSBD_INTERNAL void MSBDDisp_DMMenuSizeTakeHost(UIView *host);
 MSBD_INTERNAL void MSBDDisp_DMMenuSizeTakeScreen(UIScreen *tv);
 MSBD_INTERNAL void MSBDDisp_DMMoreSpaceInit(void);
+MSBD_INTERNAL void MSBDDisp_DMTVTurnPlan(NSString *why);
+#if DEBUG
+MSBD_INTERNAL BOOL MSBDDisp_DMTVTurnTrigger(NSString *cmd);
+#endif
 MSBD_INTERNAL UIWindow *MSBDDisp_DMSceneLayer(UIScreen *screen, NSString *role, CGFloat level, DMSceneLayerKind kind, void (^gone)(NSArray<UIWindow *> *));
 MSBD_INTERNAL UIWindow *MSBDDisp_DMSceneLayerInScene(UIWindowScene *scene, NSString *role, CGFloat level, DMSceneLayerKind kind, void (^gone)(NSArray<UIWindow *> *));
 MSBD_INTERNAL UIWindowScene *MSBDDisp_DMSceneLayerSceneOf(UIScreen *screen);
@@ -108,6 +113,7 @@ MSBD_INTERNAL UIWindow * __strong (*MSBDDisp_gExtNoticeWindow_ref(void));
 #define DMDispBoolForIdentity MSBDDisp_DMDispBoolForIdentity
 #define DMDispDesktopScreen MSBDDisp_DMDispDesktopScreen
 #define DMDispInit MSBDDisp_DMDispInit
+#define DMDisplayPresentInit MSBDDisp_DMDisplayPresentInit
 #define DMDispKeyOfScreen MSBDDisp_DMDispKeyOfScreen
 #define DMDispMenuOpen MSBDDisp_DMDispMenuOpen
 #define DMDispMenuWanted MSBDDisp_DMDispMenuWanted
@@ -134,6 +140,10 @@ MSBD_INTERNAL UIWindow * __strong (*MSBDDisp_gExtNoticeWindow_ref(void));
 #define DMMenuSizeTakeHost MSBDDisp_DMMenuSizeTakeHost
 #define DMMenuSizeTakeScreen MSBDDisp_DMMenuSizeTakeScreen
 #define DMMoreSpaceInit MSBDDisp_DMMoreSpaceInit
+#define DMTVTurnPlan MSBDDisp_DMTVTurnPlan
+#if DEBUG
+#define DMTVTurnTrigger MSBDDisp_DMTVTurnTrigger
+#endif
 #define DMSceneLayer MSBDDisp_DMSceneLayer
 #define DMSceneLayerInScene MSBDDisp_DMSceneLayerInScene
 #define DMSceneLayerSceneOf MSBDDisp_DMSceneLayerSceneOf

@@ -1841,6 +1841,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
             MSBDSpotlightPublishOff();   // (nothing of ours in Spotlight either)
             DMPrewarmBlockOff(@"Mac Status Bar is switched off");   // (and no prewarm refused for a quit set nothing keeps now)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMAerial5GiveBackPrefs(@"Mac Status Bar is switched off"); });
+            if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES);   // (1.9.5: no Displays row in Settings)
             if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected();   // (1.8.7: the displays' registry is not kept while off: its connected list let go, DisplayRowStore.h)
             return;
         }
@@ -1873,7 +1874,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("iconzoom")) MSBDIconZoomInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
-    if (gStockBar) { MSBDSpotlightPublishOff(); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
+    if (gStockBar) { MSBDSpotlightPublishOff(); if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
     if (!DMCtorSkip("barsize")) DMBarSizeInit();   // (Menu Bar Size, 1.7.3: iOS's bar at Medium / Large, before SpringBoard makes its first bar; Small: nothing)
     // (the status bar hooks go on the classes SpringBoard's bar uses: 15/16 UIKit's, the same as a plain %init; 17+ SystemStatusUI's, DMSBClass)
     if (!DMCtorSkip("mainhooks")) {
@@ -1934,7 +1935,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("ccstyle")) DMCCStyleInit();   // (Control Center Style: the style published for Settings, followed as our settings change -- CCStyleSB.h)
     if (!DMCtorSkip("todaynotifications")) DMTNWatchInit();   // (the Today panel's notifications box: when the Cover Sheet's list changes)
 #if MSBD_EXT15
-    if (!DMCtorSkip("ext15")) MSBExt15Init(^(NSString *line) { DMLog(line); });   // (iPadOS 15: Settings > Desktop > Displays > Extend to External Display, off by default; Ext15Desktop.m; nothing on 16-18)
+    if (!DMCtorSkip("ext15")) MSBExt15Init(^(NSString *line) { DMLog(line); });   // (iPadOS 15: Settings > Displays > Use As > Extended Display, off by default; Ext15Desktop.m; nothing on 16-18)
 #endif
 #if DEBUG
     DMTNTestInit();   // (tests: our own test notifications)
@@ -1984,6 +1985,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
 #endif
     gDMShowHandlesSMCardFn = DMShowResizeHandlesForSMCard;
     if (!DMCtorSkip("loadprefs")) DMLoadPrefs();
+    if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(NO);   // (1.9.5: an external display is there or not, for Settings' Displays row)
     if (!DMCtorSkip("dispprefs")) DMDispInit();   // (1.8.7: the per-display settings' registry and caches, DisplayPrefs.h)
     if (!DMCtorSkip("dispsettings")) DMDispSettingsInit();
     if (!DMCtorSkip("morespace")) DMMoreSpaceInit();   // (1.8.7 commit 13: a scale change never kept taken back, the scales read, Settings' requests; MoreSpace.h)   // (1.8.7 commit 11: the Display title comes and goes with a display, DisplaySettings.h)

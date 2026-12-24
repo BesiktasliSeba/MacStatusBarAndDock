@@ -162,7 +162,8 @@ static NSURL *DMDownloadFolder(NSString *bundleID) {
 }
 
 // Settings > Dock > Downloads From. `downloadApps` is an array of bundle ids written by the AltList picker. First time (nothing
-// stored yet) it is filled with the known browsers that are installed and have a Downloads folder, so the picker starts ticked.
+// stored yet) it is filled with the known browsers that are installed and have a Downloads folder, so the picker starts ticked. None has one yet: nothing
+// is stored (1.9.5) -- up to 1.9.4 the empty list was, as if it had been chosen, and the downloads of a browser used later never appeared in the stack.
 static NSArray<NSString *> *DMChosenApps(void) {
     CFPreferencesAppSynchronize(DM_DOMAIN);
     CFPropertyListRef raw = CFPreferencesCopyValue(CFSTR("downloadApps"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -176,6 +177,7 @@ static NSArray<NSString *> *DMChosenApps(void) {
         NSURL *dir = [[container URLByAppendingPathComponent:@"Documents" isDirectory:YES] URLByAppendingPathComponent:@"Downloads" isDirectory:YES];
         if ([[NSFileManager defaultManager] fileExistsAtPath:dir.path isDirectory:&isDir] && isDir) [seed addObject:b[0]];
     }
+    if (!seed.count) return seed;   // (looked up again at the next use; a choice of none is stored by the picker, and counts)
     CFPreferencesSetValue(CFSTR("downloadApps"), (__bridge CFPropertyListRef)seed, DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     DMLog([NSString stringWithFormat:@"[downloads] seeded the app choice with %@", seed]);

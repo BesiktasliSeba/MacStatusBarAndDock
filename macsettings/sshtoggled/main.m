@@ -555,6 +555,22 @@ static BOOL TweakMeantToRun(void) {
     if (v) CFRelease(v);
     return MSBDVersionTested() ? !on : on;   // (tested: on unless in safe mode; untested: only with Enable Anyway)
 }
+// Up to 1.9.4 the crash guard could switch the whole tweak off 8 s after a start, for the NEXT start: SpringBoard went on with it, perhaps for days, and
+// the respring of an update carried it out: the new version was off with nothing wrong. Such an old switch-off goes at an install, with its note, as
+// Turn Back On has it. Only that one: a start that switches the tweak off itself says "off" as its word (1), and in Safe Mode there is no word.
+static void ClearOldLooksSwitchOff(void) {
+    if (!MSBDVersionTested() || MSBDGateReadState(MSBD_GATE_STATE) != 2) return;
+    CFStringRef domain = CFSTR(MSBD_GATE_DOMAIN);
+    CFPreferencesSynchronize(domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(MSBD_SAFE_KEY), domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+    BOOL off = v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v);
+    if (v) CFRelease(v);
+    if (!off) return;
+    CFPreferencesSetValue(CFSTR(MSBD_SAFE_KEY), NULL, domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPreferencesSetValue(CFSTR("crashGuardAction"), NULL, domain, CFSTR("mobile"), kCFPreferencesAnyHost);   // (MSBD_GUARD_ACTION_KEY, CrashGuard.h)
+    CFPreferencesSynchronize(domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+    ELog(@"install: a switch-off the crash guard had stored while SpringBoard went on is cleared: this version starts clean");
+}
 // Whether SpringBoard keeps a prewarm quit set (common/PrewarmQuitSet.h MSBDPrewarmQuitSetKept): Mac Status Bar's old on/off and Use Stock Status Bar
 // as SpringBoard reads them -- as mobile --, and whether its status bar part runs (TweakMeantToRun). The postinst asks it before it makes dasd's
 // file from cfprefsd's copy of the set (--quit-set-kept: 0 kept, 1 not).
@@ -2557,6 +2573,9 @@ static void LinksWatch(void) {
 }
 #endif
 
+// ---- 9. The pointer on an extended display that stands turned (1.9.5) ----
+#include "TVPointer.h"
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         // (this helper's own child, as mobile: first, so nothing at all -- no preferences read -- runs as root in this process before it drops to mobile)
@@ -2566,6 +2585,9 @@ int main(int argc, char **argv) {
         // Not an iPad (common/DeviceGate.h): nothing but giving back. The daemon stays idle (launchd would restart it if it quit).
         if (argc > 1 && strcmp(argv[1], "--os-major") == 0) { printf("%ld\n", (long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion); return 0; }   // (postinst: the iPadOS 17+ Settings entries)
         if (argc > 1 && strcmp(argv[1], "--is-ipad") == 0) return MSBDIsIPad() ? 0 : 2;   // (postinst: 2, not 1, so a failed start never reads as "not an iPad")
+        // (postinst, 1.9.5: 3 = an untested iPadOS where the tweak is not switched on, so none of its parts loads: nothing is started for them. 3, not 1, so a
+        //  failed start never reads as that)
+        if (argc > 1 && strcmp(argv[1], "--may-run") == 0) return MSBDVersionTested() || TweakMeantToRun() ? 0 : 3;
         if (argc > 1 && strcmp(argv[1], "--quit-set-kept") == 0) return MSBDIsIPad() && QuitSetKept() ? 0 : 1;   // (postinst: dasd's quit-set file made only for a SpringBoard that keeps one)
         if (argc > 1 && strcmp(argv[1], "--quit-set-copy") == 0) return CopyQuitSetForDasd();   // (postinst, after --quit-set-kept said one is kept: the copy, as mobile)
         if (argc > 1 && strcmp(argv[1], "--dasd-part-current") == 0) return DasdPartCurrent() ? 0 : 1;   // (postinst: dasd restarted only when it lacks the prewarm block just installed)
@@ -2587,7 +2609,7 @@ int main(int argc, char **argv) {
         if (argc > 1 && strcmp(argv[1], "--defaults-check") == 0) { DefaultsCheck(argc > 2 ? argv[2] : NULL); return 0; }   // (postinst, after the welcome check)
         if (argc > 1 && strcmp(argv[1], "--freeze-defaults") == 0) { FreezeOldDefaults(); return 0; }   // (postinst, after the migration)
         if (argc > 1 && strcmp(argv[1], "--migrate") == 0) { Migrate(); return 0; }                      // (postinst, once: from the old separate packages)
-        if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
+        if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; ClearOldLooksSwitchOff(); KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
         if (argc > 1 && strcmp(argv[1], "--uninstall") == 0) { Uninstall(); return 0; }                    // (prerm, on removal only)
         if (argc > 1 && strcmp(argv[1], "--giveback-styles") == 0) { GiveBackStylesForDowngrade(argc > 2 ? argv[2] : NULL); return 0; }   // (prerm, a downgrade to a version before 1.8.0)
         if (argc > 1 && strcmp(argv[1], "--install-anyway-out") == 0) { InstallPartOut(@"a downgrade"); return 0; }   // (prerm, a downgrade to a version before 1.9.4)
@@ -2667,6 +2689,7 @@ int main(int argc, char **argv) {
         WatchMacStatusBarConfig();
         SGStart();
         TGStart();
+        TVPointerStart();
         WatchScreen();
         dispatch_main();
     }

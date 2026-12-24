@@ -9,7 +9,8 @@
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
 #include "DesktopWallpaper.h"
-#include "TVDesktopScale.h"
+#include "TVRotation.h"
+static int gTVTurn;   // (a display that stands upright: common/TVRotation.h)
 static CGFloat gTVPoints;   // (the width in points the desktop was built for; 0: without a choice)
 
 #include "one-r2.inc"
@@ -43,6 +44,8 @@ int main(void) {
             gTVPoints = 2560; MSBExt15MenuWindowBounds(CGSizeMake(1920, 1080), &s4);
             Check(s4 == 1 && MSBExt15ScaleForWidth(1920) == 1, @"M9 ... and a size that display has no pixels for is none");
             gTVPoints = 0;
+            gTVPoints = 0; gTVTurn = 1; CGRect up = MSBExt15MenuWindowBounds(CGSizeMake(3840, 2160), &s4);
+            Check(s4 == 1.5 && up.size.width == 1440 && up.size.height == 2560, @"M10 the display upright: the menus' window stands with the desktop, at the same scale"); gTVTurn = 0;
             Check(MSBExt15MenuWindowBounds(CGSizeMake(1920, 1080), NULL).size.width == 1920, @"M7 the scale is optional (no crash without it)");
         }
         // ---- the desktop follows the TV's size ----

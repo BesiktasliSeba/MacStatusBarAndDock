@@ -29,7 +29,7 @@ a,op,b=sys.argv[1:4]; sys.exit(0 if (op=="lt" and k(a)<k(b)) else 1)' "$2" "$3" 
 PY
     chmod +x "$R/usr/bin/dpkg"; : > "$R/tool.log"
 }
-runpost() { (R="$R"; . "$W/post.sh") 2> "$R/err"; }
+runpost() { (R="$R"; run=${RUN:-1}; . "$W/post.sh") 2> "$R/err"; }
 runpre() { (R="$R"; set -- "$1" "${2:-}"; . "$W/pre.sh") 2> "$R/err"; }
 runpostrm() { (R="$R"; S="$R/var/lib/sshtoggled-engines"; set -- "$1"; . "$W/postrm.sh") 2> "$R/err"; }
 
@@ -37,6 +37,8 @@ mkroot a; runpost
 check "postinst, no web app ever made (no record): the tool is not even started (W10)" "[ ! -s $W/roota/tool.log ]"
 REC=1 mkroot b; runpost
 check "postinst with a record: msbdwebapp refresh, nothing else" "[ \"\$(cat $W/rootb/tool.log)\" = refresh ]"
+RUN=0 REC=1 mkroot b0; RUN=0 runpost
+check "  ... not on an iPadOS where none of our parts may run (the installer's --may-run: run=0, set before this block)" "[ ! -s $W/rootb0/tool.log ] && [ ! -s $W/rootb0/err ] && [ \$(grep -n '^    run=1; ' $PI | cut -d: -f1) -lt \$(grep -n '# >>> webapps' $PI | cut -d: -f1) ]"
 REC=1 TRC=1 mkroot c; runpost
 check "postinst, refresh fails: said on stderr, the install goes on" "grep -q 'not every web app could be updated' $W/rootc/err"
 REC=1 TOOL=0 mkroot d; runpost

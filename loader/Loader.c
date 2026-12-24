@@ -21,6 +21,7 @@
 #include "../common/MacPointerStatus.h"   // (1.8.8.2, GitHub #17: in pointeruid, the word that MacPointer is not loaded there, and why)
 #if !MSBD_LINE_DOCK
 #include "../common/WebEngineAge.h"       // (372: in-process pre-Gecko engine age fail-safe for web apps; pure C, zero ObjC/UIKit)
+#include "../common/WebAppFreedPages.h"   // (516: what a web app's engine has freed really goes back to iPadOS; pure C)
 #endif
 #include <os/log.h>
 #include <unistd.h>
@@ -176,6 +177,7 @@ __attribute__((constructor)) static void MSBDLoad(void) {
             }
             _exit(0);
         }
+        MSBDWebAppFreedPagesStart(path);   // (516: the app and its page and graphics helpers; one strstr check for every other process)
     }
 #endif
     unsigned kind = 0;

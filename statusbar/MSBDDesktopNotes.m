@@ -1166,6 +1166,7 @@ static void DMDesktopTypingWatch(void);   // (below: SpringBoard's layout transi
 static BOOL gDDTyping;
 static UIView *MSBDDisplayDesktopTypeHost(void);
 static BOOL MSBDDisplayDesktopFocus(BOOL take);
+static BOOL MSBDDisplayDesktopNoteActivate(UIView *v);
 #endif
 static void DMDesktopFocus(BOOL take) {
     if (take) { DMKeyboardDockWatch(); DMDesktopTypingWatch(); }
@@ -2454,8 +2455,9 @@ static void DMDesktopEditHomeScreen(void) {
 - (void)dm_savePlaces {
     NSSet *names = [NSSet setWithArray:[_items valueForKey:@"name"] ?: @[]];
     NSSet *volKeys = [NSSet setWithArray:[_volItems valueForKey:@"name"] ?: @[]];
-    // (gone from the desktop: forgotten, as on a Mac -- not while the folder itself is missing, and never unplugged volume keys up to MSBD_VOL_MAX_SAVED_PLACES)
-    if (!_folderMissing) {
+    // (gone from the desktop: forgotten, as on a Mac -- not while the folder itself is missing or could not be listed (1.9.5: one failed listing is an empty
+    //  desktop, and every place was forgotten), and never unplugged volume keys up to MSBD_VOL_MAX_SAVED_PLACES)
+    if (!_folderMissing && !_listFailed) {
         NSMutableArray<NSString *> *unpluggedVols = [NSMutableArray array];
         for (NSString *n in [_places allKeys]) {
             if (MSBDVolIsNonFileKey(n.UTF8String)) {
@@ -4290,7 +4292,14 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
 - (NSString *)accessibilityLabel { return [@"Sticky Note, " stringByAppendingString:MSBDStickyColorName(_colorIndex)]; }
 - (NSString *)accessibilityValue { return _body; }
 - (UIAccessibilityTraits)accessibilityTraits { return UIAccessibilityTraitButton; }
-- (BOOL)accessibilityActivate { DMDesktop *d = gDesktop; return d && [d dm_noteAXActivate:self]; }   // (one of its notes, on any page: -dm_noteAXActivate:)
+- (BOOL)accessibilityActivate {   // (one of its notes, on any page: -dm_noteAXActivate:; else one of an external display's)
+    DMDesktop *d = gDesktop;
+    if (d && [d dm_noteAXActivate:self]) return YES;
+#if MSBD_EXT15
+    if (DM_DISPDESK && MSBDDisplayDesktopNoteActivate(self)) return YES;
+#endif
+    return NO;
+}
 - (NSString *)description { return [NSString stringWithFormat:@"<%@: %p; %lu characters>", NSStringFromClass([self class]), self, (unsigned long)_body.length]; }
 - (NSString *)debugDescription { return [self description]; }
 @end

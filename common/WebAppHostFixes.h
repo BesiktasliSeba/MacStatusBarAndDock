@@ -88,7 +88,7 @@ static inline int MSBDWAHostShouldSyncHardwareReturnInsert(int inHardwareKeyTurn
 
 // Item 405 (1.9.1.1): UIKit's keyboard sends -[ChildView setBaseWritingDirection:forRange:] as housekeeping (keyboard focus and keyboard
 // state changes), also when ANOTHER app's field takes the keys while the web app's field keeps first responder beside it (in Stage
-// Manager the web app's scene can stay foreground active then). Engine 0.25.1 turns every call into EditorBase::SwitchTextDirectionTo,
+// Manager the web app's scene can stay foreground active then). The engine (0.25.1, and 0.26.0 the same) turns every call into EditorBase::SwitchTextDirectionTo,
 // which fires beforeinput + input "formatSetBlockTextDirection" even when nothing changes, so a page saw an edit for keyboard activity
 // elsewhere (and for its own field focus). A request reaches the engine only when it is a real
 // direction (LTR 0 / RTL 1), the web app's scene is the active one (no readable scene counts as active), and, for a caret (empty

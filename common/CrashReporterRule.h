@@ -135,6 +135,7 @@ static inline BOOL MSBDCrashHeaderAcceptsBytes(const uint8_t *bytes, size_t len,
 @property (nonatomic) BOOL isLaunchRefusal;
 @property (nonatomic) BOOL isForegroundJetsam;
 @property (nonatomic) BOOL canReopen;
+@property (nonatomic) BOOL byDyld;           // (514b: ended by dyld before its first line ran: a library is missing)
 @end
 
 #ifndef MSBD_CRASH_RULE_NO_IMPL
@@ -190,6 +191,8 @@ static inline MSBDCrashSummary *MSBDCrashReporterSummarizeBody(NSDictionary *bod
     sum.bundleID = bid;
     sum.pid = [body[@"pid"] respondsToSelector:@selector(intValue)] ? [body[@"pid"] intValue] : 0;
     sum.isWatchdog = MSBDBlameIsWatchdog(body);
+    NSDictionary *term = [body[@"termination"] isKindOfClass:[NSDictionary class]] ? body[@"termination"] : nil;
+    sum.byDyld = [term[@"namespace"] isEqual:@"DYLD"];
     sum.canReopen = bid.length > 0 && ![proc isEqualToString:@"SpringBoard"] && ![proc isEqualToString:@"backboardd"] && ![bid isEqualToString:@"com.apple.springboard"];
     sum.headline = [NSString stringWithFormat:@"%@ quit unexpectedly.", proc];
 
@@ -515,6 +518,7 @@ enum {
             s.isLaunchRefusal = YES; s.canReopen = NO;
             s.headline = [NSString stringWithFormat:@"%@ could not be opened.", name];
             s.plainCause = [NSString stringWithFormat:@"%@ quit during startup because a required framework or symbol was missing (dyld code %llu).", name, e.code];
+            s.byDyld = YES;
         } else if (e.domain == kMSBDRBSDomainJetsam && e.wasForeground && e.code != 9) {
             s = [MSBDCrashSummary new];
             s.procName = name; s.bundleID = e.bundleID ?: @""; s.pid = e.pid;

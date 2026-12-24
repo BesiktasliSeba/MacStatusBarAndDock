@@ -13,27 +13,49 @@ static void Check(const char *name, bool ok) {
 
 int main(void) {
     // 1. Minimize / Hide / OS jetsam never purges switcher cards or our window lists
-    MSBDQuitPurgeDecision minD = MSBDQuitPurgePlan(false, true, true, 2, 1);
+    MSBDQuitPurgeDecision minD = MSBDQuitPurgePlan(false, true, true, false, 2, 1);
     Check("minimize or hide keeps App Switcher cards and all window lists intact",
           !minD.purgeOurLists && !minD.goHomeFirst && !minD.usePerDisplayItemDelete && !minD.useLegacyBundleDelete);
 
     // 2. Per-display-item removal on iPadOS 15-18 (solo card + shared Stage Manager / Split View stage)
-    MSBDQuitPurgeDecision soloD = MSBDQuitPurgePlan(true, true, false, 1, 0);
+    MSBDQuitPurgeDecision soloD = MSBDQuitPurgePlan(true, true, false, false, 1, 0);
     Check("windowed user quit with solo card deletes via -deleteAppLayoutForDisplayItem: without going Home first",
           soloD.purgeOurLists && !soloD.goHomeFirst && soloD.usePerDisplayItemDelete && !soloD.useLegacyBundleDelete);
 
-    MSBDQuitPurgeDecision sharedD = MSBDQuitPurgePlan(true, true, false, 1, 1);
+    MSBDQuitPurgeDecision sharedD = MSBDQuitPurgePlan(true, true, false, false, 1, 1);
     Check("user quit with both a solo card and a shared stage uses per-item delete instead of bailing out",
           sharedD.purgeOurLists && sharedD.usePerDisplayItemDelete && !sharedD.useLegacyBundleDelete);
 
     // 3. Foreground non-windowed app goes Home first so transitionDidEnd cannot re-add a ghost card at index 0
-    MSBDQuitPurgeDecision fgD = MSBDQuitPurgePlan(true, true, true, 1, 0);
+    MSBDQuitPurgeDecision fgD = MSBDQuitPurgePlan(true, true, true, false, 1, 0);
     Check("foreground non-windowed user quit goes Home first and purges lists",
           fgD.purgeOurLists && fgD.goHomeFirst && fgD.usePerDisplayItemDelete);
 
+    // 3b. ... but not while another app shares the screen (Split View, Slide Over): Home took that one away too
+    MSBDQuitPurgeDecision splitD = MSBDQuitPurgePlan(true, true, true, true, 1, 0);
+    Check("a quit in Split View never goes Home: the other app stays on the screen",
+          splitD.purgeOurLists && !splitD.goHomeFirst && splitD.usePerDisplayItemDelete);
+    // 3c. which app Command-Q is for
+    Check("Split View without a window engine: the app with the keyboard, not SpringBoard's first half", MSBDQuitKeysAppFirst(false, 2, true));
+    Check("three apps, Slide Over too", MSBDQuitKeysAppFirst(false, 3, true));
+    Check("the keyboard is with no app of the screen: the front app", !MSBDQuitKeysAppFirst(false, 2, false));
+    Check("one app on the screen: the front app", !MSBDQuitKeysAppFirst(false, 1, true));
+    Check("a window engine has its own front window", !MSBDQuitKeysAppFirst(true, 2, true));
+    Check("Split View: the quit app's half closes first", MSBDQuitClosesHalfFirst(false, 2, true) && MSBDQuitClosesHalfFirst(false, 3, true));
+    Check("alone on the screen, in the background or in a window: no half to close", !MSBDQuitClosesHalfFirst(false, 1, true) && !MSBDQuitClosesHalfFirst(false, 2, false) && !MSBDQuitClosesHalfFirst(true, 2, true));
+    int looks = kMSBDQuitHalfLooks, n = 0; while (MSBDQuitHalfWaits(true, looks)) { looks--; n++; }
+    Check("the kill waits for the half, and not for ever", n == kMSBDQuitHalfLooks && n >= 5 && n <= 30 && !MSBDQuitHalfWaits(false, kMSBDQuitHalfLooks));
+    Check("a card with another app is left alone, Split View's and a stage; a card of its own is taken", !MSBDQuitTakesFromCard(1) && !MSBDQuitTakesFromCard(3) && MSBDQuitTakesFromCard(0));
+
+    // 3d. which other apps of the card count: one that runs or that iPadOS ended for memory; not one whose quit is open or that ended by a quit or a crash
+    Check("the other app of the card runs, or iPadOS ended it for memory: it counts", MSBDQuitOtherCounts(false, true, false) && MSBDQuitOtherCounts(false, true, true) && MSBDQuitOtherCounts(false, false, false));
+    Check("the other app was quit or has crashed, or its quit is open: it does not count", !MSBDQuitOtherCounts(false, false, true) && !MSBDQuitOtherCounts(true, true, false) && !MSBDQuitOtherCounts(true, false, true));
+    // 3e. a Slide Over app put away at the side is not on the screen (Apple's SBFloatingConfiguration: 0 none, 1 left, 2 right, 3 and 4 put away)
+    Check("Slide Over: on the screen left and right, out of sight when put away", !MSBDQuitSlideOverParked(0) && !MSBDQuitSlideOverParked(1) && !MSBDQuitSlideOverParked(2) && MSBDQuitSlideOverParked(3) && MSBDQuitSlideOverParked(4) && !MSBDQuitSlideOverParked(5) && !MSBDQuitSlideOverParked(-1));
+
     // 4. Legacy fallback when -deleteAppLayoutForDisplayItem: is absent still protects shared multi-item stages
-    MSBDQuitPurgeDecision legSolo = MSBDQuitPurgePlan(true, false, false, 1, 0);
-    MSBDQuitPurgeDecision legShared = MSBDQuitPurgePlan(true, false, false, 0, 1);
+    MSBDQuitPurgeDecision legSolo = MSBDQuitPurgePlan(true, false, false, false, 1, 0);
+    MSBDQuitPurgeDecision legShared = MSBDQuitPurgePlan(true, false, false, false, 0, 1);
     Check("fallback bundle delete runs for solo layouts only and skips shared stages",
           legSolo.useLegacyBundleDelete && !legShared.useLegacyBundleDelete);
 

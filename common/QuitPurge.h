@@ -10,26 +10,64 @@
 
 typedef struct {
     bool purgeOurLists;          // Mac Switcher records/tiles, Recent Windows Strip live + kept cards, Stage Manager hidden stages
-    bool goHomeFirst;            // Foreground non-windowed app on screen: go Home before removing/killing so transitionDidEnd cannot re-add its card
-    bool usePerDisplayItemDelete;// Remove each matching SBDisplayItem via -deleteAppLayoutForDisplayItem: (solo cards deleted, shared stages trimmed)
+    bool goHomeFirst;            // Foreground non-windowed app alone on screen: go Home before removing/killing so transitionDidEnd cannot re-add its card
+    bool usePerDisplayItemDelete;// Remove each matching SBDisplayItem via -deleteAppLayoutForDisplayItem: (MSBDQuitTakesFromCard: no card with another live app)
     bool useLegacyBundleDelete;  // Fallback when -deleteAppLayoutForDisplayItem: is absent and no shared multi-item layout holds the app
 } MSBDQuitPurgeDecision;
 
 static inline MSBDQuitPurgeDecision MSBDQuitPurgePlan(bool isUserQuit,
                                                       bool hasDeleteForItem,
                                                       bool isForegroundNonWindowed,
+                                                      bool othersOnScreen,
                                                       int matchingSoloLayouts,
                                                       int matchingSharedItems) {
     MSBDQuitPurgeDecision d = { false, false, false, false };
     if (!isUserQuit) return d;
     d.purgeOurLists = true;
-    d.goHomeFirst = isForegroundNonWindowed;
+    d.goHomeFirst = isForegroundNonWindowed && !othersOnScreen;   // (Split View, Slide Over: Home would take the other app off the screen too)
     if (hasDeleteForItem) {
         d.usePerDisplayItemDelete = (matchingSoloLayouts > 0 || matchingSharedItems > 0);
     } else if (matchingSharedItems <= 0) {
         d.useLegacyBundleDelete = true;
     }
     return d;
+}
+
+// Without a window engine Split View and Slide Over put several apps on the screen. SpringBoard's front app is always the first half, whichever one is
+// used: Command-Q quits the app that has the keyboard, as on a Mac. Nothing else changes: with a window engine, with one app on the screen, or when
+// the keyboard is with none of them (SpringBoard, a panel), it is the front app.
+static inline bool MSBDQuitKeysAppFirst(bool windowEngine, int appsOnScreen, bool keysAppOnScreen) {
+    return !windowEngine && appsOnScreen > 1 && keysAppOnScreen;
+}
+
+// Without windowing two apps on the screen share ONE card of the App Switcher. Seen on 16.7.7: taking that card away ends both, and a half whose process
+// ends sends the other one off the screen as well. Only the dots' own Close takes one half out: the other app fills the screen, the closed one is ended
+// as the user's quit. So a quit of one of them closes its half first, and the kill waits until it is gone (kMSBDQuitHalfLooks looks, 0.1 s apart; then
+// it is done as it would be without a Close, iPadOS 15: the other app goes on in the background).
+#define kMSBDQuitHalfLooks 15
+static inline bool MSBDQuitClosesHalfFirst(bool windowed, int appsOnScreen, bool appOnScreen) {
+    return !windowed && appsOnScreen > 1 && appOnScreen;
+}
+static inline bool MSBDQuitHalfWaits(bool appOnScreen, int looksLeft) {
+    return appOnScreen && looksLeft > 0;
+}
+// A card with other apps in it: taken away by one app's window it goes whole and every app of it ends, Split View's (16.7.7) and, with Stage Manager, a
+// whole stage (16.6, 18.5: an app opened again just after its quit stood on it, and its neighbours were ended). A quit's own window has left the stage by
+// its own Close before the kill. Such a card is left alone, whenever the removal comes -- it stays in the App Switcher, as for an app iPadOS ended --
+// until the others are quit too (Force Quit All).
+// othersInCard: its windows of other apps that were not quit.
+static inline bool MSBDQuitTakesFromCard(int othersInCard) {
+    return othersInCard <= 0;
+}
+// Does another app of the card count? Not while a quit of it is open (quitOpen), and not once it has ended by a quit or a crash: nothing of it is left to
+// lose. One that runs counts, whatever its last end was, and so does one iPadOS ended (for memory): the user opens it again from the card.
+// The stale-card clean-up asks the same: until 1.9.4 it took the shared card 15 to 30 s after one of the two was quit or crashed, and ended the other.
+static inline bool MSBDQuitOtherCounts(bool quitOpen, bool running, bool endedByQuitOrCrash) {
+    return !quitOpen && (running || !endedByQuitOrCrash);
+}
+// Slide Over put away at the screen's side: it is still in the layout, out of sight (Apple's SBFloatingConfigurationIsStashed, 15.6.1 to 16.7.7: 3 left, 4 right).
+static inline bool MSBDQuitSlideOverParked(long long floatingConfiguration) {
+    return floatingConfiguration == 3 || floatingConfiguration == 4;
 }
 
 // Command-Q (HID usage 0x14 = Q) with Command alone: never matches Control-Command-Q (Lock Screen), Shift-Command-Q, Option-Command-Q, or Globe-Command-Q.

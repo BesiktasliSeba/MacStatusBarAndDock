@@ -101,6 +101,9 @@ int main(void) {
           fabs(MSBDEffectiveScaleFromOutput(2.0, CGSizeMake(1920, 1080), CGSizeMake(3840, 2160)) - 2.0) < 1e-9 &&
           fabs(MSBDEffectiveScaleFromOutput(2.0, CGSizeMake(1366, 1024), CGSizeZero) - 2.0) < 1e-9,
           "MSBDEffectiveScaleFromOutput detects 2:1 downsampled 1080p TV (1.0 px/pt) while keeping native 4K @2x at 2.0");
+    Check(fabs(MSBDEffectiveScaleFromOutput(2.0, CGSizeMake(1080, 1920), CGSizeMake(1920, 1080)) - 1.0) < 1e-9 &&
+          fabs(MSBDEffectiveScaleFromOutput(2.0, CGSizeMake(1080, 1920), CGSizeMake(3840, 2160)) - 2.0) < 1e-9,
+          "  ... the same for a display that stands upright (Rotation, 1.9.5): its desktop is upright, its mode still lies");
 
     // 7. MSBDTransformIsResting: true for identity & 90/180/270 deg turns; false for magnification, 0.8x switch, 45 deg grip
     Check(MSBDTransformIsResting(CGAffineTransformIdentity) &&

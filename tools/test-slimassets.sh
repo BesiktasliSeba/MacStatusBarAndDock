@@ -33,7 +33,7 @@ if [ "$n" -lt $((o * 7 / 10)) ]; then pass "$o -> $n bytes"; else fail "the cata
 
 # ---- 2.
 stops() { if stage; then fail "$1: staged all the same"; elif grep -q "$2" "$W/stage.log"; then pass "$1: refused"; else fail "$1: stopped by something else ($(tail -1 "$W/stage.log"))"; fi; cp "$A/unused-assets.txt" "$W/al/"; }
-sed -i '' 's/^CHECKED_COMMIT=a/CHECKED_COMMIT=b/' "$W/al/unused-assets.txt"; stops "a list checked at another app layer" "check it again"
+sed -i '' 's/^CHECKED_COMMIT=.*/CHECKED_COMMIT=0000000000000000000000000000000000000000/' "$W/al/unused-assets.txt"; stops "a list checked at another app layer" "check it again"
 echo "reynard.not.there" >> "$W/al/unused-assets.txt"; stops "a name the catalog lacks" "the catalog has no reynard.not.there"
 echo "AppIcon" >> "$W/al/unused-assets.txt"; stops "a name twice in the list" "in the list twice"
 S="$W/src"; mkdir -p "$S"; for i in $(seq 1 120); do echo "let a = 1" > "$S/F$i.swift"; done

@@ -49,4 +49,13 @@ static inline double MSBDNotchDateEnd(const MSBDNotch *z, double leadNoDate, dou
     return e;
 }
 
+// Whether one of our own status icons, w wide from x on, has to go because of the dots (a bar without the time, Split View's second half: 320 pt wide
+// on a 768 pt iPad, where the icons reach the middle). One that is tapped keeps out of the touch area, which is the dots'; one that only shows
+// something (the mute icon) may stand in the outer half of it: the dots themselves are 11 pt each side of their middle. gap: the zones' title gap.
+static inline int MSBDNotchTakesIcon(const MSBDNotch *z, double x, double w, double gap, int tapped) {
+    double in = gap + (tapped ? 0.0 : kMSBDDotsTouchHalf / 2.0);
+    for (int i = 0; z && i < z->n && i < kMSBDNotchMax; i++) if (x < z->hi[i] - in && x + w > z->lo[i] + in) return 1;
+    return 0;
+}
+
 #endif

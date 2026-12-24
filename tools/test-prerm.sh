@@ -12,10 +12,11 @@ J="$W/root/var/jb"
 . tools/scratch-root.sh   # (every absolute path the scripts name under $W/root, checked: on an iPad's test lane /var/jb and /var/mobile are real)
 left=$(scratch_copy layout/DEBIAN/prerm "$W/root" "$W/prerm") || { echo "FAIL  the prerm copy still names real paths (never run): $left"; exit 1; }
 left=$(scratch_copy layout/DEBIAN/postrm "$W/root" "$W/postrm") || { echo "FAIL  the postrm copy still names real paths (never run): $left"; exit 1; }
-CALLS="$W/calls"; DA="$W/da-key"; STATE="$J/var/lib/sshtoggled-engines/tailspin.plist"
+CALLS="$W/calls"; DA="$W/da-key"; STATE="$J/var/lib/sshtoggled-engines/tailspin.plist"; MARK="$J/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt"
 setup() {
     rm -rf "$W/root"; : > "$CALLS"
-    mkdir -p "$J/usr/bin" "$J/usr/libexec" "$J/var/lib/sshtoggled-engines"
+    mkdir -p "$J/usr/bin" "$J/usr/libexec" "$J/var/lib/sshtoggled-engines" "$J/var/mobile/Library/Preferences"
+    echo "77 1000 0 0 0" > "$MARK"   # (the crash guard's mark: a start of this version that crashed, common/CrashGuard.h)
     printf '#!/bin/sh\necho "launchctl $*" >> "%s"\n' "$CALLS" > "$J/usr/bin/launchctl"
     # the 1.7.9 helper: --tailspin-giveback / --uninstall take our false away when the state says it is ours (TailspinDaemon.h TGGiveBack)
     printf '#!/bin/sh\necho "helper $*" >> "%s"\ncase "$1" in --tailspin-giveback|--uninstall) [ -f "%s" ] && grep -q owned "%s" && rm -f "%s"; rm -f "%s" ;; esac\n' "$CALLS" "$STATE" "$STATE" "$DA" "$STATE" > "$J/usr/libexec/sshtoggled"
@@ -42,6 +43,12 @@ done
 setup; "$W/prerm" failed-upgrade 1.7.9 >/dev/null 2>&1
 ! grep -q '^helper' "$CALLS" && ok "failed-upgrade: the helper is not run (the one on disk is the old version's)" || bad "failed-upgrade ran the helper: $(grep '^helper' "$CALLS" | tr '\n' ' ')"
 [ -e "$DA" ] && ok "failed-upgrade: nothing given back (the old version's postinst abort-upgrade starts its helper again)" || bad "failed-upgrade: the false went"
+[ -e "$MARK" ] && ok "failed-upgrade: the crash guard's mark stays (the version on disk goes on with it)" || bad "failed-upgrade: the mark went"
+# 1.9.5: an older version put back after two crashes of this one is not judged by them (1.9.4's postinst leaves the mark: its first start switched itself off)
+setup; "$W/prerm" upgrade 1.9.4 >/dev/null 2>&1; rc=$?
+[ $rc = 0 ] && [ ! -e "$MARK" ] && ok "back to 1.9.4: the crash guard's mark of this version's crashes goes" || bad "back to 1.9.4: the mark stays, 1.9.4 counts this version's crashes (exit $rc)"
+setup; "$W/prerm" remove >/dev/null 2>&1; "$W/postrm" remove >/dev/null 2>&1
+[ ! -e "$MARK" ] && ok "removed: the mark goes too (the postrm)" || bad "removed: the mark stays"
 setup; echo someone-else > "$STATE"; "$W/prerm" upgrade 1.7.8.2 >/dev/null 2>&1
 [ -e "$DA" ] && ok "upgrade: a false that is not ours stays (only our record's)" || bad "upgrade: someone else's false was taken"
 

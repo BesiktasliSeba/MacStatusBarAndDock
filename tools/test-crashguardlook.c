@@ -6,7 +6,8 @@
 //   end s: the SpringBoard crashes then (nothing after it runs; 0 = never, the start runs 70 s). Each report is copied into the guard's report folder
 //   at its moment, named by its wall time (the crash it tells about; a second report of the same second gets "-2" after the time). With a pid
 //   (self: this start's own), the copy's body names that SpringBoard ("pid", as the system's reports do; the fixtures have none). Prints
-//   "pid <pid> skipped <0|1>" after the start: DockMagnification on step 1b's skip list as the loaders see it (MSBDCrashSkipped, CrashStep.h).
+//   "pid <pid> skipped <0|1>" after the start: DockMagnification on step 1b's skip list as the loaders see it (MSBDCrashSkipped, CrashStep.h),
+//   and "off <0|1>": the crash guard's safe mode as the loader reads it then (1: this SpringBoard loads none of our parts).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -92,7 +93,8 @@ int main(int argc, char **argv) {
     }
     MSBDCrashGuardStart();
     if (gTimerCalls != gTimerCount) { fprintf(stderr, "more timers than the stand-in keeps\n"); return 2; }
-    printf("pid %d skipped %d\n", getpid(), MSBDCrashSkipped("DockMagnification")); fflush(stdout);   // (the loaders, right after the guard)
+    printf("pid %d skipped %d\n", getpid(), MSBDCrashSkipped("DockMagnification"));   // (the loaders, right after the guard)
+    printf("off %d\n", MSBDSafeMode()); fflush(stdout);
     Pass(end > 0 ? (int64_t)(end * 1e9) : (int64_t)70e9);
     return 0;   // (a crash at `end`: nothing after it runs -- the 60 s clear is later, or never came)
 }

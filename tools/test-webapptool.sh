@@ -50,6 +50,9 @@ clang -O1 -Wall -Werror -o "$W/running" "$W/running.c"
 # (it makes the file named by its argument once SIGTERM is ignored: a SIGTERM before that would end it, as the first start of a new copy may be slow)
 printf '#include <fcntl.h>\n#include <signal.h>\n#include <unistd.h>\nint main(int c, char **v) { signal(SIGTERM, SIG_IGN); if (c > 1) close(open(v[1], O_CREAT | O_WRONLY, 0644)); for (;;) pause(); }\n' > "$W/stubborn.c"
 clang -O1 -Wall -Werror -o "$W/stubborn" "$W/stubborn.c"
+# (563: which files the tool flushes to the disk, seen from outside: a library that is loaded into it for those runs only)
+clang -O1 -Wall -Werror -dynamiclib -o "$W/fsync.dylib" test-webapptool-fsync.c
+export MSBDWA_FSYNC_LIB="$W/fsync.dylib"
 
 # ---- the stand-in engine (Frameworks of a made-up tipa) and a Reynard copy of it as TrollStore leaves one (Mach-O re-signed, seal re-made)
 mkdir -p "$W/src/GeckoView.framework/_CodeSignature" "$W/src/GeckoView.framework/Frameworks/defaults/pref"
@@ -211,6 +214,32 @@ nostartget() { sed 's/line = Reconcile(NO, YES); }/line = Reconcile(NO, NO); }/'
 lookgets() { sed 's/else if (\[verb isEqualToString:@"reconcile"\] \&\& argc == a + 1) line = Reconcile(YES, NO);/else if ([verb isEqualToString:@"reconcile"] \&\& argc == a + 1) line = Reconcile(YES, YES);/'; }
 mtf "334 (323-F3): after a pin change no web app opens until Download Again (the start never gets the engine)" nostartget
 mtf "334: Settings' own look (reconcile) downloads the engine" lookgets
+signnoflush() { sed 's/    if (!Flushed(binary)) {/    if (0) {/'; }
+signflushearly() { sed -e 's/    if (!Flushed(binary)) {/    if (0) {/' -e 's/    int rc = Run(R(@kWALdid), @\[\[@"-S" stringByAppendingString:tmp\]/    Flushed(binary);\n&/'; }
+signflushfails() { sed 's/    if (!Flushed(binary)) {/    if (Flushed(binary) \&\& 0) {/'; }
+copynoflush() { sed 's/        if (!Flushed(to)) {/        if (0) {/'; }
+copyflushfails() { sed 's/        if (!Flushed(to)) {/        if (Flushed(to) \&\& 0) {/'; }
+oldblocks() { sed 's/if (room < 0 || room >= need || !RemoveOtherTags()) return room;/return room;/'; }
+nolatewait() { sed 's/for (int i = 0; i < 10 \&\& (room = FreeBytes()) >= 0 \&\& room < need; i++) usleep(500000);/room = FreeBytes();/'; }
+alwayswait() { sed 's/if (room < 0 || room >= need || !RemoveOtherTags()) return room;/if (room < 0 || room >= need) return room; RemoveOtherTags();/'; }
+reasonlost() { sed 's/NSString \*say = getEngine \&\& noEngine.length ? noEngine : /NSString *say = noEngine.length \&\& 0 ? noEngine : /'; }
+looknoroom() { sed 's/ : room >= 0 \&\& room < need \&\& !OtherTags(NO) ? RoomSentence(need, room, NO)/ : room < need \&\& 0 ? @""/'; }
+failsilent() { sed 's/    return say ?: \[NSString stringWithFormat:@"ok %d rebuilt, 0 failed", done\];/    (void)say; return [NSString stringWithFormat:@"ok %d rebuilt, 0 failed", done];/'; }
+oldlinked() { sed 's/if (!\[now isEqualToString:target\] \&\& MSBD_WEBAPPS_SHIPPED \&\& !IsThisTemplate(e, stamp)) WLog/if (stamp \&\& 0) WLog/'; }
+looknorebuild() { sed 's/\*old = registerApps \&\& MSBD_WEBAPPS_SHIPPED ? RebuildOld(rec, target, NULL) : nil;/*old = nil;/'; }
+mtf "563: a web app's programs not flushed before the old one goes" signnoflush
+mtf "563: flushed before ldid changes them" signflushearly
+mtf "563: a flush that fails taken for good" signflushfails
+mtf "563: the engine copied from Reynard not flushed" copynoflush
+mtf "563: a file of the copy that can't be flushed taken for good" copyflushfails
+mtf "544 E1: an earlier pin's engine keeps the room the new one needs (no web app opens after the update)" oldblocks
+mtf "544 E1: room given back a moment late not waited for" nolatewait
+mtf "544 E1: every refusal waits 5 s, also with nothing deleted" alwayswait
+mtf "544 E1: the real reason lost at the start" reasonlost
+mtf "544 E1: Settings' look hides that storage is short" looknoroom
+mtf "544 E2: an app that could not be rebuilt goes unsaid" failsilent
+mtf "544 E2: an app that was not rebuilt linked to the new engine" oldlinked
+mtf "544 E2: Settings' look never tries again" looknorebuild
 mtf "306: sizes measures while an add or a delete holds the lock" sizesnolock
 mtf "306: sizes leaves the Helper's container out of Documents & Data" sizesnohelper
 mtf "358a: shared Safe Browsing cache left behind when the engine goes" nosbclean

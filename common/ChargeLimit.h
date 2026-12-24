@@ -678,7 +678,11 @@ static inline int MSBDChargeServiceNoteLooks(const MSBDChargePowerSnap *last, in
            now.adapterID != last->adapter.adapterID || now.descriptionHash != last->adapter.descriptionHash;
 }
 
-// A start loop: 5 starts within 10 minutes -> the helper stays idle (holds nothing) for the rest of that run.
+// A start loop: 5 starts within 10 minutes -> the helper stays idle (holds nothing) for an hour, then works again (1.9.5; up to 1.9.4 for the rest of
+// that run, which can be weeks, and the iPad charged to 100 %). An hour, not less: a job that really ends again and again lights the Lock Screen each
+// time. An install restarts the job itself: that is no loop, so --reset (the package's prerm and postinst) forgets the starts.
+#define MSBD_CHARGE_LOOP_REST 3600.0
+static inline int MSBDChargeLoopOver(double idleSince, double now) { double t = now - idleSince; return idleSince > 0 && (t >= MSBD_CHARGE_LOOP_REST || t <= -MSBD_CHARGE_LOOP_REST); }
 static inline int MSBDChargeStartLoop(const double *starts, int count, double now) {
     int recent = 0;
     for (int i = 0; i < count; i++) if (starts[i] > 0 && now - starts[i] >= 0 && now - starts[i] <= 600) recent++;

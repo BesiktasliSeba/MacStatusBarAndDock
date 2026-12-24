@@ -75,6 +75,7 @@ static id gDMInUseOther;   // (the other display the state is about: its identit
 // window's scene is on a screen other than the iPad's own. iPadOS 15 and plain mirroring (the TV shows the iPad's own picture, no scene of its
 // own) always answer nil, so nothing below changes there.
 #include "DisplayPrefs.h"   // (1.8.7: the per-display settings layer -- the registry, the caches, the getters; the readers: tools/test-displayreaders.sh)
+#include "DisplayPresentSay.h"   // (1.9.5: the word Settings' Displays row follows)
 static UIScreen *DMExternalScreenOf(UIView *v) {
     if (!v || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) return nil;
     UIWindow *w = [v isKindOfClass:[UIWindow class]] ? (UIWindow *)v : v.window;
@@ -223,6 +224,37 @@ __attribute__((unused)) static BOOL DMSceneLayerIs(UIView *v, NSString *role) {
 }
 // ==== END SECTION: SceneLayer.h ====
 
+// A question after a display changed (its resolution, its rotation), on the iPad's screen: the display itself may be dark or unreadable then. Two buttons and
+// a line for the time that is left; nil: nowhere to show it now.
+static UIControl *DMKeepCard(NSString *question, UILabel **line, void (^answer)(BOOL keep)) {
+    UIView *host = DMMenuHost();
+    if (!host) return nil;
+    UIControl *o = DMMakeOverlay(host, 0.25);
+    UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 130)];
+    card.center = CGPointMake(CGRectGetMidX(o.bounds), CGRectGetMidY(o.bounds));
+    card.backgroundColor = [UIColor systemBackgroundColor]; card.layer.cornerRadius = 12; card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
+    UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, 268, 22)];
+    t.text = question; t.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; t.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:t];
+    UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(16, 40, 268, 20)];
+    count.font = [UIFont systemFontOfSize:12]; count.textColor = [UIColor secondaryLabelColor]; count.textAlignment = NSTextAlignmentCenter;
+    [card addSubview:count];
+    NSArray *titles = @[@"Revert", @"Keep"];
+    for (int i = 0; i < 2; i++) {
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+        b.frame = CGRectMake(16 + i * 140, 76, 128, 36);
+        [b setTitle:titles[i] forState:UIControlStateNormal];
+        b.titleLabel.font = [UIFont systemFontOfSize:15 weight:i ? UIFontWeightSemibold : UIFontWeightRegular];
+        BOOL keep = i == 1;
+        [b addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { answer(keep); }] forControlEvents:UIControlEventTouchUpInside];
+        [card addSubview:b];
+    }
+    [o addSubview:card];
+    *line = count;
+    return o;
+}
+
 // ==== SECTION: MoreSpace.h ====
 // MoreSpace.h -- More Space: a display's scale, as iPadOS offers it (MacStatusBar&Dock 1.8.7 commit 13; plans/design-1.8.7-displays.md sections 4
 // and 8). Included by StatusBar.x before DisplaySettings.h. The rules are plain C (common/DisplayScale.h, tools/test-displayscale.c).
@@ -242,6 +274,7 @@ __attribute__((unused)) static BOOL DMSceneLayerIs(UIView *v, NSString *role) {
 //    2 minutes are over), trying again when a display connects; the question closes only its own card and comes back if another menu took its place.
 #include "../common/DisplayScale.h"
 #if MSBD_EXT15
+#include "../common/TVRotation.h"
 #include "../common/TVDesktopScale.h"   // (the iPadOS 15 desktop's sizes: DMDispMenuOpenExt15)
 #endif
 
@@ -415,31 +448,9 @@ static void DMMoreSpaceAsk(NSString *display, int old) {
     };
     __block __weak UILabel *wc = nil;
     void (^show)(void) = ^{
-        UIView *host = DMMenuHost();
-        if (!host) return;
-        UIControl *o = DMMakeOverlay(host, 0.25);
-        UIView *card = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 300, 130)];
-        card.center = CGPointMake(CGRectGetMidX(o.bounds), CGRectGetMidY(o.bounds));
-        card.backgroundColor = [UIColor systemBackgroundColor]; card.layer.cornerRadius = 12; card.layer.cornerCurve = kCACornerCurveContinuous;
-        card.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin | UIViewAutoresizingFlexibleRightMargin | UIViewAutoresizingFlexibleTopMargin | UIViewAutoresizingFlexibleBottomMargin;
-        UILabel *t = [[UILabel alloc] initWithFrame:CGRectMake(16, 14, 268, 22)];
-        t.text = @"Keep this resolution?"; t.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold]; t.textAlignment = NSTextAlignmentCenter;
-        [card addSubview:t];
-        UILabel *count = [[UILabel alloc] initWithFrame:CGRectMake(16, 40, 268, 20)];
-        count.font = [UIFont systemFontOfSize:12]; count.textColor = [UIColor secondaryLabelColor]; count.textAlignment = NSTextAlignmentCenter;
+        UILabel *count = nil; UIControl *o = DMKeepCard(@"Keep this resolution?", &count, finish);
+        if (!o) return;
         count.text = [NSString stringWithFormat:@"It goes back in %ld seconds.", MAX(0L, MSBD_DISP_SCALE_KEEP_SECONDS - ((long)time(NULL) - asked))];
-        [card addSubview:count];
-        NSArray *titles = @[@"Revert", @"Keep"];
-        for (int i = 0; i < 2; i++) {
-            UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
-            b.frame = CGRectMake(16 + i * 140, 76, 128, 36);
-            [b setTitle:titles[i] forState:UIControlStateNormal];
-            b.titleLabel.font = [UIFont systemFontOfSize:15 weight:i ? UIFontWeightSemibold : UIFontWeightRegular];
-            BOOL keep = i == 1;
-            [b addAction:[UIAction actionWithHandler:^(__kindof UIAction *a) { finish(keep); }] forControlEvents:UIControlEventTouchUpInside];
-            [card addSubview:b];
-        }
-        [o addSubview:card];
         gDMMoreSpaceQuestion = o; wc = count;
     };
     show();
@@ -528,6 +539,7 @@ static void DMMoreSpaceInit(void) {
     notify_register_dispatch(MSBD_DISP_NOTIFY, &token, dispatch_get_main_queue(), ^(int t) { if (DMMoreSpaceOn()) DMMoreSpaceRequests(); });
 }
 // ==== END SECTION: MoreSpace.h ====
+#include "TVTurn.h"   // (1.9.5: Rotation for an extended display, iPadOS 16 to 18)
 
 // ==== SECTION: DisplaySettings.h ====
 // DisplaySettings.h -- the Display menu and the Display Settings window (MacStatusBar&Dock 1.8.7 commit 11; plans/design-1.8.7-displays.md
@@ -661,10 +673,10 @@ static void DMDispMenuOpenExt15(UIButton *btn) {
     [items addObject:[NSNull null]];
     // (Larger Text ... More Space: how much room this display's desktop has, only the sizes it has the pixels for)
     CGSize px = CGSizeZero; int points = MSBExt15DesktopPoints(&px);
-    if (ext && MSBDTVSizeOffered(px.width, MSBDTVSizeAt(1))) {   // (two sizes or more)
+    if (ext && MSBDTVSizeOffered(MSBDTVLong(px.width, px.height), MSBDTVSizeAt(1))) {   // (two sizes or more)
         for (int i = 0; i < MSBD_TV_SIZE_COUNT; i++) {
             char title[64]; int w = MSBDTVSizeAt(i);
-            if (!MSBDTVSizeTitle(i, px.width, px.height, title, sizeof(title))) continue;
+            if (!MSBDTVTurnedTitle(i, 0, px.width, px.height, title, sizeof(title))) continue;   // (its sizes as the desktop lies there)
             DMRow *r = [[DMRow alloc] initWithTitle:@(title) enabled:YES handler:DMCloseThen(^{ MSBExt15SetDesktopPoints(w); })];
             r.checked = w == points; [items addObject:r];
         }
@@ -682,7 +694,7 @@ static void DMDispMenuOpenExt15(UIButton *btn) {
         [items addObject:[[DMRow alloc] initWithTitle:@"Move Window to Display" enabled:(ext && active.length) handler:DMCloseThen(^{ MSBExt15MoveToTV(active); })]];
     }
     [items addObject:[NSNull null]];
-    [items addObject:[[DMRow alloc] initWithTitle:@"Display Settings…" enabled:YES handler:DMCloseThen(^{ MSBDCoreOpenSettingsLink(@"prefs:root=MAC_DESKTOP#DISPLAY_SETTINGS"); })]];   // (Settings > Desktop, at the Displays group: the switch is there)
+    [items addObject:[[DMRow alloc] initWithTitle:@"Display Settings…" enabled:YES handler:DMCloseThen(^{ MSBDCoreOpenSettingsLink(@"prefs:root=MAC_DISPLAYS"); })]];   // (Settings > Displays)
     DMPresentMenu(btn, kDispLabelKey, kDispPillKey, items);
     DMLog([NSString stringWithFormat:@"[display] iPadOS 15 TV desktop's menu opened on the %@'s bar (%@, extended %d)", onTVBar ? @"TV" : @"iPad", line, ext]);
 }
@@ -2319,6 +2331,7 @@ MSBD_INTERNAL BOOL MSBDDisp_DMDispBool(UIScreen *s, const char *part, const char
 MSBD_INTERNAL BOOL MSBDDisp_DMDispBoolForIdentity(id identity, const char *part, const char *key, BOOL ipad) { return DMDispBoolForIdentity(identity, part, key, ipad); }
 MSBD_INTERNAL UIScreen *MSBDDisp_DMDispDesktopScreen(NSString *display, NSArray<UIScreen *> *screens) { return DMDispDesktopScreen(display, screens); }
 MSBD_INTERNAL void MSBDDisp_DMDispInit(void) { DMDispInit(); }
+MSBD_INTERNAL void MSBDDisp_DMDisplayPresentInit(BOOL stock) { DMDisplayPresentInit(stock); }
 MSBD_INTERNAL NSString *MSBDDisp_DMDispKeyOfScreen(UIScreen *s) { return DMDispKeyOfScreen(s); }
 MSBD_INTERNAL void MSBDDisp_DMDispMenuOpen(UIButton *btn) { DMDispMenuOpen(btn); }
 MSBD_INTERNAL BOOL MSBDDisp_DMDispMenuWanted(void) { return DMDispMenuWanted(); }
@@ -2345,6 +2358,10 @@ MSBD_INTERNAL void MSBDDisp_DMMenuSizeTake(UIView *barItem) { DMMenuSizeTake(bar
 MSBD_INTERNAL void MSBDDisp_DMMenuSizeTakeHost(UIView *host) { DMMenuSizeTakeHost(host); }
 MSBD_INTERNAL void MSBDDisp_DMMenuSizeTakeScreen(UIScreen *tv) { DMMenuSizeTakeScreen(tv); }
 MSBD_INTERNAL void MSBDDisp_DMMoreSpaceInit(void) { DMMoreSpaceInit(); }
+MSBD_INTERNAL void MSBDDisp_DMTVTurnPlan(NSString *why) { DMTVTurnPlan(why); }
+#if DEBUG
+MSBD_INTERNAL BOOL MSBDDisp_DMTVTurnTrigger(NSString *cmd) { return DMTVTurnTrigger(cmd); }
+#endif
 MSBD_INTERNAL UIWindow *MSBDDisp_DMSceneLayer(UIScreen *screen, NSString *role, CGFloat level, DMSceneLayerKind kind, void (^gone)(NSArray<UIWindow *> *)) { return DMSceneLayer(screen, role, level, kind, gone); }
 MSBD_INTERNAL UIWindow *MSBDDisp_DMSceneLayerInScene(UIWindowScene *scene, NSString *role, CGFloat level, DMSceneLayerKind kind, void (^gone)(NSArray<UIWindow *> *)) { return DMSceneLayerInScene(scene, role, level, kind, gone); }
 MSBD_INTERNAL UIWindowScene *MSBDDisp_DMSceneLayerSceneOf(UIScreen *screen) { return DMSceneLayerSceneOf(screen); }

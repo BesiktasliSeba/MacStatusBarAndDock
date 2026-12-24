@@ -189,6 +189,18 @@ static void test_L3_launch_refusal_and_join(void) {
     exD.wasForeground = YES; exD.isAdHocOrCoreTrust = YES;
     [join noteProcessExit:exD];
     CHECK([join flushMaturedSilentExitsAt:42.0].count == 0, "L3g: user-initiated quit produces zero crash alerts");
+
+    // Case E (514b): who was ended by dyld is known on both ways, the report's and the silent exit's; nobody else is
+    MSBDPendingExit *exE = [MSBDPendingExit new];
+    exE.pid = 4004; exE.bundleID = @"local.webapp.0123456789abcdef"; exE.appName = @"WebApp";
+    exE.processAge = 0.05; exE.exitTime = 50.0; exE.domain = kMSBDRBSDomainDyld; exE.code = 1;
+    [join noteProcessExit:exE];
+    NSArray<MSBDCrashSummary *> *outE = [join flushMaturedSilentExitsAt:51.0];
+    CHECK(outE.count == 1 && outE[0].byDyld && !outA[0].byDyld && !outB[0].byDyld, "L3h: a silent exit in dyld is marked as dyld's, a refused profile or signature is not");
+    NSDictionary *(^rep)(id) = ^NSDictionary *(id term) { return @{ @"procName": @"WebApp-0123456789abcdef", @"pid": @4004, @"coalitionName": @"local.webapp.0123456789abcdef", @"termination": term }; };
+    CHECK(MSBDCrashReporterSummarizeBody(rep(@{ @"namespace": @"DYLD", @"code": @1, @"reasons": @[@"Library not loaded: @rpath/XUL"] }), nil, nil).byDyld, "L3i: a report whose end was dyld's is marked");
+    CHECK(!MSBDCrashReporterSummarizeBody(rep(@{ @"namespace": @"SIGNAL", @"code": @6 }), nil, nil).byDyld && !MSBDCrashReporterSummarizeBody(rep(@"DYLD"), nil, nil).byDyld
+          && !MSBDCrashReporterSummarizeBody(@{ @"procName": @"X" }, nil, nil).byDyld, "L3j: any other end, an odd or a missing termination is not");
 }
 
 static void test_L4_rate_limiter_and_loop_breaker(void) {

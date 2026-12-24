@@ -796,8 +796,15 @@ MSBD_INTERNAL void MSBDCrashReporterOpen(MSBDCrashSummary *summary, NSString *ip
 }
 
 // ---- Compact Mac Alert Presentation ----
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppWaitsForEngine(NSString *bundleID);   // (514b: MSBDWebAppDock.m)
 static void DMCrashPresentAlert(MSBDCrashSummary *summary, NSString *ipsPath, NSData *ipsData) {
     if (!summary || !gCrashRepOn || DMCrashRepSkipped()) return;
+    // 514b: iPadOS starts apps ahead, a web app too while an update still fetches its engine: dyld ends it at once, and the card named an app that
+    // nobody had opened. Its tap has words of its own; the report stays in the list.
+    if (summary.byDyld && MSBDWebAppWaitsForEngine(summary.bundleID)) {
+        DMLog([NSString stringWithFormat:@"[crashrep] %@: started without its engine: no notice", summary.bundleID]);
+        return;
+    }
     if (!gCrashRateLimiter) gCrashRateLimiter = [MSBDCrashRateLimiter new];
 
     double now = CACurrentMediaTime();

@@ -23,14 +23,14 @@
 
 // The rows' order, as on 15-17's sidebar from top to bottom, in the groups they are in there: SSH, Home Bar, Pointer and Keyboard (the network
 // group, after Bluetooth); Status Bar, Desktop, Windows & Multitasking, Dock (right after General) and Lock Screen (above Home Screen); Optimize
-// Performance and Web Apps (under Accessibility). rank / 100 is the group. NSNotFound: not one of ours.
+// Performance, Web Apps and Displays (under Accessibility; Displays only while a display is connected). rank / 100 is the group. NSNotFound: not one of ours.
 static inline NSInteger MSBDSR18Rank(NSString *ident) {
     static NSDictionary<NSString *, NSNumber *> *ranks;
     static dispatch_once_t once;
     dispatch_once(&once, ^{ ranks = @{
         @"SSH_TOGGLE": @100, @"HOMEBAR_TOGGLE": @110, @"MAC_POINTER": @120, @"MAC_KEYBOARD": @130,
         MSBD_SR18_STATUS_BAR: @200, @"MAC_DESKTOP": @210, @"MAC_WINDOWS": @220, MSBD_SR18_DOCK: @230, @"MAC_LOCK_SCREEN": @240,
-        @"MAC_OPTIMIZE_PERFORMANCE": @300, @"MAC_WEB_APPS": @310,
+        @"MAC_OPTIMIZE_PERFORMANCE": @300, @"MAC_WEB_APPS": @310, @"MAC_DISPLAYS": @320,
     }; });
     NSNumber *r = [ident isKindOfClass:[NSString class]] ? ranks[ident] : nil;
     return r ? r.integerValue : NSNotFound;
@@ -38,7 +38,7 @@ static inline NSInteger MSBDSR18Rank(NSString *ident) {
 static inline NSInteger MSBDSR18Group(NSString *ident) { NSInteger r = MSBDSR18Rank(ident); return r == NSNotFound ? NSNotFound : r / 100; }
 // Every page row's identifier (a row that opens a page of ours; SSH and Home Bar are switches).
 static inline NSArray<NSString *> *MSBDSR18PageIDs(void) {
-    return @[@"MAC_POINTER", @"MAC_KEYBOARD", MSBD_SR18_STATUS_BAR, @"MAC_DESKTOP", @"MAC_WINDOWS", MSBD_SR18_DOCK, @"MAC_LOCK_SCREEN", @"MAC_OPTIMIZE_PERFORMANCE", @"MAC_WEB_APPS"];
+    return @[@"MAC_POINTER", @"MAC_KEYBOARD", MSBD_SR18_STATUS_BAR, @"MAC_DESKTOP", @"MAC_WINDOWS", MSBD_SR18_DOCK, @"MAC_LOCK_SCREEN", @"MAC_OPTIMIZE_PERFORMANCE", @"MAC_WEB_APPS", @"MAC_DISPLAYS"];
 }
 // Identifiers in sidebar order (unknown ones dropped, each once).
 static inline NSArray<NSString *> *MSBDSR18Order(NSArray<NSString *> *idents) {

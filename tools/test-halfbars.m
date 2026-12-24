@@ -5,6 +5,9 @@
 //     and then no bar on the screen showed one: after the halves changed places, and over the app behind a Slide Over window.
 //  T  DMTitlesKeepClear with the real DMDotsNotchFor: a bar without the time keeps no title over iPadOS's dots or status icons, and has them back
 //     where there is room.
+//  W  DMLayoutWithoutClock: the bar that was the first half has status icons after the halves changed places, and our Wi-Fi, VPN and SSH icons show
+//     beside them. Until 1.9.4 they stayed hidden, as the first half's layout had left them, and iPadOS's own Wi-Fi item is left out of our bars.
+//     In a narrow half none of them lies on the dots, and none that is tapped in the dots' touch area.
 //  E  common/DotsNotch.h MSBDNotchDateEnd with common/BarEnds.h: the date gives way where the right end would lie over the dots.
 #import <Foundation/Foundation.h>
 #import <CoreGraphics/CoreGraphics.h>
@@ -36,6 +39,12 @@ static void Expect(BOOL ok, NSString *what) { if (!ok) fails++; printf("%s  %s\n
 @property (nonatomic) CGRect bounds, frame;
 @property (nonatomic) CGPoint at;   // (its top left corner on the screen)
 @property (nonatomic, strong) UIWindow *window;
+@property (nonatomic) CGAffineTransform transform;
++ (void)animateWithDuration:(double)d delay:(double)w options:(NSUInteger)o animations:(void (^)(void))a completion:(void (^)(BOOL))c;
+- (CGPoint)center;
+- (CGRect)convertRect:(CGRect)r toView:(UIView *)v;
+- (CGPoint)convertPoint:(CGPoint)p toView:(UIView *)v;
+- (void)bringSubviewToFront:(UIView *)v;
 - (void)setNeedsLayout;
 - (CGRect)convertRect:(CGRect)r toCoordinateSpace:(HBSpace *)s;
 - (CGRect)convertRect:(CGRect)r fromCoordinateSpace:(HBSpace *)s;
@@ -43,7 +52,12 @@ static void Expect(BOOL ok, NSString *what) { if (!ok) fails++; printf("%s  %s\n
 @end
 @interface UIWindow : UIView @property (nonatomic, strong) UIScreen *screen; @end
 @implementation UIView
-- (instancetype)init { if ((self = [super init])) { _layer = [CALayer new]; self.alpha = 1.0; } return self; }
+- (instancetype)init { if ((self = [super init])) { _layer = [CALayer new]; self.alpha = 1.0; _transform = CGAffineTransformIdentity; } return self; }
++ (void)animateWithDuration:(double)d delay:(double)w options:(NSUInteger)o animations:(void (^)(void))a completion:(void (^)(BOOL))c { a(); }
+- (CGPoint)center { return CGPointMake(CGRectGetMidX(_frame), CGRectGetMidY(_frame)); }
+- (CGRect)convertRect:(CGRect)r toView:(UIView *)v { return CGRectOffset(r, _frame.origin.x + _transform.tx, _frame.origin.y); }   // (a region's items, in its bar)
+- (CGPoint)convertPoint:(CGPoint)p toView:(UIView *)v { return CGPointMake(p.x + _frame.origin.x + _transform.tx, p.y + _frame.origin.y); }
+- (void)bringSubviewToFront:(UIView *)v {}
 - (void)setAlpha:(CGFloat)a { _alpha = a; _layer.opacity = (float)a; }
 - (void)setNeedsLayout { _needsLayout = YES; }
 - (CGRect)convertRect:(CGRect)r toCoordinateSpace:(HBSpace *)s { return CGRectOffset(r, _at.x, _at.y); }
@@ -51,6 +65,13 @@ static void Expect(BOOL ok, NSString *what) { if (!ok) fails++; printf("%s  %s\n
 - (CGPoint)convertPoint:(CGPoint)p fromCoordinateSpace:(HBSpace *)s { return CGPointMake(p.x - _at.x, p.y - _at.y); }
 @end
 @implementation UIWindow @end
+#define UIViewAnimationOptionBeginFromCurrentState 0
+@interface UIImage : NSObject @property (nonatomic) CGSize size; @end
+@implementation UIImage @end
+@interface UIImageView : UIView @property (nonatomic, strong) UIImage *image; @end
+@implementation UIImageView @end
+typedef UIView UIButton;
+typedef NSObject UIColor;
 @interface SBTopAffordanceDotsView : UIView @end
 @implementation SBTopAffordanceDotsView @end
 @interface CADisplayLink : NSObject
@@ -88,6 +109,33 @@ static UIView *DMLeadingContainer(UIView *fg) { return objc_getAssociatedObject(
 static UIView *DMFirstStringView(UIView *c) { return objc_getAssociatedObject(c, kTimeKey); }
 static CGRect DMBarRect(UIView *fg, BOOL rtl, CGRect r) { if (rtl) r.origin.x = fg.bounds.size.width - CGRectGetMaxX(r); return r; }
 #define MSBD_MENU_BAR_SHARED static
+KEY(kLogoKey) KEY(kBarLookLockedKey) KEY(kClockButtonKey) KEY(kSpotLockHidKey) KEY(kTrailShiftKey) KEY(kPill16KBIconKey) KEY(kPill16KBButtonKey) KEY(kPill16MicIconKey) KEY(kPill16MicButtonKey)
+KEY(kWiFiIconKey) KEY(kWiFiButtonKey) KEY(kVPNIconKey) KEY(kVPNButtonKey) KEY(kSSHIconKey) KEY(kSSHButtonKey) KEY(kMuteIconKey)
+static BOOL gWiFiMenuOn = YES, gVPNActive = NO, gSSHActive = NO, gMuted = NO;
+static void DMShowTimeProxy(UIView *fg, BOOL on) {}
+static BOOL DMBarRTL(UIView *fg) { return fg.rtl; }
+static CGFloat DMBarItemScale(UIView *fg) { return 1.0; }
+static CGFloat DMBarCopyHeight(UIView *fg) { return fg.bounds.size.height; }
+static void DMBattLockLayout(UIView *fg) {}
+static void DMAirPodsLockLayout(UIView *fg) {}
+static void DMLAHidePills(UIView *fg) {}
+static void DMReadRingerState(void) {}
+static UIImageView *DMMuteIcon(UIView *fg, CGFloat k) { return objc_getAssociatedObject(fg, kMuteIconKey); }
+static BOOL DMMuteIconWanted(void) { return gMuted; }
+static UIColor *DMBarItemColor(UIView *fg, UIView *time) { return nil; }
+static void DMApplyBarItemColor(UIView *fg, UIColor *c, BOOL time) {}
+static CGFloat DMBarLead(UIView *fg, BOOL rtl, CGRect r) { return DMBarRect(fg, rtl, r).origin.x; }
+static CGRect DMBarSnapRect(UIView *fg, BOOL rtl, CGRect r) { r = DMBarRect(fg, rtl, r); r.origin.y = round(r.origin.y); return r; }
+static CGFloat DMBarShiftOf(BOOL rtl, CGAffineTransform t) { return rtl ? -t.tx : t.tx; }
+static CGAffineTransform DMBarShift(BOOL rtl, CGFloat x) { return CGAffineTransformMakeTranslation(rtl ? -x : x, 0); }
+#define MSBD_BAR_TOP(bar, y) round(y)
+static void DMWiFiRefreshIcon(UIView *fg) {}
+static CGFloat DMWiFiLayoutIcon(UIView *fg, CGFloat left, CGFloat midY, CGFloat k) {   // (MSBDSystemMenus.m's: 14 x 10 pt here)
+    UIView *i = objc_getAssociatedObject(fg, kWiFiIconKey), *b = objc_getAssociatedObject(fg, kWiFiButtonKey);
+    if (!gWiFiMenuOn || left == CGFLOAT_MAX) { i.hidden = b.hidden = YES; return left; }
+    left -= 8.0 * k + 14; i.frame = DMBarSnapRect(fg, fg.rtl, CGRectMake(left, midY - 5, 14, 10)); b.frame = DMBarRect(fg, fg.rtl, CGRectMake(left - 6 * k, 0, 14 + 12 * k, 24));
+    i.hidden = b.hidden = NO; return left;
+}
 #include "halfbars-gen.h"
 
 // ---- H: the clock ----
@@ -158,6 +206,14 @@ static NSArray *Triples(void) { static NSArray *a; return a ?: (a = @[ @[[NSValu
     @[[NSValue valueWithPointer:&gAMLabelKeys[0]], [NSValue valueWithPointer:&gAMButtonKeys[0]], [NSValue valueWithPointer:&gAMPillKeys[0]]],
     @[[NSValue valueWithPointer:kGoLabelKey], [NSValue valueWithPointer:kGoButtonKey], [NSValue valueWithPointer:kGoPillKey]] ]); }
 static UIView *Part(UIView *fg, int title, int part) { return objc_getAssociatedObject(fg, [Triples()[title][part] pointerValue]); }
+// An app's dots, `dots` from the leading end of a bar w wide at `at`.
+static void Dots(double w, CGPoint at, double dots, BOOL rtl) {
+    UIView *aff = [UIView new]; SBTopAffordanceDotsView *d = [SBTopAffordanceDotsView new];
+    d.superview = aff; aff.subviews = @[d]; d.window = aff.window = [UIWindow new]; d.window.screen = [UIScreen mainScreen];
+    d.bounds = CGRectMake(0, 0, 30, 6); d.at = CGPointMake(at.x + (rtl ? w - dots : dots) - 15, at.y + 11);
+    if (!gDotsViews) gDotsViews = [NSHashTable hashTableWithOptions:NSHashTableStrongMemory | NSPointerFunctionsObjectPointerPersonality];
+    [gDotsViews addObject:aff];
+}
 // A bar w wide at `at` with the four titles where a wide bar had them (starts; leading coordinates), its app's dots at `dots` from its leading end.
 static UIView *TitleBar(double w, CGPoint at, const double *x, const double *tw, double dots, BOOL rtl) {
     UIView *fg = [UIView new]; fg.bounds = CGRectMake(0, 0, w, 24); fg.at = at;
@@ -168,13 +224,7 @@ static UIView *TitleBar(double w, CGPoint at, const double *x, const double *tw,
         objc_setAssociatedObject(fg, [Triples()[i][p] pointerValue], v, OBJC_ASSOCIATION_RETAIN);
     }
     { UIView *w1 = [UIView new]; w1.superview = fg; w1.hidden = YES; w1.frame = CGRectMake(20, 3, 30, 18); objc_setAssociatedObject(fg, kWinLabelKey, w1, OBJC_ASSOCIATION_RETAIN); }   // (a title not in use)
-    if (!gDotsViews) gDotsViews = [NSHashTable hashTableWithOptions:NSHashTableStrongMemory | NSPointerFunctionsObjectPointerPersonality];
-    if (dots > 0) {
-        UIView *aff = [UIView new]; SBTopAffordanceDotsView *d = [SBTopAffordanceDotsView new];
-        d.superview = aff; aff.subviews = @[d]; d.window = aff.window = [UIWindow new]; d.window.screen = [UIScreen mainScreen];
-        d.bounds = CGRectMake(0, 0, 30, 6); d.at = CGPointMake(at.x + (rtl ? w - dots : dots) - 15, at.y + 11);
-        [gDotsViews addObject:aff];
-    }
+    if (dots > 0) Dots(w, at, dots, rtl);
     return fg;
 }
 static NSString *Shown(UIView *fg) {
@@ -221,6 +271,84 @@ static void TitleChecks(void) {
     gDotsViews = nil;
 }
 
+// ---- W: our icons beside the status icons of a bar without the time ----
+static UIImageView *Icon(UIView *fg, const void *ik, const void *bk, double w, double h, CGRect at, BOOL shown) {
+    UIImageView *i = [UIImageView new]; i.image = [UIImage new]; i.image.size = CGSizeMake(w, h); i.frame = at; i.hidden = !shown;
+    objc_setAssociatedObject(fg, ik, i, OBJC_ASSOCIATION_RETAIN);
+    if (bk) { UIView *b = [UIView new]; b.frame = CGRectInset(at, -6, 0); b.hidden = !shown; objc_setAssociatedObject(fg, bk, b, OBJC_ASSOCIATION_RETAIN); }
+    return i;
+}
+static const void *const kOwn[4][2] = { { &kWiFiIconKey, &kWiFiButtonKey }, { &kVPNIconKey, &kVPNButtonKey }, { &kMuteIconKey, NULL }, { &kSSHIconKey, &kSSHButtonKey } };
+static UIView *Own(UIView *fg, int i, int part) { return kOwn[i][part] ? objc_getAssociatedObject(fg, *(const void *const *)kOwn[i][part]) : nil; }
+// A half w wide with status icons from `icons` on (leading; < 0: a region whose items do not show) and no time; ours as they were left (shown or hidden).
+static UIView *IconBar(double w, double icons, BOOL rtl, BOOL shown) {
+    UIView *fg = [UIView new]; fg.bounds = CGRectMake(0, 0, w, 24); fg.rtl = rtl; fg.window = [UIWindow new]; fg.window.screen = [UIScreen mainScreen];
+    UIView *region = [UIView new], *batt = [UIView new], *air = [UIView new]; double lead = icons < 0 ? 400 : icons, rw = w - 10 - lead;
+    region.frame = DMBarRect(fg, rtl, CGRectMake(lead, 0, rw, 24)); region.bounds = CGRectMake(0, 0, rw, 24);
+    batt.frame = CGRectMake(rtl ? 0 : rw - 25, 6, 25, 12); air.frame = CGRectMake(rtl ? rw - 16 : 0, 5, 16, 14); batt.bounds = CGRectMake(0, 0, 25, 12); air.bounds = CGRectMake(0, 0, 16, 14);
+    batt.hidden = air.hidden = icons < 0; region.subviews = @[batt, air]; fg.subviews = @[region];
+    CGRect old = shown ? DMBarRect(fg, rtl, CGRectMake(120, 7, 14, 10)) : CGRectZero;
+    Icon(fg, kWiFiIconKey, kWiFiButtonKey, 14, 10, old, shown); Icon(fg, kVPNIconKey, kVPNButtonKey, 22, 12, old, shown && gVPNActive);
+    Icon(fg, kSSHIconKey, kSSHButtonKey, 17, 14, old, shown && gSSHActive); Icon(fg, kMuteIconKey, NULL, 12, 12, old, NO);
+    objc_setAssociatedObject(fg, kLogoKey, @YES, OBJC_ASSOCIATION_RETAIN);
+    return fg;
+}
+static NSString *IconsNow(UIView *fg) {   // ("wifi vpn mute ssh" as far as they show, from the status icons on; a place that lies on another or a button away from its icon is said)
+    NSMutableArray *a = [NSMutableArray array]; const char *n[] = { "wifi", "vpn", "mute", "ssh" }; double end = fg.bounds.size.width;
+    for (UIView *s in fg.subviews[0].subviews) if (!s.hidden) end = MIN(end, DMBarLead(fg, fg.rtl, [fg.subviews[0] convertRect:s.frame toView:fg]));
+    for (int i = 0; i < 4; i++) {
+        UIView *v = Own(fg, i, 0), *b = Own(fg, i, 1);
+        if (b && v.hidden != b.hidden) return @"an icon and its button do not agree";
+        if (v.hidden) continue;
+        CGRect r = DMBarRect(fg, fg.rtl, v.frame), br = DMBarRect(fg, fg.rtl, b.frame);
+        if (r.size.width < 1 || CGRectGetMaxX(r) > end - 7.5 || CGRectGetMaxX(r) < end - 40 || fabs(CGRectGetMidY(r) - 12) > 1) return [NSString stringWithFormat:@"%s at %.0f, the next begins at %.0f", n[i], r.origin.x, end];
+        if (b && (fabs(CGRectGetMidX(br) - CGRectGetMidX(r)) > 0.5 || br.size.width < r.size.width + 11)) return @"a button beside its icon";
+        end = r.origin.x; [a addObject:@(n[i])];
+    }
+    return [a componentsJoinedByString:@" "];
+}
+static void I(NSString *what, UIView *fg, NSString *want) { NSString *s = IconsNow(fg); Expect([s isEqualToString:want], [NSString stringWithFormat:@"%@: \"%@\"%@", what, s, [s isEqualToString:want] ? @"" : [NSString stringWithFormat:@", expected \"%@\"", want]]); }
+static void IconChecks(void) {
+    for (int rtl = 0; rtl < 2; rtl++) {
+        NSString *r = rtl ? @", right to left" : @"";
+        gSSHActive = YES; gVPNActive = NO;
+        UIView *fg = IconBar(592, 520, rtl, NO); DMLayoutWithoutClock(fg);
+        I([@"W1 the halves changed places, this bar has the status icons now: ours show" stringByAppendingString:r], fg, @"wifi ssh");
+        DMLayoutWithoutClock(fg); I([@"W1 and at its next layout" stringByAppendingString:r], fg, @"wifi ssh");
+        gVPNActive = YES; DMLayoutWithoutClock(fg); I([@"W2 a VPN connects while the bar stands so" stringByAppendingString:r], fg, @"wifi vpn ssh");
+        gSSHActive = NO; DMLayoutWithoutClock(fg); I([@"W2 the SSH session ends" stringByAppendingString:r], fg, @"wifi vpn");
+        gWiFiMenuOn = NO; DMLayoutWithoutClock(fg); I([@"W3 the Wi-Fi Menu is switched off" stringByAppendingString:r], fg, @"vpn");
+        gWiFiMenuOn = YES; gSSHActive = YES;
+        fg = IconBar(592, -1, rtl, YES); DMLayoutWithoutClock(fg);
+        I([@"W4 a bar whose status icons do not show: ours have no place" stringByAppendingString:r], fg, @"");
+        gVPNActive = NO; gMuted = YES;
+        fg = IconBar(320, 228, rtl, NO); DMLayoutWithoutClock(fg); UIView *region = fg.subviews[0]; fg.subviews = @[];
+        BOOL had = !Own(fg, 0, 0).hidden && !Own(fg, 2, 0).hidden && !Own(fg, 3, 0).hidden, laid = DMLayoutWithoutClock(fg); fg.subviews = @[region];
+        Expect(had && !laid, @"W10 the half becomes a Slide Over window, a bar without that region"); I([@"W10 none of our icons on their own there" stringByAppendingString:r], fg, @"");
+        fg = IconBar(1024, 900, rtl, YES); fg.subviews = @[]; gLocked = YES; DMLayoutWithoutClock(fg);
+        Expect(!Own(fg, 0, 0).hidden && !Own(fg, 3, 0).hidden, [@"W10 locked, no region at this moment: left alone, as before" stringByAppendingString:r]); gLocked = NO; gMuted = NO;
+        gLocked = YES;
+        fg = IconBar(1024, 900, rtl, NO); DMLayoutWithoutClock(fg); I([@"W5 locked: an icon that was away stays away, as before" stringByAppendingString:r], fg, @"");
+        fg = IconBar(1024, 900, rtl, YES); DMLayoutWithoutClock(fg); I([@"W5 locked: those that show close up, as before" stringByAppendingString:r], fg, @"wifi ssh");
+        gLocked = NO;
+        gMuted = YES; gDotsViews = nil; Dots(320, CGPointZero, 160, rtl);   // (the narrow half of a 768 pt iPad, the dots' touch area to 196)
+        fg = IconBar(320, 228, rtl, NO); DMLayoutWithoutClock(fg);
+        I([@"W8 a narrow half: the SSH icon would lie on the dots" stringByAppendingString:r], fg, @"wifi mute");
+        gVPNActive = YES; DMLayoutWithoutClock(fg); I([@"W8 with a VPN: its icon would reach into the dots' touch area, the mute icon has room" stringByAppendingString:r], fg, @"wifi mute");
+        gVPNActive = NO; fg = IconBar(320, 206, rtl, NO); DMLayoutWithoutClock(fg);
+        I([@"W9 one status icon more: no Wi-Fi in the touch area" stringByAppendingString:r], fg, @"mute");
+        fg = IconBar(320, 190, rtl, NO); DMLayoutWithoutClock(fg);
+        I([@"W9 two more: nothing of ours on the dots" stringByAppendingString:r], fg, @"");
+        gDotsViews = nil; fg = IconBar(320, 228, rtl, NO); DMLayoutWithoutClock(fg);
+        I([@"W8 no dots in the bar: every icon" stringByAppendingString:r], fg, @"wifi mute ssh"); gMuted = NO;
+        fg = IconBar(1024, 900, rtl, NO); objc_setAssociatedObject(fg, kBarLookLockedKey, @YES, OBJC_ASSOCIATION_RETAIN); DMLayoutWithoutClock(fg);
+        I([@"W6 just unlocked, the locked look until the clock is back: as before" stringByAppendingString:r], fg, @"");
+        fg = IconBar(592, 520, rtl, NO); objc_setAssociatedObject(fg, kLogoKey, nil, OBJC_ASSOCIATION_RETAIN); DMLayoutWithoutClock(fg);
+        I([@"W7 a bar that is not ours has iPadOS's own Wi-Fi item: no second one" stringByAppendingString:r], fg, @"");
+    }
+    gSSHActive = NO;
+}
+
 // ---- E: the date and the dots in a narrow half that has the clock ----
 static BOOL DateAfter(double w, double timeW, double dateW, double dots, BOOL shown) {   // (as -dm_layoutLogoBody asks; the right end: Search, Control Center, date, time)
     MSBDNotch z = { 0 }; if (dots > 0) MSBDNotchAdd(&z, dots, 15, kTitleGap);
@@ -243,7 +371,7 @@ static void DateChecks(void) {
 }
 
 int main(void) { @autoreleasepool {
-    ClockChecks(); TitleChecks(); DateChecks();
+    ClockChecks(); TitleChecks(); IconChecks(); DateChecks();
     printf(fails ? "%d check(s) failed\n" : "all checks pass\n", fails);
     return fails > 97 ? 97 : fails;
 } }

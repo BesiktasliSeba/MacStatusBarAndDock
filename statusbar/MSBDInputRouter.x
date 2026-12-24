@@ -819,6 +819,7 @@ static void DMMacPointerProcessCheck(void) {
     }
 }
 static BOOL gDMPointerPrefsStale = YES;
+extern __attribute__((visibility("hidden"))) void MSBDDisp_DMTVTurnPlan(NSString *why);   // (MSBDDisplayRegistry.h, TVTurn.h)
 static void DMPointerBridgeTick(void) {
     static int tConfig, tOrient, tHide; static uint64_t lastConfig = UINT64_MAX, lastOrient = UINT64_MAX, lastHide = UINT64_MAX;
     if (!tConfig) { notify_register_check("com.besiktasliseba.macpointer.config", &tConfig); notify_register_check("com.besiktasliseba.macpointer.orient", &tOrient); notify_register_check("com.besiktasliseba.macpointer.hide", &tHide); }
@@ -857,7 +858,7 @@ static void DMPointerBridgeTick(void) {
     uint64_t hide = (hideInVM && [front isEqualToString:@"com.mac.virtual"]) ? 1 : 0;
     BOOL changed = NO;
     if (config != lastConfig) { lastConfig = config; notify_set_state(tConfig, config); changed = YES; }
-    if (orient != lastOrient && orient >= 1 && orient <= 4) { lastOrient = orient; notify_set_state(tOrient, orient); changed = YES; }
+    if (orient != lastOrient && orient >= 1 && orient <= 4) { lastOrient = orient; notify_set_state(tOrient, orient); changed = YES; MSBDDisp_DMTVTurnPlan(@"the iPad turned"); }   // (a turned display's pointer: TVTurn.h)
     if (hide != lastHide) { lastHide = hide; notify_set_state(tHide, hide); changed = YES; }
     if (changed) notify_post("com.besiktasliseba.macpointer.changed");
     static CFTimeInterval lastDeviceCheck = -10;
@@ -3501,7 +3502,7 @@ static BOOL DMRunCommandQNow(void) {
         [nw close];
         return YES;
     }
-    SBApplication *app = DMActiveApp();
+    SBApplication *app = MSBDQuitAppInUse(DMActiveApp());
     if (!app || DMQuitAppIsExcluded(app)) return NO;
     if (now - lastAt < 0.25) return YES;
     lastAt = now;
@@ -3512,8 +3513,7 @@ static BOOL DMSpringBoardTakesCmdQPresses(NSSet<UIPress *> *presses) {
     if (DMQuitCommandTabVisible()) return NO;
     for (UIPress *p in presses) {
         if (!p.key) continue;
-        SBApplication *fg = DMActiveApp();
-        if (!DMNativeActiveApp() && DMQuitAppIsExcluded(fg)) continue;
+        if (!DMNativeActiveApp() && DMQuitAppIsExcluded(MSBDQuitAppInUse(DMActiveApp()))) continue;
         bool yours = MSBDKCYoursTakes(&gKCYours, kMSBDQuitHIDQ, kMSBDModCommand);
         if (MSBDQuitCmdQMatches((long)p.key.keyCode, p.key.charactersIgnoringModifiers.UTF8String, (unsigned long long)p.key.modifierFlags, yours, DMCSRecording())) {
             if (gOverlay) DMOverlayEscape(nil);
@@ -3540,7 +3540,7 @@ static void DMQuitInstallCmdQShortcut(void) {
     notify_register_dispatch(kMSBDQuitFromAppNote, &fromAppTok, dispatch_get_main_queue(), ^(int t) {
         if (!DMHardwareKeyboardAttached() && !DMTestFlag("/tmp/macstatusbar-debug")) return;
         if (DMQuitCommandTabVisible()) return;
-        SBApplication *fg = DMActiveApp();
+        SBApplication *fg = MSBDQuitAppInUse(DMActiveApp());
 #if MSBD_EXT15
         if (DM_EXT15 && MSBExt15KeyApp().length) {} else   // (typed in a window on the iPadOS 15 TV desktop: the app in front on the iPad has no say)
 #endif

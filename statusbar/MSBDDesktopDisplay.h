@@ -877,6 +877,13 @@ MSBD_INTERNAL BOOL MSBDDisplayDesktopClick(CGPoint p, long mods, BOOL onDesktop)
     [dd dd_click:p mods:mods];
     return YES;
 }
+// VoiceOver and the other assistive features use a note there (its -accessibilityActivate): only the iPad's desktop was asked, so nothing happened. As with
+// a click on it the desktop is that display's active thing with the keyboard first: while its app still is, the display ends the typing at its next look.
+static BOOL MSBDDisplayDesktopNoteActivate(UIView *v) {
+    DMDisplayDesktop *dd = gDisplayDesk;
+    if (!dd || ![v isKindOfClass:[DMNoteView class]] || dd->_notes.views[((DMNoteView *)v).noteId ?: @""] != v || !v.window) return NO;
+    return MSBDDeskTake(@"a note there was used by an assistive feature") && [dd dm_noteAXActivate:v];
+}
 MSBD_INTERNAL BOOL MSBDDisplayDesktopMenu(CGPoint p) { if (!gDisplayDesk) return NO; [gDisplayDesk dd_menu:p]; return YES; }
 MSBD_INTERNAL BOOL MSBDDisplayDesktopPress(CGPoint p, long mods) { return gDisplayDesk && [gDisplayDesk dd_press:p mods:mods]; }
 MSBD_INTERNAL void MSBDDisplayDesktopDrag(CGPoint p) { [gDisplayDesk dd_drag:p]; }
@@ -928,6 +935,14 @@ static void MSBDDisplayDesktopDebug(NSString *arg) {
         MSBDDisplayWinDebug(NO);
     } else if ([what isEqualToString:@"closewins"]) {   // closewins: the test's windows close, also the ones that came over to the iPad
         MSBDDisplayWinDebug(YES);
+    } else if ([what isEqualToString:@"note"] && q.count > 2) {   // note,<x>,<y>: New Sticky Note there, not typed in any more
+        if (dd) { [dd dm_noteNewAt:[dd dm_screen:CGPointMake([q[1] doubleValue] / k, [q[2] doubleValue] / k)]]; [dd dm_noteEnd:@"desk_display:note"]; }
+    } else if ([what isEqualToString:@"use"]) {   // use: the newest test note there used as VoiceOver does, and what is typed in 0.1 s, 0.5 s and 2 s later
+        DMNoteView *v = nil;
+        for (NSDictionary *e in dd ? [dd dm_noteOwn] : @[]) if (![e[@"text"] length] || [e[@"text"] hasPrefix:@"MSB-TEST"]) v = dd->_notes.views[e[@"id"]];
+        BOOL done = [v accessibilityActivate];
+        DMLog([NSString stringWithFormat:@"[desktop] test display note used without a click: %@ (typing %d)", !v ? @"no test note" : done ? @"done" : @"nothing done", MSBDDisplayDesktopTyping()]);
+        for (NSNumber *s in @[@0.1, @0.5, @2.0]) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(s.doubleValue * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMLog([NSString stringWithFormat:@"[desktop] ... %@ s later: typing %d", s, MSBDDisplayDesktopTyping()]); });
     } else if ([what isEqualToString:@"purge"]) {   // purge: the test notes that live on a display go (as desk_note:purge for the iPad's)
         NSUInteger n = 0;
         for (NSMutableDictionary *e in [gNotes copy]) if (MSBDTVDeskNoteDisplay(e) && ([e[@"text"] hasPrefix:@"MSB-TEST"] || ![e[@"text"] length])) {

@@ -224,8 +224,8 @@ static unsigned long DMDispGetUnsigned(id o, const char *name) {
 // What a screen's display reads like (common/DisplayPrefs.h MSBDDispFingerprint), from the CADisplay it stands for: its route, its name (the EDID
 // product name, else the configuration's, as the registry's name is first read), its preferred mode, how many modes it lists and whether it is
 // overscanned. nil when any of them was not read, or it lists one mode.
-__attribute__((noinline)) static NSString *DMDispFingerprintOf(UIScreen *s) {
-    id cfg = MSBDDispConfigOfScreen(s), cad = MSBDDispCADisplayOfConfig(cfg);
+__attribute__((noinline)) static NSString *DMDispFingerprintOfConfig(id cfg) {   // (Rotation asks before there is a screen: TVTurn.h)
+    id cad = MSBDDispCADisplayOfConfig(cfg);
     if (!cad) return nil;
     NSString *name = MSBDDispStr(MSBDDispGet(cad, "productName")) ?: MSBDDispStr(MSBDDispGet(cfg, "name"));
     id pref = MSBDDispGet(cad, "preferredMode"), modes = MSBDDispGet(cad, "availableModes");
@@ -234,6 +234,7 @@ __attribute__((noinline)) static NSString *DMDispFingerprintOf(UIScreen *s) {
                                    DMDispGetUnsigned(pref, "height"), [modes isKindOfClass:[NSArray class]] ? (unsigned long)[(NSArray *)modes count] : 0, MSBDDispGetBool(cad, "isOverscanned"));
     return n ? @(fp) : nil;
 }
+__attribute__((noinline)) static NSString *DMDispFingerprintOf(UIScreen *s) { return DMDispFingerprintOfConfig(MSBDDispConfigOfScreen(s)); }
 // The display key of a screen read with the id `read` (only with the master switch on, DMDispKeyOfScreen): itself when a remembered display has it;
 // else the display it was taken for before (the registry's "ids"); else the one remembered display not connected now with its fingerprint
 // (MSBDDispRelinkPick: none, or two or more, and it is a new display), which the next registry update writes into that display's ids; else itself.
@@ -277,6 +278,14 @@ __attribute__((noinline)) static UIScreen *DMDispDesktopScreen(NSString *display
     } @catch (NSException *e) {}
     return first;
 }
+#include "MirrorTurn.h"
+#if defined(MSBD_DISP_MODULE_TU) && MSBD_TV_TURN
+static void DMTVTurnFollow(NSString *why); static void DMTVTurnInit(void); static BOOL DMTVTurnFits(void);   // (Rotation for an extended display: TVTurn.h, after the parts it needs)
+#else
+#define DMTVTurnFollow(why) ((void)0)
+#define DMTVTurnInit() ((void)0)
+#define DMTVTurnFits() NO
+#endif
 // What is known of a connected display now (name: the EDID product name, else the configuration's; SpringBoard's own name follows,
 // DMDispAskNames). Only what was read is written.
 static NSMutableDictionary *DMDispInfoNow(NSString *display, NSArray<UIScreen *> *screens) {
@@ -302,6 +311,7 @@ static NSMutableDictionary *DMDispInfoNow(NSString *display, NSArray<UIScreen *>
             if ([sc isKindOfClass:[UIWindowScene class]] && ((UIWindowScene *)sc).screen == s) desktop = YES;
     } @catch (NSException *e) {}
     info[@"desktop"] = @(desktop);
+    if (desktop && DMTVTurnFits()) info[@"rotates"] = @YES;   // (Settings: the Rotation row can be used here)
     return info;
 }
 static id gDMDispNameClient;   // (SpringBoard's own client of its external display service, kept while an answer is pending)
@@ -323,7 +333,7 @@ static void DMDispAskNames(void) {
                 for (id i in list) {
                     NSString *ident = MSBDDispStr(MSBDDispGet(i, "identifier")), *name = MSBDDispStr(MSBDDispGet(i, "displayName"));
                     char key[96];
-                    if (!ident || !name || MSBDDispKeyFrom(0, ident.UTF8String, NULL, key, sizeof key) != kMSBDDispKeyId) continue;
+                    if (!ident || !name || MSBDDispInnerName(name.UTF8String) || MSBDDispKeyFrom(0, ident.UTF8String, NULL, key, sizeof key) != kMSBDDispKeyId) continue;
                     NSString *d = DMDispRelinkedTo(@(key));   // (B4: Apple lists the id the display has now)
                     if (![gDMDispConnected containsObject:d]) continue;
                     NSString *ik = [d stringByAppendingString:@MSBD_DISP_INFO_SUFFIX];
@@ -365,6 +375,7 @@ static NSSet<NSString *> *DMDispMSWOwn(void) {
 static BOOL DMDispHasOwn(NSDictionary *all, NSString *display, NSSet<NSString *> *mswOwn) {
     char flat[MSBD_DISP_FLAT_MAX + 1];
     if (MSBDDispStoreHasOwn(all, display) || [mswOwn containsObject:display]) return YES;
+    if (MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, "disp", MSBD_TV_TURN_KEY) && all[@(flat)]) return YES;   // (the way it stands)
     return MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, "disp", MSBD_DISP_SCALE_PENDING_KEY) && all[@(flat)] != nil;
 }
 // B4: a display's ids (its info's "ids") with the ones taken for it now, each once, the newest last, at most MSBD_DISP_IDS_MAX (the oldest go); nil
@@ -423,7 +434,8 @@ __attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {
     for (NSString *d in now) {
         NSDictionary *old = infos[d];
         NSMutableDictionary *info = DMDispInfoNow(d, screens);
-        if ([old[@"name"] isKindOfClass:[NSString class]]) info[@"name"] = old[@"name"];   // (SpringBoard's own name, once known, stays)
+        NSString *was = [old[@"name"] isKindOfClass:[NSString class]] ? old[@"name"] : nil;
+        if (was && !MSBDDispInnerName(was.UTF8String)) info[@"name"] = was;   // (SpringBoard's own name, once known, stays; an inner one kept by an older build goes)
         for (NSString *f in @[@"scales", @"scaleNow", @"scaleNames", @"overscan"]) if (old[f]) info[f] = old[f];   // (More Space's reading, MoreSpace.h: read again after a connect)
         // (B4: its fingerprint as first read, kept; the ids taken for it, the newest last)
         NSString *fp = [old[@MSBD_DISP_FP_KEY] isKindOfClass:[NSString class]] ? old[@MSBD_DISP_FP_KEY] : DMDispFingerprintOf(DMDispDesktopScreen(d, screens));
@@ -482,6 +494,8 @@ __attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {
     if (changed || write.count) DMLog([NSString stringWithFormat:@"[dispprefs] %@: connected %@; %lu written, %lu removed", why, now.count ? [now componentsJoinedByString:@", "] : @"none", (unsigned long)write.count, (unsigned long)remove.count]);
     if (changed && now.count) DMDispAskNames();
     MSBD_DISP_DESK_SYNC(why);
+    DMMirrorTurnFollow(why);
+    DMTVTurnFollow(why);
 }
 // Connect and disconnect come as several notes (the TV's three screens one by one): one update 0.6 s after the last.
 static void DMDispScheduleUpdate(NSString *why) {
@@ -514,6 +528,10 @@ static void DMDispInit(void) {
         if (!was && gDMDispLayerOn) DMDispScheduleUpdate(@"Display Settings switched on");
         if (was && !gDMDispLayerOn) DMDispRegistryUpdate(@"Display Settings switched off");   // (its connected list let go: nothing keeps it now)
         MSBD_DISP_DESK_SOON(@"a setting changed");
+        DMMirrorTurnFollow(@"a setting changed");
+        DMTVTurnFollow(@"a setting changed");
     });
+    DMMirrorTurnInit();
+    DMTVTurnInit();
     if (gDMDispLayerOn) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (gDMDispLayerOn) DMDispRegistryUpdate(@"SpringBoard started"); });
 }

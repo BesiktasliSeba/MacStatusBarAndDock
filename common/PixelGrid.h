@@ -75,7 +75,7 @@ static inline CGFloat MSBDEffectiveScaleFromOutput(CGFloat screenScale, CGSize p
     CGFloat s = MSBDPixelValidScale(screenScale);
     if (!isfinite(pointBounds.width) || !isfinite(pointBounds.height) || pointBounds.width < 1.0 || pointBounds.height < 1.0) return s;
     if (!isfinite(outputPixels.width) || !isfinite(outputPixels.height) || outputPixels.width < 1.0 || outputPixels.height < 1.0) return s;
-    CGFloat rx = outputPixels.width / pointBounds.width;
+    CGFloat rx = fmax(outputPixels.width, outputPixels.height) / fmax(pointBounds.width, pointBounds.height);   // (a display that stands upright: its mode still lies)
     if (isfinite(rx) && rx >= 1.0 - 0.05 && rx < s - 0.05) return MSBDPixelValidScale(rx);
     return s;
 }
@@ -113,7 +113,7 @@ static inline CGFloat MSBDLayoutScaleForScreen(UIScreen *screen) {
         for (UIScreen *other in [UIScreen screens]) {
             if (!other || other == s || other == mainScr) continue;
             CGSize ob = other.bounds.size;
-            if (fabs(ob.width - b.width) < 1.0 && fabs(ob.height - b.height) < 1.0) {
+            if ((fabs(ob.width - b.width) < 1.0 && fabs(ob.height - b.height) < 1.0) || (fabs(ob.width - b.height) < 1.0 && fabs(ob.height - b.width) < 1.0)) {   // (or the same display, turned)
                 CGFloat osc = MSBDScreenScale(other);
                 if (osc >= 1.0 && osc < sc - 0.05) sc = osc;
             }

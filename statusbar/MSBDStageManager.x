@@ -3219,6 +3219,24 @@ static NSString *DMSMFrontWindowKeyNow(void) {
     return best ? DMSMItemKey(best) : nil;
 }
 // ---- Stage Manager engine helpers (study, 28 Sep) ----
+// The "..." menu controller of an app by its scene's app, anywhere on the screen (nil: the first one there is).
+static id DMTopAffordanceOfApp(NSString *bundle) {
+    Class c = objc_getClass("SBTopAffordanceViewController");
+    if (c) for (UIWindow *w in DMAllWindows()) {
+        NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
+        for (NSUInteger i = 0; i < todo.count && i < 4000; i++) {
+            UIView *v = todo[i];
+            UIResponder *r = v.nextResponder;
+            if ([r isKindOfClass:c]) {
+                id handle = DMCall(r, @"sceneHandle");
+                NSString *b = DMCall(DMCall(handle, @"application"), @"bundleIdentifier") ?: DMCall(handle, @"bundleIdentifier");
+                if (!bundle || [b isEqualToString:bundle]) return r;
+            }
+            [todo addObjectsFromArray:v.subviews];
+        }
+    }
+    return nil;
+}
 // The window's own "..." menu controller (SBTopAffordanceViewController), found inside that window's card (its name says which window it shows), or
 // through the view tree of the switcher window by its scene's app.
 id DMSMTopAffordanceFor(NSString *bundle) {   // (bundle: a window key -- that very window -- or an app key, SMWindowKey.h)
@@ -3255,20 +3273,7 @@ id DMSMTopAffordanceFor(NSString *bundle) {   // (bundle: a window key -- that v
         if (n != 1) return nil;
         bundle = app;
     }
-    for (UIWindow *w in DMAllWindows()) {
-        NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
-        for (NSUInteger i = 0; i < todo.count && i < 4000; i++) {
-            UIView *v = todo[i];
-            UIResponder *r = v.nextResponder;
-            if ([r isKindOfClass:c]) {
-                id handle = DMCall(r, @"sceneHandle");
-                NSString *b = DMCall(DMCall(handle, @"application"), @"bundleIdentifier") ?: DMCall(handle, @"bundleIdentifier");
-                if (!bundle || [b isEqualToString:bundle]) return r;
-            }
-            [todo addObjectsFromArray:v.subviews];
-        }
-    }
-    return nil;
+    return DMTopAffordanceOfApp(bundle);
 }
 // Runs a UIAction the way its menu would (its private handler, with the action itself).
 void DMSMRunAction(UIAction *action, id sender) {
@@ -3276,6 +3281,17 @@ void DMSMRunAction(UIAction *action, id sender) {
     if ([action respondsToSelector:perform]) { ((void (*)(id, SEL, id, id))objc_msgSend)(action, perform, sender, nil); return; }
     void (^h)(UIAction *) = nil; @try { h = [action valueForKey:@"handler"]; } @catch (id e) {}
     if (h) h(action);
+}
+
+// The dots' own Close for one app of Split View or Slide Over (MSBDForceQuit.x, QuitPurge.h). NO: there is none (iPadOS 15), or it cannot be used now.
+MSBD_INTERNAL BOOL MSBDStage_DMCloseHalf(NSString *bundleID) {
+    id vc = bundleID.length ? DMTopAffordanceOfApp(bundleID) : nil;
+    SEL s = NSSelectorFromString(@"closeAction");
+    id action = [vc respondsToSelector:s] && DMSMSigOK(vc, s, DMSMSigObj(), "closeAction") ? DMCall(vc, @"closeAction") : nil;
+    BOOL ok = [action isKindOfClass:[UIAction class]] && !([(UIAction *)action attributes] & UIMenuElementAttributesDisabled);
+    DMLog([NSString stringWithFormat:@"[quitpurge] %@ shares the screen: its half %@", bundleID, ok ? @"closes first (the dots' Close)" : vc ? @"has no Close to use" : @"has no dots"]);
+    if (ok) DMSMRunAction(action, vc);
+    return ok;
 }
 
 // ===== end Stage Manager module body =====

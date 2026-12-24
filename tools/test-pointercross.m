@@ -48,7 +48,7 @@ static MSBDCrossPoint step(Track *s, double dx, double dy, double dt) {
 // ---- the common surface ----
 static CGPoint onSurface(const MSBDCrossPlan *p, MSBDCrossPoint a) { double ox, oy; MSBDCrossOrigin(p, a.on, &ox, &oy); return CGPointMake(a.x + ox, a.y + oy); }
 static const char *kSide[4] = { "above", "left", "below", "right" };
-static MSBDCrossPlan plan(double w, double h, int side) { MSBDCrossPlan p = { w, h, 1920, 1080, side, 0.5, 18, 0 }; return p; }
+static MSBDCrossPlan plan(double w, double h, int side) { MSBDCrossPlan p = { w, h, 1920, 1080, side, 0.5, 18, 0, 0, 0 }; return p; }
 #define DT 0.008   /* a trackpad's 125 events a second */
 // One straight move from a place: when the pointer is over, how far it is from the finger's path at worst from the edge on, and how often it changed.
 typedef struct { double waitMs, worst; int changes; MSBDCrossPoint end; } Walk;

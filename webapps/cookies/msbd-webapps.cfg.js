@@ -2,7 +2,7 @@
 // Made by tools/stage-webapps.py from webapps/cookies/msbd-webapps.cfg.js + optout-rules.json; put into each engine copy by msbdwebapp.
 //
 // Cookie banners (KT 15 Dec: "When opening web apps like youtube etc this should not come up. It breaks the immersion of an app").
-// Gecko's own Cookie Banner Handling is not built into this engine (Reynard 0.22.1 and 0.25.1: no cookiebanners service, prefs or rules list), so
+// Gecko's own Cookie Banner Handling is not built into this engine (Reynard 0.22.1, 0.25.1 and 0.26.0: no cookiebanners service, prefs or rules list), so
 // this does what its cookie injector does in its REJECT mode (cookiebanners.service.mode 1): just before a top-level page of a site in the
 // bundled list is requested, that site's own "reject" (opt-out) consent cookies are set, when the site has none of them yet. Never an
 // "accept" cookie, never a click on the page, nothing sent anywhere: the rules ship with the package (offline, no remote fetch).
@@ -597,7 +597,25 @@
       return writeJSONIn(shared, "meta.json", { v: 1, updated: Date.now(), files: tables.map(t => t.name), prefs });
     } catch (e) { return false; }
   }
+  // (505) Gecko keeps our module compiled in each web app's own start-up cache and never looks at the file again (it asks only for a new engine
+  // version): after an update of ours a web app that was already there went on with the module of the version before. So the file's time and size
+  // are kept in the profile; when they are not the same, the start-up caches are thrown away once, before anything of the module is loaded.
+  const MODULE_STAMP = "msbd.webapps.moduleStamp";
+  function dropStaleModules() {
+    try {
+      const f = S.dirsvc.get("GreD", Ci.nsIFile).clone();
+      f.append("modules");
+      f.append("WebAppsPacer.sys.mjs");
+      const now = Math.round(f.lastModifiedTime) + "-" + f.fileSize;
+      if (S.prefs.getCharPref(MODULE_STAMP, "") === now) return false;
+      S.obs.notifyObservers(null, "startupcache-invalidate");
+      S.prefs.setCharPref(MODULE_STAMP, now);
+      S.prefs.savePrefFile(null);
+      return true;
+    } catch (e) { return false; }
+  }
   let pacerRegistered = false;
+  let pagesModule = null;   // (505) our module, from the first time it was needed
   let sbSeeded = false;
   let sbHooksAdded = false;
   function registerPacerNow() {
@@ -619,15 +637,43 @@
           safeForUntrustedWebProcess: true,
         });
         pacerRegistered = true;
+        registerPages(CU);
       }
     } catch (e) {}
     return pacerRegistered;
+  }
+  // (505) When the web app hides, its pages are asked once what they would lose with the engine's graphics helper (WebAppsPacer.sys.mjs,
+  // WebAppsPages); the answer stands in the environment for the web app's own process (common/WebAppHiddenHelperRule.h). Nothing before that.
+  function registerPages(CU) {
+    pagesModule = () => CU.importESModule("resource://gre/modules/WebAppsPacer.sys.mjs");
+    try {
+      CU.registerWindowActor("WebAppsPages", {
+        parent: { esModuleURI: "resource://gre/modules/WebAppsPacer.sys.mjs" },
+        child: { esModuleURI: "resource://gre/modules/WebAppsPacer.sys.mjs" },
+        allFrames: true,
+        messageManagerGroups: ["browsers"],
+        safeForUntrustedWebProcess: true,
+      });
+      const watch = {
+        observe(subject, topic) {
+          try {
+            const m = pagesModule();
+            if (topic === "application-background") m.pagesHidden(S, later);
+            else m.pagesShown(S);
+          } catch (e) {}
+        },
+      };
+      S.obs.addObserver(watch, "application-background");
+      S.obs.addObserver(watch, "application-foreground");
+      globalThis.__msbdPages = watch;
+    } catch (e) {}
   }
   function reclaimSyncHeapSoon() {
     later(SB_RECLAIM_MS, () => {
       try {
         if (C.utils && typeof C.utils.forceGC === "function") C.utils.forceGC();
         S.obs.notifyObservers(null, "memory-pressure", "heap-minimize");
+        if (pagesModule) pagesModule().giveBackFreed();   // (505) and iPadOS gets back what that freed
       } catch (e) {}
     });
   }
@@ -687,7 +733,7 @@
   setupPhase0Now();
   globalThis.__msbdPhase0 = { seedSafeBrowsingFromShared, publishSafeBrowsingToShared, pacerRegistered: () => pacerRegistered };
   try {
-    S.obs.addObserver({ observe() { setupPhase0Now(); writeNow(); } }, "profile-after-change");
+    S.obs.addObserver({ observe() { dropStaleModules(); setupPhase0Now(); writeNow(); } }, "profile-after-change");
   } catch (e) {}
   writeNow();
 })();

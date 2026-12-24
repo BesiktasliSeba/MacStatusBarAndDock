@@ -16,7 +16,7 @@ clang -O1 -g $SAN_FLAGS -fno-omit-frame-pointer $FLAGS -o "$W/tsr-san" test-side
 # made-to-fail: each copy of the header breaks one rule; the test must catch it
 mkdir -p "$W/common" "$W/tools"
 cp test-sidebarrows18.m "$W/tools/"
-cp ../common/StageManagerAvailable.h "$W/common/"
+cp ../common/StageManagerAvailable.h ../common/DisplayPresent.h "$W/common/"
 mutant() {   # $1 name, $2 perl substitution, $3 the header (SidebarRows18.h, else SettingsRoot.h); the other one as it is
   local h=${3:-SidebarRows18.h} o=SettingsRoot.h
   [ "$h" = SettingsRoot.h ] && o=SidebarRows18.h

@@ -110,7 +110,6 @@ static void DMMSWForgetApp(NSString *b) {}
 static void DMMSWMWCloseQuitAway(NSString *b) {}
 static void DMWindowPinOnBundleClosed(NSString *b) { (void)b; }
 // (1.9.5: the kill hook also notes the process the quit ends, for an open that comes before its end -- test-reopenending runs the real one)
-static int DMAppPid(NSString *b) { (void)b; return 0; }
 static void DMNoteAppEnding(NSString *b, int pid) { (void)b; (void)pid; }
 // (SBMainSwitcherViewController: its cards as app layouts of display items, and the delete it is asked for)
 @interface SSTItem : NSObject
@@ -124,16 +123,45 @@ static void DMNoteAppEnding(NSString *b, int pid) { (void)b; (void)pid; }
 @implementation SSTLayout
 @end
 @interface SSTSwitcher : NSObject
-@property (nonatomic, strong) NSMutableArray<NSString *> *cards, *deleted;
+@property (nonatomic, strong) NSMutableArray *cards;   // (an app's id: its card; an array of ids: one card with all of them, as Split View's)
+@property (nonatomic, strong) NSMutableArray<NSString *> *deleted, *ended;   // (what was asked for; the running apps that ended with a card)
+@property (nonatomic) BOOL windowing;   // (Stage Manager on: iPadOS takes one window out of a card)
 @end
 @implementation SSTSwitcher
 - (NSArray *)recentAppLayouts {
     NSMutableArray *a = [NSMutableArray array];
-    for (NSString *b in self.cards) { SSTItem *i = [SSTItem new]; i.bundleIdentifier = b; SSTLayout *l = [SSTLayout new]; l.allItems = @[i]; [a addObject:l]; }
+    for (id c in self.cards) {
+        NSMutableArray *items = [NSMutableArray array];
+        for (NSString *b in [c isKindOfClass:[NSArray class]] ? c : @[c]) { SSTItem *i = [SSTItem new]; i.bundleIdentifier = b; [items addObject:i]; }
+        SSTLayout *l = [SSTLayout new]; l.allItems = items; [a addObject:l];
+    }
     return a;
 }
-- (void)_deleteAppLayoutsMatchingBundleIdentifier:(NSString *)b { [self.deleted addObject:b]; [self.cards removeObject:b]; }
+// (Apple's: without windowing the whole card goes and every app in it ends -- read on 15.6.1 to 18.5, seen on 16.7.7 with Split View)
+- (BOOL)deleteAppLayoutForDisplayItem:(SSTItem *)item {
+    NSString *b = item.bundleIdentifier; BOOL did = NO;
+    for (id c in [self.cards copy]) {
+        NSArray *apps = [c isKindOfClass:[NSArray class]] ? c : @[c];
+        if (![apps containsObject:b]) continue;
+        NSUInteger at = [self.cards indexOfObjectIdenticalTo:c]; NSArray *going = self.windowing ? @[b] : apps;
+        [self.cards removeObjectAtIndex:at];
+        if (self.windowing && apps.count > 1) { NSMutableArray *left = [apps mutableCopy]; [left removeObject:b]; [self.cards insertObject:left atIndex:at]; }
+        for (NSString *g in going) if ([gSSTRunning containsObject:g]) { [gSSTRunning removeObject:g]; [self.ended addObject:g]; }
+        did = YES;
+    }
+    if (did) [self.deleted addObject:b];
+    return did;
+}
+- (void)_deleteAppLayoutsMatchingBundleIdentifier:(NSString *)b {   // (Apple's: the one above for each window of the app)
+    SSTItem *i = [SSTItem new]; i.bundleIdentifier = b; [self deleteAppLayoutForDisplayItem:i];
+}
 @end
+// (the card rule's other questions: a quit of ours that is still open, the app's process)
+static BOOL gSSTPlainSM;
+static BOOL DMSMStageManagerOnNow(void) { return gSSTPlainSM; }
+static int DMAppPid(NSString *b) { return [gSSTRunning containsObject:b] ? 100 : 0; }
+static NSMutableDictionary<NSString *, NSNumber *> *gQuitInstancePid;
+#include "../common/QuitPurge.h"
 #ifdef SST_NO_EXIT_NOTE
 static void DMNoteAppExit(NSString *bid, id context) {}   // (the code before the fix noted no exit)
 #endif
@@ -144,8 +172,8 @@ static void MSBDWebAppSiteIconNoteEnded(NSString *b) { if (!gSSTIconEnded) gSSTI
                          //  DMNoteAppQuitting, DMPrewarmQuitAddFromKill)
 
 static SSTSwitcher *gSW;
-static void SSTReset(NSArray<NSString *> *cards) {
-    gSW = [SSTSwitcher new]; gSW.cards = [cards mutableCopy]; gSW.deleted = [NSMutableArray array];
+static void SSTReset(NSArray *cards) {
+    gSW = [SSTSwitcher new]; gSW.cards = [cards mutableCopy]; gSW.deleted = [NSMutableArray array]; gSW.ended = [NSMutableArray array]; gQuitInstancePid = [NSMutableDictionary dictionary]; gSSTPlainSM = NO;
     gSSTRunning = [NSMutableSet set]; gPrewarmQuitSet = [NSMutableArray array]; gAppsInFrontSinceStart = nil; gAppsEndedInCrash = nil; gAppsEndedByQuit = nil; gAppsQuitting = nil;
     gSSTFront = nil; gSSTSM = NO; gSSTNow = 0; gSSTLog = [NSMutableArray array];
     [DMStaleCandidates() removeAllObjects];
@@ -170,6 +198,24 @@ static BOOL SSTEnded(NSString *b, id ctx, BOOL userQuit) {
     SSTSweeps(10, 610);
     return [gSW.deleted containsObject:b];
 }
+
+// Split View's pair a and b (one card) was in front and is in the background now (front: b is still used), beside Weather's card. Each of `ends` then
+// ends: "q" + app: our quit (its card asked for at once, as DMForceQuitBundle does), "c": a crash, "m": iPadOS, for memory. Sweeps for 10 minutes.
+static void SSTPair(NSString *a, NSString *b, NSArray<NSString *> *ends, BOOL front) {
+    SSTReset(@[@[a, b], @"com.apple.weather"]);
+    SSTFront(a); SSTFront(b); SSTSweep(0); if (!front) SSTFront(nil);
+    double t = 10;
+    for (NSString *e in ends) {
+        NSString *app = [e substringFromIndex:1]; BOOL quit = [e hasPrefix:@"q"];
+        if (![gSSTRunning containsObject:app]) continue;   // (gone already, with the card: the check sees it)
+        if (quit) { gQuitInstancePid[app] = @(DMAppPid(app)); SSTKill(app, 1); DMQuitPurgeSwitcherItems(gSW, app); }
+        [gSSTRunning removeObject:app];
+        DMNoteAppExit(app, quit ? SSTExit(10, kSSTQuitCode, 9) : [e hasPrefix:@"c"] ? SSTExit(2, SIGSEGV, SIGSEGV) : SSTExit(1, 7, 9));
+        SSTSweep(t); t += 1;
+    }
+    SSTSweeps(t, t + 600);
+}
+static BOOL SSTPairCard(NSString *a, NSString *b) { return [gSW.cards containsObject:@[a, b]]; }
 
 int main(void) {
     @autoreleasepool {
@@ -394,6 +440,27 @@ int main(void) {
         SSTReset(@[safari]); SSTFront(safari); SSTKill(safari, 1); [gSSTRunning removeObject:safari]; DMNoteAppExit(safari, SSTExit(2, SIGSEGV, SIGSEGV));
         SSTSweeps(0, 600);
         CHECK(gSW.deleted.count == 0, "the app in front, not listed as running: never taken (as before)");
+        // Split View's two apps have one card, and without windowing the card goes with every app in it (529b): it stays while another app of it is the user's
+        SSTPair(tips, safari, @[[@"q" stringByAppendingString:tips]], NO);
+        CHECK([gSSTRunning containsObject:safari] && !gSW.ended.count, "a pair in the background, one app quit: the other app goes on, sweep after sweep for 10 minutes");
+        CHECK(SSTPairCard(tips, safari), "  ... and their card stays");
+        SSTPair(tips, safari, @[[@"q" stringByAppendingString:tips]], YES);
+        CHECK([gSSTRunning containsObject:safari] && SSTPairCard(tips, safari), "  ... the same with the other app in front (iPadOS 15: no Close to use)");
+        SSTPair(tips, safari, @[[@"c" stringByAppendingString:tips]], NO);
+        CHECK([gSSTRunning containsObject:safari] && SSTPairCard(tips, safari), "one app of a pair crashes: the other one goes on (it was ended until 1.9.4)");
+        SSTPair(tips, safari, @[[@"q" stringByAppendingString:tips], [@"q" stringByAppendingString:safari]], NO);
+        CHECK(!SSTPairCard(tips, safari) && [gSW.cards isEqual:@[weather]], "both apps of a pair quit, one after the other: their card goes, no other");
+        SSTPair(tips, safari, @[[@"c" stringByAppendingString:safari], [@"q" stringByAppendingString:tips]], NO);
+        CHECK(!SSTPairCard(tips, safari), "one crashed, then the other one quit: their card goes");
+        SSTPair(tips, safari, @[[@"c" stringByAppendingString:safari], [@"c" stringByAppendingString:tips]], NO);
+        CHECK(!SSTPairCard(tips, safari), "both crashed: their card goes");
+        SSTPair(tips, safari, @[[@"m" stringByAppendingString:safari], [@"q" stringByAppendingString:tips]], NO);
+        CHECK(SSTPairCard(tips, safari), "one ended by iPadOS for memory, the other one quit: their card stays, the first is opened again from it");
+        SSTPair(tips, safari, @[[@"q" stringByAppendingString:tips]], NO); [gSSTRunning removeObject:safari]; SSTSweeps(700, 760);
+        CHECK(SSTPairCard(tips, safari), "  ... also when iPadOS ends it later");
+        SSTReset(@[@[tips, safari]]); gSW.windowing = gSSTPlainSM = YES; SSTFront(tips); SSTFront(safari); SSTSweep(0); SSTFront(nil);
+        [gSSTRunning removeObject:tips]; DMNoteAppExit(tips, SSTExit(2, SIGSEGV, SIGSEGV)); SSTSweeps(10, 100);
+        CHECK([gSSTRunning containsObject:safari] && [gSW.cards isEqual:@[@[tips, safari]]], "with iPadOS's Stage Manager the stage of a crashed app stays while another app of it runs");
 #ifndef SST_NO_EXIT_NOTE
         // FrontBoard may call the exit back off the main thread: the record is changed on the main thread only
         SSTReset(@[safari]);

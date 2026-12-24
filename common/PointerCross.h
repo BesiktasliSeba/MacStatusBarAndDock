@@ -19,7 +19,7 @@
 
 enum { MSBDCrossPad = 0, MSBDCrossTV = 1 };                                               // which display
 enum { MSBDCrossAbove = 0, MSBDCrossLeft = 1, MSBDCrossBelow = 2, MSBDCrossRight = 3 };   // where the display stands, seen from the iPad as it is held
-#define MSBD_TV_SIDE_KEY "extendArrangement15"   // Settings > Desktop > Displays > Arrangement (com.besiktasliseba.macstatusbar): one of the four, above when not set
+#define MSBD_TV_SIDE_KEY "extendArrangement15"   // Settings > Displays > Arrangement (com.besiktasliseba.macstatusbar): one of the four, above when not set
 static inline int MSBDCrossSideOf(long stored) { return stored >= MSBDCrossAbove && stored <= MSBDCrossRight ? (int)stored : MSBDCrossAbove; }
 static inline const char *MSBDCrossSideTitle(int side) { return side == MSBDCrossLeft ? "Left" : side == MSBDCrossBelow ? "Below" : side == MSBDCrossRight ? "Right" : "Above"; }
 
@@ -30,6 +30,8 @@ typedef struct {
     double along;        // where along that edge: 0.5 = the middles on one line (Apple's own place), 0 and 1 = the left (top) and right (bottom) ends
     double padCorner;    // the iPad's corner radius: iPadOS keeps the pointer out of the round corners; those at the shared edge are open here
     double slack;        // 0 = Apple's rule (above)
+    int placed;          // iPadOS 16 to 18: `offset` holds instead of `along` (the user's own arrangement there: points from the iPad's left or top end)
+    double offset;
 } MSBDCrossPlan;
 typedef struct { int on; double x, y; } MSBDCrossPoint;   // (with slack, the point may lie up to `slack` past the shared edge: MSBDCrossShown is what shows)
 
@@ -41,8 +43,8 @@ static inline void MSBDCrossOrigin(const MSBDCrossPlan *p, int on, double *x, do
     *x = *y = 0;
     if (on != MSBDCrossTV) return;
     bool level = p->side == MSBDCrossAbove || p->side == MSBDCrossBelow;
-    if (level) { *x = (p->padW - p->tvW) * p->along; *y = p->side == MSBDCrossAbove ? -p->tvH : p->padH; }
-    else { *y = (p->padH - p->tvH) * p->along; *x = p->side == MSBDCrossLeft ? -p->tvW : p->padW; }
+    if (level) { *x = p->placed ? p->offset : (p->padW - p->tvW) * p->along; *y = p->side == MSBDCrossAbove ? -p->tvH : p->padH; }
+    else { *y = p->placed ? p->offset : (p->padH - p->tvH) * p->along; *x = p->side == MSBDCrossLeft ? -p->tvW : p->padW; }
 }
 // The nearest point of one display to a point of its own space, and how far that is. The iPad's round corners count, but not those at the shared edge
 // (there the way over would be closed for the last few points of the edge). A point inside the display's rectangle is that display's, round corner or

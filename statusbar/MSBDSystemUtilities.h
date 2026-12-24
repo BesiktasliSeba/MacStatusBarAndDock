@@ -78,6 +78,8 @@ MSBD_INTERNAL void MSBDMemoryMonitorNoteAppExit(SBApplication *app, NSString *bi
 MSBD_INTERNAL void MSBDMemoryRelaunchTick(void);
 MSBD_INTERNAL BOOL MSBDMemoryHoldOpen(NSString *bid, dispatch_block_t open);   // (an open while the app's quit still ends: kept until that is over)
 MSBD_INTERNAL BOOL MSBDMemoryOpenIsHeld(NSString *bid);
+MSBD_INTERNAL BOOL MSBDMemoryLaunchWaits(NSString *bid);
+MSBD_INTERNAL BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open);
 MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid);
 MSBD_INTERNAL const void *MSBDMemoryMenuTextKey(void);
 MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg);
@@ -85,6 +87,7 @@ MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg);
 MSBD_INTERNAL void MSBDSpotlightBridgeInit(void);
 MSBD_INTERNAL void MSBDSpotlightPublishOff(void);
 MSBD_INTERNAL void MSBDSpotlightReadPrefs(void);
+MSBD_INTERNAL void MSBDSpotlightNoteAppExit(NSString *bid, id context, unsigned domain, unsigned long long code);   // (every app's end, main thread)
 MSBD_INTERNAL void MSBDSpotlightFilesInit(void);
 
 #if DEBUG
@@ -134,7 +137,9 @@ MSBD_INTERNAL NSArray *MSBDCoreUserRunningApps(void);
 MSBD_INTERNAL NSSet<NSString *> *MSBDCoreLiveRunningBundleIDs(void);
 MSBD_INTERNAL BOOL MSBDCoreWasAppOpenedByUser(NSString *bundleID);
 MSBD_INTERNAL int MSBDCoreAppPid(NSString *bundleID);
-MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID);   // (these four: MSBDForceQuit.x)
+MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID);   // (these six: MSBDForceQuit.x)
+MSBD_INTERNAL void MSBDWin_DMQuitOpenedAgain(NSString *bundleID);
+MSBD_INTERNAL BOOL MSBDWin_DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked);
 MSBD_INTERNAL BOOL MSBDWin_DMAppIsEnding(NSString *bundleID);
 MSBD_INTERNAL void MSBDWin_DMAppEndOver(NSString *bundleID, int pid);
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID);

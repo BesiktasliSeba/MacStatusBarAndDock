@@ -106,6 +106,16 @@ static inline NSInteger MSBDMLWebAppsAnchor(NSArray *ids) {
     return MSBDMLAnchor(ids, nil, @"MAC_WINDOWS");
 }
 
+// Where Displays goes (1.9.5, KT 23 Dec: not among the rows used more often; under Web Apps, there only while a display is connected): directly under
+// Web Apps; without it under Optimize Performance, else under Accessibility, else after Windows & Multitasking / Status Bar via MSBDMLAnchor.
+// NSNotFound when it is already there.
+static inline NSInteger MSBDMLDisplaysAnchor(NSArray *ids) {
+    if (MSBDMLIndexOf(ids, @"MAC_DISPLAYS", NO) != NSNotFound) return NSNotFound;
+    NSInteger web = MSBDMLIndexOf(ids, @"MAC_WEB_APPS", NO);
+    if (web != NSNotFound) return web + 1;
+    return MSBDMLWebAppsAnchor(ids);
+}
+
 // Where Mac Lock Screen goes (1.8.9.5): directly above iPadOS's Home Screen row in Settings' sidebar on 15-17 (HOME_SCREEN_DOCK on 15/16,
 // HOME_SCREEN on 17), in the same group as it; NSNotFound when it is already there, else right after Display & Brightness, else via MSBDMLAnchor
 // kept before MacSettings' Accessibility group.

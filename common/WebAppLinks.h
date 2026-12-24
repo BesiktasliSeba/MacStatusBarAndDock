@@ -8,11 +8,13 @@
 //    the desktop and ended 0.37 s later, the open had succeeded, and the link was lost with nothing on screen (273c root cause). Only SpringBoard sees
 //    whether Reynard's process really came up and stayed. The app layer now hands the plain URL to the system (SiteMode.openOutside); SpringBoard
 //    takes that request (MSBDWebLinkTaken) and opens it itself: Reynard (watched, MSBDWebLinkWatchVerdict), else the default browser.
-//  - Reynard's own form is reynard://open?url=<percent-encoded URL>: its SceneDelegate (0.22.1 2222a37, the same in 0.25.1 b23e5be) reads the scheme and the first "url" query
+//  - Reynard's own form is reynard://open?url=<percent-encoded URL>: its SceneDelegate (0.22.1 2222a37, the same in 0.25.1 b23e5be and 0.26.0 a61e151) reads the scheme and the first "url" query
 //    item only, never the host (so the "open-url" form one older Reynard used works too). The older app layer's request (reynard://...?url=<http(s)>) is taken the
 //    same way, so a tweak with this file fixes links of a web app whose app layer is still the older one.
-//  - A Reynard that failed to start is remembered for the same install until SpringBoard starts again: later links go straight to the browser
-//    without the wait. A new install or an update of Reynard (another install identity) tries Reynard again.
+//  - A Reynard that failed to start twice in a row is remembered for the same install, for ten minutes: later links go straight to the browser without
+//    the wait, then one link tries Reynard again. A new install or an update of Reynard (another install identity) tries it at once. (Up to 1.9.4 one
+//    failure counted, until SpringBoard started again. But an end of its process, or no start in 3 s, also has harmless reasons: memory, Reynard quit,
+//    the user back on the Home Screen or the iPad locked meanwhile. One of these, and every later link went to the default browser.)
 #pragma once
 #import <Foundation/Foundation.h>
 #include "WebAppsRule.h"
@@ -21,6 +23,7 @@
 #define kMSBDReynardLinkScheme    "reynard"
 #define kMSBDWebLinkWaitSeconds   3.0    // Reynard's time to be running in front after the open (273c: about 3 s)
 #define kMSBDWebLinkPollSeconds   0.25   // how often its process is read meanwhile
+#define kMSBDWebLinkForgetSeconds 600.0  // two failed starts in a row are remembered this long
 
 // An http(s) URL with a host: the only links this path takes (no file:, data:, javascript:, mailto:, tel:, other apps' schemes).
 static inline BOOL MSBDWebLinkIsWebURL(NSURL *u) {
@@ -77,9 +80,20 @@ static inline NSURL *MSBDWebLinkReynardURL(NSURL *web) {
     return enc.length ? [NSURL URLWithString:[@kMSBDReynardLinkScheme "://open?url=" stringByAppendingString:enc]] : nil;
 }
 
+// Failed starts in a row of the install `current`, this one included: `row` so far, seen for the install `failedFor`, the last one `since` seconds ago.
+// A single one is forgotten after ten minutes; an install that failed twice in a row stays known (one try every ten minutes, not two).
+static inline int MSBDWebLinkFailedRow(NSString *failedFor, NSString *current, int row, double since) {
+    if (!failedFor || ![failedFor isEqualToString:current ?: @""]) return 1;
+    return row >= 2 || (since >= 0 && since < kMSBDWebLinkForgetSeconds) ? row + 1 : 1;
+}
+// The install the next link does not try: the one that failed twice in a row, for ten minutes after the last time; else nil.
+static inline NSString *MSBDWebLinkSkips(NSString *failedFor, int row, double since) {
+    return row >= 2 && since >= 0 && since < kMSBDWebLinkForgetSeconds ? failedFor : nil;
+}
+
 typedef NS_ENUM(int, MSBDWebLinkRoute) { MSBDWebLinkToBrowser = 0, MSBDWebLinkToReynard = 1 };
-// Where a link goes: Reynard when SpringBoard knows the app (installed) and it has not failed to start for this same install since SpringBoard
-// started (failedFor: the install identity a failure was seen for; current: the install now). Else the default browser.
+// Where a link goes: Reynard when SpringBoard knows the app (installed) and it is not skipped after failed starts of this same install (failedFor:
+// MSBDWebLinkSkips; current: the install now). Else the default browser.
 static inline MSBDWebLinkRoute MSBDWebLinkRouteFor(BOOL reynardInstalled, NSString *current, NSString *failedFor) {
     if (!reynardInstalled) return MSBDWebLinkToBrowser;
     if (failedFor && [failedFor isEqualToString:current ?: @""]) return MSBDWebLinkToBrowser;

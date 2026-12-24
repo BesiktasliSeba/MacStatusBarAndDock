@@ -26,6 +26,11 @@ endunseen() { sed 's/if (firstPid > 0 \&\& pid != firstPid) return MSBDWebLinkFa
 refusedok() { sed 's/if (openRefused) return MSBDWebLinkFailed;/(void)openRefused;/'; }
 forgetsfail() { sed 's/if (failedFor \&\& \[failedFor isEqualToString:current ?: @""\]) return MSBDWebLinkToBrowser;/(void)failedFor;/'; }
 failforever() { sed 's/if (failedFor \&\& \[failedFor isEqualToString:current ?: @""\]) return MSBDWebLinkToBrowser;/if (failedFor) return MSBDWebLinkToBrowser;/'; }
+onefails() { sed 's/return row >= 2 \&\& since >= 0/return row >= 1 \&\& since >= 0/'; }
+failsforgood() { sed 's/ \&\& since >= 0 \&\& since < kMSBDWebLinkForgetSeconds ? failedFor : nil;/ ? failedFor : nil;/'; }
+neverinarow() { sed 's/ ? row + 1 : 1;/ ? 1 : 1;/'; }
+olderfails() { sed 's/return row >= 2 || (since >= 0 \&\& since < kMSBDWebLinkForgetSeconds) ? row + 1 : 1;/return row + 1;/'; }
+otherinstall() { sed 's/    if (!failedFor || !\[failedFor isEqualToString:current ?: @""\]) return 1;//'; }
 anyscheme() { sed 's/if (!\[payload.scheme.lowercaseString isEqualToString:@kMSBDReynardLinkScheme\]) return nil;//'; }
 anyurlitem() { sed 's/return MSBDWebLinkIsWebURL(u) ? u : nil;/return u;/'; }
 rawamp() { sed 's/0123456789-._~"/0123456789-._~\&="/'; }
@@ -39,6 +44,11 @@ mtf "a process that ended not seen" endunseen
 mtf "a refused open not a failure" refusedok
 mtf "a failed start not remembered" forgetsfail
 mtf "a failed start remembered for a new install too" failforever
+mtf "one failed start sends the next links to the browser (up to 1.9.4)" onefails
+mtf "two failed starts remembered for good" failsforgood
+mtf "a Reynard that cannot start tried at every link" neverinarow
+mtf "a failure of an hour ago counts as the one before" olderfails
+mtf "an update's first failure counts with the old install's" otherinstall
 mtf "another app's scheme read as Reynard's" anyscheme
 mtf "a non-web URL inside Reynard's form taken" anyurlitem
 mtf "& and = left raw in Reynard's form" rawamp
@@ -46,6 +56,10 @@ mtf "the source application not read (lsd asks on the web app's behalf)" nosourc
 mtf "any source application taken as the requester" anysource
 mtf "a web app's process name not read" noexecname
 # wiring
+if [ "$(grep -c 'gWLFailedFor = nil; gWLFailedRow = 0;' ../statusbar/MSBDWebAppLinks.m)" = 1 ] && grep -A1 'if (v == MSBDWebLinkStarted) {' ../statusbar/MSBDWebAppLinks.m | grep -q 'gWLFailedRow = 0;' &&
+   grep -q 'MSBDWebLinkRouteFor(app != nil, install, MSBDWebLinkSkips(gWLFailedFor, gWLFailedRow, CACurrentMediaTime() - gWLFailedAt))' ../statusbar/MSBDWebAppLinks.m &&
+   grep -q 'gWLFailedRow = MSBDWebLinkFailedRow(gWLFailedFor, install, gWLFailedRow, CACurrentMediaTime() - gWLFailedAt);' ../statusbar/MSBDWebAppLinks.m
+then echo "PASS  wiring: a start that came up ends the row of failures, and the route asks how long ago the last one was"; else echo "FAIL  wiring: the row of failed starts"; fails=1; fi
 M=../statusbar/MSBDWebAppLinks.m
 enc() { awk -F'\t' -v v="$1" '$1 == v && $2 == "-[SBMainWorkspace _handleOpenApplicationRequest:options:activationSettings:origin:withResult:]" { print $3 }' hooktypes-ipados.txt; }
 want=$(grep -o 'strcmp(enc, "[^"]*")' $M | sed 's/strcmp(enc, "\(.*\)")/\1/')

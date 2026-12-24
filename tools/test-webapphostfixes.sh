@@ -69,4 +69,31 @@ check "wiring: no em dash in WebAppHostFixes.{h,m}" \
 check "wiring: constructor walk (ctornouikit-walk.py) passes with 0 hits" \
   "python3 -I ctornouikit-walk.py .. >/dev/null"
 
+# 514: every method hooked in the app layer is there in the app layer this package ships (webapps/applayer). Reynard 0.26.0 renamed one, and a
+# hook whose method is gone does nothing without a word. The engine's own classes (XUL is not in the package) with WEBENGINE_TIPA=<the tipa>.
+python3 -I - "$M" ../webapps/applayer "${WEBENGINE_TIPA:-}" <<'PY' || fails=1
+import os, re, sys, zipfile
+src, app, tipa = open(sys.argv[1]).read(), sys.argv[2], sys.argv[3]
+lock = dict(l.rstrip("\n").split("=", 1) for l in open(os.path.join(app, "applayer.lock")) if "=" in l and not l.startswith("#"))
+hooks = {}   # class -> selectors
+for block in re.split(r"(?=\n    if \(!gWA\w+Hooked\) \{)", src[src.index("static BOOL MABWAHostInstallHooks"):])[1:]:
+    c = re.search(r'objc_getClass\("(\w+)"\)|Names\[\] = \{ "([\w.]+)"', block)
+    hooks.setdefault(c.group(1) or c.group(2), []).extend(re.findall(r'MABWAHostHookMethod\(c, sel_registerName\("([^"]+)"\)', block))
+rc = 0
+def look(what, data, classes):
+    global rc
+    missing = ["%s %s" % (c, s) for c in classes for s in hooks[c] if b"\0" + s.encode() + b"\0" not in data]
+    n = sum(len(hooks[c]) for c in classes)
+    if missing or not n: rc = 1; print("FAIL  hooked but not in %s: %s" % (what, ", ".join(missing) or "nothing read"))
+    else: print("PASS  all %d methods hooked in %s are there (%s)" % (n, what, ", ".join(classes)))
+z = zipfile.ZipFile(os.path.join(app, lock["APPLAYER_ZIP"]))
+swift = sorted(c for c in hooks if "." in c)
+look("the shipped app layer", z.read("Reynard.app/Reynard") + z.read("Reynard.app/Frameworks/GeckoView.framework/GeckoView"), swift)
+if tipa and os.path.isfile(tipa):
+    look("the pinned engine", zipfile.ZipFile(tipa).read("Payload/Reynard.app/Frameworks/XUL"), sorted(c for c in hooks if "." not in c and c != "UIKeyboardImpl"))
+else:
+    print("SKIP  the engine's own classes (set WEBENGINE_TIPA to the official tipa)")
+sys.exit(rc)
+PY
+
 [ $fails = 0 ] && echo "ALL PASS" || { echo "SOME FAILED"; exit 1; }

@@ -53,6 +53,7 @@ int main(void) {
         Step(@"Apple's own times, not kept here: left alone", 300, NO, YES, NO, 0, MSAutoLockStay);
         Step(@"1 hour, not kept here: left alone (stock keeps it)", 3600, NO, NO, NO, 0, MSAutoLockStay);
         Step(@"a stored time ManagedConfiguration didn't give (NAN): left alone", NAN, NO, YES, YES, 0, MSAutoLockStay);
+        Step(@"  ... the 2 hours to give back are not forgotten by it either", NAN, YES, NO, NO, 7200, MSAutoLockStay);
         Step(@"over 1 hour but not over our 2 (anything stock takes for Never and we would keep): lowered", 5400, NO, NO, NO, 0, MSAutoLockLowerAndRecord);
         Step(@"longer than our longest: not ours, left alone", 7201, NO, NO, NO, 0, MSAutoLockStay);
         Step(@"a record that isn't a time of ours (-1, something else stored): forgotten, nothing set", 3600, YES, NO, NO, -1, MSAutoLockForget);

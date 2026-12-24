@@ -59,12 +59,24 @@ scenarios() {   # $1 program, $2 quiet; the number of failed checks
   start "$T" 10 0 90
   c "  ... the third start acts on the two watchdog kills (the hang loop stops): its record names them, the note is set, the mark is gone" \
     "grep -qx 'action 2' '$W/record.txt' && grep -q '^blamed watchdog:' '$W/record.txt' && [ \"\$(defaults read $GATE crashGuardAction)\" = 2 ] && [ ! -e '$W/guard.txt' ]"
-  # B. the 8 s look still acts while the main thread is stuck (a report finished only after the start)
+  # B. the 8 s look still acts while the main thread is stuck (a report finished only after the start); the whole tweak it leaves to the next start
+  # (1.9.5: this one has it loaded already), which finds it off at the same start as up to 1.9.4
   fresh
   echo "1 $(( $(date +%s) - 5 )) 0 0 0" > "$W/guard.txt"   # (the mark of an earlier start that ended early; pid 1 is never this one)
+  echo "$(( $(date +%s) - 10 )) $DISP testSwitch A Switch" > "$W/recent.txt"
   report; report half
   start "$T" 0 150 kill
-  c "a start stuck from the first moment, one report still being written: the 8 s look counts it and acts with the main thread stuck" \
+  c "a start stuck from the first moment, one report still being written, a switch turned on just before: the 8 s look counts it and acts with the main thread stuck" \
+    "grep -qx 'action 1' '$W/record.txt' && [ \"\$(defaults read $GATE crashGuardAction)\" = 1 ] && [ \"\$(defaults read $DISP testSwitch)\" = 0 ] && [ \"\$(markpid)\" = \"\$PID\" ]"
+  fresh
+  echo "1 $(( $(date +%s) - 5 )) 0 0 0" > "$W/guard.txt"
+  report; report half
+  start "$T" 0 150 kill
+  c "  ... no such switch: the whole tweak is left to the next start, the mark stays" \
+    "[ \"\$MARK\" = 1 ] && [ -n \"\$PID\" ] && [ \"\$(markpid)\" = \"\$PID\" ] && [ ! -e '$W/record.txt' ] && ! defaults read $GATE crashGuardAction"
+  report
+  start "$T" 0 150 kill
+  c "  ... which switches it off before any part loads, though it is stuck too: as many starts as up to 1.9.4" \
     "grep -qx 'action 2' '$W/record.txt' && [ \"\$(defaults read $GATE crashGuardAction)\" = 2 ] && [ ! -e '$W/guard.txt' ]"
   # C. a healthy start
   fresh

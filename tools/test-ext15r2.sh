@@ -55,7 +55,7 @@ sites() {   # $1 Ext15Desktop.m, $2 the units, $3 quiet: the number of site chec
   no() { [ -n "$q" ] || echo "FAIL  $1"; n=$((n + 1)); }
   # -- the desktop follows the TV's size
   A=$(cfn "$E" 'static BOOL XTVFollowMode(NSString *how) {')
-  echo "$A" | grep -qF 'CGSize built = gTVBuiltSize, now = ext.bounds.size;' && echo "$A" | grep -qF 'if (!XTVSizeStale(built, now) && !XTVPointsStale()) return NO;' \
+  echo "$A" | grep -qF 'CGSize built = gTVBuiltSize, now = ext.bounds.size;' && echo "$A" | grep -qF 'if (!XTVSizeStale(built, now) && !XTVPointsStale() && gTVTurn == XTurnWanted()) return NO;' \
     && ok "the follow compares the size the desktop was built for with the TV screen's size now" || no "the follow does not compare the built size with the screen's"
   # (58f: a rebuild that throws is caught, and the windows go back through XTVPutBack -- not while the iPad is locked)
   echo "$A" | grep -qF '@try { XAllOff(); XAutoDesktop(@"TV mode changed"); }' && echo "$A" | grep -qF '@finally { gFollowingMode = NO; }' \
@@ -67,8 +67,8 @@ sites() {   # $1 Ext15Desktop.m, $2 the units, $3 quiet: the number of site chec
   cfn "$E" 'static void XWatchExternalScenes(BOOL on) {' | grep -qF 'if (XTVSizeStale(gTVBuiltSize, XExternalScreen().bounds.size)) {' \
     && cfn "$E" 'static void XWatchExternalScenes(BOOL on) {' | grep -qF 'XTVFollowMode(@"the 1 s watch");' \
     && ok "the 1 s watch of a desktop that is up asks the follow too (a notice that never comes is not needed)" || no "the 1 s watch does not ask the follow"
-  cfn "$E" 'static void XWindowOn(NSString *variant) {' | grep -qF 'gTVRoot = root; gTVBuiltSize = ext.bounds.size; XTVPointsTake();' \
-    && cfn "$E" 'static void XWindowOff(void) {' | grep -qF 'gTVBuiltSize = CGSizeZero; gTVPoints = 0;' \
+  cfn "$E" 'static void XWindowOn(NSString *variant) {' | grep -A12 -F 'gTVBuiltSize = ext.bounds.size; gTVTurn = XTurnWanted();' | grep -qF 'gTVRoot = root; XTVPointsTake();' \
+    && cfn "$E" 'static void XWindowOff(void) {' | grep -qF 'gTVBuiltSize = CGSizeZero; gTVTurn = 0; gTVPoints = 0;' \
     && ok "the built size is set with the desktop and cleared with it" || no "the built size is not kept with the desktop"
   A=$(cfn "$E" 'static void XAutoDesktop(NSString *why) {')
   echo "$A" | grep -qF 'if (!gFollowingMode && XApplyResolution() && !gResSameSize) {' \
@@ -76,10 +76,10 @@ sites() {   # $1 Ext15Desktop.m, $2 the units, $3 quiet: the number of site chec
   echo "$A" | grep -qF 'if (!gTVWindow) XAutoDesktop(@"no word of the mode landing after 3 s");' \
     && ok "a mode landing that is never announced does not leave the TV without a desktop" || no "no second try when a landing is never announced"
   # -- one scale
-  grep -qF 'static CGFloat XTVScale(void) { return MSBExt15ScaleForWidth(gTVRoot.bounds.size.width); }' "$E" \
+  grep -qF 'static CGFloat XTVScale(void) { return MSBExt15ScaleForWidth(XTVLong()); }' "$E" \
     && ok "the desktop's own scale is the one rule" || no "XTVScale has a rule of its own"
   A=$(cfn "$X" 'static void DMExt15FitMenuWindow(UIWindow *w, UIScreen *tv) {'); B=$(cfn "$X" 'static UIWindow *DMExt15MenuWindowFor(UIView *fg) {')
-  echo "$A" | grep -qF 'CGRect b = MSBExt15MenuWindowBounds(sz, &s);' && echo "$A" | grep -qF 'w.transform = CGAffineTransformMakeScale(s, s);' \
+  echo "$A" | grep -qF 'CGRect b = MSBExt15MenuWindowBounds(sz, &s);' && echo "$A" | grep -qF 'CGAffineTransform t = MSBExt15Turned(s)' && echo "$A" | grep -qF 'w.transform = t;' \
     && ! echo "$A$B" | grep -qF 'MakeScale(2, 2)' \
     && ok "the menus' window takes its size and scale from the desktop's rule (no fixed 2x)" || no "the menus' window has a fixed scale"
   echo "$B" | grep -qF 'if (w.screen == tv) { DMExt15FitMenuWindow(w, tv); return w; }' && echo "$B" | grep -qF '        DMExt15FitMenuWindow(w, tv);' \
@@ -142,10 +142,10 @@ if [ -z "$E15_M" ] && [ -z "$E15_X" ]; then
     if [ $b -gt 0 ]; then echo "PASS  caught: $1 ($b check(s) failed)"; else echo "FAIL  not caught: $1"; rc=1; fi
   }
   k=0
-  mtf "the menus' window always 2x (the 2 Dec 19:15 photo)" E 's/    CGFloat s = MSBExt15ScaleForWidth\(tv\.width\);\n    if \(scale\)/    CGFloat s = 2;\n    if (scale)/'
+  mtf "the menus' window always 2x (the 2 Dec 19:15 photo)" E 's/    CGFloat s = MSBExt15ScaleForWidth\(MSBDTVLong\(tv\.width, tv\.height\)\);/    CGFloat s = 2;/'
   mtf "every TV at 2x" E 's/\{ return MSBDTVScale\(tvWidth, MSBDTVPoints\(tvWidth, \(int\)gTVPoints\)\); \}/{ return 2; }/'
   mtf "a kept menu window is not fitted again" X 's/if \(w\.screen == tv\) \{ DMExt15FitMenuWindow\(w, tv\); return w; \}/if (w.screen == tv) return w;/'
-  mtf "the menus' window back at a fixed 2x" X 's/w\.transform = CGAffineTransformMakeScale\(s, s\);/w.transform = CGAffineTransformMakeScale(2, 2);/'
+  mtf "the menus' window back at a fixed 2x" X 's/w\.transform = t;/w.transform = CGAffineTransformMakeScale(2, 2);/'
   mtf "the mode-change notice does not ask the follow" E 's/        XTVFollowMode\(\@"the mode-change notice"\);[^\n]*\n//'
   mtf "the 1 s watch does not ask the follow" E 's/        if \(XTVSizeStale\(gTVBuiltSize, XExternalScreen\(\)\.bounds\.size\)\) \{[^\n]*\n[^\n]*\n//'
   mtf "the follow compares the root view, which a window opening refits" E 's/CGSize built = gTVBuiltSize, now = ext\.bounds\.size;/CGSize built = gTVRoot.bounds.size, now = ext.bounds.size;/'

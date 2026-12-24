@@ -1,7 +1,7 @@
 #!/bin/bash
 # FEATURE: webapps
 # test-webenginepin.sh -- Web Apps: the pinned Reynard release is the same everywhere the package names it, and the download stays https and
-# hash-checked (314). Reynard ships security fixes with its releases, so the pin moves (0.22.1 -> 0.25.1, 323); a move that missed one place
+# hash-checked (314). Reynard ships security fixes with its releases, so the pin moves (0.22.1 -> 0.25.1, 323; -> 0.26.0, 514); a move that missed one place
 # would make the root tool refuse every engine (or, worse, accept another tag's lists). Mac only, a few seconds, no network:
 #   - common/WebEngine.h (the root tool's pin) = webapps/applayer/applayer.lock (ENGINE_*) = the app layer zip's own engine.lock;
 #   - the address: https://github.com/minh-ton/reynard-browser/releases/download/<tag>/<asset>, nothing else (no http, no other host);
@@ -12,7 +12,7 @@
 # the checks must catch.
 set -u
 cd "$(dirname "$0")" || exit 1
-PIN_TAG=0.25.1
+PIN_TAG=0.26.0
 W=$(mktemp -d "${TMPDIR:-/tmp}/msbd-wepin.XXXXXX"); trap 'rm -rf "${W:?}"' EXIT
 fails=0
 pass() { echo "PASS  $1"; }

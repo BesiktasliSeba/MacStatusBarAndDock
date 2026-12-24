@@ -6,7 +6,7 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 M0=${CF_MAIN:-../chargehelper/main.m}
 COMMON=$(cd ../common && pwd)
-SCEN="unplugged holding cut plugged unchanged startloop freshstart"
+SCEN="unplugged holding cut plugged unchanged startloop looprest installs crashloop freshstart"
 build() {   # $1 main.m, $2 dir
   local d=$2
   mkdir -p "$d/tools" "$d/chargehelper" && cp chargejob-sim.h test-chargefresh.m "$d/tools/" && cp "$1" "$d/chargehelper/main.m" && ln -s "$COMMON" "$d/common" || return 1
@@ -49,5 +49,8 @@ check "made to fail: asked while ours is held" "mutant held '    if (gHold || gD
 check "made to fail: asked with the cable in" "mutant cable '    if (!b || Int(b, @\"AppleRawExternalConnected\") != 0) return;' ''"
 check "made to fail: asked at every look (no 10 minutes)" "mutant often '    if (gFreshStartAt > 0 && now - gFreshStartAt < 600) return;' ''"
 check "made to fail: asked during a start loop's idle run" "mutant loop '    if (!gPrefsCopyOld || !gIsJob || !gRunning) return;' '    if (!gPrefsCopyOld || !gIsJob) return;'"
+check "made to fail: idle for the rest of the run (up to 1.9.4)" "mutant rest '    if (!gRunning && MSBDChargeLoopOver(gIdleSince, now)) { gRunning = 1; gIdleSince = 0; Log(@\"an hour without another start: back at work\"); }' ''"
+check "made to fail: an install's restarts counted" "mutant installs '                if (st[@\"starts\"]) { [st removeObjectForKey:@\"starts\"]; [st writeToFile:@kStateFile atomically:YES]; }' ''"
+check "made to fail: no start loop at all" "mutant noloop '        if (MSBDChargeStartLoop(times, n, now)) {' '        if (0) {'"
 check "made to fail: the fresh job counted as a start" "mutant count '        if (!fresh) [starts addObject:@(now)];' '        [starts addObject:@(now)];'"
 [ $fails = 0 ] && echo "test-chargefresh: all checks pass" || { echo "test-chargefresh: FAILED"; exit 1; }

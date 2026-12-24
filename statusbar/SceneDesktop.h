@@ -115,7 +115,12 @@ static void SDKeys(BOOL take) {
         if (MSBDCoreDesktopHasKeysNow()) MSBDCoreDesktopYieldKeys();   // (one place has the keys: not the iPad's desktop as well)
         gSDLock = SDKeyLock(@"MacStatusBar desktop on a display", NULL);
         gSDLockByDisplay = gSDLock && MSBDFocusLocksByDisplay();   // (gSDKeysGiven stays: a key held while a note is clicked still gets its way up)
-    } else { id l = gSDLock; gSDLock = nil; MSBDFocusUnlock(l); }
+    } else {
+        id l = gSDLock; gSDLock = nil; MSBDFocusUnlock(l);
+        // A key our desktop or window took may still be held: its way up goes by without us now, and the mark stayed. With the keyboard back, the way up
+        // of a key that went down in an app meanwhile (Command, of Command-Tab) was taken for ours.
+        gSDKeysOurs = (MSBDSceneDeskKeysGiven){ { 0 } };
+    }
     DMLog([NSString stringWithFormat:@"[tvdesktop] SpringBoard %@ the keyboard for that display", gSDLock ? @"has" : take ? @"could not take" : @"gave back"]);
 }
 // Nothing of ours is the active thing there any more.
@@ -212,9 +217,10 @@ static BOOL SDHideIcons(void) {   // (View > Hide Desktop Icons on its bar: that
     UIScreen *s = gSDScreen; NSString *key = s ? DMDispKeyOfScreen(s) : nil;
     return key && DMDispWrite(key, "msb", "desktopIcons", @NO, YES, @(MSBDDispRowFor("msb", "desktopIcons")->title));
 }
+static BOOL SDDeskTake(NSString *why);   // (below, with the clicks)
 static const MSBDDeskDisplay kSceneDesk = {
     .asked = SDAsked, .isView = SDOn, .scale = SDScale, .area = SDDeskArea, .holder = SDNewHolder, .holderGone = SDHolderGone, .front = SDFront, .here = SDHere, .keys = SDKeysAsked,
-    .keyLock = SDKeyLock, .dockRect = SDDockRect, .dragHolder = SDDragHolder, .dragOver = SDDragOver, .hideIcons = SDHideIcons, .uikitScrolls = YES,
+    .take = SDDeskTake, .keyLock = SDKeyLock, .dockRect = SDDockRect, .dragHolder = SDDragHolder, .dragOver = SDDragOver, .hideIcons = SDHideIcons, .uikitScrolls = YES,
 };
 
 // ---- the hardware keyboard ----
@@ -388,6 +394,15 @@ static void SDPressBegan(UITouch *t, UIEvent *event) {
     SDKeys(YES);
     if (secondary) { MSBDDisplayDesktopMenu(SDDeskPoint(p)); return; }
     MSBDSceneDeskPressDown(&gSDPress, p.x, p.y); gSDPressTouch = t; gSDPressMods = (long)event.modifierFlags;
+}
+static BOOL SDDeskTake(NSString *why) {   // (what a click on the bare desktop does before anything is opened there)
+    if (!gSDScreen || gMSBDDeskOn != &kSceneDesk || SDLocked() || gSDCovered || gOverlay) return NO;
+    if (DMNativeActiveApp()) MSBDNativeStepBack(@"our desktop on the display is used");
+    [SDOthersField(NULL) resignFirstResponder];
+    MSBDDisplayWinStepBack(why);
+    SDSetActive(kMSBDSDActiveDesktop, why);
+    SDKeys(YES);
+    return YES;
 }
 MSBD_INTERNAL void MSBDSceneDeskEvent(UIEvent *event) {   // (SpringBoard's -sendEvent:, a touch event, before UIKit has it)
     UIScreen *s = gSDScreen;

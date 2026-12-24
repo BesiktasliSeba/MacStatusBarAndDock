@@ -11,7 +11,11 @@
 // What it did is kept in crashGuardAction, which the pages' footer shows (untested: until "Enable Anyway" is changed; 15/16: until "Turn Back On",
 // or for step 1 until a switch on the pages is changed). ElleKit's Safe Mode (after two quick crashes; the loader does not run there) leaves the
 // file and the reports alone, so the guard acts at the first start after Safe Mode.
-// A crash report can be written a moment after the new SpringBoard started, so the loader looks once more when it is 8 s old.
+// A crash report can be written a moment after the new SpringBoard started, so the loader looks once more when it is 8 s old. That look switches off
+// what helps this SpringBoard at once (step 1, step 1b). The whole tweak it leaves to the next start (1.9.5): it is loaded here already, and up to
+// 1.9.4 the safe mode was stored though SpringBoard went on well, so the tweak was gone at some later respring, days after the crash, without a word.
+// The mark stays, so one more crash switches it off at the next start, before any part loads: the same start that found it off up to 1.9.4.
+// An update starts clean (1.9.5, layout/DEBIAN/postinst): the mark goes, so a version that repairs a crash is not judged by the crashes of the one before.
 // Only crashes that point at us count (2026-09-26): each report is judged once by MacCrashBlame.dylib (common/CrashBlame.h, loader/CrashBlameHelper.m;
 // Foundation's JSON reader, which the plain-C loader cannot use itself) and the verdict is kept in MSBD_GUARD_VERDICTS. A crash in another tweak's
 // library (on the crashing stack, nothing of ours there) is not counted; ours, Apple-only stacks and reports that cannot be read are (as before).
@@ -664,6 +668,11 @@ static inline int MSBDGuardEvaluate(MSBDGuardState *s) {
     }
     // step 1b (CrashStep.h): before the whole tweak goes off, only what the crashes point at (once per row; else on to step 2 as before).
     if (action != 1 && MSBDGuardStepFeature(s->t0, s->stage == 0 ? s->t0 - 30 : s->ta, s->stage == 0 ? 0 : s->prev, s->stage != 0, switches, sizeof(switches))) action = MSBD_GUARD_ACTION_FEATURE;
+    // (1.9.5: the whole tweak goes off at a start only, never at the 8 s look -- the top of this file. Nothing is written up to here: the mark as it is)
+    if (!gMSBDGuardAtStart && action != 1 && action != MSBD_GUARD_ACTION_FEATURE) {
+        MSBDGuardLog("at the 8 s look: enough to turn the whole tweak off, but this SpringBoard has it loaded -- left to the next start, if this one ends early too");
+        return 0;
+    }
     // (step 1, 1.8.7.5, audit L104 of 1.8.7.2: a part step 1b stopped loading in an earlier row stays skipped under this note too, so its record
     //  names it: the footer says so and Turn Back On stays; before, the record had the switches only and the part was off with nothing saying so)
     if (action == 1) { MSBDStepList kept; MSBDStepReadList(&kept); MSBDStepRecordKept(&kept, kept.count, NULL, switches, sizeof(switches)); }
@@ -739,7 +748,7 @@ static inline void MSBDGuardLook(void *ctx) {
     MSBDGuardState s;
     if (MSBDGuardRead(&s) && s.pid == getpid() && s.stage != 2 && MSBDGuardEvaluate(&s)) {
         MSBDGuardSave(&s);
-        if (s.stage == 1) MSBDGuardNoticeLoad();   // (switches turned off now: say so now; the tweak going off takes a respring, and so does its notice)
+        if (s.stage == 1) MSBDGuardNoticeLoad();   // (switches turned off now: say so now)
     }
     MSBDGuardClassLook();
 }

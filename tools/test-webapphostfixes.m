@@ -51,13 +51,13 @@ static void Check(int ok, const char *what) {
 
 @interface MockWebContentView : NSObject
 @property (nonatomic) int trackpadCalls;
-- (void)trackpadScrollDidBegin:(CGPoint)delta;
+- (void)trackpadScrollDidBegin:(CGPoint)delta deviceCategory:(NSUInteger)category;   // (Reynard 0.26.0; without the category up to 0.25.1)
 - (void)trackpadScrollDidUpdate:(CGPoint)delta;
 - (void)trackpadScrollDidEnd;
 - (void)trackpadScrollDidCancel;
 @end
 @implementation MockWebContentView
-- (void)trackpadScrollDidBegin:(CGPoint)d { (void)d; self.trackpadCalls++; }
+- (void)trackpadScrollDidBegin:(CGPoint)d deviceCategory:(NSUInteger)c { (void)d; (void)c; self.trackpadCalls++; }
 - (void)trackpadScrollDidUpdate:(CGPoint)d { (void)d; self.trackpadCalls++; }
 - (void)trackpadScrollDidEnd { self.trackpadCalls++; }
 - (void)trackpadScrollDidCancel { self.trackpadCalls++; }
@@ -347,12 +347,14 @@ int main(void) {
         sr.rawContinuous = YES;
         Class wcvCls = objc_getClass("Reynard.WebContentView");
         MockWebContentView *wcv = [wcvCls new];
-        [wcv trackpadScrollDidBegin:CGPointMake(0, 80)];
+        [wcv trackpadScrollDidBegin:CGPointMake(0, 80) deviceCategory:2];
         [wcv trackpadScrollDidUpdate:CGPointMake(0, 200)];
         [wcv trackpadScrollDidEnd];
         [wcv trackpadScrollDidCancel];
         Check([sr isContinuousScroll] == NO && wcv.trackpadCalls == 0,
               "item 8 hook: GeckoScrollGestureRecognizer -isContinuousScroll is NO and WebContentView trackpad pull-to-refresh methods no-op");
+        Check(gWAContentViewHooked && MABWAHostInstallHooks(),
+              "514: every hook has found its method (a renamed one would leave the bundle-load observer looking for ever and hook the others onto themselves)");
 
         // Item 9A runtime test (touch-only -> keyboard -> keyboard+pointer -> disconnect back to touch-only)
         Class rtCls = objc_getClass("GeckoView.GeckoRuntimeImpl");

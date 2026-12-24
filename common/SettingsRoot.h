@@ -11,6 +11,7 @@
 #import <objc/runtime.h>
 #include <unistd.h>
 #include "StageManagerAvailable.h"   // (MSBDOSBuild)
+#include "DisplayPresent.h"          // (is a display connected: where a link to the Displays page goes)
 
 #define MSBD_SETTINGSROOT_CHECK_KEY CFSTR("settingsRootCheck")
 // Settings: which root list it has on this iPadOS build (written only when it differs from the record).
@@ -142,7 +143,41 @@ static inline NSString *MSBDSettingsLinkMovedOn(NSString *link, long major) {
     if (![MSBDWindowsPageRowIDs() containsObject:plain]) return link;
     return [@"prefs:root=MAC_WINDOWS" stringByAppendingString:tail];
 }
-static inline NSString *MSBDSettingsLinkMoved(NSString *link) { return MSBDSettingsLinkMovedOn(link, (long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion); }
+// 1.9.5: the Desktop page's Displays group became the Displays page (MAC_DISPLAYS, under Web Apps), whose row is there only while a display is
+// connected. A link to the page, or an older one to the group or a row of it (the Display menu's, a search result): with the row there, that page.
+// Without it no list has the row, so the link goes through the Desktop page, which opens the Displays page itself (MSBRootListController.m
+// handleURL): what to connect, and the displays it remembers. `there`: a display is connected (pure, for the Mac test). Asked twice, the same answer.
+static inline NSArray<NSString *> *MSBDDisplaysPageNames(void) {   // (the page as a whole: no row to go to)
+    return @[@"MAC_DISPLAYS", @"DISPLAYS_GROUP", @"Displays"];
+}
+static inline NSArray<NSString *> *MSBDDisplaysPageRowIDs(void) {
+    return @[@"DISPLAY_SETTINGS", @"Display Settings", @"DISPLAY_MORE_SPACE", @"EXTEND_DISPLAY_15", @"EXTEND_FULLSCREEN_15", @"EXTEND_SIZE_15", @"EXTEND_ARRANGEMENT_15"];
+}
+static inline NSString *MSBDDisplaysLink(NSString *link, BOOL there) {
+    if (![link isKindOfClass:[NSString class]]) return link;
+    NSString *page = nil;
+    for (NSString *p in @[@"prefs:root=MAC_DISPLAYS", @"prefs:root=MAC_DESKTOP"]) if ([link hasPrefix:p]) page = p;
+    if (!page) return link;
+    NSString *tail = [link substringFromIndex:page.length], *frag = nil, *path = nil;
+    NSRange h = [tail rangeOfString:@"#"];
+    if (h.location == NSNotFound) h = [tail rangeOfString:@"%23"];
+    if (h.location != NSNotFound) { frag = [tail substringFromIndex:NSMaxRange(h)]; tail = [tail substringToIndex:h.location]; }
+    if ([tail hasPrefix:@"&path="]) path = [tail substringFromIndex:6];
+    else if (tail.length) return link;   // (another page whose name merely starts the same, or something we do not know)
+    NSString *(^plain)(NSString *) = ^NSString *(NSString *s) { return s.stringByRemovingPercentEncoding ?: s; };
+    NSString *first = path.length ? plain([path componentsSeparatedByString:@"/"].firstObject) : nil;
+    BOOL own = [page hasSuffix:@"MAC_DISPLAYS"], byPath = first && ([MSBDDisplaysPageNames() containsObject:first] || [MSBDDisplaysPageRowIDs() containsObject:first]);
+    NSString *row = frag.length ? plain(frag) : nil;
+    BOOL byRow = row && ([MSBDDisplaysPageNames() containsObject:row] || [MSBDDisplaysPageRowIDs() containsObject:row]);
+    if (!own && !byPath && !(byRow && !first)) return link;   // (the Desktop page's own)
+    if (!row && byPath) row = first;
+    if (row && [MSBDDisplaysPageNames() containsObject:row]) row = nil;
+    if (row) row = [@"#" stringByAppendingString:[row stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]] ?: row];
+    return [NSString stringWithFormat:@"%@%@", there ? @"prefs:root=MAC_DISPLAYS" : @"prefs:root=MAC_DESKTOP&path=MAC_DISPLAYS", row ?: @""];
+}
+static inline NSString *MSBDSettingsLinkMoved(NSString *link) {
+    return MSBDDisplaysLink(MSBDSettingsLinkMovedOn(link, (long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion), MSBDDisplayThere());
+}
 // A link into one of our pages as the SwiftUI root needs it: prefs:root=MAC_STATUS_BAR[&path=X][#Y] -> prefs:root=General&path=
 // MSBD_PL_MacStatusBarPrefs[/X][#Y] (DOCK_MAGNIFICATION likewise); our Keyboard and Pointer pages, the sidebar's MAC_KEYBOARD and MAC_POINTER rows on
 // 15-17, are rows of the same identifiers in our group at the top of General there (macsettings/MacSettings.x): prefs:root=MAC_KEYBOARD[...] ->
@@ -156,7 +191,7 @@ static inline NSString *MSBDSettingsLinkForRoot(NSString *link, BOOL swiftUI) {
     for (NSArray<NSString *> *m in @[@[@"MAC_STATUS_BAR", @"MSBD_PL_MacStatusBarPrefs"], @[@"DOCK_MAGNIFICATION", @"MSBD_PL_DockMagnificationPrefs"],
                                      @[@"MAC_KEYBOARD", @"MAC_KEYBOARD"], @[@"MAC_POINTER", @"MAC_POINTER"], @[@"MAC_WINDOWS", @"MAC_WINDOWS"],
                                      @[@"MAC_DESKTOP", @"MAC_DESKTOP"], @[@"MAC_OPTIMIZE_PERFORMANCE", @"MAC_OPTIMIZE_PERFORMANCE"],
-                                     @[@"MAC_LOCK_SCREEN", @"MAC_LOCK_SCREEN"]])
+                                     @[@"MAC_LOCK_SCREEN", @"MAC_LOCK_SCREEN"], @[@"MAC_DISPLAYS", @"MAC_DISPLAYS"]])
         if ([rest hasPrefix:m[0]]) { page = m[0]; pl = m[1]; }
     if (!pl) return link;
     NSString *tail = [rest substringFromIndex:page.length], *frag = @"", *path = nil;

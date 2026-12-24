@@ -3683,7 +3683,7 @@ static void DMMSWTVLayerGone(NSArray<UIWindow *> *gone) {
     if (!gMSWWindow || [gone indexOfObjectIdenticalTo:gMSWWindow] == NSNotFound || DMMSWIsMain()) return;
     DMMSWEndOtherDisplay(@"its display went");
 }
-// Forget This Display (Settings > Desktop > Displays) and the registry's 9th: a display no longer remembered in the displays domain (no "<key>/info")
+// Forget This Display (Settings > Displays) and the registry's 9th: a display no longer remembered in the displays domain (no "<key>/info")
 // and not connected loses its desktops here too (MSWDispForget). Only while the per-display settings keep the registry (their master switch on).
 static void DMMSWForgetGone(void) {
     if (!gMSWModels.count || !gDMDispLayerOn) return;

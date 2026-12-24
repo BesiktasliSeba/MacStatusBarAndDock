@@ -163,6 +163,9 @@ MSBD_INTERNAL BOOL MSBDNativeMayOpen(NSString *what) {
     return gTestNativeMayOpen;
 }
 MSBD_INTERNAL CGRect MSBDNativeDesktop(void) { return gTestDesktop; }
+static BOOL gTestWaits = NO;   // (514b: MSBDWebAppDock.m's answer: this web app's engine is not there)
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppWaitsForEngine(NSString *bundleID);
+__attribute__((visibility("hidden"))) BOOL MSBDWebAppWaitsForEngine(NSString *bundleID) { return gTestWaits && [bundleID hasPrefix:@"local.webapp."]; }
 MSBD_INTERNAL UIWindow *MSBDNativeLayerWindow(void) { return nil; }
 MSBD_INTERNAL void MSBDMemorySetUserQuitCallback(MSBDUserQuitCallbackFn fn) { gRegisteredQuitFn = fn; }
 
@@ -311,6 +314,21 @@ int main(int argc, const char *argv[]) {
         Check([seen containsObject:@"SpringBoard-old.ips"] && [seen containsObject:@"SpringBoard-new.ips"], @"  ... and both count as read");
         [[NSFileManager defaultManager] removeItemAtPath:oldOne error:nil];
         [[NSFileManager defaultManager] removeItemAtPath:newOne error:nil];
+
+        // 6. 514b: no notice for a web app that dyld ended while its engine was still coming; every other end keeps its notice
+        int (^asked)(NSString *, BOOL, unsigned) = ^int(NSString *bid, BOOL waits, unsigned domain) {   // (how often a notice was about to open)
+            SBApplication *w = [SBApplication new]; w.testBundleID = bid; w.testDisplayName = @"Web App";
+            gFrontApp = w; gTestWaits = waits;
+            int before = gLockAsked;
+            MSBDCrashReporterNoteAppExit(w, bid, nil, domain, 1, NO);
+            SpinMainRunLoop(1.3);
+            gTestWaits = NO; gFrontApp = sampleApp;
+            return gLockAsked - before;
+        };
+        Check(asked(@"local.webapp.00000000000000a1", YES, kMSBDRBSDomainDyld) == 0, @"a web app ended by dyld while its engine is not there: no notice");
+        Check(asked(@"local.webapp.00000000000000a1", NO, kMSBDRBSDomainDyld) > 0, @"the same web app right after it with its engine there: the notice as before (the first end was not counted)");
+        Check(asked(@"local.webapp.00000000000000a3", YES, kMSBDRBSDomainCodesigning) > 0, @"another end while the engine is not there: the notice as before");
+        Check(asked(@"com.example.other", YES, kMSBDRBSDomainDyld) > 0, @"another app ended by dyld: the notice as before");
 
         return gFails == 0 ? 0 : 1;
     }

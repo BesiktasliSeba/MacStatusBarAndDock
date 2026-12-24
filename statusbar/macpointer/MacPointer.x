@@ -27,6 +27,7 @@
 #include "MPDisplayGeometry.h"
 #include "../../common/NotifyCache.h"   // (1.8.9.3: SpringBoard's states read once per change, MPState)
 #include "../../common/PointerFade.h"   // (1.8.8, D48: the pointer's fade said to SpringBoard -- the traffic lights' hold ends at it)
+#include "../../common/TVRotation.h"   // (the build switch MSBD_TV_TURN)
 #include "MPAside.h"   // (1.8.8.2, GitHub #17: does another library draw the pointer; what the Mac pointer is doing, said: common/MacPointerStatus.h)
 #include "../../common/MacResizeCursor.h"   // (1.8.9, F51: the resize fact, the look, the latch and the glyphs)
 #include "../../common/PointerShake.h"      // (1.8.9.2: Shake Pointer to Locate -- Darwin word, 1.0 s lease)
@@ -979,6 +980,7 @@ static void MPApplyVisibility(void) {
 }
 
 #include "MPCarry.h"   // (1.9.4, iPadOS 15 only: the pointer on an external display)
+#include "MPTurn.h"    // (1.9.5, iPadOS 16 and later: the pointer on an external display that stands turned)
 
 // ---- where the pointer is, for Mac Status Bar's auto-hiding status bar (config bit 2 set by the bridge while that is on) ------------------------
 %hook PUIDPointerShapeView
@@ -1204,6 +1206,9 @@ static NSData *MPPointerCapture(BOOL stateOnly) {
     MSBDNotifyWordOpen(&gMPWords[2], "com.besiktasliseba.macpointer.hide"); gMPHideToken = gMPWords[2].token;
 #if MSBD_EXT15
     if (![[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) { MSBDNotifyWordOpen(&gMPTVWord, "com.besiktasliseba.macpointer.tv"); MPCarryOpen(); }
+#endif
+#if MSBD_TV_TURN
+    if ([[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) MPTurnOpen();
 #endif
     int changed = 0;
     BOOL watched = notify_register_dispatch("com.besiktasliseba.macpointer.changed", &changed, dispatch_get_main_queue(), ^(int t) { MPReadWords(); MPResizeRead(); MPUpdateAll(); MPApplyVisibility(); MPPublishPresence(); }) == NOTIFY_STATUS_OK;

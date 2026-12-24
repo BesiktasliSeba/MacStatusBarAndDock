@@ -22,6 +22,7 @@
 #include <stdatomic.h>
 #include <substrate.h>
 #import "../common/NativeEmbed.h"
+#import "../common/IndexGuard.h"   // (what the search's guard switched off, and its words)
 @interface PSSpecifier : NSObject
 + (instancetype)preferenceSpecifierNamed:(NSString *)name target:(id)target set:(SEL)set get:(SEL)get detail:(Class)detail cell:(long long)cell edit:(Class)edit;
 + (instancetype)groupSpecifierWithID:(NSString *)identifier;
@@ -86,6 +87,17 @@ static BOOL AARSearchFieldOn(void) {
 // can be switched off while Settings runs (the respring later); the Settings search leaves the rows out at once (common/TweakSpotlight.h), the
 // pages then too -- until 1.9.0.1 the Status Bar page hid them below its switch at once (347, the 344 review's 305-F6).
 static BOOL AARWanted(void) { return MSBDLineEnabled(@"MacStatusBar"); }
+BOOL MTSGuardLeftOwnOut(void);   // TweakSearch.x: the guard keeps our own rows out of the search for now
+void MTSGuardOwnAgain(void);     // ... and tries again
+static void AARSearchFooterFollows(PSListController *page);
+// The Settings Search group's footer; first what the search's guard switched off, while it is off (common/IndexGuard.h, 1.9.5).
+static NSString *AARSearchFooter(void) {
+    NSString *says = @"Search Field in Settings puts a search field at the top of the Settings sidebar, as on a Mac. Show Tweak Settings in Search: Settings search also finds the settings of your other tweaks.";
+    BOOL ownOut = MTSGuardLeftOwnOut();
+    if (!ownOut) says = [says stringByAppendingString:@" MacStatusBar&Dock's own settings are always found."];
+    else says = [@MSBD_INDEX_OWN_TEXT "\n\n" stringByAppendingString:says];
+    return MSBDIndexGuardOff(kMSBDIndexSearch) ? [@MSBD_INDEX_SEARCH_TEXT "\n\n" stringByAppendingString:says] : says;
+}
 @implementation AARPrefs
 - (id)readPreferenceValue:(PSSpecifier *)spec { return @(AARStoredBool(spec)); }
 - (void)setPreferenceValue:(id)value specifier:(PSSpecifier *)spec {
@@ -97,8 +109,10 @@ static BOOL AARWanted(void) { return MSBDLineEnabled(@"MacStatusBar"); }
     CFPreferencesSynchronize((__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     if ([note isKindOfClass:[NSString class]] && note.length) notify_post(note.UTF8String);
     AARLog([NSString stringWithFormat:@"%@ %@ = %d", domain, key, on]);
+    PSListController *page = self.page;
+    if ([key isEqualToString:@"sidebarSearch"] && on) MTSGuardOwnAgain();   // (our own rows left out by the search's guard: tried again)
+    if ([key hasPrefix:@"sidebar"]) AARSearchFooterFollows(page);
     if ([key isEqualToString:@"sidebarSearch"]) {   // (Show Tweak Settings in Search follows it)
-        PSListController *page = self.page;
         NSArray *specs = page ? ((id (*)(id, SEL))objc_msgSend)(page, @selector(specifiers)) : nil;
         for (PSSpecifier *sp in specs) {
             if (![[sp identifier] isEqual:@"SEARCH_TWEAK_SETTINGS"] || ![sp propertyForKey:@"msbdAppleAppRow"]) continue;
@@ -142,8 +156,7 @@ static NSArray *AARRows(AARPage kind, AARPrefs *p) {
         case AARGeneral: {
             PSSpecifier *tweaks = AARSwitch(p, @"Show Tweak Settings in Search", @"SEARCH_TWEAK_SETTINGS", @"com.besiktasliseba.macsettings", @"sidebarTweaks", NO, @"com.besiktasliseba.macsettings/searchChanged");
             [tweaks setProperty:@(AARSearchFieldOn()) forKey:@"enabled"];
-            NSArray *rows = @[AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search",
-                                       @"Search Field in Settings puts a search field at the top of the Settings sidebar, as on a Mac. Show Tweak Settings in Search: Settings search also finds the settings of your other tweaks. MacStatusBar&Dock's own settings are always found."),
+            NSArray *rows = @[AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", AARSearchFooter()),
                               AARSwitch(p, @"Search Field in Settings", @"MSBD_SIDEBAR_SEARCH", @"com.besiktasliseba.macsettings", @"sidebarSearch", YES, @"com.besiktasliseba.macsettings/searchChanged"),
                               tweaks];
             return AARStoreHasRow() ? rows : [rows arrayByAddingObjectsFromArray:AARUpdatesTabRows(p, YES)];
@@ -228,6 +241,32 @@ static void AARInsert(PSListController *page) {
     } @catch (NSException *e) { AARLog([NSString stringWithFormat:@"%@: insert failed: %@", NSStringFromClass([page class]), e.reason]); }
 }
 
+// The search guard's line comes or goes on an open General page: our group taken out and put back with the footer of now (a group's footer is laid out
+// once), a moment later, when the switch that was tapped has moved. Nothing to do while the footer says what it should.
+static void AARTakeOut(id page) {
+    NSArray *specs = ((id (*)(id, SEL))objc_msgSend)(page, @selector(specifiers)), *ours = objc_getAssociatedObject(page, kAAROursKey);
+    NSMutableArray *present = [NSMutableArray array];
+    if ([specs isKindOfClass:[NSArray class]]) for (PSSpecifier *sp in ours) if ([specs containsObject:sp]) [present addObject:sp];
+    objc_setAssociatedObject(page, kAAROursKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (!present.count || !AARPageOK([page class])) return;
+    @try { ((void (*)(id, SEL, id, BOOL))objc_msgSend)(page, NSSelectorFromString(@"removeContiguousSpecifiers:animated:"), present, NO); }
+    @catch (NSException *e) { AARLog([NSString stringWithFormat:@"%@: remove failed: %@", NSStringFromClass([page class]), e.reason]); }
+}
+static BOOL AARSearchFooterStale(id page) {
+    for (PSSpecifier *sp in objc_getAssociatedObject(page, kAAROursKey)) if ([[sp identifier] isEqual:@"MSBD_SETTINGS_SEARCH_GROUP"]) return ![[sp propertyForKey:@"footerText"] isEqual:AARSearchFooter()];
+    return NO;
+}
+static void AARSearchFooterFollows(PSListController *page) {
+    if (!page || !AARSearchFooterStale(page)) return;
+    __weak PSListController *weakPage = page;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        PSListController *l = weakPage;
+        if (!l || !AARSearchFooterStale(l)) return;
+        AARTakeOut(l);
+        AARInsert(l);
+    });
+}
+
 static IMP gAAROrigSpecifiers[4], gAAROrigWillAppear[4], gAAROrigSetSpecifiers[4];
 // (once the list is handed out, on the next turn of the main loop. Asked for again and again while it is built: one try on its way at a time, a
 //  second after the last try at the earliest -- put off then, never dropped: a list handed out empty first, or built anew within that second
@@ -256,14 +295,10 @@ static void AARWillAppear(id self) {
     NSArray *ours = objc_getAssociatedObject(self, kAAROursKey);
     if (!ours.count || ![specs isKindOfClass:[NSArray class]]) return;
     if (!AARWanted()) {
-        NSMutableArray *present = [NSMutableArray array];
-        for (PSSpecifier *sp in ours) if ([specs containsObject:sp]) [present addObject:sp];
-        objc_setAssociatedObject(self, kAAROursKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        if (!present.count || !AARPageOK([self class])) return;
-        @try { ((void (*)(id, SEL, id, BOOL))objc_msgSend)(self, NSSelectorFromString(@"removeContiguousSpecifiers:animated:"), present, NO); }
-        @catch (NSException *e) { AARLog([NSString stringWithFormat:@"%@: remove failed: %@", NSStringFromClass([self class]), e.reason]); }
+        AARTakeOut(self);
         return;
     }
+    AARSearchFooterFollows((PSListController *)self);   // (what the search's guard switched off, or no longer)
     for (PSSpecifier *sp in ours) {
         if (![specs containsObject:sp] || [sp cellType] != kAARSwitchCell) continue;
         if ([[sp identifier] isEqual:@"SEARCH_TWEAK_SETTINGS"]) [sp setProperty:@(AARSearchFieldOn()) forKey:@"enabled"];

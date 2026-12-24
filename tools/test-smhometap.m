@@ -89,6 +89,8 @@ static BOOL DMSMStageShownOnDisplay(id al, id identity) { (void)al; (void)identi
 static void DMBarFrontInUseFollow(void) {}
 static void DMBarFrontInUseUser(id identity, NSString *why) { (void)identity; (void)why; }
 static void DMSMFitForgetClosed(NSString *opening) { (void)opening; }
+static void MSBDWin_DMQuitOpenedAgain(NSString *bid) { (void)bid; }
+static BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open) { (void)bid; (void)open; return NO; }   // (no quit under way here: a tap kept until its app's quit is over -- test-reopenending)
 static void DMSMTurnForgetOpening(NSString *opening) { (void)opening; }   // (1.8.8 H5: a closed window's turn records go at the tap -- test-smturnclosed)
 static BOOL DMSMFitAsksAbout(NSString *bundle, NSArray<NSString *> *stageKeys, NSString **l, NSString **r) { (void)bundle; (void)stageKeys; (void)l; (void)r; return NO; }
 static void DMSMFitAskThen(NSString *bundle, NSString *l, NSString *r, void (^open)(void)) { (void)bundle; (void)l; (void)r; (void)open; }

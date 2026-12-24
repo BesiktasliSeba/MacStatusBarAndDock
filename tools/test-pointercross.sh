@@ -40,8 +40,8 @@ mtf "does not count where iPadOS stops it"  's/if \(ex \|\| ey \|\| corner\) ret
 mtf "another glide"                         's/0\.991966/0.995/'
 mtf "turning moves the pointer"             's/(MSBDCrossReplan\(.*\{ )return/\1at.x \/= 2; return/'
 # (Settings says what is true on an iPad where only the old way over works too: PC_TREE = another tree)
-P="${PC_TREE:-..}/statusbar/macstatusbarprefs/MSBRootListController.m"
-grep "Arrangement is where the display stands" "$P" | grep -q "If the pointer doesn't go over at that edge, hold it against the iPad's top edge for a moment: the display is above the iPad then, whichever you choose\." \
+P="${PC_TREE:-..}/common/DisplaysPage.h"
+grep '^#define MSBD_PAGE_TEXT_DRAG ' "$P" | grep -q "If it doesn't, hold it against the iPad's top edge for a moment\." && grep -q 'drag ? @MSBD_PAGE_TEXT_DRAG' "${PC_TREE:-..}/statusbar/macstatusbarprefs/MSBDisplaysController.m" \
   && echo "PASS  Settings: the Arrangement text also says the way that works without the new one" || { echo "FAIL  Settings: the Arrangement text promises the chosen edge on every iPad"; bad=1; }
 # (the desktop goes away with the pointer on it: the pointer comes to the iPad under the menu bar, both ways over; at a crossing it stays at the edge)
 L=$(fn 'static void XLeaveTV(double xFraction) {'); n=0

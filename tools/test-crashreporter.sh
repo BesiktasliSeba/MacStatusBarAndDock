@@ -159,6 +159,8 @@ mtf "a jailbreak app's own jailbreak libraries counted as tweaks" "-O2" 's/retur
 mtf "/private/var and /var paths not seen as the same place" "-O2" 's/return \[p hasPrefix:\@"\/private\/var\/"\] \? \[p substringFromIndex:8\] : p;/return p;/'
 mtf "dropping the own-bundle check" "-O2" 's/    if \(ownRoot\.length && \(\[ownRoot hasSuffix:\@"\/"\] \? \[p hasPrefix:ownRoot\] : \[p isEqualToString:ownRoot\]\)\) return NO;\n//'
 mtf "the app's own recursion hiding the tweak below it" "-O2" 's/ && \(ck != kMSBDImgOther \|\| MSBDCrashImageIsTweak\(p, ownRoot, procInJailbreak\)\)//'
+mtf "a report's end in dyld not marked (514b: the notice for a web app whose engine was still coming)" "-O2" 's/sum\.byDyld = \[term\[/sum.byDyld = 0 \&\& [term[/'
+mtf "a silent exit in dyld not marked (514b)" "-O2" 's/            s\.byDyld = YES;\n//'
 mtf "Crash Reporter showing binary procName instead of localized displayName" "-O2" 's/sum\.headline = \[NSString stringWithFormat:\@"%\@ quit unexpectedly\.", trimmed\];/(void)trimmed;/'
 
 echo "-- 4b. Made-to-fail mutation copies on direct-linked MSBDCrashReporter.m (each must fail)"
@@ -185,6 +187,8 @@ mtf_mod "dropping MSBDMemorySetUserQuitCallback registration in MSBDCrashReporte
 mtf_mod "running SpringBoard/UIKit queries synchronously inside %ctor (dropping MSBDIsInCtor guard)" 's/if \(MSBDIsInCtor\(\)\) \{/if (0) {/'
 mtf_mod "an old report's card with the next report of any app (1.9.3)" 's/if \(alreadySeen \|\| \(nowEpoch - mtime\) > kCrashNews\) continue;/if (alreadySeen) continue;/'
 mtf_mod "no card for a new report either" 's/kCrashNews = 180\.0;/kCrashNews = -10.0;/'
+mtf_mod "the notice for a web app started without its engine back (514b)" 's/summary\.byDyld && MSBDWebAppWaitsForEngine\(summary\.bundleID\)/summary.byDyld \&\& MSBDWebAppWaitsForEngine(summary.bundleID) \&\& 0/'
+mtf_mod "every crash of a waiting web app kept quiet, not only dyld's (514b)" 's/if \(summary\.byDyld && MSBD/if (MSBD/'
 mtf_mod "ignoring MSBDNativeMayOpen crash-guard check in DMCrashReportOpen" 's/if \(!MSBDNativeMayOpen\(\@"Crash Reporter"\)\) \{/if (0) {/'
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-crashreporter" || echo "FAILED: test-crashreporter"

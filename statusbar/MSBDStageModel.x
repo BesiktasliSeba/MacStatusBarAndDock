@@ -2624,7 +2624,8 @@ __attribute__((noinline)) static BOOL DMSMTVEmptyFirst(id identity, id item, NSS
     DMLog([NSString stringWithFormat:@"[smengine] %@: the TV desktop's last window closes -- the TV's empty desktop first (%@), its stage taken out after", DMSMKeyText(wk), asked ? @"asked" : @"taken, still to come"]);
     DMSnapForgetSMFront();
     NSString *k = [wk copy];
-    DMSMAfterTVEmpty([NSString stringWithFormat:@"%@'s removal from the TV", DMSMKeyText(k)], identity, item, ^(BOOL ended) { DMSMTVTakeOut(identity, item, k, ended); });
+    CFTimeInterval at = CACurrentMediaTime();
+    DMSMAfterTVEmpty([NSString stringWithFormat:@"%@'s removal from the TV", DMSMKeyText(k)], identity, item, ^(BOOL ended) { if (!MSBDWin_DMQuitReopenedSince(DMSMKeyBundle(k), at)) DMSMTVTakeOut(identity, item, k, ended); });
     return YES;
 }
 // The TV desktop's last window, once the TV's empty desktop came (ended) or no end was seen in time: its stage taken out of the model the way the App
@@ -2731,7 +2732,9 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMWindowActionAs(NSString *key, NSString *name, 
         // (taken out once that Home transition is over: its end puts the stage it left back into the App Switcher -- a removal before it left a
         //  black card of the quit app there, 1.5.2; SMAfterHome.h)
         NSString *removal = [NSString stringWithFormat:@"%@'s removal", DMSMKeyText(wk)];
+        CFTimeInterval at = CACurrentMediaTime();
         void (^takeOut)(BOOL) = ^(BOOL homeEnded) {   // (homeEnded: it runs because the Home transition was seen to end, DMSMAfterHomeEnded)
+            if (MSBDWin_DMQuitReopenedSince(DMSMKeyBundle(wk), at)) return;
             DMSMSetMinimized(wk, NO);
             // (a window's own Close does nothing once its stage is no longer shown -- tested 07:10: the stage stayed and came back with the next
             // app. Its stage holds only this window: that stage is taken out the way the App Switcher closes one window -- SpringBoard's

@@ -45,4 +45,23 @@ mtf "358a: new profiles not seeded from shared Safe Browsing cache" 's/if \(!sbS
 mtf "358a: symlink check skipped on shared Safe Browsing cache" 's/typeof f\.isSymlink !== "function" \|\| !f\.isSymlink\(\)/true/'
 mtf "358a: WebAppsPacer actor not registered" 's/CU\.registerWindowActor\("WebAppsPacer"/void\("WebAppsPacer"/'
 mtf "358a: RemoteSettings cold-start poll not deferred" 's/const RS_DEFER_SEC = 600|"services\.settings\.last_update_seconds"/disabled/'
+mtfp() {   # (505) $1 name, $2 perl substitution on the staged module; the script itself as it is
+  mkdir -p "$W/mp"; cp "$W/share/msbd-webapps.cfg" "$W/mp/"
+  perl -pe "$2" "$W/share/WebAppsPacer.sys.mjs" > "$W/mp/WebAppsPacer.sys.mjs"
+  if cmp -s "$W/mp/WebAppsPacer.sys.mjs" "$W/share/WebAppsPacer.sys.mjs"; then echo "FAIL  made-to-fail ($1): the copy did not change"; fails=1; return; fi
+  if node test-webappcookies.js "$W/mp/msbd-webapps.cfg" --quiet > /dev/null 2>&1; then echo "FAIL  made-to-fail ($1): not caught"; fails=1; else echo "PASS  made-to-fail ($1): caught"; fi
+}
+mtf "505: a changed module goes on with the old compiled one" 's/S\.obs\.notifyObservers\(null, "startupcache-invalidate"\);//'
+mtf "505: the start-up caches thrown away at every start" 's/S\.prefs\.setCharPref\(MODULE_STAMP, now\);//'
+mtf "505: the pages are not asked when the web app hides" 's/S\.obs\.addObserver\(watch, "application-background"\);//'
+mtfp "505: a canvas inside a shadow tree missed" 's/const shadow = el\.openOrClosedShadowRoot;/const shadow = null;/'
+mtfp "505: a frame that does not answer counts as nothing to lose" 's/\.catch\(\(\) => PAGE_UNSURE\)/.catch(() => 0)/'
+mtfp "505: a frame that never answers waited for" 's/after\(PAGES_ANSWER_MS, \(\) => done\(null\)\)/void done/'
+mtfp "505: an answer that came after the web app was shown again is left standing" 's/if \(turn === pagesTurn\)/if (true)/'
+mtfp "505: no window found counts as nothing to lose" 's/if \(!waits\.length\)/if (false)/'
+mtfp "505: the paint of the way back before this one is left standing" 's/services\.env\.set\(PAINTED_ENV, ""\);//'
+mtfp "505: the page goes on listening while hidden" 's/tellPages\(services, "WebAppsPages:Rest"\);//'
+mtfp "505: the freed memory is not given back when the web app hides" 's/^      giveBackFreed\(\);\n//'
+mtfp "505: the page's process is not told to give back" 's/tellPages\(services, "WebAppsPages:GiveBack"\);//'
+mtf "505: the list updates' freed memory stays" 's/if \(pagesModule\) pagesModule\(\)\.giveBackFreed\(\);//'
 [ $fails = 0 ] && echo "PASS  test-webappcookies: all" || { echo "FAIL  test-webappcookies"; exit 1; }
