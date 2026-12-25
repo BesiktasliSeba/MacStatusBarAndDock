@@ -20,6 +20,7 @@
 
 #define kMSBDAutoHideKey "autoHideDock"              // (com.besiktasliseba.dockmagnification) off unless switched on
 #define kMSBDAutoHideSyncedKey "autoHideDockSynced"  // (the same domain: Apple's tick as it read at the last sync)
+#define kMSBDAutoHideReaderKey "autoHideDockTrollPad"  // (the same domain: TrollPad answered for Apple's tick at the last sync)
 #define kMSBDAppleHideDockKey "SBChamoisHideDock"    // (com.apple.springboard: Stage Manager's own "Dock" tick, true = hide the Dock)
 
 enum { MSBDAutoHideKeep = 0, MSBDAutoHideSetApple = 1, MSBDAutoHideSetOurs = 2 };
@@ -42,6 +43,11 @@ static inline int MSBDAutoHideSync(int ours, int apple, int synced) {
     if (synced >= 0 && ours == (synced != 0)) return MSBDAutoHideSetOurs;   // (Apple's tick moved since the last sync)
     return MSBDAutoHideSetApple;                                      // (our switch moved, or Stage Manager never synced with it)
 }
+// The synced value a step goes by. TrollPad answers for Apple's tick with a copy of its own that always says "shown": put on after the two were
+// synced as "hide", that answer looked like a change of Apple's tick and switched ours off for good; taken off again, Apple's own older "hide" came
+// back and switched ours on. So a value synced while the other of the two answered counts as none: our switch says so, Apple's tick follows.
+// then / now: whether TrollPad is there (not stored yet: 0).
+static inline int MSBDAutoHideSyncedNow(int synced, int then, int now) { return (then > 0) == (now > 0) ? synced : -1; }
 // The value stored as synced after a step: Apple's tick as it reads after the step. Mostly both hold it. A tick that does not take what is written
 // stays as it reads -- TrollPad keeps Stage Manager's Dock shown: it turns a write of the tick into "shown" and reads its own copy (TrollPadSB,
 // 18.5) --, so the next step writes it again instead of taking it for a change of Apple's, and our switch stays as the user set it. Kept, it is

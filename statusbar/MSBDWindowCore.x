@@ -59,6 +59,7 @@ static inline UIWindowScene *MSBDMainWindowScene(void) __attribute__((noinline))
 #import "../common/VersionGate.h"
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
+#include "../common/AerialTap.h"   // (Aerial's switch off for the length of a tap)
 #import "../common/RestoreReveal.h"
 #import "../common/EngineBuilds.h"
 #import "../common/MacPointerActive.h"
@@ -377,6 +378,7 @@ static DMEngine DMActiveEngineUncached(void);
 static int gDMEngineCache = -1;
 static CFTimeInterval gDMEngineCacheAt = 0;
 static BOOL gDMEngineCacheGuard = NO; static int gDMEngineCacheFlavor = -1; static __unsafe_unretained NSString *gDMEngineCachePref = nil;
+MSBD_INTERNAL void MSBDSceneDeskSoon(NSString *why);   // (DisplayDesk.h)
 static void DMInvalidateEngineCache(void) { gDMEngineCache = -1; gDMWindowingCache = -1; }
 MSBD_WINDOW_CORE_SHARED DMEngine DMActiveEngine(void) {
     CFTimeInterval now = CACurrentMediaTime();
@@ -390,7 +392,7 @@ MSBD_WINDOW_CORE_SHARED DMEngine DMActiveEngine(void) {
     static int lastSeen = -1;
     if (lastSeen >= 0 && lastSeen != (int)e) {
         DMLog([NSString stringWithFormat:@"[engine] active engine changed %d -> %d: status bars laid out again", lastSeen, (int)e]);
-        dispatch_async(dispatch_get_main_queue(), ^{ for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden) [fg setNeedsLayout]; DMDotsApply(); DMCornerGrabSync(); });   // (and the dots + corner drag: DMDotsApply, DMCornerGrabSync)
+        dispatch_async(dispatch_get_main_queue(), ^{ for (UIView *fg in gCopies.allObjects) if (fg.window && !fg.window.hidden) [fg setNeedsLayout]; DMDotsApply(); DMCornerGrabSync(); MSBDSceneDeskSoon(@"the engine changed"); });   // (and the dots + corner drag: DMDotsApply, DMCornerGrabSync; the desktop on another display belongs to an engine)
     }
     lastSeen = (int)e;
     return e;
@@ -1237,6 +1239,7 @@ static int DMDockAutoHideStoredOn(void) {
 // switch in this SpringBoard (MSBDAutoHideWritesApple), and our switch is never changed for it.
 static int gDMAutoHideAppleRefused = -1;   // (our switch's value Apple's tick did not take in this SpringBoard; -1 none)
 static BOOL gDMAutoHideSyncing = NO;
+static int gDMAutoHideTrollPad = -1;       // (asked once: one put on or taken off while SpringBoard runs counts from its next start, as its answers do)
 static int DMDockAutoHideStoredInt(CFStringRef key) {
     CFPropertyListRef v = CFPreferencesCopyValue(key, CFSTR("com.besiktasliseba.dockmagnification"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     BOOL isBool = v && CFGetTypeID(v) == CFBooleanGetTypeID();
@@ -1348,7 +1351,10 @@ static void DMDockAutoHideSyncSM(NSString *why) {
     gDMAutoHideSyncing = YES;
     CFStringRef dom = CFSTR("com.besiktasliseba.dockmagnification");
     CFPreferencesAppSynchronize(dom);
-    int ours = DMDockAutoHideStoredInt(CFSTR(kMSBDAutoHideKey)), synced = DMDockAutoHideStoredInt(CFSTR(kMSBDAutoHideSyncedKey));
+    if (gDMAutoHideTrollPad < 0) gDMAutoHideTrollPad = MSBDStageManagerTrollPad() ? 1 : 0;
+    int trollPad = gDMAutoHideTrollPad;
+    int ours = DMDockAutoHideStoredInt(CFSTR(kMSBDAutoHideKey)), stored = DMDockAutoHideStoredInt(CFSTR(kMSBDAutoHideSyncedKey));
+    int reader = DMDockAutoHideStoredInt(CFSTR(kMSBDAutoHideReaderKey)), synced = MSBDAutoHideSyncedNow(stored, reader, trollPad);
     int apple = ((BOOL (*)(id, SEL))objc_msgSend)(sd, get) ? 1 : 0;
     int step = MSBDAutoHideSync(ours, apple, synced), after = apple;
     if (MSBDAutoHideWritesApple(step, ours, gDMAutoHideAppleRefused)) {
@@ -1368,9 +1374,14 @@ static void DMDockAutoHideSyncSM(NSString *why) {
         DM_FEATURE_MARK("dock-auto-hide-follows-sm-tick");
         DMLog([NSString stringWithFormat:@"[autohide] %@: our switch follows Stage Manager's Dock tick: %@", why, apple ? @"on" : @"off"]);
     }
-    if (synced != value) {
+    if (stored != value) {
         CFPreferencesSetValue(CFSTR(kMSBDAutoHideSyncedKey), value ? kCFBooleanTrue : kCFBooleanFalse, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         wrote = YES;
+    }
+    if ((reader > 0) != (trollPad > 0)) {
+        CFPreferencesSetValue(CFSTR(kMSBDAutoHideReaderKey), trollPad ? kCFBooleanTrue : kCFBooleanFalse, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        wrote = YES;
+        DMLog([NSString stringWithFormat:@"[autohide] TrollPad %@ since the last sync: our switch (%d) says so, not Stage Manager's Dock tick (%d)", trollPad ? @"came" : @"went", ours, apple]);
     }
     if (wrote) CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     gDMAutoHideSyncing = NO;
@@ -2613,12 +2624,49 @@ static void DMCoverSheetPutAway(NSString *bundleID) {
     DMLog([NSString stringWithFormat:@"[workspace] %@ goes to its window: the Cover Sheet put away", bundleID]);
     ((void (*)(id, SEL, BOOL, BOOL, id))objc_msgSend)(cs, sel, NO, YES, nil);
 }
+// The screen of a window scene when it is not the iPad's own (one display, or mirrored: nil).
+static UIScreen *DMOtherDisplayOf(id scene) {
+    UIScreen *s = [scene isKindOfClass:[UIWindowScene class]] ? [(UIWindowScene *)scene screen] : nil;
+    return s != [UIScreen mainScreen] ? s : nil;
+}
+// The display an icon was tapped on, when it is not the iPad's (iPadOS 16 to 18: an extended display has a Dock and an App Library of its own). The
+// tap's activation settings carry the icon's window scene, under another number on every iPadOS (63 on 16.6, 65 on 17.5.1, 69 on 18.5): found by what
+// it is, the number kept for the next tap. nil: the iPad's, or not told (a launch without an icon view).
+static UIScreen *DMIconTapOtherDisplay(id settings) {
+    static unsigned int at = 0;
+    SEL get = NSSelectorFromString(@"objectForActivationSetting:");
+    if ([UIScreen screens].count < 2 || ![settings respondsToSelector:get] || !DMSMSigOK(settings, get, DMSMExpect(@encode(id), @encode(unsigned int), NULL), "objectForActivationSetting:")) return nil;
+    id (*ask)(id, SEL, unsigned int) = (id (*)(id, SEL, unsigned int))objc_msgSend;
+    id scene = at ? ask(settings, get, at) : nil;
+    for (unsigned int i = 1; i <= 160 && ![scene isKindOfClass:[UIWindowScene class]]; i++) {
+        scene = ask(settings, get, i);
+        if ([scene isKindOfClass:[UIWindowScene class]]) at = i;
+    }
+    return DMOtherDisplayOf(scene);
+}
+// The display in use, when it is not the iPad's: SpringBoard's own answer (iPadOS 16 to 18), by which it places an app that was opened with no display
+// named -- a Spotlight result, a link.
+static UIScreen *DMActiveOtherDisplay(void) {
+    UIApplication *app = [UIApplication sharedApplication];
+    SEL get = NSSelectorFromString(@"activeDisplayWindowScene");
+    if ([UIScreen screens].count < 2 || ![app respondsToSelector:get] || !DMSMSigOK(app, get, DMSMSigObj(), "activeDisplayWindowScene")) return nil;
+    return DMOtherDisplayOf(((id (*)(id, SEL))objc_msgSend)(app, get));
+}
 %group WindowLaunch
 // Launching an app that has a window: show the window instead. Icons (Home Screen, Dock) and code that opens apps go through these.
 %hook SBUIController
 - (void)activateApplication:(id)app fromIcon:(id)icon location:(id)location activationSettings:(id)settings actions:(id)actions {
     NSString *bundleID = [app bundleIdentifier];
     if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;
+    MSBDIdleWakeAll();
+    BOOL elsewhere = icon && bundleID.length && DMActiveEngine() != DMEngineNone && DMIconTapOtherDisplay(settings) != nil;
+    if (MSBDLaunchStaysOnItsDisplay(DMActiveEngine() != DMEngineNone, elsewhere, elsewhere && (DMHasWindowFor(bundleID) || DMMSWWindowElsewhere(bundleID)))) {
+        DM_FEATURE_MARK("launch-on-its-display");
+        DMLog([NSString stringWithFormat:@"[windowed] %@ tapped on another display: it opens there, SpringBoard's own launch", bundleID]);
+        if (!gRestoringWindowsFlag()) { DMNoteOpenedBeforeRestore(bundleID); MSBDWin_DMPrewarmQuitClear(bundleID); }   // (opened by the user, as DMWindowedLaunch notes it)
+        %orig;
+        return;   // (the iPad's App Library, windows and layout stay as they are)
+    }
     if (icon || !DMActivationNeedsIcon(bundleID)) {
         BOOL was = gIconTapLaunch; gIconTapLaunch = icon != nil;   // (only an icon tap brings the covered full-screen app forward, DMBringFullScreenAppForward)
         BOOL done = DMWindowedLaunch(bundleID);
@@ -2642,6 +2690,7 @@ static void DMCoverSheetPutAway(NSString *bundleID) {
 }
 %end
 // Opens that come from outside SpringBoard (LaunchServices, links, Spotlight, notifications) arrive as workspace requests.
+static BOOL DMOpenRequestKept(id request, NSString *bundleID, id options, id origin, id result, void (^open)(id answer));   // (with QuitOpenHold, below)
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppLinkTakes(id request, id options, id origin);   // (1.9.0 Web Apps, 273d: MSBDWebAppLinks.m)
 __attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block);   // (372d: MSBDWebAppDock.m)
 #if MSBD_EXT15
@@ -2683,6 +2732,11 @@ BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
         return;
     }
     NSString *bundleID = [request isKindOfClass:[NSString class]] ? request : ([request respondsToSelector:@selector(bundleIdentifier)] ? [request bundleIdentifier] : nil);   // on 15.6.1 the request is the bundle id itself
+    // (its app's quit still ends: kept before anything here is answered, put away or brought forward for the app that goes. QuitOpenHold's hook, below, is
+    //  put in first and so has the request last: with a window engine it came too late, 1.9.5.2)
+    if (DMOpenRequestKept(request, bundleID, options, origin, result, ^(id answer) {
+            ((void (*)(id, SEL, id, id, id, id, id))objc_msgSend)(self, _cmd, request, options, settings, origin, answer);
+        })) return;
     // The origin alone is not a reliable sign of "a person did this": AirDrop, Shortcuts, a link tapped in Safari, the share sheet's "Open In" and a plain
     // `uiopen` from a shell all go through LaunchServices (origin "lsd") or another system process the same way an incoming call or Handoff does, and
     // blocking every one of those left AirDrop unable to open Sileo windowed. So only the few apps a person would actually recognize by name — the ones
@@ -2708,9 +2762,15 @@ BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
         MSBDWebAppOpenResultRefuse(result);
         return;
     }
+    if (!background) MSBDIdleWakeAll();   // (a background launch is not an open: the idle timers stay backed off)
     BOOL hasWindow = !background && bundleID.length && (DMHasWindowFor(bundleID) || DMMSWWindowElsewhere(bundleID));   // (a window on another desktop: its desktop comes, MacSwitcher.h)
     BOOL windowable = !background && bundleID.length && !DMActivationNeedsIcon(bundleID) && DMWindowedLaunchEligible(bundleID);
     BOOL locked = DMLockUp(DMSBManager("SBLockScreenManager"));   // (SpringBoard's own open asks for the unlock first, and makes this call again with the UI unlocked: SBLaunchRule.h)
+    if (windowable && MSBDLaunchStaysOnItsDisplay(1, DMActiveOtherDisplay() != nil, hasWindow)) {   // (a Spotlight result or a link on an extended display: it opens there)
+        DM_FEATURE_MARK("open-on-its-display");
+        DMLog([NSString stringWithFormat:@"[workspace] open request for %@ while another display is in use: it opens there, SpringBoard's own open", bundleID]);
+        windowable = NO;
+    }
 #if MSBD_EXT15
     // (an app that lives on the iPadOS 15 TV desktop, or is opened from there)
     if (DM_EXT15 && !background && !locked && bundleID.length && [NSThread isMainThread] && DMOpenOnTVDesktop(bundleID, originName, options, result, hasWindow, windowable)) return;
@@ -2752,6 +2812,7 @@ BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
         if ([(id)self respondsToSelector:@selector(dismiss)]) ((void (*)(id, SEL))objc_msgSend)((id)self, @selector(dismiss));
         return;
     }
+    MSBDIdleWakeAll();
     DMNativeStepBack(@"an app picked in Command-Tab");   // (an app comes forward over the native windows, as from the Dock)
     // (a window on another Mac Switcher desktop too: its desktop comes, as from the Dock and the open requests -- Aerial's DMHasWindowFor sees the
     //  current desktop only, so Cmd-Tab opened the app full screen here while its window waited there; Zetsu and MilkyWay4 found it, 1.4.5)
@@ -2773,6 +2834,7 @@ BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
         if ([(id)self respondsToSelector:@selector(dismiss)]) ((void (*)(id, SEL))objc_msgSend)((id)self, @selector(dismiss));
         return;
     }
+    MSBDIdleWakeAll();
     if (item) DMNativeStepBack(@"an app picked in Command-Tab");   // (an app comes forward over the native windows, as from the Dock)
     if (b.length && (DMHasWindowFor(b) || DMMSWWindowElsewhere(b))) {   // (on another desktop too, as above)
         DMLog([NSString stringWithFormat:@"[cmdtab] %@ has a window: its window comes forward (not full screen; launchCurrentSelectedApplication)", b]);
@@ -2793,6 +2855,7 @@ BOOL MSBExt15UserAction(id request, id options, id origin, id result) {
     void *ra = __builtin_return_address(0);
     const char *engine = DMSBLaunchEngineFrom(ra);   // (the engine making the call, also through another tweak's hook of it: SBLaunchRule.h)
     if ([identifier isKindOfClass:[NSString class]] && DMSwallowZetsuRelaunch(identifier, engine)) return YES;
+    if (!suspended) MSBDIdleWakeAll();   // (a background / suspended launch is not an open: the idle timers stay backed off)
     if (DMTestFlag("/tmp/macstatusbar-debug")) {
         static int told = 0;
         Dl_info di;
@@ -3059,12 +3122,25 @@ static void DMQuitEndsAtTransition(id ctx) {
 // An icon tapped while its app's quit still ends (MSBDMemoryLaunchWaits): SpringBoard would bring the process forward that is ending, and nothing opens
 // once it is gone. A hook of its own, there without a window engine too: WindowLaunch's, below, are only installed with one. Installed first, so with
 // an engine it is asked last, before SpringBoard has the tap.
+// What runs then: a tap on another display is made again as it was (its settings name that display, and SpringBoard's own launch opens the app there);
+// the iPad's, or one whose display has gone meanwhile, is our own open.
+static dispatch_block_t DMIconTapAgain(id ctl, id app, id icon, id location, id settings, id actions) {
+    NSString *bundleID = [app bundleIdentifier];
+    UIScreen *tapped = icon ? DMIconTapOtherDisplay(settings) : nil;
+    if (!tapped) return ^{ MSBDOpenApp(bundleID); };
+    __weak UIScreen *there = tapped;
+    return ^{
+        UIScreen *s = there;
+        if (!s || ![[UIScreen screens] containsObject:s]) { MSBDOpenApp(bundleID); return; }
+        ((void (*)(id, SEL, id, id, id, id, id))objc_msgSend)(ctl, @selector(activateApplication:fromIcon:location:activationSettings:actions:), app, icon, location, settings, actions);
+    };
+}
 %group QuitTapHold
 %hook SBUIController
 - (void)activateApplication:(id)app fromIcon:(id)icon location:(id)location activationSettings:(id)settings actions:(id)actions {
     NSString *bundleID = [app bundleIdentifier];
+    if (icon && MSBDMemoryHoldLaunch(bundleID, DMIconTapAgain(self, app, icon, location, settings, actions))) return;
     if (icon) MSBDWin_DMQuitOpenedAgain(bundleID);   // (the tap ends a quit whose process has ended: what it still has to come is not for the new one)
-    if (icon && MSBDMemoryHoldLaunch(bundleID, ^{ MSBDOpenApp(bundleID); })) return;
     %orig;
 }
 %end
@@ -3075,9 +3151,70 @@ static void DMQuitEndsAtTransition(id ctx) {
 }
 %end
 %end
+// The same for an open that does not come from an icon: a link, Spotlight, the share sheet, AirDrop, a notification (SBMainWorkspace's open request). It
+// went to the process that was ending too (17.5.1, Stage Manager: 0 of 5 in the first 0.4 s after a quit). Kept whole, with its link or file and the
+// answer its sender waits for, it goes on from here once the quit is over. Not a launch in the background: that is nobody's wish to see the app.
+// Nor on the Lock Screen, where SpringBoard asks for the passcode first, nor a link that goes to another app (MSBDWebAppLinks.m).
+__attribute__((noinline)) static BOOL DMOpenRequestWaits(id request, NSString *bundleID, id options, id origin) {
+    if (![NSThread isMainThread] || !MSBDMemoryLaunchWaits(bundleID) || DMTestFlag("/tmp/msb-nolinkhold")) return NO;   // (debug switch: as before)
+    if (MSBDOpenRequesterIsBackground(DMOriginName(origin).UTF8String)) return NO;
+    if (DMLockUp(DMSBManager("SBLockScreenManager")) || MSBDWebAppLinkTakes(request, options, origin)) return NO;
+    SEL asDict = NSSelectorFromString(@"dictionary");
+    id dict = [options respondsToSelector:asDict] ? ((id (*)(id, SEL))objc_msgSend)(options, asDict) : options;
+    id suspended = [dict isKindOfClass:[NSDictionary class]] ? [(NSDictionary *)dict objectForKey:@"__ActivateSuspended"] : nil;
+    return !([suspended respondsToSelector:@selector(boolValue)] && [suspended boolValue]);
+}
+// The answer the sender of such an open waits for. The open takes it along when it goes on. One that never does (quit again, another open after it, an end
+// that did not come) is let go, and its sender is told so: one answer either way.
+@interface MSBDHeldAnswer : NSObject
+- (instancetype)initWithAnswer:(id)answer;
+- (id)take;
+@end
+@implementation MSBDHeldAnswer {
+    id _answer;
+}
+- (instancetype)initWithAnswer:(id)answer {
+    if ((self = [super init])) _answer = [answer copy];
+    return self;
+}
+- (id)take {
+    id answer = _answer;
+    _answer = nil;
+    return answer;
+}
+- (void)dealloc {
+    id answer = _answer;
+    if (answer) dispatch_async(dispatch_get_main_queue(), ^{ MSBDWebAppOpenResultRefuse(answer); });
+}
+@end
+// YES: such an open is kept, and `open` makes it again once the quit is over, with the answer it takes along.
+__attribute__((noinline)) static BOOL DMOpenRequestKept(id request, NSString *bundleID, id options, id origin, id result, void (^open)(id answer)) {
+    if (!DMOpenRequestWaits(request, bundleID, options, origin)) return NO;
+    MSBDHeldAnswer *held = [[MSBDHeldAnswer alloc] initWithAnswer:result];
+    if (MSBDMemoryHoldLaunch(bundleID, MSBDOpenLater(^{ open([held take]); }))) return YES;
+    (void)[held take];   // (not kept after all: SpringBoard answers)
+    return NO;
+}
+%group QuitOpenHold
+%hook SBMainWorkspace
+- (void)_handleOpenApplicationRequest:(id)request options:(id)options activationSettings:(id)settings origin:(id)origin withResult:(id)result {
+    NSString *bundleID = [request isKindOfClass:[NSString class]] ? request : ([request respondsToSelector:@selector(bundleIdentifier)] ? [request bundleIdentifier] : nil);
+    void (^open)(id) = ^(id answer) {
+        %orig(request, options, settings, origin, answer);
+    };
+    if (DMOpenRequestKept(request, bundleID, options, origin, result, open)) return;
+    %orig;
+}
+%end
+%end
 static void DMHookQuitTapHold(void) {
     static BOOL done = NO; if (done) return;
     done = YES;
+    Method request = class_getInstanceMethod(objc_getClass("SBMainWorkspace"), @selector(_handleOpenApplicationRequest:options:activationSettings:origin:withResult:));
+    const char *requestTypes = request ? method_getTypeEncoding(request) : NULL;
+    if (requestTypes && !strcmp(requestTypes, "v56@0:8@16@24@32@40@?48")) {
+        %init(QuitOpenHold);
+    } else DMLog([NSString stringWithFormat:@"[action] an open request is not as read on 15.6.1 to 18.5 (%s): a link while the app's quit ends does not wait", requestTypes ?: "missing"]);
     Method m = class_getInstanceMethod(objc_getClass("SBUIController"), @selector(activateApplication:fromIcon:location:activationSettings:actions:));
     const char *enc = m ? method_getTypeEncoding(m) : NULL;
     if (!enc || strcmp(enc, "v56@0:8@16@24@32@40@48")) { DMLog([NSString stringWithFormat:@"[action] an icon's launch is not as read on 15.6.1 to 18.5 (%s): a tap while the app's quit ends does not wait", enc ?: "missing"]); return; }
@@ -3199,6 +3336,7 @@ static void DMDockTurnTimeTransaction(id tx, NSString *how) {
 %group EngineDockTurn
 %hook SBToAppsWorkspaceTransaction
 - (void)transactionWillBeginLayoutTransition:(id)transition {
+    MSBDIdleWakeAll();
     if (!DMSMEngine() || DMTestFlag("/tmp/msb-dockturn-off")) {   // (264c B3: the Stage Manager engine only, the measured case; any other engine or none: SpringBoard's own)
 #if DEBUG
         if (DMSMEngine()) DMDockTurnTimeTransaction(self, @"fix off");
@@ -3254,6 +3392,22 @@ static void DMDockTurnTimeTransaction(id tx, NSString *how) {
     DM_FEATURE_MARK("dock-stays-through-unturned-transition");
     if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[dockturn] %@: the screen does not turn: its own Dock assertion (level %llu, progress %.2f) is made without the Dock, which stays", reason, level, progress]);
     return %orig(nil, progress, animated, gesture, level, reason, completion);
+}
+%end
+%end
+// ---- an app opened on another display takes its scene along (iPadOS 16, any window engine or none: SceneFollow.h) ----
+#include "SceneFollow.h"
+%group SceneFollow
+%hook SBToAppsWorkspaceTransaction
+- (void)transaction:(id)transaction performTransitionWithCompletion:(id)completion {
+    if (!DMTestFlag("/tmp/msb-noscenefollow")) {   // (debug builds: SpringBoard's step as it is, to compare)
+        NSArray<NSString *> *moved = MSBDSceneFollowBefore(self, transaction);
+        if (moved) {
+            DM_FEATURE_MARK("app-scene-follows-to-display");
+            DMLog([NSString stringWithFormat:@"[scenefollow] %@: its handle on the display it goes to was empty, its scene is moved there first", [moved componentsJoinedByString:@", "]]);
+        }
+    }
+    %orig;
 }
 %end
 %end
@@ -3329,6 +3483,7 @@ static void DMCPUSample(double seconds) {
 // ===== App Switcher stale-card cleanup ======================================
 %hook SBMainSwitcherViewController
 - (void)viewWillAppear:(BOOL)animated {
+    MSBDIdleWakeAll();
     DMCleanStaleSwitcherCards(self, @"switcher opening");
     { extern void DMZetsuSwitcherCheck(BOOL appearing); DMZetsuSwitcherCheck(YES); }   // Zetsu's windows get out of the way at once
     %orig;
@@ -3341,11 +3496,9 @@ static void DMCPUSample(double seconds) {
 %hook SBIconView
 - (void)_handleTap {
     if ([gEnginePref isEqualToString:@"off"] && DMAerialInstalled() && DMAerialToggleOn()) {
-        CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanFalse, CFSTR("com.uzra.aerial"));
-        CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+        MSBDAerialTapBegins();
         %orig;
-        CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanTrue, CFSTR("com.uzra.aerial"));
-        CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+        MSBDAerialTapEnds();
         return;
     }
     %orig;
@@ -3453,6 +3606,7 @@ MSBD_INTERNAL void MSBDWin_EngineDockTurnInit(void) {
     if (!ok) { DMLog(@"[dockturn] SpringBoard's app transitions are not as expected here: the Dock in them is SpringBoard's own"); return; }
     %init(EngineDockTurn);
 }
+MSBD_INTERNAL void MSBDWin_SceneFollowInit(void) { if (MSBDSceneFollowFits()) %init(SceneFollow); }   // (16.x; elsewhere SpringBoard moves by identity, or cannot)
 MSBD_INTERNAL void MSBDWin_WindowingOffInit(void) { %init(WindowingOff); }
 MSBD_INTERNAL void MSBDWin_SceneMonitorGuardInit(void) { %init(SceneMonitorGuard); }
 MSBD_INTERNAL void (**MSBDWin_logos_orig_FBScene_updateSettings_withTransitionContext_ref(void))(__unsafe_unretained FBScene *const, SEL, id, id) { return &_logos_orig$_ungrouped$FBScene$updateSettings$withTransitionContext$; }
@@ -3640,11 +3794,11 @@ MSBD_INTERNAL __typeof__(kVPNIconKey) *MSBDWin_kVPNIconKey_ref(void) { return &k
 MSBD_INTERNAL __typeof__(kWiFiButtonKey) *MSBDWin_kWiFiButtonKey_ref(void) { return &kWiFiButtonKey; }
 MSBD_INTERNAL __typeof__(kWiFiIconKey) *MSBDWin_kWiFiIconKey_ref(void) { return &kWiFiIconKey; }
 #if MSBD_EXT15
-// (Ext15Desktop.m XAutoDesktop: the TV desktop runs only with the Aerial engine -- MSBExt15StageMinimize hides and brings back an app's iPad window through
-//  Aerial's stages, and no other engine was ever run with it. 1 = Aerial is the active engine; 0 = another engine or windowing off; 2 = Aerial's
-//  crash-loop guard has not decided yet, the first seconds of a SpringBoard.)
+// (Ext15Desktop.m XAutoDesktop: the TV desktop runs with the Aerial engine and, since 1.9.5.2, with Zetsu: MSBExt15StageMinimize hides and brings back an
+//  app's iPad window as our own minimize does, one code for both. MilkyWay4 was never run with it. 1 = Aerial or Zetsu is the active
+//  engine; 0 = another engine or windowing off; 2 = Aerial's crash-loop guard has not decided yet, the first seconds of a SpringBoard.)
 int MSBExt15EngineState(void) {
-    if (DMActiveEngine() == DMEngineAerial) return 1;
+    if (DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu) return 1;
     return gAerialGuardWaiting ? 2 : 0;
 }
 #endif

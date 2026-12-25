@@ -32,7 +32,7 @@ check "  ... hidden while the on-screen keyboard has lifted the note, as the gri
   "fnf '- (void)dm_noteFit {' '$DN' | grep -qF 'ed.barTap.enabled = !lifted; ed.band.nameHidden = lifted || _notes.nameField != nil;'"
 # ---- the rename ----
 check "the note's menu has Rename (beside Color, before Move to Trash), greyed where it cannot be typed in" \
-  "fnf '- (UIMenu *)dm_noteMenuFor:(DMNoteView *)v {' '$DN' | grep -qF 'UIAction *rename = [UIAction actionWithTitle:@\"Rename\" image:[UIImage systemImageNamed:@\"pencil\"] identifier:nil handler:^(UIAction *x) { [ws dm_noteRename:noteId]; }];' \
+  "fnf '- (UIMenu *)dm_noteMenuFor:(DMNoteView *)v {' '$DN' | grep -qF 'UIAction *rename = [UIAction actionWithTitle:@\"Rename\" image:[UIImage systemImageNamed:@\"pencil\"] identifier:kMSBDRowNoteRename handler:^(UIAction *x) { [ws dm_noteRename:noteId]; }];' \
    && fnf '- (UIMenu *)dm_noteMenuFor:(DMNoteView *)v {' '$DN' | grep -qF 'NSMutableArray *first = [NSMutableArray arrayWithObjects:color, rename, nil];' && fnf '- (UIMenu *)dm_noteMenuFor:(DMNoteView *)v {' '$DN' | grep -qF 'if (!DMStickyCanType()) rename.attributes = UIMenuElementAttributesDisabled;'"
 RN=$(fnf '- (void)dm_noteRename:(NSString *)noteId {' "$DN")
 check "  ... Rename: an idle note's typing begins first; a field over the bar with the name shown, selected, the notes' state its delegate" \

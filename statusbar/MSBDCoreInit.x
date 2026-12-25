@@ -60,7 +60,9 @@ __attribute__((visibility("hidden"))) void MSBDWebAppHomeInit(void);            
 #import "../common/VersionGate.h"
 #import "../common/KeyboardPillRule.h"   // (the Keyboard Button's iPadOS gate and stored default, shared with the Settings row and SpringBoard's move)
 #import "../common/WelcomeRule.h"
+#import "../common/LockedKeys.h"   // (whose a hardware key is while the Lock Screen or the Cover Sheet shows)
 #import "../common/CrashGuard.h"
+#import "../common/AerialTap.h"   // (Aerial's switch off for the length of a tap)
 #import "../common/EngineBuilds.h"
 #import "../common/MacPointerActive.h"
 #import "../common/MacPointerStatus.h"
@@ -124,6 +126,7 @@ static unsigned gDMLocaleGen = 0;   // (+1 whenever the region, language or 12/2
 
 
 static BOOL DMCoverSheetShown(void);
+static void DMKeysLockSync(void);
 // (Stage Manager engine: a window is named by its KEY -- "<bundle>|<scene identifier>", or the bundle alone for "the app's newest window"; SMWindowKey.h)
 #include "../common/PointerShake.h"
 static void DMStickyEnd(NSString *why) { MSBDStickyEnd(why); }           // (MSBDDesktopNotes.m: a sticky note being typed in ends, saved)
@@ -175,6 +178,7 @@ static void DMScreenPowerChanged(BOOL off) {
     if (off) DMWelcomeDismissForLock();   // (the welcome alert never waits on the Lock Screen)
     if (off) DMCloseOverlaysForScreenOff();   // (menus and panels too: a quick Face ID unlock showed the old menu for a moment, layering audit F11)
     if (off) DMStickyEnd(@"the screen went off");   // (a sticky note being typed in: saved, the focus lock given back before the Lock Screen, 1.8.8.1)
+    if (off) DMKeysLockSync();   // (1.9.5.2: our windows and the desktop give the keyboard back before the Lock Screen; the watcher sleeps with the screen)
     for (NSTimer *t in gDMGatedTimers.allObjects) if (t.valid) t.fireDate = off ? [NSDate distantFuture] : [NSDate dateWithTimeIntervalSinceNow:0.05];
     if (!off) DMScreenPowerResume();
 }
@@ -184,6 +188,8 @@ static void DMScreenPowerWatch(void) {
         uint64_t st = 0; notify_get_state(t, &st);
         DMScreenPowerChanged(st != 0);
     });
+    static int lockToken = NOTIFY_TOKEN_INVALID;   // (a lock or unlock: the bar look and the watcher follow at once)
+    if (lockToken == NOTIFY_TOKEN_INVALID) notify_register_dispatch("com.apple.springboard.lockstate", &lockToken, dispatch_get_main_queue(), ^(int t) { (void)t; MSBDIdleWakeAll(); });
     uint64_t st = 0; notify_get_state(token, &st); gDMScreenOff = st != 0;
     DMOrientationFeedApply();   // (a SpringBoard started with the screen off: the feed asked for earlier waits for the screen)
 }
@@ -208,6 +214,8 @@ static void DMStockPendingChanged(void);
 #include "A5FitPass.h"   // (Aerial 5.x's fit-to-screen pass as it shows from outside: 1.7.2 -- plain C, tools/test-a5fitpass.sh)
 #include "A5WakeFollow.h"   // (the steps after Aerial 5's round-icon minimize, each when Aerial's animation has run out: 1.7.4 -- plain C, tools/test-a5wake.sh)
 #include "A5LockCatch.h"    // (what that catch makes of a window: the lock's, back by itself, or kept as it was -- 1.7.9 G-4b -- plain C, tools/test-a5lockcatch.sh)
+#include "DisplayDesk.h"
+#include "../common/IdlePulse.h"   // (the shared idle rule: full for the settle, then a slower fallback -- plain C, tools/test-idletimers.sh)
 static BOOL gOwnBarUnderFloor = NO;   // our own field's input bar (hardware keyboard) is up in keyboard windows under the Dock's floor (set by DMPlaceKeyboardPill)
 static id DMCall(id obj, NSString *name) {
     SEL sel = NSSelectorFromString(name);
@@ -650,6 +658,17 @@ static void DMReadBlockPointerPull(void) {   // Settings > Pointer > Block Point
 }
 // Strict lookup of only our own domain (CFPreferencesCopyAppValue also walks the global search list
 // and once returned a stray value for a generic key on this device).
+// Tint Resize Handles, said to MacAppBridge in every app (state 1 on / 2 off): off, an app does not look for its window's color. Posted when it
+// changes: the app in front starts or stops at once. Also said when nothing of the windows runs here (Use Stock Status Bar, Mac Status Bar off).
+__attribute__((noinline)) static void DMTintSwitchSay(BOOL tint) {
+    static int tintToken = NOTIFY_TOKEN_INVALID; static uint64_t tintPublished = 0;   // (0 is a token like any other)
+    if (tintToken == NOTIFY_TOKEN_INVALID && notify_register_check("com.besiktasliseba.appbridge.tintgrips", &tintToken) != NOTIFY_STATUS_OK) { tintToken = NOTIFY_TOKEN_INVALID; return; }
+    uint64_t want = tint ? 1 : 2;
+    if (want == tintPublished) return;
+    uint64_t was = 0; notify_get_state(tintToken, &was);
+    notify_set_state(tintToken, want); tintPublished = want;
+    if (was != want) notify_post("com.besiktasliseba.appbridge.tintgrips");
+}
 static void DMLoadPrefs(void) {
     CFPreferencesAppSynchronize(MSB_DOMAIN);
     MSBDSpotlightReadPrefs();
@@ -806,10 +825,7 @@ static void DMLoadPrefs(void) {
         CFPropertyListRef tintRef = CFPreferencesCopyValue(CFSTR("tintResizeHandles"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
         if (tintRef) { if (CFGetTypeID(tintRef) == CFBooleanGetTypeID()) tint = CFBooleanGetValue(tintRef); CFRelease(tintRef); }
         gTintGrips = tint;
-        static int tintToken = 0; static uint64_t tintPublished = 0;   // (MacAppBridge skips its colour reports with it off)
-        if (!tintToken) notify_register_check("com.besiktasliseba.appbridge.tintgrips", &tintToken);
-        uint64_t want = tint ? 1 : 2;
-        if (tintToken && want != tintPublished) { notify_set_state(tintToken, want); tintPublished = want; }
+        DMTintSwitchSay(tint);
     }
     DMShowResizeHandlesLoadPref();   // (Show Resize Handles: Always / Front Window Only / Never, ShowResizeHandles.h)
     {   // Esc Ends Typing in Windows (on unless switched off): published for MacAppBridge in every app (apps cannot read these preferences), state 1 on / 2 off
@@ -973,6 +989,7 @@ static void DMLoadPrefs(void) {
     NSString *engineText = engineRef ? CFBridgingRelease(engineRef) : nil;
     gEnginePref = [engineText isKindOfClass:[NSString class]] ? engineText : nil;
     if ([gEnginePref isEqualToString:@"milkyway"] && [[NSProcessInfo processInfo] isOperatingSystemAtLeastVersion:(NSOperatingSystemVersion){16, 0, 0}]) gEnginePref = nil;   // (MilkyWay4 does not run on iOS 16: whatever is installed)
+    if (MSBDAerialTapMend()) DMLog(@"[prefs] the last SpringBoard ended in the middle of a tap with Aerial's switch off: on again");
     {   // "Open Apps as Windows" starts unticked on a fresh install (a person turns it on once they are ready, rather than every icon tap already
         // opening a window from the first respring). Only touched once, ever, and only if truly untouched (Aerial or MilkyWay already has a real
         // value here, on an existing setup, and this leaves it alone).
@@ -1064,6 +1081,7 @@ static void DMPrefsChanged(CFNotificationCenterRef c, void *o, CFNotificationNam
     dispatch_async(dispatch_get_main_queue(), ^{ DMAutoHideRefreshTimerIfStarted(); });
     DMLoadPrefs();
     DMQuitPublishCmdQYours();
+    MSBDIdleWakeAll();
     DMCCPPrefsChanged();   // (Control Center Style: Mac and iPadOS switch while running, applied once Control Center is closed -- CCPanel.h)
     DMCC18PrefsChanged();  // (... the same on 18: CC18Shape.h)
     for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];   // show the new format right away
@@ -1187,6 +1205,19 @@ static BOOL DMCoverSheetShown(void) {
     id cs = DMSBManager("SBCoverSheetPresentationManager");
     return [DMBoolStr(cs, @"isPresented") isEqualToString:@"Y"] || [DMBoolStr(cs, @"isVisible") isEqualToString:@"Y"];
 }
+// A key pressed now is not for our windows or the desktop: the Lock Screen or the Cover Sheet shows, or the screen is off (common/LockedKeys.h, 1.9.5.2).
+static BOOL DMKeysLocked(void) {
+    if (DMTestFlag("/tmp/msb-lockkeys-off")) return NO;   // (debug: as before 1.9.5.2, to compare)
+    if (gDMScreenOff) return YES;
+    if (DMNewOS() && DMStarting()) return DMBarLockedNow();   // (its way of asking while SpringBoard starts on 17 and later: only what SpringBoard has made, issue #1)
+    return MSBDKeysLockedNow(NO, DMLockUp(DMSBManager("SBLockScreenManager")), DMCoverSheetShown());
+}
+// What ours hold of the keyboard follows: at every look of the watcher (DMNativeTick), and at once as the screen goes off.
+static void DMKeysLockSync(void) {
+    BOOL locked = DMKeysLocked();
+    MSBDNativeKeysForLock(locked);
+    MSBDDesktopKeysForLock(locked);
+}
 static NSString *DMWelcomeBlocker(void) {   // why not now (nil: the Home Screen is showing, unlocked, nothing else up)
     if (DMProcessAge() < 10.0) return @"SpringBoard starting";
     if (!DMScreenOnAndUnlocked()) return @"locked or screen off";
@@ -1207,7 +1238,7 @@ __attribute__((visibility("default"))) void MSBDOpenStatusBarPage(void) {
     DMOpenStatusBarSettings(0);
 }
 static void DMCheckWelcome(void) {
-    static int n = 0;
+    static double looked = -1.0;
     if (gWelcomeWindow) {   // shown: put away if the Lock Screen or Notification Center comes over it
         if (!DMScreenOnAndUnlocked() || DMCoverSheetShown()) DMWelcomeClose(@"Lock Screen / Notification Center (counts as dismissed)", YES);
         return;
@@ -1215,7 +1246,8 @@ static void DMCheckWelcome(void) {
     BOOL forced = NO;
 #if DEBUG
     static time_t testStamp = 0;
-    if (++n % 4 == 0) {
+    BOOL due = MSBDIdleEvery(&looked, CACurrentMediaTime(), 0.85);
+    if (due) {
         struct stat st;
         if (stat("/tmp/msb-welcome-test", &st) == 0 && st.st_mtime != testStamp) {
             if (!testStamp) {
@@ -1229,7 +1261,7 @@ static void DMCheckWelcome(void) {
     if (!forced && gWelcomeState == 2) return;
 #else
     if (gWelcomeState == 2) return;
-    if (++n % 4) return;   // (once a second)
+    if (!MSBDIdleEvery(&looked, CACurrentMediaTime(), 0.85)) return;   // (once a second)
 #endif
     if (!forced && gWelcomeState == 0) {
         struct stat st;
@@ -1244,7 +1276,7 @@ static void DMCheckWelcome(void) {
         gWelcomeState = 1;
     }
 #if DEBUG
-    if (!forced && n % 4) return;   // (once a second)
+    if (!forced && !due) return;   // (once a second)
 #endif
     NSString *blocker = DMWelcomeBlocker();
     if (blocker) {
@@ -1292,15 +1324,179 @@ static void DMLogIdentity(NSString *bid, NSString *realBid) {
            [DMLiveRunningBundleIDs() containsObject:bid] ? 1 : 0, MSBDNativeActiveApp() ? 1 : 0]);
 }
 // ---- Stage Manager engine notice (tick below) ----
+// The tick's pace (IdlePulse.h): full 0.25 s while state changes, events or touches arrive and MSBD_IDLE_SETTLE after the last, then once a second
+// on the wall second; screen off parks the chain (gDMTickParked). MSBDIdleWakeAll restarts the settle and, at rest, arms the next look now,
+// coalesced on the main queue's next turn.
+static NSTimer *gDMLibraryWatchTimer = nil;   // (the 0.2 s window watcher, created at 8 s; its fireDate follows the idle rule)
+static BOOL gDMTickStarted = NO, gDMTickRunning = NO, gDMTickWakeQueued = NO;
+static unsigned long gDMTickGen = 0;   // (cancels an older armed tick when a wake or a newer plan replaces it)
+static CFTimeInterval gDMTickChangedAt = 0.0;
+static uint64_t gDMTickSig = 0; static int gDMTickSigHave = 0;
+static CFTimeInterval gDMWatcherChangedAt = 0.0;
+static uint64_t gDMWatcherSig = 0; static int gDMWatcherSigHave = 0;
 static void DMTickBody(void);
-static void DMTick(void) {
-#if DEBUG
-    if (CACurrentMediaTime() < MSBDDebugIdleQuietUntil()) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMTick(); }); return; }
+static void DMTick(void);
+static void DMTickArm(double delay);
+static void DMTickPlanNext(void);
+
+static uint64_t DMTickSigString(uint64_t h, NSString *s) {
+    const char *p = s.UTF8String ?: "";
+    h = MSBDIdleMix(h, (uint64_t)strlen(p));
+    for (; *p; p++) h = MSBDIdleMix(h, (unsigned char)*p);
+    return h;
+}
+// The tick's state signature: the values the tick already read (front, active, own bar, bar fronts, Control Center) plus cheap reads only; no
+// Spotlight / Cover Sheet / Lock Screen look when nothing of ours is open (those are read in the overlay block while gOverlay is set).
+static uint64_t DMTickSignature(NSString *realBid, NSString *bid, BOOL ownNow, NSString *bars, BOOL ccActive) {
+    uint64_t h = MSBD_IDLE_SEED;
+    h = DMTickSigString(h, realBid);
+    h = DMTickSigString(h, bid);
+    h = DMTickSigString(h, bars);
+    h = MSBDIdleMix(h, (uint64_t)ownNow);
+    h = MSBDIdleMix(h, (uint64_t)ccActive);
+    h = MSBDIdleMix(h, (uint64_t)(gOverlay != nil));
+    h = MSBDIdleMix(h, (uint64_t)DMSwitcherVisible());
+    h = MSBDIdleMix(h, (uint64_t)(gKbLowered != nil));
+    h = MSBDIdleMix(h, (uint64_t)gOwnBarUnderFloor);
+    h = MSBDIdleMix(h, (uint64_t)gDockMenuOpen);
+    h = MSBDIdleMix(h, (uint64_t)gHomeMenuOpen);
+    h = MSBDIdleMixDouble(h, gSoftKeyboardH);
+    h = MSBDIdleMix(h, (uint64_t)gSSHActive);
+    h = MSBDIdleMix(h, (uint64_t)DMActiveEngine());
+    UIView *top = DMWindowWorkNeeded() ? DMTopStage() : nil;
+    h = MSBDIdleMix(h, (uint64_t)(uintptr_t)(__bridge void *)top);
+    if (top) h = DMTickSigString(h, DMStageBundle(top));
+    return h;
+}
+static void DMTickArm(double delay) {
+    unsigned long gen = ++gDMTickGen;
+    if (!isfinite(delay) || delay < 0.0) delay = 0.0;
+    gDMTickWakeQueued = (delay == 0.0);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (gen != gDMTickGen) return;   // (replaced by a wake or a newer plan)
+        gDMTickWakeQueued = NO;
+        DMTick();
+    });
+}
+// Touches are seen: DMBarRevealInit has hooked -sendEvent:. Without that hook (stock status bar, a part the crash guard left out) nobody would
+// wake a timer at rest, so none of them slows down.
+static BOOL gDMIdleSees = NO;
+MSBD_INTERNAL void MSBDIdleTouchesSeen(void) { gDMIdleSees = YES; }
+// Somebody uses the iPad by voice, by a switch or by the keyboard alone (VoiceOver, Switch Control, Voice Control, Full Keyboard Access): their
+// actions are no touches SpringBoard sees. Asked every 2 s at most.
+static BOOL DMIdleAssisted(void) {
+    static Boolean (*fka)(void) = NULL, (*voice)(void) = NULL; static BOOL loaded = NO, on = NO; static double askedAt = -1.0;
+    if (!loaded) {
+        loaded = YES; void *h = dlopen("/usr/lib/libAccessibility.dylib", RTLD_LAZY);
+        if (h) { fka = (Boolean (*)(void))dlsym(h, "_AXSFullKeyboardAccessEnabled"); voice = (Boolean (*)(void))dlsym(h, "_AXSCommandAndControlEnabled"); }
+    }
+    if (MSBDIdleEvery(&askedAt, CACurrentMediaTime(), 2.0 - MSBD_IDLE_SLACK))
+        on = UIAccessibilityIsVoiceOverRunning() || UIAccessibilityIsSwitchControlRunning() || (fka && fka()) || (voice && voice());
+    return on;
+}
+// A desktop of ours really stands on a display: a mouse there is no touch here. On iPadOS 15 DM_DISPDESK says yes from the moment Extended Display is
+// switched on, also with no display at all (XExt15Arm), so there the desktop itself is asked. On iPadOS 16 to 18 a display can carry iPadOS's own
+// desktop with a bar of ours on it, Mac Desktop for displays off (as it comes): a mouse at work there is no touch here either.
+static BOOL DMIdleDeskUp(void) {
+#if MSBD_EXT15
+    if (DM_EXT15) return MSBExt15DesktopUp();
 #endif
+    return DM_DISPDESK || DMBarFrontTV() != nil;
+}
+MSBD_INTERNAL BOOL MSBDIdleMayRest(void) {
+    return gDMIdleSees && !DMIdleDeskUp() && !DMIdleAssisted();
+}
+// Never at rest: nobody would tell (MSBDIdleMayRest), a menu or panel of ours open, a Home Screen folder open (the Home button closes it without a
+// touch), the App Library open where its own transition is not hooked (iPadOS 15: only a look sees it close), the first minute after a start, and
+// windows being brought back (looks wait there for things that come without an event).
+static BOOL DMIdleHold(void) {
+    static BOOL up = NO;
+    if (!MSBDIdleMayRest()) return YES;
+    if (!up) { if (DMProcessAge() < 60.0) return YES; up = YES; }
+    return gOverlay != nil || gRestoringWindows || MSBDCoreHomeFolderOpenNow() || (!gLibraryTransitionHooked && DMLibraryVisible());
+}
+static void DMTickDockDotsPace(void);
+static void DMTickPlanNext(void) {
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL hold = DMIdleHold();
+    if (hold && gDMIdleSees) DMTickDockDotsPace();   // (what holds the looks here holds the Dock's dots too)
+    double delay = hold ? 0.25 : MSBDIdleInterval(now - gDMTickChangedAt, 0.25, 1.0, MSBD_IDLE_SETTLE);
+    if (delay > 0.5) delay = MSBDIdleAlignedDelay([[NSDate date] timeIntervalSince1970], 1.0, 0.05);   // (idle: the next wall second, 0.05 s at least)
+    DMTickArm(delay);
+}
+static void DMTickWakeAfter(double delay);
+// A tick at once, on the main queue's next turn (never inside a hook before its %orig), coalesced in one hop.
+MSBD_INTERNAL void MSBDIdleTickWake(void) { DMTickWakeAfter(0.0); }
+static void DMTickWakeAfter(double delay) {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ DMTickWakeAfter(delay); }); return; }
+    if (!gDMTickStarted || gDMScreenOff) return;   // (not started (Stock status bar) or screen off: nothing to wake)
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL rest = MSBDIdleAtRest(now - gDMTickChangedAt, MSBD_IDLE_SETTLE);
+    MSBDIdleTouch(&gDMTickChangedAt, now);
+    if (!rest || gDMTickRunning || gDMTickWakeQueued) return;   // (at its full rate the next look is 0.25 s away at most, as it always was)
+    DMTickArm(delay);
+}
+// The 0.2 s window watcher's step: the signature's change restarts the settle, then its next fire follows the idle rule (0.2 s full, 1 s idle).
+MSBD_INTERNAL void MSBDIdleWatcherStep(uint64_t signature) {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ MSBDIdleWatcherStep(signature); }); return; }
+    CFTimeInterval now = CACurrentMediaTime();
+    MSBDIdleObserve(&gDMWatcherSig, &gDMWatcherSigHave, signature, &gDMWatcherChangedAt, now);
+    if (!gDMLibraryWatchTimer || !gDMLibraryWatchTimer.valid) return;
+    if (gDMScreenOff || MSBDCoreIsScreenOff()) return;   // (screen off: DMGateTimer's distantFuture park stays)
+    double delay = DMIdleHold() || DMBarRevealWatching() ? 0.2 : MSBDIdleInterval(now - gDMWatcherChangedAt, 0.2, 1.0, MSBD_IDLE_SETTLE);   // (the pointer pushed to the top edge over a full-screen app is no touch: read from this watcher)
+    gDMLibraryWatchTimer.tolerance = delay > 0.5 ? 0.15 : 0.02;   // (idle tolerance 0.15 s; full rate 0.02 s as before)
+    gDMLibraryWatchTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:delay];
+}
+static void DMWatcherWakeNow(void) {
+    if (gDMScreenOff || !gDMLibraryWatchTimer || !gDMLibraryWatchTimer.valid) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL rest = MSBDIdleAtRest(now - gDMWatcherChangedAt, MSBD_IDLE_SETTLE);
+    MSBDIdleTouch(&gDMWatcherChangedAt, now);
+    if (!rest) return;   // (0.2 s away at most, as it always was)
+    gDMLibraryWatchTimer.tolerance = 0.02;
+    gDMLibraryWatchTimer.fireDate = [NSDate date];
+}
+static void DMTickDockDotsPace(void) {   // (the Dock's dots look every 0.75 s again for the settle)
+    static void (*pace)(void) = NULL; static int tries = 0;
+    if (!pace && tries < 40) { tries++; pace = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDDockDotsPace"); }
+    if (pace) pace();
+}
+// Every event that can change our state: hops to the main queue first, then wakes the tick, pointer bridge, watcher and the dots' pace.
+MSBD_INTERNAL void MSBDIdleWakeAll(void) {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ MSBDIdleWakeAll(); }); return; }
+    if (gDMScreenOff) return;
+    DMWatcherWakeNow();   // (after a rest the three looks come one after the other, not all in one frame of the first scroll: the windows now, the
+    DMTickWakeAfter(0.05);           //  bar 0.05 s and the pointer 0.1 s later -- each still sooner than the 0.125 s it took on the average before)
+    MSBDInput_DMPointerBridgeWake();
+    if (gDMIdleSees) DMTickDockDotsPace();
+}
+// A touch, a wheel's turn or a press that SpringBoard sees (its -sendEvent: gets every touch, an app's too: BarReveal.h's hook calls this):
+// somebody is at the iPad, and every look keeps the pace it always had. Called for each step of a finger's path: one comparison, twice a second a wake.
+MSBD_INTERNAL void MSBDIdleActivity(void) {
+    static CFTimeInterval last = 0;
+    CFTimeInterval now = CACurrentMediaTime();
+    if (now - last < 0.5) return;
+    last = now;
+    MSBDIdleWakeAll();
+}
+static void DMTickDockDotsRefresh(void) {   // (the Dock's dots look again when the front app or our own-bar state changed)
+    static void (*refresh)(void) = NULL; static int tries = 0;
+    if (!refresh && tries < 40) { tries++; refresh = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDDockDotsRefresh"); }
+    if (refresh) refresh();
+}
+static void DMTick(void) {
+    if (gDMTickRunning) return;
+    gDMTickStarted = YES;
+    gDMTickWakeQueued = NO;
+#if DEBUG
+    if (CACurrentMediaTime() < MSBDDebugIdleQuietUntil()) { DMTickArm(0.25); return; }
+#endif
+    gDMTickRunning = YES;
     CFTimeInterval began = CACurrentMediaTime();
     DMSnapBegin();
     DM_PERF("tick", DMTickBody());
     DMSnapEnd();
+    gDMTickRunning = NO;
     double ms = (CACurrentMediaTime() - began) * 1000.0;
     if (ms > 15.0 && DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[perf] DMTick took %.1f ms", ms]);
 }
@@ -1313,7 +1509,9 @@ static void DMTickBody(void) {
     DMCheckAerialNote();
     DMFinderICleanAfterTick();   // (Clean and Respring's result, shown once SpringBoard is back: ICleanerPanel.h, 1.8.8.1)
     DM_PERF("t-today", DMWatchTodayView());
-    { static int n = 0; if (++n % 10 == 1 && DMProcessAge() > 8.0) DMApplyHomeScreenTodayPage(); }   // (~every 2 s once SpringBoard is up: the Home Screen may be rebuilt)
+    { static CFTimeInterval lastToday = -1.0; CFTimeInterval nowToday = CACurrentMediaTime();   // (~every 2 s once SpringBoard is up: the Home Screen may be rebuilt)
+      if (lastToday < 0.0) lastToday = nowToday;
+      if (DMProcessAge() > 8.0 && nowToday - lastToday >= 1.85) { lastToday = nowToday; DMApplyHomeScreenTodayPage(); } }
     if (gHomeMinimizes && DMProcessAge() > 8.0) DMHomeAwayScanKeys();   // (once: SpringBoard's other Home key commands, Globe-H's, marked as Cmd-H's)
     DMWindowKeysPublish();   // (Window Tiling Keys offered or not, told to the volume and backlight chords when it changes: the engine settles after a respring)
     DMKeepCoveredTick();   // (Keep Covered Windows in Front, off unless switched on: a window the engine brought forward itself, Stage Manager's front window)
@@ -1364,6 +1562,7 @@ static void DMTickBody(void) {
                 gEngineRespringAsk = YES; gEngineAskWaiting = NO;
                 DMLog(gEngineAskWhat == 2 ? @"[ccstyle] the helper switched BigSurCenter" : gEngineAskWhat == 4 ? @"[bannerstyle] the helper switched Destra"
                       : gEngineAskNone ? @"[engine] the helper switched an engine on" : @"[engine] the helper switched the extra engine off");
+                MSBDIdleWakeAll();
             });
         }
         notify_post("com.besiktasliseba.msb.engines.apply");
@@ -1386,12 +1585,11 @@ static void DMTickBody(void) {
     static BOOL lastOwn = NO;
     BOOL ownNow = DMWindowsOwnStatusBar(), ownChanged = ownNow != lastOwn;
     lastOwn = ownNow;
-    {   // (B69: each display's bar follows its own display's front -- a window there changed with the same active app: the bars are laid out too.
-        //  Empty with the iPad alone: nothing more than before)
-        static NSString *lastBars = nil;
-        NSString *bars = DMBarFrontsSig();
-        if (![bars isEqualToString:lastBars ?: @""]) { lastBars = [bars copy]; ownChanged = YES; }
-    }
+    // (B69: each display's bar follows its own display's front -- a window there changed with the same active app: the bars are laid out too.
+    //  Empty with the iPad alone: nothing more than before)
+    static NSString *lastBars = nil;
+    NSString *bars = DMBarFrontsSig();
+    if (![bars isEqualToString:lastBars ?: @""]) { lastBars = [bars copy]; ownChanged = YES; }
     DMIdleWindowFrontTick(ownNow, bid);   // (Auto-Lock: an engine's window in front keeps the whole time, as with an app in front -- 1.7.3 item 8)
     long second = (long)[[NSDate date] timeIntervalSince1970];
     long stamp = gShowSeconds ? second : second / 60;   // seconds tick each second, otherwise each minute
@@ -1453,10 +1651,14 @@ static void DMTickBody(void) {
         if (setAuto) setAuto(0);
         if (setBrightness) setBrightness(0.0f, 1);
     }
-    static int sshTick = 0;   // (perf step 8: the SSH state file is read once a second, not on every 0.25 s tick; the icon follows <= 1 s later)
-    BOOL sshNow = (sshTick++ % 4 == 0) ? DMSSHOn() : gSSHActive, sshChanged = sshNow != gSSHActive;
+    static CFTimeInterval lastSSH = -1.0;   // (perf step 8: the SSH state file is read once a second; the icon follows <= 1 s later)
+    CFTimeInterval nowSSH = CACurrentMediaTime();
+    BOOL sshRead = lastSSH < 0.0 || nowSSH - lastSSH >= 0.85;   // (0.85 s: a tick at rest can come 0.1 s late and the next one in time: no second skipped)
+    if (sshRead) lastSSH = nowSSH;
+    BOOL sshNow = sshRead ? DMSSHOn() : gSSHActive, sshChanged = sshNow != gSSHActive;
     if (sshChanged) { gSSHActive = sshNow; DMLog([NSString stringWithFormat:@"[ssh] status bar icon %@", sshNow ? @"on" : @"off"]); }
-    { static int vpnTick = 0; if (vpnTick++ % 15 == 0) DMRefreshVPNState(); }   // asks NetworkExtension, so not every 0.2 s tick
+    { static CFTimeInterval lastVPN = -1.0; CFTimeInterval nowVPN = CACurrentMediaTime();   // asks NetworkExtension, so not every tick (every 3.75 s)
+      if (lastVPN < 0.0 || nowVPN - lastVPN >= 3.70) { lastVPN = nowVPN; DMRefreshVPNState(); } }
     {   // Dock recent apps: the app in use counts as used, windowed or full screen, on EVERY engine (DockMagnification puts it at the front of the
         // Dock's recents). 291b (KT 15 Dec, ADD 2: "no active app icon on the dock for the open web app"): only Aerial / Zetsu's top window was
         // handed over; on the Stage Manager engine (and iPadOS's own Stage Manager) a window that joins a desktop is no layout transition of
@@ -1511,6 +1713,7 @@ static void DMTickBody(void) {
             DMCloseOverlay();
         }
     }
+    if (frontChanged || ownChanged) DMTickDockDotsRefresh();   // (the Dock's dots follow the front app and our own-bar state at once)
     // (an app in front is one the user has opened again, by whatever way -- an App Switcher card, Command-Tab, Spotlight, a link --: off the prewarm
     //  quit set, as an icon tap and our launches already take it off. Left on it, the Mac Switcher's kept desktops took it for quit after a
     //  respring, 1.5.2 logic recheck R1, and dasd went on refusing to prewarm an app in use)
@@ -1593,15 +1796,18 @@ static void DMTickBody(void) {
         }
     }
     {   // the Dock above any window that overlaps it, and back to its own level when none does (Dock part: DMDockReassertLevel, layering audit F4)
-        static void (*reassert)(BOOL) = NULL; static int lookups = 0;
-        if (!reassert && lookups++ % 20 == 0) reassert = (void (*)(BOOL))dlsym(RTLD_DEFAULT, "DMDockReassertLevel");   // (the Dock part may load later, or not at all)
-        static int idle = 0;   // (no window: once a second only, to put back a Dock left raised; idle cost trimmed like the rest of the tick)
+        static void (*reassert)(BOOL) = NULL; static CFTimeInterval lastLookup = -1.0;
+        CFTimeInterval nowDock = CACurrentMediaTime();
+        if (!reassert && (lastLookup < 0.0 || nowDock - lastLookup >= 4.85)) { lastLookup = nowDock; reassert = (void (*)(BOOL))dlsym(RTLD_DEFAULT, "DMDockReassertLevel"); }   // (the Dock part may load later, or not at all)
+        static CFTimeInterval lastIdle = -1.0;   // (no window: once a second only, to put back a Dock left raised; idle cost trimmed like the rest of the tick)
+        if (lastIdle < 0.0) lastIdle = nowDock;
         // (a software keyboard up counts as system UI too: the floor, 1034, would sit above a windowed app's keyboard on MilkyWay4, 1033, and
         // Zetsu, 1003, and cover its middle keys -- the Dock keeps its own level while one is up; layering audit #1. Since 1.6.0 also our own field's
         // input bar with a hardware keyboard where its keyboard windows lie under the floor: Finder with Zetsu, M1 15.6.1, gOwnBarUnderFloor)
         // (and while the Dock is under our own on-screen keyboard or a desktop menu for its own reasons, Desktop.h DMDesktopDockIsUnder: the floor
         //  had turned that level into its own and covered the keyboard's bottom row with a window over the Dock, 1.6.0)
-        if (reassert && (DMWindowWorkNeeded() || ++idle % 4 == 0)) reassert(DMSwitcherVisible() || ccActive || gSoftKeyboardH > 100.0 || gOwnBarUnderFloor || (MSBDDockLevelIsActive() && !DMTestFlag("/tmp/msb-dockunder-old")));
+        BOOL dockWork = DMWindowWorkNeeded();
+        if (reassert && (dockWork || nowDock - lastIdle >= 0.85)) { if (!dockWork) lastIdle = nowDock; reassert(DMSwitcherVisible() || ccActive || gSoftKeyboardH > 100.0 || gOwnBarUnderFloor || (MSBDDockLevelIsActive() && !DMTestFlag("/tmp/msb-dockunder-old"))); }
     }
 #if DEBUG
     MSBDDebugCheckTrigger();
@@ -1623,7 +1829,11 @@ static void DMTickBody(void) {
     (void)snapTick;
 #endif   // its own flag: rendering the PNG costs ~50 ms on the main thread, which stutters every animation
     DM_PERF("t-minscenes", DMSyncMinimizedScenes());
-    { static int pruneTick = 0; if (++pruneTick % 120 == 0) DMPruneSceneNotes(); if (pruneTick % 20 == 0) DMAutoHideRefreshTimerIfStarted(); }   // (every 30 s; the auto-hide setting every 5 s, for a change made without Settings' notification)
+    { static CFTimeInterval lastPrune = -1.0, lastAutoHide = -1.0; CFTimeInterval nowPrune = CACurrentMediaTime();   // (every 30 s; the auto-hide setting every 5 s, for a change made without Settings' notification)
+      if (lastPrune < 0.0) lastPrune = nowPrune;
+      if (lastAutoHide < 0.0) lastAutoHide = nowPrune;
+      if (nowPrune - lastPrune >= 29.95) { lastPrune = nowPrune; DMPruneSceneNotes(); }
+      if (nowPrune - lastAutoHide >= 4.85) { lastAutoHide = nowPrune; DMAutoHideRefreshTimerIfStarted(); } }
     if (gDMScreenOff) {   // (screen off: the chain rests until it comes on, DMScreenPowerChanged)
         gDMTickParked = YES;
 #if DEBUG
@@ -1631,8 +1841,9 @@ static void DMTickBody(void) {
 #endif
         return;
     }
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{ DMTick(); });
+    uint64_t sig = DMTickSignature(realBid, bid, ownNow, bars, ccActive);
+    MSBDIdleObserve(&gDMTickSig, &gDMTickSigHave, sig, &gDMTickChangedAt, CACurrentMediaTime());
+    DMTickPlanNext();
 }
 // Growth: the per-scene notes are dropped when their scene is gone (they were never removed: one entry per scene ever seen).
 static void DMPruneSceneNotes(void) {
@@ -1646,9 +1857,15 @@ static void DMPruneSceneNotes(void) {
     if (gVeilSnap && !gStageCover && CACurrentMediaTime() - gVeilColorTime > 10.0) gVeilSnap = nil;   // (a transition's picture, long finished)
 }
 static void DMScreenPowerResume(void) {   // (the screen came on: see DMScreenPowerChanged)
+    CFTimeInterval now = CACurrentMediaTime();
+    MSBDIdleTouch(&gDMTickChangedAt, now);
+    MSBDIdleTouch(&gDMWatcherChangedAt, now);
+    if (gDMLibraryWatchTimer && gDMLibraryWatchTimer.valid) gDMLibraryWatchTimer.tolerance = 0.02;
+    MSBDInput_DMPointerBridgeWake();
     gDMAudioCheckNow = YES;   // (which app is heard is checked again on the first tick, audio audit F10)
     DMLAScreenOn();           // (Live Activities' sources that changed while it was off are read again, 1.8.4)
     if (gDMTickParked) { gDMTickParked = NO; DMTick(); }
+    else if (gDMTickStarted && !gDMTickRunning) DMTickArm(0.0);   // (a brief off/on before the tick parked: look now, not up to a second later)
     DMAerial5StartFrameWatcher();
 #if DEBUG
     DMA5WakeTraceStart(@"the screen coming on");
@@ -1830,6 +2047,8 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         DMGiveBackStartupAssertionNow(@"a minute after the start");
     });
     if (MSBDDiagEnabled()) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMDiagHooks(); });
+    // (before the two ways out below: with either, Aerial runs on its own, and a tap cut short had left its switch off)
+    if (MSBDAerialTapMend()) DMLog(@"[prefs] the last SpringBoard ended in the middle of a tap with Aerial's switch off: on again");
     {   // Settings > Mac Status Bar (a separate, minimal entry, alongside the other installed tweaks' own on/off switches): fully off means fully off — not
         // one hook of this file runs, the same as if the tweak were not installed. Checked before %init, so nothing is even hooked yet to undo.
         CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("tweakEnabled"), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -1837,6 +2056,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         if (v) CFRelease(v);
         if (!enabled) {   // switched off: Aerial 5.0's own settings (held while it was our engine) go back to the user's
             DMPill16ApplyPref(NO);
+            DMTintSwitchSay(NO);   // (no window's handles of ours: no app looks for its color)
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMPointerAnimSync(NO, @"Mac Status Bar is switched off"); });   // (and Pointer Animations)
             MSBDSpotlightPublishOff();   // (nothing of ours in Spotlight either)
             DMPrewarmBlockOff(@"Mac Status Bar is switched off");   // (and no prewarm refused for a quit set nothing keeps now)
@@ -1874,7 +2094,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!DMCtorSkip("iconzoom")) MSBDIconZoomInit();
     if (!DMCtorSkip("noiconlift")) MSBDInput_MacPointerIconsInit();   // (no icon lift with the Mac pointer, see there; with either status bar style, as the Mac pointer
                                                              //  runs with both -- StockBar.h starts its bridge too)
-    if (gStockBar) { MSBDSpotlightPublishOff(); if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
+    if (gStockBar) { MSBDSpotlightPublishOff(); DMTintSwitchSay(NO); if (!DMCtorSkip("disppresent")) DMDisplayPresentInit(YES); DMPill16ApplyPref(NO); DMSMCheckReadOnly(); DMSkipLockInit(); DMPrewarmBlockOff(@"Use Stock Status Bar"); if (!DMCtorSkip("dispprefs")) MSBDDispStoreDropConnected(); if (!DMCtorSkip("ccstyle")) DMCCStyleInit(); if (!DMCtorSkip("ccautoadd")) DMCCAutoAddInit(); DMStockBarStart(); return; }   // only the parts that stay (StockBar.h); the rest below never runs
     if (!DMCtorSkip("barsize")) DMBarSizeInit();   // (Menu Bar Size, 1.7.3: iOS's bar at Medium / Large, before SpringBoard makes its first bar; Small: nothing)
     // (the status bar hooks go on the classes SpringBoard's bar uses: 15/16 UIKit's, the same as a plain %init; 17+ SystemStatusUI's, DMSBClass)
     if (!DMCtorSkip("mainhooks")) {
@@ -1945,6 +2165,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     MSBDDebugTriggersInitInCtor();
     if (!DMTestFlag("/tmp/msb-nomedusa") && !DMCtorSkip("medusa")) MSBDWin_EngineMedusaInit();   // (checks the engine itself on every call; kill switch /tmp/msb-nomedusa)
     if (!DMTestFlag("/tmp/msb-nodockturn") && !DMCtorSkip("dockturn")) MSBDWin_EngineDockTurnInit();   // (checks the engine itself at each app transition; kill switch /tmp/msb-nodockturn)
+    if (!DMCtorSkip("scenefollow")) MSBDWin_SceneFollowInit();   // (16.x, every engine and none)
     // Aerial 5.0 reads some of its settings when it sets up its window: the ones our integration needs are written before that, when the loaded
     // Aerial is a tested 5.0 build (3.0 keeps its real method names and has no such settings).
     if (objc_getClass("AerialCore") && objc_getClass("AerialStage") && DMAerialBuildTested() && ![objc_getClass("AerialStage") instancesRespondToSelector:NSSelectorFromString(@"minimizeStage")] && DMWindowingEnabled()) {
@@ -2040,6 +2261,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
         libraryWatch.tolerance = 0.02;   // (perf step 10: the system may fire it up to 20 ms late, so its wakeup can be shared with others)
         [[NSRunLoop mainRunLoop] addTimer:libraryWatch forMode:NSRunLoopCommonModes];
         DMGateTimer(libraryWatch);
+        gDMLibraryWatchTimer = libraryWatch;
     });
     if (!DMCtorSkip("switcher")) { DMRinger18Init(); DMSwitcherHooksInit(); }   // iOS 16: the App Switcher coordinator (hooks only)
     if (!DMCtorSkip("switcher")) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMStartSwitcherGCTimer(); });
@@ -2050,11 +2272,17 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     [[NSNotificationCenter defaultCenter] addObserverForName:NSCurrentLocaleDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
         gDMLocaleGen++;   // (the clock and date formats are worked out again: 12/24 hour, region -- at once, not up to a minute later)
         for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];
+        MSBDIdleWakeAll();
         DMLog(@"[clock] region / 12-24 hour setting changed: the clock format is worked out again");
     }];
     [[NSNotificationCenter defaultCenter] addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        MSBDIdleWakeAll();
         DMLog([NSString stringWithFormat:@"[motion] Reduce Motion turned %@: the next animations %@", MSBReduceMotion() ? @"ON" : @"off", MSBReduceMotion() ? @"cross-fade" : @"move and zoom again"]);
     }];
+    for (NSString *n in @[UIScreenDidConnectNotification, UIScreenDidDisconnectNotification]) [[NSNotificationCenter defaultCenter] addObserverForName:n object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *note) { MSBDIdleWakeAll(); }];
+    // (the software keyboard: the keyboard pill, focus and the Dock floor follow at once)
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillShowNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { MSBDIdleWakeAll(); }];
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIKeyboardWillHideNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { MSBDIdleWakeAll(); }];
     DMBannerStyleInit(!DMCtorSkip("banners"));   // Banner Style and the Mac-style notification banners (their hooks unless Destra is the style; nothing asked of SpringBoard)
     if (!DMCtorSkip("ctxmenus")) DMContextMenusInit();   // macOS-style Haptic Touch menus (UIKit's context menu views; hooks only)
     if (!DMCtorSkip("audio")) dispatch_async(dispatch_get_main_queue(), ^{ DMAudioRepublishSaved(); });   // per-app audio levels (notify state is lost on a respring); on the first main-queue turn, before any app can start playing (audio audit F16: it waited 2 s, and apps played at full volume meanwhile)
@@ -2090,6 +2318,8 @@ MSBD_INTERNAL id MSBDInit_DMCall(id obj, NSString *name) { return DMCall(obj, na
 MSBD_INTERNAL BOOL MSBDInit_DMControlCenterActive(void) { return DMControlCenterActive(); }
 MSBD_INTERNAL id MSBDInit_DMControlCenterController(void) { return DMControlCenterController(); }
 MSBD_INTERNAL BOOL MSBDInit_DMCoverSheetShown(void) { return DMCoverSheetShown(); }
+MSBD_INTERNAL BOOL MSBDKeysLocked(void) { return DMKeysLocked(); }
+MSBD_INTERNAL void MSBDKeysLockSync(void) { DMKeysLockSync(); }
 MSBD_INTERNAL void MSBDInit_DMDotsApply(void) { DMDotsApply(); }
 MSBD_INTERNAL UIView *MSBDInit_DMFindMilkyWayWindow(NSString *bundleID) { return DMFindMilkyWayWindow(bundleID); }
 MSBD_INTERNAL void MSBDInit_DMGateTimer(NSTimer *t) { DMGateTimer(t); }

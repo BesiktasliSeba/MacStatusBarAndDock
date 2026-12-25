@@ -211,7 +211,7 @@ static void MSBWAAlert(UIViewController *vc, NSString *title, NSString *message)
     [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [vc presentViewController:a animated:YES completion:nil];
 }
-static NSString *MSBWAErrorText(NSString *line) { return [line hasPrefix:@"error: "] ? [line substringFromIndex:7] : line; }
+static NSString *MSBWAErrorText(NSString *line) { return MSBDShownHelperText([line hasPrefix:@"error: "] ? [line substringFromIndex:7] : line); }
 
 // ---- a web app's own page -----------------------------------------------------------------------------------------------------------------
 @interface MSBWebAppDetailController : PSListController <UIImagePickerControllerDelegate, UINavigationControllerDelegate>
@@ -364,7 +364,7 @@ static NSString *MSBWAWriteIconPictures(UIImage *picked) {
         PSSpecifier *r = [me specifierForID:@"WA_NAME"];
         [r setProperty:now forKey:@"msbdValue"]; [me reloadSpecifier:r]; me.title = now;
         NSString *title = nil, *message = nil;
-        if (MSBDWebAppRenameAnswerText(line, shown, &title, &message)) MSBWAAlert(me, title, message);
+        if (MSBDWebAppRenameAnswerText(line, shown, &title, &message)) MSBWAAlert(me, title, MSBDShownHelperText(message));
     }];
 }
 - (id)msb_keep:(PSSpecifier *)s { return @([[self msb_entry][@"keepRunning"] isEqual:@YES]); }
@@ -575,6 +575,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 @implementation MSBWebAppsController {
     MSBWARequest *_req;
     NSString *_adding;        // (the row shown while a request that changes the list is waited for: "Adding “Wikipedia”…")
+    NSString *_engineWhy;     // (the failure the engine's text below was made for, "" for none)
     NSTimer *_stateTick;      // (the engine row's progress, only while the add's request is waited for)
     NSString *_shape;
     MSBWARequest *_linksReq;  // (452: Open Links in Reynard's request, apart from the list's)
@@ -611,7 +612,7 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 - (NSString *)msb_engineLine:(BOOL *)changed {
     NSDictionary *st = MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]);
     if (changed) *changed = [st[@"phase"] isEqual:@"failed"];   // (563: also with too little storage or no network, where the line says "try again")
-    return MSBDWebEngineStateLine(st, NULL);
+    return MSBDWebEngineRowValue(st);   // (a failure's reason is in the text below: MSBDWebEngineFooter)
 }
 - (NSArray *)specifiers {
     if (!_specifiers) {
@@ -650,8 +651,9 @@ static void MSBRLOpenChooser(UIViewController *vc) {
         }
         BOOL changed = NO;
         NSString *line = [self msb_engineLine:&changed];
-        [out addObject:[self msb_group:@"WA_ENGINE_GROUP" name:@"Web Engine"
-            footer:MSBDWebEngineFooter(MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]), [rec[@"apps"] count])]];   // (370: one size per state)
+        NSDictionary *st = MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState]);
+        _engineWhy = MSBDWebEngineFailure(st) ?: @"";
+        [out addObject:[self msb_group:@"WA_ENGINE_GROUP" name:@"Web Engine" footer:MSBDWebEngineFooter(st, [rec[@"apps"] count])]];   // (370: one size per state)
         PSSpecifier *eng = [PSSpecifier preferenceSpecifierNamed:@"Web Engine" target:self set:NULL get:@selector(msb_get:) detail:Nil cell:PSTitleValueCell edit:Nil];
         eng.identifier = @"WA_ENGINE_STATE";
         [eng setProperty:line forKey:@"msbdValue"];
@@ -727,6 +729,9 @@ static void MSBRLOpenChooser(UIViewController *vc) {
 }
 - (void)msb_rebuild { _specifiers = nil; [self reloadSpecifiers]; }
 - (void)msb_refreshEngineRow {
+    // (514b: another state than the one the text below was made for, e.g. Download Again after "not connected to the internet": the text goes with it)
+    NSString *why = MSBDWebEngineFailure(MSBDWebEngineStateFrom([NSDictionary dictionaryWithContentsOfFile:@kMSBDWebEngineState])) ?: @"";
+    if (_engineWhy && ![why isEqual:_engineWhy]) [self msb_rebuild];
     PSSpecifier *eng = [self specifierForID:@"WA_ENGINE_STATE"];
     NSString *line = [self msb_engineLine:NULL];
     if (eng && ![[eng propertyForKey:@"msbdValue"] isEqual:line]) { [eng setProperty:line forKey:@"msbdValue"]; [self reloadSpecifier:eng]; }

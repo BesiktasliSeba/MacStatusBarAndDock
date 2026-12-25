@@ -21,13 +21,13 @@ int main(void) {
         setIn(D, [OLD stringByAppendingString:@"/info"], @{ @"name": @"SAMSUNG", @"px": @"2560x1440", @"lastSeen": @100 });
         NSDictionary *all = MSBDDispStoreAll();
         EXPECT([MSBDDispStoreRemembered(all) isEqualToArray:(@[TV, OLD])], "remembered: the connected one first, then the one seen most recently");
-        EXPECT([MSBDDispStoreMode(MSBDDispStoreInfo(all, TV)) isEqualToString:@"3840 x 2160"] && [MSBDDispStoreName(MSBDDispStoreInfo(all, TV)) isEqualToString:@"SAMSUNG"], "name and mode from the registry");
-        EXPECT([MSBDDispStoreName(nil) isEqualToString:@"External Display"], "no name read: External Display");
-        EXPECT([MSBDDispStoreName(@{ @"name": @"wireless0" }) isEqualToString:@"AirPlay Display"] && [MSBDDispStoreName(@{ @"name": @"wireless TV" }) isEqualToString:@"wireless TV"], "iPadOS's inner name of an AirPlay display is not shown");
-        EXPECT([MSBDDispStoreName(@{ @"name": @"Wireless" }) isEqualToString:@"AirPlay Display"] && [MSBDDispStoreName(@{ @"name": @"Wireless-1" }) isEqualToString:@"AirPlay Display"], "an AirPlay receiver without a name of its own (iPadOS says Wireless): AirPlay Display");
-        EXPECT([MSBDDispStoreName(@{ @"name": @"Wireless", @MSBD_DISP_FP_KEY: @"encoded|Wireless|1920x1080|6|1" }) isEqualToString:@"External Display"] && [MSBDDispStoreName(@{ @"name": @"wireless0", @MSBD_DISP_FP_KEY: @"encoded|Wireless|1920x1080|6|1" }) isEqualToString:@"External Display"], "... a TV on the Lightning adapter reads Wireless too: it lists several modes, so it has a fingerprint: External Display");
-        EXPECT([MSBDDispStoreName(@{ @"name": @"Wireless Display" }) isEqualToString:@"Wireless Display"] && [MSBDDispStoreName(@{ @"name": @"Wireless-" }) isEqualToString:@"Wireless-"], "... a name of its own that begins so stays");
-        EXPECT([MSBDDispStoreName(@{ @"name": @"external-0" }) isEqualToString:@"External Display"] && [MSBDDispStoreName(@{ @"name": @"external-TV" }) isEqualToString:@"external-TV"], "iPadOS's inner name of a wired display is not shown");
+        EXPECT([MSBDDispStoreMode(MSBDDispStoreInfo(all, TV)) isEqualToString:@"3840 x 2160"] && [MSBDDispStoreName(all, TV) isEqualToString:@"SAMSUNG"], "name and mode from the registry");
+        EXPECT([MSBDDispStoreOwnName(nil) isEqualToString:@"TV or Monitor"], "no name read: TV or Monitor");
+        EXPECT([MSBDDispStoreOwnName(@{ @"name": @"wireless0" }) isEqualToString:@"AirPlay Display"] && [MSBDDispStoreOwnName(@{ @"name": @"wireless TV" }) isEqualToString:@"wireless TV"], "iPadOS's inner name of an AirPlay display is not shown");
+        EXPECT([MSBDDispStoreOwnName(@{ @"name": @"Wireless" }) isEqualToString:@"AirPlay Display"] && [MSBDDispStoreOwnName(@{ @"name": @"Wireless-1" }) isEqualToString:@"AirPlay Display"], "an AirPlay receiver without a name of its own (iPadOS says Wireless): AirPlay Display");
+        EXPECT([MSBDDispStoreOwnName(@{ @"name": @"Wireless", @MSBD_DISP_FP_KEY: @"encoded|Wireless|1920x1080|6|1" }) isEqualToString:@"TV or Monitor"] && [MSBDDispStoreOwnName(@{ @"name": @"wireless0", @MSBD_DISP_FP_KEY: @"encoded|Wireless|1920x1080|6|1" }) isEqualToString:@"TV or Monitor"], "... a TV on the Lightning adapter reads Wireless too: it lists several modes, so it has a fingerprint: External Display");
+        EXPECT([MSBDDispStoreOwnName(@{ @"name": @"Wireless Display" }) isEqualToString:@"Wireless Display"] && [MSBDDispStoreOwnName(@{ @"name": @"Wireless-" }) isEqualToString:@"Wireless-"], "... a name of its own that begins so stays");
+        EXPECT([MSBDDispStoreOwnName(@{ @"name": @"external-0" }) isEqualToString:@"TV or Monitor"] && [MSBDDispStoreOwnName(@{ @"name": @"external-TV" }) isEqualToString:@"external-TV"], "iPadOS's inner name of a wired display is not shown");
         // the iPad's values, read only (never set: the row's iPad default; the guard's false for Menu Bar Size is Small)
         int from = -1;
         EXPECT([shown(TV, "DOCK_SIZE", &from) doubleValue] == 0.85 && from == kMSBDDispFromIPad, "never set anywhere: the iPad's default, from the iPad");
@@ -110,14 +110,14 @@ int main(void) {
         setIn(K, @"tweakEnabled", nil);
         EXPECT(MSBDDispStoreForget(TV) == -1 && MSBDDispStoreInfo(MSBDDispStoreAll(), TV), "Forget refuses a display connected now");
         // (iPadOS 15 keeps a display's size, mode and turn in the tweak's own domain, by the id as iPadOS reads it; OLD was relinked once, so an id of before stands there too)
-        setIn(D, [OLD stringByAppendingString:@"/info"], @{ @"name": @"SAMSUNG", @"px": @"2560x1440", @"lastSeen": @100, @MSBD_DISP_IDS_KEY: @[ @"u-4C2DAAAA-0000-0000-0120-0103808E5078" ] });
+        setIn(D, [OLD stringByAppendingString:@"/info"], @{ @"name": @"SAMSUNG", @"px": @"2560x1440", @"lastSeen": @100, @MSBD_DISP_IDS_KEY: @[ @"u-4C2DAAAA-0000-0000-0120-0103808E5078", @"u-1E6D0001-0000-0000-011E-010380794478" ] });   // (the second: another maker's TV, taken for this one by an earlier version)
         NSString *raw = [OLD substringFromIndex:2].lowercaseString, *tvRaw = [TV substringFromIndex:2], *before = @"4C2DAAAA-0000-0000-0120-0103808E5078";
-        setIn(B, @MSBD_TV_SIZES_KEY, (@{ raw: @1280, before: @1920, tvRaw: @2560, @"display": @1920 }));
+        setIn(B, @MSBD_TV_SIZES_KEY, (@{ raw: @1280, before: @1920, @"1E6D0001-0000-0000-011E-010380794478": @1600, tvRaw: @2560, @"display": @1920 }));
         setIn(B, @MSBD_TV_MODE_KEY, (@{ raw: @{ @"hz": @50 }, tvRaw: @{ @"hz": @30 } }));
         setIn(B, @MSBD_TV_TURNS_KEY, (@{ raw: @1 }));
         EXPECT(MSBDDispStoreForget(OLD) == 2, "Forget This Display: its info and its overrides");
         #define IN15(k) CFBridgingRelease(CFPreferencesCopyValue(CFSTR(k), B, kCFPreferencesCurrentUser, kCFPreferencesAnyHost))
-        EXPECT([IN15(MSBD_TV_SIZES_KEY) isEqual:(@{ tvRaw: @2560, @"display": @1920 })], "... its size on iPadOS 15 too, also the one under an id it had before; another display's and the one without an id stay");
+        EXPECT([IN15(MSBD_TV_SIZES_KEY) isEqual:(@{ tvRaw: @2560, @"display": @1920, @"1E6D0001-0000-0000-011E-010380794478": @1600 })], "... its size on iPadOS 15 too, also the one under an id it had before; another display's and the one without an id stay");
         EXPECT([IN15(MSBD_TV_MODE_KEY) isEqual:(@{ tvRaw: @{ @"hz": @30 } })] && IN15(MSBD_TV_TURNS_KEY) == nil, "... its mode and its turn as well (none left: the key goes)");
         EXPECT([IN15("menuBarSize") intValue] == 2, "... nothing else of the iPad's own settings");
         setIn(B, @MSBD_TV_SIZES_KEY, @"damaged"); setIn(D, [OLD stringByAppendingString:@"/info"], @{ @"name": @"SAMSUNG" });

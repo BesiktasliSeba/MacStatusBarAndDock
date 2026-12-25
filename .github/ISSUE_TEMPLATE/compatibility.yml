@@ -41,7 +41,7 @@ body:
     id: version
     attributes:
       label: MacStatusBar&Dock version
-      placeholder: "1.9.2"
+      placeholder: "1.9.5.2"
     validations:
       required: true
   - type: input

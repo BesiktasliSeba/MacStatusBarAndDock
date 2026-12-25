@@ -11,7 +11,7 @@
 static int fails = 0, passes = 0;
 #define EXPECT(c, msg) do { if (c) passes++; else { fails++; printf("FAIL  %s\n", msg); } } while (0)
 
-static MSBDDispCtx full(void) { MSBDDispCtx c = { 18, 1, 1, 1, 1, 1, 1, MSBD_DISP_RELEASE }; return c; }
+static MSBDDispCtx full(void) { MSBDDispCtx c = { 18, 1, 1, 1, 1, 1, 1, MSBD_DISP_RELEASE, 1 }; return c; }
 static int shownCount(MSBDDispCtx c) { int n = 0; for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) if (MSBDDispRowShown(MSBDDispRowAt(i), &c)) n++; return n; }
 static bool shown(const char *id, MSBDDispCtx c) { return MSBDDispRowShown(MSBDDispRowById(id), &c); }
 
@@ -44,7 +44,7 @@ int main(void) {
     EXPECT(r187 == 10, "1.8.7's rows: Menu Bar Size, auto-hide, Dock Size, Magnification and its amount, Dock auto-hide, Trash, Window Size, Open at Fill, Resolution");
     EXPECT(r194 == 1 && MSBDDispRowById("DESKTOP_ICONS")->slot == 194, "1.9.4's row: Desktop Icons and Finder Windows");
     const char *texts[] = { MSBD_DISP_TEXT_NONE, MSBD_DISP_TEXT_TOP, MSBD_DISP_TEXT_USE_IPAD, MSBD_DISP_TEXT_USE_IPAD_ASK, MSBD_DISP_TEXT_MIRROR,
-                            MSBD_DISP_TEXT_OFF, MSBD_DISP_TEXT_FORGET, MSBD_DISP_TEXT_FORGET_ASK, MSBD_DISP_TEXT_NOT_CONNECTED, MSBD_DISP_TEXT_OVERSCAN, MSBD_DISP_TEXT_RESET, MSBD_DISP_TEXT_DEFAULT_ON, MSBD_DISP_TEXT_DEFAULT_OFF };
+                            MSBD_DISP_TEXT_OFF, MSBD_DISP_TEXT_FORGET, MSBD_DISP_TEXT_FORGET_ASK, MSBD_DISP_TEXT_NOT_CONNECTED, MSBD_DISP_TEXT_CONNECTED, MSBD_DISP_TEXT_SAME_ASK, MSBD_DISP_TEXT_OVERSCAN, MSBD_DISP_TEXT_RESET, MSBD_DISP_TEXT_DEFAULT_ON, MSBD_DISP_TEXT_DEFAULT_OFF };
     for (size_t i = 0; i < sizeof texts / sizeof texts[0]; i++) EXPECT(MSBDDispTextPublicOK(texts[i]), "the page's and the window's texts are public text");
     EXPECT(!MSBDDispTextPublicOK("Menu Bar Size \xE2\x80\x94 Large.") && !MSBDDispTextPublicOK("a -- b.") && !MSBDDispTextPublicOK("a \xE2\x80\x93 b."), "an em dash, an en dash or -- is refused");
     EXPECT(strcmp(MSBDDispRowFor("msb", "menuBarSize")->footer, "Applies the next time this display connects.") == 0, "Menu Bar Size: applies at the next connect");
@@ -68,7 +68,11 @@ int main(void) {
     c.scales = 2; EXPECT(shownCount(c) == 11 && shown("RESOLUTION", c), "a display listing two scales: the Resolution row too (commit 13)");
     c.scales = 0; EXPECT(!shown("RESOLUTION", c), "no scales read: no Resolution row");
     c = full(); c.release = MSBD_DISP_LATER; EXPECT(shownCount(c) == 13, "... a build that has them shows the later rows too");
-    c = full(); c.smEngine = 0; EXPECT(!shown("DESKTOP_ICONS", c), "another engine: no Desktop Icons and Finder Windows (its desktop there needs Stage Manager)");
+    c = full(); c.deskEngine = 0; EXPECT(!shown("DESKTOP_ICONS", c), "another engine: no Desktop Icons and Finder Windows (our desktop there needs Stage Manager or Zetsu)");
+    c = full(); c.smEngine = 0; EXPECT(shown("DESKTOP_ICONS", c) && !shown("WINDOW_SIZE", c), "Zetsu: Desktop Icons and Finder Windows, as with Stage Manager, without its windows' rows");
+    { int ok = 1; for (int os = 16; os <= 18; os++) ok = ok && MSBDDispDeskEngine(os, 1, 0) && MSBDDispDeskEngine(os, 0, 1) && !MSBDDispDeskEngine(os, 0, 0);
+      EXPECT(ok, "our desktop on a display runs with Stage Manager and with Zetsu on 16, 17 and 18, and with no other engine"); }
+    EXPECT(!MSBDDispDeskEngine(15, 0, 1) && !MSBDDispDeskEngine(15, 1, 0), "... never on iPadOS 15, with Zetsu neither: Extend to External Display is its own");
     c = full(); c.finder = 0; EXPECT(!shown("DESKTOP_ICONS", c), "Finder off: neither");
     c = full(); c.ourBar = 0; EXPECT(!shown("MENU_BAR_SIZE", c) && !shown("AUTO_HIDE_MENU_BAR", c) && shown("DOCK_SIZE", c), "no Mac menu bar (stock bar): no menu bar rows");
     c = full(); c.ourDock = 0; EXPECT(!shown("DOCK_SIZE", c) && !shown("MAGNIFICATION", c) && !shown("SHOW_TRASH", c) && !shown("AUTO_HIDE_DOCK", c) && shown("MENU_BAR_SIZE", c), "the Dock part off: no Dock rows");
@@ -76,7 +80,7 @@ int main(void) {
     c = full(); c.finder = 0; EXPECT(!shown("SHOW_TRASH", c) && shown("DOCK_SIZE", c), "Finder off: no Trash row");
     c = full(); c.osMajor = 15; c.extended = 0;
     EXPECT(shownCount(c) == 10, "iPadOS 15: the rows are listed");
-    c.smEngine = 0; EXPECT(!shown("DESKTOP_ICONS", c), "... without the Stage Manager engine's, which iPadOS 15 does not have: its desktop on a display is Extend to External Display's");
+    c.smEngine = 0; c.deskEngine = MSBDDispDeskEngine(15, 0, 1); EXPECT(!shown("DESKTOP_ICONS", c), "... without the Stage Manager engine's, which iPadOS 15 does not have: its desktop on a display is Extend to External Display's");
     for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) EXPECT(!MSBDDispRowEnabled(MSBDDispRowAt(i), &c, 1, 1), "... and greyed (the display mirrors on every engine)");
     c = full(); c.extended = 0;
     for (int i = 0; i < MSBD_DISP_ROW_COUNT; i++) EXPECT(!MSBDDispRowEnabled(MSBDDispRowAt(i), &c, 1, 1), "a mirroring display: greyed");

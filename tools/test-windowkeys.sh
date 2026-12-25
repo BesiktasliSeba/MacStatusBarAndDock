@@ -74,7 +74,7 @@ check "Globe-Control-C centres the window at its own size (macOS 15's Center), o
    && grep -q 'DMAerialMoveStage(v, f, nil);' \$W/fn && grep -q 'DMSMAttrsFullScreen(attrs)' \$W/fn \
    && grep -q '\[items addObject:RE(e\[0\], nil, MSBDOwnWindowLayoutAllowed(w.resizable, name.UTF8String), \^{ DMNativeLayout(w, name); })\];' $S"
 check "Return to Previous Size's records only while something can go back with them -- the window keys' Globe-Control-R (a title bar's Fill has its own frame from before: regression F2): with the keys off nothing is read or kept (review 1.8.3 F7)" \
-  "grep -q 'static BOOL DMWinPrevWanted(void) { return gWindowKeysOn; }' $K && fn 'static void DMWinPrevNoteActive(NSString *bundleID, NSString *smKey) {' $K && grep -q 'if (!bundleID.length || !DMWinPrevWanted()) return;' \$W/fn \
+  "grep -q 'static BOOL DMWinPrevWanted(void) { return gWindowKeysOn || MSBDTileOn(); }' $K && fn 'static void DMWinPrevNoteActive(NSString *bundleID, NSString *smKey) {' $K && grep -q 'if (!bundleID.length || !DMWinPrevWanted()) return;' \$W/fn \
    && fn 'static void DMWinPrevNoteSM(NSString *key, id stage) {' $K && grep -q 'if (!DMWinPrevWanted()) return;' \$W/fn && grep -q 'DMWinPrevPruneSM();' \$W/fn \
    && fn 'static void DMWinPrevNoteView(UIView *v, BOOL tiledNow, CGRect now) {' $K && grep -q 'if (!DMWinPrevWanted()) return;' \$W/fn \
    && fn 'static void DMWindowKeysApply(void) {' $K && grep -q 'if (!DMWinPrevWanted()) gSMWinPrev = nil;' \$W/fn"

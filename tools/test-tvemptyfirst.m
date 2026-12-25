@@ -83,6 +83,8 @@ static void DMSMSetMinimized(NSString *key, BOOL on) { if (on) [gMin addObject:k
 static void DMSMNoteRemoving(NSString *key, id stage) { }
 static void DMSMFlyToDock(NSString *key) { }
 static void DMSMEndGrowNow(NSString *key) { }
+static BOOL DMSMFlyHomeAsGenie(NSString *key) { return NO; }   // (the Genie Effect: off here; tools/test-geniehome.sh has it)
+static BOOL gSMHomeQuiet;
 static KStage *gRecord; static BOOL gRecordSame = YES;   // (SpringBoard's record of the TV: the stage it names; YES: the one the switcher names)
 static NSString *gSceneOn = @"tv";   // (the display the TV windows' scenes belong to)
 static BOOL gRecordNo, gPlanNoHelp;  // (the record not readable; the stage asked for whole changes nothing)

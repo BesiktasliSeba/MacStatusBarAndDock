@@ -77,7 +77,7 @@ check "the strip's end: after the switcher gesture's deferrals, and not while it
 check "the last window's removal after Home and a force quit wait for the strip too" \
   "grep -A 2 'DMSMAfterOurHome(removal, closing, ^{' $S | grep -qF 'if (!DMSMStripHoldsBack(removal, ^{ takeOut(ended); })) takeOut(ended);' \
    && grep -qF 'BOOL ended = DMSMAfterHomeEnded();' $S && grep -qF 'if (shown && homeEnded) {' $S && ! grep -qF 'if (shown && DMSMAfterHomeEnded()) {' $S \
-   && grep -B 6 'gAppQuitAt\[bundleID\] = @(CACurrentMediaTime());' $S | grep -qF 'if (DMSMStripHoldsBack([@\"force quit \" stringByAppendingString:bundleID], ^{ DMForceQuitBundle(bundleID); })) return;'"
+   && grep -B 6 'gAppQuitAt\[bundleID\] = @(CACurrentMediaTime());' $S | grep -qF 'if (DMSMStripHoldsBack(name, ^{ DMQuitGoesOn(bundleID, asked); })) { DMQuitPutOff(bundleID); return; }'"
 # (review 1.8.4.4 L3) The green light (title bar and menu bar) and a title bar's double tap (Fill, Zoom, back) put the strip away before they act.
 check "the green light and the title bar's double tap put the strip away first" \
   "grep -A 4 '^static BOOL DMSMToggleZoom(NSString \*key) {' $S | grep -qF 'DMSMStripPresentationEnd([NSString stringWithFormat:@\"zoom on %@\", DMSMKeyText(key)]);' \

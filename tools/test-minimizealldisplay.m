@@ -63,6 +63,7 @@ static AXPassthroughWindow *gTLayer;
 
 // our own windows (Finder, TextEdit)
 @interface DMNativeWindow : UIView
+@property (nonatomic, assign) BOOL dm_wasMinimized;   // (minimized, or on its way there)
 - (void)minimize;
 @end
 @implementation DMNativeWindow
@@ -115,6 +116,7 @@ static NSArray<NSString *> *DMSMWindowKeys(void);
 static NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen);
 // the Recent Windows Strip: what a burst is given (every window this takes, back to front), and that it is ended
 static NSString *gTBurst; static int gTBurstsOpen;
+static void DMGenieRests(double seconds) { }   // (the Genie Effect rests for a burst: tools/test-genieview.sh)
 static NSArray<UIView *> *DMRStripBurstBeginForViews(NSArray<UIView *> *taking) {
     NSMutableArray *n = [NSMutableArray array]; for (UIView *v in taking) [n addObject:TName(v)];
     gTBurst = [n componentsJoinedByString:@","]; gTBurstsOpen++;
@@ -234,6 +236,9 @@ int main(void) {
         Setup(0, YES); { DMNativeWindow *f = Native(@"finder", gTIPadWin); f.hidden = YES; }
         got = Row(gTIPadBarItem, &en);
         Check(!en && got.length == 0, [NSString stringWithFormat:@"our Finder window minimized already: the iPad's row greyed (as before) (enabled %d, got %@)", en, got]);
+        Setup(0, YES); { DMNativeWindow *f = Native(@"finder", gTIPadWin); f.dm_wasMinimized = YES; }
+        got = Row(gTIPadBarItem, &en);
+        Check(!en && got.length == 0, [NSString stringWithFormat:@"... still on its way into the Dock: not asked again (enabled %d, got %@)", en, got]);
         Setup(0, YES); Native(@"finder", gTIPadWin); Native(@"tv-finder", gTTVWin);
         got = On(nil);
         Check(gTTook == 2 && [got isEqualToString:@"native:finder,native:tv-finder"], [NSString stringWithFormat:@"our windows on two displays, every display (nil): both (%lu, got %@)", (unsigned long)gTTook, got]);

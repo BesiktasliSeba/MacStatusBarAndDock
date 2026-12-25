@@ -33,6 +33,7 @@
 #include "../common/BatteryMenu.h"
 #include "../common/AppMenuRules.h"
 #include "../common/AirPodsMenu.h"
+#include "../common/BarStatusIcon.h"    // (1.9.5.2: which views in the bar are status icons; the helpers of the pointer are none: test-barstatusicon.sh)
 #include "DotsNotch.h"                   // (1.8.9.7: common/DotsNotch.h, or a made-to-fail copy: test-barends.sh)
 #ifndef TB_AP_GLYPH
 #define TB_AP_GLYPH 0
@@ -182,6 +183,8 @@ static char gAMLabelKeys[kMSBDAppMenuSlots], gAMButtonKeys[kMSBDAppMenuSlots], g
 #endif
 @end
 
+static BOOL DMStatusIconShown(UIView *v, Protocol *item) __attribute__((unused));
+static BOOL DMStatusIconShown(UIView *v, Protocol *item) { return MSBDBarIconShown(v, item); }   // (MSBDBarLook.x, its debug switch aside)
 // ---- the real code (test-barends.sh cuts it out) ----
 #include "consts.inc"
 #include "helpers.inc"

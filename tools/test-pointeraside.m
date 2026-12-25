@@ -212,13 +212,15 @@ int main(int argc, char **argv) {
         Check(MSBDMPNoteFor(1, aside, 500) == MSBD_MP_NOTE_ASIDE && MSBDMPNoteFor(1, aside, 0) == MSBD_MP_NOTE_ASIDE, @"  ... standing aside: said", nil);
         Check(MSBDMPNoteFor(1, aside, 501) == MSBD_MP_NOTE_NOT_RUNNING && MSBDMPNoteFor(1, 0, 501) == MSBD_MP_NOTE_NOT_RUNNING, @"  ... the pointeruid that runs is not the one MacPointer said (or none said): not running", nil);
         Check(MSBDMPNoteFor(1, 0, 0) == MSBD_MP_NOTE_NONE, @"  ... nothing said and no pointeruid seen: nothing (never a guess)", nil);
-        Check(MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_LOADFAIL, 0, 0, 0), 500) == MSBD_MP_NOTE_LOAD_FAILED && MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_HELD, 0, 0, 0), 500) == MSBD_MP_NOTE_NONE,
-              @"  ... our loader there: its file did not open: said; held back (rows only): nothing", nil);
+        Check(MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_LOADFAIL, 0, 0, 0), 500) == MSBD_MP_NOTE_LOAD_FAILED && MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_HELD, 0, 0, 0), 500) == MSBD_MP_NOTE_NOT_RUNNING,
+              @"  ... our loader there: its file did not open: said; started while the tweak was held back, and there is a Pointer page again: not running", nil);
+        Check(MSBDMPNoteFor(0, MSBDMPPack(500, MSBD_MP_V_HELD, 0, 0, 0), 500) == MSBD_MP_NOTE_NONE && MSBDMPNoteHasRestart(MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_HELD, 0, 0, 0), 500)),
+              @"  ... with Restart Pointer; with Pointer Style iPadOS nothing", nil);
         Check(MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_ALONE, 0, MSBD_MP_MISS_SHAPEVIEW, MSBD_MP_NOW_SHOWN), 500) == MSBD_MP_NOTE_CANNOT_DRAW && MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_ALONE, 0, MSBD_MP_MISS_ROUNDVIEW, 1), 500) == MSBD_MP_NOTE_CANNOT_DRAW,
               @"  ... the pointer view or its round pointer not found on this iPadOS: said", nil);
         BOOL quiet = YES;
         for (unsigned m = 1; m < 0x800; m <<= 1) if (!(m & MSBD_MP_MISS_CANNOT_DRAW) && MSBDMPNoteFor(1, MSBDMPPack(500, MSBD_MP_V_ALONE, 0, m, 1), 500) != MSBD_MP_NOTE_NONE) quiet = NO;
-        for (unsigned vv = 0; vv < 7; vv++) if (vv != MSBD_MP_V_ASIDE && vv != MSBD_MP_V_LOADFAIL && MSBDMPNoteFor(1, MSBDMPPack(500, vv, 0, 0, 1), 500) != MSBD_MP_NOTE_NONE) quiet = NO;
+        for (unsigned vv = 0; vv < 7; vv++) if (vv != MSBD_MP_V_ASIDE && vv != MSBD_MP_V_LOADFAIL && vv != MSBD_MP_V_HELD && MSBDMPNoteFor(1, MSBDMPPack(500, vv, 0, 0, 1), 500) != MSBD_MP_NOTE_NONE) quiet = NO;
         Check(quiet, @"  ... drawing, waiting, a part only Report a Problem needs: nothing on the page", nil);
         NSArray *texts = @[MSBDMPNoteText(MSBD_MP_NOTE_ASIDE, @"17.7.11", NO), MSBDMPNoteText(MSBD_MP_NOTE_NOT_RUNNING, @"17.7.11", NO), MSBDMPNoteText(MSBD_MP_NOTE_LOAD_FAILED, @"17.7.11", NO), MSBDMPNoteText(MSBD_MP_NOTE_CANNOT_DRAW, @"17.7.11", NO)];
         BOOL plain = MSBDMPNoteText(MSBD_MP_NOTE_NONE, @"17.7.11", NO) == nil;
@@ -253,11 +255,11 @@ int main(int argc, char **argv) {
         // the row is offered for (the request carries no sender: anyone can post it)
         Check(MSBDMPRestartTarget("pointeruid", "/System/Library/PrivateFrameworks/PointerUIServices.framework/Support/pointeruid"), @"  ... the system's pointeruid where iPadOS keeps it (PointerUIServices.framework/Support)", nil);
         uint64_t well = MSBDMPPack(500, MSBD_MP_V_ALONE, 0, 0, MSBD_MP_NOW_SHOWN), failed = MSBDMPPack(500, MSBD_MP_V_LOADFAIL, 0, 0, 0);
-        Check(MSBDMPRestartWanted(well, 501) && MSBDMPRestartWanted(0, 501) && MSBDMPRestartWanted(failed, 500) && MSBDMPRestartWanted(failed, 0),
-              @"  ... a request is taken while MacPointer is not running in the pointer process that runs, or could not start there (the two notes with the row)", nil);
+        Check(MSBDMPRestartWanted(well, 501) && MSBDMPRestartWanted(0, 501) && MSBDMPRestartWanted(failed, 500) && MSBDMPRestartWanted(failed, 0) && MSBDMPRestartWanted(MSBDMPPack(500, MSBD_MP_V_HELD, 0, 0, 0), 500),
+              @"  ... a request is taken while MacPointer is not running in the pointer process that runs, or could not start there (the notes with the row)", nil);
         Check(!MSBDMPRestartWanted(well, 500) && !MSBDMPRestartWanted(well, 0) && !MSBDMPRestartWanted(aside, 500) && !MSBDMPRestartWanted(MSBDMPPack(500, MSBD_MP_V_ALONE, 0, MSBD_MP_MISS_SHAPEVIEW, 1), 500)
-              && !MSBDMPRestartWanted(MSBDMPPack(500, MSBD_MP_V_HELD, 0, 0, 0), 500) && !MSBDMPRestartWanted(0, 0),
-              @"  ... and left while all is well, standing aside, does not fit, held back or nothing said (a request posted by anyone else: no restart)", nil);
+              && !MSBDMPRestartWanted(0, 0),
+              @"  ... and left while all is well, standing aside, does not fit or nothing said (a request posted by anyone else: no restart)", nil);
         // Report a Problem's words
         NSString *r = MSBDMPReportWords(1, aside, 500, @"OtherPointer.dylib");
         Check([r hasPrefix:@"standing aside (another pointer: OtherPointer.dylib; seen: a layer)"] && [r hasSuffix:@"; now: standing aside"], @"report: standing aside, the other library's file name and what was seen", r);

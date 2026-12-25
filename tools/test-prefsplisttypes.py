@@ -25,7 +25,7 @@ import sys
 
 THROW_IF_NOT_STRING = {"cell", "get", "set", "detail", "cellClass", "autoCaps", "keyboard", "bestGuess", "action", "confirmationAction",
                        "icon", "bundle"}
-STRING = THROW_IF_NOT_STRING | {"label", "id", "key", "defaults", "PostNotification", "footerText", "headerText", "staticTextMessage",
+STRING = THROW_IF_NOT_STRING | {"label", "id", "key", "defaults", "PostNotification", "footerText", "footerTextNoGroups", "installAnywayText", "headerText", "staticTextMessage",
                                 "placeholder", "titlesDataSource", "valuesDataSource", "leftImage", "rightImage", "prompt", "okTitle",
                                 "cancelTitle", "lineName", "msbGuardTitle"}
 BOOL = {"noAutoCorrect", "isIP", "isURL", "isNumeric", "isDecimalPad", "isEmail", "isEmailAddressing", "showValue", "isSegmented", "negate",

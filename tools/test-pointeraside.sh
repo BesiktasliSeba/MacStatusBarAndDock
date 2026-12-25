@@ -172,8 +172,8 @@ check('S16 the root helper: listens for the request and stops only the system po
 # list is read; a burst writes one log line per 5 s. SpringBoard with no trackpad or mouse and its word 0 (most iPads at rest) reads nothing.
 check('S17 the root helper: a request is taken only while MacPointer\'s and SpringBoard\'s words ask for it (MSBDMPRestartWanted), checked before the process list; one "again" line per 5 s',
       before(pr, 'if (!MSBDMPRestartNow(CFAbsoluteTimeGetCurrent(), &last)) { if (!toldAgain++) ELog(', 'uint64_t status = MSBDMPReadState(MSBD_MP_STATUS), process = MSBDMPReadState(MSBD_MP_PROCESS);')
-      and before(pr, 'uint64_t status = MSBDMPReadState(MSBD_MP_STATUS), process = MSBDMPReadState(MSBD_MP_PROCESS);', 'if (!MSBDMPRestartWanted(status, process)) {')
-      and before(pr, 'if (!MSBDMPRestartWanted(status, process)) {', 'int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };') and 'toldAgain = 0;' in pr)
+      and before(pr, 'uint64_t status = MSBDMPReadState(MSBD_MP_STATUS), process = MSBDMPReadState(MSBD_MP_PROCESS);', 'if (!MSBDVersionAllowed(0) || !MSBDMPRestartWanted(status, process)) {')
+      and before(pr, 'if (!MSBDVersionAllowed(0) || !MSBDMPRestartWanted(status, process)) {', 'int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_ALL, 0 };') and 'toldAgain = 0;' in pr)
 check('S18 SpringBoard: with no trackpad or mouse and the process word already 0, the 2 s check returns before any read',
       before(pc, 'if (!gDMPointerAttached && !said) return;', 'notify_register_check(MSBD_MP_PROCESS, &token)') and before(pc, 'if (!gDMPointerAttached && !said) return;', 'MSBDMPReadState(MSBD_MP_STATUS)'))
 bad = 0
@@ -212,6 +212,7 @@ if [ -d "$W/real" ]; then
   mut_h "a harmless hook still stands the Mac pointer aside" MacPointerStatus.h 's/    \*clean = 0;\n    return MSBD_MP_V_SHARED;/    *clean = 0;\n    return MSBD_MP_V_ASIDE;/'
   mut_h "a note with Pointer Style iPadOS" MacPointerStatus.h 's/if \(!styleMac\) return MSBD_MP_NOTE_NONE;\n/\n/'
   mut_h "another tweak named on the page" MacPointerStatus.h 's/another tweak draws its own pointer/OtherPointer.dylib draws its own pointer/'
+  mut_h "a pointer process of the tweak's safe mode: nothing said (up to 1.9.5)" MacPointerStatus.h 's/if \(v == MSBD_MP_V_HELD\) return MSBD_MP_NOTE_NOT_RUNNING;/if (v == MSBD_MP_V_HELD) return MSBD_MP_NOTE_NONE;/'
   mut_h "Restart Pointer offered with every note" MacPointerStatus.h 's/static inline int MSBDMPNoteHasRestart\(int note\) \{ return note == MSBD_MP_NOTE_NOT_RUNNING \|\| note == MSBD_MP_NOTE_LOAD_FAILED; \}/static inline int MSBDMPNoteHasRestart(int note) { return note != MSBD_MP_NOTE_NONE; }/'
   mut_h "a jailbreak's pointeruid stopped" MacPointerStatus.h 's/return !strstr\(path, "\/var\/jb\/"\) && !strstr\(path, "\/private\/preboot\/"\);/return 1;/'
   mut_h "no limit on restart requests" MacPointerStatus.h 's/if \(\*last > 0 && now - \*last < 5\.0 && now >= \*last\) return 0;//'
@@ -231,7 +232,8 @@ mut_s "no Mac pointer line in Report a Problem" common/CrashExplain.h 's/\\n- Ma
 mut_s "Restart Pointer posts nothing" macsettings/PointerSettings.x 's/- \(void\)msRestartPointer:\(id\)specifier \{ notify_post\(MSBD_MP_RESTART\); \}/- (void)msRestartPointer:(id)specifier { }/'
 mut_s "the root helper does not listen for Restart Pointer" macsettings/sshtoggled/main.m 's/\^\(int t\) \{ PointerRestartRequest\(\); \}\);/^(int t) { });/'
 mut_s "the root helper stops any pointeruid" macsettings/sshtoggled/main.m 's/        if \(!MSBDMPRestartTarget\(comm, path\)\) \{[^\n]*\n//'
-mut_s "the root helper restarts whatever the words say" macsettings/sshtoggled/main.m 's/    if \(!MSBDMPRestartWanted\(status, process\)\) \{\n[^\n]*\n        return;\n    \}\n//'
+mut_s "the root helper restarts whatever the words say" macsettings/sshtoggled/main.m 's/    if \(!MSBDVersionAllowed\(0\) \|\| !MSBDMPRestartWanted\(status, process\)\) \{[^\n]*\n[^\n]*\n        return;\n    \}\n//'
+mut_s "the root helper restarts it with the tweak held back" macsettings/sshtoggled/main.m 's/if \(!MSBDVersionAllowed\(0\) \|\| /if (/'
 mut_s "SpringBoard reads the words with no pointer attached" statusbar/MSBDInputRouter.x 's/    if \(!gDMPointerAttached && !said\) return;[^\n]*\n//'
 mut_s "no timer of its own while standing aside (looks only after updates)" statusbar/macpointer/MacPointer.x 's/    MPAsideTimerFollow\(\);   \/\/ \(standing aside: its own look[^\n]*\n//'
 mut_s "an update's look dropped inside the 2 s" statusbar/macpointer/MacPointer.x 's/    MPAsideLookIn\(MSBDMPAsideLookDelay\(gMPAside, CACurrentMediaTime\(\), gMPLookedAt\)\);/    if (MSBDMPAsideLookDelay(gMPAside, CACurrentMediaTime(), gMPLookedAt) > 0) return; MPAsideLookIn(0);/'

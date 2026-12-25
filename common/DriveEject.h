@@ -4,7 +4,8 @@
 // The eject runs in the root helper's launchd job, never in a process SpringBoard starts: iPadOS 18 refuses SpringBoard's posix_spawn of anything
 // under /var/jb (EPERM, "The eject helper could not be started (1)", 1.7.2 item 21), and one path on every version is one path to trust.
 //  - Finder puts the request into its place (Asked.h, kMSBDAskEject: an id and the drive's volume folder) and posts kMSBDEjectRequestName. Who may
-//    ask: a process of the user's outside the sandbox -- SpringBoard, Settings -- or root; an app can't. The
+//    ask: a process of the user's outside the sandbox -- SpringBoard, Settings -- or root; an app in
+//    iPadOS's sandbox can't. The
 //    post carries nothing (anyone may post one): the helper reads the request, takes it away at once (no replay), and accepts only what
 //    MSBDEjectRequestFrom does -- an id and one volume folder, no other keys, no arguments.
 //  - The helper checks the folder itself (MSBDEjectVolumeAt: the kernel's mount table -- a connected drive's own mount point under LiveFiles, from
@@ -33,6 +34,7 @@
 #include <limits.h>
 #include <notify.h>
 #include <math.h>
+#include "ShownWords.h"     // (MSBDSentence)
 #include "Asked.h"          // (where a request is put: 1.9.5.1)
 #include "DriveStorage.h"   // (mount source and LiveFiles path rules shared with iPad Storage's external drive row, 1.9.1)
 
@@ -137,6 +139,8 @@ static inline NSString *MSBDEjectVolumeAt(const char *path, NSString **from, NSS
 }
 
 // ---- the answer -----------------------------------------------------------------------------------------------------------------------------
+// (The line's beginning -- ok, busy, "error: ", "refused: " -- is read by code, and the reason after it is English, made by root, which has no user's
+//  language: neither is ever translated in the line. What the user reads is made in MSBDEjectMessage.)
 // The answer file: the request's id on its first line, msbdeject's line on the second (one line, at most 1 KB of it kept).
 static inline NSData *MSBDEjectAnswerData(NSString *rid, NSString *line) {
     NSString *l = [[(line ?: @"") componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]] componentsJoinedByString:@" "];
@@ -173,8 +177,7 @@ static inline BOOL MSBDEjectMessage(NSString *line, NSString *name, NSString **t
     if (busy) { if (message) *message = @"Close the files on it and try again."; return YES; }
     NSRange colon = [line rangeOfString:@": "];
     NSString *why = colon.location != NSNotFound ? [line substringFromIndex:colon.location + 2] : nil;
-    if (why.length) why = [[[why substringToIndex:1] uppercaseString] stringByAppendingFormat:@"%@%@", [why substringFromIndex:1], [why hasSuffix:@"."] ? @"" : @"."];   // (a sentence)
-    if (message) *message = why.length ? why : nil;
+    if (message) *message = MSBDSentence(why);
     return YES;
 }
 

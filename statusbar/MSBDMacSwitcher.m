@@ -47,6 +47,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #import "MSBDMacSwitcherCore.h"
 #import "MSBDMacSwitcher.h"
 #include "../common/IconThemeIDs.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 
 // ---- the forward declarations StatusBar.x gave this code before it was included (moved with it) ----
 @class DMMSWRecTarget, DMMSWSlideDelegate, DMMSWSlotHolder, DMMSWTarget, DMMSWTile, DMRStripCard, DMRStripDrag, DMRStripPress, DMRStripTarget, DMWinCardBar;
@@ -509,7 +510,7 @@ static NSArray<DMMSWTile *> *DMMSWCollect(UIView *root) {
     if (gNativeLayer && !gNativeLayer.hidden)
         for (DMNativeWindow *w in [gNativeWindows copy]) {
             if (w.hidden || !w.superview || w.alpha < 0.05) continue;
-            DMMSWTile *t = add(DMMSWKindNative, w, w.title.length ? w.title : (w.appName ?: @"Window"));
+            DMMSWTile *t = add(DMMSWKindNative, w, w.title.length ? w.title : (MSBDShownOwnApp(w.appName) ?: @"Window"));
             t.native = w;
         }
     return out;
@@ -2092,13 +2093,25 @@ static void DMMSWSlLive(NSInteger side, CGFloat v, void (^done)(void)) {
 // The screen as it is drawn now WITHOUT the Mac Switcher's own window: UIKit's -[UIScreen _snapshotExcludingWindows:withRect:] (checked; 15.6.1:
 // @@:@{CGRect}), the call -snapshotViewAfterScreenUpdates: is built on. The desktop under the open view, e.g. once a window was dragged away from
 // it (the picture from when the view opened still shows that window). nil when UIKit has no such call.
+// The windows such a picture leaves out: ours -- and SpringBoard's root scene window (UIRootSceneWindow, level 0; 16.7.7, 17.5.1, 18.5). SpringBoard's
+// own window scene stands in it, so the render server draws our window a second time through it: from the window's own context, so blown up to
+// pixels and without the view's turn (this window class stays upright while the iPad lies in landscape), behind the apps' windows. The bar, the Dock
+// and the windows of that picture were right, and between them stood pieces of the open Mac Switcher -- a turned tile of the strip looked like a
+// portrait desktop --: kept as the left desktop's tile and shown again as the cover while that desktop came back (KT, iPadOS 18.5, 25 Dec; 17.5.1
+// at the first try). Every other window is in UIKit's list itself (it draws the listed ones: kCASnapshotModeIncludeContextList).
+static NSArray<UIWindow *> *DMMSWPicSkip(UIScreen *s) {
+    NSMutableArray<UIWindow *> *skip = [NSMutableArray array];
+    if (gMSWWindow) [skip addObject:gMSWWindow];
+    Class root = DMTestFlag("/tmp/msw-rootscene") ? Nil : objc_getClass("UIRootSceneWindow");   // (debug: that window in it, as before)
+    if (root) for (UIWindow *w in DMAllWindows()) if ([w isKindOfClass:root] && w.screen == s) [skip addObject:w];
+    return skip;
+}
 static BOOL DMMSWOpenShotWithoutViewOK(void);   // (UIKit has the call: looked up once, with the open picture below -- 245c, review 250 F-7)
 static UIView *DMMSWScreenWithoutView(void) {
     UIScreen *s = DMMSWScreen();   // (the display the view is on)
     if (!DMMSWOpenShotWithoutViewOK()) return nil;
-    NSArray *skip = gMSWWindow ? @[gMSWWindow] : @[];
     UIView *v = nil;
-    @try { v = ((id (*)(id, SEL, id, CGRect))objc_msgSend)(s, NSSelectorFromString(@"_snapshotExcludingWindows:withRect:"), skip, s.bounds); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[macswitcher] screen picture without the view threw %@", e]); v = nil; }
+    @try { v = ((id (*)(id, SEL, id, CGRect))objc_msgSend)(s, NSSelectorFromString(@"_snapshotExcludingWindows:withRect:"), DMMSWPicSkip(s), s.bounds); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[macswitcher] screen picture without the view threw %@", e]); v = nil; }
     return [v isKindOfClass:[UIView class]] ? v : nil;
 }
 // The left desktop's picture kept from the view's opening or the gesture's start (nil: none fits -- DMMSWSwitchRun asks for the screen then).
@@ -2110,12 +2123,17 @@ static UIView *DMMSWLeftPictureKept(BOOL wasOpen, NSString **src) {
     DMMSWOpenShotDrop(); gMSWLiftPic = nil;
     return pic;
 }
-// The screen now, the waiting way (only where no picture can be asked without waiting): with the view open, the screen under it (a plain screen
-// picture would show the view itself sliding away).
+// The screen now, the waiting way (only where no picture can be asked without waiting): with the view open, the screen under it, and where UIKit gives
+// none, that desktop drawn from its parts, never kept as its tile (a plain picture of the screen has the view itself in it).
 static UIView *DMMSWLeftPictureNow(BOOL wasOpen, NSString **src) {
     UIView *pic = nil;
-    if (wasOpen) { pic = DMMSWScreenWithoutView(); if (pic) *src = @"now, without the view"; }
-    if (!pic) { DMMSWSpanBegin(); pic = [DMMSWScreen() snapshotViewAfterScreenUpdates:wasOpen]; DMMSWSpanEnd(@"left picture (the screen now)"); *src = wasOpen ? @"now, the screen as drawn" : @"now"; }
+    if (wasOpen) {
+        pic = DMMSWScreenWithoutView();
+        *src = pic ? @"now, without the view" : @"drawn from its parts (no picture without the view)";
+        if (!pic) { pic = DMMSWDeskPicture(gMSWCur, DMMSWScreen().bounds); if (pic) objc_setAssociatedObject(pic, kMSWNotKeptKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
+        return pic;
+    }
+    DMMSWSpanBegin(); pic = [DMMSWScreen() snapshotViewAfterScreenUpdates:NO]; DMMSWSpanEnd(@"left picture (the screen now)"); *src = @"now";
     return pic;
 }
 // Stage Manager's switch (MacSwitcherSM.h): the kept picture, else the screen now the waiting way -- as before (the iPad 2's path is not changed here).
@@ -2423,8 +2441,8 @@ static void DMMSWSwitchRun(NSUInteger to, NSString *why, CGFloat v, void (^done)
     //  still. On iPadOS 15 a picture of the screen taken now has the view itself in it -- our window is drawn through SBRootSceneWindow, which every
     //  picture of the screen draws (found with K-1, M1 8 Oct): it became that desktop's thumbnail and its windows' pictures. So the left desktop is
     //  drawn from its parts (DMMSWLeftFromParts): its full-screen app's own picture, asked without waiting -- the slide comes up when it is in, at
-    //  most 0.3 s --, its wallpaper, the shared windows live, its windows' parts of the opening picture. 16 and 17 take UIKit's picture of the
-    //  screen without the view as before (DMMSWLeftPictureNow) until it is read there.)
+    //  most 0.3 s --, its wallpaper, the shared windows live, its windows' parts of the opening picture. 16 to 18 draw the windows their list names
+    //  only: UIKit's picture without the view and without that window, DMMSWPicSkip.)
     if (gMSWOpen && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion == 15 && !DMTestFlag("/tmp/msw-nopartsleft")) {
         NSString *whyCopy = [why copy];
         __block BOOL went = NO;
@@ -2974,6 +2992,7 @@ static BOOL DMMSWWindowElsewhere(NSString *b) { return DMMSWElsewhereIndex(b) !=
 // on this one) -> MSWAppDesk.h: the window comes here (DMMSWBringHere), or with Go to the App's Desktop on that desktop comes, as on a Mac (the
 // only way before 1.7.1: KT, 30 Oct, "it should come up on whichever desktop I am on"). YES: the launch is taken (a switch, or done here); NO: the
 // launch's own path goes on -- for a window brought here, that path brings it forward.
+MSBD_INTERNAL BOOL MSBDMemoryLaunchWaits(NSString *bid);   // MSBDSystemUtilities.m
 static BOOL DMMSWLaunchSwitches(NSString *b) {
     if (!DMMSWMulti() || gRestoringWindows || !b.length || DMSMEngine()) return NO;
     NSString *bc = [b copy];
@@ -2986,6 +3005,7 @@ static BOOL DMMSWLaunchSwitches(NSString *b) {
         DMLog([NSString stringWithFormat:@"[macswitcher] %@ opened while a desktop slides in: it comes right after the slide", b]);
         return YES;
     }
+    if (MSBDMemoryLaunchWaits(b)) return NO;   // (quit a moment ago: its window on another desktop is going, the app opens anew on this one)
     NSArray<NSDictionary *> *wins = DMMSWAppWindows(b);
     NSUInteger pick = NSNotFound;
     DMMSWAppDeskWay way = DMMSWAppDeskDecide(wins, DMMSWCurId(), b, gMSWGoToAppDesk, &pick);
@@ -3414,7 +3434,9 @@ static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {
         } else {
             NSNumber *did = gMSWDesks.count > i ? gMSWDesks[i] : nil;
             UIView *shot = did ? gMSWShots[did] : nil;
-            if (did && (!shot || ![gMSWShotSet[did] isEqualToArray:DMMSWWindowSet(did.integerValue)]) && (shot || DMMSWWindowSet(did.integerValue).count)) shot = DMMSWComposedDesktop(did.integerValue, b);   // (stale or none)
+            // (Stage Manager: a picture taken while the iPad stood the other way is drawn again too, as on the slide, DMMSWSMDeskPicture)
+            BOOL otherShape = shot && DMSMEngine() && !CGSizeEqualToSize(shot.bounds.size, b.size);
+            if (did && (!shot || otherShape || ![gMSWShotSet[did] isEqualToArray:DMMSWWindowSet(did.integerValue)]) && (shot || DMMSWWindowSet(did.integerValue).count)) shot = DMMSWComposedDesktop(did.integerValue, b);   // (stale or none)
             // (its wallpaper, below, taken now if no view took it yet, as the slide takes it: another display's view takes none -- its background is
             //  the live blur -- and its empty desktop not seen since the start was black, iPad 2 over AirPlay d27)
             if (!shot && !gMSWWallContents) DMMSWWallLazy();
@@ -3884,7 +3906,7 @@ static void DMMSWOpenNow(NSString *why) {
             // (without our window: the screen's picture is drawn at the commit, after the window below is shown and the view built in it -- the
             //  TV's Desktop 1 kept the Mac Switcher itself as its thumbnail at "+", iPad 2 over AirPlay d27)
             DMMSWSpanBegin();
-            gMSWOpenShot = DMMSWScreenWithoutView() ?: [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];
+            gMSWOpenShot = DMMSWScreenWithoutView();   // (none: none kept -- a plain picture would have the view in it)
             DMMSWSpanEnd(@"the view's open picture (the screen now)");
         }
     }
@@ -5476,7 +5498,8 @@ static CGFloat DMMSWRubber(CGFloat a, CGFloat d) { return (1.0 - 1.0 / (a * 0.55
 // a whole screen.
 static CGFloat DMMSWTrackOffset(CGFloat raw) {
     CGFloat W = gMSWSlW > 1.0 ? gMSWSlW : [UIScreen mainScreen].bounds.size.width, a = fabs(raw), o;
-    BOOL has = raw > 0 ? gMSWSlSide[0] != nil : gMSWSlSide[1] != nil;   // (the strip moving right shows the desktop on the left)
+    BOOL has = raw > 0 ? gMSWCur > 0 : gMSWCur + 1 < gMSWDesks.count;   // (the strip moving right shows the desktop on the left. The desktops say so, as at the lift: DMMSWTrackDecide)
+    if (DMTestFlag("/tmp/msw-picdecide")) has = gMSWSlSide[raw > 0 ? 0 : 1] != nil;   // (debug: by the pictures, as before)
     if (!has) o = DMMSWRubber(a, W * 0.25);
     else o = a <= W ? a : W + DMMSWRubber(a - W, W * 0.25);
     return raw < 0 ? -o : o;
@@ -5644,6 +5667,10 @@ static BOOL DMMSWTrackEngage(CGFloat x) {
     UIView *right = gMSWCur + 1 < gMSWDesks.count ? DMMSWDeskPicture(gMSWCur + 1, b) : nil;
     if (!DMMSWSlBegin(gMSWTrackPic, left, right)) return NO;
     DMMSWSlSetPlace(0, gMSWCur); if (left) DMMSWSlSetPlace(-1, gMSWCur - 1); if (right) DMMSWSlSetPlace(1, gMSWCur + 1);   // (the desktops beside: a switch's redirect knows them)
+    if (!DMTestFlag("/tmp/msw-onehome") && !DMTestFlag("/tmp/msw-picdecide")) {   // (a desktop that is there has its picture on the strip, or the slide would run onto nothing)
+        if (gMSWCur > 0) (void)DMMSWSlEnsurePic(-1, gMSWCur - 1);
+        if (gMSWCur + 1 < gMSWDesks.count) (void)DMMSWSlEnsurePic(1, gMSWCur + 1);
+    }
     gMSWTrackZero = gMSWTrackStart.x; gMSWTrack = 2; gMSWTrackSince = t;
     // (SpringBoard reads the first sideways motion late -- its first update already carries 20-70 pt -- so the slide starts at the whole travel
     //  and an additive animation takes that much back at the start, decaying to nothing in 0.15 s: no jump, and the desktop is under the fingers
@@ -5689,7 +5716,9 @@ static BOOL DMMSWTrackUpdate(id gesture) {
 static NSInteger DMMSWTrackDecide(CGFloat o, CGFloat v) {
     NSInteger side = o < 0 ? 1 : -1;   // (the strip moved left: the desktop on the right was coming)
     if (fabs(o) < 6.0 && fabs(v) >= 600.0) side = v < 0 ? 1 : -1;   // (a flick that had hardly started: its way)
-    if (!(side > 0 ? gMSWSlSide[1] : gMSWSlSide[0])) return 0;
+    NSInteger to = (NSInteger)gMSWCur + side;
+    if (to < 0 || to >= (NSInteger)gMSWDesks.count) return 0;   // (no desktop that way: the desktops say so, not their pictures -- one without a picture is there too)
+    if (DMTestFlag("/tmp/msw-picdecide") && !gMSWSlSide[side > 0 ? 1 : 0]) return 0;   // (debug: by the pictures, as before)
     CGFloat along = side > 0 ? -v : v;   // (> 0: still moving that way)
     if (fabs(o) >= 0.5 * gMSWSlW && along > -450.0) return side;
     if (along >= 450.0 && (fabs(o) >= 6.0 || fabs(v) >= 600.0)) return side;
@@ -7869,6 +7898,7 @@ static BOOL DMWinCardTrigger(NSString *cmd) {
 //  - Our window (the Mac Switcher's window class) just above the windows' level; only the cards take touches.
 //  - A crash in this file or its rules turns the switch off (tools/crashmap-rules.txt, recentStrip).
 #include "../common/RecentStripRule.h"
+#include "../common/RestoreGuard.h"   // (another display's desktop after a start: its mark)
 #import <UIKit/UIGestureRecognizerSubclass.h>
 
 static BOOL gRStripPref = NO;   // Settings > Windows & Multitasking > Recent Windows Strip (recentStrip): off unless switched on (DMLoadPrefs; 1.8.8.2.1)
@@ -8467,7 +8497,7 @@ static DMRStripCard *DMRStripCardFor(NSString *k) {
         if (x) { DM_FEATURE_MARK("recent-strip-spring-load"); DMRStripPick(x, YES, @"a drag held over it"); }
     }]];
     // (VoiceOver, Switch Control, Full Keyboard Access: a button, its window's name, and the card's menu's actions)
-    NSString *name = DMRStripIsNativeKey(k) ? [k substringFromIndex:7] : (DMCall(DMProxyForBundle(k), @"localizedName") ?: k);
+    NSString *name = DMRStripIsNativeKey(k) ? MSBDShownOwnApp([k substringFromIndex:7]) : (DMCall(DMProxyForBundle(k), @"localizedName") ?: k);
     c.isAccessibilityElement = YES;
     c.accessibilityLabel = [NSString stringWithFormat:@"%@ window, in the strip", name];
     c.accessibilityTraits = UIAccessibilityTraitButton;
@@ -8500,7 +8530,7 @@ static void DMRStripCardPicture(DMRStripCard *c) {
         c.badge.text = [NSString stringWithFormat:@"%lu", (unsigned long)n];
         c.badge.frame = CGRectMake(CGRectGetMaxX(c.picRect) - 22.0, CGRectGetMinY(c.picRect) - 6.0, 26.0, 18.0);
     }
-    c.accessibilityLabel = [NSString stringWithFormat:@"%@, %lu window%@, in the strip", [c.key substringFromIndex:7], (unsigned long)n, n == 1 ? @"" : @"s"];
+    c.accessibilityLabel = [NSString stringWithFormat:n == 1 ? @"%@, %lu window, in the strip" : @"%@, %lu windows, in the strip", MSBDShownOwnApp([c.key substringFromIndex:7]), (unsigned long)n];
 }
 static void DMRStripCardPlace(DMRStripCard *c, MSBDRRect r) {
     CGFloat icon = 26.0;
@@ -8578,7 +8608,11 @@ static void DMRStripLayoutCards(NSArray<NSString *> *items, NSDictionary<NSStrin
         aspect[i] = place.size.height > 1.0 ? place.size.width / place.size.height : 0.0;
         [sig appendFormat:@" %@:%.2f:%lu", k, aspect[i], (unsigned long)gRStripGroups[k].count];   // (a group's count: its stack)
     }
-    if ([sig isEqualToString:gRStripLayoutSig ?: @""]) return;
+    // (the same signature counts only while each of these cards is still in the strip: a window that came back took its card along, and with nothing
+    //  laid out since -- it was the last one, or something lay over the windows -- its new card was never put in: invisible, its place kept free)
+    BOOL allIn = YES;
+    for (int i = 0; i < n && allIn; i++) allIn = gRStripCards[items[(NSUInteger)i]].superview == gRStripSlide;
+    if (allIn && [sig isEqualToString:gRStripLayoutSig ?: @""]) return;
     gRStripLayoutSig = [sig copy];
     gRStripLayouts++;
     MSBDRRect gapRect = { 0, 0, 0, 0 };
@@ -9602,7 +9636,7 @@ static void DMRStripCardMenu(DMRStripCard *c, NSString *how) {
     if (!gMenuWindow && !DMCtorSkip("menuwin")) DMCreateMenuWindow();   // (our menus' window, as every menu of ours: above the strip)
     UIView *host = gMenuWindow ? DMMenuHost() : nil;
     if (!host || DMGARefuses(@"menu")) return;
-    NSString *k = [c.key copy], *name = DMRStripIsNativeKey(k) ? [k substringFromIndex:7] : (DMCall(DMProxyForBundle(k), @"localizedName") ?: k);
+    NSString *k = [c.key copy], *name = DMRStripIsNativeKey(k) ? MSBDShownOwnApp([k substringFromIndex:7]) : (DMCall(DMProxyForBundle(k), @"localizedName") ?: k);
     NSArray<DMNativeWindow *> *members = DMRStripIsNativeKey(k) ? [gRStripGroups[k] copy] : nil;
     NSMutableArray *items = [NSMutableArray arrayWithObject:[[DMRow alloc] initWithTitle:members.count > 1 ? @"Bring Back All" : @"Bring Back" enabled:YES handler:DMCloseThen(^{ DMRStripCard *x = gRStripCards[k]; if (x) DMRStripPick(x, YES, @"the card's Bring Back"); })]];
     if (members.count > 1) {   // (each of its windows by name: back alone, no swap, as a Mac's pile's pick)
@@ -10509,6 +10543,7 @@ static void DMMSWSMArrive(NSInteger toId);
 //  is forgotten there, and joins the display it is on now from the stage it shows, MSWDispRecordFate. Fit to Window and the records put aside are
 //  the iPad's.)
 static id DMMSWSMShownHere(void) { return DMMSWSMShownOn(DMMSWIdentity()); }   // (another display's: the stage it shows now, nil: its empty desktop)
+static NSMutableDictionary<NSString *, NSString *> *gMSWSMWinScreen;   // window key -> the screen's size when its place (gMSWWinFrame) was noted
 static void DMMSWSMApply(void) {
     if (!DMMSWMulti()) return;
     BOOL main = DMMSWIsMain();
@@ -10590,7 +10625,7 @@ static void DMMSWSMApply(void) {
             // (a window's record while windows are told apart by app this time -- DMSMPerWindow off: the window keys are their apps' -- goes to its app's
             //  record when the app is there, instead of being forgotten with its desktop)
             MSWSMRecordFate fate = MSWSMRecordFateOf(k, DMSMPerWindow(), aliveApps);
-            if (fate == MSWSMRecordToApp && !gMSWWinDesk[DMSMKeyBundle(k)]) { gMSWWinDesk[DMSMKeyBundle(k)] = gMSWWinDesk[k]; if (gMSWWinFrame[k]) gMSWWinFrame[DMSMKeyBundle(k)] = gMSWWinFrame[k]; }
+            if (fate == MSWSMRecordToApp && !gMSWWinDesk[DMSMKeyBundle(k)]) { gMSWWinDesk[DMSMKeyBundle(k)] = gMSWWinDesk[k]; if (gMSWWinFrame[k]) { gMSWWinFrame[DMSMKeyBundle(k)] = gMSWWinFrame[k]; if (gMSWSMWinScreen[k]) gMSWSMWinScreen[DMSMKeyBundle(k)] = gMSWSMWinScreen[k]; } }
             if (fate == MSWSMRecordClosed && !gMSWAsideDesk[k]) DMLog([NSString stringWithFormat:@"[macswitcher] %@'s window is in no stage%@ any more (closed%@): its record is forgotten", DMSMKeyText(k), main ? @"" : @" of that display", main ? @"" : @" or moved to another display"]);
             [gMSWWinDesk removeObjectForKey:k]; [gMSWWinFrame removeObjectForKey:k]; [gMSWWinShots removeObjectForKey:k];
             dirty = YES;
@@ -10601,21 +10636,39 @@ static void DMMSWSMApply(void) {
 // Each other display's desktops follow what it shows (the tick, while no session runs): its model in use for the pass, the iPad's again after.
 // A display's current desktop comes back after a start or when it connects, as the iPad's does after a start (SMHome.h DMSMRestoreDesktopTick): it
 // comes up at its empty desktop with every stage kept (S3), so its current desktop's windows are asked for once -- after the iPad's own (gSMRestoreDone),
-// 3 s into its connection, only while it shows no stage (a window opened there meanwhile is what it shows), within 60 s of that; behind the same kind of
-// crash-loop guard as the iPad's (its own file, taken away 20 s later: a start that ended while it was being asked skips the next one).
+// 3 s into its connection, only while it shows no stage (a window opened there meanwhile is what it shows), within 60 s of that or of the iPad's own
+// (the later of the two: that one waits for the unlock, however long the iPad stays locked after a start; until 1.9.5 the display stayed empty); behind the same
+// crash-loop guard as the iPad's (common/RestoreGuard.h 2, with a mark of its own, taken away 20 s later: a crash meanwhile leaves it out once).
 static NSString *DMMSWSMShowDesk(NSInteger did, NSString *why);   // (below)
+__attribute__((visibility("hidden"))) int DMSMRestoreMarkLook(const char *mark, int *ends);   // (MSBDStageDesktops.x)
+__attribute__((visibility("hidden"))) extern BOOL gSMRestoreTimedOut;                         // (the same)
+// One mark for every other display. From this SpringBoard's first request on, a mark that is there is its own and says nothing (after 1.9.5; before,
+// a second display, or one unplugged and plugged in again within the 20 s, stayed empty). What a start leaves out, it leaves out for a minute, as
+// long as a display's desktop is asked for: which of two displays' windows crashed is not known.
+static int gMSWTVAsked, gMSWTVEnds;        // (this start's requests; what its mark says)
+static CFTimeInterval gMSWTVLeftOutAt;
+static CFTimeInterval gMSWTVFreeAt;        // (the iPad's own desktop is through: a display's can be asked for from here on)
+static int DMMSWSMBackSays(CFTimeInterval now) {
+    if (gMSWTVAsked) return MSBDRestoreGo;
+    if (gMSWTVLeftOutAt && now - gMSWTVLeftOutAt < 60.0) return MSBDRestoreSkip;
+    int ends = 0, says = DMSMRestoreMarkLook(MSBD_TV_RESTORE_MARK, &ends);
+    if (says == MSBDRestoreSkip) gMSWTVLeftOutAt = now; else gMSWTVEnds = ends + 1;
+    return says;
+}
 static BOOL DMMSWSMBringBackOn(DMMSWModel *m, CFTimeInterval now) {
+    if (!gMSWTVFreeAt && gSMRestoreDone) gMSWTVFreeAt = gSMRestoreTimedOut ? 1.0 : now;   // (given up after 20 min of use: nothing opens by itself any more)
     if (m->broughtBack || !gSMRestoreDone || !m->connectedAt || now - m->connectedAt < 3.0) return NO;
-    if (now - m->connectedAt > 60.0) { m->broughtBack = YES; return NO; }
+    if (now - MAX(m->connectedAt, gMSWTVFreeAt) > 60.0) { m->broughtBack = YES; return NO; }
     if (DMMSWSMShownHere()) { m->broughtBack = YES; return NO; }   // (it shows a stage already: as it is)
     NSArray<NSArray *> *cw = DMMSWSMDeskWindows(DMMSWCurId());
     if (!cw.count) return NO;   // (its stages not read back yet: the next tick)
+    int says = DMMSWSMBackSays(now);
+    if (says == MSBDRestoreWait) return NO;   // (the last start ended while it came back: a crash's report can still come, until 8 s)
     m->broughtBack = YES;
-    static const char *guard = "/tmp/macstatusbar-mswtv-guard";
-    struct stat st;
-    if (stat(guard, &st) == 0) { unlink(guard); DMLog([NSString stringWithFormat:@"[macswitcher] %@'s desktop is not brought back: the last start ended while it was being brought back", m.key]); return YES; }
-    FILE *g = fopen(guard, "w"); if (g) fclose(g);
-    DMMSWAfter(20.0, ^{ unlink(guard); });
+    if (says == MSBDRestoreSkip) { DMLog([NSString stringWithFormat:@"[macswitcher] %@'s desktop is not brought back: SpringBoard crashed while one came back the last time", m.key]); return YES; }
+    MSBDRestoreMarkWrite(MSBD_TV_RESTORE_MARK, gMSWTVEnds);
+    int mine = ++gMSWTVAsked;
+    DMMSWAfter(20.0, ^{ if (mine == gMSWTVAsked) { unlink(MSBD_TV_RESTORE_MARK); gMSWTVEnds = 0; } });   // (the last one asked for takes it away)
     NSString *front = DMMSWSMShowDesk(DMMSWCurId(), @"after the start or the connect");
     if (front) DM_FEATURE_MARK("msw-tv-desktop-back");
     DMLog([NSString stringWithFormat:@"[macswitcher] %@ connected or SpringBoard started: %@'s %lu window(s) %@", m.key, DMMSWDeskName(gMSWCur), (unsigned long)cw.count, front ? @"come back" : @"could not be asked for"]);
@@ -10750,6 +10803,24 @@ static UIView *DMMSWSMCardPicture(UIView *card, CGRect *onScreen) {
 }
 // Leaving a desktop: each of its windows' pictures and places (its thumbnail is drawn from them when its windows change while away) and its Fit to
 // Window arrangement; arriving: that desktop's arrangement back.
+static void DMMSWSMNoteWinScreen(NSString *k) {
+    if (!gMSWSMWinScreen) gMSWSMWinScreen = [NSMutableDictionary dictionary];
+    for (NSString *o in [gMSWSMWinScreen allKeys]) if (!gMSWWinFrame[o]) [gMSWSMWinScreen removeObjectForKey:o];
+    if (k.length) gMSWSMWinScreen[k] = NSStringFromCGSize(DMMSWScreen().bounds.size);
+}
+// A window of an away desktop (a row of DMMSWSMDeskWindows) for that desktop's drawn picture: where it was when it was left, while the screen has
+// that shape; after a turn where Stage Manager's model has it, which fits every hidden stage to the new shape (DMSMFitHiddenStages). *turned: its
+// kept picture shows the other shape. A place read from the file (no shape noted since the restart) counts while it is on the screen. A window that has
+// not been left yet -- opened since its desktop came, or put on a desktop while that one was away -- has no place noted: the model's. Null: none known.
+static CGRect DMMSWSMPlaceIn(NSArray *w, CGRect b, BOOL *turned) {
+    NSString *f = gMSWWinFrame[w[3]], *s = gMSWSMWinScreen[w[3]];
+    CGRect was = f.length ? CGRectFromString(f) : CGRectNull;
+    BOOL same = f.length && (s ? CGSizeEqualToSize(CGSizeFromString(s), b.size) : CGRectContainsRect(b, was));
+    *turned = !same;
+    if (same) return was;
+    CGRect now = DMSMAttrsFullScreen(w[2]) ? b : DMSMWindowFrameOfAttrs(w[2], b.size);
+    return CGRectIsNull(now) ? was : now;
+}
 static void DMMSWSMLeave(NSInteger fromId) {
     if (!gMSWWinShots) gMSWWinShots = [NSMutableDictionary dictionary];
     for (UIView *card in DMMSWSMVisibleCards()) {
@@ -10758,6 +10829,7 @@ static void DMMSWSMLeave(NSInteger fromId) {
         UIView *pic = DMMSWSMCardPicture(card, &r);
         if (pic) gMSWWinShots[k] = pic;
         gMSWWinFrame[k] = NSStringFromCGRect(r);
+        DMMSWSMNoteWinScreen(k);
     }
     gMSWDesksDirty = YES;
     if (!DMMSWIsMain()) return;   // (Fit to Window's tiles are the iPad's)
@@ -10822,7 +10894,10 @@ static UIView *DMMSWSMDeskPicture(NSInteger did, CGRect b) {
     DMMSWDropProtectedPictures();
     UIView *shot = gMSWShots[@(did)];
     NSArray *set = DMMSWWindowSet(did);
-    if (shot && [gMSWShotSet[@(did)] isEqualToArray:set]) {
+    // (a picture taken while the iPad stood the other way is not that desktop now: it slid in portrait on an iPad lying in landscape, zoomed to fill
+    //  the screen, and turned right at the reveal -- KT, iPadOS 18.5, 25 Dec. The other engines never took one, DMMSWDeskPicture. Drawn from its
+    //  windows then; the picture is kept for when the iPad stands that way again)
+    if (shot && CGSizeEqualToSize(shot.bounds.size, b.size) && [gMSWShotSet[@(did)] isEqualToArray:set]) {
         // (a kept picture drawn from its windows without the Home Screen's picture -- a window landed on that desktop, MacSwitcher.h
         //  DMMSWDeskTakesWindow --: the shared windows again at this slide, as when it was drawn)
         if ([objc_getAssociatedObject(shot, kMSWDrawnKey) boolValue] && !DMTestFlag("/tmp/msw-sm-noshared")) objc_setAssociatedObject(shot, kMSWSharedKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -10843,7 +10918,11 @@ static UIView *DMMSWSMDeskPicture(NSInteger did, CGRect b) {
     }
     // (an empty desktop: the Home Screen as last left; none yet -- a respring, or let go under memory pressure --: nil, and the shared picture
     //  draws it, the wallpaper with the Home Screen, the Dock and the menu bar live, MacSwitcher.h DMMSWDeskPicture)
-    return DMMSWSMNotOnStrip(gMSWSMHomeShot);
+    // (each empty desktop a view of its own on that picture, DMMSWSMHomeBackdrop -- none when it was taken while the iPad stood the other way, as above,
+    //  or cannot be shared. The picture itself went to both sides of a desktop between two empty ones: a view is in one place, the slide gave it to the
+    //  left one, the right one stood without a picture, and a followed swipe to it went back every time -- KT, iPadOS 18.5, 25 Dec: seven in a row)
+    // (debug /tmp/msw-onehome: that one picture again, as before)
+    return DMTestFlag("/tmp/msw-onehome") ? DMMSWSMNotOnStrip(gMSWSMHomeShot) : DMMSWSMHomeBackdrop(b);
 }
 // The switch, with a Mac's slide. Measured on the iPad 2 (3 Oct): asking Stage Manager for a desktop's stage blocks SpringBoard's main thread
 // for ~0.4 s (it sets up the whole transition at once) and the cards then settle within a few frames -- a slide started after that left the
@@ -10930,7 +11009,8 @@ static void DMMSWSMSwitchEnd(NSInteger toId) {
     void (^done)(void) = gMSWSMSwDone;
     CFTimeInterval t0 = gMSWSMSwT0;
     gMSWSMSwOld = nil; gMSWSMSwDone = nil; gMSWSMSwLaunching = nil; gMSWSMAimRedirectable = NO;
-    if (old && fromId != toId) {
+    if (old && fromId != toId && [objc_getAssociatedObject(old, kMSWNotKeptKey) boolValue]) [gMSWShots removeObjectForKey:@(fromId)];   // (drawn from its parts, DMMSWLeftPictureNow: so is its tile)
+    else if (old && fromId != toId) {
         if (!gMSWShots) gMSWShots = [NSMutableDictionary dictionary];
         if (!gMSWShotSet) gMSWShotSet = [NSMutableDictionary dictionary];
         if (!gMSWSMLeftAt) gMSWSMLeftAt = [NSMutableDictionary dictionary];
@@ -10977,7 +11057,7 @@ static void DMMSWSMAimChange(NSUInteger gen) {
     NSInteger toId = gMSWDesks[to].integerValue;
     if (!gMSWSMSwChanged) {
         DMMSWSMLeave(gMSWSMSwFromId);   // (its windows' pictures: still the ones under the cover)
-        if (gMSWSMSwLeftHome && gMSWSMSwOld) gMSWSMHomeShot = gMSWSMSwOld;
+        if (gMSWSMSwLeftHome && gMSWSMSwOld && ![objc_getAssociatedObject(gMSWSMSwOld, kMSWNotKeptKey) boolValue]) gMSWSMHomeShot = gMSWSMSwOld;
     } else {
         if (!gMSWFit) gMSWFit = [NSMutableDictionary dictionary];   // (only passed: its arrangement as it came, nothing of it was drawn for it)
         gMSWFit[[@(DMMSWCurId()) stringValue]] = @{@"smslots": [gSMFitSlots copy] ?: @{}, @"smfree": [gSMFreeWindows allObjects] ?: @[]};
@@ -11248,7 +11328,7 @@ static void DMMSWSMMoveFinish(NSString *b, NSInteger toId) {
         UIView *pic = DMMSWSMCardPicture(card, &r);
         if (!gMSWWinShots) gMSWWinShots = [NSMutableDictionary dictionary];
         if (pic) gMSWWinShots[b] = pic;
-        if (!CGRectIsNull(r)) gMSWWinFrame[b] = NSStringFromCGRect(r);
+        if (!CGRectIsNull(r)) { gMSWWinFrame[b] = NSStringFromCGRect(r); DMMSWSMNoteWinScreen(b); }
         break;
     }
     // Fit to Window: a tiled window leaving closes up the tiles left here as a tiled window closing does -- one fills the space, the others keep
@@ -11785,7 +11865,7 @@ static NSArray *DMMSWSMCollect(UIView *root) {
         for (DMNativeWindow *w in [gNativeWindows copy]) {
             if (w.hidden || !w.superview || w.alpha < 0.05) continue;
             DMMSWTile *t = [DMMSWTile new];
-            t.kind = DMMSWKindNative; t.source = w; t.title = w.title.length ? w.title : (w.appName ?: @"Window"); t.native = w;
+            t.kind = DMMSWKindNative; t.source = w; t.title = w.title.length ? w.title : (MSBDShownOwnApp(w.appName) ?: @"Window"); t.native = w;
             t.inner = [[UIView alloc] initWithFrame:root.bounds];
             t.inner.userInteractionEnabled = NO;
             CGRect r = CGRectNull;
@@ -11817,8 +11897,10 @@ static UIView *DMMSWSMHomeBackdrop(CGRect b) {
     UIView *v = [[UIView alloc] initWithFrame:b];
     v.userInteractionEnabled = NO;
     v.layer.contents = src.contents; v.layer.contentsRect = src.contentsRect; v.layer.contentsGravity = src.contentsGravity; v.layer.contentsScale = src.contentsScale;
-    id slot = objc_getAssociatedObject(h, kMSWSlotKey);   // (an image slot of the render server's: kept alive while any view shows it, MacSwitcher.h)
-    if (slot) objc_setAssociatedObject(v, kMSWSlotKey, slot, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // (an image slot of the render server's: kept alive while any view shows it, MacSwitcher.h. iPadOS 16 and later: the slot is the picture view's own --
+    //  UIKit's snapshot view --, so that view is kept as long as this one: two empty desktops beside each other both show it, and it can be replaced or
+    //  let go under memory pressure in between)
+    objc_setAssociatedObject(v, kMSWSlotKey, objc_getAssociatedObject(h, kMSWSlotKey) ?: h, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     return v;
 }
 // An away desktop drawn from its parts (its picture is stale: windows moved onto it by a remove, or one closed while away): what is behind the
@@ -11847,19 +11929,19 @@ static UIView *DMMSWSMComposedDesktop(NSInteger did, CGRect b) {
     NSUInteger n = 0, icons = 0;
     for (NSArray *w in [DMMSWSMDeskWindows(did) reverseObjectEnumerator]) {
         UIView *pic = gMSWWinShots[w[3]];
-        NSString *f = gMSWWinFrame[w[3]];
-        if (!f) continue;
-        if (pic) {
+        BOOL turned = NO;
+        CGRect r = DMMSWSMPlaceIn(w, b, &turned);
+        if (CGRectIsNull(r) || CGRectIsEmpty(r)) continue;
+        if (pic && !turned) {   // (taken in the other shape: stretched, its app's icon instead)
             [pic removeFromSuperview];
             pic.transform = CGAffineTransformIdentity;
-            pic.frame = CGRectFromString(f);
+            pic.frame = r;
             pic.tag = 0x4D53;   // (a window's picture: over the shared windows' portals)
             [c addSubview:pic];
             n++;
             continue;
         }
         // (no picture kept: the window's place, a dark card with its app's icon -- what is on that desktop, at a glance)
-        CGRect r = CGRectFromString(f);
         UIView *card = [[UIView alloc] initWithFrame:r];
         card.backgroundColor = [UIColor colorWithWhite:0.12 alpha:0.92];
         card.layer.cornerRadius = 10.0; card.layer.cornerCurve = kCACornerCurveContinuous;
@@ -12041,6 +12123,11 @@ MSBD_INTERNAL void MSBDMSW_DMRStripSwitchedOff(void) { DMRStripSwitchedOff(); }
 MSBD_INTERNAL void MSBDMSW_DMRStripTick(void) { DMRStripTick(); }
 MSBD_INTERNAL BOOL MSBDMSW_DMRStripTickNeeded(void) { return DMRStripTickNeeded(); }
 MSBD_INTERNAL void MSBDMSW_DMRStripWillMinimize(UIView *stage) { DMRStripWillMinimize(stage); }
+MSBD_INTERNAL int MSBDMSW_DMRStripSide(void) {   // (the screen's side that is the strip's now: 0 none, 1 left, 2 right -- no tile by dragging there, FB05)
+    if (!gRStripPref || !DMRStripOn()) return 0;
+    return MSBDRStripOnRight(DMDockSideNow([UIScreen mainScreen].bounds.size) == MSBDDockLeft) ? 2 : 1;
+}
+MSBD_INTERNAL CGRect MSBDMSW_DMRStripPlaceNow(UIView *st) { return DMRStripPlaceNow(st); }
 MSBD_INTERNAL BOOL MSBDMSW_DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state) { return DMRStripWindowDrag(win, g, state); }
 MSBD_INTERNAL BOOL MSBDMSW_DMWinCardBusy(void) { return DMWinCardBusy(); }
 #if DEBUG

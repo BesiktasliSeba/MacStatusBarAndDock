@@ -22,7 +22,7 @@ clang -dynamiclib -arch arm64 -o "$W/src/XUL" "$W/a.c"
 clang -dynamiclib -arch arm64 -o "$W/src/GeckoView.framework/GeckoView" "$W/b.c"
 codesign -f -s - -i org.mozilla.xul "$W/src/XUL" 2>/dev/null
 codesign -f -s - -i org.mozilla.geckoview "$W/src/GeckoView.framework/GeckoView" 2>/dev/null
-plutil -create xml1 "$W/src/GeckoView.framework/Info.plist"; plutil -insert CFBundleIdentifier -string org.mozilla.geckoview "$W/src/GeckoView.framework/Info.plist"
+python3 -I -c 'import plistlib, sys; plistlib.dump({"CFBundleIdentifier": "org.mozilla.geckoview"}, open(sys.argv[1], "wb"))' "$W/src/GeckoView.framework/Info.plist"   # (macOS 11's plutil has no -create)
 printf 'seal-1\n' > "$W/src/GeckoView.framework/_CodeSignature/CodeResources"
 printf 'pref("a", 1);\n' > "$W/src/GeckoView.framework/Frameworks/defaults/pref/mobile.js"
 python3 -I -c 'import sys; open(sys.argv[1], "w").write("omni " * 200000)' "$W/src/omni.ja"

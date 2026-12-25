@@ -123,6 +123,10 @@ static NSString *DMSMEntityKey(id entity) { return DMSMItemKey(entity); }
 static id DMSMStageDisplayIdentity(id stage) { return stage ? @"main" : nil; }
 static BOOL DMSMIsMainIdentity(id identity) { return !identity || [identity isEqual:@"main"]; }
 static id DMSMWorkingStage(void) { return gStage; }
+// (a window the turn cut to the screen's size: the real three in test-smturnbehind)
+static id DMSMTurnShown(void) { return gStage; }
+static NSDictionary *DMSMTurnSeen(id stage) { (void)stage; return @{}; }
+static NSSet<NSString *> *DMSMTurnCutToFull(NSDictionary *now, NSDictionary *was, NSDictionary *layouts, NSDictionary *places) { (void)now; (void)was; (void)layouts; (void)places; return [NSSet set]; }
 static BOOL DMSMSizeRefitPending(double *placedTop) { (void)placedTop; return NO; }
 static id DMSMAttrsRefitTop(id attrs, NSString *who, BOOL old24, BOOL sized, double placedTop) { (void)attrs; (void)who; (void)old24; (void)sized; (void)placedTop; return nil; }
 // (1.8.8.3: a window the user let go past the screen's edge keeps that place -- test-smpastedge.sh runs the real ones; none is recorded here)

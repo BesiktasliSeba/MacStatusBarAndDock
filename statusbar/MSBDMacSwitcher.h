@@ -129,6 +129,8 @@ MSBD_INTERNAL void MSBDMSW_DMRStripSwitchedOff(void);
 MSBD_INTERNAL void MSBDMSW_DMRStripTick(void);
 MSBD_INTERNAL BOOL MSBDMSW_DMRStripTickNeeded(void);
 MSBD_INTERNAL void MSBDMSW_DMRStripWillMinimize(UIView *stage);
+MSBD_INTERNAL int MSBDMSW_DMRStripSide(void);
+MSBD_INTERNAL CGRect MSBDMSW_DMRStripPlaceNow(UIView *st);
 MSBD_INTERNAL BOOL MSBDMSW_DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state);
 MSBD_INTERNAL BOOL MSBDMSW_DMWinCardBusy(void);
 #if DEBUG
@@ -264,6 +266,8 @@ MSBD_INTERNAL const void * (*MSBDMSW_kMSWNativeDeskKey_ref(void));
 #define DMRStripTickNeeded MSBDMSW_DMRStripTickNeeded
 #define DMRStripWillMinimize MSBDMSW_DMRStripWillMinimize
 #define DMRStripWindowDrag MSBDMSW_DMRStripWindowDrag
+#define DMRStripSide MSBDMSW_DMRStripSide
+#define DMRStripPlaceNow MSBDMSW_DMRStripPlaceNow
 #define DMWinCardBusy MSBDMSW_DMWinCardBusy
 #if DEBUG
 #define DMRStripTrigger MSBDMSW_DMRStripTrigger

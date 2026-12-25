@@ -314,7 +314,7 @@ static DMRow *gDMRowFiring;   // (the row a finger or a click fires, while its h
 // Using it runs the row's own action, as a tap does.
 - (BOOL)isAccessibilityElement { return YES; }
 - (NSString *)accessibilityLabel { return self.label.text; }
-- (NSString *)accessibilityValue { return MSBDAXShortcutSpoken(self.hint); }
+- (NSString *)accessibilityValue { return self.getBadge ? @"Get" : MSBDAXShortcutSpoken(self.hint); }   // (a GET capsule by its kind, not its word)
 - (UIAccessibilityTraits)accessibilityTraits {
     DM_FEATURE_MARK("ax-menu-rows");
     UIAccessibilityTraits t = self.handler ? UIAccessibilityTraitButton : UIAccessibilityTraitStaticText;
@@ -944,6 +944,13 @@ static void DMMenuKeysPublish(uint64_t stamp) {
 static double DMMenuKeysNowMs(void) { return CFAbsoluteTimeGetCurrent() * 1000.0; }
 // The app holding the keyboard (SpringBoard's focus controller, the 15-18 call -externalSceneWithFocus), when its MacAppBridge reads the keys: the
 // bridge's published pid is that app's process. nil when SpringBoard has the keys, the scene cannot be named, or the app has no bridge.
+// (Nor an app that is in the background: after Minimize All SpringBoard's focus still named the app whose window had just gone, the lease went to an app
+//  that gets no keys any more, and Esc closed nothing. 18.5, seen; where the focus stays is read from the code. The scene's own settings say it.)
+static BOOL DMMenuKeysSceneAway(id scene) {
+    id settings = DMCall(scene, @"settings");
+    SEL fg = NSSelectorFromString(@"isForeground");
+    return MSBDFocusHas(settings, fg, @"B@:") && !((BOOL (*)(id, SEL))objc_msgSend)(settings, fg);
+}
 static NSString *DMMenuKeysReader(void) {
 #if DEBUG
     if (DMTestFlag("/tmp/msb-menulock")) return nil;
@@ -951,7 +958,7 @@ static NSString *DMMenuKeysReader(void) {
     id kfc = DMKeyboardFocusController();
     id scene = MSBDFocusHas(kfc, NSSelectorFromString(@"externalSceneWithFocus"), @"@@:") ? DMCall(kfc, @"externalSceneWithFocus") : nil;
     NSString *bundle = DMBundleOfSceneID(scene);
-    if (!bundle.length) return nil;
+    if (!bundle.length || DMMenuKeysSceneAway(scene)) return nil;
     id ps = DMCall(DMAppForBundle(bundle), @"processState");
     SEL pidSel = NSSelectorFromString(@"pid");
     int pid = MSBDFocusHas(ps, pidSel, @"i@:") ? ((int (*)(id, SEL))objc_msgSend)(ps, pidSel) : 0;
@@ -971,6 +978,16 @@ static void DMMenuKeysEnd(void) {
     DMMenuKeysPublish(0);
     if (DMTestFlag("/tmp/msb-focuswatch")) DMLog([NSString stringWithFormat:@"[overlay] menu keys back to %@", gMenuKeysApp]);
 }
+// While the menu is open, once a second: the lease is renewed for the app that has the keyboard now; no such app any more (its window went away under the
+// open menu) and SpringBoard takes the keys, as when a menu opens without one.
+static void DMMenuKeysLook(void) {
+    if (!gMenuKeysInApp || !gOverlay) { DMMenuKeysEnd(); return; }
+    NSString *app = DMMenuKeysReader();
+    if (app) { gMenuKeysApp = app; DMMenuKeysPublish(MSBDMenuKeysStamp(DMMenuKeysNowMs())); return; }
+    if (DMTestFlag("/tmp/msb-focuswatch")) DMLog([NSString stringWithFormat:@"[overlay] %@ no longer has the keyboard: the open menu takes it", gMenuKeysApp]);
+    DMMenuKeysEnd();
+    DMOverlayFocus(YES, gMenuWindow);
+}
 // A menu of the bar opens (DMMakeOverlayFor): YES when its keys are left with the app (the lease is out); NO = take the lock as for any overlay.
 static BOOL DMMenuKeysBegin(void) {
     DMMenuKeysEnd();
@@ -980,9 +997,7 @@ static BOOL DMMenuKeysBegin(void) {
     if (!app) return NO;
     gMenuKeysInApp = YES; gMenuKeysApp = app;
     DMMenuKeysPublish(MSBDMenuKeysStamp(DMMenuKeysNowMs()));
-    gMenuKeysRenew = [NSTimer timerWithTimeInterval:kMSBDMenuKeysRenewMs / 1000.0 repeats:YES block:^(NSTimer *t) {
-        if (gMenuKeysInApp && gOverlay) DMMenuKeysPublish(MSBDMenuKeysStamp(DMMenuKeysNowMs())); else DMMenuKeysEnd();
-    }];
+    gMenuKeysRenew = [NSTimer timerWithTimeInterval:kMSBDMenuKeysRenewMs / 1000.0 repeats:YES block:^(NSTimer *t) { DMMenuKeysLook(); }];
     [[NSRunLoop mainRunLoop] addTimer:gMenuKeysRenew forMode:NSRunLoopCommonModes];
     DM_FEATURE_MARK("menu-keys-in-app");
     static int told = 0; if (told++ < 3 || DMTestFlag("/tmp/msb-focuswatch")) DMLog([NSString stringWithFormat:@"[overlay] menu open: the keyboard stays with %@ (its MacAppBridge gives the menu the keys)", app]);
@@ -1226,6 +1241,7 @@ MSBD_MENU_BAR_SHARED UIControl *DMMakeOverlayFor(UIView *host, CGFloat dimAlpha,
     // (portrait) area: touches right of x 834 in landscape went through to the windows below (seen with the Today View panel under the clock).
     if (host == gMenuWindow && [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) o.frame = [UIScreen mainScreen].bounds;
     gOverlay = o;
+    MSBDIdleWakeAll();   // (opened by VoiceOver or a key too: the looks that close a menu run at their full pace from now on)
     gOverlayOpenedOverSpotlight = NO;   // (OverlayClose.h: only the side question notes a Spotlight going away, DMShowSidePrompt)
     gOverlayOpenedOverCover = NO;       // (... and a Cover Sheet)
     // Assistive features (1.3.7, audit M-3): the open menu or dialog is modal for VoiceOver and Switch Control (what lies beside it is not read), and

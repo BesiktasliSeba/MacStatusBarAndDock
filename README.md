@@ -61,6 +61,7 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | Control Center | A Mac Control Center you can choose in Settings |
 | A second display with its own desktop | Full-screen extended display on a TV or monitor: with Aerial on iPadOS 15 (Experimental), and with Stage Manager on iPadOS 16 to 18 |
 | Windows with traffic lights | Mac windows on Aerial, Zetsu, MilkyWay4 or Apple's Stage Manager |
+| The Genie Effect | A window you minimize with its yellow light or from the menu flows into its Dock icon and back out of it |
 | Mission Control and Spaces | The Mac Switcher, with up to 8 desktops that slide with your fingers |
 | Finder and the desktop | A Finder window, and your files on the first Home Screen page |
 | Dock | A Dock with Finder, Launchpad, recent apps, a Downloads stack and a Trash, and icons that grow under the pointer when you turn on Magnify Icons |
@@ -69,7 +70,7 @@ Updates come through Sileo, and the Apple menu shows Update Available when your 
 | Web apps, with Add to Dock in Safari | Web Apps: a website as its own app, with its own icon, window and sign-ins |
 | Search in System Settings | A search field at the top of the Settings sidebar, on iPadOS 15 to 17 |
 
-The Mac look is on right after install, and most features have their own switch. Some extras start off, such as Magnify Icons in the Dock, Extend to External Display, Charge Limit, the Mac Switcher, the auto-hiding menu bar, seconds in the clock, tinted resize handles, the keyboard extras and the Lock Screen options. The [Settings reference](./docs/settings.md) shows how each switch starts.
+The Mac look is on right after install, and most features have their own switch. Some extras start off, such as Magnify Icons in the Dock, Drag Windows to Screen Edges to Tile, Extended Display, Charge Limit, the Mac Switcher, the auto-hiding menu bar, seconds in the clock, tinted resize handles, the keyboard extras and the Lock Screen options. The [Settings reference](./docs/settings.md) shows how each switch starts.
 
 ### Full-screen extended display (iPadOS 15, Experimental)
 
@@ -105,7 +106,7 @@ The Mac look is on right after install, and most features have their own switch.
 - With a hardware keyboard, the keyboard and dictation buttons sit in the menu bar, next to its icons, instead of at the bottom of the screen. The setting is Keyboard Button in Status Bar in Settings > Status Bar (on by default). In Split View and Slide Over, the buttons stay at the bottom.
 - Over a full-screen app or game that hides the menu bar, push the pointer to the top edge or swipe down from the very top to show it, with the app's red, yellow and green buttons. The red one leaves the app, and the bar hides again by itself.
 - Show Apps' Own Menus in Settings > Status Bar: with an app in front, the menu bar also shows the app's own menus, such as Safari's File, View, History, Bookmarks and Tabs, as on a Mac. A command you tap runs in the app, as its keyboard shortcut would. When they don't all fit, as in portrait, only the ones that fit are shown.
-- While a display is connected, the menu bar has a Display menu with the display's name and resolution. On iPadOS 15, you can turn on Extend to External Display there or go back to Mirror iPad. You can also pick the resolution and text size, and move a window to the display or back. On iPadOS 16 to 18, the menu shows whether the display mirrors the iPad or is a desktop of its own. It also opens Display Settings.
+- While a display is connected, the menu bar has a Display menu with the display's name, size and resolution. On iPadOS 15, you can turn on Extend to External Display there or go back to Mirror iPad. You can also pick the resolution and text size, and move a window to the display or back. On iPadOS 16 to 18, the menu shows whether the display mirrors the iPad or is a desktop of its own. It also opens Display Settings.
 
 ### Control Center
 
@@ -121,7 +122,9 @@ The Mac look is on right after install, and most features have their own switch.
 - Show Resize Handles in Settings > Windows & Multitasking > Resize Handles shows the resize handles on every window, only on the front window or never, and windows still resize from their corners.
 - Magnify Traffic Lights in Settings > Windows & Multitasking: touch a window's red, yellow and green buttons with a finger and they grow, with their symbols, so the one you want is easy to hit. Slide to another, lift to use it, or lift away to cancel, and a finger drag that starts on the buttons opens them instead of moving the window. With a trackpad or mouse, the button under the pointer grows a little, and a click stays a plain click.
 - Swiping up from the bottom or pressing the Home button minimizes your windows so the Home Screen shows, and opening an app brings its window back. With a trackpad or mouse connected, going Home leaves your windows where they are, as on a Mac, unless you turn off Adapt to Trackpad & Mouse. Home Minimizes Windows in Settings > Windows & Multitasking turns it off.
+- A window you minimize with its yellow light or from the menu flows into its Dock icon and back out of it, as on a Mac (the Genie Effect), also on an external display. With Reduce Motion on, windows fade instead.
 - The Window menu has layouts (halves, quarters, Fill Screen, Center) and Fit to Window, which tiles your windows side by side and keeps each one in its place when another closes or joins. Layouts and tiles reach the screen's edges, from right under the menu bar down to the Dock. With no app or window in front, the menu shows only the items you can use.
+- Drag Windows to Screen Edges to Tile in Settings > Windows & Multitasking (off until you turn it on): drag a window by its title bar to the left or right edge for half of the desktop, to a corner for a quarter, or into the menu bar to fill it. Drag it out again and it gets its old size back. Drag Windows to Menu Bar to Fill Screen, right below it, turns off only the menu bar part.
 - A window you move or resize lines up with the screen edges, the menu bar, the Dock and other windows when you let go of it near them. Snap Windows to Edges in Settings > Windows & Multitasking turns it off.
 - Windows can be moved partly off the left, right and bottom edges of the screen to keep them out of the way, with every window engine and on an external display with Stage Manager.
 - Pin Window in an app's menu in the menu bar (or the Finder menu for Finder and built-in Mac windows) keeps a window above other windows on that display and desktop while you work in the windows behind it, with a pin button on its title bar to unpin it. A pinned window stays on screen when going Home minimizes your other windows. Pin Window isn't on an iPadOS 15 external display yet.
@@ -152,7 +155,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 - Tap + to add a desktop (up to 8). Switch with a four-finger swipe, a swipe along the bottom edge, three fingers on a trackpad, or Control-Left and Control-Right.
 - Drag a window onto another desktop to move it there. To remove a desktop, hold it and tap its remove button; its windows move to the desktop next to it.
 - Flick a window up to quit its app, as in the App Switcher, or swipe it up with two fingers on a trackpad. Swipe Up to Quit in Settings > Windows & Multitasking turns it off.
-- With the Stage Manager engine, and on iPadOS 15 with Extend to External Display, an external display has desktops of its own, as on a Mac. Open the Mac Switcher there from that display's Apple menu or with Control-Up, and Control-Left and Control-Right switch its desktops.
+- With the Stage Manager engine, and on iPadOS 15 with Extended Display, an external display has desktops of its own, as on a Mac. Open the Mac Switcher there from that display's Apple menu or with Control-Up, and Control-Left and Control-Right switch its desktops.
 - It works with every window engine, and your desktops are still there after a respring. Show App Switcher in the Apple menu opens the iPadOS App Switcher once.
 
 ### Finder and the desktop
@@ -224,7 +227,7 @@ Off until you turn it on in Settings > Windows & Multitasking > Mac Switcher. It
 ### Settings
 
 - The Status Bar, Desktop, Windows & Multitasking and Dock pages sit right below General and look like Apple's own pages. On iPadOS 18 they are after the card with General and Accessibility.
-- On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
+- On iPadOS 15 to 17 the sidebar is shorter: Notifications & Sounds and Focus & Screen Time each open Apple's two pages. On iPadOS 17 and 18, Apple's Multitasking & Gestures settings sit inside Windows & Multitasking.
 - Ethernet is listed in the sidebar with or without an adapter, except while a trackpad or mouse and a keyboard are both connected and no adapter is.
 - On iPadOS 15 to 17, a search field at the top of the Settings sidebar finds Apple's settings, like the search in System Settings on a Mac, and always finds MacStatusBar&Dock's own settings. Show Tweak Settings in Search, in Settings > General, adds your other tweaks' settings. On iPadOS 18, Settings' own search finds the tweak's pages by name.
 - Settings > General > iPad Storage lists the jailbreak, its tweaks, package downloads and other large items on their own rows instead of counting them as System Data or iPadOS. Each web app has its own row with its size, and the shared Web Engine one row. A connected USB drive or SD card gets its own row too, with a bar of what fills it: tap it for its space by kind and by top folder, and on iPadOS 16 to 18 to eject it.
@@ -302,9 +305,9 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 - To use Apple's Stage Manager, pick Stage Manager as the engine. It stays off while another window engine runs, because two window systems would fight over the same apps.
 - With the Stage Manager engine, a desktop holds up to 7 windows.
 - Some apps, like many games, only run full screen. Except with the Stage Manager engine on iPadOS 18, the Camera app works only full screen (iPadOS pauses it in a window), and Photos opened from the Camera stays full screen.
-- An external display gets its own desktop with Aerial on iPadOS 15 and with Stage Manager on iPadOS 16 to 18. With the other engines on iPadOS 16 to 18, windows stay on the iPad; open apps from the display's App Library to use them there.
+- An external display gets its own desktop with Aerial on iPadOS 15 and with Stage Manager on iPadOS 16 to 18. On iPadOS 16 to 18 with Aerial or Zetsu, windows stay on the iPad, and an app you open on the display opens there, where iPadOS places it. With Zetsu, the display can have desktop icons and Finder windows too.
 - External display on iPadOS 16 to 18: if the pointer does not reach the Dock or the display's edge, or the display shows only one app, close that app. Then open Settings > Display & Brightness > Arrangement, turn Mirror Display on and tap Set, then turn it off and tap Set again. iPadOS does this when an app with its own picture for a display was open while the display still mirrored the iPad.
-- The extended display on iPadOS 15 is experimental. Apps that can't be in a window, such as some games, can open on the iPad instead. The [changelog](./CHANGELOG.md) lists what is still being worked on.
+- The extended display on iPadOS 15 is experimental. Apps that can't be in a window, such as some games, can open on the iPad instead.
 - AirPlay and USB-C keep a TV's own display settings and desktops. Over Apple's Lightning Digital AV Adapter, they last until you plug it in again.
 - Use the Files app for iCloud Drive, which isn't in Finder yet. You can drag files from Finder into apps, but not back yet.
 - Control Center's Now Playing shows one app at a time. On iPadOS 15, Safari's sound can stop another app that plays alone, as on a stock iPad.
@@ -351,7 +354,7 @@ Window engines are separate tweaks with their own behaviour. For example, Aerial
 
 ## Report a bug
 
-The easiest way is on the iPad: Settings > Optimize Performance > Report a Problem (on iPadOS 18, Optimize Performance is near the end of Settings' list). It opens a new GitHub issue with your iPad model, iPadOS version, window engine, tweak version and the Mac pointer's state filled in, plus a short crash summary when crash recovery acted in the last 7 days, and what caused SpringBoard's crashes in the last 24 hours. You see the whole text first and can change any of it.
+The easiest way is on the iPad: Settings > Optimize Performance > Report a Problem (on iPadOS 18, Optimize Performance is after the card with General and Accessibility). It opens a new GitHub issue with your iPad model, iPadOS version, window engine, tweak version and the Mac pointer's state filled in, plus a short crash summary when crash recovery acted in the last 7 days, and what caused SpringBoard's crashes in the last 24 hours. You see the whole text first and can change any of it.
 
 You can also [open an issue](https://github.com/BesiktasliSeba/MacStatusBarAndDock/issues/new/choose) from a computer. The form asks for the same details, the steps, and a screenshot or screen recording if you have one.
 
@@ -421,9 +424,9 @@ Custom Shortcuts is based on [KeyPilot](https://github.com/wanghuangjie/KeyPilot
 
 Memory Monitor in Optimize Performance was inspired by [MacMemoryMonitor](https://github.com/ryan-helou/MacMemoryMonitor) by ryan-helou (MIT License). No source code from MacMemoryMonitor is included.
 
-Thanks to Poyrik for Show Time Until Full in the battery menu ([pull request #25](https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25)).
+Thanks to Poyrik for the time until full in the battery menu ([pull request #25](https://github.com/BesiktasliSeba/MacStatusBarAndDock/pull/25)).
 
-Show Time Until Full estimates the charging time with code derived from [Jikan](https://github.com/waruhachi/Jikan) by waruhachi, used under the GNU General Public License version 3 (GPL-3.0). Both are credited in Settings > Status Bar > Acknowledgements.
+The battery menu estimates the time until full with code derived from [Jikan](https://github.com/waruhachi/Jikan) by waruhachi, used under the GNU General Public License version 3 (GPL-3.0). Both are credited in Settings > Status Bar > Acknowledgements.
 
 Thanks to Minh Ton ([minh-ton](https://github.com/minh-ton)) for [Reynard](https://github.com/minh-ton/reynard-browser), which brings Firefox's Gecko engine to older iPadOS. Web Apps are possible because of it.
 

@@ -9,7 +9,9 @@
 // types the cut code names are stand-ins. The iPad alone must give 1.8.8's answer in every state: 1.8.8's decision lines are kept verbatim below
 // (Decide188) and compared over a sweep of states.
 #import <Foundation/Foundation.h>
+#import <objc/runtime.h>
 #include "../common/BarFront.h"
+#include "../common/ShownWords.h"   // (the name of our own window in the bar)
 #include "../statusbar/SMWindowKey.h"
 
 @interface UIView : NSObject
@@ -56,6 +58,10 @@ static UIScreen *gMain, *gTVScreen;
 static void DMLog(NSString *s) { (void)s; }
 
 // ---- the world ----
+typedef enum { DMEngineNone = 0, DMEngineMilkyWay, DMEngineAerial, DMEngineZetsu } DMEngine;
+static DMEngine gEngine = DMEngineNone;   // (the window engine, with gSM off)
+static NSMutableArray<NSString *> *gDid;    // (what a light asked for: "quit <bundle>", "empty <display>")
+static BOOL gGuided = NO;
 static BOOL gSM = YES, gTVUp = NO, gSkipped = NO, gLocked = NO, gShowWindowButtons = YES, gNativeOn = NO, gEngineWindows = NO;
 static NSString *gEngineApp = nil;        // (the other engines: the app of their top window, on the iPad)
 static NSString *gFrontApp = nil;         // (SpringBoard's -_accessibilityFrontMostApplication: any display's)
@@ -104,6 +110,22 @@ static id DMSMIPadStageShown(void) { return gIPadRead ? DMSMShownMainStage() : (
 static id DMSMStageOf(NSString *key) { for (TStage *s in gRecent) if (DMSMItemFor(s, key, nil)) return s; return DMSMFrontStage(); }
 static SBApplication *DMFrontApp(void) { return DMAppForBundle(gFrontApp); }
 static BOOL DMSMEngine(void) { return gSM; }
+static DMEngine DMActiveEngine(void) { return gSM ? DMEngineNone : gEngine; }
+static BOOL DMGARefuses(NSString *what) { (void)what; return gGuided; }
+static void DMForceQuitBundle(NSString *b) { [gDid addObject:[@"quit " stringByAppendingString:b ?: @"-"]]; }
+static BOOL gDMSnapBarGoing[2];              // (DMBarFrontSwitcherOn's: a transition on its way on that display)
+static BOOL gEmptyTaken = YES, gBusy = NO;   // (that display takes its empty desktop; SpringBoard's transition runs)
+static BOOL MSBDMSW_DMMSWSMRequestEmpty(id identity, NSString *why) { (void)why; if (gEmptyTaken) [gDid addObject:[@"empty " stringByAppendingString:identity ?: @"-"]]; return gEmptyTaken; }
+static BOOL gEmptyLate = NO;                 // (NO came back, but SpringBoard has the request: it writes it after the transition that runs)
+static BOOL *MSBDMSW_gMSWSMEmptyTaken_ref(void) { static BOOL t; t = gEmptyTaken || gEmptyLate; return &t; }
+static NSArray *DMDispScreens(void);
+static int gSteps = 0;                       // (how often SpringBoard was asked for its transition: once in each step of an app's way off that display)
+static id DMCall(id obj, NSString *name) {
+    if ([name isEqualToString:@"sharedInstance"]) return @"workspace";
+    if (![name isEqualToString:@"currentTransaction"]) return nil;
+    gSteps++;
+    return obj && gBusy ? @"running" : nil;
+}
 // DMSMFrontWindowKeyNow's rule: the most recent stage on any display (the iPad's shown stage when that one is the iPad's); none at the iPad's Home
 // Screen with no front app
 static NSString *DMSMFrontWindowKey(void) {
@@ -141,8 +163,17 @@ static BOOL DMBarFrontSwitcherOn(UIScreen *screen, long long *env, id *stage) {
 #include "fullkeyin.inc"
 #endif
 #include "newestkeyin.inc"
+static BOOL DMBarFrontTVFills(UIScreen *tv);
+static NSArray *DMDispScreens(void) { return gTVUp ? @[gMain, gTVScreen] : @[gMain]; }
 #if HAS_BARFRONT
 #include "barfront.inc"
+#endif
+#if HAS_TVLIGHT
+#include "tvlight.inc"
+#else   // (before 1.9.5.2)
+static BOOL DMBarFrontTVFills(UIScreen *tv) { (void)tv; return NO; }
+static BOOL DMBarFrontTVLight(UIScreen *tv, NSInteger which) { (void)tv; (void)which; return NO; }
+static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) { (void)bundle; (void)then; return NO; }
 #endif
 // The decision of a copy, as the layout has it: its name, whether it shows the lights, the key they act on (nil: the active window's)
 static void Decide(UIView *fg, NSString **name, BOOL *lightsOut, NSString **lightsKey) {
@@ -177,7 +208,7 @@ static void Decide188(UIView *fg, NSString **name, BOOL *lightsOut) {
 static int fails = 0, checks = 0;
 static void Expect(BOOL ok, NSString *what) { checks++; if (!ok) fails++; printf("%s  %s\n", ok ? "PASS" : "FAIL", what.UTF8String); }
 static void Reset(void) {
-    gSM = YES; gTVUp = YES; gSkipped = NO; gLocked = NO; gShowWindowButtons = YES; gNativeOn = NO; gEngineWindows = NO; gEngineApp = nil; gFrontApp = nil;
+    gSM = YES; gTVUp = YES; gSkipped = NO; gLocked = NO; gShowWindowButtons = YES; gNativeOn = NO; gEngineWindows = NO; gEngineApp = nil; gFrontApp = nil; gEngine = DMEngineNone; gGuided = NO; gDid = [NSMutableArray array];
     gRecent = [NSMutableArray array]; gIPadRead = gTVRead = YES; gIPadEnv = gTVEnv = 3; gIPadShown = gTVShown = gTVDrawn = nil;
 }
 // one copy's answer: "Name" or "Name+L" (lights; "+L:<key>" when they act on a window of their own), the App menu's app as "menu Name"
@@ -304,14 +335,73 @@ int main(void) {
         Expect(NO, @"the tick: a change on the TV alone lays the bars out (no per-display answer in this build)");
 #endif
 
-        // ---- two displays, the other engines (16 with TrollPad's external display: their windows are views on the iPad)
-        Reset(); gSM = NO; gEngineWindows = YES; gEngineApp = @"com.apple.mobilenotes"; tv = St(@"tv", @{TIPS: F(8)}); gRecent = [NSMutableArray arrayWithObjects:tv, nil]; gTVShown = tv;
+        // ---- two displays, the other engines (their windows are views on the iPad; an app on the TV fills it)
+        Reset(); gSM = NO; gEngine = DMEngineMilkyWay; gEngineWindows = YES; gEngineApp = @"com.apple.mobilenotes"; tv = St(@"tv", @{TIPS: F(8)}); gRecent = [NSMutableArray arrayWithObjects:tv, nil]; gTVShown = tv;
         gIPadShown = nil; gIPadEnv = 1; gFrontApp = @"com.apple.tips";
-        ExpectBars(@"mobilenotes", @"tips", @"Zetsu: a window of it in front on the iPad, Tips on the TV: the iPad's bar the window's app, the TV's Tips, no lights there");
+        ExpectBars(@"mobilenotes", @"tips", @"MilkyWay4: a window of it in front on the iPad, Tips on the TV: the iPad's bar the window's app, the TV's Tips, no lights there");
         gEngineWindows = NO; ip = St(@"ipad", @{SET: F(5)}); [gRecent addObject:ip]; gIPadShown = ip; gIPadEnv = 3;
         ExpectBars(@"Preferences", @"tips", @"  ... SpringBoard's front app Tips, the TV's (no window in front): the iPad's bar its own Settings, no lights on either (they would act on Tips)");
         gFrontApp = @"com.apple.Preferences";
         ExpectBars(@"Preferences+L", @"tips", @"  ... Settings the front app: the iPad's bar with its lights, as 1.8.8; the TV's Tips without");
+        Expect(!DMBarFrontTVLight(gTVScreen, 0) && !gDid.count, @"  ... a tap there is not taken (MilkyWay4 comes after 1.9.5.2's Zetsu part)");
+        // ---- Zetsu (1.9.5.2): the app that fills an extended display has lights on its bar, and they act on it wherever the user works
+        Reset(); gSM = NO; gEngine = DMEngineZetsu; tv = St(@"tv", @{TIPS: F(8)}); ip = St(@"ipad", @{SET: F(5)}); gRecent = [NSMutableArray arrayWithObjects:tv, ip, nil];
+        gTVShown = tv; gIPadShown = ip; gFrontApp = @"com.apple.Preferences";
+        ExpectBars(@"Preferences+L", @"tips+L", @"Zetsu: Settings in use on the iPad, Tips fills the TV: lights on both bars");
+        NSString *(^tap)(UIScreen *, NSInteger) = ^NSString *(UIScreen *s, NSInteger w) { [gDid removeAllObjects]; BOOL took = DMBarFrontTVLight(s, w); return [NSString stringWithFormat:@"%d:%@", took, [gDid componentsJoinedByString:@","]]; };
+        NSString *red = tap(gTVScreen, 0), *yellow = tap(gTVScreen, 1), *green = tap(gTVScreen, 2), *ipad = tap(nil, 0);
+        Expect([red isEqualToString:@"1:quit com.apple.tips"], [NSString stringWithFormat:@"  ... red on the TV's bar quits Tips, not the iPad's Settings (%@)", red]);
+        Expect([yellow isEqualToString:@"1:empty tv"], [NSString stringWithFormat:@"  ... yellow takes the TV to its empty desktop, nothing quits (%@)", yellow]);
+        Expect([green isEqualToString:@"1:"], [NSString stringWithFormat:@"  ... green does nothing there (%@)", green]);
+        Expect([ipad isEqualToString:@"0:"], [NSString stringWithFormat:@"  ... the iPad's own lights go their way as before (%@)", ipad]);
+        gGuided = YES; red = tap(gTVScreen, 0); gGuided = NO;
+        Expect([red isEqualToString:@"1:"], [NSString stringWithFormat:@"  ... in Guided Access: refused (%@)", red]);
+        gFrontApp = @"com.apple.tips";
+        ExpectBars(@"Preferences", @"tips+L", @"  ... Tips in use on the TV: its bar keeps its lights, the iPad's bar names Settings without (they would act on Tips)");
+        gFrontApp = @"com.apple.Preferences"; gTVShown = nil; gTVEnv = 1; red = tap(gTVScreen, 0);
+        ExpectBars(@"Preferences+L", @"Finder", @"  ... the TV at its empty desktop: Finder, no lights");
+        Expect([red isEqualToString:@"1:"], [NSString stringWithFormat:@"  ... a tap that comes too late there acts on nothing, not on the iPad's app (%@)", red]);
+        gTVShown = tv; gTVEnv = 3; gTVRead = NO; gFrontApp = @"com.apple.Preferences";
+        NSString *unread = Bar(gTVCopy); red = tap(gTVScreen, 0);
+        Expect(![unread hasSuffix:@"+L"] && [red isEqualToString:@"1:"], [NSString stringWithFormat:@"  ... the TV not readable: no lights, a tap does nothing (%@, %@)", unread, red]);
+        // ---- its quit: off that display first (DMForceQuitBundle asks DMBarFrontTVLeaveFirst and goes on when it says how that ended)
+        gTVRead = YES;
+        void (^run)(double) = ^(double s) { [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:s]]; };
+        NSString *tips = @"com.apple.tips"; NSMutableString *how = [NSMutableString string];   // (L: left, B: back there, S: still there)
+        void (^then)(int) = ^(int h) { [how appendString:h == 0 ? @"L" : h == 1 ? @"B" : @"S"]; };
+        void (^on)(void) = ^{ gTVShown = tv; gTVEnv = 3; }, (^off)(void) = ^{ gTVShown = nil; gTVEnv = 1; };
+        [gDid removeAllObjects]; gBusy = YES;
+        BOOL first = DMBarFrontTVLeaveFirst(tips, then), second = DMBarFrontTVLeaveFirst(tips, then); run(0.35); NSString *early = [how copy];
+        off(); run(0.35); gBusy = NO; gDMSnapBarGoing[1] = YES; run(0.35); NSString *during = [how copy]; gDMSnapBarGoing[1] = NO; run(0.35);
+        Expect(first && second && !early.length && !during.length && [how isEqualToString:@"L"] && [gDid isEqualToArray:@[@"empty tv"]],
+               [NSString stringWithFormat:@"Zetsu: Tips fills the TV and is quit, asked for twice: the TV's empty desktop first, one quit once SpringBoard's transition is over (while it is there '%@', during the transition '%@', after '%@', asked %@)", early, during, how, [gDid componentsJoinedByString:@","]]);
+        [how setString:@""]; [gDid removeAllObjects]; BOOL took = DMBarFrontTVLeaveFirst(tips, then); run(0.3);
+        Expect(!took && !gDid.count && !how.length, @"  ... an app that is not on the TV: quit at once, as before");
+        on(); gEmptyTaken = NO; took = DMBarFrontTVLeaveFirst(tips, then); early = [how copy]; run(0.1);
+        Expect(took && !early.length && [how isEqualToString:@"S"], [NSString stringWithFormat:@"  ... the empty desktop not taken: it is still on screen there, told so at the next turn ('%@', '%@')", early, how]);
+        [how setString:@""];
+        gEmptyLate = gBusy = YES; took = DMBarFrontTVLeaveFirst(tips, then); run(0.3); early = [how copy]; off(); gBusy = NO; run(0.3); gEmptyTaken = YES; gEmptyLate = NO;
+        Expect(took && !early.length && [how isEqualToString:@"L"], [NSString stringWithFormat:@"  ... taken, but still to come after the transition that runs: waited for too (before '%@', after '%@')", early, how]);
+        on(); [how setString:@""]; [gDid removeAllObjects]; gEngine = DMEngineMilkyWay; took = DMBarFrontTVLeaveFirst(tips, then); gEngine = DMEngineZetsu;
+        Expect(!took && !gDid.count, @"  ... another engine: as before");
+        took = DMBarFrontTVLeaveFirst(tips, then); gBusy = YES; run(0.2); off(); run(0.3); on(); run(0.3); early = [how copy]; gBusy = NO; run(0.3);
+        Expect(took && !early.length && [how isEqualToString:@"B"], [NSString stringWithFormat:@"  ... opened there again on its way off: that open came last, not quit (before '%@', after '%@')", early, how]);
+        {   // (two quits, one right after the other: the first app is off, the transition still runs, the second fills the TV; counted in steps, not in
+            // seconds: on a busy Mac a whole wait can pass without one, and then a second quit that takes the first one's word was not seen)
+            void (^steps)(int) = ^(int n) { int to = gSteps + n; for (int i = 0; i < 400 && gSteps < to; i++) run(0.05); };
+            TStage *other = St(@"tv", @{CLOCK: F(9)}); NSMutableString *how2 = [NSMutableString string];
+            [how setString:@""]; on(); gBusy = YES; took = DMBarFrontTVLeaveFirst(tips, then); gTVShown = other; steps(1);
+            BOOL took2 = DMBarFrontTVLeaveFirst(@"com.apple.mobiletimer", ^(int h) { [how2 appendString:h == 0 ? @"L" : h == 1 ? @"B" : @"S"]; });
+            steps(6); gBusy = NO; steps(4); early = [how2 copy]; off(); for (int i = 0; i < 400 && !how2.length; i++) run(0.05);
+            Expect(took && took2 && [how isEqualToString:@"L"] && !early.length && [how2 isEqualToString:@"L"], [NSString stringWithFormat:@"  ... two quits, one right after the other: each waits for its own app ('%@'; the second '%@' while it is there, then '%@')", how, early, how2]);
+            on();
+        }
+        [how setString:@""]; took = DMBarFrontTVLeaveFirst(tips, then); run(3.0); early = [how copy]; run(2.6);
+        Expect(took && !early.length && [how isEqualToString:@"S"], [NSString stringWithFormat:@"  ... it never leaves: told so after 4 s, once (after 3 s '%@', then '%@')", early, how]);
+        [how setString:@""]; took = DMBarFrontTVLeaveFirst(tips, then); gTVRead = NO; run(5.6); gTVRead = YES;
+        Expect(took && [how isEqualToString:@"S"], [NSString stringWithFormat:@"  ... the TV not readable from then on: not taken for gone ('%@')", how]);
+        [how setString:@""]; took = DMBarFrontTVLeaveFirst(tips, then); gTVUp = NO; gTVRead = NO; run(0.4); gTVUp = YES; gTVRead = YES;
+        Expect(took && [how isEqualToString:@"L"], [NSString stringWithFormat:@"  ... the cable pulled meanwhile: its quit runs ('%@')", how]);
     }
     printf("%s  %d of %d checks\n", fails ? "FAIL" : "PASS", checks - fails, checks);
     return fails ? 1 : 0;

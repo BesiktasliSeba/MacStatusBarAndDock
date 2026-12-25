@@ -143,6 +143,7 @@ MSBD_MENU_BAR_SHARED BOOL DMAMNotchRoom(CGFloat x, const double *lead, int nLead
 MSBD_MENU_BAR_SHARED MSBDNotch DMDotsNotchFor(UIView *fg, BOOL rtl, CGFloat k);
 MSBD_MENU_BAR_SHARED BOOL DMLogoInkAt100(CGRect *ink);
 MSBD_MENU_BAR_SHARED UIView *DMTrailingContainer(UIView *fg);
+MSBD_MENU_BAR_SHARED BOOL DMStatusIconShown(UIView *v, Protocol *item);
 MSBD_MENU_BAR_SHARED UIColor *DMBarItemColor(UIView *fg, UIView *timeLabel);
 MSBD_MENU_BAR_SHARED void DMBarDarkText(UIView *fg, BOOL dark);
 MSBD_MENU_BAR_SHARED void DMApplyBarItemColor(UIView *fg, UIColor *c, BOOL background);

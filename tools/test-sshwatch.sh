@@ -25,7 +25,7 @@ run() {   # $1 main.m, $2 extra flags, $3 quiet, $4 the one phase to run (none: 
   local d=$W/r$RANDOM; mkdir -p "$d"
   code "$1" > "$d/sshwatch.inc"
   clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable $2 -I"$d" -framework Foundation -o "$d/t" test-sshwatch.m > "$d/build.txt" 2>&1 \
-    || { [ -n "$3" ] || { echo "(test-sshwatch.m does not build against $1:)"; grep -m 3 'error:' "$d/build.txt"; }; return 1; }
+    || { [ -n "$3" ] || { echo "(test-sshwatch.m does not build against $1:)"; grep -m 3 'error:' "$d/build.txt"; }; return 3; }
   if [ -n "$3" ]; then "$d/t" $4 > "$d/out.txt" 2>&1; else "$d/t" $4; fi
 }
 if [ -n "$SSHW_M" ]; then run "$M0" "-DSSHW_OLD"; exit $?; fi
@@ -45,10 +45,11 @@ check "the log's time: strftime, no NSDateFormatter made per line" "! grep -q 'N
 mutant() {   # $1 name, $2 site, $3 replacement, $4 the phase that must fail: main.m with one part broken
   local m=$W/m-$1.m
   python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[3])==1, "mutant site not found"; open(sys.argv[2],"w").write(s.replace(sys.argv[3], sys.argv[4]))' $M "$m" "$2" "$3" || return 1
-  ! run "$m" "" quiet "$4"
+  run "$m" "" quiet "$4"; [ $? = 1 ]   # (a copy that does not build proves nothing: 3)
 }
 check "made to fail: SpringBoard's end not watched (a new SpringBoard never checked)" "mutant noexit '        if (exitWatch) { dispatch_source_set_event_handler(exitWatch, ^{ SpringBoardLookIn(5); }); dispatch_resume(exitWatch); }' '        if (exitWatch) { dispatch_source_set_event_handler(exitWatch, ^{ }); dispatch_resume(exitWatch); }' sbexit"
 check "made to fail: cfprefsd's end not followed by the start-over check" "mutant noprefsd '            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 5 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ PrefsDaemonsLook([NSString stringWithFormat:@\"cfprefsd %d ended\", (int)pid]); });' '' prefsd"
 check "made to fail: the look keeps polling every 10 s" "mutant poll '        if (age >= 25 && !DpkgBusy()) { checkedPid = pid; CheckMacStatusBarOff(@\"SpringBoard started\"); }' '        if (age >= 25 && !DpkgBusy()) { checkedPid = pid; CheckMacStatusBarOff(@\"SpringBoard started\"); SpringBoardLookIn(10); }' idle"
+check "made to fail: the new SpringBoard's look decides no configuration (Safe Mode ended unseen for a minute)" "mutant noconfig '    EvaluateMacStatusBarConfig(@\"SpringBoard'\\''s look\");   // (the end of Safe Mode comes with a new SpringBoard: what changed meanwhile is decided now)' '' sbexit"
 check "made to fail: the screen-off rest ignored" "mutant rest '    if (gChecksResting) { gSpringBoardLookDue = YES; return; }   // (screen off: when it comes on)' '' screen"
 [ $fails = 0 ] && echo "test-sshwatch: all checks pass" || { echo "test-sshwatch: FAILED"; exit 1; }

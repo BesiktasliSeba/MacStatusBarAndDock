@@ -243,6 +243,7 @@ MSBD_INTERNAL int MSBDCoreDeskDockSideNow(CGSize screen) { (void)screen; return 
 MSBD_INTERNAL UIScreen *MSBDCoreDeskExternalScreenOf(UIView *v) { (void)v; return nil; }
 MSBD_INTERNAL BOOL MSBDCoreDeskFocusLock18OK(void) { return YES; }
 MSBD_INTERNAL BOOL MSBDCoreDeskFrontWindowTakesKeys(NSString *why) { (void)why; return NO; }
+MSBD_INTERNAL BOOL MSBDKeysLocked(void) { return NO; }
 MSBD_INTERNAL BOOL MSBDCoreDeskHardwareKeyboardAttached(void) { return NO; }
 MSBD_INTERNAL BOOL MSBDCoreDeskIsZetsuWindow(id v) { (void)v; return NO; }
 MSBD_INTERNAL id MSBDCoreDeskKeyboardFocusController(void) { return nil; }

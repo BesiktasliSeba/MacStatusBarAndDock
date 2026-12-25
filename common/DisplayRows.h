@@ -24,6 +24,7 @@ enum {
     kMSBDRowNeedsSM     = 1 << 2,   // a Stage Manager desktop (the Stage Manager engine: A / Z / M windows never reach the TV)
     kMSBDRowNeedsFinder = 1 << 3,   // Finder on (the Trash is Finder's)
     kMSBDRowNeedsScales = 1 << 4,   // iPadOS lists more than one scale for that display (S2: Apple's own call, no hooks)
+    kMSBDRowNeedsDesk   = 1 << 5,   // an engine our desktop there runs with (MSBDDispDeskEngine)
 };
 #define MSBD_DISP_RELEASE 194   // (the rows of this release; a row with a later slot stays in the table, hidden)
 #define MSBD_DISP_LATER 999     // (the slot of a row no release has yet)
@@ -69,9 +70,9 @@ static const MSBDDispRow kMSBDDispRows[] = {
       kMSBDRowNeedsSM, 16, kMSBDRowAppliesNextWindow, 187, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
     { "RESOLUTION", "Resolution", "The sizes iPadOS offers for this display. More Space fits more on the screen, with smaller text.", kMSBDRowScale, "disp", "scale",
       kMSBDRowNeedsScales, 16, kMSBDRowAppliesNow, 187, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
-    // (1.9.4: our desktop on a display with the Stage Manager engine, statusbar/SceneDesktop.h; off until switched on there)
+    // (1.9.4: our desktop on a display with the Stage Manager engine, since 1.9.5.2 with Zetsu too, statusbar/SceneDesktop.h; off until switched on there)
     { "DESKTOP_ICONS", "Desktop Icons and Finder Windows", "Shows desktop icons, sticky notes and Finder windows on this display. The icons and notes need Show Desktop Icons on the iPad too.", kMSBDRowSwitch,
-      "msb", "desktopIcons", kMSBDRowNeedsFinder | kMSBDRowNeedsSM, 16, kMSBDRowAppliesNow, 194, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
+      "msb", "desktopIcons", kMSBDRowNeedsFinder | kMSBDRowNeedsDesk, 16, kMSBDRowAppliesNow, 194, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
     // (in the table and hidden until a release has them: the rows table, KT 10 Nov)
     { "DESKTOP_PICTURE", "Desktop Picture", NULL, kMSBDRowSwitch, "msb", "desktopPicture", kMSBDRowNeedsBar, 16, kMSBDRowAppliesNow, MSBD_DISP_LATER, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
     { "DIM_IPAD", "Dim the iPad", NULL, kMSBDRowSwitch, "disp", "dimIPad", 0, 16, kMSBDRowAppliesNow, MSBD_DISP_LATER, 0, 0, 0, 0, 0, { NULL }, { NULL }, NULL },
@@ -88,7 +89,9 @@ static const MSBDDispRow kMSBDDispRows[] = {
 #define MSBD_DISP_TEXT_OFF        "Display Settings is off. Every display uses your iPad's settings."
 #define MSBD_DISP_TEXT_FORGET     "Forget This Display"
 #define MSBD_DISP_TEXT_FORGET_ASK "Its settings are deleted. It starts with your iPad's settings the next time it connects."
-#define MSBD_DISP_TEXT_NOT_CONNECTED "Not Connected"
+#define MSBD_DISP_TEXT_NOT_CONNECTED "Not connected"   // (the last line under a display's name)
+#define MSBD_DISP_TEXT_CONNECTED  "Connected"
+#define MSBD_DISP_TEXT_SAME_ASK   "They become one display with the settings of both. Where they differ, the one connected last counts."
 #define MSBD_DISP_TEXT_OVERSCAN   "If the edges are cut off, set the TV's picture size to Just Scan or Screen Fit."
 #define MSBD_DISP_TEXT_RESET      "Use the iPad's Setting"
 #define MSBD_DISP_TEXT_DEFAULT_ON "Default: On"
@@ -111,7 +114,11 @@ typedef struct {
     int finder;       // Finder on
     int scales;       // how many scales iPadOS lists for it (S2; 0 not read)
     int release;      // MSBD_DISP_RELEASE (a test can ask for a later one)
+    int deskEngine;   // an engine our desktop there runs with (MSBDDispDeskEngine)
 } MSBDDispCtx;
+// Our desktop on a display stands in SpringBoard's own scene there (16 and later), under what the engine shows in it: with Stage Manager and with Zetsu.
+// iPadOS 15's is Extend to External Display's.
+static inline int MSBDDispDeskEngine(int osMajor, int stageManager, int zetsu) { return osMajor >= 16 && (stageManager || zetsu); }
 
 static inline const MSBDDispRow *MSBDDispRowAt(int i) { return i >= 0 && i < MSBD_DISP_ROW_COUNT ? &kMSBDDispRows[i] : NULL; }
 static inline const MSBDDispRow *MSBDDispRowFor(const char *part, const char *key) {
@@ -131,6 +138,7 @@ static inline bool MSBDDispRowShown(const MSBDDispRow *r, const MSBDDispCtx *c) 
     if ((r->needs & kMSBDRowNeedsBar) && !c->ourBar) return false;
     if ((r->needs & kMSBDRowNeedsDock) && !c->ourDock) return false;
     if ((r->needs & kMSBDRowNeedsSM) && !c->smEngine) return false;
+    if ((r->needs & kMSBDRowNeedsDesk) && !c->deskEngine) return false;
     if ((r->needs & kMSBDRowNeedsFinder) && !c->finder) return false;
     if ((r->needs & kMSBDRowNeedsScales) && c->scales < 2) return false;   // (one scale listed, or none read: nothing to choose, no row)
     return true;

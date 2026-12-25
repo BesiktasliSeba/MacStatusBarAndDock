@@ -119,6 +119,17 @@ static DMEngine DMActiveEngine(void) { return gRQEngine; }
 static BOOL DMSMEngine(void) { return gRQSM; }
 static BOOL DMGARefuses(NSString *what) { return NO; }
 static BOOL DMWaitForContextMenu(NSString *key, dispatch_block_t again) { return NO; }
+static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) { return NO; }
+static void DMQuitOffTV(NSString *bundleID, int how) {}
+static void DMQuitNoteLeaving(NSString *bundleID) {}
+static NSString *gQuitGoesOn;
+#define kDMForceQuitName @"force quit "
+static void DMQuitPutOff(NSString *b) {}
+static void DMQuitGoesOn(NSString *b, int asked) {}
+static void DMQuitCalledOff(NSString *b, BOOL open) {}
+static void MSBDIdleWakeAll(void) {}
+static int DMAppPid(NSString *bundleID);
+static void DMNoteAppEnding(NSString *bundleID, int pid) {}   // (Zetsu only: test-barfront)
 static BOOL DMSMStripHoldsBack(NSString *what, dispatch_block_t act) { return NO; }
 static void DMPrewarmQuitAdd(NSString *bundleID) { [gRQPrewarm addObject:bundleID ?: @"(nil)"]; }
 static BOOL DMSMAfterTVEmptyHolds(NSString *bundle, dispatch_block_t block) { return NO; }   // (1.8.8.2, B86: nothing waits for a TV's empty desktop here)

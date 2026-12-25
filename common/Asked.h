@@ -22,6 +22,8 @@
 #define kMSBDAskInstall  "install-anyway"
 #define kMSBDAskIClean   "iclean"
 #define kMSBDAskWebApp   "webapp"
+#define kMSBDAskLines    "lines"            // @{MacStatusBar: true or false, MacDock: the same (one of them, or both), at: when}: the page's own switch, iCleaner Pro's way (LineSwitch.h)
+#define kMSBDAskLinesMaxAge 900.0        // (a package run may keep the helper from it, and restart it, for this long)
 #define kMSBDAskSSHMaxAge 60.0              // (a wish the helper finds later than this is not acted on: its switch has stopped waiting long ago)
 #define MSBDAskedOldLine "MacStatusBar&Dock was updated. Respring, then try again."   // (asked by the version before, still running)
 #define MSBDAskedNotPut  "error: MacStatusBar&Dock couldn’t save its request. The iPad’s storage may be full."   // (MSBDAskedPut gave 0: said at once, nobody is asked)
@@ -75,6 +77,16 @@ static inline CFDictionaryRef MSBDAskedTake(const char *kind, uid_t owner) CF_RE
     CFDictionaryRef d = MSBDAskedReadAt(kMSBDAskedTaking, owner);
     if (unlink(kMSBDAskedTaking) != 0) { if (d) CFRelease(d); return NULL; }   // (not to be taken away: not acted on, it could come again)
     return d;
+}
+// Asked at a time that counts still (not from the future, not longer ago than that).
+static inline int MSBDAskedFresh(CFDictionaryRef d, double now, double maxAge) {
+    CFTypeRef at = d ? CFDictionaryGetValue(d, CFSTR("at")) : NULL; double t = 0;
+    return at && CFGetTypeID(at) == CFNumberGetTypeID() && CFNumberGetValue((CFNumberRef)at, kCFNumberDoubleType, &t) && now - t <= maxAge && t - now <= 5.0;
+}
+// A line's wish: 1, 0, or -1 (nothing asked of this line, or no truth value).
+static inline int MSBDAskedLine(CFDictionaryRef d, CFStringRef line) {
+    CFTypeRef v = d ? CFDictionaryGetValue(d, line) : NULL;
+    return v && CFGetTypeID(v) == CFBooleanGetTypeID() ? CFBooleanGetValue((CFBooleanRef)v) : -1;
 }
 // SSH's wish as it was put there: 1, 0, or -1 (none, or none of these: a wrong kind, too old, from the future).
 static inline int MSBDAskedSSHWish(CFDictionaryRef d, double now) {

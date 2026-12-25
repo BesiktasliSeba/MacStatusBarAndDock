@@ -174,7 +174,7 @@ MSBD_LINE_SWITCH_METHODS
 			NSArray *lib = MSNESpecifiers(self, @"DBSHomeScreenPadListController", @[], @"Home Screen", _msNativePages, @[@"SHOW_APP_LIBRARY"]);
 			for (NSUInteger i = 0; i < specs.count && lib.count; i++) {
 				PSSpecifier *g = specs[i];
-				if (g.cellType != PSGroupCell || ![g.name isEqualToString:@"App Library"]) continue;
+				if (g.cellType != PSGroupCell || ![g.identifier isEqual:@"APP_LIBRARY_GROUP"]) continue;
 				[specs insertObject:lib.firstObject atIndex:i + 1];
 				NSString *home = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16 ? @"Home Screen & Multitasking" : @"Home Screen";
 				// (iPadOS 15: SpringBoard reads this setting at its start and its Dock doesn't follow a change: its own getter still gave the old value right after its own setter, M1 15.6.1, plans/regression-1.8.4.1-evidence/m1/applib-z03-2.txt)

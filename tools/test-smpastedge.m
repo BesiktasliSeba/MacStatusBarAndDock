@@ -39,6 +39,8 @@ static void DMTitleRecordMovedSM(NSString *key) { (void)key; }
 static void DMTitleRecordSnapSettledSM(NSString *key, CGRect settled) { (void)key; (void)settled; }
 static BOOL gTSnap; static CGPoint gTSnapAt;
 static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *at) { (void)key; (void)card; (void)t; if (gTSnap) *at = gTSnapAt; return gTSnap; }
+static void DMSMTileBegan(UIView *card, NSString *key, UIGestureRecognizer *g) { (void)card; (void)key; (void)g; }   // (572: Drag Windows to Screen Edges to Tile, off here as by default -- test-tileplace.sh)
+static BOOL DMSMTileLetGo(UIView *card, NSString *key, UIGestureRecognizer *g, CGRect on, CGPoint centre) { (void)card; (void)key; (void)g; (void)on; (void)centre; return NO; }
 #ifndef SPE_REAL_BAKE   // (1.8.8.4: a drag that starts on a title bar slid down with the menu bar -- the real one runs in test-autohidetop.sh; none is slid here)
 static CGFloat DMAutoHideSMBake(UIView *bar) { (void)bar; return 0.0; }
 #else

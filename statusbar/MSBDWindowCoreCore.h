@@ -40,6 +40,7 @@ enum { MSBDStripSame = 0, MSBDStripFirst = 1, MSBDStripCandidate = 2, MSBDStripC
 enum { MSBDDockKeepMove = 0, MSBDDockKeepLeft = 1, MSBDDockKeepRight = 2, MSBDDockKeepBottom = 8 };
 #define kMSBDAutoHideKey "autoHideDock"              // (com.besiktasliseba.dockmagnification) off unless switched on
 #define kMSBDAutoHideSyncedKey "autoHideDockSynced"  // (the same domain: Apple's tick as it read at the last sync)
+#define kMSBDAutoHideReaderKey "autoHideDockTrollPad"  // (the same domain: TrollPad answered for Apple's tick at the last sync)
 enum { MSBDAutoHideKeep = 0, MSBDAutoHideSetApple = 1, MSBDAutoHideSetOurs = 2 };
 enum { MSBDRoomNone = 0, MSBDRoomUnknown = 1, MSBDRoomSame = 2, MSBDRoomChanged = 3 };
 #define kMSBDTurnLayoutCount 9
@@ -158,6 +159,7 @@ MSBD_INTERNAL CGRect MSBDWinCore_MSBDDockSideKeepOut(CGRect f, CGRect area, unsi
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideStored(int isBool, int value);
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideOn(int ours);
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideSync(int ours, int apple, int synced);
+MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideSyncedNow(int synced, int then, int now);
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideSyncedValue(int ours, int apple, int step, int appleAfter);
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideTickFor(int ours);
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideWritesApple(int step, int ours, int refused);
@@ -511,6 +513,7 @@ MSBD_INTERNAL void MSBDWinCore_DMSnapForgetSMFront(void);
 #define MSBDAutoHideStored MSBDWinCore_MSBDAutoHideStored
 #define MSBDAutoHideOn MSBDWinCore_MSBDAutoHideOn
 #define MSBDAutoHideSync MSBDWinCore_MSBDAutoHideSync
+#define MSBDAutoHideSyncedNow MSBDWinCore_MSBDAutoHideSyncedNow
 #define MSBDAutoHideSyncedValue MSBDWinCore_MSBDAutoHideSyncedValue
 #define MSBDAutoHideTickFor MSBDWinCore_MSBDAutoHideTickFor
 #define MSBDAutoHideWritesApple MSBDWinCore_MSBDAutoHideWritesApple

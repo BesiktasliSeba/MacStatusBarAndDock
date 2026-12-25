@@ -53,6 +53,7 @@ MSBD_INTERNAL SBApplication *MSBDDispCore_DMFrontApp(void);
 MSBD_INTERNAL double MSBDDispCore_DMProcessAge(void);
 MSBD_INTERNAL BOOL MSBDDispCore_DMWindowingEnabled(void);
 MSBD_INTERNAL DMEngine MSBDDispCore_DMActiveEngine(void);
+MSBD_INTERNAL NSString *MSBDDispCore_DMTopStageBundle(void);   // (the app of the engine's top window on the iPad; nil: none shows)
 #if DEBUG
 MSBD_INTERNAL const long long *MSBDDispCore_DMSMRepairRoleList(size_t *n);
 #endif
@@ -176,6 +177,7 @@ MSBD_INTERNAL void MSBDDispCore_DMSMFullScreenActiveEnd(void);
 #define DMProcessAge MSBDDispCore_DMProcessAge
 #define DMWindowingEnabled MSBDDispCore_DMWindowingEnabled
 #define DMActiveEngine MSBDDispCore_DMActiveEngine
+#define DMTopStageBundle MSBDDispCore_DMTopStageBundle
 #if DEBUG
 #define DMSMRepairRoleList MSBDDispCore_DMSMRepairRoleList
 #endif

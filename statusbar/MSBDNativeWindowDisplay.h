@@ -99,6 +99,8 @@ static BOOL MSBDDisplayWinSetActive(DMNativeWindow *w) {   // (DMNativeSetActive
 // A window of the display becomes one of the iPad's: behind the iPad's own, not active.
 static void DWToIPad(DMNativeWindow *w, NSString *why) {
     if (!DWIs(w)) return;
+    MSBDGenieCut(w);
+    if (w.dm_wasMinimized) w.hidden = YES;   // (on its way into that display's Dock: put away, as it would have been)
     UIView *holder = DWHolder(w);
     [gDWList removeObjectIdenticalTo:w];
     if (gDWActive == w) { gDWActive = nil; [w endEditing:YES]; if (w.onActiveChanged) w.onActiveChanged(w, NO); }
@@ -156,11 +158,15 @@ static BOOL MSBDDisplayWinShow(DMNativeWindow *w) {
     w.hidden = NO;
     w.frame = DWClamp(w.frame, w.minSize);
     DWSetActive(w);
-    CGRect target = (w.dm_wasMinimized && !MSBReduceMotion()) ? MSBDDeskDockRect() : CGRectNull;
+    BOOL back = w.dm_wasMinimized || MSBDGenieFlies(w);   // (or on its way with the Genie Effect still: turned round, or going on)
+    CGRect target = (back && !MSBReduceMotion()) ? MSBDDeskDockRect() : CGRectNull;
     w.dm_wasMinimized = NO;
-    [w.layer removeAllAnimations];
     w.userInteractionEnabled = YES;
-    if (!CGRectIsNull(target)) {   // (back out of the display's Dock)
+    BOOL genie = !CGRectIsNull(target) && MSBDGenieOut(w, target, MSBDDockBottom, w.superview, nil);   // (the Genie Effect: MSBDGenie.h; the Dock there is at the bottom)
+    if (!genie) { MSBDGenieCut(w); [w.layer removeAllAnimations]; }
+    if (genie) {
+        w.transform = CGAffineTransformIdentity; w.alpha = 1;
+    } else if (!CGRectIsNull(target)) {   // (back out of the display's Dock)
         w.transform = [w dm_transformToRect:target]; w.alpha = 0.0;
         MSBAnimateSpring(kMSBDSpringLand, 0, UIViewAnimationOptionAllowUserInteraction, ^{ w.transform = CGAffineTransformIdentity; w.alpha = 1; }, nil);
     } else {
@@ -186,6 +192,8 @@ static BOOL MSBDDisplayWinClosed(DMNativeWindow *w) {
 // -[DMNativeWindow minimize] and -dm_minimizeNow, before anything else. YES: it was on the display, and is in that display's Dock now.
 static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now) {
     if (!DWIs(w) || !w.minimizable) return NO;
+    if (!now && w.dm_wasMinimized && MSBDGenieFlies(w)) return YES;   // (asked for again on its way into the Dock)
+    if (now) MSBDGenieCut(w);
     CGRect target = (now || MSBReduceMotion() || w.hidden) ? CGRectNull : MSBDDeskDockRect();
     void (^landed)(BOOL) = ^(BOOL f) {
         if (!DWIs(w) || !w.dm_wasMinimized) return;   // (closed, moved to the iPad or shown again meanwhile)
@@ -196,7 +204,7 @@ static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now) {
     if (!CGRectIsNull(target)) {
         w.userInteractionEnabled = NO;
         CGAffineTransform t = [w dm_transformToRect:target];
-        MSBAnimateSpring(kMSBDSpringCalm, 0, UIViewAnimationOptionBeginFromCurrentState, ^{ w.transform = t; w.alpha = 0.0; }, landed);
+        if (!MSBDGenieIn(w, target, MSBDDockBottom, w.superview, landed)) MSBAnimateSpring(kMSBDSpringCalm, 0, UIViewAnimationOptionBeginFromCurrentState, ^{ w.transform = t; w.alpha = 0.0; }, landed);
     } else landed(YES);
     if (gDWActive == w) {
         DMNativeWindow *next = nil; for (DMNativeWindow *x in gDWList) if (!x.hidden && x != w && !x.dm_wasMinimized && MSBDDeskHere(DWHolder(x))) next = x;
@@ -249,7 +257,7 @@ MSBD_INTERNAL BOOL MSBDDisplayWinIn(UIView *holder, CGRect *frame, NSString *__a
     if (!w || w.hidden || w.dm_wasMinimized) return NO;
     CGSize s = w.bounds.size;
     if (frame) *frame = CGRectMake(w.center.x - s.width / 2, w.center.y - s.height / 2, s.width, s.height);
-    if (title) *title = w.title.length ? w.title : (w.appName ?: @"Window");
+    if (title) *title = w.title.length ? w.title : (MSBDShownOwnApp(w.appName) ?: @"Window");
     return YES;
 }
 MSBD_INTERNAL UIView *MSBDDisplayWinActiveHolder(void) { return DWHolder(gDWActive); }
@@ -275,6 +283,34 @@ MSBD_INTERNAL BOOL MSBDDisplayWinPlace(DMNativeWindow *w, NSString *name) {
     f = DWClamp(f, w.minSize);
     if (w.resizable && MSBDWinIsTileName(name.UTF8String)) objc_setAssociatedObject(w, &kDWTileKey, @[inTile ? tile[0] : [NSValue valueWithCGRect:w.frame], [NSValue valueWithCGRect:f]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     MSBAnimate(0.2, 0, 0, UIViewAnimationOptionCurveEaseOut, ^{ w.frame = f; }, nil);
+    return YES;
+}
+// Dragged by its title bar to the display's edge, into its menu bar, or out of a tile (Drag Windows to Screen Edges to Tile, FB05 part B, 572): the iPad's
+// rule (MSBDTilePlace.h) in this display's points, asked when the drag has ended. YES: the window has its place, the drag's end is done.
+__attribute__((noinline)) static BOOL MSBDDisplayWinTileDrag(DMNativeWindow *w, UIGestureRecognizer *g, CGRect before) {
+    if (g.state != UIGestureRecognizerStateEnded || !MSBDTileOn() || !w.resizable) return NO;
+    UIView *holder = DWHolder(w), *sup = w.superview;
+    CGRect a = MSBDDeskArea();
+    if (!holder || !sup || CGRectIsEmpty(a)) return NO;
+    CGSize desk = holder.bounds.size;
+    CGPoint p = [g locationInView:sup], way = [(UIPanGestureRecognizer *)g translationInView:sup];
+    if (hypot(way.x, way.y) <= kMSBDTileAwayBy) return NO;   // (a nudge beside an edge is no drag to it, nor out of a tile)
+    NSString *name = MSBDTileNameAt(p, (MSBDTileDesk){ .width = desk.width, .height = desk.height, .top = CGRectGetMinY(a), .bottom = CGRectGetMaxY(a), .bar = CGRectGetMinY(a) > 6.0 ? CGRectGetMinY(a) : 0.0 });
+    NSArray<NSValue *> *tile = objc_getAssociatedObject(w, &kDWTileKey);
+    BOOL wasIn = tile && MSBDWinNear(before, tile[1].CGRectValue);   // (it was dragged out of a tile)
+    CGRect to = CGRectNull;
+    if (name) {
+        to = DWClamp(DMLayoutFrameInArea(name, a, desk), w.minSize);
+        objc_setAssociatedObject(w, &kDWTileKey, @[wasIn ? tile[0] : [NSValue valueWithCGRect:before], [NSValue valueWithCGRect:to]], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (wasIn) {
+        CGRect was = tile[0].CGRectValue; double x = w.frame.origin.x;
+        MSBDTileAway(w.frame.origin.x, w.frame.size.width, p.x, was.size.width, &x);
+        objc_setAssociatedObject(w, &kDWTileKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        to = DWClamp(CGRectMake(round(x), w.frame.origin.y, was.size.width, was.size.height), w.minSize);
+    } else return NO;
+    w.restoreFrame = CGRectNull; w.layoutName = nil;
+    MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionBeginFromCurrentState, ^{ w.frame = to; }, nil);
+    DMLog([NSString stringWithFormat:@"[tile] %@ on the display: %@ %@", w.title ?: @"our window", name ?: @"out of its tile, its size from before,", NSStringFromCGRect(to)]);
     return YES;
 }
 MSBD_INTERNAL void MSBDDisplayWinActivate(UIView *holder) { DMNativeWindow *w = DWIn(holder); if (w) DWSetActive(w); }

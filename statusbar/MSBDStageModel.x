@@ -82,6 +82,7 @@
 #define MSBD_DMWIFIHEADERROW_DECLARED 1
 #import "MSBDCrashReporter.h"
 #import "MSBDNativeWindowFinder.h"
+#import "MSBDGenie.h"
 #define MSBD_DMFINDERWINDOW_DECLARED 1
 #define MSBD_DMQUICKLOOK_DECLARED 1
 #define MSBD_DMFINDERITEM_DECLARED 1
@@ -211,6 +212,7 @@ MSBD_STAGE_MODULE_SHARED void *DMSMCodeSymbolIn(void *p) {
 }
 #include "WindowMinSize.h"   // (every engine's smallest window: DMSMFineGrid's first sizes, 1.7.0)
 #include "SMWindowKey.h"   // (one window, one key: its own scene -- M-2, sm-multiwin)
+#include "SMDisplayMove.h"   // (a window that moves between two displays: which windows a plan may name, 1.9.5.2)
 
 // ---- one place for refusals -------------------------------------------------------------------------------------------------------------------
 MSBD_STAGE_MODULE_SHARED NSMutableOrderedSet<NSString *> *gSMAPIFailures;   // (each kind once: "<what>: <why>")
@@ -863,6 +865,12 @@ static id DMSMApplication(NSString *bundle) {
     if (!bundle.length || !DMSMSigOK(ac, sel, DMSMSigObjObj(), "applicationWithBundleIdentifier:")) return nil;
     return ((id (*)(id, SEL, id))objc_msgSend)(ac, sel, bundle);
 }
+// An app Stage Manager shows at one size only (made for the full screen: a scaled window): SpringBoard's own answer, with ours in it (MedusaRule.h).
+MSBD_STAGE_MODULE_SHARED BOOL DMSMAppHasOneSize(NSString *bundle) {
+    id app = DMSMApplication(bundle);
+    SEL s = NSSelectorFromString(@"isMedusaCapable");
+    return app && [app respondsToSelector:s] && DMSMSigOK(app, s, DMSMSigBool(), "isMedusaCapable") && !((BOOL (*)(id, SEL))objc_msgSend)(app, s);
+}
 // An app entity for the iPad's own display, or for another display through its scene manager.
 static id DMSMEntityNew(id app, id provider, id identity) {
     Class c = objc_getClass("SBDeviceApplicationSceneEntity");
@@ -964,6 +972,19 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMPlanValid(NSArray<NSArray *> *plan, NSSet<NSNu
 }
 MSBD_STAGE_MODULE_SHARED BOOL DMSMWritePlan(id ctx, NSArray<NSArray *> *plan, id frontEntity) {
     if (!DMSMCtxCanWrite(ctx)) return NO;
+    // (1.9.5.2, SMDisplayMove.h: a request that moves a window between two displays names only windows SpringBoard can place, whoever planned it. NO: the
+    //  caller puts SpringBoard's own roles back.)
+    NSSet<NSString *> *may = DMSMMoveMay(ctx, nil);
+    if (may) {
+        NSMutableArray<NSString *> *named = [NSMutableArray array];
+        for (NSArray *en in plan) [named addObject:DMSMEntityUid(en[0]) ?: @""];
+        NSString *stray = DMSMMoveStray(named, may);
+        if (stray) {
+            DMLog([NSString stringWithFormat:@"[smmove] a plan for a window that moves between two displays names %@, which was not in sight: not written", stray.length ? stray : @"a window without an identifier"]);
+            DM_FEATURE_MARK("sm-display-move-alone");
+            return NO;
+        }
+    }
     SEL setE = NSSelectorFromString(@"setEntity:forLayoutRole:"), setA = NSSelectorFromString(@"setRequestedLayoutAttributes:forEntity:");
     NSMutableArray<NSNumber *> *written = [NSMutableArray array];
     @try {
@@ -1044,7 +1065,6 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMRequestPlanAct(id identity, BOOL onMain, NSStr
 //  there the transition is over before SpringBoard's first lit frame (16.7.7, 4 of 4 resprings: the windows in it), while without the animation
 //  SpringBoard waits for every app's first picture and showed the Home Screen for 7-8 s first, 4 of 6 resprings, 9 Dec)
 MSBD_STAGE_MODULE_SHARED BOOL gSMRequestQuiet = NO;
-MSBD_STAGE_MODULE_SHARED NSString *DMSMSigVoidBool(void);
 static void DMSMCtxQuiet(id ctx) {
     if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 17) return;
     SEL s = NSSelectorFromString(@"setAnimationDisabled:");
@@ -2225,10 +2245,12 @@ MSBD_STAGE_MODULE_SHARED id DMSMStageShownBefore(id ctx) {
 // windows left behind moving twice (frame-by-frame captures, 24 Oct). The window's picture (its title bar with it) is put where the window is, in
 // the switcher window -- below the Dock -- and shrunk into the app's icon in the Dock (the Dock's middle when the app has no icon there), fading at
 // the end; the window itself is kept out of sight until Stage Manager's own transition is over. Reduce Motion: a fade where it is.
-static UIView *DMSMDockIconViewFor(NSString *bundle) {
+// (on: that display's Dock only, each has one of its own)
+static UIView *DMSMDockIconViewOn(NSString *bundle, UIScreen *on) {
     Class iv = objc_getClass("SBIconView");
     if (!iv || !bundle.length) return nil;
     for (UIWindow *w in DMAllWindows()) {
+        if ((w.screen ?: [UIScreen mainScreen]) != on) continue;
         if (w.hidden || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
         NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithObject:w];
         while (todo.count) {
@@ -2243,8 +2265,10 @@ static UIView *DMSMDockIconViewFor(NSString *bundle) {
     }
     return nil;
 }
-static UIView *DMSMDockViewForTarget(void) {   // (the Dock itself, when the app has no icon in it)
+static UIView *DMSMDockIconViewFor(NSString *bundle) { return DMSMDockIconViewOn(bundle, [UIScreen mainScreen]); }   // (the iPad's own windows)
+static UIView *DMSMDockViewOn(UIScreen *on) {   // (the Dock itself, when the app has no icon in it)
     for (UIWindow *w in DMAllWindows()) {
+        if ((w.screen ?: [UIScreen mainScreen]) != on) continue;
         if (w.hidden || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
         NSMutableArray<UIView *> *todo = [NSMutableArray arrayWithObject:w];
         while (todo.count) {
@@ -2255,6 +2279,7 @@ static UIView *DMSMDockViewForTarget(void) {   // (the Dock itself, when the app
     }
     return nil;
 }
+static UIView *DMSMDockViewForTarget(void) { return DMSMDockViewOn([UIScreen mainScreen]); }
 // The topmost ancestor of a window card as big as the screen turned the interface's way (the Dock's own window lies that way): the space the
 // minimize and restore pictures are drawn in. nil: none (another layout of the switcher).
 static UIView *DMSMScreenRootOf(UIView *card) {
@@ -2263,6 +2288,7 @@ static UIView *DMSMScreenRootOf(UIView *card) {
     CGSize sc = card.window.bounds.size;
     long o = DMRealInterfaceOrientation();
     CGSize want = (o == 3 || o == 4) ? CGSizeMake(MAX(sc.width, sc.height), MIN(sc.width, sc.height)) : CGSizeMake(MIN(sc.width, sc.height), MAX(sc.width, sc.height));
+    if (card.window.screen && card.window.screen != [UIScreen mainScreen]) want = sc;   // (an external display never turns)
     for (UIView *x = card.superview; x; x = x.superview) if (fabs(x.bounds.size.width - want.width) < 1.0 && fabs(x.bounds.size.height - want.height) < 1.0) root = x;
     return root;
 }
@@ -2277,7 +2303,7 @@ static UIView *DMSMScreenRootOf(UIView *card) {
 //  pushes out the oldest picture -- it was whichever the dictionary listed first, a window minimized a moment ago as likely as any.)
 // (1.9.4: none of an app locked or hidden with Face ID -- iPadOS asks before it shows the app, and the picture grew out of the Dock before that. Asked
 //  here and once more before a kept one is drawn (DMSMGrowFromDockSince): the app may have been locked while its window was minimized.)
-static char kSMMinPlaceKey, kSMMinCardKey, kSMMinRootKey, kSMMinOrientKey, kSMMinTakenKey;
+static char kSMMinPlaceKey, kSMMinCardKey, kSMMinRootKey, kSMMinOrientKey, kSMMinTakenKey, kSMMinBoxKey;
 // The kept pictures let go under memory pressure (UIKit's memory warning, and the kernel's level through a dispatch memory-pressure source: warning
 // or critical, as the Mac Switcher's own, MacSwitcher.h DMMSWWatchMemory): those windows come back with Stage Manager's own appearance. A picture
 // growing out of the Dock right now is on screen, out of the store (DMSMGrowFromDock): it stays until its window takes over.
@@ -2348,10 +2374,17 @@ static void DMSMKeepMinPicture(NSString *key, UIView *card, UIView *bar, CGRect 
 // two windows at once, A12Z 18.5). 0.36 s, the picture fading in over the first 40 % (DMRestoreAnimate's curve). Reduce Motion, no Dock, no
 // picture, or no card within about 1.6 s: Stage Manager's own appearance.
 static char kSMGrowToKey, kSMGrownKey, kSMHeldKey;
+static char kSMInsideKey;
 MSBD_STAGE_MODULE_SHARED NSMutableDictionary<NSString *, UIView *> *gSMGrowing;   // (window key -> its picture while it grows and waits for the card)
 // A card of a window whose picture is growing: its page and our title bar out of sight from its first layout on -- the card's own appearance
 // (from the Home Screen, Stage Manager zooms it out of the icon) showed for a frame or two before the next look of DMSMGrowWatch (A12Z 18.5,
 // 25 Oct). Called from the card's and its page's layout and when the card gets its name; nothing to do while no picture grows.
+// (at once, whoever asks: the card is laid out inside Stage Manager's own animation, and a change made there runs with it -- the title bar, shown again
+//  by the switcher's transition, faded for half a second above the picture that flew, 18.5, 25 Dec. The page's own animations are SpringBoard's: left)
+static void DMSMOutOfSight(UIView *v, BOOL ours) {
+    if (v.alpha > 0.0) [UIView performWithoutAnimation:^{ v.alpha = 0.0; }];
+    if (ours) for (NSString *k in v.layer.animationKeys) if ([k hasPrefix:@"opacity"]) [v.layer removeAnimationForKey:k];
+}
 MSBD_STAGE_MODULE_SHARED void DMSMHoldGrowingCard(UIView *card) {
     if (!gSMGrowing.count || !card) return;
     NSString *key = DMSMCardKey(card);
@@ -2360,8 +2393,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMHoldGrowingCard(UIView *card) {
     NSHashTable *held = objc_getAssociatedObject(keep, &kSMHeldKey);
     if (!keep.superview) { [gSMGrowing removeObjectForKey:key]; for (UIView *v in held.allObjects) v.alpha = 1.0; return; }   // (gone with its window: nothing held)
     UIView *page = (UIView *)DMSMPageViewOf(card), *bar = objc_getAssociatedObject(card, kSMBarKey);
-    if (page && page.alpha > 0.0) { page.alpha = 0.0; [held addObject:page]; }
-    if (bar && bar.alpha > 0.0) { bar.alpha = 0.0; [held addObject:bar]; }
+    if (page && page.alpha > 0.0) { DMSMOutOfSight(page, NO); [held addObject:page]; }
+    if (bar) { if (bar.alpha > 0.0) [held addObject:bar]; DMSMOutOfSight(bar, YES); }
 }
 MSBD_STAGE_MODULE_SHARED BOOL DMSMViewShown(UIView *v) {   // (in a window, itself and every view above it neither hidden nor transparent)
     if (!v.window) return NO;
@@ -2400,21 +2433,41 @@ static BOOL DMSMCardSettled(UIView *card) {   // (Stage Manager's own appearance
     CALayer *p = card.layer.presentationLayer;
     return !p || (fabs(p.position.x - card.layer.position.x) <= 1.0 && fabs(p.position.y - card.layer.position.y) <= 1.0);
 }
+// The kept picture in a window of another size than it was taken of (resized while it was minimized: a layout, a turn, Fit): the frame takes the new
+// size, the picture fills it at ONE scale from its top left corner, where the lights are, and what is too much is cut off -- never squeezed (it was drawn
+// with two scales, the last flight that did: FB06 part A).
+static void DMSMPictureFills(UIView *keep, CGSize size) {
+    CGSize now = keep.bounds.size, first = [objc_getAssociatedObject(keep, &kSMMinPlaceKey) CGRectValue].size;
+    if (size.width < 1.0 || size.height < 1.0 || first.width < 1.0 || first.height < 1.0 || (fabs(size.width - now.width) <= 1.0 && fabs(size.height - now.height) <= 1.0)) return;
+    UIView *inside = objc_getAssociatedObject(keep, &kSMInsideKey);
+    if (!inside) {
+        inside = [[UIView alloc] initWithFrame:CGRectMake(0, 0, first.width, first.height)];
+        [UIView performWithoutAnimation:^{
+            inside.layer.anchorPoint = CGPointZero; inside.layer.position = CGPointZero;
+            for (UIView *v in [keep.subviews copy]) [inside addSubview:v];
+            [keep addSubview:inside];
+            keep.clipsToBounds = YES;
+        }];
+        objc_setAssociatedObject(keep, &kSMInsideKey, inside, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    CGFloat s = MAX(size.width / first.width, size.height / first.height);
+    keep.bounds = CGRectMake(0, 0, size.width, size.height);
+    inside.transform = CGAffineTransformMakeScale(s, s);
+}
 static void DMSMGrowAnimate(UIView *keep, CGRect to, NSTimeInterval duration, BOOL first) {
     objc_setAssociatedObject(keep, &kSMGrowToKey, [NSValue valueWithCGRect:to], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(keep, &kSMGrownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    CGFloat sx = to.size.width / MAX(keep.bounds.size.width, 1.0), sy = to.size.height / MAX(keep.bounds.size.height, 1.0);   // (its size now vs. when minimized)
     CGPoint c = CGPointMake(CGRectGetMidX(to), CGRectGetMidY(to));
     __weak UIView *wk = keep;
     void (^done)(BOOL) = ^(BOOL finished) { UIView *k = wk; if (finished && k) objc_setAssociatedObject(k, &kSMGrownKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); };
     if (first) {
         [UIView animateKeyframesWithDuration:duration delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
-            [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:1.0 animations:^{ keep.center = c; keep.transform = CGAffineTransformMakeScale(sx, sy); }];
+            [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:1.0 animations:^{ keep.center = c; keep.transform = CGAffineTransformIdentity; }];
             [UIView addKeyframeWithRelativeStartTime:0.0 relativeDuration:0.4 animations:^{ keep.alpha = 1.0; }];
         } completion:done];
     } else {   // (turned toward the card's own place, from wherever the picture is now)
         [UIView animateWithDuration:duration delay:0 options:UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionCurveEaseOut animations:^{
-            keep.center = c; keep.transform = CGAffineTransformMakeScale(sx, sy); keep.alpha = 1.0;
+            DMSMPictureFills(keep, to.size); keep.center = c; keep.transform = CGAffineTransformIdentity; keep.alpha = 1.0;
         } completion:done];
     }
 }
@@ -2437,15 +2490,16 @@ static void DMSMGrowWatch(NSString *key, UIView *keep, UIView *root, CFTimeInter
     UIView *card = DMSMCardFor(key);
     if (DMSMCardShownIn(card, root)) {
         UIView *page = (UIView *)DMSMPageViewOf(card) ?: card, *bar = objc_getAssociatedObject(card, kSMBarKey);
-        page.alpha = 0.0; [held addObject:page];
-        if (bar) { bar.alpha = 0.0; [held addObject:bar]; }
+        DMSMOutOfSight(page, NO); [held addObject:page];
+        if (bar) { DMSMOutOfSight(bar, YES); [held addObject:bar]; }
         if (cardSince <= 0.0) cardSince = now;
         CGRect want = DMSMGrowPlaceFor(keep, card, root), to = [objc_getAssociatedObject(keep, &kSMGrowToKey) CGRectValue];
-        if (fabs(want.origin.x - to.origin.x) > 2.0 || fabs(want.origin.y - to.origin.y) > 2.0 || fabs(want.size.width - to.size.width) > 2.0 || fabs(want.size.height - to.size.height) > 2.0) {
+        // (not in the middle of a Genie flight: the neck would slide off its icon; the picture turns there once it has landed, 587's reading)
+        if (!MSBDGenieFlies(keep) && (fabs(want.origin.x - to.origin.x) > 2.0 || fabs(want.origin.y - to.origin.y) > 2.0 || fabs(want.size.width - to.size.width) > 2.0 || fabs(want.size.height - to.size.height) > 2.0)) {
             DMLog([NSString stringWithFormat:@"[smengine] restore %@: Stage Manager shows it at %@ (it grew toward %@): the picture turns there", DMSMKeyText(key), NSStringFromCGRect(want), NSStringFromCGRect(to)]);
             DMSMGrowAnimate(keep, want, MAX(0.14, 0.36 - age), NO);
         }
-        BOOL grown = objc_getAssociatedObject(keep, &kSMGrownKey) != nil;
+        BOOL grown = objc_getAssociatedObject(keep, &kSMGrownKey) != nil && !MSBDGenieFlies(keep);
         BOOL settled = DMSMCardSettled(card);
         if (grown && (settled || now - cardSince > 0.5)) {
             DMLog([NSString stringWithFormat:@"[smengine] restore %@: the window takes over from its picture %.2f s after the tap (card there after %.2f s%@)", DMSMKeyText(key), age, cardSince - started, settled ? @"" : @", its appearance still running"]);
@@ -2467,11 +2521,31 @@ static UIWindow *DMSMDockWindowForPictures(void) {
     CGSize sc = [UIScreen mainScreen].bounds.size;
     CGSize want = (o == 3 || o == 4) ? CGSizeMake(MAX(sc.width, sc.height), MIN(sc.width, sc.height)) : CGSizeMake(MIN(sc.width, sc.height), MAX(sc.width, sc.height));
     for (UIWindow *w in DMAllWindows()) {
-        if (![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if ((w.screen ?: [UIScreen mainScreen]) != [UIScreen mainScreen] || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
         if (w.hidden || w.alpha < 0.01 || fabs(w.bounds.size.width - want.width) > 1.0 || fabs(w.bounds.size.height - want.height) > 1.0) continue;
         return w;
     }
     return nil;
+}
+// The window's place in the Dock of another display, in that display's points; CGRectNull: no Dock there.
+static CGRect DMSMDockPlaceOn(NSString *bundle, UIScreen *on) {
+    UIView *icon = DMSMDockIconViewOn(bundle, on), *dock = icon ? nil : DMSMDockViewOn(on);
+    if (icon) return [icon convertRect:icon.bounds toCoordinateSpace:on.coordinateSpace];
+    if (!dock) return CGRectNull;
+    CGRect d = [dock convertRect:dock.bounds toCoordinateSpace:on.coordinateSpace];
+    return CGRectMake(CGRectGetMidX(d) - 34.0, CGRectGetMidY(d) - 34.0, 68.0, 68.0);
+}
+static int DMSMDockSideIn(UIView *root) { return root.window.screen && root.window.screen != [UIScreen mainScreen] ? MSBDDockBottom : DMDockSideNow(root.bounds.size); }
+// The Genie Effect (MSBDGenie.h): the picture stands where the window goes and is bent out of its Dock place. NO: the Scale Effect.
+__attribute__((noinline)) static BOOL DMSMGrowsAsGenie(UIView *keep, CGRect to, CGRect target, UIView *root) {
+    CGPoint c = keep.center; CGAffineTransform t = keep.transform; __weak UIView *wk = keep;
+    keep.transform = CGAffineTransformIdentity;
+    keep.center = CGPointMake(CGRectGetMidX(to), CGRectGetMidY(to));
+    BOOL goes = MSBDGenieOut(keep, target, DMSMDockSideIn(root), root, ^(BOOL f) { UIView *k = wk; if (k) objc_setAssociatedObject(k, &kSMGrownKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC); });
+    if (!goes) { keep.center = c; keep.transform = t; return NO; }
+    keep.alpha = 1.0;
+    objc_setAssociatedObject(keep, &kSMGrowToKey, [NSValue valueWithCGRect:to], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return YES;
 }
 static void DMSMGrowFromDockSince(NSString *key, int tries, CFTimeInterval askedAt) {
     UIView *keep = gSMMinPictures[key];
@@ -2485,7 +2559,9 @@ static void DMSMGrowFromDockSince(NSString *key, int tries, CFTimeInterval asked
     BOOL sameWay = orient && orient.longValue == DMRealInterfaceOrientation(), inDock = NO;
     if (saved && sameWay && DMSMViewShown(saved)) root = saved;
     else if (card && DMSMViewShown(card)) { root = DMSMScreenRootOf(card); if (root && !DMSMCardShownIn(card, root)) root = nil; }
-    if (!root && sameWay) { root = DMSMDockWindowForPictures(); inDock = root != nil; }
+    UIScreen *on = saved.window.screen ?: card.window.screen;   // (nil: the iPad's; another display's windows come out of that display's Dock)
+    BOOL elsewhere = on && on != [UIScreen mainScreen];
+    if (!root && sameWay && !elsewhere) { root = DMSMDockWindowForPictures(); inDock = root != nil; }
     if (!root) {
         if (tries < 75) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.016 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMSMGrowFromDockSince(key, tries + 1, askedAt); });
         else { [gSMMinPictures removeObjectForKey:key]; DMLog([NSString stringWithFormat:@"[smengine] restore %@: no window card in time -- Stage Manager's own appearance", DMSMKeyText(key)]); }
@@ -2493,12 +2569,15 @@ static void DMSMGrowFromDockSince(NSString *key, int tries, CFTimeInterval asked
     }
     [gSMMinPictures removeObjectForKey:key];
     NSString *what = nil;
-    CGRect target = DMDockTargetFor(DMSMKeyBundle(key), &what);   // (screen coordinates, as root's)
+    CGRect target = elsewhere ? DMSMDockPlaceOn(DMSMKeyBundle(key), on) : DMDockTargetFor(DMSMKeyBundle(key), &what);   // (screen coordinates, as root's)
     if (CGRectIsNull(target)) return;
+    UIView *goingIn = [objc_getAssociatedObject(keep, &kSMMinBoxKey) anyObject];
+    if (goingIn.superview) { MSBDGenieCut(goingIn); [goingIn removeFromSuperview]; }   // (asked back while its picture was on its way into the Dock: one picture of it, not two that cross)
     BOOL cardThere = DMSMCardShownIn(card, root);
     CGRect to = cardThere ? DMSMGrowPlaceFor(keep, card, root) : [objc_getAssociatedObject(keep, &kSMMinPlaceKey) CGRectValue];   // (the card's place, or where it was minimized from)
     keep.transform = CGAffineTransformIdentity;
     keep.bounds = CGRectMake(0, 0, keep.bounds.size.width, keep.bounds.size.height);
+    DMSMPictureFills(keep, to.size);
     CGFloat from = MIN(target.size.width / MAX(keep.bounds.size.width, 1.0), target.size.height / MAX(keep.bounds.size.height, 1.0));
     keep.center = CGPointMake(CGRectGetMidX(target), CGRectGetMidY(target));
     keep.transform = CGAffineTransformMakeScale(from, from);
@@ -2511,7 +2590,7 @@ static void DMSMGrowFromDockSince(NSString *key, int tries, CFTimeInterval asked
     DM_FEATURE_MARK("sm-restore-from-dock");
     DMLog([NSString stringWithFormat:@"[smengine] restore %@: grows out of %@ %@ toward %@ (%@), %.2f s after it was asked for%@", DMSMKeyText(key), what ?: @"the Dock", NSStringFromCGRect(target),
                                      NSStringFromCGRect(to), cardThere ? @"its card's place" : @"where it was minimized from", CACurrentMediaTime() - askedAt, inDock ? @" (drawn under the Dock in its window: no switcher window on screen)" : @""]);
-    DMSMGrowAnimate(keep, to, 0.36, YES);
+    if (!DMSMGrowsAsGenie(keep, to, target, root)) DMSMGrowAnimate(keep, to, 0.36, YES);
     DMSMGrowWatch(key, keep, root, askedAt, 0.0);
 }
 static void DMSMGrowFromDock(NSString *key, int tries) { DMSMGrowFromDockSince(key, tries, CACurrentMediaTime()); }
@@ -2554,6 +2633,7 @@ static void DMSMEndGrowNow(NSString *key) {
     if (!keep) return;
     [gSMGrowing removeObjectForKey:key];
     NSHashTable *held = objc_getAssociatedObject(keep, &kSMHeldKey);
+    MSBDGenieCut(keep);
     [keep removeFromSuperview];
     for (UIView *v in held.allObjects) v.alpha = 1.0;
     [CATransaction flush];
@@ -2579,11 +2659,13 @@ static void DMSMFlyToDock(NSString *key) {
     [box addSubview:cardPic];
     if (barPic) { barPic.frame = CGRectOffset(barR, -full.origin.x, -full.origin.y); [box addSubview:barPic]; }
     [root addSubview:box];
+    if (gSMMinPictures[key]) { NSHashTable *way = [NSHashTable weakObjectsHashTable]; [way addObject:box]; objc_setAssociatedObject(gSMMinPictures[key], &kSMMinBoxKey, way, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }   // (brought back while it still goes in: this one ends there)
     CGFloat cardAlpha = card.alpha;
     card.alpha = 0.0;   // (out of sight while Stage Manager's own transition runs; given back once it is over)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (card.alpha < 0.01) card.alpha = cardAlpha > 0.01 ? cardAlpha : 1.0; });
     NSString *bundle = DMSMKeyBundle(key);
-    UIView *icon = DMSMDockIconViewFor(bundle), *dock = icon ? nil : DMSMDockViewForTarget();
+    UIScreen *on = card.window.screen ?: [UIScreen mainScreen];   // (its own display's Dock)
+    UIView *icon = DMSMDockIconViewOn(bundle, on), *dock = icon ? nil : DMSMDockViewOn(on);
     CGRect target = CGRectNull;   // (Dock window coordinates are the screen's, as root's)
     if (icon) target = [icon convertRect:icon.bounds toView:nil];
     else if (dock) { CGRect d = [dock convertRect:dock.bounds toView:nil]; target = CGRectMake(CGRectGetMidX(d) - 34.0, CGRectGetMidY(d) - 34.0, 68.0, 68.0); }
@@ -2593,6 +2675,7 @@ static void DMSMFlyToDock(NSString *key) {
         [UIView animateWithDuration:0.25 animations:^{ box.alpha = 0.0; } completion:^(BOOL f) { [box removeFromSuperview]; }];
         return;
     }
+    if (MSBDGenieIn(box, target, DMSMDockSideIn(root), root, ^(BOOL f) { [box removeFromSuperview]; })) return;   // (the Genie Effect: MSBDGenie.h)
     CGFloat scale = MIN(target.size.width / MAX(full.size.width, 1.0), target.size.height / MAX(full.size.height, 1.0));
     CGPoint to = CGPointMake(CGRectGetMidX(target), CGRectGetMidY(target));
     [UIView animateKeyframesWithDuration:0.36 delay:0 options:UIViewKeyframeAnimationOptionCalculationModeCubic animations:^{
@@ -2602,6 +2685,38 @@ static void DMSMFlyToDock(NSString *key) {
         }];
         [UIView addKeyframeWithRelativeStartTime:0.6 relativeDuration:0.4 animations:^{ box.alpha = 0.0; }];
     } completion:^(BOOL f) { [box removeFromSuperview]; }];
+}
+// The desktop's last window goes Home (DMSMWindowActionAs), and iPadOS shrinks it into its icon with a zoom of its own. Where the Genie goes it is drawn
+// into the Dock here: its picture under the Dock in the Dock's own window (the switcher's goes out of sight with the Home Screen), the card itself out of
+// sight, and the Home Screen is asked for without that zoom (YES: gSMHomeQuiet). A picture is kept for the way back as for any other window. Anything
+// missing, that switch of iPadOS's too: NO, iPadOS's own zoom, nothing changed. (Debug /tmp/msb-geniehome-zoom: the zoom beside it, as before.)
+__attribute__((noinline)) static BOOL DMSMFlyHomeAsGenie(NSString *key) {
+    UIView *card = MSBDGenieReady() && DMSMHomeCanBeQuiet() ? DMSMCardFor(key) : nil, *root = card && !card.hidden ? DMSMScreenRootOf(card) : nil;
+    UIWindow *under = root && (!card.window.screen || card.window.screen == [UIScreen mainScreen]) ? DMSMDockWindowForPictures() : nil;
+    NSString *what = nil;
+    CGRect target = under ? DMDockTargetFor(DMSMKeyBundle(key), &what) : CGRectNull;
+    if (CGRectIsNull(target)) return NO;
+    UIView *bar = objc_getAssociatedObject(card, kSMBarKey);
+    BOOL withBar = bar && !bar.hidden && bar.alpha > 0.01;
+    CGRect cardR = [card convertRect:card.bounds toView:root], barR = withBar ? [bar convertRect:bar.bounds toView:root] : CGRectZero, full = withBar ? CGRectUnion(cardR, barR) : cardR;
+    UIView *cardPic = [card snapshotViewAfterScreenUpdates:NO], *barPic = withBar ? [bar snapshotViewAfterScreenUpdates:NO] : nil;
+    if (!cardPic) return NO;
+    UIView *box = [[UIView alloc] initWithFrame:full];
+    box.userInteractionEnabled = NO;
+    cardPic.frame = CGRectOffset(cardR, -full.origin.x, -full.origin.y);
+    [box addSubview:cardPic];
+    if (barPic) { barPic.frame = CGRectOffset(barR, -full.origin.x, -full.origin.y); [box addSubview:barPic]; }
+    [under insertSubview:box atIndex:0];
+    if (!MSBDGenieIn(box, target, DMSMDockSideIn(root), under, ^(BOOL f) { [box removeFromSuperview]; })) { [box removeFromSuperview]; return NO; }
+    DMSMKeepMinPicture(key, card, withBar ? bar : nil, cardR, barR, full, root);
+    if (gSMMinPictures[key]) { NSHashTable *way = [NSHashTable weakObjectsHashTable]; [way addObject:box]; objc_setAssociatedObject(gSMMinPictures[key], &kSMMinBoxKey, way, OBJC_ASSOCIATION_RETAIN_NONATOMIC); }   // (as DMSMFlyToDock's)
+    CGFloat cardAlpha = card.alpha, barAlpha = bar.alpha;
+    card.alpha = 0.0; if (withBar) bar.alpha = 0.0;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (card.alpha < 0.01) card.alpha = cardAlpha > 0.01 ? cardAlpha : 1.0; if (withBar && bar.alpha < 0.01) bar.alpha = barAlpha; });
+    [CATransaction flush];   // (on screen before the Home's own transition is)
+    DM_FEATURE_MARK("sm-genie-home");
+    DMLog([NSString stringWithFormat:@"[smengine] minimize %@: the desktop's last window, into %@ as a Genie while the Home Screen comes", DMSMKeyText(key), what ?: @"the Dock"]);
+    return !DMTestFlag("/tmp/msb-geniehome-zoom");
 }
 MSBD_STAGE_MODULE_SHARED BOOL DMSMWindowActionAs(NSString *key, NSString *name, BOOL users);
 MSBD_STAGE_MODULE_SHARED BOOL DMSMWindowAction(NSString *key, NSString *name) { return DMSMWindowActionAs(key, name, YES); }   // (the user's: lights, menus, Force Quit)
@@ -2697,7 +2812,9 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMWindowActionAs(NSString *key, NSString *name, 
         DMSMEndGrowNow(wk);   // (minimized during its restore: the grow ends first, as in DMSMFlyToDock -- the Home's own animation takes the window as it is shown)
         DMSMSetMinimized(wk, YES);
         DMLog([NSString stringWithFormat:@"[smengine] %@: the desktop's last window minimized -- the Home Screen", DMSMKeyText(wk)]);
+        gSMHomeQuiet = DMSMFlyHomeAsGenie(wk);
         DMSMGoHomeForReal(@"the desktop's last window minimized");   // (a real Home: the Home rule keeps windows on screen, this one goes -- SMHome.h)
+        gSMHomeQuiet = NO;
         return YES;
     }
     // The TV desktop's last window (1.8.6): closed by taking its stage out the way the App Switcher closes one window (-[SBMainSwitcherController

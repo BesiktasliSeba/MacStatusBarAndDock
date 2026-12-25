@@ -1,10 +1,13 @@
 #!/bin/bash
-# test-pointercarry.sh: the pointer's life in the pointer program on iPadOS 15 (common/PointerCarry.h; 1.9.4, 459), and copies with one thing broken, which must fail.
+# test-pointercarry.sh: the pointer's life in the pointer program on iPadOS 15 (common/PointerCarry.h; 1.9.4, 459), what SpringBoard does when that program
+# ends (XCarryWatch, cut out of statusbar/Ext15Carry.h), and copies with one thing broken, which must fail. PC_X=<file>: another Ext15Carry.h.
 cd "$(dirname "$0")" || exit 1
-D=${PC_D:-../common}
+D=${PC_D:-../common}; X=${PC_X:-../statusbar/Ext15Carry.h}
 W=$(mktemp -d); trap 'rm -rf "${W:?}"' EXIT
 build() { clang -fobjc-arc -O1 -Wall -Wextra -Wno-missing-field-initializers -Wno-unused-function -I"$1" -framework Foundation -o "$1/t" test-pointercarry.m 2> "$1/cc" && [ ! -s "$1/cc" ] || { cat "$1/cc"; return 1; }; }
-bad=0; mkdir "$W/new" "$W/m"; cp "$D/PointerCross.h" "$D/PointerCarry.h" "$W/new/"; cp "$D/PointerCross.h" "$W/m/"
+watch() { awk '/^static double gCarryFellAt;/ {print} /^static BOOL XCarryWatch\(void\) \{/ {f=1} f {print} f && /^}/ {exit}' "$1"; }
+bad=0; mkdir "$W/new" "$W/m"; cp "$D/PointerCross.h" "$D/PointerCarry.h" "$D/CrashReports.h" "$W/new/"; cp "$D/PointerCross.h" "$D/CrashReports.h" "$W/m/"
+watch "$X" > "$W/new/watch.inc"; cp "$W/new/watch.inc" "$W/m/"
 build "$W/new" || { echo "FAIL  did not build without warnings"; exit 1; }
 "$W/new/t" || bad=1
 echo "-- made-to-fail copies (each must fail)"
@@ -33,5 +36,13 @@ mtf "places in whole points"             's/at\.x \* 16, 16, 2/floor(at.x) * 16,
 mtf "stays held when the display goes"   's/MSBDCarryToPad \| MSBDCarryLanded : lands/0 : lands/'
 mtf "still landing when the display goes" 's/: lands \? MSBDCarryLanded : 0;/: 0;/'
 mtf "still landing when the iPad turns"  's/return lands \? MSBDCarryLanded : 0; \}/return 0; }/'
+mtf "an end counts however long ago the last one was (1.9.5)" 's/return 1 \+ \(falls > 0 .*$/return (void)lastAt, (void)now, (void)lastCrashed, falls + 1;/'
+mtf "a crash long ago is no crash"       's/\(lastCrashed \|\| now/((lastCrashed \&\& 0) || now/'
+mtf "ends without a report never count"  's/now - lastAt < MSBD_CARRY_APART\)/(now - lastAt < MSBD_CARRY_APART \&\& 0))/'
+cp "$D/PointerCarry.h" "$W/m/"
+sed 's/gCarryFellAt - 5, gCarryFellAt + 60/0, now/' "$W/new/watch.inc" > "$W/m/watch.inc"
+if cmp -s "$W/new/watch.inc" "$W/m/watch.inc"; then echo "FAIL  copy 'any old report counts' changed nothing"; bad=1
+elif ! build "$W/m" > /dev/null; then echo "FAIL  copy 'any old report counts' did not build"; bad=1
+elif "$W/m/t" > "$W/m/out"; then echo "FAIL  copy 'any old report counts' passes"; bad=1; else echo "ok    any old report counts: caught"; fi
 [ $bad = 0 ] && echo "PASS  test-pointercarry (all)" || echo "FAIL  test-pointercarry (all)"
 exit $bad

@@ -34,7 +34,7 @@ __attribute__((unused)) static inline void MSHookMessageEx(Class _c, SEL _s, IMP
 #include "../common/StandardRenderer.h"
 #include "../common/MemoryPressure.h"
 #include "../common/BatteryMenu.h"
-#include "../common/ChargeEstimate.h"         // (Show Time Until Full, 1.8.9.6: Jikan's estimator, GPL-3.0, ported by Poyrik -- see its notice)
+#include "../common/ChargeEstimate.h"         // (the time until full, 1.8.9.6: Jikan's estimator, GPL-3.0, ported by Poyrik -- see its notice)
 #include "../common/ChargeEstimateTarget.h"
 #include <mach/mach_time.h>
 #include "../common/BatteryInside.h"
@@ -71,6 +71,7 @@ static void DMBattOpenControlCenter(UIButton *btn);
 static void DMBattMenuGone(NSString *why);
 static void DMBattCCLight(BOOL lit);
 __attribute__((noinline)) static void DMAirPodsMenuGone(NSString *why);
+MSBD_INTERNAL void MSBDIdleWakeAll(void);   // (MSBDCoreInit.x: the timers look at once and keep their full pace)
 static void DMLAMenuGone(NSString *why);
 
 // ---- Local inline bridges to MSBDCoreInternal.h ----
@@ -1541,7 +1542,7 @@ static BOOL DMWiFiTrigger(NSString *cmd) {
 //  - a Control Center icon left of the clock (two switches, a Mac's; DMBattCCLayout) opens Control Center, as a click on the status icons does.
 // Off: the battery is iOS's again (a click on it opens Control Center; a finger's tap there does nothing, as on a stock iPad) and there is no icon.
 // The pull from the top-right edge opens Control Center either way (a system gesture, not the bar's). The menu, in a Mac's order: Battery with the
-// level; the time until full while charging (Show Time Until Full, 1.8.9.6, below); the power source; what the Charge Limit's job does now, or why iPad is not charging on the adapter (1.8.8.1: DMBattWhyRead); Low Power
+// level; the time until full while charging (1.8.9.6, below); the power source; what the Charge Limit's job does now, or why iPad is not charging on the adapter (1.8.8.1: DMBattWhyRead); Low Power
 // Mode, iPadOS's own, switched as Control Center's toggle switches it
 // (DMBattSetLowPower); our battery settings -- Charge Limit and Charge to Full Now where the job is installed (common/ChargeLimit.h), Sleep Guard's
 // state (common/SleepGuard.h) --; Battery Settings….
@@ -1845,7 +1846,7 @@ static int DMBattOBC(void) {
     if (info) CFRelease(info);
     return obc;
 }
-static void DMBattEstSeen(DMBattInfo b);   // (Show Time Until Full: this note's reading, below; nothing read again)
+static void DMBattEstSeen(DMBattInfo b);   // (the time until full: this note's reading, below; nothing read again)
 // The power sources changed (DMBattApplyPref's note, Battery Menu on): the stamps, from DMBattNow's read, the current too only where it can give
 // a reason (read from the battery service, not charging, under 95 %, no hold of the job's); nothing more read off the adapter.
 static void DMBattWhyNote(void) {
@@ -2005,18 +2006,21 @@ static void DMBattOpenSettings(NSString *group, NSString *why) { DMOpenURL(MSBDB
 @end
 
 // ---- the menu ----
-// ---- Show Time Until Full (1.8.9.6; contributed by Poyrik, pull request #25; the estimate is Jikan's, common/ChargeEstimate.h): while the iPad charges
+// ---- The time until full (1.8.9.6; contributed by Poyrik, pull request #25; the estimate is Jikan's, common/ChargeEstimate.h): while the iPad charges
 // toward its target (common/ChargeEstimateTarget.h: 100%, or the Charge Limit it charges to), each whole percent is timed on a clock that keeps
 // counting while the iPad sleeps (DMBattEstClock) and learned into a history kept in our own folder (MSBD_EST_PATH: never a preferences domain), and
 // the menu adds up what is left, at its top: under Battery and the level, above the power source, where a Mac's battery menu shows its time until
 // fully charged (macOS 15's ControlCenter Battery strings, Apple's Mac User Guide). Plugged in and not gaining (1.9.1: no charge going in for 3
 // minutes, or the level falling; iPadOS's charging flag alone reads 1 then): one plain "Not Charging" line in that place until the level really
 // rises, and the job's "Charging to 80%" left out under it; a shorter pause keeps the percent under way timed, a fall is never learned
-// (common/ChargeEstimate.h MSBDEstObserve). A hold, a reason why the iPad is not charging, or the target reached: no line, and the watch starts
-// over. On unless switched off (on by default, as on a Mac; MSBD_EST_KEY, read with Battery Menu's own switch: DMBattApplyPref; Battery Menu off
-// = this off too); off, nothing is timed, read or written. Its state lives on the main queue only; the file is read and written on its own queue,
+// (common/ChargeEstimate.h MSBDEstObserve). No time to say yet: "Calculating Time Until Full…", never an empty place (1.9.5.2). A hold, a reason why the iPad is not charging, or the target reached: no line, and the watch starts
+// over. A part of the battery menu with no switch of its own (1.9.5.2, KT 24 Dec: built in, as on a Mac): on with Battery Menu (DMBattApplyPref); the
+// switch it had until then counts for nothing; what was stored for it is not read and stays as it is, so 1.9.5 put back finds the choice. After a
+// crash in it the crash guard keeps it off as a piece (MSBD_EST_PIECE, tools/crashmap-rules.txt) until Turn Back On or the next install
+// (macsettings/sshtoggled/main.m PiecesBackAtInstall).
+// Off, nothing is timed, read or written. Its state lives on the main queue only; the file is read and written on its own queue,
 // from a copy made on the main queue.
-#define MSBD_EST_KEY "batteryTimeUntilFull"
+#define MSBD_EST_PIECE "batteryTimeUntilFull"   // (the crash guard's name for it; until 1.9.5 also the switch's key)
 #define MSBD_EST_PATH "/var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/ChargeEstimateHistory.plist"
 static BOOL gBattEstOn = NO, gBattEstLoaded = NO;   // (main queue)
 static unsigned gBattEstGen = 0;                    // (moves on at each switch: a read of the file that comes back late is dropped)
@@ -2065,14 +2069,17 @@ static void DMBattEstSave(void) {   // (main: the history as it is now, written 
         [d writeToFile:@MSBD_EST_PATH atomically:YES];
     });
 }
-// The switch (any thread, the constructor too): the state changes on the main queue only; the file is read there after, never in the constructor.
-static void DMBattEstApplyPref(BOOL on) {
+// With Battery Menu (any thread, the constructor too): the state changes on the main queue only; the file is read there after, never in the constructor.
+static void DMBattEstApplyPref(BOOL menuOn) {
     dispatch_async(dispatch_get_main_queue(), ^{
+        static int skipped = -1;   // (read once per SpringBoard, as the loaders read the crash guard's list)
+        if (skipped < 0) skipped = MSBDCrashSkipped(MSBD_EST_PIECE) ? 1 : 0;
+        BOOL on = menuOn && !skipped;
         if (on == gBattEstOn) return;
         gBattEstOn = on; gBattEstLoaded = NO; gBattEstGen++;
         MSBDEstTrackerReset(&gBattEstTrack);
         memset(&gBattEst, 0, sizeof gBattEst);
-        DMLog([NSString stringWithFormat:@"[battmenu] Show Time Until Full %@", on ? @"on" : @"off"]);
+        DMLog([NSString stringWithFormat:@"[battmenu] the time until full %@", on ? @"on" : @"off"]);
         if (on) DMBattEstLoad();
         DMBattMenuChanged();
     });
@@ -2089,7 +2096,7 @@ static double DMBattEstLive(DMBattInfo b, int *gain) {
     BOOL cur = (DMBattReadKey(s, @"InstantAmperage", NO, &amp) && amp != 0) || DMBattReadKey(s, @"Amperage", NO, &amp);
     if (cur) *gain = MSBDEstGain(1, amp, b.charging);
     if (!cur || amp <= 0) return NAN;
-    BOOL raw = DMBattReadKey(s, @"AppleRawMaxCapacity", NO, &rawMax) && rawMax > 0 && DMBattReadKey(s, @"AppleRawCurrentCapacity", NO, &rawCur);
+    BOOL raw = DMBattReadKey(s, @"AppleRawMaxCapacity", NO, &rawMax) && rawMax > 0 && DMBattReadKey(s, @"AppleRawCurrentCapacity", NO, &rawCur) && rawCur < rawMax;   // (at its raw full with the level shown below 100: by the level)
     if (!raw) {
         if (!DMBattReadKey(s, @"DesignCapacity", NO, &rawMax) || rawMax <= 0) return NAN;
         rawCur = (int)lround(rawMax * b.percent / 100.0);
@@ -2115,7 +2122,7 @@ static void DMBattEstSeen(DMBattInfo b) {
 #endif
     DMBattEstFeed(b, DMBattEstTarget(b, word, kMSBDWhyNone), MSBDEstGain(0, 0, b.charging), NAN);
 }
-// The estimate's place with the menu built (common/ChargeEstimateTarget.h MSBDEstSlotLine: the time until the target, "Not Charging", or none),
+// The estimate's place with the menu built (common/ChargeEstimateTarget.h MSBDEstSlotLine: the time until the target, "Calculating…", "Not Charging", or none),
 // this reading fed to the watch first; the current read only while the place is open.
 static int DMBattEstSlot(DMBattInfo b, int target, char *buf, size_t n) {
     if (!gBattEstOn || !gBattEstLoaded) return kMSBDEstSlotNone;
@@ -2143,7 +2150,7 @@ static NSArray *DMBattMenuItems(NSString **signatureOut) {
     MSBDBattWhyIn why = DMBattWhyRead(b);
     char line[96] = "", after[96] = "", est[96] = "";
     int whyNow = MSBDBattWhyDecide(why);
-    // Show Time Until Full (1.8.9.6): at the top, right under Battery and the level, above the power source (a Mac's place for it); "Not Charging"
+    // The time until full (1.8.9.6): at the top, right under Battery and the level, above the power source (a Mac's place for it); "Not Charging"
     // there while plugged in and not gaining (1.9.1), and then no "Charging to 80%" under it (MSBDEstJobLineStays); none while held, for a reason,
     // or at the target
     int target = DMBattEstTarget(b, word, whyNow);
@@ -2153,7 +2160,7 @@ static NSArray *DMBattMenuItems(NSString **signatureOut) {
     [sig appendFormat:@"%d%s|%s|", job, line, after];
     if (slot != kMSBDEstSlotNone) {
         DM_FEATURE_MARK("battery-time-until-full");
-        [items insertObject:[[DMBattInfoRow alloc] initWithText:@(est)] atIndex:1];   // ("1 hour 20 minutes until 100%", "45 minutes until 80%", "Not Charging")
+        [items insertObject:[[DMBattInfoRow alloc] initWithText:@(est)] atIndex:1];   // ("1 hour 20 minutes until 100%", "45 minutes until 80%", "Calculating Time Until Full…", "Not Charging")
     }
     [sig appendFormat:@"e%s|", est];
     if (DMBattLPMHow(NULL, NULL) != kDMBattLPMNone) {
@@ -2966,14 +2973,7 @@ static MSBDBattRightSide DMBattCCLayout(UIView *fg, BOOL rtl, CGFloat clockEdge,
 
 // ---- the switch (StatusBar.x DMLoadPrefs) ----
 static void DMBattApplyPref(BOOL on) {
-    {   // Show Time Until Full (1.8.9.6): on unless switched off, updaters too (common/ChargeEstimateTarget.h MSBDEstSwitchOn), and only with
-        // Battery Menu on (read at every settings change, before the line below)
-        CFPropertyListRef v = CFPreferencesCopyValue(CFSTR(MSBD_EST_KEY), MSB_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        BOOL isBool = v && CFGetTypeID(v) == CFBooleanGetTypeID();
-        BOOL est = on && MSBDEstSwitchOn(isBool, isBool && CFBooleanGetValue(v));
-        if (v) CFRelease(v);
-        DMBattEstApplyPref(est);
-    }
+    DMBattEstApplyPref(on);   // (the time until full: a part of the battery menu, 1.9.5.2)
     if (on == gBattMenuOn) return;
     gBattMenuOn = on;
     DMLog([NSString stringWithFormat:@"[battmenu] Battery Menu %@", on ? @"on: the battery opens its menu, the Control Center icon shows" : @"off: the battery opens Control Center"]);
@@ -6741,8 +6741,11 @@ static NSAttributedString *DMAboutVirtualizationNote(void) {
     NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new]; ps.alignment = NSTextAlignmentCenter;   // (centered, like the two lines above it)
     NSMutableAttributedString *a = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
         NSFontAttributeName: [UIFont systemFontOfSize:11.0], NSForegroundColorAttributeName: [UIColor secondaryLabelColor], NSParagraphStyleAttributeName: ps}];
-    [a addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://getutm.app"] range:[text rangeOfString:@"UTM"]];
-    [a addAttribute:NSLinkAttributeName value:[NSURL URLWithString:@"https://github.com/nfzerox/VirtualMacOniPad"] range:[text rangeOfString:@"VirtualMac"]];
+    NSDictionary<NSString *, NSString *> *links = @{@"UTM": @"https://getutm.app", @"VirtualMac": @"https://github.com/nfzerox/VirtualMacOniPad"};
+    for (NSString *name in links) {
+        NSRange at = [text rangeOfString:name];
+        if (at.location != NSNotFound) [a addAttribute:NSLinkAttributeName value:[NSURL URLWithString:links[name]] range:at];   // (a sentence that writes the name otherwise: no link, never an exception)
+    }
     return a;
 }
 // Each entry is @[label, value]; entries with no value are left out. Labels as macOS writes its own ("Serial number"); the model is the window's
@@ -8254,6 +8257,7 @@ static BOOL DMMixAudioOn(void) {
 // change or a short gap doesn't make it blink, and never while a menu is open. If the controller can't be reached, it stays shown as before.
 // The flag alone decides the title (common/AudioTitle.h, 1.7.8): a session the list calls playing may make no sound -- a muted preview in
 // Spotify's home feed showed the title on the A12Z, flag 0 -- and the list decides only where the flag gives no answer.
+#include "../common/IdlePulse.h"   // (the slack of a look at rest: MSBD_IDLE_SLACK)
 #include "../common/AudioTitle.h"
 static BOOL gAudioTabShown = NO;
 // Which apps are playing, straight from the same controller: "PlayingSessionsDescriptionAttribute" (that is the constant's real string -- the
@@ -8363,7 +8367,7 @@ static void DMAudioWatchEvents(void) {
     NSString *died = DMCCTFrameworkString(cel, "AVSystemController_ServerConnectionDiedNotification");   // (the media server restarted: asked again at once)
     NSString *nowPlaying = DMCCTFrameworkString("/System/Library/PrivateFrameworks/MediaRemote.framework/MediaRemote",
                                                 "kMRMediaRemoteNowPlayingApplicationIsPlayingDidChangeNotification");   // (the media app's play / pause, as an extra cue)
-    void (^ask)(NSNotification *) = ^(NSNotification *n) { gDMAudioEventAt = CACurrentMediaTime(); gDMAudioCheckNow = YES; };
+    void (^ask)(NSNotification *) = ^(NSNotification *n) { gDMAudioEventAt = CACurrentMediaTime(); gDMAudioCheckNow = YES; MSBDIdleWakeAll(); };
     for (NSString *name in @[playing ?: @"", died ?: @"", nowPlaying ?: @""])
         if (name.length) [[NSNotificationCenter defaultCenter] addObserverForName:name object:nil queue:[NSOperationQueue mainQueue] usingBlock:ask];
     gDMAudioEvents = playing.length > 0;
@@ -8377,7 +8381,7 @@ static void DMWatchAudioPlaying(void) {
     static dispatch_queue_t queue;
     CFTimeInterval now = CACurrentMediaTime();
     double every = MSBDAudioNextRead(gDMAudioEvents, gDMAudioLastFlag, gDMAudioLastListed, gAudioTabShown, gOverlay != nil);
-    if ((now - lastCheck < every && !gDMAudioCheckNow) || asking) return;
+    if ((now - lastCheck < every - MSBD_IDLE_SLACK && !gDMAudioCheckNow) || asking) return;
     gDMAudioCheckNow = NO;
     CFTimeInterval prevRead = lastCheck;   // (for MSBDAudioStartMissed: a notification since the read before this one)
     BOOL quietPace = every > 1.0;

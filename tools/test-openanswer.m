@@ -20,6 +20,8 @@ static NSMutableSet<NSString *> *gRunning; static BOOL gNoLookup, gNilForNone;  
 - (NSArray *)processesForBundleIdentifier:(NSString *)b { return [gRunning containsObject:b] ? @[b] : gNilForNone ? nil : @[]; }
 @end
 
+static BOOL gEnding;   // (the app was quit a moment ago: its process is still there, and ends)
+static BOOL MSBDMemoryLaunchWaits(NSString *b) { (void)b; return gEnding; }
 #include "oa-real.inc"
 #if !OA_NEW
 static BOOL DMAnswerOpenOnceRunning(id block, NSString *bundleID) { (void)bundleID; return DMCallCompletion(block); }   // (the code before: answered at once)
@@ -45,6 +47,9 @@ int main(void) {
         Spin(0.8);
         Check(gAnswers == 1 && gYes, @"  ... answered once, YES: the requester is told the app opened");
         Check(gAt >= 0.3 && gAt < 0.7, [NSString stringWithFormat:@"  ... as soon as it runs (%.2f s; it started after 0.35 s)", gAt]);
+        gEnding = YES; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ gEnding = NO; });
+        t = Open(@"runs", -1); BOOL dying = gAnswers > 0; Spin(0.8);
+        Check(t && !dying && gAnswers == 1 && gYes && gAt >= 0.3 && gAt < 0.7, [NSString stringWithFormat:@"an app whose quit still ends: not answered for the process that goes, once after it (%.2f s)", gAt]);
         t = Open(@"held", -1);
         Spin(2.0);
         BOOL early = gAnswers > 0;

@@ -62,6 +62,9 @@ static void ReadYours(int token) {
 // key's modifier flags while it is held. The old path (-[UIApplication sendEvent:] with a UIPhysicalKeyboardEvent) only ever saw them on iPadOS 16:
 // on the M1's iPadOS 15 SpringBoard received Globe + Option / Control only as presses, so the volume never moved (30 Sep; its debug log stayed empty).
 static void DMGlobeVolumeStep(float step) { [[%c(AVSystemController) sharedAVSystemController] changeVolumeBy:step forCategory:@"Audio/Video"]; }
+// (functions of their own: the crash guard passes the hooks that call them over, tools/crashmap-rules.txt, not these)
+static BOOL DMGlobeVolumePress(UIPress *p) __attribute__((noinline));
+static void DMGlobeVolumeRelease(UIPress *p) __attribute__((noinline));
 static BOOL DMGlobeVolumePress(UIPress *p) {
     UIKey *key = p.key;
     BOOL chord = key && ((unsigned long long)key.modifierFlags & GLOBE_FLAG) && (key.keyCode == OPTION_KEYCODE || key.keyCode == CONTROL_KEYCODE);

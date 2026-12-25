@@ -347,11 +347,13 @@ MSBD_INTERNAL id MSBDLegCore_DMSMItemFor(id stage, NSString *key, id *attrsOut);
 MSBD_INTERNAL void MSBDLegCore_DMSMFitHiddenStages(id onScreen, NSDictionary<NSString *, NSString *> *layouts, NSDictionary<NSString *, NSDictionary *> *places);
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMSetFullScreenInStage(NSString *key, BOOL front);
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMAttrsFullScreen(id attrs);
+MSBD_INTERNAL BOOL MSBDLegCore_DMSMPreZoomHas(NSString *key);
 MSBD_INTERNAL NSString *MSBDLegCore_DMSMFullScreenBundle(void);
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMFrontIsFullScreen(void);
 MSBD_INTERNAL void MSBDLegCore_DMSMBarsForEnvironment(long long mode);
 MSBD_INTERNAL NSArray<NSString *> *MSBDLegCore_DMSMWindowKeys(void);
 MSBD_INTERNAL id MSBDLegCore_DMSMWorkingStage(void);
+MSBD_INTERNAL id MSBDLegCore_DMSMIPadStageShown(void);
 MSBD_INTERNAL NSDictionary<NSString *, NSValue *> *MSBDLegCore_DMSMOpenWindowFrames(void);
 MSBD_INTERNAL CGRect MSBDLegCore_DMSMUsableAreaForIdentity(id identity, CGSize *screenOut);
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMApplyLayouts(NSDictionary<NSString *, NSString *> *keyToLayout);
@@ -652,11 +654,13 @@ MSBD_INTERNAL void MSBDLegCore_DMKeepCoveredByHand(UIView *v);
 #define DMSMFitHiddenStages MSBDLegCore_DMSMFitHiddenStages
 #define DMSMSetFullScreenInStage MSBDLegCore_DMSMSetFullScreenInStage
 #define DMSMAttrsFullScreen MSBDLegCore_DMSMAttrsFullScreen
+#define DMSMPreZoomHas MSBDLegCore_DMSMPreZoomHas
 #define DMSMFullScreenBundle MSBDLegCore_DMSMFullScreenBundle
 #define DMSMFrontIsFullScreen MSBDLegCore_DMSMFrontIsFullScreen
 #define DMSMBarsForEnvironment MSBDLegCore_DMSMBarsForEnvironment
 #define DMSMWindowKeys MSBDLegCore_DMSMWindowKeys
 #define DMSMWorkingStage MSBDLegCore_DMSMWorkingStage
+#define DMSMIPadStageShown MSBDLegCore_DMSMIPadStageShown
 #define DMSMOpenWindowFrames MSBDLegCore_DMSMOpenWindowFrames
 #define DMSMUsableAreaForIdentity MSBDLegCore_DMSMUsableAreaForIdentity
 #define DMSMApplyLayouts MSBDLegCore_DMSMApplyLayouts

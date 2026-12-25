@@ -78,7 +78,8 @@ static NSData *ASMIconPNG(void) {   // (made once: it was encoded for every menu
 @property (nonatomic, copy) NSString *bundleIdentifierToLaunch;
 @end
 static NSString * const kASMShortcutType = @"com.besiktasliseba.appsizemenu.size";
-static NSString * const kASMTitlePrefix = @"App Size: ";
+#include "../common/ShownWords.h"
+static NSString *ASMTitleFormat(void) { return @"App Size: %@"; }   // (made and known again by one format, wherever the size stands in it)
 
 // The row is one of the icon's shortcut items, first in the menu (2026-09-25). It used to be appended through
 // -_contextMenuInteraction:overrideSuggestedActionsForConfiguration:, which runs and returns the row, but whose result the Home Screen menu
@@ -103,7 +104,7 @@ static NSString * const kASMTitlePrefix = @"App Size: ";
     if (!sizeText || !itemClass) return orig;
     SBSApplicationShortcutItem *item = [[itemClass alloc] init];
     item.type = kASMShortcutType;
-    item.localizedTitle = [kASMTitlePrefix stringByAppendingString:sizeText];
+    item.localizedTitle = [ASMTitleFormat() stringByReplacingOccurrencesOfString:@"%@" withString:sizeText];
     item.bundleIdentifierToLaunch = bundleID;
     NSData *png = ASMIconPNG();
     if (png && iconClass) item.icon = [[iconClass alloc] initWithImageData:png dataType:0 isTemplate:1];
@@ -117,7 +118,7 @@ static NSString * const kASMTitlePrefix = @"App Size: ";
 %hook UIAction
 - (UIMenuElementAttributes)attributes {
     UIMenuElementAttributes attrs = %orig;
-    if ([self.title hasPrefix:kASMTitlePrefix]) attrs |= UIMenuElementAttributesDisabled;
+    if (MSBDMadeFrom(ASMTitleFormat(), self.title)) attrs |= UIMenuElementAttributesDisabled;
     return attrs;
 }
 %end

@@ -1,6 +1,6 @@
 #!/bin/bash
 # FEATURE: tv-desktop-sm
-# Mac test of our desktop on an external display with the Stage Manager engine, iPadOS 16 to 18 (1.9.4: statusbar/SceneDesktop.h, DisplayDesk.h):
+# Mac test of our desktop on an external display with the Stage Manager or the Zetsu engine, iPadOS 16 to 18 (1.9.4, 1.9.5.2: statusbar/SceneDesktop.h, DisplayDesk.h):
 #  1. the rules (common/SceneDesktopRule.h) as compiled: when it is there, the levels, what a press is for, clicks and drags of the desktop.
 #  2. the wiring, by text: one table with two displays behind it, no window, hook or timer without one, the touches, keys and scrolls let through and
 #     decided in one place, everything given back when the display goes, the crash guard's piece, the switch off by default.
@@ -50,6 +50,14 @@ sites() {   # $1: a copy of the files
   [ "$(grep -c '^static const MSBDDeskDisplay kSceneDesk = {' "$S")" = 1 ] && [ "$(grep -c '^static const MSBDDeskDisplay kExt15Desk = {' "$d/Ext15OwnWindows.h")" = 1 ]; site "one table, filled in by the iPadOS 15 desktop and by Stage Manager's" $?
   ! grep -nE '(MSBExt15OwnWindow|MSBExt15Desk|MSBExt15IsTVView|MSBExt15AskedOnTV|gTVRoot|gTVWindow)' "$d/MSBDDesktopDisplay.h" "$d/MSBDNativeWindowDisplay.h" | grep -v '^[^:]*:[0-9]*: *//' | grep -q .; site "the shared files name neither of the two" $?
   [ "$(grep -c '^#include "SceneDesktop.h"' "$R")" = 1 ] && ! grep -qE 'addSubview:|setFrame:.*[Ss]witcher|insertSubview:' <(grep -iE 'switcher|stage' "$S"); site "nothing of ours goes into the stage or into SpringBoard's windows" $?
+  # the engine: one table, asked nowhere beside it
+  B=$(awk '/^\/\/ ---- the engine on that display ----$/{f=1} /^\/\/ ---- its windows ----$/{f=0} f' "$S"); has '{ "Stage Manager", SDStageRuns, SDAreaOf, SDSwitcherTakes, SDStageFronts, SDSwitcherUp, SDStageUsed };' && has 'return DMSMEngine();' && has '@[DMSMFrontWindowKey() ?: @""]' && has 'DMBarFrontSwitcherOn(s, &env, &stage) && env == 2;' \
+    && has 'DMSMUsableAreaForIdentity(identity, NULL)' && has 'DMBarFrontInUseUser(identity, why);' \
+    && ! awk '/^\/\/ ---- the engine on that display ----$/{f=1} /^\/\/ ---- its windows ----$/{f=0} !f' "$S" | grep -vE '^ *//' | grep -qE 'DMSMEngine\(|DMActiveEngine\(|DMSMFrontWindowKey|DMBarFrontInUse|DMBarFrontSwitcherOn|DMSMUsableAreaForIdentity|DMSMIdentityOfScreen'; site "the engine there answers in one table, and nothing else in the file asks an engine" $?
+  has '{ "Zetsu", SDZetsuRuns, SDAreaOf, SDSwitcherTakes, SDZetsuFronts, SDSwitcherUp, NULL };' && has 'return DMActiveEngine() == DMEngineZetsu;' && has '@[SDSwitcherShows(s), SDSwitcherShows([UIScreen mainScreen]), DMTopStageBundle() ?: @""]' && has '&& env == 3 ? DMSMNewestKeyIn(shown)' && ! has 'DMFrontApp' && ! has 'DMActiveApp' \
+    && has 'kSDEngines[] = { &kSDStageManager, &kSDZetsu };' && grep -qF 'if (gSDEngine->used) gSDEngine->used(s, why);' "$S" && grep -qF 'c.deskEngine = MSBDDispDeskEngine(c.osMajor, c.smEngine, DMActiveEngine() == DMEngineZetsu);' "$R"; site "Zetsu answers too: the app each screen shows by its own switcher, its top window, never SpringBoard's front app; the switch is offered with the same engines" $?
+  B=$(fn "$S" 'MSBD_INTERNAL void MSBDSceneDeskSync('); before 'const SDEngine *engine = SDEngineNow();' 'MSBDSceneDeskWanted(&f)' && has '&& gSDEngine == engine) {' && has 'SDUp(want, engine, why);' && B=$(fn "$S" 'static void SDDown(') && has 'gSDEngine = NULL;'; site "another engine: that desktop goes and comes up with the new one's answers" $?
+  grep -qF 'MSBDSceneDeskSoon(@"the engine changed"); });' "$d/MSBDWindowCore.x"; site "an engine that is known only later (a quick respring, its own late start) brings that desktop up by itself" $?
   # nothing without a display
   B=$(fn "$S" 'static void SDUp('); before 'SDLayer(@"desktop"' 'gMSBDDeskOn = &kSceneDesk;' && before 'gMSBDDeskOn = &kSceneDesk;' 'SDHookKeys();' && [ "$(grep -c 'SDHookKeys();' "$S")" = 1 ] && [ "$(grep -c 'gMSBDDeskOn = &kSceneDesk;' "$S")" = 1 ] \
     && ! grep -qE 'NSTimer|CADisplayLink|dispatch_source_create|addObserver' "$S"; site "no window, no hook and no timer of its own before a display asks for it" $?
@@ -118,7 +126,7 @@ sites() {   # $1: a copy of the files
   grep -qF 'MSBD_DISP_TEXT_DEFAULT_OFF' "$d/DisplayRows.h" && grep -qF 'strcmp(key, "desktopIcons") == 0) { if (value) *value = 0; return 1; }' "$d/cDisplayPrefs.h"; site "off until switched on for that display" $?
   return $bad
 }
-FILES="SceneDesktop.h DisplayDesk.h Ext15OwnWindows.h Ext15Desktop.m MSBDDesktopDisplay.h MSBDNativeWindowDisplay.h MSBDNativeWindowFinder.m MSBDInputRouter.x MSBDDisplayRegistry.m MSBDWindowState.x StatusBar.x DisplayPrefs.h MSBDStagePlacement.x"
+FILES="SceneDesktop.h DisplayDesk.h Ext15OwnWindows.h Ext15Desktop.m MSBDDesktopDisplay.h MSBDNativeWindowDisplay.h MSBDNativeWindowFinder.m MSBDInputRouter.x MSBDDisplayRegistry.m MSBDWindowState.x MSBDWindowCore.x StatusBar.x DisplayPrefs.h MSBDStagePlacement.x"
 set1() { mkdir -p "$1"; local f; for f in $FILES; do ln "$W/src/$f" "$1/$f"; done; ln "$W/src/crashmap-rules.txt" "$W/src/DisplayRows.h" "$W/src/FocusLock.h" "$W/src/cDisplayPrefs.h" "$1/"; }
 mkdir "$W/src"; for f in $FILES; do cp "../statusbar/$f" "$W/src/" 2>/dev/null || { echo "FAIL  statusbar/$f is missing"; exit 1; }; done
 cp crashmap-rules.txt ../common/DisplayRows.h ../common/FocusLock.h "$W/src/"; cp ../common/DisplayPrefs.h "$W/src/cDisplayPrefs.h"
@@ -129,6 +137,11 @@ mut() {   # <name> <file> <perl substitution>
   if cmp -s "$W/src/$2" "$d/$2"; then echo "FAIL  made to fail: $1 changed nothing"; fails=$((fails+1)); return; fi
   if (QUIET=1; sites "$d"); then echo "FAIL  made to fail: $1 is not caught"; fails=$((fails+1)); else echo "PASS  made to fail: $1"; fi
 }
+mut engine-asked-beside-the-table SceneDesktop.h 's/BOOL cover = gSDEngine->switcherUp\(s\);/long long env = 0; id stage = nil; BOOL cover = DMBarFrontSwitcherOn(s, &env, &stage) && env == 2;/'
+mut zetsu-left-out SceneDesktop.h 's/ = \{ &kSDStageManager, &kSDZetsu \};/ = { &kSDStageManager };/'
+mut zetsu-asks-the-front-app SceneDesktop.h 's/DMTopStageBundle\(\) \?: @""\]/[DMActiveApp() bundleIdentifier] ?: \@""]/'
+mut late-engine-without-a-desktop MSBDWindowCore.x 's/ MSBDSceneDeskSoon\(\@"the engine changed"\);//'
+mut old-engines-answers-kept SceneDesktop.h 's/ && gSDEngine == engine\) \{/) {/'
 mut hook-before-a-display SceneDesktop.h 's/static BOOL SDSkipped\(void\)/static void SDEarly(void) { SDHookKeys(); }\nstatic BOOL SDSkipped(void)/'
 mut windows-lost-with-the-display SceneDesktop.h 's/    MSBDDisplayWinsToIPad\(why\);\n//'
 mut keyboard-kept SceneDesktop.h 's/(MSBDDisplayDesktopDown\(why\);\n)    SDKeys\(NO\);\n/$1/'

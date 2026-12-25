@@ -193,6 +193,7 @@ typedef BOOL (*MSBDStageShowHandlesCardFn)(UIView *);
 #define gPrewarmQuitSet (*MSBDWin_gPrewarmQuitSet_ref())
 #define gKeepCoveredInFront (*MSBDWin_gKeepCoveredInFront_ref())
 #define gKeepFgFlood (*MSBDWin_gKeepFgFlood_ref())
+#define gLibraryTransitionHooked (*MSBDWin_gLibraryTransitionHooked_ref())
 #define gLightMagnify (*MSBDWin_gLightMagnify_ref())
 #define gLightTapStays (*MSBDWin_gLightTapStays_ref())
 #define gSSHActive (*MSBDWin_gSSHActive_ref())
@@ -444,6 +445,7 @@ extern MSBD_INTERNAL id (**MSBDLeg_o_ZGAddBlock_ref(void))(id, SEL, NSString *, 
 MSBD_INTERNAL void MSBDWindowCoreMainHooksInit(void);
 MSBD_INTERNAL void MSBDWin_EngineMedusaInit(void);
 MSBD_INTERNAL void MSBDWin_EngineDockTurnInit(void);
+MSBD_INTERNAL void MSBDWin_SceneFollowInit(void);
 MSBD_INTERNAL void MSBDWin_WindowingOffInit(void);
 MSBD_INTERNAL void MSBDWin_SceneMonitorGuardInit(void);
 MSBD_INTERNAL BOOL MSBDWin_DMAerialBuildTested(void);
@@ -499,6 +501,7 @@ extern MSBD_INTERNAL BOOL (*MSBDWin_gHomeMinimizes_ref(void));
 extern MSBD_INTERNAL NSMutableArray<NSString *> * __strong (*MSBDWin_gPrewarmQuitSet_ref(void));
 extern MSBD_INTERNAL BOOL (*MSBDWin_gKeepCoveredInFront_ref(void));
 extern MSBD_INTERNAL NSMutableDictionary<NSString *, NSMutableArray *> * __strong (*MSBDWin_gKeepFgFlood_ref(void));
+extern MSBD_INTERNAL BOOL (*MSBDWin_gLibraryTransitionHooked_ref(void));
 extern MSBD_INTERNAL BOOL (*MSBDWin_gLightMagnify_ref(void));
 extern MSBD_INTERNAL BOOL (*MSBDWin_gLightTapStays_ref(void));
 extern MSBD_INTERNAL BOOL (*MSBDWin_gSSHActive_ref(void));

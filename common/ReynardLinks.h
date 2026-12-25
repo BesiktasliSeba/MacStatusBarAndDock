@@ -122,7 +122,7 @@ static inline NSDictionary *MSBDRLRecordFrom(id p) {
     if ((o != nil) != (c != nil)) return nil;
     if (o && (!MSBDRLParse(o, NULL) || !MSBDRLClaimsWeb(c) || ![MSBDRLVersionOf(c) ?: @"" isEqual:MSBDRLVersionOf(o) ?: @""])) return nil;
     if ([p[@"on"] boolValue] && !o) return nil;
-    for (NSString *k in @[@"registered", @"found", @"tries", @"missingSince"]) if (p[k] && ![p[k] isKindOfClass:[NSNumber class]]) return nil;
+    for (NSString *k in @[@"registered", @"found", @"tries", @"missingSince", @"user"]) if (p[k] && ![p[k] isKindOfClass:[NSNumber class]]) return nil;
     if (p[@"note"] && ![p[@"note"] isKindOfClass:[NSString class]]) return nil;
     return p;
 }
@@ -153,7 +153,7 @@ static inline MSBDRLNeed MSBDRLNeedFor(NSDictionary *rec, NSData *installed, dou
         if (since <= 0) return MSBDRLLookNow;   // (the tool writes down when)
         return now - since >= kMSBDReynardLinksGoneAfter || now < since ? MSBDRLLookNow : MSBDRLLookLater;
     }
-    if (rec[@"missingSince"] || ![rec[@"registered"] boolValue]) return MSBDRLLookNow;
+    if (rec[@"missingSince"] || ![rec[@"registered"] boolValue] || !rec[@"user"]) return MSBDRLLookNow;   // (no "user": a record from before 1.9.5.2)
     return [installed isEqual:rec[@"claims"]] ? MSBDRLNothing : MSBDRLLookNow;
 }
 

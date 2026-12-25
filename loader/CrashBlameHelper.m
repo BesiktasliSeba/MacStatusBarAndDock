@@ -45,7 +45,7 @@ __attribute__((visibility("default"))) int MSBDCrashCauseClass(const char *cause
     @autoreleasepool {
         if (out && n) out[0] = 0;
         NSString *c = cause ? [NSString stringWithUTF8String:cause] : nil;
-        if (!c.length || !out || !n || [c containsString:@"(that class is in "]) return 0;
+        if (!c.length || !out || !n || [c containsString:@MSBD_CAUSE_CLASS_MARK]) return 0;
         NSString *lib = MSBDCauseClassLibrary(c);
         if (!lib.length) return 0;
         MSBDHelperCopy(out, n, MSBDCauseWithLibrary(c, lib));

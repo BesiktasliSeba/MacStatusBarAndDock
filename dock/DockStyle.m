@@ -517,6 +517,8 @@ void DMDockStyleWiden(UIView *platter, CGFloat left, CGFloat right) {
         [CATransaction commit];
         CGPathRelease(top);
     }];
+    extern void DMDockColorFill(UIView *platter);
+    [UIView performWithoutAnimation:^{ DMDockColorFill(platter); }];   // (Dock Background's colour, 1.9.5.2: exactly as wide)
 }
 #endif
 // Every magnification frame (Dock.x dm_apply): the reflections follow the icons' scale.

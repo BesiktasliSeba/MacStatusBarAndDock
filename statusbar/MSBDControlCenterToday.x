@@ -1228,6 +1228,7 @@ static void DMStockCCTiles(BOOL shown) {
 %hook SBControlCenterController
 - (void)_willPresent {
     %orig;
+    MSBDIdleWakeAll();
     if (!gCCWindowSeen) DMLog(@"[cc] Control Center presented (controller): its state is asked from now on");
     gCCWindowSeen = YES;
     DMBattCCLight(YES);   // (our menu bar's Control Center icon lit while it is open: BatteryMenu.h)
@@ -1244,6 +1245,7 @@ static void DMStockCCTiles(BOOL shown) {
 %hook SBControlCenterController
 - (void)_didDismiss {
     %orig;
+    MSBDIdleWakeAll();
     DMBattCCLight(NO);
 }
 %end
@@ -4008,7 +4010,7 @@ static NSArray<DMCCTTile *> *DMCCTTilesOf(int role) { NSMutableArray *a = [NSMut
     else if (self.onDetails) self.onDetails();
 }
 - (NSString *)accessibilityLabel { return _title.text; }
-- (NSString *)accessibilityValue { return _line.text.length ? (_on && ![_line.text isEqualToString:@"On"] ? [NSString stringWithFormat:@"On, %@", _line.text] : _line.text) : nil; }
+- (NSString *)accessibilityValue { return _line.text.length ? (_on && _kind == kMSBDCCTRowWiFi ? [NSString stringWithFormat:@"On, %@", _line.text] : _line.text) : nil; }
 - (UIAccessibilityTraits)accessibilityTraits { return UIAccessibilityTraitButton | (_usable ? 0 : UIAccessibilityTraitNotEnabled); }
 - (NSString *)accessibilityHint { return [NSString stringWithFormat:@"Switches %@ on or off.", _title.text]; }
 - (BOOL)accessibilityActivate { if (!_usable || !self.onToggle) return NO; self.onToggle(); return YES; }
@@ -4881,6 +4883,7 @@ static BOOL DMCCTDebugTrigger(NSString *cmd) {
 // Included once by StatusBar.x, after CCPanel.h (its verdict's writer, the style's reader, DMCCPRTL, DMCCPLockedNow).
 #include "../common/CCLayout.h"     // (the insets, the panel, its top row and the dots beside it -- plain C, tools/test-cclayout.sh)
 #include "../common/CCMacCheck.h"   // (the verdict's record: MSBD_CC_CHECK_KEY)
+#include "../common/IdlePulse.h"   // (the slack of a look at rest: MSBD_IDLE_SLACK)
 #include "../common/CC18MacLayout.h" // (the Mac panel's own layout of tiles, 1.8.1 item 1)
 #include "../common/Diag.h"
 
@@ -6997,7 +7000,7 @@ static void DMTNWatchInit(void) {
 static void DMTNTick(void) {   // (the Today watcher, while the panel is open)
     static CFTimeInterval last = 0;
     CFTimeInterval now = CACurrentMediaTime();
-    if (now - last < 2.0) return;   // (a change is copied at once by DMTNChanged; this is the safety net)
+    if (now - last < 2.0 - MSBD_IDLE_SLACK) return;   // (a change is copied at once by DMTNChanged; this is the safety net)
     last = now;
     gTNDirty = NO;
     DMTNFetch();

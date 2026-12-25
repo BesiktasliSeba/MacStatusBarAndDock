@@ -14,7 +14,9 @@
 // A crash report can be written a moment after the new SpringBoard started, so the loader looks once more when it is 8 s old. That look switches off
 // what helps this SpringBoard at once (step 1, step 1b). The whole tweak it leaves to the next start (1.9.5): it is loaded here already, and up to
 // 1.9.4 the safe mode was stored though SpringBoard went on well, so the tweak was gone at some later respring, days after the crash, without a word.
-// The mark stays, so one more crash switches it off at the next start, before any part loads: the same start that found it off up to 1.9.4.
+// The mark stays, so one more crash in this start's first minute switches it off at the next start, before any part loads: the same start that found
+// it off up to 1.9.4. A start that lasts longer, or a restart of the iPad, ends the row as it always did, and what the look had found goes with it:
+// starts that crash early and starts that last over a minute in turn are no loop here (up to 1.9.4 such a row was stopped at its 4th or 5th start).
 // An update starts clean (1.9.5, layout/DEBIAN/postinst): the mark goes, so a version that repairs a crash is not judged by the crashes of the one before.
 // Only crashes that point at us count (2026-09-26): each report is judged once by MacCrashBlame.dylib (common/CrashBlame.h, loader/CrashBlameHelper.m;
 // Foundation's JSON reader, which the plain-C loader cannot use itself) and the verdict is kept in MSBD_GUARD_VERDICTS. A crash in another tweak's
@@ -53,7 +55,9 @@
 #include <fcntl.h>
 #include <sys/file.h>
 #include "VersionGate.h"
+#include "CauseMark.h"
 #include "RecentSwitchNote.h"
+#include "CrashReports.h"   // (MSBDCrashReportTime)
 
 #ifndef MSBD_GUARD_FILE   // (overridable for the Mac test)
 #define MSBD_GUARD_FILE "/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashGuard.txt"     // written by SpringBoard (mobile)
@@ -285,7 +289,7 @@ static pthread_mutex_t gMSBDGuardClassLock = PTHREAD_MUTEX_INITIALIZER;
 static inline int MSBDGuardClassAsked(const char *causeLine) {   // (its first part names a class, and no library yet)
     char first[MSBD_GUARD_CAUSE_MAX];
     strlcpy(first, causeLine ? causeLine : "", sizeof first); first[strcspn(first, "\t")] = 0;
-    return (strstr(first, "-[") || strstr(first, "+[")) && !strstr(first, "(that class is in ");
+    return (strstr(first, "-[") || strstr(first, "+[")) && !strstr(first, MSBD_CAUSE_CLASS_MARK);
 }
 static inline void MSBDGuardClassNote(const char *name, const char *causeLine) {
     if (!MSBDGuardClassAsked(causeLine)) return;
@@ -358,8 +362,12 @@ static inline int MSBDGuardReportPid(const char *path) {
 // start's time, the SpringBoard that ended just before that start. Its crash is not one, whatever second its report names (1.8.7.5, review of
 // round 2): SpringBoard is often back within the second of its crash, so its report names the start's own second (and one named when it was
 // written, late, a later second). Only that SpringBoard's reports are told apart, by their pid; a report that cannot be told is one, as before.
+// Nor one later than now (a minute's grace, for a clock put right by a few seconds in a loop): with the iPad's clock ahead once, a crash of that time
+// has its name and its file hours or days from now, and after the clock was put right it counted as a fresh one in every row until that day came.
+#define MSBD_GUARD_AHEAD 60   // (s)
 static inline int MSBDGuardFrom(const char *name, const char *path, long t, long since, int prev) {
     if (t < since) return 0;
+    if (t > (long)time(NULL) + MSBD_GUARD_AHEAD) { MSBDGuardLog("report %s: a crash later than now, of a clock that ran ahead -- not counted", name); return 0; }
     if (prev > 0 && MSBDGuardReportPid(path) == prev) { MSBDGuardLog("report %s: the crash of SpringBoard %d, which ended before %ld -- not counted from then", name, prev, since); return 0; }
     return 1;
 }
@@ -375,15 +383,9 @@ static inline void MSBDGuardTallyRow(long since, int prev, int *S, int *W, int *
     struct dirent *e;
     while (d && (e = readdir(d))) {
         if (strncmp(e->d_name, "SpringBoard-", 12) != 0 || !strstr(e->d_name, ".ips")) continue;   // (not SpringBoard.cpu_resource-... and the like)
-        struct tm tm; memset(&tm, 0, sizeof(tm));
-        long t = 0;
         char p[512]; struct stat st;
         snprintf(p, sizeof(p), "%s/%s", MSBD_GUARD_REPORTS, e->d_name);
-        long mtime = stat(p, &st) == 0 ? (long)st.st_mtime : 0;
-        if (sscanf(e->d_name + 12, "%4d-%2d-%2d-%2d%2d%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) == 6) {
-            tm.tm_year -= 1900; tm.tm_mon -= 1; tm.tm_isdst = -1;
-            t = (long)mktime(&tm);
-        } else t = mtime;
+        long mtime = stat(p, &st) == 0 ? (long)st.st_mtime : 0, t = MSBDCrashReportTime(e->d_name + 12, mtime);
         if (!MSBDGuardFrom(e->d_name, p, t, since, prev)) continue;
         int v = MSBDGuardVerdictOf(e->d_name, p, mtime, t);
         if (v == kMSBDGuardPending) continue;
@@ -623,6 +625,36 @@ static inline int MSBDGuardRecentCount(long since) {
     if (f) fclose(f);
     return n;
 }
+// A further step in the same row writes a new record: the switches an earlier step turned off stay off, so the new record names them too, as "earlier
+// <domain> <key> <title>" lines (after 1.9.5). Before, only the last step was named: after Turn Back On those switches were off and nothing said so.
+// Two rows are turned ON by a step (Status Bar Style's stock bar, Turn Off Traffic Lights): "earlieron <domain> <key> <title>".
+static inline void MSBDGuardKeepEarlier(const char *record, char *out, size_t n) {
+    int lk = MSBDGuardFileLock(record, 0);
+    FILE *f = record && out ? fopen(record, "r") : NULL;
+    char line[512];
+    int start = 1;
+    while (f && fgets(line, sizeof(line), f)) {
+        int whole = start, at = 0, on = 0;
+        char kind[16], d[128], k[128], keep[400];
+        start = strchr(line, '\n') != NULL;   // (whole lines only)
+        if (!whole || sscanf(line, "%15s %127s %127s %n", kind, d, k, &at) < 3 || !at) continue;
+        char *title = line + at;
+        title[strcspn(title, "\r\n")] = 0;
+        if (!strcmp(kind, "feature")) {   // ("feature <domain> <key> <value> <title>|<where>")
+            int v = 0;
+            if (sscanf(title, "%d %n", &on, &v) < 1) continue;
+            title += v; title[strcspn(title, "|")] = 0;
+        } else if (!strcmp(kind, "earlieron")) on = 1;
+        else if (strcmp(kind, "switch") != 0 && strcmp(kind, "earlier") != 0) continue;
+        snprintf(keep, sizeof(keep), "%s %s %s ", on ? "earlieron" : "earlier", d, k);
+        if (strstr(out, keep)) continue;
+        size_t l = strlen(out);
+        if (l + strlen(keep) + strlen(title) + 2 > n) break;   // (never half a line)
+        snprintf(out + l, n - l, "%s%s\n", keep, title);
+    }
+    if (f) fclose(f);
+    MSBDGuardFileUnlock(lk);
+}
 static inline int MSBDGuardEvaluate(MSBDGuardState *s) {
     int action;
     char switches[1536] = "";
@@ -676,6 +708,7 @@ static inline int MSBDGuardEvaluate(MSBDGuardState *s) {
     // (step 1, 1.8.7.5, audit L104 of 1.8.7.2: a part step 1b stopped loading in an earlier row stays skipped under this note too, so its record
     //  names it: the footer says so and Turn Back On stays; before, the record had the switches only and the part was off with nothing saying so)
     if (action == 1) { MSBDStepList kept; MSBDStepReadList(&kept); MSBDStepRecordKept(&kept, kept.count, NULL, switches, sizeof(switches)); }
+    if (s->stage == 1) MSBDGuardKeepEarlier(MSBD_GUARD_RECORD, switches, sizeof(switches));   // (what the step before turned off stays named)
     s->stage = action == 1 || action == MSBD_GUARD_ACTION_FEATURE ? 1 : 2;
     s->ta = (long)time(NULL); s->fakes = 0; s->wfakes = 0;
     s->prev = gMSBDGuardAtStart ? gMSBDGuardPrevPid : 0;   // (at a start, the crash just acted on can share its second: MSBDGuardFrom; at the look it is 8 s old)
@@ -702,20 +735,33 @@ static inline void MSBDGuardSave(MSBDGuardState *s) {
 // most 3 SpringBoard starts that ran 10 s (a "ran" line each, added by the notice) and at most 6 loads in all (a "load" line each, added here: an
 // sbreload on the iPad 2 is two starts, so it must not use up the budget, while a notice that crashed early still could not come back again and
 // again). The notice adds "shown" when it appears. With no record this is one failed open of a file.
+// An update installed while the whole tweak is off (1.9.5.2): it stays off, on purpose, but nobody was told, so the update looked as if it had broken
+// everything. The first start of another version than the record's ("build"), with the tweak off, adds "update <version> <time>", and the notice counts
+// from that line again: 7 days, 3 starts, 6 loads, one alert, which says that the update did not turn it on (CrashExplain.h). A switch or a part
+// turned off (steps 1 and 1b) says nothing new: the rest runs.
 static inline void MSBDGuardNoticeLoad(void) {
     void *h = dlopen(MSBD_GUARD_NOTICE_LIB, RTLD_LAZY | RTLD_NOLOAD);
     if (h) { dlclose(h); return; }   // (the other loader loaded it already)
     int lk = MSBDGuardFileLock(MSBD_GUARD_RECORD, 0);   // (the count read and the "load" line added under one lock)
     FILE *f = fopen(MSBD_GUARD_RECORD, "r");
     if (!f) { MSBDGuardFileUnlock(lk); return; }
-    char line[512]; int shown = 0, loads = 0, ran = 0; long t = 0;
+    char line[512], build[64] = ""; int shown = 0, loads = 0, ran = 0, action = 0, at = 0; long t = 0;
     while (fgets(line, sizeof(line), f)) {
         if (strncmp(line, "shown", 5) == 0) shown = 1;
+        else if (strncmp(line, "action ", 7) == 0) action = atoi(line + 7);
+        else if (strncmp(line, "build ", 6) == 0) sscanf(line + 6, "%63s", build);
+        else if (strncmp(line, "update ", 7) == 0 && sscanf(line + 7, "%63s %n", build, &at) == 1) { shown = loads = ran = 0; t = atol(line + 7 + at); }
         else if (strncmp(line, "load ", 5) == 0) loads++;
         else if (strncmp(line, "ran ", 4) == 0) ran++;
         else if (strncmp(line, "time ", 5) == 0) t = atol(line + 5);
     }
     fclose(f);
+    if (t && (action == 2 || action == 3) && build[0] && strcmp(build, MSBD_BUILD_VERSION) != 0 && strcmp(MSBD_BUILD_VERSION, "unknown") != 0 && !MSBDGateWanted()
+        && (f = fopen(MSBD_GUARD_RECORD, "a"))) {
+        fprintf(f, "update %s %ld\n", MSBD_BUILD_VERSION, (long)time(NULL)); fclose(f);
+        MSBDGuardLog("first start of %s with the tweak off since %s: the notice comes once more", MSBD_BUILD_VERSION, build);
+        shown = loads = ran = 0; t = (long)time(NULL);
+    }
     long age = (long)time(NULL) - t;
     if (shown || ran >= 3 || loads >= 6 || !t || age < 0 || age > 7 * 86400) { MSBDGuardFileUnlock(lk); return; }
     if ((f = fopen(MSBD_GUARD_RECORD, "a"))) { fprintf(f, "load %ld\n", (long)time(NULL)); fclose(f); }
@@ -769,6 +815,11 @@ static inline void MSBDCrashGuardStart(void) {
     long now = (long)time(NULL);
     int prev = early ? s.pid : 0;   // (the SpringBoard before this one: MSBDGuardState.prev)
     if (!early) { s.t0 = now; s.stage = 0; s.ta = 0; s.fakes = 0; s.next = 0; s.prev = 0; s.wfakes = 0; }
+    // (a mark whose times are later than now: the clock ran ahead when it was written and was put right since. No crash is ever later than such a time,
+    //  or than now, MSBDGuardFrom, so this row counted none and never ended. It goes on from this start: the crash just before it is one of the row,
+    //  t0 - 30, but not one after the step, as everywhere)
+    if (early && s.t0 > now + MSBD_GUARD_AHEAD) { MSBDGuardLog("the mark's row began at %ld, later than now: it goes on from this start", s.t0); s.t0 = now; }
+    if (early && s.ta > now + MSBD_GUARD_AHEAD) { s.ta = now; s.prev = prev;   MSBDGuardLog("... and so does its last step"); }
     if (early && s.stage == 1 && s.next) { s.ta = now; s.next = 0; s.prev = prev; MSBDGuardLog("what the last 8 s look set is in force from this start: crashes count from it (not the crash of SpringBoard %d, before it)", prev); }   // (L103, above)
     if (MSBDGuardFake()) { s.fakes++; early = 1; }
     int fake = MSBDGuardFakeReport();   // (test builds: a crash report from a file, counted only if it points at us; 1.8.7.7: weak if not pinned)

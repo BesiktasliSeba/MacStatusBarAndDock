@@ -71,8 +71,8 @@ def code(paths):
         for n, s in literals(text):
             if "MacDock" not in s:
                 continue
-            if s == "MacDock" or "/" in s or FILE_NAME.fullmatch(s):
-                continue   # (the line's name, a file or a path)
+            if s in ("MacDock", "lineMacDock") or "/" in s or FILE_NAME.fullmatch(s):
+                continue   # (the line's name, its old settings key, a file or a path)
             if NOT_SHOWN.search(lines[n - 1]):
                 continue   # (a log line, a focus-lock reason)
             bad.append("%s:%d: %s" % (p, n, s))

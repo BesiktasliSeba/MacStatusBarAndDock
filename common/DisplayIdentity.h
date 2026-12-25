@@ -93,6 +93,7 @@ static inline NSDictionary<NSString *, NSString *> *MSBDDispRelinkMap(NSDictiona
         if (!ids || !MSBDDispKeyValid(d.UTF8String)) continue;
         for (NSString *i in ids) {
             if (![i isKindOfClass:[NSString class]] || ![i hasPrefix:@"u-"] || !MSBDDispKeyValid(i.UTF8String) || [i isEqualToString:d]) continue;
+            if (MSBDDispEdidOther(d.UTF8String, i.UTF8String)) continue;   // (another TV that an earlier version took for this one)
             if (map[i] && ![map[i] isEqualToString:d]) [twice addObject:i];
             map[i] = d;
         }

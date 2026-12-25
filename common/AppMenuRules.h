@@ -12,9 +12,15 @@
 // Edit is ours (statusbar's Edit menu: Undo, Redo, Cut, Copy, Paste, Select All, Find): the app's Edit commands that ours already has are left
 // out, the others are added under ours (MSBDAppMenuOursHas). Our Go and Window menus stay ours: the app's Window commands (tabs, windows) go in
 // "Tabs" for a browser, else in "Window" items of View.
+//
+// An app that is not in English (556): its titles say nothing to rules 2 and 3, so its commands are sorted by what they are first -- the menu the
+// app put them in, their action's name (code is written in English everywhere) and Apple's standard shortcuts: MSBDAppMenuForIn, at the end.
 #pragma once
 #import <Foundation/Foundation.h>
+#include "AppleWords.h"
 
+// (Keys, not shown words: the app's process sends them and SpringBoard's compares them, each in its own language. They stay as they are; a
+//  translation goes where the bar draws a title.)
 // The app menus' titles, in the bar's order (after the app's name; File before our Edit, the rest after it and before our Go and Window).
 #define kMSBDAppMenuFile      @"File"
 #define kMSBDAppMenuEdit      @"Edit"
@@ -121,7 +127,7 @@ static inline BOOL MSBDAMHas(NSString *s, NSArray<NSString *> *words) {
     return NO;
 }
 
-// 3. By the command's title (English; an app in another language keeps its titles and they mostly land in Actions -- the menus still work).
+// 3. By the command's title (English; an app in another language is sorted by MSBDAppMenuForIn below, which reads the action's name by these rules).
 static inline NSString *MSBDAppMenuForTitle(NSString *title) {
     NSString *s = MSBDAppMenuNorm(title);
     if (!s.length) return nil;
@@ -176,8 +182,9 @@ static inline BOOL MSBDAppMenuOursHasHint(NSString *hint) {
 // 2. Curated maps: an app whose shortcuts are known (Safari, our Calculator), by its command's action (selector name) first, then its title. nil:
 //    not in the map.
 static inline NSString *MSBDAppMenuCurated(NSString *bundle, NSString *action, NSString *title) {
-    if (MSBD_CALC_VIEW_MENU && [bundle isEqualToString:kMSBDCalculatorBundle]) {   // (its shortcuts all send kbdCmd:, told apart by title)
+    if (MSBD_CALC_VIEW_MENU && [bundle isEqualToString:kMSBDCalculatorBundle]) {   // (its modes send kbdView:; kbdCmd: by title is a Calculator from before that)
         NSString *s = MSBDAppMenuNorm(title);
+        if ([action isEqualToString:@"kbdView:"]) return kMSBDAppMenuView;   // (its modes' own action, whatever their titles say)
         if ([[action lowercaseString] isEqualToString:@"kbdcmd:"] && [@[@"basic", @"scientific", @"programmer", @"rpn mode", @"show paper tape"] containsObject:s])
             return kMSBDAppMenuView;
         return nil;
@@ -216,6 +223,84 @@ static inline NSString *MSBDAppMenuFor(NSString *bundle, NSString *menuID, NSStr
     m = MSBDAppMenuCurated(bundle, action, title);
     if (m) return m;
     m = MSBDAppMenuForTitle(title);
+    return m ?: kMSBDAppMenuActions;
+}
+
+// ---- an app in another language (556) ----
+// words: Apple's own words for these commands in the app's language, from iPadOS's table (appbridge/AppMenus.h, MABMenuAppleWords): keys "undo",
+// "redo", "cut", "copy", "paste", "select all", "find", "delete", "clear", each a list. nil: the app is in English, and every function here is the
+// one above, unchanged.
+//
+// An action's name as words, as a title would say it: "openNewTabKeyPressed:" is "open new tab", "handleToggleSidebar:" "toggle sidebar". What only
+// says how a command arrives (handle, key, pressed, command, menu...) is dropped at both ends, never the last word left.
+static inline NSString *MSBDAppMenuActionWords(NSString *action) {
+    NSString *a = [action componentsSeparatedByString:@":"].firstObject ?: @"";
+    NSMutableArray<NSString *> *w = [NSMutableArray array];
+    NSMutableString *cur = [NSMutableString string];
+    NSCharacterSet *up = [NSCharacterSet uppercaseLetterCharacterSet], *letters = [NSCharacterSet letterCharacterSet];
+    for (NSUInteger i = 0; i <= a.length; i++) {
+        unichar c = i < a.length ? [a characterAtIndex:i] : 0;
+        BOOL letter = c && [letters characterIsMember:c];
+        // (a new word at a capital after a small letter, and at the last capital of a row of them: "showURLBar" is show, url, bar)
+        BOOL starts = letter && [up characterIsMember:c] && cur.length
+            && (![up characterIsMember:[a characterAtIndex:i - 1]] || (i + 1 < a.length && [letters characterIsMember:[a characterAtIndex:i + 1]] && ![up characterIsMember:[a characterAtIndex:i + 1]]));
+        if ((!letter || starts) && cur.length) { [w addObject:[cur lowercaseString]]; [cur setString:@""]; }
+        if (letter) [cur appendFormat:@"%C", c];
+    }
+    NSSet *before = [NSSet setWithArray:@[@"handle", @"perform", @"did", @"do", @"on", @"kb", @"kbd", @"key", @"keyboard", @"cmd", @"command", @"menu", @"trigger",
+                                          @"execute", @"invoke", @"user", @"tap", @"tapped", @"press", @"pressed", @"action", @"navigate", @"shortcut"]];
+    NSSet *after = [NSSet setWithArray:@[@"key", @"pressed", @"press", @"cmd", @"command", @"action", @"shortcut", @"keyboard", @"menu", @"item", @"button", @"tapped",
+                                         @"from", @"with", @"sender", @"event", @"selected"]];
+    while (w.count > 1 && [before containsObject:w[0]]) [w removeObjectAtIndex:0];
+    while (w.count > 1 && [after containsObject:w.lastObject]) [w removeLastObject];
+    return [w componentsJoinedByString:@" "];
+}
+// The menu of a shortcut every Mac and iPad app uses for the same thing (Apple's list; Command-R and Command-T are not: Mail replies with one, Pages
+// shows the fonts with the other). nil: not one of them.
+static inline NSString *MSBDAppMenuForHint(NSString *hint) {
+    if (!hint.length) return nil;
+    if ([@[@"⌘N", @"⌘O", @"⌘W", @"⌘S", @"⇧⌘S", @"⌘P"] containsObject:hint]) return kMSBDAppMenuFile;
+    if (MSBDAppMenuOursHasHint(hint) || [@[@"⌘G", @"⇧⌘G"] containsObject:hint]) return kMSBDAppMenuEdit;
+    if ([@[@"⌘B", @"⌘I", @"⌘U"] containsObject:hint]) return kMSBDAppMenuFormat;
+    if ([@[@"⌘+", @"⌘=", @"⌘-"] containsObject:hint]) return kMSBDAppMenuView;
+    if ([@[@"⌘[", @"⌘]"] containsObject:hint]) return kMSBDAppMenuHistory;
+    if ([@[@"⌃⇥", @"⌃⇧⇥"] containsObject:hint]) return kMSBDAppMenuTabs;
+    return nil;
+}
+// Safari's own two menus are not among Apple's standard ones (SFBrowserMenuProvider, the same on iPadOS 15.6.1 and 18.5).
+static inline NSString *MSBDAppMenuForSafariMenuID(NSString *bundle, NSString *menuID) {
+    if (![bundle isEqualToString:@"com.apple.mobilesafari"]) return nil;
+    return [menuID isEqualToString:@"HistoryMenu"] ? kMSBDAppMenuHistory : [menuID isEqualToString:@"BookmarksMenu"] ? kMSBDAppMenuBookmarks : nil;
+}
+// A destructive command: by its title as above, by its action's name, or by Apple's words for Delete and Clear at an end of its title (Safari's
+// "Delete Tab Group" is closeTabGroupKeyPressed, so the action alone is not enough).
+static inline BOOL MSBDAppMenuDestructiveIn(NSDictionary<NSString *, NSArray<NSString *> *> *words, NSString *action, NSString *title) {
+    if (MSBDAppMenuDestructive(title)) return YES;
+    if (!words) return NO;
+    if (MSBDAMHas(MSBDAppMenuActionWords(action), @[@"delete", @"clear", @"erase", @"remove"])) return YES;
+    for (NSString *k in @[@"delete", @"clear"]) for (NSString *w in words[k]) if (MSBDAWStartsOrEnds(title, w)) return YES;
+    return NO;
+}
+// What our Edit menu has already: by its title as above, or by Apple's words (Undo and Redo also with what they undo: "Undo Typing").
+static inline BOOL MSBDAppMenuOursHasIn(NSDictionary<NSString *, NSArray<NSString *> *> *words, NSString *title) {
+    if (MSBDAppMenuOursHas(title)) return YES;
+    for (NSString *k in @[@"undo", @"redo", @"cut", @"copy", @"paste", @"select all", @"find"]) for (NSString *w in words[k]) {
+        if ([MSBDAWBare(title) isEqualToString:MSBDAWBare(w)]) return YES;
+        if (([k isEqualToString:@"undo"] || [k isEqualToString:@"redo"]) && MSBDAWStartsOrEnds(title, w)) return YES;
+    }
+    return NO;
+}
+// The menu a command goes in, whatever language the app is in: its menu's identifier, its action's name by the rules for titles, its title (many
+// apps keep some titles in English), its shortcut; else Actions.
+static inline NSString *MSBDAppMenuForIn(NSDictionary<NSString *, NSArray<NSString *> *> *words, NSString *bundle, NSString *menuID, NSString *action, NSString *title, NSString *hint) {
+    if (!words) return MSBDAppMenuFor(bundle, menuID, action, title);
+    NSString *m = MSBDAppMenuForMenuID(menuID) ?: MSBDAppMenuForSafariMenuID(bundle, menuID);
+    if ([m isEqualToString:kMSBDAppMenuEdit] && MSBDAppMenuDestructiveIn(words, action, title)) return kMSBDAppMenuActions;
+    if (m) return m;
+    if ([@[@"toggleBoldface:", @"toggleItalics:", @"toggleUnderline:"] containsObject:action ?: @""]) return kMSBDAppMenuFormat;   // (UIKit's own three: "toggle" alone is View)
+    NSString *byName = MSBDAppMenuActionWords(action);
+    m = MSBDAppMenuCurated(bundle, action, byName) ?: MSBDAppMenuForTitle(byName) ?: MSBDAppMenuCurated(bundle, action, title) ?: MSBDAppMenuForTitle(title) ?: MSBDAppMenuForHint(hint);
+    if ([m isEqualToString:kMSBDAppMenuEdit] && MSBDAppMenuDestructiveIn(words, action, title)) return kMSBDAppMenuActions;
     return m ?: kMSBDAppMenuActions;
 }
 

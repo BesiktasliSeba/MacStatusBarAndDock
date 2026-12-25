@@ -18,9 +18,9 @@ SW_NEW='static BOOL DMStartupLockScreenDressed(UIView *fg) {'   # (the fix's: no
 sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   local X=$1 q=$2 n=0
   # the status icon test is DMLayoutWithoutClock's own (a status icon it closes up = one that makes the copy dressed)
-  if [ -z "$(fn "$X" "$SW_NEW")" ] || { fn "$X" 'static BOOL DMLayoutWithoutClock(UIView *fg) {' | grep -qF 'if (sub.hidden || sub.alpha < 0.05 || sub.bounds.size.width < 1.0) continue;' &&
-       fn "$X" "$SW_NEW" | grep -qF 'if (!sub.hidden && sub.alpha >= 0.05 && sub.bounds.size.width >= 1.0) return YES;'; }; then
-    [ -n "$q" ] || echo "PASS  StatusBar.x: a status icon is what DMLayoutWithoutClock closes up (shown, alpha 0.05 or more, 1 pt wide or more)"
+  if [ -z "$(fn "$X" "$SW_NEW")" ] || { fn "$X" 'static BOOL DMLayoutWithoutClock(UIView *fg) {' | grep -qF 'if (!DMStatusIconShown(sub, item)) continue;' &&
+       fn "$X" "$SW_NEW" | grep -qF 'if (DMStatusIconShown(sub, item)) return YES;'; }; then
+    [ -n "$q" ] || echo "PASS  StatusBar.x: a status icon is what DMLayoutWithoutClock closes up (DMStatusIconShown: shown, one of the bar's icons; test-barstatusicon.sh)"
   else [ -n "$q" ] || echo "FAIL  StatusBar.x: the watcher's status icon test is not DMLayoutWithoutClock's"; n=$((n + 1)); fi
   # the copy's own layout pass releases the same layout (ours: the clock layout or the Lock Screen's, kNoClockLayoutKey)
   if grep -qF '    if (objc_getAssociatedObject(self, kLogoKey) || objc_getAssociatedObject(self, kNoClockLayoutKey)) DMReleaseStatusBarCopy((UIView *)self);' "$X"; then
@@ -87,7 +87,7 @@ if [ -z "$SW_SB_X" ]; then
   }
   mtf "the Lock Screen's layout is not counted (every frame for 12 s again)" 's/\n        else if \(DMStartupLockScreenDressed\(fg\)\) \{[^\n]*//'
   mtf "any layout without a clock counts, not only the locked one" 's/ \|\| !\[objc_getAssociatedObject\(fg, kBarLaidOutLockedKey\) boolValue\]\) return NO;/) return NO;/'
-  mtf "an empty copy counts (no status icon needed)" 's/(static BOOL DMStartupLockScreenDressed\(UIView \*fg\) \{\n[^\n]*\n)[^\n]*\n[^\n]*\n    return NO;/$1    return YES;/'
+  mtf "an empty copy counts (no status icon needed)" 's/(static BOOL DMStartupLockScreenDressed\(UIView \*fg\) \{\n[^\n]*\n)(?:[^\n]*\n)*?    return NO;/$1    return YES;/'
   mtf "the copy not released when the watcher stops on the Lock Screen" 's/else if \(DMStartupLockScreenDressed\(fg\)\) \{ DMReleaseStatusBarCopy\(fg\); lockScreen = YES; \}/else if (DMStartupLockScreenDressed(fg)) { lockScreen = YES; }/'
   mtf "released, but the watcher goes on" 's/if \(attached \|\| lockScreen \|\| link\.timestamp/if (attached || link.timestamp/'
   mtf "the clock layout no longer stops it" 's/if \(objc_getAssociatedObject\(fg, kLogoKey\)\) \{ DMReleaseStatusBarCopy\(fg\); attached = YES; \}\n        else if/if (0) { }\n        else if/'

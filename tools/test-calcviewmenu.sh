@@ -42,18 +42,18 @@ check "the bar's rules (built and run): our Calculator's modes, RPN Mode and Sho
 grep '^FAIL' "$W/out" 2>/dev/null
 mkdir -p "$W/mtf"; sed 's/if (MSBD_CALC_VIEW_MENU \&\& \[bundle isEqualToString:kMSBDCalculatorBundle\]) {/if (0) {/' $R > "$W/mtf/AppMenuRules.h"
 check "made-to-fail: without the Calculator's entry the modes fall into Actions again (the 1.8.9.9 look)" \
-  "grep -q 'if (0) {' $W/mtf/AppMenuRules.h && xcrun clang -fobjc-arc -w -I$W/mtf -framework Foundation -o $W/rm $W/r.m && ! $W/rm > $W/outm && grep -q '^FAIL  our Calculator.s shortcut goes in View: Basic' $W/outm"
+  "grep -q 'if (0) {' $W/mtf/AppMenuRules.h && xcrun clang -fobjc-arc -w -I$W/mtf -I../common -framework Foundation -o $W/rm $W/r.m && ! $W/rm > $W/outm && grep -q '^FAIL  our Calculator.s shortcut goes in View: Basic' $W/outm"
 fn $A '- (NSArray *)keyCommands {' > "$W/keys"
 fn $A '- (void)validateCommand:(UICommand *)c API_AVAILABLE(ios(13.0)) {' > "$W/val"
 check "the shortcuts as in 1.8.9.9: Command-1, 2, 3, R and T named (what the bar lists), kbdCmd: runs them, canPerformAction lets them act" \
-  "grep -qF 'add(@\"1\", UIKeyModifierCommand, @selector(kbdCmd:), L9(@\"Basic\")); add(@\"2\", UIKeyModifierCommand, @selector(kbdCmd:), L9(@\"Scientific\"));' $W/keys \
-   && grep -qF 'add(@\"3\", UIKeyModifierCommand, @selector(kbdCmd:), L9(@\"Programmer\")); add(@\"t\", UIKeyModifierCommand, @selector(kbdCmd:), L9(@\"Show Paper Tape\"));' $W/keys \
-   && grep -qF 'add(@\"r\", UIKeyModifierCommand, @selector(kbdCmd:), L9(@\"RPN Mode\"));' $W/keys \
-   && fn $A '- (BOOL)canPerformAction:(SEL)a withSender:(id)s {' | grep -qF 'a == @selector(kbdCmd:)) return YES;'"
+  "grep -qF 'add(@\"1\", UIKeyModifierCommand, @selector(kbdView:), L9(@\"Basic\")); add(@\"2\", UIKeyModifierCommand, @selector(kbdView:), L9(@\"Scientific\"));' $W/keys \
+   && grep -qF 'add(@\"3\", UIKeyModifierCommand, @selector(kbdView:), L9(@\"Programmer\")); add(@\"t\", UIKeyModifierCommand, @selector(kbdView:), L9(@\"Show Paper Tape\"));' $W/keys \
+   && grep -qF 'add(@\"r\", UIKeyModifierCommand, @selector(kbdView:), L9(@\"RPN Mode\"));' $W/keys \
+   && fn $A '- (BOOL)canPerformAction:(SEL)a withSender:(id)s {' | grep -qF 'a == @selector(kbdCmd:) || a == @selector(kbdView:)) return YES;'"
 check "no main menu of the app's own (iPadOS 16 builds none for this scene-less app; 17 asked the builder twice and the app aborted)" \
   "! grep -q 'buildMenuWithBuilder\|UIMenuBuilder\|insertChildMenu' $A"
 check "ticks: the current mode, RPN Mode while on; only the state (a shortcut is never greyed: its key would stop working); behind the hold" \
-  "grep -qF 'if (!MSBD_CALC_VIEW_MENU || c.action != @selector(kbdCmd:) || ![c isKindOfClass:[UIKeyCommand class]]) return;' $W/val \
+  "grep -qF 'if (!MSBD_CALC_VIEW_MENU || c.action != @selector(kbdView:) || ![c isKindOfClass:[UIKeyCommand class]]) return;' $W/val \
    && grep -qF 'if (want >= 0) c.state = mode == want ? UIMenuElementStateOn : UIMenuElementStateOff;' $W/val \
    && grep -qF 'else if ([key isEqualToString:@\"r\"]) c.state = calc_rpn(_c) ? UIMenuElementStateOn : UIMenuElementStateOff;' $W/val \
    && ! grep -q 'attributes' $W/val && grep -qF '#include \"../../common/AppMenuRules.h\"' $A"

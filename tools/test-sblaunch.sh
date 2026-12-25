@@ -10,6 +10,16 @@ python3 -I m04view.py ../statusbar > "$W/m04view.x" || { echo "FAIL  tools/m04vi
 clang -Wall -Wno-unused-function -o "$W/tsl" test-sblaunch.c
 "$W/tsl"
 fails=0
+# which display was tapped, which is in use (1.9.5.2): the window core's own three functions, run against stand-ins for SpringBoard's objects
+{ echo '#include "../test-shim.h"'; for f in DMOtherDisplayOf DMIconTapOtherDisplay DMActiveOtherDisplay; do awk -v f="static UIScreen *$f(" 'index($0, f) == 1 {p=1} p {print} p && /^}/ {exit}' "$W/m07view.x"; done; } > "$W/otherdisplay.h"
+OD() { clang -fobjc-arc -Wall -Wno-unused-function -framework Foundation -DFUNCS="\"$1\"" -o "$W/tod" test-otherdisplay.m 2>"$W/tod.err" && "$W/tod"; }
+sed -i '' 1d "$W/otherdisplay.h"
+if OD "$W/otherdisplay.h"; then :; else head -5 "$W/tod.err"; echo "FAIL  the display of a tap and the one in use (test-otherdisplay.m)"; fails=1; fi
+# (made to fail: the iPad's own scene taken for another display, the number not kept, a setting of another kind taken for the scene)
+mut() { sed "$2" "$W/otherdisplay.h" > "$W/od-mut.h"; if cmp -s "$W/otherdisplay.h" "$W/od-mut.h"; then echo "FAIL  the copy made to fail is no copy: $1"; fails=1; elif OD "$W/od-mut.h" > /dev/null; then echo "FAIL  not caught: $1"; fails=1; else echo "PASS  caught: $1"; fi; }
+mut "the iPad's own screen counts as another display" 's/return s != \[UIScreen mainScreen\] ? s : nil;/return s;/'
+mut "the number found is not kept" 's/ at = i;/ (void)0;/'
+mut "a method of another shape is called all the same" 's/ || !DMSMSigOK(settings, get, .*"objectForActivationSetting:")//'
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 msbd_m08_sb() {
   awk 'FNR==NR { if (/^\/\/ Intra-module forward declarations$/) {p=1; next} if (p && /^$/) {p=0; b=1; next} if (/^\/\/ ===== end Stage Manager module body =====$/) {b=0; next} if (b && /^\/\/ ==== SECTION: ([A-Za-z0-9_]+\.h) ====$/) {s=1; t=$0; sub(/^\/\/ ==== SECTION: /,"",t); sub(/ ====$/,"",t); body = body "#include \"" t "\"\n"; next} if (b && /^\/\/ ==== END SECTION: /) {s=0; next} if (p) proto = proto $0 "\n"; else if (b && !s) body = body $0 "\n"; next }
@@ -62,4 +72,14 @@ check "debug only: the open request's reading as before the review's finding (/t
   "awk '/^#if DEBUG\$/{d=1} /^#endif/{d=0} d&&/DMTestFlag\\(\"\\/tmp\\/msb-open-locked-asbuilt\"\\)/{print \"ok\"}' \$W/open | grep -q ok && awk '/^#if DEBUG\$/{d=1} /^#endif/{d=0} d&&/^static NSString \\*DMLockRead\\(void\\) \\{/{print \"ok\"}' $S | grep -q ok"
 check "debug only: the call as built (/tmp/msb-sblaunch-asbuilt) and every caller logged" \
   "fn 'BOOL DMSBLaunchOpensWindow(NSString *bundleID, BOOL suspended, const char *engine) {' && grep -q 'DMTestFlag(\"/tmp/msb-sblaunch-asbuilt\")' \$W/fn && grep -q '\[sblaunch\] launch call for' $W/hook"
+awk '/^- \(void\)activateApplication:\(id\)app fromIcon:\(id\)icon location:\(id\)location activationSettings:\(id\)settings actions:\(id\)actions \{/{f=1} f {print} f && /^}/ {exit}' $S > "$W/icon"
+check "an icon tapped on another display (1.9.5.2, 458): the rule asked first, with the tap's own display and the app's window; then SpringBoard's own launch and nothing else -- before the window launch, the iPad's App Library left alone" \
+  "grep -q 'BOOL elsewhere = icon && bundleID.length && DMActiveEngine() != DMEngineNone && DMIconTapOtherDisplay(settings) != nil;' \$W/icon \
+   && grep -q 'if (MSBDLaunchStaysOnItsDisplay(DMActiveEngine() != DMEngineNone, elsewhere, elsewhere && (DMHasWindowFor(bundleID) || DMMSWWindowElsewhere(bundleID)))) {' \$W/icon \
+   && awk '/MSBDLaunchStaysOnItsDisplay/{r=NR} /^        %orig;\$/{if (r && !o) o=NR} /^        return;/{if (o && !x) x=NR} /DMWindowedLaunch\(bundleID\);/{w=NR} END{exit !(r && o > r && x == o + 1 && w > x)}' \$W/icon"
+check "an open request while another display is in use (Spotlight, a link there): the same rule, after the app's window is looked for and before the window launch" \
+  "grep -q 'if (windowable && MSBDLaunchStaysOnItsDisplay(1, DMActiveOtherDisplay() != nil, hasWindow)) {' \$W/open \
+   && awk '/BOOL windowable = /{a=NR} /DMActiveOtherDisplay\(\)/{b=NR} /windowable = NO;/{c=NR} /MSBDSBOpenToWindow\(background,/{d=NR} END{exit !(a && b > a && c > b && d > c)}' \$W/open"
+check "the one-time notice says where apps open now (its old advice, the App Library, is gone)" \
+  "grep -q 'Apps you open on this display open there, where iPadOS places them. Windows stay on the iPad' ../statusbar/MSBDDisplayRegistry.m && ! grep -q 'on this display open full screen' ../statusbar/MSBDDisplayRegistry.m && ! grep -q 'open them from its App Library' ../statusbar/MSBDDisplayRegistry.m"
 [ $fails = 0 ] && echo "test-sblaunch wiring: all passed" || { echo "test-sblaunch wiring: FAILED"; exit 1; }

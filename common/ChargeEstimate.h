@@ -1,5 +1,5 @@
 // ChargeEstimate.h -- how long until the battery is full (or at the Charge Limit), for the battery menu's "1 hour 20 minutes until 100%" line
-// (statusbar/MSBDSystemMenus.m, Settings > Status Bar > Show Time Until Full), in plain C (tools/test-chargeestimate.sh).
+// (statusbar/MSBDSystemMenus.m, with Settings > Status Bar > Battery Menu), in plain C (tools/test-chargeestimate.sh).
 //
 // Licence and origin. This file is derived from Jikan's time-to-100% history estimator (Tweak/TT100/TT100HistoryEstimator.m in
 // https://github.com/waruhachi/Jikan, by waruhachi). Jikan is free software under the GNU General Public License version 3 (its LICENSE file; its
@@ -58,6 +58,20 @@ static inline double MSBDEstSecondsTo(const MSBDEstHistory *h, double soc, doubl
     return total > 0 ? total : NAN;
 }
 
+// The pace learned nearest to the level (seconds a percent; of two as near, the one still to come): the rate where nothing gives a better one -- the
+// current not to be read, or no reading yet with charge going in (1.9.5.2). NAN: no percent learned.
+static inline double MSBDEstPace(const MSBDEstHistory *h, double soc) {
+    if (!h || !(soc >= 0) || soc > 100) return NAN;
+    int at = (int)floor(soc);
+    for (int d = 0; d <= 100; d++) {
+        for (int side = 1; side >= -1; side -= 2) {
+            int p = at + side * d;
+            if (p >= 0 && p < 100 && h->count[p] > 0 && h->secs[p] > 0) return h->secs[p];
+        }
+    }
+    return NAN;
+}
+
 // One percent charged: from p% to p+1% in `secs`. 1: learned, 0: thrown away (a jump, a pause, out of range).
 static inline int MSBDEstLearn(MSBDEstHistory *h, int p, double secs) {
     if (!h || p < 0 || p > 99 || !isfinite(secs) || secs < MSBD_EST_MIN_SAMPLE || secs > MSBD_EST_MAX_SAMPLE) return 0;
@@ -95,26 +109,32 @@ typedef struct {
     int dry; double drySince;           // (1: a reading said no charge goes in, and none since drySince said it does)
     int off; double offSince;           // (1: the charging flag has read 0 at every reading since offSince; kept when the watch starts over)
     double rate;                        // (seconds a percent at the last reading with charge going in; 0: none in this watch)
+    int opened; double openSince;       // (1: the place open at every reading since openSince; kept when the watch waits for the flag)
 } MSBDEstTracker;
-#define MSBD_EST_TRACKER_INIT { -1, 0, 0, -1, 0, 0, 0, 0, 0, 0 }
+#define MSBD_EST_TRACKER_INIT { -1, 0, 0, -1, 0, 0, 0, 0, 0, 0, 0, 0 }
 static inline void MSBDEstTrackerReset(MSBDEstTracker *t) { MSBDEstTracker z = MSBD_EST_TRACKER_INIT; *t = z; }
 // open: the estimate's place is open (common/ChargeEstimateTarget.h MSBDEstTarget: on the adapter below the target, no reason why iPad is not
 // charging, no hold of the Charge Limit's); gain: MSBDEstGain of this reading; charging: the charging flag; live: this reading's live rate (NAN
 // not read); now: seconds of a clock that counts sleep. Closed, the watch starts over. The flag 0 for MSBD_EST_PAUSE_GRACE without a break: a
 // reason why iPad is not charging may apply (held by iPadOS, too warm: common/ChargeWhy.h, read only with the menu built), so the watch waits
-// for the flag. Returns 1 when a percent was learned.
+// for the flag; the place open for as long too (no reason was named) and no charge going in: it says not gaining until the flag is back (1.9.5.2). Returns 1 when a percent
+// was learned.
 static inline int MSBDEstObserve(MSBDEstTracker *t, MSBDEstHistory *h, int open, int gain, int charging, double live, int pct, double now) {
     if (!isfinite(now)) { MSBDEstTrackerReset(t); return 0; }
     if (charging) t->off = 0;
     else if (!t->off) { t->off = 1; t->offSince = now; }
+    if (!open) t->opened = 0;
+    else if (!t->opened) { t->opened = 1; t->openSince = now; }
     if (!open || pct < 0 || pct > 100 || (t->off && now - t->offSince >= MSBD_EST_PAUSE_GRACE)) {
-        int off = t->off; double offSince = t->offSince;
+        int off = t->off, opened = t->opened; double offSince = t->offSince, openSince = t->openSince;
         MSBDEstTrackerReset(t); t->off = off; t->offSince = offSince;
+        t->opened = opened; t->openSince = openSince;
+        t->noGain = gain == 0 && off && opened && now - offSince >= MSBD_EST_PAUSE_GRACE && now - openSince >= MSBD_EST_PAUSE_GRACE;
         return 0;
     }
     if (gain == 1) { t->dry = 0; if (isfinite(live) && live > 0) t->rate = live; }
     else if (gain == 0 && !t->dry) { t->dry = 1; t->drySince = now; }
-    if (t->pct < 0) { t->pct = pct; t->since = now; t->timed = 0; t->peak = pct; return 0; }
+    if (t->pct < 0) { t->pct = pct; t->since = now; t->timed = 0; t->peak = pct; t->noGain = 0; return 0; }
     if (t->dry && now - t->drySince >= MSBD_EST_PAUSE_GRACE) {   // (no charge in for 3 minutes: the percent under way is not learned)
         t->timed = 0;
         if (gain == 0) t->noGain = 1;   // (... and with this reading saying so too: not gaining)

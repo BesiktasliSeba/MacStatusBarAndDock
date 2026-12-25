@@ -1,7 +1,7 @@
 // Ext15Desktop.h -- the Mac desktop on an external display for iPadOS 15 (statusbar/Ext15Desktop.m): what the other units of this library call
 // there, and what that file calls back here. Settings > Displays > Use As > Extended Display (extendDisplay15), experimental, OFF by
-// default; iPadOS 15 with the Aerial window engine only. Every call site is `if (DM_EXT15 && ...)` inside #if MSBD_EXT15: gMSBExt15Armed is NO
-// until the switch is on with the Aerial engine active (XExt15Arm), so with the switch off, with another engine, and on iPadOS 16-18, where it is
+// default; iPadOS 15 with the Aerial or Zetsu window engine only. Every call site is `if (DM_EXT15 && ...)` inside #if MSBD_EXT15: gMSBExt15Armed is NO
+// until the switch is on with one of those active (XExt15Arm), so with the switch off, with another engine, and on iPadOS 16-18, where it is
 // never set, no site calls into that file. The test triggers (MSBExt15Command, ext15_<cmd>) are debug builds only.
 #pragma once
 #import <UIKit/UIKit.h>
@@ -17,11 +17,14 @@ MSBD_INTERNAL void MSBExt15Init(void (^log)(NSString *));
 MSBD_INTERNAL BOOL MSBExt15IsTVView(UIView *v);
 MSBD_INTERNAL BOOL MSBExt15DesktopUp(void);
 MSBD_INTERNAL void MSBExt15AfterTVMenuOpen(NSString *bundle);
+MSBD_INTERNAL BOOL MSBExt15TVMenuChosen(void);   // (within 1.5 s of a click on a row of a menu there)
+MSBD_INTERNAL void MSBExt15TVMenuChoose(void);
 MSBD_INTERNAL BOOL MSBExt15PointerPushedTop(UIGestureRecognizer *gr);
 MSBD_INTERNAL BOOL MSBExt15PointerOnTV(void);
 MSBD_INTERNAL void MSBExt15CmdTabShown(UIViewController *strip);   // iPadOS's Command-Tab strip has come up: on the display with the pointer
 MSBD_INTERNAL BOOL MSBExt15BundleOnTV(NSString *bundle);
 MSBD_INTERNAL id MSBExt15TVSceneSettings(id scene, id settings);
+MSBD_INTERNAL BOOL MSBExt15Updating(void);              // an update of a scene by the desktop itself is under way: its size and display stay as it gives them
 MSBD_INTERNAL id MSBExt15TVActiveApp(void);
 MSBD_INTERNAL id MSBExt15MenuApp(void);
 MSBD_INTERNAL BOOL MSBExt15ScrollEvent(UIEvent *event);

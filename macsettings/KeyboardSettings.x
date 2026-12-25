@@ -15,6 +15,7 @@
 #import <dlfcn.h>
 #import <objc/runtime.h>
 #import "../common/NativeEmbed.h"
+#import "../common/AppleWords.h"     // (Apple's Modifier Keys row on an iPad that is not in English)
 #import "../common/InputDevices.h"   // (MSBDKeyboardAttached: read the same way by the Ethernet row's rule, EthernetFix.x -- 1.7.5)
 #import "../common/ChoicePage.h"     // (KeyPilot's row, 1.8.3: GET or OPEN, as the choice pages' third-party rows)
 #import "../common/ModifierTap.h"    // (Window Tiling Keys' switch: its key, domain and notification)
@@ -29,6 +30,7 @@
 - (void)setProperty:(id)value forKey:(NSString *)key;
 - (NSString *)name;
 - (long long)cellType;
+- (Class)detailControllerClass;
 @end
 @interface PSListController : UIViewController <UITableViewDelegate> { NSMutableArray *_specifiers; }
 - (NSMutableArray *)specifiers;
@@ -469,9 +471,10 @@ static void MSKeysSetFooter(PSSpecifier *g, NSArray *native, id linkTarget) {
     BOOL optCtrlOK = (!dest(kOption) || [dest(kOption) longLongValue] == kOption) && (!dest(kControl) || [dest(kControl) longLongValue] == kControl);
     BOOL hasBacklight = NO;
     for (PSSpecifier *sp in native) if ([[sp identifier] isEqualToString:@"Keyboard Brightness"]) hasBacklight = YES;
+    NSString *modifierKeys = @"Modifier Keys";   // (Apple's page as the hint names it, and the words the link lies on)
     NSString *hint = nil; BOOL modifierHint = NO;
-    if (volume && !globeOK) { hint = @"Volume keys need the Globe key set to Globe in Modifier Keys."; modifierHint = YES; }
-    else if ((volume || backlight) && !optCtrlOK) { hint = @"Volume and backlight keys need Option and Control unchanged in Modifier Keys."; modifierHint = YES; }
+    if (volume && !globeOK) { hint = [NSString stringWithFormat:@"Volume keys need the Globe key set to Globe in %@.", modifierKeys]; modifierHint = YES; }
+    else if ((volume || backlight) && !optCtrlOK) { hint = [NSString stringWithFormat:@"Volume and backlight keys need Option and Control unchanged in %@.", modifierKeys]; modifierHint = YES; }
     else if (backlight && native.count && !hasBacklight) hint = @"Backlight keys need a keyboard with a backlight.";
     NSString *text = base;
     // The screen brightness keys reach whichever app has the keyboard, except a package manager or TrollStore, which never load our part.
@@ -479,8 +482,8 @@ static void MSKeysSetFooter(PSSpecifier *g, NSArray *native, id linkTarget) {
     text = MSKCAppend(text, MSKCFooterLines(0));   // (keys these share with your own shortcuts: 1.8.7)
     if (hint) text = [text stringByAppendingFormat:@" %@", hint];
     [g setProperty:text forKey:@"footerText"];
-    if (modifierHint && linkTarget) {   // "Modifier Keys" in the hint opens Apple's Modifier Keys page
-        NSRange r = [text rangeOfString:@"Modifier Keys" options:NSBackwardsSearch];
+    NSRange r = modifierHint ? [text rangeOfString:modifierKeys options:NSBackwardsSearch] : NSMakeRange(NSNotFound, 0);
+    if (r.location != NSNotFound && linkTarget) {   // "Modifier Keys" in the hint opens Apple's Modifier Keys page (no such words, no link)
         [g setProperty:@"PSFooterHyperlinkView" forKey:@"footerCellClass"];
         [g setProperty:text forKey:@"headerFooterHyperlinkButtonTitle"];
         [g setProperty:NSStringFromRange(r) forKey:@"footerHyperlinkRange"];
@@ -491,7 +494,7 @@ static void MSKeysSetFooter(PSSpecifier *g, NSArray *native, id linkTarget) {
 // Opens the "Modifier Keys" row of a page that shows Apple's Hardware Keyboard rows (ours, or Apple's own page on iPadOS 18), as a tap does.
 void MSKeysOpenModifierKeysOn(PSListController *page) {
     for (PSSpecifier *sp in [page specifiers]) {
-        if (![[sp name] isEqualToString:@"Modifier Keys"] || [sp cellType] != kCellLinkList) continue;
+        if ([sp cellType] != kCellLinkList || !MSBDAWModifierKeysRow([sp name], [sp respondsToSelector:@selector(detailControllerClass)] ? NSStringFromClass([sp detailControllerClass]) : nil)) continue;   // (by its page: its name is in the iPad's language)
         NSIndexPath *ip = [page indexPathForSpecifier:sp];
         UITableView *t = nil; @try { t = [page valueForKey:@"table"]; } @catch (NSException *e) {}
         if (ip && [t isKindOfClass:[UITableView class]] && [page respondsToSelector:@selector(tableView:didSelectRowAtIndexPath:)]) [page tableView:t didSelectRowAtIndexPath:ip];

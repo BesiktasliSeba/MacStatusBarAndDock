@@ -35,13 +35,14 @@ o = []
 since = fn(fq, "DMQuitReopenedSince", need=False)
 if since: o += ["#define HAVE_SINCE 1", "#define MSBDWin_DMQuitReopenedSince DMQuitReopenedSince"]
 o += ["#define MSBDWin_DMQuitOpenedAgain DMQuitOpenedAgain", "#define MSBDStage_DMSMIsEntity DMSMIsEntity", "static void MSBDMemoryForgetHeldOpen(NSString *bid);"]
-o += var(fq, "gQuitInstancePid") + var(fq, "gQuitReopenedAt", need=False) + since + var(fq, "gAppEnding") + var(fq, "gQuitPurgeUntil")
+o += var(fq, "gQuitInstancePid") + var(fq, "gQuitReopenedAt", need=False) + since + var(fq, "gAppEnding") + var(fq, "gQuitPurgeUntil") + var(fq, "gQuitGoesOn", need=False)
 for n in ("DMQuitOpenedAgain", "DMAppEndingPid", "DMNoteAppEnding", "DMAppIsEnding", "DMAppEndOver", "DMQuitNoteInstance", "DMQuitActsOn", "DMQuitLayoutContainsBundle", "DMQuitPurgeSwitcherItems"): o += fn(fq, n)
 o += ["static void LatePurge(NSString *b) { DMQuitPurgeSwitcherItems(gSW, b); }"]
 o += ["static void TheKill(NSString *bundleID, BOOL sm) {"] + part(fq, "    void (^kill)(void) = ^{", "    if (windowed) {") + ["    kill();", "}"]
 o += [l for l in fq if l.startswith("static void (*o_DMSwitcherTransitionDidEndPurge)")] + fn(fq, "DMSwitcherTransitionDidEndPurge")
 o += var(su, "gMemRelaunchWaiting") + var(su, "gMemOpenHeld")
-for n in ("DMMemEngineWindowLeft", "DMMemRelaunchStep", "MSBDMemoryHoldOpen", "MSBDMemoryLaunchWaits", "MSBDMemoryHoldLaunch", "MSBDMemoryForgetHeldOpen", "DMMemEndSettled", "DMMemEndHeard"): o += fn(su, n)
+o += fn(su, "DMMemLastWindowStillGoes", need=False)
+for n in ("DMMemEngineWindowLeft", "DMMemRelaunchStep", "DMMemRelaunchTick", "MSBDMemoryOpenIsHeld", "MSBDMemoryHoldOpen", "MSBDMemoryLaunchWaits", "MSBDMemoryHoldLaunch", "MSBDMemoryForgetHeldOpen", "DMMemEndSettled", "DMMemEndHeard"): o += fn(su, n)
 # the TV's last window, and the iPad's (a block of a long function)
 o += fn(sm, "DMSMTVTakeOut") + fn(sm, "DMSMTVEmptyFirst")
 act = fn(sm, "DMSMWindowActionAs"); t = next(n for n, l in enumerate(act) if l.startswith("        void (^takeOut)(BOOL) = ^(BOOL homeEnded) {"))
@@ -56,6 +57,7 @@ def body(head, orig):
     k = [n for n, l in enumerate(g) if l.startswith(head)]
     return [l.replace("%orig;", orig) for l in g[k[0] + 1:next(n for n in range(k[0], len(g)) if g[n] == "}")]] if k else []
 b = body("- (void)activateApplication:", "SpringBoardsLaunch(bundleID);")
+o += ["#define DMIconTapAgain(ctl, app, icon, location, settings, actions) ^{ MSBDOpenApp(bundleID); }"]   # (the iPad's own tap; one on another display is test-reopenending's)
 o += ["static void ActivateFromIcon(NSString *app, id icon) {"] + [l.replace("[app bundleIdentifier]", "app") for l in b] + ["}"]
 o += fn(wc, "DMQuitEndsAtTransition", need=False) + ["static void Finalize(id self) {"] + body("- (void)finalize {", ";") + ["}"]
 open(out, "w", encoding="utf-8").write("\n".join(o) + "\n")

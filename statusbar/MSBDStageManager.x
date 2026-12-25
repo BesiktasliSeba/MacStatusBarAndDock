@@ -40,6 +40,7 @@ static void DMSyncWindowsForLibraryBody(void) __attribute__((noinline));   // (t
 #import "../common/MacPointerActive.h"
 #include "../common/MacResizeCursor.h"
 #import "../common/StageManagerAvailable.h"
+#import "../common/StripPause.h"
 #import "../common/SettingsRoot.h"
 #import "../common/AlertQueue.h"
 #import "../common/CCController.h"
@@ -68,6 +69,7 @@ static void DMSyncWindowsForLibraryBody(void) __attribute__((noinline));   // (t
 #include "../common/BarAutoHide.h"
 #include "../common/HookList.h"
 #include "../common/Diag.h"
+#include "../common/IdlePulse.h"   // (once a second by the clock, not by counting ticks: MSBDIdleEvery)
 #include "../common/TapRule.h"
 #include "SMWindowKey.h"
 #include "SMOneFullScreen.h"   // (1.8.9.6: one full-screen window per stage, and which is the stage's -- Mac test tools/test-smonefull.sh)
@@ -803,6 +805,7 @@ static BOOL DMCallCompletion(id block) {
 // The answer to an open request that becomes the window launch: at once for an app that runs, else once it does (SBLaunchRule.h MSBDOpenAnswerNow;
 // the app's process looked up as iPadOS does for the answer). NO, nothing called now or later: a block of an unknown shape, as above.
 static BOOL DMOpenedAppRuns(NSString *bundleID) {
+    if (MSBDMemoryLaunchWaits(bundleID)) return NO;   // (quit a moment ago: that process is there and ends, the one asked for is still to come)
     id pm = NSClassFromString(@"FBProcessManager");
     SEL shared = NSSelectorFromString(@"sharedInstance"), find = NSSelectorFromString(@"processesForBundleIdentifier:");
     pm = [pm respondsToSelector:shared] ? ((id (*)(id, SEL))objc_msgSend)(pm, shared) : nil;
@@ -838,10 +841,10 @@ static BOOL gSMEngineNoticeForce = NO;   // (debug trigger smnotice_show: the St
 static UIWindow *gSMEngineNoticeWindow;
 static void DMCheckSMEngineNotice(void) {
     static int state = 0;   // 0 not looked at yet, 1 not shown yet, 2 done
-    static int n = 0;
+    static double looked = -1.0;
     BOOL forced = gSMEngineNoticeForce;
     if (gSMEngineNoticeWindow || (state == 2 && !forced)) return;
-    if (++n % 4 && !forced) return;   // (once a second)
+    if (!MSBDIdleEvery(&looked, CACurrentMediaTime(), 0.85) && !forced) return;   // (once a second)
     if (state == 0 && !forced) {
         struct stat st;
         BOOL firstInstall = stat(MSBD_WELCOME_PENDING, &st) == 0;
@@ -1194,7 +1197,7 @@ static BOOL DMSMStripEndKnown(void);   // (below: Stage Manager's own end of a p
 // 17.5.1's assertion. The first such end turns the swipe off for this iPadOS build, kept in our prefs (MSBD_STRIP_SLOW_KEY: the build it was seen on),
 // so a crash it may still lead to isn't repeated after the respring. Turning the switch off and on again clears it (DMLoadPrefs); a new iPadOS build
 // starts clean. 16 ran without it: as before.
-#define MSBD_STRIP_SLOW_KEY CFSTR("smStripEndSlowBuild")
+// (common/StripPause.h: the key, and what Settings says while it is so)
 static int gSMStripSlowEnd = -1;   // (-1: not read yet; 1: seen on this build)
 static BOOL DMSMStripEndSlow(void) {
     if (gSMStripSlowEnd < 0) {
@@ -1327,6 +1330,7 @@ static BOOL DMSMTapForwardTouch(id self, SEL _cmd, id g, id touch) {
 // (a pointer's click-down on a window behind brings it forward through its own gesture: not on our lights either)
 static BOOL (*o_SMClickForwardBegin)(id, SEL, id);
 static BOOL DMSMClickForwardBegin(id self, SEL _cmd, id g) {
+    if (DMSMOverWindows() || (DMSMFree() && MSBDGuidedAccessActive())) return NO;   // (the Mac Switcher's view, a Guided Access session: no other window comes forward, as with a finger's tap -- 660)
     if (DMSMFree() && (DMSMGestureOnOurLights(g) || DMSMGestureOnMenuBar(g))) return NO;   // (our lights, the menu bar)
     if (DMSMFree() && DMSMGestureOnDock(g)) { DM_FEATURE_MARK("sm-dock-click-not-forward"); return NO; }   // (the Dock's, GitHub #20)
     if (DMSMFree() && DMSMOurMenuOpenOn(DMSMGestureScreen(g))) { DM_FEATURE_MARK("sm-menu-click-not-forward"); return NO; }   // (one of our menus open: the click is the menu's, as a finger's tap)
@@ -1529,7 +1533,7 @@ static void DMSMStripWaitStep(NSString *what, dispatch_block_t act, int step, in
     }
     if ((!held && step >= 4) || ticks >= 120) {
         [gSMStripWaiting removeObject:what];
-        DM_FEATURE_MARK("sm-strip-action-left");
+        DM_FEATURE_MARK("sm-strip-action-left"); MSBDWin_DMWindowActionLeft(what);
         DMLog([NSString stringWithFormat:@"[smengine] %@: Stage Manager still presents the strip %.2f s after it was asked to go: left (SpringBoard can't lay out a window leaving under it)", what, ticks * 0.25]);
         return;
     }
@@ -1822,6 +1826,49 @@ static void DMSMWatchKeyboardFrameChanges(id vc) {
             for (id c in [gSMSwitcherKBVCs allObjects]) if ([c respondsToSelector:upd]) ((void (*)(id, SEL, BOOL))objc_msgSend)(c, upd, docked);
         }];
     });
+}
+// iPadOS's own home bar in full screen with other windows on the same stage (Settings > Mac Settings > Home Bar on). Stage Manager gives a stage the bar
+// only while a full-screen window is ALONE on it (-[SBSwitcherModifier appLayoutContainsFullScreenDisplayItem:]: exactly one item, as large as the screen;
+// read on 17.5.1 and 18.5; on 16.6 while no other window lies over it). With a second window there was no bar at all: the Dock, and with it the bar under
+// it (dock/DockHomeBar.m), is away for the full-screen window. Now the bar is there whenever our engine sends the Dock away for a full-screen window: the
+// same question as the Dock's (DMSMAttrsFullScreen, below). iPadOS's other conditions stay: its own stage, the iPad's display, an iPad with a home bar.
+static BOOL (*o_SMStageHomeBar)(id, SEL, id) = NULL;
+static BOOL DMSMHomeBarSwitchOn(void) {   // (read again only after the switch was used)
+    static int token = 0, on = -1;
+    int changed = 0;
+    if (!token && notify_register_check("com.besiktasliseba.machomebar/changed", &token) != NOTIFY_STATUS_OK) { token = 0; changed = 1; }
+    if (token) notify_check(token, &changed);
+    if (on >= 0 && !changed) return on == 1;
+    CFPreferencesAppSynchronize(CFSTR("com.besiktasliseba.machomebar"));
+    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("showHomeBar"), CFSTR("com.besiktasliseba.machomebar"), kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    on = v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v) ? 1 : 0;
+    if (v) CFRelease(v);
+    return on == 1;
+}
+static BOOL DMSMStageHomeBar(id self, SEL _cmd, id appLayout) {
+    BOOL apple = o_SMStageHomeBar(self, _cmd, appLayout);
+    if (apple || !appLayout || !DMSMFree() || !DMSMHomeBarSwitchOn()) return apple;
+    Ivar stage = class_getInstanceVariable([self class], "_fullScreenAppLayout");
+    id own = stage ? object_getIvar(self, stage) : nil;
+    if (!own || ![appLayout isEqual:own]) return NO;
+    SEL embedded = NSSelectorFromString(@"isDisplayEmbedded"), settings = NSSelectorFromString(@"homeGrabberSettings"), enabled = NSSelectorFromString(@"isEnabled");
+    if (![self respondsToSelector:embedded] || !DMSMSigOK(self, embedded, DMSMSigBool(), "isDisplayEmbedded") || !((BOOL (*)(id, SEL))objc_msgSend)(self, embedded)) return NO;
+    if (![self respondsToSelector:settings] || !DMSMSigOK(self, settings, DMSMSigObj(), "homeGrabberSettings")) return NO;
+    id bar = ((id (*)(id, SEL))objc_msgSend)(self, settings);   // (off on an iPad with a Home button)
+    if (![bar respondsToSelector:enabled] || !DMSMSigOK(bar, enabled, DMSMSigBool(), "homeGrabberSettings isEnabled") || !((BOOL (*)(id, SEL))objc_msgSend)(bar, enabled)) return NO;
+    NSDictionary *items = DMSMStageItemsMap(own);
+    for (id it in items) if (DMSMAttrsFullScreen(items[it])) { DM_FEATURE_MARK("sm-home-bar-full-screen"); return YES; }
+    return NO;
+}
+static void DMSMHookStageHomeBar(void) {
+    static BOOL done = NO;
+    if (done) return;
+    done = YES;
+    Class c = objc_getClass("SBFullScreenContinuousExposeSwitcherModifier");
+    SEL s = NSSelectorFromString(@"isHomeAffordanceSupportedForAppLayout:");
+    Method m = c ? class_getInstanceMethod(c, s) : NULL;
+    if (![DMSMSigOfMethod(m) isEqualToString:DMSMExpect(@encode(BOOL), @encode(id), NULL)]) { DMLog(@"[smengine] the stage's home bar is not asked for as expected here: none in full screen beside other windows"); return; }
+    MSHookMessageEx(c, s, (IMP)DMSMStageHomeBar, (IMP *)&o_SMStageHomeBar);
 }
 %hook SBFullScreenContinuousExposeSwitcherModifier
 - (BOOL)shouldConfigureInAppDockHiddenAssertion {
@@ -3057,6 +3104,7 @@ static void DMSMSelfCheck(void) {
         DMInitSwitcherLog();     // (the switcher's environment: title bars hidden in the App Switcher and faded going Home, DMSMBarsForEnvironment)
         DMSMHookStripReveal();   // (optional: the recent-stages strip's reveal gesture, held off while our engine runs)
         DMSMHookStripItems();    // (optional: the hidden strip draws none of its stages -- a leaving stage flew into it, 1.4 logic test I-5)
+        DMSMHookStageHomeBar();  // (optional: iPadOS's home bar in full screen also with other windows on the stage)
         DMSMDeskInstall();       // (optional: the Home Screen behind the windows, SMDesktop.h -- its own rows; missing = Apple's way, the engine runs)
         DMSMOpenRequestInstall();   // (optional: Fit's question for a third window before a Spotlight pick or a link opens it)
         DMSMSpotKeyboardInstall();   // (optional: Spotlight over the windows keeps its keyboard, SMSpotKeyboard.h -- missing = Apple's way: no typing there)

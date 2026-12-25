@@ -25,6 +25,9 @@ mtf() {   # $1 name, $2 dl or dn, $3 a sed command: the test must fail on the co
   run "$a" "$b" "$W/mtf" > "$W/out.txt"; case $? in 1) echo "PASS  made-to-fail ($1): caught";; 0) echo "FAIL  made-to-fail ($1): the checks still pass"; rc=1;; *) cat "$W/out.txt"; echo "FAIL  made-to-fail ($1): did not build"; rc=1;; esac
 }
 mtf "the empty list stored (up to 1.9.4)" dl '/^    if (!seed.count) return seed;/d'
+mtf "the empty list of 1.9.4 taken for a choice (1.9.5)" dl 's/^        if (\[stored isKindOfClass:\[NSArray class\]\] \&\& !\[stored count\]) {/        if (0) {/'
+mtf "the empty list passed over, not taken away" dl '/^            CFPreferencesSetValue(CFSTR("downloadApps"), NULL, /d'
+mtf "every empty list counts as not chosen, for good" dl '/^        CFPreferencesSetValue(CFSTR("downloadAppsLooked"), /d'
 mtf "the list never stored" dl 's/^    if (!seed.count) return seed;/    return seed;/'
 mtf "a failed listing forgets the places (up to 1.9.4)" dn 's/^    if (!_folderMissing \&\& !_listFailed) {/    if (!_folderMissing) {/'
 mtf "a missing folder forgets them" dn 's/^    if (!_folderMissing \&\& !_listFailed) {/    if (!_listFailed) {/'

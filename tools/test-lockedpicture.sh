@@ -58,6 +58,7 @@ if [ -z "${LP_TREE:-}" ]; then
   mtf 5 "the strip draws a kept picture" $B 's/(if \(!members && gRStripPics\[c\.key\] && )!DMRStripPicAllowed\(c\.key\)/${1}0/' &
   mtf 6 "the strip keeps a picture that comes late" $B 's/if \(!DMRStripOn\(\) \|\| !DMRStripPicAllowed\(k2\)\) return;/if (!DMRStripOn()) return;/' &
   mtf 7 "iPadOS 15 to 17 without pictures" $C 's/    if \(!MSBDHACanLock\(\)\) return YES;/    if (0) return YES;/' &
+  mtf 8 "two pictures of one window cross at the Dock" $A 's/    if \(goingIn\.superview\) \{[^\n]*\n//' &
   wait; [ ! -e "$W/bad" ] || rc=1
 fi
 [ $rc = 0 ] && echo "test-lockedpicture: all pass" || echo "test-lockedpicture: FAILED"

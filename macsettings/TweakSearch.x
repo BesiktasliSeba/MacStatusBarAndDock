@@ -111,6 +111,7 @@ static void MTSReadSwitches(void) {
 // for this build of the part (its file's stamp, MTSPartStamp: an update or a reinstall tries again, and so does Search Field in Settings switched on).
 // A row is kept per kind: how many starts ended, how many of them with Settings in front, and when the first of them began the work.
 static _Atomic int gMTSGuardBusy;   // (the kind now marked; 0 none)
+static _Atomic int gMTSGuardAway;   // (Settings is in the background: also when the work begins only after it went there)
 static BOOL gMTSGuardWaits;         // (main thread: nothing is built until the last end's report can be there)
 static CFStringRef MTSGuardRowKey(int kind) { return kind == 1 ? CFSTR("tweakIndexOwnRow") : CFSTR("tweakIndexRow"); }
 static NSDictionary *MTSGuardRow(int kind) {
@@ -119,18 +120,26 @@ static NSDictionary *MTSGuardRow(int kind) {
     return [row isKindOfClass:[NSDictionary class]] ? row : nil;
 }
 static double MTSGuardOf(NSDictionary *row, NSString *what) { id n = row[what]; return [n isKindOfClass:[NSNumber class]] ? [n doubleValue] : 0; }
+// Whether Settings is away, into the mark: written on the work's queue as it begins and on the main thread as the user leaves or comes back, so
+// written again until what is stored is what is so.
+static void MTSGuardSayAway(void) {
+    int away;
+    do {
+        away = atomic_load(&gMTSGuardAway);
+        CFPreferencesSetAppValue(CFSTR("tweakIndexLeft"), away && atomic_load(&gMTSGuardBusy) ? kCFBooleanTrue : NULL, kMTSSettingsDomain);
+    } while (atomic_load(&gMTSGuardAway) != away);
+    CFPreferencesAppSynchronize(kMTSSettingsDomain);
+}
 static void MTSGuardMark(int kind) {   // (1 our own pages and rows alone, 2 other tweaks' pages too; 0 the build is done)
+    atomic_store(&gMTSGuardBusy, kind);   // (first: whoever leaves from here on writes it too)
     CFPreferencesSetAppValue(CFSTR("tweakIndexBusy"), kind ? (__bridge CFNumberRef)@(kind) : NULL, kMTSSettingsDomain);
     if (!kind) for (int k = 1; k <= 2; k++) CFPreferencesSetAppValue(MTSGuardRowKey(k), NULL, kMTSSettingsDomain);
     else if (!MTSGuardRow(kind)) CFPreferencesSetAppValue(MTSGuardRowKey(kind), (__bridge CFDictionaryRef)@{@"since": @(MSBD_INDEX_NOW())}, kMTSSettingsDomain);
-    CFPreferencesSetAppValue(CFSTR("tweakIndexLeft"), NULL, kMTSSettingsDomain);
-    CFPreferencesAppSynchronize(kMTSSettingsDomain);
-    atomic_store(&gMTSGuardBusy, kind);
+    MTSGuardSayAway();
 }
-static void MTSGuardLeft(BOOL left) {   // (Settings went to the background, or came back, while the work runs: what ends it there is no crash)
-    if (!atomic_load(&gMTSGuardBusy)) return;
-    CFPreferencesSetAppValue(CFSTR("tweakIndexLeft"), left ? kCFBooleanTrue : NULL, kMTSSettingsDomain);
-    CFPreferencesAppSynchronize(kMTSSettingsDomain);
+static void MTSGuardLeft(BOOL left) {   // (Settings went to the background, or came back: what ends the work there is no crash)
+    atomic_store(&gMTSGuardAway, left ? 1 : 0);
+    if (atomic_load(&gMTSGuardBusy)) MTSGuardSayAway();
 }
 // This part's file as installed (its inode and time: an install puts a new file there).
 static NSString *MTSPartStamp(void) {
@@ -143,6 +152,7 @@ static void MTSGuardAct(int kind) {   // (this kind of build crashed Settings ag
     if (kind == 1) {
         CFPreferencesSetAppValue(CFSTR("tweakIndexOwnOff"), (__bridge CFStringRef)MTSPartStamp(), kMTSSettingsDomain);
         CFPreferencesAppSynchronize(kMTSSettingsDomain);
+        notify_post(MSBD_INDEX_PAGE_NOTE);
         MTSLog(@"guard: Settings crashed again and again while it built the index of our own rows: left out of the Settings search for this build");
         return;
     }

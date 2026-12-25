@@ -34,6 +34,11 @@ static inline const char *MSBDPageGroupFooter(int g) {
 }
 // The words belong to one row of the group: without it they are not shown.
 static inline const char *MSBDPageGroupFooterRow(int g) { return g == kMSBDPageGroupBar ? "MENU_BAR_SIZE" : g == kMSBDPageGroupDock ? "SHOW_TRASH" : "WINDOW_SIZE"; }
+// The words for the rows that are there: with Zetsu the last group has the desktop icons and no Window Size (its windows stay on the iPad).
+#define MSBD_PAGE_TEXT_ICONS "Desktop icons and sticky notes need Show Desktop Icons on the iPad too."
+static inline const char *MSBDPageGroupFooterWith(int g, int hasFooterRow, int hasIcons) {
+    return hasFooterRow ? MSBDPageGroupFooter(g) : g == kMSBDPageGroupDesktop && hasIcons ? MSBD_PAGE_TEXT_ICONS : NULL;
+}
 // A table row that this list does not know (one added to the table later) still shows: at the end, under its own title.
 static inline const MSBDPageRow *MSBDPageRowFor(const char *rowId) {
     for (int i = 0; rowId && i < MSBD_PAGE_ROW_COUNT; i++) if (strcmp(kMSBDPageRows[i].rowId, rowId) == 0) return &kMSBDPageRows[i];
@@ -98,7 +103,7 @@ static inline int MSBDPageStep(double v, int choices) { int i = (int)floor(v + 0
 #define MSBD_PAGE_TEXT_CONNECT   "Connect a display or use AirPlay."
 #define MSBD_PAGE_TEXT_EXTENDED  "Extended Display is a second desktop with its own menu bar, Dock and windows. It is experimental and needs a mouse or trackpad."
 #define MSBD_PAGE_TEXT_HDR       "High Dynamic Range can make the colors of the desktop look paler."
-#define MSBD_PAGE_TEXT_AERIAL    "Extended Display needs the Aerial window engine."
+#define MSBD_PAGE_TEXT_ENGINE    "Extended Display needs the Aerial or Zetsu window engine."
 #define MSBD_PAGE_TEXT_FOLLOWS   "This display then follows the settings of the iPad."
 #define MSBD_PAGE_TEXT_KEPT      "The settings stay with each display and come back when you connect it."
 #define MSBD_PAGE_TEXT_ADVANCED  "Sharpest uses every pixel of the display. 1080p can make video smoother. The iPad asks if you want to keep the new resolution."

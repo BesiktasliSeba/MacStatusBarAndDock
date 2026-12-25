@@ -73,6 +73,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "WindowMinSize.h"
 #include "SMWindowKey.h"
 #include "../common/CrossPartAPI.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #import "../common/AppBridgeRoute.h" // (scene-action transport to active client scenes and action responses)
 #include "../common/VersionGate.h"
 #include "../common/WelcomeRule.h"
@@ -104,6 +105,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/SSHSwitch.h"
 #include "../common/BatteryInside.h"
 #include "../common/BatteryMenu.h"
+#include "../common/BarStatusIcon.h"   // (which views in the bar are status icons: ours stand left of the first)
 #include "../common/SleepGuard.h"
 #include "../common/FinderFolders.h"
 #include "../common/HomeFolderRule.h"
@@ -288,6 +290,7 @@ static int DMPill16DrawnViews(UIView *fg, BOOL rtl, CGFloat iconsLeft, CGFloat l
         if (v == kbIcon || v == micIcon) continue;
         if (btnCls && [v isKindOfClass:btnCls]) continue;
         if (lumaCls && [v isKindOfClass:lumaCls]) continue;
+        if (MSBDBarIsPointerHelper(v)) continue;   // (nor the pointer's light on an icon, which is a little wider than it)
         BOOL plainContainer = [v isMemberOfClass:[UIView class]] || [v isKindOfClass:[UIScrollView class]];
         if (plainContainer) {
             if (v.clipsToBounds && (v.bounds.size.width < 1.0 || v.bounds.size.height < 1.0)) continue;
@@ -655,13 +658,16 @@ __attribute__((noinline)) static BOOL DMStripLayout(UIView *fg, BOOL rtl, UIFont
     return YES;
 }
 
-// What moves with the strip, shown now: its titles' labels (ours and the app's own slots) by their text, and the chevrons' pictures (the one
+// What moves with the strip, shown now: its titles' labels (ours and the app's own slots) by their titles' keys, never by their words (two titles may
+// be one word in another language), and the chevrons' pictures (the one
 // after the titles moves with the page, ours after it: 1.8.9.5), for the slide.
 static NSDictionary<NSString *, UIView *> *DMStripMovers(UIView *fg) {
     NSMutableDictionary<NSString *, UIView *> *m = [NSMutableDictionary dictionary];
     const void *keys[] = { kEditLabelKey, kGoLabelKey, kWinLabelKey, kDispLabelKey, kAudioLabelKey };
-    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) { UILabel *l = objc_getAssociatedObject(fg, keys[i]); if (l && !l.hidden && l.text.length) m[l.text] = l; }
-    for (unsigned i = 0; i < kMSBDAppMenuSlots; i++) { UILabel *l = objc_getAssociatedObject(fg, &gAMLabelKeys[i]); if (l && !l.hidden && l.text.length) m[l.text] = l; }
+    NSString *const ours[] = { kMSBDAppMenuEdit, @"Go", @"Window", @"Display", @"Audio" };
+    NSArray<NSString *> *slots = objc_getAssociatedObject(fg, kAMShownKey);
+    for (unsigned i = 0; i < sizeof keys / sizeof keys[0]; i++) { UILabel *l = objc_getAssociatedObject(fg, keys[i]); if (l && !l.hidden && l.text.length) m[ours[i]] = l; }
+    for (unsigned i = 0; i < kMSBDAppMenuSlots; i++) { UILabel *l = objc_getAssociatedObject(fg, &gAMLabelKeys[i]); if (l && !l.hidden && l.text.length) m[i < slots.count ? slots[i] : l.text] = l; }
     UIView *pi = objc_getAssociatedObject(fg, kStripPrevIconKey), *ni = objc_getAssociatedObject(fg, kStripNextIconKey);
     if (pi && !pi.hidden) m[@"<chevron before>"] = pi;
     if (ni && !ni.hidden) m[@"<chevron after>"] = ni;
@@ -877,6 +883,16 @@ static void DMSMDebugStripHidden(UIView *fg, NSString *where, CGFloat asked) {
     DMLog([NSString stringWithFormat:@"[smstrips] %@'s strip held at 0 (%@ asked %.2f, was %.2f): %@", DMSMCardBundle(card) ?: @"?", where, asked, fg.alpha, above ? [NSString stringWithFormat:@"the full-screen card of %@ is above it", above] : @"the screen's own bar shows"]);
 }
 #endif
+// The logo at the left end. It is in every menu bar, on every engine, so it also tells our timers that light and dark changed (at sunset nobody
+// touches the iPad): the windows' lights and grips follow at once, as they did when every look came five times a second.
+@interface DMBarLogo : UILabel
+@end
+@implementation DMBarLogo
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous && previous.userInterfaceStyle != self.traitCollection.userInterfaceStyle) MSBDIdleWakeAll();
+}
+@end
 // Control Center's own full-width status bar copy (SBControlCenterWindow, outside its header's CCUIStatusBar): UIStatusBar_Modern's setAlpha:
 // hook keeps it hidden while Control Center is up (Control Center's duplicates, "keepbar"), and iPadOS 18 makes a new one for every presentation;
 // dressing it as our menu bar (our buttons, titles, icons) cost ~11 ms of every open and every close and was never seen. Not dressed (18).
@@ -1078,7 +1094,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     UILabel *logo = objc_getAssociatedObject(fg, kLogoKey);
     BOOL created = NO;
     if (!logo) {
-        logo = [UILabel new];
+        logo = [DMBarLogo new];
         logo.text = [NSString stringWithFormat:@"%C", (unichar)0xF8FF];   // Apple logo in SF fonts
         logo.userInteractionEnabled = NO;
         logo.isAccessibilityElement = NO;   // (the button over it speaks for it: a private-use glyph reads as nothing)
@@ -1181,10 +1197,10 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         activeIsWindow = !MSBExt15TVActiveIsFullScreen();   // (a TV window has its own lights; a full-screen TV app gets them in the bar)
     }
 #endif
-    NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @"Finder");
+    NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : MSBDShownOwnApp((barTV ? nil : DMNativeActiveAppName()) ?: @"Finder");
 #if MSBD_EXT15
     NSString *tvOwn = DM_DISPDESK && barTV && !frontApp && MSBDDeskIsView(fg) ? MSBDDisplayWinActiveName() : nil;   // (an external display's bar: TextEdit or Activity Monitor is the active window there -- its name, as on the iPad's bar)
-    if (tvOwn) appName = tvOwn;
+    if (tvOwn) appName = MSBDShownOwnApp(tvOwn);
 #endif
 
     // ---- traffic lights, right after the logo, while an app is full screen; the titles move right to make room ----
@@ -1216,7 +1232,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
         lights.scale = k;   // (its cells and dots: own sizes, the windows' lights stay)
         BOOL noWindows = DMActiveEngine() == DMEngineNone && !DMSMEngine();
         lights.greenHidden = noWindows;
-        lights.greenDisabled = DMAppNeedsFullScreen([frontApp bundleIdentifier]);
+        lights.greenDisabled = DMAppNeedsFullScreen([frontApp bundleIdentifier]) || DMBarFrontTVFills(DMExternalScreenOf(fg));   // (no window of Zetsu's on an extended display; on iPadOS 15 barTV is our own desktop there, with its zoom)
         lights.barKey = (barTV || barWay != kMSBDBarFrontActive) ? barKey : nil;   // (B69 C: another display's front -- its own window, by its key; nil: the active window's, as before)
         lightsL = CGRectMake(CGRectGetMaxX(lf) + (kAppGap - 4.0) * k, 0, kLightCell * k * (noWindows ? 2.0 : 3.0), barH);
         lights.frame = DMBarRect(fg, rtl, lightsL);
@@ -1306,7 +1322,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
     // Anything else that lives in the clock's container (a recording indicator drawn around the time) is part of the clock: the icons keep clear of it.
     CGFloat clockEdge = clockLeft;
     for (UIView *extra in container.subviews) {
-        if (extra == timeLabel || extra == dateLabel || extra.hidden || extra.alpha < 0.05 || extra.bounds.size.width < 1.0) continue;
+        if (extra == timeLabel || extra == dateLabel || extra.hidden || extra.alpha < 0.05 || extra.bounds.size.width < 1.0 || MSBDBarIsPointerHelper(extra)) continue;
         clockEdge = MIN(clockEdge, DMBarLead(fg, rtl, [container convertRect:extra.frame toView:fg]));
     }
     // The Control Center icon (Battery Menu on, or our own Control Center the style: BatteryMenu.h) right before the clock, then the Spotlight icon, as on a Mac; with both off, the
@@ -1385,8 +1401,9 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
 #endif
     {   // where the Control Center icons start (for the keyboard pill, which sits just left of them)
         CGFloat left = CGFLOAT_MAX;
+        Protocol *item = MSBDBarItemProtocolIn(trailing);   // (only icons: the pointer's light puts helper views of 1 pt at the region's start, BarStatusIcon.h)
         for (UIView *sub in trailing.subviews) {
-            if (sub.hidden || sub.alpha < 0.05 || sub.bounds.size.width < 1.0) continue;
+            if (!DMStatusIconShown(sub, item)) continue;
             CGFloat x = DMBarLead(fg, rtl, [trailing convertRect:sub.frame toView:fg]);
             if (x < left) left = x;
         }
@@ -1396,8 +1413,10 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
             if (region == trailing || region == container || ![NSStringFromClass([region class]) isEqualToString:@"UIView"]) continue;
             NSMutableArray *pending = [NSMutableArray arrayWithArray:region.subviews];
             while (pending.count) {
-                UIView *v = pending.lastObject; [pending removeLastObject]; [pending addObjectsFromArray:v.subviews];
-                if (v.hidden || v.alpha < 0.05 || v.bounds.size.width < 1.0) continue;
+                UIView *v = pending.lastObject; [pending removeLastObject];
+                if (MSBDBarIsPointerHelper(v)) continue;   // (nor what the light is made of)
+                [pending addObjectsFromArray:v.subviews];
+                if (!DMStatusIconShown(v, item)) continue;
                 CGFloat x = DMBarLead(fg, rtl, [v.superview convertRect:v.frame toView:fg]);
                 if (x > fg.bounds.size.width / 2.0 && x < left) left = x;
                 if (x > fg.bounds.size.width / 2.0 && x < regionLead) regionLead = x;
@@ -1848,6 +1867,7 @@ MSBD_MENU_BAR_SHARED BOOL DMBarCopyIsCCDuplicate(UIView *fg) {
 %hook _UIContextMenuContainerView
 - (void)didMoveToWindow {
     %orig;
+    MSBDIdleWakeAll();
     UIWindow *w = ((UIView *)self).window;
     if (w && gCtxAskedAt > 0) { DMLog([NSString stringWithFormat:@"[ctxperf] menu on screen %.0f ms after it was asked (%@)", (CACurrentMediaTime() - gCtxAskedAt) * 1000.0, NSStringFromClass([w class])]); gCtxAskedAt = 0; }
     if (w && [NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) {

@@ -951,14 +951,14 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
 
     os_unfair_lock_lock(&gCrashStateLock);
     DMCrashLoadPersistedStateLocked();
-    double watermark = gCrashWatermarkEpoch;
+    double kept = gCrashWatermarkEpoch, watermark = gCrashWatermarkEpoch = MSBDCrashMarkNow(kept, nowEpoch, kCrashNews);
     NSSet<NSString *> *knownBundles = gCrashKnownAppBundles;
     NSSet<NSString *> *knownNames = gCrashKnownAppNames;
     NSSet<NSNumber *> *fgPids = gCrashActiveFgPids;
     NSSet<NSString *> *fgNames = gCrashActiveFgNames;
     os_unfair_lock_unlock(&gCrashStateLock);
 
-    BOOL stateDirty = NO;
+    BOOL stateDirty = watermark != kept;   // (a mark of a day still to come, put right)
     double newWatermark = watermark;
 
     for (NSString *fn in names) {
@@ -976,7 +976,7 @@ static void DMCrashScanDirectory(BOOL startupSpringBoardOnly) {
         BOOL alreadySeen = [gCrashSeenFiles containsObject:fn];
         if (!alreadySeen) {
             [gCrashSeenFiles addObject:fn];
-            if (mtime > gCrashWatermarkEpoch) gCrashWatermarkEpoch = mtime;
+            gCrashWatermarkEpoch = MSBDCrashMarkRaised(gCrashWatermarkEpoch, mtime, nowEpoch);
             newWatermark = gCrashWatermarkEpoch;
             stateDirty = YES;
         }

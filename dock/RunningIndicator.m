@@ -331,6 +331,57 @@ NSDictionary<NSString *, NSString *> *MSBDDockBadges(void) {
     return out;
 }
 #endif
+// The poll's pace runs full (0.75 s) for MSBD_IDLE_SETTLE after a change or event, then backs off to 2 s at rest; the dots are also drawn at once
+// when MacStatusBar's events ask for it (MSBDDockDotsRefresh) and when the screen or the switch changes.
+static dispatch_source_t gRITimer;
+static BOOL gRIMayRest = NO;   // (MacStatusBar tells touches and events, MSBDDockDotsPace: without it nobody would wake a poll at rest)
+static BOOL gRIRunningPoll = NO;
+static CFTimeInterval gRIChangedAt = 0.0;
+static double gRILastDelay = 0.0;   // (the interval last given to the source: a change only)
+static uint64_t gRISig = 0;
+static int gRISigHave = 0;
+static uint64_t RIMixString(uint64_t h, NSString *s) {
+    const char *p = s.UTF8String ?: "";
+    h = MSBDIdleMix(h, (uint64_t)strlen(p));
+    for (; *p; p++) h = MSBDIdleMix(h, (unsigned char)*p);
+    return h;
+}
+static void RIPlanNext(void) {
+    if (!gRITimer || !gRIRunningPoll) return;   // (suspended or not started: nothing to re-arm)
+    CFTimeInterval now = CACurrentMediaTime();
+    double delay = !gRIMayRest ? 0.75 : MSBDIdleInterval(now - gRIChangedAt, 0.75, kMSBDRunningDotIdleInterval, MSBD_IDLE_SETTLE);
+    if (fabs(delay - gRILastDelay) < 0.01) return;   // (same pace: no timer churn)
+    gRILastDelay = delay;
+    uint64_t leeway = delay > 1.0 ? 200 : 100;   // (ms: 200 at idle, 100 at the full rate)
+    dispatch_source_set_timer(gRITimer, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                              (uint64_t)(delay * NSEC_PER_SEC), leeway * NSEC_PER_MSEC);
+}
+static void RIObserveAndPlan(NSSet<NSString *> *running, NSArray<UIView *> *icons) {
+    CFTimeInterval now = CACurrentMediaTime();
+    uint64_t sig = MSBD_IDLE_SEED, ids = 0, n = 0;
+    for (NSString *b in running) { ids ^= RIMixString(MSBD_IDLE_SEED, b); n++; }
+    sig = MSBDIdleMix(sig, n);
+    sig = MSBDIdleMix(sig, ids);
+    sig = MSBDIdleMix(sig, (uint64_t)RIWanted());
+    sig = MSBDIdleMix(sig, (uint64_t)icons.count);
+    for (UIView *iv in icons) {
+        UIView *dot = objc_getAssociatedObject(iv, kDotKey);
+        sig = MSBDIdleMix(sig, (uint64_t)(uintptr_t)(__bridge void *)iv);
+        sig = MSBDIdleMix(sig, (uint64_t)(dot != nil));
+        sig = MSBDIdleMix(sig, (uint64_t)(dot ? dot.hidden : 1));
+        if (dot) {
+            CGRect f = dot.frame;
+            sig = MSBDIdleMixDouble(sig, f.origin.x);
+            sig = MSBDIdleMixDouble(sig, f.origin.y);
+            sig = MSBDIdleMixDouble(sig, f.size.width);
+            sig = MSBDIdleMixDouble(sig, f.size.height);
+        }
+    }
+    MSBDIdleObserve(&gRISig, &gRISigHave, sig, &gRIChangedAt, now);
+    RIPlanNext();
+}
+static NSSet *gRIDrawnFor = nil;      // (the running apps the dots were last placed for; nil with the switch off)
+static CFTimeInterval gRIPlacedAt = 0.0;
 static void RIResyncDock(void) {
     Class platterClass = objc_getClass("SBFloatingDockPlatterView");
     if (!platterClass) return;
@@ -341,11 +392,33 @@ static void RIResyncDock(void) {
     }
     NSSet *running = RIWanted() ? RIRunningForStep(YES) : nil;   // (read anew, once per pass, not once per icon)
     for (UIView *iconView in icons) RIUpdate(iconView, running);
+    gRIDrawnFor = [running copy]; gRIPlacedAt = CACurrentMediaTime();
+    RIObserveAndPlan(running, icons);
+}
+// The timer's look (1.9.5.2). Within the settle after a change it places the dots each time, as it always did. At rest it reads the running apps, which
+// also keeps in mind who has been on screen, and goes through the Dock's windows and icons only when they changed, or 6 s after the last time.
+static void RILook(void) {
+    CFTimeInterval now = CACurrentMediaTime();
+    if (MSBDIdleAtRest(now - gRIChangedAt, MSBD_IDLE_SETTLE) && now - gRIPlacedAt < 5.5) {
+        NSSet *running = RIWanted() ? RIRunningForStep(YES) : nil;
+        if (running == gRIDrawnFor || [running isEqualToSet:gRIDrawnFor]) { RIPlanNext(); return; }
+    }
+    RIResyncDock();
 }
 void DMRunningIndicatorResyncAll(void) { RIResyncDock(); }   // (DockStyle.m: a Dock Style change draws every dot again at once)
 // MacStatusBar asks for the dots now (264): at a quit's click and at an app's exit, instead of the next 0.75 s poll.
 __attribute__((visibility("default"))) void MSBDDockDotsRefresh(void) {   // (common/CrossPartAPI.h)
-    dispatch_async(dispatch_get_main_queue(), ^{ if (RIWanted()) RIResyncDock(); });
+    dispatch_async(dispatch_get_main_queue(), ^{
+        gRIChangedAt = CACurrentMediaTime(); gRILastDelay = 0;
+        if (RIWanted()) RIResyncDock();
+    });
+}
+// MacStatusBar: somebody is at the iPad (a touch, an event; at most twice a second for touches): the poll keeps its 0.75 s for the settle. No pass
+// of its own -- an app that opens beside another gets its dot as soon as before 1.9.5.2.
+__attribute__((visibility("default"))) void MSBDDockDotsPace(void) {   // (common/CrossPartAPI.h; main thread)
+    gRIMayRest = YES;
+    gRIChangedAt = CACurrentMediaTime();
+    RIPlanNext();   // (the timer is touched only when the pace changes)
 }
 #if DEBUG
 // debug ("dots" in /tmp/dockmag-escape, Dock.x's debug poll; 1.7.8.1): every running app as the dot rule reads it -- pid, on screen now, the pid
@@ -416,19 +489,18 @@ void DMRunningDotsDebug(void) {
 // The poll runs only while it has something to do: the switch on (and Lynx not drawing its own) and the screen on. It is suspended otherwise, and
 // resumed (with one pass at once) when the screen comes back or the switch changes.
 void DMStartRunningIndicatorPoll(void) {
-    static dispatch_source_t timer;
-    static BOOL running = NO;
     static int blankToken = 0;
-    if (timer) return;   // only ever started once
-    timer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(timer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), (uint64_t)(0.75 * NSEC_PER_SEC), 100 * NSEC_PER_MSEC);
-    dispatch_source_set_event_handler(timer, ^{ RIResyncDock(); });
+    if (gRITimer) return;   // only ever started once
+    gRITimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(gRITimer, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), (uint64_t)(0.75 * NSEC_PER_SEC), 100 * NSEC_PER_MSEC);
+    dispatch_source_set_event_handler(gRITimer, ^{ RILook(); });
     void (^apply)(BOOL) = ^(BOOL passNow) {
         uint64_t blank = 0;
         if (blankToken) notify_get_state(blankToken, &blank);
         BOOL want = RIWanted() && !blank;
-        if (want && !running) { dispatch_resume(timer); running = YES; }
-        else if (!want && running) { dispatch_suspend(timer); running = NO; }
+        if (want && !gRIRunningPoll) { dispatch_resume(gRITimer); gRIRunningPoll = YES; }
+        else if (!want && gRIRunningPoll) { dispatch_suspend(gRITimer); gRIRunningPoll = NO; }
+        if (passNow && !blank) { gRIChangedAt = CACurrentMediaTime(); gRILastDelay = 0; }
         if (passNow && !blank) RIResyncDock();   // (after a change: the dots follow at once, hidden too when switched off)
     };
     notify_register_dispatch("com.apple.springboard.hasBlankedScreen", &blankToken, dispatch_get_main_queue(), ^(int t) { apply(YES); });

@@ -85,7 +85,7 @@ if [ -z "$SMR_SB_X" ]; then
   mtf "the grow not ended (the audit's case)" 's/(static void DMSMFlyToDock\(NSString \*key\) \{\n)    DMSMEndGrowNow\(key\);\n/$1/'
   mtf "the grow ended after the card's pictures" 's/(static void DMSMFlyToDock\(NSString \*key\) \{\n)    DMSMEndGrowNow\(key\);\n(.*?)(    DMSMKeepMinPicture\(key, card)/$1$2    DMSMEndGrowNow(key);\n$3/s'
   mtf "the held views left out of sight" 's/(\[keep removeFromSuperview\];\n)    for \(UIView \*v in held.allObjects\) v.alpha = 1.0;\n    \[CATransaction flush\];/$1    [CATransaction flush];/'
-  mtf "the growing picture left on the stage" 's/(NSHashTable \*held = objc_getAssociatedObject\(keep, &kSMHeldKey\);\n)    \[keep removeFromSuperview\];\n/$1/'
+  mtf "the growing picture left on the stage" 's/(NSHashTable \*held = objc_getAssociatedObject\(keep, &kSMHeldKey\);\n)    MSBDGenieCut\(keep\);\n    \[keep removeFromSuperview\];\n/$1/'
   mtf "the grow's entry kept" 's/(    if \(!keep\) return;\n)    \[gSMGrowing removeObjectForKey:key\];\n(    NSHashTable \*held)/$1$2/'
   mtf "every grow ended, not the window's own" 's/(static void DMSMEndGrowNow\(NSString \*key\) \{\n)/$1    for (NSString *o in [gSMGrowing allKeys]) if (![o isEqualToString:key]) { UIView *kp = gSMGrowing[o]; [gSMGrowing removeObjectForKey:o]; [kp removeFromSuperview]; }\n/'
   mtf "the desktop's last window minimized without ending its grow (review finding 2)" 's/\n        DMSMEndGrowNow\(wk\);   \/\/ \(minimized during its restore[^\n]*//'

@@ -30,6 +30,7 @@ static BOOL until(double s, BOOL (^is)(void)) { NSDate *end = [NSDate dateWithTi
 static void ask(pid_t pid) { notify_set_state(gRun, (uint64_t)pid); notify_post(MSBD_TURN_RUN); }
 static pid_t live(void) { uint64_t v = 0; notify_get_state(gLive, &v); return (pid_t)v; }
 static BOOL up(pid_t p) { return p > 1 && kill(p, 0) == 0; }
+static BOOL another(pid_t a) { pid_t l = live(); return l != a && up(l); }   // (the word read once: read twice, the old program could take it back in between, and that looked like a new one)
 static pid_t sleeper(void) { pid_t p; char *a[] = { "sleep", "100", NULL }; posix_spawn(&p, "/bin/sleep", NULL, NULL, a, environ); return p; }
 static int second(char **argv);
 int main(int argc, char **argv) { @autoreleasepool {
@@ -44,12 +45,12 @@ int main(int argc, char **argv) { @autoreleasepool {
     pid_t sb = sleeper(); ask(sb); until(3, ^{ return (BOOL)up(live()); }); pid_t a = live();
     ROW(up(a) && a == gTVPid && gTVFor == sb, "a display turned: the program runs for this SpringBoard");
     ask(sb); spin(0.3); ROW(live() == a && gTVPid == a, "the same wish again: the same program");
-    gPosts = 0; if (a > 1) kill(a, SIGKILL); double from = CFAbsoluteTimeGetCurrent(); until(2, ^{ return (BOOL)(gPosts > 0); }); double took = CFAbsoluteTimeGetCurrent() - from; until(3, ^{ return (BOOL)(up(live()) && live() != a); });
+    gPosts = 0; if (a > 1) kill(a, SIGKILL); double from = CFAbsoluteTimeGetCurrent(); until(2, ^{ return (BOOL)(gPosts > 0); }); double took = CFAbsoluteTimeGetCurrent() - from; until(3, ^{ return another(a); });
     ROW(took < 0.5 && up(live()) && live() != a, "killed: pointeruid hears of it (%.0f ms), and it is started again", took * 1000);
     a = live(); gPosts = 0; ask(0); until(3, ^{ return (BOOL)(!gTVPid); }); ROW(!up(a) && !live() && !gTVPid && gPosts >= 1, "Standard, the cable out or the iPad locked: it ends, and its word with it");
     ask(sb); until(3, ^{ return (BOOL)up(live()); }); a = live(); kill(sb, SIGKILL); waitpid(sb, NULL, 0); ask(sb); until(3, ^{ return (BOOL)(!gTVPid); });
     ROW(!up(a) && !gTVPid && !live(), "SpringBoard gone, its wish still standing: the program ends and is not started for it");
-    sb = sleeper(); pid_t sb2 = sleeper(); ask(sb); until(3, ^{ return (BOOL)up(live()); }); a = live(); ask(sb2); until(3, ^{ return (BOOL)(up(live()) && live() != a); });
+    sb = sleeper(); pid_t sb2 = sleeper(); ask(sb); until(3, ^{ return (BOOL)up(live()); }); a = live(); ask(sb2); until(3, ^{ return another(a); });
     ROW(!up(a) && gTVFor == sb2 && up(live()), "another SpringBoard: a program of its own, the old one ended");
     ask(0); until(3, ^{ return (BOOL)(!gTVPid); }); setenv("STANDIN_CRASHES", "1", 1); [gLog removeAllObjects]; ask(sb2); spin(3);
     NSUInteger starts = [[gLog filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS 'started'"]] count], given = [[gLog filteredArrayUsingPredicate:[NSPredicate predicateWithFormat:@"SELF CONTAINS 'does not stay'"]] count];
@@ -69,7 +70,7 @@ static int second(char **argv) {
     // (an update has put a new file in the program's place meanwhile, as dpkg does: it is still ours)
     NSString *file = @(gTool), *next = [file stringByAppendingString:@".new"]; NSFileManager *fm = [NSFileManager defaultManager]; struct stat was, is; stat(gTool, &was);
     [fm copyItemAtPath:file toPath:next error:nil]; BOOL put = rename(next.fileSystemRepresentation, gTool) == 0 && stat(gTool, &is) == 0 && is.st_ino != was.st_ino;
-    TVPointerStart(); until(4, ^{ return (BOOL)(up(live()) && live() != a); });
+    TVPointerStart(); until(4, ^{ return another(a); });
     ROW(put, "(the program's file is a new one)");
     ROW(!up(a) && up(live()) && gTVPid == live(), "the helper started over: one program, not two");
     chmod(gTool, 0777); ask(0); until(3, ^{ return (BOOL)(!gTVPid); }); [gLog removeAllObjects]; ask(sb2); spin(0.4); ROW(!gTVPid && !live(), "a program file that others may write is not started"); chmod(gTool, 0755);

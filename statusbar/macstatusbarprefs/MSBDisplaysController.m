@@ -62,6 +62,7 @@ static MSBDDispCtx MSBDispCtxFor(NSDictionary *all, NSDictionary *info) {
 	c.ourBar = own.barLine && !own.stockBar;
 	c.ourDock = MSBDDispStoreOurDock(own.dockLine);   // (its line on and its own switch on: as SpringBoard's window reads it, DisplayRowStore.h)
 	c.smEngine = own.stageManagerEngine;
+	c.deskEngine = MSBDDispDeskEngine(c.osMajor, c.smEngine, own.engineWorks && own.zetsuEngine);
 	c.finder = own.finder;
 	c.scales = (int)MSBDDispStoreScaleChoices(all, info, NULL).count;   // (Resolution: a choice only where iPadOS lists 2+)
 	c.release = MSBD_DISP_RELEASE;
@@ -69,9 +70,9 @@ static MSBDDispCtx MSBDispCtxFor(NSDictionary *all, NSDictionary *info) {
 }
 // ---- iPadOS 15: the extended desktop ----
 static BOOL MSBDispExtendOn(void) { id v = MSBDispValue(@"extendDisplay15"); return [v respondsToSelector:@selector(boolValue)] && [v boolValue]; }
-// It needs the Aerial window engine. SpringBoard says which engine is active (common/Ext15Engine.h); with another one the rows are greyed and the
+// It needs the Aerial or Zetsu window engine. SpringBoard says which engine is active (common/Ext15Engine.h); with another one the rows are greyed and the
 // footer says why. SpringBoard itself never runs the desktop then, whatever the stored value is.
-static BOOL MSBDispNeedsAerial(void) {
+static BOOL MSBDispNeedsEngine(void) {
 	int tok = 0; uint64_t st = 0; BOOL needs = NO;
 	if (notify_register_check(MSBD_EXT15_ENGINE_WORD, &tok) != NOTIFY_STATUS_OK) return NO;
 	if (notify_get_state(tok, &st) == NOTIFY_STATUS_OK) needs = MSBDExt15SwitchDisabled(st);
@@ -121,10 +122,7 @@ static PSSpecifier *MSBDispCustom(PSSpecifier *s, Class cell, CGFloat height) {
 	if (height > 0) [s setProperty:@(height) forKey:@"height"];
 	return s;
 }
-static NSString *MSBDispDay(NSDictionary *info) {   // (when a display was last connected; nil: not known)
-	id seen = info[@"lastSeen"];
-	return [seen isKindOfClass:[NSNumber class]] && [seen doubleValue] > 0 ? [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:[seen doubleValue]] dateStyle:NSDateFormatterMediumStyle timeStyle:NSDateFormatterNoStyle] : nil;
-}
+static NSString *MSBDispDay(NSDictionary *info) { return MSBDDispStoreDay(info[@"lastSeen"], [NSDate date], [NSLocale currentLocale]); }   // (when a display was last connected, "12 December"; nil: not known)
 // The iPad's shape as it stands, by what SpringBoard says (the Mac pointer's word: 1 and 2 upright, 3 and 4 on its side): the screen as Settings sees
 // it can be turned the other way in a Stage Manager window (iPadOS 16.6).
 static double MSBDispPadAspect(void) {
@@ -144,6 +142,20 @@ static Class MSBDispApplePage(void) {
 	return [c isSubclassOfClass:[PSViewController class]] ? c : Nil;
 }
 static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOccurrencesOfString:@" x " withString:@" \u00d7 "]; }
+static NSString *MSBDispWhich(NSDictionary *all, NSString *display) { return MSBDispTimes(MSBDDispStoreWhich(all, display)); }   // (its name in a question or on a button)
+// The row to give a display a name of the user's own, typed in place (the cell writes it through msb_setName:specifier:).
+static PSSpecifier *MSBDispNameRow(id target, NSDictionary *all, NSString *display) {
+	PSSpecifier *s = MSBDispCustom(MSBDispRow(target, @"DISPLAY_NAME", @"Name", PSTitleValueCell, @selector(msb_setName:specifier:), @selector(msb_name:)), [MSBDisplaysNameCell class], 0);
+	[s setProperty:display forKey:@"msbdDisplay"];
+	[s setProperty:MSBDDispStoreOwnName(MSBDDispStoreInfo(all, display)) forKey:kMSBDispOwnName];
+	return s;
+}
+static NSString *MSBDispNameOf(NSString *display) { NSDictionary *all = MSBDDispStoreAll(); return MSBDDispStoreGivenName(all, display) ?: MSBDDispStoreOwnName(MSBDDispStoreInfo(all, display)); }
+// (a name being typed: the list is not built again under the keyboard; the cell says when it is done)
+static BOOL MSBDispTyping(PSListController *c) {
+	for (UITableViewCell *x in [c respondsToSelector:@selector(table)] ? [c table].visibleCells : @[]) if ([x isKindOfClass:[MSBDisplaysNameCell class]] && ((MSBDisplaysNameCell *)x).msb_typing) return YES;
+	return NO;
+}
 
 #if MSBD_EXT15
 // ---- Advanced: the display's own resolution (the Display menu's two rows) ----
@@ -181,6 +193,7 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 
 // ---- a remembered display that is not connected ----
 @interface MSBDisplayRememberedController : PSListController
+- (void)msb_follow;
 @end
 @implementation MSBDisplayRememberedController {
 	NSString *_display;
@@ -189,27 +202,41 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 - (void)viewDidLoad {
 	[super viewDidLoad];
 	__weak MSBDisplayRememberedController *weakSelf = self;
-	notify_register_dispatch(MSBD_DISP_NOTIFY, &_token, dispatch_get_main_queue(), ^(int t) { MSBDisplayRememberedController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
+	notify_register_dispatch(MSBD_DISP_NOTIFY, &_token, dispatch_get_main_queue(), ^(int t) { [weakSelf msb_follow]; });
 }
 - (void)dealloc { if (_token) notify_cancel(_token); }
+- (void)viewWillDisappear:(BOOL)animated { [self.view endEditing:YES]; [super viewWillDisappear:animated]; }   // (leaving saves a name being typed)
+- (void)msb_follow { if (!MSBDispTyping(self)) { _specifiers = nil; [self reloadSpecifiers]; } }
+- (id)msb_name:(PSSpecifier *)s { return MSBDispNameOf([s propertyForKey:@"msbdDisplay"]); }
+- (void)msb_setName:(id)value specifier:(PSSpecifier *)s { MSBDDispStoreRename([s propertyForKey:@"msbdDisplay"], value); dispatch_async(dispatch_get_main_queue(), ^{ [self msb_follow]; }); }   // (later: the list can be what ends the typing)
 - (NSArray *)specifiers {
 	if (_specifiers) return _specifiers;
 	_display = [[self.specifier propertyForKey:@"msbdDisplay"] copy];
 	NSDictionary *all = MSBDDispStoreAll(), *info = MSBDDispStoreInfo(all, _display);
 	BOOL connected = [MSBDDispStoreConnected(all) containsObject:_display ?: @""];
-	self.title = MSBDDispStoreName(info);
+	self.title = MSBDDispStoreName(all, _display);
 	NSMutableArray *specs = [NSMutableArray array];
 	[specs addObject:MSBDispGroup(@"ABOUT_DISPLAY", nil, nil)];
+	if (info) [specs addObject:MSBDispNameRow(self, all, _display)];
 	void (^line)(NSString *, NSString *, NSString *) = ^(NSString *ident, NSString *title, NSString *value) {
 		if (!value.length) return;
 		PSSpecifier *s = MSBDispRow(self, ident, title, PSTitleValueCell, NULL, @selector(msb_line:));
 		[s setProperty:value forKey:@"msbLine"];
 		[specs addObject:s];
 	};
+	line(@"DISPLAY_SIZE", @"Size", MSBDDispStoreSize(_display));
 	line(@"DISPLAY_MODE", @"Resolution", MSBDispTimes(MSBDDispStoreMode(info)));
 	NSString *day = MSBDispDay(info);
-	if (connected) line(@"DISPLAY_SEEN", @"Status", @"Connected");
+	if (connected) line(@"DISPLAY_SEEN", @"Status", @MSBD_DISP_TEXT_CONNECTED);
 	else if (day) line(@"DISPLAY_SEEN", @"Last Connected", day);
+	NSArray<NSString *> *twins = connected ? @[] : MSBDDispStoreTwins(all, _display);   // (one TV that answers in two ways: only the user knows)
+	if (twins.count) [specs addObject:MSBDispGroup(@"SAME_DISPLAY_GROUP", nil, nil)];
+	for (NSString *t in twins) {
+		PSSpecifier *s = MSBDispRow(self, [@"SAME_DISPLAY_" stringByAppendingString:t], [NSString stringWithFormat:@"Same Display as %@\u2026", MSBDispWhich(all, t)], PSButtonCell, NULL, NULL);
+		s.buttonAction = @selector(msb_same:);
+		[s setProperty:t forKey:@"msbdDisplay"];
+		[specs addObject:s];
+	}
 	[specs addObject:MSBDispGroup(@"FORGET_GROUP", nil, connected ? nil : @MSBD_DISP_TEXT_FORGET_ASK)];
 	PSSpecifier *forget = MSBDispRow(self, @"FORGET", @MSBD_DISP_TEXT_FORGET, PSButtonCell, NULL, NULL);
 	forget.buttonAction = @selector(msb_forget:);
@@ -225,14 +252,24 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 	return c;
 }
 - (id)msb_line:(PSSpecifier *)s { return [s propertyForKey:@"msbLine"]; }
+- (void)msb_leave {
+	UINavigationController *nav = self.navigationController;
+	if (nav && nav.topViewController == MSBSSEntryOf(self, nav)) [nav popViewControllerAnimated:YES];
+}
+- (void)msb_same:(PSSpecifier *)spec {   // (asked first: where both have a setting, one of the two goes)
+	NSString *d = _display, *t = [spec propertyForKey:@"msbdDisplay"];
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Same Display as %@?", MSBDispWhich(MSBDDispStoreAll(), t)] message:@MSBD_DISP_TEXT_SAME_ASK preferredStyle:UIAlertControllerStyleAlert];
+	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
+	[a addAction:[UIAlertAction actionWithTitle:@"Same Display" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) { if (![MSBDDispStoreJoin(d, t) ?: d isEqualToString:d]) [self msb_leave]; }]];
+	[self presentViewController:a animated:YES completion:nil];
+}
 - (void)msb_forget:(PSSpecifier *)spec {   // (asked first; its settings go with it)
 	NSString *d = _display;
-	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Forget %@?", MSBDDispStoreName(MSBDDispStoreInfo(MSBDDispStoreAll(), d))] message:@MSBD_DISP_TEXT_FORGET_ASK preferredStyle:UIAlertControllerStyleAlert];
+	UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Forget %@?", MSBDispWhich(MSBDDispStoreAll(), d)] message:@MSBD_DISP_TEXT_FORGET_ASK preferredStyle:UIAlertControllerStyleAlert];
 	[a addAction:[UIAlertAction actionWithTitle:@"Cancel" style:UIAlertActionStyleCancel handler:nil]];
 	[a addAction:[UIAlertAction actionWithTitle:@MSBD_DISP_TEXT_FORGET style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
 		MSBDDispStoreForget(d);
-		UINavigationController *nav = self.navigationController;
-		if (nav && nav.topViewController == MSBSSEntryOf(self, nav)) [nav popViewControllerAnimated:YES];
+		[self msb_leave];
 	}]];
 	[self presentViewController:a animated:YES completion:nil];
 }
@@ -257,6 +294,9 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 }
 - (void)dealloc { for (int i = 0; i < 7; i++) if (_tokens[i]) notify_cancel(_tokens[i]); }
 - (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; _closing = NO; [self msb_follow]; }
+- (void)viewWillDisappear:(BOOL)animated { [self.view endEditing:YES]; [super viewWillDisappear:animated]; }   // (leaving saves a name being typed)
+- (id)msb_name:(PSSpecifier *)s { return MSBDispNameOf([s propertyForKey:@"msbdDisplay"]); }
+- (void)msb_setName:(id)value specifier:(PSSpecifier *)s { MSBDDispStoreRename([s propertyForKey:@"msbdDisplay"], value); dispatch_async(dispatch_get_main_queue(), ^{ [self msb_follow]; }); }   // (later: the list can be what ends the typing)
 - (BOOL)msb_seenThere { return _seenThere; }   // (asked by Settings' list, StatusBarSettingsRow.x DisplaysPageBack: the page alone in its column on 15 to 17)
 // Live: a display that came or went, a change from the display's own window, the Display menu or the iPad's settings. The last display gone closes the
 // page, with whatever is open above it.
@@ -276,6 +316,7 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 	}
 	for (UITableViewCell *c in [self respondsToSelector:@selector(table)] ? [self table].visibleCells : @[])   // (a finger on the picture or on a slider: that change's own note comes)
 		if (([c isKindOfClass:[MSBDisplaysPictureCell class]] && ((MSBDisplaysPictureCell *)c).msb_dragging) || ([c isKindOfClass:[MSBDisplaysSliderCell class]] && ((MSBDisplaysSliderCell *)c).msb_dragging)) return;
+	if (MSBDispTyping(self)) return;
 	NSString *was = _drawn;
 	[self msb_rows];   // (says anew what is to be drawn)
 	if (_specifiers && [was isEqualToString:_drawn]) { for (PSSpecifier *s in _specifiers) if (s.cellType != PSGroupCell && s.cellType != PSButtonCell) [self msb_refresh:s]; return; }
@@ -312,7 +353,7 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 - (NSDictionary *)msb_iPadPicture:(BOOL)bar {
 	return @{ @"key": kMSBDispIPad, @"name": @"iPad", @"sub": @"Built-in Display", @"aspect": @(MSBDispPadAspect()), @"extended": @(bar), @"picture": @YES };
 }
-- (BOOL)msb_extended:(NSDictionary *)info { return MSBDispOS() < 16 ? MSBDispExtendOn() && !MSBDispNeedsAerial() : [info[@"desktop"] isKindOfClass:[NSNumber class]] && [info[@"desktop"] boolValue]; }
+- (BOOL)msb_extended:(NSDictionary *)info { return MSBDispOS() < 16 ? MSBDispExtendOn() && !MSBDispNeedsEngine() : [info[@"desktop"] isKindOfClass:[NSNumber class]] && [info[@"desktop"] boolValue]; }
 - (double)msb_aspect:(NSDictionary *)info {
 	NSArray *wh = [info[@"px"] isKindOfClass:[NSString class]] ? [info[@"px"] componentsSeparatedByString:@"x"] : nil;
 	double w = wh.count == 2 ? [wh[0] doubleValue] : 0, h = wh.count == 2 ? [wh[1] doubleValue] : 0;
@@ -341,9 +382,10 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 		BOOL ext = [self msb_extended:i];
 		double aspect = [self msb_aspect:i];
 		if (ext && !os15 && layerOn && MSBDTVUpright(MSBDispExtTurn(all, d))) aspect = 1 / aspect;   // (it stands upright)
-		[pics addObject:@{ @"key": d, @"name": MSBDDispStoreName(i), @"sub": ext ? @"Extended Display" : !os15 && !i ? @"Connected" : @"Mirroring the iPad", @"aspect": @(aspect), @"extended": @(ext), @"picture": @(os15 || !ext) }];
+		NSString *inches = MSBDDispStoreSize(d), *does = ext ? @"Extended Display" : !os15 && !i ? @MSBD_DISP_TEXT_CONNECTED : @"Mirroring the iPad";
+		[pics addObject:@{ @"key": d, @"name": MSBDDispStoreName(all, d), @"sub": inches ? [NSString stringWithFormat:@"%@, %@", inches, does] : does, @"aspect": @(aspect), @"extended": @(ext), @"picture": @(os15 || !ext) }];
 	}
-	BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsAerial();
+	BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsEngine();
 	id side = os15 ? MSBDispValue(@MSBD_TV_SIDE_KEY) : nil;
 	int sideNow = os15 && extended15 ? ([side isKindOfClass:[NSNumber class]] ? [side intValue] & 3 : MSBDCrossAbove) : MSBDCrossRight;   // (never set on 15: above, as SpringBoard reads it)
 	BOOL drag = extended15 && connected.count == 1;
@@ -369,31 +411,22 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 #endif
 	} else if (onDisplay && os15) {
 #if MSBD_EXT15
-		[specs addObjectsFromArray:[self msb_rows15:MSBDDispStoreName(info)]];
+		[specs addObjectsFromArray:[self msb_rows15:shown all:all]];
 #endif
 	} else if (onDisplay && layerOn) [specs addObjectsFromArray:[self msb_rows16:shown all:all info:info]];
 
 	// the displays remembered
 	if (remembered.count) {
 		[specs addObject:MSBDispGroup(@"REMEMBERED_GROUP", @"Remembered Displays", @MSBD_PAGE_TEXT_KEPT)];
-		NSCountedSet *names = [NSCountedSet set];
-		for (NSString *d in remembered) {
-			NSString *n = MSBDDispStoreName(MSBDDispStoreInfo(all, d));
-			[names addObject:n]; [names addObject:[n stringByAppendingFormat:@" %@", MSBDDispStoreMode(MSBDDispStoreInfo(all, d))]];
-		}
 		for (NSString *d in remembered) {
 			BOOL there = [connected containsObject:d];
-			NSDictionary *di = MSBDDispStoreInfo(all, d);
-			NSString *name = MSBDDispStoreName(di), *mode = MSBDDispStoreMode(di);
-			if ([names countForObject:name] > 1) {   // (two of one name: their sizes tell them apart, else the day)
-				NSString *day = MSBDispDay(di), *both = [name stringByAppendingFormat:@" %@", mode];
-				if (mode && [names countForObject:both] < 2) name = [NSString stringWithFormat:@"%@ (%@)", name, MSBDispTimes(mode)];
-				else if (day) name = [NSString stringWithFormat:@"%@ (%@)", name, day];
-			}
+			NSString *told = nil, *name = MSBDDispStoreTold(all, d, &told), *day = there ? nil : MSBDispDay(MSBDDispStoreInfo(all, d));
+			NSString *when = there ? @MSBD_DISP_TEXT_CONNECTED : day ? [@"Last connected " stringByAppendingString:day] : @MSBD_DISP_TEXT_NOT_CONNECTED;
 			PSSpecifier *s = [PSSpecifier preferenceSpecifierNamed:name target:self set:NULL get:@selector(msb_line:) detail:there ? Nil : [MSBDisplayRememberedController class] cell:there ? PSTitleValueCell : PSLinkListCell edit:Nil];
 			[s setProperty:[@"DISPLAY_" stringByAppendingString:d] forKey:@"id"];
 			[s setProperty:d forKey:@"msbdDisplay"];
-			[s setProperty:there ? @"Connected" : @MSBD_DISP_TEXT_NOT_CONNECTED forKey:@"msbLine"];
+			[s setProperty:told ? [NSString stringWithFormat:@"%@\n%@", MSBDispTimes(told), when] : when forKey:@"msbLine"];   // (under its name: which one it is, and when it was here)
+			MSBDispCustom(s, [MSBDisplaysListedCell class], [MSBDisplaysListedCell msb_heightForLines:told ? 2 : 1]);
 			[specs addObject:s];
 		}
 	}
@@ -437,13 +470,14 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 	PSSpecifier *s = MSBDispCustom(MSBDispRow(self, @"EXTEND_DISPLAY_15", title, PSTitleValueCell, @selector(msb_setSwitch:specifier:), @selector(msb_switch:)), [MSBDisplaysMenuCell class], 0);
 	[s setProperty:@"extendDisplay15" forKey:@"key"]; [s setProperty:@"Extended Display" forKey:@"msbNote"]; [s setProperty:@NO forKey:@"default"];
 	[s setProperty:@[@{ @"value": @YES, @"title": extend }, @{ @"value": @NO, @"title": mirror }] forKey:kMSBDispOptions];
-	if (MSBDispNeedsAerial()) [s setProperty:@NO forKey:@"enabled"];
+	if (MSBDispNeedsEngine()) [s setProperty:@NO forKey:@"enabled"];
 	return s;
 }
-- (NSArray *)msb_rows15:(NSString *)name {
-	BOOL aerial = MSBDispNeedsAerial(), extended = MSBDispExtendOn() && !aerial;
+- (NSArray *)msb_rows15:(NSString *)display all:(NSDictionary *)all {
+	BOOL engine = MSBDispNeedsEngine(), extended = MSBDispExtendOn() && !engine;
 	NSMutableArray *out = [NSMutableArray array];
-	[out addObject:MSBDispGroup(@"USE_AS_GROUP", name, aerial ? @MSBD_PAGE_TEXT_AERIAL : @MSBD_PAGE_TEXT_EXTENDED)];
+	[out addObject:MSBDispGroup(@"USE_AS_GROUP", MSBDDispStoreName(all, display), engine ? @MSBD_PAGE_TEXT_ENGINE : @MSBD_PAGE_TEXT_EXTENDED)];
+	if (MSBDDispStoreInfo(all, display)) [out addObject:MSBDispNameRow(self, all, display)];
 	[out addObject:[self msb_useAs:@"Use As" extend:@"Extended Display" mirror:@"Mirror the iPad"]];
 	if (!extended) return out;
 	NSDictionary *d = MSBDispDict(@MSBD_TV_DISPLAY_KEY);
@@ -546,7 +580,8 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 	const MSBDDispRow *res = MSBDDispRowById("RESOLUTION");
 	BOOL tiles = res && MSBDDispRowShown(res, &ctx) && scales.count > 1;
 	BOOL turns = MSBD_TV_TURN && ctx.extended && connected;
-	if (tiles || turns || note) [out addObject:MSBDispGroup(@"RESOLUTION_GROUP", MSBDDispStoreName(info), note)];
+	if (info || tiles || turns || note) [out addObject:MSBDispGroup(@"RESOLUTION_GROUP", MSBDDispStoreName(all, display), note)];
+	if (info) [out addObject:MSBDispNameRow(self, all, display)];
 	if (tiles) {
 		NSMutableArray *os = [NSMutableArray array];
 		for (NSUInteger i = 0; i < scales.count; i++) [os addObject:@{ @"value": scales[i][0], @"title": scales[i][1], @"font": @(17 - 7.5 * i / (scales.count - 1)) }];
@@ -575,16 +610,18 @@ static NSString *MSBDispTimes(NSString *mode) { return [mode stringByReplacingOc
 #endif
 	for (int g = 0; g < MSBD_PAGE_GROUP_COUNT; g++) {
 		NSMutableArray *rows = [NSMutableArray array];
-		BOOL words = NO;
+		BOOL words = NO, icons = NO;
 		for (int pass = 0; pass < 2; pass++) for (int i = 0; i < (pass ? MSBD_DISP_ROW_COUNT : MSBD_PAGE_ROW_COUNT); i++) {   // (this page's order; then, in the last group, a row this page has no place for)
 			const MSBDPageRow *p = pass ? NULL : &kMSBDPageRows[i];
 			const MSBDDispRow *r = pass ? MSBDDispRowAt(i) : MSBDDispRowById(p->rowId);
 			if (!r || r->kind == kMSBDRowScale || !MSBDDispRowShown(r, &ctx) || (pass ? g != MSBD_PAGE_GROUP_COUNT - 1 || MSBDPageRowFor(r->rowId) : p->group != g)) continue;
 			[rows addObject:[self msb_row:r title:p ? p->title : r->title display:display all:all ctx:&ctx connected:connected]];
 			if (strcmp(r->rowId, MSBDPageGroupFooterRow(g)) == 0) words = YES;
+			if (strcmp(r->rowId, "DESKTOP_ICONS") == 0) icons = YES;
 		}
 		if (!rows.count) continue;
-		[out addObject:MSBDispGroup([NSString stringWithFormat:@"%s_GROUP", MSBDPageGroupFooterRow(g)], @(MSBDPageGroupTitle(g)), words && MSBDPageGroupFooter(g) ? @(MSBDPageGroupFooter(g)) : nil)];
+		const char *footer = MSBDPageGroupFooterWith(g, words, icons);
+		[out addObject:MSBDispGroup([NSString stringWithFormat:@"%s_GROUP", MSBDPageGroupFooterRow(g)], @(MSBDPageGroupTitle(g)), footer ? @(footer) : nil)];
 		[out addObjectsFromArray:rows];
 	}
 	BOOL own = MSBDDispStoreHasOwn(all, display);

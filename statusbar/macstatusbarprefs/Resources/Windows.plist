@@ -289,6 +289,10 @@ Recent Windows Strip: minimized windows wait at the side of the desktop as small
 
 Snap Windows to Edges: a window you move or resize lines up with the screen's edges, the menu bar, the Dock and the windows next to it. When it's off, a window stays where you let go.
 
+Drag Windows to Screen Edges to Tile: drag a window by its title bar to the left or right edge of the screen for half of the desktop, or to a corner for a quarter, and let go. Drag it out again and it gets its old size back.
+
+Drag Windows to Menu Bar to Fill Screen: drag a window into the menu bar and let go, and it fills the desktop.
+
 Keep Covered Windows in Front: when a window comes to the front, any smaller window it would cover completely stays in front of it, so it's never lost behind a bigger window.
 
 Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.
@@ -338,6 +342,38 @@ Esc Ends Typing in Windows: Esc puts away the text cursor in a windowed app, lik
 			<string>snapWindowsToEdges</string>
 			<key>label</key>
 			<string>Snap Windows to Edges</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<false/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>TILE_EDGES</string>
+			<key>key</key>
+			<string>tileByEdgeDrag</string>
+			<key>label</key>
+			<string>Drag Windows to Screen Edges to Tile</string>
+		</dict>
+		<dict>
+			<key>PostNotification</key>
+			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
+			<key>cell</key>
+			<string>PSSwitchCell</string>
+			<key>default</key>
+			<true/>
+			<key>defaults</key>
+			<string>com.besiktasliseba.macstatusbar</string>
+			<key>id</key>
+			<string>TILE_MENU_BAR</string>
+			<key>key</key>
+			<string>tileByMenuBarDrag</string>
+			<key>label</key>
+			<string>Drag Windows to Menu Bar to Fill Screen</string>
 		</dict>
 		<dict>
 			<key>PostNotification</key>

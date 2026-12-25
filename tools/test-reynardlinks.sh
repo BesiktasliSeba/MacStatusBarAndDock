@@ -51,6 +51,17 @@ mtf "any version turned on" 's/if (!MSBDRLVersionOK(ver)) return/if (0) return/'
 mtf "never started: turned on" 's/if (!LinksStarted(b)) return/if (0) return/'
 mtf "the record written after the file" 's/if (!LinksRecordWrite(rec)) return/if (0) return/'
 mtf "our own file taken for somebody else's" 's/BOOL ours = now && \[now isEqual:was\[@"claims"\]\];/BOOL ours = NO;/'
+mtf "the dates kept" 's/futimens(f->dfd, NULL); futimens(fd, NULL); //'
+mtf "a User app kept a User app" 's/@\[@"-s", @"-p", bundle\], 120/(LinksKind() == 1 ? @[@"-p", bundle] : @[@"-s", @"-p", bundle]), 120/'
+mtf "off: a System app straight back to User" 's/if (held || LinksKind() != 1) {/if (0) {/'
+mtf "not out of the list, registered all the same" 's/if (rc != 0 \&\& LinksKind() >= 0) return NO;//'
+mtf "the first turning on, refused: out of the list" 's/if (held || LinksKind() != 1) {/if (1) {/'
+mtf "what it was forgotten at an update" 's/LinksKind() == 1 || \[was\[@"user"\] boolValue\], held/LinksKind() == 1 \&\& !was, held/'
+mtf "off after an update nobody looked at: left dropped" 's/if (!back \&\& user) back = now;//'
+mtf "off not done: written down as done" 's/if (!told) \[m removeObjectForKey:@"registered"\]; LinksRecordWrite/LinksRecordWrite/'
+mtf "off not done: left out of the list" 's/BOOL told = (on || user) \&\& LinksRegister(&f, b);/BOOL told = YES;/'
+mtf "off by itself: left dropped" 's/if ((ours || user) \&\& !LinksBack(f, b, user, YES) \&\& user) LinksRegister(f, b);//'
+mtf "an older version's User app left with Safari" 's/BOOL told = !rec\[@"user"\] \&\& /BOOL told = !rec[@"user"] || /'
 # (the watch: a folder replaced under its name but not watched anew)
 sed 's/ && \[gMSBDRLWatches\[p\]\[1\] isEqual:now\]//' ../common/ReynardLinksWatch.h > "$W/ReynardLinksWatch.h"
 sed -e "s#../common/ReynardLinksWatch.h#$W/ReynardLinksWatch.h#" -e "s#../common/ReynardLinks.h#$PWD/../common/ReynardLinks.h#" test-reynardlinks.m > "$W/w.m"

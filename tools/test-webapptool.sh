@@ -171,6 +171,10 @@ mtf "a ready engine keeps an older package's own files (291b)" noourfiles
 mtf "WA6: a picture taken without its PNG header checked" noiconheader
 mtf "WA6: SpringBoard's own ask replaces a chosen picture" autooverpicture
 mtf "WA6: a refresh forgets where the icon came from" iconoriginlost
+trykept() { sed 's/if (site \&\& !automatic) unlinkat/if (0) unlinkat/'; }
+tryalways() { sed 's/if (site \&\& !automatic) unlinkat/if (site) unlinkat/'; }
+mtf "the website's icon: a failed try counts for a day though the user asks" trykept
+mtf "the website's icon: SpringBoard's own ask makes the app look at every start" tryalways
 mtf "FrontBoard never asked to forget a deleted web app (273-F5)" noforget
 mtf "WA4: a failed setting leaves the record changed" noputrecord
 runningregistered() { sed 's/    if (AppRunsFrom(physical, 0)) {/    if (0) {/'; }

@@ -152,15 +152,15 @@ ck "its window just above the windows' level, and only a card that is there take
     && grep -qF 'if ([c pointInside:q withEvent:e]) return c;' \"$W/hit\" && grep -qF 'if (c.hidden || c.alpha < 0.05 || !c.superview || c.going || c.landing) continue;' \"$W/hit\" && [ \"\$(grep -c 'return' \"$W/hit\")\" = 4 ]"
 ck "a window's drag over it, at every engine's drag and our own windows': Zetsu's title bar, MilkyWay4's, Aerial's (3.0 and 5.0 through DMAerialGestureAfter, 5.x -dragTrace:, 5.1 -areaDrag:), -dm_move:" \
    "awk '/^@implementation DMZetsuBarPan/,/^@end/' $S > \"$W/zbar\" && grep -qF 'DMRStripWindowDrag(w, g, g.state);   // (the Recent Windows Strip, 1.8.8.4: a drag begins)' \"$W/zbar\" \
-    && grep -qF 'BOOL toStrip = DMRStripWindowDrag(w, g, g.state);' \"$W/zbar\" && grep -A3 -F 'BOOL toStrip = DMRStripWindowDrag(w, g, g.state);' \"$W/zbar\" | grep -qF 'objc_setAssociatedObject(w, kStageGestureKey, nil' \
+    && grep -qF 'BOOL toStrip = DMRStripWindowDrag(w, g, g.state) || ' \"$W/zbar\" && grep -A3 -F 'BOOL toStrip = DMRStripWindowDrag(w, g, g.state) || ' \"$W/zbar\" | grep -qF 'objc_setAssociatedObject(w, kStageGestureKey, nil' \
     && grep -A1 -F 'if (toStrip) { DMZetsuFixScale(w); return; }' \"$W/zbar\" | grep -qF 'if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEnded(w);' \
-    && fn $S '- (void)dragged:(UIPanGestureRecognizer *)g {' | grep -A1 -F 'if (DMRStripWindowDrag(win, g, g.state)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEndedV(win, [g velocityInView:win.superview]);' \
-    && fn $S 'static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL wasPan) {' > \"$W/aga\" && grep -qF 'BOOL toStrip = wasPan && [objc_getAssociatedObject(g, kAerialHandStartKey) boolValue] && DMRStripWindowDrag(stage, g, s);' \"$W/aga\" \
+    && fn $S '- (void)dragged:(UIPanGestureRecognizer *)g {' | grep -A1 -F 'if (DMRStripWindowDrag(win, g, g.state) || MSBDTileDrag(win, g, g.state, MSBD_TILE_NOWHERE, CGRectNull)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEndedV(win, [g velocityInView:win.superview]);' \
+    && fn $S 'static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL wasPan) {' > \"$W/aga\" && grep -qF 'BOOL toStrip = wasPan && [objc_getAssociatedObject(g, kAerialHandStartKey) boolValue] && (DMRStripWindowDrag(stage, g, s) || MSBDTileDrag(stage, g, s, MSBD_TILE_NOWHERE, CGRectNull));' \"$W/aga\" \
     && grep -A1 -F 'objc_setAssociatedObject(stage, kStageGestureKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);' \"$W/aga\" | grep -qF 'if (toStrip) return;' \
-    && fn $S '- (void)dragTrace:(UIPanGestureRecognizer *)g {' | grep -A3 -F 'if (DMRStripWindowDrag(stage, g, st)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded && stage.superview) DMSnapMoveEnded(stage);' \
-    && fn $S '- (void)areaDrag:(UIPanGestureRecognizer *)g {' > \"$W/area\" && grep -qF 'DMRStripWindowDrag(stage, g, g.state); return; }   // (as -dragTrace:)' \"$W/area\" \
-    && grep -A1 -F 'if (DMRStripWindowDrag(stage, g, g.state)) return;' \"$W/area\" | grep -qF 'if (g.state == UIGestureRecognizerStateCancelled) DMTitleRecordHandEnded(stage, g.state);' \
-    && fn ../statusbar/MSBDNativeWindowFinder.m '- (void)dm_move:(UIPanGestureRecognizer *)g {' | grep -qF 'if (DMRStripWindowDrag(self, g, g.state)) return;' \
+    && fn $S '- (void)dragTrace:(UIPanGestureRecognizer *)g {' | grep -A3 -F 'if (DMRStripWindowDrag(stage, g, st) || MSBDTileDrag(stage, g, st, MSBD_TILE_NOWHERE, CGRectNull)) return;' | grep -qF 'if (g.state == UIGestureRecognizerStateEnded && stage.superview) DMSnapMoveEnded(stage);' \
+    && fn $S '- (void)areaDrag:(UIPanGestureRecognizer *)g {' > \"$W/area\" && grep -qF 'DMRStripWindowDrag(stage, g, g.state); MSBDTileDrag(stage, g, g.state, MSBD_TILE_NOWHERE, CGRectNull); return; }   // (as -dragTrace:)' \"$W/area\" \
+    && grep -A1 -F 'if (DMRStripWindowDrag(stage, g, g.state) || MSBDTileDrag(stage, g, g.state, MSBD_TILE_NOWHERE, CGRectNull)) return;' \"$W/area\" | grep -qF 'if (g.state == UIGestureRecognizerStateCancelled) DMTitleRecordHandEnded(stage, g.state);' \
+    && fn ../statusbar/MSBDNativeWindowFinder.m '- (void)dm_move:(UIPanGestureRecognizer *)g {' | grep -qF 'if (DMRStripWindowDrag(self, g, g.state) || MSBDTileDrag(self, g, g.state, MSBD_TILE_NOWHERE, _panStart)) return;' \
     && [ \"\$(grep -c 'DMRStripWindowDrag(' $S)\" = 8 ] && grep -q '^#define DMRStripWindowDrag MSBDMSW_DMRStripWindowDrag$' ../statusbar/MSBDMacSwitcher.h && ! grep -q 'DMRStripTouchOnScreen' $S ../statusbar/MSBDNativeWindowFinder.m"   # (Wave 1 M13: its forward declaration is MSBDMacSwitcher.h's trampoline now: 7 calls + 87's MSBDCoreRStripWindowDrag bridge = 8)
 ck "  ... never for a window in Aerial's Lock: in -dragTrace: and -areaDrag: the lock check comes before the strip's first call (else a locked drag steps the cards aside or opens the slot, and its end, stopped by the lock, never closes it)" \
    "( for h in '- (void)dragTrace:(UIPanGestureRecognizer *)g {' '- (void)areaDrag:(UIPanGestureRecognizer *)g {'; do fn $S \"\$h\" > \"$W/lk\"; \
@@ -293,9 +293,9 @@ ck "our own windows (Finder, TextEdit, Activity Monitor, Display Settings) wait 
     && grep -qF 'if ([st isKindOfClass:[DMNativeWindow class]]) return st.hidden && ((DMNativeWindow *)st).dm_wasMinimized;' $H"
 ck "  ... their minimize flies into their app's card and their way back grows out of it (NativeWindow.h asks the strip first, the Dock's Finder icon as before otherwise), the card stays while others of the app wait" \
    "fn \$NW '- (void)minimize {' | sed '/^#if MSBD_EXT15$/,/^#endif$/d' > \"$W/nmin\" && grep -v '^ *//' \"$W/nmin\" | sed -n 2p | grep -qF 'if (!self.minimizable) {' \
-    && grep -v '^ *//' \"$W/nmin\" | sed -n 3p | grep -qF 'CGRect strip = DMRStripNativeFlight(self, YES);' \
+    && grep -v '^ *//' \"$W/nmin\" | sed -n 3p | grep -qF 'if (self.dm_wasMinimized && MSBDGenieFlies(self)) return;' && grep -v '^ *//' \"$W/nmin\" | sed -n 4p | grep -qF 'CGRect strip = DMRStripNativeFlight(self, YES);' \
     && grep -qF 'CGRect target = CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace];' \"$W/nmin\" \
-    && [ \"\$(grep -c 'DMRStripNativeLanded(self);' \"$W/nmin\")\" = 2 ] && fn \$NW '- (void)show {' | grep -qF 'CGRect strip = self.dm_wasMinimized ? DMRStripNativeFlight(self, NO) : CGRectNull;' \
+    && [ \"\$(grep -c 'DMRStripNativeLanded(self);' \"$W/nmin\")\" = 3 ] && fn \$NW '- (void)show {' | grep -qF 'CGRect strip = back ? DMRStripNativeFlight(self, NO) : CGRectNull;' \
     && fn $H '__attribute__((noinline)) static CGRect DMRStripNativeFlight(DMNativeWindow *w, BOOL into) {' | grep -qF 'if (!others) DMRStripCardGoes(k, r != nil);'"
 ck "  ... a stack of up to 3 of its windows' pictures, each lower and smaller, a count over 3 (the rules' stack)" \
    "fn $H 'static void DMRStripCardPicture(DMRStripCard *c) {' > \"$W/cpic\" && grep -qF 'b.hidden = i + 1 >= (NSUInteger)MSBDRStripStackShown((int)n);' \"$W/cpic\" \
@@ -304,7 +304,7 @@ ck "  ... a pick brings them all back, the most recent in front (KT's choice); t
    "grep -qF 'for (DMNativeWindow *nw in [members reverseObjectEnumerator]) [nw show];' \"$W/pick\" && fn $H 'static UIView *DMRStripFrontWindow(BOOL *ours) {' | grep -qF 'if (nw) { if (ours) *ours = YES; return nw; }' \
     && fn $H 'static void DMRStripMinimizeNow(UIView *w) {' | grep -qF 'if ([w isKindOfClass:[DMNativeWindow class]]) { [(DMNativeWindow *)w minimize]; return; }' \
     && fn $H 'static BOOL DMRStripCanJoin(UIView *w) {' | grep -qF 'if ([w isKindOfClass:[DMNativeWindow class]]) return ((DMNativeWindow *)w).minimizable && !w.hidden && w.superview && [gNativeWindows containsObject:(DMNativeWindow *)w];' \
-    && fn \$NW '- (void)dm_move:(UIPanGestureRecognizer *)g {' | grep -qF 'if (DMRStripWindowDrag(self, g, g.state)) return;'"
+    && fn \$NW '- (void)dm_move:(UIPanGestureRecognizer *)g {' | grep -qF 'if (DMRStripWindowDrag(self, g, g.state) || MSBDTileDrag(self, g, g.state, MSBD_TILE_NOWHERE, _panStart)) return;'"
 ck "  ... its menu names each window (back alone, a pile's pick), Close Windows closes each; the switch off brings back the ones a swap or a drag put there" \
    "grep -qF '[items addObject:[[DMRow alloc] initWithTitle:nw.title.length ? nw.title : name enabled:YES handler:DMCloseThen(^{ DMNativeWindow *x = wnw; if (x && DMRStripHiddenByUs(x)) { DM_FEATURE_MARK(\"recent-strip-pile-pick\"); [x show]; } })]];' $H \
     && grep -qF 'if (DMRStripIsNativeKey(k)) { for (DMNativeWindow *nw in [gRStripGroups[k] copy]) [nw close]; DMRStripRelayout(YES); return; }' $H \

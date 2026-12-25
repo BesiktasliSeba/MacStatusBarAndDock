@@ -50,7 +50,7 @@ static id DiskForPath(id m, NSString *path) {
 }
 static BOOL BusyError(NSError *e) {   // (in use: a file open on it -- the kernel's EBUSY, DiskArbitration's kDAReturnBusy / kDAReturnExclusiveAccess)
     for (NSError *x = e; x; x = x.userInfo[NSUnderlyingErrorKey]) {
-        if (x.code == EBUSY || x.code == (NSInteger)0xF8DA0002 || x.code == (NSInteger)(int32_t)0xF8DA0002 || x.code == (NSInteger)0xF8DA0004 || x.code == (NSInteger)(int32_t)0xF8DA0004) return YES;
+        if (x.code == EBUSY || MSBDDABusyStatus((int32_t)x.code)) return YES;   // (by its code first: the text below is English only on an iPad in English)
         if ([x.localizedDescription.lowercaseString containsString:@"busy"] || [x.localizedDescription.lowercaseString containsString:@"in use"]) return YES;
     }
     return NO;

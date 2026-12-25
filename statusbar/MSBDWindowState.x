@@ -51,6 +51,7 @@ static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGF
 #import "MSBDCrashReporter.h"
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
+#import "MSBDTilePlace.h"
 #import "../common/VersionGate.h"
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
@@ -110,6 +111,7 @@ static inline void MSBAnimate(NSTimeInterval duration, NSTimeInterval delay, CGF
 #import "MSBDWindowCoreCore.h"
 #import "MSBDWindowCore.h"
 #import "MSBDWindowCoreInternal.h"
+#import "MSBDGenie.h"
 // (forward declarations StatusBar.x had for the code below)
 static CGRect DMDockSideKept(CGRect window, unsigned how);
 MSBD_WINDOW_CORE_SHARED NSString *DMActiveBundleForLights(void);
@@ -719,7 +721,8 @@ static long DMWantedSceneOrientationOf(id scene, long current) {
 long DMWantedSceneOrientationForBundle(NSString *bundleID, long current) { return DMWantedSceneOrientationOf(bundleID.length ? DMSceneForBundle(bundleID) : nil, current); }   // (Zetsu's record of the app's orientation, DMZetsuSyncAppOrientation above: as its scene gets it)
 #if MSBD_EXT15
 // (the iPadOS 15 TV desktop) A scene whose settings put it on another display than the iPad's is not an iPad window: our iPad window rules (landscape
-// orientation, minimized -> background, the keyboard's focus) leave it alone. Asked only while the TV desktop is armed (DM_EXT15).
+// orientation, minimized -> background, the keyboard's focus) leave it alone. Asked while the TV desktop is armed (DM_EXT15); Zetsu's frame rule
+// (DMZetsuFlexSettings) asks with any second display, on every iPadOS.
 BOOL MSBExt15SettingsOnOtherDisplay(id settings) {
     id cfg = [settings respondsToSelector:NSSelectorFromString(@"displayConfiguration")] ? DMCall(settings, @"displayConfiguration") : nil;
     id mainCfg = [[UIScreen mainScreen] respondsToSelector:NSSelectorFromString(@"displayConfiguration")] ? DMCall([UIScreen mainScreen], @"displayConfiguration") : nil;
@@ -801,6 +804,10 @@ MSBD_WINDOW_CORE_SHARED id DMZetsuFlexSettings(id scene, id settings) {
     NSValue *want = nil;
     for (NSString *b in gZetsuFlexFrames) if ([sid containsString:b]) { want = gZetsuFlexFrames[b]; break; }
     if (!want) return settings;
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15Updating()) return settings;   // (the iPadOS 15 desktop's own update: the size for its display first, while the app is still on the iPad's -- given the window's size again, both changed in one step and Tips lost its list)
+    if ([UIScreen screens].count > 1 && MSBExt15SettingsOnOtherDisplay(settings)) return settings;   // (the app is on its way to an external display, or has a scene there: that display's size, not the iPad window's)
+#endif
     CGRect f = ((CGRect (*)(id, SEL))objc_msgSend)(settings, NSSelectorFromString(@"frame")), w = want.CGRectValue;
     // iPadOS 15 (M1, Phase 2b): a scene in a landscape orientation (3/4) holds its frame with width and height swapped (see DMPortraitWindowSettings);
     // the window's content rect handed over unswapped made the app lay itself out 643 x 932 in a 932 x 643 landscape window -- a narrow portrait
@@ -1672,10 +1679,11 @@ static void DMAerialMoveStageV(UIView *stage, CGRect target, CGPoint v, void (^d
     }
     CGRect was = stage.frame;   // (where the let-go left it: the speed along the way from there; `now` is the time above)
     CGFloat v0 = (CGFloat)MSBDSpringVelocityAlong(v.x, v.y, CGRectGetMidX(target) - CGRectGetMidX(was), CGRectGetMidY(target) - CGRectGetMidY(was));
+    double time = gMSBDTileLanding ? MSBDSpringSettle(kMSBDSpringPlace) : 0.36, ratio = gMSBDTileLanding ? MSBDSpringRatio(kMSBDSpringPlace) : 1.0;   // (572: let go at the screen's edge, into its tile with a small swing)
     if (DMActiveEngine() == DMEngineMilkyWay) {   // a MilkyWay window: its frame is animated, MilkyWay lays the app out for the new size
         if (!gMoveKeepsOrder) [stage.superview bringSubviewToFront:stage];
         DMShowMilkyWayVeil(stage);   // the content re-layout that follows lags the frame change — hide the gap instead of showing it as a grey bar
-        MSBAnimateWithVelocity(0.36, 0, 1.0, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
+        MSBAnimateWithVelocity(time, 0, ratio, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
             DMSetStageFrameSafe(stage, target);
             [stage layoutIfNeeded];
         }, ^(BOOL finished) { DMRememberStageFrame(stage); if (done) done(); });
@@ -1683,7 +1691,7 @@ static void DMAerialMoveStageV(UIView *stage, CGRect target, CGPoint v, void (^d
     }
     SEL front = DMAerialSel(@"_bringStageToFrontIfNeeded"), scale = DMAerialSel(@"adjustContentScaleToHost");
     if (!gMoveKeepsOrder && [stage respondsToSelector:front]) ((void (*)(id, SEL))objc_msgSend)(stage, front);
-    MSBAnimateWithVelocity(0.36, 0, 1.0, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
+    MSBAnimateWithVelocity(time, 0, ratio, v0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{
         DMSetStageFrameSafe(stage, target);
         [stage layoutIfNeeded];
         if ([stage respondsToSelector:scale]) ((void (*)(id, SEL))objc_msgSend)(stage, scale);
@@ -1839,6 +1847,97 @@ static void DMSnapMoveEngineTo(UIView *st, CGRect s) {   // (a window, as drawn 
     DMSetMoveKeepsOrder(YES);   // (it is in front already: the drag brought it)
     DMAerialMoveStageV(st, target, v, ^{ DMSaveWindowState(); });
     DMSetMoveKeepsOrder(NO);
+}
+// ===== A window dragged to the screen's edge, to a corner or into the menu bar (FB05 part B, 572) ===================================================
+// Settings > Windows & Multitasking > Drag Windows to Screen Edges to Tile, off unless switched on: let go at a side of the screen, in a corner or in the
+// menu bar, the window takes that half, that quarter or the whole of the desktop, as from the Window menu (MSBDTilePlace.h, common/TileZoneRule.h).
+// This is the way of Aerial, Zetsu, MilkyWay4 and our own windows, asked at every state of their drags after the Recent Windows Strip (whose side of
+// the screen stays its own); Stage Manager's title bar has the same in MSBDStageDragResize.x. A tiled window dragged away and let go in the open gets the
+// size back that it had before the tile, under the finger -- at the let-go, as every move of ours by hand changes a window only then (KT, 31 Oct).
+static char kTileDragKey;   // (on the window while it is dragged: its frame from before, the point its drag was first seen at, a finger or not: at the end no button is down any more)
+// To a frame of the engine's own, on the spring of a thing put in its place; the engine's own fit pass is held off as for a Window menu layout.
+static void DMTileMoveTo(UIView *win, CGRect to) {
+    if ([win isKindOfClass:[DMNativeWindow class]]) {
+        MSBAnimateSpring(kMSBDSpringPlace, 0, UIViewAnimationOptionBeginFromCurrentState, ^{ win.frame = to; }, nil);
+        return;
+    }
+    objc_setAssociatedObject(win, &kStageTurnPlacedKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (placed now, as a layout)
+    DMFitGroupForget(DMStageBundle(win));   // (placed by the user: no longer one of Fit to Window's tiles)
+    gMSBDTileLanding = YES;
+    DMAerialMoveStage(win, to, ^{ DMSaveWindowState(); });
+    gMSBDTileLanding = NO;
+    if (DMActiveEngine() == DMEngineAerial && gAerialFlavor == 5 && !DMTestFlag("/tmp/msb-a5-nohold")) DMA5HoldStageAt(win, to, CACurrentMediaTime() + 1.5);
+}
+static NSString *DMTileWho(UIView *win) { return [win isKindOfClass:[DMNativeWindow class]] ? (((DMNativeWindow *)win).title ?: @"our window") : DMStageBundle(win); }
+static BOOL DMTileTake(UIView *win, NSString *name, CGRect before) {   // (NO: a window the Window menu would not size either, or one that closed under the finger)
+    BOOL ours = [win isKindOfClass:[DMNativeWindow class]];
+    if (win.hidden || !(win.superview || [win isKindOfClass:[UIWindow class]]) || (ours ? !((DMNativeWindow *)win).resizable : DMAppNeedsFullScreen(DMStageBundle(win)))) return NO;
+    CGRect to = ours ? DMLayoutFrameInArea(name, DMNativeDesktop(), [UIScreen mainScreen].bounds.size) : DMLayoutFrame(name);
+    if (CGRectIsNull(to) || CGRectIsEmpty(to)) return NO;
+    DMTileNote(win, before, to);
+    if (ours) { DMNativeWindow *w = (DMNativeWindow *)win; w.restoreFrame = CGRectNull; w.layoutName = name; }   // (kept for a turn, as the Window menu's)
+    DMLog([NSString stringWithFormat:@"[tile] %@ let go at the edge: %@, %@ -> %@ (before the drag %@)", DMTileWho(win), name, NSStringFromCGRect(win.frame), NSStringFromCGRect(to), NSStringFromCGRect(before)]);
+    DMTileMoveTo(win, to);
+    return YES;
+}
+// Let go in the open, out of a tile: the size from before the tile, the grip at its share of the title bar; then snapped as any move. NO: it was in no
+// tile, or nothing is known of the time before: a move like any other.
+static BOOL DMTileGivesBack(UIView *win, CGRect before, CGPoint p) {
+    CGRect was = DMTileWasBefore(win, before);
+    if (CGRectIsNull(was)) return NO;
+    BOOL ours = [win isKindOfClass:[DMNativeWindow class]];
+    CGRect now = win.frame;
+    if (ours) {
+        double x = now.origin.x;
+        MSBDTileAway(now.origin.x, now.size.width, [win.superview convertPoint:p fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace].x, was.size.width, &x);
+        DMNativeWindow *w = (DMNativeWindow *)win;
+        w.restoreFrame = CGRectNull; w.layoutName = nil; DMTitleRecordMovedView(w);
+        CGRect f = MSBDNativeClamp(CGRectMake(round(x), round(now.origin.y), was.size.width, was.size.height), w.minSize), kept = DMDockSideKept(f, MSBDSnapMove);
+        DMLog([NSString stringWithFormat:@"[tile] %@ dragged out of its tile: its size from before, %@", DMTileWho(win), NSStringFromCGRect(kept)]);
+        DMTileMoveTo(win, kept);
+        return YES;
+    }
+    CGRect wNow = DMSnapWindowOf(win), wWas = DMSnapWindowOfFrame(win, was);
+    if (CGRectIsNull(wNow) || CGRectIsNull(wWas) || CGRectIsEmpty(wWas)) return NO;
+    double x = wNow.origin.x;
+    MSBDTileAway(wNow.origin.x, wNow.size.width, p.x, wWas.size.width, &x);
+    CGRect s = DMSnapEngineWindow(win, CGRectMake(x, wNow.origin.y, wWas.size.width, wWas.size.height), MSBDSnapMove);
+    DMTitleRecordMovedView(win); DMKeepCoveredByHand(win);
+    DMBehindDockMoveEndedAt(win, s);
+    DMLog([NSString stringWithFormat:@"[tile] %@ dragged out of its tile: its size from before, %@", DMTileWho(win), NSStringFromCGRect(s)]);
+    DMTileMoveTo(win, DMSnapEngineFrameFor(win, s));
+    return YES;
+}
+static __weak UIView *gTileDoneWin; static CFTimeInterval gTileDoneAt;   // (the window that took its place last, and when)
+BOOL MSBDTileDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state, CGPoint p, CGRect before) {
+    if (!win || !g) return NO;
+    NSArray *began = objc_getAssociatedObject(win, &kTileDragKey);
+    if (!began && !MSBDTileOn()) return NO;   // (off: one test per move; switched off in the middle of a drag: that one ends as it began)
+    BOOL starts = !began || state == UIGestureRecognizerStateBegan, end = state != UIGestureRecognizerStateBegan && state != UIGestureRecognizerStateChanged;
+    if (starts && end) return state == UIGestureRecognizerStateEnded && win == gTileDoneWin && CACurrentMediaTime() - gTileDoneAt < 0.5;   // (the same drop's second end, as the strip knows it: its place stays)
+    if (!starts && !end) return NO;   // (on its way: nothing until it is let go)
+    UIScreen *scr = DMSnapScreenOf(win);
+    if (scr != [UIScreen mainScreen]) return NO;   // (another display's windows: its own desktop's way)
+    if (!isfinite(p.x) || !isfinite(p.y)) {
+        UIView *v = g.view;
+        if (!v || !(v.window || [v isKindOfClass:[UIWindow class]])) return NO;
+        p = [v convertPoint:[g locationInView:v] toCoordinateSpace:scr.coordinateSpace];
+    }
+    if (starts) {
+        began = @[[NSValue valueWithCGRect:CGRectIsNull(before) ? DMRStripPlaceNow(win) : before], [NSValue valueWithCGPoint:p], @(g.buttonMask == 0)];
+        objc_setAssociatedObject(win, &kTileDragKey, began, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        return NO;
+    }
+    objc_setAssociatedObject(win, &kTileDragKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (state != UIGestureRecognizerStateEnded || !MSBDTileOn()) return NO;   // (cut short, or switched off meanwhile: an ordinary end)
+    CGRect from = [began[0] CGRectValue]; CGPoint first = [began[1] CGPointValue];
+    if (hypot(p.x - first.x, p.y - first.y) <= kMSBDTileAwayBy) return NO;   // (a nudge beside an edge is no drag to it, nor out of a tile)
+    CGSize sc = scr.bounds.size; CGRect u = DMUsableArea();
+    int strip = DMRStripSide();
+    NSString *name = MSBDTileNameAt(p, (MSBDTileDesk){ .width = sc.width, .height = sc.height, .top = CGRectGetMinY(u), .bottom = CGRectGetMaxY(u), .bar = DMTopLimit(), .finger = [began[2] boolValue], .noLeft = strip == 1, .noRight = strip == 2 });
+    if (!((name && DMTileTake(win, name, from)) || DMTileGivesBack(win, from, p))) return NO;
+    gTileDoneWin = win; gTileDoneAt = CACurrentMediaTime();
+    return YES;
 }
 // A tap or click anywhere on a window brings it to the front (so it becomes the active app); MilkyWay does not always reorder.
 @interface DMWindowFocus : NSObject <UIGestureRecognizerDelegate>
@@ -2723,6 +2822,7 @@ static void DMRelayoutForOrientation(CGSize oldSize, CGSize newSize) {
     CGRect usable = DMLayoutFrame(@"fill");
     if (CGRectIsNull(usable)) return;
     DMLog([NSString stringWithFormat:@"[orient] screen %@ -> %@ (%@): arranging %lu windows", NSStringFromCGSize(oldSize), NSStringFromCGSize(newSize), newKey, (unsigned long)DMAerialStages().count]);
+    for (UIView *s in [DMAerialStages() copy]) MSBDGenieCut(s);   // (on its way in or out as the iPad turned: there at once -- it is bent toward a Dock that has moved)
     gDMTouchWatchArm = 2; gDMTouchWatchWhy = @"a turn";   // (debug touchwatch: two corner "touches" were seen right after turns)
     NSMutableSet<NSString *> *done = [NSMutableSet set];
     NSMutableDictionary<NSString *, NSValue *> *targets = [NSMutableDictionary dictionary];   // where each shown window was put (checked again below)
@@ -4208,7 +4308,7 @@ static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL was
     UIGestureRecognizerState s = g.state;
     // (the Recent Windows Strip, 1.8.8.4: a drag taken at its start, over its cards it steps aside at once, at its edge it opens a slot; let go there,
     //  the window goes in -- its snap, Behind the Dock, the title bar's record and its place left alone: it comes back where it was before the drag)
-    BOOL toStrip = wasPan && [objc_getAssociatedObject(g, kAerialHandStartKey) boolValue] && DMRStripWindowDrag(stage, g, s);
+    BOOL toStrip = wasPan && [objc_getAssociatedObject(g, kAerialHandStartKey) boolValue] && (DMRStripWindowDrag(stage, g, s) || MSBDTileDrag(stage, g, s, MSBD_TILE_NOWHERE, CGRectNull));   // (572: or into the place shown at the edge)
     if (s == UIGestureRecognizerStateEnded || s == UIGestureRecognizerStateCancelled || s == UIGestureRecognizerStateFailed) {
         if (![objc_getAssociatedObject(g, kAerialHandStartKey) boolValue]) return;   // (a drag refused at its start: not moved by hand, M5)
         objc_setAssociatedObject(stage, kStageGestureKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);

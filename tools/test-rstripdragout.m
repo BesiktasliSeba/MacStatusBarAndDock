@@ -18,7 +18,9 @@
 //  7. (B106) a window that comes back while its card is dragged out (a Dock tap) does not grow out of the hidden card's old slot;
 //  8. (B103) a window held still at the strip's edge is still being dragged, however long; a drag whose window or recognizer went is let go, the
 //     drop zone with it, also with no drag left at all;
-//  9. (B106) with Reduce Motion the cards faded aside stay faded while the finger's handle keeps the strip's window up.
+//  9. (B106) with Reduce Motion the cards faded aside stay faded while the finger's handle keeps the strip's window up;
+//  10. a window goes in, comes back and goes in again, through the real flight (DMRStripFlightRect, DMRStripCardLanding, DMRStripLanded): its card is
+//     there each time, also when the strip was empty in between, and when something lay over the windows as it came back.
 // Exit status: the number of failed checks.
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -92,7 +94,9 @@ static void DMRStripCardMenu(DMRStripCard *c, NSString *how) { (void)c; (void)ho
 static void DMRStripLiftTo(DMRStripCard *c) { (void)c; }
 static void DMRStripCardPicture(DMRStripCard *c) { (void)c; }
 static BOOL DMRStripIsNativeKey(NSString *k) { return [k hasPrefix:@"native:"]; }   // (RecentStrip.h's)
-static BOOL DMRStripCalm(void) { return YES; }
+static BOOL gTCalm = YES;   // (nothing over the windows)
+static BOOL DMRStripCalm(void) { return gTCalm; }
+static BOOL DMRStripOn(void) { return YES; }
 static BOOL DMRStripEnsureWindow(void) { return YES; }
 static void DMRStripTurnIn(void) {}
 static void DMRStripWatchMemory(void) {}
@@ -173,6 +177,8 @@ static void DMRStripKeysTake(BOOL take) { (void)take; }
 static BOOL gTHandle = NO;   // (the finger's handle keeps the strip's window up while it has stepped aside: no pointer, something over the strip)
 static BOOL DMRStripHandleWanted(void) { return gTHandle; }
 static BOOL DMRStripCoveredNow(BOOL laid) { (void)laid; return NO; }
+static void DMRStripClearEntry(UIView *st) { (void)st; }
+static void DMRStripPutBack(UIView *st, CGRect f) { (void)st; (void)f; }
 #include "rsd-real.inc"   // (RecentStrip.h: the real code)
 
 static TPress *PressOf(DMRStripCard *c) { for (UIGestureRecognizer *g in c.gestureRecognizers) if ([g isKindOfClass:[TPress class]]) return (TPress *)g; return nil; }
@@ -212,6 +218,28 @@ static TPress *Lift(DMRStripCard *c, CGFloat dx, CGFloat dy) {
 }
 static void MoveTo(TPress *g, CGPoint p, double t) { g.prev = g.last; g.prevAt = g.lastAt; g.last = p; g.lastAt = t; g.kState = UIGestureRecognizerStateChanged; DMRStripPressed(g); }
 static void LetGo(TPress *g, CGPoint p, double t) { g.prev = g.last; g.prevAt = g.lastAt; g.last = p; g.lastAt = t; g.kState = UIGestureRecognizerStateEnded; DMRStripPressed(g); g.kState = UIGestureRecognizerStatePossible; }
+
+// A window sent to the strip and brought back, as the minimize's and the way back's flight ask the strip, with the tick's look after each.
+static void TickLook(void) { DMRStripApplyShow(DMRStripRelayout(gRStripShown != MSBDRStripHidden), NO, nil); }
+static BOOL SendIn(NSString *k) {   // (YES: it flew to a card's place)
+    UIView *st = gTStages[k]; BOOL faded = NO;
+    [gTList removeObject:k]; [gTList insertObject:k atIndex:0];
+    CGRect r = DMRStripFlightRect(st, &faded);
+    st.hidden = YES;
+    DMRStripLanded(st);
+    TickLook();
+    return !CGRectIsNull(r);
+}
+static void BringBack(NSString *k) {
+    UIView *st = gTStages[k]; BOOL faded = NO;
+    [gTList removeObject:k]; st.hidden = NO;
+    DMRStripFlightRect(st, &faded);
+    TickLook();
+}
+static BOOL CardSeen(NSString *k) {   // (on the strip's own window, which is up, in its slot, drawn)
+    DMRStripCard *c = gRStripCards[k];
+    return c && c.window == gTWin && !gTWin.hidden && c.superview == gRStripSlide && c.alpha > 0.99 && CGAffineTransformIsIdentity(c.transform) && !c.landing && [gRStripItems containsObject:k];
+}
 
 int main(void) {
     @autoreleasepool {
@@ -353,6 +381,28 @@ int main(void) {
         DMRStripShowAs(MSBDRStripHidden, @"a window covers it");
         Check(gTWin.hidden && clock.alpha > 0.99, @"  ... with no handle the window goes, the cards ready for the next time");
         gTReduce = NO;
+
+        // ==== 10. in, back, in again ====
+        Strip(@[@"com.apple.tips"]);
+        BringBack(@"com.apple.tips");
+        Check(gRStripShown == MSBDRStripHidden && gTWin.hidden, @"in again: the last window back on the desktop, the strip is empty and gone");
+        BOOL flew = SendIn(@"com.apple.tips");
+        Check(flew && gRStripShown != MSBDRStripHidden && CardSeen(@"com.apple.tips"),
+              [NSString stringWithFormat:@"  ... the same window in once more: its card is there (flew %d, strip out %d, card on the screen %d)", flew, gRStripShown != MSBDRStripHidden, gRStripCards[@"com.apple.tips"].window != nil]);
+        BringBack(@"com.apple.tips"); SendIn(@"com.apple.tips");
+        Check(CardSeen(@"com.apple.tips"), @"  ... and a third time");
+        BringBack(@"com.apple.tips"); SendIn(@"com.apple.mobilesafari");
+        Check(CardSeen(@"com.apple.mobilesafari") && !gRStripCards[@"com.apple.tips"], @"  ... and another window after it: its own card alone");
+        Strip(@[@"com.apple.mobiletimer", @"com.apple.tips"]);
+        gTCalm = NO; BringBack(@"com.apple.mobiletimer"); gTCalm = YES;   // (something over the windows as it comes back: no layout then)
+        SendIn(@"com.apple.mobiletimer");
+        Check(CardSeen(@"com.apple.mobiletimer") && CardSeen(@"com.apple.tips"), @"  ... one of two back while something lay over the windows, in again: both cards there");
+        unsigned laidOut = gRStripLayouts;
+        TickLook(); TickLook();
+        Check(gRStripLayouts == laidOut, @"  ... with every card in its place the look lays nothing out again");
+        for (NSString *b in @[@"com.apple.mobiletimer", @"com.apple.tips"]) { gTStages[b].hidden = NO; [gTList removeObject:b]; DMRStripCardGoes(b, NO); }
+        SendIn(@"com.apple.tips"); SendIn(@"com.apple.mobiletimer");
+        Check(CardSeen(@"com.apple.mobiletimer") && CardSeen(@"com.apple.tips"), @"  ... both gone at once (quit) and both in again: both cards there");
 
         printf("%d checks, %d failed\n", gChecks, gFails);
     }

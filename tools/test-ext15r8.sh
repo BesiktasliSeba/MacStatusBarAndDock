@@ -108,7 +108,7 @@ sites() {   # $1 Ext15Desktop.m, $2 MSBDWindowCore.x, $3 MSBDLegacyEngines.x, $4
   B=$(fn "$C" 'static void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) {')
   has 'if (DM_EXT15) scene = MSBExt15TVSceneOf(bundleID);' && ok "back: the link goes to the scene on the TV" || no "back: the link can go to another scene"
   B=$(fn "$L" 'static BOOL DMSurfaceWindowForApp(NSString *bundleID) {')
-  has 'if (DM_EXT15 && MSBExt15SurfaceOnTV(bundleID))' && ok "back: the iPad's icon of an app that is only on the TV brings its TV window forward" || no "back: the iPad's icon opens the TV scene on the iPad"
+  has 'if (DM_EXT15 && !MSBDMemoryLaunchWaits(bundleID) && MSBExt15SurfaceOnTV(bundleID))' && ok "back: the iPad's icon of an app that is only on the TV brings its TV window forward" || no "back: the iPad's icon opens the TV scene on the iPad"
   B=$(fn "$E" 'static void XAllOff(void) {')
   before "$B" 'NSArray<NSString *> *order = XTVKeysBackToFront();' 'gTVBackQuiet = !gFollowingMode && XTVCoveredByFullScreen(b, order);' && has '@finally { gTVBackQuiet = NO; }' && [ "$(grep -c 'in XTVKeysBackToFront()) if' "$E")" = 1 ] && ok "unplugged: back to front, a covered launcher to the background; a rebuild keeps the order too" || no "unplugged: the launcher can land over its game"
   B=$(fn "$E" 'static void XWatchExternalScenes(BOOL on) {')
@@ -186,6 +186,6 @@ mtf "20 the iPad stays black when its full-screen app moves to the TV" E 's/    
 mtf "21 a full-screen app takes the scale it is asked for (twice too big on a 4K display)" E 's/double sc = fs \? MSBDTVFullAppScale\(XTVLong\(\)\) : MAX\(1, scale\);/double sc = MAX(1, scale);/'
 mtf "22 a game that went back comes over its launcher again, black" E 's/return leftAt > 0 && now >= leftAt && now - leftAt < 3\.0;/return NO;/'
 mtf "10 a left game's TV scene is put back" E 's/\n[^\n]*!XBool\(sst, @"isForeground"\)\) continue;//'
-mtf "11 the iPad's icon opens the TV scene on the iPad" L 's/DM_EXT15 && MSBExt15SurfaceOnTV\(bundleID\)/NO/'
+mtf "11 the iPad's icon opens the TV scene on the iPad" L 's/DM_EXT15 && !MSBDMemoryLaunchWaits\(bundleID\) && MSBExt15SurfaceOnTV\(bundleID\)/NO/'
 echo "RESULT: $F failed in the real code, $M made-to-fail copies not caught"
 [ $F -eq 0 ] && [ $M -eq 0 ]

@@ -382,7 +382,8 @@ int main(void) {
           w.main = NO;
           check([Open(w, @"Control-Up", NO).shot isEqualToString:@"without"], @"  ... another display: the screen without the view before it shows, as before");
           w.main = YES; w.withoutView = NO;
-          check([Open(w, @"Control-Up", NO).shot isEqualToString:@"waiting"], @"  ... no UIKit call for the screen without the view: the waiting picture now, as before");
+          r = Open(w, @"Control-Up", NO);   // (607: a plain picture is drawn at the commit, with the view in it)
+          check(r.opened && [r.shot isEqualToString:@"none"] && At(r.trace, @"picture: the screen, waiting") == NSNotFound, @"  ... no UIKit call for the screen without the view: none kept, no plain picture of the screen (607)");
           w.withoutView = YES; w.menu = YES;
           r = Open(w, @"Control-Up", NO);
           check([r.shot isEqualToString:@"none"] && At(r.trace, @"picture: ") == NSNotFound, @"  ... a menu of ours open: no picture at all, later neither"); }
@@ -438,7 +439,7 @@ int main(void) {
         // ---- the sweep: every state of the open's inputs, against 1.8.8.1's own DMMSWOpenNow ----
         // nothing open: the very same calls; something open and the view opens: 1.8.8.1's calls but the picture's, with the close before the view;
         // refused: the same calls.
-        int states = 0, sameIdle = 0, idle = 0, sameRefused = 0, refused = 0, closedOk = 0, opened = 0, dropped = 0, droppedOk = 0;
+        int states = 0, plain = 0, sameIdle = 0, idle = 0, sameRefused = 0, refused = 0, closedOk = 0, opened = 0, dropped = 0, droppedOk = 0;
         NSString *firstBad = nil;
         // (A: the 9 refusal inputs and the track's 3 values, all 1536, at 4 picture settings; B: the 10 picture inputs, all 1024, with the hold's 2
         //  inputs both ways and nothing refusing; each with the debug keep both ways, each of the 4 open things, and the gesture's start picture
@@ -463,6 +464,8 @@ int main(void) {
                     BOOL open = w.menu || w.panel;
                     states++;
                     Run r = Open(w, @"Control-Up", NO), old = Open(w, @"Control-Up", YES);
+                    // (607: where 1.8.8.1 took the plain screen -- no picture without the view to be had --, none is kept now: its other calls the same)
+                    if ([old.shot isEqualToString:@"waiting"]) { plain++; old.shot = @"none"; old.trace = Without(old.trace, @[@"picture: the screen, waiting"]); }
                     BOOL ok;
                     if ((!open || w.keep) && w.liftMenu && [old.shot isEqualToString:@"lift"]) {
                         dropped++;
@@ -484,7 +487,7 @@ int main(void) {
                 }
             }
         }
-        check(idle > 0 && sameIdle == idle, [NSString stringWithFormat:@"the sweep, nothing open (or the debug keep): the same calls and picture as 1.8.8.1 in %d of %d states", sameIdle, idle]);
+        check(idle > 0 && plain > 0 && sameIdle == idle, [NSString stringWithFormat:@"the sweep, nothing open (or the debug keep): the same calls and picture as 1.8.8.1, but none where it took the plain screen (607), in %d of %d states", sameIdle, idle]);
         check(dropped > 0 && droppedOk == dropped, [NSString stringWithFormat:@"the sweep, nothing open now but the gesture's start picture marked where 1.8.8.1 took it: no picture, otherwise 1.8.8.1's calls, in %d of %d states", droppedOk, dropped]);
         check(refused > 0 && sameRefused == refused, [NSString stringWithFormat:@"the sweep, something open and the open refused: the same calls, both left, in %d of %d states", sameRefused, refused]);
         check(opened > 0 && closedOk == opened, [NSString stringWithFormat:@"the sweep, something open and the view opening: closed before the view, no picture, otherwise 1.8.8.1's calls, in %d of %d states", closedOk, opened]);

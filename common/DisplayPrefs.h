@@ -160,7 +160,7 @@ static inline bool MSBDDispTypeOK(int want, int got, double num, int hasRange, d
 }
 
 // ---- the registry (SpringBoard's status bar part writes it on connect and disconnect only) --------------------------------------------------------
-// "<display>/info" = {name, route, px "WxH", points "WxH", scale, firstSeen, lastSeen; fp, ids: the relink below}; "connected" = the keys connected
+// "<display>/info" = {name, route, px "WxH", points "WxH", scale, firstSeen, lastSeen; with; fp, ids: the relink below}; "connected" = the keys connected
 // now. At most 8 displays are remembered: a 9th forgets one that is not connected now, with its keys: the one seen longest ago of those with nothing
 // of the user's own, and only when every one has something, the one seen longest ago of all.
 #define MSBD_DISP_CONNECTED_KEY "connected"
@@ -191,8 +191,10 @@ static inline int MSBDDispForgetPick(const MSBDDispSeen *list, int n, int max) {
 static inline bool MSBDDispMSWBusy(int desks, int records) { return desks > 1 || records > 0; }
 // The Mac Switcher's desktops file, under the home folder (statusbar/MacSwitcher.h DMMSWStatePath; MSWDisplays.h has its format).
 #define MSBD_MSW_STATE_FILE "Library/Preferences/com.besiktasliseba.macstatusbar.desktops.plist"
-// An inner name of iPadOS (external-0, wireless0), never a display's own: SpringBoard answers it for a TV on iPadOS 16.
+// An inner name of iPadOS (external-0, wireless0; TVOut, its name of the display on the cable; AirPlay[2-3], a screen's), never a display's own:
+// SpringBoard answers the first for a TV on iPadOS 16.
 static inline bool MSBDDispInnerName(const char *name) {
+    if (name && (strcmp(name, "TVOut") == 0 || strncmp(name, "AirPlay[", 8) == 0)) return true;
     const char *d = !name ? NULL : strncmp(name, "external-", 9) == 0 ? name + 9 : strncmp(name, "wireless", 8) == 0 ? name + 8 : NULL;
     return d && d[strspn(d, "0123456789")] == 0;
 }
@@ -201,6 +203,58 @@ static inline bool MSBDDispWirelessName(const char *name) {
     const char *d = name && strncmp(name, "Wireless", 8) == 0 ? name + 8 : NULL;
     return d && (!*d || (*d == '-' && d[1] && d[1 + strspn(d + 1, "0123456789")] == 0));
 }
+// ---- what a display's id says of it (1.9.5.2) ----
+// The id of a display on the cable is the first half of its EDID (bytes 8 to 23), so size and year are known of one not connected now too:
+// 4C2DFF71-0000-0000-0120-0103808E5078 = maker (three letters of five bits), model, serial number, week and year (from 1990), EDID version, input,
+// width and height in cm, gamma. An AirPlay receiver's id is a random one: no EDID version in its place, nothing read.
+typedef struct { char maker[4]; int model; unsigned long serial; int year, wcm, hcm; } MSBDDispEdid;
+static inline bool MSBDDispEdidOf(const char *display, MSBDDispEdid *out) {
+    if (!display || strncmp(display, "u-", 2) != 0 || strlen(display + 2) != 36) return false;
+    unsigned b[16]; int n = 0;
+    for (const char *c = display + 2; *c; ) {
+        long at = c - (display + 2);
+        if (at == 8 || at == 13 || at == 18 || at == 23) { if (*c++ != '-') return false; continue; }
+        char two[3] = { c[0], c[1], 0 };
+        if (n > 15 || strspn(two, "0123456789ABCDEFabcdef") != 2) return false;
+        b[n++] = (unsigned)strtoul(two, NULL, 16); c += 2;
+    }
+    if (n != 16 || b[10] != 1 || b[11] > 4 || (b[0] & 0x80)) return false;
+    unsigned m = b[0] << 8 | b[1], l[3] = { m >> 10 & 31, m >> 5 & 31, m & 31 };
+    for (int i = 0; i < 3; i++) { if (l[i] < 1 || l[i] > 26) return false; if (out) out->maker[i] = (char)('A' + l[i] - 1); }
+    if (!out) return true;
+    out->maker[3] = 0;
+    out->model = (int)(b[2] << 8 | b[3]); out->serial = (unsigned long)b[4] << 24 | b[5] << 16 | b[6] << 8 | b[7];
+    out->year = b[9] ? 1990 + (int)b[9] : 0; out->wcm = (int)b[13]; out->hcm = (int)b[14];
+    return true;
+}
+// The size a maker sells it as, in inches; 0: not known. The EDID has whole centimeters, and a screen is sold a little larger than it is (64.2 to 64.5
+// is "65", 54.6 is "55", 23.8 is "24"): the next size there is, with a quarter inch for the centimeters' rounding (40.2 is a 40, 83.03 an 83). Up to 50
+// inches there is every size; a small one (under 20) is the nearest. No size: a side of 0, only the shape in place of it (16 x 9, 160 x 90), nonsense.
+static inline int MSBDDispInches(int wcm, int hcm) {
+    if (wcm <= 0 || hcm <= 0 || ((wcm == 16 || wcm == 160) && (hcm * 16 == wcm * 9 || hcm * 16 == wcm * 10))) return 0;
+    double shape = (double)wcm / hcm, d = sqrt((double)wcm * wcm + (double)hcm * hcm) / 2.54;
+    if (shape < 0.5 || shape > 4 || d < 7 || d > 130) return 0;
+    if (d < 20) return (int)floor(d + 0.5);
+    static const int sold[] = { 52, 55, 57, 58, 60, 65, 70, 75, 77, 82, 83, 85, 86, 88, 98, 100, 110, 115 };
+    int up = (int)ceil(d - 0.25);
+    for (size_t i = 0; up > 50 && i < sizeof(sold) / sizeof(sold[0]); i++) if (sold[i] >= up) return sold[i];
+    return up;
+}
+// Two ids that are certainly two displays: another maker, size or year, or two serial numbers. Another model number alone is no proof (below); an id that
+// is no EDID (AirPlay, the Lightning adapter) never is one. The relink leaves such a display out: two TVs of one series list the same modes.
+static inline bool MSBDDispEdidOther(const char *a, const char *b) {
+    MSBDDispEdid x, y;
+    return MSBDDispEdidOf(a, &x) && MSBDDispEdidOf(b, &y) && (strcmp(x.maker, y.maker) != 0 || x.year != y.year || x.wcm != y.wcm || x.hcm != y.hcm || (x.serial && y.serial && x.serial != y.serial));
+}
+// Two ids that can be one TV: it answers with another model number on another input or with its screen split (a Samsung, 11 Nov: 4C2D0372 and 4C2DFF71,
+// everything else the same). The same maker, size and year, and no two serial numbers. Two TVs bought together read the same: only ever offered.
+static inline bool MSBDDispEdidAlike(const char *a, const char *b) {
+    MSBDDispEdid x;
+    return a && b && strcmp(a, b) != 0 && MSBDDispEdidOf(b, NULL) && MSBDDispEdidOf(a, &x) && x.year && MSBDDispInches(x.wcm, x.hcm) && !MSBDDispEdidOther(a, b);
+}
+#define MSBD_DISP_NAME_KEY "name"        // "<display>/disp/name": the name the user gave it (Settings > Displays); info's "name" is iPadOS's
+#define MSBD_DISP_NAME_MAX 40            // (characters as one sees them)
+#define MSBD_DISP_WITH_KEY "with"        // info: the displays that were connected together with this one (they are never one TV)
 // The route, metadata only (never part of the key; 1.8.8's pointer defaults): read from the CADisplay whose id is the key, by its deviceName --
 // external-* is a direct link (USB-C), wireless* an encoded one (AirPlay, and the Lightning Digital AV Adapter); anything else unknown (NULL, not
 // written). Never from FBS names (the wired TV is "AirPlay[2-3]") or from the idle "Wireless" CADisplays every iPad lists.
@@ -220,7 +274,7 @@ static inline const char *MSBDDispRouteOf(const char *deviceName) {
 // encoded|Wireless|1920x1080|6|1; the same TV over AirPlay 1 mode, not overscanned; a 4K TV on iPadOS 18 over USB-C direct|SAMSUNG|3840x2160|199|0.
 // A display that lists one mode has none: an AirPlay stream lists the one mode its receiver takes, so two receivers would read the same (and AirPlay
 // keeps its id). The new id takes the remembered display with its fingerprint when exactly one not connected now has it; two or more: a new
-// display, never a guess. That display's info keeps the ids taken for it ("ids", the newest last, at most 8) and its fingerprint as first read
+// display, never a guess; one whose id says it is another TV (MSBDDispEdidOther) does not count. That display's info keeps the ids taken for it ("ids", the newest last, at most 8) and its fingerprint as first read
 // ("fp"); a display forgotten (the 9th, Forget This Display) takes both with it.
 #define MSBD_DISP_FP_KEY "fp"
 #define MSBD_DISP_IDS_KEY "ids"

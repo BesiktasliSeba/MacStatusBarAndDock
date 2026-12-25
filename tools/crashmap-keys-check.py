@@ -62,8 +62,8 @@ check(not wrong, 'Custom Shortcuts\' run of a rule, a press\'s match, its hooks,
       + (' -- not: ' + ', '.join(wrong) if wrong else ''))
 gates = [('the tiling hooks and key commands only once the switch is on', 'if (gWindowKeysOn) DMWindowKeysInstall();' in wk),
          ('a row runs only while on', 'if (i >= kMSBDWinKeyRowCount || !gWindowKeysOn) return NO;' in wk),
-         ('the records taken only while on', wk.count('if (!DMWinPrevWanted()) return;') == 2 and 'if (w && DMWinPrevWanted()) DMWinPrevNoteView(' in wk
-          and 'if (!bundleID.length || !DMWinPrevWanted()) return;' in wk and 'static BOOL DMWinPrevWanted(void) { return gWindowKeysOn; }' in wk),
+         ('the records taken only while on (or Drag Windows to Screen Edges to Tile is, its own switch)', wk.count('if (!DMWinPrevWanted()) return;') == 2 and 'if (w && DMWinPrevWanted()) DMWinPrevNoteView(' in wk
+          and 'if (!bundleID.length || !DMWinPrevWanted()) return;' in wk and 'static BOOL DMWinPrevWanted(void) { return gWindowKeysOn || MSBDTileOn(); }' in wk),
          ('nothing registered while off', 'if (gWinKeyCmds.count != kMSBDWinKeyRowCount) return YES;' in wk),
          ('the shortcuts\' hooks and key commands only while on', 'if (gCSSwitch && usable.count && DMCSInstall()) DMCSMakeKeyCommands();' in cs),
          ('the apps\' run names only while on (none with KeyPilot in)', 'unsigned n = gCSSwitch && !gCSKeyPilot ? (unsigned)MIN(gCSRules.count, (NSUInteger)kMSBDCSMaxRules) : 0;' in cs

@@ -115,6 +115,7 @@ int main(void) { @autoreleasepool {
         [st writeToFile:@kMSBDWebEngineState atomically:YES];
         BOOL changed = !row[i].again;
         NSString *line = [[P new] msb_engineLine:&changed];
+        if ([line isEqual:@"Not downloaded"] != row[i].again) { bad = 1; printf("      %s: the row says \"%s\"\n", row[i].phase, line.UTF8String); }
         if (changed != row[i].again) { bad = 1; printf("      %s, \"%s\": the button is %s\n", row[i].phase, line.UTF8String, changed ? "there" : "missing"); }
     }
     return bad;
@@ -123,6 +124,11 @@ M
 } > "$W/again.m"
 if $CC -o "$W/again" "$W/again.m" && "$W/again"; then echo "PASS  Settings: Download Again for every failed state (missing, too little storage, no network), only then"
 else echo "FAIL  Settings: Download Again for every failed state (missing, too little storage, no network), only then"; fails=1; fi
+
+# (514b: the reason stands in the text below the row, so that text is built anew as soon as the state is another one: no old reason beside a download)
+check "Settings: the text below the Web Engine row follows a failure's reason while the page is up" \
+  "[ \$(grep -c '_engineWhy = MSBDWebEngineFailure(st)' $S) = 1 ] && fn $S '- (void)msb_refreshEngineRow {' \
+   && order_ok \$W/fn 'isEqual:_engineWhy]) [self msb_rebuild]' 'specifierForID:@\"WA_ENGINE_STATE\"'"
 
 # (563: removing the package deletes the web apps with their sign-ins; installed again over this one it keeps them)
 OVER="MacStatusBar\&Dock's helper did not answer\. Try again; if it keeps happening, install MacStatusBar\&Dock again over this one\. Don't remove it first: that deletes your web apps\.\""

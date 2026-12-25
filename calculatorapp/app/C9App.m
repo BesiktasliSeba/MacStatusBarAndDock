@@ -410,7 +410,7 @@ static NSDictionary *C9Tokens(void) {
 - (BOOL)canPerformAction:(SEL)a withSender:(id)s {
     if (a == @selector(copy:)) return YES;
     if (a == @selector(paste:)) return [self canPaste];
-    if (a == @selector(kbd:) || a == @selector(kbdShift:) || a == @selector(kbdCmd:)) return YES;
+    if (a == @selector(kbd:) || a == @selector(kbdShift:) || a == @selector(kbdCmd:) || a == @selector(kbdView:)) return YES;
     return NO;
 }
 // Paste is offered when the clipboard holds text: asked with hasStrings, which reads nothing (reading the text itself to decide gave
@@ -512,10 +512,10 @@ static NSDictionary *C9Tokens(void) {
     add(@"=", UIKeyModifierShift, @selector(kbdShift:), nil); add(@"8", UIKeyModifierShift, @selector(kbdShift:), nil);
     add(@"9", UIKeyModifierShift, @selector(kbdShift:), nil); add(@"0", UIKeyModifierShift, @selector(kbdShift:), nil);
     add(@"5", UIKeyModifierShift, @selector(kbdShift:), nil); add(@"6", UIKeyModifierShift, @selector(kbdShift:), nil);
-    add(@"1", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"Basic")); add(@"2", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"Scientific"));
-    add(@"3", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"Programmer")); add(@"t", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"Show Paper Tape"));
+    add(@"1", UIKeyModifierCommand, @selector(kbdView:), L9(@"Basic")); add(@"2", UIKeyModifierCommand, @selector(kbdView:), L9(@"Scientific"));
+    add(@"3", UIKeyModifierCommand, @selector(kbdView:), L9(@"Programmer")); add(@"t", UIKeyModifierCommand, @selector(kbdView:), L9(@"Show Paper Tape"));
     add(@"c", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"Copy")); add(@"v", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"Paste"));
-    add(@"r", UIKeyModifierCommand, @selector(kbdCmd:), L9(@"RPN Mode"));
+    add(@"r", UIKeyModifierCommand, @selector(kbdView:), L9(@"RPN Mode"));
     // (1.8.9.9) Return, Escape and Delete go to the calculator before iPadOS's own use of them (its focus system presses a focused button
     // with Return): as on a Mac, Return is =, Escape clears, Delete removes the last digit
     if (@available(iOS 15.0, *))
@@ -551,6 +551,7 @@ static NSDictionary *C9Tokens(void) {
     NSNumber *c = m[k.input];
     if (c) [self press:c.intValue];
 }
+- (void)kbdView:(UIKeyCommand *)k { [self kbdCmd:k]; }   // (the modes, RPN Mode and the tape: the bar's View menu knows them by this action, AppMenuRules.h)
 - (void)kbdCmd:(UIKeyCommand *)k {
     NSString *s = k.input;
     if ([s isEqualToString:@"1"]) [self setMode:CM_BASIC];
@@ -566,7 +567,7 @@ static NSDictionary *C9Tokens(void) {
 // (a greyed copy would block its key; RPN Mode does nothing in Programmer by itself, toggleRPN).
 - (void)validateCommand:(UICommand *)c API_AVAILABLE(ios(13.0)) {
     [super validateCommand:c];
-    if (!MSBD_CALC_VIEW_MENU || c.action != @selector(kbdCmd:) || ![c isKindOfClass:[UIKeyCommand class]]) return;
+    if (!MSBD_CALC_VIEW_MENU || c.action != @selector(kbdView:) || ![c isKindOfClass:[UIKeyCommand class]]) return;
     NSString *key = ((UIKeyCommand *)c).input;
     int mode = calc_mode(_c), want = [key isEqualToString:@"1"] ? CM_BASIC : [key isEqualToString:@"2"] ? CM_SCI : [key isEqualToString:@"3"] ? CM_PROG : -1;
     if (want >= 0) c.state = mode == want ? UIMenuElementStateOn : UIMenuElementStateOff;

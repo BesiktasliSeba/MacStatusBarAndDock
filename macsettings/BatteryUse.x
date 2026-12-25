@@ -41,7 +41,7 @@ static NSDictionary *MSBUState(void) {
 static NSString *MSBUCantSleepValue(NSDictionary *st) {   // ("Since 3:12 AM" / the reason)
     NSString *why = [st[@"why"] isKindOfClass:[NSString class]] ? st[@"why"] : @"";
     double since = [st[@"stuckSince"] doubleValue];
-    if ([why isEqualToString:@"Sleep Guard is off"]) return @"Sleep Guard Off";
+    if ([why isEqualToString:@MSBD_SG_WHY_OFF]) return @"Sleep Guard Off";
     if (since > 0) return [NSString stringWithFormat:@"Since %@", [NSDateFormatter localizedStringFromDate:[NSDate dateWithTimeIntervalSince1970:since]
                                                                                                     dateStyle:NSDateFormatterNoStyle timeStyle:NSDateFormatterShortStyle]];
     return @"";

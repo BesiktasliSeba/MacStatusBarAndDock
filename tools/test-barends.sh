@@ -129,11 +129,11 @@ build() {   # $1 StatusBar.x, $2 BarEnds.h, $3 dir, $4 quiet, $5 statusbar/AirPo
   return 0
 }
 
-fails=0
+fails=0; which=   # (which: the failed parts' names, for the last line: a runner may keep only that)
 build "$X0" "$E0" "$W/real" || exit 1
 [ -n "$BE_TABLE" ] && { echo "== the numbers ($X0): the right end's leading edge, the titles' end, the gap (minus: they overlap)"; "$W/real/t" table; "$W/real/t" dates; }
 if [ -n "$BE_DUMP_ONLY" ]; then "$W/real/t" table "$W/real/dump.txt" > /dev/null; cp "$W/real/dump.txt" "$BE_DUMP_ONLY"; echo "dump: $(wc -l < "$BE_DUMP_ONLY" | tr -d ' ') bars -> $BE_DUMP_ONLY"; exit 0; fi
-"$W/real/t" check "$W/real/dump.txt"; [ $? = 0 ] || fails=1
+"$W/real/t" check "$W/real/dump.txt" | tee "$W/real/out.txt"; [ ${PIPESTATUS[0]} = 0 ] || { fails=1; which="$which; $(grep '^FAIL' "$W/real/out.txt" | head -4 | cut -c1-200 | tr '\n' ' ')"; }
 
 # C3: before / after, where the rule has nothing to do (1.8.8's titles end a title gap or more before its right end): every frame as 1.8.8's
 if [ -n "$BE_BEFORE_X" ]; then
@@ -175,7 +175,7 @@ fi
 # site checks (what the bars can't see)
 S=$X0; E=$E0
 fnb() { awk 'index($0, "- (void)dm_layoutLogoBody {") == 1 { f = 1 } f { print } f && /^[}]/ { exit }' "$S"; }
-check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
+check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; which="$which; ${1:0:120}"; fi; }
 check "the titles are laid out after the right end (its icons and ours, the Live Activities' pills), before the items' colour; up to the bar's end, no left half (1.8.9.5, D62)" \
   "fnb | awk '/left = DMLALayoutPills\\(fg, left, timeCentre.y, k\\);/{a=NR} /^        if \\(left < pillsFrom\\) \\{ rightLead = MSBDBarEndWithPills\\(rightLead, left\\); rightLeadOther = MSBDBarEndWithPills\\(rightLeadOther, left\\); \\}$/{p=NR} /^    titleMaxRight = MSBDBarTitlesEnd\\(titleMaxRight, dateOff \\? rightLead : rightLeadOther, endsGap\\);/{b=NR} /CGFloat appRight = DMLayoutTitle\\(/{c=NR} /^    DMApplyBarItemColor\\(fg, barColor, YES\\);/{e=NR} END{exit !(a && a < p && p < b && b < c && c < e)}' && [ \$(grep -cF 'CGFloat titleMaxRight = locked ? 0.0 : fg.bounds.size.width;   // (the bar' $S) = 1 ] && ! grep -qF 'width / 2.0 - 24.0;   // stay in the left half' $S"
 check "the date's turn lays the copy out again once, at once (never from inside that layout), and clears its mark on the way out" \
@@ -226,7 +226,7 @@ mtf() {   # $1 what, $2 file (sbx|ends|ap: statusbar/AirPodsMenu.h|strip: status
 }
 mtf_results() {   # every copy's line, in their order
   wait
-  local i; for i in $(seq 1 "$mi"); do [ -f "$W/m$i/result" ] || continue; cat "$W/m$i/result"; grep -q '^FAIL' "$W/m$i/result" && fails=1; done
+  local i; for i in $(seq 1 "$mi"); do [ -f "$W/m$i/result" ] || continue; cat "$W/m$i/result"; grep -q '^FAIL' "$W/m$i/result" && { fails=1; which="$which; $(cut -c1-160 "$W/m$i/result")"; }; done
 }
 mi=0
 mtf "the titles' room without the right end (1.8.8)" sbx '/^    titleMaxRight = MSBDBarTitlesEnd\(titleMaxRight, dateOff \? rightLead : rightLeadOther, endsGap\);$/d'
@@ -280,4 +280,4 @@ mtf "the zone as wide as the dots view alone (narrower than their touch area)" n
 mtf "only the first dots skipped (Split View's second app's under a title)" notch 's/for \(int i = 0; i < z->n && i < kMSBDNotchMax; i\+\+\) if/for (int i = 0; i < z->n \&\& i < 1; i++) if/' D
 mtf "no View of ours where the app has none (309: Settings in landscape without View)" sbx '/^    if \(MSBDAppMenuOursView\(barTV != nil, finderTitles, desktopView, appRight > 0\)\) amWant = MSBDAppMenuTitlesWithView\(amWant\);$/d' real
 mtf_results
-[ "$fails" = 0 ] && echo "test-barends: all pass" || { echo "test-barends: FAILED"; exit 1; }
+[ "$fails" = 0 ] && echo "test-barends: all pass" || { echo "test-barends: FAILED${which}"; exit 1; }

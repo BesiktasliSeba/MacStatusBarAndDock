@@ -8,8 +8,8 @@ cd "$(dirname "$0")" || exit 1
 W=$(mktemp -d); trap 'rm -rf "$W"' EXIT
 M0=${CL_MAIN:-../chargehelper/main.m}; H0=${CL_H:-../common/ChargeLimit.h}
 COMMON=$(cd ../common && pwd)
-SCEN="m2-holds m2-timeline m2-upgrade m2-crash chte-ignored chte-absent m1-untouched killed-then-reset unplug-lets-go limit-off-ends unknown-not-moved took-then-lapses sigterm limit-off-write-fails status"
-TWO=" m2-timeline m2-upgrade m2-crash "   # (two processes each, as a job started again is: the state file kept between them)
+SCEN="m2-holds m2-timeline m2-upgrade m2-crash chte-ignored chte-absent m1-untouched killed-then-reset unplug-lets-go limit-off-ends unknown-not-moved took-then-lapses sigterm limit-off-write-fails start-off-write-fails start-on-write-fails start-off-clean status"
+TWO=" m2-timeline m2-upgrade m2-crash start-off-write-fails start-on-write-fails "   # (two processes each, as a job started again is: the state file kept between them)
 
 build() {   # $1 main.m, $2 ChargeLimit.h, $3 dir: the test built on those copies of the job (the other common headers as they are)
   local d=$3 f
@@ -69,5 +69,8 @@ mutate holdoff-keeps-chte main.m '    if (gChteOn) SmcHoldSet(NO);\n    if (gPMU
 mutate reset-keeps-chte main.m 'if (chte > 0 && (marked || !SocQueryOurs(NULL))) {' 'if (0) {'
 mutate no-reread main.m 'if (!gChteOn || held == nil || v != 1) {' 'if (!gChteOn) {'
 mutate idle-keeps-chte main.m '    if (gChteOn) SmcHoldSet(NO);\n    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft || gChteOn' '    if (gHold || gDown || gAwake || gAwakeNext || gPCIOn || gSocToken || gSocLeft'
+
+mutate start-forgets-chte main.m 'gChteOn = !gPMU && [[NSDictionary dictionaryWithContentsOfFile:@kStateFile][@"chteSet"] boolValue];' ';'
+mutate start-ends-with-chte main.m 'dictionaryWithContentsOfFile:@kStateFile]) && !gChteOn) {' 'dictionaryWithContentsOfFile:@kStateFile])) {'
 
 [ $fails = 0 ] && echo "test-chargesmchold: all pass" || { echo "test-chargesmchold: FAILED"; exit 1; }

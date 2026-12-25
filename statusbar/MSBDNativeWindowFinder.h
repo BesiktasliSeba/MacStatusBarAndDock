@@ -26,7 +26,7 @@ static const char *const kFinderDesktopPlaceAttr = "com.besiktasliseba.desktop.p
 
 @interface DMNativeWindow : UIView <UIGestureRecognizerDelegate>
 @property (nonatomic, copy) NSString *title;
-@property (nonatomic, copy) NSString *appName;             // what the menu bar shows while it is active ("Finder")
+@property (nonatomic, copy) NSString *appName;             // whose window it is ("Finder"): a fixed key, shown by MSBDShownOwnApp (common/ShownWords.h)
 @property (nonatomic, strong, readonly) UIView *titleBar;  // the title bar: subclasses may add their toolbar items to it
 @property (nonatomic, strong, readonly) UIView *contentView;
 @property (nonatomic, assign) CGSize minSize;
@@ -271,6 +271,8 @@ MSBD_INTERNAL BOOL MSBDNativeWindowKeys(DMNativeWindow *w, UIKey *key);
 MSBD_INTERNAL void MSBDNativeLayoutOneForDesktop(DMNativeWindow *w, CGRect desk);
 MSBD_INTERNAL void MSBDNativeLayoutForDesktop(BOOL log);
 MSBD_INTERNAL void MSBDNativeFocus(BOOL take);
+MSBD_INTERNAL BOOL MSBDKeysLocked(void);   // (MSBDCoreInternal.h: the Lock Screen or the Cover Sheet shows, or the screen is off: no key is ours)
+MSBD_INTERNAL void MSBDNativeKeysForLock(BOOL locked);   // (the active window's hold on the keyboard while the Lock Screen or the Cover Sheet shows, and after: common/LockedKeys.h)
 
 MSBD_INTERNAL NSString *MSBDFinderNorm(NSString *p);
 MSBD_INTERNAL NSString *MSBDFinderReal(NSString *p);
@@ -554,6 +556,7 @@ NSString *MSBDTestFinderOpenWithInbox(NSString *container, NSString *fallback);
 
 void MSBDTestSetFinderDLHooks(int (*watched)(const char *), uint64_t (*begin)(const char *, const char *, const char *, int64_t, _Atomic int *), void (*update)(uint64_t, int64_t, int64_t), void (*end)(uint64_t, int, const char *));
 NSError *MSBDTestFinderTransferTracked(NSString *src, NSString *dst, BOOL copy, BOOL otherVolume);
+NSString *MSBDTestFinderDropAt(CGPoint sp);
 
 int MSBDTestFinderStackMenuRows(unsigned what, int *rows, int *usable, int cap);
 const char *MSBDTestFinderStackMenuTitle(int row);

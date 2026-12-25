@@ -94,6 +94,6 @@ check "sshtoggled's section 8 only under the hold switch, the tool's exact path"
 # review 282 W6: a request is taken from the preferences and checked (its age too) when it comes, also while the tool runs (it then waits in the
 # helper's memory, in order), never left in the preferences to be refused later as too old
 check "the root helper takes a web app request at once, also while the tool runs, and runs waiting ones in order" \
-  "awk '/^static void WebAppRequest\(NSString \*why\) \{/{f=1} f&&/CFPreferencesCopyValue/&&!c{c=NR} f&&/if \(gWebAppBusy\)/&&!b{b=NR} f&&/^\}/{f=0} END{exit !(c && b && c < b)}' $SH && grep -q 'gWebAppWaiting removeObjectAtIndex:0' $SH && ! grep -q 'gWebAppAgain' $SH"
+  "awk '/^static void WebAppRequest\(NSString \*why\) \{/{f=1} f&&/= Asked\(kMSBDAskWebApp,/&&!c{c=NR} f&&/if \(gWebAppBusy\)/&&!b{b=NR} f&&/^\}/{f=0} END{exit !(c && b && c < b)}' $SH && grep -q 'gWebAppWaiting removeObjectAtIndex:0' $SH && ! grep -q 'gWebAppAgain' $SH"
 check "the hold switch is a single 0/1 line" "[ \$(grep -c '^#define MSBD_WEBAPPS_SHIPPED [01]' $HS) = 1 ]"
 [ $fails = 0 ] && echo "test-webappspkg: all checks pass" || { echo "test-webappspkg: checks FAILED"; exit 1; }

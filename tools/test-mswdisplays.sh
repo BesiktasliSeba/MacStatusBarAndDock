@@ -56,7 +56,7 @@ sites() {   # sites <root>: 0 when every site is as it must be
      && grep -qF 'return DMMSWIsMain() ? DMSMIsMainIdentity(i) : [i isEqual:DMMSWIdentity()];' $M"
   c "15: the view's cards and the drawn cards are of the model's screen; the view, the slide and the pictures on that display's screen" \
     "[ \$(grep -cF 'card.window.screen != DMMSWScreen()' $SM) = 2 ] && grep -qF 'w.screen != DMMSWScreen()) continue;   // (the display the view is on)' $M && grep -qF '    UIScreen *on = DMMSWScreen();' $M \
-     && grep -qF 'pic = [DMMSWScreen() snapshotViewAfterScreenUpdates:wasOpen];' $M && grep -qF 'DMMSWDeskPicture(to, DMMSWScreen().bounds)' $SM"
+     && grep -qF 'pic = [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];' $M && grep -qF 'DMMSWDeskPicture(to, DMMSWScreen().bounds)' $SM"
   c "15: another display's layer: a window of ours in its scene at the iPad layer's level (SceneLayer.h), its going ends a session on it" \
     "grep -qF 'DMSceneLayer(s, @\"macswitcher\", kMenuWindowLevel - 0.5,' $M && grep -qF '^(NSArray<UIWindow *> *gone) { DMMSWTVLayerGone(gone); }' $M && fn $M 'static void DMMSWTVLayerGone(NSArray<UIWindow *> *gone) {' | grep -qF 'DMMSWEndOtherDisplay(@\"its display went\");'"
   c "15: the model changes only between sessions; the tick takes the iPad's back and opens a display's view asked while busy" \
@@ -119,16 +119,16 @@ sites() {   # sites <root>: 0 when every site is as it must be
   c "d26: a display's current desktop comes back after the start or its connect (after the iPad's, while it shows no stage, behind its own crash-loop guard)" \
     "fn $SM 'static BOOL DMMSWSMBringBackOn(DMMSWModel *m, CFTimeInterval now) {' | grep -qF 'if (m->broughtBack || !gSMRestoreDone || !m->connectedAt || now - m->connectedAt < 3.0) return NO;' \
      && fn $SM 'static BOOL DMMSWSMBringBackOn(DMMSWModel *m, CFTimeInterval now) {' | grep -qF 'if (DMMSWSMShownHere()) { m->broughtBack = YES; return NO; }' \
-     && fn $SM 'static BOOL DMMSWSMBringBackOn(DMMSWModel *m, CFTimeInterval now) {' | grep -qF 'static const char *guard = \"/tmp/macstatusbar-mswtv-guard\";' \
+     && fn $SM 'static BOOL DMMSWSMBringBackOn(DMMSWModel *m, CFTimeInterval now) {' | grep -qF 'MSBDRestoreMarkWrite(MSBD_TV_RESTORE_MARK, gMSWTVEnds);' \
      && fn $SM 'static void DMMSWSMApplyDisplays(void) {' | grep -qF 'if (m && !DMMSWScreenOf(m)) { m->connectedAt = 0; m->broughtBack = NO; continue; }'"
   # ---- review fixes (d27) ----
   local H="$1/statusbar/SMHome.h"
   if [ ! -f "$H" ] && [ -f "$1/statusbar/MSBDStageManager.x" ]; then awk '/^\/\/ ==== SECTION: SMHome\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: SMHome\.h ====$/{exit} f' <(python3 -I m08view.py "$1/statusbar") > "$P/SMHome.h"; H="$P/SMHome.h"; fi
   c "review: the iPad's desktop after the start waits while another display's session runs; Home of a full-screen-only desktop reads the iPad's" \
-    "fn $H 'static void DMSMRestoreDesktopTick(void) {' | awk '/    if \\(!DMMSWForMain\\(\\)\\) return;/{a=NR} /^    gSMRestoreDone = YES;\$/{b=NR} END{exit !(a && b == a + 1)}' \
+    "fn $H 'static void DMSMRestoreDesktopTick(void) {' | awk '/    if \\(!DMMSWForMain\\(\\)\\) return;/{a=NR} /^    int ends = 0, says = DMSMRestoreMarkLook/{l=NR} /^    if \\(says == MSBDRestoreWait\\) return;/{w=NR} /^    gSMRestoreDone = YES;\$/{b=NR} END{exit !(a && l == a + 1 && w == a + 2 && b == a + 3)}' \
      && grep -qF 'if ([why isEqualToString:kDMSMHomeOnlyFullScreen] && DMMSWForMain() && DMMSWMulti()) {' $H"
   c "review (iPad 2 d27): another display's opening picture leaves our window out; an empty desktop's strip tile takes the wallpaper if no view took it" \
-    "grep -qF 'gMSWOpenShot = DMMSWScreenWithoutView() ?: [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];' $M && fn $M 'static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {' | grep -qF 'if (!shot && !gMSWWallContents) DMMSWWallLazy();'"
+    "grep -qF 'gMSWOpenShot = DMMSWScreenWithoutView();' $M && fn $M 'static UIView *DMMSWBuildStrip(UIView *root, CGRect b) {' | grep -qF 'if (!shot && !gMSWWallContents) DMMSWWallLazy();'"
   c "the crash guard: MSWDisplays.h is the Mac Switcher's (its file rule)" \
     "grep -qF 'file MacStatusBarCore ^(MSBDMacSwitcher\\.m|MSWDisplays\\.h)\$ macSwitcher' $R/tools/crashmap-rules.txt"   # (Wave 1 M13: the Mac Switcher's headers are MSBDMacSwitcher.m)
   c "review of 1.8.7: the 9th display's model made keeps the ones with desktops of their own (the window records in use), the plain ones go first" \
@@ -170,9 +170,9 @@ mtf "15: Spotlight reading whichever display's desktops are in use" statusbar/MS
 mtf "16: Control-Up always the iPad's" statusbar/MSBDMacSwitcher.m 's/DMMSWOpenOn\(on, \@"Control-Up"\); return;/DMMSWOpen(\@"Control-Up"); return;/'
 mtf "16: the arrows offered for the iPad's desktops only" statusbar/MSBDMacSwitcher.m 's/    return DMMSWArrowsModel\(NULL, NULL\) \? 2 : 1;/    return DMMSWMulti() ? 2 : 1;/'
 mtf "review: an arrow with no desktops for it swallowed" statusbar/MSBDMacSwitcher.m 's/    if \(!m\) \{ DMMSWKeysRefresh\(\); return; \}/    if (!m) return;/'
-mtf "review: the iPad's desktop restored during another display's session" statusbar/SMHome.h 's/    if \(!DMMSWForMain\(\)\) return;\n    gSMRestoreDone = YES;/    gSMRestoreDone = YES;/'
+mtf "review: the iPad's desktop restored during another display's session" statusbar/SMHome.h 's/    if \(!DMMSWForMain\(\)\) return;\n    int ends = 0, says = DMSM/    int ends = 0, says = DMSM/'
 mtf "review: Home of a full-screen-only desktop reading the desktops in use" statusbar/SMHome.h 's/kDMSMHomeOnlyFullScreen\] && DMMSWForMain\(\) && DMMSWMulti\(\)/kDMSMHomeOnlyFullScreen] \&\& DMMSWMulti()/'
-mtf "review: another display's opening picture with our window in it" statusbar/MSBDMacSwitcher.m 's/gMSWOpenShot = DMMSWScreenWithoutView\(\) \?: \[DMMSWScreen\(\) snapshotViewAfterScreenUpdates:NO\];/gMSWOpenShot = [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];/'
+mtf "review: another display's opening picture with our window in it" statusbar/MSBDMacSwitcher.m 's/gMSWOpenShot = DMMSWScreenWithoutView\(\);/gMSWOpenShot = [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];/'
 mtf "review: an empty desktop's tile black with no wallpaper taken" statusbar/MSBDMacSwitcher.m 's/            if \(!shot && !gMSWWallContents\) DMMSWWallLazy\(\);\n//'
 mtf "16: a gesture of the other display read as the iPad's" statusbar/MSBDMacSwitcher.m 's/gMSWGestureScreen = DMMSWGesturesOn\(\) \? DMMSWGestureScreen\(self\) : nil;/gMSWGestureScreen = nil;/'
 mtf "16: the TV's Show App Switcher asking the iPad's" statusbar/StatusBar.x 's/DMCloseThen\(\^\{ DMMSWShowAppSwitcherOn\(menuScreen\); \}\)/DMCloseThen(^{ DMMSWShowAppSwitcher(); })/'

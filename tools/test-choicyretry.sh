@@ -19,7 +19,34 @@ check "  ... the count starts again once the file is watched" \
 check "  ... a watch already armed (not cancelled) is not armed again" \
   "$WC | awk 'NR==2' | grep -q 'if (gChoicyFileSrc && !dispatch_source_testcancel(gChoicyFileSrc)) return;'"
 check "the preferences folder's watch arms the file's watch on every folder event" \
-  "grep -q 'prefsDir = WatchPath(PREFSDIR, DISPATCH_VNODE_WRITE, @\"the preferences folder\", nil, ^{ WatchChoicyFile(); });' $M"
+  "grep -q 'WatchFolder(&prefsDir, PREFSDIR, @\"the preferences folder\", again, ^{ WatchChoicyFile(); });' $M"
 check "WatchPath runs the event block before its own work" \
   "awk '/^static dispatch_source_t WatchPath\\(/,/^}/' $M | awk '/if \\(onEvent\\) onEvent\\(\\);/{a=NR} /EvaluateMacStatusBarConfig\\(name\\);/{b=NR} END{exit !(a && b > a)}'"
+# The two folders' own watch, cut out and run: the folder is there, its watch could not be made (replaced between the look and the open).
+cat > "$W/wf.m" <<'EOM'
+#import <Foundation/Foundation.h>
+#include <sys/stat.h>
+static BOOL gRefused; static int gMade;
+static dispatch_source_t WatchPath(const char *path, unsigned long mask, NSString *name, void (^rearm)(void), void (^onEvent)(void)) {
+    if (gRefused) return nil;
+    gMade++; dispatch_source_t s = dispatch_source_create(DISPATCH_SOURCE_TYPE_DATA_ADD, 0, 0, dispatch_get_main_queue()); dispatch_resume(s); return s;
+}
+#include "wf.inc"
+static int bad;
+static void row(const char *what, BOOL got, BOOL want) { printf("%s  %s\n", got == want ? "PASS" : "FAIL", what); if (got != want) bad = 1; }
+int main(int argc, char **argv) { @autoreleasepool {
+    static FolderWatch w; void (^none)(void) = ^{};
+    row("a folder that is not there is looked for again", WatchFolder(&w, "/no/such/folder", @"t", none, nil), NO);
+    gRefused = YES; row("a folder whose watch could not be made is looked for again", WatchFolder(&w, argv[1], @"t", none, nil), NO);
+    gRefused = NO;  row("the next look watches it", WatchFolder(&w, argv[1], @"t", none, nil) && gMade == 1, YES);
+    row("a folder already watched is not watched twice", WatchFolder(&w, argv[1], @"t", none, nil) && gMade == 1, YES);
+} return bad; }
+EOM
+folders() {   # $1 the source
+  awk '/^#define CONFIGFOLDERMASK/{print} /^typedef struct \{ dispatch_source_t __strong src;/{print} /^static BOOL WatchFolder\(/{on=1} on{print} on&&/^}/{exit}' "$1" > "$W/wf.inc"
+  clang -fobjc-arc -framework Foundation -I"$W" -o "$W/wf" "$W/wf.m" && "$W/wf" "$W"
+}
+folders $M || fails=1
+sed 's/^    return w->src != nil;.*/    return YES;/' $M > "$W/old.m"
+if cmp -s $M "$W/old.m" || folders "$W/old.m" > "$W/old.log"; then echo "FAIL  not caught: a watch that could not be made counts as made"; fails=1; else echo "PASS  caught: a watch that could not be made counts as made ($(grep -c '^FAIL' "$W/old.log") row)"; fi
 [ $fails = 0 ] && echo "test-choicyretry: all checks pass" || { echo "test-choicyretry: checks FAILED"; exit 1; }

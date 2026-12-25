@@ -13,6 +13,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include "../common/ReduceMotion.h"
+#include "../common/MotionSprings.h"
 #include "../common/DockSide.h"
 #include "../statusbar/FitQuestionPlace.h"
 #include "../statusbar/SMWindowKey.h"
@@ -55,6 +56,7 @@ static CGRect DMLayoutFrameWindow(NSString *name) {
 static CGRect DMLayoutFrame(NSString *name) { return DMLayoutFrameWindow(name); }   // (the engine's frame: the window itself, as on all but Aerial 5.x)
 // ---- the engines' move: what it asks beside setting the frame
 static NSMutableArray<NSString *> *gQAsked;
+static BOOL gMSBDTileLanding = NO;   // (MSBDTilePlace.h: a window going into its tile at the edge; a swap is none)
 static const void *kA5BornKey = &kA5BornKey, *kA5EntranceTargetKey = &kA5EntranceTargetKey;
 static void DMA5HoldStageAt(UIView *stage, CGRect target, CFTimeInterval until) { [gQAsked addObject:@"aerial5 hold"]; }
 static void DMAerial5SyncState(UIView *stage, CGRect frame) {}

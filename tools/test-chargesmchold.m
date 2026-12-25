@@ -190,6 +190,36 @@ int main(int argc, char **argv) {
                    SimLogHas("writing it back to 0 failed"));
             gSimChteFailWrite = 0; SimMinutes(2);
             Expect("  ... written back at a later look, then the job ends", gSimChte == 0 && gSimJobEnded);
+        } else if (!strcmp(s, "start-off-write-fails-first") || !strcmp(s, "start-on-write-fails-first")) {   // the job killed while CHTE holds
+            SimM2(); SimSettings(80, 1); B.soc = 80;
+            SimStartJob(500);
+            Watch(10);
+            SimKill(500);
+            Expect("killed while holding: CHTE stays 1, marked", gSimChte == 1 && [[NSDictionary dictionaryWithContentsOfFile:@kStateFile][@"chteSet"] boolValue]);
+        } else if (!strcmp(s, "start-off-write-fails-next")) {   // 660: started again with the limit off, and the SMC does not take the write at once
+            gSimNow += 60; SimM2(); gSimChte = 1; SimSettings(0, 1); B.soc = 60;
+            gSimChteFailWrite = 1;
+            SimStartJob(520);
+            Expect("started with the limit off, CHTE not written back yet: the job stays (it ended at once, and the iPad charged no more)", gSimChte == 1 && !gSimJobEnded && !SimLogHas("(CHTE) at 1 (ours): written back to 0"));
+            SimMinutes(2);
+            Expect("  ... and tries at every look", gSimChte == 1 && !gSimJobEnded && LogCount("writing it back to 0 failed") >= 1);
+            gSimChteFailWrite = 0; SimMinutes(2);
+            Expect("  ... written back, no mark left, then the job ends", gSimChte == 0 && gSimJobEnded && ![[NSDictionary dictionaryWithContentsOfFile:@kStateFile][@"chteSet"] boolValue]);
+            Expect("  ... the iPad charges", SimAmperage() > 0);
+        } else if (!strcmp(s, "start-on-write-fails-next")) {   // ... and with the limit on, the level under it
+            gSimNow += 60; SimM2(); gSimChte = 1; SimSettings(80, 1); B.soc = 60;
+            gSimChteFailWrite = 1;
+            SimStartJob(520);
+            gSimChteFailWrite = 0; SimMinutes(2);
+            Expect("started with the limit on at 60 %, the write not taken at once: written back at the next look, the iPad charges (the job took charging for allowed and never tried again)",
+                   gSimChte == 0 && SimAmperage() > 0 && !gSimJobEnded);
+            for (int i = 0; i < 180 && Soc() < 80; i++) SimMinutes(1);
+            Watch(15);
+            Expect("  ... and is held at 80 % with CHTE as ever", ChteHolds() && Soc() <= 81);
+        } else if (!strcmp(s, "start-off-clean")) {   // nothing left behind: with the limit off the job ends at its start, as before
+            SimM2(); SimSettings(0, 1); B.soc = 60;
+            SimStartJob(500);
+            Expect("nothing set, nothing left: the job ends at its start, nothing written", !SimLogHas("started (") && gSimChteWrites == 0 && SimWord() == 0);
         } else if (!strcmp(s, "status")) {   // --status says what CHTE is and whether the hold moved to it
             SimM2(); SimSettings(80, 1); B.soc = 80;
             SimStartJob(500);

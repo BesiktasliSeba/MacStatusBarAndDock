@@ -252,7 +252,7 @@ static UIImage *WPThumb(NSString *src) {
 	return CGSizeMake(w, round(w * 0.66) + 28);
 }
 - (CGSize)collectionView:(UICollectionView *)cv layout:(UICollectionViewLayout *)l referenceSizeForFooterInSection:(NSInteger)s {
-	return (s == 0 || [_titles[s] isEqualToString:@"Mac Wallpapers"]) ? CGSizeMake(cv.bounds.size.width, 52) : CGSizeZero;
+	return (s == 0 || [_sections[s].lastObject[@"kind"] isEqual:@"add"]) ? CGSizeMake(cv.bounds.size.width, 52) : CGSizeZero;
 }
 - (CGSize)collectionView:(UICollectionView *)cv layout:(UICollectionViewLayout *)l referenceSizeForHeaderInSection:(NSInteger)s {
 	return _titles[s].length ? CGSizeMake(cv.bounds.size.width, 34) : CGSizeMake(cv.bounds.size.width, 8);

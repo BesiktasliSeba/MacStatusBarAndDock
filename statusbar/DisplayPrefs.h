@@ -256,7 +256,7 @@ __attribute__((noinline)) static NSString *DMDispRelinkOf(NSString *read, UIScre
     if (!list) return read;
     for (int i = 0; i < n; i++) {
         NSString *f = gDMDispInfos[keys[i]][@MSBD_DISP_FP_KEY];
-        list[i].key = keys[i].UTF8String; list[i].fp = [f isKindOfClass:[NSString class]] ? f.UTF8String : NULL; list[i].connected = [busy containsObject:keys[i]];
+        list[i].key = keys[i].UTF8String; list[i].fp = [f isKindOfClass:[NSString class]] && !MSBDDispEdidOther(read.UTF8String, keys[i].UTF8String) ? f.UTF8String : NULL; list[i].connected = [busy containsObject:keys[i]];
     }
     int pick = MSBDDispRelinkPick(list, n, fp.UTF8String);
     free(list);
@@ -374,7 +374,7 @@ static NSSet<NSString *> *DMDispMSWOwn(void) {
 // crash revert's) or Mac Switcher desktops of its own (`mswOwn`, DMDispMSWOwn).
 static BOOL DMDispHasOwn(NSDictionary *all, NSString *display, NSSet<NSString *> *mswOwn) {
     char flat[MSBD_DISP_FLAT_MAX + 1];
-    if (MSBDDispStoreHasOwn(all, display) || [mswOwn containsObject:display]) return YES;
+    if (MSBDDispStoreHasOwn(all, display) || MSBDDispStoreGivenName(all, display) || [mswOwn containsObject:display]) return YES;
     if (MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, "disp", MSBD_TV_TURN_KEY) && all[@(flat)]) return YES;   // (the way it stands)
     return MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, "disp", MSBD_DISP_SCALE_PENDING_KEY) && all[@(flat)] != nil;
 }
@@ -445,6 +445,9 @@ __attribute__((noinline)) static void DMDispRegistryUpdate(NSString *why) {
         for (NSString *i in taken[d])
             if (![old[@MSBD_DISP_IDS_KEY] isKindOfClass:[NSArray class]] || ![old[@MSBD_DISP_IDS_KEY] containsObject:i])
                 DMLog([NSString stringWithFormat:@"[dispprefs] %@ is %@ again: relinked by what it reads like (%@), its settings and desktops kept", i, d, fp ?: @"?"]);
+        NSMutableOrderedSet *with = [NSMutableOrderedSet orderedSetWithArray:[old[@MSBD_DISP_WITH_KEY] isKindOfClass:[NSArray class]] ? old[@MSBD_DISP_WITH_KEY] : @[]];   // (two at once are two displays: DisplayRowStore.h MSBDDispStoreTwins)
+        [with addObjectsFromArray:now]; [with removeObject:d];
+        if (with.count) info[@MSBD_DISP_WITH_KEY] = with.count > MSBD_DISP_REMEMBER_MAX ? [with.array subarrayWithRange:NSMakeRange(with.count - MSBD_DISP_REMEMBER_MAX, MSBD_DISP_REMEMBER_MAX)] : with.array;
         info[@"firstSeen"] = [old[@"firstSeen"] isKindOfClass:[NSNumber class]] ? old[@"firstSeen"] : @(t);
         info[@"lastSeen"] = @(t);
         infos[d] = info; write[[d stringByAppendingString:@MSBD_DISP_INFO_SUFFIX]] = info;

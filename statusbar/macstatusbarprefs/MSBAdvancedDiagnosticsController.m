@@ -100,13 +100,14 @@
 	[self msb_lease:YES post:YES];
 	[self msb_askAsid];
 	__weak MSBAdvancedDiagnosticsController *ws = self;
-	_tick = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+	_tick = [NSTimer timerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
 		MSBAdvancedDiagnosticsController *s = ws;
 		if (!s) { [t invalidate]; return; }
 		[s msb_lease:YES post:NO];
 		[s msb_refresh];
 	}];
 	_tick.tolerance = 0.3;
+	[[NSRunLoop mainRunLoop] addTimer:_tick forMode:NSRunLoopCommonModes];   // (also under a resting finger: SpringBoard stops 5 s after the last renewal, and only a post starts it)
 	[self msb_refresh];
 }
 - (void)msb_stop {

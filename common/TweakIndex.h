@@ -18,6 +18,7 @@
 #pragma once
 #import <Foundation/Foundation.h>
 #import <CommonCrypto/CommonDigest.h>
+#include "ShownWords.h"   // (MSBDAWSpaceless: a script written without spaces)
 
 #define kMTIPrefix @"msbd-tweaksetting:"                               // every identifier of ours starts with this (Settings search, Spotlight)
 #define kMTIDomain @"com.besiktasliseba.msbd.tweaksettings"           // the CoreSpotlight domain of the donated items
@@ -524,7 +525,7 @@ static NSArray<MTIEntry *> *MTIBuild(MTIConfig *cfg) {
 // ---- matching (the Settings search): every word typed starts a word of the row's title or group --------------------------------------------
 static NSArray<MTIEntry *> *MTIMatch(NSArray<MTIEntry *> *all, NSString *query, NSUInteger limit) {
     NSMutableArray *words = [NSMutableArray array];
-    for (NSString *w in [MTIFold(query) componentsSeparatedByCharactersInSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]]) if (w.length) [words addObject:[@" " stringByAppendingString:w]];
+    for (NSString *w in [MTIFold(query) componentsSeparatedByCharactersInSet:[[NSCharacterSet alphanumericCharacterSet] invertedSet]]) if (w.length) [words addObject:MSBDAWSpaceless(w) ? w : [@" " stringByAppendingString:w]];   // (Chinese, Japanese, Thai: a whole title is one "word", so anywhere in it)
     if (!words.count) return @[];
     NSMutableArray *hits = [NSMutableArray array];
     for (MTIEntry *e in all) {

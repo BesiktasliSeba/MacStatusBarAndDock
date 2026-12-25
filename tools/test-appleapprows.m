@@ -32,6 +32,9 @@ static uint32_t TNotifyPost(const char *name) { [gPosted addObject:@(name)]; ret
 #define CFPreferencesAppSynchronize TAppSync
 #define CFPreferencesSetValue TSetValue
 #define notify_post TNotifyPost
+static NSMutableDictionary<NSString *, void (^)(int)> *gHeard;   // (what the file listens to)
+static uint32_t TNotifyRegister(const char *name, int *token, dispatch_queue_t q, void (^block)(int)) { if (!gHeard) gHeard = [NSMutableDictionary dictionary]; gHeard[@(name)] = [block copy]; *token = 1; return 0; }
+#define notify_register_dispatch TNotifyRegister
 
 static BOOL gTestOwnOut; static int gTestOwnAgain;   // (TweakSearch.x's two answers, tools/test-indexguard.sh)
 #import "macsettings/AppleAppRows.m"
@@ -238,6 +241,24 @@ int main(void) {
         BOOL notYet = gTestOwnAgain == 0 && [Foot(y) hasPrefix:@MSBD_INDEX_OWN_TEXT];
         ((void (*)(id, SEL, id, id))objc_msgSend)(PrefsOf(y), @selector(setPreferenceValue:specifier:), @YES, Find(y, @"MSBD_SIDEBAR_SEARCH")); Spin(0.6);
         Expect(notYet && gTestOwnAgain == 1 && [Foot(y) isEqual:plain], @"  ... Search Field in Settings off and on: tried again, the line gone");
+        // 1.9.5.2: the guard's late look (8 s after Settings' start) switches it off while General is already open: the page follows
+        void (^Tell)(void) = ^{ void (^heard)(int) = gHeard[@MSBD_INDEX_PAGE_NOTE]; if (heard) heard(1); Spin(0.6); };
+        BOOL (^Shown)(PSListController *) = ^BOOL(PSListController *p) { return [((id (*)(id, SEL, id))objc_msgSend)(PrefsOf(p), @selector(readPreferenceValue:), Find(p, @"SEARCH_TWEAK_SETTINGS")) boolValue]; };
+        gPrefs[@"com.besiktasliseba.macsettings"][@"sidebarTweaks"] = @YES;
+        PSListController *open = Page("PSGGeneralController", GeneralRows());
+        Specifiers(open); Spin(0.05);
+        PSSpecifier *shown = Find(open, @"SEARCH_TWEAK_SETTINGS");
+        BOOL wasOn = Shown(open) && [Foot(open) isEqual:plain];
+        gPrefs[@"com.besiktasliseba.macsettings"][@"sidebarTweaks"] = @NO; gPrefs[@"com.besiktasliseba.macsettings"][@"tweakIndexGuardOff"] = @1;
+        Tell();
+        Expect(wasOn && !Shown(open) && Find(open, @"SEARCH_TWEAK_SETTINGS") != shown && [Foot(open) isEqual:[@MSBD_INDEX_SEARCH_TEXT "\n\n" stringByAppendingString:plain]] && Count(open, @"SEARCH_TWEAK_SETTINGS") == 1,
+               @"the guard switches it off while General is open: the switch is drawn anew, off, and the footer says why");
+        gPrefs[@"com.besiktasliseba.macsettings"] = [NSMutableDictionary dictionary]; gTestOwnOut = YES;
+        Tell();
+        Expect([Foot(open) hasPrefix:@MSBD_INDEX_OWN_TEXT] && Count(open, @"MSBD_SETTINGS_SEARCH_GROUP") == 1, @"  ... it leaves our own settings out then: said there too");
+        gTestOwnOut = NO; inserts = gInserts;
+        Tell(); int once = gInserts - inserts; Tell();
+        Expect(once == 1 && gInserts - inserts == 1 && [Foot(open) isEqual:plain], @"  ... told again with nothing new to say: the page is left alone");
 
         // 305-F6 (2): MacStatusBar switched off while Settings runs: no rows of ours on a page opened then, and taken out of one coming back
         gAARTestBarLine = NO;

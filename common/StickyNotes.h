@@ -50,7 +50,8 @@ static inline int MSBDStickyColorIndex(id name) {   // (an unknown or missing co
     for (int i = 0; i < MSBD_NOTE_COLORS; i++) if ([(NSString *)name isEqualToString:@(kMSBDStickyColors[i].name)]) return i;
     return 0;
 }
-static inline NSString *MSBDStickyColorName(int i) { return @(kMSBDStickyColors[i >= 0 && i < MSBD_NOTE_COLORS ? i : 0].name); }
+static inline NSString *MSBDStickyColorName(int i) { return @(kMSBDStickyColors[i >= 0 && i < MSBD_NOTE_COLORS ? i : 0].name); }   // (the word in the store and in the Trash's attribute: the same in every language)
+static inline NSString *MSBDStickyColorShown(int i) { return MSBDStickyColorName(i); }   // (the word in the menu and for VoiceOver: a translation goes here, never above)
 static inline void MSBDStickyRGB(unsigned hex, CGFloat *r, CGFloat *g, CGFloat *b) { *r = ((hex >> 16) & 0xFF) / 255.0; *g = ((hex >> 8) & 0xFF) / 255.0; *b = (hex & 0xFF) / 255.0; }
 
 // ---- where a note is shown ----

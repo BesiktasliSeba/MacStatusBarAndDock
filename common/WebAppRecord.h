@@ -401,6 +401,7 @@ static inline NSString *MSBDWebAppIconFileFor(int side) {   // (the bundle's fil
 #define kMSBDWebAppFrontName "com.besiktasliseba.msbd.webapp.front"
 static const double kMSBDWebAppOpenWait = 25.0;   // (s: Settings' Open waits this long for the app in front before it says it can't be opened)
 #define kMSBDWebAppSiteIconCache "Library/Caches/msbd-site-icon"   // (in the app's data container: -167.png, -152.png, -120.png)
+#define kMSBDWebAppSiteIconTry   "msbd-site-icon.try"               // (beside them: the app looked for its icon; it looks once a day)
 static const NSUInteger kMSBDWebAppIconMaxBytes = 1024 * 1024;
 // The inbox's file of one size for a request's picture: <rid>.png (167), <rid>-152.png, <rid>-120.png.
 static inline NSString *MSBDWebAppInboxIconFor(NSString *png167, int side) {
@@ -639,7 +640,7 @@ static inline NSString *MSBDWebAppAliasName(id name) {
     NSString *n = [[name stringByReplacingOccurrencesOfString:@"/" withString:@"-"] stringByReplacingOccurrencesOfString:@":" withString:@"-"];
     n = [n stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
     while ([n hasPrefix:@"."]) n = [n substringFromIndex:1];
-    if (!n.length) n = @"Web App";
+    if (!n.length) n = @"Web App";   // (a name on disk: the same in every language)
     return [n stringByAppendingString:@".app"];
 }
 // A link's target names this web app's one place, exactly (no other spelling: the alias Finder makes is written so).

@@ -57,6 +57,8 @@ static void DMFitGroupForget(NSString *b) { (void)b; }
 static void DMSaveWindowState(void) { }
 static NSString *DMZetsuWindowBundle(UIWindow *w) { (void)w; return @"com.apple.mobilenotes"; }
 static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state) { return NO; }   // (the Recent Windows Strip, 1.8.8.4: switched off here, as by default)
+#define MSBD_TILE_NOWHERE CGPointMake(-1e9, -1e9)   // (572: Drag Windows to Screen Edges to Tile, off here as by default -- test-tileplace.sh)
+static BOOL MSBDTileDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state, CGPoint point, CGRect before) { (void)win; (void)g; (void)state; (void)point; (void)before; return NO; }
 // ---- the screen (its coordinate space: a fixed view), a Zetsu window (a UIWindow whose frame is in the screen's points), a MilkyWay4 window
 static UIView *gPSpace;
 @interface PScreen : UIScreen

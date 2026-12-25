@@ -36,7 +36,7 @@ checks() {   # $1 main.m, $2 quiet; the number of failed checks
   c "the switch-off watcher asks MSBDPackageInstalled" \
     "fn $M '$EV' | grep -qF 'if (statusCache != seen) { seen = statusCache; installed = MSBDPackageInstalled(statusCache, @$P); }'"
   c "the iCleaner Pro line switches ask MSBDPackageInstalled" \
-    "fn $M '$AL' | grep -qF 'if (!MSBDPackageInstalled(status, OURPKG) || ChoicyInstalled(status) || !ICleanerInstalled(status)) return;'"
+    "fn $M '$AL' | grep -qF 'if (!MSBDPackageInstalled(status, OURPKG) || ChoicyInstalled(status) || !ICleanerInstalled(status)) {'"
   c "  ... each only once no dpkg run is in progress (DpkgBusy before it: mid-run our package is only unpacked or half-configured)" \
     "for f in '$AE' '$CO' '$EV' '$AL'; do b=\$(lineof $M \"\$f\" 'if (DpkgBusy())'); i=\$(lineof $M \"\$f\" 'MSBDPackageInstalled('); [ -n \"\$b\" ] && [ -n \"\$i\" ] && [ \$b -lt \$i ] || exit 1; done"
   c "our package's dpkg state is asked nowhere else, and with nothing else (4 asks, all MSBDPackageInstalled)" \
@@ -67,7 +67,7 @@ if [ -z "$OWN_COMMON$OWN_SSH_M" ]; then
   }
   own_rule() { sed -e 's/if (!MSBDPackageInstalled(status, @"com.besiktasliseba.macstatusbaranddock")) { GiveBackAll(/if (!PackageInstalledBefore141(status, @"com.besiktasliseba.macstatusbaranddock")) { GiveBackAll(/'; }
   on_disk() { sed -e 's/installed = MSBDPackageInstalled(statusCache,/installed = MSBDPackageOnDisk(statusCache,/'; }
-  busy_after() { awk '/^static void ApplyLines\(NSString \*why\) \{/ {a = 1} a && /if \(DpkgBusy\(\)\)/ {h = $0; next} a && /MSBDPackageInstalled\(status, OURPKG\)/ {print; print h; a = 0; next} {print}'; }
+  busy_after() { awk '/^static void ApplyLines\(NSString \*why\) \{/ {a = 1} a && /^    if \(DpkgBusy\(\)\) \{/ {b = 1} b {h = h $0 "\n"; if (/^    \}$/) b = 0; next} a && /MSBDPackageInstalled\(status, OURPKG\)/ {print; printf "%s", h; a = 0; next} {print}'; }
   old_rule_out() { awk '/^#if DEBUG   \/\/ \(--dry-run-engines --old:/ {next} /^#define MSBDPackageOnDisk\(s, p\) \(gDryOldRule/ {print "#if DEBUG"} {print}'; }
   no_hold() { sed -e 's/@\[@"install", @"hold"\]/@[@"install"]/'; }
   half_set_up() { sed -e 's/return \[MSBDPackageKeptState(status, package) isEqualToString:@"installed"\];/return MSBDPackageOnDisk(status, package);/'; }

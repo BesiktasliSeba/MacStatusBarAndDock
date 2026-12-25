@@ -15,6 +15,7 @@ static void Expect(BOOL ok, NSString *what) { checks++; if (!ok) fails++; printf
 @end
 static NSString *NSStringFromCGRect(CGRect r) { return [NSString stringWithFormat:@"%g %g %g %g", r.origin.x, r.origin.y, r.size.width, r.size.height]; }
 #define DM_FEATURE_MARK(x) do { } while (0)
+static void DMLog(NSString *s) { (void)s; }
 static const CGFloat kSMBarH = 24.0;
 static NSString *gFront; static CGRect gArea; static int gOneByOne, gWhole; static NSDictionary *gPlaces; static NSSet *gUsers;
 static CGRect DMSMUsableAreaForIdentity(id i, CGSize *s) { (void)i; (void)s; return gArea; }
@@ -23,6 +24,7 @@ static BOOL DMSMSetWindowGeometry(NSString *key, CGPoint c, CGSize s) { (void)c;
 static BOOL DMSMApplyPlacesMarkedIn(NSDictionary *p, id stage, NSSet *u) { (void)stage; gWhole++; gPlaces = p; gUsers = u; return YES; }
 static id DMSMWorkingStage(void) { return @"stage"; }
 static NSString *DMSMKeyText(NSString *k) { return k; }
+static NSSet *cut;   // (the windows the turn cut to the screen's size, among the windows to place: which ones, test-smturnbehind)
 static id DMSMKeyLookup(NSDictionary *d, NSString *k) { return d[k]; }
 static BOOL DMSMKeySetHas(NSSet *s, NSString *k) { return [s containsObject:k]; }
 static NSMutableDictionary *gSMTurnPlaced; static NSDictionary *gSMFitSlots; static NSSet *gSMFreeWindows; static NSMutableSet *gSMBehindDock;
@@ -58,6 +60,19 @@ int main(void) { @autoreleasepool {
     gSMBehindDock = nil;
     Run(@{ @"low": R(300, 700, 700, 300) }, @{}, @{}, scr, NULL);
     Expect(gWhole == 1 && CGRectGetMaxY([gPlaces[@"low"] CGRectValue]) == CGRectGetMaxY(gArea), @"  ... the same window not behind the Dock is moved above it");
+    NSValue *whole = R(0, -24, 1366, 1048);
+    cut = [NSSet setWithObject:@"cut"];   // (1.9.5.2: SpringBoard made it full screen by its size alone)
+    Run(@{ @"tile": R(0, 24, 683, 900), @"cut": whole }, @{ @"tile": @"left", @"cut": @"fill" }, @{}, scr, NULL);
+    Expect(gWhole == 1 && [gPlaces[@"cut"] isEqual:@"fill"] && [gPlaces[@"tile"] isEqual:@"left"], @"a window the turn cut to the screen's size goes back into its layout in the same one request");
+    Run(@{ @"cut": whole }, @{ @"cut": @"fill" }, @{}, scr, NULL);
+    Expect(gWhole == 1 && [gPlaces[@"cut"] isEqual:@"fill"], @"  ... also as the only window of its desktop");
+    Run(@{ @"cut": whole }, @{}, @{ @"cut": @{ @"L": R(100, 100, 800, 600) } }, scr, NULL);
+    Expect(gWhole == 1 && CGRectEqualToRect([gPlaces[@"cut"] CGRectValue], CGRectMake(100, 100, 800, 600)) && [gUsers containsObject:@"cut"], @"  ... in no layout: back where it was in this shape, as the user's place");
+    Run(@{ @"cut": whole }, @{}, @{}, scr, NULL);
+    Expect(gWhole == 1 && CGRectEqualToRect([gPlaces[@"cut"] CGRectValue], gArea), @"  ... with no place in this shape: over the whole desktop, not the whole screen");
+    cut = nil;
+    Run(@{ @"cut": whole }, @{}, @{}, scr, NULL);
+    Expect(gWhole == 0, @"  ... a window that was full screen before the turn stays so");
     printf("%s: %d checks, %d failed\n", fails ? "test-turnplaceoneorder FAILED" : "test-turnplaceoneorder: all pass", checks, fails);
     return fails ? 1 : 0;
 } }

@@ -25,7 +25,7 @@ fnx() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1
 SCEN="word switch tap minute gone front nohold touch touchend"
 
 build() {   # $1 SpringBoard's AppMenus.h, $2 its StatusBar.x, $3 the app's AppMenus.h, $4 dir, $5 quiet
-  local d=$4; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"; cp ../common/AppBridgeRoute.h "$d/AppBridgeRoute.h"
+  local d=$4; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"; cp ../common/AppleWords.h "$d/AppleWords.h"; cp ../common/AppBridgeRoute.h "$d/AppBridgeRoute.h"
   local sub='s/"com\.besiktasliseba\.appbridge\.appmenus"/TSwitchName()/g; s/"com\.besiktasliseba\.appbridge\./TPFX "/g; s/\[NSBundle mainBundle\]\.bundleIdentifier/TBundle()/g'
   { awk '/^static BOOL gAMOn = YES;/ {f=1} f {print} f && /^static void DMAMFrontSeen(On)?\(SBApplication \*app(, int display)?\) \{/ {g=1} g && /^[}]/ {exit}' "$1"
     fnst "$1" DMAMApplyPref

@@ -38,7 +38,10 @@ NSString *MSBMacLockScreenValue(void);   // (Mac Lock Screen, 1.8.9: the Lock Sc
 #import "../../common/CCLayout.h"   // (Control Center Size, 1.8.0: the slider's value never set -- ours 1, BigSurCenter's 0.82 -- as SpringBoard reads it)
 #import "../../common/LockFirstPageRule.h"   // (Fix View to First Page and the desktop View menu's Settings sync, 1.8.9.4)
 #import "../../common/SpotlightGuard.h"   // (1.9.5: the line under the Spotlight switches while SpringBoard's guard has them off)
+#import "../../common/AerialRest.h"        // (Aerial 5 on its own for this run after a crash at its start: said in the Window Engine group)
+#import "../../common/StripPause.h"        // (Recent Apps with Left-Edge Swipe paused by SpringBoard's guard: said in its group)
 #import "../../common/IndexGuard.h"       // (1.9.5: the same for Tweak Settings Pages, switched off by Settings' own guard)
+#include "../../common/TileZoneRule.h"   // (Drag Windows to Screen Edges to Tile, 572: its key)
 #include "../../common/ShowResizeHandlesRule.h"   // (Settings > Windows & Multitasking > Resize Handles > Show Resize Handles, 1.8.9.5)
 #include "../HomeAway.h"   // (Home Minimizes Windows + Adapt to Trackpad & Mouse row rules, 1.8.9.6 H68: DMHomeAwayRowFor, DMHomeAdaptRowFor)
 #import "../../common/InputDevices.h"   // (... with the trackpad or mouse SpringBoard publishes: MSBDPointerAttached, MSBD_POINTER_CHANGED)
@@ -1329,6 +1332,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 				// (New Windows Open at Fill: the windows an engine opens -- audit 1.8.3 M4; Snap Windows to Edges: an engine's windows -- 1.8.6; Keep Covered
 				//  Windows in Front: the engines' windows -- 1.8.4.1 item 7. Rows of Window Behavior since 1.8.6: the row goes, its group stays)
 				if ([sp.identifier isEqualToString:kMSBDNewWindowsFillRowID] || [sp.identifier isEqualToString:kMSBDSnapRowID] || [sp.identifier isEqualToString:kMSBDKeepCoveredRowID]) continue;
+				if ([sp.identifier isEqualToString:kMSBDTileEdgesRowID] || [sp.identifier isEqualToString:kMSBDTileMenuBarRowID]) continue;   // (a window dragged to the screen's edge or into the menu bar, 572: the engines' windows)
 				if ([sp.identifier isEqualToString:kMSBDRecentStripRowID]) continue;   // (Recent Windows Strip: the engines' windows, 1.8.8.2 F29)
 				if ([sp.identifier isEqualToString:kMSBDCornerGrabRowID]) continue;   // (Drag a Corner into a Window: Aerial, Zetsu and MilkyWay4 only)
 				if ([sp.identifier isEqualToString:@"ENGINE_GROUP"]) [sp setProperty:onItsOwn ? [NSString stringWithFormat:@"%@ hasn't been tested with MacStatusBar&Dock yet, so it runs on its own and the window features are off.", MSBEngineNameVersion(engine)]
@@ -1506,6 +1510,14 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		if ([self msb_resizeHandlesPage]) _specifiers = [self msb_windowsPageNotes:_specifiers];
 		if ([self msb_windowsPage]) _specifiers = MSBComposeGroupFooters(_specifiers);   // (1.8.6: the grouped rows' footers, from the rows shown)
 		if ([self msb_desktopPage]) _specifiers = [[self msb_desktopInstallAnywayRow:_specifiers] mutableCopy];
+		// Recent Apps with Left-Edge Swipe on, but stopped by SpringBoard's guard for this iPadOS build (StripPause.h): said first, where its row is shown.
+		if ([self msb_windowsPage] && [_specifiers indexOfObjectPassingTest:^BOOL(PSSpecifier *s, NSUInteger i, BOOL *stop) { return [s.identifier isEqualToString:kMSBDStripSwipeRowID]; }] != NSNotFound && MSBDStripPaused(kMSBBarDomain, MSBDOSBuild()))
+			for (PSSpecifier *g in _specifiers) if ([g.identifier isEqualToString:kMSBDMacSwitcherGroupID]) [g setProperty:MSBDStripPauseFooter([g propertyForKey:@"footerText"]) forKey:@"footerText"];
+		// Aerial picked, but on its own for this run of SpringBoard (AerialRest.h): said first in the engine's group.
+		if ([self msb_windowsPage]) for (PSSpecifier *spec in _specifiers) if ([[spec propertyForKey:@"key"] isEqual:@"windowEngine"] && MSBDAerialRests([self readPreferenceValue:spec])) {
+			for (PSSpecifier *g in _specifiers) if ([g.identifier isEqualToString:@"ENGINE_GROUP"]) [g setProperty:MSBDAerialRestFooter([g propertyForKey:@"footerText"]) forKey:@"footerText"];
+			break;
+		}
 		if ([self msb_desktopPage]) _specifiers = [[self msb_desktopFixViewRows:_specifiers] mutableCopy];   // (305: before the note, which may go after Finder's group)
 		if ([self msb_desktopPage]) _specifiers = [self msb_desktopPageNotes:_specifiers];
 		// The Activities page's Timers row only where SpringBoard runs the timers source, its Apps row (and the group's footer about apps) only where
@@ -1565,6 +1577,7 @@ static void MSBURLLog(NSString *line) {   // (debug builds: how a link reached t
 		}
 		[self msb_updateGoToDesktopRow:NO];
 		[self msb_updateTapEnlargeRow:NO];
+		[self msb_updateTileRow:NO];
 		[self msb_updateHomeAdaptRow:NO];
 		[self msb_updateDesktopNamesRow:NO];
 	}
@@ -1583,6 +1596,8 @@ static NSString *MSBGroupedRowSentence(NSString *rowKey) {
 		@"recentStrip": @"Recent Windows Strip: minimized windows wait at the side of the desktop as small pictures, as with Stage Manager on a Mac. Tap or click one to swap it with the window in front, or drag it out to where you want it. Drag a window to the strip to put it there. The Home Screen keeps room for it. When a window covers the strip, move the pointer to the edge, tap its handle, or choose Window > Show Recent Windows.",
 		@"newWindowsFill": @"New Windows Open at Fill: new windows fill the desktop, and Fit to Window doesn't tile them. Apps with their own size open at that size.",
 		@"snapWindowsToEdges": @"Snap Windows to Edges: a window you move or resize lines up with the screen's edges, the menu bar, the Dock and the windows next to it. When it's off, a window stays where you let go.",
+		@"tileByEdgeDrag": @"Drag Windows to Screen Edges to Tile: drag a window by its title bar to the left or right edge of the screen for half of the desktop, or to a corner for a quarter, and let go. Drag it out again and it gets its old size back.",
+		@"tileByMenuBarDrag": @"Drag Windows to Menu Bar to Fill Screen: drag a window into the menu bar and let go, and it fills the desktop.",
 		@"keepCoveredInFront": @"Keep Covered Windows in Front: when a window comes to the front, any smaller window it would cover completely stays in front of it, so it's never lost behind a bigger window.",
 		@"cornerDragToWindow": @"Drag a Corner into a Window: drag a full-screen app's bottom corner inward to turn it into a window. While on, swipes that start in those corners do this instead of Screenshot, Quick Note or going Home.",
 		@"homeMinimizesWindows": @"Home Minimizes Windows: swiping up from the bottom or pressing the Home button minimizes the windows, so the Home Screen shows. Opening an app brings its window back.",
@@ -1691,12 +1706,12 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 }
 // Install Anyway (1.9.4): no row and no word in the footer in a build that does not offer it (common/InstallAnywayOffer.h; the search the same).
 - (NSArray *)msb_desktopInstallAnywayRow:(NSArray *)specs {
-	if (MSBD_INSTALL_ANYWAY_SHIPPED) return specs;
+	BOOL offered = MSBD_INSTALL_ANYWAY_SHIPPED;
 	NSMutableArray *kept = [NSMutableArray arrayWithCapacity:specs.count];
 	for (PSSpecifier *sp in specs) {
-		if ([sp.identifier isEqualToString:kMSBDInstallAnywayRowID]) continue;
-		NSString *footer = [sp.identifier isEqualToString:@"FINDER_GROUP"] ? [sp propertyForKey:@"footerText"] : nil;
-		if ([footer isKindOfClass:[NSString class]]) [sp setProperty:MSBDFinderFooterWithoutInstallAnyway(footer) forKey:@"footerText"];
+		if (!offered && [sp.identifier isEqualToString:kMSBDInstallAnywayRowID]) continue;
+		id footer = offered && [sp.identifier isEqualToString:@"FINDER_GROUP"] ? [sp propertyForKey:@"footerText"] : nil, more = [sp propertyForKey:kMSBDInstallAnywayTextKey];
+		if ([footer isKindOfClass:[NSString class]] && [more isKindOfClass:[NSString class]]) [sp setProperty:MSBDFinderFooterWithInstallAnyway(footer, more) forKey:@"footerText"];
 		[kept addObject:sp];
 	}
 	return kept;
@@ -1735,6 +1750,21 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if (!MSBDGateWanted()) on = NO;   // (untested iPadOS / safe mode: every row greyed, LineSwitch.h -- this one stays so)
 	for (PSSpecifier *spec in _specifiers) {
 		if (![spec.identifier isEqualToString:@"LIGHTS_TAP_ENLARGE"]) continue;
+		[spec setProperty:@(on) forKey:@"enabled"];
+		if (reload) [self reloadSpecifier:spec animated:YES];
+		break;
+	}
+}
+
+// "Drag Windows to Menu Bar to Fill Screen" (572) is part of Drag Windows to Screen Edges to Tile: greyed while that is off, live when it changes.
+- (void)msb_updateTileRow:(BOOL)reload {
+	CFPreferencesAppSynchronize(kMSBBarDomain);
+	CFPropertyListRef v = CFPreferencesCopyAppValue(CFSTR(kMSBDTileEdgeKey), kMSBBarDomain);
+	BOOL on = v && CFGetTypeID(v) == CFBooleanGetTypeID() && CFBooleanGetValue(v);   // (never set: off)
+	if (v) CFRelease(v);
+	if (!MSBDGateWanted()) on = NO;   // (as above)
+	for (PSSpecifier *spec in _specifiers) {
+		if (![spec.identifier isEqualToString:kMSBDTileMenuBarRowID]) continue;
 		[spec setProperty:@(on) forKey:@"enabled"];
 		if (reload) [self reloadSpecifier:spec animated:YES];
 		break;
@@ -1972,7 +2002,13 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	NSString *key = [specifier propertyForKey:@"key"];
 	BOOL spotSaid = [key isKindOfClass:[NSString class]] && [key hasPrefix:@"spotlight"] && MSBDSpotGuardSays(kMSBBarDomain);
 	BOOL indexSaid = [key isEqual:@"spotlightTweakSettings"] && MSBDIndexGuardOff(kMSBDIndexSpotlight);
+	BOOL stripSaid = [key isEqual:(__bridge NSString *)MSBD_STRIP_SWITCH_KEY] && MSBDStripPaused(kMSBBarDomain, MSBDOSBuild());
 	[super setPreferenceValue:value specifier:specifier];
+	if (stripSaid) {   // (turned off: the line about its pause goes, once the switch has moved; on again: SpringBoard has cleared it by then)
+		__weak MSBRootListController *weakSelf = self;
+		dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBRootListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
+		return;
+	}
 	if (indexSaid && !MSBDIndexGuardOff(kMSBDIndexSpotlight)) {   // (Tweak Settings Pages is on again: that line goes too)
 		__weak MSBRootListController *weakSelf = self;
 		dispatch_async(dispatch_get_main_queue(), ^{ MSBRootListController *me = weakSelf; if (me) { me->_specifiers = nil; [me reloadSpecifiers]; } });
@@ -1994,6 +2030,7 @@ static NSString *MSBHomeAdaptedFooter(NSString *footer, int adapted) {
 	if ([[specifier propertyForKey:@"key"] isEqual:@"desktopIcons"]) { [self msb_updateDesktopNamesRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"macSwitcher"]) { [self msb_updateGoToDesktopRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"magnifyTrafficLights"]) { [self msb_updateTapEnlargeRow:YES]; return; }
+	if ([[specifier propertyForKey:@"key"] isEqual:@kMSBDTileEdgeKey]) { [self msb_updateTileRow:YES]; return; }
 	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesWindows"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows and Adapt to Trackpad & Mouse, 1.8.9.6 H68)
 #if MSBD_HOME_SHOWN_SHIPPED
 	if ([[specifier propertyForKey:@"key"] isEqual:@"homeMinimizesAdapt"]) { [self msb_updateHomeRows:YES]; return; }   // (Home Minimizes Windows shows what Home does now, 1.8.9.6 H68)

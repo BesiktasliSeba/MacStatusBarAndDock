@@ -393,6 +393,8 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>id</key>
+			<string>APP_LIBRARY_GROUP</string>
 			<key>label</key>
 			<string>App Library</string>
 		</dict>

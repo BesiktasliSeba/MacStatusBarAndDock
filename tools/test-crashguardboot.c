@@ -2,7 +2,8 @@
 // tools/test-crashguardboot.sh. The real MSBDCrashGuardStart (common/CrashGuard.h) runs in this process on a mark the scenario writes; its two
 // timers (the 8 s look, the 60 s clear) are taken by the stand-in below and only listed, never run.
 // Run: test-crashguardboot <scenario>: oldsame (a mark of this pid from before the boot), now (a mark of this pid written in this boot: the
-// second loader), oldother (a mark of another pid from before the boot), early (a mark of another pid from this boot: an early start).
+// second loader), oldother (a mark of another pid from before the boot), early (a mark of another pid from this boot: an early start), ahead* (a mark
+// whose times are later than now: written while the clock ran ahead, which was put right since).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -78,6 +79,24 @@ int main(int argc, char **argv) {
         MSBDCrashGuardStart();
         Expect("a mark of another pid from this boot: an early start of that row (t0 kept, this pid)", MSBDGuardRead(&m) && m.pid == getpid() && m.t0 == t0this && m.stage == 0, 1);
         Expect("  ... no crash reports: nothing done, the 8 s look and the 60 s clear set", HasTimer(8, 0, MSBDGuardLook) && HasTimer(60, 1, MSBDGuardStable) && gTimerCount == 2, 1);
+    } else if (!strcmp(sc, "ahead0")) {   // (the row's first start wrote a time three hours ahead; no crash after the clock was put right was ever later than it)
+        WriteMark(1, now + 3 * 3600, 0, 0, now - 5);
+        MSBDCrashGuardStart();
+        Expect("a row that began with the clock 3 h ahead, put right since: it goes on from this start (t0 now, stage 0)", MSBDGuardRead(&m) && m.pid == getpid() && m.t0 >= now && m.t0 <= (long)time(NULL) && m.stage == 0, 1);
+        Expect("  ... still an early start: the 8 s look and the 60 s clear", HasTimer(8, 0, MSBDGuardLook) && HasTimer(60, 1, MSBDGuardStable) && gTimerCount == 2, 1);
+    } else if (!strcmp(sc, "ahead1")) {   // (the same after a step that turned something off)
+        WriteMark(1, now + 3 * 3600, 1, now + 3 * 3600 + 20, now - 5);
+        MSBDCrashGuardStart();
+        Expect("  ... after a step: both times are now, the step is kept", MSBDGuardRead(&m) && m.t0 >= now && m.t0 <= (long)time(NULL) && m.ta >= now && m.ta <= (long)time(NULL) && m.stage == 1, 1);
+        Expect("  ... and the crash just before this start is not one after the step (its pid is kept)", m.prev, 1);
+    } else if (!strcmp(sc, "aheadta")) {   // (only the step's time is ahead)
+        WriteMark(1, t0this, 1, now + 3 * 3600, now - 5);
+        MSBDCrashGuardStart();
+        Expect("only the step's time ahead: that one is now, the row's own stays", MSBDGuardRead(&m) && m.t0 == t0this && m.ta >= now && m.ta <= (long)time(NULL) && m.stage == 1 && m.prev == 1, 1);
+    } else if (!strcmp(sc, "aheadsec")) {   // (put right by seconds, as iPadOS does now and then: nothing to repair, the reports of these seconds count)
+        WriteMark(1, now + 20, 0, 0, now - 5);
+        MSBDCrashGuardStart();
+        Expect("a time 20 s ahead: left as it is", MSBDGuardRead(&m) && m.t0 == now + 20 && m.stage == 0, 1);
     } else if (!strncmp(sc, "class", 5)) {   // (review of 1.8.7.7) a cause naming a class judged at this start: asked again at 8 s (MSBDGuardClassLook)
 #ifdef MSBD_GUARD_CLASS_LATER
         MSBDGuardClassNote("SpringBoard-2026-11-16-170131.ips", "NSInvalidArgumentException: -[OtherTweakLateListener x:]: unrecognized selector\twhere\t1 OtherTweakLate.dylib");

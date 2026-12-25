@@ -1690,7 +1690,12 @@ static NSString *Icon(NSString *appID, NSString *src) {
         int side = kMSBDWebAppIconSides[i];
         NSString *f = site ? [NSString stringWithFormat:@"%@-%d.png", [@kMSBDWebAppSiteIconCache lastPathComponent], side] : [MSBDWebAppInboxIconFor(src, side) lastPathComponent];
         NSData *d = ReadSmallAt(pdir, f, (size_t)kMSBDWebAppIconMaxBytes, NULL);
-        if (!d) { close(pdir); return site ? @"error: The web app hasn't fetched its website's icon yet. Open it once, then try again." : @"error: The picture is missing. Choose it again."; }
+        if (!d) {
+            // (the user asks: the app looks for it at its next start. Without this a try that failed counted for a day, and opening the app could not help.)
+            if (site && !automatic) unlinkat(pdir, kMSBDWebAppSiteIconTry, 0);
+            close(pdir);
+            return site ? @"error: The web app hasn't fetched its website's icon yet. Open it once, then try again." : @"error: The picture is missing. Choose it again.";
+        }
         if (MSBDWebAppPNGSquareSide(d) != side) { WLog(@"icon %@: %@ is not a %dx%d PNG", appID, f, side, side); close(pdir); return @"error: That picture can't be used as an icon."; }
         [pics addObject:d];
         if (![d isEqualToData:[NSData dataWithContentsOfFile:[physical stringByAppendingPathComponent:MSBDWebAppIconFileFor(side)]]]) same = NO;

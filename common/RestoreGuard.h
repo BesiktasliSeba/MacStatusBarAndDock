@@ -10,6 +10,9 @@
 //     minute. Now a crash counts, whoever is blamed for it (a crash inside the window engine is one), whenever the iPad is unlocked. Its report
 //     can come a moment late: with the mark there and no report the restore waits until SpringBoard is 8 s old, as the crash guard's second look does.
 //     An end without any report is tried again once; the second one in a row counts as well (reports can be missing).
+//     Stage Manager's desktop has a mark of its own, taken away 20 s after the request, and the same rule (after 1.9.5; before, any end counted, a
+//     quick second respring too, and the Home Screen stayed empty once). Another display's desktop has one too: a mark that this
+//     SpringBoard wrote itself (for a second display, or one plugged in again within the 20 s) says nothing.
 //  3. Stage Manager's desktop is not brought back once the iPad was in use for 20 min without its Home Screen. That time counts from the first
 //     unlock: up to 1.9.4 it counted from the start, and an iPad unlocked later than that showed an empty Home Screen.
 #ifndef MSBD_RESTORE_GUARD_H
@@ -21,6 +24,9 @@
 #define kMSBDRestoreLooksFor 1200.0   // (s) a look every 2 s at a locked iPad, from the last note on; then only the notes
 #define kMSBDRestoreReportBy 8.0      // (s) SpringBoard this old: the report of the last one's crash would be there (CrashGuard.h, the look at 8 s)
 #define kMSBDRestoreEndsIn 150.0      // (s) a restore ends itself after 120 s: a later crash was not in it
+#define MSBD_SM_RESTORE_MARK "/tmp/macstatusbar-smrestore-guard"
+#define MSBD_TV_RESTORE_MARK "/tmp/macstatusbar-mswtv-guard"   // (another display's desktop, statusbar/MSBDMacSwitcher.m)
+#define kMSBDSMRestoreEndsIn 30.0     // (s) these two marks stand for 20 s: a later crash was not in it
 #define kMSBDRestoreEndsMax 2         // ends in the middle of a restore, in a row and without a report, that stop it
 
 // Whether a restore that waits looks again in 2 s. Not locked: a menu of ours is open, it goes on once that is closed.

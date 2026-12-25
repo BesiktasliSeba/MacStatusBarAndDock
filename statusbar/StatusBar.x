@@ -987,6 +987,7 @@ static void DMNativeTick(void) {
     DMDesktopTick();   // (the desktop: on page 1 while wanted, out of the way in jiggle mode)
     DMWPTick();        // (the desktop picture: behind page 1 while one is chosen -- DesktopWallpaper.h)
     DMWPBarBackdropTick();   // (what the menu bar is over: the bars laid out again when it changes -- DesktopWallpaper.h, 1.8.7.5)
+    MSBDKeysLockSync();   // (the Lock Screen or the Cover Sheet shows: no key is ours, 1.9.5.2)
     if (gNativeFocusLock && !DMNativeActiveApp()) DMNativeFocus(NO);   // (safety net: the keyboard lock is only ever held while a native window is active)
 #if MSBD_EXT15
     if (DM_DISPDESK) MSBDSceneDeskTick();   // (our desktop on an external display with Stage Manager)

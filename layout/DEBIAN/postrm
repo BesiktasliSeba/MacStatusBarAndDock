@@ -40,7 +40,7 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     # the list of names our Spotlight sections read (statusbar/SpotlightBridge.h; normally gone a few seconds after Spotlight read it) and its folder
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/Spotlight.plist
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemorySnapshot.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/MemoryAction.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/JetsamHistory.plist /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/OpenCrashReportPath.txt
-    rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/ChargeEstimateHistory.plist   # (Show Time Until Full's history, statusbar/MSBDSystemMenus.m MSBD_EST_PATH)
+    rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/ChargeEstimateHistory.plist   # (the battery menu's time until full, its history: statusbar/MSBDSystemMenus.m MSBD_EST_PATH)
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-P.bitmap /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-L.bitmap   # (the Desktop Picture's decoded copies, common/DesktopPictureCache.h)
     rm -f /var/jb/var/mobile/Library/Caches/com.besiktasliseba.macstatusbar/DesktopPicture-*.tmp   # (a copy being written when the package went)
     rm -f "$P/com.besiktasliseba.macstatusbar.optperf.plist" "$P/MacStatusBarAndDock-CrashReporterState.plist" "$P/com.besiktasliseba.macstatusbar.windowpin.plist" "$P/com.besiktasliseba.macstatusbar.recent"
@@ -49,7 +49,7 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     # (postinst), and the prewarm scheduler restarted so our code leaves it (see postinst). The two domains are cfprefsd's: the prerm's helper has
     # emptied them through it already (1.7.8, common/PrefsForget.h -- an rm alone left cfprefsd's copy for a reinstall to read back), which leaves at
     # most an empty file (iPadOS's cfprefsd writes one); their files are removed here, with nothing cached behind them.
-    rm -f "$P/com.besiktasliseba.macstatusbar.prewarm.plist" "$P/com.besiktasliseba.macstatusbar.prewarm.diag.plist" "$P/MacStatusBarAndDock-PrewarmQuitSet.plist" "$P/MacStatusBarAndDock-PrewarmBlockOff.txt" "$P/MacStatusBarAndDock-PrewarmBlockStarts.txt"
+    rm -f "$P/com.besiktasliseba.macstatusbar.prewarm.plist" "$P/com.besiktasliseba.macstatusbar.prewarm.diag.plist" "$P/MacStatusBarAndDock-PrewarmQuitSet.plist" "$P/MacStatusBarAndDock-PrewarmBlockOff.txt" "$P/MacStatusBarAndDock-PrewarmBlockStarts.txt" "$P/MacStatusBarAndDock-PrewarmBlockAgain.txt"
     rm -f "$P/MacStatusBarAndDock-PrewarmBlockLoaded.txt" "$P/MacStatusBarAndDock-PrewarmBlockLoaded.txt.new"   # (the block's start stamp, common/PrewarmPartID.h)
     rm -f "$P/MacStatusBarAndDock-PrewarmBlockArmed.txt" "$P/MacStatusBarAndDock-PrewarmBlockArmed.txt.new" "$P/MacStatusBarAndDock-NoPrewarmBlock.txt"   # (whether it armed, common/PrewarmArmed.h; a debug build's test switch)
     # the system pointer process would keep running the removed Mac pointer code until a reboot: restarted (see the postinst)

@@ -41,6 +41,7 @@ extern int proc_pidpath(int pid, void *buffer, uint32_t buffersize);
 static inline BOOL MSBDGuidedAccessActive(void) __attribute__((noinline));   // (common/GuidedAccess.h; alone here in DMHomeAwayRun)
 #import "MSBDCoreInternal.h"
 #import "MSBDNativeWindowFinder.h"
+#import "MSBDGenie.h"
 #define MSBD_DMFINDERWINDOW_DECLARED 1
 #define MSBD_DMQUICKLOOK_DECLARED 1
 #define MSBD_DMFINDERITEM_DECLARED 1
@@ -94,6 +95,7 @@ static inline BOOL MSBDGuidedAccessActive(void) __attribute__((noinline));   // 
 #import "../common/MenuBarSize.h"
 #import "../common/BarEnds.h"
 #import "../common/MacCardLook.h"
+#include "../common/IdlePulse.h"   // (the window watcher's pace follows the shared idle rule)
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wunused-function"   // (their helpers StatusBar.x alone calls)
 #include "SMWindowKey.h"   // (StatusBar.x includes it before the moved code too)
@@ -213,6 +215,47 @@ MSBD_EXPORT_USED int MSBDDockHomeBarHome(void) {
 
 // ---- MilkyWay windows behind full-screen apps ------------------------------------------------------------------
 static BOOL gDMWatcherStarted = NO;   // (the 0.2 s watcher has run once: the desktop's start-up look hands over to it, Desktop.h)
+// The window watcher's state signature: every engine's front and window state, the App Library, menus, folders, keyboard, orientation, screen
+// bounds and the front app, so any of them changing restarts the full 0.2 s pace (MSBDIdleWatcherStep).
+static uint64_t DMSigString(uint64_t h, NSString *s) {
+    const char *p = s.UTF8String ?: "";
+    h = MSBDIdleMix(h, (uint64_t)strlen(p));
+    for (; *p; p++) h = MSBDIdleMix(h, (unsigned char)*p);
+    return h;
+}
+static uint64_t DMSyncWindowsSignature(void) {
+    uint64_t h = MSBD_IDLE_SEED;
+    DMEngine eng = DMActiveEngine();
+    BOOL sm = DMSMEngine();
+    h = MSBDIdleMix(h, (uint64_t)eng);
+    h = MSBDIdleMix(h, (uint64_t)sm);
+    h = MSBDIdleMix(h, (uint64_t)DMWindowWorkNeeded());
+    h = MSBDIdleMix(h, (uint64_t)DMSwitcherVisible());
+    h = MSBDIdleMix(h, (uint64_t)DMCoverSheetShown());
+    h = MSBDIdleMix(h, (uint64_t)DMLibraryVisible());
+    h = MSBDIdleMix(h, (uint64_t)(gDockMenuOpen ? 1 : 0));
+    h = MSBDIdleMix(h, (uint64_t)MSBDCoreHomeFolderOpenNow());
+    h = MSBDIdleMixDouble(h, gSoftKeyboardH);
+    h = MSBDIdleMix(h, (uint64_t)DMRealInterfaceOrientation());
+    CGSize scr = [UIScreen mainScreen].bounds.size;
+    h = MSBDIdleMixDouble(h, scr.width);
+    h = MSBDIdleMixDouble(h, scr.height);
+    h = DMSigString(h, [DMFrontApp() bundleIdentifier]);
+    if (sm) {
+        h = DMSigString(h, DMSMFrontWindowKey());
+    } else if (eng == DMEngineMilkyWay) {
+        h = MSBDIdleMix(h, (uint64_t)(uintptr_t)(__bridge void *)DMTopWindow());
+    } else if (eng == DMEngineAerial || eng == DMEngineZetsu) {
+        NSArray<UIView *> *stages = DMAerialStages();
+        h = MSBDIdleMix(h, (uint64_t)stages.count);
+        for (UIView *st in stages) {
+            h = MSBDIdleMix(h, (uint64_t)(uintptr_t)(__bridge void *)st);
+            h = MSBDIdleMix(h, (uint64_t)st.hidden);
+            h = MSBDIdleMix(h, (uint64_t)DMStageMinimized(st));
+        }
+    }
+    return h;
+}
 static void DMSyncWindowsForLibrary(void) {
     if (!gDMWatcherStarted) DMInitSwitcherLog();   // (1.8.8.3: with every engine and none -- iPadOS's App Switcher on its way closes our menus at once,
                                                   //  DMSwitcherEnvCloseMenus; before, only the window engines and the windows' cards installed it)
@@ -223,6 +266,7 @@ static void DMSyncWindowsForLibrary(void) {
     CFTimeInterval began = CACurrentMediaTime();
     DMSnapBegin();
     DM_PERF("watcher", DMSyncWindowsForLibraryBody());
+    uint64_t sig = DMSyncWindowsSignature();
     DMSnapEnd();
     double ms = (CACurrentMediaTime() - began) * 1000.0;
     if (ms > 3.0 && DMTestFlag("/tmp/macstatusbar-debug")) {   // (rate-limited: on the iPad 2 nearly every tick takes 5-11 ms, and one line per tick grew the log to 90 MB)
@@ -235,6 +279,7 @@ static void DMSyncWindowsForLibrary(void) {
         }
     }
     DMPerfReport();
+    MSBDIdleWatcherStep(sig);
 }
 // The App Switcher and the windows. Aerial hides its whole window layer while the switcher is up and shows it again when the switcher goes away, driven by
 // SpringBoard's transition events; a gesture that ends some other way can leave the layer hidden for good (the windows are gone, the apps still run, and
@@ -722,7 +767,7 @@ static NSUInteger DMUnpinnedVisibleWindowCount(void) {
 }
 static NSUInteger DMNativeUnpinnedVisibleWindowCount(void) {
     NSUInteger n = 0;
-    for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && w.superview && !DMPinKeepsAtHome(w)) n++;
+    for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && !w.dm_wasMinimized && w.superview && !DMPinKeepsAtHome(w)) n++;   // (not one on its way into the Dock)
     return n;
 }
 // Minimizes every open window (or Aerial stage) at once, the same way each one minimizes individually, not a distinct "all windows"
@@ -759,14 +804,22 @@ static NSArray<UIWindow *> *DMMinimizeAllZetsuBeside(UIScreen *screen) {
 }
 static NSArray<DMNativeWindow *> *DMMinimizeAllOurs(UIScreen *screen) {
     NSMutableArray<DMNativeWindow *> *out = [NSMutableArray array];
-    for (DMNativeWindow *nw in gNativeWindows) if (!nw.hidden && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];
+    for (DMNativeWindow *nw in gNativeWindows) if (!nw.hidden && !nw.dm_wasMinimized && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];
 #if MSBD_EXT15
-    if (DM_DISPDESK) for (DMNativeWindow *nw in MSBDDisplayWinList()) if (!nw.hidden && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];   // (ours on an external display)
+    if (DM_DISPDESK) for (DMNativeWindow *nw in MSBDDisplayWinList()) if (!nw.hidden && !nw.dm_wasMinimized && nw.superview && DMMinimizeAllIsOn(nw, screen)) [out addObject:nw];   // (ours on an external display)
 #endif
     return out;
 }
+// Several windows put away at once go with the Scale Effect, not the Genie (MSBDGenie.h): from now until this turn is over, or
+// `seconds` longer (Stage Manager takes them one after the other).
+static void DMGenieRests(double seconds) {
+    MSBDGenieRest(YES);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MSBDGenieRest(NO); });
+}
 MSBD_WINDOW_CORE_SHARED NSUInteger DMMinimizeAllWindowsOn(UIScreen *screen) {   // (how many it took)
     NSArray<DMNativeWindow *> *ours = DMMinimizeAllOurs(screen);
+    NSUInteger all = ours.count + (DMSMEngine() ? DMSMWindowKeysOn(screen).count : DMMinimizeAllTaken(screen).count);
+    if (all > 1) DMGenieRests(DMSMEngine() ? all * 0.15 + 0.1 : 0.0);
     for (DMNativeWindow *nw in ours) [nw minimize];
     if (DMSMEngine()) {   // Stage Manager: each window's own Minimize, a moment apart (one stage transition at a time) -- every window, two of one app too
         NSArray<NSString *> *bundles = DMSMWindowKeysOn(screen);
@@ -802,10 +855,12 @@ MSBD_WINDOW_CORE_SHARED DMRow *DMMinimizeAllRowFor(UIView *barItem) {
 }
 __attribute__((noinline)) static void DMMinimizeNativeWindowsForHome(void) {
     for (DMNativeWindow *nw in [gNativeWindows copy]) {
-        if (!nw.hidden && nw.superview && !DMPinKeepsAtHome(nw)) [nw minimize];
+        if (!nw.hidden && !nw.dm_wasMinimized && nw.superview && !DMPinKeepsAtHome(nw)) [nw minimize];
     }
 }
 __attribute__((noinline)) static void DMMinimizeAllForHome(void) {
+    NSUInteger all = DMUnpinnedVisibleWindowCount() + DMNativeUnpinnedVisibleWindowCount();   // (a pinned window stays: one that goes alone goes as a Genie)
+    if (all > 1) DMGenieRests(0.0);
     DMMinimizeNativeWindowsForHome();
     if (DMSMEngine()) {
         DMSMMinimizeUnpinnedForHome(@"Home");

@@ -345,6 +345,8 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     if (_sel.count) [self dm_select:@[]];
     _hasKeys = YES;
 }
+// (A row of the iPad's menus, by its identifier: its title is in the iPad's language.)
+static BOOL MSBDMenuRowIs(UIMenuElement *r, NSString *identifier) { return [r isKindOfClass:[UIAction class]] && [((UIAction *)r).identifier isEqualToString:identifier]; }
 - (UIMenu *)dd_noteMenu:(DMNoteView *)nv {   // (the note's own menu, without what needs the iPad -- its name's field --, and with the way back to the iPad)
     UIMenu *base = [self dm_noteMenuFor:nv];
     if (!base) return nil;
@@ -352,7 +354,7 @@ static void DDSharpen(UIView *top, CGFloat k) {   // (everything of ours there i
     for (UIMenuElement *g in base.children) {
         if (![g isKindOfClass:[UIMenu class]]) { [groups addObject:g]; continue; }
         NSMutableArray *rows = [NSMutableArray array];
-        for (UIMenuElement *r in ((UIMenu *)g).children) if (![r.title isEqualToString:@"Rename"]) [rows addObject:r];
+        for (UIMenuElement *r in ((UIMenu *)g).children) if (!MSBDMenuRowIs(r, kMSBDRowNoteRename)) [rows addObject:r];
         if (rows.count) [groups addObject:[UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:rows]];
     }
     NSString *noteId = nv.noteId;
@@ -712,7 +714,7 @@ static void MSBDDisplayDesktopMenuRows(DMDesktop *asks, DMDesktopItemView *v, NS
         return;
     }
     if (onDisplay) {   // (the Home Screen is the iPad's)
-        for (UIMenuElement *r in [end copy]) if ([r.title isEqualToString:@"Edit Home Screen"]) [end removeObject:r];
+        for (UIMenuElement *r in [end copy]) if (MSBDMenuRowIs(r, kMSBDRowEditHome)) [end removeObject:r];
         return;
     }
     if (asks != gDesktop || !DMStickyShown()) return;

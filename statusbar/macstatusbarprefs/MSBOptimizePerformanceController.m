@@ -1,10 +1,11 @@
 // MSBOptimizePerformanceController.m -- Settings > Optimize Performance (1.8.9.2).
-// Hosts the live Memory Monitor dashboard, grouped per-app memory with Quit & Relaunch, "Why Did My App Reload?" Jetsam history,
+// Hosts the live Memory Monitor dashboard, grouped per-app memory with Quit & Relaunch, "Why Did an App Reload?" Jetsam history,
 // Menu Bar & Alerts switches (default OFF), and reversible Performance & Memory Savings switches (OptPerfGuard.h).
 #import <Foundation/Foundation.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <notify.h>
+#import <QuartzCore/QuartzCore.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <Preferences/PSListController.h>
@@ -371,6 +372,8 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 // ---- Main Optimize Performance Controller ----
 @implementation MSBOptimizePerformanceController {
 	NSTimer *_leaseTimer;
+	double _askedAt, _snapAt;   // (when the page last asked by a post, and when a measurement last came: MSBDMemPageMustAsk)
+	id _frontObs;
 	int _snapToken;
 	NSArray<NSString *> *_shownAppRowIDs;
 	NSUInteger _shownJetsamCount;
@@ -468,7 +471,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 					NSString *label = [NSString stringWithFormat:@"%@ (%@)", app, ago];
 					PSSpecifier *row = [PSSpecifier preferenceSpecifierNamed:label target:self set:NULL get:@selector(msb_jetsamRowReason:) detail:Nil cell:PSTitleValueCell edit:Nil];
 					[row setProperty:[NSString stringWithFormat:@"OP_JETSAM_ROW_%lu", (unsigned long)jetRowCount] forKey:@"id"];
-					[row setProperty:(j[@"reason"] ?: @"Low memory") forKey:@"msbdJetsamReason"];
+					[row setProperty:MSBDJetsamShownReason(j) forKey:@"msbdJetsamReason"];
 					[out addObject:row];
 					jetRowCount++;
 				}
@@ -524,7 +527,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 			NSString *app = j[@"appName"] ?: j[@"bundleID"] ?: @"App";
 			NSString *ago = MSBRelativeAgo([j[@"timestamp"] doubleValue]);
 			sp.name = [NSString stringWithFormat:@"%@ (%@)", app, ago];
-			[sp setProperty:(j[@"reason"] ?: @"Low memory") forKey:@"msbdJetsamReason"];
+			[sp setProperty:MSBDJetsamShownReason(j) forKey:@"msbdJetsamReason"];
 		}
 	}
 
@@ -541,21 +544,34 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 	}
 }
 
+// The page's request to SpringBoard, renewed every 2 s; posted at opening, when Settings comes to the front, and whenever the measurements have stopped.
+- (void)msb_askForMemory:(BOOL)now {
+	double t = CACurrentMediaTime();
+	BOOL post = now || MSBDMemPageMustAsk(t, _snapAt, _askedAt);
+	if (post) _askedAt = t;
+	MSBSetMemLease(YES, post);
+}
+
 - (void)viewWillAppear:(BOOL)animated {
 	[super viewWillAppear:animated];
-	MSBSetMemLease(YES, YES);
+	[self msb_askForMemory:YES];
 	if (_snapToken == NOTIFY_TOKEN_INVALID) {
 		__weak MSBOptimizePerformanceController *weakSelf = self;
 		notify_register_dispatch(MSBD_MEM_SNAP_NOTE, &_snapToken, dispatch_get_main_queue(), ^(int t) {
 			MSBOptimizePerformanceController *me = weakSelf;
+			if (me) me->_snapAt = CACurrentMediaTime();
 			if (me && me.view.window) {
 				[me msb_applyLiveSnapshotInPlace];
 			}
 		});
 	}
 	[_leaseTimer invalidate];
-	_leaseTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) {
-		MSBSetMemLease(YES, NO);
+	__weak MSBOptimizePerformanceController *weakPage = self;
+	_leaseTimer = [NSTimer timerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *timer) { [weakPage msb_askForMemory:NO]; }];
+	[[NSRunLoop mainRunLoop] addTimer:_leaseTimer forMode:NSRunLoopCommonModes];   // (also while the list is scrolled or held)
+	if (!_frontObs) _frontObs = [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationWillEnterForegroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+		MSBOptimizePerformanceController *me = weakPage;
+		if (me && me->_leaseTimer) [me msb_askForMemory:YES];   // (Settings was not running meanwhile: at once, not at the next look)
 	}];
 	_specifiers = nil;
 	[self reloadSpecifiers];
@@ -570,6 +586,7 @@ static void MSBSaveOptPerfState(NSDictionary *state) {
 
 - (void)dealloc {
 	[_leaseTimer invalidate];
+	if (_frontObs) [[NSNotificationCenter defaultCenter] removeObserver:_frontObs];
 	if (_snapToken != NOTIFY_TOKEN_INVALID) notify_cancel(_snapToken);
 }
 

@@ -79,8 +79,10 @@ static UIScreen *DMSMGestureScreen(id g) { return [UIScreen mainScreen]; }
 static UIScreen *DMSMTouchScreen(id t) { return [UIScreen mainScreen]; }
 static BOOL DMSMOurMenuOpenOn(UIScreen *screen) { return gMenuOpen; }
 static NSString *gSMFullActive;
-static NSString *DMSMFullScreenUnderWindows(void) { return nil; }
-static void DMSMFullScreenActivate(NSString *k) { }
+static NSString *gFullUnder;
+static int gFullMadeActive = 0;
+static NSString *DMSMFullScreenUnderWindows(void) { return gFullUnder; }
+static void DMSMFullScreenActivate(NSString *k) { gFullMadeActive++; }
 static UIGestureRecognizer *gDragRecognizer;
 static BOOL DMSMIsWindowDrag(id manager, UIGestureRecognizer *g) { return g == gDragRecognizer; }
 static NSCountedSet *gMarks;
@@ -169,6 +171,25 @@ int main(void) {
         gOnBar = YES;
         Expect(DMSMWindowDragLeavesTouch(nil, g, tw) && !DMSMTapForwardTouch(nil, NULL, gw, tw), @"the menu bar's touch: left out as before");
         gOnBar = NO;
+        // ==== a Guided Access session, the Mac Switcher's view: no other window comes forward, by a finger or by a mouse (660: the mouse's click still did) ====
+        gGuided = YES; gAppleAsked = 0;
+        Expect(!DMSMTapForwardTouch(nil, NULL, gw, tw) && !DMSMTapForwardBegin(nil, NULL, gw) && gAppleAsked == 0, @"Guided Access: a finger's tap on a window behind brings nothing forward (as before)");
+        Expect(!DMSMClickForwardBegin(nil, NULL, gw) && gAppleAsked == 0, @"Guided Access: a mouse click on a window behind brings nothing forward either");
+        gFullOwn = YES; gFullUnder = @"com.apple.Maps"; gFullMadeActive = 0;
+        BOOL began = DMSMClickForwardBegin(nil, NULL, gw);
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        Expect(!began && gFullMadeActive == 0, @"  ... nor does it make the full-screen window under the windows the active one");
+        gGuided = NO;
+        began = DMSMClickForwardBegin(nil, NULL, gw);
+        [[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.05]];
+        Expect(!began && gFullMadeActive == 1, @"  ... without a session it does, as before");
+        gFullOwn = NO; gFullUnder = nil; gOverWindows = YES; gAppleAsked = 0;
+        Expect(!DMSMTapForwardBegin(nil, NULL, gw) && !DMSMClickForwardBegin(nil, NULL, gw) && gAppleAsked == 0, @"the Mac Switcher's view over the windows: a click on a thumbnail brings no window under it forward, as a finger's tap");
+        gOverWindows = NO;
+        Expect(DMSMClickForwardBegin(nil, NULL, gw) && gAppleAsked == 1, @"  ... neither: Apple's answer, as before");
+        gFree = NO; gAppleAsked = 0; gGuided = YES;
+        Expect(DMSMClickForwardBegin(nil, NULL, gw) && gAppleAsked == 1, @"Stage Manager's own windowing with a session: Apple's answer");
+        gGuided = NO;
         gFree = NO; gAppleAsked = 0;
         Expect(DMSMTapForwardTouch(nil, NULL, g, t) && DMSMTapForwardBegin(nil, NULL, g) && DMSMClickForwardBegin(nil, NULL, g) && DMSMLiveResizeBegin(nil, NULL, g) && !DMSMWindowDragLeavesTouch(nil, g, t),
                @"another engine (Stage Manager's own windowing): every gesture as Apple has it");

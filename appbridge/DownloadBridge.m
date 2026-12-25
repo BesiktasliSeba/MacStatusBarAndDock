@@ -142,7 +142,6 @@ static void MABDLSafariRecordDone(id dl, NSURL *completedURL) {
 }
 
 static void MABDLSafariFlushNow(void) {
-    gSafariFlushScheduled = NO;
     if (!MABDLWatchIsOn()) {
         unlink(MABDLPlistPath().fileSystemRepresentation);
         return;
@@ -252,13 +251,19 @@ static void MABDLSafariFlushNow(void) {
 
     MABDLWritePayload(items);
 
-    if (anyWaitingImport || gSafariRecentDone.count > 0) {
+    // (one next round at a time, 1.9.5.2: each flush planned its own, so with a second download still running the rounds multiplied)
+    static BOOL roundPlanned = NO;
+    if ((anyWaitingImport || gSafariRecentDone.count > 0) && !roundPlanned) {
+        roundPlanned = YES;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.45 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            roundPlanned = NO;
             MABDLSafariFlushNow();
         });
     }
 }
 
+// (progress four times a second, as SpringBoard samples it; the start, the end, a cancel and a failure are written at once)
+static const double kMABDLProgressEvery = 0.25;
 static void MABDLSafariScheduleFlush(BOOL immediate) {
     if (!MABDLWatchIsOn()) return;
     if (immediate) {
@@ -267,13 +272,14 @@ static void MABDLSafariScheduleFlush(BOOL immediate) {
     }
     if (gSafariFlushScheduled) return;
     CFTimeInterval elapsed = MABDLMonotonicNow() - gSafariLastWriteAt;
-    if (elapsed >= 0.12) {
+    if (elapsed >= kMABDLProgressEvery) {
         MABDLSafariFlushNow();
         return;
     }
     gSafariFlushScheduled = YES;
-    double wait = 0.12 - elapsed;
+    double wait = kMABDLProgressEvery - elapsed;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        gSafariFlushScheduled = NO;   // (only here, 1.9.5.2: cleared by every flush, one more was planned beside the one still waiting, each time)
         MABDLSafariFlushNow();
     });
 }
@@ -358,7 +364,9 @@ static void MABDLSFDidFailWK(id self, SEL _cmd, id dl, id err, id resumeData) {
 
 // ---- Files (com.apple.DocumentsApp) support ----
 static void MABDLFilesTick(void) {
+    static NSArray *written = nil; static CFTimeInterval writtenAt = 0;
     if (!MABDLWatchIsOn()) {
+        written = nil;
         unlink(MABDLPlistPath().fileSystemRepresentation);
         if (gFilesTimer) { dispatch_source_cancel(gFilesTimer); gFilesTimer = nil; }
         return;
@@ -387,7 +395,9 @@ static void MABDLFilesTick(void) {
             @"state": @"active",
         }];
     }
-    MABDLWritePayload(items);
+    // (written when something moved, 1.9.5.2, and every 5 s as a sign of life: SpringBoard forgets a report after 15 s)
+    CFTimeInterval now = MABDLMonotonicNow();
+    if (![items isEqualToArray:written] || now - writtenAt >= 5.0) { MABDLWritePayload(items); written = [items copy]; writtenAt = now; }
     if (!items.count && gFilesTimer) {
         dispatch_source_cancel(gFilesTimer);
         gFilesTimer = nil;

@@ -1,4 +1,4 @@
-// SceneDesktop.h -- our desktop on an external display with the Stage Manager engine, iPadOS 16 to 18 (1.9.4). Part of statusbar/MSBDDisplayRegistry.m:
+// SceneDesktop.h -- our desktop on an external display, iPadOS 16 to 18: with the Stage Manager engine (1.9.4) and with Zetsu (1.9.5.2). Part of statusbar/MSBDDisplayRegistry.m:
 // included by that file only, inside #if MSBD_EXT15, after the display settings, the scene layers and the bars' front.
 //
 // The desktop's icons, the sticky notes, the drives and our own windows are the files the iPadOS 15 desktop there uses (MSBDDesktopDisplay.h,
@@ -25,7 +25,7 @@ static NSMutableArray<UIView *> *gSDHolders;      // (one per window of ours the
 static CGRect gSDArea;                            // (the free area last told)
 static int gSDActive;                             // (kMSBDSDActive...: what that display's active thing is)
 static CFTimeInterval gSDActiveAt, gSDAskedAt;
-static NSString *gSDFrontWas;                     // (Stage Manager's front window as ours became the active thing)
+static NSArray<NSString *> *gSDFrontWas;          // (the app windows in front as ours became the active thing: the engine's fronts)
 static id gSDLock;                                // (SpringBoard's keyboard focus)
 static BOOL gSDLockByDisplay;                     // (... and with it that display's window is UIKit's key window: 16 and 17)
 static MSBDSceneDeskKeysGiven gSDKeysGiven;       // (the keys UIKit types into a field of ours there, down now)
@@ -43,6 +43,42 @@ static BOOL SDSkipped(void) { static int s = -1; if (s < 0) s = MSBDCoreDeskCras
 static BOOL SDLocked(void) { return !DMScreenOnAndUnlocked() || DMCoverSheetShown(); }
 static BOOL SDOn(UIView *v) { UIScreen *s = gSDScreen; return s && DMExternalScreenOf(v) == s; }
 static BOOL SDMenuOpen(void) { return gOverlay != nil && SDOn(gOverlay); }
+
+// ---- the engine on that display ----
+// What this file asks of the engine that has the apps' windows there, one table for each engine, and nowhere else: the icons, the notes, the drives, our
+// windows, the menus, the keys, the switch and the crash guard do not know which engine runs.
+typedef struct {
+    const char *name;
+    BOOL (*runs)(void);                            // it is the engine now
+    CGRect (*area)(UIScreen *s);                   // the free area there: under the bar, above the Dock
+    BOOL (*takes)(UIView *hit);                    // a view of the switcher's window there: of an app's window or a control, not of its empty ground
+    NSArray<NSString *> *(*fronts)(UIScreen *s);   // the app windows in front now, each kind at a place of its own (@"": none there)
+    BOOL (*switcherUp)(UIScreen *s);               // the App Switcher is up there
+    void (*used)(UIScreen *s, NSString *why);      // the user works there now: the display in use (NULL: the engine has none)
+} SDEngine;
+static CGRect SDAreaOf(UIScreen *s) { id identity = s ? DMSMIdentityOfScreen(s) : nil; return identity ? DMSMUsableAreaForIdentity(identity, NULL) : CGRectZero; }
+static BOOL SDSwitcherTakes(UIView *hit) {
+    for (UIView *v = hit; v && ![v isKindOfClass:[UIWindow class]]; v = v.superview) if ([v isKindOfClass:[UIControl class]] || [NSStringFromClass([v class]) containsString:@"ItemContainer"]) return YES;
+    return NO;
+}
+static BOOL SDSwitcherUp(UIScreen *s) { long long env = 0; id stage = nil; return DMBarFrontSwitcherOn(s, &env, &stage) && env == 2; }
+static BOOL SDStageRuns(void) { return DMSMEngine(); }
+static NSArray<NSString *> *SDStageFronts(UIScreen *s) { return @[DMSMFrontWindowKey() ?: @""]; }   // (of the display in use)
+static void SDStageUsed(UIScreen *s, NSString *why) { id identity = DMSMIdentityOfScreen(s); if (identity && ![DMBarFrontInUseIdentity() isEqual:identity]) DMBarFrontInUseUser(identity, why); }
+static const SDEngine kSDStageManager = { "Stage Manager", SDStageRuns, SDAreaOf, SDSwitcherTakes, SDStageFronts, SDSwitcherUp, SDStageUsed };
+// Zetsu lays its windows out on the iPad. An app opened on that display stands there in a window of iPadOS's own (seen on 16.6), in SpringBoard's
+// own switcher: the same window as with Stage Manager, with the same free area and the same App Switcher. In front are the app that display shows, the
+// one the iPad shows full screen and Zetsu's top window: read from the switchers and the windows, not from SpringBoard's front app, which is either screen's.
+static BOOL SDZetsuRuns(void) { return DMActiveEngine() == DMEngineZetsu; }
+static NSString *SDSwitcherShows(UIScreen *s) { long long env = 0; id shown = nil; return (DMBarFrontSwitcherOn(s, &env, &shown) && env == 3 ? DMSMNewestKeyIn(shown) : nil) ?: @""; }
+static NSArray<NSString *> *SDZetsuFronts(UIScreen *s) { return @[SDSwitcherShows(s), SDSwitcherShows([UIScreen mainScreen]), DMTopStageBundle() ?: @""]; }
+static const SDEngine kSDZetsu = { "Zetsu", SDZetsuRuns, SDAreaOf, SDSwitcherTakes, SDZetsuFronts, SDSwitcherUp, NULL };   // (no display in use of its own: MSBDSceneDeskBarOurs says it)
+static const SDEngine *const kSDEngines[] = { &kSDStageManager, &kSDZetsu };   // (= DisplayRows.h MSBDDispDeskEngine: the switch is offered with these)
+static const SDEngine *SDEngineNow(void) {
+    for (size_t i = 0; i < sizeof(kSDEngines) / sizeof(kSDEngines[0]); i++) if (kSDEngines[i]->runs()) return kSDEngines[i];
+    return NULL;
+}
+static const SDEngine *gSDEngine;                 // (the one our desktop came up with; NULL: none is up)
 
 // ---- its windows ----
 static UIView *SDDeskHit(UIWindow *self, SEL _cmd, CGPoint p, UIEvent *e) { return CGRectContainsPoint(self.bounds, p) ? self : nil; }   // (whatever reaches it is the desktop's)
@@ -82,14 +118,14 @@ static void SDLevel(void) {
     if (fabs(gSDWinsWin.windowLevel - want) > 0.01) gSDWinsWin.windowLevel = want;
     gSDWinsWin.hidden = gSDHolders.count == 0;
 }
-static CGRect SDFreeArea(void) { UIScreen *s = gSDScreen; id identity = s ? DMSMIdentityOfScreen(s) : nil; return identity ? DMSMUsableAreaForIdentity(identity, NULL) : CGRectZero; }
+static CGRect SDFreeArea(void) { UIScreen *s = gSDScreen; return s && gSDEngine ? gSDEngine->area(s) : CGRectZero; }
 
 // ---- what is active there ----
 static void SDSetActive(int now, NSString *why) {
-    if (now != kMSBDSDActiveApps) {
-        id identity = DMSMIdentityOfScreen(gSDScreen);
-        if (identity && ![DMBarFrontInUseIdentity() isEqual:identity]) DMBarFrontInUseUser(identity, why);
-        gSDFrontWas = [DMSMFrontWindowKey() copy]; gSDActiveAt = CACurrentMediaTime();   // (of the display in use, so after it)
+    UIScreen *s = gSDScreen;
+    if (now != kMSBDSDActiveApps && s && gSDEngine) {
+        if (gSDEngine->used) gSDEngine->used(s, why);
+        gSDFrontWas = gSDEngine->fronts(s); gSDActiveAt = CACurrentMediaTime();   // (after it: the front may be the display in use's)
     }
     if (now == gSDActive) { SDLevel(); return; }
     gSDActive = now;
@@ -133,10 +169,7 @@ static void SDStepBack(NSString *why) {
 }
 
 // ---- what lies at a point there ----
-static BOOL SDStageTakes(UIView *hit) {   // (of the stage's window: an app's window or a control, not its empty ground)
-    for (UIView *v = hit; v && ![v isKindOfClass:[UIWindow class]]; v = v.superview) if ([v isKindOfClass:[UIControl class]] || [NSStringFromClass([v class]) containsString:@"ItemContainer"]) return YES;
-    return NO;
-}
+static BOOL SDStageTakes(UIView *hit) { return (gSDEngine ?: &kSDStageManager)->takes(hit); }   // (of the stage's window: an app's window or a control, not its empty ground)
 // A window of SpringBoard's or of ours there, over `above` and under `below`, that takes that point -- not its full-screen helpers that answer every
 // hit test, and of the stage only an app's window or a control, never its empty ground.
 static UIWindow *SDTaking(UIScreen *s, CGPoint p, double above, double below) {
@@ -428,13 +461,15 @@ MSBD_INTERNAL BOOL MSBDSceneDeskUnderStage(UIWindow *switcher, UIView *hit) {
 }
 MSBD_INTERNAL BOOL MSBDSceneDeskChromeTouch(UITouch *t) {   // (asked with our desktop there or not)
     UIScreen *s = t.window.windowScene.screen;
-    id identity = s && s != [UIScreen mainScreen] ? DMSMIdentityOfScreen(s) : nil;
-    if (!identity) return NO;
+    CGRect area = s && s != [UIScreen mainScreen] ? SDAreaOf(s) : CGRectZero;
+    if (CGRectIsEmpty(area)) return NO;
     CGPoint p = SDPointOf(t);
-    return (gOverlay && DMExternalScreenOf(gOverlay) == s) || p.y < CGRectGetMinY(DMSMUsableAreaForIdentity(identity, NULL)) || SDTaking(s, p, 5.5, CGFLOAT_MAX) != nil;
+    return (gOverlay && DMExternalScreenOf(gOverlay) == s) || p.y < CGRectGetMinY(area) || SDTaking(s, p, 5.5, CGFLOAT_MAX) != nil;
 }
 // The layer of ours a scroll there is for (nil: none, or the scroll is on another screen), and whether a window of ours is under it.
-MSBD_INTERNAL UIWindow *MSBDSceneDeskScrollLayer(UIWindow *named) { UIScreen *s = gSDScreen; return s && gSDWinsWin && !gSDWinsWin.hidden && named.windowScene.screen == s ? gSDWinsWin : nil; }
+// (The screen of that window, not of its scene: SpringBoard's system gesture window, which gets every scroll on its display and is the only one that hears
+//  of one over our window behind the active app, is made for a display and stands in no scene. Asked by its scene it was never there: the wheel did nothing.)
+MSBD_INTERNAL UIWindow *MSBDSceneDeskScrollLayer(UIWindow *named) { return gSDWinsWin && !gSDWinsWin.hidden && SDOn(named) ? gSDWinsWin : nil; }
 MSBD_INTERNAL BOOL MSBDSceneDeskScrollAt(CGPoint layerPoint) { return gSDScreen && gSDWinsWin && SDPlace([gSDWinsWin convertPoint:layerPoint toCoordinateSpace:gSDScreen.coordinateSpace], NULL) == kMSBDSDPlaceWindow; }
 MSBD_INTERNAL BOOL MSBDSceneDeskBarOurs(UIScreen *screen) { return gSDActive != kMSBDSDActiveApps && gSDScreen && (!screen || screen == gSDScreen); }
 
@@ -444,16 +479,16 @@ static void SDTellArea(NSString *why) {
     if (CGRectIsEmpty(a) || CGRectEqualToRect(a, gSDArea)) return;
     gSDArea = a;
     NSString *key = DMDispKeyOfScreen(gSDScreen);
-    DMLog([NSString stringWithFormat:@"[tvdesktop] %@: display %@, free area %@", why, key ?: @"(no key)", NSStringFromCGRect(a)]);
+    DMLog([NSString stringWithFormat:@"[tvdesktop] %@: display %@, free area %@ (%s)", why, key ?: @"(no key)", NSStringFromCGRect(a), gSDEngine->name]);
     MSBDDisplayDesktopUp(gSDDeskHolder, key, a);
     MSBDDisplayWinsArea();
 }
-static void SDUp(UIScreen *s, NSString *why) {
+static void SDUp(UIScreen *s, const SDEngine *engine, NSString *why) {
     UIWindowScene *scene = DMSceneLayerSceneOf(s);
-    if (!scene) return;
-    gSDScreen = s; gSDScene = scene; gSDArea = CGRectZero; gSDActive = kMSBDSDActiveApps; gSDAskedAt = 0; gSDCovered = NO;
+    if (!scene || !engine) return;
+    gSDScreen = s; gSDScene = scene; gSDEngine = engine; gSDArea = CGRectZero; gSDActive = kMSBDSDActiveApps; gSDAskedAt = 0; gSDCovered = NO;
     gSDDeskWin = SDLayer(@"desktop", MSBD_SCENEDESK_LEVEL_DESKTOP, "MSBSceneDeskWindow", (IMP)SDDeskHit);
-    if (!gSDDeskWin) { gSDScreen = nil; gSDScene = nil; return; }
+    if (!gSDDeskWin) { gSDScreen = nil; gSDScene = nil; gSDEngine = NULL; return; }
     DM_FEATURE_MARK("tv-desktop-sm");
     gMSBDDeskOn = &kSceneDesk;
     MSBDCoreNativeHooksInit();   // (SpringBoard's touch and key hooks, Finder's own; in already with Finder on)
@@ -475,7 +510,7 @@ static void SDDown(NSString *why) {
     for (UIView *h in [gSDHolders copy]) [h removeFromSuperview];
     [gSDDeskHolder removeFromSuperview]; [gSDDragHolder removeFromSuperview];
     gSDHolders = nil; gSDDeskHolder = gSDDragHolder = nil; gSDDeskWin = gSDWinsWin = gSDDragWin = nil;
-    gSDActive = kMSBDSDActiveApps; gSDFrontWas = nil; gSDScreen = nil; gSDScene = nil;
+    gSDActive = kMSBDSDActiveApps; gSDFrontWas = nil; gSDScreen = nil; gSDScene = nil; gSDEngine = NULL;
     if (gMSBDDeskOn == &kSceneDesk) gMSBDDeskOn = NULL;
     for (UIWindow *w in wins) w.hidden = YES;   // (kept by the scene layers for the next time, let go with their scene)
     if (was) { MSBExt15LightsRefresh(); MSBDCoreNativeMenuBarChanged(); }
@@ -484,17 +519,18 @@ MSBD_INTERNAL void MSBDSceneDeskSync(NSString *why) {
     int os = (int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion;
     if (os < 16) return;
     UIScreen *want = nil;
+    const SDEngine *engine = SDEngineNow();
     for (UIScreen *s in DMDispScreens()) {
         if (s == [UIScreen mainScreen]) continue;
-        MSBDSceneDeskFacts f = { .osMajor = os, .scene = DMSceneLayerSceneOf(s) != nil, .smEngine = DMSMEngine(), .finder = gFinderOn, .skipped = SDSkipped() };
+        MSBDSceneDeskFacts f = { .osMajor = os, .scene = DMSceneLayerSceneOf(s) != nil, .engine = engine != NULL, .finder = gFinderOn, .skipped = SDSkipped() };
         f.row = f.scene && DMDispBool(s, "msb", "desktopIcons", NO);
         if (MSBDSceneDeskWanted(&f)) { want = s; break; }
     }
     if (gSDScreen || gSDDeskWin) {
-        if (want && want == gSDScreen && gSDScene == DMSceneLayerSceneOf(want)) { SDTellArea(why); return; }
-        SDDown(want ? @"another display" : why);
+        if (want && want == gSDScreen && gSDScene == DMSceneLayerSceneOf(want) && gSDEngine == engine) { SDTellArea(why); return; }
+        SDDown(want ? @"another display or engine" : why);
     }
-    if (want) SDUp(want, why);
+    if (want) SDUp(want, engine, why);
 }
 MSBD_INTERNAL void MSBDSceneDeskSoon(NSString *why) {   // (after the settings' own readers of the same note)
     static BOOL pending; if (pending || [NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16) return; pending = YES;
@@ -508,9 +544,8 @@ static BOOL SDSiriUp(void) {
 MSBD_INTERNAL void MSBDSceneDeskTick(void) {   // (DMNativeTick, 0.2 s, only while it is up)
     static int n; static BOOL locked;
     UIScreen *s = gSDScreen;
-    if (!s || gMSBDDeskOn != &kSceneDesk) return;
-    long long env = 0; id stage = nil;   // (the App Switcher there: our windows step out of its way, as the iPad's do)
-    BOOL cover = DMBarFrontSwitcherOn(s, &env, &stage) && env == 2;
+    if (!s || !gSDEngine || gMSBDDeskOn != &kSceneDesk) return;
+    BOOL cover = gSDEngine->switcherUp(s);   // (the App Switcher there: our windows step out of its way, as the iPad's do)
     if (cover != gSDCovered) {
         gSDCovered = cover;
         if (cover) SDStepBack(@"the App Switcher is up there");
@@ -518,8 +553,9 @@ MSBD_INTERNAL void MSBDSceneDeskTick(void) {   // (DMNativeTick, 0.2 s, only whi
     }
     if (gSDActive != kMSBDSDActiveApps && SDSiriUp()) SDStepBack(@"Siri is up");   // (a request typed to it: it gets the keys only while nobody else asks for them)
     if (gSDActive != kMSBDSDActiveApps) {
-        NSString *front = DMSMFrontWindowKey();
-        if (MSBDSceneDeskAppCame(gSDActive, CACurrentMediaTime() - gSDActiveAt, front.length > 0, [front isEqualToString:gSDFrontWas ?: @""])) SDStepBack(@"an app came to the front");
+        NSArray<NSString *> *fronts = gSDEngine->fronts(s); double since = CACurrentMediaTime() - gSDActiveAt;
+        for (NSUInteger i = 0; i < fronts.count; i++)
+            if (MSBDSceneDeskAppCame(gSDActive, since, fronts[i].length > 0, i < gSDFrontWas.count && [fronts[i] isEqualToString:gSDFrontWas[i]])) { SDStepBack(@"an app came to the front"); break; }
     }
     if (gSDActive == kMSBDSDActiveApps && MSBDDisplayDesktopTyping()) MSBDDisplayDesktopClick(CGPointZero, 0, NO);   // (whichever way an app came forward: nothing stays typed in behind it)
     else if (MSBDDisplayDesktopTyping()) SDOthersTyping();   // (another field there got the caret: before its first letter)

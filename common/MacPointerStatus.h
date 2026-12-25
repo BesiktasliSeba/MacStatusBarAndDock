@@ -122,7 +122,10 @@ static inline int MSBDMPNoteFor(int styleMac, uint64_t status, uint64_t process)
     if (process && MSBDMPPid(status) != (uint32_t)process) return MSBD_MP_NOTE_NOT_RUNNING;   // (the pointer process that runs now has said nothing)
     unsigned v = MSBDMPVerdict(status);
     if (v == MSBD_MP_V_LOADFAIL) return MSBD_MP_NOTE_LOAD_FAILED;
-    if (v == MSBD_MP_V_HELD || !status) return MSBD_MP_NOTE_NONE;   // (rows only: no Pointer page then; nothing said: nothing to say)
+    if (!status) return MSBD_MP_NOTE_NONE;   // (nothing said: nothing to say)
+    // Held back: this pointer process started while only our rows were allowed (an update installed in the crash guard's safe mode restarts it). There is
+    // no Pointer page then; once there is one, the tweak is back on and that process still runs without the Mac pointer: Restart Pointer (after 1.9.5).
+    if (v == MSBD_MP_V_HELD) return MSBD_MP_NOTE_NOT_RUNNING;
     if (MSBDMPMissing(status) & MSBD_MP_MISS_CANNOT_DRAW) return MSBD_MP_NOTE_CANNOT_DRAW;
     if (v == MSBD_MP_V_ASIDE) return MSBD_MP_NOTE_ASIDE;
     return MSBD_MP_NOTE_NONE;
@@ -145,7 +148,7 @@ static inline int MSBDMPRestartNow(double now, double *last) {
 }
 // (1.8.8.2 review) The helper takes a request only while the two words say what Settings offers Restart Pointer for (MacPointer not running in the
 // pointer process that runs, or not started there; Pointer Style aside: the row shows only with Mac): the request carries no sender, so one posted
-// at any other time, by anyone, is left and the pointer is not restarted.
+// at any other time, by anyone, is left and the pointer is not restarted. (The helper asks too whether the tweak is on: without it no Pointer page.)
 static inline int MSBDMPRestartWanted(uint64_t status, uint64_t process) { return MSBDMPNoteHasRestart(MSBDMPNoteFor(1, status, process)); }
 // The reader (Settings and SpringBoard): one state, looked up and let go.
 static inline uint64_t MSBDMPReadState(const char *name) {

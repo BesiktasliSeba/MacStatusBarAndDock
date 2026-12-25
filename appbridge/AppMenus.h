@@ -16,6 +16,38 @@
 // Esc Ends Typing. Off, an ask or a pick does nothing at all: no snapshot, no answer.
 #include "../common/AppMenuRules.h"
 
+// An app that is not in English (556): Apple's own word for a key of UIKit's table, in the app's language; nil in an English app, and where the table
+// has no such key. Read by the main thread only, each key once.
+static NSString *MABAppleWord(NSString *key) {
+    static BOOL english; static NSMutableDictionary<NSString *, NSString *> *known;
+    if (!known) { known = [NSMutableDictionary dictionary]; english = MSBDAWEnglish([NSBundle mainBundle].preferredLocalizations.firstObject); }
+    if (english || !key.length) return nil;
+    NSString *w = known[key];
+    if (!w) {
+        w = [[NSBundle bundleForClass:[UIView class]] localizedStringForKey:key value:@"" table:@"Localizable"];
+        known[key] = w = [w isKindOfClass:[NSString class]] && ![w isEqualToString:key] ? w : @"";   // (the key itself: no such row in the table)
+    }
+    return w.length ? w : nil;
+}
+// The words the menu rules need (AppMenuRules.h, MSBDAppMenuForIn); nil in an English app: the rules as they were.
+static NSDictionary<NSString *, NSArray<NSString *> *> *MABMenuAppleWords(void) {
+    static NSDictionary *words; static BOOL read;
+    if (read) return words;
+    read = YES;
+    if (MSBDAWEnglish([NSBundle mainBundle].preferredLocalizations.firstObject)) return nil;
+    NSDictionary<NSString *, NSArray<NSString *> *> *keys = @{
+        @"undo": @[@"Undo", @"MACMENUITEM_EDIT_UNDO"], @"redo": @[@"Redo", @"MACMENUITEM_EDIT_REDO"], @"cut": @[@"Cut", @"MACMENUITEM_EDIT_CUT"],
+        @"copy": @[@"Copy", @"MACMENUITEM_EDIT_COPY"], @"paste": @[@"Paste", @"MACMENUITEM_EDIT_PASTE"], @"select all": @[@"Select All", @"MACMENUITEM_EDIT_SELECT_ALL"],
+        @"find": @[@"MACMENUITEM_EDIT_FIND"], @"delete": @[@"Delete", @"MACMENUITEM_EDIT_DELETE"], @"clear": @[@"Clear"] };
+    NSMutableDictionary *d = [NSMutableDictionary dictionary];
+    for (NSString *k in keys) {
+        NSMutableOrderedSet *w = [NSMutableOrderedSet orderedSet];
+        for (NSString *key in keys[k]) { NSString *s = MABAppleWord(key); if (s) [w addObject:s]; }
+        d[k] = w.array;
+    }
+    return words = d;
+}
+
 // (SpringBoard posts the name each time it publishes it, so the state is read again only after a post: notify_check looks at notifyd's shared
 //  memory, where notify_get_state is a round trip to notifyd -- ~70 us, which every look made, at most once a second per answered app in front
 //  while it is busy: the B12 review fixes' review, note 3)
@@ -356,6 +388,7 @@ static NSData *MABMenuSnapshot(void) {
     NSMutableSet<NSString *> *seen = [NSMutableSet set];
     NSMutableDictionary<NSNumber *, UICommand *> *cmds = [NSMutableDictionary dictionary];
     int kept = 0, noTarget = 0, hidden = 0, destructive = 0;
+    NSDictionary *words = MABMenuAppleWords();   // (nil in an English app)
     for (MABMenuFound *f in found) {
         UICommand *c = f.cmd;
         SEL action = c.action;
@@ -366,8 +399,8 @@ static NSData *MABMenuSnapshot(void) {
         // (our Edit menu's own -- Undo, Redo, Cut, Copy, Paste, Select All, Find --, by the title and key they have before they are checked: left out
         //  before the app is asked anything about them. An app's canPerformAction for paste: may read the pasteboard: "Allow Paste?" at a switch -- L5)
         NSString *hint = kc ? MSBDAppMenuHint(kc.input, (long)kc.modifierFlags) : nil;
-        if ([MSBDAppMenuFor(bundle, f.topID, NSStringFromSelector(action), title) isEqualToString:kMSBDAppMenuEdit]
-            && (MSBDAppMenuOursHas(title) || MSBDAppMenuOursHasHint(hint))) continue;
+        if ([MSBDAppMenuForIn(words, bundle, f.topID, NSStringFromSelector(action), title, hint) isEqualToString:kMSBDAppMenuEdit]
+            && (MSBDAppMenuOursHasIn(words, title) || MSBDAppMenuOursHasHint(hint))) continue;
         id target = nil;
         @try { target = [start targetForAction:action withSender:c]; } @catch (id e) { target = nil; }
         if (!target) { noTarget++; continue; }   // (nothing would act on it now)
@@ -378,15 +411,15 @@ static NSData *MABMenuSnapshot(void) {
         //  app's: our row performs it exactly as that key command does (its action, from the responder typing, the command as sender), so the app's
         //  own confirmation shows if it has one. One with no key, which the app offers only in its menu, could skip what its touch screen asks
         //  first: left out)
-        if (((c.attributes & UIMenuElementAttributesDestructive) || MSBDAppMenuDestructive(title)) && !kc.input.length) { destructive++; continue; }
+        if (((c.attributes & UIMenuElementAttributesDestructive) || MSBDAppMenuDestructiveIn(words, NSStringFromSelector(action), title)) && !kc.input.length) { destructive++; continue; }
         NSString *dup = [NSString stringWithFormat:@"%@|%@|%@|%ld", title, NSStringFromSelector(action), kc.input ?: @"", (long)kc.modifierFlags];
         if ([seen containsObject:dup]) continue;
         [seen addObject:dup];
         NSNumber *key = @(MSBDAppMenuKey(dup));
         if (cmds[key]) continue;   // (two commands with one key -- never seen, 32 bits --: only the first, so a key names one command)
-        NSString *menu = MSBDAppMenuFor(bundle, f.topID, NSStringFromSelector(action), title);
+        NSString *menu = MSBDAppMenuForIn(words, bundle, f.topID, NSStringFromSelector(action), title, hint);
         if (!menu.length) continue;   // (the app-name and Help menus' commands: ours has those, or nothing does here)
-        if ([menu isEqualToString:kMSBDAppMenuEdit] && (MSBDAppMenuOursHas(title) || MSBDAppMenuOursHasHint(hint))) continue;   // (already in our Edit menu)
+        if ([menu isEqualToString:kMSBDAppMenuEdit] && (MSBDAppMenuOursHasIn(words, title) || MSBDAppMenuOursHasHint(hint))) continue;   // (already in our Edit menu)
         NSMutableArray *rows = menus[menu];
         if (!rows) { rows = [NSMutableArray array]; menus[menu] = rows; }
         if (rows.count >= kMSBDAppMenuMaxItems) continue;

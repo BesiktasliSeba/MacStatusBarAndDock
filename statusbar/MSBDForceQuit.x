@@ -276,13 +276,42 @@ static BOOL DMAppIsEnding(NSString *bundleID) {
 static void DMAppEndOver(NSString *bundleID, int pid) {   // that process's end is over (not a later one's, quit again meanwhile)
     if (bundleID.length && gAppEnding[bundleID][0].intValue == pid) [gAppEnding removeObjectForKey:bundleID];
 }
+static NSString *gQuitGoesOn;   // (an app whose quit goes on now: it left an extended display, DMQuitOffTV, or what the quit was put off for has gone, DMQuitGoesOn)
 static void DMQuitNoteInstance(NSString *bundleID) {   // a quit by us begins: the instance it ends, until the app is opened again (DMQuitOpenedAgain)
     if (!bundleID.length) return;
     if (!gQuitInstancePid) gQuitInstancePid = [NSMutableDictionary dictionary];
     gQuitInstancePid[bundleID] = @(DMAppPid(bundleID));
     DMNoteAppEnding(bundleID, DMAppPid(bundleID));
+    if ([gQuitGoesOn isEqualToString:bundleID]) return;   // (the same quit: an open asked for meanwhile stays kept, and runs once the quit is over)
     MSBDMemoryForgetHeldOpen(bundleID);   // (quit again while an open of it waited: it stays quit)
 }
+// A quit that begins with the app's way off an extended display (DMBarFrontTVLeaveFirst), or with something else going away first (DMQuitPutOff). Asked
+// for again on that way, it is one quit; an open asked for between the two is dropped, as DMQuitNoteInstance drops it: the last thing asked for was the quit.
+static void DMQuitNoteLeaving(NSString *bundleID) { DMNoteAppEnding(bundleID, DMAppPid(bundleID)); if (![gQuitGoesOn isEqualToString:bundleID]) MSBDMemoryForgetHeldOpen(bundleID); }
+// A quit put off until the menu it was chosen in has gone (DMWaitForContextMenu), or Stage Manager's strip (DMSMStripHoldsBack): under way from now on.
+// Debug switch /tmp/msb-noputoffhold: not before it really begins, as up to 1.9.5.
+#define kDMForceQuitName @"force quit "   // (an action's name while it waits: this and the app)
+static void DMQuitPutOff(NSString *bundleID) { if (!DMTestFlag("/tmp/msb-noputoffhold")) DMQuitNoteLeaving(bundleID); }
+// ... and begins: the same quit, so an open asked for meanwhile stays kept. asked: the app's process when the quit was asked for. Another one now: that
+// one ended by itself meanwhile and the app was opened again, which came after the quit.
+static void DMQuitGoesOn(NSString *bundleID, int asked) {
+    int now = DMAppPid(bundleID);
+    if (asked >= 0 && now > 0 && now != asked) {
+        DMLog([NSString stringWithFormat:@"[action] force quit %@: opened again since it was asked for (process %d, now %d): not quit", bundleID, asked, now]);
+        return;
+    }
+    gQuitGoesOn = bundleID;
+    DMForceQuitBundle(bundleID);
+    gQuitGoesOn = nil;
+}
+// ... or never does: the app is not ending. open: the open kept for its end is done now, the app runs and nothing is in its way.
+static void DMQuitCalledOff(NSString *bundleID, BOOL open) {
+    [gAppEnding removeObjectForKey:bundleID];
+    dispatch_block_t held = MSBDMemoryQuitCalledOff(bundleID);
+    DMLog([NSString stringWithFormat:@"[action] force quit %@: put off and then left: the app goes on%@", bundleID, !held ? @"" : open ? @", and is opened as asked meanwhile" : @", an open asked for meanwhile is dropped"]);
+    if (held && open) held();
+}
+static void DMWindowActionLeft(NSString *name) { if ([name hasPrefix:kDMForceQuitName]) DMQuitCalledOff([name substringFromIndex:kDMForceQuitName.length], YES); }
 static BOOL DMQuitActsOn(NSString *bundleID) {   // may this quit still act on the app -- its kill, its switcher removals?
     NSNumber *quitPid = bundleID.length ? gQuitInstancePid[bundleID] : nil;
     return MSBDQuitActsOnApp(quitPid != nil, quitPid.intValue, DMAppPid(bundleID));
@@ -305,29 +334,55 @@ static void DMDockDotsRefresh(void) {   // (the Dock looks at the running apps a
     if (!refresh && tries < 40) { tries++; refresh = (void (*)(void))dlsym(RTLD_DEFAULT, "MSBDDockDotsRefresh"); }
     if (refresh) refresh();
 }
+// DMForceQuitBundle goes on once the app is off the extended display it filled (DMBarFrontTVLeaveFirst).
+static void DMQuitOffTV(NSString *bundleID, int how) {
+    if (how == kMSBDTVBack) {   // (opened there again: that open came last)
+        [gAppEnding removeObjectForKey:bundleID];
+        MSBDMemoryForgetHeldOpen(bundleID);
+    } else if (how == kMSBDTVStays) {   // (its stage is still on screen there: the process ends, nothing is taken out of SpringBoard's switcher)
+        MSBDCrashReporterRecordUserQuit(bundleID, 0);
+        DMPrewarmQuitAdd(bundleID);
+        BKSTerminateApplicationForReasonAndReportWithDescription(bundleID, 1, false, @"killed from app switcher");
+    } else {
+        gQuitGoesOn = bundleID;
+        DMForceQuitBundle(bundleID);
+        gQuitGoesOn = nil;
+    }
+}
 MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {
     // (a force quit ends an app, every window of it: handed a Stage Manager window's key, "<bundle>|<scene>", it is that window's app. The key
     //  itself named no app -- the terminate request and the switcher's clean-up found none, the app ran on -- and the quit records went under it:
     //  audit M8 of 1.8.7.2, Swipe Up to Quit. A bundle identifier has no "|": every other caller's comes as it was)
     bundleID = DMSMKeyBundle(bundleID);
     if (!bundleID.length) return;
-    if (DMGARefuses([@"force quit " stringByAppendingString:bundleID])) return;   // (the app Guided Access keeps the iPad in, or any other)
+    NSString *name = [kDMForceQuitName stringByAppendingString:bundleID];
+    if (DMGARefuses(name)) {   // (the app Guided Access keeps the iPad in, or any other)
+        if ([gQuitGoesOn isEqualToString:bundleID]) DMQuitCalledOff(bundleID, NO);   // (it began while this quit was put off)
+        return;
+    }
 #if MSBD_EXT15
     // (the iPadOS 15 TV desktop: an app whose window is on the TV is closed the way its red light closes it -- its scene goes back to the iPad's
     //  display first, then this function runs again for it, 0.25 s later, when it is no longer on the TV. Quit here directly, the app was ended
     //  with its scene still on the TV's display: Force Quit seemed to do nothing, and the app could open empty until a respring)
     if (DM_EXT15 && MSBExt15BundleOnTV(bundleID)) { DMLog([NSString stringWithFormat:@"[action] force quit %@: on the TV desktop, closed there first", bundleID]); MSBExt15CloseOnTV(bundleID); return; }
 #endif
-    if (DMWaitForContextMenu([@"force quit " stringByAppendingString:bundleID], ^{ DMForceQuitBundle(bundleID); })) return;
+    // (chosen in an icon's menu: the quit begins once that menu has gone, 0.2 to 0.7 s, at most 3.2 s. It is under way from the choice on: the icon tapped
+    //  meanwhile is kept as in the rest of the quit. SpringBoard only brought the app forward then, and the quit that began after it ended the app:
+    //  17.5.1, 0 of 8 taps 0.3 and 0.45 s after the choice came back, 1.9.4 and 1.9.5)
+    int asked = DMAppPid(bundleID);
+    if (DMWaitForContextMenu(name, ^{ DMQuitGoesOn(bundleID, asked); })) { DMQuitPutOff(bundleID); return; }
+    if (DMBarFrontTVLeaveFirst(bundleID, ^(int how) { DMQuitOffTV(bundleID, how); })) { DMQuitNoteLeaving(bundleID); return; }   // (Zetsu, an app that fills an extended display: off it first, 1.9.5.2; an open meanwhile waits for the quit's end)
     // (Stage Manager as the engine: a strip a swipe brought out goes first, and the force quit runs once Stage Manager no longer presents it. Its
     //  windows leave their stages, hidden ones too (DMSMTakeOutOfHiddenStages: the very stages the strip shows as cards), and the app's stage is
     //  deleted: review 1.8.4.4 L2. A key's Force Quit (Spotlight's row, Return) has no touch that put the strip away)
-    if (DMSMStripHoldsBack([@"force quit " stringByAppendingString:bundleID], ^{ DMForceQuitBundle(bundleID); })) return;
+    //  (an open meanwhile is kept as above; the strip still there after its second: the quit is left, DMWindowActionLeft)
+    if (DMSMStripHoldsBack(name, ^{ DMQuitGoesOn(bundleID, asked); })) { DMQuitPutOff(bundleID); return; }
     DMWindowPinOnBundleClosed(bundleID);
     DMQuitNoteInstance(bundleID);   // (the instance this quit ends: the kill and the removals below are never for a later one)
     if (!gAppQuitAt) gAppQuitAt = [NSMutableDictionary dictionary];
     gAppQuitAt[bundleID] = @(CACurrentMediaTime());
     DMDockDotsRefresh();   // (its Dock dot goes at the click, not after the kill and the Dock's next look: MSBDAppsBeingQuit)
+    MSBDIdleWakeAll();
     MSBDCrashReporterRecordUserQuit(bundleID, 0);
     DMPrewarmQuitAdd(bundleID);   // (our red light / Force Quit, going ahead now -- not one Guided Access refused, logic test W3: not prewarmed again
                                   //  until the user opens it)
@@ -941,6 +996,7 @@ static void DMSharedAppDidExit(SBApplication *app, id context) {
     DMNoteAppExit([(SBApplication *)self bundleIdentifier], context);
     DMSharedAppDidExit((SBApplication *)self, context);
     %orig;
+    MSBDIdleWakeAll();
     dispatch_async(dispatch_get_main_queue(), ^{ DMDockDotsRefresh(); });   // (264: the Dock's dot follows the exit at once -- the App Switcher's swipe-up,
                                                                              //  a crash, memory -- not the Dock's next 0.75 s look)
 }
@@ -996,6 +1052,7 @@ static void DMCleanStaleSwitcherCardsSoon(void) {
 // Unlike iOS 15's -viewWillAppear:, this also runs when an app simply opens full screen (the switcher hosts full-screen apps on 16), so the
 // windows are faded only once the App Switcher itself is really showing (right after the call, or at the latest by the 0.2 s check).
 - (void)viewWillAppearForSwitcherViewController:(id)switcherVC {
+    MSBDIdleWakeAll();
     DMCleanStaleSwitcherCards(self, @"switcher opening");
     %orig;
     BOOL now = DMSwitcherVisible();
@@ -1010,6 +1067,7 @@ static void DMCleanStaleSwitcherCardsSoon(void) {
 %group SwitcherCoordinator18
 %hook SBMainSwitcherControllerCoordinator
 - (void)switcherControllerViewWillAppear:(id)switcherVC animated:(BOOL)animated {
+    MSBDIdleWakeAll();
     DMCleanStaleSwitcherCards(self, @"switcher opening");
     %orig;
     extern void DMZetsuSwitcherCheck(BOOL appearing);
@@ -1216,6 +1274,7 @@ MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID) { DMPrewarmQui
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitLoad(void) { DMPrewarmQuitLoad(); }
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitPublish(void) { DMPrewarmQuitPublish(); }
 MSBD_INTERNAL void MSBDWin_DMQuitOpenedAgain(NSString *bundleID) { DMQuitOpenedAgain(bundleID); }
+MSBD_INTERNAL void MSBDWin_DMWindowActionLeft(NSString *name) { DMWindowActionLeft(name); }   // (an action that waited for Stage Manager's strip and was left: MSBDStageManager.x)
 MSBD_INTERNAL BOOL MSBDWin_DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked) { return DMQuitReopenedSince(bundleID, asked); }
 MSBD_INTERNAL SBApplication *MSBDWin_DMQuitOrphanAppForPid(int pid) { return DMQuitOrphanAppForPid(pid); }
 MSBD_INTERNAL void MSBDWin_DMQuitPurgeFromCmdTab(NSString *bundleID) { DMQuitPurgeFromCmdTab(bundleID); }

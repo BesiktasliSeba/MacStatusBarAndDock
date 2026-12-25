@@ -44,6 +44,8 @@ build_and_run() {   # $1 the WindowPin.h copy, $2 a new directory, $3 extra flag
         [ -n "$after" ] && echo "$after"
         fn "$1" 'static BOOL (*o_DMPinSMClickForward)('
         fn "$1" '__attribute__((noinline)) static BOOL DMPinSMClickForward('
+        fn "$1" 'static BOOL gPinHidFS;'
+        fn "$1" '__attribute__((noinline)) static void DMWindowPinShowHidden(void) {'
         fn "$1" '__attribute__((noinline)) static void DMWindowPinKeepStagesOnTop(void) {'
         fn "$1" '__attribute__((noinline)) static void DMWindowPinApplyZetsuLevels('
     } > "$2/pinsmtap-gen.h"
@@ -87,6 +89,9 @@ mtf "the stage's content views not kept (no card can be found at a point)" 's/  
 mtf "a stage whose window is hidden searched for the tapped card" 's/if \(!content\.window \|\| content\.window\.hidden \|\| content\.hidden \|\| /if (!content.window || /'
 mtf "our title bar above a card not counted with it" 's/if \(DMSMEngine\(\)\) r = CGRectMake\(r\.origin\.x, r\.origin\.y - kSMBarH, r\.size\.width, r\.size\.height \+ kSMBarH\);\n            if \(!CGRectContainsPoint\(r, sp\)\) continue;\n            double z/if (!CGRectContainsPoint(r, sp)) continue;\n            double z/'
 mtf "the engines' pinned stages brought up on every tick again (no per-parent order check)" 's/if \(!over && MSBDPinTailInOrder\(idx, n, \(long\)subs\.count\)\) continue;/(void)over;/'
+mtf "the last pin gone: nobody looks at the windows it hid (1.9.5: they stay invisible)" 's/if \(DMWindowPinSkipped\(\) \|\| gWindowPinState\.count == 0\) \{ DMWindowPinShowHidden\(\); return; \}/if (DMWindowPinSkipped() || gWindowPinState.count == 0) return;/'
+mtf "the last pin gone: every window shown again, also one minimized, closing or on another desktop" 's/boolValue\] \|\| \[objc_getAssociatedObject\(st, kStageClosingKey\) boolValue\] \|\| DMStageMinimized\(st\)\) continue;[^\n]*/boolValue] \&\& 0) continue;/'
+mtf "the last pin gone: windows hidden by somebody else shown too" 's/        if \(!\[objc_getAssociatedObject\(st, kPinHiddenFSKey\) boolValue\]\) continue;\n//'
 mtf "the second argument read as a touch without asking its class" 's/UITouch \*t = \[touch isKindOfClass:\[UITouch class\]\] \? \(UITouch \*\)touch : nil;/UITouch *t = (UITouch *)touch;/'
 mtf "click-to-front helper reads its argument as a recognizer without asking its class" 's/UIView \*v = \[gesture isKindOfClass:\[UIGestureRecognizer class\]\] \? \(\(UIGestureRecognizer \*\)gesture\)\.view : \(\[gesture isKindOfClass:\[UIView class\]\] \? \(UIView \*\)gesture : nil\);/UIView *v = ((UIGestureRecognizer *)gesture).view;/'
 mtf "Zetsu unpinned windows start at unpinnedTop even when windows are pinned (tying at kZetsuFrontLevel)" 's/CGFloat uTop = pinned\.count \? MIN\(unpinnedTop, pTop - 0\.01 \* \(CGFloat\)pinned\.count\) : unpinnedTop;/CGFloat uTop = unpinnedTop;/'

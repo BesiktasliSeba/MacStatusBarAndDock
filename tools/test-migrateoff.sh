@@ -25,7 +25,8 @@ compiled() {   # $1 main.m, $2 quiet: the scenarios built on its loop and run; 0
   local d=$W/c$RANDOM; mkdir -p "$d"
   onoff "$1" > "$d/onoff.inc"; fn "$1" 'static void Migrate(void) {' > "$d/migrate.inc"
   fn "$1" 'static void RecordLineChange(NSMutableDictionary *record, NSString *listKey, NSString *entry) {' > "$d/record.inc"
-  { grep '^#define kMobileFileLimit ' "$1"; fn "$1" 'static NSData *MobileFileData(NSString *path) {'; fn "$1" 'static NSDictionary *MobilePlist(NSString *path) {'; } > "$d/reader.inc"
+  { grep '^#define kMobileFileLimit ' "$1"; fn "$1" 'static NSData *MobileFileDataTo(NSString *path, off_t most) {'; grep '^static NSData \*MobileFileData(NSString \*path) {.*}$' "$1" || fn "$1" 'static NSData *MobileFileData(NSString *path) {'
+    fn "$1" 'static NSDictionary *MobilePlist(NSString *path) {'; } > "$d/reader.inc"   # (one reader with a limit and its short form, 1.9.5.1; one function before)
   if ! [ -s "$d/onoff.inc" ] || ! [ -s "$d/migrate.inc" ] || ! clang -fobjc-arc -Wall -Wno-unused-function -I"$d" -DMO_DIR="\"$d/dir\"" -framework Foundation -o "$d/t" test-migrateoff.m > "$d/build.txt" 2>&1; then
     [ -n "$2" ] || { echo "(test-migrateoff.m does not build against $1:)"; grep -m 3 'error:' "$d/build.txt"; }; return 1
   fi

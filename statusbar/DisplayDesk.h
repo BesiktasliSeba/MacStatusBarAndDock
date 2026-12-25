@@ -1,7 +1,7 @@
 // DisplayDesk.h -- the display a desktop of ours stands on: what our desktop there (MSBDDesktopDisplay.h: icons, sticky notes) and our own windows
 // there (MSBDNativeWindowDisplay.h: Finder, TextEdit, Activity Monitor) ask of it. Two displays answer, never both at once:
 //  - iPadOS 15 with the Aerial engine: the desktop of statusbar/Ext15Desktop.m, one window with a cursor of its own (Ext15OwnWindows.h);
-//  - iPadOS 16 to 18 with the Stage Manager engine: SpringBoard's own window scene on the display, with real touches (SceneDesktop.h).
+//  - iPadOS 16 to 18 with the Stage Manager or the Zetsu engine: SpringBoard's own window scene on the display, with real touches (SceneDesktop.h).
 // gMSBDDeskOn is the one that is up, NULL without a display: every site in the other files asks it first (DM_DISPDESK, a plain load).
 #pragma once
 #import <UIKit/UIKit.h>

@@ -173,7 +173,7 @@ mtf "17 any tremble of the hand is a drag" E 's/if \(!s->drags && far < 3\) retu
 mtf "18 the press that did not begin a drag is no click" E 's/return phase == 2 \? XPressClick : XPressNone;/return XPressNone;/'
 mtf "19 a cancelled press clicks" E 's/gPressCancelled = phase == 3; //'
 mtf "20 a window's edges are the app's at once (it could not be resized)" E 's/    unsigned sides = 0; if \(XEdgeAt\(gTVCursorPos, &sides\)\) return NO;\n//'
-mtf "21 the press stays down when the pointer leaves the display" E 's/    XPressDrop\(\);\n    gOnTV = NO;/    gOnTV = NO;/'
+mtf "21 the press stays down when the pointer leaves the display" E 's/(static void XLeaveTV\(double xFraction\) \{(?:(?!\n\}).)*?)    XPressDrop\(\);\n/$1/s'
 mtf "22 the app gets a press under an open menu" E 's/if \(gTVPanel \|\| MSBExt15MenuOpen\(\) \|\| /if (gTVPanel || /'
 mtf "23 a pressed window's app stays asleep" E 's/        XTVWakeWindow\(app, bundle\);\n//'
 mtf "24 an app is woken under the Lock Screen" E 's/return saysForeground && !foreground && !locked;/return saysForeground \&\& !foreground;/'

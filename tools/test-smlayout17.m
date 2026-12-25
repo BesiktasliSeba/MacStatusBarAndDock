@@ -52,6 +52,8 @@ typedef struct { CGSize normalizedSize; CGRect referenceBounds; long long type; 
 @end
 #include "../common/StageManagerAvailable.h"
 static NSSet *DMSMCardsHeld(void) { return nil; }   // (SMCards.h's: no gesture modifier holds a stage here)
+static NSString *DMSMSigVoidBool(void);   // (1.9.5.2: used before its line in the cut-out code; the module declares it in MSBDStageManagerInternal.h)
+static NSSet<NSString *> *DMSMMoveMay(id ctx, NSArray<NSArray *> *asked) { (void)ctx; (void)asked; return nil; }   // (SMDisplayMove.h's: no move between displays here)
 #include "SMEngineAPI.h"
 #include "../statusbar/SMPastEdge.h"   // (1.8.8.3: the rule a window let go past the screen's edge is kept by, StatusBar.x's callback for the pass)
 static int gDiagSoon = 0;

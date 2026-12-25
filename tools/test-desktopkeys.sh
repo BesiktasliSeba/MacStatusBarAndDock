@@ -47,7 +47,7 @@ check "a finger's hold: our menu (KT's choice; one constant, the debug file only
 check "  ... ours: the press's other gestures let go when it opens; a move after it closes the menu -- out of sight at once (1.7.7 fix round) -- and drags" \
   "fn '- (void)dm_holdCheck:(UITouch *)t since:(CFTimeInterval)at {' | grep -q 'o.enabled = NO; o.enabled = YES;' && grep -q 'if (_holdMenu) { _holdMenu = NO; gOverlay.alpha = 0.0; DMCloseOverlay(); }' $D"
 check "the empty desktop's menu: Edit Home Screen, only where the icon manager's switch is there with the checked type (v20@0:8B16)" \
-  "fn '- (UIMenu *)dm_menuFor:(DMDesktopItemView *)v at:(CGPoint)sp {' | grep -q 'if (DMDesktopHomeEditor()) \\[end addObject:A(@\"Edit Home Screen\"' && fn 'static id DMDesktopHomeEditor(void) {' | grep -q 'strcmp(method_getTypeEncoding(m) ?: \"\", \"v20@0:8B16\")'"
+  "fn '- (UIMenu *)dm_menuFor:(DMDesktopItemView *)v at:(CGPoint)sp {' | grep -q 'if (DMDesktopHomeEditor()) \\[end addObject:\\[UIAction actionWithTitle:@\"Edit Home Screen\"' && fn 'static id DMDesktopHomeEditor(void) {' | grep -q 'strcmp(method_getTypeEncoding(m) ?: \"\", \"v20@0:8B16\")'"
 check "1.7.4 item 19: no keys for the desktop while a text field of SpringBoard's types (Cmd-A in the App Library's search selected every icon)" \
   "grep -q '&& !_editing && !DMSBTextFieldTyping(_renameField); }' $D"
 # (1.8.8.1: the window walk is StatusBar.x's DMSBTextInputTypingBut, shared with the debug key loggers that never log typed text)

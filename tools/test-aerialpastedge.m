@@ -63,6 +63,8 @@ static void DMKeepStagePlace(UIView *stage, CGRect frame);
 static void DMSetStageIntent(UIView *stage, CGRect frame);
 static void DMRememberStageFrame(UIView *stage);
 static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state) { return NO; }   // (the Recent Windows Strip, 1.8.8.4: switched off here, as by default)
+#define MSBD_TILE_NOWHERE CGPointMake(-1e9, -1e9)   // (572: Drag Windows to Screen Edges to Tile, off here as by default -- test-tileplace.sh)
+static BOOL MSBDTileDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state, CGPoint point, CGRect before) { (void)win; (void)g; (void)state; (void)point; (void)before; return NO; }
 
 #include "ape-chain.inc"   // (DMAerial5SyncState, DMKeepStagePlace, DMSetStageIntent, DMRememberStageFrame, DMA5WindowFromStage)
 #include "ape-30.inc"      // (Aerial 3.0's drag: DMAerialPanBefore ... DMAerialGestureAfter)

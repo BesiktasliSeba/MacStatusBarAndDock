@@ -1,5 +1,6 @@
 #!/bin/bash
 # test-dockwave.sh -- Mac test of 1.8.9.7, the Dock magnification's wave (common/DockWave.h):
+# 1.9.5.2 (566): the background's edges as macOS's Dock moves them, measured (KT: "the dock background still moves with the icons", "go with mac version").
 # 1.9.1 (381): the row holds still while the cursor goes along (KT's M2: "the whole Dock shakes"); the M2's own Dock from KT's recording in test-dockwave.c.
 # test-dockwave.c on the header as it is, then on made-to-fail copies (each must fail there), then the sites in the Dock's code as built, with their
 # own made-to-fail copies: the wave applied in dm_apply, the background grown and never the platter's frame, the dividers and Dock Background's line
@@ -11,7 +12,7 @@ W=$(mktemp -d "${TMPDIR:-/tmp}/test-dockwave.XXXXXX"); trap 'rm -rf "$W"' EXIT
 fails=0
 check() { if eval "$2"; then echo "PASS  $1"; else echo "FAIL  $1"; fails=1; fi; }
 H=../common/DockWave.h; X=../statusbar/Ext15Desktop.m; D=../dock/Dock.x; S=../dock/DockStyle.m; C=../dock/DockColor.m; RI=../dock/RunningIndicator.m; FI=../dock/FinderIcon.m; E=../dock/EditProxy.m
-build() { clang -O2 -Wall -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-variable -framework CoreGraphics -DDOCKWAVE_HEADER="\"$1\"" -o "$2" test-dockwave.c > "$2.log" 2>&1; }
+build() { clang -O2 -Wall -Wno-unused-function -Wno-unused-but-set-variable -Wno-unused-variable -framework CoreGraphics -DDOCKWAVE_HEADER="\"$1\"" ${3:-} -o "$2" test-dockwave.c > "$2.log" 2>&1; }
 
 # ---- the rules, as built ----
 check "the wave's rules (test-dockwave.c on common/DockWave.h)" "build ../common/DockWave.h $W/t && $W/t > $W/t.out 2>&1; r=\$?; cat $W/t.out; [ \$r = 0 ]"
@@ -20,27 +21,53 @@ check "the wave's rules (test-dockwave.c on common/DockWave.h)" "build ../common
 mutant_h() {   # <name> <old> <new>: DockWave.h with <old> (exactly once) replaced by <new>; YES when test-dockwave.c catches it
     local m="$W/h-$1.h"
     OLD="$2" NEW="$3" perl -0pe 'BEGIN { $o = $ENV{OLD}; $n = $ENV{NEW} } $c = () = /\Q$o\E/g; die "not once: $c\n" if $c != 1; s/\Q$o\E/$n/' "$H" > "$m" || return 1
-    build "$m" "$W/m-$1" || { echo "  (copy $1 did not build: $(head -3 "$W/m-$1.log"))"; return 1; }
+    build "$m" "$W/m-$1" -DSTOP_AT_FIRST=1 || { echo "  (copy $1 did not build: $(head -3 "$W/m-$1.log"))"; return 1; }
     ! "$W/m-$1" > "$W/m-$1.out" 2>&1
 }
 check "made to fail: no move along the Dock (tx = 0: neighbours overlap)" \
-  "mutant_h tx0 'out->tx[i] = prefix + 0.5 * extra[i] - anchor;' 'out->tx[i] = 0.0;'"
+  "mutant_h tx0 'out->tx[i] = inf * (prefix + 0.5 * extra[i]);' 'out->tx[i] = 0.0;'"
+MASS='double mass = side < 0 ? MSBDDockWaveBellMass(a, b < 0.0 ? b : 0.0, R) : MSBDDockWaveBellMass(a > 0.0 ? a : 0.0, b, R);'
 check "made to fail: the wave anchored at the items' centres (the wave jumps)" \
-  "mutant_h mid 'double share = cursorX <= lo ? 0.0 : cursorX >= hi ? 1.0 : mass > 0.0 ? MSBDDockWaveBellMass(lo - cursorX, 0.0, R) / mass : 0.5;' 'double share = cursorX >= restX[i] ? 1.0 : 0.0;'"
+  "mutant_h mid '$MASS' 'double mass = (side < 0) == (cursorX >= restX[i]) ? MSBDDockWaveBellMass(a, b, R) : 0.0;'"
 check "made to fail (381): the growth left of the cursor counted by each picture's share, as before 1.9.1 (the row sways; the M2's Dock jumps from side to side)" \
-  "mutant_h picshare 'double share = cursorX <= lo ? 0.0 : cursorX >= hi ? 1.0 : mass > 0.0 ? MSBDDockWaveBellMass(lo - cursorX, 0.0, R) / mass : 0.5;' 'double share = MSBDDockWaveClamp((cursorX - (restX[i] - 0.5 * (wi > 1.0 ? wi : 1.0))) / (wi > 1.0 ? wi : 1.0), 0.0, 1.0);'"
-check "made to fail (381): the bell taken at each item's centre, not over its slot (the growth breathes with every icon)" \
-  "mutant_h pointbell 'double bell = full > 0.0 ? MSBDDockWaveClamp(mass / full, 0.0, 1.0) : 0.0;' 'double bell = fabs(cursorX - restX[i]) < R ? 0.5 * (1.0 + cos(M_PI * fabs(cursorX - restX[i]) / R)) : 0.0;'"
+  "mutant_h picshare '$MASS' 'double left = MSBDDockWaveClamp((cursorX - (restX[i] - 0.5 * wi)) / (wi > 1.0 ? wi : 1.0), 0.0, 1.0), mass = MSBDDockWaveBellMass(a, b, R) * (side < 0 ? left : 1.0 - left);'"
 check "made to fail (381): the slots ignored (each item's bell over its picture only)" \
-  "mutant_h picslot 'double lo = restX[i] - (inL > 0.5 ? inL : 0.5), hi = restX[i] + (inR > 0.5 ? inR : 0.5);' 'double lo = restX[i] - 0.5 * (wi > 1.0 ? wi : 1.0), hi = restX[i] + 0.5 * (wi > 1.0 ? wi : 1.0);'"
+  "mutant_h picslot '*lo = restX[i] - (inL > 0.5 ? inL : 0.5); *hi = restX[i] + (inR > 0.5 ? inR : 0.5);' '*lo = restX[i] - 0.5 * wi; *hi = restX[i] + 0.5 * wi;'"
 check "made to fail: no baseline (ty = 0: each picture dips below its row)" \
   "mutant_h ty0 'out->ty[i] = -0.5 * hi * (out->scale[i] - 1.0);' 'out->ty[i] = 0.0;'"
 check "made to fail: the move scaled with the icon (CGAffineTransformTranslate on a scale)" \
   "mutant_h scaled 't[4] = tx; t[5] = ty;' 't[4] = s * tx; t[5] = s * ty;'"
 check "made to fail: the screen's edges ignored" \
-  "mutant_h room '    if (anchor > rl) anchor = rl;' ''"
+  "mutant_h room '    if (*left > roomL) *left = roomL;' ''"
+EDGES='double goL = ends->left * MSBDDockWaveEdge(at - ends->lo, R), goR = ends->right * MSBDDockWaveEdge(ends->hi - at, R);'
+check "made to fail (566): the background goes out by what the wave alone needs on either side, as before 1.9.5.2 (its edges sway at the dividers, the far one gives way)" \
+  "mutant_h follows '$EDGES' 'double goL = MSBDDockWaveSide(n, restX, w, at, ends->size, R, -1, extra), goR = MSBDDockWaveSide(n, restX, w, at, ends->size, R, 1, more);'"
+check "made to fail (566): both edges always all the way out (not as the Mac does it: nothing comes to rest at an end)" \
+  "mutant_h bothout '$EDGES' 'double goL = ends->left, goR = ends->right;'"
+check "made to fail (566): an edge that knows the other end too (the far one gives way)" \
+  "mutant_h faredge 'goR = ends->right * MSBDDockWaveEdge(ends->hi - at, R);' 'goR = ends->right * MSBDDockWaveEdge(ends->hi - at, R) * (0.9 + 0.1 * MSBDDockWaveEdge(at - ends->lo, R));'"
+check "made to fail (566): the near edge comes in along a straight line, not along the Mac's" \
+  "mutant_h straight 'd / R + sin(M_PI * d / R) / M_PI; }' 'd / R; }'"
+check "made to fail (566): the bell never reaches further (the edges sway at a divider)" \
+  "mutant_h noreach '    if (fabs(miss) <= MSBD_DOCK_WAVE_FINE) return got;' '    return got;'"
+check "made to fail (566): the edge does not wait for a lone picture before a divider (an empty end)" \
+  "mutant_h nowait '    if (goL - rowL > MSBD_DOCK_WAVE_FINE) goL = rowL;' ''"
+check "made to fail (566): the row always at the background's left edge (the cursor slips off its picture)" \
+  "mutant_h slips 'double rowL = k < 1.0 ? goL : fmin(fmax(gotL, all - goR), goL),' 'double rowL = goL,'"
+check "made to fail (566): a Dock shorter than the bell's reach taken for a long one" \
+  "mutant_h short 'double far = MSBDDockWaveEdge(e->hi - e->lo, R);' 'double far = 1.0;'"
+check "made to fail (566): the room there is not counted into the Dock's magnification" \
+  "mutant_h size '    e->size = need > 0.0 ? 1.0 + (mag - 1.0) * MSBDDockWaveClamp((e->left + e->right) / need, 0.0, 1.0) : 1.0;' '    e->size = mag;'"
+check "made to fail (566): the edges at their full place in the first frame, not in step with the wave" \
+  "mutant_h edgenow 'out->left = inf * goL;' 'out->left = goL;'"
+check "made to fail (566): the edges worked out again every frame from what is measured (they follow every hair of it)" \
+  "mutant_h notkept '    if (same) return;' ''"
+check "made to fail (566): the edges of the Dock before kept for another one" \
+  "mutant_h stale 'int same = e->n == n && e->mag == mag' 'int same = e->n > 0 || e->mag == mag'"
+check "made to fail (566): the most of the growth looked for at the pictures' middles only (a Dock with dividers can grow by more)" \
+  "mutant_h coarse 'for (int k = 0; k <= 16; k++) {' 'for (int k = 8; k <= 8; k++) {'"
 check "made to fail: a divider moved by its order instead of its place" \
-  "mutant_h divorder 'if (restX[i] < divX) before +=' 'if (i < wv->n / 2) before +='"
+  "mutant_h divorder 'while (j < wv->n && restX[j] < divX) j++;' 'j = wv->n / 2;'"
 check "made to fail: the wave at full size in the cursor's first frame (no easing in or out)" \
   "mutant_h noease '(want ? MSBD_DOCK_WAVE_IN_TAU : MSBD_DOCK_WAVE_OUT_TAU)' '1e-9'"
 check "made to fail: the background grown on one side only" \
@@ -61,11 +88,12 @@ pp() {
 }
 c_apply() {   # <Dock.x>: dm_apply solves the wave on the stack and sets each icon's transform from it, the move read in the icon's superview
   fn '- (void)dm_apply {' "$1" > "$W/a"
-  grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &wv);' "$W/a" \
+  grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &gWaveEnds, &wv);' "$W/a" \
     && grep -qF 'CGPoint d = CGPointApplyAffineTransform(CGPointMake(wv.tx[k], wv.ty[k]), gWaveToSuper[order[k]]);' "$W/a" \
     && grep -qF 'icon.transform = on ? CGAffineTransformMake(s, 0.0, 0.0, s, d.x, d.y) : CGAffineTransformIdentity;' "$W/a" \
     && grep -qF 'DMWaveMeasure(self, icons);' "$W/a" && grep -qF 'DM_FEATURE_MARK("dock-wave");' "$W/a" \
     && grep -qF 'while (j > 0 && restX[j - 1] > x)' "$W/a" \
+    && grep -q '^static MSBDDockWaveEnds gWaveEnds;' "$1" && [ "$(grep -v '^ *//' "$1" | grep -c 'gWaveEnds')" = 2 ] \
     && fn 'static void DMWaveMeasure(UIView *platter, NSArray *icons) {' "$1" | grep -qF 'CGPoint c = icon.center;' \
     && fn 'static CGRect DMDockPicture(UIView *icon) {' "$1" | grep -qF 'img.size.width * sc' \
     && ! pp "$1" 1 | awk 'index($0, "- (void)dm_apply {") == 1 {f=1} f {print} f && /^}/ {exit}' | grep -qF 'CGAffineTransformMakeScale(s, s)'
@@ -76,6 +104,7 @@ c_platter() {   # <Dock.x> <DockStyle.m>: the background grows, never the platte
     && ! grep -qE '(self|platter)\.(frame|bounds) *=|setFrame:|setBounds:' "$W/p" \
     && fn 'void DMDockStyleWiden(UIView *platter, CGFloat left, CGFloat right) {' "$2" > "$W/w" \
     && grep -qF 'DMWaveWidenApple(0, DMStyleGet(platter, "backgroundView"), left, right);' "$W/w" && grep -qF 'DMWaveWidenApple(1, DMStyleGet(platter, "shadowView"), left, right);' "$W/w" \
+    && grep -qF '[UIView performWithoutAnimation:^{ DMDockColorFill(platter); }];' "$W/w" \
     && grep -qF 'MSBDDockWaveWiden(b.origin.x, b.size.width, left, right, &x, &w);' "$W/w" && grep -qF 'sv.frame = f; sv.draw.frame = sv.bounds;' "$W/w" \
     && grep -qF 'CGPathRef top = MSBDShelfTopPath(sv.bounds, sv.shelf);' "$W/w" && grep -qF '[CATransaction setDisableActions:YES];' "$W/w" \
     && ! grep -qE 'platter\.(frame|bounds) *=|\[platter set(Frame|Bounds):' "$W/w" \
@@ -83,8 +112,9 @@ c_platter() {   # <Dock.x> <DockStyle.m>: the background grows, never the platte
 }
 c_tv() {   # <Ext15Desktop.m>: the external display's Dock (iPadOS 15) runs this very wave: eased and solved by DockWave.h, no curve of its own, its bar never the Dock's own frame
   fn 'static void XDockWaveApply(UIView *dock) {' "$1" > "$W/tv"
-  grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gDockWave.smooth, XDockMagnification(), gDockWave.influence, MSBD_DOCK_WAVE_RANGE, roomL, roomR, &wv);' "$W/tv" \
+  grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gDockWave.smooth, XDockMagnification(), gDockWave.influence, MSBD_DOCK_WAVE_RANGE, roomL, roomR, &gDockWaveEnds, &wv);' "$W/tv" \
     && grep -qF 'MSBDDockWaveDividerTx(&wv, restX, w, v.center.x)' "$W/tv" && grep -qF 'MSBDDockWaveWiden(0, restW,' "$W/tv" && ! grep -qE 'dock\.(frame|bounds) *=' "$W/tv" \
+    && grep -q '^static MSBDDockWaveEnds gDockWaveEnds;' "$1" && [ "$(grep -v '^ *//' "$1" | grep -c 'gDockWaveEnds')" = 2 ] \
     && grep -qF 'MSBDDockWaveHoverStep(&gDockWave, XDockMagnification() > 1.0001, dt);' "$1" \
     && fn 'static void XDockMagnify(CGPoint p) {' "$1" | grep -qF 'MSBDDockWaveHoverAt(&gDockWave, l.x);' && ! fn 'static void XDockMagnify(CGPoint p) {' "$1" | grep -qE 'cos\(|transform' \
     && fn 'static void XTVDock(void) {' "$1" | grep -qF 'if (gDockWave.influence > 0.0) { if (gDockWave.over) XDockMagnify(gTVCursorPos); XDockWaveApply(box); }'
@@ -146,6 +176,12 @@ mutant() {   # <name> <file> <old> <new> <check function> [its second argument]:
 }
 check "made to fail: the platter's own frame widened instead of its background" \
   "mutant pframe $D 'DMDockStyleWiden(self, on ? wv.left : 0.0, on ? wv.right : 0.0);' 'self.frame = CGRectInset(self.frame, -(wv.left + wv.right) / 2.0, 0.0);' c_platter"
+check "made to fail (566): Dock Background's colour left to iPadOS's autoresizing (its far edge a pixel to and fro)" \
+  "mutant nofill $S '    [UIView performWithoutAnimation:^{ DMDockColorFill(platter); }];' '' c_platter"
+check "made to fail (566): the Dock's edges worked out for each frame alone, not kept (NULL)" \
+  "mutant noends $D 'gWaveRoomL, gWaveRoomR, &gWaveEnds, &wv);' 'gWaveRoomL, gWaveRoomR, NULL, &wv);' c_apply"
+check "made to fail (566): the same on the external display's Dock" \
+  "mutant notvends $X 'roomL, roomR, &gDockWaveEnds, &wv);' 'roomL, roomR, NULL, &wv);' c_tv"
 check "made to fail: the move scaled with the icon in dm_apply" \
   "mutant scaledapply $D 'icon.transform = on ? CGAffineTransformMake(s, 0.0, 0.0, s, d.x, d.y) : CGAffineTransformIdentity;' 'icon.transform = on ? CGAffineTransformTranslate(CGAffineTransformMakeScale(s, s), d.x, d.y) : CGAffineTransformIdentity;' c_apply"
 check "made to fail: the move put in platter units into the icon's superview" \

@@ -3,8 +3,46 @@
 // not ended, a moment after we let go. What the arrow does is held against the finger's own path. Run by test-pointercarry.sh.
 #import <Foundation/Foundation.h>
 #include "PointerCarry.h"
+#include "CrashReports.h"
+#include <sys/time.h>
+#include <unistd.h>
 static int gFails;
 static void row(bool ok, NSString *what, NSString *saw) { if (!ok) gFails++; printf("%s  %s: %s\n", ok ? "PASS" : "FAIL", what.UTF8String, saw.UTF8String); }
+
+// ---- the pointer program ends: XCarryWatch itself, a clock and a folder of reports of the test's own
+static double gWall; static char gReports[600];
+static int gCarryFalls, gCarryPid; static uint32_t gCarryLayer; static BOOL gCarryWanted, gOnTV, gStayCarried;
+static BOOL XPidThere(int pid) { (void)pid; return NO; }
+static void XLeaveTV(int x) { (void)x; gOnTV = NO; }
+static void XCarryShow(void) { } static void XCarrySay(void) { } static BOOL XCarried(void) { return gCarryWanted; }
+#define XL(...) do { } while (0)
+#define MSBD_CARRY_REPORTS gReports
+#define time(p) ((time_t)gWall)
+#include "watch.inc"
+#undef time
+static void report(double at) {   // (written 3 s after the crash)
+    char d[64], p[800]; time_t t = (time_t)at; struct tm tm; localtime_r(&t, &tm); strftime(d, sizeof d, "%Y-%m-%d-%H%M%S", &tm);
+    snprintf(p, sizeof p, "%s/pointeruid-%s.ips", gReports, d); FILE *f = fopen(p, "w"); if (f) fclose(f);
+    struct timeval w[2] = { { t + 3, 0 }, { t + 3, 0 } }; utimes(p, w);
+}
+// `n` ends, `apart` s from one to the next: after how many the pointer goes its old way (0: never)
+static int ends(int n, double apart, bool crash) {
+    for (int i = 1; i <= n; i++) { gWall += apart; gCarryPid = 100 + i; gCarryLayer = 7; gOnTV = gStayCarried = YES; XCarryWatch(); if (crash) report(gWall); if (gOnTV || gCarryPid) return -1; if (!gCarryWanted) return i; }
+    return 0;
+}
+static void fresh(void) { char c[700]; snprintf(c, sizeof c, "/bin/rm -rf '%s'; /bin/mkdir -p '%s'", gReports, gReports); system(c); gCarryFalls = 0; gCarryWanted = YES; gWall = 1800000000; }
+static void watchRows(void) {
+    snprintf(gReports, sizeof gReports, "%s/ptcarry-%d", NSTemporaryDirectory().UTF8String, getpid());
+    fresh(); int a = ends(1, 0, false), b = ends(1, 5 * 3600, false);
+    row(a == 0 && b == 0, @"an update starts the pointer program again, iPadOS ends it 5 h later: the crossing stays", [NSString stringWithFormat:@"%d, %d", a, b]);
+    fresh(); a = ends(12, 3600, false); row(a == 0, @"twelve ends without a crash, an hour apart: it stays", [NSString stringWithFormat:@"%d", a]);
+    fresh(); report(gWall - 86400); report(gWall + 600); a = ends(1, 0, false); b = ends(1, 3600, false); row(a == 0 && b == 0, @"crashes that were not these ends do not count", [NSString stringWithFormat:@"%d, %d", a, b]);
+    fresh(); a = ends(6, 10, true); row(a == 2, @"it crashes at each crossing, 10 s apart: the second end stops it, as up to 1.9.5", [NSString stringWithFormat:@"%d", a]);
+    fresh(); a = ends(6, 900, true); row(a == 2, @"  ... a crash every 15 min: the second too", [NSString stringWithFormat:@"%d", a]);
+    fresh(); a = ends(6, 20, false); row(a == 2, @"  ... 20 s apart and no report is ever written: the second too", [NSString stringWithFormat:@"%d", a]);
+    fresh(); a = ends(1, 0, false); b = ends(6, 7200, true); row(a == 0 && b == 2, @"  ... an update, and crashes from two hours later on: the second crash", [NSString stringWithFormat:@"%d, %d", a, b]);
+    char c[700]; snprintf(c, sizeof c, "/bin/rm -rf '%s'", gReports); system(c);
+}
 
 typedef struct { double x, y; bool held; double freeAt; double late; double put[64]; int puts; bool said; double sayX, sayY; bool canHold; } Sys;   // (iPadOS: in the iPad's upright space; a put takes the newest place said when it is done, and none once that is taken back)
 typedef struct { MSBDCarry c; Sys s; double t; bool down, shown; int fingers, toTV, toPad, landed, puts; double wait[64]; int waits; } Run;
@@ -134,6 +172,7 @@ int main(void) { @autoreleasepool {
     { Run r = start(1, 0, 600, 0); ev(&r, 0, -9, .008); row(r.c.at.on == MSBDCrossPad, @"the first event after a new plan never throws it over", @"on the iPad"); }
     { Run r = start(1, 0, 600, 0.5); ev(&r, 0, 0, .008); MSBDCarryPlan up = plan(0, 0); act(&r, MSBDCarrySetPlan(&r.c, up)); r.s.x = 0.5; r.s.y = 700; ev(&r, 0, -9, .008); ev(&r, 0, -9, .008);   // (at its side now)
       row(r.c.at.on == MSBDCrossPad && fabs(r.c.at.y - r.s.y) < 1e-9, @"at the top edge, then the iPad is turned", N("on the iPad at y %.1f", r.c.at.y)); }
+    watchRows();
     printf("%s  test-pointercarry\n", gFails ? "FAIL" : "PASS");
     return gFails;
 } }

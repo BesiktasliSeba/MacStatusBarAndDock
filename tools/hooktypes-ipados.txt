@@ -36,6 +36,12 @@
 # 30 Nov: the same types on all four.
 # 24 Dec 2026 (1.9.5, an app's picture Aerial lets go of, statusbar/MSBDLegacyEngines.x AerialSceneHostNet): -[_UISceneLayerHostContainerView dealloc]
 # (UIKitCore): the method is in the symbol list of all four IPSWs, its code read on 15.6.1, 16.7.7 and 18.5 (it takes no argument and gives none back).
+# 24 Dec 2026 (1.9.5.2, iPadOS's activity icon in our bar, statusbar/MSBDBarLook.x BarPointerLight, StockPillItem, StockPillItem17):
+# -[_UIStatusBar pointerInteraction:styleForRegion:], the pill item's -createDisplayItemForIdentifier: and what its parent class answers for the
+# pulse and the visual effect, read from the IPSWs' method lists (UIKitCore on 15.6.1 and 16.7.7, SystemStatusUI on 17.5.1 and 18.5; the entry
+# found by the method's address; nothing run). From 17 on the two are asked by the activity's identifier, under other names.
+# 24 Dec 2026 (1.9.5.2, an app opened on another display takes its scene along, statusbar/MSBDWindowCore.x SceneFollow): -[SBToAppsWorkspaceTransaction
+# transaction:performTransitionWithCompletion:] (SpringBoard) read from the four IPSWs the same way as on 30 Nov: the same types on all four.
 15.6.1	+[CADisplayLink displayLinkWithTarget:selector:]	@32@0:8@16:24
 15.6.1	+[SBIconView activateShortcut:withBundleIdentifier:forIconView:]	v40@0:8@16@24@32
 15.6.1	+[_UIStatusBarVisualProvider_Pad baselineOffset]	d16@0:8
@@ -271,6 +277,7 @@
 15.6.1	-[SBRootFolderView _iconListFrameForPageRect:atIndex:]	{CGRect={CGPoint=dd}{CGSize=dd}}56@0:8{CGRect={CGPoint=dd}{CGSize=dd}}16Q48
 15.6.1	-[SBRootFolderView _layoutSubviews]	v16@0:8
 15.6.1	-[SBSearchScrollView gestureRecognizerShouldBegin:]	B24@0:8@16
+15.6.1	-[SBToAppsWorkspaceTransaction transaction:performTransitionWithCompletion:]	v32@0:8@16@?24
 15.6.1	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 15.6.1	-[SBTodayViewController _updateHeaderVisibility]	v16@0:8
 15.6.1	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
@@ -345,12 +352,16 @@
 15.6.1	-[_UIStatusBar _updateRegionItems]	v16@0:8
 15.6.1	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 15.6.1	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
+15.6.1	-[_UIStatusBar pointerInteraction:styleForRegion:]	@32@0:8@16@24
 15.6.1	-[_UIStatusBar setForegroundColor:]	v24@0:8@16
 15.6.1	-[_UIStatusBar statusBarGesture:]	v24@0:8@16
 15.6.1	-[_UIStatusBar updateConstraints]	v16@0:8
 15.6.1	-[_UIStatusBarBatteryItem _create_batteryView]	v16@0:8
 15.6.1	-[_UIStatusBarBatteryItem _create_staticBatteryView]	v16@0:8
+15.6.1	-[_UIStatusBarPillBackgroundActivityItem _shouldPulseForActivityType:traitCollection:]	B32@0:8q16@24	inherited -[_UIStatusBarBackgroundActivityItem _shouldPulseForActivityType:traitCollection:] (the class has none of its own here)
+15.6.1	-[_UIStatusBarPillBackgroundActivityItem _visualEffectForActivityType:traitCollection:]	@32@0:8q16@24	inherited -[_UIStatusBarBackgroundActivityItem _visualEffectForActivityType:traitCollection:] (the class has none of its own here)
 15.6.1	-[_UIStatusBarPillBackgroundActivityItem _backgroundColorForActivityType:]	@24@0:8q16
+15.6.1	-[_UIStatusBarPillBackgroundActivityItem createDisplayItemForIdentifier:]	@24@0:8@16
 15.6.1	-[_UIStatusBarPillBackgroundActivityItem pillSize]	{CGSize=dd}16@0:8
 15.6.1	-[_UIStatusBarStringView didMoveToWindow]	v16@0:8
 15.6.1	-[_UIStatusBarStringView setText:]	v24@0:8@16
@@ -639,6 +650,7 @@
 16.7.7	-[SBSwitcherChamoisSettings _nearestGridSizeForSize:gridWidths:gridHeights:bounds:]	{CGSize=dd}80@0:8{CGSize=dd}16@32@40{CGRect={CGPoint=dd}{CGSize=dd}}48
 16.7.7	-[SBSwitcherChamoisSettings _shouldPreferStripHiddenForWindowScene:interfaceOrientation:]	B32@0:8@16q24
 16.7.7	-[SBSwitcherChamoisSettings _statusBarHeight]	d16@0:8
+16.7.7	-[SBToAppsWorkspaceTransaction transaction:performTransitionWithCompletion:]	v32@0:8@16@?24
 16.7.7	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 16.7.7	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 16.7.7	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
@@ -723,12 +735,16 @@
 16.7.7	-[_UIStatusBar _updateRegionItems]	v16@0:8
 16.7.7	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 16.7.7	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
+16.7.7	-[_UIStatusBar pointerInteraction:styleForRegion:]	@32@0:8@16@24
 16.7.7	-[_UIStatusBar setForegroundColor:]	v24@0:8@16
 16.7.7	-[_UIStatusBar statusBarGesture:]	v24@0:8@16
 16.7.7	-[_UIStatusBar updateConstraints]	v16@0:8
 16.7.7	-[_UIStatusBarBatteryItem _create_batteryView]	v16@0:8
 16.7.7	-[_UIStatusBarBatteryItem _create_staticBatteryView]	v16@0:8
+16.7.7	-[_UIStatusBarPillBackgroundActivityItem _shouldPulseForActivityType:traitCollection:]	B32@0:8q16@24	inherited -[_UIStatusBarBackgroundActivityItem _shouldPulseForActivityType:traitCollection:] (the class has none of its own here)
+16.7.7	-[_UIStatusBarPillBackgroundActivityItem _visualEffectForActivityType:traitCollection:]	@32@0:8q16@24	inherited -[_UIStatusBarBackgroundActivityItem _visualEffectForActivityType:traitCollection:] (the class has none of its own here)
 16.7.7	-[_UIStatusBarPillBackgroundActivityItem _backgroundColorForActivityType:]	@24@0:8q16
+16.7.7	-[_UIStatusBarPillBackgroundActivityItem createDisplayItemForIdentifier:]	@24@0:8@16
 16.7.7	-[_UIStatusBarPillBackgroundActivityItem pillSize]	{CGSize=dd}16@0:8
 16.7.7	-[_UIStatusBarStringView didMoveToWindow]	v16@0:8
 16.7.7	-[_UIStatusBarStringView setText:]	v24@0:8@16
@@ -1009,6 +1025,7 @@
 17.5.1	-[SBSwitcherChamoisSettings _nearestGridSizeForSize:gridWidths:gridHeights:bounds:]	{CGSize=dd}80@0:8{CGSize=dd}16@32@40{CGRect={CGPoint=dd}{CGSize=dd}}48
 17.5.1	-[SBSwitcherChamoisSettings _shouldPreferStripHiddenForWindowScene:interfaceOrientation:]	B32@0:8@16q24
 17.5.1	-[SBSwitcherChamoisSettings _statusBarHeight]	d16@0:8
+17.5.1	-[SBToAppsWorkspaceTransaction transaction:performTransitionWithCompletion:]	v32@0:8@16@?24
 17.5.1	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 17.5.1	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 17.5.1	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
@@ -1083,12 +1100,16 @@
 17.5.1	-[_UIStatusBar _updateRegionItems]	v16@0:8
 17.5.1	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 17.5.1	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
+17.5.1	-[_UIStatusBar pointerInteraction:styleForRegion:]	@32@0:8@16@24
 17.5.1	-[_UIStatusBar setForegroundColor:]	v24@0:8@16
 17.5.1	-[_UIStatusBar statusBarGesture:]	v24@0:8@16
 17.5.1	-[_UIStatusBar updateConstraints]	v16@0:8
 17.5.1	-[_UIStatusBarBatteryItem _create_batteryView]	v16@0:8
 17.5.1	-[_UIStatusBarBatteryItem _create_staticBatteryView]	v16@0:8
+17.5.1	-[_UIStatusBarPillBackgroundActivityItem _shouldPulseBackgroundForActivityWithIdentifier:traitCollection:]	B32@0:8@16@24	inherited -[STUIStatusBarBackgroundActivityItem _shouldPulseBackgroundForActivityWithIdentifier:traitCollection:] (the class has none of its own here)
+17.5.1	-[_UIStatusBarPillBackgroundActivityItem _visualEffectForActivityWithIdentifier:traitCollection:]	@32@0:8@16@24	inherited -[STUIStatusBarBackgroundActivityItem _visualEffectForActivityWithIdentifier:traitCollection:] (the class has none of its own here)
 17.5.1	-[_UIStatusBarPillBackgroundActivityItem _backgroundColorForActivityType:]	@24@0:8q16
+17.5.1	-[_UIStatusBarPillBackgroundActivityItem createDisplayItemForIdentifier:]	@24@0:8@16
 17.5.1	-[_UIStatusBarPillBackgroundActivityItem pillSize]	{CGSize=dd}16@0:8
 17.5.1	-[_UIStatusBarStringView didMoveToWindow]	v16@0:8
 17.5.1	-[_UIStatusBarStringView setText:]	v24@0:8@16
@@ -1360,6 +1381,7 @@
 18.5	-[SBSwitcherChamoisSettings _nearestGridSizeForSize:gridWidths:gridHeights:bounds:]	{CGSize=dd}80@0:8{CGSize=dd}16@32@40{CGRect={CGPoint=dd}{CGSize=dd}}48
 18.5	-[SBSwitcherChamoisSettings _shouldPreferStripHiddenForWindowScene:interfaceOrientation:]	B32@0:8@16q24
 18.5	-[SBSwitcherChamoisSettings _statusBarHeight]	d16@0:8
+18.5	-[SBToAppsWorkspaceTransaction transaction:performTransitionWithCompletion:]	v32@0:8@16@?24
 18.5	-[SBToAppsWorkspaceTransaction transactionWillBeginLayoutTransition:]	v24@0:8@16
 18.5	-[SBTodayViewController _updateScrollViewContentInset]	v16@0:8
 18.5	-[SBTransitionSwitcherModifierEvent setToEnvironmentMode:]	v24@0:8q16
@@ -1443,12 +1465,16 @@
 18.5	-[_UIStatusBar _updateRegionItems]	v16@0:8
 18.5	-[_UIStatusBar _updateWithAggregatedData:]	v24@0:8@16
 18.5	-[_UIStatusBar gestureRecognizerShouldBegin:]	B24@0:8@16
+18.5	-[_UIStatusBar pointerInteraction:styleForRegion:]	@32@0:8@16@24
 18.5	-[_UIStatusBar setForegroundColor:]	v24@0:8@16
 18.5	-[_UIStatusBar statusBarGesture:]	v24@0:8@16
 18.5	-[_UIStatusBar updateConstraints]	v16@0:8
 18.5	-[_UIStatusBarBatteryItem _create_batteryView]	v16@0:8
 18.5	-[_UIStatusBarBatteryItem _create_staticBatteryView]	v16@0:8
+18.5	-[_UIStatusBarPillBackgroundActivityItem _shouldPulseBackgroundForActivityWithIdentifier:traitCollection:]	B32@0:8@16@24	inherited -[STUIStatusBarBackgroundActivityItem _shouldPulseBackgroundForActivityWithIdentifier:traitCollection:] (the class has none of its own here)
+18.5	-[_UIStatusBarPillBackgroundActivityItem _visualEffectForActivityWithIdentifier:traitCollection:]	@32@0:8@16@24	inherited -[STUIStatusBarBackgroundActivityItem _visualEffectForActivityWithIdentifier:traitCollection:] (the class has none of its own here)
 18.5	-[_UIStatusBarPillBackgroundActivityItem _backgroundColorForActivityType:]	@24@0:8q16
+18.5	-[_UIStatusBarPillBackgroundActivityItem createDisplayItemForIdentifier:]	@24@0:8@16
 18.5	-[_UIStatusBarPillBackgroundActivityItem pillSize]	{CGSize=dd}16@0:8
 18.5	-[_UIStatusBarStringView didMoveToWindow]	v16@0:8
 18.5	-[_UIStatusBarStringView setText:]	v24@0:8@16

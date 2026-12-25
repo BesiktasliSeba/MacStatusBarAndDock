@@ -15,6 +15,8 @@
 // dot. Apps with a window on screen and our own apps (Activity Monitor) are not decided here -- RunningIndicator.m adds them as before, running or
 // not. Without SpringBoard's process state in the known shape, every running app has its dot (as before 1.7.8.1).
 #pragma once
+#include "../common/IdlePulse.h"   // (RunningIndicator.m's dot poll backs off between changes: the same rule as the status bar's timers)
+#define kMSBDRunningDotIdleInterval 2.0   // seconds between two looks at the dots while nothing changes (0.75 s after a change or event)
 
 // The pid to remember as "seen on screen" for an app after this look: its process's pid while that process is on screen now or was seen before;
 // 0 (nothing remembered) when it is not running, or it is another process than the one seen.

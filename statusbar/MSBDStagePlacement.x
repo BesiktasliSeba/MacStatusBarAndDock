@@ -445,6 +445,19 @@ static BOOL DMSMHomeTapBringsWindow(NSString *bundle) {
     for (NSString *k in [DMSMMinimizedSet() allObjects]) if ([DMSMKeyBundle(k) isEqualToString:bundle] && DMSMOpensAsWindow(k, NO, YES)) return YES;
     return NO;
 }
+// A tap kept until its app's quit was over, done again: added to the stage, else the app's own launch. On another display the icon is tapped once more, as
+// it was: SpringBoard's launch from there opens the app there. By its name it opened on the display in use, and after the quit of the only window on a TV
+// there is no stage to add it to.
+static void DMSMTapAgain(NSString *bundle, UIView *from) {
+    SEL tap = NSSelectorFromString(@"_handleTap");
+    UIScreen *there = from.window.screen;
+    if (there && there != [UIScreen mainScreen] && [from respondsToSelector:tap] && [DMIconViewApp(from) isEqual:bundle]) {
+        DMLog([NSString stringWithFormat:@"[smengine] %@: its icon on the other display is tapped again, its quit is over", bundle]);
+        ((void (*)(id, SEL))objc_msgSend)(from, tap);
+        return;
+    }
+    if (!DMSMAddToStage(bundle, from)) DMOpenApp(bundle);
+}
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpen(NSString *bundleID);   // (372d: MSBDWebAppDock.m)
 static NSArray<NSString *> *DMSMFitKeptAway(NSArray<NSString *> *keys, NSDictionary<NSString *, NSString *> *slots);   // (1.8.8 H2: below, with Fit's look)
 MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from) {   // from: the icon tapped (its display: the iPad or the TV)
@@ -452,9 +465,9 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMAddToStage(NSString *bundle, UIView *from) {  
     if (!DMSMEngine() || !bundle.length || DMTestFlag("/tmp/msb-sm-noadd")) return NO;
     DMSMMinimizedLook();   // (a minimized window gone since the last look -- its card swiped away, the Dock tapped in the App Switcher -- is not read below as the app's new window: no old picture over it)
     if (MSBDWebAppEngineBlocksOpen(bundle)) return YES;   // (372d: its profile was last used with a newer web engine: no launch, the tap handled)
-    MSBDWin_DMQuitOpenedAgain(bundle);   // (the tap ends a quit whose process has ended, before the new one starts: its late removal took the new window, and its neighbour)
     // (quit a moment ago, its process still ends: the tap is kept and done again once that is over -- before the stage is read, which then no longer has it)
-    if (MSBDMemoryHoldLaunch(bundle, ^{ if (!DMSMAddToStage(bundle, from)) DMOpenApp(bundle); })) return YES;
+    if (MSBDMemoryHoldLaunch(bundle, ^{ DMSMTapAgain(bundle, from); })) return YES;
+    MSBDWin_DMQuitOpenedAgain(bundle);   // (the tap ends a quit whose process has ended, before the new one starts: its late removal took the new window, and its neighbour)
     DMSMTurnForgetOpening(bundle);   // (and a closed window's turn records: the app's next window is a new one -- 1.8.8 H5)
     BOOL windowed = DMWindowedLaunchOn();   // (Window menu > Open Apps as Windows: off = the app opens full screen, in front of the windows)
     id identity = DMSMIdentityOfScreen(from.window.screen ?: [UIScreen mainScreen]);
@@ -627,6 +640,7 @@ MSBD_STAGE_MODULE_SHARED BOOL DMSMRequestWindow(NSString *key, id attrs, long po
 // keeps its size. So the attributes a window had before Zoom are kept, and the second press puts them back into the stage (the switcher model's
 // replaceAppLayout:withAppLayout:) and asks for the window again. A window maximized before we saw it gets the size of another, un-maximized window.
 static NSMutableDictionary<NSString *, id> *gSMPreZoom;   // (window key -> its attributes before full screen)
+static BOOL DMSMPreZoomHas(NSString *key) { return DMSMKeyLookup(gSMPreZoom, key) != nil; }   // (made full screen by the green light)
 // A Stage Manager window's own attributes to open with: its own last window's (one made full screen by our green button: its window from before).
 static id DMSMOwnAttrsFor(NSString *key, BOOL windowed, id *ownItemOut) {
     id own = nil;
@@ -2507,6 +2521,16 @@ MSBD_STAGE_MODULE_SHARED void DMSMPlacesInClose(id ctx) {
     @try { for (NSArray *w in writes) ((void (*)(id, SEL, id, id))objc_msgSend)(ctx, setA, w[1], w[0]); }
     @catch (NSException *x) { DMSMAPIFail(@"the windows' places in a Close", x.reason ?: @"exception"); return; }
     if (plan) {
+        // (each a placement of ours, as Fit's others: the frame a window has now is its title bar's way back. Taken here, while the cards still
+        //  stand in their old tiles -- Fit's next look finds the window left at Fill already and keeps none, so a double tap on its title bar
+        //  filled it once more and nothing moved: KT, iPadOS 18.5, 25 Dec. The minimized windows are not laid out here: none for them)
+        NSMutableDictionary *placed = [plan mutableCopy];
+        [placed removeObjectsForKeys:keptMin];
+        // (the frames are read from the stage that is worked on, which is the TV's while a TV window is in front: here from the iPad's when it closes there)
+        BOOL iPads = [stage isEqual:DMSMIPadStageShown()];
+        if (iPads) gSMIPadDesktopScope++;
+        DMTitleRecordSMPlan(placed, stage);
+        if (iPads) gSMIPadDesktopScope--;
         gSMFitSlots = [plan mutableCopy];
         DM_FEATURE_MARK("sm-fit-in-close");
         NSMutableArray<NSString *> *laid = [NSMutableArray array], *kept = [NSMutableArray array];
@@ -2861,11 +2885,13 @@ MSBD_INTERNAL BOOL MSBDStage_DMSMApplyLayoutsIn(NSDictionary<NSString *, NSStrin
 MSBD_INTERNAL BOOL MSBDStage_DMSMApplyPlacesIn(NSDictionary<NSString *, id> *bundleToLayout, id stage) { return DMSMApplyPlacesIn(bundleToLayout, stage); }
 MSBD_INTERNAL BOOL MSBDStage_DMSMApplyPlacesMarkedIn(NSDictionary<NSString *, id> *bundleToLayout, id stage, NSSet<NSString *> *placedByUser) { return DMSMApplyPlacesMarkedIn(bundleToLayout, stage, placedByUser); }
 MSBD_INTERNAL BOOL MSBDStage_DMSMAttrsFullScreen(id attrs) { return DMSMAttrsFullScreen(attrs); }
+MSBD_INTERNAL CGRect MSBDStage_DMSMWindowFrameOfAttrs(id attrs, CGSize scr) { return DMSMWindowFrameOfAttrs(attrs, scr); }
 MSBD_INTERNAL void MSBDStage_DMSMBarsSettleSoon(NSString *why) { DMSMBarsSettleSoon(why); }
 MSBD_INTERNAL void MSBDStage_DMSMDismissOtherFullScreen(id stage, NSString *keep) { DMSMDismissOtherFullScreen(stage, keep); }
 #if DEBUG
 MSBD_INTERNAL void MSBDStage_DMSMFitDebugState(void) { DMSMFitDebugState(); }
 #endif
+MSBD_INTERNAL BOOL MSBDStage_DMSMPreZoomHas(NSString *key) { return DMSMPreZoomHas(key); }
 MSBD_INTERNAL void MSBDStage_DMSMFitHiddenStages(id onScreen, NSDictionary<NSString *, NSString *> *layouts, NSDictionary<NSString *, NSDictionary *> *places) { DMSMFitHiddenStages(onScreen, layouts, places); }
 MSBD_INTERNAL NSArray<NSString *> * MSBDStage_DMSMFitMinimizedIn(NSArray<NSString *> *keys, NSDictionary<NSString *, NSString *> *slots) { return DMSMFitMinimizedIn(keys, slots); }
 MSBD_INTERNAL void MSBDStage_DMSMFitTick(BOOL force) { DMSMFitTick(force); }

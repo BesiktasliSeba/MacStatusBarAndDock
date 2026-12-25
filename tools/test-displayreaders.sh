@@ -64,7 +64,7 @@ c_dock_lift() {   # <Dock.x>: the room kept above the platter for the magnified 
 }
 c_dock_hover() {   # <Dock.x>: the magnification under the pointer is its Dock's display's, taken at the hover's start and at a settings change
   grep -qF 'static CGFloat DMScale(CGFloat offset) { return 1.0 + (gHoverMag - 1.0) * DMBell(offset) * gInfluence; }' "$1" \
-    && grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &wv);' "$1" \
+    && grep -qF 'MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &gWaveEnds, &wv);' "$1" \
     && fn 'static void DMDockHoverTake(UIView *platter) {' "$1" | grep -qF 'gHoverMagOn = DMDockMagOn(s); gHoverMag = DMDockMagOf(s); gHoverTaken = platter;' \
     && fn 'static void DMDockHoverTake(UIView *platter) {' "$1" | grep -qF 'UIScreen *s = platter.window ? DMDockScreenOf(platter.window) : nil;' \
     && grep -qF 'if (!gHovering || gHoverTaken != self) DMDockHoverTake(self);' "$1" && fn 'static void DMPrefsChanged(' "$1" | grep -qF 'if (gHoverTaken) DMDockHoverTake(gHoverTaken);' \

@@ -3,7 +3,7 @@
 # release build. The rules are cut out of statusbar/Ext15Desktop.m (E15_M: another copy) and run on the Mac (test-ext15r3.m): the TV screen's
 # override traits, rest (locked / screen off; locked = SpringBoard's own answer first, the lock state word only without one), the
 # SDR-at-the-TV's-rate mode rule, remembered window frames, an app's own TV scene that empties, the Desktop Picture's bitmap, the Dock and
-# Downloads at 1280 x 720, the Aerial-only switch. Then the site checks: the rules are used where they must be, what the desktop holds goes with
+# Downloads at 1280 x 720, the switch that needs Aerial or Zetsu. Then the site checks: the rules are used where they must be, what the desktop holds goes with
 # it, the test channels are in debug builds only (E15_A: another AppBridge.x, E15_X: other units, E15_D: another MSBDDisplayRegistry.m), the
 # build switch (common/ext15.mk). Then made-to-fail copies, each must fail.
 cd "$(dirname "$0")" || exit 1
@@ -230,19 +230,26 @@ sites() {   # $1 Ext15Desktop.m, $2 AppBridge.x, $3 the units, $4 quiet: the num
     && ok "N-B3: iPad Display > Move Window to Display does not move the app behind a native iPad window" \
     || no "N-B3: Display > Move Window to Display ignores DMNativeActiveApp()"
   cfn "$X" 'static void DMExt15FitMenuWindow(UIWindow *w, UIScreen *tv) {' | grep -qF 'fabs(w.center.x - sz.width / 2) < 0.5' && ok "the menus' window counts as fitted only when it is also in place" || no "the menus' window's place is not checked"
-  B=$(cfn "$X" 'int MSBExt15EngineState(void) {'); has 'if (DMActiveEngine() == DMEngineAerial) return 1;' && has 'return gAerialGuardWaiting ? 2 : 0;' && ok "the engine's state is the active engine's (Aerial, another, undecided)" || no "the engine state is not the active engine's"
+  B=$(cfn "$X" 'int MSBExt15EngineState(void) {'); has 'if (DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu) return 1;' && has 'return gAerialGuardWaiting ? 2 : 0;' && ok "the engine's state is the active engine's (Aerial or Zetsu, another, undecided)" || no "the engine state is not the active engine's"
+  # -- Zetsu's windows and an app on the TV (1.9.5.2): the size is that display's, a new window of an app that lives there stays hidden
+  B=$(cfn "$X" 'id DMZetsuFlexSettings(id scene, id settings) {'); [ -n "$B" ] || B=$(cfn "$X" 'MSBD_WINDOW_CORE_SHARED id DMZetsuFlexSettings(id scene, id settings) {'); [ -n "$B" ] || B=$(cfn "$X" 'static id DMZetsuFlexSettings(id scene, id settings) {')
+  has 'if ([UIScreen screens].count > 1 && MSBExt15SettingsOnOtherDisplay(settings)) return settings;' && before "$B" 'if (!want) return settings;' 'MSBExt15SettingsOnOtherDisplay(settings)' && before "$B" 'MSBExt15SettingsOnOtherDisplay(settings)' 'NSSelectorFromString(@"setFrame:"), w);' \
+    && ok "Zetsu: an app on its way to the TV gets the TV window's size, not its iPad window's" || no "Zetsu: the iPad window's size is written into the scene that goes to the TV"
+  B=$(cfn "$X" 'static void DMZetsuAdopt(UIWindow *w) {')
+  has 'if (DM_EXT15 && MSBExt15BundleOnTV(bundleID)) {' && has 'onTV = YES; w.hidden = YES;' && before "$B" 'objc_setAssociatedObject(w, kStageHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);' 'DMZetsuMove(w, target, NO, nil);' && has 'if (DMFrontApp() && !onTV) {' \
+    && ok "Zetsu: a new iPad window of an app that lives on the TV is hidden at once and brings no window forward (as Aerial's)" || no "Zetsu: an app on the TV is shown on both displays"
   # -- the crash guard, Settings, Report a Problem
   grep -qxF 'target extendDisplay15 pref com.besiktasliseba.macstatusbar extendDisplay15 0 0 Extended Display|the external display desktop' crashmap-rules.txt \
     && grep -qxF 'file MacStatusBarCore ^Ext15(Desktop\.m|Overview\.h|OwnWindows\.h|Motion\.h|Records\.h|Desks\.h|Carry\.h)$ extendDisplay15' crashmap-rules.txt && ok "the crash guard: a crash in the TV desktop turns its own switch off" || no "the crash guard has no rule for Ext15Desktop.m"
   B=$(cat ../statusbar/macstatusbarprefs/MSBDisplaysController.m)
-  has 'needs = MSBDExt15SwitchDisabled(st);' && has 'if (MSBDispNeedsAerial()) [s setProperty:@NO forKey:@"enabled"];' && has 'aerial ? @MSBD_PAGE_TEXT_AERIAL' && grep -qF 'Extended Display needs the Aerial window engine.' ../common/DisplaysPage.h \
-    && ok "Settings: without Aerial the switches are disabled and one footer line says why" || no "Settings does not say the switch needs Aerial"
-  has 'MSBDispSetValue(@MSBD_TV_SIDE_KEY, @(side));' && has 'BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsAerial();' && has 'BOOL drag = extended15 && connected.count == 1;' \
+  has 'needs = MSBDExt15SwitchDisabled(st);' && has 'if (MSBDispNeedsEngine()) [s setProperty:@NO forKey:@"enabled"];' && has 'engine ? @MSBD_PAGE_TEXT_ENGINE' && grep -qF 'Extended Display needs the Aerial or Zetsu window engine.' ../common/DisplaysPage.h \
+    && ok "Settings: without Aerial or Zetsu the switches are disabled and one footer line says why" || no "Settings does not say which engines the switch needs"
+  has 'MSBDispSetValue(@MSBD_TV_SIDE_KEY, @(side));' && has 'BOOL extended15 = os15 && MSBDispExtendOn() && !MSBDispNeedsEngine();' && has 'BOOL drag = extended15 && connected.count == 1;' \
     && grep -qF 'CFPreferencesCopyValue(CFSTR(MSBD_TV_SIDE_KEY), CFSTR("com.besiktasliseba.macstatusbar")' ../statusbar/Ext15Carry.h && grep -qF 'tv.height / k, gCarrySide, 0.5, corner' ../statusbar/Ext15Carry.h \
     && ok "Settings: Arrangement (Above, Below, Left, Right) is what the pointer's way over goes by" || no "the Arrangement setting does not reach the pointer"
   B=$(cat "$DS")
-  [ "$(grep -c '    DMDispExt15Offer(items, os);' "$DS")" = 1 ] && has '{ NSMutableArray *more = [items mutableCopy]; DMDispExt15Offer(more, os); items = more; }' && has 'initWithTitle:@"Extend to External Display" enabled:(st == 1)' && has 'if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial Window Engine" enabled:NO handler:nil]];' \
-    && ok "the Display menu (the switch off or not counting): Extend to External Display, greyed with its reason without Aerial, in both forms of the menu" || no "the Display menu does not offer the switch or its reason"
+  [ "$(grep -c '    DMDispExt15Offer(items, os);' "$DS")" = 1 ] && has '{ NSMutableArray *more = [items mutableCopy]; DMDispExt15Offer(more, os); items = more; }' && has 'initWithTitle:@"Extend to External Display" enabled:(st == 1)' && has 'if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial or Zetsu Window Engine" enabled:NO handler:nil]];' \
+    && ok "the Display menu (the switch off or not counting): Extend to External Display, greyed with its reason without Aerial or Zetsu, in both forms of the menu" || no "the Display menu does not offer the switch or its reason"
   has 'initWithTitle:@"Full-Screen Apps Fill the Display" enabled:YES' && grep -qF 'title:@"Full-Screen Apps Fill the Display" key:@"extendFullScreen15" on:YES' ../statusbar/macstatusbarprefs/MSBDisplaysController.m \
     && grep -qF 'initWithTitle:@"Move to Display" enabled:activeBundle.length > 0' "$X" && ! grep -qF '"Move to TV"' "$X" && ok "the menus' labels are Settings' words (Fill the Display; Move to Display / Move to iPad)" || no "a menu label differs from Settings' words"
   # -- the build switch: on unless a build turns it off, in every Makefile with code of the desktop
@@ -328,7 +335,10 @@ if [ -z "$E15_M$E15_A$E15_X$E15_D$E15_P" ] && [ -z "$E15_NO_MTF" ]; then
   mtf "the TV screen's traits are set without the idiom" A 's/, \[UITraitCollection traitCollectionWithUserInterfaceIdiom:idiom\]\]/]/'
   mtf "the in-app test channels in a release build" A 's/#if DEBUG\n        MABRegisterFocus\(\);\n#endif\n#if MSBD_EXT15\n/#if MSBD_EXT15\n        MABRegisterFocus();\n/'
   mtf "the TV bar's Minimize acts on the iPad's app" X 's/        if \(DM_EXT15 && MSBExt15IsTVView\(btn\)\) \[items addObject:\[\[DMRow alloc\] initWithTitle:\@"Minimize"[^\n]*\n        else\n//'
-  mtf "the engine state always says Aerial" X 's/    if \(DMActiveEngine\(\) == DMEngineAerial\) return 1;\n    return gAerialGuardWaiting \? 2 : 0;/    return 1;/'
+  mtf "the engine state always says yes" X 's/    if \(DMActiveEngine\(\) == DMEngineAerial \|\| DMActiveEngine\(\) == DMEngineZetsu\) return 1;\n    return gAerialGuardWaiting \? 2 : 0;/    return 1;/'
+  mtf "Zetsu does not count as an engine for it" X 's/ \|\| DMActiveEngine\(\) == DMEngineZetsu\) return 1;/) return 1;/'
+  mtf "Zetsu: the iPad window size goes to the TV" X 's/    if \(\[UIScreen screens\]\.count > 1 && MSBExt15SettingsOnOtherDisplay\(settings\)\) return settings;[^\n]*\n//'
+  mtf "Zetsu: a new iPad window of an app on the TV is shown" X 's/        onTV = YES; w\.hidden = YES;\n/        onTV = YES;\n/'
   mtf "N-B1: SpringBoard -sendEvent: is not hooked in XInstallHooks" E 's/    if \(sb && class_getInstanceMethod\(sb, \@selector\(sendEvent:\)\)\)[^\n]*\n//'
   mtf "N-B2: workspace-open MSBExt15AfterTVMenuOpen trapped inside #if DEBUG" X 's/(    if \(DM_EXT15 && !background && bundleID\.length && \[NSThread isMainThread\]\) MSBExt15AfterTVMenuOpen\(bundleID\);[^\n]*\n)#endif\n#if DEBUG\n/#endif\n#if DEBUG\n$1/'
   mtf "N-B3: TV Edit ignores native iPad window guard (onTV stays NO)" X 's/    if \(tv15\) onTV = YES;\n//'

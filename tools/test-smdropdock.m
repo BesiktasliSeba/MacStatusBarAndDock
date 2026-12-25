@@ -26,6 +26,8 @@ static int gKDockSide;   // (Settings > Dock > Position: 0 at the bottom)
 static int DMDockSideNow(CGSize screen) { return gKDockSide; }
 static BOOL gKSnap; static CGPoint gKSnapAt, gKSnapT; static int gKSnapAsked;
 static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *at) { gKSnapAsked++; gKSnapT = t; if (gKSnap) *at = gKSnapAt; return gKSnap; }
+static void DMSMTileBegan(UIView *card, NSString *key, UIGestureRecognizer *g) { (void)card; (void)key; (void)g; }   // (572: Drag Windows to Screen Edges to Tile, off here as by default -- test-tileplace.sh)
+static BOOL DMSMTileLetGo(UIView *card, NSString *key, UIGestureRecognizer *g, CGRect on, CGPoint centre) { (void)card; (void)key; (void)g; (void)on; (void)centre; return NO; }
 static NSString *gKPlaceKey; static CGPoint gKPlace; static int gKPlaces;
 static BOOL DMSMSetWindowGeometry(NSString *key, CGPoint center, CGSize size) { gKPlaces++; gKPlaceKey = key; gKPlace = center; return YES; }
 static void DMSMSeenLook(BOOL now) { (void)now; }   // (1.9.4: the drop notes where the window is at once -- test-closedplace.sh)

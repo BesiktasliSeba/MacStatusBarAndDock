@@ -88,7 +88,7 @@ check "  ... what the Mac Switcher keeps of the other desktops follows on every 
   "[ \$(moved | grep -c 'DMMSWDockMovedRecords();') = 2 ] && fn 'static void DMMSWDockMovedRecords(void) {' $M | grep -q 'gMSWWinFrame\[b\] = NSStringFromCGRect(t); gMSWDesksDirty = YES;' \
    && fn 'static void DMMSWDockMovedRecords(void) {' $M | grep -q 'CGRect t = alive\[b\] ? alive\[b\].frame : CGRectIsNull(usable) ? f : MSBDDockSideKeepOut(f, usable, MSBDDockKeepMove);' \
    && fn 'static void DMMSWDockMovedRecords(void) {' $M | grep -q 'for (DMNativeWindow \*w in gMSWAwayNatives) DMNativeLayoutOneForDesktop(w, desk);' \
-   && fn 'static void DMNativeLayoutForDesktop(BOOL log) {' ../statusbar/MSBDNativeWindowFinder.m | grep -q 'for (DMNativeWindow \*w in gNativeWindows) DMNativeLayoutOneForDesktop(w, desk);'"
+   && fn 'static void DMNativeLayoutForDesktop(BOOL log) {' ../statusbar/MSBDNativeWindowFinder.m | grep -q 'for (DMNativeWindow \*w in \[gNativeWindows copy\]) .*DMNativeLayoutOneForDesktop(w, desk);'"
 check "the Dock's height as at the bottom asks a host it holds, and with none Apple's height, before its views are looked through (code review 1.8.2, 3: an array of nil)" \
   "fn 'static CGFloat DMDockSideHeightAtBottom(void) {' $D | awk '/UIView \*host = gDockSideHost;/{a=NR} /if \(!host\) return -1.0;/{b=NR} /UIView \*dockView = DMDockSideDockViewIn\(host\);/{c=NR} /arrayWithObject:/{bad=1} END{exit !(a && b == a + 1 && c > b && !bad)}' \
    && ! fn 'static CGFloat DMDockSideHeightAtBottom(void) {' $D | grep -q 'gDockSideHost\.' \

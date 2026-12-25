@@ -7,7 +7,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = MacStatusBarCore
 
-MacStatusBarCore_FILES = MSBDCoreInit.x StatusBar.x MSBDCrashReporter.m MSBDWebAppUnload.m MSBDWebAppDock.m MSBDWebAppHome.m MSBDWebAppLinks.m MSBDDownloadPlace.m MSBDIconZoom.m MSBDSystemUtilities.m MSBDDesktopNotes.m MSBDNativeWindowFinder.m MSBDSystemMenus.m MSBDMacSwitcher.m MSBDDisplayRegistry.m MSBDInputRouter.x MSBDControlCenterToday.x MSBDStageManager.x MSBDStageModel.x MSBDStagePlacement.x MSBDStageDragResize.x MSBDStageDesktops.x MSBDLegacyEngines.x MSBDWindowCore.x MSBDWindowState.x MSBDWindowChrome.x MSBDWindowMinimize.x MSBDForceQuit.x MSBDMenuBar.x MSBDMenuWindow.x MSBDAppMenusHost.x MSBDBarLook.x MSBDBarLayout.x MSBDBarAutoHide.x MSBDMenuBarSize.x MSBDMenuLooks.x ChargeQuiet.x Ext15Desktop.m
+MacStatusBarCore_FILES = MSBDCoreInit.x StatusBar.x MSBDCrashReporter.m MSBDWebAppUnload.m MSBDWebAppDock.m MSBDWebAppHome.m MSBDWebAppLinks.m MSBDDownloadPlace.m MSBDIconZoom.m MSBDGenie.m MSBDTilePlace.m MSBDSystemUtilities.m MSBDDesktopNotes.m MSBDNativeWindowFinder.m MSBDSystemMenus.m MSBDMacSwitcher.m MSBDDisplayRegistry.m MSBDInputRouter.x MSBDControlCenterToday.x MSBDStageManager.x MSBDStageModel.x MSBDStagePlacement.x MSBDStageDragResize.x MSBDStageDesktops.x MSBDLegacyEngines.x MSBDWindowCore.x MSBDWindowState.x MSBDWindowChrome.x MSBDWindowMinimize.x MSBDForceQuit.x MSBDMenuBar.x MSBDMenuWindow.x MSBDAppMenusHost.x MSBDBarLook.x MSBDBarLayout.x MSBDBarAutoHide.x MSBDMenuBarSize.x MSBDMenuLooks.x ChargeQuiet.x Ext15Desktop.m
 ifneq ($(FINALPACKAGE),1)
 MacStatusBarCore_FILES += MSBDDebugTriggers.x
 endif

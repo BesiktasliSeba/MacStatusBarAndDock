@@ -44,16 +44,50 @@ static BOOL LinksPut(LinksFile *f, NSData *data) {   // (over the very file that
 }
 static void LinksClose(LinksFile *f) { if (f->dfd >= 0) close(f->dfd); f->dfd = -1; }
 
-// iPadOS reads Reynard's Info.plist again: this one bundle, as the kind of app TrollStore registered it (System; User when switched in TrollStore).
-static BOOL LinksRegister(NSString *bundle) {
-    BOOL user = NO;
-#if !MSBDWA_MACTEST
+// The kind of app iPadOS lists Reynard as: 1 = User, 0 = System, -1 = not known, or not listed. TrollStore registers it as System; TrollStore Lite does
+// on 17.5 and as User on 16.7.7 (both 2.1.1, measured).
+static int LinksKind(void) {
+#if MSBDWA_MACTEST
+    const char *p = getenv("MSBDWA_TEST_KIND");   // (a file: the stand-in uicache writes it)
+    NSString *k = p ? [NSString stringWithContentsOfFile:@(p) encoding:NSUTF8StringEncoding error:nil] : nil;
+    return k.length ? k.intValue : -1;
+#else
     Class LSAP = gAtStart ? Nil : objc_getClass("LSApplicationProxy");
     id proxy = LSAP ? ((id (*)(id, SEL, id))objc_msgSend)(LSAP, sel_registerName("applicationProxyForIdentifier:"), @kMSBDReynardBundleID) : nil;
-    if ([proxy respondsToSelector:sel_registerName("applicationType")]) user = [((id (*)(id, SEL))objc_msgSend)(proxy, sel_registerName("applicationType")) isEqual:@"User"];
+    if (![proxy respondsToSelector:sel_registerName("isInstalled")] || !((BOOL (*)(id, SEL))objc_msgSend)(proxy, sel_registerName("isInstalled"))) return -1;
+    id type = [proxy respondsToSelector:sel_registerName("applicationType")] ? ((id (*)(id, SEL))objc_msgSend)(proxy, sel_registerName("applicationType")) : nil;
+    return [type isEqual:@"User"] ? 1 : [type isEqual:@"System"] ? 0 : -1;
 #endif
-    int rc = Run(R(@kWAUICache), user ? @[@"-p", bundle] : @[@"-s", @"-p", bundle], 120.0, nil);
-    WLog(@"links: uicache %@ on Reynard, rc %d", user ? @"-p" : @"-s -p", rc);
+}
+// iPadOS reads Reynard's Info.plist again: this one bundle, as System. Of a User app and Safari iPadOS 16 takes Safari (measured 16.7.7), the option
+// would do nothing.
+// SpringBoard refuses an app it holds as System when TrollStore Lite brings it back as User ("Attempt to replace system application with a user
+// application") and drops it: Reynard does not open, and registered as System again it still does not, as long as its folder and file carry the dates
+// SpringBoard has refused. With new dates it opens at once, its data kept (measured 16.7.7, 4 of 4); its icon is back in its place at SpringBoard's
+// next start. So the dates are always new here; only of the very file that was read (LinksPut knows it by its date too).
+static BOOL LinksRegister(LinksFile *f, NSString *bundle) {
+    struct stat now;
+    int fd = f->dfd >= 0 ? openat(f->dfd, "Info.plist", O_RDONLY | O_NOFOLLOW | O_CLOEXEC) : -1;
+    if (fd >= 0 && fstat(fd, &now) == 0 && S_ISREG(now.st_mode) && now.st_ino == f->st.st_ino && now.st_size == f->st.st_size
+        && now.st_mtimespec.tv_sec == f->st.st_mtimespec.tv_sec && now.st_mtimespec.tv_nsec == f->st.st_mtimespec.tv_nsec) {
+        futimens(f->dfd, NULL); futimens(fd, NULL); fstat(fd, &f->st);
+    }
+    if (fd >= 0) close(fd);
+    int rc = Run(R(@kWAUICache), @[@"-s", @"-p", bundle], 120.0, nil);
+    WLog(@"links: uicache -s -p on Reynard, rc %d", rc);
+    return rc == 0;
+}
+// Reynard as TrollStore had it, the option off: System again, or for a `user` app User. SpringBoard takes that only from outside iPadOS's list where it
+// may hold the System app (`held`); not out of the list = not tried, it would be dropped.
+static BOOL LinksBack(LinksFile *f, NSString *bundle, BOOL user, BOOL held) {
+    if (!user) return LinksRegister(f, bundle);
+    if (held || LinksKind() != 1) {
+        int rc = Run(R(@kWAUICache), @[@"-u", bundle], 120.0, nil);
+        WLog(@"links: uicache -u on Reynard, rc %d", rc);
+        if (rc != 0 && LinksKind() >= 0) return NO;   // (not in the list any more, from a run cut short: goes on)
+    }
+    int rc = Run(R(@kWAUICache), @[@"-p", bundle], 120.0, nil);
+    WLog(@"links: uicache -p on Reynard, rc %d", rc);
     return rc == 0;
 }
 static BOOL LinksTrollStore(NSString *bundle) {
@@ -90,13 +124,15 @@ static NSString *LinksApply(LinksFile *f, NSString *b, NSData *now, int tries) {
     BOOL ours = now && [now isEqual:was[@"claims"]];   // (our own file from a run cut short: its saved copy goes on being the undo)
     if (ours) without = was[@"original"];
     if (!with || !without) return @"error: This version of Reynard can't be used for links from other apps.";
+    BOOL user = LinksKind() == 1 || [was[@"user"] boolValue], held = MSBDRLIsOn(was);   // (as TrollStore registered it: what OFF goes back to)
     BOOL there = [with isEqual:now], found = there && (!ours || [was[@"found"] boolValue]);   // (somebody put the claims back before us: taken over)
-    NSMutableDictionary *rec = [@{ @"version": @1, @"on": @YES, @"original": without, @"claims": with, @"tries": @(tries) } mutableCopy];
+    NSMutableDictionary *rec = [@{ @"version": @1, @"on": @YES, @"original": without, @"claims": with, @"tries": @(tries), @"user": @(user) } mutableCopy];
     if (found) rec[@"found"] = @YES;
     if (!LinksRecordWrite(rec)) return @"error: The change could not be saved. Links open as before.";
     if (!there && !LinksPut(f, with)) return @"error: Reynard could not be changed. Links open as before.";
-    if (!LinksRegister(b)) {
-        if (!found) { LinksPut(f, without); LinksRegister(b); }
+    if (!LinksRegister(f, b)) {
+        if (!found) LinksPut(f, without);
+        if (!found || user) LinksBack(f, b, user, held);
         return @"error: iPadOS did not take the change. Links open as before. Try again.";
     }
     rec[@"registered"] = @YES; [rec removeObjectForKey:@"tries"];
@@ -115,7 +151,7 @@ static NSString *LinksOn(void) {
     NSData *now = LinksGet(b, &f);
     NSDictionary *rec = MSBDRLRecordRead(RC(kMSBDReynardLinksFile), geteuid());
     NSString *err = nil;
-    if (!(MSBDRLIsOn(rec) && [rec[@"registered"] boolValue] && [now isEqual:rec[@"claims"]])) {
+    if (!(MSBDRLIsOn(rec) && [rec[@"registered"] boolValue] && [now isEqual:rec[@"claims"]] && LinksKind() != 1)) {
         err = LinksApply(&f, b, now, 0);
         if (err) LinksRecordDrop();
     }
@@ -130,21 +166,34 @@ static NSString *LinksOff(BOOL removal) {
     off[@"on"] = @NO;
     if (!LinksRecordWrite(off)) return @"error: The change could not be saved. Links still open in Reynard.";
     NSString *b = ReynardBundle(NULL), *err = nil;
+    BOOL user = [rec[@"user"] boolValue] || LinksKind() == 1;
     LinksFile f;
     NSData *now = LinksGet(b, &f), *back = nil;
-    if (now && !(removal && [rec[@"found"] boolValue])) {
-        if ([now isEqual:rec[@"claims"]]) back = rec[@"original"];
+    if (now) {
+        if (removal && [rec[@"found"] boolValue]) back = nil;
+        else if ([now isEqual:rec[@"claims"]]) back = rec[@"original"];
         else if ([now isEqual:rec[@"original"]]) back = now;   // (a run cut short: iPadOS told again)
         else if (!removal && MSBDRLClaimsWeb(now)) back = MSBDRLRemove(now);   // (another file since: never the older one, only the two words out)
-        if (back && ((![back isEqual:now] && !LinksPut(&f, back)) || !LinksRegister(b))) {
+        if (!back && user) back = now;   // (a newer file nobody looked at, or a file left as found: a User app again, else SpringBoard has dropped it or drops it at its next update)
+        if (back && ((![back isEqual:now] && !LinksPut(&f, back)) || !LinksBack(&f, b, user, YES))) {
             err = @"error: iPadOS did not take the change. Links may still open in Reynard. Try again.";
-            if (!removal && [now isEqual:rec[@"claims"]]) { LinksPut(&f, now); LinksRegister(b); LinksRecordWrite(rec); }   // (on, as it was)
+            BOOL on = !removal && [now isEqual:rec[@"claims"]];   // (on, as it was)
+            if (on) LinksPut(&f, now);
+            BOOL told = (on || user) && LinksRegister(&f, b);   // (out of the list and not back in it: at least as System)
+            if (on) { NSMutableDictionary *m = [rec mutableCopy]; if (!told) [m removeObjectForKey:@"registered"]; LinksRecordWrite(m); }
         }
     }
     LinksClose(&f);
     if (!err) LinksRecordDrop();
     WLog(@"links: off%@%@", removal ? @" (removal)" : @"", err ? @", but not done" : back ? @", Reynard's file as TrollStore installed it" : @", nothing of ours in Reynard's file");
     return err ?: @"ok";
+}
+// Off by itself with Reynard there: never left as an app SpringBoard has dropped. (Not for a Reynard another installer put there: not ours to register.)
+static NSString *LinksGiveUp(LinksFile *f, NSString *b, NSDictionary *rec, NSData *has, NSString *note) {
+    BOOL ours = [has isEqual:rec[@"claims"]], user = [rec[@"user"] boolValue] || LinksKind() == 1;
+    if (ours) LinksPut(f, rec[@"original"]);
+    if ((ours || user) && !LinksBack(f, b, user, YES) && user) LinksRegister(f, b);
+    return LinksOffBecause(note);
 }
 static NSString *LinksLook(void) {
     NSDictionary *rec = MSBDRLRecordRead(RC(kMSBDReynardLinksFile), geteuid());
@@ -164,7 +213,7 @@ static NSString *LinksLook(void) {
         else { NSMutableDictionary *m = [rec mutableCopy]; m[@"missingSince"] = @(now); LinksRecordWrite(m); line = @"ok waits"; }
     } else if (MSBDRLNeedFor(rec, has, now) == MSBDRLNothing) line = @"ok";
     else if (!LinksTrollStore(b)) line = LinksOffBecause(@"other");
-    else if (!MSBDRLVersionOK(MSBDRLVersionOf(has))) line = LinksOffBecause(@"old");
+    else if (!MSBDRLVersionOK(MSBDRLVersionOf(has))) line = LinksGiveUp(&f, b, rec, has, @"old");
     else {
         int tries = [rec[@"tries"] intValue] + 1;
         BOOL ours = [has isEqual:rec[@"claims"]];   // (our file is there already: a run cut short, or Reynard was away for a moment: only iPadOS to tell)
@@ -172,14 +221,18 @@ static NSString *LinksLook(void) {
         if (!ours) err = LinksApply(&f, b, has, tries);
         else {
             NSMutableDictionary *m = [rec mutableCopy];
+            BOOL told = !rec[@"user"] && [rec[@"registered"] boolValue] && !rec[@"missingSince"] && LinksKind() != 1;   // (an older version's record: only that word)
             [m removeObjectForKey:@"missingSince"]; [m removeObjectForKey:@"tries"];
-            if (LinksRegister(b)) m[@"registered"] = @YES; else { [m removeObjectForKey:@"registered"]; m[@"tries"] = @(tries); err = @"iPadOS did not take it"; }
+            BOOL user = [rec[@"user"] boolValue] || LinksKind() == 1;
+            m[@"user"] = @(user);
+            if (!told) { [m removeObjectForKey:@"registered"]; LinksRecordWrite(m); }   // (before iPadOS is told: a run cut short knows it)
+            if (told || LinksRegister(&f, b)) m[@"registered"] = @YES; else { [m removeObjectForKey:@"registered"]; m[@"tries"] = @(tries); err = @"iPadOS did not take it"; }
             LinksRecordWrite(m);
         }
         if (err) {
             WLog(@"links: try %d: %@", tries, err);
             line = @"ok later";
-            if (tries >= kMSBDReynardLinksTries) { if (ours) LinksPut(&f, rec[@"original"]); line = LinksOffBecause(@"failed"); }
+            if (tries >= kMSBDReynardLinksTries) line = LinksGiveUp(&f, b, rec, has, @"failed");
         }
     }
     LinksClose(&f);

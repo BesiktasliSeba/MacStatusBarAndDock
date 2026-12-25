@@ -31,6 +31,7 @@ typedef struct {
     BOOL stageManagerEngine;  // ... it is Stage Manager: the Windows group keeps only its windows' rows (resize handles, Window Size, Double-Tap a Title
                               //  Bar to), and Resize Handles is offered
     BOOL milkyWayEngine;      // ... it is MilkyWay4: Resize Apps to Fit Windows is offered
+    BOOL zetsuEngine;         // ... it is Zetsu: Displays offers Desktop Icons and Finder Windows, as with Stage Manager (DisplayRows.h MSBDDispDeskEngine)
     BOOL batteryUseOff;       // our Battery Use group (Sleep Guard) is not on Battery Health on this iPad (BatteryHealth.x / BatteryUse.x refused)
     BOOL laTimersListed;      // this iPadOS version is in Live Activities' timers list (LiveActivities.h kMSBDLATimersChecked): else the Activities
                               // page has no Timers row -- a switch that would do nothing (review 1.8.4 P2-L3)
@@ -63,6 +64,8 @@ typedef struct {
 #define kMSBDResizeRowKey   @"flexResizeWindows"  // Resize Apps to Fit Windows (MilkyWay4 only)
 #define kMSBDNewWindowsFillRowID @"NEW_WINDOWS_FILL" // New Windows Open at Fill: the windows an engine opens (none without one, audit 1.8.3 M4)
 #define kMSBDSnapRowID      @"SNAP_EDGES"         // Snap Windows to Edges (1.8.6): an engine's windows (none without one)
+#define kMSBDTileEdgesRowID @"TILE_EDGES"         // Drag Windows to Screen Edges to Tile and its menu bar row (572): every engine's windows, Stage Manager's too (none without one)
+#define kMSBDTileMenuBarRowID @"TILE_MENU_BAR"
 #define kMSBDStripSwipeRowID @"STRIP_SWIPE"       // Recent Apps with Left-Edge Swipe (1.8.4.2): Stage Manager as the engine only
 // ... on iPadOS 16 to 18. 1.8.4.3 had it on 16 only: on 18.5 closing a window while the swipe had the strip out ended in SpringBoard's own assertion
 // (-[SBContinuousExposeAutoLayoutSpace autoLayoutItemForDisplayItem:], from its window-delete layout; A12Z, 10 Nov, z04). Its cause, a strip left
@@ -109,11 +112,12 @@ static inline BOOL MSBDOptPerfBarRowsShown(BOOL barLine, BOOL stockBar) { return
 // Keyboard Button in Status Bar: offered on iPadOS 15 only (KeyboardPillRule.h MSBDKeyboardPillOS), its group and switch left out elsewhere.
 #define kMSBDKeyboardPillKey @"tidyKeyboardPill"
 #define kMSBDKeyboardPillGroupID @"KEYBOARD_PILL_GROUP"
-// Install Anyway in Finder's group on the Desktop page, and its part of that group's footer (its own paragraph, the last one).
+// Install Anyway in Finder's group on the Desktop page, and its part of that group's footer (its own paragraph, the last one): a text of its own in
+// Desktop.plist, added only in a build that offers the row (556: the footer was cut at its English words before).
 #define kMSBDInstallAnywayRowID @"FINDER_INSTALL_ANYWAY"
-static inline NSString *MSBDFinderFooterWithoutInstallAnyway(NSString *footer) {
-    NSRange r = footer ? [footer rangeOfString:@"\n\nInstall Anyway: "] : NSMakeRange(NSNotFound, 0);
-    return r.location == NSNotFound ? footer : [footer substringToIndex:r.location];
+#define kMSBDInstallAnywayTextKey @"installAnywayText"
+static inline NSString *MSBDFinderFooterWithInstallAnyway(NSString *footer, NSString *installAnyway) {
+    return footer.length && installAnyway.length ? [NSString stringWithFormat:@"%@\n\n%@", footer, installAnyway] : footer;
 }
 static inline BOOL MSBDFixViewRowShown(BOOL stockBar, BOOL finder) { return !stockBar && !finder; }
 #define kMSBDLATimersRowKey @MSBD_LA_TIMERS_KEY  // the Activities page's Timers (Live Activities in Menu Bar, 1.8.4)
@@ -177,6 +181,7 @@ static inline BOOL MSBDOwnRowHidden(MSBDOwnPages s, NSString *pane, NSString *gr
     if (s.focus18Failed && ([key isEqualToString:kMSBDMacSwitcherKey] || ([group isEqualToString:kMSBDMacSwitcherGroupID] && ![ident isEqualToString:kMSBDStripSwipeRowID]) || [group isEqualToString:kMSBDWiFiGroupID])) return YES;
     if ([group isEqualToString:kMSBDWindowsGroupID] && ((!s.engineWorks && !MSBDNoEngineKeepsRow(key)) || (s.stageManagerEngine && !MSBDStageManagerKeepsRow(key)))) return YES;
     if (([ident isEqualToString:kMSBDNewWindowsFillRowID] || [ident isEqualToString:kMSBDSnapRowID]) && !s.engineWorks) return YES;   // (every window they size or snap is an engine's: StatusBar.x DMOpeningWindowFrame, DMSnapOff's ends)
+    if (([ident isEqualToString:kMSBDTileEdgesRowID] || [ident isEqualToString:kMSBDTileMenuBarRowID]) && !s.engineWorks) return YES;   // (statusbar/MSBDTilePlace.h)
     if ([ident isEqualToString:kMSBDStripSwipeRowID] && (!s.engineWorks || !s.stageManagerEngine || !MSBDStripSwipeOS([NSProcessInfo processInfo].operatingSystemVersion.majorVersion))) return YES;   // (Stage Manager's own strip: statusbar/StatusBar.x DMSMStripRevealBegin)
     if ([ident isEqualToString:kMSBDRecentStripRowID] && (!s.engineWorks || s.stageManagerEngine || !s.recentStripOS)) return YES;   // (statusbar/RecentStrip.h)
     if ([ident isEqualToString:kMSBDKeepCoveredRowID] && (!s.engineWorks || s.stageManagerEngine)) return YES;   // (every window it keeps in front is an engine's: statusbar/KeepCovered.h; not Stage Manager for now, kDMKeepCoveredOnStageManager says why)

@@ -26,6 +26,11 @@
 #include "CrashBlame.h"
 #include "CauseHide.h"
 
+// The mark up to which the folder's reports count as read (the newest one's time). It never stays in the future (after 1.9.5): with the iPad's date set
+// ahead once, one report raised it, and after the date was put right no report got its card until that day came. `news`: how long a report is news, s.
+static inline double MSBDCrashMarkNow(double mark, double now, double news) { return mark > now + 1.0 ? now - news : mark; }
+static inline double MSBDCrashMarkRaised(double mark, double fileTime, double now) { return fileTime > mark && fileTime <= now + 1.0 ? fileTime : mark; }
+
 extern bool _dyld_shared_cache_contains_path(const char *path) __attribute__((weak_import));
 
 #define MSBD_CRASH_REP_PREF_KEY      "crashReporterEnabled"

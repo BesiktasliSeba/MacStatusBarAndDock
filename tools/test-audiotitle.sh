@@ -27,15 +27,15 @@ sites() {   # $1 = the MSBDSystemMenus.m to check; prints one line per failed ch
   sc "the pace is the shared rule, fed the trusted notification, the last answer, the title and an open menu" \
     "printf '%s\n' \"\$B\" | grep -qF 'double every = MSBDAudioNextRead(gDMAudioEvents, gDMAudioLastFlag, gDMAudioLastListed, gAudioTabShown, gOverlay != nil);'"
   sc "  ... and it decides when the next question goes (a notification or the screen coming on still asks at once; one question at a time)" \
-    "printf '%s\n' \"\$B\" | grep -qF 'if ((now - lastCheck < every && !gDMAudioCheckNow) || asking) return;' && ! grep -qF 'now - lastCheck < 1.0' $S"
+    "printf '%s\n' \"\$B\" | grep -qF 'if ((now - lastCheck < every - MSBD_IDLE_SLACK && !gDMAudioCheckNow) || asking) return;' && ! grep -qF 'now - lastCheck < 1.0' $S"
   sc "  ... the last answer is kept for the next pace, right where the title is decided" \
     "grep -A1 -F 'playing = MSBDAudioTitlePlaying(flag, listed);' $S | grep -qF 'gDMAudioLastFlag = flag; gDMAudioLastListed = listed;'"
   sc "  ... nothing playing is known before the first answer (the pace starts at once a second)" \
     "grep -qF 'static int gDMAudioLastFlag = -1;' $S && grep -qF 'static long gDMAudioLastListed = -1;' $S && grep -qF 'static BOOL gDMAudioEvents = NO;' $S"
   sc "  ... the notification's name is read from Celestial (never a guessed string), and only observed: the controller's subscription list is never set (no setAttribute:forKey: at all; the debug audiosessions only reads it)" \
     "grep -qF 'DMCCTFrameworkString(cel, \"AVSystemController_SomeSessionIsPlayingDidChangeNotification\");' $S && ! grep -q 'setAttribute:[^;]*forKey:' $S"
-  sc "  ... the notification only asks for the next tick: it records its time and sets the ask-now flag, nothing is read in it" \
-    "grep -qF 'void (^ask)(NSNotification *) = ^(NSNotification *n) { gDMAudioEventAt = CACurrentMediaTime(); gDMAudioCheckNow = YES; };' $S"
+  sc "  ... the notification only asks for the next tick: it records its time, sets the ask-now flag and has a tick at rest come now (1.9.5.2), nothing is read in it" \
+    "grep -qF 'void (^ask)(NSNotification *) = ^(NSNotification *n) { gDMAudioEventAt = CACurrentMediaTime(); gDMAudioCheckNow = YES; MSBDIdleWakeAll(); };' $S"
   sc "  ... trusted only when the play-state name was found; watched once the controller is there" \
     "grep -qF 'gDMAudioEvents = playing.length > 0;' $S && printf '%s\n' \"\$B\" | grep -qF 'if (controller) DMAudioWatchEvents();'"
   sc "  ... a start a quiet-pace read finds with no notification (up to 1 s late) = not trusted again until the respring" \
@@ -50,7 +50,7 @@ mut() {   # $1 = name, $2 = python replace (old), $3 = new
   python3 -I -c 'import sys; s=open(sys.argv[1]).read(); assert s.count(sys.argv[2])>=1, "mutant anchor missing: "+sys.argv[4]; open(sys.argv[3],"w").write(s.replace(sys.argv[2],sys.argv[5],1))' ../statusbar/MSBDSystemMenus.m "$2" "$W/m.x" "$1" "$3" || { echo "FAIL  mutant $1: anchor missing"; fails=1; return; }
   if sites "$W/m.x" >/dev/null; then echo "FAIL  mutant $1 passed the site checks"; fails=1; else echo "PASS  mutant $1 is caught"; fi
 }
-mut old1hz 'now - lastCheck < every && !gDMAudioCheckNow' 'now - lastCheck < 1.0 && !gDMAudioCheckNow'
+mut old1hz 'now - lastCheck < every - MSBD_IDLE_SLACK && !gDMAudioCheckNow' 'now - lastCheck < 1.0 && !gDMAudioCheckNow'
 mut nomenu 'gAudioTabShown, gOverlay != nil);' 'gAudioTabShown, 0);'
 mut noshown 'gDMAudioLastListed, gAudioTabShown, gOverlay' 'gDMAudioLastListed, 0, gOverlay'
 mut nokeep 'gDMAudioLastFlag = flag; gDMAudioLastListed = listed;' ''

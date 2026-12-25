@@ -300,6 +300,7 @@ MSBD_INTERNAL id MSBDMSWCore_DMSMJoinAttributesOn(NSString *key, id frontAttrs, 
 MSBD_INTERNAL void MSBDMSWCore_DMSMDismissOtherFullScreen(id stage, NSString *keep) { DMSMDismissOtherFullScreen(stage, keep); }
 MSBD_INTERNAL long MSBDMSWCore_DMSMPolicyOf(id attrs) { return DMSMPolicyOf(attrs); }
 MSBD_INTERNAL BOOL MSBDMSWCore_DMSMAttrsFullScreen(id attrs) { return DMSMAttrsFullScreen(attrs); }
+MSBD_INTERNAL CGRect MSBDMSWCore_DMSMWindowFrameOfAttrs(id attrs, CGSize scr) { return DMSMWindowFrameOfAttrs(attrs, scr); }
 MSBD_INTERNAL void MSBDMSWCore_DMSMBringToFront(NSString *key) { DMSMBringToFront(key); }
 MSBD_INTERNAL __typeof__(gSMCards) *MSBDMSWCore_gSMCards_ref(void) { return &gSMCards; }
 MSBD_INTERNAL UIView *MSBDMSWCore_DMSMCardFor(NSString *key) { return DMSMCardFor(key); }

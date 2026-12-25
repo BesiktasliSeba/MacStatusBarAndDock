@@ -62,6 +62,7 @@ static inline int MSBDSGLiveOther(const char *type, long level, int ownerGone, i
     return 1;
 }
 
+#define MSBD_SG_WHY_OFF "Sleep Guard is off"   // (a reason in the state file, which Settings knows again: English, never shown as it is)
 typedef enum { kMSBDSGNothing = 0, kMSBDSGWait, kMSBDSGClear, kMSBDSGBlocked } MSBDSGAction;
 // What to do now. stuckSince: when the guard first saw stuck assertions (0: none now). liveOthers: live keep-awake assertions a restart would
 // cut off (MSBDSGLiveOther). lastClear: the last clear (0: never). clearsToday: clears in the last 24 h; oldestClear: the first of them (0:
@@ -74,7 +75,7 @@ static inline MSBDSGAction MSBDSGDecide(double stuckSince, double now, int scree
     const char *w = ""; double again = 0;
     MSBDSGAction a;
     if (stuckSince <= 0) { a = kMSBDSGNothing; w = "nothing stuck"; }
-    else if (!guardOn) { a = kMSBDSGBlocked; w = "Sleep Guard is off"; }
+    else if (!guardOn) { a = kMSBDSGBlocked; w = MSBD_SG_WHY_OFF; }
     else if (now - stuckSince < kMSBDSGConfirmSeconds) { a = kMSBDSGWait; w = "seen less than a minute ago"; again = stuckSince + kMSBDSGConfirmSeconds + 2 - now; }
     else if (!screenOff) { a = kMSBDSGWait; w = "the screen is on"; }
     else if (liveOthers > 0) { a = kMSBDSGWait; w = "something else keeps the iPad awake"; again = kMSBDSGLiveRetrySeconds; }

@@ -61,6 +61,11 @@ static inline int MSBDOpenRequesterIsBackground(const char *name) {
 static inline int MSBDSBOpenToWindow(int background, int ourFullScreen, int locked, int hasWindow, int windowable) {
     return !background && !ourFullScreen && !locked && (hasWindow || windowable);
 }
+// A launch asked for on another display (an extended display, iPadOS 16 to 18: its Dock, its App Library, Spotlight or a link there). The
+// window engines lay their windows out on the iPad, so the app opens there as iPadOS opens it (on 16.6 a centred window of iPadOS's own); until 1.9.5.2 it
+// came up on the iPad, in a window (458). An app that has a window brings that one forward wherever it was asked for, as a click in a Mac's Dock does. No window engine
+// (Stage Manager has its own way, DMSMAddToStage), the iPad's own display: as before.
+static inline int MSBDLaunchStaysOnItsDisplay(int windowEngine, int otherDisplay, int hasWindow) { return windowEngine && otherDisplay && !hasWindow; }
 // When an open request that became the window launch is answered. iPadOS gives the requester the app's process with our "no error"
 // (FBSystemService's -openApplication:...: FBProcessManager's processesForBundleIdentifier:, its first one; read on 15.6.1 and 18.5), and an answer
 // without a process is a NO for it (LSApplicationWorkspace's openApplicationWithBundleID:): answered before the app had started, any app that opens

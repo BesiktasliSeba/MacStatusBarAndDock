@@ -459,7 +459,7 @@ static void SIMeasureOnce(void) {
     if (haveJB) {
         NSString *jn = SIJailbreakName(jb);
         jbRow = row(SIRowID(@"jailbreak"), kMSBDSIJailbreak, @"Jailbreak",
-                    jn ? [NSString stringWithFormat:@"Files of %@ and its command-line tools", jn] : @"Files of the jailbreak and its command-line tools", nil, 1);
+                    jn ? [NSString stringWithFormat:@MSBD_SI_JAILBREAK_INFO, jn] : @"Files of the jailbreak and its command-line tools", nil, 1);
         char p[PATH_MAX];
         int tw = row(SIRowID(@"tweaks"), kMSBDSITweaks, @"Tweaks", @"Tweaks with their settings and resources", nil, 1);
         for (int i = 0; kMSBDSITweakDirs[i]; i++) {   // ("/var/jb/..." -> the resolved folder; a link is never followed)
@@ -510,7 +510,7 @@ static void SIMeasureOnce(void) {
                 if (named) { bucket(p, row(SIRowID([@"named." stringByAppendingString:SIIDPart(named)]), kMSBDSINamed, named, @"Files kept together under this name", nil, 1)); continue; }
                 NSDictionary *a = SIAppForFolder(@(de->d_name), apps);
                 if (a) bucket(p, row(SIRowID([@"app." stringByAppendingString:a[@"bid"]]), kMSBDSIAppFolder, a[@"name"],
-                                     [NSString stringWithFormat:@"Data of %@ kept outside the app", a[@"name"]], a[@"bid"], 1));
+                                     [NSString stringWithFormat:@MSBD_SI_APPDATA_INFO, a[@"name"]], a[@"bid"], 1));
             }
             closedir(d);
         }
@@ -544,7 +544,7 @@ static void SIMeasureOnce(void) {
             if (MSBDSIMediaIsApple(de->d_name) || !SIIsDir(p, &st) || st.st_dev != vst.st_dev) continue;
             NSDictionary *a = SIAppForFolder(@(de->d_name), apps);
             if (a) bucket(p, row(SIRowID([@"app." stringByAppendingString:a[@"bid"]]), kMSBDSIAppFolder, a[@"name"],
-                                 [NSString stringWithFormat:@"Data of %@ kept outside the app", a[@"name"]], a[@"bid"], 0));
+                                 [NSString stringWithFormat:@MSBD_SI_APPDATA_INFO, a[@"name"]], a[@"bid"], 0));
         }
         if (d) closedir(d);
         char mnt[PATH_MAX]; snprintf(mnt, sizeof mnt, SI_TEST_ROOT "/private%s", kMSBDSIMacOSParent);
@@ -561,7 +561,7 @@ static void SIMeasureOnce(void) {
             if (![pn isKindOfClass:NSString.class] || !([pn isEqualToString:@"macOS"] || [pn isEqualToString:@"Mac OS X"])) continue;
             if (![pvs isKindOfClass:NSString.class]) pvs = @"";
             bucket(p, row(SIRowID([NSString stringWithFormat:@"macos.%d", nmac++]), kMSBDSIMacOS, @"macOS (for Mac apps)",
-                          pvs.length ? [NSString stringWithFormat:@"macOS %@ system files used to run Mac apps", pvs] : @"macOS system files used to run Mac apps", nil, 0));
+                          pvs.length ? [NSString stringWithFormat:@MSBD_SI_MACOS_INFO, pvs] : @"macOS system files used to run Mac apps", nil, 0));
         }
         if (d) closedir(d);
         for (int i = nOut; i < nb && !ws.incomplete; i++) SIWalk(b[i].path, b + i, 1, -1, bytes, &ws);

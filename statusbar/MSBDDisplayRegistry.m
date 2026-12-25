@@ -60,6 +60,7 @@ static void DMBarFrontInUseKeysBack(NSString *acted, int left);
 static id DMBarFrontInUseStage(id first, int *way);
 static id DMBarFrontInUseIdentity(void);
 static void DMBarFrontMinimize(NSString *key);
+static BOOL DMBarFrontTVFills(UIScreen *tv);
 static NSString *DMBarFrontsSig(void);
 static void DMBarFrontForget(void);
 static BOOL DMDispPanelEscape(NSSet<UIPress *> *presses);   // (DisplaySettings.h: Esc on the TV's Display Settings panel, 1.8.7)
@@ -559,6 +560,7 @@ static void DMMoreSpaceInit(void) {
 //  - The crash map: this file and the DMDisp... functions are Display Settings' (tools/crashmap-rules.txt). With its switch off the menu shows only
 //    "External Display" and Extended / Mirroring from public calls: no display key, registry, mode or CADisplay read (DMDispMenuOpenPlain).
 #include "../common/DisplayRows.h"
+#include "../common/IdlePulse.h"   // (once a second by the clock, not by counting ticks: MSBDIdleEvery)
 #include "../common/DisplayRowStore.h"
 
 @class DMDispSettingsView;
@@ -592,6 +594,11 @@ static NSString *DMDispModeText(NSString *display, NSDictionary *info) {
     unsigned long w = DMDispGetUnsigned(mode, "width"), h = DMDispGetUnsigned(mode, "height");
     return w && h ? [NSString stringWithFormat:@"%lu x %lu", w, h] : @"";
 }
+// The line under its name: "65-inch, 3840 x 2160" (DisplayRowStore.h MSBDDispStoreTold), its mode read now where the registry has none.
+static NSString *DMDispLineText(NSString *display, NSDictionary *info) {
+    NSString *line = MSBDDispStoreLine(MSBDDispStoreAll(), display), *mode = MSBDDispStoreMode(info) ? @"" : DMDispModeText(display, info);
+    return !line.length ? mode : mode.length ? [NSString stringWithFormat:@"%@, %@", line, mode] : line;
+}
 // What a display has now, for the rows' "shown when" (DisplayRows.h).
 static MSBDDispCtx DMDispCtxFor(NSString *display) {
     MSBDDispCtx c;
@@ -601,6 +608,7 @@ static MSBDDispCtx DMDispCtxFor(NSString *display) {
     BOOL dockLoaded = NO; (void)DMDockAutoHideLive(&dockLoaded);
     c.ourDock = MSBDDispStoreOurDock(dockLoaded);   // (the Dock part loaded and its own switch on: as Settings' page reads it, DisplayRowStore.h)
     c.smEngine = DMSMEngine();
+    c.deskEngine = MSBDDispDeskEngine(c.osMajor, c.smEngine, DMActiveEngine() == DMEngineZetsu);
     c.finder = gFinderOn;
     NSDictionary *all = MSBDDispStoreAll();
     c.scales = (int)MSBDDispStoreScaleChoices(all, MSBDDispStoreInfo(all, display), NULL).count;   // (More Space, commit 13: a choice only where iPadOS lists 2+)
@@ -616,8 +624,8 @@ static BOOL DMDispMenuWanted(void) { return !gStockBar && DMDispScreens().count 
 // on Display crashed again in the same reads, so the whole tweak went off). "External Display", and whether SpringBoard has a desktop on another
 // screen (a window scene of its own there: Extended) or none (Mirroring).
 #if MSBD_EXT15
-// iPadOS 15, the TV desktop not armed (its switch off, or the window engine is not Aerial): the Display menu still has the switch, as Settings has it.
-// "Extend to External Display" turns it on with the Aerial engine; with another engine (or windowing off) the row is greyed and the row under it says why
+// iPadOS 15, the TV desktop not armed (its switch off, or the window engine is neither Aerial nor Zetsu): the Display menu still has the switch, as Settings has it.
+// "Extend to External Display" turns it on with Aerial or Zetsu; with another engine (or windowing off) the row is greyed and the row under it says why
 // (Settings: the switch disabled, the same reason in its footer). Pure (tools/test-ext15r3.sh): 0 = no row (not iPadOS 15), 1 = the row, 2 = greyed with
 // the reason, 3 = greyed (the engine is not decided yet: a SpringBoard's first seconds).
 static int DMDispExt15OfferState(int os, int engineState) { return os != 15 ? 0 : engineState == 1 ? 1 : engineState == 0 ? 2 : 3; }
@@ -626,7 +634,7 @@ static void DMDispExt15Offer(NSMutableArray *items, int os) {
     if (!st) return;
     [items addObject:[NSNull null]];
     [items addObject:[[DMRow alloc] initWithTitle:@"Extend to External Display" enabled:(st == 1) handler:DMCloseThen(^{ MSBExt15SetPref(@"extendDisplay15", YES); })]];
-    if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial Window Engine" enabled:NO handler:nil]];
+    if (st == 2) [items addObject:[[DMRow alloc] initWithTitle:@"Needs the Aerial or Zetsu Window Engine" enabled:NO handler:nil]];
 }
 #endif
 static void DMDispMenuOpenPlain(UIButton *btn, int os, BOOL onTV) {
@@ -653,14 +661,18 @@ static void DMDispMenuOpenPlain(UIButton *btn, int os, BOOL onTV) {
 // page that has the switch. With the switch off this menu is never built: the menu below is the usual one.
 static void DMDispMenuOpenExt15(UIButton *btn) {
     NSMutableArray *items = [NSMutableArray array];
-    NSString *line = @"External Display";
+    NSString *line = @"External Display", *size = @"", *display = gDMDispLayerOn ? DMDispMenuDisplayOf(btn) : nil;
     for (UIScreen *sc in [UIScreen screens]) if (sc != [UIScreen mainScreen]) {
         CGSize px = sc.currentMode ? sc.currentMode.size : sc.nativeBounds.size;
-        line = [NSString stringWithFormat:@"External Display  %.0f x %.0f", px.width, px.height];
+        size = [NSString stringWithFormat:@"%.0f x %.0f", px.width, px.height];
         break;
     }
+    BOOL named = display && MSBDDispStoreInfo(MSBDDispStoreAll(), display);   // (remembered: its name, the user's own too, as in the other Display menu, its picture size under it)
+    if (named) line = MSBDDispStoreName(MSBDDispStoreAll(), display);
+    else if (size.length) line = [NSString stringWithFormat:@"%@  %@", line, size];
     BOOL ext = MSBExt15DisplayExtended(), onTVBar = MSBExt15IsTVView(btn);
     [items addObject:[[DMRow alloc] initWithTitle:line enabled:NO handler:nil]];
+    if (named && size.length) [items addObject:[[DMRow alloc] initWithTitle:size enabled:NO handler:nil]];
     [items addObject:[NSNull null]];
     DMRow *extRow = [[DMRow alloc] initWithTitle:@"Extend to External Display" enabled:YES handler:DMCloseThen(^{ MSBExt15SetPref(@"extendDisplay15", YES); })];
     extRow.checked = ext; [items addObject:extRow];
@@ -710,11 +722,12 @@ __attribute__((noinline)) static void DMDispMenuOpen(UIButton *btn) {
     if (!gDMDispLayerOn) { DMDispMenuOpenPlain(btn, os, onTV); return; }   // (the switch off: no key, registry or mode read)
     NSString *display = DMDispMenuDisplayOf(btn);
     NSDictionary *info = MSBDDispStoreInfo(MSBDDispStoreAll(), display);
-    NSString *mode = DMDispModeText(display, info);
-    NSString *line = mode.length ? [NSString stringWithFormat:@"%@  %@", MSBDDispStoreName(info), mode] : MSBDDispStoreName(info);
+    NSString *mode = DMDispLineText(display, info);
+    NSString *line = MSBDDispStoreName(MSBDDispStoreAll(), display);
     BOOL extended = os >= 16 && DMDispIsDesktop(display);
     NSMutableArray *items = [NSMutableArray array];
     [items addObject:[[DMRow alloc] initWithTitle:line enabled:NO handler:nil]];
+    if (mode.length) [items addObject:[[DMRow alloc] initWithTitle:mode enabled:NO handler:nil]];   // (a row of its own: beside the name the menu cut it off)
     [items addObject:[[DMRow alloc] initWithTitle:(extended ? @"Extended Display" : @"Mirroring the iPad") enabled:NO handler:nil]];
     int scaleNow = 0;
     NSArray<NSArray *> *scales = extended ? MSBDDispStoreScaleChoices(MSBDDispStoreAll(), info, &scaleNow) : @[];
@@ -886,8 +899,8 @@ static UILabel *DMDispLabel(NSString *t, UIFont *f, UIColor *c) {
     BOOL layerOn = MSBDDispStoreLayerOn(all), connected = [MSBDDispStoreConnected(all) containsObject:_display];
     NSDictionary *info = MSBDDispStoreInfo(all, _display);
     MSBDDispCtx ctx = DMDispCtxFor(_display);
-    [_stack addArrangedSubview:DMDispLabel(MSBDDispStoreName(info), [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold], [UIColor labelColor])];
-    NSString *mode = DMDispModeText(_display, info);
+    [_stack addArrangedSubview:DMDispLabel(MSBDDispStoreName(all, _display), [UIFont systemFontOfSize:17 weight:UIFontWeightSemibold], [UIColor labelColor])];
+    NSString *mode = DMDispLineText(_display, info);
     if (mode.length) [_stack addArrangedSubview:DMDispLabel(mode, [UIFont systemFontOfSize:12], [UIColor secondaryLabelColor])];
     [_stack addArrangedSubview:[self dm_gap:6]];
     NSString *top = @(MSBDDispTopText(layerOn, connected, ctx.extended));   // (a display gone says so, not the mirror's words: DisplayRows.h)
@@ -1857,10 +1870,10 @@ static BOOL DMExtDisplayConnected(void) {
 }
 static void DMCheckExtDisplayNotice(void) {
     static int state = 0;   // 0 not looked at yet, 1 not shown yet, 2 done (shown before, or not for this iPad)
-    static int n = 0;
+    static double looked = -1.0;
     BOOL forced = gExtNoticeForce;
     if (gExtNoticeWindow || (state == 2 && !forced)) return;
-    if (++n % 4 && !forced) return;   // (once a second)
+    if (!MSBDIdleEvery(&looked, CACurrentMediaTime(), 0.85) && !forced) return;   // (once a second)
     if (state == 0) {
         if ([NSProcessInfo processInfo].operatingSystemVersion.majorVersion < 16 || DMWelcomePref(CFSTR("extDisplayNoticeShown"))) { state = 2; if (!forced) return; }
         else state = 1;
@@ -1886,7 +1899,7 @@ static void DMCheckExtDisplayNotice(void) {
     UIWindow *w = MSBDMakeAlertWindow(UIWindowLevelAlert + 10.0); DMSnapInvalidate();   // (marked: other alerts of ours wait for it; on the iPad)
     gExtNoticeWindow = w;
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"External Display"
-        message:[NSString stringWithFormat:@"To use windowed apps on this display, open them from its App Library. Apps opened from the Dock or Spotlight open on the iPad, and windows can't be moved between displays yet. For apps anywhere on this display, turn off Enable Windowing in %@ and use Stage Manager.", MSBDWindowsSettingsPath()]   // (1.6.0: Enable Windowing is on the Windows & Multitasking page)
+        message:[NSString stringWithFormat:@"Apps you open on this display open there, where iPadOS places them. Windows stay on the iPad, and an app that has a window there comes forward there. For windows you arrange yourself on this display too, turn off Enable Windowing in %@ and use Stage Manager.", MSBDWindowsSettingsPath()]   // (1.6.0: Enable Windowing is on the Windows & Multitasking page)
         preferredStyle:UIAlertControllerStyleAlert];
     void (^close)(NSString *) = ^(NSString *how) {
         if (!gExtNoticeWindow) return;
@@ -1930,6 +1943,7 @@ static int DMBarFrontToday(SBApplication **app, BOOL *noLights, BOOL *native) {
 // (the layout asks it for every copy, the tick for the bars' signature: CR8); dropped with it (DMSnapForgetSMFront, our own model changes).
 static __weak UIScreen *gDMSnapBarScreen[2];
 static BOOL gDMSnapBarKnown[2], gDMSnapBarRead[2];
+static BOOL gDMSnapBarGoing[2];   // (as last read: a transition was on its way there)
 static long long gDMSnapBarEnv[2];
 static id gDMSnapBarStage[2];
 static void DMBarFrontForget(void) { for (int i = 0; i < 2; i++) { gDMSnapBarKnown[i] = NO; gDMSnapBarStage[i] = nil; } }
@@ -1953,6 +1967,7 @@ static BOOL DMBarFrontSwitcherOn(UIScreen *screen, long long *env, id *stage) {
             }
         } @catch (NSException *x) { read = NO; e = 0; st = nil; }
     }
+    gDMSnapBarGoing[i] = read && !settled;
     if (read && st) {
         BOOL inModel = NO;
         for (id al in DMSMRecentStages()) if (al == st || [al isEqual:st]) { st = al; inModel = YES; break; }
@@ -2007,10 +2022,10 @@ __attribute__((noinline)) static int DMBarFrontOn(UIScreen *tv, SBApplication **
     int way = MSBDBarFrontWay(YES, onTV, activeHere, sm, read, env, shows, activeInShown);
     if (way == kMSBDBarFrontNone) return way;
     if (way == kMSBDBarFrontActive && !onTV) return DMBarFrontToday(app, noLights, native);   // (the iPad in use: 1.8.8's answer)
-    if (!sm) {   // (the other engines: the app that display shows; lights only where they act on it -- never a TV's, their windows are the iPad's)
+    if (!sm) {   // (the other engines: the app that display shows; lights only where they act on it -- a TV's with Zetsu, DMBarFrontTVLight, else never: their windows are the iPad's)
         SBApplication *a = way == kMSBDBarFrontActive ? activeApp : (way == kMSBDBarFrontShown ? DMAppForBundle(DMSMKeyBundle(DMSMNewestKeyIn(shown))) : nil);
         if (way == kMSBDBarFrontRecent) { BOOL n = NO; (void)DMBarFrontToday(&a, noLights, &n); }   // (that display unread: 1.8.8's name)
-        *app = a; *noLights = !MSBDBarLightsFor(way, onTV, NO, NO);
+        *app = a; *noLights = !MSBDBarLightsFor(way, onTV, way != kMSBDBarFrontRecent && DMBarFrontTVFills(tv), NO);
         return way;
     }
     id stage = shown;
@@ -2112,6 +2127,66 @@ static void DMBarFrontLightTap(NSInteger which, NSString *key) {
     DMBarFrontInUseBarAction(key);   // (B81: the transition it asks there does not make that display the one in use)
     if (which == 2 ? DMSMToggleZoom(key) : (which == 0 ? DMSMRedLight(key) : DMSMWindowAction(key, @"removeFromSet"))) return;
     if (which == 0) DMForceQuitBundle(DMSMKeyBundle(key));
+}
+// An extended display with Zetsu, iPadOS 16 to 18 (1.9.5.2; iPadOS 15's desktop there is ours, with lights of its own: tv is nil). An app opened there
+// stands in a window of iPadOS's own, without lights (seen on 16.6). DMLightAction and DMMinimize act on the active app and on the iPad's Home, so that display's bar had
+// no lights, and its Minimize was greyed or sent the iPad Home. Both act on the app that bar names, wherever the user works: red quits it, as every red
+// light; yellow takes that display to its empty desktop, the app runs on and its Dock icon there brings it back. Green would be the way into a window:
+// none of Zetsu's opens on that display for it, so it is greyed (MSBDBarLayout.x), and so are the Window menu's layouts, which would take the app to the
+// iPad. (A Zetsu window made while SpringBoard's own key window is on that display can come up there, laid out by the iPad's measures.)
+static BOOL DMBarFrontTVFills(UIScreen *tv) {
+    return tv != nil && DMActiveEngine() == DMEngineZetsu;
+}
+MSBD_INTERNAL BOOL MSBDMSW_DMMSWSMRequestEmpty(id identity, NSString *why);   // (MSBDMacSwitcher.h: a transition on that display only, no engine's)
+MSBD_INTERNAL BOOL *MSBDMSW_gMSWSMEmptyTaken_ref(void);
+static BOOL DMBarFrontTVEmpty(UIScreen *tv, NSString *why) {   // (taken: also when NO came back because another transition runs first and ours is still to come)
+    return MSBDMSW_DMMSWSMRequestEmpty(DMSMIdentityOfScreen(tv), why) || *MSBDMSW_gMSWSMEmptyTaken_ref();
+}
+static BOOL DMBarFrontTVLight(UIScreen *tv, NSInteger which) {   // (NO: not such a display, the caller's own way)
+    if (!DMBarFrontTVFills(tv)) return NO;
+    SBApplication *app = nil; NSString *key = nil; BOOL noLights = NO, native = NO;
+    (void)DMBarFrontOn(tv, &app, &key, &noLights, &native);
+    NSString *bundle = [app bundleIdentifier];
+    if (!bundle.length || noLights || DMGARefuses(@"traffic light")) return YES;   // (nothing there any more: never the iPad's app instead)
+    DMLog([NSString stringWithFormat:@"[lights] tap %ld on the extended display's bar: %@", (long)which, bundle]);
+    if (which == 0) DMForceQuitBundle(bundle);
+    else if (which == 1 && !DMBarFrontTVEmpty(tv, [bundle stringByAppendingString:@" minimized"])) DMLog(@"[lights] its empty desktop was not taken: the app stays");
+    return YES;
+}
+// Its quit, whichever way it was asked for (the red light, Quit, the Dock's menu, Command-Q): DMForceQuitBundle takes the app's stage out of SpringBoard's
+// switcher at once. Out of a stage still on screen on such a display that left the wallpaper alone there, without menu bar and Dock, and a transition
+// begun from that state raised inside SpringBoard and held every later launch (iPadOS 18.5 with Stage Manager, 1.8.8.2 B86). So that display goes to its
+// empty desktop first, and the caller goes on (then) once the app is off it and SpringBoard's transition is over, after 4 s at the latest. NO: the app is
+// not on such a display: the caller goes on at once, as before. How it ended:
+//   kMSBDTVLeft   off that display (or the display was unplugged): the quit;
+//   kMSBDTVBack   it was off and is there again, opened meanwhile: that open came last, nothing is quit;
+//   kMSBDTVStays  never seen off it, or that desktop was not taken: its process may end, its stage, still on screen, is not to be taken out.
+static NSMutableSet<NSString *> *gDMTVLeaving;   // (the apps on their way off that display: two can be, one quit right after the other)
+static void DMBarFrontTVLeaveStep(__weak UIScreen *tv, NSString *bundle, void (^then)(int how), int left, BOOL off) {   // (off: it was seen off it)
+    UIScreen *s = tv; long long env = 0; id shown = nil;
+    if (s && ![DMDispScreens() containsObject:s]) s = nil;   // (unplugged meanwhile)
+    BOOL read = s && DMBarFrontSwitcherOn(s, &env, &shown), there = read && env == 3 && DMBarFrontStageHas(shown, bundle);
+    BOOL busy = (s && gDMSnapBarGoing[1]) || DMCall(DMCall(objc_getClass("SBMainWorkspace"), @"sharedInstance"), @"currentTransaction") != nil;
+    if (!there && (read || !s)) off = YES;
+    BOOL again = there && off && !busy;
+    if (left > 0 && !again && (there || busy || !off)) { dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMBarFrontTVLeaveStep(tv, bundle, then, left - 1, off); }); return; }
+    int how = !off ? kMSBDTVStays : (there ? kMSBDTVBack : kMSBDTVLeft);
+    DMLog([NSString stringWithFormat:@"[lights] %@ %@", bundle, how == kMSBDTVLeft ? @"left the extended display: its quit runs" : (how == kMSBDTVBack ? @"was opened on the extended display again: not quit" : @"did not leave the extended display: only its process ends")]);
+    [gDMTVLeaving removeObject:bundle];
+    then(how);
+}
+static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) {
+    UIScreen *tv = DMBarFrontTV();
+    if (!bundle.length || !then || !DMBarFrontTVFills(tv)) return NO;
+    if ([gDMTVLeaving containsObject:bundle]) return YES;   // (asked again meanwhile: one quit)
+    long long env = 0; id shown = nil;
+    if (!DMBarFrontSwitcherOn(tv, &env, &shown) || env != 3 || !DMBarFrontStageHas(shown, bundle)) return NO;
+    __weak UIScreen *weakTV = tv; NSString *b = [bundle copy]; void (^t)(int) = [then copy];
+    if (!DMBarFrontTVEmpty(tv, [bundle stringByAppendingString:@" quits"])) { dispatch_async(dispatch_get_main_queue(), ^{ t(kMSBDTVStays); }); return YES; }   // (refused: it stays on screen there)
+    if (!gDMTVLeaving) gDMTVLeaving = [NSMutableSet set];
+    [gDMTVLeaving addObject:b];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMBarFrontTVLeaveStep(weakTV, b, t, 40, NO); });
+    return YES;
 }
 static void DMBarFrontMinimize(NSString *key) {   // (the App menu's Minimize from another display's bar: its own window)
     DMBarFrontInUseBarAction(key);   // (B81: as the lights above)
@@ -2317,6 +2392,9 @@ MSBD_INTERNAL id MSBDDisp_DMBarFrontInUseStage(id first, int *way) { return DMBa
 MSBD_INTERNAL void MSBDDisp_DMBarFrontInUseUser(id identity, NSString *why) { DMBarFrontInUseUser(identity, why); }
 MSBD_INTERNAL void MSBDDisp_DMBarFrontLightTap(NSInteger which, NSString *key) { DMBarFrontLightTap(which, key); }
 MSBD_INTERNAL void MSBDDisp_DMBarFrontMinimize(NSString *key) { DMBarFrontMinimize(key); }
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVFills(UIScreen *tv) { return DMBarFrontTVFills(tv); }
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVLight(UIScreen *tv, NSInteger which) { return DMBarFrontTVLight(tv, which); }
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) { return DMBarFrontTVLeaveFirst(bundle, then); }
 MSBD_INTERNAL SBApplication *MSBDDisp_DMBarFrontOfTitle(UIView *title, NSString **key, BOOL *other) { return DMBarFrontOfTitle(title, key, other); }
 MSBD_INTERNAL int MSBDDisp_DMBarFrontOn(UIScreen *tv, SBApplication **app, NSString **key, BOOL *noLights, BOOL *native) { return DMBarFrontOn(tv, app, key, noLights, native); }
 MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontSkipped(void) { return DMBarFrontSkipped(); }

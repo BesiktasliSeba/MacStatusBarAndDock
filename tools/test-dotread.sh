@@ -75,7 +75,8 @@ unfix() { perl -0777 -pe '
   $n += s/\Qor nil = this step'"'"'s)\E/or nil = read it here)/;
   $n += s/\Qif (!running) running = RIRunningForStep(NO);\E/if (!running) running = RIRunningBundleIDs();/;
   $n += s/\QRIWanted() ? RIRunningForStep(YES) : nil;   \/\/ (read anew, once per pass, not once per icon)\E/RIWanted() ? RIRunningBundleIDs() ?: [NSSet set] : nil;   \/\/ (once per pass, not once per icon)/;
-  END { exit($n == 5 ? 0 : 1) }' "$1"; }
+  $n += s/\QNSSet *running = RIWanted() ? RIRunningForStep(YES) : nil;\E\n/NSSet *running = RIWanted() ? RIRunningBundleIDs() : nil;\n/;   # (the look at rest, 1.9.5.2)
+  END { exit($n == 6 ? 0 : 1) }' "$1"; }
 
 echo "-- made-to-fail copies (each must fail)"
 k=0

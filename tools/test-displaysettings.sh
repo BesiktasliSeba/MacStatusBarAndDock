@@ -27,7 +27,7 @@ check "  ... a link to the group comes to the Desktop page while no display is c
    && fn '- (void)msb_openDisplaysPage:(int)attempt {' $DT && grep -q 'NSClassFromString(@\"MSBDisplaysController\")' \$W/fn"
 check "the page: no display connected says how to connect one, and the remembered ones are listed; one not connected opens its page with Forget This Display" \
   "fn '- (NSArray *)msb_rows {' $M && grep -q '@MSBD_PAGE_TEXT_CONNECT' \$W/fn && grep -q 'for (NSString \*d in remembered) {' \$W/fn \
-   && grep -q 'detail:there ? Nil : \[MSBDisplayRememberedController class\] cell:there ? PSTitleValueCell : PSLinkListCell' \$W/fn && grep -q '@MSBD_DISP_TEXT_NOT_CONNECTED' \$W/fn"
+   && grep -q 'detail:there ? Nil : \[MSBDisplayRememberedController class\] cell:there ? PSTitleValueCell : PSLinkListCell' \$W/fn && grep -q '@MSBD_DISP_TEXT_NOT_CONNECTED' \$W/fn && grep -q 'MSBDDispStoreTold(all, d, &told)' \$W/fn"
 check "the displays domain's switches on the page (the crash guard's targets: a step that set one off is switched back on here): Display Settings, More Space while off or with a display listing two scales" \
   "fn '- (NSArray *)msb_rows {' $M && grep -q 'MSBDispRow(self, @\"DISPLAY_SETTINGS\", @MSBD_DISP_TEXT_SWITCH, PSSwitchCell, @selector(msb_setDisplaySwitch:specifier:), @selector(msb_displaySwitch:))' \$W/fn \
    && grep -q 'if (!os15 || !layerOn) {' \$W/fn && grep -q 'if (MSBDDispStoreScaleSwitchShown(all)) {' \$W/fn && grep -q 'setProperty:@MSBD_DISP_SCALE_SWITCH_KEY forKey:@\"msbdSwitch\"' \$W/fn \
@@ -40,7 +40,7 @@ check "a display's rows: the table's by its rules, as the window's (MSBDDispRowS
   "fn '- (NSArray *)msb_rows16:(NSString *)display all:(NSDictionary *)all info:(NSDictionary *)info {' $M && grep -q '!MSBDDispRowShown(r, &ctx)' \$W/fn && grep -q 'pass ? MSBD_DISP_ROW_COUNT : MSBD_PAGE_ROW_COUNT' \$W/fn \
    && grep -q 'BOOL enabled = MSBDDispRowEnabled(r, ctx, connected, YES);' $M \
    && fn 'static MSBDDispCtx MSBDispCtxFor(NSDictionary *all, NSDictionary *info) {' $M && grep -q 'c.extended = c.osMajor >= 16 && \[info\[@\"desktop\"\] isKindOfClass:\[NSNumber class\]\] && \[info\[@\"desktop\"\] boolValue\];' \$W/fn \
-   && grep -q 'c.ourDock = MSBDDispStoreOurDock(own.dockLine);' \$W/fn && grep -q 'c.smEngine = own.stageManagerEngine;' \$W/fn && grep -q 'c.finder = own.finder;' \$W/fn"
+   && grep -q 'c.ourDock = MSBDDispStoreOurDock(own.dockLine);' \$W/fn && grep -q 'c.smEngine = own.stageManagerEngine;' \$W/fn && grep -qF 'c.deskEngine = MSBDDispDeskEngine(c.osMajor, c.smEngine, own.engineWorks && own.zetsuEngine);' \$W/fn && grep -qF 's.zetsuEngine = [engine isEqualToString:@\"zetsu\"];' ../common/OwnPageState.h && grep -q 'c.finder = own.finder;' \$W/fn"
 check "the window and Settings write the same keys: Settings only through the store's writer, Use iPad Settings and Forget; the window through DMDispWrite, which is that writer" \
   "[ \"\$(grep -c 'CFPreferencesSet' $M)\" = 1 ] && fn 'static void MSBDispSetValue(NSString *key, id v) {' $M && grep -q 'CFPreferencesSetAppValue((__bridge CFStringRef)key, (__bridge CFPropertyListRef)v, (__bridge CFStringRef)kMSBDispMSB);' \$W/fn \
    && fn '- (void)msb_set:(id)value specifier:(PSSpecifier *)spec {' $M && grep -q 'MSBDDispStoreWrite(_chosen, r->part, r->key, stored, was, @(r->title));' \$W/fn \
@@ -51,7 +51,7 @@ check "  ... a row with a setting of its own goes back by a swipe; Use iPad Sett
   "grep -q 'from != kMSBDDispFromOverride' $M && fn '- (void)msb_useIPad:(PSSpecifier *)spec {' $M && grep -q 'alertControllerWithTitle:@MSBD_DISP_TEXT_USE_IPAD message:@MSBD_DISP_TEXT_USE_IPAD_ASK' \$W/fn"
 check "  ... the page follows the window, the iPad's settings and the engine live, and leaves when its display goes" \
   "fn '- (void)viewDidLoad {' <(awk '/^@implementation MSBDisplaysController/{f=1} f' $M) && grep -q 'MSBD_DISP_NOTIFY, \"com.besiktasliseba.macstatusbar/prefsChanged\", \"com.besiktasliseba.dockmagnification/prefsChanged\", MSBD_DISPLAY_CHANGED, MSBD_EXT15_ENGINE_WORD' \$W/fn \
-   && fn '- (void)msb_follow {' $M && grep -q 'popToViewController:' \$W/fn"
+   && fn '- (void)msb_follow {' <(awk '/^@implementation MSBDisplaysController/{f=1} f' $M) && grep -q 'popToViewController:' \$W/fn"
 check "Settings: no private display calls, and the iPad's own screen only for the shape of its picture" "! grep -q 'CADisplay\|SBSExternalDisplayService\|UIScreen screens' $M && [ \"\$(grep -c 'UIScreen' $M)\" = 1 ]"
 check "\"connected\" let go wherever SpringBoard's part does not keep it: Mac Status Bar off, the stock bar (%ctor), Display Settings off at the start, switched off, or when the registry would run" \
   "grep -q 'if (!DMCtorSkip(\"dispprefs\")) MSBDDispStoreDropConnected();   // (1.8.7: the displays' $W/m02/StatusBar.x \
@@ -76,10 +76,11 @@ check "made to fail: Use iPad Settings deletes More Space's crash-revert record 
 check "made to fail: the Dock rows with the Dock's own switch off" "mutant ourdock 'static inline BOOL MSBDDispDockSwitchOn(id v) { return !(MSBDDispIsBool(v) && ![v boolValue]); }' 'static inline BOOL MSBDDispDockSwitchOn(id v) { return YES; }'"
 check "made to fail: Forget takes a connected display" "mutant forget '    if ([MSBDDispStoreConnected(all) containsObject:display]) return -1;' ''"
 check "made to fail: Forget leaves a display's size on iPadOS 15 (its page says its settings are deleted)" "mutant forget15 '    MSBDDispStoreForget15(display, MSBDDispStoreInfo(all, display));' ''"
-check "made to fail: Forget knows only the display's newest id there" "mutant forgetids 'if ([mine isEqualToString:display] || [ids containsObject:mine])' 'if ([mine isEqualToString:display])'"
-check "made to fail: Forget takes every display's size there" "mutant forgetall 'if ([mine isEqualToString:display] || [ids containsObject:mine])' 'if (YES)'"
+check "made to fail: Forget knows only the display's newest id there" "mutant forgetids 'if ([mine isEqualToString:display] || ([ids containsObject:mine] && !MSBDDispEdidOther(display.UTF8String, k)))' 'if ([mine isEqualToString:display])'"
+check "made to fail: Forget takes the size of another TV that an earlier version took for this one" "mutant forgetother ' && !MSBDDispEdidOther(display.UTF8String, k)' ''"
+check "made to fail: Forget takes every display's size there" "mutant forgetall 'if ([mine isEqualToString:display] || ([ids containsObject:mine] && !MSBDDispEdidOther(display.UTF8String, k)))' 'if (YES)'"
 check "made to fail: an AirPlay receiver without a name of its own is called Wireless" "mutant wireless ' && !MSBDDispWirelessName(n.UTF8String)' ''"
-check "made to fail: a TV on the Lightning adapter called AirPlay Display" "mutant adapter ' && !info[@MSBD_DISP_FP_KEY]' ''"
+check "made to fail: a TV on the Lightning adapter called AirPlay Display" "mutant adapter 'return !info[@MSBD_DISP_FP_KEY] && (' 'return ('"
 check "made to fail: a switch turned on not noted for the crash guard" "mutant note 'if ((isSwitch || !value) && on != wasOn) MSBDDispNoteRecent' 'if (0) MSBDDispNoteRecent'"
 check "made to fail: a switch read as a numeric choice (the guard's false for Menu Bar Size taken as a size)" "mutant small 'BOOL isBool = MSBDDispIsBool(v), isNum = !isBool && [v isKindOfClass:[NSNumber class]];' 'BOOL isBool = MSBDDispIsBool(v), isNum = [v isKindOfClass:[NSNumber class]];'"
 check "made to fail: More Space's switch hidden while off (no way back after the guard's step)" "mutant scaleswitch '    if (!MSBDDispStoreSwitchOn(all, MSBD_DISP_SCALE_SWITCH_KEY)) return YES;' ''"

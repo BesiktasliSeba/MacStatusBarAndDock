@@ -66,8 +66,10 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "SMSwitchOn.h"
 #include "../common/CrossPartAPI.h"
 #include "../common/CrashGuard.h"
+#include "../common/AerialTap.h"   // (Aerial's switch off for the length of a tap)
 #include "../common/CrashStep.h"
 #include "../common/EngineBuilds.h"
+#import "../common/AerialRest.h"
 #include "../common/AppWindowSize.h"
 #include "../common/ShowResizeHandlesRule.h"
 #include "../common/DockSide.h"
@@ -79,6 +81,9 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/MacPointerActive.h"
 #include "../common/ZoomStill.h"
 #include "../common/LaunchName.h"
+#include "../common/IdlePulse.h"   // (looks by the clock, not by the tick: MSBDIdleEvery)
+#import "MSBDGenie.h"
+#import "MSBDTilePlace.h"
 #pragma clang diagnostic pop
 #import "MSBDLegacyEnginesCore.h"
 #import "MSBDLegacyEngines.h"
@@ -533,6 +538,7 @@ static BOOL DMAerialCompatible(void) {
         unlink(kProbation);
         if (crashed) {
             gAerialFlavor = 0;
+            MSBDAerialRestSay();   // (Settings says it in the Window Engine group: common/AerialRest.h)
             DMLog(@"[aerial] the previous SpringBoard crashed right after the Aerial 5.0 integration switched on (crash report / Safe Mode found): it stays off for this run (respring to try again)");
             return NO;
         }
@@ -807,6 +813,7 @@ static void DMLibraryTransitionFade(BOOL comingBack) {
 static void (*o_LibVisibleTrans)(id, SEL, BOOL, BOOL);
 static void DMLibVisibleTrans(id self, SEL _cmd, BOOL visible, BOOL transitioning) {
     o_LibVisibleTrans(self, _cmd, visible, transitioning);
+    MSBDIdleWakeAll();
     if (visible) { gLibraryDismissing = NO; if (transitioning) { DM_FEATURE_MARK("library-fade-with-transition"); DMLibraryTransitionFade(NO); } }   // (opening: the windows go now)
     else if (!transitioning) gLibraryDismissing = NO;   // (gone)
 }
@@ -815,6 +822,7 @@ static void DMLibTrans(id self, SEL _cmd, BOOL transitioning) {
     SEL vis = NSSelectorFromString(@"isMainDisplayLibraryViewVisible");
     BOOL wasVisible = [self respondsToSelector:vis] && ((BOOL (*)(id, SEL))objc_msgSend)(self, vis);
     o_LibTrans(self, _cmd, transitioning);
+    MSBDIdleWakeAll();
     if (transitioning && wasVisible && !gLibraryDismissing) { gLibraryDismissing = YES; gLibraryDismissingAt = CACurrentMediaTime(); DMLibraryTransitionFade(YES); }   // (closing: the windows come back now)
 }
 static void DMLibraryTransitionInstall(void) {
@@ -869,10 +877,15 @@ static CGRect DMDockTargetFor(NSString *bundle, NSString **what) {   // (screen 
     if (dock) { if (what) *what = @"the Dock's middle"; CGRect d = [dock convertRect:dock.bounds toCoordinateSpace:space]; return CGRectMake(CGRectGetMidX(d) - 34.0, CGRectGetMidY(d) - 34.0, 68.0, 68.0); }
     return CGRectNull;
 }
+// (the Genie Effect, MSBDGenie.h: the Dock place found for a flight, kept for the lines right after it; null when it goes elsewhere -- the strip, a fade)
+static CGRect gFlightDockPlace;
+static BOOL DMGenieIn(UIView *window, void (^done)(BOOL)) { return MSBDGenieIn(window, gFlightDockPlace, DMDockSideNow([UIScreen mainScreen].bounds.size), [UIScreen mainScreen].coordinateSpace, done); }
+static BOOL DMGenieOut(UIView *window) { return MSBDGenieOut(window, gFlightDockPlace, DMDockSideNow([UIScreen mainScreen].bounds.size), [UIScreen mainScreen].coordinateSpace, nil); }
 static CGAffineTransform DMMinimizedTransform(UIView *window) {   // (a window by its centre over its Dock place, scaled to fit it; or the fade's scale)
     // (the Recent Windows Strip first, 1.8.8.4: a minimize flies into the slot the window takes, a way back grows out of its card -- also with Reduce
     //  Motion, which fades: the strip lays its cards out for the change. CGRectNull: the strip is off or cannot show, the Dock icon as before)
     CGRect strip = DMRStripFlightRect(window, NULL);
+    gFlightDockPlace = CGRectNull;
     if (MSBReduceMotion()) return CGAffineTransformMakeScale(kMSBRMScale, kMSBRMScale);
     NSString *what = nil;
     CGRect target = CGRectIsNull(strip) ? DMDockTargetFor(DMStageBundle(window), &what) : strip;
@@ -885,6 +898,7 @@ static CGAffineTransform DMMinimizedTransform(UIView *window) {   // (a window b
     CGRect b = window.bounds;
     CGFloat sc = MIN(t.size.width / b.size.width, t.size.height / b.size.height);
     if (!isfinite(sc) || sc <= 0.0) return CGAffineTransformMakeScale(0.94, 0.94);
+    if (CGRectIsNull(strip)) gFlightDockPlace = target;
     return CGAffineTransformScale(CGAffineTransformMakeTranslation(CGRectGetMidX(t) - CGRectGetMidX(b), CGRectGetMidY(t) - CGRectGetMidY(b)), sc, sc);
 }
 static BOOL DMMinimizeFlies(CGAffineTransform away) { return !MSBReduceMotion() && (fabs(away.tx) > 1.0 || fabs(away.ty) > 1.0); }
@@ -892,6 +906,8 @@ static BOOL DMMinimizeFlies(CGAffineTransform away) { return !MSBReduceMotion() 
 // (The Recent Windows Strip's burst, Minimize All and Home: each window's flight 30 ms after the one before, RecentStrip.h DMRStripFlightDelay.)
 static void DMMinimizeAnimate(UIView *window, CGAffineTransform away, void (^done)(BOOL)) {
     double delay = DMRStripFlightDelay(window);
+    if (DMMinimizeFlies(away) && DMGenieIn(window, done)) return;
+    MSBDGenieCut(window);   // (on its way back still, and it goes another way: a fade, the strip)
     if (DMMinimizeFlies(away)) {
         DM_FEATURE_MARK("minimize-to-dock");
         [UIView animateKeyframesWithDuration:0.36 delay:delay options:UIViewKeyframeAnimationOptionCalculationModeCubic | UIViewKeyframeAnimationOptionBeginFromCurrentState animations:^{
@@ -905,6 +921,8 @@ static void DMMinimizeAnimate(UIView *window, CGAffineTransform away, void (^don
 // Back out of the Dock: the mirror (the picture fading in over the first 40 %), or the fade.
 static void DMRestoreAnimate(UIView *window) {
     CGAffineTransform from = DMMinimizedTransform(window);
+    if (DMMinimizeFlies(from) && DMGenieOut(window)) { window.alpha = 1.0; window.hidden = NO; return; }
+    MSBDGenieCut(window);   // (on its way in still, and the way back is another: a fade, the strip)
     window.transform = from;
     window.alpha = 0.0;
     window.hidden = NO;
@@ -985,7 +1003,8 @@ static void DMExt15HideStageNow(UIView *stage) {
 void MSBExt15StageMinimize(NSString *bundle, BOOL minimize) {
     UIView *st = DMStageForBundle(bundle);
     if (!st) { DMLog([NSString stringWithFormat:@"[ext15] no iPad window for %@", bundle]); return; }
-    gExt15StageCall = YES; if (minimize) DMExt15HideStageNow(st); else DMRestoreStage(st); gExt15StageCall = NO;
+    // (back with Zetsu: as from the Dock -- a lock had put every window of Zetsu's in its pill, and shown again alone it stayed one, behind the others)
+    gExt15StageCall = YES; if (minimize) DMExt15HideStageNow(st); else if (DMActiveEngine() == DMEngineZetsu) DMZetsuSurface((UIWindow *)st); else DMRestoreStage(st); gExt15StageCall = NO;
 }
 BOOL MSBExt15HasIPadWindow(NSString *bundle) { return bundle.length && DMStageForBundle(bundle) != nil; }   // (XTVBack: an app first opened on the TV has none -- it is opened on the iPad instead of "brought back")
 // (Ext15Desktop.m: a TV window minimizes and comes back with the engines' own flight. icon: its Dock place on the TV, in the window's superview's
@@ -997,10 +1016,16 @@ static CGAffineTransform MSBExt15DockTransform(UIView *box, CGRect icon) {
     if (!isfinite(sc) || sc <= 0.0) return CGAffineTransformMakeScale(0.94, 0.94);
     return CGAffineTransformScale(CGAffineTransformMakeTranslation(CGRectGetMidX(icon) - box.center.x, CGRectGetMidY(icon) - box.center.y), sc, sc);
 }
-void MSBExt15MinimizeAnimate(UIView *box, CGRect icon, void (^done)(BOOL)) { DMMinimizeAnimate(box, MSBExt15DockTransform(box, icon), done); }
+void MSBExt15MinimizeAnimate(UIView *box, CGRect icon, void (^done)(BOOL)) {
+    if (box.superview && MSBDGenieIn(box, icon, MSBDDockBottom, box.superview, done)) return;   // (the Dock there is at the bottom)
+    gFlightDockPlace = CGRectNull;   // (no place on the iPad)
+    DMMinimizeAnimate(box, MSBExt15DockTransform(box, icon), done);
+}
 // Out of its Dock place: it lands a little past its size and comes back to it. One that is still on its way in is turned round where it is seen (it was put
 // into its Dock place first and jumped).
 void MSBExt15RestoreAnimate(UIView *box, CGRect icon) {
+    if (box.superview && MSBDGenieOut(box, icon, MSBDDockBottom, box.superview, nil)) { box.alpha = 1.0; box.hidden = NO; return; }
+    MSBDGenieCut(box);
     CGAffineTransform from = MSBExt15DockTransform(box, icon);
     BOOL onItsWay = !box.hidden && !CGAffineTransformIsIdentity(box.transform);
     if (!onItsWay) [UIView performWithoutAnimation:^{ box.transform = from; box.alpha = 0.0; box.hidden = NO; }];
@@ -1017,7 +1042,7 @@ static BOOL DMSurfaceWindowForApp(NSString *bundleID) {
 #if MSBD_EXT15
     // (the iPadOS 15 TV desktop: an app living on the TV comes forward there -- before the Mac Switcher looks for its hidden iPad window on another desktop and
     //  brings that, and also when it has no iPad window at all, one first opened on the TV: Command-Tab opened that one full screen on the iPad)
-    if (DM_EXT15 && MSBExt15SurfaceOnTV(bundleID)) { DMLog([NSString stringWithFormat:@"[ext15] launch of %@: it lives on the TV -- its TV window comes forward, the iPad window stays hidden", bundleID]); return YES; }
+    if (DM_EXT15 && !MSBDMemoryLaunchWaits(bundleID) && MSBExt15SurfaceOnTV(bundleID)) { DMLog([NSString stringWithFormat:@"[ext15] launch of %@: it lives on the TV -- its TV window comes forward, the iPad window stays hidden", bundleID]); return YES; }
 #endif
     if (DMMSWLaunchSwitches(bundleID)) return YES;   // (its window, or its full-screen app, is on another desktop: that desktop comes, as on a Mac)
     if (DMActiveEngine() == DMEngineZetsu) {   // a Zetsu window: shown again if we minimized it, brought to the front (over a full-screen app if needed)
@@ -1887,7 +1912,7 @@ static void DMZetsuMove(UIWindow *w, CGRect target, BOOL animated, void (^done)(
     void (^apply)(void) = ^{ w.frame = target; [w layoutIfNeeded]; DMZetsuFixScale(w); };
     void (^finish)(BOOL) = ^(BOOL f) { DMZetsuFixScale(w); DMRememberStageFrame(w); DMSaveWindowState(); if (done) done(); };
     if (!animated) { [UIView performWithoutAnimation:apply]; finish(YES); return; }
-    MSBAnimate(0.36, 0, 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, apply, finish);   // (Reduce Motion: a short ease-in-out move)
+    MSBAnimate(gMSBDTileLanding ? MSBDSpringSettle(kMSBDSpringPlace) : 0.36, 0, gMSBDTileLanding ? MSBDSpringRatio(kMSBDSpringPlace) : 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, apply, finish);   // (Reduce Motion: a short ease-in-out move; 572: let go at the screen's edge, into its tile with a small swing)
 }
 // Closes the Zetsu window (the app keeps running), through Zetsu's own close on the controller it created. Marked as closing first, so the
 // scene-foreground veto (DMKeepWindowedApp) lets the app go to the background as Zetsu tears the window down.
@@ -2070,8 +2095,12 @@ static CGPoint DMPanDownPointOnScreen(UIPanGestureRecognizer *g, UIWindow *w, CG
         if (!self.atMinimum) { self.atMinimum = YES; DMLog([NSString stringWithFormat:@"[minsize] %@: the corner stops at the smallest a window may be (%@)", DMZetsuWindowBundle(w), NSStringFromCGSize(f.size)]); }
     }
     DMTitleRecordHandEnded(w, g.state);   // (a resize by hand: the title bar's frame from before is older, P4-1; also one cut short, L2)
-    if (g.state == UIGestureRecognizerStateEnded) f = DMSnapEngineWindow(w, f, (self.left ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom);   // (1.7.3 item 3: let go, its two sides line up with what is near)
     [UIView performWithoutAnimation:^{ w.frame = f; [w layoutIfNeeded]; DMZetsuFitStack(w); }];
+    if (g.state == UIGestureRecognizerStateEnded) {   // (1.7.3 item 3: let go, its two sides line up with what is near)
+        CGRect to = DMSnapEngineWindow(w, f, (self.left ? MSBDSnapLeft : MSBDSnapRight) | MSBDSnapBottom);
+        if (!CGRectEqualToRect(to, f))   // (572, FB05 part A: it settles there as a moved window does -- it jumped up to 10 pt)
+            MSBAnimate(0.36, 0, 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ w.frame = to; [w layoutIfNeeded]; DMZetsuFixScale(w); }, ^(BOOL done) { DMZetsuFixScale(w); });
+    }
     {   // (iPad 2, 2026-09-24) the app follows the drag every 0.1 s (the 0.2 s watcher alone left a strip of Zetsu's grey at the moving edge)
         static CFTimeInterval lastFit = 0; CFTimeInterval t = CACurrentMediaTime();
         if (g.state == UIGestureRecognizerStateChanged && t - lastFit >= 0.1) { lastFit = t; DMZetsuFixScale(w); }
@@ -2107,6 +2136,7 @@ static const void *kZetsuBarPanKey = &kZetsuBarPanKey, *kZetsuBarStartKey = &kZe
         objc_setAssociatedObject(w, kStageGestureKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         DMZetsuRaise(w);
         DMRStripWindowDrag(w, g, g.state);   // (the Recent Windows Strip, 1.8.8.4: a drag begins)
+        MSBDTileDrag(w, g, g.state, p, cur);   // (572: and the places at the screen's edges)
         return;
     }
     NSArray *start = objc_getAssociatedObject(w, kZetsuBarStartKey);
@@ -2121,7 +2151,7 @@ static const void *kZetsuBarPanKey = &kZetsuBarPanKey, *kZetsuBarStartKey = &kZe
     [UIView performWithoutAnimation:^{ w.frame = f; }];
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once, at its edge it opens a slot; let go there, the window goes in -- its
     //  snap, Behind the Dock, the title bar's record and its place left alone: it comes back where it was before the drag)
-    BOOL toStrip = DMRStripWindowDrag(w, g, g.state);
+    BOOL toStrip = DMRStripWindowDrag(w, g, g.state) || MSBDTileDrag(w, g, g.state, p, f0);   // (572: or let go at the screen's edge; the point is the finger's now, the window has moved since)
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled || g.state == UIGestureRecognizerStateFailed) {
         objc_setAssociatedObject(w, kStageGestureKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         objc_setAssociatedObject(w, kZetsuBarStartKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2280,6 +2310,17 @@ static void DMZetsuAdopt(UIWindow *w) {
     objc_setAssociatedObject(w, kZetsuAdoptTimeKey, @(CACurrentMediaTime()), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMMSWNewStage(w, bundleID);   // (Mac Switcher: a window of another desktop -- the restore after a respring -- stays hidden from the start)
     [gZetsuOpening removeObjectForKey:bundleID];   // (its window is here: DMZetsuLaunch's one-at-a-time note goes)
+    BOOL onTV = NO;
+#if MSBD_EXT15
+    // (the iPadOS 15 TV desktop: an app living on the TV gets no iPad window, as on Aerial -- one scene drawn on both displays: hidden at once, the TV
+    //  window comes forward. It is placed all the same below, for the day the app comes back)
+    if (DM_EXT15 && MSBExt15BundleOnTV(bundleID)) {
+        onTV = YES; w.hidden = YES;
+        objc_setAssociatedObject(w, kStageHiddenKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        DMLog([NSString stringWithFormat:@"[ext15] %@ lives on the TV: its new Zetsu window is hidden at once, the TV window comes forward", bundleID]);
+        dispatch_async(dispatch_get_main_queue(), ^{ MSBExt15SurfaceOnTV(bundleID); DMApplyWindowLevel(); });
+    }
+#endif
     extern BOOL gRestoringWindowsFlag(void);
     CGRect askedFrame = CGRectNull;
     BOOL asked = DMZetsuTakeAskedFrame(bundleID, &askedFrame);   // (this app's window asked for at a frame: the green light's way back, a Window menu layout)
@@ -2310,7 +2351,7 @@ static void DMZetsuAdopt(UIWindow *w) {
     //  Before, the green light's way back on Zetsu came out moved down and right "so it does not sit over another window" -- A12Z 18.5, 1.6.0)
     if (asked && !CGRectIsNull(target) && !gRestoringWindowsFlag()) DMMarkStagePlaced(w, target);
     DMZetsuRaise(w);
-    if (DMFrontApp()) { gWindowsPinnedForward = YES; DMLog(@"[zetsu] a new window opened over a full-screen app: windows brought forward"); }
+    if (DMFrontApp() && !onTV) { gWindowsPinnedForward = YES; DMLog(@"[zetsu] a new window opened over a full-screen app: windows brought forward"); }
     DMApplyWindowLevel();
     DMDismissLibraryForWindow(bundleID);
     // Placed among the others (Fit to Window, or kept off them) 0.5 s later. A window still minimized then -- the Home press of a warm start
@@ -3399,6 +3440,30 @@ static void DMDockChangedRelayout(NSString *why) {
 // closed Spotlight 0.7 s after the turn, its search gone). Our own re-placements -- a turn's, Fit to Window's re-tiling -- wait until it is gone,
 // as Stage Manager leaves Spotlight up over a turn. (A request the user makes -- a Window menu row -- is the user's.)
 static BOOL DMSMSpotlightHolds(void) { return DMSMEngine() && DMSpotlightShown(); }
+// The stage the iPad shows, for a turn: nil at the Home Screen, on an empty desktop, in the App Switcher and during a slide between desktops. (Not
+// DMSMWorkingStage: with no window in front that is the last stage used, which is hidden then, and with a TV's window in front it is the TV's.)
+static id DMSMTurnShown(void) { return DMSwitcherVisible() || gMSWSwitching ? nil : DMSMIPadStageShown(); }
+// That stage's windows by key ("windows"), and which of them are full screen ("full"), as SpringBoard has them now; nil: no stage.
+static NSDictionary<NSString *, NSSet<NSString *> *> *DMSMTurnSeen(id stage) {
+    if (!stage) return nil;
+    NSDictionary *map = DMSMStageItemsMap(stage);
+    NSMutableSet<NSString *> *windows = [NSMutableSet set], *full = [NSMutableSet set];
+    for (id it in map) { NSString *k = DMSMItemKey(it); if (k) { [windows addObject:k]; if (DMSMAttrsFullScreen(map[it])) [full addObject:k]; } }
+    return @{@"windows": windows, @"full": full};
+}
+// The windows a turn made full screen: SpringBoard counts a window as full screen as soon as its size is the whole screen's, at each layout of its own
+// (SBPreferredDisplayItemSizingPolicy, read in 17.5.1 and 18.5). A window as wide as the screen and taller than landscape's screen -- any window at Fill in
+// portrait -- is cut to exactly that size as the iPad turns to landscape: it stayed a full-screen window nobody had asked for, its layout forgotten, its
+// title bar's double tap without an answer (18.5, 25 Dec; 17.5.1: 4 turns of 4 with one window left alone by Fit to Window). It is a window still, and
+// is placed as every other one (DMSMWatchTurn). now, was: DMSMTurnSeen after and before the turn. Nothing is touched where one of them is not known or
+// they are not the same windows -- another desktop, a window opened or closed on the way --, and a window that was full screen before the turn, or was
+// made so by the green light, stays full screen. Their keys.
+static NSSet<NSString *> *DMSMTurnCutToFull(NSDictionary<NSString *, NSSet<NSString *> *> *now, NSDictionary<NSString *, NSSet<NSString *> *> *was, NSDictionary<NSString *, NSString *> *layouts, NSDictionary<NSString *, NSDictionary *> *places) {
+    NSMutableSet<NSString *> *cut = [NSMutableSet set];
+    if (!now || !was || ![now[@"windows"] isEqualToSet:was[@"windows"]] || DMTestFlag("/tmp/msb-sm-turnfull-old")) return cut;   // (debug: as before)
+    for (NSString *k in now[@"full"]) if (![was[@"full"] containsObject:k] && !DMSMPreZoomHas(k) && (layouts[k] || places[k])) [cut addObject:k];
+    return cut;
+}
 // The iPad turned (Stage Manager engine): Stage Manager keeps each window's size in proportion to the old shape, so a window in the right half of
 // portrait (917 pt tall) stood 274 pt taller than landscape's desktop, its title bar above the screen, out of reach (iPad 2, 29 Sep). Fit to Window
 // only re-tiles two or more windows. Now each window goes back into the layout it was in (the layouts as they were, taken while the iPad was
@@ -3408,7 +3473,8 @@ static BOOL DMSMSpotlightHolds(void) { return DMSMEngine() && DMSpotlightShown()
 // (DMSMTurnNote) are the shape before the turn until its windows are placed: no note is taken while a turn waits.
 static void DMSMWatchTurn(void) {
     static CGSize lastScreen; static CFTimeInterval lastSnap = 0; static BOOL turnPending = NO; static unsigned turnGen = 0;
-    if (!DMSMEngine()) { lastScreen = CGSizeZero; turnPending = NO; return; }
+    static NSDictionary<NSString *, NSSet<NSString *> *> *seen, *seenBefore; static id seenStage; static CFTimeInterval seenAt = 0, seenNewAt = 0;   // (DMSMTurnSeen's last answer, and the one before it)
+    if (!DMSMEngine()) { lastScreen = CGSizeZero; turnPending = NO; seen = seenBefore = nil; seenStage = nil; seenAt = 0; return; }
     (void)DMSMTurnSettling();   // (notes when the screen changes shape, for Fit's wait too)
     CGSize scr = [UIScreen mainScreen].bounds.size;
     CFTimeInterval now = CACurrentMediaTime();
@@ -3416,6 +3482,16 @@ static void DMSMWatchTurn(void) {
         // (the windows as they are placed: not under the App Switcher -- its cards are drawn small --, during a desktop's slide or a transition, or
         //  with the Home Screen in front, where no stage is shown: the records stay as they were)
         if (!turnPending && now - lastSnap >= 1.0 && !(gSidePromptCtx && ![gSidePromptCtx[@"decided"] boolValue]) && !DMSwitcherVisible() && !gMSWSwitching && DMFrontApp() && !DMSMWorkspaceBusy()) { lastSnap = now; DMSMTurnNote(); }
+        // (which windows are full screen: looked at as soon as SpringBoard shows another stage object -- another desktop, a window opened, moved or made
+        //  full screen by iPadOS's own menu --, else once a second; also right after a turn, once its windows have landed)
+        if (!turnPending && !DMSMWorkspaceBusy()) {
+            id stage = DMSMTurnShown();
+            if (stage != seenStage || now - seenAt >= 1.0) {
+                NSDictionary<NSString *, NSSet<NSString *> *> *is = DMSMTurnSeen(stage);
+                if (is != seen && ![is isEqual:seen]) { seenBefore = seen; seen = is; seenNewAt = now; }
+                seenStage = stage; seenAt = now;
+            }
+        }
         if (!turnPending && !DMSwitcherVisible() && !gMSWSwitching && !DMSMGestureLive() && !DMSMWorkspaceBusy()) DMSMTurnForgetClosed();   // (also with no app in front: a closed window's records go, 1.8.2.1)
         if (!turnPending) DMSMMinimizedLook();   // (a gone window's minimized mark and picture, 1.8.7.5: also under the App Switcher, DMSMMinimizedLook)
         // (every window's place while its app runs -- also under the App Switcher, only reading -- and the windows that closed leave their app its
@@ -3432,6 +3508,11 @@ static void DMSMWatchTurn(void) {
     BOOL roomWait = DMDockRoomChangedSinceSave();   // (a turn while the windows wait for the Dock's room: it places them for the room as it is, and that ends the wait. 1.8.4.1 item 8)
     NSDictionary<NSString *, NSString *> *layouts = [DMSMRoomWaitMerged(DMSMTurnLayouts()) copy];   // (the shape before the turn: kept until the body has run)
     NSDictionary<NSString *, NSDictionary *> *places = [gSMTurnFrames copy] ?: @{};
+    // (an answer newer than 0.3 s belongs to this turn: SpringBoard may have laid its windows out for the new shape before the screen's size said so)
+    NSDictionary<NSString *, NSSet<NSString *> *> *wasSeen = now - seenNewAt < 0.3 ? seenBefore : seen;
+#if DEBUG
+    DMLog([NSString stringWithFormat:@"[sm] the iPad turns: full screen before it %@ (that answer %.2f s old)", [wasSeen[@"full"] allObjects], now - seenNewAt]);
+#endif
     turnPending = YES;
     unsigned gen = ++turnGen;   // (only this turn's body ends the wait: a body left by a second turn must not end the second one's)
     __block void (^relayout)(int) = nil;
@@ -3448,11 +3529,20 @@ static void DMSMWatchTurn(void) {
         if (gen == turnGen) { turnPending = NO; lastSnap = CACurrentMediaTime() + 1.5; }   // (noted again once the windows below have landed)
         (void)DMUsableArea();
         NSString *shape = DMSMShapeKey(scr);
-        NSDictionary<NSString *, NSValue *> *frames = DMSMOpenWindowFrames();
+        NSMutableDictionary<NSString *, NSValue *> *frames = [DMSMOpenWindowFrames() mutableCopy];
+        // (a window the turn cut to full screen is one of the windows to place: as large as the screen now. Only in the stage that is placed below, and
+        //  only while the iPad shows it)
+        id shown = DMSMTurnShown();
+        NSSet<NSString *> *cut = DMSMTurnCutToFull(shown && [shown isEqual:DMSMWorkingStage()] ? DMSMTurnSeen(shown) : nil, wasSeen, layouts, places);
+        for (NSString *b in cut) frames[b] = [NSValue valueWithCGRect:CGRectMake(0, -kSMBarH, scr.width, scr.height + kSMBarH)];
+        if (cut.count) {
+            DM_FEATURE_MARK("sm-turn-cut-to-full");
+            DMLog([NSString stringWithFormat:@"[sm] the iPad turned: SpringBoard made %@ full screen by its size alone -- a window again", [cut.allObjects componentsJoinedByString:@", "]]);
+        }
         NSMutableDictionary *put = [NSMutableDictionary dictionary];
         NSUInteger tiled = 0; for (NSString *b in gSMFitSlots) if (![gSMFreeWindows containsObject:b]) tiled++;
         BOOL fitRetiles = DMFitEnabled() && tiled >= 2;   // (Fit to Window lays its tiles out again itself, DMSMFitTick)
-        for (NSString *b in frames) if (layouts[b] && !(fitRetiles && gSMFitSlots[b])) put[b] = layouts[b];
+        for (NSString *b in frames) if (layouts[b] && (!(fitRetiles && gSMFitSlots[b]) || [cut containsObject:b])) put[b] = layouts[b];   // (Fit knows no full-screen window: one that was cut goes back from here)
         // (the windows that move go in ONE request for the whole stage, with the layouts, which keeps the newest window in front. Asked for one by one, each became
         //  the stage's frontmost -- DMSMRequestWindow marks the window it names: the cause of the Dock Position bug fixed in 1.8.4. 1.8.4.1 item 14)
         NSMutableDictionary<NSString *, id> *allPlaces = [put mutableCopy];
@@ -3460,9 +3550,9 @@ static void DMSMWatchTurn(void) {
         CGRect area = DMSMUsableAreaForIdentity(nil, NULL);   // (the iPad's desktop as Stage Manager's stage area has it: under the menu bar at 24)
         NSMutableArray<NSString *> *back = [NSMutableArray array], *behind = [NSMutableArray array];
         for (NSString *b in frames) {
-            if (layouts[b] || (fitRetiles && DMSMKeyLookup(gSMFitSlots, b) && !DMSMKeySetHas(gSMFreeWindows, b))) continue;   // (a Fit tile: Fit's own)
+            if (layouts[b] || (![cut containsObject:b] && fitRetiles && DMSMKeyLookup(gSMFitSlots, b) && !DMSMKeySetHas(gSMFreeWindows, b))) continue;   // (a Fit tile: Fit's own)
             CGRect f = frames[b].CGRectValue;   // (the whole window: our title bar and the card below it)
-            if (CGRectEqualToRect(CGRectIntegral(f), CGRectIntegral(CGRectMake(0, -kSMBarH, scr.width, scr.height + kSMBarH)))) continue;   // (full screen)
+            if (![cut containsObject:b] && CGRectEqualToRect(CGRectIntegral(f), CGRectIntegral(CGRectMake(0, -kSMBarH, scr.width, scr.height + kSMBarH)))) continue;   // (full screen)
             // (a window the user put behind the Dock -- gSMBehindDock, recorded at the drag's end -- is kept inside the screen down to its bottom edge, as
             //  its stage area and every fit have it, DMSMCardDesk; any other window above the Dock. Kept above it, a window put back where it was in this
             //  shape came back lifted out from under the Dock: 601..1024 -> 525..948, A12Z 18.5, the 1.8.7.3 device check)
@@ -3540,7 +3630,7 @@ static void DMRestyleZetsuWindow(UIWindow *w) {
     UIColor *barColor = darkStyle ? [UIColor colorWithWhite:0.19 alpha:1.0] : [UIColor colorWithWhite:0.91 alpha:1.0];
     w.layer.cornerRadius = kMilkyWayCorner;
     w.layer.cornerCurve = kCACornerCurveContinuous;
-    w.layer.masksToBounds = YES;
+    if (!MSBDGenieFlies(w)) w.layer.masksToBounds = YES;   // (not cut off on its way into the Dock)
     w.layer.borderWidth = 0.5;
     w.layer.borderColor = (darkStyle ? [UIColor colorWithWhite:1.0 alpha:0.16] : [UIColor colorWithWhite:0.0 alpha:0.14]).CGColor;
     id appCtl = nil; @try { appCtl = [w valueForKey:@"ZetsuApp"]; } @catch (id e) {}
@@ -5014,7 +5104,7 @@ static void DMStyleStage(UIView *stage) {
         objc_setAssociatedObject(stage, kStageCascadedKey, @NO, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         dispatch_async(dispatch_get_main_queue(), ^{ UIView *st = ws; if (st && !st.hidden && ![objc_getAssociatedObject(st, kStageCascadedKey) boolValue]) DMCascadeStage(st); });
     }
-    stage.clipsToBounds = YES;
+    if (!MSBDGenieFlies(stage)) stage.clipsToBounds = YES;   // (not cut off on its way into the Dock)
     if (!entering) stage.layer.cornerRadius = kMilkyWayCorner;   // while the window flies in, the entrance animation owns the radius
     stage.layer.cornerCurve = kCACornerCurveContinuous;
     stage.layer.borderWidth = 0.5;
@@ -5610,8 +5700,8 @@ static void DMWatchSofaScore(void) {   // every 0.2 s
 }
 
 static void DMUpdateFocusCatchers(void) {
-    if (DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu) { static int n = 0; if (n++ % 10 == 0) DMAttachOutsideTaps(); }   // (watcher plan step 4: the two windows stay for SpringBoard's lifetime: every 2 s is plenty)
-    else if (DMSMEngine()) { static int n = 0; if (n++ % 10 == 0) DMAttachOutsideTaps(); }   // (Stage Manager: the Home Screen behind its windows takes touches too, SMDesktop.h)
+    if (DMActiveEngine() == DMEngineAerial || DMActiveEngine() == DMEngineZetsu) { static double at = 0.0; if (MSBDIdleEvery(&at, CACurrentMediaTime(), 1.9)) DMAttachOutsideTaps(); }   // (watcher plan step 4: the two windows stay for SpringBoard's lifetime: every 2 s is plenty)
+    else if (DMSMEngine()) { static double at = 0.0; if (MSBDIdleEvery(&at, CACurrentMediaTime(), 1.9)) DMAttachOutsideTaps(); }   // (Stage Manager: the Home Screen behind its windows takes touches too, SMDesktop.h)
     if (!DMWindowWorkNeeded()) return;   // (no window: the listeners and the published sizes follow on the tick a window appears)
     if (DMActiveEngine() == DMEngineZetsu) {   // a tap in a window raises it (Zetsu itself raises one only from its title bar), and a tap on the full-screen
         static NSString *lastSig = nil;         // app behind them takes the focus back (the status bar returns to it) -- see DMRaiseStageForBundle, GameStatusBar
@@ -5651,8 +5741,8 @@ static void DMUpdateFocusCatchers(void) {
     DMPublishWindowSizes();
 }
 static void DMWatchFitToggle(void) {
-    static BOOL primed = NO, wasOn = NO; static int tick = 0;
-    if (tick++ % 3) return;   // (every 0.6 s; DMFitEnabled is a cached value now, see there)
+    static BOOL primed = NO, wasOn = NO; static double looked = 0.0;
+    if (!MSBDIdleEvery(&looked, CACurrentMediaTime(), 0.55)) return;   // (every 0.6 s, once a second at rest; DMFitEnabled is a cached value now, see there)
     BOOL sm = DMSMEngine();
     if (!sm && DMActiveEngine() == DMEngineNone) return;
     BOOL now = DMFitEnabled();
@@ -5855,6 +5945,12 @@ static NSString *DMIconViewApp(id iconView) {
     id b = nil; @try { b = [icon valueForKey:@"applicationBundleID"]; } @catch (id e) {}
     return [b isKindOfClass:[NSString class]] ? b : nil;
 }
+// An app without a window, tapped in the Dock or App Library of an extended display (iPadOS 16 to 18): it opens there (SBLaunchRule.h
+// MSBDLaunchStaysOnItsDisplay, asked where SpringBoard opens it). Aerial's own tap handling and everything below act on the iPad's windows before that
+// is asked, so Aerial's switch is seen as off for the tap.
+__attribute__((visibility("hidden"))) BOOL MSBDAerialTapElsewhere(UIView *iconView, NSString *bundleID) {
+    return bundleID.length && DMAerialToggleOn() && DMExternalScreenOf(iconView) != nil && !DMHasWindowFor(bundleID) && !DMMSWWindowElsewhere(bundleID);
+}
 // SpringBoard-side hooks of the Aerial integration (no Aerial class is touched): installed for Aerial 5.0 too.
 %group AerialSpringBoard
 // Esc while the side question is up: No Fit (the same as its middle button or a tap outside the sides). Only when SpringBoard has the keys.
@@ -5888,26 +5984,29 @@ static NSString *DMIconViewApp(id iconView) {
             return;
         }
         DMLog(@"[applib] Activity Monitor's icon tapped: SpringBoard launches it, Aerial's toggle seen as off for the tap");
-        CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanFalse, CFSTR("com.uzra.aerial"));
-        CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+        MSBDAerialTapBegins();
         %orig;
-        CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanTrue, CFSTR("com.uzra.aerial"));
-        CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+        MSBDAerialTapEnds();
         return;
     }
     NSString *tapped = DMIconViewApp(self);
     if (tapped.length && MSBDWebAppEngineBlocksOpen(tapped)) return;   // (372: before mutating restore/quit state or letting Aerial open a window)
     BOOL library = tapped.length && DMLibraryVisible();
     { extern void DMNoteOpenedBeforeRestore(NSString *); DMNoteOpenedBeforeRestore(tapped); DMPrewarmQuitClear(tapped); }
+    if (MSBDAerialTapElsewhere((UIView *)self, tapped)) {
+        DMLog([NSString stringWithFormat:@"[aerial] icon tap on %@ on another display: it opens there", tapped]);
+        MSBDAerialTapBegins();
+        %orig;
+        MSBDAerialTapEnds();
+        return;   // (the iPad's App Library and windows stay as they are)
+    }
     if (DMAerialToggleOn()) {
         NSString *bundleID = tapped;
         if (DMAppNeedsFullScreen(bundleID) && !DMStageForBundle(bundleID)) {   // Aerial's own "open as a window" toggle is seen as off for this one tap
             DMLog([NSString stringWithFormat:@"[fullscreenonly] icon tap on %@: it cannot live in a window, opened full screen", bundleID]);
-            CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanFalse, CFSTR("com.uzra.aerial"));
-            CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+            MSBDAerialTapBegins();
             %orig;
-            CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanTrue, CFSTR("com.uzra.aerial"));
-            CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+            MSBDAerialTapEnds();
             { if (library) DMDismissLibraryForWindow(tapped); return; }
         }
         // (its window, or its full-screen app, on another Mac Switcher desktop: that desktop comes, as from every other engine's launch path --
@@ -5927,11 +6026,9 @@ static NSString *DMIconViewApp(id iconView) {
         // closed its window at once on the M1 and the app ended up full screen in portrait on the iPad 2). Engine parity, 1.4.5.
         if (bundleID.length && [[DMFrontApp() bundleIdentifier] isEqualToString:bundleID] && !DMStageForBundle(bundleID) && DMFullScreenAppInFront()) {
             DMLog([NSString stringWithFormat:@"[aerial] icon tap on %@, open full screen in front with no window over it: nothing to do, it is in front", bundleID]);
-            CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanFalse, CFSTR("com.uzra.aerial"));
-            CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+            MSBDAerialTapBegins();
             %orig;
-            CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanTrue, CFSTR("com.uzra.aerial"));
-            CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+            MSBDAerialTapEnds();
             { if (library) DMDismissLibraryForWindow(tapped); return; }
         }
         extern BOOL DMAerialWarmStartIfNeeded(NSString *bundleID);
@@ -6144,6 +6241,7 @@ static void DMInitSwitcherLog(void);
     DMWinCardsSwitcherComing(mode);
     DMSMCardsSwitcherEnv(mode);
     gSwitcherEventAt = CACurrentMediaTime();
+    MSBDIdleWakeAll();   // (Home, an app, the App Switcher, by whatever way: no look stays at rest; "dockturn" may be missing)
     DMSMBarsForEnvironment(mode);   // (Stage Manager engine: the title bars leave with the windows going Home)
     DMWatchTurnLoop();
 #if DEBUG
@@ -6406,7 +6504,7 @@ static void DMA5HidePlaceholder(UIView *stage, NSString *from) {
     static int told = 0;
     if (told < 40) { told++; DMLog([NSString stringWithFormat:@"[a5resize] %@: Aerial's resize placeholder hidden (%@)", DMStageBundle(stage), from]); }
 }
-static const void *kA5PicSizeKey = &kA5PicSizeKey;     // while the corner is dragged: the size the app's picture was drawn at (NSValue CGSize)
+static const void *kA5PicSizeKey = &kA5PicSizeKey;     // while the corner is dragged: the size the app's pictures were drawn at (NSValue CGSize)
 static const void *kA5PicLeftKey = &kA5PicLeftKey;     // the left corner is dragged: the picture keeps its right edge
 static const void *kA5PicWatchKey = &kA5PicWatchKey;   // when the size Aerial gave at the lift went out (its completion is watched: once per drag)
 static const void *kA5PicLaidKey = &kA5PicLaidKey;     // the app has laid itself out for that size
@@ -6414,21 +6512,29 @@ static const void *kA5PicCoverKey = &kA5PicCoverKey;   // the frozen picture hel
 static const void *kA5PicLiftKey = &kA5PicLiftKey;     // when the finger lifted
 static const void *kA5PicBaseKey = &kA5PicBaseKey;     // the content view's own sublayer transform before the drag (kept under ours, given back after)
 static const void *kA5PicSetKey = &kA5PicSetKey;       // the sublayer transform we set last (given back only while it is still ours)
-static UIView *DMA5PictureView(UIView *stage) {   // Aerial's content view: the app's scene layer host (the _UISceneLayerHostContainerView in its holder)
-    for (UIView *v in DMStageInnerView(stage).subviews) if ([NSStringFromClass([v class]) containsString:@"SceneLayerHost"]) return v;
-    return nil;
+// Aerial's content view: the app's scene layer host (the _UISceneLayerHostContainerView in its holder). A window that came out of full screen, or
+// back after a respring, holds TWO of them, one over the other, both showing the same app (5.1; iPad Pro, 17.5.1). Only the first, the lower one,
+// was scaled while the corner moved: a window made bigger showed the app twice, large below and small on top, and one made smaller showed the upper
+// one's side cut off (films of 25 Dec 2026, published 1.9.5: 82 and 91 % of the drag). So every one of them is.
+static NSArray<UIView *> *DMA5PictureViews(UIView *stage) {
+    NSMutableArray<UIView *> *all = [NSMutableArray array];
+    for (UIView *v in DMStageInnerView(stage).subviews) if ([NSStringFromClass([v class]) containsString:@"SceneLayerHost"]) [all addObject:v];
+    return all;
 }
+static UIView *DMA5PictureView(UIView *stage) { return DMA5PictureViews(stage).firstObject; }
 // The picture fills the holder with one scale for both sides (it keeps its shape, as the green button's held picture), from the holder's top edge
 // and the side that does not move: the left one, or the right one while the left corner is dragged. It is the content view's sublayer transform,
 // which Core Animation applies around the layer's anchor point (its middle), so the way back from there is added. Aerial lays the holder and the
 // content view out for the window (its own sublayer transform, if it ever has one, stays under ours; neither 5.0 nor 5.1 has a selector for it);
 // nothing else of the window is scaled (our title bar, lights and corners). No size noted (the drag is over): the content view's own transform is
 // given back -- unless something else has set one since ours (that one is left as it is).
-static void DMA5FitPicture(UIView *stage) {
-    UIView *pic = DMA5PictureView(stage);
-    NSValue *base = objc_getAssociatedObject(stage, kA5PicBaseKey);
-    if (!pic || !base) return;
-    NSValue *pv = objc_getAssociatedObject(stage, kA5PicSizeKey), *mine = objc_getAssociatedObject(stage, kA5PicSetKey);
+static void DMA5FitOnePicture(UIView *stage, UIView *pic) {   // (the content view's own transform, and ours, are noted on the view itself)
+    NSValue *pv = objc_getAssociatedObject(stage, kA5PicSizeKey), *mine = objc_getAssociatedObject(pic, kA5PicSetKey), *base = objc_getAssociatedObject(pic, kA5PicBaseKey);
+    if (!base && pv) {   // (the drag begins, or Aerial hung this one in while the corner moves)
+        base = [NSValue valueWithCATransform3D:pic.layer.sublayerTransform];
+        objc_setAssociatedObject(pic, kA5PicBaseKey, base, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    if (!base) return;
     CGSize p = pv.CGSizeValue, h = pic.superview.bounds.size;
     CATransform3D t = base.CATransform3DValue;
     if (pv && p.width >= 1.0 && p.height >= 1.0 && (fabs(h.width - p.width) >= 0.5 || fabs(h.height - p.height) >= 0.5)) {
@@ -6437,13 +6543,13 @@ static void DMA5FitPicture(UIView *stage) {
         t = CATransform3DConcat(t, CATransform3DConcat(CATransform3DMakeScale(s, s, 1.0), CATransform3DMakeTranslation(x + a.x * (s - 1.0), a.y * (s - 1.0), 0.0)));
     }
     if (!pv) {
-        objc_setAssociatedObject(stage, kA5PicBaseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        objc_setAssociatedObject(stage, kA5PicSetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(pic, kA5PicBaseKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(pic, kA5PicSetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         if (!mine || !CATransform3DEqualToTransform(pic.layer.sublayerTransform, mine.CATransform3DValue)) return;   // (not ours any more, or never set)
     }
     if (CATransform3DEqualToTransform(pic.layer.sublayerTransform, t)) return;
     pic.layer.sublayerTransform = t;
-    if (pv) objc_setAssociatedObject(stage, kA5PicSetKey, [NSValue valueWithCATransform3D:t], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (pv) objc_setAssociatedObject(pic, kA5PicSetKey, [NSValue valueWithCATransform3D:t], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 #if DEBUG
     if (DMTestFlag("/tmp/msb-a5-dragtrace")) {   // (debug: where the app's picture is drawn now -- its top-left corner and its size, in the holder)
         CALayer *sub = pic.layer.sublayers.firstObject;
@@ -6452,6 +6558,7 @@ static void DMA5FitPicture(UIView *stage) {
     }
 #endif
 }
+static void DMA5FitPicture(UIView *stage) { for (UIView *v in DMA5PictureViews(stage)) DMA5FitOnePicture(stage, v); }
 static BOOL DMAerial5GestureLive(UIView *stage);   // (defined with the drag watch below)
 static BOOL DMA5HolderClipped(UIView *in);   // (the app's corners: defined with DMA5SyncHostMask)
 static void DMA5RoundBottom(CALayer *l);
@@ -6508,8 +6615,8 @@ static void DMA5PictureBegin(UIView *stage, BOOL left) {
         CGRect f = ((CGRect (*)(id, SEL))objc_msgSend)([DMSceneForBundle(DMStageBundle(stage)) valueForKey:@"settings"], NSSelectorFromString(@"frame"));
         if (fabs(f.size.width - p.width) < 20.0 && fabs(f.size.height - p.height) < 20.0) p = f.size;
     } @catch (id e) {}
-    if (!objc_getAssociatedObject(stage, kA5PicBaseKey)) objc_setAssociatedObject(stage, kA5PicBaseKey, [NSValue valueWithCATransform3D:pic.layer.sublayerTransform], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(stage, kA5PicSizeKey, [NSValue valueWithCGSize:p], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    DMA5FitPicture(stage);   // (nothing to scale yet: notes each picture's own transform, to be given back at the lift)
     objc_setAssociatedObject(stage, kA5PicLeftKey, left ? @YES : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(stage, kA5PicWatchKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(stage, kA5PicLaidKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -7611,7 +7718,7 @@ __attribute__((noinline)) static void DMAerial30NoteDown(UIView *stage, UITouch 
     }
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once, at its edge it opens a slot; let go there, the window goes in -- its
     //  snap, Behind the Dock and the title bar's record left alone: it comes back where it was before the drag)
-    if (DMRStripWindowDrag(stage, g, st)) return;
+    if (DMRStripWindowDrag(stage, g, st) || MSBDTileDrag(stage, g, st, MSBD_TILE_NOWHERE, CGRectNull)) return;   // (572: or let go at the screen's edge)
     // (1.7.3 item 3: let go, it lines up with what is near -- the desktop's edges, the windows around. 5.x: none of Aerial's classes is hooked, so
     //  its drag ends here, in our target after its own; 3.0's ends in DMAerialGestureAfter. A drag already snapped there finds nothing left to do.)
     if (g.state == UIGestureRecognizerStateEnded && stage.superview) DMSnapMoveEnded(stage);
@@ -7631,11 +7738,11 @@ __attribute__((noinline)) static void DMAerial30NoteDown(UIView *stage, UITouch 
     UIView *stage = g.view.superview;
     if (!stage.superview || ![DMAerialStages() containsObject:stage]) return;
     if (DMAerialLockedDrag(stage, g)) return;   // (as -dragTrace:)
-    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) { DMA5DragFollow(stage, g, g.state == UIGestureRecognizerStateBegan); DMRStripWindowDrag(stage, g, g.state); return; }   // (as -dragTrace:)
+    if (g.state == UIGestureRecognizerStateBegan || g.state == UIGestureRecognizerStateChanged) { DMA5DragFollow(stage, g, g.state == UIGestureRecognizerStateBegan); DMRStripWindowDrag(stage, g, g.state); MSBDTileDrag(stage, g, g.state, MSBD_TILE_NOWHERE, CGRectNull); return; }   // (as -dragTrace:)
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) DMA5DragFollow(stage, g, NO);
     objc_setAssociatedObject(g, &kA5DragDownKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(g, &kA5DragSmoothKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    if (DMRStripWindowDrag(stage, g, g.state)) return;   // (the Recent Windows Strip, 1.8.8.4: let go at its edge, the window goes in, as -dragTrace:)
+    if (DMRStripWindowDrag(stage, g, g.state) || MSBDTileDrag(stage, g, g.state, MSBD_TILE_NOWHERE, CGRectNull)) return;   // (the Recent Windows Strip, 1.8.8.4: let go at its edge, the window goes in, as -dragTrace:)
     if (g.state == UIGestureRecognizerStateCancelled) DMTitleRecordHandEnded(stage, g.state);   // (a move by hand cut short: review 1.8.3 L2)
     if (g.state == UIGestureRecognizerStateCancelled) DMBehindDockMoveEnded(stage);   // (... and left behind the Dock or not, as one let go: 1.8.7.5)
     if (g.state == UIGestureRecognizerStateCancelled) DMRememberStageFrame(stage);   // (its place kept at once, as -dragTrace: keeps it: 1.8.8.3)
@@ -7932,9 +8039,10 @@ static void DMAerial5WatchLock(void) {
     // lock is reported, its unlock below is the cue and takes the screen-off one with it (1.4 logic test, RC9 Low: the reported unlock left offSeen
     // set, so the restore ran a second time once the Cover Sheet went, when that was more than a second later -- and run first in the unlock's own
     // tick it took the screen-off time, which a screen woken while locked moves past the lock).
-    static BOOL offSeen = NO;
-    if (gDMScreenOff) offSeen = YES;
-    else if (offSeen && !locked && wasLocked != 1 && !DMCoverSheetShown()) { offSeen = NO; DMLog(@"[aerial5] the lock's chip restore: back after the screen was off (no lock reported)"); DMAerial5RestoreAfterLock(gDMScreenOffAt); }
+    static BOOL offSeen = NO; static CFTimeInterval ranAt = 0;
+    if (gDMScreenOff || (ranAt > 0 && gDMScreenOffAt > ranAt)) offSeen = YES;   // (or it was off since the last look: at rest none runs in a short dark, 1.9.5.2)
+    ranAt = now;
+    if (!gDMScreenOff && offSeen && !locked && wasLocked != 1 && !DMCoverSheetShown()) { offSeen = NO; DMLog(@"[aerial5] the lock's chip restore: back after the screen was off (no lock reported)"); DMAerial5RestoreAfterLock(gDMScreenOffAt); }
     if (wasLocked == -1) { wasLocked = locked; return; }
     if (locked == wasLocked) return;
     wasLocked = locked;
@@ -8365,21 +8473,22 @@ static void DMAerial5SwallowPrefs(NSString *why) {
     NSArray *recorded = haveBackup ? MSBDA5RecordUser(user, cur, wanted, !marked || earlierRan) : @[];
     if (earlierRan) { MSBDA5UserBackFromMark(user, [NSDictionary dictionaryWithContentsOfFile:mark]); DMLog(@"[aerial5prefs] an earlier build ran since: the two rows' \"on\" is not the user's, the copy has back what the mark kept"); }
     [fm createDirectoryAtPath:kA5BackupDir withIntermediateDirectories:YES attributes:nil error:nil];
-    NSMutableArray *emptied = [NSMutableArray array];
-    for (NSString *name in DMA5ListFiles()) {   // the per-app lists: the user's apps are kept in the copy, Aerial's file is emptied
-        NSString *path = [kA5DataDir stringByAppendingPathComponent:name], *saved = [kA5BackupDir stringByAppendingPathComponent:name];
-        NSArray *now = [NSArray arrayWithContentsOfFile:path];
-        if (!haveBackup && now) [now writeToFile:saved atomically:YES];
-        else if (haveBackup && now.count) {
-            NSMutableArray *merged = [[NSArray arrayWithContentsOfFile:saved] ?: @[] mutableCopy];
-            for (id b in now) if (![merged containsObject:b]) [merged addObject:b];
-            [merged writeToFile:saved atomically:YES];
-        }
-        if (now.count) { [@[] writeToFile:path atomically:YES]; [emptied addObject:[NSString stringWithFormat:@"%@ (%lu apps)", name, (unsigned long)now.count]]; }
+    // The per-app lists: the user's apps are kept in the copy, then Aerial's file is emptied -- once the copy of the settings is there too, below. (Up to
+    // 1.9.5 they were emptied first: a SpringBoard that ended before that copy was written took the empty lists for the user's own at its next start.)
+    NSMutableDictionary<NSString *, NSArray *> *toEmpty = [NSMutableDictionary dictionary];
+    for (NSString *name in DMA5ListFiles()) {
+        NSString *saved = [kA5BackupDir stringByAppendingPathComponent:name];
+        NSArray *now = [NSArray arrayWithContentsOfFile:[kA5DataDir stringByAppendingPathComponent:name]];
+        if (!now || (haveBackup && !now.count)) continue;
+        NSMutableArray *merged = [[NSArray arrayWithContentsOfFile:saved] ?: @[] mutableCopy];
+        for (id b in now) if (![merged containsObject:b]) [merged addObject:b];
+        if ([merged writeToFile:saved atomically:YES] && now.count) toEmpty[name] = now;
     }
     if ((!userBefore || ![user isEqualToDictionary:userBefore]) && ![user writeToFile:backupPrefs atomically:YES])   // (written only when new or changed)
         DMLog([NSString stringWithFormat:@"[aerial5prefs] could NOT write the copy of the user's settings to %@: Aerial's settings are left alone", backupPrefs]);
     if (![fm fileExistsAtPath:backupPrefs]) return;   // never overwrite anything without a copy to give back
+    NSMutableArray *emptied = [NSMutableArray array];
+    for (NSString *name in toEmpty) { [@[] writeToFile:[kA5DataDir stringByAppendingPathComponent:name] atomically:YES]; [emptied addObject:[NSString stringWithFormat:@"%@ (%lu apps)", name, (unsigned long)toEmpty[name].count]]; }
     NSDictionary *markNow = MSBDA5MarkValues(user);   // (the copy is this build's now: given back with it, the folder goes)
     if (!marked || ![[NSDictionary dictionaryWithContentsOfFile:mark] isEqualToDictionary:markNow]) [markNow writeToFile:mark atomically:YES];
     NSMutableArray *held = [NSMutableArray array];
@@ -8975,6 +9084,7 @@ static void DMA5AnswerFitPass(UIView *stage, CFTimeInterval now) {
 }
 static void DMA5CatchNewStagesPass(void) {
     DMA5WakeFrameWatcher();
+    if (gDMScreenOff) return;   // (1.9.5.2: nothing of a commit is seen; the first one with the screen on looks again)
     if (gA5PicStages.count) DMA5PictureCheck();   // (a corner drag that ended without its end reaching the handle's target)
     if (gA5HeldStages) {   // (nil when no window is held: nothing is allocated on the ordinary commit)
         NSArray *held = gA5HeldStages.allObjects;
@@ -9164,7 +9274,7 @@ static void DMAerial5ThemeIfChanged(UIView *stage) {
                      [hl isKindOfClass:[UIView class]] ? (int)hl.hidden : 2, [hr isKindOfClass:[UIView class]] ? (int)hr.hidden : 2,
                      [hm isKindOfClass:[UIView class]] ? ((int)hm.hidden * 2 + (int)hm.userInteractionEnabled) : 4];
     BOOL young = !born || now - born.doubleValue < 2.0;
-    if (!young && at && now - at.doubleValue < 1.0 && [sig isEqualToString:objc_getAssociatedObject(stage, kA5ThemeSigKey)] && !DMTestFlag("/tmp/msb-a5-themefull")) return;
+    if (!young && at && now - at.doubleValue < 1.0 - MSBD_IDLE_SLACK && [sig isEqualToString:objc_getAssociatedObject(stage, kA5ThemeSigKey)] && !DMTestFlag("/tmp/msb-a5-themefull")) return;
     objc_setAssociatedObject(stage, kA5ThemeSigKey, sig, OBJC_ASSOCIATION_COPY_NONATOMIC);
     objc_setAssociatedObject(stage, kA5ThemeAtKey, @(now), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     DMAerial5Theme(stage);
@@ -9231,8 +9341,8 @@ static void DMAerial5Watch(void) {
     // wrong turn after a start is then put right after ~2 s instead of 1.5 s, still before a window shows. The lock watch and the catcher run as
     // before. /tmp/msb-nowindowgate: every pass as before.
     BOOL windowWork = DMWindowWorkNeeded();
-    static unsigned turnTick = 0;
-    if (windowWork || ++turnTick % 4 == 0) DM_PERF("a5w-turn", DMAerial5CheckWindowTurn());
+    static double turnLooked = -1.0;
+    if (windowWork || MSBDIdleEvery(&turnLooked, CACurrentMediaTime(), 0.85)) DM_PERF("a5w-turn", DMAerial5CheckWindowTurn());
     if (!windowWork) return;
     [gA5StageCache removeAllObjects];
     for (UIView *st in DMAerialStages()) {

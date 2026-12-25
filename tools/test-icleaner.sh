@@ -32,7 +32,7 @@ check "the row: only while iCleaner Pro is installed, in the window's sidebar on
 check "the row's tap opens the panel; a tool row is never gone to or dropped onto as a place" \
   "grep -q 'if (\[r\[@\"tool\"\] isEqualToString:@\"iclean\"\]) { DMICleanOpenPanel(); return; }' $F && grep -q 'return rows\[r\]\[@\"p\"\] ?: self.path;' $F"
 check "the panel says a clean can remove packages (iCleaner's unused dependencies) and Finder's give-up line says it is still cleaning" \
-  "grep -q 'and packages nothing needs if you turned that on in iCleaner' $P && grep -q 'iCleaner is still cleaning. It finishes on its own' $C && grep -q 'DMICleanShowPanel(\[line isEqualToString:kMSBDICleanNoAnswerLine\] ? 2 : 3, err, NO);' $P"
+  "grep -q 'and packages nothing needs if you turned that on in iCleaner' $P && grep -q 'iCleaner is still cleaning. It finishes on its own' $C && grep -q 'DMICleanShowPanel(\[line isEqualToString:kMSBDICleanNoAnswerLine\] ? 2 : 3, MSBDShownHelperText(err), NO);' $P"
 check "the respring is ours (Respring in the Apple menu), never iCleaner's -respring" \
   "grep -q 'DMRespringChecked();' $P && ! grep -n '\"-respring\"\|-autorespring' $P $S"
 [ $fails = 0 ] && echo "test-icleaner: all PASS" || { echo "test-icleaner: FAILED"; exit 1; }

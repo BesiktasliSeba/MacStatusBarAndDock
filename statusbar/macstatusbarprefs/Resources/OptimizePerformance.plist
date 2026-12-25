@@ -78,7 +78,7 @@
 			<key>id</key>
 			<string>OP_JETSAM_GROUP</string>
 			<key>label</key>
-			<string>Why Did My App Reload?</string>
+			<string>Why Did an App Reload?</string>
 		</dict>
 		<dict>
 			<key>action</key>

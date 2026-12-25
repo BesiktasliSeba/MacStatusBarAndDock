@@ -56,7 +56,7 @@ assert 'if (MSBDAlertLockedOrCovered() || gWHWindow || MSBDAlertBusy(nil)) {' in
 calls=[m.start() for m in re.finditer(r'\bWHSay\(@?', h)]
 assert len(re.findall(r'\bWHSay\(', h)) == 4, re.findall(r'.*\bWHSay\(.*', h)   # (its prototype, its definition, WHNotice's call, the Rename field's refusal)
 assert 'WHSay(@\"The web app can\\'t be renamed\", problem)' in h
-for t in ('WHNotice(@\"The web app can\\'t be deleted\"', 'WHNotice(title, message, 0)', 'WHNotice(@\"The new name shows after a respring\"'): assert t in h, t"
+for t in ('WHNotice(@\"The web app can\\'t be deleted\"', 'WHNotice(title, MSBDShownHelperText(message), 0)', 'WHNotice(@\"The new name shows after a respring\"'): assert t in h, t"
 check "F6 the start listens for the tool's registrations (Use Stock Status Bar too)" \
   "$P
 st=fn(h,'static void WHStart(void) {')

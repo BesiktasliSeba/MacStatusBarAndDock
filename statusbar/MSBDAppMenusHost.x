@@ -74,6 +74,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "SMWindowKey.h"
 #include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
 #include "../common/CrossPartAPI.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #import "../common/AppBridgeRoute.h" // (scene-action transport to active client scenes and action responses)
 #include "../common/VersionGate.h"
 #include "../common/WelcomeRule.h"
@@ -420,8 +421,19 @@ static UIView *DMFindIconView(UIView *v, NSString *bundleID) {   // the Home Scr
     for (UIView *s in v.subviews) { UIView *f = DMFindIconView(s, bundleID); if (f) return f; }
     return nil;
 }
+// An open kept until its app's quit is over. One chosen in a menu on the iPadOS 15 TV still belongs there: MSBExt15AfterTVMenuOpen goes by the time of the
+// click, and asked before the quit is over it would take the app that ends to the TV.
+MSBD_INTERNAL dispatch_block_t MSBDOpenLater(dispatch_block_t open) {
+#if MSBD_EXT15
+    if (DM_EXT15 && MSBExt15TVMenuChosen()) return ^{ MSBExt15TVMenuChoose(); open(); };
+#endif
+    return open;
+}
 static void DMOpenApp(NSString *bundleID) {
     if (bundleID.length && MSBDWebAppEngineBlocksOpen(bundleID)) return;   // (372: refuse before stepping back native windows or clearing quit set)
+    // (Finder, a menu: the app was quit a moment ago and its process still ends -- kept as an icon's tap is, and done once that is over. SpringBoard
+    //  would bring the process forward that is ending, and nothing opens once it is gone)
+    if ([NSThread isMainThread] && MSBDMemoryHoldLaunch(bundleID, MSBDOpenLater(^{ DMOpenApp(bundleID); }))) return;
 #if MSBD_EXT15
     if (DM_EXT15 && [NSThread isMainThread]) MSBExt15AfterTVMenuOpen(bundleID);   // (an app opened from a menu on the iPadOS 15 TV desktop goes to the TV once it is up)
 #endif
@@ -1890,6 +1902,9 @@ MSBD_MENU_BAR_SHARED void DMOpenEditMenu(UIButton *btn) {
     BOOL hasClip = pb.numberOfItems > 0;
     {
         DMNativeWindow *nw = onTV ? nil : DMNativeActiveApp();
+#if MSBD_EXT15
+        if (DM_DISPDESK && MSBDDeskIsView(btn)) nw = MSBDDisplayWinActiveNow();   // (a display's own bar: the window of ours in use there, as its Window menu has it)
+#endif
         if ([nw isKindOfClass:[DMFinderWindow class]]) { DMOpenFinderEditMenu(btn, (DMFinderWindow *)nw); return; }
         if (nw) { DMOpenNativeEditMenu(btn, nw, hasClip); return; }
     }
@@ -1900,6 +1915,9 @@ MSBD_MENU_BAR_SHARED void DMOpenEditMenu(UIButton *btn) {
 #if MSBD_EXT15
     if (tv15) { targetApp = barApp; activeBundle = [barApp bundleIdentifier]; }
 #endif
+    // (a display's bar that names no app -- our desktop is what is in use there --: its rows are nobody's, never those of the app in front on the iPad.
+    //  Select All and Cut chosen on the TV's bar over our TextEdit there emptied the note open on the iPad, iPadOS 16 to 18; 660)
+    if (onTV && !barApp) { targetApp = nil; activeBundle = nil; }
     gDMRowsBarKey = otherBar && barKey.length ? barKey : nil; gDMRowsBarStuck = otherBar && !barKey.length;
     NSString *actBarKey = [gDMRowsBarKey copy];
     BOOL barStuck = gDMRowsBarStuck;
@@ -2049,7 +2067,7 @@ MSBD_MENU_BAR_SHARED void DMOpenGoMenu(UIButton *btn) {
     if (DMTitleTapWithMenuOpen(btn)) return;
     NSMutableArray *places = [NSMutableArray array];   // (Finder's places, as on a Mac's Go menu: each opens in the front Finder window)
     for (NSDictionary *sec in gFinderOn ? DMFinderSidebar() : @[]) for (NSDictionary *r in sec[@"rows"]) {   // (Finder switched off: none)
-        if ([r[@"t"] isEqualToString:@"Trash"] || [r[@"t"] isEqualToString:@"Jailbreak"]) continue;
+        if ([r[@"id"] isEqual:kMSBDPlaceTrash] || [r[@"id"] isEqual:kMSBDPlaceJailbreak]) continue;
         NSString *p = r[@"p"];
         DMRow *row = [[DMRow alloc] initWithTitle:r[@"t"] enabled:YES handler:DMCloseThen(^{ DMFinderOpen(p, NO); })];
         if ([r[@"desktop"] boolValue]) row.hint = @"⇧⌘D";   // (Go > Desktop, as on a Mac)
@@ -2436,6 +2454,10 @@ MSBD_MENU_BAR_SHARED void DMOpenAppMenu(UIButton *btn) {
         if (DM_EXT15 && MSBExt15IsTVView(btn)) [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ MSBExt15TVWindowAction(@"min"); })]];
         else
 #endif
+        if (DMBarFrontTVFills(DMExternalScreenOf(btn))) {   // (Zetsu: the app that fills that display, by its yellow light's way)
+            UIScreen *tv = DMExternalScreenOf(btn);
+            [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:YES handler:DMCloseThen(^{ DMBarFrontTVLight(tv, 1); })]];
+        } else
         [items addObject:[[DMRow alloc] initWithTitle:@"Minimize" enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })]];
 #if MSBD_EXT15
         DMRow *pinRow = (DM_EXT15 && MSBExt15IsTVView(btn)) ? nil : DMWindowPinMenuRow(barKey, otherBar);

@@ -57,6 +57,75 @@ int main(int argc, char **argv) {
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 4\ntested 1\nverdict 1\nblamed x\nfeature com.besiktasliseba.macstatusbar macBanners 0 Mac-Style Banners|the Mac-style banners\n", now]);
         s = MSBDGuardExplanation(4, NO, NO);
         Check(@"step 1b, a switch: as before", [s hasPrefix:@"SpringBoard crashed twice in the Mac-style banners, so “Mac-Style Banners” was turned off."] && [MSBDGuardAlertTitle(4) isEqualToString:@"Feature Turned Off"], s);
+#ifndef EXPLAIN_BEFORE_NAMES   // (the code before them: test-crashexplain.sh CRASHEXPLAIN_COMMON)
+        // A further step names what an earlier step turned off, and Turn Back On says what stays off (1a, 1e of the reading after 1.9.4)
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 1\ntested 1\nverdict 1\nblamed x\nswitch d a Seconds\nswitch d b Wi-Fi Menu\n", now]);
+        char keep[600] = "part MacDock.dylib the Dock|the Dock\n";
+        MSBDGuardKeepEarlier(MSBD_GUARD_RECORD, keep, sizeof keep);
+        Check(@"a second step keeps the first one's switches", strcmp(keep, "part MacDock.dylib the Dock|the Dock\nearlier d a Seconds\nearlier d b Wi-Fi Menu\n") == 0, @(keep));
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 4\ntested 1\nverdict 1\nblamed x\nfeature d c 0 Mac-Style Banners|the Mac-style banners\nfeature d stockStatusBar 1 Status Bar Style|the status bar\npart MacDock.dylib the Dock|the Dock\nearlier d a Seconds\nearlier d a Seconds\n", now]);
+        keep[0] = 0; MSBDGuardKeepEarlier(MSBD_GUARD_RECORD, keep, sizeof keep);
+        Check(@"a third step: the second's switches and the first's, each once", strcmp(keep, "earlier d c Mac-Style Banners\nearlieron d stockStatusBar Status Bar Style\nearlier d a Seconds\n") == 0, @(keep));
+        char small[40] = ""; MSBDGuardKeepEarlier(MSBD_GUARD_RECORD, small, sizeof small);
+        Check(@"no room: whole lines only", strcmp(small, "earlier d c Mac-Style Banners\n") == 0, @(small));
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"Turn Back On after step 1b: the part comes back, the switches do not", [s isEqualToString:@"The Dock turns back on after a respring. “Seconds” and “Mac-Style Banners” stay off until you turn them on again."], s);
+        s = MSBDGuardExplanation(4, NO, NO);
+        Check(@"step 1b after step 1: the switch of step 1 is named", [s containsString:@"so “Mac-Style Banners” was turned off"] && [s containsString:@" Before that, “Seconds” was turned off and stays off. Tap Turn Back On to try again"], s);
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 4\ntested 1\nverdict 1\nblamed x\npart MacDock.dylib the Dock|the Dock\n", now]);
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"... no switch: as before", [s isEqualToString:@"What was turned off turns back on after a respring."], s);
+        for (int a = 2; a <= 3; a++) {
+            Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction %d\ntested 1\nverdict 1\nblamed x\nearlier d a Seconds\nearlier d b Wi-Fi Menu\nearlier com.besiktasliseba.macstatusbar menuBarSize Menu Bar Size\nearlier d e\n", now, a]);
+            s = MSBDGuardExplanation(a, NO, NO);
+            Check([NSString stringWithFormat:@"the whole tweak off (action %d): the switches of step 1 are named", a], [s hasSuffix:@" Before that, “Seconds” and “Wi-Fi Menu” were turned off and stay off. Tap Turn Back On to try again, or Report a Problem."], s);
+            s = MSBDGuardBackMessage(YES, MSBDCrashRecord(), a);
+            Check(@"  ... Turn Back On says that they stay off", [s isEqualToString:@"MacStatusBar&Dock turns on after a respring. “Seconds” and “Wi-Fi Menu” stay off until you turn them on again."], s);
+        }
+        // ... and not one the user has turned on again since (a part is still off, so the note and its record stay)
+        NSString *dom = [NSString stringWithFormat:@"com.besiktasliseba.test-crashexplain.%d", getpid()];
+        void (^set)(NSString *, id) = ^(NSString *key, id v) { CFPreferencesSetValue((__bridge CFStringRef)key, (__bridge CFTypeRef)v, (__bridge CFStringRef)dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost); };
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 4\ntested 1\nverdict 1\nblamed x\nearlier %@ a Seconds\nearlier %@ b Wi-Fi Menu\nfeature %@ c 0 Mac-Style Banners|the Mac-style banners\npart MacDock.dylib the Dock|the Dock\n", now, dom, dom, dom]);
+        set(@"a", @NO); set(@"b", @NO); set(@"c", @NO);
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"three switches off: all three stay off", [s containsString:@"“Seconds”, “Wi-Fi Menu” and “Mac-Style Banners” stay off until you turn them on again."], s);
+        set(@"a", @YES); set(@"c", @YES);
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"  two of them on again: only the third stays off", [s isEqualToString:@"The Dock turns back on after a respring. “Wi-Fi Menu” stays off until you turn it on again."], s);
+        s = MSBDGuardExplanation(4, NO, NO);
+        Check(@"  ... in the footer too", [s containsString:@" Before that, “Wi-Fi Menu” was turned off and stays off. Tap Turn Back On"], s);
+        set(@"b", @YES);
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"  all on again: nothing is said to stay off", [s isEqualToString:@"What was turned off turns back on after a respring."] && ![MSBDGuardExplanation(4, NO, NO) containsString:@"Before that"], s);
+        // ... a row that is a choice: the guard's text for off is off, any other a choice made since
+        set(@"c", @"default");
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"  a choice set to its off text: stays off", [s isEqualToString:@"The Dock turns back on after a respring. “Mac-Style Banners” stays off until you turn it on again."], s);
+        set(@"c", @"yosemite");
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"  chosen again since: not said to stay off", [s isEqualToString:@"What was turned off turns back on after a respring."], s);
+        for (NSString *k in @[@"a", @"b", @"c"]) set(k, nil);
+        // ... and the two rows a step turns on: said as they are, with the last step's in Turn Back On; not once they are off again
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 2\ntested 1\nverdict 1\nblamed x\nearlier %@ a Seconds\nearlieron %@ stockStatusBar Status Bar Style\nearlieron %@ hideTrafficLights Turn Off Traffic Lights\n", now, dom, dom, dom]);
+        set(@"stockStatusBar", @YES); set(@"hideTrafficLights", @YES);
+        keep[0] = 0; MSBDGuardKeepEarlier(MSBD_GUARD_RECORD, keep, sizeof keep);
+        Check(@"turned on by a step: a further step keeps those lines too", [@(keep) hasSuffix:[NSString stringWithFormat:@"earlieron %@ stockStatusBar Status Bar Style\nearlieron %@ hideTrafficLights Turn Off Traffic Lights\n", dom, dom]], @(keep));
+        s = MSBDGuardBackMessage(YES, MSBDCrashRecord(), 2);
+        Check(@"  Turn Back On says what stays on", [s isEqualToString:@"MacStatusBar&Dock turns on after a respring. “Seconds” stays off until you turn it on again. The stock status bar stays until you change Status Bar Style. “Turn Off Traffic Lights” stays on until you turn it off."], s);
+        s = MSBDGuardExplanation(2, NO, NO);
+        Check(@"  ... and so does the footer", [s containsString:@" Before that, “Seconds” was turned off and stays off. The stock status bar has been used since an earlier crash. Before that, “Turn Off Traffic Lights” was turned on and stays on. Tap Turn Back On"], s);
+        set(@"stockStatusBar", @NO); set(@"hideTrafficLights", nil); set(@"a", @YES);
+        s = MSBDGuardBackMessage(YES, MSBDCrashRecord(), 2);
+        Check(@"  changed back since: nothing said", [s isEqualToString:@"MacStatusBar&Dock turns on after a respring."] && ![MSBDGuardExplanation(2, NO, NO) containsString:@"earlier crash"], s);
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 4\ntested 1\nverdict 1\nblamed x\nfeature %@ stockStatusBar 1 Status Bar Style|the status bar\npart MacDock.dylib the Dock|the Dock\nearlier %@ controlCenterStyle Control Center Style\n", now, dom, dom]);
+        set(@"stockStatusBar", @YES);
+        s = MSBDGuardBackMessage(NO, MSBDCrashRecord(), 4);
+        Check(@"  the last step's own; Control Center Style is no switch that was turned off", [s isEqualToString:@"The Dock turns back on after a respring. The stock status bar stays until you change Status Bar Style."] && ![MSBDGuardExplanation(4, NO, NO) containsString:@"Before that"], s);
+        for (NSString *k in @[@"a", @"stockStatusBar", @"hideTrafficLights"]) set(k, nil);
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 4\ntested 1\nverdict 1\nblamed x\npart MacDock.dylib the Dock|the Dock\n", now]);
+        s = MSBDGuardBackMessage(YES, MSBDCrashRecord(), 2);
+        Check(@"another note's record: not used", [s isEqualToString:@"MacStatusBar&Dock turns on after a respring."] && ![MSBDGuardExplanation(2, NO, NO) containsString:@"Before that"], s);
+#endif
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 2\ntested 1\nverdict 1\nblamed x\n", now]);
         s = MSBDGuardExplanation(1, NO, NO);
         Check(@"action 1 but the record is of another action: plain words", [s hasPrefix:@"The features you turned on last were turned off"], s);
@@ -74,9 +143,9 @@ int main(int argc, char **argv) {
         NSURL *url = MSBDReportProblemURL(@"aerial");
         NSString *body = [[NSURLComponents componentsWithURL:url resolvingAgainstBaseURL:NO].queryItems.firstObject value];
         printf("---- report body (%lu chars in the link) ----\n%s\n----\n", (unsigned long)url.absoluteString.length, body.UTF8String);
-        Check(@"summary: our part", [body containsString:@"- Our part involved: MacStatusBarCore\n"], @"");
+        Check(@"summary: our part", [body containsString:@"- MacStatusBar&Dock's part involved: MacStatusBarCore\n"], @"");
         Check(@"summary: guard action", [body containsString:untested ? @"switched Enable Anyway off, 3 days ago" : @"turned MacStatusBar&Dock off (safe mode), 3 days ago"], @"");
-        Check(@"summary: 5 frames, ours only", [body containsString:@"MacStatusBarCore.dylib -[MSBBanner layout] + 40\n"] && [body containsString:@"+ 0x3\n```"], @"");
+        Check(@"summary: 5 frames, ours only", [body containsString:@"- Top frames (MacStatusBar&Dock only):\n"] && [body containsString:@"MacStatusBarCore.dylib -[MSBBanner layout] + 40\n"] && [body containsString:@"+ 0x3\n```"], @"");
         Check(@"engine version from dpkg", [body containsString:@"- Window engine: Aerial 5.0.1\n"], @"");
         Check(@"our version from dpkg", [body containsString:@"- MacStatusBar&Dock: 1.0.0\n"], @"");
         Check(@"link length safe", url.absoluteString.length <= 6000, [@(url.absoluteString.length) stringValue]);
@@ -92,7 +161,7 @@ int main(int argc, char **argv) {
         unlink(MSBD_GUARD_RECORD);
         Check(@"no record: no summary", MSBDReportCrashSummary(5) == nil, @"");
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 1\ntested 1\nverdict 2\nblamed Apple_code_only\n", now]);
-        Check(@"Apple-only: \"not known\", never \"none of ours\" (1.8.7.7)", [MSBDReportCrashSummary(5) containsString:@"- Our part involved: not known: only Apple code on the crashing stack\n"], MSBDReportCrashSummary(5));
+        Check(@"Apple-only: \"not known\", never \"none of ours\" (1.8.7.7)", [MSBDReportCrashSummary(5) containsString:@"- MacStatusBar&Dock's part involved: not known: only Apple code on the crashing stack\n"], MSBDReportCrashSummary(5));
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 1\ntested 1\nverdict 1\nblamed MacStatusBarSettings.dylib_(exception_backtrace)\n", now]);
         Check(@"a Settings part", [MSBDReportCrashSummary(5) containsString:@"MacStatusBarSettings (a Settings part)"], @"");
         NSMutableString *big = [NSMutableString stringWithFormat:@"time %ld\naction 2\ntested 1\nverdict 1\nblamed MacDock.dylib_(faulting_thread)\n", now];
@@ -133,7 +202,7 @@ int main(int argc, char **argv) {
         Check(@"the last crash not pinned on anyone: the quiet note with its cause", [s isEqualToString:@"The last SpringBoard crash could not be pinned on MacStatusBar&Dock or another tweak: NSGenericException: UIPopoverPresentationController (<UIPopoverPresentationController: 0x10a1b2c00>) should have a non-nil sourceView or barButtonItem set before the presentation occurs."], s);
         Write(MSBD_GUARD_VERDICTS, [NSString stringWithFormat:@"SpringBoard-%@.ips 4 Apple_code_only;_1_other_tweak_loaded\tNSInternalInconsistencyException: could not open /var/mobile/Library/Notes/private.txt for file:///var/mobile/Media/DCIM/x.jpg\t\t1 T.dylib\n", Stamp(60)]);
         s = MSBDOtherTweakCrashNote(); [said addObject:s ?: @""];
-        Check(@"  ... the user's paths in a reason become <path>", [s containsString:@"could not open <path> for <path>"] && ![s containsString:@"/var/mobile"] && ![s containsString:@"file:"], s);
+        Check(@"  ... the user's paths in a reason become <path>", [s containsString:@"could not open <path>"] && ![s containsString:@"private.txt"] && ![s containsString:@"x.jpg"] && ![s containsString:@"/var/mobile"] && ![s containsString:@"file:"], s);
         // (1.8.8.1, common/CauseHide.h: a view's quoted text and a sticky note's details never reach the note -- a verdict line of an older build too)
         Write(MSBD_GUARD_VERDICTS, [NSString stringWithFormat:@"SpringBoard-%@.ips 4 Apple_code_only;_1_other_tweak_loaded\tNSInternalInconsistencyException: <UILabel: 0x1; frame = (0 0; 9 9); text = 'MSB-TEST-PRIV words'; layer = <x>>\t\t1 T.dylib\n", Stamp(60)]);
         s = MSBDOtherTweakCrashNote(); [said addObject:s ?: @""];
@@ -143,6 +212,42 @@ int main(int argc, char **argv) {
         Check(@"  ... a reason naming a sticky note's code keeps only the exception's name", [s containsString:@"NSInvalidArgumentException: in sticky notes (details hidden)"] && ![s containsString:@"MSB-TEST-PRIV"] && ![s containsString:@"DMNote"], s);
         Check(@"  ... and the sanitizer itself, for every place a cause is shown", [MSBDReportSanitize(@"X: <UITextView: 0x2; text = 'MSB-TEST-PRIV'>", 200) isEqualToString:@"X: <UITextView: 0x2; text hidden"]
               && [MSBDReportSanitize(@"MSBDStickyEntryRead MSB-TEST-PRIV", 200) isEqualToString:@"in sticky notes (details hidden)"] && [MSBDReportSanitize(@"DMNoteAppExit: plain", 200) isEqualToString:@"DMNoteAppExit: plain"] && [MSBDReportSanitize(@"plain words", 200) isEqualToString:@"plain words"], MSBDReportSanitize(@"X: <UITextView: 0x2; text = 'MSB-TEST-PRIV'>", 200));
+        // (names of files have spaces: nothing of a name is left behind its first space, and what is no name of the person's stays)
+        const struct { NSString *in, *out; } files[] = {
+            { @"could not open /var/mobile/Documents/My plan 2027.pdf", @"could not open <path>" },
+            { @"could not open '/private/var/mobile/Documents/My plan 2027.pdf' (2)", @"could not open '<path>' (2)" },
+            { @"no such file: \"/var/mobile/Containers/Data/Application/1/Tom's list 3.txt\", code 4", @"no such file: \"<path>\", code 4" },
+            { @"The file “My plan 2027.pdf” couldn’t be opened.", @"The file “<file>” couldn’t be opened." },
+            { @"file:///var/mobile/Media/My%20plan.pdf and My other plan.pdf", @"<path>" },
+            { @"/var/jb/var/mobile/Library/My list of names.txt is missing", @"<path>" },
+            { @"Library not loaded: @rpath/A.framework/A Referenced from: /private/var/containers/Bundle/Application/1/B.app/B Reason: image not found", @"Library not loaded: @rpath/A.framework/A Referenced from: <path> Reason: image not found" },
+            // (an apostrophe in the name, the quotes of other languages, an ending no list has: the reader of 1.9.5.2, 24 Dec)
+            { @"The file 'Anna's plan.pdf' is gone", @"The file '<file>' is gone" },
+            { @"The file ‘Anna’s plan 3.pdf’ couldn’t be opened", @"The file ‘<file>’ couldn’t be opened" },
+            { @"cannot read 'James' plan.pdf'", @"cannot read '<file>'" },
+            { @"cannot read \"Say 'hi' to Tom.docx\"", @"cannot read \"<file>\"" },
+            { @"cannot read 'The \"best\" list.txt' now", @"cannot read '<file>' now" },
+            { @"Die Datei „Mein Plan 2027.pdf“ konnte nicht geöffnet werden.", @"Die Datei „<file>“ konnte nicht geöffnet werden." },
+            { @"Die Datei ‚Plan.pdf‘ fehlt", @"Die Datei ‚<file>‘ fehlt" },
+            { @"Die Datei »Mein Plan.pdf« fehlt", @"Die Datei »<file>« fehlt" },
+            { @"Le fichier « Mon plan.pdf » est introuvable", @"Le fichier «<file>» est introuvable" },
+            { @"Le fichier «\u00a0Plan.pdf\u00a0» est introuvable", @"Le fichier «<file>» est introuvable" },
+            { @"cannot read 'plan.sketch'", @"cannot read '<file>'" },
+            { @"cannot read 'Plan-2027.xyz'", @"cannot read '<file>'" },
+            { @"cannot read 'Größen.foo' and 'IMG_0042.QQQ'", @"cannot read '<file>' and '<file>'" },
+            { @"'length' of 'Anna.pdf' and 'count' of 'b c.numbers'", @"'length' of '<file>' and 'count' of '<file>'" },
+            { @"it's the caller's view 'a.b' that isn't there", @"it's the caller's view 'a.b' that isn't there" },
+            { @"'com.apple.Tips' and 'com.example.My-App.widget' are not there", @"'com.apple.Tips' and 'com.example.My-App.widget' are not there" },
+            { @"'MacStatusBarCore.dylib', 'UIKit.framework', 'SBIconView.frame' and 'Tips.app' stay", @"'MacStatusBarCore.dylib', 'UIKit.framework', 'SBIconView.frame' and 'Tips.app' stay" },
+            { @"Unable to simultaneously satisfy 'H:|-0-[v]' (1.5) 'x'", @"Unable to simultaneously satisfy 'H:|-0-[v]' (1.5) 'x'" },
+            { @"-[NSNull length]: unrecognized selector sent to instance 0x1", @"-[NSNull length]: unrecognized selector sent to instance 0x1" },
+            { @"key 'image.size' is not set in 'SBIcon.v2'", @"key 'image.size' is not set in 'SBIcon.v2'" },
+            { @"/var/jb/Library/MobileSubstrate/DynamicLibraries/T.dylib failed", @"/var/jb/Library/MobileSubstrate/DynamicLibraries/T.dylib failed" },
+        };
+        for (size_t i = 0; i < sizeof files / sizeof files[0]; i++) {
+            NSString *got = MSBDReportSanitize(files[i].in, 300);
+            Check([@"  ... file names: " stringByAppendingString:files[i].out], [got isEqualToString:files[i].out], got);
+        }
         // (the F2 review: a note method is named with the desktop's class; Activity Monitor's -dm_noteText is not the notes')
         Check(@"  ... a sticky note method of the desktop's is hidden, another class's dm_note... is not (Activity Monitor's -dm_noteText)",
               [MSBDReportSanitize(@"NSInvalidArgumentException: -[DMDesktop dm_noteTick]: unrecognized selector sent to instance 0x1 (MSB-TEST-PRIV)", 200) isEqualToString:@"NSInvalidArgumentException: in sticky notes (details hidden)"]
@@ -157,7 +262,7 @@ int main(int argc, char **argv) {
         NSString *recPop = [NSString stringWithFormat:@"time %ld\naction 1\ntested 1\nios 16.3.1\nbuild 1.8.7.7\nverdict 4\nblamed Apple_code_only;_3_other_tweaks_loaded\ncause NSGenericException: UIPopoverPresentationController (<UIPopoverPresentationController: 0x10a1b2c00>) should have a non-nil sourceView or barButtonItem set before the presentation occurs.\nwhere -[UIPopoverPresentationController presentationTransitionWillBegin] (UIKitCore)\nothers 3 OtherTweakA.dylib, OtherTweakB.dylib, OtherTweakC.dylib\nunknown 2\nswitch com.besiktasliseba.macstatusbar macBanners Mac-Style Banners\n", now];
         Write(MSBD_GUARD_RECORD, recPop);
         NSString *sum = MSBDReportCrashSummary(5); [said addObject:sum ?: @""];
-        Check(@"summary: our part \"not known\", other tweaks loaded", [sum containsString:@"- Our part involved: not known: only Apple code on the crashing stack, other tweaks loaded\n"], sum);
+        Check(@"summary: our part \"not known\", other tweaks loaded", [sum containsString:@"- MacStatusBar&Dock's part involved: not known: only Apple code on the crashing stack, other tweaks loaded\n"], sum);
         Check(@"summary: the cause (cut at 200)", [sum containsString:@"- Cause: NSGenericException: UIPopoverPresentationController (<UIPopoverPresentationController: 0x10a1b2c00>) should have a non-nil sourceView"], sum);
         Check(@"summary: where", [sum containsString:@"- Where: -[UIPopoverPresentationController presentationTransitionWillBegin] (UIKitCore)\n"], sum);
         Check(@"summary: the other tweaks loaded, by name", [sum containsString:@"- Other tweaks loaded: 3 (OtherTweakA.dylib, OtherTweakB.dylib, OtherTweakC.dylib)\n"], sum);
@@ -165,7 +270,7 @@ int main(int argc, char **argv) {
         Check(@"notice: one Cause line, at most 120 characters", [s hasPrefix:@"Cause: NSGenericException: UIPopoverPresentationController"] && s.length <= 7 + 121, s);
         Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 2\ntested 1\nverdict 1\nblamed MacStatusBarCore.dylib_(faulting_thread)\nframe MacStatusBarCore.dylib + 0x1\n", now]);
         sum = MSBDReportCrashSummary(5); [said addObject:sum ?: @""];
-        Check(@"an old record (no cause lines): the summary as before", ![sum containsString:@"- Cause:"] && ![sum containsString:@"- Where:"] && ![sum containsString:@"- Other tweaks"] && [sum containsString:@"- Our part involved: MacStatusBarCore\n"], sum);
+        Check(@"an old record (no cause lines): the summary as before", ![sum containsString:@"- Cause:"] && ![sum containsString:@"- Where:"] && ![sum containsString:@"- Other tweaks"] && [sum containsString:@"- MacStatusBar&Dock's part involved: MacStatusBarCore\n"], sum);
         Check(@"  ... and no Cause line on the notice", MSBDGuardNoticeCause() == nil, @"");
         for (int a = 2; a <= 3; a++) for (int u = 0; u <= 1; u++) for (int al = 0; al <= 1; al++) {
             Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction %d\ntested %d\nverdict 4\nblamed Apple_code_only;_2_other_tweaks_loaded\nunknown 4\nloop 1\n", now, a, !u]);
@@ -177,6 +282,22 @@ int main(int argc, char **argv) {
         Check(@"loop breaker: notice title", [MSBDGuardAlertTitle(2) isEqualToString:@"MacStatusBar&Dock Turned Off"], MSBDGuardAlertTitle(2));
         s = MSBDGuardActionWords(MSBDCrashRecord()); [said addObject:s ?: @""];
         Check(@"loop breaker: Report a Problem's guard line", [s hasSuffix:@" to stop a crash loop nothing could be pinned on"], s);
+        // (1.9.5.2) the notice after an update installed while the tweak was off: a title and an end of its own; the pages' footer and other actions as before
+        for (int a = 2; a <= 3; a++) for (int u = 0; u <= 1; u++) for (int loop = 0; loop <= 1; loop++) {
+            NSString *rec = [NSString stringWithFormat:@"time %ld\naction %d\ntested %d\nbuild 1.9.5\nverdict 1\nblamed x\n%@load 5\nshown 6\n", now, a, !u, loop ? @"loop 1\n" : @""];
+            Write(MSBD_GUARD_RECORD, rec);
+            NSString *footer = MSBDGuardExplanation(a, u, NO), *before = MSBDGuardExplanation(a, u, YES);
+            Write(MSBD_GUARD_RECORD, [rec stringByAppendingFormat:@"update 1.9.6 %ld\nload 7\n", now]);
+            s = MSBDGuardExplanation(a, u, YES); [said addObject:s ?: @""];
+            NSString *start = loop ? @"SpringBoard kept crashing and the crashes could not be pinned on MacStatusBar&Dock or another tweak, so MacStatusBar&Dock was turned off to stop the loop."
+                : a == 3 ? @"MacStatusBar&Dock was turned off because SpringBoard kept crashing." : @"MacStatusBar&Dock was turned off after SpringBoard crashed twice.";
+            NSString *want = [start stringByAppendingString:u ? @" An update does not turn it on. To try the new version, turn on Enable Anyway in Settings." : @" An update does not turn it on. To try the new version, tap Turn Back On in Settings."];
+            Check([NSString stringWithFormat:@"after an update (action %d, %@%@): the notice's words", a, u ? @"untested" : @"tested", loop ? @", loop breaker" : @""], [s isEqualToString:want] && ![s isEqualToString:before], s);
+            Check(@"  its title, not shown yet, one load; the footer as before", [MSBDGuardAlertTitle(a) isEqualToString:@"MacStatusBar&Dock Is Still Off"] && !MSBDCrashRecord()[@"shown"]
+                  && [MSBDCrashRecord()[@"loads"] intValue] == 1 && [MSBDGuardExplanation(a, u, NO) isEqualToString:footer], MSBDGuardAlertTitle(a));
+        }
+        Write(MSBD_GUARD_RECORD, [NSString stringWithFormat:@"time %ld\naction 2\ntested 1\nverdict 1\nblamed x\nupdate 1.9.6 %ld\nshown 9\n", now, now]);
+        Check(@"  shown after the update: shown", [MSBDCrashRecord()[@"shown"] boolValue], @"");
         // Report a Problem: the crashes of the last 24 h (also without a guard record), and the link's length with a long reason and 10 other tweaks
         unlink(MSBD_GUARD_RECORD);
         NSMutableString *ten = [NSMutableString string];

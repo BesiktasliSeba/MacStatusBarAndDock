@@ -32,6 +32,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 // DMLog / DMTestFlag: MSBDCoreInternal.h's, as StatusBar.x (debug: the debug log and the /tmp test flags; release: never evaluated / 0) (87: one definition for every module)
 
 #include "../common/AXText.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include "../common/BarBackground.h"
 #include "../common/CrashGuard.h"
 #include "../common/CrashStep.h"
@@ -864,9 +865,9 @@ __attribute__((noinline)) static void DMDeskVolDrivesChanged(NSArray<NSDictionar
             NSString *firstVol = improperNames.firstObject;
             NSString *msg = improperNames.count == 1
                 ? [NSString stringWithFormat:@"Eject “%@” before disconnecting or turning it off.", firstVol]
-                : [NSString stringWithFormat:@"Eject “%@” and %lu other volume%@ before disconnecting or turning them off.",
-                   firstVol, (unsigned long)(improperNames.count - 1), improperNames.count == 2 ? @"" : @"s"];
-            DMFinderLooseSheet(@"Disk Not Ejected Properly", msg, @"OK", NO, nil, nil);
+                : [NSString stringWithFormat:improperNames.count == 2 ? @"Eject “%@” and %lu other volume before disconnecting or turning them off." : @"Eject “%@” and %lu other volumes before disconnecting or turning them off.",
+                   firstVol, (unsigned long)(improperNames.count - 1)];
+            DMFinderLooseSheet(@"Disk Not Ejected Properly", msg, nil, NO, nil, nil);
         }
     }
 
@@ -1188,6 +1189,7 @@ static void DMDesktopFocus(BOOL take) {
 // anyway. Not the lock for a name being edited (gDesktopFocusLock: our own on-screen keyboard goes with that one).
 static id gDesktopKeysLock;
 static NSString *gDesktopKeysFront;   // (the app in front when it was taken: another one in front gives it back)
+static NSString *gDesktopKeysHeld;    // (given back for the Lock Screen or the Cover Sheet: the app in front then, @"" for none; nil: nothing to take again)
 // (no app active does not mean SpringBoard has the keys: after Home with a Zetsu window on the desktop, iPadOS 15.6.1, nothing is active and the window's scene keeps the
 //  focus, "external scene with focus": the arrows and Space reached it, not the desktop)
 static BOOL DMDesktopCoveredAt(CGPoint sp);   // (below: a window of any engine covers the point)
@@ -1208,12 +1210,33 @@ static void DMDesktopKeysFocus(BOOL take) {
         return;
     }
     NSString *front = [DMActiveApp() bundleIdentifier];
+    if (MSBDKeysLocked()) { if (!gDesktopKeysHeld) gDesktopKeysHeld = front ?: @""; return; }   // (behind the Lock Screen or the Cover Sheet: with the screen, DMDesktopKeysForLock)
     if (gDesktopKeysLock || !DMHardwareKeyboardAttached() || (!front.length && !DMDesktopKeysElsewhere())) return;
     DM_FEATURE_MARK("desktop-keys-focus");
     NSString *how = nil;
     gDesktopKeysLock = MSBDFocusLock(gDesktop.window.windowScene, @"MacStatusBar Desktop selection", &how);
     gDesktopKeysFront = gDesktopKeysLock ? (front ?: @"") : nil;   // (@"": taken with no app active, DMDesktopKeysElsewhere; an app coming to the front still gives it back)
     DMLog([NSString stringWithFormat:@"[desktop] keyboard focus to SpringBoard while the desktop has the keys: %@%@", gDesktopKeysLock ? NSStringFromClass([gDesktopKeysLock class]) : @"no lock", how ? [NSString stringWithFormat:@" (the %@ call)", how] : @""]);
+}
+// The Lock Screen or the Cover Sheet comes and goes (common/LockedKeys.h, 1.9.5.2): a name or a sticky note being typed ends, its typing kept, as a click
+// elsewhere ends it, and the focus the selection took is given back; the selection stays, and has the keys again with the screen while the same app
+// is in front.
+__attribute__((noinline)) static void DMDesktopKeysForLock(BOOL locked) {
+    if (!gDesktop) { gDesktopKeysHeld = nil; return; }
+    if (locked && !DMTestFlag("/tmp/msb-lockkeys-nogive")) {
+        [gDesktop dm_typingEnd:@"the Lock Screen or the Cover Sheet shows"];
+        if (!gDesktopKeysLock) return;
+        DMLog(@"[lockkeys] the Lock Screen or the Cover Sheet shows: the desktop gives the keyboard back");
+        gDesktopKeysHeld = gDesktopKeysFront ?: @"";
+        id l = gDesktopKeysLock; gDesktopKeysLock = nil; gDesktopKeysFront = nil;
+        MSBDFocusUnlock(l);
+        return;
+    }
+    NSString *front = gDesktopKeysHeld; gDesktopKeysHeld = nil;
+    if (!front) return;
+    if ([gDesktop dm_ownsKeys] && [[DMActiveApp() bundleIdentifier] ?: @"" isEqualToString:front]) { DMDesktopKeysFocus(YES); return; }
+    if ([gDesktop dm_ownsKeys]) [gDesktop dm_setHasKeys:NO];
+    MSBDCoreDeskFrontWindowTakesKeys(@"the desktop had given its keys back for the Lock Screen");   // (as when it gives them back otherwise, 385)
 }
 
 // The Dock's window under the Home Screen's, for as long as any reason holds (a desktop menu is up, our own on-screen keyboard is up); its own
@@ -2933,7 +2956,7 @@ static void DMDesktopEditHomeScreen(void) {
         [top addObject:A(@"Show in Finder", @"folder", ^{ DMFinderOpen(folder, NO); })];
         // (the Home Screen's own hold on its empty space started jiggle mode; on the desktop the hold opens this menu, so arranging the Home
         //  Screen is a row of it -- iPadOS's own icon menus have the same "Edit Home Screen"; the desktop steps aside meanwhile, -dm_tick)
-        if (DMDesktopHomeEditor()) [end addObject:A(@"Edit Home Screen", @"apps.ipad", ^{ DMDesktopEditHomeScreen(); })];
+        if (DMDesktopHomeEditor()) [end addObject:[UIAction actionWithTitle:@"Edit Home Screen" image:[UIImage systemImageNamed:@"apps.ipad"] identifier:kMSBDRowEditHome handler:^(UIAction *x) { DMDesktopEditHomeScreen(); }]];   // (DesktopDisplay.h finds it by its identifier)
     }
 #if MSBD_EXT15
     // (asked also while the feature is off: the notes made on a display are never shown on the iPad by themselves, -dm_noteOwn, so the way to them has
@@ -4289,7 +4312,7 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
     CGContextRestoreGState(c);
 }
 // (assistive features: one element -- "Sticky Note, Yellow", never its text; its value is the text, which VoiceOver has to read; using it types in it)
-- (NSString *)accessibilityLabel { return [@"Sticky Note, " stringByAppendingString:MSBDStickyColorName(_colorIndex)]; }
+- (NSString *)accessibilityLabel { return [@"Sticky Note, " stringByAppendingString:MSBDStickyColorShown(_colorIndex)]; }
 - (NSString *)accessibilityValue { return _body; }
 - (UIAccessibilityTraits)accessibilityTraits { return UIAccessibilityTraitButton; }
 - (BOOL)accessibilityActivate {   // (one of its notes, on any page: -dm_noteAXActivate:; else one of an external display's)
@@ -4371,7 +4394,7 @@ __attribute__((noinline)) static void DMStickyDrawName(NSString *name, CGRect ba
     _textView.textContainer.lineFragmentPadding = 0;   // (where the idle note draws it: no jump between the two)
     _textView.keyboardAppearance = UIKeyboardAppearanceLight;
     _textView.text = text ?: @"";
-    _textView.accessibilityLabel = [@"Sticky Note, " stringByAppendingString:MSBDStickyColorName(color)];
+    _textView.accessibilityLabel = [@"Sticky Note, " stringByAppendingString:MSBDStickyColorShown(color)];
     [self addSubview:_textView];
     for (int side = 0; side < 2; side++) {
         UIView *g = DMMakeResizeGrip();
@@ -5326,12 +5349,12 @@ __attribute__((noinline)) static void DMStickyWatchListLayout(void) {
     NSMutableArray *colors = [NSMutableArray array];
     int now = MSBDStickyColorIndex(e[@"color"]);
     for (int i = 0; i < MSBD_NOTE_COLORS; i++) {
-        UIAction *a = [UIAction actionWithTitle:MSBDStickyColorName(i) image:nil identifier:nil handler:^(UIAction *x) { [ws dm_noteSetColor:i of:noteId]; }];
+        UIAction *a = [UIAction actionWithTitle:MSBDStickyColorShown(i) image:nil identifier:nil handler:^(UIAction *x) { [ws dm_noteSetColor:i of:noteId]; }];
         if (i == now) a.state = UIMenuElementStateOn;
         [colors addObject:a];
     }
     UIMenu *color = [UIMenu menuWithTitle:@"Color" image:[UIImage systemImageNamed:@"paintpalette"] identifier:nil options:0 children:colors];
-    UIAction *rename = [UIAction actionWithTitle:@"Rename" image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(UIAction *x) { [ws dm_noteRename:noteId]; }];   // (1.8.8.2 F37)
+    UIAction *rename = [UIAction actionWithTitle:@"Rename" image:[UIImage systemImageNamed:@"pencil"] identifier:kMSBDRowNoteRename handler:^(UIAction *x) { [ws dm_noteRename:noteId]; }];   // (1.8.8.2 F37)
     if (!DMStickyCanType()) rename.attributes = UIMenuElementAttributesDisabled;
     NSMutableArray *first = [NSMutableArray arrayWithObjects:color, rename, nil];
     [self dm_noteReadPages];
@@ -7271,6 +7294,7 @@ MSBD_INTERNAL BOOL MSBDDesktopShownAtScreen(CGPoint sp) { return DMDesktopShownA
 MSBD_INTERNAL CGFloat MSBDDesktopWindowLevel(void) { return DMDesktopWindowLevel(); }
 MSBD_INTERNAL BOOL MSBDDesktopHasKeysNow(void) { return DMDesktopHasKeysNow(); }
 MSBD_INTERNAL void MSBDDesktopYieldKeys(void) { DMDesktopYieldKeys(); }
+MSBD_INTERNAL void MSBDDesktopKeysForLock(BOOL locked) { DMDesktopKeysForLock(locked); }
 MSBD_INTERNAL BOOL MSBDDesktopOwnKeyboard(void) { return DMDesktopOwnKeyboard(); }
 MSBD_INTERNAL BOOL MSBDDesktopPointerTouch(UITouch *t, UIEvent *e) { return DMDesktopPointerTouch(t, e); }
 MSBD_INTERNAL NSString *MSBDDesktopFolderAt(CGPoint sp, UIView **icon) { return DMDesktopFolderAt(sp, icon); }

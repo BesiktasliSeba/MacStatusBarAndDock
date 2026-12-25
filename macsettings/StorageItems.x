@@ -29,6 +29,7 @@
 #import <sys/stat.h>
 #import <substrate.h>
 #import "../common/StorageItems.h"
+#include "../common/ShownWords.h"   // (MSBDShownHelperText)
 
 #define DM_FEATURE_MARK(name) do { static const char *const dmFeatureMark = "msbd-feature:" name; __asm__ volatile("" :: "r"(dmFeatureMark)); } while (0)   // (release-build feature marker, see statusbar/StatusBar.x)
 
@@ -91,6 +92,11 @@ static NSArray<NSDictionary *> *SIRowsPresent(NSArray<NSDictionary *> *rows, uin
     if (total) *total = sum;
     return kept ?: rows;
 }
+// A row's line as shown: the helper's English one, with the name in it as it is.
+static NSString *SIShownInfo(NSString *info) {
+    for (NSString *f in @[@MSBD_SI_JAILBREAK_INFO, @MSBD_SI_APPDATA_INFO, @MSBD_SI_MACOS_INFO]) if (MSBDMadeValue(f, info).length) return MSBDShownMade(f, info);
+    return MSBDShownHelperText(info);
+}
 // The rows to show now and their total, or nil (switch off, no result, an incomplete or old one, anything not as the helper writes it).
 static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
     if (!gSIOn) return nil;
@@ -120,8 +126,8 @@ static NSArray<NSDictionary *> *SIRowsNow(uint64_t *total) {
                         || (kind.intValue == kMSBDSIWebEngine && ![rid isEqualToString:@MSBD_SI_ID_PREFIX MSBD_SI_WEBENGINE_ID_PART])) { bad = YES; break; }
                     fixed = fx;
                 }
-                [ok addObject:@{ @"id": rid, @"name": name, @"bytes": bytes, @"kind": kind, @"preboot": @(MIN(pre.unsignedLongLongValue, bytes.unsignedLongLongValue)),
-                                 @"info": [info isKindOfClass:NSString.class] ? info : @"", @"app": [app isKindOfClass:NSString.class] ? app : @"", @"fixed": fixed }];
+                [ok addObject:@{ @"id": rid, @"name": MSBDSIOwnName(kind.intValue) ? MSBDShownHelperText(name) : name, @"bytes": bytes, @"kind": kind, @"preboot": @(MIN(pre.unsignedLongLongValue, bytes.unsignedLongLongValue)),
+                                 @"info": [info isKindOfClass:NSString.class] ? SIShownInfo(info) : @"", @"app": [app isKindOfClass:NSString.class] ? app : @"", @"fixed": fixed }];
                 sum += bytes.unsignedLongLongValue;
             }
             MSBDSIRecordStamp rws, cur = MSBDSIRecordStampOfPath(MSBD_SI_WEBAPPS_RECORD);   // (375: another record now: the result is stale)

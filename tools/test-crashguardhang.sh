@@ -68,6 +68,10 @@ scenarios() {   # $1 program, $2 quiet; the number of failed checks
   start "$T" 0 150 kill
   c "a start stuck from the first moment, one report still being written, a switch turned on just before: the 8 s look counts it and acts with the main thread stuck" \
     "grep -qx 'action 1' '$W/record.txt' && [ \"\$(defaults read $GATE crashGuardAction)\" = 1 ] && [ \"\$(defaults read $DISP testSwitch)\" = 0 ] && [ \"\$(markpid)\" = \"\$PID\" ]"
+  report
+  start "$T" 0 150 kill
+  c "  ... stuck again: the next start turns the whole tweak off, and its record still names that switch" \
+    "grep -qx 'action 3' '$W/record.txt' && grep -qx 'earlier $DISP testSwitch A Switch' '$W/record.txt' && [ ! -e '$W/guard.txt' ]"
   fresh
   echo "1 $(( $(date +%s) - 5 )) 0 0 0" > "$W/guard.txt"
   report; report half
@@ -100,6 +104,7 @@ if [ -z "$CRASHGUARD_H" ]; then
   }
   mtf "the 60 s clear back on a background queue (the code before the fix)" 's/dispatch_get_main_queue(), NULL, MSBDGuardStable)/dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), NULL, MSBDGuardStable)/'
   mtf "the 8 s look on the main queue too" 's/dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), NULL, MSBDGuardLook)/dispatch_get_main_queue(), NULL, MSBDGuardLook)/'
+  mtf "a further step forgets what the one before turned off (up to 1.9.5)" '/if (s->stage == 1) MSBDGuardKeepEarlier(/d'
   mtf "no 60 s clear at all" '/NULL, MSBDGuardStable);$/d'
 fi
 [ $rc = 0 ] && echo "test-crashguardhang: all pass" || echo "test-crashguardhang: FAILED"

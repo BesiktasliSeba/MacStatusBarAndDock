@@ -60,7 +60,8 @@ c_pointer_gate() {   # 1.9.3 (E7): the tick only with a pointer (either setting)
     && awk '/    gDMPointerAttached = attached == 1;/{z=NR} /    if \(attached != last\) \{/{a=NR} /        DMAutoHideRefreshTimerIfStarted\(\);/{b=NR} /^    }$/{if (a && !c) c=NR} END{exit !(z && a > z && b > a && c > b)}' "$W/pd" \
     && grep -qxF 'static BOOL DMAutoHidePointerAttached(void) { return gDMPointerAttached || (gSBFakePointer.y >= 0 && DMTestFlag("/tmp/macstatusbar-debug")); }' "$1" \
     && awk '/else if \(\[cmd hasPrefix:@"ptrfake_"\]\)/{f=1} f && /DMAutoHideRefreshTimerIfStarted\(\);/{ok=1} f && /^    }$/{exit !ok} END{if (!f) exit 1}' "$DT" \
-    && fn 'static void DMPointerBridgeSchedule(void) {' "$PR" > "$W/pb" && grep -qF 'NSTimeInterval want = MSBDPointerBridgePace(gDMPointerAttached);' "$W/pb" && ! grep -qF 'DMAutoHidePref()' "$W/pb" \
+    && fn 'static void DMPointerBridgePlan(void) {' "$PR" > "$W/pb" && grep -qF 'NSTimeInterval delay = !MSBDIdleMayRest() ? MSBDPointerBridgePace(gDMPointerAttached)' "$W/pb" \
+    && grep -qF ': MSBDIdleInterval(now - gDMPtrChangedAt, MSBDPointerBridgePace(gDMPointerAttached), 2.0, MSBD_IDLE_SETTLE);' "$W/pb" && ! grep -qF 'DMAutoHidePref()' "$W/pb" \
     && grep -qF 'static void DMAutoHideRefreshTimerIfStarted(void) { if (gAutoHideStarted) DMAutoHideRefreshTimer(); }' "$1" \
     && fn 'static void DMPointerBridgeTick(void) {' "$PR" | grep -qF '(DMAutoHideActive() ? 4 : 0)'   # (the bit the faster pace was for: false without a pointer)
 }
@@ -178,7 +179,7 @@ check "made to fail: the tick back to running with no pointer (1.9.2's rule)" "m
 check "made to fail: the tick stopped without a last look (a pointer taken away as the screen goes off)" "mutant e7last $S '        if (!again) DMAutoHideTick();' '        ' c_pointer_gate"
 check "made to fail: the tick not told when a pointer comes or goes" "mutant e7attach $PR '        DMAutoHideRefreshTimerIfStarted();' '        ' c_pointer_gate_pr"
 check "made to fail: the debug stand-in pointer not starting the tick (its tests would run without one)" "mutant e7fake $DT '        DMAutoHideRefreshTimerIfStarted();' '        ' c_pointer_gate_dt"
-check "made to fail: the bridge at 0.25 s again for the setting alone" "mutant e7pace $PR 'NSTimeInterval want = MSBDPointerBridgePace(gDMPointerAttached);' 'NSTimeInterval want = (gDMPointerAttached || DMAutoHidePref()) ? 0.25 : 1.0;' c_pointer_gate_pr"
+check "made to fail: the bridge at 0.25 s again for the setting alone" "mutant e7pace $PR 'NSTimeInterval delay = !MSBDIdleMayRest() ? MSBDPointerBridgePace(gDMPointerAttached)' 'NSTimeInterval delay = !MSBDIdleMayRest() ? ((gDMPointerAttached || DMAutoHidePref()) ? 0.25 : 1.0)' c_pointer_gate_pr"
 check "made to fail: the slide inlined into DMSMBarFrameNow (a crash in it the window code's)" "mutant smslideinl $S '__attribute__((noinline)) static CGFloat DMAutoHideSMSlideFor(UIView *card, UIView *bar);' 'static CGFloat DMAutoHideSMSlideFor(UIView *card, UIView *bar);' c_sm_rule"
 check "made to fail: the bake inlined into -dm_pan: (a crash in it the traffic lights')" "mutant smbakeinl $S '__attribute__((noinline)) static CGFloat DMAutoHideSMBake(UIView *bar);' 'static CGFloat DMAutoHideSMBake(UIView *bar);' c_sm_rule"
 check "made to fail: our title bars not slid with the bar" "mutant smslide $S '    DMAutoHideSMSlideBars(show, h, animated);   // (1.8.8.4' '    // (1.8.8.4' c_sm_slide"

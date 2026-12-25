@@ -164,6 +164,9 @@ static void Bring(NSString *b, BOOL named) {   // (SpringBoard's launch: to a pr
 static void AddedToStage(NSString *b) { Bring(b, NO); }          // (our own request: it carries roles; read as one that names no app: the tap itself must end the quit)
 static void SpringBoardsLaunch(NSString *b) { Bring(b, NO); }    // (an icon's own launch, likewise)
 
+#define MSBDWin_DMAppQuitRecently(b) YES
+static BOOL MSBDStage_DMSMTVEmptyAwaited(NSString *b) { return gTVWaits && [b isEqual:APP]; }
+#define DMSMTapAgain(bundle, from) do { if (!DMSMAddToStage(bundle, from)) DMOpenApp(bundle); } while (0)
 #include "cut.h"   // (the shipped functions)
 
 static void DMPrewarmQuitClear(NSString *b) { DMQuitOpenedAgain(b); }
@@ -176,8 +179,9 @@ static void o_End(id s, SEL c, id a, id x) {}
 enum { TwoTV, OneTV, OneIPad, TwoIPad };
 static const char *kScene[] = { "two windows on the TV", "one window on the TV", "one window on the iPad", "four windows on the iPad" };
 static double gEndsAfterKill, gCloseAt = 0.2;   // (its own Close takes the window off a shared desktop then)
+static void Tick(void) { DMMemRelaunchTick(); After(0.2, ^{ Tick(); }); }   // (the window watcher)
 static void Fresh(int scene) {
-    T = 0; Drop(); gNeighbours = scene == TwoIPad ? @[NEIGHBOUR, @"local.test.second", @"local.test.third"] : @[NEIGHBOUR];
+    T = 0; Drop(); [gMemRelaunchWaiting removeAllObjects]; After(0.013, ^{ Tick(); }); gNeighbours = scene == TwoIPad ? @[NEIGHBOUR, @"local.test.second", @"local.test.third"] : @[NEIGHBOUR];
     gPid = [@{ APP: @100 } mutableCopy]; for (NSString *b in gNeighbours) gPid[b] = @50; gNextPid = 199; gDead = [NSMutableSet set]; gCards = [NSMutableArray array]; gSW = [Switcher new];
     gTwo = scene == TwoTV || scene == TwoIPad; gWindowing = YES; gTVWaits = NO; gHeld = nil; gOpens = 0; gStartDelay = 0.3; gEmptyAt = 0.3; gCloseAt = 0.2;
     gAppsEndedByQuit = [NSMutableSet set]; gAppsEndedInCrash = [NSMutableSet set];

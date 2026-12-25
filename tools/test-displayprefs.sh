@@ -63,7 +63,7 @@ check "  ... info (name, route, px, points, scale, firstSeen, lastSeen) for each
 check "  ... the 8 limit forgets the plain ones first (review of 1.8.7): each remembered display's hasOwn from its own settings, a More Space record or Mac Switcher desktops of its own" \
   "fn '__attribute__((noinline)) static void DMDispRegistryUpdate(NSString \*why) {' $L && grep -qF 'list[i].hasOwn = DMDispHasOwn(all, remembered[i], mswOwn);' \$W/fn \
    && grep -qF 'NSSet<NSString *> *mswOwn = (int)remembered.count > MSBD_DISP_REMEMBER_MAX ? DMDispMSWOwn() : nil;' \$W/fn \
-   && fn 'static BOOL DMDispHasOwn(NSDictionary *all, NSString *display, NSSet<NSString *> *mswOwn) {' $L && grep -qF 'if (MSBDDispStoreHasOwn(all, display) || [mswOwn containsObject:display]) return YES;' \$W/fn \
+   && fn 'static BOOL DMDispHasOwn(NSDictionary *all, NSString *display, NSSet<NSString *> *mswOwn) {' $L && grep -qF 'if (MSBDDispStoreHasOwn(all, display) || MSBDDispStoreGivenName(all, display) || [mswOwn containsObject:display]) return YES;' \$W/fn \
    && grep -qF 'MSBDDispFlatKey(flat, sizeof flat, display.UTF8String, \"disp\", MSBD_DISP_SCALE_PENDING_KEY) && all[@(flat)] != nil;' \$W/fn"
 check "  ... the Mac Switcher's desktops of a display from its file (its models are not loaded while it is off), by the shared rule (MSBDDispMSWBusy)" \
   "fn 'static NSSet<NSString *> *DMDispMSWOwn(void) {' $L && grep -qF 'stringByAppendingPathComponent:@MSBD_MSW_STATE_FILE]' \$W/fn && grep -qF 'if (MSBDDispMSWBusy((int)desks.count, records)) [out addObject:k];' \$W/fn \

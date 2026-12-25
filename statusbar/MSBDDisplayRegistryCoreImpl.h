@@ -34,6 +34,7 @@ MSBD_INTERNAL SBApplication *MSBDDispCore_DMFrontApp(void) { return DMFrontApp()
 MSBD_INTERNAL double MSBDDispCore_DMProcessAge(void) { return DMProcessAge(); }
 MSBD_INTERNAL BOOL MSBDDispCore_DMWindowingEnabled(void) { return DMWindowingEnabled(); }
 MSBD_INTERNAL DMEngine MSBDDispCore_DMActiveEngine(void) { return DMActiveEngine(); }
+MSBD_INTERNAL NSString *MSBDDispCore_DMTopStageBundle(void) { UIView *top = DMTopStage(); return top ? DMStageBundle(top) : nil; }
 #if DEBUG
 MSBD_INTERNAL const long long *MSBDDispCore_DMSMRepairRoleList(size_t *n) { return DMSMRepairRoleList(n); }
 #endif

@@ -64,6 +64,8 @@ static NSMutableDictionary *gSidePromptCtx;
 static NSMutableDictionary<NSString *, NSString *> *gSMFitSlots;
 static NSMutableSet<NSString *> *gSMFreeWindows;
 static BOOL gMSWSwitching = NO;
+static NSMutableDictionary *gSMPreZoom;   // (the green light's: a window's attributes from before its full screen)
+static BOOL DMSMPreZoomHas(NSString *key) { return gSMPreZoom[key] != nil; }
 
 // ---- stand-ins: SpringBoard's attributes and stage ----
 @interface TAttrs : NSObject
@@ -118,7 +120,10 @@ static id DMSMEntityForStageItem(id stage, id item) { (void)stage; return item; 
 static NSString *DMSMEntityKey(id entity) { return DMSMItemKey(entity); }
 static id DMSMStageDisplayIdentity(id stage) { return stage ? @"main" : nil; }
 static BOOL DMSMIsMainIdentity(id identity) { return !identity || [identity isEqual:@"main"]; }
-static id DMSMWorkingStage(void) { return gStage; }
+static TStage *gTVStage;   // (a window on another display in front: its stage is the one that is worked on)
+static BOOL gHome = NO, gSwitcher = NO, gFit = NO;   // (the Home Screen in front; the App Switcher up; Fit to Window on)
+static id DMSMWorkingStage(void) { return gTVStage ?: gStage; }   // (also at the Home Screen: the last stage used, hidden then)
+static id DMSMIPadStageShown(void) { return gHome ? nil : gStage; }
 static BOOL DMSMSizeRefitPending(double *placedTop) { (void)placedTop; return NO; }
 static id DMSMAttrsRefitTop(id attrs, NSString *who, BOOL old24, BOOL sized, double placedTop) { (void)attrs; (void)who; (void)old24; (void)sized; (void)placedTop; return nil; }
 // (1.8.8.3: a window the user let go past the screen's edge keeps that place -- test-smpastedge.sh runs the real ones; none is recorded here)
@@ -154,7 +159,7 @@ static CGRect DMA5StageFromWindow(CGRect r) { return r; }
 static BOOL DMSMRequestPlan(id identity, BOOL onMain, NSString *label, NSArray<NSArray *> *plan, NSSet<NSNumber *> *allowed, id frontEntity, BOOL whole) {
     (void)identity; (void)onMain; (void)label; (void)allowed; (void)frontEntity; (void)whole;
     gRequests++; gLastPlan = plan;
-    for (NSArray *row in plan) if (row.count == 3 && gStage.items[row[0]]) gStage.items[row[0]] = row[2];
+    for (NSArray *row in plan) if (row.count == 3 && ((TStage *)DMSMWorkingStage()).items[row[0]]) ((TStage *)DMSMWorkingStage()).items[row[0]] = row[2];
     return YES;
 }
 // the stage's windows on the screen as it is now (whole windows, by window key)
@@ -167,20 +172,21 @@ static CGRect TWhole(TAttrs *a, CGSize scr) {
 static NSDictionary<NSString *, NSValue *> *DMSMOpenWindowFrames(void) {
     NSMutableDictionary *out = [NSMutableDictionary dictionary];
     CGSize scr = [UIScreen mainScreen].bounds.size;
-    for (NSString *it in gStage.items) out[DMSMItemKey(it)] = [NSValue valueWithCGRect:TWhole(gStage.items[it], scr)];
+    if (gHome || gTVStage) return out;   // (no card of the iPad's stage: hidden, or not the stage that is worked on)
+    for (NSString *it in gStage.items) if (((TAttrs *)gStage.items[it]).policy != 2) out[DMSMItemKey(it)] = [NSValue valueWithCGRect:TWhole(gStage.items[it], scr)];   // (a full-size card is no window: DMSMWindowKeysOn)
     return out;
 }
 // the rest of the world: still, nothing in the way
-static id DMFrontApp(void) { return @"an app in front"; }
+static id DMFrontApp(void) { return gHome ? nil : @"an app in front"; }
 static BOOL DMSMSpotlightHolds(void) { return NO; }
 static BOOL DMSMWorkspaceBusy(void) { return NO; }
-static BOOL DMSwitcherVisible(void) { return NO; }
+static BOOL DMSwitcherVisible(void) { return gSwitcher; }
 static BOOL DMSMGestureLive(void) { return NO; }
 static void DMSMTurnForgetClosed(void) { }
 static void DMSMMinimizedLook(void) { }   // (DMSMWatchTurn's look for gone minimized windows, 1.8.7.5 audit L37: the real one in test-smminpictures)
 static void DMSMSeenLook(BOOL now) { }     // (DMSMWatchTurn's looks for where closed windows were: the real ones in test-closedplace)
 static void DMSMClosedLook(NSString *app) { }
-static BOOL DMFitEnabled(void) { return NO; }
+static BOOL DMFitEnabled(void) { return gFit; }
 static BOOL DMDockRoomChangedSinceSave(void) { return NO; }
 static int DMDockSideNow(CGSize screen) { (void)screen; return 0; }
 static BOOL DMLayoutNotesHeld(void) { return NO; }
@@ -236,6 +242,7 @@ static NSArray<NSArray *> *DMSMPlanFitted(id identity, NSArray<NSArray *> *plan)
 static BOOL DMSMRequestOn(id identity, NSString *label, NSArray<NSArray *> *plan, NSSet<NSNumber *> *allowed, id frontEntity);
 static id DMSMItemFor(id stage, NSString *key, id *attrsOut);
 static void DMSMWatchTurn(void);
+__attribute__((unused)) static id DMSMTurnShown(void);
 static NSString *DMSMWindowKeyOf(NSString *key);
 static void DMTitleRecordSMTo(NSString *key, id stage, CGRect to);
 static int gSaveSoon = 0;   // (163-SM: a placement noted for the stages write -- SMSaveSoon.h, the module's DMSMSaveStagesSoon)
@@ -273,8 +280,8 @@ static void RunQueue(void) {
         ((dispatch_block_t)e[1])();
     }
 }
-// the iPad is still: the windows noted as they are (DMSMWatchTurn's note, once a second)
-static void Still(void) { gNow += 3.0; DMSMWatchTurn(); }
+// the iPad is still: the windows noted as they are (DMSMWatchTurn's note, once a second), and a second more (an answer newer than 0.3 s is the turn's own)
+static void Still(void) { gNow += 3.0; DMSMWatchTurn(); gNow += 1.0; DMSMWatchTurn(); }
 // the iPad turns: SpringBoard keeps each window's attributes (its size by its reference, its centre in proportion), the watcher sees the new shape,
 // the body runs once the turn has settled; then the iPad is still again
 static void Turn(CGSize to) {
@@ -283,10 +290,33 @@ static void Turn(CGSize to) {
     RunQueue();
     Still();
 }
+// ... and SpringBoard lays the stage out for the new shape itself (17.5.1 and 18.5, _appLayoutByPerformingAutoLayoutIfNeededInAppLayout:...): a window as
+// wide as the screen stays so, its height is kept in points and cut at the screen's; its policy is then 2, full screen, exactly when that is the whole
+// screen's size, else 0 (SBPreferredDisplayItemSizingPolicy)
+static void TurnSB(CGSize to) {
+    for (NSString *it in gStage.items.allKeys) {
+        TAttrs *a = [(TAttrs *)gStage.items[it] dup];
+        if (a.policy != 2) {
+            CGFloat w = a.norm.width >= 0.999 ? to.width : MIN(a.norm.width * a.ref.size.width, to.width), h = MIN(a.norm.height * a.ref.size.height, to.height);
+            a.policy = w == to.width && h == to.height ? 2 : 0;
+        }
+        gStage.items[it] = a;
+    }
+    Turn(to);
+}
+static long Policy(NSString *key) { return ((TAttrs *)gStage.items[Item(key)]).policy; }
+// SpringBoard shows its stage anew (its stages never change in place): the same windows in another object; a window of it made full screen on the way
+static void NewStage(NSString *full) {
+    TStage *s = [TStage new]; s.items = [gStage.items mutableCopy];
+    if (full) { TAttrs *a = [(TAttrs *)s.items[Item(full)] dup]; a.policy = 2; s.items[Item(full)] = a; }
+    gStage = s;
+}
+static void Tick(double after) { gNow += after; DMSMWatchTurn(); }
 static void Fresh(CGSize shape) {
     gEngine = NO; DMSMWatchTurn(); gEngine = YES;   // (the watcher's own memory of the screen, as when the engine goes off and on)
     gSMTurnFrames = nil; gSMTurnPlaced = nil; gSMTurnLayout = nil; gSMTurnLayoutWritten = nil; gSMBehindDock = [NSMutableSet set];
-    gStage = [TStage new]; gStage.items = [NSMutableDictionary dictionary];
+    gStage = [TStage new]; gStage.items = [NSMutableDictionary dictionary]; gSMPreZoom = nil;
+    gTVStage = nil; gHome = gSwitcher = gFit = NO; gSMFitSlots = nil;
     [gQueue removeAllObjects]; [gLog removeAllObjects]; gRequests = 0; gLastPlan = nil;
     [UIScreen mainScreen].bounds = CGRectMake(0, 0, shape.width, shape.height);
     DMSMWatchTurn();   // (the first look: the screen as it is)
@@ -464,6 +494,89 @@ int main(void) { @autoreleasepool {
     TWindowLayoutSM(@"center", @"com.apple.mobiletimer");
     gTNotPlaced = NO;
     Expect(Behind(kClock) && Near(Frame(kClock), clockPBehind), [NSString stringWithFormat:@"a Window menu place not placed (not in the stage): left where it is, still marked (%@; round 1: the mark taken first)", R(Frame(kClock))]);
+
+    printf("-- 8. a window filling the desktop in portrait, the iPad turned to landscape: SpringBoard cuts it to the screen's size and calls it full screen (18.5, 25 Dec)\n");
+    Fresh(kLand);
+    Put(kTips, TLayout(@"fill", DMUsableArea()));
+    Still();
+    TurnSB(kPort);
+    Expect(Policy(kTips) == 0 && Near(Frame(kTips), TLayout(@"fill", DMUsableArea())), [NSString stringWithFormat:@"Fill in landscape, turned to portrait: a window, Fill (%@)", R(Frame(kTips))]);
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 0, [NSString stringWithFormat:@"  ... and back to landscape: a window still, not full screen (policy %ld)", Policy(kTips)]);
+    Expect(Near(Frame(kTips), TLayout(@"fill", DMUsableArea())), [NSString stringWithFormat:@"  ... at Fill (%@)", R(Frame(kTips))]);
+    Expect(Has(LogWith(@"full screen by its size alone"), @"com.apple.tips"), @"  ... logged");
+    Fresh(kPort);
+    CGRect tall = CGRectMake(0, 100, 1024, 1140);   // (as wide as the screen and tall, in no layout)
+    Put(kTips, tall);
+    Still();
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 0 && Near(Frame(kTips), DMUsableArea()), [NSString stringWithFormat:@"a tall window as wide as the portrait screen, in no layout: a window over the whole desktop in landscape (policy %ld, %@)", Policy(kTips), R(Frame(kTips))]);
+    CGRect tipsL = CGRectMake(120, 90, 800, 600);
+    Put(kTips, tipsL);
+    Still();
+    TurnSB(kPort); Put(kTips, tall); Still(); TurnSB(kLand);
+    Expect(Policy(kTips) == 0 && Near(Frame(kTips), tipsL), [NSString stringWithFormat:@"  ... one that has a landscape place: back there (policy %ld, %@)", Policy(kTips), R(Frame(kTips))]);
+    Fresh(kPort);
+    Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+    ((TAttrs *)gStage.items[Item(kTips)]).policy = 2; Still(); gRequests = 0;   // (full screen, asked for by the user)
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 2 && gRequests == 0, [NSString stringWithFormat:@"a window that was full screen before the turn stays so (policy %ld, %d request(s))", Policy(kTips), gRequests]);
+    Fresh(kPort);
+    Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+    gSMPreZoom = [@{kTips: gStage.items[Item(kTips)]} mutableCopy];   // (the green light, less than a second before the turn: not noted yet)
+    ((TAttrs *)(gStage.items[Item(kTips)] = [(TAttrs *)gStage.items[Item(kTips)] dup])).policy = 2; gRequests = 0;
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 2 && gRequests == 0, [NSString stringWithFormat:@"  ... also one the green light made so just before it (policy %ld, %d request(s))", Policy(kTips), gRequests]);
+
+    printf("-- 9. ... only what the iPad shows, and only what the turn did (the second reader, 632)\n");
+    for (int c = 0; c < 2; c++) {   // (portrait, a window at Fill; then the Home Screen or the App Switcher; its hidden stage laid out for the new shape by SpringBoard)
+        Fresh(kPort);
+        Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+        if (c) gSwitcher = YES; else gHome = YES;
+        Tick(0.2); Tick(0.2); gRequests = 0;
+        TurnSB(kLand);
+        Expect(gRequests == 0, [NSString stringWithFormat:@"%@ in front while the iPad turns: no window is asked for (%d request(s): it would come up over it)", c ? @"the App Switcher" : @"the Home Screen", gRequests]);
+        gHome = gSwitcher = NO;
+    }
+    Fresh(kPort);
+    Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+    gTVStage = [TStage new]; gTVStage.items = [NSMutableDictionary dictionary];
+    { TAttrs *a = [(TAttrs *)gStage.items[Item(kTips)] dup]; a.policy = 2; gTVStage.items[Item(kTips)] = a; }
+    gRequests = 0;
+    TurnSB(kLand);
+    Expect(gRequests == 0 && ((TAttrs *)gTVStage.items[Item(kTips)]).policy == 2, [NSString stringWithFormat:@"a TV's window in front, full screen there: not touched by the iPad's turn (%d request(s))", gRequests]);
+    Fresh(kPort);
+    Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+    NewStage(kTips); Tick(0.2); Tick(0.3); gRequests = 0;   // (iPadOS's own menu: Enter Full Screen, half a second before the turn)
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 2 && gRequests == 0, [NSString stringWithFormat:@"a window iPadOS's own menu made full screen half a second before the turn stays so (policy %ld, %d request(s))", Policy(kTips), gRequests]);
+    Fresh(kPort);
+    Put(kTips, TLayout(@"fill", DMUsableArea())); Still(); TurnSB(kLand);   // (... and right after another turn, whose windows have just landed)
+    Tick(0.2); NewStage(kTips); Tick(0.2); Tick(0.3); gRequests = 0;
+    TurnSB(kPort);
+    Expect(Policy(kTips) == 2 && gRequests == 0, [NSString stringWithFormat:@"  ... the same between two turns (policy %ld, %d request(s))", Policy(kTips), gRequests]);
+    Fresh(kPort);
+    Put(kFiles, TLayout(@"fill", DMUsableArea())); Put(kTips, tall); Still();   // (both have places noted)
+    { TStage *s = [TStage new]; s.items = [@{Item(kFiles): gStage.items[Item(kFiles)]} mutableCopy]; TStage *t = [TStage new]; t.items = [@{Item(kTips): gStage.items[Item(kTips)]} mutableCopy];
+      gStage = s; Still(); gStage = t; NewStage(kTips); gRequests = 0; }   // (another desktop came just before the turn, with a full-screen window on it; not looked at yet)
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 2 && gRequests == 0, [NSString stringWithFormat:@"another desktop, come just before the turn: its full-screen window stays so (policy %ld, %d request(s))", Policy(kTips), gRequests]);
+    Fresh(kPort);
+    Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+    NewStage(kTips); Tick(0.1);   // (SpringBoard's cut comes a look before the screen's new size)
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 0 && Near(Frame(kTips), TLayout(@"fill", DMUsableArea())), [NSString stringWithFormat:@"SpringBoard's cut seen just before the screen's size: a window again, at Fill (policy %ld, %@)", Policy(kTips), R(Frame(kTips))]);
+    Fresh(kLand);
+    Put(kTips, clockL); [gSMBehindDock addObject:kTips];   // (behind the Dock in landscape)
+    Still(); TurnSB(kPort);
+    Put(kTips, CGRectMake(0, 200, 1024, 1166)); [gSMBehindDock addObject:kTips]; Still();   // (as wide as portrait's screen and tall, down to its bottom)
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 0 && Near(Frame(kTips), clockL) && Behind(kTips), [NSString stringWithFormat:@"a cut window that was behind the Dock in this shape: back there with its mark (policy %ld, %@, marked %d)", Policy(kTips), R(Frame(kTips)), Behind(kTips)]);
+    Fresh(kPort);
+    gFit = YES; Put(kTips, TLayout(@"fill", DMUsableArea())); Still();
+    gSMFitSlots = [@{kTips: @"fill", kFiles: @"left"} mutableCopy];   // (Fit to Window has two tiles: it lays them out again itself, but knows no full-screen window)
+    TurnSB(kLand);
+    Expect(Policy(kTips) == 0 && Near(Frame(kTips), TLayout(@"fill", DMUsableArea())), [NSString stringWithFormat:@"a cut window that is one of Fit to Window's tiles: a window again (policy %ld, %@)", Policy(kTips), R(Frame(kTips))]);
 
     printf("%s: %d checks, %d failed\n", fails ? "test-smturnbehind FAILED" : "test-smturnbehind: all pass", checks, fails);
     return fails > 98 ? 98 : fails;

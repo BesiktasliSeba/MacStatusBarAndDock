@@ -25,6 +25,14 @@ static UIView *gKCard, *gKIcon;
 static UIView *DMSMCardFor(NSString *key) { return gKCard; }
 static UIView *DMSMDockIconViewFor(NSString *bundle) { return gKIcon; }
 static UIView *DMSMDockViewForTarget(void) { return nil; }
+static UIView *DMSMDockIconViewOn(NSString *bundle, UIScreen *on) { return gKIcon; }   // (its own display's Dock)
+static UIView *DMSMDockViewOn(UIScreen *on) { return nil; }
+static int DMSMDockSideIn(UIView *root) { return 0; }
+static BOOL MSBDGenieIn(UIView *w, CGRect icon, int side, id<UICoordinateSpace> space, void (^done)(BOOL)) { return NO; }   // (Scale Effect: tools/test-genieview.sh has the other)
+static BOOL DMSMFlyHomeAsGenie(NSString *key) { return NO; }   // (the Genie Effect: off here; tools/test-geniehome.sh has it)
+static BOOL gSMHomeQuiet;
+static UIView *gKCut;   // (whose flight was cut short)
+static void MSBDGenieCut(UIView *w) { gKCut = w; }
 
 // ---- what each picture showed: the card's page and our title bar (their alpha), whether a picture still grew over the stage
 typedef struct { CGFloat page, bar, card; BOOL growing; NSUInteger entries; } KShot;
@@ -90,6 +98,7 @@ static void DMSMAfterOurHome(NSString *what, id item, dispatch_block_t block) { 
 static BOOL DMSMAfterHomeEnded(void) { return NO; }
 static BOOL DMSMWindowActionAs(NSString *key, NSString *name, BOOL users);
 
+static BOOL MSBDWin_DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked) { return NO; }   // (the app is not opened again here: test-quitreopen)
 #include "smr-real.inc"
 static void DMSMGoHomeForReal(NSString *why) {   // (what the window shows as the Home takes it: its page, its title bar, a picture still over it)
     gKHomes++; [gKOrder addObject:@"home"];
@@ -143,6 +152,7 @@ int main(void) {
         Check(AllShots(^BOOL(KShot s) { return s.bar > 0.99; }), @"L39: ... and our title bar with it");
         Check(AllShots(^BOOL(KShot s) { return !s.growing; }), @"L39: the growing picture is off the stage before any picture is taken");
         Check(gSMGrowing.count == 0 && !gKGrowPic.superview, @"L39: the grow has ended: its entry gone, its picture out of the view tree (its watch stops)");
+        Check(gKCut == gKGrowPic, @"L39: ... a Genie flight it was still on is ended with it");
         UIView *kept = gSMMinPictures[kNotes];
         Check(kept.subviews.count == 2, @"L39: the picture kept for the next restore holds the card and its title bar");
         Check(gKPage.alpha > 0.99 && gKBar.alpha > 0.99, @"L39: the views the grow held are shown again");

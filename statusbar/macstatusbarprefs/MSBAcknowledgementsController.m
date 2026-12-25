@@ -2,7 +2,7 @@
 // license. Today: KeyPilot by wanghuangjie (MIT), the base of Custom Shortcuts (common/CustomShortcutsRule.h); its license text as the package
 // carries it (third_party/KeyPilot/LICENSE, installed at /usr/lib/MacStatusBarAndDock/third_party/KeyPilot/LICENSE). MacMemoryMonitor by
 // ryan-helou (MIT, an inspiration only). 1.8.9.6: Jikan by waruhachi (GNU GPLv3), whose estimator
-// common/ChargeEstimate.h is derived from (its notice there), and Poyrik, who contributed Show Time Until Full (pull request #25). 1.9.2:
+// common/ChargeEstimate.h is derived from (its notice there), and Poyrik, who contributed the time until full (pull request #25). 1.9.2:
 // yyyywaiwai's fork of PreferenceLoader (GNU LGPLv3), whose ideas our rows in iPadOS 18's Settings sidebar use (common/SidebarRows18.h).
 // 1.9.0 (Web Apps, only while MSBD_WEBAPPS_SHIPPED): Reynard by Minh Ton (GNU GPLv3): the web app template the package carries
 // (webapps/applayer, staged as WebApps/Template.app) is built from the fork MacStatusBarAndDock-WebApps (GPLv3; its source is public, linked
@@ -61,7 +61,7 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *jk = [PSSpecifier groupSpecifierWithID:@"ACK_JIKAN"];
 		[jk setProperty:@"Jikan" forKey:@"label"];
 		[jk setName:@"Jikan"];
-		[jk setProperty:@"Show Time Until Full in Settings > Status Bar estimates the charging time with code derived from Jikan by waruhachi, used under the GNU General Public License version 3 (GPLv3)." forKey:@"footerText"];
+		[jk setProperty:@"The battery menu estimates the time until iPad is charged with code derived from Jikan by waruhachi, used under the GNU General Public License version 3 (GPLv3)." forKey:@"footerText"];
 		[s addObject:jk];
 		PSSpecifier *jklink = [PSSpecifier preferenceSpecifierNamed:@"Jikan on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		jklink.identifier = @"ACK_JIKAN_LINK";
@@ -71,7 +71,7 @@ static NSString *MSBAckLicense(NSString *name) {
 		PSSpecifier *pk = [PSSpecifier groupSpecifierWithID:@"ACK_POYRIK"];
 		[pk setProperty:@"Poyrik" forKey:@"label"];
 		[pk setName:@"Poyrik"];
-		[pk setProperty:@"Show Time Until Full was contributed by Poyrik in pull request #25." forKey:@"footerText"];
+		[pk setProperty:@"The time until full in the battery menu was contributed by Poyrik in pull request #25." forKey:@"footerText"];
 		[s addObject:pk];
 		PSSpecifier *pklink = [PSSpecifier preferenceSpecifierNamed:@"Pull Request #25 on GitHub" target:self set:NULL get:NULL detail:Nil cell:PSButtonCell edit:Nil];
 		pklink.identifier = @"ACK_POYRIK_LINK";

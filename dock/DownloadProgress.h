@@ -582,8 +582,10 @@ static void DMDLAttachFileVnodeIfRoom(DMDownloadVnodeFile *vf) {
     if (openCount >= 8) return;
     int fd = open(vf.rawPath.fileSystemRepresentation, O_EVTONLY);
     if (fd < 0) return;
+    // (renamed or deleted only, 1.9.5.2: with WRITE, EXTEND and ATTRIB every piece the browser wrote started a whole evaluation; the 0.25 s sampler
+    //  runs as long as such a file is watched and reads its size)
     dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd,
-                                                   DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE,
+                                                   DISPATCH_VNODE_RENAME | DISPATCH_VNODE_DELETE,
                                                    DMDLEngineQueue());
     if (!src) { close(fd); return; }
     dispatch_source_set_event_handler(src, ^{

@@ -240,6 +240,8 @@ MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID) { (void)bundleID; r
 MSBD_INTERNAL BOOL MSBDWin_DMAppIsEnding(NSString *bundleID) { (void)bundleID; return NO; }
 MSBD_INTERNAL void MSBDWin_DMAppEndOver(NSString *bundleID, int pid) { (void)bundleID; (void)pid; }
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID) { (void)bundleID; }
+MSBD_INTERNAL BOOL MSBDWin_DMAppQuitRecently(NSString *bundleID) { (void)bundleID; return NO; }
+MSBD_INTERNAL BOOL MSBDStage_DMSMTVEmptyAwaited(NSString *bundleID) { (void)bundleID; return NO; }   // (MSBDStageDesktops.x)
 MSBD_INTERNAL void MSBDCoreForceQuitBundle(NSString *bundleID) {
     if (!gForceQuitBundles) gForceQuitBundles = [NSMutableArray array];
     if (bundleID) [gForceQuitBundles addObject:bundleID];

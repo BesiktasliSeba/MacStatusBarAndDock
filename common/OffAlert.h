@@ -10,6 +10,7 @@
 #include <notify.h>
 #include <sys/stat.h>
 #include <time.h>
+#include "ShownWords.h"   // (MSBDShownOffAlert: the helper's sentence)
 #import "AlertQueue.h"   // (one alert of ours at a time, never over the Lock Screen)
 
 static UIWindow *gMSBDOffAlertWindow;
@@ -25,7 +26,7 @@ static void MSBDShowMacStatusBarOffAlert(void) {
     NSString *msg = [NSString stringWithContentsOfFile:@"/var/jb/var/lib/sshtoggled-engines/msb-off-alert" encoding:NSUTF8StringEncoding error:nil];
     if (!msg.length || gMSBDOffAlertWindow) return;
     shownFor = al.st_mtime;
-    MSBDPresentMacStatusBarOffAlert(msg, 0);
+    MSBDPresentMacStatusBarOffAlert(MSBDShownOffAlert(msg), 0);
 }
 // Shown when the iPad is unlocked and no other alert of ours is up (checked once a second, for up to 10 minutes); put away when the iPad locks
 // (its Respring button must never work over the Lock Screen) and shown again after the unlock, until one of its buttons is used.

@@ -193,6 +193,8 @@ MSBD_INTERNAL BOOL MSBDDesktopShownAtScreen(CGPoint sp);
 MSBD_INTERNAL CGFloat MSBDDesktopWindowLevel(void);
 MSBD_INTERNAL BOOL MSBDDesktopHasKeysNow(void);
 MSBD_INTERNAL void MSBDDesktopYieldKeys(void);
+MSBD_INTERNAL BOOL MSBDKeysLocked(void);   // (MSBDCoreInternal.h: the Lock Screen or the Cover Sheet shows, or the screen is off: no key is ours)
+MSBD_INTERNAL void MSBDDesktopKeysForLock(BOOL locked);   // (the desktop's hold on the keyboard while the Lock Screen or the Cover Sheet shows, and after: common/LockedKeys.h)
 MSBD_INTERNAL BOOL MSBDDesktopOwnKeyboard(void);
 MSBD_INTERNAL BOOL MSBDDesktopPointerTouch(UITouch *t, UIEvent *e);
 MSBD_INTERNAL NSString *MSBDDesktopFolderAt(CGPoint sp, UIView **icon);

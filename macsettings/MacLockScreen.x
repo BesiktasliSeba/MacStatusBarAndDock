@@ -498,6 +498,15 @@ static void MLFetchLockStill17(id wc, void (^finish)(UIImage *img)) {
     });
 }
 static BOOL gProbingPosterCap, gPosterCapLaunchObserved;
+static NSString *gPosterCapAskedAgain;   // (the poster this run has an answer for, whatever was kept before)
+// The answer for this poster, kept (common/MacLockBackdrop.h): never a "no" of a dark screen.
+static void MLPosterCapAnswer(NSString *posterSrc, BOOL ok) {
+    if (gOS < 17 || !posterSrc.length) return;
+    if (!MLPosterCapKeeps(ok, MLBacklightScreenIsOn())) { MLLog(@"no still picture of the poster in the dark: not kept"); return; }
+    gPosterCapAskedAgain = posterSrc;
+    MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrc, ok);
+    notify_post(MLS_CAP_NOTIFY);
+}
 static void MLProbePosterCap17IfNeeded(void) {
     if (gOS < 17 || !gS.enabled || gProbingPosterCap) return;
     if (![UIApplication sharedApplication]) {
@@ -513,16 +522,13 @@ static void MLProbePosterCap17IfNeeded(void) {
     if (!wc) return;
     NSString *posterSrc = MLPosterSource(MLIvar(wc, "_activeLockScreenPosterConfiguration"));
     if (!posterSrc.length) return;
-    NSString *build = MLOSBuildString();
-    BOOL known = NO;
-    (void)MLPosterCapLoadAt(@MLS_POSTER_CAP_FILE, build, posterSrc, &known);
-    if (known) return;
+    BOOL known = NO, keptOK = MLPosterCapLoadAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrc, &known);
+    if (!MLPosterCapAsk(known, keptOK, gPosterCapAskedAgain, posterSrc)) return;
     gProbingPosterCap = YES;
     MLFetchLockStill17(wc, ^(UIImage *img) {
         gProbingPosterCap = NO;
         BOOL ok = img.CGImage != NULL && !MLStillImageEmpty(img.CGImage);
-        MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, build, posterSrc, ok);
-        notify_post(MLS_CAP_NOTIFY);
+        MLPosterCapAnswer(posterSrc, ok);
         MLLog(@"poster capability probed (%@): stillOK %d", posterSrc, ok);
     });
 }
@@ -541,6 +547,12 @@ static void MLNoStill(NSString *why, BOOL structural) {
     if (!structural && ++gStillFailures < 3) { MLLog(@"no still picture this time (%@): %d in a row", why, gStillFailures); return; }
     gNoStill = YES; MLLog(@"no still picture: %@", why); MLWriteState();
 }
+// A still picture of the wallpaper became a backdrop: Settings offers Blurred Wallpaper, also after "no still picture" earlier in this run.
+static void MLStillShown(void) {
+    if (!gNoStill && (gOS < 17 || gStillRead)) return;
+    gNoStill = NO; gStillRead = gOS >= 17 || gStillRead; gStillFailures = 0;   // (gStillRead: only 17/18 read it)
+    MLWriteState();
+}
 static void MLBackdropMake(NSString *key, BOOL landscape, CGSize screen, BOOL contrast) {
     if (gBackdropMaking && CACurrentMediaTime() - gBackdropMakingAt < 5) return;   // (an answer that never came does not block the next appearance: finding 9)
     gBackdropMaking = YES; gBackdropMakingAt = CACurrentMediaTime();
@@ -548,7 +560,7 @@ static void MLBackdropMake(NSString *key, BOOL landscape, CGSize screen, BOOL co
     void (^done)(UIImage *) = ^(UIImage *src) {
         if (!src) {
             gBackdropMaking = NO;
-            if (gS.background == kMLBackBlurred && gOS >= 17 && posterSrcForCap.length) { MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrcForCap, NO); notify_post(MLS_CAP_NOTIFY); }
+            if (gS.background == kMLBackBlurred) MLPosterCapAnswer(posterSrcForCap, NO);
             if (gS.background == kMLBackBlurred) MLNoStill(@"no source", NO);
             return;
         }
@@ -567,14 +579,14 @@ static void MLBackdropMake(NSString *key, BOOL landscape, CGSize screen, BOOL co
                 if (empty) {   // (the black backdrop, option b: not stored, not drawn; this key is not read again until the source changes)
                     if (!gEmptyKeys || gEmptyKeys.count >= 8) gEmptyKeys = [NSMutableSet set];
                     [gEmptyKeys addObject:key];
-                    if (wallpaperStill && gOS >= 17 && posterSrcForCap.length) { MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrcForCap, NO); notify_post(MLS_CAP_NOTIFY); }
+                    if (wallpaperStill) MLPosterCapAnswer(posterSrcForCap, NO);
                     MLLog(@"the %.0f x %.0f still has no picture in it (every pixel black or clear): no backdrop, the wallpaper stays as iPadOS draws it", still.width, still.height);
                     return;
                 }
                 MLLog(@"backdrop made in %.1f ms (%@) from a %.0f x %.0f still, %@", ms, img ? @"stored" : @"failed", still.width, still.height, landscape ? @"landscape" : @"portrait");
                 if (!img) return;
-                if (wallpaperStill && gOS >= 17 && posterSrcForCap.length) { MLPosterCapSaveAt(@MLS_POSTER_CAP_FILE, MLOSBuildString(), posterSrcForCap, YES); notify_post(MLS_CAP_NOTIFY); }
-                if (wallpaperStill && gOS >= 17 && gS.enabled && !gStillRead) { gStillRead = YES; MLWriteState(); }   // (only 17/18 read it)
+                if (wallpaperStill) MLPosterCapAnswer(posterSrcForCap, YES);
+                if (wallpaperStill && gS.enabled) MLStillShown();
                 gBackdropImage = img; gBackdropKeyShown = key;
                 gBackdropHashShown = srcHash; gBackdropHashCheckedAt = CACurrentMediaTime();
                 UIView *cv = MLCoverView();
@@ -645,7 +657,7 @@ static void MLBackdropPrepare(UIView *cv) {
             gBackdropImage = img; gBackdropKeyShown = key;
             gBackdropHashShown = parsedDiskHash; gBackdropHashCheckedAt = CACurrentMediaTime();
             MLLog(@"backdrop from the disk in %.2f ms", (CACurrentMediaTime() - t0) * 1000);
-            if (gS.background == kMLBackBlurred && gOS >= 17 && !gStillRead) { gStillRead = YES; MLWriteState(); }   // (stored only from a still with a picture in it; only 17/18 read it)
+            if (gS.background == kMLBackBlurred) MLStillShown();   // (stored only from a still with a picture in it)
             return;
         }
     }
@@ -2119,7 +2131,7 @@ static void MLUserLayout(UIView *mainPage) {
     BOOL hintTravels = !CGRectEqualToRect(slot, parked);
     gHintShownLast = hintTravels ? slot : CGRectNull;
     CGFloat fallback = MLUserBottom(S.height, 0, MLTopInScreen(home, cv), MLTopInScreen(status, cv), 0) + 12;
-    NSString *name = MLShownName(&gS, [UIDevice currentDevice].name);
+    NSString *name = MLShownNameIn(&gS, [UIDevice currentDevice].name, [NSLocale preferredLanguages]);
     if (!gUser) {
         gUser = [MLUserView new];
         gUser.userInteractionEnabled = NO;

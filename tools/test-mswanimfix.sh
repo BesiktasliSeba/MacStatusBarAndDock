@@ -45,7 +45,7 @@ done
 ck() { if eval "$2"; then say "PASS  $1"; else say "FAIL  $1"; rc=1; fi; }
 fnf 'static void DMMSWOpenNow(NSString *why) {' "$MS" > "$W/open.txt"
 ck "DMMSWOpenNow asks DMMSWOpenShotLater only where no picture was asked without waiting, and keeps the waiting picture of before otherwise" \
-   "grep -qF 'if (!asked && !DMMSWOpenShotLater(gen, did)) {' $W/open.txt && grep -qF 'gMSWOpenShot = DMMSWScreenWithoutView() ?: [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];' $W/open.txt \
+   "grep -qF 'if (!asked && !DMMSWOpenShotLater(gen, did)) {' $W/open.txt && grep -qF 'gMSWOpenShot = DMMSWScreenWithoutView();' $W/open.txt \
     && [ \$(grep -c 'DMMSWOpenShotLater(' $W/open.txt) = 1 ]"
 ck "  ... the three open-picture functions are defined once each, right before DMMSWOpenNow, and called nowhere else (245c: UIKit's call also asked by DMMSWScreenWithoutView)" \
    "[ \$(grep -c '^static BOOL DMMSWOpenShotLater(' $MS) = 1 ] && [ \$(grep -c '^static void DMMSWOpenShotTry(' $MS) = 1 ] && [ \$(grep -c '^static BOOL DMMSWOpenShotWithoutViewOK(void) {' $MS) = 1 ] \

@@ -30,6 +30,7 @@
 #include <mach-o/dyld.h>
 #include <mach-o/loader.h>
 #include <objc/runtime.h>   // (class_getImageName: the library of a class an exception names, 1.8.7.7)
+#include "CauseMark.h"
 #include "CauseHide.h"        // (MSBDCauseHideText: a cause never carries the user's own text, 1.8.8.1)
 
 enum { kMSBDBlameUnknown = 0, kMSBDBlameOurs = 1, kMSBDBlameApple = 2, kMSBDBlameOther = 3, kMSBDBlameUnpinned = 4 };
@@ -784,7 +785,7 @@ static inline NSString *MSBDCauseClassLibrary(NSString *reason) {
 }
 // The cause with " (that class is in <library>)" at its end, the cause cut so that both fit MSBD_CAUSE_BYTES (the library is what it adds).
 static inline NSString *MSBDCauseWithLibrary(NSString *cause, NSString *lib) {
-    NSString *tail = MSBDCauseOneLine([NSString stringWithFormat:@"(that class is in %@)", lib ?: @"?"], MSBD_CAUSE_BYTES / 2);
+    NSString *tail = MSBDCauseOneLine([NSString stringWithFormat:@MSBD_CAUSE_CLASS_MARK "%@)", lib ?: @"?"], MSBD_CAUSE_BYTES / 2);
     NSUInteger tb = [tail lengthOfBytesUsingEncoding:NSUTF8StringEncoding] + 1;   // (with the space before it)
     return [NSString stringWithFormat:@"%@ %@", MSBDCauseOneLine(cause, MSBD_CAUSE_BYTES - tb), tail];
 }

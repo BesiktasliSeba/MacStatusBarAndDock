@@ -6,6 +6,7 @@
 #import "MSBDisplaysCells.h"
 #import "../../common/DesktopWallpaper.h"
 #include "../../common/DisplaysPage.h"
+#include "../../common/DisplayPrefs.h"   // (MSBD_DISP_NAME_MAX)
 
 static const CGFloat kMSBDispLabel = 46;   // (the two lines under a screen, with the space over them)
 static CGFloat MSBDispMargin(PSTableCell *c) { return MAX(c.separatorInset.left, 16); }
@@ -139,6 +140,77 @@ static void MSBDispPicture(NSString *path, void (^done)(UIImage *)) {
 
 @implementation MSBDisplaysCell
 - (void)setValue:(id)value {}
+@end
+
+// ---- a display's name ----
+@implementation MSBDisplaysNameCell {
+	UITextField *_field;
+	PSSpecifier *_typed;   // (the row the typing began in: a cell can be given to another one)
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid specifier:(PSSpecifier *)specifier {
+	if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:rid specifier:specifier])) {
+		self.selectionStyle = UITableViewCellSelectionStyleNone;
+		_field = [UITextField new];
+		_field.delegate = self;
+		_field.textColor = [UIColor secondaryLabelColor];
+		_field.returnKeyType = UIReturnKeyDone;
+		_field.clearButtonMode = UITextFieldViewModeWhileEditing;
+		_field.autocorrectionType = UITextAutocorrectionTypeNo; _field.spellCheckingType = UITextSpellCheckingTypeNo; _field.autocapitalizationType = UITextAutocapitalizationTypeWords;
+		_field.accessibilityIdentifier = @"DISPLAY_NAME_FIELD";
+		[self.contentView addSubview:_field];
+		[[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(msb_done) name:UIApplicationDidEnterBackgroundNotification object:nil];
+		[self refreshCellContentsWithSpecifier:specifier];
+	}
+	return self;
+}
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)spec {
+	[super refreshCellContentsWithSpecifier:spec];
+	_field.font = self.textLabel.font ?: [UIFont preferredFontForTextStyle:UIFontTextStyleBody];
+	_field.textAlignment = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft ? NSTextAlignmentLeft : NSTextAlignmentRight;
+	_field.accessibilityLabel = spec.name;
+	if (_msb_typing) return;
+	_field.placeholder = [spec propertyForKey:kMSBDispOwnName];
+	_field.text = [spec performGetter];
+}
+- (void)msb_done { [_field resignFirstResponder]; }
+- (void)textFieldDidBeginEditing:(UITextField *)f { _msb_typing = YES; _typed = self.specifier; }
+- (BOOL)textFieldShouldReturn:(UITextField *)f { [f resignFirstResponder]; return NO; }
+// (no more than fits a name; letters still being put together by the keyboard are never cut)
+- (BOOL)textField:(UITextField *)f shouldChangeCharactersInRange:(NSRange)r replacementString:(NSString *)s {
+	if (!s.length || f.markedTextRange || NSMaxRange(r) > f.text.length) return YES;
+	__block int n = 0;
+	NSString *to = [f.text stringByReplacingCharactersInRange:r withString:s];
+	[to enumerateSubstringsInRange:NSMakeRange(0, to.length) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *c, NSRange x, NSRange e, BOOL *stop) { n++; }];
+	return n <= MSBD_DISP_NAME_MAX;
+}
+- (void)textFieldDidEndEditing:(UITextField *)f {
+	PSSpecifier *s = _typed ?: self.specifier;
+	_msb_typing = NO; _typed = nil;
+	[s performSetterWithValue:f.text ?: @""];
+	if (s == self.specifier) f.text = [s performGetter];   // (as it was kept)
+}
+- (void)layoutSubviews {
+	[super layoutSubviews];
+	CGFloat W = self.contentView.bounds.size.width, H = self.contentView.bounds.size.height, m = MSBDispMargin(self), t = ceil([self.textLabel sizeThatFits:CGSizeMake(W, H)].width) + m + 16;
+	BOOL rtl = self.effectiveUserInterfaceLayoutDirection == UIUserInterfaceLayoutDirectionRightToLeft;
+	_field.frame = CGRectMake(rtl ? m : t, 0, MAX(60, W - t - m), H);
+}
+@end
+
+// ---- a remembered display ----
+@implementation MSBDisplaysListedCell
++ (CGFloat)msb_heightForLines:(int)lines { return ceil([UIFont preferredFontForTextStyle:UIFontTextStyleBody].lineHeight + lines * [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote].lineHeight + 22); }
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid specifier:(PSSpecifier *)specifier {
+	if ((self = [super initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:rid specifier:specifier])) [self refreshCellContentsWithSpecifier:specifier];
+	return self;
+}
+- (void)refreshCellContentsWithSpecifier:(PSSpecifier *)spec {
+	[super refreshCellContentsWithSpecifier:spec];
+	self.detailTextLabel.numberOfLines = 2;
+	self.detailTextLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+	self.detailTextLabel.textColor = [UIColor secondaryLabelColor];
+	self.detailTextLabel.text = [spec performGetter];
+}
 @end
 
 // ---- the picture ----

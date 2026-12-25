@@ -172,9 +172,9 @@ static NSArray<NSString *> *GAStoredOrder(NSDictionary<NSString *, NSString *> *
 	NSString *b = [self bundleAt:ip];
 	cell.textLabel.text = _names[b] ?: b;
 	NSString *detail = nil;
-	if ([b isEqualToString:kGATerminal]) {   // shown as the app it stands for (its name underneath, unless that is "Terminal" too)
+	if ([b isEqualToString:kGATerminal]) {   // shown as the app it stands for (its name underneath, unless that is the row's own title too)
 		b = _terminal ?: kGATerminal;
-		if (_terminal && ![_names[_terminal] isEqualToString:@"Terminal"]) detail = _names[_terminal];
+		if (_terminal && ![_names[_terminal] isEqual:_names[kGATerminal]]) detail = _names[_terminal];
 	}
 	BOOL missing = ![_installed containsObject:b];
 	cell.detailTextLabel.text = missing ? @"Not Installed" : detail;

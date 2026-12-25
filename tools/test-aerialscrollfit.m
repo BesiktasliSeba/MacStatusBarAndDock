@@ -31,6 +31,8 @@ static void DMBehindDockMoveEnded(UIView *st) { (void)st; }   // (a move cut sho
 static void DMRememberStageFrame(UIView *stage) { gKRemembered++; }
 static void DMSaveWindowState(void) { gKSaved++; }
 static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state) { return NO; }   // (the Recent Windows Strip, 1.8.8.4: switched off here, as by default)
+#define MSBD_TILE_NOWHERE CGPointMake(-1e9, -1e9)   // (572: Drag Windows to Screen Edges to Tile, off here as by default -- test-tileplace.sh)
+static BOOL MSBDTileDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state, CGPoint point, CGRect before) { (void)win; (void)g; (void)state; (void)point; (void)before; return NO; }
 #define DM_FEATURE_MARK(name) do { } while (0)
 
 // ---- an Aerial window (AerialStage): Aerial's own -handlePan: / -handleResizeBR: record the states they are called with

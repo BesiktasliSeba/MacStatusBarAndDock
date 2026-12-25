@@ -32,6 +32,10 @@ MSBD_INTERNAL SBApplication *MSBDDisp_DMBarFrontOfTitle(UIView *title, NSString 
 MSBD_INTERNAL int MSBDDisp_DMBarFrontOn(UIScreen *tv, SBApplication **app, NSString **key, BOOL *noLights, BOOL *native);
 MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontSkipped(void);
 MSBD_INTERNAL UIScreen *MSBDDisp_DMBarFrontTV(void);
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVFills(UIScreen *tv);
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVLight(UIScreen *tv, NSInteger which);
+enum { kMSBDTVLeft = 0, kMSBDTVBack = 1, kMSBDTVStays = 2 };   // (how an app's way off the extended display it filled ended, DMBarFrontTVLeaveFirst)
+MSBD_INTERNAL BOOL MSBDDisp_DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how));
 MSBD_INTERNAL void MSBDDisp_DMBarFrontWhenActive(NSString *key, BOOL keys, dispatch_block_t action);
 MSBD_INTERNAL NSString *MSBDDisp_DMBarFrontsSig(void);
 MSBD_INTERNAL void MSBDDisp_DMCheckExtDisplayNotice(void);
@@ -103,6 +107,9 @@ MSBD_INTERNAL UIWindow * __strong (*MSBDDisp_gExtNoticeWindow_ref(void));
 #define DMBarFrontOn MSBDDisp_DMBarFrontOn
 #define DMBarFrontSkipped MSBDDisp_DMBarFrontSkipped
 #define DMBarFrontTV MSBDDisp_DMBarFrontTV
+#define DMBarFrontTVFills MSBDDisp_DMBarFrontTVFills
+#define DMBarFrontTVLight MSBDDisp_DMBarFrontTVLight
+#define DMBarFrontTVLeaveFirst MSBDDisp_DMBarFrontTVLeaveFirst
 #define DMBarFrontWhenActive MSBDDisp_DMBarFrontWhenActive
 #define DMBarFrontsSig MSBDDisp_DMBarFrontsSig
 #define DMCheckExtDisplayNotice MSBDDisp_DMCheckExtDisplayNotice

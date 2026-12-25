@@ -81,9 +81,11 @@ static inline NSURL *MSBDWebLinkReynardURL(NSURL *web) {
 }
 
 // Failed starts in a row of the install `current`, this one included: `row` so far, seen for the install `failedFor`, the last one `since` seconds ago.
-// A single one is forgotten after ten minutes; an install that failed twice in a row stays known (one try every ten minutes, not two).
-static inline int MSBDWebLinkFailedRow(NSString *failedFor, NSString *current, int row, double since) {
+// A single one is forgotten after ten minutes; an install that failed twice in a row stays known (one try every ten minutes, not two). This link was
+// opened `elapsed` seconds ago: before the last failure was seen (two taps on a link, a page that opens two) it is the same failed start, counted once.
+static inline int MSBDWebLinkFailedRow(NSString *failedFor, NSString *current, int row, double since, double elapsed) {
     if (!failedFor || ![failedFor isEqualToString:current ?: @""]) return 1;
+    if (elapsed >= since) return row;
     return row >= 2 || (since >= 0 && since < kMSBDWebLinkForgetSeconds) ? row + 1 : 1;
 }
 // The install the next link does not try: the one that failed twice in a row, for ten minutes after the last time; else nil.

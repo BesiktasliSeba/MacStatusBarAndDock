@@ -20,6 +20,7 @@ build_and_run() { # $1 RuleHeader, $2 workdir, $3 extra_flags, $4 quiet, $5 also
     cp "$R" "$d/common/CrashReporterRule.h" || return 99
     cp ../common/CrashBlame.h "$d/common/CrashBlame.h" || return 99
     cp ../common/CauseHide.h "$d/common/CauseHide.h" || return 99
+    cp ../common/CauseMark.h "$d/common/CauseMark.h" || return 99
     cp test-crashreporter.m "$d/tools/test-crashreporter.m" || return 99
     xcrun clang -fobjc-arc -Wall -Werror $flags -framework Foundation -o "$d/t" "$d/tools/test-crashreporter.m" 2>"$d/cc.txt" || { [ -n "$q" ] || cat "$d/cc.txt"; return 99; }
     local out
@@ -63,6 +64,10 @@ build_and_run_module() { # $1 MSBDCrashReporter.m path, $2 workdir, $3 quiet
     local out
     out=$("$d/t_unit" "$FIXTURES" "$d")
     local st=$?
+    [ -n "$q" ] || echo "$out"
+    [ "$st" = 0 ] || return "$st"
+    out=$("$d/t_unit" "$FIXTURES" "$d" ahead)   # (a run of its own: the kept state is read once)
+    st=$?
     [ -n "$q" ] || echo "$out"
     return "$st"
 }
@@ -189,6 +194,8 @@ mtf_mod "an old report's card with the next report of any app (1.9.3)" 's/if \(a
 mtf_mod "no card for a new report either" 's/kCrashNews = 180\.0;/kCrashNews = -10.0;/'
 mtf_mod "the notice for a web app started without its engine back (514b)" 's/summary\.byDyld && MSBDWebAppWaitsForEngine\(summary\.bundleID\)/summary.byDyld \&\& MSBDWebAppWaitsForEngine(summary.bundleID) \&\& 0/'
 mtf_mod "every crash of a waiting web app kept quiet, not only dyld's (514b)" 's/if \(summary\.byDyld && MSBD/if (MSBD/'
+mtf_mod "a mark in the future stays (up to 1.9.5)" 's/MSBDCrashMarkNow\(kept, nowEpoch, kCrashNews\)/kept/'
+mtf_mod "a report dated tomorrow raises the mark" 's/gCrashWatermarkEpoch = MSBDCrashMarkRaised\(gCrashWatermarkEpoch, mtime, nowEpoch\);/if (mtime > gCrashWatermarkEpoch) gCrashWatermarkEpoch = mtime;/'
 mtf_mod "ignoring MSBDNativeMayOpen crash-guard check in DMCrashReportOpen" 's/if \(!MSBDNativeMayOpen\(\@"Crash Reporter"\)\) \{/if (0) {/'
 
 [ "$rc" -eq 0 ] && echo "ALL PASS: test-crashreporter" || echo "FAILED: test-crashreporter"

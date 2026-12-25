@@ -242,7 +242,7 @@ static void WHDeleteChosen(id controller, NSString *bundleID, MSBDWebAppHomeDele
             //  and the request gives the callouts back itself, whatever the caller's completion does with its third argument)
             completion(d, h, d ? assertion : nil);
             if (!d && [assertion respondsToSelector:@selector(invalidate)]) ((void (*)(id, SEL))objc_msgSend)(assertion, @selector(invalidate));
-            if (!d) WHNotice(@"The web app can't be deleted", [line hasPrefix:@"error: "] ? [line substringFromIndex:7] : @"Try again.", 0);
+            if (!d) WHNotice(@"The web app can't be deleted", [line hasPrefix:@"error: "] ? MSBDShownHelperText([line substringFromIndex:7]) : @"Try again.", 0);
             else dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 60 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ [gWHDeleted removeObject:bundleID]; });
         });
     });
@@ -357,7 +357,7 @@ static void WHAskRename(NSString *bundleID) {
         WHSend(@"rename", @{ @"app": bundleID, @"name": name }, 0, ^(NSString *line) {
             NSString *title = nil, *message = nil;
             WHLog(@"%@: rename answered %@", bundleID, [line hasPrefix:@"ok later"] ? @"ok later" : [line hasPrefix:@"ok"] ? @"ok" : @"an error");
-            if (MSBDWebAppRenameAnswerText(line, shown, &title, &message)) WHNotice(title, message, 0);
+            if (MSBDWebAppRenameAnswerText(line, shown, &title, &message)) WHNotice(title, MSBDShownHelperText(message), 0);
         });
     }];
     [a addAction:ok];

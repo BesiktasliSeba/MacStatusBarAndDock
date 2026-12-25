@@ -112,7 +112,8 @@ run() {   # $1 StatusBar.x, $2 work dir, $3 quiet: the number of failed checks (
   # (the ask of iOS's items, 1.8.7.7: DMBarItemsAskAgain and its mark -- none in the code before it)
   { fndef "$X" DMBarCopyPooled; fndef "$X" DMHoldStatusBarCopy; fndef "$X" DMHoldSafetyCheck
     ln1 "$X" 'static const void *kItemsAskKey = &kItemsAskKey;'; fndef "$X" DMBarItemsAskAgain
-    fndef "$X" DMReleaseStatusBarCopy; fndef "$X" DMStockVPNRecheck; fndef "$X" DMStatusIconsUpdated
+    fndef "$X" DMReleaseStatusBarCopy; fndef "$X" DMStockVPNRecheck
+    fndef "$X" DMBarHalfWithoutClock; fndef "$X" DMStatusIconsUpdated   # (the first: Split View's second half, 1.9.5.2 -- none in the code before it)
     # (1.8.7.8: the ask of a held copy's items before the layout that makes it ours -- none in the code before: a stand-in that asks nothing)
     # (its review fix: StockVPNItem's hook counts the bar's data updates, and no held ask is made inside one -- the code before: no count)
     dep=$(ln1 "$X" 'static int gDMBarDataUpdateDepth = 0;'); [ -n "$dep" ] && echo "$dep" || echo 'static int gDMBarDataUpdateDepth = 0;   /* (the code before the review fix: not counted) */'

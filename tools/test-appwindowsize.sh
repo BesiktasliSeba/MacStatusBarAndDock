@@ -424,14 +424,14 @@ c3_smforget() {
     && ! grep -qE 'DMSMStateWrite|Minimized|gSMTurn|DMSMTurn|gSMFreeWindows|gFreeWindows|gSMFitSlots([^B]|$)|gSMFitLoose|gSMFitByDesk|Stage\(|DMSMRequest|DMSMApply|removeAllObjects|\[gSMPreZoom(Places)? removeObject|\[places removeObject' "$W/sf3" \
     && [ "$(grep -c 'DMSMAppSizeForgetPlace(bundle)' "$1")" = 1 ] && f1 'static void DMAppSizeForgetPlace(NSString *bundle) {' "$1" | grep -qxF '    DMSMAppSizeForgetPlace(bundle);'
 }
-c3_behind() {   # (review R1: gSMBehindDock is by window; a full-screen window's mark is its place's before full screen, the way back joins fresh without it)
+c3_behind() {   # (review R1: gSMBehindDock is by window; a full-screen window's mark is its place's before full screen, the way back joins fresh without it; the fifth place that takes a mark: a window let go at the screen's edge, 572)
   f1 'static void DMSMAppSizeForgetPlace(NSString *bundle) {' "$1" > "$W/bd3" \
     && grep -qxF '    NSMutableSet<NSString *> *went = [NSMutableSet set];   // (the windows whose place before full screen goes)' "$W/bd3" \
     && grep -qxF '    for (NSString *k in gSMPreZoom) if ([DMSMKeyBundle(k) isEqualToString:bundle]) [went addObject:k];' "$W/bd3" \
     && grep -qxF '    for (NSString *k in DMSMPreZoomPlaces()) if ([DMSMKeyBundle(k) isEqualToString:bundle]) [went addObject:k];' "$W/bd3" \
     && grep -qxF '    for (NSString *k in went) if (DMSMKeySetRemove(gSMBehindDock, k)) marks++;' "$W/bd3" \
     && [ "$(awk 'index($0, "[went addObject:k];") {a=NR} index($0, "    if (DMSMForgetPlacesOf(bundle)) DMAppSizeWriteSMPreZoom();") {f=NR} index($0, "DMSMKeySetRemove(gSMBehindDock, k)") {r=NR} END {print (a && f && r && a < f && f < r) ? "ok" : "no"}' "$W/bd3")" = ok ] \
-    && [ "$(grep -c 'gSMBehindDock' "$W/bd3")" = 1 ] && [ "$(grep -c 'DMSMKeySetRemove(gSMBehindDock, ' "$1")" = 4 ] \
+    && [ "$(grep -c 'gSMBehindDock' "$W/bd3")" = 1 ] && [ "$(grep -c 'DMSMKeySetRemove(gSMBehindDock, ' "$1")" = 5 ] \
     && ! f1 'static BOOL DMSMForgetPlacesOf(NSString *bundle) {' "$1" | grep -q 'BehindDock' \
     && { ! f1 'static void DMSMForgetApp(NSString *bundle) {' "$1" | grep -q 'BehindDock' \
          || [ "$(f1 'static void DMSMForgetApp(NSString *bundle) {' "$1" | grep 'BehindDock' | h5drop | wc -l | tr -d ' ')" = 0 ]; }

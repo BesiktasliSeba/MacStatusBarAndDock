@@ -39,6 +39,17 @@
 #define MSBD_JETSAM_HISTORY_PATH   MSBD_MEM_CACHE_DIR "/JetsamHistory.plist"
 #endif
 
+// ---- the open Settings page keeps SpringBoard measuring ----
+// SpringBoard samples every 2 s while the page renews its request (a time, kept in MSBD_MEM_REQ_NOTE's state), and stops once it is older than 5 s. Only a
+// POSTED request starts it again. A page that was not running for that long -- Settings in the background, the iPad asleep, a finger resting on the list, the
+// request taken back by another copy of the page as it goes -- renewed the time after that and never posted: the list stood still until the page was
+// opened anew. So the page asks again, by a post, whenever no measurement has come for this long.
+#define kMSBDMemPageSilence 3.5   // (s; a measurement comes every 2 to 2.7 s)
+static inline int MSBDMemPageMustAsk(double now, double lastSnapshot, double lastAsked) {
+    double from = lastSnapshot > lastAsked ? lastSnapshot : lastAsked;
+    return now < from || now - from > kMSBDMemPageSilence;
+}
+
 typedef enum {
     kMSBDMemPressureNormal   = 1,
     kMSBDMemPressureWarn     = 2,
@@ -269,7 +280,7 @@ static inline BOOL MSBDMemCheckClimb(const uint64_t *samples, size_t count, uint
     return YES;
 }
 
-// ---- Jetsam History ("Why Did My App Reload?") ----
+// ---- Jetsam History ("Why Did an App Reload?") ----
 // XNU OS_REASON_JETSAM (domain == 1) codes from bsd/sys/kern_memorystatus.h:
 enum {
     kMSBDExitDomainJetsam          = 1,
@@ -318,6 +329,14 @@ static inline NSString *MSBDJetsamReasonString(unsigned domain, unsigned long lo
         default:
             return @"Closed for low memory";
     }
+}
+
+// The words Settings shows for an entry of the history file: from its code, as iPadOS gave it, so they are today's and in Settings' language; an entry
+// without one we know: the words stored beside it (SpringBoard's, of the day it was written).
+static inline NSString *MSBDJetsamShownReason(NSDictionary *entry) {
+    id code = entry[@"code"], stored = entry[@"reason"];
+    NSString *now = [code isKindOfClass:[NSNumber class]] ? MSBDJetsamReasonString(kMSBDExitDomainJetsam, [code unsignedLongLongValue], NO, YES) : nil;
+    return now ?: ([stored isKindOfClass:[NSString class]] && [stored length] ? stored : @"Low memory");
 }
 
 static inline NSArray<NSDictionary *> *MSBDJetsamAppendHistory(NSArray<NSDictionary *> *existing,

@@ -445,7 +445,7 @@ __attribute__((visibility("hidden"))) void MSBDWebAppOpenResultRefuse(id block) 
     if (!ms || !ms.methodReturnType || ms.methodReturnType[0] != 'v') return;
     NSUInteger n = ms.numberOfArguments - 1;
     NSError *err = [NSError errorWithDomain:@"com.besiktasliseba.macstatusbaranddock" code:1
-        userInfo:@{ NSLocalizedDescriptionKey: @"The web app can't open with this web engine." }];
+        userInfo:@{ NSLocalizedDescriptionKey: @"The app could not be opened." }];
     if (n == 0) { ((void (^)(void))block)(); return; }
     const char *t1 = [ms getArgumentTypeAtIndex:1];
     if (n == 1) {

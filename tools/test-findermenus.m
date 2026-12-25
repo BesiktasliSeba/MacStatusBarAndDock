@@ -2,6 +2,7 @@
 #import "MSBDNativeTestStubs.h"
 #import <objc/runtime.h>
 #include "../common/FinderSort.h"
+#include "../common/ShownWords.h"   // (the Go menu leaves out two places by their ids)
 
 static NSMutableArray<NSString *> *gKLog;
 static void KLog(NSString *s) { [gKLog addObject:s ?: @""]; }

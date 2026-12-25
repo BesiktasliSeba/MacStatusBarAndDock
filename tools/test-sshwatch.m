@@ -22,6 +22,8 @@ static void CheckMacStatusBarOff(NSString *reason) { gChecks++; [gCheckedPids ad
 static BOOL DpkgBusy(void) { return gBusy; }
 static void StartOverIfPrefsDaemonRestarted(unsigned work) { gStartOverLooks++; }
 static void ELog(NSString *fmt, ...) {}
+static int gConfigLooks;   // (1.9.5.2: SpringBoard's look also decides the configuration, the end of Safe Mode comes with a new SpringBoard)
+static void EvaluateMacStatusBarConfig(NSString *source) { gConfigLooks++; }
 #include "sshwatch.inc"
 
 static double gT0;
@@ -67,10 +69,11 @@ int main(int argc, char **argv) { @autoreleasepool {
         pid_t sb2 = Sleeper();
         gSBPid = sb2; gSBStarted = time(NULL) - 20;
         double ended = Now(); End(last); last = sb2;
-        int checks = gChecks;
+        int checks = gChecks, configs = gConfigLooks;
         RunFor(4.0);
-        Expect("SpringBoard ended: nothing yet within 4 s", gChecks == checks);
+        Expect("SpringBoard ended: nothing yet within 4 s", gChecks == checks && gConfigLooks == configs);
         RunFor(2.0);
+        Expect("  ... 5 s after: the configuration looked at for the new SpringBoard (Safe Mode ended)", gConfigLooks > configs);
         Expect("  ... 5 s after: the new SpringBoard looked at and checked (25 s old)", gChecks == checks + 1 && [gCheckedPids.lastObject intValue] == sb2);
         printf("  (checked %.1f s after the end)\n", Now() - ended);
     }

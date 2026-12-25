@@ -76,6 +76,8 @@ MSBD_EXPORT void MSBDDownloadsNoteICloudStart(const char *ubiquitousPath);
 MSBD_EXPORT int MSBDDockPositionChosen(void);
 // EXPORT: DockMagnification MSBDDockDotsRefresh main
 MSBD_EXPORT void MSBDDockDotsRefresh(void);
+// EXPORT: DockMagnification MSBDDockDotsPace main
+MSBD_EXPORT void MSBDDockDotsPace(void);
 
 // EXPORT: MacCrashBlame MSBDCrashJudge main
 MSBD_EXPORT int MSBDCrashJudge(const char *path, char *blamed, size_t n, char *cause, size_t cn);
@@ -130,7 +132,7 @@ MSBD_EXPORT BOOL MSBDFinderStackOpenFolder(NSString *path);
 // EXPORT: MacStatusBarCore MSBDOpenTextFileElse main
 MSBD_EXPORT BOOL MSBDOpenTextFileElse(NSString *path, dispatch_block_t otherwise);
 // EXPORT: MacStatusBarCore MSBDFinderDragBeginPaths main
-MSBD_EXPORT BOOL MSBDFinderDragBeginPaths(NSArray<NSString *> *paths, CGPoint sp, CGRect from);
+MSBD_EXPORT BOOL MSBDFinderDragBeginPaths(NSArray<NSString *> *paths, CGPoint sp, CGRect from, UIScreen *screen);
 // EXPORT: MacStatusBarCore MSBDFinderDragMoveTo main
 MSBD_EXPORT void MSBDFinderDragMoveTo(CGPoint sp, BOOL option);
 // EXPORT: MacStatusBarCore MSBDFinderDragEndAt main

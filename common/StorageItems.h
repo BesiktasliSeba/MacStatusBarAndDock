@@ -67,6 +67,10 @@ enum MSBDSIKind { kMSBDSIJailbreak = 1, kMSBDSITweaks = 2, kMSBDSIPackages = 3, 
 #endif
 #define MSBD_SI_WEBAPP_ID_PART   "webapp."        // (a web app's row id: MSBD_SI_ID_PREFIX "webapp." <the web app's id>; its "app" field: the id)
 #define MSBD_SI_WEBENGINE_ID_PART "webengine"     // (the Web Engine's row id: MSBD_SI_ID_PREFIX "webengine")
+// (556: the lines the helper writes with a name in them; Settings knows them again by these)
+#define MSBD_SI_JAILBREAK_INFO "Files of %@ and its command-line tools"
+#define MSBD_SI_APPDATA_INFO   "Data of %@ kept outside the app"
+#define MSBD_SI_MACOS_INFO     "macOS %@ system files used to run Mac apps"
 #ifndef MSBD_SI_WEBAPP_TOOL_SECONDS               // (the Mac test sets a short one for the late case)
 #define MSBD_SI_WEBAPP_TOOL_SECONDS 90.0          // (the helper waits this long for the tool's sizes; later: no web app rows, 1.9.0's page)
 #endif
@@ -208,6 +212,11 @@ static inline int MSBDSIKeepsRow(int kind, uint64_t bytes) {
     if (kind == kMSBDSIJailbreak || kind == kMSBDSITweaks || kind == kMSBDSIPackages) return bytes >= MSBD_SI_MIN_GENERIC;
     if (kind == kMSBDSIWebApp || kind == kMSBDSIWebEngine) return bytes > 0;   // (every web app is listed, as every app is; the engine while it is there)
     return bytes >= MSBD_SI_MIN_ROW;
+}
+// 556: whose word a row's name is: ours (the helper writes it in English; Settings shows it in the iPad's language), or an app's, a web app's or a
+// folder's own name, which stays as it is even when it reads like one of ours ("Tweaks").
+static inline int MSBDSIOwnName(int kind) {
+    return kind == kMSBDSIJailbreak || kind == kMSBDSITweaks || kind == kMSBDSIPackages || kind == kMSBDSIMacOS || kind == kMSBDSIWebEngine;
 }
 // 356 (306 S3/S4, the RC 1 pass on 16.7.7): the kind a row of ours tells Apple's classic list (15-16, -[STStorageApp appKind]), which picks the row's
 // detail page by it -- read in 16.7.7's StorageSettings (144's disassembly): 2 a shared container's page (one "Documents & Data" row with the whole

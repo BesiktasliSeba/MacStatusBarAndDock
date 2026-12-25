@@ -24,6 +24,9 @@
 
 static NSMutableArray<NSString *> *gKLog, *gKMarks, *gKAsked;
 static NSMutableArray<NSDictionary *> *gKApplied;
+static NSMutableArray<NSDictionary *> *gKWayBack;   // (the plans the title bar was told of: each window's frame of now is its way back, MSBDInputRouter.x DMTitleRecordSMPlan)
+static id gKWayBackStage; static int gKWayBackScope;   // (... on which stage, and whether the iPad's own stage was the one worked on: a TV's window may be in front)
+static int gSMIPadDesktopScope = 0; static BOOL gKOnTV = NO;   // (the closing stage is another display's)
 static void DMLog(NSString *s) { [gKLog addObject:s ?: @""]; }
 #define DM_FEATURE_MARK(name) [gKMarks addObject:@name]
 #define DMTestFlag(path) 0
@@ -78,7 +81,8 @@ static BOOL DMSMTurnSettling(void) { return NO; }
 static BOOL DMSMSpotlightHolds(void) { return NO; }
 static BOOL DMSwitcherVisible(void) { return NO; }
 static BOOL DMSMGestureLive(void) { return NO; }
-static void DMTitleRecordSMPlan(NSDictionary *plan, id stage) { }
+static void DMTitleRecordSMPlan(NSDictionary *plan, id stage) { if (!gKWayBack) gKWayBack = [NSMutableArray array]; [gKWayBack addObject:[plan copy]]; gKWayBackStage = stage; gKWayBackScope = gSMIPadDesktopScope; }
+static id DMSMIPadStageShown(void) { return gKOnTV ? nil : DMSMFrontStage(); }
 static BOOL DMSMApplyLayoutsIn(NSDictionary<NSString *, NSString *> *plan, id stage) { [gKApplied addObject:[plan copy]]; return YES; }
 static BOOL DMSMApplyPlacesIn(NSDictionary<NSString *, id> *plan, id stage) { [gKApplied addObject:[plan copy]]; return YES; }
 static void DMSMBringToFront(NSString *key) { }
@@ -134,7 +138,7 @@ static NSDictionary *Stage(NSArray<NSArray *> *wins) {
     return [m copy];
 }
 static void Stages(NSArray<NSDictionary *> *s) { gKStages = [s copy]; }
-static void Clear(void) { gKLog = [NSMutableArray array]; gKMarks = [NSMutableArray array]; gKAsked = [NSMutableArray array]; gKApplied = [NSMutableArray array]; }
+static void Clear(void) { gKWayBack = [NSMutableArray array]; gKWayBackStage = nil; gKLog = [NSMutableArray array]; gKMarks = [NSMutableArray array]; gKAsked = [NSMutableArray array]; gKApplied = [NSMutableArray array]; }
 static void Tick(void) { DMSMFitTick(NO); }
 static void Reset(NSDictionary *slots, NSArray<NSDictionary *> *stages) {
     gKFitOff = YES; DMSMFitTick(NO); gKFitOff = NO;
@@ -327,6 +331,25 @@ int main(void) {
         joined = Join(F);
         Stages(@[Stage(@[E(A, 7), E(B, 8), E(F, 9)])]); Tick();
         Check(joined && !gKAsked.count && Tiles(r2) && [gKJoinLaid isEqualToDictionary:r2] && Logged(@"back from full screen -- its tile again"), @"R2 (Home Minimizes Windows off) ... Clock's Dock icon: its tile again, no question");
+        // The title bar's way back (KT, iPadOS 18.5, 25 Dec 2026: two windows side by side, one closed, the other filled the space and a double tap on
+        // its title bar did not change it): the Close lays the windows left out itself, so it tells the title bar of them, while they stand in their
+        // old tiles -- Fit's next look finds them placed. None for a minimized window: it is not laid out.
+        Reset(@{A: @"left", F: @"right"}, @[Stage(@[E(A, 1), E(F, 2)])]);
+        id shownBefore = DMSMFrontStage();
+        Clear(); Close(@[F], NO);
+        Check(Tiles(@{A: @"fill"}) && Wrote(@{A: @"fill"}) && gKWayBack.count == 1 && [gKWayBack[0] isEqualToDictionary:@{A: @"fill"}] && gKWayBackStage == shownBefore,
+              @"the way back: two tiles, Clock closes: Settings fills, and its half is kept as its title bar's way back, in the Close itself");
+        Check(gKWayBackScope == 1 && gSMIPadDesktopScope == 0, @"the way back: read from the iPad's own stage, also with a TV's window in front (632, F7); that is over afterwards");
+        Reset(@{A: @"left", F: @"right"}, @[Stage(@[E(A, 1), E(F, 2)])]);
+        gKOnTV = YES; Clear(); Close(@[F], NO); gKOnTV = NO;
+        Check(gKWayBack.count == 1 && gKWayBackScope == 0 && gSMIPadDesktopScope == 0, @"the way back (counter): a Close on another display: from the stage that is worked on, as before");
+        Reset(four, @[Stage(@[E(S, 1), E(A, 2), E(B, 3), E(F, 4)])]);
+        [gKMin addObject:F]; Stages(@[Stage(@[E(S, 1), E(A, 2), E(B, 3)]), Stage(@[E(F, 4)])]); Tick();
+        Clear(); Close(@[S], NO);
+        Check(gKWayBack.count == 1 && [gKWayBack[0] isEqualToDictionary:@{A: @"left", B: @"topright"}], @"the way back: four tiles, Clock minimized, App Store closes: told of the two windows laid out, not of the minimized one");
+        Reset(@{A: @"left", F: @"right"}, @[Stage(@[E(A, 1), E(F, 2)])]);
+        gKFitOff = YES; Clear(); Close(@[F], NO); gKFitOff = NO;
+        Check(!gKWayBack.count && Wrote(@{A: @"own"}), @"the way back (counter): Fit to Window off: the window left keeps its place, nothing to go back from");
         // Counters of the Close (as before): no window minimized; the minimized window's own app quits; one window left on screen (O1, also with
         // two minimized); a regular window over the tiles; every tile minimized then a new pair; Fit off; the TV's stage
         Reset(four, @[Stage(@[E(S, 1), E(A, 2), E(B, 3), E(F, 4)])]);

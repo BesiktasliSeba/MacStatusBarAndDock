@@ -2,6 +2,36 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.2
+
+### New
+- **Genie Effect**: a window you minimize with its yellow light or from the menu flows into its Dock icon, and back out of it when you open it again, as on a Mac. It's there for everyone, also on an external display. With Reduce Motion on, windows fade.
+- **Drag Windows to Screen Edges to Tile**: drag a window by its title bar to the left or right edge for half of the desktop, to a corner for a quarter, or into the menu bar to fill it. Drag it out again and it gets its old size back. It's off until you turn it on in Settings > Windows & Multitasking.
+- The Display menu shows each display's name and size, so two of the same brand can be told apart.
+
+### Improvements
+- MacStatusBar&Dock uses less than half of the processor time it used before while nobody touches the iPad.
+- The menu bar's own icons and iPadOS's icons no longer stand on each other, also in Split View.
+- With Magnify Icons and an external display, only the Dock under the pointer is large.
+- With Zetsu, an app that fills an external display has its red and yellow lights in the menu bar there.
+- The switch Show Time Until Full is gone. The battery menu always shows the time while the iPad charges.
+
+### Fixes
+- Security: at the Lock Screen, a hardware keyboard no longer reaches the desktop, Finder or TextEdit behind it.
+- An app opens each time when you tap it right after you quit it or used Force Quit, also through a link and on an external display.
+- Stage Manager with an external display: Move to iPad in a window's menu no longer crashes SpringBoard.
+- External display on iPadOS 16: moving an app there and quitting it, several times, no longer crashes SpringBoard.
+- External display: the Edit menu of its menu bar acts on the TextEdit window in use there, not on the app on the iPad.
+- External display: the mouse wheel scrolls a Finder window there, also when an app's window covers half of it.
+- External display: a file dragged out of Downloads into the Trash on the iPad goes to the iPad's Trash, and nothing on the display reacts.
+- Aerial: while you drag a window's corner, the app inside no longer shows twice.
+- Stage Manager: a window that fills the desktop stays a window when the iPad is turned upright and back.
+- Stage Manager with Fit to Window: after you close one of two windows, a double tap on the other one's title bar brings its old size back.
+- Mac Switcher: a desktop between two empty ones comes with a swipe from both sides, and the small picture of the desktop you just left is clean.
+- Recent Windows Strip on iPadOS 15: a window you put there again shows its card again.
+- Finder: a copy into Downloads that you stop removes only what it copied itself.
+- TextEdit: closing a window with the red light keeps what you typed.
+
 ## 1.9.5.1
 
 ### Fixes

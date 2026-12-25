@@ -21,7 +21,7 @@ check "DisplayRows.h is plain C (Settings, SpringBoard and the Mac test share it
   "! grep -E '^#(import|include) <(UIKit|Foundation|CoreFoundation)' $R && ! grep -q '@interface\|@\"\|NSString\|CFString' $R"
 check "the store: Foundation only, no screens and no private calls (Settings has none), the iPad's keys read only" \
   "! grep -q 'UIKit\|UIScreen\|objc_msgSend\|MSBDDispGet' $ST && ! grep -n 'CFPreferencesSet' $ST | grep -v ', dom, kCFPreferencesCurrentUser' | grep -q . \
-   && [ \$(grep -c 'CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);' $ST) = 5 ] && fn 'static inline id MSBDDispRowIPadValue(const MSBDDispRow *r) {' $ST && ! grep -q 'CFPreferencesSet' \$W/fn"
+   && [ \$(grep -c 'CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);' $ST) = 6 ] && fn 'static inline id MSBDDispRowIPadValue(const MSBDDispRow *r) {' $ST && ! grep -q 'CFPreferencesSet' \$W/fn"
 check "  ... a display's value by the rule (MSBDDispResolve, the override of the row's form, the display default), as SpringBoard's getters" \
   "fn 'static inline id MSBDDispRowShownValue(NSDictionary *all, NSString *display, const MSBDDispRow *r, int *from) {' $ST \
    && grep -q 'f = MSBDDispResolve(display == nil, MSBDDispStoreLayerOn(all), all\[MSBDDispRowFlat(display, r) ?: @\"\"\] != nil, ov != nil, hasDef);' \$W/fn \
@@ -170,6 +170,8 @@ mutant() {
 check "made to fail: a later release's rows shown" "mutant release '    if (!r || !c || r->slot > c->release) return false;' '    if (!r || !c) return false;'"
 check "made to fail: the Dock rows shown with the Dock part off" "mutant dock '    if ((r->needs & kMSBDRowNeedsDock) && !c->ourDock) return false;' ''"
 check "made to fail: the window rows shown with another engine" "mutant sm '    if ((r->needs & kMSBDRowNeedsSM) && !c->smEngine) return false;' ''"
+check "made to fail: Desktop Icons and Finder Windows shown with every engine" "mutant desk '    if ((r->needs & kMSBDRowNeedsDesk) && !c->deskEngine) return false;' ''"
+check "made to fail: ... not with Zetsu" "mutant deskz 'return osMajor >= 16 && (stageManager || zetsu);' 'return osMajor >= 16 && stageManager;'"
 check "made to fail: a display not connected editable" "mutant connected 'c->extended && connected && layerOn;' 'c->extended && layerOn;'"
 check "made to fail: iPadOS 15 (mirroring) editable" "mutant os15 'return MSBDDispRowShown(r, c) && c->osMajor >= r->minOS && c->extended && connected && layerOn;' 'return MSBDDispRowShown(r, c) && connected && layerOn;'"
 check "made to fail: an em dash let through" "mutant emdash 'strstr(t, \"\\xE2\\x80\\x94\") || ' ''"

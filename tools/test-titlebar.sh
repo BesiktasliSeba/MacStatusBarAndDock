@@ -45,7 +45,7 @@ check "  ... MilkyWay4's and Zetsu's own double taps on their bars switched off 
    && grep -q '} else if (!ours && offByUs) {' \$W/fn && grep -q 'g.enabled = YES; objc_setAssociatedObject(g, &kTitleTapOffKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);' \$W/fn \
    && grep -q 'if (titleChanged) DMTitleTapSettingChanged();' $S && fn 'static void DMTitleTapSettingChanged(void) {' $B && grep -q 'DMTitleTapAttach(bar, \[objc_getAssociatedObject(g, &kTitleTapKindKey) intValue\]); break;' \$W/fn"
 check "Fill and Zoom go back with the frame the window had just before -- taken at every fill from a frame that is not Fill, a Fit to Window tile or a half too (1.8.3 regression F2: Fill used Return to Previous Size's record, which a tiled window never takes) -- on Stage Manager, the engines and our own windows; Fill still takes Return to Previous Size's record as the Window menu's Fill; every engine moves its window as the Window menu does" \
-  "grep -q 'static BOOL DMWinPrevWanted(void) { return gWindowKeysOn; }' $K && ! grep -q 'MSBDTitleWantsRecords' $K \
+  "grep -q 'static BOOL DMWinPrevWanted(void) { return gWindowKeysOn || MSBDTileOn(); }' $K && ! grep -q 'MSBDTitleWantsRecords' $K \
    && fn 'static void DMTitleTapEngineWindow(NSString *bundleID, NSString *why) {' $B && has 'NSValue *rec = DMTitleRecordHeldView(v, v.frame, bundleID);' && ! grep -q 'kWinPrevKey' \$W/fn \
    && has 'DMTitleRecordEngineTo(v, to);' && has 'if (step != kMSBDTitleBack && !zoom) DMWinPrevNoteView(v, DMWinTiledEngine(v.frame), v.frame);' \
    && has 'DMAerialMoveStage(v, to, nil);' && has 'DMFitGroupForget(bundleID);' \
@@ -105,11 +105,12 @@ check "  ... Fit to Window's placements: the engines' (its tiles, the side picke
    && fn 'static void DMFitRejoinAfterFullScreen(NSString *bundleID) {' $S && [ \$(grep -c 'DMTitleRecordEngineTo(st, f);' \$W/fn) = 2 ] && [ \$(grep -c 'DMAerialMoveStage(st, f, nil)' \$W/fn) = 2 ] \
    && fn 'static void DMSMFitTick(BOOL force) {' $S && [ \$(grep -cE 'DMSMApply(Layouts|Places)In\(' \$W/fn) = \$(grep -c 'DMTitleRecordSMPlan(' \$W/fn) ] \
    && before 'DMTitleRecordSMPlan(@{ one: @\"fill\" }, DMSMFrontStage());' 'DMSMApplyLayoutsIn(@{ one: @\"fill\" }, DMSMFrontStage());' \
+   && fn 'static void DMSMPlacesInClose(id ctx) {' $S && before 'DMTitleRecordSMPlan(placed, stage);' 'gSMFitSlots = [plan mutableCopy];' \
    && fn 'static void DMSMFitAskThen(NSString *bundle, NSString *leftB, NSString *rightB, void (^open)(void)) {' $S && has 'DMTitleRecordSMPlan(@{newB: DMSMNoFitPlace(st)}, st); DMSMApplyPlacesIn(@{newB: DMSMNoFitPlace(st)}, st);' \
    && fn 'static void DMSMSpreadFit(int tries) {' $S && before 'DMTitleRecordSMPlan(plan, stage);' 'BOOL ok = DMSMApplyPlacesIn(plan, stage);'"
 check "  ... and a move or a resize by hand drops it (a frame from before is never older than the window's last move by hand): every engine's move (DMSnapMoveEnded, first), Zetsu's corner, MilkyWay4's handle, Aerial 5.x's corner, Aerial 3.0's drag and resize, Stage Manager's title bar drag and 16's resize, our own windows' move and resize" \
   "fn 'static void DMSnapMoveEnded(UIView *st) {' $S && sed -n 2p \$W/fn | grep -qF 'DMTitleRecordMovedView(st);' \
-   && grep -A1 -F 'DMTitleRecordHandEnded(w, g.state);   // (a resize by hand' $S | grep -qF 'f = DMSnapEngineWindow(w, f, (self.left' \
+   && grep -A3 -F 'DMTitleRecordHandEnded(w, g.state);   // (a resize by hand' $S | grep -qF 'CGRect to = DMSnapEngineWindow(w, f, (self.left' \
    && grep -A1 -F 'DMTitleRecordHandEnded(win, g.state);   // (a resize by hand' $S | grep -qF \"the handle's two sides\" \
    && grep -A1 -F 'DMTitleRecordHandEnded(stage, s);   // (a resize by hand' $S | grep -qF 'if (s == UIGestureRecognizerStateEnded && !DMSnapOff()) {' \
    && fn 'static void DMAerialGestureAfter(UIView *stage, UIGestureRecognizer *g, BOOL wasPan) {' $S && has 'DMTitleRecordHandEnded(stage, s);' \

@@ -164,12 +164,24 @@ int main(int argc, char **argv) {
             CHECK([MSBDWebEngineFooter(own, 3) isEqual:a], "footer (a) the engine on the iPad: KT's words, the room it uses");
             CHECK([MSBDWebEngineFooter(own, 0) isEqual:a] && [MSBDWebEngineFooter(rey, 2) isEqual:a], "footer (a) also with no record entry left or an engine copied from Reynard");
             CHECK([MSBDWebEngineFooter(nil, 0) isEqual:b] && [MSBDWebEngineFooter(weird, 0) isEqual:b], "footer (b) no engine yet, no web app: KT's words, the download");
-            CHECK([MSBDWebEngineFooter(half, 0) isEqual:b] && [MSBDWebEngineFooter(bad, 0) isEqual:b], "footer (b) while the first web app downloads it, or after a failed first try");
+            CHECK([MSBDWebEngineFooter(half, 0) isEqual:b] , "footer (b) while the first web app downloads it");
             NSString *c = MSBDWebEngineFooter(half, 2);
-            CHECK([c rangeOfString:dl].location != NSNotFound && [c rangeOfString:@"first web app"].location == NSNotFound && [MSBDWebEngineFooter(nil, 1) isEqual:c] && [MSBDWebEngineFooter(bad, 4) isEqual:c],
+            CHECK([c rangeOfString:dl].location != NSNotFound && [c rangeOfString:@"first web app"].location == NSNotFound && [MSBDWebEngineFooter(nil, 1) isEqual:c],
                   "footer with web apps but no engine yet (a moved pin, Download Again): the download only, not 'your first web app'");
+            // 514b: a failure's reason is too long for the row (iPadOS cut it off: "The web engine can't be downl..."): it stands in the text below,
+            // whole, with no other size beside the ones it names itself; the row says only that the engine is not there
+            NSString *full = @"The web engine needs 446 MB of free storage; this iPad has 120 MB. Free some storage and try again.";
+            NSDictionary *noRoom = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineFailed, @"", 0, 0, full));
+            NSString *f1 = MSBDWebEngineFooter(noRoom, 4);
+            CHECK([f1 hasPrefix:[full stringByAppendingString:@"\n\n"]] && [f1 rangeOfString:dl].location == NSNotFound && [f1 rangeOfString:room].location == NSNotFound
+                  && [f1 rangeOfString:@"(version " kMSBDWebEngineTag ")"].location != NSNotFound && [MSBDWebEngineFooter(noRoom, 0) isEqual:f1] && [MSBDWebEngineFooter(bad, 0) hasPrefix:@"No room.\n\n"], "footer after a failure: its whole reason first, no second size");
+            CHECK([MSBDWebEngineRowValue(noRoom) isEqual:@"Not downloaded"] && [MSBDWebEngineRowValue(own) isEqual:@"Downloaded"] && [MSBDWebEngineRowValue(half) isEqual:@"Downloading… 50 %"]
+                  && [MSBDWebEngineRowValue(nil) isEqual:MSBDWebEngineStateLine(nil, NULL)] && [MSBDWebEngineStateLine(noRoom, NULL) isEqual:full], "the row: \"Not downloaded\" after a failure, else the state's sentence; the alerts keep the reason");
+            NSDictionary *chk = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineVerifying, @"own", 0, 0, nil)), *set = MSBDWebEngineStateFrom(MSBDWebEngineStateMake(MSBDWebEngineUnpacking, @"own", 0, 0, nil));
+            CHECK([MSBDWebEngineRowValue(chk) isEqual:@"Checking…"] && [MSBDWebEngineRowValue(set) isEqual:@"Setting up…"] && [MSBDWebEngineStateLine(half, NULL) isEqual:@"Downloading the web engine… 50 %"],
+                  "the row's progress is short (the percentage was cut off), the alerts name the web engine");
             int bothSizes = 0, copyWords = 0, longDash = 0;
-            for (NSString *f in @[MSBDWebEngineFooter(own, 1), MSBDWebEngineFooter(rey, 1), MSBDWebEngineFooter(nil, 0), MSBDWebEngineFooter(half, 0), c]) {
+            for (NSString *f in @[MSBDWebEngineFooter(own, 1), MSBDWebEngineFooter(rey, 1), MSBDWebEngineFooter(nil, 0), MSBDWebEngineFooter(half, 0), c, f1]) {
                 if ([f rangeOfString:dl].location != NSNotFound && [f rangeOfString:room].location != NSNotFound) bothSizes++;
                 if ([f rangeOfString:@"copied" options:NSCaseInsensitiveSearch].location != NSNotFound || [f rangeOfString:@"Reynard app"].location != NSNotFound) copyWords++;
                 if ([f rangeOfString:@"\u2014"].location != NSNotFound || [f rangeOfString:@"\u2013"].location != NSNotFound) longDash++;

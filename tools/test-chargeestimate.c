@@ -1,4 +1,4 @@
-// test-chargeestimate.c -- the battery menu's time until full (Show Time Until Full, 1.8.9.6): common/ChargeEstimate.h (Jikan's estimator as ported
+// test-chargeestimate.c -- the battery menu's time until full (1.8.9.6): common/ChargeEstimate.h (Jikan's estimator as ported
 // by Poyrik, PR #25) and common/ChargeEstimateTarget.h (when the line shows, and until what; 1.9.1: "Not Charging" in its place while iPad is
 // plugged in and not gaining). tools/test-chargeestimate.sh builds it with -std=c11 -O2 -Wall -Wextra -Werror -Wpedantic and under
 // AddressSanitizer + UndefinedBehaviorSanitizer.
@@ -50,6 +50,20 @@ static void Open(Menu *m, double now, int pct, int flag, int amp) {   // (the me
     if (!m->kind) m->slot[0] = 0;
     char j[96] = "";
     if (MSBDBattMenuLine(m->word, pct, why, in.watts, j, sizeof j)) { if (MSBDEstJobLineStays(m->kind, m->word)) strcpy(m->job, j); else m->jobHidden++; }
+    if (m->kind) m->shown++;
+    if (m->kind == kMSBDEstSlotNotCharging) m->notCharging++;
+    if (m->kind == kMSBDEstSlotTime) m->times++;
+    if (strcmp(m->last, "?") && strcmp(m->last, m->slot)) m->changes++;
+    strcpy(m->last, m->slot);
+}
+// ... the same with a current that cannot be read (no current, no live rate, no reason from the service)
+static void OpenBlind(Menu *m, double now, int pct, int flag) {
+    int target = MSBDEstTarget(1, 1, 1, pct, kMSBDWhyNone, MSBDBattOurHold(m->word), m->word);
+    MSBDEstObserve(&m->t, &m->h, target > 0, MSBDEstGain(0, 0, flag), flag, NAN, pct, now);
+    m->slot[0] = 0; m->job[0] = 0;
+    m->kind = MSBDEstSlotLine(&m->h, &m->t, pct, NAN, target, m->slot, sizeof m->slot);
+    char j[96] = "";
+    if (MSBDBattMenuLine(m->word, pct, kMSBDWhyNone, 0, j, sizeof j) && MSBDEstJobLineStays(m->kind, m->word)) strcpy(m->job, j);
     if (m->kind) m->shown++;
     if (m->kind == kMSBDEstSlotNotCharging) m->notCharging++;
     if (m->kind == kMSBDEstSlotTime) m->times++;
@@ -139,9 +153,6 @@ int main(void) {
     uint64_t cantHold = MSBDChargeStateWord(kMSBDChargeStateCantHold, 80, 1), comingDown = MSBDChargeStateWord(kMSBDChargeStateComingDown, 80, 1);
     CHECK(MSBDEstTarget(1, 1, 1, 50, 0, 0, none) == 100, "on the adapter, no Charge Limit: until 100%");
     CHECK(MSBDEstTarget(0, 1, 1, 50, 0, 0, none) == 0, "switched off: no line, nothing timed");
-    // the switch as stored (on by default, as a Mac's battery menu): never set (or not a boolean) is on, updaters too; a stored boolean wins
-    CHECK(MSBDEstSwitchOn(0, 0) == 1, "never set: on (on by default, new installs and updaters alike)");
-    CHECK(MSBDEstSwitchOn(1, 1) == 1 && MSBDEstSwitchOn(1, 0) == 0, "switched on or off in Settings: as stored");
     CHECK(MSBDEstTarget(1, 0, 1, 50, 0, 0, none) == 0 && MSBDEstTarget(1, 1, 0, 50, 0, 0, none) == 0, "level not known, or off the adapter: no line");
     CHECK(MSBDEstTarget(1, 1, 1, 50, 0, 0, charging80) == 80 && MSBDEstTarget(1, 1, 1, 50, 0, 0, charging95) == 95, "charging to the Charge Limit: until the limit");
     CHECK(MSBDEstTarget(1, 1, 1, 50, 0, 0, toFull) == 100 && MSBDEstTarget(1, 1, 1, 50, 0, 0, monthly) == 100, "Charge to Full Now, the monthly full charge: until 100%");
@@ -256,6 +267,51 @@ int main(void) {
     Note(&m, 0, 45, 0);
     for (double now = 3; now < 400; now += 3) Open(&m, now, 45, 0, -800);
     CHECK(m.kind == kMSBDEstSlotNone && !strcmp(m.job, "Not Charging: Power Adapter Too Weak (7 W)"), "the flag 0 for 3 minutes, draining: the reason in its own line, the estimate's place closed");
+
+    // ---- 1.9.5.2: the place is never empty while iPad is on the adapter below the target and no other line says why (KT 24 Dec: iPad charging, no time
+    // until full). Two ways to it: the menu opened on a reading of no charge going in, and a current that cannot be read.
+    { MSBDEstHistory n; memset(&n, 0, sizeof n);
+      CHECK(isnan(MSBDEstPace(&n, 50)) && isnan(MSBDEstPace(NULL, 50)) && isnan(MSBDEstPace(&n, -1)), "the pace: nothing learned, none");
+      MSBDEstLearn(&n, 20, 100); MSBDEstLearn(&n, 90, 400);
+      CHECK(MSBDEstPace(&n, 30) == 100 && MSBDEstPace(&n, 85.5) == 400 && MSBDEstPace(&n, 55) == 400 && MSBDEstPace(&n, 100) == 400, "the pace: the learned percent nearest to the level, of two as near the one still to come"); }
+    // (a) nothing learned, the first look on 0 or a negative current with the flag 1: the words for it, never empty; charge goes in: the time
+    MenuInit(&m, none);
+    Open(&m, 1000, 60, 1, 0);
+    CHECK(m.kind == kMSBDEstSlotCalculating && !strcmp(m.slot, "Calculating Time Until Full\xE2\x80\xA6"), "the first look on a current of 0, nothing learned: \"Calculating Time Until Full\"");
+    Open(&m, 1003, 60, 1, -50); Open(&m, 1006, 60, 1, 2000);
+    CHECK(m.shown == 3 && m.changes == 1 && m.kind == kMSBDEstSlotTime, "  ... then the time as soon as a reading has charge going in (one change)");
+    // ... and it stays at no charge: \"Not Charging\" after the 3 minutes, one change, never empty
+    MenuInit(&m, none);
+    for (double now = 0; now <= 300; now += 3) Open(&m, now, 60, 1, -300);
+    CHECK(m.shown == 101 && m.changes == 1 && m.kind == kMSBDEstSlotNotCharging && m.notCharging == 41, "  ... no charge for 3 minutes: from \"Calculating\" to \"Not Charging\", never empty between");
+    // ... something learned on earlier charges, but not every percent left: the time at once, at the pace of the nearest
+    MenuInit(&m, none); History(&m.h, 55, 80);
+    Open(&m, 0, 60, 1, -50);
+    CHECK(m.kind == kMSBDEstSlotTime && !strcmp(m.slot, "3 hours 20 minutes until 100%"), "the first look on no charge, 55-79 % learned: the time at the learned pace (40 percents of 5 minutes)");
+    // (b) the current cannot be read (the flag 1, no current, no live rate), nothing learned: the words; a whole percent timed: the time
+    MenuInit(&m, none);
+    for (double now = 0; now < 900; now += 3) OpenBlind(&m, now, 60 + (int)(now / 240), 1);
+    CHECK(m.shown == 300 && m.kind == kMSBDEstSlotTime && m.changes >= 1 && m.notCharging == 0 && m.times == 140, "the current not readable: \"Calculating\" until one whole percent was timed, then the time; never empty");
+    CHECK(!strcmp(m.slot, "2 hours 28 minutes until 100%"), "  ... at the pace of that percent (37 percents of 4 minutes)");
+    MenuInit(&m, charging80);
+    OpenBlind(&m, 0, 60, 1);
+    CHECK(!strcmp(m.slot, "Calculating Time Until 80%\xE2\x80\xA6") && !strcmp(m.job, "Charging to 80%"), "  ... charging to the Charge Limit: until 80%, and the job's line stays under it");
+    // a rate that is no estimate (over a week): the words, not an empty place
+    MenuInit(&m, none); Open(&m, 0, 5, 1, 1);
+    CHECK(m.kind == kMSBDEstSlotCalculating, "a current of 1 mA: no time from it, and not empty");
+    // the flag 0 with no reason to be had (the service not read): not \"Calculating\" for ever
+    MenuInit(&m, none);
+    for (double now = 0; now <= 420; now += 3) OpenBlind(&m, now, 60, 0);
+    CHECK(m.shown == 141 && m.changes == 1 && m.kind == kMSBDEstSlotNotCharging, "the flag 0 and no reason known: \"Not Charging\" in the end");
+    OpenBlind(&m, 423, 60, 1);
+    CHECK(m.kind == kMSBDEstSlotCalculating, "  ... and gone at once when the flag says it charges");
+    // ... but the flag 0 while 2 A go in: the time all along
+    MenuInit(&m, none);
+    for (double now = 0; now <= 420; now += 3) Open(&m, now, 60, 0, 2000);
+    CHECK(m.times == 141 && m.changes == 0, "the flag 0 for 7 minutes while 2 A go in: the time all along");
+    // still empty where it has to be: off, the target reached, a hold, a reason
+    MSBDEstTrackerReset(&t); b[0] = 0;
+    CHECK(MSBDEstSlotLine(&z, &t, 80, 72, 0, b, sizeof b) == kMSBDEstSlotNone && b[0] == 0, "the place closed: still nothing");
 
     printf("%s  test-chargeestimate.c (%d/%d checks)\n", fails ? "FAIL" : "PASS", checks - fails, checks);
     return fails ? 1 : 0;

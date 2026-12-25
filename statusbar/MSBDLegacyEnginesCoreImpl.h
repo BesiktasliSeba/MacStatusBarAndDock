@@ -280,11 +280,13 @@ MSBD_INTERNAL id MSBDLegCore_DMSMItemFor(id stage, NSString *key, id *attrsOut) 
 MSBD_INTERNAL void MSBDLegCore_DMSMFitHiddenStages(id onScreen, NSDictionary<NSString *, NSString *> *layouts, NSDictionary<NSString *, NSDictionary *> *places) { DMSMFitHiddenStages(onScreen, layouts, places); }
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMSetFullScreenInStage(NSString *key, BOOL front) { return DMSMSetFullScreenInStage(key, front); }
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMAttrsFullScreen(id attrs) { return DMSMAttrsFullScreen(attrs); }
+MSBD_INTERNAL BOOL MSBDLegCore_DMSMPreZoomHas(NSString *key) { return DMSMPreZoomHas(key); }
 MSBD_INTERNAL NSString *MSBDLegCore_DMSMFullScreenBundle(void) { return DMSMFullScreenBundle(); }
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMFrontIsFullScreen(void) { return DMSMFrontIsFullScreen(); }
 MSBD_INTERNAL void MSBDLegCore_DMSMBarsForEnvironment(long long mode) { DMSMBarsForEnvironment(mode); }
 MSBD_INTERNAL NSArray<NSString *> *MSBDLegCore_DMSMWindowKeys(void) { return DMSMWindowKeys(); }
 MSBD_INTERNAL id MSBDLegCore_DMSMWorkingStage(void) { return DMSMWorkingStage(); }
+MSBD_INTERNAL id MSBDLegCore_DMSMIPadStageShown(void) { return DMSMIPadStageShown(); }
 MSBD_INTERNAL NSDictionary<NSString *, NSValue *> *MSBDLegCore_DMSMOpenWindowFrames(void) { return DMSMOpenWindowFrames(); }
 MSBD_INTERNAL CGRect MSBDLegCore_DMSMUsableAreaForIdentity(id identity, CGSize *screenOut) { return DMSMUsableAreaForIdentity(identity, screenOut); }
 MSBD_INTERNAL BOOL MSBDLegCore_DMSMApplyLayouts(NSDictionary<NSString *, NSString *> *keyToLayout) { return DMSMApplyLayouts(keyToLayout); }

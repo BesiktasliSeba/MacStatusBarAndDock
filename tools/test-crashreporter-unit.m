@@ -205,6 +205,31 @@ int main(int argc, const char *argv[]) {
         gAppCtrl.apps = @[sampleApp];
         gFrontApp = sampleApp;
 
+        if (argc > 3) {   // ("ahead": the date was a year ahead once, a report raised the mark; the date is right again, 6c after 1.9.5)
+            NSString *stateFile = [workDir stringByAppendingPathComponent:@"state.plist"], *fixture = [fixturesDir stringByAppendingPathComponent:@"real-156-exception-ours.ips"];
+            double (^mark)(void) = ^{ return [[NSDictionary dictionaryWithContentsOfFile:stateFile][@"watermark"] doubleValue]; };
+            NSArray *(^seen)(void) = ^{ return [NSDictionary dictionaryWithContentsOfFile:stateFile][@"seenFiles"]; };
+            NSData *report = [NSData dataWithContentsOfFile:fixture];
+            [@{ @"seenFiles": @[], @"watermark": @([[NSDate date] timeIntervalSince1970] + 31536000.0) } writeToFile:stateFile atomically:YES];
+            MSBDCrashReporterLoadPrefs();
+            SpinMainRunLoop(0.6);
+            gLockAsked = 0;
+            [report writeToFile:[logsDir stringByAppendingPathComponent:@"SpringBoard-first.ips"] atomically:NO];
+            SpinMainRunLoop(1.0);
+            Check(report.length > 0 && gLockAsked == 1, @"the mark is a year ahead: a new report gets its card all the same");
+            Check([seen() containsObject:@"SpringBoard-first.ips"] && mark() <= [[NSDate date] timeIntervalSince1970] + 1.0, @"  ... and the mark kept is right again");
+            NSString *late = [logsDir stringByAppendingPathComponent:@"SpringBoard-ahead.ips"], *aside = [workDir stringByAppendingPathComponent:@"a"];
+            [report writeToFile:aside atomically:NO];   // (a report of the day still to come: the date is ahead again for a moment)
+            [[NSFileManager defaultManager] setAttributes:@{ NSFileModificationDate: [NSDate dateWithTimeIntervalSinceNow:86400.0] } ofItemAtPath:aside error:nil];
+            [[NSFileManager defaultManager] moveItemAtPath:aside toPath:late error:nil];
+            SpinMainRunLoop(1.0);
+            Check([seen() containsObject:@"SpringBoard-ahead.ips"] && mark() <= [[NSDate date] timeIntervalSince1970] + 1.0, @"a report dated tomorrow is read, and does not raise the mark");
+            [report writeToFile:[logsDir stringByAppendingPathComponent:@"SpringBoard-next.ips"] atomically:NO];
+            SpinMainRunLoop(1.0);
+            Check([seen() containsObject:@"SpringBoard-next.ips"], @"  ... so the next report is seen");
+            for (NSString *n in @[ @"SpringBoard-first.ips", @"SpringBoard-ahead.ips", @"SpringBoard-next.ips" ]) [[NSFileManager defaultManager] removeItemAtPath:[logsDir stringByAppendingPathComponent:n] error:nil];
+            return gFails == 0 ? 0 : 1;
+        }
         // (the state a run before left: everything written in the last two hours is unread)
         [@{ @"seenFiles": @[], @"watermark": @([[NSDate date] timeIntervalSince1970] - 7200.0) } writeToFile:[workDir stringByAppendingPathComponent:@"state.plist"] atomically:YES];
 

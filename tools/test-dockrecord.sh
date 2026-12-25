@@ -41,6 +41,7 @@ asks "$X"; site "the constructor asks before its first hook, and stops there" $?
 awk '/^%ctor \{/{f=1} f&&/if \(!MSBDDockRecordKnown\(/{g=1} g{print} g&&/^    \}/{exit}' "$X" > "$W/way"
 grep -q 'MSBDWatchMacStatusBarOff();' "$W/way" && grep -q 'MSAutoLockWatchFromDock(' "$W/way"; site "the two watches that are not the Dock's still start" $?
 grep -q 'MSBDDiagWrite(@"Dock"' "$W/way"; site "Report a Problem says so" $?
+grep -q '^        os_log_error(OS_LOG_DEFAULT, "MacStatusBar&Dock: ' "$W/way"; site "the system log says so in every build and on every version (Report a Problem's lines are kept only on some)" $?
 
 echo "== made-to-fail copies"
 bad() {   # <name> <sed on DockRecord.h>

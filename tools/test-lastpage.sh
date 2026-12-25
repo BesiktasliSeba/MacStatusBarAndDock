@@ -66,8 +66,8 @@ check "  ... only while the Dock part runs (review m1): no row of ours in the in
    && awk '/^#import \"LineSwitch.h\"/{a=NR} /^#import \"MacDockActive.h\"/{b=NR} END{exit !(a && b > a)}' $T"
 check "  ... its page's name on 15 is the one shown then: Apple's Home Screen & Dock is called Home Screen while the Dock part runs (its row and title), and the row is there only then" \
   "grep -q 'os == 16 ? @\"Home Screen & Multitasking\" : @\"Home Screen\";' $T \
-   && awk '/^static void DMRenameHomeScreenRow\\(/{f=1} f&&/if \\(!MSBDMacDockActive\\(\\)\\) return;/{a=1} f&&/hasSuffix:@\" & Dock\"/{b=1} f&&/^}/{exit} END{exit !(a && b)}' $R \
-   && grep -q 'if (\\[t hasSuffix:@\" & Dock\"\\]) self.title = \\[t substringToIndex:t.length - 7\\];' $R"
+   && awk '/^static void DMRenameHomeScreenRow\\(/{f=1} f&&/if \\(!MSBDMacDockActive\\(\\)\\) return;/{a=1} f&&/DMHomeScreenName\\(/{b=1} f&&/^}/{exit} END{exit !(a && b)}' $R \
+   && grep -qF 'NSString *t = DMHomeScreenName(self.title);' $R && grep -qF 'return MSBDAWHomeScreenName(shown, major, home);' $R"
 check "  ... from Dock.x's constructor (inside SpringBoard's start): classes only, nothing of SpringBoard's asked for (its icon controller does not exist yet)" \
   "! fnk 'static void DMLastPageInit(void) {' | grep -q -E 'DMRootFolderView|DMLastPageApply|sharedInstance|dispatch_async'"
 [ $fails = 0 ] && echo "test-lastpage: all checks pass" || { echo "test-lastpage: checks FAILED"; exit 1; }

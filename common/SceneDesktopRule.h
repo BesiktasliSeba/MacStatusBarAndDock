@@ -1,4 +1,4 @@
-// SceneDesktopRule.h -- the rules of our desktop on an external display with the Stage Manager engine (iPadOS 16 to 18): when it is there, what a press
+// SceneDesktopRule.h -- the rules of our desktop on an external display with the Stage Manager or the Zetsu engine (iPadOS 16 to 18): when it is there, what a press
 // on that display is for, and how a press on the bare desktop becomes a click or a drag. Plain C: statusbar/SceneDesktop.h reads the facts and does
 // what these answer, the Mac test (tools/test-scenedesktop.sh) runs the very same rules.
 // The display's own stage is never touched: our windows are plain windows of ours in SpringBoard's scene on that display, under or over it.
@@ -9,13 +9,13 @@
 typedef struct {
     int osMajor;       // 15 has a desktop of its own (Ext15Desktop.m)
     int scene;         // SpringBoard has a window scene on that display (none: it mirrors the iPad)
-    int smEngine;      // the Stage Manager engine
+    int engine;        // an engine our desktop there runs with: Stage Manager or Zetsu (SceneDesktop.h kSDEngines)
     int finder;        // Finder on
     int row;           // that display's switch (off unless switched on for it)
     int skipped;       // the crash guard's piece is off
 } MSBDSceneDeskFacts;
 static inline int MSBDSceneDeskWanted(const MSBDSceneDeskFacts *f) {
-    return f && f->osMajor >= 16 && f->scene && f->smEngine && f->finder && f->row && !f->skipped;
+    return f && f->osMajor >= 16 && f->scene && f->engine && f->finder && f->row && !f->skipped;
 }
 
 // ---- where our windows stand on that display (SpringBoard's there: the wallpaper -3, its scene's root 0, the stage 5, the Dock 25, the bar 1000) ----
@@ -58,6 +58,16 @@ static inline int MSBDSceneDeskActiveAfter(int was, int place) {
 static inline int MSBDSceneDeskAsks(int place) { return place == kMSBDSDPlaceMenu || place == kMSBDSDPlaceChrome || place == kMSBDSDPlaceWindow || place == kMSBDSDPlaceDesktop; }
 static inline int MSBDSceneDeskAskedOnIt(int up, int locked, double askedAt, double now) {
     return up && !locked && askedAt > 0 && now >= askedAt && now - askedAt <= MSBD_SCENEDESK_ASKED_FOR;
+}
+
+// ---- the wheel ----
+// One movement of the wheel can come as two events, for two windows of SpringBoard's, with the same time (the system gesture window first): the first that is
+// ours is taken, and later events for that window; the same movement's other one is not.
+typedef struct { double time; const void *window; } MSBDSceneDeskScroll;
+static inline int MSBDSceneDeskScrollOnce(MSBDSceneDeskScroll *last, double time, const void *window) {
+    if (last->window && last->window != window && last->time == time) return 0;
+    last->time = time; last->window = window;
+    return 1;
 }
 
 // ---- a press on the bare desktop: a click, or -- once it moved -- an icon's or a note's drag, or the selection rectangle ----

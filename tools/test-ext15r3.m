@@ -233,14 +233,14 @@ int main(int argc, char **argv) {
             Check(XTVDownloadsRows(12, 1, (1080 - 82) - 16 - 26) == 12 && XTVDownloadsRows(12, 2, (2160 - 164) - 32 - 52) == 12, @"at 1920 x 1080 and on a 4K TV: all 12");
             Check(XTVDownloadsRows(3, 1, room720) == 3 && XTVDownloadsRows(0, 1, room720) == 1 && XTVDownloadsRows(12, 1, 50) == 1, @"fewer downloads: as many; none, or no room: one row");
         }
-        printf("-- the switch needs the Aerial engine\n");
+        printf("-- the switch needs the Aerial or Zetsu engine\n");
         {
-            Check(XExt15Allowed(YES, 1) && !XExt15Allowed(YES, 0) && !XExt15Allowed(YES, 2) && !XExt15Allowed(NO, 1), @"the desktop runs only with the switch on AND Aerial the active engine (not while undecided)");
-            Check(MSBDExt15EngineWord(1) == 1 && MSBDExt15EngineWord(0) == 2 && MSBDExt15EngineWord(2) == 0, @"the word for Settings: Aerial 1, another engine or windowing off 2, undecided 0");
-            Check(MSBDExt15SwitchDisabled(2) && !MSBDExt15SwitchDisabled(1) && !MSBDExt15SwitchDisabled(0), @"Settings greys the switch only when SpringBoard said 'not Aerial'");
+            Check(XExt15Allowed(YES, 1) && !XExt15Allowed(YES, 0) && !XExt15Allowed(YES, 2) && !XExt15Allowed(NO, 1), @"the desktop runs only with the switch on AND Aerial or Zetsu the active engine (not while undecided)");
+            Check(MSBDExt15EngineWord(1) == 1 && MSBDExt15EngineWord(0) == 2 && MSBDExt15EngineWord(2) == 0, @"the word for Settings: Aerial or Zetsu 1, another engine or windowing off 2, undecided 0");
+            Check(MSBDExt15SwitchDisabled(2) && !MSBDExt15SwitchDisabled(1) && !MSBDExt15SwitchDisabled(0), @"Settings greys the switch only when SpringBoard said 'neither'");
         }
         Check(DMDispExt15OfferState(15, 1) == 1 && DMDispExt15OfferState(15, 0) == 2 && DMDispExt15OfferState(15, 2) == 3 && DMDispExt15OfferState(16, 1) == 0 && DMDispExt15OfferState(18, 0) == 0,
-              @"the Display menu's row: there on iPadOS 15 only; a click turns the switch on with Aerial, greyed with its reason with another engine, greyed while undecided");
+              @"the Display menu's row: there on iPadOS 15 only; a click turns the switch on with Aerial or Zetsu, greyed with its reason with another engine, greyed while undecided");
         printf("test-ext15r3: %d checks, %d failed\n", gChecks, gFails);
     }
     return gFails ? 1 : 0;

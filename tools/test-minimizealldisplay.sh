@@ -93,12 +93,13 @@ if [ -z "$MMA_SRC" ]; then
   }
   k=0; M=MSBDWindowMinimize.x
   mtf "Stage Manager's windows of every display minimized (the TV's Tips from the iPad)" $M 's/NSArray<NSString \*> \*bundles = DMSMWindowKeysOn\(screen\);/NSArray<NSString *> *bundles = DMSMWindowKeysOn(nil);/'
-  mtf "our windows on every display" $M 's/!nw\.hidden && nw\.superview && DMMinimizeAllIsOn\(nw, screen\)/!nw.hidden && nw.superview/'
+  mtf "one on its way into the Dock asked again" $M 's/!nw\.hidden && !nw\.dm_wasMinimized && /!nw.hidden \&\& /g'
+  mtf "our windows on every display" $M 's/!nw\.hidden && !nw\.dm_wasMinimized && nw\.superview && DMMinimizeAllIsOn\(nw, screen\)/!nw.hidden \&\& !nw.dm_wasMinimized \&\& nw.superview/g'
   mtf "Aerial's and Zetsu's windows (the engine's) on every display" $M 's/DMStageBundle\(st\)\.length\) && DMMinimizeAllIsOn\(st, screen\)\)/DMStageBundle(st).length))/'
   mtf "MilkyWay4's on every display" $M 's/ \|\| !DMMinimizeAllIsOn\(v, screen\)\) continue;/) continue;/'
   mtf "MilkyWay4's on another desktop taken too" $M 's/\n            if \(\[objc_getAssociatedObject\(v, kMSWAwayKey\) boolValue\] \|\| \[objc_getAssociatedObject\(v, kStageClosingKey\) boolValue\]\) continue;\n            \[out/\n            [out/'
   mtf "Zetsu's windows beside another engine on every display" $M 's/if \(DMMinimizeAllIsOn\(zw, screen\)\) \[out addObject:zw\]/[out addObject:zw]/'
-  mtf "Stage Manager's row enabled by every display's windows" $M 's/DMSMEngine\(\) \? DMSMWindowKeysOn\(screen\)\.count/DMSMEngine() ? DMSMWindowKeysOn(nil).count/'
+  mtf "Stage Manager's row enabled by every display's windows" $M 's/(NSUInteger n = DMMinimizeAllOurs\(screen\)\.count \+ \(DMSMEngine\(\) \? )DMSMWindowKeysOn\(screen\)\.count/${1}DMSMWindowKeysOn(nil).count/'
   mtf "the row on the iPad's screen whatever bar it hangs from (the TV's row took the iPad's windows)" $M 's/UIScreen \*screen = DMExternalScreenOf\(barItem\) \?: \[UIScreen mainScreen\];/UIScreen *screen = [UIScreen mainScreen];/'
   mtf "the row's press on every display" $M 's/handler:DMCloseThen\(\^\{ DMMinimizeAllWindowsOn\(screen\); \}\)/handler:DMCloseThen(^{ DMMinimizeAllWindowsOn(nil); })/'
   mtf "the strip's burst left open" $M 's/if \(milkyWay\) DMMinimizeWindow\(w\); else DMMinimizeStage\(w\); \}\n    DMRStripBurstEnd\(burst\);/if (milkyWay) DMMinimizeWindow(w); else DMMinimizeStage(w); }/'

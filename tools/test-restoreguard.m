@@ -1,6 +1,6 @@
 // Mac test of when a restore after a respring gives the saved windows up (test-restoreguard.sh): common/RestoreGuard.h, common/CrashReports.h and the
-// real code of DMRestoreWindows (statusbar/MSBDWindowState.x, rgd-win.inc) and of the first half of DMSMRestoreDesktopTick (statusbar/
-// MSBDStageDesktops.x, rgd-sm.inc), cut out by the script. A clock of this test's own runs them: an iPad left locked for a night takes no time, and
+// real code of DMRestoreWindows (statusbar/MSBDWindowState.x, rgd-win.inc), of the first half of DMSMRestoreDesktopTick (statusbar/
+// MSBDStageDesktops.x, rgd-sm.inc) and of DMMSWSMBringBackOn (statusbar/MSBDMacSwitcher.m, rgd-tv.inc), cut out by the script. A clock of this test's own runs them: an iPad left locked for a night takes no time, and
 // every start of SpringBoard is a process of its own, so nothing but the files is left from one to the next. RGD_OLD: the code up to 1.9.4.
 #import <Foundation/Foundation.h>
 #include <dirent.h>
@@ -70,7 +70,7 @@ static char gReports[600];
 #include "../common/RestoreGuard.h"
 #endif
 
-typedef struct { int restored, saveOn, looks, smAsked, smDone, ended; double restoredAt; } Out;
+typedef struct { int restored, saveOn, looks, smAsked, smDone, ended, smBack, smSkipped, tvBack[2]; double restoredAt, smBackAt, tvBackAt[2]; } Out;
 static Out *gOut;   // (shared with the test)
 static BOOL gLocked, gDMScreenOff, gWindowSaveOn, gRestoringWindows, gRestoreRefitTop, gRestoreRefitSize;
 static id gOverlay, gRestorePlan, gRestorePlaced;
@@ -118,6 +118,7 @@ static void WriteReports(void) {   // (those whose time has come)
         strftime(n, sizeof n, "%Y-%m-%d-%H%M%S", &tm);
         snprintf(q, sizeof q, "%s/SpringBoard-%s.ips", gReports, n);
         FILE *g = (fopen)(q, "w"); if (g) fclose(g);
+        struct timeval at[2] = { { (time_t)(kEpoch + w), 0 }, { (time_t)(kEpoch + w), 0 } }; utimes(q, at);   // (written in this test's time)
     }
     fclose(f);
 }
@@ -131,7 +132,7 @@ static void DMRestoreStep(NSArray *wins, NSUInteger i, NSDictionary *state, int 
 #include "rgd-win.inc"
 
 // ---- Stage Manager's side
-static BOOL gSMRestoreDone, gSMHomeOn = YES, gAtHome, gCover, gEngineOff;   // (gEngineOff: iPadOS's Stage Manager is switched off)
+static BOOL gSMRestoreDone, gSMRestoreTimedOut, gSMHomeOn = YES, gAtHome, gCover, gEngineOff;   // (gEngineOff: iPadOS's Stage Manager is switched off)
 static double gSMHomeStart;
 static void DMSMRoomTick(void) { }
 static BOOL DMSMFree(void) { return !gEngineOff; }
@@ -144,7 +145,61 @@ static BOOL DMCoverSheetShown(void) { return gCover; }
 static BOOL DMSMSwitchOnSettled(void) { return YES; }
 static BOOL DMMSWForMain(void) { return gAtHome; }   // (stands for the lines after it: an app in front is not the Home Screen)
 #define MSBD_STAGE_MODULE_SHARED static
+#ifndef RGD_SM_OLD
+// (stands for the rest of the tick, whose sites the script checks: left out, or the mark, the request and its end 20 s later)
+static void SimDesk(int says, int ends) {
+    if (says == MSBDRestoreSkip) { gOut->smSkipped++; return; }
+    MSBDRestoreMarkWrite(MSBD_SM_RESTORE_MARK, ends + 1);
+    gOut->smBack++; gOut->smBackAt = gNow;
+    if (gCrashAfter >= 0) { SimAfter(gCrashAfter, ^{ if (gReportLate >= 0) PendingReport(gNow, gNow + gReportLate); gDead = YES; }); return; }
+    if (gEndAfter >= 0) { SimAfter(gEndAfter, ^{ gDead = YES; }); return; }
+    SimAfter(20.0, ^{ unlink(MSBD_SM_RESTORE_MARK); });
+}
+#endif
 #include "rgd-sm.inc"
+
+// ---- other displays (two of them at most): plugged in and pulled by the script, looked at twice a second as DMMSWSMApplyDisplays does
+@interface DMMSWModel : NSObject {
+@public
+    BOOL broughtBack; double connectedAt; int n; BOOL shows;
+}
+@property (nonatomic, copy) NSString *key;
+@end
+@implementation DMMSWModel
+@end
+static DMMSWModel *gTV[2], *gMSWModel;
+static BOOL gPlugged[2];
+static int gTVCrashes = -1;                                 // (the display whose windows crash SpringBoard, a second after they were asked for)
+static const NSUInteger gMSWCur = 0;
+static BOOL DMMSWSMShownHere(void) { return gMSWModel->shows; }
+static NSInteger DMMSWCurId(void) { return 1; }
+static double gTVStagesAt;                                  // (its stages are read back from then on)
+static NSArray *DMMSWSMDeskWindows(NSInteger d) { (void)d; return gNow >= gTVStagesAt ? @[@1] : @[]; }
+static NSString *DMMSWDeskName(NSUInteger i) { (void)i; return @"Desktop 1"; }
+static void DMMSWAfter(double s, void (^b)(void)) { SimAfter(s, b); }
+static NSString *DMMSWSMShowDesk(NSInteger d, NSString *why) {
+    (void)d; (void)why;
+    int n = gMSWModel->n;
+    gMSWModel->shows = YES; gOut->tvBack[n]++; gOut->tvBackAt[n] = gNow;
+    if (gTVCrashes == n) SimAfter(1, ^{ if (gReportLate >= 0) PendingReport(gNow, gNow + gReportLate); gDead = YES; });
+    return @"a";
+}
+#ifdef RGD_SM_OLD
+#include "../common/RestoreGuard.h"
+static int DMSMRestoreMarkLook(const char *mark, int *ends) { *ends = MSBDRestoreMarkRead(mark, NULL); return *ends >= 0 ? MSBDRestoreSkip : MSBDRestoreGo; }
+#endif
+#include "rgd-tv.inc"
+static void TVTicks(double until) {
+    for (int i = 0; i < 2; i++) { gTV[i] = [DMMSWModel new]; gTV[i]->n = i; gTV[i].key = i ? @"u-2" : @"u-1"; }
+    for (double t = 1; t < until; t += 0.5) SimAfter(t, ^{
+        for (int i = 0; i < 2; i++) {
+            DMMSWModel *m = gTV[i];
+            if (!gPlugged[i]) { m->connectedAt = 0; m->broughtBack = NO; m->shows = NO; continue; }
+            if (!m->connectedAt) m->connectedAt = gNow;
+            gMSWModel = m; DMMSWSMBringBackOn(m, gNow);
+        }
+    });
+}
 
 // ---- one start of SpringBoard, in a process of its own: `script` sets the iPad and what happens; it runs until `until` seconds after the start
 static BOOL gStageManager;
@@ -274,6 +329,68 @@ int main(void) { @autoreleasepool {
     check("locked for 21 min, Stage Manager comes on 5 s after the unlock: brought back", o.smAsked == 21 * 60 + 5);
     Fresh(); o = Start(1000, 25 * 60, ^{ gAtHome = YES; gDMWindowsRoomPending = 1; gEngineOff = YES; At(5, ^{ gLocked = YES; }); At(21 * 60, ^{ gLocked = NO; }); At(21 * 60 + 5, ^{ gEngineOff = NO; }); ticks(22 * 60); });
     check("  ... the lock read as open in the first seconds of the start: the same", o.smAsked == 21 * 60 + 5);
+
+    printf("-- Stage Manager's desktop, the last start ended while it came back\n");
+    void (^home)(void) = ^{ gAtHome = YES; gDMWindowsRoomPending = 1; ticks(40); };
+    #define SM_MARK() ({ struct stat st_; stat("/tmp/macstatusbar-smrestore-guard", &st_) == 0; })
+    Fresh(); o = Start(1000, 60, home);
+    check("the usual start: it comes back after a second, no mark is left 20 s later", o.smBack == 1 && o.smBackAt <= 1001.5 && !SM_MARK());
+    Fresh(); o = Start(1000, 60, ^{ gEndAfter = 5; home(); });
+    check("(a respring 5 s after it was asked for leaves its mark)", o.smBack == 1 && o.ended && SM_MARK());
+    o = Start(1010, 60, home);
+    check("a quick second respring, no crash: it comes back, once a report could be there (8 s)", o.smBack == 1 && !o.smSkipped && o.smBackAt >= 1018 && o.smBackAt < 1019 && !SM_MARK());
+    Fresh(); (void)Start(1000, 60, ^{ gEndAfter = 5; home(); }); PendingReport(995, 996); PendingReport(1100, 1101); o = Start(2000, 60, home);
+    check("a crash of before it, and one 100 s after it, do not count", o.smBack == 1);
+    Fresh(); int sn = 0, sl = 0;
+    for (int i = 0; i < 6; i++) { o = Start(1000 + i * 12, 60, ^{ gCrashAfter = 1; home(); }); sn += o.smBack; if (o.smSkipped) { sl = i + 1; break; } }
+    check("a desktop that crashes SpringBoard at every start: the second start leaves it out (as up to 1.9.5)", sn == 1 && sl == 2 && !SM_MARK());
+    Fresh(); sn = 0; sl = 0;
+    for (int i = 0; i < 6; i++) { o = Start(1000 + i * 12, 60, ^{ gCrashAfter = 1; gReportLate = 10; home(); }); sn += o.smBack; if (o.smSkipped) { sl = i + 1; break; } }
+    check("  ... the reports written 10 s after the crash: the same", sn == 1 && sl == 2);
+    Fresh(); sn = 0; sl = 0;
+    for (int i = 0; i < 6; i++) { o = Start(1000 + i * 12, 60, ^{ gCrashAfter = 1; gReportLate = -1; home(); }); sn += o.smBack; if (o.smSkipped) { sl = i + 1; break; } }
+    check("  ... no report is ever written: the third start leaves it out", sn == 2 && sl == 3);
+    check("  ... and the start after that begins anew", Start(1100, 60, home).smBack == 1);
+
+    printf("-- another display's desktop\n");
+    void (^tv)(void) = ^{ gSMRestoreDone = YES; gPlugged[0] = YES; TVTicks(200); };
+    #define TV_MARK() ({ struct stat st_; stat("/tmp/macstatusbar-mswtv-guard", &st_) == 0; })
+    gStageManager = YES;
+    Fresh(); o = Start(1000, 120, tv);
+    check("the usual start: it comes back 3 s after it was seen, no mark is left 20 s later", o.tvBack[0] == 1 && fabs(o.tvBackAt[0] - 1004) < 0.01 && !TV_MARK());
+    Fresh(); o = Start(1000, 120, ^{ tv(); At(10, ^{ gPlugged[0] = NO; }); At(12, ^{ gPlugged[0] = YES; }); });
+    check("unplugged and plugged in again 6 s after it came back: it comes back again", o.tvBack[0] == 2 && !TV_MARK());
+    void (^locked)(double) = ^(double until) { gPlugged[0] = YES; TVTicks(until + 100); At(until, ^{ gSMRestoreDone = YES; }); };   // (the iPad's own desktop comes back at the unlock)
+    Fresh(); o = Start(1000, 300, ^{ locked(90); });
+    check("the iPad locked for 90 s after the start: the display's desktop comes back after the unlock too", o.tvBack[0] == 1 && o.tvBackAt[0] >= 1090 && o.tvBackAt[0] < 1091 && !TV_MARK());
+    Fresh(); o = Start(1000, 1700, ^{ locked(1500); });
+    check("  ... for 25 min: the same", o.tvBack[0] == 1 && o.tvBackAt[0] < 2501);
+    Fresh(); o = Start(1000, 300, ^{ locked(90); At(120, ^{ gPlugged[1] = YES; }); });
+    check("  ... a second display plugged in half a minute later: that one 3 s after it", o.tvBack[0] == 1 && o.tvBack[1] == 1 && fabs(o.tvBackAt[1] - 1123) < 0.6);
+    Fresh(); o = Start(1000, 300, ^{ locked(20); gTVStagesAt = 1000 + 85; });
+    check("its stages read back only 65 s after the unlock: nothing opens by itself any more", o.tvBack[0] == 0);
+    Fresh(); o = Start(1000, 300, ^{ tv(); gTVStagesAt = 1000 + 70; });
+    check("  ... nor 69 s after it was connected, the iPad in use", o.tvBack[0] == 0);
+    Fresh(); o = Start(1000, 26 * 60, ^{ gDMWindowsRoomPending = 1; gPlugged[0] = YES; TVTicks(25 * 60); for (double s = 0.5; s < 24 * 60; s += 5) At(s, ^{ if (!gSMRestoreDone) DMSMRestoreDesktopTick(); }); });
+    check("the iPad's own desktop given up after 20 min of use: no window opens on the display by itself then", o.smDone && o.tvBack[0] == 0);
+    Fresh(); o = Start(1000, 120, ^{ tv(); gPlugged[1] = YES; });
+    check("two displays: both come back at once", o.tvBack[0] == 1 && o.tvBack[1] == 1 && fabs(o.tvBackAt[1] - 1004) < 0.01 && !TV_MARK());
+    Fresh(); o = Start(1000, 120, ^{ tv(); At(15, ^{ gPlugged[1] = YES; }); At(26, ^{ gDead = YES; }); });
+    check("  ... a second one 15 s later has the whole 20 s for its mark (a respring at 26 s leaves it)", o.tvBack[1] == 1 && o.ended && TV_MARK());
+    Fresh(); o = Start(1000, 120, ^{ tv(); At(8, ^{ gDead = YES; }); });
+    check("(a respring 4 s after it was asked for leaves its mark)", o.tvBack[0] == 1 && o.ended && TV_MARK());
+    o = Start(1020, 120, tv);
+    check("a respring, no crash: it comes back, once a report could be there (8 s)", o.tvBack[0] == 1 && o.tvBackAt[0] >= 1028 && o.tvBackAt[0] < 1029 && !TV_MARK());
+    for (int which = 0; which < 2; which++) {
+        Fresh(); sn = 0; sl = 0;
+        for (int i = 0; i < 6; i++) { o = Start(1000 + i * 12, 100, ^{ gTVCrashes = which; tv(); gPlugged[1] = YES; }); sn += o.tvBack[which]; if (!o.tvBack[0] && !o.tvBack[1]) { sl = i + 1; break; } }
+        check(which ? "  ... the same when the second display's windows are the ones" : "windows that crash SpringBoard at every start: the second start leaves both displays empty", sn == 1 && sl == 2 && !TV_MARK());
+    }
+    Fresh(); sn = 0; sl = 0;
+    for (int i = 0; i < 6; i++) { o = Start(1000 + i * 12, 100, ^{ gTVCrashes = 0; gReportLate = -1; tv(); }); sn += o.tvBack[0]; if (!o.tvBack[0]) { sl = i + 1; break; } }
+    check("  ... no report is ever written: the third start leaves it out", sn == 2 && sl == 3);
+    Fresh(); (void)Start(1000, 100, ^{ gTVCrashes = 0; tv(); }); o = Start(1012, 200, ^{ tv(); At(80, ^{ gPlugged[0] = NO; }); At(82, ^{ gPlugged[0] = YES; }); });
+    check("left out after a crash, plugged in again more than a minute later: it comes back", o.tvBack[0] == 1 && o.tvBackAt[0] > 1012 + 82);
 
     char c[700]; snprintf(c, sizeof c, "/bin/rm -rf '%s'", gDir); system(c);
     printf("%s\n", fails ? "RESULT: FAIL" : "RESULT: PASS");

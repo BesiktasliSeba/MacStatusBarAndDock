@@ -63,8 +63,8 @@ sites() {   # $1: a dir with common/ statusbar/ tools/
     "printf '%s\n' \"\$move\" | grep -qF 'if (!DMNCSpring(d, icon, iconDir, sp, 2)) DMFDSpringIcon(d, icon, iconDir, @\"the Downloads stack\");' && printf '%s\n' \"\$move\" | grep -qF 'if (deskIcon && !DMNCSpring(d, deskIcon, deskDir, sp, 1)) DMFDSpringIcon(d, deskIcon, deskDir, @\"a folder on the desktop\");'"
   sc "over another folder while the menus are open: off them (the leave delay), not closed at once; after the close the point is taken again" \
     "printf '%s\n' \"\$spring\" | follows '(armed or open for it already)' '    if (gNC.state == MSBD_NC_OPEN && gNCDrag == d) return YES;' && printf '%s\n' \"\$tick\" | follows '        DMNCClose(YES, @\"the drag moved away from it\");' '        if (d == gFD && !d.finished) DMFinderDragMove(p, d.option);'"
-  sc "the switch off (or the desktop's iPad icon, a drive being ejected): no menu, the spring as before" \
-    "printf '%s\n' \"\$spring\" | grep -qF 'if (!icon || !dir.length || !DMNCSwitchOn()) return NO;' && printf '%s\n' \"\$spring\" | grep -qF '[v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD]' && grep -qF 'if (!MSBD_DROP_CASCADE_SHIPPED) return NO;' $F"
+  sc "the switch off (or a drag on another display, the desktop's iPad icon, a drive being ejected): no menu, the spring as before" \
+    "printf '%s\n' \"\$spring\" | grep -qF 'if (!icon || !dir.length || !DMFDOnIPad() || !DMNCSwitchOn()) return NO;' && printf '%s\n' \"\$spring\" | grep -qF '[v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD]' && grep -qF 'if (!MSBD_DROP_CASCADE_SHIPPED) return NO;' $F"
   sc "a release asks the menus first (after the Option state is taken)" \
     "printf '%s\n' \"\$endf\" | follows '    d.option = option;' '    if (DMNCDragEnd(d, sp, drop, option)) return;' && printf '%s\n' \"\$endf\" | follows 'if (DMNCDragEnd(d, sp, drop, option)) return;' '    if (!drop) {'"
   sc "a drop into a nested folder takes the drop's own path for that icon (Finder's rules, the questions, Undo)" \
@@ -120,7 +120,8 @@ mut nodebug $F '#if DEBUG
 mut nostackspring $F 'if (!DMNCSpring(d, icon, iconDir, sp, 2)) DMFDSpringIcon' 'DMFDSpringIcon'
 mut closeatonce $F '    if (gNC.state == MSBD_NC_OPEN && gNCDrag == d) return YES;' '    (void)0;'
 mut noretake $F '        if (d == gFD && !d.finished) DMFinderDragMove(p, d.option);' '        (void)p;'
-mut noswitch $F 'if (!icon || !dir.length || !DMNCSwitchOn()) return NO;' 'if (!icon || !dir.length) return NO;'
+mut noswitch $F 'if (!icon || !dir.length || !DMFDOnIPad() || !DMNCSwitchOn()) return NO;' 'if (!icon || !dir.length || !DMFDOnIPad()) return NO;'
+mut elsewhere $F 'if (!icon || !dir.length || !DMFDOnIPad() || !DMNCSwitchOn()) return NO;' 'if (!icon || !dir.length || !DMNCSwitchOn()) return NO;'
 mut noend $F '    if (DMNCDragEnd(d, sp, drop, option)) return;' '    (void)0;'
 mut ownmove $F 'DMDesktopTakeDrop(d, sp, dest, YES); }' '[DMFinderOps() dm_moveItems:[d.items valueForKey:@"path"] to:dest copy:NO]; }'
 mut nofinish $F '    DMNCDragFinished(d);   // (261' '    (void)d;   // (261'

@@ -103,6 +103,10 @@ static BOOL gLocked = NO;
 static const CGFloat kTitleGap = 16.0;
 static void DMLog(NSString *s) {}
 static BOOL DMTestFlag(const char *p) { return NO; }
+// (which views are icons is common/BarStatusIcon.h's, tested in test-barstatusicon.sh; here every shown view of 1 pt or more is one)
+static Protocol *MSBDBarItemProtocolIn(UIView *region) { (void)region; return nil; }
+static NSUInteger MSBDBarIconCount(UIView *region, Protocol *item) { return region.subviews.count; }
+static BOOL DMStatusIconShown(UIView *v, Protocol *item) { return !v.hidden && v.alpha >= 0.05 && v.bounds.size.width >= 1.0; }
 static BOOL DMSMEngine(void) { return NO; }
 static BOOL DMBarLockedNow(void) { return gLocked; }
 static UIView *DMLeadingContainer(UIView *fg) { return objc_getAssociatedObject(fg, kTimeKey) ? fg : nil; }   // (a region with text in it: only where iPadOS gives the time)

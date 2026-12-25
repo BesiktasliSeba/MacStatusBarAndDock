@@ -114,7 +114,7 @@ check "  ... with Stage Manager as the engine the row stays (its windows open at
    && grep -q '#define kMSBDWindowSizeRowKey @\"windowSize\"' $R && grep -q '#define kMSBDWindowSizeKey \"windowSize\"' ../common/WindowSize.h \
    && grep -q '(s.stageManagerEngine && !MSBDStageManagerKeepsRow(key))' $R && grep -q 'BOOL itsToo = MSBDStageManagerKeepsRow(MSBDRowRuleKey(\\[sp propertyForKey:@\"key\"\\], sp.identifier));' $P"
 check "the crash guard: a crash in this code is window code (windowing off), as the rest of the new window's" \
-  "grep -qxF 'file MacStatusBarCore ^(WindowCards|WindowMinSize|WindowSize|FitPlan|SBLaunchRule|AerialHeld)\\.h\$ windowingEnabled' $C && grep -qF '|DMWindowed|DMNewWindow|DMInstallAppExitForget|DMAppExitPlaces|DMAppWindowOpenAnywhere) windowingEnabled' $C"
+  "grep -qxF 'file MacStatusBarCore ^(WindowCards|WindowMinSize|WindowSize|FitPlan|SBLaunchRule|AerialHeld)\\.h\$ windowingEnabled' $C && grep -qE '^sym MacStatusBarCore .*\\|DMWindowed\\|DMNewWindow\\|DMInstallAppExitForget\\|DMAppExitPlaces\\|DMAppWindowOpenAnywhere(\\|[A-Za-z0-9_]+)*\\) windowingEnabled\$' $C"
 # 1.8.8 F2 (a window whose first step was taken went up and left before a second step down: in front of the windows it opened over, their traffic
 # lights hidden): test-windowsize.m built on copies of WindowSize.h with the cascade's order broken, and on the file before the fix; each must fail.
 echo "-- the cascade's made-to-fail copies of WindowSize.h (1.8.8 F2; each must fail test-windowsize.m):"

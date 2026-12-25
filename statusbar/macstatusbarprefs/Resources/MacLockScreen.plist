@@ -101,6 +101,8 @@
 		<dict>
 			<key>cell</key>
 			<string>PSGroupCell</string>
+			<key>footerTextNoGroups</key>
+			<string>Notifications, Now Playing and Live Activities get the Mac's card look, in iPadOS's own places.</string>
 			<key>footerText</key>
 			<string>Notifications, Now Playing and Live Activities get the Mac's card look, in iPadOS's own places. Group Notifications by App shows each app's icon with its count; tap an icon to view that app's notifications, tap again to hide them, or touch and hold to clear.</string>
 			<key>id</key>

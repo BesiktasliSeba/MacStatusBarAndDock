@@ -30,6 +30,7 @@ extern int proc_pid_rusage(int pid, int flavor, rusage_info_t *buffer);
 // DMLog / DMTestFlag: MSBDCoreInternal.h's, as StatusBar.x (debug: the debug log and the /tmp test flags; release: never evaluated / 0)
 
 #include "../common/PixelGrid.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include "../common/MenuBarHeight.h"
 #include "../common/MenuBarSize.h"
 #include "../common/SystemStats.h"
@@ -803,12 +804,14 @@ static void DMOpenOptimizePerformanceSettings(void) {
     DMOpenStatusBarSettings(4);
 }
 
-// Resolves host app PID for WebKit / App Extension XPC helpers on gMemSampleQueue (cached per PID).
+// Resolves host app PID for WebKit / App Extension XPC helpers on gMemSampleQueue (kept per PID while the process lives, DMMemHostForgetGone).
+// "No host" is asked once more at the next sweep: a helper just started may not have its host yet. (1.9.5.2: at 128 helpers everything was forgotten,
+// so an iPad with more of them asked for each one again at every sweep.)
+static NSMutableDictionary<NSNumber *, NSNumber *> *gMemHostByPid = nil;   // (0: no host; -1: no host, asked once)
 static int DMMemHostPidForHelper(int pid) {
-    static NSMutableDictionary<NSNumber *, NSNumber *> *cache;
-    if (!cache) cache = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSNumber *, NSNumber *> *cache = gMemHostByPid ?: (gMemHostByPid = [NSMutableDictionary dictionary]);
     NSNumber *cached = cache[@(pid)];
-    if (cached) return cached.intValue;
+    if (cached && cached.intValue >= 0) return cached.intValue;
     int hostPid = 0;
     Class idClass = objc_getClass("RBSProcessIdentifier"), handleClass = objc_getClass("RBSProcessHandle");
     SEL withPid = NSSelectorFromString(@"identifierWithPid:"), forId = NSSelectorFromString(@"handleForIdentifier:error:"), pidSel = @selector(pid);
@@ -821,9 +824,11 @@ static int DMMemHostPidForHelper(int pid) {
             if (h > 0 && h != pid) hostPid = h;
         }
     }
-    if (cache.count >= 128) [cache removeAllObjects];
-    cache[@(pid)] = @(hostPid);
+    if (cached || cache.count < 1024) cache[@(pid)] = @(hostPid || cached ? hostPid : -1);
     return hostPid;
+}
+static void DMMemHostForgetGone(NSSet<NSNumber *> *asked) {   // (after a sweep: those that were not in it any more)
+    for (NSNumber *pid in gMemHostByPid.allKeys) if (![asked containsObject:pid]) [gMemHostByPid removeObjectForKey:pid];
 }
 
 // ---- Running SBApplication lookup (main thread) ----
@@ -1195,6 +1200,7 @@ static void DMMemMonTriggerSample(BOOL forceWriteSnapshot) {
             NSArray<DMProcInfo *> *rawProcs = DMProcListSnapshot();
             NSMutableArray<MSBDMemProcEntry *> *entries = [NSMutableArray arrayWithCapacity:rawProcs.count];
             NSMutableSet<NSString *> *tracedBids = [NSMutableSet set];
+            NSMutableSet<NSNumber *> *askedPids = [NSMutableSet set];
             for (DMProcInfo *p in rawProcs) {
                 if (p.ofHiddenApp) continue;   // (neither the memory list nor its alerts name it)
                 MSBDMemProcEntry *e = [MSBDMemProcEntry new];
@@ -1212,9 +1218,11 @@ static void DMMemMonTriggerSample(BOOL forceWriteSnapshot) {
                 e.jetsamCoalitionID = MSBDMemReadJetsamCoalitionID(p.pid);
                 if (!e.bundleID.length && !e.isSystemCore && p.uid >= 500) {
                     e.hostPid = DMMemHostPidForHelper(p.pid);
+                    [askedPids addObject:@(p.pid)];
                 }
                 [entries addObject:e];
             }
+            DMMemHostForgetGone(askedPids);
             NSArray<MSBDMemAppGroup *> *groups = MSBDMemBuildGroups(entries);
             NSSet<NSString *> *tracedSnap = [tracedBids copy];
 
@@ -1510,11 +1518,18 @@ static NSMutableDictionary<NSString *, NSNumber *> *gMemRelaunchWaiting = nil;  
 // An app opened again before the end of its quit is over (QuitPurge.h MSBDOpenWaitsForEnd): the open is kept and run once by the same
 // step, in Relaunch's place. app -> the open, the last one asked for.
 static NSMutableDictionary<NSString *, dispatch_block_t> *gMemOpenHeld = nil;
+MSBD_INTERNAL BOOL MSBDMemoryOpenIsHeld(NSString *bid);
 MSBD_INTERNAL BOOL MSBDMemoryHoldOpen(NSString *bid, dispatch_block_t open) {   // NO: nothing of a quit is under way, open it now
     BOOL waitsForWindow = gMemRelaunchWaiting[bid] != nil;   // (its process has ended; the open kept for it, or Relaunch's own, still waits for the old window: one open)
     if ((!DMAppIsEnding(bid) && !waitsForWindow) || DMTestFlag("/tmp/msb-noopenhold")) return NO;   // (debug switch: opened at once, as before 1.9.5)
     if (!gMemOpenHeld) gMemOpenHeld = [NSMutableDictionary dictionary];
-    gMemOpenHeld[bid] = [open copy];
+    dispatch_block_t kept = [open copy];
+    gMemOpenHeld[bid] = kept;
+    __weak dispatch_block_t still = kept;   // (its end does not come within kMSBDEndGiveUpS: given up, and let go here, with the answer a link's sender waits for)
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kMSBDEndGiveUpS + 0.5) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        dispatch_block_t k = still;
+        if (k && gMemOpenHeld[bid] == k && !MSBDMemoryOpenIsHeld(bid)) [gMemOpenHeld removeObjectForKey:bid];
+    });
     DMLog([NSString stringWithFormat:@"[action] %@ opened again while its quit still ends (process %d): opened once that is over", bid, DMAppEndingPid(bid)]);
     return YES;
 }
@@ -1528,13 +1543,38 @@ MSBD_INTERNAL BOOL MSBDMemoryLaunchWaits(NSString *bid) {
     return DMAppIsEnding(bid) || gMemRelaunchWaiting[bid] != nil;
 }
 MSBD_INTERNAL BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open) { return MSBDMemoryLaunchWaits(bid) && MSBDMemoryHoldOpen(bid, open); }
+// A quit that was put off never came (Stage Manager kept its strip, Guided Access began): no Relaunch waits for that end. The open kept for it, nil: none.
+MSBD_INTERNAL dispatch_block_t MSBDMemoryQuitCalledOff(NSString *bid) {
+    dispatch_block_t held = gMemOpenHeld[bid];
+    [gMemOpenHeld removeObjectForKey:bid];
+    [gMemRelaunchWaiting removeObjectForKey:bid];
+    [gMemPendingRelaunch removeObjectsForKeys:@[bid, [@"quit|" stringByAppendingString:bid]]];
+    return held;
+}
 MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid) {   // (and its wait for the old window, else the app just quit again opened by itself)
     if (gMemOpenHeld[bid]) [gMemRelaunchWaiting removeObjectForKey:bid];
     [gMemOpenHeld removeObjectForKey:bid];
+    // (every quit by us comes through here as it begins. The first one after Relaunch was asked for is Relaunch's own, put off by an open menu or not,
+    //  and noted beside it under "quit|<app>"; a later one is the user's, who quit the app while it still ended: it stays quit)
+    if (gMemPendingRelaunch[bid]) {
+        NSString *own = [@"quit|" stringByAppendingString:bid]; NSNumber *began = gMemPendingRelaunch[own];
+        if (!began) gMemPendingRelaunch[own] = @(CACurrentMediaTime());
+        else if (CACurrentMediaTime() - began.doubleValue > 0.1) {   // (one quit comes twice, in the same moment: DMQuitNoteInstance)
+            [gMemPendingRelaunch removeObjectsForKeys:@[bid, own]];
+            DMLog([NSString stringWithFormat:@"[memory] %@ quit again while its relaunch waited for its end: it stays quit", bid]);
+        }
+    }
+}
+// Stage Manager: the last window on an extended display goes with that display's empty desktop (DMSMTVEmptyFirst), a transition of 0.7 to 0.9 s the app's
+// process does not wait for. Until it is over that window still counts as on its stage: an open done then "brought it forward", and nothing opened
+// (16.6: tapped 0.05 s after Command-Q, the kept open ran 0.06 to 0.08 s before the empty desktop was there, 3 of 4 lost). At most 3 s after the quit
+// (DMAppQuitRecently). Debug switch /tmp/msb-notvemptyhold: not waited for, as before.
+static BOOL DMMemLastWindowStillGoes(NSString *bid) {
+    return MSBDWin_DMAppQuitRecently(bid) && MSBDStage_DMSMTVEmptyAwaited(bid) && !DMTestFlag("/tmp/msb-notvemptyhold");
 }
 static BOOL DMMemEngineWindowLeft(NSString *bid) {   // a window of the app still in its engine's list: closing or not, on any desktop
     for (UIView *st in DMAerialStagesAll()) if ([DMStageBundle(st) isEqualToString:bid]) return YES;
-    return NO;
+    return DMMemLastWindowStillGoes(bid);
 }
 // exitSeen: SpringBoard's exit callback for the app came (the process has ended, whatever its record still says); NO: asked now.
 static void DMMemRelaunchStep(NSString *bid, BOOL exitSeen) {
@@ -1573,19 +1613,30 @@ static void DMMemRelaunchTick(void) {   // (the window watcher's tick, StatusBar
     if (!gMemRelaunchWaiting.count) return;
     for (NSString *b in gMemRelaunchWaiting.allKeys) DMMemRelaunchStep(b, YES);   // (they wait here only after their process ended)
 }
+// No exit was seen yet: the app was not running, its quit was refused or put off, or it takes its time to end. While it runs its exit is waited for, up
+// to 10 s as for its window (up to 1.9.5 the relaunch was given up after 2.2 s: an app that needed longer was quit and stayed quit); then the same
+// ordered step decides. Not when its quit has not even begun by then (refused, MSBDMemoryForgetHeldOpen): an end for another reason is not Relaunch's.
+static void DMMemRelaunchLook(NSString *bid, NSNumber *asked, int was, double after) {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(after * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (![gMemPendingRelaunch[bid] isEqual:asked]) return;   // (its exit was seen, it was asked for once more -- that one looks --, or the user quit it)
+        NSString *own = [@"quit|" stringByAppendingString:bid];
+        int pid = DMAppPid(bid);
+        if (pid && pid != was) { [gMemPendingRelaunch removeObjectForKey:bid]; [gMemPendingRelaunch removeObjectForKey:own]; return; }   // (the user has opened it again already)
+        if (pid && gMemPendingRelaunch[own] && CACurrentMediaTime() - asked.doubleValue < 10.0) { DMMemRelaunchLook(bid, asked, was, 1.0); return; }
+        [gMemPendingRelaunch removeObjectForKey:bid]; [gMemPendingRelaunch removeObjectForKey:own];
+        DMMemRelaunchStep(bid, NO);
+    });
+}
 static void DMMemRelaunchBegin(NSString *bid, int pid) {
     if (!bid.length) return;
     if (!gMemPendingRelaunch) gMemPendingRelaunch = [NSMutableDictionary dictionary];
-    gMemPendingRelaunch[bid] = @(CACurrentMediaTime());
+    NSNumber *asked = @(CACurrentMediaTime());
+    gMemPendingRelaunch[bid] = asked;
+    [gMemPendingRelaunch removeObjectForKey:[@"quit|" stringByAppendingString:bid]];   // (its own quit is still to come)
+    int was = DMAppPid(bid);
     DMCrashNoteUserQuit(bid, pid);
     DMForceQuitBundle(bid);
-    // (no exit was seen -- the app was not running, or its quit was refused or put off: the same ordered step decides)
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (gMemPendingRelaunch[bid]) {
-            [gMemPendingRelaunch removeObjectForKey:bid];
-            DMMemRelaunchStep(bid, NO);
-        }
-    });
+    DMMemRelaunchLook(bid, asked, was, 2.2);
 }
 
 // SpringBoard heard that an app's process has ended. A Relaunch, or an open kept for this end, goes on once the window engine had its turn with it.
@@ -1603,7 +1654,7 @@ static void DMMemEndSettled(NSString *bid, int ending, BOOL relaunch) {
 static BOOL DMMemEndHeard(NSString *bid) {
     BOOL relaunch = gMemPendingRelaunch[bid] != nil;
     int ending = DMAppEndingPid(bid);   // (0: not the user's quit)
-    [gMemPendingRelaunch removeObjectForKey:bid];
+    if (relaunch) [gMemPendingRelaunch removeObjectsForKeys:@[bid, [@"quit|" stringByAppendingString:bid]]];
     if (relaunch || ending) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(kMSBDEndSettleS * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         DMMemEndSettled(bid, ending, relaunch);
     });
@@ -1897,7 +1948,7 @@ static BOOL DMALQueryMatches(id query, id icon) {
     for (NSString *t in [s componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {
         if (!t.length) continue;
         BOOL hit = NO;
-        for (NSString *w in words) if ([w rangeOfString:t options:NSAnchoredSearch | NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location == 0) { hit = YES; break; }
+        for (NSString *w in words) if ([w rangeOfString:t options:(MSBDAWSpaceless(t) ? 0 : NSAnchoredSearch) | NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch].location != NSNotFound) { hit = YES; break; }   // (no spaces in its script: anywhere in the name)
         if (!hit) return NO;
     }
     return YES;
@@ -3544,7 +3595,7 @@ static NSArray<NSDictionary *> *DMSpotWindowRows(void) {
         BOOL mini = w.hidden && w.dm_wasMinimized;
         if ((w.hidden && !mini) || !w.title.length) continue;
         __weak DMNativeWindow *ww = w;
-        NSString *app = w.appName ?: @"Finder";
+        NSString *app = MSBDShownOwnApp(w.appName ?: @"Finder");
         [rows addObject:DMSpotRow(@"w", w.title, [NSString stringWithFormat:@"%@ · %@", app, DMSpotWhere(cur, mini)], [NSString stringWithFormat:@"%@ %@", w.title, app], @"folder", nil, ^{
             DMNativeWindow *x = ww; if (x && [MSBDCoreNativeWindows() containsObject:x]) [x show];
         })];
@@ -3553,7 +3604,7 @@ static NSArray<NSDictionary *> *DMSpotWindowRows(void) {
         NSNumber *did = MSBDCoreMSWNativeDeskOf(w);
         if (!w.title.length || ![did isKindOfClass:[NSNumber class]]) continue;
         __weak DMNativeWindow *ww = w;
-        NSString *app = w.appName ?: @"Finder";
+        NSString *app = MSBDShownOwnApp(w.appName ?: @"Finder");
         NSInteger d = did.integerValue;
         [others addObject:DMSpotRow(@"w", w.title, [NSString stringWithFormat:@"%@ · %@", app, DMSpotWhere(d, NO)], [NSString stringWithFormat:@"%@ %@", w.title, app], @"folder", nil, ^{
             DMSpotOnDesktopThen(d, ^{ DMNativeWindow *x = ww; if (x && [MSBDCoreNativeWindows() containsObject:x]) [x show]; });
@@ -3773,9 +3824,14 @@ static BOOL SFIsDir(NSString *p) { struct stat st; return p && lstat(p.fileSyste
 static NSArray<NSString *> *SFFolders(void) {
     NSMutableArray *out = [NSMutableArray array];
     NSString *mine = SFOnMyIPad();
-    for (NSString *p in @[mine ? [mine stringByAppendingPathComponent:@"Desktop"] : @"", mine ? [mine stringByAppendingPathComponent:@"Downloads"] : @"",
+    for (NSString *p in @[mine ? [mine stringByAppendingPathComponent:kMSBDFolderDesktop] : @"", mine ? [mine stringByAppendingPathComponent:@"Downloads"] : @"",
                           @"/var/mobile/Library/Mobile Documents/com~apple~CloudDocs/Downloads"])
         if (p.length && SFIsDir(p)) [out addObject:p];
+    return out;
+}
+static NSArray<NSString *> *SFRoots(void) {   // (where those folders stand)
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *p in @[SFOnMyIPad() ?: @"", @"/var/mobile/Library/Mobile Documents/com~apple~CloudDocs"]) if (p.length && SFIsDir(p)) [out addObject:p];
     return out;
 }
 // The File Provider's own lookup of an item at a URL (what the Files app asks): nil when this iPadOS does not have it.
@@ -3915,28 +3971,40 @@ static void SFScanFolder(NSString *folder, NSString *why) {
 static void SFScanAll(NSString *why) {
     dispatch_async(gSFQueue, ^{ @autoreleasepool { if (gSFFilesOn) for (NSString *f in SFFolders()) SFScanFolder(f, why); } });
 }
-// A folder watched while the switch is on: a write into it (a file added, removed or renamed) -> that folder looked at 0.5 s after the last one.
+// A folder watched while the switch is on: a write into it (a file added, removed or renamed) -> `changed`, 0.5 s after the last one. One that is
+// deleted or moved away is let go: a new one of its name is another folder.
 static NSMutableDictionary<NSString *, dispatch_source_t> *gSFWatches;
-static void SFWatchFolders(BOOL on) {
+static BOOL SFWatch(NSString *folder, void (^changed)(void)) {
+    int fd = open(folder.fileSystemRepresentation, O_EVTONLY);
+    if (fd < 0) return NO;
+    dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_LINK | DISPATCH_VNODE_DELETE, dispatch_get_main_queue());
+    __block NSUInteger pending = 0;
+    __weak dispatch_source_t me = src;
+    dispatch_source_set_event_handler(src, ^{
+        dispatch_source_t s = me;
+        if (s && (dispatch_source_get_data(s) & (DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME))) {
+            if (gSFWatches[folder] == s) [gSFWatches removeObjectForKey:folder];
+            dispatch_source_cancel(s);
+        }
+        NSUInteger mine = ++pending;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ if (mine == pending && gSFFilesOn) changed(); });
+    });
+    dispatch_source_set_cancel_handler(src, ^{ close(fd); });
+    gSFWatches[folder] = src;
+    dispatch_resume(src);
+    return YES;
+}
+// All of them, and where they stand: a Desktop or Downloads folder made later is watched from then on (up to 1.9.5 only from the next respring). The
+// ones watched anew are given back.
+static NSArray<NSString *> *SFWatchFolders(BOOL on) {
     if (!gSFWatches) gSFWatches = [NSMutableDictionary dictionary];
-    if (!on) { for (dispatch_source_t s in gSFWatches.allValues) dispatch_source_cancel(s); [gSFWatches removeAllObjects]; return; }
-    for (NSString *folder in SFFolders()) {
-        if (gSFWatches[folder]) continue;
-        int fd = open(folder.fileSystemRepresentation, O_EVTONLY);
-        if (fd < 0) continue;
-        dispatch_source_t src = dispatch_source_create(DISPATCH_SOURCE_TYPE_VNODE, (uintptr_t)fd, DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_LINK, dispatch_get_main_queue());
-        __block NSUInteger pending = 0;
-        dispatch_source_set_event_handler(src, ^{
-            NSUInteger mine = ++pending;
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                if (mine != pending || !gSFFilesOn) return;
-                dispatch_async(gSFQueue, ^{ @autoreleasepool { SFScanFolder(folder, @"changed"); } });
-            });
-        });
-        dispatch_source_set_cancel_handler(src, ^{ close(fd); });
-        dispatch_resume(src);
-        gSFWatches[folder] = src;
-    }
+    if (!on) { for (dispatch_source_t s in gSFWatches.allValues) dispatch_source_cancel(s); [gSFWatches removeAllObjects]; return @[]; }
+    for (NSString *root in SFRoots()) if (!gSFWatches[root]) SFWatch(root, ^{
+        for (NSString *folder in SFWatchFolders(YES)) dispatch_async(gSFQueue, ^{ @autoreleasepool { SFScanFolder(folder, @"made"); } });
+    });
+    NSMutableArray<NSString *> *made = [NSMutableArray array];
+    for (NSString *folder in SFFolders()) if (!gSFWatches[folder] && SFWatch(folder, ^{ dispatch_async(gSFQueue, ^{ @autoreleasepool { SFScanFolder(folder, @"changed"); } }); })) [made addObject:folder];
+    return made;
 }
 // Settings > Siri & Search > Files off ("Show Content in Search"): the person chose that Spotlight shows no files, so there is nothing to do (seen on
 // the 16.7.7 test iPad: com.apple.DocumentsApp in SBSearchDisabledBundles, and nothing new reached the Files index).
@@ -3954,7 +4022,7 @@ static void SFReadFilesSwitch(NSString *why) {
     if (on == gSFFilesOn) return;
     gSFFilesOn = on;
     SFWatchFolders(on);
-    SFLog([NSString stringWithFormat:@"Desktop and Downloads %@ (%@), %lu folders", on ? @"on" : @"off", why, (unsigned long)gSFWatches.count]);
+    SFLog([NSString stringWithFormat:@"Desktop and Downloads %@ (%@), %lu watched", on ? @"on" : @"off", why, (unsigned long)gSFWatches.count]);
     if (on) SFScanAll(why);
     else dispatch_async(gSFQueue, ^{ [gSFSeen removeAllObjects]; });
 }

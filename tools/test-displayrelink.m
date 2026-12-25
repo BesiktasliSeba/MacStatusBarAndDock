@@ -237,6 +237,7 @@ static void RunStatusBar(void) {
 #ifndef RELINK_BEFORE
     Check([FPOf(@"u-678B93CE-0001") isEqualToString:CABLE_FP] && !IdsOf(@"u-678B93CE-0001"), @"  ... remembered with its fingerprint as read, no ids taken for it");
 #endif
+    Check(MSBDDispStoreRename(@"u-678B93CE-0001", @"Living Room"), @"the user names it (Settings > Displays)");
     Set(@"u-678B93CE-0001/msb/menuBarSize", @2); Set(@"u-678B93CE-0001/dock/dockIconSize", @0.7); DMDispReload();
     NSNumber *first = Info(@"u-678B93CE-0001")[@"firstSeen"]; (void)first;
     Replug(@"8F660BBC-0002", kCable);
@@ -270,9 +271,31 @@ static void RunStatusBar(void) {
         if (!ok || ![Connected() isEqualToArray:@[@"u-678B93CE-0001"]]) { Check(NO, [NSString stringWithFormat:@"replug %d: the same display again", i]); break; }
         [last addObject:[@"u-" stringByAppendingString:uid]];
     }
+    Check([MSBDDispStoreName(All(), @"u-678B93CE-0001") isEqualToString:@"Living Room"] && [Info(@"u-678B93CE-0001")[@"name"] isEqualToString:@"Wireless"], @"the user's name is still there after a respring and ten more replugs, iPadOS's own beside it");
+    Check(DMDispHasOwn(All(), @"u-678B93CE-0001", nil), @"  ... and it is something of the user's own (the 9th display pushes out a plain one first)");
     Check(last.count == 10 && Remembered() == 1 && DMDispNumForKey(KeyNow(), "msb", "menuBarSize", -1.0, 0.0, 2.0) == 2.0, @"ten more replugs: still one display remembered, its own settings at each");
 #ifndef RELINK_BEFORE
     Check(last.count == 10 && [IdsOf(@"u-678B93CE-0001") isEqualToArray:[last subarrayWithRange:NSMakeRange(2, 8)]], @"  ... its ids: the 8 newest, the newest last (the registry stays bounded)");
+    // ---- two TVs of one series: the same name and modes, another size in the id (587, 1.9.5.2) --------------------------------------------------------
+#define TV55 @"4C2D0F11-0000-0000-011E-010380794478"
+#define TV65 @"4C2DFF71-0000-0000-0120-0103808E5078"
+#define TV65B @"4C2D0372-0000-0000-0120-0103808E5078"
+    Wipe(); IPadAlone(); DMDispReload(); TV(TV55, kUSBC); Update();
+    Check(MSBDDispStoreRename(@"u-" TV55, @"Bedroom"), @"a 55-inch TV over USB-C, named Bedroom");
+    Replug(TV65, kUSBC); Update();
+    Check([KeyNow() isEqualToString:@"u-" TV65] && Remembered() == 2 && !IdsOf(@"u-" TV55), @"  ... then a 65-inch one of the same series: a new display, not that one again");
+    Check([MSBDDispStoreName(All(), @"u-" TV65) isEqualToString:@"SAMSUNG"] && [MSBDDispStoreSize(@"u-" TV65) isEqualToString:@"65-inch"] && [MSBDDispStoreName(All(), @"u-" TV55) isEqualToString:@"Bedroom"], @"  ... with its own name and size; Bedroom stays the first one's");
+    Replug(TV55, kUSBC); Update(); Replug(TV65, kUSBC); Update();
+    Check([KeyNow() isEqualToString:@"u-" TV65] && Remembered() == 2, @"  ... each itself again when they are connected in turn");
+    Replug(TV65B, kUSBC);
+    Check([KeyNow() isEqualToString:@"u-" TV65], @"the 65-inch one with another model number (its other input), size and year the same: still that TV");
+    // an earlier version took the 65-inch one for the 55-inch one and kept its id there
+    IPadAlone(); Update(); Wipe();
+    Set(@"u-" TV55 @"/info", @{ @"name": @"SAMSUNG", @"px": @"3840x2160", @"route": @"direct", @"fp": @"direct|SAMSUNG|3840x2160|199|0", @"ids": @[@"u-" TV65, @"u-678B93CE-0001"], @"firstSeen": @1, @"lastSeen": @2 });
+    DMDispReload(); TV(TV65, kUSBC); Update();
+    Check([KeyNow() isEqualToString:@"u-" TV65] && Info(@"u-" TV65) && [Connected() isEqualToArray:@[@"u-" TV65]], @"two TVs an earlier version made one display: two again at the next connect");
+    Check([MSBDDispRelinkMap(All()) isEqualToDictionary:@{ @"u-678B93CE-0001": @"u-" TV55 }], @"  ... an id that says nothing of its display stays where it was");
+    Wipe(); IPadAlone(); DMDispReload(); TV(@"678B93CE-0001", kCable); Update();
     // ---- never a guess ---------------------------------------------------------------------------------------------------------------------------
     // two remembered displays that read the same (720p over the cable), neither connected: a third with that reading is a new display
     IPadAlone(); Update();
@@ -287,6 +310,11 @@ static void RunStatusBar(void) {
     TV(@"FFFF0001-0099", kCable); [gScreens addObjectsFromArray:tv1];
     { UIWindowScene *sc = [UIWindowScene new]; sc.screen = shell1; [gScenes addObject:sc]; }
     Check([KeyNow() isEqualToString:@"u-FFFF0001-0099"] && [DMDispKeyOfScreen(shell1) isEqualToString:@"u-678B93CE-0001"], @"the matching display connected now: a second one that reads the same is a new display");
+    Update();
+    Check([Info(@"u-678B93CE-0001")[@MSBD_DISP_WITH_KEY] isEqual:@[@"u-FFFF0001-0099"]] && [Info(@"u-FFFF0001-0099")[@MSBD_DISP_WITH_KEY] isEqual:@[@"u-678B93CE-0001"]], @"  ... two at once: each keeps that they are two");
+    MSBDDispStoreForget(@"u-FFFF0001-0099"); IPadAlone(); Update();
+    Check([Info(@"u-678B93CE-0001")[@MSBD_DISP_WITH_KEY] count] == 1, @"  ... and keeps it after that");
+    MSBDDispStoreForget(@"u-FFFF0001-0099");
     // not read: no relink
     int kinds[3] = { kCableNoModes, kCableNoPref, kCableNoOverscan }; NSString *what[3] = { @"no modes", @"no preferred mode", @"no isOverscanned" };
     for (int i = 0; i < 3; i++) {
@@ -299,6 +327,11 @@ static void RunStatusBar(void) {
     Set(@"u-4C2D0372-0000-0000-0120-0103808E5078/info", @{ @"fp": @"direct|SAMSUNG|3840x2160|200|0", @"lastSeen": @3 }); DMDispReload();
     TV(@"4C2D0372-0000-0000-0120-0103808E5078", kUSBC);
     Check([KeyNow() isEqualToString:@"u-4C2D0372-0000-0000-0120-0103808E5078"], @"USB-C: a display known by its id stays itself, also when it reads now as another remembered one does");
+    Update(); IPadAlone(); Update();
+    Check([MSBDDispStoreJoin(@"u-4C2DFF71-0000-0000-0120-0103808E5078", @"u-4C2D0372-0000-0000-0120-0103808E5078") isEqualToString:@"u-4C2D0372-0000-0000-0120-0103808E5078"], @"  ... the user says both are one TV: the one connected last stays");
+    TV(@"4C2DFF71-0000-0000-0120-0103808E5078", kUSBC);
+    Update();
+    Check([KeyNow() isEqualToString:@"u-4C2D0372-0000-0000-0120-0103808E5078"] && !Info(@"u-4C2DFF71-0000-0000-0120-0103808E5078"), @"  ... connected with its other id: that display, no new one");
     // AirPlay: one mode, no fingerprint: a second receiver is its own display, the first keeps its id
     IPadAlone(); Update(); TV(@"10B7520E-11AD-4AEA-9D27-9E853690788F", kAirPlay); Update();
     Check(Info(@"u-10B7520E-11AD-4AEA-9D27-9E853690788F") && !FPOf(@"u-10B7520E-11AD-4AEA-9D27-9E853690788F"), @"AirPlay (one mode): remembered with no fingerprint");

@@ -3,6 +3,7 @@
 // compilation inside MacStatusBarCore.dylib leaks zero internal symbols into the Mach-O global export table.
 #pragma once
 
+#include <stdint.h>
 #import <UIKit/UIKit.h>
 #include "../common/CrossPartAPI.h"
 #include "../common/HomeFolderRule.h"
@@ -168,6 +169,7 @@ MSBD_INTERNAL id MSBDSBManager(const char *cls);
 MSBD_INTERNAL SBApplication *MSBDFrontApp(void);
 MSBD_INTERNAL UIView *MSBDStageForBundle(NSString *bundleID);
 MSBD_INTERNAL void MSBDOpenApp(NSString *bundleID);
+MSBD_INTERNAL dispatch_block_t MSBDOpenLater(dispatch_block_t open);   // (an open kept until its app's quit is over: MSBDAppMenusHost.x)
 MSBD_INTERNAL void MSBDOpenStatusBarSettings(uint32_t target);
 
 MSBD_INTERNAL BOOL MSBDNativeMayOpen(NSString *what);
@@ -202,6 +204,7 @@ MSBD_INTERNAL dispatch_block_t MSBDCoreCloseThen(dispatch_block_t action);
 MSBD_INTERNAL void MSBDCoreDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt);
 MSBD_INTERNAL UIButton *MSBDCoreDialogButton(NSString *title, BOOL bold, UIColor *color, CGRect frame, dispatch_block_t action);
 MSBD_INTERNAL CGRect MSBDCoreDockSideKept(CGRect window, unsigned how);
+MSBD_INTERNAL int MSBDWin_DMDockSideNow(CGSize screen);   // (MSBDWindowCore.x: the side the Dock stands on, common/DockSide.h)
 MSBD_INTERNAL UIWindow *MSBDCoreExtMenuWindowFor(UIView *fg);
 MSBD_INTERNAL id MSBDCoreFindJailbreakFolderIcon(NSString **nameOut);
 MSBD_INTERNAL NSString *MSBDCoreFinderICleanAfterBlocker(void);
@@ -351,6 +354,15 @@ MSBD_INTERNAL BOOL MSBDCoreIsMenuWindowHost(UIView *host);
 MSBD_INTERNAL UIColor *MSBDCoreLightColor(NSInteger i);
 MSBD_INTERNAL void MSBDCoreLoadPrefs(void);
 MSBD_INTERNAL BOOL MSBDCoreLockUp(id mgr);
+MSBD_INTERNAL BOOL MSBDKeysLocked(void);   // (MSBDCoreInit.x: the Lock Screen or the Cover Sheet shows, or the screen is off: no key is ours, common/LockedKeys.h)
+MSBD_INTERNAL void MSBDKeysLockSync(void);   // (... and what our windows and the desktop hold of the keyboard follows it)
+MSBD_INTERNAL void MSBDIdleWakeAll(void);
+MSBD_INTERNAL void MSBDIdleActivity(void);
+MSBD_INTERNAL void MSBDIdleTouchesSeen(void);
+MSBD_INTERNAL BOOL MSBDIdleMayRest(void);
+MSBD_INTERNAL BOOL DMBarRevealWatching(void);   // (MSBDBarAutoHide.x: the pointer at the top edge over a full-screen app is watched)
+MSBD_INTERNAL void MSBDIdleTickWake(void);
+MSBD_INTERNAL void MSBDIdleWatcherStep(uint64_t signature);
 MSBD_INTERNAL UIControl *MSBDCoreMakeOverlayFor(UIView *host, CGFloat dimAlpha, BOOL menu);
 MSBD_INTERNAL UIView *MSBDCoreMakePanelLike(NSArray *items, UIView *old);
 MSBD_INTERNAL CGFloat MSBDCoreMenuBarHeightHere(void);

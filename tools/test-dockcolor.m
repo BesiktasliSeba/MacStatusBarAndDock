@@ -362,6 +362,20 @@ static UIView *TFind(UIView *root, Class c) {
     for (UIView *s in root.subviews) { UIView *f = TFind(s, c); if (f) return f; }
     return nil;
 }
+// The Dock magnified as a pointer near its start does it (its near edge comes in, its far one stands still): how far off the background the colour's
+// width ever is, and its far edge moves.
+extern void DMDockStyleWiden(UIView *platter, CGFloat left, CGFloat right);
+static double TFills(TDock t, UIView *cv, UIView *in) {
+    double worst = 0, first = NAN;
+    for (double l = 33.184; l > 0.2; l -= 0.37) {
+        DMDockStyleWiden(t.platter, l, 33.184);
+        CGRect r = [cv convertRect:cv.bounds toView:t.platter], b = [in convertRect:in.bounds toView:t.platter];
+        if (isnan(first)) first = CGRectGetMaxX(r);
+        worst = MAX(worst, MAX(fabs(CGRectGetMinX(r) - CGRectGetMinX(b)), MAX(fabs(CGRectGetMaxX(r) - CGRectGetMaxX(b)), fabs(CGRectGetMaxX(r) - first))));
+    }
+    DMDockStyleWiden(t.platter, 0, 0);
+    return worst;
+}
 static UIView *TOurs(TDock t) { return TFind(t.win, objc_getClass("DMDockColorView")); }
 static BOOL TColorIs(UIColor *c, double r, double g, double b, double a) {
     CGFloat cr = -1, cg = -1, cb = -1, ca = -1;
@@ -428,6 +442,7 @@ static void SInside(void) {
     Check(TDots(t, ^BOOL(UIColor *c) { return TGrey(c, 0, 1); }) && gTFinderDots >= 1, @"  ... the running dots black, the apps' and Finder's, on the next turn of the run loop");
     t.bg.frame = CGRectMake(0, 0, 600, 80);
     Check(CGRectEqualToRect(cv.frame, t.bg.bounds), @"the material resized (an app added): ours with it at once, with no layout of ours");
+    Check(TFills(t, cv, t.bg) < 1e-9, @"the magnification grows the material by parts of a point: the colour as wide as it, to the point (1.9.5.2: its far edge does not go to and fro)");
     t.bg.alpha = 0.2; t.bg.hidden = YES; t.bg.transform = CGAffineTransformMakeScale(0.5, 0.5); TLayout(t);
     Check(cv.superview == t.bg && cv.alpha == 1 && !cv.hidden && CGAffineTransformIsIdentity(cv.transform), @"  ... its fade, hidden state and transform: never copied, ours is inside it and goes with it");
     t.bg.alpha = 1; t.bg.hidden = NO; t.bg.transform = CGAffineTransformIdentity;
@@ -463,6 +478,7 @@ static void SFrosted(void) {
     NSUInteger ic = [sv.subviews indexOfObject:cv], id_ = [sv.subviews indexOfObject:draw], ib = [sv.subviews indexOfObject:blur];
     Check(sv && cv && cv.superview == sv && blur && ib < ic && ic < id_, @"Frosted + Color (P5): our colour takes the place of Frosted's tint -- over its blur, under its border");
     Check([[draw valueForKey:@"noTint"] boolValue] && CGRectEqualToRect(cv.frame, sv.bounds) && cv.layer.cornerRadius == MSBD_FROSTED_CORNER, @"  ... Frosted draws its border only then; ours at its size and 6 pt corners");
+    Check(TFills(t, cv, sv) < 1e-9, @"  ... and Frosted, magnified: the same");
     Check(t.bg.layer.mask != nil && ![t.bg.subviews containsObject:cv], @"  ... Apple's material hidden by Dock Style as before, ours not in it");
     Check(TDividersApple(t) && TDotWrites(t) == 0, @"  ... black 30 % in Light Mode over Frosted's lighter blur (142 to 245): iPadOS's own marks (on iPadOS's material it would be ours, white)");
     TSet(@kMSBDDockBackgroundColorKey, @"#FF3B30"); TSet(@kMSBDDockBackgroundOpacityKey, @0.9); DMDockColorChanged(); TTurn();

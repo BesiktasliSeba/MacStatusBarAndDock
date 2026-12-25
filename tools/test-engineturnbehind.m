@@ -121,6 +121,7 @@ static BOOL DMTestFlag(const char *p) { (void)p; return NO; }
 // ---- the world around: the windows on this desktop, the desktop, the Dock ----
 static NSMutableArray<UIView *> *gStages;
 static NSArray<UIView *> *DMAerialStages(void) { return [gStages copy]; }
+static void MSBDGenieCut(UIView *w) { (void)w; }   // (no flight here: tools/test-genieview.sh)
 static NSString *DMStageBundle(UIView *stage) { return stage.bundle; }
 static UIView *DMStageForBundle(NSString *b) { for (UIView *s in gStages) if ([s.bundle isEqualToString:b]) return s; return nil; }
 static UIWindow *DMZetsuWindowFor(NSString *b) { UIView *s = DMStageForBundle(b); return [s isKindOfClass:[UIWindow class]] ? (UIWindow *)s : nil; }

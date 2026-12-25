@@ -119,6 +119,14 @@ static inline BOOL MLPosterCapLoadAt(NSString *path, NSString *osBuild, NSString
     return [ok boolValue];
 }
 
+// (after 1.9.5) One look can fail for a reason of that moment, and "no still picture" was kept for this poster for good: Settings did not offer
+// Blurred Wallpaper any more, and nothing asked again. A look in the dark is no answer now (tier 4 cannot be taken then: MLPosterCapKeeps), and a kept
+// "no" is asked again once in every SpringBoard run (MLPosterCapAsk; `askedAgain`: the poster this run has asked about).
+static inline BOOL MLPosterCapKeeps(BOOL stillOK, BOOL screenIsOn) { return stillOK || screenIsOn; }
+static inline BOOL MLPosterCapAsk(BOOL known, BOOL stillOK, NSString *askedAgain, NSString *posterKey) {
+    return !known || (!stillOK && !(askedAgain && [askedAgain isEqualToString:posterKey]));
+}
+
 // Pure 4-tier waterfall evaluator (each tier block returns an owned +1 CGImageRef or NULL; caller releases winner).
 // Tier 4 (_wallpaperWindow low-res snapshot) is strictly skipped when screenIsOn == NO so sleep never poisons cache.
 static inline CGImageRef MLPickPosterStillWaterfall(CGImageRef (^tier1)(void),

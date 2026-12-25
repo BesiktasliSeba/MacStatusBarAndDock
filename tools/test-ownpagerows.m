@@ -190,11 +190,12 @@ int main(int argc, char **argv) {
         s.installAnywayOff = YES;
         Shows(s, @"Install Anyway not offered", D, @[@"Finder", @"Keep Folders on Top", @"Show Desktop Icons"], @[@"Install Anyway"]);
         Expect(MSBDOwnRowsShown(gAll, s).count == MSBDOwnRowsShown(gAll, base).count - 1, @"Install Anyway not offered: only its row goes");
-        NSString *foot = nil;
-        for (NSDictionary *i in [NSDictionary dictionaryWithContentsOfFile:[sb stringByAppendingPathComponent:@"Desktop.plist"]][@"items"]) if ([i[@"id"] isEqual:@"FINDER_GROUP"]) foot = i[@"footerText"];
-        Expect([foot containsString:@"Install Anyway: "] && [MSBDFinderFooterWithoutInstallAnyway(foot) hasPrefix:@"Keep Folders on Top: "] && [MSBDFinderFooterWithoutInstallAnyway(foot) hasSuffix:@"."]
-               && ![MSBDFinderFooterWithoutInstallAnyway(foot) containsString:@"Install"] && [MSBDFinderFooterWithoutInstallAnyway(@"Other.") isEqualToString:@"Other."] && !MSBDFinderFooterWithoutInstallAnyway(nil),
-               @"Install Anyway not offered: the Finder group's footer without its part");
+        NSString *foot = nil, *more = nil;
+        for (NSDictionary *i in [NSDictionary dictionaryWithContentsOfFile:[sb stringByAppendingPathComponent:@"Desktop.plist"]][@"items"]) if ([i[@"id"] isEqual:@"FINDER_GROUP"]) { foot = i[@"footerText"]; more = i[kMSBDInstallAnywayTextKey]; }
+        Expect([foot isEqualToString:@"Keep Folders on Top: in Finder windows sorted by name, folders come before files, as on a Mac."], @"Install Anyway not offered: the Finder group's footer has no word of it");
+        Expect([MSBDFinderFooterWithInstallAnyway(foot, more) isEqualToString:@"Keep Folders on Top: in Finder windows sorted by name, folders come before files, as on a Mac.\n\n"
+                "Install Anyway: Finder can also install an app made for a newer iPadOS or for another iPad model, after asking you. It may not open."]
+               && [MSBDFinderFooterWithInstallAnyway(@"Other.", nil) isEqualToString:@"Other."] && !MSBDFinderFooterWithInstallAnyway(nil, more), @"Install Anyway offered: the footer 1.9.4 had, word for word");
 
         s = base; s.desktopFailed = YES;   // (17+: the desktop's check failed)
         Shows(s, @"desktop check failed", D, @[], @[@"Show Desktop Icons", @"Hide Desktop Icon Names", @"iPad", @"External Disks", @"Icon Size", @"App Icon Corner Radius", @"Match Home Screen Icons"]);
@@ -287,11 +288,11 @@ int main(int argc, char **argv) {
             MSBDOwnPages none = base; none.engineWorks = NO;
             // (305: Esc Ends Typing in Windows came to the end of this group from the Status Bar page's Keyboard group: MacAppBridge does it in
             //  every app whatever the engine, so it stays with each one, as it did there)
-            NSArray<NSString *> *wantAerialZetsu = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Keep Covered Windows in Front",
+            NSArray<NSString *> *wantAerialZetsu = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Drag Windows to Screen Edges to Tile", @"Drag Windows to Menu Bar to Fill Screen", @"Keep Covered Windows in Front",
                                                      @"Drag a Corner into a Window", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
-            NSArray<NSString *> *wantMW4 = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Keep Covered Windows in Front", @"Drag a Corner into a Window",
+            NSArray<NSString *> *wantMW4 = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Drag Windows to Screen Edges to Tile", @"Drag Windows to Menu Bar to Fill Screen", @"Keep Covered Windows in Front", @"Drag a Corner into a Window",
                                              @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Resize Apps to Fit Windows", @"Esc Ends Typing in Windows"];
-            NSArray<NSString *> *wantSM = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
+            NSArray<NSString *> *wantSM = @[@"New Windows Open at Fill", @"Snap Windows to Edges", @"Drag Windows to Screen Edges to Tile", @"Drag Windows to Menu Bar to Fill Screen", @"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
             NSArray<NSString *> *wantNone = @[@"Home Minimizes Windows", @"Adapt to Trackpad & Mouse", @"Esc Ends Typing in Windows"];
             Expect([wbSnapshot(aerial) isEqualToArray:wantAerialZetsu], [NSString stringWithFormat:@"225e snapshot Aerial WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(aerial) componentsJoinedByString:@", "]]);
             Expect([wbSnapshot(zetsu) isEqualToArray:wantAerialZetsu], [NSString stringWithFormat:@"225e snapshot Zetsu WINDOW_BEHAVIOR_GROUP: %@", [wbSnapshot(zetsu) componentsJoinedByString:@", "]]);

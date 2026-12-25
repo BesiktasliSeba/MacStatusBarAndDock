@@ -51,6 +51,7 @@ typedef struct {
     BOOL pinned, smFull, smBehind;    // gWindowsPinnedForward; DMSMFullScreenBundle().length; DMSMWindowsBehindFullScreen()
     NSString *layout;                 // DMCurrentLayoutName()
     NSUInteger listed;                // DMWindowListRows().count
+    BOOL tvFills;                     // DMBarFrontTVFills: Zetsu's app fills the TV without a window
     SBApplication *activeAfter;       // the app made active by DMBarFrontWhenActive (another display's window)
 } TState;
 static TState T;
@@ -77,6 +78,7 @@ static dispatch_block_t DMCloseThen(dispatch_block_t b) { return [^{ gOverlay = 
 static BOOL DMTitleTapWithMenuOpen(UIButton *b) { (void)b; return NO; }
 static UIScreen *DMExternalScreenOf(UIView *v) { (void)v; return T.onTV ? (UIScreen *)gFakeScreen : nil; }
 static UIScreen *DMBarFrontTV(void) { return T.tvAttached || T.onTV ? (UIScreen *)gFakeScreen : nil; }
+static BOOL DMBarFrontTVFills(UIScreen *tv) { return tv && T.tvFills; }
 static DMNativeWindow *DMNativeActiveApp(void) { static DMNativeWindow *w; if (!w) w = [DMNativeWindow new]; return T.nativeActive ? w : nil; }
 static void DMOpenNativeWindowMenu(UIButton *b) { (void)b; gNativeMenuOpened = YES; }
 static SBApplication *DMBarFrontOfTitle(UIView *title, NSString **key, BOOL *other) { (void)title; *key = T.barKey; *other = T.barOther; return T.barApp; }
@@ -272,6 +274,16 @@ int main(void) {
         {   // the other engines: the TV's bar names the TV's app (not the active one): as before (its layouts greyed)
             TState s = TBase(DMEngineAerial, NO); s.active = notes; s.visible = 1; s.onTV = YES; s.screens = 2; s.barOther = YES; s.barApp = maps; s.listed = 1;
             TSame(s, @"Aerial, the TV's bar names the TV's app");
+        }
+        {   // Zetsu: an app that fills the TV, its own bar: a layout would take it off that display, so they are greyed; on the iPad's bar they act
+            TState s = TBase(DMEngineZetsu, NO); s.active = notes; s.visible = 1; s.onTV = YES; s.screens = 2; s.barApp = notes; s.listed = 1;
+            TCheck([TMenuText(TOpen(s, NO)) containsString:@"Fill Screen, "], @"Zetsu, the TV's bar, an app in a window there: its layouts act");
+            s.tvFills = YES;
+            TSame(s, @"Zetsu, the TV's bar, an app fills the TV");
+            NSString *n = TMenuText(TOpen(s, NO));
+            TCheck([n containsString:@"Fill Screen-, "], [NSString stringWithFormat:@"Zetsu, the TV's bar, an app fills the TV: its layouts greyed (%@)", n]);
+            s.onTV = NO; s.tvAttached = YES;
+            TCheck([TMenuText(TOpen(s, NO)) containsString:@"Fill Screen, "], @"Zetsu, the iPad's bar meanwhile: the layouts act");
         }
         {   // no engine (the TV's bar with our window on the iPad, no windowing): nothing acts, the menu as before -- never an empty one
             TState s = TBase(DMEngineNone, NO); s.onTV = YES; s.barOther = YES; s.nativeActive = YES;

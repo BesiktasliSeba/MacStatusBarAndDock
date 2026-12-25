@@ -81,12 +81,12 @@ int main(void) { @autoreleasepool {
     ok(@"an oversized file refused", !MSBDRLAdd([NSMutableData dataWithLength:kMSBDReynardLinksPlistMax + 1]));
 
     NSData *claims = MSBDRLAdd(good), *newer = Ser(Info(@"0.26.0", @[@"reynard"]), fmts[0]);
-    NSDictionary *on = @{ @"version": @1, @"on": @YES, @"original": good, @"claims": claims, @"registered": @YES };
+    NSDictionary *on = @{ @"version": @1, @"on": @YES, @"original": good, @"claims": claims, @"registered": @YES, @"user": @NO };
     NSDictionary *(^with)(NSString *, id) = ^NSDictionary *(NSString *k, id v) { NSMutableDictionary *m = [on mutableCopy]; if (v) m[k] = v; else [m removeObjectForKey:k]; return m; };
     ok(@"record taken", MSBDRLRecordFrom(on) != nil && MSBDRLRecordFrom(with(@"on", @NO)) != nil && MSBDRLRecordFrom(@{ @"version": @1, @"on": @NO, @"note": @"old" }) != nil);
     ok(@"record refused: another version, no original, claims without the claims, two versions mixed, odd values",
        !MSBDRLRecordFrom(with(@"version", @2)) && !MSBDRLRecordFrom(with(@"original", nil)) && !MSBDRLRecordFrom(with(@"claims", good)) && !MSBDRLRecordFrom(with(@"original", newer))
-       && !MSBDRLRecordFrom(@{ @"version": @1, @"on": @YES }) && !MSBDRLRecordFrom(with(@"registered", @"yes")) && !MSBDRLRecordFrom(with(@"note", @3)) && !MSBDRLRecordFrom(@[]) && !MSBDRLRecordFrom(nil));
+       && !MSBDRLRecordFrom(@{ @"version": @1, @"on": @YES }) && !MSBDRLRecordFrom(with(@"registered", @"yes")) && !MSBDRLRecordFrom(with(@"note", @3)) && !MSBDRLRecordFrom(with(@"user", @"yes")) && !MSBDRLRecordFrom(@[]) && !MSBDRLRecordFrom(nil));
     NSString *f = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"msbd-rl-%d.plist", getpid()]], *l = [f stringByAppendingString:@".link"];
     [Rec(on) writeToFile:f atomically:YES]; chmod(f.fileSystemRepresentation, 0644); symlink(f.fileSystemRepresentation, l.fileSystemRepresentation);
     ok(@"record read", [MSBDRLRecordRead(f.fileSystemRepresentation, getuid()) isEqual:on]);
@@ -98,6 +98,7 @@ int main(void) { @autoreleasepool {
     ok(@"look: off, or as we left it: nothing", MSBDRLNeedFor(nil, good, 100) == MSBDRLNothing && MSBDRLNeedFor(on, claims, 100) == MSBDRLNothing && MSBDRLNeedFor(@{ @"version": @1, @"on": @NO, @"note": @"old" }, good, 100) == MSBDRLNothing);
     ok(@"look: Reynard updated or reinstalled, a run cut short, turning off cut short: now", MSBDRLNeedFor(on, newer, 100) == MSBDRLLookNow && MSBDRLNeedFor(on, good, 100) == MSBDRLLookNow
        && MSBDRLNeedFor(with(@"registered", nil), claims, 100) == MSBDRLLookNow && MSBDRLNeedFor(with(@"on", @NO), claims, 100) == MSBDRLLookNow);
+    ok(@"look: an older version's record, which does not say what kind of app Reynard was: now", MSBDRLNeedFor(with(@"user", nil), claims, 100) == MSBDRLLookNow);
     NSDictionary *gone = with(@"missingSince", @1000.0);
     ok(@"look: Reynard gone: written down now, waited for, then looked at again; back again: now", MSBDRLNeedFor(on, nil, 1000) == MSBDRLLookNow && MSBDRLNeedFor(gone, nil, 1005) == MSBDRLLookLater
        && MSBDRLNeedFor(gone, nil, 1021) == MSBDRLLookNow && MSBDRLNeedFor(gone, nil, 10) == MSBDRLLookNow && MSBDRLNeedFor(gone, claims, 1005) == MSBDRLLookNow);

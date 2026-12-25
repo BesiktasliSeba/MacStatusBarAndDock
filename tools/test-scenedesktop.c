@@ -1,4 +1,4 @@
-// Mac test of common/SceneDesktopRule.h: our desktop on an external display with the Stage Manager engine (tools/test-scenedesktop.sh).
+// Mac test of common/SceneDesktopRule.h: our desktop on an external display with the Stage Manager or the Zetsu engine (tools/test-scenedesktop.sh).
 #include <stdio.h>
 #include "SceneDesktopRule.h"
 
@@ -16,7 +16,7 @@ int main(void) {
     f = on(); f.osMajor = 15; EXPECT(!MSBDSceneDeskWanted(&f), "never on iPadOS 15, which has its own");
     int off = 1;
     f = on(); f.scene = 0; off = off && !MSBDSceneDeskWanted(&f);
-    f = on(); f.smEngine = 0; off = off && !MSBDSceneDeskWanted(&f);
+    f = on(); f.engine = 0; off = off && !MSBDSceneDeskWanted(&f);
     f = on(); f.finder = 0; off = off && !MSBDSceneDeskWanted(&f);
     f = on(); f.row = 0; off = off && !MSBDSceneDeskWanted(&f);
     f = on(); f.skipped = 1; off = off && !MSBDSceneDeskWanted(&f);

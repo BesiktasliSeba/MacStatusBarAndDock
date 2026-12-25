@@ -4,6 +4,7 @@
 // under the pointer. The shield takes the clicks and the scrolling as before; its motion is not used, nor are the holds at the edges.
 // Without pointeruid's answer (another pointer library, a part of iPadOS not as read, pointeruid gone) everything goes the way it went before 1.9.4.
 #include "../common/PointerCarry.h"
+#include "../common/CrashReports.h"
 #include <signal.h>
 #include <errno.h>
 #ifndef MSBD_CACONTEXT
@@ -134,10 +135,16 @@ static BOOL XCarryTick(CADisplayLink *l) {
     if (now - gCurLastEvent > 0.3) l.paused = YES;   // (pointeruid's note wakes it: it posts one when it says something after 0.1 s of silence)
     return YES;
 }
+#ifndef MSBD_CARRY_REPORTS   // (the Mac test has its own)
+#define MSBD_CARRY_REPORTS "/var/mobile/Library/Logs/CrashReporter"
+#endif
+static double gCarryFellAt;   // (when pointeruid ended last, seconds since 1970)
 // 10 times a second while the desktop is up (the edge watch). YES: the pointer's crossings are pointeruid's business.
 static BOOL XCarryWatch(void) {
     if (gCarryPid && !XPidThere(gCarryPid)) {   // (pointeruid ended: iPadOS has its pointer on the iPad again)
-        gCarryFalls++; if (gCarryFalls >= MSBD_CARRY_FALLS) gCarryWanted = NO;   // (never a pointer that goes away again and again)
+        double now = (double)time(NULL);
+        gCarryFalls = MSBDCarryFallsNow(gCarryFalls, gCarryFellAt, now, gCarryFalls && MSBDCrashReportsBetween(MSBD_CARRY_REPORTS, "pointeruid", gCarryFellAt - 5, gCarryFellAt + 60) > 0);
+        gCarryFellAt = now; if (gCarryFalls >= MSBD_CARRY_FALLS) gCarryWanted = NO;   // (never a pointer that goes away again and again)
         XL(@"[ext15] carry: pointeruid %d is gone (%d), %@", gCarryPid, gCarryFalls, gCarryWanted ? @"the next one carries it" : @"the pointer goes its old way until the next SpringBoard");
         if (gOnTV && gStayCarried) XLeaveTV(-1);
         gCarryLayer = 0; gCarryPid = 0; XCarryShow();

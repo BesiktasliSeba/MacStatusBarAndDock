@@ -500,7 +500,12 @@ static BOOL SmcHoldSet(BOOL on) {
     BOOL ok = SmcChteWrite(on ? 1 : 0) && SmcChteRead() == (on ? 1 : 0);
     if (on) { gChteOn = YES; if (!ok) Log(@"the SMC's charge inhibit (CHTE): writing 1 failed (read %d)", SmcChteRead()); }
     else if (ok) { gChteOn = NO; if (gState && gState[@"chteSet"]) { [gState removeObjectForKey:@"chteSet"]; SaveState(); } }
-    else Log(@"the SMC's charge inhibit (CHTE): writing it back to 0 failed (read %d): tried again", SmcChteRead());
+    else {
+        Log(@"the SMC's charge inhibit (CHTE): writing it back to 0 failed (read %d): tried again", SmcChteRead());
+#ifndef MSBD_CHARGE_SMC_SIM
+        if (gSmcChte != 1) { gSmcChte = -1; if (gSmcOpened != 1) gSmcOpened = -1; }   // (660: the SMC was not to be had just now: looked for anew at the next try)
+#endif
+    }
     return ok;
 }
 // The key a move to CHTE is remembered by: this build of the job and the iPadOS build (powerd's hold not reaching the charger is the iPadOS's)
@@ -1871,9 +1876,13 @@ int main(int argc, char **argv) {
         // start of this job: the one before held nothing, FreshCopyIfIdle.)
         if (fresh) { gFreshStartAt = [NSDate date].timeIntervalSince1970; Log(@"started over as a fresh process (cfprefsd had started over): settings read anew"); }
         else ResetCharging(nil, NO, NO);
+        // (660: a charge inhibit of an earlier run (CHTE) that could not be written back just now is still ours: tried again at every look, whether
+        //  something is set or not. Forgotten at the start, the iPad did not charge any more: with the limit on the job took charging for allowed,
+        //  with it off the job ended at once)
+        gChteOn = !gPMU && [[NSDictionary dictionaryWithContentsOfFile:@kStateFile][@"chteSet"] boolValue];
         // (nothing set: nothing to hold. "No job" published, as --reset does, and no start counted. Unless a kept policy of iPadOS's charge limit
-        //  could not be removed yet: the job runs until it is, then ends -- EndIdle)
-        if (!ChargeWanted() && !SocKeptCount([NSDictionary dictionaryWithContentsOfFile:@kStateFile])) {
+        //  could not be removed yet, or that charge inhibit: the job runs until it is, then ends -- EndIdle)
+        if (!ChargeWanted() && !SocKeptCount([NSDictionary dictionaryWithContentsOfFile:@kStateFile]) && !gChteOn) {
             Leftovers startLo = FindLeftovers();
             for (int i = 0; startLo.failed && i < 10; i++) { sleep(1); startLo = FindLeftovers(); }
             if (!startLo.failed && !startLo.hold && !startLo.cut) {

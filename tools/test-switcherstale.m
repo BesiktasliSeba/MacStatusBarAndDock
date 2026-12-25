@@ -460,7 +460,7 @@ int main(void) {
         CHECK(SSTPairCard(tips, safari), "  ... also when iPadOS ends it later");
         SSTReset(@[@[tips, safari]]); gSW.windowing = gSSTPlainSM = YES; SSTFront(tips); SSTFront(safari); SSTSweep(0); SSTFront(nil);
         [gSSTRunning removeObject:tips]; DMNoteAppExit(tips, SSTExit(2, SIGSEGV, SIGSEGV)); SSTSweeps(10, 100);
-        CHECK([gSSTRunning containsObject:safari] && [gSW.cards isEqual:@[@[tips, safari]]], "with iPadOS's Stage Manager the stage of a crashed app stays while another app of it runs");
+        CHECK(([gSSTRunning containsObject:safari] && [gSW.cards isEqual:@[@[tips, safari]]]), "with iPadOS's Stage Manager the stage of a crashed app stays while another app of it runs");
 #ifndef SST_NO_EXIT_NOTE
         // FrontBoard may call the exit back off the main thread: the record is changed on the main thread only
         SSTReset(@[safari]);

@@ -80,6 +80,7 @@ MSBD_INTERNAL BOOL MSBDStage_DMSMAttrSystemManaged(id attrs, BOOL *out);
 MSBD_INTERNAL long long MSBDStage_DMSMAttrTimeOr(id attrs, long long dflt);
 MSBD_INTERNAL id MSBDStage_DMSMAttrWithLastInteractionTime(id attrs, long long t);
 MSBD_INTERNAL BOOL MSBDStage_DMSMAttrsFullScreen(id attrs);
+MSBD_INTERNAL CGRect MSBDStage_DMSMWindowFrameOfAttrs(id attrs, CGSize scr);
 MSBD_INTERNAL void MSBDStage_DMSMBarsForEnvironment(long long mode);
 MSBD_INTERNAL void MSBDStage_DMSMBarsSettleSoon(NSString *why);
 MSBD_INTERNAL void MSBDStage_DMSMBringToFront(NSString *key);
@@ -141,6 +142,7 @@ MSBD_INTERNAL NSSet<NSString *> * MSBDStage_DMSMFitClosedKeys(id<NSFastEnumerati
 #if DEBUG
 MSBD_INTERNAL void MSBDStage_DMSMFitDebugState(void);
 #endif
+MSBD_INTERNAL BOOL MSBDStage_DMSMPreZoomHas(NSString *key);
 MSBD_INTERNAL void MSBDStage_DMSMFitHiddenStages(id onScreen, NSDictionary<NSString *, NSString *> *layouts, NSDictionary<NSString *, NSDictionary *> *places);
 MSBD_INTERNAL NSArray<NSString *> * MSBDStage_DMSMFitMinimizedIn(NSArray<NSString *> *keys, NSDictionary<NSString *, NSString *> *slots);
 #if DEBUG
@@ -630,6 +632,7 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #define DMSMAttrTimeOr MSBDStage_DMSMAttrTimeOr
 #define DMSMAttrWithLastInteractionTime MSBDStage_DMSMAttrWithLastInteractionTime
 #define DMSMAttrsFullScreen MSBDStage_DMSMAttrsFullScreen
+#define DMSMWindowFrameOfAttrs MSBDStage_DMSMWindowFrameOfAttrs
 #define DMSMBarsForEnvironment MSBDStage_DMSMBarsForEnvironment
 #define DMSMBarsSettleSoon MSBDStage_DMSMBarsSettleSoon
 #define DMSMBringToFront MSBDStage_DMSMBringToFront
@@ -691,6 +694,7 @@ MSBD_INTERNAL long long *MSBDStageCore_gDMSMDisplayHomeMode_ref(void);
 #if DEBUG
 #define DMSMFitDebugState MSBDStage_DMSMFitDebugState
 #endif
+#define DMSMPreZoomHas MSBDStage_DMSMPreZoomHas
 #define DMSMFitHiddenStages MSBDStage_DMSMFitHiddenStages
 #define DMSMFitMinimizedIn MSBDStage_DMSMFitMinimizedIn
 #if DEBUG

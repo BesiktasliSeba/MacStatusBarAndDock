@@ -15,8 +15,8 @@ iOS injects only two small loaders, the two entries Choicy and iCleaner Pro show
 MacStatusBar&Dock
 │
 ├── SpringBoard (Home Screen, windows, Dock)
-│   ├── MacStatusBarCore    menu bar and app menus, windows and the Window menu, the Stage Manager engine,
-│   │                       Mac Switcher, Finder, the desktop, the TextEdit and Activity Monitor windows, Wi-Fi and battery menus, banners, Today panel, the Mac Control Center, the Mac desktop on an external display on iPadOS 15, Memory Monitor, Crash Reporter
+│   ├── MacStatusBarCore    menu bar and app menus, windows and the Window menu, the Genie Effect, tiling at the screen's edges, the Stage Manager engine,
+│   │                       Mac Switcher, Finder, the desktop, the TextEdit and Activity Monitor windows, Wi-Fi and battery menus, banners, Today panel, the Mac Control Center, the Mac desktop on an external display and its Rotation, Memory Monitor, Crash Reporter
 │   ├── DockMagnification   Dock, magnification, recent apps, Launchpad, Downloads stack, Trash
 │   ├── Home Screen parts   MacIconLabels, MacPageDots, MacFolderMenu, MacAppSizeMenu, ForceQuitMenu, MacAddToFolder
 │   ├── MacRAMCPU, MacSSH   the RAM & CPU and SSH controls, modules Control Center loads from the tweak's folder
@@ -33,7 +33,7 @@ MacStatusBar&Dock
 │   └── MacPopupGuard       keeps their queue bar working in a window: one popup bar change at a time
 │
 ├── Settings app
-│   └── MacSettings, MacEthernetFix, the Status Bar, Desktop, Windows & Multitasking, Dock, Lock Screen, Optimize Performance and Web Apps pages, and the Battery Health page with its Charging and Battery Use groups
+│   └── MacSettings, MacEthernetFix, the Status Bar, Desktop, Windows & Multitasking, Dock, Lock Screen, Optimize Performance, Web Apps and Displays pages, the rows in iPad Storage, and the Battery Health page with its Charging and Battery Use groups
 │
 ├── Spotlight
 │   └── MacSpotlight        the Spotlight extras
@@ -56,6 +56,9 @@ MacStatusBar&Dock
 ├── Charge helper (msbdcharge, a launch daemon of its own, running only while a Charge Limit or Run on Power Adapter is set)
 │   └── holds charging at the limit or at the level of the plug-in, lets the iPad use its battery down to the limit, and gives charging back to iPadOS when both are off or the tweak is removed
 │
+├── Pointer helper (msbdtvpointer, a small program the root helper runs only while an external display stands turned, iPadOS 16 to 18)
+│   └── turns the motion of mice and trackpads to match the turned picture
+│
 ├── Web app tool (msbdwebapp, a small program the root helper starts)
 │   └── makes, changes and deletes the web apps of Settings > Web Apps, and sets up their engine
 │
@@ -66,18 +69,19 @@ MacStatusBar&Dock
     ├── Sleep Guard: with the screen off, has launchd start powerd over when a power assertion of a process that's gone is the only one keeping the iPad awake
     ├── starts the charge helper when Settings sets a Charge Limit or Run on Power Adapter
     ├── Keep Tailspin Off: keeps PDSEPrefAllowEnableTailspin false in com.apple.da, so perfdiagsselfenabled doesn't turn tailspin on, and takes that value away when switched off or removed
+    ├── measures folder sizes for iPad Storage, reads System Address-Space Health and runs iCleaner's clean for Finder, each only when asked
     ├── Restart Pointer: stops the system's pointeruid when Settings > Pointer asks (at most once every 5 s), and launchd starts it again with MacPointer
     └── gives the engines' settings back when the tweak is removed or switched off, and has SpringBoard lower a stored Auto-Lock of 2 hours then
 ```
 
-Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` table), except the Control Center modules above, which Control Center loads itself, and the eject and charge helpers, programs of their own.
+Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` table), except the Control Center modules above, which Control Center loads itself, and the eject, charge and pointer helpers, programs of their own.
 
 ## Where things are
 
 | Folder | What's in it |
 |---|---|
 | `loader/` | The two loaders and crash recovery's helpers |
-| `statusbar/` | MacStatusBarCore, the Status Bar and Windows & Multitasking pages, and MacPointer |
+| `statusbar/` | MacStatusBarCore, the Status Bar, Desktop, Windows & Multitasking, Lock Screen, Optimize Performance, Web Apps and Displays pages, and MacPointer |
 | `dock/` | The Dock and its page |
 | `ccmodule/` | The RAM & CPU, SSH, Calculator and Mac tile Control Center modules |
 | `calculatorapp/` | The Calculator app |
@@ -86,6 +90,7 @@ Every part can be traced to its process in `loader/Loader.c` (the `kPayloads` ta
 | `popupguard/` | MacPopupGuard |
 | `ejecthelper/` | The eject helper (`msbdeject`), which the root helper runs for Finder's Eject and the Dock's Trash |
 | `chargehelper/` | The charge helper (`msbdcharge`) for Charge Limit and Run on Power Adapter |
+| `tvpointerhelper/` | The pointer helper (`msbdtvpointer`) for a turned external display |
 | `macsettings/` | The Settings app changes, the smaller Home Screen parts and the root helper (`sshtoggled/`) |
 | `appbridge/` | MacAppBridge, which runs inside apps |
 | `mixaudio/`, `forcequitmenu/`, `graveescape/`, `tabmute/`, `volumeglobe/`, `brightnesskey/` | The smaller parts |

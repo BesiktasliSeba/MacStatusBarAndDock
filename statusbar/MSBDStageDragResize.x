@@ -94,6 +94,7 @@ static inline BOOL MSBDGuidedAccessActive(void) __attribute__((noinline));   // 
 #import "MSBDDisplayRegistry.h"
 #import "MSBDDebugTriggers.h"
 #import "MSBDInputRouter.h"
+#import "MSBDTilePlace.h"
 #pragma clang diagnostic pop
 #import "MSBDStageManager.h"
 
@@ -532,31 +533,100 @@ __attribute__((noinline)) static CGFloat DMAutoHideSMBake(UIView *bar);   // (1.
 // asked for is the snapped card's middle as a share of the screen, as the turn's re-fit asks (DMSMSetWindowGeometry) -- not from the card's
 // centre: while a window is lifted Stage Manager moves the card's anchor to the finger (16.7.7: {0.47, -0.02}, on our title bar), so its centre is
 // the finger's point, not its middle. A TV's windows are left as they are.
-static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *at) {
-    UIView *sup = card.superview;
-    UIScreen *scr = card.window.screen ?: [UIScreen mainScreen];
-    CGSize screen = scr.bounds.size;
-    if (!sup || !key.length || DMSnapOff() || !(screen.width > 0) || !(screen.height > 0)) return NO;
+static CGRect DMSMSnappedWindow(NSString *key, UIScreen *scr, CGRect window) {   // (the whole window let go at `window` on that screen: where it snaps to)
     // (1.8.6, tv-parity row 22: a TV's window snaps too, to the TV's own desktop and the TV's other windows -- the screen its card is on, its
     //  neighbours only those drawn on that screen (each frame is in its own screen's points), the area that display's. Until then the TV was left
     //  out: the area and the neighbours were the iPad's, so a TV window would have been pulled onto the iPad's lines)
-    BOOL onMain = scr == [UIScreen mainScreen];
-    CGAffineTransform was = card.transform;
-    card.transform = CGAffineTransformMakeTranslation(t.x, t.y);   // (the card where the drag ends; put back at once)
-    CGRect dropped = [card convertRect:card.bounds toCoordinateSpace:scr.coordinateSpace];
-    card.transform = was;
-    CGRect window = CGRectMake(dropped.origin.x, dropped.origin.y - kSMBarH, dropped.size.width, dropped.size.height + kSMBarH);
     CGRect others[32]; int n = 0;
     NSDictionary<NSString *, NSValue *> *frames = DMSMOpenWindowFrames();
     for (NSString *k in frames) {
         if (n >= 32 || [k isEqualToString:key]) continue;
         if (((DMSMCardFor(k).window.screen ?: [UIScreen mainScreen]) == scr)) others[n++] = frames[k].CGRectValue;   // (the same screen's windows only)
     }
-    CGRect s = DMSnapFrameFor(DMSMKeyText(key), window, MSBDSnapMove, others, n, DMSMUsableAreaForIdentity(onMain ? nil : DMSMIdentityOfScreen(scr), NULL));
+    return DMSnapFrameFor(DMSMKeyText(key), window, MSBDSnapMove, others, n, DMSMUsableAreaForIdentity(scr == [UIScreen mainScreen] ? nil : DMSMIdentityOfScreen(scr), NULL));
+}
+static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *at) {
+    UIView *sup = card.superview;
+    UIScreen *scr = card.window.screen ?: [UIScreen mainScreen];
+    CGSize screen = scr.bounds.size;
+    if (!sup || !key.length || DMSnapOff() || !(screen.width > 0) || !(screen.height > 0)) return NO;
+    CGAffineTransform was = card.transform;
+    card.transform = CGAffineTransformMakeTranslation(t.x, t.y);   // (the card where the drag ends; put back at once)
+    CGRect dropped = [card convertRect:card.bounds toCoordinateSpace:scr.coordinateSpace];
+    card.transform = was;
+    CGRect window = CGRectMake(dropped.origin.x, dropped.origin.y - kSMBarH, dropped.size.width, dropped.size.height + kSMBarH);
+    CGRect s = DMSMSnappedWindow(key, scr, window);
     if (CGRectEqualToRect(s, window)) return NO;
     *at = CGPointMake(CGRectGetMidX(s) / screen.width, (CGRectGetMinY(s) + kSMBarH + CGRectGetMaxY(s)) / 2.0 / screen.height);
     return YES;
 }
+// ---- let go at the screen's edge (FB05 part B, 572; off unless switched on: MSBDTilePlace.h) ----
+// The other engines' MSBDTileDrag (MSBDWindowState.x) for our Stage Manager title bar, on whichever display its stage is: the drop asks Stage Manager
+// for the Window menu's own place; out of a tile into the open it gets its size from before.
+MSBD_INTERNAL CGRect MSBDStage_DMSMLayoutFrameIn(NSString *name, CGRect u, CGSize screen);   // (MSBDStagePlacement.x: the Window menu's places, never narrower than a window can be)
+MSBD_INTERNAL CGRect MSBDStage_DMSMUsableAreaForStage(id stage, CGSize *screenOut);
+MSBD_INTERNAL NSString *MSBDWin_DMSMWindowKeyOf(NSString *key);   // (MSBDWindowState.x)
+MSBD_INTERNAL void MSBDWin_DMSMFitLetGo(NSString *key);
+static char kSMTileFromKey;   // (on the card while it is dragged: the whole window's frame from before the drag, whether a finger has it -- at the end no button is down any more --, and the point its drag was first seen at)
+static CGPoint DMSMTilePoint(UIView *card, UIGestureRecognizer *g) { return [card.superview convertPoint:[g locationInView:card.superview] toCoordinateSpace:(card.window.screen ?: [UIScreen mainScreen]).coordinateSpace]; }   // (on its screen)
+static void DMSMTileBegan(UIView *card, NSString *key, UIGestureRecognizer *g) {
+    BOOL on = MSBDTileOn() && key.length && card.superview;
+    // (from the card: DMSMOpenWindowFrames knows the display in use only, and a drag can begin on another one, whose window comes forward after this)
+    CGRect c = on ? [card convertRect:card.bounds toCoordinateSpace:(card.window.screen ?: [UIScreen mainScreen]).coordinateSpace] : CGRectNull;
+    NSValue *from = on ? [NSValue valueWithCGRect:CGRectMake(c.origin.x, c.origin.y - kSMBarH, c.size.width, c.size.height + kSMBarH)] : nil;
+    objc_setAssociatedObject(card, &kSMTileFromKey, from ? @[from, @(g.buttonMask == 0), [NSValue valueWithCGPoint:DMSMTilePoint(card, g)]] : nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static NSString *DMSMTileNameAt(UIView *card, CGPoint point, BOOL finger) {   // (the place it was let go in, or nil; point: on its screen)
+    UIScreen *scr = card.window.screen ?: [UIScreen mainScreen];
+    CGSize sc = scr.bounds.size;
+    CGRect u = DMSMUsableAreaForIdentity(scr == [UIScreen mainScreen] ? nil : DMSMIdentityOfScreen(scr), NULL);
+    CGFloat top = CGRectGetMinY(u);
+    return MSBDTileNameAt(point, (MSBDTileDesk){ .width = sc.width, .height = sc.height, .top = top, .bottom = CGRectGetMaxY(u), .bar = top > 6.0 ? top : 0.0, .finger = finger });
+}
+// Let go (on: the card on its screen, centre: its centre there, in its superview). YES: the window has its place.
+__attribute__((noinline)) static BOOL DMSMTileLetGo(UIView *card, NSString *key, UIGestureRecognizer *g, CGRect on, CGPoint centre) {
+    NSArray *began = objc_getAssociatedObject(card, &kSMTileFromKey); NSValue *from = began.firstObject;
+    if (!from) return NO;
+    objc_setAssociatedObject(card, &kSMTileFromKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if (g.state != UIGestureRecognizerStateEnded || !card.superview) return NO;
+    CGPoint point = DMSMTilePoint(card, g), first = [began[2] CGPointValue];
+    if (hypot(point.x - first.x, point.y - first.y) <= kMSBDTileAwayBy) return NO;   // (a nudge beside an edge is no drag to it, nor out of a tile: the hand's own way, not the window's, which the menu bar may have pushed down)
+    NSString *name = DMSMTileNameAt(card, point, [began[1] boolValue]);
+    if (name && DMSMAppHasOneSize(DMSMKeyBundle(key))) name = nil;   // (it cannot take the place's size: an ordinary drop, as on the other engines)
+    id stage = DMSMStageOf(key);
+    CGSize scr = CGSizeZero; CGRect u = MSBDStage_DMSMUsableAreaForStage(stage, &scr), to = CGRectNull;
+    if (scr.width < 1.0 || scr.height < 1.0) return NO;
+    BOOL behind = NO;
+    if (name) {
+        to = MSBDStage_DMSMLayoutFrameIn(name, u, scr);
+        if (CGRectIsNull(to)) return NO;
+        DMTileNoteSM(key, stage, from.CGRectValue, to);
+    } else {
+        if (!MSBDTileOn()) return NO;
+        CGRect was = DMTileWasBeforeSM(key, stage, from.CGRectValue);
+        if (CGRectIsNull(was) || CGRectIsEmpty(was)) return NO;
+        double x = on.origin.x;
+        MSBDTileAway(on.origin.x, on.size.width, point.x, was.size.width, &x);
+        to = DMSMSnappedWindow(key, card.window.screen ?: [UIScreen mainScreen], CGRectMake(x, on.origin.y - kSMBarH, was.size.width, was.size.height));
+        to.origin.y = MAX(CGRectGetMinY(u), to.origin.y);   // (its title bar stays under the finger; past another edge it stays as any window let go there: below)
+        behind = DMSMPastEdgeAllowedOn(scr) && CGRectGetMaxY(to) > CGRectGetMaxY(u) + 4.0;   // (another display's Dock is at its bottom, wherever the iPad's is)
+    }
+    card.transform = CGAffineTransformIdentity;
+    card.center = centre;   // (where it was let go; the stage then lays itself out from there)
+    for (NSString *k in [gSMTurnPlaced allKeys]) if (DMSMKeyCovers(key, k)) [gSMTurnPlaced removeObjectForKey:k];   // (placed now, as a layout)
+    CGRect c = CGRectMake(to.origin.x, to.origin.y + kSMBarH, to.size.width, to.size.height - kSMBarH);
+    DMSMPastEdgeRemove(key);
+    if (!name && DMSMFree() && DMSMPastEdgeAllowedOn(scr) && DMSMPastEdgeOut(to, CGRectMake(0, 0, scr.width, scr.height)))   // (as DMSMPastEdgeDropped, with the size it gets)
+        DMSMPastEdgeSet(key, CGPointMake(CGRectGetMidX(c), CGRectGetMidY(c)), DMSMPastEdgeLaid(c.size, scr), scr, YES);
+    if (behind) { if (!gSMBehindDock) gSMBehindDock = [NSMutableSet set]; [gSMBehindDock addObject:key]; } else DMSMKeySetRemove(gSMBehindDock, MSBDWin_DMSMWindowKeyOf(key));
+    BOOL ok = DMSMSetWindowGeometry(key, CGPointMake(CGRectGetMidX(c) / scr.width, CGRectGetMidY(c) / scr.height), CGSizeMake(c.size.width / scr.width, c.size.height / scr.height));
+    if (ok) MSBDWin_DMSMFitLetGo(key);   // (placed by the user: no longer one of Fit to Window's tiles)
+    DMSMSeenLook(YES);
+    DMLog([NSString stringWithFormat:@"[tile] %@ %@ -> %@ (before the drag %@; %@)", DMSMKeyText(key), name ? [NSString stringWithFormat:@"let go at the edge: %@,", name] : @"dragged out of its tile: its size from before,",
+           NSStringFromCGRect(to), NSStringFromCGRect(from.CGRectValue), ok ? @"done" : @"not in the stage"]);
+    return YES;
+}
+// ---- Stage Manager engine: the title bar itself and its traffic lights (a header of its own: the tiling's, above, is another switch's to the crash guard) ----
 @implementation DMSMTitleBar
 - (instancetype)initWithFrame:(CGRect)f {
     if ((self = [super initWithFrame:f])) {
@@ -711,7 +781,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
         }
     }
 #endif
-    if (g.state == UIGestureRecognizerStateBegan) { gSMDragUntil = CACurrentMediaTime() + 3600.0; DMSMBringToFront(w); }
+    if (g.state == UIGestureRecognizerStateBegan) { DMSMTileBegan(card, w, g); gSMDragUntil = CACurrentMediaTime() + 3600.0; DMSMBringToFront(w); }
     if (g.state == UIGestureRecognizerStateChanged || (g.state == UIGestureRecognizerStateBegan && gSMDragSlid > 0)) card.transform = CGAffineTransformMakeTranslation(t.x, t.y);
     if (g.state == UIGestureRecognizerStateEnded || g.state == UIGestureRecognizerStateCancelled) {
         gSMDragUntil = CACurrentMediaTime() + 1.0;
@@ -728,6 +798,7 @@ static BOOL DMSMSnapMoveTarget(NSString *key, UIView *card, CGPoint t, CGPoint *
         CGRect droppedOnScreen = [card convertRect:card.bounds toCoordinateSpace:scn.coordinateSpace];
         card.transform = was;
         CGPoint c = CGPointMake(card.center.x + t.x, card.center.y + t.y), mid = CGPointMake(CGRectGetMidX(dropped), CGRectGetMidY(dropped)), at = CGPointZero;
+        if (DMSMTileLetGo(card, w, g, droppedOnScreen, c)) return;   // (572: let go at the screen's edge, or out of a tile)
         BOOL snapped = DMSMSnapMoveTarget(w, card, t, &at);   // (1.7.3 item 3: let go, it lines up with what is near -- 16, 17 and 18 alike)
         {
             CGSize ss = scn.bounds.size;
@@ -901,7 +972,11 @@ static void DMSMBarsForEnvironment(long long mode) {
         }
         return;
     }
-    for (UIView *bar in gSMBars.allObjects) if (bar.alpha < 1.0 && ![objc_getAssociatedObject(bar, &kSMBarFadingKey) boolValue]) bar.alpha = 1.0;
+    for (DMSMTitleBar *bar in gSMBars.allObjects) {
+        if (bar.alpha >= 1.0 || [objc_getAssociatedObject(bar, &kSMBarFadingKey) boolValue]) continue;
+        if (bar.key.length && gSMGrowing[bar.key].superview) continue;   // (its window grows out of the Dock: held out of sight until the picture is there, DMSMGrowWatch)
+        bar.alpha = 1.0;
+    }
 }
 #if DEBUG
 static void DMSMDebugPtrState(void) {
@@ -1576,6 +1651,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMChrome(UIView *card) {
     if (!CGRectEqualToRect(bar.frame, f)) bar.frame = f;
     DMSMChromeOnTop(card, bar);   // (the bar and the grips over SpringBoard's own views of the card: it puts its content back on top, above)
     if (!wasShown || bundleChanged) [bar dm_updateLights];
+    if (!wasShown && gSMGrowing.count) DMSMHoldGrowingCard(card);   // (a bar made or shown just now)
 }
 // 1.8.8.4 (engine parity, item 5): our title bars with the menu bar that hides itself, as Aerial's, Zetsu's and MilkyWay4's (the window stays, its title
 // bar slides with the bar).

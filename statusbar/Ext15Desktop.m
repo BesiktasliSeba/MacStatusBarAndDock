@@ -1,5 +1,5 @@
 // Ext15Desktop.m -- the Mac desktop on an external display for iPadOS 15 (Settings > Displays > Use As > Extended Display, pref
-// extendDisplay15: experimental, OFF by default; iPadOS 15 with the Aerial window engine only; common/ext15.mk is its build switch).
+// extendDisplay15: experimental, OFF by default; iPadOS 15 with the Aerial or Zetsu window engine only; common/ext15.mk is its build switch).
 // Test triggers (ext15_<cmd>, MSBExt15Command): debug builds only.
 // Inert until the switch is on: MSBExt15Init only registers for the switch's change note and a display's arrival; the SpringBoard hooks of this
 // file go in the first time the switch is found on (XExt15Arm), and the call sites in the other units ask gMSBExt15Armed (DM_EXT15, Ext15Desktop.h)
@@ -18,8 +18,9 @@
 #import <unistd.h>
 #include <sys/clonefile.h>
 #import <ImageIO/ImageIO.h>
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
-#include "../common/Ext15Engine.h"   // (the window engine word Settings reads: this desktop runs only with Aerial)
+#include "../common/Ext15Engine.h"   // (the window engine word Settings reads: this desktop runs only with Aerial or Zetsu)
 #include "../common/DesktopWallpaper.h"   // (Settings > Desktop > Desktop Picture: its preference keys, allowed places and Fill Screen rule)
 #include "../common/FocusLock.h"   // (SpringBoard takes the hardware keys while the overview or a panel of ours is open on the display)
 #include "../common/AppBridgeRoute.h"   // (a file dropped on an app's window here: the same scene action as a drop from Finder)
@@ -32,6 +33,7 @@
 #include "../common/DockBounce.h"   // (an app's icon bounces while it opens: when that ends)
 #include "../common/TVRotation.h"
 #include "../common/TVDesktopScale.h"   // (Larger Text ... More Space: the desktop's width in points)
+#include "../common/BarStatusIcon.h"   // (which views in the bar are status icons)
 #include "../common/WindowSize.h"   // (a window that opens moves on off the others: the engines' one rule)
 #import "../common/TVDesks.h"          // (the display's own desktops: Ext15Desks.h)
 #import "../common/TVWindowRecords.h"   // (how the windows stand: one list for a rebuild, the display connected again and a respring)
@@ -42,6 +44,9 @@
 #include "../common/MacResizeCursor.h"    // (macOS's resize pointers: the glyphs the iPad's Mac pointer has)
 #include "../common/TVWindowEdges.h"      // (a window dragged by its edges and corners)
 #include "WindowMinSize.h"                // (the smallest a window may be, as on the iPad)
+#include "WindowKeysRule.h"               // (what a tile is: MSBDWinIsTileName)
+#import "MSBDGenie.h"                     // (Minimize All Windows: the Scale Effect, as on the iPad)
+#import "MSBDTilePlace.h"                 // (Drag Windows to Screen Edges to Tile: the place of a window let go at an edge)
 
 #if !DEBUG
 // (release builds have no test triggers -- MSBExt15Command is not compiled -- and no log, so the helpers only they use are left out by the compiler)
@@ -1062,6 +1067,7 @@ static void XCursorHover(CGPoint p) {
 #define XDOCK_PAD  10.0
 #define XDOCK_GAP  10.0   // (between two icons)
 static MSBDDockWaveHover gDockWave;   // (one cursor, one TV Dock: kept over a rebuild of the Dock, let go with the desktop)
+static MSBDDockWaveEnds gDockWaveEnds;   // (1.9.5.2: how far this Dock's bar can go out on each side)
 static CADisplayLink *gDockLink; static double gDockLinkLast;
 static const void *kXDockDotKey = &kXDockDotKey;     // (on an icon: its running dot)
 static const void *kXDockLineKey = &kXDockLineKey;   // (on a view of the icons' layer: it is a divider)
@@ -1087,7 +1093,7 @@ static void XDockWaveApply(UIView *dock) {   // the wave as it is now on that Do
     double restW = icons.bounds.size.width;
     double roomL = MAX(0.0, -CGRectGetMinX(tv) - 2.0), roomR = MAX(0.0, CGRectGetMaxX(tv) - restW - 2.0);
     MSBDDockWave wv;
-    MSBDDockWaveSolve(n, restX, w, h, gDockWave.smooth, XDockMagnification(), gDockWave.influence, MSBD_DOCK_WAVE_RANGE, roomL, roomR, &wv);
+    MSBDDockWaveSolve(n, restX, w, h, gDockWave.smooth, XDockMagnification(), gDockWave.influence, MSBD_DOCK_WAVE_RANGE, roomL, roomR, &gDockWaveEnds, &wv);
     BOOL on = gDockWave.influence > 0.0 && wv.n > 0;
     BOOL animWas = [UIView areAnimationsEnabled];   // (as performWithoutAnimation: does; a block cannot take the arrays above -- Dock.x -dm_apply)
     [UIView setAnimationsEnabled:NO];
@@ -1338,7 +1344,7 @@ static void XFinderFromTV(void) {
 void MSBExt15OwnWindowShown(NSString *appName) {
     if (!gOnTV || CACurrentMediaTime() - gTVMenuClickAt > 1.5) return;
     gTVMenuClickAt = 0;
-    XHintOnTV([NSString stringWithFormat:@"%@ opens on the iPad", appName.length ? appName : @"Finder"]);
+    XHintOnTV([NSString stringWithFormat:@"%@ opens on the iPad", MSBDShownOwnApp(appName.length ? appName : @"Finder")]);
 }
 static void XHintOnTV(NSString *text) {   // (a line above the TV's Dock, 1.6 s: never a silent click)
     if (!gTVRoot) return;
@@ -1523,8 +1529,10 @@ static void XMoveToTVWhenUp(NSString *bundle, int tries);
 BOOL MSBExt15DesktopUp(void);
 BOOL MSBExt15DesktopUp(void) { return gTVWindow != nil && gTVDock != nil; }
 void MSBExt15AfterTVMenuOpen(NSString *bundle);
+BOOL MSBExt15TVMenuChosen(void) { return gTVWindow && CACurrentMediaTime() - gTVMenuClickAt <= 1.5; }
+void MSBExt15TVMenuChoose(void) { gTVMenuClickAt = CACurrentMediaTime(); }   // (an open kept since that click runs now: MSBDOpenLater)
 void MSBExt15AfterTVMenuOpen(NSString *bundle) {
-    if (!gTVWindow || !bundle.length || CACurrentMediaTime() - gTVMenuClickAt > 1.5) return;
+    if (!bundle.length || !MSBExt15TVMenuChosen()) return;
     gTVMenuClickAt = 0;
     XL(@"[ext15] %@ opened from a menu on the TV: it goes to the TV once it is up", bundle);
     XMoveToTVWhenUp(bundle, 0);
@@ -1544,8 +1552,15 @@ static void XMoveToTVWhenUp(NSString *bundle, int tries) {
     });
 }
 static void XDockBounceStart(NSString *bundle);   // (with the TV Dock below)
+MSBD_INTERNAL void MSBDWin_DMQuitOpenedAgain(NSString *bundleID);                // MSBDForceQuit.x
+MSBD_INTERNAL BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open);   // MSBDSystemUtilities.m
+MSBD_INTERNAL BOOL MSBDMemoryLaunchWaits(NSString *bid);
 static void XTVAddFwd(NSString *bundle) {
     double sc = XTVScale();
+    // (clicked in the Dock here while the app's quit still ends: kept until that is over, as an icon's tap on the iPad. And the suspended launch below
+    //  is no transition that names the app, so its quit is said to be over here: DMQuitOpenedAgain)
+    if (MSBDMemoryHoldLaunch(bundle, ^{ XTVAddFwd(bundle); })) return;
+    MSBDWin_DMQuitOpenedAgain(bundle);
     if (XTVBringBack(bundle)) return;
     if (XSceneQuiet(bundle)) { XTVAdd(bundle, sc); if (XTVTookItsWindow(bundle)) MSBExt15IPadHome(bundle); return; }
     BOOL coming = gTVComing[bundle] != nil;
@@ -1853,7 +1868,8 @@ static void XIconSpread(int n, const double *nearEdge, const double *farEdge, co
 static void XBarMove(UIView *v, CGFloat by);
 void MSBExt15SpreadIcons(UIView *icons, CGFloat gap, BOOL rtl) {
     NSMutableArray<UIView *> *vs = [NSMutableArray array];
-    for (UIView *v in icons.subviews) if (!v.hidden && v.alpha >= 0.05 && v.bounds.size.width >= 1 && vs.count < 24) [vs addObject:v];
+    Protocol *item = MSBDBarItemProtocolIn(icons);   // (icons only, not the pointer's light and its helpers: BarStatusIcon.h)
+    for (UIView *v in icons.subviews) if (MSBDBarIconShown(v, item) && vs.count < 24) [vs addObject:v];
     [vs sortUsingComparator:^NSComparisonResult(UIView *a, UIView *b) { double d = rtl ? a.center.x - b.center.x : b.center.x - a.center.x; return d < 0 ? NSOrderedAscending : d > 0 ? NSOrderedDescending : NSOrderedSame; }];
     double nearEdge[24], farEdge[24], move[24]; BOOL with[24];
     for (NSUInteger i = 0; i < vs.count; i++) {   // (from the centre and the size: a move of ours from the last layout does not count)
@@ -2112,10 +2128,9 @@ static BOOL XTouchIsPointer(UITouch *t) {
     return [t respondsToSelector:s] && ((BOOL (*)(id, SEL))objc_msgSend)(t, s);
 }
 // The press that is down ends without a click: the pointer leaves the display, or the shield is made anew.
-static BOOL XFileDragActiveFwd(void);
 static void XPressDrop(void) {
     BOOL begun = gPress.begun; gPress = (XPress){NO, NO, NO};
-    if (!begun || XFileDragActiveFwd()) return;
+    if (!begun) return;   // (a file carried out of the Downloads stack too: left as it was, it stayed on the cursor, the desktops and the Mac Switcher there did nothing, and the next drag gave it to an app; 660)
     CGFloat toDesktop = XPointerGain() / XTVScale();
     gPressCancelled = YES; XDragMove(CGPointMake(gPressMoved.x * toDesktop, gPressMoved.y * toDesktop), YES); gPressCancelled = NO;
 }
@@ -2351,6 +2366,9 @@ static void XLeaveTV(double xFraction) {   // (-1: pointeruid has it on the iPad
     XL(@"[ext15] pointer stay on the TV: %.1f s, %d move events, %d recentres sent (%d seen landing, %d more not sent while one was on its way), %d hard pushes at the bottom edge",
        CACurrentMediaTime() - gVisitT0, gVisitEvents, gVisitWarps, gVisitBridged, gVisitNotSent, gVisitHard);
     XPressDrop();
+    // (its Spotlight goes with the pointer, as at a lock: it holds SpringBoard's keyboard focus, and what was typed on the iPad afterwards went into its
+    //  field, Return opening an app on the display, until Esc; 660)
+    if ([objc_getAssociatedObject(gTVPanel, @selector(description)) isEqual:@"spotlight"]) XClosePanel(@"the pointer leaves the display");
     gOnTV = NO; gLeftAt = CACurrentMediaTime();
     XHoverOver(nil);
     gShield.hidden = YES; gShield = nil;
@@ -3341,7 +3359,7 @@ BOOL MSBExt15HasIPadWindow(NSString *bundle);   // (StatusBar.x: the app has a w
 @property (nonatomic) int awayTries;        // its window is put away and its scene was sent to the background this many times without staying there (XTVAwayAgain)
 @property (nonatomic) int emptyTicks;       // an app's own TV scene: how many 1 s readings in a row found nothing in it (XOwnTVSceneEmptyTicks)
 @property (nonatomic) CGRect unzoomedBox;   // green light: the frame to go back to (CGRectZero = not zoomed)
-@property (nonatomic) CGRect tileFrom, tileAt;   // the window keys: where the window was before they tiled it, and the tile (MSBExt15KeyPlace)
+@property (nonatomic) CGRect tiledBox, untiledBox;   // a half, a quarter or Fill (the Window menu, a drag to an edge, the window keys) put the window at tiledBox from untiledBox: dragged away, or with Return to Previous Size, it gets that back (CGRectZero: nothing kept)
 @property (nonatomic) CGRect filledBox, backBox;   // Fill or Zoom put the window at filledBox from backBox: a second double-click goes back there (CGRectZero: nothing kept)
 @property (nonatomic) BOOL fullScreen;      // a full-screen-only app (UIRequiresFullScreen, games) filling the whole TV (no title strip / lights)   // the app's OWN external-display scene shown in a box (tvext_): never re-configured by us
 @end
@@ -3395,6 +3413,7 @@ static void XBoxLooksFollow(void) {   // (from the 1 s watch: Light / Dark switc
     for (NSString *b in gTVApps) XBoxLook(gTVApps[b].box, gTVApps[b].fullScreen);
 }
 static BOOL gExt15Updating;   // our own scene updates pass the TV-geometry guard below
+BOOL MSBExt15Updating(void) { return gExt15Updating; }   // (and Zetsu's frame rule, DMZetsuFlexSettings)
 static CFTimeInterval gCycleUntil;   // XCycleApp: the guard stands aside (the app must really go to the background once)
 // One scene's settings changed. A scene that is gone or no longer valid is left alone, and an exception from FrontBoard (a scene that died
 // between the check and the call, a settings object without one of the setters) ends here: every caller is in the middle of moving a window
@@ -4378,7 +4397,7 @@ static void XFileDragMove(BOOL end) {
     if (!end) { if (bundle && XFDStage(bundle)) XFDSend(bundle, sp, 6); else { gFDProposal = -1; } XFDSetBadge(bundle ? gFDProposal : -1); return; }
     // released
     NSString *path = gFDName; UIView *tile = gFDTile; gFDTile = nil; gFDBadge = nil; gFileDrag = NO;
-    if (bundle && gFDProposal >= 2) {
+    if (bundle && gFDProposal >= 2 && !gPressCancelled) {   // (cut short -- the pointer taken back, a lock --: nothing was let go)
         MSBExt15TVApp *app = gTVApps[bundle];
         if (app) { XBoxToFront(app.box); XFocusScene(app.scene, @"MSBExt15TVDrop"); }
         XFDSend(bundle, sp, 7);
@@ -4548,6 +4567,39 @@ static CGRect XTVSnapped(UIView *moved, CGRect f, unsigned how) {   // (how: the
     CGRect to = XRectTimes(MSBExt15SnapFrame(who, XRectTimes(f, 1 / k), how, others, n, XRectTimes(XTVDesktopArea(), 1 / k)), k);
     return CGRectMake(round(to.origin.x), round(to.origin.y), to.size.width, to.size.height);   // (whole pixels, as every place of a window there)
 }
+// Settings > Windows & Multitasking > Drag Windows to Screen Edges to Tile, on this desktop (FB05 part B, 572): the iPad's rule
+// (MSBDTilePlace.h) in the display's points, for the cursor, asked where a window is let go. YES: the window has gone into its place, or got its size from
+// before a tile back.
+static CGRect XTVSlot(NSString *name); static void XTVMoveBox(MSBExt15TVApp *app, CGRect target);
+static void XTVTileNote(MSBExt15TVApp *app, NSString *name, CGRect from, CGRect to); static BOOL XTVNear(CGRect a, CGRect b, CGFloat d);
+__attribute__((noinline)) static BOOL XTVTileLetGo(void) {
+    UIView *box = gMoveBox;
+    MSBExt15TVApp *app = nil; for (NSString *b in gTVApps) if (gTVApps[b].box == box) app = gTVApps[b];
+    if (!app || !gTVRoot.window || app.fullScreen || !MSBDTileOn()) return NO;
+    CGFloat k = XTVScale(); CGRect a = XTVDesktopArea(); CGSize r = gTVRoot.bounds.size;
+    CGRect from = (CGRect){gMoveOrigin, box.frame.size};
+    NSString *name = MSBDTileNameAt(CGPointMake(gTVCursorPos.x / k, gTVCursorPos.y / k), (MSBDTileDesk){ .width = r.width / k, .height = r.height / k, .top = CGRectGetMinY(a) / k, .bottom = CGRectGetMaxY(a) / k, .bar = CGRectGetMinY(a) / k,
+        .noLeft = gCarrySide == MSBDCrossRight, .noRight = gCarrySide == MSBDCrossLeft });   // (the side that leads to the iPad: the window goes over there)
+    CGRect to = name ? XTVSlot(name) : CGRectNull;
+    if (!CGRectIsNull(to)) {
+        XTVTileNote(app, name, from, to);
+        app.unzoomedBox = CGRectZero; app.backBox = app.filledBox = CGRectZero;
+        BOOL fills = [name isEqualToString:@"fill"];
+        XTVMoveBox(app, to);
+        if (fills) { app.backBox = app.untiledBox; app.filledBox = box.frame; }   // (a double-click on its title strip goes back, as out of the Window menu's Fill)
+        XL(@"[ext15] a TV window let go at the edge: %@, box %@", name, NSStringFromCGRect(box.frame));
+        return YES;
+    }
+    CGRect was = app.untiledBox;
+    BOOL tiled = !CGRectIsEmpty(was) && XTVNear(from, app.tiledBox, 2 * k);
+    if (!tiled || hypot(box.frame.origin.x - from.origin.x, box.frame.origin.y - from.origin.y) <= kMSBDTileAwayBy * k) return NO;
+    double x = box.frame.origin.x;
+    MSBDTileAway(box.frame.origin.x, box.frame.size.width, gTVCursorPos.x, was.size.width, &x);
+    XTVForgetBack(box); app.untiledBox = app.tiledBox = CGRectZero;
+    XTVMoveBox(app, XTVSnapped(box, CGRectMake(x, box.frame.origin.y, was.size.width, was.size.height), 15));
+    XL(@"[ext15] a TV window dragged out of its tile: its size from before, box %@", NSStringFromCGRect(box.frame));
+    return YES;
+}
 static BOOL XBoxDragMove(CGPoint translation, BOOL end) {   // (translation: since the press, in the desktop's points)
     if (gResizeApp) {   // the box follows live, the app's picture filling it, as on the iPad; the app gets its new size when the drag ends (it lays itself out once)
         CGFloat k = XTVScale(), title = kXTVTitle * k;
@@ -4576,6 +4628,7 @@ static BOOL XBoxDragMove(CGPoint translation, BOOL end) {   // (translation: sin
         f.origin.y = MAX(XTVBarHeight() * k, MIN(r.size.height - 40 * k, f.origin.y));   // (title strip stays reachable: below the menu bar, above the bottom)
         f.origin.x = MAX(-f.size.width + 80 * k, MIN(r.size.width - 80 * k, f.origin.x));
         gMoveBox.frame = f;
+        if (end && !gPressCancelled && !gCarryAway && hypot(translation.x, translation.y) > kMSBDTileAwayBy && XTVTileLetGo()) { gMoveBox = nil; return YES; }   // (572: let go at an edge, or out of a tile; not one that goes over to the iPad)
         double now = CACurrentMediaTime(), vx = 0, vy = 0;   // (the hand's speed as it lets go goes on in what follows)
         if (!end) MSBDHandAt(&gMoveHand, now, f.origin.x, f.origin.y); else MSBDHandSpeed(&gMoveHand, now, &vx, &vy);
         CGRect snapped = end ? XTVSnapped(gMoveBox, f, 15) : f;
@@ -4607,7 +4660,7 @@ static void XDragMove(CGPoint translation, BOOL end) {
     if (gSysDrag) {
         CGFloat k = gSysDragMenu ? 1 : XTVScale();   // (the menus' window has the desktop's own points, the TV's window its pixels)
         CGPoint p = CGPointMake(gSysDragStart.x + translation.x * k, gSysDragStart.y + translation.y * k);
-        XSBTouch(gSysDragMenu ?: gTVWindow, p, end ? UITouchPhaseEnded : UITouchPhaseMoved);
+        XSBTouch(gSysDragMenu ?: gTVWindow, p, !end ? UITouchPhaseMoved : gPressCancelled ? UITouchPhaseCancelled : UITouchPhaseEnded);   // (cut short, by a lock say: nothing was let go)
         if (end) { gSysDrag = NO; gSysDragMenu = nil; gTVMenuClickAt = CACurrentMediaTime(); }
         return;
     }
@@ -4651,22 +4704,35 @@ static CGPoint XEdgeKept(CGRect asked, CGSize size, CGRect area, CGFloat near) {
     if (asked.origin.y > area.origin.y + near && fabs(CGRectGetMaxY(asked) - CGRectGetMaxY(area)) <= near) at.y = CGRectGetMaxY(asked) - size.height;
     return at;
 }
+// The box a window gets for a frame asked for: its app's size goes in whole video pixels, one with a display scene of its own keeps its shape. (scene: the
+// app's size in points then.) What is shown at the screen's edge while a window is dragged there is this, so the window lands on it to the pixel.
+static CGRect XTVBoxFor(MSBExt15TVApp *app, CGRect target, CGSize *scene) {
+    CGFloat k = XAppScale(app), title = app.fullScreen ? 0 : kXTVTitle * k;
+    if (app.external) {
+        CGSize sf = [XCall(app.presenter, @"presentationView") bounds].size;
+        target.size.height = round(sf.height * (target.size.width / MAX(1, sf.width))) + title;
+        return target;
+    }
+    CGSize s = CGSizeMake(round(target.size.width / k), round((target.size.height - title) / k));
+    if (!app.fullScreen) s = XSnapSceneSize(s);   // (whole-pixel video frames)
+    CGSize size = CGSizeMake(s.width * k, s.height * k + title);
+    if (!app.fullScreen) target.origin = XEdgeKept(target, size, XTVDesktopArea(), k);
+    if (scene) *scene = s;
+    return CGRectMake(round(target.origin.x), round(target.origin.y), size.width, size.height);   // (whole pixels: text and hairlines stay sharp)
+}
 static void XTVSetBoxFrame(MSBExt15TVApp *app, CGRect target) {
     CGFloat k = XAppScale(app), title = app.fullScreen ? 0 : kXTVTitle * k;
     UIView *box = app.box, *pv = XCall(app.presenter, @"presentationView");
     UIView *t = box.subviews.firstObject;
     if (app.external) {   // (keep the scene's aspect: the box follows the scene's shape)
         CGSize sf = pv.bounds.size; CGFloat sc = target.size.width / MAX(1, sf.width);
-        target.size.height = round(sf.height * sc) + title;
+        target = XTVBoxFor(app, target, NULL);
         box.frame = target; if ([t isKindOfClass:[UILabel class]]) t.frame = CGRectMake(0, 0, target.size.width, title);
         pv.transform = CGAffineTransformMakeScale(sc, sc); pv.center = CGPointMake(target.size.width / 2, title + sf.height * sc / 2);
         return;
     }
-    CGSize scene = app.fullScreen ? CGSizeMake(round(target.size.width / k), round((target.size.height - title) / k))
-                                  : XSnapSceneSize(CGSizeMake(round(target.size.width / k), round((target.size.height - title) / k)));   // (whole-pixel video frames)
-    CGSize size = CGSizeMake(scene.width * k, scene.height * k + title);
-    if (!app.fullScreen) target.origin = XEdgeKept(target, size, XTVDesktopArea(), k);
-    target = CGRectMake(round(target.origin.x), round(target.origin.y), size.width, size.height);   // (whole pixels: text and hairlines stay sharp)
+    CGSize scene = CGSizeZero;
+    target = XTVBoxFor(app, target, &scene);
     box.frame = target;
     if ([t isKindOfClass:[UILabel class]]) t.frame = CGRectMake(0, 0, target.size.width, title);
     app.tvFrame = CGRectMake(0, 0, scene.width, scene.height);
@@ -4688,6 +4754,14 @@ static BOOL XTVNear(CGRect a, CGRect b, CGFloat d) {
 static BOOL XTVBackHolds(MSBExt15TVApp *app) { return MSBDTitleRecordHolds(!CGRectIsEmpty(app.backBox), XTVNear(app.box.frame, app.filledBox, 2 * XTVScale())); }
 static void XTVForgetBack(UIView *box) {   // (moved or resized by hand: the frame from before is older than that)
     for (NSString *b in gTVApps) if (gTVApps[b].box == box) { gTVApps[b].backBox = CGRectZero; gTVApps[b].filledBox = CGRectZero; }
+}
+// A half, a quarter or Fill takes the window (from: where it stood before): kept, so that it can get that size back when it is dragged away. Out of one
+// tile into another keeps the first; any other place forgets it.
+static void XTVTileNote(MSBExt15TVApp *app, NSString *name, CGRect from, CGRect to) {
+    BOOL in = !CGRectIsEmpty(app.untiledBox) && XTVNear(from, app.tiledBox, 2 * XTVScale());
+    if (!MSBDWinIsTileName(name.UTF8String)) { app.untiledBox = app.tiledBox = CGRectZero; return; }
+    if (!in) app.untiledBox = from;
+    app.tiledBox = XTVBoxFor(app, to, NULL);
 }
 // Green = NATIVE full screen on the TV (owner 29 Sep, our standard on every engine): the app fills the whole TV (its title strip and lights go,
 // the menu bar and Dock hide and come back at the edges, the bar's lights act on it); green again -- in the bar -- puts it back at its old size
@@ -4743,7 +4817,11 @@ void MSBExt15TVWindowAction(NSString *what);
 void MSBExt15TVWindowAction(NSString *what) {   // the TV bar's Window menu (StatusBar.x DMOpenWindowMenu)
     XOverviewEnd(@"a window action", NO);
     if ([what isEqualToString:@"minall"]) {   // (Minimize All Windows: every window of the TV's, whichever is active)
-        for (NSString *b in XTVKeysBackToFront()) if (!gTVApps[b].box.hidden && !gTVApps[b].minimized && !gTVApps[b].leaving) XAnimateMinimize(gTVApps[b].box, b, NO);
+        NSMutableArray<NSString *> *all = [NSMutableArray array];
+        for (NSString *b in XTVKeysBackToFront()) if (!gTVApps[b].box.hidden && !gTVApps[b].minimized && !gTVApps[b].leaving) [all addObject:b];
+        if (all.count > 1) MSBDGenieRest(YES);   // (several at once go with the Scale Effect, as on the iPad)
+        for (NSString *b in all) XAnimateMinimize(gTVApps[b].box, b, NO);
+        if (all.count > 1) MSBDGenieRest(NO);
         XL(@"[ext15] Window menu (TV): all windows minimized"); return; }
     MSBExt15TVApp *app = gTVActiveBundle ? gTVApps[gTVActiveBundle] : nil;
     NSString *bundle = gTVActiveBundle;
@@ -4764,6 +4842,7 @@ void MSBExt15TVWindowAction(NSString *what) {   // the TV bar's Window menu (Sta
     else if ([what isEqualToString:@"fill"]) target = a;
     else { target = XTVSlot(what); if (CGRectIsNull(target)) { XL(@"[ext15] Window menu (TV) %@: no such layout", what); return; } }   // (every other layout: the iPad's own frames)
     app.unzoomedBox = CGRectZero;
+    XTVTileNote(app, fills && !zooms ? @"fill" : what, f, target);   // (572: dragged away, a tiled window gets its size from before back)
     BOOL atIt = XTVNear(f, target, 9 * XTVScale());   // (there already -- its size may be up to 8 pt off, XSnapSceneSize --: the frame from before, if any, stays)
     int record = MSBDTitleRecordOnPlace(true, fills, atIt);
     if (record == kMSBDTitleRecordTake) app.backBox = f; else if (record == kMSBDTitleRecordDrop) app.backBox = CGRectZero;
@@ -4804,8 +4883,8 @@ BOOL MSBExt15KeyPlace(NSArray<NSString *> *slots, BOOL back, NSString *why) {
     if (key.external || key.fullScreen || key.leaving || key.box.hidden) { XL(@"[ext15] %@: %@ fills the TV or is away: nothing to place", why, b); return YES; }
     CGFloat near = 2 * XTVScale();
     if (back) {
-        CGRect from = key.tileFrom; BOOL tiled = !CGRectIsEmpty(from) && XTVNear(key.box.frame, key.tileAt, near);   // (moved by hand since: no way back, as on the iPad)
-        key.tileFrom = key.tileAt = CGRectZero;
+        CGRect from = key.untiledBox; BOOL tiled = !CGRectIsEmpty(from) && XTVNear(key.box.frame, key.tiledBox, near);   // (moved by hand since: no way back, as on the iPad)
+        key.untiledBox = key.tiledBox = CGRectZero;
         if (tiled) XTVMoveBox(key, from);
         XL(@"[ext15] %@: %@ %@", why, b, tiled ? @"back to its size before the tile" : @"has no size from before a tile"); return YES;
     }
@@ -4817,11 +4896,11 @@ BOOL MSBExt15KeyPlace(NSArray<NSString *> *slots, BOOL back, NSString *why) {
     for (NSUInteger i = 0; i < MIN(slots.count, wins.count); i++) {
         MSBExt15TVApp *a = wins[i]; CGRect now = a.box.frame, f = XTVKeySlot(slots[i], now);
         if (CGRectIsNull(f)) continue;
-        if ([slots[i] isEqualToString:@"center"]) a.tileFrom = CGRectZero;
-        else if (CGRectIsEmpty(a.tileFrom) || !XTVNear(now, a.tileAt, near)) a.tileFrom = now;
+        if ([slots[i] isEqualToString:@"center"]) a.untiledBox = CGRectZero;
+        else if (CGRectIsEmpty(a.untiledBox) || !XTVNear(now, a.tiledBox, near)) a.untiledBox = now;
         a.unzoomedBox = CGRectZero; XTVForgetBack(a.box);
         XTVMoveBox(a, f);
-        a.tileAt = CGRectIsEmpty(a.tileFrom) ? CGRectZero : a.box.frame;
+        a.tiledBox = CGRectIsEmpty(a.untiledBox) ? CGRectZero : a.box.frame;
     }
     XBoxToFront(key.box);
     XL(@"[ext15] %@: %@ placed on the TV (%@)", why, b, [slots componentsJoinedByString:@", "]);
@@ -5189,7 +5268,7 @@ int MSBExt15OpenRoute(NSString *bundle, NSString *origin, BOOL hasWindow, BOOL w
     if (!MSBExt15DesktopUp() || !bundle.length || gTVLocked) return 0;
     if (gTVApps[bundle] && XTVGoneNow(@"an open request for an app on it")) return 0;
     XTVDropStale(bundle, @"open request");   // (its process has ended: a new start, not a window to bring forward)
-    MSBExt15TVApp *t = gTVApps[bundle], *o = origin.length ? gTVApps[origin] : nil;
+    MSBExt15TVApp *t = MSBDMemoryLaunchWaits(bundle) ? nil : gTVApps[bundle], *o = origin.length ? gTVApps[origin] : nil;   // (nor one whose quit still ends)
     return XTVOpenRoute(YES, t && !t.external, o && !o.box.hidden, o.external, hasWindow, windowable);
 }
 // The open itself (route 1 and 2; route 0: SpringBoard's own open goes on after this), and the opener's leave.
@@ -6699,13 +6778,13 @@ static void XExt15Arm(BOOL on) {
     gMSBExt15Armed = on || gTVWindow != nil || gTVApps.count > 0;
     gMSBDDeskOn = gMSBExt15Armed && !XDeskSkipped() ? &kExt15Desk : NULL;
 }
-// The TV desktop needs the Aerial window engine: its windows are hidden from and brought back to the iPad through Aerial's stages
-// (StatusBar.x MSBExt15StageMinimize, DMStageForBundle), and nothing of it was ever run with MilkyWay, Zetsu, Stage Manager's engine or with
-// windowing off. With any of those the switch counts as off: nothing of this file is armed, hooked or shown (Settings shows the switch
-// disabled, with a line saying so: the engine word below, read by MSBRootListController.m). Pure (tools/test-ext15r3.sh).
-int MSBExt15EngineState(void);   // (StatusBar.x) 1 = Aerial is the active engine, 0 = another engine or windowing off, 2 = not decided yet
+// The TV desktop needs the Aerial or the Zetsu window engine (Zetsu since 1.9.5.2): an app's iPad window is hidden and brought back as our own minimize
+// does it (StatusBar.x MSBExt15StageMinimize, DMStageForBundle), one code for both; nothing of it was ever run with MilkyWay4 or with windowing off.
+// With any of those the switch counts as off: nothing of this file is armed, hooked or shown (Settings shows the switch disabled, with a line
+// saying so: the engine word below, read by MSBDisplaysController.m). Pure (tools/test-ext15r3.sh).
+int MSBExt15EngineState(void);   // (StatusBar.x) 1 = Aerial or Zetsu is the active engine, 0 = another engine or windowing off, 2 = not decided yet
 static BOOL XExt15Allowed(BOOL switchOn, int engineState) { return switchOn && engineState == 1; }
-static void XPublishEngine(int engineState) {   // (the word Settings reads: 1 = Aerial, 2 = not Aerial, 0 = not known)
+static void XPublishEngine(int engineState) {   // (the word Settings reads: 1 = Aerial or Zetsu, 2 = neither, 0 = not known)
     static int tok = 0; if (!tok) notify_register_check(MSBD_EXT15_ENGINE_WORD, &tok);
     uint64_t want = MSBDExt15EngineWord(engineState), cur = 0;
     if (!tok || (notify_get_state(tok, &cur) == NOTIFY_STATUS_OK && cur == want)) return;
@@ -6722,7 +6801,7 @@ static void XAutoDesktop(NSString *why) {
         static BOOL waiting; if (!waiting) { waiting = YES;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ waiting = NO; XAutoDesktop(@"the window engine is decided"); }); }
     } else if (switchOn && !pref) {
-        static BOOL said; if (!said) { said = YES; XL(@"[ext15] the switch is on, but the Aerial window engine is not the active one: the TV desktop stays off (%@)", why); }
+        static BOOL said; if (!said) { said = YES; XL(@"[ext15] the switch is on, but neither Aerial nor Zetsu is the active window engine: the TV desktop stays off (%@)", why); }
     }
     XExt15Arm(pref);
     if (pref) XWatchDisplayMonitor();   // (before the first desktop: a TV plugged in later is heard from the monitor too)

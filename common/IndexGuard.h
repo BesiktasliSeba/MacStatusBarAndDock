@@ -25,7 +25,7 @@
 #define MSBD_INDEX_SEARCH_TEXT "Show Tweak Settings in Search is off because Settings kept quitting unexpectedly while it looked them up. You can turn it on again."
 #define MSBD_INDEX_SPOT_TEXT   "Tweak Settings Pages is off because Settings kept quitting unexpectedly while it looked them up. You can turn it on again."
 #define MSBD_INDEX_OWN_TEXT    "MacStatusBar&Dock's own settings are not found at the moment because Settings kept quitting unexpectedly while it looked them up. To try again, turn Search Field in Settings off and on."
-#define MSBD_INDEX_PAGE_NOTE   "com.besiktasliseba.macstatusbar.spotlight.guard"   // (MSBD_SPOT_GUARD_NOTIFY, SpotlightGuard.h: an open Status Bar page follows)
+#define MSBD_INDEX_PAGE_NOTE   "com.besiktasliseba.macstatusbar.spotlight.guard"   // (MSBD_SPOT_GUARD_NOTIFY, SpotlightGuard.h: an open Status Bar page follows, and an open General page)
 enum { kMSBDIndexSearch = 1, kMSBDIndexSpotlight = 2 };
 
 static const double kMSBDIndexReportBy = 8.0;   // (seconds after a start: the report of the crash before it is there by then, as at CrashGuard.h's look)

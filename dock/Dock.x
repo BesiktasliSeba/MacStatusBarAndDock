@@ -17,6 +17,7 @@
 #import <unistd.h>
 #import <sys/stat.h>
 #import <notify.h>
+#include <os/log.h>
 #import <dlfcn.h>   // (1.7.3: MacStatusBar's Activity Monitor in the Dock, MSBDActMonDockRemove)
 #include "../common/DockSide.h"   // (Settings > Dock > Position, 1.8.2: the rules of the Dock at a screen side)
 #include "../common/DockBounce.h"   // (Settings > Dock > Animate Opening Applications, 1.8.4 item 2: the bounce's rules -- Bounce.m draws it)
@@ -2027,6 +2028,7 @@ static double gWavePicW[MSBD_DOCK_WAVE_MAX], gWavePicH[MSBD_DOCK_WAVE_MAX];
 static CGAffineTransform gWaveToSuper[MSBD_DOCK_WAVE_MAX];
 static double gWaveRoomL = INFINITY, gWaveRoomR = INFINITY;   // (the room up to the screen's edges along the Dock, less 2 pt)
 static BOOL gWaveMoved = NO;   // (the dividers carry a move of ours)
+static MSBDDockWaveEnds gWaveEnds;   // (1.9.5.2: how far this Dock's background can go out on each side: worked out again only when the Dock is another)
 
 // With each new icon list (gIcons): every item's picture size (h: twice its bottom below the item's centre) where it rests, the platter -> superview map
 // of a move, and the room to the screen's edges (the Dock's window is its screen's; converted, the room runs along the Dock in a side Dock too).
@@ -2224,6 +2226,18 @@ static BOOL DMDockHoverHold(UIView *platter, UIGestureRecognizer *g) {
 void DMDockHoverReapply(void) {
     UIView *pl = gLinkPlatter;
     if (gHovering && !gLink && pl.window) [(SBFloatingDockPlatterView *)pl dm_startLink];
+}
+// The pointer goes from one display's Dock to another's (1.9.5.2): there is one wave and one frame clock for all of them, so the Dock it left goes back to
+// rest at once and the new one starts from nothing. Before, the clock still easing the first one out kept it: that Dock came up again under a pointer that
+// was on the other, stayed magnified there, and the one pointed at never was.
+static void DMDockHoverMovesTo(UIView *platter) {
+    UIView *was = gLinkPlatter;
+    if (!was || was == platter || (!gLink && gInfluence <= 0.0)) return;
+    gInfluence = 0.0; gIcons = nil;
+    [(SBFloatingDockPlatterView *)was dm_apply];
+    [(SBFloatingDockPlatterView *)was dm_stopLink];
+    gHovering = NO;   // (a new hover: it begins under the pointer, and nothing of the old one's hold is left)
+    gHoverHeld = NO;
 }
 
 // ===== 1.9.4: a touch, a click and the pointer go to the item whose picture is there (the rule and the cause: common/DockHit.h) =====
@@ -2440,6 +2454,7 @@ static void DMDockHitMapMoving(void) {
             if (gesture.state == UIGestureRecognizerStateBegan) DMHoverDebugLine(self, gesture);
 #endif
             CGFloat x = [gesture locationInView:self].x;
+            DMDockHoverMovesTo((UIView *)self);
             if (!gHovering || gHoverTaken != self) DMDockHoverTake(self);   // (1.8.7: this Dock's display's magnification, at the hover's start)
             gHoverHeld = NO;   // (UIKit has the pointer again: a hold after its cancel ends here)
             gHoverEasedByTouch = NO;
@@ -2455,6 +2470,7 @@ static void DMDockHitMapMoving(void) {
             break;
         }
         default:   // ended / cancelled / failed: the cursor left the dock; the display link eases the effect out
+            if (gHoverTaken && gHoverTaken != (UIView *)self) break;   // (it is on another display's Dock already: that one's hover goes on)
             if (DMDockHoverHold(self, gesture)) break;   // (UIKit's cancel under a resting pointer -- a Dock layout or setting: held while the pointer is over the Dock)
             DMLog([NSString stringWithFormat:@"[hover] ended (state %ld) after %ld frames, largest scale change between frames %.4f",
                    (long)gesture.state, (long)gStatFrames, gStatMaxJump]);
@@ -2470,7 +2486,7 @@ static void DMDockHitMapMoving(void) {
 
 %new
 - (void)dm_startLink {
-    if (gLink) return;
+    if (gLink || (!gHoverMagOn && gInfluence <= 0.0)) return;   // (Magnify Icons off and nothing left to ease out: no frame clock for a pointer over the Dock)
     gLastTimestamp = 0.0;
     gLinkPlatter = self;
     gLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(dm_tick:)];
@@ -2550,7 +2566,7 @@ static BOOL DMZoomStandHolds(void);   // (below, with a window's zoom into its i
         restX[j] = x; w[j] = gWavePicW[i]; h[j] = gWavePicH[i]; order[j] = i; n++;
     }
     MSBDDockWave wv;
-    MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &wv);
+    MSBDDockWaveSolve(n, restX, w, h, gSmoothX, gHoverMag, gInfluence, kRange, gWaveRoomL, gWaveRoomR, &gWaveEnds, &wv);
     BOOL on = gInfluence > 0.0 && wv.n > 0;
     gApplying = YES;
     BOOL animWas = [UIView areAnimationsEnabled];   // (as performWithoutAnimation: does; a block cannot take the arrays above)
@@ -4492,6 +4508,7 @@ static void DMCtorOver(BOOL *inCtor) { gDMInCtor = NO; }   // (every way out of 
     if (!MSBDDockRecordKnown(objc_getClass("SBFloatingDockView"), @encode(DMDockMetrics *))) {   // (1.9.5, common/DockRecord.h: iPadOS 26's Dock
         // fills a longer record than ours: nothing of the Dock part is hooked there, the Dock is iPadOS's own. The two watches are not the Dock's.)
         DMLog(@"[dock] SpringBoard's Dock layout record is not the known one: the Dock is left as iPadOS has it");
+        os_log_error(OS_LOG_DEFAULT, "MacStatusBar&Dock: SpringBoard's Dock layout record is not the known one, the Dock is left as iPadOS has it");   // (in every build and on every version, as the loader says what did not load)
         if (MSBDDiagEnabled()) dispatch_async(dispatch_get_main_queue(), ^{ MSBDDiagWrite(@"Dock", @"SpringBoard's Dock layout record is not the known one: the Dock part is off"); });
         MSBDWatchMacStatusBarOff();
         MSAutoLockWatchFromDock(^(NSString *l) { DMLog(l); });

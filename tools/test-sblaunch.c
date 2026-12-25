@@ -64,6 +64,11 @@ int main(void) {
     CHECK(!MSBDSBOpenToWindow(0, 0, 1, 1, 0) && !MSBDSBOpenToWindow(0, 0, 1, 0, 1), "the Lock Screen or the Cover Sheet up: SpringBoard's own open (it asks for the unlock first), window or not -- the launch call's rule");
     CHECK(!MSBDSBOpenToWindow(1, 0, 0, 1, 1), "a launch in the background: SpringBoard's own (nothing comes forward)");
     CHECK(!MSBDSBOpenToWindow(0, 1, 0, 1, 1), "our own full-screen launch: SpringBoard's own");
+    // a launch asked for on another display (1.9.5.2: an extended display's Dock, App Library, Spotlight; 458)
+    CHECK(MSBDLaunchStaysOnItsDisplay(1, 1, 0), "tapped in the TV's Dock, no window on the iPad: it opens on the TV, SpringBoard's own launch");
+    CHECK(!MSBDLaunchStaysOnItsDisplay(1, 1, 1), "  ... an app with a window on the iPad: that window comes forward, as before");
+    CHECK(!MSBDLaunchStaysOnItsDisplay(1, 0, 0) && !MSBDLaunchStaysOnItsDisplay(1, 0, 1), "  ... tapped on the iPad: the window launch, as before");
+    CHECK(!MSBDLaunchStaysOnItsDisplay(0, 1, 0), "  ... no window engine, the Stage Manager engine: as before (its own way)");
     // who asked (1.8.8.1 B67): only a background launch is no open; sharingd's request -- AirDrop's "open with", the share sheet's Open in <App>
     // ("from lsd on behalf of sharingd" on 15.6.1) -- is an open like any other, its file (the request's URL) handed to the window
     CHECK(MSBDOpenRequesterIsBackground("dasd") && MSBDOpenRequesterIsBackground("com.apple.dasd"), "Background App Refresh (dasd): a launch in the background");

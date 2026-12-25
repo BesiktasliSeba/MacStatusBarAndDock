@@ -18,13 +18,18 @@ static CFPropertyListRef TCopyValue(CFStringRef key, CFStringRef app, CFStringRe
 }
 static CFPropertyListRef TCopyAppValue(CFStringRef key, CFStringRef app) { return TCopyValue(key, app, NULL, NULL); }
 static Boolean TSync(CFStringRef app, CFStringRef user, CFStringRef host) { return true; }
-static Boolean TAppSync(CFStringRef app) { return true; }
+static dispatch_block_t gAtWrite, gAtSync;   // (what the main thread does at the very moment the mark is written: the mark is made on the work's own queue)
+static void Once(dispatch_block_t __strong *b) { dispatch_block_t now = *b; *b = nil; if (now) now(); }
+static Boolean TAppSync(CFStringRef app) { Once(&gAtSync); return true; }
 static void TSetValue(CFStringRef key, CFPropertyListRef value, CFStringRef app, CFStringRef user, CFStringRef host) {
     NSString *d = (__bridge NSString *)app;
     if (!gPrefs[d]) gPrefs[d] = [NSMutableDictionary dictionary];
     gPrefs[d][(__bridge NSString *)key] = (__bridge id)value;
 }
-static void TSetAppValue(CFStringRef key, CFPropertyListRef value, CFStringRef app) { TSetValue(key, value, app, NULL, NULL); }
+static void TSetAppValue(CFStringRef key, CFPropertyListRef value, CFStringRef app) {
+    if (CFEqual(key, CFSTR("tweakIndexLeft"))) Once(&gAtWrite);
+    TSetValue(key, value, app, NULL, NULL);
+}
 static uint32_t TNotifyPost(const char *name) { [gPosted addObject:@(name)]; return 0; }
 static double gAfter; static dispatch_block_t gBlock;   // (the one thing a start puts off: its first build)
 static void TAfter(double seconds, dispatch_block_t b) { gAfter = seconds; gBlock = [b copy]; }
@@ -94,17 +99,21 @@ static NSString *Stamp(double at) {
 static void Report(double crash, double late, NSString *proc) { [gDue addObject:@[@(crash + late), [NSString stringWithFormat:@"%@-%@.ips", proc, Stamp(crash)]]]; Clock(gNow); }
 static double gBegan;      // (when this start began)
 static double gWaited;     // (how long it waited before its first build, 0: it never built)
+static dispatch_block_t gBefore;   // (what happens between the start and its first build)
 static void Start(void) {  // (up to its first build, which stays under way)
     gBegan = gNow; gBuilt = 0; gWaited = 0; gBlock = nil;
     [gPosted removeAllObjects]; [gLog removeAllObjects];
 #ifndef IDX_OLD
     atomic_store(&gMTSGuardBusy, 0); gMTSGuardWaits = NO;
 #endif
+#ifdef IDX_AWAY
+    atomic_store(&gMTSGuardAway, 0);
+#endif
     MTSGuardAtStart();
     gMTSOwnOn = MTSOwnListedAtStart();
     MTSReadSwitches();
     MTSFirstBuild();
-    if (gBlock) { double a = gAfter; dispatch_block_t b = gBlock; gBlock = nil; Clock(gBegan + a); b(); if (gBuilt) gWaited = a; }
+    if (gBlock) { double a = gAfter; dispatch_block_t b = gBlock; gBlock = nil; Once(&gBefore); Clock(gBegan + a); b(); if (gBuilt) gWaited = a; }
 }
 static void Done(void) { Clock(gNow + 0.4); MTSGuardMark(0); Clock(gNow + 60); }     // (the work done; the next start a minute later)
 static void Quit(void) { Clock(gNow + 5); }                                          // (quit with Settings in front while the work runs)
@@ -150,6 +159,20 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 9; i++) { Start(); waited |= gWaited != 1.5; Leave(); }
         Start();
         CHECK(TweaksOn() && SpotOn() && gBuilt == 2 && !waited, "left for the Home Screen nine times in a row, ended there: nothing switched off, no start waits");
+        Fresh(YES, YES);
+        waited = NO;
+        for (int i = 0; i < 9; i++) { gBefore = ^{ MTSGuardLeft(YES); }; Start(); waited |= gWaited != 1.5; Clock(gNow + 600); }
+        Start();
+        CHECK(TweaksOn() && SpotOn() && gBuilt == 2 && !waited, "left for the Home Screen before the list is begun, nine times in a row, ended there: nothing switched off, no start waits");
+        Fresh(YES, YES);
+        for (int i = 0; i < 2; i++) { gBefore = ^{ MTSGuardLeft(YES); }; Start(); MTSGuardLeft(NO); Quit(); }
+        Start();
+        CHECK(TweaksOn() && gWaited > 1.5, "... but back in Settings before the end: that end counts as one in front again (the third start waits %.1f s)", gWaited);
+        Fresh(YES, YES);
+        waited = NO;
+        for (int i = 0; i < 9; i++) { gBefore = ^{ gAtWrite = ^{ MTSGuardLeft(YES); }; }; Start(); waited |= gWaited != 1.5; Clock(gNow + 600); }
+        for (int i = 0; i < 9; i++) { gBefore = ^{ gAtSync = ^{ MTSGuardLeft(YES); }; }; Start(); waited |= gWaited != 1.5; Clock(gNow + 600); }
+        CHECK(TweaksOn() && SpotOn() && !waited, "left at the very moment the mark is made, eighteen times: none of them counts as one in front");
         Fresh(YES, NO);
         Start(); Quit(); Start(); Crash(0.5); Start();
         CHECK(TweaksOn() && gBuilt == 2, "one quit and one crash: a single crash switches nothing off");
@@ -204,6 +227,7 @@ int main(int argc, char **argv) {
         for (int i = 0; i < 2; i++) { Start(); Crash(0.3); }
         Start();
         CHECK(!gBuilt && MTSGuardLeftOwnOut(), "two crashes: left out at the third start, as before");
+        CHECK([gPosted containsObject:@MSBD_INDEX_PAGE_NOTE], "... and an open General page is told");
         Clock(gNow + 60); Start();
         CHECK(!gBuilt && MTSGuardLeftOwnOut(), "... and they stay out while this build is installed");
         MTSGuardOwnAgain();

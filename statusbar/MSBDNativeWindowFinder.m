@@ -23,6 +23,7 @@ static inline void MSHookMessageEx(Class cls, SEL sel, IMP hook, IMP *old) {
 #include <substrate.h>
 #endif
 
+#include "../common/IdlePulse.h"   // (once a second by the clock, not by counting ticks: MSBDIdleEvery)
 #include "../common/VersionGate.h"
 #include "../common/CrashGuard.h"
 #include "../common/CrashStep.h"
@@ -61,7 +62,9 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/LightFeel.h"   // (the red light's dot for unsaved changes)
 #include "../common/GuidedAccess.h"
 #include "../common/AXText.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include "../common/FocusLock.h"
+#include "../common/LockedKeys.h"   // (whose a hardware key is while the Lock Screen or the Cover Sheet shows)
 #include "../common/AppBridgeRoute.h"
 #include "../common/FinderFolders.h"
 #include "../common/HiddenApps.h"   // (D54: the hidden apps, one rule)
@@ -72,6 +75,8 @@ extern void (*gMSBDTestDriveEjectWinFn)(DMFinderWindow *f);
 #include "../common/PixelGrid.h"
 #include "../common/DockSide.h"
 #include "../common/DisplayPrefs.h"
+#import "MSBDGenie.h"
+#import "MSBDTilePlace.h"
 #include "../common/ZoomStill.h"   // (MSBD_FB06_SHIPPED: our windows' minimize and restore move as the app windows' do, FB06 part A)
 #include "TitleBarRule.h"
 #include "WindowSnap.h"
@@ -126,6 +131,7 @@ static inline void DMCloseOverlay(void) { MSBDCoreCloseOverlay(); }
 static inline dispatch_block_t DMCloseThen(dispatch_block_t action) { return MSBDCoreCloseThen(action); }
 static inline void DMDeliverURLToWindow(NSString *bundleID, NSURL *url, int attempt) { MSBDCoreDeliverURLToWindow(bundleID, url, attempt); }
 static inline UIButton *DMDialogButton(NSString *title, BOOL bold, UIColor *color, CGRect frame, dispatch_block_t action) { return MSBDCoreDialogButton(title, bold, color, frame, action); }
+static inline int DMDockSideNow(CGSize screen) { return MSBDWin_DMDockSideNow(screen); }
 static inline CGRect DMDockSideKept(CGRect window, unsigned how) { return MSBDCoreDockSideKept(window, how); }
 static inline UIWindow *DMExtMenuWindowFor(UIView *fg) { return MSBDCoreExtMenuWindowFor(fg); }
 static inline id DMFindJailbreakFolderIcon(NSString **nameOut) { return MSBDCoreFindJailbreakFolderIcon(nameOut); }
@@ -968,6 +974,7 @@ static BOOL DMDesktopHasKeysNow(void);   // (Desktop.h: the desktop -- Finder's 
 - (BOOL)canBecomeFirstResponder { return YES; }
 - (NSArray<UIKeyCommand *> *)keyCommands {
     id w = gNativeActive;
+    if (MSBDKeysLocked()) return @[];   // (behind the Lock Screen or the Cover Sheet: none, 1.9.5.2)
     if (DMDesktopHasKeysNow()) return @[];   // (the desktop's keys meanwhile, 1.7.8: a native window's shortcut -- Command-Delete -- must not act on its own selection)
     return [w respondsToSelector:@selector(dm_keyCommands)] ? ((NSArray *(*)(id, SEL))objc_msgSend)(w, @selector(dm_keyCommands)) : @[];
 }
@@ -1288,6 +1295,7 @@ static BOOL MSBDDisplayWinClosed(DMNativeWindow *w);
 static BOOL MSBDDisplayWinMinimize(DMNativeWindow *w, BOOL now);
 static int MSBDDisplayWinEnter(DMNativeWindow *w);
 static void MSBDDisplayWinLeave(int *entered);
+static BOOL MSBDDisplayWinTileDrag(DMNativeWindow *w, UIGestureRecognizer *g, CGRect before);
 static BOOL MSBDDisplayWinDesk(CGRect *out);
 static DMNativeWindow *MSBDDisplayFinderFront(void);
 static BOOL MSBDDisplayFinderDockTapped(void);
@@ -1312,7 +1320,10 @@ static NSArray<DMNativeWindow *> *DMNativeWindowsEverywhere(void) {
 }
 MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void);   // (the desktop's: MSBDDesktopNotes.m)
 MSBD_INTERNAL NSArray<DMNativeWindow *> *MSBDNativeWindowsEverywhere(void) { return DMNativeWindowsEverywhere(); }
+static BOOL gNativeKeysHeld;                   // (given back for the Lock Screen or the Cover Sheet, to be taken again: DMNativeKeysForLock)
+static __weak UIResponder *gNativeTypingWas;   // (... and the text field or view the typing was in)
 static void DMNativeTakeKeys(DMNativeWindow *w) {
+    if (MSBDKeysLocked()) { gNativeKeysHeld = YES; return; }   // (made active behind the Lock Screen or the Cover Sheet: the keys come with the screen, 1.9.5.2)
     DMNativeFocus(YES);
     // (typing goes to the active window only: a text field / view of this window keeps its own host layer -- gNativePinnedLayer when pinned, else
     //  gNativeLayer -- as keyWindow; otherwise gNativeLayer is keyWindow and gNativeKeys takes first responder for hardware shortcuts)
@@ -1356,6 +1367,48 @@ static void DMNativeSetActive(DMNativeWindow *w) {
     DMNativeMenuBarChanged();
     DMLightGroupsRefresh();   // (the lights: this window's colored, every other window's grey)
     if (!w) DMAMCmdTabAppsForward();   // (the apps have the screen again: Command-Tab's order looks at the app in front only once they settled)
+}
+// The Lock Screen or the Cover Sheet comes and goes (common/LockedKeys.h, 1.9.5.2). The active window stays the active one -- it is still in front when
+// the screen is back -- but holds nothing of the keyboard meanwhile: SpringBoard's focus, the typing in its field and the catcher of its shortcuts
+// are given back, and come back with the screen, the typing into the same field while that is still shown.
+static UIResponder *DMNativeTypingIn(DMNativeWindow *w) {
+    UIWindow *host = w.window ?: gNativeLayer;
+    if (!w || !host || ![UIResponder dm_currentFirstResponderIsIn:host]) return nil;
+    UIResponder *fr = nil; @try { fr = [host valueForKey:@"firstResponder"]; } @catch (id e) {}
+    return [fr isKindOfClass:[UIView class]] && [(UIView *)fr isDescendantOfView:w] ? fr : nil;
+}
+static void DMNativeKeysForLock(BOOL locked) {
+    if (!gNativeKeysHeld && (!locked || !gNativeActive)) return;
+    if (DMTestFlag("/tmp/msb-lockkeys-nogive")) locked = NO;   // (debug: only the presses are refused)
+    DMNativeWindow *w = locked ? gNativeActive : DMNativeActiveApp();
+    UIResponder *typing = locked ? DMNativeTypingIn(w) : nil;
+    NSString *front = locked ? nil : [DMActiveApp() bundleIdentifier];
+    BOOL otherApp = front.length && gNativeFrontAtActivation && ![front isEqualToString:gNativeFrontAtActivation];
+    switch (MSBDLockKeysStepFor(locked, gNativeKeysHeld, w != nil, typing || gNativeFocusLock || gNativeKeys.isFirstResponder, otherApp)) {
+        case kMSBDLockKeysGive:
+            DM_FEATURE_MARK("native-keys-lock");
+            DMLog([NSString stringWithFormat:@"[lockkeys] the Lock Screen or the Cover Sheet shows: %@ gives the keyboard back (typing in %@)", NSStringFromClass([w class]), typing ? NSStringFromClass([typing class]) : @"nothing"]);
+            gNativeKeysHeld = YES;
+            if (typing) gNativeTypingWas = typing;
+            [w endEditing:YES];
+            [gNativeLayer endEditing:YES];
+            [gNativePinnedLayer endEditing:YES];
+            [gNativeKeys resignFirstResponder];   // (after the fields: a rename's end hands it the keys)
+            DMNativeFocus(NO);
+            break;
+        case kMSBDLockKeysTake: {
+            gNativeKeysHeld = NO;
+            UIView *back = (UIView *)gNativeTypingWas; gNativeTypingWas = nil;
+            BOOL shown = back.window != nil && [back isDescendantOfView:w] && !DMDesktopHasKeysNow() && !gNativeLayer.rootViewController.presentedViewController;
+            for (UIView *v = back; v && shown; v = v.superview) if (v.hidden || v.alpha < 0.01) shown = NO;
+            DMLog([NSString stringWithFormat:@"[lockkeys] the screen is back: %@ has the keyboard again (typing in %@)", NSStringFromClass([w class]), shown ? NSStringFromClass([back class]) : @"nothing"]);
+            DMNativeTakeKeys(w);
+            if (shown) { if (!back.window.isKeyWindow) [back.window makeKeyWindow]; [back becomeFirstResponder]; }   // (after the focus, as a tap in the field)
+            break;
+        }
+        case kMSBDLockKeysForget: gNativeKeysHeld = NO; gNativeTypingWas = nil; break;
+        case kMSBDLockKeysWait: case kMSBDLockKeysNothing: break;
+    }
 }
 // An app comes forward by another way than a touch (Command-Tab's pick): the native windows step back behind the app windows, as an app icon's tap
 // makes them (the front-app watcher can't see the app that was already in front behind them come forward).
@@ -1938,10 +1991,10 @@ static BOOL DMRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRec
     if (end) clamped = MSBDPixelSnapRect(clamped, MSBDScreenScaleForView(self));
     self.frame = clamped;
 #if MSBD_EXT15
-    if (onDisplay) { if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; } return; }   // (the Recent Windows Strip and a side Dock are the iPad's)
+    if (onDisplay) { if (MSBDDisplayWinTileDrag(self, g, _panStart)) return; if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; } return; }   // (the Recent Windows Strip and a side Dock are the iPad's)
 #endif
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once; let go at its edge, the window goes in and comes back where it was)
-    if (DMRStripWindowDrag(self, g, g.state)) return;
+    if (DMRStripWindowDrag(self, g, g.state) || MSBDTileDrag(self, g, g.state, MSBD_TILE_NOWHERE, _panStart)) return;   // (572: or let go at the screen's edge)
     if (g.state == UIGestureRecognizerStateEnded) { self.restoreFrame = CGRectNull; self.layoutName = nil; DMTitleRecordMovedView(self); [self dm_keepOutOfSideDock:MSBDSnapMove]; }   // (moved by hand: no way back of the title bar's from before it, P4-1)
 }
 // (Settings > Dock > Position: let go under a Dock at a screen side it comes out of it, as an engine's window does: DMDockSideKept. On the bottom nothing changes.)
@@ -2015,10 +2068,16 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
     if (DM_EXT15) MSBExt15OwnWindowShown(self.appName);   // (opened from a menu on the iPadOS 15 TV desktop: the TV says that it opens on the iPad)
 #endif
     // (back from the Dock: grows out of Finder's icon -- or out of its app's card in the Recent Windows Strip when that card is on the screen, 1.8.8.4)
-    CGRect strip = self.dm_wasMinimized ? DMRStripNativeFlight(self, NO) : CGRectNull;
-    CGRect target = (self.dm_wasMinimized && !MSBReduceMotion()) ? (CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace]) : CGRectNull;
+    BOOL back = self.dm_wasMinimized || MSBDGenieFlies(self);   // (or still on its way in with the Genie Effect: turned round)
+    CGRect strip = back ? DMRStripNativeFlight(self, NO) : CGRectNull;
+    CGRect target = (back && !MSBReduceMotion()) ? (CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace]) : CGRectNull;
     self.dm_wasMinimized = NO;
-    if (!CGRectIsNull(target) && MSBD_FB06_SHIPPED) {
+    self.userInteractionEnabled = YES;
+    BOOL genie = !CGRectIsNull(target) && CGRectIsNull(strip) && MSBDGenieOut(self, target, DMDockSideNow(gNativeRotator.bounds.size), gNativeRotator, nil);   // (the Genie Effect: MSBDGenie.h)
+    if (!genie) MSBDGenieCut(self);   // (its way in ends here, whatever brings it back: its end finds a window that is shown)
+    if (genie) {
+        self.transform = CGAffineTransformIdentity; self.alpha = 1.0;
+    } else if (!CGRectIsNull(target) && MSBD_FB06_SHIPPED) {
         // (FB06 part A: as an app window comes back out of the Dock -- MSBDLegacyEngines.x DMRestoreAnimate --: 0.36 s, cubic, the picture fading in
         //  over the first 40 %. It began at 0.2 alpha with a spring of its own, 0.32 s)
         DM_FEATURE_MARK("native-restore-flight");
@@ -2038,6 +2097,7 @@ static void DMRStripNativeLanded(DMNativeWindow *w);
 - (void)activate { DMNativeSetActive(self); }
 - (void)close {
     for (UIView *v in [self.subviews copy]) if ([v isKindOfClass:NSClassFromString(@"DMNativeSheet")]) [(id)v performSelector:@selector(dm_cancel)];   // (a sheet's handlers let go of the window: it was kept alive)
+    MSBDGenieCut(self);   // (on its way in or out: that ends now -- its end came after the window was gone and made another one active)
     if (self.onClose) self.onClose(self);
     [gNativeWindows removeObjectIdenticalTo:self];
     // (gNativeActive is NOT cleared here: DMNativeSetActive below must see the change, or it returned early and never gave the keyboard back --
@@ -2083,18 +2143,22 @@ static CGRect DMNativeDockTarget(void) {
     // (174: one that can not be minimized stays as it is, whichever way it was asked -- its yellow light, Command-M, the Window menu, Move to Strip,
     //  Minimize All Windows, Home Minimizes Windows: every one of them comes here)
     if (!self.minimizable) { DMLog([NSString stringWithFormat:@"[native] %@: minimize asked, this window has none", self.title ?: @"a window"]); return; }
+    if (self.dm_wasMinimized && MSBDGenieFlies(self)) return;   // (asked for again on its way into the Dock: Minimize All Windows, Home)
     // (into its app's card in the Recent Windows Strip while that is on, 1.8.8.4: RecentStrip.h; else the Dock's Finder icon as before)
     CGRect strip = DMRStripNativeFlight(self, YES);
     CGRect target = CGRectIsNull(strip) || !gNativeRotator ? DMNativeDockTarget() : [gNativeRotator convertRect:strip fromCoordinateSpace:[UIScreen mainScreen].coordinateSpace];
     if (!CGRectIsNull(target) && !MSBReduceMotion()) {
         self.userInteractionEnabled = NO;
+        self.dm_wasMinimized = YES;   // (from here on: the Dock's Finder icon brings it back also while it is on its way)
         CGAffineTransform t = [self dm_transformToRect:target];
         void (^landed)(BOOL) = ^(BOOL f) {
+            if (!self.dm_wasMinimized) { DMRStripNativeLanded(self); return; }   // (shown again meanwhile: it stays)
             self.transform = CGAffineTransformIdentity; self.alpha = 1; self.userInteractionEnabled = YES;
             [self dm_minimizeNow];
             DMRStripNativeLanded(self);
         };
-        if (MSBD_FB06_SHIPPED) {
+        if (CGRectIsNull(strip) && MSBDGenieIn(self, target, DMDockSideNow(gNativeRotator.bounds.size), gNativeRotator, ^(BOOL f) { if (f) landed(YES); else self.userInteractionEnabled = YES; })) {   // (the Genie Effect; turned round: shown again)
+        } else if (MSBD_FB06_SHIPPED) {
             // (FB06 part A: as an app window goes into the Dock -- MSBDLegacyEngines.x DMMinimizeAnimate --: 0.36 s, cubic, the picture fading out
             //  over the last 40 %, so it is gone when it lands. It shrank to 0.2 alpha in 0.32 s and was then hidden at once: a pop at the icon)
             DM_FEATURE_MARK("native-minimize-flight");
@@ -2103,7 +2167,7 @@ static CGRect DMNativeDockTarget(void) {
                 [UIView addKeyframeWithRelativeStartTime:0.6 relativeDuration:0.4 animations:^{ self.alpha = 0.0; }];
             } completion:landed];
         } else [UIView animateWithDuration:0.32 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{ self.transform = t; self.alpha = 0.2; } completion:landed];
-        DMNativeWindow *next = nil; for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && w != self) next = w;
+        DMNativeWindow *next = nil; for (DMNativeWindow *w in gNativeWindows) if (!w.hidden && w != self && !w.dm_wasMinimized) next = w;
         DMNativeSetActive(next);
         return;
     }
@@ -2115,6 +2179,7 @@ static CGRect DMNativeDockTarget(void) {
     if (DM_DISPDESK && MSBDDisplayWinMinimize(self, YES)) return;
 #endif
     if (!self.minimizable) return;   // (174: as -minimize)
+    MSBDGenieCut(self);
     self.dm_wasMinimized = YES;
     self.hidden = YES;
     DMNativeWindow *next = nil; for (DMNativeWindow *w in gNativeWindows) if (!w.hidden) next = w;
@@ -2260,11 +2325,12 @@ static BOOL DMNativeWindowKeys(DMNativeWindow *w, UIKey *key) {
     }
     CGFloat bw = (w - 18 * 2 - 10) / 2.0;
     UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem]; [cancel setTitle:@"Cancel" forState:UIControlStateNormal];
-    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem]; [ok setTitle:action forState:UIControlStateNormal];
+    UIButton *ok = [UIButton buttonWithType:UIButtonTypeSystem]; [ok setTitle:action.length ? action : @"OK" forState:UIControlStateNormal];
     for (UIButton *b in @[cancel, ok]) { b.titleLabel.font = [UIFont systemFontOfSize:13.0 weight:b == ok ? UIFontWeightSemibold : UIFontWeightRegular]; b.layer.cornerRadius = 6.0; b.clipsToBounds = YES; [c addSubview:b]; }
     cancel.backgroundColor = [UIColor tertiarySystemFillColor]; [cancel setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
     ok.backgroundColor = destructive ? [UIColor systemRedColor] : [UIColor systemBlueColor]; [ok setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    if (!action.length || [action isEqualToString:@"OK"]) { cancel.hidden = YES; sh.axSingle = YES; ok.frame = CGRectMake(w - 18 - bw, y, bw, 28); }
+    if (!action.length) { cancel.hidden = YES;   // (no action of its own: OK alone, whatever OK is called)
+        sh.axSingle = YES; ok.frame = CGRectMake(w - 18 - bw, y, bw, 28); }
     else { cancel.frame = CGRectMake(18, y, bw, 28); ok.frame = CGRectMake(18 + bw + 10, y, bw, 28); }
     [cancel addTarget:sh action:@selector(dm_cancel) forControlEvents:UIControlEventTouchUpInside];
     [ok addTarget:sh action:@selector(dm_ok) forControlEvents:UIControlEventTouchUpInside];
@@ -2301,7 +2367,7 @@ static void DMNativeLayoutOneForDesktop(DMNativeWindow *w, CGRect desk) {   // (
 }
 static void DMNativeLayoutForDesktop(BOOL log) {
     CGRect desk = DMNativeDesktop();
-    for (DMNativeWindow *w in gNativeWindows) DMNativeLayoutOneForDesktop(w, desk);
+    for (DMNativeWindow *w in [gNativeWindows copy]) { if (log) MSBDGenieCut(w); DMNativeLayoutOneForDesktop(w, desk); }   // (log: the iPad turned -- a flight toward the Dock's old place ends)
     if (log && gNativeWindows.count) DMLog([NSString stringWithFormat:@"[native] turned: %lu window(s) laid out for the new desktop %@", (unsigned long)gNativeWindows.count, NSStringFromCGRect(desk)]);
 }
 static void DMNativeRelayoutForTurn(void) {
@@ -2741,7 +2807,7 @@ static NSDictionary *DMFinderAppFolderAt(NSString *path) {
 static NSString *DMFinderDesktopFolder(BOOL make) {
     NSString *mine = DMFinderOnMyIPad();
     if (!mine) return nil;
-    NSString *d = DMFinderNorm([mine stringByAppendingPathComponent:@"Desktop"]);
+    NSString *d = DMFinderNorm([mine stringByAppendingPathComponent:kMSBDFolderDesktop]);
     struct stat st;
     if (lstat(d.fileSystemRepresentation, &st) == 0) return S_ISDIR(st.st_mode) ? d : nil;   // (a file or a link named Desktop: not used, never replaced)
     if (!make) return nil;
@@ -2769,8 +2835,8 @@ static NSArray<NSDictionary *> *DMFinderSidebar(void) {
     [locs addObject:@{@"t": @"Home", @"p": @"/var/mobile", @"i": @"house"}];
     [locs addObject:@{@"t": @"iPad", @"p": @"/", @"i": @"internaldrive"}];
     for (NSDictionary *d in DMFinderDrives()) [locs addObject:@{@"t": d[@"t"], @"p": d[@"p"], @"i": @"externaldrive", @"drive": @YES}];   // (connected drives, live)
-    if ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/jb"]) [locs addObject:@{@"t": @"Jailbreak", @"p": @"/var/jb", @"i": @"lock.open"}];
-    [locs addObject:@{@"t": @"Trash", @"p": kFinderTrash, @"i": @"trash"}];
+    if ([[NSFileManager defaultManager] fileExistsAtPath:@"/var/jb"]) [locs addObject:@{@"t": @"Jailbreak", @"id": kMSBDPlaceJailbreak, @"p": @"/var/jb", @"i": @"lock.open"}];
+    [locs addObject:@{@"t": @"Trash", @"id": kMSBDPlaceTrash, @"p": kFinderTrash, @"i": @"trash"}];
     return @[@{@"h": @"Favorites", @"rows": favs}, @{@"h": @"Locations", @"rows": locs}];
 }
 // ICleanerPanel.h -- iCleaner in Finder (1.8.5 item 1): Finder's side. A sidebar row "iCleaner" under Locations, only while the official iCleaner
@@ -2860,7 +2926,7 @@ static void DMICleanRun(BOOL thenRespring) {
             NSString *freed = nil, *err = nil; long long deleted = -1; BOOL respring = NO;
             if (!MSBDICleanParseAnswer(line, &freed, &deleted, &respring, &err)) {
                 // (Finder stopped waiting but iCleaner goes on, never stopped halfway: no failure, the plain panel with Done)
-                DMICleanShowPanel([line isEqualToString:kMSBDICleanNoAnswerLine] ? 2 : 3, err, NO);
+                DMICleanShowPanel([line isEqualToString:kMSBDICleanNoAnswerLine] ? 2 : 3, MSBDShownHelperText(err), NO);
                 return;
             }
             if (thenRespring) { DMCloseOverlay(); DMFinderICleanRespring(line); return; }   // (the result shown once SpringBoard is back, 1.8.8.1)
@@ -3010,7 +3076,7 @@ __attribute__((noinline)) static void DMFinderICleanLook(NSString *when) {
     gICleanAfterLine = line; gICleanAfterAt = at; gICleanAfterResprung = what == kMSBDICleanAfterShow;
     DMLog([NSString stringWithFormat:@"[iclean] after the respring (%@): the kept result taken%@, shown when it can be", when, why ? [@", " stringByAppendingString:why] : @""]);
 }
-// The tick's part (StatusBar.x DMTickBody, every 0.25 s): the looks, then the result shown once it can be, once a second.
+// The tick's part (StatusBar.x DMTickBody, every 0.25 s, once a second at rest): the looks, then the result shown once it can be, once a second.
 __attribute__((noinline)) static void DMFinderICleanAfterTick(void) {
     if (!gFinderOn) {   // (Finder's own: nothing of it runs with Finder off, by the user or by the crash guard; a result held is dropped)
         if (gICleanAfterLine) { gICleanAfterLine = nil; DMLog(@"[iclean] after the respring: the result dropped, Finder is off"); }
@@ -3019,8 +3085,8 @@ __attribute__((noinline)) static void DMFinderICleanAfterTick(void) {
     if (!gICleanAfterLooked) { gICleanAfterLooked = YES; DMFinderICleanLook(@"SpringBoard up"); }
     else if (gICleanAfterAskedAt > 0 && DMFinderICleanNow() - gICleanAfterAskedAt >= kMSBDICleanAfterLate) { gICleanAfterAskedAt = 0; DMFinderICleanLook(@"the respring is late"); }
     if (!gICleanAfterLine) return;
-    static int n = 0;
-    if (++n % 4) return;
+    static double looked = -1.0;
+    if (!MSBDIdleEvery(&looked, DMFinderICleanNow(), 0.85)) return;
     if (!MSBDICleanAfterDue(DMFinderICleanNow(), gICleanAfterAt)) { gICleanAfterLine = nil; DMLog(@"[iclean] after the respring: the result dropped, not shown within 10 minutes"); return; }
     NSString *blocker = DMFinderICleanAfterBlocker();
     static NSString *logged = nil;
@@ -3084,7 +3150,7 @@ static DMFinderZone DMFinderItemZone(NSString *p) {
     // (the desktop's folder, On My iPad's Desktop, as a Mac's: it can't be trashed, renamed or moved -- the Home Screen's first page shows it --,
     //  what is in it is free; any spelling of its name, the file system ignores case)
     NSString *mine = DMFinderOnMyIPad();
-    if (mine && [p caseInsensitiveCompare:[DMFinderNorm(mine) stringByAppendingPathComponent:@"Desktop"]] == NSOrderedSame) return DMFinderZoneCritical;
+    if (mine && [p caseInsensitiveCompare:[DMFinderNorm(mine) stringByAppendingPathComponent:kMSBDFolderDesktop]] == NSOrderedSame) return DMFinderZoneCritical;
     for (NSString *r in DMFinderFreeRoots()) {
         if (DMFinderInside(r, p)) return DMFinderZoneCritical;    // (a place itself, or a folder above one)
         if (DMFinderInside(p, r)) return DMFinderZoneFree;
@@ -4206,12 +4272,20 @@ static const unsigned long long kFDZipAsk = 200ULL * 1024 * 1024, kFDZipCap = 20
 static NSString *DMBundleOfSceneID(id scene);
 static NSString *DMFDSceneIdent(id scene) { NSString *i = nil; @try { i = [scene valueForKey:@"identifier"]; } @catch (id e) {} return [i isKindOfClass:[NSString class]] ? i : nil; }
 static id DMFDSceneOfView(UIView *v) { id scene = nil; for (NSString *k in @[@"scene", @"_scene"]) { @try { scene = [v valueForKey:k]; } @catch (id e) {} if (scene) break; } return scene; }
+// The screen a drag is on; its point is in that screen's points. The iPad's, but for one out of the Downloads stack of a display's own Dock. The Dock's
+// icons and the apps' windows are asked on that screen alone (660): with a display connected, a file let go on the iPad went to the app or the Trash that
+// stood at the same numbers on the display, and the iPad's Downloads stack took nothing when the display's was found first.
+static __weak UIScreen *gFDScreen;   // (nil: the iPad's)
+static BOOL DMFDOnItsScreen(UIWindow *w) { UIScreen *ipad = [UIScreen mainScreen]; return (w.screen ?: ipad) == (gFDScreen ?: ipad); }
+// Finder's windows, the Home Screen's desktop and the nested folder menus stand on the iPad: a drag on a display never reaches them (672). A file out of
+// the display's Downloads stack let go there moved into the iPad's folder at the same numbers, also when an app of the display was under it.
+static BOOL DMFDOnIPad(void) { return DMFDOnItsScreen(nil); }
 // The app whose window is on top at a screen point, that point in the app's scene (points), and that scene's identifier: the topmost scene
 // picture (a _UIScenePresentationView / scene layer host) under it, over every window but ours, the status bar, the keyboard and the gesture window.
 static NSString *DMFDAppAt(CGPoint sp, CGPoint *scenePoint, NSString **sceneIdent) {
     NSArray *wins = [DMAllWindows() sortedArrayUsingComparator:^NSComparisonResult(UIWindow *a, UIWindow *b) { return a.windowLevel > b.windowLevel ? NSOrderedAscending : a.windowLevel < b.windowLevel ? NSOrderedDescending : NSOrderedSame; }];
     for (UIWindow *w in wins) {
-        if (w.hidden || w.alpha < 0.01 || w == gNativeLayer) continue;
+        if (w.hidden || w.alpha < 0.01 || w == gNativeLayer || !DMFDOnItsScreen(w)) continue;
         NSString *wc = NSStringFromClass([w class]);
         if ([wc containsString:@"StatusBar"] || [wc containsString:@"TextEffects"] || [wc containsString:@"SystemGesture"] || [wc containsString:@"Keyboard"] || [wc hasPrefix:@"MSB"] || [wc containsString:@"FloatingDock"]) continue;
         CGPoint wp = [w convertPoint:sp fromCoordinateSpace:w.screen.coordinateSpace];
@@ -4406,7 +4480,7 @@ static UIView *DMFDDownloadsIconAt(CGPoint sp) {
     Class c = NSClassFromString(@"DMDownloadsIconView");
     if (!c || ![c instancesRespondToSelector:NSSelectorFromString(@"dm_dropFolder")]) return nil;
     for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || w.alpha < 0.01 || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (w.hidden || w.alpha < 0.01 || !DMFDOnItsScreen(w) || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
         NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
         while (todo.count) {
             UIView *v = todo.lastObject; [todo removeLastObject];
@@ -4539,7 +4613,7 @@ static void DMFinderDragBegin(DMFinderWindow *from, NSArray<DMFinderItem *> *ite
     DMFDrag *d = [DMFDrag new];
     d.items = items; d.from = from; d.proposal = -1; d.trashKind = -1;
     gFDTokens = (uint16_t)(gFDTokens % 4095 + 1); d.token = gFDTokens;
-    gFD = d;
+    gFD = d; gFDScreen = nil;   // (a display's own: MSBDFinderDragBeginPaths, right after)
 #if DEBUG
     DMFDRecStart();
 #endif
@@ -4591,6 +4665,7 @@ static void DMFinderDragBegin(DMFinderWindow *from, NSArray<DMFinderItem *> *ite
 }
 // The Finder window under a screen point (front-most first), or nil.
 static DMFinderWindow *DMFDFinderAt(CGPoint sp) {
+    if (!DMFDOnIPad()) return nil;
     // (the window under the finger as the screen stacks them: front to back in the layer's own order. The list of windows is kept in activation
     //  order, which is not always the stacking -- a drop where two Finder windows overlap went into the one behind, iPad 2, 24 Oct 2026)
     UIView *host = DMNativeHost();
@@ -4646,6 +4721,7 @@ static BOOL DMFDCheckDest(DMFDrag *d, NSString *dest, BOOL option) {
 // The desktop (Desktop.h) as a drop target: the folder a drop at that screen point goes into -- a folder icon there (*icon), or the desktop's
 // own folder -- or nil where the desktop isn't under the point; and the drop itself (repositions icons moved on the desktop, places dropped ones).
 static NSString *DMDesktopFolderAt(CGPoint sp, UIView **icon);
+static NSString *DMFDDesktopAt(CGPoint sp, UIView **icon) { return DMFDOnIPad() ? DMDesktopFolderAt(sp, icon) : nil; }
 static void DMDesktopTakeDrop(DMFDrag *d, CGPoint sp, NSString *dest, BOOL ontoFolderIcon);
 // Resting a second on a folder outside a Finder window -- the Dock's Downloads stack, a folder icon on the desktop -- opens it in a new Finder
 // window (spring-loaded), and the drag goes on into it. Timed, not only checked on the next move: a finger resting still sends no more moves.
@@ -4733,7 +4809,7 @@ __attribute__((noinline)) static void DMFinderDragMove(CGPoint sp, BOOL option) 
     // (no app window there: the desktop, when the Home Screen's first page is under the point -- a folder icon on it takes the drop, else the
     //  desktop's own folder; icons already on the desktop just move)
     UIView *deskIcon = nil;
-    NSString *deskDir = app ? nil : DMDesktopFolderAt(sp, &deskIcon);
+    NSString *deskDir = app ? nil : DMFDDesktopAt(sp, &deskIcon);
     DMFDIconHover(d, deskIcon);
     if (deskDir) {
         if (d.app) { DMFDSend(d, d.app, CGPointZero, 8); d.app = nil; d.scene = nil; }
@@ -4841,19 +4917,24 @@ static void DMFDAskFirst(DMFDrag *d, DMFinderWindow *w, void (^go)(void), void (
 }
 // The drop on an app's window (a drag, or Share): the files are made ready off the main thread, then the app is told to drop them at the point
 // in that scene. done(ok) runs once the app answered (NO: not taken, no answer, or nothing could be handed over).
+// (words for the log and for this code, never shown: a reason that is one of them brings no sheet)
+#define kDMFDWhyCancelled   @"cancelled"
+#define kDMFDWhyNoContainer @"the app has no data container"
+#define kDMFDWhyNoWrite     @"the app's container can't be written"
+static BOOL DMFDWhyOfTheApp(NSString *why) { return [why isEqualToString:kDMFDWhyNoContainer] || [why isEqualToString:kDMFDWhyNoWrite]; }
 static void DMFDHandOver(DMFDrag *d, NSString *bundle, NSString *scene, CGPoint pt, DMFinderWindow *w, NSTimeInterval wait, void (^done)(BOOL ok)) {
     d.app = bundle; d.scene = scene;
     DMFDReleasePicture(d);   // (independent of the app's answer: nothing of ours stays over the app)
     void (^fail)(NSString *) = ^(NSString *why) {   // (a sheet only for what the user can act on: too large, not downloaded; an app that takes no files just doesn't, as on a Mac)
         DMLog([NSString stringWithFormat:@"[finder] drop into %@: not handed over (%@)", bundle, why]);
         DMFDSend(d, bundle, CGPointZero, 8);
-        d.told = why.length && ![why hasPrefix:@"the app"];
-        if (d.told && ![why isEqualToString:@"cancelled"]) [w sheetTitle:@"The item couldn't be handed over" message:why field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+        d.told = why.length && !DMFDWhyOfTheApp(why);
+        if (d.told && ![why isEqualToString:kDMFDWhyCancelled]) [w sheetTitle:@"The item couldn't be handed over" message:why field:nil action:nil destructive:NO then:^(NSString *t) {}];
         DMFDFinish(d, NO); if (done) done(NO);
     };
     for (DMFinderItem *it in d.items) if (it.cloud) { fail([NSString stringWithFormat:@"“%@” is in iCloud and not downloaded yet. Open it first to download it.", it.name]); return; }
     NSURL *c = DMFDContainer(bundle);
-    if (!c) { fail(@"the app has no data container"); return; }
+    if (!c) { fail(kDMFDWhyNoContainer); return; }
     NSString *dir = [c.path stringByAppendingPathComponent:[NSString stringWithFormat:@"tmp/msb-drop/%u", d.token]];
     if (!d.containers) d.containers = [NSMutableSet set];
     [d.containers addObject:c.path];
@@ -4864,7 +4945,7 @@ static void DMFDHandOver(DMFDrag *d, NSString *bundle, NSString *scene, CGPoint 
             NSMutableArray *staged = [NSMutableArray array]; NSString *why = nil;
             [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
             for (DMFinderItem *it in d.items) {
-                if (d.cancelled) { why = @"cancelled"; break; }
+                if (d.cancelled) { why = kDMFDWhyCancelled; break; }
                 NSDictionary *e = DMFDStageItem(d, it, dir, &why);
                 if (!e) break;
                 [staged addObject:e];
@@ -4872,7 +4953,7 @@ static void DMFDHandOver(DMFDrag *d, NSString *bundle, NSString *scene, CGPoint 
             dispatch_async(dispatch_get_main_queue(), ^{
                 if (d.finished) return;
                 if (staged.count < d.items.count) { fail(why ?: @"?"); return; }
-                if (!DMFDDescribe(d, bundle, scene, staged)) { fail(@"the app's container can't be written"); return; }
+                if (!DMFDDescribe(d, bundle, scene, staged)) { fail(kDMFDWhyNoWrite); return; }
                 __block BOOL answered = NO; __weak DMFDrag *wd = d;
                 d.answered = ^(BOOL ok) { answered = YES; DMLog([NSString stringWithFormat:@"[finder] drop into %@: %@", bundle, ok ? @"taken" : @"not taken"]); DMFDFinish(wd, ok); if (done) done(ok); };
                 DMFDSend(d, bundle, pt, 7);
@@ -4919,7 +5000,7 @@ static void DMFinderDragEnd(CGPoint sp, BOOL drop, BOOL option) {
     NSString *app = DMFDAppAt(sp, &scene, &sceneId);
     if (!app) {   // (the desktop: a folder icon there, or the desktop itself)
         UIView *deskIcon = nil;
-        NSString *deskDir = DMDesktopFolderAt(sp, &deskIcon);
+        NSString *deskDir = DMFDDesktopAt(sp, &deskIcon);
         if (deskDir) { if (d.app) DMFDSend(d, d.app, CGPointZero, 8); DMDesktopTakeDrop(d, sp, deskDir, deskIcon != nil); return; }
     }
     if (app && DMFinderAppRefusesFiles(app)) { DMLog(@"[finder] drop: Safari doesn't take files (it would open them as a local page)"); app = nil; }
@@ -5512,7 +5593,7 @@ static void DMNCTimerFired(void) {
 // Resting on a folder (instead of DMFDSpringIcon's Finder window, with the switch on): armed. NO when this icon has no menu (the switch off, the
 // desktop's iPad icon -- On My iPad lists the apps' folders as Finder's own table does --, a drive being ejected): the window spring then.
 static BOOL DMNCSpring(DMFDrag *d, UIView *icon, NSString *dir, CGPoint sp, int kind) {
-    if (!icon || !dir.length || !DMNCSwitchOn()) return NO;
+    if (!icon || !dir.length || !DMFDOnIPad() || !DMNCSwitchOn()) return NO;
     if (kind == 1) {
         DMDesktopItemView *v = [icon isKindOfClass:[DMDesktopItemView class]] ? (DMDesktopItemView *)icon : nil;
         if (!v || [v.item.name isEqualToString:@MSBD_VOL_KEY_IPAD] || [dir isEqualToString:@"/var/empty"]) return NO;
@@ -5725,7 +5806,7 @@ static void DMNCTest(NSString *spec) {
     }
     if ([act isEqualToString:@"paths"]) {
         CGRect a = DMUsableArea(); gNCTestAt = CGPointMake(CGRectGetMidX(a), CGRectGetMidY(a)); gNCTestDesk = NO;
-        BOOL ok = MSBDFinderDragBeginPaths([arg componentsSeparatedByString:@","], gNCTestAt, CGRectZero);
+        BOOL ok = MSBDFinderDragBeginPaths([arg componentsSeparatedByString:@","], gNCTestAt, CGRectZero, nil);
         DMLog([NSString stringWithFormat:@"[ncas] drag of paths from %@: %@", NSStringFromCGPoint(gNCTestAt), ok ? @"on" : @"NOT started"]);
         return;
     }
@@ -5898,7 +5979,7 @@ static void DMFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DM
             DMFDHandOver(d, bundle, sceneId, mid, wfrom, 2.5, ^(BOOL ok) {
                 DMLog([NSString stringWithFormat:@"[finder] share to %@: %@", bundle, ok ? @"taken" : d.told ? @"stopped (said why)" : @"not taken"]);
                 // (not when the hand-over stopped with its own word: this sheet replaced its "couldn't be handed over", or followed a Cancel)
-                if (!ok && !d.told) [wfrom sheetTitle:[NSString stringWithFormat:@"%@ didn't take the file", DMCall(DMProxyForBundle(bundle), @"localizedName") ?: bundle] message:@"Open the place in the app where it should go (a note, a message, a folder), then share again or drag the file there." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+                if (!ok && !d.told) [wfrom sheetTitle:[NSString stringWithFormat:@"%@ didn't take the file", DMCall(DMProxyForBundle(bundle), @"localizedName") ?: bundle] message:@"Open the place in the app where it should go (a note, a message, a folder), then share again or drag the file there." field:nil action:nil destructive:NO then:^(NSString *t) {}];
             });
         });
     };
@@ -5909,7 +5990,7 @@ static void DMFinderShareTo(NSArray<DMFinderItem *> *items, NSString *bundle, DM
     //  question; the hand-over doesn't ask again)
     DMFDAskFirst(d, from, ^{ d.asked = YES; a(); }, ^(NSString *why) {
         DMLog([NSString stringWithFormat:@"[finder] share to %@: not handed over (%@)", bundle, why]);
-        if (![why isEqualToString:@"cancelled"]) [wfrom sheetTitle:@"The item couldn't be handed over" message:why field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+        if (![why isEqualToString:kDMFDWhyCancelled]) [wfrom sheetTitle:@"The item couldn't be handed over" message:why field:nil action:nil destructive:NO then:^(NSString *t) {}];
         DMFDFinish(d, NO);
     });
 }
@@ -6035,7 +6116,7 @@ static void DMFinderOpenWith(NSString *path, NSString *bundle, DMFinderWindow *w
             NSString *app = DMCall(DMProxyForBundle(bundle), @"localizedName") ?: bundle;
             if (!ok) {
                 DMLog([NSString stringWithFormat:@"[finder] open with %@: no copy (%@)", bundle, why]);
-                [ws sheetTitle:[NSString stringWithFormat:@"“%@” couldn't be opened in %@", name, app] message:why field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+                [ws sheetTitle:[NSString stringWithFormat:@"“%@” couldn't be opened in %@", name, app] message:why field:nil action:nil destructive:NO then:^(NSString *t) {}];
                 return;
             }
             DMLog([NSString stringWithFormat:@"[finder] open with %@: a copy in its %@, the app opens as from its Dock icon", bundle, inbox ? @"Documents/Inbox" : @"folder in SpringBoard's tmp (no data container of its own)"]);
@@ -6083,8 +6164,8 @@ static void DMFinderInstallEnd(NSString *name, NSString *dir, NSString *why, DMF
     gFinderInstalling = nil;
     dispatch_async(DMFDStageQueue(), ^{ [[NSFileManager defaultManager] removeItemAtPath:dir error:nil]; });
     DMLog([NSString stringWithFormat:@"[finder] install: %@", why ?: @"done"]);
-    if (why) [w sheetTitle:[NSString stringWithFormat:@"“%@” wasn't installed", name] message:why field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
-    else [w sheetTitle:[NSString stringWithFormat:@"“%@” is installed", name] message:@"It is on the Home Screen." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+    if (why) [w sheetTitle:[NSString stringWithFormat:@"“%@” wasn't installed", name] message:why field:nil action:nil destructive:NO then:^(NSString *t) {}];
+    else [w sheetTitle:[NSString stringWithFormat:@"“%@” is installed", name] message:@"It is on the Home Screen." field:nil action:nil destructive:NO then:^(NSString *t) {}];
 }
 // Install Anyway (common/InstallAnyway.h): the root helper asked for a permit for this one app and version ("permit"), or told that the install has
 // ended ("done", not waited for). Off the main thread. The answer: "ok...", or why not.
@@ -6116,11 +6197,11 @@ static NSString *DMFinderInstallAsk(NSString *op, NSDictionary *info) {
 // app's icon with its progress on the Home Screen; its answer comes when the app is in, or why not.
 // `anyway`: the app's Info.plist when the user chose Install Anyway -- its permit first; without one nothing is installed --, else nil.
 static void DMFinderInstallRun(NSString *path, NSString *name, DMFinderWindow *w, NSDictionary *anyway) {
-    if (gFinderInstalling) { [w sheetTitle:[NSString stringWithFormat:@"“%@” is still being installed", gFinderInstalling] message:@"Try again when it is done." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}]; return; }
+    if (gFinderInstalling) { [w sheetTitle:[NSString stringWithFormat:@"“%@” is still being installed", gFinderInstalling] message:@"Try again when it is done." field:nil action:nil destructive:NO then:^(NSString *t) {}]; return; }
     DM_FEATURE_MARK("finder-install");
     gFinderInstalling = name;
     __weak DMFinderWindow *ws = w;
-    [w sheetTitle:[NSString stringWithFormat:@"Installing “%@”…", name] message:@"iPadOS checks and installs it. You can go on working." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+    [w sheetTitle:[NSString stringWithFormat:@"Installing “%@”…", name] message:@"iPadOS checks and installs it. You can go on working." field:nil action:nil destructive:NO then:^(NSString *t) {}];
     NSString *src = DMFinderReal(path), *dir = [[NSTemporaryDirectory() stringByAppendingPathComponent:@"msb-finder-install"] stringByAppendingPathComponent:NSUUID.UUID.UUIDString];
     __block BOOL ended = NO;
     void (^end)(NSString *) = ^(NSString *why) { if (ended) return; ended = YES; if (anyway) dispatch_async(DMFDStageQueue(), ^{ DMFinderInstallAsk(@"done", anyway); }); DMFinderInstallEnd(name, dir, why, ws ?: DMFinderOps()); };
@@ -6155,7 +6236,7 @@ static BOOL DMFinderInstallOpen(NSString *path, DMFinderWindow *w) {
         NSString *no = ipa ? DMFinderInstallRefusal(ipa, device) : nil, *name = ipa ? DMFinderIPAAppName(ipa[@"info"], ipa[@"app"], nil) : path.lastPathComponent;
         dispatch_async(dispatch_get_main_queue(), ^{
             DMFinderWindow *to = ws ?: DMFinderOps();
-            void (^say)(NSString *, NSString *) = ^(NSString *t, NSString *m) { [to sheetTitle:t message:m field:nil action:@"OK" destructive:NO then:^(NSString *x) {}]; };
+            void (^say)(NSString *, NSString *) = ^(NSString *t, NSString *m) { [to sheetTitle:t message:m field:nil action:nil destructive:NO then:^(NSString *x) {}]; };
             if (!ipa) { say([NSString stringWithFormat:@"“%@” can't be installed", name], @"There is no app in this file, or the file is damaged or incomplete."); return; }
             NSString *cant = [NSString stringWithFormat:@"“%@” can't be installed on this iPad", name];
             DMLog([NSString stringWithFormat:@"[finder] install: an .ipa read (App Store %d), %@", [ipa[@"store"] boolValue], no ? @"not for this iPad" : @"fits this iPad"]);
@@ -6341,11 +6422,13 @@ static void DMFinderNoteICloudDownload(NSString *path) {
 }
 // Cancellable copy of one file or directory tree: tries APFS clonefile(2) first (instant CoW on the same volume), then streams in 256 KB chunks
 // checking cancelPtr at every step so clicking 'x' in the Downloads stack stops mid-file within < 1 ms and cleans up partial output.
+// *made (may be NULL): dst is this call's own. The name was free when it was chosen, but a large folder is counted first, and what somebody else put
+// there meanwhile -- a browser's download, the Files app -- is never copied into and never removed: a failed or stopped copy deleted it, for good.
 #ifdef MSBD_M11_UNIT_TEST
 #define clonefile(s, d, f) (gMSBDTestClonefileFn ? gMSBDTestClonefileFn((s), (d), (f)) : clonefile((s), (d), (f)))
 #define DMFinderCoordinated(p) (gMSBDTestCoordinatedFn ? gMSBDTestCoordinatedFn((p)) : DMFinderCoordinated((p)))
 #endif
-static NSError *DMFinderCopyTreeTracked(NSString *src, NSString *dst, uint64_t dlTok, int64_t *doneBytes, int64_t totalBytes, _Atomic int *cancelPtr) {
+static NSError *DMFinderCopyTreeTracked(NSString *src, NSString *dst, uint64_t dlTok, int64_t *doneBytes, int64_t totalBytes, _Atomic int *cancelPtr, BOOL *made) {
     if (cancelPtr && atomic_load(cancelPtr)) return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
     struct stat st;
     if (lstat(src.fileSystemRepresentation, &st) != 0) {
@@ -6357,29 +6440,35 @@ static NSError *DMFinderCopyTreeTracked(NSString *src, NSString *dst, uint64_t d
         if (n < 0) return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
         lnk[n] = '\0';
         if (symlink(lnk, dst.fileSystemRepresentation) != 0) return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
+        if (made) *made = YES;
         return nil;
     }
     if (S_ISDIR(st.st_mode)) {
         if (clonefile(src.fileSystemRepresentation, dst.fileSystemRepresentation, 0) == 0) {
+            if (made) *made = YES;
             if (doneBytes && totalBytes > 0) *doneBytes = totalBytes;
             if (gFinderDLUpdate && dlTok) gFinderDLUpdate(dlTok, doneBytes ? *doneBytes : 0, totalBytes);
             return nil;
         }
-        if (mkdir(dst.fileSystemRepresentation, st.st_mode & 07777) != 0 && errno != EEXIST) {
+        if (mkdir(dst.fileSystemRepresentation, st.st_mode & 07777) != 0) {   // (EEXIST too: a folder somebody else made)
             return [NSError errorWithDomain:NSPOSIXErrorDomain code:errno userInfo:nil];
         }
+        if (made) *made = YES;
         NSError *le = nil;
         NSArray<NSString *> *kids = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:src error:&le];
         if (!kids) return le ?: [NSError errorWithDomain:NSPOSIXErrorDomain code:EIO userInfo:nil];
         for (NSString *k in kids) {
             if (cancelPtr && atomic_load(cancelPtr)) return [NSError errorWithDomain:NSCocoaErrorDomain code:NSUserCancelledError userInfo:nil];
-            NSError *ce = DMFinderCopyTreeTracked([src stringByAppendingPathComponent:k], [dst stringByAppendingPathComponent:k], dlTok, doneBytes, totalBytes, cancelPtr);
+            NSError *ce = DMFinderCopyTreeTracked([src stringByAppendingPathComponent:k], [dst stringByAppendingPathComponent:k], dlTok, doneBytes, totalBytes, cancelPtr, NULL);
             if (ce) return ce;
         }
         copyfile(src.fileSystemRepresentation, dst.fileSystemRepresentation, NULL, COPYFILE_METADATA);
         return nil;
     }
+    // (a pipe, a socket, a device: refused, as copyfile does. open() waits for a pipe's writer, which held every operation of Finder until a respring)
+    if (!S_ISREG(st.st_mode)) return [NSError errorWithDomain:NSPOSIXErrorDomain code:ENOTSUP userInfo:nil];
     if (clonefile(src.fileSystemRepresentation, dst.fileSystemRepresentation, 0) == 0) {
+        if (made) *made = YES;
         if (doneBytes) *doneBytes += (int64_t)st.st_size;
         if (gFinderDLUpdate && dlTok) gFinderDLUpdate(dlTok, doneBytes ? *doneBytes : (int64_t)st.st_size, totalBytes);
         return nil;
@@ -6391,6 +6480,7 @@ static NSError *DMFinderCopyTreeTracked(NSString *src, NSString *dst, uint64_t d
         int err = errno; close(inFd);
         return [NSError errorWithDomain:NSPOSIXErrorDomain code:err userInfo:nil];
     }
+    if (made) *made = YES;
     const size_t kChunk = 256 * 1024;
     uint8_t *buf = (uint8_t *)malloc(kChunk);
     if (!buf) {
@@ -6459,25 +6549,26 @@ static NSError *DMFinderTransferTracked(NSString *src, NSString *dst, BOOL copy,
     _Atomic int cancelFlag = 0;
     _Atomic int *cancelPtr = &cancelFlag;
     __block int64_t doneBytes = 0;
+    __block BOOL made = NO;   // (only what this copy made is taken away again)
     uint64_t dlTok = gFinderDLBegin(dst.lastPathComponent.UTF8String, dst.stringByDeletingLastPathComponent.UTF8String, dst.UTF8String, total, cancelPtr);
     NSFileManager *fm = [NSFileManager defaultManager];
     __block NSError *e = nil; NSError *ce = nil;
     if (!DMFinderCoordinated(src) && !DMFinderCoordinated(dst)) {
-        e = DMFinderCopyTreeTracked(src, dst, dlTok, &doneBytes, total, cancelPtr);
-        if (e) [fm removeItemAtPath:dst error:nil];
+        e = DMFinderCopyTreeTracked(src, dst, dlTok, &doneBytes, total, cancelPtr, &made);
+        if (e) { if (made) [fm removeItemAtPath:dst error:nil]; }
         else if (!copy) [fm removeItemAtPath:src error:&e];
     } else {
         NSFileCoordinator *fc = [[NSFileCoordinator alloc] initWithFilePresenter:nil];
         NSURL *su = [NSURL fileURLWithPath:src], *du = [NSURL fileURLWithPath:dst];
         if (copy) {
             [fc coordinateReadingItemAtURL:su options:0 writingItemAtURL:du options:NSFileCoordinatorWritingForReplacing error:&ce byAccessor:^(NSURL *r, NSURL *w) {
-                e = DMFinderCopyTreeTracked(r.path, w.path, dlTok, &doneBytes, total, cancelPtr);
-                if (e) [fm removeItemAtURL:w error:nil];
+                e = DMFinderCopyTreeTracked(r.path, w.path, dlTok, &doneBytes, total, cancelPtr, &made);
+                if (e && made) [fm removeItemAtURL:w error:nil];
             }];
         } else {
             [fc coordinateWritingItemAtURL:su options:NSFileCoordinatorWritingForMoving writingItemAtURL:du options:NSFileCoordinatorWritingForReplacing error:&ce byAccessor:^(NSURL *a, NSURL *b) {
-                e = DMFinderCopyTreeTracked(a.path, b.path, dlTok, &doneBytes, total, cancelPtr);
-                if (e) [fm removeItemAtURL:b error:nil];
+                e = DMFinderCopyTreeTracked(a.path, b.path, dlTok, &doneBytes, total, cancelPtr, &made);
+                if (e) { if (made) [fm removeItemAtURL:b error:nil]; }
                 else if ([fm removeItemAtURL:a error:&e]) [fc itemAtURL:a didMoveToURL:b];
             }];
         }
@@ -7022,7 +7113,7 @@ static void DMFinderDrivesCheck(NSString *why);
     } else _items = _all;
     _empty.hidden = _empty.text == nil || q.length;
     NSString *avail = _free && _free != ULLONG_MAX ? [NSString stringWithFormat:@", %@ available", [NSByteCountFormatter stringFromByteCount:(long long)_free countStyle:NSByteCountFormatterCountStyleFile]] : @"";   // (as on a Mac: "12 items, 93 GB available")
-    _status.text = [NSString stringWithFormat:@"%lu item%@%@%@%@", (unsigned long)_items.count, _items.count == 1 ? @"" : @"s", avail, q.length ? [NSString stringWithFormat:@" matching “%@”", q] : @"",
+    _status.text = [NSString stringWithFormat:_items.count == 1 ? @"%lu item%@%@%@" : @"%lu items%@%@%@", (unsigned long)_items.count, avail, q.length ? [NSString stringWithFormat:@" matching “%@”", q] : @"",
                     self.path && !DMFinderCanWriteInto(self.path) && !DMFinderInOwnTrash(self.path) ? @" — Read Only" : @""];   // (a place Finder doesn't change, like a Mac's status bar says)
     _statusBase = _status.text;
     [self reload];
@@ -7850,7 +7941,7 @@ static void DMFinderDrivesCheck(NSString *why);
     BOOL ok = [[NSFileManager defaultManager] startDownloadingUbiquitousItemAtURL:[NSURL fileURLWithPath:it.path] error:&e];
     DMLog([NSString stringWithFormat:@"[finder] iCloud download of a file: %@", ok ? @"started" : e.localizedDescription]);
     if (ok) { DMFinderNoteICloudDownload(it.path); _status.text = [NSString stringWithFormat:@"Downloading “%@” from iCloud…", it.name]; return; }
-    [self sheetTitle:[NSString stringWithFormat:@"“%@” is in iCloud", it.name] message:@"It isn't downloaded to this iPad yet, and Finder can't download it. Open it once in the Files app to download it." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+    [self sheetTitle:[NSString stringWithFormat:@"“%@” is in iCloud", it.name] message:@"It isn't downloaded to this iPad yet, and Finder can't download it. Open it once in the Files app to download it." field:nil action:nil destructive:NO then:^(NSString *t) {}];
 }
 - (void)quickLook:(DMFinderItem *)it { if (it.cloud) { [self dm_download:it]; return; } DMQuickLookOpenFrom(it.path, self); }
 - (void)alertTitle:(NSString *)t message:(NSString *)m field:(NSString *)fieldText action:(NSString *)a destructive:(BOOL)d then:(void (^)(NSString *text))then {
@@ -7867,7 +7958,7 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)fail:(NSError *)e what:(NSString *)what {
     if (!e) return;
     NSString *title = [e.userInfo[@"title"] isKindOfClass:[NSString class]] ? e.userInfo[@"title"] : [NSString stringWithFormat:@"%@ didn't work", what];
-    [self alertTitle:title message:e.localizedDescription field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+    [self alertTitle:title message:e.localizedDescription field:nil action:nil destructive:NO then:^(NSString *t) {}];
 }
 // The protected-path policy, before an operation (verb: trash, move, copy, rename, duplicate, newfolder): outside the user's own places a sheet
 // says no and nothing happens (no sheet can override it); an item into itself or an iCloud file not downloaded is refused too; iCloud Drive's
@@ -7882,18 +7973,18 @@ static void DMFinderDrivesCheck(NSString *why);
         if (!DMFinderTaken(p)) {
             NSString *stub = [p.stringByDeletingLastPathComponent stringByAppendingPathComponent:[NSString stringWithFormat:@".%@.icloud", p.lastPathComponent]];
             NSString *why = DMFinderTaken(stub) ? @"It is in iCloud and not downloaded to this iPad yet. Open it first to download it." : @"It is no longer there.";
-            [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@", p.lastPathComponent, verbPast] message:why field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+            [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@", p.lastPathComponent, verbPast] message:why field:nil action:nil destructive:NO then:^(NSString *t) {}];
             return;
         }
         if (dir && [@[@"move", @"copy"] containsObject:verb] && DMFinderIntoItself(p, dir)) {
-            [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@ into itself", p.lastPathComponent, verbPast] message:nil field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+            [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@ into itself", p.lastPathComponent, verbPast] message:nil field:nil action:nil destructive:NO then:^(NSString *t) {}];
             return;
         }
         if (itemsMatter && !DMFinderCanChange(p)) {
             DMLog([NSString stringWithFormat:@"[finder] policy: %@ refused (outside the user's places)", verb]);
             NSDictionary *appFolder = DMFinderAppFolderAt(p);   // (an app's folder in On My iPad: named as it shows, and said why -- it is the app's, as in the Files app)
-            if (appFolder) [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@", appFolder[@"t"], verbPast] message:@"It is the app's own folder. What is in it can be changed." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
-            else [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@", p.lastPathComponent, verbPast] message:own field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+            if (appFolder) [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@", appFolder[@"t"], verbPast] message:@"It is the app's own folder. What is in it can be changed." field:nil action:nil destructive:NO then:^(NSString *t) {}];
+            else [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be %@", p.lastPathComponent, verbPast] message:own field:nil action:nil destructive:NO then:^(NSString *t) {}];
             return;
         }
         if ([verb isEqualToString:@"trash"] && DMFinderInICloud(p)) icloudTrash = YES;
@@ -7903,12 +7994,12 @@ static void DMFinderDrivesCheck(NSString *why);
         NSString *title = [verb isEqualToString:@"newfolder"] ? [NSString stringWithFormat:@"A folder can't be made in “%@”", dir.lastPathComponent]
                         : [verb isEqualToString:@"newfile"] ? [NSString stringWithFormat:@"A file can't be made in “%@”", dir.lastPathComponent]
                         : [NSString stringWithFormat:@"%@ can't be %@ into “%@”", paths.count == 1 ? [NSString stringWithFormat:@"“%@”", [paths.firstObject lastPathComponent]] : @"Items", verbPast, dir.lastPathComponent];
-        [self sheetTitle:title message:DMFinderInOwnTrash(dir) ? @"Only Move to Trash puts items into the Trash." : own field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+        [self sheetTitle:title message:DMFinderInOwnTrash(dir) ? @"Only Move to Trash puts items into the Trash." : own field:nil action:nil destructive:NO then:^(NSString *t) {}];
         return;
     }
     if (icloudTrash) {
         if (![[NSFileManager defaultManager] fileExistsAtPath:DMFinderICloudTrash()]) {
-            [self sheetTitle:[NSString stringWithFormat:@"%@ can't be moved to the Trash here", DMFinderNames(paths)] message:@"iCloud Drive's Trash isn't on this iPad. Use the Files app to delete iCloud Drive items." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+            [self sheetTitle:[NSString stringWithFormat:@"%@ can't be moved to the Trash here", DMFinderNames(paths)] message:@"iCloud Drive's Trash isn't on this iPad. Use the Files app to delete iCloud Drive items." field:nil action:nil destructive:NO then:^(NSString *t) {}];
             return;
         }
         [self sheetTitle:[NSString stringWithFormat:@"Move %@ to the iCloud Drive Trash?", DMFinderNames(paths)] message:@"It is removed from iCloud Drive on all your devices. Undo (Command-Z) or Put Back brings it back."
@@ -8043,7 +8134,7 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)dm_deleteItems:(NSArray<NSString *> *)paths {
     if (!paths.count) return;
     for (NSString *p in paths) if (!DMFinderInOwnTrash(p)) {   // (Delete Immediately exists only in Finder's own Trash)
-        [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be deleted here", p.lastPathComponent] message:@"Finder deletes items only from its own Trash. Items in iCloud Drive's Trash can be deleted in the Files app." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+        [self sheetTitle:[NSString stringWithFormat:@"“%@” can't be deleted here", p.lastPathComponent] message:@"Finder deletes items only from its own Trash. Items in iCloud Drive's Trash can be deleted in the Files app." field:nil action:nil destructive:NO then:^(NSString *t) {}];
         return;
     }
     __weak DMFinderWindow *ws = self;
@@ -8054,18 +8145,18 @@ static void DMFinderDrivesCheck(NSString *why);
 - (void)dm_renameItem:(NSString *)path to:(NSString *)name {
     if (!name.length || [name isEqualToString:path.lastPathComponent] || [name isEqualToString:@"."] || [name isEqualToString:@".."]) return;
     if ([name containsString:@"/"]) {   // (a name, never a path: it was ignored without a word and the old name came back)
-        [self sheetTitle:[NSString stringWithFormat:@"The name “%@” can't be used", name] message:@"A name can't contain “/”. Please choose another name." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+        [self sheetTitle:[NSString stringWithFormat:@"The name “%@” can't be used", name] message:@"A name can't contain “/”. Please choose another name." field:nil action:nil destructive:NO then:^(NSString *t) {}];
         return;
     }
     if ([name hasPrefix:@"."] && ![path.lastPathComponent hasPrefix:@"."]) {   // (a leading dot hides the item: it seemed gone. A Mac refuses it too)
-        [self sheetTitle:@"You can't use a name that begins with a dot “.”" message:@"These names are reserved for the system. Please choose another name." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+        [self sheetTitle:@"You can't use a name that begins with a dot “.”" message:@"These names are reserved for the system. Please choose another name." field:nil action:nil destructive:NO then:^(NSString *t) {}];
         return;
     }
     NSString *dst = [path.stringByDeletingLastPathComponent stringByAppendingPathComponent:name];
     __weak DMFinderWindow *ws = self;
     [self dm_guard:@"rename" paths:@[path] into:nil then:^{
         if (DMFinderTaken(dst) && ![dst.lowercaseString isEqualToString:path.lowercaseString]) {
-            [ws sheetTitle:[NSString stringWithFormat:@"The name “%@” is already taken", name] message:@"Please choose a different name." field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+            [ws sheetTitle:[NSString stringWithFormat:@"The name “%@” is already taken", name] message:@"Please choose a different name." field:nil action:nil destructive:NO then:^(NSString *t) {}];
             return;
         }
         dispatch_async(DMFinderFileQueue(), ^{
@@ -8248,7 +8339,7 @@ static NSString *DMFinderResolveTyped(NSString *p) {
         if (found) p = found;
         if (!found || ![[NSFileManager defaultManager] fileExistsAtPath:p isDirectory:&dir]) {
             DMLog(@"[finder] go to folder: not found");
-            [s sheetTitle:@"The folder can’t be found." message:p field:nil action:@"OK" destructive:NO then:^(NSString *t) {}];
+            [s sheetTitle:@"The folder can’t be found." message:p field:nil action:nil destructive:NO then:^(NSString *t) {}];
             return;
         }
         DMLog([NSString stringWithFormat:@"[finder] go to folder: %@", dir ? @"a folder" : @"a file (its folder, the file selected)"]);
@@ -8281,7 +8372,7 @@ static NSString *DMFinderResolveTyped(NSString *p) {
                 if (e) { failed++; if (!first) first = e; } else erased++;
             }
             if (erased) dispatch_async(dispatch_get_main_queue(), ^{ DMTrashEmptiedSound(); });   // (only when something was erased, as on a Mac)
-            return failed ? DMFinderError([NSString stringWithFormat:@"%lu item%@ could not be erased: %@", (unsigned long)failed, failed == 1 ? @"" : @"s", first.localizedDescription ?: @"?"]) : nil;
+            return failed ? DMFinderError([NSString stringWithFormat:failed == 1 ? @"%lu item could not be erased: %@" : @"%lu items could not be erased: %@", (unsigned long)failed, first.localizedDescription ?: @"?"]) : nil;
         }];
     }];
 }
@@ -8736,7 +8827,7 @@ static void DMFinderSortChanged(void) {   // (Finder's settings changed -- DMFin
 static void DMFinderLooseSheet(NSString *title, NSString *message, NSString *action, BOOL destructive, void (^then)(NSString *text), void (^cancel)(void)) {
     UIView *host = DMMenuHost();
     if (!host) { DMLog([NSString stringWithFormat:@"[finder] no place for the question \"%@\"", title]); if (cancel) cancel(); return; }
-    BOOL single = !action.length || [action isEqualToString:@"OK"];
+    BOOL single = !action.length;   // (no action of its own: OK alone, whatever OK is called)
     UIControl *o = DMMakeOverlay(host, 0.30);
     const CGFloat W = 300.0, pad = 20.0, buttonH = 46.0;
     UILabel *t = [UILabel new];
@@ -8794,13 +8885,14 @@ static DMFinderWindow *DMFinderOps(void) {
 // ---- drags that start in the Dock's Downloads stack (dock/Downloads.m, the Dock's library: it finds these with dlsym) ----------------------------
 // The stack's items are carried by Finder's own drag: into a Finder window (moved, or copied with Option / from a read-only place), onto an app's
 // window (handed over, a copy), onto the desktop. Begin answers NO when Finder is off or an item is gone: the stack then keeps the touch.
-__attribute__((visibility("default"))) BOOL MSBDFinderDragBeginPaths(NSArray<NSString *> *paths, CGPoint sp, CGRect from) {
+__attribute__((visibility("default"))) BOOL MSBDFinderDragBeginPaths(NSArray<NSString *> *paths, CGPoint sp, CGRect from, UIScreen *screen) {   // (screen: the stack's, whose points sp is in)
     if (!gFinderOn || ![paths isKindOfClass:[NSArray class]] || !paths.count) return NO;
     DM_FEATURE_MARK("finder-drag-from-downloads-stack");
     NSMutableArray *items = [NSMutableArray array];
     for (NSString *p in paths) { DMFinderItem *it = [p isKindOfClass:[NSString class]] ? DMFinderItemFor(p) : nil; if (!it) return NO; [items addObject:it]; }
     gFDFromRect = from;
     DMFinderDragBegin(DMFinderOps(), items, sp);
+    gFDScreen = screen;
     return gFD != nil && !gFD.finished;
 }
 __attribute__((visibility("default"))) void MSBDFinderDragMoveTo(CGPoint sp, BOOL option) { DMFinderDragMove(sp, option); }
@@ -9055,7 +9147,7 @@ static void DMFinderDockTapped(void) {
     if (DM_DISPDESK && MSBDDisplayFinderDockTapped()) return;   // (the Finder icon of an external display's Dock: Finder's windows there)
 #endif
     NSMutableArray<DMNativeWindow *> *open = [NSMutableArray array], *mini = [NSMutableArray array];
-    for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMFinderWindow class]]) [w.hidden ? mini : open addObject:w];
+    for (DMNativeWindow *w in gNativeWindows) if ([w isKindOfClass:[DMFinderWindow class]]) [(w.hidden || w.dm_wasMinimized) ? mini : open addObject:w];   // (one on its way into the Dock is put away)
     if (open.count) { for (DMNativeWindow *w in open) [w.superview bringSubviewToFront:w]; [open.lastObject activate]; }
     else if (mini.count) [mini.lastObject show];
     else DMFinderOpen(nil, YES);
@@ -9396,9 +9488,10 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
     UITextView *_text;
     NSStringEncoding _enc;
     BOOL _editable, _edited, _bom;
-    BOOL _gone; NSString *_goneWhy;   // (moved to the Trash, or deleted: nothing is saved any more)
+    BOOL _gone, _deleted; NSString *_goneWhy;   // (moved to the Trash, or deleted: nothing is saved any more; _goneWhy: only what the title says)
     int _fileFD;                      // (the file's own watch: its descriptor follows the file wherever it goes, -dm_locate)
     NSUInteger _saveSerial;
+    int _saving; CFTimeInterval _closeAt;   // (saves being written now; closed at that time, and waiting for them: -close)
     NSDate *_savedDate;   // (the file's modification date as we last read or wrote it: a change on disk is anything else)
     dispatch_source_t _watch, _watchFile;
 }
@@ -9442,6 +9535,7 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
     for (UIView *v in self.titleBar.subviews) if ([v isKindOfClass:[UILabel class]]) ((UILabel *)v).text = t;   // (the title bar's label shows the title)
 }
 - (void)show {
+    _closeAt = 0;   // (opened again while its close waited for the save: it stays)
     [super show];
     if (_editable && !_gone && !_text.isFirstResponder) {   // (typing goes here at once, with the hardware or the on-screen keyboard)
         UIWindow *host = self.window ?: gNativeLayer;
@@ -9472,7 +9566,7 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
         _enc = NSUTF8StringEncoding; data = [text dataUsingEncoding:NSUTF8StringEncoding];
     }
     if (_bom && _enc == NSUTF8StringEncoding) { NSMutableData *m = [NSMutableData dataWithBytes:"\xEF\xBB\xBF" length:3]; [m appendData:data]; data = m; }
-    _edited = NO; [self dm_updateTitle];
+    _edited = NO; _saving++; [self dm_updateTitle];
     __weak DMTextWindow *ws = self;
     dispatch_async(DMTextQueue(), ^{
         __block BOOL ok = NO; NSError *ce = nil;
@@ -9483,8 +9577,11 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
             DMTextWindow *s = ws;
             DMLog([NSString stringWithFormat:@"[text] saved: %@ (%lu bytes)", ok ? @"yes" : @"FAILED", (unsigned long)data.length]);
             if (!s) return;
+            s->_saving--;
+            BOOL closing = s->_closeAt > 0;
             if (ok) { s->_savedDate = date; if ([s.file isEqualToString:path]) [s dm_watch]; DMFinderRefreshFolders([NSSet setWithObject:path.stringByDeletingLastPathComponent]); }
-            else { s->_edited = YES; [s dm_updateTitle]; [s sheetTitle:[NSString stringWithFormat:@"“%@” couldn't be saved", path.lastPathComponent] message:ce.localizedDescription field:nil action:@"OK" destructive:NO then:^(NSString *t) {}]; }
+            else { s->_edited = YES; [s dm_updateTitle]; if (!closing) [s sheetTitle:[NSString stringWithFormat:@"“%@” couldn't be saved", path.lastPathComponent] message:ce.localizedDescription field:nil action:nil destructive:NO then:^(NSString *t) {}]; }
+            if (closing && !s->_saving) { s->_closeAt = 0; if (ok) [s close]; else [s dm_askClose:ce.localizedDescription]; }
         });
     });
 }
@@ -9514,9 +9611,10 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
     _watchFile = [self dm_watchPath:self.file mask:DISPATCH_VNODE_WRITE | DISPATCH_VNODE_EXTEND | DISPATCH_VNODE_ATTRIB | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME];
     _fileFD = _watchFile ? (int)dispatch_source_get_handle(_watchFile) : -1;
 }
-- (void)dm_markGone:(NSString *)why {
-    if (_gone && [_goneWhy isEqualToString:why]) return;
-    _gone = YES; _goneWhy = why;
+- (void)dm_markGone:(BOOL)deleted {   // (NO: moved to the Trash)
+    if (_gone && _deleted == deleted) return;
+    NSString *why = deleted ? @"Deleted" : @"Moved to Trash";
+    _gone = YES; _deleted = deleted; _goneWhy = why;
     _text.editable = NO;
     if (_text.isFirstResponder) [_text resignFirstResponder];
     [self dm_updateTitle];
@@ -9534,10 +9632,10 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
             for (NSString *c in now.pathComponents) if ([c hasPrefix:@".Trash"]) trashed = YES;
             self.file = now;
             _editable = DMFinderCanChange(now) && access(now.fileSystemRepresentation, W_OK) == 0;
-            if (trashed) [self dm_markGone:@"Moved to Trash"];
+            if (trashed) [self dm_markGone:NO];
             else {
                 if (_gone) DMLog(@"[text] the file is back from the Trash: saved again");
-                _gone = NO; _goneWhy = nil;
+                _gone = _deleted = NO; _goneWhy = nil;
                 _text.editable = _editable;
                 DMLog(@"[text] the file was renamed or moved: the window follows it");
             }
@@ -9547,7 +9645,7 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
         return !_gone;
     }
     if (!_gone && lstat(self.file.fileSystemRepresentation, &st) == 0 && S_ISREG(st.st_mode)) { [self dm_watch]; return YES; }   // (replaced at its path)
-    if (!_gone || ![_goneWhy isEqualToString:@"Deleted"]) { [self dm_unwatch]; [self dm_markGone:@"Deleted"]; }
+    if (!_gone || !_deleted) { [self dm_unwatch]; [self dm_markGone:YES]; }
     return NO;
 }
 - (void)dm_diskChanged {
@@ -9571,11 +9669,29 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
         });
     });
 }
+// The window goes once the file has what was typed (660). It went at once, and a save that failed then -- the disk full, the drive pulled out, the file
+// deleted -- took the last typing with it without a word. Written: it closes, a moment later. Not written: it stays and asks, only the user lets the text
+// go. A save that hangs (a drive that does not answer) holds it for 3 s: closed again after that, it goes, and the save goes on without it.
 - (void)close {
     [self dm_save];
+    CFTimeInterval now = CACurrentMediaTime();
+    if (_saving > 0 && !(_closeAt > 0 && now - _closeAt > 3.0)) { if (!(_closeAt > 0)) _closeAt = now; return; }
+    if (_edited && !_saving) { [self dm_askClose:_gone ? (_deleted ? @"The file is no longer there." : @"The file is in the Trash.") : @"The file can't be changed."]; return; }
+    [self dm_closeNow];
+}
+- (void)dm_closeNow {
+    _edited = NO; _closeAt = 0;
     [self dm_unwatch];
     [_text resignFirstResponder];
     [super close];
+}
+- (void)dm_askClose:(NSString *)why {
+    DM_FEATURE_MARK("text-window-close-unsaved");
+    DMLog(@"[text] closed with text that could not be saved: it stays and asks");
+    _saveSerial++;   // (the save that waits for a second without a key: it would fail too, and put its own message over this one)
+    if (self.hidden || [DMNativeWindowsEverywhere() indexOfObjectIdenticalTo:self] == NSNotFound) [self show];   // (closed out of the Dock or the strip, or as Finder was switched off)
+    __weak DMTextWindow *ws = self;
+    [self sheetTitle:[NSString stringWithFormat:@"“%@” couldn't be saved", self.file.lastPathComponent] message:why field:nil action:@"Close Without Saving" destructive:YES then:^(NSString *t) { [ws dm_closeNow]; }];
 }
 - (BOOL)dm_handleKey:(UIKey *)key {
     UIKeyModifierFlags m = key.modifierFlags & (UIKeyModifierCommand | UIKeyModifierShift | UIKeyModifierAlternate | UIKeyModifierControl);
@@ -9600,6 +9716,10 @@ static NSString *DMTextRead(NSString *path, NSStringEncoding *enc, BOOL *bom) {
 // this window takes, `otherwise` runs (on the main thread): the caller shows it as before. NO only when the window isn't there (Finder off).
 static BOOL DMTextWindowOpen(NSString *path, dispatch_block_t otherwise) {
     if (!gFinderOn || !path.length) return NO;
+    // (a link: the file it leads to is opened and saved, as on a Mac. Saved under the link's name, the link became a file of its own and the real one
+    //  stayed as it was, 660)
+    struct stat ls;
+    if (lstat(path.fileSystemRepresentation, &ls) == 0 && S_ISLNK(ls.st_mode)) path = DMFinderReal(path);
     NSString *norm = DMFinderNorm(path);
     DMTextWindow *(^existing)(void) = ^DMTextWindow *{ for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if ([w isKindOfClass:[DMTextWindow class]] && [((DMTextWindow *)w).file isEqualToString:norm]) return (DMTextWindow *)w; return nil; };
     DMTextWindow *had = existing();
@@ -9712,7 +9832,7 @@ static void DMDriveEjectAnswered(NSString *root, NSString *name, NSString *line)
     DMLog([NSString stringWithFormat:@"[eject] %@: \"%@\"", name, line]);
     if ([line hasPrefix:@"ok"]) { DMDeskVolNoteExpectedEject(root); DMFinderDrivesForget(); DMFinderDrivesCheck(@"ejected"); return; }   // (the sidebar and the windows follow at once)
     NSString *title = nil, *message = nil;
-    if (MSBDEjectMessage(line, name, &title, &message)) DMFinderLooseSheet(title, message, @"OK", NO, nil, nil);
+    if (MSBDEjectMessage(line, name, &title, &message)) DMFinderLooseSheet(title, message, nil, NO, nil, nil);
 }
 static BOOL gDriveEjectConfirmedMulti = NO;
 // The eject of one drive: root = its volume folder (Finder's spelling), name = what Finder calls it. Main thread.
@@ -9994,7 +10114,7 @@ static UIView *DMFDTrashIconAt(CGPoint sp) {
     Class c = NSClassFromString(@"DMTrashIconView");
     if (!c || ![c instancesRespondToSelector:NSSelectorFromString(@"dm_trashTarget")]) return nil;
     for (UIWindow *w in DMAllWindows()) {
-        if (w.hidden || w.alpha < 0.01 || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
+        if (w.hidden || w.alpha < 0.01 || !DMFDOnItsScreen(w) || ![NSStringFromClass([w class]) isEqualToString:@"SBFloatingDockWindow"]) continue;
         NSMutableArray *todo = [NSMutableArray arrayWithObject:w];
         while (todo.count) {
             UIView *v = todo.lastObject; [todo removeLastObject];
@@ -10162,7 +10282,7 @@ static void DMDockTrashTest(NSString *spec) {
         ((void (*)(id, SEL, CGPoint, id, BOOL))objc_msgSend)(gDesktop, NSSelectorFromString(@"dm_liftAt:held:option:"), start, v, NO);
     } else if ([from isEqualToString:@"paths"]) {
         start = CGPointMake(bc0.x - 300.0, bc0.y - 400.0);
-        if (!MSBDFinderDragBeginPaths([what componentsSeparatedByString:@","], start, CGRectZero)) { DMLog(@"[trash] test drag: Finder did not take the paths"); return; }
+        if (!MSBDFinderDragBeginPaths([what componentsSeparatedByString:@","], start, CGRectZero, nil)) { DMLog(@"[trash] test drag: Finder did not take the paths"); return; }
     } else if ([from isEqualToString:@"finder"]) {
         DMFinderWindow *f = DMFinderFront(); DMFinderItem *it = nil;
         for (DMFinderItem *x in DMFinderList(f.path, NO, NULL)) if ([x.name isEqualToString:what]) it = x;
@@ -10245,8 +10365,11 @@ static void DMFinderApplyPref(void) {
     // (a close makes the last native window active, so one that was not -- Activity Monitor behind the apps while Finder is switched off in
     //  Settings -- would come forward with the keyboard: the active window stays so, else none is active)
     DMNativeWindow *keep = gNativeActive && !DMNativeIsFinders(gNativeActive) ? gNativeActive : nil;
-    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if (DMNativeIsFinders(w)) { [w close]; [gNativeWindows removeObjectIdenticalTo:w]; }
-    if (gNativeActive != keep) DMNativeSetActive(keep);
+    // (a window leaves the list as it closes. A TextEdit window whose text could not be saved stays and asks: taken off the list here it was hidden with
+    //  its question, or stood there and took no tap, 672)
+    for (DMNativeWindow *w in DMNativeWindowsEverywhere()) if (DMNativeIsFinders(w)) [w close];
+    BOOL asks = gNativeActive && DMNativeIsFinders(gNativeActive) && gNativeActive.hasSheet;
+    if (gNativeActive != keep && !asks) DMNativeSetActive(keep);
     DMNativeApplyLevel();
 }
 MSBD_INTERNAL void MSBDFinderApplyPref(void) { DMFinderApplyPref(); }
@@ -10315,6 +10438,7 @@ MSBD_INTERNAL BOOL MSBDNativeWindowKeys(DMNativeWindow *w, UIKey *key) { return 
 MSBD_INTERNAL void MSBDNativeLayoutOneForDesktop(DMNativeWindow *w, CGRect desk) { DMNativeLayoutOneForDesktop(w, desk); }
 MSBD_INTERNAL void MSBDNativeLayoutForDesktop(BOOL log) { DMNativeLayoutForDesktop(log); }
 MSBD_INTERNAL void MSBDNativeFocus(BOOL take) { DMNativeFocus(take); }
+MSBD_INTERNAL void MSBDNativeKeysForLock(BOOL locked) { DMNativeKeysForLock(locked); }
 
 MSBD_INTERNAL NSString *MSBDFinderNorm(NSString *p) { return DMFinderNorm(p); }
 MSBD_INTERNAL NSString *MSBDFinderReal(NSString *p) { return DMFinderReal(p); }
@@ -10493,6 +10617,14 @@ NSString *MSBDTestFinderOpenWithInbox(NSString *container, NSString *fallback) {
 void MSBDTestSetFinderDLHooks(int (*watched)(const char *), uint64_t (*begin)(const char *, const char *, const char *, int64_t, _Atomic int *), void (*update)(uint64_t, int64_t, int64_t), void (*end)(uint64_t, int, const char *)) {
     gFinderDLLooked = YES;
     gFinderDLWatched = watched; gFinderDLBegin = begin; gFinderDLUpdate = update; gFinderDLEnd = end;
+}
+NSString *MSBDTestFinderDropAt(CGPoint sp) {   // (what a drop there reaches, in the order a drop asks; the Dock's Trash is on)
+    gDockTrashOn = YES;
+    if (DMFDTrashIconAt(sp)) return @"trash";
+    if (DMFDDownloadsIconAt(sp)) return @"downloads";
+    if (DMFDFinderAt(sp)) return @"finder window";
+    UIView *icon = nil;
+    return DMFDAppAt(sp, NULL, NULL) ?: DMFDDesktopAt(sp, &icon) ? @"desktop" : @"none";
 }
 NSError *MSBDTestFinderTransferTracked(NSString *src, NSString *dst, BOOL copy, BOOL otherVolume) {
     return DMFinderTransferTracked(src, dst, copy, otherVolume);

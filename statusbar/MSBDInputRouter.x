@@ -54,6 +54,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "SMWindowKey.h"
 #include "../common/CrossPartAPI.h"
 #include "../common/CrashGuard.h"
+#include "../common/AerialTap.h"   // (Aerial's switch off for the length of a tap)
 #include "../common/MacPointerActive.h"
 #include "../common/MacPointerStatus.h"
 #include "../common/MacResizeCursor.h"
@@ -63,6 +64,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/PointerRegion.h"
 #include "../common/PointerShake.h"
 #include "../common/ScrollTurn.h"
+#include "../common/SceneDesktopRule.h"
 #include "../common/ModifierTap.h"
 #include "../common/CustomShortcutsRule.h"
 #include "../common/KeyboardChords.h"
@@ -72,9 +74,11 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/ReduceMotion.h"
 #include "../common/DockSide.h"
 #include "../common/HomeFolderRule.h"
+#include "../common/IdlePulse.h"   // (the pointer bridge backs off between changes: the shared idle rule)
 #pragma clang diagnostic pop
 #import "MSBDInputRouterCore.h"
 #import "MSBDInputRouter.h"
+#import "MSBDTilePlace.h"
 
 // ---- the forward declarations StatusBar.x gave this code before it was moved ----
 static void DMRZFollow(BOOL styleMac);   // (ResizeFact.h, 1.8.9 F51: macOS's resize pointers on or off with the Mac pointer)
@@ -574,7 +578,11 @@ static void DMPointerPullInit(void) { static BOOL done; if (done) return; done =
 // (1 = Virtual Mac is in front and "Hide in Virtual Mac" is on). It also publishes "com.besiktasliseba.macpointer.device" (1 = a trackpad or mouse is
 // attached; MacSettings shows its Settings "Pointer" row only then) with "com.besiktasliseba.macpointer.device.changed".
 static BOOL gDMPointerAttached = NO;   // a trackpad or mouse is attached (DMPointerDeviceCheck; read by the auto-hiding status bar)
+static CFTimeInterval gDMPtrChangedAt = 0.0;   // (last config / orientation / hide / device change or event)
+static BOOL gDMPointerStarted = NO, gDMPointerTicking = NO, gDMPointerWakeQueued = NO;
 static void DMPointerBridgeSchedule(void);
+static void DMPointerBridgePlan(void);
+static void DMPointerBridgeWake(void);
 static void DMPointerDeviceApply(uint64_t attached) {   // (main queue)
     static uint64_t last = UINT64_MAX; static int tDevice;
     gDMPointerAttached = attached == 1;
@@ -584,9 +592,10 @@ static void DMPointerDeviceApply(uint64_t attached) {   // (main queue)
         notify_set_state(tDevice, attached);
         notify_post("com.besiktasliseba.macpointer.device.changed");
         DMLog([NSString stringWithFormat:@"[pointer] trackpad or mouse attached: %llu", attached]);
+        MSBDIdleTouch(&gDMPtrChangedAt, CACurrentMediaTime());
         DMAutoHideRefreshTimerIfStarted();   // (1.9.3: the auto-hide tick runs only with a pointer -- started or let go now, MSBDBarAHTickWanted)
     }
-    DMPointerBridgeSchedule();   // (no pointer: the bridge ticks slowly; one attached: every 0.25 s again)
+    DMPointerBridgeSchedule();   // (a change: full pace for the settle, then idle)
 }
 // Is a trackpad or mouse attached? The system's own answer first (SpringBoard's pointer manager: what decides that the pointer is shown -- covers
 // trackpads, mice, the Magic Keyboard and keyboards with a built-in trackpad that are one HID service, like the iPad 2's Bluetooth keyboard). Only
@@ -824,6 +833,8 @@ static void DMPointerBridgeTick(void) {
     static int tConfig, tOrient, tHide; static uint64_t lastConfig = UINT64_MAX, lastOrient = UINT64_MAX, lastHide = UINT64_MAX;
     if (!tConfig) { notify_register_check("com.besiktasliseba.macpointer.config", &tConfig); notify_register_check("com.besiktasliseba.macpointer.orient", &tOrient); notify_register_check("com.besiktasliseba.macpointer.hide", &tHide); }
     static CFTimeInterval lastPrefs = 0; static uint64_t config = 1 | (100 << 8); static BOOL hideInVM = YES;
+    gDMPointerTicking = YES;
+    gDMPointerWakeQueued = NO;
     if (gDMPointerPrefsStale || CACurrentMediaTime() - lastPrefs > 30.0) {
         gDMPointerPrefsStale = NO;   // preferences: every 30 s as a safety net (and at once after a change: the prefsChanged notification, DMPointerBridgeStart)
         lastPrefs = CACurrentMediaTime();
@@ -861,41 +872,70 @@ static void DMPointerBridgeTick(void) {
     if (orient != lastOrient && orient >= 1 && orient <= 4) { lastOrient = orient; notify_set_state(tOrient, orient); changed = YES; MSBDDisp_DMTVTurnPlan(@"the iPad turned"); }   // (a turned display's pointer: TVTurn.h)
     if (hide != lastHide) { lastHide = hide; notify_set_state(tHide, hide); changed = YES; }
     if (changed) notify_post("com.besiktasliseba.macpointer.changed");
+    if (changed) MSBDIdleTouch(&gDMPtrChangedAt, CACurrentMediaTime());
     static CFTimeInterval lastDeviceCheck = -10;
     if (CACurrentMediaTime() - lastDeviceCheck > 1.9) { lastDeviceCheck = CACurrentMediaTime(); DMPointerDeviceCheck(); DMPointerAnimTick(); DMMacPointerProcessCheck(); }   // every 2 s, at either pace
     static CFTimeInterval lastResizeFollow = -10;   // (macOS's resize pointers, ResizeFact.h: on / off with the Mac pointer, a gone owner's fact cleared -- every 2 s too)
     if (CACurrentMediaTime() - lastResizeFollow > 1.9) { lastResizeFollow = CACurrentMediaTime(); DMRZFollow(gDMPtrStyleMac); }
     static CFTimeInterval lastShakeFollow = -10;
     if (CACurrentMediaTime() - lastShakeFollow > 1.9) { lastShakeFollow = CACurrentMediaTime(); DMPtrShakeFollow(gDMPtrShakeOn); }
+    gDMPointerTicking = NO;
+    DMPointerBridgePlan();
 }
-// The bridge's pace (performance audit P4): every 0.25 s while a trackpad or mouse is attached, otherwise once a second -- its per-tick work
-// (orientation, front app, settings for MacPointer) matters only with a pointer, and the 2 s device check still sees one being attached as soon as
-// before. (1.9.3: the auto-hiding status bar's setting alone no longer keeps it at 0.25 s: common/BarAutoHide.h MSBDPointerBridgePace.)
+// The bridge's pace (performance audit P4): every 0.25 s while a trackpad or mouse is attached, otherwise once a second (common/BarAutoHide.h
+// MSBDPointerBridgePace; 1.9.3: the auto-hiding status bar's setting alone no longer keeps it at 0.25 s) -- and that only for the settle after a change
+// or an event (MSBDIdleWakeAll). With nothing new it looks every 2 s, which is what its device check always waited for. Screen off leaves
+// DMGateTimer's distantFuture park alone. The timer is made with 0.25 s; DMPointerBridgePlan moves its fireDate.
 static NSTimer *gDMPointerTimer = nil;
+static void DMPointerBridgePlan(void) {
+    if (!gDMPointerTimer || !gDMPointerTimer.valid) return;   // (not started yet: DMPointerBridgeStart makes the first one)
+    if (MSBDCoreIsScreenOff()) return;   // (screen off: DMGateTimer parked it; never overwrite the park)
+    CFTimeInterval now = CACurrentMediaTime();
+    NSTimeInterval delay = !MSBDIdleMayRest() ? MSBDPointerBridgePace(gDMPointerAttached)   // (no touch hook, nothing would wake it: as before)
+                                              : MSBDIdleInterval(now - gDMPtrChangedAt, MSBDPointerBridgePace(gDMPointerAttached), 2.0, MSBD_IDLE_SETTLE);
+    gDMPointerTimer.tolerance = delay > 0.5 ? 0.30 : 0.05;   // (idle tolerance 0.30 s; full rate 0.05 s)
+    gDMPointerTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:delay];
+}
+static void DMPointerBridgeWake(void) {   // (from the core's events and hooks; never runs the tick inline before the hook's %orig)
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ DMPointerBridgeWake(); }); return; }
+    if (!gDMPointerStarted || MSBDCoreIsScreenOff()) return;
+    CFTimeInterval now = CACurrentMediaTime();
+    BOOL rest = MSBDIdleAtRest(now - gDMPtrChangedAt, MSBD_IDLE_SETTLE);
+    MSBDIdleTouch(&gDMPtrChangedAt, now);
+    if (!gDMPointerTimer || !gDMPointerTimer.valid) return;
+    gDMPointerTimer.tolerance = 0.05;
+    if (!rest || gDMPointerTicking || gDMPointerWakeQueued) return;   // (at its full rate: the next look comes as soon as it always did)
+    gDMPointerWakeQueued = YES;
+    gDMPointerTimer.fireDate = [NSDate dateWithTimeIntervalSinceNow:0.1];   // (after the windows' and the bar's look, MSBDIdleWakeAll)
+}
 static void DMPointerBridgeSchedule(void) {
-    if (!gDMPointerTimer) return;   // (not started yet: DMPointerBridgeStart makes the first one)
-    NSTimeInterval want = MSBDPointerBridgePace(gDMPointerAttached);
-    if (gDMPointerTimer.valid && fabs(gDMPointerTimer.timeInterval - want) < 0.01) return;
-    [gDMPointerTimer invalidate];
-    gDMPointerTimer = [NSTimer timerWithTimeInterval:want repeats:YES block:^(NSTimer *timer) { DMPointerBridgeTick(); }];
-    gDMPointerTimer.tolerance = want * 0.2;   // (perf step 10: shared wakeups)
-    DMGateTimer(gDMPointerTimer);
-    [[NSRunLoop mainRunLoop] addTimer:gDMPointerTimer forMode:NSRunLoopCommonModes];
+    DMPointerBridgePlan();
 }
 static void DMPointerBridgeStart(void) {
     static BOOL started; if (started) return; started = YES;
+    gDMPointerStarted = YES;
     gDMPointerTimer = [NSTimer timerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) { DMPointerBridgeTick(); }];
     gDMPointerTimer.tolerance = 0.05;   // (perf step 10: shared wakeups; the DMTick chain's dispatch_after already gets a default leeway of a tenth of its 0.25 s)
     DMGateTimer(gDMPointerTimer);
     static int prefsToken;   // a Settings change applies at once (not only at the next 2 s preferences read)
-    notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &prefsToken, dispatch_get_main_queue(), ^(int tok) { gDMPointerPrefsStale = YES; DMPointerBridgeTick(); DMPointerBridgeSchedule(); });
+    notify_register_dispatch("com.besiktasliseba.macstatusbar/prefsChanged", &prefsToken, dispatch_get_main_queue(), ^(int tok) { gDMPointerPrefsStale = YES; if (!MSBDCoreIsScreenOff()) { DMPointerBridgeTick(); DMPointerBridgeSchedule(); } });
     static int presenceToken;   // (MacPointer says it draws or stands down: Pointer Animations follow at once)
-    notify_register_dispatch(kMSBDMacPointerState, &presenceToken, dispatch_get_main_queue(), ^(int tok) { DMPointerAnimTick(); });
+    notify_register_dispatch(kMSBDMacPointerState, &presenceToken, dispatch_get_main_queue(), ^(int tok) { DMPointerAnimTick(); DMPointerBridgeWake(); });
     // (Reduce Motion changed: Apple's setter has set Pointer Animations with it by half a second later -- DMPointerAnimFollow looks then)
     [[NSNotificationCenter defaultCenter] addObserverForName:UIAccessibilityReduceMotionStatusDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
         gDMRMNoticedAt = CACurrentMediaTime();
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMPointerAnimTick(); });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ DMPointerAnimTick(); DMPointerBridgeWake(); });
     }];
+    // (a turn: the config word's orient bit and the status bar copies follow at once; both name the same change on 15-18)
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        MSBDIdleWakeAll();
+    }];
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wdeprecated-declarations"
+    [[NSNotificationCenter defaultCenter] addObserverForName:UIApplicationDidChangeStatusBarOrientationNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) {
+        MSBDIdleWakeAll();
+    }];
+#pragma clang diagnostic pop
     [[NSRunLoop mainRunLoop] addTimer:gDMPointerTimer forMode:NSRunLoopCommonModes];
     DMPointerBridgeTick();
 }
@@ -974,7 +1014,9 @@ static BOOL DMNativeScrollIsOurs(UIEvent *event, UIWindow *named) {
 static BOOL DMSceneDeskScrollIsOurs(UIEvent *event, UIWindow *named, UIWindow *layer) {
     NSString *to = NSStringFromClass([named class]);   // (or the stage's window, which is over ours while an app is the active thing there)
     if ((![to isEqualToString:@"_UISystemGestureWindow"] && ![to containsString:@"SwitcherWindow"]) || DMScrollAlsoToLayer(event, layer)) return NO;
-    return MSBDSceneDeskScrollAt(((CGPoint (*)(id, SEL, id))objc_msgSend)(event, @selector(locationInView:), layer));
+    if (!MSBDSceneDeskScrollAt(((CGPoint (*)(id, SEL, id))objc_msgSend)(event, @selector(locationInView:), layer))) return NO;
+    static MSBDSceneDeskScroll last;   // (one scroll can come for both windows, with the same time: one of them, or the list runs at twice the speed)
+    return MSBDSceneDeskScrollOnce(&last, event.timestamp, (__bridge const void *)named);
 }
 #endif
 // -[UIScrollEvent _windowServerHitTestWindow] (@16@0:8): our layer for a scroll that is ours (DMNativeScrollIsOurs). UIKit asks it several times
@@ -1207,6 +1249,11 @@ static void DMSceneDeskIconTapped(id icon) {
         return;
     }
 #endif
+    // (never behind the Lock Screen or the Cover Sheet: Command-Delete there moved the desktop's or Finder's selection to the Trash, 1.9.5.2)
+    if ((gDesktop || gNativeActive) && MSBDKeysLocked() && !DMTestFlag("/tmp/msb-lockkeys-nopress")) {
+        %orig;
+        return;
+    }
     // (the desktop first while it has the keys -- clicked last, a name edited on it, or nothing in front of it --, also with a native window active
     //  in front: the desktop is Finder's and a touch on it leaves the native windows active, 1.7.8. What it does not take goes on as usual, never to
     //  the native window: Space with nothing selected would Quick Look the Finder window's selection; a rename's typing is its field's)
@@ -1238,6 +1285,7 @@ static void DMSceneDeskIconTapped(id icon) {
 // own "open as windows" toggle is seen as off for the tap (WindowingOff). On 17 they run here too (17.5.1, 24 Oct: Clock's Dock icon showed its
 // window but left Finder active in front of it). The window engines' own icon-tap work is in SpringBoard's activation (WindowLaunch), which 17
 // still calls; the Stage Manager engine's 17 tap hook (DMSMHookIconTap17) wraps this one. The method missing or of another shape: nothing here.
+__attribute__((visibility("hidden"))) BOOL MSBDAerialTapElsewhere(UIView *iconView, NSString *bundleID);   // (MSBDLegacyEngines.x: an app tapped on another display opens there)
 static void (*o_IconTap17)(id, SEL, long long);
 static void DMIconTap17(id self, SEL _cmd, long long flags) {
     DMSceneDeskIconTapped(self);
@@ -1245,12 +1293,10 @@ static void DMIconTap17(id self, SEL _cmd, long long flags) {
         NSString *b = DMIconViewApp(self);   // (none for Activity Monitor's icon: its tap opens a native window of ours)
         if ([b isKindOfClass:[NSString class]] && b.length) { DMLog([NSString stringWithFormat:@"[native] app icon tapped (%@, iPadOS 17): native windows inactive", b]); DMNativeSetActive(nil); }
     }
-    if ([gEnginePref isEqualToString:@"off"] && DMAerialInstalled() && DMAerialToggleOn()) {
-        CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanFalse, CFSTR("com.uzra.aerial"));
-        CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+    if (([gEnginePref isEqualToString:@"off"] && DMAerialInstalled() && DMAerialToggleOn()) || MSBDAerialTapElsewhere((UIView *)self, DMIconViewApp(self))) {
+        MSBDAerialTapBegins();
         o_IconTap17(self, _cmd, flags);
-        CFPreferencesSetAppValue(CFSTR("AerialEnabled"), kCFBooleanTrue, CFSTR("com.uzra.aerial"));
-        CFPreferencesAppSynchronize(CFSTR("com.uzra.aerial"));
+        MSBDAerialTapEnds();
         return;
     }
     o_IconTap17(self, _cmd, flags);
@@ -2397,7 +2443,8 @@ static BOOL DMWinTiledNative(CGRect f) { CGRect d = DMNativeDesktop(); CGSize s 
 // Taken only while something can go back with them: the window keys' Globe-Control-R. With the switch off nothing is read or kept, as in 1.8.2.2
 // (review 1.8.3 F7: every Window menu layout read the window's frame and stage for a record nothing could use, and Stage Manager's map grew with the
 // keys of closed windows).
-static BOOL DMWinPrevWanted(void) { return gWindowKeysOn; }   // (a title bar's Fill goes back with its own frame from before: TitleBarRule.h, regression F2)
+static BOOL DMWinPrevWanted(void) { return gWindowKeysOn || MSBDTileOn(); }   // (572: and a tiled window dragged away gets that size back;
+// a title bar's Fill goes back with its own frame from before: TitleBarRule.h, regression F2)
 static void DMWinPrevNoteView(UIView *v, BOOL tiledNow, CGRect now) {
     if (!DMWinPrevWanted()) return;
     if (v && MSBDWinPrevTake(tiledNow) && !CGRectIsNull(now)) objc_setAssociatedObject(v, &kWinPrevKey, [NSValue valueWithCGRect:now], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -2603,6 +2650,46 @@ static NSValue *DMTitleRecordHeldSM(NSString *key, CGRect now) {
 // The record a double tap's Back goes with (read before Back drops it): was the window behind the Dock when it was taken?
 static BOOL DMTitleRecordBehindView(UIView *v) { return v && DMTitleRecordBehind(objc_getAssociatedObject(v, &kWinZoomKey)); }
 static BOOL DMTitleRecordBehindSM(NSString *key) { return key.length && DMTitleRecordBehind(gSMWinZoom[key]); }
+
+// ---- a window let go in a place at the screen's edge, or dragged out of a tile (FB05 part B: MSBDWindowState.x MSBDTileDrag, DMSMTitleBar -dm_pan:) ----
+// The records as the Window menu's layouts take them, but from before the drag: the window is under the finger by now, and Return to Previous Size and
+// the title bar's Back go to where it stood. before, to: its engine's frames (ours: in our windows' layer; Stage Manager: the whole window).
+static void DMTileNote(UIView *v, CGRect before, CGRect to) {
+    BOOL ours = [v isKindOfClass:[DMNativeWindow class]];
+    if (!v || CGRectIsNull(before)) return;
+    DMWinPrevNoteView(v, ours ? DMWinTiledNative(before) : DMWinTiledEngine(before), before);
+    if (!MSBDTitleKeepsFrames(gTitleDoubleTap)) DMTitleRecordMovedView(v);
+    else DMTitleRecordView(v, before, to, ours ? DMLayoutFrameInArea(@"fill", DMNativeDesktop(), [UIScreen mainScreen].bounds.size) : DMLayoutFrame(@"fill"), !ours && DMBehindDockHas(DMStageBundle(v)));
+    if (!ours) DMBehindDockPlacedByUs(v, @"let go in a place at the screen's edge");
+}
+static void DMTileNoteSM(NSString *key, id stage, CGRect before, CGRect to) {
+    key = DMSMWindowKeyOf(key);
+    if (!key.length || CGRectIsNull(before)) return;
+    if (DMWinPrevWanted() && MSBDWinPrevTake(DMWinTiledSM(before, stage))) {
+        DMWinPrevPruneSM();
+        if (!gSMWinPrev) gSMWinPrev = [NSMutableDictionary dictionary];
+        gSMWinPrev[key] = [NSValue valueWithCGRect:before];
+    }
+    CGSize scr = CGSizeZero; CGRect u = DMSMUsableAreaForStage(stage, &scr), fill = DMSMLayoutFrameIn(@"fill", u, scr);
+    if (MSBDTitleKeepsFrames(gTitleDoubleTap) && MSBDWinNear(to, fill) && !MSBDWinNear(before, fill)) { DMSMRecordsPrune(gSMWinZoom); DMTitleRecordStoreSM(key, DMTitleRecordPair(before, fill, DMSMKeySetHas(gSMBehindDock, key))); }
+    else DMTitleRecordMovedSM(key);
+}
+// Dragged out of its tile: the frame it had before it was tiled, once (the record goes with it, as Return to Previous Size takes it). CGRectNull: the
+// window was in no tile, or nothing is known of the time before.
+static CGRect DMTileWasBefore(UIView *v, CGRect before) {
+    NSValue *rec = v ? objc_getAssociatedObject(v, &kWinPrevKey) : nil;
+    BOOL tiled = rec && !CGRectIsNull(before) && ([v isKindOfClass:[DMNativeWindow class]] ? DMWinTiledNative(before) : DMWinTiledEngine(before));
+    if (!rec || !tiled) return CGRectNull;
+    objc_setAssociatedObject(v, &kWinPrevKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    return rec.CGRectValue;
+}
+static CGRect DMTileWasBeforeSM(NSString *key, id stage, CGRect before) {
+    key = DMSMWindowKeyOf(key);
+    NSValue *rec = key.length ? gSMWinPrev[key] : nil;
+    if (!rec || CGRectIsNull(before) || !DMWinTiledSM(before, stage)) return CGRectNull;
+    [gSMWinPrev removeObjectForKey:key];
+    return rec.CGRectValue;
+}
 
 // ---- Return to Previous Size: the front window back to its frame before it was tiled ----
 static void DMWindowBackFromTile(NSString *why) {
@@ -2866,6 +2953,7 @@ static NSArray *DMWinKeysKeyCommands(id self, SEL _cmd) {
 }
 // A key command of ours ran (its selector: dm_winKey<n>:): its row.
 static void DMWinKeyCommandFired(id self, SEL _cmd, id sender) {
+    MSBDIdleWakeAll();   // (a key is no touch)
     NSString *s = NSStringFromSelector(_cmd);
     if (s.length < 11) return;
     NSInteger i = [[s substringWithRange:NSMakeRange(9, s.length - 10)] integerValue];   // ("dm_winKey" n ":")
@@ -3154,6 +3242,7 @@ static NSArray *DMCSKeyCommands(id self, SEL _cmd) {
 }
 // A key command of ours ran (dm_cshort<n>:): its rule.
 static void DMCSKeyCommandFired(id self, SEL _cmd, id sender) {
+    MSBDIdleWakeAll();   // (a key is no touch)
     NSString *s = NSStringFromSelector(_cmd);
     if (s.length < 10 || !DMCSWanted()) return;
     NSInteger i = [[s substringWithRange:NSMakeRange(9, s.length - 10)] integerValue];   // ("dm_cshort" n ":")
@@ -3538,6 +3627,7 @@ static void DMQuitInstallCmdQShortcut(void) {
     done = YES;
     static int fromAppTok = NOTIFY_TOKEN_INVALID, recTok = NOTIFY_TOKEN_INVALID, yoursTok = NOTIFY_TOKEN_INVALID;
     notify_register_dispatch(kMSBDQuitFromAppNote, &fromAppTok, dispatch_get_main_queue(), ^(int t) {
+        MSBDIdleWakeAll();
         if (!DMHardwareKeyboardAttached() && !DMTestFlag("/tmp/macstatusbar-debug")) return;
         if (DMQuitCommandTabVisible()) return;
         SBApplication *fg = MSBDQuitAppInUse(DMActiveApp());
@@ -3580,6 +3670,7 @@ MSBD_INTERNAL void MSBDInput_DMNativeLayout(DMNativeWindow *w, NSString *name) {
 MSBD_INTERNAL void MSBDInput_DMNativeSysGesturesInit(void) { DMNativeSysGesturesInit(); }
 MSBD_INTERNAL void MSBDInput_DMPointerAnimSync(BOOL macPointer, NSString *why) { DMPointerAnimSync(macPointer, why); }
 MSBD_INTERNAL void MSBDInput_DMPointerBridgeStart(void) { DMPointerBridgeStart(); }
+MSBD_INTERNAL void MSBDInput_DMPointerBridgeWake(void) { DMPointerBridgeWake(); }
 MSBD_INTERNAL void MSBDInput_DMPointerPullInit(void) { DMPointerPullInit(); }
 MSBD_INTERNAL void MSBDInput_DMPtrHoverSeen(UIHoverGestureRecognizer *g, BOOL learn) { DMPtrHoverSeen(g, learn); }
 MSBD_INTERNAL int MSBDInput_DMPtrIPadNative(CGPoint g, CGPoint *n) { return DMPtrIPadNative(g, n); }
@@ -3634,6 +3725,10 @@ MSBD_INTERNAL void MSBDInput_DMWinPrevNoteActive(NSString *bundleID, NSString *s
 MSBD_INTERNAL void MSBDInput_DMWinPrevNoteSM(NSString *key, id stage) { DMWinPrevNoteSM(key, stage); }
 MSBD_INTERNAL void MSBDInput_DMWinPrevNoteView(UIView *v, BOOL tiledNow, CGRect now) { DMWinPrevNoteView(v, tiledNow, now); }
 MSBD_INTERNAL BOOL MSBDInput_DMWinTiledEngine(CGRect f) { return DMWinTiledEngine(f); }
+MSBD_INTERNAL void MSBDInput_DMTileNote(UIView *v, CGRect before, CGRect to) { DMTileNote(v, before, to); }
+MSBD_INTERNAL void MSBDInput_DMTileNoteSM(NSString *key, id stage, CGRect before, CGRect to) { DMTileNoteSM(key, stage, before, to); }
+MSBD_INTERNAL CGRect MSBDInput_DMTileWasBefore(UIView *v, CGRect before) { return DMTileWasBefore(v, before); }
+MSBD_INTERNAL CGRect MSBDInput_DMTileWasBeforeSM(NSString *key, id stage, CGRect before) { return DMTileWasBeforeSM(key, stage, before); }
 MSBD_INTERNAL NSString *MSBDInput_DMWindowAPIBusyWhyPassing(BOOL *passing) { return DMWindowAPIBusyWhyPassing(passing); }
 #if DEBUG
 MSBD_INTERNAL void MSBDInput_DMWindowAPITestCall(NSString *what) { DMWindowAPITestCall(what); }

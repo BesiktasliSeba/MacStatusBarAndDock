@@ -156,7 +156,7 @@ static void WLWatchStep(NSURL *web, NSString *install, NSMutableDictionary *st) 
         WLLog(@"%@: Reynard started (pid %d, %@, %.2f s)", WLHost(web), pid, onScreen ? @"in front" : @"running", elapsed);
         return;
     }
-    gWLFailedRow = MSBDWebLinkFailedRow(gWLFailedFor, install, gWLFailedRow, CACurrentMediaTime() - gWLFailedAt);
+    gWLFailedRow = MSBDWebLinkFailedRow(gWLFailedFor, install, gWLFailedRow, CACurrentMediaTime() - gWLFailedAt, elapsed);
     gWLFailedFor = install; gWLFailedAt = CACurrentMediaTime();
     WLLog(@"%@: Reynard did not start (%@; first pid %d, now %d, task %d, %.2f s; %d in a row): the default browser for this link%@",
           WLHost(web), [st[@"refused"] boolValue] ? @"its open was refused" : (firstPid > 0 && pid != firstPid ? @"its process ended" : @"not running in front in time"),

@@ -13,6 +13,7 @@
 #import <dlfcn.h>   // Dl_info/dladdr — used by the (still-off) idiom experiment below in both debug and release builds; only ever imported inside
                      // the #if DEBUG block before, which a real FINALPACKAGE=1 DEBUG=0 build of this exact file had apparently never caught.
 #include "../common/AppBridgeRoute.h"
+#include "../common/AppleWords.h"   // (Apple's own words in an app that is not in English)
 #include "../common/KeyboardPillRule.h"
 
 // Tells SpringBoard when this app was tapped or clicked (a click of a trackpad or a mouse at once, a finger tap when it did not move), so its window can be
@@ -43,8 +44,15 @@ static void MABLog(NSString *line);
 // keyboard shortcut, so it works with no hardware keyboard attached. A Share button is close to universal (the square-and-arrow-up icon, "Share" in
 // every language VoiceOver speaks); a dedicated Print button is rarer, so Print falls back to Share when it does not find one of its own — Print is
 // usually one of the choices inside the sheet Share opens.
+// In an app that is not in English its buttons carry Apple's word in that language, taken from UIKit's own table (556: MABAppleWord, AppMenus.h; nil in
+// an English app). "Share…" is the one key of the two that every iPadOS from 15 to 18 has.
+static NSString *MABAppleWord(NSString *key);
+static BOOL MABLabelIsAppleWord(NSString *label, NSString *keyword) {
+    NSString *w = [keyword isEqualToString:@"share"] ? MABAppleWord(@"Share…") : [keyword isEqualToString:@"print"] ? MABAppleWord(@"Print") : nil;
+    return w && MSBDAWLabelIs(label, w);
+}
 static BOOL MABLabelMatches(NSString *label, NSString *keyword) {
-    return label.length && [[label lowercaseString] containsString:keyword];
+    return label.length && ([[label lowercaseString] containsString:keyword] || MABLabelIsAppleWord(label, keyword));
 }
 // A bar button item is not a view (no subviews of its own), but it is still an accessibility element with a label — VoiceOver reads a plain system
 // "Action" (share) button as "Share", so the label is enough; walked separately from the view hierarchy below.
@@ -297,7 +305,7 @@ static void MABShareContent(void) {
 }
 static BOOL MABLabelIs(NSString *label, NSString *word) {   // "Share" or "Share…" or "Share Note", not "Shared with You"
     NSString *l = [label lowercaseString];
-    return l.length && ([l isEqualToString:word] || [l hasPrefix:[word stringByAppendingString:@" "]] || [l hasPrefix:[word stringByAppendingString:@"…"]]);
+    return l.length && ([l isEqualToString:word] || [l hasPrefix:[word stringByAppendingString:@" "]] || [l hasPrefix:[word stringByAppendingString:@"…"]] || MABLabelIsAppleWord(label, word));
 }
 static void MABShareOrPrint(BOOL print) {
     if (print) {
@@ -814,11 +822,12 @@ static void MABPublishStoreUpdatesTab(void) {   // (SpringBoard only)
 // the button's own touch dispatch: whatever private target/action UITabBar attached to it when it was built, that dispatch still has to go through
 // UIControl's own -sendAction:to:forEvent:, so that is where this is intercepted instead — recognizing the button not by target or action (both
 // private and unstable across iOS versions) but by the same label text this feature itself set.
+static NSString *MABUpdatesTabTitle(void) { return @"Updates"; }   // (set and looked for by the same word: one place)
 static BOOL MABViewIsRenamedUpdatesTab(UIView *v, int depth) {
     if (!v || depth > 12) return NO;
     if ([NSStringFromClass([v class]) isEqualToString:@"UITabBarButtonLabel"]) {
         NSString *text = [v respondsToSelector:@selector(text)] ? ((NSString *(*)(id, SEL))objc_msgSend)(v, @selector(text)) : nil;
-        if ([text isEqualToString:@"Updates"]) return YES;
+        if ([text isEqualToString:MABUpdatesTabTitle()]) return YES;
     }
     for (UIView *sub in v.subviews) if (MABViewIsRenamedUpdatesTab(sub, depth + 1)) return YES;
     return NO;
@@ -841,7 +850,7 @@ static BOOL MABViewIsRenamedUpdatesTab(UIView *v, int depth) {
 - (void)setItems:(NSArray<UITabBarItem *> *)items animated:(BOOL)animated {
     for (UITabBarItem *it in items) {
         if ([it.title isEqualToString:@"Arcade"]) {
-            it.title = @"Updates";
+            it.title = MABUpdatesTabTitle();
             UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:23 weight:UIImageSymbolWeightRegular];
             it.image = [UIImage systemImageNamed:@"arrow.down.circle" withConfiguration:cfg];
             it.selectedImage = [UIImage systemImageNamed:@"arrow.down.circle.fill" withConfiguration:cfg];
@@ -1826,8 +1835,8 @@ static BOOL MABIsAppCode(void *caller) {
     return gAppTextStart && ra >= gAppTextStart && ra < gAppTextEnd;
 }
 
-// Kept live the same low-cost way the (separate, still-off) idiom experiment below already does:
-// a light periodic poll on the main thread, never from inside the swizzled getter itself, so -bounds
+// Kept live on the main thread, never from inside the swizzled getter itself: read when a window of the app gets
+// a new size (MABCompatWindowSized) and on a slow timer as a net, so -bounds
 // itself only ever reads two already-updated floats — no UIKit call in the swizzle at all.
 static void MABCompatRefreshFromWindow(void) {
     if (![NSThread isMainThread]) return;
@@ -1844,6 +1853,39 @@ static void MABCompatRefreshFromWindow(void) {
     if (b.size.width <= 0 || b.size.height <= 0) return;
     gCompatW = b.size.width; gCompatH = b.size.height;
 }
+// The app's window gets a new size (1.9.5.2): UIWindow's own two setters, which every iPadOS from 15 to 18 has. The size is read at once and once
+// more on the main queue's next turn, when the scene's change is complete. Never called from -[UIScreen bounds].
+static void (*gOrigWindowSetFrame)(UIWindow *, SEL, CGRect);
+static void (*gOrigWindowSetBounds)(UIWindow *, SEL, CGRect);
+static BOOL gCompatLookQueued = NO;
+static void MABCompatLook(const char *who) {   // (a debug build says who saw a new size: a size only the net finds was up to 5 s late)
+#if DEBUG
+    double w = gCompatW, h = gCompatH;
+#endif
+    MABCompatRefreshFromWindow();
+#if DEBUG
+    if ((w != gCompatW || h != gCompatH) && MSTestFlag("/tmp/macstatusbar-debug")) MABLog([NSString stringWithFormat:@"compat: the window is %.0f x %.0f now, seen by %s", (double)gCompatW, (double)gCompatH, who]);
+#endif
+}
+static void MABCompatWindowSized(UIWindow *w) {
+    if (![NSThread isMainThread] || w.windowLevel != UIWindowLevelNormal || !w.windowScene) return;
+    MABCompatLook("the window's setter");
+    if (gCompatLookQueued) return;
+    gCompatLookQueued = YES;
+    dispatch_async(dispatch_get_main_queue(), ^{ gCompatLookQueued = NO; MABCompatLook("the next turn after it"); });
+}
+static void MABCompatWindowSetFrame(UIWindow *self, SEL _cmd, CGRect f) { gOrigWindowSetFrame(self, _cmd, f); MABCompatWindowSized(self); }
+static void MABCompatWindowSetBounds(UIWindow *self, SEL _cmd, CGRect b) { gOrigWindowSetBounds(self, _cmd, b); MABCompatWindowSized(self); }
+static void MABCompatWatchWindows(void) {
+    Method f = class_getInstanceMethod([UIWindow class], @selector(setFrame:)), b = class_getInstanceMethod([UIWindow class], @selector(setBounds:));
+    if (!f || !b || gOrigWindowSetFrame) return;
+    gOrigWindowSetFrame = (void (*)(UIWindow *, SEL, CGRect))method_getImplementation(f);
+    gOrigWindowSetBounds = (void (*)(UIWindow *, SEL, CGRect))method_getImplementation(b);
+    class_replaceMethod([UIWindow class], @selector(setFrame:), (IMP)MABCompatWindowSetFrame, method_getTypeEncoding(f));
+    class_replaceMethod([UIWindow class], @selector(setBounds:), (IMP)MABCompatWindowSetBounds, method_getTypeEncoding(b));
+}
+// The net under the two setters: every 5 s where an iPad has shown that they report each new size (16 and 17), else every 0.5 s as before.
+static double MABCompatNetSeconds(long major, BOOL watching) { return watching && (major == 16 || major == 17) ? 5.0 : 0.5; }
 static CGRect MABCompatBounds(id self, SEL _cmd) {
     CGRect real = gOrigScreenBounds(self, _cmd);
     if (!gMainScreen || self != gMainScreen || gCompatW <= 0) return real;                          // not the main screen, or no window size known yet: untouched
@@ -1866,16 +1908,18 @@ static void MABInstallScreenCompat(void) {
         return;   // could not find our own __TEXT range: refuse to guess, leave UIScreen untouched
     }
     MABCompatRefreshFromWindow();
-    // (Phase 2b, 2026-09-24: cheaper. The window size is re-read on a 0.5 s timer that only runs while the app is active -- stopped in the
-    // background, started again on becoming active -- and has 0.25 s tolerance so the system can coalesce its wakeups with others; plus an
-    // immediate refresh on those transitions. SofaScore's "too many wakeups" reports (230/s) were sampled in SofaScore's own code, not here,
-    // but a window app kept in the foreground behind others no longer wakes up for this at all.)
+    MABCompatWatchWindows();
+    // (Phase 2b, 2026-09-24: cheaper. The timer stops in the background and starts again on becoming active, with half its interval as
+    // tolerance so the system can coalesce its wakeups with others; plus an immediate refresh on those transitions. SofaScore's "too many
+    // wakeups" reports (230/s) were sampled in SofaScore's own code, not here. 1.9.5.2: it was the fastest timer of ours in any app, twice a
+    // second in Settings with nobody touching it; the window's own setters tell the size now, and the timer is the net under them.)
+    double every = MABCompatNetSeconds((long)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion, gOrigWindowSetFrame != NULL);
     static NSTimer *timer = nil;
     void (^start)(void) = ^{
         if (timer) return;
         MABCompatRefreshFromWindow();
-        timer = [NSTimer timerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *tm) { MABCompatRefreshFromWindow(); }];
-        timer.tolerance = 0.25;
+        timer = [NSTimer timerWithTimeInterval:every repeats:YES block:^(NSTimer *tm) { MABCompatLook("the net"); }];
+        timer.tolerance = every / 2;
         [[NSRunLoop mainRunLoop] addTimer:timer forMode:NSRunLoopCommonModes];
     };
     start();
@@ -2170,14 +2214,19 @@ static BOOL MABSceneWindowed(UIWindowScene *ws) {   // (a window of ours: the sc
     CGSize sc = ws.coordinateSpace.bounds.size, screen = ws.screen.bounds.size;
     return MIN(sc.width, sc.height) < MIN(screen.width, screen.height) - 1.0 || MAX(sc.width, sc.height) < MAX(screen.width, screen.height) - 1.0;
 }
+// Tint Resize Handles, published by SpringBoard (MSBDCoreInit.x): 1 on, 2 off, and posted when it changes. No word yet (0) counts as on.
+#define kMABTintSwitch "com.besiktasliseba.appbridge.tintgrips"
+static BOOL MABTintSwitchOff(void) {
+    static int sw = 0; uint64_t on = 0;
+    if (!sw) notify_register_check(kMABTintSwitch, &sw);
+    if (sw) notify_get_state(sw, &on);
+    return on == 2;
+}
 static void MABPublishTint(void) {
     UIApplication *app = [UIApplication sharedApplication];
     if (!app || app.applicationState != UIApplicationStateActive) return;
-    {   // (nothing to do with the switch off, published by SpringBoard: 2 = off; or when the app is not in a window)
-        static int sw = 0; uint64_t on = 0;
-        if (!sw) notify_register_check("com.besiktasliseba.appbridge.tintgrips", &sw);
-        if (sw) notify_get_state(sw, &on);
-        if (on == 2) return;
+    {   // (nothing to do with the switch off, or when the app is not in a window)
+        if (MABTintSwitchOff()) return;
         BOOL windowed = NO;
         for (UIScene *sc in app.connectedScenes) if ([sc isKindOfClass:[UIWindowScene class]] && sc.activationState == UISceneActivationStateForegroundActive && MABSceneWindowed((UIWindowScene *)sc)) windowed = YES;
         if (!windowed) return;
@@ -2261,8 +2310,11 @@ static void MABStartTintReports(void) {
         if (![UIApplication sharedApplication]) return;
         // (the 4 s refresh only while the app is active -- MABPublishTint does nothing otherwise: it never stopped, so every app kept running in
         //  the background or behind a locked screen -- music, navigation, a call -- woke up for it every 4 s; battery drain F4)
+        // (and only while Tint Resize Handles is on, 1.9.5.2: it is off for most people, and every app in front still woke up every 4 s to find that
+        //  out. SpringBoard posts the switch when it changes: on, a report goes out at once and the timer runs; off, it stops.)
         static NSTimer *t = nil;
         void (^start)(void) = ^{
+            if (MABTintSwitchOff()) return;
             MABPublishTint();
             if (t) return;
             t = [NSTimer timerWithTimeInterval:4.0 repeats:YES block:^(NSTimer *timer) { MABPublishTint(); }];
@@ -2274,8 +2326,13 @@ static void MABStartTintReports(void) {
         [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:mq usingBlock:^(NSNotification *n) { start(); }];
         [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:mq usingBlock:^(NSNotification *n) { stop(); }];
         [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:mq usingBlock:^(NSNotification *n) { stop(); }];
+        static int switched;
+        notify_register_dispatch(kMABTintSwitch, &switched, dispatch_get_main_queue(), ^(int tok) {
+            if (MABTintSwitchOff()) stop();
+            else if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) start();
+        });
         if ([UIApplication sharedApplication].applicationState == UIApplicationStateActive) start();
-        for (int i = 1; i <= 3; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPublishTint(); });
+        if (!MABTintSwitchOff()) for (int i = 1; i <= 3; i++) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ MABPublishTint(); });
     });
 }
 // ---- Finder drops: files handed to this app by SpringBoard's Finder (DMFDHandOver) -----------------------------------------------------------
@@ -3605,11 +3662,19 @@ static void MABPerformPaste(NSData *textData) {   // (textData: UTF-8 text sent 
     MABPerformEditAction(@"v", @selector(paste:));
 }
 
+// A button whose name says Find or Search: by the English rule, or in an app in another language by Apple's words from UIKit's table (556).
+static BOOL MABLabelFinds(NSString *label) {
+    if (!label.length) return NO;
+    if (MSBDEditLabelMatchesFind(label.UTF8String)) return YES;
+    NSString *search = MABAppleWord(@"Search"), *find = MABAppleWord(@"MACMENUITEM_EDIT_FIND");
+    if (!search && !find) return NO;   // (an English app)
+    return MSBDAWLabelFinds(label, @[search ?: @"", find ?: @""], @[MABAppleWord(@"Clear") ?: @"", MABAppleWord(@"Cancel") ?: @"", MABAppleWord(@"Close") ?: @"", MABAppleWord(@"Delete") ?: @""]);
+}
 static id MABFindWordControl(UIView *v, int depth) {
     if (!v || v.hidden || v.alpha < 0.05 || depth > 14) return nil;
     NSString *lbl = nil;
     @try { if (v.isAccessibilityElement) lbl = v.accessibilityLabel; } @catch (id e) { lbl = nil; }
-    if (lbl.length && MSBDEditLabelMatchesFind(lbl.UTF8String)) return v;
+    if (MABLabelFinds(lbl)) return v;
     @try {
         if ([v respondsToSelector:@selector(accessibilityElementCount)]) {
             NSInteger n = [v accessibilityElementCount];
@@ -3618,7 +3683,7 @@ static id MABFindWordControl(UIView *v, int depth) {
                     id el = [v accessibilityElementAtIndex:i];
                     if (!el || [el isKindOfClass:[UIView class]]) continue;
                     NSString *elLbl = [el respondsToSelector:@selector(accessibilityLabel)] ? [el accessibilityLabel] : nil;
-                    if (elLbl.length && MSBDEditLabelMatchesFind(elLbl.UTF8String)) return el;
+                    if (MABLabelFinds(elLbl)) return el;
                 }
             }
         }
@@ -3636,7 +3701,7 @@ static id MABFindWordBarButton(UIViewController *vc, int depth) {
     for (UIBarButtonItem *item in all) {
         NSString *lbl = nil;
         @try { lbl = item.accessibilityLabel; } @catch (id e) { lbl = nil; }
-        if (lbl.length && MSBDEditLabelMatchesFind(lbl.UTF8String)) return item;
+        if (MABLabelFinds(lbl)) return item;
         if (item.customView) { id found = MABFindWordControl(item.customView, 0); if (found) return found; }
     }
     for (UIViewController *c in vc.childViewControllers) { id found = MABFindWordBarButton(c, depth + 1); if (found) return found; }

@@ -964,6 +964,8 @@ static void DMBarRevealEnd(NSString *why) {
     DMBarOverHidingApply();
 }
 MSBD_MENU_BAR_SHARED BOOL DMBarRevealWants(NSString *front) { return front.length && [gBarRevealApp isEqualToString:front]; }
+// A bar shown by a gesture, or a pointer that may push for one: the watcher that reads the pointer's place keeps its 0.2 s.
+MSBD_INTERNAL BOOL DMBarRevealWatching(void) { return gBarRevealApp || (gBarRevealCandidate && gDMPointerAttached); }
 
 // The pointer's place, read off the main thread (one small query per tick while it matters).
 static void DMBarRevealPollPointer(void) {
@@ -1054,6 +1056,11 @@ static void DMBarRevealSeeTouches(UIEvent *event) {
 }
 static void (*o_DMBarRevealSendEvent)(id, SEL, UIEvent *) = NULL;
 static void DMBarRevealSendEvent(id self_, SEL cmd, UIEvent *event) {
+    MSBDIdleActivity();   // (somebody is at the iPad: our timers keep their full pace)
+#if DEBUG
+    { static long last = -1; static CFTimeInterval at = 0; CFTimeInterval now = CACurrentMediaTime();   // (which events come here: touches 0, presses 3, scroll 10, hover 11 ...)
+      if (((long)event.type != last || now - at > 5.0) && DMTestFlag("/tmp/macstatusbar-debug")) { last = (long)event.type; at = now; DMLog([NSString stringWithFormat:@"[idle] event type %ld (%@)", last, NSStringFromClass([event class])]); } }
+#endif
     if (event.type == UIEventTypeTouches) DMBarRevealSeeTouches(event);   // (looked at only; the event goes on unchanged)
     o_DMBarRevealSendEvent(self_, cmd, event);
 }
@@ -1062,6 +1069,7 @@ static void DMBarRevealInit(void) {
     Method m = sb ? class_getInstanceMethod(sb, @selector(sendEvent:)) : NULL;
     if (gStockBar || !m || strcmp(method_getTypeEncoding(m) ?: "", "v24@0:8@16")) return;
     MSHookMessageEx(sb, @selector(sendEvent:), (IMP)DMBarRevealSendEvent, (IMP *)&o_DMBarRevealSendEvent);
+    if (o_DMBarRevealSendEvent) MSBDIdleTouchesSeen();   // (from here on our timers may slow down at rest)
 }
 // ==== END SECTION: BarReveal.h ====
 

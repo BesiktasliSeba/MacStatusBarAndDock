@@ -58,6 +58,18 @@ int main(int argc, char **argv) {
         CHECK([DMChosenApps() isEqual:@[@"one.browser"]] && gWrites == writes, "  ... from then on the list is the stored one, as before");
         gPrefs[@"downloadApps"] = @[];
         CHECK(DMChosenApps().count == 0 && gWrites == writes, "  ... and none chosen in Settings stays none");
+        // an update from 1.9.4, which had stored the empty list by itself at its first Dock
+        gPrefs = [@{ @"downloadApps": @[] } mutableCopy];
+        CHECK([DMChosenApps() isEqual:(@[@"one.browser", @"two.browser"])], "Downloads, an update from 1.9.4 with its empty list stored: the browsers with a Downloads folder come");
+        gPrefs = [@{ @"downloadApps": @[] } mutableCopy]; NSString *keep = gRoot; gRoot = [keep stringByAppendingPathComponent:@"none-yet"];
+        BOOL none = DMChosenApps().count == 0 && !gPrefs[@"downloadApps"]; gRoot = keep;
+        CHECK(none && [DMChosenApps() count] == 2, "  ... no browser has one yet: the old empty list goes, they come when they have one");
+        gPrefs[@"downloadApps"] = @[]; writes = gWrites;
+        CHECK(DMChosenApps().count == 0 && gWrites == writes, "  ... unticked in Settings after that: stays none, nothing written");
+        gPrefs = [@{ @"downloadApps": @[@"three.browser"] } mutableCopy];
+        CHECK([DMChosenApps() isEqual:@[@"three.browser"]] && [gPrefs[@"downloadApps"] count] == 1, "  ... a list with an app in it is never touched");
+        gPrefs = [NSMutableDictionary dictionary]; gRoot = [keep stringByAppendingPathComponent:@"none-yet"]; DMChosenApps(); gRoot = keep; gPrefs[@"downloadApps"] = @[];
+        CHECK(DMChosenApps().count == 0, "a new install, none chosen in Settings before any download: stays none");
 
         // the desktop's places
         Desk *d = [Desk new];

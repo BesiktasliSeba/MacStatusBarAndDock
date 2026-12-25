@@ -10,6 +10,7 @@
 #include <notify.h>
 #include "../common/DownloadPlace.h"
 #include "../common/WebAppsRule.h"
+#include "../common/ShownWords.h"   // (our names as shown, apart from the keys)
 #include <mach-o/dyld.h>
 #include <dlfcn.h>
 
@@ -90,7 +91,7 @@ static void DPSayNext(void) {
     if (gDPBoxOpen) { gDPBoxOpen = NO; DPSaySoon(1); return; }   // (just closed: its OK answers 0.2 s later)
     if (!MSBDCoreFinderICleanAfterBlocker()) {
         NSArray<NSString *> *m = gDPSay.firstObject;
-        MSBDFinderLooseSheet(m[0], m[1], @"OK", NO, ^(NSString *t) { [gDPSay removeObjectIdenticalTo:m]; gDPBoxOpen = NO; DPSayNext(); }, nil);
+        MSBDFinderLooseSheet(m[0], m[1], nil, NO, ^(NSString *t) { [gDPSay removeObjectIdenticalTo:m]; gDPBoxOpen = NO; DPSayNext(); }, nil);
         gDPBox = MSBDCoreOverlayView();
         gDPBoxOpen = gDPBox != nil;
     }
@@ -99,7 +100,7 @@ static void DPSayNext(void) {
 
 // ---- the files --------------------------------------------------------------------------------------------------------------------------------------
 static NSString *DPDocuments(void) {   // (On My iPad > Documents, made when it is first used)
-    NSString *mine = MSBDFinderOnMyIPad(), *d = [mine stringByAppendingPathComponent:@"Documents"];
+    NSString *mine = MSBDFinderOnMyIPad(), *d = [mine stringByAppendingPathComponent:kMSBDFolderDocuments];
     struct stat st;
     if (!mine) return nil;
     if (lstat(d.fileSystemRepresentation, &st) != 0) [[NSFileManager defaultManager] createDirectoryAtPath:d withIntermediateDirectories:NO attributes:nil error:nil];

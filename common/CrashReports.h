@@ -12,8 +12,20 @@
 #include <sys/stat.h>
 #include <time.h>
 
+// When the crash of a report was (seconds since 1970; `date`: its name after "<proc>-", `mtime`: when it was written, 0: not known). The time in the
+// name is the crash itself, but it is the clock on the wall, without a time zone: after a flight to the west an old crash read that way lay hours later
+// than it was, after a start it had nothing to do with, and counted as a fresh one there. No report is written before its crash, so the crash was never
+// later than that. (A clock that ran ahead puts the file's time ahead too: CrashGuard.h MSBDGuardFrom.) A name without a time: when it was written.
+static inline long MSBDCrashReportTime(const char *date, long mtime) {
+    struct tm tm;
+    memset(&tm, 0, sizeof(tm));
+    if (sscanf(date, "%4d-%2d-%2d-%2d%2d%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) != 6) return mtime;
+    tm.tm_year -= 1900; tm.tm_mon -= 1; tm.tm_isdst = -1;
+    long t = (long)mktime(&tm);
+    return mtime > 0 && t > mtime ? mtime : t;
+}
 // The crash reports of `proc` in `dir` (<proc>-<date>.ips; never <proc>.cpu_resource-... and the like) for crashes from `from` to `to` (seconds since
-// 1970, whole seconds as in the name), whoever is blamed in them. The time in the name is the crash itself; a name without one: when it was written.
+// 1970, whole seconds as in the name; the time as above), whoever is blamed in them.
 static inline int MSBDCrashReportsBetween(const char *dir, const char *proc, double from, double to) {
     if (!dir || !proc || !*proc || !isfinite(from) || !isfinite(to)) return 0;
     DIR *d = opendir(dir);
@@ -23,19 +35,10 @@ static inline int MSBDCrashReportsBetween(const char *dir, const char *proc, dou
     struct dirent *e;
     while ((e = readdir(d))) {
         if (strncmp(e->d_name, proc, n) != 0 || e->d_name[n] != '-' || !strstr(e->d_name + n, ".ips")) continue;
-        struct tm tm;
-        memset(&tm, 0, sizeof(tm));
-        double at = 0;
-        if (sscanf(e->d_name + n + 1, "%4d-%2d-%2d-%2d%2d%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) == 6) {
-            tm.tm_year -= 1900; tm.tm_mon -= 1; tm.tm_isdst = -1;
-            at = (double)mktime(&tm);
-        } else {
-            char p[1024]; struct stat st;
-            snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
-            if (stat(p, &st) != 0) continue;
-            at = (double)st.st_mtime;
-        }
-        if (at >= floor(from) && at <= to) found++;
+        char p[1024]; struct stat st;
+        snprintf(p, sizeof(p), "%s/%s", dir, e->d_name);
+        double at = (double)MSBDCrashReportTime(e->d_name + n + 1, stat(p, &st) == 0 ? (long)st.st_mtime : 0);
+        if (at > 0 && at >= floor(from) && at <= to) found++;
     }
     closedir(d);
     return found;

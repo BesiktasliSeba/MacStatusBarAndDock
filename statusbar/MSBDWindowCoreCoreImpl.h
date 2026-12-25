@@ -68,6 +68,7 @@ MSBD_INTERNAL CGRect MSBDWinCore_MSBDDockSideKeepOut(CGRect f, CGRect area, unsi
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideStored(int isBool, int value) { return MSBDAutoHideStored(isBool, value); }
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideOn(int ours) { return MSBDAutoHideOn(ours); }
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideSync(int ours, int apple, int synced) { return MSBDAutoHideSync(ours, apple, synced); }
+MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideSyncedNow(int synced, int then, int now) { return MSBDAutoHideSyncedNow(synced, then, now); }
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideSyncedValue(int ours, int apple, int step, int appleAfter) { return MSBDAutoHideSyncedValue(ours, apple, step, appleAfter); }
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideTickFor(int ours) { return MSBDAutoHideTickFor(ours); }
 MSBD_INTERNAL int MSBDWinCore_MSBDAutoHideWritesApple(int step, int ours, int refused) { return MSBDAutoHideWritesApple(step, ours, refused); }

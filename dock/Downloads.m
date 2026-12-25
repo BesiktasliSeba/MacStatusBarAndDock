@@ -168,6 +168,18 @@ static NSArray<NSString *> *DMChosenApps(void) {
     CFPreferencesAppSynchronize(DM_DOMAIN);
     CFPropertyListRef raw = CFPreferencesCopyValue(CFSTR("downloadApps"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     id stored = raw ? CFBridgingRelease(raw) : nil;
+    // (that empty list is still there after an update: once, at the first look of a version that knows better, an empty one counts as not chosen yet.
+    //  From then on none is a choice. Whoever had unticked every app by hand gets the installed browsers ticked again, that one time)
+    CFPropertyListRef looked = CFPreferencesCopyValue(CFSTR("downloadAppsLooked"), DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (looked) CFRelease(looked);
+    else {
+        if ([stored isKindOfClass:[NSArray class]] && ![stored count]) {
+            stored = nil;
+            CFPreferencesSetValue(CFSTR("downloadApps"), NULL, DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        }
+        CFPreferencesSetValue(CFSTR("downloadAppsLooked"), kCFBooleanTrue, DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(DM_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    }
     if ([stored isKindOfClass:[NSArray class]]) return stored;
     NSMutableArray *seed = [NSMutableArray array];
     for (NSArray<NSString *> *b in DMBrowserList()) {
@@ -649,8 +661,12 @@ static NSString *DMSizeText(DMDownload *d) {
     return [NSByteCountFormatter stringFromByteCount:d.size countStyle:NSByteCountFormatterCountStyleFile];
 }
 static NSString *DMAgeText(NSDate *date) {
-    static NSRelativeDateTimeFormatter *f = nil;
-    if (!f) { f = [NSRelativeDateTimeFormatter new]; f.unitsStyle = NSRelativeDateTimeFormatterUnitsStyleAbbreviated; f.dateTimeStyle = NSRelativeDateTimeFormatterStyleNumeric; }
+    static NSRelativeDateTimeFormatter *f = nil; static dispatch_once_t once;
+    dispatch_once(&once, ^{   // (once for every thread, 660: the stack of the iPadOS 15 display asks off the main thread, and two threads making it at the same moment crash)
+        NSRelativeDateTimeFormatter *n = [NSRelativeDateTimeFormatter new];
+        n.unitsStyle = NSRelativeDateTimeFormatterUnitsStyleAbbreviated; n.dateTimeStyle = NSRelativeDateTimeFormatterStyleNumeric;
+        f = n;
+    });
     return [f localizedStringForDate:date relativeToDate:[NSDate date]];
 }
 
@@ -1260,6 +1276,9 @@ static void DMFloatingDockDismiss(void) {
 }
 
 - (void)raiseHostWindow:(UIWindow *)window {
+    // (660: another display's stack, opened while the last one still fades: the Dock that one raised goes back first. Still noted as the one held, it
+    //  was the only one put back, and this one stayed over everything on its display until the next respring)
+    if (self.hostWindow && self.hostWindow != window) [self restoreHostWindowIfIdle];
     if (!self.hostWindow) {
         self.hostWindow = window; self.savedLevel = window.windowLevel;
         gDMDockHostWindow = window;   // (its screen's Dock: DMFloatingDockControllerObj)
@@ -2112,10 +2131,10 @@ static BOOL DMIsTypingInKeyboard(UIWindow *w) {
                 DMDLItemMenuClose();
                 DMLog(@"[downloads] moved with the item's menu open: the menu closes, the item comes out");
             }
-            BOOL (*begin)(NSArray *, CGPoint, CGRect) = (BOOL (*)(NSArray *, CGPoint, CGRect))dlsym(RTLD_DEFAULT, "MSBDFinderDragBeginPaths");
+            BOOL (*begin)(NSArray *, CGPoint, CGRect, UIScreen *) = (BOOL (*)(NSArray *, CGPoint, CGRect, UIScreen *))dlsym(RTLD_DEFAULT, "MSBDFinderDragBeginPaths");
             CGRect from = [row convertRect:row.bounds toCoordinateSpace:scr];
             BOOL ok = NO;
-            @try { ok = begin && row.download.url.path.length && begin(@[row.download.url.path], sp, from); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[downloads] drag: %@", e.reason]); }
+            @try { ok = begin && row.download.url.path.length && begin(@[row.download.url.path], sp, from, w.screen); } @catch (NSException *e) { DMLog([NSString stringWithFormat:@"[downloads] drag: %@", e.reason]); }
             if (!ok) { DMLog(@"[downloads] drag: Finder can't carry it (Finder off, or the item is gone)"); row.highlighted = NO; self.dragRow = nil; return; }
             self.dragLifted = YES;
             row.highlighted = NO;

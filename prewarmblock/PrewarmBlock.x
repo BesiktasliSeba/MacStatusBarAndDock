@@ -63,6 +63,7 @@
 
 #define kStartsFile   "/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockStarts.txt"
 #define kDisabledFile "/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockOff.txt"
+#define kAgainFile    "/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockAgain.txt"   // (the one more try after a day is under way)
 
 static BOOL InDasd(void) {
     static BOOL v; static dispatch_once_t once;
@@ -260,12 +261,15 @@ static void RecordArmed(void) {
     WriteArmedRecord(off ? "debug" : gArmedState);
 }
 
-// ---- self crash-guard: three starts within 60 s that die young switch this part off for good (the next install clears it) ----
+// ---- self crash-guard: three starts within 60 s that die young switch this part off (the next install clears it) ----
+// Up to 1.9.5 that was for good, and dasd can die young three times for a reason of its own. A day later its next start has the part once more: a start
+// that lives 30 s is on again, and three that die young are for good this time. A part that does crash dasd costs three more starts, once.
 // A start that lives 30 s was not a crash: it leaves the count again, so launchd's on-demand restarts, a jetsam kill or two quick installs never add up
 // to the switch-off -- only starts that die young do (external logic test W4, 25 Oct).
 static time_t gThisStart = 0;
 static void ForgetThisStart(void) {
     if (!gThisStart) return;
+    unlink(kAgainFile);
     time_t starts[8]; int n = 0;
     FILE *f = fopen(kStartsFile, "r");
     if (f) { long t; while (n < 8 && fscanf(f, "%ld", &t) == 1) if ((time_t)t != gThisStart) starts[n++] = (time_t)t; fclose(f); }
@@ -273,9 +277,22 @@ static void ForgetThisStart(void) {
     if (f) { for (int i = 0; i < n; i++) fprintf(f, "%ld\n", (long)starts[i]); fclose(f); }
     Debug(@"[guard] this start lived 30 s: not counted any more");
 }
+static BOOL StaysOff(time_t now) {
+    if (access(kDisabledFile, F_OK) != 0) return NO;
+    int n = 0; long at = 0;
+    FILE *f = fopen(kDisabledFile, "r");
+    BOOL known = f && fscanf(f, "switched off after %d starts within 60 s at %ld", &n, &at) == 2;
+    if (f) fclose(f);
+    if (!known || now - (time_t)at < 86400 || access(kAgainFile, F_OK) == 0) return YES;
+    f = fopen(kAgainFile, "w");
+    if (!f || fclose(f) != 0) return YES;   // (a try that cannot be written down would be tried every day)
+    unlink(kStartsFile); unlink(kDisabledFile);
+    Debug(@"[guard] switched off more than a day ago: one more try");
+    return access(kDisabledFile, F_OK) == 0;
+}
 static BOOL SelfDisabledByCrashLoop(void) {
-    if (access(kDisabledFile, F_OK) == 0) { Debug(@"[guard] already switched off after an earlier crash loop"); return YES; }
     time_t now = time(NULL);
+    if (StaysOff(now)) { Debug(@"[guard] already switched off after an earlier crash loop"); return YES; }
     time_t starts[8]; int n = 0;
     FILE *f = fopen(kStartsFile, "r");
     if (f) { long t; while (n < 8 && fscanf(f, "%ld", &t) == 1) if (now - (time_t)t < 60) starts[n++] = (time_t)t; fclose(f); }

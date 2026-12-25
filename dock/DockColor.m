@@ -166,6 +166,17 @@ static void DCPlaceSibling(DMDockColorView *cv, UIView *bg) {   // (debug only: 
 }
 #endif
 
+// 1.9.5.2 (566): the colour as wide as the background the magnification has just grown, to the point (DockStyle.m DMDockStyleWiden): iPadOS's autoresizing
+// rounds it to whole pixels, so its far edge went back and forth by one while the near one slid.
+void DMDockColorFill(UIView *platter) {
+#if DEBUG
+    if (gDCSibling) return;
+#endif
+    DMDockColorState *st = platter ? objc_getAssociatedObject(platter, kDCStateKey) : nil;
+    UIView *cv = st.view, *in = cv.superview;
+    if (in && CGAffineTransformIsIdentity(cv.transform) && !CGRectEqualToRect(cv.frame, in.bounds)) cv.frame = in.bounds;
+}
+
 // ---- the marks ----
 static NSHashTable<UIView *> *gDCDotsFor;   // (platters whose marks changed: their Finder's dot too)
 static void DCDotsSoon(UIView *platter) {   // (the dots once, on the main run loop's next turn: one pass however many platters changed)

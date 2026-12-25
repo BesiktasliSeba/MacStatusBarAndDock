@@ -218,7 +218,7 @@ else echo "FAIL  MacSwitcher.h / MacSwitcherSM.h: the Mac Switcher's Fit sites n
 if f1 "$INCLOSE" "$X" > "$W/inclose" && awk 'index($0, "        if (MSBDFitMinimizedStayAtCloseUp(keys.count)) keptMin = DMSMFitMinimizedIn([keys arrayByAddingObjectsFromArray:going], gSMFitSlots);") == 1 {r=NR}
         index($0, "        [keys addObjectsFromArray:keptMin];") == 1 {a=NR} index($0, "        plan = MSBDFitPlanKeepingPlaces(keys, gSMFitSlots);") == 1 {p=NR} END {exit !(r && a == r + 1 && p == a + 1)}' "$W/inclose" \
    && /usr/bin/grep -qF 'for (id e in removals) { NSString *k = DMSMIsEntity(e) ? DMSMEntityKey(e) : nil; if (k) [going addObject:k]; if (k && gSMFitSlots[k]) goingTiled = YES; }' "$W/inclose" \
-   && /usr/bin/grep -qF '    for (NSArray *w in stay) {' "$W/inclose" && [ "$(/usr/bin/grep -c 'keptMin' "$W/inclose")" = 4 ] \
+   && /usr/bin/grep -qF '    for (NSArray *w in stay) {' "$W/inclose" && [ "$(/usr/bin/grep -c 'keptMin' "$W/inclose")" = 5 ] \
    && awk -v m="$MININ" -v c="$INCLOSE" 'index($0, m) == 1 {a=NR} index($0, c) == 1 {b=NR} END {exit !(a && b > a)}' "$X"; then
   echo "PASS  StatusBar.x: Stage Manager's own Close keeps the arrangement's minimized windows in its plan by the close-up rule (DMSMFitMinimizedIn, none of the windows going), right before the plan; it writes the windows in its roles only"
 else echo "FAIL  StatusBar.x: DMSMPlacesInClose's minimized windows not as expected"; rc=$((rc + 1)); fi
@@ -288,6 +288,9 @@ if [ -z "$FM_SB_X" ]; then
   mtf "a minimized window slid on its way to its tile (not put there out of sight)" 's/        if \(s != fresh && \(s.hidden \|\| DMStageMinimized\(s\)\)\) \{ DMFitPlaceAway\(s, f\); continue; \}[^\n]*\n//'
   mtf "the three-window question with one half minimized" 's/            if \(!DMStageTakesPartInFit\(a\) \|\| !DMStageTakesPartInFit\(b\)\) a = b = nil;\n//'
   mtf "Stage Manager: the join without the minimized windows (C15: App Store took the pair, Clock asked where it goes)" 's/        \[keys addObjectsFromArray:DMSMFitKeptAway\(keys, slotsNow\)\];\n//'
+  mtf "Stage Manager: its own Close without the title bar's way back (KT's double tap that changed nothing, 25 Dec)" 's/        DMTitleRecordSMPlan\(placed, stage\);\n//'
+  mtf "Stage Manager: its own Close reading the way back from the TV's stage (632, F7)" 's/        if \(iPads\) gSMIPadDesktopScope(\+\+|--);\n//g'
+  mtf "Stage Manager: its own Close telling the title bar of the minimized windows too" 's/        \[placed removeObjectsForKeys:keptMin\];\n//'
   mtf "Stage Manager: Fit's look without them (a window opened some other way took the pair)" 's/        keptAway = DMSMFitKeptAway\(bundles, slotsForPart \?: gSMFitSlots\);[^\n]*\n//'
   mtf "Stage Manager: Fit's look laying the minimized windows out with the others" 's/        \[bundles removeObjectsInArray:keptAway\];[^\n]*\n//; s/    if \(keptAway.count\) \{ NSMutableDictionary \*laid = \[plan mutableCopy\]; \[laid removeObjectsForKeys:keptAway\]; keep = plan.count - laid.count; plan = laid; \}\n//'
   mtf "Stage Manager: the minimized windows kept with no window of the arrangement among the windows laid out (two windows opened alone in quarters)" 's/    if \(!tiled\) return \@\[\];\n//'

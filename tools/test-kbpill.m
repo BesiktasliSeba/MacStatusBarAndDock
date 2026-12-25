@@ -549,6 +549,8 @@ static double gTClock = 1000.0;   // (the time both sides read: it moves only wh
 
 #include "kbp.inc"
 #include "bridge.inc"
+static BOOL MSBDBarIsPointerHelper(id v) __attribute__((unused));   // (the pointer's light in the bar: common/BarStatusIcon.h, test-barstatusicon.sh; none here)
+static BOOL MSBDBarIsPointerHelper(id v) { (void)v; return NO; }
 #include "bar16.inc"
 #include "bridge16.inc"
 

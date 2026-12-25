@@ -20,6 +20,7 @@ extern UIView *gMSBDStubMenuRotator;
 extern BOOL gMSBDStubDockMenuOpen;
 extern UIWindow *gMSBDStubDockMenuWindow;
 extern CGRect gMSBDStubUsableArea;
+extern BOOL gMSBDStubKeysLocked;   // (the Lock Screen or the Cover Sheet shows: MSBDKeysLocked)
 extern CGFloat gMSBDStubMenuBarHeight;
 
 extern id (*gMSBDStubSBManagerHook)(const char *cls);

@@ -81,6 +81,7 @@ MSBD_INTERNAL BOOL MSBDMemoryOpenIsHeld(NSString *bid);
 MSBD_INTERNAL BOOL MSBDMemoryLaunchWaits(NSString *bid);
 MSBD_INTERNAL BOOL MSBDMemoryHoldLaunch(NSString *bid, dispatch_block_t open);
 MSBD_INTERNAL void MSBDMemoryForgetHeldOpen(NSString *bid);
+MSBD_INTERNAL dispatch_block_t MSBDMemoryQuitCalledOff(NSString *bid);
 MSBD_INTERNAL const void *MSBDMemoryMenuTextKey(void);
 MSBD_INTERNAL UILabel *MSBDMemoryMenuTextLabelOf(UIView *fg);
 
@@ -137,11 +138,14 @@ MSBD_INTERNAL NSArray *MSBDCoreUserRunningApps(void);
 MSBD_INTERNAL NSSet<NSString *> *MSBDCoreLiveRunningBundleIDs(void);
 MSBD_INTERNAL BOOL MSBDCoreWasAppOpenedByUser(NSString *bundleID);
 MSBD_INTERNAL int MSBDCoreAppPid(NSString *bundleID);
-MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID);   // (these six: MSBDForceQuit.x)
+MSBD_INTERNAL int MSBDWin_DMAppEndingPid(NSString *bundleID);   // (these seven: MSBDForceQuit.x)
 MSBD_INTERNAL void MSBDWin_DMQuitOpenedAgain(NSString *bundleID);
+MSBD_INTERNAL void MSBDWin_DMWindowActionLeft(NSString *name);
 MSBD_INTERNAL BOOL MSBDWin_DMQuitReopenedSince(NSString *bundleID, CFTimeInterval asked);
 MSBD_INTERNAL BOOL MSBDWin_DMAppIsEnding(NSString *bundleID);
 MSBD_INTERNAL void MSBDWin_DMAppEndOver(NSString *bundleID, int pid);
+MSBD_INTERNAL BOOL MSBDWin_DMAppQuitRecently(NSString *b);
+MSBD_INTERNAL BOOL MSBDStage_DMSMTVEmptyAwaited(NSString *bundleID);   // (MSBDStageDesktops.x)
 MSBD_INTERNAL void MSBDWin_DMPrewarmQuitClear(NSString *bundleID);
 MSBD_INTERNAL int MSBDCorePidForApp(SBApplication *app);
 MSBD_INTERNAL void MSBDCoreForceQuitBundle(NSString *bundleID);

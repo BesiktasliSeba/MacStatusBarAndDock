@@ -146,6 +146,7 @@ if [ -f "$C0" ]; then
   dmut nocolorchange c 's/    if \(cv\.r == gDCRGB\[0\] && cv\.g == gDCRGB\[1\] && cv\.b == gDCRGB\[2\] && cv\.a == gDCAlpha && cv\.backgroundColor\) return;/    if (cv.backgroundColor) return;/'
   dmut tintkept s 's/    if \(sv && sv\.draw\.noTint != noTint\) \{ sv\.draw\.noTint = noTint; \[sv\.draw setNeedsDisplay\]; \}\n//'
   dmut frostedinmaterial s 's/    BOOL frosted = sv && sv\.superview == platter && sv\.look == MSBDDockLookFrosted;/    BOOL frosted = NO;/'
+  dmut nofill s 's/    \[UIView performWithoutAnimation:\^\{ DMDockColorFill\(platter\); \}\];[^\n]*\n//'
   dmut nocolorinwalk s 's/                DMDockColorApply\(v\);[^\n]*\n//'
   dmut nodotcolor s 's/    DMDockColorDot\(dot, platter, reset\);[^\n]*\n//'
   dmut secondnocopy x 's/    DMCopyDividerLook\(native, mine\);\n//'

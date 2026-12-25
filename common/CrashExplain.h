@@ -20,6 +20,7 @@
 #include "StageManagerAvailable.h"
 #include "DpkgState.h"
 #include "CauseHide.h"   // (MSBDCauseHideText: a cause never carries the user's own text, 1.8.8.1)
+#include "ShownWords.h"   // (what a record's ids and a helper's sentence are shown as)
 #include "CrashBlame.h"   // (1.8.7.7: MSBDCauseTrim, the death record kept short)
 #include "MacPointerStatus.h"   // (1.8.8.2, GitHub #17: the Mac pointer's state in Report a Problem)
 #include <sys/stat.h>
@@ -51,7 +52,7 @@ static inline NSDictionary *MSBDCrashRecord(void) {
     NSString *text = MSBDGuardFileText(MSBD_GUARD_RECORD);
     if (!text.length) return nil;
     NSMutableDictionary *r = [NSMutableDictionary dictionary];
-    NSMutableArray *switches = [NSMutableArray array], *frames = [NSMutableArray array], *features = [NSMutableArray array], *parts = [NSMutableArray array];
+    NSMutableArray *earlier = [NSMutableArray array], *earlierOn = [NSMutableArray array], *switches = [NSMutableArray array], *frames = [NSMutableArray array], *features = [NSMutableArray array], *parts = [NSMutableArray array];
     int loads = 0;
     for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
         NSRange sp = [line rangeOfString:@" "];
@@ -65,6 +66,9 @@ static inline NSDictionary *MSBDCrashRecord(void) {
         else if ([name isEqualToString:@"frame"] && value.length) [frames addObject:value];
         else if ([name isEqualToString:@"shown"]) r[@"shown"] = @YES;
         else if ([name isEqualToString:@"load"]) loads++;
+        else if ([name isEqualToString:@"update"]) {   // (1.9.5.2: another version's first start with the tweak still off: the notice counts from here again)
+            r[@"update"] = [value componentsSeparatedByString:@" "].firstObject; [r removeObjectForKey:@"shown"]; loads = 0;
+        }
         else if ([name isEqualToString:@"again"]) r[@"again"] = @YES;
         else if ([name isEqualToString:@"feature"] || [name isEqualToString:@"part"]) {   // (step 1b, CrashStep.h: "... <title>|<where>")
             NSArray *p = [value componentsSeparatedByString:@" "];
@@ -75,15 +79,15 @@ static inline NSDictionary *MSBDCrashRecord(void) {
             if ([name isEqualToString:@"feature"]) [features addObject:@[p[0], p[1], @([p[2] intValue]), a, b]];   // domain, key, value, row title, where
             else [parts addObject:@[p[0], a.length ? a : p[0], b.length ? b : p[0]]];                             // image, where, what
         }
-        else if ([name isEqualToString:@"switch"]) {
+        else if ([name isEqualToString:@"switch"] || [name isEqualToString:@"earlier"] || [name isEqualToString:@"earlieron"]) {   // (earlier, earlieron: turned off, on by a step before this one)
             NSArray *p = [value componentsSeparatedByString:@" "];
             if (p.count < 2) continue;
             NSString *title = p.count > 2 ? [[p subarrayWithRange:NSMakeRange(2, p.count - 2)] componentsJoinedByString:@" "] : @"";
-            [switches addObject:@[p[0], p[1], title]];
+            [[name isEqualToString:@"switch"] ? switches : [name isEqualToString:@"earlier"] ? earlier : earlierOn addObject:@[p[0], p[1], title]];
         }
     }
     if (!r[@"time"] || !r[@"action"]) return nil;
-    r[@"switches"] = switches; r[@"frames"] = frames; r[@"loads"] = @(loads); r[@"features"] = features; r[@"parts"] = parts;
+    r[@"switches"] = switches; r[@"frames"] = frames; r[@"loads"] = @(loads); r[@"features"] = features; r[@"parts"] = parts; r[@"earlier"] = earlier; r[@"earlierOn"] = earlierOn;
     return r;
 }
 static inline int MSBDExplainAction(void) {   // crashGuardAction (0 = nothing to say)
@@ -98,8 +102,7 @@ static inline int MSBDExplainAction(void) {   // crashGuardAction (0 = nothing t
 static inline NSString *MSBDQuotedList(NSArray<NSString *> *names) {
     NSMutableArray *q = [NSMutableArray array];
     for (NSString *n in names) [q addObject:[NSString stringWithFormat:@"“%@”", n]];
-    if (q.count < 2) return q.firstObject ?: @"";
-    return [NSString stringWithFormat:@"%@ and %@", [[q subarrayWithRange:NSMakeRange(0, q.count - 1)] componentsJoinedByString:@", "], q.lastObject];
+    return MSBDAndList(q);
 }
 // Menu Bar Size (a domain and key of the record: a step 1 "switch" line, noted since 1.8.7.5, audit L62; a step 1b "feature" line): no switch, a
 // size -- the guard set it back to Small (false, read as Small: common/MenuBarSize.h), and its words say so, not "turned on ... turned off" (the
@@ -111,15 +114,16 @@ static inline BOOL MSBDGuardSetSizeBack(NSDictionary *record, int action) {
     return NO;
 }
 // The row titles of the switches the guard turned off (its record, when it matches `action`); Menu Bar Size is not one (MSBDGuardSetSizeBack).
-static inline NSArray<NSString *> *MSBDGuardSwitchTitles(NSDictionary *record, int action) {
+static inline NSArray<NSString *> *MSBDGuardSwitchTitlesAs(NSDictionary *record, int action, BOOL shown) {   // (shown NO: the record's own words, for Report a Problem)
     NSMutableArray *titles = [NSMutableArray array];
     if ([record[@"action"] intValue] != action) return titles;
     for (NSArray *s in record[@"switches"]) {
-        NSString *t = s[2];
+        NSString *t = shown && [s[2] length] ? MSBDShownRecordWord([NSString stringWithFormat:@"%@ %@", s[0], s[1]], @"title", s[2]) : s[2];
         if (t.length && !MSBDGuardIsMenuBarSize(s) && ![titles containsObject:t]) [titles addObject:t];
     }
     return titles;
 }
+static inline NSArray<NSString *> *MSBDGuardSwitchTitles(NSDictionary *record, int action) { return MSBDGuardSwitchTitlesAs(record, action, YES); }
 // A switch noted without a title (the inverted Home Screen rows, "Show Page Dots" / "Show App Names": their titles say the opposite of the stored key):
 // the guard undid a change there, which "turned on ... turned off" would describe the wrong way round.
 static inline BOOL MSBDGuardUntitledSwitch(NSDictionary *record, int action) {
@@ -136,21 +140,21 @@ static inline BOOL MSBDStepIsStockCC(NSArray *feature) { return [feature[1] isEq
 static inline NSString *MSBDStepSentence(NSDictionary *record) {
     NSMutableArray *wheres = [NSMutableArray array], *clauses = [NSMutableArray array];
     for (NSArray *f in record[@"features"]) {
-        if (![wheres containsObject:f[4]]) [wheres addObject:f[4]];
+        NSString *ident = [NSString stringWithFormat:@"%@ %@", f[0], f[1]], *where = MSBDShownRecordWord(ident, @"where", f[4]), *title = MSBDShownRecordWord(ident, @"title", f[3]);
+        if (![wheres containsObject:where]) [wheres addObject:where];
         [clauses addObject:MSBDStepIsStockBar(f) ? @"the stock status bar is used for now" : MSBDStepIsStockCC(f) ? @"iPadOS's Control Center is used for now"
             : MSBDGuardIsMenuBarSize(f) ? @"Menu Bar Size was set back to Small"
-            : [NSString stringWithFormat:@"“%@” was turned %@", f[3], [f[2] intValue] ? @"on" : @"off"]];
+            : [NSString stringWithFormat:[f[2] intValue] ? @"“%@” was turned on" : @"“%@” was turned off", title]];
     }
     for (NSArray *p in record[@"parts"]) {
-        if (![wheres containsObject:p[1]]) [wheres addObject:p[1]];
-        [clauses addObject:[NSString stringWithFormat:@"%@ was turned off for now", p[2]]];
+        NSString *where = MSBDShownRecordWord(p[0], @"where", p[1]);
+        if (![wheres containsObject:where]) [wheres addObject:where];
+        [clauses addObject:[NSString stringWithFormat:@"%@ was turned off for now", MSBDShownRecordWord(p[0], @"title", p[2])]];
     }
     if (!clauses.count) return @"SpringBoard crashed twice, so the part of MacStatusBar&Dock that crashed was turned off.";
-    NSString *(^and)(NSArray *) = ^NSString *(NSArray *a) {
-        if (a.count < 2) return a.firstObject ?: @"";
-        return [NSString stringWithFormat:@"%@ and %@", [[a subarrayWithRange:NSMakeRange(0, a.count - 1)] componentsJoinedByString:@", "], a.lastObject];
-    };
-    return [NSString stringWithFormat:@"SpringBoard crashed %@ in %@, so %@.", [record[@"again"] boolValue] ? @"again" : @"twice", and(wheres), and(clauses)];
+    // (whole sentences, one per case, their parts numbered: another language has them in another order)
+    return [NSString stringWithFormat:[record[@"again"] boolValue] ? @"SpringBoard crashed again in %1$@, so %2$@." : @"SpringBoard crashed twice in %1$@, so %2$@.",
+            MSBDAndList(wheres), MSBDAndList(clauses)];
 }
 // A part is no longer loaded: the record's "part" lines, whatever the action (1.8.7.5, audit L104 of 1.8.7.2: step 1's record names the parts an
 // earlier step 1b left unloaded). MSBDGuardPartsOffFor: so for the guard's note `action` now (its record is that note's).
@@ -159,7 +163,7 @@ static inline BOOL MSBDGuardPartsOffFor(int action) { NSDictionary *r = MSBDCras
 // What those parts are, in the record's words, each once: "the Dock", "audio mixing".
 static inline NSArray<NSString *> *MSBDStepPartsWhat(NSDictionary *record) {
     NSMutableArray *whats = [NSMutableArray array];
-    for (NSArray *p in record[@"parts"]) if (![whats containsObject:p[2]]) [whats addObject:p[2]];
+    for (NSArray *p in record[@"parts"]) { NSString *w = MSBDShownRecordWord(p[0], @"title", p[2]); if (![whats containsObject:w]) [whats addObject:w]; }
     return whats;
 }
 static inline BOOL MSBDStepOnlyStockBar(NSDictionary *record) {
@@ -168,9 +172,70 @@ static inline BOOL MSBDStepOnlyStockBar(NSDictionary *record) {
     return YES;
 }
 
+// The texts that mean off in a row that is a choice ("Dock Style": default), as tools/crashmap-rules.txt has them (offtext=): the guard stores one of them.
+static inline BOOL MSBDGuardTextOff(NSString *t) { return !t.length || [@[@"stock", @"bigsurcenter", @"downloads", @"modern", @"always", @"none", @"default", @"auto", @"scale"] containsObject:t]; }
+// On now? The guard stored "off" when it turned the switch off; the user may have turned it on again since, with the record still there for a part.
+static inline BOOL MSBDGuardOnNow(NSString *domain, NSString *key) {
+    if (!domain.length || !key.length) return NO;
+    CFPreferencesSynchronize((__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);   // (Settings may have written it a moment ago)
+    id v = CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key, (__bridge CFStringRef)domain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost));
+    return [v isKindOfClass:[NSString class]] ? !MSBDGuardTextOff(v) : [v isKindOfClass:[NSNumber class]] && [v boolValue];
+}
+// The switches that stay off, whatever is turned back on: those an earlier step turned off (the record's "earlier" lines), for `all` those of the last
+// step too; not one that is on again. By their titles, each once; Menu Bar Size and Control Center Style are no switches.
+static inline NSArray<NSString *> *MSBDGuardStayOff(NSDictionary *record, BOOL all) {
+    NSMutableArray *titles = [NSMutableArray array];
+    void (^add)(NSArray *, NSString *) = ^(NSArray *line, NSString *own) {
+        NSString *t = own.length ? MSBDShownRecordWord([NSString stringWithFormat:@"%@ %@", line[0], line[1]], @"title", own) : nil;
+        if (t.length && !MSBDGuardIsMenuBarSize(line) && ![line[1] isEqual:@"controlCenterStyle"] && ![titles containsObject:t] && !MSBDGuardOnNow(line[0], line[1])) [titles addObject:t];
+    };
+    for (NSArray *s in record[@"earlier"]) add(s, s[2]);
+    if (all) for (NSArray *s in record[@"switches"]) add(s, s[2]);
+    if (all) for (NSArray *f in record[@"features"]) if (![f[2] intValue]) add(f, f[3]);
+    return titles;
+}
+// The other way round: what a step turned on and is on still, a sentence each. `back`: for Turn Back On, with those of the last step too.
+static inline NSString *MSBDGuardStayOnText(NSDictionary *record, BOOL back) {
+    NSMutableString *out = [NSMutableString string]; NSMutableSet *told = [NSMutableSet set];
+    void (^add)(NSArray *, NSString *) = ^(NSArray *line, NSString *own) {
+        if (!own.length || [told containsObject:line[1]] || !MSBDGuardOnNow(line[0], line[1])) return;
+        [told addObject:line[1]];
+        if ([line[1] isEqual:@"stockStatusBar"]) { [out appendString:back ? @" The stock status bar stays until you change Status Bar Style." : @" The stock status bar has been used since an earlier crash."]; return; }
+        NSString *t = MSBDShownRecordWord([NSString stringWithFormat:@"%@ %@", line[0], line[1]], @"title", own);
+        [out appendFormat:back ? @" “%@” stays on until you turn it off." : @" Before that, “%@” was turned on and stays on.", t];
+    };
+    for (NSArray *s in record[@"earlierOn"]) add(s, s[2]);
+    if (back) for (NSArray *f in record[@"features"]) if ([f[2] intValue]) add(f, f[3]);
+    return out;
+}
+static inline NSString *MSBDGuardEarlierSentence(NSDictionary *record, int action) {   // ("" without any)
+    if ([record[@"action"] intValue] != action) return @"";
+    NSArray *t = MSBDGuardStayOff(record, NO); NSString *on = MSBDGuardStayOnText(record, NO);
+    return t.count ? [NSString stringWithFormat:@" Before that, %@ %@ turned off and %@ off.%@", MSBDQuotedList(t), t.count > 1 ? @"were" : @"was", t.count > 1 ? @"stay" : @"stays", on] : on;
+}
+// Turn Back On: what comes back (safe: the whole tweak; else the parts step 1b no longer loads), and which switches stay off until the user turns them on.
+static inline NSString *MSBDGuardBackMessage(BOOL safe, NSDictionary *record, int action) {
+    if (action && [record[@"action"] intValue] != action) record = nil;   // (not that note's record)
+    NSArray *stay = MSBDGuardStayOff(record, YES); NSString *on = MSBDGuardStayOnText(record, YES);
+    NSString *back = safe ? @"MacStatusBar&Dock turns on after a respring." : @"What was turned off turns back on after a respring.";
+    if (!stay.count && !on.length) return back;
+    if (!safe) {
+        NSArray *whats = MSBDStepPartsWhat(record);
+        NSString *list = whats.count < 2 ? whats.firstObject : [NSString stringWithFormat:@"%@ and %@", [[whats subarrayWithRange:NSMakeRange(0, whats.count - 1)] componentsJoinedByString:@", "], whats.lastObject];
+        if (list.length) back = [NSString stringWithFormat:@"%@%@ %@ back on after a respring.", [list substringToIndex:1].uppercaseString, [list substringFromIndex:1], whats.count > 1 ? @"turn" : @"turns"];
+    }
+    if (stay.count) back = [back stringByAppendingFormat:@" %@ %@ off until you turn %@ on again.", MSBDQuotedList(stay), stay.count > 1 ? @"stay" : @"stays", stay.count > 1 ? @"them" : @"it"];
+    return [back stringByAppendingString:on];
+}
+
 // What the guard did and why, in plain words. forAlert: the notice's text (its buttons differ from the page's rows); else the pages' footer.
 // The notice names the page Report a Problem is on (Optimize Performance since 1.9.0.1); the pages have the button right under the footer.
 // untested: an iPadOS version other than 15/16 ("Enable Anyway" is what the guard switched off). nil if the guard did nothing.
+// The end of the notice after an update that was installed while the tweak was off (1.9.5.2, CrashGuard.h MSBDGuardNoticeLoad).
+static inline NSString *MSBDGuardUpdateSentence(BOOL untested) {
+    return untested ? @" An update does not turn it on. To try the new version, turn on Enable Anyway in Settings."
+                    : @" An update does not turn it on. To try the new version, tap Turn Back On in Settings.";
+}
 static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL forAlert) {
     if (action < 1 || action > 4) return nil;
     if (action == 4) {
@@ -182,7 +247,7 @@ static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL for
                                                  : (forAlert ? @" To try again, tap Turn Back On in Settings." : @" Tap Turn Back On to try again, or Report a Problem.");
         else if (MSBDStepOnlyStockBar(r)) next = forAlert ? @" To try again, set Status Bar Style back to Mac in Settings." : @" Set Status Bar Style back to Mac to try again, or tap Report a Problem.";
         else next = forAlert ? @" You can switch it back in Settings; if this keeps happening, tap Report a Problem on the Optimize Performance page there." : @" You can switch it back here; if this keeps happening, tap Report a Problem.";
-        return [what stringByAppendingString:next];
+        return [[what stringByAppendingString:MSBDGuardEarlierSentence(r, 4)] stringByAppendingString:next];
     }
     if (action == 1) {
         NSDictionary *r = MSBDCrashRecord();
@@ -190,17 +255,18 @@ static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL for
         BOOL size = MSBDGuardSetSizeBack(r, 1);   // (a larger Menu Bar Size picked: set back to Small, said so)
         NSString *what = MSBDGuardUntitledSwitch(r, 1) ? @"The settings you changed last were undone after SpringBoard crashed twice."
             : titles.count && size
-            ? [NSString stringWithFormat:@"SpringBoard crashed twice after %@ %@ turned on and a larger Menu Bar Size was picked, so %@ %@ turned off and Menu Bar Size was set back to Small.",
-               MSBDQuotedList(titles), titles.count > 1 ? @"were" : @"was", MSBDQuotedList(titles), titles.count > 1 ? @"were" : @"was"]
+            ? [NSString stringWithFormat:titles.count > 1 ? @"SpringBoard crashed twice after %1$@ were turned on and a larger Menu Bar Size was picked, so %1$@ were turned off and Menu Bar Size was set back to Small."
+                                                          : @"SpringBoard crashed twice after %1$@ was turned on and a larger Menu Bar Size was picked, so %1$@ was turned off and Menu Bar Size was set back to Small.",
+               MSBDQuotedList(titles)]
             : size ? @"SpringBoard crashed twice after a larger Menu Bar Size was picked, so it was set back to Small."
             : titles.count
-            ? [NSString stringWithFormat:@"SpringBoard crashed twice after %@ %@ turned on, so %@ turned off.", MSBDQuotedList(titles), titles.count > 1 ? @"were" : @"was", titles.count > 1 ? @"they were" : @"it was"]
+            ? [NSString stringWithFormat:titles.count > 1 ? @"SpringBoard crashed twice after %@ were turned on, so they were turned off." : @"SpringBoard crashed twice after %@ was turned on, so it was turned off.",
+               MSBDQuotedList(titles)]
             : @"The features you turned on last were turned off after SpringBoard crashed twice.";
         // (1.8.7.5, audit L104: a part an earlier step 1b stopped loading stays off under this note: said, with step 1b's way back)
         if ([r[@"action"] intValue] == 1 && MSBDStepPartsOff(r)) {
             NSArray *whats = MSBDStepPartsWhat(r);
-            NSString *list = whats.count < 2 ? whats.firstObject : [NSString stringWithFormat:@"%@ and %@", [[whats subarrayWithRange:NSMakeRange(0, whats.count - 1)] componentsJoinedByString:@", "], whats.lastObject];
-            what = [what stringByAppendingFormat:@" After an earlier crash, %@ %@ still turned off.", list, whats.count > 1 ? @"are" : @"is"];
+            what = [what stringByAppendingFormat:whats.count > 1 ? @" After an earlier crash, %@ are still turned off." : @" After an earlier crash, %@ is still turned off.", MSBDAndList(whats)];
             return [what stringByAppendingString:untested ? (forAlert ? @" To try again, turn Enable Anyway off and on in Settings." : @" Turn Enable Anyway off and on to try again, or tap Report a Problem.")
                                                           : (forAlert ? @" To try again, tap Turn Back On in Settings." : @" Tap Turn Back On to try again, or Report a Problem.")];
         }
@@ -209,11 +275,16 @@ static inline NSString *MSBDGuardExplanation(int action, BOOL untested, BOOL for
     // (1.8.7.7, #14: the loop breaker -- SpringBoard kept crashing, nothing pinned on anyone: said so, and what tells whose it was)
     NSDictionary *loopRecord = MSBDCrashRecord();
     if ([loopRecord[@"action"] intValue] == action && [loopRecord[@"loop"] boolValue]) {
-        NSString *what = @"SpringBoard kept crashing and the crashes could not be pinned on MacStatusBar&Dock or another tweak, so MacStatusBar&Dock was turned off to stop the loop. If SpringBoard still crashes with it off, it was not MacStatusBar&Dock: ";
+        NSString *what = @"SpringBoard kept crashing and the crashes could not be pinned on MacStatusBar&Dock or another tweak, so MacStatusBar&Dock was turned off to stop the loop.";
+        what = [what stringByAppendingString:MSBDGuardEarlierSentence(loopRecord, action)];
+        if (forAlert && loopRecord[@"update"]) return [what stringByAppendingString:MSBDGuardUpdateSentence(untested)];
+        what = [what stringByAppendingString:@" If SpringBoard still crashes with it off, it was not MacStatusBar&Dock: "];
         if (untested) return [what stringByAppendingString:forAlert ? @"turn on Enable Anyway in Settings." : @"turn on Enable Anyway."];
         return [what stringByAppendingString:forAlert ? @"tap Turn Back On in Settings." : @"tap Turn Back On."];
     }
     NSString *what = action == 3 ? @"MacStatusBar&Dock was turned off because SpringBoard kept crashing." : @"MacStatusBar&Dock was turned off after SpringBoard crashed twice.";
+    what = [what stringByAppendingString:MSBDGuardEarlierSentence(loopRecord, action)];
+    if (forAlert && [loopRecord[@"action"] intValue] == action && loopRecord[@"update"]) return [what stringByAppendingString:MSBDGuardUpdateSentence(untested)];
     if (untested) return [what stringByAppendingString:forAlert ? @" To try again, turn on Enable Anyway in Settings." : @" Turn on Enable Anyway to try again, or tap Report a Problem."];
     return [what stringByAppendingString:forAlert ? @" To try again, tap Turn Back On in Settings." : @" Tap Turn Back On to try again, or Report a Problem."];
 }
@@ -224,7 +295,10 @@ static inline NSString *MSBDGuardAlertTitle(int action) {
         if ([r[@"features"] count] + [r[@"parts"] count] == 1 && MSBDGuardSetSizeBack(r, 4)) return @"Menu Bar Size Set Back";
         return [r[@"features"] count] + [r[@"parts"] count] > 1 ? @"Features Turned Off" : @"Feature Turned Off";
     }
-    if (action != 1) return @"MacStatusBar&Dock Turned Off";
+    if (action != 1) {
+        NSDictionary *r = MSBDCrashRecord();
+        return [r[@"action"] intValue] == action && r[@"update"] ? @"MacStatusBar&Dock Is Still Off" : @"MacStatusBar&Dock Turned Off";
+    }
     if (MSBDGuardUntitledSwitch(MSBDCrashRecord(), 1)) return @"Settings Undone";
     NSDictionary *r = MSBDCrashRecord();   // (a part still off from an earlier crash counts too: L104; Menu Bar Size set back is one thing too)
     NSUInteger things = MSBDGuardSwitchTitles(r, 1).count + ([r[@"action"] intValue] == 1 ? [r[@"parts"] count] : 0);
@@ -383,7 +457,7 @@ static inline NSString *MSBDCrashPartName(NSDictionary *record) {
 static inline NSString *MSBDGuardActionWords(NSDictionary *record) {
     int action = [record[@"action"] intValue];
     if (action == 1) {
-        NSArray *titles = MSBDGuardSwitchTitles(record, 1);
+        NSArray *titles = MSBDGuardSwitchTitlesAs(record, 1, NO);
         BOOL size = MSBDGuardSetSizeBack(record, 1);
         NSMutableString *words = [(titles.count ? [NSString stringWithFormat:@"turned off %@%@", MSBDQuotedList(titles), size ? @", set Menu Bar Size back to Small" : @""]
                                    : size ? @"set Menu Bar Size back to Small" : @"turned off the switches turned on last") mutableCopy];
@@ -404,6 +478,56 @@ static inline NSString *MSBDGuardActionWords(NSDictionary *record) {
     if ([record[@"loop"] boolValue]) return [off stringByAppendingString:@" to stop a crash loop nothing could be pinned on"];   // (1.8.7.7: the loop breaker)
     return action == 3 ? [off stringByAppendingString:@" after more crashes"] : off;
 }
+// The names of the person's files, hidden before the paths below are: names have spaces, and the pattern below ends at the first one ("/var/mobile/My plan
+// 2027.pdf" left "2027.pdf" in the text, which goes to GitHub). From where a path of theirs begins to its closing quote, or without one to the end; and a file
+// name of its own in quotes. (An app's own folder, /var/containers/Bundle, holds none of theirs: what follows it stays, "Reason: ..." of a missing library.)
+// Is a quoted word with an ending a file's name? A known kind of the person's files, any with a space in it, and any other with an ending that is no
+// program's and no bundle id's, where the word looks like a name (a capital, a digit, a hyphen...), not like code ("image.size", "SBIcon.v2").
+static inline BOOL MSBDNameIsFile(NSString *name, NSString *ending) {
+    static NSSet *kinds, *code; static NSRegularExpression *plain, *own; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        kinds = [NSSet setWithArray:[@"pdf doc docx pages odt rtf txt md csv xls xlsx numbers ppt pptx key epub html htm jpg jpeg png heic gif webp tif tiff bmp svg mov mp4 m4v mkv avi mp3 m4a wav flac zip rar 7z gz tar json xml plist ipa deb dmg iso exe "
+            @"heif avif raw dng cr2 cr3 nef arw psd ai eps sketch fig xd afphoto afdesign procreate webm wmv aac ogg opus aif aiff caf mid midi band log db sqlite sqlite3 yaml yml ini cfg conf bak ics vcf eml msg mbox tex srt vtt ttf otf mobi azw3 cbz cbr torrent "
+            @"stl obj usdz step dwg dxf ods odp rtfd webarchive webloc url shortcut mobileconfig p12 pem cer crt py js ts css java sh bat xz bz2 tgz img bin pkg apk msi" componentsSeparatedByString:@" "]];
+        code = [NSSet setWithArray:[@"dylib framework app appex bundle xctest metallib metal nib storyboardc car strings stringsdict momd tbd so a o c h m mm x swift cpp hpp ips" componentsSeparatedByString:@" "]];
+        plain = [NSRegularExpression regularExpressionWithPattern:@"^[a-z]+(?:\\.[a-z]+)*$" options:0 error:nil];
+        own = [NSRegularExpression regularExpressionWithPattern:@"^(?:(?:com|org|net|io|dev|me|app|group|ch|de|uk|us|fr|xyz)\\.[a-z0-9-]+\\.|_?[A-Z]{2,}[a-z]+[A-Za-z]*\\.)" options:0 error:nil];   // (a bundle id; a class with its prefix)
+    });
+    NSString *kind = ending.lowercaseString;
+    if ([kinds containsObject:kind]) return YES;
+    if ([kind rangeOfCharacterFromSet:[NSCharacterSet lowercaseLetterCharacterSet]].location == NSNotFound) return NO;
+    if ([name rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]].location != NSNotFound) return YES;
+    if ([code containsObject:kind] || [kind rangeOfString:@"^v[0-9]+$" options:NSRegularExpressionSearch].location != NSNotFound) return NO;
+    NSRange all = NSMakeRange(0, name.length);
+    return ![plain firstMatchInString:name options:0 range:all] && ![own firstMatchInString:name options:0 range:all];
+}
+static inline NSString *MSBDHideFiles(NSString *t) {
+    static NSRegularExpression *start; static NSArray<NSRegularExpression *> *quoted; static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        start = [NSRegularExpression regularExpressionWithPattern:@"file://|(?:/private)?/var/(?:mobile|containers/(?!Bundle/)|jb/var/mobile)" options:NSRegularExpressionCaseInsensitive error:nil];
+        // (single quotes: one behind a letter is an apostrophe and may stand in the name; double ones, the German and the French; then any two, as they come)
+        quoted = @[[NSRegularExpression regularExpressionWithPattern:@"(?<!\\w)['\u2018\u201a\u2039\u203a]((?:[^'\u2018\u2019\u201a\u2039\u203a]|(?<=\\w)['\u2019])+\\.([a-z0-9]{1,12})\\s?)(?=['\u2018\u2019\u2039\u203a])" options:NSRegularExpressionCaseInsensitive error:nil],
+                   [NSRegularExpression regularExpressionWithPattern:@"[\"\u201c\u201e\u00ab\u00bb]([^\"\u201c\u201d\u201e\u00ab\u00bb]+\\.([a-z0-9]{1,12})\\s?)(?=[\"\u201c\u201d\u00ab\u00bb])" options:NSRegularExpressionCaseInsensitive error:nil],
+                   [NSRegularExpression regularExpressionWithPattern:@"['\"\u201c\u2018]([^'\"\u201c\u201d\u2018\u2019]+\\.([a-z0-9]{1,12}))(?=['\"\u201d\u2019])" options:NSRegularExpressionCaseInsensitive error:nil]];
+    });
+    NSMutableString *out = [NSMutableString string];
+    NSUInteger from = 0;
+    for (NSTextCheckingResult *m; (m = [start firstMatchInString:t options:0 range:NSMakeRange(from, t.length - from)]);) {
+        NSUInteger at = m.range.location, end = t.length, rest = NSMaxRange(m.range);
+        unichar q = at ? [t characterAtIndex:at - 1] : 0;
+        NSString *close = q == '\'' ? @"'" : q == '"' ? @"\"" : q == 0x201C ? @"\u201d" : q == 0x2018 ? @"\u2019" : nil;
+        NSRange c = close ? [t rangeOfString:close options:NSBackwardsSearch | NSLiteralSearch range:NSMakeRange(rest, t.length - rest)] : NSMakeRange(NSNotFound, 0);
+        if (c.location != NSNotFound) end = c.location;   // (the last one: a name may have an apostrophe)
+        [out appendFormat:@"%@<path>", [t substringWithRange:NSMakeRange(from, at - from)]];
+        from = end;
+    }
+    [out appendString:[t substringFromIndex:from]];
+    for (NSRegularExpression *q in quoted) for (NSTextCheckingResult *m in [[q matchesInString:out options:0 range:NSMakeRange(0, out.length)] reverseObjectEnumerator]) {
+        NSString *name = [[out substringWithRange:[m rangeAtIndex:1]] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        if (MSBDNameIsFile(name, [out substringWithRange:[m rangeAtIndex:2]])) [out replaceCharactersInRange:[m rangeAtIndex:1] withString:@"<file>"];
+    }
+    return out;
+}
 // A crash's words for Report a Problem (1.8.7.7, #14): one line, paths of the user's files ("/var/mobile/...", "/private/var/mobile/...", app
 // folders, file:// links) as "<path>", at most `max` characters. 1.8.8.1: first, no quoted text of a view and no sticky note's details (CauseHide.h:
 // a record written by an older build too).
@@ -411,6 +535,7 @@ static inline NSString *MSBDReportSanitize(NSString *text, NSUInteger max) {
     if (![text isKindOfClass:[NSString class]] || !text.length) return @"";
     text = MSBDCauseHideText(text);
     NSString *t = [[text componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"\t\r\n"]] componentsJoinedByString:@" "];
+    t = MSBDHideFiles(t);
     static NSRegularExpression *paths; static dispatch_once_t once;
     dispatch_once(&once, ^{ paths = [NSRegularExpression regularExpressionWithPattern:@"(file://[^\\s'\"]*|(/private)?/var/(mobile|containers|jb/var/mobile)(/[^\\s'\",;)]*)?)" options:NSRegularExpressionCaseInsensitive error:nil]; });
     t = [paths stringByReplacingMatchesInString:t options:0 range:NSMakeRange(0, t.length) withTemplate:@"<path>"];
@@ -435,7 +560,7 @@ static inline NSString *MSBDReportCrashSummary(NSUInteger maxFrames) {
     NSMutableString *s = [NSMutableString stringWithString:@"\n**Crash summary** (from Automatic Crash Recovery)\n"];
     NSString *when = age < 3600 ? @"less than an hour ago" : age < 86400 ? [NSString stringWithFormat:@"%ld h ago", age / 3600] : [NSString stringWithFormat:@"%ld day%@ ago", age / 86400, age / 86400 == 1 ? @"" : @"s"];
     [s appendFormat:@"- Guard: %@, %@\n", MSBDGuardActionWords(r), when];
-    [s appendFormat:@"- Our part involved: %@\n", MSBDCrashPartName(r)];
+    [s appendFormat:@"- MacStatusBar&Dock's part involved: %@\n", MSBDCrashPartName(r)];
     // (1.8.7.7, #14: what crashed -- the reason, where, the other tweaks loaded; a short form when the link must shrink)
     NSUInteger room = maxFrames >= 5 ? 200 : maxFrames >= 3 ? 120 : 60;
     NSString *cause = MSBDReportSanitize(r[@"cause"], room), *where = MSBDReportSanitize(r[@"where"], room), *others = MSBDReportOthers(r[@"others"], room);
@@ -445,7 +570,7 @@ static inline NSString *MSBDReportCrashSummary(NSUInteger maxFrames) {
     [s appendFormat:@"- At the time: iPadOS %@%@, %@, build %@\n", r[@"ios"] ?: @"?", [r[@"tested"] intValue] ? @"" : @" (untested)", MSBDExplainMachine(), r[@"build"] ?: @"?"];
     NSArray *frames = r[@"frames"];
     if (frames.count && maxFrames) {
-        [s appendString:@"- Top frames (ours only):\n```\n"];
+        [s appendString:@"- Top frames (MacStatusBar&Dock only):\n```\n"];
         for (NSUInteger i = 0; i < frames.count && i < maxFrames; i++) [s appendFormat:@"%@\n", frames[i]];
         [s appendString:@"```\n"];
     }
@@ -655,7 +780,7 @@ static inline NSString *MSBDOtherTweakCrashNote(void) {
     NSDictionary *latest = MSBDJudgedCrashes(86400).firstObject;
     if ([latest[@"verdict"] intValue] != kMSBDVerdictUnpinned) return nil;
     NSString *cause = MSBDReportSanitize(latest[@"cause"], 200);
-    while ([cause hasSuffix:@"."]) cause = [cause substringToIndex:cause.length - 1];   // (the sentence ends with its own full stop)
+    cause = MSBDWithoutStop(cause);   // (the sentence ends with its own full stop)
     NSString *stop = [cause hasSuffix:@"…"] ? @"" : @".";
     if ([latest[@"blamed"] hasPrefix:@"watchdog:"]) return cause.length ? [NSString stringWithFormat:@"SpringBoard last got stuck and the system restarted it; that could not be pinned on MacStatusBar&Dock or another tweak: %@%@", cause, stop]
                                                                          : @"SpringBoard last got stuck and the system restarted it; that could not be pinned on MacStatusBar&Dock or another tweak.";

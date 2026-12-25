@@ -8,6 +8,7 @@
 static const char *gClass = "APApplication"; static long gMajor = 18;
 #define MSBD_HA_CLASS gClass
 #define MSBD_HA_MAJOR gMajor
+#include "../common/ShownWords.h"   // (a card's name)
 #include "HiddenApps.h"   // (the tree's own)
 #include "SMWindowKey.h"
 #include "RecentStripRule.h"
@@ -40,9 +41,13 @@ static UIView *DMSMScreenRootOf(UIView *c) { (void)c; return gRoot; }
 static BOOL DMSMCardShownIn(UIView *c, UIView *r) { (void)c; (void)r; return NO; }
 static UIWindow *DMSMDockWindowForPictures(void) { return nil; }
 static CGRect DMDockTargetFor(NSString *b, NSString **what) { (void)b; if (what) *what = @"its icon"; return CGRectMake(500, 980, 40, 40); }
+static CGRect DMSMDockPlaceOn(NSString *b, UIScreen *on) { (void)b; (void)on; return CGRectNull; }
+static void DMSMPictureFills(UIView *k, CGSize s) { (void)k; (void)s; }
+static BOOL DMSMGrowsAsGenie(UIView *k, CGRect to, CGRect target, UIView *r) { (void)k; (void)to; (void)target; (void)r; return NO; }   // (Scale Effect)
 static CGRect DMSMGrowPlaceFor(UIView *k, UIView *c, UIView *r) { (void)k; (void)c; (void)r; return CGRectZero; }
 static void DMSMGrowAnimate(UIView *k, CGRect to, NSTimeInterval d, BOOL first) { (void)k; (void)to; (void)d; (void)first; }
 static void DMSMGrowWatch(NSString *k, UIView *keep, UIView *r, CFTimeInterval s, CFTimeInterval c) { (void)k; (void)keep; (void)r; (void)s; (void)c; gDrawn++; }
+static UIView *gCut; static void MSBDGenieCut(UIView *w) { gCut = w; }
 static BOOL DMSMIsMinimized(NSString *k) { (void)k; return YES; }
 static NSMutableDictionary<NSString *, UIView *> *gSMMinPictures;
 @interface KCard : UIView
@@ -109,6 +114,12 @@ int main(void) {
         Check(gSMMinPictures[kKey] && Grows(), @"an app that is not locked: its minimized window grows out of the Dock, as before");
         DMMSWDropProtectedPictures(); DMRStripDropProtected();
         Check(gMSWShots.count == 2 && gMSWWinShots.count == 2 && gRStripPics.count == 3 && Shown(kApp), @"  ... the Mac Switcher and the strip keep their pictures");
+        // ---- asked back while the picture of the way in still flies (1.9.5.2): one picture of the window, not two that cross
+        Fresh(); Minimize();
+        UIView *box = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 60, 40)]; [gRoot addSubview:box];
+        NSHashTable *way = [NSHashTable weakObjectsHashTable]; [way addObject:box];
+        objc_setAssociatedObject(gSMMinPictures[kKey], &kSMMinBoxKey, way, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        Check(Grows() && gCut == box && !box.superview, @"asked back while its picture goes into the Dock: that flight ends, the other begins");
         // ---- locked, then minimized
         for (int i = 0; i < 2; i++) {
             NSString *how = i ? @"hidden" : @"locked";

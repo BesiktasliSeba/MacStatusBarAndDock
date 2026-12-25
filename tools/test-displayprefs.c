@@ -186,7 +186,7 @@ int main(void) {
     #undef RESET9
     Expect("the limit is 8", MSBD_DISP_REMEMBER_MAX, 8);
     Expect("inner names of iPadOS (external-0, external-12, wireless0) are told from a display's own (TOSHIBA-TV, external-TV, Wireless Display, none)",
-           MSBDDispInnerName("external-0") && MSBDDispInnerName("external-12") && MSBDDispInnerName("wireless0") && !MSBDDispInnerName("TOSHIBA-TV") &&
+           MSBDDispInnerName("external-0") && MSBDDispInnerName("external-12") && MSBDDispInnerName("wireless0") && MSBDDispInnerName("TVOut") && MSBDDispInnerName("AirPlay[2-3]") && !MSBDDispInnerName("TVOut TV") && !MSBDDispInnerName("AirPlay TV") && !MSBDDispInnerName("TOSHIBA-TV") &&
            !MSBDDispInnerName("external-TV") && !MSBDDispInnerName("Wireless Display") && !MSBDDispInnerName("") && !MSBDDispInnerName(NULL), 1);
     // ---- the route, from the matched CADisplay's deviceName only (S1: the wired TV is external-0; FBS calls it AirPlay[2-3]) ------------------------
     ExpectStr("external-0 (USB-C HDMI, the A12Z's TV): direct", MSBDDispRouteOf("external-0") ?: "(none)", "direct");

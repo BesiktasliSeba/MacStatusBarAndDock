@@ -105,6 +105,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #include "../common/SSHSwitch.h"
 #include "../common/BatteryInside.h"
 #include "../common/BatteryMenu.h"
+#include "../common/BarStatusIcon.h"   // (which views in the bar are status icons: ours stand left of the first)
 #include "../common/SleepGuard.h"
 #include "../common/FinderFolders.h"
 #include "../common/HomeFolderRule.h"
@@ -540,14 +541,22 @@ static BOOL DMApplyBackground(UIView *fg, UIColor *textColor) {
 MSBD_MENU_BAR_SHARED UIView *DMTrailingContainer(UIView *fg) {
     BOOL rtl = DMBarRTL(fg);
     CGFloat W = fg.bounds.size.width;
-    UIView *best = nil;
+    UIView *best = nil; NSUInteger bestIcons = 0;
     for (UIView *v in fg.subviews) {
         if (![NSStringFromClass([v class]) isEqualToString:@"UIView"]) continue;
         if ((rtl ? W - v.center.x : v.center.x) <= W / 2.0) continue;
         if (v.subviews.count == 0) continue;
-        if (!best || v.subviews.count > best.subviews.count) best = v;
+        // (by its icons: the pointer's helpers in another region do not make that one the icons' -- BarStatusIcon.h; by all its views where they are level)
+        NSUInteger icons = DMTestFlag("/tmp/msb-baricons-old") ? 0 : MSBDBarIconCount(v, MSBDBarItemProtocolIn(v));
+        if (!best || icons > bestIcons || (icons == bestIcons && v.subviews.count > best.subviews.count)) { best = v; bestIcons = icons; }
     }
     return best;
+}
+// The protocol that tells the icons in this region (BarStatusIcon.h), and whether a view there is an icon that shows. Kill switch
+// /tmp/msb-baricons-old: every view at least 1 pt wide, as before 1.9.5.2.
+MSBD_MENU_BAR_SHARED BOOL DMStatusIconShown(UIView *v, Protocol *item) {
+    if (DMTestFlag("/tmp/msb-baricons-old")) return !v.hidden && v.alpha >= 0.05 && v.bounds.size.width >= 1.0;
+    return MSBDBarIconShown(v, item);
 }
 
 // ---- the colour of our status bar items: decided in one place (DMBarItemColor), put on every item in one place (DMApplyBarItemColor) ----
@@ -1000,8 +1009,9 @@ MSBD_MENU_BAR_SHARED BOOL DMLayoutWithoutClock(UIView *fg) {
     objc_setAssociatedObject(fg, kTrailShiftKey, trailing, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // the VPN, mute and SSH icons (ours) go just left of the status icons, as elsewhere
     __block CGFloat left = CGFLOAT_MAX;
+    Protocol *item = MSBDBarItemProtocolIn(trailing);
     for (UIView *sub in trailing.subviews) {
-        if (sub.hidden || sub.alpha < 0.05 || sub.bounds.size.width < 1.0) continue;
+        if (!DMStatusIconShown(sub, item)) continue;
         left = MIN(left, DMBarLead(fg, rtl, CGRectOffset([trailing convertRect:sub.frame toView:fg], -trailing.transform.tx, 0)) + shift);   // (where it is with the shift below)
     }
     // our own icons (VPN, then later SSH) keep their size and height and only move along to close up; the VPN icon sits nearest the status icons
@@ -1355,18 +1365,38 @@ static void DMStockWiFiInit(void) {
     class_addMethod(c, sel, (IMP)DMWiFiItemCanEnable, method_getTypeEncoding(m));
     gSBItemHooks |= 16;
 }
+static void DMStockPillIconFollowsBar(id item, id displayItem);
+static void DMStockPillsFollowBar(id bar) {   // (an activity icon made before the copy was ours: its colour, as DMStockPillIconFollowsBar has it)
+    Class pill = DMSBClass("_UIStatusBarPillBackgroundActivityItem");
+    NSDictionary *regions = pill ? DMCall(bar, @"regions") : nil;
+    if ([regions isKindOfClass:[NSDictionary class]]) for (id r in regions.allValues) {
+        id list = DMCall(r, @"displayItems");
+        if ([list conformsToProtocol:@protocol(NSFastEnumeration)]) for (id di in list) {
+            id item = DMCall(di, @"item");
+            if ([item isKindOfClass:pill]) DMStockPillIconFollowsBar(item, di);
+        }
+    }
+}
 static BOOL DMStockVPNRecheck(UIView *fg) {   // (a copy that has just become ours: its items are asked again -- VPN badge, spinner, activity pill, Wi-Fi.
     id bar = fg.superview;                     //  NO: nothing was asked, no bar above the copy or no data yet -- DMBarItemsAskAgain asks again later)
     while (bar && ![bar isKindOfClass:DMSBClass("_UIStatusBar")]) bar = [bar superview];
     SEL upd = NSSelectorFromString(@"_updateWithAggregatedData:");
     id data = DMCall(bar, @"currentAggregatedData");
     if (!data || ![bar respondsToSelector:upd]) return NO;
+    DMStockPillsFollowBar(bar);
     ((void (*)(id, SEL, id))objc_msgSend)(bar, upd, data);
     return YES;
 }
 // Our icons beside the status icons (VPN, mute, SSH) are placed from where the status icons start, in our layout pass. iOS updates its icons without
 // one (the Wi-Fi icon coming back seconds after a VPN connects moved the Airplane icon under our VPN badge for about a second, 28 Sep), so right
 // after each of its data updates our copy is laid out again (and once more after its icon animations).
+// Split View's second half: iPadOS's own bar, without a clock, where only our bell stands beside its status icons (DMLayoutWithoutClock). iPadOS places its
+// icons there without a layout pass of that bar, so the bell kept its place while they moved: over the Airplane icon, or on the capsule of an activity
+// that had just come, until something else laid the bar out (16.7.7, 24 Dec; the same before). Such a bar is never held or asked again by our
+// layout, so its layout brings no data update of its own. Not on the Lock Screen. Kill switch /tmp/msb-halfbell-old.
+static BOOL DMBarHalfWithoutClock(UIView *fg) {
+    return objc_getAssociatedObject(fg, kBarClosedUpKey) && objc_getAssociatedObject(fg, kHoldGaveUpKey) && !DMBarLockedNow() && !DMTestFlag("/tmp/msb-halfbell-old");
+}
 static void DMStatusIconsUpdated(id bar) {
 #if DEBUG
     gDMIconsUpdatedCalls++;   // (podmenu_probe: iPadOS's data updates of a bar)
@@ -1376,7 +1406,7 @@ static void DMStatusIconsUpdated(id bar) {
     //  with the battery's percentage, 1.8.8.1)
     if (!(gVPNActive || gSSHActive || gMuteIconShown || gWiFiMenuOn || gAirPodsMenuOn)) return;
     UIView *fg = DMCall(bar, @"foregroundView");
-    if (![fg isKindOfClass:[UIView class]] || !objc_getAssociatedObject(fg, kLogoKey)) return;
+    if (![fg isKindOfClass:[UIView class]] || !(objc_getAssociatedObject(fg, kLogoKey) || DMBarHalfWithoutClock(fg))) return;
 #if DEBUG
     gDMIconsUpdatedLayouts++;   // (... and the layouts of ours they asked)
 #endif
@@ -1438,8 +1468,28 @@ static BOOL gRestartGateOpen = NO;
 // The background-activity pill (an app's capsule -- a FaceTime call, screen sharing, Handoff) between Control Center and the mute icon: in our
 // menu bar its 44 pt coloured capsule left a lot of room around a small icon (iPad 2, 1 Oct). The owner likes the icon itself, so iOS's own icon
 // stays and only the capsule goes: the pill is made just as wide as its icon, with no colour behind it -- like a Mac's menu bar icon for a call.
+// (1.9.5.2, 569: a faint capsule still came and went behind the icon, every 2.2 s, pointer or not. iPadOS lets the pill's background pulse for some
+//  activities, or puts a visual effect there, each asked apart from the colour: neither for ours. And the icon is white whatever the bar's colour,
+//  made for its coloured capsule; without one it was hardly seen on a light bar: it takes the bar's colour, as the icons beside it.)
+static void DMStockPillIconFollowsBar(id item, id displayItem) {   // (the item's own white goes: the bar's icon colour then holds for it too)
+    id own = DMHideStockActivity(item) ? DMCall(displayItem, @"overriddenStyleAttributes") : nil;
+    if ([own respondsToSelector:@selector(setImageTintColor:)]) ((void (*)(id, SEL, id))objc_msgSend)(own, @selector(setImageTintColor:), nil);
+}
 %group StockPillItem
 %hook _UIStatusBarPillBackgroundActivityItem
+- (id)createDisplayItemForIdentifier:(id)identifier {
+    id made = %orig;
+    DMStockPillIconFollowsBar(self, made);
+    return made;
+}
+- (BOOL)_shouldPulseForActivityType:(long long)type traitCollection:(id)traits {
+    if (DMHideStockActivity(self)) return NO;
+    return %orig;
+}
+- (id)_visualEffectForActivityType:(long long)type traitCollection:(id)traits {
+    if (DMHideStockActivity(self)) return nil;
+    return %orig;
+}
 - (CGSize)pillSize {
     CGSize s = %orig;
     if (DMHideStockActivity(self)) { CGFloat k = DMStockPillScale(self); return CGSizeMake(MIN(s.width, 20.0 * k), MIN(s.height > 0 ? s.height : 16.0 * k, 16.0 * k)); }
@@ -1453,6 +1503,19 @@ static BOOL gRestartGateOpen = NO;
 %end
 %group StockPillItem17
 %hook _UIStatusBarPillBackgroundActivityItem
+- (id)createDisplayItemForIdentifier:(id)identifier {
+    id made = %orig;
+    DMStockPillIconFollowsBar(self, made);
+    return made;
+}
+- (BOOL)_shouldPulseBackgroundForActivityWithIdentifier:(id)identifier traitCollection:(id)traits {
+    if (DMHideStockActivity(self)) return NO;
+    return %orig;
+}
+- (id)_visualEffectForActivityWithIdentifier:(id)identifier traitCollection:(id)traits {
+    if (DMHideStockActivity(self)) return nil;
+    return %orig;
+}
 - (CGSize)pillSize {
     CGSize s = %orig;
     if (DMHideStockActivity(self)) { CGFloat k = DMStockPillScale(self); return CGSizeMake(MIN(s.width, 20.0 * k), MIN(s.height > 0 ? s.height : 16.0 * k, 16.0 * k)); }
@@ -1464,7 +1527,24 @@ static BOOL gRestartGateOpen = NO;
 }
 %end
 %end
+// The pointer's light on iPadOS's own items of our bar (its activity icon, the group of its status icons). With the Mac pointer nothing in our bar
+// lights under the arrow, our own icons neither (DMButtonPointerEffects); iPadOS's activity icon still did: a faint capsule behind it while the
+// arrow was on it (KT, 18.5, 24 Dec). iPadOS's bar answers as our buttons do then: no style of its own, the pointer stays as it is. With
+// iPadOS's round pointer its light stays, as on our buttons. What a press does is not asked here. Kill switch /tmp/msb-barlight.
+%group BarPointerLight
+%hook _UIStatusBar
+- (id)pointerInteraction:(id)interaction styleForRegion:(id)region {
+    if (!DMButtonPointerEffects() && !DMTestFlag("/tmp/msb-barlight")) {
+        UIView *fg = DMCall(self, @"foregroundView");
+        if ([fg isKindOfClass:[UIView class]] && (objc_getAssociatedObject(fg, kLogoKey) || [objc_getAssociatedObject(fg, kHoldKey) boolValue])) return nil;
+    }
+    return %orig;
+}
+%end
+%end
 static void DMStockVPNInit(void) {
+    Class lit = DMSBClass("_UIStatusBar");
+    if ([lit instancesRespondToSelector:@selector(pointerInteraction:styleForRegion:)]) { %init(BarPointerLight, _UIStatusBar = lit); }
     if ([objc_getClass("SBRestartManager") instancesRespondToSelector:@selector(restartWithTransitionRequest:)]) { %init(VPNRestartGate); DMLog(@"[vpnwarn] restart requests are checked (VPN + Aerial 5.0)"); }
     Class c = DMSBClass("_UIStatusBarIndicatorVPNItem");
     if (c && [c instancesRespondToSelector:@selector(canEnableDisplayItem:fromData:)] && [DMSBClass("_UIStatusBar") instancesRespondToSelector:NSSelectorFromString(@"_updateWithAggregatedData:")]) { %init(StockVPNItem, _UIStatusBar = DMSBClass("_UIStatusBar"), _UIStatusBarIndicatorVPNItem = c); gSBItemHooks |= 1; DMLog(@"[vpn] iOS's own VPN badge left out of our status bars"); }
@@ -1511,6 +1591,7 @@ static void DMBarForegroundInit(void) {
 %hook SBCoverSheetPresentationManager
 - (void)coverSheetSlidingViewController:(id)vc prepareForDismissalTransitionForReversingTransition:(BOOL)reversing forUserGesture:(BOOL)gesture {
     %orig;
+    MSBDIdleWakeAll();
     DMBarCoverLeaving();
 }
 %end
@@ -1519,6 +1600,7 @@ static void DMBarForegroundInit(void) {
 static void (*o_CSPullBegan)(id, SEL, id);
 static void DMCSPullBegan(id self, SEL _cmd, id vc) {
     o_CSPullBegan(self, _cmd, vc);
+    MSBDIdleWakeAll();
     if (DMLockUp(DMSBManager("SBLockScreenManager"))) return;   // (locked: the bar has its locked look anyway)
     gDMCSPullPending = YES; gDMCSPullAt = CACurrentMediaTime();
     if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog(@"[lock] a Notification Center pull began: the bar keeps its look until it commits");
@@ -1526,6 +1608,7 @@ static void DMCSPullBegan(id self, SEL _cmd, id vc) {
 static void (*o_CSPullCommit)(id, SEL, id, BOOL);
 static void DMCSPullCommit(id self, SEL _cmd, id vc, BOOL presented) {
     o_CSPullCommit(self, _cmd, vc, presented);
+    MSBDIdleWakeAll();
     if (!gDMCSPullPending) return;
     gDMCSPullPending = NO;
     if (DMTestFlag("/tmp/macstatusbar-debug")) DMLog([NSString stringWithFormat:@"[lock] the pull commits to %@", presented ? @"Notification Center: the bar's locked look now" : @"going back: the bar was never changed"]);
@@ -1705,8 +1788,10 @@ static UIView *DMFindForegroundView(UIView *v) {
 // none, and DMEnsureLogo's look, with no hold, was the only layout at a 15/16 unlock -- GitHub issue #14.)
 static BOOL DMStartupLockScreenDressed(UIView *fg) {
     if (!objc_getAssociatedObject(fg, kNoClockLayoutKey) || ![objc_getAssociatedObject(fg, kBarLaidOutLockedKey) boolValue]) return NO;
-    for (UIView *sub in DMTrailingContainer(fg).subviews)   // (a status icon shown, as DMLayoutWithoutClock reads them)
-        if (!sub.hidden && sub.alpha >= 0.05 && sub.bounds.size.width >= 1.0) return YES;
+    UIView *trailing = DMTrailingContainer(fg);
+    Protocol *item = MSBDBarItemProtocolIn(trailing);
+    for (UIView *sub in trailing.subviews)   // (a status icon shown, as DMLayoutWithoutClock reads them)
+        if (DMStatusIconShown(sub, item)) return YES;
     return NO;
 }
 @interface DMStartupWatcher : NSObject

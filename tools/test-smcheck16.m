@@ -57,6 +57,8 @@ typedef struct { CGSize normalizedSize; CGRect referenceBounds; long long type; 
 @end
 #include "../common/StageManagerAvailable.h"
 static NSSet *DMSMCardsHeld(void) { return nil; }   // (SMCards.h's: no gesture modifier holds a stage here)
+static NSString *DMSMSigVoidBool(void);   // (1.9.5.2: used before its line in the cut-out code; the module declares it in MSBDStageManagerInternal.h)
+static NSSet<NSString *> *DMSMMoveMay(id ctx, NSArray<NSArray *> *asked) { (void)ctx; (void)asked; return nil; }   // (SMDisplayMove.h's: no move between displays here)
 #include "SMEngineAPI.h"
 static void DMSM17DiagSoon(void) {}
 

@@ -600,7 +600,7 @@
 			<key>cell</key>
 			<string>PSGroupCell</string>
 			<key>footerText</key>
-			<string>The battery in the status bar opens a battery menu, and the Control Center icon next to the clock opens Control Center, like on a Mac. With Control Center Style set to Mac, the icon shows when this is off too.</string>
+			<string>The battery in the status bar opens a battery menu, and the Control Center icon next to the clock opens Control Center, like on a Mac. While iPad charges, the top of the battery menu shows about how long until it is full, or until your Charge Limit. With Control Center Style set to Mac, the icon shows when this is off too.</string>
 			<key>id</key>
 			<string>BATTERY_MENU_GROUP</string>
 			<key>stockHides</key>
@@ -621,32 +621,6 @@
 			<string>batteryMenu</string>
 			<key>label</key>
 			<string>Battery Menu</string>
-		</dict>
-		<dict>
-			<key>cell</key>
-			<string>PSGroupCell</string>
-			<key>footerText</key>
-			<string>While iPad charges, the top of the battery menu shows about how long until it is full, or until your Charge Limit, such as "1 hour 20 minutes until 100%", like on a Mac. It learns how long each percent takes on your iPad, so it gets more accurate after a few charges.</string>
-			<key>id</key>
-			<string>BATTERY_TIME_UNTIL_FULL_GROUP</string>
-			<key>stockHides</key>
-			<true/>
-		</dict>
-		<dict>
-			<key>PostNotification</key>
-			<string>com.besiktasliseba.macstatusbar/prefsChanged</string>
-			<key>cell</key>
-			<string>PSSwitchCell</string>
-			<key>default</key>
-			<true/>
-			<key>defaults</key>
-			<string>com.besiktasliseba.macstatusbar</string>
-			<key>id</key>
-			<string>BATTERY_TIME_UNTIL_FULL</string>
-			<key>key</key>
-			<string>batteryTimeUntilFull</string>
-			<key>label</key>
-			<string>Show Time Until Full</string>
 		</dict>
 		<dict>
 			<key>cell</key>

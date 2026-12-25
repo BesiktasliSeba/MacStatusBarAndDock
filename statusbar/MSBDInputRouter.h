@@ -65,6 +65,7 @@ MSBD_INTERNAL void MSBDInput_DMNativeLayout(DMNativeWindow *w, NSString *name);
 MSBD_INTERNAL void MSBDInput_DMNativeSysGesturesInit(void);
 MSBD_INTERNAL void MSBDInput_DMPointerAnimSync(BOOL macPointer, NSString *why);
 MSBD_INTERNAL void MSBDInput_DMPointerBridgeStart(void);
+MSBD_INTERNAL void MSBDInput_DMPointerBridgeWake(void);
 MSBD_INTERNAL void MSBDInput_DMPointerPullInit(void);
 MSBD_INTERNAL void MSBDInput_DMPtrHoverSeen(UIHoverGestureRecognizer *g, BOOL learn);
 MSBD_INTERNAL int MSBDInput_DMPtrIPadNative(CGPoint g, CGPoint *n);
@@ -119,6 +120,10 @@ MSBD_INTERNAL void MSBDInput_DMWinPrevNoteActive(NSString *bundleID, NSString *s
 MSBD_INTERNAL void MSBDInput_DMWinPrevNoteSM(NSString *key, id stage);
 MSBD_INTERNAL void MSBDInput_DMWinPrevNoteView(UIView *v, BOOL tiledNow, CGRect now);
 MSBD_INTERNAL BOOL MSBDInput_DMWinTiledEngine(CGRect f);
+MSBD_INTERNAL void MSBDInput_DMTileNote(UIView *v, CGRect before, CGRect to);
+MSBD_INTERNAL void MSBDInput_DMTileNoteSM(NSString *key, id stage, CGRect before, CGRect to);
+MSBD_INTERNAL CGRect MSBDInput_DMTileWasBefore(UIView *v, CGRect before);
+MSBD_INTERNAL CGRect MSBDInput_DMTileWasBeforeSM(NSString *key, id stage, CGRect before);
 MSBD_INTERNAL NSString *MSBDInput_DMWindowAPIBusyWhyPassing(BOOL *passing);
 #if DEBUG
 MSBD_INTERNAL void MSBDInput_DMWindowAPITestCall(NSString *what);
@@ -181,6 +186,7 @@ MSBD_INTERNAL CGVector (**MSBDInput_o_DMScrollDeltaToFixed_ref(void))(id, SEL, C
 #define DMNativeSysGesturesInit MSBDInput_DMNativeSysGesturesInit
 #define DMPointerAnimSync MSBDInput_DMPointerAnimSync
 #define DMPointerBridgeStart MSBDInput_DMPointerBridgeStart
+#define DMPointerBridgeWake MSBDInput_DMPointerBridgeWake
 #define DMPointerPullInit MSBDInput_DMPointerPullInit
 #define DMPtrHoverSeen MSBDInput_DMPtrHoverSeen
 #define DMPtrIPadNative MSBDInput_DMPtrIPadNative
@@ -235,6 +241,10 @@ MSBD_INTERNAL CGVector (**MSBDInput_o_DMScrollDeltaToFixed_ref(void))(id, SEL, C
 #define DMWinPrevNoteSM MSBDInput_DMWinPrevNoteSM
 #define DMWinPrevNoteView MSBDInput_DMWinPrevNoteView
 #define DMWinTiledEngine MSBDInput_DMWinTiledEngine
+#define DMTileNote MSBDInput_DMTileNote
+#define DMTileNoteSM MSBDInput_DMTileNoteSM
+#define DMTileWasBefore MSBDInput_DMTileWasBefore
+#define DMTileWasBeforeSM MSBDInput_DMTileWasBeforeSM
 #define DMWindowAPIBusyWhyPassing MSBDInput_DMWindowAPIBusyWhyPassing
 #if DEBUG
 #define DMWindowAPITestCall MSBDInput_DMWindowAPITestCall

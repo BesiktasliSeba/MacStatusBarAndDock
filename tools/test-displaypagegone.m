@@ -72,6 +72,7 @@ enum { PSGroupCell = 0, PSButtonCell = 13 };
 static uint64_t gWord;
 #define MSBDDisplayWord() gWord
 #define MSBDDisplayThere() (gWord == 1)
+static BOOL MSBDispTyping(id page) { return NO; }   // (nobody types a name here: test-displaynames.sh)
 static bool MSBDDisplayPageCloses(bool seenThere, uint64_t word) { return seenThere && word != 1; }   // (common/DisplayPresent.h, tested by test-displaypresent.sh)
 @interface MSBDisplaysController : UIViewController { @public id _specifiers; BOOL _seenThere, _closing; NSString *_drawn; int rows, reloads; }
 @property (nonatomic, strong) UITableView *table;

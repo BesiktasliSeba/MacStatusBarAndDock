@@ -77,16 +77,21 @@ int main(void) {
 
         // one failed start is no proof (1.9.5): Reynard ended for memory or by the user, the iPad locked meanwhile
         NSString *a1 = @"/A/Reynard.app|1", *b1 = @"/B/Reynard.app|1";
-        int row = MSBDWebLinkFailedRow(nil, a1, 0, 1e6);
+        int row = MSBDWebLinkFailedRow(nil, a1, 0, 1e6, 0.4);
         ok("the first failed start: one in a row, the next link tries Reynard again", row == 1 && MSBDWebLinkSkips(a1, row, 0) == nil && MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 5)) == MSBDWebLinkToReynard);
-        row = MSBDWebLinkFailedRow(a1, a1, row, 20);
+        row = MSBDWebLinkFailedRow(a1, a1, row, 20, 0.4);
         ok("the second in a row: the next links go to the browser at once, for ten minutes", row == 2 && MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 0)) == MSBDWebLinkToBrowser
            && MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 599)) == MSBDWebLinkToBrowser);
         ok("  ... then one link tries Reynard again", MSBDWebLinkRouteFor(YES, a1, MSBDWebLinkSkips(a1, row, 600)) == MSBDWebLinkToReynard);
         ok("  ... an install that failed twice and fails again: skipped again at once (a Reynard that cannot start costs one wait in ten minutes)",
-           MSBDWebLinkFailedRow(a1, a1, row, 5000) == 3 && MSBDWebLinkSkips(a1, 3, 1) != nil);
-        ok("a failed start more than ten minutes after another: a first one", MSBDWebLinkFailedRow(a1, a1, 1, 600) == 1 && MSBDWebLinkFailedRow(a1, a1, 1, 599) == 2);
-        ok("a failed start of a new install: a first one", MSBDWebLinkFailedRow(a1, b1, 5, 1) == 1 && MSBDWebLinkRouteFor(YES, b1, MSBDWebLinkSkips(a1, 5, 1)) == MSBDWebLinkToReynard);
+           MSBDWebLinkFailedRow(a1, a1, row, 5000, 0.4) == 3 && MSBDWebLinkSkips(a1, 3, 1) != nil);
+        ok("a failed start more than ten minutes after another: a first one", MSBDWebLinkFailedRow(a1, a1, 1, 600, 0.4) == 1 && MSBDWebLinkFailedRow(a1, a1, 1, 599, 0.4) == 2);
+        ok("two taps before one and the same start failed (opened 1 s apart, seen to fail 1 s apart): one failure, the next link tries Reynard again",
+           MSBDWebLinkFailedRow(a1, a1, 1, 1.0, 3.0) == 1 && MSBDWebLinkSkips(a1, MSBDWebLinkFailedRow(a1, a1, 1, 1.0, 3.0), 0) == nil && MSBDWebLinkFailedRow(a1, a1, 1, 0.25, 0.25) == 1);
+        ok("... both refused at once, or a third tap: still one", MSBDWebLinkFailedRow(a1, a1, 1, 0, 0.1) == 1 && MSBDWebLinkFailedRow(a1, a1, 1, 0.5, 2.0) == 1);
+        ok("... a link opened after that failure was seen: the second in a row", MSBDWebLinkFailedRow(a1, a1, 1, 3.5, 3.0) == 2);
+        ok("... opened before it for a new install: a first one of that", MSBDWebLinkFailedRow(a1, b1, 5, 1.0, 3.0) == 1);
+        ok("a failed start of a new install: a first one", MSBDWebLinkFailedRow(a1, b1, 5, 1, 0.4) == 1 && MSBDWebLinkRouteFor(YES, b1, MSBDWebLinkSkips(a1, 5, 1)) == MSBDWebLinkToReynard);
 
         // the verdict on Reynard's start (wait 3 s)
         const double w = 3.0;

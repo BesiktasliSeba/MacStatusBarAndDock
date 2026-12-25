@@ -167,6 +167,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMAfterTVEmpty(NSString *what, id identity, id i
 MSBD_STAGE_MODULE_SHARED BOOL DMSMTVStageStillShown(id identity, id item);   // (SMAfterHome.h: that window's stage still on screen, the TV's or the iPad's)
 __attribute__((noinline)) MSBD_STAGE_MODULE_SHARED void DMSMJoinStageAsked(id ctx, NSArray<NSArray *> *asked);   // (SMDesktop.h: SpringBoard's own transitions with roles set)
 MSBD_STAGE_MODULE_SHARED void DMSMRepairRoles(id ctx);   // (SMLimit.h: one window, one role -- a window never in two roles of one layout state)
+static BOOL DMSMMoveInSight(NSMutableArray<NSArray *> *wins, NSSet<NSString *> *may);   // (SMDisplayMove.h, below)
 
 // ==== SECTION: SMDesktop.h ====
 // SMDesktop.h -- the Stage Manager engine on the Home Screen, like our other engines (4 Oct 2026, branch sm-desktop). Included by StatusBar.x after
@@ -187,6 +188,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMRepairRoles(id ctx);   // (SMLimit.h: one wind
 //     and a Home Screen icon menu (both drawn in the Home Screen's window, under the windows) fade the windows away until they close.
 //  B. One desktop for SpringBoard's own transitions (SMDeskJoin.h has the rule, Mac test tools/test-smdeskjoin.sh).
 #include "SMDeskJoin.h"
+#include "SMDisplayMove.h"   // (a window that moves between two displays: which windows such a request may name -- Mac test tools/test-smdisplaymove.sh)
 #include "SMLaunchAlone.h"   // (an icon launch from the Home Screen that SpringBoard builds as the app's whole last stage opens alone -- Mac test tools/test-smlaunchalone.sh)
 
 // ---- A. the Home Screen behind the windows: the optional rows ------------------------------------------------------------------------------------
@@ -642,6 +644,7 @@ __attribute__((noinline)) MSBD_STAGE_MODULE_SHARED void DMSMJoinStageAsked(id ct
 #endif
     int flags = 0;
     id identity = DMCall(ctx, @"displayIdentity");
+    NSSet<NSString *> *moveMay = DMSMMoveMay(ctx, asked);   // (1.9.5.2, SMDisplayMove.h: iPadOS's own Move to iPad / Move to Display; nil for everything else)
     // (1.8.6, tv-parity-audit row 27: a stage SpringBoard asks for on the TV -- Command-Tab, the App Switcher's card -- joins the TV's desktop as the
     //  iPad's do; the Mac Switcher's desktops stay the iPad's. DMSMJoinNotMain only where the TV's desktop can't be read. Review of 1.8.6: so on the
     //  TV none of the Mac Switcher's paths runs, as a TV launch has it (!tv && DMMSWSMJoin): no "another desktop's window" (DMSMJoinOtherDesk, which
@@ -725,6 +728,13 @@ __attribute__((noinline)) MSBD_STAGE_MODULE_SHARED void DMSMJoinStageAsked(id ct
         NSMutableDictionary *map = nil;
         desk = DMSMDesktopFor(tv ? nil : DMSMStageShownBefore(ctx), askedK, &map, tv ? identity : nil);
         for (id it in map) { NSString *k = DMSMItemKey(it); if (k) [wins addObject:@[desk, it, map[it], k]]; }
+    }
+    // (1.9.5.2: a window that comes from another display joins the desktop's windows that are in sight. The others would count as windows that move
+    //  too, and SpringBoard ends: SMDisplayMove.h. None in sight -- the Home Screen in front -- and it comes alone, as an app opened from there.)
+    if (moveMay && wins.count && !DMSMMoveInSight(wins, moveMay)) {
+        DMLog([NSString stringWithFormat:@"[smjoin] roles already set (%@): a window from another display, and the desktop's windows are not in sight -- left as SpringBoard built it", [seen componentsJoinedByString:@", "]]);
+        DM_FEATURE_MARK("sm-display-move-alone");
+        return;
     }
     NSMutableArray<NSDictionary *> *deskW = [NSMutableArray array];
     NSMutableDictionary<NSString *, NSArray *> *deskItem = [NSMutableDictionary dictionary];   // (window key -> its window; bundle -> the app's newest, by app)
@@ -1227,6 +1237,38 @@ static NSString *DMSMEntityIdent(id e) {
     id u = ((id (*)(id, SEL))objc_msgSend)(e, sel);
     return [u isKindOfClass:[NSString class]] && [u length] ? u : nil;
 }
+// ---- a window that moves between two displays (SMDisplayMove.h has SpringBoard's rule, 1.9.5.2) ----
+// The windows such a request may name on ctx's display: the ones in its layout before (read from the previous layout state's elements, by the same
+// identifiers SpringBoard compares) and the ones SpringBoard asks for itself (asked: @[role, entity] each). nil: no move between displays, every
+// other rule as it was. Noted on the context the first time -- the roles are unset by then when a plan is written. What cannot be read is not
+// taken for in sight: the window then comes alone, as SpringBoard built it.
+static char kSMMoveMayKey;
+MSBD_STAGE_MODULE_SHARED NSSet<NSString *> *DMSMMoveMay(id ctx, NSArray<NSArray *> *asked) {
+    if (!ctx) return nil;
+    NSSet<NSString *> *noted = objc_getAssociatedObject(ctx, &kSMMoveMayKey);
+    if (noted) return noted;
+    SEL rq = NSSelectorFromString(@"request"), cr = NSSelectorFromString(@"isCrossingDisplays");
+    id req = [ctx respondsToSelector:rq] && DMSMSigOK(ctx, rq, DMSMSigObj(), "request") ? ((id (*)(id, SEL))objc_msgSend)(ctx, rq) : nil;
+    if (!req) return nil;
+    int crossing = [req respondsToSelector:cr] && DMSMSigOK(req, cr, DMSMSigBool(), "isCrossingDisplays") ? (((BOOL (*)(id, SEL))objc_msgSend)(req, cr) ? 1 : 0) : -1;
+    if (!DMSMMoveIs(crossing, DMSMCtxLong(req, @"source", -1))) return nil;
+    NSMutableSet<NSString *> *may = [NSMutableSet set];
+    id state = DMSMHomePrevState(ctx);
+    size_t n = 0; const long long *list = DMSMRepairRoleList(&n);
+    for (size_t i = 0; state && i < n; i++) { NSString *u = nil; if (DMSMStateWindowInRole(state, list[i], &u) && u) [may addObject:u]; }
+    NSUInteger before = may.count;
+    for (NSArray *a in asked) { if (!DMSMIsEntity(a[1])) continue; NSString *u = DMSMEntityIdent(a[1]); if (u) [may addObject:u]; }   // (SpringBoard's own)
+    if (asked) objc_setAssociatedObject(ctx, &kSMMoveMayKey, may, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    DMLog([NSString stringWithFormat:@"[smmove] a window moves between two displays: %lu window(s) in sight here before, %lu may be named", (unsigned long)before, (unsigned long)may.count]);
+    return may;
+}
+// The desktop's windows (@[stage, item, attributes, key] each) that such a request may name stay in wins; NO: none of them.
+static BOOL DMSMMoveInSight(NSMutableArray<NSArray *> *wins, NSSet<NSString *> *may) {
+    NSMutableArray<NSArray *> *keep = [NSMutableArray array];
+    for (NSArray *w in wins) { NSString *u = DMSMEntityIdent(w[1]); if (u && [may containsObject:u]) [keep addObject:w]; }   // (an item names its window as its entity does)
+    [wins setArray:keep];
+    return keep.count > 0;
+}
 // SpringBoard's own entities: empty (+[SBWorkspaceEntity entity] on SBEmptyWorkspaceEntity -- what a vacated role resolves to) and "the previous
 // window of role r" (+[SBPreviousWorkspaceEntity entityWithPreviousLayoutRole:] -- what Minimize writes for every window it moves).
 static id DMSMEmptyEntityNew(void) {
@@ -1400,6 +1442,19 @@ static NSSet<NSString *> *gSMSwitcherDesk;  // (the App Switcher on screen was o
 // settling, and the second kept the last window on screen, marked minimized (Minimize All Windows, 1.3.8 logic test H-2); a system alert took the
 // press for itself and no Home came at all. The press is left only as the fallback when SpringBoard does not take our request (then every Home in
 // the next 2 s is SpringBoard's own).
+// gSMHomeQuiet: with no animation of iPadOS's, for the last window that goes as a Genie (DMSMFlyHomeAsGenie). The zoom into the icon does not stand in the
+// window's card but in a view of its own beside it (SBFluidSwitcherSpaceOverlayAccessoryView: a picture of the app that turns into its icon), so with the
+// card out of sight it still flew beside the Genie (18.5, 25 Dec). As SpringBoard's own requests turn it off: the context's -setAnimationDisabled:.
+MSBD_STAGE_MODULE_SHARED BOOL gSMHomeQuiet = NO;
+MSBD_STAGE_MODULE_SHARED BOOL DMSMHomeCanBeQuiet(void) {
+    return gSMHomeOn && [objc_getClass("SBWorkspaceApplicationSceneTransitionContext") instancesRespondToSelector:NSSelectorFromString(@"setAnimationDisabled:")];
+}
+static void DMSMHomeCtxQuiet(id ctx) {
+    SEL s = NSSelectorFromString(@"setAnimationDisabled:");
+    if (![ctx respondsToSelector:s] || !DMSMSigOK(ctx, s, DMSMSigVoidBool(), "setAnimationDisabled:")) return;
+    ((void (*)(id, SEL, BOOL))objc_msgSend)(ctx, s, YES);
+    DM_FEATURE_MARK("sm-home-quiet");
+}
 __attribute__((noinline)) static BOOL DMSMRequestRealHome(NSString *why) {   // (noinline: its own range in the release crash map)
     id home = DMCall(objc_getClass("SBHomeScreenEntity"), @"entity");
     if (!home || !DMSMEntityFlag(home, @"isHomeScreenEntity")) { DMSMAPIFail(@"a real Home", @"no Home Screen entity"); return NO; }
@@ -1407,6 +1462,7 @@ __attribute__((noinline)) static BOOL DMSMRequestRealHome(NSString *why) {   // 
     SEL sel = NSSelectorFromString(@"requestTransitionWithBuilder:");
     if (!ws || ![ws respondsToSelector:sel] || !DMSMSigOK(ws, sel, DMSMSigRequest(), "requestTransitionWithBuilder:")) return NO;
     __block BOOL built = NO, wrote = NO;
+    BOOL quiet = gSMHomeQuiet;   // (SpringBoard may run the builder later)
     NSUInteger gen = ++gSMRealHomeGen;   // (this Home's number: on its transition context, read at the transition's end -- SMAfterHome.h)
     void (^builder)(id) = ^(id req) {
         built = YES;
@@ -1417,12 +1473,12 @@ __attribute__((noinline)) static BOOL DMSMRequestRealHome(NSString *why) {   // 
         ((void (*)(id, SEL, id))objc_msgSend)(req, mod, ^(id ctx) {
             SEL setAct = NSSelectorFromString(@"setActivatingEntity:");
             if (![ctx respondsToSelector:setAct] || !DMSMSigOK(ctx, setAct, DMSMSigVoidObj(), "setActivatingEntity:")) return;
-            @try { ((void (*)(id, SEL, id))objc_msgSend)(ctx, setAct, home); DMSMCtxMarkOurs(ctx); objc_setAssociatedObject(ctx, &kSMRealHomeGenKey, @(gen), OBJC_ASSOCIATION_RETAIN_NONATOMIC); wrote = YES; } @catch (id e) {}
+            @try { ((void (*)(id, SEL, id))objc_msgSend)(ctx, setAct, home); DMSMCtxMarkOurs(ctx); objc_setAssociatedObject(ctx, &kSMRealHomeGenKey, @(gen), OBJC_ASSOCIATION_RETAIN_NONATOMIC); wrote = YES; if (quiet) DMSMHomeCtxQuiet(ctx); } @catch (id e) {}
         });
     };
     @try {
         BOOL taken = ((BOOL (*)(id, SEL, id))objc_msgSend)(ws, sel, builder);
-        DMLog([NSString stringWithFormat:@"[smhome] a real Home of our own (%@): taken %d, built %d, the Home Screen asked for %d", why ?: @"?", taken, built, wrote]);
+        DMLog([NSString stringWithFormat:@"[smhome] a real Home of our own (%@%@): taken %d, built %d, the Home Screen asked for %d", why ?: @"?", quiet ? @", without iPadOS's zoom" : @"", taken, built, wrote]);
         if (!taken) return NO;
         gSMRealHomeAskedGen = gen;   // (its transition will carry gen: also when SpringBoard runs the builder later)
         if (!built) return YES;   // (SpringBoard runs the builder later: our request stands -- a press as well would be a second Home)
@@ -2225,6 +2281,7 @@ static void DMSMHGProbeKick(id mod) {
 // crash loop must not repeat itself). debug /tmp/msb-sm-norestore: not restored.
 static CFTimeInterval gSMHomeStart = 0;
 MSBD_STAGE_MODULE_SHARED BOOL gSMRestoreDone = NO;
+MSBD_STAGE_MODULE_SHARED BOOL gSMRestoreTimedOut = NO;   // (... because its time was over: MSBDMacSwitcher.m, another display's desktop)
 static id DMSMHomeSwitcherController(void) {   // (the iPad's switcher controller)
     id coord = DMSMCoordinator();
     UIWindowScene *scene = MSBDMainWindowScene();
@@ -2279,6 +2336,20 @@ static void DMSMRestoreLookLater(NSString *what) {
 }
 #endif
 __attribute__((visibility("hidden"))) BOOL MSBDWebAppEngineBlocksOpenSilent(NSString *bundleID);   // (372: MSBDWebAppDock.m, silent restore)
+// (a release crash-loop guard, allowed in tools/verify-release.sh: the mark is written just before the desktop is asked for, taken away 20 s later.
+//  Still there at a start: the last one ended in between. A crash then, whoever is blamed for it, leaves the desktop out once, whatever the mark's
+//  age -- the next try waits for the unlock, 1.3.8 logic test L-5; a respring does not: RestoreGuard.h, 2)
+static BOOL DMSMRestoreCrashedAt(double at) {
+    return access("/var/mobile/.eksafemode", F_OK) == 0 || MSBDGuardFakeReport() >= 0
+        || MSBDCrashReportsBetween(MSBD_GUARD_REPORTS, "SpringBoard", at, at + kMSBDSMRestoreEndsIn) > 0;
+}
+MSBD_STAGE_MODULE_SHARED int DMSMRestoreMarkLook(const char *mark, int *ends) {   // (MSBDMacSwitcher.m asks it about another display's mark)
+    double at = 0;
+    *ends = MSBDRestoreMarkRead(mark, &at);
+    int says = MSBDRestoreMarkSays(*ends, *ends >= 0 && DMSMRestoreCrashedAt(at), DMProcessAge());
+    if (says == MSBDRestoreSkip) unlink(mark);
+    return says;
+}
 MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     DMSMRoomTick();
     if (gSMRestoreDone || !gSMHomeOn || gSMHomeStart <= 0) return;
@@ -2293,7 +2364,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     if (age < 1.0) return;
     if (age < 6.0) { long long env0 = 0; id shown0 = nil; if (!DMSMRecentStages().count || !DMSMHomeStateOf(DMSMHomeCurrentState(), &env0, &shown0) || env0 != 1) return; }
     if (gDMScreenOff || DMSMHomeUILocked() || DMCoverSheetShown() || gOverlay) return;
-    if (MSBDRestoreTimeOver(&usedFrom, CACurrentMediaTime())) { gSMRestoreDone = YES; if (DMSMEngine()) gDMWindowsRoomPending = -1; DMLog(@"[smhome] the desktop was not brought back: no Home Screen within 20 min of the unlock"); return; }
+    if (MSBDRestoreTimeOver(&usedFrom, CACurrentMediaTime())) { gSMRestoreDone = gSMRestoreTimedOut = YES; if (DMSMEngine()) gDMWindowsRoomPending = -1; DMLog(@"[smhome] the desktop was not brought back: no Home Screen within 20 min of the unlock"); return; }
     if (!DMSMSwitchOnSettled()) {   // (Stage Manager still being switched on by SpringBoard: the desktop is asked for once that is over)
         DM_FEATURE_MARK("sm-desktop-waits-switch-on");
         static BOOL told = NO;
@@ -2305,6 +2376,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
     // (1.8.7: the iPad's desktops in use for it; while the Mac Switcher runs on another display -- opened there within 6 s of the start -- it waits
     //  for the next tick after that: it read that display's current desktop and asked for its windows on the iPad, 1.8.7 review)
     if (!DMMSWForMain()) return;
+    int ends = 0, says = DMSMRestoreMarkLook(MSBD_SM_RESTORE_MARK, &ends);
+    if (says == MSBDRestoreWait) return;   // (the last start ended while the desktop came back: a crash's report can still come, until 8 s)
     gSMRestoreDone = YES;
     // (the windows placed for another answer of the Dock's auto-hide than the one taken now follow the room as it is, once the desktop below is back:
     //  StatusBar.x DMDockRoomAfterStartSM, regression 1.8.4 F2)
@@ -2331,12 +2404,7 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
 #if DEBUG
     if (DMTestFlag("/tmp/msb-sm-norestore")) { DMLog(@"[smhome] debug /tmp/msb-sm-norestore: the desktop is not brought back"); return; }
 #endif
-    // (a release crash-loop guard, allowed in tools/verify-release.sh: written just before the request below, taken away 20 s later -- still there
-    //  now, before this start wrote one, means the last start ended while the desktop was being brought back; whatever its age: the next try waits
-    //  for the unlock, which can take longer than any fixed time -- 1.3.8 logic test L-5)
-    static const char *guard = "/tmp/macstatusbar-smrestore-guard";
-    struct stat st;
-    if (stat(guard, &st) == 0) { unlink(guard); DMLog(@"[smhome] the desktop is not brought back: the last start ended while it was being brought back"); return; }
+    if (says == MSBDRestoreSkip) { DMLog(@"[smhome] the desktop is not brought back: SpringBoard crashed while it came back the last time"); return; }
     // Mac Switcher desktops: the CURRENT desktop's windows (its records, saved with the desktops), asked for together as a switch asks for them
     // (MacSwitcherSM.h DMMSWSMShowDesk: every stage they are in, at most a full desktop) -- the engine's desktop below is the most recent stage with
     // a window, which can be another desktop's (the one left last before the respring) or only part of the current one (after a remove).
@@ -2345,8 +2413,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
         if (!cw.count) { DMLog([NSString stringWithFormat:@"[smhome] after the start: %@ has no window to bring back", DMMSWDeskName(gMSWCur)]); return; }
         NSMutableArray<NSString *> *tiled = [NSMutableArray array];
         for (NSArray *w in cw) if (!DMSMAttrsFullScreen(w[2])) [tiled addObject:w[3]];
-        FILE *g = fopen(guard, "w"); if (g) fclose(g);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ unlink(guard); });
+        MSBDRestoreMarkWrite(MSBD_SM_RESTORE_MARK, ends + 1);
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ unlink(MSBD_SM_RESTORE_MARK); });
         gSMRequestQuiet = YES;   // (as it was, at once: 1.8.9.8)
         NSString *front = DMMSWSMShowDesk(DMMSWCurId(), @"after the start");
         gSMRequestQuiet = NO;
@@ -2388,8 +2456,8 @@ MSBD_STAGE_MODULE_SHARED void DMSMRestoreDesktopTick(void) {
         if ([w[@"t"] longLongValue] > newest) { newest = [w[@"t"] longLongValue]; front = e; }
     }
     if (!rows.count) return;
-    FILE *g = fopen(guard, "w"); if (g) fclose(g);
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ unlink(guard); });
+    MSBDRestoreMarkWrite(MSBD_SM_RESTORE_MARK, ends + 1);
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(20.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ unlink(MSBD_SM_RESTORE_MARK); });
     gSMRequestQuiet = YES;   // (as it was, at once: 1.8.9.8)
     BOOL ok = DMSMRequestOn(identity, @"MSBDRestoreDesktop", rows, nil, front);
     gSMRequestQuiet = NO;
@@ -3654,5 +3722,11 @@ MSBD_INTERNAL const long long * MSBDStage_DMSMRepairRoleList(size_t *n) { return
 MSBD_INTERNAL BOOL MSBDStage_DMSMRequestDisplayHome(id identity, NSString *why, BOOL emptyEntity) { return DMSMRequestDisplayHome(identity, why, emptyEntity); }
 #endif
 MSBD_INTERNAL void MSBDStage_DMSMSwipeHookInstall(void) { DMSMSwipeHookInstall(); }
+// The app's last window on an extended display still goes with that display's empty desktop: asked for, its end not here yet (MSBDSystemUtilities.m: an
+// open of the app kept meanwhile runs after it).
+MSBD_INTERNAL BOOL MSBDStage_DMSMTVEmptyAwaited(NSString *bundleID) {
+    for (NSArray *w in gSMAfterTVEmpty) if (bundleID.length && [DMSMItemBundle(w[2]) isEqualToString:bundleID]) return YES;
+    return NO;
+}
 MSBD_INTERNAL size_t MSBDStage_DMSMWindowCap(void) { return DMSMWindowCap(); }
 MSBD_INTERNAL BOOL *MSBDStage_gSMRestoreDone_ref(void) { return &gSMRestoreDone; }

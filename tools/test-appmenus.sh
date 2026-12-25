@@ -35,13 +35,13 @@ check "the window the app's shortcuts reach: the keyboard's scene, else the only
 check "a row picked with another of the app's windows in front is looked up in a snapshot of that one" \
   "grep -qF 'gMABMenuScene = win.windowScene;' $A && grep -qF 'UICommand *c = ours && win.windowScene == gMABMenuScene ? gMABMenuCmds[@(key)] : nil;' $A && grep -qF 'UIResponder *start = MABMenuStart(win);' $A"
 check "a destructive command only as the app's own shortcut (performed as that key command, the app's confirmation with it), else left out (M4)" \
-  "grep -qF 'if (((c.attributes & UIMenuElementAttributesDestructive) || MSBDAppMenuDestructive(title)) && !kc.input.length) { destructive++; continue; }' $A"
+  "grep -qF 'if (((c.attributes & UIMenuElementAttributesDestructive) || MSBDAppMenuDestructiveIn(words, NSStringFromSelector(action), title)) && !kc.input.length) { destructive++; continue; }' $A"
 check "titles kept fresh while the app stays in front: asked again after its taps, after a pick, after a thin answer (M5)" \
   "grep -qF 'BOOL partial = !win || win.windowScene.activationState != UISceneActivationStateForegroundActive;' $A && grep -qF 'if (n <= 3) DMAMAskSoon(bundle, 1.0);' $M && grep -qF 'snprintf(touched, sizeof touched, \"com.besiktasliseba.appbridge.touched.%08x\", h);' $M && grep -qF 'DMAMAskSoon(b, 0.8);' $M && grep -qF 'if (mine != seq || !gAMOn || !DMAMInFront(b)) return;' $M && grep -qF '    if ([[DMActiveApp() bundleIdentifier] isEqualToString:b]) return YES;' $M"
 check "a keyboard shortcut, Return or another of its windows made key asks the app again, as a tap does (A12Z 18.5)" \
   "grep -qF 'if (isDown && ((m & (UIKeyModifierCommand | UIKeyModifierControl)) || code == 0x28 || code == 0x58)) MABMenusChanged();' $B && grep -qF 'for (NSNotificationName nn in @[UIWindowDidBecomeKeyNotification, UISceneDidActivateNotification, UISceneDidEnterBackgroundNotification, UISceneDidDisconnectNotification])' $A && grep -qF 'if (!MABMenusOn()) return;' $A && grep -qF 'snprintf(name, sizeof name, \"com.besiktasliseba.appbridge.menuschanged.%08x\", hash);' $A && grep -qF 'snprintf(changed, sizeof changed, \"com.besiktasliseba.appbridge.menuschanged.%08x\", h);' $M"
 check "Edit rows ours has are not added twice, the others go under our Find" \
-  "grep -qF 'if ([menu isEqualToString:kMSBDAppMenuEdit] && (MSBDAppMenuOursHas(title) || MSBDAppMenuOursHasHint(hint))) continue;' $A && grep -qF 'NSArray *extras = DMAMEditExtras(activeBundle);' $S"
+  "grep -qF 'if ([menu isEqualToString:kMSBDAppMenuEdit] && (MSBDAppMenuOursHasIn(words, title) || MSBDAppMenuOursHasHint(hint))) continue;' $A && grep -qF 'NSArray *extras = DMAMEditExtras(activeBundle);' $S"
 check "the bar: our Go, Window and Audio keep their room; an app title that doesn't fit whole is left out" \
   "grep -qF 'amReserve = MAX(DMAMTitleWidth(@\"Go\", timeFont), kTitleMinShown) + amGap;' $S && grep -qF ': x + DMAMTitleWidth(t, timeFont) > titleMaxRight - amReserve) break;' $S"
 check "Go, Window and Audio keep at least what DMLayoutTitle needs to show a title (M3: Go alone was hidden); one constant for both" \
@@ -72,5 +72,5 @@ check "off: the app makes no snapshot and performs no row (only a published off,
   "grep -qF 'return state != 2;' $A && ! grep -qF 'return state == 1;' $A && grep -A1 -F 'static NSData *MABMenusAnswer(void) {' $A | grep -qF 'if (!MABMenusOn()) return nil;' && grep -A1 -F 'static void MABMenuPerform(uint64_t state) {' $A | grep -qF 'if (!MABMenusOn()) return;'"
 check "the crash guard turns the switch off for a crash in either side, not the whole status bar" \
   "grep -qF 'target appOwnMenus pref com.besiktasliseba.macstatusbar appOwnMenus 0 1 Show Apps' $R && grep -qxF 'file MacStatusBarCore ^AppMenus\\.h\$ appOwnMenus' $R && grep -qxF 'file MacAppBridge ^AppMenus\\.h\$ appOwnMenus' $R"
-check "no em dash in the new files" "! grep -q \$'\\xe2\\x80\\x94' ../common/AppMenuRules.h $A $M test-appmenus.m"
+check "no em dash in the new files" "! grep -q \$'\\xe2\\x80\\x94' ../common/AppMenuRules.h ../common/AppleWords.h $A $M test-appmenus.m"
 [ "$fails" = 0 ] && echo "test-appmenus: all pass" || { echo "test-appmenus: FAILED"; exit 1; }

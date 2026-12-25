@@ -11,6 +11,7 @@
 #import <CoreGraphics/CoreGraphics.h>
 #include <math.h>
 #include <string.h>
+#include "AppleWords.h"        // (the user's name in an iPad's name in other languages)
 #include "MacLockCoexist.h"   // (the parts, the state file)
 #include "MacLockFloatOrder.h" // (the 17/18 floating-layer hold and CoverSheet transition order)
 #include "MacLockMessage.h"   // (custom Lock Screen message grapheme trimmer & prompt precedence)
@@ -196,6 +197,16 @@ static inline NSString *MLAutomaticName(NSString *deviceName) {
     return d.length ? d : @"iPad";
 }
 static inline NSString *MLShownName(const MLSettings *s, NSString *deviceName) { return s->name[0] ? @(s->name) : MLAutomaticName(deviceName); }
+// The same on an iPad that is not in English (556): first the way iPadOS names an iPad set up in one of the user's languages ("iPad de X", "X的iPad";
+// common/AppleWords.h), then as above. languages: the iPad's, in the user's order; English first, or none: exactly as above.
+static inline NSString *MLAutomaticNameIn(NSString *deviceName, NSArray<NSString *> *languages) {
+    if (!MSBDAWEnglish(languages.firstObject)) for (NSString *l in languages) {
+        NSString *who = MSBDAWOwnerInDeviceName(deviceName, l);
+        if (who) return who;
+    }
+    return MLAutomaticName(deviceName);
+}
+static inline NSString *MLShownNameIn(const MLSettings *s, NSString *deviceName, NSArray<NSString *> *languages) { return s->name[0] ? @(s->name) : MLAutomaticNameIn(deviceName, languages); }
 static inline NSString *MLInitials(NSString *name) {
     NSMutableString *out = [NSMutableString string];
     for (NSString *w in [name componentsSeparatedByCharactersInSet:[NSCharacterSet whitespaceCharacterSet]]) {

@@ -92,7 +92,7 @@ code_left = [m[0] for m in CODE_MOVES if (m[2], m[3]) in root_keys] + (["Haptic 
 check("Status Bar page: the App Menus and Apple Apps rows are no longer on it", not code_left, ", ".join(code_left))
 keep = ["MSBD_LINE", "STOCK_STYLE", "Show Seconds", "Show Spotlight Search", "SPOTLIGHT_TWEAK_SETTINGS", "SPOTLIGHT_ACTIONS", "MENU_BAR_SIZE",
         "ABOUT_WINDOW_STYLE", "Automatically Hide and Show the Status Bar", "APP_OWN_MENUS", "BANNER_STYLE", "GO_APPS", "Background", "CC_STYLE",
-        "Keyboard Button in Status Bar", "SHOW_MUTE_ICON", "WIFI_MENU", "BATTERY_MENU", "BATTERY_TIME_UNTIL_FULL", "BATTERY_INSIDE",
+        "Keyboard Button in Status Bar", "SHOW_MUTE_ICON", "WIFI_MENU", "BATTERY_MENU", "BATTERY_INSIDE",
         "AIRPODS_MENU", "LIVE_ACTIVITIES", "LIVE_ACTIVITIES_PAGE"]
 missing = [k for k in keep if k not in root_ids]
 check("Status Bar page: every status bar row stays (the Keyboard button and Show Mute Icon too)", not missing, ", ".join(missing))

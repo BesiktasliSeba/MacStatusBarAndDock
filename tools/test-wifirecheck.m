@@ -151,6 +151,11 @@ typedef struct { const char *name; double sum, max; int n; } DMPerfSlot;
 
 static void DMLog(NSString *s) { [gLog addObject:s]; }
 static BOOL DMTestFlag(const char *p) { (void)p; return NO; }
+// (which views are icons is common/BarStatusIcon.h's, tested in test-barstatusicon.sh; here every shown view of 1 pt or more is one)
+static Protocol *MSBDBarItemProtocolIn(UIView *region) { (void)region; return nil; }
+static void DMStockPillsFollowBar(id bar) __attribute__((unused));   // (iPadOS's activity icon in the bar's colour: test-barstatusicon.sh)
+static void DMStockPillsFollowBar(id bar) { (void)bar; }
+static BOOL DMStatusIconShown(UIView *v, Protocol *item) { (void)item; return !v.hidden && v.alpha >= 0.05 && v.bounds.size.width >= 1.0; }
 static void DMSBDiagStep(NSString *s) { (void)s; }
 static BOOL DMSBUseSTUI(void) { return gSTUI; }
 static NSString *DMSBName(const char *uikitName) { return gSTUI && !strcmp(uikitName, "UIStatusBarWindow") ? @"SBStatusBarWindow" : @(uikitName); }   // (the one name these paths read)

@@ -62,18 +62,104 @@ static inline NSArray<NSString *> *MSBDDispStoreRemembered(NSDictionary *all) {
     }];
     return list;
 }
-// The name shown: SpringBoard's (or the display's own) name from the registry; for one of iPadOS's inner names what kind of display it is, else "External
-// Display"; the mode as "3840 x 2160". An AirPlay receiver and a TV on the Lightning adapter have the same inner name and route; the receiver lists one
-// mode, so it never has a fingerprint (DisplayPrefs.h MSBDDispFingerprint).
-static inline NSString *MSBDDispStoreName(NSDictionary *info) {
+// A display's own name: SpringBoard's (or the display's) from the registry; for none or one of iPadOS's inner names what kind of display it is. An AirPlay
+// receiver and a TV on the Lightning adapter have the same inner name and route; the receiver lists one mode, so it never has a fingerprint
+// (DisplayPrefs.h MSBDDispFingerprint).
+static inline BOOL MSBDDispStoreAirPlay(NSDictionary *info) {
+    NSString *n = [info[@"name"] isKindOfClass:[NSString class]] ? info[@"name"] : @"", *route = [info[@"route"] isKindOfClass:[NSString class]] ? info[@"route"] : nil;
+    return !info[@MSBD_DISP_FP_KEY] && (route ? [route isEqualToString:@"encoded"] : [n hasPrefix:@"wireless"] || MSBDDispWirelessName(n.UTF8String));
+}
+static inline NSString *MSBDDispStoreOwnName(NSDictionary *info) {
     NSString *n = [info[@"name"] isKindOfClass:[NSString class]] ? info[@"name"] : nil;
     if (n.length && !MSBDDispInnerName(n.UTF8String) && !MSBDDispWirelessName(n.UTF8String)) return n;
-    return [n.lowercaseString hasPrefix:@"wireless"] && !info[@MSBD_DISP_FP_KEY] ? @"AirPlay Display" : @"External Display";
+    return MSBDDispStoreAirPlay(info) ? @"AirPlay Display" : @"TV or Monitor";
 }
 static inline NSString *MSBDDispStoreMode(NSDictionary *info) {
     NSString *px = [info[@"px"] isKindOfClass:[NSString class]] ? info[@"px"] : nil;
     NSArray *wh = [px componentsSeparatedByString:@"x"];
     return wh.count == 2 && [wh[0] integerValue] > 0 && [wh[1] integerValue] > 0 ? [NSString stringWithFormat:@"%ld x %ld", (long)[wh[0] integerValue], (long)[wh[1] integerValue]] : nil;
+}
+// ---- displays told apart (1.9.5.2): the name the user gave one, its size, and a year or a number where two still read the same ----
+// A typed name as it is kept: one line, no control characters and none that turn the direction of the text after it, at most 40 characters (never half an
+// emoji), no space at its ends. nil: nothing left, which is the display's own name.
+static inline NSString *MSBDDispNameClean(id typed) {
+    if (![typed isKindOfClass:[NSString class]]) return nil;
+    NSMutableString *m = [NSMutableString string];
+    __block int n = 0;
+    NSCharacterSet *blank = [NSCharacterSet whitespaceAndNewlineCharacterSet];
+    [(NSString *)typed enumerateSubstringsInRange:NSMakeRange(0, [(NSString *)typed length]) options:NSStringEnumerationByComposedCharacterSequences usingBlock:^(NSString *c, NSRange r, NSRange e, BOOL *stop) {
+        unichar u = [c characterAtIndex:0];
+        if (u == '\t' || u == '\n' || u == '\r' || u == 0x2028 || u == 0x2029) { if ([m hasSuffix:@" "]) return; c = @" "; u = ' '; }
+        if (u < 0x20 || (u >= 0x7F && u < 0xA0) || (u >= 0x200B && u <= 0x200F) || u == 0x2060 || (u >= 0x202A && u <= 0x202E) || (u >= 0x2066 && u <= 0x2069) || u == 0xFEFF) return;
+        if (!m.length && [blank characterIsMember:u]) return;
+        if (++n > MSBD_DISP_NAME_MAX) { *stop = YES; return; }
+        [m appendString:c];
+    }];
+    NSString *out = [m stringByTrimmingCharactersInSet:blank];
+    return out.length ? out : nil;
+}
+static inline NSString *MSBDDispStoreGivenName(NSDictionary *all, NSString *display) { return display ? MSBDDispNameClean(all[[display stringByAppendingString:@"/disp/" MSBD_DISP_NAME_KEY]]) : nil; }
+static inline NSString *MSBDDispStoreSize(NSString *display) {   // ("65-inch"; nil: not known)
+    MSBDDispEdid e;
+    int inches = MSBDDispEdidOf(display.UTF8String, &e) ? MSBDDispInches(e.wcm, e.hcm) : 0;
+    return inches ? [NSString stringWithFormat:@"%d-inch", inches] : nil;
+}
+// What a remembered display is called and the line under it ("65-inch, 3840 x 2160"; nil: nothing is known). Two with the same name and the same line get
+// what differs added to it, the year and then AirPlay or cable; those that still read the same are numbered as macOS does, SAMSUNG (1), SAMSUNG (2),
+// in the order they were first connected, which no connecting changes.
+static inline NSString *MSBDDispStoreTold(NSDictionary *all, NSString *display, NSString **line) {
+    NSString *(^plain)(NSString *) = ^(NSString *d) { return MSBDDispStoreGivenName(all, d) ?: MSBDDispStoreOwnName(MSBDDispStoreInfo(all, d)); };
+    NSString *(^with)(NSString *, NSString *) = ^(NSString *a, NSString *b) { return !b.length ? a : a.length ? [NSString stringWithFormat:@"%@, %@", a, b] : b; };
+    NSString *(^look)(NSString *) = ^(NSString *d) { return with(MSBDDispStoreSize(d) ?: @"", MSBDDispStoreMode(MSBDDispStoreInfo(all, d))); };
+    NSString *name = plain(display), *mine = look(display);
+    NSMutableArray<NSString *> *same = [NSMutableArray array];
+    for (NSString *d in MSBDDispStoreRemembered(all)) if ([plain(d) isEqualToString:name] && [look(d) isEqualToString:mine]) [same addObject:d];
+    for (int by = 0; by < 2 && same.count > 1 && [same containsObject:display]; by++) {
+        NSString *(^says)(NSString *) = ^NSString *(NSString *d) {
+            NSDictionary *i = MSBDDispStoreInfo(all, d);
+            MSBDDispEdid e;
+            if (!by) return MSBDDispEdidOf(d.UTF8String, &e) && e.year ? [NSString stringWithFormat:@"%d", e.year] : @"";
+            return ![i[@"route"] isKindOfClass:[NSString class]] ? @"" : MSBDDispStoreAirPlay(i) ? @"AirPlay" : @"Cable";
+        };
+        NSString *own = says(display);
+        NSMutableArray<NSString *> *left = [NSMutableArray array];
+        for (NSString *d in same) if ([says(d) isEqualToString:own]) [left addObject:d];
+        if (left.count == same.count) continue;
+        mine = with(mine, own); same = left;
+    }
+    if (line) *line = mine.length ? mine : nil;
+    if (same.count < 2 || ![same containsObject:display]) return name;
+    [same sortUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        id fa = MSBDDispStoreInfo(all, a)[@"firstSeen"], fb = MSBDDispStoreInfo(all, b)[@"firstSeen"];
+        long x = [fa isKindOfClass:[NSNumber class]] ? [fa longValue] : 0, y = [fb isKindOfClass:[NSNumber class]] ? [fb longValue] : 0;
+        return x == y ? [a compare:b] : x < y ? NSOrderedAscending : NSOrderedDescending;
+    }];
+    return [NSString stringWithFormat:@"%@ (%lu)", name, (unsigned long)[same indexOfObject:display] + 1];
+}
+static inline NSString *MSBDDispStoreName(NSDictionary *all, NSString *display) { return MSBDDispStoreTold(all, display, NULL); }
+static inline NSString *MSBDDispStoreLine(NSDictionary *all, NSString *display) { NSString *l = nil; (void)MSBDDispStoreTold(all, display, &l); return l; }
+// Its name where no line stands under it (a question, a button): with the size, else the whole line, while another one is called the same.
+static inline NSString *MSBDDispStoreWhich(NSDictionary *all, NSString *display) {
+    NSString *line = nil, *name = MSBDDispStoreTold(all, display, &line), *more = nil, *size = MSBDDispStoreSize(display);
+    for (NSString *d in MSBDDispStoreRemembered(all)) {
+        if ([d isEqualToString:display] || ![MSBDDispStoreName(all, d) isEqualToString:name]) continue;
+        if (!more) more = size ?: line;
+        if (size && [MSBDDispStoreSize(d) isEqualToString:size]) more = line;
+    }
+    return more.length ? [NSString stringWithFormat:@"%@ (%@)", name, more] : name;
+}
+// The day a display was last connected as the iPad writes a day, with its year when that is another one. Some regions ("en_TR") turn day and month round
+// once the year stands beside them: the order of the date with a year counts for both, so one list has one form.
+static inline NSString *MSBDDispStoreDay(id seen, NSDate *now, NSLocale *locale) {
+    if (![seen isKindOfClass:[NSNumber class]] || [seen doubleValue] <= 0) return nil;
+    NSDate *day = [NSDate dateWithTimeIntervalSince1970:[seen doubleValue]];
+    NSString *with = [NSDateFormatter dateFormatFromTemplate:@"dMMMMy" options:0 locale:locale], *without = [NSDateFormatter dateFormatFromTemplate:@"dMMMM" options:0 locale:locale];
+    BOOL (^dayFirst)(NSString *) = ^BOOL(NSString *f) { return [f rangeOfString:@"d"].location < [f rangeOfString:@"M"].location; };
+    if (dayFirst(with) != dayFirst(without)) without = dayFirst(with) ? @"d MMMM" : @"MMMM d";
+    NSDateFormatter *f = [NSDateFormatter new];
+    f.locale = locale;
+    f.dateFormat = [[NSCalendar currentCalendar] isDate:day equalToDate:now toUnitGranularity:NSCalendarUnitYear] ? without : with;
+    return [f stringFromDate:day];
 }
 
 // ---- a row's values ------------------------------------------------------------------------------------------------------------------------------
@@ -175,6 +261,16 @@ static inline NSString *MSBDDispStoreWrite(NSString *display, const char *part, 
     notify_post(MSBD_DISP_NOTIFY);
     return fk;
 }
+// The name typed for a remembered display (its page's Name row). Empty, or the display's own name: the key goes, and the own name is shown. YES: written.
+static inline BOOL MSBDDispStoreRename(NSString *display, NSString *typed) {
+    NSDictionary *all = MSBDDispStoreAll(), *info = MSBDDispStoreInfo(all, display);
+    if (!info || !MSBDDispKeyValid(display.UTF8String)) return NO;   // (forgotten meanwhile: nothing of it is written again)
+    NSString *n = MSBDDispNameClean(typed);
+    if ([n isEqualToString:MSBDDispStoreOwnName(info)] || [n isEqualToString:MSBDDispNameClean(MSBDDispStoreOwnName(info))]) n = nil;   // (one over 40 characters comes back cut)
+    id was = all[[display stringByAppendingString:@"/disp/" MSBD_DISP_NAME_KEY]];
+    if (n ? [n isEqual:was] : !was) return NO;
+    return MSBDDispStoreWrite(display, "disp", MSBD_DISP_NAME_KEY, n, NO, nil) != nil;
+}
 // A display's own settings are its rows' overrides only: the keys whose part and key are a row of the table (DisplayRows.h; shown or not -- the TV's
 // Trash with Finder off too), never the Resolution row (Apple's own store) or More Space's records (disp/scalePending, the crash revert's {old, new,
 // at}, and disp/scaleRequest, Settings' ask). Use iPad Settings deletes exactly these, and the window and Settings' page enable it by the same test.
@@ -225,7 +321,7 @@ static inline void MSBDDispStoreForget15(NSString *display, NSDictionary *info) 
             char k[96];
             if (![raw isKindOfClass:[NSString class]] || MSBDDispKeyFrom(0, [raw UTF8String], NULL, k, sizeof k) != kMSBDDispKeyId) continue;
             NSString *mine = @(k);
-            if ([mine isEqualToString:display] || [ids containsObject:mine]) [left removeObjectForKey:raw];
+            if ([mine isEqualToString:display] || ([ids containsObject:mine] && !MSBDDispEdidOther(display.UTF8String, k))) [left removeObjectForKey:raw];
         }
         if (left.count == was.count) continue;
         CFPreferencesSetValue((__bridge CFStringRef)key, left.count ? (__bridge CFPropertyListRef)left : NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
@@ -250,6 +346,61 @@ static inline int MSBDDispStoreForget(NSString *display) {
     for (NSString *k in gone) if (MSBDDispIsBool(all[k])) MSBDDispNoteRecent(MSBD_GUARD_RECENT, (long)time(NULL), k.UTF8String, NULL, 0);
     notify_post(MSBD_DISP_NOTIFY);
     return (int)gone.count;
+}
+// One TV remembered twice (DisplayPrefs.h MSBDDispEdidAlike): the displays the user can say this one is. Never two that were connected together.
+static inline NSArray<NSString *> *MSBDDispStoreTwins(NSDictionary *all, NSString *display) {
+    NSArray<NSString *> *now = MSBDDispStoreConnected(all);
+    NSArray *(^with)(NSString *) = ^NSArray *(NSString *d) { id w = MSBDDispStoreInfo(all, d)[@MSBD_DISP_WITH_KEY]; return [w isKindOfClass:[NSArray class]] ? w : @[]; };
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *d in MSBDDispStoreInfo(all, display) ? MSBDDispStoreRemembered(all) : @[])
+        if (MSBDDispEdidAlike(display.UTF8String, d.UTF8String) && ![with(display) containsObject:d] && ![with(d) containsObject:display] && !([now containsObject:d] && [now containsObject:display])) [out addObject:d];
+    return out;
+}
+// The two become one, on the user's word only: the one connected last stays with its settings, the other's id is one of its ids from now on (the relink,
+// DisplayIdentity.h MSBDDispRelinkMap) and its keys go. What only the other has goes over first, its name, each setting and the way it stands: the entry
+// that stays is mostly the TV's new one, without any setting yet. It was there since the earlier of the two days, and connected together with every display
+// either was (never one TV with those). Returns the display that stays, nil when refused.
+static inline NSString *MSBDDispStoreJoin(NSString *a, NSString *b) {
+    NSDictionary *all = MSBDDispStoreAll();
+    if (![MSBDDispStoreTwins(all, a) containsObject:b ?: @""]) return nil;
+    NSArray<NSString *> *order = MSBDDispStoreRemembered(all);   // (the connected one first, then the one seen last)
+    NSString *stays = [order indexOfObject:a] < [order indexOfObject:b] ? a : b, *goes = stays == a ? b : a, *prefix = [goes stringByAppendingString:@"/"];
+    NSMutableDictionary *info = [MSBDDispStoreInfo(all, stays) mutableCopy], *write = [NSMutableDictionary dictionary];
+    NSDictionary *other = MSBDDispStoreInfo(all, goes);
+    NSMutableArray *ids = [NSMutableArray array], *gone = [NSMutableArray array];
+    for (NSDictionary *i in @[other, info]) if ([i[@MSBD_DISP_IDS_KEY] isKindOfClass:[NSArray class]]) for (id x in i[@MSBD_DISP_IDS_KEY]) if (![ids containsObject:x] && ![x isEqual:goes]) [ids addObject:x];
+    [ids addObject:goes];
+    while (ids.count > MSBD_DISP_IDS_MAX) [ids removeObjectAtIndex:0];
+    info[@MSBD_DISP_IDS_KEY] = ids;
+    NSMutableOrderedSet *with = [NSMutableOrderedSet orderedSet];
+    for (NSDictionary *i in @[other, info]) if ([i[@MSBD_DISP_WITH_KEY] isKindOfClass:[NSArray class]]) [with addObjectsFromArray:i[@MSBD_DISP_WITH_KEY]];
+    if (with.count) info[@MSBD_DISP_WITH_KEY] = with.array;
+    id since = other[@"firstSeen"], own = info[@"firstSeen"];
+    if ([since isKindOfClass:[NSNumber class]] && !([own isKindOfClass:[NSNumber class]] && [own doubleValue] <= [since doubleValue])) info[@"firstSeen"] = since;
+    write[[stays stringByAppendingString:@MSBD_DISP_INFO_SUFFIX]] = info;
+    for (NSString *t in @[@MSBD_TV_TURN_KEY, @MSBD_TV_MIRROR_TURN_KEY]) {
+        id kept = all[[goes stringByAppendingFormat:@"/disp/%@", t]]; NSString *to = [stays stringByAppendingFormat:@"/disp/%@", t];
+        if ([kept isKindOfClass:[NSNumber class]] && !MSBDDispIsBool(kept) && ![all[to] isKindOfClass:[NSNumber class]]) write[to] = kept;
+    }
+    NSString *given = MSBDDispStoreGivenName(all, goes);
+    if (given && !MSBDDispStoreGivenName(all, stays)) write[[stays stringByAppendingString:@"/disp/" MSBD_DISP_NAME_KEY]] = given;
+    NSMutableDictionary<NSString *, NSString *> *on = [NSMutableDictionary dictionary];   // (the switches this turns on there, with their titles)
+    for (NSString *k in MSBDDispStoreOwnKeys(all, goes)) {
+        const MSBDDispRow *r = MSBDDispStoreRowOfKey(k, goes);
+        NSString *to = MSBDDispRowFlat(stays, r);
+        id had = MSBDDispRowForm(r, all[k]);
+        if (!to || !had || MSBDDispRowForm(r, all[to])) continue;
+        write[to] = all[k];
+        if (MSBDDispIsBool(all[k]) && [had boolValue] && ![MSBDDispRowShownValue(all, stays, r, NULL) boolValue]) on[to] = @(r->title);
+    }
+    for (NSString *k in all) if ([k isKindOfClass:[NSString class]] && [k hasPrefix:prefix]) [gone addObject:k];
+    CFStringRef dom = CFSTR(MSBD_DISP_DOMAIN);
+    CFPreferencesSetMultiple((__bridge CFDictionaryRef)write, (__bridge CFArrayRef)gone, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    for (NSString *k in gone) if (MSBDDispIsBool(all[k])) MSBDDispNoteRecent(MSBD_GUARD_RECENT, (long)time(NULL), k.UTF8String, NULL, 0);
+    for (NSString *k in on) MSBDDispNoteRecent(MSBD_GUARD_RECENT, (long)time(NULL), k.UTF8String, on[k].UTF8String, 1);
+    notify_post(MSBD_DISP_NOTIFY);
+    return stays;
 }
 // The two switches of the displays domain, Display Settings (MSBD_DISP_MASTER_KEY) and More Space (MSBD_DISP_SCALE_SWITCH_KEY): the crash guard's
 // targets displaySettings and displayScale, so each has its row in Settings > Displays, where a guard's step that set it off is switched back

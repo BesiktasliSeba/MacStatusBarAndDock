@@ -1009,6 +1009,11 @@ rc, out = run("icon", i1, "site")
 check(rc == 1 and "hasn't fetched" in out and bundle_icons() == chosen, "WA6: the site's icon before the app fetched it: said so (%s)" % out)
 box = plant_leftovers(i1)[0]
 os.makedirs(box + "/Library/Caches")
+TRY = box + "/Library/Caches/msbd-site-icon.try"   # (the app looked for its icon and found none: it looks again after a day)
+open(TRY, "w").close()
+rc, out = run("icon", i1, "site")
+check(rc == 1 and "Open it once" in out and not os.path.exists(TRY) and bundle_icons() == chosen, "the app found no icon today, the user asks for it: opened once, it looks again (%s)" % out)
+check('"msbd-site-icon.try"' in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "../webapps/cookies/msbd-webapps.cfg.js")).read(), "  ... (that mark is the one the app's start-up script writes)")
 for s_ in ICONS:
     open(box + "/Library/Caches/msbd-site-icon-%d.png" % s_, "wb").write(png(s_, b"\x90\x80\x70"))
 n0 = len(log_of("uicache.log"))
@@ -1027,6 +1032,12 @@ for s_ in ICONS:
         open(box + "/Library/Caches/msbd-site-icon-%d.png" % s_, "wb").write(png(s_, b"\x01\x02\x03"))
 rc, out = run("icon", i1, "site-auto")
 check(rc == 1 and bundle_icons() == {s_: png(s_, b"\x90\x80\x70") for s_ in ICONS}, "WA6: a site picture of a wrong size: nothing of it put in (%s)" % out)
+for s_ in ICONS:
+    os.remove(box + "/Library/Caches/msbd-site-icon-%d.png" % s_)
+open(TRY, "w").close()
+rc, out = run("icon", i1, "site-auto")
+check(rc == 1 and os.path.exists(TRY), "the app found no icon today, SpringBoard asks by itself: the app goes on looking once a day (%s)" % out)
+os.remove(TRY)
 open(SHARE + "/Template.stamp", "w").write("feedfacecafe0291\n")
 rc, out = run("refresh")
 check(rc == 0 and out == "ok 1 rebuilt, 0 failed" and bundle_icons() == {s_: png(s_, b"\x90\x80\x70") for s_ in ICONS} and origin() == "site",

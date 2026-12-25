@@ -139,6 +139,90 @@ check(rec()["on"] is False and rec()["note"] == "failed" and rd(INFO) == info("0
 fresh(info("0.25.1")); run("links", "on"); install(info("0.26.0")); rc(1); run("links", "look"); rc(0)
 check(rec()["on"] is True and run("links", "look").startswith("ok") and rec()["registered"] is True and schemes() == WEB and log()[-1].endswith("http https"), "refused once, then taken: on again")
 
+# ---- the kind of app TrollStore registers Reynard as (System; TrollStore Lite on 16.7.7: User), with a stand-in for iPadOS's list and for SpringBoard as
+# measured on 16.7.7: it refuses a User app over the System app it holds and drops it; registered again it stays refused while folder and file have the
+# same dates; taken out of the list it is forgotten.
+KIND, SB, MODEL, FAILW = (W + "/" + n for n in ("kind", "sb.plist", "model.py", "fail"))
+put(MODEL, ("""import os, plistlib, sys
+W = %r; sb = plistlib.load(open(W + "/sb.plist", "rb")); a = sys.argv[1:]; p = a[-1]
+if os.path.exists(W + "/fail") and a[0] in open(W + "/fail").read().split(): sys.exit(1)
+if a[0] == "-u": sb = {"kind": "", "held": "", "refused": ""}
+else:
+    k = "0" if a[0] == "-s" else "1"; d = " ".join(str(os.stat(x).st_mtime_ns) for x in (p, p + "/Info.plist")); sb["kind"] = k
+    if sb["held"] == "0" and k == "1" and not sb["refused"]: sb["refused"] = d
+    elif sb["refused"] and (k == "1" or d == sb["refused"]): pass
+    elif sb["refused"] or not sb["held"]: sb["refused"] = ""; sb["held"] = k
+plistlib.dump(sb, open(W + "/sb.plist", "wb")); open(W + "/kind", "w").write(sb["kind"])
+""" % W).encode())
+def sb(**k):
+    q = plistlib.loads(rd(SB)) if os.path.exists(SB) else {"kind": "", "held": "", "refused": ""}
+    if k: q.update(k); put(SB, plistlib.dumps(q)); put(KIND, q["kind"].encode())
+    return q
+def cache(*a): return subprocess.run([sys.executable, "-I", MODEL] + list(a) + [APP]).returncode
+def restart(): sb(held=sb()["kind"], refused="")
+def fail(*w): put(FAILW, " ".join(w).encode())
+def lite(plist): time.sleep(0.01); install(plist); cache("-p")   # TrollStore Lite on 16.7.7
+def full(plist): time.sleep(0.01); install(plist); cache("-s", "-p")
+def opens(): return sb()["kind"] != "" and sb()["refused"] == ""
+def words(): return [l.split(" /")[0] for l in log()]
+def begin(how, version="0.25.1", on=True):
+    fail(); fresh(info(version)); sb(kind="", held="", refused=""); cache("-u")
+    u = r("/var/jb/usr/bin/uicache"); t = rd(u).decode(); assert t.count('\nexit "$(cat') == 1
+    put(u, t.replace('\nexit "$(cat', '\n"%s" -I "%s" "$@" || exit 1\nexit "$(cat' % (sys.executable, MODEL)).encode())
+    how(info(version)); start(); restart()
+    if on: run("links", "on"); restart()
+    clearlog()
+def older():   # a record as 1.9.3 to 1.9.5 wrote it
+    q = rec(); q.pop("user", None); put(REC, plistlib.dumps(q)); os.chmod(REC, 0o644)
+def unlisted():
+    q = rec(); q.pop("registered", None); put(REC, plistlib.dumps(q)); os.chmod(REC, 0o644)
+os.environ["MSBDWA_TEST_KIND"] = KIND
+N26 = info("0.26.0")
+
+begin(lite); lite(N26); check(not opens(), "(the stand-in shows the fault: updated as a User app Reynard does not open)")
+cache("-s", "-p"); check(not opens(), "(... nor registered as System again with the same dates)")
+begin(lite, on=False); run("links", "on")
+check(words() == ["-s -p"] and rec()["user"] is True and sb()["kind"] == "0" and opens(), "a User app, on: registered as System (as User iPadOS 16 keeps Safari), and what it was is kept")
+clearlog(); check(run("links", "look").startswith("ok") and log() == [], "... a look with nothing changed does nothing")
+begin(lite); lite(N26); check(run("links", "look").startswith("ok") and words() == ["-s -p"] and schemes() == WEB and opens() and rec()["user"] is True, "updated as a User app: opens again with our claims, never out of iPadOS's list (its permissions stay)")
+restart(); lite(info("0.27.0")); run("links", "look"); check(schemes() == WEB and opens(), "... and at the update after that")
+begin(lite); lite(N26); put(INFO, rec()["claims"]); unlisted(); sb(kind="0", held="0", refused=" ".join(str(os.stat(x).st_mtime_ns) for x in (APP, INFO))); clearlog()
+check(not opens() and run("links", "look").startswith("ok") and words() == ["-s -p"] and opens() and rec()["registered"] is True, "our file there, listed as System already, still refused: new dates, it opens")
+check(run("links", "off") == "ok" and rec() is None and schemes() == ["reynard"] and sb()["kind"] == "1" and opens(), "... off: a User app again, and it opens")
+restart(); lite(N26); check(opens(), "... and its next update goes well without us")
+begin(lite); clearlog(); check(run("links", "off") == "ok" and words() == ["-u", "-p"], "off: back to a User app only from outside the list")
+begin(lite); lite(N26); check(run("links", "off") == "ok" and rd(INFO) == N26 and rec() is None and opens(), "off after an update nobody looked at: the new file as it is, and it opens")
+begin(lite); lite(N26); check(run("links", "uninstall") == "ok" and rd(INFO) == N26 and rec() is None and opens() and sb()["kind"] == "1", "the tweak removed after such an update: it opens")
+begin(lite); check(run("links", "uninstall") == "ok" and sb()["kind"] == "1" and opens(), "the tweak removed: a User app again")
+begin(lite); sb(kind=""); put(KIND, b""); check(run("links", "off") == "ok" and words() == ["-u", "-p"] and opens(), "off, the kind not known: from outside the list all the same")
+begin(lite); fail("-u"); a = run("links", "off")
+check(a.startswith("error: ") and words() == ["-u", "-s -p"] and rec()["on"] is True and rec()["registered"] is True and schemes() == WEB and opens(), "off, not taken out of the list: not registered over the System app, on as it was")
+begin(lite); fail("-p"); a = run("links", "off")
+check(a.startswith("error: ") and rec()["on"] is True and rec()["registered"] is True and schemes() == WEB and sb()["kind"] == "0" and opens(), "off, out of the list but not back as User: System again, on as it was")
+begin(lite); fail("-p", "-s"); a = run("links", "off")
+check(a.startswith("error: ") and rec()["on"] is True and "registered" not in rec(), "off, iPadOS takes nothing: still on, and written down as not done")
+fail(); check(run("links", "look").startswith("ok") and opens() and rec()["registered"] is True, "... the next look puts it back in the list")
+begin(lite); run("links", "off"); lite(N26); check(opens(), "off, then an update: nothing of ours in the way")
+begin(lite, on=False); fail("-s"); b = tree(); a = run("links", "on")
+check(a.startswith("error: ") and tree() == b and rec() is None and words() == ["-s -p", "-p"] and opens(), "a User app, on, iPadOS refuses: as it was, never out of the list")
+begin(lite); lite(N26); fail("-s"); clearlog(); run("links", "look")
+check(rec()["on"] is True and words() == ["-s -p", "-u", "-p"] and schemes() == ["reynard"] and opens(), "updated as a User app, not taken as System: from outside the list, it opens until the next try")
+for i in range(2): run("links", "look")
+check(rec()["on"] is False and rec()["note"] == "failed" and rd(INFO) == N26 and opens(), "... three times: off, and it opens")
+begin(lite); unlisted(); fail("-s")
+for i in range(3): run("links", "look")
+check(rec()["note"] == "failed" and schemes() == ["reynard"] and sb()["kind"] == "1" and opens(), "our own file not taken three times: TrollStore's file back, iPadOS told, it opens")
+begin(lite); lite(info("0.20.0")); check(run("links", "look") == "ok off old" and rd(INFO) == info("0.20.0") and opens(), "an older Reynard put on as a User app: off by itself, and it opens")
+begin(lite); cache("-p"); older(); restart(); clearlog()
+check(run("links", "look").startswith("ok") and words() == ["-s -p"] and rec()["user"] is True and sb()["kind"] == "0", "on since an older version, listed as User (Safari kept the links): System now")
+clearlog(); check(run("links", "look").startswith("ok") and log() == [], "... once")
+begin(full); older(); check(run("links", "look").startswith("ok") and log() == [] and rec()["user"] is False and rec()["registered"] is True, "on since an older version, listed as System: only the word added")
+begin(full); check(rec()["user"] is False and run("links", "off") == "ok" and words() == ["-s -p"] and sb()["kind"] == "0" and opens(), "a System app: stays one, on and off")
+begin(full); full(N26); check(run("links", "look").startswith("ok") and words() == ["-s -p"] and opens(), "... updated as a System app: told once")
+begin(lambda p: lite(info(schemes=["reynard", "http", "https"]))); check(rec()["found"] is True and run("links", "uninstall") == "ok" and schemes() == WEB and sb()["kind"] == "1" and opens(), "the claims were there before us, the tweak removed: the file as found, a User app again")
+begin(lite); lite(N26); put(INFO, info("0.26.0", schemes=WEB)); check(run("links", "off") == "ok" and schemes() == ["reynard"] and opens(), "off with somebody else's claims in a newer file: out, and it opens")
+fail(); os.environ.pop("MSBDWA_TEST_KIND")
+
 # ---- removed
 fresh(info()); run("links", "on"); shutil.rmtree(BOX); clearlog()
 check(run("links", "look").startswith("ok") and rec()["on"] is True and rec()["missingSince"] > 0, "Reynard gone: waited for first (an update takes the old one away before the new one is there)")

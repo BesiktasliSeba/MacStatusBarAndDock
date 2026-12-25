@@ -126,6 +126,7 @@ static inline MSBDOwnPages MSBDOwnPagesNow(void) {
     s.engineWorks = ![engine isEqualToString:@"none"] && MSBDEngineState(engine) == 2;
     s.stageManagerEngine = [engine isEqualToString:@"stagemanager"];
     s.milkyWayEngine = [engine isEqualToString:@"milkyway"];
+    s.zetsuEngine = [engine isEqualToString:@"zetsu"];
     s.batteryUseOff = gMSBDOwnBatteryUseOff ? gMSBDOwnBatteryUseOff() : NO;
     s.laTimersListed = MSBDLATimersRowShown();
     s.laAppsListed = MSBDLAAppsRowShown();

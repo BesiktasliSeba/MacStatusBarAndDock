@@ -16,8 +16,15 @@
 #define MSBD_CARRY_PLACE "com.besiktasliseba.macpointer.tvplace"   // pointeruid: where the pointer is
 #define MSBD_CARRY_PUT   "com.besiktasliseba.macpointer.tvput"     // pointeruid: put iPadOS's pointer there, in the iPad's upright space (it may hold it, SpringBoard may move it)
 #define MSBD_CARRY_LAYER "com.besiktasliseba.macpointer.tvlayer"   // pointeruid: its layer for the display (0: it is about to try), and its pid (a word outlives the program that said it)
-#define MSBD_CARRY_FALLS 2   // pointeruid ended this often with our part in it since SpringBoard started: SpringBoard asks it no more, and it starts without that part
+#define MSBD_CARRY_FALLS 2   // pointeruid ended this often in a row with our part in it (MSBDCarryFallsNow): SpringBoard asks it no more, and it starts without that part
+#define MSBD_CARRY_APART 120.0   // (s) ends closer together than this belong together, whatever they were
 #define MSBD_CARRY_HOST  "com.besiktasliseba.macpointer.tvhost"    // SpringBoard: its pid (without it nobody would bring the pointer back)
+
+// The ends in a row, with this one. The one before it counts when it was a crash (its report is there by now) or a moment ago. Every end since SpringBoard
+// started counted up to 1.9.5: an update that starts pointeruid again, and iPadOS ending it for memory days later, took the pointer off the display.
+static inline int MSBDCarryFallsNow(int falls, double lastAt, double now, int lastCrashed) {
+    return 1 + (falls > 0 && (lastCrashed || now - lastAt < MSBD_CARRY_APART) ? falls : 0);
+}
 
 typedef struct {
     int on;                // a desktop is on the display and the way to it is open at all (not locked, not dark)

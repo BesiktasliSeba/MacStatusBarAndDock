@@ -22,6 +22,8 @@ int main(void) {
     ok(once, "each place is a row of the table, once");
     for (int g = 0; g < MSBD_PAGE_GROUP_COUNT; g++) { const MSBDPageRow *p = MSBDPageRowFor(MSBDPageGroupFooterRow(g)); if (!p || p->group != g) needs = 0; }
     ok(needs, "each group's words belong to a row of that group");
+    ok(MSBDPageGroupFooterWith(2, 1, 1) == MSBDPageGroupFooter(2) && MSBDPageGroupFooterWith(2, 1, 0) == MSBDPageGroupFooter(2) && !MSBDPageGroupFooterWith(2, 0, 0) && !MSBDPageGroupFooterWith(0, 0, 1) && !MSBDPageGroupFooterWith(1, 0, 1), "a group's words come with their row");
+    ok(MSBDPageGroupFooterWith(2, 0, 1) && !strstr(MSBDPageGroupFooterWith(2, 0, 1), "Window Size") && strstr(MSBDPageGroupFooter(2), MSBDPageGroupFooterWith(2, 0, 1)), "... with Zetsu, without Window Size, the desktop icons keep theirs, the same words");
     ok(!MSBDPageRowFor("SOMETHING_NEW") && !MSBDPageRowFor(NULL), "a row this page does not know has no place (it goes to the end, under its own title)");
     int fit = 1, shape = 1, apart = 1, larger = 1, order = 1;
     const double widths[] = { 290, 340, 420, 556, 700, 768 }, aspects[] = { 16.0 / 9, 16.0 / 10, 4.0 / 3, 21.0 / 9, 9.0 / 16 }, pads[] = { 4.0 / 3, 3.0 / 4, 1.43, 0.7 };
@@ -49,8 +51,8 @@ int main(void) {
     ok(MSBDPageSideOf(pad, 260, 140, 0) == MSBDCrossRight && MSBDPageSideOf(pad, 20, 110, 0) == MSBDCrossLeft && MSBDPageSideOf(pad, 150, 20, 3) == MSBDCrossAbove && MSBDPageSideOf(pad, 130, 260, 0) == MSBDCrossBelow, "let go right, left, above, below");
     ok(MSBDPageTileFont(2560, 2560) == 9.5 && MSBDPageTileFont(1280, 2560) == 17 && MSBDPageTileFont(1920, 2560) > 12 && MSBDPageTileFont(1920, 2560) < 13 && MSBDPageTileFont(0, 2560) == 12, "a tile's letters: large for few points, small for many");
     ok(MSBDPageStep(0.4, 3) == 0 && MSBDPageStep(0.6, 3) == 1 && MSBDPageStep(1.5, 3) == 2 && MSBDPageStep(9, 3) == 2 && MSBDPageStep(-1, 3) == 0, "a choice's slider takes the nearest step, never one outside");
-    const char *texts[] = { MSBD_PAGE_TEXT_DRAG, MSBD_PAGE_TEXT_TAP, MSBD_PAGE_TEXT_IPAD, MSBD_PAGE_TEXT_CONNECT, MSBD_PAGE_TEXT_EXTENDED, MSBD_PAGE_TEXT_HDR, MSBD_PAGE_TEXT_AERIAL, MSBD_PAGE_TEXT_FOLLOWS, MSBD_PAGE_TEXT_KEPT, MSBD_PAGE_TEXT_ADVANCED, MSBD_PAGE_TEXT_SWITCH,
-                            MSBDPageGroupFooter(0), MSBDPageGroupFooter(1), MSBDPageGroupFooter(2) };
+    const char *texts[] = { MSBD_PAGE_TEXT_DRAG, MSBD_PAGE_TEXT_TAP, MSBD_PAGE_TEXT_IPAD, MSBD_PAGE_TEXT_CONNECT, MSBD_PAGE_TEXT_EXTENDED, MSBD_PAGE_TEXT_HDR, MSBD_PAGE_TEXT_ENGINE, MSBD_PAGE_TEXT_FOLLOWS, MSBD_PAGE_TEXT_KEPT, MSBD_PAGE_TEXT_ADVANCED, MSBD_PAGE_TEXT_SWITCH,
+                            MSBDPageGroupFooter(0), MSBDPageGroupFooter(1), MSBDPageGroupFooter(2), MSBD_PAGE_TEXT_ICONS };
     int words = 1;
     for (int t = 0; t < (int)(sizeof texts / sizeof *texts); t++) if (!MSBDDispTextPublicOK(texts[t]) || texts[t][strlen(texts[t]) - 1] != '.') words = 0;
     ok(words, "the page's words: short plain sentences");

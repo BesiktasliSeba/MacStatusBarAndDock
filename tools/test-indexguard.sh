@@ -19,6 +19,7 @@ build() {   # $1 IndexGuard.h, $2 TweakSearch.x, $3 work dir
   rm -rf "${d:?}/t"; mkdir -p "$d/t"
   cp test-indexguard.m ../common/CrashReports.h "$d/t/" && cp "$1" "$d/t/IndexGuard.h" && cut_real "$2" "$d/t/idx-real.inc" || return 1
   grep -q '^static BOOL MTSGuardJudge(' "$d/t/idx-real.inc" || defs="-DIDX_OLD"
+  if grep -q '^static _Atomic int gMTSGuardAway;' "$d/t/idx-real.inc"; then defs="$defs -DIDX_AWAY"; fi
   # shellcheck disable=SC2086
   clang -fobjc-arc -O1 -Wall -Wno-unused-function -Wno-unused-variable -Werror $defs -framework Foundation -o "$d/t/run" "$d/t/test-indexguard.m" 2> "$d/cc.txt"
 }
@@ -40,7 +41,7 @@ sites() {   # $1 TweakSearch.x, $2 AppleAppRows.x, $3 MSBRootListController.m, $
   site "the General page says it first in its Settings Search group, and what is not true then is not said" \
     "fn $A 'static NSString *AARSearchFooter(void) {' | grep -q 'MSBDIndexGuardOff(kMSBDIndexSearch) ? \[@MSBD_INDEX_SEARCH_TEXT' && fn $A 'static NSString *AARSearchFooter(void) {' | grep -q 'if (!ownOut) says = \[says stringByAppendingString:@\" MacStatusBar&Dock.s own settings are always found.\"\];' && grep -q 'AARGroup(@\"MSBD_SETTINGS_SEARCH_GROUP\", @\"Settings Search\", AARSearchFooter())' $A"
   site "  ... an open page follows, and Search Field in Settings switched on tries our own rows again" \
-    "[ \$(grep -c 'AARSearchFooterFollows(' $A) = 4 ] && grep -q 'if (\[key isEqualToString:@\"sidebarSearch\"\] && on) MTSGuardOwnAgain();' $A"
+    "[ \$(grep -c 'AARSearchFooterFollows(' $A) = 5 ] && grep -q '^        notify_register_dispatch(MSBD_INDEX_PAGE_NOTE, .*AARSearchFooterFollows(gAARGeneralPage);' $A && grep -q 'if (\[key isEqualToString:@\"sidebarSearch\"\] && on) MTSGuardOwnAgain();' $A"
   site "the Status Bar page says it first in the Spotlight group's footer, only then" \
     "grep -A3 'if (\[self msb_rootPage\] && MSBDIndexGuardOff(kMSBDIndexSpotlight)) for (PSSpecifier \*spec in _specifiers) if (\[spec.identifier isEqualToString:@\"SPOTLIGHT_GROUP\"\]) {' $P | grep -q 'setProperty:\[@MSBD_INDEX_SPOT_TEXT stringByAppendingString:'"
   site "  ... and the line goes as soon as the switch is on again" \
@@ -84,6 +85,10 @@ mtf "the guard's word outlives the switch" h 'if (left != stored) MSBDIndexGuard
 mtf "both switches named, whichever was on" t '    MSBDIndexGuardStore(were);' '    MSBDIndexGuardStore(3);'
 mtf "nothing is said" t '    MSBDIndexGuardStore(were);' ''
 mtf "an end after the Home Screen counts as one in front" t '@(MTSGuardOf(row, @"front") + (left ? 0 : 1))' '@(MTSGuardOf(row, @"front") + 1)'
+mtf "gone before the work begins is not remembered" t '    atomic_store(&gMTSGuardAway, left ? 1 : 0);' '    if (atomic_load(&gMTSGuardBusy)) atomic_store(&gMTSGuardAway, left ? 1 : 0);'
+mtf "back in Settings is not heard of" t '    atomic_store(&gMTSGuardAway, left ? 1 : 0);' '    if (left) atomic_store(&gMTSGuardAway, 1);'
+mtf "left while the mark is written: written over" t '    } while (atomic_load(&gMTSGuardAway) != away);' '    } while (0);'
+mtf "left while the work runs: not written" t '    if (atomic_load(&gMTSGuardBusy)) MTSGuardSayAway();' ''
 mtf "the row begins anew at every start" t '@{@"since": @(since > 0 ? since : MSBD_INDEX_NOW())' '@{@"since": @(MSBD_INDEX_NOW())'
 mtf "a row without a beginning counts every old crash" t '@{@"since": @(since > 0 ? since : MSBD_INDEX_NOW())' '@{@"since": @(since)'
 mtf "a finished build does not end the row" t '    if (!kind) for (int k = 1; k <= 2; k++) CFPreferencesSetAppValue(MTSGuardRowKey(k), NULL, kMTSSettingsDomain);' '    if (!kind) {}'
@@ -105,6 +110,7 @@ msite "S2 the mark goes before the hand-over" t 's/^            CFAbsoluteTime t
 msite "S3 the Home Screen is not heard of" t '/MTSGuardLeft(\[note.name/d'
 msite "S4 the General page never says it" a 's/AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", AARSearchFooter())/AARGroup(@"MSBD_SETTINGS_SEARCH_GROUP", @"Settings Search", nil)/'
 msite "S5 no way back on the General page" a '/MTSGuardOwnAgain();$/d;/ && on) MTSGuardOwnAgain();/d'
+msite "S8 an open General page is not told" a '/^        notify_register_dispatch(MSBD_INDEX_PAGE_NOTE/d'
 msite "S6 the Status Bar page never says it" p '/setProperty:\[@MSBD_INDEX_SPOT_TEXT/d'
 msite "S7 the line stays with the switch on again" p 's/if (indexSaid && !MSBDIndexGuardOff(kMSBDIndexSpotlight)) {/if (0) {/'
 [ $rc = 0 ] && echo "test-indexguard: all pass" || echo "test-indexguard: FAILED"

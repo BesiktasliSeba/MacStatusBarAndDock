@@ -50,6 +50,8 @@ static NSHashTable *gCopies, *gAllBarCopies;
 static BOOL gKill __attribute__((unused));   // (the kill switch's file, /tmp/msb-stockbattpercent)
 #define DMTestFlag(path) (gKill && !strcmp((path), "/tmp/msb-stockbattpercent"))
 #include "one-call.inc"
+static void DMStockPillsFollowBar(id bar) __attribute__((unused));   // (iPadOS's activity icon in the bar's colour: test-barstatusicon.sh)
+static void DMStockPillsFollowBar(id bar) { (void)bar; }
 #include "one-recheck.inc"
 #include "one-types.inc"
 #include "one-info.inc"

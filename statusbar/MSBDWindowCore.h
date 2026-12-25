@@ -98,6 +98,7 @@ void DMZetsuWarmStart(NSString *bundleID, NSString *why);
 MSBD_INTERNAL void MSBDWindowCoreMainHooksInit(void);
 MSBD_INTERNAL void MSBDWin_EngineMedusaInit(void);
 MSBD_INTERNAL void MSBDWin_EngineDockTurnInit(void);
+MSBD_INTERNAL void MSBDWin_SceneFollowInit(void);
 MSBD_INTERNAL void MSBDWin_WindowingOffInit(void);
 MSBD_INTERNAL void MSBDWin_SceneMonitorGuardInit(void);
 MSBD_INTERNAL BOOL MSBDWin_DMA5MaskOld(void);
@@ -317,6 +318,7 @@ MSBD_INTERNAL void MSBDWin_DMPromptForSide(UIView *stage, NSString *newBundle, N
 MSBD_INTERNAL void MSBDWin_DMPromptForSideApply(UIView *stage, NSString *newBundle, NSString *leftBundle, NSString *rightBundle, void (^apply)(NSString *side));
 MSBD_INTERNAL void MSBDWin_DMPublishWindowSizes(void);
 MSBD_INTERNAL void MSBDWin_DMQuitOpenedAgain(NSString *bundleID);
+MSBD_INTERNAL void MSBDWin_DMWindowActionLeft(NSString *name);
 MSBD_INTERNAL SBApplication *MSBDWin_DMQuitOrphanAppForPid(int pid);
 MSBD_INTERNAL void MSBDWin_DMQuitPurgeFromCmdTab(NSString *bundleID);
 MSBD_INTERNAL void MSBDWin_DMRaiseStageForBundle(NSString *bundle);

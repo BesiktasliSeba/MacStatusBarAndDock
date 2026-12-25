@@ -30,9 +30,9 @@ static inline int MSBDBarFrontWay(int tvUp, int onTV, int activeHere, int homeRu
     return activeInShown ? kMSBDBarFrontActive : kMSBDBarFrontShown;
 }
 // Whether a copy shows the traffic lights for its front (with Show Window Buttons on, unlocked, an app named). ownLights: the lights it shows act
-// on its own front (the Stage Manager engine, where every request names a window, on any display; the other engines' lights act on the active app,
-// so only the copy whose front is the active one shows them, and a TV's never: their windows are the iPad's). window: that front is a window with
-// its own title bar and lights (not the full-screen window of its stage).
+// on its own front (the Stage Manager engine, where every request names a window, on any display; a TV's with Zetsu, whose app fills it: 1.9.5.2,
+// DMBarFrontTVLight). Else they act on the active app, so only the copy whose front is the active one shows them, and a TV's never: the other
+// engines' windows are the iPad's. window: that front is a window with its own title bar and lights (not the full-screen window of its stage).
 static inline int MSBDBarLightsFor(int way, int onTV, int ownLights, int window) {
     if (window) return 0;
     if (ownLights) return 1;

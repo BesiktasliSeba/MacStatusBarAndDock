@@ -2,7 +2,8 @@
 # test-smturnbehind.sh: the Stage Manager engine -- a window the user put behind the Dock keeps that place and its mark when the iPad turns and
 # turns back (1.8.7.4 round 2, the 1.8.7.3 device check, M4 row on the A12Z); a layout the user chooses, or Centre, takes the mark as before, and
 # a window that is not behind the Dock is still kept above it. 1.8.7.5: the title bar's Back after Fill or Zoom puts such a window back behind the
-# Dock with its mark (the record keeps it), and the Window menu's places take the mark as every other place of ours. See test-smturnbehind.m. The real
+# Dock with its mark (the record keeps it), and the Window menu's places take the mark as every other place of ours. See test-smturnbehind.m. 1.9.5.2:
+# a window the turn cut to exactly the screen's size (SpringBoard counts it as full screen then) is a window again, in its layout. The real
 # code is cut out of statusbar/StatusBar.x, WindowKeys.h and TitleBarTap.h (SBT_SB_X, SBT_WK_H, SBT_TB_H: other copies, e.g. the code before a fix)
 # and run on the Mac; then site checks; then made-to-fail copies: each takes one part of a fix out (or widens it) and must fail.
 cd "$(dirname "$0")" || exit 1
@@ -31,6 +32,7 @@ SBT_FN=('static BOOL DMSMTurnSettling(void) {' 'static NSString *DMSMShapeKey(CG
         'static BOOL DMSMApplyLayoutsIn(NSDictionary<NSString *, NSString *> *bundleToLayout, id stage) {'
         'static BOOL DMSMApplyPlacesIn(NSDictionary<NSString *, id> *bundleToLayout, id stage) {'
         'static BOOL DMSMApplyPlacesMarkedIn(NSDictionary<NSString *, id> *bundleToLayout, id stage, NSSet<NSString *> *placedByUser) {'
+        '?static id DMSMTurnShown(void) {' '?static NSDictionary<NSString *, NSSet<NSString *> *> *DMSMTurnSeen(id stage) {' '?static NSSet<NSString *> *DMSMTurnCutToFull('
         'static void DMSMWatchTurn(void) {' 'static NSString *DMSMWindowKeyOf(NSString *key) {')
 # (the title bar's records: WindowKeys.h; "?": only where the code has it -- new in 1.8.7.5) and its double tap: TitleBarTap.h
 SBT_WK=('static NSMutableDictionary<NSString *, NSArray<NSValue *> *> *gSMWinZoom;' '?static NSMutableDictionary<NSString *, NSArray<NSValue *> *> *gSMWinZoomSnap;'
@@ -54,11 +56,13 @@ cutlist() {   # $1 file, $2 out, the rest: the heads (a "?" head: only if there;
 
 sites() {   # $1 StatusBar.x, $2 quiet, $3 TitleBarTap.h: the number of site checks that fail
   local X=$1 q=$2 B=$3 n=0 t
-  # the mark is written in five places: the title-bar drop (put behind the Dock or not), the place applier (taken for a place of ours), the Window menu's
+  # the mark is written in six places: the title-bar drop (put behind the Dock or not), the place applier (taken for a place of ours), the Window menu's
   # places (taken: 1.8.7.5), the title bar's Back (given back with the record, taken again when not placed: 1.8.7.5); App Window Sizes' forget takes
   # it with each place before full screen it forgets (1.8.8, review R1 of its port: test-appwindowsize.sh c3_behind); a closed window's goes with its
   # turn records (1.8.8 H5, DMSMTurnForget's one removeObject:, test-smturnclosed.sh)
-  if [ "$(grep -c '\[gSMBehindDock addObject:' "$X")" = 1 ] && [ "$(grep -c 'DMSMKeySetRemove(gSMBehindDock, ' "$X")" = 4 ] &&
+  # 1.9.5.2: a window let go at an edge or dragged out of its tile (DMSMTileLetGo, 368bbac8) sets or takes it as the title-bar drop does
+  if [ "$(grep -c '\[gSMBehindDock addObject:' "$X")" = 2 ] && [ "$(grep -c 'DMSMKeySetRemove(gSMBehindDock, ' "$X")" = 5 ] &&
+     grep -qF 'if (behind) { if (!gSMBehindDock) gSMBehindDock = [NSMutableSet set]; [gSMBehindDock addObject:key]; } else DMSMKeySetRemove(gSMBehindDock, MSBDWin_DMSMWindowKeyOf(key));' "$X" &&
      { [ "$(grep -c '\[gSMBehindDock removeObject:' "$X")" = 0 ] || { [ "$(grep -c '\[gSMBehindDock removeObject:' "$X")" = 1 ] && fn "$X" 'static void DMSMTurnForget(NSSet<NSString *> *keys, NSString *why) {' | grep -qF '[gSMBehindDock removeObject:k];'; }; } &&
      fn "$X" 'static void DMWindowLayout(NSString *name) {' | grep -qF '        if (ok) DMSMKeySetRemove(gSMBehindDock, DMSMWindowKeyOf(smKey));' &&
      fn "$X" 'static void DMSMAppSizeForgetPlace(NSString *bundle) {' | grep -qxF '    for (NSString *k in went) if (DMSMKeySetRemove(gSMBehindDock, k)) marks++;' &&
@@ -87,9 +91,9 @@ run() {   # $1 StatusBar.x, $2 work dir, $3 quiet, $4 WindowKeys.h, $5 TitleBarT
   local X=$1 d=$2 q=$3 K=${4:-$K0} B=${5:-$B0} h n s out
   mkdir -p "$d"
   for h in "${SBT_DECL[@]}"; do [ -n "$(ln1 "$X" "$h")" ] || { echo "FAIL  $X: no line starting \"$h\""; return 99; }; done
-  for h in "${SBT_FN[@]}"; do [ -n "$(fn "$X" "$h")" ] || { echo "FAIL  $X: no function starting \"$h\""; return 99; }; done
+  for h in "${SBT_FN[@]}"; do [ "${h:0:1}" = "?" ] || [ -n "$(fn "$X" "$h")" ] || { echo "FAIL  $X: no function starting \"$h\""; return 99; }; done
   for h in "${SBT_DECL[@]}"; do ln1 "$X" "$h"; done > "$d/smturnbehind-decl.inc"
-  for h in "${SBT_FN[@]}"; do fn "$X" "$h"; done > "$d/smturnbehind-real.inc"
+  for h in "${SBT_FN[@]}"; do fn "$X" "${h#\?}"; done > "$d/smturnbehind-real.inc"
   cutlist "$K" "$d/smturnbehind-wk.inc" "${SBT_WK[@]}" || return 99
   cutlist "$B" "$d/smturnbehind-tb.inc" "${SBT_TB[@]}" || return 99
   smlayout "$X" > "$d/smturnbehind-layout.inc"; [ -s "$d/smturnbehind-layout.inc" ] || { echo "FAIL  $X: no Stage Manager branch in DMWindowLayout"; return 99; }
@@ -127,6 +131,16 @@ if [ -z "$SBT_SB_X$SBT_WK_H$SBT_TB_H" ]; then
   mtf "every window's desktop reaches the screen's bottom at a turn (one not behind the Dock stays under it)" 's/CGRect desk = userBehind && /CGRect desk = /'
   mtf "the turn's log names no window kept behind the Dock" 's/            if \(userBehind\) \[behind addObject:b\];\n//'
   mtf "the request's own fit ignores the mark" 's/id a = DMSMAttrsFitScreen\(row\[2\], identity, DMSMKeySetHas\(gSMBehindDock, key\), /id a = DMSMAttrsFitScreen(row[2], identity, NO, /'
+  mtf "a window the turn cut to the screen's size stays full screen (18.5, 25 Dec)" 's/        for \(NSString \*b in cut\) frames\[b\] = [^\n]*\n//'
+  mtf "the full-screen windows before the turn are not noted" 's/ seenBefore = seen; seen = is; seenNewAt = now; / /'
+  mtf "a window that was full screen before the turn is taken out of it" 's/if \(!\[was\[\@"full"\] containsObject:k\] && /if (/'
+  mtf "a window the green light made full screen just before the turn is taken out of it" 's/ && !DMSMPreZoomHas\(k\)//'
+  mtf "the turn asks for a hidden stage's windows (the Home Screen, the App Switcher: 632, F1)" 's/return DMSwitcherVisible\(\) \|\| gMSWSwitching \? nil : DMSMIPadStageShown\(\);/return DMSMWorkingStage();/'
+  mtf "the iPad's turn acts on the TV's stage (632, F1)" 's/shown && \[shown isEqual:DMSMWorkingStage\(\)\] \? DMSMTurnSeen\(shown\)/DMSMWorkingStage() ? DMSMTurnSeen(DMSMWorkingStage())/'
+  mtf "a window made full screen since the last look once a second is taken out of it (632, F2)" 's/if \(stage != seenStage \|\| /if (/'
+  mtf "another desktop's note counts for this one (632, F2)" 's/ \|\| !\[now\[\@"windows"\] isEqualToSet:was\[\@"windows"\]\]//'
+  mtf "SpringBoard's cut seen a look before the screen's new size counts as full screen before the turn" 's/now - seenNewAt < 0\.3 \? seenBefore : seen;/seen;/'
+  mtf "Fit to Window's tile that was cut stays full screen" 's/ \|\| \[cut containsObject:b\]\)\) put/)) put/'
   mtf "Back gives no mark back (1.8.7.5)" 's/\n        if \(behind\) \{ if \(!gSMBehindDock\) gSMBehindDock = \[NSMutableSet set\]; \[gSMBehindDock addObject:key\]; \}//' tb
   mtf "Back names no window as the user's (its mark taken again by the place applier)" 's/behind \? \[NSSet setWithObject:key\] : nil\);/nil);/' tb
   mtf "the title bar's record keeps no mark" 's/DMTitleRecordPair\(now\.CGRectValue, fill, DMSMKeySetHas\(gSMBehindDock, key\)\)/DMTitleRecordPair(now.CGRectValue, fill, NO)/' wk

@@ -36,7 +36,8 @@ extern void BKSTerminateApplicationForReasonAndReportWithDescription(NSString *b
 @end
 
 static NSString * const kForceQuitShortcutType = @"com.besiktasliseba.forcequitmenu.forcequit";
-static NSString * const kForceQuitTitle = @"Force Quit";
+#include "../common/ShownWords.h"
+#define kForceQuitTitle MSBDShownForceQuit()   // (also what Add App to Folder looks for, macsettings/AddToFolder.x)
 
 #define kPrefsChanged "com.besiktasliseba.forcequitmenu/prefsChanged"   // posted by the Settings switch
 #define kPrefsDomain  CFSTR("com.besiktasliseba.forcequitmenu")

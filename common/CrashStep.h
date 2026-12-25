@@ -204,14 +204,9 @@ static inline int MSBDGuardStepFeature(long t0, long since, int prev, int again,
     struct dirent *e;
     while (d && np < 8 && (e = readdir(d))) {
         if (strncmp(e->d_name, "SpringBoard-", 12) != 0 || !strstr(e->d_name, ".ips")) continue;
-        struct tm tm; memset(&tm, 0, sizeof(tm));
         char p[512]; struct stat st;
         snprintf(p, sizeof(p), "%s/%s", MSBD_GUARD_REPORTS, e->d_name);
-        long mtime = stat(p, &st) == 0 ? (long)st.st_mtime : 0, t = mtime;
-        if (sscanf(e->d_name + 12, "%4d-%2d-%2d-%2d%2d%2d", &tm.tm_year, &tm.tm_mon, &tm.tm_mday, &tm.tm_hour, &tm.tm_min, &tm.tm_sec) == 6) {
-            tm.tm_year -= 1900; tm.tm_mon -= 1; tm.tm_isdst = -1;
-            t = (long)mktime(&tm);
-        }
+        long mtime = stat(p, &st) == 0 ? (long)st.st_mtime : 0, t = MSBDCrashReportTime(e->d_name + 12, mtime);
         if (MSBDGuardFrom(e->d_name, p, t, since, prev) && MSBDGuardCounts(e->d_name, p, mtime, t)) strlcpy(paths[np++], p, sizeof(paths[0]));
     }
     if (d) closedir(d);

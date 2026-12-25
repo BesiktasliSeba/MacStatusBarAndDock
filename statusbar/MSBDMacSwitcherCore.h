@@ -549,6 +549,7 @@ MSBD_INTERNAL id MSBDMSWCore_DMSMJoinAttributesOn(NSString *key, id frontAttrs, 
 MSBD_INTERNAL void MSBDMSWCore_DMSMDismissOtherFullScreen(id stage, NSString *keep);
 MSBD_INTERNAL long MSBDMSWCore_DMSMPolicyOf(id attrs);
 MSBD_INTERNAL BOOL MSBDMSWCore_DMSMAttrsFullScreen(id attrs);
+MSBD_INTERNAL CGRect MSBDMSWCore_DMSMWindowFrameOfAttrs(id attrs, CGSize scr);
 MSBD_INTERNAL void MSBDMSWCore_DMSMBringToFront(NSString *key);
 MSBD_INTERNAL NSHashTable * __strong (*MSBDMSWCore_gSMCards_ref(void));
 MSBD_INTERNAL UIView *MSBDMSWCore_DMSMCardFor(NSString *key);
@@ -865,6 +866,7 @@ MSBD_INTERNAL UIView *MSBDMSWCore_DMKeepCoveredActive(UIView *top);
 #define DMSMDismissOtherFullScreen MSBDMSWCore_DMSMDismissOtherFullScreen
 #define DMSMPolicyOf MSBDMSWCore_DMSMPolicyOf
 #define DMSMAttrsFullScreen MSBDMSWCore_DMSMAttrsFullScreen
+#define DMSMWindowFrameOfAttrs MSBDMSWCore_DMSMWindowFrameOfAttrs
 #define DMSMBringToFront MSBDMSWCore_DMSMBringToFront
 #define gSMCards (*MSBDMSWCore_gSMCards_ref())
 #define DMSMCardFor MSBDMSWCore_DMSMCardFor

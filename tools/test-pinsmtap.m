@@ -101,14 +101,24 @@ static void DMLog(NSString *s) { [gLogLines addObject:s]; }
 typedef enum { DMEngineNone = 0, DMEngineAerial, DMEngineMilkyWay, DMEngineZetsu } DMEngine;
 static BOOL gWindowPinSyncing = NO, gWindowsBehindApps = NO, gFullScreenRaised = NO, gWindowsPinnedForward = NO;
 static NSArray<UIView *> *gStages;
-static const void *kStageClosingKey = &kStageClosingKey, *kPinHiddenFSKey = &kPinHiddenFSKey;
+static const void *kStageClosingKey = &kStageClosingKey, *kPinHiddenFSKey = &kPinHiddenFSKey, *kMSWAwayKey = &kMSWAwayKey;
 static DMEngine DMActiveEngine(void) { return DMEngineAerial; }
 static void DMZetsuApplyLevels(void) {}
-static NSArray<UIView *> *DMAerialStages(void) { return gStages; }
-static BOOL DMFullScreenAppInFront(void) { return NO; }
-static BOOL DMStageMinimized(UIView *st) { return NO; }
+static BOOL gFullScreenApp = NO;
+static NSMutableSet<UIView *> *gMinimizedStages;
+static NSArray<UIView *> *DMAerialStagesAll(void) { return gStages; }
+static NSArray<UIView *> *DMAerialStages(void) {   // (as built: not those of another desktop)
+    NSMutableArray *a = [NSMutableArray array];
+    for (UIView *st in gStages) if (![objc_getAssociatedObject(st, kMSWAwayKey) boolValue]) [a addObject:st];
+    return a;
+}
+static BOOL DMFullScreenAppInFront(void) { return gFullScreenApp; }
+static BOOL DMStageMinimized(UIView *st) { return [gMinimizedStages containsObject:st]; }
 static NSString *DMPinKeyForEngineStage(UIView *stage) { return DMSMCardKey(stage); }
-static BOOL DMWindowPinHasVisibleStageOnEngine(void) { return NO; }
+static BOOL DMWindowPinHasVisibleStageOnEngine(void) {   // (a pinned window that shows)
+    for (UIView *st in gStages) { NSString *k = DMPinKeyForEngineStage(st); if (k && !st.hidden && ![gMinimizedStages containsObject:st] && MSBDPinIsPinned(&gWindowPinState, k.UTF8String)) return YES; }
+    return NO;
+}
 static const CGFloat kZetsuFrontLevel = 1002.0, kMenuWindowLevel = 1040.0, kBelowDockLevel = 24.0;
 static const void *kZetsuLevelKey = &kZetsuLevelKey;
 static UIView *gOverlay = nil;
@@ -398,6 +408,44 @@ int main(void) {
             Expect(parent2.subviews.lastObject == c && parent2.fronts == 1 && parent.fronts == 0 && parent.subviews.lastObject == a,
                    @"  ... pinned stages in two parents (two displays): each parent ordered on its own, once");
             gEngineOn = YES;
+        }
+
+        // The last pin gone while a full-screen app is in front (660): the windows hidden behind it for the pinned one are back.
+        {
+            gEngineOn = NO; gMinimizedStages = [NSMutableSet set];
+            NewStage(1024, 1366);
+            UIView *parent = [UIView new]; parent.frame = gWin.frame; [gWin addSubview:parent];
+            UIView *(^stage)(NSString *) = ^UIView *(NSString *key) { UIView *s = [UIView new]; s.cardName = [@"card:" stringByAppendingString:key]; [parent addSubview:s]; return s; };
+            UIView *maps = stage(@"stage:com.apple.Maps"), *tips = stage(@"stage:com.apple.tips"), *away = stage(@"stage:com.apple.Preferences"), *put = stage(@"stage:com.apple.calculator"), *closing = stage(@"stage:com.apple.Music"), *other = stage(@"stage:com.apple.news");
+            gStages = @[maps, tips, away, put, closing, other];
+            gFullScreenApp = YES; gWindowsBehindApps = YES; gWindowsPinnedForward = NO;
+            other.hidden = YES;   // (hidden by somebody else, before)
+            Pin(@"stage:com.apple.tips");
+            DMWindowPinKeepStagesOnTop();
+            Expect(!tips.hidden && maps.hidden && away.hidden && put.hidden && closing.hidden, @"a full-screen app in front, Tips pinned over it: the other windows are hidden behind it");
+            objc_setAssociatedObject(away, kMSWAwayKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);   // (its desktop left)
+            objc_setAssociatedObject(closing, kStageClosingKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [gMinimizedStages addObject:put];
+            MSBDPinRemove(&gWindowPinState, "stage:com.apple.tips");
+            DMWindowPinKeepStagesOnTop();
+            Expect(!maps.hidden && !tips.hidden, @"  ... Tips unpinned, the last pin: Maps is back (it stayed invisible, at the Home Screen too, until another window was pinned)");
+            Expect(away.hidden && put.hidden && closing.hidden, @"  ... a window of another desktop, one minimized meanwhile and one closing stay as they are");
+            Expect(other.hidden, @"  ... a window somebody else had hidden is left alone");
+            Expect(!objc_getAssociatedObject(maps, kPinHiddenFSKey) && !objc_getAssociatedObject(away, kPinHiddenFSKey) && !objc_getAssociatedObject(put, kPinHiddenFSKey), @"  ... and none is noted as hidden by a pin any more");
+            NSUInteger said = gLogLines.count; maps.hidden = YES;   // (hidden later by somebody else)
+            DMWindowPinKeepStagesOnTop(); DMWindowPinKeepStagesOnTop();
+            Expect(maps.hidden && gLogLines.count == said, @"  ... said once; nothing pinned, nothing hidden by a pin: nothing is touched");
+            maps.hidden = NO; objc_setAssociatedObject(away, kMSWAwayKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC); away.hidden = NO;
+            Pin(@"stage:com.apple.tips"); Pin(@"stage:com.apple.Maps");
+            DMWindowPinKeepStagesOnTop();
+            Expect(!maps.hidden && away.hidden, @"  ... two pinned again: Settings hidden behind the full-screen app");
+            MSBDPinRemove(&gWindowPinState, "stage:com.apple.Maps");
+            DMWindowPinKeepStagesOnTop();
+            Expect(maps.hidden && away.hidden && !tips.hidden, @"  ... one of two pins off: Tips still pinned, the unpinned windows stay behind the app (as before)");
+            MSBDPinRemove(&gWindowPinState, "stage:com.apple.tips");
+            DMWindowPinKeepStagesOnTop();
+            Expect(!maps.hidden && !away.hidden, @"  ... the second one off: both are back");
+            gFullScreenApp = NO; gWindowsBehindApps = NO; gMinimizedStages = nil; gEngineOn = YES;
         }
 
         // Zetsu window level bands (DMWindowPinApplyZetsuLevels): pinned windows must stay strictly above all unpinned Zetsu windows while never exceeding kZetsuFrontLevel (1002.0).

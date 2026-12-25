@@ -175,7 +175,7 @@ static void SSHBackOnLater(const char *why) {
 static void SSHBackOnLater(const char *why) {}
 #endif
 // Hardening (release plan 3d-1; 1.9.5.1): a notification only says "look"; WHAT to do comes from the question the asking side put into its folder
-// (common/Asked.h), which no app can write. Taken away before it is acted on: a spoofed post finds nothing. One of the version before (Settings or
+// (common/Asked.h), which no app in iPadOS's sandbox can write. Taken away before it is acted on: a spoofed post finds nothing. One of the version before (Settings or
 // SpringBoard not started again since the update asked through our settings, `key`) is taken away there and answered, never acted on: *old.
 static void ELog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
 static BOOL AsMobile(BOOL (^work)(void));
@@ -303,15 +303,17 @@ static void PrefsDaemonsLook(NSString *why) { @autoreleasepool {
     WatchPrefsDaemons(gPrefsDaemons);     // (still this process: what it notes now is watched)
 } }
 // Hardening (release plan 3d-5): a burst of posts runs the work at most once per 2 s (the last request wins; later ones are coalesced into one run).
-static void Debounced(CFAbsoluteTime *last, BOOL *pending, void (^work)(void)) {
+// (1.9.5.2) By a clock that only goes forward: with the date set back by an hour, every such request waited an hour.
+static double SteadyNow(void) { return (double)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) / NSEC_PER_SEC; }   // (goes on while the iPad sleeps)
+static void Debounced(double *last, BOOL *pending, void (^work)(void)) {
     if (*pending) return;
-    CFAbsoluteTime wait = *last + 2.0 - CFAbsoluteTimeGetCurrent();
-    if (wait <= 0) { *last = CFAbsoluteTimeGetCurrent(); work(); return; }
+    double wait = *last + 2.0 - SteadyNow();
+    if (wait <= 0) { *last = SteadyNow(); work(); return; }
     *pending = YES;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ *pending = NO; *last = CFAbsoluteTimeGetCurrent(); work(); });
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ *pending = NO; *last = SteadyNow(); work(); });
 }
 static void SSHRequest(void) {
-    static CFAbsoluteTime last = 0; static BOOL pending = NO;
+    static double last = 0; static BOOL pending = NO;
     gPendingWork |= kWorkSSH;
     Debounced(&last, &pending, ^{ StartOverIfPrefsDaemonRestarted(kWorkSSH); gPendingWork &= ~kWorkSSH; int w = SSHWanted(); if (w >= 0) apply(w); else writeState(sshdLoaded()); });
 }
@@ -715,7 +717,7 @@ static void ApplyEngineRenames(NSString *reason, NSString *status) {
 // ---- 3. Mac Status Bar switched off without uninstalling it (2026-09-24) ------------------------------------------------------------------------
 // When Mac Status Bar is removed, its prerm gives the window engines back their user's own settings. Switched OFF in Choicy or iCleaner Pro instead,
 // nothing of it would run any more, so Aerial/MilkyWay4/Zetsu would keep the values we hold them at and the other engines would stay denied.
-// So this daemon WATCHES Choicy's settings file and TweakInject (kernel file events, plus a 2 s check as a backup): the moment Mac Status Bar is
+// So this daemon WATCHES Choicy's settings file and TweakInject (kernel file events, plus a slow check as a backup): the moment Mac Status Bar is
 // switched off, the engines get their user's own settings back (from Mac Status Bar's copies) and our recorded Choicy engine entries are undone
 // (only ours, only where still as we left them), and a marker tells the still-running Mac Status Bar to stop holding anything -- so the user's one
 // respring finishes everything. Switched on again, our engine choice is put back into Choicy (recorded) right away, and Mac Status Bar takes the
@@ -1028,7 +1030,7 @@ static void ChoicyApplyChoices(NSString *why) {
 // The fallback's alert (a system alert from this daemon is not shown on iOS 15): the Dock's SpringBoard part (common/OffAlert.h, MacDock line) shows it,
 // with the reason in the file below.
 static void OfferRespring(NSString *how) {
-    NSString *msg = [NSString stringWithFormat:@"MacStatusBar is switched off in %@. Your window engine's own settings are back. Respring to finish.", how];
+    NSString *msg = [NSString stringWithFormat:kMSBDOffAlertFormat, how];
     if ([msg writeToFile:@ESTATEDIR "/msb-off-alert" atomically:YES encoding:NSUTF8StringEncoding error:nil]) chmod(ESTATEDIR "/msb-off-alert", 0644);
     notify_post("com.besiktasliseba.msb.offrestored");
     ELog(@"MSB off: asked SpringBoard to offer a respring");
@@ -1241,7 +1243,7 @@ static void CheckMacStatusBarOff(NSString *reason) {
     OfferRespring(how);
 }
 // What the watcher's decision depends on: Choicy's file, TweakInject (iCleaner's renames), dpkg's status, the off marker, Safe Mode. Unchanged since
-// the last look -> nothing to decide (the 2 s check and every event from the preferences folder then cost a few stat calls, no plist read).
+// the last look -> nothing to decide (the slow check and every event from the preferences folder then cost a few stat calls, no plist read).
 static BOOL ConfigMayHaveChanged(void) {
     static struct { struct timespec m[3]; ino_t i[3]; off_t z[3]; int e[3]; } last;
     static BOOL have = NO;
@@ -1257,11 +1259,24 @@ static BOOL ConfigMayHaveChanged(void) {
     return changed;
 }
 // The watcher: Choicy's settings file and TweakInject (iCleaner's renames) are watched with kernel file events, so a switch-off or switch-on is
-// prepared within milliseconds of the change reaching the disk (many users tap Respring right after the switch); a 2 s poll stays as a backup. The
-// state last seen is kept in a file, so a daemon restart does not replay anything.
+// prepared within milliseconds of the change reaching the disk (many users tap Respring right after the switch); a slow check stays as a backup.
+// The state last seen is kept in a file, so a daemon restart does not replay anything.
+// (1.9.5.2: that check ran every 2 s all day while the screen was on. Each thing it caught brings its own look now: the end of a package transaction
+//  LookAgainAfterDpkg, a watched folder that was replaced WatchConfigFolders, the end of Safe Mode SpringBoardLook at the new SpringBoard.)
+static BOOL gChecksResting, gSpringBoardLookDue;   // (screen off: SpringBoard's look waits for the screen to come on, as the 10 s check did)
+static void EvaluateMacStatusBarConfig(NSString *source);
+static void LookAgainAfterDpkg(void) {   // (every 2 s while dpkg is at work, one look planned at a time; screen off: the look at screen on)
+    static BOOL planned = NO;
+    if (planned) return;
+    planned = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+        planned = NO;
+        if (!gChecksResting) EvaluateMacStatusBarConfig(@"the look after a package transaction");
+    });
+}
 static void EvaluateMacStatusBarConfig(NSString *source) {
     @autoreleasepool {
-        if (DpkgBusy()) return;   // (a package transaction: the 2 s check looks again once it is over)
+        if (DpkgBusy()) { LookAgainAfterDpkg(); return; }   // (a package transaction: looked at again once it is over)
         if (!ConfigMayHaveChanged()) return;   // (nothing it reads changed since the last look: a few stat calls)
         static BOOL installed = NO; static __unsafe_unretained NSString *seen;
         NSString *statusCache = DpkgStatus();
@@ -1309,19 +1324,38 @@ static void WatchChoicyFile(void) {
     double wait = MSBDChoicyRetryDelay(++gChoicyRetries);
     if (wait > 0) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ WatchChoicyFile(); });
 }
-static dispatch_source_t gConfigTimer;   // (the 2 s check: paused while the screen is off, see WatchScreen)
-static BOOL gChecksResting, gSpringBoardLookDue;   // (screen off: SpringBoard's look waits for the screen to come on, as the 10 s check did)
-static void WatchMacStatusBarConfig(void) {
-    static dispatch_source_t prefsDir, tweakDir;
+static dispatch_source_t gConfigTimer;   // (the slow check: paused while the screen is off, see WatchScreen)
+// The two folders. One that was moved away or deleted (its watch then sits on the old one) is watched anew under its name: at the event, and at the
+// slow check, which also sees a folder that another one was put in front of (a link that points elsewhere now: another inode under the name).
+#define CONFIGFOLDERMASK (DISPATCH_VNODE_WRITE | DISPATCH_VNODE_DELETE | DISPATCH_VNODE_RENAME | DISPATCH_VNODE_REVOKE)
+typedef struct { dispatch_source_t __strong src; dev_t dev; ino_t ino; } FolderWatch;
+static BOOL WatchFolder(FolderWatch *w, const char *path, NSString *name, void (^rearm)(void), void (^onEvent)(void)) {
+    struct stat st;
+    if (stat(path, &st) != 0) return NO;   // (not there now: looked for again)
+    if (w->src && !dispatch_source_testcancel(w->src)) {
+        if (st.st_ino == w->ino && st.st_dev == w->dev) return YES;   // (watching this very folder already)
+        dispatch_source_cancel(w->src);
+    }
+    w->src = WatchPath(path, CONFIGFOLDERMASK, name, rearm, onEvent); w->dev = st.st_dev; w->ino = st.st_ino;
+    return w->src != nil;   // (replaced between the look and the open: looked for again in 2 s, not at the slow check)
+}
+static void WatchConfigFolders(void) {
+    static FolderWatch prefsDir, tweakDir; static int tries = 0;
+    void (^again)(void) = ^{ WatchConfigFolders(); EvaluateMacStatusBarConfig(@"a watched folder was replaced"); };
     // (an atomic replace of Choicy's file changes the folder; so does its first save: the file's own watch is armed then if it is not)
-    prefsDir = WatchPath(PREFSDIR, DISPATCH_VNODE_WRITE, @"the preferences folder", nil, ^{ WatchChoicyFile(); });
-    tweakDir = WatchPath(TWEAKDIR, DISPATCH_VNODE_WRITE, @"TweakInject (iCleaner)", nil, nil);    // (iCleaner renames MacStatusBar.dylib here)
+    BOOL both = WatchFolder(&prefsDir, PREFSDIR, @"the preferences folder", again, ^{ WatchChoicyFile(); });
+    both = WatchFolder(&tweakDir, TWEAKDIR, @"TweakInject (iCleaner)", again, nil) && both;    // (iCleaner renames MacStatusBar.dylib here)
+    if (both) tries = 0;
+    else if (tries < 5) { tries++; dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), again); }   // (taken away, the new one not there yet: 5 looks 2 s apart, then the slow check)
+}
+static void WatchMacStatusBarConfig(void) {
+    WatchConfigFolders();
     WatchChoicyFile();
     dispatch_source_t t = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), 2 * NSEC_PER_SEC, NSEC_PER_SEC / 2);
-    dispatch_source_set_event_handler(t, ^{ EvaluateMacStatusBarConfig(@"the 2 s check"); });
+    dispatch_source_set_timer(t, dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), 60 * NSEC_PER_SEC, 30 * NSEC_PER_SEC);
+    dispatch_source_set_event_handler(t, ^{ WatchConfigFolders(); EvaluateMacStatusBarConfig(@"the slow check"); });
     dispatch_resume(t);
-    gConfigTimer = t; (void)prefsDir; (void)tweakDir;
+    gConfigTimer = t;
 }
 // Each new SpringBoard gets the switch-off check once it is 25 s old. Its pid was looked for every 10 s (a whole process list each time, screen on);
 // now SpringBoard's end is watched (a dispatch source on its pid: the kernel tells, no wakeups meanwhile) and a look is made 5 s after it ends (a
@@ -1334,6 +1368,7 @@ static void SpringBoardLook(void) { @autoreleasepool {
     if (gChecksResting) { gSpringBoardLookDue = YES; return; }   // (screen off: when it comes on)
     gSpringBoardLookDue = NO;
     PrefsDaemonsLook(@"SpringBoard's look");   // (as the 10 s check did first: a fresh process if cfprefsd changed meanwhile)
+    EvaluateMacStatusBarConfig(@"SpringBoard's look");   // (the end of Safe Mode comes with a new SpringBoard: what changed meanwhile is decided now)
     time_t started = 0; int pid = SpringBoardPid(&started);
     if (!pid) { SpringBoardLookIn(10); return; }   // (none running: looked for again)
     if (pid != watchedPid) {
@@ -1352,8 +1387,8 @@ static void SpringBoardLookIn(double seconds) {
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(seconds * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ SpringBoardLook(); });
 }
 static void WatchForMacStatusBarOff(void) { SpringBoardLookIn(5); }   // (the first look 5 s after the helper's start, as the 10 s check's first)
-// Screen off (SpringBoard's own com.apple.springboard.hasBlankedScreen, state 1 = blank): the 2 s check and SpringBoard's look rest, so the helper
-// does not wake every 2 s all night. The kernel file and process events stay armed (they cost nothing until something changes). Screen on: one
+// Screen off (SpringBoard's own com.apple.springboard.hasBlankedScreen, state 1 = blank): the slow check and SpringBoard's look rest, so the helper
+// does not wake all night. The kernel file and process events stay armed (they cost nothing until something changes). Screen on: one
 // look at once (the configuration, cfprefsd, and SpringBoard's look if one waited), then the check goes on.
 #include "SleepGuardDaemon.h"   // (battery drain F1: the screen-off look at powerd's assertions)
 #include "TailspinDaemon.h"      // (Keep Tailspin Off, 1.7.9: HangTracer's PDSEPrefAllowEnableTailspin kept false)
@@ -1385,7 +1420,7 @@ static void PointerRestartRequest(void) {
     if (!MSBDMPRestartNow(CFAbsoluteTimeGetCurrent(), &last)) { if (!toldAgain++) ELog(@"pointer: Restart Pointer asked again within 5 s: left"); return; }
     toldAgain = 0;
     uint64_t status = MSBDMPReadState(MSBD_MP_STATUS), process = MSBDMPReadState(MSBD_MP_PROCESS);
-    if (!MSBDMPRestartWanted(status, process)) {
+    if (!MSBDVersionAllowed(0) || !MSBDMPRestartWanted(status, process)) {   // (safe mode, an untested iPadOS: no Pointer page, so nobody of ours asks)
         ELog(@"pointer: Restart Pointer: left, the Mac pointer's words do not ask for it (status 0x%llx, process %llu)", (unsigned long long)status, (unsigned long long)process);
         return;
     }
@@ -1412,7 +1447,7 @@ static void PointerRestartRequest(void) {
 // ---- 4. MacStatusBar&Dock's two lines, the move from the old separate packages, and removal --------------------------------------------------------
 // The package shows two lines in Choicy / iCleaner Pro: MacStatusBar (everything except the Dock) and MacDock (the Dock). Settings has one switch for
 // each at the top of its page. With Choicy, Settings edits Choicy's own list itself (as mobile, recorded in LINERECORD). With iCleaner Pro only, the
-// switch is iCleaner's rename in TweakInject, which needs root: Settings writes the wanted state (lineMacStatusBar / lineMacDock) into our preferences
+// switch is iCleaner's rename in TweakInject, which needs root: Settings puts the wanted state into its place (common/Asked.h, kMSBDAskLines)
 // and posts com.besiktasliseba.lines.apply; this renames only our two loaders, only if they are our package's own regular files.
 #define OURPKG @"com.besiktasliseba.macstatusbaranddock"
 #define OURDOMAIN CFSTR("com.besiktasliseba.macstatusbaranddock")
@@ -1423,27 +1458,61 @@ static BOOL TweakFolderIsSane(void) {   // (DynamicLibraries must be the same fo
     char real[PATH_MAX], tweakdir[PATH_MAX];
     return realpath("/var/jb/Library/MobileSubstrate/DynamicLibraries", real) && realpath(TWEAKDIR, tweakdir) && strcmp(real, tweakdir) == 0;
 }
-static int LineWanted(NSString *line) {   // 1/0 as Settings asked, -1 = no request
-    CFStringRef key = (__bridge CFStringRef)[@"line" stringByAppendingString:line];
+// Up to 1.9.5.1 the wish stood in our settings, which an app may be able to write on some jailbreaks: what stands there is taken away and never acted on (a
+// Settings page of the version before, still open: its switch shows how things are).
+static void ForgetOldLines(void) {
     CFPreferencesSynchronize(OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
-    int wanted = (v && CFGetTypeID(v) == CFBooleanGetTypeID()) ? (CFBooleanGetValue(v) ? 1 : 0) : -1;
-    if (v) CFRelease(v);
-    return wanted;
+    BOOL any = NO;
+    for (NSString *key in @[@"lineMacStatusBar", @"lineMacDock", @"linesAskedAt"]) {
+        id v = CFBridgingRelease(CFPreferencesCopyValue((__bridge CFStringRef)key, OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost));
+        if (!v) continue;
+        any = YES;
+        CFPreferencesSetValue((__bridge CFStringRef)key, NULL, OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    }
+    if (!any) return;
+    CFPreferencesSynchronize(OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+    ELog(@"lines: a request in the settings (the way of the version before) is dropped");
 }
-static void ForgetLineWanted(NSString *line) {   // (done: a later spoofed post cannot replay an old request)
-    CFPreferencesSetValue((__bridge CFStringRef)[@"line" stringByAppendingString:line], NULL, OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(OURDOMAIN, CFSTR("mobile"), kCFPreferencesAnyHost);
+// Asked while a package transaction runs (Settings beside a package manager): the question stays in its place (common/Asked.h) and is looked at again every
+// 2 s until the run is over, as the engines are. A transaction that updates MacStatusBar&Dock itself ends this process, and the next one finds the question
+// there (LinesAtStart); it goes on with a fresh one only.
+static BOOL gLinesWaiting = NO, gLinesRetry = NO;   // (a request waits for the end of the transaction; the next look is set)
+static void ApplyLines(NSString *why);
+static void ApplyLinesLater(NSString *why) {
+    if (!gLinesWaiting) ELog(@"lines (%@): a package transaction is running -- looked at again once it is over", why);
+    gLinesWaiting = YES;
+    gPendingWork |= kWorkLines;
+    if (gLinesRetry) return;
+    gLinesRetry = YES;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{ @autoreleasepool { gLinesRetry = NO; ApplyLines(why); } });
+}
+static BOOL LinesWishFresh(void) {   // (looked at, not taken)
+    __block NSDictionary *d = nil;
+    AsMobile(^BOOL{ d = CFBridgingRelease(MSBDAskedReadAt(kMSBDAskedDir "/" kMSBDAskLines, getuid() ? getuid() : 501)); return YES; });
+    return MSBDAskedFresh((__bridge CFDictionaryRef)d, (double)time(NULL), kMSBDAskLinesMaxAge);
 }
 static void ApplyLines(NSString *why) {
-    StartOverIfPrefsDaemonRestarted(kWorkLines);
+    BOOL waited = gLinesWaiting, old;
+    if (DpkgBusy()) {   // (nothing is acted on now, and nothing fresh is taken: a question that comes this very moment brings its own note)
+        if (MSBDAskedWaiting(kMSBDAskLines)) {
+            if (gLinesWaiting || LinesWishFresh()) { ApplyLinesLater(why); return; }
+            (void)Asked(kMSBDAskLines, NULL, &old);   // (it was old before it had to wait: every update of the package starts this helper in the middle of a run)
+            ELog(@"lines (%@): the request is dropped (an old one)", why);
+        }
+        gPendingWork &= ~kWorkLines; gLinesWaiting = NO;
+        return;
+    }
     gPendingWork &= ~kWorkLines;
-    if (DpkgBusy()) { ELog(@"lines (%@): a package transaction is running -- nothing done", why); return; }
+    gLinesWaiting = NO;
+    ForgetOldLines();
+    NSDictionary *q = Asked(kMSBDAskLines, NULL, &old);
+    if (!q) return;   // (nothing asked: a repeated or spoofed post)
+    if (!waited && !MSBDAskedFresh((__bridge CFDictionaryRef)q, (double)time(NULL), kMSBDAskLinesMaxAge)) { ELog(@"lines (%@): the request is dropped (an old one)", why); return; }
     NSString *status = DpkgStatus();
-    if (!MSBDPackageInstalled(status, OURPKG) || ChoicyInstalled(status) || !ICleanerInstalled(status)) return;   // (with Choicy, Settings edits Choicy itself)
-    if (!TweakFolderIsSane()) { ELog(@"lines (%@): unexpected tweak folder -- nothing done", why); return; }
+    if (!MSBDPackageInstalled(status, OURPKG) || ChoicyInstalled(status) || !ICleanerInstalled(status)) { ELog(@"lines (%@): the request is dropped (not by iCleaner Pro)", why); return; }   // (with Choicy, Settings edits Choicy itself)
+    if (!TweakFolderIsSane()) { ELog(@"lines (%@): the request is dropped (unexpected tweak folder)", why); return; }
     for (NSString *line in OurLines()) {
-        int want = LineWanted(line);
+        int want = MSBDAskedLine((__bridge CFDictionaryRef)q, (__bridge CFStringRef)line);
         if (want < 0) continue;
         NSString *dylib = [NSString stringWithFormat:@TWEAKDIR "/%@.dylib", line], *disabled = [NSString stringWithFormat:@TWEAKDIR "/%@.disabled", line];
         if (want == 0 && IsRegular(dylib) && !Exists(disabled) && OwnedByPackage(OURPKG, line)) {
@@ -1453,7 +1522,62 @@ static void ApplyLines(NSString *why) {
             if (rename(disabled.fileSystemRepresentation, dylib.fileSystemRepresentation) == 0) ELog(@"lines (%@): %@ switched on", why, line);
             else ELog(@"lines (%@): %@ could not be switched on (%s)", why, line, strerror(errno));
         } else ELog(@"lines (%@): %@ already %@", why, line, want ? @"on" : @"off");
-        ForgetLineWanted(line);
+    }
+}
+// This helper starts: a request that waited for a package transaction goes on if it is fresh (resumed: this process started over itself, StartOverIf...,
+// and had waited); an older one is dropped, its switch shows how things are.
+static void LinesAtStart(BOOL resumed) {
+    ForgetOldLines();
+    if (!MSBDAskedWaiting(kMSBDAskLines)) return;
+    gLinesWaiting = resumed;
+    ApplyLines(@"Settings");
+}
+// Code with no switch in Settings that the crash guard keeps off by its list (common/CrashStep.h: a piece) comes back with the next install: that
+// version may have the repair, and nobody finds Turn Back On for something that never had a row. Only the pieces named here; what else the guard
+// turned off stays off, with its note. Its line goes from the list and from the guard's record, and the note goes when nothing else is off. As mobile.
+#ifndef PIECE_STEP_FILE   // (overridable for the Mac test, tools/test-pieceback.m)
+#define PIECE_STEP_FILE   kMSBDCCModuleStepFile
+#define PIECE_RECORD_FILE "/var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-CrashRecord.txt"   // (CrashGuard.h MSBD_GUARD_RECORD)
+#endif
+static NSString *const kPiecesBack[] = { @"batteryTimeUntilFull" };
+static NSUInteger DropLinesStarting(NSString *path, NSArray<NSString *> *starts, NSArray<NSString *> *others, BOOL *anyOther) {   // (how many went)
+    NSData *d = MobileFileData(path);
+    NSString *text = d ? [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding] : nil;
+    if (!text) return 0;
+    BOOL (^begins)(NSString *, NSArray<NSString *> *) = ^BOOL(NSString *line, NSArray<NSString *> *with) { for (NSString *w in with) if ([line hasPrefix:w]) return YES; return NO; };
+    NSMutableArray<NSString *> *keep = [NSMutableArray array]; NSUInteger gone = 0;
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        if (begins(line, starts)) { gone++; continue; }
+        if (begins(line, others)) *anyOther = YES;
+        [keep addObject:line];
+    }
+    return gone && AsMobile(^BOOL{ return [[keep componentsJoinedByString:@"\n"] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:NULL]; }) ? gone : 0;
+}
+// The record's lines that name it: "part <piece> ..." and, from a version where it was a switch (1.9.5 and before), "switch", "feature" or "earlier
+// <domain> <piece> ...": its row is gone, so no note tells anyone to turn it back on. The note goes only when the record names nothing else -- the
+// "earlier" lines count: they are the only place that says which switches an earlier step turned off (CrashGuard.h MSBDGuardKeepEarlier).
+static void PiecesBackAtInstall(void) {
+    for (size_t i = 0; i < sizeof kPiecesBack / sizeof kPiecesBack[0]; i++) {
+        NSString *piece = kPiecesBack[i]; BOOL off = NO, told = NO;
+        NSString *asSwitch = [NSString stringWithFormat:@"com.besiktasliseba.macstatusbar %@ ", piece];
+        BOOL listed = DropLinesStarting(@PIECE_STEP_FILE, @[[NSString stringWithFormat:@"skip %@ ", piece]], @[@"skip "], &off) > 0;
+        BOOL named = DropLinesStarting(@PIECE_RECORD_FILE, @[[NSString stringWithFormat:@"part %@ ", piece], [@"feature " stringByAppendingString:asSwitch], [@"switch " stringByAppendingString:asSwitch], [@"earlier " stringByAppendingString:asSwitch]],
+                                       @[@"part ", @"feature ", @"switch ", @"earlier ", @"earlieron "], &told) > 0;
+        if (!listed && !named) continue;
+        ELog(@"install: %@, off after a crash of the version before, is tried again", piece);
+        if (off) continue;   // (something else is still off by that list)
+        if (listed) AsMobile(^BOOL{ return unlink(PIECE_STEP_FILE) == 0; });
+        if (told) continue;  // (a switch the guard set: its note explains it)
+        CFStringRef domain = CFSTR(MSBD_GATE_DOMAIN);
+        CFPreferencesSynchronize(domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+        CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("crashGuardAction"), domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+        int action = 0;
+        if (v && CFGetTypeID(v) == CFNumberGetTypeID()) CFNumberGetValue(v, kCFNumberIntType, &action);
+        if (v) CFRelease(v);
+        if (action != 1 && action != 4) continue;   // (1: switches turned off, CrashStep.h MSBD_GUARD_ACTION_FEATURE 4: the same; another note is about more)
+        CFPreferencesSetValue(CFSTR("crashGuardAction"), NULL, domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+        CFPreferencesSynchronize(domain, CFSTR("mobile"), kCFPreferencesAnyHost);
+        AsMobile(^BOOL{ return unlink(PIECE_RECORD_FILE) == 0; });   // (it names nothing now: left there, Report a Problem still told of a feature turned off, for 7 days)
     }
 }
 // After every install or upgrade of our package: a line switched off in iCleaner Pro stays off (dpkg has just written a fresh <Line>.dylib next to the
@@ -1911,7 +2035,7 @@ static void Uninstall(void) {
     GiveBackOptPerf(@"removal");
     ForgetPrewarmPrefs(@"removal");
     InstallPartOut(@"removal");
-    AsMobile(^BOOL{ for (NSString *k in @[@kMSBDAskSSH, @kMSBDAskEject, @kMSBDAskInstall, @kMSBDAskIClean, @kMSBDAskWebApp]) unlink([@kMSBDAskedDir "/" stringByAppendingString:k].fileSystemRepresentation); unlink(kMSBDAskedTaking); return rmdir(kMSBDAskedDir) == 0; });   // (questions nobody will answer)
+    AsMobile(^BOOL{ for (NSString *k in @[@kMSBDAskSSH, @kMSBDAskEject, @kMSBDAskInstall, @kMSBDAskIClean, @kMSBDAskWebApp, @kMSBDAskLines]) unlink([@kMSBDAskedDir "/" stringByAppendingString:k].fileSystemRepresentation); unlink(kMSBDAskedTaking); return rmdir(kMSBDAskedDir) == 0; });   // (questions nobody will answer)
     TGGiveBack(@"removal");   // (Keep Tailspin Off: our false in com.apple.da taken away, TailspinDaemon.h)
     NSString *status = DpkgStatus();
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) {
@@ -2420,6 +2544,10 @@ static void WebAppRequest(NSString *why);
 static void LinksWatch(void);
 static BOOL gLinksLook = NO;   // (a look at Reynard asked for while the tool ran)
 static void LinksLookIn(double seconds);
+// (1.9.5.2) The start check is due: a request lay there at the helper's start and the tool runs for it. It comes once, when no request waits any more:
+// it was skipped, and a web engine that an update brings was fetched only at the helper's next start or by a tap.
+static BOOL gWebAppStartDue = NO;
+static void WebAppStartCheck(void);
 // (356, RC 2; the RC 1 pass on 16.7.7, 316 D2/D3) This daemon is an adaptive launchd job (its plist names no ProcessType: launchctl print says
 // "spawn type = adaptive (6)", base priority 4). A child it starts with no process type runs every thread at QoS background: measured on
 // 16.7.7 from a launchd job of that type, QoS 9 on the child's main thread and on its queues; started as a standard daemon,
@@ -2455,7 +2583,7 @@ static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {
         int status = 0; pid_t w;
         do { w = waitpid(pid, &status, 0); } while (w < 0 && errno == EINTR);
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (w == pid && WIFSIGNALED(status)) ELog(@"webapp: the tool's process %d ended by signal %d", (int)pid, WTERMSIG(status));
+            if (w == pid && WIFSIGNALED(status)) { ELog(@"webapp: the tool's process %d ended by signal %d", (int)pid, WTERMSIG(status)); gLinksLook = YES; }   // (it may have been turning Open Links in Reynard on or off: finished)
             gWebAppBusy = 0;
             while (gWebAppWaiting.count && !gWebAppBusy) {
                 NSArray<NSString *> *next = gWebAppWaiting.firstObject;
@@ -2464,6 +2592,7 @@ static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {
                 if (!WebAppSpawn(next, &err)) { ELog(@"webapp: the tool could not start (%s)", strerror(err)); WebAppWriteAnswer(next[1], @"error: The web app tool of MacStatusBar&Dock is missing. Reinstall it."); }
                 else ELog(@"webapp: %@ (waited) handed to the tool", next[2]);
             }
+            if (gWebAppStartDue && !gWebAppBusy) { gWebAppStartDue = NO; WebAppStartCheck(); }
             LinksWatch();   // (the run may have turned Open Links in Reynard on or off)
             if (gLinksLook && !gWebAppBusy) LinksLookIn(0);
         });
@@ -2542,7 +2671,7 @@ static void LinksLook(void) { @autoreleasepool {
     int err = 0;
     if (!WebAppSpawn(@[@"links", @"look"], &err)) { ELog(@"links: the tool could not start (%s)", strerror(err)); return; }
     ELog(@"links: Reynard changed: the tool looks");
-    if (MSBDRLIsOn(rec)) LinksLookIn(kMSBDReynardLinksGoneAfter + 5.0);   // (gone, or not taken: looked at once more; nothing to do then in every other case)
+    LinksLookIn(kMSBDReynardLinksGoneAfter + 5.0);   // (gone, not taken, or turned off and not finished: looked at once more; nothing to do then in every other case)
 } }
 // One look at a time.
 static void LinksLookIn(double seconds) {
@@ -2613,7 +2742,7 @@ int main(int argc, char **argv) {
         if (argc > 1 && strcmp(argv[1], "--defaults-check") == 0) { DefaultsCheck(argc > 2 ? argv[2] : NULL); return 0; }   // (postinst, after the welcome check)
         if (argc > 1 && strcmp(argv[1], "--freeze-defaults") == 0) { FreezeOldDefaults(); return 0; }   // (postinst, after the migration)
         if (argc > 1 && strcmp(argv[1], "--migrate") == 0) { Migrate(); return 0; }                      // (postinst, once: from the old separate packages)
-        if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; AsidOldAnswerGone(); ClearOldLooksSwitchOff(); KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
+        if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; PiecesBackAtInstall(); AsidOldAnswerGone(); ClearOldLooksSwitchOff(); KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
         if (argc > 1 && strcmp(argv[1], "--uninstall") == 0) { Uninstall(); return 0; }                    // (prerm, on removal only)
         if (argc > 1 && strcmp(argv[1], "--giveback-styles") == 0) { GiveBackStylesForDowngrade(argc > 2 ? argv[2] : NULL); return 0; }   // (prerm, a downgrade to a version before 1.8.0)
         if (argc > 1 && strcmp(argv[1], "--install-anyway-out") == 0) { InstallPartOut(@"a downgrade"); return 0; }   // (prerm, a downgrade to a version before 1.9.4)
@@ -2649,17 +2778,17 @@ int main(int argc, char **argv) {
         notify_register_dispatch(MSBD_ASID_REQ_NOTE, &t10, dispatch_get_main_queue(), ^(int t) { AsidRequest(); });
 #endif
         notify_register_dispatch("com.besiktasliseba.msb.engines.apply", &t3, dispatch_get_main_queue(), ^(int t) {
-            static CFAbsoluteTime last = 0; static BOOL pending = NO;
+            static double last = 0; static BOOL pending = NO;
             gPendingWork |= kWorkEngines;
             Debounced(&last, &pending, ^{ @autoreleasepool { ApplyEngines(@"request"); } });
         });
         notify_register_dispatch("com.besiktasliseba.lines.apply", &t5, dispatch_get_main_queue(), ^(int t) {
-            static CFAbsoluteTime last = 0; static BOOL pending = NO;
+            static double last = 0; static BOOL pending = NO;
             gPendingWork |= kWorkLines;
             Debounced(&last, &pending, ^{ @autoreleasepool { ApplyLines(@"Settings"); } });
         });
         ApplyEngines(resume && strstr(resume, "engines") ? @"request" : @"daemon start");   // (waits by itself while a package transaction is running)
-        if (resume && strstr(resume, "lines")) ApplyLines(@"Settings");
+        LinesAtStart(resume && strstr(resume, "lines"));
         if (resume && strstr(resume, "ssh")) SSHRequest();
         if (resume && strstr(resume, "eject")) EjectRequest(@"Finder (after starting over)");
         if (resume && strstr(resume, "install")) InstallAnywayRequest(@"Finder (after starting over)");
@@ -2676,7 +2805,7 @@ int main(int argc, char **argv) {
 #endif
         int t8;   // (section 7: every row of the tweak posts this note; the charge rows among them)
         notify_register_dispatch(MSBD_CHARGE_PREFS_CHANGED, &t8, dispatch_get_main_queue(), ^(int t) {
-            static CFAbsoluteTime last = 0; static BOOL pending = NO;
+            static double last = 0; static BOOL pending = NO;
             Debounced(&last, &pending, ^{ @autoreleasepool { ChargeJobKick(@"settings"); } });
         });
         ChargeJobKick(@"daemon start");   // (a job that ended while this helper was away, a setting made then: started)
@@ -2685,7 +2814,7 @@ int main(int argc, char **argv) {
         EjectRequest(@"daemon start");   // (a request left while the helper was not running -- an install's restart: answered now, Finder may still wait)
 #if MSBD_WEBAPPS_SHIPPED
         WebAppRequest(@"daemon start");   // (the same for a web app request; then the record's check, after it in the tool's lock)
-        if (!gWebAppBusy) WebAppStartCheck();
+        if (!gWebAppBusy) WebAppStartCheck(); else gWebAppStartDue = YES;   // (the tool runs for that request: the check comes when it is done)
         LinksWatch();
         LinksLookIn(gWebAppBusy ? 5.0 : 2.0);   // (Reynard updated, or a run cut short, while this helper was away)
 #endif

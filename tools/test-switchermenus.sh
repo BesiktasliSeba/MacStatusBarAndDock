@@ -133,6 +133,7 @@ if [ -z "${MSB_NOMTF:-}" ]; then
     mtf "the close at the top of the open, before its refusals" ms 's/(    DM_FEATURE_MARK\("mac-switcher"\);\n)/$1    (void)DMCloseMenusForSwitcher(\@"the Mac Switcher");\n/'
     mtf "the close after the view shows" ms 's/    BOOL menuOut = DMCloseMenusForSwitcher\(\@"the Mac Switcher"\);\n/    BOOL menuOut = NO;\n/; s/(    DMMSWFocus\(YES\);\n)/$1    menuOut = DMCloseMenusForSwitcher(\@"the Mac Switcher");\n/'
     mtf "the picture kept with a menu open" ms 's/noPicture = stripOut \|\| menuOut \|\| liftMenu;/noPicture = stripOut || liftMenu;/'
+    mtf "a plain picture of the screen, the view in it, kept where there is none without the view (607)" ms 's/gMSWOpenShot = DMMSWScreenWithoutView\(\);/gMSWOpenShot = DMMSWScreenWithoutView() ?: [DMMSWScreen() snapshotViewAfterScreenUpdates:NO];/'
     mtf "the lift picture kept with a menu open" ms 's/BOOL lift = !noPicture && liftable;/BOOL lift = !stripOut \&\& liftable;/'
     mtf "the open not reading the mark on the gesture's picture" ms 's/BOOL liftMenu = liftable && gMSWLiftPicMenu;/BOOL liftMenu = NO;/'
     mtf "the marked gesture's picture refused, the screen now taken" ms 's/BOOL noPicture = stripOut \|\| menuOut \|\| liftMenu;/BOOL noPicture = stripOut || menuOut;/; s/BOOL lift = !noPicture && liftable;/BOOL lift = !noPicture \&\& !liftMenu \&\& liftable;/'

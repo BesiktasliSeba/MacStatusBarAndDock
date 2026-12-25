@@ -6,6 +6,7 @@
 // MSPNamesOne: whether the text names an Actions row (then the Actions come before Apple's results, MacSpotlightMove.h MSPPlaceOurs).
 #pragma once
 #import <Foundation/Foundation.h>
+#include "../common/ShownWords.h"   // (MSBDTypedFinds: a script without spaces)
 
 static NSString *MSPFold(NSString *s) {
     return [[s ?: @"" stringByFoldingWithOptions:NSCaseInsensitiveSearch | NSDiacriticInsensitiveSearch | NSWidthInsensitiveSearch locale:nil] lowercaseString];
@@ -19,17 +20,17 @@ static NSArray<NSString *> *MSPWords(NSString *folded) {
 static int MSPScore(NSString *query, NSString *title, NSString *keywords) {
     NSString *q = [MSPFold(query) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     NSArray<NSString *> *qw = MSPWords(q);
-    if (q.length < 2 || !qw.count) return 0;
+    if ((q.length < 2 && !MSBDAWSpaceless(q)) || !qw.count) return 0;   // (one Chinese character is a word)
     NSString *t = MSPFold(title);
     NSArray<NSString *> *tw = MSPWords(t);
     NSArray<NSString *> *all = [tw arrayByAddingObjectsFromArray:MSPWords(MSPFold(keywords))];
     for (NSString *w in qw) {
         BOOL found = NO;
-        for (NSString *c in all) if ([c hasPrefix:w]) { found = YES; break; }
+        for (NSString *c in all) if (MSBDTypedFinds(c, w)) { found = YES; break; }
         if (!found) return 0;
     }
     if ([t hasPrefix:q]) return 3;
-    for (NSString *c in tw) if ([c hasPrefix:qw[0]]) return 2;
+    for (NSString *c in tw) if (MSBDTypedFinds(c, qw[0])) return 2;
     return 1;
 }
 // The rows (dictionaries with "t" title, "k" keywords; "m" the words matched instead of the title, when the title names something the row is

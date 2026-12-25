@@ -97,7 +97,7 @@ PLIST
     # the prewarm scheduler (dasd) likewise keeps whatever it loaded at start, and a respring does not restart it: it is stopped at the end of this
     # step when it does not have the prewarm block just installed, so the block loads (or updates) without a reboot. The part's own crash-loop
     # switch-off is cleared, so a dasd started again starts it fresh. launchd starts dasd again at once.
-    rm -f /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockOff.txt /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockStarts.txt
+    rm -f /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockOff.txt /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockStarts.txt /var/jb/var/mobile/Library/Preferences/MacStatusBarAndDock-PrewarmBlockAgain.txt
     # the quit set's file for dasd (common/PrewarmQuitSet.h): SpringBoard writes it only once it starts with this version, which can be long after
     # this (a respring left for later), so on the first update to a version that has it, it starts as the set SpringBoard keeps -- cfprefsd's file
     # of it has the same contents (the set under quitSet), which dasd reads as well. Since 1.7.1 the file is also the block's switch, so it is made

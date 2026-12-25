@@ -119,9 +119,10 @@ sites() {   # $1 StatusBar.x, $2 quiet: the number of site checks that fail
   # 1.8.9.5: Finder.h and NativeWindow.h keep 1.8.9.4's other lines,
   # so these are the pins of the GitHub #22 change alone; then one comment's text in Finder.h (the Downloads stack's Open in Finder note, its
   # internal label taken out before the release): no code changed
+  # 1.9.5.2: the thirteenth makeKeyWindow gives the keyboard back to a window of ours as the Lock Screen goes (kMSBDLockKeysBack), as a tap in its field
   if [ ! -e ../statusbar/NativeWindow.h ] && [ ! -e ../statusbar/Finder.h ] && [ -f ../statusbar/MSBDNativeWindowFinder.m ] \
      && ! grep -q 'makeKeyAndVisible' ../statusbar/MSBDNativeWindowFinder.m \
-     && [ "$(grep -c 'makeKeyWindow' ../statusbar/MSBDNativeWindowFinder.m)" = 12 ] \
+     && [ "$(grep -c 'makeKeyWindow' ../statusbar/MSBDNativeWindowFinder.m)" = 13 ] \
      && grep -qF 'CGFloat want = gNativeActive ? DMNativeFrontLevel() : kNWBackLevel;' ../statusbar/MSBDNativeWindowFinder.m \
      && [ "$(shasum < ../statusbar/KeyboardBehind.h | cut -c1-16)" = 38db8b74b23dde3c ]; then ok "NativeWindow.h, Finder.h, KeyboardBehind.h as in 1.8.7.8..1.8.9.5 (no focus, key window or MSBNativeLayer level change)"
   else no "NativeWindow.h, Finder.h or KeyboardBehind.h changed"; fi

@@ -54,6 +54,8 @@ static BOOL DMSMKeySetRemove(NSMutableSet<NSString *> *set, NSString *key) __att
 #import "MSBDCrashReporter.h"
 #import "MSBDDisplayRegistry.h"
 #import "MSBDInputRouter.h"
+#import "MSBDTilePlace.h"
+#import "MSBDGenie.h"
 #import "../common/VersionGate.h"
 #import "../common/WelcomeRule.h"
 #import "../common/CrashGuard.h"
@@ -1760,7 +1762,11 @@ static char kMWDownKey, kMWWatchedKey, kMWOffsetKey;
         UIScreen *scr = DMSnapScreenOf(win);
         CGRect w = [win.superview convertRect:win.frame toCoordinateSpace:scr.coordinateSpace];
         CGRect s = DMSnapEngineWindow(win, w, MSBDSnapRight | MSBDSnapBottom);
-        if (!CGRectEqualToRect(s, w)) { win.frame = [win.superview convertRect:s fromCoordinateSpace:scr.coordinateSpace]; DMMWKeepStepRecord(win); }
+        if (!CGRectEqualToRect(s, w)) {   // (572, FB05 part A: it settles there as a moved window does, DMSnapMoveEngineTo -- it jumped up to 10 pt)
+            CGRect to = [win.superview convertRect:s fromCoordinateSpace:scr.coordinateSpace];
+            MSBAnimate(0.36, 0, 1.0, UIViewAnimationOptionBeginFromCurrentState | UIViewAnimationOptionAllowUserInteraction, ^{ win.frame = to; [win layoutIfNeeded]; }, nil);
+            DMMWKeepStepRecord(win);
+        }
     }
     if (dv && g.state != UIGestureRecognizerStateChanged) objc_setAssociatedObject(g, &kMWOffsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 }
@@ -1797,7 +1803,7 @@ static char kMWDownKey, kMWWatchedKey, kMWOffsetKey;
     if (g.state != UIGestureRecognizerStateChanged && g.state != UIGestureRecognizerStateBegan) objc_setAssociatedObject(g, &kMWOffsetKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // (the Recent Windows Strip, 1.8.8.4: over its cards it steps aside at once, at its edge it opens a slot; let go there, the window goes in -- its
     //  snap, Behind the Dock, the title bar's record and MilkyWay's kept place left alone: it comes back where it was before the drag)
-    if (DMRStripWindowDrag(win, g, g.state)) return;
+    if (DMRStripWindowDrag(win, g, g.state) || MSBDTileDrag(win, g, g.state, MSBD_TILE_NOWHERE, CGRectNull)) return;   // (572: or let go at the screen's edge)
     if (g.state == UIGestureRecognizerStateEnded) DMSnapMoveEndedV(win, [g velocityInView:win.superview]);   // (1.7.3 item 3: let go, it lines up with what is near -- at the drag's speed, 1.8.9.7)
     else DMTitleRecordHandEnded(win, g.state);   // (a move by hand cut short: moved all the same, review 1.8.3 L2)
     if (g.state == UIGestureRecognizerStateCancelled) DMBehindDockMoveEnded(win);   // (... and left behind the Dock or not, as one let go: 1.8.7.5)
@@ -1826,7 +1832,7 @@ static void DMRestyleWindowButtons(AXWindowView *w) {
     // Like a macOS window: no app name in the title bar, and a darker title bar (light or dark with the system appearance).
     // macOS-style rounded corners on all four sides (the bottom used to be square), and a hairline edge for definition.
     BOOL darkStyle = DMSystemInterfaceStyle() == UIUserInterfaceStyleDark;
-    w.clipsToBounds = YES;
+    if (!MSBDGenieFlies(w)) w.clipsToBounds = YES;   // (not cut off on its way into the Dock)
     w.layer.cornerRadius = kMilkyWayCorner;
     w.layer.cornerCurve = kCACornerCurveContinuous;
     w.layer.borderWidth = 0.5;
@@ -2172,6 +2178,7 @@ static void DMOpenWindowMenu(UIButton *btn) {
         return;
     }
     BOOL enabled = (DMActiveEngine() != DMEngineNone || DMSMEngine()) && DMActiveApp() != nil && !otherBar;
+    if (enabled && DMBarFrontTVFills(DMExternalScreenOf(btn))) enabled = NO;   // (Zetsu: its windows are the iPad's -- a layout would take the app off that display)
     // (B69 review: such a bar names another app than the active one -- Finder on a display with no window, the other engines' TV app --, so the rows
     //  about the active app's own windows are not offered there either, as with no app: Move to Other Display, Bring All to Front, the list of its
     //  windows. Send All to Back, the swaps and the switches are the desktop's, as before)
@@ -2357,7 +2364,7 @@ static char kLightsInwardKey;
     [objc_getAssociatedObject(self, kLightGroupKey) apply];
 }
 
-- (void)tapped:(DMLightCell *)cell { DMBarFrontLightTap(cell.tag, self.barKey); }   // (no key: DMLightAction, the active window's, as before)
+- (void)tapped:(DMLightCell *)cell { if (!DMBarFrontTVLight(DMExternalScreenOf(self), cell.tag)) DMBarFrontLightTap(cell.tag, self.barKey); }   // (no key: DMLightAction, the active window's, as before)
 @end
 
 @interface _UIStatusBarForegroundView : UIView
@@ -3227,8 +3234,24 @@ __attribute__((noinline)) static BOOL DMWindowPinHasVisibleStageOnEngine(void) {
     return NO;
 }
 
+// The windows hidden below for a pinned one over a full-screen app come back with the last pin (660): with nothing pinned any more nobody looked at them again,
+// and they stayed invisible -- also at the Home Screen and after Bring All to Front -- until another window was pinned or their app was opened anew.
+static BOOL gPinHidFS;   // (some window has kPinHiddenFSKey)
+__attribute__((noinline)) static void DMWindowPinShowHidden(void) {
+    if (!gPinHidFS) return;
+    gPinHidFS = NO;
+    int n = 0;
+    for (UIView *st in DMAerialStagesAll()) {
+        if (![objc_getAssociatedObject(st, kPinHiddenFSKey) boolValue]) continue;
+        objc_setAssociatedObject(st, kPinHiddenFSKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if ([objc_getAssociatedObject(st, kMSWAwayKey) boolValue] || [objc_getAssociatedObject(st, kStageClosingKey) boolValue] || DMStageMinimized(st)) continue;   // (another desktop's comes with its desktop; one put away or closing meanwhile stays so)
+        st.hidden = NO; n++;
+    }
+    DMLog([NSString stringWithFormat:@"[pin] nothing is pinned any more: %d window(s) hidden behind the full-screen app are back", n]);
+}
 __attribute__((noinline)) static void DMWindowPinKeepStagesOnTop(void) {
-    if (!MSBD_PIN_WINDOW_SHIPPED || gWindowPinSyncing || !gWindowPinLoaded || DMWindowPinSkipped() || gWindowPinState.count == 0 || DMSMEngine()) return;
+    if (!MSBD_PIN_WINDOW_SHIPPED || gWindowPinSyncing || !gWindowPinLoaded || DMSMEngine()) return;
+    if (DMWindowPinSkipped() || gWindowPinState.count == 0) { DMWindowPinShowHidden(); return; }
     if (DMActiveEngine() == DMEngineZetsu) { DMZetsuApplyLevels(); return; }
     gWindowPinSyncing = YES;
     NSArray<UIView *> *stages = DMAerialStages();
@@ -3246,7 +3269,7 @@ __attribute__((noinline)) static void DMWindowPinKeepStagesOnTop(void) {
             [pinnedViews addObject:st];
         } else if (fsHideUnpinned && gWindowPinState.count > 0 && DMWindowPinHasVisibleStageOnEngine()) {
             if (!st.hidden) {
-                st.hidden = YES;
+                st.hidden = YES; gPinHidFS = YES;
                 objc_setAssociatedObject(st, kPinHiddenFSKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             }
         } else if ([objc_getAssociatedObject(st, kPinHiddenFSKey) boolValue]) {

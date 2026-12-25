@@ -20,6 +20,7 @@
 #pragma clang diagnostic pop
 #import "../../common/NativeEmbed.h"
 #import "../../common/OtherTweaks.h"
+#import "../../common/AppleWords.h"   // (the Home Screen page's name on an iPad that is not in English)
 #import "../../common/General18Group.h"
 #import "../../common/MainListRows.h"   // (where the row goes, from the main list read once -- never the row Settings fills in on its own queue: 1.7.9)
 #include <stdatomic.h>
@@ -147,12 +148,23 @@ static NSArray *DMHomeScreenHidden(UIViewController *list) {
     if (![NSStringFromClass([list class]) isEqualToString:@"DBSHomeScreenPadListController"] || !MSBDMacDockActive()) return nil;
     return @[@"SHOW_APP_LIBRARY", @"ALLOW_RECENTS", @"MULTITASKING_DOCK"];   // (the rows first, then their group)
 }
+// Its name without the Dock (common/AppleWords.h): by its English end, or on iPadOS 15 in another language Apple's own word for the Home Screen, from
+// the page's own table. nil: it stays as it is.
+static NSString *DMHomeScreenName(NSString *shown) {
+    static NSString *home; static NSInteger major;
+    if (!major) {
+        major = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion;
+        if (major == 15) home = [[NSBundle bundleWithPath:@"/System/Library/PrivateFrameworks/Settings/DisplayAndBrightnessSettings.framework"] localizedStringForKey:@"HOME_SCREEN" value:@"" table:@"HomeScreenBase"];
+        if ([home isEqualToString:@"HOME_SCREEN"]) home = nil;   // (no such row in the table)
+    }
+    return MSBDAWHomeScreenName(shown, major, home);
+}
 static void DMRenameHomeScreenRow(PSListController *list) {
     if (!MSBDMacDockActive()) return;
     PSSpecifier *sp = MSBDMLRowFor(list, [list specifiers], @"HOME_SCREEN_DOCK", NO);   // (the main list read once, never the row Settings fills in: MainListRows.h)
-    NSString *name = sp ? [sp valueForKey:@"name"] : nil;
-    if (![name isKindOfClass:[NSString class]] || ![name hasSuffix:@" & Dock"]) return;   // (iPadOS 16's name has no Dock in it)
-    [sp setValue:[name substringToIndex:name.length - 7] forKey:@"name"];
+    NSString *name = sp ? DMHomeScreenName([sp valueForKey:@"name"]) : nil;
+    if (!name) return;   // (iPadOS 16's name has no Dock in it)
+    [sp setValue:name forKey:@"name"];
     SEL r = NSSelectorFromString(@"reloadSpecifier:");
     if ([list respondsToSelector:r]) ((void (*)(id, SEL, id))objc_msgSend)(list, r, sp);
 }
@@ -162,8 +174,8 @@ static void DMRenameHomeScreenRow(PSListController *list) {
     NSArray *h = DMHomeScreenHidden((UIViewController *)self);
     if (h.count) {
         MSNEHideRows((UIViewController *)self, h);
-        NSString *t = self.title;
-        if ([t hasSuffix:@" & Dock"]) self.title = [t substringToIndex:t.length - 7];
+        NSString *t = DMHomeScreenName(self.title);
+        if (t) self.title = t;
     }
 }
 - (void)reloadSpecifiers {

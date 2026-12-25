@@ -8,7 +8,7 @@ S="$T/statusbar/MSBDStageManager.x"; K="$T/statusbar/KeyboardDock.h"
 hook() { awk -v h="$2" 'index($0, h) == 1 { f = 1 } f { print } f && /^}/ { exit }' "$1"; }
 run() {   # $1 MSBDStageManager.x, $2 KeyboardDock.h, $3 work dir, $4 quiet
   mkdir -p "$3"; cp "$2" "$3/KeyboardDock.h"
-  awk '/^static NSHashTable \*gSMSwitcherKBVCs;/ { print; p = 1; next } /^static void DMSMSyncKeyboardDockLevel\(void\) \{/ { s = 1 } p && /^%hook SBFullScreenContinuousExposeSwitcherModifier/ { exit }
+  awk '/^static NSHashTable \*gSMSwitcherKBVCs;/ { print; p = 1; next } /^static void DMSMSyncKeyboardDockLevel\(void\) \{/ { s = 1 } p && (/^%hook SBFullScreenContinuousExposeSwitcherModifier/ || /^\/\/ iPadOS.s own home bar in full screen/) { exit }
        p && !s { print } s && /^}/ { s = 0 }' "$1" > "$3/kbdrag-real.inc"
   { hook "$1" '- (void)_keyboardWillShow:(id)n {' | sed 's/%orig;/[self orig_show:n];/'
     hook "$1" '- (void)_keyboardWillHide:(id)n {' | sed 's/%orig;/[self orig_hide:n];/'

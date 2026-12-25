@@ -36,6 +36,7 @@
 #include <string.h>
 #include <limits.h>
 #include "WebEngineAge.h"
+#include "ShownWords.h"   // (MSBDShownHelperText)
 
 // ---- the pin (Reynard's official release; the fork's tools/sitemode/engine.lock) --------------------------------------------------------------
 #define kMSBDWebEngineTag           "0.26.0"
@@ -499,10 +500,19 @@ static inline NSString *MSBDWebEngineStateLine(NSDictionary *s, BOOL *working) {
         case MSBDWebEngineVerifying: if (working) *working = YES; return @"Checking the web engine…";
         case MSBDWebEngineUnpacking: if (working) *working = YES; return @"Setting up the web engine…";
         case MSBDWebEngineReady: return [s[@"source"] isEqual:@"reynard"] ? @"Copied from the Reynard app on this iPad" : @"Downloaded";
-        case MSBDWebEngineFailed: return [s[@"error"] length] ? s[@"error"] : @"The web engine could not be set up.";
+        case MSBDWebEngineFailed: return [s[@"error"] length] ? MSBDShownHelperText(s[@"error"]) : @"The web engine could not be set up.";
         case MSBDWebEngineAbsent: break;
     }
     return [NSString stringWithFormat:@"Downloads once with the first web app (about %lld MB)", (kMSBDWebEngineSize + 500000) / 1000000];   // (the pin's size: 323)
+}
+// 514b: a failure's reason is a sentence or two, too long for Settings' Web Engine row (iPadOS cut it off: "The web engine can't be downl..."). The
+// row says only that the engine is not there, the text below it says why; nil: no failure. The progress is short in the row (its percentage was cut
+// off, and the row's title names the web engine).
+static inline NSString *MSBDWebEngineFailure(NSDictionary *s) {
+    return s && MSBDWebEnginePhaseFrom(s[@"phase"]) == MSBDWebEngineFailed ? MSBDWebEngineStateLine(s, NULL) : nil;
+}
+static inline NSString *MSBDWebEngineRowValue(NSDictionary *s) {
+    return MSBDWebEngineFailure(s) ? @"Not downloaded" : [MSBDWebEngineStateLine(s, NULL) stringByReplacingOccurrencesOfString:@" the web engine…" withString:@"…"];
 }
 // Settings > Web Apps, the Web Engine group's footer (370, KT 18 Dec: one size per state, never both in one text; nothing about copying from the
 // Reynard app). The engine on the iPad (the row above says it is there): the room it uses. Not on the iPad yet: the download, with the first web app
@@ -511,6 +521,9 @@ static inline NSString *MSBDWebEngineFooter(NSDictionary *s, NSUInteger appCount
     if ((s ? MSBDWebEnginePhaseFrom(s[@"phase"]) : MSBDWebEngineAbsent) == MSBDWebEngineReady)
         return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag "). It uses about %lld MB on this iPad. "
                 "Deleting your last web app removes it.", (kMSBDWebEngineUnpackedBytes + 500000) / 1000000];
+    // (a failure: its reason; it may name sizes of its own, so none beside them)
+    NSString *why = MSBDWebEngineFailure(s);
+    if (why) return [why stringByAppendingString:@"\n\nWeb apps run on the engine of the Reynard browser (version " kMSBDWebEngineTag ")."];
     if (!appCount)
         return [NSString stringWithFormat:@"Web apps run on the engine of the Reynard browser. It downloads once with your first web app (about %lld MB).",
                 (kMSBDWebEngineSize + 500000) / 1000000];
@@ -566,7 +579,7 @@ static inline NSString *MSBDWebEngineOpenMessage(NSString *appName, BOOL engineR
 static inline NSString *MSBDWebAppUpdateMessage(NSString *appName, NSString *answer, double waited) {   // (answer: the tool's, nil until it is there)
     NSString *name = appName.length ? appName : @"Web App";
     if ([answer hasPrefix:@"ok"]) return [NSString stringWithFormat:@"“%@” is up to date now. Open it again.", name];
-    if ([answer hasPrefix:@"error: "]) return [answer substringFromIndex:7];
+    if ([answer hasPrefix:@"error: "]) return MSBDShownHelperText([answer substringFromIndex:7]);
     if (waited > 120) return @"MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps.";
     return [NSString stringWithFormat:@"“%@” is being updated for this version of MacStatusBar&Dock. Its sign-ins are kept.", name];
 }

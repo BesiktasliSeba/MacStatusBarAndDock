@@ -5,8 +5,8 @@
 //  - Choicy: the line's name in Choicy's global "denied tweaks" list (and, if SpringBoard has its own Choicy configuration in force, in that list
 //    too). Written here, as mobile, the same way Choicy's own Settings page writes it, then Choicy is told to reload. Every change is recorded in
 //    MacStatusBar-LineChanges.plist, so removing the package can take exactly our entries out again.
-//  - iCleaner Pro only: iCleaner renames <line>.dylib to <line>.disabled in TweakInject, which needs root. The wanted state is written to our
-//    preferences and the root helper (sshtoggled) is asked to rename; it re-reads the wish itself and only ever renames our own two loaders.
+//  - iCleaner Pro only: iCleaner renames <line>.dylib to <line>.disabled in TweakInject, which needs root. The wanted state is put into the
+//    request folder (Asked.h) and the root helper (sshtoggled) is asked to rename; it takes the wish from there itself and only ever renames our own two loaders.
 // The switch shows the real state (read from Choicy / TweakInject every time), so a change made in Choicy or iCleaner itself shows here too.
 // Switching MacStatusBar off: the root helper notices at once and gives the window engines their own settings back; one respring finishes it.
 #import <UIKit/UIKit.h>
@@ -18,6 +18,7 @@
 #import "VersionGate.h"
 #import "CrashGuard.h"
 #import "CrashExplain.h"
+#include "Asked.h"
 
 #define MSBD_TWEAKDIR @"/var/jb/usr/lib/TweakInject"
 #define MSBD_CHOICY @"/var/jb/var/mobile/Library/Preferences/com.opa334.choicyprefs.plist"
@@ -105,6 +106,19 @@ static void MSBDRespring(void) { MSBDRespringNow(); }
 // A line as its switch names it, for the alerts below: the Dock's switch is "Mac-Style Dock" (as "Mac-Style Banners"). "MacDock" is the line's
 // name (its library, as Choicy and iCleaner Pro list it) and another tweak's name too: never in a text the user reads (1.8.3.1).
 static inline NSString *MSBDLineTitle(NSString *line) { return [line isEqualToString:@"MacDock"] ? @"Mac-Style Dock" : line; }
+// iCleaner Pro's way: the root helper is asked (common/Asked.h). One that still waits there (a package run) and is fresh goes along, so that both switches
+// count. With its time: the helper carries out a fresh request also when nobody heard the note, while our own update has it unloaded (sshtoggled LinesAtStart).
+static BOOL MSBDAskLine(NSString *line, BOOL on) {
+	double now = (double)time(NULL);
+	NSDictionary *before = MSBDAskedWaiting(kMSBDAskLines) ? CFBridgingRelease(MSBDAskedReadAt(kMSBDAskedDir "/" kMSBDAskLines, getuid())) : nil;
+	NSMutableDictionary *q = [NSMutableDictionary dictionary];
+	if (MSBDAskedFresh((__bridge CFDictionaryRef)before, now, kMSBDAskLinesMaxAge))
+		for (NSString *l in @[@"MacStatusBar", @"MacDock"]) { int w = MSBDAskedLine((__bridge CFDictionaryRef)before, (__bridge CFStringRef)l); if (w >= 0) q[l] = (__bridge id)(w ? kCFBooleanTrue : kCFBooleanFalse); }
+	q[line] = (__bridge id)(on ? kCFBooleanTrue : kCFBooleanFalse); q[@"at"] = @(now);
+	if (!MSBDAskedPut(kMSBDAskLines, (__bridge CFDictionaryRef)q)) return NO;
+	notify_post("com.besiktasliseba.lines.apply");
+	return YES;
+}
 // The switch changed: apply it, then offer the respring that makes it real.
 static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, void (^refresh)(void)) {
 	NSString *title = nil, *message = nil;
@@ -114,10 +128,8 @@ static void MSBDSetLine(NSString *line, BOOL on, UIViewController *presenter, vo
 		respring = MSBDLineEnabled(line) == on;
 		if (!respring) { title = @"Could Not Change"; message = [NSString stringWithFormat:@"Choicy still keeps %@ %@. Check Choicy's settings for SpringBoard.", MSBDLineTitle(line), on ? @"off" : @"on"]; }
 	} else if (MSBDFileExists(@"/var/jb/usr/libexec/sshtoggled")) {
-		CFPreferencesSetValue((__bridge CFStringRef)[@"line" stringByAppendingString:line], on ? kCFBooleanTrue : kCFBooleanFalse, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-		CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-		notify_post("com.besiktasliseba.lines.apply");
-		respring = YES;
+		respring = MSBDAskLine(line, on);
+		if (!respring) { title = @"Could Not Change"; message = [@MSBDAskedNotPut substringFromIndex:7]; }   // (without its "error: ")
 	} else { title = @"Choicy or iCleaner Pro Needed"; message = @"Switch it in Choicy or iCleaner Pro."; }
 	if (respring) {
 		title = @"Respring to Finish";
@@ -157,7 +169,7 @@ static void MSBDSetUntested(BOOL on, UIViewController *presenter, void (^refresh
 
 // "Turn Back On" (15/16, after the crash guard switched its safe mode on): saved, then the respring that makes it real is offered.
 static void MSBDLeaveSafeMode(UIViewController *presenter, void (^refresh)(void)) {
-	NSString *message = MSBDSafeMode() ? @"MacStatusBar&Dock turns on after a respring." : @"What was turned off turns back on after a respring.";   // (the latter: step 1b's parts)
+	NSString *message = MSBDGuardBackMessage(MSBDSafeMode(), MSBDCrashRecord(), MSBDExplainAction());   // (not safe mode: step 1b's parts; the switches stay as they are, said so)
 	CFPreferencesSetValue(CFSTR(MSBD_SAFE_KEY), NULL, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	CFPreferencesSetValue(CFSTR(MSBD_GUARD_ACTION_KEY), NULL, MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
 	CFPreferencesSynchronize(MSBD_DOMAIN, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);

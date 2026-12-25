@@ -153,9 +153,8 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 	if (!MLNotifGroupsOffered(os)) {   // (1.8.9.6: no Group Notifications by App on this iPadOS: its row and its footer words go, as in the search: OwnPageRows.h)
 		for (PSSpecifier *sp in [specs copy]) {
 			if ([sp.identifier isEqualToString:@"MLS_GROUP_NOTIFS"]) [specs removeObject:sp];
-			NSString *f = [sp.identifier isEqualToString:@"MLS_CARDS_GROUP"] ? [sp propertyForKey:@"footerText"] : nil;
-			NSRange r = f ? [f rangeOfString:@" Group Notifications by App"] : NSMakeRange(NSNotFound, 0);
-			if (r.location != NSNotFound) [sp setProperty:[f substringToIndex:r.location] forKey:@"footerText"];
+			NSString *f = [sp.identifier isEqualToString:@"MLS_CARDS_GROUP"] ? [sp propertyForKey:@"footerTextNoGroups"] : nil;   // (a text of its own in the plist: 556)
+			if ([f isKindOfClass:[NSString class]] && f.length) [sp setProperty:f forKey:@"footerText"];
 		}
 	}
 	for (PSSpecifier *sp in specs) {
@@ -190,7 +189,7 @@ NSString *MSBMacLockScreenValue(void) { return MLSettingsFrom(MLSStored(), MLSOS
 		}
 		if (([i isEqualToString:@"MLS_PICTURE"] || [i isEqualToString:@"MLS_PICK"] || [i isEqualToString:@"MLS_NAME"]) && !s.showUser) [sp setProperty:@NO forKey:@"enabled"];
 		if ([i isEqualToString:@"MLS_PICTURE"] && access(MLS_PICTURE_FILE, R_OK) != 0) MLSSetValues(sp, @[ @"initials" ], @[ @"Initials" ]);
-		if ([i isEqualToString:@"MLS_NAME"]) [sp setProperty:MLAutomaticName([UIDevice currentDevice].name) forKey:@"placeholder"];
+		if ([i isEqualToString:@"MLS_NAME"]) [sp setProperty:MLAutomaticNameIn([UIDevice currentDevice].name, [NSLocale preferredLanguages]) forKey:@"placeholder"];
 		if ([i isEqualToString:@"MLS_MESSAGE"]) {
 			[sp setProperty:@"If found, please contact..." forKey:@"placeholder"];
 			if (!s.showLockMessage) [sp setProperty:@NO forKey:@"enabled"];

@@ -24,7 +24,7 @@ SCEN="cold warm early notfront otherbar otherbargone off once partial relaunch g
 DSCEN="grows flapnotfront offstill backswitch frontafterword"   # (DEBUG: the lines p08 and p10 read)
 
 build() {   # $1 SpringBoard's AppMenus.h, $2 the app's, $3 dir, $4 quiet
-  local d=$3 fl; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"; cp "${AMR_ROUTE:-../common/AppBridgeRoute.h}" "$d/AppBridgeRoute.h"
+  local d=$3 fl; mkdir -p "$d"; cp "$RULES" "$d/AppMenuRules.h"; cp ../common/AppleWords.h "$d/AppleWords.h"; cp "${AMR_ROUTE:-../common/AppBridgeRoute.h}" "$d/AppBridgeRoute.h"
   # (the names under this run's prefix; the app's bundle id and its tmp folder are the test's)
   # (the switch's name per process: the scenarios run side by side, and one of them publishes it off)
   local sub='s/"com\.besiktasliseba\.appbridge\.appmenus"/TSwitchName()/g; s/"com\.besiktasliseba\.appbridge\./TPFX "/g; s/\[NSBundle mainBundle\]\.bundleIdentifier/TBundle()/g'

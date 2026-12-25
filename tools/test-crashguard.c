@@ -8,6 +8,10 @@
 #ifndef MSBD_TEST_GUARD_H   // (1.8.7.7: another copy of the guard -- the code before the fix, whose new checks must fail)
 #define MSBD_TEST_GUARD_H "../common/CrashGuard.h"
 #endif
+#include "VersionGate.h"
+static const char *gVersion = "unknown"; static int gWanted = 1;   // (1.9.5.2: the package's version and "is the tweak on", as the rows set them)
+#define MSBD_BUILD_VERSION gVersion
+#define MSBDGateWanted() gWanted
 #include MSBD_TEST_GUARD_H
 #ifndef MSBD_GUARD_WEAK_CRASHES   // (the code before 1.8.7.7: no cause in its verdicts, no weak crashes)
 static inline void MSBDGuardNoteCrash6(MSBDGuardCrash *c, long t, int v, const char *path, const char *blamed, const char *cause) { (void)cause; MSBDGuardNoteCrash(c, t, v, path, blamed); }
@@ -52,6 +56,44 @@ int main(void) {
     Expect("verdict file unchanged", Lines(MSBD_GUARD_VERDICTS), 4);
     Expect("only crashes since 10:01:30", MSBDGuardCrashes(At(10, 1) + 30), 2);
     Expect("only crashes since 10:00:30 (other tweak's not counted)", MSBDGuardCrashes(At(10, 0) + 30), 2);
+    {   // (1.9.5.2) A flight to the west: a crash of 20:00 in Berlin, its report written 3 s later. In New York that name reads as 02:00 the next day in
+        // Berlin, 6 h too late: after a start at 21:00 that ran well, so it counted there. The crash of a real loop still counts in either zone.
+        char was[64]; const char *z = getenv("TZ"); strlcpy(was, z ? z : "", sizeof was);
+        char cmd[2600]; snprintf(cmd, sizeof cmd, "mkdir -p " MSBD_GUARD_REPORTS "/../aside && mv " MSBD_GUARD_REPORTS "/*.ips " MSBD_GUARD_REPORTS "/../aside/ && cp " MSBD_GUARD_REPORTS "/../ours.ips " MSBD_GUARD_REPORTS "/SpringBoard-2026-09-25-200000.ips && TZ=Europe/Berlin touch -t 202609252000.03 " MSBD_GUARD_REPORTS "/SpringBoard-2026-09-25-200000.ips");
+        Expect("time zone: the reports set aside, one of 20:00 placed", system(cmd), 0);
+        setenv("TZ", "Europe/Berlin", 1); tzset();
+        struct tm tm = {0}; tm.tm_year = 126; tm.tm_mon = 8; tm.tm_mday = 25; tm.tm_hour = 21; tm.tm_isdst = -1; long nine = (long)mktime(&tm);
+        Expect("  at home: the crash of 20:00 is not one since 21:00", MSBDGuardCrashes(nine), 0);
+        Expect("  at home: it is one since 19:59", MSBDGuardCrashes(nine - 3660), 1);
+        setenv("TZ", "America/New_York", 1); tzset();
+        Expect("  after a flight to the west: still not one since 21:00", MSBDGuardCrashes(nine), 0);
+        Expect("  after a flight to the west: still one since 19:59", MSBDGuardCrashes(nine - 3660), 1);
+        Expect("  the reports of a stretch of time (the saved windows' guard, the search's): the same", MSBDCrashReportsBetween(MSBD_GUARD_REPORTS, "SpringBoard", (double)nine, (double)nine + 86400), 0);
+        Expect("    ... and it is found where it was", MSBDCrashReportsBetween(MSBD_GUARD_REPORTS, "SpringBoard", (double)nine - 3660, (double)nine), 1);
+        snprintf(cmd, sizeof cmd, "touch -t 202609251500.05 " MSBD_GUARD_REPORTS "/SpringBoard-2026-09-25-200000.ips; mv " MSBD_GUARD_REPORTS "/SpringBoard-2026-09-25-200000.ips " MSBD_GUARD_REPORTS "/SpringBoard-2026-09-25-150002.ips");
+        Expect("  a crash in the new zone: 15:00:02 there, written 15:00:05", system(cmd), 0);
+        Expect("    ... counts since 21:00 at home (15:00 there)", MSBDGuardCrashes(nine), 1);
+        if (was[0]) setenv("TZ", was, 1); else unsetenv("TZ");
+        tzset();
+        // A clock that ran 3 h ahead and was put right: the report of that time has both its name and its file three hours from now. No crash of these
+        // starts can be later than now; one of a minute ago counts, and so does one a few seconds ahead (a clock put right by that much in a loop).
+        long now = (long)time(NULL), when[3] = { now + 3 * 3600, now - 60, now + 20 };
+        const char *is[3] = { "a report of three hours from now", "a report of a minute ago", "a report of 20 s from now" };
+        for (int i = 0; i < 3; i++) {
+            time_t w = (time_t)when[i]; struct tm lt; char nm[64], st[32], what[160]; localtime_r(&w, &lt);
+            strftime(nm, sizeof nm, "SpringBoard-%Y-%m-%d-%H%M%S.ips", &lt); strftime(st, sizeof st, "%Y%m%d%H%M.%S", &lt);
+            snprintf(cmd, sizeof cmd, "rm -f " MSBD_GUARD_REPORTS "/*.ips; cp " MSBD_GUARD_REPORTS "/../ours.ips " MSBD_GUARD_REPORTS "/%s && touch -t %s " MSBD_GUARD_REPORTS "/%s", nm, st, nm);
+            snprintf(what, sizeof what, "  %s, %s", is[i], i ? "counts" : "after a clock was put right: no crash of this row");
+            Expect("  (placed)", system(cmd), 0);
+            Expect(what, MSBDGuardCrashes(now - 600), i ? 1 : 0);
+        }
+        char ys[3][32]; for (int i = 0; i < 3; i++) { time_t w = (time_t)when[i]; struct tm lt; localtime_r(&w, &lt); strftime(ys[i], sizeof ys[i], "SpringBoard-%Y-%m-%d-", &lt); }
+        Expect("  the reports back", system("rm -f " MSBD_GUARD_REPORTS "/*.ips; mv " MSBD_GUARD_REPORTS "/../aside/*.ips " MSBD_GUARD_REPORTS "/"), 0);
+        FILE *vf = fopen(MSBD_GUARD_VERDICTS, "r"); char keep[8192] = "", l[1024];   // (this row's own verdicts out again: the rows below count the lines)
+        while (vf && fgets(l, sizeof l, vf)) if (!strstr(l, "SpringBoard-2026-09-25-") && !strstr(l, ys[0]) && !strstr(l, ys[1]) && !strstr(l, ys[2])) strlcat(keep, l, sizeof keep);
+        if (vf) fclose(vf);
+        if ((vf = fopen(MSBD_GUARD_VERDICTS, "w"))) { fputs(keep, vf); fclose(vf); }
+    }
     // The guard's record (2026-09-26): the crash it tells about is ours (preferred over later Apple-only / unreadable ones).
     memset(&gMSBDLastCrash, 0, sizeof(gMSBDLastCrash));
     MSBDGuardCrashes(0);
@@ -92,6 +134,37 @@ int main(void) {
     MSBDGuardNoticeLoad();
     Expect("shown: not loaded again", Count(MSBD_GUARD_RECORD, "load "), 1);
     Expect("action 2 record: no switch lines", Count(MSBD_GUARD_RECORD, "switch "), 0);
+    // (1.9.5.2) An update while the whole tweak is off: the notice comes once more, counted from the new version's first start.
+    {
+        const char *old = "time 1000\naction 2\ntested 1\nios 16.5\nbuild 1.9.5 (test build)\nverdict 1\nblamed x\nload 1000\nran 1010\nshown 1020\n";
+        #define RECORD(text) do { f = fopen(MSBD_GUARD_RECORD, "w"); fputs((text), f); fclose(f); } while (0)
+        RECORD(old); gVersion = "1.9.5"; gWanted = 0;
+        MSBDGuardNoticeLoad();
+        Expect("update: a respring of the same version, off, shown long ago: nothing", Count(MSBD_GUARD_RECORD, "load ") * 10 + Count(MSBD_GUARD_RECORD, "update "), 10);
+        gVersion = "1.9.6"; gWanted = 1;
+        MSBDGuardNoticeLoad();
+        Expect("update: a new version with the tweak on: nothing", Count(MSBD_GUARD_RECORD, "load ") * 10 + Count(MSBD_GUARD_RECORD, "update "), 10);
+        gWanted = 0;
+        MSBDGuardNoticeLoad();
+        Expect("update: a new version with the tweak off: noted, the notice loaded", Count(MSBD_GUARD_RECORD, "load ") * 10 + Count(MSBD_GUARD_RECORD, "update 1.9.6 "), 21);
+        for (int i = 0; i < 8; i++) MSBDGuardNoticeLoad();
+        Expect("  a crash loop of the new version loads it at most 6 times too, noted once", (Count(MSBD_GUARD_RECORD, "load ") - 1) * 10 + Count(MSBD_GUARD_RECORD, "update "), 61);
+        RECORD(old);
+        for (int i = 0; i < 5; i++) { MSBDGuardNoticeLoad(); f = fopen(MSBD_GUARD_RECORD, "a"); fputs("ran 1\n", f); fclose(f); }
+        Expect("  3 starts that ran without it shown: no more", Count(MSBD_GUARD_RECORD, "load ") - 1, 3);
+        RECORD(old); MSBDGuardNoticeLoad(); f = fopen(MSBD_GUARD_RECORD, "a"); fputs("shown 1\n", f); fclose(f);
+        for (int i = 0; i < 3; i++) MSBDGuardNoticeLoad();
+        Expect("  shown: not again for this version", Count(MSBD_GUARD_RECORD, "load ") - 1, 1);
+        gVersion = "1.9.7"; MSBDGuardNoticeLoad(); MSBDGuardNoticeLoad();
+        Expect("  the next update, still off: once more", (Count(MSBD_GUARD_RECORD, "load ") - 1) * 10 + Count(MSBD_GUARD_RECORD, "update "), 32);
+        RECORD("time 1000\naction 4\nbuild 1.9.5\nshown 1020\n"); MSBDGuardNoticeLoad();
+        Expect("update: only a part was turned off (action 4): nothing new", Count(MSBD_GUARD_RECORD, "load ") + Count(MSBD_GUARD_RECORD, "update "), 0);
+        gVersion = "unknown"; RECORD(old); MSBDGuardNoticeLoad();
+        Expect("update: a build that does not know its version: nothing", Count(MSBD_GUARD_RECORD, "update "), 0);
+        gWanted = 1;
+        MSBDGuardWriteRecord(2, 1, NULL);   // (the rows below: a record of their own, as before)
+        f = fopen(MSBD_GUARD_RECORD, "a"); fputs("shown 1\n", f); fclose(f);
+    }
     // A new report that cannot be read yet (still being written): pending at SpringBoard's start, counted at the 8 s look (audit 3, finding 5).
     FILE *hw = fopen(MSBD_GUARD_REPORTS "/SpringBoard-2026-09-26-100500.ips", "w"); fputs("{\"bug_type\":\"309\"}\n{\"threads\": [", hw); fclose(hw);
     gMSBDGuardAtStart = 1; gMSBDGuardPending = 0;

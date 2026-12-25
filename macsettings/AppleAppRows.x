@@ -216,6 +216,16 @@ static NSUInteger AARIndex(AARPage kind, NSArray *specs) {
     }
     return lastGroup != NSNotFound && lastGroup > 0 ? lastGroup : specs.count;
 }
+// The search's guard can act while General is open (its late look, 8 s after Settings' start: TweakSearch.x): the open page follows, switch and footer.
+static __weak PSListController *gAARGeneralPage;
+static void AARHearGuard(PSListController *page) {
+    gAARGeneralPage = page;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        int t = 0;
+        notify_register_dispatch(MSBD_INDEX_PAGE_NOTE, &t, dispatch_get_main_queue(), ^(int token) { AARSearchFooterFollows(gAARGeneralPage); });
+    });
+}
 // Puts our group into the page once it has handed out its list. Only on the main thread.
 static void AARInsert(PSListController *page) {
     AARPage kind = AARKindOf(page);
@@ -237,6 +247,7 @@ static void AARInsert(PSListController *page) {
         NSUInteger at = AARIndex(kind, specs);
         ((void (*)(id, SEL, id, long long, BOOL))objc_msgSend)(page, NSSelectorFromString(@"insertContiguousSpecifiers:atIndex:animated:"), rows, (long long)at, NO);
         objc_setAssociatedObject(page, kAAROursKey, rows, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if (kind == AARGeneral) AARHearGuard(page);
         AARLog([NSString stringWithFormat:@"%@: %lu row(s) of ours put at %lu of %lu", NSStringFromClass([page class]), (unsigned long)rows.count, (unsigned long)at, (unsigned long)specs.count]);
     } @catch (NSException *e) { AARLog([NSString stringWithFormat:@"%@: insert failed: %@", NSStringFromClass([page class]), e.reason]); }
 }

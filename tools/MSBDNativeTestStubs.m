@@ -2,6 +2,8 @@
 #import "MSBDNativeTestStubs.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
+#import "../statusbar/MSBDGenie.h"
+#import "../statusbar/MSBDTilePlace.h"
 
 void (*gMSBDStubLogHook)(NSString *line) = NULL;
 BOOL (*gMSBDStubTestFlagHook)(const char *path) = NULL;
@@ -160,6 +162,7 @@ MSBD_INTERNAL UIWindow *MSBDCoreDockMenuWindow(void) { return gMSBDStubDockMenuW
 MSBD_INTERNAL MSBDHomeFolderState *MSBDCoreHomeFolderStatePtr(void) { return &gStubHomeFolderState; }
 MSBD_INTERNAL BOOL MSBDCoreWindowsHiddenForLibrary(void) { return NO; }
 MSBD_INTERNAL UIView *MSBDCoreDesktopView(void) { return nil; }
+MSBD_INTERNAL void MSBDIdleWakeAll(void) {}   // (nothing rests here)
 
 MSBD_INTERNAL void MSBDCoreAXScreenChanged(id element) { (void)element; }
 MSBD_INTERNAL SBApplication *MSBDCoreActiveApp(void) { return nil; }
@@ -264,6 +267,8 @@ MSBD_INTERNAL BOOL MSBDCoreDesktopShownAtScreen(CGPoint sp) { (void)sp; return N
 MSBD_INTERNAL CGFloat MSBDCoreDesktopWindowLevel(void) { return -2.0; }
 MSBD_INTERNAL BOOL MSBDCoreDesktopHasKeysNow(void) { return NO; }
 MSBD_INTERNAL void MSBDCoreDesktopYieldKeys(void) {}
+BOOL gMSBDStubKeysLocked;
+MSBD_INTERNAL BOOL MSBDKeysLocked(void) { return gMSBDStubKeysLocked; }
 MSBD_INTERNAL BOOL MSBDCoreDesktopTypingTakes(CGPoint sp, UIScreen *screen) { (void)sp; (void)screen; return NO; }
 MSBD_INTERNAL void MSBDCoreKeyboardDockWatch(void) {}
 MSBD_INTERNAL NSString *MSBDCoreDesktopFolderAt(CGPoint sp, UIView **icon) { (void)sp; if (icon) *icon = nil; return nil; }
@@ -285,6 +290,13 @@ MSBD_INTERNAL BOOL MSBDCoreDispBool(UIScreen *s, const char *part, const char *k
 MSBD_INTERNAL CGRect MSBDCoreRStripNativeFlight(DMNativeWindow *w, BOOL into) { (void)w; (void)into; return CGRectNull; }
 MSBD_INTERNAL void MSBDCoreRStripNativeLanded(DMNativeWindow *w) { (void)w; }
 MSBD_INTERNAL BOOL MSBDCoreRStripWindowDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state) { (void)win; (void)g; (void)state; return NO; }
+// (the Genie Effect and the tiles at the screen's edges, 1.9.5.2: never used here, so a window minimizes, comes back and is dragged as without them)
+BOOL MSBDGenieIn(UIView *window, CGRect icon, int side, id<UICoordinateSpace> space, void (^done)(BOOL finished)) { (void)window; (void)icon; (void)side; (void)space; (void)done; return NO; }
+BOOL MSBDGenieOut(UIView *window, CGRect icon, int side, id<UICoordinateSpace> space, void (^done)(BOOL finished)) { (void)window; (void)icon; (void)side; (void)space; (void)done; return NO; }
+BOOL MSBDGenieFlies(UIView *window) { (void)window; return NO; }
+void MSBDGenieCut(UIView *window) { (void)window; }
+BOOL MSBDTileDrag(UIView *win, UIGestureRecognizer *g, UIGestureRecognizerState state, CGPoint at, CGRect before) { (void)win; (void)g; (void)state; (void)at; (void)before; return NO; }
+MSBD_INTERNAL int MSBDWin_DMDockSideNow(CGSize screen) { (void)screen; return 0; }   // (the Dock at the bottom, common/DockSide.h)
 
 MSBD_INTERNAL BOOL MSBDCoreSMDeskIsFaded(void) { return NO; }
 MSBD_INTERNAL void MSBDCoreTitleTapAttach(UIView *bar, int kind) { (void)bar; (void)kind; }

@@ -24,7 +24,7 @@ msbd_m08_sb() {
 }
 awk '/^\/\/ ==== SECTION: AppMenus\.h ====$/{f=1;next} /^\/\/ ==== END SECTION: AppMenus\.h ====$/{exit} f{print}' "$W/m04view.x" > "$W/AppMenus.h"
 if [ -n "$BF_SB_X" ]; then X0="$BF_SB_X"; else mkdir -p "$W/sb-m08"; msbd_m08_sb "$W/m02" "$W/sb-m08/StatusBar-base.x"; { awk '/^\/\/ ===== end Haptic Touch menus wait =====$/{print; exit} {print}' "$W/sb-m08/StatusBar-base.x"; awk '/^MSBD_INTERNAL .* MSBDMenu_/{exit} /^\/\/ ==== SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=1;next} /^\/\/ ==== END SECTION: (AppMenus|MenuStrip|EditMenuRoom|BarReveal)\.h ====$/{s=0;next} /^\/\/ ---- Intra-module forward declarations ----$/{b=1;next} b && !s{print}' "$W/m04view.x" | grep -v '^#include "\.\.\/common\/BarFront\.h"'; awk 'f{print} /^\/\/ ===== end Haptic Touch menus wait =====$/{f=1}' "$W/sb-m08/StatusBar-base.x"; awk '/\/\/ \(from StatusBar\.x: /' ../statusbar/MSBDWindowCore.h; awk '/^\/\/ \(forward declarations StatusBar\.x had for the code below\)$/{f=1} /^\/\/ ==== the trampolines/{exit} /^\/\/ ==== SECTION: /{s=1} !s&&f{print} /^\/\/ ==== END SECTION: /{s=0}' "$W/m07view.x"; awk '/^\/\/ ==== the trampolines/{exit} /^#include "\.\.\/common\/BarFront\.h"/{next} {print}' ../statusbar/MSBDDisplayRegistry.m; } > "$W/sb-m08/StatusBar.x"; X0="$W/sb-m08/StatusBar.x"; fi; M0="$W/AppMenus.h"; R0=crashmap-rules.txt
-fails=0
+fails=0; which=   # (which: the failed parts' names, for the last line: a runner may keep only that)
 
 # ---- 1. the rule ----
 cat > "$W/rule.c" <<'C'
@@ -57,12 +57,13 @@ int main(void) {
     expect(MSBDBarLightsFor(kMSBDBarFrontActive, 0, 1, 1), 0, "  ... a window: none in the bar (its own title bar has them)");
     expect(MSBDBarLightsFor(kMSBDBarFrontShown, 1, 1, 0), 1, "  ... the TV's full-screen window, Stage Manager: on the TV's bar, acting on it (audit row 9)");
     expect(MSBDBarLightsFor(kMSBDBarFrontActive, 1, 0, 0), 0, "  ... the other engines: never on a TV's bar (their lights act on the iPad's windows)");
+    expect(MSBDBarLightsFor(kMSBDBarFrontActive, 1, 1, 0) && MSBDBarLightsFor(kMSBDBarFrontShown, 1, 1, 0), 1, "  ... Zetsu's app that fills it (1.9.5.2, lights of its own): shown, in use or not");
     expect(MSBDBarLightsFor(kMSBDBarFrontShown, 0, 0, 0), 0, "  ... the other engines: not on the iPad's bar while the TV's app is the active one (they would act on it)");
     printf("%s  rule: %d of %d\n", fails ? "FAIL" : "PASS", n - fails, n);
     return fails != 0;
 }
 C
-clang -std=c11 -Wall -Werror -I../common -o "$W/rule" "$W/rule.c" && "$W/rule" || fails=$((fails+1))
+clang -std=c11 -Wall -Werror -I../common -o "$W/rule" "$W/rule.c" && "$W/rule" || { fails=$((fails+1)); which="$which; the rule"; }
 
 # ---- 2. the real decision on the world model ----
 fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"; }
@@ -75,6 +76,9 @@ run() {   # run <StatusBar.x> <work dir> [quiet]: builds and runs the harness on
            'static NSString *DMBarFrontsSig(void) {' 'static SBApplication *DMBarFrontOfTitle(UIView *title, NSString **key, BOOL *other) {'; do
     if [ -n "$(fn "$X" "$h")" ]; then fn "$X" "$h" >> "$d/barfront.inc"; else has=0; fi
   done
+  { fn "$X" 'static BOOL DMBarFrontTVFills(UIScreen *tv) {'; fn "$X" 'static BOOL DMBarFrontTVEmpty(UIScreen *tv, NSString *why) {'; fn "$X" 'static BOOL DMBarFrontTVLight(UIScreen *tv, NSInteger which) {'
+    grep -m1 '^enum { kMSBDTVLeft = 0' ../statusbar/MSBDDisplayRegistry.h; grep -m1 '^static NSMutableSet<NSString \*> \*gDMTVLeaving; ' "$X"; fn "$X" 'static void DMBarFrontTVLeaveStep(__weak UIScreen *tv, NSString *bundle, void (^then)(int how), int left, BOOL off) {'
+    fn "$X" 'static BOOL DMBarFrontTVLeaveFirst(NSString *bundle, void (^then)(int how)) {'; } > "$d/tvlight.inc"
   fn "$X" 'static NSString *DMSMFullScreenKeyIn(id stage) {' > "$d/fullkeyin.inc"
   fn "$X" 'static NSString *DMSMNewestKeyIn(id stage) {' > "$d/newestkeyin.inc"
   # (the layout's decision: after the clock balance's line, to the app's name; the lights' want; the lights' key)
@@ -83,7 +87,7 @@ run() {   # run <StatusBar.x> <work dir> [quiet]: builds and runs the harness on
   grep -m1 '^        lights.barKey = ' "$X" > "$d/barkey.inc"
   fn "$X" 'static void DMOpenAppMenu(UIButton *btn) {' | awk 'f && index($0, "    if (!app) { DMOpenFinderMenu(btn); return; }") == 1 {exit} f {print} /^    if \(DMTitleTapWithMenuOpen\(btn\)\) return;/ {f=1}' > "$d/appmenu.inc"
   [ -s "$d/decide.inc" ] && [ -s "$d/wantlights.inc" ] && [ -s "$d/appmenu.inc" ] && [ -s "$d/newestkeyin.inc" ] || { echo "FAIL  $X: the bar's decision lines not found"; return 99; }
-  local defs="-DHAS_BARFRONT=$has -DHAS_FULLKEYIN=$([ -s "$d/fullkeyin.inc" ] && echo 1 || echo 0) -DHAS_BARKEY=$([ -s "$d/barkey.inc" ] && echo 1 || echo 0)"
+  local defs="-DHAS_TVLIGHT=$(grep -q DMBarFrontTVLight "$d/tvlight.inc" && echo 1 || echo 0) -DHAS_BARFRONT=$has -DHAS_FULLKEYIN=$([ -s "$d/fullkeyin.inc" ] && echo 1 || echo 0) -DHAS_BARKEY=$([ -s "$d/barkey.inc" ] && echo 1 || echo 0)"
   clang -fobjc-arc -Wall -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable -Werror=implicit-function-declaration $defs -I"$d" \
         -framework Foundation -o "$d/t" test-barfront.m > "$d/cc.txt" 2>&1 || { cat "$d/cc.txt"; echo "FAIL  the cut-out code did not build"; return 99; }
   local out; out=$("$d/t"); local rc=$?
@@ -92,7 +96,7 @@ run() {   # run <StatusBar.x> <work dir> [quiet]: builds and runs the harness on
   return $(printf '%s\n' "$out" | grep -c '^FAIL  ')
 }
 run "$X0" "$W/real"; rc=$?
-[ $rc = 0 ] || fails=$((fails+1))
+[ $rc = 0 ] || { fails=$((fails+1)); which="$which; the decision ($rc)"; }
 
 # ---- 2b. the wait before a row from another display's bar acts ----
 cat > "$W/wait.m" <<'WAITM'
@@ -186,7 +190,7 @@ waitrun() {   # waitrun <StatusBar.x> <work dir> [quiet]: the wait's real code o
   [ $rc = 0 ] && return 0
   return $(printf '%s\n' "$out" | grep -c '^FAIL  ')
 }
-waitrun "$X0" "$W/wait"; wrc=$?; [ $wrc = 0 ] || fails=$((fails+1))
+waitrun "$X0" "$W/wait"; wrc=$?; [ $wrc = 0 ] || { fails=$((fails+1)); which="$which; the wait ($wrc)"; }
 [ -n "$BF_SB_X" ] && { echo "test-barfront (other code $BF_SB_X): decision $([ $rc = 0 ] && echo passed || echo "FAILED ($rc)"), the wait $([ $wrc = 0 ] && echo passed || echo "FAILED ($wrc)")"; exit $([ $rc = 0 ] && [ $wrc = 0 ] && echo 0 || echo 1); }
 
 # ---- 3. the sites ----
@@ -197,16 +201,25 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
     "{ awk '!d && /^#import \"MSBDDisplayRegistry.h\"/{d=NR} !i && /^#include \"..\/common\/BarFront.h\"/{i=NR} !l && /^- \(void\)dm_layoutLogoBody \{/{l=NR} END{exit !(i && d && l > i && l > d)}' '$S' && grep -q '^MSBD_INTERNAL int MSBDDisp_DMBarFrontOn(' ../statusbar/MSBDDisplayRegistry.h || awk '/^#include \"..\/common\/BarFront.h\"/{i=NR} /^static int DMBarFrontOn\(UIScreen \*tv, SBApplication \*\*app, NSString \*\*key, BOOL \*noLights, BOOL \*native\);/{d=NR} /^- \(void\)dm_layoutLogoBody \{/{l=NR} END{exit !(i && d > i && l > d)}' '$S'; } && [ \$(grep -c '^#include \"../common/BarFront.h\"' '$S') = 1 ]"
   ck "the layout: the front of the copy's own display (DMBarFrontOn), the name from it, our own windows' name on the iPad's bar only" \
     "grep -qxF '    UIScreen *barTV = DMExternalScreenOf(fg);' '$S' && grep -qxF '    int barWay = DMBarFrontOn(barTV, &frontApp, &barKey, &activeIsWindow, &barNative);' '$S' \
-     && grep -qF 'NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : ((barTV ? nil : DMNativeActiveAppName()) ?: @\"Finder\");' '$S' \
+     && grep -qF 'NSString *appName = frontApp ? ([frontApp displayName] ?: [frontApp bundleIdentifier]) : MSBDShownOwnApp((barTV ? nil : DMNativeActiveAppName()) ?: @\"Finder\");' '$S' \
      && ! grep -qF 'SBApplication *frontApp = DMNativeActiveApp() ? nil : DMActiveApp();' '$S'"
   ck "  ... Finder's File and View on the iPad's bar only; the lights' frame Aerial drops from is the iPad bar's; the apps' own menus asked per display" \
     "grep -qF 'BOOL finderTitles = !barTV && DMFinderNamedInBar() && appRight > 0;' '$S' && grep -qF 'if (!barTV) { gStatusLightsFrame = lights.frame;' '$S' \
      && grep -qF 'if (amBundle) DMAMFrontSeenOn(frontApp, barTV != nil);' '$S' && grep -qF 'else if (gAMOn && !frontApp) DMAMFrontSeenOn(nil, barTV != nil);' '$S'"
   ck "the lights: another display's front carries its window's key, the tap acts on it, the arrows inward for it (no key: as before)" \
-    "grep -qF 'lights.barKey = (barTV || barWay != kMSBDBarFrontActive) ? barKey : nil;' '$S' && grep -qF -e '- (void)tapped:(DMLightCell *)cell { DMBarFrontLightTap(cell.tag, self.barKey); }' '$S' \
+    "grep -qF 'lights.barKey = (barTV || barWay != kMSBDBarFrontActive) ? barKey : nil;' '$S' && grep -qF -e '- (void)tapped:(DMLightCell *)cell { if (!DMBarFrontTVLight(DMExternalScreenOf(self), cell.tag)) DMBarFrontLightTap(cell.tag, self.barKey); }' '$S' \
      && grep -qF 'BOOL inward = !DMSMEngine() || self.barKey.length || DMSMFrontIsFullScreen();' '$S' \
      && fn '$S' 'static void DMBarFrontLightTap(NSInteger which, NSString *key) {' | grep -qF 'if (!key.length || !DMSMEngine()) { DMLightAction(which); return; }' \
      && fn '$S' 'static void DMBarFrontLightTap(NSInteger which, NSString *key) {' | grep -qF 'if (which == 2 ? DMSMToggleZoom(key) : (which == 0 ? DMSMRedLight(key) : DMSMWindowAction(key, @\"removeFromSet\"))) return;'"
+  ck "  ... Zetsu's app that fills an extended display (1.9.5.2): its green greyed there, the Window menu's layouts too (no window of Zetsu's on it)" \
+    "grep -qF 'lights.greenDisabled = DMAppNeedsFullScreen([frontApp bundleIdentifier]) || DMBarFrontTVFills(DMExternalScreenOf(fg));' '$S' \
+     && fn '$S' 'static void DMOpenWindowMenu(UIButton *btn) {' | grep -qF 'if (enabled && DMBarFrontTVFills(DMExternalScreenOf(btn))) enabled = NO;'"
+  ck "  ... an app that fills it leaves it before its quit, whichever way it was asked for (once a context menu is gone; before anything of the quit)" \
+    "fn '$S' 'MSBD_WINDOW_CORE_SHARED void DMForceQuitBundle(NSString *bundleID) {' > '$W/fq'; [ -s '$W/fq' ] || fn '$S' 'static void DMForceQuitBundle(NSString *bundleID) {' > '$W/fq'
+     awk '/if \(DMWaitForContextMenu\(/{a=NR} /if \(DMBarFrontTVLeaveFirst\(bundleID, \^\(int how\) \{ DMQuitOffTV\(bundleID, how\); \}\)\) \{ DMQuitNoteLeaving\(bundleID\); return; \}/{b=NR} /DMQuitNoteInstance\(bundleID\);/{c=NR} END{exit !(a && b > a && c > b)}' '$W/fq'"
+  ck "  ... and goes on by how that ended: back there, nothing; still there, its process only, nothing out of the switcher; off it, the whole quit, the kept open left alone" \
+    "fn '$S' 'static void DMQuitOffTV(NSString *bundleID, int how) {' > '$W/qo'
+     awk '/if \(how == kMSBDTVBack\) \{/{s=1} /else if \(how == kMSBDTVStays\) \{/{s=2} /^    \} else \{/{s=3} {t[s]=t[s] \$0} END{exit !(s==3 && t[1] ~ /gAppEnding removeObjectForKey/ && t[1] ~ /MSBDMemoryForgetHeldOpen/ && t[1] !~ /BKSTerminate|DMForceQuitBundle/ && t[2] ~ /BKSTerminate/ && t[2] !~ /DMForceQuitBundle|removeAppLayout|deleteAppLayout|DMQuitPurge/ && t[3] ~ /gQuitGoesOn = bundleID;.*DMForceQuitBundle\(bundleID\);.*gQuitGoesOn = nil;/)}' '$W/qo'"
   ck "the tick: a change of any display's front lays the bars out (empty signature with the iPad alone)" \
     "grep -qF 'NSString *bars = DMBarFrontsSig();' '$S' && grep -qF 'if (![bars isEqualToString:lastBars ?: @\"\"]) { lastBars = [bars copy]; ownChanged = YES; }' '$S' \
      && awk '/BOOL ownNow = DMWindowsOwnStatusBar\(\), ownChanged = ownNow != lastOwn;/{a=NR} /NSString \*bars = DMBarFrontsSig\(\);/{b=NR} /if \(\(frontChanged \|\| ownChanged\) && fg.window\)/{c=NR} END{exit !(a && b > a && c > b)}' '$S'"
@@ -220,7 +233,8 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
      && grep -qF 'static BOOL DMBarFrontSkipped(void) { static int s = -1; if (s < 0) s = MSBDCrashSkipped(MSBD_BAR_FRONT_PIECE); return s != 0; }' '$S' && grep -qF '#define MSBD_BAR_FRONT_PIECE \"barPerDisplay\"' '$S'"
   ck "the App menu: about its bar's app; Minimize that bar's own window from another display (greyed where nothing reaches it)" \
     "fn '$S' 'static void DMOpenAppMenu(UIButton *btn) {' > '$W/am' && grep -qF 'SBApplication *app = DMBarFrontOfTitle(btn, &barKey, &otherBar);' '$W/am' \
-     && grep -qF 'enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })' '$W/am'"
+     && grep -qF 'enabled:(!otherBar || own.length) handler:DMCloseThen(^{ if (own.length) DMBarFrontMinimize(own); else DMMinimizeActiveApp(); })' '$W/am' \
+     && grep -qF 'if (DMBarFrontTVFills(DMExternalScreenOf(btn))) {' '$W/am' && grep -qF 'enabled:YES handler:DMCloseThen(^{ DMBarFrontTVLight(tv, 1); })' '$W/am'"
   ck "the Edit menu: about its bar's app; its key presses make that bar's window active first, greyed where nothing can (set only while its rows are made)" \
     "fn '$S' 'static void DMOpenEditMenu(UIButton *btn) {' > '$W/em' && grep -qF 'NSString *activeBundle = otherBar ? [barApp bundleIdentifier] : [DMActiveApp() bundleIdentifier];' '$W/em' \
      && grep -qF 'gDMRowsBarKey = otherBar && barKey.length ? barKey : nil; gDMRowsBarStuck = otherBar && !barKey.length;' '$W/em' && grep -qF 'gDMRowsBarKey = nil; gDMRowsBarStuck = NO;' '$W/em' \
@@ -257,11 +271,11 @@ sites() {   # sites <StatusBar.x> <AppMenus.h> <crashmap-rules.txt> [quiet]: 0 w
     "fn '$M' 'static BOOL DMAMInFront(NSString *b) {' | grep -qF 'return b.length && DMBarFrontTV() && ([gAMBarLast[0] isEqualToString:b] || [gAMBarLast[1] isEqualToString:b]);' \
      && [ \$(grep -cF 'DMAMInFront(b)' '$M') = 4 ] && [ \$(grep -cF '[[DMActiveApp() bundleIdentifier] isEqualToString:b]' '$M') = 1 ]"
   ck "the crash guard: the piece barPerDisplay, a rule naming the functions (with the display in use's, B81)" \
-    "grep -qxF \"target barPerDisplay piece the menu bar with another display|each display's own menu bar\" '$R' && grep -qxF 'sym MacStatusBarCore ^_*(DMBarFront(On|Today|TV|SwitcherOn|StageHas|OfTitle|sSig|Forget|Skipped|Activate|WhenActive|WhenActiveStep|KeysTo|KeysHolder|Ready|LightTap|Minimize|InUse[A-Za-z]+)|MSBDBarFrontWay|MSBDBarLightsFor|MSBDInUse[A-Za-z]+|MSBDShownStageGone)(_block_invoke(_[0-9]+)?(\\.[0-9]+)?)?\$ barPerDisplay' '$R'"
+    "grep -qxF \"target barPerDisplay piece the menu bar with another display|each display's own menu bar\" '$R' && grep -qxF 'sym MacStatusBarCore ^_*(DMBarFront(On|Today|TV|TVFills|TVEmpty|TVLight|TVLeaveFirst|TVLeaveStep|SwitcherOn|StageHas|OfTitle|sSig|Forget|Skipped|Activate|WhenActive|WhenActiveStep|KeysTo|KeysHolder|Ready|LightTap|Minimize|InUse[A-Za-z]+)|MSBDBarFrontWay|MSBDBarLightsFor|MSBDInUse[A-Za-z]+|MSBDShownStageGone)(_block_invoke(_[0-9]+)?(\\.[0-9]+)?)?\$ barPerDisplay' '$R'"
   return $f
 }
 sites "$X0" "$M0" "$R0"; s=$?
-[ $s = 0 ] || fails=$((fails+1))
+[ $s = 0 ] || { fails=$((fails+1)); which="$which; the places ($s)"; }
 
 # ---- 4. made-to-fail copies ----
 echo "-- made-to-fail copies (each must fail)"
@@ -272,14 +286,14 @@ mtf() {   # mtf <what> <sbx|amh|rules> <perl expression>
   case $2 in sbx) c="$d/StatusBar.x"; perl -0pe "$3" "$X0" > "$c"; X=$c; cmp -s "$c" "$X0";;
              amh) c="$d/AppMenus.h"; perl -0pe "$3" "$M0" > "$c"; M=$c; cmp -s "$c" "$M0";;
              rules) c="$d/rules.txt"; perl -0pe "$3" "$R0" > "$c"; R=$c; cmp -s "$c" "$R0";; esac
-  [ $? = 0 ] && { echo "FAIL  made-to-fail copy \"$1\": nothing changed"; fails=$((fails+1)); return; }
+  [ $? = 0 ] && { echo "FAIL  made-to-fail copy \"$1\": nothing changed"; fails=$((fails+1)); which="$which; copy unchanged: $1"; return; }
   n=0
   if [ "$2" = sbx ]; then run "$X" "$d/w" q; n=$?; [ $n = 99 ] && n=0; fi
   if [ "$2" = sbx ] && ! cmp -s <(for h in 'static int DMBarFrontKeysTo(' 'static BOOL DMBarFrontReady(' 'static void DMBarFrontWhenActiveStep(' 'static void DMBarFrontWhenActive('; do fn "$X" "$h"; done) "$W/wait/wait.inc"; then
     waitrun "$X" "$d/w2" q; wn=$?; [ $wn = 99 ] && wn=1; n=$((n + wn))   # (the wait's code changed: its scenarios too)
   fi
   sites "$X" "$M" "$R" q; n=$((n + $?))
-  if [ $n -gt 0 ]; then echo "PASS  caught: $1 ($n check(s) fail)"; else echo "FAIL  not caught: $1"; fails=$((fails+1)); fi
+  if [ $n -gt 0 ]; then echo "PASS  caught: $1 ($n check(s) fail)"; else echo "FAIL  not caught: $1"; fails=$((fails+1)); which="$which; not caught: $1"; fi
 }
 mtf "the layout takes 1.8.8's one answer for every copy" sbx 's/int barWay = DMBarFrontOn\(barTV, /int barWay = DMBarFrontOn(nil, /'
 mtf "no copy is ever on another display (the iPad's answer everywhere)" sbx 's/if \(\(!tv && !DMBarFrontTV\(\)\) \|\| DMBarFrontSkipped\(\)\) return DMBarFrontToday\(app, noLights, native\);   \/\/ \(the iPad alone, or the piece off\)/if (1) return DMBarFrontToday(app, noLights, native);/'
@@ -289,7 +303,29 @@ mtf "a display's own switcher never read" sbx 's/BOOL read = DMBarFrontSwitcherO
 mtf "the iPad's Home Screen not Finder (the stage it left named)" sbx 's/int way = MSBDBarFrontWay\(YES, onTV, activeHere, sm, read, env, shows, activeInShown\);/int way = MSBDBarFrontWay(YES, onTV, activeHere, NO, read, env, shows, activeInShown);/'
 mtf "the TV's front window's lights never (audit row 9 again)" sbx 's/\*noLights = !MSBDBarLightsFor\(way, onTV, YES, !\(full.length && \[full isEqualToString:k\]\)\);/*noLights = YES;/'
 mtf "the lights act on the active window wherever they are" sbx 's/lights.barKey = \(barTV \|\| barWay != kMSBDBarFrontActive\) \? barKey : nil;/lights.barKey = nil;/'
-mtf "the other engines' TV bar with lights" sbx 's/\*app = a; \*noLights = !MSBDBarLightsFor\(way, onTV, NO, NO\);/*app = a; *noLights = NO;/'
+mtf "the other engines' TV bar with lights" sbx 's/\*app = a; \*noLights = !MSBDBarLightsFor\(way, onTV, way != kMSBDBarFrontRecent && DMBarFrontTVFills\(tv\), NO\);/*app = a; *noLights = NO;/'
+mtf "Zetsu's app on an extended display without lights (as before 1.9.5.2)" sbx 's/\*app = a; \*noLights = !MSBDBarLightsFor\(way, onTV, way != kMSBDBarFrontRecent && DMBarFrontTVFills\(tv\), NO\);/*app = a; *noLights = !MSBDBarLightsFor(way, onTV, NO, NO);/'
+mtf "  ... lights for a display that could not be read" sbx 's/way != kMSBDBarFrontRecent && DMBarFrontTVFills\(tv\)/DMBarFrontTVFills(tv)/'
+mtf "  ... every engine's app on a TV taken as Zetsu's" sbx 's/return tv != nil && DMActiveEngine\(\) == DMEngineZetsu;/return tv != nil \&\& !DMSMEngine();/'
+mtf "  ... its lights act on the app in use" sbx 's/    NSString \*bundle = \[app bundleIdentifier\];\n    if \(!bundle.length \|\| noLights/    NSString *bundle = [DMActiveApp() bundleIdentifier];\n    if (!bundle.length || noLights/'
+mtf "  ... its yellow quits the app" sbx 's/if \(which == 0\) DMForceQuitBundle\(bundle\);\n    else if \(which == 1 &&/if (which <= 1) DMForceQuitBundle(bundle);\n    else if (which == 1 \&\&/'
+mtf "  ... nothing left there: the caller's own way, the iPad's app" sbx 's/(DMGARefuses\(\@"traffic light"\)\)) return YES;/$1 return NO;/'
+mtf "  ... its quit while it is still on screen there" sbx 's/    if \(!DMBarFrontTVEmpty\(tv, \[bundle stringByAppendingString:\@" quits"\]\)\) \{/    return NO;\n    {/'
+mtf "  ... its empty desktop refused: taken out of the switcher all the same" sbx 's/\{ dispatch_async\(dispatch_get_main_queue\(\), \^\{ t\(kMSBDTVStays\); \}\); return YES; \}/return NO;/'
+mtf "  ... a second quit there takes the first one's word" sbx 's/(if \(!there && \(read \|\| !s\)\) off = YES;)/$1 { static BOOL all; if (left == 40) all = NO; if (off) all = YES; off = all; }/'
+mtf "  ... a request taken but still to come counts as refused" sbx 's/ \|\| \*MSBDMSW_gMSWSMEmptyTaken_ref\(\);/;/'
+mtf "  ... opened there again on its way off, quit all the same" sbx 's/\(there \? kMSBDTVBack : kMSBDTVLeft\)/kMSBDTVLeft/'
+mtf "  ... a stage still on screen there taken for gone" sbx 's/int how = !off \? kMSBDTVStays : /int how = /'
+mtf "  ... a TV that cannot be read taken for left" sbx 's/if \(!there && \(read \|\| !s\)\) off = YES;/if (!there) off = YES;/'
+mtf "  ... the cable pulled: waits for a display that is gone" sbx 's/    if \(s && !\[DMDispScreens\(\) containsObject:s\]\) s = nil;[^\n]*\n//'
+mtf "  ... iPadOS 15: green dead on our own desktop there" sbx 's/DMBarFrontTVFills\(DMExternalScreenOf\(fg\)\);/DMBarFrontTVFills(barTV);/'
+mtf "  ... still there: its stage taken out of the switcher all the same" sbx 's/    \} else if \(how == kMSBDTVStays\) \{[^\n]*\n/    } else if (how == kMSBDTVStays) {\n        DMForceQuitBundle(bundleID);\n/'
+mtf "  ... an open meanwhile goes to the process that ends" sbx 's/ \{ DMQuitNoteLeaving\(bundleID\); return; \}/ return;/'
+mtf "  ... its quit in the middle of SpringBoard's transition" sbx 's/\(there \|\| busy \|\| !off\)/(there || !off)/'
+mtf "  ... its quit while its own display still goes to the empty desktop" sbx 's/BOOL busy = \(s && gDMSnapBarGoing\[1\]\) \|\| /BOOL busy = /'
+mtf "  ... pressed twice, quit twice" sbx 's/    if \(\[gDMTVLeaving containsObject:bundle\]\) return YES;[^\n]*\n//'
+mtf "  ... never quit when it does not leave" sbx 's/if \(left > 0 && !again && /if (!again \&\& /'
+mtf "  ... the Window menu's layouts from its bar take it to the iPad" sbx 's/if \(enabled && DMBarFrontTVFills\(DMExternalScreenOf\(btn\)\)\) enabled = NO;//'
 mtf "the App menu about the active app" sbx 's/SBApplication \*app = DMBarFrontOfTitle\(btn, &barKey, &otherBar\);/SBApplication *app = DMNativeActiveApp() ? nil : DMActiveApp();/'
 mtf "the tick lays the bars out only for the active app" sbx 's/if \(!\[bars isEqualToString:lastBars \?: @""\]\) \{ lastBars = \[bars copy\]; ownChanged = YES; \}/(void)bars;/'
 mtf "the tick's signature never empty with the iPad alone" sbx 's/if \(!tv \|\| DMBarFrontSkipped\(\)\) return @"";/if (DMBarFrontSkipped()) return @"";/'
@@ -303,5 +339,5 @@ mtf "the wait never looks at the keyboard (its review)" sbx 's/ && \(!keys \|\| 
 mtf "the Window menu's rows about the active app's windows on a bar that names another (its review)" sbx 's/    BOOL aboutActive = !otherBar;/    BOOL aboutActive = YES;/'
 mtf "the apps' own menus asked again only for the active app (its review)" amh 's/    return b\.length && DMBarFrontTV\(\) && /    return NO \&\& b.length \&\& DMBarFrontTV() \&\& /'
 mtf "the crash guard's piece without its rule" rules 's/^sym MacStatusBarCore \^_\*\(DMBarFront\(On[^\n]* barPerDisplay\n//m'
-echo "test-barfront: $([ $fails = 0 ] && echo "all passed" || echo "$fails part(s) FAILED")"
+echo "test-barfront: $([ $fails = 0 ] && echo "all passed" || echo "$fails part(s) FAILED${which}")"
 exit $([ $fails = 0 ] && echo 0 || echo 1)

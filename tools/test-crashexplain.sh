@@ -15,6 +15,11 @@ printf '/.\n/var/jb/Library/MobileSubstrate/DynamicLibraries/Aerial.dylib\n' > "
 D="-DDEBUG=1 -DMSBD_GATE_FAKE_STATE=\"com.besiktasliseba.test-crashexplain.fakeversion.$$\" -DMSBD_GUARD_RECORD=\"$W/record.txt\" -DMSBD_GUARD_VERDICTS=\"$W/verdicts.txt\" -DMSBD_DPKG_DIR=\"$W/dpkg\" -DMSBD_PREF_BUNDLES=\"$W/bundles\" -DMSBD_TWEAKNAME_CACHE=\"$W/name.txt\" -DMSBD_CAUSE_FILE=\"$W/causes.txt\""
 # (1.8.7.7: CRASHEXPLAIN_COMMON=<folder>: CrashExplain.h and the headers it includes from there -- the code before the fix: its new checks must fail)
 C=${CRASHEXPLAIN_COMMON:-$PWD/../common}
+# (every text the crash map's rules take for "off" is one the explanation knows)
+OFF=$(grep '^static inline BOOL MSBDGuardTextOff(' "$C/CrashExplain.h" || true)
+for t in $([ -n "$CRASHEXPLAIN_COMMON" ] || grep '^target ' crashmap-rules.txt | grep -o ' offtext=[^ ]*' | sed 's/.*=//' | tr ',' '\n' | sort -u); do
+  case "$OFF" in *"@\"$t\""*) echo "PASS  the text $t is off" ;; *) echo "FAIL  the text $t (crashmap-rules.txt offtext=) is not known as off"; exit 1 ;; esac
+done
 clang -fobjc-arc -Wall -Wno-unused-function $D -framework Foundation -DMSBD_TEST_EXPLAIN_H="\"$C/CrashExplain.h\"" -o "$W/t" test-crashexplain.m
 "$W/t"; rm -f "$W"/*.txt; "$W/t" untested
 rm -rf "$W"

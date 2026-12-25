@@ -16,6 +16,7 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #include <sys/stat.h>
+#include "../common/ShownWords.h"   // (the Force Quit row by the word it is made with)
 #include "../common/DpkgState.h"   // (MSBDPackageOnDisk: the other AddToFolder tweak installed)
 
 #define ATF_DOMAIN CFSTR("com.besiktasliseba.macaddtofolder")
@@ -283,7 +284,7 @@ static UIMenu *ATFSubmenu(id appIcon) {
     return [UIMenu menuWithTitle:@"Add App to Folder" image:[UIImage systemImageNamed:@"folder.badge.plus"] identifier:@"com.besiktasliseba.addtofolder" options:0 children:children];
 }
 // Our submenu into the menu: right before Force Quit (ours, ForceQuitMenu.x), or after the app's own items -- the first section that has them.
-static BOOL ATFIsForceQuit(UIMenuElement *e) { return [e isKindOfClass:[UIAction class]] && [((UIAction *)e).title isEqualToString:@"Force Quit"]; }
+static BOOL ATFIsForceQuit(UIMenuElement *e) { return [e isKindOfClass:[UIAction class]] && [((UIAction *)e).title isEqualToString:MSBDShownForceQuit()]; }
 static UIMenu *ATFInsert(UIMenu *menu, UIMenu *ours, BOOL *done) {
     NSMutableArray *kids = [menu.children mutableCopy];
     for (NSUInteger i = 0; i < kids.count; i++) {
