@@ -4,7 +4,7 @@
 # as root, then wrote what it read, or what it made of it, back where mobile reads it: a hostile process running as mobile could swap one for a
 # link to a file only root may read and have it published (disclosure only). The postinst's copy of the prewarm quit set (a cp as root) the same.
 # Now one reader (MobileFileData, MobilePlist): O_NOFOLLOW, O_NONBLOCK, fstat S_ISREG, read from that descriptor, inside AsMobile; the quit set's
-# copy is the helper's (--quit-set-copy). The reads that only decide something are left as they were.
+# copy is the helper's (--quit-set-copy). From 1.9.5.1 the reads that only decide something go through it too.
 # 1. test-mobilereads.m on the real reader cut out of main.m (MR_SSH_M: another copy; without the reader, the reads as they were);
 # 2. site checks: every read of a mobile file whose contents are written back goes through it; 3. made-to-fail copies.
 cd "$(dirname "$0")" || exit 1
@@ -14,7 +14,7 @@ fn() { awk -v h="$2" 'index($0, h) == 1 {f=1} f {print} f && /^[}]/ {exit}' "$1"
 reader() {   # $1 main.m: the reader and the quit set's copy, or (the code before the fix) the reads as they were
   if grep -q '^static NSData \*MobileFileData(NSString \*path) {' "$1"; then
     fn "$1" 'static BOOL AsMobile(BOOL (^work)(void)) {'; grep '^#define kMobileFileLimit ' "$1"
-    fn "$1" 'static NSData *MobileFileData(NSString *path) {'; fn "$1" 'static NSDictionary *MobilePlist(NSString *path) {'
+    fn "$1" 'static NSData *MobileFileDataTo(NSString *path, off_t most) {'; grep '^static NSData \*MobileFileData(NSString \*path) {' "$1"; fn "$1" 'static NSDictionary *MobilePlist(NSString *path) {'
     grep '^#define QUITSETPREFS ' "$1"; fn "$1" 'static int CopyQuitSetForDasd(void) {'
   else
     echo 'static NSData *MobileFileData(NSString *p) { return [NSData dataWithContentsOfFile:p]; }   // (before the fix: each site read so, as root)'
@@ -25,7 +25,7 @@ reader() {   # $1 main.m: the reader and the quit set's copy, or (the code befor
 compiled() {   # $1 main.m, $2 quiet: the cases built on its reader and run, bounded (20 s); 0 when every check passes
   local d=$W/c$RANDOM; mkdir -p "$d/dir"
   reader "$1" > "$d/reader.inc"
-  local copy=""; grep -q 'CopyQuitSetForDasd' "$d/reader.inc" && copy=-DMR_COPY=1
+  local copy=""; grep -q 'CopyQuitSetForDasd' "$d/reader.inc" && copy=-DMR_COPY=1; grep -q '^static NSData \*MobileFileDataTo(' "$d/reader.inc" && copy="$copy -DMR_MOST=1"
   if ! clang -fobjc-arc -Wall -Wno-unused-function -Wno-deprecated-declarations $copy -I"$d" -DMR_DIR="\"$d/dir\"" -framework Foundation -o "$d/t" test-mobilereads.m > "$d/build.txt" 2>&1; then
     [ -n "$2" ] || { echo "(test-mobilereads.m does not build against $1:)"; grep -m 3 'error:' "$d/build.txt"; }; return 1
   fi
@@ -50,30 +50,33 @@ Migrate:static void Migrate(void) {:0
 MigrateOldOnOff (the old on/off, from Migrate):static void MigrateOldOnOff(void) {:2
 TakeOurControlsOut:static void TakeOurControlsOut(void) {:1
 Uninstall:static void Uninstall(void) {:2
-CopyQuitSetForDasd:static int CopyQuitSetForDasd(void) {:1'
+CopyQuitSetForDasd:static int CopyQuitSetForDasd(void) {:1
+EngineToKeep:static NSString *EngineToKeep(NSString *status, BOOL *windowing, BOOL *picked) {:2
+MacStatusBarSwitchedOff:static BOOL MacStatusBarSwitchedOff(NSString *status, NSString **how) {:1
+ChosenCCStyle:static int ChosenCCStyle(NSString *status, NSString **bscPackage) {:2
+ForgetCCAutoAddWhereShown:static void ForgetCCAutoAddWhereShown(void) {:1
+DasdPartCurrent (the installed part, a file of root, as before):static BOOL DasdPartCurrent(void) {:1'
 sites() {   # $1 main.m, $2 quiet; the number of failed checks
   local M=$1 q=$2 n=0
   c() { if (eval "$2") >/dev/null 2>&1; then [ -n "$q" ] || echo "PASS  $1"; else [ -n "$q" ] || echo "FAIL  $1"; n=$((n + 1)); fi; }
   c "the reader: O_NOFOLLOW and O_NONBLOCK, a regular file by fstat, read from that descriptor, all as mobile (inside AsMobile)" \
-    "fn $M 'static NSData *MobileFileData(NSString *path) {' > \$W/mfd && grep -qF '    AsMobile(^BOOL{' \$W/mfd \
+    "fn $M 'static NSData *MobileFileDataTo(NSString *path, off_t most) {' > \$W/mfd && grep -qF '    AsMobile(^BOOL{' \$W/mfd \
      && grep -qF 'int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);' \$W/mfd \
-     && grep -qF 'if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > kMobileFileLimit) { odd = YES; close(fd); return NO; }' \$W/mfd \
+     && grep -qF 'if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > most) { odd = YES; close(fd); return NO; }' \$W/mfd \
      && grep -qF 'ssize_t n = read(fd, (char *)d.mutableBytes + have, d.length - have);' \$W/mfd && ! grep -q 'ContentsOfFile' \$W/mfd"
   local IFS_=$IFS line name head want got
   while IFS= read -r line; do
     name=${line%%:*}; head=${line#*:}; want=${head##*:}; head=${head%:*}
     c "$name: its reads of mobile's files through the reader ($want), none of its own (its own folder's, MIGDIR, as root as before)" \
-      "fn $M '$head' > \$W/f && [ -s \$W/f ] && ! grep 'ContentsOfFile' \$W/f | grep -vq '@MIGDIR' && [ \$(grep -o 'MobilePlist(\\|MobileFileData(' \$W/f | wc -l) -eq $want ]"
+      "fn $M '$head' > \$W/f && [ -s \$W/f ] && ! grep 'ContentsOfFile' \$W/f | grep -vq '@MIGDIR\\|@kMSBDPrewarmPartFile' && [ \$(grep -oE 'MobilePlist\(|MobileFileData(To)?\(' \$W/f | wc -l) -eq $want ]"
   done <<EOF
 $ROUTED
 EOF
   c "the quit set's copy: --quit-set-copy runs it (the postinst asks it, test-postinst.sh)" \
     "grep -qF 'if (argc > 1 && strcmp(argv[1], \"--quit-set-copy\") == 0) return CopyQuitSetForDasd();' $M"
-  c "no read of Choicy's settings or our records as root left but those that only decide (the engines' default, the switch-off watcher, the debug dry run)" \
-    "! grep -q 'ContentsOfFile:@CHOICYPREFS\\|ContentsOfFile:@CHOICYRECORD\\|ContentsOfFile:@LINERECORD' $M \
-     && [ \$(grep -c 'ContentsOfFile:kMSBDExChoicyPrefs\\|ContentsOfFile:@PREFSDIR \"/com.opa334.choicyprefs.plist\"' $M) = 2 ] \
-     && fn $M 'static NSString *EngineToKeep(NSString *status, BOOL *windowing, BOOL *picked) {' | grep -q 'ContentsOfFile:kMSBDExChoicyPrefs' \
-     && fn $M 'static BOOL MacStatusBarSwitchedOff(NSString *status, NSString **how) {' | grep -q 'ContentsOfFile:@PREFSDIR'"
+  c "no read of Choicy's settings, our records or the prewarm part's stamp as root left (1.9.5.1: those that only decide too)" \
+    "! grep -q 'ContentsOfFile:@CHOICYPREFS\\|ContentsOfFile:@CHOICYRECORD\\|ContentsOfFile:@LINERECORD\\|ContentsOfFile:kMSBDExChoicy\\|ContentsOfFile:@PREFSDIR\\|fopen(kMSBDPrewarmLoadedFile\\|MSBDExUserOffNow' $M"
+  c "the prewarm part's stamp: a line of it, never a file of any size" "grep -qF 'MobileFileDataTo(@kMSBDPrewarmLoadedFile, 4096)' $M"
   return $n
 }
 
@@ -89,11 +92,17 @@ if [ -z "$MR_SSH_M" ]; then
   }
   follow() { sed -e 's/O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC/O_RDONLY | O_NONBLOCK | O_CLOEXEC/'; }
   block() { sed -e 's/O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC/O_RDONLY | O_NOFOLLOW | O_CLOEXEC/'; }
-  any_kind() { sed -e 's/if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > kMobileFileLimit)/if (fstat(fd, \&st) != 0 || st.st_size > kMobileFileLimit)/'; }
+  any_kind() { sed -e 's/if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > most)/if (fstat(fd, \&st) != 0 || st.st_size > most)/'; }
   copy_link() { sed -e 's/    if (Exists(@kMSBDPrewarmQuitSetFile)) return 1;/    if (access(kMSBDPrewarmQuitSetFile, F_OK) == 0) return 1;/'; }
   site_back() { sed -e 's/    NSMutableDictionary \*record = \[MobilePlist(@CHOICYRECORD) mutableCopy\];/    NSMutableDictionary *record = [[NSDictionary dictionaryWithContentsOfFile:@CHOICYRECORD] mutableCopy];/'; }
   copy_back() { sed -e 's/            NSData \*data = MobileFileData(from);/            NSData *data = [NSData dataWithContentsOfFile:from];/'; }
+  stamp_back() { sed -e 's/    NSData \*said = MobileFileDataTo(@kMSBDPrewarmLoadedFile, 4096);/    NSData *said = [NSData dataWithContentsOfFile:@kMSBDPrewarmLoadedFile];/'; }
+  any_size() { sed -e 's/ || st.st_size > most)/)/'; }
+  style_back() { sed -e 's/MSBDExUserOff(@"BigSurCenter", MobilePlist(kMSBDExChoicyPrefs), MobilePlist(kMSBDExChoicyRecord), \[LoadRecord() array\], dylib, disabled)/MSBDExUserOffNow(@"BigSurCenter")/'; }
   mtf "links followed (no O_NOFOLLOW)" cases follow
+  mtf "a file of any size read" cases any_size
+  mtf "Control Center Style's look at Choicy as root again" sites style_back
+  mtf "the stamp of the prewarm part read as root again" sites stamp_back
   mtf "a fifo waited on (no O_NONBLOCK)" cases block
   mtf "any kind of file read (no S_ISREG)" cases any_kind
   mtf "the quit set's copy writing through a link at dasd's file" cases copy_link

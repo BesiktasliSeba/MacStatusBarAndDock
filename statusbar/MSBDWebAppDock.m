@@ -37,6 +37,7 @@ extern void MSHookMessageEx(Class _class, SEL message, IMP hook, IMP *old);
 #endif
 #include "../common/WebAppsRule.h"
 #include "../common/WebAppRecord.h"
+#include "../common/Asked.h"         // (where a request is put)
 #include "../common/WebEngine.h"     // (334: the engine's state and what to do when a web app could not open; Mac-tested, tools/test-webengine.sh)
 #include "../common/AlertQueue.h"    // (334: our alerts one at a time, never over the Lock Screen)
 #include "SBLaunchRule.h"            // (372: MSBDOpenRequesterIsBackground for silent background open refusal)
@@ -254,17 +255,13 @@ __attribute__((visibility("hidden"))) BOOL MSBDWebAppHomeDeleting(NSString *bund
 // One request into the one request place (Settings' form: id, verb, at, args): its id, or nil when another request is waiting there. 307: the
 // icon menus' Rename and the Home Screen's Delete App (MSBDWebAppHome.m) ask through it too.
 __attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) {
-    CFStringRef dom = CFSTR("com.besiktasliseba.macstatusbaranddock"), key = CFSTR(kMSBDWebAppRequestKey);
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);   // (314 S5: Settings' request as it is now, not this process's old copy)
-    CFPropertyListRef waiting = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (waiting) { CFRelease(waiting); return nil; }
+    if (MSBDAskedWaiting(kMSBDAskWebApp)) return nil;
     uuid_t u; uuid_generate_random(u);
     char hex[33];
     for (int i = 0; i < 16; i++) snprintf(hex + 2 * i, 3, "%02x", u[i]);
     NSMutableDictionary *req = [@{ @"id": @(hex), @"verb": verb, @"at": @([[NSDate date] timeIntervalSince1970]) } mutableCopy];
     if (args.count) req[@"args"] = args;
-    CFPreferencesSetValue(key, (__bridge CFPropertyListRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!MSBDAskedPut(kMSBDAskWebApp, (__bridge CFDictionaryRef)req)) return nil;
     notify_post(kMSBDWebAppRequestName);
     return @(hex);
 }

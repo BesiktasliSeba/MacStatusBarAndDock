@@ -45,12 +45,12 @@ check "S5: the helper's own answers go to the request's own file" "printf '%s\n'
 check "S5: Settings reads its own request's answer file" "grep -q 'dataWithContentsOfFile:MSBDWebAppAnswerPath(_rid)' '$SET' && ! grep -q 'dataWithContentsOfFile:@kMSBDWebAppAnswerFile' '$SET'"
 PUT=$(fn "$SET" '- (void)put:(NSDictionary *)req tries:(int)n {')
 check "S5: Settings waits for the request place to be taken before writing its request" \
-  "printf '%s\n' \"\$PUT\" | awk '/CFPreferencesSynchronize/ && !s {s=NR} /if \\(waiting && n < 12\\)/ {w=NR} /CFPreferencesSetValue/ {v=NR} END {exit !(s && w && v && s < w && w < v)}'"
-check "S5: Settings sends through that wait (no direct write in send:)" "fn '$SET' '+ (instancetype)send:(NSString *)verb args:(NSDictionary *)args done:(void (^)(NSString *))done {' | grep -q '\\[r put:req tries:0\\]' && ! fn '$SET' '+ (instancetype)send:(NSString *)verb args:(NSDictionary *)args done:(void (^)(NSString *))done {' | grep -q CFPreferencesSetValue"
+  "printf '%s\n' \"\$PUT\" | awk '/if \\(MSBDAskedWaiting\\(kMSBDAskWebApp\\) && n < 12\\)/ {w=NR} /MSBDAskedPut\\(kMSBDAskWebApp/ {v=NR} END {exit !(w && v && w < v)}'"
+check "S5: Settings sends through that wait (no direct write in send:)" "fn '$SET' '+ (instancetype)send:(NSString *)verb args:(NSDictionary *)args done:(void (^)(NSString *))done {' | grep -q '\\[r put:req tries:0\\]' && ! fn '$SET' '+ (instancetype)send:(NSString *)verb args:(NSDictionary *)args done:(void (^)(NSString *))done {' | grep -q 'CFPreferencesSetValue\|MSBDAskedPut'"
 # (332: since 307 every SpringBoard request -- the icon's, Rename's, Delete App's -- goes through MSBDWebAppAsk; WDAskIcon only calls it)
 ASK=$(fn "$SB" '__attribute__((visibility("hidden"))) NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) {')
-check "S5: SpringBoard reads the request place fresh before asking" \
-  "printf '%s\n' \"\$ASK\" | awk '/CFPreferencesSynchronize/ && !s {s=NR} /CFPreferencesCopyValue/ && !c {c=NR} END {exit !(s && c && s < c)}'"
+check "S5: SpringBoard looks at the request place itself before asking" \
+  "printf '%s\n' \"\$ASK\" | awk '/if \\(MSBDAskedWaiting\\(kMSBDAskWebApp\\)\\) return nil;/ && !s {s=NR} /MSBDAskedPut\\(/ && !c {c=NR} END {exit !(s && c && s < c)}'"
 
 # ---- 3. 356: the web app tool is not started in the root helper's background band
 WS=$(fn "$SH" 'static BOOL WebAppSpawn(NSArray<NSString *> *args, int *err) {')
@@ -71,7 +71,7 @@ if [ -z "${WAS_MTF:-}" ]; then
   mtf "S5: waiting requests dropped at a start-over" ssh 's/^    for \(NSArray<NSString \*> \*wq in gWebAppWaiting \?: @\[\]\) if \(wq\.count > 1\) WebAppWriteAnswer.*$//'
   mtf "356: the web app tool started with no process type (background band)" ssh 's/^    if \(posix_spawnattr_setprocesstype_np\) posix_spawnattr_setprocesstype_np\(&at, kWebAppToolProcType\);.*$//'
   mtf "S5: the helper's answer into one file for all" ssh 's/rename\(tmp, to\.fileSystemRepresentation\)/rename(tmp, kMSBDWebAppAnswerFile)/'
-  mtf "S5: Settings writes over a request not yet taken" set 's/if \(waiting && n < 12\) \{/if (0) {/'
-  mtf "S5: SpringBoard reads its old copy of the place" sb 's/^    CFPreferencesSynchronize\(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost\);   \/\/ \(314.*$//'
+  mtf "S5: Settings writes over a request not yet taken" set 's/if \(MSBDAskedWaiting\(kMSBDAskWebApp\) && n < 12\) \{/if (0) {/'
+  mtf "S5: SpringBoard writes over a request not yet taken" sb 's/^    if \(MSBDAskedWaiting\(kMSBDAskWebApp\)\) return nil;$//'
 fi
 [ $fails = 0 ] && echo "PASS  test-webappsecurity: all" || { echo "FAIL  test-webappsecurity"; exit 1; }

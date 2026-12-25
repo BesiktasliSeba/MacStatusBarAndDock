@@ -63,7 +63,8 @@ check "  ... at the start: the helper's word awaited when BigSurCenter loaded th
   "grep -q 'gEngineAskCC = DMCCStyleSwitchDue();' $SB && grep -q 'if ((engineAsk || gEngineAskCC || gEngineAskBanners) && DMEngineHelperInstalled()) {' $SB \
    && grep -q 'gEngineAskWhat = ((what & 1) && engineAsk ? 1 : 0) | ((what & 2) && gEngineAskCC ? 2 : 0) | ((what & 4) && gEngineAskBanners ? 4 : 0);' $SB && grep -q 'if (gEngineAskWhat & 2) {' $SB"
 check "the root helper: the style read for mobile by the same rule; BigSurCenter kept or kept out with Choicy and with iCleaner Pro's renames" \
-  "awk '/^static int ChosenCCStyle/,/^}/' $H > \$W/hc && grep -q 'return MSBDCCStyleChosen(MSBDCCStyleStoredFor(CFSTR(\"mobile\")), installed, installed && MSBDExUserOffNow(@\"BigSurCenter\"),' \$W/hc \
+  "awk '/^static int ChosenCCStyle/,/^}/' $H > \$W/hc && grep -q 'return MSBDCCStyleChosen(MSBDCCStyleStoredFor(CFSTR(\"mobile\")), installed, userOff,' \$W/hc \
+   && grep -qF 'BOOL userOff = installed && MSBDExUserOff(@\"BigSurCenter\", MobilePlist(kMSBDExChoicyPrefs), MobilePlist(kMSBDExChoicyRecord), [LoadRecord() array], dylib, disabled);' \$W/hc \
    && grep -q 'verdict, MSBDCCStockBarStoredFor(CFSTR(\"mobile\"))));' \$W/hc \
    && grep -q 'else \\[MSBDCCStyleLoadsBigSurCenter(style) ? keep : deny addObject:@\"BigSurCenter\"\\];' $H \
    && grep -q 'if (bsc && MSBDCCStyleLoadsBigSurCenter(style)) EnableOurs(@\"BigSurCenter\", record, @\"BigSurCenter is the Control Center Style\");' $H"

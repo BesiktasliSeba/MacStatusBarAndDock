@@ -66,10 +66,26 @@ int main(int argc, char **argv) { @autoreleasepool {
 static int second(char **argv) {
     bad = atoi(argv[2]); pid_t a = (pid_t)atoi(argv[3]), sb = (pid_t)atoi(argv[4]), sb2 = (pid_t)atoi(argv[5]); snprintf(gTool, sizeof gTool, "%s", argv[1]); gLog = [NSMutableArray array];
     notify_register_check(MSBD_TURN_RUN, &gRun); notify_register_check(MSBD_TURN_LIVE, &gLive); notify_set_state(gLive, (uint64_t)a); notify_set_state(gRun, (uint64_t)sb2);
+    // (an update has put a new file in the program's place meanwhile, as dpkg does: it is still ours)
+    NSString *file = @(gTool), *next = [file stringByAppendingString:@".new"]; NSFileManager *fm = [NSFileManager defaultManager]; struct stat was, is; stat(gTool, &was);
+    [fm copyItemAtPath:file toPath:next error:nil]; BOOL put = rename(next.fileSystemRepresentation, gTool) == 0 && stat(gTool, &is) == 0 && is.st_ino != was.st_ino;
     TVPointerStart(); until(4, ^{ return (BOOL)(up(live()) && live() != a); });
+    ROW(put, "(the program's file is a new one)");
     ROW(!up(a) && up(live()) && gTVPid == live(), "the helper started over: one program, not two");
     chmod(gTool, 0777); ask(0); until(3, ^{ return (BOOL)(!gTVPid); }); [gLog removeAllObjects]; ask(sb2); spin(0.4); ROW(!gTVPid && !live(), "a program file that others may write is not started"); chmod(gTool, 0755);
     ask(0); until(3, ^{ return (BOOL)(!gTVPid); }); gWild = 0; notify_set_state(gLive, 0xffffffffull); TVPointerStart(); spin(0.3); ROW(!gWild && !gTVPid, "the helper starts and the program's word names every process: nobody is waited for, nobody gets a signal (%d)", gWild); gTVPid = 0;
+    // (it ended while the helper started over: nobody has waited for it yet)
+    notify_set_state(gRun, 0); pid_t dead; char *da[] = { gTool, NULL }; setenv("STANDIN_OTHER", "1", 1); posix_spawn(&dead, gTool, NULL, NULL, da, environ); unsetenv("STANDIN_OTHER"); usleep(300000);
+    notify_set_state(gLive, (uint64_t)dead); TVPointerStart(); spin(0.3); int left = 0; pid_t still = waitpid(dead, &left, WNOHANG);
+    ROW(still == -1 && errno == ECHILD && !gTVPid && !live(), "the helper starts over and its program has ended meanwhile: it is waited for, its word taken back"); gTVPid = 0;
+    // (a program by that name that is not this helper's child)
+    char *sh[] = { "sh", "-c", "\"$0\" >/dev/null 2>&1 & ", gTool, NULL }; pid_t s; notify_set_state(gLive, 0); posix_spawn(&s, "/bin/sh", NULL, NULL, sh, environ); waitpid(s, NULL, 0); until(3, ^{ return (BOOL)up(live()); }); pid_t orphan = live(); spin(0.1);
+    TVPointerStart(); spin(0.3); ROW(up(orphan) && !gTVPid && !live(), "the helper starts and the word names a program by that name that is not its own: let alone, the word taken back"); if (orphan > 1) kill(orphan, SIGKILL); gTVPid = 0;
+    // (the number left there is another program's by now, here another child of this helper's: it is left alone)
+    pid_t other = sleeper(); [gLog removeAllObjects]; notify_set_state(gLive, (uint64_t)other); TVPointerStart(); spin(0.3);
+    ROW(up(other) && !gTVPid && !live(), "the helper starts and the program's word names another program, nobody asks: that one is let alone, the word is taken back");
+    notify_set_state(gRun, (uint64_t)sb2); notify_set_state(gLive, (uint64_t)other); TVPointerStart(); until(4, ^{ return (BOOL)(up(live()) && live() != other); }); spin(0.3);
+    ROW(up(other) && up(live()) && live() != other && gTVPid == live(), "the same with a display turned: the pointer program is started beside it, the other one runs on"); kill(other, SIGKILL);
     ask(0); spin(0.3); kill(sb, SIGKILL); kill(sb2, SIGKILL); if (gTVPid) kill(gTVPid, SIGKILL); notify_set_state(gRun, 0); notify_set_state(gLive, 0);
     printf("%d row(s) failed\n", bad); return bad;
 }

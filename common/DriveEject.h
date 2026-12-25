@@ -3,8 +3,8 @@
 //
 // The eject runs in the root helper's launchd job, never in a process SpringBoard starts: iPadOS 18 refuses SpringBoard's posix_spawn of anything
 // under /var/jb (EPERM, "The eject helper could not be started (1)", 1.7.2 item 21), and one path on every version is one path to trust.
-//  - Finder writes the request into our own preferences (kMSBDEjectDomain, kMSBDEjectRequestKey: an id and the drive's volume folder) and posts
-//    kMSBDEjectRequestName. Who may ask: a process that can write mobile's preferences of ours -- SpringBoard, or root; a sandboxed app can't. The
+//  - Finder puts the request into its place (Asked.h, kMSBDAskEject: an id and the drive's volume folder) and posts kMSBDEjectRequestName. Who may
+//    ask: a process of the user's outside the sandbox -- SpringBoard, Settings -- or root; an app can't. The
 //    post carries nothing (anyone may post one): the helper reads the request, takes it away at once (no replay), and accepts only what
 //    MSBDEjectRequestFrom does -- an id and one volume folder, no other keys, no arguments.
 //  - The helper checks the folder itself (MSBDEjectVolumeAt: the kernel's mount table -- a connected drive's own mount point under LiveFiles, from
@@ -33,10 +33,11 @@
 #include <limits.h>
 #include <notify.h>
 #include <math.h>
+#include "Asked.h"          // (where a request is put: 1.9.5.1)
 #include "DriveStorage.h"   // (mount source and LiveFiles path rules shared with iPad Storage's external drive row, 1.9.1)
 
 #define kMSBDEjectDomain      "com.besiktasliseba.macstatusbaranddock"
-#define kMSBDEjectRequestKey  "ejectRequest"                               // @{id: 32 hex digits, volume: the drive's volume folder, at: when}
+#define kMSBDEjectRequestKey  "ejectRequest"                               // @{id: 32 hex digits, volume: the drive's volume folder, at: when}; the key: up to 1.9.5
 #define kMSBDEjectRequestName "com.besiktasliseba.msbd.eject.request"      // Finder: "look at the request" (it carries nothing)
 #define kMSBDEjectAnswerName  "com.besiktasliseba.msbd.eject.answered"     // the helper: "look at the answer"
 #define kMSBDEjectHelperState "com.besiktasliseba.msbd.eject.helper"       // state: the root helper's pid while it takes ejects
@@ -215,10 +216,8 @@ static inline NSString *MSBDEjectAskHelper(NSString *root) {
         NSString *line = MSBDEjectReadAnswer(rid);
         if (line) { answer = line; dispatch_semaphore_signal(got); }
     }) != NOTIFY_STATUS_OK) token = NOTIFY_TOKEN_INVALID;
-    CFStringRef key = CFSTR(kMSBDEjectRequestKey), dom = CFSTR(kMSBDEjectDomain);
     NSDictionary *req = @{ @"id": rid, @"volume": root, @"at": @([[NSDate date] timeIntervalSince1970]) };
-    CFPreferencesSetValue(key, (__bridge CFDictionaryRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!MSBDAskedPut(kMSBDAskEject, (__bridge CFDictionaryRef)req)) { if (token != NOTIFY_TOKEN_INVALID) notify_cancel(token); return @MSBDAskedNotPut; }
     notify_post(kMSBDEjectRequestName);
     NSString *polled = nil;
     for (CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + kMSBDEjectWait; !polled && CFAbsoluteTimeGetCurrent() < until; ) {
@@ -229,13 +228,7 @@ static inline NSString *MSBDEjectAskHelper(NSString *root) {
     __block NSString *line = nil;
     dispatch_sync(q, ^{ line = answer; });
     if (line || polled) return line ?: polled;
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (v && CFGetTypeID(v) == CFDictionaryGetTypeID() && [((__bridge NSDictionary *)v)[@"id"] isEqual:rid]) {
-        CFPreferencesSetValue(key, NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    }
-    if (v) CFRelease(v);
+    MSBDAskedTakeBack(kMSBDAskEject, (__bridge CFStringRef)rid);
     return kMSBDEjectNoAnswerLine;
 }
 

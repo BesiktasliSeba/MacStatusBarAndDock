@@ -11,7 +11,7 @@
 //
 // The run goes through the root helper's launchd job, as a drive's eject does (common/DriveEject.h, whose request id, answer file shape and timed
 // run this reuses): iPadOS 18 refuses SpringBoard's posix_spawn of anything under /var/jb.
-//  - Finder writes the request into our own preferences (kMSBDICleanRequestKey: an id, the action, when) and posts kMSBDICleanRequestName.
+//  - Finder puts the request into its place (Asked.h, kMSBDAskIClean: an id, the action, when) and posts kMSBDICleanRequestName.
 //  - The helper takes it away at once (no replay), accepts only what MSBDICleanRequestFrom does, checks that the official package is installed
 //    and that the binary is its own (a regular root file, not a link), runs it with exactly the two arguments above, never stopping it, and writes
 //    the answer line (MSBDICleanAnswerFromOutput) with the request's id into a root-owned file, then posts kMSBDICleanAnswerName.
@@ -23,7 +23,7 @@
 
 #define kMSBDICleanPackage      @"com.exile90.icleanerpro"                       // the official package only
 #define kMSBDICleanBinary       "/var/jb/Applications/iCleaner.app/iCleaner"
-#define kMSBDICleanRequestKey   "icleanRequest"                                  // @{id: 32 hex digits, action: "clean", at: when}, in kMSBDEjectDomain
+#define kMSBDICleanRequestKey   "icleanRequest"                                  // @{id: 32 hex digits, action: "clean", at: when}; the key: up to 1.9.5, in kMSBDEjectDomain
 #define kMSBDICleanRequestName  "com.besiktasliseba.msbd.iclean.request"
 #define kMSBDICleanAnswerName   "com.besiktasliseba.msbd.iclean.answered"
 #define kMSBDICleanAnswerFile   "/var/jb/var/lib/sshtoggled-engines/iclean-answer"

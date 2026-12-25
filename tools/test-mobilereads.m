@@ -49,7 +49,13 @@ int main(void) {
         Expect(!MobileFileData(P(@"dangling.plist")), @"a link to nothing: nil");
         mkdir(P(@"folder.plist").fileSystemRepresentation, 0755);
         gLog = [NSMutableArray array];
-        Expect(!MobileFileData(P(@"folder.plist")) && Logged(@"folder.plist: not a plain file (another kind of file) -- not read"), @"a folder: nil, said in the log");
+        Expect(!MobileFileData(P(@"folder.plist")) && (Logged(@"folder.plist: not a plain file (another kind of file) -- not read") || Logged(@"folder.plist: not a plain file (another kind of file, or too large) -- not read")), @"a folder: nil, said in the log");
+#ifdef MR_MOST
+        int bf = open(P(@"big.txt").fileSystemRepresentation, O_WRONLY | O_CREAT, 0644); ftruncate(bf, 4097); close(bf); gLog = [NSMutableArray array];
+        Expect(!MobileFileDataTo(P(@"big.txt"), 4096) && Logged(@"big.txt: not a plain file") && MobileFileData(P(@"big.txt")).length == 4097, @"larger than its reader allows: nil, said in the log; one that allows more reads it whole");
+        truncate(P(@"big.txt").fileSystemRepresentation, 4096); Expect(MobileFileDataTo(P(@"big.txt"), 4096).length == 4096, @"exactly as large as allowed: its contents");
+        truncate(P(@"big.txt").fileSystemRepresentation, (off_t)kMobileFileLimit + 1); Expect(!MobileFileData(P(@"big.txt")) && !MobilePlist(P(@"big.txt")), @"no reader takes one over the limit for all"); unlink(P(@"big.txt").fileSystemRepresentation);
+#endif
         printf("MobilePlist (as dictionaryWithContentsOfFile: reads one):\n");
         NSDictionary *choicy = @{@"globalDeniedTweaks": @[@"Zetsu"], @"preferenceVersion": @1};
         [choicy writeToFile:P(@"xml.plist") atomically:YES];

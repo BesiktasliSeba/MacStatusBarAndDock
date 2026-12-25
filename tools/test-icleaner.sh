@@ -20,7 +20,7 @@ check "the official package only (the shared name; no other iCleaner package nam
 check "the helper checks the package, the file list and a regular root file before it runs anything" \
   "grep -q 'MSBDPackageOnDisk(DpkgStatus(), kMSBDICleanPackage)' $S && grep -q 'containsObject:@kMSBDICleanBinary' $S && grep -q 'lstat(kMSBDICleanBinary, &st) != 0 || !S_ISREG(st.st_mode) || st.st_uid != 0' $S"
 check "the helper takes the request away at once, accepts only MSBDICleanRequestFrom's, runs one clean at a time" \
-  "awk '/^static void ICleanRequest/,/^}/' $S | awk '/if \(gICleanBusy\)/{b=1} b && /CFPreferencesSetValue\(key, NULL/{t=1} t && /MSBDICleanRequestFrom/{print \"ok\"; exit}' | grep -q ok"
+  "awk '/^static void ICleanRequest/,/^}/' $S | awk '/if \(gICleanBusy\)/{b=1} b && /Asked\(kMSBDAskIClean/{t=1} t && /MSBDICleanRequestFrom/{print \"ok\"; exit}' | grep -q ok"
 check "the helper listens for Finder and answers a request left at its start" \
   "grep -q 'notify_register_dispatch(kMSBDICleanRequestName' $S && grep -q 'ICleanRequest(@\"daemon start\")' $S"
 check "the dry run is debug-only and needs a root-owned flag (no clean of a test iPad)" \

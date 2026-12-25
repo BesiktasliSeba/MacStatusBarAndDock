@@ -174,16 +174,28 @@ static void SSHBackOnLater(const char *why) {
 #else
 static void SSHBackOnLater(const char *why) {}
 #endif
-// Hardening (release plan 3d-1): the notification only says "look"; WHAT to do comes from MacSettings' own preference (com.besiktasliseba.macsettings sshWanted,
-// written by Settings before it posts), which a sandboxed app cannot write. A spoofed post therefore only re-applies the user's choice. Compatibility for
-// one release: while sshWanted has never been written (an older Settings build), the old enable/disable notifications still mean what they say.
-static int SSHWanted(int legacy) {   // 1/0 from the preference; `legacy` (1/0, or -1 = none) when the preference is absent
-    CFPreferencesSynchronize(CFSTR("com.besiktasliseba.macsettings"), CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(CFSTR("sshWanted"), CFSTR("com.besiktasliseba.macsettings"), CFSTR("mobile"), kCFPreferencesAnyHost);
-    int wanted = legacy;
-    if (v && CFGetTypeID(v) == CFBooleanGetTypeID()) wanted = CFBooleanGetValue(v) ? 1 : 0;
-    if (v) CFRelease(v);
-    return wanted;
+// Hardening (release plan 3d-1; 1.9.5.1): a notification only says "look"; WHAT to do comes from the question the asking side put into its folder
+// (common/Asked.h), which no app can write. Taken away before it is acted on: a spoofed post finds nothing. One of the version before (Settings or
+// SpringBoard not started again since the update asked through our settings, `key`) is taken away there and answered, never acted on: *old.
+static void ELog(NSString *fmt, ...) NS_FORMAT_FUNCTION(1, 2);
+static BOOL AsMobile(BOOL (^work)(void));
+static NSDictionary *Asked(const char *kind, CFStringRef key, BOOL *old) {
+    __block NSDictionary *d = nil;
+    AsMobile(^BOOL{ d = CFBridgingRelease(MSBDAskedTake(kind, getuid() ? getuid() : 501)); return YES; });
+    *old = NO;
+    if (d || !key) return d;
+    CFStringRef dom = CFSTR(kMSBDEjectDomain);
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    id v = CFBridgingRelease(CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost));
+    if (!v) return nil;   // (nothing asked: a repeated or spoofed post)
+    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    *old = YES;
+    return [v isKindOfClass:[NSDictionary class]] ? v : nil;
+}
+static int SSHWanted(void) {   // 1/0 as asked, -1: nothing asked
+    BOOL old; NSDictionary *d = Asked(kMSBDAskSSH, NULL, &old);
+    return MSBDAskedSSHWish((__bridge CFDictionaryRef)d, [[NSDate date] timeIntervalSince1970]);
 }
 // ---- a fresh copy of mobile's settings after cfprefsd restarts (1.3.3, logic test) ----
 // This helper reads mobile's settings as root (CFPreferencesCopyValue with user "mobile"), and its process keeps its own copy of them. After cfprefsd
@@ -298,11 +310,10 @@ static void Debounced(CFAbsoluteTime *last, BOOL *pending, void (^work)(void)) {
     *pending = YES;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(wait * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ *pending = NO; *last = CFAbsoluteTimeGetCurrent(); work(); });
 }
-static void SSHRequest(int legacy) {
-    static CFAbsoluteTime last = 0; static BOOL pending = NO; static int lastLegacy = -1;
-    if (legacy >= 0) lastLegacy = legacy;
+static void SSHRequest(void) {
+    static CFAbsoluteTime last = 0; static BOOL pending = NO;
     gPendingWork |= kWorkSSH;
-    Debounced(&last, &pending, ^{ StartOverIfPrefsDaemonRestarted(kWorkSSH); gPendingWork &= ~kWorkSSH; int w = SSHWanted(lastLegacy); lastLegacy = -1; if (w >= 0) apply(w); else writeState(sshdLoaded()); });
+    Debounced(&last, &pending, ^{ StartOverIfPrefsDaemonRestarted(kWorkSSH); gPendingWork &= ~kWorkSSH; int w = SSHWanted(); if (w >= 0) apply(w); else writeState(sshdLoaded()); });
 }
 
 // ---- 2. window-engine exclusivity (iCleaner Pro without Choicy) -----------------------------------------------------------------------------------
@@ -450,13 +461,16 @@ static NSString *ChosenEngine(BOOL *windowing) {   // read from Mac Status Bar's
 // there); otherwise the one SpringBoard uses when nothing is picked (EngineBuilds.h), so a fresh install with two engines gets exclusivity from its
 // first start. An engine the user switched off themselves (not by us) -- in Choicy's global list or SpringBoard's own, or with iCleaner Pro -- is
 // never made the default (ExclusiveChoice.h MSBDExEngineCanBeDefault: the same reader as Control Center Style's). *picked says which.
+static NSData *MobileFileData(NSString *path);        // (the user's files read as the user, below)
+static NSData *MobileFileDataTo(NSString *path, off_t most);
+static NSDictionary *MobilePlist(NSString *path);
 static NSString *EngineToKeep(NSString *status, BOOL *windowing, BOOL *picked) {
     NSString *stored = ChosenEngine(windowing);
     NSDictionary *libs = EngineLibs(), *pkgs = EnginePackage();
     BOOL ios16 = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 16;
     *picked = stored && pkgs[stored] && MSBDPackageOnDisk(status, pkgs[stored]) && !(ios16 && [stored isEqualToString:@"milkyway"]);
     if (*picked) return stored;
-    NSDictionary *choicy = [NSDictionary dictionaryWithContentsOfFile:kMSBDExChoicyPrefs], *record = [NSDictionary dictionaryWithContentsOfFile:kMSBDExChoicyRecord];
+    NSDictionary *choicy = MobilePlist(kMSBDExChoicyPrefs), *record = MobilePlist(kMSBDExChoicyRecord);
     NSArray<NSString *> *renamed = [LoadRecord() array];
     NSString *(^path)(NSString *) = ^NSString *(NSString *lib) {
         NSString *dylib = [NSString stringWithFormat:@TWEAKDIR "/%@.dylib", lib];
@@ -472,12 +486,13 @@ static NSString *EngineToKeep(NSString *status, BOOL *windowing, BOOL *picked) {
 // .dylib or our .disabled, owned by a package on disk) and not switched off by the user themselves (in Choicy, or iCleaner Pro's rename, not ours:
 // ExclusiveChoice.h). *bscPackage: BigSurCenter's package, nil when it is not installed. BigSurCenter loads only with its own style.
 static int ChosenCCStyle(NSString *status, NSString **bscPackage) {
-    BOOL there = Exists(@TWEAKDIR "/BigSurCenter.dylib") || Exists(@TWEAKDIR "/BigSurCenter.disabled");
+    BOOL dylib = Exists(@TWEAKDIR "/BigSurCenter.dylib"), disabled = Exists(@TWEAKDIR "/BigSurCenter.disabled"), there = dylib || disabled;
     NSString *owner = there ? LibraryOwner(@"BigSurCenter") : nil;
     BOOL installed = owner && MSBDPackageOnDisk(status, owner);
     if (bscPackage) *bscPackage = installed ? owner : nil;
     int verdict = MSBDCCMacVerdictNow(NULL);
-    return MSBDCCStyleChosen(MSBDCCStyleStoredFor(CFSTR("mobile")), installed, installed && MSBDExUserOffNow(@"BigSurCenter"),
+    BOOL userOff = installed && MSBDExUserOff(@"BigSurCenter", MobilePlist(kMSBDExChoicyPrefs), MobilePlist(kMSBDExChoicyRecord), [LoadRecord() array], dylib, disabled);
+    return MSBDCCStyleChosen(MSBDCCStyleStoredFor(CFSTR("mobile")), installed, userOff,
                              MSBDCCMacRuns((int)[NSProcessInfo processInfo].operatingSystemVersion.majorVersion, verdict, MSBDCCStockBarStoredFor(CFSTR("mobile"))));
 }
 // Banner Style (1.8.0, common/BannerStyle.h): the style for mobile by the one rule, from the real state -- Destra installed (its library, .dylib
@@ -589,9 +604,9 @@ static BOOL QuitSetKept(void) {
 // dasd (--dasd-part-current: 0 it has, the restart is left out; 1 dasd starts again to load the part, as at every install before 1.7.2).
 static BOOL DasdPartCurrent(void) {
     char stamp[160] = {0};
-    FILE *f = fopen(kMSBDPrewarmLoadedFile, "r");
-    if (!f) return NO;
-    size_t n = fread(stamp, 1, sizeof stamp - 1, f); fclose(f); stamp[n] = 0;
+    NSData *said = MobileFileDataTo(@kMSBDPrewarmLoadedFile, 4096);   // (one short line)
+    if (!said) return NO;
+    [said getBytes:stamp length:MIN(said.length, sizeof stamp - 1)];
     MSBDPrewarmStampProc p; char sid[kMSBDPrewarmPartIDLen + 1];
     if (!MSBDPrewarmStampParse(stamp, &p, sid, sizeof sid) || p.pid > INT_MAX) return NO;
     MSBDPrewarmRunning run = { 0, NULL, 0, 0 };
@@ -735,7 +750,7 @@ static BOOL MacStatusBarSwitchedOff(NSString *status, NSString **how) {
     NSString *dylib = @TWEAKDIR "/MacStatusBar.dylib", *disabled = @TWEAKDIR "/MacStatusBar.disabled";
     if (!Exists(dylib) && IsRegular(disabled)) { *how = @"iCleaner Pro"; return YES; }
     if (!MSBDPackageOnDisk(status, @"com.opa334.choicy")) return NO;
-    NSDictionary *c = [NSDictionary dictionaryWithContentsOfFile:@PREFSDIR "/com.opa334.choicyprefs.plist"];
+    NSDictionary *c = MobilePlist(@PREFSDIR "/com.opa334.choicyprefs.plist");
     if ([c[@"globalDeniedTweaks"] isKindOfClass:[NSArray class]] && [c[@"globalDeniedTweaks"] containsObject:@"MacStatusBar"]) { *how = @"Choicy (all processes)"; return YES; }
     NSDictionary *sb = [c[@"appSettings"] isKindOfClass:[NSDictionary class]] ? c[@"appSettings"][@"com.apple.springboard"] : nil;
     if ([sb isKindOfClass:[NSDictionary class]] && MSBDExChoicyBool(sb[@"customTweakConfigurationEnabled"])) {   // (ExclusiveChoice.h: a value that is no switch is off, never an exception)
@@ -766,16 +781,16 @@ static BOOL AsMobile(BOOL (^work)(void)) {
 // that followed published it. Opened with O_NOFOLLOW (a link is refused, never followed) and O_NONBLOCK (a fifo can't hold the helper), then
 // fstat: a regular file only, read from that descriptor; inside AsMobile, so the kernel applies mobile's permissions (a hard link to a root-only
 // file can't be read either). nil for no file, a link or another kind of file, or one it can't read -- what each site does for "unreadable"
-// already. Reads that only decide something are left as they were (EngineToKeep's, MacStatusBarSwitchedOff's: what they tell, mobile
-// could say with a file of its own; nothing read there is written anywhere).
+// already. The reads that only decide something go through it too (1.9.5.1: EngineToKeep's, MacStatusBarSwitchedOff's, DasdPartCurrent's,
+// ChosenCCStyle's, ForgetCCAutoAddWhereShown's).
 #define kMobileFileLimit (32 * 1024 * 1024)
-static NSData *MobileFileData(NSString *path) {
+static NSData *MobileFileDataTo(NSString *path, off_t most) {
     __block NSData *data = nil; __block int err = 0; __block BOOL odd = NO;
     AsMobile(^BOOL{
         int fd = open(path.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
         if (fd < 0) { err = errno; return NO; }
         struct stat st;
-        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > kMobileFileLimit) { odd = YES; close(fd); return NO; }
+        if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size > most) { odd = YES; close(fd); return NO; }
         NSMutableData *d = [NSMutableData dataWithLength:(NSUInteger)st.st_size];
         size_t have = 0;
         while (have < d.length) {
@@ -789,9 +804,13 @@ static NSData *MobileFileData(NSString *path) {
         data = d;
         return YES;
     });
-    if (odd || err == ELOOP) ELog(@"%@: not a plain file (%@) -- not read", path.lastPathComponent, err == ELOOP ? @"a link" : @"another kind of file");
+    if (odd || err == ELOOP) ELog(@"%@: not a plain file (%@) -- not read", path.lastPathComponent, err == ELOOP ? @"a link" : @"another kind of file, or too large");
     return data;
 }
+static NSData *MobileFileData(NSString *path) { return MobileFileDataTo(path, kMobileFileLimit); }
+// (1.9.5.1: the address-space reading lies in root's folder now, AsidReading.h; the last one 1.8.9.7 to 1.9.5 left in the user's cache folder goes
+//  at an install, as the user)
+static void AsidOldAnswerGone(void) { AsMobile(^BOOL{ return unlink(MSBD_ASID_OLD_PATH) == 0; }); }
 static NSDictionary *MobilePlist(NSString *path) {   // (as NSDictionary's dictionaryWithContentsOfFile: reads it: a property list whose top is a dictionary)
     NSData *d = MobileFileData(path);
     id p = d ? [NSPropertyListSerialization propertyListWithData:d options:NSPropertyListImmutable format:NULL error:NULL] : nil;
@@ -1852,7 +1871,7 @@ static void ForgetCCAutoAddWhereShown(void) {
     //  for a Control Center that no longer reads them -- 1.7.7 code review, fix round)
     BOOL eighteen = [NSProcessInfo processInfo].operatingSystemVersion.majorVersion >= 18;
     for (NSString *path in eighteen ? @[kMSBDCCAutoAdd18LayoutFile] : @[kMSBDCCAppleListFile, kMSBDCCCCSupportListFile, kMSBDCCAutoAdd18LayoutFile]) {
-        NSData *data = [NSData dataWithContentsOfFile:path];
+        NSData *data = MobileFileData(path);
         id plist = data ? [NSPropertyListSerialization propertyListWithData:data options:NSPropertyListImmutable format:NULL error:NULL] : nil;
         if (!plist) continue;
         if ([path isEqualToString:kMSBDCCAutoAdd18LayoutFile]) layout = plist; else [lists addObject:plist];
@@ -1892,6 +1911,7 @@ static void Uninstall(void) {
     GiveBackOptPerf(@"removal");
     ForgetPrewarmPrefs(@"removal");
     InstallPartOut(@"removal");
+    AsMobile(^BOOL{ for (NSString *k in @[@kMSBDAskSSH, @kMSBDAskEject, @kMSBDAskInstall, @kMSBDAskIClean, @kMSBDAskWebApp]) unlink([@kMSBDAskedDir "/" stringByAppendingString:k].fileSystemRepresentation); unlink(kMSBDAskedTaking); return rmdir(kMSBDAskedDir) == 0; });   // (questions nobody will answer)
     TGGiveBack(@"removal");   // (Keep Tailspin Off: our false in com.apple.da taken away, TailspinDaemon.h)
     NSString *status = DpkgStatus();
     if (MSBDPackageOnDisk(status, @"com.opa334.choicy")) {
@@ -1985,15 +2005,11 @@ static void EjectRequest(NSString *why) {
     if (gEjectBusy) { gEjectAgain = YES; return; }
     StartOverIfPrefsDaemonRestarted(kWorkEject);
     gPendingWork &= ~kWorkEject;
-    CFStringRef key = CFSTR(kMSBDEjectRequestKey), dom = CFSTR(kMSBDEjectDomain);
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    BOOL old = NO; NSDictionary *v = Asked(kMSBDAskEject, CFSTR(kMSBDEjectRequestKey), &old);
     if (!v) return;   // (nothing asked: a repeated or spoofed post)
-    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);   // (taken away at once: no later post can replay it)
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
     NSString *rid = nil, *vol = nil, *bad = nil;
-    BOOL good = MSBDEjectRequestFrom((__bridge id)v, [[NSDate date] timeIntervalSince1970], &rid, &vol, &bad);
-    CFRelease(v);
+    BOOL good = MSBDEjectRequestFrom(v, [[NSDate date] timeIntervalSince1970], &rid, &vol, &bad);
+    if (good && old) { good = NO; bad = @MSBDAskedOldLine; }
     if (!rid) { ELog(@"eject (%@): a request that isn't one of Finder's -- ignored", why); return; }
     BOOL dry = EjectDryRun();
     if (!good && !dry) { ELog(@"eject (%@): refused -- %@", why, bad); EjectWriteAnswer(rid, [@"refused: " stringByAppendingString:bad]); return; }
@@ -2158,15 +2174,11 @@ static void InstallAnywayRequest(NSString *why) {
     if (gInstallBusy) { gInstallAgain = YES; return; }
     StartOverIfPrefsDaemonRestarted(kWorkInstall);
     gPendingWork &= ~kWorkInstall;
-    CFStringRef key = CFSTR(kMSBDInstallRequestKey), dom = CFSTR(kMSBDEjectDomain);
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
-    if (!v) return;
-    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);   // (taken away at once: no later post can replay it)
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    BOOL old = NO; NSDictionary *v = Asked(kMSBDAskInstall, CFSTR(kMSBDInstallRequestKey), &old);
+    if (!v) return;   // (nothing asked: a repeated or spoofed post)
     NSString *rid = nil, *op = nil, *app = nil, *version = nil, *bad = nil;
-    BOOL good = MSBDInstallRequestFrom((__bridge id)v, [[NSDate date] timeIntervalSince1970], &rid, &op, &app, &version, &bad);
-    CFRelease(v);
+    BOOL good = MSBDInstallRequestFrom(v, [[NSDate date] timeIntervalSince1970], &rid, &op, &app, &version, &bad);
+    if (good && old) { good = NO; bad = @"no helper: " MSBDAskedOldLine; }   // (the words Finder of the version before has for it)
     if (!rid) { ELog(@"install anyway (%@): a request that isn't one of Finder's -- ignored", why); return; }
     if (!good) { ELog(@"install anyway (%@): refused -- %@", why, bad); InstallWriteAnswer(rid, [@"error: " stringByAppendingString:bad]); return; }
     if ([op isEqualToString:@"done"]) { gInstallPermits++; unlink(MSBD_IA_PERMIT); InstallWriteAnswer(rid, @"ok"); return; }
@@ -2288,15 +2300,11 @@ static void ICleanRequest(NSString *why) {
     if (gICleanBusy) { gICleanAgain = YES; return; }
     StartOverIfPrefsDaemonRestarted(kWorkIClean);   // (cfprefsd restarted: the request is read by the fresh process, --resume iclean -- this one may not see it)
     gPendingWork &= ~kWorkIClean;
-    CFStringRef key = CFSTR(kMSBDICleanRequestKey), dom = CFSTR(kMSBDEjectDomain);
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    BOOL old = NO; NSDictionary *v = Asked(kMSBDAskIClean, CFSTR(kMSBDICleanRequestKey), &old);
     if (!v) return;   // (nothing asked: a repeated or spoofed post)
-    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);   // (taken away at once: no later post can replay it)
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
     NSString *rid = nil, *bad = nil;
-    BOOL good = MSBDICleanRequestFrom((__bridge id)v, [[NSDate date] timeIntervalSince1970], &rid, &bad);
-    CFRelease(v);
+    BOOL good = MSBDICleanRequestFrom(v, [[NSDate date] timeIntervalSince1970], &rid, &bad);
+    if (good && old) { good = NO; bad = @MSBDAskedOldLine; }
     if (!rid) { ELog(@"iclean (%@): a request that isn't one of Finder's -- ignored", why); return; }
     if (!good) { ELog(@"iclean (%@): refused -- %@", why, bad); ICleanWriteAnswer(rid, [@"error: " stringByAppendingString:bad]); return; }
     // (the clean in its own process, ICleanRun: it answers by itself, also when this one starts over meanwhile; it gets none of this process's
@@ -2466,16 +2474,12 @@ static void WebAppRequest(NSString *why) {
     if (!MSBD_WEBAPPS_SHIPPED) return;
     StartOverIfPrefsDaemonRestarted(kWorkWebApp);
     gPendingWork &= ~kWorkWebApp;
-    CFStringRef key = CFSTR(kMSBDWebAppRequestKey), dom = CFSTR(kMSBDEjectDomain);
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, CFSTR("mobile"), kCFPreferencesAnyHost);
-    if (!v) return;
-    CFPreferencesSetValue(key, NULL, dom, CFSTR("mobile"), kCFPreferencesAnyHost);   // (taken away at once: no later post can replay it)
-    CFPreferencesSynchronize(dom, CFSTR("mobile"), kCFPreferencesAnyHost);
+    BOOL old = NO; NSDictionary *v = Asked(kMSBDAskWebApp, CFSTR(kMSBDWebAppRequestKey), &old);
+    if (!v) return;   // (nothing asked: a repeated or spoofed post)
     NSString *rid = nil, *verb = nil, *bad = nil;
     NSDictionary *a = nil;
-    BOOL good = MSBDWebAppRequestFrom((__bridge id)v, [[NSDate date] timeIntervalSince1970], &rid, &verb, &a, &bad);
-    CFRelease(v);
+    BOOL good = MSBDWebAppRequestFrom(v, [[NSDate date] timeIntervalSince1970], &rid, &verb, &a, &bad);
+    if (good && old) { good = NO; bad = @MSBDAskedOldLine; }
     if (!rid) { ELog(@"webapp (%@): a request that isn't one of Settings' -- ignored", why); return; }
     if (!good) { ELog(@"webapp (%@): refused -- %@", why, bad); WebAppWriteAnswer(rid, [@"error: " stringByAppendingString:bad]); return; }
     NSArray *args = nil;
@@ -2609,7 +2613,7 @@ int main(int argc, char **argv) {
         if (argc > 1 && strcmp(argv[1], "--defaults-check") == 0) { DefaultsCheck(argc > 2 ? argv[2] : NULL); return 0; }   // (postinst, after the welcome check)
         if (argc > 1 && strcmp(argv[1], "--freeze-defaults") == 0) { FreezeOldDefaults(); return 0; }   // (postinst, after the migration)
         if (argc > 1 && strcmp(argv[1], "--migrate") == 0) { Migrate(); return 0; }                      // (postinst, once: from the old separate packages)
-        if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; ClearOldLooksSwitchOff(); KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
+        if (argc > 1 && strcmp(argv[1], "--after-install") == 0) { gTellSpringBoard = NO; AsidOldAnswerGone(); ClearOldLooksSwitchOff(); KeepLinesDisabledAfterUpdate(); ApplyEnginesAtInstall(); return 0; }   // (postinst, every install/upgrade)
         if (argc > 1 && strcmp(argv[1], "--uninstall") == 0) { Uninstall(); return 0; }                    // (prerm, on removal only)
         if (argc > 1 && strcmp(argv[1], "--giveback-styles") == 0) { GiveBackStylesForDowngrade(argc > 2 ? argv[2] : NULL); return 0; }   // (prerm, a downgrade to a version before 1.8.0)
         if (argc > 1 && strcmp(argv[1], "--install-anyway-out") == 0) { InstallPartOut(@"a downgrade"); return 0; }   // (prerm, a downgrade to a version before 1.9.4)
@@ -2637,7 +2641,7 @@ int main(int argc, char **argv) {
         ICleanCarriedOver(argc, argv);   // (a clean under way when the process before this one started over: waited for, before any request is read)
         notify_register_dispatch(kMSBDICleanRequestName, &t7, dispatch_get_main_queue(), ^(int t) { ICleanRequest(@"Finder"); });   // (section 6)
         if (notify_register_check(kMSBDEjectHelperState, &alive) == NOTIFY_STATUS_OK) notify_set_state(alive, (uint64_t)getpid());   // (kept for the daemon's life)
-        notify_register_dispatch("com.besiktasliseba.sshtoggle.changed", &t4, dispatch_get_main_queue(), ^(int t) { SSHRequest(-1); });
+        notify_register_dispatch("com.besiktasliseba.sshtoggle.changed", &t4, dispatch_get_main_queue(), ^(int t) { SSHRequest(); });
         int t9;   // (1.8.8.2: Settings > Pointer's Restart Pointer)
         notify_register_dispatch(MSBD_MP_RESTART, &t9, dispatch_get_main_queue(), ^(int t) { PointerRestartRequest(); });
 #if MSBD_ADVDIAG_SHIPPED
@@ -2656,7 +2660,7 @@ int main(int argc, char **argv) {
         });
         ApplyEngines(resume && strstr(resume, "engines") ? @"request" : @"daemon start");   // (waits by itself while a package transaction is running)
         if (resume && strstr(resume, "lines")) ApplyLines(@"Settings");
-        if (resume && strstr(resume, "ssh")) SSHRequest(-1);
+        if (resume && strstr(resume, "ssh")) SSHRequest();
         if (resume && strstr(resume, "eject")) EjectRequest(@"Finder (after starting over)");
         if (resume && strstr(resume, "install")) InstallAnywayRequest(@"Finder (after starting over)");
         if (resume && strstr(resume, "iclean")) ICleanRequest(@"Finder (after starting over)");   // (the "daemon start" one below waits for it, then finds no request)
@@ -2676,6 +2680,7 @@ int main(int argc, char **argv) {
             Debounced(&last, &pending, ^{ @autoreleasepool { ChargeJobKick(@"settings"); } });
         });
         ChargeJobKick(@"daemon start");   // (a job that ended while this helper was away, a setting made then: started)
+        if (MSBDAskedWaiting(kMSBDAskSSH)) SSHRequest();   // (SSH asked while the helper was not running, as at an update: done now, or too old)
         ICleanRequest(@"daemon start");   // (a request left while the helper was not running: answered, or refused as too old)
         EjectRequest(@"daemon start");   // (a request left while the helper was not running -- an install's restart: answered now, Finder may still wait)
 #if MSBD_WEBAPPS_SHIPPED

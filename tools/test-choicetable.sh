@@ -67,7 +67,7 @@ check "safe mode and an untested iPadOS (not meant to run): our Choicy entries f
 check "the engines' default (EngineToKeep, nothing picked) asks ExclusiveChoice.h's reader, Choicy's settings and our record from its paths -- no copy of the rule of its own left (1.8.1 item 3)" \
   "awk '/^static NSString \\*EngineToKeep\\(NSString \\*status, BOOL \\*windowing, BOOL \\*picked\\) \\{/,/^}/' $H > \$W/etk && [ -s \$W/etk ] \
    && grep -q 'return MSBDExEngineCanBeDefault(lib, choicy, record, renamed, Exists(' \$W/etk \
-   && grep -q 'NSDictionary \\*choicy = \\[NSDictionary dictionaryWithContentsOfFile:kMSBDExChoicyPrefs\\], \\*record = \\[NSDictionary dictionaryWithContentsOfFile:kMSBDExChoicyRecord\\];' \$W/etk \
+   && grep -q 'NSDictionary \\*choicy = MobilePlist(kMSBDExChoicyPrefs), \\*record = MobilePlist(kMSBDExChoicyRecord);' \$W/etk \
    && grep -q 'NSArray<NSString \\*> \\*renamed = \\[LoadRecord() array\\];' \$W/etk && ! grep -q 'globalDeniedTweaks' \$W/etk \
    && grep -q 'return (dylib || disabled) && !MSBDExUserOff(lib, choicy, record, renamed, dylib, disabled);' $X"
 [ $fails = 0 ] && echo "test-choicetable: wiring checks pass" || { echo "test-choicetable: wiring checks FAILED"; exit 1; }

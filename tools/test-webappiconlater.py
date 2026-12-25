@@ -44,7 +44,7 @@ left = body(wd, "void MSBDWebAppSiteIconNoteLeft(NSString *bundleID) {", "\n}")
 check('if (!WDAskIcon(bundleID, @"site-auto"))' in left, "leaving the front no longer asks for the site's icon")
 # (307: WDAskIcon asks through MSBDWebAppAsk, the one request place's writer the icon menus' Rename and Delete App use too)
 ask = body(wd, 'NSString *MSBDWebAppAsk(NSString *verb, NSDictionary *args) {\n', "\n}")
-check("if (waiting) { CFRelease(waiting); return nil; }" in ask
+check("if (MSBDAskedWaiting(kMSBDAskWebApp)) return nil;" in ask
       and 'static BOOL WDAskIcon(NSString *bundleID, NSString *from) { return MSBDWebAppAsk(@"icon", @{ @"app": bundleID, @"from": from }) != nil; }' in wd,
       "WDAskIcon: not one request at a time, or not the asked source")
 check(wd.count("void MSBDWebAppSiteIconNoteEnded(NSString *bundleID) {}") == 1, "the held build (no Web Apps) has no MSBDWebAppSiteIconNoteEnded")

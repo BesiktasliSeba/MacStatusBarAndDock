@@ -15,6 +15,7 @@
 #import <Preferences/PSListController.h>
 #import <Preferences/PSSpecifier.h>
 #include "../../common/WebAppRecord.h"
+#include "../../common/Asked.h"
 #include "../../common/WebEngine.h"
 #include "../../common/WebAppUnload.h"
 #include "../../common/WebAppLinkPlace.h"
@@ -150,16 +151,16 @@ static NSString *MSBWANewRID(void) {
 // the place is taken as it is, as before: a helper that does not run takes nothing).
 - (void)put:(NSDictionary *)req tries:(int)n {
     if (!_done) return;   // (cancelled meanwhile)
-    CFPreferencesSynchronize(kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef waiting = CFPreferencesCopyValue(CFSTR(kMSBDWebAppRequestKey), kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (waiting) CFRelease(waiting);
-    if (waiting && n < 12) {
+    if (MSBDAskedWaiting(kMSBDAskWebApp) && n < 12) {
         __weak MSBWARequest *wr = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [wr put:req tries:n + 1]; });
         return;
     }
-    CFPreferencesSetValue(CFSTR(kMSBDWebAppRequestKey), (__bridge CFPropertyListRef)req, kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(kMSBWADomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!MSBDAskedPut(kMSBDAskWebApp, (__bridge CFDictionaryRef)req)) {
+        __weak MSBWARequest *wr = self;
+        dispatch_async(dispatch_get_main_queue(), ^{ [wr say:@MSBDAskedNotPut]; });   // (send: has returned by then)
+        return;
+    }
     _lastSign = CFAbsoluteTimeGetCurrent();
     notify_post(kMSBDWebAppRequestName);
 }
@@ -174,8 +175,13 @@ static NSString *MSBWANewRID(void) {
         // (no answer and no sign of work for 20 s -- 90 s while the engine's state says it is downloading or unpacking: the helper is not there)
         if (CFAbsoluteTimeGetCurrent() - _lastSign < (working ? 90.0 : 20.0)) return;
         line = @"error: MacStatusBar&Dock's helper did not answer. Try again; if it keeps happening, install MacStatusBar&Dock again over this one. Don't remove it first: that deletes your web apps.";
+        MSBDAskedTakeBack(kMSBDAskWebApp, (__bridge CFStringRef)_rid);   // (never read: the place is free for the next one)
     }
+    [self say:line];
+}
+- (void)say:(NSString *)line {
     void (^d)(NSString *) = _done;
+    if (!d) return;
     [self cancel];
     d(line);
 }

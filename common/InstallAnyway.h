@@ -1,7 +1,7 @@
 // InstallAnyway.h -- Finder's Install Anyway (1.9.4): what Finder (SpringBoard), Settings' switch and the root helper (macsettings/sshtoggled) share.
 // Foundation and libc only, so the Mac test (tools/test-installanyway.sh) runs this very code.
 //
-// Finder asks, the root helper does: the request goes into our own preferences and is taken away at once, the answer into a root-owned file, as a
+// Finder asks, the root helper does: the request goes into its place (Asked.h) and is taken away at once, the answer into a root-owned file, as a
 // drive's eject (common/DriveEject.h, whose ids and answer lines these are). Two requests: "permit" (one app and version, for the install that
 // follows), "done" (that install has ended: the permit goes). Settings' switch off takes the part out of installd again.
 #pragma once
@@ -9,7 +9,7 @@
 #include "InstallAnywayMark.h"
 #include "InstallAnywayOffer.h"   // (whether this build offers it at all)
 
-#define kMSBDInstallRequestKey  "installAnywayRequest"                              // @{id, op, app, version, at}
+#define kMSBDInstallRequestKey  "installAnywayRequest"                              // @{id, op, app, version, at}; the key: up to 1.9.5
 #define kMSBDInstallRequestName "com.besiktasliseba.msbd.installanyway.request"
 #define kMSBDInstallAnswerName  "com.besiktasliseba.msbd.installanyway.answered"
 #define kMSBDInstallAnswerFile  "/var/jb/var/lib/sshtoggled-engines/install-anyway-answer"
@@ -41,6 +41,8 @@ static inline NSString *MSBDInstallAnywayMessage(NSString *line) {
     if ([line hasPrefix:@"ok"]) return nil;
     if ([line hasPrefix:@"busy"]) return @"iPadOS is installing another app. Try again when it is done.";
     if ([line hasPrefix:@"off"]) return @"Install Anyway didn't start properly last time, so it stays off and other apps install as usual. To try once more, turn Install Anyway off and on again in Settings > Desktop.";
+    if ([line hasSuffix:@MSBDAskedOldLine]) return @MSBDAskedOldLine;   // (an update, and this Finder is of the version before)
+    if ([line isEqualToString:@MSBDAskedNotPut]) return [line substringFromIndex:7];
     if ([line hasPrefix:@"error: no helper"]) return @"MacStatusBar&Dock's helper isn't running. Try again in a moment; if it keeps happening, reinstall MacStatusBar&Dock.";
     return @"Install Anyway doesn't work on this iPad. Nothing was changed.";
 }

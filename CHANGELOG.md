@@ -2,11 +2,16 @@
 
 All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo: https://besiktasliseba.github.io/repo/
 
+## 1.9.5.1
+
+### Fixes
+- Security: the part of MacStatusBar&Dock that runs with full rights is stricter about where it keeps its files and where it takes requests from. This update is recommended for everyone.
+
 ## 1.9.5
 
 ### New
 - **Displays** is a page of its own in Settings, right under Web Apps. It's there while a TV or monitor is connected, by cable or AirPlay. A picture shows your iPad and the display: tap one to see its settings. Everything about displays moved there from Settings > Desktop.
-- **Rotation**: turn the picture on your external display by 90°, 180° or 270°, for example for a monitor that stands upright. Tap the display in Settings > Displays, then choose Rotation. If you don't tap Keep, it turns back after 15 seconds. It needs iPadOS 16 to 18 and a display that doesn't mirror the iPad. I tried it on iPadOS 16.
+- **Rotation**: turn the picture on your external display by 90°, 180° or 270°, for example for a monitor that stands upright. Tap the display in Settings > Displays, then choose Rotation. If you don't tap Keep, it turns back after 15 seconds. It needs iPadOS 16 to 18 and a display that doesn't mirror the iPad. Tested on iPadOS 16.
 
 ### Improvements
 - Web apps now run on Reynard 0.26.0. The new engine sets itself up once, after this update or when you first open a web app: copied from Reynard 0.26.0 if you have it, otherwise downloaded (about 111 MB). A web app opened before it's ready shows the progress. Your sign-ins stay.
@@ -33,8 +38,8 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 - Before you share an App Store app from Finder, a note tells you what the other iPad needs. It also tells you that the file has your name in it.
 
 ### Improvements
-- On iPadOS 18, my rows in Settings now stand next to the Apple rows they belong to. SSH, Home Bar, Pointer and Keyboard come after the card with Wi-Fi and Bluetooth. Status Bar, Desktop, Windows & Multitasking, Dock, Lock Screen, Optimize Performance and Web Apps follow the General and Accessibility card.
-- On iPadOS 18, you find Multitasking & Gestures in my Windows & Multitasking page, as on iPadOS 15 to 17. Trackpad & Mouse, Pointer Control and Hardware Keyboard are likewise in my Pointer and Keyboard pages. Links and Settings' search still find Apple's pages.
+- On iPadOS 18, MacStatusBar&Dock's rows in Settings now stand next to the Apple rows they belong to. SSH, Home Bar, Pointer and Keyboard come after the card with Wi-Fi and Bluetooth. Status Bar, Desktop, Windows & Multitasking, Dock, Lock Screen, Optimize Performance and Web Apps follow the General and Accessibility card.
+- On iPadOS 18, you find Multitasking & Gestures in MacStatusBar&Dock's Windows & Multitasking page, as on iPadOS 15 to 17. Trackpad & Mouse, Pointer Control and Hardware Keyboard are likewise in its Pointer and Keyboard pages. Links and Settings' search still find Apple's pages.
 
 ### Fixes
 - Stage Manager: deleting an app now also closes its open window. It used to leave an empty window, or crash the Home Screen into Safe Mode.
@@ -97,8 +102,8 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 ## 1.9.2
 
 ### New
-- **Full-screen extended display on iPadOS 15:** connect a TV or monitor and it's now a second screen, filled edge to edge, with a Mac desktop of its own: menu bar, Dock, Mac Switcher and app windows. Use apps there in windows or full screen while you use other apps on the iPad. As far as I know, it's the first tweak that does this on iPadOS 15.
-- To use it, choose the Aerial window engine and turn on Extend to External Display in Settings > Desktop, under Displays. It's experimental and off by default. You need a mouse or trackpad, and a hardware keyboard to type there. Thanks to Duy Tran (khanhduytran0), whose work inspired me to do this.
+- **Full-screen extended display on iPadOS 15:** connect a TV or monitor and it's now a second screen, filled edge to edge, with a Mac desktop of its own: menu bar, Dock, Mac Switcher and app windows. Use apps there in windows or full screen while you use other apps on the iPad. It's the first known tweak that does this on iPadOS 15.
+- To use it, choose the Aerial window engine and turn on Extend to External Display in Settings > Desktop, under Displays. It's experimental and off by default. You need a mouse or trackpad, and a hardware keyboard to type there. Thanks to Duy Tran (khanhduytran0), whose work inspired this.
 - Windows on that desktop snap, tile and resize like the ones on the iPad, and come back after a respring or when you connect the display again.
 - The TV can have several desktops. Its Mac Switcher shows them at the top: add one with +, click one to go there, or drag a window onto it. Right-click an app in the TV's Dock for its windows, Move to iPad and Quit.
 - If you used the MacDesktop beta, this version replaces it and keeps your settings.
@@ -670,7 +675,7 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 ### New
 - Charge Limit in Settings > Battery > Battery Health (Battery Health & Charging on iPadOS 16 to 18), off until you pick a limit: while the iPad stays plugged in, charging stops at 80, 85, 90 or 95% and starts again 5% lower, so the battery wears less. Plugged in above the limit, the iPad uses its battery down to it first.
 - Run on Power Adapter, on the same page and off until you turn it on: while the iPad is plugged in, the power adapter runs it and the battery keeps the charge it had, as on a Mac. The battery rests and goes through hardly any charge cycles.
-- While either one holds the charge, I measured 0 mA going into or out of the battery on all four test iPads, iPadOS 15 to 18.
+- While either one holds the charge, 0 mA was measured going into or out of the battery on all four test iPads, iPadOS 15 to 18.
 - Current limits: under heavy load the battery can still help the adapter in short bursts, and with some fast USB-C adapters an iPad plugged in above the limit stays there until you unplug it, instead of coming down. Where an iPad can't pause charging with an adapter, Settings and the battery menu say so and it charges as usual.
 - Swipe Up to Quit in the Mac Switcher, on by default: flick a window up to quit its app, as in the App Switcher, or swipe it up with two fingers on a trackpad. Dragging a window to a desktop still moves it. The switch is in Settings > Windows & Multitasking.
 - Magnify Traffic Lights in Settings > Windows & Multitasking, on by default: touch a window's red, yellow and green buttons with a finger and they grow, with their symbols, so the one you want is easy to hit. Slide to another, lift to use it, or lift away to cancel. A click with a trackpad or mouse stays a plain click. A drag that starts on the buttons now opens them instead of moving the window, so start the drag elsewhere on the title bar.
@@ -1306,7 +1311,7 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 ## 1.4.3
 
 ### New
-- Spotlight: four new switches in Settings > Status Bar > Spotlight, all off until you turn them on. Apple's own results always come first, and ours follow in sections of their own. Actions and Windows don't show on the Lock Screen or in the Today view.
+- Spotlight: four new switches in Settings > Status Bar > Spotlight, all off until you turn them on. Apple's own results always come first, and MacStatusBar&Dock's follow in sections of their own. Actions and Windows don't show on the Lock Screen or in the Today view.
 - Spotlight > Tweak Settings: your tweaks' settings show up in Spotlight, in a Tweak Settings section. Picking one opens Settings at that row.
 - Spotlight > Actions: Show Desktop, your desktops, Downloads, New Finder Window, Lock Screen and Force Quit, when what you type matches one of them.
 - Spotlight > Windows: your open windows, Finder windows too, when what you type matches. Picking one brings it to the front, also from another desktop.
@@ -1595,7 +1600,7 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 - Stage Manager engine: an iPadOS 17 version, experimental and not tested on a device yet. On iPadOS 17 the tweak stays off until you turn on Enable Anyway, and the engine is only offered where its startup check passes. Report a Problem includes what it found, so reports from iPadOS 17 help a lot.
 
 ### Fixes
-- Stage Manager engine: with our resize handles, the bottom-left corner resizes the window with a finger too, not only the bottom-right one.
+- Stage Manager engine: with MacStatusBar&Dock's resize handles, the bottom-left corner resizes the window with a finger too, not only the bottom-right one.
 
 ## 1.1.6
 
@@ -1660,10 +1665,10 @@ All notable changes to MacStatusBar&Dock. Install or update from the Sileo repo:
 
 ### New
 - **Stage Manager window engine (iPadOS 16).** Pick Stage Manager in Settings > Status Bar > Window Engine, and iPadOS's own Stage Manager runs your windows with a Mac look: title bars with traffic lights, native full screen, the Window menu and resize handles. It works on iPads with Stage Manager, and on older iPads with TrollPad. It's the recommended engine where it's available, and new installs on those iPads start with it.
-  - Windows open on the desktop together, from the Home Screen, the Dock, Spotlight, notifications, links and our menus. A fifth window minimizes only the oldest one.
+  - Windows open on the desktop together, from the Home Screen, the Dock, Spotlight, notifications, links and MacStatusBar&Dock's menus. A fifth window minimizes only the oldest one.
   - Full screen stays on the desktop: other windows can come in front of or behind a full-screen app, as with the other engines. The green button toggles back to the window.
   - Window menu: layouts, Fit to Window, Swap rows, Minimize All, Bring All to Front / Send All to Back, and Move to Other Display.
-  - Resize Handles: choose ours or Stage Manager's, and tint either one.
+  - Resize Handles: choose MacStatusBar&Dock's or Stage Manager's, and tint either one.
   - A window in the background comes forward when you lift your finger, so scrolling in it doesn't turn into a tap.
 - **External display with the Stage Manager engine (iPadOS 16).** The external display gets its own Mac desktop, with a menu bar, Dock and wallpaper. See "External display" below for what it can and can't do yet.
 - **Traffic lights everywhere:** grey on inactive windows, with symbols on hover or press, for every window engine.

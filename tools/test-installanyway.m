@@ -68,6 +68,8 @@ static int rules(char **a) {
     // ---- the words ----
     CHECK(!MSBDInstallAnywayMessage(@"ok: loaded with the next start") && [MSBDInstallAnywayMessage(@"busy: x") containsString:@"another app"] && [MSBDInstallAnywayMessage(@"off: x") containsString:@"stays off"]
           && [MSBDInstallAnywayMessage(@"error: no helper") containsString:@"helper"] && MSBDInstallAnywayMessage(@"error: no answer").length && MSBDInstallAnywayMessage(nil).length, "every answer has its words, only ok has none");
+    CHECK([MSBDInstallAnywayMessage(@"error: no helper: " MSBDAskedOldLine) isEqual:@MSBDAskedOldLine] && [MSBDInstallAnywayMessage(@MSBDAskedOldLine) isEqual:@MSBDAskedOldLine], "asked by the version before: respring, then again");
+    CHECK([MSBDInstallAnywayMessage(@MSBDAskedNotPut) hasPrefix:@"MacStatusBar&Dock couldn"], "a question that could not be saved: said so, without the word before it");
     CHECK(kMSBDInstallWait > kMSBDInstallIdleWait + kMSBDInstallUpWait + 5, "Finder waits longer than the helper can take");
     // ---- the part's files, beside another tweak for installd ----
     NSString *pkg = [root stringByAppendingPathComponent:@"pkg"], *tw = [root stringByAppendingPathComponent:@"tweaks"];

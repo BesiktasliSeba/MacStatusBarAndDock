@@ -2823,10 +2823,8 @@ static NSString *DMICleanAsk(void) {
         NSString *line = DMICleanReadAnswer(rid);
         if (line) { answer = line; dispatch_semaphore_signal(got); }
     });
-    CFStringRef key = CFSTR(kMSBDICleanRequestKey), dom = CFSTR(kMSBDEjectDomain);
     NSDictionary *req = @{ @"id": rid, @"action": @"clean", @"at": @([[NSDate date] timeIntervalSince1970]) };
-    CFPreferencesSetValue(key, (__bridge CFDictionaryRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!MSBDAskedPut(kMSBDAskIClean, (__bridge CFDictionaryRef)req)) { if (token) notify_cancel(token); return @MSBDAskedNotPut; }
     notify_post(kMSBDICleanRequestName);
     NSString *polled = nil;   // (the answer file is looked at every second too: a lost post costs a second, not the whole wait)
     for (CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + kMSBDICleanWait; !polled && CFAbsoluteTimeGetCurrent() < until; ) {
@@ -2838,13 +2836,7 @@ static NSString *DMICleanAsk(void) {
     dispatch_sync(q, ^{ line = answer; });
     if (line || polled) return line ?: polled;
     // (no answer in time: our request is taken back if the helper never read it)
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (v && CFGetTypeID(v) == CFDictionaryGetTypeID() && [((__bridge NSDictionary *)v)[@"id"] isEqual:rid]) {
-        CFPreferencesSetValue(key, NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    }
-    if (v) CFRelease(v);
+    MSBDAskedTakeBack(kMSBDAskIClean, (__bridge CFStringRef)rid);
     return kMSBDICleanNoAnswerLine;
 }
 
@@ -6106,10 +6098,9 @@ static BOOL DMFinderInstallAnywayOn(void) {   // (Settings' switch, on unless se
 }
 static NSString *DMFinderInstallAsk(NSString *op, NSDictionary *info) {
     if (!MSBDEjectHelperRunning()) return @"error: no helper";
-    NSString *rid = MSBDEjectNewRequestID(); CFStringRef dom = CFSTR(kMSBDEjectDomain);
+    NSString *rid = MSBDEjectNewRequestID();
     NSDictionary *req = @{@"id": rid, @"op": op, @"app": DMFinderInfoString(info, @"CFBundleIdentifier") ?: @"", @"version": DMFinderInfoString(info, @"CFBundleVersion") ?: @"", @"at": @([[NSDate date] timeIntervalSince1970])};
-    CFPreferencesSetValue(CFSTR(kMSBDInstallRequestKey), (__bridge CFDictionaryRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!MSBDAskedPut(kMSBDAskInstall, (__bridge CFDictionaryRef)req)) return @MSBDAskedNotPut;
     notify_post(kMSBDInstallRequestName);
     if ([op isEqualToString:@"done"]) return @"ok";
     for (CFAbsoluteTime until = CFAbsoluteTimeGetCurrent() + kMSBDInstallWait; CFAbsoluteTimeGetCurrent() < until; usleep(250000)) @autoreleasepool {
@@ -6118,6 +6109,7 @@ static NSString *DMFinderInstallAsk(NSString *op, NSDictionary *info) {
         NSString *line = MSBDEjectAnswerLine([NSData dataWithContentsOfFile:@kMSBDInstallAnswerFile], rid);
         if (line) return line;
     }
+    MSBDAskedTakeBack(kMSBDAskInstall, (__bridge CFStringRef)rid);
     return @"error: no answer";
 }
 // iPadOS's own installer, given a copy of the file (a clone on the same volume): the user's file is never moved or used up. The installer shows the
@@ -9695,10 +9687,8 @@ static NSString *DMDriveEjectAsk(NSString *root) {
         NSString *line = DMDriveEjectReadAnswer(rid);
         if (line) { answer = line; dispatch_semaphore_signal(got); }
     });
-    CFStringRef key = CFSTR(kMSBDEjectRequestKey), dom = CFSTR(kMSBDEjectDomain);
     NSDictionary *req = @{ @"id": rid, @"volume": root, @"at": @([[NSDate date] timeIntervalSince1970]) };
-    CFPreferencesSetValue(key, (__bridge CFDictionaryRef)req, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
+    if (!MSBDAskedPut(kMSBDAskEject, (__bridge CFDictionaryRef)req)) { if (token) notify_cancel(token); return @MSBDAskedNotPut; }
     notify_post(kMSBDEjectRequestName);
     // (the post says "look"; the file itself is looked at every half second too -- a post that never came, or a registration that failed, costs
     //  half a second, not the whole wait)
@@ -9713,13 +9703,7 @@ static NSString *DMDriveEjectAsk(NSString *root) {
     if (line || polled) return line ?: polled;
     // no answer in time: our request is taken back while the helper has not read it (a helper starting later never acts on it; it is too old for
     // it by then anyway, common/DriveEject.h)
-    CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    CFPropertyListRef v = CFPreferencesCopyValue(key, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    if (v && CFGetTypeID(v) == CFDictionaryGetTypeID() && [((__bridge NSDictionary *)v)[@"id"] isEqual:rid]) {
-        CFPreferencesSetValue(key, NULL, dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-        CFPreferencesSynchronize(dom, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    }
-    if (v) CFRelease(v);
+    MSBDAskedTakeBack(kMSBDAskEject, (__bridge CFStringRef)rid);
     return kMSBDEjectNoAnswerLine;
 }
 static void DMDriveEjectAnswered(NSString *root, NSString *name, NSString *line) {

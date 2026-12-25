@@ -1,0 +1,16 @@
+# rootwrites-known.txt -- the list of tools/rootwrites.py: places of the root programs it can't follow by itself, each looked at by a person.
+#   file | function | call | the name as written | why it is right
+#   begins | file | function | expression | where the name begins | why
+# One line, one call (the same call twice in a function: the line twice). A line that fits nothing any more fails the test, and so does one that says
+# "debug builds only" about code a release build has. A chown, a chmod, a rename or a write by name in a folder of the user's can't be put here, an
+# open there only when it follows no link and empties nothing.
+begins | webapps/helper/main.m | Reconcile | e[@"path"] | /var/jb/Applications | the web apps' record: RecordRead refuses one whose path is not the one place its id gives (MSBDWebAppRecordFrom, MSBDWebAppPathForID)
+begins | webapps/helper/main.m | RebuildOld | e[@"path"] | /var/jb/Applications | the same
+begins | webapps/helper/main.m | Set | e[@"path"] | /var/jb/Applications | the same
+begins | webapps/helper/main.m | Rename | e[@"path"] | /var/jb/Applications | the same
+begins | webapps/helper/main.m | RemoveOne | e[@"path"] | /var/jb/Applications | the same
+begins | webapps/helper/main.m | Icon | e[@"path"] | /var/jb/Applications | the same
+macsettings/sshtoggled/main.m | writeStateLegacy | open | STATE_FILE | the old SSH state in the user's folder: opened without following a link, looked at and changed on the open file only (Hardening 3d-2)
+macsettings/sshtoggled/main.m | InstallMarkFolder | mkdir | MSBD_IA_MARK_DIR | an empty folder; its owner and mode are set on the opened folder, never through a link
+macsettings/sshtoggled/main.m | DryRunChoicy | writeToFile: | @(outPath) | debug builds only: a dry run started by hand, into the file named there
+webapps/helper/main.m | Reconcile | rename | old.fileSystemRepresentation | the app folder's own ".app.old" of an older build (kMSBDWebAppsFolder); the function has a second variable of that name, a sentence

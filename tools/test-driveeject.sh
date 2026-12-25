@@ -21,16 +21,16 @@ check "File > Eject (Command-E): the File menu's row, the key command and the ke
   "grep -q 'items = DMDriveEjectMenuWith(items, f);' $W/m04view.x && grep -q 'if (!DMDriveCanEject()) return items;' $D && grep -q 'K(@\"e\", UIKeyModifierCommand, @\"dm_keyEject:\")' $F && grep -q 'case UIKeyboardHIDUsageKeyboardE: if (cmd) { DMDriveEjectFromWindow(self); return YES; }' $F"
 check "Eject is offered only where this iPadOS can eject (button, menus, File > Eject, the bin); 15's DiskArbitration eject waits for its device test" \
   "grep -q 'static const BOOL kDMDriveEject15Ready = NO;' $D && grep -q 'static BOOL DMDockTrashCanEject(void) { return DMDriveCanEject(); }' $T && grep -q 'DMDriveCanEject()) {' $F && grep -q 'if (!f || !DMDriveCanEject()) return @\[\];' $D"
-check "Finder asks: the request in our preferences, then the post; the helper looked for first, the answer waited for with a limit" \
-  "awk '/^static NSString \*DMDriveEjectAsk/,/^}/' $D | awk '/MSBDEjectHelperRunning/{h=1} h && /notify_register_dispatch\(kMSBDEjectAnswerName/{r=1} r && /CFPreferencesSetValue\(key, \(__bridge CFDictionaryRef\)req/{w=1} w && /notify_post\(kMSBDEjectRequestName\)/{p=1} p && /kMSBDEjectWait/{print \"ok\"; exit}' | grep -q ok"
+check "Finder asks: the request put into its place, then the post; the helper looked for first, the answer waited for with a limit" \
+  "awk '/^static NSString \*DMDriveEjectAsk/,/^}/' $D | awk '/MSBDEjectHelperRunning/{h=1} h && /notify_register_dispatch\(kMSBDEjectAnswerName/{r=1} r && /MSBDAskedPut\(kMSBDAskEject, \(__bridge CFDictionaryRef\)req\)/{w=1} w && /notify_post\(kMSBDEjectRequestName\)/{p=1} p && /kMSBDEjectWait/{print \"ok\"; exit}' | grep -q ok"
 check "  ... and looks at the answer file itself every half second meanwhile (a lost post costs half a second, not the whole wait)" \
   "awk '/^static NSString \*DMDriveEjectAsk/,/^}/' $D | awk '/dispatch_semaphore_wait\(got, dispatch_time\(DISPATCH_TIME_NOW, \(int64_t\)\(0.5 \* NSEC_PER_SEC\)\)\)/{w=1} w && /polled = DMDriveEjectReadAnswer\(rid\);/{print \"ok\"; exit}' | grep -q ok"
 check "Finder takes only root's own answer file, and only the answer with its request's id" \
   "grep -q 'S_ISREG(st.st_mode) || st.st_uid != 0' $D && grep -q 'MSBDEjectAnswerLine(\[NSData dataWithContentsOfFile:@kMSBDEjectAnswerFile\], rid)' $D"
 check "the root helper takes the eject request: its post, its pid published for Finder, a request left at its start answered or dropped" \
   "grep -q 'notify_register_dispatch(kMSBDEjectRequestName' $S && grep -q 'notify_set_state(alive, (uint64_t)getpid())' $S && grep -q 'EjectRequest(@\"daemon start\")' $S"
-check "  ... reads the request, takes it away before anything else, accepts only MSBDEjectRequestFrom's" \
-  "awk '/^static void EjectRequest/,/^}/' $S | awk '/CFPreferencesCopyValue\(key/{c=1} c && /CFPreferencesSetValue\(key, NULL/{d=1} d && /MSBDEjectRequestFrom\(/{print \"ok\"; exit}' | grep -q ok"
+check "  ... takes the request away before anything else (Asked, test-asked.sh), accepts only MSBDEjectRequestFrom's" \
+  "awk '/^static void EjectRequest/,/^}/' $S | awk '/Asked\(kMSBDAskEject, /{d=1} d && /MSBDEjectRequestFrom\(/{print \"ok\"; exit}' | grep -q ok"
 check "  ... checks the volume against the mount table itself and runs msbdeject with that one argument, with a time limit" \
   "grep -q 'NSString \*mp = good ? MSBDEjectVolumeAt(vol.fileSystemRepresentation, &from, &no) : nil;' $S && grep -q 'const char \*arg = mp ? mp.fileSystemRepresentation : \"/var/mobile\";' $S && grep -q 'char \*args\[\] = { \"msbdeject\", dry ? \"--check\" : (char \*)arg, dry ? (char \*)arg : NULL, NULL };' $S && grep -q 'if (!mp && !dry) line = ' $S && grep -q 'if (!good && !dry) {' $S && grep -q 'MSBDRunHelperTimed(kMSBDEjectHelperPath, args, kMSBDEjectHelperTimeout' $S"
 check "  ... one at a time, never starting over (a cfprefsd restart) while an eject runs: what is asked meanwhile is done again after it, at the eject's end" \

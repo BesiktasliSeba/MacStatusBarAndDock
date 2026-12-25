@@ -75,7 +75,7 @@ sites() {   # $1 main.m, $2 quiet; the number of failed checks
   c "  ... it looks at the busy eject only once a start-over is due (after the cfprefsd check)" \
     "fn $M '$SO' | awk '/isEqualToString:gPrefsDaemons\\]\\) return;/{a=NR} /if \\(gEjectBusy \\|\\| gInstallBusy\\) \\{ gWorkWhileBusy/{b=NR} END{exit !(a && b > a)}'"
   c "a clean request asks for the start-over first, before it reads the request" \
-    "fn $M '$REQ' | awk '/if \\(gICleanBusy\\) \\{ gICleanAgain = YES; return; \\}/{a=NR} /StartOverIfPrefsDaemonRestarted\\(kWorkIClean\\);/{b=NR} /CFPreferencesCopyValue\\(key/{c=NR} END{exit !(a && b > a && c > b)}'"
+    "fn $M '$REQ' | awk '/if \\(gICleanBusy\\) \\{ gICleanAgain = YES; return; \\}/{a=NR} /StartOverIfPrefsDaemonRestarted\\(kWorkIClean\\);/{b=NR} /Asked\\(kMSBDAskIClean, /{c=NR} END{exit !(a && b > a && c > b)}'"
   c "the clean runs in its own process (--iclean-run): none of the helper's descriptors but /dev/null on 0-2, no signal blocked; then waited for" \
     "fn $M '$REQ' > \$W/rq && grep -qF 'char *args[] = { gSelfPath, \"--iclean-run\", (char *)rid.UTF8String, (char *)why.UTF8String, NULL };' \$W/rq \
      && grep -qF 'posix_spawnattr_setflags(&at, POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETSIGMASK);' \$W/rq && [ \$(grep -c 'posix_spawn_file_actions_addopen(&fa, [012], \"/dev/null\"' \$W/rq) = 3 ] \

@@ -2116,8 +2116,8 @@ MSBD_MENU_BAR_SHARED void DMOpenSSHMenu(UIButton *btn) {
     DMRow *state = [[DMRow alloc] initWithTitle:@"SSH: On" enabled:NO handler:nil];
     DMRow *detail = [[DMRow alloc] initWithTitle:connected ? @"Someone is connected" : @"Nobody is connected" enabled:NO handler:nil];
     DMRow *off = [[DMRow alloc] initWithTitle:@"Turn SSH Off" enabled:YES handler:DMCloseThen(^{
-        // (hardening: the root helper takes what to do from MacSettings' own preference -- written here as Settings does -- and the notification only
-        // says "look again"; the old .disable notification is no longer acted on once the preference exists. common/SSHSwitch.h, as every switch)
+        // (hardening: the root helper takes what to do from the wish put into its place, as Settings does; the notification only says "look".
+        // common/SSHSwitch.h, as every switch)
         MSBDSSHAsk(0);
         gSSHActive = NO;   // the icon goes at once; the helper's own answer (the state file) follows a moment later. It comes back when SSH is switched on in Settings.
         for (UIView *fg in gCopies.allObjects) [fg setNeedsLayout];

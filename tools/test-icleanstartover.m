@@ -43,6 +43,8 @@ static void TSet(CFStringRef k, CFPropertyListRef v) { NSMutableDictionary *d = 
 #define CFPreferencesSynchronize(d, u, h) ((void)(d))
 #define CFPreferencesCopyValue(k, d, u, h) TCopy(k)
 #define CFPreferencesSetValue(k, v, d, u, h) TSet(k, v)
+// (how the helper is asked: test-asked.sh has the real one; here the request lies in the same stand-in file for every process)
+static NSDictionary *Asked(const char *kind, CFStringRef key, BOOL *old) { (void)kind; *old = NO; id v = CFBridgingRelease(TCopy(key)); if (v) TSet(key, NULL); return v; }
 static void TNotify(const char *n) {   // (an answer posted: the answer file as it is then, one line "id | answer" in the scenario's notes)
     if (strcmp(n, kMSBDICleanAnswerName)) return;
     NSString *a = [NSString stringWithContentsOfFile:@(AnswerPath()) encoding:NSUTF8StringEncoding error:nil] ?: @"(no answer file)";

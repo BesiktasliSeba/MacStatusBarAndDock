@@ -3,6 +3,7 @@
 // started here because iPadOS 18 refuses SpringBoard's posix_spawn of anything under /var/jb. When it ends by itself it is started again, a few times a
 // minute at most; pointeruid goes on without it. Nothing runs and nothing wakes up while no display stands turned. tools/test-tvpointerjob.sh.
 #pragma once
+#include <sys/sysctl.h>
 #include "../../common/TVTurnPointer.h"
 #ifndef kTVPointerTool
 #define kTVPointerTool "/var/jb/usr/libexec/msbdtvpointer"
@@ -52,10 +53,18 @@ static void TVPointerLook(void) {   // (main queue: SpringBoard's word changed, 
     if (!MSBDTurnJobMay(&gTVJob, TVPointerNow())) { ELog(@"tvpointer: it does not stay: left to pointeruid until the display is turned again"); return; }
     if (!TVPointerSpawn(want)) ELog(@"tvpointer: it could not be started: left to pointeruid");
 }
+// (is that process the pointer program? A child of this helper by that name: the helper starts it from its one file and nothing else by that name. Its
+// file is not asked: an update may have put a new one there while the old program still runs)
+static BOOL TVPointerIsIt(pid_t pid) {
+    struct kinfo_proc kp; size_t len = sizeof kp; int mib[4] = { CTL_KERN, KERN_PROC, KERN_PROC_PID, (int)pid };
+    const char *name = strrchr(kTVPointerTool, '/');
+    return name && sysctl(mib, 4, &kp, &len, NULL, 0) == 0 && len == sizeof kp && kp.kp_eproc.e_ppid == getpid() && strcmp(kp.kp_proc.p_comm, name + 1) == 0;
+}
 static void TVPointerStart(void) {
     gTVQueue = dispatch_queue_create("msbd.tvpointer", dispatch_queue_attr_make_with_qos_class(DISPATCH_QUEUE_SERIAL, QOS_CLASS_USER_INITIATED, 0));
     if (notify_register_check(MSBD_TURN_LIVE, &gTVLiveTok) != NOTIFY_STATUS_OK || notify_register_dispatch(MSBD_TURN_RUN, &gTVRunTok, dispatch_get_main_queue(), ^(int t) { TVPointerLook(); }) != NOTIFY_STATUS_OK) return;
     uint64_t live = 0; int status = 0; notify_get_state(gTVLiveTok, &live);   // (this helper started over in the same process, with its program still running: that one is ended, and a new one started)
+    if (live > 1 && live <= INT32_MAX && kill((pid_t)live, 0) == 0 && !TVPointerIsIt((pid_t)live)) { notify_set_state(gTVLiveTok, 0); notify_post(MSBD_TURN_LIVE); live = 0; }   // (the number of another program, a clean of iCleaner's under way for one: left alone, never waited for)
     if (live > 1 && live <= INT32_MAX) { if (waitpid((pid_t)live, &status, WNOHANG) == 0) { gTVPid = (pid_t)live; gTVFor = 0; TVPointerWait(gTVPid); } else if (kill((pid_t)live, 0) != 0) { notify_set_state(gTVLiveTok, 0); notify_post(MSBD_TURN_LIVE); } }
     TVPointerLook();
 }

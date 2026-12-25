@@ -53,8 +53,9 @@ sites() {   # $1 = tree root; prints failed checks, returns their count
      "pr \"\$S\" | grep -qF 'if (mach_port_kobject(mach_task_self(), name, &type, &addr) != KERN_SUCCESS || type != MSBD_IKOT_HOST) return MACH_PORT_NULL;' && fn $P 'static long AsidMaps(int *status) {' | grep -qF 'mach_port_t h = AsidHostNamePort();' && [ \$(grep -c 'mach_zone_info(' $P) = 1 ] && grep -qF 'mach_zone_info(h, &names' $P"
   sc "  ... a reading where a process came or went is taken again; at most one reading every 2 s; off the main queue" \
      "grep -qF 'if (p0 != p1 || p0 <= 0) { usleep(100000); continue; }' $P && fn $P 'static void AsidRequest(void) {' | grep -qF 'if (now - last < 2.0 && now >= last) return;' && fn $P 'static void AsidRequest(void) {' | grep -qF 'dispatch_async(q, ^{'"
-  sc "  ... the cache folder is never followed through a link, the file left readable to Settings" \
-     "grep -qF 'if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return;' $P && grep -qF 'chmod(tmp.fileSystemRepresentation, 0644);' $P"
+  sc "  ... the answer written the helper's own way: its own folder, a new file, its mode on the open file, put in place (test-asidanswer.sh)" \
+     "grep -qE '^#define MSBD_ASID_DIR +\"/var/jb/var/lib/sshtoggled-engines\"' $A && grep -qE '^#define MSBD_ASID_PATH +MSBD_ASID_DIR \"/address-space.plist\"' $A && fn $P 'static BOOL AsidWriteAnswer(NSDictionary *d) {' | grep -qF 'char tmp[] = MSBD_ASID_DIR \"/.address-space.XXXXXX\";' && fn $P 'static BOOL AsidWriteAnswer(NSDictionary *d) {' | grep -qF 'fchmod(fd, 0644) == 0' && fn $P 'static void AsidReadOnce(void) {' | grep -qF 'AsidWriteAnswer(d);' && ! grep -qE '[^f]ch(own|mod)\(|writeToFile|MSBD_ADVDIAG_CACHE_DIR' $P"
+  sc "  ... and the page reads it there" "grep -qF 'dictionaryWithContentsOfFile:@MSBD_ASID_PATH]' $PG && ! grep -q 'MSBD_ASID_OLD_PATH' $PG"
   sc "page: the lease taken when it appears, let go when it disappears and when Settings goes to the background" \
      "fn $PG '- (void)viewWillAppear:(BOOL)animated {' | grep -qF '[self msb_start];' && fn $PG '- (void)viewWillDisappear:(BOOL)animated {' | grep -qF '[self msb_stop];' && grep -qF 'UIApplicationDidEnterBackgroundNotification object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n) { [ws msb_stop]; }' $PG && fn $PG '- (void)msb_stop {' | grep -qF '[self msb_lease:NO post:YES];'"
   sc "  ... leaving cancels a running check" "fn $PG '- (void)msb_stop {' | grep -qF 'if (_run) _run->cancel = 1;'"
@@ -91,6 +92,9 @@ mutant "the zone call with host_priv" macsettings/sshtoggled/AsidReading.h 's/ma
 mutant "the host port's class not checked" macsettings/sshtoggled/AsidReading.h 's/\|\| type != MSBD_IKOT_HOST\) return MACH_PORT_NULL;   \/\/ \(never host_priv\)/) return MACH_PORT_NULL;   \/\/ (never host_priv)/'
 mutant "a reading taken while processes come and go" macsettings/sshtoggled/AsidReading.h 's/if \(p0 != p1 \|\| p0 <= 0\) \{ usleep\(100000\); continue; \}/if (p0 <= 0) { usleep(100000); continue; }/'
 mutant "the request answered as fast as it is posted" macsettings/sshtoggled/AsidReading.h 's/    if \(now - last < 2\.0 && now >= last\) return;\n//'
+mutant "the reading back in the user's cache folder" common/AdvDiag.h 's/(#define MSBD_ASID_DIR +)"[^"]*"/$1MSBD_ADVDIAG_CACHE_DIR/'
+mutant "its mode given by name" macsettings/sshtoggled/AsidReading.h 's/fchmod\(fd, 0644\) == 0/chmod(tmp, 0644) == 0/'
+mutant "the page reads the old file" statusbar/macstatusbarprefs/MSBAdvancedDiagnosticsController.m 's/\@MSBD_ASID_PATH/\@MSBD_ASID_OLD_PATH/'
 mutant "the request listened for outside the switch" macsettings/sshtoggled/main.m 's/#if MSBD_ADVDIAG_SHIPPED\n        int t10;/        int t10;/'
 mutant "the lease kept when the page goes" statusbar/macstatusbarprefs/MSBAdvancedDiagnosticsController.m 's/\[super viewWillDisappear:animated\];\n\t\[self msb_stop\];/[super viewWillDisappear:animated];/'
 mutant "the lease kept in the background" statusbar/macstatusbarprefs/MSBAdvancedDiagnosticsController.m 's/usingBlock:\^\(NSNotification \*n\) \{ \[ws msb_stop\]; \}/usingBlock:^(NSNotification *n) { }/'

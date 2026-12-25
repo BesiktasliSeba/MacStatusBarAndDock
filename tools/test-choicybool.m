@@ -10,6 +10,7 @@
 #include CB_X
 #define TWEAKDIR CB_DIR "/TweakInject"
 #define PREFSDIR CB_DIR "/Preferences"
+static NSDictionary *MobilePlist(NSString *path) { return [NSDictionary dictionaryWithContentsOfFile:path]; }   // (the real one: test-mobilereads)
 #include "cut.inc"
 
 static int gN = 0, gFail = 0;

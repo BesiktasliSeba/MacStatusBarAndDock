@@ -2,8 +2,8 @@
 // SSH menu (statusbar/StatusBar.x), the SSH control in Control Center (ccmodule/MSBDSSHModule.m) and, from 1.8.0, our own Control Center's tile.
 // One stored value: what the root helper (macsettings/sshtoggled) found OpenSSH to be the last time it looked -- its state file, which it alone
 // writes (a root-owned folder). One notification: kMSBDSSHStateNote, posted by the helper after every write. Every switch shows that value and
-// reads it again when the notification comes; none keeps a value of its own. Asking goes as it did: the wish into MacSettings' own preference
-// (sshWanted: the helper takes WHAT to do only from there), then kMSBDSSHAskNote.
+// reads it again when the notification comes; none keeps a value of its own. Asking: the wish as a file of its own (Asked.h, 1.9.5.1: the helper
+// takes WHAT to do only from there), then kMSBDSSHAskNote. MacSettings' own preference (sshWanted) goes on being written, for a version before that.
 // The state file: its first character is 1 or 0 (what every reader before 1.7.6 reads), then the wish the helper acted on, its result and a count
 // of its answers ("1 w1 r1 n12"): a switch that asked tells the answer to its own request (done, failed and why) from an older one.
 // Plain C (and CoreFoundation for the wish), so the Mac test (tools/test-sshswitch.sh) runs this very code.
@@ -18,10 +18,11 @@
 #include <net/if.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
+#include "Asked.h"
 
 #define kMSBDSSHStateFile    "/var/jb/var/lib/sshtoggled-engines/ssh-state"   // (the helper's, root-owned since the 1.0 hardening)
 #define kMSBDSSHStateFileOld "/var/jb/var/mobile/.sshtoggle-state"            // (the old one, still written: first character only)
-#define kMSBDSSHAskNote      "com.besiktasliseba.sshtoggle.changed"           // a switch asks: "look at sshWanted"
+#define kMSBDSSHAskNote      "com.besiktasliseba.sshtoggle.changed"           // a switch asks: "look at the wish"
 #define kMSBDSSHStateNote    "com.besiktasliseba.sshtoggle.state"             // the helper answered: the state file is new
 #define kMSBDSSHDaemon       "/var/jb/usr/sbin/sshd"                          // OpenSSH installed (Settings' row and the control need it)
 #define kMSBDSSHWishDomain   CFSTR("com.besiktasliseba.macsettings")
@@ -76,9 +77,14 @@ static inline int MSBDSSHInstalled(void) { return access(kMSBDSSHDaemon, F_OK) =
 
 // Asking: the wish first (the helper reads only that), then the request. The calling process's own user (mobile: SpringBoard, Settings).
 static inline void MSBDSSHAsk(int on) {
+    const void *k[] = { CFSTR("on"), CFSTR("at") }; double now = CFAbsoluteTimeGetCurrent() + kCFAbsoluteTimeIntervalSince1970;
+    CFNumberRef at = CFNumberCreate(NULL, kCFNumberDoubleType, &now); const void *v[] = { on ? kCFBooleanTrue : kCFBooleanFalse, at };
+    CFDictionaryRef wish = CFDictionaryCreate(NULL, k, v, 2, &kCFTypeDictionaryKeyCallBacks, &kCFTypeDictionaryValueCallBacks);
+    int put = MSBDAskedPut(kMSBDAskSSH, wish);
+    CFRelease(wish); CFRelease(at);
     CFPreferencesSetValue(kMSBDSSHWishKey, on ? kCFBooleanTrue : kCFBooleanFalse, kMSBDSSHWishDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
     CFPreferencesSynchronize(kMSBDSSHWishDomain, kCFPreferencesCurrentUser, kCFPreferencesAnyHost);
-    notify_post(kMSBDSSHAskNote);
+    if (put) notify_post(kMSBDSSHAskNote);
 }
 
 // What a state written after a request (`now`) says about that request: asked for `want`, the state was `before` when it was asked.

@@ -7,7 +7,7 @@
 // keep their in-use counts) with no limit. So the name port is fetched with host_get_special_port(HOST_PORT) and its kernel class is checked
 // (mach_port_kobject: IKOT_HOST) BEFORE the call: anything else is refused, never a priv call spent. The call needs the entitlement
 // com.apple.private.memoryinfo (as zprint has): the helper is signed with it while this feature ships (its Makefile, entitlements.plist).
-// The answer goes to MSBD_ASID_PATH (status, maps, processes, leaked, time); common/AsidHealthRule.h says what it means. iPadOS 15 answers the
+// The answer goes to MSBD_ASID_PATH in root's folder (status, maps, processes, leaked, time); common/AsidHealthRule.h says what it means. iPadOS 15 answers the
 // zone call with "invalid host": status kMSBDAsidNoZoneInfo, and the page hides the group.
 #pragma once
 #include <mach/mach.h>
@@ -53,7 +53,21 @@ static long AsidMaps(int *status) {
     *status = maps < 0 ? kMSBDAsidNoMapsZone : kMSBDAsidOK;
     return maps;
 }
-// One reading into MSBD_ASID_PATH (written by root for Settings to read: the cache folder made as mobile's if it is not there, the file mobile's).
+// The answer written the helper's own way, as the eject's and the storage measurement's: root's folder, a new file, its mode set on the open file,
+// renamed into place. Nothing of it in a folder of the user's (Hardening 3d-2, main.m).
+static BOOL AsidWriteAnswer(NSDictionary *d) {
+    NSData *x = [NSPropertyListSerialization dataWithPropertyList:d format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+    if (!x) return NO;
+    if (mkdir(MSBD_ASID_DIR, 0755) == 0) chmod(MSBD_ASID_DIR, 0755);   // (Settings looks into it, whatever this process's mask is)
+    char tmp[] = MSBD_ASID_DIR "/.address-space.XXXXXX";
+    int fd = mkstemp(tmp);
+    if (fd < 0) return NO;
+    BOOL ok = write(fd, x.bytes, x.length) == (ssize_t)x.length && fchmod(fd, 0644) == 0;   // (Settings reads it)
+    if (close(fd) != 0) ok = NO;
+    if (!ok || rename(tmp, MSBD_ASID_PATH) != 0) { unlink(tmp); return NO; }
+    return YES;
+}
+// One reading into MSBD_ASID_PATH.
 static void AsidReadOnce(void) {
     long leaks[3], maps[3], procs[3]; int got = 0, status = kMSBDAsidOK;
     for (int tries = 0; got < 3 && tries < 12; tries++) {
@@ -67,14 +81,7 @@ static void AsidReadOnce(void) {
     long med = got ? MSBDAsidMedian(leaks, got) : -1; int k = 0;
     for (int i = 0; i < got; i++) if (leaks[i] == med) { k = i; break; }
     NSDictionary *d = @{ @"time": @((double)time(NULL)), @"status": @(status), @"leaked": @(med), @"maps": @(got ? maps[k] : -1), @"procs": @(got ? procs[k] : -1) };
-    const char *dir = MSBD_ADVDIAG_CACHE_DIR;
-    struct stat st;
-    if (lstat(dir, &st) != 0) { if (mkdir(dir, 0755) == 0) chown(dir, 501, 501); }
-    if (lstat(dir, &st) != 0 || !S_ISDIR(st.st_mode)) return;   // (not a real folder -- a link: nothing written)
-    NSString *tmp = [NSString stringWithFormat:@"%s.%d.tmp", MSBD_ASID_PATH, getpid()];
-    if (![d writeToFile:tmp atomically:NO]) { unlink(tmp.fileSystemRepresentation); return; }
-    chown(tmp.fileSystemRepresentation, 501, 501); chmod(tmp.fileSystemRepresentation, 0644);
-    if (rename(tmp.fileSystemRepresentation, MSBD_ASID_PATH) != 0) unlink(tmp.fileSystemRepresentation);
+    AsidWriteAnswer(d);
 }
 // The request: at most one reading every 2 s (a held Refresh does not keep the helper busy), off the main queue.
 static void AsidRequest(void) {

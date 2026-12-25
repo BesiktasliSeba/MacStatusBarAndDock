@@ -17,7 +17,7 @@
 //    on rootless jailbreaks, so the folder is resolved once and the bundle compared under it).
 //  - Reading: O_NOFOLLOW, a regular file owned by the expected user (root on the iPad), not writable by group or others, at most 256 KB, every
 //    entry checked; one bad entry refuses the whole record (nil + why), never a half-read list.
-//  - The request: Settings writes it into our preferences (kMSBDWebAppRequestKey: id, verb, at, args) and posts kMSBDWebAppRequestName; the
+//  - The request: Settings puts it into its place (Asked.h, kMSBDAskWebApp: id, verb, at, args) and posts kMSBDWebAppRequestName; the
 //    root helper reads it, takes it away at once, accepts only what MSBDWebAppRequestFrom does, runs the tool, writes the answer (the
 //    request's id + one line) into root's answer file OF THAT REQUEST (MSBDWebAppAnswerPath: 314, review 311 S5 -- one file for all let a second
 //    request's answer replace the first one's before Settings read it) and posts kMSBDWebAppAnswerName (DriveEject.h's answer format).
@@ -33,7 +33,7 @@
 #include "WebAppsRule.h"
 
 #define kMSBDWebAppRecordFile   "/var/jb/var/lib/macstatusbaranddock/webapps.plist"
-#define kMSBDWebAppRequestKey   "webAppRequest"                             // in kMSBDEjectDomain's preferences (com.besiktasliseba.macstatusbaranddock)
+#define kMSBDWebAppRequestKey   "webAppRequest"                             // (up to 1.9.5, in kMSBDEjectDomain's preferences)
 #define kMSBDWebAppRequestName  "com.besiktasliseba.msbd.webapp.request"
 #define kMSBDWebAppAnswerName   "com.besiktasliseba.msbd.webapp.answered"
 #define kMSBDWebAppAnswerFile   "/var/jb/var/lib/sshtoggled-engines/webapp-answer"   // (1.9.0's one answer file: only deleted now)

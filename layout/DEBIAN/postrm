@@ -15,6 +15,7 @@ if [ "$1" = "remove" ] || [ "$1" = "purge" ]; then
     rm -f "$S/ssh-state" "$S"/.ssh-state.* /var/jb/var/mobile/.sshtoggle-state
     rm -f "$S/eject-answer" "$S"/.eject-answer.* "$S/eject-dryrun"   # (a drive's eject for Finder: the last answer, and the debug test switch)
     rm -f "$S/install-anyway" "$S/install-anyway-answer" "$S"/.install-anyway*   # (Install Anyway, 1.9.4; the prerm's helper took the part out)
+    rm -f "$S/address-space.plist" "$S"/.address-space.*   # (Advanced Diagnostics' last address-space reading, 1.9.5.1)
     rm -f "$S/iclean-answer" "$S"/.iclean-answer.* "$S/iclean-dryrun"   # (iCleaner in Finder, common/ICleaner.h: the last answer, and the debug test switch)
     # >>> webapps (1.9.0 WA3: the prerm's msbdwebapp uninstall-all deleted the web apps, the engine and the record; the tool's own files here)
     rm -f "$S"/webapp-answer* "$S"/.webapp-answer* /var/jb/var/log/msbdwebapp.log /var/jb/var/log/msbdwebapp.log.old   # (314: one answer per request)

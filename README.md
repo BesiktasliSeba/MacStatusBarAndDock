@@ -79,13 +79,13 @@ The Mac look is on right after install, and most features have their own switch.
 - To move the pointer to the display, push it over the iPad's edge where the display stands, without waiting. Choose that side in Settings > Displays: drag the display in the picture to where it stands. The pointer comes back the same way. If it does not go over there, hold it against the iPad's top edge for a moment. When you unplug the display, its windows open on the iPad.
 - Set how much fits on the display with Resolution in Settings > Displays.
 - To turn it on, choose the Aerial window engine in Settings > Windows & Multitasking. Then connect the display, tap it in Settings > Displays and set Use As to Extended Display. You need a mouse or trackpad, and a hardware keyboard to type there. It's off until you turn it on.
-- As far as I know, it's the first tweak that does this on iPadOS 15.
+- It's the first known tweak that does this on iPadOS 15.
 
 ### Charge Limit and Run on Power Adapter
 
 - Charge Limit in Settings > Battery > Battery Health (Battery Health & Charging on iPadOS 16 to 18) stops charging at 80, 85, 90 or 95% while the iPad stays plugged in, and starts again 5% lower. Plugged in above the limit, the iPad uses its battery down to the limit first, and about once a month it charges to 100% to keep its battery reading accurate.
 - Run on Power Adapter, on the same page: while the iPad is plugged in, the power adapter runs it and the battery keeps the charge it had, as on a Mac. Below 50%, it charges to 50% first. Both are off until you turn them on.
-- While either one holds the charge, the battery rests: almost no charge cycles and less wear. I measured 0 mA going into or out of the battery during the hold on all four test iPads, iPadOS 15 to 18.
+- While either one holds the charge, the battery rests: almost no charge cycles and less wear. 0 mA was measured going into or out of the battery during the hold on all four test iPads, iPadOS 15 to 18.
 - The battery menu shows where charging stands, such as Charging On Hold at 80%, and has Charge to Full Now for the days you need a full battery. On iPadOS 16 and 17, while charging is held, the menu bar's battery shows a plug instead of the charging bolt.
 - Current limits: under heavy load the battery can still help the adapter in short bursts. With some fast USB-C adapters, an iPad plugged in above the limit stays there until you unplug it, instead of coming down. If an iPad can't pause charging with an adapter, Settings and the battery menu say so and it charges as usual.
 
@@ -304,7 +304,7 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 - Some apps, like many games, only run full screen. Except with the Stage Manager engine on iPadOS 18, the Camera app works only full screen (iPadOS pauses it in a window), and Photos opened from the Camera stays full screen.
 - An external display gets its own desktop with Aerial on iPadOS 15 and with Stage Manager on iPadOS 16 to 18. With the other engines on iPadOS 16 to 18, windows stay on the iPad; open apps from the display's App Library to use them there.
 - External display on iPadOS 16 to 18: if the pointer does not reach the Dock or the display's edge, or the display shows only one app, close that app. Then open Settings > Display & Brightness > Arrangement, turn Mirror Display on and tap Set, then turn it off and tap Set again. iPadOS does this when an app with its own picture for a display was open while the display still mirrored the iPad.
-- The extended display on iPadOS 15 is experimental. Apps that can't be in a window, such as some games, can open on the iPad instead. The [changelog](./CHANGELOG.md) lists what I'm still working on.
+- The extended display on iPadOS 15 is experimental. Apps that can't be in a window, such as some games, can open on the iPad instead. The [changelog](./CHANGELOG.md) lists what is still being worked on.
 - AirPlay and USB-C keep a TV's own display settings and desktops. Over Apple's Lightning Digital AV Adapter, they last until you plug it in again.
 - Use the Files app for iCloud Drive, which isn't in Finder yet. You can drag files from Finder into apps, but not back yet.
 - Control Center's Now Playing shows one app at a time. On iPadOS 15, Safari's sound can stop another app that plays alone, as on a stock iPad.
@@ -344,7 +344,7 @@ Please report security problems privately, as described in [SECURITY.md](./SECUR
 
 ## Memory and older iPads
 
-I also test new versions on an iPad Pro 9.7" with 2 GB of memory. Picture caches have size limits and are emptied when memory runs low, and the Mac Switcher lets go of its desktop pictures then too.
+New versions are also tested on an iPad Pro 9.7" with 2 GB of memory. Picture caches have size limits and are emptied when memory runs low, and the Mac Switcher lets go of its desktop pictures then too.
 
 The tweak's parts for apps load only into apps, their extensions and SpringBoard, not into background system services, which saves about 1 MB in each of those services.
 
@@ -388,7 +388,7 @@ MacStatusBar&Dock gives a Mac look to windows from these engines. Thanks to thei
 - **MilkyWay4** by akusio
 - **Zetsu** by Dcsyhi
 
-[VirtualMac](https://github.com/nfzerox/VirtualMacOniPad) by nfzerox, which runs macOS itself on an iPad, inspired me to make this tweak.
+[VirtualMac](https://github.com/nfzerox/VirtualMacOniPad) by nfzerox, which runs macOS itself on an iPad, inspired this tweak.
 
 And thanks to these tweaks for setting the bar:
 
@@ -412,10 +412,10 @@ Show Time Until Full estimates the charging time with code derived from [Jikan](
 
 Thanks to Minh Ton ([minh-ton](https://github.com/minh-ton)) for [Reynard](https://github.com/minh-ton/reynard-browser), which brings Firefox's Gecko engine to older iPadOS. Web Apps are possible because of it.
 
-Each web app is made from [MacStatusBarAndDock-WebApps](https://github.com/BesiktasliSeba/MacStatusBarAndDock-WebApps), my fork of Reynard, used under the GNU General Public License version 3 (GPL-3.0). Web Apps answer cookie banners with the rules of Mozilla's [cookie-banner-rules-list](https://github.com/mozilla/cookie-banner-rules-list), used under the Mozilla Public License 2.0. Reynard and the cookie rules are credited in Settings > Status Bar > Acknowledgements.
+Each web app is made from [MacStatusBarAndDock-WebApps](https://github.com/BesiktasliSeba/MacStatusBarAndDock-WebApps), a fork of Reynard made for this tweak, used under the GNU General Public License version 3 (GPL-3.0). Web Apps answer cookie banners with the rules of Mozilla's [cookie-banner-rules-list](https://github.com/mozilla/cookie-banner-rules-list), used under the Mozilla Public License 2.0. Reynard and the cookie rules are credited in Settings > Status Bar > Acknowledgements.
 
-Thanks to Duy Tran (khanhduytran0), whose work inspired me to bring a Mac desktop on an external display to iPadOS 15.
+Thanks to Duy Tran (khanhduytran0), whose work inspired the Mac desktop on an external display on iPadOS 15.
 
-Thanks to yyyywaiwai for the [preferenceloader](https://github.com/yyyywaiwai/preferenceloader) fork (LGPL-3.0), which showed me how iPadOS 18's Settings list can take tweak rows. It is credited in Settings > Status Bar > Acknowledgements.
+Thanks to yyyywaiwai for the [preferenceloader](https://github.com/yyyywaiwai/preferenceloader) fork (LGPL-3.0), which showed how iPadOS 18's Settings list can take tweak rows. It is credited in Settings > Status Bar > Acknowledgements.
 
 Thanks also to nicho1asdev for [BigSurCenter](https://havoc.app/package/bigsurcenter) and to Jax Roth for [Destra](https://jaxroth.com), which inspired the Mac Control Center and the Mac-style notification banners.
