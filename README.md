@@ -19,7 +19,7 @@ A MacBook-style desktop for your jailbroken iPad. You get a Mac menu bar with re
 | Window engine | Optional: Aerial, Zetsu, MilkyWay4 or Apple's Stage Manager. See [Window engines](#window-engines). |
 | License | Free and open source (GPL-3.0-only). |
 
-[Screenshots](#screenshots) · [Install](#install) · [Features](#features) · [Window engines](#window-engines) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Privacy](#privacy) · [Report a bug](#report-a-bug) · [Settings reference](./docs/settings.md) · [Changelog](./CHANGELOG.md)
+[Screenshots](#screenshots) · [Install](#install) · [Features](#features) · [Window engines](#window-engines) · [Compatibility](#compatibility) · [Troubleshooting](#troubleshooting) · [Security on older iPadOS](#security-on-older-ipados) · [Privacy](#privacy) · [Report a bug](#report-a-bug) · [Settings reference](./docs/settings.md) · [Changelog](./CHANGELOG.md)
 
 ## Screenshots
 
@@ -327,6 +327,21 @@ Tried it on another setup? A [compatibility report](https://github.com/Besiktasl
 To uninstall, remove MacStatusBar&Dock in Sileo. It gives the window engines their own settings back, undoes its Choicy or iCleaner Pro changes, and sets an Auto-Lock of 2 hours to 1 hour, the longest iPadOS keeps on its own. Finder's Trash isn't visible in the Files app and stays behind, so empty it in Finder first. Removing the package keeps your sticky notes, and purging it deletes them. Removing it deletes your web apps with their website data, and the web engine.
 
 Going back to an older version: your web apps stay in 1.9.1 to 1.9.4, but the ones you opened in 1.9.5 open again only after you update again, with their sign-ins. Don't open them in 1.9.0, because its older engine can delete what websites stored in them. A version before 1.9.0 deletes your web apps.
+
+## Security on older iPadOS
+
+An iPad that stays on an older iPadOS no longer gets all of Apple's security fixes. Safari web pages are the likeliest way in, because Safari and the browsers from the App Store use the web engine that came with that iPadOS. This is how MacStatusBar&Dock helps:
+
+- **Web apps run on Firefox's engine.** Each one uses Gecko, the engine of the Reynard browser, instead of Safari's. The tweak's updates bring newer engines: 1.9.5.1 has Firefox 162.0.2.
+- **Links can open there too.** With Open Links in Reynard in Settings > Web Apps, links that apps open in your browser go to Reynard instead of Safari. It needs Reynard, installed with TrollStore.
+- **The engine is checked when it is set up.** Its size, SHA-256 and every file have to match the lists in the package.
+- **Nothing is sent anywhere.** No analytics, no automatic crash reports, and it goes online only for Web Apps. The source is public, and so is the checksum of every package.
+
+Web apps and Reynard are not App Store apps and do not run in the App Store's sandbox. What protects them is the current engine.
+
+Two things you can do on any older iPad: keep Reynard up to date, and set AirDrop to Receiving Off while you don't use it. A hole that Apple fixed on 21 December 2026 (iPadOS 27.3.1, 26.7.5, 18.7.13 and 17.7.12) lets somebody who is in your contacts pass as you over AirDrop, and [Contacts Only does not stop it](https://calif.io/research/airdrop). An iPad kept on an earlier version does not have that fix.
+
+MacStatusBar&Dock doesn't repair iPadOS itself, and no tweak replaces Apple's updates.
 
 ## Privacy
 
